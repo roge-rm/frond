@@ -30,7 +30,8 @@ enum class DeviceControlStyle { tx, e2, zire72, m515, iiix, tg50, zodiac, ipaq21
                                 treoSilver, treoBlueSilver, treoSlate, treoLightSilver,
                                 tungstenT, tungstenT2, rx5915,
                                 clieS300, clieS320, clieS360, n610c, t600c, t625c, sj22, palmVII, i705, acerS11, trgPro, sl10,
-                                handera330, legendP168, nr70, tungstenW, t650c, t675c, sj33 };
+                                handera330, legendP168, nr70, tungstenW, t650c, t675c, sj33,
+                                nokia770, nokiaN800, nokiaN810, nokiaN900 };
 // Parts of a strip that can be hidden: the TG50's and h4350's keyboards and the TG50's side tab. A device with two
 // arrangements, like the Zodiac, puts its keys under the screen (below) or in panels either side of
 // it (around), and only the current arrangement's keys are shown.
@@ -587,6 +588,138 @@ inline const DeviceControlProfile& rx5915Controls() {
     static const DeviceControlProfile profile{480,rx5915StripHeight,keys,std::size(keys),{252,35,100,100},24,{280,63,44,44},
                                               DeviceControlStyle::rx5915,0.1f,2,6};
     return profile;
+}
+// Nokia Maemo tablets (770, N800, N810, N900) beside and under their 800x480 LCD, 1 unit per
+// pixel, measured from straight-on photos. The front keys sit in a column left of the LCD (side
+// tab keys, x from -column width to 0, y from -480 at the LCD's top to 0 at its foot). The N810's
+// and N900's slide-out keyboard is the strip under the LCD, spanning the column and the LCD, all
+// of it in the keyboard section so a closed slider (view.keyboard false) leaves only the column.
+// The top edge keys (power, fullscreen, zoom, the N900's camera key) aren't drawn.
+enum class MaemoModel { n770, n800, n810, n900 };
+constexpr int maemoLcdWidth=800,maemoLcdHeight=480;
+// Column widths left of the LCD; the N900 has no front keys.
+constexpr int maemoColumnWidth[]={220,200,146,0};
+// Keyboard strip heights; the 770 and N800 have none.
+constexpr int maemoKeyboardHeight[]={0,0,258,196};
+// Keyboard key n from the top left, in the keyboard id range until a board maps them.
+constexpr KeyId maemoKey(int n) { return KeyId(keyIdKeyboard + n); }
+constexpr int n810KeyCount=40,n900KeyCount=38;
+// The five-way as five keys inside the rounded square d with corner radius r: the centre key
+// select, then bands for Up and Down across the whole square and Left and Right beside the centre,
+// each hitting only inside the square.
+constexpr DeviceButton maemoPadKey(int i, SDL_Rect d, SDL_Rect select, float r, float selectCorner,
+                                   DeviceControlSection section) {
+    const int sx=select.x,sy=select.y,sr=select.x+select.w,sb=select.y+select.h;
+    switch(i) {
+        case 0: return {keyIdSelect,select,"Select",DeviceControlIcon::select,selectCorner,section};
+        case 1: return {keyIdUp,{d.x,d.y,d.w,sy-d.y},"Up",DeviceControlIcon::up,r,section,d};
+        case 2: return {keyIdDown,{d.x,sb,d.w,d.y+d.h-sb},"Down",DeviceControlIcon::down,r,section,d};
+        case 3: return {keyIdLeft,{d.x,sy,sx-d.x,select.h},"Left",DeviceControlIcon::left,r,section,d};
+        default: return {keyIdRight,{sr,sy,d.x+d.w-sr,select.h},"Right",DeviceControlIcon::right,r,section,d};
+    }
+}
+// N810 keyboard key i: rows of Q-P and Backspace, A-L, comma and Enter (two rows tall), Z-M and
+// three symbol keys, then Fn, Shift, Chr, space, two punctuation keys, Ctrl and Shift, on a
+// 66-unit pitch from x 172 and a 47-unit row pitch from y 38, keys 63x44.
+constexpr DeviceButton n810KeyboardKey(int i) {
+    const char* const labels[]={"Q","W","E","R","T","Y","U","I","O","P","Backspace",
+                                "A","S","D","F","G","H","J","K","L","Comma","Enter",
+                                "Z","X","C","V","B","N","M","Semicolon","Minus","Plus",
+                                "Fn","Shift","Chr","Space","Less than","Greater than","Ctrl","Right shift"};
+    constexpr auto kb=DeviceControlSection::keyboard;
+    constexpr int x0=172,p=66,w=63,y0=38,rp=47,h=44;
+    int x=0,y=0,kw=w,kh=h;
+    if(i<=10) {x=x0+p*i;y=y0;}
+    else if(i<=20) {x=x0+p*(i-11);y=y0+rp;}
+    else if(i==21) {x=x0+p*10;y=y0+rp;kh=rp+h;}
+    else if(i<=31) {x=x0+p*(i-22);y=y0+2*rp;}
+    else {
+        // Fn 1.5 keys wide, Shift, Chr, space 3 wide, <, >, Ctrl, Shift 1.5 wide.
+        const int at[]={0,3,5,7,13,15,17,19},span[]={3,2,2,6,2,2,2,3};
+        const int k=i-32;
+        x=x0+p*at[k]/2;y=y0+3*rp;kw=p*span[k]/2-(p-w);
+    }
+    return {maemoKey(i),{x,y,kw,kh},labels[i],DeviceControlIcon::legend,6,kb};
+}
+// N900 keyboard key i: three rows of 13 cells on a 53-unit pitch from x 57 and a 43-unit row
+// pitch from y 44, keys 50x40: Ctrl, Q-P, comma, Backspace; Fn, A-L, full stop, Up, Enter; Shift,
+// Z-M, space two cells wide, Left, Down, Right.
+constexpr DeviceButton n900KeyboardKey(int i) {
+    const char* const labels[]={"Ctrl","Q","W","E","R","T","Y","U","I","O","P","Comma","Backspace",
+                                "Fn","A","S","D","F","G","H","J","K","L","Full stop","Up","Enter",
+                                "Shift","Z","X","C","V","B","N","M","Space","Left","Down","Right"};
+    constexpr auto kb=DeviceControlSection::keyboard;
+    constexpr int x0=57,p=53,w=50,y0=44,rp=43,h=40;
+    const KeyId key=i==24 ? keyIdUp : i==35 ? keyIdLeft : i==36 ? keyIdDown : i==37 ? keyIdRight : maemoKey(i);
+    const DeviceControlIcon icon=i==24 ? DeviceControlIcon::up : i==35 ? DeviceControlIcon::left :
+                                 i==36 ? DeviceControlIcon::down : i==37 ? DeviceControlIcon::right : DeviceControlIcon::legend;
+    const int row=i<13 ? 0 : i<26 ? 1 : 2,first=row==0 ? 0 : row==1 ? 13 : 26;
+    int cell=i-first,cells=1;
+    if(row==2 && i==34)cells=2;
+    if(row==2 && i>34)cell+=1;
+    return {key,{x0+p*cell,y0+rp*row,p*cells-(p-w),h},labels[i],icon,7,kb};
+}
+template<size_t... I>
+constexpr std::array<DeviceButton,sizeof...(I)+6+2> n810Keys(std::index_sequence<I...>) {
+    constexpr auto kb=DeviceControlSection::keyboard,tab=DeviceControlSection::sideTab;
+    constexpr SDL_Rect pad{40,39,108,108},side{-140,-348,44,212};
+    return {n810KeyboardKey(int(I))...,
+            maemoPadKey(0,pad,{69,68,50,50},24,8,kb),maemoPadKey(1,pad,{69,68,50,50},24,8,kb),
+            maemoPadKey(2,pad,{69,68,50,50},24,8,kb),maemoPadKey(3,pad,{69,68,50,50},24,8,kb),
+            maemoPadKey(4,pad,{69,68,50,50},24,8,kb),
+            DeviceButton{keyIdHard1,{54,179,78,44},"Menu",DeviceControlIcon::menu,12,kb},
+            DeviceButton{keyIdHome,{side.x,side.y,side.w,side.h/2},"Home",DeviceControlIcon::taskSwitch,22,tab,side},
+            DeviceButton{keyIdBack,{side.x,side.y+side.h/2,side.w,side.h/2},"Back",DeviceControlIcon::back,22,tab,side}};
+}
+template<size_t... I>
+constexpr std::array<DeviceButton,sizeof...(I)> n900Keys(std::index_sequence<I...>) {
+    return {n900KeyboardKey(int(I))...};
+}
+// The 770: a rounded-square five-way with a small square centre key, then Back, Menu and Home,
+// right-aligned under it. The N800: its five-way at the column's top, then Back, Menu and Home
+// in one rounded-square frame, Menu a raised key across its middle and Back and Home the frame's
+// top and bottom.
+inline const DeviceControlProfile& maemoControls(MaemoModel model) {
+    constexpr auto tab=DeviceControlSection::sideTab;
+    static constexpr SDL_Rect pad770{-198,-395,138,134},select770{-151,-350,44,44};
+    static constexpr DeviceButton keys770[]={
+        maemoPadKey(0,pad770,select770,28,6,tab),maemoPadKey(1,pad770,select770,28,6,tab),
+        maemoPadKey(2,pad770,select770,28,6,tab),maemoPadKey(3,pad770,select770,28,6,tab),
+        maemoPadKey(4,pad770,select770,28,6,tab),
+        {keyIdBack,{-154,-235,94,42},"Back",DeviceControlIcon::back,9,tab},
+        {keyIdHard1,{-154,-166,94,42},"Menu",DeviceControlIcon::menu,9,tab},
+        {keyIdHome,{-154,-97,94,42},"Home",DeviceControlIcon::home,9,tab},
+    };
+    static constexpr SDL_Rect pad800{-182,-475,138,132},select800{-139,-433,52,48},group800{-193,-320,143,172};
+    static constexpr DeviceButton keys800[]={
+        maemoPadKey(0,pad800,select800,30,12,tab),maemoPadKey(1,pad800,select800,30,12,tab),
+        maemoPadKey(2,pad800,select800,30,12,tab),maemoPadKey(3,pad800,select800,30,12,tab),
+        maemoPadKey(4,pad800,select800,30,12,tab),
+        {keyIdBack,{-193,-320,143,51},"Back",DeviceControlIcon::back,30,tab,group800},
+        {keyIdHard1,{-181,-269,119,70},"Menu",DeviceControlIcon::menu,14,tab},
+        {keyIdHome,{-193,-199,143,51},"Home",DeviceControlIcon::home,30,tab,group800},
+    };
+    static constexpr auto keys810=n810Keys(std::make_index_sequence<n810KeyCount>{});
+    static constexpr auto keys900=n900Keys(std::make_index_sequence<n900KeyCount>{});
+    auto make=[](MaemoModel m, const DeviceButton* keys, size_t count, DeviceControlStyle style) {
+        const int i=int(m),column=maemoColumnWidth[i];
+        DeviceControlProfile p{maemoLcdWidth+column,maemoKeyboardHeight[i],keys,count,{0,0,0,0},0,{0,0,0,0},style,0.2f,1};
+        p.keyboardHeight=maemoKeyboardHeight[i];
+        p.sideTab={-column,-maemoLcdHeight,column,maemoLcdHeight};
+        p.sideTabWidth=column;
+        return p;
+    };
+    static const DeviceControlProfile profiles[]={
+        make(MaemoModel::n770,keys770,std::size(keys770),DeviceControlStyle::nokia770),
+        make(MaemoModel::n800,keys800,std::size(keys800),DeviceControlStyle::nokiaN800),
+        make(MaemoModel::n810,keys810.data(),keys810.size(),DeviceControlStyle::nokiaN810),
+        make(MaemoModel::n900,keys900.data(),keys900.size(),DeviceControlStyle::nokiaN900),
+    };
+    return profiles[int(model)];
+}
+inline bool maemoStyle(DeviceControlStyle style) {
+    return style==DeviceControlStyle::nokia770 || style==DeviceControlStyle::nokiaN800 ||
+           style==DeviceControlStyle::nokiaN810 || style==DeviceControlStyle::nokiaN900;
 }
 // gamepad picks the profile with the PEGA-GC10 attached on a CLIE that takes it.
 inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
@@ -1673,6 +1806,10 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         case DeviceArt::tungstenT: return tungstenTControls(false);
         case DeviceArt::tungstenT2: return tungstenTControls(true);
         case DeviceArt::hpIpaqRx5915: return rx5915Controls();
+        case DeviceArt::nokia770: return maemoControls(MaemoModel::n770);
+        case DeviceArt::nokiaN800: return maemoControls(MaemoModel::n800);
+        case DeviceArt::nokiaN810: return maemoControls(MaemoModel::n810);
+        case DeviceArt::nokiaN900: return maemoControls(MaemoModel::n900);
         case DeviceArt::s300: return s300Profile;
         case DeviceArt::s320: return s320Profile;
         case DeviceArt::s360: return s360Profile;
@@ -1758,9 +1895,9 @@ inline bool deviceGamepadProfile(const DeviceControlProfile& profile) {
 }
 // The side tab left of the keyboard, or left of the game controller under the screen, which
 // takes the keyboard's place whether the keyboard is shown or not. A sideTabOnBase device puts it
-// there whenever the keyboard is shown.
+// there whenever the keyboard is shown. A Maemo tablet's key column stays beside its LCD.
 inline bool deviceSideTabBelowScreen(const DeviceControlProfile& profile, const DeviceControlView& view) {
-    return profile.sideTabWidth>0 && view.sideTab && (view.sideTabBesideKeyboard || profile.sideTabOnBase) &&
+    return profile.sideTabWidth>0 && !maemoStyle(profile.style) && view.sideTab && (view.sideTabBesideKeyboard || profile.sideTabOnBase) &&
            ((profile.keyboardHeight>0 && view.keyboard) ||
             (deviceGamepadProfile(profile) && view.arrangement==DeviceControlArrangement::below));
 }
@@ -1810,16 +1947,16 @@ inline bool deviceControlsFitWidth(const DeviceControlProfile& profile) {
            profile.style==DeviceControlStyle::deviceEmulatorSmartphone || profile.style==DeviceControlStyle::ux50 ||
            profile.style==DeviceControlStyle::ux40 || profile.style==DeviceControlStyle::vz90;
 }
-// Strips scaled to the window's width: the TG50's, so with the tab beside the screen the strip and
-// keyboard span the tab's column and the screen together.
+// Strips scaled to the window's width: the TG50's and the Maemo tablets', so with the tab beside the
+// screen the strip and keyboard span the tab's column and the screen together.
 inline bool deviceControlsSpanWindow(const DeviceControlProfile& profile) {
-    return profile.style==DeviceControlStyle::tg50;
+    return profile.style==DeviceControlStyle::tg50 || maemoStyle(profile.style);
 }
 // The CLIEs' Jog Dial column: wherever it shows it runs down to the strip's foot with the key bar
 // beside it, in the key bar's background. Every CLIE with a side tab but the TG50, whose keyboard
-// spans the window.
+// spans the window. The Maemo tablets' key columns are drawn like the TG50's side tab.
 inline bool deviceJogColumn(const DeviceControlProfile& profile) {
-    return profile.sideTabWidth>0 && profile.style!=DeviceControlStyle::tg50;
+    return profile.sideTabWidth>0 && profile.style!=DeviceControlStyle::tg50 && !maemoStyle(profile.style);
 }
 // The jog column beside the screen, from the window's top to the strip's foot.
 inline bool deviceJogColumnBesideScreen(const DeviceControlProfile& profile, const DeviceControlView& view) {

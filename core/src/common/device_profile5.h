@@ -43,7 +43,8 @@ enum class DeviceArt { none, tx, e2, zire72, m515, iiix, tg50, zodiac, hpIpaq210
                        treo90, treo180, treo180g, treo270, treo300, tungstenT, tungstenT2, hpIpaqRx5915,
                        s300, s320, s360, n600c, n610c, t600c, t625c, sj22, palmVII, palmVIIx, palmI705, acerS11, trgPro, sl10,
                        handera330, legendP168, nr70, nr70v, nr70Tablet, nr70vTablet,
-                       t650c, t675c, sj33, tungstenW };
+                       t650c, t675c, sj33, tungstenW,
+                       nokia770, nokiaN800, nokiaN810, nokiaN900 };
 // Settings and peripherals a device supports; the desktop and core gate on these.
 // backgroundPanel: the device menu keeps the machine running without drawing and fences its audio.
 // modem: a Hayes modem for the serial port, snap-on on the Palms and on the serial cable on the Psions (the core's
