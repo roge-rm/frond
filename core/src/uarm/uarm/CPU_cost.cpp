@@ -272,10 +272,10 @@ static FORCE_INLINE void cpuPrvLitePage(struct ArmCpu *cpu, uint32_t va, cost::P
 }
 
 // The lite model's charge for a load or store on an SDRAM, SRAM or flash page (cpuSetCostLite). Uncached and
-// buffered pages take the access's fixed charge. Cached loads look the line up: a hit costs nothing, a miss
-// takes the next victim and charges the fill and the victim's dirty halves written back. Stores on cached pages
-// cost nothing and mark a line they find dirty (write-through ones change nothing); only a write-allocate store
-// fills. No write buffer or bus timing.
+// buffered pages take the access's fixed charge, an uncached flash load with a fixed bus wait on top. Cached
+// loads look the line up: a hit costs nothing, a miss takes the next victim and charges the fill and the
+// victim's dirty halves written back. Stores on cached pages cost nothing and mark a line they find dirty
+// (write-through ones change nothing); only a write-allocate store fills. No write buffer or bus timing.
 static void cpuPrvLiteAccess(struct ArmCpu *cpu, uint32_t va, uint8_t info, bool write, cost::Region region) {
     const cost::Core core = cost::Core(cpu->costCore);
     const struct ArmMmu *mmu = cpu->memorySystem.mmu;
@@ -284,7 +284,8 @@ static void cpuPrvLiteAccess(struct ArmCpu *cpu, uint32_t va, uint8_t info, bool
     const cost::CacheCosts &k = cpu->cacheCosts[region == cost::sram ? 1 : region == cost::flash ? 2 : 0];
     uint32_t charge = 0;
     if (!cost::policyCached(p)) {
-        charge = !write ? k.uncachedLoad : p == cost::Policy::buffered ? 0 : k.uncachedStore;
+        charge = write ? (p == cost::Policy::buffered ? 0 : k.uncachedStore)
+                       : region == cost::flash ? cpu->liteFlashLoad : k.uncachedLoad;
         cpuPrvLitePage(cpu, va, p, charge, write);
     } else if (write && p == cost::Policy::writeThrough) {
         cpuPrvLitePage(cpu, va, p, 0, true);
@@ -520,6 +521,7 @@ void cpuSetCostClocks(struct ArmCpu *cpu, uint32_t coreKHz, uint32_t busKHz, uin
     cpu->cacheCosts[0] = cost::cacheCosts(core, cost::sdram, c, cpu->costSdram16);
     cpu->cacheCosts[1] = cost::cacheCosts(core, cost::sram, c);
     cpu->cacheCosts[2] = cost::cacheCosts(core, cost::flash, c);
+    cpu->liteFlashLoad = cpu->cacheCosts[2].uncachedLoad + cost::liteFlashLoadWait(c);
     // The store thunk's pages hold the drains.
     if (cpu->costJitHint) cpuPrvHintPagesClear(cpu);
 }

@@ -318,6 +318,7 @@ struct ArmCpu {
     bool costSdram16;  // the SDRAM bus is 16 bits wide (MDCNFG DWID0), from the memory controller; not saved
     uint32_t regionCharge[cost::regionCount][2];
     cost::CacheCosts cacheCosts[3];
+    uint32_t liteFlashLoad;  // the lite model's uncached flash load, bus wait included (cost::liteFlashLoadWait)
     cost::DataCacheState dcache;
     bool arm710Cost;
 #if (defined(__x86_64__) && defined(__linux__) && !defined(__ANDROID__)) || \
