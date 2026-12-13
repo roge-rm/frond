@@ -1012,7 +1012,7 @@ void EmRegs328::SetSubBankHandlers(void) {
     INSTALL_HANDLER(watchdogRead, watchdogWrite, wdReference);
     INSTALL_HANDLER(watchdogRead, watchdogWrite, wdCounter);
 
-    INSTALL_HANDLER(StdRead, StdWrite, spiSlave);
+    INSTALL_HANDLER(spiSlaveRead, spiSlaveWrite, spiSlave);
     INSTALL_HANDLER(StdRead, StdWrite, spiMasterData);
     INSTALL_HANDLER(StdRead, spiMasterControlWrite, spiMasterControl);
 
@@ -1988,6 +1988,59 @@ void EmRegs328::watchdogWrite(emuptr address, int size, uint32 value) {
                                             (oldControl & kWatchdogResetStatus)));
         UpdateWatchdog();
     }
+}
+
+namespace {
+constexpr uint16 kSpiSlaveEnabled = 0x0100;
+constexpr uint16 kSpiSlaveOverrun = 0x0800;
+constexpr uint16 kSpiSlaveDataReady = 0x1000;
+constexpr uint16 kSpiSlaveIrqEnable = 0x4000;
+constexpr uint16 kSpiSlaveIrq = 0x8000;
+constexpr uint16 kSpiSlaveWritable = 0x6700;
+}  // namespace
+
+uint32 EmRegs328::spiSlaveRead(emuptr address, int size) {
+    const uint32 value = StdRead(address, size);
+    if (size >= 2 || (address & 1)) {
+        const uint16 reg = READ_REGISTER(spiSlave);
+        WRITE_REGISTER(spiSlave, reg & ~(kSpiSlaveDataReady | kSpiSlaveOverrun));
+    }
+    return value;
+}
+
+void EmRegs328::spiSlaveWrite(emuptr address, int size, uint32 value) {
+    if (address != db_addressof(spiSlave)) return;
+    if (size == 1)
+        value <<= 8;
+    else if (size == 4)
+        value >>= 16;
+
+    const uint16 reg = READ_REGISTER(spiSlave);
+    const uint16 preserved = reg & ~(kSpiSlaveWritable | (value & kSpiSlaveIrq));
+    WRITE_REGISTER(spiSlave, preserved | (value & kSpiSlaveWritable));
+    UpdateSpiSlaveInterrupt();
+}
+
+bool EmRegs328::ReceiveSpiSlaveByte(uint8 data) {
+    uint16 reg = READ_REGISTER(spiSlave);
+    if (!(reg & kSpiSlaveEnabled)) return false;
+
+    if (reg & kSpiSlaveDataReady) reg |= kSpiSlaveOverrun;
+    WRITE_REGISTER(spiSlave, (reg & 0xff00) | kSpiSlaveDataReady | kSpiSlaveIrq | data);
+    UpdateSpiSlaveInterrupt();
+    return true;
+}
+
+void EmRegs328::UpdateSpiSlaveInterrupt() {
+    constexpr uint16 irqBits = kSpiSlaveIrq | kSpiSlaveIrqEnable;
+    const uint16 pending = READ_REGISTER(intPendingHi);
+    const uint16 next = (READ_REGISTER(spiSlave) & irqBits) == irqBits
+                            ? pending | hwr328IntHiSPIS
+                            : pending & ~hwr328IntHiSPIS;
+    if (pending == next) return;
+
+    WRITE_REGISTER(intPendingHi, next);
+    UpdateInterrupts();
 }
 
 // ---------------------------------------------------------------------------

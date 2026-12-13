@@ -6,6 +6,10 @@
 #include "UsbDanaPort.h"
 #include "EmRegsUsbD12.h"
 #include "EmRegsEZVisor.h"
+#include "EmRegs328PalmVII.h"
+#include "EmRegsEZPalmVII.h"
+#include "EmRegsEZPalmVIIx.h"
+#include "EmRegsVZPalmI705.h"
 #include "EmRegsVZVisor.h"
 #include "EmRegsTreoUsb.h"
 #include "EmRegsVZTreo.h"
@@ -38,6 +42,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <charconv>
 #include <csignal>
 #include <cerrno>
 #include <cstdint>
@@ -77,6 +82,7 @@
 #include "DbExporter.h"
 #include "DbInstaller.h"
 #include "DesktopChannel.h"
+#include "radio/PalmNetCml.h"
 #include "EmBankROM.h"
 #include "EmBusTiming.h"
 #include "DebugSupport.h"
@@ -88,6 +94,7 @@
 #include "EmHAL.h"
 #include "EmMemory.h"
 #include "EmPalmOS.h"
+#include "EmPatchMgr.h"
 #include "EmROMReader.h"
 #include "EmSession.h"
 #include "ExternalStorage.h"
@@ -1385,6 +1392,12 @@ class Runner {
         if (soundOn) OpenAudio();
         if (options.desktopSocket) {
             desktop = make_unique<DesktopChannel>(*options.desktopSocket);
+            if (auto* gateway = PalmNetGateway()) {
+                const bool i705 = profile->deviceType == deviceTypePalmI705;
+                gateway->Enable(true, i705);
+                serialTransport->SetPalmNetGateway(gateway);
+                EmPatchMgr::EnablePalmNetSecurity(true);
+            }
             pointerWindow = watchX11Pointer(window);
         } else console.Start();
         uint64_t lastDraw = 0;
@@ -2379,6 +2392,10 @@ class Runner {
     }
 
     int Finish() {
+        if (desktop) {
+            serialTransport->SetPalmNetGateway(nullptr);
+            EmPatchMgr::EnablePalmNetSecurity(false);
+        }
         // A save still writing finishes before the core stops.
         if (pendingSave) FinishSave();
         if (wavOpen && !wav.Close()) {
@@ -2473,6 +2490,9 @@ class Runner {
             if (!argument(path)) return void(cout << "usage: load-session <file>" << endl);
             LoadSession(path);
         } else if (command == "reset" || command == "reset-hard" || command == "reset-noext") {
+            if (command == "reset-hard") {
+                if (auto* gateway = PalmNetGateway()) gateway->SetMailCursor({});
+            }
             ReleaseInput();
             UsbReplaced();
             irTransport->DeviceReset();
@@ -2800,9 +2820,168 @@ class Runner {
 #endif
     }
 
-    // The desktop control socket: one request at a time, the machine's state changes pushed as
-    // events. After quit, the core leaves once the reply is sent.
+    frondRadio::palmNet::Gateway* PalmNetGateway() const {
+        if (!deviceTypeHasMobitex5(profile->deviceType)) return nullptr;
+        auto* chip = EmBankRegs::GetSubBank(0xfffff900, 2);
+        if (auto* board = dynamic_cast<EmRegs328PalmVII*>(chip)) return &board->PalmNetGateway();
+        if (auto* board = dynamic_cast<EmPalmVIIEZAntenna<EmRegsEZPalmVII>*>(chip))
+            return &board->GetMobitexLink().PalmNetGateway();
+        if (auto* board = dynamic_cast<EmPalmVIIEZAntenna<EmRegsEZPalmVIIx>*>(chip))
+            return &board->GetMobitexLink().PalmNetGateway();
+        if (auto* board = dynamic_cast<EmRegsVZPalmI705*>(chip))
+            return &board->GetMobitexLink().PalmNetGateway();
+        return nullptr;
+    }
+
+    struct PalmNetPage {
+        uint64_t id;
+        string html;
+        string url;
+        vector<string> pendingImages;
+        vector<pair<string, frondRadio::palmNet::RgbaImage>> images;
+        Clock::time_point finishBy;
+        bool waitingForImage = false;
+    };
+
+    void PollPalmNet() {
+        auto* gateway = PalmNetGateway();
+        if (!gateway) return;
+        gateway->PollHost(Clock::now());
+        if (palmNetPage && !gateway->ResponseLimit(palmNetPage->id)) palmNetPage.reset();
+        if (palmNetPage) {
+            if (Clock::now() >= palmNetPage->finishBy) {
+                FinishPalmNetPage(*gateway);
+            } else if (!palmNetPage->waitingForImage && !palmNetPage->pendingImages.empty()) {
+                palmNetPage->waitingForImage = true;
+                desktop->Event("palm-net-fetch", to_string(palmNetPage->id) + "\n0\nIMAGE\n\n" +
+                               palmNetPage->pendingImages.back());
+            }
+        }
+        const auto request = gateway->TakeRequest();
+        if (!request) return;
+        if (const auto* mail = get_if<vector<uint8_t>>(&request->content)) {
+            const string bytes(mail->begin(), mail->end());
+            desktop->Event("palm-net-mail", to_string(request->id) + "\n" + DesktopChannel::Encode(bytes));
+            return;
+        }
+        const auto& web = get<frondRadio::palmNet::WebRequest>(request->content);
+        string form;
+        if (web.form && !web.form->empty())
+            form.assign(reinterpret_cast<const char*>(web.form->data()), web.form->size());
+        desktop->Event("palm-net-fetch", to_string(request->id) + "\n" +
+                       to_string(web.responseLimit) + "\n" + (web.form ? "POST" : "GET") + "\n" +
+                       DesktopChannel::Encode(form) + "\n" + web.url);
+    }
+
+    Reply FinishPalmNetPage(frondRadio::palmNet::Gateway& gateway) {
+        auto page = std::move(*palmNetPage);
+        palmNetPage.reset();
+        const auto limit = gateway.ResponseLimit(page.id);
+        if (!limit) return {false, "palm-net", "The Palm.Net request has expired."};
+        const auto image = [&](string_view url) -> std::optional<frondRadio::palmNet::RgbaImage> {
+            for (auto& entry : page.images)
+                if (entry.first == url) return entry.second;
+            return {};
+        };
+        const auto cml = frondRadio::palmNet::HtmlToCml(page.html, page.url, image, *limit - 32);
+        if (!cml) return {gateway.Error(page.id, "The page couldn't be converted."), "palm-net", {}};
+        return {gateway.Complete(page.id, *cml, "application/cml"), "palm-net", {}};
+    }
+
+    Reply ReadPalmNetImage(frondRadio::palmNet::Gateway& gateway, const string& file) {
+        auto& page = *palmNetPage;
+        auto requestedUrl = std::move(page.pendingImages.back());
+        page.pendingImages.pop_back();
+        page.waitingForImage = false;
+        vector<uint8_t> pixels;
+        if (frondPosix::IsAbsolutePath(file) && file.find('\0') == string::npos &&
+            readFile(file, pixels, 4 + 152 * 120 * 4) && pixels.size() >= 4) {
+            const unsigned width = (unsigned(pixels[0]) << 8) | pixels[1];
+            const unsigned height = (unsigned(pixels[2]) << 8) | pixels[3];
+            if (width && height && width <= 152 && height <= 120 && pixels.size() == 4 + width * height * 4) {
+                pixels.erase(pixels.begin(), pixels.begin() + 4);
+                page.images.emplace_back(std::move(requestedUrl),
+                                         frondRadio::palmNet::RgbaImage{width, height, std::move(pixels)});
+            }
+        }
+        if (page.pendingImages.empty()) return FinishPalmNetPage(gateway);
+        return {true, "palm-net", {}};
+    }
+
+    Reply PalmNetResponse(const string& argument, bool mail) {
+        auto* gateway = PalmNetGateway();
+        const auto separator = argument.find('\n');
+        uint64_t id = 0;
+        if (!gateway || separator == string::npos)
+            return {false, "argument", "Palm.Net response requires a request ID."};
+        const auto parsed = from_chars(argument.data(), argument.data() + separator, id);
+        if (parsed.ec != errc{} || parsed.ptr != argument.data() + separator)
+            return {false, "argument", "The Palm.Net request ID is invalid."};
+        const auto limit = gateway->ResponseLimit(id);
+        if (!limit) {
+            if (mail) gateway->MailFinished(id);
+            return {false, "palm-net", "The Palm.Net request has expired."};
+        }
+
+        if (mail) {
+            const auto file = argument.substr(separator + 1);
+            vector<uint8_t> reply;
+            if (file == "error")
+                return {gateway->Error(id, "The mailbox couldn't be opened."), "palm-net", {}};
+            if (!frondPosix::IsAbsolutePath(file) || file.find('\0') != string::npos ||
+                !readFile(file, reply, *limit + frondRadio::palmNet::multiMailCursorSize))
+                return {gateway->Error(id, "The mailbox reply couldn't be read."), "palm-net", {}};
+            return {gateway->CompleteMail(id, std::move(reply)), "palm-net", {}};
+        }
+
+        const auto details = argument.substr(separator + 1);
+        const auto typeEnd = details.find('\n');
+        const auto urlEnd = typeEnd == string::npos ? string::npos : details.find('\n', typeEnd + 1);
+        const bool image = palmNetPage && palmNetPage->id == id && palmNetPage->waitingForImage;
+        if (urlEnd == string::npos) {
+            if (details != "error") return {false, "argument", "The Palm.Net response is incomplete."};
+            if (image) return ReadPalmNetImage(*gateway, {});
+            return {gateway->Error(id, "The web server couldn't be reached."), "palm-net", {}};
+        }
+
+        const auto kind = details.substr(0, typeEnd);
+        const auto file = details.substr(urlEnd + 1);
+        if (image) return ReadPalmNetImage(*gateway, kind == "image" ? file : string{});
+        vector<uint8_t> body;
+        if (!frondPosix::IsAbsolutePath(file) || file.find('\0') != string::npos ||
+            !readFile(file, body, 1024 * 1024))
+            return {gateway->Error(id, "The page couldn't be read."), "palm-net", {}};
+        if (kind == "html") {
+            const auto url = details.substr(typeEnd + 1, urlEnd - typeEnd - 1);
+            string html(body.begin(), body.end());
+            auto images = frondRadio::palmNet::HtmlImageUrls(html, url);
+            const auto originOf = [](string_view value) {
+                const auto schemeEnd = value.find("://");
+                if (schemeEnd == string_view::npos) return string_view{};
+                return value.substr(0, value.find_first_of("/?#", schemeEnd + 3));
+            };
+            const auto origin = originOf(url);
+            images.erase(std::remove_if(images.begin(), images.end(), [&](const string& imageUrl) {
+                return origin.empty() || originOf(imageUrl) != origin;
+            }), images.end());
+            std::reverse(images.begin(), images.end());
+            palmNetPage = PalmNetPage{id, std::move(html), url, std::move(images), {},
+                                     Clock::now() + chrono::seconds(4)};
+            if (palmNetPage->pendingImages.empty()) return FinishPalmNetPage(*gateway);
+            return {true, "palm-net", {}};
+        }
+        if (kind == "text") {
+            const string text(body.begin(), body.end());
+            body = frondRadio::palmNet::EncodeTextDocument("Palm.Net", text);
+        } else if (kind != "cml") {
+            return {gateway->Error(id, "The server returned an unsupported page."), "palm-net", {}};
+        }
+        return {gateway->Complete(id, body, "application/cml"), "palm-net", {}};
+    }
+
+    // Push state changes and wait for the quit reply before leaving.
     void PollDesktop() {
+        PollPalmNet();
         if (Springboard()) StateChanged("camera", lastCamera, CameraFitted() ? hostCamera.State() : "unavailable");
         if (profile->capabilities.microphone) StateChanged("microphone", lastMicrophone, microphone.State());
         StateChanged("serial", lastSerial, SerialDescription());
@@ -3069,6 +3248,8 @@ class Runner {
     // have answers "unsupported", or reports it absent for the state queries the desktop asks every
     // device.
     Reply DesktopCommand(const string& command, const string& argument) {
+        if (command == "palm-net-response" || command == "palm-net-mail-response")
+            return PalmNetResponse(argument, command == "palm-net-mail-response");
         if (command == "export-portable" || command == "copy-session" || command == "duplicate-session") {
             if (!runtimeCards.Slots())
                 return {false, "unsupported", "This command is for independent cards."};
@@ -3246,6 +3427,9 @@ class Runner {
             return DeleteReply(EmPalmOS::DeleteDatabaseByName(argument));
         }
         if (command == "reset" || command == "hard-reset") {
+            if (command == "hard-reset") {
+                if (auto* gateway = PalmNetGateway()) gateway->SetMailCursor({});
+            }
             ReleaseInput();
             UsbReplaced();
             irTransport->DeviceReset();
@@ -4761,6 +4945,7 @@ class Runner {
     EmEvent<double, double>::HandleT pwmHandler{0};
     unique_ptr<GdbStub> gdb;
     unique_ptr<DesktopChannel> desktop;
+    optional<PalmNetPage> palmNetPage;
     bool desktopQuit{false};
     // The save when the desktop went away failed; the core exits 1.
     bool saveFailed{false};

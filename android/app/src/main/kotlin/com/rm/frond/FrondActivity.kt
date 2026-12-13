@@ -32,6 +32,10 @@ import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import org.libsdl.app.SDLActivity
 import java.io.File
@@ -42,6 +46,7 @@ import java.io.File
 // the background pauses the core (patch 0088) and saves the session, so a process kill keeps it.
 open class FrondActivity : SDLActivity() {
     private lateinit var link: ControlLink
+    private val palmNetRequests = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var sessionPath: String? = null
     // The running machine's session id, for its controller map.
     private var machineId: String? = null
@@ -282,6 +287,18 @@ open class FrondActivity : SDLActivity() {
         File(filesDir, START_ERROR).delete()
         link = ControlLink(File(filesDir, controlSocket)) { name, state ->
             if (name == "close") leave()
+            if (name == "palm-net-fetch") palmNetRequests.launch {
+                PalmNetWeb.fetch(state, cacheDir, link)
+            }
+            if (name == "palm-net-mail") palmNetRequests.launch {
+                val reply = PalmNetMail.fetch(this@FrondActivity, state)
+                val path = reply.substringAfter('\n', "")
+                try {
+                    link.request("palm-net-mail-response", reply, 5)
+                } finally {
+                    if (path.startsWith(cacheDir.absolutePath + File.separator)) File(path).delete()
+                }
+            }
             if (name == "sync") runOnUiThread { syncState(state) }
             if (name == "winmo-apps" || name == "winmo-apps-error") runOnUiThread {
                 menuModel?.acceptInstalledPrograms(name == "winmo-apps", state)
@@ -2194,6 +2211,7 @@ open class FrondActivity : SDLActivity() {
         // core, and a second core can't start in this process, so save the session and end the
         // process instead; the next start loads the save.
         destroyed = true
+        palmNetRequests.cancel()
         battery.stop()
         zodiacMidi?.close()
         rumble?.stop()

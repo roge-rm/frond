@@ -49,8 +49,12 @@ enum class ChunkType : uint32 {
     sonyLcdVcom = 0x2d1,
     regsPalmI705Pld = 0x2e0,
     regsTrgLatch = 0x2f0,
-    regsTrgCf = 0x310,
-    regsAcerDsp = 0x300
+    legacyMobitexLink = regsTrgLatch,  // Only read by Mobitex boards.
+    regsPalmVIIEZPld = 0x2f1,
+    mobitexLink = 0x2f2,
+    multiMailCursor = 0x2f3,
+    regsAcerDsp = 0x300,
+    regsTrgCf = 0x310
 };
 
 #endif  // _CHUNK_TYPE_H_

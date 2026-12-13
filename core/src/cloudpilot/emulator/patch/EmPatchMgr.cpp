@@ -28,6 +28,7 @@
 #include "Miscellaneous.h"
 #include "PatchModuleClieStubAll.h"
 #include "PatchModuleNetlib.h"
+#include "PalmNetSecurity.h"
 #include "PenEvent.h"
 #include "ROMStubs.h"  // FtrSet, FtrUnregister, EvtWakeup, ...
 #include "UAE.h"       // gRegs, m68k_dreg, etc.
@@ -79,6 +80,7 @@ namespace {
     }
 
     bool executingPatch = false;
+    bool palmNetSecurity = false;
 }  // namespace
 
 EmPatchModule* EmPatchMgr::patchModuleSys = nullptr;
@@ -327,8 +329,11 @@ EmPatchModule* EmPatchMgr::GetLibPatchTable(uint16 refNum) {
  *
  ***********************************************************************/
 
+void EmPatchMgr::EnablePalmNetSecurity(bool enable) { palmNetSecurity = enable; }
+
 CallROMType EmPatchMgr::HandleSystemCall(const SystemCallContext& context) {
     EmAssert(gSession);
+    if (palmNetSecurity && PalmNetSecurity::Handle(context)) return kSkipROM;
 
     HeadpatchProc hp;
     TailpatchProc tp;

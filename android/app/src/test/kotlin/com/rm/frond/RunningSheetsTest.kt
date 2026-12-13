@@ -81,13 +81,18 @@ class RunningSheetsTest {
             assertEquals(id, id != "sony-clie-sl10" && id != "trgpro", device.chargingEmulated)
         }
         for (id in listOf("palm-vii", "palm-vii-ez", "palm-viix", "palm-i705")) {
-            assertNull(id, Device.byId(id))
+            val device = checkNotNull(Device.byId(id))
+            assertTrue(id, device.runs(Device.MOBITEX))
+            assertNull(id, device.reasonFor(Device.MOBITEX))
+            assertTrue(id, device.infrared && device.serialPort && device.modem)
+            assertFalse(id, device.network || device.bluetooth)
+            assertEquals(id, id == "palm-i705", device.usb)
+            assertEquals(id, id == "palm-viix" || id == "palm-i705", device.irPhoneUsable)
         }
     }
 
     @Test fun groupADeferredPeripheralsAreGreyed() {
         val pending = mapOf(
-            Device.MOBITEX to setOf("palm-vii", "palm-vii-ez", "palm-viix", "palm-i705"),
             Device.WIRED_REMOTE to setOf("sony-clie-s360"),
             Device.INFRARED_REMOTE to setOf("sony-clie-t600c", "sony-clie-t615c", "sony-clie-t625c"),
             Device.COMPACT_FLASH_MODEM to setOf("trgpro"),
@@ -352,7 +357,7 @@ class RunningSheetsTest {
     }
 
     @Test fun audioRowsFollowTheHardware() {
-        val vibrating = setOf("palm-m500", "palm-m505", "palm-m515", "palm-m520", "ibm-workpad-c500",
+        val vibrating = setOf("palm-i705", "palm-m500", "palm-m505", "palm-m515", "palm-m520", "ibm-workpad-c500",
             "sony-clie-t415", "sony-clie-t600c", "sony-clie-t615c", "sony-clie-t625c",
             "tapwave-zodiac-1", "tapwave-zodiac-2", "palm-treo650", "microsoft-device-emulator",
             "visor", "visor-deluxe", "visor-solo", "visor-platinum", "visor-edge", "visor-prism", "visor-neo", "visor-pro",

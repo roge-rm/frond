@@ -776,43 +776,43 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
       DeviceStorageSlot5::memoryStick, 0, false, false, 38, true},
      4 | 8 | 16 | 32 | 64 | 128, 0, 33161216},
     {deviceTypePalmVII, "palm-vii", "Palm VII", DeviceGroup5::palmClassic, 199905,
-     DeviceCohort5::ez68k, DeviceSupport5::staged, DeviceDetect5::romHeader68k, 0, 0,
+     DeviceCohort5::ez68k, DeviceSupport5::desktop, DeviceDetect5::romHeader68k, 0, 0,
      DeviceBoard5::ez328, DeviceArt::palmVII,
      {.network = false, .keyboard = false, .serial = true, .usb = false, .fastAudio = false,
-      .infrared = true, .bluetooth = false, .sound = true, .irPhone = true},
+      .infrared = true, .bluetooth = false, .sound = true, .modem = true},
      2u << 20, 0, 2u << 20, 2u << 20, DisplayMode::mode_160x160, 1u << 1, false,
      DeviceNorLayout5::any, 0, 0, false, 0, 0,
-     {false, "palm-wireless", 160, 160, 60, 55, "Date Book|Address|To Do List|Memo Pad",
+     {true, "palm-wireless", 160, 160, 60, 55, "Date Book|Address|To Do List|Memo Pad",
       "up|down|app1|app2|app3|app4|power|antenna", -1, -1, -1, -1, false, false, false, "", "iii"},
      0, 0, 16580608},
     {deviceTypePalmVIIEZ, "palm-vii-ez", "Palm VII EZ", DeviceGroup5::palmClassic, 199905,
-     DeviceCohort5::ez68k, DeviceSupport5::staged, DeviceDetect5::romHeader68k, 0, 0,
+     DeviceCohort5::ez68k, DeviceSupport5::desktop, DeviceDetect5::romHeader68k, 0, 0,
      DeviceBoard5::ez328, DeviceArt::palmVII,
      {.network = false, .keyboard = false, .serial = true, .usb = false, .fastAudio = false,
-      .infrared = true, .bluetooth = false, .sound = true, .irPhone = true},
+      .infrared = true, .bluetooth = false, .sound = true, .modem = true},
      2u << 20, 0, 2u << 20, 2u << 20, DisplayMode::mode_160x160, 1u << 1, false,
      DeviceNorLayout5::any, 0, 0, false, 0, 0,
-     {false, "palm-wireless", 160, 160, 60, 55, "Date Book|Address|To Do List|Memo Pad",
+     {true, "palm-wireless", 160, 160, 60, 55, "Date Book|Address|To Do List|Memo Pad",
       "up|down|app1|app2|app3|app4|power|antenna", -1, -1, -1, -1, false, false, false, "", "iii"},
      0, 0, 16580608},
     {deviceTypePalmVIIx, "palm-viix", "Palm VIIx", DeviceGroup5::palmClassic, 200008,
-     DeviceCohort5::ez68k, DeviceSupport5::staged, DeviceDetect5::romHeader68k, 0, 0,
+     DeviceCohort5::ez68k, DeviceSupport5::desktop, DeviceDetect5::romHeader68k, 0, 0,
      DeviceBoard5::ez328, DeviceArt::palmVIIx,
      {.network = false, .keyboard = false, .serial = true, .usb = false, .fastAudio = false,
-      .infrared = true, .bluetooth = false, .sound = true, .irPhone = true},
+      .infrared = true, .bluetooth = false, .sound = true, .modem = true, .irPhone = true},
      2u << 20, 0, 8u << 20, 8u << 20, DisplayMode::mode_160x160, 1u << 1, false,
      DeviceNorLayout5::any, 0, 0, false, 0, 0,
-     {false, "palm-wireless", 160, 160, 60, 55, "Date Book|Address|To Do List|Memo Pad",
+     {true, "palm-wireless", 160, 160, 60, 55, "Date Book|Address|To Do List|Memo Pad",
       "up|down|app1|app2|app3|app4|power|antenna", -1, -1, -1, -1, false, false, false, "", "iii"},
      0, 0, 20054016},
     {deviceTypePalmI705, "palm-i705", "Palm i705", DeviceGroup5::palmClassic, 200201,
-     DeviceCohort5::vz68k, DeviceSupport5::staged, DeviceDetect5::romHeader68k, 0x70616c6d, 0x736b7977,
+     DeviceCohort5::vz68k, DeviceSupport5::desktop, DeviceDetect5::romHeader68k, 0x70616c6d, 0x736b7977,
      DeviceBoard5::vz328, DeviceArt::palmI705,
      {.network = false, .keyboard = false, .serial = true, .usb = true, .fastAudio = false,
-      .infrared = true, .bluetooth = false, .sound = true, .irPhone = true, .ledColours = 3, .vibrate = true},
+      .infrared = true, .bluetooth = false, .sound = true, .modem = true, .irPhone = true, .ledColours = 3, .vibrate = true},
      4u << 20, 0, 8u << 20, 8u << 20, DisplayMode::mode_160x160, 1u << 1, false,
      DeviceNorLayout5::any, 0, 0, false, 32u << 20, 2ull << 30,
-     {false, "palm-wireless", 160, 160, 60, 58, "Date Book|Address|Web|MultiMail",
+     {true, "palm-wireless", 160, 160, 60, 58, "Date Book|Address|Web|MultiMail",
       "up|down|app1|app2|app3|app4|power", -1, -1, -1, -1, false, true, false, "", "iii"},
      0, 0, 33161216},
     {deviceTypeAcerS11, "acer-s11", "Acer s11", DeviceGroup5::palmClassic, 200203,
@@ -1953,6 +1953,7 @@ inline uint64_t deviceProfileSupportedHardware5(const DeviceProfile5& p) {
            bit(palmOs && caps.keyboard && caps.infrared && !hhe && !deviceTypeIsDana5(p.deviceType) &&
                p.board != DeviceBoard5::pxa270Treo650 && p.deviceType != deviceTypeTreo90 &&
                !deviceTypeIsTreoPhone5(p.deviceType), DeviceHardware5::infraredKeyboard) |
+           bit(deviceTypeHasMobitex5(p.deviceType), DeviceHardware5::mobitex) |
            bit(caps.serial, DeviceHardware5::serial) |
            bit(caps.usb && p.deviceType != deviceTypeH4350, DeviceHardware5::usb) |
            bit(caps.infrared, DeviceHardware5::infrared) | bit(caps.bluetooth, DeviceHardware5::bluetooth) |
@@ -2051,8 +2052,6 @@ inline bool deviceProfileChargingEmulated5(const DeviceProfile5& p) {
 }
 inline uint64_t deviceProfilePendingHardware5(const DeviceProfile5& p) {
     uint64_t pending = p.deviceType == deviceTypeH4350 ? uint64_t(DeviceHardware5::usb) : 0;
-    if (deviceTypeHasMobitex5(p.deviceType))
-        pending |= uint64_t(DeviceHardware5::mobitex);
     if (p.deviceType == deviceTypeClieS360) pending |= uint64_t(DeviceHardware5::wiredRemote);
     if (p.deviceType == deviceTypeClieT600C || p.deviceType == deviceTypeClieT615C ||
         p.deviceType == deviceTypeClieT625C)

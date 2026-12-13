@@ -491,7 +491,8 @@ class FirmwareDetectTest {
         val wireless = File(checkNotNull(wirelessPath))
         val models = listOf("s300", "s320", "s360", "n600c", "n610c", "t600c", "t615c", "t625c", "sj22", "sl10")
             .associate { "sony-clie-$it" to File(clie, "$it.rom") } +
-            listOf("acer-s11", "trgpro").associateWith { File(other, "$it.rom") }
+            listOf("acer-s11", "trgpro").associateWith { File(other, "$it.rom") } +
+            listOf("vii", "vii-ez", "viix", "i705").associate { "palm-$it" to File(wireless, "$it.rom") }
 
         for ((id, rom) in models) {
             assertTrue(rom.name, rom.isFile)
@@ -503,12 +504,6 @@ class FirmwareDetectTest {
                 if (wrong == id || wrong == detected || id == "sony-clie-n600c" && wrong == "sony-clie-n610c") continue
                 assertNotNull("$id as $wrong", Firmware.check(checkNotNull(Device.byId(wrong)), rom, null))
             }
-        }
-        for (name in listOf("vii", "vii-ez", "viix", "i705")) {
-            val rom = File(wireless, "$name.rom")
-            assertTrue(rom.name, rom.isFile)
-            assertNull(rom.name, Firmware.detect(rom))
-            assertNotNull(rom.name, Firmware.check(checkNotNull(Device.byId("palm-iiix")), rom, null))
         }
     }
 

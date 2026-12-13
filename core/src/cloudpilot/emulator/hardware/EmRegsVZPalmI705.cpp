@@ -34,13 +34,72 @@ constexpr uint16 kButtonMap[kNumButtonRows][kNumButtonCols] = {
 
 #define hwrVZPalmI705PortMIR_SD 0x20  // (L) Infrared Shut-down (UART 2)
 
-EmRegsVZPalmI705::EmRegsVZPalmI705(void) { fSPISlaveADC = new EmSPISlaveADS784x(kChannelSet1); }
+EmRegsVZPalmI705::EmRegsVZPalmI705(void) {
+    auto* adc = new EmSPISlaveADS784x(kChannelSet1);
+    // RadioMgr converts this count to 25 C using 311 - count * 100 / 345.
+    adc->SetTemp0Count(987);
+    fSPISlaveADC = adc;
+}
 
 // ---------------------------------------------------------------------------
 //		� EmRegsVZPalmI705::~EmRegsVZPalmI705
 // ---------------------------------------------------------------------------
 
 EmRegsVZPalmI705::~EmRegsVZPalmI705(void) { delete fSPISlaveADC; }
+
+void EmRegsVZPalmI705::Initialize() {
+    VZ::Initialize();
+    EmHAL::AddCycleConsumer(CycleRadio, this);
+}
+
+void EmRegsVZPalmI705::Dispose() {
+    EmHAL::RemoveCycleConsumer(CycleRadio, this);
+    VZ::Dispose();
+}
+
+void EmRegsVZPalmI705::CycleRadio(void* context, uint64 cycles, bool) {
+    auto* board = static_cast<EmRegsVZPalmI705*>(context);
+    if (board->mobitex.AdvancePll(cycles)) board->UpdateRadioInterrupt();
+}
+
+void EmRegsVZPalmI705::Reset(Bool hardwareReset) {
+    VZ::Reset(hardwareReset);
+    mobitex.Reset();
+}
+
+void EmRegsVZPalmI705::Save(Savestate<ChunkType>& savestate) {
+    EMPalmVZWithSD<EmRegsVZ>::Save(savestate);
+    mobitex.Save(savestate);
+}
+
+void EmRegsVZPalmI705::Save(SavestateProbe<ChunkType>& savestate) {
+    EMPalmVZWithSD<EmRegsVZ>::Save(savestate);
+    mobitex.Save(savestate);
+}
+
+void EmRegsVZPalmI705::Load(SavestateLoader<ChunkType>& loader) {
+    EMPalmVZWithSD<EmRegsVZ>::Load(loader);
+    mobitex.Load(loader);
+}
+
+void EmRegsVZPalmI705::CycleSlowly(Bool sleeping) {
+    VZ::CycleSlowly(sleeping);
+    mobitex.CycleSlowly(true);
+    UpdateRadioInterrupt();
+}
+
+void EmRegsVZPalmI705::UpdateRadioInterrupt() {
+    const bool asserted = mobitex.InterruptAsserted();
+    if (!mobitex.SetInterruptLine(asserted)) return;
+
+    uint16 pending = READ_REGISTER(intPendingHi);
+    if (asserted)
+        pending |= hwrVZ328IntHiIRQ6;
+    else if (!(READ_REGISTER(intControl) & hwrVZ328IntCtlEdge6))
+        pending &= ~hwrVZ328IntHiIRQ6;
+    _put_reg(&f68VZ328Regs.intPendingHi, pending);
+    UpdateInterrupts();
+}
 
 // ---------------------------------------------------------------------------
 //		� EmRegsVZPalmI705::GetLCDScreenOn
@@ -124,6 +183,7 @@ Bool EmRegsVZPalmI705::GetVibrateOn(void) {
 uint8 EmRegsVZPalmI705::GetPortInputValue(int port) {
     uint8 result = VZ::GetPortInputValue(port);
     if (port == 'K' && !gBattery.ChargeInProgress()) result |= 0x04;
+    if (port == 'E' && mobitex.ReadyPin()) result |= 0x20;
     return result;
 }
 
@@ -135,6 +195,7 @@ uint8 EmRegsVZPalmI705::GetPortInputValue(int port) {
 
 uint8 EmRegsVZPalmI705::GetPortInternalValue(int port) {
     uint8 result = VZ::GetPortInternalValue(port);
+    if (port == 'E' && mobitex.ReadyPin()) result |= 0x20;
 
     if (port == 'D') {
         // Make sure that hwrVZPortDPowerFail is set.  If it's clear,
@@ -177,6 +238,7 @@ void EmRegsVZPalmI705::GetKeyInfo(int* numRows, int* numCols, uint16* keyMap, Bo
 // ---------------------------------------------------------------------------
 
 EmSPISlave* EmRegsVZPalmI705::GetSPI2Slave(void) {
+    if (mobitex.Ready() && (READ_REGISTER(spiMasterControl) & 0x000f) == 7) return &mobitex;
     if ((READ_REGISTER(portGData) & hwrVZPalmI705PortGADC_CS_N) == 0) {
         return fSPISlaveADC;
     }

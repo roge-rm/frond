@@ -42,6 +42,11 @@ SOURCE_CXX = 						\
 	radio/MessagingRouter.cpp \
 	radio/MmsService.cpp \
 	radio/MmsWap.cpp \
+	radio/PalmNetCml.cpp \
+	radio/PalmNetMail.cpp \
+	radio/PalmNetMailHost.cpp \
+	radio/PalmNetMultiMail.cpp \
+	radio/PalmNetMailMessage.cpp \
 	radio/CdmaModem.cpp \
 	radio/GsmModem.cpp \
 	radio/SmsPdu.cpp \

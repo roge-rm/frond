@@ -44,9 +44,9 @@ class DevicePickerTest {
             Device.ZAURUS_C3200_ID), ids("Sharp"))
         assertEquals(
             listOf("pilot-1000", "pilot-5000", "pilot-professional", "pilot-personal",
-                "pilot-2mb-upgrade", "pilot-original-2mb-upgrade", "palm-iii", "palm-iiix", "palm-v", "palm-iiie",
-                "palm-vx", "trgpro", "palm-iiixe", "palm-iiic", "palm-m100", "palm-m105", "palm-m500", "palm-m505",
-                "palm-m125", "palm-m515", "palm-m130", "acer-s11", "palm-m520"),
+                "pilot-2mb-upgrade", "pilot-original-2mb-upgrade", "palm-iii", "palm-iiix", "palm-v", "palm-vii", "palm-vii-ez", "palm-iiie",
+                "palm-vx", "trgpro", "palm-iiixe", "palm-iiic", "palm-m100", "palm-viix", "palm-m105", "palm-m500", "palm-m505",
+                "palm-m125", "palm-i705", "palm-m515", "palm-m130", "acer-s11", "palm-m520"),
             ids("Palm classic"),
         )
         assertEquals(

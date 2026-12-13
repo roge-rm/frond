@@ -570,13 +570,12 @@ object Firmware {
         val company = if (version >= 5) be32(0x7e) else 0L
         val hal = if (version >= 5) be32(0x82) else 0L
         val header = Rom68kInfo(hasHeader = true)
-        // The Palm VII EZ and VIIx share the older Palm card fields. Keep their radio ROMs
-        // out of the generic EZ selection until their own profiles are available.
+        val upstream = upstream68kModel(file, size, h, version, flags)
+        if (upstream != null) return@use Rom68kInfo(devices.firstOrNull { it.id == upstream && it.norSize == size }, true)
+        // Keep an unrecognised wireless ROM out of the generic EZ picker.
         if (version == 4 && flags == 0x20 && reset == 0x10c002a2L && size == 0x200000L &&
             cardBytes == 0x4000L && (be32(0x68) and 0xfffffL) == 0x10000L &&
             hasText(file, size, "RAM NetIF".toByteArray(Charsets.US_ASCII))) return@use header
-        val upstream = upstream68kModel(file, size, h, version, flags)
-        if (upstream != null) return@use Rom68kInfo(devices.firstOrNull { it.id == upstream && it.norSize == size }, true)
         val handspring = "Handspring, Inc.\u0000".toByteArray(Charsets.US_ASCII)
         if (h.copyOfRange(0x30, 0x30 + handspring.size).contentEquals(handspring)) {
             val id = HandspringRom.identify(rom.path)
@@ -718,10 +717,22 @@ object Firmware {
                     else -> Unit
                 }
                 0x61636572L -> if (word(card, 0x82) == 0x6d6f6d6fL) return "acer-s11"
+                0x70616c6dL -> if (word(card, 0x82) == 0x736b7977L) return "palm-i705"
                 else -> Unit
             }
         }
-        if (version != 4 || flags != 0x20) return null
+        if (version != 4) return null
+        if (second != null && address == 0x10000L && size == 0x200000L &&
+            text(card, 0x30, "Palm Computing") && word(first, 4) == 0x10c002a2L &&
+            word(first, 0x6c) == 0x4000L && word(card, 0x6c) == 0x1f0000L) {
+            return when (word(card, 0x0c)) {
+                0x00030010L -> if (flags == 0x10) "palm-vii" else null
+                0x00030020L -> if (flags == 0x20) "palm-vii-ez" else null
+                0x00040020L -> if (flags == 0x20) "palm-viix" else null
+                else -> null
+            }
+        }
+        if (flags != 0x20) return null
         return when {
             second != null && text(card, 0x30, "TRG Products") -> "trgpro"
             text(card, 0x30, "SONY Corporation0101") -> "sony-clie-s300"
@@ -756,7 +767,7 @@ object Firmware {
     private val groupA68kIds = setOf(
         "sony-clie-s300", "sony-clie-s320", "sony-clie-s360", "sony-clie-n600c", "sony-clie-n610c",
         "sony-clie-t600c", "sony-clie-t615c", "sony-clie-t625c", "sony-clie-sj22", "sony-clie-sl10",
-        "acer-s11", "trgpro",
+        "acer-s11", "trgpro", "palm-vii", "palm-vii-ez", "palm-viix", "palm-i705",
     )
 
     private fun isEz(device: Device) = device.cohort == "ez68k-rom" &&

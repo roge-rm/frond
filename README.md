@@ -63,7 +63,7 @@ Frond runs old PDAs on your computer or phone, for their apps and games or for w
 - **Psion EPOC:** Revo, Revo Plus (Diamond Mako) and Revo 618c, Series 5, Series 5mx and 5mx Pro, Ericsson MC218, Oregon Osaris, Geofox One, Series 7, netBook and netPad.
 - **Sharp Zaurus:** SL-C1000, SL-C3000, SL-C3100 and SL-C3200.
 
-The Palm VII, VII EZ, VIIx and i705 are still in development. See [68k Palm device notes](doc/using-frond.md#additional-68k-palm-devices).
+The Palm VII, VII EZ, VIIx and i705 support Mobitex and Palm.Net. See [68k Palm device notes](doc/using-frond.md#additional-68k-palm-devices).
 
 What each device supports is in [Devices](doc/using-frond.md#devices) and [Availability and limits](doc/using-frond.md#availability-and-limits).
 

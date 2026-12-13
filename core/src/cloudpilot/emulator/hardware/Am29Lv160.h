@@ -4,8 +4,8 @@
 #include <cstdint>
 #include <cstring>
 
-// AMD Am29LV bottom-boot parts in x16 mode. Command addresses are word addresses.
-template <unsigned Size, uint16_t Id>
+// AMD-compatible bottom-boot parts in x16 mode. Command addresses are word addresses.
+template <unsigned Size, uint16_t Id, uint16_t Manufacturer = 1>
 class Am29LvBottomBoot {
    public:
     static constexpr unsigned kSize = Size;
@@ -22,7 +22,7 @@ class Am29LvBottomBoot {
         switch (state) {
             case State::id:
                 switch (word & 0xff) {
-                    case 0: value = 0x0001; break;
+                    case 0: value = Manufacturer; break;
                     case 1: value = Id; break;
                     case 2: value = 0x0000; break;
                     default: value = 0xffff; break;
@@ -117,10 +117,12 @@ class Am29LvBottomBoot {
 
    private:
     void EraseSector(unsigned address, uint16_t* words) {
-        // Bottom boot block has 16, 8, 8 and 32 KiB sectors, then 64 KiB sectors.
-        const unsigned size = address < 0x4000 ? 0x4000 :
-                              address < 0x8000 ? 0x2000 :
-                              address < 0x10000 ? 0x8000 : 0x10000;
+        // The 4 MiB part has eight 8 KiB bottom sectors.
+        const unsigned size =
+            Size == (4u << 20) ? (address < 0x10000 ? 0x2000 : 0x10000) :
+            address < 0x4000 ? 0x4000 :
+            address < 0x8000 ? 0x2000 :
+            address < 0x10000 ? 0x8000 : 0x10000;
         std::memset(words + (address & ~(size - 1)) / 2, 0xff, size);
         dirty = true;
     }
@@ -130,11 +132,18 @@ class Am29LvBottomBoot {
         constexpr uint8_t geometry[] = {
             'Q', 'R', 'Y', 2, 0, 0x40, 0, 0, 0, 0, 0,
             0x27, 0x36, 0, 0, 4, 0, 10, 0, 5, 0, 4, 0,
-            Size == (1u << 20) ? 20 : 21, 2, 0, 0, 0, 4,
+            Size == (1u << 20) ? 20 : Size == (2u << 20) ? 21 : 22,
+            2, 0, 0, 0, Size == (4u << 20) ? 2 : 4,
             0, 0, 0x40, 0, 1, 0, 0x20, 0, 0, 0, 0x80, 0, uint8_t((Size >> 16) - 2), 0, 0, 1
         };
         // Immediate erases, with no sector protection or suspend window.
         constexpr uint8_t extended[] = {'P', 'R', 'I', '1', '0', 0, 0, 0, 0, 0, 0, 0, 0};
+        if constexpr (Size == (4u << 20)) {
+            constexpr uint8_t eraseRegions[] = {7, 0, 0x20, 0, 62, 0, 0, 1};
+            if (word >= 0x2d && word < 0x2d + sizeof(eraseRegions))
+                return eraseRegions[word - 0x2d];
+            if (word >= 0x2d + sizeof(eraseRegions) && word < 0x40) return 0;
+        }
         if (word >= 0x10 && word < 0x10 + sizeof(geometry)) return geometry[word - 0x10];
         if (word >= 0x40 && word < 0x40 + sizeof(extended)) return extended[word - 0x40];
         return 0;
@@ -143,5 +152,6 @@ class Am29LvBottomBoot {
 
 using Am29Lv800 = Am29LvBottomBoot<1u << 20, 0x225b>;
 using Am29Lv160 = Am29LvBottomBoot<2u << 20, 0x2249>;
+using Mbm29Dl323 = Am29LvBottomBoot<4u << 20, 0x2253, 4>;
 
 #endif

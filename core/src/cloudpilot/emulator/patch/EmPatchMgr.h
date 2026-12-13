@@ -38,6 +38,7 @@ class EmPatchMgr {
     static void Load(SavestateLoader<ChunkType>& loader);
 
     static CallROMType HandleSystemCall(const SystemCallContext&);
+    static void EnablePalmNetSecurity(bool enable);
 
     static void HandleInstructionBreak(void);
     static void InstallInstructionBreaks(void);

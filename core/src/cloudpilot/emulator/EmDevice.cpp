@@ -1175,15 +1175,19 @@ void EmDevice::CreateRegs(void) const {
             EmBankRegs::AddSubBank(new EmRegs328PalmVII);
             break;
 
-        case kDevicePalmVIIEZ:
-            EmBankRegs::AddSubBank(new EmPalmVIIEZAntenna<EmRegsEZPalmVII>);
-            EmBankRegs::AddSubBank(new EmRegsPLDPalmVIIEZ);
+        case kDevicePalmVIIEZ: {
+            auto* board = new EmPalmVIIEZAntenna<EmRegsEZPalmVII>(EmMobitexLink::Board::palmVIIEZ);
+            EmBankRegs::AddSubBank(board);
+            EmBankRegs::AddSubBank(new EmRegsPLDPalmVIIEZ(board->GetMobitexLink()));
             break;
+        }
 
-        case kDevicePalmVIIx:
-            EmBankRegs::AddSubBank(new EmPalmVIIEZAntenna<EmRegsEZPalmVIIx>);
-            EmBankRegs::AddSubBank(new EmRegsPLDPalmVIIEZ);
+        case kDevicePalmVIIx: {
+            auto* board = new EmPalmVIIEZAntenna<EmRegsEZPalmVIIx>(EmMobitexLink::Board::palmVIIx);
+            EmBankRegs::AddSubBank(board);
+            EmBankRegs::AddSubBank(new EmRegsPLDPalmVIIEZ(board->GetMobitexLink()));
             break;
+        }
 
         case kDevicePalmM105:
         case kDevicePalmM100:
@@ -1285,7 +1289,7 @@ void EmDevice::CreateRegs(void) const {
 
         case kDevicePalmI705: {
             auto* board = new EmRegsVZPalmI705;
-            auto* pld = new EmRegsPLDPalmI705(0x11000000);
+            auto* pld = new EmRegsPLDPalmI705(0x11000000, board->GetMobitexLink());
             auto* usb = new EmRegsUsbD12(0x1f000000);
             usb->onInterrupt = [board, pld](bool asserted) {
                 pld->SetUsbInterrupt(asserted);
@@ -1646,6 +1650,11 @@ long EmDevice::HardwareID(void) const {
 }
 
 bool EmDevice::HasGordonCard() const { return fDeviceID == kDevicePalmPilotGordon || fDeviceID == kDevicePilotGordon; }
+
+bool EmDevice::HasMobitexFlash() const {
+    return fDeviceID == kDevicePalmVII || fDeviceID == kDevicePalmVIIEZ ||
+           fDeviceID == kDevicePalmVIIx || fDeviceID == kDevicePalmI705;
+}
 
 bool EmDevice::HasSpringboard() const {
     switch (fDeviceID) {

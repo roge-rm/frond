@@ -31,6 +31,7 @@
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:allowBackup="false"
+        android:networkSecurityConfig="@xml/frond_network_security"
         android:theme="@style/Theme.Frond"
         android:enableOnBackInvokedCallback="true"
         android:hardwareAccelerated="true">

@@ -14,7 +14,11 @@
 #include "EmRegsPLDPalmVIIEZ.h"
 
 #include "EmCommon.h"
-#include "EmHAL.h"  // EmHAL::GetSerialPortOn
+#include "EmHAL.h"
+#include "EmMobitexLink.h"
+#include "savestate/Savestate.h"
+#include "savestate/SavestateLoader.h"
+#include "savestate/SavestateProbe.h"
 
 #define NON_PORTABLE
 #include "EZSumo/IncsPrv/HardwareEZ.h"  // hwrJerryPldBase, hwrJerryPld232Enable
@@ -36,7 +40,7 @@
 //		� EmRegsPLDPalmVIIEZ::EmRegsPLDPalmVIIEZ
 // ---------------------------------------------------------------------------
 
-EmRegsPLDPalmVIIEZ::EmRegsPLDPalmVIIEZ(void) {}
+EmRegsPLDPalmVIIEZ::EmRegsPLDPalmVIIEZ(EmMobitexLink& mobitex) : mobitex(mobitex) {}
 
 // ---------------------------------------------------------------------------
 //		� EmRegsPLDPalmVIIEZ::~EmRegsPLDPalmVIIEZ
@@ -68,12 +72,43 @@ void EmRegsPLDPalmVIIEZ::Reset(Bool hardwareReset) {
 
 void EmRegsPLDPalmVIIEZ::Dispose(void) { EmRegs::Dispose(); }
 
+template <typename State>
+void EmRegsPLDPalmVIIEZ::SavePld(State& savestate) {
+    auto* chunk = savestate.GetChunk(ChunkType::regsPalmVIIEZPld);
+    if (!chunk) return;
+    chunk->Put32(1);
+    chunk->PutBuffer(fRegs.GetPtr(), fRegs.GetSize());
+}
+
+void EmRegsPLDPalmVIIEZ::Save(Savestate<ChunkType>& savestate) { SavePld(savestate); }
+void EmRegsPLDPalmVIIEZ::Save(SavestateProbe<ChunkType>& savestate) { SavePld(savestate); }
+
+void EmRegsPLDPalmVIIEZ::Load(SavestateLoader<ChunkType>& loader) {
+    if (!loader.HasChunk(ChunkType::regsPalmVIIEZPld)) {
+        memset(fRegs.GetPtr(), 0, fRegs.GetSize());
+        return;
+    }
+    auto* chunk = loader.GetChunk(ChunkType::regsPalmVIIEZPld);
+    if (!chunk || chunk->Get32() != 1) {
+        loader.NotifyError();
+        return;
+    }
+    chunk->GetBuffer(fRegs.GetPtr(), fRegs.GetSize());
+    if (!chunk->IsAtEnd()) loader.NotifyError();
+}
+
 // ---------------------------------------------------------------------------
-//		� EmRegsPLDPalmVIIEZ::GetSerialPortOn
+//		� EmRegsPLDPalmVIIEZ::GetLineDriverState
 // ---------------------------------------------------------------------------
 
-Bool EmRegsPLDPalmVIIEZ::GetSerialPortOn(int /*uartNum*/) {
+Bool EmRegsPLDPalmVIIEZ::GetLineDriverState(EmUARTDeviceType type) {
+    if (type != kUARTSerial) return EmHALHandler::GetLineDriverState(type);
     return (fRegs.rs232Shdn & hwrJerryPld232Enable) != 0;
+}
+
+EmUARTDeviceType EmRegsPLDPalmVIIEZ::GetUARTDevice(int uartNum) {
+    if (GetLineDriverState(kUARTSerial)) return kUARTSerial;
+    return EmHALHandler::GetUARTDevice(uartNum);
 }
 
 // ---------------------------------------------------------------------------
@@ -87,15 +122,15 @@ void EmRegsPLDPalmVIIEZ::SetSubBankHandlers(void) {
 
     // Now add standard/specialized handers for the defined registers.
 
-    INSTALL_HANDLER(StdReadBE, StdWriteBE, dspOn);
+    INSTALL_HANDLER(StdReadBE, mobitexWrite, dspOn);
     INSTALL_HANDLER(StdReadBE, StdWriteBE, chargeOn);
     INSTALL_HANDLER(StdReadBE, StdWriteBE, refOn);
-    INSTALL_HANDLER(StdReadBE, StdWriteBE, pipaBiasEnable);
-    INSTALL_HANDLER(StdReadBE, StdWriteBE, dspReset);
-    INSTALL_HANDLER(StdReadBE, StdWriteBE, ezToDsl);
+    INSTALL_HANDLER(StdReadBE, mobitexWrite, pipaBiasEnable);
+    INSTALL_HANDLER(StdReadBE, mobitexWrite, dspReset);
+    INSTALL_HANDLER(StdReadBE, mobitexWrite, ezToDsl);
     INSTALL_HANDLER(StdReadBE, rs232ShdnWrite, rs232Shdn);
     INSTALL_HANDLER(StdReadBE, StdWriteBE, spareOut);
-    INSTALL_HANDLER(StdReadBE, StdWriteBE, dTo3Sln);
+    INSTALL_HANDLER(mobitexReadyRead, StdWriteBE, dTo3Sln);
     INSTALL_HANDLER(iXtrnl2Read, StdWriteBE, iXtrnl2);
 }
 
@@ -118,6 +153,28 @@ emuptr EmRegsPLDPalmVIIEZ::GetAddressStart(void) { return hwrJerryPldBase; }
 // ---------------------------------------------------------------------------
 
 uint32 EmRegsPLDPalmVIIEZ::GetAddressRange(void) { return fRegs.GetSize(); }
+
+void EmRegsPLDPalmVIIEZ::mobitexWrite(emuptr address, int size, uint32 value) {
+    StdWriteBE(address, size, value);
+
+    if (address == db_addressof(dspOn))
+        mobitex.SetPower((fRegs.dspOn & 0x80) != 0);
+    else if (address == db_addressof(dspReset))
+        mobitex.SetReset((fRegs.dspReset & 0x80) != 0);
+    else if (address == db_addressof(ezToDsl))
+        mobitex.SetRequest((fRegs.ezToDsl & 0x80) != 0);
+    else if (address == db_addressof(pipaBiasEnable))
+        mobitex.SetNiCdSense((fRegs.pipaBiasEnable & 0x80) != 0);
+}
+
+uint32 EmRegsPLDPalmVIIEZ::mobitexReadyRead(emuptr address, int size) {
+    uint32 value = StdReadBE(address, size);
+    if (size >= 2 || (address & 1)) {
+        value &= ~0x80;
+        if (mobitex.ReadyPin()) value |= 0x80;
+    }
+    return value;
+}
 
 // ---------------------------------------------------------------------------
 //		� EmRegsPLDPalmVIIEZ::rs232ShdnWrite

@@ -100,7 +100,7 @@ What each device has, and what isn't done yet, is in [Availability and limits](#
 
 ### Additional 68k Palm devices
 
-These models run in `frond-68k` with the Exact engine. Both apps offer the CLIÉs, Acer s11 and TRGpro. The Palm VII, VII EZ, VIIx and i705 need Mobitex before they appear in the device pickers.
+These models run in `frond-68k` with the Exact engine. Both apps offer these models.
 
 | Device | Palm OS | Screen | Storage | Sound | Links |
 |---|---|---|---|---|---|
@@ -112,13 +112,21 @@ These models run in `frond-68k` with the Exact engine. Both apps offer the CLIÉ
 | Sony CLIÉ SL10 | 4.1 | 320×320 grey | Memory Stick | piezo | IR, serial, USB |
 | Acer s11 | 4.1.2 | 160×160 grey | Memory Stick | piezo, MP3 playback and recording | IR, serial, USB |
 | TRGpro | 3.5 | 160×160 grey | CompactFlash | piezo | IR, serial |
-| Palm VII and VII EZ | 3.2 | 160×160 grey | | piezo | IR, serial |
-| Palm VIIx | 3.5 | 160×160 grey | | piezo | IR, serial |
-| Palm i705 | 4.1 | 160×160 grey | SD or MMC | piezo | IR, serial, USB |
+| Palm VII and VII EZ | 3.2 | 160×160 grey | | piezo | IR, serial, Mobitex |
+| Palm VIIx | 3.5 | 160×160 grey | | piezo | IR, serial, Mobitex |
+| Palm i705 | 4.1 | 160×160 grey | SD or MMC | piezo | IR, serial, USB, Mobitex |
 
 For USB HotSync on the CLIÉ S300 and Acer s11, choose Frond's **HotSync** button to prepare the USB link. In Palm OS, set up a USB profile in **Connection** preferences, select it in the **HotSync** app and tap the HotSync icon.
 
-The three Palm VII models have a working antenna switch. Mobitex and Palm.Net are still gated. The S360 wired remote, the T6xx infrared remote and the TRGpro’s optional CompactFlash modem are unavailable. The SL10 runs on AAA cells.
+The S360 wired remote, the T6xx infrared remote and the TRGpro’s optional CompactFlash modem are unavailable. The SL10 runs on AAA cells.
+
+#### Palm.Net on the Palm VII and i705
+
+Raise the antenna on a Palm VII, VII EZ or VIIx. On the i705, turn on the radio in **Wireless** and wait for coverage. Keep the stock Palm.Net proxy in Web Clipping. Frond supplies the local Mobitex network and proxy. Open a Web Clipping app (PQA) to load a page. Frond fetches pages using the host connection and converts them for the Palm screen. Pages and links from the original service may no longer exist. HTTPS uses the host's certificate checks. On Android, cleartext HTTP is available for local loopback pages.
+
+For a serial dial-up connection, select **Modem** in Frond's serial port settings. In Palm OS Network preferences, set up a dial-up service using **Standard** on the VII and VII EZ, **Palm Modem US/Canada** on the VIIx or **PalmModem** on the i705.
+
+For VIIx iMessenger or i705 MultiMail with a Palm Wireless account selected, open **Palm.Net mail** in Frond's settings. Enter your account's IMAP and SMTP hosts, ports and users, and choose the security mode offered by your provider. Use an app password if the provider requires one. Desktop keeps passwords until you quit. Android stores them with Android Keystore. Leave the Palm's stock Palm Wireless gateway selected and send or get mail in the guest app. The bridge handles text mail.
 
 ## Firmware and machines
 

@@ -1,6 +1,7 @@
 #include "EmRegsPLDPalmI705.h"
 
 #include "EmBattery.h"
+#include "EmMobitexLink.h"
 #include "savestate/ChunkHelper.h"
 #include "savestate/Savestate.h"
 #include "savestate/SavestateLoader.h"
@@ -48,7 +49,8 @@ void EmRegsPLDPalmI705::Load(SavestateLoader<ChunkType>& state) {
 //		� EmRegsPLDPalmI705::EmRegsPLDPalmI705
 // ---------------------------------------------------------------------------
 
-EmRegsPLDPalmI705::EmRegsPLDPalmI705(emuptr baseAddr) : fBaseAddr(baseAddr) {}
+EmRegsPLDPalmI705::EmRegsPLDPalmI705(emuptr baseAddr, EmMobitexLink& mobitex)
+    : fBaseAddr(baseAddr), mobitex(mobitex) {}
 
 // ---------------------------------------------------------------------------
 //		� EmRegsPLDPalmI705::~EmRegsPLDPalmI705
@@ -93,14 +95,14 @@ void EmRegsPLDPalmI705::SetSubBankHandlers(void) {
 
     // Now add standard/specialized handers for the defined registers.
 
-    INSTALL_HANDLER(StdReadBE, StdWriteBE, todsln3);
+    INSTALL_HANDLER(StdReadBE, mobitexWrite, todsln3);
     INSTALL_HANDLER(StdReadBE, StdWriteBE, green_led);
-    INSTALL_HANDLER(StdReadBE, StdWriteBE, pin_notify_enable);
+    INSTALL_HANDLER(StdReadBE, mobitexWrite, pin_notify_enable);
     INSTALL_HANDLER(StdReadBE, StdWriteBE, red_led);
     INSTALL_HANDLER(acPowerRead, StdWriteBE, acpr);
     INSTALL_HANDLER(low_battRead, StdWriteBE, low_batt);
-    INSTALL_HANDLER(StdReadBE, StdWriteBE, dto3svc_irq);
-    INSTALL_HANDLER(StdReadBE, StdWriteBE, dsp_irq_enable);
+    INSTALL_HANDLER(mobitexPendingRead, StdWriteBE, dto3svc_irq);
+    INSTALL_HANDLER(StdReadBE, mobitexWrite, dsp_irq_enable);
     INSTALL_HANDLER(StdReadBE, StdWriteBE, dsp_irq_polarity);
     INSTALL_HANDLER(StdReadBE, StdWriteBE, charging_in_progress);
     INSTALL_HANDLER(StdReadBE, StdWriteBE, charging_in_prog2);
@@ -135,6 +137,25 @@ emuptr EmRegsPLDPalmI705::GetAddressStart(void) { return fBaseAddr; }
 // ---------------------------------------------------------------------------
 
 uint32 EmRegsPLDPalmI705::GetAddressRange(void) { return fRegs.GetSize(); }
+
+void EmRegsPLDPalmI705::mobitexWrite(emuptr address, int size, uint32 value) {
+    StdWriteBE(address, size, value);
+    if ((address & ~1u) == db_addressof(todsln3))
+        mobitex.SetRequest((fRegs.todsln3 & 0x80) == 0);
+    else if ((address & ~1u) == db_addressof(pin_notify_enable))
+        mobitex.SetPower((fRegs.pin_notify_enable & 0x80) != 0);
+    else if ((address & ~1u) == db_addressof(dsp_irq_enable))
+        mobitex.SetInterruptMasked((fRegs.dsp_irq_enable & 0x80) != 0);
+}
+
+uint32 EmRegsPLDPalmI705::mobitexPendingRead(emuptr address, int size) {
+    uint32 value = StdReadBE(address, size);
+    if (size >= 2 || (address & 1)) {
+        value &= ~0x80;
+        if (mobitex.HasByte()) value |= 0x80;
+    }
+    return value;
+}
 
 // ---------------------------------------------------------------------------
 //		� EmRegsPLDPalmI705::low_battRead

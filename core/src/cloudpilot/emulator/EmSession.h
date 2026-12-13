@@ -73,6 +73,7 @@ class EmSession {
 
     void SetHotsyncUserName(string hotsyncUserName);
 
+    EmEvent<uint32> onClockRateChange;
     void SetClockFactor(double clockFactor);
     uint32 GetClocksPerSecond() const { return clocksPerSecond; }
     uint64 GetSystemCycles() const { return systemCycles; }
@@ -158,7 +159,7 @@ class EmSession {
     uint64 dateCheckedAt{0};
     uint32 lastDate{0};
 
-    uint32 clocksPerSecond;
+    uint32 clocksPerSecond{0};
 
     bool holdingBootKeys;
     ResetType bootKeysType;

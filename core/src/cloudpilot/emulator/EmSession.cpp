@@ -588,7 +588,10 @@ void EmSession::SetClockFactor(double clockFactor) {
 }
 
 void EmSession::RecalculateClocksPerSecond() {
-    clocksPerSecond = EmHAL::GetSystemClockFrequency() * (clockFactor * DEFAULT_CLOCK_FACTOR);
+    const uint32 rate = EmHAL::GetSystemClockFrequency() * (clockFactor * DEFAULT_CLOCK_FACTOR);
+    if (rate == clocksPerSecond) return;
+    clocksPerSecond = rate;
+    onClockRateChange.Dispatch(rate);
 }
 
 void EmSession::CheckDayForRollover() {

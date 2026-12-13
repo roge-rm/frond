@@ -4,9 +4,11 @@
 #include "EmPalmStructs.h"  // EmProxyHwrPalmI705PLDType
 #include "EmRegsVZ.h"
 
+class EmMobitexLink;
+
 class EmRegsPLDPalmI705 : public EmRegs, public EmHALHandler {
    public:
-    EmRegsPLDPalmI705(emuptr);
+    EmRegsPLDPalmI705(emuptr baseAddr, EmMobitexLink& mobitex);
     virtual ~EmRegsPLDPalmI705(void);
 
     void SetUsbCradle(bool attached) { usbCradleAttached = attached; }
@@ -29,12 +31,15 @@ class EmRegsPLDPalmI705 : public EmRegs, public EmHALHandler {
    private:
     template <typename State>
     void SaveRegisters(State& state);
+    void mobitexWrite(emuptr address, int size, uint32 value);
+    uint32 mobitexPendingRead(emuptr address, int size);
     uint32 acPowerRead(emuptr address, int size);
     uint32 low_battRead(emuptr address, int size);
     uint32 usb_intRead(emuptr address, int size);
     uint32 bullet_detRead(emuptr address, int size);
 
     emuptr fBaseAddr;
+    EmMobitexLink& mobitex;
     EmProxyHwrPalmI705PLDType fRegs;
     bool usbCradleAttached{false};
     bool usbInterruptAsserted{false};
