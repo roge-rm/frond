@@ -313,7 +313,7 @@ endif
 # debug info took a quarter of their build time. make DEBUG_CPU=1 gives them the full -g.
 CPU_OBJECTS := $(addprefix $(BUILDDIR_NATIVE)/uarm/,CPU.o CPU_cost.o CPU_jit.o CPU_exec_mmu.o CPU_exec_arm920t.o \
 	CPU_exec_arm710t.o CPU_exec_arm925t.o CPU_exec_arm926.o)
-ifndef DEBUG_CPU
+ifneq ($(DEBUG_CPU),1)
 $(filter %/CPU_jit.o %/CPU_exec_mmu.o %/CPU_exec_arm920t.o %/CPU_exec_arm710t.o %/CPU_exec_arm925t.o \
 	%/CPU_exec_arm926.o,$(CPU_OBJECTS)): CXXFLAGS_NATIVE := $(patsubst -g,-g1,$(CXXFLAGS_NATIVE))
 endif
