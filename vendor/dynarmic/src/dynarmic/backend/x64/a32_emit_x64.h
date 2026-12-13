@@ -45,6 +45,8 @@ struct A32EmitContext final : public EmitContext {
     bool frond_checked = false;
     // Frond: the write buffer store thunk (A32EmitX64::GenFrondStoreThunk), null for none.
     const void* frond_store_thunk = nullptr;
+    // Frond: the lite cost model's load thunk (A32EmitX64::GenFrondLoadThunk), null for none.
+    const void* frond_load_thunk = nullptr;
     // Frond: bytes of this block's store thunk calls (BlockOfCode::FrondExtra).
     size_t frond_stub_bytes = 0;
     // Frond: the checked block's entries before its later instructions (EmitA32FrondCheckCycles).
@@ -111,6 +113,9 @@ protected:
     // Frond: stores the data cache hint sends here run the write buffer model's common case.
     const void* frond_store_thunk = nullptr;
     void GenFrondStoreThunk();
+    // Frond: loads the lite cost model's hint misses go to first.
+    const void* frond_load_thunk = nullptr;
+    void GenFrondLoadThunk();
 
     const void* terminal_handler_pop_rsb_hint;
     const void* terminal_handler_fast_dispatch_hint = nullptr;

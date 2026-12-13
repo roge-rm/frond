@@ -227,6 +227,7 @@ struct Stats {
     // jitWriteProtect or a code flag.
     uint64_t writeMaps = 0, writeProtects = 0;
     uint64_t wordMaps = 0;  // read-only code page entries given their store word mask (frond_write_words)
+    uint64_t hintWordMaps = 0;  // XScale read-only entries given a store word mask (frond_hint_write_words)
 #ifdef FROND_GUEST_MEMORY_PLATFORM
     JitFastmemArenaStats arena;
 #endif
@@ -290,7 +291,7 @@ struct Stats {
                 "jit: codePages %llu unwatched %llu pagesWritten %llu mapChecks %llu mapChanged %llu "
                 "unwatchedDropped %llu fetchDropped %llu msrCpsr %llu writeMaps %llu writeProtects %llu cp15 %llu "
                 "cp15User %llu icacheLine %llu privSwitches %llu swi %llu msrCpsrInterpret %llu msrCpsrInPlace %llu "
-                "cp15Kernel %llu abortData %llu abortFetch %llu wordMaps %llu\n",
+                "cp15Kernel %llu abortData %llu abortFetch %llu wordMaps %llu hintWordMaps %llu\n",
                 (unsigned long long)codePages, (unsigned long long)unwatched, (unsigned long long)pagesWritten,
                 (unsigned long long)mapChecks, (unsigned long long)mapChanged, (unsigned long long)unwatchedDropped,
                 (unsigned long long)fetchDropped,
@@ -298,7 +299,7 @@ struct Stats {
                 (unsigned long long)cp15, (unsigned long long)cp15User, (unsigned long long)icacheLine,
                 (unsigned long long)privSwitches, (unsigned long long)swi, (unsigned long long)psrInterpret,
                 (unsigned long long)psrInPlace, (unsigned long long)cp15Kernel, (unsigned long long)abortData,
-                (unsigned long long)abortFetch, (unsigned long long)wordMaps);
+                (unsigned long long)abortFetch, (unsigned long long)wordMaps, (unsigned long long)hintWordMaps);
         if (hleClears || hleRestores || hleFallbacks || hleAborts)
             fprintf(stderr, "jit: wince hle clears %llu (empty %llu) restores %llu aborts %llu fallbacks %llu\n",
                     (unsigned long long)hleClears, (unsigned long long)hleClearsEmpty,
@@ -936,6 +937,23 @@ struct Env final : public A32::UserCallbacks {
     // FROND_JIT_NO_STORE_WORDS=1.
     WordTable *writeWords = nullptr;
 
+    // XScale with the cost hint (the fork's frond_hint_write_words): a read-only entry of a plain RAM page whose 1 KB
+    // subpages don't all take stores may point at a store word mask (cpuJitSubpagedStoreWords), and generated code
+    // then makes a store the hint let through (a hit, or one the store thunk took and charged) to a clear word
+    // itself; everything else still goes to the callbacks, which charge it. Set by Write after a store the MMU
+    // allowed (MapHintWords), cleared with every change of the page's entry (SetPage), when the domain loses its
+    // write rights (CheckDomain) and when a line of the host page gets a code or table flag (ProtectHost,
+    // Protect), to be made again at the next store there. Masks are kept by host page and allowed subpages.
+    WordTable *hintWords = nullptr;
+    std::unordered_map<uintptr_t, std::unique_ptr<uint64_t[]>> hintMasks;
+    std::unordered_map<const uint8_t *, std::vector<uint32_t>> hintPages;  // pages given a mask, by host page
+    void DropHintWords(const uint8_t *host) {
+        const auto it = hintPages.find(host);
+        if (it == hintPages.end()) return;
+        for (uint32_t page : it->second) (*hintWords)[page] = nullptr;
+        hintPages.erase(it);
+    }
+
 #ifdef __aarch64__
     // arm64 generated code reads these instead (the fork's frond_read_page_table and frond_write_page_table):
     // the host page less the guest page for loads, and for stores where the entry is writable, null otherwise.
@@ -949,6 +967,7 @@ struct Env final : public A32::UserCallbacks {
         if (entry && page >> 8 < wordHides.size()) NoteLive(page);
         if (entry && !(uintptr_t(entry) & 1) && !fresh) DomainGains(page);
         if (writeWords) (*writeWords)[page] = nullptr;
+        if (hintWords) (*hintWords)[page] = nullptr;
 #ifdef __aarch64__
         const uintptr_t host = uintptr_t(entry) & ~uintptr_t(1), offset = uintptr_t(page) << 12;
         (*readPages)[page] = entry ? (uint8_t *)(host - offset) : nullptr;
@@ -987,6 +1006,7 @@ struct Env final : public A32::UserCallbacks {
 #endif
 
     void ProtectHost(uint8_t *host) {
+        if (hintWords) DropHintWords(host);
         const auto it = writable.find(host);
         if (it == writable.end()) return;
         for (uint32_t page : it->second) {
@@ -998,6 +1018,15 @@ struct Env final : public A32::UserCallbacks {
     }
 
     void Protect(const uint8_t *host, uint32_t size) {
+        if (hintWords)
+            for (auto it = hintPages.begin(); it != hintPages.end();) {
+                if (it->first + 0x1000 > host && it->first < host + size) {
+                    for (uint32_t page : it->second) (*hintWords)[page] = nullptr;
+                    it = hintPages.erase(it);
+                } else {
+                    ++it;
+                }
+            }
         for (auto it = writable.begin(); it != writable.end();) {
             if (it->first + 0x1000 > host && it->first < host + size) {
                 for (uint32_t page : it->second) {
@@ -3110,6 +3139,7 @@ struct Env final : public A32::UserCallbacks {
             uint8_t *const entry = f.hidden ? f.hidden : (*pages)[f.page];
             const bool writableEntry = entry && !(uintptr_t(entry) & 1);
             if (writeWords && !(access & 2)) (*writeWords)[f.page] = nullptr;
+            if (hintWords && !(access & 2)) (*hintWords)[f.page] = nullptr;
             if (!(access & 1) || (writableEntry && !(access & 2))) {
                 if (writableEntry) {
                     const auto it = writable.find(entry);
@@ -3292,6 +3322,8 @@ struct Env final : public A32::UserCallbacks {
     // charge into the run's cycles left, so block links and the dispatcher stop the run where the
     // interpreter would. Code is compiled with the hint check while this is set (frond_cost_hint_on).
     bool memoryCost = false;
+    // The lite cost model (cpuJitCostLite): code compiled while it's set sends hint misses to the thunks.
+    bool costLite = false;
     bool inRun = false;  // jit.Run is in progress for this level
     bool hinted = true;  // without the hint (jitSetCostHint), the page table stays empty while memoryCost is set
 
@@ -3449,6 +3481,8 @@ struct Env final : public A32::UserCallbacks {
             } else if (entry && writeWords && !memoryCost && !(*writeWords)[page]) {
                 // A page with subpages that take no stores keeps its read-only entry and may get a mask.
                 MapStoreWords(va);
+            } else if (entry && hintWords && memoryCost && !(*hintWords)[page]) {
+                MapHintWords(va);
             }
         }
         AfterIo();
@@ -3470,6 +3504,33 @@ struct Env final : public A32::UserCallbacks {
         (*writeWords)[page] = words;
         DomainGains(page);
         stats.wordMaps++;
+    }
+
+    // A store the MMU allowed to a page with a read-only entry (XScale, with the hint): the page's store word mask
+    // when its subpages don't all take stores (cpuJitSubpagedStoreWords). FROND_JIT_NO_HINT_WORDS=1 turns it off.
+    void MapHintWords(uint32_t va) {
+        const uint32_t page = Mva(va) >> 12;
+        uint8_t *const entry = (*pages)[page];
+        if (!entry || !(uintptr_t(entry) & 1)) return;
+        const uint8_t *const host = (const uint8_t *)(uintptr_t(entry) & ~uintptr_t(1));
+        uint64_t mask[16];
+        uint32_t allowed;
+        if (!cpuJitSubpagedStoreWords(cpu, va, host, mask, &allowed)) return;
+        auto &m = hintMasks[uintptr_t(host) | allowed];
+        if (!m) {
+            // A handful in practice; past this the pages go through the callbacks as before.
+            if (hintMasks.size() > 256) {
+                hintMasks.erase(uintptr_t(host) | allowed);
+                return;
+            }
+            m = std::make_unique<uint64_t[]>(16);
+        }
+        std::memcpy(m.get(), mask, sizeof mask);
+        (*hintWords)[page] = m.get();
+        auto &list = hintPages[host];
+        if (std::find(list.begin(), list.end(), page) == list.end()) list.push_back(page);
+        DomainGains(page);
+        stats.hintWordMaps++;
     }
 
     std::optional<std::uint32_t> MemoryReadCode(A32::VAddr va) override {
@@ -4834,6 +4895,7 @@ struct Level {
     Env env;
     PageTable *pages = nullptr;
     WordTable *writeWords = nullptr;
+    WordTable *hintWords = nullptr;
 #ifdef __aarch64__
     PageTable *readPages = nullptr, *writePages = nullptr;
 #endif
@@ -4843,6 +4905,7 @@ struct Level {
         jit.reset();
         free(pages);
         free(writeWords);
+        free(hintWords);
 #ifdef __aarch64__
         free(readPages);
         free(writePages);
@@ -5081,6 +5144,18 @@ static Level *jitPrvMakeLevel(FrondJit *j, bool privileged) {
     // OMAP uses instruction clocks and needs the same exact deadlines for its MMIO.
     static constexpr bool preciseTiming = true;
     conf.frond_cost_hint_on = arm925 ? &preciseTiming : &e.memoryCost;
+    conf.frond_cost_lite = &e.costLite;
+    // XScale store word masks for pages of 1 KB subpages, behind the hint (Env::hintWords).
+    static const bool noHintWords = [] {
+        const char *v = getenv("FROND_JIT_NO_HINT_WORDS");
+        return v && *v && std::strcmp(v, "0");
+    }();
+    if (e.hinted && !e.arm920 && model == ArmCpuModel::armv5te && !e.lineBound && !noHintWords && !conf.fastmem_pointer) {
+        l->hintWords = static_cast<WordTable *>(calloc(1, sizeof(WordTable)));
+        if (!l->hintWords) abort();
+        e.hintWords = l->hintWords;
+        conf.frond_hint_write_words = l->hintWords->data();
+    }
     conf.page_table_pointer_mask_bits = 1;
     conf.check_halt_on_link = true;
     conf.check_halt_on_memory_access = true;
@@ -5462,7 +5537,7 @@ static void jitPrvRemask(FrondJit *j) {
 
 void jitWriteProtect(FrondJit *j, const uint8_t *host, uint32_t size) {
     jitPrvEach(j, [&](Env &e) {
-        if (!e.writable.empty()) e.Protect(host, size);
+        if (!e.writable.empty() || !e.hintPages.empty()) e.Protect(host, size);
     });
 }
 
@@ -5597,9 +5672,11 @@ static uint32_t jitPrvRun(FrondJit *j, uint32_t *regs, uint32_t &cpsr, uint32_t 
     std::memcpy(jit.Regs().data(), regs, 16 * sizeof(uint32_t));
     jit.SetCpsr(cpsr);
     e.model = jitPrvTickModel(j->cpu);
-    if (const bool m = cpuJitMemoryCost(j->cpu); m != e.memoryCost) {
-        // Code compiled before has the hint check, or not, for the old setting.
+    const bool lite = cpuJitCostLite(j->cpu);
+    if (const bool m = cpuJitMemoryCost(j->cpu); m != e.memoryCost || lite != e.costLite) {
+        // Code compiled before has the hint check and its thunk calls, or not, for the old settings.
         e.memoryCost = m;
+        e.costLite = lite;
         e.ClearPages();
         if (!e.code.empty()) jit.ClearCache();
     }
@@ -5724,6 +5801,8 @@ void jitAbortsTaken(uint64_t *data, uint64_t *fetch) {
     *data = stats.abortData;
     *fetch = stats.abortFetch;
 }
+
+uint64_t jitHintWordMaps() { return stats.hintWordMaps; }
 
 void jitStoreWordStats(uint64_t *maps, uint64_t *writes, uint64_t *codeDrops) {
     *maps = stats.wordMaps;

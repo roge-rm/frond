@@ -391,6 +391,8 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
 
     // XScale cost model: the table, region and data cache charges; PwrClk sets the clocks.
     cpuSetCostModel(cpu, true, uint8_t(socRev == 2 ? cost::Core::pxa27x : cost::Core::pxa25x), true);
+    // The h4350's Fast at Original charges the lite memory model (FROND_PXA_LITE=0 for the full one).
+    if (h4350 && cpuCostLiteAllowed()) cpuSetCostLite(cpu, true);
 
     cpuSetDebugSoc(cpu,this);
     if (!spitz && !h4350) cpuSetM68kSyscallHandler(cpu, NetworkSimulation::Dispatch, &networkSimulation);

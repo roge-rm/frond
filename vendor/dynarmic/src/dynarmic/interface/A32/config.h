@@ -264,6 +264,15 @@ struct UserConfig {
     /// pointers and masks right for every store. Not with fastmem. x64 and arm64.
     const std::uint64_t* const* frond_write_words = nullptr;
 
+    /// Frond: with page_table_write_protect_bit and the cost hint (frond_cost_hint), an aligned store of at most
+    /// 32 bits whose hint entry hit or that the store thunk took, to a read-only page, looks at
+    /// frond_hint_write_words[page] (by the page table's index): when that isn't null it points at a mask of
+    /// the page's words as in frond_write_words, and a store to a word whose bit is clear goes to the page's
+    /// host page. A store the hint leaves to its callback never stores through these, so the callback still
+    /// charges it. The store thunk takes such stores as it takes stores to writable pages. Not with fastmem.
+    /// x64 and arm64.
+    const std::uint64_t* const* frond_hint_write_words = nullptr;
+
     /// Frond: the FCSE. Loads and stores to an address below 32 MiB look up the page table (and frond_write_words)
     /// at address | PID instead, PID being the FCSE PID (bits 31:25) the owner keeps at Jit::FrondFcsePidSlot, so
     /// the tables are kept by modified virtual address. The memory callbacks still get the address. Not with
@@ -306,6 +315,17 @@ struct UserConfig {
     /// Frond: false leaves out the hint's line entries: every access goes to its callback, and
     /// frond_cost_hint is still used for the pending charge and the block position.
     bool frond_cost_hint_entries = true;
+    /// Frond: the lite cost model, read when a block is compiled. With it set the hint holds, by byte offset:
+    /// 41016, a u32 that is nonzero while the lite model is on; 41024, 1024 load page entries by VA[21:12]
+    /// (va & ~0xfff, policy in bits 0-1 as the store pages', the charge of an uncached or buffered load in
+    /// bits 2-11); 45120, a u64 counting the loads the load thunk took. While the u32 is set the store thunk
+    /// takes a store whose page entry matches (charge in bits 2-11) and whose page is mapped writable, in a
+    /// run whose runBase is real: it takes the charge off the cycles left when they stay above the block's
+    /// guard, and on a write-back page marks the store's half dirty in a line the way index finds, noting
+    /// it in the store entries. Loads whose hint entry misses go to a load thunk, which takes an uncached
+    /// or buffered page's charge the same way and notes a line the way index finds on a cached page. Either
+    /// thunk leaves anything else to the callbacks. x64.
+    const bool* frond_cost_lite = nullptr;
 
     /// Frond: with the cost hint on and these set, a run stops where an interpreter that checks
     /// the cycles left before each instruction would. A block whose cycles up to its last

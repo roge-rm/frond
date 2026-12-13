@@ -211,6 +211,110 @@ size_t A32EmitX64::EmitFrondWriteWords(size_t bitsize, int vaddr_idx, int value_
     return bytes;
 }
 
+// Frond: the lite cost model's parts of the thunks (A32::UserConfig::frond_cost_lite). Both run with the hint in r8,
+// the address (MVA with frond_fcse_mva) in edi, the block's guard in the top half of rsi and the cycles left at
+// remaining above rsp.
+
+// The page's entry in edx, from the table at offset; to fail unless it holds the page.
+static void FrondLitePage(BlockOfCode& code, u32 offset, Xbyak::Label& fail) {
+    code.mov(eax, edi);
+    code.shr(eax, 12);
+    code.and_(eax, 1023);
+    code.mov(edx, dword[r8 + rax * 4 + offset]);
+    code.mov(ecx, edx);
+    code.xor_(ecx, edi);
+    code.shr(ecx, 12);
+    code.jnz(fail, code.T_NEAR);
+}
+
+// In a charged run (runBase real), the charge in the entry's bits 2-11 comes off the cycles left when they stay
+// above the block's guard, as the callback's charge would leave the run going; to fail otherwise. To free when
+// the entry has no charge, to done when it took one.
+static void FrondLiteCharge(BlockOfCode& code, size_t remaining, Xbyak::Label& fail, Xbyak::Label& free, Xbyak::Label& done) {
+    code.mov(r10, qword[r8 + 12304]);
+    code.mov(rcx, u64(INT64_MAX / 4));
+    code.cmp(r10, rcx);
+    code.jge(fail, code.T_NEAR);
+    code.mov(ecx, edx);
+    code.shr(ecx, 2);
+    code.and_(ecx, 1023);
+    code.jz(free, code.T_NEAR);
+    code.mov(r9, qword[rsp + remaining]);
+    code.sub(r9, rcx);
+    code.mov(rax, rsi);
+    code.shr(rax, 32);
+    code.cmp(r9, rax);
+    code.jle(fail, code.T_NEAR);
+    code.mov(qword[rsp + remaining], r9);
+    code.jmp(done, code.T_NEAR);
+}
+
+// Looks the address's line up through the way index (32 x 32 lines): to found with the line's address in r9 + rax * 4,
+// to missing when it isn't cached, to fail without a state or index.
+static void FrondLiteFind(BlockOfCode& code, Xbyak::Label& found, Xbyak::Label& missing, Xbyak::Label& fail) {
+    Xbyak::Label scan;
+    code.mov(r9, qword[r8 + 40992]);
+    code.test(r9, r9);
+    code.jz(fail, code.T_NEAR);
+    code.mov(r11, qword[r8 + 41000]);
+    code.test(r11, r11);
+    code.jz(fail, code.T_NEAR);
+    code.mov(eax, edi);
+    code.shr(eax, 10);
+    code.mov(ecx, edi);
+    code.shr(ecx, 15);
+    code.xor_(eax, ecx);
+    code.mov(ecx, edi);
+    code.shr(ecx, 21);
+    code.xor_(eax, ecx);
+    code.and_(eax, 31);
+    code.shl(eax, 5);
+    code.mov(ecx, edi);
+    code.shr(ecx, 5);
+    code.and_(ecx, 31);
+    code.or_(eax, ecx);
+    code.mov(r11, qword[r11 + rax * 8]);
+    code.mov(ebx, edi);
+    code.shr(ebx, 5);
+    code.or_(ebx, 0x80000000);
+    code.shl(ecx, 5);
+    code.L(scan);
+    code.test(r11, r11);
+    code.jz(missing, code.T_NEAR);
+    code.bsf(rax, r11);
+    code.add(eax, ecx);
+    code.mov(edx, dword[r9 + rax * 4]);
+    code.and_(edx, 0x87ffffff);
+    code.cmp(edx, ebx);
+    code.je(found, code.T_NEAR);
+    code.lea(rdx, ptr[r11 - 1]);
+    code.and_(r11, rdx);
+    code.jmp(scan);
+}
+
+// Frond: the store thunk's check that the page table entry in r9 (the page index in ecx, the address in edi) takes
+// the store: writable, or read-only with a store word mask (A32::UserConfig::frond_hint_write_words) that has the
+// store's word clear. To fail otherwise. Uses r11 and ebx.
+static void FrondThunkStoreAllowed(BlockOfCode& code, const A32::UserConfig& conf, Xbyak::Label& fail) {
+    code.test(r9b, 1);
+    if (!conf.frond_hint_write_words) {
+        code.jnz(fail, code.T_NEAR);
+        return;
+    }
+    Xbyak::Label writable;
+    code.jz(writable);
+    code.mov(r11, mcl::bit_cast<u64>(conf.frond_hint_write_words));
+    code.mov(r11, qword[r11 + rcx * 8]);
+    code.test(r11, r11);
+    code.jz(fail, code.T_NEAR);
+    code.mov(ebx, edi);
+    code.shr(ebx, 2);
+    code.and_(ebx, 1023);
+    code.bt(qword[r11], rbx);
+    code.jc(fail, code.T_NEAR);
+    code.L(writable);
+}
+
 // Frond: the write buffer store thunk (A32::UserConfig::frond_cost_hint's page, state and index). Called from a
 // store whose hint entries missed, with the address in edi and the block's cycles through the store in esi, it
 // runs the XScale write buffer model's store (Frond's cpuPrvBufferedStore) when the store's page is noted there,
@@ -227,9 +331,11 @@ void A32EmitX64::GenFrondStoreThunk() {
     for (const auto& r : saved) code.push(r);
     // The stub's two pushes and the return address sit above these.
     const size_t remaining = sizeof(saved) + 8 + 16 + ABI_SHADOW_SPACE + offsetof(StackLayout, cycles_remaining);
-    Xbyak::Label fail, done, buffered, scan, new_entry, no_old;
+    Xbyak::Label fail, done, buffered, scan, new_entry, no_old, lite;
 
     code.mov(r8, mcl::bit_cast<u64>(conf.frond_cost_hint));
+    code.cmp(dword[r8 + 41016], 0);
+    code.jne(lite, code.T_NEAR);
     // The page entry: the page, then policy (bits 0-1) and drain (bits 2-11).
     code.mov(eax, edi);
     code.shr(eax, 12);
@@ -242,12 +348,11 @@ void A32EmitX64::GenFrondStoreThunk() {
     code.mov(eax, edx);
     code.and_(eax, 3);
     code.jz(fail, code.T_NEAR);
-    // Mapped writable (page_table_write_protect_bit, page_table_pointer_mask_bits 1).
+    // Mapped writable (page_table_write_protect_bit, page_table_pointer_mask_bits 1), or allowed by a store word mask.
     code.mov(ecx, edi);
     code.shr(ecx, 12);
     code.mov(r9, qword[r14 + rcx * 8]);
-    code.test(r9b, 1);
-    code.jnz(fail, code.T_NEAR);
+    FrondThunkStoreAllowed(code, conf, fail);
     code.test(r9, r9);
     code.jz(fail, code.T_NEAR);
     // now = runBase - cycles left + pending + through, in r10.
@@ -382,6 +487,41 @@ void A32EmitX64::GenFrondStoreThunk() {
     code.and_(edx, ~15u);
     code.mov(dword[r8 + rcx * 4 + 12320], edx);
     code.mov(qword[r8 + rcx * 8 + 20512], rax);
+    code.jmp(done, code.T_NEAR);
+
+    // The lite model: the page's charge on an uncached or buffered page; on a write-back page the store's half
+    // goes dirty when its line is cached, and nothing else changes either way.
+    {
+        Xbyak::Label free, found;
+        code.L(lite);
+        FrondLitePage(code, 36896, fail);
+        code.mov(ecx, edi);
+        code.shr(ecx, 12);
+        code.mov(r9, qword[r14 + rcx * 8]);
+        FrondThunkStoreAllowed(code, conf, fail);
+        code.test(r9, r9);
+        code.jz(fail, code.T_NEAR);
+        FrondLiteCharge(code, remaining, fail, free, done);
+        code.L(free);
+        code.mov(eax, edx);
+        code.and_(eax, 3);
+        code.cmp(eax, 3);
+        code.jne(done, code.T_NEAR);
+        FrondLiteFind(code, found, done, fail);
+        code.L(found);
+        code.mov(ecx, edi);
+        code.shr(ecx, 4);
+        code.and_(ecx, 1);
+        code.mov(edx, 1u << 29);
+        code.shl(edx, cl);
+        code.or_(dword[r9 + rax * 4], edx);
+        code.mov(ecx, edi);
+        code.shr(ecx, 4);
+        code.and_(ecx, 2047);
+        code.mov(edx, edi);
+        code.and_(edx, ~15u);
+        code.mov(dword[r8 + rcx * 4 + 4096], edx);
+    }
 
     code.L(done);
     code.inc(qword[r8 + 41008]);  // thunkHits
@@ -395,6 +535,64 @@ void A32EmitX64::GenFrondStoreThunk() {
     for (int i = 7; i >= 0; i--) code.pop(saved[i]);
     code.ret();
     PerfMapRegister(frond_store_thunk, code.getCurr(), "a32_frond_store_thunk");
+}
+
+// Frond: the lite cost model's load thunk (A32::UserConfig::frond_cost_lite). Called from a load whose hint entry
+// missed, with the address in edi and the block's guard in the top half of rsi: on a page noted in the load pages
+// and mapped, in a charged run, an uncached or buffered page's charge comes off the cycles left (FrondLiteCharge),
+// and a cached page's line found through the way index goes into the load entries, a hit at no charge. ZF set when
+// it did, clear (nothing changed) for the callback to do it: a miss fills there. Keeps every register.
+void A32EmitX64::GenFrondLoadThunk() {
+    if (!conf.frond_cost_hint || !conf.frond_cost_lite || !conf.enable_cycle_counting || !conf.page_table) return;
+    code.align();
+    frond_load_thunk = code.getCurr();
+    const Xbyak::Reg64 saved[] = {rax, rbx, rcx, rdx, r8, r9, r10, r11};
+    for (const auto& r : saved) code.push(r);
+    const size_t remaining = sizeof(saved) + 8 + 16 + ABI_SHADOW_SPACE + offsetof(StackLayout, cycles_remaining);
+    Xbyak::Label fail, done, out, free, cached, found;
+
+    code.mov(r8, mcl::bit_cast<u64>(conf.frond_cost_hint));
+    code.cmp(dword[r8 + 41016], 0);
+    code.je(fail, code.T_NEAR);
+    FrondLitePage(code, 41024, fail);
+    // Mapped (page_table_pointer_mask_bits 1).
+    code.mov(ecx, edi);
+    code.shr(ecx, 12);
+    code.mov(r9, qword[r14 + rcx * 8]);
+    code.and_(r9, -2);
+    code.jz(fail, code.T_NEAR);
+    code.mov(eax, edx);
+    code.and_(eax, 3);
+    code.cmp(eax, 2);
+    code.jae(cached, code.T_NEAR);
+    FrondLiteCharge(code, remaining, fail, free, done);
+    code.L(free);
+    code.jmp(done, code.T_NEAR);
+    code.L(cached);
+    code.mov(r10, qword[r8 + 12304]);
+    code.mov(rcx, u64(INT64_MAX / 4));
+    code.cmp(r10, rcx);
+    code.jge(fail, code.T_NEAR);
+    FrondLiteFind(code, found, fail, fail);
+    code.L(found);
+    code.mov(ecx, edi);
+    code.shr(ecx, 5);
+    code.and_(ecx, 1023);
+    code.mov(edx, edi);
+    code.and_(edx, ~31u);
+    code.mov(dword[r8 + rcx * 4], edx);
+
+    code.L(done);
+    code.inc(qword[r8 + 45120]);  // load thunk hits
+    code.xor_(eax, eax);
+    code.jmp(out);
+    code.L(fail);
+    code.mov(eax, 1);
+    code.test(eax, eax);
+    code.L(out);
+    for (int i = 7; i >= 0; i--) code.pop(saved[i]);
+    code.ret();
+    PerfMapRegister(frond_load_thunk, code.getCurr(), "a32_frond_load_thunk");
 }
 
 // Frond: with the cost hint, the data cache model's clock in a memory callback counts the block's cycles

@@ -296,12 +296,17 @@ void EmitDetectMisalignedVAddr(oaknut::CodeGenerator& code, EmitContext& ctx, oa
     }
 }
 
+// Frond: the data cache hint (A32::UserConfig::frond_cost_hint) is on for this block.
+static bool FrondHintOn(const EmitContext& ctx) {
+    return ctx.conf.frond_cost_hint && ctx.conf.frond_cost_hint_entries && ctx.conf.frond_cost_hint_on && *ctx.conf.frond_cost_hint_on && ctx.conf.enable_cycle_counting;
+}
+
 template<size_t bitsize, bool write>
 void EmitMemoryAccessChecks(oaknut::CodeGenerator& code, EmitContext& ctx, oaknut::XReg Xaddr, const SharedLabel& fallback) {
     EmitDetectMisalignedVAddr<bitsize>(code, ctx, Xaddr, fallback);
 
     // Frond: the data cache hint (A32::UserConfig::frond_cost_hint).
-    if (ctx.conf.frond_cost_hint && ctx.conf.frond_cost_hint_entries && ctx.conf.frond_cost_hint_on && *ctx.conf.frond_cost_hint_on && ctx.conf.enable_cycle_counting) {
+    if (FrondHintOn(ctx)) {
         // With frond_fcse_mva the entries are by MVA below 32 MiB (A32::UserConfig::frond_fcse_mva), in Wkey
         // (Wscratch2) for the compares; the index bits are the address's.
         const bool mva = ctx.conf.frond_fcse_pid_offset.has_value();
@@ -331,7 +336,8 @@ void EmitMemoryAccessChecks(oaknut::CodeGenerator& code, EmitContext& ctx, oaknu
             if (ctx.conf.frond_store_thunk && bitsize <= 32) {
                 const SharedLabel thunk_entry = GenSharedLabel();
                 miss = &*thunk_entry;
-                const u32 through = ctx.frond_through;
+                // The thunk takes the block's guard above the cycles through the store (EmitFrondStoreThunk).
+                const u64 through = ctx.frond_through | u64(ctx.frond_guard) << 32;
                 ctx.deferred_emits.emplace_back([&code, &ctx, Xaddr, fallback, hit, thunk_entry, through, mva, key_into] {
                     const std::ptrdiff_t before = code.offset();
                     code.l(*thunk_entry);
@@ -376,11 +382,33 @@ void EmitMemoryAccessChecks(oaknut::CodeGenerator& code, EmitContext& ctx, oaknu
             code.B(GT, *fallback);
             code.l(*hit);
         } else {
+            // With the lite cost model a load whose entry misses goes to the load thunk (EmitFrondLoadThunk)
+            // first, and to the callbacks when that leaves it.
+            oaknut::Label* miss = &*fallback;
+            const SharedLabel hit = GenSharedLabel();
+            const bool lite = ctx.conf.frond_load_thunk && ctx.conf.frond_cost_lite && *ctx.conf.frond_cost_lite && bitsize <= 32;
+            if (lite) {
+                const SharedLabel thunk_entry = GenSharedLabel();
+                miss = &*thunk_entry;
+                const u64 guard = u64(ctx.frond_guard) << 32;
+                ctx.deferred_emits.emplace_back([&code, &ctx, Xaddr, fallback, hit, thunk_entry, guard, mva, key_into] {
+                    const std::ptrdiff_t before = code.offset();
+                    code.l(*thunk_entry);
+                    if (mva) key_into(Wscratch0, Wscratch1);
+                    else code.MOV(Wscratch0, Xaddr.toW());
+                    code.MOV(Xscratch1, guard);
+                    EmitRelocation(code, ctx, LinkTarget::FrondLoadThunk);
+                    code.CBNZ(Wscratch0, *fallback);
+                    code.B(*hit);
+                    ctx.ebi.frond_stub_bytes += static_cast<size_t>(code.offset() - before);
+                });
+            }
             code.UBFX(Wscratch0, Xaddr.toW(), 5, 10);
             code.LDR(Wscratch0, Xscratch1, Xscratch0, LSL, 2);
             code.EOR(Wscratch0, Wscratch0, Wkey);
             code.CMP(Wscratch0, 31);
-            code.B(HI, *fallback);
+            code.B(HI, *miss);
+            if (lite) code.l(*hit);
         }
     }
 
@@ -393,6 +421,38 @@ std::pair<oaknut::XReg, oaknut::XReg> InlinePageTableEmitVAddrLookup(oaknut::Cod
 
     EmitMemoryAccessChecks<bitsize, write>(code, ctx, Xaddr, fallback);
     if (ctx.conf.frond_split_page_tables) {
+        // Frond: with the hint on, a store the hint or the store thunk took, to a page without a store table entry,
+        // goes on when the page's store word mask (A32::UserConfig::frond_hint_write_words) has its word clear,
+        // to the load table's page; the address (MVA with frond_fcse_mva) is in Waddr. Uses Xscratch2.
+        const bool masked = write && bitsize <= 32 && ctx.conf.frond_hint_write_words && !ctx.conf.frond_split_write_table && FrondHintOn(ctx);
+        const auto missing = [&code, &ctx, &fallback, masked](oaknut::WReg Waddr) {
+            if (!masked) {
+                code.CBZ(Xscratch0, *fallback);
+                return;
+            }
+            const SharedLabel masked_entry = GenSharedLabel(), resume = GenSharedLabel();
+            code.CBZ(Xscratch0, *masked_entry);
+            code.l(*resume);
+            const u64 words = mcl::bit_cast<u64>(ctx.conf.frond_hint_write_words);
+            ctx.deferred_emits.emplace_back([&code, &ctx, fallback, masked_entry, resume, words, Waddr] {
+                const std::ptrdiff_t before = code.offset();
+                code.l(*masked_entry);
+                code.MOV(Xscratch0, words);
+                code.LSR(Wscratch2, Waddr, page_bits);
+                code.LDR(Xscratch0, Xscratch0, Xscratch2, LSL, 3);
+                code.CBZ(Xscratch0, *fallback);
+                code.UBFX(Wscratch2, Waddr, 8, 4);
+                code.LDR(Xscratch0, Xscratch0, Xscratch2, LSL, 3);
+                code.LSR(Wscratch2, Waddr, 2);
+                code.LSR(Xscratch0, Xscratch0, Xscratch2);
+                code.TBNZ(Xscratch0, 0, *fallback);
+                code.LSR(Wscratch2, Waddr, page_bits);
+                code.LDR(Xscratch0, Xpagetable, Xscratch2, LSL, 3);
+                code.CBZ(Xscratch0, *fallback);
+                code.B(*resume);
+                ctx.ebi.frond_stub_bytes += static_cast<size_t>(code.offset() - before);
+            });
+        };
         // The table entry is the host page less the guest page, null for the callbacks.
         oaknut::XReg table = Xpagetable;
         if constexpr (write) {
@@ -412,12 +472,12 @@ std::pair<oaknut::XReg, oaknut::XReg> InlinePageTableEmitVAddrLookup(oaknut::Cod
             code.ORR(Wscratch1, Wscratch1, Xaddr.toW());
             code.UBFX(Xscratch0, Xscratch1, page_bits, valid_page_index_bits);
             code.LDR(Xscratch0, table, Xscratch0, LSL, 3);
-            code.CBZ(Xscratch0, *fallback);
+            missing(Wscratch1);
             return std::make_pair(Xscratch0, Xscratch1);
         }
         code.UBFX(Xscratch0, Xaddr, page_bits, valid_page_index_bits);
         code.LDR(Xscratch0, table, Xscratch0, LSL, 3);
-        code.CBZ(Xscratch0, *fallback);
+        missing(Xaddr.toW());
         return std::make_pair(Xscratch0, Xaddr);
     }
     ASSERT(!ctx.conf.frond_fcse_pid_offset);

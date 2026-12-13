@@ -297,6 +297,17 @@ void cpuSetCostModel(struct ArmCpu *cpu, bool on, uint8_t core, bool memory);
 void cpuSetJitMemoryCost(struct ArmCpu *cpu, bool on);
 // Whether loads and stores are charged now (Fast: its callbacks take every access then).
 bool cpuJitMemoryCost(const struct ArmCpu *cpu);
+// The lite memory model for Fast at Original (XScale): loads on cached pages look the line up in a tag-only data
+// cache and a miss charges a fill and its dirty halves, uncached and buffered accesses charge their page's fixed
+// charge, stores on cached pages only mark a line dirty, and the write buffer and bus waits are left out. Set per
+// machine; Exact keeps the full model. exactToo turns it on without the JIT as well (tests).
+void cpuSetCostLite(struct ArmCpu *cpu, bool on, bool exactToo = false);
+// Whether the lite model is charging now.
+bool cpuJitCostLite(const struct ArmCpu *cpu);
+// FROND_PXA_LITE=0 keeps the full model in Fast on the machines that ask for the lite one.
+bool cpuCostLiteAllowed();
+// Loads the JIT's lite load thunk took (CostJitHint::loadThunkHits).
+uint64_t cpuJitLoadThunkHits(const struct ArmCpu *cpu);
 // Takes the memory charges made since the batch's count was last brought up to date (a JIT callback
 // moves them into its run's cycles left).
 uint32_t cpuJitTakePendingCharge(struct ArmCpu *cpu);

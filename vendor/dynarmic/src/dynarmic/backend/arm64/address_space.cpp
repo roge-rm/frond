@@ -437,6 +437,9 @@ void AddressSpace::Link(EmittedBlockInfo& block_info) {
         case LinkTarget::FrondStoreThunk:
             c.BL(prelude_info.frond_store_thunk);
             break;
+        case LinkTarget::FrondLoadThunk:
+            c.BL(prelude_info.frond_load_thunk);
+            break;
         case LinkTarget::ExceptionRaised:
             c.BL(prelude_info.exception_raised);
             break;

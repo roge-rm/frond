@@ -183,6 +183,14 @@ uint8_t* ramDirectWritePage(struct ArmRam* ram, uint32_t pa) {
     return ram->buf.buffer + offset;
 }
 
+uint8_t* ramMaskedWritePage(struct ArmRam* ram, uint32_t pa) {
+    const uint32_t offset = (pa - ram->adr) & ~0xfffu;
+    if (uint64_t(offset) + 0x1000 > ram->buf.size) return nullptr;
+    if (offset < ram->framebufferEnd && uint64_t(offset) + 0x1000 > ramFramebufferLow(ram)) return nullptr;
+    memoryBufferMarkRangeDirty(&ram->buf, offset, 0x1000);
+    return ram->buf.buffer + offset;
+}
+
 bool ramFramebufferHost(struct ArmRam* ram, uint8_t** host, uint32_t* size) {
     const uint32_t lo = ramFramebufferLow(ram);
     const uint64_t end = ram->framebufferEnd < ram->buf.size ? ram->framebufferEnd : ram->buf.size;

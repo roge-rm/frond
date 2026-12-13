@@ -596,6 +596,13 @@ constexpr CacheCosts sdramCosts(const SdramCharge& g, Clocks c, bool sdram16) {
             toCoreClocks(g.uncachedLoad16, c), toCoreClocks(g.uncachedStore16, c)};
 }
 
+// The lite model's wait on top of an uncached flash load, for the write buffer and write-backs it has no
+// timing for, in sixteenths of the slower of the memory and bus clocks. The full model's flash uncached loads
+// on the h4350 average 52-53 core clocks at 398/199/99.5 MHz against 40 for the load itself.
+constexpr uint16_t kLiteFlashLoadWait16 = 52;
+
+constexpr uint32_t liteFlashLoadWait(Clocks c) { return toCoreClocks(kLiteFlashLoadWait16, c); }
+
 // sdram16 is a 16-bit SDRAM bus (MDCNFG DWID0 set), else 32-bit.
 constexpr CacheCosts cacheCosts(Core core, Region r, Clocks c, bool sdram16 = false) {
     if (core != Core::arm920t && r == sdram) return sdramCosts(kXscaleSdramCharge, c, sdram16);

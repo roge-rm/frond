@@ -1262,7 +1262,7 @@ static void execFn_memop_load_store_multi(struct ArmCpu *cpu, uint32_t instr) {
     if (!up) ea = bottom;
 
     if constexpr (armKindIsArm920(memorySystemKind) && !wasT && !sBit) {
-        if (cpu->model == ArmCpuModel::sa1100 && cpu->jitBlocks && !cpu->nativeCallDepth && !(ea & 3) &&
+        if (cpu->model == ArmCpuModel::sa1100 && cpuPrvJitBlocks(cpu) && !cpu->nativeCallDepth && !(ea & 3) &&
             (regsList & (regsList - 1))) {
             const uint32_t finalBase = up ? origBaseRegVal + 4 * uint32_t(__builtin_popcount(regsList)) : bottom;
             cpuPrvSa1100Multiple<isLoad>(cpu, regsList, ea + (before ? 4 : 0), reg, origBaseRegVal, finalBase,
@@ -2587,7 +2587,7 @@ static bool cpuPrvSa1100Sweep(ArmCpu* cpu, uint32_t head, uint32_t cycles, uint3
     constexpr uint32_t code[] = {0xe4902020, 0xe1310000, 0x1afffffc};
     auto* cache = cpu->arm920DataCache;
     const auto control = *cpu->cp15ControlWord;
-    if (cpu->regs[REG_NO_PC] != head || !cpu->jitBlocks || cpu->nativeCallDepth || cpu->exactStopCount ||
+    if (cpu->regs[REG_NO_PC] != head || !cpuPrvJitBlocks(cpu) || cpu->nativeCallDepth || cpu->exactStopCount ||
         cpu->sa1100ReadBufferActive || cpu->leanRun || !cache->sa1100BurstZeroBank ||
         cache->guard.active || !cache->usesLines() || !(control & 4))
         return false;
@@ -3122,7 +3122,7 @@ static FORCE_INLINE uint32_t cpuPrvCycleBody(struct ArmCpu *cpu, uint32_t cycles
         }
         if constexpr (armKindIsArm920(memorySystemKind)) {
             if (cpu->model == ArmCpuModel::sa1100) {
-                if (cpu->jitBlocks) return cpuCycleLine<memorySystemKind, 4, false, true, true>(cpu, cycles);
+                if (cpuPrvJitBlocks(cpu)) return cpuCycleLine<memorySystemKind, 4, false, true, true>(cpu, cycles);
                 return cpuCycleLine<memorySystemKind, 4, false, true>(cpu, cycles);
             }
         }

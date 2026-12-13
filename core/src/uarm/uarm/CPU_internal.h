@@ -261,6 +261,12 @@ struct CostJitHint {
     cost::DataCacheState *state;
     const cost::CacheWayIndex *index;
     uint64_t thunkHits;  // stores the thunk took, never reset (cpuJitStoreThunkHits)
+    // The lite model (A32::UserConfig::frond_cost_lite): set while it's on with the hint; the load thunk's pages
+    // (va & ~0xfff, policy, an uncached or buffered load's charge << 2); loads the load thunk took, never reset.
+    uint32_t lite;
+    uint32_t pad2;
+    uint32_t loadPage[1024];
+    uint64_t loadThunkHits;
 };
 static_assert(offsetof(CostJitHint, store) == 1024 * 4 && offsetof(CostJitHint, pending) == 3072 * 4 &&
               offsetof(CostJitHint, halted) == 12296 && offsetof(CostJitHint, inBlock) == 12300 &&
@@ -268,7 +274,8 @@ static_assert(offsetof(CostJitHint, store) == 1024 * 4 && offsetof(CostJitHint, 
               offsetof(CostJitHint, budget) == 12312 && offsetof(CostJitHint, join) == 12320 &&
               offsetof(CostJitHint, joinStart) == 20512 && offsetof(CostJitHint, page) == 36896 &&
               offsetof(CostJitHint, state) == 40992 && offsetof(CostJitHint, index) == 41000 &&
-              offsetof(CostJitHint, thunkHits) == 41008);
+              offsetof(CostJitHint, thunkHits) == 41008 && offsetof(CostJitHint, lite) == 41016 &&
+              offsetof(CostJitHint, loadPage) == 41024 && offsetof(CostJitHint, loadThunkHits) == 45120);
 // The data cache model fields the store thunk reads and writes (A32::UserConfig::frond_cost_hint).
 static_assert(offsetof(cost::DataCacheState, line) == 0 && offsetof(cost::DataCacheState, bufferNext) == 4132 &&
               offsetof(cost::DataCacheState, busFreeAt) == 4136 && offsetof(cost::DataCacheState, bufferBlock) == 4144 &&
@@ -276,6 +283,13 @@ static_assert(offsetof(cost::DataCacheState, line) == 0 && offsetof(cost::DataCa
               offsetof(cost::CacheWayIndex, candidates) == 0 && cost::CacheWayIndex::kBuckets == 1024);
 static_assert(uint8_t(cost::Policy::buffered) == 1 && uint8_t(cost::Policy::writeThrough) == 2 &&
               uint8_t(cost::Policy::writeBack) == 3);
+
+// The data cache way index (cost::CacheWayIndex) on the hosts where it pays: x86-64 Linux and Android arm64.
+// FROND_WAY_INDEX adds it on arm64 Linux, for the arm64 jit-differential build (the JIT thunks need it).
+#if (defined(__x86_64__) && defined(__linux__) && !defined(__ANDROID__)) || \
+    (defined(__aarch64__) && (defined(__ANDROID__) || defined(FROND_WAY_INDEX)))
+#define FROND_CACHE_WAY_INDEX 1
+#endif
 
 struct ArmCpu {
     uint64_t exceptionSequence;
@@ -299,6 +313,9 @@ struct ArmCpu {
     // model's bus time. regionCharge and cacheCosts are in core clocks at costClocks. paceCost is a 68k op.
     bool costMemory;
     bool costMemoryAsked;  // cpuSetCostModel's memory
+    // The lite memory model (cpuSetCostLite): asked for by the machine, asked for without the JIT too (tests),
+    // and charging now (with costMemory).
+    bool costLiteAsked, costLiteExact, costLite;
     bool costJitMemory;    // Fast charges memory too (Original speed, cpuSetJitMemoryCost)
     bool costInJitRun;     // a JIT run is in progress: the data cache model's time adds jitRanNow
     uint8_t costCore;
@@ -308,10 +325,10 @@ struct ArmCpu {
     bool costSdram16;  // the SDRAM bus is 16 bits wide (MDCNFG DWID0), from the memory controller; not saved
     uint32_t regionCharge[cost::regionCount][2];
     cost::CacheCosts cacheCosts[3];
+    uint32_t liteFlashLoad;  // the lite model's uncached flash load, bus wait included (cost::liteFlashLoadWait)
     cost::DataCacheState dcache;
     bool arm710Cost;
-#if (defined(__x86_64__) && defined(__linux__) && !defined(__ANDROID__)) || \
-    (defined(__aarch64__) && defined(__ANDROID__))
+#ifdef FROND_CACHE_WAY_INDEX
     cost::CacheWayIndex dcacheIndex;
 #endif
     uint8_t dcacheHint[32];  // the way each set hit last, looked at first; not saved
@@ -677,6 +694,16 @@ static FORCE_INLINE bool cpuPrvV4T(const struct ArmCpu *cpu) {
 }
 
 // The models with Fast blocks. FCSE and the ARM920T's cache and fetch models stay ARM920T only.
+// Whether the ARM920T-family Fast blocks are on (cpuArm920SetJit); never without the JIT.
+static FORCE_INLINE bool cpuPrvJitBlocks(const struct ArmCpu *cpu) {
+#ifdef FROND_DYNARMIC
+    return cpu->jitBlocks;
+#else
+    (void)cpu;
+    return false;
+#endif
+}
+
 static FORCE_INLINE bool cpuPrvFastBlocksModel(const struct ArmCpu *cpu) {
     return cpuModelHasSplitCache(cpu->model) || cpuModelIsArm710(cpu->model);
 }
@@ -1740,7 +1767,7 @@ static FORCE_INLINE bool cpuPrvMemOpExModel(struct ArmCpu *cpu, void *buf, uint3
             // line) and read or write RAM, which memAccessRamInline below does the same way.
             const auto& ram = cpu->mem->regions[REGION_RAM];
             if constexpr (write && size <= 4) {
-                if (cpu->model == ArmCpuModel::sa1100 && cpu->jitBlocks &&
+                if (cpu->model == ArmCpuModel::sa1100 && cpuPrvJitBlocks(cpu) &&
                     cpuPrvSa1100WriteRecent<size>(cpu, dc, mva, pa, buf))
                     return true;
             }
