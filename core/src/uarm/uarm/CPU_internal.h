@@ -521,7 +521,7 @@ struct ArmCpu {
     bool jitAccessPcsStartBlocks;  // each access pc starts its block (cpuArm920SetJitAccessPcs)
     bool jitMixedBlockKeys;  // cpuArm920SetJitMixedBlockKeys
     bool jitFcseMva;  // cpuArm920SetJitFcseMva
-    bool jitWordHide;  // cpuArm920SetJitWordHide
+    bool jitWordHide;  // cpuSetJitWordHide
     // Fast: code hooks (cpuArm920SetCodeHooks). The lean path and translated code stop before these pcs and leave
     // them to the step. Host only, never saved.
     uint32_t codeHooks[ARM920_MAX_CODE_HOOKS];

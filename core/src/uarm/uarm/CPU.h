@@ -618,9 +618,10 @@ bool cpuArm920JitMixedBlockKeys(const ArmCpu*);
 void cpuArm920SetJitFcseMva(ArmCpu*, bool on);
 bool cpuArm920JitFcseMva(const ArmCpu*);
 // Fast blocks hide a slot's entries and code mapping while WinCE clears its first-level word (the JIT's word hide),
-// for a kernel the WinCE slot HLE doesn't cover (the Device Emulator's). Off by default.
-void cpuArm920SetJitWordHide(ArmCpu*, bool on);
-bool cpuArm920JitWordHide(const ArmCpu*);
+// for a kernel the WinCE slot HLE doesn't cover (the Device Emulator's, the iPAQ h4350's). ARM920T and XScale FCSE
+// with the page table by MVA (cpuArm920SetJitFcseMva). Off by default.
+void cpuSetJitWordHide(ArmCpu*, bool on);
+bool cpuJitWordHide(const ArmCpu*);
 // The USR/SYS bank's sp and lr, whatever the mode.
 bool cpuArm920UsrRegisters(const ArmCpu*, uint32_t* sp, uint32_t* lr);
 // Whether an IRQ or FIQ is raised, masked or not.

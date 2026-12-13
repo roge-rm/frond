@@ -160,6 +160,12 @@ struct Stats {
     // (a walk word moved) and dropped by another store; code-side stores left to CheckHidden and checks it marked.
     uint64_t wordHides = 0, wordHidden = 0, wordShown = 0, wordHideMisses = 0, wordHideDrops = 0, codeHides = 0,
              codeHideChecks = 0, codeHideBacks = 0, codeHideSyncs = 0, lazyReads = 0;
+    // Word hide ordering: hides made while the slot's PID ran, code-side clears refused as the running slot's or for
+    // code read at the slot's MVA; at CheckHidden each word still clear, back as its copy, or another word; and at
+    // each run start under a new nonzero slot (stats on), whether one of its words was hidden and still clear, or
+    // hidden and back.
+    uint64_t wordHideOwn = 0, codeHideOwn = 0, codeHideMvaCode = 0, hiddenClear = 0, hiddenBack = 0,
+             hiddenOther = 0, slotReturns = 0, slotReturnsClear = 0, slotReturnsBack = 0;
     uint64_t trapAborts = 0;  // WinCE API trap prefetch aborts taken inside the run (Env::TrapAbort)
     // Data aborts of generated code's loads and stores taken inside the run (Env::AbortInRun): all of them, those
     // whose handler and slot restore then ran there and the access went again, and those that ended the run.
@@ -327,6 +333,12 @@ struct Stats {
                     (unsigned long long)codeHides, (unsigned long long)codeHideChecks,
                     (unsigned long long)codeHideBacks, (unsigned long long)codeHideSyncs);
         if (lazyReads) fprintf(stderr, "jit: word hide lazy reads %llu\n", (unsigned long long)lazyReads);
+        if (wordHides || codeHides || slotReturns)
+            fprintf(stderr, "jit: word hide order own-pid hides %llu code refused own %llu mva code %llu; at check clear %llu back %llu other %llu; slot returns %llu clear %llu back %llu\n",
+                    (unsigned long long)wordHideOwn, (unsigned long long)codeHideOwn,
+                    (unsigned long long)codeHideMvaCode, (unsigned long long)hiddenClear,
+                    (unsigned long long)hiddenBack, (unsigned long long)hiddenOther, (unsigned long long)slotReturns,
+                    (unsigned long long)slotReturnsClear, (unsigned long long)slotReturnsBack);
         if (slotGated)
             fprintf(stderr, "jit: wince slot gates gated %llu resumed %llu misses %llu\n",
                     (unsigned long long)slotGated, (unsigned long long)slotGateResumes,
@@ -744,6 +756,7 @@ struct Env final : public A32::UserCallbacks {
     const uint32_t* arm926Words = nullptr;
     bool arm920 = false;
     bool fcse = false;
+    bool xscaleFcse = false;  // an XScale in the JIT's FCSE mode (FrondJit::xscaleFcse)
     // ARM920T: lineBound for the probe's single-step diagnostic mode, blocks ended at each 32-byte line.
     // Otherwise (Fast blocks) code pages are watched by physical page and 64-byte line through the lean
     // path's stores (jitCodeWrittenPa), so the guest's I-cache invalidations change nothing.
@@ -1514,7 +1527,7 @@ struct Env final : public A32::UserCallbacks {
                     std::memcpy(&was, l.copy + (offset & 63), 4);
                     if (!parkedAt.empty()) filled.emplace_back((pa << 12) | offset, now);
                     const uint16_t bit = uint16_t(1u << ((offset & 63) >> 2));
-                    if (was == now && WordHideOn() && cpuArm920JitWordHide(cpu)) {
+                    if (was == now && WordHideOn() && cpuJitWordHide(cpu)) {
                         stats.codeHideBacks++;
                         continue;
                     }
@@ -2317,8 +2330,9 @@ struct Env final : public A32::UserCallbacks {
     // The code side: TableWordsWritten leaves such a store's table line untouched when the word's slot isn't the
     // running PID's and no code was read at the slot's MVA, so its code pages aren't suspended and resumed; before a
     // run or an in-run PID write puts that slot's PID back, CheckHidden marks the line dirty where the word moved,
-    // as the store would have. Only for machines that ask for it (cpuArm920SetJitWordHide: the Device Emulator, whose
-    // kernel the WinCE slot HLE doesn't cover); FROND_JIT_WORD_HIDE=0 turns both off.
+    // as the store would have. ARM920T and XScale FCSE, only for machines that ask for it (cpuSetJitWordHide: the
+    // Device Emulator and the iPAQ h4350, whose kernels the WinCE slot HLE doesn't cover); FROND_JIT_WORD_HIDE=0 turns
+    // both off.
     static bool WordHideOn() {
         static const bool on = KeepEnv("FROND_JIT_WORD_HIDE", true);
         return on;
@@ -2351,7 +2365,8 @@ struct Env final : public A32::UserCallbacks {
     // The MVA MB of the first-level word at physical address at in the current table, or 0 when it's none from
     // 32 MB to 2 GB or the word hide is off. Needs the page table by MVA (mva), where the MB's entries are its pages.
     uint32_t HideMb(uint32_t at) const {
-        if (!WordHideOn() || !cpuArm920JitWordHide(cpu) || stashPages || !fcse || !arm920 || lineBound || !mva) return 0;
+        if (!WordHideOn() || !cpuJitWordHide(cpu) || stashPages || !fcse || !(arm920 || xscaleFcse) || lineBound || !mva)
+            return 0;
         const uint32_t ttb = cpuJitTtb(cpu);
         if (ttb == MMU_DISABLED_TTP || at - ttb >= 0x4000) return 0;
         const uint32_t mb = (at - ttb) >> 2;
@@ -2401,6 +2416,7 @@ struct Env final : public A32::UserCallbacks {
             wordHideUsed.push_back(uint16_t(mb));
         }
         stats.wordHides++;
+        if (mb >> 5 == cpuGetPid(cpu) >> 25) stats.wordHideOwn++;
         const uint8_t offset = uint8_t(at & 63);
         if (!filledMixed && filledTtb == h.ttb) {
             // Every entry was filled under this TTB, so the ones that read the word are in its MB: the pages given an
@@ -2596,11 +2612,27 @@ struct Env final : public A32::UserCallbacks {
 
     // TableWordsWritten: a store of a fault entry over the walked first-level word at physical address at. True when
     // its code side waits for CheckHidden (the word's slot isn't the running PID's and no code was read at its MVA).
+    // XScale: off unless FROND_JIT_XSCALE_CODE_HIDE=1. There CheckPage drops the running slot's unmapped pages rather
+    // than suspending them, and CE 4.2 mostly puts the word back after the PID write, so a check at the PID return
+    // would drop the slot's code where the store's own check suspends it.
+    static bool XscaleCodeHideOn() {
+        static const bool on = KeepEnv("FROND_JIT_XSCALE_CODE_HIDE", false);
+        return on;
+    }
     bool HideCodeAt(TableLine &l, uint32_t at, uint32_t old) {
+        if (!arm920 && !XscaleCodeHideOn()) return false;
         const uint32_t mb = HideMb(at);
         if (!mb) return false;
         const uint32_t slot = mb >> 5;
-        if (slot == cpuGetPid(cpu) >> 25 || mvaCodeSlot[slot] || !pidTags[slot]) return false;
+        if (slot == cpuGetPid(cpu) >> 25) {
+            stats.codeHideOwn++;
+            return false;
+        }
+        if (mvaCodeSlot[slot]) {
+            stats.codeHideMvaCode++;
+            return false;
+        }
+        if (!pidTags[slot]) return false;
         // The copy has to hold the word the pages were last checked against. A change no check saw yet (the word put
         // back after a check took the clear) is checked now, before the store lands.
         if (std::memcmp(l.copy + (at & 63), &old, 4)) {
@@ -2616,6 +2648,24 @@ struct Env final : public A32::UserCallbacks {
         return true;
     }
 
+    // Stats only: a run starts under slot; on a change to a nonzero slot, whether a word of it is hidden and still
+    // clear (its restore comes after the PID write) or hidden and back.
+    uint32_t returnSlot = 0;
+    void NoteSlotReturn(uint32_t slot) {
+        if (slot == returnSlot) return;
+        returnSlot = slot;
+        if (!slot) return;
+        stats.slotReturns++;
+        bool clear = false, back = false;
+        for (uint16_t mb : wordHideUsed) {
+            if (mb >> 5 != slot) continue;
+            clear |= wordHides[mb].on;
+            back |= wordHides[mb].back;
+        }
+        if (clear) stats.slotReturnsClear++;
+        else if (back) stats.slotReturnsBack++;
+    }
+
     // The PID of slot runs now: each first-level word of its slot HideCodeAt left that doesn't hold what its line's
     // copy does marks the line dirty, as the store would have. True when there was one.
     bool CheckHidden(uint32_t slot) {
@@ -2626,7 +2676,12 @@ struct Env final : public A32::UserCallbacks {
             TableLine *const l = tableLineCache.Find(tableLineAt, at >> 6);
             if (!l) continue;
             l->hidden &= uint16_t(~(1u << ((at & 63) >> 2)));
-            if (!std::memcmp(l->copy + (at & 63), l->host + (at & 63), 4)) continue;
+            if (!std::memcmp(l->copy + (at & 63), l->host + (at & 63), 4)) {
+                stats.hiddenBack++;
+                continue;
+            }
+            if (l->host[at & 63] & 3) stats.hiddenOther++;
+            else stats.hiddenClear++;
             l->dirty = true;
             Touch(*l);
             any = true;
@@ -5133,6 +5188,7 @@ static Level *jitPrvMakeLevel(FrondJit *j, bool privileged) {
     const bool strongArm = model == ArmCpuModel::sa1100;
     e.arm920 = jitPrvFastBlocksModel(j->cpu);
     e.fcse = model == ArmCpuModel::arm920t || strongArm || j->xscaleFcse;
+    e.xscaleFcse = j->xscaleFcse;
     e.arm926 = model == ArmCpuModel::arm926ejs;
     e.lineBound = e.arm926 || (e.arm920 && j->singleStep);
     e.codeBoundaryShift = e.lineBound || strongArm ? 5 : model == ArmCpuModel::arm7100 ? 12 : 0;
@@ -5506,11 +5562,11 @@ bool jitCodeWritten(FrondJit *j, uint8_t *hostPage, uint32_t offset, uint32_t si
     return known;
 }
 
-void jitTableWordsWritten(FrondJit *j, uint32_t pa, uint32_t size) {
+void jitTableWordsWritten(FrondJit *j, uint32_t pa, uint32_t size, const void *data) {
     if (!j->xscaleFcse) return;
     jitPrvEach(j, [&](Env &e) {
-        e.TableWordsWritten(pa >> 12, pa & 0xfffu, size, nullptr);
-        e.KeepWordsWritten(pa >> 12, pa & 0xfffu, size, nullptr);
+        e.TableWordsWritten(pa >> 12, pa & 0xfffu, size, data);
+        e.KeepWordsWritten(pa >> 12, pa & 0xfffu, size, data);
         if (e.inRun && e.TablesMoved()) e.jit->HaltExecution(kCold);
     });
 }
@@ -5671,7 +5727,10 @@ static uint32_t jitPrvRun(FrondJit *j, uint32_t *regs, uint32_t &cpsr, uint32_t 
     e.codeKey = e.ttbTags ? uint32_t(tag) << 20 : 0;
     e.CheckGen();
     e.AfterFill();
-    if (e.fcse && e.arm920) e.CheckHidden(cpuGetPid(j->cpu) >> 25);  // sets TablesMoved
+    if (e.fcse && (e.arm920 || e.xscaleFcse)) {
+        if (stats.on) e.NoteSlotReturn(cpuGetPid(j->cpu) >> 25);
+        e.CheckHidden(cpuGetPid(j->cpu) >> 25);  // sets TablesMoved
+    }
     const uint32_t g = cpuJitMapGen(e.cpu);
     bool check = g != e.mapGen;
     if (check) {

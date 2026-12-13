@@ -1338,8 +1338,8 @@ bool cpuArm920JitMixedBlockKeys(const ArmCpu *cpu) { return cpu->jitMixedBlockKe
 
 void cpuArm920SetJitFcseMva(ArmCpu *cpu, bool on) { cpu->jitFcseMva = on; }
 bool cpuArm920JitFcseMva(const ArmCpu *cpu) { return cpu->jitFcseMva; }
-void cpuArm920SetJitWordHide(ArmCpu *cpu, bool on) { cpu->jitWordHide = on; }
-bool cpuArm920JitWordHide(const ArmCpu *cpu) { return cpu->jitWordHide; }
+void cpuSetJitWordHide(ArmCpu *cpu, bool on) { cpu->jitWordHide = on; }
+bool cpuJitWordHide(const ArmCpu *cpu) { return cpu->jitWordHide; }
 
 bool cpuArm920UsrRegisters(const ArmCpu *cpu, uint32_t *sp, uint32_t *lr) {
     const unsigned mode = cpu->M & 31;
