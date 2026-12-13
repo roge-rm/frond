@@ -31,7 +31,8 @@ enum class DeviceControlStyle { tx, e2, zire72, m515, iiix, tg50, zodiac, ipaq21
                                 tungstenT, tungstenT2, rx5915,
                                 clieS300, clieS320, clieS360, n610c, t600c, t625c, sj22, palmVII, i705, acerS11, trgPro, sl10,
                                 handera330, legendP168, nr70, tungstenW, t650c, t675c, sj33,
-                                tungstenE, zire21, zire71, treo600 };
+                                tungstenE, zire21, zire71, treo600,
+                                tungstenC, tungstenT3, nx73v, nx80v, nz90 };
 // Parts of a strip that can be hidden: the TG50's and h4350's keyboards and the TG50's side tab. A device with two
 // arrangements, like the Zodiac, puts its keys under the screen (below) or in panels either side of
 // it (around), and only the current arrangement's keys are shown.
@@ -264,6 +265,10 @@ constexpr KeyId h4350Key(int n) { return KeyId(keyIdKeyboard + n); }
 // maps them.
 constexpr KeyId nx70vKey(int n) { return KeyId(keyIdKeyboard + n); }
 constexpr int nx70vKeyCount=42;
+// Palm Tungsten C thumb keyboard key n, 0-33 from the top left (Home is keyIdHome), in the keyboard
+// id range until a board maps them.
+constexpr KeyId tungstenCKey(int n) { return KeyId(keyIdKeyboard + n); }
+constexpr int tungstenCKeyCount=34;
 // CLIE UX50 and UX40 thumb keyboard key n, 0-49 from the top left. They are more than the keyboard
 // id range holds, so they take the Geofox's range, free on a CLIE, until a board maps them.
 constexpr KeyId uxKey(int n) { return KeyId(keyIdGeofoxKeyboard + n); }
@@ -680,6 +685,72 @@ inline const DeviceControlProfile& treo600Controls() {
     }();
     return profile;
 }
+// Palm Tungsten C under its 320x320 LCD, 1 unit per pixel, measured from a straight-on product photo.
+// The whole body width (398 photo pixels over a 296-pixel LCD) is drawn across the strip, 0.8 units
+// per photo pixel, so its big rounded lower corners show. The thumb keyboard on the face: three
+// straight rows of ten oval keys leaning right, letters with the symbols printed in blue, then
+// Function (blue), Caps and Find, Symbol, Menu and Home; below it Date Book, Contacts, VersaMail and
+// Web, the outer pair higher, round either side of a round five-way.
+// ASSUMPTION: key ids until the board's keyboard driver says otherwise: the 30 thumb keys then
+// Function, Caps, Symbol and Menu as tungstenCKey(0..33), Home as keyIdHome.
+constexpr int tungstenCStripHeight=194;
+inline const DeviceControlProfile& tungstenCControls() {
+    static const std::vector<DeviceButton> keys=[] {
+        std::vector<DeviceButton> k={
+            {keyIdHard1, {44,138,26,26}, "Date Book", DeviceControlIcon::calendar, 13},
+            {keyIdHard2, {92,145,26,26}, "Contacts", DeviceControlIcon::contacts, 13},
+            {keyIdHard3, {202,145,26,26}, "VersaMail", DeviceControlIcon::inbox, 13},
+            {keyIdHard4, {250,138,26,26}, "Web", DeviceControlIcon::web, 13},
+            {keyIdUp, {133,134,54,27}, "Up", DeviceControlIcon::up},
+            {keyIdDown, {133,161,54,27}, "Down", DeviceControlIcon::down},
+            {keyIdLeft, {133,134,27,54}, "Left", DeviceControlIcon::left},
+            {keyIdRight, {160,134,27,54}, "Right", DeviceControlIcon::right},
+            {keyIdSelect, {149,150,22,22}, "Select", DeviceControlIcon::select},
+        };
+        // Oval keys 21x24 on a 27.4 pitch, the rows straight under each other.
+        const char* const labels[]={"Q","W","E","R","T","Y","U","I","O","P","A","S","D","F","G","H","J","K","L",
+                                    "Backspace","Tab","Z","X","C","V","B","N","M","Full stop","Enter"};
+        for(int i=0;i<30;++i)
+            k.push_back({tungstenCKey(i),{26+int(std::lround(27.4f*(i%10))),12+31*(i/10),21,24},labels[i],
+                         DeviceControlIcon::legend,10});
+        k.push_back({tungstenCKey(30),{27,107,37,18},"Function",DeviceControlIcon::legend,9});
+        k.push_back({tungstenCKey(31),{72,107,36,18},"Caps and Find",DeviceControlIcon::legend,9});
+        k.push_back({tungstenCKey(32),{116,107,88,18},"Symbol",DeviceControlIcon::legend,9});
+        k.push_back({tungstenCKey(33),{212,107,36,18},"Menu",DeviceControlIcon::legend,9});
+        k.push_back({keyIdHome,{256,107,37,18},"Home",DeviceControlIcon::home,9});
+        return k;
+    }();
+    static const DeviceControlProfile profile=[] {
+        DeviceControlProfile p{320,tungstenCStripHeight,keys.data(),keys.size(),{133,134,54,54},27,{149,150,22,22},
+                               DeviceControlStyle::tungstenC,0.5f,1,11};
+        return p;
+    }();
+    return profile;
+}
+// Palm Tungsten T3's slider under its 320x480 LCD, 1 unit per pixel, measured from a straight-on
+// photo with the slider open. The whole slider width (790 photo pixels) is drawn across the strip,
+// 0.405 units per photo pixel. The four app keys wrap round a wide oval five-way in one dark
+// surround: Date Book over Address on the left, Note Pad over To Do on the right, each a crescent
+// whose inner edge follows the oval's groove. The strip is the same with the slider closed; the
+// front end then shows fewer LCD rows (UpstreamDWindowFit.h).
+// ASSUMPTION: Hard1 to Hard4 run Date Book, Address, To Do, Note Pad as on the Tungsten T.
+constexpr int tungstenT3StripHeight=166;
+inline const DeviceControlProfile& tungstenT3Controls() {
+    static const DeviceButton keys[] = {
+        {keyIdHard1, {59,30,70,43}, "Date Book", DeviceControlIcon::calendar, 16},
+        {keyIdHard2, {59,85,70,43}, "Address", DeviceControlIcon::contacts, 16},
+        {keyIdHard3, {191,85,70,43}, "To Do", DeviceControlIcon::tasks, 16},
+        {keyIdHard4, {191,30,70,43}, "Note Pad", DeviceControlIcon::notes, 16},
+        {keyIdUp, {101,46,118,32}, "Up", DeviceControlIcon::up},
+        {keyIdDown, {101,78,118,33}, "Down", DeviceControlIcon::down},
+        {keyIdLeft, {101,46,59,65}, "Left", DeviceControlIcon::left},
+        {keyIdRight, {160,46,59,65}, "Right", DeviceControlIcon::right},
+        {keyIdSelect, {134,66,52,25}, "Select", DeviceControlIcon::select},
+    };
+    static const DeviceControlProfile profile{320,tungstenT3StripHeight,keys,std::size(keys),{101,46,118,65},32,{134,66,52,25},
+                                              DeviceControlStyle::tungstenT3,0.3f,1};
+    return profile;
+}
 // HP iPAQ rx5915 held in portrait, under its 240x320 LCD at 2 units per pixel, measured from a
 // straight-on landscape photo turned a quarter clockwise. The whole body width (244 photo pixels
 // over a 175-pixel LCD) is drawn across the strip, 1.97 units per photo pixel, so the rolled sides
@@ -709,6 +780,12 @@ inline const DeviceControlProfile& rx5915Controls() {
     return profile;
 }
 // gamepad picks the profile with the PEGA-GC10 attached on a CLIE that takes it.
+inline const DeviceControlProfile& nxControls(DeviceArt art);
+// The CLIE NX family on the NX70V's base (nxControls).
+constexpr bool deviceNxStyle(DeviceControlStyle style) {
+    return style==DeviceControlStyle::nx70v || style==DeviceControlStyle::nx73v || style==DeviceControlStyle::nx80v ||
+           style==DeviceControlStyle::nz90;
+}
 inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
     // App keys hit their whole pocket; the five-way entries place the direction parts. The TX's
     // key row is 1.21 times the LCD's width, so the bar is drawn at 260 units per LCD width: a thin
@@ -1797,6 +1874,11 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         case DeviceArt::zire21: return zire21Controls();
         case DeviceArt::zire71: return zire71Controls();
         case DeviceArt::treo600: return treo600Controls();
+        case DeviceArt::tungstenC: return tungstenCControls();
+        case DeviceArt::tungstenT3: return tungstenT3Controls();
+        // The NX60 is the NX70V's body without the camera, which isn't drawn.
+        case DeviceArt::nx60: return nx70vProfile;
+        case DeviceArt::nx73v: case DeviceArt::nx80v: case DeviceArt::nz90: return nxControls(art);
         case DeviceArt::s300: return s300Profile;
         case DeviceArt::s320: return s320Profile;
         case DeviceArt::s360: return s360Profile;
@@ -1821,6 +1903,63 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
     }
 }
 inline const DeviceControlProfile& deviceControls(DeviceArt art) {return deviceControls(art,false);}
+// The NX73V, NX80V and NZ90 on the NX70V's base: the same 330 strip rows, the keyboard's 42 keys at
+// the NX70V's places with its nx70vKey numbers, and the Jog Dial and Back on the base's left side.
+// What sits above the keyboard and the look differ (DeviceControls.cpp):
+//  - NX73V: the NX70V's round app keys and rocker on a dark charcoal base, silver keys.
+//  - NX80V: silver; its four round app keys are on the lid under the screen, with no rocker, then
+//    the hinge, then the keyboard.
+//  - NZ90: dark charcoal; Date Book, Address, the up and down rocker, To Do and Memo Pad in one row
+//    on the silver plate under the camera, then square dark keys.
+// ASSUMPTION: the keyboards keep the NX70V's key places and numbers (only the NZ90's was seen close
+// up), the NX80V's base under the hinge is the NX73V's without the app keys, and the NX80V has no
+// rocker. The NX60 uses the NX70V's art (same body, camera not drawn).
+inline const DeviceControlProfile& nxControls(DeviceArt art) {
+    const auto& base=deviceControls(DeviceArt::nx70v,false);
+    // A model's keys: its own above the keyboard, then the NX70V's keyboard (keyCorner above 0 for
+    // square caps) and jog keys.
+    auto keys=[&](std::vector<DeviceButton> k,float keyCorner) {
+        for(size_t i=0;i<base.count;++i) {
+            DeviceButton b=base.buttons[i];
+            if(b.section==DeviceControlSection::main)continue;
+            if(b.section==DeviceControlSection::keyboard && keyCorner>0)b.corner=keyCorner;
+            k.push_back(b);
+        }
+        return k;
+    };
+    auto profile=[&](const std::vector<DeviceButton>& k,DeviceControlStyle style) {
+        DeviceControlProfile p=base;
+        p.buttons=k.data();p.count=k.size();p.style=style;
+        return p;
+    };
+    static const std::vector<DeviceButton> nx73vKeys=[&] {
+        std::vector<DeviceButton> top;
+        for(size_t i=0;i<base.count;++i)if(base.buttons[i].section==DeviceControlSection::main)top.push_back(base.buttons[i]);
+        return keys(top,0);
+    }();
+    static const std::vector<DeviceButton> nx80vKeys=keys({
+        {keyIdHard1, {52,14,28,28}, "Date Book", DeviceControlIcon::calendar, 14},
+        {keyIdHard2, {112,14,28,28}, "Address", DeviceControlIcon::phone, 14},
+        {keyIdHard3, {180,14,28,28}, "To Do", DeviceControlIcon::tasks, 14},
+        {keyIdHard4, {240,14,28,28}, "Memo Pad", DeviceControlIcon::memo, 14},
+    },0);
+    static const std::vector<DeviceButton> nz90Keys=keys({
+        {keyIdHard1, {46,44,32,32}, "Date Book", DeviceControlIcon::calendar, 16},
+        {keyIdHard2, {96,44,32,32}, "Address", DeviceControlIcon::phone, 16},
+        {keyIdUp, {146,30,28,30}, "Up", DeviceControlIcon::up, 14, DeviceControlSection::main, {146,30,28,60}},
+        {keyIdDown, {146,60,28,30}, "Down", DeviceControlIcon::down, 14, DeviceControlSection::main, {146,30,28,60}},
+        {keyIdHard3, {192,44,32,32}, "To Do", DeviceControlIcon::tasks, 16},
+        {keyIdHard4, {242,44,32,32}, "Memo Pad", DeviceControlIcon::memo, 16},
+    },5);
+    static const DeviceControlProfile nx73v=profile(nx73vKeys,DeviceControlStyle::nx73v);
+    static const DeviceControlProfile nx80v=profile(nx80vKeys,DeviceControlStyle::nx80v);
+    static const DeviceControlProfile nz90=profile(nz90Keys,DeviceControlStyle::nz90);
+    switch(art) {
+        case DeviceArt::nx80v: return nx80v;
+        case DeviceArt::nz90: return nz90;
+        default: return nx73v;
+    }
+}
 inline const DeviceControlProfile& deviceControls(DeviceType5 device) {return deviceControls(deviceArt(device));}
 // The profile a view shows: with the game controller when it is attached.
 inline const DeviceControlProfile& deviceControls(DeviceType5 device, const DeviceControlView& view) {
@@ -1968,7 +2107,10 @@ inline float clieColumnFoot(const DeviceControlProfile& profile, int units) {
         case DeviceControlStyle::clieS300:
         case DeviceControlStyle::clieS320:
         case DeviceControlStyle::clieS360: return 89;
-        case DeviceControlStyle::nx70v: return float(units-3);
+        case DeviceControlStyle::nx70v:
+        case DeviceControlStyle::nx73v:
+        case DeviceControlStyle::nx80v:
+        case DeviceControlStyle::nz90: return float(units-3);
         default: return float(units-6);
     }
 }
