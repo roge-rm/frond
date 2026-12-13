@@ -148,6 +148,13 @@ SOURCE_CXX =		 					\
 	uarm/arm920_dcache.cpp					\
 	uarm/icache.cpp						\
 	uarm/CPU.cpp						\
+	uarm/CPU_cost.cpp				\
+	uarm/CPU_jit.cpp				\
+	uarm/CPU_exec_mmu.cpp			\
+	uarm/CPU_exec_arm920t.cpp		\
+	uarm/CPU_exec_arm710t.cpp		\
+	uarm/CPU_exec_arm925t.cpp		\
+	uarm/CPU_exec_arm926.cpp		\
 	uarm/pace.cpp 						\
 	uarm/MMU.cpp						\
 	uarm/MPU.cpp						\
@@ -302,8 +309,17 @@ $(BUILDDIR_NATIVE)/uarm/jit_dynarmic.o: INCLUDE = -I$(FROND_DYNARMIC_SRC)/src \
 	-I$(FROND_DYNARMIC_SRC)/externals/mcl/include -I$(FROND_DYNARMIC_SRC)/externals/fmt/include $(BOOST_INCLUDE)
 endif
 
+# The CPU's objects. The interpreter copies and the JIT glue build with -g1 (line tables, no locals): full
+# debug info took a quarter of their build time. make DEBUG_CPU=1 gives them the full -g.
+CPU_OBJECTS := $(addprefix $(BUILDDIR_NATIVE)/uarm/,CPU.o CPU_cost.o CPU_jit.o CPU_exec_mmu.o CPU_exec_arm920t.o \
+	CPU_exec_arm710t.o CPU_exec_arm925t.o CPU_exec_arm926.o)
+ifndef DEBUG_CPU
+$(filter %/CPU_jit.o %/CPU_exec_mmu.o %/CPU_exec_arm920t.o %/CPU_exec_arm710t.o %/CPU_exec_arm925t.o \
+	%/CPU_exec_arm926.o,$(CPU_OBJECTS)): CXXFLAGS_NATIVE := $(patsubst -g,-g1,$(CXXFLAGS_NATIVE))
+endif
+
 # These objects change with FROND_DYNARMIC, so switching it rebuilds them.
 JIT_STAMP := $(BUILDDIR_NATIVE)/.jit-$(if $(FROND_DYNARMIC_SRC),on,off)
-$(BUILDDIR_NATIVE)/uarm/CPU.o $(BUILDDIR_NATIVE)/uarm/icache.o $(BUILDDIR_NATIVE)/uarm/guest_memory.o: $(JIT_STAMP)
+$(CPU_OBJECTS) $(BUILDDIR_NATIVE)/uarm/icache.o $(BUILDDIR_NATIVE)/uarm/guest_memory.o: $(JIT_STAMP)
 $(JIT_STAMP):
 	mkdir -p $(BUILDDIR_NATIVE) && rm -f $(BUILDDIR_NATIVE)/.jit-* && touch $@
