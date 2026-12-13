@@ -164,6 +164,13 @@ inline void FinishPrepared(SoC& soc, bool native, const std::vector<std::array<u
     }
 }
 
+// The Treo 650 keeps its databases in NVFS on the DiskOnChip, with the latest changes in the DBCache in RAM.
+// DmSync writes those back inside the transaction, so a change is on the DiskOnChip once it commits, as after a
+// HotSync.
+inline void SyncStore(SoC& soc) {
+    if (soc.GetDeviceType() == DeviceType5::deviceTypeTreo650) syscall68k_DmSync(soc.GetSyscallDispatch(), SC_EXECUTE_FULL);
+}
+
 // Installs at the app's next event wait. With finish, the sync notify and the launcher relaunch run
 // right after it; without, the header joins pendingFinish for FinishPending.
 inline int InstallNow(SoC& soc, size_t size, void* data, bool finish) {
@@ -175,6 +182,7 @@ inline int InstallNow(SoC& soc, size_t size, void* data, bool finish) {
         ReadOnlyGuest transaction(soc);
         const int result = dbInstallerInstall(soc.GetSyscallDispatch(), size, data);
         if (result < 0) return result;
+        SyncStore(soc);
         transaction.Commit();
         if (result != DB_INSTALL_RESULT_OK) return result;
     } else {
@@ -285,7 +293,10 @@ inline std::optional<DeleteDbResult> DeleteNow(SoC& soc, const std::string& name
         {
             ReadOnlyGuest transaction(soc);
             result = deleteDatabaseByName(soc.GetSyscallDispatch(), name.c_str(), &application);
-            if (result == DeleteDbResult::deleted) transaction.Commit();
+            if (result == DeleteDbResult::deleted) {
+                SyncStore(soc);
+                transaction.Commit();
+            }
         }
         if (result == DeleteDbResult::deleted && application) {
             try {

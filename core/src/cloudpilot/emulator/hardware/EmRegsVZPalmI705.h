@@ -14,6 +14,7 @@ class EmRegsVZPalmI705 : public EMPalmVZWithSD<EmRegsVZ> {
     virtual Bool GetLineDriverState(EmUARTDeviceType type);
     virtual EmUARTDeviceType GetUARTDevice(int uartNum);
     virtual Bool GetVibrateOn(void);
+    void SetUsbCradle(bool attached);
 
     virtual uint8 GetPortInputValue(int);
     virtual uint8 GetPortInternalValue(int);

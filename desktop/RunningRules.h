@@ -90,6 +90,16 @@ inline Traits traitsFor(frondFirmware::Device device, bool powerSupported = true
     return t;
 }
 
+// Storage's Internal group: Files… on these devices, and Back up… and Restore… on a Palm. Android's RunningSheets.kt
+// has the same rules; palm-panels.tsv in the tests keeps them the same.
+inline bool internalFiles(frondFirmware::Device device) {
+    return !frondFirmware::isHp360lx(device) && !frondFirmware::isIpaq210(device) && !frondFirmware::isZaurus(device) &&
+           (!frondFirmware::isPsion(device) || frondFirmware::psionLink(device));
+}
+inline bool palmBackups(frondFirmware::Device device) {
+    return frondFirmware::palmOs(device) && frondFirmware::guestServices(device) && internalFiles(device);
+}
+
 enum class Id { Hold, Keyboard, Gamepad, Microphone, Network, Phone, SyncManager, Applications, Storage, Display, Connections, PcLink, Screenshot, TouchControls, HideBar, FullScreen,
                 Save, SaveCopy, Log, Reset, UpdateMode, HardReset, SaveStop };
 

@@ -1,13 +1,14 @@
 #include "EmRegsVZPegNasca.h"
 
 #include "EmBankRegs.h"  // EmBankRegs::InvalidAccess
+#include "EmBattery.h"
 #include "EmCommon.h"
 #include "EmMemory.h"
 #include "EmRegsVZPrv.h"
 #include "EmSPISlaveADS784x.h"  // EmSPISlaveADS784x
 #include "PalmPack.h"
 
-using VZ = EmSonyXzWithSlot<EmRegsVZ>;
+using VZ = EmSonyVzClie<EmRegsVZ>;
 
 #define NON_PORTABLE
 #include "EZAustin/IncsPrv/HardwareAustin.h"  // hwrEZPortCKbdRow0, hwrEZPortBRS232Enable, etc.
@@ -38,7 +39,6 @@ using VZ = EmSonyXzWithSlot<EmRegsVZ>;
 
 // Port G Bit settings for NASCA
 #define hwrVZNascaPortGADC_CS 0x08       // ADC chip select
-#define hwrVZNascaPortGRS232Enable 0x10  // Enable the RS232 Transceiver
 
 // Port K Bit settings for NASCA
 #define hwrVZNascaPortKBacklightOn 0x10  // (H) Backlight ON Enable
@@ -51,7 +51,7 @@ const int kNumButtonRows = 3;
 const int kNumButtonCols = 3;
 
 const uint16 kButtonMap[kNumButtonRows][kNumButtonCols] = {{keyBitHard1, keyBitHard2, keyBitHard3},
-                                                           {keyBitPageUp, keyBitPageDown, 0},
+                                                           {keyBitPageUp, keyBitPageDown, 0x0400},
                                                            {keyBitPower, keyBitHard4, 0}};
 
 // ---------------------------------------------------------------------------
@@ -59,7 +59,9 @@ const uint16 kButtonMap[kNumButtonRows][kNumButtonCols] = {{keyBitHard1, keyBitH
 // ---------------------------------------------------------------------------
 
 EmRegsVzPegNasca::EmRegsVzPegNasca(EmRegsMB86189& mb86189)
-    : VZ(mb86189), fSPISlaveADC(new EmSPISlaveADS784x(kChannelSet2)) {}
+    : VZ(mb86189), fSPISlaveADC(new EmSPISlaveADS784x(kChannelSet2)) {
+    UpdateDockLevel();
+}
 
 // ---------------------------------------------------------------------------
 //		� EmRegsEZPalmIIIc::~EmRegsEZPalmIIIc
@@ -85,14 +87,6 @@ Bool EmRegsVzPegNasca::GetLCDBacklightOn(void) {
 }
 
 // ---------------------------------------------------------------------------
-//		� EmRegsVzPegNasca::GetSerialPortOn
-// ---------------------------------------------------------------------------
-
-Bool EmRegsVzPegNasca::GetSerialPortOn(int /*uartNum*/) {
-    return (READ_REGISTER(portGData) & hwrVZNascaPortGRS232Enable) != 0;
-}
-
-// ---------------------------------------------------------------------------
 //		� EmRegsVzPegNasca::GetPortInputValue
 // ---------------------------------------------------------------------------
 
@@ -100,7 +94,10 @@ uint8 EmRegsVzPegNasca::GetPortInputValue(int port) {
     uint8 result = VZ::GetPortInputValue(port);
 
     if (port == 'B') {
-        result |= hwrVZNascaPortBDC_IN;
+        if (gBattery.ExternalPower())
+            result &= ~hwrVZNascaPortBDC_IN;
+        else
+            result |= hwrVZNascaPortBDC_IN;
     }
 
     if (port == 'F') {
@@ -175,3 +172,9 @@ uint16 EmRegsVzPegNasca::GetLEDState(void) {
 // ---------------------------------------------------------------------------
 
 Bool EmRegsVzPegNasca::GetVibrateOn(void) { return false; }
+
+void EmRegsVzPegNasca::UpdateDockLevel() {
+    // HwrDockStatus uses 128–206 for the USB cradle and below 38 for a modem.
+    const int level = usbCradle ? 160 : modemCable ? 20 : 255;
+    static_cast<EmSPISlaveADS784x*>(fSPISlaveADC)->SetDockLevel(level << 4);
+}

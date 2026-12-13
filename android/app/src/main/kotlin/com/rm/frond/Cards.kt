@@ -235,7 +235,7 @@ object Cards {
                     path.append(quoted[c])
                     c++
                 }
-                LinkedRow(if (f13[0] == "2") 1 else 0, stick, path.toString(), f13[3], f13[6] == "1", if (f13[11] == "mmc") "mmc" else "sd",
+                LinkedRow(if (f13[0] == "2") 1 else 0, stick, path.toString(), f13[3], f13[6] == "1", cardType(f13[11]),
                     f13[7] != "0")
             }
         }
@@ -384,7 +384,7 @@ object Cards {
     private fun machineCardType(dir: File, session: File?): String? =
         when (session?.let(Sessions::deviceIdOf) ?: machineDevice(dir)?.id) {
             "psion-netpad" -> "mmc"
-            "psion-series7", "psion-netbook" -> "pc-card"
+            "psion-series7", "psion-netbook", "trgpro" -> "pc-card"
             else -> null
         }
 
@@ -1351,7 +1351,7 @@ object Cards {
     fun linkedFamily(device: Device, kind: String, n: Int): CardFamily? {
         if (!device.linkedCards) return null
         val slot = device.storageSlots.getOrNull(n) ?: return null
-        val family = when (kind) { "sd" -> "sdsc"; "mmc" -> "legacy-mmc-spi"; "ms" -> "memory-stick"; else -> return null }
+        val family = when (kind) { "sd" -> "sdsc"; "mmc" -> "legacy-mmc-spi"; "ms" -> "memory-stick"; "pc-card" -> "ata"; else -> return null }
         return device.familiesOf(slot).firstOrNull { it.family == family }
     }
 

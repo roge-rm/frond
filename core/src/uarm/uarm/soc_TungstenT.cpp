@@ -11,12 +11,15 @@
 #include "MMU.h"
 #include "device_configuration.h"
 #include "patch_dispatch.h"
+#include "syscall_dispatch.h"
 
 namespace {
 constexpr uint64_t nsPerSecond = 1000000000;
 constexpr uint64_t inputPeriod = Omap1510::cpuHz / 1000;
 constexpr uint64_t minimumPenCycles = 20 * inputPeriod;
 constexpr uint64_t minimumKeyCycles = 28 * inputPeriod;
+// Palm OS runs the NOR from here once the MMU is on, as the loader saw it.
+constexpr uint32_t flashVirtualBase = 0x40000000;
 
 // Indexed by column, then row. Unpopulated slots stay open.
 constexpr std::array<KeyId, 15> keyMatrix{
@@ -121,23 +124,30 @@ SocTungstenT::SocTungstenT(const uint8_t* nor, DeviceType5 device)
                                         deviceProfile5(device)->minRam)) {
     ramSize = deviceProfile5(device)->minRam;
     displayConfiguration = deviceConfigurationDisplayConfigForDevice(GetDeviceType(), GetDisplayMode());
+    if (!paceDiscoverZodiac(&paceSites, flashVirtualBase, firmware.data(), firmware.size())) paceSites = {};
     AttachMachine();
+    syscallDispatch = initSyscallDispatch(this);
 }
 
 SocTungstenT::~SocTungstenT() {
+    if (syscallDispatch) destroySyscallDispatch(syscallDispatch);
     destroyPatchDispatch(patchDispatch);
     std::free(mem);
     std::free(systemState);
     std::free(pacePatch);
 }
 
-void SocTungstenT::AttachMachine() {
+// checkpoint: a guest call's checkpoint coming back, which keeps the saved keys and pen and the input pacing
+// (CapturePeripheralInput has put that back).
+void SocTungstenT::AttachMachine(bool checkpoint) {
+    // A new machine (reset, load, checkpoint restore) ends any guest call and maps the ROM again.
+    guestCall = paceMapped = false;
     cpu = machine->cpu();
     fault = {};
     machine->setTrace([](void* context, const Omap1510::Access& access) {
         if (!access.mapped) static_cast<SocTungstenT*>(context)->fault = access;
     }, this);
-    ReleaseInput();
+    if (!checkpoint) ReleaseInput();
     OnSetAudioQueue(audioQueue);
     machine->setMicrophoneSource(&microphone);
     machine->setMicrophoneFenced(microphoneFences != 0);
@@ -171,8 +181,18 @@ std::function<void()> SocTungstenT::CapturePeripheralInput() {
     std::shared_ptr<SocTungstenT> fence(this, [lifetime](SocTungstenT* soc) {
         if (!lifetime.expired()) soc->FenceMicrophone(false);
     });
-    return [fence, lifetime, previous] {
-        if (!lifetime.expired()) fence->microphoneDisarmPending = previous;
+    return [fence, lifetime, previous, edges = keyNextEdge, pen = nextPen, input = nextInput, frame = nextFrame,
+            remainder = cycleRemainder, lcd = lcdOn] {
+        if (lifetime.expired()) return;
+        auto& soc = *fence;
+        soc.microphoneDisarmPending = previous;
+        soc.keyNextEdge = edges;
+        soc.nextPen = pen;
+        soc.nextInput = input;
+        soc.nextFrame = frame;
+        soc.cycleRemainder = remainder;
+        soc.lcdOn = lcd;
+        soc.redraw = true;
     };
 }
 
@@ -402,7 +422,7 @@ void SocTungstenT::HardReset() {
 }
 
 bool SocTungstenT::Save() {
-    if (Halted()) return false;
+    if (Halted() || syscallDispatchInProgress(syscallDispatch)) return false;
     return savestate->Save(*machine);
 }
 
@@ -418,7 +438,7 @@ bool SocTungstenT::Load(size_t size, void* data) {
     if (checkpoint) restored->preserveSerialPeerFrom(*machine);
     else DisarmMicrophone();
     machine = std::move(restored);
-    AttachMachine();
+    AttachMachine(checkpoint);
     cardInserted = machine->sdInserted();
     std::strncpy(cardId, machine->sdIdentity(), sizeof(cardId) - 1);
     machine->setSdWriteProtect(sdProtected);
@@ -432,4 +452,153 @@ bool SocTungstenT::SetBluetooth(const std::string& path, std::string& error) {
         return false;
     }
     return machine->setBluetooth(path, error);
+}
+
+bool SocTungstenT::PrepareM68kSupport() {
+    if (!paceSites.entry || Halted() || PowerSleeping()) return false;
+    if (paceMapped) return true;
+    // The PACE code as the guest sees it: the MMU maps the NOR at flashVirtualBase once Palm OS runs.
+    const uint32_t first = paceSites.entry, last = paceSites.calloutSyscall + 4;
+    std::vector<uint8_t> code(last - first);
+    paceMapped = cpuInspectRead(cpu, first, code.data(), uint32_t(code.size())) &&
+                 !std::memcmp(code.data(), firmware.data() + (first - flashVirtualBase), code.size());
+    return paceMapped;
+}
+
+bool SocTungstenT::GuestRegisters(uint32_t (&registers)[16], uint32_t* cpsr) const {
+    if (Halted()) return false;
+    std::memcpy(registers, cpuGetRegisters(cpu), sizeof(registers));
+    if (cpuIsThumb(cpu)) registers[15] |= 1;
+    if (cpsr) *cpsr = cpuGetRegExternal(cpu, ARM_REG_NUM_CPSR);
+    return true;
+}
+
+bool SocTungstenT::SetGuestRegister(unsigned reg, uint32_t value) {
+    if (Halted() || !guestCall || cpuIsThumb(cpu) || reg > ARM_REG_NUM_CPSR) return false;
+    // The call sites and the return stop are ARM. Flags and interrupt masks go back in the same mode.
+    if (reg == ARM_REG_NUM_CPSR) {
+        const uint32_t current = cpuGetRegExternal(cpu, ARM_REG_NUM_CPSR);
+        if ((value & 0x3f) != (current & 0x3f)) return false;
+    } else if (reg == 15 && (value & 3)) {
+        return false;
+    }
+    cpuSetReg(cpu, reg, value);
+    return true;
+}
+
+bool SocTungstenT::AccessGuest(uint32_t address, void* data, uint32_t size, bool write) {
+    if (!size) return true;
+    if (Halted() || !data || !guestCall ||
+        !(write ? cpuInspectWritableRamRange(cpu, address, size, true) : cpuInspectRamRange(cpu, address, size)))
+        return false;
+    auto* bytes = static_cast<uint8_t*>(data);
+    for (uint32_t i = 0; i < size;) {
+        const uint32_t at = address + i;
+        const uint_fast8_t width = !(at & 3) && size - i >= 4 ? 4 : !(at & 1) && size - i >= 2 ? 2 : 1;
+        if (!cpuMemOpExternal(cpu, bytes + i, at, width, write)) return false;
+        i += width;
+    }
+    return true;
+}
+
+bool SocTungstenT::ReadGuest(uint32_t address, void* data, uint32_t size) {
+    return AccessGuest(address, data, size, false);
+}
+
+bool SocTungstenT::WriteGuest(uint32_t address, const void* data, uint32_t size) {
+    return AccessGuest(address, const_cast<void*>(data), size, true);
+}
+
+// Runs one instruction at a time, as Exact does, until the pc is at one of the stops (before it runs) or the
+// cycle count reaches end. leave runs the instruction at a stop the run starts on. A native pc break that is never
+// reached keeps Fast's translated code out of the run, so no block runs past a stop; the blocks stay valid.
+bool SocTungstenT::RunToStop(const uint32_t* stops, unsigned count, bool leave, uint64_t end) {
+    if (!cpuSetNativePcBreak(cpu, injectedReturn, 0)) return false;
+    bool found = false;
+    while (!Halted() && !PowerSleeping() && machine->cycles() < end) {
+        const uint32_t pc = cpuGetRegisters(cpu)[15] | (cpuIsThumb(cpu) ? 1 : 0);
+        if (!leave && std::find(stops, stops + count, pc) != stops + count) {
+            found = true;
+            break;
+        }
+        leave = false;
+        const uint64_t now = machine->cycles();
+        if (now >= nextInput) {
+            PumpInput(now);
+            nextInput = now + inputPeriod;
+            ServiceUsb(now);
+        }
+        machine->step();
+    }
+    cpuSetNativePcBreak(cpu, 0, 0);
+    return found;
+}
+
+// Runs to the DAL's next doze and calls EvtWakeup there in its place, as an interrupt routine would, so a UI task
+// waiting with no timeout gets a nilEvent. EvtWakeup returns to the doze's caller. At most half a second of guest
+// time; false with nothing changed if the code differs or the guest doesn't idle.
+bool SocTungstenT::WakeIdle() {
+    // The DAL that runs: at the start of the T's NOR, further in on the T2 (its NOR has an unused copy at the start).
+    // The doze writes IDLECT1, opens IRQs once and returns to the idle loop.
+    constexpr uint32_t dozeSize = 0x60;
+    const bool t2 = device == deviceTypeTungstenT2;
+    const uint32_t dalBase = flashVirtualBase + (t2 ? 0x1e4080 : 0x480);
+    const uint32_t doze = dalBase + (t2 ? 0x1a3f0 : 0x1a570), idleReturn = dalBase + (t2 ? 0x9034 : 0x9008) + 13;
+    if (guestCall || !paceMapped || Halted() || PowerSleeping() || doze - flashVirtualBase + dozeSize > firmware.size() ||
+        syscallDispatchInProgress(syscallDispatch))
+        return false;
+    uint8_t code[dozeSize];
+    if (!cpuInspectRead(cpu, doze, code, dozeSize) ||
+        std::memcmp(code, firmware.data() + (doze - flashVirtualBase), dozeSize))
+        return false;
+    const uint64_t end = machine->cycles() + CoreHz() / 2;
+    bool leave = false;
+    while (RunToStop(&doze, 1, leave, end)) {
+        const auto* r = cpuGetRegisters(cpu);
+        // ARM, SVC mode, IRQs off, called from the idle loop.
+        if ((cpuGetRegExternal(cpu, ARM_REG_NUM_CPSR) & 0xbf) != 0x93 || r[14] != idleReturn) {
+            leave = true;
+            continue;
+        }
+        // The EvtWakeup entry (an ARM branch) from the Boot table r9 points at, only while it is still the ROM's.
+        uint32_t boot = 0, hook = 0, words[1]{};
+        if (!cpuInspectRead(cpu, r[9] - 8, &boot, 4) || !cpuInspectRead(cpu, boot + 0x2e8, &hook, 4) || (hook & 3) ||
+            hook < flashVirtualBase || hook - flashVirtualBase + sizeof(words) > firmware.size() ||
+            !cpuInspectRead(cpu, hook, words, sizeof(words)) || (words[0] & 0xff000000) != 0xea000000 ||
+            std::memcmp(words, firmware.data() + (hook - flashVirtualBase), sizeof(words)))
+            return false;
+        cpuSetReg(cpu, 15, hook);
+        return true;
+    }
+    return false;
+}
+
+bool SocTungstenT::RunToPaceSyscall(uint16_t trap, uint64_t maxCycles, uint64_t cyclesPerSecond) {
+    if (!paceMapped || !cyclesPerSecond || Halted() || PowerSleeping()) return false;
+    const uint64_t end = machine->cycles() + std::max<uint64_t>(1, uint64_t(__uint128_t(maxCycles) * CoreHz() / cyclesPerSecond));
+    bool leave = false;
+    while (RunToStop(&paceSites.syscallSite, 1, leave, end)) {
+        uint32_t regs[16];
+        if (GuestRegisters(regs) && (regs[1] & 0xffff) == trap && !(regs[0] & 3) &&
+            cpuInspectWritableRamRange(cpu, regs[0], 0x4c, true)) {
+            guestCall = true;
+            return true;
+        }
+        leave = true;
+    }
+    guestCall = false;
+    return false;
+}
+
+bool SocTungstenT::ExecuteInjected(uint64_t maxCycles, uint64_t cyclesPerSecond) {
+    if (!guestCall || !cyclesPerSecond || Halted()) return false;
+    const uint64_t end = machine->cycles() + std::max<uint64_t>(1, uint64_t(__uint128_t(maxCycles) * CoreHz() / cyclesPerSecond));
+    bool leave = false;
+    for (;;) {
+        const uint32_t stops[] = {injectedReturn, paceSites.trap0Site};
+        if (!RunToStop(stops, trap0Hook ? 2 : 1, leave, end)) return false;
+        if (cpuGetRegisters(cpu)[15] == injectedReturn) return true;
+        // A host callback can run a nested call, which leaves the pc where it found it.
+        leave = !trap0Hook();
+    }
 }

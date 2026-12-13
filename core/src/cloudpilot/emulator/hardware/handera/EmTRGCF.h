@@ -21,13 +21,16 @@
 
 class EmRegsCFMemCard : public EmRegs {
    public:
-    EmRegsCFMemCard(CFBusManager* fCFBusManager);
+    explicit EmRegsCFMemCard(CFBusManager* bus, bool splitMemoryWindow = false);
     virtual ~EmRegsCFMemCard(void);
 
     // EmRegs overrides
     virtual void Initialize(void);
     virtual void Reset(Bool hardwareReset);
     virtual void Dispose(void);
+    void Save(Savestate<ChunkType>& state) override;
+    void Save(SavestateProbe<ChunkType>& state) override;
+    void Load(SavestateLoader<ChunkType>& state) override;
 
     uint8* GetRealAddress(emuptr address);
     void SetSubBankHandlers(void);
@@ -42,6 +45,11 @@ class EmRegsCFMemCard : public EmRegs {
     void SetByte(emuptr iAddress, uint32 iByteValue);
 
    private:
+    template <typename T>
+    void SaveState(T& state);
+
+    emuptr DecodeAddress(emuptr address) const;
+    const bool splitMemoryWindow;
     uint8 Buffer[kMemorySizeCF];
     uint32 Read(emuptr address, int size);
     void Write(emuptr address, int size, uint32 value);

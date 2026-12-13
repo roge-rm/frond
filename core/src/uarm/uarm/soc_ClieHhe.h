@@ -1,15 +1,21 @@
 #ifndef FROND_SOC_CLIE_HHE_H
 #define FROND_SOC_CLIE_HHE_H
 
+#include <array>
+#include <functional>
+#include <vector>
+
 #include "SoC.h"
 #include "UsbHostHooks.h"
 #include "clie_hhe_import.h"
 #include "ClieHheWait.h"
+#include "pace_patch.h"
+#include "syscall_dispatch.h"
 
 struct MemoryStickController;
 namespace frondNet { class WifiRouter; }
 
-class SocHhe final : public SoC {
+class SocHhe final : public SoC, public RomPace {
    public:
     static SocHhe* Create(DeviceType5 device, const uint8_t* archive, size_t size,
                           clieHheFirmware::RomImage&& image, bool existing, bool repeatable,
@@ -23,9 +29,20 @@ class SocHhe final : public SoC {
     Buffer GetRomData() override;
     bool UpgradeNand();
     bool SetFastEngine(bool fast);
-    bool GuestServicesSupported() const override { return false; }
-    bool RunToPaceSyscall(uint16_t, uint64_t, uint64_t) override { return false; }
-    bool ExecuteInjected(uint64_t, uint64_t) override { return false; }
+    // Guest calls go through the ROM's own PACE (paceDiscoverZodiac), which isn't patched.
+    bool GuestServicesSupported() const override { return paceSites.entry != 0; }
+    bool PrepareM68kSupport() override;
+    bool RunToPaceSyscall(uint16_t trap, uint64_t maxCycles, uint64_t cyclesPerSecond) override;
+    bool ExecuteInjected(uint64_t maxCycles, uint64_t cyclesPerSecond) override;
+    const ZodiacPaceSites& PaceSites() const override { return paceSites; }
+    bool GuestCallPending() const override { return guestCall; }
+    bool GuestRegisters(uint32_t (&registers)[16], uint32_t* cpsr = nullptr) const override;
+    bool SetGuestRegister(unsigned reg, uint32_t value) override;
+    bool ReadGuest(uint32_t address, void* data, uint32_t size) override;
+    bool WriteGuest(uint32_t address, const void* data, uint32_t size) override;
+    void SetTrap0Hook(std::function<bool()> hook) override { trap0Hook = std::move(hook); }
+    bool SkipTrap0Callout() override { return SetGuestRegister(15, paceSites.trap0Site + 4); }
+    bool WakeIdle() override;
     uint64_t Run(uint64_t maxCycles, uint64_t cyclesPerSecond) override;
     uint64_t GetTime() override { return clock.elapsed; }
     uint64_t CoreHz() const override { return board->cpuHz(); }
@@ -87,11 +104,16 @@ class SocHhe final : public SoC {
     void OnSdInsert() override {}
     void OnSdRemount() override {}
     void OnSdEject() override {}
+    std::function<void()> CapturePeripheralInput() override;
 
    private:
     SocHhe(DeviceType5 device, std::unique_ptr<HheSoc> board, bool bluetooth);
     bool InitMemory(clieHheFirmware::RomImage&& image, std::string& error);
     bool InitNand(bool existing, bool repeatable, std::string& error);
+    void FindGuestSites(const std::vector<uint8_t>& image);
+    bool RunBoard(uint64_t end, const uint32_t* guestStops = nullptr, unsigned guestStopCount = 0, bool leave = false);
+    uint64_t GuestRunEnd(uint64_t maxCycles, uint64_t cyclesPerSecond);
+    bool AccessGuest(uint32_t address, void* data, uint32_t size, bool write);
     void PumpInput();
     void ReleaseInput();
     void ResetBoard(bool waking, bool hard);
@@ -124,6 +146,15 @@ class SocHhe final : public SoC {
     bool cfProtected = false, cfSwapOnLoad = false;
     bool wifiLinked = false;
     uint64_t nextWifi = 0;
+    // The ROM PACE's sites at their running (MMU) addresses and its code, found in the image at construction.
+    ZodiacPaceSites paceSites{};
+    std::vector<uint8_t> paceCode;
+    // The kernel idle loop's call to the DAL doze (0 if the image differs), with the image's words from six before
+    // it to one after, and the ROM's size from its running address.
+    uint32_t idleSite = 0, romSize = 0;
+    std::array<uint32_t, 8> idleCode{};
+    std::function<bool()> trap0Hook;
+    bool paceMapped = false, guestCall = false;
 };
 
 #endif

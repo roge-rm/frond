@@ -839,9 +839,9 @@ void EmRegsVZ::SetSubBankHandlers(void) {
     INSTALL_HANDLER(StdRead, pwmp1Write, pwmPeriod);
     INSTALL_HANDLER(StdRead, NullWrite, pwmCounter);
 
-    INSTALL_HANDLER(StdRead, StdWrite, pwm2Control);
-    INSTALL_HANDLER(StdRead, StdWrite, pwm2Period);
-    INSTALL_HANDLER(StdRead, StdWrite, pwm2Width);
+    INSTALL_HANDLER(StdRead, pwm2Write, pwm2Control);
+    INSTALL_HANDLER(StdRead, pwm2Write, pwm2Period);
+    INSTALL_HANDLER(StdRead, pwm2Write, pwm2Width);
     INSTALL_HANDLER(StdRead, NullWrite, pwm2Counter);
 
     INSTALL_HANDLER(StdRead, tmrRegisterWrite, tmr1Control);
@@ -3418,6 +3418,11 @@ void EmRegsVZ::spiCont1Write(emuptr address, int size, uint32 value) {
 
 uint32 EmRegsVZ::spiTestRead(emuptr address, int size) {
     return spi1TxFifo.Size() | (spi1RxFifo.Size() << 4);
+}
+
+void EmRegsVZ::pwm2Write(emuptr address, int size, uint32 value) {
+    StdWrite(address, size, value);
+    Pwm2Changed();
 }
 
 void EmRegsVZ::DispatchPwmChange() {

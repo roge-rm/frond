@@ -2247,6 +2247,16 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             return;
         }
         if (command == "install") appsStale = true;
+        if (command == "restore-databases" && internalJob.active && !stopping) {
+            if (ok) {
+                internalJob.done = message.toInt();
+                internalJob.restoreNeedsReset = code == "needs-reset";
+                internalNext();
+            } else {
+                internalReply(false, message, code == "cancelled");
+            }
+            return;
+        }
         if (internalJob.active && !stopping && (command == "install" || command == "export-db" || command == "delete-db" ||
                                                 command == "psion-put" || command == "psion-get" || command == "psion-mkdir" ||
                                                 command == "psion-delete" || command == "psion-rename")) {
@@ -3080,10 +3090,7 @@ void MainWindow::refresh() {
     storageHeading->setText(second ? tr("Card 1") : memoryStick ? tr("Memory Stick")
                             : netPad ? tr("MMC") : pcCard ? tr("PC Card") : tr("SD card"));
     panels->setTitle(1, tr("Storage"));
-    const bool clieHhe = frondFirmware::isClieHhe(currentDevice());
-    const auto clieFilesTip = clieHhe ? QString::fromLatin1(deviceUnsupportedReason5) : QString();
-    internalButton->setEnabled(enabled && !internalFiles && !clieHhe);
-    internalButton->setToolTip(clieFilesTip);
+    internalButton->setEnabled(enabled && !internalFiles);
     auto traits = runningRules::traitsFor(currentDevice(), powerSupported);
     traits.syncManager = protocol != frondDesktopSync::Protocol::none;
     const bool guest = traits.guestServices;
@@ -3093,26 +3100,24 @@ void MainWindow::refresh() {
     appsPanel->setInstallOnly(!guest, !guest && traits.cardInstall && !h4350);
     appsPanel->setPackageQueue(zaurus);
     appsPanel->setToolTip(guest || traits.cardInstall || zaurus || sisInstall || folderInstall
-                             ? QString() : clieHhe ? clieFilesTip : runningRules::notOnDeviceReason());
+                             ? QString() : runningRules::notOnDeviceReason());
     zaurusSdFamilyRow->setVisible(zaurus && supported);
     zaurusSdFamily->setEnabled(enabled && !cardInserted && !zaurusSdFamilyState.isEmpty());
     const bool psion = frondFirmware::isPsion(currentDevice());
     internalHeading->setText(zaurus ? tr("Internal CF") : psion ? tr("C: drive") : tr("Internal"));
     placeInternalGroup(psion);
     const bool hp = frondFirmware::isHp360lx(currentDevice());
-    internalHeading->setVisible(!frondFirmware::isTreo(currentDevice()) && !hp && !ipaq210 &&
+    internalHeading->setVisible(!hp && !ipaq210 &&
                                (!zaurus || frondFirmware::hasZaurusMicrodrive(currentDevice())) && (!psion || sisInstall));
-    internalButton->setVisible(!frondFirmware::isTreo(currentDevice()) && !hp && !ipaq210 && !zaurus && (!psion || sisInstall));
+    internalButton->setVisible(runningRules::internalFiles(currentDevice()));
     psionBackupButton->setVisible(sisInstall);
     psionRestoreButton->setVisible(sisInstall);
     psionBackupButton->setEnabled(enabled && !internalFiles && !internalJob.active);
     psionRestoreButton->setEnabled(enabled && !internalFiles && !internalJob.active);
-    const bool palmBackups = frondFirmware::palmOs(currentDevice()) && frondFirmware::guestServices(currentDevice()) &&
-                             !frondFirmware::isTreo(currentDevice());
+    const bool palmBackups = runningRules::palmBackups(currentDevice());
     for (auto* button : {palmBackupButton, palmRestoreButton}) {
-        button->setVisible(palmBackups || clieHhe);
-        button->setEnabled(palmBackups && enabled && !internalFiles && !internalJob.active && !palmBackup.active);
-        button->setToolTip(clieFilesTip);
+        button->setVisible(palmBackups);
+        button->setEnabled(enabled && !internalFiles && !internalJob.active && !palmBackup.active);
     }
     zaurusUsbDrivePanel->setVisible(zaurus);
     zaurusUsbDrivePanel->setEnabled(enabled);
@@ -3989,7 +3994,7 @@ void MainWindow::runShortcut(runningRules::Shortcut what) {
             if (idle && installDropAllowed()) emit appsPanel->installRequested();
             break;
         case Shortcut::Applications:
-            if (!frondFirmware::isTreo(currentDevice())) togglePanel(0);
+            togglePanel(0);
             break;
         case Shortcut::Card: togglePanel(1); break;
         case Shortcut::Display: togglePanel(2); break;
@@ -6057,7 +6062,7 @@ void MainWindow::databasesReply(bool ok, const QString& code, const QString& mes
     appsPanel->setDatabases(all);
 }
 void MainWindow::openInternal() {
-    if (!client.running() || frondFirmware::isTreo(currentDevice())) return;
+    if (!client.running()) return;
     if (internalFiles) { internalFiles->raise(); internalFiles->activateWindow(); return; }
     if (frondFirmware::isPsion(runningDevice)) {
         if (frondFirmware::psionLink(runningDevice)) openPsionFiles();
@@ -6222,15 +6227,40 @@ void MainWindow::palmBackupListed(bool ok, const QString& message, const std::ve
         if (box.clickedButton() == replace) { plan.fresh = files; plan.present.clear(); }
     }
     palmBackup.skipped = plan.present;
-    QList<QPair<QString, QString>> commands;
-    for (const auto& f : plan.fresh) commands << qMakePair(QStringLiteral("install"), QDir(job.folder).filePath(f));
-    if (commands.isEmpty()) {
+    if (plan.fresh.isEmpty()) {
         const auto skipped = palmBackup.skipped;
         palmBackup = {};
         refresh();
         return notify(tr("Nothing to restore: %1 already on this machine.").arg(skipped.join(", ")), 10000);
     }
-    startInternal("restore", commands);
+    QList<QPair<QString, QString>> commands;
+    QStringList labels;
+    if (frondFirmware::runs68k(runningDevice)) {
+        auto temp = std::make_shared<QTemporaryDir>();
+        if (!temp->isValid()) {
+            palmBackup = {};
+            refresh();
+            return failure(tr("Couldn't prepare the restore."));
+        }
+        QSaveFile list(temp->filePath("restore-list"));
+        QByteArray paths;
+        for (const auto& file : plan.fresh) {
+            paths += QFileInfo(QDir(job.folder).filePath(file)).absoluteFilePath().toUtf8();
+            paths += '\0';
+        }
+        if (!list.open(QIODevice::WriteOnly) || list.write(paths) != paths.size() || !list.commit()) {
+            palmBackup = {};
+            refresh();
+            return failure(tr("Couldn't prepare the restore."));
+        }
+        commands << qMakePair(QStringLiteral("restore-databases"), list.fileName());
+        labels << tr("Restore");
+        internalJob.temp = std::move(temp);
+    } else {
+        for (const auto& file : plan.fresh)
+            commands << qMakePair(QStringLiteral("install"), QDir(job.folder).filePath(file));
+    }
+    startInternal("restore", commands, {}, labels);
 }
 // Asks for db-list for the Internal window (psion-files for a Psion's C: drive) once the core is free.
 void MainWindow::listInternal() {
@@ -6323,6 +6353,7 @@ void MainWindow::internalDone() {
         }
     } else if (job.kind == "restore") {
         message = tr("%1 restored").arg(job.done);
+        if (job.restoreNeedsReset) message += ". " + tr("Reset the Palm to finish installation.");
     } else if (job.kind == "install" || job.kind == "add") {
         message = tr("%1 added").arg(job.done);
     } else if (job.kind == "get") {
@@ -7077,7 +7108,8 @@ bool MainWindow::continueCardMove(const QString& command, const QString& message
                     }
                     // frond-68k only says taken-out; the entry keeps its protection.
                     if (parts.size() == 2) card.writeProtected = parts.value(1) == "protected";
-                    if (deviceTypeIsPsionThera5(int(runningDevice))) card.type = QStringLiteral("pc-card");
+                    if (deviceProfileStorageSlot5(frondFirmware::profile(runningDevice)) == DeviceStorageSlot5::pcCard)
+                        card.type = QStringLiteral("pc-card");
                     if (frondFirmware::isNetPad(runningDevice)) card.type = QStringLiteral("mmc");
                     frondCards::writeCard(frondCards::entryDir(library, card.id), card);
                     error = frondCards::toDrawer(library, dir, card.id, cardSlot);

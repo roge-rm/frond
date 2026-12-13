@@ -5,6 +5,8 @@ import android.net.Uri
 import android.provider.DocumentsContract
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
+import java.nio.file.Files
 
 // Installs, launches and exports Palm databases in the running core, like the desktop's File menu
 // (install, launch-app, delete-db, export and export-db on the control socket). Files pass through private
@@ -20,8 +22,8 @@ class PalmDatabases(private val context: Context, private val link: ControlLink)
 
     private val folder = File(context.cacheDir, "databases")
 
-    private fun run(command: String, argument: String): ControlLink.Reply {
-        val reply = link.request(command, argument, timeoutSeconds = 120)
+    private fun run(command: String, argument: String, timeoutSeconds: Long = 120): ControlLink.Reply {
+        val reply = link.request(command, argument, timeoutSeconds = timeoutSeconds)
         if (!reply.ok) throw Failed(message(reply), reply.code)
         return reply
     }
@@ -40,6 +42,29 @@ class PalmDatabases(private val context: Context, private val link: ControlLink)
             return run(if (copyOnly) "install-copy" else "install", copy.path).message
         } finally {
             copy.delete()
+        }
+    }
+
+    // Copy the selected files before starting the guest transaction. The list holds NUL-terminated paths.
+    fun restore68k(files: List<Pair<String, () -> InputStream?>>): Boolean {
+        folder.mkdirs()
+        val stage = Files.createTempDirectory(folder.toPath(), "restore-").toFile()
+        try {
+            val list = File(stage, "restore-list")
+            list.outputStream().use { output ->
+                for ((index, file) in files.withIndex()) {
+                    val (name, open) = file
+                    val dir = File(stage, index.toString())
+                    if (!dir.mkdir()) throw Failed("Couldn't prepare the restore.")
+                    val copy = File(dir, cardName(name))
+                    copyIn(open, copy)
+                    output.write(copy.path.toByteArray(Charsets.UTF_8))
+                    output.write(0)
+                }
+            }
+            return run("restore-databases", list.path, timeoutSeconds = 600).code == "needs-reset"
+        } finally {
+            stage.deleteRecursively()
         }
     }
 

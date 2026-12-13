@@ -242,7 +242,7 @@ inline bool linkedCards(Device device) {
 inline bool lcdContrast(Device device) { return runs68k(device) && !deviceProfileColourLcd5(int(device)); }
 
 // Install, the application list and database access use guest calls. Callers also check palmOs.
-inline bool guestServices(Device device) { return !isTreo(device) && !isClieHhe(device) && !isTungstenSlider(device); }
+inline bool guestServices(Device) { return true; }
 // Palm OS device profiles use the core's Palm guest services.
 inline bool palmOs(Device device) {
     return device == Device::automatic || deviceProfileOs5(profile(device)) == DeviceOs5::palmOs;
@@ -592,6 +592,7 @@ inline Device detectDevice(const QString& norPath) {
     if (info.profile && info.profile->frontend.available) return static_cast<Device>(info.profile->deviceType);
     const auto rom68k = inspectRom68k(nor);
     if (rom68k.profile && rom68k.profile->frontend.available) return static_cast<Device>(rom68k.profile->deviceType);
+    if (!rom68k.upstream.model.empty()) return Device::automatic;
     for (auto device : devices) {
         const auto& p = profile(device);
         if (p.detect == DeviceDetect5::norSize && size_t(nor.size()) == p.norSize) return device;

@@ -45,6 +45,8 @@ class RomPace {
 };
 
 struct SyscallDispatch* initSyscallDispatch(class SoC* cpu);
+// A SoC whose ROM PACE is a part of it rather than the SoC itself (the Treo 650's, in RAM). Before any call.
+void syscallDispatchSetRomPace(struct SyscallDispatch* sd, RomPace* pace);
 void destroySyscallDispatch(struct SyscallDispatch* sd);
 
 bool syscallDispatchInProgress(struct SyscallDispatch* sd);
@@ -100,6 +102,8 @@ uint16_t syscall68k_DmDatabaseProtect(struct SyscallDispatch* sd, uint32_t flags
                                       uint32_t dbID, uint8_t protect);
 uint16_t syscall68k_DmDeleteDatabase(struct SyscallDispatch* sd, uint32_t flags, uint16_t cardNo,
                                      uint32_t dbID);
+// Palm OS 5.4 with NVFS: writes the DBCache's changed databases back to NVFS.
+void syscall68k_DmSync(struct SyscallDispatch* sd, uint32_t flags);
 uint32_t syscall68k_DmFindDatabase(struct SyscallDispatch* sd, uint32_t flags, uint16_t cardNo,
                                    uint32_t nameP);
 uint16_t syscall68k_SysUIAppSwitch(struct SyscallDispatch* sd, uint32_t flags, uint16_t cardNo,

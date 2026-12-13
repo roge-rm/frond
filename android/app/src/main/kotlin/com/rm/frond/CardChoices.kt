@@ -106,7 +106,10 @@ object CardChoices {
 
     fun pcCardImageFits(bytes: Long, devices: List<Device> = Device.entries): Boolean =
         bytes % 512 == 0L && bytes in (32L shl 20)..(1886L shl 20) &&
-            devices.any { it.psionSeries7Family && bytes in it.sdMin..it.sdMax }
+            devices.any {
+                (it.psionSeries7Family && bytes in it.sdMin..it.sdMax) ||
+                    Cards.linkedFamily(it, "pc-card", 0)?.accepts(bytes) == true
+            }
 
     // What an image file holds from its first bytes and size: "ms" for a Frond stick file, else the
     // raw kinds some device takes at that size (SD, MMC, a PC card, a classic stick's logical image and Pro can fit).

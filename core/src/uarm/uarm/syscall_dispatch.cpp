@@ -143,6 +143,8 @@ struct SyscallDispatch* initSyscallDispatch(SoC* soc) {
     return sd;
 }
 
+void syscallDispatchSetRomPace(struct SyscallDispatch* sd, RomPace* pace) { sd->romPace = pace; }
+
 void destroySyscallDispatch(struct SyscallDispatch* sd) {
     syscallDispatchEndRecovery(sd);
     delete sd;
@@ -828,6 +830,10 @@ uint16_t syscall68k_DmDeleteDatabase(struct SyscallDispatch* sd, uint32_t flags,
         pacePush32(dbID);
         pacePush16(cardNo);
     });
+}
+
+void syscall68k_DmSync(struct SyscallDispatch* sd, uint32_t flags) {
+    syscall68k(sd, flags, SYSCALL_68K_DM_SYNC, false, []() {});
 }
 
 uint32_t syscall68k_DmFindDatabase(struct SyscallDispatch* sd, uint32_t flags, uint16_t cardNo,

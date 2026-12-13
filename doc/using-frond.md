@@ -98,6 +98,28 @@ How to run machines in Frond on Linux and Android. This guide covers both and sa
 
 What each device has, and what isn't done yet, is in [Availability and limits](#availability-and-limits) and its [Device notes](#device-notes).
 
+### Additional 68k Palm devices
+
+These models run in `frond-68k` with the Exact engine. Both apps offer the CLIÉs, Acer s11 and TRGpro. The Palm VII, VII EZ, VIIx and i705 need Mobitex before they appear in the device pickers.
+
+| Device | Palm OS | Screen | Storage | Sound | Links |
+|---|---|---|---|---|---|
+| Sony CLIÉ S300 | 3.5 | 160×160 grey | Memory Stick | piezo | IR, serial, USB |
+| Sony CLIÉ S320 and S360 | 4.0 | 160×160 grey | Memory Stick | piezo | IR, serial, USB, Sony modem |
+| Sony CLIÉ N600C and N610C | 4.0 | 320×320 colour | Memory Stick | piezo | IR, serial, USB, Sony modem |
+| Sony CLIÉ T600C, T615C and T625C | 4.1 | 320×320 colour | Memory Stick | piezo, FM MIDI and sampled audio | IR, serial, USB |
+| Sony CLIÉ SJ22 | 4.1 | 320×320 colour | Memory Stick | piezo | IR, serial, USB |
+| Sony CLIÉ SL10 | 4.1 | 320×320 grey | Memory Stick | piezo | IR, serial, USB |
+| Acer s11 | 4.1.2 | 160×160 grey | Memory Stick | piezo, MP3 playback and recording | IR, serial, USB |
+| TRGpro | 3.5 | 160×160 grey | CompactFlash | piezo | IR, serial |
+| Palm VII and VII EZ | 3.2 | 160×160 grey | | piezo | IR, serial |
+| Palm VIIx | 3.5 | 160×160 grey | | piezo | IR, serial |
+| Palm i705 | 4.1 | 160×160 grey | SD or MMC | piezo | IR, serial, USB |
+
+For USB HotSync on the CLIÉ S300 and Acer s11, choose Frond's **HotSync** button to prepare the USB link. In Palm OS, set up a USB profile in **Connection** preferences, select it in the **HotSync** app and tap the HotSync icon.
+
+The three Palm VII models have a working antenna switch. Mobitex and Palm.Net are still gated. The S360 wired remote, the T6xx infrared remote and the TRGpro’s optional CompactFlash modem are unavailable. The SL10 runs on AAA cells.
+
 ## Firmware and machines
 
 Each device you run is a machine on the Devices list (Home on Android). For devices with a recognisable NOR image, Frond can pick the model for you. Frond never changes your original firmware.
@@ -209,6 +231,26 @@ Which file each device takes. The sections below cover the ones that need more.
 
 Frond works out the device from the NOR and never changes your files. To try a ROM it doesn't recognise, turn on [Allow unsupported ROMs](#allow-unsupported-roms) in Settings and pick the device yourself. The exact SIBO ROM versions are in [Psion SIBO](#psion-sibo). Which ROM each 68k device and the Zodiac take is above.
 
+#### Additional 68k Palm firmware
+
+Use one ROM file and the model’s name. The N600C and N610C use the same normalised ROM, so choose the model for its buttons and case. These are the boot files for the [models above](#additional-68k-palm-devices).
+
+| Device | ROM |
+|---|---|
+| Sony CLIÉ S300 | 1,638,400-byte stock image |
+| Sony CLIÉ S320 | 2,949,120-byte stock image |
+| Sony CLIÉ S360 | 2,916,352-byte big ROM |
+| Sony CLIÉ N600C and N610C | 3,538,944-byte N600C image or normalised N610C image |
+| Sony CLIÉ T600C | 3,538,944-byte stock image |
+| Sony CLIÉ T615C and T625C | 4 MiB image from the first half of the verified 8 MiB mirrored dump for the selected model |
+| Sony CLIÉ SJ22 | 8 MiB stock image |
+| Sony CLIÉ SL10 | 4 MiB stock image |
+| Acer s11 | 3 MiB stock image |
+| TRGpro | Stock image padded with erased bytes to 2,424,832 bytes |
+| Palm VII and VII EZ | Separate 2 MiB images from the stock Palm OS 3.2 updater |
+| Palm VIIx | 2 MiB stock image |
+| Palm i705 | 4 MiB image from the first mirror of the verified 16 MiB dump |
+
 ### Allow unsupported ROMs
 
 Turn on **Allow unsupported ROMs** in Settings (in both apps) to import a ROM Frond doesn't recognise. Choose the device yourself, and Frond warns that it may not start. The Series 5mx Pro doesn't take one, and the Microsoft Device Emulator only takes images built for its own board. A machine made this way still opens after you turn the setting off. On the rx1950 the setting takes any NOR of HP's size, and keeps the stored one if you only pick a new NAND. On the Treo 650 it takes an updater that isn't GSM 1.20 or Sprint 1.12 as the **Other** firmware, and machines on Other firmware have no messaging.
@@ -219,13 +261,15 @@ Choose **Add machine**, select your model and pick its stock split ZIP. Frond bu
 
 Drag down from the centre of the button bar's top edge to open the slider and use Graffiti. Drag up from the same edge to close it. You can also use **Open slider** in **Display**. The session remembers the slider position.
 
+Install PRC and PDB files from **Applications**, as on the other Palms. **Storage → Internal** has Files, Back up and Restore.
+
 ### Palm Treo 650
 
 Choose **Add machine → Palm Treo 650** and pick the Palm GSM 1.20 or Sprint 1.12 updater as an EXE or its original ZIP. Frond takes the boot loader from the updater and builds the internal flash. Import both if you want to choose a variant when making a new machine. A saved machine keeps the firmware it started with.
 
 Follow the Palm OS setup and tap the calibration targets. On GSM, choose the language and press the physical Z when setup asks about the keyboard. **Settings… → Display → Show keyboard** opens the keys below the screen. The default engine is **Fast**.
 
-Open apps from the stock Palm launcher. Install PRC and PDB files through USB HotSync, infrared or Bluetooth beaming, or copy files from an SD card in Palm OS. Frond's direct Applications and internal Files controls need guest helpers that the stock Treo firmware does not have.
+Install PRC and PDB files from **Applications**, as on the other Palms, or through USB HotSync, infrared or Bluetooth beaming. **Storage → Internal** has Files, Back up and Restore.
 
 While the machine runs, choose **Phone…** from the running menu or open the **Phone** section in **Connections**. **Radio on** turns on the virtual phone, and **Signal** sets reception. On GSM, switch the radio off before changing **SIM inserted**. You can also hold the red Power/End key to switch the radio. GSM has GPRS data, SMS and picture messages. Sprint has 1x data. Use stock Messaging to send to another session's virtual number. See [Messaging Centre](#messaging-centre). GSM voice calls work between two [paired native cores](developer-reference.md#treo-650-phone).
 
@@ -237,7 +281,7 @@ For GSM data, open **Prefs → Network** in Palm OS. Tap **Modify** on the facto
 
 Pick the original split ZIP when adding the machine or importing firmware. Leave the files in the ZIP. The TH55 accepts the European AT-1.02 archive, labelled `TH55E_early`, or the English-only TH55U. Bluetooth is on the European model. The older European AT-1.01 archive needs **Allow unsupported ROMs**.
 
-For USB HotSync, choose Sync Manager in the USB connection settings, then start HotSync on the CLIÉ. Serial HotSync on the UX50 needs the Frond Serial helper. Install `FrondClieSerialSync.prc` over USB, run it on the CLIÉ and select **Frond Serial** in HotSync. Then choose Sync Manager for the serial port. The helper releases the shared infrared UART and switches the guest to serial HotSync. USB Data Import and direct access to Palm databases from the host are unavailable in the apps. Use HotSync to transfer Palm applications and databases.
+For USB HotSync, choose Sync Manager in the USB connection settings, then start HotSync on the CLIÉ. Serial HotSync on the UX50 needs the Frond Serial helper. Install `FrondClieSerialSync.prc` over USB, run it on the CLIÉ and select **Frond Serial** in HotSync. Then choose Sync Manager for the serial port. The helper releases the shared infrared UART and switches the guest to serial HotSync. Install PRC and PDB files from **Applications**, as on the other Palms. **Storage → Internal** has Files, Back up and Restore. USB Data Import isn't in the apps.
 
 The UX50 and UX40 have a keyboard below the screen. **Show keyboard** folds away its keys. The TH55's jog controls go to the left of the screen or can be hidden. Turn the VZ90's disc dial by dragging around its centre. Each click sends one jog step.
 
@@ -702,7 +746,7 @@ A classic Memory Stick opens in Files only when its last write is finished; if n
 
 Internal lists the databases in the device's RAM by file name, with their type and creator, while the machine runs. Add files installs PRC and PDB files (on Linux a dropped folder installs the files in it), Export… writes the selected databases to a folder as PRC and PDB files, and Delete removes them. There are no folders, so Add folder, Cut, Copy, Paste, Rename and New folder aren't there. On Android a tap on a file selects it, and **Export** in the bottom bar saves one file under a name you choose or several into a folder. As in Applications, the Palm refuses a database that is open or in ROM.
 
-On a Palm, **Back up…** under Internal (next to Files…) writes every database in RAM as a PRC or PDB file into a new folder named "Palm backup" and the time, inside the folder you pick (on Android, named after the machine), with a `frond-palm-backup.txt` that lists them. Databases the Palm won't give up, like an open one, are listed afterwards. **Restore…** installs the PRC, PDB and PQA files in a folder you pick. If some are on the machine already, it asks whether to replace them or skip them, and it lists what it left alone and what the Palm refused, like a ROM or open database. Both are hidden where the device has no Internal storage to read, and the Treo doesn't have them.
+On a Palm, **Back up…** under Internal (next to Files…) writes every database in RAM as a PRC or PDB file into a new folder named "Palm backup" and the time, inside the folder you pick (on Android, named after the machine), with a `frond-palm-backup.txt` that lists them. Databases the Palm won't give up, like an open one, are listed afterwards. **Restore…** installs the PRC, PDB and PQA files in a folder you pick. If some are on the machine already, it asks whether to replace them or skip them, and it lists what it left alone and what the Palm refused, like a ROM or open database. On a DragonBall Palm, a failed Restore rolls back the selected batch. Both are hidden where the device has no Internal storage to read.
 
 On an ARM Psion, Files opens its C: drive, headed **C: drive**, over the PLP link, see [Psion Revo](#psion-revo). It lists, adds files, exports, makes folders, renames and deletes, but has no Cut, Copy, Paste or Add folder. Delete takes files and empty folders.
 
@@ -1064,7 +1108,7 @@ The Windows installer (`Frond-*-setup.exe`) and zip are for 64-bit Windows, and 
 
 ## Availability and limits
 
-What each device has, beyond the [Devices](#devices) table. The Zodiac and the Danas are under [Device notes](#device-notes). See [Sharp Zaurus SL-C3000](#sharp-zaurus-sl-c3000) for the Zaurus. The SIBO models are in their own table below. Blank means the device doesn't have it, or Frond doesn't offer it yet.
+What each device has, beyond the [Devices](#devices) table. The newer CLIÉs, Acer s11, TRGpro and Palm wireless models have their own [68k Palm table](#additional-68k-palm-devices). The Zodiac and the Danas are under [Device notes](#device-notes). See [Sharp Zaurus SL-C3000](#sharp-zaurus-sl-c3000) for the Zaurus. The SIBO models are in their own table below. Blank means the device doesn't have it, or Frond doesn't offer it yet.
 
 | | T\|X | E2 | E3 | Zire 31 | Z22 | Zire 72 | TG50 | Zodiac 1 and 2 | 68k Palms | CLIÉ T415 | Dana, Dana Wireless | Treo 650 | Tungsten T and T2 |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|

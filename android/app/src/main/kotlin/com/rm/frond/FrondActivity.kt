@@ -1511,7 +1511,7 @@ open class FrondActivity : SDLActivity() {
         val model = RunningModel(
             ModelHost(this, owner.lifecycleScope, { runOnUiThread(it) }, {}, ::syncState),
             device, SdCard(this, link, sessionPath, device),
-            if (device.treo650) null else PalmDatabases(this, link), link, session?.name ?: device.label,
+            PalmDatabases(this, link), link, session?.name ?: device.label,
         )
         menuModel = model
         // Once per launch: a recreated activity's intent no longer has them.
@@ -1642,8 +1642,11 @@ open class FrondActivity : SDLActivity() {
                         else -> "Sync failed. ${reply.message}"
                     }
                     bar.syncRefresh++
-                } else if (!reply.ok || reply.code == "network") menuModel?.note = reply.message
-                else if (bar.syncStatus == null) bar.syncStatus = "Starting ${protocol.label}"
+                } else if (!reply.ok || reply.code == "network" || reply.code == "guest-start") {
+                    menuModel?.note = reply.message
+                } else if (bar.syncStatus == null) {
+                    bar.syncStatus = "Starting ${protocol.label}"
+                }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {

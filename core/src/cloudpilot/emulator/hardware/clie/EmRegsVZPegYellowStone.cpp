@@ -1,6 +1,7 @@
 #include "EmRegsVZPegYellowStone.h"
 
 #include "EmBankRegs.h"  // EmBankRegs::InvalidAccess
+#include "EmBattery.h"
 #include "EmCommon.h"
 #include "EmMemory.h"
 #include "EmRegsVZPrv.h"
@@ -13,7 +14,7 @@
 #undef NON_PORTABLE
 #include "PalmPackPop.h"
 
-using VZ = EmSonyXzWithSlot<EmRegsVZNoScreen>;
+using VZ = EmSonyVzClie<EmRegsVZNoScreen>;
 
 ////////////////////////////////////////////////////////////////////////////
 //
@@ -41,7 +42,6 @@ using VZ = EmSonyXzWithSlot<EmRegsVZNoScreen>;
 
 // Port G Bit settings for YellowStone
 #define hwrVZYellowPortGADC_CS 0x08       // ADC chip select
-#define hwrVZYellowPortGRS232Enable 0x10  // Enable the RS232 Transceiver
 
 #define keyBitJogBack (0x0800)  // JogDial: Back key
 
@@ -51,7 +51,7 @@ const int kNumButtonCols = 3;
 
 const uint16 kButtonMap[kNumButtonRows][kNumButtonCols] = {
     {keyBitHard1, keyBitHard2, keyBitHard3},
-    {keyBitPageUp, keyBitPageDown, 0},
+    {keyBitPageUp, keyBitPageDown, 0x0400},
     {keyBitPower, keyBitHard4, keyBitJogBack}};
 
 // ---------------------------------------------------------------------------
@@ -59,7 +59,9 @@ const uint16 kButtonMap[kNumButtonRows][kNumButtonCols] = {
 // ---------------------------------------------------------------------------
 
 EmRegsVzPegYellowStone::EmRegsVzPegYellowStone(EmRegsMB86189& mb86189)
-    : VZ(mb86189), fSPISlaveADC(new EmSPISlaveADS784x(kChannelSet2)) {}
+    : VZ(mb86189), fSPISlaveADC(new EmSPISlaveADS784x(kChannelSet2)) {
+    UpdateDockLevel();
+}
 
 // ---------------------------------------------------------------------------
 //		� EmRegsEZPalmIIIc::~EmRegsEZPalmIIIc
@@ -89,22 +91,17 @@ Bool EmRegsVzPegYellowStone::GetLCDBacklightOn(void) {
 }
 
 // ---------------------------------------------------------------------------
-//		� EmRegsVzPegYellowStone::GetSerialPortOn
-// ---------------------------------------------------------------------------
-
-Bool EmRegsVzPegYellowStone::GetSerialPortOn(int /*uartNum*/) {
-    return (READ_REGISTER(portGData) & hwrVZYellowPortGRS232Enable) != 0;
-}
-
-// ---------------------------------------------------------------------------
 //		� EmRegsVzPegYellowStone::GetPortInputValue
 // ---------------------------------------------------------------------------
 
 uint8 EmRegsVzPegYellowStone::GetPortInputValue(int port) {
-    uint8 result = EmRegsVZNoScreen::GetPortInputValue(port);
+    uint8 result = VZ::GetPortInputValue(port);
 
     if (port == 'B') {
-        result |= hwrVZYellowPortBDC_IN;
+        if (gBattery.ExternalPower())
+            result &= ~hwrVZYellowPortBDC_IN;
+        else
+            result |= hwrVZYellowPortBDC_IN;
     }
 
     if (port == 'F') {
@@ -182,3 +179,9 @@ uint16 EmRegsVzPegYellowStone::GetLEDState(void) {
 // ---------------------------------------------------------------------------
 
 Bool EmRegsVzPegYellowStone::GetVibrateOn(void) { return false; }
+
+void EmRegsVzPegYellowStone::UpdateDockLevel() {
+    // HwrDockStatus uses 128–206 for the USB cradle and below 38 for a modem.
+    const int level = usbCradle ? 160 : modemCable ? 20 : 255;
+    static_cast<EmSPISlaveADS784x*>(fSPISlaveADC)->SetDockLevel(level << 4);
+}

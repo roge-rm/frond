@@ -348,6 +348,7 @@ class Memory {
     static uint32 GetTotalMemorySize();
     static uint8* GetTotalMemory();
     static uint8* GetTotalDirtyPages();
+    static size_t GetTotalDirtyPagesSize();
 
     static bool LoadMemoryV1(void* ram, size_t size);
     static bool LoadMemoryV2(void* memory, size_t size);

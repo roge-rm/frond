@@ -8,7 +8,7 @@
 
 class CardImage {
    public:
-    enum class Protocol : uint32_t { sd = 0, mmc = 1 };
+    enum class Protocol : uint32_t { sd = 0, mmc = 1, pcCard = 2 };
     Protocol GetProtocol() const { return protocol; }
     // Those two values cannot be changed --- they're here for documentation only!
     constexpr static size_t BLOCK_SIZE = 512;

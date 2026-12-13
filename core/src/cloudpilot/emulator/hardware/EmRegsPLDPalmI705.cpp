@@ -1,5 +1,11 @@
 #include "EmRegsPLDPalmI705.h"
 
+#include "EmBattery.h"
+#include "savestate/ChunkHelper.h"
+#include "savestate/Savestate.h"
+#include "savestate/SavestateLoader.h"
+#include "savestate/SavestateProbe.h"
+
 #undef db_addressof
 #define db_addressof(reg) (this->GetAddressStart() + fRegs.offsetof_##reg())
 
@@ -18,6 +24,26 @@ void EmRegsPLDPalmI705::Reset(Bool hardwareReset) {
         memset(fRegs.GetPtr(), 0, fRegs.GetSize());
     }
 }
+template <typename State>
+void EmRegsPLDPalmI705::SaveRegisters(State& state) {
+    auto* chunk = state.GetChunk(ChunkType::regsPalmI705Pld);
+    if (!chunk) return;
+    chunk->Put32(1);
+    SaveChunkHelper(*chunk).DoBuffer(fRegs.GetPtr(), fRegs.GetSize());
+}
+
+void EmRegsPLDPalmI705::Save(Savestate<ChunkType>& state) { SaveRegisters(state); }
+void EmRegsPLDPalmI705::Save(SavestateProbe<ChunkType>& state) { SaveRegisters(state); }
+
+void EmRegsPLDPalmI705::Load(SavestateLoader<ChunkType>& state) {
+    auto* chunk = state.GetChunk(ChunkType::regsPalmI705Pld);
+    if (!chunk || chunk->Get32() != 1) {
+        state.NotifyError();
+        return;
+    }
+    LoadChunkHelper(*chunk).DoBuffer(fRegs.GetPtr(), fRegs.GetSize());
+}
+
 // ---------------------------------------------------------------------------
 //		� EmRegsPLDPalmI705::EmRegsPLDPalmI705
 // ---------------------------------------------------------------------------
@@ -71,7 +97,7 @@ void EmRegsPLDPalmI705::SetSubBankHandlers(void) {
     INSTALL_HANDLER(StdReadBE, StdWriteBE, green_led);
     INSTALL_HANDLER(StdReadBE, StdWriteBE, pin_notify_enable);
     INSTALL_HANDLER(StdReadBE, StdWriteBE, red_led);
-    INSTALL_HANDLER(StdReadBE, StdWriteBE, acpr);
+    INSTALL_HANDLER(acPowerRead, StdWriteBE, acpr);
     INSTALL_HANDLER(low_battRead, StdWriteBE, low_batt);
     INSTALL_HANDLER(StdReadBE, StdWriteBE, dto3svc_irq);
     INSTALL_HANDLER(StdReadBE, StdWriteBE, dsp_irq_enable);
@@ -134,18 +160,23 @@ uint32 EmRegsPLDPalmI705::low_battRead(emuptr address, int size) {
 //		� EmRegsPLDPalmI705::usb_intRead
 // ---------------------------------------------------------------------------
 
-uint32 EmRegsPLDPalmI705::usb_intRead(emuptr /*address*/, int /*size*/) {
-    // this bit is low-asserted
-
-    return ~0;
+namespace {
+uint32 readActiveLowPldPin(emuptr address, int size, uint32 value, bool asserted) {
+    if (size == 2 || (size == 1 && (address & 1))) {
+        value = asserted ? value & ~0x80 : value | 0x80;
+    }
+    return value;
+}
 }
 
-// ---------------------------------------------------------------------------
-//		� EmRegsPLDPalmI705::bullet_detRead
-// ---------------------------------------------------------------------------
+uint32 EmRegsPLDPalmI705::acPowerRead(emuptr address, int size) {
+    return readActiveLowPldPin(address, size, StdReadBE(address, size), gBattery.ExternalPower());
+}
 
-uint32 EmRegsPLDPalmI705::bullet_detRead(emuptr /*address*/, int /*size*/) {
-    // 1 = undocked, 0 = docked
+uint32 EmRegsPLDPalmI705::usb_intRead(emuptr address, int size) {
+    return readActiveLowPldPin(address, size, StdReadBE(address, size), usbInterruptAsserted);
+}
 
-    return ~0;
+uint32 EmRegsPLDPalmI705::bullet_detRead(emuptr address, int size) {
+    return readActiveLowPldPin(address, size, StdReadBE(address, size), usbCradleAttached);
 }

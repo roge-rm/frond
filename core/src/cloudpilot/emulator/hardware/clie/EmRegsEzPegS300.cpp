@@ -1,5 +1,6 @@
 #include "EmRegsEzPegS300.h"
 
+#include "EmBattery.h"
 #include "EmCommon.h"
 #include "EmDevice.h"  // HardwareSubID
 #include "EmRegsEZPrv.h"
@@ -36,14 +37,16 @@ using EZ = EmSonyXzWithSlot<EmRegsEZ>;
 #define hwrEZPegPortFKbdRow2 0x40
 
 // Port G Bit settings for PEG_S300
+#define hwrEZPegPortGJogDirection 0x02  // PG1 high when the dial turns up
 #define hwrEZPegPortGRS232Enable 0x10  // Enable the RS232 Transceiver
 #define hwrEZPegPortGADC_CS 0x08       //
 
+constexpr uint16 keyBitJogPush = 0x0400;
 const int kNumButtonRows = 3;
 const int kNumButtonCols = 3;
 
 const uint16 kButtonMap[kNumButtonRows][kNumButtonCols] = {{keyBitHard1, keyBitHard2, keyBitHard3},
-                                                           {keyBitPageUp, keyBitPageDown, 0},
+                                                           {keyBitPageUp, keyBitPageDown, keyBitJogPush},
                                                            {keyBitPower, keyBitHard4, 0}};
 
 // ---------------------------------------------------------------------------
@@ -51,7 +54,10 @@ const uint16 kButtonMap[kNumButtonRows][kNumButtonCols] = {{keyBitHard1, keyBitH
 // ---------------------------------------------------------------------------
 
 EmRegsEzPegS300::EmRegsEzPegS300(EmRegsMB86189& mb86169)
-    : EZ(mb86169), fSPISlaveADC(new EmSPISlaveADS784x(kChannelSet2)) {}
+    : EZ(mb86169), fSPISlaveADC(new EmSPISlaveADS784x(kChannelSet2)) {
+    // HwrDockStatus reads external power on MB86189 GPIO0.
+    mb86169.SetGpioReadHandler([]() { return gBattery.ExternalPower() ? 1u : 0u; });
+}
 
 // ---------------------------------------------------------------------------
 //		� EmRegsEZPalmV::~EmRegsEZPalmV
@@ -97,6 +103,7 @@ uint8 EmRegsEzPegS300::GetPortInputValue(int port) {
 	}
 #endif
 
+    if (port == 'G' && jogUp) result |= hwrEZPegPortGJogDirection;
     return result;
 }
 
@@ -142,6 +149,11 @@ void EmRegsEzPegS300::GetKeyInfo(int* numRows, int* numCols, uint16* keyMap, Boo
 
 Bool EmRegsEzPegS300::IDDetectAsserted(void) { return false; }
 
+Bool EmRegsEzPegS300::GetLineDriverState(EmUARTDeviceType type) {
+    const auto selected = READ_REGISTER(portGData) & hwrEZPegPortGRS232Enable ? kUARTSerial : kUARTIR;
+    return type == selected;
+}
+
 // ---------------------------------------------------------------------------
 //		� EmRegsEzPegS300::GetSPISlave
 // ---------------------------------------------------------------------------
@@ -152,4 +164,23 @@ EmSPISlave* EmRegsEzPegS300::GetSPISlave(void) {
     }
 
     return NULL;
+}
+
+
+void EmRegsEzPegS300::DispatchButtonEvent(ButtonEvent event) {
+    const auto button = event.GetButton();
+    if (button != ButtonEvent::Button::wheelUp && button != ButtonEvent::Button::wheelDown) {
+        EZ::DispatchButtonEvent(event);
+        return;
+    }
+    if (event.GetType() != ButtonEvent::Type::press) return;
+
+    // The ROM IRQ2 handler reads PG1 and queues the jog direction.
+    jogUp = button == ButtonEvent::Button::wheelUp;
+    WRITE_REGISTER(intPendingHi, READ_REGISTER(intPendingHi) | hwrEZ328IntHiIRQ2);
+    UpdateInterrupts();
+}
+
+uint16 EmRegsEzPegS300::ButtonToBits(ButtonEvent::Button button) {
+    return button == ButtonEvent::Button::wheelPush ? keyBitJogPush : EZ::ButtonToBits(button);
 }

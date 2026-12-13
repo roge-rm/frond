@@ -44,7 +44,13 @@ enum class ChunkType : uint32 {
     regsTreoDisplay = 0x290,
     regsTreoUsb = 0x2a0,
     regsTreoGsm = 0x2b0,
-    regsTreoCdma = 0x2c0
+    regsTreoCdma = 0x2c0,
+    sonyEeprom = 0x2d0,
+    sonyLcdVcom = 0x2d1,
+    regsPalmI705Pld = 0x2e0,
+    regsTrgLatch = 0x2f0,
+    regsTrgCf = 0x310,
+    regsAcerDsp = 0x300
 };
 
 #endif  // _CHUNK_TYPE_H_

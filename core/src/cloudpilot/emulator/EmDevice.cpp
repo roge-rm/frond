@@ -58,8 +58,7 @@
 #include "EmRegs328Pilot.h"
 #include "EmRegs330CPLD.h"
 #include "EmRegs330CPLDMirror.h"
-#include "EmRegsAcerDSPStub.h"
-#include "EmRegsAcerUSBStub.h"
+#include "EmRegsAcerDSP.h"
 #include "EmRegsEZPalmIIIc.h"
 #include "EmRegsEZPalmIIIe.h"
 #include "EmRegsEZPalmIIIx.h"
@@ -110,6 +109,7 @@
 #include "EmRegsVZPegYellowStone.h"
 #include "EmStructs.h"
 #include "EmTRGCF.h"
+#include "EmRegsEZTRGPro.h"
 #include "MemoryStick.h"
 #include "Platform.h"  // _stricmp
 
@@ -192,6 +192,9 @@ enum  // DeviceType
     kDeviceTreo180g,
     kDeviceTreo270,
     kDeviceTreo300,
+    kDevicePEGS360,
+    kDevicePEGSJ22,
+    kDevicePEGSL10,
     kDeviceLast
 };
 
@@ -505,7 +508,6 @@ static const DeviceInfo kDeviceInfo[] = {
      hwrMiscFlagIDRocky,
      hwrMiscFlagExtSubIDNone,
      {}},
-#if 0  // CSTODO
     // ===== TRG/HandEra devices =====
 
     {kDeviceTRGpro,
@@ -513,10 +515,9 @@ static const DeviceInfo kDeviceInfo[] = {
      {"TRGpro"},
      kSupports68EZ328 + kHasFlash,
      8192,
-     hwrOEMCompanyIDTRG,
-     hwrTRGproID,
+     0,
+     0,
      {{'trgp', 'trg1'}}},
-#endif
     {kDeviceHandEra330,
      "HandEra 330",
      {"HandEra330"},
@@ -542,15 +543,14 @@ static const DeviceInfo kDeviceInfo[] = {
      UNSUPPORTED,
      UNSUPPORTED,
      {{'sony', 'nasc'}}},
-    {kDevicePEGS300, "PEG-S300 series", {"PEG-S300"}, kSupports68EZ328, 8192, 0, 0, {}},
-    {kDevicePEGS320,
-     "PEG-S320 series",
-     {"PEG-S320"},
+    {kDevicePEGS360,
+     "PEG-S360",
+     {"PEG-S360"},
      kSupports68VZ328,
-     8192,
+     16384,
      UNSUPPORTED,
      UNSUPPORTED,
-     {{'sony', 'nasc'}}},
+     {{'sony', 'nas2'}}},
     {kDevicePEGT400,
      "PEG-T400 series",
      {"PEG-T400"},
@@ -559,6 +559,14 @@ static const DeviceInfo kDeviceInfo[] = {
      UNSUPPORTED,
      UNSUPPORTED,
      {{'sony', 'vnce'}}},
+    {kDevicePEGSL10,
+     "PEG-SL10",
+     {"PEG-SL10"},
+     kSupports68VZ328,
+     8192,
+     UNSUPPORTED,
+     UNSUPPORTED,
+     {{'sony', 'frta'}}},
     {kDevicePEGN600C,
      "PEG-N600C/N610C series",
      {"PEG-N600C/N610C"},
@@ -571,10 +579,18 @@ static const DeviceInfo kDeviceInfo[] = {
      "PEG-T600 series",
      {"PEG-T600"},
      kSupports68VZ328,
-     8192,
+     16384,
      UNSUPPORTED,
      UNSUPPORTED,
      {{'sony', 'mdna'}}},
+    {kDevicePEGSJ22,
+     "PEG-SJ22",
+     {"PEG-SJ22"},
+     kSupports68VZ328,
+     16384,
+     UNSUPPORTED,
+     UNSUPPORTED,
+     {{'sony', 'glps'}}},
     {kDevicePEGN700C,
      "PEG-N700C/N710C series",
      {"PEG-N700C/N710C"},
@@ -981,11 +997,13 @@ Bool EmDevice::SupportsROM(const EmROMReader& ROM) const {
                 return true;
             break;
 
-        case kDeviceTRGpro:
 #endif
+        case kDeviceTRGpro:
+            return ROM.GetFlagEZ() && ROM.GetCardManufacturer() == "TRG Products";
 
         case kDeviceHandEra330:
-            if (ROM.GetCardManufacturer() == "TRG Products") return true;
+            if (ROM.GetFlagVZ() && !ROM.GetFlagEZ() && ROM.GetCardManufacturer() == "TRG Products")
+                return true;
             break;
 
         case kDeviceVisor:
@@ -1086,6 +1104,15 @@ static void AddPalmUsbCradle(Board* board, emuptr address) {
 }
 
 template <typename Board>
+static EmRegsUsbD12* AddSonyUsbCradle(Board* board, emuptr address) {
+    auto* usb = new EmRegsUsbD12(address);
+    usb->onInterrupt = [board](bool asserted) { board->SetIrq1Line(asserted); };
+    usb->onCable = [board](bool attached) { board->SetUsbCradle(attached); };
+    EmBankRegs::AddSubBank(usb);
+    return usb;
+}
+
+template <typename Board>
 static Board* AddSpringboard(Board* board) {
     auto* slot = new EmRegsSpringboard;
     board->BindSpringboard(*slot);
@@ -1149,12 +1176,12 @@ void EmDevice::CreateRegs(void) const {
             break;
 
         case kDevicePalmVIIEZ:
-            EmBankRegs::AddSubBank(new EmRegsEZPalmVII);
+            EmBankRegs::AddSubBank(new EmPalmVIIEZAntenna<EmRegsEZPalmVII>);
             EmBankRegs::AddSubBank(new EmRegsPLDPalmVIIEZ);
             break;
 
         case kDevicePalmVIIx:
-            EmBankRegs::AddSubBank(new EmRegsEZPalmVIIx);
+            EmBankRegs::AddSubBank(new EmPalmVIIEZAntenna<EmRegsEZPalmVIIx>);
             EmBankRegs::AddSubBank(new EmRegsPLDPalmVIIEZ);
             break;
 
@@ -1256,11 +1283,23 @@ void EmDevice::CreateRegs(void) const {
             break;
         }
 
-        case kDevicePalmI705:
-            EmBankRegs::AddSubBank(new EmRegsVZPalmI705);
-            EmBankRegs::AddSubBank(new EmRegsPLDPalmI705(0x11000000));
-            EmBankRegs::AddSubBank(new EmRegsUSBPhilipsPDIUSBD12(0x1F000000));
+        case kDevicePalmI705: {
+            auto* board = new EmRegsVZPalmI705;
+            auto* pld = new EmRegsPLDPalmI705(0x11000000);
+            auto* usb = new EmRegsUsbD12(0x1f000000);
+            usb->onInterrupt = [board, pld](bool asserted) {
+                pld->SetUsbInterrupt(asserted);
+                board->SetUsbIrq3Line(asserted);
+            };
+            usb->onCable = [board, pld](bool attached) {
+                pld->SetUsbCradle(attached);
+                board->SetUsbCradle(attached);
+            };
+            EmBankRegs::AddSubBank(board);
+            EmBankRegs::AddSubBank(pld);
+            EmBankRegs::AddSubBank(usb);
             break;
+        }
 
 #if 0
 
@@ -1281,10 +1320,15 @@ void EmDevice::CreateRegs(void) const {
             EmBankRegs::AddSubBank(new EmRegsASICSymbol1700);
             break;
 
-        case kDeviceTRGpro:
-            OEMCreateTRGRegObjs(hwrTRGproID);
-            break;
 #endif
+        case kDeviceTRGpro: {
+            auto* board = new EmRegsEZTRGPro();
+            EmBankRegs::AddSubBank(board);
+            auto* card = new EmRegsCFMemCard(board->CardBus(), true);
+            board->SetCardController(card);
+            EmBankRegs::AddSubBank(card);
+            break;
+        }
 
         case kDeviceHandEra330: {
             HandEra330PortManager* fPortMgr;
@@ -1317,19 +1361,28 @@ void EmDevice::CreateRegs(void) const {
         case kDevicePEGS300: {
             EmRegsMB86189* mb86189 = new EmRegsMB86189(0x10200000);
 
-            EmBankRegs::AddSubBank(new EmRegsEzPegS300(*mb86189));
+            auto* s300 = new EmRegsEzPegS300(*mb86189);
+            EmBankRegs::AddSubBank(s300);
             EmBankRegs::AddSubBank(mb86189);
-            // EmBankRegs::AddSubBank(new EmRegsExpCardCLIE());
-            EmBankRegs::AddSubBank(new EmRegsUsbCLIE(0x00100000));
+            // The boot ROM uses the D12's DMA register to tell a CPU reset from power loss.
+            auto* usb = new EmRegsUsbD12(0x10300000, false);
+            usb->onInterrupt = [s300](bool asserted) { s300->SetIrq1Line(asserted); };
+            EmBankRegs::AddSubBank(usb);
+            // vdrvUSBmono drives MB86189 GPIO0 low to connect its external pull-up.
+            mb86189->SetGpioWriteHandler([usb](uint16 port) {
+                usb->SetExternalPullup((port & 0x0101) == 0x0001);
+            });
             break;
         }
 
-        case kDevicePEGS320: {
+        case kDevicePEGS320:
+        case kDevicePEGS360: {
             EmRegsMB86189* mb86189 = new EmRegsMB86189(0x10400000);
 
-            EmBankRegs::AddSubBank(new EmRegsVzPegNasca(*mb86189));
+            auto* nasca = new EmRegsVzPegNasca(*mb86189);
+            EmBankRegs::AddSubBank(nasca);
             EmBankRegs::AddSubBank(mb86189);
-            EmBankRegs::AddSubBank(new EmRegsUsbCLIE(0x11000000L, 0));
+            AddSonyUsbCradle(nasca, 0x11000000);
             break;
         }
 
@@ -1347,48 +1400,55 @@ void EmDevice::CreateRegs(void) const {
             EmBankRegs::AddSubBank(new EmRegsUsbCLIE(0x00100000));
         } break;
 
-        case kDevicePEGT400: {
+        case kDevicePEGT400:
+        case kDevicePEGSL10: {
+            const bool fortaleza = fDeviceID == kDevicePEGSL10;
             EmRegsMB86189* mb86189 = new EmRegsMB86189(0x10800000);
 
-            EmRegsVzPegVenice* venice = new EmRegsVzPegVenice(*mb86189);
-            // The PDIUSBD12's INT_N shares IRQ1 with the cradle's HotSync button.
-            EmRegsUsbD12* usb = new EmRegsUsbD12(0x10900000);
-            usb->onInterrupt = [venice](bool asserted) { venice->SetIrq1Line(asserted); };
-            usb->onCable = [venice](bool docked) { venice->SetUsbCradle(docked); };
-
+            auto* venice = new EmRegsVzPegVenice(*mb86189, fortaleza ? EmRegsVzPegVenice::Model::fortaleza
+                                                                    : EmRegsVzPegVenice::Model::venice);
             EmBankRegs::AddSubBank(venice);
             EmBankRegs::AddSubBank(mb86189);
-            EmBankRegs::AddSubBank(usb);
-            auto* fm = new EmRegsFMSound(FMSound_BaseAddress, true);
-            fm->onInterrupt = [venice](bool asserted, bool restoring) { venice->SetPa1Irq(asserted, restoring); };
-            EmBankRegs::AddSubBank(fm);
+            AddSonyUsbCradle(venice, 0x10900000);
+            if (!fortaleza) {
+                auto* fm = new EmRegsFMSound(FMSound_BaseAddress, true);
+                fm->onInterrupt = [venice](bool asserted, bool restoring) { venice->SetPa1Irq(asserted, restoring); };
+                EmBankRegs::AddSubBank(fm);
+            }
             break;
         }
 
         case kDevicePEGN600C: {
             EmRegsMB86189* mb86189 = new EmRegsMB86189(0x10800000);
-            EmBankRegs::AddSubBank(new EmRegsVzPegYellowStone(*mb86189));
+            auto* yellowStone = new EmRegsVzPegYellowStone(*mb86189);
+            EmBankRegs::AddSubBank(yellowStone);
 
             EmRegsFrameBuffer* framebuffer = new EmRegsFrameBuffer(T_BASE);
             EmBankRegs::AddSubBank(new EmRegsMediaQ11xx(*framebuffer, MMIO_BASE, T_BASE));
             EmBankRegs::AddSubBank(framebuffer);
 
             EmBankRegs::AddSubBank(mb86189);
-            EmBankRegs::AddSubBank(new EmRegsUsbCLIE(0x10900000L, 0));
+            AddSonyUsbCradle(yellowStone, 0x10900000);
             break;
         }
 
-        case kDevicePEGT600: {
+        case kDevicePEGT600:
+        case kDevicePEGSJ22: {
             EmRegsMB86189* mb86189 = new EmRegsMB86189(0x10800000);
-            EmBankRegs::AddSubBank(new EmRegsVzPegModena(*mb86189));
+            auto* modena = new EmRegsVzPegModena(*mb86189, fDeviceID == kDevicePEGSJ22);
+            EmBankRegs::AddSubBank(modena);
 
             EmRegsFrameBuffer* framebuffer = new EmRegsFrameBuffer(T_BASE);
             EmBankRegs::AddSubBank(new EmRegsMediaQ11xx(*framebuffer, MMIO_BASE, T_BASE));
             EmBankRegs::AddSubBank(framebuffer);
 
             EmBankRegs::AddSubBank(mb86189);
-            EmBankRegs::AddSubBank(new EmRegsUsbCLIE(0x10900000L, 0));
-            EmBankRegs::AddSubBank(new EmRegsFMSound(FMSound_BaseAddress));
+            AddSonyUsbCradle(modena, 0x10900000);
+            if (fDeviceID == kDevicePEGT600) {
+                auto* fm = new EmRegsFMSound(FMSound_BaseAddress, true);
+                fm->onInterrupt = [modena](bool asserted, bool restoring) { modena->SetPa1Irq(asserted, restoring); };
+                EmBankRegs::AddSubBank(fm);
+            }
             break;
         }
 
@@ -1449,9 +1509,14 @@ void EmDevice::CreateRegs(void) const {
 
         case kDeviceAcerS11: {
             EmRegsMB86189* mb86189 = new EmRegsMB86189(0x10c00000);
-            EmBankRegs::AddSubBank(new EmRegsVZAcerS1x(*mb86189));
-            EmBankRegs::AddSubBank(new EmRegsAcerUSBStub());
-            EmBankRegs::AddSubBank(new EmRegsAcerDSPStub());
+            auto* board = new EmRegsVZAcerS1x(*mb86189);
+            auto* usb = new EmRegsUsbD12(0x1f000000);
+            usb->onInterrupt = [board](bool asserted) { board->SetUsbIrq2(asserted); };
+            usb->onCable = [board](bool attached) { board->SetUsbCradle(attached); };
+            EmBankRegs::AddSubBank(board);
+            EmBankRegs::AddSubBank(usb);
+            EmBankRegs::AddSubBank(new EmRegsAcerDSP([board] { return board->DspSelected(); },
+                                                      [board](bool asserted) { board->SetDspIrq3(asserted); }));
 
             EmBankRegs::AddSubBank(mb86189);
             break;
@@ -1800,6 +1865,7 @@ void EmDevice::ConfigureMemoryRegions() {
         case kDeviceHandEra330c:
         case kDevicePEGN600C:
         case kDevicePEGT600:
+        case kDevicePEGSJ22:
         case kDevicePEGN700C:
         case kDeviceYSX1230:
         case kDeviceAcerS65:
@@ -1858,7 +1924,6 @@ bool EmDevice::EmulatesDockStatus() const {
     if (Supports68328()) return false;
 
     switch (fDeviceID) {
-        case kDevicePalmI705:
         case kDevicePalmI710:
         case kDevicePalmPacifiC:
         case kDeviceAcerS11:
@@ -1882,9 +1947,12 @@ bool EmDevice::IsClie() const {
     switch (fDeviceID) {
         case kDevicePEGS300:
         case kDevicePEGS320:
+        case kDevicePEGS360:
         case kDevicePEGT400:
+        case kDevicePEGSL10:
         case kDevicePEGN600C:
         case kDevicePEGT600:
+        case kDevicePEGSJ22:
         case kDevicePEGN700C:
         case kDeviceYSX1230:
         case kDeviceYSX1100:
@@ -1904,8 +1972,10 @@ bool EmDevice::NeedsBatteryPatch() const {
 }
 
 bool EmDevice::BatteryChargingSupported() const {
-    // Two AAA cells; the cradle doesn't charge them.
-    if (fDeviceID == kDevicePalmIII || fDeviceID == kDevicePilot || fDeviceID == kDevicePalmPilot || HasGordonCard())
+    // The cradle doesn't charge replaceable cells.
+    if (fDeviceID == kDevicePalmIII || fDeviceID == kDevicePilot || fDeviceID == kDevicePalmPilot ||
+        fDeviceID == kDevicePalmVII || fDeviceID == kDevicePalmVIIEZ || fDeviceID == kDevicePalmVIIx ||
+        HasGordonCard())
         return false;
     if (!EmulatesDockStatus()) return true;
 
@@ -1915,6 +1985,8 @@ bool EmDevice::BatteryChargingSupported() const {
         case kDevicePalmV:  // Charger ID on the ADC
         case kDevicePalmVx:
         case kDevicePalmM130:  // Adapter present on PC6
+        case kDeviceAcerS11:    // AC power on PJ3
+        case kDevicePalmI705:  // AC power on the PLD
         case kDeviceDana:  // Charging voltage measured with PJ6 released
         case kDeviceDanaWireless:
         case kDevicePalmM500:  // AC_PWR#
@@ -1923,7 +1995,13 @@ bool EmDevice::BatteryChargingSupported() const {
         case kDevicePalmM520:
         case kDeviceHandEra330:  // CPLD NoExPwrDetect
         case kDeviceHandEra330c:
+        case kDevicePEGS300:  // MB86189 DC input
+        case kDevicePEGS320:  // DC_IN
+        case kDevicePEGS360:
+        case kDevicePEGN600C:
         case kDevicePEGT400:  // DC_IN
+        case kDevicePEGT600:
+        case kDevicePEGSJ22:
         case kDeviceYSX1100:
         case kDeviceYSX1230:
             return true;
@@ -1950,8 +2028,10 @@ bool EmDevice::NeedsBatteryGlobalsHack() const {
 void EmDevice::DigitizerScale(uint32& num, uint32& den) const {
     switch (fDeviceID) {
         case kDevicePEGT400:
+        case kDevicePEGSL10:
         case kDevicePEGN600C:
         case kDevicePEGT600:
+        case kDevicePEGSJ22:
         case kDevicePEGN700C:
         case kDeviceYSX1230:
         case kDeviceYSX1100:
@@ -1992,9 +2072,11 @@ ScreenDimensions::Kind EmDevice::GetScreenDimensions() const {
         case kDevicePalmI710:
         case kDevicePalmPacifiC:
         case kDevicePEGT400:
+        case kDevicePEGSL10:
         case kDevicePalmM520:
         case kDevicePEGN600C:
         case kDevicePEGT600:
+        case kDevicePEGSJ22:
         case kDevicePEGN700C:
         case kDeviceYSX1230:
         case kDeviceAcerS65:

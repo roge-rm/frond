@@ -423,7 +423,7 @@ void EmSPISlaveADS784x::ProcessCommand(uint8 command) {
 
         case kChannelDockTwister: {
             // USB dock ID 0x10: the ROM compares the high eight bits with its board's table.
-            result = fTwisterDocked ? 24 << 4 : 0x0FFF;
+            result = fTwisterDocked ? fTwisterDockLevel : 0x0FFF;
             break;
         }
 

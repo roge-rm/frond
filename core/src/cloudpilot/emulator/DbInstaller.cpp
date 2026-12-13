@@ -115,8 +115,11 @@ DbInstaller::Result DbInstaller::Install() {
         logPrintfDom(logging::domainInstaller, "attempting to install database via exgmgr");
         Result result = exmgrInstall(bufferSize, buffer);
 
-        // Some versions of PalmOS 3.x fail to install empty DBs
-        if (result == Result::success || !isEmptyDb) return result;
+        // Some versions of PalmOS 3.x fail to install empty DBs. A database already there that couldn't be
+        // replaced keeps its answer, as for a full one.
+        if (result == Result::success || !isEmptyDb || result == Result::failedCouldNotOverwrite ||
+            result == Result::failureDbIsOpen)
+            return result;
 
         logPrintfDom(logging::domainInstaller, "installation via exgmgr failed, retrying manually");
         return EmFileImport::LoadPalmFile(buffer, bufferSize, kMethodHomebrew) == kError_NoError

@@ -1127,7 +1127,7 @@ void EmRegs328::CycleSlowly(Bool sleeping) {
         if (event.GetButton() == ButtonEvent::Button::cradle)
             EmRegs328::HotSyncEvent(event.GetType() == ButtonEvent::Type::press);
         else
-            EmRegs328::DispatchButtonEvent(event);
+            DispatchButtonEvent(event);
     }
 
     // See if there's anything new ("Put the data on the bus")

@@ -834,7 +834,7 @@ void EmRegsEZ::CycleSlowly(Bool sleeping) {
         if (event.GetButton() == ButtonEvent::Button::cradle)
             EmRegsEZ::HotSyncEvent(event.GetType() == ButtonEvent::Type::press);
         else
-            EmRegsEZ::DispatchButtonEvent(event);
+            DispatchButtonEvent(event);
     }
 
     // See if there's anything new ("Put the data on the bus")
@@ -1665,7 +1665,7 @@ void EmRegsEZ::intStatusHiWrite(emuptr address, int size, uint32 value) {
     // other buttons, too?  It doesn't seem to be needed right now, but doing
     // that may more closely mirror the hardware.)
 
-    if (fHotSyncButtonDown) {
+    if (fHotSyncButtonDown || fIrq1Line) {
         intPendingHi |= hwrEZ328IntHiIRQ1;
     } else {
         intPendingHi &= ~hwrEZ328IntHiIRQ1;
@@ -2016,21 +2016,19 @@ void EmRegsEZ::DispatchButtonEvent(ButtonEvent event) {
 // Handles a HotSync button event by updating the appropriate registers.
 
 void EmRegsEZ::HotSyncEvent(Bool buttonIsDown) {
-    // If the button changes state, set or clear the HotSync interrupt.
+    fHotSyncButtonDown = buttonIsDown;
+    uint16 pending = READ_REGISTER(intPendingHi);
+    if (buttonIsDown || fIrq1Line)
+        pending |= hwrEZ328IntHiIRQ1;
+    else
+        pending &= ~hwrEZ328IntHiIRQ1;
+    WRITE_REGISTER(intPendingHi, pending);
+    UpdateInterrupts();
+}
 
-    uint16 intPendingHi = READ_REGISTER(intPendingHi);
-
-    if (buttonIsDown) {
-        intPendingHi |= hwrEZ328IntHiIRQ1;
-        fHotSyncButtonDown = true;
-    } else {
-        intPendingHi &= ~hwrEZ328IntHiIRQ1;
-        fHotSyncButtonDown = false;
-    }
-
-    WRITE_REGISTER(intPendingHi, intPendingHi);
-
-    EmRegsEZ::UpdateInterrupts();
+void EmRegsEZ::SetIrq1Line(bool asserted) {
+    fIrq1Line = asserted;
+    HotSyncEvent(fHotSyncButtonDown);
 }
 
 // ---------------------------------------------------------------------------

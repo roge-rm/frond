@@ -2,6 +2,7 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <optional>
 
 #include "EmRegs.h"
 #include "UsbDevicePort.h"
@@ -13,7 +14,7 @@
 // The host side is Port(), for UsbBusHost; it runs on the emulator thread between slices.
 class EmRegsUsbD12 : public EmRegs {
    public:
-    explicit EmRegsUsbD12(emuptr base);
+    explicit EmRegsUsbD12(emuptr base, bool resetWithCpu = true);
 
     // INT_N: true while any interrupt register bit is set.
     std::function<void(bool)> onInterrupt;
@@ -34,8 +35,9 @@ class EmRegsUsbD12 : public EmRegs {
 
     // The cradle's USB cable (VBUS). Not session state: the host bridge plugs it in again after a load.
     void SetCable(bool attached);
-    // On the bus: cable in, SoftConnect on and the clock running (Set Mode 0x14 bits).
-    bool Listening() const { return cable && (mode[0] & 0x14) == 0x14; }
+    // Boards with a separate pull-up drive it instead of SoftConnect.
+    void SetExternalPullup(bool enabled);
+    bool Listening() const { return cable && (mode[0] & 0x10) && externalPullup.value_or(mode[0] & 0x04); }
     UsbDevicePort Port();
 
    private:
@@ -60,6 +62,7 @@ class EmRegsUsbD12 : public EmRegs {
     static unsigned Buffers(unsigned index) { return index < 4 ? 1 : 2; }
     bool Full(unsigned index) const { return ep[index].count >= Buffers(index); }
     void Complete(unsigned index, bool setup);
+    void ResetController();
     void BusReset();
     void Interrupt(uint16 bits);
     void UpdateLine();
@@ -79,6 +82,7 @@ class EmRegsUsbD12 : public EmRegs {
     void DoSaveLoad(T& helper);
 
     emuptr base;
+    bool resetWithCpu;
     uint8 regs[4]{};
 
     // Chip state, saved with the session.
@@ -93,6 +97,7 @@ class EmRegsUsbD12 : public EmRegs {
 
     // Bus side, not saved.
     bool cable{false}, line{false};
+    std::optional<bool> externalPullup;
     uint32 enableCount{0};
     void (*notify)(void*){nullptr};
     void* notifyContext{nullptr};

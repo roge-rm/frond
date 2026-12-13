@@ -13,7 +13,10 @@
 
 #include "EmTRGATA.h"
 
+#include <algorithm>
+
 #include "EmCommon.h"
+#include "savestate/Chunk.h"
 
 // ------------------------------------------------------------------------
 // This file emulates the ATA Registers on the CF Memory Card.
@@ -42,6 +45,7 @@ void EmRegsCFAta::Initialize() {
     int i;
 
     AtaMode = MODE_DISK_IO;
+    DiskParams = {};
     DiskIO.Initialize();
     for (i = 0; i < NUM_IDE_REGS; i++) RegMem[i] = i;
     RegMem[6] = 0xA0;
@@ -56,6 +60,22 @@ void EmRegsCFAta::Reset(void) { DiskIO.Reset(); }
 //		� EmRegsCFAta::Dispose
 // ---------------------------------------------------------------------------
 void EmRegsCFAta::Dispose(void) { DiskIO.Dispose(); }
+
+bool EmRegsCFAta::Load(Chunk& chunk) {
+    uint8 registers[NUM_IDE_REGS];
+    chunk.GetBuffer(registers, sizeof(registers));
+    const uint32 mode = chunk.Get32();
+    const uint32 lba = chunk.Get32();
+    const uint32 sectorCount = chunk.Get32();
+    if (mode > MODE_DRIVE_DIAGNOSTICS || lba > 0x100000ff || sectorCount > 256 ||
+        !DiskIO.Load(chunk))
+        return false;
+
+    std::copy_n(registers, NUM_IDE_REGS, RegMem);
+    AtaMode = static_cast<AtaModeType>(mode);
+    DiskParams = {0, lba, sectorCount};
+    return true;
+}
 
 //----------------------------------------------------------------------------
 // Status and Alternate Status Registers Offsets 7h and Eh
@@ -105,6 +125,7 @@ uint8 EmRegsCFAta::RegReadStatus(Boolean /*is_alt_reg*/) {
             retVal |= IDE_STS_DRQ;
         } else {
             DiskParams.Lba += DiskParams.SectorCnt;
+            DiskParams.SectorCnt = 0;
             RegMem[IDE_REG_5_LBA_23_16] = (uint8)(DiskParams.Lba >> 16);
             RegMem[IDE_REG_4_LBA_15_8] = (uint8)(DiskParams.Lba >> 8);
             RegMem[IDE_REG_3_LBA_7_0] = (uint8)DiskParams.Lba;
@@ -365,6 +386,7 @@ void EmRegsCFAta::ReadByte(uint32 offset, uint8* val) {
 //		� EmRegsCFAta::WriteByte
 // ---------------------------------------------------------------------------
 void EmRegsCFAta::WriteByte(uint32 offset, uint8 val) {
+    if (offset >= NUM_IDE_REGS) return;
     RegMem[offset] = val;
     switch (offset) {
         case IDE_REG_0_DATA:

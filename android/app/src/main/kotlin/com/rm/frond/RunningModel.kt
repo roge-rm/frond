@@ -2326,7 +2326,7 @@ class RunningModel(
     }
 
     // Back up… and Restore… for a Palm's RAM databases, in a picked folder.
-    val canBackUp: Boolean get() = databases != null && device.palmGuestServices && !device.treo650
+    val canBackUp: Boolean get() = databases != null && RunningSheets.palmBackups(device)
 
     class RestoreAsk(val tree: android.net.Uri, val files: Int, val present: List<String>)
     var restoreAsk by mutableStateOf<RestoreAsk?>(null)
@@ -2410,25 +2410,33 @@ class RunningModel(
         activity.lifecycleScope.launch {
             var result: InstallBatch.Result? = null
             var installed = 0
+            var needsReset = false
             val error = withContext(Dispatchers.IO) {
                 try {
                     val found = PalmBackup.read(activity.contentResolver, ask.tree)
                     val names = found.keys.filter { replace || it !in ask.present }
-                    result = InstallBatch.run(names, { it }, { n, total ->
-                        if (total > 1) activity.runOnUiThread { busy = "Restoring $n of $total" }
-                    }) { n -> d.install(open = { found[n]?.invoke() }); installed++ }
+                    if (device.runs68k && names.isNotEmpty()) {
+                        needsReset = d.restore68k(names.map { it to found.getValue(it) })
+                        installed = names.size
+                    } else {
+                        result = InstallBatch.run(names, { it }, { n, total ->
+                            if (total > 1) activity.runOnUiThread { busy = "Restoring $n of $total" }
+                        }) { n -> d.install(open = { found[n]?.invoke() }); installed++ }
+                    }
                     null
                 } catch (e: Exception) {
-                    "Couldn't read the folder."
+                    (e as? PalmDatabases.Failed)?.message ?: "Couldn't read the folder."
                 }
             }
             busy = null
             val failures = result?.failures.orEmpty()
             val left = if (replace) emptyList() else ask.present
+            val summary = if (installed == 1) "1 database restored" else "$installed databases restored"
+            val reset = if (needsReset) ". Reset the Palm to finish installation." else ""
             if (error != null) alert = "Couldn't restore" to error
-            else if (failures.isEmpty() && left.isEmpty()) note = if (installed == 1) "1 database restored" else "$installed databases restored"
+            else if (failures.isEmpty() && left.isEmpty()) note = summary + reset
             else alert = "Restore" to buildString {
-                append(if (installed == 1) "1 database restored." else "$installed databases restored.")
+                append(summary + reset.ifEmpty { "." })
                 if (left.isNotEmpty()) append("\n\nLeft alone, already on the machine:\n" + left.joinToString("\n"))
                 if (failures.isNotEmpty()) append("\n\nNot restored:\n" + failures.joinToString("\n") { (n, why) -> "$n: $why" })
             }

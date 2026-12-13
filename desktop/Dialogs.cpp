@@ -1465,7 +1465,11 @@ void updateCliePendingRows(QWidget* parent, Device device) {
                                {Part::callAudio, QT_TRANSLATE_NOOP("CliePeripherals", "Call audio")}});
     const auto usbDataImport = frondFirmware::isClieHhe(device)
         ? QStringList{QCoreApplication::translate("CliePeripherals", "USB Data Import")} : QStringList{};
-    update("cliePendingConnections", {{Part::phs, QT_TRANSLATE_NOOP("CliePeripherals", "PHS card")}}, usbDataImport);
+    update("cliePendingConnections", {{Part::phs, QT_TRANSLATE_NOOP("CliePeripherals", "PHS card")},
+                                     {Part::mobitex, QT_TRANSLATE_NOOP("CliePeripherals", "Mobitex radio")},
+                                     {Part::infraredRemote, QT_TRANSLATE_NOOP("CliePeripherals", "Infrared remote")},
+                                     {Part::compactFlashModem, QT_TRANSLATE_NOOP("CliePeripherals", "CompactFlash modem")}},
+           usbDataImport);
 }
 
 void fillJogPlacementBox(QComboBox* box, Device device) {

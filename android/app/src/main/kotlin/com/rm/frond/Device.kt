@@ -35,7 +35,11 @@ data class CardFamily(
         else -> "SD"
     }
     val isStick: Boolean get() = family == "memory-stick"
-    val protocol: String get() = if (family == "legacy-mmc-spi") "mmc" else "sd"
+    val protocol: String get() = when (family) {
+        "legacy-mmc-spi" -> "mmc"
+        "ata" -> "pc-card"
+        else -> "sd"
+    }
     fun accepts(bytes: Long): Boolean {
         if (bytes <= 0 || bytes % 512 != 0L || bytes !in minBytes..maxBytes ||
             (runtimeSizes.isNotEmpty() && bytes !in runtimeSizes)) return false
@@ -144,7 +148,7 @@ data class Device internal constructor(
     }
     // Palm OS device profiles use the core’s Palm guest services.
     val palmOs: Boolean get() = os == "palm-os"
-    val palmGuestServices: Boolean get() = palmOs && !clieHhe
+    val palmGuestServices: Boolean get() = palmOs
     // Windows CE installs through the SD card.
     val installsToCard: Boolean get() = rx1950 || h4350 || ipaq210
     // The core refuses rotate on the Revo; the 68k Palms have no rotate either.
@@ -322,6 +326,9 @@ data class Device internal constructor(
         const val SMAF = "smaf"
         const val PHS = "phs"
         const val WIRED_REMOTE = "wired-remote"
+        const val MOBITEX = "mobitex"
+        const val INFRARED_REMOTE = "infrared-remote"
+        const val COMPACT_FLASH_MODEM = "compact-flash-modem"
         const val LID = "lid"
         const val CALL_AUDIO = "call-audio"
         // The same words as the core's deviceHardwareReason5, deviceAbsentReason5 and deviceImageReason5.

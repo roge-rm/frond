@@ -59,7 +59,10 @@ class EmSPISlaveADS784x : public EmSPISlave {
     // 12-bit dock ID resistor reading while attached.
     // Not saved: whoever owns the cradle sets it again after a load.
     void SetDockLevel(uint16 level) { fDockLevel = level; }
-    void SetTwisterDocked(bool attached) { fTwisterDocked = attached; }
+    void SetTwisterDocked(bool attached, uint16 level = 24 << 4) {
+        fTwisterDocked = attached;
+        fTwisterDockLevel = level;
+    }
 
     // The battery channel's 12-bit count for percent on the ROM's sysBatteryData curve (11 entries, 0% to 100%).
     static uint16 BatteryCount(const uint16_t (&curve)[11], UInt16 sysBattStepsPerVolt,
@@ -83,6 +86,7 @@ class EmSPISlaveADS784x : public EmSPISlave {
     EmADSChannelType fChannelUse[8];
     uint16 fDockLevel{0};
     bool fTwisterDocked{false};
+    uint16 fTwisterDockLevel{24 << 4};
 
     uint32 fBitBufferIn;
     uint16 fBitBufferOut;

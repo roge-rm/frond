@@ -242,8 +242,7 @@ bool Memory::Initialize(const uint8* romBuffer, size_t romSize, EmDevice& device
 
     regionMap = device.GetMemoryRegionMap();
 
-    const uint32 dirtyPagesSize =
-        regionMap.GetTotalSize() / 8192 + (regionMap.GetTotalSize() % 8192 == 0 ? 0 : 1);
+    const size_t dirtyPagesSize = GetTotalDirtyPagesSize();
 
     memory = make_unique<uint8[]>(regionMap.GetTotalSize());
     dirtyPages = make_unique<uint8[]>(dirtyPagesSize);
@@ -463,6 +462,8 @@ uint32 Memory::GetTotalMemorySize() { return regionMap.GetTotalSize(); }
 uint8* Memory::GetTotalMemory() { return memory.get(); }
 
 uint8* Memory::GetTotalDirtyPages() { return dirtyPages.get(); }
+
+size_t Memory::GetTotalDirtyPagesSize() { return (size_t(regionMap.GetTotalSize()) + 8191) / 8192; }
 
 bool Memory::LoadMemoryV1(void* ram, size_t size) {
     if (size != regionMap.GetRegionSize(MemoryRegion::ram)) return false;

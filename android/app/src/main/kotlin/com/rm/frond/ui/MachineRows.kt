@@ -437,3 +437,10 @@ private fun PickField(label: String, value: String, onClick: () -> Unit) {
         androidx.compose.foundation.layout.Box(Modifier.matchParentSize().clickableRow(onClick = onClick))
     }
 }
+
+@Composable
+internal fun PendingPalmConnections(device: Device) {
+    device.reasonFor(Device.MOBITEX)?.let { UnavailableRow("Mobitex radio", it) }
+    device.reasonFor(Device.INFRARED_REMOTE)?.let { UnavailableRow("Infrared remote", it) }
+    device.reasonFor(Device.COMPACT_FLASH_MODEM)?.let { UnavailableRow("CompactFlash modem", it) }
+}

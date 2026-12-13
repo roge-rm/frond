@@ -28,5 +28,6 @@
     <file alias="vo-aacenc-NOTICE">../licences/vo-aacenc-NOTICE</file>
     <file alias="vo-aacenc-NOTICE-Android">../licences/vo-aacenc-NOTICE-Android</file>
     <file alias="minimp3-LICENSE">../licences/minimp3-LICENSE</file>
+    <file alias="shine-COPYING">../licences/shine-COPYING</file>
   </qresource>
 </RCC>

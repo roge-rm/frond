@@ -80,7 +80,8 @@ class MemoryStickCard {
             if(size!=4||in[0]+unsigned(in[1])>32||in[2]+unsigned(in[3])>32)return false;
             state.readStart=in[0];state.readSize=in[1];state.writeStart=in[2];state.writeSize=in[3];return true;
          case 0xb:
-            if(size!=state.writeSize||state.writeStart>32||size>32-state.writeStart)return false;
+            // The host may update a prefix of the selected register window.
+            if(size>state.writeSize||state.writeStart>32||size>32-state.writeStart)return false;
             // Identification/status registers ignore writes; the transport still completes.
             for(size_t i=0;i<size;++i)if(state.writeStart+i>=16&&state.writeStart+i<31)state.reg[state.writeStart+i]=in[i];
             return true;

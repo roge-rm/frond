@@ -13,7 +13,10 @@
 
 #include "EmTRGCFIO.h"
 
+#include <cstring>
+
 #include "EmCommon.h"
+#include "savestate/Chunk.h"
 
 //-------------------------------------------------------------------------
 //  This file implements card I/O emulation by performing read and write
@@ -43,11 +46,7 @@ EmCFIO::~EmCFIO(void) {}
 //		� EmCFIO::~EmCFIO
 // ---------------------------------------------------------------------------
 void EmCFIO::Reset(void) {
-    State.NumSectorsRequested = 0;
-    State.NumSectorsCompleted = 0;
-    State.SectorIndex = 0;
-    State.Status = DIO_SUCCESS;
-    State.Error = 0;
+    State = {};
 }
 
 // ---------------------------------------------------------------------------
@@ -62,6 +61,28 @@ void EmCFIO::Initialize() {
 //		� EmCFIO::Dispose
 // ---------------------------------------------------------------------------
 void EmCFIO::Dispose(void) { DiskIO.Dispose(); }
+
+bool EmCFIO::Load(Chunk& chunk) {
+    DiskIOState state{};
+    state.Lba = chunk.Get32();
+    state.NumSectorsRequested = chunk.Get32();
+    state.NumSectorsCompleted = chunk.Get32();
+    chunk.GetBuffer(state.Sector.Bytes, sizeof(state.Sector.Bytes));
+    const uint32 index = chunk.Get32();
+    const uint32 status = chunk.Get32();
+    state.Error = chunk.Get8();
+
+    if (!chunk.IsAtEnd() || state.Lba > 0x100000fe || state.NumSectorsRequested > 256 ||
+        state.NumSectorsCompleted > state.NumSectorsRequested || index > SECTOR_SIZE ||
+        (index == SECTOR_SIZE && state.NumSectorsCompleted < state.NumSectorsRequested) ||
+        status > DIO_ERROR)
+        return false;
+
+    state.SectorIndex = index;
+    state.Status = static_cast<DiskIOStatus>(status);
+    State = state;
+    return true;
+}
 
 // ---------------------------------------------------------------------------
 //		� EmCFIO::ReadSector
@@ -107,12 +128,13 @@ void EmCFIO::ReadNextDataByte(uint8 *val) {
 // ---------------------------------------------------------------------------
 void EmCFIO::WriteNextDataByte(uint8 val) {
     State.Status = DIO_SUCCESS;
-    if (State.NumSectorsCompleted < State.NumSectorsRequested) {
+    if (State.NumSectorsCompleted < State.NumSectorsRequested && State.SectorIndex < SECTOR_SIZE) {
         State.Sector.Bytes[State.SectorIndex++] = val;
         if (State.SectorIndex >= SECTOR_SIZE) {
-            if (WriteSector() == DIO_ERROR)
+            if (WriteSector() == DIO_ERROR) {
                 State.Status = DIO_ERROR;
-            else if (++State.NumSectorsCompleted < State.NumSectorsRequested) {
+                State.NumSectorsRequested = State.NumSectorsCompleted;
+            } else if (++State.NumSectorsCompleted < State.NumSectorsRequested) {
                 State.Status = DIO_SUCCESS;
                 State.Lba++;
                 State.SectorIndex = 0;
@@ -131,6 +153,22 @@ uint32 EmCFIO::GetSectorCount(void) { return State.NumSectorsCompleted; }
 //		� EmCFIO::StartDriveID
 // ---------------------------------------------------------------------------
 void EmCFIO::StartDriveID(void) {
+    std::memset(State.Sector.Bytes, 0, sizeof(State.Sector.Bytes));
+    const uint32 sectors = DiskIO.SectorCount();
+    if (sectors) {
+        auto word = [this](unsigned index, uint16 value) {
+            State.Sector.Bytes[2 * index] = uint8(value);
+            State.Sector.Bytes[2 * index + 1] = uint8(value >> 8);
+        };
+        word(0, 0x848a);
+        word(1, sectors / (16 * 32));
+        word(3, 16);
+        word(6, 32);
+        word(49, 1u << 9);
+        word(53, 1);
+        word(60, uint16(sectors));
+        word(61, uint16(sectors >> 16));
+    }
     State.NumSectorsRequested = 1;
     State.NumSectorsCompleted = 0;
     State.SectorIndex = 0;

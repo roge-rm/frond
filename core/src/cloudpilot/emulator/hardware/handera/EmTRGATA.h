@@ -31,6 +31,17 @@ class EmRegsCFAta {
     void Initialize();
     void Reset(void);
     void Dispose(void);
+
+    template <typename T>
+    void Save(T& chunk) {
+        chunk.PutBuffer(RegMem, sizeof(RegMem));
+        chunk.Put32(AtaMode);
+        chunk.Put32(DiskParams.Lba);
+        chunk.Put32(DiskParams.SectorCnt);
+        DiskIO.Save(chunk);
+    }
+
+    bool Load(Chunk& chunk);
     void ReadByte(uint32 offset, uint8* val);
     void WriteByte(uint32 offset, uint8 val);
     void ReadWord(uint32 offset, _Word* val);

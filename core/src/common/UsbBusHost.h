@@ -128,7 +128,7 @@ class UsbBusHost {
     bool SelectEndpoints();
     bool SelectIpaqSerial();
     bool FindRndis();
-    bool SelectHpSerial();
+    bool SelectSingleBulkPort(const char* function);
     bool SelectStorage();
     bool SelectClieStorage();
     bool SelectZaurusNetwork();

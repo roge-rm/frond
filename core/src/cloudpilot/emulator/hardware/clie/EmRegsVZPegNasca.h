@@ -2,9 +2,9 @@
 #define _EM_REGS_VZ_PEG_NASCA_H_
 
 #include "EmRegsVZ.h"
-#include "EmSonyXZWithSlot.h"
+#include "EmSonyVzClie.h"
 
-class EmRegsVzPegNasca : public EmSonyXzWithSlot<EmRegsVZ> {
+class EmRegsVzPegNasca : public EmSonyVzClie<EmRegsVZ> {
    public:
     EmRegsVzPegNasca(EmRegsMB86189& mb86189);
     virtual ~EmRegsVzPegNasca(void);
@@ -14,7 +14,6 @@ class EmRegsVzPegNasca : public EmSonyXzWithSlot<EmRegsVZ> {
     virtual Bool GetLCDBacklightOn(void);
     virtual uint16 GetLEDState(void);
 
-    virtual Bool GetSerialPortOn(int uartNum);
     virtual Bool GetVibrateOn(void);
 
     virtual uint8 GetPortInputValue(int);
@@ -22,6 +21,7 @@ class EmRegsVzPegNasca : public EmSonyXzWithSlot<EmRegsVZ> {
     virtual void GetKeyInfo(int* numRows, int* numCols, uint16* keyMap, Bool* rows);
 
    protected:
+    void UpdateDockLevel() override;
     virtual EmSPISlave* GetSPI2Slave(void);
 
    private:

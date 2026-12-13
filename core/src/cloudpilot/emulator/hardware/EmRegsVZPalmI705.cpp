@@ -1,6 +1,7 @@
 #include "EmRegsVZPalmI705.h"
 
 #include "EmCommon.h"
+#include "EmBattery.h"
 #include "EmRegsVZPrv.h"
 #include "EmSPISlaveADS784x.h"  // EmSPISlaveADS784x
 
@@ -105,9 +106,10 @@ EmUARTDeviceType EmRegsVZPalmI705::GetUARTDevice(int uartNum) {
     return kUARTNone;
 }
 
-// ---------------------------------------------------------------------------
-//		� EmRegsVZPalmI705::GetVibrateOn
-// ---------------------------------------------------------------------------
+void EmRegsVZPalmI705::SetUsbCradle(bool attached) {
+    // The stock dock table selects USB for 12-bit channel readings below 289.
+    static_cast<EmSPISlaveADS784x*>(fSPISlaveADC)->SetTwisterDocked(attached, 16 << 4);
+}
 
 Bool EmRegsVZPalmI705::GetVibrateOn(void) {
     return (READ_REGISTER(portKData) & hwrVZPalmI705PortKVIB_EN) != 0;
@@ -121,7 +123,7 @@ Bool EmRegsVZPalmI705::GetVibrateOn(void) {
 
 uint8 EmRegsVZPalmI705::GetPortInputValue(int port) {
     uint8 result = VZ::GetPortInputValue(port);
-
+    if (port == 'K' && !gBattery.ChargeInProgress()) result |= 0x04;
     return result;
 }
 

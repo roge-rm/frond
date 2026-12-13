@@ -1,10 +1,20 @@
 #include "EmRegsVZPegModena.h"
 
+#include <algorithm>
+#include <utility>
+
 #include "EmBankRegs.h"  // EmBankRegs::InvalidAccess
+#include "EmBattery.h"
 #include "EmCommon.h"
+#include "EmCPU68K.h"
+#include "EmSession.h"
 #include "EmMemory.h"
 #include "EmRegsVZPrv.h"
 #include "EmSPISlaveADS784x.h"  // EmSPISlaveADS784x
+#include "savestate/Savestate.h"
+#include "savestate/SavestateLoader.h"
+#include "savestate/SavestateProbe.h"
+
 #include "PalmPack.h"
 
 #define NON_PORTABLE
@@ -12,7 +22,7 @@
 #undef NON_PORTABLE
 #include "PalmPackPop.h"
 
-using VZ = EmSonyXzWithSlot<EmRegsVZNoScreen>;
+using VZ = EmSonyVzClie<EmRegsVZNoScreen>;
 
 ////////////////////////////////////////////////////////////////////////////
 //
@@ -38,7 +48,6 @@ using VZ = EmSonyXzWithSlot<EmRegsVZNoScreen>;
 
 // Port G Bit settings for Modena
 #define hwrVZModenaPortGADC_CS 0x08       // ADC chip select
-#define hwrVZModenaPortGRS232Enable 0x10  // Enable the RS232 Transceiver
 
 // Port K Bit settings for Modena
 #define hwrVZModenaPortKVibrate 0x04  // PK2: �U�����[�^�[
@@ -56,15 +65,17 @@ const int kNumButtonRows = 3;
 const int kNumButtonCols = 3;
 
 const uint16 kButtonMap[kNumButtonRows][kNumButtonCols] = {{keyBitHard1, keyBitHard2, keyBitHard3},
-                                                           {keyBitPageUp, keyBitPageDown, 0},
+                                                           {keyBitPageUp, keyBitPageDown, 0x0400},
                                                            {keyBitPower, keyBitHard4, (0x0800)}};
 
 // ---------------------------------------------------------------------------
 //		� EmRegsVzPegModena::EmRegsVzPegModena
 // ---------------------------------------------------------------------------
 
-EmRegsVzPegModena::EmRegsVzPegModena(EmRegsMB86189& mb86189)
-    : VZ(mb86189), fSPISlaveADC(new EmSPISlaveADS784x(kChannelSet2)) {}
+EmRegsVzPegModena::EmRegsVzPegModena(EmRegsMB86189& mb86189, bool sj22)
+    : VZ(mb86189), sj22(sj22), fSPISlaveADC(new EmSPISlaveADS784x(kChannelSet2)) {
+    if (!sj22) mb86189.SetGpioReadHandler([this]() { return usbCradle ? 0x01 : 0x00; });
+}
 
 // ---------------------------------------------------------------------------
 //		� EmRegsEZPalmIIIc::~EmRegsEZPalmIIIc
@@ -86,15 +97,8 @@ Bool EmRegsVzPegModena::GetLCDScreenOn(void) {
 // ---------------------------------------------------------------------------
 
 Bool EmRegsVzPegModena::GetLCDBacklightOn(void) {
+    if (sj22) return (READ_REGISTER(portKData) & 0x10) != 0;
     return (READ_REGISTER(portCData) & hwrVZModenaPortCBacklightOn) != 0;
-}
-
-// ---------------------------------------------------------------------------
-//		� EmRegsVzPegModena::GetSerialPortOn
-// ---------------------------------------------------------------------------
-
-Bool EmRegsVzPegModena::GetSerialPortOn(int /*uartNum*/) {
-    return (READ_REGISTER(portGData) & hwrVZModenaPortGRS232Enable) != 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -104,14 +108,10 @@ Bool EmRegsVzPegModena::GetSerialPortOn(int /*uartNum*/) {
 uint8 EmRegsVzPegModena::GetPortInputValue(int port) {
     uint8 result = VZ::GetPortInputValue(port);
 
-    if (port == 'J') {
-        result |= hwrVZModenaPortJDC_IN;
-    }
-
-    if (port == 'F') {
-        // Make sure this is always set, or HwrDisplayWake will hang
-        //		result |= hwrVZNascaPortFLCDPowered;
-    }
+    const bool externalPower = usbCradle || gBattery.ExternalPower();
+    if (port == 'J' && !sj22 && !externalPower) result |= hwrVZModenaPortJDC_IN;
+    if (port == 'B' && sj22 && !externalPower) result |= hwrVZModenaPortBDC_IN;
+    if (port == 'K' && sj22 && !usbCradle) result |= 0x08;
 
     return result;
 }
@@ -175,11 +175,9 @@ EmSPISlave* EmRegsVzPegModena::GetSPI2Slave(void) {
 // ---------------------------------------------------------------------------
 
 uint16 EmRegsVzPegModena::GetLEDState(void) {
-    uint16 result = kLEDOff;
-    UInt8 portEData = READ_REGISTER(portEData);
-
-    if (portEData & hwrVZModenaPortEAlermLED) result |= (kLEDRed | kLEDGreen);
-    return result;
+    const uint8 outputs = READ_REGISTER(portEDir) & READ_REGISTER(portESelect);
+    const uint8 low = outputs & ~READ_REGISTER(portEData);
+    return low & hwrVZModenaPortEAlermLED ? kLEDRed | kLEDGreen : kLEDOff;
 }
 
 // ---------------------------------------------------------------------------
@@ -187,6 +185,105 @@ uint16 EmRegsVzPegModena::GetLEDState(void) {
 // ---------------------------------------------------------------------------
 
 Bool EmRegsVzPegModena::GetVibrateOn(void) {
-    UInt8 portKData = READ_REGISTER(portKData);
-    return (portKData & hwrVZModenaPortKVibrate);
+    if (sj22) return false;
+    const uint8 high = READ_REGISTER(portKDir) & READ_REGISTER(portKSelect) & READ_REGISTER(portKData);
+    return (high & hwrVZModenaPortKVibrate) != 0;
+}
+
+void EmRegsVzPegModena::UpdateDockLevel() {
+    const int level = usbCradle ? 208 : serialCable ? 78 : 0;
+    static_cast<EmSPISlaveADS784x*>(fSPISlaveADC)->SetDockLevel(level << 4);
+}
+
+void EmRegsVzPegModena::Reset(Bool hardwareReset) {
+    VZ::Reset(hardwareReset);
+    eeprom.Reset();
+    if (hardwareReset) lcdVcom = 20;
+    Pwm2Changed();
+}
+
+template <typename T>
+void EmRegsVzPegModena::SaveBoard(T& state) {
+    if (!sj22) return;
+    if (auto* chunk = state.GetChunk(ChunkType::sonyEeprom)) eeprom.Save(*chunk);
+    if (auto* chunk = state.GetChunk(ChunkType::sonyLcdVcom)) {
+        chunk->Put32(1);
+        chunk->Put8(lcdVcom);
+    }
+}
+
+void EmRegsVzPegModena::Save(Savestate<ChunkType>& state) {
+    VZ::Save(state);
+    SaveBoard(state);
+}
+
+void EmRegsVzPegModena::Save(SavestateProbe<ChunkType>& state) {
+    VZ::Save(state);
+    SaveBoard(state);
+}
+
+void EmRegsVzPegModena::Load(SavestateLoader<ChunkType>& state) {
+    VZ::Load(state);
+    Pwm2Changed();
+    if (!sj22) return;
+    auto* chunk = state.GetChunk(ChunkType::sonyEeprom);
+    // Earlier SJ22 sessions had an erased EEPROM.
+    if (!chunk) eeprom = EmSonyEeprom{};
+    else if (!eeprom.Load(*chunk)) state.NotifyError();
+
+    lcdVcom = 20;
+    if (auto* vcom = state.GetChunk(ChunkType::sonyLcdVcom)) {
+        const auto version = vcom->Get32();
+        lcdVcom = vcom->Get8();
+        if (version != 1 || lcdVcom > 31 || !vcom->IsAtEnd()) state.NotifyError();
+    }
+}
+
+void EmRegsVzPegModena::SetSubBankHandlers() {
+    VZ::SetSubBankHandlers();
+    if (sj22)
+        SetHandler((ReadFunction)&EmRegsVzPegModena::ReadSj22PortK,
+                   (WriteFunction)&EmRegsVzPegModena::portXDataWrite, db_addressof(portKData), 1);
+}
+
+uint32 EmRegsVzPegModena::ReadSj22PortK(emuptr address, int size) {
+    return eeprom.ReadPortK(portXDataRead(address, size), READ_REGISTER(portKDir));
+}
+
+void EmRegsVzPegModena::PortDataChanged(int port, uint8 oldValue, uint8 newValue) {
+    VZ::PortDataChanged(port, oldValue, newValue);
+    if (!sj22) return;
+    if (port == 'K') eeprom.PortKChanged(oldValue, newValue);
+    // With PC1 low, a falling edge on PC3 steps the VCOM trim in the direction on PC2.
+    if (port == 'C' && !(newValue & 0x02) && (oldValue & 0x08) && !(newValue & 0x08)) {
+        const int direction = newValue & 0x04 ? 1 : -1;
+        lcdVcom = std::clamp(int(lcdVcom) + direction, 0, 31);
+    }
+}
+
+void EmRegsVzPegModena::TraceInfraredCarrier(std::function<void(uint64, double, double)> trace) {
+    infraredTrace = std::move(trace);
+    if (!infraredTrace) return;
+    infraredCarrierClocks = 0;
+    infraredDuty = 0;
+    Pwm2Changed();
+}
+
+void EmRegsVzPegModena::Pwm2Changed() {
+    if (sj22 || !infraredTrace) return;
+
+    const uint16 control = READ_REGISTER(pwm2Control);
+    const uint16 period = READ_REGISTER(pwm2Period);
+    const uint16 width = READ_REGISTER(pwm2Width);
+    const bool routed = !(READ_REGISTER(portKSelect) & 1) && (READ_REGISTER(portKDir) & 1);
+    const bool enabled = (control & 0x10) && routed && period;
+    const uint32 clocks = enabled ? (uint32(period) + 1) << (2 + (control & 7)) : 0;
+    double duty = enabled ? std::min(double(width) / period, 1.0) : 0;
+    if (enabled && (control & 0x20)) duty = 1 - duty;
+    if (clocks == infraredCarrierClocks && duty == infraredDuty) return;
+
+    infraredCarrierClocks = clocks;
+    infraredDuty = duty;
+    const uint64 now = gCPU68K ? gCPU68K->CycleNow() : gSession->GetSystemCycles();
+    infraredTrace(now, clocks ? double(GetSystemClockFrequency()) / clocks : 0, duty);
 }
