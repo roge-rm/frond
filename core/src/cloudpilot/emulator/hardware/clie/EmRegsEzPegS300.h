@@ -19,11 +19,16 @@ class EmRegsEzPegS300 : public EmSonyXzWithSlot<EmRegsEZ> {
     void GetKeyInfo(int* numRows, int* numCols, uint16* keyMap, Bool* rows) override;
 
     Bool IDDetectAsserted(void) override;
+    Bool GetLineDriverState(EmUARTDeviceType type) override;
+    void DispatchButtonEvent(ButtonEvent event) override;
 
    protected:
+
     EmSPISlave* GetSPISlave(void) override;
+    uint16 ButtonToBits(ButtonEvent::Button button) override;
 
    private:
+    bool jogUp{false};
     EmSPISlave* fSPISlaveADC;
 };
 

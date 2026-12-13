@@ -45,6 +45,8 @@ typedef struct {
     DiskIOError Error;
 } DiskIOState;
 
+class Chunk;
+
 class EmCFIO {
    public:
     EmCFIO(void);
@@ -54,6 +56,19 @@ class EmCFIO {
     void Initialize();
     void Dispose(void);
     void Reset(void);
+
+    template <typename T>
+    void Save(T& chunk) {
+        chunk.Put32(State.Lba);
+        chunk.Put32(State.NumSectorsRequested);
+        chunk.Put32(State.NumSectorsCompleted);
+        chunk.PutBuffer(State.Sector.Bytes, sizeof(State.Sector.Bytes));
+        chunk.Put32(State.SectorIndex);
+        chunk.Put32(State.Status);
+        chunk.Put8(State.Error);
+    }
+
+    bool Load(Chunk& chunk);
     void StartDriveID(void);
     void ReadNextDataByte(uint8* val);
     void WriteNextDataByte(uint8 val);
@@ -69,7 +84,7 @@ class EmCFIO {
     DiskIOStatus WriteSector(void);
     DiskIOStatus ReadSector(void);
     void CloseFile(void);
-    DiskIOState State;
+    DiskIOState State{};
 
     EmTRGDiskIO DiskIO;
 };

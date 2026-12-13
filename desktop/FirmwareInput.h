@@ -592,6 +592,7 @@ inline Device detectDevice(const QString& norPath) {
     if (info.profile && info.profile->frontend.available) return static_cast<Device>(info.profile->deviceType);
     const auto rom68k = inspectRom68k(nor);
     if (rom68k.profile && rom68k.profile->frontend.available) return static_cast<Device>(rom68k.profile->deviceType);
+    if (!rom68k.upstream.model.empty()) return Device::automatic;
     for (auto device : devices) {
         const auto& p = profile(device);
         if (p.detect == DeviceDetect5::norSize && size_t(nor.size()) == p.norSize) return device;

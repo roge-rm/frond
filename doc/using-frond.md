@@ -98,6 +98,36 @@ How to run machines in Frond on Linux and Android. This guide covers both and sa
 
 What each device has, and what isn't done yet, is in [Availability and limits](#availability-and-limits) and its [Device notes](#device-notes).
 
+### Additional 68k Palm devices
+
+These models run in `frond-68k` with the Exact engine. Both apps offer these models.
+
+| Device | Palm OS | Screen | Storage | Sound | Links |
+|---|---|---|---|---|---|
+| Sony CLIÉ S300 | 3.5 | 160×160 grey | Memory Stick | piezo | IR, serial, USB |
+| Sony CLIÉ S320 and S360 | 4.0 | 160×160 grey | Memory Stick | piezo | IR, serial, USB, Sony modem |
+| Sony CLIÉ N600C and N610C | 4.0 | 320×320 colour | Memory Stick | piezo | IR, serial, USB, Sony modem |
+| Sony CLIÉ T600C, T615C and T625C | 4.1 | 320×320 colour | Memory Stick | piezo, FM MIDI and sampled audio | IR, serial, USB |
+| Sony CLIÉ SJ22 | 4.1 | 320×320 colour | Memory Stick | piezo | IR, serial, USB |
+| Sony CLIÉ SL10 | 4.1 | 320×320 grey | Memory Stick | piezo | IR, serial, USB |
+| Acer s11 | 4.1.2 | 160×160 grey | Memory Stick | piezo, MP3 playback and recording | IR, serial, USB |
+| TRGpro | 3.5 | 160×160 grey | CompactFlash | piezo | IR, serial |
+| Palm VII and VII EZ | 3.2 | 160×160 grey | | piezo | IR, serial, Mobitex |
+| Palm VIIx | 3.5 | 160×160 grey | | piezo | IR, serial, Mobitex |
+| Palm i705 | 4.1 | 160×160 grey | SD or MMC | piezo | IR, serial, USB, Mobitex |
+
+For USB HotSync on the CLIÉ S300 and Acer s11, choose Frond's **HotSync** button to prepare the USB link. In Palm OS, set up a USB profile in **Connection** preferences, select it in the **HotSync** app and tap the HotSync icon.
+
+The S360 wired remote, the T6xx infrared remote and the TRGpro’s optional CompactFlash modem are unavailable. The SL10 runs on AAA cells.
+
+#### Palm.Net on the Palm VII and i705
+
+Raise the antenna on a Palm VII, VII EZ or VIIx. On the i705, turn on the radio in **Wireless** and wait for coverage. Keep the stock Palm.Net proxy in Web Clipping. Frond supplies the local Mobitex network and proxy. Open a Web Clipping app (PQA) to load a page. Frond fetches pages using the host connection and converts them for the Palm screen. Pages and links from the original service may no longer exist. HTTPS uses the host's certificate checks. On Android, cleartext HTTP is available for local loopback pages.
+
+For a serial dial-up connection, select **Modem** in Frond's serial port settings. In Palm OS Network preferences, set up a dial-up service using **Standard** on the VII and VII EZ, **Palm Modem US/Canada** on the VIIx or **PalmModem** on the i705.
+
+For VIIx iMessenger or i705 MultiMail with a Palm Wireless account selected, open **Palm.Net mail** in Frond's settings. Enter your account's IMAP and SMTP hosts, ports and users, and choose the security mode offered by your provider. Use an app password if the provider requires one. Desktop keeps passwords until you quit. Android stores them with Android Keystore. Leave the Palm's stock Palm Wireless gateway selected and send or get mail in the guest app. The bridge handles text mail.
+
 ## Firmware and machines
 
 Each device you run is a machine on the Devices list (Home on Android). For devices with a recognisable NOR image, Frond can pick the model for you. Frond never changes your original firmware.
@@ -208,6 +238,26 @@ Which file each device takes. The sections below cover the ones that need more.
 | Sharp Zaurus SL-C3100 and SL-C3200 | optional CS0 dump for fonts | `SYSTC310.DBK`, `SYSTC320.DBK` or raw NAND with spare bytes, plus an internal CF image, Sharp HDD1 or TRIsoft SYSPART ZIP |
 
 Frond works out the device from the NOR and never changes your files. To try a ROM it doesn't recognise, turn on [Allow unsupported ROMs](#allow-unsupported-roms) in Settings and pick the device yourself. The exact SIBO ROM versions are in [Psion SIBO](#psion-sibo). Which ROM each 68k device and the Zodiac take is above.
+
+#### Additional 68k Palm firmware
+
+Use one ROM file and the model’s name. The N600C and N610C use the same normalised ROM, so choose the model for its buttons and case. These are the boot files for the [models above](#additional-68k-palm-devices).
+
+| Device | ROM |
+|---|---|
+| Sony CLIÉ S300 | 1,638,400-byte stock image |
+| Sony CLIÉ S320 | 2,949,120-byte stock image |
+| Sony CLIÉ S360 | 2,916,352-byte big ROM |
+| Sony CLIÉ N600C and N610C | 3,538,944-byte N600C image or normalised N610C image |
+| Sony CLIÉ T600C | 3,538,944-byte stock image |
+| Sony CLIÉ T615C and T625C | 4 MiB image from the first half of the verified 8 MiB mirrored dump for the selected model |
+| Sony CLIÉ SJ22 | 8 MiB stock image |
+| Sony CLIÉ SL10 | 4 MiB stock image |
+| Acer s11 | 3 MiB stock image |
+| TRGpro | Stock image padded with erased bytes to 2,424,832 bytes |
+| Palm VII and VII EZ | Separate 2 MiB images from the stock Palm OS 3.2 updater |
+| Palm VIIx | 2 MiB stock image |
+| Palm i705 | 4 MiB image from the first mirror of the verified 16 MiB dump |
 
 ### Allow unsupported ROMs
 
@@ -704,7 +754,7 @@ A classic Memory Stick opens in Files only when its last write is finished; if n
 
 Internal lists the databases in the device's RAM by file name, with their type and creator, while the machine runs. Add files installs PRC and PDB files (on Linux a dropped folder installs the files in it), Export… writes the selected databases to a folder as PRC and PDB files, and Delete removes them. There are no folders, so Add folder, Cut, Copy, Paste, Rename and New folder aren't there. On Android a tap on a file selects it, and **Export** in the bottom bar saves one file under a name you choose or several into a folder. As in Applications, the Palm refuses a database that is open or in ROM.
 
-On a Palm, **Back up…** under Internal (next to Files…) writes every database in RAM as a PRC or PDB file into a new folder named "Palm backup" and the time, inside the folder you pick (on Android, named after the machine), with a `frond-palm-backup.txt` that lists them. Databases the Palm won't give up, like an open one, are listed afterwards. **Restore…** installs the PRC, PDB and PQA files in a folder you pick. If some are on the machine already, it asks whether to replace them or skip them, and it lists what it left alone and what the Palm refused, like a ROM or open database. Both are hidden where the device has no Internal storage to read.
+On a Palm, **Back up…** under Internal (next to Files…) writes every database in RAM as a PRC or PDB file into a new folder named "Palm backup" and the time, inside the folder you pick (on Android, named after the machine), with a `frond-palm-backup.txt` that lists them. Databases the Palm won't give up, like an open one, are listed afterwards. **Restore…** installs the PRC, PDB and PQA files in a folder you pick. If some are on the machine already, it asks whether to replace them or skip them, and it lists what it left alone and what the Palm refused, like a ROM or open database. On a DragonBall Palm, a failed Restore rolls back the selected batch. Both are hidden where the device has no Internal storage to read.
 
 On an ARM Psion, Files opens its C: drive, headed **C: drive**, over the PLP link, see [Psion Revo](#psion-revo). It lists, adds files, exports, makes folders, renames and deletes, but has no Cut, Copy, Paste or Add folder. Delete takes files and empty folders.
 
@@ -1066,7 +1116,7 @@ The Windows installer (`Frond-*-setup.exe`) and zip are for 64-bit Windows, and 
 
 ## Availability and limits
 
-What each device has, beyond the [Devices](#devices) table. The Zodiac and the Danas are under [Device notes](#device-notes). See [Sharp Zaurus SL-C3000](#sharp-zaurus-sl-c3000) for the Zaurus. The SIBO models are in their own table below. Blank means the device doesn't have it, or Frond doesn't offer it yet.
+What each device has, beyond the [Devices](#devices) table. The newer CLIÉs, Acer s11, TRGpro and Palm wireless models have their own [68k Palm table](#additional-68k-palm-devices). The Zodiac and the Danas are under [Device notes](#device-notes). See [Sharp Zaurus SL-C3000](#sharp-zaurus-sl-c3000) for the Zaurus. The SIBO models are in their own table below. Blank means the device doesn't have it, or Frond doesn't offer it yet.
 
 | | T\|X | E2 | E3 | Zire 31 | Z22 | Zire 72 | TG50 | Zodiac 1 and 2 | 68k Palms | CLIÉ T415 | Dana, Dana Wireless | Treo 650 | Tungsten T and T2 |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|

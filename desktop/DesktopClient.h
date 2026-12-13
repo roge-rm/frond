@@ -1,5 +1,9 @@
 #pragma once
+#include <map>
 #include <memory>
+#include <QNetworkAccessManager>
+#include <QPointer>
+#include <QTemporaryFile>
 #include <QLocalServer>
 #include <QLocalSocket>
 #include <QProcess>
@@ -59,6 +63,11 @@ class DesktopClient : public QObject {
     void diagnostic(const QString& text);
  private:
     void receive();
+    void fetchPalmNet(const QByteArray& request);
+    void fetchPalmNetMail(const QByteArray& request);
+    void sendPalmNetReply(const QByteArray& command, const QByteArray& argument,
+                          std::unique_ptr<QTemporaryFile> content = {});
+    void replyPalmNet(const QByteArray& id, QNetworkReply* reply, const QByteArray& body, bool image);
     void fail(const QString& message);
     QProcess process;
     QLocalServer server;
@@ -69,7 +78,10 @@ class DesktopClient : public QObject {
     QTimer lostConnection;  // the socket closed while the core still runs
     QByteArray input;
     QString pending;
-    quint64 serial{0}, backgroundId{0};
+    quint64 serial{0}, pendingId{0}, backgroundId{0};
+    QNetworkAccessManager palmNetAccess;
+    QPointer<QNetworkReply> palmNetFetch;
+    std::map<quint64, std::unique_ptr<QTemporaryFile>> palmNetReplies;
     QString backgroundCommand;
     bool ready{false}, expectingExit{false};
 };

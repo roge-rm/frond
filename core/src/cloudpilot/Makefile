@@ -30,6 +30,15 @@ INCLUDE = \
 	-I../argparse
 
 SOURCE_C = \
+	shine/src/lib/bitstream.c \
+	shine/src/lib/huffman.c \
+	shine/src/lib/l3bitstream.c \
+	shine/src/lib/l3loop.c \
+	shine/src/lib/l3mdct.c \
+	shine/src/lib/l3subband.c \
+	shine/src/lib/layer3.c \
+	shine/src/lib/reservoir.c \
+	shine/src/lib/tables.c \
 	emulator/uae/cpudefs.c \
 	emulator/uae/cpuemu.c \
 	emulator/uae/cpustbl.c \
@@ -126,7 +135,7 @@ SOURCE_CXX = \
 	emulator/hardware/handera/EmTRGCFMem.cpp \
 	emulator/hardware/handera/EmTRGDiskIO.cpp \
 	emulator/hardware/acer/EmRegsAcerUSBStub.cpp \
-	emulator/hardware/acer/EmRegsAcerDSPStub.cpp \
+	emulator/hardware/acer/EmRegsAcerDSP.cpp \
 	emulator/hardware/acer/EmRegsVZAcerS1x.cpp \
 	emulator/patch/EmPatchModule.cpp \
 	emulator/patch/EmPatchModuleSys.cpp \

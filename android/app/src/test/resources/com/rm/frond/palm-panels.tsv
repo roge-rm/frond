@@ -1,10 +1,12 @@
 # Palm OS machines: Applications, Back up, Restore, Files (1 offered). Desktop running-rules and Android RunningSheetsTest both check this; FROND_WRITE_FIXTURES=1 on the desktop test writes it.
 id	applications	backup	restore	files
+acer-s11	1	1	1	1
 alphasmart-dana	1	1	1	1
 alphasmart-dana-wireless	1	1	1	1
 ibm-workpad-c500	1	1	1	1
 palm-e2	1	1	1	1
 palm-e2-franken	1	1	1	1
+palm-i705	1	1	1	1
 palm-iii	1	1	1	1
 palm-iiic	1	1	1	1
 palm-iiie	1	1	1	1
@@ -23,6 +25,9 @@ palm-tungsten-t	1	1	1	1
 palm-tungsten-t2	1	1	1	1
 palm-tx	1	1	1	1
 palm-v	1	1	1	1
+palm-vii	1	1	1	1
+palm-vii-ez	1	1	1	1
+palm-viix	1	1	1	1
 palm-vx	1	1	1	1
 palm-z22	1	1	1	1
 palm-zire-31	1	1	1	1
@@ -33,7 +38,17 @@ pilot-5000	1	1	1	1
 pilot-original-2mb-upgrade	1	1	1	1
 pilot-personal	1	1	1	1
 pilot-professional	1	1	1	1
+sony-clie-n600c	1	1	1	1
+sony-clie-n610c	1	1	1	1
+sony-clie-s300	1	1	1	1
+sony-clie-s320	1	1	1	1
+sony-clie-s360	1	1	1	1
+sony-clie-sj22	1	1	1	1
+sony-clie-sl10	1	1	1	1
 sony-clie-t415	1	1	1	1
+sony-clie-t600c	1	1	1	1
+sony-clie-t615c	1	1	1	1
+sony-clie-t625c	1	1	1	1
 sony-clie-tg50	1	1	1	1
 sony-clie-th55	1	1	1	1
 sony-clie-ux40	1	1	1	1
@@ -46,6 +61,7 @@ treo-180g	1	1	1	1
 treo-270	1	1	1	1
 treo-300	1	1	1	1
 treo-90	1	1	1	1
+trgpro	1	1	1	1
 visor	1	1	1	1
 visor-deluxe	1	1	1	1
 visor-edge	1	1	1	1

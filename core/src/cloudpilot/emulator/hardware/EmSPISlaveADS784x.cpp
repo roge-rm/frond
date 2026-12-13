@@ -413,7 +413,7 @@ void EmSPISlaveADS784x::ProcessCommand(uint8 command) {
 
         case kChannelDockPower:
             // The Palm V/Vx ROM takes ADC readings 38–154 (high eight bits) as external power.
-            result = gBattery.ExternalPower() ? 96 << 4 : 0;
+            result = fDockLevel ? fDockLevel : (gBattery.ExternalPower() ? 96 << 4 : 0);
             break;
 
         case kChannelDockSerial: {
@@ -423,12 +423,12 @@ void EmSPISlaveADS784x::ProcessCommand(uint8 command) {
 
         case kChannelDockTwister: {
             // USB dock ID 0x10: the ROM compares the high eight bits with its board's table.
-            result = fTwisterDocked ? 24 << 4 : 0x0FFF;
+            result = fTwisterDocked ? fTwisterDockLevel : 0x0FFF;
             break;
         }
 
         case kChannelTemp0: {
-            result = 0x0FFF;  // !!! Dummy value; need to determine real value
+            result = fTemp0Count;
             break;
         }
 

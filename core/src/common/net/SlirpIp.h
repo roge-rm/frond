@@ -14,17 +14,21 @@
 
 namespace frondSync { class ActiveSyncSession; }
 
-namespace frondRadio { class MmsService; }
+namespace frondRadio {
+class MmsService;
+namespace palmNet { class Gateway; }
+}
 
 namespace frondNet {
 
 class SlirpIp : public IpNetwork {
    public:
-    explicit SlirpIp(std::shared_ptr<frondSync::ActiveSyncSession> activeSync = {});
+    explicit SlirpIp(std::shared_ptr<frondSync::ActiveSyncSession> activeSync = {}, size_t mtu = 1500);
     ~SlirpIp() override;
     bool Valid() const;
     int AddLoopbackTcpForward(uint16_t hostPort, uint16_t guestPort);
     void EnableZodiacNetSyncWakeup();
+    void SetPalmNetGateway(frondRadio::palmNet::Gateway* gateway);
     void SetMmsService(std::shared_ptr<frondRadio::MmsService> service, std::string line);
     bool IsMmsPacket(const uint8_t* packet, std::size_t size) const;
     void Input(const uint8_t* packet, size_t size, uint64_t now) override;
@@ -38,9 +42,11 @@ class SlirpIp : public IpNetwork {
    private:
     struct Impl;
     std::shared_ptr<frondSync::ActiveSyncSession> activeSync;
+    const size_t mtu;
     std::unique_ptr<Impl> impl;
     std::shared_ptr<frondRadio::MmsService> mmsService;
     std::string mmsLine;
+    frondRadio::palmNet::Gateway* palmNetGateway{};
 };
 
 }  // namespace frondNet

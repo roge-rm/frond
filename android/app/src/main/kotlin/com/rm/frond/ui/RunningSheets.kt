@@ -1205,6 +1205,7 @@ private fun ConnectionsSheet(model: RunningModel, state: RunningBarState, action
     }
     if (device.clieHhe) UnavailableRow("USB Data Import", Device.HARDWARE_REASON)
     device.reasonFor(Device.PHS)?.let { UnavailableRow("PHS card", it) }
+    PendingPalmConnections(device)
     if (device.pendingUsb.isNotEmpty()) {
         ConnItem(device.pendingUsb, false, Device.HARDWARE_REASON) { }
     }

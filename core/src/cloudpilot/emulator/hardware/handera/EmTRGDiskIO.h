@@ -33,6 +33,7 @@ class EmTRGDiskIO {
     void Initialize(int driveNo);
     void Dispose(void);
 
+    uint32 SectorCount() const;
     int ReadSector(uint32 sectorNum, void *buffer);
     int WriteSector(uint32 sectorNum, void *buffer);
 };

@@ -15,6 +15,9 @@
 
 #include <cstring>
 
+#include "CardImage.h"
+#include "ExternalStorage.h"
+
 #include "EmCommon.h"
 
 /************************************************************************
@@ -35,10 +38,28 @@ void EmTRGDiskIO::Initialize(int driveNo) {}
 
 void EmTRGDiskIO::Dispose(void) {}
 
-int EmTRGDiskIO::ReadSector(uint32 sectorNum, void *buffer) {
-    memset(buffer, 0, SECTOR_SIZE);
-
-    return 0;
+namespace {
+CardImage* mountedCompactFlash() {
+    auto* card = gExternalStorage.GetImageInSlot(EmHAL::Slot::sdcard);
+    return card && card->GetProtocol() == CardImage::Protocol::pcCard ? card : nullptr;
+}
 }
 
-int EmTRGDiskIO::WriteSector(uint32 sectorNum, void *buffer) { return 0; }
+uint32 EmTRGDiskIO::SectorCount() const {
+    const auto* card = mountedCompactFlash();
+    return card ? card->BlocksTotal() : 0;
+}
+
+int EmTRGDiskIO::ReadSector(uint32 sectorNum, void* buffer) {
+    auto* card = mountedCompactFlash();
+    if (!card) {
+        memset(buffer, 0, SECTOR_SIZE);
+        return 0;
+    }
+    return card->Read(static_cast<uint8*>(buffer), sectorNum) == 1 ? 0 : 1;
+}
+
+int EmTRGDiskIO::WriteSector(uint32 sectorNum, void* buffer) {
+    auto* card = mountedCompactFlash();
+    return !card || card->Write(static_cast<const uint8*>(buffer), sectorNum) == 1 ? 0 : 1;
+}

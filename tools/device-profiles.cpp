@@ -38,10 +38,10 @@ static const char* cohortName(DeviceCohort5 cohort) {
 }
 
 // The parts in a DeviceHardware5 mask as a JSON array of names.
-static std::string hardwareList(uint32_t mask) {
+static std::string hardwareList(uint64_t mask) {
     std::string out = "[";
     for (auto part : deviceHardwareAll5)
-        if (mask & uint32_t(part)) out += std::string(out.size() > 1 ? "," : "") + '"' + deviceHardwareName5(part) + '"';
+        if (mask & uint64_t(part)) out += std::string(out.size() > 1 ? "," : "") + '"' + deviceHardwareName5(part) + '"';
     return out + "]";
 }
 

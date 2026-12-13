@@ -317,8 +317,7 @@ bool UsbBusHost::SelectIpaqSerial() {
     return inEndpoint && outEndpoint && SelectEndpoints();
 }
 
-// The HP serial function a normal-mode host finds by its ID: one bulk IN and one bulk OUT.
-bool UsbBusHost::SelectHpSerial() {
+bool UsbBusHost::SelectSingleBulkPort(const char* function) {
     if (configDescriptor[4] != 1) return false;
     uint8_t bulkIn = 0, bulkOut = 0;
     for (uint8_t endpoint = 1; endpoint < 16; ++endpoint) {
@@ -334,7 +333,7 @@ bool UsbBusHost::SelectHpSerial() {
     if (!bulkIn || !bulkOut) return false;
     inEndpoint = bulkIn;
     outEndpoint = bulkOut;
-    portFunction = "serial";
+    portFunction = function;
     return true;
 }
 
@@ -700,9 +699,15 @@ void UsbBusHost::EnumerationStep(Result result) {
                 return;
             }
             if (vendor == 0x03f0 && product == 0x1016) {
-                if (!SelectHpSerial()) return fail("HP USB serial configuration");
+                if (!SelectSingleBulkPort("serial")) return fail("HP USB serial configuration");
                 step = 8;
                 return StartControl(0x21, 0x22, 1, 0, 0);  // Assert DTR to start the guest's serial handshake.
+            }
+            // Sony's OS 3.5 driver uses one bulk pair and the two standard queries.
+            if (vendor == 0x054c && product == 0x0038) {
+                if (!SelectSingleBulkPort("hotsync")) return fail("S300 HotSync configuration");
+                step = 9;
+                return StartControl(0x80, 8, 0, 0, 1);  // GET_CONFIGURATION
             }
             // The Epson companion chip handles control requests itself. The Treo's pair of
             // bulk FIFO endpoints identifies the HotSync connection in its descriptors.
@@ -755,6 +760,14 @@ void UsbBusHost::EnumerationStep(Result result) {
             } else if (result != Result::ok) {
                 return fail("HP USB serial line state");
             }
+            break;
+        case 9:
+            if (result != Result::ok || d.size() != 1 || d[0] != configuration)
+                return fail("S300 GET_CONFIGURATION");
+            step = 10;
+            return StartControl(0x81, 10, 0, 0, 1);  // GET_INTERFACE
+        case 10:
+            if (result != Result::ok || d.size() != 1 || d[0] != 0) return fail("S300 GET_INTERFACE");
             break;
     }
     if (!SelectEndpoints()) return Restart("invalid bulk endpoints in port list");

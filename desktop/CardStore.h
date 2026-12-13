@@ -245,7 +245,7 @@ inline QList<LinkedRow> linkedRows(const QString& frond) {
         row.detached = f[8] == "0" && f[9] == "0" && f[10] == "0" && f[12] == "0";
         row.writeProtected = f[6] == "1";
         row.inserted = f[7] != "0";
-        row.protocol = f[11] == "mmc" ? QStringLiteral("mmc") : QStringLiteral("sd");
+        row.protocol = f[11] == "mmc" || f[11] == "pc-card" ? f[11] : QStringLiteral("sd");
         rows << row;
     }
     return rows;
@@ -397,7 +397,8 @@ inline bool moveIn(const QString& library, const QString& dir, const QString& fi
         if (header.magic == frondSessions::magic) {
             const auto device = frondFirmware::deviceFromId(header.device);
             if (frondFirmware::isNetPad(device)) card.type = QStringLiteral("mmc");
-            if (deviceTypeIsPsionThera5(int(device))) card.type = QStringLiteral("pc-card");
+            if (deviceProfileStorageSlot5(frondFirmware::profile(device)) == DeviceStorageSlot5::pcCard)
+                card.type = QStringLiteral("pc-card");
         }
     }
     qint64 logical = 0;
@@ -521,7 +522,8 @@ inline QString toMachine(const QString& library, const QString& id, const QStrin
     Card card;
     if (!readCard(entryDir(library, id), &card)) return QStringLiteral("Couldn't find that card.");
     const auto machine = frondSessions::describe(dir);
-    const bool pcSlot = n == 0 && deviceTypeIsPsionThera5(int(frondFirmware::deviceFromId(machine.device)));
+    const auto& machineProfile = frondFirmware::profile(frondFirmware::deviceFromId(machine.device));
+    const bool pcSlot = n == 0 && deviceProfileStorageSlot5(machineProfile) == DeviceStorageSlot5::pcCard;
     if (pcSlot && card.kind == "sd" && card.type == "sd" && machine.saved) {
         const auto descriptors = descriptorsOf(machine.path);
         const auto* previous = describedCard(descriptors, QStringLiteral("sd.frondsd"));
@@ -716,7 +718,7 @@ inline void reconcileLocked(const QString& sessions, const QString& held = {}) {
         quint32 version = 0;
         const auto savedCards = descriptorsOf(m.frond, &version);
         const auto device = frondFirmware::deviceFromId(frondSessions::readHeader(m.frond).device);
-        const bool psionPcCard = deviceTypeIsPsionThera5(int(device));
+        const bool pcCardSlot = deviceProfileStorageSlot5(frondFirmware::profile(device)) == DeviceStorageSlot5::pcCard;
         // A v6 card is inside the .frond until its first run. frond-68k saves link card files.
         if (version < 7 && !linkedSession(m.frond)) continue;
         for (int n = 0; n < slotCount; ++n) {
@@ -728,7 +730,7 @@ inline void reconcileLocked(const QString& sessions, const QString& held = {}) {
                     claimed << e->card.id;  // rule 1
                     if (slot.card == e->card.id) knownIn << m.dir + '#' + QString::number(n);
                     const bool protect = slot.swap ? e->card.writeProtected : savedSdProtection(savedCards, file, e->card);
-                    const bool classifyAta = n == 0 && psionPcCard && e->card.kind == "sd" && e->card.type != "pc-card";
+                    const bool classifyAta = n == 0 && pcCardSlot && e->card.kind == "sd" && e->card.type != "pc-card";
                     if (e->card.machine != m.name || e->card.writeProtected != protect || classifyAta) {
                         e->card.machine = m.name;
                         e->card.writeProtected = protect;
@@ -1211,6 +1213,7 @@ inline bool deviceTakesKind(frondFirmware::Device device, const QString& kind, i
         // stick in the T415's.
         const auto& p = frondFirmware::profile(device);
         if (deviceProfileLinkedStick5(p)) return kind == "ms" && !n;
+        if (deviceProfileStorageSlot5(p) == DeviceStorageSlot5::pcCard) return kind == "pc-card" && !n;
         return deviceProfileLinkedCards5(p) && unsigned(n) < deviceProfileCardSlotCount5(p) && (kind == "sd" || kind == "mmc");
     }
     if (int(device) == deviceTypePsionNetPad) return kind == "mmc" && n == 0;
@@ -1236,6 +1239,7 @@ inline bool deviceTakes(frondFirmware::Device device, const QString& kind, int s
     } else if (frondFirmware::runs68k(device) && kind != "ms") {
         const auto bytes = quint64(size) << 20;
         fits = deviceProfileCardSizeValid5(p.deviceType, n ? DeviceCardSlot5::sd2 : DeviceCardSlot5::sd0,
+                                           kind == "pc-card" ? DeviceCardFamily5::ata :
                                            kind == "mmc" ? DeviceCardFamily5::legacyMmc : DeviceCardFamily5::sdsc, bytes);
         big = bytes > (kind == "mmc" ? quint64(256) << 20 : p.sdMax);
     } else if (kind == "sd" || kind == "pc-card") {

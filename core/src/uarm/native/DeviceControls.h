@@ -1194,7 +1194,8 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
     // front at about 0.5 units a photo pixel so the whole body width shows: under the silkscreen a
     // raised plate, then four oval keys in dark rings (Date Book, Address, To Do, Memo Pad) in a
     // band with rounded ends, either side of an hourglass rocker split across its waist (a tall
-    // pill on the S300). The Jog Dial and Back sit beside the upper LCD as on the T415.
+    // pill on the S300). The Jog Dial sits beside the upper LCD as on the T415. These models have
+    // no Back key, so the tab holds only the jog keys.
     static const DeviceButton clieS3xx[] = {
         {keyIdHard1, {37,32,42,30}, "Date Book", DeviceControlIcon::calendar, 15},
         {keyIdHard2, {91,32,42,30}, "Address", DeviceControlIcon::phone, 15},
@@ -1202,7 +1203,7 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         {keyIdHard4, {241,32,42,30}, "Memo Pad", DeviceControlIcon::memo, 15},
         {keyIdUp, {138,28,44,25}, "Up", DeviceControlIcon::up, 8, DeviceControlSection::main, {138,28,44,50}},
         {keyIdDown, {138,53,44,25}, "Down", DeviceControlIcon::down, 8, DeviceControlSection::main, {138,28,44,50}},
-        clieJogKey(0,-448),clieJogKey(1,-448),clieJogKey(2,-448),clieJogKey(3,-448),
+        clieJogKey(0,-448),clieJogKey(1,-448),clieJogKey(2,-448),
     };
     // N600C and N610C under the 320-wide screen, 1 unit per pixel, from the N610C's front: a chrome
     // band under the silkscreen holds the S320's oval keys and an hourglass rocker. The navy glass

@@ -33,16 +33,20 @@ class DevicePickerTest {
         assertEquals(listOf("palm-tungsten-t", "palm-tungsten-t2", "palm-zire-31", "palm-zire-72", "palm-treo650", "palm-e2", "palm-e2-franken", "palm-tx", "palm-z22"),
             ids("Palm OS 5"))
         assertEquals(listOf("tapwave-zodiac-1", "tapwave-zodiac-2"), ids("Tapwave"))
-        assertEquals(listOf("sony-clie-t415", "sony-clie-tg50", "sony-clie-ux50", "sony-clie-ux40", "sony-clie-th55", "sony-clie-vz90"),
-            ids("Sony CLIÉ"))
+        assertEquals(
+            listOf("sony-clie-s300", "sony-clie-n600c", "sony-clie-s320", "sony-clie-n610c", "sony-clie-t415",
+                "sony-clie-t600c", "sony-clie-s360", "sony-clie-t615c", "sony-clie-t625c", "sony-clie-sl10",
+                "sony-clie-tg50", "sony-clie-sj22", "sony-clie-ux50", "sony-clie-ux40", "sony-clie-th55", "sony-clie-vz90"),
+            ids("Sony CLIÉ"),
+        )
         assertEquals(listOf("alphasmart-dana", "alphasmart-dana-wireless"), ids("AlphaSmart"))
         assertEquals(listOf(Device.ZAURUS_ID, Device.ZAURUS_C1000_ID, "sharp-zaurus-sl-c3100",
             Device.ZAURUS_C3200_ID), ids("Sharp"))
         assertEquals(
             listOf("pilot-1000", "pilot-5000", "pilot-professional", "pilot-personal",
-                "pilot-2mb-upgrade", "pilot-original-2mb-upgrade", "palm-iii", "palm-iiix", "palm-v", "palm-iiie",
-                "palm-vx", "palm-iiixe", "palm-iiic", "palm-m100", "palm-m105", "palm-m500", "palm-m505", "palm-m125",
-                "palm-m515", "palm-m130", "palm-m520"),
+                "pilot-2mb-upgrade", "pilot-original-2mb-upgrade", "palm-iii", "palm-iiix", "palm-v", "palm-vii", "palm-vii-ez", "palm-iiie",
+                "palm-vx", "trgpro", "palm-iiixe", "palm-iiic", "palm-m100", "palm-viix", "palm-m105", "palm-m500", "palm-m505",
+                "palm-m125", "palm-i705", "palm-m515", "palm-m130", "acer-s11", "palm-m520"),
             ids("Palm classic"),
         )
         assertEquals(

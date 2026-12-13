@@ -761,18 +761,21 @@ out/frond-68k iiix.frond --serial pty
 | `--hide-buttons` | Start without the device's button bar art and keys. |
 | `--controller-map MAP` | Game controller buttons for the device's keys, as `KEY:BUTTON,...` with SDL button names. |
 | `-q`, `--no-sound` | Start with sound off. |
-| `--audio-output FILE` | Write the piezo sound to a WAV file. |
+| `--audio-output FILE` | Write the emulated sound to a WAV file. |
 | `--audio-period FRAMES` | Host audio period, 64 to 8192. Default 512. |
 | `--tone-log` | Print each tone change (`tone: HZ Hz duty D at S s`). |
 | `--modem-sync off\|pty\|tcp:PORT\|unix:PATH\|sync` | frond-68k uses this endpoint for a modem call to 4687962. Use `sync` for Sync Manager or a host endpoint for pilot-link. Devices with the `modem` capability. |
 | `--serial off\|pty\|tcp:PORT\|unix:PATH\|modem`, `--irda off\|pty\|tcp:PORT\|unix:PATH\|phone` | Connect the serial port or infrared to a host PTY, a loopback TCP listener or a Unix socket. The PTY path is printed. `modem` puts the snap-on modem on the serial port (devices with the `modem` capability): any number dialled connects at 33600 to a PPP server with slirp behind it, guest 10.0.2.15, DNS 10.0.2.3. `phone` puts a mobile phone with the same modem on the IR port (devices with the `irPhone` capability, Palm OS 3.3 or later), reached over IrCOMM. |
+| `--usb off\|pty\|tcp:PORT\|unix:PATH\|sync` | Connect the USB cradle on devices with USB. Use `sync` for Sync Manager. |
 | `--springboard-attach FILE` | Fit a Springboard image at startup when the Visor has no module. |
 | `--springboard-location LAT,LON\|host` | Set the attached GPS module to manual coordinates in decimal degrees, or wait for a host fix. |
 | `--gdb PORT` | Start the GDB stub on 127.0.0.1:PORT, see below. |
 | `--desktop-socket PATH` | Connect to the desktop's control socket, see [Control socket](#control-socket). The console is off then. |
 | `--save-on-disconnect FILE` | As on the ARM core. |
 
-`--work-folder`, `--nand`, `--engine`, `--jog-controls`, `--usb`, `--bluetooth`, `--fast-audio`, `--hide-keyboard` and `--hide-jog-controls` are taken and ignored, as the desktop passes them to every core. `--card-swap`, `--card-identity` and `--card-protected` are refused with a one-line message and exit 2 on every 68k device; cards go in with `--sd-attach` and `--sd2-attach`.
+`--work-folder`, `--nand`, `--engine`, `--jog-controls`, `--bluetooth`, `--fast-audio`, `--hide-keyboard` and `--hide-jog-controls` are taken and ignored, as the desktop passes them to every core. `--card-swap`, `--card-identity` and `--card-protected` are refused with a one-line message and exit 2 on every 68k device; cards go in with `--sd-attach` and `--sd2-attach`.
+
+The TRGpro uses `--sd-attach` with the `pc-card` protocol. Pass the quoted absolute card path, its 32-digit hexadecimal identity, `writable` or `protected`, and `pc-card` as one argument. Use `--ms-attach` for the Acer s11 and CLIÉs.
 
 In the window F1 to F4 are the app buttons, the up and down arrows the rocker and Escape power. Typed text goes into the Palm.
 

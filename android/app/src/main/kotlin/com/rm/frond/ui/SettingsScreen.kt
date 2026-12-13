@@ -63,6 +63,8 @@ fun SettingsScreen(model: HomeModel) {
 @Composable
 private fun SettingsList(model: HomeModel) {
     val s = model.settings
+    var mailOpen by remember { mutableStateOf(false) }
+    if (mailOpen) PalmNetMailSettings { mailOpen = false }
     Scaffold(
         topBar = {
             TopAppBar(
@@ -96,6 +98,7 @@ private fun SettingsList(model: HomeModel) {
                     TextButton(onClick = { model.openControls(session) }) { Text("Set controls") }
                 }
             }
+            TextButton(onClick = { mailOpen = true }) { Text("Palm.Net mail") }
             Header("Advanced", Modifier.padding(top = 16.dp))
             SwitchRow("gdb server", s.debugger) { v -> model.update(s.copy(debugger = v)) }
             if (s.debugger) {

@@ -316,7 +316,7 @@ target_compile_options(frondcard PRIVATE -O2 -g -Wno-unused-parameter)
 target_link_libraries(frondcard PRIVATE frondcore log z)
 
 # The home and emulator processes open the same sync profile files without loading SDL.
-add_library(frondsync SHARED SyncJni.cpp)
+add_library(frondsync SHARED SyncJni.cpp PalmNetMailJni.cpp)
 target_include_directories(frondsync PRIVATE "${COMMON}/sync/vendor/arduinojson")
 target_link_libraries(frondsync PRIVATE frondcommon)
 

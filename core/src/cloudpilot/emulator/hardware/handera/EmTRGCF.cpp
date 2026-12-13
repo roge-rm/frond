@@ -15,6 +15,10 @@
 
 #include "EmCommon.h"
 #include "EmMemory.h"
+#include "savestate/ChunkType.h"
+#include "savestate/Savestate.h"
+#include "savestate/SavestateLoader.h"
+#include "savestate/SavestateProbe.h"
 
 //-------------------------------------------------------------------------
 // This file contains the class EmRegsCFMemCard, which emulates a
@@ -30,7 +34,16 @@
 //		� EmRegsCFMemCard::EmRegsCFMemCard
 // ---------------------------------------------------------------------------
 
-EmRegsCFMemCard::EmRegsCFMemCard(CFBusManager* fBusManager) { fBusMgr = fBusManager; }
+EmRegsCFMemCard::EmRegsCFMemCard(CFBusManager* bus, bool splitMemoryWindow)
+    : splitMemoryWindow(splitMemoryWindow), fBusMgr(bus) {}
+
+emuptr EmRegsCFMemCard::DecodeAddress(emuptr address) const {
+    // TRGpro keeps the CIS at the base and maps common memory before I/O.
+    constexpr auto commonStart = kMemoryStartCF + 0x800;
+    if (!splitMemoryWindow || address < commonStart || address >= kMemoryStartCFAta)
+        return address;
+    return kMemoryStartCFAta + (address - commonStart);
+}
 
 // ---------------------------------------------------------------------------
 //		� EmRegsCFMemCard::~EmRegsCFMemCard
@@ -58,6 +71,29 @@ void EmRegsCFMemCard::Reset(Bool /*hardwareReset*/) { Ata.Reset(); }
 //		� EmRegsCFMemCard::Dispose
 // ---------------------------------------------------------------------------
 void EmRegsCFMemCard::Dispose(void) { Ata.Dispose(); }
+
+namespace {
+constexpr uint32 stateVersion = 1;
+}
+
+void EmRegsCFMemCard::Save(Savestate<ChunkType>& state) { SaveState(state); }
+
+void EmRegsCFMemCard::Save(SavestateProbe<ChunkType>& state) { SaveState(state); }
+
+template <typename T>
+void EmRegsCFMemCard::SaveState(T& state) {
+    if (!splitMemoryWindow) return;
+    auto* chunk = state.GetChunk(ChunkType::regsTrgCf);
+    chunk->Put32(stateVersion);
+    Ata.Save(*chunk);
+}
+
+void EmRegsCFMemCard::Load(SavestateLoader<ChunkType>& state) {
+    if (!splitMemoryWindow) return;
+    auto* chunk = state.GetChunk(ChunkType::regsTrgCf);
+    if (!chunk) return;
+    if (chunk->Get32() != stateVersion || !Ata.Load(*chunk)) state.NotifyError();
+}
 
 // -------------------------------------------------------------------------
 //		� EmRegsCFMemCard::SetSubBankHandlers
@@ -96,7 +132,7 @@ uint32 EmRegsCFMemCard::GetByte(emuptr address) {
 
     if ((fBusMgr->Width == kCFBusWidth8) && (!fBusMgr->bSwapped)) return (INVALID_READ);
 
-    offset = address - kMemoryStartCF;
+    offset = DecodeAddress(address) - kMemoryStartCF;
     if (offset < kMemoryOffsetCFConfig)
         Tuple.ReadByte(offset - kMemoryOffsetCFTuple, &retVal);
     else if (offset < kMemoryOffsetCFAta)
@@ -120,7 +156,7 @@ uint32 EmRegsCFMemCard::GetWord(emuptr address) {
 
     if (!fBusMgr->bEnabled) return (INVALID_READ);
     if ((fBusMgr->Width == kCFBusWidth8) && (!fBusMgr->bSwapped)) return (INVALID_READ);
-    offset = address - kMemoryStartCF;
+    offset = DecodeAddress(address) - kMemoryStartCF;
 
     if (offset < kMemoryOffsetCFConfig)
         Tuple.ReadWord(offset - kMemoryOffsetCFTuple, &val);
@@ -166,6 +202,7 @@ void EmRegsCFMemCard::SetWord(emuptr address, uint32 val) {
     setVal.Bytes[msb] = (uint8)((val & 0xFF00) >> 8);
     setVal.Bytes[lsb] = (uint8)(val & 0x00FF);
 
+    address = DecodeAddress(address);
     if (address < kMemoryStartCFConfig)
         Tuple.WriteWord(address - kMemoryStartCFTuple, setVal);
     else if (address < kMemoryStartCFAta)
@@ -185,6 +222,7 @@ void EmRegsCFMemCard::SetByte(emuptr address, uint32 value) {
     if (!fBusMgr->bEnabled) return;
 
     setVal = (uint8)value;
+    address = DecodeAddress(address);
     if (address < kMemoryStartCFConfig)
         Tuple.WriteByte(address - kMemoryStartCFTuple, setVal);
     else if (address < kMemoryStartCFAta)

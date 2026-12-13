@@ -7,6 +7,10 @@
 #include "EmRegsVZPrv.h"
 #include "EmSPISlaveADS784x.h"  // EmSPISlaveADS784x
 #include "Frame.h"
+#include "savestate/Savestate.h"
+#include "savestate/SavestateLoader.h"
+#include "savestate/SavestateProbe.h"
+
 #include "PalmPack.h"
 
 using VZ = EmSonyXzWithSlot<EmRegsVZ>;
@@ -17,6 +21,9 @@ using VZ = EmSonyXzWithSlot<EmRegsVZ>;
 #include "PalmPackPop.h"
 
 #define hwrVZVenicePortEAlermLED 0x08  // PE3  AlermLED
+
+constexpr uint8 fortalezaPowerGood = 0x40;      // PB6
+constexpr uint8 fortalezaExternalPower = 0x08;  // PE3
 
 // Port B Bit settings for Venice
 
@@ -65,8 +72,16 @@ const uint16 kButtonMap[kNumButtonRows][kNumButtonCols] = {
 //		� EmRegsEZPalmIIIc::EmRegsEZPalmIIIc
 // ---------------------------------------------------------------------------
 
-EmRegsVzPegVenice::EmRegsVzPegVenice(EmRegsMB86189& mb86189)
-    : VZ(mb86189), mb86189(mb86189), fSPISlaveADC(new EmSPISlaveADS784x(kChannelSet2)) {
+EmRegsVzPegVenice::EmRegsVzPegVenice(EmRegsMB86189& mb86189, Model model)
+    : VZ(mb86189), model(model), mb86189(mb86189), fSPISlaveADC(new EmSPISlaveADS784x(kChannelSet2)) {
+    if (model == Model::fortaleza) {
+        // Synthetic serial H0FRND000001 and the verification words used by HwrGetROMToken.
+        constexpr uint16 serialRecord[] = {
+            0x4830, 0x4652, 0x4e44, 0x3030, 0x3030, 0x3031,
+            0x4652, 0x4f4e, 0x4446, 0x5a30, 0x93ef, 0xd647, 0x36b5, 0x51dd,
+        };
+        for (unsigned i = 0; i < std::size(serialRecord); ++i) eeprom.SetWord(i, serialRecord[i]);
+    }
     mb86189.SetGpioReadHandler(
         []() { return gExternalStorage.IsMounted(EmHAL::Slot::memorystick) ? 0x01 : 0x00; });
     framebufferTmp = make_unique<uint32[]>(320 * 160 / 2 / 4);
@@ -77,6 +92,50 @@ EmRegsVzPegVenice::EmRegsVzPegVenice(EmRegsMB86189& mb86189)
 // ---------------------------------------------------------------------------
 
 EmRegsVzPegVenice::~EmRegsVzPegVenice(void) { delete fSPISlaveADC; }
+
+void EmRegsVzPegVenice::Reset(Bool hardwareReset) {
+    VZ::Reset(hardwareReset);
+    eeprom.Reset();
+}
+
+template <typename T>
+void EmRegsVzPegVenice::SaveEeprom(T& state) {
+    if (model == Model::fortaleza)
+        if (auto* chunk = state.GetChunk(ChunkType::sonyEeprom)) eeprom.Save(*chunk);
+}
+
+void EmRegsVzPegVenice::Save(Savestate<ChunkType>& state) {
+    VZ::Save(state);
+    SaveEeprom(state);
+}
+
+void EmRegsVzPegVenice::Save(SavestateProbe<ChunkType>& state) {
+    VZ::Save(state);
+    SaveEeprom(state);
+}
+
+void EmRegsVzPegVenice::Load(SavestateLoader<ChunkType>& state) {
+    VZ::Load(state);
+    if (model != Model::fortaleza) return;
+    auto* chunk = state.GetChunk(ChunkType::sonyEeprom);
+    if (!chunk || !eeprom.Load(*chunk)) state.NotifyError();
+}
+
+void EmRegsVzPegVenice::SetSubBankHandlers() {
+    VZ::SetSubBankHandlers();
+    if (model == Model::fortaleza)
+        SetHandler((ReadFunction)&EmRegsVzPegVenice::ReadFortalezaPortK,
+                   (WriteFunction)&EmRegsVzPegVenice::portXDataWrite, db_addressof(portKData), 1);
+}
+
+uint32 EmRegsVzPegVenice::ReadFortalezaPortK(emuptr address, int size) {
+    return eeprom.ReadPortK(portXDataRead(address, size), READ_REGISTER(portKDir));
+}
+
+void EmRegsVzPegVenice::PortDataChanged(int port, uint8 oldValue, uint8 newValue) {
+    VZ::PortDataChanged(port, oldValue, newValue);
+    if (model == Model::fortaleza && port == 'K') eeprom.PortKChanged(oldValue, newValue);
+}
 
 void EmRegsVzPegVenice::Mount(EmHAL::Slot slot, CardImage& cardImage) {
     VZ::Mount(slot, cardImage);
@@ -133,8 +192,16 @@ uint8 EmRegsVzPegVenice::GetPortInputValue(int port) {
         result |= 0x00;
     }
 
-    // DC_IN is low on the charger (ROM HwrDockStatus 0x88390 reads PJ2 low as charging).
-    if (port == 'J' && !gBattery.charging) {
+    // The SL10's AAA cells do not charge. Its powered cradle supplies external power.
+    const bool externalPower = model == Model::fortaleza ? usbCradle : gBattery.ExternalPower();
+    if (model == Model::fortaleza) {
+        // HwrPreRAMInit waits for PB6 before continuing with the batteries fitted.
+        if (port == 'B') result |= fortalezaPowerGood;
+        if (port == 'E' && externalPower) result |= fortalezaExternalPower;
+    }
+
+    // DC_IN is active low on PJ2.
+    if (port == 'J' && !externalPower) {
         result |= hwrVZVenicePortJDC_IN;
     }
 
@@ -258,6 +325,7 @@ EmSPISlave* EmRegsVzPegVenice::GetSPI2Slave(void) {
 // ---------------------------------------------------------------------------
 
 uint16 EmRegsVzPegVenice::GetLEDState(void) {
+    if (model == Model::fortaleza) return kLEDOff;
     const uint8 outputs = READ_REGISTER(portEDir) & READ_REGISTER(portESelect);
     const uint8 low = outputs & ~READ_REGISTER(portEData);
     return low & hwrVZVenicePortEAlermLED ? kLEDRed | kLEDGreen : kLEDOff;
@@ -268,6 +336,7 @@ uint16 EmRegsVzPegVenice::GetLEDState(void) {
 // ---------------------------------------------------------------------------
 
 Bool EmRegsVzPegVenice::GetVibrateOn(void) {
+    if (model == Model::fortaleza) return false;
     const uint8 outputs = READ_REGISTER(portKDir) & READ_REGISTER(portKSelect) & READ_REGISTER(portKData);
     return (outputs & hwrVZVenicePortKVibrate) != 0;
 }

@@ -51,6 +51,7 @@
 #include <QSpinBox>
 #include "LinkCommon.h"
 #include "ControlsEditor.h"
+#include "QtMailConnection.h"
 
 using frondFirmware::Device;
 
@@ -1465,7 +1466,10 @@ void updateCliePendingRows(QWidget* parent, Device device) {
                                {Part::callAudio, QT_TRANSLATE_NOOP("CliePeripherals", "Call audio")}});
     const auto usbDataImport = frondFirmware::isClieHhe(device)
         ? QStringList{QCoreApplication::translate("CliePeripherals", "USB Data Import")} : QStringList{};
-    update("cliePendingConnections", {{Part::phs, QT_TRANSLATE_NOOP("CliePeripherals", "PHS card")}}, usbDataImport);
+    update("cliePendingConnections", {{Part::phs, QT_TRANSLATE_NOOP("CliePeripherals", "PHS card")},
+                                     {Part::infraredRemote, QT_TRANSLATE_NOOP("CliePeripherals", "Infrared remote")},
+                                     {Part::compactFlashModem, QT_TRANSLATE_NOOP("CliePeripherals", "CompactFlash modem")}},
+           usbDataImport);
 }
 
 void fillJogPlacementBox(QComboBox* box, Device device) {
@@ -2001,6 +2005,62 @@ SettingsDialog::SettingsDialog(QWidget* parent) : QDialog(parent) {
     touchRow->addWidget(touchLabel);
     touchRow->addWidget(touchControls, 1);
     layout->addLayout(touchRow);
+    auto* mail = new QPushButton(tr("Palm.Net mail…"), this);
+    connect(mail, &QPushButton::clicked, this, [this] {
+        QDialog dialog(this);
+        dialog.setWindowTitle(tr("Palm.Net mail"));
+        auto* mailLayout = new QVBoxLayout(&dialog);
+        auto account = PalmNetMailAccountQt();
+        auto* sender = new QLineEdit(QString::fromStdString(account.sender), &dialog);
+        auto* senderForm = new QFormLayout;
+        senderForm->addRow(tr("Email address"), sender);
+        mailLayout->addLayout(senderForm);
+
+        struct Fields {
+            QLineEdit* host;
+            QSpinBox* port;
+            QCheckBox* startTls;
+            QLineEdit* username;
+            QLineEdit* password;
+
+            frondRadio::palmNet::MailEndpoint Read() const {
+                return {host->text().trimmed().toStdString(), uint16_t(port->value()), startTls->isChecked(),
+                        username->text().trimmed().toStdString(), password->text().toStdString()};
+            }
+        };
+
+        auto endpoint = [&](const QString& title, const frondRadio::palmNet::MailEndpoint& current) {
+            auto* group = new QGroupBox(title, &dialog);
+            auto* form = new QFormLayout(group);
+            Fields fields{new QLineEdit(QString::fromStdString(current.hostname), group), new QSpinBox(group),
+                          new QCheckBox(tr("Use STARTTLS"), group),
+                          new QLineEdit(QString::fromStdString(current.username), group),
+                          new QLineEdit(QString::fromStdString(current.password), group)};
+            fields.port->setRange(1, 65535);
+            fields.port->setValue(current.port);
+            fields.startTls->setChecked(current.startTls);
+            fields.password->setEchoMode(QLineEdit::Password);
+            connect(fields.host, &QLineEdit::textEdited, fields.password, &QLineEdit::clear);
+            connect(fields.username, &QLineEdit::textEdited, fields.password, &QLineEdit::clear);
+            form->addRow(tr("Server"), fields.host);
+            form->addRow(tr("Port"), fields.port);
+            form->addRow(fields.startTls);
+            form->addRow(tr("Username"), fields.username);
+            form->addRow(tr("App password (this run)"), fields.password);
+            mailLayout->addWidget(group);
+            return fields;
+        };
+
+        const auto imap = endpoint(tr("IMAP"), account.imap);
+        const auto smtp = endpoint(tr("SMTP"), account.smtp);
+        auto* mailButtons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, &dialog);
+        connect(mailButtons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+        connect(mailButtons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+        mailLayout->addWidget(mailButtons);
+        if (dialog.exec() == QDialog::Accepted)
+            SetPalmNetMailAccountQt({imap.Read(), smtp.Read(), sender->text().trimmed().toStdString()});
+    });
+    layout->addWidget(mail);
     auto* debugger = new QGroupBox(tr("Advanced"), this);
     auto* debuggerLayout = new QVBoxLayout(debugger);
     gdbServer = new QCheckBox(tr("gdb server"), debugger);

@@ -520,6 +520,7 @@ fun MachineSettingsScreen(model: HomeModel) {
                     UnavailableRow("USB Data Import", Device.HARDWARE_REASON)
                     draft.device.reasonFor(Device.PHS)?.let { UnavailableRow("PHS card", it) }
                 }
+                PendingPalmConnections(draft.device)
             }
         }
     }

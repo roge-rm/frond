@@ -451,6 +451,83 @@ class FirmwareDetectTest {
         }
     }
 
+    @Test fun mirroredI705RomDoesNotFallBackToThePalmTxBySize() {
+        val rom = tmp.newFile()
+        RandomAccessFile(rom, "rw").use { file ->
+            file.setLength(Device.TX.norSize)
+            file.seek(4)
+            file.writeInt(0x100002a2)
+            file.writeInt(0xfeedbeef.toInt())
+            file.writeShort(5)
+            file.writeShort(0x40)
+            file.write("PalmCard\u0000".toByteArray(Charsets.US_ASCII))
+            file.seek(0x68)
+            file.writeInt(0x10010000)
+            file.writeInt(0x6000)
+            file.seek(0x7e)
+            file.write("palmskyw".toByteArray(Charsets.US_ASCII))
+        }
+        assertNull(Firmware.detect(rom))
+        assertEquals("This is an unsupported 68k Palm ROM.", Firmware.check(Device.TX, rom, null))
+
+        val txNor = tmp.newFile()
+        RandomAccessFile(txNor, "rw").use { it.setLength(Device.TX.norSize) }
+        assertEquals(Device.TX, Firmware.detect(txNor))
+        System.getenv("FROND_A1_ROM_ROOT")?.let { path ->
+            val root = File(path)
+            assertNull(Firmware.detect(File(root, "Palm/i705/Palm-i705.bin")))
+            assertEquals(Device.TX, Firmware.detect(File(root, "Palm/TX/Palm-TX-5.4-nor.bin")))
+        }
+    }
+
+    @Test fun groupAStockRomsMatchThePicker() {
+        val cliePath = System.getenv("FROND_CLIE_68K_IMAGES")
+        val otherPath = System.getenv("FROND_A4_IMAGES")
+        val wirelessPath = System.getenv("FROND_PALM_WIRELESS_IMAGES")
+        assumeTrue("Set the Group A firmware roots in count-sessions/env.sh.",
+            cliePath != null && otherPath != null && wirelessPath != null)
+        val clie = File(checkNotNull(cliePath))
+        val other = File(checkNotNull(otherPath))
+        val wireless = File(checkNotNull(wirelessPath))
+        val models = listOf("s300", "s320", "s360", "n600c", "n610c", "t600c", "t615c", "t625c", "sj22", "sl10")
+            .associate { "sony-clie-$it" to File(clie, "$it.rom") } +
+            listOf("acer-s11", "trgpro").associateWith { File(other, "$it.rom") } +
+            listOf("vii", "vii-ez", "viix", "i705").associate { "palm-$it" to File(wireless, "$it.rom") }
+
+        for ((id, rom) in models) {
+            assertTrue(rom.name, rom.isFile)
+            val chosen = checkNotNull(Device.byId(id))
+            val detected = if (id == "sony-clie-n610c") "sony-clie-n600c" else id
+            assertEquals(id, detected, Firmware.detect(rom)?.id)
+            assertNull(id, Firmware.check(chosen, rom, null))
+            for (wrong in models.keys + listOf("palm-iiix", "sony-clie-t415")) {
+                if (wrong == id || wrong == detected || id == "sony-clie-n600c" && wrong == "sony-clie-n610c") continue
+                assertNotNull("$id as $wrong", Firmware.check(checkNotNull(Device.byId(wrong)), rom, null))
+            }
+        }
+    }
+
+    @Test fun palmViiEzRomIsNotOfferedAsAnOlderPalm() {
+        val rom = tmp.newFile()
+        RandomAccessFile(rom, "rw").use { file ->
+            file.setLength(0x200000)
+            file.seek(4)
+            file.writeInt(0x10c002a2)
+            file.writeInt(0xfeedbeef.toInt())
+            file.writeShort(4)
+            file.writeShort(0x20)
+            file.write("PalmCard\u0000".toByteArray(Charsets.US_ASCII))
+            file.seek(0x68)
+            file.writeInt(0x10c10000)
+            file.writeInt(0x4000)
+            file.seek(0x10200)
+            file.write("RAM NetIF\u0000".toByteArray(Charsets.US_ASCII))
+        }
+        val info = Firmware.inspectRom68k(rom)
+        assertTrue(info.hasHeader)
+        assertNull(info.device)
+    }
+
     @Test fun pilotUpgradeRomFitsEitherChassis() {
         val palmPilot = Device.byId("pilot-2mb-upgrade")!!
         val pilot = Device.byId("pilot-original-2mb-upgrade")!!

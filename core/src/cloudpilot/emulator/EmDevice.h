@@ -62,6 +62,7 @@ class EmDevice {
 
     long HardwareID(void) const;
     bool HasGordonCard() const;
+    bool HasMobitexFlash() const;
     bool HasSpringboard() const;
     long HardwareSubID(void) const;
 

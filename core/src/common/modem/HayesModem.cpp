@@ -415,11 +415,27 @@ void HayesModem::Execute(const std::string& body, uint64_t now) {
             case '\\':
             case '#':
             case '-':
-            case '$':
-                // Vendor commands such as *NC22: a name and a number, taken and ignored.
+            case '$': {
+                // The stock i705 sends %T with three parameters before its modem init string.
+                const size_t start = i;
                 while (i < body.size() && isalpha(uint8_t(body[i]))) ++i;
-                Number(body, i);
+                const bool triplet = c == '%' && i == start + 1 && toupper(uint8_t(body[start])) == 'T';
+                Number(body, i, &found);
+                if (triplet && i < body.size() && body[i] == ',') {
+                    unsigned parameters = found ? 1 : 0;
+                    while (parameters && parameters < 3 && i < body.size() && body[i] == ',') {
+                        ++i;
+                        Number(body, i, &found);
+                        if (!found) break;
+                        ++parameters;
+                    }
+                    if (parameters != 3) {
+                        Respond(Result::Error);
+                        return;
+                    }
+                }
                 break;
+            }
             default:
                 if (!isalpha(uint8_t(c))) {
                     Respond(Result::Error);

@@ -4,12 +4,22 @@
 #include <memory>
 
 #include "EmRegsVZ.h"
+#include "EmSonyEeprom.h"
 #include "EmSonyXZWithSlot.h"
 
 class EmRegsVzPegVenice : public EmSonyXzWithSlot<EmRegsVZ> {
    public:
-    EmRegsVzPegVenice(EmRegsMB86189& mb86189);
+    enum class Model { venice, fortaleza };
+
+    EmRegsVzPegVenice(EmRegsMB86189& mb86189, Model model);
     virtual ~EmRegsVzPegVenice(void);
+
+    void Reset(Bool hardwareReset) override;
+    void Save(Savestate<ChunkType>& state) override;
+    void Save(SavestateProbe<ChunkType>& state) override;
+    void Load(SavestateLoader<ChunkType>& state) override;
+    void SetSubBankHandlers() override;
+    void PortDataChanged(int port, uint8 oldValue, uint8 newValue) override;
 
     // The slot's card-detect line on the MB86189's port pins changes with the stick.
     void Mount(EmHAL::Slot slot, CardImage& cardImage) override;
@@ -48,6 +58,11 @@ class EmRegsVzPegVenice : public EmSonyXzWithSlot<EmRegsVZ> {
 
    private:
     void UpdateDockLevel();
+    uint32 ReadFortalezaPortK(emuptr address, int size);
+    template <typename T> void SaveEeprom(T& state);
+
+    const Model model;
+    EmSonyEeprom eeprom;
     bool pa1Irq{false};
     bool usbCradle{false};
     bool serialCable{false};

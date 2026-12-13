@@ -86,7 +86,7 @@ class PalmIIIxTest {
     @Test fun romsTheIiixCantRunAreRefused() {
         // RAM only, header version 1, an unknown HAL: the header is there but it can't run.
         for (f in listOf(rom(0x128000, 3, flags = 0x0001), rom(0x128000, 1, flags = 0),
-                         rom(0x1a8000, 5, company = 0x70616c6dL, hal = 0x12345678L))) {
+                         rom(0x1a8000, 5, company = 0x70616c6dL, hal = 0x12345678L), rom(0x1a8000, 5))) {
             assertNull(Firmware.detect(f))
             assertEquals("This ROM isn't one the Palm IIIx can run.", Firmware.check(iiix, f, null))
         }
@@ -122,8 +122,11 @@ class PalmIIIxTest {
         assertFalse(d.network || d.keyboard || d.usb || d.bluetooth || d.microphone || d.camera || d.fastAudio)
         assertFalse(d.cardSupported || d.holdPresent)
         assertEquals(listOf("--device", "palm-iiix"), d.coreFlags)
-        // The Danas run on the 68k core too; every other device is ARM.
-        for (arm in Device.entries.filter { it != d && it.id != "palm-iii" && !it.isDana() && it.id !in ezIds && it.id !in pilotIds && it.id !in vzIds && it.id !in colourIds && it.id !in greyVzIds && it.id !in handspringIds }) assertFalse(arm.id, arm.runs68k)
+        val clieIds = listOf("s300", "s320", "s360", "n600c", "n610c", "t600c", "t615c", "t625c", "sj22", "sl10")
+            .map { "sony-clie-$it" }
+        val known68k = listOf(d.id, "palm-iii", "alphasmart-dana", "alphasmart-dana-wireless", "acer-s11", "trgpro") +
+            ezIds + pilotIds + vzIds + colourIds + greyVzIds + handspringIds + clieIds
+        assertEquals(known68k.sorted(), Device.entries.filter { it.runs68k }.map { it.id }.sorted())
     }
 
     @Test fun otherEzDevicesAreInTheInventory() {

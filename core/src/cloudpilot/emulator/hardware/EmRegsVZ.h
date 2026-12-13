@@ -129,8 +129,10 @@ class EmRegsVZ : public EmRegs, public EmHALHandler {
 
    protected:
     uint32 pllFreqSelRead(emuptr address, int size);
-   private:
     uint32 portXDataRead(emuptr address, int size);
+    void portXDataWrite(emuptr address, int size, uint32 value);
+
+   private:
     uint32 tmr1StatusRead(emuptr address, int size);
     uint32 tmr2StatusRead(emuptr address, int size);
     uint32 tmrRegisterRead(emuptr address, int size);
@@ -148,9 +150,6 @@ class EmRegsVZ : public EmRegs, public EmHALHandler {
     void intMaskLoWrite(emuptr address, int size, uint32 value);
    protected:
     void intStatusHiWrite(emuptr address, int size, uint32 value);
-   private:
-    void portXDataWrite(emuptr address, int size, uint32 value);
-   protected:
     void pllRegisterWrite(emuptr address, int size, uint32 value);
    private:
     void tmr1StatusWrite(emuptr address, int size, uint32 value);
@@ -168,8 +167,10 @@ class EmRegsVZ : public EmRegs, public EmHALHandler {
     void pwmc1Write(emuptr address, int size, uint32 value);
     void pwms1Write(emuptr address, int size, uint32 value);
     void pwmp1Write(emuptr address, int size, uint32 value);
+    virtual void Pwm2Changed() {}
 
    private:
+    void pwm2Write(emuptr address, int size, uint32 value);
     uint32 spiRxDRead(emuptr address, int size);
     void spiTxDWrite(emuptr address, int size, uint32 value);
     void spiIntCSWrite(emuptr address, int size, uint32 value);

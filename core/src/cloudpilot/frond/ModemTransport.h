@@ -49,6 +49,11 @@ class ModemTransport68k : public EmTransportSerial {
     // A key from the host. Fn keys come with Fn held around them.
     bool KeyboardKey(uint8_t code, bool down) { return keyboard.Key(code, down, Now()); }
 
+    void SetPalmNetGateway(frondRadio::palmNet::Gateway* gateway) {
+        palmNetGateway = gateway;
+        if (engine) engine->network.SetPalmNetGateway(gateway);
+    }
+
     // Modem mode on or off. Turning it on starts slirp and fails if slirp can't start.
     bool SetNetworkMode(bool modem, bool direct, std::string& error) {
         if (modem == ModemMode() && direct == DirectMode()) return true;
@@ -61,6 +66,7 @@ class ModemTransport68k : public EmTransportSerial {
             error = "slirp did not start";
             return false;
         }
+        made->network.SetPalmNetGateway(palmNetGateway);
         engine = std::move(made);
         credit.Restart();
         if (modem && powered) engine->modem.SetPower(true, Now());
@@ -333,6 +339,7 @@ class ModemTransport68k : public EmTransportSerial {
     HostLink68k& syncLink;
     const unsigned lineSpeed;
     std::unique_ptr<Engine> engine;
+    frondRadio::palmNet::Gateway* palmNetGateway{};
     std::string droppedCall;
     bool powered{false};
     BaudCredit68k credit;

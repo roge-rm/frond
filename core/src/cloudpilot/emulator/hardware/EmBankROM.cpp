@@ -13,6 +13,7 @@
 
 #include "EmBankROM.h"
 
+#include <algorithm>
 #include <memory>
 
 #include "Am29Lv160.h"
@@ -64,7 +65,145 @@ static uint32 gROMBank_Mask;
 static uint8* gROM_Memory;
 static std::unique_ptr<uint8[]> gFlashOriginal;
 static Am29Lv160 gFlash;
+static Mbm29Dl323 gI705Flash;
 static uint32 gResetTableOffset;
+
+template <typename Operation>
+static decltype(auto) WithFlash(Operation operation) {
+    if (gROMBank_Size == Mbm29Dl323::kSize) return operation(gI705Flash);
+    return operation(gFlash);
+}
+
+static void WriteSyntheticMobitexCalibration(uint8* data) {
+    // Stock VII EZ fallback calibration for DSP 2.1, with a synthetic radio serial number.
+    constexpr uint16 defaults[] = {
+        0xf400, 0, 0x0c00, 1000, 0, 0xfc18, 0xec78, 0, 5000, 96, 133, 174,
+        20883, 23573, 26800, 43, 37, 33, 1280, 5632, 18, 133, 37, 23573, 0,
+        0x5f59, 0x524c, 0x3c2f, 1090, 978, 867, 785, 572, 422, 3000, 1,
+        1000, 0, 14, 0, 0x0e20, 0, 140, 0xffe2, 0, 0, 0x0b04, 1,
+    };
+    static_assert(2 * std::size(defaults) == 96);
+    for (size_t i = 0; i < std::size(defaults); ++i) {
+        data[2 * i] = defaults[i] >> 8;
+        data[2 * i + 1] = defaults[i];
+    }
+}
+
+static void SeedMobitexFlash(uint8* image, size_t size, uint32 offset, uint32 capacity,
+                             bool legacy, bool seedCalibration) {
+    const bool largeFlash = gROMBank_Size == Mbm29Dl323::kSize;
+    offset &= gROMBank_Size - 1;
+    const uint8 header[] = {uint8(largeFlash ? 4 : 1), uint8(largeFlash ? 0x53 : 0x49), 1, 1};
+    constexpr uint8 radio[] = {
+        'r', 'd', 'i', 'o', 0, 3, 0xff, 0xfe, 0, 18,
+        0, 0, 0, 32, 0, 0, 0, 47,
+        0, 0, 0x02, 0x0f,              // MAN for Frond's 10.0.2.15 guest.
+        0, 1, 0x8a, 0xa0, 0xb4, 0x33,
+    };
+    constexpr uint8 earlyRadio[] = {
+        'r', 'a', 'm', '_', 0, 1, 0xff, 0xfe, 0, 28,
+        0, 0xff, 0, 0, 0, 32, 0, 0, 0, 47,
+        0, 0, 0x02, 0x0f,
+        0, 1, 0x8a, 0xa0, 0xb4, 0x33,
+        0, 133, 0, 37, 0x5c, 0x15, 0, 0,
+    };
+    constexpr uint8 account[] = {
+        'i', 'n', 'e', 't', 'U', 'N', 0xff, 0xfe, 0, 6, 'F', 'r', 'o', 'n', 'd', 0,
+    };
+    constexpr uint8 calibration[] = {'r', 'd', 'i', 'o', 0, 1, 0xff, 0xfe, 0, 96};
+    constexpr uint8 serviceProvider[] = {
+        's', 'o', 'f', 'p', 'S', 'P', 0xff, 0xfe, 0, 8,
+        0, 0, 0, 0, 0, 0, 0, 1,  // Synthetic i705 Palm.Net user ID.
+    };
+    const auto* subscriber = legacy ? earlyRadio : radio;
+    const size_t subscriberSize = legacy ? sizeof(earlyRadio) : sizeof(radio);
+    const size_t manOffset = legacy ? 10 : 8;
+    if (capacity < sizeof(header) + subscriberSize + sizeof(account) ||
+        offset > size || capacity > size - offset) return;
+
+    auto* begin = image + offset;
+    auto* end = begin + capacity;
+    const auto erased = [](const uint8* first, const uint8* last) {
+        return std::all_of(first, last, [](uint8 value) { return value == 0xff; });
+    };
+    if (erased(begin, end))
+        std::memcpy(begin, header, sizeof(header));
+    else if (std::memcmp(begin, header, sizeof(header)) != 0)
+        return;
+
+    // FlashParms uses the last record matching each creator and ID.
+    const uint8* identity = nullptr;
+    bool hasAccount = false;
+    bool hasCalibration = false;
+    bool hasServiceRecord = false;
+    auto* record = begin + sizeof(header);
+    while (end - record >= 10) {
+        if (erased(record, record + 6)) break;
+        const size_t length = (size_t(record[8]) << 8) | record[9];
+        const size_t padded = (length + 1) & ~size_t(1);
+        if (padded > size_t(end - record) - 10) return;
+        const bool live = (record[7] & 3) == 2;
+        if (std::memcmp(record, subscriber, 6) == 0)
+            identity = length == subscriberSize - 10 && live ? record + 10 : nullptr;
+        if (std::memcmp(record, account, 6) == 0)
+            hasAccount = live && length > 1 && record[10] != 0;
+        if (std::memcmp(record, calibration, 6) == 0)
+            hasCalibration = live && length == 96;
+        if (std::memcmp(record, serviceProvider, 6) == 0) hasServiceRecord = true;
+        record += 10 + padded;
+    }
+
+    bool needsSubscriber = true;
+    if (identity) {
+        const auto* bytes = identity + manOffset;
+        const uint32 man = uint32(bytes[0]) << 24 | uint32(bytes[1]) << 16 |
+                           uint32(bytes[2]) << 8 | bytes[3];
+        needsSubscriber = man <= 47 || man > 0xffffff;
+    }
+
+    const bool needsAccount = needsSubscriber && !hasAccount;
+    const bool needsCalibration = seedCalibration && !hasCalibration;
+    const bool needsService = largeFlash && !hasServiceRecord;
+    const size_t required = (needsSubscriber ? subscriberSize : 0) +
+                            (needsAccount ? sizeof(account) : 0) +
+                            (needsCalibration ? sizeof(calibration) + 96 : 0) +
+                            (needsService ? sizeof(serviceProvider) : 0);
+    if (size_t(end - record) < required || !erased(record, record + required)) return;
+
+    if (needsSubscriber) {
+        std::memcpy(record, subscriber, subscriberSize);
+        record += subscriberSize;
+    }
+    if (needsAccount) {
+        std::memcpy(record, account, sizeof(account));
+        record += sizeof(account);
+    }
+    if (needsCalibration) {
+        std::memcpy(record, calibration, sizeof(calibration));
+        WriteSyntheticMobitexCalibration(record + sizeof(calibration));
+        record += sizeof(calibration) + 96;
+    }
+    if (needsService) std::memcpy(record, serviceProvider, sizeof(serviceProvider));
+}
+
+static void SeedLegacyMobitexCalibration(uint8* image, size_t size, uint32 offset) {
+    offset &= gROMBank_Size - 1;
+    constexpr uint8 header[] = {
+        // The ROM only scans the factory token table when it begins with a serial number.
+        's', 'n', 'u', 'm', 0, 12, 'F', 'R', 'O', 'N', 'D', '0', '0', '0', '0', '0', '1', 0,
+        'm', 'b', 't', 'x', 0, 96,
+    };
+    constexpr size_t tokenLength = sizeof(header) + 96;
+    if (offset > size || size - offset < tokenLength + 4) return;
+    auto* token = image + offset;
+    if (!std::all_of(token, token + tokenLength + 4, [](uint8 b) { return b == 0xff; })) return;
+
+    std::memcpy(token, header, sizeof(header));
+
+    // The VII EZ ROM's DSP 2.1 fallback is the matching calibration layout. Use its
+    // fixed scale and timing values with a synthetic serial number for blank VII cards.
+    WriteSyntheticMobitexCalibration(token + sizeof(header));
+}
 
 /***********************************************************************
  *
@@ -109,7 +248,9 @@ bool EmBankROM::Initialize(size_t len, const uint8* buffer) {
  *
  ***********************************************************************/
 
-void EmBankROM::Reset(Bool /*hardwareReset*/) { gFlash.state = Am29Lv160::State::array; }
+void EmBankROM::Reset(Bool /*hardwareReset*/) {
+    WithFlash([](auto& flash) { flash.state = decltype(flash.state)::array; });
+}
 
 template <typename T>
 void EmBankROM::Save(T& savestate) {
@@ -117,12 +258,14 @@ void EmBankROM::Save(T& savestate) {
 
     auto* chunk = savestate.GetChunk(ChunkType::pilotFlash);
     if (!chunk) return;
-    chunk->Put32(1);
-    chunk->Put8(static_cast<uint8>(gFlash.state));
-    chunk->Put16(gFlash.errorData);
-    chunk->PutBool(gFlash.dirty);
-    if (gFlash.dirty)
-        chunk->PutBuffer16(reinterpret_cast<uint16*>(gROM_Memory), Am29Lv160::kSize / 2);
+    WithFlash([chunk](auto& flash) {
+        chunk->Put32(1);
+        chunk->Put8(static_cast<uint8>(flash.state));
+        chunk->Put16(flash.errorData);
+        chunk->PutBool(flash.dirty);
+        if (flash.dirty)
+            chunk->PutBuffer16(reinterpret_cast<uint16*>(gROM_Memory), gROMBank_Size / 2);
+    });
 }
 
 template void EmBankROM::Save(Savestate<ChunkType>& savestate);
@@ -131,32 +274,35 @@ template void EmBankROM::Save(SavestateProbe<ChunkType>& savestate);
 void EmBankROM::Load(SavestateLoader<ChunkType>& loader) {
     if (!gFlashOriginal) return;
 
-    if (!loader.HasChunk(ChunkType::pilotFlash)) {
-        if (gFlash.dirty) std::memcpy(gROM_Memory, gFlashOriginal.get(), Am29Lv160::kSize);
-        gFlash = {};
-        return;
-    }
+    WithFlash([&loader](auto& flash) {
+        if (!loader.HasChunk(ChunkType::pilotFlash)) {
+            if (flash.dirty) std::memcpy(gROM_Memory, gFlashOriginal.get(), gROMBank_Size);
+            flash = {};
+            return;
+        }
 
-    auto* chunk = loader.GetChunk(ChunkType::pilotFlash);
-    const uint32 version = chunk->Get32();
-    const uint8 mode = chunk->Get8();
-    const uint16 errorData = chunk->Get16();
-    const bool dirty = chunk->GetBool();
-    std::unique_ptr<uint16[]> image;
-    if (dirty) {
-        image = std::make_unique<uint16[]>(Am29Lv160::kSize / 2);
-        chunk->GetBuffer16(image.get(), Am29Lv160::kSize / 2);
-    }
-    if (version != 1 || mode > static_cast<uint8>(Am29Lv160::State::bypassError) || !chunk->IsAtEnd()) {
-        loader.NotifyError();
-        return;
-    }
-    if (dirty || gFlash.dirty)
-        std::memcpy(gROM_Memory, dirty ? static_cast<const void*>(image.get()) : gFlashOriginal.get(),
-                    Am29Lv160::kSize);
-    gFlash.state = static_cast<Am29Lv160::State>(mode);
-    gFlash.errorData = errorData;
-    gFlash.dirty = dirty;
+        auto* chunk = loader.GetChunk(ChunkType::pilotFlash);
+        const uint32 version = chunk->Get32();
+        const uint8 mode = chunk->Get8();
+        const uint16 errorData = chunk->Get16();
+        const bool dirty = chunk->GetBool();
+        std::unique_ptr<uint16[]> image;
+        if (dirty) {
+            image = std::make_unique<uint16[]>(gROMBank_Size / 2);
+            chunk->GetBuffer16(image.get(), gROMBank_Size / 2);
+        }
+        using State = decltype(flash.state);
+        if (version != 1 || mode > static_cast<uint8>(State::bypassError) || !chunk->IsAtEnd()) {
+            loader.NotifyError();
+            return;
+        }
+        if (dirty || flash.dirty)
+            std::memcpy(gROM_Memory, dirty ? static_cast<const void*>(image.get()) : gFlashOriginal.get(),
+                        gROMBank_Size);
+        flash.state = static_cast<State>(mode);
+        flash.errorData = errorData;
+        flash.dirty = dirty;
+    });
 }
 
 /***********************************************************************
@@ -176,6 +322,7 @@ void EmBankROM::Load(SavestateLoader<ChunkType>& loader) {
 void EmBankROM::Dispose(void) {
     gFlashOriginal.reset();
     gFlash = {};
+    gI705Flash = {};
     gResetTableOffset = 0;
     Platform::DisposeMemory(gROM_Memory);
 }
@@ -242,7 +389,7 @@ uint32 EmBankROM::GetWord(emuptr address) {
     address &= gROMBank_Mask;
 
     uint16 special;
-    if (gFlashOriginal && gFlash.ReadSpecial(address, special)) return special;
+    if (gFlashOriginal && WithFlash([&](auto& flash) { return flash.ReadSpecial(address, special); })) return special;
     return EmMemDoGet16(gROM_Memory + address);
 }
 
@@ -254,7 +401,7 @@ uint32 EmBankROM::GetByte(emuptr address) {
     address &= gROMBank_Mask;
 
     uint16 special;
-    if (gFlashOriginal && gFlash.ReadSpecial(address, special))
+    if (gFlashOriginal && WithFlash([&](auto& flash) { return flash.ReadSpecial(address, special); }))
         return address & 1 ? special & 0xff : special >> 8;
     return EmMemDoGet8(gROM_Memory + address);
 }
@@ -294,7 +441,10 @@ void EmBankROM::SetWord(emuptr address, uint32 value) {
 #endif
 
     if (gFlashOriginal) {
-        gFlash.Write(address & gROMBank_Mask, static_cast<uint16>(value), reinterpret_cast<uint16*>(gROM_Memory));
+        WithFlash([&](auto& flash) {
+            flash.Write(address & gROMBank_Mask, static_cast<uint16>(value),
+                        reinterpret_cast<uint16*>(gROM_Memory));
+        });
         return;
     }
     EmAssert(ValidAddress(address, sizeof(uint16)));
@@ -447,8 +597,11 @@ bool EmBankROM::LoadROM(size_t len, const uint8* buffer) {
 
     gROMImage_Size = len + bufferOffset;
     gROMBank_Size = ::NextPowerOf2(gROMImage_Size);
-    const bool flash = gSession->GetDevice().HasGordonCard();
-    if (flash && gROMBank_Size != Am29Lv160::kSize) return false;
+    const bool gordon = gSession->GetDevice().HasGordonCard();
+    const bool mobitexFlash = gSession->GetDevice().HasMobitexFlash() &&
+                             (gROMBank_Size == Am29Lv160::kSize || gROMBank_Size == Mbm29Dl323::kSize);
+    const bool flash = gordon || mobitexFlash;
+    if (gordon && gROMBank_Size != Am29Lv160::kSize) return false;
 
     // Read in the ROM image.
 
@@ -470,7 +623,7 @@ bool EmBankROM::LoadROM(size_t len, const uint8* buffer) {
     if (bufferOffset) {
         memset(romImage.get(), 0xFF, bigROMOffset);
         memcpy(romImage.get(), romImage.get() + bigROMOffset, EmProxyCardHeaderType::GetSize());
-        if (flash) {
+        if (gordon) {
             // The official big-ROM updater omits the card's factory tokens at 0x10c06000.
             constexpr uint8 tokens[] = {
                 's', 'n', 'u', 'm', 0, 12, '1', '0', '0', '0', '0', '0', '0', '0', '0', '0', '0', 0,
@@ -517,6 +670,15 @@ bool EmBankROM::LoadROM(size_t len, const uint8* buffer) {
         if (!gSession->GetDevice().Supports68328()) {
             return false;
         }
+    }
+
+    if (mobitexFlash) {
+        const bool legacy = gSession->GetDevice().Supports68328();
+        const bool seedCalibration = gSession->GetDevice().GetIDString() == "PalmVIIEZ";
+        SeedMobitexFlash(romImage.get(), gROMImage_Size, cardHdr.readWriteWorkingOffset,
+                         cardHdr.readWriteWorkingSize, legacy, seedCalibration);
+        if (legacy)
+            SeedLegacyMobitexCalibration(romImage.get(), gROMImage_Size, cardHdr.readOnlyParmsOffset);
     }
 
     // Byteswap all the words in the ROM (if necessary). Most accesses

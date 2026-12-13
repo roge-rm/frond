@@ -291,7 +291,19 @@ void EmRegsCFTuple::Initialize() {}
 // ---------------------------------------------------------------------------
 //		� EmRegsCFTuple::ReadByte
 // ---------------------------------------------------------------------------
-void EmRegsCFTuple::ReadByte(uint32 offset, uint8* val) { *val = 0; }
+void EmRegsCFTuple::ReadByte(uint32 offset, uint8* val) {
+    // PC Card ATA identification and the memory-mapped configuration.
+    static constexpr uint8 cis[] = {
+        0x01, 0x03, 0xd9, 0x01, 0xff,             // DEVICE
+        0x21, 0x02, 0x04, 0x01,                   // FUNCID: fixed disk
+        0x22, 0x02, 0x01, 0x01,                   // FUNCE: ATA
+        0x1a, 0x05, 0x01, 0x00, 0x00, 0x02, 0x0f, // CONFIG: registers at 0x200
+        0x1b, 0x08, 0xc0, 0xc0, 0xa1, 0x01, 0x55, 0x08, 0x00, 0x20,
+        0x14, 0x00,                              // NO_LINK
+        0xff,
+    };
+    *val = !(offset & 1) && offset / 2 < sizeof(cis) ? cis[offset / 2] : 0xff;
+}
 
 // ---------------------------------------------------------------------------
 //		� EmRegsCFTuple::WriteByte

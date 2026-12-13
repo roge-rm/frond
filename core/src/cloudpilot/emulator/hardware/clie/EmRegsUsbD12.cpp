@@ -26,17 +26,21 @@ namespace {
     constexpr uint16 intBusReset = 0x40, intSuspend = 0x80, intDmaEot = 0x100;
 }
 
-EmRegsUsbD12::EmRegsUsbD12(emuptr base) : base(base) {}
+EmRegsUsbD12::EmRegsUsbD12(emuptr base, bool resetWithCpu) : base(base), resetWithCpu(resetWithCpu) {}
 
 void EmRegsUsbD12::Initialize() {
     EmRegs::Initialize();
-    Reset(true);
+    ResetController();
     if (onInterrupt) onInterrupt(line);
 }
 
-// The ROM resets the chip through PJ5 on every boot, so any reset gives power-on state.
 void EmRegsUsbD12::Reset(Bool hardwareReset) {
     EmRegs::Reset(hardwareReset);
+    if (resetWithCpu) ResetController();
+    else if (onInterrupt) onInterrupt(line);
+}
+
+void EmRegsUsbD12::ResetController() {
     const bool wasListening = Listening();
     ep = {};
     mode[0] = mode[1] = 0;
@@ -256,6 +260,14 @@ void EmRegsUsbD12::SetCable(bool attached) {
     ListeningChanged(wasListening);
 }
 
+void EmRegsUsbD12::SetExternalPullup(bool enabled) {
+    if (externalPullup == enabled) return;
+    const bool wasListening = Listening();
+    externalPullup = enabled;
+    ListeningChanged(wasListening);
+    if (notify) notify(notifyContext);
+}
+
 void EmRegsUsbD12::BusReset() {
     for (auto& e : ep) {
         e.head = e.count = e.stageSize = 0;
@@ -393,7 +405,7 @@ void EmRegsUsbD12::Load(SavestateLoader<ChunkType>& loader) {
     const bool wasListening = Listening();
     if (version < 2) {
         // The stub kept no chip state. Take the state the ROM's D12_Initialize leaves at boot.
-        Reset(false);
+        ResetController();
         mode[0] = 0x10;
         mode[1] = 0x40;
         dma = 0xc0;

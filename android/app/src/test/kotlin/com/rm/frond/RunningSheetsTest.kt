@@ -53,13 +53,59 @@ class RunningSheetsTest {
         val rows = javaClass.getResource("/com/rm/frond/palm-panels.tsv")!!.readText().lines()
             .filter { it.isNotBlank() && !it.startsWith("#") }.drop(1)
             .associate { line -> line.split('\t').let { it[0] to it.drop(1).map { v -> v == "1" } } }
-        val palms = Device.entries.filter { it.palmOs }
+        val palms = Device.entries.filter { it.palmOs } + stagedDeviceInventory
+        assertTrue(stagedDeviceInventory.none { Device.byId(it.id) != null })
         assertEquals(rows.keys.sorted(), palms.map { it.id }.sorted())
         for (device in palms) {
             val internal = RunningSheets.internalRows(device)
             assertEquals(device.id, rows.getValue(device.id),
                 listOf(RunningSheets.palmApplications(device), InternalRow.BACK_UP in internal,
                     InternalRow.RESTORE in internal, InternalRow.FILES in internal))
+        }
+    }
+
+    @Test fun groupADevicePicker() {
+        val available = listOf(
+            "sony-clie-s300", "sony-clie-s320", "sony-clie-s360", "sony-clie-n600c", "sony-clie-n610c",
+            "sony-clie-t600c", "sony-clie-t615c", "sony-clie-t625c", "sony-clie-sj22", "sony-clie-sl10",
+            "acer-s11", "trgpro",
+        )
+        val modem = setOf("sony-clie-s320", "sony-clie-s360", "sony-clie-n600c", "sony-clie-n610c")
+        for (id in available) {
+            val device = checkNotNull(Device.shown.firstOrNull { it.id == id }) { id }
+            assertTrue(id, device.infrared && device.irPhoneUsable && device.serialPort)
+            assertFalse(id, device.network || device.bluetooth)
+            assertEquals(id, id != "trgpro", device.usb)
+            assertEquals(id, id in modem, device.modem)
+            assertTrue(id, device.hotSyncButton)
+            assertEquals(id, id != "sony-clie-sl10" && id != "trgpro", device.chargingEmulated)
+        }
+        for (id in listOf("palm-vii", "palm-vii-ez", "palm-viix", "palm-i705")) {
+            val device = checkNotNull(Device.byId(id))
+            assertTrue(id, device.runs(Device.MOBITEX))
+            assertNull(id, device.reasonFor(Device.MOBITEX))
+            assertTrue(id, device.infrared && device.serialPort && device.modem)
+            assertFalse(id, device.network || device.bluetooth)
+            assertEquals(id, id == "palm-i705", device.usb)
+            assertEquals(id, id == "palm-viix" || id == "palm-i705", device.irPhoneUsable)
+        }
+    }
+
+    @Test fun groupADeferredPeripheralsAreGreyed() {
+        val pending = mapOf(
+            Device.WIRED_REMOTE to setOf("sony-clie-s360"),
+            Device.INFRARED_REMOTE to setOf("sony-clie-t600c", "sony-clie-t615c", "sony-clie-t625c"),
+            Device.COMPACT_FLASH_MODEM to setOf("trgpro"),
+        )
+        for ((part, models) in pending) {
+            for (device in Device.entries + stagedDeviceInventory) {
+                if (device.id in models) {
+                    assertEquals(device.id, Device.HARDWARE_REASON, device.reasonFor(part))
+                    assertFalse(device.runs(part))
+                } else if (device in stagedDeviceInventory) {
+                    assertEquals(device.id, null, device.reasonFor(part))
+                }
+            }
         }
     }
 
@@ -311,8 +357,9 @@ class RunningSheetsTest {
     }
 
     @Test fun audioRowsFollowTheHardware() {
-        val vibrating = setOf("palm-m500", "palm-m505", "palm-m515", "palm-m520", "ibm-workpad-c500",
-            "sony-clie-t415", "tapwave-zodiac-1", "tapwave-zodiac-2", "palm-treo650", "microsoft-device-emulator",
+        val vibrating = setOf("palm-i705", "palm-m500", "palm-m505", "palm-m515", "palm-m520", "ibm-workpad-c500",
+            "sony-clie-t415", "sony-clie-t600c", "sony-clie-t615c", "sony-clie-t625c",
+            "tapwave-zodiac-1", "tapwave-zodiac-2", "palm-treo650", "microsoft-device-emulator",
             "visor", "visor-deluxe", "visor-solo", "visor-platinum", "visor-edge", "visor-prism", "visor-neo", "visor-pro",
             "treo-180", "treo-180g", "treo-270", "treo-300")
         // Visors have no motor; the row is for a vibrating Springboard card.

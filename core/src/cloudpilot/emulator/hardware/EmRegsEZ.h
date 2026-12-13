@@ -30,6 +30,7 @@ class EmRegsEZ : public EmRegs, public EmHALHandler {
 
     // EmRegs overrides
     virtual void Initialize(void);
+    void SetIrq1Line(bool asserted);
     virtual void Reset(Bool hardwareReset);
     virtual void Save(Savestate<ChunkType>&);
     virtual void Save(SavestateProbe<ChunkType>&);
@@ -151,6 +152,7 @@ class EmRegsEZ : public EmRegs, public EmHALHandler {
    protected:
     HwrM68EZ328Type f68EZ328Regs;
     bool fHotSyncButtonDown;
+    bool fIrq1Line{false};
     uint16 fKeyBits;
     uint16 fLastTmr1Status;
     uint8 fPortDEdge;

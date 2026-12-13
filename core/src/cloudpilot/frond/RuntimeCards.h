@@ -48,10 +48,22 @@ class RuntimeCards {
     struct TakenOut { std::string path, key; bool protectedCard{}; };
     std::optional<TakenOut> takenOut;
     int32_t deviceType{deviceTypeDana};
+    static bool ValidProtocol(const std::string& protocol) {
+        return protocol == "sd" || protocol == "mmc" || protocol == "pc-card";
+    }
+    static CardImage::Protocol ImageProtocol(const std::string& protocol) {
+        if (protocol == "pc-card") return CardImage::Protocol::pcCard;
+        return protocol == "mmc" ? CardImage::Protocol::mmc : CardImage::Protocol::sd;
+    }
+    static const char* ProtocolName(CardImage::Protocol protocol) {
+        if (protocol == CardImage::Protocol::pcCard) return "pc-card";
+        return protocol == CardImage::Protocol::mmc ? "mmc" : "sd";
+    }
     static bool ValidGeometry(int32_t deviceType, unsigned id, const std::string& protocol, uint64_t bytes) {
-        if (protocol != "sd" && protocol != "mmc") return false;
-        return deviceProfileCardSizeValid5(deviceType, DeviceCardSlot5(id),
-            protocol == "mmc" ? DeviceCardFamily5::legacyMmc : DeviceCardFamily5::sdsc, bytes);
+        if (!ValidProtocol(protocol)) return false;
+        const auto family = protocol == "pc-card" ? DeviceCardFamily5::ata :
+            protocol == "mmc" ? DeviceCardFamily5::legacyMmc : DeviceCardFamily5::sdsc;
+        return deviceProfileCardSizeValid5(deviceType, DeviceCardSlot5(id), family, bytes);
     }
     static EmHAL::Slot slot(unsigned n) { return n ? EmHAL::Slot::sdcard2 : EmHAL::Slot::sdcard; }
     static void BindImage(const std::shared_ptr<Card>& next, bool deferred = false) {
@@ -90,7 +102,7 @@ class RuntimeCards {
     }
     std::shared_ptr<Card> Open(unsigned n, const std::string& inputPath, const std::string& key,
                                const std::string& policy, std::string& error, const std::string& protocol="sd", std::shared_ptr<Card> next = {}) {
-        if (n >= Slots() || (protocol != "sd" && protocol != "mmc")) { error="error: invalid slot or protocol"; return {}; }
+        if (n >= Slots() || !ValidProtocol(protocol)) { error="error: invalid slot or protocol"; return {}; }
         const auto file=std::filesystem::path(inputPath).lexically_normal();
         const auto path=file.string();
         auto fail = [&](const std::string& why) -> std::shared_ptr<Card> { error=why; return {}; };
@@ -98,7 +110,7 @@ class RuntimeCards {
             next = std::make_shared<Card>();
             if (!LockCard(*next, file, error)) return {};
         }
-        next->protocol = protocol=="mmc" ? CardImage::Protocol::mmc : CardImage::Protocol::sd;
+        next->protocol = ImageProtocol(protocol);
         next->key = key; next->path = path; next->protectedCard = policy == "protected";
         // CID is 32 bits, so refuse a serial collision as well as duplicate identities.
         next->serial = uint32_t(std::stoul(key.substr(0, 8), nullptr, 16));
@@ -109,7 +121,7 @@ class RuntimeCards {
             !ValidGeometry(deviceType, n ? 2 : 0, protocol, info.payloadBytes) ||
             !EmHAL::SupportsImageInSlot(slot(n), uint32_t(info.payloadBytes / 512)) ||
             frondMachine::checkSdPayload(path, info, table) != frondMachine::SiblingStatus::ok)
-            return fail("error: invalid SD file or geometry (32 to 2048 MiB, representable SDSC; MMC 32/64/128/256 MiB)");
+            return fail("error: invalid card file or geometry for this slot");
         FileCardOptions options;
         options.rejectInvalidRoot = true; options.identity = key; options.chunkCrcs = table;
         next->backing = FileCardBacking::Open(path, info.payloadBytes, frondSdFile::headerBytes, options);
@@ -160,7 +172,7 @@ class RuntimeCards {
     // The device has a Memory Stick slot in frond-68k.
     bool StickSlot() const {
         const auto* p = deviceProfile5(deviceType);
-        return p && p->board == DeviceBoard5::vz328 && deviceProfileStorageSlot5(*p) == DeviceStorageSlot5::memoryStick;
+        return p && deviceProfileLinkedStick5(*p);
     }
     // The device takes manifests of linked cards.
     static bool LinkedDevice(const DeviceProfile5& p) {
@@ -207,7 +219,7 @@ class RuntimeCards {
             const auto& c=*cards[n];
             out << (n?2:0) << " sd " << std::quoted(c.path) << " " << c.key << " "
                 << c.serial << " " << c.backing->Size() << " " << c.protectedCard << " "
-                << gExternalStorage.IsMounted(slot(n)) << " " << c.base.dev << " " << c.base.ino << " " << c.base.mtime << " " << (c.protocol==CardImage::Protocol::mmc?"mmc":"sd") << " " << c.backing->RootGenerationId() << "\n";
+                << gExternalStorage.IsMounted(slot(n)) << " " << c.base.dev << " " << c.base.ino << " " << c.base.mtime << " " << ProtocolName(c.protocol) << " " << c.backing->RootGenerationId() << "\n";
         }
         if(stick) {
             const auto& c=*stick;
@@ -234,7 +246,7 @@ class RuntimeCards {
             if(!copied) return false;
             out << (n?2:0) << " sd " << name << " " << c.key << " " << c.serial << " "
                 << c.backing->Size() << " " << c.protectedCard << " "
-                << gExternalStorage.IsMounted(slot(n)) << " " << info.crc << " " << (c.protocol==CardImage::Protocol::mmc?"mmc":"sd") << "\n";
+                << gExternalStorage.IsMounted(slot(n)) << " " << info.crc << " " << ProtocolName(c.protocol) << "\n";
         }
         manifest=out.str();
         return CanSave();
@@ -252,7 +264,7 @@ class RuntimeCards {
         while(std::getline(in,line)) {
             unsigned id,protect,insert; uint64_t serial,size,crc;
             std::string kind,name,key,extra,protocol="sd"; std::istringstream row(line);
-            if(!(row>>id>>kind>>name>>key>>serial>>size>>protect>>insert>>crc) || (v2 && !(row>>protocol)) || (protocol!="sd" && protocol!="mmc") || row>>extra ||
+            if(!(row>>id>>kind>>name>>key>>serial>>size>>protect>>insert>>crc) || (v2 && !(row>>protocol)) || !ValidProtocol(protocol) || row>>extra ||
                 (id!=0 && id!=2) || kind!="sd" || name!=(id?"sd2.frondsd":"sd0.frondsd") ||
                 !ValidGeometry(deviceType,id,protocol,size) || (seen&(1u<<id)) || protect>1 || insert>1) return "invalid portable descriptor";
             seen|=1u<<id;
@@ -283,7 +295,7 @@ class RuntimeCards {
         while(std::getline(in,line)) {
             std::istringstream row(line); unsigned id,protect,insert; uint64_t size,serial,dev,ino,mtime,history;
             std::string kind,path,key,extra,protocol="sd";
-            if(!(row>>id>>kind>>std::quoted(path)>>key>>serial>>size>>protect>>insert>>dev>>ino>>mtime) || (v2 && !(row>>protocol>>history)) || (protocol!="sd" && protocol!="mmc") || row>>extra ||
+            if(!(row>>id>>kind>>std::quoted(path)>>key>>serial>>size>>protect>>insert>>dev>>ino>>mtime) || (v2 && !(row>>protocol>>history)) || !ValidProtocol(protocol) || row>>extra ||
                 (id!=0 && id!=1 && id!=2) || kind!=(id==1?"ms":"sd") || !frondPosix::IsAbsolutePathAnyHost(path) || path.size()>4096 ||
                 path.find_first_of("\r\n")!=std::string::npos || key.size()!=32 ||
                 key.find_first_not_of("0123456789abcdef")!=std::string::npos || protect>1 || insert>1 ||
@@ -318,7 +330,7 @@ class RuntimeCards {
                 if(other!=&held && *other && ((*other)->key==key || (*other)->serial==serial))
                     return "duplicate card slot, identity or serial";
             for(auto* c:{&cards[0],&cards[1],&stick}) if(*c && (*c)->key==key &&
-                (*c)->protocol==(protocol=="mmc"?CardImage::Protocol::mmc:CardImage::Protocol::sd) && SameFile(**c,path)) {
+                (*c)->protocol==ImageProtocol(protocol) && SameFile(**c,path)) {
                 if((*c)->path!=path) return "linked card generation namespace changed";
                 if (!MatchesBase(**c, path, expected)) return "linked card source was replaced or modified";
                 if((*c)->protectedCard==bool(protect) && (*c)->path==path) held=*c;
@@ -508,10 +520,10 @@ class RuntimeCards {
             const bool ejected=!rest.empty() && rest.back()=="ejected";
             if (ejected) rest.pop_back();
             if (rest.size()==1) protocol=rest[0];
-            if (!read || rest.size()>1 || (protocol!="sd" && protocol!="mmc") || !frondPosix::IsAbsolutePath(path) || path.size()>4096 || path.find_first_of("\r\n")!=std::string::npos ||
+            if (!read || rest.size()>1 || !ValidProtocol(protocol) || !frondPosix::IsAbsolutePath(path) || path.size()>4096 || path.find_first_of("\r\n")!=std::string::npos ||
                 key.size() != 32 || key.find_first_not_of("0123456789abcdef") != std::string::npos ||
                 (policy != "protected" && policy != "writable"))
-                return "error: use absolute-path 32-lowercase-hex-identity writable|protected [sd|mmc] [ejected]";
+                return "error: use absolute-path 32-lowercase-hex-identity writable|protected [sd|mmc|pc-card] [ejected]";
             for (auto& other : cards) if (other && (other->key == key || other->serial == uint32_t(std::stoul(key.substr(0,8),nullptr,16))))
                 return "error: duplicate identity or serial";
             std::string error;

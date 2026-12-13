@@ -6,12 +6,19 @@
 #include "UsbDanaPort.h"
 #include "EmRegsUsbD12.h"
 #include "EmRegsEZVisor.h"
+#include "EmRegs328PalmVII.h"
+#include "EmRegsEZPalmVII.h"
+#include "EmRegsEZPalmVIIx.h"
+#include "EmRegsVZPalmI705.h"
 #include "EmRegsVZVisor.h"
 #include "EmRegsTreoUsb.h"
 #include "EmRegsVZTreo.h"
+#include "EmRegsAcerDSP.h"
 #include "EmRegsMediaQ11xx.h"
 #include "EmRegsFMSound.h"
+#include "EmRegsVZPegModena.h"
 #include "EmRegsVZPegVenice.h"
+#include "EmSonyVzClie.h"
 #include "UsbPrinterRuntime.h"
 #include "UsbWifiRuntime.h"
 #include "dana_wireless5.h"
@@ -35,6 +42,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <charconv>
 #include <csignal>
 #include <cerrno>
 #include <cstdint>
@@ -74,6 +82,7 @@
 #include "DbExporter.h"
 #include "DbInstaller.h"
 #include "DesktopChannel.h"
+#include "radio/PalmNetCml.h"
 #include "EmBankROM.h"
 #include "EmBusTiming.h"
 #include "DebugSupport.h"
@@ -85,6 +94,7 @@
 #include "EmHAL.h"
 #include "EmMemory.h"
 #include "EmPalmOS.h"
+#include "EmPatchMgr.h"
 #include "EmROMReader.h"
 #include "EmSession.h"
 #include "ExternalStorage.h"
@@ -206,6 +216,7 @@ struct Options {
     optional<string> controllerMap;  // --controller-map, as ControllerMap.h encodes it
     optional<string> audioOutput;
     bool toneLog{false};
+    bool irRemoteTrace{false};
     optional<string> pa1TracePath;
     string serial{"off"};
     string irda{"off"};
@@ -242,7 +253,7 @@ void usage() {
             "                 [--framebuffer-output PNG] [--input-replay FILE] [--speed original|1.5x|2x|3x|4x|uncapped]\n"
             "                 [--contrast 0-100] [--window-scale 1-8] [--hide-buttons] [--no-sound] [--no-rumble] [--audio-output WAV]\n"
             "                 [--controller-map KEY:BUTTON,...|none]\n"
-            "                 [--pa1-trace NEW_CSV (T415 development)]\n"
+            "                 [--pa1-trace NEW_CSV (T415 development)] [--trace-ir-remote]\n"
             "                 [--tone-log] [--serial off|pty|tcp:PORT|unix:PATH|sync|modem|ppp] [--usb off|pty|tcp:PORT|unix:PATH|sync]\n"
             "                 [--irda off|pty|tcp:PORT|unix:PATH|phone|printer|sync] [--modem-sync off|pty|tcp:PORT|unix:PATH|sync]\n"
             "                 [--sync-folder DIR] [--sync-profile NAME] [--sync-machine KEY] [--sync-user NAME] [--sync-network]\n"
@@ -316,11 +327,15 @@ string checkRom(const uint8_t* rom, size_t size, const string& deviceName, const
         memcpy(out, rom + at, count);
         return true;
     });
+    if (!header.hasHeader && !header.upstream.model.empty())
+        return string(header.upstream.model) + ": unsupported 68k ROM (word-swapped dump)";
     if (!header.hasHeader) return "not a 68k Palm ROM";
     // --any-firmware with --device takes the named profile for a ROM the identity checks don't know.
     const bool any = anyFirmware && !deviceName.empty();
     if (header.visorPlatinumRom && !any)
         return "Visor 3.52 is a Visor Platinum ROM. Use the Visor Deluxe 3.1H ROM.";
+    if (!header.upstream.model.empty() && !header.profile && !any)
+        return string(header.upstream.model) + ": unsupported 68k ROM";
     if (!header.profile && !any)
         return "unsupported 68k ROM (card header version " + to_string(header.headerVersion) + ")";
     if (header.profile) {
@@ -656,11 +671,14 @@ PortablePublication savePortable(const string& path,const DeviceProfile5& profil
 struct CardStateCheck {
     const RuntimeCards::Pair& pair;
     unsigned slots;
-    // The device has SD slots (the Dana, the VZ Palms) rather than a Memory Stick.
     bool sd;
+    bool pcCard;
     void Load(SavestateLoader<ChunkType>& loader) {
         EmSPISlaveSD first(EmHAL::Slot::sdcard),second(EmHAL::Slot::sdcard2);
-        if(sd) { first.Load(loader); second.Load(loader); }
+        if (sd) {
+            first.Load(loader);
+            if (slots > 1) second.Load(loader);
+        }
         // A saved card left out under card swap: its saved key stands for an empty slot.
         auto dropped=[&](unsigned id,const std::string& key) {
             for(const auto& d:pair.dropped) if(d.first==id && d.second==key) return true;
@@ -673,7 +691,9 @@ struct CardStateCheck {
         if(sd ? (!loader.HasChunk(static_cast<ChunkType>(0x1d0)) || loader.HasChunk(static_cast<ChunkType>(0x201))!=(slots>1) ||
                  (slots<2 && pair.card[1]) || pair.stick)
               : (loader.HasChunk(static_cast<ChunkType>(0x1d0)) || loader.HasChunk(static_cast<ChunkType>(0x201)) ||
-                 pair.card[0] || pair.card[1]))
+                 (!pcCard && pair.card[0]) || pair.card[1]))
+            loader.NotifyError();
+        if (pcCard && (pair.stick || (pair.card[0] && pair.card[0]->protocol != CardImage::Protocol::pcCard)))
             loader.NotifyError();
         auto* chunk=loader.GetChunk(ChunkType::externalStorage);
         if(!chunk) { loader.NotifyError(); return; }
@@ -687,11 +707,11 @@ struct CardStateCheck {
             if(!end) { loader.NotifyError(); return; }
             keys[n].assign(bytes,end-bytes);
         }
-        if(!chunk->IsAtEnd() || (sd && !keys[1].empty())) loader.NotifyError();
+        if(!chunk->IsAtEnd() || ((sd || pcCard) && !keys[1].empty())) loader.NotifyError();
         for(unsigned n=0;n<2;++n)
             if(keys[n?2:0] != (pair.card[n] && pair.inserted[n]?pair.card[n]->key:"") && !(!pair.card[n] && dropped(n?2:0,keys[n?2:0])))
                 loader.NotifyError();
-        if(!sd && keys[1] != (pair.stick && pair.stickInserted?pair.stick->key:"") && !(!pair.stick && dropped(1,keys[1])))
+        if(!sd && !pcCard && keys[1] != (pair.stick && pair.stickInserted?pair.stick->key:"") && !(!pair.stick && dropped(1,keys[1])))
             loader.NotifyError();
     }
 };
@@ -712,8 +732,11 @@ string checkCardState(const CheckedSession& session,const RuntimeCards::Pair& pa
         ids.push_back(id); offset+=size_t(length)*4;
     }
     if(offset!=bytes.size()) return "trailing machine chunk data";
-    CardStateCheck target{pair,session.profile?deviceProfileCardSlotCount5(*session.profile):0u,
-                          session.profile && deviceProfileLinkedCards5(*session.profile)}; SavestateLoader<ChunkType> loader;
+    const bool pcCard = session.profile &&
+                        deviceProfileStorageSlot5(*session.profile) == DeviceStorageSlot5::pcCard;
+    CardStateCheck target{pair,session.profile ? deviceProfileCardSlotCount5(*session.profile) : 0u,
+                          session.profile && deviceProfileLinkedCards5(*session.profile) && !pcCard, pcCard};
+    SavestateLoader<ChunkType> loader;
     return loader.Load(bytes.data(),bytes.size(),target)?"":"invalid card protocol or insertion state";
 }
 
@@ -792,6 +815,7 @@ optional<ButtonEvent::Button> buttonForKey(KeyId key) {
         case keyIdJogDown: return ButtonEvent::Button::wheelDown;
         case keyIdJogPress: return ButtonEvent::Button::wheelPush;
         case keyIdBack: return ButtonEvent::Button::back;
+        case keyIdAntenna: return ButtonEvent::Button::antenna;
         default: return nullopt;
     }
 }
@@ -807,7 +831,7 @@ optional<KeyId> keyNamed(const string& name, bool treoKeyboard) {
         {"hard1", keyIdHard1}, {"hard2", keyIdHard2}, {"hard3", keyIdHard3}, {"hard4", keyIdHard4},
         {"up", keyIdUp},       {"down", keyIdDown},   {"power", keyIdPower},
         {"jog-up", keyIdJogUp}, {"jog-down", keyIdJogDown}, {"jog-press", keyIdJogPress},
-        {"back", keyIdBack}};
+        {"back", keyIdBack}, {"antenna", keyIdAntenna}};
     for (const auto& [text, key] : names)
         if (name == text) return key;
     return nullopt;
@@ -927,23 +951,51 @@ string printable(const char* text, size_t max) {
     return out;
 }
 
-// Installs a PDB or PRC and, once it's in, does what Palm OS does after a HotSync install.
-// Runs at a safe point.
-DbInstaller::Result installDatabase(vector<uint8_t>& data) {
-    // The name is the header's first 32 bytes; the installer may rewrite the buffer.
-    const char* header = reinterpret_cast<const char*>(data.data());
-    const string name = data.size() >= 32 ? string(header, strnlen(header, 32)) : string();
-    const auto result = DbInstaller(data.size(), data.data()).Install();
-    // The database is in whatever the notify does, so a failure there is only logged.
-    if (result == DbInstaller::Result::success && !name.empty()) {
-        try {
-            EmPalmOS::FinishInstall(name);
-        } catch (const exception& error) {
-            cerr << "install: sync notify failed: " << error.what() << endl;
-        }
+// Runs at a safe point, after an install or a whole restore has committed.
+void finishDatabaseInstall(const string& name) {
+    if (name.empty()) return;
+    try {
+        EmPalmOS::FinishInstall(name);
+    } catch (const exception& error) {
+        cerr << "install: sync notify failed: " << error.what() << endl;
     }
+}
+
+string installName(const vector<uint8_t>& data) {
+    const char* header = reinterpret_cast<const char*>(data.data());
+    return data.size() >= 32 ? string(header, strnlen(header, 32)) : string();
+}
+
+DbInstaller::Result installDatabase(vector<uint8_t>& data) {
+    const auto name = installName(data);
+    const auto result = DbInstaller(data.size(), data.data()).Install();
+    if (result == DbInstaller::Result::success) finishDatabaseInstall(name);
     return result;
 }
+
+// ExgDBRead and the older Palm file importer write the internal database heaps in emulated memory.
+// Keep app notifications outside the checkpoint, since they can run app code and touch cards.
+class RestoreDatabaseMemory {
+   public:
+    RestoreDatabaseMemory()
+        : memory(EmMemory::GetTotalMemory(), EmMemory::GetTotalMemory() + EmMemory::GetTotalMemorySize()),
+          dirty(EmMemory::GetTotalDirtyPages(), EmMemory::GetTotalDirtyPages() + EmMemory::GetTotalDirtyPagesSize()) {}
+    RestoreDatabaseMemory(const RestoreDatabaseMemory&) = delete;
+    RestoreDatabaseMemory& operator=(const RestoreDatabaseMemory&) = delete;
+
+    ~RestoreDatabaseMemory() {
+        if (committed) return;
+        memcpy(EmMemory::GetTotalMemory(), memory.data(), memory.size());
+        memcpy(EmMemory::GetTotalDirtyPages(), dirty.data(), dirty.size());
+        gSystemState.MarkScreenDirty();
+    }
+
+    void Commit() { committed = true; }
+
+   private:
+    vector<uint8_t> memory, dirty;
+    bool committed{false};
+};
 
 // A zip of the RAM databases, or all of them with includeRom. False if Palm OS couldn't list them.
 bool backupDatabases(bool includeRom, vector<uint8_t>& out, size_t& count, size_t& failed) {
@@ -1033,7 +1085,7 @@ class Runner {
     Runner(const Options& options, const DeviceProfile5& profile, const SessionMetadata& metadata, FILE* pa1Trace)
         : options(options), profile(&profile), metadata(metadata), pa1Trace(pa1Trace),
           lcd(profile.frontend.width, profile.frontend.height, deviceProfileColourLcd5(profile.deviceType),
-              profile.deviceType == deviceTypeT415 ? Lcd68k::kT415Panel : Lcd68k::kElPanel) {
+              deviceTypeIsClieVenice5(profile.deviceType) ? Lcd68k::kT415Panel : Lcd68k::kElPanel) {
         if(deviceTypeIsDana5(profile.deviceType)) EmHAL::ReleaseDanaInput(false);
         // The default is on the charger, and the frontends always pass it; a device that can't show it stays on battery.
         if (gBattery.charging && !BatteryChargingSupported()) gBattery.charging = false;
@@ -1069,6 +1121,16 @@ class Runner {
         irTransport->SessionLoaded(metadata.phoneCall);
         piezo.Restart(gSession->GetSystemCycles());
         BindPa1Audio();
+        if (options.irRemoteTrace) {
+            if (auto* board = ModenaBoard()) {
+                board->TraceInfraredCarrier([](uint64 cycle, double frequency, double duty) {
+                    char line[96];
+                    snprintf(line, sizeof(line), "ir-remote: %llu %.2f Hz duty %.3f",
+                             static_cast<unsigned long long>(cycle), frequency, duty);
+                    cout << line << endl;
+                });
+            }
+        }
         usbWifi.clock=[this] { return UsbTime(); };
         usbPrinter.clock=[this] { return UsbTime(); };
         moduleWifi.clock=[this] { return UsbTime(); };
@@ -1089,6 +1151,9 @@ class Runner {
     }
 
     ~Runner() {
+        if (options.irRemoteTrace) {
+            if (auto* board = ModenaBoard()) board->TraceInfraredCarrier({});
+        }
         if (auto* sound = pa1Sound()) {
             sound->onSample = nullptr;
             sound->SetTrace(nullptr);
@@ -1327,6 +1392,12 @@ class Runner {
         if (soundOn) OpenAudio();
         if (options.desktopSocket) {
             desktop = make_unique<DesktopChannel>(*options.desktopSocket);
+            if (auto* gateway = PalmNetGateway()) {
+                const bool i705 = profile->deviceType == deviceTypePalmI705;
+                gateway->Enable(true, i705);
+                serialTransport->SetPalmNetGateway(gateway);
+                EmPatchMgr::EnablePalmNetSecurity(true);
+            }
             pointerWindow = watchX11Pointer(window);
         } else console.Start();
         uint64_t lastDraw = 0;
@@ -1496,6 +1567,10 @@ class Runner {
             return false;
         }
         guestSeconds += double(done) / gSession->GetClocksPerSecond();
+        if (auto* dsp = AcerDsp(); dsp && dsp->Recording()) {
+            dsp->Capture(done, gSession->GetClocksPerSecond(),
+                         [this] { return PullMicrophone(EmRegsAcerDSP::RecordRate); });
+        }
         Sound();
         ServiceLinks();
         return true;
@@ -1772,9 +1847,16 @@ class Runner {
     void UpdateSerialCable() {
         const bool attached = serialLink.GetKind() != HostLink68k::Kind::off || serialTransport->DirectMode();
         const auto deviceType = profile->deviceType;
-        if (deviceType == deviceTypeT415) {
+        if (deviceTypeIsClieVenice5(deviceType)) {
             auto* venice = dynamic_cast<EmRegsVzPegVenice*>(EmBankRegs::GetSubBank(0xfffff900, 2));
             if (venice) venice->SetSerialCable(attached);
+        } else if (deviceTypeIsClieGroupA5(deviceType)) {
+            auto* chip = EmBankRegs::GetSubBank(0xfffff900, 2);
+            const bool modemAttached = serialTransport->ModemMode();
+            if (auto* clie = dynamic_cast<EmSonyVzClie<EmRegsVZ>*>(chip))
+                clie->SetSerialCable(attached, modemAttached);
+            if (auto* clie = dynamic_cast<EmSonyVzClie<EmRegsVZNoScreen>*>(chip))
+                clie->SetSerialCable(attached, modemAttached);
         } else if (deviceTypeIsLego5(deviceType)) {
             auto* visor = dynamic_cast<EmRegsEZVisor*>(EmBankRegs::GetSubBank(0xfffff900, 2));
             if (visor) visor->SetSerialCradle(attached);
@@ -1899,13 +1981,21 @@ class Runner {
     void UsbReplaced() {
         if(usbHooks.replaced) usbHooks.replaced(usbHooks.context);
     }
+    EmRegsVzPegModena* ModenaBoard() const {
+        return dynamic_cast<EmRegsVzPegModena*>(EmBankRegs::GetSubBank(0xfffff900, 2));
+    }
     // The PDIUSBD12 for this machine's USB cradle.
     EmRegsUsbD12* D12Cradle() const {
         if(!profile->capabilities.usb) return nullptr;
         emuptr address = 0x10400000;
-        if (profile->deviceType == deviceTypeT415) address = 0x10900000;
-        if (profile->deviceType == deviceTypeM125) address = 0x1f000000;
+        if (deviceTypeIsClieVenice5(profile->deviceType) || deviceTypeIsClieGroupA5(profile->deviceType))
+            address = 0x10900000;
+        if (profile->deviceType == deviceTypeM125 || profile->deviceType == deviceTypePalmI705) address = 0x1f000000;
         switch (profile->deviceType) {
+            case deviceTypeAcerS11: address = 0x1f000000; break;
+            case deviceTypeClieS300: address = 0x10300000; break;
+            case deviceTypeClieS320:
+            case deviceTypeClieS360: address = 0x11000000; break;
             case deviceTypeVisor:
             case deviceTypeVisorDeluxe: address = 0x10e00000; break;
             case deviceTypeVisorPrism: address = 0x10800000; break;
@@ -2054,12 +2144,16 @@ class Runner {
     }
 
     void BindPa1Audio() {
-        if (profile->deviceType != deviceTypeT415) return;
         auto* sound = pa1Sound();
         if (!sound) return;
         sound->onSample = [this](uint64 cycle, int16 sample, bool fm) { piezo.ChangePcm(cycle, sample, fm); };
         sound->SetTrace(pa1Trace);
         sound->RestoreOutput(gSession->GetSystemCycles());
+    }
+
+    EmRegsAcerDSP* AcerDsp() const {
+        return profile->deviceType == deviceTypeAcerS11
+            ? dynamic_cast<EmRegsAcerDSP*>(EmBankRegs::GetSubBank(EmRegsAcerDSP::Base, 2)) : nullptr;
     }
 
     // The piezo's samples since the last slice, to the WAV file and the audio device. The
@@ -2068,27 +2162,23 @@ class Runner {
         const bool toDevice = soundOn && audio && !hidden;
         auto* slot = Springboard();
         auto* miniJam = slot ? slot->MiniJam() : nullptr;
+        auto* acerDsp = AcerDsp();
+        const bool acerMusic = acerDsp && acerDsp->Playing();
         const bool music = miniJam && miniJam->Playing();
         auto* phone = TreoPhone();
         const bool call = phone && phone->CallVoiceActive();
         if (!call) callVoice.Reset();
         // A call runs its voice exchange in guest time with sound off too, so the uplink keeps going.
-        if (!wavOpen && !toDevice && !music && !call)
+        if (!wavOpen && !toDevice && !music && !acerMusic && !call)
             return piezo.Render(gSession->GetSystemCycles(), gSession->GetClocksPerSecond(), nullptr);
-        const bool playing = piezo.Playing() || music || call;
+        const bool playing = piezo.Playing() || music || acerMusic || call;
         samples.clear();
         piezo.Render(gSession->GetSystemCycles(), gSession->GetClocksPerSecond(), &samples);
         if (music) miniJam->Mix(samples);
+        if (acerMusic) acerDsp->Mix(samples, Piezo68k::kRate);
         if (call) {
-            const auto mic = microphone.Source();
             callVoice.Mix(samples.data(), samples.size(),
-                          [&] {
-                              if (micToneHz <= 0)
-                                  return mic.pull(mic.context, AudioInputRoute::internalMic, frondRadio::CallVoice::voiceRate, 1);
-                              micTonePhase += micToneHz / frondRadio::CallVoice::voiceRate;
-                              micTonePhase -= std::floor(micTonePhase);
-                              return int16_t(std::lround(8192 * std::sin(2 * 3.141592653589793 * micTonePhase)));
-                          },
+                          [this] { return PullMicrophone(frondRadio::CallVoice::voiceRate); },
                           [&](int16_t sample) { return phone->ExchangeCallVoice(sample); });
         }
         if (wavOpen) wav.Write(samples);
@@ -2255,6 +2345,7 @@ class Runner {
             SetTreoKey(key, down);
             return;
         }
+        if (key == keyIdAntenna && !deviceTypeIsPalmVII5(profile->deviceType)) return;
         const auto button = buttonForKey(key);
         if (!button) return;
         gSession->QueueButtonEvent(ButtonEvent(*button, down ? ButtonEvent::Type::press : ButtonEvent::Type::release));
@@ -2301,6 +2392,10 @@ class Runner {
     }
 
     int Finish() {
+        if (desktop) {
+            serialTransport->SetPalmNetGateway(nullptr);
+            EmPatchMgr::EnablePalmNetSecurity(false);
+        }
         // A save still writing finishes before the core stops.
         if (pendingSave) FinishSave();
         if (wavOpen && !wav.Close()) {
@@ -2395,6 +2490,9 @@ class Runner {
             if (!argument(path)) return void(cout << "usage: load-session <file>" << endl);
             LoadSession(path);
         } else if (command == "reset" || command == "reset-hard" || command == "reset-noext") {
+            if (command == "reset-hard") {
+                if (auto* gateway = PalmNetGateway()) gateway->SetMailCursor({});
+            }
             ReleaseInput();
             UsbReplaced();
             irTransport->DeviceReset();
@@ -2457,6 +2555,12 @@ class Runner {
             else cout << "usb: " << usbBridge.Describe() << endl;
         } else if (command == "usb-state") {
             cout << "usb: " << (UsbCradle() ? UsbDescription() : string("off")) << endl;
+        } else if (command == "lcd-vcom") {
+            auto* board = ModenaBoard();
+            if (profile->deviceType == deviceTypeClieSJ22 && board)
+                cout << "lcd-vcom: " << unsigned(board->LcdVcom()) << endl;
+            else
+                cout << "lcd-vcom: unavailable" << endl;
         } else if (command == "usb-debug-mode") {
             string mode,error;words >> mode;
             if(!StartUsbDebug(mode,error)) cout << "usb-debug: error " << error << endl;
@@ -2716,9 +2820,168 @@ class Runner {
 #endif
     }
 
-    // The desktop control socket: one request at a time, the machine's state changes pushed as
-    // events. After quit, the core leaves once the reply is sent.
+    frondRadio::palmNet::Gateway* PalmNetGateway() const {
+        if (!deviceTypeHasMobitex5(profile->deviceType)) return nullptr;
+        auto* chip = EmBankRegs::GetSubBank(0xfffff900, 2);
+        if (auto* board = dynamic_cast<EmRegs328PalmVII*>(chip)) return &board->PalmNetGateway();
+        if (auto* board = dynamic_cast<EmPalmVIIEZAntenna<EmRegsEZPalmVII>*>(chip))
+            return &board->GetMobitexLink().PalmNetGateway();
+        if (auto* board = dynamic_cast<EmPalmVIIEZAntenna<EmRegsEZPalmVIIx>*>(chip))
+            return &board->GetMobitexLink().PalmNetGateway();
+        if (auto* board = dynamic_cast<EmRegsVZPalmI705*>(chip))
+            return &board->GetMobitexLink().PalmNetGateway();
+        return nullptr;
+    }
+
+    struct PalmNetPage {
+        uint64_t id;
+        string html;
+        string url;
+        vector<string> pendingImages;
+        vector<pair<string, frondRadio::palmNet::RgbaImage>> images;
+        Clock::time_point finishBy;
+        bool waitingForImage = false;
+    };
+
+    void PollPalmNet() {
+        auto* gateway = PalmNetGateway();
+        if (!gateway) return;
+        gateway->PollHost(Clock::now());
+        if (palmNetPage && !gateway->ResponseLimit(palmNetPage->id)) palmNetPage.reset();
+        if (palmNetPage) {
+            if (Clock::now() >= palmNetPage->finishBy) {
+                FinishPalmNetPage(*gateway);
+            } else if (!palmNetPage->waitingForImage && !palmNetPage->pendingImages.empty()) {
+                palmNetPage->waitingForImage = true;
+                desktop->Event("palm-net-fetch", to_string(palmNetPage->id) + "\n0\nIMAGE\n\n" +
+                               palmNetPage->pendingImages.back());
+            }
+        }
+        const auto request = gateway->TakeRequest();
+        if (!request) return;
+        if (const auto* mail = get_if<vector<uint8_t>>(&request->content)) {
+            const string bytes(mail->begin(), mail->end());
+            desktop->Event("palm-net-mail", to_string(request->id) + "\n" + DesktopChannel::Encode(bytes));
+            return;
+        }
+        const auto& web = get<frondRadio::palmNet::WebRequest>(request->content);
+        string form;
+        if (web.form && !web.form->empty())
+            form.assign(reinterpret_cast<const char*>(web.form->data()), web.form->size());
+        desktop->Event("palm-net-fetch", to_string(request->id) + "\n" +
+                       to_string(web.responseLimit) + "\n" + (web.form ? "POST" : "GET") + "\n" +
+                       DesktopChannel::Encode(form) + "\n" + web.url);
+    }
+
+    Reply FinishPalmNetPage(frondRadio::palmNet::Gateway& gateway) {
+        auto page = std::move(*palmNetPage);
+        palmNetPage.reset();
+        const auto limit = gateway.ResponseLimit(page.id);
+        if (!limit) return {false, "palm-net", "The Palm.Net request has expired."};
+        const auto image = [&](string_view url) -> std::optional<frondRadio::palmNet::RgbaImage> {
+            for (auto& entry : page.images)
+                if (entry.first == url) return entry.second;
+            return {};
+        };
+        const auto cml = frondRadio::palmNet::HtmlToCml(page.html, page.url, image, *limit - 32);
+        if (!cml) return {gateway.Error(page.id, "The page couldn't be converted."), "palm-net", {}};
+        return {gateway.Complete(page.id, *cml, "application/cml"), "palm-net", {}};
+    }
+
+    Reply ReadPalmNetImage(frondRadio::palmNet::Gateway& gateway, const string& file) {
+        auto& page = *palmNetPage;
+        auto requestedUrl = std::move(page.pendingImages.back());
+        page.pendingImages.pop_back();
+        page.waitingForImage = false;
+        vector<uint8_t> pixels;
+        if (frondPosix::IsAbsolutePath(file) && file.find('\0') == string::npos &&
+            readFile(file, pixels, 4 + 152 * 120 * 4) && pixels.size() >= 4) {
+            const unsigned width = (unsigned(pixels[0]) << 8) | pixels[1];
+            const unsigned height = (unsigned(pixels[2]) << 8) | pixels[3];
+            if (width && height && width <= 152 && height <= 120 && pixels.size() == 4 + width * height * 4) {
+                pixels.erase(pixels.begin(), pixels.begin() + 4);
+                page.images.emplace_back(std::move(requestedUrl),
+                                         frondRadio::palmNet::RgbaImage{width, height, std::move(pixels)});
+            }
+        }
+        if (page.pendingImages.empty()) return FinishPalmNetPage(gateway);
+        return {true, "palm-net", {}};
+    }
+
+    Reply PalmNetResponse(const string& argument, bool mail) {
+        auto* gateway = PalmNetGateway();
+        const auto separator = argument.find('\n');
+        uint64_t id = 0;
+        if (!gateway || separator == string::npos)
+            return {false, "argument", "Palm.Net response requires a request ID."};
+        const auto parsed = from_chars(argument.data(), argument.data() + separator, id);
+        if (parsed.ec != errc{} || parsed.ptr != argument.data() + separator)
+            return {false, "argument", "The Palm.Net request ID is invalid."};
+        const auto limit = gateway->ResponseLimit(id);
+        if (!limit) {
+            if (mail) gateway->MailFinished(id);
+            return {false, "palm-net", "The Palm.Net request has expired."};
+        }
+
+        if (mail) {
+            const auto file = argument.substr(separator + 1);
+            vector<uint8_t> reply;
+            if (file == "error")
+                return {gateway->Error(id, "The mailbox couldn't be opened."), "palm-net", {}};
+            if (!frondPosix::IsAbsolutePath(file) || file.find('\0') != string::npos ||
+                !readFile(file, reply, *limit + frondRadio::palmNet::multiMailCursorSize))
+                return {gateway->Error(id, "The mailbox reply couldn't be read."), "palm-net", {}};
+            return {gateway->CompleteMail(id, std::move(reply)), "palm-net", {}};
+        }
+
+        const auto details = argument.substr(separator + 1);
+        const auto typeEnd = details.find('\n');
+        const auto urlEnd = typeEnd == string::npos ? string::npos : details.find('\n', typeEnd + 1);
+        const bool image = palmNetPage && palmNetPage->id == id && palmNetPage->waitingForImage;
+        if (urlEnd == string::npos) {
+            if (details != "error") return {false, "argument", "The Palm.Net response is incomplete."};
+            if (image) return ReadPalmNetImage(*gateway, {});
+            return {gateway->Error(id, "The web server couldn't be reached."), "palm-net", {}};
+        }
+
+        const auto kind = details.substr(0, typeEnd);
+        const auto file = details.substr(urlEnd + 1);
+        if (image) return ReadPalmNetImage(*gateway, kind == "image" ? file : string{});
+        vector<uint8_t> body;
+        if (!frondPosix::IsAbsolutePath(file) || file.find('\0') != string::npos ||
+            !readFile(file, body, 1024 * 1024))
+            return {gateway->Error(id, "The page couldn't be read."), "palm-net", {}};
+        if (kind == "html") {
+            const auto url = details.substr(typeEnd + 1, urlEnd - typeEnd - 1);
+            string html(body.begin(), body.end());
+            auto images = frondRadio::palmNet::HtmlImageUrls(html, url);
+            const auto originOf = [](string_view value) {
+                const auto schemeEnd = value.find("://");
+                if (schemeEnd == string_view::npos) return string_view{};
+                return value.substr(0, value.find_first_of("/?#", schemeEnd + 3));
+            };
+            const auto origin = originOf(url);
+            images.erase(std::remove_if(images.begin(), images.end(), [&](const string& imageUrl) {
+                return origin.empty() || originOf(imageUrl) != origin;
+            }), images.end());
+            std::reverse(images.begin(), images.end());
+            palmNetPage = PalmNetPage{id, std::move(html), url, std::move(images), {},
+                                     Clock::now() + chrono::seconds(4)};
+            if (palmNetPage->pendingImages.empty()) return FinishPalmNetPage(*gateway);
+            return {true, "palm-net", {}};
+        }
+        if (kind == "text") {
+            const string text(body.begin(), body.end());
+            body = frondRadio::palmNet::EncodeTextDocument("Palm.Net", text);
+        } else if (kind != "cml") {
+            return {gateway->Error(id, "The server returned an unsupported page."), "palm-net", {}};
+        }
+        return {gateway->Complete(id, body, "application/cml"), "palm-net", {}};
+    }
+
+    // Push state changes and wait for the quit reply before leaving.
     void PollDesktop() {
+        PollPalmNet();
         if (Springboard()) StateChanged("camera", lastCamera, CameraFitted() ? hostCamera.State() : "unavailable");
         if (profile->capabilities.microphone) StateChanged("microphone", lastMicrophone, microphone.State());
         StateChanged("serial", lastSerial, SerialDescription());
@@ -2905,9 +3168,65 @@ class Runner {
         else desktop->Reply(save->id, true, "saved", save->snapshotLinked ? "Linked session saved. Keep both external SD backings and their generation files." : "Session saved.");
     }
 
+    static Reply InstallReply(DbInstaller::Result result) {
+        switch (result) {
+            case DbInstaller::Result::success: return {true, "installed", "Application installed."};
+            case DbInstaller::Result::needsReboot:
+                return {true, "needs-reset", "Installed. Reset the Palm to finish installation."};
+            case DbInstaller::Result::failureDbIsCorrupt: return {false, "corrupt", "The Palm database is corrupt."};
+            case DbInstaller::Result::failureNotEnoughMemory:
+                return {false, "memory", "The Palm does not have enough memory."};
+            case DbInstaller::Result::failureDbIsOpen:
+                return {false, "open", "Close this application on the Palm before replacing it."};
+            case DbInstaller::Result::failedCouldNotOverwrite:
+                return {false, "overwrite", "The existing database could not be replaced."};
+            default: return {false, "install", "Application installation failed."};
+        }
+    }
+
+    static Reply RestoreDatabases(const string& manifestPath) {
+        vector<uint8_t> manifest;
+        if (!readFile(manifestPath, manifest) || manifest.back() != '\0')
+            return {false, "read", "Could not read the database restore list."};
+        vector<string> paths;
+        for (auto start = manifest.cbegin(); start != manifest.cend();) {
+            const auto end = find(start, manifest.cend(), '\0');
+            string path(start, end);
+            if (!frondPosix::IsAbsolutePath(path))
+                return {false, "argument", "An absolute database path is required."};
+            paths.push_back(std::move(path));
+            start = end + 1;
+        }
+
+        RestoreDatabaseMemory checkpoint;
+        vector<string> notify;
+        bool needsReset = false;
+        for (const auto& path : paths) {
+            const auto fail = [&](const string& message) -> Reply {
+                const auto leaf = path.substr(path.find_last_of("/\\") + 1);
+                return {false, "rolled-back", leaf + ": " + message + " No databases were restored."};
+            };
+            try {
+                vector<uint8_t> data;
+                if (!readFile(path, data)) return fail("Could not read the database.");
+                auto name = installName(data);
+                const auto result = DbInstaller(data.size(), data.data()).Install();
+                const auto reply = InstallReply(result);
+                if (!reply.ok) return fail(reply.message);
+                if (result == DbInstaller::Result::needsReboot) needsReset = true;
+                else notify.push_back(std::move(name));
+            } catch (const exception& error) {
+                return fail(error.what());
+            }
+        }
+        checkpoint.Commit();
+        for (const auto& name : notify) finishDatabaseInstall(name);
+        return {true, needsReset ? "needs-reset" : "restored", to_string(paths.size())};
+    }
+
     // The desktop commands that call into Palm OS, so run at the guest's event loop.
     static bool GuestCommand(const string& command) {
-        return command == "install" || command == "export" || command == "export-db" || command == "db-list" ||
+        return command == "install" || command == "restore-databases" || command == "export" || command == "export-db" || command == "db-list" ||
                command == "launch-app" || command == "delete-db";
     }
 
@@ -2929,6 +3248,8 @@ class Runner {
     // have answers "unsupported", or reports it absent for the state queries the desktop asks every
     // device.
     Reply DesktopCommand(const string& command, const string& argument) {
+        if (command == "palm-net-response" || command == "palm-net-mail-response")
+            return PalmNetResponse(argument, command == "palm-net-mail-response");
         if (command == "export-portable" || command == "copy-session" || command == "duplicate-session") {
             if (!runtimeCards.Slots())
                 return {false, "unsupported", "This command is for independent cards."};
@@ -2967,7 +3288,7 @@ class Runner {
         }
         if (auto refusal=peripheralRefusal68k(*profile,command,argument); !refusal.empty())
             return {false,"unsupported",refusal};
-        static const char* const fileCommands[] = {"save", "install", "export", "export-db", "input-replay"};
+        static const char* const fileCommands[] = {"save", "install", "restore-databases", "export", "export-db", "input-replay"};
         static const char* const argumentCommands[] = {
             "launch-app",  "delete-db", "db-list", "serial-mode", "irda-mode", "display",   "hold",           "keyboard-attach",
             "keyboard-key", "network-mode", "sound-mode", "speed", "microphone-mode", "usb-mode",
@@ -3039,23 +3360,15 @@ class Runner {
                 return {false, "save", "Could not save device state."};
             return {true, "saved", runtimeCards.HasCards()?"Linked session saved. Keep both external SD backings and their generation files.":"Session saved."};
         }
+        if (command == "restore-databases") {
+            if (!ready) return notReady;
+            return RestoreDatabases(argument);
+        }
         if (command == "install") {
             vector<uint8_t> data;
             if (!readFile(argument, data)) return {false, "read", "Could not read the application database."};
             if (!ready) return {false, "not-ready", "Wait for Palm OS to finish starting, then try again."};
-            switch (installDatabase(data)) {
-                case DbInstaller::Result::success: return {true, "installed", "Application installed."};
-                case DbInstaller::Result::needsReboot:
-                    return {true, "needs-reset", "Installed. Reset the Palm to finish installation."};
-                case DbInstaller::Result::failureDbIsCorrupt: return {false, "corrupt", "The Palm database is corrupt."};
-                case DbInstaller::Result::failureNotEnoughMemory:
-                    return {false, "memory", "The Palm does not have enough memory."};
-                case DbInstaller::Result::failureDbIsOpen:
-                    return {false, "open", "Close this application on the Palm before replacing it."};
-                case DbInstaller::Result::failedCouldNotOverwrite:
-                    return {false, "overwrite", "The existing database could not be replaced."};
-                default: return {false, "install", "Application installation failed."};
-            }
+            return InstallReply(installDatabase(data));
         }
         if (command == "export" || command == "export-db") {
             string destination = argument, database;
@@ -3114,6 +3427,9 @@ class Runner {
             return DeleteReply(EmPalmOS::DeleteDatabaseByName(argument));
         }
         if (command == "reset" || command == "hard-reset") {
+            if (command == "hard-reset") {
+                if (auto* gateway = PalmNetGateway()) gateway->SetMailCursor({});
+            }
             ReleaseInput();
             UsbReplaced();
             irTransport->DeviceReset();
@@ -3156,6 +3472,8 @@ class Runner {
             if (usbSync || (!serialSync && UsbCradle() && usbCradleMode == "off")) {
                 string error;
                 if (!StartUsbCradle("sync", error)) return {false, "usb", error};
+                if (profile->deviceType == deviceTypeClieS300 || profile->deviceType == deviceTypeAcerS11)
+                    return {true, "guest-start", "Select the USB profile and tap HotSync in the Palm HotSync app."};
                 // The MediaQ cradle joins the bus when HotSync starts.
                 syncUsbButtonPressed = bool(MediaQCradle());
                 if (syncUsbButtonPressed) PressHotSync();
@@ -4183,14 +4501,24 @@ class Runner {
 #endif
     }
 
-    // Host capture for the phone's microphone; a call pulls it at 8 kHz while one is up.
+    int16_t PullMicrophone(unsigned rate) {
+        if (micToneHz <= 0) {
+            const auto mic = microphone.Source();
+            return mic.pull(mic.context, AudioInputRoute::internalMic, rate, 1);
+        }
+        micTonePhase += micToneHz / rate;
+        micTonePhase -= std::floor(micTonePhase);
+        return int16_t(std::lround(8192 * std::sin(2 * 3.141592653589793 * micTonePhase)));
+    }
+
     void ServiceMicrophone() {
-        if (!deviceTypeIsTreoPhone5(profile->deviceType)) return;
+        if (!profile->capabilities.microphone) return;
         AudioInputDemand demand;
-        auto* phone = TreoPhone();
-        demand.active = phone && phone->CallVoiceActive();
+        const auto* phone = TreoPhone();
+        const auto* acerDsp = AcerDsp();
+        demand.active = (phone && phone->CallVoiceActive()) || (acerDsp && acerDsp->Recording());
         demand.route = AudioInputRoute::internalMic;
-        demand.rateNumerator = frondRadio::CallVoice::voiceRate;
+        demand.rateNumerator = acerDsp ? EmRegsAcerDSP::RecordRate : frondRadio::CallVoice::voiceRate;
         demand.rateDenominator = 1;
         microphone.Service(demand);
     }
@@ -4490,6 +4818,9 @@ class Runner {
                         case SDLK_F2: key = keyIdHard2; break;
                         case SDLK_F3: key = keyIdHard3; break;
                         case SDLK_F4: key = keyIdHard4; break;
+                        case SDLK_F5:
+                            if (deviceTypeIsPalmVII5(profile->deviceType)) key = keyIdAntenna;
+                            break;
                         case SDLK_UP: key = keyIdUp; break;
                         case SDLK_DOWN: key = keyIdDown; break;
                         case SDLK_ESCAPE: key = keyIdPower; break;
@@ -4614,6 +4945,7 @@ class Runner {
     EmEvent<double, double>::HandleT pwmHandler{0};
     unique_ptr<GdbStub> gdb;
     unique_ptr<DesktopChannel> desktop;
+    optional<PalmNetPage> palmNetPage;
     bool desktopQuit{false};
     // The save when the desktop went away failed; the core exits 1.
     bool saveFailed{false};
@@ -4740,6 +5072,8 @@ bool parseOptions(int argc, char** argv, Options& options) {
             const char* v = value();
             if (!v || !*v) return false;
             options.pa1TracePath = v;
+        } else if (arg == "--trace-ir-remote") {
+            options.irRemoteTrace = true;
         } else if (arg == "--tone-log") {
             options.toneLog = true;
         } else if (arg == "--smooth-lcd") {
@@ -4911,6 +5245,11 @@ int main(int argc, char** argv) {
     }
     if(options.danaView&&!deviceTypeIsDana5(profile->deviceType)) {
         cerr<<"--dana-view requires a Dana"<<endl;return 1;
+    }
+    if (options.irRemoteTrace && (profile->deviceType < deviceTypeClieT600C ||
+                                  profile->deviceType > deviceTypeClieT625C || options.checkOnly)) {
+        cerr << "--trace-ir-remote needs a running T600C, T615C or T625C" << endl;
+        return 2;
     }
     unique_ptr<FILE, decltype(&fclose)> pa1Trace(nullptr, fclose);
     if (options.pa1TracePath) {

@@ -34,8 +34,13 @@ add_library(frond-hub STATIC LinkStore.cpp LinkLines.cpp LinkHub.cpp LinkClient.
 target_link_libraries(frond-hub PUBLIC frond-linkproto Qt6::Network Qt6::Widgets)
 target_include_directories(frond-hub PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 add_library(frond-client STATIC DesktopClient.cpp DanaViewController.cpp GdbRelay.cpp)
-target_link_libraries(frond-client PUBLIC Qt6::Network)
+target_link_libraries(frond-client PUBLIC Qt6::Network PRIVATE Qt6::Gui Qt6::Concurrent)
 target_include_directories(frond-client PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_sources(frond-client PRIVATE QtMailConnection.cpp
+  ${FROND_PREPARED_SOURCE}/src/common/radio/PalmNetMail.cpp
+  ${FROND_PREPARED_SOURCE}/src/common/radio/PalmNetMailHost.cpp
+  ${FROND_PREPARED_SOURCE}/src/common/radio/PalmNetMailMessage.cpp
+  ${FROND_PREPARED_SOURCE}/src/common/radio/PalmNetMultiMail.cpp)
 # Card files edited in place (the storage library through CardStorage.h, the file manager's operations).
 add_library(frond-zaurus-nand STATIC ${FROND_PREPARED_SOURCE}/src/uarm/uarm/spitz_nand_image.cpp)
 target_include_directories(frond-zaurus-nand PUBLIC ${FROND_PREPARED_SOURCE}/src/uarm/uarm)

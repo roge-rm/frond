@@ -82,6 +82,7 @@ void EmRegsMB86189::Load(SavestateLoader<ChunkType>& loader) {
 
     LoadChunkHelper helper(*chunk);
     DoSaveLoad(helper, version);
+    if (gpioWriteHandler) gpioWriteHandler(reg.msppcd);
 
     // An older save has no stick state; the stick starts reset.
     if (backend && version < SAVESTATE_VERSION_BACKEND) backend->Reset();
@@ -98,6 +99,11 @@ void EmRegsMB86189::Load(SavestateLoader<ChunkType>& loader) {
 }
 
 void EmRegsMB86189::SetGpioReadHandler(function<uint8()> handler) { gpioReadHandler = handler; }
+
+void EmRegsMB86189::SetGpioWriteHandler(function<void(uint16)> handler) {
+    gpioWriteHandler = std::move(handler);
+    if (gpioWriteHandler) gpioWriteHandler(reg.msppcd);
+}
 
 template <typename T>
 void EmRegsMB86189::DoSave(T& savestate) {
@@ -200,6 +206,7 @@ void EmRegsMB86189::ResetHostController() {
     reg.mscs = 0x0a05;
     reg.msics &= MSICS_INTEN;
     reg.msppcd = 0;
+    if (gpioWriteHandler) gpioWriteHandler(reg.msppcd);
 
     state = State::idle;
 
@@ -326,7 +333,9 @@ void EmRegsMB86189::RunReadTpc(uint8 tpcId) {
     if (!backend->Present()) return;
 
     const uint32 size = GetTransferSize();
-    if (size > sizeof(backendReadBuffer) || !backend->TpcRead(tpcId, backendReadBuffer, size)) {
+    // A host can take just the first word of a page, as Acer's slot driver does.
+    const uint32 readSize = tpcId == TPC_READ_LONG_DATA ? sizeof(backendReadBuffer) : size;
+    if (size > sizeof(backendReadBuffer) || !backend->TpcRead(tpcId, backendReadBuffer, readSize)) {
         backend->SetInterrupt(STICK_ERR);
         RaiseIrq(IRQ_SIF);
         return;
@@ -534,6 +543,7 @@ void EmRegsMB86189::msppcdWrite(emuptr address, int size, uint32 value) {
 #endif
 
     compositeRegisterWrite(baseAddress + OFFSET_MSPPCD, address, size, value, reg.msppcd);
+    if (gpioWriteHandler) gpioWriteHandler(reg.msppcd);
 }
 
 uint32 EmRegsMB86189::stubRead(emuptr address, int size) {

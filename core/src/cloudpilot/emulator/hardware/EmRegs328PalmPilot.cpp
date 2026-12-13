@@ -288,10 +288,12 @@ void EmRegs328PalmPilot::SetGordonIRQ(bool asserted) {
     UpdateInterrupts();
 }
 
-// The Palm III (Rocky board ID). Other 328 boards are left as they were.
+// The Palm III and Palm VII use PE7 to start the board ID check.
 bool EmRegs328PalmPilot::RunsIdDetect() {
-    if (fIdDetect < 0 && gSession)
-        fIdDetect = gSession->GetDevice().HardwareID() == hwrMiscFlagIDRocky ? 1 : 0;
+    if (fIdDetect < 0 && gSession) {
+        const auto id = gSession->GetDevice().HardwareID();
+        fIdDetect = id == hwrMiscFlagIDRocky || id == hwrMiscFlagIDJerry;
+    }
     return fIdDetect == 1;
 }
 

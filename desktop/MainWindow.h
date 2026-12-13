@@ -335,6 +335,7 @@ class MainWindow : public QMainWindow {
         QString current;
         QStringList failed, zips;
         int done{0};
+        bool restoreNeedsReset{false};
         std::shared_ptr<QTemporaryDir> temp;
     } internalJob;
     // Back up… and Restore… on a Palm: waiting for the database list, then what the job needs afterwards.

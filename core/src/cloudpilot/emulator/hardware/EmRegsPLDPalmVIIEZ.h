@@ -20,16 +20,22 @@
 
 class SessionFile;
 
+class EmMobitexLink;
+
 class EmRegsPLDPalmVIIEZ : public EmRegs, public EmHALHandler {
    public:
-    EmRegsPLDPalmVIIEZ(void);
+    explicit EmRegsPLDPalmVIIEZ(EmMobitexLink& mobitex);
     virtual ~EmRegsPLDPalmVIIEZ(void);
 
     virtual void Initialize(void);
     virtual void Reset(Bool hardwareReset);
     virtual void Dispose(void);
+    void Save(Savestate<ChunkType>& savestate) override;
+    void Save(SavestateProbe<ChunkType>& savestate) override;
+    void Load(SavestateLoader<ChunkType>& loader) override;
 
-    virtual Bool GetSerialPortOn(int uartNum);
+    Bool GetLineDriverState(EmUARTDeviceType type) override;
+    EmUARTDeviceType GetUARTDevice(int uartNum) override;
 
     virtual void SetSubBankHandlers(void);
     virtual uint8* GetRealAddress(emuptr address);
@@ -37,11 +43,17 @@ class EmRegsPLDPalmVIIEZ : public EmRegs, public EmHALHandler {
     virtual uint32 GetAddressRange(void);
 
    protected:
+    void mobitexWrite(emuptr address, int size, uint32 value);
+    uint32 mobitexReadyRead(emuptr address, int size);
     void rs232ShdnWrite(emuptr address, int size, uint32 value);
     uint32 iXtrnl2Read(emuptr address, int size);
 
    private:
+    template <typename State>
+    void SavePld(State& savestate);
+
     EmProxyHwrJerryPLDType fRegs;
+    EmMobitexLink& mobitex;
 };
 
 #endif /* EmRegsPLDPalmVIIEZ_h */

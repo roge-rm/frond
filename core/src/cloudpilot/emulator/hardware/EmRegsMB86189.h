@@ -23,6 +23,7 @@ class EmRegsMB86189 : public EmRegs, public EmHALHandler {
     void Load(SavestateLoader<ChunkType>&) override;
 
     void SetGpioReadHandler(function<uint8()> handler);
+    void SetGpioWriteHandler(function<void(uint16)> handler);
 
     uint8* GetRealAddress(emuptr address) override;
     emuptr GetAddressStart(void) override;
@@ -100,7 +101,7 @@ class EmRegsMB86189 : public EmRegs, public EmHALHandler {
 
    private:
     emuptr baseAddress;
-    Registers reg;
+    Registers reg{};
 
     uint8 irqStat{0};
     MemoryStick memoryStick;
@@ -118,6 +119,7 @@ class EmRegsMB86189 : public EmRegs, public EmHALHandler {
     uint32 readBufferIndex{0};
 
     function<uint8()> gpioReadHandler{[]() { return 0; }};
+    function<void(uint16)> gpioWriteHandler;
 
    private:
     EmRegsMB86189(const EmRegsMB86189&) = delete;
