@@ -629,20 +629,120 @@ void A32AddressSpace::InstallCompiled(bool wait) {
 #endif
 }
 
+// Frond: the lite cost model's parts of the thunks (A32::UserConfig::frond_cost_lite), as the x64 ones. Both run
+// with the hint in X8, the address (MVA with frond_fcse_mva) in W16 and the block's guard in the top half of X17.
+
+// The page's entry in W3, from the table at offset; to fail unless it holds the page. Uses X0 and X1.
+static void FrondLitePage(oaknut::CodeGenerator& code, u32 offset, oaknut::Label& fail) {
+    using namespace oaknut::util;
+    code.UBFX(W0, W16, 12, 10);
+    code.MOV(X1, offset);
+    code.ADD(X1, X8, X1);
+    code.LDR(W3, X1, X0, LSL, 2);
+    code.EOR(W1, W3, W16);
+    code.LSR(W1, W1, 12);
+    code.CBNZ(W1, fail);
+}
+
+// In a charged run (runBase real), the charge in the entry's bits 2-11 comes off Xticks when it stays above the
+// block's guard, as the callback's charge would leave the run going; to fail otherwise. To free when the entry has
+// no charge, to done when it took one. Uses X1, X4, X5 and X6.
+static void FrondLiteCharge(oaknut::CodeGenerator& code, oaknut::Label& fail, oaknut::Label& free, oaknut::Label& done) {
+    using namespace oaknut::util;
+    code.LDR(X4, X8, 12304);
+    code.MOV(X1, u64(INT64_MAX / 4));
+    code.CMP(X4, X1);
+    code.B(GE, fail);
+    code.UBFX(W1, W3, 2, 10);
+    code.CBZ(W1, free);
+    code.SUB(X5, Xticks, X1);
+    code.LSR(X6, X17, 32);
+    code.CMP(X5, X6);
+    code.B(LE, fail);
+    code.MOV(Xticks, X5);
+    code.B(done);
+}
+
+// Looks the address's line up through the way index (32 x 32 lines): to found with the line's address in
+// X5 + X0 * 4, to missing when it isn't cached, to fail without a state or index. Uses X0-X2, X5-X7 and X9.
+static void FrondLiteFind(oaknut::CodeGenerator& code, oaknut::Label& found, oaknut::Label& missing, oaknut::Label& fail) {
+    using namespace oaknut::util;
+    oaknut::Label scan;
+    code.MOV(X1, 40992);
+    code.LDR(X5, X8, X1);
+    code.CBZ(X5, fail);
+    code.MOV(X1, 41000);
+    code.LDR(X6, X8, X1);
+    code.CBZ(X6, fail);
+    code.LSR(W0, W16, 10);
+    code.EOR(W0, W0, W16, LSR, 15);
+    code.EOR(W0, W0, W16, LSR, 21);
+    code.UBFX(W1, W16, 5, 5);
+    code.UBFIZ(W0, W0, 5, 5);
+    code.ORR(W0, W0, W1);
+    code.LDR(X6, X6, X0, LSL, 3);
+    code.LSR(W7, W16, 5);
+    code.ORR(W7, W7, 0x80000000);
+    code.LSL(W1, W1, 5);
+    code.MOV(W9, 0x87ffffff);
+    code.l(scan);
+    code.CBZ(X6, missing);
+    code.RBIT(X0, X6);
+    code.CLZ(X0, X0);
+    code.ADD(W0, W0, W1);
+    code.LDR(W2, X5, X0, LSL, 2);
+    code.AND(W2, W2, W9);
+    code.CMP(W2, W7);
+    code.B(EQ, found);
+    code.SUB(X2, X6, 1);
+    code.AND(X6, X6, X2);
+    code.B(scan);
+}
+
+// The store thunk's check that the store's page takes it: mapped writable (frond_write_page_table), or read-only
+// with a store word mask (frond_hint_write_words) that has the store's word clear and mapped for loads. To fail
+// otherwise. Uses X0, X1 and X6.
+static void FrondThunkStoreAllowed(oaknut::CodeGenerator& code, const A32::UserConfig& conf, oaknut::Label& fail) {
+    using namespace oaknut::util;
+    const bool masks = conf.frond_hint_write_words && conf.frond_read_page_table && !conf.fastmem_pointer;
+    oaknut::Label writable;
+    code.LSR(W0, W16, 12);
+    code.MOV(X1, mcl::bit_cast<u64>(conf.frond_write_page_table));
+    code.LDR(X1, X1, X0, LSL, 3);
+    if (!masks) {
+        code.CBZ(X1, fail);
+        return;
+    }
+    code.CBNZ(X1, writable);
+    code.MOV(X1, mcl::bit_cast<u64>(conf.frond_hint_write_words));
+    code.LDR(X1, X1, X0, LSL, 3);
+    code.CBZ(X1, fail);
+    code.UBFX(W6, W16, 8, 4);
+    code.LDR(X1, X1, X6, LSL, 3);
+    code.LSR(W6, W16, 2);
+    code.LSR(X1, X1, X6);
+    code.TBNZ(X1, 0, fail);
+    code.LDR(X1, Xpagetable, X0, LSL, 3);
+    code.CBZ(X1, fail);
+    code.l(writable);
+}
+
 // Frond: the write buffer store thunk (A32::UserConfig::frond_cost_hint's page, state and index). Called with
 // BL from a store whose hint entries missed, with the address in W16 and the block's cycles through the
-// store in X17, it runs the XScale write buffer model's store (Frond's cpuPrvBufferedStore) when the store's
+// store in W17 (its guard in the top half), it runs the XScale write buffer model's store (Frond's cpuPrvBufferedStore) when the store's
 // page is noted there, is mapped writable (frond_write_page_table), the run joins (runBase is real, Xticks at
 // most budget), the line isn't in the data cache and the store doesn't stall: the store joins an entry or
 // takes one, and the join entries follow, as the callback would leave them. Returns W16 0 when it did, 1
-// (nothing changed) for the callback to do it. Keeps every register but X16 and X17.
+// (nothing changed) for the callback to do it. With the lite model it charges the page's charge from Xticks
+// instead and marks a cached write-back line's half dirty (as GenFrondStoreThunk on x64). Keeps every register
+// but X16, X17 and Xticks.
 static void* EmitFrondStoreThunk(oaknut::CodeGenerator& code, const A32::UserConfig& conf) {
     using namespace oaknut::util;
     // With frond_fcse_mva blocks pass it the MVA, by which its page entries and the store table are kept.
     if (!conf.frond_cost_hint || !conf.enable_cycle_counting || !conf.frond_write_page_table) return nullptr;
 
     void* target = code.xptr<void*>();
-    oaknut::Label fail, done, out, buffered, scan, new_entry, no_old;
+    oaknut::Label fail, done, out, buffered, scan, new_entry, no_old, lite;
     code.STP(X0, X1, SP, PRE_INDEXED, -80);
     code.STP(X2, X3, SP, 16);
     code.STP(X4, X5, SP, 32);
@@ -650,10 +750,9 @@ static void* EmitFrondStoreThunk(oaknut::CodeGenerator& code, const A32::UserCon
     code.STP(X8, X9, SP, 64);
 
     code.MOV(X8, mcl::bit_cast<u64>(conf.frond_cost_hint));
-    // Not with the lite model (frond_cost_lite), whose page entries hold charges: the callback does those.
     code.MOV(X1, 41016);
     code.LDR(W1, X8, X1);
-    code.CBNZ(W1, fail);
+    code.CBNZ(W1, lite);
     // The page entry: the page, then policy (bits 0-1) and drain (bits 2-11), in W3.
     code.UBFX(W0, W16, 12, 10);
     code.MOV(X1, 36896);
@@ -664,11 +763,8 @@ static void* EmitFrondStoreThunk(oaknut::CodeGenerator& code, const A32::UserCon
     code.CBNZ(W1, fail);
     code.AND(W2, W3, 3);
     code.CBZ(W2, fail);
-    // Mapped writable.
-    code.LSR(W0, W16, 12);
-    code.MOV(X1, mcl::bit_cast<u64>(conf.frond_write_page_table));
-    code.LDR(X1, X1, X0, LSL, 3);
-    code.CBZ(X1, fail);
+    // Mapped writable, or allowed by a store word mask.
+    FrondThunkStoreAllowed(code, conf, fail);
     // now = runBase - cycles left + pending + through, in X4.
     code.LDR(X1, X8, 12312);
     code.CMP(Xticks, X1);
@@ -680,7 +776,7 @@ static void* EmitFrondStoreThunk(oaknut::CodeGenerator& code, const A32::UserCon
     code.SUB(X4, X4, Xticks);
     code.LDR(X1, X8, 12288);
     code.ADD(X4, X4, X1);
-    code.ADD(X4, X4, X17);
+    code.ADD(X4, X4, W17, UXTW);
     // The data cache state in X5.
     code.MOV(X1, 40992);
     code.ADD(X1, X8, X1);
@@ -799,10 +895,103 @@ static void* EmitFrondStoreThunk(oaknut::CodeGenerator& code, const A32::UserCon
     code.AND(W9, W16, 0xfffffff0);
     code.STR(W9, X0, X2, LSL, 2);
     code.STR(X6, X1, X2, LSL, 3);
+    code.B(done);
+
+    // The lite model: the page's charge on an uncached or buffered page; on a write-back page the store's half
+    // goes dirty when its line is cached, and nothing else changes either way.
+    {
+        oaknut::Label free, found;
+        code.l(lite);
+        FrondLitePage(code, 36896, fail);
+        FrondThunkStoreAllowed(code, conf, fail);
+        FrondLiteCharge(code, fail, free, done);
+        code.l(free);
+        code.AND(W2, W3, 3);
+        code.CMP(W2, 3);
+        code.B(NE, done);
+        FrondLiteFind(code, found, done, fail);
+        code.l(found);
+        code.UBFX(W1, W16, 4, 1);
+        code.MOV(W6, 1u << 29);
+        code.LSL(W6, W6, W1);
+        code.LDR(W7, X5, X0, LSL, 2);
+        code.ORR(W7, W7, W6);
+        code.STR(W7, X5, X0, LSL, 2);
+        code.UBFX(W1, W16, 4, 11);
+        code.AND(W2, W16, 0xfffffff0);
+        code.MOV(X6, 4096);
+        code.ADD(X6, X8, X6);
+        code.STR(W2, X6, X1, LSL, 2);
+    }
 
     code.l(done);
     // thunkHits
     code.MOV(X1, 41008);
+    code.ADD(X1, X8, X1);
+    code.LDR(X0, X1);
+    code.ADD(X0, X0, 1);
+    code.STR(X0, X1);
+    code.MOV(W16, WZR);
+    code.B(out);
+    code.l(fail);
+    code.MOV(W16, 1);
+    code.l(out);
+    code.LDP(X8, X9, SP, 64);
+    code.LDP(X6, X7, SP, 48);
+    code.LDP(X4, X5, SP, 32);
+    code.LDP(X2, X3, SP, 16);
+    code.LDP(X0, X1, SP, POST_INDEXED, 80);
+    code.RET();
+    return target;
+}
+
+// Frond: the lite cost model's load thunk (A32::UserConfig::frond_cost_lite), as GenFrondLoadThunk on x64. Called
+// with BL from a load whose hint entry missed, with the address in W16 and the block's guard in the top half of
+// X17: on a page noted in the load pages and mapped, in a charged run, an uncached or buffered page's charge
+// comes off Xticks (FrondLiteCharge), and a cached page's line found through the way index goes into the load
+// entries, a hit at no charge. Returns W16 0 when it did, 1 (nothing changed) for the callback to do it: a miss
+// fills there. Keeps every register but X16, X17 and Xticks.
+static void* EmitFrondLoadThunk(oaknut::CodeGenerator& code, const A32::UserConfig& conf) {
+    using namespace oaknut::util;
+    if (!conf.frond_cost_hint || !conf.frond_cost_lite || !conf.enable_cycle_counting || !conf.frond_read_page_table || !conf.frond_write_page_table) return nullptr;
+
+    void* target = code.xptr<void*>();
+    oaknut::Label fail, done, out, free, cached, found;
+    code.STP(X0, X1, SP, PRE_INDEXED, -80);
+    code.STP(X2, X3, SP, 16);
+    code.STP(X4, X5, SP, 32);
+    code.STP(X6, X7, SP, 48);
+    code.STP(X8, X9, SP, 64);
+
+    code.MOV(X8, mcl::bit_cast<u64>(conf.frond_cost_hint));
+    code.MOV(X1, 41016);
+    code.LDR(W1, X8, X1);
+    code.CBZ(W1, fail);
+    FrondLitePage(code, 41024, fail);
+    // Mapped (frond_read_page_table, in Xpagetable).
+    code.LSR(W0, W16, 12);
+    code.LDR(X1, Xpagetable, X0, LSL, 3);
+    code.CBZ(X1, fail);
+    code.AND(W2, W3, 3);
+    code.CMP(W2, 2);
+    code.B(HS, cached);
+    FrondLiteCharge(code, fail, free, done);
+    code.l(free);
+    code.B(done);
+    code.l(cached);
+    code.LDR(X4, X8, 12304);
+    code.MOV(X1, u64(INT64_MAX / 4));
+    code.CMP(X4, X1);
+    code.B(GE, fail);
+    FrondLiteFind(code, found, fail, fail);
+    code.l(found);
+    code.UBFX(W1, W16, 5, 10);
+    code.AND(W2, W16, 0xffffffe0);
+    code.STR(W2, X8, X1, LSL, 2);
+
+    code.l(done);
+    // load thunk hits
+    code.MOV(X1, 45120);
     code.ADD(X1, X8, X1);
     code.LDR(X0, X1);
     code.ADD(X0, X0, 1);
@@ -862,6 +1051,7 @@ void A32AddressSpace::EmitPrelude() {
         // Padded to 16 bytes so the prelude's later alignments fall as they would without it.
         const std::ptrdiff_t before = code.offset();
         prelude_info.frond_store_thunk = EmitFrondStoreThunk(code, conf);
+        prelude_info.frond_load_thunk = EmitFrondLoadThunk(code, conf);
         if (code.offset() != before) {
             while ((code.offset() - before) % 16)
                 code.BRK(0);
@@ -1103,6 +1293,9 @@ EmitConfig A32AddressSpace::GetEmitConfig() {
         .frond_cost_hint_entries = conf.frond_cost_hint_entries,
         .frond_cost_hint_on = conf.frond_cost_hint_on,
         .frond_store_thunk = prelude_info.frond_store_thunk != nullptr,
+        .frond_cost_lite = conf.frond_cost_lite,
+        .frond_load_thunk = prelude_info.frond_load_thunk != nullptr,
+        .frond_hint_write_words = conf.frond_read_page_table && conf.frond_write_page_table && !conf.fastmem_pointer ? conf.frond_hint_write_words : nullptr,
         .frond_ticks_now = &ticks_now,
         .frond_split_page_tables = conf.frond_read_page_table && conf.frond_write_page_table,
         .frond_split_write_table = conf.fastmem_pointer ? mcl::bit_cast<u64>(conf.frond_write_page_table) : 0,

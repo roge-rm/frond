@@ -81,6 +81,7 @@ enum class LinkTarget {
     InterpreterFallback,
     FrondPageGuardExit,
     FrondStoreThunk,
+    FrondLoadThunk,
     ExceptionRaised,
     InstructionSynchronizationBarrierRaised,
     InstructionCacheOperationRaised,
@@ -150,6 +151,13 @@ struct EmitConfig {
     const bool* frond_cost_hint_on = nullptr;
     // Frond: the write buffer store thunk is in the prelude (A32AddressSpace::EmitFrondStoreThunk).
     bool frond_store_thunk = false;
+    // Frond: the lite cost model (A32::UserConfig::frond_cost_lite) and its load thunk in the prelude
+    // (A32AddressSpace::EmitFrondLoadThunk).
+    const bool* frond_cost_lite = nullptr;
+    bool frond_load_thunk = false;
+    // Frond: A32::UserConfig::frond_hint_write_words, with split page tables; a store it lets through goes to the
+    // load table's page.
+    const std::uint64_t* const* frond_hint_write_words = nullptr;
     // Frond: where Xticks is stored for Jit::TicksRemainingNow before a callback that reads it.
     s64* frond_ticks_now = nullptr;
     // Frond: separate absolute-offset tables for loads and stores, A32 only.

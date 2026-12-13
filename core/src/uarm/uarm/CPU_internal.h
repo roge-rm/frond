@@ -284,6 +284,13 @@ static_assert(offsetof(cost::DataCacheState, line) == 0 && offsetof(cost::DataCa
 static_assert(uint8_t(cost::Policy::buffered) == 1 && uint8_t(cost::Policy::writeThrough) == 2 &&
               uint8_t(cost::Policy::writeBack) == 3);
 
+// The data cache way index (cost::CacheWayIndex) on the hosts where it pays: x86-64 Linux and Android arm64.
+// FROND_WAY_INDEX adds it on arm64 Linux, for the arm64 jit-differential build (the JIT thunks need it).
+#if (defined(__x86_64__) && defined(__linux__) && !defined(__ANDROID__)) || \
+    (defined(__aarch64__) && (defined(__ANDROID__) || defined(FROND_WAY_INDEX)))
+#define FROND_CACHE_WAY_INDEX 1
+#endif
+
 struct ArmCpu {
     uint64_t exceptionSequence;
     ArmCpuModel model;
@@ -321,8 +328,7 @@ struct ArmCpu {
     uint32_t liteFlashLoad;  // the lite model's uncached flash load, bus wait included (cost::liteFlashLoadWait)
     cost::DataCacheState dcache;
     bool arm710Cost;
-#if (defined(__x86_64__) && defined(__linux__) && !defined(__ANDROID__)) || \
-    (defined(__aarch64__) && defined(__ANDROID__))
+#ifdef FROND_CACHE_WAY_INDEX
     cost::CacheWayIndex dcacheIndex;
 #endif
     uint8_t dcacheHint[32];  // the way each set hit last, looked at first; not saved
