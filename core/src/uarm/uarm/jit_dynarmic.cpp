@@ -1590,6 +1590,13 @@ struct Env final : public A32::UserCallbacks {
         byHost.erase(it);
     }
 
+    // XScale: CheckPage suspends and parks the running slot's unmapped pages as on the ARM920T. FROND_JIT_XSCALE_RUN_SUSPEND=0
+    // drops them instead.
+    static bool XscaleRunSuspendOn() {
+        static const bool on = KeepEnv("FROND_JIT_XSCALE_RUN_SUSPEND", true);
+        return on;
+    }
+
     // One page's mapping check: a page whose mapping moved is listed in moved, to be dropped. ARM920T Fast
     // blocks: a page of another PID's slot (with a tag), or of the running PID's slot now unmapped, is suspended
     // instead, dropping only blocks run at its MVA, which any PID can reach. Suspended pages wait at their guard;
@@ -1600,8 +1607,9 @@ struct Env final : public A32::UserCallbacks {
         stats.mapPagesChecked++;
         uint32_t access;
         // ARM920T and XScale under the FCSE: the walk that gave the page its mapping, for Park.
+        const bool runSuspend = arm920 || (xscaleFcse && XscaleRunSuspendOn());
         const bool parkable =
-            (arm920 || xscaleFcse) && fcse && !lineBound && !c.suspended && c.walk.n && c.walk.n != 0xff;
+            runSuspend && fcse && !lineBound && !c.suspended && c.walk.n && c.walk.n != 0xff;
         MmuCodeWalkMemo before;
         if (parkable) before = c.walk;
         const uint32_t pa = CodePa(PageOf(page), c, access);
@@ -1632,7 +1640,7 @@ struct Env final : public A32::UserCallbacks {
         // its guard is on for the running tag at once.
         const uint32_t slot = page >> 13;
         const bool away = slot != cpuGetPid(cpu) >> 25;
-        if (fcse && !lineBound && slot && pidTags[slot] && (away || ((arm920 || xscaleFcse) && pa == ~0u))) {
+        if (fcse && !lineBound && slot && pidTags[slot] && (away || (runSuspend && pa == ~0u))) {
             stats.suspends++;
             Suspend(page, c);
             c.noted = false;
