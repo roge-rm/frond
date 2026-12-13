@@ -261,6 +261,12 @@ struct CostJitHint {
     cost::DataCacheState *state;
     const cost::CacheWayIndex *index;
     uint64_t thunkHits;  // stores the thunk took, never reset (cpuJitStoreThunkHits)
+    // The lite model (A32::UserConfig::frond_cost_lite): set while it's on with the hint; the load thunk's pages
+    // (va & ~0xfff, policy, an uncached or buffered load's charge << 2); loads the load thunk took, never reset.
+    uint32_t lite;
+    uint32_t pad2;
+    uint32_t loadPage[1024];
+    uint64_t loadThunkHits;
 };
 static_assert(offsetof(CostJitHint, store) == 1024 * 4 && offsetof(CostJitHint, pending) == 3072 * 4 &&
               offsetof(CostJitHint, halted) == 12296 && offsetof(CostJitHint, inBlock) == 12300 &&
@@ -268,7 +274,8 @@ static_assert(offsetof(CostJitHint, store) == 1024 * 4 && offsetof(CostJitHint, 
               offsetof(CostJitHint, budget) == 12312 && offsetof(CostJitHint, join) == 12320 &&
               offsetof(CostJitHint, joinStart) == 20512 && offsetof(CostJitHint, page) == 36896 &&
               offsetof(CostJitHint, state) == 40992 && offsetof(CostJitHint, index) == 41000 &&
-              offsetof(CostJitHint, thunkHits) == 41008);
+              offsetof(CostJitHint, thunkHits) == 41008 && offsetof(CostJitHint, lite) == 41016 &&
+              offsetof(CostJitHint, loadPage) == 41024 && offsetof(CostJitHint, loadThunkHits) == 45120);
 // The data cache model fields the store thunk reads and writes (A32::UserConfig::frond_cost_hint).
 static_assert(offsetof(cost::DataCacheState, line) == 0 && offsetof(cost::DataCacheState, bufferNext) == 4132 &&
               offsetof(cost::DataCacheState, busFreeAt) == 4136 && offsetof(cost::DataCacheState, bufferBlock) == 4144 &&
@@ -299,6 +306,9 @@ struct ArmCpu {
     // model's bus time. regionCharge and cacheCosts are in core clocks at costClocks. paceCost is a 68k op.
     bool costMemory;
     bool costMemoryAsked;  // cpuSetCostModel's memory
+    // The lite memory model (cpuSetCostLite): asked for by the machine, asked for without the JIT too (tests),
+    // and charging now (with costMemory).
+    bool costLiteAsked, costLiteExact, costLite;
     bool costJitMemory;    // Fast charges memory too (Original speed, cpuSetJitMemoryCost)
     bool costInJitRun;     // a JIT run is in progress: the data cache model's time adds jitRanNow
     uint8_t costCore;

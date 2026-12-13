@@ -650,6 +650,10 @@ static void* EmitFrondStoreThunk(oaknut::CodeGenerator& code, const A32::UserCon
     code.STP(X8, X9, SP, 64);
 
     code.MOV(X8, mcl::bit_cast<u64>(conf.frond_cost_hint));
+    // Not with the lite model (frond_cost_lite), whose page entries hold charges: the callback does those.
+    code.MOV(X1, 41016);
+    code.LDR(W1, X8, X1);
+    code.CBNZ(W1, fail);
     // The page entry: the page, then policy (bits 0-1) and drain (bits 2-11), in W3.
     code.UBFX(W0, W16, 12, 10);
     code.MOV(X1, 36896);

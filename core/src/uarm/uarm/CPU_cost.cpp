@@ -12,7 +12,7 @@ static void cpuPrvJoinClear(struct ArmCpu *cpu) {
 
 // Empties the store thunk's pages (an entry holds the next index's page).
 static void cpuPrvHintPagesClear(struct ArmCpu *cpu) {
-    for (uint32_t i = 0; i < 1024; i++) cpu->jitHint.page[i] = ((i + 1) & 1023) << 12;
+    for (uint32_t i = 0; i < 1024; i++) cpu->jitHint.page[i] = cpu->jitHint.loadPage[i] = ((i + 1) & 1023) << 12;
 }
 
 static void cpuPrvHintClear(struct ArmCpu *cpu) {
@@ -124,6 +124,8 @@ static FORCE_INLINE uint32_t cpuPrvEvictedLine(uint32_t l) { return (l & cost::k
 
 uint64_t cpuJitStoreThunkHits(const struct ArmCpu *cpu) { return cpu->jitHint.thunkHits; }
 
+uint64_t cpuJitLoadThunkHits(const struct ArmCpu *cpu) { return cpu->jitHint.loadThunkHits; }
+
 void cpuCostHintClear(struct ArmCpu *cpu) {
     if (cpu->costJitHint) cpuPrvHintClear(cpu);
 }
@@ -143,6 +145,7 @@ void cpuJitCostHintDropPage(struct ArmCpu *cpu, uint32_t page) {
     }
     const uint32_t i = (page >> 12) & 1023;
     if (!((h.page[i] ^ page) >> 12)) h.page[i] = ((i + 1) & 1023) << 12;
+    if (!((h.loadPage[i] ^ page) >> 12)) h.loadPage[i] = ((i + 1) & 1023) << 12;
 }
 
 const uint32_t *cpuJitCostHint(struct ArmCpu *cpu) { return cpu->jitHint.load; }
@@ -259,6 +262,62 @@ static FORCE_INLINE uint32_t cpuPrvCachedLoad(struct ArmCpu *cpu, cost::Core cor
     return cpuPrvCacheStall(cpu, core, e, k, cpuPrvCostNow(cpu));
 }
 
+// Notes a page for the JIT's lite thunks: its policy (write-allocate as write-back, which only loads use) and
+// the access's fixed charge.
+static FORCE_INLINE void cpuPrvLitePage(struct ArmCpu *cpu, uint32_t va, cost::Policy p, uint32_t charge, bool write) {
+    if (!cpu->costJitHint || charge >= 1024) return;
+    const uint32_t policy = p > cost::Policy::writeBack ? uint32_t(cost::Policy::writeBack) : uint32_t(p);
+    uint32_t &slot = (write ? cpu->jitHint.page : cpu->jitHint.loadPage)[(va >> 12) & 1023];
+    slot = (va & ~0xfffu) | charge << 2 | policy;
+}
+
+// The lite model's charge for a load or store on an SDRAM, SRAM or flash page (cpuSetCostLite). Uncached and
+// buffered pages take the access's fixed charge. Cached loads look the line up: a hit costs nothing, a miss
+// takes the next victim and charges the fill and the victim's dirty halves written back. Stores on cached pages
+// cost nothing and mark a line they find dirty (write-through ones change nothing); only a write-allocate store
+// fills. No write buffer or bus timing.
+static void cpuPrvLiteAccess(struct ArmCpu *cpu, uint32_t va, uint8_t info, bool write, cost::Region region) {
+    const cost::Core core = cost::Core(cpu->costCore);
+    const struct ArmMmu *mmu = cpu->memorySystem.mmu;
+    const cost::Policy p = cost::policyOf(core, mmu->transTablPA != MMU_DISABLED_TTP, mmu->dcOn, info & 1, info & 2,
+                                          info & 4);
+    const cost::CacheCosts &k = cpu->cacheCosts[region == cost::sram ? 1 : region == cost::flash ? 2 : 0];
+    uint32_t charge = 0;
+    if (!cost::policyCached(p)) {
+        charge = !write ? k.uncachedLoad : p == cost::Policy::buffered ? 0 : k.uncachedStore;
+        cpuPrvLitePage(cpu, va, p, charge, write);
+    } else if (write && p == cost::Policy::writeThrough) {
+        cpuPrvLitePage(cpu, va, p, 0, true);
+    } else {
+        cost::DataCacheState &s = cpu->dcache;
+        const cost::CacheGeometry &g = cost::cacheGeometry(core);
+        const unsigned set = (va >> 5) & ((1u << g.setBits) - 1);
+        uint32_t *base = s.line + set * g.ways, *line = &base[cpu->dcacheHint[set] & (g.ways - 1)];
+        if (!cpuPrvLineMatches(*line, va)) {
+            auto *index = cpuPrvCacheIndex(cpu);
+            const int way = cost::detail::findWay(s, g, va, index);
+            if (way >= 0) {
+                cpu->dcacheHint[set] = uint8_t(way);
+                line = &base[way];
+            } else if (write && p != cost::Policy::writeBackAllocate) {
+                line = nullptr;
+            } else {
+                cost::CacheEvents e;
+                line = &cost::detail::allocate(s, g, va, true, e, index);
+                cpu->dcacheHint[set] = uint8_t(line - base);
+                charge = k.fill + e.writebacks * k.writeback;
+                if (cpu->costJitHint && e.evicted) cpuPrvHintDrop(cpu, cpuPrvEvictedLine(e.evicted), true);
+            }
+        }
+        if (line) {
+            if (write) *line |= (va & 16) ? cost::kLineDirtyHigh : cost::kLineDirtyLow;
+            if (cpu->costJitHint) cpuPrvHintNote(cpu, va, p, *line);
+        }
+        if (!write || p != cost::Policy::writeBackAllocate) cpuPrvLitePage(cpu, va, p, 0, write);
+    }
+    if (!cpu->modePace) cpu->jitHint.pending += charge;
+}
+
 // One load or store's charge: the data cache model's for SDRAM, SRAM and flash, the region charge for the
 // rest. info is the page's (cpuPrvCostInfo). Only inside a batch: accesses from outside one (host reads,
 // injected call setup) neither change the model nor charge. PACE's accesses change it without a charge,
@@ -270,6 +329,9 @@ __attribute__((noinline)) void cpuPrvCostAccess(struct ArmCpu *cpu, uint32_t va,
     uint32_t charge;
     if (!cost::regionCached(region)) {
         charge = cpu->regionCharge[region][write];
+    } else if (cpu->costLite) {
+        cpuPrvLiteAccess(cpu, va, info, write, region);
+        return;
     } else {
         const struct ArmMmu *mmu = cpu->memorySystem.mmu;
         const cost::Policy p = cost::policyOf(core, mmu->transTablPA != MMU_DISABLED_TTP, mmu->dcOn, info & 1,
@@ -495,8 +557,34 @@ static void cpuPrvSetCostMemory(struct ArmCpu *cpu) {
 #endif
     // Not on the PXA310: its generated code has no hint check, so every access goes to the callbacks.
     const bool hint = cpu->costMemory && fast && cpu->model != ArmCpuModel::pxa310;
-    if (hint && !cpu->costJitHint) cpuPrvHintClear(cpu);
+    const cost::Core core = cost::Core(cpu->costCore);
+    const bool lite = cpu->costMemory && cpu->costLiteAsked && (fast || cpu->costLiteExact) &&
+                      (core == cost::Core::pxa25x || core == cost::Core::pxa27x);
+    // The hint's entries mean the same in both models, but the full model's store pages and joins don't.
+    if (hint && (!cpu->costJitHint || lite != cpu->costLite)) cpuPrvHintClear(cpu);
     cpu->costJitHint = hint;
+    cpu->costLite = lite;
+    cpu->jitHint.lite = lite && hint;
+    if (lite) {
+        cpu->jitHint.state = &cpu->dcache;
+        cpu->jitHint.index = cpuPrvCacheIndex(cpu);
+    }
+}
+
+void cpuSetCostLite(struct ArmCpu *cpu, bool on, bool exactToo) {
+    cpu->costLiteAsked = on;
+    cpu->costLiteExact = on && exactToo;
+    cpuPrvSetCostMemory(cpu);
+}
+
+bool cpuJitCostLite(const struct ArmCpu *cpu) { return cpu->costLite; }
+
+bool cpuCostLiteAllowed() {
+    static const bool allowed = [] {
+        const char *v = getenv("FROND_PXA_LITE");
+        return !(v && !strcmp(v, "0"));
+    }();
+    return allowed;
 }
 
 static void cpuPrvResetDataCache(struct ArmCpu* cpu) {
@@ -565,8 +653,11 @@ void cpuCostCacheOp(struct ArmCpu *cpu, uint32_t crm, uint32_t op2, uint32_t va)
             cpuPrvJoinDrop(cpu, (va & ~31u) + 16);
         }
     }
-    // A clean's write-backs go on the bus and are charged to the MCR, inside a batch.
-    if (e.writebacks && cpu->cyclesInProgress) {
+    // A clean's write-backs go on the bus and are charged to the MCR, inside a batch. The lite model charges
+    // each half's write-back time.
+    if (e.writebacks && cpu->cyclesInProgress && cpu->costLite) {
+        cpu->jitHint.pending += e.writebacks * cpu->cacheCosts[0].writeback;
+    } else if (e.writebacks && cpu->cyclesInProgress) {
         const uint64_t now = cpu->costClock + cpuCyclesInProgress(cpu);
         cpu->jitHint.pending += cpuPrvCacheStall(cpu, core, e, cpu->cacheCosts[0], now);
     }

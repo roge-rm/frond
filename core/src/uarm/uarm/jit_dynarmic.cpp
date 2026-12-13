@@ -3292,6 +3292,8 @@ struct Env final : public A32::UserCallbacks {
     // charge into the run's cycles left, so block links and the dispatcher stop the run where the
     // interpreter would. Code is compiled with the hint check while this is set (frond_cost_hint_on).
     bool memoryCost = false;
+    // The lite cost model (cpuJitCostLite): code compiled while it's set sends hint misses to the thunks.
+    bool costLite = false;
     bool inRun = false;  // jit.Run is in progress for this level
     bool hinted = true;  // without the hint (jitSetCostHint), the page table stays empty while memoryCost is set
 
@@ -5081,6 +5083,7 @@ static Level *jitPrvMakeLevel(FrondJit *j, bool privileged) {
     // OMAP uses instruction clocks and needs the same exact deadlines for its MMIO.
     static constexpr bool preciseTiming = true;
     conf.frond_cost_hint_on = arm925 ? &preciseTiming : &e.memoryCost;
+    conf.frond_cost_lite = &e.costLite;
     conf.page_table_pointer_mask_bits = 1;
     conf.check_halt_on_link = true;
     conf.check_halt_on_memory_access = true;
@@ -5597,9 +5600,11 @@ static uint32_t jitPrvRun(FrondJit *j, uint32_t *regs, uint32_t &cpsr, uint32_t 
     std::memcpy(jit.Regs().data(), regs, 16 * sizeof(uint32_t));
     jit.SetCpsr(cpsr);
     e.model = jitPrvTickModel(j->cpu);
-    if (const bool m = cpuJitMemoryCost(j->cpu); m != e.memoryCost) {
-        // Code compiled before has the hint check, or not, for the old setting.
+    const bool lite = cpuJitCostLite(j->cpu);
+    if (const bool m = cpuJitMemoryCost(j->cpu); m != e.memoryCost || lite != e.costLite) {
+        // Code compiled before has the hint check and its thunk calls, or not, for the old settings.
         e.memoryCost = m;
+        e.costLite = lite;
         e.ClearPages();
         if (!e.code.empty()) jit.ClearCache();
     }
