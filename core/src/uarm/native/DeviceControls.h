@@ -598,9 +598,9 @@ inline const DeviceControlProfile& rx5915Controls() {
 enum class MaemoModel { n770, n800, n810, n900 };
 constexpr int maemoLcdWidth=800,maemoLcdHeight=480;
 // Column widths left of the LCD; the N900 has no front keys.
-constexpr int maemoColumnWidth[]={220,200,146,0};
+constexpr int maemoColumnWidth[]={182,182,70,0};
 // Keyboard strip heights; the 770 and N800 have none.
-constexpr int maemoKeyboardHeight[]={0,0,258,196};
+constexpr int maemoKeyboardHeight[]={0,0,238,196};
 // Keyboard key n from the top left, in the keyboard id range until a board maps them.
 constexpr KeyId maemoKey(int n) { return KeyId(keyIdKeyboard + n); }
 constexpr int n810KeyCount=40,n900KeyCount=38;
@@ -620,14 +620,14 @@ constexpr DeviceButton maemoPadKey(int i, SDL_Rect d, SDL_Rect select, float r, 
 }
 // N810 keyboard key i: rows of Q-P and Backspace, A-L, comma and Enter (two rows tall), Z-M and
 // three symbol keys, then Fn, Shift, Chr, space, two punctuation keys, Ctrl and Shift, on a
-// 66-unit pitch from x 172 and a 47-unit row pitch from y 38, keys 63x44.
+// 61-unit pitch from x 158 and a 43-unit row pitch from y 35, keys 58x40.
 constexpr DeviceButton n810KeyboardKey(int i) {
     const char* const labels[]={"Q","W","E","R","T","Y","U","I","O","P","Backspace",
                                 "A","S","D","F","G","H","J","K","L","Comma","Enter",
                                 "Z","X","C","V","B","N","M","Semicolon","Minus","Plus",
                                 "Fn","Shift","Chr","Space","Less than","Greater than","Ctrl","Right shift"};
     constexpr auto kb=DeviceControlSection::keyboard;
-    constexpr int x0=172,p=66,w=63,y0=38,rp=47,h=44;
+    constexpr int x0=158,p=61,w=58,y0=35,rp=43,h=40;
     int x=0,y=0,kw=w,kh=h;
     if(i<=10) {x=x0+p*i;y=y0;}
     else if(i<=20) {x=x0+p*(i-11);y=y0+rp;}
@@ -637,7 +637,7 @@ constexpr DeviceButton n810KeyboardKey(int i) {
         // Fn 1.5 keys wide, Shift, Chr, space 3 wide, <, >, Ctrl, Shift 1.5 wide.
         const int at[]={0,3,5,7,13,15,17,19},span[]={3,2,2,6,2,2,2,3};
         const int k=i-32;
-        x=x0+p*at[k]/2;y=y0+3*rp;kw=p*span[k]/2-(p-w);
+        x=x0+p*at[k]/2;y=y0+3*rp;kw=x0+p*(at[k]+span[k])/2-(p-w)-x;
     }
     return {maemoKey(i),{x,y,kw,kh},labels[i],DeviceControlIcon::legend,6,kb};
 }
@@ -662,12 +662,12 @@ constexpr DeviceButton n900KeyboardKey(int i) {
 template<size_t... I>
 constexpr std::array<DeviceButton,sizeof...(I)+6+2> n810Keys(std::index_sequence<I...>) {
     constexpr auto kb=DeviceControlSection::keyboard,tab=DeviceControlSection::sideTab;
-    constexpr SDL_Rect pad{40,39,108,108},side{-140,-348,44,212};
+    constexpr SDL_Rect pad{37,36,99,99},side{-57,-348,44,212};
     return {n810KeyboardKey(int(I))...,
-            maemoPadKey(0,pad,{69,68,50,50},24,8,kb),maemoPadKey(1,pad,{69,68,50,50},24,8,kb),
-            maemoPadKey(2,pad,{69,68,50,50},24,8,kb),maemoPadKey(3,pad,{69,68,50,50},24,8,kb),
-            maemoPadKey(4,pad,{69,68,50,50},24,8,kb),
-            DeviceButton{keyIdHard1,{54,179,78,44},"Menu",DeviceControlIcon::menu,12,kb},
+            maemoPadKey(0,pad,{63,62,47,47},22,7,kb),maemoPadKey(1,pad,{63,62,47,47},22,7,kb),
+            maemoPadKey(2,pad,{63,62,47,47},22,7,kb),maemoPadKey(3,pad,{63,62,47,47},22,7,kb),
+            maemoPadKey(4,pad,{63,62,47,47},22,7,kb),
+            DeviceButton{keyIdHard1,{50,165,72,40},"Menu",DeviceControlIcon::menu,11,kb},
             DeviceButton{keyIdHome,{side.x,side.y,side.w,side.h/2},"Home",DeviceControlIcon::taskSwitch,22,tab,side},
             DeviceButton{keyIdBack,{side.x,side.y+side.h/2,side.w,side.h/2},"Back",DeviceControlIcon::back,22,tab,side}};
 }
@@ -676,28 +676,28 @@ constexpr std::array<DeviceButton,sizeof...(I)> n900Keys(std::index_sequence<I..
     return {n900KeyboardKey(int(I))...};
 }
 // The 770: a rounded-square five-way with a small square centre key, then Back, Menu and Home,
-// right-aligned under it. The N800: its five-way at the column's top, then Back, Menu and Home
+// centred under it. The N800: its five-way near the column's top, then Back, Menu and Home
 // in one rounded-square frame, Menu a raised key across its middle and Back and Home the frame's
 // top and bottom.
 inline const DeviceControlProfile& maemoControls(MaemoModel model) {
     constexpr auto tab=DeviceControlSection::sideTab;
-    static constexpr SDL_Rect pad770{-198,-395,138,134},select770{-151,-350,44,44};
+    static constexpr SDL_Rect pad770{-160,-395,138,134},select770{-113,-350,44,44};
     static constexpr DeviceButton keys770[]={
         maemoPadKey(0,pad770,select770,28,6,tab),maemoPadKey(1,pad770,select770,28,6,tab),
         maemoPadKey(2,pad770,select770,28,6,tab),maemoPadKey(3,pad770,select770,28,6,tab),
         maemoPadKey(4,pad770,select770,28,6,tab),
-        {keyIdBack,{-154,-235,94,42},"Back",DeviceControlIcon::back,9,tab},
-        {keyIdHard1,{-154,-166,94,42},"Menu",DeviceControlIcon::menu,9,tab},
-        {keyIdHome,{-154,-97,94,42},"Home",DeviceControlIcon::home,9,tab},
+        {keyIdBack,{-116,-235,94,42},"Back",DeviceControlIcon::back,9,tab},
+        {keyIdHard1,{-116,-166,94,42},"Menu",DeviceControlIcon::menu,9,tab},
+        {keyIdHome,{-116,-97,94,42},"Home",DeviceControlIcon::home,9,tab},
     };
-    static constexpr SDL_Rect pad800{-182,-475,138,132},select800{-139,-433,52,48},group800{-193,-320,143,172};
+    static constexpr SDL_Rect pad800{-160,-440,138,132},select800{-117,-398,52,48},group800{-163,-285,143,172};
     static constexpr DeviceButton keys800[]={
         maemoPadKey(0,pad800,select800,30,12,tab),maemoPadKey(1,pad800,select800,30,12,tab),
         maemoPadKey(2,pad800,select800,30,12,tab),maemoPadKey(3,pad800,select800,30,12,tab),
         maemoPadKey(4,pad800,select800,30,12,tab),
-        {keyIdBack,{-193,-320,143,51},"Back",DeviceControlIcon::back,30,tab,group800},
-        {keyIdHard1,{-181,-269,119,70},"Menu",DeviceControlIcon::menu,14,tab},
-        {keyIdHome,{-193,-199,143,51},"Home",DeviceControlIcon::home,30,tab,group800},
+        {keyIdBack,{-163,-285,143,51},"Back",DeviceControlIcon::back,30,tab,group800},
+        {keyIdHard1,{-151,-234,119,70},"Menu",DeviceControlIcon::menu,14,tab},
+        {keyIdHome,{-163,-164,143,51},"Home",DeviceControlIcon::home,30,tab,group800},
     };
     static constexpr auto keys810=n810Keys(std::make_index_sequence<n810KeyCount>{});
     static constexpr auto keys900=n900Keys(std::make_index_sequence<n900KeyCount>{});

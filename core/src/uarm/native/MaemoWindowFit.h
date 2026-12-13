@@ -8,7 +8,7 @@ enum class MaemoFitModel { n770, n800, n810, n900 };
 struct MaemoFitSize { int width, height; };
 
 inline MaemoFitSize maemoWindowFit(MaemoFitModel model, bool keyboardOpen) {
-    const int column[]={220,200,146,0},keyboard[]={0,0,258,196};
+    const int column[]={182,182,70,0},keyboard[]={0,0,238,196};
     const int i=int(model);
     return {800 + column[i], 480 + (keyboardOpen ? keyboard[i] : 0)};
 }
