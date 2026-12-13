@@ -228,6 +228,10 @@ struct Stats {
     uint64_t writeMaps = 0, writeProtects = 0;
     uint64_t wordMaps = 0;  // read-only code page entries given their store word mask (frond_write_words)
     uint64_t hintWordMaps = 0;  // XScale read-only entries given a store word mask (frond_hint_write_words)
+    // Stores MapHintWords looked at and found no mask for, and those it skipped for a page marked refused.
+    uint64_t hintWordRefusals = 0, hintWordRefusalSkips = 0;
+    // Cost hint page drops (cpuJitCostHintDropPage) that walked the page's line entries and those that didn't.
+    uint64_t hintDropWalks = 0, hintDropSkips = 0;
 #ifdef FROND_GUEST_MEMORY_PLATFORM
     JitFastmemArenaStats arena;
 #endif
@@ -355,6 +359,9 @@ struct Stats {
                 (unsigned long long)keepClears, (unsigned long long)keptPages, (unsigned long long)keepDrops,
                 (unsigned long long)keepLineChecks, (unsigned long long)keepLinesChanged,
                 (unsigned long long)keepStoreDrops);
+        fprintf(stderr, "jit: hintDropWalks %llu hintDropSkips %llu hintWordRefusals %llu hintWordRefusalSkips %llu\n",
+                (unsigned long long)hintDropWalks, (unsigned long long)hintDropSkips,
+                (unsigned long long)hintWordRefusals, (unsigned long long)hintWordRefusalSkips);
         fprintf(stderr, "jit: hintSoftClears %llu hintHeldReads %llu hintHeldWrites %llu hintMvaReads %llu hintMvaWrites %llu\n",
                 (unsigned long long)hintSoftClears, (unsigned long long)hintHeldReads,
                 (unsigned long long)hintHeldWrites, (unsigned long long)hintMvaReads, (unsigned long long)hintMvaWrites);
@@ -945,6 +952,9 @@ struct Env final : public A32::UserCallbacks {
     // write rights (CheckDomain) and when a line of the host page gets a code or table flag (ProtectHost,
     // Protect), to be made again at the next store there. Masks are kept by host page and allowed subpages.
     WordTable *hintWords = nullptr;
+    // With hintWords: pages whose store found every subpage writable (no mask to make), so MapHintWords skips them.
+    // That holds while the entry and the domain's rights do: cleared by SetPage and CheckDomain.
+    std::vector<uint8_t> hintRefused;
     std::unordered_map<uintptr_t, std::unique_ptr<uint64_t[]>> hintMasks;
     std::unordered_map<const uint8_t *, std::vector<uint32_t>> hintPages;  // pages given a mask, by host page
     void DropHintWords(const uint8_t *host) {
@@ -967,7 +977,10 @@ struct Env final : public A32::UserCallbacks {
         if (entry && page >> 8 < wordHides.size()) NoteLive(page);
         if (entry && !(uintptr_t(entry) & 1) && !fresh) DomainGains(page);
         if (writeWords) (*writeWords)[page] = nullptr;
-        if (hintWords) (*hintWords)[page] = nullptr;
+        if (hintWords) {
+            (*hintWords)[page] = nullptr;
+            hintRefused[page] = 0;
+        }
 #ifdef __aarch64__
         const uintptr_t host = uintptr_t(entry) & ~uintptr_t(1), offset = uintptr_t(page) << 12;
         (*readPages)[page] = entry ? (uint8_t *)(host - offset) : nullptr;
@@ -2513,7 +2526,7 @@ struct Env final : public A32::UserCallbacks {
                 if (it == writable.end() || std::find(it->second.begin(), it->second.end(), page) == it->second.end())
                     entry = ReadOnly(entry);
             }
-            if (memoryCost && mva) cpuJitCostHintDropPage(cpu, page << 12);
+            if (memoryCost && mva) HintDropPage(page, false);
             f.hidden = nullptr;
             SetPage(page, entry);
             domainChecked[d] = false;
@@ -2573,7 +2586,7 @@ struct Env final : public A32::UserCallbacks {
             if (it == writable.end() || std::find(it->second.begin(), it->second.end(), page) == it->second.end())
                 entry = ReadOnly(entry);
         }
-        if (memoryCost && mva) cpuJitCostHintDropPage(cpu, page << 12);
+        if (memoryCost && mva) HintDropPage(page, false);
         f.hidden = nullptr;
         SetPage(page, entry);
         domainChecked[d] = false;
@@ -2730,7 +2743,7 @@ struct Env final : public A32::UserCallbacks {
                 if (it == writable.end() || std::find(it->second.begin(), it->second.end(), f.page) == it->second.end())
                     entry = ReadOnly(entry);
             }
-            if (memoryCost && mva) cpuJitCostHintDropPage(cpu, f.page << 12);
+            if (memoryCost && mva) HintDropPage(f.page, false);
             SetPage(f.page, entry);
             auto &list = filled[s.list];
             list.push_back(f);
@@ -3031,10 +3044,20 @@ struct Env final : public A32::UserCallbacks {
         return 2 * (access < 0 ? MMU_DOMAIN_UNKNOWN : access >> 2) + (page < 0x2000);
     }
 
+    // The data cache hint's entries for page go for its new entry (cpuJitCostHintDropPage), its line entries only
+    // when noted under another policy than the entry's.
+    void HintDropPage(uint32_t page, bool afterAccess) {
+        if (cpuJitCostHintDropPage(cpu, page << 12, cpuJitCostPagePolicy(cpu, page << 12, afterAccess)))
+            stats.hintDropWalks++;
+        else
+            stats.hintDropSkips++;
+    }
+
     void NoteFilled(uint32_t page, const uint8_t *host, bool write) {
         // Kept across PID changes and TLB invalidations with the memory cost model on, the data cache hint may hold
-        // lines of this page noted under an earlier mapping with another policy; they go with the new entry.
-        if (memoryCost && mva) cpuJitCostHintDropPage(cpu, page << 12);
+        // lines of this page noted under an earlier mapping with another policy; they go with the new entry. The
+        // fill's access was the last one charged.
+        if (memoryCost && mva) HintDropPage(page, true);
         // A hidden entry left for the page goes first (its word was mapped again with another entry, or its walk
         // changed), keeping the page table entry the caller just set.
         if (keepOn && !recordAt.empty() && recordAt[page] != kNoRecord) {
@@ -3139,7 +3162,10 @@ struct Env final : public A32::UserCallbacks {
             uint8_t *const entry = f.hidden ? f.hidden : (*pages)[f.page];
             const bool writableEntry = entry && !(uintptr_t(entry) & 1);
             if (writeWords && !(access & 2)) (*writeWords)[f.page] = nullptr;
-            if (hintWords && !(access & 2)) (*hintWords)[f.page] = nullptr;
+            if (hintWords) {
+                if (!(access & 2)) (*hintWords)[f.page] = nullptr;
+                hintRefused[f.page] = 0;
+            }
             if (!(access & 1) || (writableEntry && !(access & 2))) {
                 if (writableEntry) {
                     const auto it = writable.find(entry);
@@ -3512,10 +3538,20 @@ struct Env final : public A32::UserCallbacks {
         const uint32_t page = Mva(va) >> 12;
         uint8_t *const entry = (*pages)[page];
         if (!entry || !(uintptr_t(entry) & 1)) return;
+        if (hintRefused[page]) {
+            stats.hintWordRefusalSkips++;
+            return;
+        }
         const uint8_t *const host = (const uint8_t *)(uintptr_t(entry) & ~uintptr_t(1));
         uint64_t mask[16];
-        uint32_t allowed;
-        if (!cpuJitSubpagedStoreWords(cpu, va, host, mask, &allowed)) return;
+        uint32_t allowed = 0;
+        if (!cpuJitSubpagedStoreWords(cpu, va, host, mask, &allowed)) {
+            stats.hintWordRefusals++;
+            // Every subpage writable (the L1 table page, whose lines are flagged): no mask while the entry and the
+            // domain's rights stay. Other refusals may hang on passing state (a native call) and aren't kept.
+            if (allowed == 15) hintRefused[page] = 1;
+            return;
+        }
         auto &m = hintMasks[uintptr_t(host) | allowed];
         if (!m) {
             // A handful in practice; past this the pages go through the callbacks as before.
@@ -5154,6 +5190,7 @@ static Level *jitPrvMakeLevel(FrondJit *j, bool privileged) {
         l->hintWords = static_cast<WordTable *>(calloc(1, sizeof(WordTable)));
         if (!l->hintWords) abort();
         e.hintWords = l->hintWords;
+        e.hintRefused.assign(A32::UserConfig::NUM_PAGE_TABLE_ENTRIES, 0);
         conf.frond_hint_write_words = l->hintWords->data();
     }
     conf.page_table_pointer_mask_bits = 1;
@@ -5803,6 +5840,13 @@ void jitAbortsTaken(uint64_t *data, uint64_t *fetch) {
 }
 
 uint64_t jitHintWordMaps() { return stats.hintWordMaps; }
+
+void jitHintDropStats(uint64_t *walks, uint64_t *skips, uint64_t *refusals, uint64_t *refusalSkips) {
+    *walks = stats.hintDropWalks;
+    *skips = stats.hintDropSkips;
+    *refusals = stats.hintWordRefusals;
+    *refusalSkips = stats.hintWordRefusalSkips;
+}
 
 void jitStoreWordStats(uint64_t *maps, uint64_t *writes, uint64_t *codeDrops) {
     *maps = stats.wordMaps;

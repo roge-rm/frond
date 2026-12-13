@@ -100,6 +100,9 @@ void jitAbortsTaken(uint64_t *data, uint64_t *fetch);
 void jitStoreWordStats(uint64_t *maps, uint64_t *writes, uint64_t *codeDrops);
 // XScale read-only entries given a store word mask behind the cost hint (frond_hint_write_words), all JITs (tests).
 uint64_t jitHintWordMaps();
+// Cost hint page drops that walked the line entries and those that didn't, MapHintWords' refused stores and the
+// stores it skipped for a page marked refused, all JITs (tests).
+void jitHintDropStats(uint64_t *walks, uint64_t *skips, uint64_t *refusals, uint64_t *refusalSkips);
 // Runs that left a block at a failed access (a guest abort or a refused access), all JITs.
 uint64_t jitFaultExits();
 // Blocks translated so far, every JIT in the process.
@@ -234,7 +237,8 @@ uint8_t *cpuJitSubpagedPage(ArmCpu *cpu, uint32_t va, bool write);
 // entry) with 1 KB subpages of which some but not all take stores in this mode, the page's store word mask in
 // mask (16 u64, a bit per 4-byte word): the words of the subpages that take none and of the lines the JIT watches
 // (code and table flags). In *allowed the subpages that take stores (bit q for subpage q). The page is marked
-// dirty as cpuJitWritePage does. False otherwise, and for pages holding frame buffer bytes.
+// dirty as cpuJitWritePage does. False otherwise, and for pages holding frame buffer bytes; *allowed is 15 when it
+// refused because every subpage takes stores.
 bool cpuJitSubpagedStoreWords(ArmCpu *cpu, uint32_t va, const uint8_t *host, uint64_t *mask, uint32_t *allowed);
 // Physical address of va by the page tables, without touching the TLBs, and in *access the
 // domain and AP of its page (MMU_ACCESS_*, see mmuTranslateCodeAccess), also on a fault.

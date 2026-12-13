@@ -260,6 +260,7 @@ bool cpuJitSubpagedStoreWords(ArmCpu *cpu, uint32_t va, const uint8_t *host, uin
     if (pa < ram->adr || uint64_t(pa - ram->adr) + 0x1000 > ram->sz) return false;
     if ((const uint8_t *)ram->buf.buffer + (pa - ram->adr) != host) return false;
     const uint32_t ok = mmuPageWriteSubpages(mmu, mva & ~0xfffu, cpu->privileged, pa);
+    *allowed = ok;  // 15 on a refusal: every subpage takes stores
     if (!ok || ok == 15) return false;
     if (!ramMaskedWritePage(ram, pa)) return false;
     for (unsigned i = 0; i < 16; i++) mask[i] = (ok >> (i >> 2)) & 1 ? 0 : ~uint64_t(0);

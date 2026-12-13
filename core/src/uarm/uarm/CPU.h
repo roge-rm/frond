@@ -333,8 +333,14 @@ bool cpuSa1100PeekUncachedWord(ArmCpu* cpu, uint32_t va, uint32_t pa);
 using Sa1100ReadCf = unsigned (*)(void* context, uint16_t* words, unsigned count);
 void cpuSa1100SetCfRead(ArmCpu* cpu, Sa1100ReadCf read, void* context);
 void cpuCostHintClear(struct ArmCpu *cpu);
-// The data cache hint's load, store, join and store thunk page entries for the 4 KB page at page (an MVA) go.
-void cpuJitCostHintDropPage(struct ArmCpu *cpu, uint32_t page);
+// The data cache hint's load, store, join and store thunk page entries for the 4 KB page at page (an MVA) go, for
+// a new mapping of the page with cost::Policy policy (-1 when not known). The line entries are only walked when
+// the page has some noted under another policy since its last drop; true when they were.
+bool cpuJitCostHintDropPage(struct ArmCpu *cpu, uint32_t page, int policy);
+// The cost::Policy of the current mapping of the page at mva (an MVA) for the hint drop, -1 when it has none or it
+// can't tell. afterAccess: called straight after the charged access that maps the page (a fill), whose policy it
+// takes when that was the last access; otherwise, and for anything else, a table walk.
+int cpuJitCostPagePolicy(struct ArmCpu *cpu, uint32_t mva, bool afterAccess);
 // Stores Fast's write buffer store thunk took (CostJitHint::thunkHits).
 uint64_t cpuJitStoreThunkHits(const struct ArmCpu *cpu);
 // The clocks the region and data cache charges are worked out from, in kHz.

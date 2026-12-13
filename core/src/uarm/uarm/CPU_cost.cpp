@@ -15,7 +15,23 @@ static void cpuPrvHintPagesClear(struct ArmCpu *cpu) {
     for (uint32_t i = 0; i < 1024; i++) cpu->jitHint.page[i] = cpu->jitHint.loadPage[i] = ((i + 1) & 1023) << 12;
 }
 
+// Empties every page's noted policies (hintPolicies) by moving to the next epoch.
+static void cpuPrvHintPoliciesClear(struct ArmCpu *cpu) {
+    if (!cpu->hintPolicies) {
+        cpu->hintPolicies = static_cast<uint16_t *>(calloc(size_t(1) << 20, sizeof(uint16_t)));
+        if (!cpu->hintPolicies) ERR("cannot alloc hint policies");
+        cpu->hintEpoch = 0;
+    }
+    // 11 bits of epoch; 0 is what calloc and a wrap leave, so it never counts as current.
+    if (++cpu->hintEpoch >= 2048) {
+        std::memset(cpu->hintPolicies, 0, (size_t(1) << 20) * sizeof(uint16_t));
+        cpu->hintEpoch = 1;
+    }
+    cpu->costLastPage = ~0u;
+}
+
 static void cpuPrvHintClear(struct ArmCpu *cpu) {
+    cpuPrvHintPoliciesClear(cpu);
     for (uint32_t i = 0; i < 1024; i++) cpu->jitHint.load[i] = ((i + 1) & 1023) << 5;
     cpuPrvHintPagesClear(cpu);
     for (uint32_t i = 0; i < 2048; i++) cpu->jitHint.store[i] = ((i + 1) & 2047) << 4;
@@ -109,6 +125,21 @@ static FORCE_INLINE void cpuPrvHintNote(struct ArmCpu *cpu, uint32_t va, cost::P
     if (l & cost::kLineDirtyHigh) cpu->jitHint.store[((line + 16) >> 4) & 2047] = line + 16;
 }
 
+// Notes that the hint may take entries for va's page under policy p (cpuJitCostHintDropPage): before any line,
+// store half, join or page entry of the page goes in, from C++ or from the thunks behind a page entry.
+static FORCE_INLINE void cpuPrvHintPolicy(struct ArmCpu *cpu, uint32_t va, cost::Policy p) {
+    uint16_t &e = cpu->hintPolicies[va >> 12];
+    const uint16_t now = uint16_t(cpu->hintEpoch << 5);
+    e = uint16_t(((e & ~31u) == now ? e : now) | (1u << unsigned(p)));
+}
+
+// A charged access under policy p: everything the hint notes for it is for va's page, under p.
+static FORCE_INLINE void cpuPrvNoteAccessPolicy(struct ArmCpu *cpu, uint32_t va, cost::Policy p) {
+    cpuPrvHintPolicy(cpu, va, p);
+    cpu->costLastPage = va >> 12;
+    cpu->costLastPolicy = uint8_t(p);
+}
+
 // The XScale's lookups go through the way index (the same ways as the full search, so the same results).
 static FORCE_INLINE auto cpuPrvCacheIndex(struct ArmCpu* cpu) {
 #ifdef FROND_CACHE_WAY_INDEX
@@ -129,22 +160,60 @@ void cpuCostHintClear(struct ArmCpu *cpu) {
     if (cpu->costJitHint) cpuPrvHintClear(cpu);
 }
 
-void cpuJitCostHintDropPage(struct ArmCpu *cpu, uint32_t page) {
-    if (!cpu->costJitHint) return;
+// FROND_JIT_HINT_DROP_WALK=1 walks the line entries at every drop, for measuring.
+static bool cpuPrvHintDropWalkAlways() {
+    static const bool on = [] {
+        const char *v = getenv("FROND_JIT_HINT_DROP_WALK");
+        return v && *v && strcmp(v, "0");
+    }();
+    return on;
+}
+
+// The line, store half and join entries the hint holds for a page were all noted under the policies in its
+// hintPolicies entry, the generated code's too (the thunks only note behind a page entry C++ wrote under its
+// policy). The data cache model is kept by MVA, so entries noted under the new mapping's policy stay right; only
+// another policy's need the walk. The page entries hold charges as well, so they always go.
+bool cpuJitCostHintDropPage(struct ArmCpu *cpu, uint32_t page, int policy) {
+    if (!cpu->costJitHint) return false;
     CostJitHint &h = cpu->jitHint;
     page &= ~0xfffu;
-    for (uint32_t line = page; line < page + 0x1000; line += 32) {
-        const uint32_t i = (line >> 5) & 1023;
-        if (h.load[i] == line) h.load[i] = ((i + 1) & 1023) << 5;
-    }
-    for (uint32_t block = page; block < page + 0x1000; block += 16) {
-        const uint32_t i = (block >> 4) & 2047;
-        if (h.store[i] == block) h.store[i] = ((i + 1) & 2047) << 4;
-        if (h.join[i] == block) h.join[i] = ((i + 1) & 2047) << 4;
+    uint16_t &e = cpu->hintPolicies[page >> 12];
+    const uint32_t noted = (e & ~31u) == uint32_t(cpu->hintEpoch << 5) ? e & 31u : 0;
+    e = 0;
+    const bool walk = cpuPrvHintDropWalkAlways() || (noted && (policy < 0 || noted != 1u << policy));
+    if (walk) {
+        for (uint32_t line = page; line < page + 0x1000; line += 32) {
+            const uint32_t i = (line >> 5) & 1023;
+            if (h.load[i] == line) h.load[i] = ((i + 1) & 1023) << 5;
+        }
+        for (uint32_t block = page; block < page + 0x1000; block += 16) {
+            const uint32_t i = (block >> 4) & 2047;
+            if (h.store[i] == block) h.store[i] = ((i + 1) & 2047) << 4;
+            if (h.join[i] == block) h.join[i] = ((i + 1) & 2047) << 4;
+        }
+    } else if (noted) {
+        // The entries kept were noted under this policy: the page goes on with it.
+        e = uint16_t(noted | cpu->hintEpoch << 5);
     }
     const uint32_t i = (page >> 12) & 1023;
     if (!((h.page[i] ^ page) >> 12)) h.page[i] = ((i + 1) & 1023) << 12;
     if (!((h.loadPage[i] ^ page) >> 12)) h.loadPage[i] = ((i + 1) & 1023) << 12;
+    return walk;
+}
+
+int cpuJitCostPagePolicy(struct ArmCpu *cpu, uint32_t mva, bool afterAccess) {
+    if (!cpu->costJitHint) return -1;
+    if (afterAccess && cpu->costLastPage == mva >> 12) return cpu->costLastPolicy;
+    const struct ArmMmu *mmu = cpu->memorySystem.mmu;
+    if (!mmu) return -1;
+    const MMUTranslateResult r =
+        mmuTranslateInspectAccess(cpu->memorySystem.mmu, mva & ~0xfffu, cpu->privileged, false);
+    if (!MMU_TRANSLATE_RESULT_OK(r)) return -1;
+    const cost::Region region = cost::pxaRegion(MMU_TRANSLATE_RESULT_PA(r));
+    if (!cost::regionCached(region)) return -1;
+    return int(cost::policyOf(cost::Core(cpu->costCore), mmu->transTablPA != MMU_DISABLED_TTP, mmu->dcOn,
+                              MMU_TRANSLATE_RESULT_CACHEABLE(r), MMU_TRANSLATE_RESULT_BUFFERABLE(r),
+                              MMU_TRANSLATE_RESULT_XSCALE_X(r)));
 }
 
 const uint32_t *cpuJitCostHint(struct ArmCpu *cpu) { return cpu->jitHint.load; }
@@ -280,6 +349,7 @@ static void cpuPrvLiteAccess(struct ArmCpu *cpu, uint32_t va, uint8_t info, bool
     const struct ArmMmu *mmu = cpu->memorySystem.mmu;
     const cost::Policy p = cost::policyOf(core, mmu->transTablPA != MMU_DISABLED_TTP, mmu->dcOn, info & 1, info & 2,
                                           info & 4);
+    if (cpu->costJitHint) cpuPrvNoteAccessPolicy(cpu, va, p);
     const cost::CacheCosts &k = cpu->cacheCosts[region == cost::sram ? 1 : region == cost::flash ? 2 : 0];
     uint32_t charge = 0;
     if (!cost::policyCached(p)) {
@@ -323,12 +393,16 @@ static void cpuPrvLiteAccess(struct ArmCpu *cpu, uint32_t va, uint8_t info, bool
 // injected call setup) neither change the model nor charge. PACE's accesses change it without a charge,
 // as its op cost covers them.
 __attribute__((noinline)) void cpuPrvCostAccess(struct ArmCpu *cpu, uint32_t va, uint8_t info, bool write) {
-    if (!cpu->cyclesInProgress) return;
+    if (!cpu->cyclesInProgress) {
+        cpu->costLastPage = ~0u;
+        return;
+    }
     const cost::Region region = cost::Region(info >> 4);
     const cost::Core core = cost::Core(cpu->costCore);
     uint32_t charge;
     if (!cost::regionCached(region)) {
         charge = cpu->regionCharge[region][write];
+        cpu->costLastPage = ~0u;
     } else if (cpu->costLite) {
         cpuPrvLiteAccess(cpu, va, info, write, region);
         return;
@@ -336,6 +410,7 @@ __attribute__((noinline)) void cpuPrvCostAccess(struct ArmCpu *cpu, uint32_t va,
         const struct ArmMmu *mmu = cpu->memorySystem.mmu;
         const cost::Policy p = cost::policyOf(core, mmu->transTablPA != MMU_DISABLED_TTP, mmu->dcOn, info & 1,
                                               info & 2, info & 4);
+        if (cpu->costJitHint) cpuPrvNoteAccessPolicy(cpu, va, p);
         // A load hit or write-back store hit leaves the bus and write buffer alone.
         if (cost::policyCached(p) && (!write || p >= cost::Policy::writeBack)) {
             uint32_t &line = cpuPrvHintedLine(cpu, core, va);

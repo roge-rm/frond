@@ -746,6 +746,7 @@ void cpuArm920Destroy(ArmCpu* cpu) {
     delete cpu->leanCode;
     delete cpu->m68kTrap0Handlers;
     free(cpu->cp15.cp15mmu);
+    free(cpu->hintPolicies);
     icacheFree(cpu->ic);
     free(cpu->memorySystem.mmu);
     free(cpu);
