@@ -103,6 +103,17 @@ enum DeviceType5 {
     deviceTypePalmI705 = 99,
     deviceTypeAcerS11 = 100,
     deviceTypeTrgPro = 101,
+    deviceTypeHandEra330 = 102,
+    deviceTypeLegendP168 = 103,
+    deviceTypeClieNR70V = 104,
+    deviceTypeClieNR70 = 105,
+    deviceTypeClieT650C = 106,
+    deviceTypeClieT675C = 107,
+    deviceTypeClieSJ33 = 108,
+    deviceTypeClieN700C = 109,
+    deviceTypeClieN710C = 110,
+    deviceTypeClieN770C = 111,
+    deviceTypePalmTungstenW = 112,
     deviceTypeInvalid = -1
 };
 
@@ -122,9 +133,23 @@ inline constexpr bool deviceTypeIsClieGroupA5(int deviceType) {
     return deviceType >= deviceTypeClieS300 && deviceType <= deviceTypeClieSL10;
 }
 
+inline constexpr bool deviceTypeIsClieRedwood5(int deviceType) {
+    return deviceType == deviceTypeClieNR70 || deviceType == deviceTypeClieNR70V;
+}
+
+inline constexpr bool deviceTypeIsClieSz5(int deviceType) {
+    return deviceType >= deviceTypeClieNR70V && deviceType <= deviceTypeClieSJ33;
+}
+
+inline constexpr bool deviceTypeIsClieN7xx5(int deviceType) {
+    return deviceType >= deviceTypeClieN700C && deviceType <= deviceTypeClieN770C;
+}
+
 inline constexpr bool deviceTypeUsesUpstream68kRom5(int deviceType) {
     return deviceTypeIsClieGroupA5(deviceType) || deviceTypeHasMobitex5(deviceType) ||
-           deviceTypeIsGroupAOther5(deviceType);
+           deviceTypeIsGroupAOther5(deviceType) || deviceType == deviceTypeHandEra330 ||
+           deviceType == deviceTypeLegendP168 || deviceTypeIsClieSz5(deviceType) ||
+           deviceTypeIsClieN7xx5(deviceType) || deviceType == deviceTypePalmTungstenW;
 }
 
 inline constexpr bool deviceTypeIsClieVenice5(int deviceType) {

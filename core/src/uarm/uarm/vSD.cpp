@@ -6,7 +6,7 @@
 #include <cstdlib>
 #include <cstring>
 
-#include "cputil.h"
+#include "../cputil.h"
 #include "machine_state_archive.h"
 #include "memory_buffer.h"
 #include "sd_log_limit.h"

@@ -29,7 +29,8 @@ enum class DeviceControlStyle { tx, e2, zire72, m515, iiix, tg50, zodiac, ipaq21
                                 visorEdgeSilver, visorEdgeBlue, visorEdgeRed,
                                 treoSilver, treoBlueSilver, treoSlate, treoLightSilver,
                                 tungstenT, tungstenT2, rx5915,
-                                clieS300, clieS320, clieS360, n610c, t600c, t625c, sj22, palmVII, i705, acerS11, trgPro, sl10 };
+                                clieS300, clieS320, clieS360, n610c, t600c, t625c, sj22, palmVII, i705, acerS11, trgPro, sl10,
+                                handera330, legendP168, nr70, tungstenW, t650c, t675c, sj33 };
 // Parts of a strip that can be hidden: the TG50's and h4350's keyboards and the TG50's side tab. A device with two
 // arrangements, like the Zodiac, puts its keys under the screen (below) or in panels either side of
 // it (around), and only the current arrangement's keys are shown.
@@ -1184,8 +1185,6 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         {keyIdUp, {132,19,56,29}, "Up", DeviceControlIcon::up, 6, DeviceControlSection::main, {132,19,56,58}},
         {keyIdDown, {132,48,56,29}, "Down", DeviceControlIcon::down, 6, DeviceControlSection::main, {132,19,56,58}},
         clieJogKey(0,-440),clieJogKey(1,-440),clieJogKey(2,-440),clieJogKey(3,-440),
-        // The Hold slide in the extra slot under Back, as big as Back. Not wired yet: the core ignores
-        // keyIdHold here.
         {keyIdHold, {-34,-440+clieJogExtraY,30,26}, "Hold", DeviceControlIcon::legend, 6, DeviceControlSection::sideTab},
     };
     static const DeviceControlProfile n710cProfile{320,108,n710c,std::size(n710c),{0,0,0,0},0,{0,0,0,0},
@@ -1459,6 +1458,157 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
     static const DeviceControlProfile vz90Profile{624,166,vz90,std::size(vz90),{0,0,0,0},0,{0,0,0,0},
                                                   DeviceControlStyle::vz90,0.5f,1};
     static const DeviceControlProfile empty{0,0,nullptr,0,{0,0,0,0},0,{0,0,0,0}};
+    static const DeviceButton handera330[] = {
+        {keyIdHard1,{23,28,28,28},"Date Book",DeviceControlIcon::calendar,14},
+        {keyIdHard2,{66,39,28,28},"Address",DeviceControlIcon::phone,14},
+        {keyIdHard3,{146,39,28,28},"To Do",DeviceControlIcon::tasks,14},
+        {keyIdHard4,{189,28,28,28},"Memo Pad",DeviceControlIcon::memo,14},
+        {keyIdUp,{109,20,22,22},"Up",DeviceControlIcon::up,11},
+        {keyIdDown,{109,46,22,22},"Down",DeviceControlIcon::down,11},
+        {keyIdPower,{-34,-101,30,24},"Power",DeviceControlIcon::power,7,DeviceControlSection::sideTab},
+        clieJogKey(0,-300),clieJogKey(1,-300),clieJogKey(2,-300),clieJogKey(3,-300),
+    };
+    static const DeviceControlProfile handera330Profile{
+        240,82,handera330,std::size(handera330),{},0,{},DeviceControlStyle::handera330,
+        0.5f,1,0,0,clieJogTab(-300,228),clieJogWidth};
+
+    static const DeviceButton legendP168[] = {
+        {keyIdHard1,{21,23,25,25},"Date Book",DeviceControlIcon::calendar,12.5f},
+        {keyIdHard2,{57,31,27,27},"Address",DeviceControlIcon::phone,13.5f},
+        {keyIdUp,{101,16,38,22},"Up",DeviceControlIcon::up,10},
+        {keyIdDown,{101,44,38,22},"Down",DeviceControlIcon::down,10},
+        {keyIdHard3,{156,31,27,27},"To Do",DeviceControlIcon::tasks,13.5f},
+        {keyIdHard4,{194,23,25,25},"Memo Pad",DeviceControlIcon::memo,12.5f},
+        {keyIdPower,{200,54,23,19},"Power",DeviceControlIcon::power,9},
+        clieJogKey(0,-296),clieJogKey(1,-296),clieJogKey(2,-296),
+        {keyIdHold,{-34,-153,30,24},"Hold",DeviceControlIcon::wireless,7,DeviceControlSection::sideTab},
+    };
+    static const DeviceControlProfile legendP168Profile{
+        240,80,legendP168,std::size(legendP168),{},0,{},DeviceControlStyle::legendP168,
+        0.5f,1,0,0,clieJogTab(-296,206),clieJogWidth};
+
+    static const auto naplesButtons = [] {
+        std::vector<DeviceButton> keys(std::begin(t615c),std::end(t615c));
+        keys.push_back({keyIdPower,{279,63,23,21},"Power",DeviceControlIcon::power,9});
+        keys.push_back({keyIdHold,{-34,-242,30,24},"Hold",DeviceControlIcon::wireless,7,DeviceControlSection::sideTab});
+        return keys;
+    }();
+    static const auto t650cProfile = [] {
+        auto p = t615cProfile;
+        p.buttons = naplesButtons.data();
+        p.count = naplesButtons.size();
+        p.style = DeviceControlStyle::t650c;
+        return p;
+    }();
+    static const auto t675cProfile = [] {
+        auto p = t650cProfile;
+        p.style = DeviceControlStyle::t675c;
+        return p;
+    }();
+    static const DeviceButton sj33[] = {
+        {keyIdHard1,{21,34,33,33},"Date Book",DeviceControlIcon::calendar,16.5f},
+        {keyIdHard2,{77,34,33,33},"Address",DeviceControlIcon::phone,16.5f},
+        {keyIdUp,{134,25,52,24},"Up",DeviceControlIcon::up,12},
+        {keyIdDown,{134,51,52,24},"Down",DeviceControlIcon::down,12},
+        {keyIdHard3,{210,34,33,33},"To Do",DeviceControlIcon::tasks,16.5f},
+        {keyIdHard4,{266,34,33,33},"Memo Pad",DeviceControlIcon::memo,16.5f},
+        clieJogKey(0,-416),clieJogKey(1,-416),clieJogKey(2,-416),clieJogKey(3,-416),
+        {keyIdHold,{-34,-242,30,24},"Hold",DeviceControlIcon::wireless,7,DeviceControlSection::sideTab},
+        {keyIdPower,{-34,-212,30,24},"Power",DeviceControlIcon::power,7,DeviceControlSection::sideTab},
+    };
+    static const DeviceControlProfile sj33Profile{
+        320,88,sj33,std::size(sj33),{},0,{},DeviceControlStyle::sj33,
+        0.5f,1,0,0,clieJogTab(-416,236),clieJogWidth,0,0,120};
+
+    // Redwood's physical QWERTY order, using matrix indices from KeyBoardExtn.
+    static const auto redwoodButtons = [](bool camera) {
+        std::vector<DeviceButton> keys{
+            {keyIdRedwoodSwivel,{119,3,79,28},"Swivel screen",DeviceControlIcon::rotate,9},
+            {keyIdPower,{213,6,42,21},"Power",DeviceControlIcon::power,10},
+            {keyIdHard1,{50,41,31,31},"Date Book",DeviceControlIcon::calendar,15.5f},
+            {keyIdHard2,{94,65,31,31},"Address",DeviceControlIcon::phone,15.5f},
+            {keyIdUp,{143,34,34,22},"Up",DeviceControlIcon::up,11},
+            {keyIdDown,{143,61,34,22},"Down",DeviceControlIcon::down,11},
+            {keyIdHard3,{195,65,31,31},"To Do",DeviceControlIcon::tasks,15.5f},
+            {keyIdHard4,{239,41,31,31},"Memo Pad",DeviceControlIcon::memo,15.5f},
+            clieJogKey(0,-452),clieJogKey(1,-452),clieJogKey(2,-452),clieJogKey(3,-452),
+            {keyIdHold,{-34,-278,30,26},"Hold",DeviceControlIcon::wireless,7,DeviceControlSection::sideTab},
+        };
+        if (camera) {
+            keys.push_back({keyIdCameraRotate,{64,6,32,21},"Rotate camera",DeviceControlIcon::rotate,10});
+            keys.push_back({keyIdCapture,{268,6,35,21},"Capture",DeviceControlIcon::memo,10});
+        }
+        auto row = [&](int y, int left, int pitch, const auto& entries) {
+            for (const auto& [index, label] : entries) {
+                keys.push_back({redwoodKey(index / 7,index % 7),{left,y,24,23},label,DeviceControlIcon::legend,11.5f});
+                left += pitch;
+            }
+        };
+        using Entry = std::pair<int, const char*>;
+        row(109,12,30,std::array<Entry,10>{{{1,"Q"},{2,"W"},{3,"E"},{4,"R"},{5,"T"},
+            {8,"Y"},{9,"U"},{10,"I"},{11,"O"},{12,"P"}}});
+        row(140,27,30,std::array<Entry,9>{{{15,"A"},{16,"S"},{17,"D"},{18,"F"},{19,"G"},
+            {6,"H"},{13,"J"},{20,"K"},{27,"L"}}});
+        row(171,27,30,std::array<Entry,9>{{{7,"Tab"},{22,"Z"},{23,"X"},{24,"C"},{25,"V"},
+            {26,"B"},{29,"N"},{30,"M"},{41,"BS"}}});
+        row(202,14,36,std::array<Entry,8>{{{14,"Ctrl"},{28,"Fn"},{35,"Alt"},{37,","},{32,"."},
+            {31,";"},{33,"PgUp"},{40,"Enter"}}});
+        row(233,28,45,std::array<Entry,6>{{{0,"Shift"},{36,"Space"},{38,"Left"},
+            {34,"PgDn"},{39,"Right"},{21,"Caps"}}});
+        keys[keys.size()-5].bounds.w = 39;
+        keys[keys.size()-5].corner = 11.5f;
+        return keys;
+    };
+    static const auto nr70Buttons = redwoodButtons(false);
+    static const auto nr70vButtons = redwoodButtons(true);
+    static const auto tabletButtons = [](const auto& keys) {
+        std::vector<DeviceButton> result;
+        for (const auto& key : keys)
+            if (key.section == DeviceControlSection::sideTab || key.bounds.y < 32) result.push_back(key);
+        return result;
+    };
+    static const auto nr70TabletButtons = tabletButtons(nr70Buttons);
+    static const auto nr70vTabletButtons = tabletButtons(nr70vButtons);
+    static const auto redwoodProfile = [](const auto& keys, int height) {
+        return DeviceControlProfile{320,height,keys.data(),keys.size(),{},0,{},DeviceControlStyle::nr70,
+            0.5f,1,0,0,clieJogTab(-452,208),clieJogWidth};
+    };
+    static const auto nr70Profile = redwoodProfile(nr70Buttons,266);
+    static const auto nr70vProfile = redwoodProfile(nr70vButtons,266);
+    static const auto nr70TabletProfile = redwoodProfile(nr70TabletButtons,38);
+    static const auto nr70vTabletProfile = redwoodProfile(nr70vTabletButtons,38);
+
+    static const auto tungstenWButtons = [] {
+        std::vector<DeviceButton> keys{
+            {keyIdHard1,{38,163,29,29},"Date Book",DeviceControlIcon::calendar,14.5f},
+            {keyIdHard2,{86,163,29,29},"Address",DeviceControlIcon::phone,14.5f},
+            {keyIdHard3,{205,163,29,29},"Messages",DeviceControlIcon::inbox,14.5f},
+            {keyIdHard4,{253,163,29,29},"Browser",DeviceControlIcon::wireless,14.5f},
+            {keyIdPower,{276,135,26,17},"Power",DeviceControlIcon::power,8.5f},
+        };
+        using Entry = std::pair<int, const char*>;
+        auto row = [&](int y, int left, const auto& entries) {
+            for (const auto& [index,label] : entries) {
+                keys.push_back({tungstenWKey(index),{left,y,23,28},label,DeviceControlIcon::legend,11.5f});
+                left += 29;
+            }
+        };
+        row(8,18,std::array<Entry,10>{{{20,"Q"},{36,"W"},{40,"E"},{25,"R"},{41,"T"},
+            {18,"Y"},{30,"U"},{42,"I"},{22,"O"},{39,"P"}}});
+        row(42,19,std::array<Entry,10>{{{16,"A"},{32,"S"},{13,"D"},{21,"F"},{37,"G"},
+            {14,"H"},{26,"J"},{38,"K"},{19,"L"},{35,"BS"}}});
+        row(76,20,std::array<Entry,10>{{{12,"Tab"},{28,"Z"},{5,"X"},{17,"C"},{33,"V"},
+            {43,"B"},{23,"N"},{34,"M"},{15,"."},{31,"Enter"}}});
+        keys.push_back({tungstenWKey(9),{24,113,39,23},"Fn",DeviceControlIcon::legend,11.5f});
+        keys.push_back({tungstenWKey(10),{70,113,42,23},"Caps",DeviceControlIcon::legend,11.5f});
+        keys.push_back({tungstenWKey(29),{119,113,82,23},"Space",DeviceControlIcon::legend,11.5f});
+        keys.push_back({tungstenWKey(11),{208,113,42,23},"Symbol",DeviceControlIcon::legend,11.5f});
+        keys.push_back({keyIdHome,{257,107,40,25},"Home",DeviceControlIcon::home,12.5f});
+        return keys;
+    }();
+    static const DeviceControlProfile tungstenWProfile{
+        320,214,tungstenWButtons.data(),tungstenWButtons.size(),{127,146,66,61},30,{147,164,26,25},
+        DeviceControlStyle::tungstenW,0.5f,1};
     switch(art) {
         case DeviceArt::tx: return txProfile;
         case DeviceArt::e2: return e2Profile;
@@ -1492,6 +1642,16 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         case DeviceArt::t615c: return t615cProfile;
         case DeviceArt::n710c: return n710cProfile;
         case DeviceArt::nx70v: return nx70vProfile;
+        case DeviceArt::handera330: return handera330Profile;
+        case DeviceArt::legendP168: return legendP168Profile;
+        case DeviceArt::nr70: return nr70Profile;
+        case DeviceArt::nr70v: return nr70vProfile;
+        case DeviceArt::nr70Tablet: return nr70TabletProfile;
+        case DeviceArt::nr70vTablet: return nr70vTabletProfile;
+        case DeviceArt::tungstenW: return tungstenWProfile;
+        case DeviceArt::t650c: return t650cProfile;
+        case DeviceArt::t675c: return t675cProfile;
+        case DeviceArt::sj33: return sj33Profile;
         case DeviceArt::ux50: return ux50Profile;
         case DeviceArt::ux40: return ux40Profile;
         case DeviceArt::th55: return th55Profile;
@@ -1672,10 +1832,13 @@ inline float clieColumnFoot(const DeviceControlProfile& profile, int units) {
         case DeviceControlStyle::t415: return 84;
         case DeviceControlStyle::t615c:
         case DeviceControlStyle::t600c:
-        case DeviceControlStyle::t625c: return 76;
+        case DeviceControlStyle::t625c:
+        case DeviceControlStyle::t650c:
+        case DeviceControlStyle::t675c: return 76;
         case DeviceControlStyle::n710c: return 94;
         case DeviceControlStyle::sj22:
         case DeviceControlStyle::sl10: return 78;
+        case DeviceControlStyle::sj33: return 76;
         case DeviceControlStyle::clieS300:
         case DeviceControlStyle::clieS320:
         case DeviceControlStyle::clieS360: return 89;
@@ -2912,6 +3075,8 @@ inline const DeviceSilkscreen& deviceSilkscreen(DeviceArt art) {
         case DeviceArt::m500: case DeviceArt::c500: return m500Silkscreen;
         // The SL10's SilkScreenVenice_enUS is the T400's (the T415's ROM) byte for byte.
         case DeviceArt::t415: case DeviceArt::sl10: return t415Silkscreen;
+        // The two 'silk' 10000 records match the T615C in each Naples ROM.
+        case DeviceArt::t650c: case DeviceArt::t675c: case DeviceArt::sj33: return t615cSilkscreen;
         case DeviceArt::zire31: return zire31Silkscreen;
         case DeviceArt::palmZ22: return palmZ22Silkscreen;
         case DeviceArt::pilotProfessional:

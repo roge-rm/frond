@@ -18,6 +18,10 @@
 
 #include "Byteswapping.h"  // Canonical
 #include "EmCommon.h"
+#include "EmBusTiming.h"
+#include "EmSZMmc.h"
+#include "EmCPU68K.h"
+#include "EmBankROM.h"
 #include "EmHAL.h"     // EmHAL
 #include "EmMemory.h"  // gMemAccessFlags, EmMem_memcpy
 #include "EmRegsSZPrv.h"
@@ -91,11 +95,10 @@ namespace {
         const uint16 virtualPageWidth = (READ_REGISTER(lcdPageWidth) & 0x03ff) * 2;
 
         const emuptr firstLineAddr = READ_REGISTER(lcdStartAddr) & ~1;
-        const emuptr lastLineAddr = firstLineAddr + (screenHeight + 1) * virtualPageWidth;
+        const uint32 span = (screenHeight + 1) * virtualPageWidth;
+        if (!span || firstLineAddr > UINT32_MAX - span || !EmMemCheckAddress(firstLineAddr, span)) return;
 
-        if (EmMemGetBankPtr(firstLineAddr) == nullptr) return;
-
-        marker(firstLineAddr, lastLineAddr);
+        marker(firstLineAddr, firstLineAddr + span);
     }
 
     inline uint32 convertColor_12bit(uint16 encoded) {
@@ -1185,6 +1188,7 @@ void EmRegsSZ::Reset(Bool hardwareReset) {
         }
         fPortDDataCount = 0;
         if (fSPISlaveADC) fSPISlaveADC->Reset();
+        if (mmc) mmc->Reset();
 
         // React to the new data in the UART registers.
 
@@ -1198,6 +1202,7 @@ void EmRegsSZ::Reset(Bool hardwareReset) {
         clutDirty = true;
     }
 
+    UpdateBusTiming();
     UpdateTimers();
 }
 
@@ -1220,11 +1225,18 @@ void EmRegsSZ::Dispose(void) {
 
 EmRegsESRAM* EmRegsSZ::GetESRAM() { return esram; }
 
-void EmRegsSZ::Save(Savestate<ChunkType>& savestate) { DoSave(savestate); }
+void EmRegsSZ::Save(Savestate<ChunkType>& savestate) {
+    DoSave(savestate);
+    if (mmc) mmc->Save(savestate);
+}
 
-void EmRegsSZ::Save(SavestateProbe<ChunkType>& savestate) { DoSave(savestate); }
+void EmRegsSZ::Save(SavestateProbe<ChunkType>& savestate) {
+    DoSave(savestate);
+    if (mmc) mmc->Save(savestate);
+}
 
 void EmRegsSZ::Load(SavestateLoader<ChunkType>& loader) {
+    if (mmc) mmc->Load(loader);
     if (fSPISlaveADC) fSPISlaveADC->Load(loader);
 
     Chunk* chunk = loader.GetChunk(ChunkType::regsSZ);
@@ -1260,6 +1272,7 @@ void EmRegsSZ::Load(SavestateLoader<ChunkType>& loader) {
     clutDirty = true;
 
     systemCycles = gSession->GetSystemCycles();
+    UpdateBusTiming();
     UpdateTimers();
     powerOffCached = GetAsleep();
 
@@ -1398,6 +1411,24 @@ void EmRegsSZ::SetSubBankHandlers(void) {
     INSTALL_HANDLER(StdRead, StdWrite, mmcResponseFifo);
     INSTALL_HANDLER(StdRead, StdWrite, mmcBufferAccess);
     INSTALL_HANDLER(StdRead, StdWrite, mmcBufferPartFull);
+    if (mmc) {
+        INSTALL_HANDLER(mmcRead, mmcWrite, mmcClockControl);
+        INSTALL_HANDLER(mmcRead, mmcWrite, mmcStatus);
+        INSTALL_HANDLER(mmcRead, mmcWrite, mmcClockRate);
+        INSTALL_HANDLER(mmcRead, mmcWrite, mmcCommandDataControl);
+        INSTALL_HANDLER(mmcRead, mmcWrite, mmcResponseTimeOut);
+        INSTALL_HANDLER(mmcRead, mmcWrite, mmcReadTimeOut);
+        INSTALL_HANDLER(mmcRead, mmcWrite, mmcBlockLength);
+        INSTALL_HANDLER(mmcRead, mmcWrite, mmcNumberOfBlocks);
+        INSTALL_HANDLER(mmcRead, mmcWrite, mmcRevisionNumber);
+        INSTALL_HANDLER(mmcRead, mmcWrite, mmcInterruptMask);
+        INSTALL_HANDLER(mmcRead, mmcWrite, mmcCommandNumber);
+        INSTALL_HANDLER(mmcRead, mmcWrite, mmcHigherArgument);
+        INSTALL_HANDLER(mmcRead, mmcWrite, mmcLowerArgument);
+        INSTALL_HANDLER(mmcRead, mmcWrite, mmcResponseFifo);
+        INSTALL_HANDLER(mmcRead, mmcWrite, mmcBufferAccess);
+        INSTALL_HANDLER(mmcRead, mmcWrite, mmcBufferPartFull);
+    }
 
     INSTALL_HANDLER(StdRead, NullWrite, usbFrameNumberMatch);
     INSTALL_HANDLER(StdRead, NullWrite, usbSpecificationRelease);
@@ -1496,14 +1527,14 @@ void EmRegsSZ::SetSubBankHandlers(void) {
     INSTALL_HANDLER(StdRead, StdWrite, emuCS);
 
     INSTALL_HANDLER(StdRead, pllRegisterWrite, pllControl);
-    INSTALL_HANDLER(StdRead, StdWrite, pllFreqSel0);
-    INSTALL_HANDLER(StdRead, StdWrite, pllFreqSel1);
+    INSTALL_HANDLER(StdRead, pllRegisterWrite, pllFreqSel0);
+    INSTALL_HANDLER(StdRead, pllRegisterWrite, pllFreqSel1);
     INSTALL_HANDLER(StdRead, StdWrite, pwrControl);
 
     INSTALL_HANDLER(StdRead, StdWrite, usbpllFreqSel0);
     INSTALL_HANDLER(StdRead, StdWrite, usbpllFreqSel1);
 
-    INSTALL_HANDLER(StdRead, StdWrite, clockSrcCtl);
+    INSTALL_HANDLER(StdRead, pllRegisterWrite, clockSrcCtl);
 
     INSTALL_HANDLER(StdRead, StdWrite, intVector);
     INSTALL_HANDLER(StdRead, StdWrite, intControl);
@@ -1691,10 +1722,10 @@ void EmRegsSZ::SetSubBankHandlers(void) {
     INSTALL_HANDLER(StdRead, sdramControlEWrite, sdramControlE);
     INSTALL_HANDLER(StdRead, StdWrite, sdramControlF);
 
-    INSTALL_HANDLER(StdRead, StdWrite, edoControlE);
+    INSTALL_HANDLER(StdRead, busTimingRegisterWrite, edoControlE);
     INSTALL_HANDLER(StdRead, StdWrite, edoControlF);
 
-    INSTALL_HANDLER(StdRead, StdWrite, secondaryControl);
+    INSTALL_HANDLER(StdRead, busTimingRegisterWrite, secondaryControl);
 
     INSTALL_HANDLER(StdRead, StdWrite, emuAddrCompare);
     INSTALL_HANDLER(StdRead, StdWrite, emuAddrMask);
@@ -1711,17 +1742,17 @@ void EmRegsSZ::SetSubBankHandlers(void) {
     INSTALL_HANDLER(StdRead, StdWrite, lcdCursorSize);
     INSTALL_HANDLER(StdRead, StdWrite, lcdBlinkControl);
     INSTALL_HANDLER(StdRead, StdWrite, lcdColorCursorMapping);
-    INSTALL_HANDLER(StdRead, StdWrite, lcdPanelControl0);
+    INSTALL_HANDLER(StdRead, busTimingRegisterWrite, lcdPanelControl0);
     INSTALL_HANDLER(StdRead, lcdRegisterWrite, lcdPanelControl1);
-    INSTALL_HANDLER(StdRead, StdWrite, lcdHorizontalConfig0);
-    INSTALL_HANDLER(StdRead, StdWrite, lcdHorizontalConfig1);
+    INSTALL_HANDLER(StdRead, busTimingRegisterWrite, lcdHorizontalConfig0);
+    INSTALL_HANDLER(StdRead, busTimingRegisterWrite, lcdHorizontalConfig1);
     INSTALL_HANDLER(StdRead, StdWrite, lcdVerticalConfig0);
     INSTALL_HANDLER(StdRead, StdWrite, lcdVerticalConfig1);
     INSTALL_HANDLER(StdRead, lcdRegisterWrite, lcdPanningOffset);
     INSTALL_HANDLER(StdRead, lcdRegisterWrite, lcdGrayPalette);
     INSTALL_HANDLER(StdRead, StdWrite, lcdPWMContrastControl);
-    INSTALL_HANDLER(StdRead, StdWrite, lcdDMAControl);
-    INSTALL_HANDLER(StdRead, StdWrite, lcdRefreshModeControl);
+    INSTALL_HANDLER(StdRead, busTimingRegisterWrite, lcdDMAControl);
+    INSTALL_HANDLER(StdRead, busTimingRegisterWrite, lcdRefreshModeControl);
     INSTALL_HANDLER(StdRead, StdWrite, lcdInterruptConfiguration);
     INSTALL_HANDLER(StdRead, StdWrite, lcdInterruptStatus);
     INSTALL_HANDLER(StdRead, clutWrite, lcdCLUT);
@@ -1767,6 +1798,10 @@ inline void EmRegsSZ::Cycle(uint64 systemCycles, Bool sleeping) {
 
     this->systemCycles = systemCycles;
     if (unlikely(systemCycles >= nextTimerEventAfterCycle)) UpdateTimers();
+    if (mmc && unlikely(systemCycles >= mmc->Deadline())) {
+        mmc->Advance(systemCycles);
+        UpdateMmcInterrupt();
+    }
 }
 
 void EmRegsSZ::SetUARTSync(bool sync) {
@@ -1796,7 +1831,7 @@ void EmRegsSZ::CycleSlowly(Bool sleeping) {
         if (event.GetButton() == ButtonEvent::Button::cradle)
             EmRegsSZ::HotSyncEvent(event.GetType() == ButtonEvent::Type::press);
         else
-            EmRegsSZ::DispatchButtonEvent(event);
+            DispatchButtonEvent(event);
     }
 
     // See if there's anything new ("Put the data on the bus")
@@ -2182,8 +2217,8 @@ int32 EmRegsSZ::GetSystemClockFrequency(void) {
     const uint32 mpfsr1 = READ_REGISTER(pllFreqSel1);
     const uint32 mmfi = (mpfsr0 >> 11) & 0x0f;
     const uint32 mmfn = mpfsr0 & 0x3ff;
-    const uint32 mmfd = (mpfsr1 + 1) & 0x3ff;
-    const uint32 mpdf = ((mpfsr1 >> 11) + 1) & 0x0f;
+    const uint32 mmfd = (mpfsr1 & 0x3ff) + 1;
+    const uint32 mpdf = ((mpfsr1 >> 11) & 0x0f) + 1;
 
     const uint32 mcupllClock =
         (2 * clockRef * premult * (static_cast<uint64>(mmfi) * mmfd + mmfn)) / (mpdf * mmfd);
@@ -2462,6 +2497,109 @@ void EmRegsSZ::UpdatePalette() {
 //		� EmRegsSZ::csControl1Write
 // ---------------------------------------------------------------------------
 
+void EmRegsSZ::EnableMmc() { mmc = std::make_unique<EmSZMmc>(); }
+
+void EmRegsSZ::AttachMmc(CardImage* image, bool restore) {
+    mmc->Attach(image, restore);
+    UpdateMmcInterrupt();
+}
+
+void EmRegsSZ::SetMmcBusConnected(bool connected) {
+    mmc->SetBusConnected(connected);
+    UpdateMmcInterrupt();
+}
+
+void EmRegsSZ::UpdateMmcInterrupt() {
+    constexpr uint16 bit = 1u << 13;
+    const uint16 prior = READ_REGISTER(intPendingHi);
+    const uint16 next = mmc->Interrupt() ? prior | bit : prior & ~bit;
+    if (next == prior) return;
+    WRITE_REGISTER(intPendingHi, next);
+    UpdateInterrupts();
+}
+
+uint32 EmRegsSZ::mmcRead(emuptr address, int size) {
+    const unsigned offset = address - db_addressof(mmcClockControl);
+    mmc->Advance(gCPU68K ? gCPU68K->CycleNow() : systemCycles);
+    uint32 value = mmc->Read(offset & ~1u);
+    if (size == 1) value = (value >> ((address & 1) ? 0 : 8)) & 0xff;
+    if (size == 4) value = (value << 16) | mmc->Read(offset + 2);
+    UpdateMmcInterrupt();
+    return value;
+}
+
+void EmRegsSZ::mmcWrite(emuptr address, int size, uint32 value) {
+    const unsigned offset = address - db_addressof(mmcClockControl);
+    const uint64 now = gCPU68K ? gCPU68K->CycleNow() : systemCycles;
+    const uint32 clockRatio = std::max(GetSystemClockFrequency() / std::max(GetSysClk(), 1), 1);
+    mmc->Advance(now);
+    if (size == 4) {
+        mmc->Write(offset, value >> 16, now, clockRatio);
+        mmc->Write(offset + 2, value, now, clockRatio);
+    } else if (size == 2) {
+        mmc->Write(offset, value, now, clockRatio);
+    }
+    UpdateMmcInterrupt();
+}
+
+// MC68SZ328RM chapters 7, 8 and 10. The CPU and DMA share DMACLK.
+void EmRegsSZ::UpdateBusTiming() {
+    const uint16 csControl = READ_REGISTER(csControl1);
+    const auto selectWait = [](uint16 select, uint8 lowBit) {
+        const uint8 ws = (select >> 4) & 7;
+        const uint8 wait = ws == 7 ? 0 : 2 * ws + lowBit;
+        return EmBusWait{wait, uint8((select & 0x80) ? wait : 4 + 2 * wait), 0, 0};
+    };
+    const uint16 csE = READ_REGISTER(csESelect);
+    const uint32 sdramControl = READ_REGISTER(sdramControlE);
+    const bool sdram = (csE & 0x0200) && (sdramControl & 0x80000000);
+    const EmBusWait rom = selectWait(READ_REGISTER(csASelect), (csControl >> 8) & 1);
+    const EmBusWait ram = sdram ? EmBusWait{0, 0, 1, 1} : selectWait(csE, csControl >> 15);
+    Memory::SetWaitStates(rom, ram);
+
+    EmBusSteal steal;
+    const uint32 cpuClock = GetSystemClockFrequency();
+    const uint32 sysClock = std::max(GetSysClk(), 1);
+    const uint32 clockRatio = std::max(cpuClock / sysClock, 1u);
+    const uint32 screen = READ_REGISTER(lcdStartAddr);
+    const bool screenInSdram = sdram && screen < EmBankROM::GetMemoryStart();
+    if (sdram) {
+        const auto timing = EmSzSdramTiming(sdramControl);
+        EmSdram::Set(timing);
+        const uint32 rows = (sdramControl >> 14) & 3;
+        const uint16 refreshControl = READ_REGISTER(secondaryControl);
+        const uint32 prescale = ((refreshControl >> 8) & 31) + 1;
+        if (rows) {
+            steal.refreshPeriod = refreshControl & 0x8000 ? 16 * prescale * clockRatio :
+                                  std::max(cpuClock * uint64_t(prescale) / 32768, uint64_t(1));
+            const uint32 rowClocks = sdramControl & 7;
+            steal.refreshClocks = (1u << (rows - 1)) * (rowClocks ? rowClocks : 8);
+        }
+        const uint32 width = (READ_REGISTER(lcdScreenSize) >> 9) * 8;
+        if (screenInSdram && width && GetLCDScreenOn()) {
+            const uint16 horizontal = READ_REGISTER(lcdHorizontalConfig0);
+            const uint32 pixelDivider = (READ_REGISTER(lcdPanelControl0) & 0x7f) + 1;
+            const uint32 sync = (READ_REGISTER(lcdHorizontalConfig1) & 0x3f) + 1;
+            steal.lcdLineClocks = (width + (horizontal >> 8) + (horizontal & 0xff) + sync + 2) *
+                                  pixelDivider * clockRatio;
+            const uint32 bitsPerPixel = 1u << ((READ_REGISTER(lcdPanelControl1) >> 9) & 7);
+            const uint32 words = (width * bitsPerPixel + 15) / 16;
+            // FIFO fill uses SDRAM page bursts after the first read.
+            steal.lcdDmaClocks = timing.szActivateClocks + timing.szCas + words;
+        }
+    } else {
+        EmSdram::Set({});
+    }
+    EmSdram::SetLcdAddress(screenInSdram ? screen : ~0u);
+    const uint64 now = gCPU68K ? gCPU68K->CycleNow() : gSession->GetSystemCycles();
+    EmBusTiming::Set(steal, now);
+}
+
+void EmRegsSZ::busTimingRegisterWrite(emuptr address, int size, uint32 value) {
+    StdWrite(address, size, value);
+    UpdateBusTiming();
+}
+
 void EmRegsSZ::csControl1Write(emuptr address, int size, uint32 value) {
     // Get the current value.
 
@@ -2480,6 +2618,7 @@ void EmRegsSZ::csControl1Write(emuptr address, int size, uint32 value) {
 
         gSession->ScheduleResetBanks();
     }
+    UpdateBusTiming();
 }
 
 // ---------------------------------------------------------------------------
@@ -2502,6 +2641,7 @@ void EmRegsSZ::csASelectWrite(emuptr address, int size, uint32 value) {
 
         gSession->ScheduleResetBanks();
     }
+    UpdateBusTiming();
 }
 
 // ---------------------------------------------------------------------------
@@ -2528,6 +2668,7 @@ void EmRegsSZ::csESelectWrite(emuptr address, int size, uint32 value) {
 
         gSession->ScheduleResetBanks();
     }
+    UpdateBusTiming();
 }
 
 // ---------------------------------------------------------------------------
@@ -2833,6 +2974,7 @@ void EmRegsSZ::pllRegisterWrite(emuptr address, int size, uint32 value) {
 
     UpdateTimers();
     powerOffCached = GetAsleep();
+    UpdateBusTiming();
 }
 
 void EmRegsSZ::tmrRegisterWrite(emuptr address, int size, uint32 value) {
@@ -3237,8 +3379,8 @@ void EmRegsSZ::UpdatePortXInterrupts(char port) {
     } else
 #endif
     {
-        newBits |= portXIntEdge & fPortXEdge[port - 'D'] & portXIntPolarity;
-        newBits |= portXIntEdge & 0 & ~portXIntPolarity;
+        newBits |= portXIntEdge & fPortXEdge[port - 'D'] &
+                   (portXIntPolarity | BidirectionalEdgePins(port));
     }
 
     // Only have interrupts if they're enabled and the pin is configured for input.
@@ -3766,10 +3908,18 @@ bool EmRegsSZ::CopyLCDFrame(Frame& frame, bool fullRefresh) {
     const uint8 panningOffset = READ_REGISTER(lcdPanningOffset) & 0x0f;
     const uint16_t lcdControl1 = READ_REGISTER(lcdPanelControl1);
     const uint8 bpp = 1 << ((lcdControl1 >> 9) & 0x07);
-
-    if (screenWidth % 8 != 0) {
+    if (!screenWidth || !screenHeight || (bpp != 4 && bpp != 8 && bpp != 16) ||
+        size_t(screenWidth) * screenHeight * sizeof(uint32) > frame.GetBufferSize())
         return false;
-    }
+
+    const uint32 rowBytes = bpp == 4 ? (screenWidth + panningOffset + 1) / 2 :
+                           bpp == 8 ? screenWidth + (panningOffset >> 3) : screenWidth * 2;
+    const uint32 span = (screenHeight - 1) * virtualPageWidth + ((rowBytes + 1) & ~1u);
+    if (rowBytes > virtualPageWidth || startAddress > UINT32_MAX - span ||
+        !EmMemCheckAddress(startAddress, span))
+        return false;
+    uint8* base = EmMemGetRealAddress(startAddress);
+    if (!base) return false;
 
     frame.bpp = 24;
     frame.lineWidth = screenWidth;
@@ -3788,7 +3938,6 @@ bool EmRegsSZ::CopyLCDFrame(Frame& frame, bool fullRefresh) {
     switch (bpp) {
         case 4: {
             UpdatePalette();
-            uint8* base = EmMemGetRealAddress(startAddress);
             Nibbler<4, true> nibbler;
 
             for (uint32 y = frame.firstDirtyLine; y <= frame.lastDirtyLine; y++) {
@@ -3804,7 +3953,6 @@ bool EmRegsSZ::CopyLCDFrame(Frame& frame, bool fullRefresh) {
 
         case 8: {
             UpdatePalette();
-            uint8* base = EmMemGetRealAddress(startAddress);
 
             for (uint32 y = frame.firstDirtyLine; y <= frame.lastDirtyLine; y++) {
                 uint8* src = base + y * virtualPageWidth + (panningOffset >> 3);
@@ -3818,10 +3966,10 @@ bool EmRegsSZ::CopyLCDFrame(Frame& frame, bool fullRefresh) {
         }
 
         case 16: {
-            uint16* base = reinterpret_cast<uint16*>(EmMemGetRealAddress(startAddress & ~1));
+            auto* pixels = reinterpret_cast<uint16*>(base);
 
             for (uint32 y = frame.firstDirtyLine; y <= frame.lastDirtyLine; y++) {
-                uint16* src = base + y * (virtualPageWidth >> 1) + (panningOffset >> 4);
+                uint16* src = pixels + y * (virtualPageWidth >> 1);
 
                 for (uint32 x = 0; x < screenWidth; x++) {
                     *(dest++) = convertColor_16bit(EmMemDoGet16(src++));
@@ -3872,8 +4020,9 @@ void EmRegsSZ::FlushTimers(double scale) {
 uint32 EmRegsSZ::CyclesToNextInterrupt(uint64 systemCycles) {
     this->systemCycles = systemCycles;
 
-    if (systemCycles >= nextTimerEventAfterCycle) return 1;
-    return std::min(nextTimerEventAfterCycle - systemCycles, (uint64)0xffffffff);
+    const uint64 next = mmc ? std::min(nextTimerEventAfterCycle, mmc->Deadline()) : nextTimerEventAfterCycle;
+    if (systemCycles >= next) return 1;
+    return std::min(next - systemCycles, (uint64)0xffffffff);
 }
 
 int32 EmRegsSZ::GetSysClk() {
@@ -4008,6 +4157,7 @@ void EmRegsSZ::sdramControlEWrite(emuptr address, int size, uint32 value) {
     EmRegsSZ::StdWrite(address, size, value);
 
     gSession->ScheduleResetBanks();
+    UpdateBusTiming();
 }
 
 void EmRegsSZ::pwmc1Write(emuptr address, int size, uint32 value) {
@@ -4053,6 +4203,7 @@ void EmRegsSZ::lcdRegisterWrite(emuptr address, int size, uint32 value) {
     EmRegsSZ::StdWrite(address, size, value);
 
     MarkScreenDirty();
+    UpdateBusTiming();
 }
 
 void EmRegsSZ::lcdStartAddrWrite(emuptr address, int size, uint32 value) {

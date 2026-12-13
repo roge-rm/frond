@@ -98,8 +98,8 @@ static bool greyed(const QComboBox* box, int index) {
     return item && !item->isEnabled();
 }
 
-NewCardDialog::NewCardDialog(const QString& sessions, frondFirmware::Device device, QWidget* parent)
-    : QDialog(parent), sessions(sessions), device(device) {
+NewCardDialog::NewCardDialog(const QString& sessions, frondFirmware::Device device, QWidget* parent, int slot)
+    : QDialog(parent), sessions(sessions), device(device), slot(slot) {
     setWindowTitle(tr("New card"));
     setObjectName("newCardDialog");
     auto* form = new QFormLayout(this);
@@ -110,7 +110,7 @@ NewCardDialog::NewCardDialog(const QString& sessions, frondFirmware::Device devi
     sizes = new QComboBox(this);
     sizes->setObjectName("cardSize");
     for (const auto& kind : frondCards::typesTaken())
-        if (device == frondFirmware::Device::automatic || frondCards::deviceTakesKind(device, kind))
+        if (device == frondFirmware::Device::automatic || frondCards::deviceTakesKind(device, kind, slot))
             type->addItem(frondCards::kindName(kind), kind);
     form->addRow(tr("Name"), name);
     form->addRow(tr("Type"), type);
@@ -145,7 +145,7 @@ void NewCardDialog::fillSizes() {
     const bool sdhc = device == frondFirmware::Device::automatic || deviceProfileTakesSdhc5(frondFirmware::profile(device));
     for (int size : frondCards::sizesFor(k, sdhc)) {
         bool tooBig = false;
-        const bool fits = device == frondFirmware::Device::automatic || frondCards::deviceTakes(device, k, size, &tooBig);
+        const bool fits = device == frondFirmware::Device::automatic || frondCards::deviceTakes(device, k, size, &tooBig, slot);
         // A size the machine doesn't take for another reason isn't offered.
         if (!fits && !tooBig) continue;
         auto label = frondCards::sizeLabel(size);
@@ -308,7 +308,7 @@ CardPickerDialog::CardPickerDialog(const QString& sessions, const QString& machi
     connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
     connect(newCard, &QPushButton::clicked, this, [this] {
-        NewCardDialog dialog(this->sessions, this->device, this);
+        NewCardDialog dialog(this->sessions, this->device, this, this->slot);
         if (dialog.exec() != QDialog::Accepted) return;
         QString id;
         const auto name = dialog.name->text(), kind = dialog.kind();

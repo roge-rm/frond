@@ -49,7 +49,7 @@ class RunningModel(
     override val title get() = if (device.compactFlash && cardSlot == 1) device.compactFlashLabel else device.cardLabel
     override val canWrite get() =
         (!(device.compactFlash && cardSlot == 1) && !device.memoryStick && !device.sdWriteProtection) || protectionOf(cardSlot) == false
-    override val leaveLabel get() = if (device.zaurus || device.compactFlash && cardSlot == 1) "Done" else "Insert"
+    override val leaveLabel get() = if (device.zaurus || device.separateCompactFlash && cardSlot == 1) "Done" else "Insert"
     override val prompt = ClashPrompt()
     // The second slot takes SD on the Zodiac and Dana, and CompactFlash on the Zaurus.
     val twoSlots = Cards.hasSlot(device, 1) || device.compactFlash
@@ -95,7 +95,7 @@ class RunningModel(
         var s = c.stateOf(n)
         // Only the first read the core answers counts.
         if (s == SdCard.State.UNKNOWN || startPutIns[n] || SdCard.editing != null) return s
-        if (device.compactFlash && n == 1) {
+        if (device.separateCompactFlash && n == 1) {
             val saved = machineDir?.let { ZaurusCfSlot.read(it) }
             if (saved != null) {
                 try {
@@ -483,11 +483,11 @@ class RunningModel(
         private set
 
     private fun slotInfo(s: SdCard.State, n: Int = 0): SlotShown {
-        if (device.compactFlash && n == 1) return SlotShown(if (s == SdCard.State.NONE) "No card" else if (device.geofox) "PC Card" else "CompactFlash card")
+        if (device.separateCompactFlash && n == 1) return SlotShown(if (s == SdCard.State.NONE) "No card" else if (device.geofox) "PC Card" else "CompactFlash card")
         val dir = machineDir
         val pending = n == 0 && SdCard.pendingFor(activity.applicationContext, FrondActivity.running?.session) != null
         if (s == SdCard.State.PALM_WIFI) return SlotShown("Palm Wi-Fi Card")
-        val label = if (n == 0) device.cardLabel else "SD card"
+        val label = if (n == 0) device.cardLabel else if (device.compactFlash) device.compactFlashLabel else "SD card"
         if (dir == null) return SlotShown(if (s == SdCard.State.NONE) "No card" else label, pending = pending)
         val library = Cards.libraryFor(sessions)
         val slot = Cards.readSlot(dir, n)
@@ -517,7 +517,7 @@ class RunningModel(
     @Volatile private var cardCancel: java.util.concurrent.atomic.AtomicBoolean? = null
 
     fun openPicker(select: String? = null, n: Int = cardSlot) {
-        if (device.compactFlash && n == 1) return
+        if (device.separateCompactFlash && n == 1) return
         val dir = machineDir ?: return
         if (busy != null || waiting() || stateOf(n) == SdCard.State.PALM_WIFI ||
             shownOf(n).pending || shownOf(n).oldPlace || !selectSlot(n)) return
@@ -696,12 +696,12 @@ class RunningModel(
     }
 
     fun createCompactFlash(mib: Int) {
-        if (!device.compactFlash || !selectSlot(1)) return
+        if (!device.separateCompactFlash || !selectSlot(1)) return
         job("Creating", "Couldn't create the CompactFlash card", cancellable = true) { it.createCompactFlash(mib) }
     }
 
     fun insertCompactFlash(uri: Uri) {
-        if (!device.compactFlash || !selectSlot(1)) return
+        if (!device.separateCompactFlash || !selectSlot(1)) return
         job("Copying", "Couldn't insert the CompactFlash card", cancellable = true) { it.insertCompactFlash(uri) }
     }
 
@@ -805,7 +805,7 @@ class RunningModel(
             val head = ByteArray(8)
             if (size < 0 || size > CardImageIO.MAX_BYTES) { direct.close(); return@cardJob CardImageIO.NO_FIT }
             if (!CardImageIO.readHead(direct, head)) { direct.close(); return@cardJob "Couldn't read the image." }
-            val kinds = CardChoices.imageKinds(head, size, listOf(device))
+            val kinds = CardChoices.imageKinds(head, size, listOf(device)).filter { CardChoices.deviceTakesKind(device, it, cardSlot) }
             if (kinds.isEmpty()) { direct.close(); return@cardJob "This machine doesn't take a card like that." }
             if (kinds.size > 1) {
                 pendingImage = PendingImage(base, from, direct, null, kinds)
@@ -822,7 +822,7 @@ class RunningModel(
         CardImageIO.copyTo(activity.contentResolver, from, temp, cancelled, progress)?.let { return it }
         val head = ByteArray(8)
         temp.inputStream().use { it.read(head) }
-        val kinds = chosen?.let { listOf(it) } ?: CardChoices.imageKinds(head, temp.length(), listOf(device))
+        val kinds = chosen?.let { listOf(it) } ?: CardChoices.imageKinds(head, temp.length(), listOf(device)).filter { CardChoices.deviceTakesKind(device, it, cardSlot) }
         if (kinds.isEmpty()) { temp.delete(); return "This machine doesn't take a card like that." }
         if (kinds.size > 1) {
             pendingImage = PendingImage(base, from, null, temp, kinds)
@@ -2056,6 +2056,11 @@ class RunningModel(
     fun changeTreoLid(open: Boolean) = device("Moving lid", "Couldn't move the lid", false) { l ->
         val reply = l.request("treo-lid", if (open) "open" else "closed", timeoutSeconds = 5)
         if (reply.ok) activity.runOnUiThread { treoLid = reply.message }
+        if (reply.ok) null else reply.message
+    }
+
+    fun swivelClieScreen() = device("Moving screen", "Couldn't move the screen", false) { l ->
+        val reply = l.request("swivel", "toggle", timeoutSeconds = 5)
         if (reply.ok) null else reply.message
     }
 

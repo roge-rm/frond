@@ -23,6 +23,7 @@ static const char* cohortName(DeviceCohort5 cohort) {
         case DeviceCohort5::tungstenTNor: return "tungsten-t-nor";
         case DeviceCohort5::zodiacNor: return "zodiac-nor";
         case DeviceCohort5::vz68k: return "vz68k-rom";
+        case DeviceCohort5::sz68k: return "sz68k-rom";
         case DeviceCohort5::rx1950Nand: return "rx1950-nand";
         case DeviceCohort5::ipaq210Nand: return "ipaq210-nand";
         case DeviceCohort5::spitzNand: return "spitz-nand";

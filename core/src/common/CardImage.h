@@ -23,7 +23,7 @@ class CardImage {
     // Byte-range writes between Begin and EndBatch commit once, at EndBatch.
     // `rollback` takes a snapshot to restore if the batch fails; without it a failed write stays.
     void BeginBatch(bool rollback = true);
-    bool EndBatch();
+    bool EndBatch(bool commit = true);
 
     size_t Read(uint8_t* dest, size_t index, size_t count = 1);
     size_t Write(const uint8_t* source, size_t index, size_t count = 1);

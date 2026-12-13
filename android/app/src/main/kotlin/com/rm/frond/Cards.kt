@@ -381,12 +381,10 @@ object Cards {
         null
     }
 
-    private fun machineCardType(dir: File, session: File?): String? =
-        when (session?.let(Sessions::deviceIdOf) ?: machineDevice(dir)?.id) {
-            "psion-netpad" -> "mmc"
-            "psion-series7", "psion-netbook", "trgpro" -> "pc-card"
-            else -> null
-        }
+    private fun fixedCardType(dir: File, session: File?, n: Int): String? {
+        val device = session?.let(Sessions::deviceIdOf)?.let(Device::byId) ?: machineDevice(dir)
+        return device?.storageSlots?.getOrNull(n)?.kind?.takeIf { it == "pc-card" || it == "mmc" }
+    }
 
     // A new entry for the card file in `dir`. Kind and size from the file, serial and write
     // protection from the descriptor when it describes this card. With `freshIdentity` (a copy of a
@@ -397,7 +395,7 @@ object Cards {
         val d = describedCard(descriptorsOf(session).second, file)
         val logical = cardHeader(File(dir, file))?.second ?: 0L
         val kind = kindOfFile(file)
-        val type = if (n == 0 && kind == "sd") machineCardType(dir, session) ?: "sd" else "sd"
+        val fixedType = if (kind == "sd") fixedCardType(dir, session, n) else null
         var fresh = freshIdentity
         if (!fresh && d != null && !slot.swap && identityUsed(library, d.identity)) fresh = true
         val swap = slot.swap || fresh
@@ -405,10 +403,10 @@ object Cards {
         var card = Card(id, freeCardName(library, name?.takeIf { it.isNotBlank() } ?: "${machineName(dir)} card${if (n == 0) "" else " 2"}"),
             kind, now(), dir.name, d?.logical ?: logical,
             if (d != null && !swap) fit32(d.identity) else newIdentity(), d?.writeProtected ?: false,
-            type = type)
+            type = fixedType ?: "sd")
         // A frond-68k save's row for this slot gives the key its saved changes are bound to.
         linkedRowFor(session, n)?.takeIf { it.stick == (card.kind != "sd") }?.let { row ->
-            card = card.copy(writeProtected = row.writeProtected, type = if (card.kind == "sd") row.protocol else "sd",
+            card = card.copy(writeProtected = row.writeProtected, type = fixedType ?: if (card.kind == "sd") row.protocol else "sd",
                 key = if (freshIdentity && !preserveLinkedKey) null else row.key.takeIf { validKey(it) })
         }
         val to = entryDir(library, id)
@@ -488,8 +486,8 @@ object Cards {
     fun toMachine(library: File, id: String, dir: File, n: Int = 0): String? {
         val card = readCard(entryDir(library, id)) ?: return "Couldn't find that card."
         val file = fileOfKind(card.kind)
-        if (n != 0 && card.kind != "sd") return "That slot takes SD cards."
-        val pcSlot = n == 0 && machineCardType(dir, sessionFile(dir)) == "pc-card"
+        val pcSlot = fixedCardType(dir, sessionFile(dir), n) == "pc-card"
+        if (n != 0 && card.kind != "sd" && !pcSlot) return "That slot takes SD cards."
         if (pcSlot != (takeKind(card) == "pc-card"))
             return if (pcSlot) "That slot takes PC Cards." else "This machine has no slot for that PC Card."
         if (cardFileIn(dir, n) != null) return "Take the machine's card out first."
@@ -667,7 +665,6 @@ object Cards {
             val frond = sessionFile(dir)
             val (version, savedCards) = descriptorsOf(frond)
             if (version < 7L && !linkedSession(frond)) continue
-            val machineType = machineCardType(dir, frond)
             for (n in 0 until SLOTS) {
                 val slot = readSlot(dir, n)
                 val file = cardFileIn(dir, n)
@@ -676,7 +673,7 @@ object Cards {
                     if (e != null && e.card.kind == kindOfFile(file) && !e.inDrawer && e.card.id !in claimed) {
                         claimed += e.card.id // rule 1
                         val protect = if (slot.swap) e.card.writeProtected else savedSdProtection(savedCards, file, e.card)
-                        val type = if (n == 0 && e.card.kind == "sd") machineType ?: e.card.type else e.card.type
+                        val type = if (e.card.kind == "sd") fixedCardType(dir, frond, n) ?: e.card.type else e.card.type
                         if (e.card.machine != dir.name || e.card.writeProtected != protect || e.card.type != type)
                             writeCard(e.dir, e.card.copy(machine = dir.name, writeProtected = protect, type = type))
                         continue

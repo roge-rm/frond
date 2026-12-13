@@ -5,7 +5,13 @@
 #include "EmEvent.h"
 #include "EmHAL.h"
 #include "EmRegs.h"
+#include "FrondMp3Decoder.h"
+
+#include <deque>
 #include "MemoryStick.h"
+#include "MemoryStickBackend.h"
+
+class Chunk;
 
 class EmRegsSonyDSP : public EmRegs, public EmHALHandler {
    public:
@@ -14,7 +20,14 @@ class EmRegsSonyDSP : public EmRegs, public EmHALHandler {
    public:
     EmRegsSonyDSP(emuptr baseAddress);
 
+    static void EnableAudio(bool enabled) { audioEnabled = enabled; }
+    static bool AudioEnabled() { return audioEnabled; }
+    static EmRegsSonyDSP* Active();
+
     void Initialize() override;
+    void Dispose() override;
+    void ScaleCycles(uint32 factor) override;
+    void FlushTimers(double scale) override;
     void Reset(Bool hardwareReset) override;
 
     void Save(Savestate<ChunkType>&) override;
@@ -32,6 +45,9 @@ class EmRegsSonyDSP : public EmRegs, public EmHALHandler {
     void Remount(EmHAL::Slot, CardImage& cardImage) override;
 
     bool GetIrqLine();
+    bool Playing() const { return !audioPaused && !audioPcm.empty(); }
+    void Mix(std::vector<int16_t>& samples);
+    void WriteDacPins(uint8 oldPins, uint8 pins);
 
    public:
     EmEvent<bool> irqChange;
@@ -65,6 +81,22 @@ class EmRegsSonyDSP : public EmRegs, public EmHALHandler {
     void IpcCmdWrite(emuptr address, int size, uint32 value);
     void IpcDispatch(uint16 cmd);
 
+    bool AudioCommand(uint16 cmd, bool& raiseInt);
+    bool DecodeMp3(uint16 cmd);
+    void ResetMp3();
+    static void AudioCycle(void* self, uint64 cycles, bool sleeping);
+    void CompleteMp3(uint64 cycles);
+    void ScheduleMp3();
+    uint32 OutputCount() const;
+
+    template <typename T>
+    void SaveAudio(T& chunk);
+
+    bool LoadAudio(Chunk& chunk);
+
+    template <typename T>
+    bool AudioRegisters(T& helper);
+
     void DoCmdReadBootBlock(uint16 cmd);
     void DoCmdReadOob(uint16 cmd);
     void DoCmdReadBlock(uint16 cmd);
@@ -78,9 +110,32 @@ class EmRegsSonyDSP : public EmRegs, public EmHALHandler {
 
     emuptr baseAddress;
 
+    uint32 StickBlocks() const;
+    uint32 StickPagesPerBlock() const;
+    bool ReadStickPage(uint32 block, uint32 page, uint8* data, uint8* extra = nullptr);
+
     MemoryStick memoryStick;
+    std::unique_ptr<MemoryStickBackend> stickBackend;
 
     bool isMounted{false};
+
+    inline static bool audioEnabled{false};
+    frondMp3::Decoder decoder;
+    std::vector<uint8> frameTail;
+    std::deque<int16> audioPcm;
+    uint64 audioDeadline{0};
+    uint64 pausedCycles{0};
+    uint32 outputFrames{0};
+    uint32 pendingFrames{0};
+    uint32 samplesPerFrame{0};
+    uint32 ratePhase{0};
+    uint32 inputRate{0};
+    uint16 audioResult{0};
+    uint16 dacWord{0};
+    uint16 volumeLeft{65535};
+    uint16 volumeRight{65535};
+    uint8 dacBits{0};
+    bool audioPaused{false};
 
    private:
     EmRegsSonyDSP(const EmRegsSonyDSP&);

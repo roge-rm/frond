@@ -182,6 +182,21 @@ EmSdramTiming EmVzSdramTiming(uint16_t sdramControl, uint16_t dramControl) {
     return t;
 }
 
+EmSdramTiming EmSzSdramTiming(uint32_t sdramControl) {
+    EmSdramTiming timing;
+    timing.continuousPage = true;
+    timing.pageShift = 9 + std::min((sdramControl >> 20) & 3, 2u);
+    timing.bankLow = timing.pageShift;
+    if (!(sdramControl & 0x80000))
+        timing.bankLow += 11 + std::min((sdramControl >> 24) & 3, 2u);
+    timing.bankHigh = timing.bankLow + 1;
+    timing.szCas = std::max((sdramControl >> 8) & 3, 1u);
+    const uint8_t rowToColumn = (sdramControl >> 4) & 3;
+    timing.szActivateClocks = (rowToColumn ? rowToColumn : 4) +
+                              ((sdramControl & 0x40) ? 2 : 3);
+    return timing;
+}
+
 namespace EmSdram {
     void Set(const EmSdramTiming& timing) {
         gSdram = timing;
@@ -189,8 +204,10 @@ namespace EmSdram {
     }
 
     uint32_t Access(uint32_t address, bool write, uint32_t words) {
-        const uint32_t hit = write ? 0 : 1 + gSdram.casLatency2;
-        const uint32_t miss = write ? 1 : 3 + gSdram.casLatency2;
+        const uint32_t readHit = gSdram.szCas ? gSdram.szCas : 1 + gSdram.casLatency2;
+        const uint32_t hit = write ? 0 : readHit;
+        const uint32_t miss = gSdram.szCas ? hit + gSdram.szActivateClocks :
+                                           (write ? 1 : readHit + 2);
         if (!gSdram.continuousPage) return words * miss;
         const uint32_t bank = SdramBank(address);
         const uint32_t row = address >> gSdram.pageShift;
@@ -202,7 +219,8 @@ namespace EmSdram {
     const EmSdramTiming& Get() { return gSdram; }
 
     uint32_t ReadFirst(uint32_t writeWait, uint32_t words) {
-        const uint32_t hit = 1 + gSdram.casLatency2, miss = 3 + gSdram.casLatency2;
+        const uint32_t hit = gSdram.szCas ? gSdram.szCas : 1 + gSdram.casLatency2;
+        const uint32_t miss = hit + (gSdram.szCas ? gSdram.szActivateClocks : 2);
         // Without continuous page mode every access is a miss, a write one clock.
         if (!gSdram.continuousPage) return words * (miss + 1);
         return (writeWait ? miss : hit) + (words - 1) * hit;
@@ -258,6 +276,7 @@ namespace EmBusTiming {
     namespace {
         uint32_t SdramConfig() {
             return uint32_t(gSdram.continuousPage) | (uint32_t(gSdram.casLatency2) << 1) |
+                   (uint32_t(gSdram.szCas) << 2) | (uint32_t(gSdram.szActivateClocks) << 4) |
                    (uint32_t(gSdram.bankHigh) << 8) | (uint32_t(gSdram.bankLow) << 16) |
                    (uint32_t(gSdram.pageShift) << 24);
         }

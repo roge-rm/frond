@@ -47,14 +47,20 @@
 
 #define hwrVZPEG700PortKLCDPowered 0x10
 
-#define keyBitJogBack (0x0800)  // JogDial: Back key
+constexpr uint16 keyBitJogPush = 0x0400;
+constexpr uint16 keyBitJogBack = 0x0800;
+constexpr uint16 jogUp = 0x1000;
+constexpr uint16 jogActive = 0x2000;
+constexpr uint16 holdOn = 0x8000;
+constexpr uint8 jogDirection = 0x08;  // PC3, sampled by JogSys.
+constexpr uint8 jogInterrupt = 0x20;  // PD5, IRQ2.
 
 const int kNumButtonRows = 3;
 const int kNumButtonCols = 3;
 
 const uint16 kButtonMap[kNumButtonRows][kNumButtonCols] = {
     {keyBitHard1, keyBitHard2, keyBitHard3},
-    {keyBitPageUp, keyBitPageDown, 0},
+    {keyBitPageUp, keyBitPageDown, keyBitJogPush},
     {keyBitPower, keyBitHard4, keyBitJogBack}};
 
 // ---------------------------------------------------------------------------
@@ -71,6 +77,44 @@ EmRegsVzPegN700C::EmRegsVzPegN700C(EmRegsSonyDSP& dsp)
 // ---------------------------------------------------------------------------
 
 EmRegsVzPegN700C::~EmRegsVzPegN700C(void) { delete fSPISlaveADC; }
+
+void EmRegsVzPegN700C::Reset(Bool hardwareReset) {
+    const bool hold = Hold();
+    EmRegsVZNoScreen::Reset(hardwareReset);
+    SetHold(hold);
+}
+
+bool EmRegsVzPegN700C::Hold() const { return fKeyBits & holdOn; }
+
+void EmRegsVzPegN700C::SetHold(bool on) {
+    if (on) fKeyBits |= holdOn;
+    else fKeyBits &= ~holdOn;
+}
+
+uint16 EmRegsVzPegN700C::ButtonToBits(ButtonEvent::Button button) {
+    switch (button) {
+        case ButtonEvent::Button::wheelPush: return keyBitJogPush;
+        case ButtonEvent::Button::back: return keyBitJogBack;
+        default: return EmRegsVZNoScreen::ButtonToBits(button);
+    }
+}
+
+void EmRegsVzPegN700C::DispatchButtonEvent(ButtonEvent event) {
+    const auto button = event.GetButton();
+    if (button != ButtonEvent::Button::wheelUp && button != ButtonEvent::Button::wheelDown)
+        return EmRegsVZNoScreen::DispatchButtonEvent(event);
+    if (event.GetType() != ButtonEvent::Type::press) {
+        fKeyBits &= ~jogActive;
+        return;
+    }
+
+    // The newer JogSys handlers sample PD5 three times to validate a detent.
+    fKeyBits |= jogActive;
+    if (button == ButtonEvent::Button::wheelUp) fKeyBits |= jogUp;
+    else fKeyBits &= ~jogUp;
+    WRITE_REGISTER(intPendingHi, READ_REGISTER(intPendingHi) | hwrVZ328IntHiIRQ2);
+    UpdateInterrupts();
+}
 
 // ---------------------------------------------------------------------------
 //		� EmRegsVzPegN700C::GetLCDScreenOn
@@ -110,9 +154,8 @@ uint8 EmRegsVzPegN700C::GetPortInputValue(int port) {
         result |= 0x02;
     }
 
-    if (port == 'E') {
-        result |= hwrVZPEG700PortEHold;
-    }
+    if (port == 'C' && (fKeyBits & jogUp)) result |= jogDirection;
+    if (port == 'E' && !Hold()) result |= hwrVZPEG700PortEHold;
 
     if (port == 'J') {
         // Make sure this is always set, or HwrDisplayWake will hang
@@ -138,6 +181,7 @@ uint8 EmRegsVzPegN700C::GetPortInternalValue(int port) {
         // the battery code will make the device go to sleep immediately.
 
         result |= hwrVZPEG700PortDDockButton | hwrVZPEG700PortDPowerFail;
+        if (!(fKeyBits & jogActive)) result |= jogInterrupt;
     }
 
     if (port == 'K') {
@@ -145,9 +189,8 @@ uint8 EmRegsVzPegN700C::GetPortInternalValue(int port) {
         result |= 0x02;
     }
 
-    if (port == 'E') {
-        result |= hwrVZPEG700PortEHold;
-    }
+    if (port == 'C' && (fKeyBits & jogUp)) result |= jogDirection;
+    if (port == 'E' && !Hold()) result |= hwrVZPEG700PortEHold;
 
     return result;
 }

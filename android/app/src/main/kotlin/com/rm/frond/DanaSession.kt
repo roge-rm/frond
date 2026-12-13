@@ -62,8 +62,13 @@ internal object DanaSession {
             // The newest version is checked by Sessions with the rest of the header.
             if (version < 6) return null
             val name = ByteArray(32).also { input.readFully(it) }.toString(Charsets.US_ASCII).substringBefore('\u0000')
-            // Devices whose slots take linked card files: the Dana and the VZ Palms.
-            if (Device.entries.none { it.id == name && it.linkedCards }) return null
+            val device = Device.byId(name)?.takeIf { it.linkedCards } ?: return null
+            for (row in rows) {
+                if (row[1] == "ms") continue
+                val slot = if (row[0] == "2") 1 else 0
+                val family = Cards.linkedFamily(device, row[if (portable) 9 else 11], slot) ?: return null
+                if (!family.accepts(row[5].toLongOrNull() ?: return null)) return null
+            }
             Header(offset, version, portable, name, machineHash, rows)
         }
     } catch (_: Exception) { null }
@@ -207,16 +212,13 @@ internal object DanaSession {
             if (!key.matches(Regex("[0-9a-f]{32}")) || !identities.add(key) || !serials.add(key.take(8))) return null
             if (words[4].toLongOrNull() != key.take(8).toLong(16) || words[6] !in listOf("0", "1") || words[7] !in listOf("0", "1")) return null
             val protocol = words[if (portable) 9 else 11]
-            if (protocol !in listOf("sd", "mmc")) return null
+            if (protocol !in listOf("sd", "mmc", "pc-card") || stick && protocol != "sd") return null
             // The core checks a stick's size and header on load.
             if (stick) {
                 if ((words[5].toLongOrNull() ?: return null) <= 0) return null
                 for (index in listOf(8, 9, 10, 12)) if (words[index].toULongOrNull() == null) return null
                 continue
             }
-            val rule = CardFamily(if (protocol == "mmc") "legacy-mmc-spi" else "sdsc", 32L shl 20,
-                2048L shl 20, "legacy-csd-fixed-512", if (protocol == "mmc") listOf(32L,64L,128L,256L).map { it shl 20 } else emptyList())
-            if (!rule.accepts(words[5].toLongOrNull() ?: return null)) return null
             for (index in if (portable) listOf(8) else listOf(8,9,10,12)) if (words[index].toULongOrNull() == null) return null
         }
         return rows

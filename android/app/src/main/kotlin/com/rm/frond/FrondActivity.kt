@@ -591,7 +591,7 @@ open class FrondActivity : SDLActivity() {
             startRefused = start.error
             start.heldBy?.let { Log.i(TAG, "linked card is in $it") }
             start.heldBy2?.let { Log.i(TAG, "linked card 2 is in $it") }
-            if (device.compactFlash && ZaurusCfSlot.read(folder) != null && "--card-swap" !in start.arguments)
+            if (device.separateCompactFlash && ZaurusCfSlot.read(folder) != null && "--card-swap" !in start.arguments)
                 start.arguments + "--card-swap"
             else start.arguments
         } catch (e: Exception) {

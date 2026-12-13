@@ -1783,7 +1783,13 @@ uint32 EmRegsMediaQ11xx::MQRead(emuptr address, int size) {
     // Get the pointer to the register to read from.
 
     UInt32 value;
-    UInt8* p = (UInt8*)fRegs.ccREG[index].GetPtr();
+    const UInt8* p = (UInt8*)fRegs.ccREG[index].GetPtr();
+    uint8 gpio[4];
+    if (keyboardPresent && index == 0x624 / 4) {
+        memcpy(gpio, p, sizeof(gpio));
+        gpio[3] |= 0x80;
+        p = gpio;
+    }
 
     if (size == 4) {
         // Make sure we're reading the whole register.

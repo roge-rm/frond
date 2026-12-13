@@ -75,10 +75,13 @@ struct EmSdramTiming {
     bool casLatency2{false};
     uint8_t bankHigh{0xff}, bankLow{0xff};  // address bits picking the bank, 0xff for none
     uint8_t pageShift{9};                     // address bits within one row (page)
+    uint8_t szCas{0};                          // 0 for the VZ latency model
+    uint8_t szActivateClocks{0};
 };
 
 // SDCTRL and DRAMC PGSZ as the SDRAM timing.
 EmSdramTiming EmVzSdramTiming(uint16_t sdramControl, uint16_t dramControl);
+EmSdramTiming EmSzSdramTiming(uint32_t sdramControl);
 
 namespace EmSdram {
     void Set(const EmSdramTiming& timing);
