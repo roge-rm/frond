@@ -160,9 +160,10 @@ uint64_t jitPageResumes();
 // their PID's return) or kept live by the word hide (their entry put back as it was), all JITs (tests).
 void jitPageGuardStats(uint64_t *guardExits, uint64_t *parkedResumes);
 // Word hide: entries hidden by slot clears and shown again, and the code side's hides, put-backs as the copy held
-// and stale-copy checks (both levels, all JITs; tests).
+// and stale-copy checks, CheckHidden's gated pages and the pages parked ones resumed at their word's restore (both
+// levels, all JITs; tests).
 struct JitWordHideStats {
-    uint64_t hidden, shown, codeHides, codeBacks, codeSyncs;
+    uint64_t hidden, shown, codeHides, codeBacks, codeSyncs, codeGates, fillResumes;
 };
 JitWordHideStats jitWordHideStats();
 // Sends stores to the RAM pages in [host, host + size) back through the callbacks.
