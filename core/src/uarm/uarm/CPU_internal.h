@@ -677,6 +677,16 @@ static FORCE_INLINE bool cpuPrvV4T(const struct ArmCpu *cpu) {
 }
 
 // The models with Fast blocks. FCSE and the ARM920T's cache and fetch models stay ARM920T only.
+// Whether the ARM920T-family Fast blocks are on (cpuArm920SetJit); never without the JIT.
+static FORCE_INLINE bool cpuPrvJitBlocks(const struct ArmCpu *cpu) {
+#ifdef FROND_DYNARMIC
+    return cpu->jitBlocks;
+#else
+    (void)cpu;
+    return false;
+#endif
+}
+
 static FORCE_INLINE bool cpuPrvFastBlocksModel(const struct ArmCpu *cpu) {
     return cpuModelHasSplitCache(cpu->model) || cpuModelIsArm710(cpu->model);
 }
@@ -1740,7 +1750,7 @@ static FORCE_INLINE bool cpuPrvMemOpExModel(struct ArmCpu *cpu, void *buf, uint3
             // line) and read or write RAM, which memAccessRamInline below does the same way.
             const auto& ram = cpu->mem->regions[REGION_RAM];
             if constexpr (write && size <= 4) {
-                if (cpu->model == ArmCpuModel::sa1100 && cpu->jitBlocks &&
+                if (cpu->model == ArmCpuModel::sa1100 && cpuPrvJitBlocks(cpu) &&
                     cpuPrvSa1100WriteRecent<size>(cpu, dc, mva, pa, buf))
                     return true;
             }
