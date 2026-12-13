@@ -22,7 +22,7 @@ QString runCardJob(QWidget* parent, const QString& text, std::function<QString(c
 class NewCardDialog : public QDialog {
     Q_OBJECT
  public:
-    NewCardDialog(const QString& sessions, frondFirmware::Device device, QWidget* parent = nullptr);
+    NewCardDialog(const QString& sessions, frondFirmware::Device device, QWidget* parent = nullptr, int slot = 0);
     QString kind() const;
     int size() const;  // as in frondCards::sizesFor
     QLineEdit* name;
@@ -31,6 +31,7 @@ class NewCardDialog : public QDialog {
     void fillSizes();
     QString sessions;
     frondFirmware::Device device;
+    int slot;
     bool nameEdited{false};
 };
 

@@ -31,6 +31,7 @@ typedef struct {
     Bool BacklightOn;
     Bool IRPortOn;
     Bool SenseCurrent;
+    bool MicOn{false};
     Bool pendingIRQ2;
     Bool CFInserted;
     Bool SDInserted;

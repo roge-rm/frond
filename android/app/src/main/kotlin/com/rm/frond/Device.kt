@@ -291,6 +291,7 @@ data class Device internal constructor(
     val psionWithRecorder: Boolean get() = psionSeries5 || psion5mxFamily
     val psion5mxFamily: Boolean get() = isPsion5mxFamily(id)
     val psion5mxPro: Boolean get() = id == PSION_5MX_PRO_ID
+    val separateCompactFlash: Boolean get() = compactFlash && !linkedCards
     val compactFlash: Boolean get() = zaurus || psionWithRecorder || psionSeries7Family || osaris || geofox || hp360lx || runs(COMPACT_FLASH)
     val defaultEngine: Engine get() =
         if (coreDefaultsFast || zodiac || rx1950 || id in setOf("palm-tx", "palm-zire-72", "palm-e2", "palm-e2-franken", "sony-clie-tg50")) Engine.FAST else Engine.EXACT

@@ -86,6 +86,10 @@ void EmRegs330CPLD::Load(SavestateLoader<ChunkType>& loader) {
 
     LoadChunkHelper helper(*chunk);
     DoSaveLoad(helper);
+    if (model == Model::h330) {
+        SetWord(memoryStart + CpldReg02, Reg2);
+        fPortMgr->MicOn = !(Reg4 & Cpld4MicOff);
+    }
 }
 
 template <typename T>
@@ -112,6 +116,7 @@ void EmRegs330CPLD::Reset(Bool /*hardwareReset*/) {
     fPortMgr->LCDOn = false;
     fPortMgr->BacklightOn = false;
     fPortMgr->IRPortOn = false;
+    fPortMgr->MicOn = false;
     fPortMgr->CFBus.bEnabled = false;
     fPortMgr->CFBus.Width = kCFBusWidth16;
     fPortMgr->CFBus.bSwapped = false;
@@ -223,6 +228,7 @@ void EmRegs330CPLD::SetWord(emuptr address, uint32 val) {
             fPortMgr->BacklightOn = (Reg4 & Cpld4BlPdOn);
             fPortMgr->IRPortOn = (Reg4 & Cpld4IrdaOff) == 0;
             fPortMgr->SenseCurrent = (Reg4 & Cpld4SenseCurrent);
+            fPortMgr->MicOn = !(Reg4 & Cpld4MicOff);
             fPortMgr->SDChipSelect = ((Reg4 & Cpld4MmcCsOn) == 0);
 
             if (fPortMgr->SDChipSelect)

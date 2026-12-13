@@ -340,6 +340,12 @@ void EmPalmOS::QueueKeyboardEvent(KeyboardEvent evt) {
     keyboardEventQueueIncoming.Put(evt);
 }
 
+bool EmPalmOS::TryQueueKeyboardEvent(KeyboardEvent evt) {
+    if (!gSession->IsPowerOn() || keyboardEventQueueIncoming.GetFree() == 0) return false;
+    keyboardEventQueueIncoming.Put(evt);
+    return true;
+}
+
 bool EmPalmOS::HasPenEvent() { return penEventQueue.GetUsed() != 0; }
 
 bool EmPalmOS::HasKeyboardEvent() { return keyboardEventQueue.GetUsed() != 0; }

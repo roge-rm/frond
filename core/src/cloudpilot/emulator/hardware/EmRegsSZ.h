@@ -14,6 +14,8 @@
 #ifndef _EM_REGS_SZ_H_
 #define _EM_REGS_SZ_H_
 
+#include <memory>
+
 #include "ButtonEvent.h"
 #include "EmEvent.h"
 #include "EmHAL.h"   // EmHALHandler
@@ -23,6 +25,7 @@
 #include "EmUARTDragonball.h"  // EmUARTDragonball::State
 
 class EmSPISlave;
+class EmSZMmc;
 
 class EmRegsSZ : public EmRegs, public EmHALHandler {
    public:
@@ -85,12 +88,17 @@ class EmRegsSZ : public EmRegs, public EmHALHandler {
    protected:
     void HotSyncEvent(Bool buttonIsDown);
 
+    void EnableMmc();
+    void AttachMmc(CardImage* image, bool restore);
+    void SetMmcBusConnected(bool connected);
+
     virtual uint8 GetKeyBits(void);
     virtual uint16 ButtonToBits(ButtonEvent::Button btn);
     virtual EmSPISlave* GetSPISlave(void);
 
     void UpdateInterrupts(void);
     virtual void UpdatePortXInterrupts(char);
+    virtual uint8 BidirectionalEdgePins(char) const { return 0; }
     void UpdateRTCInterrupts(void);
 
     void UARTStateChanged(Bool sendTxData, int uartNum);
@@ -123,6 +131,12 @@ class EmRegsSZ : public EmRegs, public EmHALHandler {
     uint32 penSampleFifoRead(emuptr address, int size);
 
     void portDIntReqEnWrite(emuptr address, int size, uint32 value);
+    uint32 mmcRead(emuptr address, int size);
+    void mmcWrite(emuptr address, int size, uint32 value);
+    void UpdateMmcInterrupt();
+    std::unique_ptr<EmSZMmc> mmc;
+    void UpdateBusTiming();
+    void busTimingRegisterWrite(emuptr address, int size, uint32 value);
     void csControl1Write(emuptr address, int size, uint32 value);
     void csASelectWrite(emuptr address, int size, uint32 value);
     void csESelectWrite(emuptr address, int size, uint32 value);

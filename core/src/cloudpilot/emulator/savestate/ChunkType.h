@@ -54,7 +54,12 @@ enum class ChunkType : uint32 {
     mobitexLink = 0x2f2,
     multiMailCursor = 0x2f3,
     regsAcerDsp = 0x300,
-    regsTrgCf = 0x310
+    regsTrgCf = 0x310,
+    regsSZMmc = 0x320,
+    redwoodSensor = 0x330,
+    tungstenWRadio = 0x340,
+    p168Audio = 0x350,
+    p168AudioBus = 0x351
 };
 
 #endif  // _CHUNK_TYPE_H_

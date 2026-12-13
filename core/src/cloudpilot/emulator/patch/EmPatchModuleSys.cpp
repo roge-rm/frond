@@ -13,6 +13,7 @@
 #include "EmSession.h"
 #include "EmSystemState.h"
 #include "EmRegsFMSound.h"
+#include "EmRegsSonyDSP.h"
 #include "EmRegsSpringboard.h"
 #include "Feature.h"
 #include "Logging.h"
@@ -364,6 +365,7 @@ namespace {
 
         if (gSession->GetDevice().IsClie() && libType == sysResTLibrary &&
             (libCreator == 'SlMa' || libCreator == 'yP1L')) {
+            if (libCreator == 'SlMa' && EmRegsSonyDSP::AudioEnabled()) return kExecuteROM;
             if (libCreator == 'yP1L' && EmRegsFMSound::Enabled()) return kExecuteROM;
             PUT_RESULT_VAL(Err, sysErrLibNotFound);
             return kSkipROM;

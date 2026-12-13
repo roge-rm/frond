@@ -47,7 +47,9 @@ typedef void (*WriteFunction)(emuptr address, int size, uint32 value);
 //		� EmRegsFMSound::EmRegsFMSound
 // ---------------------------------------------------------------------------
 
-EmRegsFMSound::EmRegsFMSound(emuptr baseAddr, bool enabled) : enabled(enabled), fBaseAddr(baseAddr) {
+EmRegsFMSound::EmRegsFMSound(emuptr baseAddr, bool enabled)
+    : enabled(enabled), sound(SonyMa2Sound::SequenceStatus::readToClear, baseAddr == kSzBaseAddress),
+      fBaseAddr(baseAddr) {
     sound.onInterrupt = [this](bool asserted, bool restoring) {
         if (onInterrupt) onInterrupt(asserted, restoring);
     };
@@ -198,10 +200,15 @@ void EmRegsFMSound::Load(SavestateLoader<ChunkType>& loader) {
     if (!sound.Load(*chunk, gSession->GetSystemCycles())) loader.NotifyError();
 }
 
-bool EmRegsFMSound::Enabled() {
-    const auto* sound = dynamic_cast<EmRegsFMSound*>(EmBankRegs::GetSubBank(FMSound_BaseAddress, 2));
-    return sound && sound->enabled;
+EmRegsFMSound* EmRegsFMSound::Active() {
+    for (const emuptr address : {emuptr(FMSound_BaseAddress), kSzBaseAddress}) {
+        auto* sound = dynamic_cast<EmRegsFMSound*>(EmBankRegs::GetSubBank(address, 2));
+        if (sound && sound->enabled) return sound;
+    }
+    return nullptr;
 }
+
+bool EmRegsFMSound::Enabled() { return Active() != nullptr; }
 
 void EmRegsFMSound::SetTrace(FILE* output) { sound.SetTrace(output, gCPU68K->CycleNow()); }
 

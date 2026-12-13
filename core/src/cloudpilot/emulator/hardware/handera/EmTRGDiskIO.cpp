@@ -40,8 +40,11 @@ void EmTRGDiskIO::Dispose(void) {}
 
 namespace {
 CardImage* mountedCompactFlash() {
-    auto* card = gExternalStorage.GetImageInSlot(EmHAL::Slot::sdcard);
-    return card && card->GetProtocol() == CardImage::Protocol::pcCard ? card : nullptr;
+    for (const auto slot : {EmHAL::Slot::sdcard, EmHAL::Slot::sdcard2}) {
+        auto* card = gExternalStorage.GetImageInSlot(slot);
+        if (card && card->GetProtocol() == CardImage::Protocol::pcCard) return card;
+    }
+    return nullptr;
 }
 }
 

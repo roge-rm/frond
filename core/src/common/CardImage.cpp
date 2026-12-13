@@ -61,12 +61,12 @@ void CardImage::BeginBatch(bool rollback) {
 }
 
 // One commit for the batch, or the card goes back to how it was at BeginBatch.
-bool CardImage::EndBatch() {
+bool CardImage::EndBatch(bool commit) {
     batching = false;
     const bool pending = pendingFlush;
     pendingFlush = false;
     auto prior = std::move(batchPrior);
-    if (batchFailed || (pending && (!flush || !flush()))) {
+    if (!commit || batchFailed || (pending && (!flush || !flush()))) {
         if (backing && prior) backing->Restore(*prior);
         batchFailed = false;
         return false;

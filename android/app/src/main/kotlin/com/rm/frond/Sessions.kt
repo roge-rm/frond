@@ -321,7 +321,7 @@ object Sessions {
         try {
             val lock = Cards.tryRunLock(s.folder) ?: return "Stop ${s.name} first."
             lock.use {
-                if (device.compactFlash) prepareCompactFlashCopy(s)?.let { return it }
+                if (device.separateCompactFlash) prepareCompactFlashCopy(s)?.let { return it }
                 val error = duplicateMachine(folder(context), s.folder, dest, cancelled, choice)
                 if (error != null) return error
                 return try {
@@ -412,7 +412,7 @@ object Sessions {
             if (lock == null) return refuseOutput(context, to, "Stop ${s.name} first.")
             lock.use { return exportPackable(s.folder, open, delete) }
         }
-        if (s.device?.compactFlash == true) {
+        if (s.device?.separateCompactFlash == true) {
             if (lock == null) return refuseOutput(context, to, "Stop ${s.name} first.")
             lock.use {
                 prepareCompactFlashCopy(s)?.let { return refuseOutput(context, to, it) }
@@ -616,7 +616,7 @@ object Sessions {
             if (device.zaurus) {
                 ZaurusImages.portableError(files, saved = true, device = device)?.let { return it }
             } else if (ZaurusImages.companions.any { name ->
-                    File(files, name).exists() && !(device.compactFlash && name in ZaurusImages.removableCfFiles)
+                    File(files, name).exists() && !(device.separateCompactFlash && name in ZaurusImages.removableCfFiles)
                 }) {
                 return "That machine contains storage images for another device."
             }
@@ -626,11 +626,11 @@ object Sessions {
                     !device.threeFax && File(ssds, SiboAccessories.FAX_FILE).exists() ||
                     !ssds.renameTo(File(dest, "cards"))))
                 return "Couldn't import the SSD files."
-            if (device.compactFlash && File(files, ZaurusImages.CF_SLOT).exists() && ZaurusCfSlot.read(files) == null)
+            if (device.separateCompactFlash && File(files, ZaurusImages.CF_SLOT).exists() && ZaurusCfSlot.read(files) == null)
                 return "The removable CF card state is invalid. Choose another file."
             if (!linked && header.version >= 7L) {
                 checkImportedSiblings(staged, frond, Cards.readSlot(staged).swap || Cards.readSlot(staged, 1).swap,
-                    cfSwap = device.compactFlash && ZaurusCfSlot.read(staged) != null)?.let { return it }
+                    cfSwap = device.separateCompactFlash && ZaurusCfSlot.read(staged) != null)?.let { return it }
             }
             if (frond != File(dest, "session.frond") && !frond.renameTo(File(dest, "session.frond")))
                 return "Couldn't save the session."

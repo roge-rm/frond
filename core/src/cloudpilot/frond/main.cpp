@@ -1,9 +1,13 @@
 #include "EmBattery.h"
 #include "AttentionState.h"
+#include "sync/PimRecord.h"
 #include "BackgroundJob.h"
 #include "PortablePublication.h"
 #include "EmBankRegs.h"
+#include "EmRegsSZLP168.h"
+#include "EmSZMmc.h"
 #include "UsbDanaPort.h"
+#include "EmRegsVZHandEra330.h"
 #include "EmRegsUsbD12.h"
 #include "EmRegsEZVisor.h"
 #include "EmRegs328PalmVII.h"
@@ -13,10 +17,16 @@
 #include "EmRegsVZVisor.h"
 #include "EmRegsTreoUsb.h"
 #include "EmRegsVZTreo.h"
+#include "EmRegsVZAtlantiC.h"
 #include "EmRegsAcerDSP.h"
 #include "EmRegsMediaQ11xx.h"
 #include "EmRegsFMSound.h"
+#include "EmRegsSonyDSP.h"
+#include "EmRegsSZClie.h"
+#include "EmRegsSZRedwood.h"
+#include "EmRegsLCDCtrlT2.h"
 #include "EmRegsVZPegModena.h"
+#include "EmRegsVZPegN700C.h"
 #include "EmRegsVZPegVenice.h"
 #include "EmSonyVzClie.h"
 #include "UsbPrinterRuntime.h"
@@ -253,7 +263,7 @@ void usage() {
             "                 [--framebuffer-output PNG] [--input-replay FILE] [--speed original|1.5x|2x|3x|4x|uncapped]\n"
             "                 [--contrast 0-100] [--window-scale 1-8] [--hide-buttons] [--no-sound] [--no-rumble] [--audio-output WAV]\n"
             "                 [--controller-map KEY:BUTTON,...|none]\n"
-            "                 [--pa1-trace NEW_CSV (T415 development)] [--trace-ir-remote]\n"
+            "                 [--pa1-trace NEW_CSV] [--trace-ir-remote]\n"
             "                 [--tone-log] [--serial off|pty|tcp:PORT|unix:PATH|sync|modem|ppp] [--usb off|pty|tcp:PORT|unix:PATH|sync]\n"
             "                 [--irda off|pty|tcp:PORT|unix:PATH|phone|printer|sync] [--modem-sync off|pty|tcp:PORT|unix:PATH|sync]\n"
             "                 [--sync-folder DIR] [--sync-profile NAME] [--sync-machine KEY] [--sync-user NAME] [--sync-network]\n"
@@ -373,6 +383,8 @@ bool startCore(const DeviceProfile5& profile, const uint8_t* rom, size_t size) {
         delete[] copy;
         return false;
     }
+    EmRegsSonyDSP::EnableAudio(deviceTypeIsClieSz5(profile.deviceType) ||
+                              profile.deviceType == deviceTypeClieN710C || profile.deviceType == deviceTypeClieN770C);
     const size_t ramBytes = deviceTypeIsPilot5(profile.deviceType) ? profile.minRam : 0;
     return gSession->Initialize(new EmDevice(cloudpilotDevice(profile), ramBytes), copy, size);
 }
@@ -673,27 +685,44 @@ struct CardStateCheck {
     unsigned slots;
     bool sd;
     bool pcCard;
+    bool secondPcCard;
+    bool nativeSd;
     void Load(SavestateLoader<ChunkType>& loader) {
         EmSPISlaveSD first(EmHAL::Slot::sdcard),second(EmHAL::Slot::sdcard2);
-        if (sd) {
+        if (sd && !nativeSd) {
             first.Load(loader);
-            if (slots > 1) second.Load(loader);
+            if (slots > 1 && !secondPcCard) second.Load(loader);
         }
         // A saved card left out under card swap: its saved key stands for an empty slot.
         auto dropped=[&](unsigned id,const std::string& key) {
             for(const auto& d:pair.dropped) if(d.first==id && d.second==key) return true;
             return false;
         };
-        if ((sd && pair.card[0] && (!first.IsBlockInRange(pair.card[0]->backing->Size()/512) || !first.IsProtocol(pair.card[0]->protocol))) ||
-            (pair.card[1] && (!second.IsBlockInRange(pair.card[1]->backing->Size()/512) || !second.IsProtocol(pair.card[1]->protocol))))
+        if ((sd && !nativeSd && pair.card[0] && (!first.IsBlockInRange(pair.card[0]->backing->Size()/512) || !first.IsProtocol(pair.card[0]->protocol))) ||
+            (pair.card[1] && !secondPcCard && (!second.IsBlockInRange(pair.card[1]->backing->Size()/512) || !second.IsProtocol(pair.card[1]->protocol))))
             loader.NotifyError();
         // One SPI card per slot: 0x1d0 for the first, 0x201 for the Dana's second.
-        if(sd ? (!loader.HasChunk(static_cast<ChunkType>(0x1d0)) || loader.HasChunk(static_cast<ChunkType>(0x201))!=(slots>1) ||
+        if (nativeSd) {
+            EmSZMmc mmc;
+            mmc.Load(loader);
+            if (loader.HasChunk(ChunkType::spiSlaveSD) || loader.HasChunk(ChunkType::spiSlaveSD2) ||
+                pair.card[1] || pair.stick ||
+                (pair.card[0] && (pair.card[0]->protocol == CardImage::Protocol::pcCard ||
+                   !mmc.SavedCardMatches(pair.inserted[0] ? pair.card[0]->backing->Size() / 512 : 0,
+                                         pair.card[0]->protocol == CardImage::Protocol::mmc))) ||
+                (!pair.card[0] && pair.dropped.empty() && !mmc.SavedCardMatches(0)))
+                loader.NotifyError();
+        } else if (loader.HasChunk(ChunkType::regsSZMmc)) {
+            loader.NotifyError();
+        }
+        if(!nativeSd && (sd ? (!loader.HasChunk(static_cast<ChunkType>(0x1d0)) || loader.HasChunk(static_cast<ChunkType>(0x201))!=(slots>1 && !secondPcCard) ||
                  (slots<2 && pair.card[1]) || pair.stick)
               : (loader.HasChunk(static_cast<ChunkType>(0x1d0)) || loader.HasChunk(static_cast<ChunkType>(0x201)) ||
-                 (!pcCard && pair.card[0]) || pair.card[1]))
+                 (!pcCard && pair.card[0]) || pair.card[1])))
             loader.NotifyError();
         if (pcCard && (pair.stick || (pair.card[0] && pair.card[0]->protocol != CardImage::Protocol::pcCard)))
+            loader.NotifyError();
+        if (secondPcCard && pair.card[1] && pair.card[1]->protocol != CardImage::Protocol::pcCard)
             loader.NotifyError();
         auto* chunk=loader.GetChunk(ChunkType::externalStorage);
         if(!chunk) { loader.NotifyError(); return; }
@@ -735,7 +764,9 @@ string checkCardState(const CheckedSession& session,const RuntimeCards::Pair& pa
     const bool pcCard = session.profile &&
                         deviceProfileStorageSlot5(*session.profile) == DeviceStorageSlot5::pcCard;
     CardStateCheck target{pair,session.profile ? deviceProfileCardSlotCount5(*session.profile) : 0u,
-                          session.profile && deviceProfileLinkedCards5(*session.profile) && !pcCard, pcCard};
+                          session.profile && deviceProfileLinkedCards5(*session.profile) && !pcCard, pcCard,
+                          session.profile && session.profile->deviceType == deviceTypeHandEra330,
+                          session.profile && session.profile->deviceType == deviceTypeLegendP168};
     SavestateLoader<ChunkType> loader;
     return loader.Load(bytes.data(),bytes.size(),target)?"":"invalid card protocol or insertion state";
 }
@@ -822,6 +853,32 @@ optional<ButtonEvent::Button> buttonForKey(KeyId key) {
 
 static constexpr char treoCharacters[] = "qwertyuiopasdfghjkl\b\0zxcvbnm.\n\0" "0 ";
 
+char tungstenWPlainText(SDL_Scancode scan) {
+    if (scan >= SDL_SCANCODE_A && scan <= SDL_SCANCODE_Z) return 'a' + scan - SDL_SCANCODE_A;
+    if (scan == SDL_SCANCODE_SPACE) return ' ';
+    if (scan == SDL_SCANCODE_PERIOD) return '.';
+    return '\0';
+}
+
+KeyId tungstenWHostKey(SDL_Scancode scan) {
+    static constexpr int letters[] = {16, 43, 17, 13, 40, 21, 37, 14, 42, 26, 38, 19, 34,
+                                      22, 23, 39, 20, 25, 32, 41, 30, 33, 36, 5, 18, 28};
+    if (scan >= SDL_SCANCODE_A && scan <= SDL_SCANCODE_Z)
+        return tungstenWKey(letters[scan - SDL_SCANCODE_A]);
+    switch (scan) {
+        case SDL_SCANCODE_TAB: return tungstenWKey(12);
+        case SDL_SCANCODE_PERIOD: return tungstenWKey(15);
+        case SDL_SCANCODE_HOME: return keyIdHome;
+        case SDL_SCANCODE_SPACE: return tungstenWKey(29);
+        case SDL_SCANCODE_RETURN:
+        case SDL_SCANCODE_KP_ENTER: return tungstenWKey(31);
+        case SDL_SCANCODE_BACKSPACE: return tungstenWKey(35);
+        case SDL_SCANCODE_LEFT: return keyIdLeft;
+        case SDL_SCANCODE_RIGHT: return keyIdRight;
+        default: return keyInvalid;
+    }
+}
+
 optional<KeyId> keyNamed(const string& name, bool treoKeyboard) {
     if (treoKeyboard && name.size() == 6 && name.compare(0, 5, "treo.") == 0 && name.back() >= 'a' && name.back() <= 'z') {
         const auto index = string_view(treoCharacters, sizeof(treoCharacters) - 1).find(name.back());
@@ -831,7 +888,7 @@ optional<KeyId> keyNamed(const string& name, bool treoKeyboard) {
         {"hard1", keyIdHard1}, {"hard2", keyIdHard2}, {"hard3", keyIdHard3}, {"hard4", keyIdHard4},
         {"up", keyIdUp},       {"down", keyIdDown},   {"power", keyIdPower},
         {"jog-up", keyIdJogUp}, {"jog-down", keyIdJogDown}, {"jog-press", keyIdJogPress},
-        {"back", keyIdBack}, {"antenna", keyIdAntenna}};
+        {"back", keyIdBack}, {"antenna", keyIdAntenna}, {"hold", keyIdHold}};
     for (const auto& [text, key] : names)
         if (name == text) return key;
     return nullopt;
@@ -1076,10 +1133,6 @@ constexpr int64_t kHeadlessEpoch = 1792972800;
 const double* headlessGuestSeconds = nullptr;
 int64 HeadlessClock() { return kHeadlessEpoch + (headlessGuestSeconds ? int64_t(*headlessGuestSeconds) : 0); }
 
-EmRegsFMSound* pa1Sound() {
-    return dynamic_cast<EmRegsFMSound*>(EmBankRegs::GetSubBank(FMSound_BaseAddress, 2));
-}
-
 class Runner {
    public:
     Runner(const Options& options, const DeviceProfile5& profile, const SessionMetadata& metadata, FILE* pa1Trace)
@@ -1120,7 +1173,7 @@ class Runner {
         serialTransport->SessionLoaded(metadata.modemCall);
         irTransport->SessionLoaded(metadata.phoneCall);
         piezo.Restart(gSession->GetSystemCycles());
-        BindPa1Audio();
+        BindBoardAudio();
         if (options.irRemoteTrace) {
             if (auto* board = ModenaBoard()) {
                 board->TraceInfraredCarrier([](uint64 cycle, double frequency, double duty) {
@@ -1154,7 +1207,7 @@ class Runner {
         if (options.irRemoteTrace) {
             if (auto* board = ModenaBoard()) board->TraceInfraredCarrier({});
         }
-        if (auto* sound = pa1Sound()) {
+        if (auto* sound = EmRegsFMSound::Active()) {
             sound->onSample = nullptr;
             sound->SetTrace(nullptr);
         }
@@ -1181,10 +1234,26 @@ class Runner {
 
     bool CameraFitted() const {
         const auto* slot = Springboard();
-        return slot && slot->Camera();
+        return redwoodCamera || (slot && slot->Camera());
     }
 
     void ConfigureCamera() {
+        redwoodCamera = nullptr;
+        if (profile->deviceType == deviceTypeClieNR70V) {
+            auto* board = Redwood();
+            redwoodCamera = dynamic_cast<EmRegsMQLCDControlT2*>(
+                EmBankRegs::GetSubBank(MQ_LCDControllerT2_RegsAddr, 2));
+            if (board && redwoodCamera) {
+                board->SetCameraPresent(true);
+                hostCamera.attach = [this](const CameraSource*) { return gSession->IsPowerOn(); };
+                redwoodCamera->SetCameraSource([this, board](unsigned width, unsigned height, uint8_t* rgb) {
+                    if (!board->CameraPowered()) return false;
+                    if (!hostCamera.Pull(width, height, rgb))
+                        cameraTestPattern(width, height, uint64_t(guestSeconds * EmRegsMQLCDControlT2::CameraFrameRate), rgb);
+                    return true;
+                });
+            }
+        }
         auto* slot = Springboard();
         if (!slot) return;
         hostCamera.attach = [this](const CameraSource*) { return CameraFitted() && gSession->IsPowerOn(); };
@@ -1206,7 +1275,8 @@ class Runner {
     }
 
     Reply CameraControl(const string& command, const string& path) {
-        if (!CameraFitted()) return {false, "unsupported", "Insert an Eyemodule2 first."};
+        if (!CameraFitted()) return {false, "unsupported", Springboard() ? "Insert an Eyemodule2 first."
+                                                                         : "This device has no camera."};
         if (command == "camera-state") return {true, "camera", hostCamera.State()};
         bool ok = true;
         if (path == "pattern") hostCamera.Pattern();
@@ -1567,10 +1637,13 @@ class Runner {
             return false;
         }
         guestSeconds += double(done) / gSession->GetClocksPerSecond();
+        if (redwoodCamera) redwoodCamera->UpdateCamera(guestSeconds);
         if (auto* dsp = AcerDsp(); dsp && dsp->Recording()) {
             dsp->Capture(done, gSession->GetClocksPerSecond(),
                          [this] { return PullMicrophone(EmRegsAcerDSP::RecordRate); });
         }
+        if (auto* legend = LegendP168(); legend && legend->RecordingRate())
+            legend->Capture(done, gSession->GetClocksPerSecond(), [this](unsigned rate) { return PullMicrophone(rate); });
         Sound();
         ServiceLinks();
         return true;
@@ -1945,6 +2018,7 @@ class Runner {
     // The network mode as the T|X names it: wireless while a Wi-Fi adapter is the port's device or
     // the built-in module's radio is on.
     string NetworkState() const {
+        if (const auto* board = TungstenW()) return board->PacketDataConnected() ? "wireless" : "disabled";
         if(profile->capabilities.builtInWifi) return moduleOn ? "wireless" : "disabled";
         return usbPort=="wifi" ? "wireless" : "disabled";
     }
@@ -2143,12 +2217,105 @@ class Runner {
         SDL_PauseAudioDevice(audio, 0);
     }
 
-    void BindPa1Audio() {
-        auto* sound = pa1Sound();
+    void BindBoardAudio() {
+        if (auto* handEra = HandEra()) {
+            handEra->pullMicrophone = [this](unsigned rate) { return PullMicrophone(rate); };
+            handEra->onPcmSample = [this](uint64 cycle, int16 sample) { piezo.ChangePcm(cycle, sample); };
+            handEra->RestoreAudioOutput(gSession->GetSystemCycles());
+        }
+        auto* sound = EmRegsFMSound::Active();
         if (!sound) return;
         sound->onSample = [this](uint64 cycle, int16 sample, bool fm) { piezo.ChangePcm(cycle, sample, fm); };
         sound->SetTrace(pa1Trace);
         sound->RestoreOutput(gSession->GetSystemCycles());
+    }
+
+    EmRegsVZAtlantiC* TungstenW() const {
+        return profile->deviceType == deviceTypePalmTungstenW
+            ? dynamic_cast<EmRegsVZAtlantiC*>(EmBankRegs::GetSubBank(0xfffff000, 2)) : nullptr;
+    }
+
+    EmRegsSZLP168* LegendP168() const {
+        return profile->deviceType == deviceTypeLegendP168
+            ? dynamic_cast<EmRegsSZLP168*>(EmBankRegs::GetSubBank(0xfffff000, 2)) : nullptr;
+    }
+
+    EmRegsSzClie* SzClie() const {
+        return deviceTypeIsClieSz5(profile->deviceType)
+            ? dynamic_cast<EmRegsSzClie*>(EmBankRegs::GetSubBank(0xfffff000, 2)) : nullptr;
+    }
+
+    EmRegsSzRedwood* Redwood() const {
+        if (!deviceTypeIsClieRedwood5(profile->deviceType)) return nullptr;
+        return dynamic_cast<EmRegsSzRedwood*>(EmBankRegs::GetSubBank(0xfffff000, 2));
+    }
+
+    void SetRedwoodSwivel(EmRegsSzRedwood& board, bool rotated) {
+        if (rotated == board.Swivelled()) return;
+        ReleaseInput();
+        board.SetSwivelled(rotated);
+        RefreshControlLayout();
+    }
+
+    static uint16 RedwoodHostKey(SDL_Scancode scan) {
+        if (scan >= SDL_SCANCODE_A && scan <= SDL_SCANCODE_Z)
+            return 'a' + scan - SDL_SCANCODE_A;
+        switch (scan) {
+            case SDL_SCANCODE_BACKSPACE: return '\b';
+            case SDL_SCANCODE_TAB: return '\t';
+            case SDL_SCANCODE_RETURN: return '\r';
+            case SDL_SCANCODE_SPACE: return ' ';
+            case SDL_SCANCODE_COMMA: return ',';
+            case SDL_SCANCODE_PERIOD: return '.';
+            case SDL_SCANCODE_SEMICOLON: return ';';
+            case SDL_SCANCODE_LEFT: return 0x1c;
+            case SDL_SCANCODE_RIGHT: return 0x1d;
+            case SDL_SCANCODE_LSHIFT: case SDL_SCANCODE_RSHIFT: return 0xf001;
+            case SDL_SCANCODE_LCTRL: case SDL_SCANCODE_RCTRL: return 0xf004;
+            case SDL_SCANCODE_LALT: case SDL_SCANCODE_RALT: return 0xf040;
+            default: return 0;
+        }
+    }
+
+    bool ApplyRedwoodHostKey(const SDL_Keysym& symbol, bool down, bool repeat) {
+        const auto scan = symbol.scancode;
+        const auto value = RedwoodHostKey(scan);
+        const int index = EmRegsSzRedwood::KeyboardIndex(value);
+        if (index < 0) return false;
+
+        // SDL delivers printable text after the host layout and input method have handled it.
+        const bool guestShortcut = (symbol.mod & (KMOD_CTRL | KMOD_LALT)) && !(symbol.mod & KMOD_MODE);
+        if (down && value >= ' ' && value < 0x7f && !guestShortcut) return true;
+        if (!repeat && redwoodHostHeld[scan] != down) {
+            redwoodHostHeld[scan] = down;
+            Key(redwoodKey(index / 7, index % 7), down);
+        }
+        return true;
+    }
+
+    EmRegsVzPegN700C* ClieN7xx() const {
+        return deviceTypeIsClieN7xx5(profile->deviceType)
+            ? dynamic_cast<EmRegsVzPegN700C*>(EmBankRegs::GetSubBank(0xfffff000, 2)) : nullptr;
+    }
+
+    optional<bool> HoldState() const {
+        if (const auto* clie = ClieN7xx()) return clie->Hold();
+        if (const auto* clie = SzClie()) return clie->Hold();
+        if (const auto* legend = LegendP168()) return legend->Hold();
+        return nullopt;
+    }
+
+    bool SetHold(bool on) {
+        if (auto* clie = ClieN7xx()) clie->SetHold(on);
+        else if (auto* clie = SzClie()) clie->SetHold(on);
+        else if (auto* legend = LegendP168()) legend->SetHold(on);
+        else return false;
+        return true;
+    }
+
+    EmRegsVZHandEra330* HandEra() const {
+        return profile->deviceType == deviceTypeHandEra330
+            ? dynamic_cast<EmRegsVZHandEra330*>(EmBankRegs::GetSubBank(0xfffff000, 2)) : nullptr;
     }
 
     EmRegsAcerDSP* AcerDsp() const {
@@ -2164,18 +2331,24 @@ class Runner {
         auto* miniJam = slot ? slot->MiniJam() : nullptr;
         auto* acerDsp = AcerDsp();
         const bool acerMusic = acerDsp && acerDsp->Playing();
+        auto* sonyDsp = EmRegsSonyDSP::Active();
+        const bool sonyMusic = sonyDsp && sonyDsp->Playing();
+        auto* legend = LegendP168();
+        const bool legendMusic = legend && legend->Playing();
         const bool music = miniJam && miniJam->Playing();
         auto* phone = TreoPhone();
         const bool call = phone && phone->CallVoiceActive();
         if (!call) callVoice.Reset();
         // A call runs its voice exchange in guest time with sound off too, so the uplink keeps going.
-        if (!wavOpen && !toDevice && !music && !acerMusic && !call)
+        if (!wavOpen && !toDevice && !music && !acerMusic && !sonyMusic && !legendMusic && !call)
             return piezo.Render(gSession->GetSystemCycles(), gSession->GetClocksPerSecond(), nullptr);
-        const bool playing = piezo.Playing() || music || acerMusic || call;
+        const bool playing = piezo.Playing() || music || acerMusic || sonyMusic || legendMusic || call;
         samples.clear();
         piezo.Render(gSession->GetSystemCycles(), gSession->GetClocksPerSecond(), &samples);
         if (music) miniJam->Mix(samples);
         if (acerMusic) acerDsp->Mix(samples, Piezo68k::kRate);
+        if (sonyMusic) sonyDsp->Mix(samples);
+        if (legendMusic) legend->Mix(samples, Piezo68k::kRate);
         if (call) {
             callVoice.Mix(samples.data(), samples.size(),
                           [this] { return PullMicrophone(frondRadio::CallVoice::voiceRate); },
@@ -2320,14 +2493,52 @@ class Runner {
         hostKeyboardCodes.fill(0);
     }
 
+    bool TungstenWHostKey(const SDL_Keysym& symbol, bool down, bool repeat) {
+        const auto scan = symbol.scancode;
+        const auto key = tungstenWHostKey(scan);
+        tungstenWMatrixText = '\0';
+        if (key == keyInvalid) return false;
+        const char plain = tungstenWPlainText(scan);
+        if (down && plain) {
+            // Shifted and remapped text comes from SDL. A plain matrix key also generates SDL
+            // text, which the text handler consumes once.
+            if (symbol.sym != plain || (symbol.mod & (KMOD_SHIFT | KMOD_CAPS | KMOD_CTRL | KMOD_ALT | KMOD_GUI)))
+                return true;
+            tungstenWMatrixText = plain;
+        }
+        if (!repeat && tungstenWHostHeld[scan] != down) {
+            tungstenWHostHeld[scan] = down;
+            Key(key, down);
+        }
+        return true;
+    }
+
     // Every source of a key (mouse, keyboard, fingers) goes through here; the key is pressed by the
     // first holder and released by the last.
     void Key(KeyId key, bool down) {
+        if (profile->deviceType == deviceTypePalmTungstenW) {
+            switch (key) {
+                case keyIdSelect: key = tungstenWKey(7); break;
+                case keyIdHome: key = tungstenWKey(27); break;
+                case keyIdLeft: key = tungstenWKey(45); break;
+                case keyIdRight: key = tungstenWKey(46); break;
+                default: break;
+            }
+        }
         if(deviceTypeIsDana5(profile->deviceType)) {
             if(auto scan=danaForLegacyKey(key)) {
                 if(down)FlushDanaHost();
                 DanaKey(DanaSource5::screen,*scan,down);
             }
+            return;
+        }
+        if (key == keyIdRedwoodSwivel) {
+            if (auto* board = Redwood(); board && down) SetRedwoodSwivel(*board, !board->Swivelled());
+            return;
+        }
+        if (key == keyIdCameraRotate) {
+            if (auto* board = Redwood(); board && redwoodCamera && down)
+                board->SetCameraReversed(!board->CameraReversed());
             return;
         }
         // Tapping the drawn Treo lid opens or closes it; the guest only sees the lid switch.
@@ -2340,9 +2551,33 @@ class Runner {
     }
 
     void SetKey(KeyId key, bool down) {
+        if (key >= tungstenWKey(0) && key < tungstenWKey(tungstenWKeyCount)) {
+            if (auto* board = TungstenW()) {
+                board->SetKeyboardKey(key - tungstenWKey(0), down);
+                if (down) pressed |= deviceKeyBit(key);
+                else pressed &= ~deviceKeyBit(key);
+            }
+            return;
+        }
+        if (auto* board = Redwood()) {
+            if (key == keyIdCapture) {
+                if (redwoodCamera) board->SetCaptureButton(down);
+                return;
+            }
+            if (key >= redwoodKey(0, 0) && key <= redwoodKey(5, 6)) {
+                if (!board->Swivelled()) board->SetKeyboardKey(key - redwoodKey(0, 0), down);
+                if (down && !board->Swivelled()) pressed |= deviceKeyBit(key);
+                else pressed &= ~deviceKeyBit(key);
+                return;
+            }
+        }
         if (IsHandspringTreoKeyboard() &&
             key >= treoKey(0) && key < treoKey(treoKeyCount)) {
             SetTreoKey(key, down);
+            return;
+        }
+        if (key == keyIdHold) {
+            if (down) SetHold(!HoldState().value_or(false));
             return;
         }
         if (key == keyIdAntenna && !deviceTypeIsPalmVII5(profile->deviceType)) return;
@@ -2691,7 +2926,7 @@ class Runner {
             // the address bits within a row and the bank address bits (255 for none).
             if (ram.sdram) {
                 const EmSdramTiming& sdram = EmSdram::Get();
-                cout << ", sdram cl " << (sdram.casLatency2 ? 2 : 1) << " cpm " << int(sdram.continuousPage)
+                cout << ", sdram cl " << (sdram.szCas ? unsigned(sdram.szCas) : sdram.casLatency2 ? 2u : 1u) << " cpm " << int(sdram.continuousPage)
                      << " page " << int(sdram.pageShift) << " bank " << int(sdram.bankHigh) << "/"
                      << int(sdram.bankLow);
             }
@@ -2702,12 +2937,22 @@ class Runner {
             cout << "bus timing: lcd line " << steal.lcdLineClocks << " dma " << steal.lcdDmaClocks
                  << ", refresh period " << steal.refreshPeriod << " hold " << steal.refreshClocks << endl;
             // The LCD frame rate those give: the line times LYMAX + 1 lines.
-            const uint16 lines = EmMemGet16(0xfffffa0a) + 1;
-            if (steal.lcdLineClocks) {
+            const uint16 lines = profile->board == DeviceBoard5::sz328 ? EmMemGet16(0xfffe0804) & 0x1ff :
+                                                                        EmMemGet16(0xfffffa0a) + 1;
+            if (lines && steal.lcdLineClocks) {
                 char frame[64];
                 snprintf(frame, sizeof(frame), "lcd frame: %.1f Hz",
                          double(EmHAL::GetSystemClockFrequency()) / (double(steal.lcdLineClocks) * lines));
                 cout << frame << endl;
+            }
+            if (profile->board == DeviceBoard5::sz328) {
+                char regs[160];
+                snprintf(regs, sizeof(regs), "bus registers sz: pllcr %04x cscr %04x csa %04x cse %04x "
+                         "csctrl1 %04x sdctle %08x lcd size %04x panel %04x/%04x",
+                         EmMemGet16(0xfffff200), EmMemGet16(0xfffff20c), EmMemGet16(0xfffff110),
+                         EmMemGet16(0xfffff190), EmMemGet16(0xfffff18a), EmMemGet32(0xfffffc00),
+                         EmMemGet16(0xfffe0804), EmMemGet16(0xfffe0812), EmMemGet16(0xfffe0814));
+                return void(cout << regs << endl);
             }
             // The DragonBall registers it comes from (same addresses on the EZ and VZ, except LRRA:
             // 8 bits at $FA29 on the EZ, 10 bits at $FA28 on the VZ).
@@ -2982,7 +3227,7 @@ class Runner {
     // Push state changes and wait for the quit reply before leaving.
     void PollDesktop() {
         PollPalmNet();
-        if (Springboard()) StateChanged("camera", lastCamera, CameraFitted() ? hostCamera.State() : "unavailable");
+        if (Springboard() || redwoodCamera) StateChanged("camera", lastCamera, CameraFitted() ? hostCamera.State() : "unavailable");
         if (profile->capabilities.microphone) StateChanged("microphone", lastMicrophone, microphone.State());
         StateChanged("serial", lastSerial, SerialDescription());
         if (UsbCradle()) StateChanged("usb", lastUsb, UsbDescription());
@@ -3293,7 +3538,7 @@ class Runner {
             "launch-app",  "delete-db", "db-list", "serial-mode", "irda-mode", "display",   "hold",           "keyboard-attach",
             "keyboard-key", "network-mode", "sound-mode", "speed", "microphone-mode", "usb-mode",
             "bluetooth-mode", "gdb-start", "usb-port", "printer", "irprinter", "battery", "sync-profile", "sync-start",
-            "modem-sync", "rumble", "treo-lid"};
+            "modem-sync", "rumble", "treo-lid", "swivel", "redwood-key", "camera-rotate", "camera-shutter", "tungsten-w-key"};
         const bool card = command.rfind("sd-", 0) == 0 || command.rfind("ms-", 0) == 0;
         if(command=="dana-down" || command=="dana-up" || command=="dana-text") {
             const auto result=DanaInputCommand(command,argument);
@@ -3622,7 +3867,10 @@ class Runner {
 
         // State queries the desktop asks every device, answered as absent.
         if (command == "network-state") return {true, "network", NetworkState()};
-        if (command == "hold-state") return {true, "hold", "unavailable"};
+        if (command == "hold-state") {
+            const auto state = HoldState();
+            return {true, "hold", state ? (*state ? "on" : "off") : "unavailable"};
+        }
         if (command == "battery-state") return {true, "battery", BatteryState()};
         if (command == "battery") {
             string error;
@@ -3691,7 +3939,50 @@ class Runner {
         }
         if (command == "hold") {
             if (argument != "on" && argument != "off") return {false, "argument", "Use on or off."};
+            if (SetHold(argument == "on")) return {true, "hold", argument};
             return {false, "unsupported", "This device has no supported Hold switch."};
+        }
+        if (command == "swivel" || command == "swivel-state") {
+            auto* board = Redwood();
+            if (!board) return {false, "unsupported", "This device has no swivel."};
+            if (command == "swivel") {
+                if (argument != "keyboard" && argument != "tablet" && argument != "toggle")
+                    return {false, "argument", "Use keyboard, tablet or toggle."};
+                SetRedwoodSwivel(*board, argument == "toggle" ? !board->Swivelled() : argument == "tablet");
+            }
+            return {true, "swivel", board->Swivelled() ? "tablet" : "keyboard"};
+        }
+        if (command == "camera-rotate" || command == "camera-shutter") {
+            auto* board = Redwood();
+            if (!board || !redwoodCamera) return {false, "unsupported", "This device has no built-in camera."};
+            if (argument != "on" && argument != "off")
+                return {false, "argument", "Use on or off."};
+            if (command == "camera-rotate") board->SetCameraReversed(argument == "on");
+            else board->SetCaptureButton(argument == "on");
+            return {true, "camera", argument};
+        }
+        if (command == "redwood-key") {
+            auto* board = Redwood();
+            unsigned code = 0;
+            char direction = 0;
+            if (!board) return {false, "unsupported", "This device has no CLIÉ keyboard."};
+            if (sscanf(argument.c_str(), "%x %c", &code, &direction) != 2 ||
+                code > 0xffff || (direction != 'd' && direction != 'u'))
+                return {false, "argument", "Use a key code in hex, then d or u."};
+            const int index = EmRegsSzRedwood::KeyboardIndex(uint16(code));
+            if (index < 0) return {false, "argument", "Unknown CLIÉ key code."};
+            Key(redwoodKey(index / 7, index % 7), direction == 'd');
+            return {true, "keyboard", "accepted"};
+        }
+        if (command == "tungsten-w-key") {
+            if (!TungstenW()) return {false, "unsupported", "This device has no Tungsten W keyboard."};
+            unsigned index = 0;
+            char direction = 0;
+            if (sscanf(argument.c_str(), "%u %c", &index, &direction) != 2 ||
+                index >= tungstenWKeyCount || (direction != 'd' && direction != 'u'))
+                return {false, "argument", "Use a key position from 0 to 47, then d or u."};
+            Key(tungstenWKey(index), direction == 'd');
+            return {true, "keyboard", "accepted"};
         }
         // keyboard-key CODE d|u: a Palm Portable Keyboard matrix code in hex.
         if (command == "keyboard-key") {
@@ -3801,9 +4092,7 @@ class Runner {
             if (jogging) view = deviceControlView(false, *jogging);
             view.bare = bare;
             // A fixed-scale window takes the new device size; a fitted one keeps its size.
-            if (window && fit == WindowFit::none)
-                SDL_SetWindowSize(window, int(DeviceWidth() * options.windowScale), int(DeviceHeight() * options.windowScale));
-            Layout();
+            RefreshControlLayout();
         }
         // Only a window opened fitted can change how it fits; a fixed-scale window stays as it is.
         if (fitting && fit != WindowFit::none &&
@@ -3878,7 +4167,8 @@ class Runner {
             if(moduleBefore) { pendingModule=moduleStateBefore; pendingModuleBus=moduleBusBefore; }
             RestoreUsb();
             piezo.Restart(gSession->GetSystemCycles());
-            BindPa1Audio();
+            BindBoardAudio();
+            ConfigureCamera();
             serialTransport->SessionLoaded("");
             irTransport->SessionLoaded("");
             SyncDTR();
@@ -3892,7 +4182,8 @@ class Runner {
         lcd.SetContrast(metadata.contrast);
         SetSpeed(speed);
         piezo.Restart(gSession->GetSystemCycles());
-        BindPa1Audio();
+        BindBoardAudio();
+        ConfigureCamera();
         serialTransport->SessionLoaded(metadata.modemCall);
         irTransport->SessionLoaded(metadata.phoneCall);
         SyncDTR();
@@ -3905,6 +4196,7 @@ class Runner {
             irTransport->SetSyncMode(false);
             infraredError = "IR HotSync needs Palm OS 3.3 or later";
         }
+        if (Redwood()) RefreshControlLayout();
         cout << "loaded session " << path << endl;
     }
 
@@ -3954,7 +4246,10 @@ class Runner {
 
     // The button bar's profile: none while its art is left out (--hide-buttons, display buttons=off).
     const DeviceControlProfile& ShownControls() const {
-        return view.bare ? deviceControls(DeviceArt::none, false) : deviceControls(profile->art);
+        if (view.bare) return deviceControls(DeviceArt::none, false);
+        if (const auto* board = Redwood(); board && board->Swivelled())
+            return deviceControls(profile->deviceType == deviceTypeClieNR70V ? DeviceArt::nr70vTablet : DeviceArt::nr70Tablet);
+        return deviceControls(profile->art);
     }
 
     int InputHeight() const { return lcd.Height() + profile->frontend.silkscreenHeight; }
@@ -4013,6 +4308,12 @@ class Runner {
         const bool covered = shown.lidClosed && profile->art == DeviceArt::treo180g;
         hit.y = clamp(y, 0, (covered ? lcd.Height() : InputHeight()) - 1);
         return hit;
+    }
+
+    void RefreshControlLayout() {
+        if (window && fit == WindowFit::none)
+            SDL_SetWindowSize(window, int(DeviceWidth() * options.windowScale), int(DeviceHeight() * options.windowScale));
+        Layout();
     }
 
     // Where the device goes in the window and the scale the art is drawn at. Fixed: the window
@@ -4131,12 +4432,14 @@ class Runner {
             const SDL_Rect dest{int(rect.x * s), int(rect.y * s), int(rect.w * s), int(rect.h * s)};
             SDL_RenderCopy(renderer, view.lidClosed && lidTexture ? lidTexture : silkscreenTexture, nullptr, &dest);
         }
+        auto shownKeys = pressed;
+        if (HoldState().value_or(false)) shownKeys |= deviceKeyBit(keyIdHold);
         if (StripHeight() <= 0) {
         } else if (!fitted) {
-            drawDeviceControls(renderer, controls, lcd.Width(), InputHeight(), s, pressed, view, artState);
+            drawDeviceControls(renderer, controls, lcd.Width(), InputHeight(), s, shownKeys, view, artState);
         } else if (controlsTexture) {
             // Drawn once into a texture at the output's pixel size, again when a key changes.
-            if (controlsDirty || pressed != shownPressed) {
+            if (controlsDirty || shownKeys != shownPressed) {
                 float sx, sy;
                 SDL_RenderGetScale(renderer, &sx, &sy);
                 SDL_Rect viewport;
@@ -4146,7 +4449,7 @@ class Runner {
                     // Transparent where the strip leaves room for the jog panel beside the buttons.
                     SDL_SetRenderDrawColor(renderer, 0, 0, 0, 0);
                     SDL_RenderClear(renderer);
-                    drawDeviceControls(renderer, controls, lcd.Width(), -StripTop(), artScale, pressed, view, artState);
+                    drawDeviceControls(renderer, controls, lcd.Width(), -StripTop(), artScale, shownKeys, view, artState);
                     if (!DrawOnDevice()) {
                         SDL_SetRenderTarget(renderer, nullptr);
                         SDL_RenderSetScale(renderer, 1, 1);
@@ -4154,17 +4457,17 @@ class Runner {
                         SDL_RenderSetScale(renderer, sx, sy);
                     }
                     controlsDirty = false;
-                    shownPressed = pressed;
+                    shownPressed = shownKeys;
                 }
             }
             const SDL_Rect dest{0, InputHeight() + StripTop(), DeviceWidth(), StripHeight() - StripTop()};
             SDL_RenderCopy(renderer, controlsTexture, nullptr, &dest);
         } else {
-            drawDeviceControls(renderer, controls, lcd.Width(), InputHeight(), 1, pressed, view, artState);
+            drawDeviceControls(renderer, controls, lcd.Width(), InputHeight(), 1, shownKeys, view, artState);
         }
         // A jog panel beside the screen or the buttons is drawn straight on the window, after the strip
         // so the strip's texture can't cover the part beside the buttons.
-        if (controls.sideTabWidth > 0) drawDeviceSidebar(renderer, controls, lcd.Width(), InputHeight(), s, pressed, view);
+        if (controls.sideTabWidth > 0) drawDeviceSidebar(renderer, controls, lcd.Width(), InputHeight(), s, shownKeys, view);
         if (fitted && deviceTexture) {
             SDL_SetRenderTarget(renderer, nullptr);
             SDL_RenderSetViewport(renderer, nullptr);
@@ -4516,9 +4819,15 @@ class Runner {
         AudioInputDemand demand;
         const auto* phone = TreoPhone();
         const auto* acerDsp = AcerDsp();
-        demand.active = (phone && phone->CallVoiceActive()) || (acerDsp && acerDsp->Recording());
+        auto* handEra = HandEra();
+        const unsigned handEraRate = handEra ? handEra->MicrophoneRate() : 0;
+        const auto* legend = LegendP168();
+        const unsigned legendRate = legend ? legend->RecordingRate() : 0;
+        demand.active = (phone && phone->CallVoiceActive()) || (acerDsp && acerDsp->Recording()) ||
+                        handEraRate || legendRate;
         demand.route = AudioInputRoute::internalMic;
-        demand.rateNumerator = acerDsp ? EmRegsAcerDSP::RecordRate : frondRadio::CallVoice::voiceRate;
+        demand.rateNumerator = handEraRate ? handEraRate : legendRate ? legendRate :
+            acerDsp ? EmRegsAcerDSP::RecordRate : frondRadio::CallVoice::voiceRate;
         demand.rateDenominator = 1;
         microphone.Service(demand);
     }
@@ -4572,7 +4881,20 @@ class Runner {
         penDown = false;
         mouseKey = keyInvalid;
         ReleaseHostKeyboard();
+        tungstenWHostHeld.fill(false);
+        tungstenWMatrixText = '\0';
         if (auto* treo = TreoKeyboard()) treo->ReleaseKeyboard();
+        if (auto* board = Redwood()) {
+            redwoodHostHeld.fill(false);
+            redwoodText.clear();
+            board->ReleaseKeyboard();
+            board->SetCaptureButton(false);
+            for (int i = 0; i < 42; ++i) pressed &= ~deviceKeyBit(redwoodKey(i / 7, i % 7));
+        }
+        if (TungstenW()) {
+            for (int i = 0; i < tungstenWKeyCount; ++i)
+                if (pressed & deviceKeyBit(tungstenWKey(i))) SetKey(tungstenWKey(i), false);
+        }
         touch.ReleaseAll();
         if (IsHandspringTreoKeyboard()) {
             for (int i = 0; i < treoKeyCount; ++i) pressed &= ~deviceKeyBit(treoKey(i));
@@ -4771,6 +5093,14 @@ class Runner {
                 case SDL_TEXTINPUT: {
                     const auto c = static_cast<unsigned char>(event.text.text[0]);
                     if (deviceTypeIsDana5(profile->deviceType) || serialTransport->KeyboardMode()) break;
+                    if (Redwood()) {
+                        frondSync::Bytes text;
+                        if (frondSync::EncodePalmPimText(event.text.text, text))
+                            redwoodText.insert(redwoodText.end(), text.begin(), text.end());
+                        break;
+                    }
+                    const char matrixText = std::exchange(tungstenWMatrixText, '\0');
+                    if (matrixText && c == matrixText && event.text.text[1] == '\0') break;
                     if (TreoKeyboard() && ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
                                            c == ' ' || c == '.')) break;
                     if (c && c < 0x80) gSession->QueueKeyboardEvent(char(c));
@@ -4803,6 +5133,19 @@ class Runner {
                         if (event.key.repeat && portableKeyboardKey(event.key.keysym.scancode)) break;
                         if (HostKeyboardKey(event.key.keysym.scancode, keyDown)) break;
                     }
+                    if (Redwood()) {
+                        const auto scan = event.key.keysym.scancode;
+                        KeyId key = keyInvalid;
+                        if (scan == SDL_SCANCODE_F6) key = keyIdRedwoodSwivel;
+                        else if (redwoodCamera && scan == SDL_SCANCODE_F7) key = keyIdCameraRotate;
+                        else if (redwoodCamera && scan == SDL_SCANCODE_F8) key = keyIdCapture;
+                        else if (ApplyRedwoodHostKey(event.key.keysym, keyDown, event.key.repeat)) break;
+                        if (key != keyInvalid) {
+                            if (!event.key.repeat) Key(key, keyDown);
+                            break;
+                        }
+                    }
+                    if (TungstenW() && TungstenWHostKey(event.key.keysym, keyDown, event.key.repeat)) break;
                     if (TreoKeyboard()) {
                         const char letter = TreoKeyboardCharacter(event.key.keysym.scancode);
                         if (letter) {
@@ -4827,7 +5170,7 @@ class Runner {
                         default: break;
                     }
                     // The Jog Dial: Page Up and Page Down turn it, End presses it and Home is Back.
-                    if (controls.sideTabWidth > 0) {
+                    if (controls.sideTabWidth > 0 || profile->deviceType == deviceTypeHandEra330) {
                         switch (event.key.keysym.sym) {
                             case SDLK_PAGEUP: key = keyIdJogUp; break;
                             case SDLK_PAGEDOWN: key = keyIdJogDown; break;
@@ -4853,6 +5196,9 @@ class Runner {
                 }
             }
         }
+        if (!gSession->IsPowerOn()) redwoodText.clear();
+        while (!redwoodText.empty() && EmPalmOS::TryQueueKeyboardEvent(redwoodText.front()))
+            redwoodText.pop_front();
         windowPolled=true;
     }
 
@@ -4874,6 +5220,10 @@ class Runner {
     bool windowFocused{false}, windowPolled{false}, keyboardGrabWanted{false}, keyboardGrabbed{false};
     // Host keys down on the Palm Portable Keyboard, and how many host keys hold each matrix code.
     std::array<bool, SDL_NUM_SCANCODES> hostKeyboardHeld{};
+    std::array<bool, SDL_NUM_SCANCODES> tungstenWHostHeld{};
+    std::array<bool, SDL_NUM_SCANCODES> redwoodHostHeld{};
+    std::deque<uint8_t> redwoodText;
+    char tungstenWMatrixText{0};
     std::array<int, 0x60> hostKeyboardCodes{};
     // The desktop app is in front (app-active); controllers count then even without window focus.
     bool appActive{false};
@@ -4964,6 +5314,7 @@ class Runner {
     BackgroundJob saveJob;
     bool desktopMode{false};
     HostCamera hostCamera;
+    EmRegsMQLCDControlT2* redwoodCamera{nullptr};
     string lastCamera;
     SdlMicrophone microphone;
     frondRadio::CallVoice callVoice{Piezo68k::kRate};
@@ -5253,8 +5604,8 @@ int main(int argc, char** argv) {
     }
     unique_ptr<FILE, decltype(&fclose)> pa1Trace(nullptr, fclose);
     if (options.pa1TracePath) {
-        if (profile->deviceType != deviceTypeT415 || !pa1Sound()) {
-            cerr << "--pa1-trace requires a T415" << endl;
+        if (!EmRegsFMSound::Active()) {
+            cerr << "--pa1-trace requires an emulated Yamaha sound chip" << endl;
             return 1;
         }
         pa1Trace.reset(fopen(options.pa1TracePath->c_str(), "wx"));

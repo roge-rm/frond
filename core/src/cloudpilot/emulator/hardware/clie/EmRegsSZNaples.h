@@ -1,10 +1,10 @@
 #ifndef _EM_REGS_SZ_NAPLES_H_H
 #define _EM_REGS_SZ_NAPLES_H_H
 
-#include "EmRegsSZ.h"
+#include "EmRegsSZClie.h"
 #include "EmRegsSonyDSP.h"
 
-class EmRegsSzNaples : public EmRegsSZNoScreen {
+class EmRegsSzNaples : public EmRegsSzClie {
    public:
     EmRegsSzNaples(EmRegsSonyDSP& dsp);
     virtual ~EmRegsSzNaples(void);
@@ -12,7 +12,6 @@ class EmRegsSzNaples : public EmRegsSZNoScreen {
    public:
     virtual Bool GetLCDScreenOn(void);
     virtual Bool GetLCDBacklightOn(void);
-    virtual uint16 GetLEDState(void);
 
     virtual Bool GetSerialPortOn(int uartNum);
     virtual Bool GetVibrateOn(void);

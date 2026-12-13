@@ -1992,7 +1992,8 @@ inline QString checkAndroidCards(const QString& dir, const QString& frond, const
     for (const auto& row : rows) {
         const QString name = row.stick ? "ms.frondms" : row.n ? "sd2.frondsd" : "sd.frondsd";
         const auto slotId = row.n ? DeviceCardSlot5::sd2 : DeviceCardSlot5::sd0;
-        const auto family = row.protocol == "mmc" ? DeviceCardFamily5::legacyMmc : DeviceCardFamily5::sdsc;
+        const auto family = row.protocol == "pc-card" ? DeviceCardFamily5::ata :
+                            row.protocol == "mmc" ? DeviceCardFamily5::legacyMmc : DeviceCardFamily5::sdsc;
         if (!row.detached || row.path != "/frond-archive/" + name || !frondCards::readSlot(dir, row.n).swap ||
             (row.stick ? !deviceProfileLinkedStick5(*profile) :
              !deviceProfileCardSizeValid5(profile->deviceType, slotId, family, row.bytes))) return mismatch;

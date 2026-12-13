@@ -43,6 +43,8 @@ class EmRegsFMSound : public EmRegs {
     virtual uint32 GetAddressRange(void);
 
     void SetTrace(FILE* output);
+    static constexpr emuptr kSzBaseAddress = 0x18000000;
+    static EmRegsFMSound* Active();
     static bool Enabled();
     void Save(Savestate<ChunkType>& state) override;
     void Save(SavestateProbe<ChunkType>& state) override;

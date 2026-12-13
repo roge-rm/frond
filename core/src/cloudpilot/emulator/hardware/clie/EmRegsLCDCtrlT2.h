@@ -1,6 +1,9 @@
 #ifndef EmRegsLCDCtrlT2_H
 #define EmRegsLCDCtrlT2_H
 
+#include <functional>
+#include <vector>
+
 #include "EmHAL.h"   // EmHALHandler
 #include "EmRegs.h"  // EmRegs
 #include "MediaQFramebuffer.h"
@@ -215,7 +218,7 @@ typedef struct {
     UInt8 _filler12[0x80];  // 0x1000 - 0x1080
 
     // Video Interface Port register
-    UInt8 _filler13[0x80];  // 0x1080 - 0x10FF
+    UInt32 Camera[0x20];  // 0x1080 - 0x10FF
 
     // Video Interface Port Y FIFO
     UInt8 _filler14[0x100];  // 0x1100 - 0x11FF
@@ -322,8 +325,19 @@ class EmRegsMQLCDControlT2 : public EmRegs, public MediaQFramebuffer<EmRegsMQLCD
     virtual uint16 GetLCD2bitMapping();
 
     static UInt16 GetResolutionMode();
+    static constexpr unsigned CameraFrameRate = 15;
+    using CameraSource = std::function<bool(unsigned, unsigned, uint8*)>;
+    void SetCameraSource(CameraSource source);
+    void UpdateCamera(double guestSeconds);
 
    private:
+    void CameraWrite(emuptr address, int size, uint32 value);
+    void CaptureFrame();
+
+    CameraSource cameraSource;
+    std::vector<uint8> cameraRgb;
+    double nextCameraFrame{0};
+
     void ColorPaletteWrite(emuptr address, int size, uint32 value);
 
     // These are required by MediaQFramebuffer
@@ -335,7 +349,7 @@ class EmRegsMQLCDControlT2 : public EmRegs, public MediaQFramebuffer<EmRegsMQLCD
     Bool GetXDoubling();
     Bool GetYDoubling();
     int16 GetPitch();
-    bool FlipX() const;
+    bool FlipX();
     bool SwapXY() const;
     emuptr GetFrameBufferBase() const;
     uint32 DC380Read(emuptr address, int size);

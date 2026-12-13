@@ -104,6 +104,9 @@ SOURCE_CXX = \
 	emulator/hardware/EmRegsEZPalmVIIx.cpp \
 	emulator/hardware/EmRegsEZPalmVII.cpp \
 	emulator/hardware/EmRegsPLDPalmVIIEZ.cpp \
+	emulator/hardware/EmSZMmc.cpp \
+	../uarm/uarm/vSD.cpp \
+	emulator/hardware/EmP168Audio.cpp \
 	emulator/hardware/EmRegsSZLP168.cpp \
 	emulator/hardware/EmBankROM.cpp \
 	emulator/hardware/EmUAEGlue.cpp \
@@ -119,6 +122,7 @@ SOURCE_CXX = \
 	emulator/hardware/clie/EmRegsVZPegVenice.cpp \
 	emulator/hardware/clie/EmRegsVZPegYellowStone.cpp \
 	emulator/hardware/clie/EmRegsVZPegModena.cpp \
+	emulator/hardware/clie/EmRegsSZClie.cpp \
 	emulator/hardware/clie/EmRegsSZNaples.cpp \
 	emulator/hardware/clie/EmRegsSZRedwood.cpp \
 	emulator/hardware/clie/EmRegsVZPegN700C.cpp \

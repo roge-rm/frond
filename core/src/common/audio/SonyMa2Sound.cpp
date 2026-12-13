@@ -57,7 +57,7 @@ void SonyMa2Sound::Write(uint64_t now, uint64_t clock, uint8_t data) {
 uint8_t SonyMa2Sound::Read(uint64_t now, uint64_t clock) {
     AdvanceAdpcm(now, clock);
     auto value = registers[page][index];
-    if (index == 0x0e && (page == 1 || sequenceStatus == SequenceStatus::fifoLevel))
+    if (index == 0x0e && (page == 1 || idOnPageZero || sequenceStatus == SequenceStatus::fifoLevel))
         value = 3;
     if (page == 0 && index == 0x08) value = sequencePending ? 1 : 0;
     if (page == 0 && index == 0x0a) value = AdpcmStatus();

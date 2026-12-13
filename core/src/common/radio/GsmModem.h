@@ -19,7 +19,7 @@ namespace frondRadio {
 // A local baseband. UART and radio time are provided by the board.
 class GsmModem {
 public:
-    enum class Protocol { broadcom, deviceEmulator, netPad, wavecom };
+    enum class Protocol { broadcom, deviceEmulator, netPad, wavecom, tiPmux };
     explicit GsmModem(std::unique_ptr<frondNet::IpNetwork> network,
                       std::unique_ptr<CellularLink> link = {},
                       Protocol protocol = Protocol::broadcom);
@@ -27,6 +27,7 @@ public:
 
     void SetPower(bool enabled, uint64_t now);
     bool Powered() const { return powered; }
+    bool RadioEnabled() const { return powered && functionality == 1; }
     bool SimInserted() const { return simInserted; }
     bool SetSim(bool inserted) {
         if (powered) return false;
@@ -73,6 +74,15 @@ public:
             startupValue > static_cast<uint8_t>(Startup::Registered) ||
             callValue > static_cast<uint8_t>(Call::Active) || !mux.State(helper)) return false;
         if (protocol == Protocol::wavecom && !BufferState(helper, wavecomPacket, 2051)) return false;
+        if (protocol == Protocol::tiPmux) {
+            helper.Do32(tiSmsService);
+            if (tiSmsService > 3 || statusChannel > 2 || dataChannel > 2 || packetRegistrationMode > 3 ||
+                !BufferState(helper, pmuxPacket, pmuxPayload + 5)) return false;
+            for (unsigned channel = 1; channel <= 2; ++channel) {
+                helper.DoBool(pmuxReady[channel]);
+                if (!BufferState(helper, pmuxWaiting[channel], pmuxQueueLimit)) return false;
+            }
+        }
         if (protocol == Protocol::deviceEmulator) {
             helper.Do8(caifChannel);
             if (caifChannel > 4 || !caif.State(helper)) return false;
@@ -116,6 +126,11 @@ private:
     }
 
     void Frame(const CmuxFrame& frame, uint64_t now);
+    void NotifyTiRegistration(unsigned channel);
+    std::string TiPacketRegistration(bool query) const;
+    void FlushPmux(unsigned channel);
+    void ReceivePmux(uint8_t byte, uint64_t now);
+    void SendPmux(unsigned channel, uint8_t type, bool ready, const uint8_t* bytes, size_t size);
     void ReceiveWavecom(uint8_t byte, uint64_t now);
     void SendWavecom(uint8_t type, const uint8_t* data, size_t size, uint8_t subtype = 0);
     void WavecomCarrier(bool ready);
@@ -131,7 +146,8 @@ private:
     void HangUp();
     bool CanAcceptSms(const std::vector<uint8_t>& pdu) const;
     bool PollMessage(const CellularPacket& packet, uint64_t now);
-    void SmsByte(unsigned channel, uint8_t byte);
+    void SmsByte(unsigned channel, uint8_t byte, uint64_t now);
+    std::string IncomingSmsHex(const std::vector<uint8_t>& pdu) const;
     bool SmsCommand(unsigned channel, std::string_view command);
     std::string_view LocalNumber() const;
     bool CallCommand(unsigned channel, std::string_view command, uint64_t now);
@@ -147,7 +163,12 @@ private:
     bool RawData() const { return protocol == Protocol::wavecom && dataChannel == rawDataChannel; }
     // N1 in the netPad EPOC multiplexer defaults.
     static constexpr unsigned netPadPayload = 20;
-    unsigned PayloadLimit() const { return protocol == Protocol::netPad ? netPadPayload : maxPayload; }
+    static constexpr unsigned pmuxPayload = 256;
+    static constexpr unsigned pmuxQueueLimit = 4096;
+    unsigned PayloadLimit() const {
+        if (protocol == Protocol::tiPmux) return pmuxPayload;
+        return protocol == Protocol::netPad ? netPadPayload : maxPayload;
+    }
     std::unique_ptr<frondNet::IpNetwork> network;
     std::unique_ptr<CellularLink> link;
     std::shared_ptr<MessagingRouter> messaging;
@@ -157,7 +178,10 @@ private:
     const Protocol protocol;
     Cmux mux{PayloadLimit()};
     CaifFrame caif;
-    std::vector<uint8_t> wavecomPacket;
+    std::vector<uint8_t> wavecomPacket, pmuxPacket;
+    std::array<bool, 3> pmuxReady{};
+    std::array<std::vector<uint8_t>, 3> pmuxWaiting;
+    unsigned tiSmsService = 3;
     uint8_t caifChannel = 0;
     std::array<std::string, channelCount> lines;
     std::array<unsigned, channelCount> smsLength{};
