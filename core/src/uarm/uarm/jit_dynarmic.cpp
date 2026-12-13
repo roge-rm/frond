@@ -5537,7 +5537,7 @@ static void jitPrvRemask(FrondJit *j) {
 
 void jitWriteProtect(FrondJit *j, const uint8_t *host, uint32_t size) {
     jitPrvEach(j, [&](Env &e) {
-        if (!e.writable.empty()) e.Protect(host, size);
+        if (!e.writable.empty() || !e.hintPages.empty()) e.Protect(host, size);
     });
 }
 
