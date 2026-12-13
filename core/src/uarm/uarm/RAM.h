@@ -34,6 +34,10 @@ void ramMarkDirty(struct ArmRam* ram, uint32_t base, uint32_t size);
 // dirty and, where it overlaps the frame buffer, the frame buffer dirty, as if the whole page
 // had been written. Null while the page has a code flag.
 uint8_t* ramDirectWritePage(struct ArmRam* ram, uint32_t pa);
+// For the JIT's store word masks: the host address of the 4 KiB page at pa, after marking it dirty as if the
+// whole page had been written. Code flags aren't looked at (the mask keeps flagged lines' words to the callbacks).
+// Null for a page whose stores can mark the frame buffer dirty.
+uint8_t* ramMaskedWritePage(struct ArmRam* ram, uint32_t pa);
 // Host range whose writes can mark the frame buffer dirty, if there is one.
 bool ramFramebufferHost(struct ArmRam* ram, uint8_t** host, uint32_t* size);
 

@@ -292,6 +292,29 @@ static void FrondLiteFind(BlockOfCode& code, Xbyak::Label& found, Xbyak::Label& 
     code.jmp(scan);
 }
 
+// Frond: the store thunk's check that the page table entry in r9 (the page index in ecx, the address in edi) takes
+// the store: writable, or read-only with a store word mask (A32::UserConfig::frond_hint_write_words) that has the
+// store's word clear. To fail otherwise. Uses r11 and ebx.
+static void FrondThunkStoreAllowed(BlockOfCode& code, const A32::UserConfig& conf, Xbyak::Label& fail) {
+    code.test(r9b, 1);
+    if (!conf.frond_hint_write_words) {
+        code.jnz(fail, code.T_NEAR);
+        return;
+    }
+    Xbyak::Label writable;
+    code.jz(writable);
+    code.mov(r11, mcl::bit_cast<u64>(conf.frond_hint_write_words));
+    code.mov(r11, qword[r11 + rcx * 8]);
+    code.test(r11, r11);
+    code.jz(fail, code.T_NEAR);
+    code.mov(ebx, edi);
+    code.shr(ebx, 2);
+    code.and_(ebx, 1023);
+    code.bt(qword[r11], rbx);
+    code.jc(fail, code.T_NEAR);
+    code.L(writable);
+}
+
 // Frond: the write buffer store thunk (A32::UserConfig::frond_cost_hint's page, state and index). Called from a
 // store whose hint entries missed, with the address in edi and the block's cycles through the store in esi, it
 // runs the XScale write buffer model's store (Frond's cpuPrvBufferedStore) when the store's page is noted there,
@@ -325,12 +348,11 @@ void A32EmitX64::GenFrondStoreThunk() {
     code.mov(eax, edx);
     code.and_(eax, 3);
     code.jz(fail, code.T_NEAR);
-    // Mapped writable (page_table_write_protect_bit, page_table_pointer_mask_bits 1).
+    // Mapped writable (page_table_write_protect_bit, page_table_pointer_mask_bits 1), or allowed by a store word mask.
     code.mov(ecx, edi);
     code.shr(ecx, 12);
     code.mov(r9, qword[r14 + rcx * 8]);
-    code.test(r9b, 1);
-    code.jnz(fail, code.T_NEAR);
+    FrondThunkStoreAllowed(code, conf, fail);
     code.test(r9, r9);
     code.jz(fail, code.T_NEAR);
     // now = runBase - cycles left + pending + through, in r10.
@@ -476,8 +498,7 @@ void A32EmitX64::GenFrondStoreThunk() {
         code.mov(ecx, edi);
         code.shr(ecx, 12);
         code.mov(r9, qword[r14 + rcx * 8]);
-        code.test(r9b, 1);
-        code.jnz(fail, code.T_NEAR);
+        FrondThunkStoreAllowed(code, conf, fail);
         code.test(r9, r9);
         code.jz(fail, code.T_NEAR);
         FrondLiteCharge(code, remaining, fail, free, done);

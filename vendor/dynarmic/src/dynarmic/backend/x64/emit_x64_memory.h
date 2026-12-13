@@ -206,21 +206,50 @@ template<>
 
     // TODO: This code assumes vaddr has been zext from 32-bits to 64-bits.
 
-    code.mov(tmp, key);
-    if (ctx.conf.frond_fcse_mva && !key_mva) {
-        // Frond: below 32 MiB the table is kept by MVA (A32::UserConfig::frond_fcse_mva).
-        Xbyak::Label above;
-        code.cmp(tmp, 0x02000000);
-        code.jae(above);
-        code.or_(tmp, dword[r15 + offsetof(A32JitState, frond_fcse_pid)]);
-        code.L(above);
-    }
-    code.shr(tmp, static_cast<int>(page_bits));
+    const auto page_index = [&code, &ctx, tmp, key, key_mva] {
+        code.mov(tmp, key);
+        if (ctx.conf.frond_fcse_mva && !key_mva) {
+            // Frond: below 32 MiB the table is kept by MVA (A32::UserConfig::frond_fcse_mva).
+            Xbyak::Label above;
+            code.cmp(tmp, 0x02000000);
+            code.jae(above);
+            code.or_(tmp, dword[r15 + offsetof(A32JitState, frond_fcse_pid)]);
+            code.L(above);
+        }
+        code.shr(tmp, static_cast<int>(page_bits));
+    };
+    page_index();
 
     code.mov(page, qword[r14 + tmp.cvt64() * sizeof(void*)]);
     if (write && ctx.conf.page_table_write_protect_bit) {
         code.test(page.cvt8(), 1);
-        code.jnz(abort, code.T_NEAR);
+        // Frond: a store the hint let through to a read-only page may still go there by the page's store word
+        // mask (A32::UserConfig::frond_hint_write_words): its word's bit clear, the host page with bit 0 off.
+        if (hint && ctx.conf.frond_hint_write_words && bitsize <= 32 && ctx.conf.page_table_pointer_mask_bits >= 1 &&
+            !ctx.conf.absolute_offset_page_table) {
+            const SharedLabel masked = GenSharedLabel(), resume = GenSharedLabel();
+            code.jnz(*masked, code.T_NEAR);
+            code.L(*resume);
+            Xbyak::Label* const fallback = &abort;
+            const u64 words = mcl::bit_cast<u64>(ctx.conf.frond_hint_write_words);
+            ctx.deferred_emits.emplace_back([=, &code] {
+                code.L(*masked);
+                code.mov(page, words);
+                code.mov(page, qword[page + tmp.cvt64() * sizeof(void*)]);
+                code.test(page, page);
+                code.jz(*fallback, code.T_NEAR);
+                code.mov(tmp, vaddr.cvt32());
+                code.shr(tmp, 2);
+                code.and_(tmp, 1023);
+                code.bt(qword[page], tmp.cvt64());
+                code.jc(*fallback, code.T_NEAR);
+                page_index();
+                code.mov(page, qword[r14 + tmp.cvt64() * sizeof(void*)]);
+                code.jmp(*resume, code.T_NEAR);
+            });
+        } else {
+            code.jnz(abort, code.T_NEAR);
+        }
     }
     if (ctx.conf.page_table_pointer_mask_bits == 0) {
         code.test(page, page);

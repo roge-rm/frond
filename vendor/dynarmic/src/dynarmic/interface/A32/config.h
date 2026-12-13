@@ -264,6 +264,15 @@ struct UserConfig {
     /// pointers and masks right for every store. Not with fastmem. x64 and arm64.
     const std::uint64_t* const* frond_write_words = nullptr;
 
+    /// Frond: with page_table_write_protect_bit and the cost hint (frond_cost_hint), an aligned store of at most
+    /// 32 bits whose hint entry hit or that the store thunk took, to a read-only page, looks at
+    /// frond_hint_write_words[page] (by the page table's index): when that isn't null it points at a mask of
+    /// the page's words as in frond_write_words, and a store to a word whose bit is clear goes to the page's
+    /// host page. A store the hint leaves to its callback never stores through these, so the callback still
+    /// charges it. The store thunk takes such stores as it takes stores to writable pages. Not with fastmem.
+    /// x64 and arm64.
+    const std::uint64_t* const* frond_hint_write_words = nullptr;
+
     /// Frond: the FCSE. Loads and stores to an address below 32 MiB look up the page table (and frond_write_words)
     /// at address | PID instead, PID being the FCSE PID (bits 31:25) the owner keeps at Jit::FrondFcsePidSlot, so
     /// the tables are kept by modified virtual address. The memory callbacks still get the address. Not with
