@@ -1553,8 +1553,10 @@ bool cpuJitPlain(ArmCpu *cpu, uint32_t pc, uint32_t word, bool thumb) {
     // unit and its CPAR bit. SWI goes on to cpuPrvJitPlainArm.
     const bool pxa310 = cpu->model == ArmCpuModel::pxa310;
     const bool pxa310Cp15 = pxa310 && (word >> 28) != 15 && jitCp15SlotWord310(word);
-    // WinCE's abort handler words (cpuSetJitXscaleKernelOps), once the JIT runs under PID tags.
-    const bool xscaleCe = !thumb && (word >> 28) != 15 && jitCpSlotWordXscaleCe(word) && cpuJitXscaleKernelOps(cpu) &&
+    // WinCE's abort handler words, PID writes and TLB invalidates (cpuSetJitXscaleKernelOps), once the JIT runs under
+    // PID tags.
+    const bool xscaleCe = !thumb && (word >> 28) != 15 &&
+                          (jitCpSlotWordXscaleCe(word) || jitCp15KernelWord920(word)) && cpuJitXscaleKernelOps(cpu) &&
                           cpu->jit && jitXscaleFcse(cpu->jit);
     // Its exception returns, LDM with PC and the S bit, under the same setting (the JIT's psr slot, Env::LdmReturn).
     const bool xscaleLdm = !thumb && cpuPrvJitLdmReturnWord(word) && cpuJitXscaleKernelOps(cpu) && cpu->jit &&

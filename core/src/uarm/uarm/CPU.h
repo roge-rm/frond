@@ -622,9 +622,9 @@ bool cpuArm920JitFcseMva(const ArmCpu*);
 // with the page table by MVA (cpuArm920SetJitFcseMva). Off by default.
 void cpuSetJitWordHide(ArmCpu*, bool on);
 bool cpuJitWordHide(const ArmCpu*);
-// XScale Fast runs WinCE's abort handler coprocessor words in generated code once the JIT is in its FCSE mode: MRC
-// p15 c5, c6 and c13, the CPAR read alias and write (c15) and MRC p7 c4 (PSFS). Off by default;
-// FROND_JIT_XSCALE_KERNEL_OPS=0 turns it off where set.
+// XScale Fast runs WinCE's kernel words in generated code once the JIT is in its FCSE mode: MRC p15 c5, c6 and c13,
+// the CPAR read alias and write (c15), MRC p7 c4 (PSFS), MSR CPSR, LDM^ with PC, the FCSE PID write and the c8 TLB
+// invalidates. Off by default; FROND_JIT_XSCALE_KERNEL_OPS=0 turns it off where set.
 void cpuSetJitXscaleKernelOps(ArmCpu*, bool on);
 bool cpuJitXscaleKernelOps(const ArmCpu*);
 // The USR/SYS bank's sp and lr, whatever the mode.
