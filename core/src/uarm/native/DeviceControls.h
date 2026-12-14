@@ -935,26 +935,26 @@ inline const DeviceControlProfile& rx5915Controls() {
 // Dell Axim X51v under its 480x640 LCD at 1 unit per pixel, measured from a straight-on photo:
 // 0.81 units per photo pixel across, 0.84 down to undo the photo's lean, so the keys keep their
 // real size beside the LCD. The black glass face is as wide as the LCD and runs down to
-// elliptical lower corners (75 across, 110 high) at row 205, bulging round the five-way's recess;
+// elliptical lower corners (75 across, 110 high) at row 155, bulging round the five-way's recess;
 // the silver body shows under it and in its corners, its own lower corners rounding off past the
-// strip's sides at row 251.
+// strip's sides at row 201.
 // Calendar, Contacts, Inbox and Home are round satin keys in one straight row either side of the
 // wide satin five-way with its chrome pill centre key, which sits lower. Power is on the top
 // edge and the scroll wheel, record, Wi-Fi and hold switches on the left side; none are drawn.
-constexpr int aximX51vStripHeight=252,aximX51vFaceBottom=205,aximX51vBodyBottom=251;
+constexpr int aximX51vStripHeight=202,aximX51vFaceBottom=155,aximX51vBodyBottom=201;
 inline const DeviceControlProfile& aximX51vControls() {
     static const DeviceButton keys[] = {
-        {keyIdHard1, {30,104,44,44}, "Calendar", DeviceControlIcon::calendarGrid, 22},
-        {keyIdHard2, {110,104,44,44}, "Contacts", DeviceControlIcon::contacts, 22},
-        {keyIdHard3, {326,104,44,44}, "Inbox", DeviceControlIcon::inbox, 22},
-        {keyIdHard4, {406,104,44,44}, "Home", DeviceControlIcon::home, 22},
-        {keyIdUp, {181,99,118,51}, "Up", DeviceControlIcon::up},
-        {keyIdDown, {181,150,118,51}, "Down", DeviceControlIcon::down},
-        {keyIdLeft, {181,99,59,102}, "Left", DeviceControlIcon::left},
-        {keyIdRight, {240,99,59,102}, "Right", DeviceControlIcon::right},
-        {keyIdSelect, {213,136,54,28}, "Select", DeviceControlIcon::select},
+        {keyIdHard1, {30,54,44,44}, "Calendar", DeviceControlIcon::calendarGrid, 22},
+        {keyIdHard2, {110,54,44,44}, "Contacts", DeviceControlIcon::contacts, 22},
+        {keyIdHard3, {326,54,44,44}, "Inbox", DeviceControlIcon::inbox, 22},
+        {keyIdHard4, {406,54,44,44}, "Home", DeviceControlIcon::home, 22},
+        {keyIdUp, {181,49,118,51}, "Up", DeviceControlIcon::up},
+        {keyIdDown, {181,100,118,51}, "Down", DeviceControlIcon::down},
+        {keyIdLeft, {181,49,59,102}, "Left", DeviceControlIcon::left},
+        {keyIdRight, {240,49,59,102}, "Right", DeviceControlIcon::right},
+        {keyIdSelect, {213,86,54,28}, "Select", DeviceControlIcon::select},
     };
-    static const DeviceControlProfile profile{480,aximX51vStripHeight,keys,std::size(keys),{181,99,118,102},46,{213,136,54,28},
+    static const DeviceControlProfile profile{480,aximX51vStripHeight,keys,std::size(keys),{181,49,118,102},46,{213,86,54,28},
                                               DeviceControlStyle::aximX51v,0.5f,1,0};
     return profile;
 }

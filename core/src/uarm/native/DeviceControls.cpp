@@ -5316,8 +5316,8 @@ void paintAximX51vControls(Canvas& canvas, const DeviceControlProfile& profile, 
     canvas.paint(0,0,W,H,[&](float x,float y) {return canvas.edge(face(x,y));},[&](float x,float y,Rgb) {
         return glass+Rgb{1,1,1}*speckle(x,y);
     });
-    canvas.paint(0,60,W,H,[&](float x,float y) {
-        return canvas.edge(std::fabs(face(x,y)+1.6f)-0.5f)*0.45f*clamp01((y-120)/50);
+    canvas.paint(0,10,W,H,[&](float x,float y) {
+        return canvas.edge(std::fabs(face(x,y)+1.6f)-0.5f)*0.45f*clamp01((y-70)/50);
     },[](float,float,Rgb) {return Rgb{92,92,98};});
     // The LCD's lower edge.
     canvas.paint(0,0,W,3,[&](float,float y) {return canvas.edge(y-1.f)*0.8f;},[](float,float,Rgb) {return Rgb{4,4,5};});
