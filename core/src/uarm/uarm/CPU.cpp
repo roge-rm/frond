@@ -1340,6 +1340,8 @@ void cpuArm920SetJitFcseMva(ArmCpu *cpu, bool on) { cpu->jitFcseMva = on; }
 bool cpuArm920JitFcseMva(const ArmCpu *cpu) { return cpu->jitFcseMva; }
 void cpuSetJitWordHide(ArmCpu *cpu, bool on) { cpu->jitWordHide = on; }
 bool cpuJitWordHide(const ArmCpu *cpu) { return cpu->jitWordHide; }
+void cpuSetDelayWide(ArmCpu *cpu, bool on) { cpu->delayWide = on; }
+uint32_t cpuDelayLive(const ArmCpu *cpu) { return cpu->delayLive(); }
 void cpuSetJitXscaleKernelOps(ArmCpu *cpu, bool on) { cpu->jitXscaleKernelOps = on; }
 bool cpuJitXscaleKernelOps(const ArmCpu *cpu) {
     static const bool on = [] {

@@ -621,6 +621,9 @@ bool cpuArm920JitFcseMva(const ArmCpu*);
 // for a kernel the WinCE slot HLE doesn't cover (the Device Emulator's, the iPAQ h4350's). ARM920T and XScale FCSE
 // with the page table by MVA (cpuArm920SetJitFcseMva). Off by default.
 void cpuSetJitWordHide(ArmCpu*, bool on);
+// Eight delay loop heads and matches instead of two, for the h4350's several driver loops. Off by default.
+void cpuSetDelayWide(ArmCpu*, bool on);
+uint32_t cpuDelayLive(const ArmCpu*);
 bool cpuJitWordHide(const ArmCpu*);
 // XScale Fast runs WinCE's kernel words in generated code once the JIT is in its FCSE mode: MRC p15 c5, c6 and c13,
 // the CPAR read alias and write (c15), MRC p7 c4 (PSFS), MSR CPSR, LDM^ with PC, the FCSE PID write and the c8 TLB

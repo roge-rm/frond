@@ -1049,8 +1049,8 @@ static bool cpuPrvPollSkipOn = [] {
 
 // Whether pc is one of the delay loop heads cpuJitPlain noted (a run stops there for cpuPrvDelaySkip).
 static FORCE_INLINE bool cpuPrvDelayHead(const ArmCpu *cpu, uint32_t pc) {
-    for (uint32_t head : cpu->delayHeads)
-        if (pc == head) return true;
+    for (uint32_t i = 0, n = cpu->delayLive(); i < n; i++)
+        if (pc == cpu->delayHeads[i]) return true;
     return false;
 }
 
@@ -1081,13 +1081,14 @@ static const DelayLoop *cpuPrvDelayLoopAt(ArmCpu *cpu, uint32_t pc, bool thumb, 
         if (!cpuPrvDelayCodeAt(cpu, pc, l)) continue;
         // Kept in the slot already at pc, else an empty one, else one not at a current head, else the last.
         ArmCpu::IdleMatch *slot = nullptr;
-        for (auto &m : cpu->delayMatch)
-            if (m.pc == pc) slot = &m;
-        for (auto &m : cpu->delayMatch)
-            if (!slot && !m.pc) slot = &m;
-        for (auto &m : cpu->delayMatch)
-            if (!slot && !cpuPrvDelayHead(cpu, m.pc)) slot = &m;
-        if (!slot) slot = &cpu->delayMatch[ArmCpu::kDelayMatches - 1];
+        const uint32_t live = cpu->delayLive();
+        for (uint32_t i = 0; i < live; i++)
+            if (cpu->delayMatch[i].pc == pc) slot = &cpu->delayMatch[i];
+        for (uint32_t i = 0; i < live; i++)
+            if (!slot && !cpu->delayMatch[i].pc) slot = &cpu->delayMatch[i];
+        for (uint32_t i = 0; i < live; i++)
+            if (!slot && !cpuPrvDelayHead(cpu, cpu->delayMatch[i].pc)) slot = &cpu->delayMatch[i];
+        if (!slot) slot = &cpu->delayMatch[live - 1];
         *slot = ArmCpu::IdleMatch{};
         slot->delay = &l;
         if (cpuPrvIdleWatch(cpu, *slot, pc, (l.thumb ? 2 : 4) * l.count)) {
@@ -1459,7 +1460,7 @@ bool cpuJitPlain(ArmCpu *cpu, uint32_t pc, uint32_t word, bool thumb) {
     // A delay loop's head ends a run, for cpuPrvDelaySkip.
     if (cpuPrvDelayFirst(cpu, pc, word, thumb) && cpuPrvDelayLoopAt(cpu, pc, thumb)) {
         if (!cpuPrvDelayHead(cpu, pc)) {
-            for (uint32_t i = ArmCpu::kDelayHeads - 1; i; i--) cpu->delayHeads[i] = cpu->delayHeads[i - 1];
+            for (uint32_t i = cpu->delayLive() - 1; i; i--) cpu->delayHeads[i] = cpu->delayHeads[i - 1];
             cpu->delayHeads[0] = pc;
         }
         return false;
