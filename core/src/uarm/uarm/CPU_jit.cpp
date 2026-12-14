@@ -651,6 +651,19 @@ bool cpuJitCp15Xfer(ArmCpu *cpu, uint32_t word, uint32_t *value) {
     return ok;
 }
 
+bool cpuJitCp7Xfer(ArmCpu *cpu, uint32_t word, uint32_t *value) {
+    const struct ArmCoprocessor &cp = cpu->coproc[7];
+    if (!(cpu->CPAR & (1u << 7)) || !cp.regXfer) return false;
+    const uint8_t rd = (word >> 12) & 15;
+    const uint32_t saved = cpu->regs[rd];
+    cpu->regs[rd] = *value;
+    const bool ok = cp.regXfer(cpu, cp.userData, false, !!(word & (1u << 20)), (word >> 21) & 7, rd,
+                               (word >> 16) & 15, word & 15, (word >> 5) & 7);
+    *value = cpu->regs[rd];
+    cpu->regs[rd] = saved;
+    return ok;
+}
+
 uint32_t cpuJitSwi(ArmCpu *cpu, uint32_t *regs, uint32_t cpsr) {
     cpu->flags = cpsr & 0xf0000000UL;
     cpu->Q = !!(cpsr & ARM_SR_Q);
@@ -1536,7 +1549,10 @@ bool cpuJitPlain(ArmCpu *cpu, uint32_t pc, uint32_t word, bool thumb) {
     // unit and its CPAR bit. SWI goes on to cpuPrvJitPlainArm.
     const bool pxa310 = cpu->model == ArmCpuModel::pxa310;
     const bool pxa310Cp15 = pxa310 && (word >> 28) != 15 && jitCp15SlotWord310(word);
-    if (!thumb && (word & 0x0c000000) == 0x0c000000 && !jitCp15SlotWord(word) && !pxa310Cp15) {
+    // WinCE's abort handler words (cpuSetJitXscaleKernelOps), once the JIT runs under PID tags.
+    const bool xscaleCe = !thumb && (word >> 28) != 15 && jitCpSlotWordXscaleCe(word) && cpuJitXscaleKernelOps(cpu) &&
+                          cpu->jit && jitXscaleFcse(cpu->jit);
+    if (!thumb && (word & 0x0c000000) == 0x0c000000 && !jitCp15SlotWord(word) && !pxa310Cp15 && !xscaleCe) {
         const uint32_t cp = (word >> 8) & 15;
         if ((word & 0x0f000000) == 0x0f000000) {
             if ((word >> 28) == 15) return false;
@@ -1550,7 +1566,7 @@ bool cpuJitPlain(ArmCpu *cpu, uint32_t pc, uint32_t word, bool thumb) {
     uint32_t buffered;
     if (icacheBufferedWord(cpu->ic, cpuPrvXscaleMva(cpu, pc & ~3u), &buffered) && buffered != word) return false;
     if (!thumb) {
-        if (pxa310Cp15) return ((word >> 12) & 15) != 15;
+        if (pxa310Cp15 || xscaleCe) return ((word >> 12) & 15) != 15;
         if (pxa310 && (word & 0x0f000010) == 0x0e000000 && ((word >> 8) & 14) == 0)
             return pxa3xxWmmxJitValid(word);
         // The ARM710T runs EPOC, which has no Palm OS syscall dispatch: those loads are plain there.

@@ -113,6 +113,7 @@ struct Stats {
     uint64_t psrInterpret = 0;  // MSR CPSRs the in-place check sent to the interpreter
     uint64_t cp15 = 0, cp15User = 0;  // MRC and MCR p15 c3 and c7 c5 1 calls, and those in user mode
     uint64_t psrInPlace = 0, cp15Kernel = 0;  // ARM920T kernel words (cpuJitKernelOps): MSR CPSRs, PID and TLB MCRs
+    uint64_t xscaleCe = 0;  // XScale WinCE coprocessor words run in generated code (jitCpSlotWordXscaleCe)
     uint64_t abortData = 0, abortFetch = 0;  // ARM920T aborts the CPU took right after a run (jitNoteAbortTaken)
     uint64_t hleClears = 0, hleClearsEmpty = 0, hleRestores = 0, hleFallbacks = 0;  // WinCE slot HLE (Env::Hle)
     uint64_t hleAborts = 0;  // data aborts whose handler and slot restore ran natively (Env::HleAbort)
@@ -306,14 +307,15 @@ struct Stats {
                 "jit: codePages %llu unwatched %llu pagesWritten %llu mapChecks %llu mapChanged %llu "
                 "unwatchedDropped %llu fetchDropped %llu msrCpsr %llu writeMaps %llu writeProtects %llu cp15 %llu "
                 "cp15User %llu icacheLine %llu privSwitches %llu swi %llu msrCpsrInterpret %llu msrCpsrInPlace %llu "
-                "cp15Kernel %llu abortData %llu abortFetch %llu wordMaps %llu hintWordMaps %llu\n",
+                "cp15Kernel %llu xscaleCe %llu abortData %llu abortFetch %llu wordMaps %llu hintWordMaps %llu\n",
                 (unsigned long long)codePages, (unsigned long long)unwatched, (unsigned long long)pagesWritten,
                 (unsigned long long)mapChecks, (unsigned long long)mapChanged, (unsigned long long)unwatchedDropped,
                 (unsigned long long)fetchDropped,
                 (unsigned long long)psr, (unsigned long long)writeMaps, (unsigned long long)writeProtects,
                 (unsigned long long)cp15, (unsigned long long)cp15User, (unsigned long long)icacheLine,
                 (unsigned long long)privSwitches, (unsigned long long)swi, (unsigned long long)psrInterpret,
-                (unsigned long long)psrInPlace, (unsigned long long)cp15Kernel, (unsigned long long)abortData,
+                (unsigned long long)psrInPlace, (unsigned long long)cp15Kernel, (unsigned long long)xscaleCe,
+                (unsigned long long)abortData,
                 (unsigned long long)abortFetch, (unsigned long long)wordMaps, (unsigned long long)hintWordMaps);
         if (hleClears || hleRestores || hleFallbacks || hleAborts)
             fprintf(stderr, "jit: wince hle clears %llu (empty %llu) restores %llu aborts %llu fallbacks %llu\n",
@@ -515,12 +517,13 @@ constexpr HaltReason kDeadline = HaltReason::UserDefined7;
 // budget, so the next one starts under the new PID tag and checks the mappings.
 constexpr HaltReason kStepped = HaltReason::UserDefined8;
 
-// The instructions the p15 slot runs (jitCp15SlotWord). Each ends its block, so a user
-// mode one can be undone and handed to the interpreter, which raises the undefined
-// instruction, and the budget is checked right after it, as after an interpreted one.
+// The instructions the p15 slot runs (jitCp15SlotWord), and the XScale's p7 PSFS read. Each ends its block, so a
+// user mode one (or a p7 one with CPAR bit 7 clear) can be undone and handed to the interpreter, which raises the
+// undefined instruction, and the budget is checked right after it, as after an interpreted one.
 inline bool Cp15Slot(uint32_t w, bool arm920) {
-    // cpuJitPlain checks the CPU model before admitting the PXA310 words.
-    return arm920 ? jitCp15SlotWord920(w) || jitCp15KernelWord920(w) : jitCp15SlotWord(w) || jitCp15SlotWord310(w);
+    // cpuJitPlain checks the CPU model and setting before admitting the PXA310 and XScale WinCE words.
+    return arm920 ? jitCp15SlotWord920(w) || jitCp15KernelWord920(w)
+                  : jitCp15SlotWord(w) || jitCp15SlotWord310(w) || jitCpSlotWordXscaleCe(w);
 }
 
 // The p15 slot's instructions end their block (Cp15Slot).
@@ -4741,6 +4744,37 @@ struct Env final : public A32::UserCallbacks {
         return true;
     }
 
+    // MCR p15 c15 c1 (CPAR) through the interpreter's handler. A change to the iWMMXt bits (1:0) ends the run after
+    // this block, so the next run starts with code for the new permissions (jitPrvRun).
+    static std::uint64_t Cp15Cpar(void *arg, std::uint32_t value, std::uint32_t) {
+        const Cp15Op &op = *static_cast<Cp15Op *>(arg);
+        Env &e = *op.env;
+        stats.cp15++;
+        const uint16_t before = cpuGetCPAR(e.cpu);
+        if (!cpuJitPrivileged(e.cpu) || !cpuJitCp15Xfer(e.cpu, op.word, &value)) {
+            e.Cp15User(op.pc);
+            return 0;
+        }
+        stats.xscaleCe++;
+        if (((before ^ cpuGetCPAR(e.cpu)) & 3) && cpuJitWmmx(e.cpu)) e.jit->HaltExecution(kStepped);
+        return 0;
+    }
+
+    // MRC p7 c4 (PSFS) through the interpreter's coprocessor 7 handler. With CPAR bit 7 clear the interpreter takes
+    // it (undefined), as for a user mode p15 word.
+    static std::uint64_t Cp7Read(void *arg, std::uint32_t, std::uint32_t) {
+        const Cp15Op &op = *static_cast<Cp15Op *>(arg);
+        Env &e = *op.env;
+        stats.cp15++;
+        uint32_t value = 0;
+        if (!cpuJitCp7Xfer(e.cpu, op.word, &value)) {
+            e.Cp15User(op.pc);
+            return e.jit->Regs()[op.rd];
+        }
+        stats.xscaleCe++;
+        return value;
+    }
+
     // The privileged PXA270 line operations only update the data-cache model.
     template <unsigned crm>
     static std::uint64_t Cp15DataLine(void *arg, std::uint32_t value, std::uint32_t) {
@@ -4762,6 +4796,7 @@ struct Env final : public A32::UserCallbacks {
             return e.jit->Regs()[op.rd];
         }
         if (e.memoryCost) e.Charged();  // a clean's write-backs
+        stats.xscaleCe += !e.arm920 && jitCpSlotWordXscaleCe(op.word);
         return value;
     }
 
@@ -4978,6 +5013,8 @@ struct Cp15Coprocessor final : public A32::Coprocessor {
             return Callback{&Env::Cp15Xfer, env->Cp15Current()};
         if (opc1) return std::monostate{};
         if (crn == A32::CoprocReg::C3) return Callback{&Env::Cp15Write, env->Cp15Current()};
+        // CPAR (jitCpSlotWordXscaleCe; cpuJitPlain admits it only under cpuSetJitXscaleKernelOps).
+        if (!env->arm920 && crn == A32::CoprocReg::C15) return Callback{&Env::Cp15Cpar, env->Cp15Current()};
         if (env->arm920 && jitCp15KernelWord920(cp15Word)) return Callback{&Env::Cp15Kernel, env->Cp15Current()};
         if (crn == A32::CoprocReg::C7 && crm == A32::CoprocReg::C5 && opc2 == 1)
             return Callback{&Env::Cp15InvalLine, env->Cp15Current()};
@@ -4996,6 +5033,34 @@ struct Cp15Coprocessor final : public A32::Coprocessor {
         if (two || opc1 || cp15Pc == ~0u) return std::monostate{};
         if (crn == A32::CoprocReg::C3) return Callback{&Env::Cp15Read, env->Cp15Current()};
         return Callback{&Env::Cp15Xfer, env->Cp15Current()};
+    }
+    CallbackOrAccessTwoWords CompileGetTwoWords(bool, unsigned, A32::CoprocReg) override { return std::monostate{}; }
+    std::optional<Callback> CompileLoadWords(bool, bool, A32::CoprocReg, std::optional<std::uint8_t>) override {
+        return std::nullopt;
+    }
+    std::optional<Callback> CompileStoreWords(bool, bool, A32::CoprocReg, std::optional<std::uint8_t>) override {
+        return std::nullopt;
+    }
+};
+
+// XScale coprocessor 7: MRC p7 c4, the PSFS read in WinCE's abort handler (jitCpSlotWordXscaleCe). Nothing else
+// reaches it.
+struct Cp7Coprocessor final : public A32::Coprocessor {
+    Env *env;
+    explicit Cp7Coprocessor(Env *e) : env(e) {}
+
+    std::optional<Callback> CompileInternalOperation(bool, unsigned, A32::CoprocReg, A32::CoprocReg,
+                                                     A32::CoprocReg, unsigned) override {
+        return std::nullopt;
+    }
+    CallbackOrAccessOneWord CompileSendOneWord(bool, unsigned, A32::CoprocReg, A32::CoprocReg, unsigned) override {
+        return std::monostate{};
+    }
+    CallbackOrAccessTwoWords CompileSendTwoWords(bool, unsigned, A32::CoprocReg) override { return std::monostate{}; }
+    CallbackOrAccessOneWord CompileGetOneWord(bool two, unsigned opc1, A32::CoprocReg crn, A32::CoprocReg,
+                                              unsigned opc2) override {
+        if (two || opc1 || opc2 || crn != A32::CoprocReg::C4 || cp15Pc == ~0u) return std::monostate{};
+        return Callback{&Env::Cp7Read, env->Cp15Current()};
     }
     CallbackOrAccessTwoWords CompileGetTwoWords(bool, unsigned, A32::CoprocReg) override { return std::monostate{}; }
     std::optional<Callback> CompileLoadWords(bool, bool, A32::CoprocReg, std::optional<std::uint8_t>) override {
@@ -5438,6 +5503,7 @@ static Level *jitPrvMakeLevel(FrondJit *j, bool privileged) {
     // The ARM710 cores have no Q flag.
     conf.no_q_flag = strongArm || arm925 || arm7100 || model == ArmCpuModel::arm710t;
     conf.coprocessors[15] = std::make_shared<Cp15Coprocessor>(&e);
+    if (j->xscaleFcse && cpuJitXscaleKernelOps(j->cpu)) conf.coprocessors[7] = std::make_shared<Cp7Coprocessor>(&e);
     l->wmmx[0] = std::make_shared<WmmxCoprocessor>(&e, false);
     l->wmmx[1] = std::make_shared<WmmxCoprocessor>(&e, true);
     conf.coprocessors[0] = l->wmmx[0];
@@ -5602,6 +5668,8 @@ void jitGuestInvalidateAll(FrondJit *j, uint32_t pc) {
 
 // Both levels clear together: a clear forgets the CPU's RAM code flags, which the other
 // level's code relies on too.
+bool jitXscaleFcse(const FrondJit *j) { return j->xscaleFcse; }
+
 void jitClear(FrondJit *j) {
     j->arm926Lines.clear();
     jitPrvEach(j, [](Env &e) { e.Clear(); });
@@ -6019,6 +6087,8 @@ void jitStoreWordStats(uint64_t *maps, uint64_t *writes, uint64_t *codeDrops) {
     *writes = stats.writes;
     *codeDrops = stats.pagesWritten;
 }
+
+uint64_t jitXscaleCeCalls() { return stats.xscaleCe; }
 
 void jitKernelCalls(uint64_t *psr, uint64_t *cp15) {
     *psr = stats.psrInPlace;
