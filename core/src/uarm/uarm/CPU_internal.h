@@ -340,6 +340,14 @@ struct ArmCpu {
     // instruction's memory charges (pendingCharge), which generated code compares with the cycles left.
     CostJitHint jitHint;
     bool costJitHint;  // Fast with memory charges: jitHint is kept
+    // For the hint's page drop (cpuJitCostHintDropPage): per MVA page (2^20), the policies the hint noted lines,
+    // store halves, joins or page entries under since the page's last drop, as hintEpoch << 5 | a bit per
+    // cost::Policy; an entry of an older epoch is empty. cpuPrvHintClear bumps the epoch. Allocated with the hint.
+    uint16_t *hintPolicies;
+    uint16_t hintEpoch;
+    // The last charged access's MVA page and policy (costLastPage ~0 when none), for the drop at the fill after it.
+    uint32_t costLastPage;
+    uint8_t costLastPolicy;
     // Per host TLB entry, written with it: the page's C (bit 0), B (1) and X (2) bits and its region (4-6).
     uint8_t hostTlbInfo[2][HOST_TLB_SIZE];
 
@@ -513,7 +521,7 @@ struct ArmCpu {
     bool jitAccessPcsStartBlocks;  // each access pc starts its block (cpuArm920SetJitAccessPcs)
     bool jitMixedBlockKeys;  // cpuArm920SetJitMixedBlockKeys
     bool jitFcseMva;  // cpuArm920SetJitFcseMva
-    bool jitWordHide;  // cpuArm920SetJitWordHide
+    bool jitWordHide;  // cpuSetJitWordHide
     // Fast: code hooks (cpuArm920SetCodeHooks). The lean path and translated code stop before these pcs and leave
     // them to the step. Host only, never saved.
     uint32_t codeHooks[ARM920_MAX_CODE_HOOKS];

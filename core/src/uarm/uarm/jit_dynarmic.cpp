@@ -160,6 +160,15 @@ struct Stats {
     // (a walk word moved) and dropped by another store; code-side stores left to CheckHidden and checks it marked.
     uint64_t wordHides = 0, wordHidden = 0, wordShown = 0, wordHideMisses = 0, wordHideDrops = 0, codeHides = 0,
              codeHideChecks = 0, codeHideBacks = 0, codeHideSyncs = 0, lazyReads = 0;
+    // Word hide ordering: hides made while the slot's PID ran, code-side clears refused as the running slot's or for
+    // code read at the slot's MVA; at CheckHidden each word still clear, back as its copy, or another word; and at
+    // each run start under a new nonzero slot (stats on), whether one of its words was hidden and still clear, or
+    // hidden and back.
+    uint64_t wordHideOwn = 0, codeHideOwn = 0, codeHideMvaCode = 0, hiddenClear = 0, hiddenBack = 0,
+             hiddenOther = 0, slotReturns = 0, slotReturnsClear = 0, slotReturnsBack = 0;
+    // CheckHidden's gate for words still clear at the PID return: code pages gated and parked with no walk, words
+    // left to the line check (a page reading it couldn't be gated), and returns that also checked recheck's pages.
+    uint64_t hideGates = 0, hideGateRefusals = 0, hideGateRechecks = 0;
     uint64_t trapAborts = 0;  // WinCE API trap prefetch aborts taken inside the run (Env::TrapAbort)
     // Data aborts of generated code's loads and stores taken inside the run (Env::AbortInRun): all of them, those
     // whose handler and slot restore then ran there and the access went again, and those that ended the run.
@@ -228,6 +237,10 @@ struct Stats {
     uint64_t writeMaps = 0, writeProtects = 0;
     uint64_t wordMaps = 0;  // read-only code page entries given their store word mask (frond_write_words)
     uint64_t hintWordMaps = 0;  // XScale read-only entries given a store word mask (frond_hint_write_words)
+    // Stores MapHintWords looked at and found no mask for, and those it skipped for a page marked refused.
+    uint64_t hintWordRefusals = 0, hintWordRefusalSkips = 0;
+    // Cost hint page drops (cpuJitCostHintDropPage) that walked the page's line entries and those that didn't.
+    uint64_t hintDropWalks = 0, hintDropSkips = 0;
 #ifdef FROND_GUEST_MEMORY_PLATFORM
     JitFastmemArenaStats arena;
 #endif
@@ -323,6 +336,16 @@ struct Stats {
                     (unsigned long long)codeHides, (unsigned long long)codeHideChecks,
                     (unsigned long long)codeHideBacks, (unsigned long long)codeHideSyncs);
         if (lazyReads) fprintf(stderr, "jit: word hide lazy reads %llu\n", (unsigned long long)lazyReads);
+        if (wordHides || codeHides || slotReturns)
+            fprintf(stderr, "jit: word hide order own-pid hides %llu code refused own %llu mva code %llu; at check clear %llu back %llu other %llu; slot returns %llu clear %llu back %llu\n",
+                    (unsigned long long)wordHideOwn, (unsigned long long)codeHideOwn,
+                    (unsigned long long)codeHideMvaCode, (unsigned long long)hiddenClear,
+                    (unsigned long long)hiddenBack, (unsigned long long)hiddenOther, (unsigned long long)slotReturns,
+                    (unsigned long long)slotReturnsClear, (unsigned long long)slotReturnsBack);
+        if (hideGates || hideGateRefusals)
+            fprintf(stderr, "jit: word hide gates pages %llu refused %llu rechecks %llu\n",
+                    (unsigned long long)hideGates, (unsigned long long)hideGateRefusals,
+                    (unsigned long long)hideGateRechecks);
         if (slotGated)
             fprintf(stderr, "jit: wince slot gates gated %llu resumed %llu misses %llu\n",
                     (unsigned long long)slotGated, (unsigned long long)slotGateResumes,
@@ -355,6 +378,9 @@ struct Stats {
                 (unsigned long long)keepClears, (unsigned long long)keptPages, (unsigned long long)keepDrops,
                 (unsigned long long)keepLineChecks, (unsigned long long)keepLinesChanged,
                 (unsigned long long)keepStoreDrops);
+        fprintf(stderr, "jit: hintDropWalks %llu hintDropSkips %llu hintWordRefusals %llu hintWordRefusalSkips %llu\n",
+                (unsigned long long)hintDropWalks, (unsigned long long)hintDropSkips,
+                (unsigned long long)hintWordRefusals, (unsigned long long)hintWordRefusalSkips);
         fprintf(stderr, "jit: hintSoftClears %llu hintHeldReads %llu hintHeldWrites %llu hintMvaReads %llu hintMvaWrites %llu\n",
                 (unsigned long long)hintSoftClears, (unsigned long long)hintHeldReads,
                 (unsigned long long)hintHeldWrites, (unsigned long long)hintMvaReads, (unsigned long long)hintMvaWrites);
@@ -737,6 +763,7 @@ struct Env final : public A32::UserCallbacks {
     const uint32_t* arm926Words = nullptr;
     bool arm920 = false;
     bool fcse = false;
+    bool xscaleFcse = false;  // an XScale in the JIT's FCSE mode (FrondJit::xscaleFcse)
     // ARM920T: lineBound for the probe's single-step diagnostic mode, blocks ended at each 32-byte line.
     // Otherwise (Fast blocks) code pages are watched by physical page and 64-byte line through the lean
     // path's stores (jitCodeWrittenPa), so the guest's I-cache invalidations change nothing.
@@ -945,6 +972,9 @@ struct Env final : public A32::UserCallbacks {
     // write rights (CheckDomain) and when a line of the host page gets a code or table flag (ProtectHost,
     // Protect), to be made again at the next store there. Masks are kept by host page and allowed subpages.
     WordTable *hintWords = nullptr;
+    // With hintWords: pages whose store found every subpage writable (no mask to make), so MapHintWords skips them.
+    // That holds while the entry and the domain's rights do: cleared by SetPage and CheckDomain.
+    std::vector<uint8_t> hintRefused;
     std::unordered_map<uintptr_t, std::unique_ptr<uint64_t[]>> hintMasks;
     std::unordered_map<const uint8_t *, std::vector<uint32_t>> hintPages;  // pages given a mask, by host page
     void DropHintWords(const uint8_t *host) {
@@ -967,7 +997,10 @@ struct Env final : public A32::UserCallbacks {
         if (entry && page >> 8 < wordHides.size()) NoteLive(page);
         if (entry && !(uintptr_t(entry) & 1) && !fresh) DomainGains(page);
         if (writeWords) (*writeWords)[page] = nullptr;
-        if (hintWords) (*hintWords)[page] = nullptr;
+        if (hintWords) {
+            (*hintWords)[page] = nullptr;
+            hintRefused[page] = 0;
+        }
 #ifdef __aarch64__
         const uintptr_t host = uintptr_t(entry) & ~uintptr_t(1), offset = uintptr_t(page) << 12;
         (*readPages)[page] = entry ? (uint8_t *)(host - offset) : nullptr;
@@ -1069,6 +1102,9 @@ struct Env final : public A32::UserCallbacks {
         bool parked = false;
         uint8_t warm = 0;  // visits of its PID it is still resumed for at the PID's return (kWarmVisits)
         uint32_t parkPa = 0, parkGen = 0;
+        // Parked by CheckHidden's gate (GateHidden) under the DACR then: its restore resumes it only under that DACR.
+        bool parkGated = false;
+        uint32_t parkDacr = 0;
         MmuCodeWalkMemo parkWalk{};
         MmuCodeWalkMemo walk{};  // the last mapping check's table words (CodePa)
         uint32_t watched = 0;  // walk.walks when its table words were last watched
@@ -1176,6 +1212,7 @@ struct Env final : public A32::UserCallbacks {
     std::array<std::vector<Parked>, 128> parkedSlot;
     uint32_t parkGen = 0, lastSlot = ~0u;
     std::vector<std::pair<uint32_t, uint32_t>> scratchFills;
+    std::vector<uint32_t> scratchGate;
 
     // The page dynarmic keeps code by (the run's VA) for a code page here (an MVA), and the code page of a VA.
     // An MVA page past 32 MB whose PID has a tag may also have blocks at its VA below 32 MB under that tag.
@@ -1501,7 +1538,7 @@ struct Env final : public A32::UserCallbacks {
                     std::memcpy(&was, l.copy + (offset & 63), 4);
                     if (!parkedAt.empty()) filled.emplace_back((pa << 12) | offset, now);
                     const uint16_t bit = uint16_t(1u << ((offset & 63) >> 2));
-                    if (was == now && WordHideOn() && cpuArm920JitWordHide(cpu)) {
+                    if (was == now && WordHideOn() && cpuJitWordHide(cpu)) {
                         stats.codeHideBacks++;
                         continue;
                     }
@@ -1553,6 +1590,13 @@ struct Env final : public A32::UserCallbacks {
         byHost.erase(it);
     }
 
+    // XScale with word hide (cpuSetJitWordHide): CheckPage suspends and parks the running slot's unmapped pages as on
+    // the ARM920T. FROND_JIT_XSCALE_RUN_SUSPEND=0 drops them instead.
+    static bool XscaleRunSuspendOn() {
+        static const bool on = KeepEnv("FROND_JIT_XSCALE_RUN_SUSPEND", true);
+        return on;
+    }
+
     // One page's mapping check: a page whose mapping moved is listed in moved, to be dropped. ARM920T Fast
     // blocks: a page of another PID's slot (with a tag), or of the running PID's slot now unmapped, is suspended
     // instead, dropping only blocks run at its MVA, which any PID can reach. Suspended pages wait at their guard;
@@ -1562,8 +1606,10 @@ struct Env final : public A32::UserCallbacks {
         if (c.arm710Rom) return;  // Its live mapping is checked at entry to each block.
         stats.mapPagesChecked++;
         uint32_t access;
-        // ARM920T under the FCSE: the walk that gave the page its mapping, for Park.
-        const bool parkable = arm920 && fcse && !lineBound && !c.suspended && c.walk.n && c.walk.n != 0xff;
+        // ARM920T and XScale under the FCSE: the walk that gave the page its mapping, for Park.
+        const bool runSuspend = arm920 || (xscaleFcse && cpuJitWordHide(cpu) && XscaleRunSuspendOn());
+        const bool parkable =
+            runSuspend && fcse && !lineBound && !c.suspended && c.walk.n && c.walk.n != 0xff;
         MmuCodeWalkMemo before;
         if (parkable) before = c.walk;
         const uint32_t pa = CodePa(PageOf(page), c, access);
@@ -1589,11 +1635,12 @@ struct Env final : public A32::UserCallbacks {
             }
             return;
         }
-        // ARM920T: a page of the running PID's slot whose entry is now a fault is suspended too, as WinCE clears a
-        // slot's entries before it switches away; its guard is on for the running tag at once.
+        // ARM920T and XScale: a page of the running PID's slot whose entry is now a fault is suspended too, as WinCE
+        // clears a slot's entries before it switches away (CE 4.2 often puts them back only after it switches back);
+        // its guard is on for the running tag at once.
         const uint32_t slot = page >> 13;
         const bool away = slot != cpuGetPid(cpu) >> 25;
-        if (fcse && !lineBound && slot && pidTags[slot] && (away || (arm920 && pa == ~0u))) {
+        if (fcse && !lineBound && slot && pidTags[slot] && (away || (runSuspend && pa == ~0u))) {
             stats.suspends++;
             Suspend(page, c);
             c.noted = false;
@@ -1877,14 +1924,19 @@ struct Env final : public A32::UserCallbacks {
         for (uint8_t i = 0; i < before.n; i++) reads |= before.pa[i] == at;
         if (!reads) return;
         c.parked = true;
+        c.parkGated = false;
         c.parkPa = at;
         c.parkGen = ++parkGen;
         c.parkWalk = before;
+        ListParked(page, c, at);
+        // ResumeSlot runs at the PID return on the ARM920T only.
+        if (c.warm && arm920) parkedSlot[page >> 13].emplace_back(page, c.parkGen);
+        stats.parks++;
+    }
+    void ListParked(uint32_t page, const CodePage &c, uint32_t at) {
         std::vector<Parked> &list = parkedAt[at];
         if (list.size() >= 64) std::erase_if(list, [&](const Parked &p) { return !ParkedPage(p); });
         list.emplace_back(page, c.parkGen);
-        if (c.warm) parkedSlot[page >> 13].emplace_back(page, c.parkGen);
-        stats.parks++;
     }
 
     CodePage *ParkedPage(const Parked &p) {
@@ -1923,7 +1975,7 @@ struct Env final : public A32::UserCallbacks {
             }
             const MmuCodeWalkMemo &w = c->parkWalk;
             bool same = c->warm && c->suspended && !c->stale && c->trackable && w.ttb == ttb &&
-                        !cpuJitTlbLive(cpu, page << 12);
+                        (!c->parkGated || c->parkDacr == cpuJitGetDomain(cpu)) && !cpuJitTlbLive(cpu, page << 12);
             for (uint8_t k = 0; same && k < w.n; k++)
                 same = w.pa[k] == at ? w.value[k] == now : std::memcmp(w.word[k], &w.value[k], 4) == 0;
             Unpark(page, *c, same);
@@ -2304,8 +2356,9 @@ struct Env final : public A32::UserCallbacks {
     // The code side: TableWordsWritten leaves such a store's table line untouched when the word's slot isn't the
     // running PID's and no code was read at the slot's MVA, so its code pages aren't suspended and resumed; before a
     // run or an in-run PID write puts that slot's PID back, CheckHidden marks the line dirty where the word moved,
-    // as the store would have. Only for machines that ask for it (cpuArm920SetJitWordHide: the Device Emulator, whose
-    // kernel the WinCE slot HLE doesn't cover); FROND_JIT_WORD_HIDE=0 turns both off.
+    // as the store would have. ARM920T and XScale FCSE, only for machines that ask for it (cpuSetJitWordHide: the
+    // Device Emulator and the iPAQ h4350, whose kernels the WinCE slot HLE doesn't cover); FROND_JIT_WORD_HIDE=0 turns
+    // both off.
     static bool WordHideOn() {
         static const bool on = KeepEnv("FROND_JIT_WORD_HIDE", true);
         return on;
@@ -2338,7 +2391,8 @@ struct Env final : public A32::UserCallbacks {
     // The MVA MB of the first-level word at physical address at in the current table, or 0 when it's none from
     // 32 MB to 2 GB or the word hide is off. Needs the page table by MVA (mva), where the MB's entries are its pages.
     uint32_t HideMb(uint32_t at) const {
-        if (!WordHideOn() || !cpuArm920JitWordHide(cpu) || stashPages || !fcse || !arm920 || lineBound || !mva) return 0;
+        if (!WordHideOn() || !cpuJitWordHide(cpu) || stashPages || !fcse || !(arm920 || xscaleFcse) || lineBound || !mva)
+            return 0;
         const uint32_t ttb = cpuJitTtb(cpu);
         if (ttb == MMU_DISABLED_TTP || at - ttb >= 0x4000) return 0;
         const uint32_t mb = (at - ttb) >> 2;
@@ -2388,6 +2442,7 @@ struct Env final : public A32::UserCallbacks {
             wordHideUsed.push_back(uint16_t(mb));
         }
         stats.wordHides++;
+        if (mb >> 5 == cpuGetPid(cpu) >> 25) stats.wordHideOwn++;
         const uint8_t offset = uint8_t(at & 63);
         if (!filledMixed && filledTtb == h.ttb) {
             // Every entry was filled under this TTB, so the ones that read the word are in its MB: the pages given an
@@ -2513,7 +2568,7 @@ struct Env final : public A32::UserCallbacks {
                 if (it == writable.end() || std::find(it->second.begin(), it->second.end(), page) == it->second.end())
                     entry = ReadOnly(entry);
             }
-            if (memoryCost && mva) cpuJitCostHintDropPage(cpu, page << 12);
+            if (memoryCost && mva) HintDropPage(page, false);
             f.hidden = nullptr;
             SetPage(page, entry);
             domainChecked[d] = false;
@@ -2573,7 +2628,7 @@ struct Env final : public A32::UserCallbacks {
             if (it == writable.end() || std::find(it->second.begin(), it->second.end(), page) == it->second.end())
                 entry = ReadOnly(entry);
         }
-        if (memoryCost && mva) cpuJitCostHintDropPage(cpu, page << 12);
+        if (memoryCost && mva) HintDropPage(page, false);
         f.hidden = nullptr;
         SetPage(page, entry);
         domainChecked[d] = false;
@@ -2583,11 +2638,26 @@ struct Env final : public A32::UserCallbacks {
 
     // TableWordsWritten: a store of a fault entry over the walked first-level word at physical address at. True when
     // its code side waits for CheckHidden (the word's slot isn't the running PID's and no code was read at its MVA).
+    // XScale: FROND_JIT_XSCALE_CODE_HIDE=0 turns it off there. CE 4.2 mostly puts the word back after the PID write,
+    // so CheckHidden gates the pages of a word still clear at the PID return (GateHidden).
+    static bool XscaleCodeHideOn() {
+        static const bool on = KeepEnv("FROND_JIT_XSCALE_CODE_HIDE", true);
+        return on;
+    }
     bool HideCodeAt(TableLine &l, uint32_t at, uint32_t old) {
+        if (!arm920 && !XscaleCodeHideOn()) return false;
         const uint32_t mb = HideMb(at);
         if (!mb) return false;
         const uint32_t slot = mb >> 5;
-        if (slot == cpuGetPid(cpu) >> 25 || mvaCodeSlot[slot] || !pidTags[slot]) return false;
+        if (slot == cpuGetPid(cpu) >> 25) {
+            stats.codeHideOwn++;
+            return false;
+        }
+        if (mvaCodeSlot[slot]) {
+            stats.codeHideMvaCode++;
+            return false;
+        }
+        if (!pidTags[slot]) return false;
         // The copy has to hold the word the pages were last checked against. A change no check saw yet (the word put
         // back after a check took the clear) is checked now, before the store lands.
         if (std::memcmp(l.copy + (at & 63), &old, 4)) {
@@ -2603,9 +2673,91 @@ struct Env final : public A32::UserCallbacks {
         return true;
     }
 
+    // Stats only: a run starts under slot; on a change to a nonzero slot, whether a word of it is hidden and still
+    // clear (its restore comes after the PID write) or hidden and back.
+    uint32_t returnSlot = 0;
+    void NoteSlotReturn(uint32_t slot) {
+        if (slot == returnSlot) return;
+        returnSlot = slot;
+        if (!slot) return;
+        stats.slotReturns++;
+        bool clear = false, back = false;
+        for (uint16_t mb : wordHideUsed) {
+            if (mb >> 5 != slot) continue;
+            clear |= wordHides[mb].on;
+            back |= wordHides[mb].back;
+        }
+        if (clear) stats.slotReturnsClear++;
+        else if (back) stats.slotReturnsBack++;
+    }
+
+    // FROND_JIT_HIDE_GATE=0: CheckHidden marks the line of a word still clear dirty instead of gating its pages.
+    static bool HideGateOn() {
+        static const bool on = KeepEnv("FROND_JIT_HIDE_GATE", true);
+        return on;
+    }
+
+    // CheckHidden at slot's PID return with the hidden word at (physical) still a fault entry: each code page whose
+    // current walk memo read the word as line l's copy holds it is suspended and parked under the word with that
+    // walk, as CheckPage would after a walk found it unmapped, with no walk. The store that puts the same word back
+    // under the same TTB and DACR resumes them (ParkedFilled); a fetch before that goes to the guard, which walks.
+    // A page already behind its guard is left there. False, with nothing changed, when another page reads the word
+    // (suspended with code noted since, or a memo that isn't current): the line check then takes them all.
+    bool GateHidden(TableLine &l, uint32_t at, uint32_t slot) {
+        if (!HideGateOn() || !guardBase || !watchTables || lineBound) return false;
+        const uint32_t ttb = cpuJitTtb(cpu);
+        if (ttb == MMU_DISABLED_TTP) return false;
+        uint32_t copy;
+        std::memcpy(&copy, l.copy + (at & 63), 4);
+        if (!(copy & 3)) return false;
+        std::vector<uint32_t> &pages = scratchGate;
+        pages.clear();
+        for (uint32_t page : l.pages) {
+            CodePage *const c = FindCode(page);
+            if (!c || !c->walk.n || c->walk.n == 0xff) continue;
+            int i = c->walk.n - 1;
+            while (i >= 0 && c->walk.pa[i] != at) i--;
+            if (i < 0) continue;
+            if (c->suspended && !c->noted) continue;
+            if (c->suspended || !c->trackable || c->stale || c->rechecking || c->walk.tlb || c->walk.ttb != ttb ||
+                c->watched != c->walk.walks || c->walk.value[i] != copy || page >> 13 != slot ||
+                cpuJitMemoPage(cpu, &c->walk) != c->pa || c->walk.access != c->access) {
+                stats.hideGateRefusals++;
+                return false;
+            }
+            pages.push_back(page);
+        }
+        const uint32_t dacr = cpuJitGetDomain(cpu);
+        for (uint32_t page : pages) {
+            CodePage *const c = FindCode(page);
+            if (!c) continue;
+            Suspend(page, *c);
+            c->noted = false;
+            c->parked = true;
+            c->parkGated = true;
+            c->parkDacr = dacr;
+            c->parkPa = at;
+            c->parkGen = ++parkGen;
+            c->parkWalk = c->walk;
+            ListParked(page, *c, at);
+            stats.parks++;
+            stats.hideGates++;
+            if (jit->HasCodeIn(page << 12, 4096)) jit->InvalidateCacheRange(page << 12, 4096);
+        }
+        // A page of the slot the memo can't vouch for (in recheck) waits for the next check, as after the store.
+        for (uint32_t page : recheck)
+            if (page >> 13 == slot) {
+                tablesWritten = true;
+                stats.hideGateRechecks++;
+                break;
+            }
+        return true;
+    }
+
     // The PID of slot runs now: each first-level word of its slot HideCodeAt left that doesn't hold what its line's
-    // copy does marks the line dirty, as the store would have. True when there was one.
-    bool CheckHidden(uint32_t slot) {
+    // copy does marks the line dirty, as the store would have. At a run start (gate), one still a fault entry gates
+    // its pages instead where it can (GateHidden). True when a line was marked.
+    bool CheckHidden(uint32_t slot, bool gate = false) {
         auto &v = codeHiddenAt[slot & 127];
         if (v.empty()) return false;
         bool any = false;
@@ -2613,7 +2765,16 @@ struct Env final : public A32::UserCallbacks {
             TableLine *const l = tableLineCache.Find(tableLineAt, at >> 6);
             if (!l) continue;
             l->hidden &= uint16_t(~(1u << ((at & 63) >> 2)));
-            if (!std::memcmp(l->copy + (at & 63), l->host + (at & 63), 4)) continue;
+            if (!std::memcmp(l->copy + (at & 63), l->host + (at & 63), 4)) {
+                stats.hiddenBack++;
+                continue;
+            }
+            if (l->host[at & 63] & 3) {
+                stats.hiddenOther++;
+            } else {
+                stats.hiddenClear++;
+                if (gate && !l->dirty && GateHidden(*l, at, slot & 127)) continue;
+            }
             l->dirty = true;
             Touch(*l);
             any = true;
@@ -2730,7 +2891,7 @@ struct Env final : public A32::UserCallbacks {
                 if (it == writable.end() || std::find(it->second.begin(), it->second.end(), f.page) == it->second.end())
                     entry = ReadOnly(entry);
             }
-            if (memoryCost && mva) cpuJitCostHintDropPage(cpu, f.page << 12);
+            if (memoryCost && mva) HintDropPage(f.page, false);
             SetPage(f.page, entry);
             auto &list = filled[s.list];
             list.push_back(f);
@@ -2770,7 +2931,8 @@ struct Env final : public A32::UserCallbacks {
     // walk memo is current and read its word is suspended now, as CheckPage would after the store, but not walked
     // or parked. Its blocks at its MVA go as there. Anything else is left to the next mapping check.
     void GateSlot(uint32_t mb0) {
-        if (!watchTables || !fcse || !arm920 || lineBound || !guardBase || mb0 < 32 || mb0 + 32 > 1024) return;
+        if (!watchTables || !fcse || !(arm920 || xscaleFcse) || lineBound || !guardBase || mb0 < 32 || mb0 + 32 > 1024)
+            return;
         const uint32_t ttb = cpuJitTtb(cpu);
         if (ttb == MMU_DISABLED_TTP) return;
         const uint32_t dacr = cpuJitGetDomain(cpu);
@@ -3031,10 +3193,20 @@ struct Env final : public A32::UserCallbacks {
         return 2 * (access < 0 ? MMU_DOMAIN_UNKNOWN : access >> 2) + (page < 0x2000);
     }
 
+    // The data cache hint's entries for page go for its new entry (cpuJitCostHintDropPage), its line entries only
+    // when noted under another policy than the entry's.
+    void HintDropPage(uint32_t page, bool afterAccess) {
+        if (cpuJitCostHintDropPage(cpu, page << 12, cpuJitCostPagePolicy(cpu, page << 12, afterAccess)))
+            stats.hintDropWalks++;
+        else
+            stats.hintDropSkips++;
+    }
+
     void NoteFilled(uint32_t page, const uint8_t *host, bool write) {
         // Kept across PID changes and TLB invalidations with the memory cost model on, the data cache hint may hold
-        // lines of this page noted under an earlier mapping with another policy; they go with the new entry.
-        if (memoryCost && mva) cpuJitCostHintDropPage(cpu, page << 12);
+        // lines of this page noted under an earlier mapping with another policy; they go with the new entry. The
+        // fill's access was the last one charged.
+        if (memoryCost && mva) HintDropPage(page, true);
         // A hidden entry left for the page goes first (its word was mapped again with another entry, or its walk
         // changed), keeping the page table entry the caller just set.
         if (keepOn && !recordAt.empty() && recordAt[page] != kNoRecord) {
@@ -3139,7 +3311,10 @@ struct Env final : public A32::UserCallbacks {
             uint8_t *const entry = f.hidden ? f.hidden : (*pages)[f.page];
             const bool writableEntry = entry && !(uintptr_t(entry) & 1);
             if (writeWords && !(access & 2)) (*writeWords)[f.page] = nullptr;
-            if (hintWords && !(access & 2)) (*hintWords)[f.page] = nullptr;
+            if (hintWords) {
+                if (!(access & 2)) (*hintWords)[f.page] = nullptr;
+                hintRefused[f.page] = 0;
+            }
             if (!(access & 1) || (writableEntry && !(access & 2))) {
                 if (writableEntry) {
                     const auto it = writable.find(entry);
@@ -3512,10 +3687,20 @@ struct Env final : public A32::UserCallbacks {
         const uint32_t page = Mva(va) >> 12;
         uint8_t *const entry = (*pages)[page];
         if (!entry || !(uintptr_t(entry) & 1)) return;
+        if (hintRefused[page]) {
+            stats.hintWordRefusalSkips++;
+            return;
+        }
         const uint8_t *const host = (const uint8_t *)(uintptr_t(entry) & ~uintptr_t(1));
         uint64_t mask[16];
-        uint32_t allowed;
-        if (!cpuJitSubpagedStoreWords(cpu, va, host, mask, &allowed)) return;
+        uint32_t allowed = 0;
+        if (!cpuJitSubpagedStoreWords(cpu, va, host, mask, &allowed)) {
+            stats.hintWordRefusals++;
+            // Every subpage writable (the L1 table page, whose lines are flagged): no mask while the entry and the
+            // domain's rights stay. Other refusals may hang on passing state (a native call) and aren't kept.
+            if (allowed == 15) hintRefused[page] = 1;
+            return;
+        }
         auto &m = hintMasks[uintptr_t(host) | allowed];
         if (!m) {
             // A handful in practice; past this the pages go through the callbacks as before.
@@ -5097,6 +5282,7 @@ static Level *jitPrvMakeLevel(FrondJit *j, bool privileged) {
     const bool strongArm = model == ArmCpuModel::sa1100;
     e.arm920 = jitPrvFastBlocksModel(j->cpu);
     e.fcse = model == ArmCpuModel::arm920t || strongArm || j->xscaleFcse;
+    e.xscaleFcse = j->xscaleFcse;
     e.arm926 = model == ArmCpuModel::arm926ejs;
     e.lineBound = e.arm926 || (e.arm920 && j->singleStep);
     e.codeBoundaryShift = e.lineBound || strongArm ? 5 : model == ArmCpuModel::arm7100 ? 12 : 0;
@@ -5154,6 +5340,7 @@ static Level *jitPrvMakeLevel(FrondJit *j, bool privileged) {
         l->hintWords = static_cast<WordTable *>(calloc(1, sizeof(WordTable)));
         if (!l->hintWords) abort();
         e.hintWords = l->hintWords;
+        e.hintRefused.assign(A32::UserConfig::NUM_PAGE_TABLE_ENTRIES, 0);
         conf.frond_hint_write_words = l->hintWords->data();
     }
     conf.page_table_pointer_mask_bits = 1;
@@ -5469,11 +5656,13 @@ bool jitCodeWritten(FrondJit *j, uint8_t *hostPage, uint32_t offset, uint32_t si
     return known;
 }
 
-void jitTableWordsWritten(FrondJit *j, uint32_t pa, uint32_t size) {
+void jitTableWordsWritten(FrondJit *j, uint32_t pa, uint32_t size, const void *data) {
     if (!j->xscaleFcse) return;
+    // The stored word only on machines with word hide (the h4350); the others see every table store as a change.
+    if (!cpuJitWordHide(j->cpu)) data = nullptr;
     jitPrvEach(j, [&](Env &e) {
-        e.TableWordsWritten(pa >> 12, pa & 0xfffu, size, nullptr);
-        e.KeepWordsWritten(pa >> 12, pa & 0xfffu, size, nullptr);
+        e.TableWordsWritten(pa >> 12, pa & 0xfffu, size, data);
+        e.KeepWordsWritten(pa >> 12, pa & 0xfffu, size, data);
         if (e.inRun && e.TablesMoved()) e.jit->HaltExecution(kCold);
     });
 }
@@ -5483,7 +5672,8 @@ uint64_t jitMapDrops() { return stats.mapChanged; }
 uint64_t jitTtbEvicts() { return stats.ttbEvicts; }
 uint64_t jitPageResumes() { return stats.resumes; }
 JitWordHideStats jitWordHideStats() {
-    return {stats.wordHidden, stats.wordShown, stats.codeHides, stats.codeHideBacks, stats.codeHideSyncs};
+    return {stats.wordHidden, stats.wordShown, stats.codeHides, stats.codeHideBacks, stats.codeHideSyncs,
+            stats.hideGates, stats.fillResumes};
 }
 void jitPageGuardStats(uint64_t *guardExits, uint64_t *parkedResumes) {
     *guardExits = stats.guardExits;
@@ -5634,7 +5824,10 @@ static uint32_t jitPrvRun(FrondJit *j, uint32_t *regs, uint32_t &cpsr, uint32_t 
     e.codeKey = e.ttbTags ? uint32_t(tag) << 20 : 0;
     e.CheckGen();
     e.AfterFill();
-    if (e.fcse && e.arm920) e.CheckHidden(cpuGetPid(j->cpu) >> 25);  // sets TablesMoved
+    if (e.fcse && (e.arm920 || e.xscaleFcse)) {
+        if (stats.on) e.NoteSlotReturn(cpuGetPid(j->cpu) >> 25);
+        e.CheckHidden(cpuGetPid(j->cpu) >> 25, e.xscaleFcse);  // sets TablesMoved
+    }
     const uint32_t g = cpuJitMapGen(e.cpu);
     bool check = g != e.mapGen;
     if (check) {
@@ -5803,6 +5996,13 @@ void jitAbortsTaken(uint64_t *data, uint64_t *fetch) {
 }
 
 uint64_t jitHintWordMaps() { return stats.hintWordMaps; }
+
+void jitHintDropStats(uint64_t *walks, uint64_t *skips, uint64_t *refusals, uint64_t *refusalSkips) {
+    *walks = stats.hintDropWalks;
+    *skips = stats.hintDropSkips;
+    *refusals = stats.hintWordRefusals;
+    *refusalSkips = stats.hintWordRefusalSkips;
+}
 
 void jitStoreWordStats(uint64_t *maps, uint64_t *writes, uint64_t *codeDrops) {
     *maps = stats.wordMaps;

@@ -302,7 +302,7 @@ static void memForEachRam(struct ArmMem *mem, F f) {
     if (mem->heldRam.ub && mem->heldRam.uD) f(mem->heldRam, (struct ArmRam *)mem->heldRam.uD);
 }
 
-uint8_t *memWatchRamCode(struct ArmMem *mem, uint32_t pa, void (*written)(void *, uint8_t *, uint8_t *, uint32_t, uint32_t), void *context,
+uint8_t *memWatchRamCode(struct ArmMem *mem, uint32_t pa, RamCodeWritten written, void *context,
                          uint8_t **lines) {
     // Primary RAM (REGION_RAM, region 0) is the loop's first candidate, so a pa in it skips the loop. XScale Fast
     // calls this for each fetch buffer at every store to a flagged line.

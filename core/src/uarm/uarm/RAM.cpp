@@ -149,10 +149,10 @@ void* ramResolveAddress(struct ArmRam* ram, uint32_t pv, uint32_t size) {
     return ram->buf.buffer + (pv - ram->adr);
 }
 
-void ramCodeWritten(struct ArmRam* ram, uint32_t offset, uint32_t size) {
+void ramCodeWritten(struct ArmRam* ram, uint32_t offset, uint32_t size, const void* data) {
     // The callback sets the page's flags (lines) again from what still holds code.
     ram->codeWritten(ram->codeContext, ram->buf.buffer + (offset & ~0xfffu), ram->codeLines + ((offset & ~0xfffu) >> 6),
-                     offset & 0xfffu, size);
+                     offset & 0xfffu, size, data);
 }
 
 // Lowest offset whose writes can mark the frame buffer dirty: the wider writes start

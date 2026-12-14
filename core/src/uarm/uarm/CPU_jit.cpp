@@ -260,6 +260,7 @@ bool cpuJitSubpagedStoreWords(ArmCpu *cpu, uint32_t va, const uint8_t *host, uin
     if (pa < ram->adr || uint64_t(pa - ram->adr) + 0x1000 > ram->sz) return false;
     if ((const uint8_t *)ram->buf.buffer + (pa - ram->adr) != host) return false;
     const uint32_t ok = mmuPageWriteSubpages(mmu, mva & ~0xfffu, cpu->privileged, pa);
+    *allowed = ok;  // 15 on a refusal: every subpage takes stores
     if (!ok || ok == 15) return false;
     if (!ramMaskedWritePage(ram, pa)) return false;
     for (unsigned i = 0; i < 16; i++) mask[i] = (ok >> (i >> 2)) & 1 ? 0 : ~uint64_t(0);
@@ -452,8 +453,10 @@ uint64_t cpuJitPermContext(ArmCpu *cpu) {
 // A store to a flagged RAM line of the page: drop the JIT's blocks it overlaps, any fetch buffer it hit
 // and the idle, delay and poll matches on the page. With JIT code on the page the flags stay until
 // jitRun sets them from the code left (cpuJitSetCodeLines); otherwise they're cleared now and the fetch
-// buffers left are watched again.
-static void cpuPrvJitCodeWritten(void *ctx, uint8_t *page, uint8_t *flags, uint32_t offset, uint32_t size) {
+// buffers left are watched again. data: the bytes being stored, with the old ones still in the page (null for
+// host writes and DMA); table and keep words use it for aligned word stores.
+static void cpuPrvJitCodeWritten(void *ctx, uint8_t *page, uint8_t *flags, uint32_t offset, uint32_t size,
+                                 const void *data) {
     ArmCpu *cpu = (ArmCpu *)ctx;
     cpuPrvIdleForget(cpu, page);
     icacheDropFetchedHost(cpu->ic, page + offset, size);
@@ -461,7 +464,7 @@ static void cpuPrvJitCodeWritten(void *ctx, uint8_t *page, uint8_t *flags, uint3
         const auto *ram = (const ArmRam *)cpu->mem->regions[REGION_RAM].uD;
         if (ram && uintptr_t(page) - uintptr_t(ram->buf.buffer) < ram->sz) {
             const uint32_t pa = ram->adr + uint32_t(page - ram->buf.buffer) + offset;
-            jitTableWordsWritten(cpu->jit, pa, size);
+            jitTableWordsWritten(cpu->jit, pa, size, data);
         }
     }
     if (cpu->jit && jitCodeWritten(cpu->jit, page, offset, size)) return;

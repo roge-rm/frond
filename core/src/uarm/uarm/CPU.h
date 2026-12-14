@@ -333,8 +333,14 @@ bool cpuSa1100PeekUncachedWord(ArmCpu* cpu, uint32_t va, uint32_t pa);
 using Sa1100ReadCf = unsigned (*)(void* context, uint16_t* words, unsigned count);
 void cpuSa1100SetCfRead(ArmCpu* cpu, Sa1100ReadCf read, void* context);
 void cpuCostHintClear(struct ArmCpu *cpu);
-// The data cache hint's load, store, join and store thunk page entries for the 4 KB page at page (an MVA) go.
-void cpuJitCostHintDropPage(struct ArmCpu *cpu, uint32_t page);
+// The data cache hint's load, store, join and store thunk page entries for the 4 KB page at page (an MVA) go, for
+// a new mapping of the page with cost::Policy policy (-1 when not known). The line entries are only walked when
+// the page has some noted under another policy since its last drop; true when they were.
+bool cpuJitCostHintDropPage(struct ArmCpu *cpu, uint32_t page, int policy);
+// The cost::Policy of the current mapping of the page at mva (an MVA) for the hint drop, -1 when it has none or it
+// can't tell. afterAccess: called straight after the charged access that maps the page (a fill), whose policy it
+// takes when that was the last access; otherwise, and for anything else, a table walk.
+int cpuJitCostPagePolicy(struct ArmCpu *cpu, uint32_t mva, bool afterAccess);
 // Stores Fast's write buffer store thunk took (CostJitHint::thunkHits).
 uint64_t cpuJitStoreThunkHits(const struct ArmCpu *cpu);
 // The clocks the region and data cache charges are worked out from, in kHz.
@@ -612,9 +618,10 @@ bool cpuArm920JitMixedBlockKeys(const ArmCpu*);
 void cpuArm920SetJitFcseMva(ArmCpu*, bool on);
 bool cpuArm920JitFcseMva(const ArmCpu*);
 // Fast blocks hide a slot's entries and code mapping while WinCE clears its first-level word (the JIT's word hide),
-// for a kernel the WinCE slot HLE doesn't cover (the Device Emulator's). Off by default.
-void cpuArm920SetJitWordHide(ArmCpu*, bool on);
-bool cpuArm920JitWordHide(const ArmCpu*);
+// for a kernel the WinCE slot HLE doesn't cover (the Device Emulator's, the iPAQ h4350's). ARM920T and XScale FCSE
+// with the page table by MVA (cpuArm920SetJitFcseMva). Off by default.
+void cpuSetJitWordHide(ArmCpu*, bool on);
+bool cpuJitWordHide(const ArmCpu*);
 // The USR/SYS bank's sp and lr, whatever the mode.
 bool cpuArm920UsrRegisters(const ArmCpu*, uint32_t* sp, uint32_t* lr);
 // Whether an IRQ or FIQ is raised, masked or not.

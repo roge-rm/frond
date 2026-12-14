@@ -100,6 +100,9 @@ void jitAbortsTaken(uint64_t *data, uint64_t *fetch);
 void jitStoreWordStats(uint64_t *maps, uint64_t *writes, uint64_t *codeDrops);
 // XScale read-only entries given a store word mask behind the cost hint (frond_hint_write_words), all JITs (tests).
 uint64_t jitHintWordMaps();
+// Cost hint page drops that walked the line entries and those that didn't, MapHintWords' refused stores and the
+// stores it skipped for a page marked refused, all JITs (tests).
+void jitHintDropStats(uint64_t *walks, uint64_t *skips, uint64_t *refusals, uint64_t *refusalSkips);
 // Runs that left a block at a failed access (a guest abort or a refused access), all JITs.
 uint64_t jitFaultExits();
 // Blocks translated so far, every JIT in the process.
@@ -157,9 +160,10 @@ uint64_t jitPageResumes();
 // their PID's return) or kept live by the word hide (their entry put back as it was), all JITs (tests).
 void jitPageGuardStats(uint64_t *guardExits, uint64_t *parkedResumes);
 // Word hide: entries hidden by slot clears and shown again, and the code side's hides, put-backs as the copy held
-// and stale-copy checks (both levels, all JITs; tests).
+// and stale-copy checks, CheckHidden's gated pages and the pages parked ones resumed at their word's restore (both
+// levels, all JITs; tests).
 struct JitWordHideStats {
-    uint64_t hidden, shown, codeHides, codeBacks, codeSyncs;
+    uint64_t hidden, shown, codeHides, codeBacks, codeSyncs, codeGates, fillResumes;
 };
 JitWordHideStats jitWordHideStats();
 // Sends stores to the RAM pages in [host, host + size) back through the callbacks.
@@ -234,7 +238,8 @@ uint8_t *cpuJitSubpagedPage(ArmCpu *cpu, uint32_t va, bool write);
 // entry) with 1 KB subpages of which some but not all take stores in this mode, the page's store word mask in
 // mask (16 u64, a bit per 4-byte word): the words of the subpages that take none and of the lines the JIT watches
 // (code and table flags). In *allowed the subpages that take stores (bit q for subpage q). The page is marked
-// dirty as cpuJitWritePage does. False otherwise, and for pages holding frame buffer bytes.
+// dirty as cpuJitWritePage does. False otherwise, and for pages holding frame buffer bytes; *allowed is 15 when it
+// refused because every subpage takes stores.
 bool cpuJitSubpagedStoreWords(ArmCpu *cpu, uint32_t va, const uint8_t *host, uint64_t *mask, uint32_t *allowed);
 // Physical address of va by the page tables, without touching the TLBs, and in *access the
 // domain and AP of its page (MMU_ACCESS_*, see mmuTranslateCodeAccess), also on a fault.
@@ -272,7 +277,7 @@ void cpuJitNoteArm920Code(ArmCpu *cpu, uint32_t pa);
 uint32_t cpuJitCodeMva(const ArmCpu *cpu, uint32_t va);
 bool cpuJitXscale(const ArmCpu *cpu);
 void cpuJitForgetTableLines(ArmCpu *cpu);
-void jitTableWordsWritten(FrondJit *j, uint32_t pa, uint32_t size);
+void jitTableWordsWritten(FrondJit *j, uint32_t pa, uint32_t size, const void *data);
 // After a store dropped code from a page, its marks become what the JIT's live blocks still hold code
 // from. ARM920T Fast blocks: the page at pa, words a bit per 4-byte word (16 of them; none unmarks the
 // page). Otherwise the RAM page's line flags at hostPage, lines a bit per 64-byte line, after which the

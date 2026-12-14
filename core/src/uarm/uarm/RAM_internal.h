@@ -13,8 +13,9 @@ class SoC;
 
 // Out of line so callers don't need SoC.h. Calls soc->SetFramebufferDirty.
 void ramSetFramebufferDirty(struct ArmRam* ram, uint32_t pa, uint32_t size);
-// Clears the line's code flag and tells the JIT. Out of line, as it's rare.
-void ramCodeWritten(struct ArmRam* ram, uint32_t offset, uint32_t size);
+// Clears the line's code flag and tells the JIT. Out of line, as it's rare. data: the bytes being stored, before
+// the page holds them (null when not known).
+void ramCodeWritten(struct ArmRam* ram, uint32_t offset, uint32_t size, const void* data = nullptr);
 
 struct ArmRam {
     uint32_t adr;
@@ -46,7 +47,7 @@ static FORCE_INLINE bool ramAccessInline(void* userData, uint32_t pa, void* bufP
     if constexpr (write) {
         MEMORY_BUFFER_MARK_DIRTY(ram->buf, offset);
         if (__builtin_expect(ram->codeLines != nullptr, 0) && ram->codeLines[offset >> 6])
-            ramCodeWritten(ram, offset, size);
+            ramCodeWritten(ram, offset, size, bufP);
 
         switch (size) {
             case 1:
