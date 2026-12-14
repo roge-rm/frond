@@ -5014,21 +5014,15 @@ void paintNxControls(Canvas& canvas, const DeviceControlProfile& profile, Device
     const float b0=row(0),b1=row(H);
     canvas.paint(left,b0,right,b1,[&](float,float y) {return canvas.edge(std::max(b0-y,y-b1+0.5f*k));},
                  [&](float x,float y,Rgb) {return metal(x,y,1.02f-0.14f*std::pow(clamp01((y-b0)/(b1-b0)),1.3f));});
-    // The NX80V's lid frame under the screen and the hinge: the lid a little lighter, a rounded
-    // barrel across the strip with dark seams either side.
-    const float lidFoot=48,hingeFoot=72;
+    // The NX80V's lid under the screen: a thin band a little lighter than the base, a dark seam
+    // under it.
     if(nx80v) {
+        const float lidFoot=nx80vBandFoot;
         canvas.paint(left,b0,right,row(lidFoot),[&](float,float y) {return canvas.edge(std::max(b0-y,y-row(lidFoot)));},
                      [&](float x,float y,Rgb) {return metal(x,y,1.05f-0.06f*clamp01((y-b0)/(lidFoot*k)));});
-        canvas.paint(left,row(lidFoot),right,row(hingeFoot),[&](float,float y) {
-            return canvas.edge(std::max(row(lidFoot)-y,y-row(hingeFoot)));
-        },[&](float x,float y,Rgb) {
-            const float t=(y-row(lidFoot))/((hingeFoot-lidFoot)*k);
-            return metal(x,y,0.7f+0.4f*std::sin(clamp01(t)*3.14159265f)*(1-0.3f*t));
-        });
-        for(float at:{lidFoot,hingeFoot})
-            canvas.paint(left,row(at)-2*k,right,row(at)+2*k,[&](float,float y) {return canvas.edge(std::fabs(y-row(at))-0.7f*k)*0.8f;},
-                         [&](float,float,Rgb) {return look.seam;});
+        canvas.paint(left,row(lidFoot)-2*k,right,row(lidFoot)+2*k,
+                     [&](float,float y) {return canvas.edge(std::fabs(y-row(lidFoot))-0.7f*k)*0.8f;},
+                     [&](float,float,Rgb) {return look.seam;});
     }
     canvas.paint(left,b0,right,b0+2.5f*k,[&](float,float y) {return canvas.edge(std::fabs(y-b0-0.7f*k)-0.6f*k)*0.7f;},
                  [&](float,float,Rgb) {return look.seam;});
@@ -9784,13 +9778,9 @@ void paintClieColumn(Canvas& canvas, const DeviceControlProfile& profile, Device
             return c+Rgb{4,4,4}*speckle(x*0.05f,y*1.5f)+Rgb{2,2,2}*std::sin(y*4.7f+std::sin(x*0.06f)*1.3f);
         }
         if(deviceNxStyle(style)) {
-            // The NX80V's lid band and hinge barrel carry on across the column (paintNxControls).
+            // The NX80V's lid band carries on across the column (paintNxControls).
             float shade=1.02f-0.14f*std::pow(clamp01(y/H),1.3f);
-            if(style==DeviceControlStyle::nx80v && y<48)shade=1.05f-0.06f*clamp01(y/48);
-            else if(style==DeviceControlStyle::nx80v && y<72) {
-                const float t=(y-48)/24;
-                shade=0.7f+0.4f*std::sin(t*3.14159265f)*(1-0.3f*t);
-            }
+            if(style==DeviceControlStyle::nx80v && y<nx80vBandFoot)shade=1.05f-0.06f*clamp01(y/nx80vBandFoot);
             const Rgb c=nxLook(style).body*shade;
             return c+Rgb{4,4,4}*speckle(x*0.05f,y*1.5f)+Rgb{2,2,2}*std::sin(y*4.7f+std::sin(x*0.06f)*1.3f);
         }
@@ -9857,12 +9847,11 @@ void paintClieColumn(Canvas& canvas, const DeviceControlProfile& profile, Device
         const Rgb foot=nxLook(style).foot;
         canvas.paint(left,b1-3*k,right,b1,[&](float,float y) {return canvas.edge(std::fabs(y-b1+1.2f*k)-0.7f*k)*0.6f;},
                      [&](float,float,Rgb) {return foot;});
-        if(style==DeviceControlStyle::nx80v)
-            for(float at:{48.f,72.f}) {
-                const float r=stripTop+at*k;
-                canvas.paint(left,r-2*k,right,r+2*k,[&](float,float y) {return canvas.edge(std::fabs(y-r)-0.7f*k)*0.8f;},
-                             [](float,float,Rgb) {return nxLook(DeviceControlStyle::nx80v).seam;});
-            }
+        if(style==DeviceControlStyle::nx80v) {
+            const float r=stripTop+nx80vBandFoot*k;
+            canvas.paint(left,r-2*k,right,r+2*k,[&](float,float y) {return canvas.edge(std::fabs(y-r)-0.7f*k)*0.8f;},
+                         [](float,float,Rgb) {return nxLook(DeviceControlStyle::nx80v).seam;});
+        }
     }
     if(profile.sideTabWidth>0) {
         paintClieJog(canvas,profile,0,pressed);

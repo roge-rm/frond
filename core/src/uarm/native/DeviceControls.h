@@ -2066,13 +2066,16 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art) {return deviceC
 // the NX70V's places with its nx70vKey numbers, and the Jog Dial and Back on the base's left side.
 // What sits above the keyboard and the look differ (DeviceControls.cpp):
 //  - NX73V: the NX70V's round app keys and rocker on a dark charcoal base, silver keys.
-//  - NX80V: silver; its four round app keys are on the lid under the screen, with no rocker, then
-//    the hinge, then the keyboard.
+//  - NX80V: silver; a thin band of the lid under the screen, then its four round app keys on the
+//    base right above the keyboard, with no rocker. Its base is shorter than the NX70V's by the
+//    space the other models use above the keyboard, so its keyboard keys move up with it.
 //  - NZ90: dark charcoal; Date Book, Address, the up and down rocker, To Do and Memo Pad in one row
 //    on the silver plate under the camera, then square dark keys.
 // ASSUMPTION: the keyboards keep the NX70V's key places and numbers (only the NZ90's was seen close
 // up), the NX80V's base under the hinge is the NX73V's without the app keys, and the NX80V has no
 // rocker. The NX60 uses the NX70V's art (same body, camera not drawn).
+// The NX80V's strip rows above the keyboard, and the foot of the lid band under the screen.
+constexpr int nx80vMainHeight=46,nx80vBandFoot=7;
 inline const DeviceControlProfile& nxControls(DeviceArt art) {
     const auto& base=deviceControls(DeviceArt::nx70v,false);
     // A model's keys: its own above the keyboard, then the NX70V's keyboard (keyCorner above 0 for
@@ -2096,12 +2099,16 @@ inline const DeviceControlProfile& nxControls(DeviceArt art) {
         for(size_t i=0;i<base.count;++i)if(base.buttons[i].section==DeviceControlSection::main)top.push_back(base.buttons[i]);
         return keys(top,0);
     }();
-    static const std::vector<DeviceButton> nx80vKeys=keys({
-        {keyIdHard1, {52,14,28,28}, "Date Book", DeviceControlIcon::calendar, 14},
-        {keyIdHard2, {112,14,28,28}, "Address", DeviceControlIcon::phone, 14},
-        {keyIdHard3, {180,14,28,28}, "To Do", DeviceControlIcon::tasks, 14},
-        {keyIdHard4, {240,14,28,28}, "Memo Pad", DeviceControlIcon::memo, 14},
-    },0);
+    static const std::vector<DeviceButton> nx80vKeys=[&] {
+        auto k=keys({
+            {keyIdHard1, {52,12,28,28}, "Date Book", DeviceControlIcon::calendar, 14},
+            {keyIdHard2, {112,12,28,28}, "Address", DeviceControlIcon::phone, 14},
+            {keyIdHard3, {180,12,28,28}, "To Do", DeviceControlIcon::tasks, 14},
+            {keyIdHard4, {240,12,28,28}, "Memo Pad", DeviceControlIcon::memo, 14},
+        },0);
+        for(auto& b:k)if(b.section==DeviceControlSection::keyboard)b.bounds.y-=base.height-base.keyboardHeight-nx80vMainHeight;
+        return k;
+    }();
     static const std::vector<DeviceButton> nz90Keys=keys({
         {keyIdHard1, {46,44,32,32}, "Date Book", DeviceControlIcon::calendar, 16},
         {keyIdHard2, {96,44,32,32}, "Address", DeviceControlIcon::phone, 16},
@@ -2111,7 +2118,11 @@ inline const DeviceControlProfile& nxControls(DeviceArt art) {
         {keyIdHard4, {242,44,32,32}, "Memo Pad", DeviceControlIcon::memo, 16},
     },5);
     static const DeviceControlProfile nx73v=profile(nx73vKeys,DeviceControlStyle::nx73v);
-    static const DeviceControlProfile nx80v=profile(nx80vKeys,DeviceControlStyle::nx80v);
+    static const DeviceControlProfile nx80v=[&] {
+        auto p=profile(nx80vKeys,DeviceControlStyle::nx80v);
+        p.height=nx80vMainHeight+p.keyboardHeight;
+        return p;
+    }();
     static const DeviceControlProfile nz90=profile(nz90Keys,DeviceControlStyle::nz90);
     switch(art) {
         case DeviceArt::nx80v: return nx80v;
