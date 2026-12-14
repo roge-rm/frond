@@ -8544,6 +8544,8 @@ const MaemoLook maemoLooks[]={
     // N900: black tray and keys, white legends, light blue second legends.
     {Rgb{30,31,34},Rgb{},Rgb{},Rgb{},Rgb{32,33,35},Rgb{54,55,59},Rgb{8,8,9},Rgb{232,234,238},Rgb{96,190,226},1},
 };
+// maemoModel and maemoLooks index by style, so the four styles must stay consecutive.
+static_assert(int(DeviceControlStyle::nokiaN900)-int(DeviceControlStyle::nokia770)==3);
 int maemoModel(DeviceControlStyle style) {return int(style)-int(DeviceControlStyle::nokia770);}
 
 // Signed distance to a rounded rectangle given by its edges; negative inside.
