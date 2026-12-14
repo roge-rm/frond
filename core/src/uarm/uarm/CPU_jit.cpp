@@ -1047,6 +1047,13 @@ static bool cpuPrvPollSkipOn = [] {
     return !(v && *v && !strcmp(v, "0"));
 }();
 
+// Whether pc is one of the delay loop heads cpuJitPlain noted (a run stops there for cpuPrvDelaySkip).
+static FORCE_INLINE bool cpuPrvDelayHead(const ArmCpu *cpu, uint32_t pc) {
+    for (uint32_t head : cpu->delayHeads)
+        if (pc == head) return true;
+    return false;
+}
+
 // The delay loop whose head is at pc, or null. PXA Fast with a timer hooked (cpuSetDelayTimer) only. Kept
 // per head (cpu->delayMatch) and dropped as the idle loop matches are (cpuPrvIdleLoopAt); *match is it, or
 // null when the loop's pages can't be watched.
@@ -1072,15 +1079,15 @@ static const DelayLoop *cpuPrvDelayLoopAt(ArmCpu *cpu, uint32_t pc, bool thumb, 
             (cpu->delayProfile != CpuDelayProfile::treo650 || !cpuPrvPollSkipOn))
             continue;
         if (!cpuPrvDelayCodeAt(cpu, pc, l)) continue;
-        // Kept in the slot already at pc, else an empty one, else one not at a current head.
-        ArmCpu::IdleMatch *slot = &cpu->delayMatch[0];
+        // Kept in the slot already at pc, else an empty one, else one not at a current head, else the last.
+        ArmCpu::IdleMatch *slot = nullptr;
         for (auto &m : cpu->delayMatch)
             if (m.pc == pc) slot = &m;
-        if (slot->pc != pc) {
-            if (cpu->delayMatch[0].pc && (!cpu->delayMatch[1].pc || cpu->delayMatch[0].pc == cpu->delayHeads[0] ||
-                                          cpu->delayMatch[0].pc == cpu->delayHeads[1]))
-                slot = &cpu->delayMatch[1];
-        }
+        for (auto &m : cpu->delayMatch)
+            if (!slot && !m.pc) slot = &m;
+        for (auto &m : cpu->delayMatch)
+            if (!slot && !cpuPrvDelayHead(cpu, m.pc)) slot = &m;
+        if (!slot) slot = &cpu->delayMatch[ArmCpu::kDelayMatches - 1];
         *slot = ArmCpu::IdleMatch{};
         slot->delay = &l;
         if (cpuPrvIdleWatch(cpu, *slot, pc, (l.thumb ? 2 : 4) * l.count)) {
@@ -1105,7 +1112,7 @@ static const DelayLoop *cpuPrvDelayLoopAt(ArmCpu *cpu, uint32_t pc, bool thumb, 
 static uint32_t cpuPrvDelaySkip(ArmCpu *cpu, uint32_t left) {
     uint32_t *r = cpu->regs;
     const uint32_t pc = r[REG_NO_PC];
-    if ((pc != cpu->delayHeads[0] && pc != cpu->delayHeads[1]) || !pc || !left || !cpu->cyclesInProgress ||
+    if (!cpuPrvDelayHead(cpu, pc) || !pc || !left || !cpu->cyclesInProgress ||
         (cpu->waitingIrqs && !cpu->I) || (cpu->waitingFiqs && !cpu->F) || cpu->nativeCallDepth || cpu->modePace)
         return 0;
     ArmCpu::IdleMatch *match;
@@ -1451,8 +1458,8 @@ bool cpuJitPlain(ArmCpu *cpu, uint32_t pc, uint32_t word, bool thumb) {
     if (cpuPrvArmOnly<ARM_KIND_ANY>(cpu)) return !thumb && !(pc & 3) && cpuPrvArm7100JitPlain(word);
     // A delay loop's head ends a run, for cpuPrvDelaySkip.
     if (cpuPrvDelayFirst(cpu, pc, word, thumb) && cpuPrvDelayLoopAt(cpu, pc, thumb)) {
-        if (pc != cpu->delayHeads[0] && pc != cpu->delayHeads[1]) {
-            cpu->delayHeads[1] = cpu->delayHeads[0];
+        if (!cpuPrvDelayHead(cpu, pc)) {
+            for (uint32_t i = ArmCpu::kDelayHeads - 1; i; i--) cpu->delayHeads[i] = cpu->delayHeads[i - 1];
             cpu->delayHeads[0] = pc;
         }
         return false;
@@ -1717,8 +1724,8 @@ uint32_t cpuPrvCycleJit(struct ArmCpu *cpu, uint32_t cycles) {
                     if (cpu->slowPath || cpu->T != thumb || cpu->regs[REG_NO_PC] != pc + (thumb ? 2 : 4)) break;
                     // A skipped loop's head goes back to the JIT, which hands it to the skip.
                     const uint32_t next = cpu->regs[REG_NO_PC];
-                    if (next == cpu->idleHeads[0] || next == cpu->idleHeads[1] || next == cpu->delayHeads[0] ||
-                        next == cpu->delayHeads[1] || next == cpu->pollHeads[0] || next == cpu->pollHeads[1])
+                    if (next == cpu->idleHeads[0] || next == cpu->idleHeads[1] || cpuPrvDelayHead(cpu, next) ||
+                        next == cpu->pollHeads[0] || next == cpu->pollHeads[1])
                         break;
                     if (acc >= cycles) {
                         cpu->jitResume = true;
@@ -1767,7 +1774,7 @@ uint32_t cpuPrvCycleJit(struct ArmCpu *cpu, uint32_t cycles) {
         // An OSCR delay loop's head: the passes before the one that leaves go at once (cpuPrvDelaySkip),
         // then the head goes to the interpreter below as usual.
         if (allowSkips && stop == FROND_JIT_INTERPRET && !cpu->slowPath && acc < cycles &&
-            (cpu->regs[REG_NO_PC] == cpu->delayHeads[0] || cpu->regs[REG_NO_PC] == cpu->delayHeads[1]))
+            cpuPrvDelayHead(cpu, cpu->regs[REG_NO_PC]))
             acc += cpuPrvDelaySkip(cpu, cycles - acc);
         // A GPIO level poll's head: the same (cpuPrvPollSkip).
         if (allowSkips && stop == FROND_JIT_INTERPRET && !cpu->slowPath && acc < cycles &&

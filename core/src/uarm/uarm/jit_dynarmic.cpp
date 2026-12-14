@@ -4794,8 +4794,13 @@ struct Env final : public A32::UserCallbacks {
     }
     // A PID write: the run goes on under the PID's tag (the block ends with a dispatcher lookup, CodeReadHook). A PID
     // with no tag yet ends the run, as jitPrvRun gives it one and may have to drop all code for it.
+    // FROND_JIT_XSCALE_PID_IN_RUN=0 ends the run after every XScale PID write instead, for measuring.
+    static bool XscalePidInRunOn() {
+        static const bool on = KeepEnv("FROND_JIT_XSCALE_PID_IN_RUN", true);
+        return on;
+    }
     bool XscalePidInRun() {
-        if (!XscaleInRunOn()) return false;
+        if (!XscalePidInRunOn() || !XscaleInRunOn()) return false;
         const uint32_t slot = cpuGetPid(cpu) >> 25;
         const uint8_t t = pidTags[slot];
         if (slot && !t) return false;

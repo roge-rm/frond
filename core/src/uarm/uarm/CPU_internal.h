@@ -433,9 +433,12 @@ struct ArmCpu {
         const struct PollLoop *poll;    // pollMatch only: the poll loop, in place of loop
     } idleMatch[2];
     // The same for the OSCR delay loops (delay_loops.h, cpuPrvDelaySkip). cost[0] and cost[1] are the pass
-    // and load costs for costKey.
-    uint32_t delayHeads[2];
-    IdleMatch delayMatch[2];
+    // and load costs for costKey. WinCE has the h4350 driver loop in several modules, each at its own head, and
+    // a head that drops out of delayHeads ends its runs with no skip until its block is made again, so there's
+    // room for more of them than the Palm ROMs need.
+    static constexpr uint32_t kDelayHeads = 8, kDelayMatches = 4;
+    uint32_t delayHeads[kDelayHeads];
+    IdleMatch delayMatch[kDelayMatches];
     // The OS timer for the delay skip (cpuSetDelayTimer): OSCR's physical address, and what a load of it
     // would give with that many cycles in progress, without changing anything. False when such a load
     // would reach a match. Host binding, never saved.
