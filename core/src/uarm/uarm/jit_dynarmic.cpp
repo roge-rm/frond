@@ -177,7 +177,7 @@ struct Stats {
     // Data aborts of generated code's loads and stores taken inside the run (Env::AbortInRun): all of them, those
     // whose handler and slot restore then ran there and the access went again, and those that ended the run.
     uint64_t dataAbortsInRun = 0, dataAbortRestores = 0, dataAbortEnds = 0;
-    uint64_t pidInRun = 0;  // ARM920T and XScale FCSE PID writes whose run went on under the new tag (Env::PidInRun)
+    uint64_t pidInRun = 0;  // ARM920T FCSE PID writes whose run went on under the new tag (Env::PidInRun)
     uint64_t tlbInRun = 0;  // and TLB flushes whose run went on (Env::TlbFlushInRun)
     // With the memory cost model: full clears after PID changes and TLB invalidations alone (the soft path's, were it
     // on: it is by MVA), and callbacks to a line or store half the data cache hint held just before the last of them and doesn't now.
@@ -597,10 +597,9 @@ bool CodeReadHook(bool thumb, bool arm920, bool sharedHigh, A32::VAddr pc, A32::
     if (pc == A32::LocationDescriptor{ir.block.Location()}.PC()) {
         cp15Pc = ~0u;
     } else if (cp15Pc != ~0u && pc == cp15Pc + 4) {
-        // After an FCSE PID write (the ARM920T's, and the XScale's under cpuSetJitXscaleKernelOps) the next block is
-        // looked up under the tag it may have switched to (Env::Cp15Kernel), so it isn't linked, unless it's shared
-        // high code.
-        if ((cp15Word & 0x0fff0fff) == 0x0e0d0f10 && !(sharedHigh && pc >= 0x02000000u)) {
+        // After an ARM920T FCSE PID write the next block is looked up under the tag it may have switched to
+        // (Env::Cp15Kernel), so it isn't linked, unless it's shared high code. The XScale's end the run.
+        if (arm920 && (cp15Word & 0x0fff0fff) == 0x0e0d0f10 && !(sharedHigh && pc >= 0x02000000u)) {
             ir.BranchWritePC(ir.Imm32(pc));
             ir.SetTerm(IR::Term::ReturnToDispatch{});
         } else {
@@ -881,7 +880,7 @@ struct Env final : public A32::UserCallbacks {
     bool keepOn = false;  // ARM920T Fast blocks without the memory cost model (its hint is cleared with the table)
     // ARM920T Fast blocks and XScale ones under the FCSE (the fork's frond_fcse_mva): the page table, store word
     // masks and filled lists are kept by MVA, so a PID change leaves every entry. Generated code reads the PID at
-    // mvaPid, set before each run and at a PID write in one (Env::Cp15Kernel).
+    // mvaPid, set before each run and at a PID write in one (the XScale's PID writes end the run).
     bool mva = false;
     uint32_t *mvaPid = nullptr;
     uint32_t Mva(uint32_t va) const { return mva && va < 0x02000000u ? va | cpuGetPid(cpu) : va; }
@@ -4700,7 +4699,8 @@ struct Env final : public A32::UserCallbacks {
 
     // FCSE PID write or TLB invalidate (jitCp15KernelWord920) through the interpreter's coprocessor handler, on the
     // ARM920T and the XScale in its FCSE mode (cpuSetJitXscaleKernelOps). Where PidInRun or TlbFlushInRun can't take
-    // the change in the run, it ends after this block (kStepped), so the next one picks up the PID tag and mappings.
+    // the change in the run (every XScale PID write), it ends after this block (kStepped), so the next one picks up
+    // the PID tag and mappings.
     static std::uint64_t Cp15Kernel(void *arg, std::uint32_t value, std::uint32_t) {
         const Cp15Op &op = *static_cast<Cp15Op *>(arg);
         Env &e = *op.env;
@@ -4740,7 +4740,7 @@ struct Env final : public A32::UserCallbacks {
     // tag: the run goes on under it, as the next run would start. Off with FROND_WINCE_HLE=0, for measuring. Its block ends with a dispatcher lookup, which
     // takes the new tag. The page table gens and parked pages are taken as jitPrvRun takes them.
     bool PidInRun(uint32_t pc) {
-        if (!arm920) return XscalePidInRun();
+        if (!arm920) return false;
         if (!cpuWinceHleOn() || !fcse || lineBound || pc < 0x80000000u) return false;
         const uint32_t slot = cpuGetPid(cpu) >> 25;
         const uint8_t t = pidTags[slot];
@@ -4762,10 +4762,10 @@ struct Env final : public A32::UserCallbacks {
         return true;
     }
 
-    // XScale in its FCSE mode with cpuSetJitXscaleKernelOps, privileged: after a PID write or TLB invalidate in the
-    // run, the checks jitPrvRun starts a run with, for the PID's slot: the page gen and fills, the hidden words of the
-    // slot (gated while still clear, CheckHidden), and the mappings when the map gen moved or a table line changed.
-    // A check that drops code ends the run through the cache invalidation.
+    // XScale in its FCSE mode with cpuSetJitXscaleKernelOps, privileged: after a TLB invalidate in the run, the checks
+    // jitPrvRun starts a run with, for the PID's slot: the page gen and fills, the hidden words of the slot (gated
+    // while still clear, CheckHidden), and the mappings when the map gen moved or a table line changed. A check that
+    // drops code ends the run through the cache invalidation. Its PID writes end the run (PidInRun).
     bool XscaleInRunOn() const {
         return xscaleFcse && fcse && !lineBound && !ttbTags && cpuJitXscaleKernelOps(cpu) && cpuJitPrivileged(cpu);
     }
@@ -4790,26 +4790,6 @@ struct Env final : public A32::UserCallbacks {
         if (!XscaleInRunOn()) return false;
         XscaleRunStartChecks(cpuGetPid(cpu) >> 25);
         stats.tlbInRun++;
-        return true;
-    }
-    // A PID write: the run goes on under the PID's tag (the block ends with a dispatcher lookup, CodeReadHook). A PID
-    // with no tag yet ends the run, as jitPrvRun gives it one and may have to drop all code for it.
-    // FROND_JIT_XSCALE_PID_IN_RUN=0 ends the run after every XScale PID write instead, for measuring.
-    static bool XscalePidInRunOn() {
-        static const bool on = KeepEnv("FROND_JIT_XSCALE_PID_IN_RUN", true);
-        return on;
-    }
-    bool XscalePidInRun() {
-        if (!XscalePidInRunOn() || !XscaleInRunOn()) return false;
-        const uint32_t slot = cpuGetPid(cpu) >> 25;
-        const uint8_t t = pidTags[slot];
-        if (slot && !t) return false;
-        XscaleRunStartChecks(slot);
-        if (t != tag) {
-            tag = t;
-            jit->SetFpscr(jitPrvTagFpscr(t));
-        }
-        stats.pidInRun++;
         return true;
     }
 
@@ -5877,8 +5857,8 @@ void jitWriteProtectPage(FrondJit *j, uint8_t *hostPage) {
 }
 
 // The CPU's PID tag, so its blocks are found and linked only under that PID.
-// A PID write in a run goes on only under a PID that already has a tag (Env::PidInRun), so tags are only given
-// out here, between runs. Once every tag is taken, both levels drop their code and tags start over.
+// The PID only changes between runs (an ARM920T PID write in a run goes on only under a PID that already has a tag,
+// Env::PidInRun). Once every tag is taken, both levels drop their code and tags start over.
 static uint8_t jitPrvPidTag(FrondJit *j) {
     const uint32_t index = cpuGetPid(j->cpu) >> 25;
     uint8_t tag = j->pidTags[index];
