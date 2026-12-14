@@ -1,12 +1,14 @@
 #pragma once
 // The group D upstream devices' window sizes the desktop fits a scale to: the LCD, the silkscreen
-// and the strip. The Zire 71's strip grows with its camera slider pulled out; the Treo 600's
-// shrinks with its keyboard hidden. The Tungsten T3 shows fewer LCD rows with its slider closed.
+// and the strip. The Zire 71's strip grows with its camera slider pulled out; the Treo 600's,
+// 680's, 700p's, 755p's and Centro's shrink with the keyboard hidden. The Tungsten T3 shows fewer
+// LCD rows with its slider closed.
 // The NX family's jog sits left of the base with the keyboard shown, so the strip is drawn
 // narrower; with it hidden the jog goes beside the LCD. A test checks them against deviceControlsWidth,
 // deviceControlsHeight and the silkscreen's height.
 
-enum class UpstreamDModel { tungstenE, zire21, zire71, treo600, tungstenC, tungstenT3, nx60, nx73v, nx80v, nz90 };
+enum class UpstreamDModel { tungstenE, zire21, zire71, treo600, tungstenC, tungstenT3, nx60, nx73v, nx80v, nz90,
+                            tungstenT5, lifeDrive, treo680, treo700p, treo755p, centro };
 
 struct UpstreamDFitSize { int width, height; };
 
@@ -31,6 +33,16 @@ inline UpstreamDFitSize upstreamDWindowFit(UpstreamDModel model, bool sliderOpen
         case UpstreamDModel::nx73v:
         case UpstreamDModel::nx80v:
         case UpstreamDModel::nz90: return keyboard ? UpstreamDFitSize{320, 480 + 291} : UpstreamDFitSize{358, 480 + 116};
+        // 320x480 LCD, no silkscreen; 112 strip rows.
+        case UpstreamDModel::tungstenT5: return {320, 480 + 112};
+        // 320x480 LCD, no silkscreen; 148 strip rows.
+        case UpstreamDModel::lifeDrive: return {320, 480 + 148};
+        // No silkscreen; 262 strip rows, 103 with the keyboard hidden.
+        case UpstreamDModel::treo680:
+        case UpstreamDModel::treo700p:
+        case UpstreamDModel::treo755p: return {320, 320 + (keyboard ? 262 : 103)};
+        // No silkscreen; 284 strip rows, 119 with the keyboard hidden.
+        case UpstreamDModel::centro: return {320, 320 + (keyboard ? 284 : 119)};
     }
     return {0, 0};
 }
