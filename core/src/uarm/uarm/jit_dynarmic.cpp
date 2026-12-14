@@ -28,6 +28,7 @@
 
 #include "CPU.h"
 #include "jit_fastmem_arena.h"
+#include "jit_kernel_stats.h"
 #include "MMU.h"
 #include "pxa270_WMMX.h"
 #include "pxa3xx_WMMX.h"
@@ -169,6 +170,7 @@ struct Stats {
     // CheckHidden's gate for words still clear at the PID return: code pages gated and parked with no walk, words
     // left to the line check (a page reading it couldn't be gated), and returns that also checked recheck's pages.
     uint64_t hideGates = 0, hideGateRefusals = 0, hideGateRechecks = 0;
+    JitKernelStats ek;  // interpreter exits by kernel word (EK1), counted with the stats on
     uint64_t trapAborts = 0;  // WinCE API trap prefetch aborts taken inside the run (Env::TrapAbort)
     // Data aborts of generated code's loads and stores taken inside the run (Env::AbortInRun): all of them, those
     // whose handler and slot restore then ran there and the access went again, and those that ended the run.
@@ -415,6 +417,7 @@ struct Stats {
                 (unsigned long long)interpWmmx[0], (unsigned long long)interpWmmx[1],
                 (unsigned long long)interpWmmx[2], (unsigned long long)interpWmmx[3],
                 (unsigned long long)interpWmmx[4]);
+        ek.Print();
         std::vector<std::pair<uint64_t, uint32_t>> top;
         for (auto &[pc, n] : interpPc) top.push_back({n, pc});
         std::sort(top.rbegin(), top.rend());
@@ -5908,6 +5911,7 @@ static uint32_t jitPrvRun(FrondJit *j, uint32_t *regs, uint32_t &cpsr, uint32_t 
     j->lastInstructions = e.model.shift ? uint32_t(ran) : clocks;
     e.instructions += j->lastInstructions;
     stats.runs++;
+    if (stats.on) stats.ek.NoteRun();
     stats.ran += j->lastInstructions;
     const bool abortEnded = std::exchange(e.abortEnded, false);
     if (Has(hr, kFault) && !abortEnded) {
@@ -5988,6 +5992,12 @@ unsigned jitPidTags(const FrondJit *j, uint64_t *restarts) {
 
 uint64_t jitFaultExits() { return stats.fault; }
 
+bool jitKernelStatsOn() { return stats.on; }
+void jitKernelNoteClocks(uint64_t clocks, uint32_t coreKHz) { stats.ek.NoteClocks(clocks, coreKHz); }
+int jitKernelNoteWord(const JitKernelNote &before, const JitKernelNote &after, bool waiting, bool first) {
+    return stats.ek.NoteWord(before, after, waiting, first);
+}
+void jitKernelNoteOutcome(int cls, int outcome) { stats.ek.NoteOutcome(cls, JitKernelStats::Outcome(outcome)); }
 void jitNoteAbortTaken(bool fetch) { (fetch ? stats.abortFetch : stats.abortData)++; }
 
 void jitAbortsTaken(uint64_t *data, uint64_t *fetch) {

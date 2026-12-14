@@ -94,6 +94,13 @@ void jitKernelCalls(uint64_t *psr, uint64_t *cp15);
 // ARM920T data and prefetch aborts the CPU took right after a run instead of leaving them to the step
 // (cpuArm920RunJit), all JITs: noted by the CPU, read by tests.
 void jitNoteAbortTaken(bool fetch);
+// FROND_JIT_STATS counts of the interpreter exits (jit_kernel_stats.h): the clocks of each cycle call, each exit's word
+// before and after it, and what followed (JitKernelStats::Outcome).
+struct JitKernelNote;
+bool jitKernelStatsOn();
+void jitKernelNoteClocks(uint64_t clocks, uint32_t coreKHz);
+int jitKernelNoteWord(const JitKernelNote &before, const JitKernelNote &after, bool waiting, bool first);
+void jitKernelNoteOutcome(int cls, int outcome);
 void jitAbortsTaken(uint64_t *data, uint64_t *fetch);
 // ARM920T code page entries given their store word mask (frond_write_words), the store callbacks and the stores
 // that dropped translated code, all JITs (tests).

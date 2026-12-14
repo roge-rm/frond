@@ -5,6 +5,7 @@
 #include "CPU_internal.h"
 
 #ifdef FROND_DYNARMIC
+#include "jit_kernel_stats.h"
 static bool cpuPrvFastEngine;
 bool cpuSetFastEngine(bool fast) {
     cpuPrvFastEngine = fast;
@@ -1648,6 +1649,18 @@ static void cpuPrvJitInterpretOne(struct ArmCpu *cpu, uint32_t &acc, const Frond
     cpuPrvTakeCharge(cpu, acc, shown);
 }
 
+// FROND_JIT_STATS: the state the interpreter exit counts (jit_kernel_stats.h) compare before and after a word.
+static JitKernelNote cpuPrvKernelNote(ArmCpu *cpu, bool abort) {
+    JitKernelNote n;
+    n.mode = cpu->M & 31;
+    n.priv = cpu->privileged;
+    n.thumb = cpu->T;
+    n.abort = abort;
+    n.masked = cpu->I || cpu->F;
+    if (!abort && !cpu->T) cpuJitFetch(cpu, cpu->regs[REG_NO_PC], &n.word);
+    return n;
+}
+
 template <int memorySystemKind>
 uint32_t cpuPrvCycleJit(struct ArmCpu *cpu, uint32_t cycles) {
     uint32_t acc = 0;
@@ -1659,6 +1672,7 @@ uint32_t cpuPrvCycleJit(struct ArmCpu *cpu, uint32_t cycles) {
     uint32_t held = 0;
     bool holding = false;
     const bool allowSkips = !cpu->nativePc[0];
+    static const bool kernelStats = jitKernelStatsOn();
 
     while (acc < cycles) {
         if (armKindIsArm920(memorySystemKind) && icacheArm920ContinuationPending(cpu->ic)) {
@@ -1752,11 +1766,24 @@ uint32_t cpuPrvCycleJit(struct ArmCpu *cpu, uint32_t cycles) {
         if (stop == FROND_JIT_INTERPRET || abort) {
             // Stay in the interpreter while the next instruction would come straight back.
             for (bool first = true;; first = false) {
+                JitKernelNote before;
+                if (kernelStats) before = cpuPrvKernelNote(cpu, first && abort);
                 cpuPrvJitInterpretOne<memorySystemKind>(cpu, acc, first ? abort : nullptr);
-                if (cpu->slowPath || acc >= cycles) break;
+                int noted = -1;
+                if (kernelStats) {
+                    const JitKernelNote after = cpuPrvKernelNote(cpu, false);
+                    const bool waiting = (cpu->waitingIrqs && !cpu->I) || (cpu->waitingFiqs && !cpu->F);
+                    noted = jitKernelNoteWord(before, after, waiting, first);
+                }
+                if (cpu->slowPath || acc >= cycles) {
+                    if (kernelStats) jitKernelNoteOutcome(noted, cpu->slowPath ? 0 : 1);
+                    break;
+                }
                 const uint32_t pc = cpu->regs[REG_NO_PC];
                 uint32_t word;
-                if (cpuJitFetch(cpu, pc, &word) && cpuJitPlain(cpu, pc, word, cpu->T)) break;
+                const bool toRun = cpuJitFetch(cpu, pc, &word) && cpuJitPlain(cpu, pc, word, cpu->T);
+                if (kernelStats) jitKernelNoteOutcome(noted, toRun ? 2 : 3);
+                if (toRun) break;
             }
             if (cpu->slowPath) break;
         } else if (stop == FROND_JIT_TAIL) {
@@ -1784,6 +1811,7 @@ uint32_t cpuPrvCycleJit(struct ArmCpu *cpu, uint32_t cycles) {
         }
     }
 
+    if (kernelStats) jitKernelNoteClocks(acc, cpu->costClocks.core);
     const auto &policy = cpu->pxa310JitPolicy;
     if (policy.coldSlices && policy.interpreterSlices) {
         // After a cold stretch, run through the interpreter before trying translated code again.
