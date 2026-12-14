@@ -5,6 +5,7 @@
 #include "CPU_internal.h"
 
 #ifdef FROND_DYNARMIC
+#include "jit_kernel_stats.h"
 static bool cpuPrvFastEngine;
 bool cpuSetFastEngine(bool fast) {
     cpuPrvFastEngine = fast;
@@ -650,6 +651,19 @@ bool cpuJitCp15Xfer(ArmCpu *cpu, uint32_t word, uint32_t *value) {
     return ok;
 }
 
+bool cpuJitCp7Xfer(ArmCpu *cpu, uint32_t word, uint32_t *value) {
+    const struct ArmCoprocessor &cp = cpu->coproc[7];
+    if (!(cpu->CPAR & (1u << 7)) || !cp.regXfer) return false;
+    const uint8_t rd = (word >> 12) & 15;
+    const uint32_t saved = cpu->regs[rd];
+    cpu->regs[rd] = *value;
+    const bool ok = cp.regXfer(cpu, cp.userData, false, !!(word & (1u << 20)), (word >> 21) & 7, rd,
+                               (word >> 16) & 15, word & 15, (word >> 5) & 7);
+    *value = cpu->regs[rd];
+    cpu->regs[rd] = saved;
+    return ok;
+}
+
 uint32_t cpuJitSwi(ArmCpu *cpu, uint32_t *regs, uint32_t cpsr) {
     cpu->flags = cpsr & 0xf0000000UL;
     cpu->Q = !!(cpsr & ARM_SR_Q);
@@ -1033,6 +1047,13 @@ static bool cpuPrvPollSkipOn = [] {
     return !(v && *v && !strcmp(v, "0"));
 }();
 
+// Whether pc is one of the delay loop heads cpuJitPlain noted (a run stops there for cpuPrvDelaySkip).
+static FORCE_INLINE bool cpuPrvDelayHead(const ArmCpu *cpu, uint32_t pc) {
+    for (uint32_t i = 0, n = cpu->delayLive(); i < n; i++)
+        if (pc == cpu->delayHeads[i]) return true;
+    return false;
+}
+
 // The delay loop whose head is at pc, or null. PXA Fast with a timer hooked (cpuSetDelayTimer) only. Kept
 // per head (cpu->delayMatch) and dropped as the idle loop matches are (cpuPrvIdleLoopAt); *match is it, or
 // null when the loop's pages can't be watched.
@@ -1058,15 +1079,16 @@ static const DelayLoop *cpuPrvDelayLoopAt(ArmCpu *cpu, uint32_t pc, bool thumb, 
             (cpu->delayProfile != CpuDelayProfile::treo650 || !cpuPrvPollSkipOn))
             continue;
         if (!cpuPrvDelayCodeAt(cpu, pc, l)) continue;
-        // Kept in the slot already at pc, else an empty one, else one not at a current head.
-        ArmCpu::IdleMatch *slot = &cpu->delayMatch[0];
-        for (auto &m : cpu->delayMatch)
-            if (m.pc == pc) slot = &m;
-        if (slot->pc != pc) {
-            if (cpu->delayMatch[0].pc && (!cpu->delayMatch[1].pc || cpu->delayMatch[0].pc == cpu->delayHeads[0] ||
-                                          cpu->delayMatch[0].pc == cpu->delayHeads[1]))
-                slot = &cpu->delayMatch[1];
-        }
+        // Kept in the slot already at pc, else an empty one, else one not at a current head, else the last.
+        ArmCpu::IdleMatch *slot = nullptr;
+        const uint32_t live = cpu->delayLive();
+        for (uint32_t i = 0; i < live; i++)
+            if (cpu->delayMatch[i].pc == pc) slot = &cpu->delayMatch[i];
+        for (uint32_t i = 0; i < live; i++)
+            if (!slot && !cpu->delayMatch[i].pc) slot = &cpu->delayMatch[i];
+        for (uint32_t i = 0; i < live; i++)
+            if (!slot && !cpuPrvDelayHead(cpu, cpu->delayMatch[i].pc)) slot = &cpu->delayMatch[i];
+        if (!slot) slot = &cpu->delayMatch[live - 1];
         *slot = ArmCpu::IdleMatch{};
         slot->delay = &l;
         if (cpuPrvIdleWatch(cpu, *slot, pc, (l.thumb ? 2 : 4) * l.count)) {
@@ -1091,7 +1113,7 @@ static const DelayLoop *cpuPrvDelayLoopAt(ArmCpu *cpu, uint32_t pc, bool thumb, 
 static uint32_t cpuPrvDelaySkip(ArmCpu *cpu, uint32_t left) {
     uint32_t *r = cpu->regs;
     const uint32_t pc = r[REG_NO_PC];
-    if ((pc != cpu->delayHeads[0] && pc != cpu->delayHeads[1]) || !pc || !left || !cpu->cyclesInProgress ||
+    if (!cpuPrvDelayHead(cpu, pc) || !pc || !left || !cpu->cyclesInProgress ||
         (cpu->waitingIrqs && !cpu->I) || (cpu->waitingFiqs && !cpu->F) || cpu->nativeCallDepth || cpu->modePace)
         return 0;
     ArmCpu::IdleMatch *match;
@@ -1357,6 +1379,13 @@ static bool cpuPrvJitKernelOps(const ArmCpu *cpu) {
 
 bool cpuJitKernelOps(const ArmCpu *cpu) { return cpuPrvJitKernelOps(cpu); }
 
+// LDM with PC and the S bit, not PC as the base or the base in the list with writeback.
+static bool cpuPrvJitLdmReturnWord(uint32_t word) {
+    if ((word >> 28) == 15 || (word & 0x0e508000) != 0x08508000) return false;
+    const uint32_t rn = (word >> 16) & 15;
+    return rn != 15 && !((word & (1u << 21)) && (word & (1u << rn)));
+}
+
 // The words cpuPrvJitKernelOps lets in: MOVS PC, Rm and SUBS PC, Rn, #imm with any register, LDM with PC and the
 // S bit (an exception return through the JIT's psr slot, a plain LDM in USR and SYS mode), and MCR p15 c13 (FCSE
 // PID) and the c8 TLB invalidates the ARM920T's coprocessor 15 takes (the JIT's p15 slot, jitCp15KernelWord920).
@@ -1364,10 +1393,7 @@ static bool cpuPrvJitKernelWord(uint32_t word) {
     if ((word >> 28) == 15) return false;
     if ((word & 0x0ffffff0) == 0x01b0f000) return (word & 15) != 15;
     if ((word & 0x0ff0f000) == 0x0250f000) return ((word >> 16) & 15) != 15;
-    if ((word & 0x0e508000) == 0x08508000) {
-        const uint32_t rn = (word >> 16) & 15;
-        return rn != 15 && !((word & (1u << 21)) && (word & (1u << rn)));
-    }
+    if ((word & 0x0e508000) == 0x08508000) return cpuPrvJitLdmReturnWord(word);
     return jitCp15KernelWord920(word) && ((word >> 12) & 15) != 15;
 }
 
@@ -1433,8 +1459,8 @@ bool cpuJitPlain(ArmCpu *cpu, uint32_t pc, uint32_t word, bool thumb) {
     if (cpuPrvArmOnly<ARM_KIND_ANY>(cpu)) return !thumb && !(pc & 3) && cpuPrvArm7100JitPlain(word);
     // A delay loop's head ends a run, for cpuPrvDelaySkip.
     if (cpuPrvDelayFirst(cpu, pc, word, thumb) && cpuPrvDelayLoopAt(cpu, pc, thumb)) {
-        if (pc != cpu->delayHeads[0] && pc != cpu->delayHeads[1]) {
-            cpu->delayHeads[1] = cpu->delayHeads[0];
+        if (!cpuPrvDelayHead(cpu, pc)) {
+            for (uint32_t i = cpu->delayLive() - 1; i; i--) cpu->delayHeads[i] = cpu->delayHeads[i - 1];
             cpu->delayHeads[0] = pc;
         }
         return false;
@@ -1535,7 +1561,15 @@ bool cpuJitPlain(ArmCpu *cpu, uint32_t pc, uint32_t word, bool thumb) {
     // unit and its CPAR bit. SWI goes on to cpuPrvJitPlainArm.
     const bool pxa310 = cpu->model == ArmCpuModel::pxa310;
     const bool pxa310Cp15 = pxa310 && (word >> 28) != 15 && jitCp15SlotWord310(word);
-    if (!thumb && (word & 0x0c000000) == 0x0c000000 && !jitCp15SlotWord(word) && !pxa310Cp15) {
+    // WinCE's abort handler words, PID writes and TLB invalidates (cpuSetJitXscaleKernelOps), once the JIT runs under
+    // PID tags.
+    const bool xscaleCe = !thumb && (word >> 28) != 15 &&
+                          (jitCpSlotWordXscaleCe(word) || jitCp15KernelWord920(word)) && cpuJitXscaleKernelOps(cpu) &&
+                          cpu->jit && jitXscaleFcse(cpu->jit);
+    // Its exception returns, LDM with PC and the S bit, under the same setting (the JIT's psr slot, Env::LdmReturn).
+    const bool xscaleLdm = !thumb && cpuPrvJitLdmReturnWord(word) && cpuJitXscaleKernelOps(cpu) && cpu->jit &&
+                           jitXscaleFcse(cpu->jit);
+    if (!thumb && (word & 0x0c000000) == 0x0c000000 && !jitCp15SlotWord(word) && !pxa310Cp15 && !xscaleCe) {
         const uint32_t cp = (word >> 8) & 15;
         if ((word & 0x0f000000) == 0x0f000000) {
             if ((word >> 28) == 15) return false;
@@ -1549,7 +1583,8 @@ bool cpuJitPlain(ArmCpu *cpu, uint32_t pc, uint32_t word, bool thumb) {
     uint32_t buffered;
     if (icacheBufferedWord(cpu->ic, cpuPrvXscaleMva(cpu, pc & ~3u), &buffered) && buffered != word) return false;
     if (!thumb) {
-        if (pxa310Cp15) return ((word >> 12) & 15) != 15;
+        if (pxa310Cp15 || xscaleCe) return ((word >> 12) & 15) != 15;
+        if (xscaleLdm) return true;
         if (pxa310 && (word & 0x0f000010) == 0x0e000000 && ((word >> 8) & 14) == 0)
             return pxa3xxWmmxJitValid(word);
         // The ARM710T runs EPOC, which has no Palm OS syscall dispatch: those loads are plain there.
@@ -1648,6 +1683,18 @@ static void cpuPrvJitInterpretOne(struct ArmCpu *cpu, uint32_t &acc, const Frond
     cpuPrvTakeCharge(cpu, acc, shown);
 }
 
+// FROND_JIT_STATS: the state the interpreter exit counts (jit_kernel_stats.h) compare before and after a word.
+static JitKernelNote cpuPrvKernelNote(ArmCpu *cpu, bool abort) {
+    JitKernelNote n;
+    n.mode = cpu->M & 31;
+    n.priv = cpu->privileged;
+    n.thumb = cpu->T;
+    n.abort = abort;
+    n.masked = cpu->I || cpu->F;
+    if (!abort && !cpu->T) cpuJitFetch(cpu, cpu->regs[REG_NO_PC], &n.word);
+    return n;
+}
+
 template <int memorySystemKind>
 uint32_t cpuPrvCycleJit(struct ArmCpu *cpu, uint32_t cycles) {
     uint32_t acc = 0;
@@ -1659,6 +1706,7 @@ uint32_t cpuPrvCycleJit(struct ArmCpu *cpu, uint32_t cycles) {
     uint32_t held = 0;
     bool holding = false;
     const bool allowSkips = !cpu->nativePc[0];
+    static const bool kernelStats = jitKernelStatsOn();
 
     while (acc < cycles) {
         if (armKindIsArm920(memorySystemKind) && icacheArm920ContinuationPending(cpu->ic)) {
@@ -1677,8 +1725,8 @@ uint32_t cpuPrvCycleJit(struct ArmCpu *cpu, uint32_t cycles) {
                     if (cpu->slowPath || cpu->T != thumb || cpu->regs[REG_NO_PC] != pc + (thumb ? 2 : 4)) break;
                     // A skipped loop's head goes back to the JIT, which hands it to the skip.
                     const uint32_t next = cpu->regs[REG_NO_PC];
-                    if (next == cpu->idleHeads[0] || next == cpu->idleHeads[1] || next == cpu->delayHeads[0] ||
-                        next == cpu->delayHeads[1] || next == cpu->pollHeads[0] || next == cpu->pollHeads[1])
+                    if (next == cpu->idleHeads[0] || next == cpu->idleHeads[1] || cpuPrvDelayHead(cpu, next) ||
+                        next == cpu->pollHeads[0] || next == cpu->pollHeads[1])
                         break;
                     if (acc >= cycles) {
                         cpu->jitResume = true;
@@ -1727,7 +1775,7 @@ uint32_t cpuPrvCycleJit(struct ArmCpu *cpu, uint32_t cycles) {
         // An OSCR delay loop's head: the passes before the one that leaves go at once (cpuPrvDelaySkip),
         // then the head goes to the interpreter below as usual.
         if (allowSkips && stop == FROND_JIT_INTERPRET && !cpu->slowPath && acc < cycles &&
-            (cpu->regs[REG_NO_PC] == cpu->delayHeads[0] || cpu->regs[REG_NO_PC] == cpu->delayHeads[1]))
+            cpuPrvDelayHead(cpu, cpu->regs[REG_NO_PC]))
             acc += cpuPrvDelaySkip(cpu, cycles - acc);
         // A GPIO level poll's head: the same (cpuPrvPollSkip).
         if (allowSkips && stop == FROND_JIT_INTERPRET && !cpu->slowPath && acc < cycles &&
@@ -1752,11 +1800,24 @@ uint32_t cpuPrvCycleJit(struct ArmCpu *cpu, uint32_t cycles) {
         if (stop == FROND_JIT_INTERPRET || abort) {
             // Stay in the interpreter while the next instruction would come straight back.
             for (bool first = true;; first = false) {
+                JitKernelNote before;
+                if (kernelStats) before = cpuPrvKernelNote(cpu, first && abort);
                 cpuPrvJitInterpretOne<memorySystemKind>(cpu, acc, first ? abort : nullptr);
-                if (cpu->slowPath || acc >= cycles) break;
+                int noted = -1;
+                if (kernelStats) {
+                    const JitKernelNote after = cpuPrvKernelNote(cpu, false);
+                    const bool waiting = (cpu->waitingIrqs && !cpu->I) || (cpu->waitingFiqs && !cpu->F);
+                    noted = jitKernelNoteWord(before, after, waiting, first);
+                }
+                if (cpu->slowPath || acc >= cycles) {
+                    if (kernelStats) jitKernelNoteOutcome(noted, cpu->slowPath ? 0 : 1);
+                    break;
+                }
                 const uint32_t pc = cpu->regs[REG_NO_PC];
                 uint32_t word;
-                if (cpuJitFetch(cpu, pc, &word) && cpuJitPlain(cpu, pc, word, cpu->T)) break;
+                const bool toRun = cpuJitFetch(cpu, pc, &word) && cpuJitPlain(cpu, pc, word, cpu->T);
+                if (kernelStats) jitKernelNoteOutcome(noted, toRun ? 2 : 3);
+                if (toRun) break;
             }
             if (cpu->slowPath) break;
         } else if (stop == FROND_JIT_TAIL) {
@@ -1784,6 +1845,7 @@ uint32_t cpuPrvCycleJit(struct ArmCpu *cpu, uint32_t cycles) {
         }
     }
 
+    if (kernelStats) jitKernelNoteClocks(acc, cpu->costClocks.core);
     const auto &policy = cpu->pxa310JitPolicy;
     if (policy.coldSlices && policy.interpreterSlices) {
         // After a cold stretch, run through the interpreter before trying translated code again.

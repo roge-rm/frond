@@ -91,9 +91,25 @@ uint64_t jitPsrInterprets();
 // ARM920T kernel words run in generated code (cpuJitKernelOps), all JITs: MSR CPSRs the in-place check turned
 // down, and FCSE PID writes and TLB invalidates (tests).
 void jitKernelCalls(uint64_t *psr, uint64_t *cp15);
+// XScale WinCE coprocessor words run in generated code (jitCpSlotWordXscaleCe), all JITs (tests and stats).
+uint64_t jitXscaleCeCalls();
+// XScale WinCE MSR CPSRs run in place and LDM^s with PC run in generated code (cpuSetJitXscaleKernelOps), all JITs.
+uint64_t jitXscaleMsrCalls();
+uint64_t jitXscaleLdmCalls();
+// ARM920T FCSE PID writes and ARM920T and XScale TLB invalidates whose run went on (Env::PidInRun,
+// Env::TlbFlushInRun), all JITs.
+uint64_t jitPidWritesInRun();
+uint64_t jitTlbFlushesInRun();
 // ARM920T data and prefetch aborts the CPU took right after a run instead of leaving them to the step
 // (cpuArm920RunJit), all JITs: noted by the CPU, read by tests.
 void jitNoteAbortTaken(bool fetch);
+// FROND_JIT_STATS counts of the interpreter exits (jit_kernel_stats.h): the clocks of each cycle call, each exit's word
+// before and after it, and what followed (JitKernelStats::Outcome).
+struct JitKernelNote;
+bool jitKernelStatsOn();
+void jitKernelNoteClocks(uint64_t clocks, uint32_t coreKHz);
+int jitKernelNoteWord(const JitKernelNote &before, const JitKernelNote &after, bool waiting, bool first);
+void jitKernelNoteOutcome(int cls, int outcome);
 void jitAbortsTaken(uint64_t *data, uint64_t *fetch);
 // ARM920T code page entries given their store word mask (frond_write_words), the store callbacks and the stores
 // that dropped translated code, all JITs (tests).
@@ -130,6 +146,8 @@ void jitInvalidate(FrondJit *jit, uint32_t va, uint32_t size);
 void jitGuestInvalidateAll(FrondJit *jit, uint32_t pc);
 // Host side changes (reset, session load, PACE and peephole patching): drops everything.
 void jitClear(FrondJit *jit);
+// Whether the XScale JIT is in its FCSE mode (PID-tagged blocks, from the guest's first nonzero PID).
+bool jitXscaleFcse(const FrondJit *jit);
 struct Pxa310JitSlicePolicy {
     uint8_t shortBudget;
     uint8_t coldSlices;
@@ -344,6 +362,9 @@ void cpuJitSetDomain(ArmCpu *cpu, uint32_t value);
 // handler, as the interpreter runs it, privileged modes only. *value holds Rd for an MCR
 // and gets the result of an MRC. False where the interpreter would raise undefined.
 bool cpuJitCp15Xfer(ArmCpu *cpu, uint32_t word, uint32_t *value);
+// MRC p7 (jitCpSlotWordXscaleCe) through the CPU's coprocessor 7 handler, as the interpreter runs it: false when
+// CPAR bit 7 is clear or the handler refuses the word, where the interpreter raises undefined.
+bool cpuJitCp7Xfer(ArmCpu *cpu, uint32_t word, uint32_t *value);
 // SWI from generated code as the interpreter takes it, with regs[15] past the SWI and
 // cpsr the JIT's: enters SVC at the SWI vector, switching the banked r8-r14 in regs and
 // setting regs[15] to the vector. Returns the new CPSR.
@@ -383,6 +404,17 @@ inline bool jitCp15SlotWord(uint32_t w) {
             return true;
     }
     return false;
+}
+
+// WinCE's abort handler words on the XScale (cpuSetJitXscaleKernelOps): MRC p15 c5, c6 and c13 (fault status,
+// fault address, FCSE PID), MRC p15 c15 c0 (the h4350's CPAR read alias), MRC and MCR p15 c15 c1 (CPAR) and MRC p7
+// c4 with any CRm (PSFS). Each ends its block, as the p15 slot's words do.
+inline bool jitCpSlotWordXscaleCe(uint32_t w) {
+    if ((w & 0x0fff0ff0) == 0x0e140710) return true;     // MRC p7, 0, Rd, c4, CRm, 0
+    if ((w & 0x0fe00ff0) != 0x0e000f10) return false;    // MCR or MRC p15, 0, Rd, CRn, CRm, 0
+    const uint32_t crn = (w >> 16) & 15, crm = w & 15;
+    if (!(w & (1u << 20))) return crn == 15 && crm == 1;
+    return (crm == 0 && (crn == 5 || crn == 6 || crn == 13)) || (crn == 15 && crm <= 1);
 }
 
 // XScale3 auxiliary control and cache operations in addition to the shared PXA slot.

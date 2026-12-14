@@ -28,6 +28,7 @@
 
 #include "CPU.h"
 #include "jit_fastmem_arena.h"
+#include "jit_kernel_stats.h"
 #include "MMU.h"
 #include "pxa270_WMMX.h"
 #include "pxa3xx_WMMX.h"
@@ -112,6 +113,8 @@ struct Stats {
     uint64_t psrInterpret = 0;  // MSR CPSRs the in-place check sent to the interpreter
     uint64_t cp15 = 0, cp15User = 0;  // MRC and MCR p15 c3 and c7 c5 1 calls, and those in user mode
     uint64_t psrInPlace = 0, cp15Kernel = 0;  // ARM920T kernel words (cpuJitKernelOps): MSR CPSRs, PID and TLB MCRs
+    uint64_t xscaleCe = 0;  // XScale WinCE coprocessor words run in generated code (jitCpSlotWordXscaleCe)
+    uint64_t xscaleMsr = 0, xscaleLdm = 0;  // XScale WinCE MSR CPSRs in place (PsrInPlace), LDM^s with PC (LdmReturn)
     uint64_t abortData = 0, abortFetch = 0;  // ARM920T aborts the CPU took right after a run (jitNoteAbortTaken)
     uint64_t hleClears = 0, hleClearsEmpty = 0, hleRestores = 0, hleFallbacks = 0;  // WinCE slot HLE (Env::Hle)
     uint64_t hleAborts = 0;  // data aborts whose handler and slot restore ran natively (Env::HleAbort)
@@ -169,6 +172,7 @@ struct Stats {
     // CheckHidden's gate for words still clear at the PID return: code pages gated and parked with no walk, words
     // left to the line check (a page reading it couldn't be gated), and returns that also checked recheck's pages.
     uint64_t hideGates = 0, hideGateRefusals = 0, hideGateRechecks = 0;
+    JitKernelStats ek;  // interpreter exits by kernel word (EK1), counted with the stats on
     uint64_t trapAborts = 0;  // WinCE API trap prefetch aborts taken inside the run (Env::TrapAbort)
     // Data aborts of generated code's loads and stores taken inside the run (Env::AbortInRun): all of them, those
     // whose handler and slot restore then ran there and the access went again, and those that ended the run.
@@ -304,14 +308,17 @@ struct Stats {
                 "jit: codePages %llu unwatched %llu pagesWritten %llu mapChecks %llu mapChanged %llu "
                 "unwatchedDropped %llu fetchDropped %llu msrCpsr %llu writeMaps %llu writeProtects %llu cp15 %llu "
                 "cp15User %llu icacheLine %llu privSwitches %llu swi %llu msrCpsrInterpret %llu msrCpsrInPlace %llu "
-                "cp15Kernel %llu abortData %llu abortFetch %llu wordMaps %llu hintWordMaps %llu\n",
+                "cp15Kernel %llu xscaleCe %llu xscaleMsr %llu xscaleLdm %llu abortData %llu abortFetch %llu "
+                "wordMaps %llu hintWordMaps %llu\n",
                 (unsigned long long)codePages, (unsigned long long)unwatched, (unsigned long long)pagesWritten,
                 (unsigned long long)mapChecks, (unsigned long long)mapChanged, (unsigned long long)unwatchedDropped,
                 (unsigned long long)fetchDropped,
                 (unsigned long long)psr, (unsigned long long)writeMaps, (unsigned long long)writeProtects,
                 (unsigned long long)cp15, (unsigned long long)cp15User, (unsigned long long)icacheLine,
                 (unsigned long long)privSwitches, (unsigned long long)swi, (unsigned long long)psrInterpret,
-                (unsigned long long)psrInPlace, (unsigned long long)cp15Kernel, (unsigned long long)abortData,
+                (unsigned long long)psrInPlace, (unsigned long long)cp15Kernel, (unsigned long long)xscaleCe,
+                (unsigned long long)xscaleMsr, (unsigned long long)xscaleLdm,
+                (unsigned long long)abortData,
                 (unsigned long long)abortFetch, (unsigned long long)wordMaps, (unsigned long long)hintWordMaps);
         if (hleClears || hleRestores || hleFallbacks || hleAborts)
             fprintf(stderr, "jit: wince hle clears %llu (empty %llu) restores %llu aborts %llu fallbacks %llu\n",
@@ -415,6 +422,7 @@ struct Stats {
                 (unsigned long long)interpWmmx[0], (unsigned long long)interpWmmx[1],
                 (unsigned long long)interpWmmx[2], (unsigned long long)interpWmmx[3],
                 (unsigned long long)interpWmmx[4]);
+        ek.Print();
         std::vector<std::pair<uint64_t, uint32_t>> top;
         for (auto &[pc, n] : interpPc) top.push_back({n, pc});
         std::sort(top.rbegin(), top.rend());
@@ -508,16 +516,17 @@ constexpr HaltReason kSwi = HaltReason::UserDefined6;
 // (A32::UserConfig::frond_deadline_halt): a block that doesn't fit ends the run at its start, and a
 // callback whose charges pass the deadline before the block's last instruction ends it after its own.
 constexpr HaltReason kDeadline = HaltReason::UserDefined7;
-// A p15 slot FCSE PID write or TLB invalidate (jitCp15KernelWord920) ran: the run ends after its block, as at the
-// budget, so the next one starts under the new PID tag and checks the mappings.
+// A p15 slot FCSE PID write or TLB invalidate (jitCp15KernelWord920) the run can't go on after (Env::Cp15Kernel):
+// the run ends after its block, as at the budget, so the next one starts under the new PID tag and checks the mappings.
 constexpr HaltReason kStepped = HaltReason::UserDefined8;
 
-// The instructions the p15 slot runs (jitCp15SlotWord). Each ends its block, so a user
-// mode one can be undone and handed to the interpreter, which raises the undefined
-// instruction, and the budget is checked right after it, as after an interpreted one.
+// The instructions the p15 slot runs (jitCp15SlotWord), and the XScale's p7 PSFS read. Each ends its block, so a
+// user mode one (or a p7 one with CPAR bit 7 clear) can be undone and handed to the interpreter, which raises the
+// undefined instruction, and the budget is checked right after it, as after an interpreted one.
 inline bool Cp15Slot(uint32_t w, bool arm920) {
-    // cpuJitPlain checks the CPU model before admitting the PXA310 words.
-    return arm920 ? jitCp15SlotWord920(w) || jitCp15KernelWord920(w) : jitCp15SlotWord(w) || jitCp15SlotWord310(w);
+    // cpuJitPlain checks the CPU model and setting before admitting the PXA310 and XScale WinCE words.
+    return arm920 ? jitCp15SlotWord920(w) || jitCp15KernelWord920(w)
+                  : jitCp15SlotWord(w) || jitCp15SlotWord310(w) || jitCpSlotWordXscaleCe(w) || jitCp15KernelWord920(w);
 }
 
 // The p15 slot's instructions end their block (Cp15Slot).
@@ -589,7 +598,7 @@ bool CodeReadHook(bool thumb, bool arm920, bool sharedHigh, A32::VAddr pc, A32::
         cp15Pc = ~0u;
     } else if (cp15Pc != ~0u && pc == cp15Pc + 4) {
         // After an ARM920T FCSE PID write the next block is looked up under the tag it may have switched to
-        // (Env::Cp15Kernel), so it isn't linked, unless it's shared high code.
+        // (Env::Cp15Kernel), so it isn't linked, unless it's shared high code. The XScale's end the run.
         if (arm920 && (cp15Word & 0x0fff0fff) == 0x0e0d0f10 && !(sharedHigh && pc >= 0x02000000u)) {
             ir.BranchWritePC(ir.Imm32(pc));
             ir.SetTerm(IR::Term::ReturnToDispatch{});
@@ -4531,13 +4540,16 @@ struct Env final : public A32::UserCallbacks {
         // Its block didn't count it (the fork's frond_interpreted); the interpreter charges it.
         jit->HaltExecution(kInterpret);
     }
-    // ARM920T kernel words (cpuJitKernelOps): an MSR CPSR the in-place check turned down (a mode change, or an
-    // interrupt waiting) runs through cpuJitSetCpsr as SetCpsr does, with its tick already counted. The run goes
-    // on at the next instruction unless the privilege changed or an interrupt is now unmasked (AfterPsr).
+    // ARM920T kernel words (cpuJitKernelOps), and the XScale's in its FCSE mode (cpuSetJitXscaleKernelOps): an MSR
+    // CPSR the in-place check turned down (a mode change, or an interrupt waiting) runs through cpuJitSetCpsr as
+    // SetCpsr does, with its tick (or its cost) already counted. The run goes on at the next instruction unless the
+    // privilege changed or an interrupt is now unmasked (AfterPsr).
+    bool KernelOps() const { return arm920 ? cpuJitKernelOps(cpu) : xscaleFcse && cpuJitXscaleKernelOps(cpu); }
     bool PsrInPlace(uint32_t pc, uint32_t mask, uint32_t value) {
-        if (!arm920 || (jit->Cpsr() & 0x20) || !cpuJitKernelOps(cpu)) return false;
+        if ((jit->Cpsr() & 0x20) || !KernelOps()) return false;
         stats.psr++;
         stats.psrInPlace++;
+        stats.xscaleMsr += !arm920;
         const uint32_t cpsr = cpuJitSetCpsr(cpu, jit->Regs().data(), jit->Cpsr(), mask, value);
         jit->Regs()[15] = pc + 4;
         jit->SetCpsr(cpsr);
@@ -4617,12 +4629,20 @@ struct Env final : public A32::UserCallbacks {
 
     // LDM with PC and the S bit (frond_PSR). With an SPSR: CPSR = SPSR, then the loaded PC loses bit 0 in Thumb
     // and bits 1:0 in ARM, as the interpreter does. In USR and SYS mode the S bit means nothing there, so it is a
-    // plain ARMv4T LDM: bits 1:0 cleared, CPSR left as it was.
+    // plain LDM: on the ARM920T (ARMv4T) bits 1:0 cleared, on the XScale (ARMv5) bit 0 picks Thumb, CPSR left as it
+    // was otherwise. cpuJitPlain admits these on the ARM920T (cpuJitKernelOps) and the XScale in its FCSE mode
+    // (cpuSetJitXscaleKernelOps).
     static std::uint64_t LdmReturn(void *arg, std::uint32_t target, std::uint32_t) {
         Env &e = *static_cast<Env *>(arg);
         const uint32_t mode = e.jit->Cpsr() & 0x1f;
+        stats.xscaleLdm += !e.arm920;
         if (mode == 0x10 || mode == 0x1f) {
-            e.jit->Regs()[15] = target & ~3u;
+            if (e.arm920) {
+                e.jit->Regs()[15] = target & ~3u;
+            } else {
+                e.jit->Regs()[15] = target & ~1u;
+                if (target & 1) e.jit->SetCpsr(e.jit->Cpsr() | 0x20);
+            }
             return 0;
         }
         stats.psr++;
@@ -4677,8 +4697,10 @@ struct Env final : public A32::UserCallbacks {
         return 0;
     }
 
-    // FCSE PID write or TLB invalidate (jitCp15KernelWord920) through the interpreter's coprocessor handler. The
-    // run ends after this block (kStepped), so the next one picks up the PID tag and mapping changes.
+    // FCSE PID write or TLB invalidate (jitCp15KernelWord920) through the interpreter's coprocessor handler, on the
+    // ARM920T and the XScale in its FCSE mode (cpuSetJitXscaleKernelOps). Where PidInRun or TlbFlushInRun can't take
+    // the change in the run (every XScale PID write), it ends after this block (kStepped), so the next one picks up
+    // the PID tag and mappings.
     static std::uint64_t Cp15Kernel(void *arg, std::uint32_t value, std::uint32_t) {
         const Cp15Op &op = *static_cast<Cp15Op *>(arg);
         Env &e = *op.env;
@@ -4698,7 +4720,8 @@ struct Env final : public A32::UserCallbacks {
     // start with (jitPrvRun). A check that drops code ends the run through the cache invalidation. Off with
     // FROND_WINCE_HLE=0.
     bool TlbFlushInRun() {
-        if (!cpuWinceHleOn() || !fcse || !arm920 || lineBound || ttbTags || !cpuJitPrivileged(cpu)) return false;
+        if (!arm920) return XscaleTlbFlushInRun();
+        if (!cpuWinceHleOn() || !fcse || lineBound || ttbTags || !cpuJitPrivileged(cpu)) return false;
         CheckGen();
         AfterFill();
         if (const uint32_t g = cpuJitMapGen(cpu); g != mapGen) {
@@ -4717,7 +4740,8 @@ struct Env final : public A32::UserCallbacks {
     // tag: the run goes on under it, as the next run would start. Off with FROND_WINCE_HLE=0, for measuring. Its block ends with a dispatcher lookup, which
     // takes the new tag. The page table gens and parked pages are taken as jitPrvRun takes them.
     bool PidInRun(uint32_t pc) {
-        if (!cpuWinceHleOn() || !fcse || !arm920 || lineBound || pc < 0x80000000u) return false;
+        if (!arm920) return false;
+        if (!cpuWinceHleOn() || !fcse || lineBound || pc < 0x80000000u) return false;
         const uint32_t slot = cpuGetPid(cpu) >> 25;
         const uint8_t t = pidTags[slot];
         if (slot && !t) return false;
@@ -4736,6 +4760,68 @@ struct Env final : public A32::UserCallbacks {
         if (lowTag) *lowTag = jitPrvTagFpscr(t);
         stats.pidInRun++;
         return true;
+    }
+
+    // XScale in its FCSE mode with cpuSetJitXscaleKernelOps, privileged: after a TLB invalidate in the run, the checks
+    // jitPrvRun starts a run with, for the PID's slot: the page gen and fills, the hidden words of the slot (gated
+    // while still clear, CheckHidden), and the mappings when the map gen moved or a table line changed. A check that
+    // drops code ends the run through the cache invalidation. Its PID writes end the run (PidInRun).
+    bool XscaleInRunOn() const {
+        return xscaleFcse && fcse && !lineBound && !ttbTags && cpuJitXscaleKernelOps(cpu) && cpuJitPrivileged(cpu);
+    }
+    void XscaleRunStartChecks(uint32_t slot) {
+        CheckGen();
+        AfterFill();
+        if (stats.on) NoteSlotReturn(slot);
+        CheckHidden(slot, true);  // sets TablesMoved
+        if (const uint32_t g = cpuJitMapGen(cpu); g != mapGen) {
+            mapGen = g;
+#if defined(__ANDROID__) && defined(__aarch64__)
+            if (!contextHeat.empty()) heatTtb = cpuJitTtb(cpu);
+#endif
+            if (!code.empty()) CheckMappings();
+        } else if (watchTables && TablesMoved()) {
+            stats.tableMoves++;
+            CheckMappings();
+        }
+        CheckGen();  // a check may have marked new table words' pages (cpuJitWatchTableWord)
+    }
+    bool XscaleTlbFlushInRun() {
+        if (!XscaleInRunOn()) return false;
+        XscaleRunStartChecks(cpuGetPid(cpu) >> 25);
+        stats.tlbInRun++;
+        return true;
+    }
+
+    // MCR p15 c15 c1 (CPAR) through the interpreter's handler. A change to the iWMMXt bits (1:0) ends the run after
+    // this block, so the next run starts with code for the new permissions (jitPrvRun).
+    static std::uint64_t Cp15Cpar(void *arg, std::uint32_t value, std::uint32_t) {
+        const Cp15Op &op = *static_cast<Cp15Op *>(arg);
+        Env &e = *op.env;
+        stats.cp15++;
+        const uint16_t before = cpuGetCPAR(e.cpu);
+        if (!cpuJitPrivileged(e.cpu) || !cpuJitCp15Xfer(e.cpu, op.word, &value)) {
+            e.Cp15User(op.pc);
+            return 0;
+        }
+        stats.xscaleCe++;
+        if (((before ^ cpuGetCPAR(e.cpu)) & 3) && cpuJitWmmx(e.cpu)) e.jit->HaltExecution(kStepped);
+        return 0;
+    }
+
+    // MRC p7 c4 (PSFS) through the interpreter's coprocessor 7 handler. With CPAR bit 7 clear the interpreter takes
+    // it (undefined), as for a user mode p15 word.
+    static std::uint64_t Cp7Read(void *arg, std::uint32_t, std::uint32_t) {
+        const Cp15Op &op = *static_cast<Cp15Op *>(arg);
+        Env &e = *op.env;
+        stats.cp15++;
+        uint32_t value = 0;
+        if (!cpuJitCp7Xfer(e.cpu, op.word, &value)) {
+            e.Cp15User(op.pc);
+            return e.jit->Regs()[op.rd];
+        }
+        stats.xscaleCe++;
+        return value;
     }
 
     // The privileged PXA270 line operations only update the data-cache model.
@@ -4759,6 +4845,7 @@ struct Env final : public A32::UserCallbacks {
             return e.jit->Regs()[op.rd];
         }
         if (e.memoryCost) e.Charged();  // a clean's write-backs
+        stats.xscaleCe += !e.arm920 && jitCpSlotWordXscaleCe(op.word);
         return value;
     }
 
@@ -4975,7 +5062,10 @@ struct Cp15Coprocessor final : public A32::Coprocessor {
             return Callback{&Env::Cp15Xfer, env->Cp15Current()};
         if (opc1) return std::monostate{};
         if (crn == A32::CoprocReg::C3) return Callback{&Env::Cp15Write, env->Cp15Current()};
-        if (env->arm920 && jitCp15KernelWord920(cp15Word)) return Callback{&Env::Cp15Kernel, env->Cp15Current()};
+        // CPAR (jitCpSlotWordXscaleCe; cpuJitPlain admits it only under cpuSetJitXscaleKernelOps).
+        if (!env->arm920 && crn == A32::CoprocReg::C15) return Callback{&Env::Cp15Cpar, env->Cp15Current()};
+        if ((env->arm920 || env->xscaleFcse) && jitCp15KernelWord920(cp15Word))
+            return Callback{&Env::Cp15Kernel, env->Cp15Current()};
         if (crn == A32::CoprocReg::C7 && crm == A32::CoprocReg::C5 && opc2 == 1)
             return Callback{&Env::Cp15InvalLine, env->Cp15Current()};
         if (crn == A32::CoprocReg::C7) {
@@ -4993,6 +5083,34 @@ struct Cp15Coprocessor final : public A32::Coprocessor {
         if (two || opc1 || cp15Pc == ~0u) return std::monostate{};
         if (crn == A32::CoprocReg::C3) return Callback{&Env::Cp15Read, env->Cp15Current()};
         return Callback{&Env::Cp15Xfer, env->Cp15Current()};
+    }
+    CallbackOrAccessTwoWords CompileGetTwoWords(bool, unsigned, A32::CoprocReg) override { return std::monostate{}; }
+    std::optional<Callback> CompileLoadWords(bool, bool, A32::CoprocReg, std::optional<std::uint8_t>) override {
+        return std::nullopt;
+    }
+    std::optional<Callback> CompileStoreWords(bool, bool, A32::CoprocReg, std::optional<std::uint8_t>) override {
+        return std::nullopt;
+    }
+};
+
+// XScale coprocessor 7: MRC p7 c4, the PSFS read in WinCE's abort handler (jitCpSlotWordXscaleCe). Nothing else
+// reaches it.
+struct Cp7Coprocessor final : public A32::Coprocessor {
+    Env *env;
+    explicit Cp7Coprocessor(Env *e) : env(e) {}
+
+    std::optional<Callback> CompileInternalOperation(bool, unsigned, A32::CoprocReg, A32::CoprocReg,
+                                                     A32::CoprocReg, unsigned) override {
+        return std::nullopt;
+    }
+    CallbackOrAccessOneWord CompileSendOneWord(bool, unsigned, A32::CoprocReg, A32::CoprocReg, unsigned) override {
+        return std::monostate{};
+    }
+    CallbackOrAccessTwoWords CompileSendTwoWords(bool, unsigned, A32::CoprocReg) override { return std::monostate{}; }
+    CallbackOrAccessOneWord CompileGetOneWord(bool two, unsigned opc1, A32::CoprocReg crn, A32::CoprocReg,
+                                              unsigned opc2) override {
+        if (two || opc1 || opc2 || crn != A32::CoprocReg::C4 || cp15Pc == ~0u) return std::monostate{};
+        return Callback{&Env::Cp7Read, env->Cp15Current()};
     }
     CallbackOrAccessTwoWords CompileGetTwoWords(bool, unsigned, A32::CoprocReg) override { return std::monostate{}; }
     std::optional<Callback> CompileLoadWords(bool, bool, A32::CoprocReg, std::optional<std::uint8_t>) override {
@@ -5435,6 +5553,7 @@ static Level *jitPrvMakeLevel(FrondJit *j, bool privileged) {
     // The ARM710 cores have no Q flag.
     conf.no_q_flag = strongArm || arm925 || arm7100 || model == ArmCpuModel::arm710t;
     conf.coprocessors[15] = std::make_shared<Cp15Coprocessor>(&e);
+    if (j->xscaleFcse && cpuJitXscaleKernelOps(j->cpu)) conf.coprocessors[7] = std::make_shared<Cp7Coprocessor>(&e);
     l->wmmx[0] = std::make_shared<WmmxCoprocessor>(&e, false);
     l->wmmx[1] = std::make_shared<WmmxCoprocessor>(&e, true);
     conf.coprocessors[0] = l->wmmx[0];
@@ -5599,6 +5718,8 @@ void jitGuestInvalidateAll(FrondJit *j, uint32_t pc) {
 
 // Both levels clear together: a clear forgets the CPU's RAM code flags, which the other
 // level's code relies on too.
+bool jitXscaleFcse(const FrondJit *j) { return j->xscaleFcse; }
+
 void jitClear(FrondJit *j) {
     j->arm926Lines.clear();
     jitPrvEach(j, [](Env &e) { e.Clear(); });
@@ -5736,8 +5857,8 @@ void jitWriteProtectPage(FrondJit *j, uint8_t *hostPage) {
 }
 
 // The CPU's PID tag, so its blocks are found and linked only under that PID.
-// The PID only changes between runs (MCR c13 isn't a p15 slot word). Once every tag is taken, both levels
-// drop their code and tags start over.
+// The PID only changes between runs (an ARM920T PID write in a run goes on only under a PID that already has a tag,
+// Env::PidInRun). Once every tag is taken, both levels drop their code and tags start over.
 static uint8_t jitPrvPidTag(FrondJit *j) {
     const uint32_t index = cpuGetPid(j->cpu) >> 25;
     uint8_t tag = j->pidTags[index];
@@ -5908,6 +6029,7 @@ static uint32_t jitPrvRun(FrondJit *j, uint32_t *regs, uint32_t &cpsr, uint32_t 
     j->lastInstructions = e.model.shift ? uint32_t(ran) : clocks;
     e.instructions += j->lastInstructions;
     stats.runs++;
+    if (stats.on) stats.ek.NoteRun();
     stats.ran += j->lastInstructions;
     const bool abortEnded = std::exchange(e.abortEnded, false);
     if (Has(hr, kFault) && !abortEnded) {
@@ -5988,6 +6110,12 @@ unsigned jitPidTags(const FrondJit *j, uint64_t *restarts) {
 
 uint64_t jitFaultExits() { return stats.fault; }
 
+bool jitKernelStatsOn() { return stats.on; }
+void jitKernelNoteClocks(uint64_t clocks, uint32_t coreKHz) { stats.ek.NoteClocks(clocks, coreKHz); }
+int jitKernelNoteWord(const JitKernelNote &before, const JitKernelNote &after, bool waiting, bool first) {
+    return stats.ek.NoteWord(before, after, waiting, first);
+}
+void jitKernelNoteOutcome(int cls, int outcome) { stats.ek.NoteOutcome(cls, JitKernelStats::Outcome(outcome)); }
 void jitNoteAbortTaken(bool fetch) { (fetch ? stats.abortFetch : stats.abortData)++; }
 
 void jitAbortsTaken(uint64_t *data, uint64_t *fetch) {
@@ -6009,6 +6137,12 @@ void jitStoreWordStats(uint64_t *maps, uint64_t *writes, uint64_t *codeDrops) {
     *writes = stats.writes;
     *codeDrops = stats.pagesWritten;
 }
+
+uint64_t jitXscaleCeCalls() { return stats.xscaleCe; }
+uint64_t jitXscaleMsrCalls() { return stats.xscaleMsr; }
+uint64_t jitXscaleLdmCalls() { return stats.xscaleLdm; }
+uint64_t jitPidWritesInRun() { return stats.pidInRun; }
+uint64_t jitTlbFlushesInRun() { return stats.tlbInRun; }
 
 void jitKernelCalls(uint64_t *psr, uint64_t *cp15) {
     *psr = stats.psrInPlace;

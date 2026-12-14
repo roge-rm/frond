@@ -384,6 +384,8 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
     // WinCE runs its processes under FCSE PIDs; the Palm OS and Zaurus guests don't.
     if (h4350) cpuArm920SetJitFcseMva(cpu, true);
     if (h4350) cpuSetJitWordHide(cpu, true);
+    if (h4350) cpuSetDelayWide(cpu, true);
+    if (h4350) cpuSetJitXscaleKernelOps(cpu, true);
     if (spitz && gdbPort < 0) cpuSetAbortLogLimit(cpu, true);
 #if defined(__ANDROID__) && defined(__aarch64__)
     if (deviceType == DeviceType5::deviceTypeTX && socRev == 2 && gdbPort < 0)

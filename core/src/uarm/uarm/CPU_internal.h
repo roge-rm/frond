@@ -433,9 +433,14 @@ struct ArmCpu {
         const struct PollLoop *poll;    // pollMatch only: the poll loop, in place of loop
     } idleMatch[2];
     // The same for the OSCR delay loops (delay_loops.h, cpuPrvDelaySkip). cost[0] and cost[1] are the pass
-    // and load costs for costKey.
-    uint32_t delayHeads[2];
-    IdleMatch delayMatch[2];
+    // and load costs for costKey. Two heads and two matches are live, or eight of each with delayWide
+    // (cpuSetDelayWide): WinCE has the h4350 driver loop in several modules, each at its own head, and a head that
+    // drops out of delayHeads ends its runs with no skip until its block is made again.
+    static constexpr uint32_t kDelayHeads = 8, kDelayMatches = 8;
+    uint32_t delayHeads[kDelayHeads];
+    IdleMatch delayMatch[kDelayMatches];
+    bool delayWide;  // cpuSetDelayWide
+    uint32_t delayLive() const { return delayWide ? kDelayHeads : 2; }
     // The OS timer for the delay skip (cpuSetDelayTimer): OSCR's physical address, and what a load of it
     // would give with that many cycles in progress, without changing anything. False when such a load
     // would reach a match. Host binding, never saved.
@@ -522,6 +527,7 @@ struct ArmCpu {
     bool jitMixedBlockKeys;  // cpuArm920SetJitMixedBlockKeys
     bool jitFcseMva;  // cpuArm920SetJitFcseMva
     bool jitWordHide;  // cpuSetJitWordHide
+    bool jitXscaleKernelOps;  // cpuSetJitXscaleKernelOps
     // Fast: code hooks (cpuArm920SetCodeHooks). The lean path and translated code stop before these pcs and leave
     // them to the step. Host only, never saved.
     uint32_t codeHooks[ARM920_MAX_CODE_HOOKS];

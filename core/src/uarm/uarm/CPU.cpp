@@ -1340,6 +1340,16 @@ void cpuArm920SetJitFcseMva(ArmCpu *cpu, bool on) { cpu->jitFcseMva = on; }
 bool cpuArm920JitFcseMva(const ArmCpu *cpu) { return cpu->jitFcseMva; }
 void cpuSetJitWordHide(ArmCpu *cpu, bool on) { cpu->jitWordHide = on; }
 bool cpuJitWordHide(const ArmCpu *cpu) { return cpu->jitWordHide; }
+void cpuSetDelayWide(ArmCpu *cpu, bool on) { cpu->delayWide = on; }
+uint32_t cpuDelayLive(const ArmCpu *cpu) { return cpu->delayLive(); }
+void cpuSetJitXscaleKernelOps(ArmCpu *cpu, bool on) { cpu->jitXscaleKernelOps = on; }
+bool cpuJitXscaleKernelOps(const ArmCpu *cpu) {
+    static const bool on = [] {
+        const char *v = getenv("FROND_JIT_XSCALE_KERNEL_OPS");
+        return !v || strcmp(v, "0") != 0;
+    }();
+    return on && cpu->jitXscaleKernelOps;
+}
 
 bool cpuArm920UsrRegisters(const ArmCpu *cpu, uint32_t *sp, uint32_t *lr) {
     const unsigned mode = cpu->M & 31;
