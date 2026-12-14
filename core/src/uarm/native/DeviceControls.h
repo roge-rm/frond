@@ -35,7 +35,7 @@ enum class DeviceControlStyle { tx, e2, zire72, m515, iiix, tg50, zodiac, ipaq21
                                 tungstenE, zire21, zire71, treo600,
                                 tungstenC, tungstenT3, nx73v, nx80v, nz90,
                                 tungstenT5, lifeDrive, treo680, treo700p, treo755p, centro,
-                                tj25, tj27, tj37 };
+                                tj25, tj27, tj37, aximX51v };
 // Parts of a strip that can be hidden: the TG50's and h4350's keyboards and the TG50's side tab. A device with two
 // arrangements, like the Zodiac, puts its keys under the screen (below) or in panels either side of
 // it (around), and only the current arrangement's keys are shown.
@@ -930,6 +930,32 @@ inline const DeviceControlProfile& rx5915Controls() {
     };
     static const DeviceControlProfile profile{480,rx5915StripHeight,keys,std::size(keys),{252,35,100,100},24,{280,63,44,44},
                                               DeviceControlStyle::rx5915,0.1f,2,6};
+    return profile;
+}
+// Dell Axim X51v under its 480x640 LCD at 1 unit per pixel, measured from a straight-on photo:
+// 0.81 units per photo pixel across, 0.84 down to undo the photo's lean, so the keys keep their
+// real size beside the LCD. The black glass face is as wide as the LCD and runs down to
+// elliptical lower corners (75 across, 110 high) at row 205, bulging round the five-way's recess;
+// the silver body shows under it and in its corners, its own lower corners rounding off past the
+// strip's sides at row 251.
+// Calendar, Contacts, Inbox and Home are round satin keys in one straight row either side of the
+// wide satin five-way with its chrome pill centre key, which sits lower. Power is on the top
+// edge and the scroll wheel, record, Wi-Fi and hold switches on the left side; none are drawn.
+constexpr int aximX51vStripHeight=252,aximX51vFaceBottom=205,aximX51vBodyBottom=251;
+inline const DeviceControlProfile& aximX51vControls() {
+    static const DeviceButton keys[] = {
+        {keyIdHard1, {30,104,44,44}, "Calendar", DeviceControlIcon::calendarGrid, 22},
+        {keyIdHard2, {110,104,44,44}, "Contacts", DeviceControlIcon::contacts, 22},
+        {keyIdHard3, {326,104,44,44}, "Inbox", DeviceControlIcon::inbox, 22},
+        {keyIdHard4, {406,104,44,44}, "Home", DeviceControlIcon::home, 22},
+        {keyIdUp, {181,99,118,51}, "Up", DeviceControlIcon::up},
+        {keyIdDown, {181,150,118,51}, "Down", DeviceControlIcon::down},
+        {keyIdLeft, {181,99,59,102}, "Left", DeviceControlIcon::left},
+        {keyIdRight, {240,99,59,102}, "Right", DeviceControlIcon::right},
+        {keyIdSelect, {213,136,54,28}, "Select", DeviceControlIcon::select},
+    };
+    static const DeviceControlProfile profile{480,aximX51vStripHeight,keys,std::size(keys),{181,99,118,102},46,{213,136,54,28},
+                                              DeviceControlStyle::aximX51v,0.5f,1,0};
     return profile;
 }
 // Nokia Maemo tablets (770, N800, N810, N900) beside and under their 800x480 LCD, 1 unit per
@@ -2155,6 +2181,7 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         case DeviceArt::tungstenT: return tungstenTControls(false);
         case DeviceArt::tungstenT2: return tungstenTControls(true);
         case DeviceArt::hpIpaqRx5915: return rx5915Controls();
+        case DeviceArt::aximX51v: return aximX51vControls();
         case DeviceArt::nokia770: return maemoControls(MaemoModel::n770);
         case DeviceArt::nokiaN800: return maemoControls(MaemoModel::n800);
         case DeviceArt::nokiaN810: return maemoControls(MaemoModel::n810);

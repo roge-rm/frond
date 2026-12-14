@@ -5273,6 +5273,111 @@ void paintRx1950Controls(Canvas& canvas, const DeviceControlProfile& profile, in
     if(stick.lampShown) paintLedLamp(canvas,float(ox+458),10,stick.lamp,1.4f);
 }
 
+// Dell Axim X51v: the black glass face down to its rounded lower corners and the bulge round the
+// five-way, on the satin silver body, whose sides roll away darker towards its outline. Round
+// satin keys with printed icons sit in dark wells; the five-way is a wide satin pad in a dark
+// recess with a chrome pill centre key holding a dark window.
+void paintAximX51vControls(Canvas& canvas, const DeviceControlProfile& profile, int width, DeviceKeyMask pressed) {
+    const float W=width,H=profile.height;
+    const int ox=(width-profile.width)/2;
+    auto down=[&](KeyId key) {return (pressed&deviceKeyBit(key))!=0;};
+    auto shifted=[&](SDL_Rect r) {r.x+=ox;return r;};
+    const Rgb silver{198,200,204},glass{13,13,15};
+    // The body: 113-unit lower corners from 51 units past each side of the LCD.
+    const SDL_Rect bodyRect{ox-51,-300,profile.width+102,aximX51vBodyBottom+300};
+    auto body=[&](float x,float y) {return deviceRoundedDistance(bodyRect,113,x,y);};
+    // The face, with elliptical lower corners 75 across and 110 high, and the bulge round the
+    // five-way's recess, joined with a smooth minimum.
+    const float L=ox,R=ox+profile.width,B=aximX51vFaceBottom,rx=75,ry=110;
+    auto faceOutline=[&](float x,float y) {
+        const float cx=x<L+rx ? L+rx : x>R-rx ? R-rx : x,cy=B-ry;
+        if(y<=cy || cx==x)return box(x,y,L,-80,R,B);
+        const float dx=x-cx,dy=y-cy,e=ellipse(dx,dy,rx,ry);
+        return dx*dx/(rx*rx)+dy*dy/(ry*ry)>1 ? e : -e;
+    };
+    const SDL_Rect n=shifted(profile.navigator);
+    const SDL_Rect bulge{n.x-14,n.y-14,n.w+28,n.h+28};
+    auto face=[&](float x,float y) {
+        const float a=faceOutline(x,y),b=deviceRoundedDistance(bulge,profile.navigatorCorner+14,x,y),k=12;
+        const float h=clamp01(0.5f+0.5f*(b-a)/k);
+        return b+(a-b)*h-k*h*(1-h);
+    };
+    canvas.paint(0,0,W,H,[](float,float) {return 1.f;},[](float,float,Rgb) {return ipaqBackground;});
+    canvas.paint(0,0,W,H,[&](float x,float y) {return canvas.edge(body(x,y));},[&](float x,float y,Rgb) {
+        // Lit a little from above, rolling away over the last 22 units to the outline.
+        const float roll=clamp01(1+body(x,y)/22);
+        Rgb c=mix(silver*1.03f,silver*0.93f,clamp01(y/H))+Rgb{2.5f,2.5f,2.5f}*speckle(x,y);
+        c=c*(1-0.4f*std::pow(roll,2.f));
+        // A faint lit line where the lower edge turns under.
+        return mix(c,silver*1.05f,canvas.edge(std::fabs(body(x,y)+3)-0.7f)*0.3f);
+    });
+    // A dark seam round the face, then the glass with a soft lit rim along its lower edge.
+    canvas.paint(0,0,W,H,[&](float x,float y) {return canvas.edge(face(x,y)-1.2f);},[](float,float,Rgb) {return Rgb{40,38,40};});
+    canvas.paint(0,0,W,H,[&](float x,float y) {return canvas.edge(face(x,y));},[&](float x,float y,Rgb) {
+        return glass+Rgb{1,1,1}*speckle(x,y);
+    });
+    canvas.paint(0,60,W,H,[&](float x,float y) {
+        return canvas.edge(std::fabs(face(x,y)+1.6f)-0.5f)*0.45f*clamp01((y-120)/50);
+    },[](float,float,Rgb) {return Rgb{92,92,98};});
+    // The LCD's lower edge.
+    canvas.paint(0,0,W,3,[&](float,float y) {return canvas.edge(y-1.f)*0.8f;},[](float,float,Rgb) {return Rgb{4,4,5};});
+
+    const SilverKeyLook keys{Rgb{44,45,49},Rgb{214,215,219},Rgb{164,166,171},Rgb{12,12,13},Rgb{150,152,158},
+                             Rgb{70,72,78},Rgb{62,64,70},3,0.68f,0.12f};
+    for(size_t i=0;i<profile.count;++i) {
+        const auto& b=profile.buttons[i];
+        if(deviceNavigatorButton(profile,b))continue;
+        paintSilverKey(canvas,shifted(b.bounds),b.corner,down(b.key),b.icon,1.25f,keys);
+    }
+
+    // The five-way's recess: a dark ring with a lit lower lip.
+    const float corner=profile.navigatorCorner,cx=n.x+n.w*0.5f,cy=n.y+n.h*0.5f;
+    auto dn=[&](float x,float y) {return deviceRoundedDistance(n,corner,x,y);};
+    const float x0=n.x-10,y0=n.y-10,x1=n.x+n.w+10,y1=n.y+n.h+12;
+    canvas.paint(x0,y0,x1,y1,[&](float x,float y) {return canvas.edge(dn(x,y)-6);},
+                 [&](float,float y,Rgb) {return mix(Rgb{30,30,34},Rgb{48,48,53},clamp01((y-n.y)/n.h));});
+    canvas.paint(x0,y0,x1,y1,[&](float x,float y) {
+        return canvas.edge(std::fabs(dn(x,y)-6.6f)-0.6f)*clamp01((y-cy)/(n.h*0.5f))*0.7f;
+    },[](float,float,Rgb) {return Rgb{150,152,158};});
+    // The pad: satin silver, lit from above and dished gently towards the centre key, darkening
+    // into the recess; a held side sinks and darkens.
+    canvas.paint(x0,y0,x1,y1,[&](float x,float y) {return canvas.edge(dn(x,y));},[&](float x,float y,Rgb) {
+        const float t=clamp01((y-n.y)/n.h),held=navigatorHeld(n,x,y,pressed);
+        Rgb c=mix(Rgb{218,219,223},Rgb{160,162,167},std::pow(t,0.9f))+Rgb{2,2,2}*speckle(x,y);
+        const float r=std::hypot((x-cx)/(n.w*0.5f),(y-cy)/(n.h*0.5f));
+        c=c*(1-0.08f*std::exp(-std::pow((r-0.55f)/0.18f,2.f))*(0.7f-0.3f*clamp01((y-cy)/(n.h*0.3f)+0.5f)));
+        c=mix(c*0.7f,c,clamp01(-dn(x,y)/3));
+        return c*(1-0.3f*held);
+    });
+    canvas.paint(x0,y0,x1,y1,[&](float x,float y) {
+        return canvas.edge(std::fabs(dn(x,y)+1.3f)-0.45f)*0.6f*clamp01((cy-y)/(n.h*0.4f))*(1-navigatorHeld(n,x,y,pressed));
+    },[](float,float,Rgb) {return Rgb{250,251,253};});
+    // The centre key: a chrome pill in a dark groove with a dark glass window along its middle.
+    const SDL_Rect sel=shifted(profile.select);
+    const bool held=down(keyIdSelect);
+    const float sink=held ? 0.7f : 0,sr=sel.h*0.5f;
+    auto ds=[&](float x,float y) {return deviceRoundedDistance(sel,sr,x,y);};
+    canvas.paint(sel.x-4,sel.y-4,sel.x+sel.w+4,sel.y+sel.h+5,[&](float x,float y) {return canvas.edge(ds(x,y)-2);},
+                 [](float,float,Rgb) {return Rgb{58,58,64};});
+    canvas.paint(sel.x-4,sel.y-4,sel.x+sel.w+4,sel.y+sel.h+5,[&](float x,float y) {return canvas.edge(ds(x,y-sink));},
+                 [&](float,float y,Rgb) {
+        const float t=clamp01((y-sel.y-sink)/sel.h);
+        Rgb c=t<0.3f ? mix(Rgb{246,247,250},Rgb{150,154,162},t/0.3f)
+            : t<0.7f ? mix(Rgb{150,154,162},Rgb{96,100,108},(t-0.3f)/0.4f)
+                     : mix(Rgb{96,100,108},Rgb{226,229,235},(t-0.7f)/0.3f);
+        return held ? c*0.6f : c;
+    });
+    const SDL_Rect slot{sel.x+9,sel.y+9,sel.w-18,sel.h-18};
+    auto dw=[&](float x,float y) {return deviceRoundedDistance(slot,slot.h*0.5f,x,y-sink);};
+    canvas.paint(slot.x-2,slot.y-2,slot.x+slot.w+2,slot.y+slot.h+3,[&](float x,float y) {return canvas.edge(dw(x,y));},
+                 [&](float x,float y,Rgb) {
+        Rgb c=mix(Rgb{22,22,26},Rgb{58,60,66},clamp01((y-slot.y-sink)/slot.h));
+        const float r=std::hypot((x-slot.x-slot.w*0.5f)/(slot.w*0.4f),(y-slot.y-sink-slot.h*0.3f)/(slot.h*0.25f));
+        c=mix(c,Rgb{120,122,130},clamp01(1-r)*0.5f);
+        return held ? c*0.7f : c;
+    });
+}
+
 // HP iPAQ rx5915 in portrait: the satin silver face as one moulded piece, rolling away darker
 // along the sides and the lower edge to rounded lower corners. The darker band down the left edge
 // ends level with the screen's lower edge, so it isn't in the strip. Start and OK are thin upright
@@ -10437,6 +10542,7 @@ void drawDeviceControls(SDL_Renderer* renderer, const DeviceControlProfile& prof
                                    tungstenTLooks[profile.style==DeviceControlStyle::tungstenT2 ? 1 : 0]);
             break;
         case DeviceControlStyle::rx5915: paintRx5915Controls(canvas,profile,width*u,pressed);break;
+        case DeviceControlStyle::aximX51v: paintAximX51vControls(canvas,profile,width*u,pressed);break;
         case DeviceControlStyle::nokia770:
         case DeviceControlStyle::nokiaN800:
         case DeviceControlStyle::nokiaN810:
