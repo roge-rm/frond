@@ -1590,8 +1590,8 @@ struct Env final : public A32::UserCallbacks {
         byHost.erase(it);
     }
 
-    // XScale: CheckPage suspends and parks the running slot's unmapped pages as on the ARM920T. FROND_JIT_XSCALE_RUN_SUSPEND=0
-    // drops them instead.
+    // XScale with word hide (cpuSetJitWordHide): CheckPage suspends and parks the running slot's unmapped pages as on
+    // the ARM920T. FROND_JIT_XSCALE_RUN_SUSPEND=0 drops them instead.
     static bool XscaleRunSuspendOn() {
         static const bool on = KeepEnv("FROND_JIT_XSCALE_RUN_SUSPEND", true);
         return on;
@@ -1607,7 +1607,7 @@ struct Env final : public A32::UserCallbacks {
         stats.mapPagesChecked++;
         uint32_t access;
         // ARM920T and XScale under the FCSE: the walk that gave the page its mapping, for Park.
-        const bool runSuspend = arm920 || (xscaleFcse && XscaleRunSuspendOn());
+        const bool runSuspend = arm920 || (xscaleFcse && cpuJitWordHide(cpu) && XscaleRunSuspendOn());
         const bool parkable =
             runSuspend && fcse && !lineBound && !c.suspended && c.walk.n && c.walk.n != 0xff;
         MmuCodeWalkMemo before;
@@ -5658,6 +5658,8 @@ bool jitCodeWritten(FrondJit *j, uint8_t *hostPage, uint32_t offset, uint32_t si
 
 void jitTableWordsWritten(FrondJit *j, uint32_t pa, uint32_t size, const void *data) {
     if (!j->xscaleFcse) return;
+    // The stored word only on machines with word hide (the h4350); the others see every table store as a change.
+    if (!cpuJitWordHide(j->cpu)) data = nullptr;
     jitPrvEach(j, [&](Env &e) {
         e.TableWordsWritten(pa >> 12, pa & 0xfffu, size, data);
         e.KeepWordsWritten(pa >> 12, pa & 0xfffu, size, data);
