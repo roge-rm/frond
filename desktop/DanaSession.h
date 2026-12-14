@@ -42,6 +42,12 @@ inline Header inspect(const QString& path) {
     auto lines=QString::fromUtf8(manifest).split('\n');
     if (lines.last().isEmpty()) lines.removeLast();
     if (lines.size()<2 || lines.size()>3 || lines[0]!=(out.portable?"frond-portable-sd 3":"frond-linked-sd 3")) return out;
+    out.offset = file.pos();
+    const auto machine = file.read(40);
+    if (machine.size() != 40 || u32(machine, 0) != 0x19800819u || u32(machine, 4) < 6) return out;
+    const auto name = machine.mid(8, 32).split('\0').first();
+    const auto* profile = deviceProfileNamed5(name.constData());
+    if (!linkedCards(name) || !file.seek(out.offset)) return out;
     QSet<QString> seenSlots, keys, serials;
     bool outside=false;
     const QRegularExpression word(QStringLiteral("\"(?:[^\"\\\\]|\\\\.)*\"|[^\\s]+"));
@@ -71,22 +77,20 @@ inline Header inspect(const QString& path) {
         const auto protocol=fields[out.portable?9:11];
         const auto bytes=fields[5].toULongLong(&ok);
         // The core checks a stick's size and header when it loads.
-        if (!ok || (protocol!="sd" && protocol!="mmc") || (stick && !bytes) ||
-            (!stick && !deviceProfileCardSizeValid5(deviceTypeDana,DeviceCardSlot5(id=="0"?0:2),
-                protocol=="mmc"?DeviceCardFamily5::legacyMmc:DeviceCardFamily5::sdsc,bytes))) return out;
+        if (!ok || (protocol != "sd" && protocol != "mmc" && protocol != "pc-card") ||
+            (stick && (protocol != "sd" || !bytes))) return out;
+        const auto family = protocol == "pc-card" ? DeviceCardFamily5::ata :
+                            protocol == "mmc" ? DeviceCardFamily5::legacyMmc : DeviceCardFamily5::sdsc;
+        if (!stick && !deviceProfileCardSizeValid5(profile->deviceType, DeviceCardSlot5(id == "0" ? 0 : 2), family, bytes))
+            return out;
         for (int n : out.portable?QList<int>{8}:QList<int>{8,9,10,12}) {
             fields[n].toULongLong(&ok); if (!ok || fields[n].startsWith('-')) return out;
         }
     }
-    out.offset=file.pos();
     quint32 checksum=2166136261u;
     while (!file.atEnd()) { const auto bytes=file.read(65536); if (bytes.isEmpty()) return out; checksum=hash(bytes,checksum); }
-    if (checksum!=u32(descriptor,4) || !file.seek(out.offset)) return out;
-    const auto machine=file.read(40);
-    // The newest version is left to frondSessions::openable, which knows it.
-    if (machine.size()!=40 || u32(machine,0)!=0x19800819u || u32(machine,4)<6 ||
-        !linkedCards(machine.mid(8,32).split('\0').first())) return out;
-    out.device=QString::fromLatin1(machine.mid(8,32).split('\0').first());
+    if (checksum!=u32(descriptor,4)) return out;
+    out.device=QString::fromLatin1(name);
     out.version=u32(machine,4); out.valid=true;
     out.independent=out.portable || outside;
     return out;

@@ -74,7 +74,7 @@ object RunningSheets {
     // `n` is the slot: 1 for the second SD slot. `oldPlace`: a frond-68k card not in Cards yet,
     // which doesn't open in Files. `unlinkable`: the slot is linked to a card, in or out.
     fun cardRows(device: Device, state: SdCard.State, linked: Boolean, linkedFree: Boolean, n: Int = 0, oldPlace: Boolean = false, unlinkable: Boolean = false): List<CardRow> {
-        val cf = device.compactFlash && n == 1
+        val cf = device.separateCompactFlash && n == 1
         if (!cf && (!device.cardSupported || !Cards.hasSlot(device, n))) return emptyList()
         if (state == SdCard.State.PALM_WIFI) return listOf(CardRow.SLOT, CardRow.EJECT_PALM_WIFI)
         val rows = mutableListOf(CardRow.SLOT)
@@ -115,7 +115,7 @@ object RunningSheets {
 
     // ---- Display and audio ----
 
-    enum class DisplayRow { SIZE, SMOOTH, CONTRAST, SCREEN_ONLY, SHOW_KEYBOARD, JOG, SPEED, CAMERA, PSION_CASE }
+    enum class DisplayRow { SIZE, SMOOTH, CONTRAST, SCREEN_ONLY, SHOW_KEYBOARD, JOG, SPEED, CAMERA, PSION_CASE, SWIVEL }
     enum class AudioRow { SOUND, HEADPHONES, MICROPHONE, AUDIO_PREVIEW, RUMBLE, RECORD_KEY }
 
     // The groups of the settings sheet, in the desktop's order. Game controller is where the controller keys are set.
@@ -138,6 +138,7 @@ object RunningSheets {
         if (device.jogControls) rows += DisplayRow.JOG
         rows += DisplayRow.SPEED
         // A Springboard machine shows the row while an Eyemodule2 is fitted.
+        if (device.id == "sony-clie-nr70" || device.id == "sony-clie-nr70v") rows += DisplayRow.SWIVEL
         if (device.camera || device.springboard || (device.clieHhe && device.has(Device.CAMERA))) rows += DisplayRow.CAMERA
         if (device.epoc && !device.geofox && !device.netPad) rows += DisplayRow.PSION_CASE
         return rows

@@ -46,13 +46,17 @@ void GsmModem::SetPower(bool enabled, uint64_t now) {
     readyAt = enabled && (protocol == Protocol::broadcom || protocol == Protocol::wavecom)
                   ? now + 1'000'000'000 : 0;
     startup = Startup::None;
-    if (trace) std::fprintf(stderr, "%s GSM power %u\n",
-                            protocol == Protocol::deviceEmulator ? "Device Emulator" : "Treo", enabled);
+    if (trace) std::fprintf(stderr, "%s GSM power %u\n", protocol == Protocol::deviceEmulator ? "Device Emulator" :
+                            protocol == Protocol::tiPmux ? "Tungsten W" : "Treo", enabled);
     HangUp();
     EndCall(true);
     mux.Reset();
     caif.Reset();
     wavecomPacket.clear();
+    pmuxPacket.clear();
+    pmuxReady.fill(true);
+    for (auto& waiting : pmuxWaiting) waiting.clear();
+    tiSmsService = 3;
     caifChannel = 0;
     smsLength.fill(0);
     nextPeerPoll = nextMessagePoll = 0;
@@ -109,6 +113,8 @@ void GsmModem::Receive(uint8_t byte, uint64_t now) {
         if (auto frame = caif.Receive(byte)) CaifPacket(*frame, now);
     } else if (protocol == Protocol::wavecom && multiplexed) {
         ReceiveWavecom(byte, now);
+    } else if (protocol == Protocol::tiPmux && multiplexed) {
+        ReceivePmux(byte, now);
     } else if (RawData()) {
         ppp->FromModem(&byte, 1, now);
     } else if (multiplexed) {
@@ -175,14 +181,88 @@ void GsmModem::Service(uint64_t now) {
         ppp->Service(now);
         nextNetworkPoll = now + 10'000'000;
     }
-    uint8_t bytes[maxPayload];
+    uint8_t bytes[pmuxPayload];
     // Backpressure the modem's PPP output until the UART has drained.
-    if (out.size() < 1024) {
+    if (out.size() < 1024 && (protocol != Protocol::tiPmux || pmuxReady[dataChannel])) {
         const auto size = ppp->ToModem(bytes, PayloadLimit(), now);
         if (!size) return;
         if (RawData() && multiplexed) SendWavecom(0xdd, bytes, size);
         else if (RawData()) out.insert(out.end(), bytes, bytes + size);
         else Send(dataChannel, Cmux::uih, bytes, size, false);
+    }
+}
+
+// TI PMUX counts every byte except the channel byte.
+void GsmModem::SendPmux(unsigned channel, uint8_t type, bool ready, const uint8_t* bytes, size_t size) {
+    const auto length = size + 5;
+    out.insert(out.end(), {uint8_t(channel), type, uint8_t(ready),
+                           uint8_t(length >> 8), uint8_t(length)});
+    if (size) out.insert(out.end(), bytes, bytes + size);
+    out.push_back(0xa5);
+}
+
+void GsmModem::FlushPmux(unsigned channel) {
+    auto& waiting = pmuxWaiting[channel];
+    for (size_t sent = 0; sent < waiting.size(); sent += pmuxPayload)
+        SendPmux(channel, 0, true, waiting.data() + sent, std::min<size_t>(waiting.size() - sent, pmuxPayload));
+    waiting.clear();
+}
+
+void GsmModem::ReceivePmux(uint8_t byte, uint64_t now) {
+    pmuxPacket.push_back(byte);
+    if (pmuxPacket.size() < 5) return;
+    const unsigned channel = pmuxPacket[0];
+    const uint8_t type = pmuxPacket[1];
+    const unsigned length = (unsigned(pmuxPacket[3]) << 8) | pmuxPacket[4];
+    if (channel > 2 || type > 5 || pmuxPacket[2] > 1 || length < 5 || length > pmuxPayload + 5) {
+        pmuxPacket.clear();
+        return;
+    }
+    if (pmuxPacket.size() < length + 1) return;
+    auto frame = std::move(pmuxPacket);
+    pmuxPacket.clear();
+    if (byte != 0xa5) return;
+    if (trace) std::fprintf(stderr, "Tungsten W PMUX ch %u type %u flow %u len %u\n",
+                            channel, type, frame[2], length - 5);
+    if (channel == 0) {
+        if (type == 1) {
+            HangUp();
+            for (unsigned i = 1; i <= 2; ++i) {
+                open[i] = false;
+                pmuxWaiting[i].clear();
+                lines[i].clear();
+                smsLength[i] = 0;
+            }
+            SendPmux(0, 2, false, nullptr, 0);
+        }
+        return;
+    }
+    pmuxReady[channel] = frame[2] != 0;
+    if (pmuxReady[channel] && type != 2 && type != 5) FlushPmux(channel);
+    switch (type) {
+        case 0:
+            open[channel] = true;
+            if (channel == dataChannel) ppp->FromModem(frame.data() + 5, length - 5, now);
+            else for (unsigned i = 5; i < length; ++i) AtByte(channel, frame[i], now);
+            break;
+        case 1:
+            open[channel] = true;
+            SendPmux(channel, 1, true, nullptr, 0);
+            break;
+        case 3:
+        case 4:
+            break;
+        case 5:
+            if (channel != 1) break;
+            [[fallthrough]];
+        case 2:
+            if (channel == dataChannel) HangUp();
+            open[channel] = false;
+            lines[channel].clear();
+            smsLength[channel] = 0;
+            pmuxWaiting[channel].clear();
+            SendPmux(channel, 2, false, nullptr, 0);
+            break;
     }
 }
 
@@ -276,6 +356,20 @@ void GsmModem::Send(unsigned channel, uint8_t control, const uint8_t* payload, s
             std::vector<uint8_t> data(1, 0);
             data.insert(data.end(), payload, payload + size);
             SendCaif(uint8_t(channel | 0x80), data.data(), data.size());
+        }
+        return;
+    }
+    if (protocol == Protocol::tiPmux) {
+        if (control == Cmux::uih) {
+            if (pmuxReady[channel]) SendPmux(channel, 0, true, payload, size);
+            else {
+                auto& waiting = pmuxWaiting[channel];
+                if (waiting.size() + size <= pmuxQueueLimit)
+                    waiting.insert(waiting.end(), payload, payload + size);
+            }
+        } else if ((control & ~0x10) == Cmux::disc) {
+            pmuxWaiting[channel].clear();
+            SendPmux(channel, 2, false, nullptr, 0);
         }
         return;
     }
@@ -377,7 +471,7 @@ void GsmModem::Control(const CmuxFrame& frame) {
 void GsmModem::AtByte(unsigned channel, uint8_t byte, uint64_t now) {
     auto& line = lines[channel];
     if (smsLength[channel]) {
-        SmsByte(channel, byte);
+        SmsByte(channel, byte, now);
         return;
     }
     if (byte == '\n') return;
@@ -443,6 +537,25 @@ bool GsmModem::ApplySetting(std::string_view command) {
         else phoneBook = "FD";
         return true;
     }
+    if (protocol == Protocol::tiPmux &&
+        (command == "+CNMI=2,2,0,1,0" || command == "+CNMI=2,1,0,1,0")) {
+        smsDirect = command[8] == '2';
+        return true;
+    }
+    if (protocol == Protocol::tiPmux && StartsWith(command, "+CGSMS=") && command.size() == 8 &&
+        command.back() >= '0' && command.back() <= '3') {
+        tiSmsService = command.back() - '0';
+        return true;
+    }
+    if (protocol == Protocol::tiPmux && command == "+CGREG=3") {
+        packetRegistrationMode = 3;
+        return true;
+    }
+    if (protocol == Protocol::tiPmux &&
+        (StartsWith(command, "+CGQREQ=1,") || StartsWith(command, "+CGQMIN=1,") ||
+         StartsWith(command, "+CCLK=\"") || command == "+CRC=1" || command == "+CLIR=0" || command == "+CMER=3,0,0,2,0" ||
+         command == "+CCCN=1" || command == "+CGEREP=1,0" || command == "+CBST=0,0,1"))
+        return true;
     if (protocol == Protocol::deviceEmulator) {
         if (command == "+CNMI=2,2,0,1,0") {
             smsDirect = true;
@@ -479,9 +592,25 @@ bool GsmModem::ApplySetting(std::string_view command) {
            command == "+CMGF=0";
 }
 
+std::string GsmModem::TiPacketRegistration(bool query) const {
+    std::string reply = "+CGREG: ";
+    if (query) reply += std::to_string(packetRegistrationMode) + ",";
+    reply += registered ? "1" : "0";
+    if (registered && packetRegistrationMode >= 2) reply += ",\"0001\",\"0001\"";
+    if (packetRegistrationMode == 3) reply += dataChannel ? ",1" : ",0";
+    return reply;
+}
+
+void GsmModem::NotifyTiRegistration(unsigned channel) {
+    if (registrationMode) Text(channel, registered ? "\r\n+CREG: 1,\"0001\",\"0001\"\r\n"
+                                                   : "\r\n+CREG: 0\r\n");
+    if (packetRegistrationMode) Text(channel, "\r\n" + TiPacketRegistration(false) + "\r\n");
+}
+
 void GsmModem::AtCommand(unsigned channel, std::string_view command, uint64_t now) {
-    if (trace) std::fprintf(stderr, protocol == Protocol::deviceEmulator ?
-                            "Device Emulator GSM AT channel %u: %.*s\n" : "Treo GSM AT dlci %u: %.*s\n",
+    if (trace) std::fprintf(stderr, protocol == Protocol::deviceEmulator ? "Device Emulator GSM AT channel %u: %.*s\n" :
+                            protocol == Protocol::tiPmux ? "Tungsten W GSM AT channel %u: %.*s\n" :
+                            "Treo GSM AT dlci %u: %.*s\n",
                             channel, static_cast<int>(command.size()), command.data());
     const auto first = command.find_first_not_of(' ');
     if (first == command.npos) return;
@@ -615,8 +744,53 @@ void GsmModem::AtCommand(unsigned channel, std::string_view command, uint64_t no
         return;
     }
     const bool netPad = protocol == Protocol::netPad;
-    const bool packetContext = netPad || protocol == Protocol::wavecom;
-    if (netPad && command == "+CMUX=?" && !multiplexed) {
+    const bool ti = protocol == Protocol::tiPmux;
+    const bool packetContext = netPad || protocol == Protocol::wavecom || ti;
+    if (ti && command == "%PMUX=1" && !multiplexed) {
+        // MuxMgr compares the full echo and result before sending a frame.
+        Text(channel, "AT%PMUX=1\r\r\nOK\r\n");
+        multiplexed = true;
+        open[0] = true;
+        statusChannel = 2;
+    } else if (ti && (command == "E0V1;+CMEE=1;%RST=1" || command == "E0V1;+CMEE=1")) {
+        echo = false;
+        Result(channel);
+    } else if (ti && command == "%NRG?") {
+        Result(channel, registered ? "%NRG: 0,0,0" : "%NRG: 0,0,2");
+    } else if (ti && command == "+CGREG?") {
+        Result(channel, TiPacketRegistration(true));
+    } else if (ti && command == "+CGQREQ?") {
+        Result(channel, "+CGQREQ: 1,0,0,0,0,0");
+    } else if (ti && command == "+CGQMIN?") {
+        Result(channel, "+CGQMIN: 1,0,0,0,0,0");
+    } else if (ti && command == "+CGSMS?") {
+        Result(channel, "+CGSMS: " + std::to_string(tiSmsService));
+    } else if (ti && command == "+CGSMS=?") {
+        Result(channel, "+CGSMS: (0-3)");
+    } else if (ti && command == "+CLVL?") {
+        Result(channel, "+CLVL: 5");
+    } else if (ti && command == "+CMUT?") {
+        Result(channel, muted ? "+CMUT: 1" : "+CMUT: 0");
+    } else if (ti && command == "+CCFC=0,2,,,1") {
+        Result(channel, "+CCFC: 0,1");
+    } else if (ti && command == "+CNUM") {
+        Result(channel, "+CNUM: ,\"" + std::string(LocalNumber()) + "\",145");
+    } else if (ti && StartsWith(command, "%SATC=1,")) {
+        // The terminal profile is accepted. The virtual SIM has no proactive commands.
+        Result(channel);
+    } else if (ti && StartsWith(command, "%SAT")) {
+        Text(channel, "\r\nERROR\r\n");
+    } else if (ti && (StartsWith(command, "%RST=") || StartsWith(command, "%NRG=") ||
+                      StartsWith(command, "%SLCK=") || StartsWith(command, "%SNCNT=") ||
+                      StartsWith(command, "%CGDQOS="))) {
+        Result(channel);
+    } else if (ti && (command == "+COPS=0" || command == "+COPS=0,2")) {
+        registered = functionality == 1 && simInserted;
+        if (command == "+COPS=0,2") operatorFormat = 2;
+        statusChannel = channel;
+        Result(channel);
+        NotifyTiRegistration(channel);
+    } else if (netPad && command == "+CMUX=?" && !multiplexed) {
         Result(channel, "+CMUX: (0),(0),(5),(20),(10),(3),(30),(10),(2)");
     } else if (!multiplexed && command == (netPad ? "+CMUX=0,0,5,20,10,3,30,10,2" :
                                                      "+CMUX=0,0,5,31,10,3,30,10")) {
@@ -640,7 +814,7 @@ void GsmModem::AtCommand(unsigned channel, std::string_view command, uint64_t no
         if (functionality == 1) {
             // BCM reports emergency mode, AT readiness and SIM insertion separately.
             statusChannel = channel;
-            if (netPad || protocol == Protocol::wavecom) {
+            if (netPad || protocol == Protocol::wavecom || ti) {
                 registered = simInserted;
             } else {
                 startup = protocol == Protocol::deviceEmulator ? Startup::Registered : Startup::ModuleReady;
@@ -654,6 +828,7 @@ void GsmModem::AtCommand(unsigned channel, std::string_view command, uint64_t no
             EndCall(true);
         }
         Result(channel);
+        if (ti && functionality == 1) NotifyTiRegistration(channel);
         if (protocol == Protocol::wavecom && functionality == 1) {
             Text(channel, "\r\n+WIND: 4\r\n");
             if (registered && registrationMode) Text(channel, "\r\n+CREG: 1\r\n");
@@ -703,6 +878,12 @@ void GsmModem::AtCommand(unsigned channel, std::string_view command, uint64_t no
         Result(channel, "+CMGF: 0");
     } else if (command == "+CNMI?") {
         Result(channel, smsDirect ? "+CNMI: 2,2,0,0,0" : "+CNMI: 2,0,0,0,0");
+    } else if (ti && command == "+CPMS=?") {
+        Result(channel, "+CPMS: (\"SM\"),(\"SM\"),(\"SM\")");
+    } else if (ti && command == "+CPMS=\"SM\"") {
+        const auto used = std::count_if(inbox.begin(), inbox.end(), [](const auto& pdu) { return !pdu.empty(); });
+        const auto storage = std::to_string(used) + ",20";
+        Result(channel, "+CPMS: " + storage + "," + storage + "," + storage);
     } else if (command == "+CPMS?" || command == "+CPMS=\"SM\",\"SM\",\"SM\"") {
         const auto used = std::count_if(inbox.begin(), inbox.end(), [](const auto& pdu) { return !pdu.empty(); });
         const auto storage = "\"SM\"," + std::to_string(used) + ",20";
@@ -729,7 +910,9 @@ void GsmModem::AtCommand(unsigned channel, std::string_view command, uint64_t no
         Result(channel);
     } else if (packetContext && command == "+CGACT?") {
         Result(channel, dataChannel ? "+CGACT: 1,1" : "+CGACT: 1,0");
-    } else if (packetContext && command == "+CGACT=0,1") {
+    } else if (ti && command == "+CGPADDR=1") {
+        Result(channel, dataChannel ? "+CGPADDR: 1,10.0.2.15" : "+CGPADDR: 1,0.0.0.0");
+    } else if (packetContext && (command == "+CGACT=0,1" || (ti && command == "+CGACT=0"))) {
         HangUp();
         Result(channel);
     } else if (command == "+CGDCONT?") {
@@ -759,6 +942,8 @@ void GsmModem::AtCommand(unsigned channel, std::string_view command, uint64_t no
         WavecomCarrier(true);
         ppp->Answer(now);
         nextNetworkPoll = now;
+        if (ti && packetRegistrationMode == 3 && statusChannel != channel)
+            Text(statusChannel, "\r\n" + TiPacketRegistration(false) + "\r\n");
     } else if (CallCommand(channel, command, now)) {
         return;
     } else if (command == "H" || command == "H0") {
@@ -793,6 +978,13 @@ std::string_view GsmModem::LocalNumber() const {
     return link ? link->Line() : VirtualSim::number;
 }
 
+std::string GsmModem::IncomingSmsHex(const std::vector<uint8_t>& pdu) const {
+    auto hex = SmsHex(pdu);
+    // The stock TI decoder skips two bytes for an empty SMSC, even when the PDU has only one.
+    if (protocol == Protocol::tiPmux) hex.replace(0, 2, "07912120550501F0");  // +12025550100
+    return hex;
+}
+
 bool GsmModem::SmsCommand(unsigned channel, std::string_view command) {
     if (StartsWith(command, "+CMGS=")) {
         const auto length = Number(command.substr(6));
@@ -804,6 +996,16 @@ bool GsmModem::SmsCommand(unsigned channel, std::string_view command) {
         }
         return true;
     }
+    if (protocol == Protocol::tiPmux && (command == "+CMGL=0" || command == "+CMGL=4")) {
+        for (size_t i = 0; i < inbox.size(); ++i) {
+            const auto& pdu = inbox[i];
+            if (!pdu.empty())
+                Text(channel, "\r\n+CMGL: " + std::to_string(i + 1) + ",0,," + std::to_string(pdu.size() - 1) +
+                              "\r\n" + IncomingSmsHex(pdu) + "\r\n");
+        }
+        Result(channel);
+        return true;
+    }
     const bool read = StartsWith(command, "+CMGR=");
     if (!read && !StartsWith(command, "+CMGD=")) return false;
     const auto index = Number(command.substr(6));
@@ -813,7 +1015,7 @@ bool GsmModem::SmsCommand(unsigned channel, std::string_view command) {
     }
     auto& pdu = inbox[index - 1];
     if (read) {
-        Result(channel, "+CMGR: 0,," + std::to_string(pdu.size() - 1) + "\r\n" + SmsHex(pdu));
+        Result(channel, "+CMGR: 0,," + std::to_string(pdu.size() - 1) + "\r\n" + IncomingSmsHex(pdu));
     } else {
         pdu.clear();
         Result(channel);
@@ -821,7 +1023,7 @@ bool GsmModem::SmsCommand(unsigned channel, std::string_view command) {
     return true;
 }
 
-void GsmModem::SmsByte(unsigned channel, uint8_t byte) {
+void GsmModem::SmsByte(unsigned channel, uint8_t byte, uint64_t now) {
     auto& text = lines[channel];
     if (byte == 0x1a) {
         const auto sms = MakeSmsDeliver(text, smsLength[channel], LocalNumber());
@@ -834,6 +1036,8 @@ void GsmModem::SmsByte(unsigned channel, uint8_t byte) {
             (route == RouteResult::UnknownNumber && sms && link && MatchesNumber(sms->destination, link->PeerLine()) &&
              link->Send(CellularSignal::Sms, sms->deliver))) {
             Result(channel, "+CMGS: " + std::to_string(messageReference++ & 0xff));
+            // Give the submission reply time to drain before an immediate local echo.
+            if (protocol == Protocol::tiPmux) nextPeerPoll = now + 250'000'000;
         } else {
             Text(channel, "\r\n+CMS ERROR: 330\r\n");
         }
@@ -887,14 +1091,15 @@ bool GsmModem::CanAcceptSms(const std::vector<uint8_t>& pdu) const {
 
 bool GsmModem::PollMessage(const CellularPacket& packet, uint64_t now) {
     if (trace && packet.signal != CellularSignal::Voice)
-        std::fprintf(stderr, "%s GSM peer event %u\n", protocol == Protocol::deviceEmulator ? "Device Emulator" : "Treo",
+        std::fprintf(stderr, "%s GSM peer event %u\n", protocol == Protocol::deviceEmulator ? "Device Emulator" :
+                     protocol == Protocol::tiPmux ? "Tungsten W" : "Treo",
                      static_cast<unsigned>(packet.signal));
     switch (packet.signal) {
         case CellularSignal::Sms: {
             if (!CanAcceptSms(packet.data)) return false;
             if (smsDirect) {
                 Text(statusChannel, "\r\n+CMT: ," + std::to_string(packet.data.size() - 1) +
-                                     "\r\n" + SmsHex(packet.data) + "\r\n");
+                                     "\r\n" + IncomingSmsHex(packet.data) + "\r\n");
             } else {
                 const auto slot = std::find_if(inbox.begin(), inbox.end(), [](const auto& pdu) { return pdu.empty(); });
                 if (slot == inbox.end()) return false;

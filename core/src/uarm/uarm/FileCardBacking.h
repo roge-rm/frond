@@ -370,7 +370,9 @@ class FileCardBacking : public CardBacking {
     bool Commit() override {
         if (ReaderHeld()) return false;
         if (!impl_->flushWorking()) return false;
-        if (impl_->working != impl_->root && !impl_->freeze(impl_->working.get())) return false;
+        // A rollback pin can fork an uncommitted generation. Seal its parents before publishing.
+        for (auto* gen = impl_->working.get(); gen && !gen->durable; gen = gen->parent.get())
+            if (!impl_->freeze(gen)) return false;
         // Compaction must succeed before publishing a chain the loader cannot open.
         if (!impl_->reloadable(impl_->working.get())) return impl_->compact();
         if (!impl_->publishRoot(impl_->working)) return false;

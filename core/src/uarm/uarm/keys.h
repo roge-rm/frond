@@ -64,11 +64,15 @@ enum KeyId {
     // The Treo 180, 180g, 270 and 300 flip lid as drawn closed: a press opens it.
     keyIdLid = keyIdVolumeDown + 1,
     keyIdAntenna,
+    keyIdRedwoodSwivel,
+    keyIdCameraRotate,
+    keyIdCapture,
     keyIdGeofoxKeyboard = keyIdKeyboard + 7 * 11,
     keyIdSiboKeyboard = keyIdGeofoxKeyboard + 8 * 12,
     keyIdAsic2Keyboard = keyIdSiboKeyboard + 8 * 11,
     keyIdSeries7Keyboard = keyIdAsic2Keyboard + 10 * 8,
-    keyIdCount = keyIdSeries7Keyboard + 8 * 8 + 1
+    keyIdTungstenWKeyboard = keyIdSeries7Keyboard + 8 * 8 + 1,
+    keyIdCount = keyIdTungstenWKeyboard + 48
 };
 
 // Microsoft Device Emulator keys: soft keys 0 and 1, Talk and End 2 and 3,
@@ -85,6 +89,13 @@ constexpr int treoKeyCount = 36;
 // TG50 keyboard key at drive line 2-7 and column 0-6 of the ROM's keyboard code table; column c
 // reads sense bit (c == 0 ? 1 : c == 1 ? 0 : c). Column 0 holds the modifiers and Tab.
 constexpr KeyId tg50Key(int drive, int column) { return KeyId(keyIdKeyboard + (drive - 2) * 7 + column); }
+
+// AtlantiC keyboard matrix in the order the stock ROM strobes it.
+constexpr int tungstenWKeyCount = 48;
+constexpr KeyId tungstenWKey(int position) { return KeyId(keyIdTungstenWKeyboard + position); }
+
+// Redwood keyboard key on row PR0–5 and column PJ0–6.
+constexpr KeyId redwoodKey(int row, int column) { return KeyId(keyIdKeyboard + row * 7 + column); }
 
 // Psion Revo keyboard key at its matrix column 0-7 and row 0-6 (revoBoard::revoKeys).
 constexpr KeyId revoKey(int column, int row) { return KeyId(keyIdKeyboard + column * 7 + row); }

@@ -308,6 +308,66 @@ class DanaCardsTest {
         assertFalse(stick.has("type")); assertFalse(stick.has("key"))
     }
 
+    @Test fun handEraCompactFlashUsesItsOwnLinkedSlot() {
+        val device = checkNotNull(Device.byId("handera-330"))
+        val dir = machine("HandEra", device.id, rows = "")
+        val drawer = File(library, "cf").apply { mkdirs() }
+        val card = Cards.Card("cf", "CompactFlash", "sd", "now", null, 32L shl 20, ByteArray(32),
+            true, type = "pc-card", key = second)
+        assertTrue(Cards.writeCard(drawer, card))
+        val image = File(drawer, "sd.frondsd")
+        image.writeBytes(sdCard())
+
+        assertEquals(listOf("pc-card"), CardChoices.kindsFor(device, n = 1))
+        assertTrue(CardChoices.sizeOptions("pc-card", device, n = 1).any { it.size == 32 && it.enabled })
+        assertTrue(CardChoices.pcCardImageFits(32L shl 20, listOf(device)))
+        val rows = RunningSheets.cardRows(device, SdCard.State.NONE, false, false, n = 1)
+        assertTrue(RunningSheets.CardRow.INSERT_CARD in rows && RunningSheets.CardRow.IMPORT_IMAGE in rows)
+        assertFalse(RunningSheets.CardRow.CREATE_CF in rows || RunningSheets.CardRow.IMPORT_CF_IMAGE in rows)
+        for ((operation, command) in mapOf("state" to "state", "put-in" to "attach", "reinsert" to "insert",
+            "eject" to "eject", "take-out" to "take-out", "export" to "export")) {
+            assertEquals("sd2-$command", SdCard.commandFor(device, 1, operation))
+        }
+        assertEquals("cf-state", SdCard.commandFor(checkNotNull(Device.byId("sharp-zaurus-sl-c3000")), 1, "state"))
+
+        assertNotNull(Cards.toRunning(sessions, dir, card.id, 0).second)
+        assertEquals(card.id, Cards.toRunning(sessions, dir, card.id, 1).first?.id)
+        val mounted = File(dir, "sd2.frondsd")
+        assertTrue(mounted.isFile)
+        assertEquals("${Cards.quotePath(mounted.absolutePath)} $second protected pc-card", Cards.attachArgument(sessions, dir, 1))
+
+        assertTrue(Cards.writeCard(drawer, checkNotNull(Cards.readCard(drawer)).copy(type = "sd")))
+        assertNull(Cards.reconcile(sessions))
+        assertEquals("pc-card", Cards.readCard(drawer)?.type)
+        assertNull(Cards.tookOut(sessions, dir, second, true, 1))
+        assertTrue(image.isFile)
+        assertNull(Cards.setLinks(sessions, card.id, listOf(Cards.SlotRef(dir, 1))))
+        assertNull(Cards.takeAtStart(sessions, dir, m68k = true).error)
+        assertTrue(mounted.isFile)
+        assertTrue(checkNotNull(Cards.startAttachArgument(sessions, dir, 1)).endsWith(" protected pc-card"))
+        assertFalse(File(dir, "sd.frondsd").exists())
+    }
+
+    @Test fun handEraPortableArchiveKeepsTheAtaProtocol() {
+        val source = tmp.newFolder()
+        val dir = File(sessions, "Import").apply { mkdirs() }
+        val image = File(source, "sd2.frondsd")
+        image.writeBytes(CardFile.encodeV2(ByteArray(32 shl 20), 1))
+        val crc = le32(checkNotNull(CardFile.header(image)), 24)
+        val manifest = "frond-portable-sd 3\n2 sd sd2.frondsd $second 591751049 33554432 1 0 $crc pc-card\n"
+        val file = fixture(manifest, portable = true, name = "handera-330", into = File(source, "machine.frond"))
+        assertNull(DanaSession.stage(file, dir, packed = true))
+        assertNull(Cards.adoptImportedCard(sessions, dir, "Imported CompactFlash", preserveLinkedKey = true))
+        val id = checkNotNull(Cards.readSlot(dir, 1).card)
+        val card = checkNotNull(Cards.readCard(Cards.entryDir(library, id)))
+        assertEquals("pc-card", card.type)
+        assertTrue(card.writeProtected)
+        assertEquals(second, card.key)
+        assertTrue(checkNotNull(Cards.startAttachArgument(sessions, dir, 1)).endsWith(" protected pc-card ejected"))
+        val wrong = fixture(manifest, portable = true, name = dana.id)
+        assertNull(DanaSession.inspect(wrong))
+    }
+
     @Test fun savedRowsAreRead() {
         val dir = machine("Dana", rows = row(0, File("/x/a \"b\".frondsd"), key) + row(2, File("/x/b.frondsd"), second, "mmc", 1))
         val rows = Cards.linkedRows(File(dir, "Dana.frond"))

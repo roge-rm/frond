@@ -15,7 +15,8 @@ class SonyMa2Sound {
    public:
     enum class SequenceStatus { readToClear, fifoLevel };
 
-    explicit SonyMa2Sound(SequenceStatus status = SequenceStatus::readToClear) : sequenceStatus(status) {}
+    explicit SonyMa2Sound(SequenceStatus status = SequenceStatus::readToClear, bool idOnPageZero = false)
+        : sequenceStatus(status), idOnPageZero(idOnPageZero) {}
     void Reset(uint64_t cycles, bool restoring = false);
     void SelectRegister(uint8_t value) { index = value; }
     void Write(uint64_t now, uint64_t clock, uint8_t data);
@@ -48,6 +49,7 @@ class SonyMa2Sound {
     void LogTrace(uint64_t cycles, char operation, unsigned page, unsigned index, unsigned value);
 
     const SequenceStatus sequenceStatus;
+    const bool idOnPageZero;
     FILE* trace{nullptr};
     uint8_t registers[2][256]{};
     unsigned page{0}, index{0}, sequenceBytes{0};

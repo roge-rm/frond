@@ -112,6 +112,13 @@ These models run in `frond-68k` with the Exact engine. Both apps offer these mod
 | Sony CLIÉ SL10 | 4.1 | 320×320 grey | Memory Stick | piezo | IR, serial, USB |
 | Acer s11 | 4.1.2 | 160×160 grey | Memory Stick | piezo, MP3 playback and recording | IR, serial, USB |
 | TRGpro | 3.5 | 160×160 grey | CompactFlash | piezo | IR, serial |
+| HandEra 330 | 3.5.3 | 240×320 grey | SD and CompactFlash | tones, PCM playback and microphone | IR, serial |
+| Legend P168 | 4.1 | 240×320 colour | SD or MMC | MP3 playback and voice recording | serial |
+| Palm Tungsten W | 4.1.2 | 320×320 colour | SD or MMC | piezo | IR, serial, GSM SMS and GPRS |
+| Sony CLIÉ N700C | 4.1 | 320×320 colour | Memory Stick | piezo | |
+| Sony CLIÉ N710C and N770C | 4.1 | 320×320 colour | Memory Stick | piezo and MP3 playback | |
+| Sony CLIÉ NR70 and NR70V | 4.1 | 320×480 colour | Memory Stick | FM MIDI, sampled audio and MP3 playback | |
+| Sony CLIÉ T650C, T675C and SJ33 | 4.x | 320×320 colour | Memory Stick | FM MIDI, sampled audio and MP3 playback | |
 | Palm VII and VII EZ | 3.2 | 160×160 grey | | piezo | IR, serial, Mobitex |
 | Palm VIIx | 3.5 | 160×160 grey | | piezo | IR, serial, Mobitex |
 | Palm i705 | 4.1 | 160×160 grey | SD or MMC | piezo | IR, serial, USB, Mobitex |
@@ -119,6 +126,14 @@ These models run in `frond-68k` with the Exact engine. Both apps offer these mod
 For USB HotSync on the CLIÉ S300 and Acer s11, choose Frond's **HotSync** button to prepare the USB link. In Palm OS, set up a USB profile in **Connection** preferences, select it in the **HotSync** app and tap the HotSync icon.
 
 The S360 wired remote, the T6xx infrared remote and the TRGpro’s optional CompactFlash modem are unavailable. The SL10 runs on AAA cells.
+
+The HandEra 330 has independent SD and CompactFlash slots. Use **Storage** to pick the slot. HandEra VoicePad records from the microphone. CompactFlash modem and Ethernet cards are unavailable.
+
+The Legend P168 plays MP3 files from `/PALM/AUDIOPLY` on the card. In **Voice Memo**, tap **Internal** to switch to SD before recording. The recordings are WAV files under `/PALM/VOICEMEM`. The internal music store is empty. USB, infrared and headphone switching are unavailable.
+
+On the CLIÉ NR70 and NR70V, click or tap the hinge to switch between the keyboard and tablet layouts. The guest Graffiti area rotates with the display. The NR70V can use a host camera in the stock camera app. Pick the NR70 to use the same ROM with no camera. For models with MP3 playback, place MP3 files under `/PALM/PROGRAMS/MSAUDIO` on the Memory Stick and open stock **AudioPlayer**. ATRAC3 and MagicGate media, USB, wired headphones and remote input are unavailable on these models and the N7xx. The N700C has the stock ATRAC3 player.
+
+On the Tungsten W, turn the radio on from **Mobile**. Use **Messages** for SMS and the stock GPRS template in **Network** preferences for guest data. The virtual modem supplies a test SIM. USB, call audio and the wired headset are unavailable.
 
 #### Palm.Net on the Palm VII and i705
 
@@ -143,6 +158,8 @@ Each device you run is a machine on the Devices list (Home on Android). For devi
 - **Reset…** (a soft reset) is in the Machine menu on Linux and the ⋮ menu on Android.
 
 On Linux each machine is a folder, `~/.local/share/frond/sessions/<name>/`, with the session (`<name>.frond`), its settings (`<name>.frond.settings.json`), a lock file, the card files (`sd.frondsd`, `ms.frondms` or `ms.frondmsp`) and, on a device with NAND, its internal NAND (`nand.frondnand`). A machine that was never saved has a `<name>.frond.new` marker instead of the session. Export writes the same folder with the NAND packed as `nand.frondnand.gz`, so keep the settings with it when you move it. A T|X exports at about 43 MB though its folder is about 160 MB, and an E2 at about 9 MB against 40 MB. Android exports the folder as a zip, and both apps import either. Android keeps the same folders in the app's storage. A machine is locked while it's open, so two windows can't overwrite it. SIBO machines keep their SSD packs, the slot assignments and accessory images under `cards/`. Keep that folder with the session when moving it by hand.
+
+Additional 68k Palm sessions keep the guest’s RAM, ROM and linked card files. When moving a HandEra 330 machine by hand, keep both its SD and CompactFlash files with it. The NR70 and NR70V also keep the swivel position. Export the machine from the app to carry the card files with it.
 
 Visor sessions keep the attached Springboard image and whether the module is inserted or ejected. Keep the machine’s `springboard.img` with the session when moving it by hand.
 
@@ -255,6 +272,15 @@ Use one ROM file and the model’s name. The N600C and N610C use the same normal
 | Sony CLIÉ SL10 | 4 MiB stock image |
 | Acer s11 | 3 MiB stock image |
 | TRGpro | Stock image padded with erased bytes to 2,424,832 bytes |
+| HandEra 330 | 2,064,384-byte stock image |
+| Legend P168 | 8 MiB stock image |
+| Palm Tungsten W | 6,225,920-byte stock image |
+| Sony CLIÉ N700C | 3,407,872-byte stock image |
+| Sony CLIÉ N710C | 4 MiB image from the first half of the verified 8 MiB mirrored dump |
+| Sony CLIÉ N770C | 4,030,464-byte `EU413.rom` from the Memory Stick updater |
+| Sony CLIÉ NR70 and NR70V | 8 MiB stock NR70V image. Choose NR70 for the model with no camera. |
+| Sony CLIÉ T650C | 8 MiB image with the bytes of each 16-bit word swapped from the MAME dump |
+| Sony CLIÉ T675C and SJ33 | Separate 8 MiB stock images |
 | Palm VII and VII EZ | Separate 2 MiB images from the stock Palm OS 3.2 updater |
 | Palm VIIx | 2 MiB stock image |
 | Palm i705 | 4 MiB image from the first mirror of the verified 16 MiB dump |
@@ -1116,7 +1142,7 @@ The Windows installer (`Frond-*-setup.exe`) and zip are for 64-bit Windows, and 
 
 ## Availability and limits
 
-What each device has, beyond the [Devices](#devices) table. The newer CLIÉs, Acer s11, TRGpro and Palm wireless models have their own [68k Palm table](#additional-68k-palm-devices). The Zodiac and the Danas are under [Device notes](#device-notes). See [Sharp Zaurus SL-C3000](#sharp-zaurus-sl-c3000) for the Zaurus. The SIBO models are in their own table below. Blank means the device doesn't have it, or Frond doesn't offer it yet.
+What each device has, beyond the [Devices](#devices) table. The additional CLIÉs, Acer s11, HandEra, Legend and Palm wireless models have their own [68k Palm table](#additional-68k-palm-devices). The Zodiac and the Danas are under [Device notes](#device-notes). See [Sharp Zaurus SL-C3000](#sharp-zaurus-sl-c3000) for the Zaurus. The SIBO models are in their own table below. Blank means the device doesn't have it, or Frond doesn't offer it yet.
 
 | | T\|X | E2 | E3 | Zire 31 | Z22 | Zire 72 | TG50 | Zodiac 1 and 2 | 68k Palms | CLIÉ T415 | Dana, Dana Wireless | Treo 650 | Tungsten T and T2 |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|

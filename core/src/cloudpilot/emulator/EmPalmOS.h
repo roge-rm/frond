@@ -32,6 +32,7 @@ class EmPalmOS {
 
     static void QueuePenEvent(PenEvent evt);
     static void QueueKeyboardEvent(KeyboardEvent evt);
+    static bool TryQueueKeyboardEvent(KeyboardEvent evt);
 
     static bool HasPenEvent();
     static bool HasKeyboardEvent();

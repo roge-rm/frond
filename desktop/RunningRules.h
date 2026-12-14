@@ -68,7 +68,8 @@ inline Traits traitsFor(frondFirmware::Device device, bool powerSupported = true
     t.microphone = frondFirmware::runs(device, DeviceHardware5::microphone);
     t.hasMicrophone = frondFirmware::has(device, DeviceHardware5::microphone);
     t.network = frondFirmware::runs(device, DeviceHardware5::network);
-    t.hasNetwork = frondFirmware::has(device, DeviceHardware5::network);
+    t.hasNetwork = profile.deviceType != deviceTypePalmTungstenW &&
+        frondFirmware::has(device, DeviceHardware5::network);
     t.sound = caps.sound;
     t.palmOs = frondFirmware::palmOs(device);
     t.guestServices = t.palmOs && frondFirmware::guestServices(device);

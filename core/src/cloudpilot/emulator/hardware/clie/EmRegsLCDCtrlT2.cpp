@@ -1,6 +1,7 @@
 #include "EmRegsLCDCtrlT2.h"
 
 #include "EmCommon.h"
+#include <utility>
 #include "EmRegsFrameBuffer.h"
 #include "EmSession.h"
 #include "EmSystemState.h"
@@ -63,6 +64,7 @@ void EmRegsMQLCDControlT2::Initialize(void) {
 void EmRegsMQLCDControlT2::Reset(Bool hardwareReset) {
     EmRegs::Reset(hardwareReset);
     paletteDirty = true;
+    nextCameraFrame = 0;
 
     if (hardwareReset) {
         memset(&fRegs, 0, sizeof(fRegs));
@@ -99,6 +101,7 @@ void EmRegsMQLCDControlT2::Load(SavestateLoader<ChunkType>& loader) {
     LoadChunkHelper helper(*chunk);
     DoSaveLoad(helper);
 
+    nextCameraFrame = 0;
     paletteDirty = true;
 }
 
@@ -126,6 +129,8 @@ void EmRegsMQLCDControlT2::SetSubBankHandlers(void) {
     // Install base handlers.
 
     EmRegs::SetSubBankHandlers();
+
+    INSTALL_HANDLER(StdReadBE, CameraWrite, Camera);
 
     // Now add standard/specialized handers for the defined registers.
 
@@ -426,6 +431,44 @@ void EmRegsMQLCDControlT2::PrvUpdatePalette() {
 
 UInt16 EmRegsMQLCDControlT2::GetResolutionMode() { return g_highResMode; }
 
+void EmRegsMQLCDControlT2::SetCameraSource(CameraSource source) {
+    cameraSource = std::move(source);
+}
+
+void EmRegsMQLCDControlT2::CameraWrite(emuptr address, int size, uint32 value) {
+    StdWriteBE(address, size, value);
+    if (((address - addressof(Camera)) & ~3u) == 0x7c) nextCameraFrame = 0;
+}
+
+void EmRegsMQLCDControlT2::UpdateCamera(double guestSeconds) {
+    if (!cameraSource || !(READ_REGISTER_T2(Camera[0x7c / 4]) & 1) ||
+        guestSeconds < nextCameraFrame) return;
+    nextCameraFrame = guestSeconds + 1.0 / CameraFrameRate;
+    CaptureFrame();
+}
+
+void EmRegsMQLCDControlT2::CaptureFrame() {
+    const uint32 control = READ_REGISTER_T2(Camera[0]);
+    const uint32 pitch = READ_REGISTER_T2(Camera[0x1c / 4]);
+    const uint32 start = READ_REGISTER_T2(Camera[0x14 / 4]);
+    const uint32 width = READ_REGISTER_T2(Camera[0x08 / 4]) >> 16;
+    const uint32 height = READ_REGISTER_T2(Camera[0x10 / 4]) >> 16;
+    if (!(control & 0x40000000) || pitch < width * 2 || !width || width > 320 ||
+        !height || height > 240 || ((start | pitch) & 1) ||
+        uint64_t(start) + uint64_t(height - 1) * pitch + width * 2 > framebuffer.GetAddressRange()) return;
+
+    cameraRgb.resize(width * height * 3);
+    if (!cameraSource(width, height, cameraRgb.data())) return;
+    const uint8* rgb = cameraRgb.data();
+    for (uint32 y = 0; y < height; ++y) {
+        const emuptr row = fBaseVideoAddr + start + y * pitch;
+        for (uint32 x = 0; x < width; ++x, rgb += 3) {
+            const uint16 value = ((rgb[0] & 0xf8) << 8) | ((rgb[1] & 0xfc) << 3) | (rgb[2] >> 3);
+            framebuffer.SetWord(row + x * 2, value);
+        }
+    }
+}
+
 UInt32 EmRegsMQLCDControlT2::ReadLCDRegister(UInt32 reg) {
     if (!reg) return 0;
 
@@ -480,7 +523,7 @@ Bool EmRegsMQLCDControlT2::GetYDoubling(void) {
 }
 int16 EmRegsMQLCDControlT2::GetPitch(void) { return READ_REGISTER_T2(WindowStride) & 0x0000FFFF; }
 
-bool EmRegsMQLCDControlT2::FlipX() const { return false; }
+bool EmRegsMQLCDControlT2::FlipX() { return (READ_REGISTER_T2(GraphicController) & 0x1000) != 0; }
 
 bool EmRegsMQLCDControlT2::SwapXY() const { return false; }
 

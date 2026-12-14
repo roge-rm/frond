@@ -8,7 +8,11 @@
 class EmRegsVzPegN700C : public EmRegsVZNoScreen {
    public:
     EmRegsVzPegN700C(EmRegsSonyDSP& dsp);
-    virtual ~EmRegsVzPegN700C();
+    ~EmRegsVzPegN700C() override;
+    void Reset(Bool hardwareReset) override;
+    void DispatchButtonEvent(ButtonEvent event) override;
+    bool Hold() const;
+    void SetHold(bool on);
 
    public:
     virtual Bool GetLCDScreenOn(void);
@@ -23,6 +27,7 @@ class EmRegsVzPegN700C : public EmRegsVZNoScreen {
     virtual void GetKeyInfo(int* numRows, int* numCols, uint16* keyMap, Bool* rows);
 
    protected:
+    uint16 ButtonToBits(ButtonEvent::Button button) override;
     virtual EmSPISlave* GetSPI2Slave(void);
     virtual void portDIntReqEnWrite(emuptr address, int size, uint32 value);
 

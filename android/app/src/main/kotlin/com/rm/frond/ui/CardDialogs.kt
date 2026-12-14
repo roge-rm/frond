@@ -72,10 +72,10 @@ private fun <T> Dropdown(label: String, values: List<T>, selected: T?, text: (T)
 // New card: Name, Type and Size. `device` limits the types to what its slot takes and greys sizes
 // too big for it; null offers every type any device takes.
 @Composable
-fun NewCardDialog(library: File, device: Device?, onDismiss: () -> Unit, onMake: (name: String, kind: String, size: Int) -> Unit) {
-    val kinds = remember(device) { CardChoices.kindsFor(device) }
+fun NewCardDialog(library: File, device: Device?, slot: Int = 0, onDismiss: () -> Unit, onMake: (name: String, kind: String, size: Int) -> Unit) {
+    val kinds = remember(device, slot) { CardChoices.kindsFor(device, n = slot) }
     var kind by remember { mutableStateOf(kinds.firstOrNull() ?: "sd") }
-    val options = remember(kind, device) { CardChoices.sizeOptions(kind, device) }
+    val options = remember(kind, device, slot) { CardChoices.sizeOptions(kind, device, n = slot) }
     var size by remember(kind) { mutableStateOf(CardChoices.defaultSize(options)) }
     var nameEdited by remember { mutableStateOf(false) }
     var name by remember { mutableStateOf("") }

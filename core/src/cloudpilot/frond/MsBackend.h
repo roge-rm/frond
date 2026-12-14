@@ -71,9 +71,7 @@ class FrondMsBackend : public MemoryStickBackend {
         if (!card.TpcRead(tpc, out, size)) return false;
         // The TG50 driver wants a disabled-block size of 2 in the boot block, the T415 driver
         // counts the table's entries against it and the table is empty, so it sees 0.
-        if (tpc == 2 && size == 512 && card.Block() < 2 && card.state.reg[21] == 0 && out[0x178] == 1 &&
-            !out[0x174] && !out[0x175] && !out[0x176] && out[0x177] == 2)
-            out[0x177] = 0;
+        if (tpc == 2 && size == 512 && card.Block() < 2 && card.state.reg[21] == 0) SonyBootPage(out);
         return true;
     }
     // A boot page the guest writes back with the 0 TpcRead showed keeps the size the file stores.
@@ -104,6 +102,61 @@ class FrondMsBackend : public MemoryStickBackend {
     uint8_t Interrupt() const override { return card.Interrupt(); }
     void SetInterrupt(uint8_t value) override { card.Interrupt(value); }
 
+    uint32_t Blocks() const override { return Present() ? card.media.Blocks() : 0; }
+    uint32_t PagesPerBlock() const override { return Present() ? card.media.PagesPerBlock() : 0; }
+    bool WriteProtected() const override { return card.media.WriteProtected(); }
+
+    bool ReadPage(uint32_t block, uint32_t page, uint8_t* data, uint8_t* extra) const override {
+        MemoryStickMedia::Page record;
+        if (card.media.Read(block, page, record) != MemoryStickMedia::Result::ok) return false;
+        if (data) {
+            std::memcpy(data, record.data(), MemoryStickMedia::dataBytes);
+            if (block < 2 && page == 0) SonyBootPage(data);
+        }
+        if (extra) std::memcpy(extra, record.data() + MemoryStickMedia::dataBytes, MemoryStickMedia::extraBytes);
+        return true;
+    }
+
+    bool EraseBlock(uint32_t block) override {
+        if (!image) return false;
+        image->BeginBatch();
+        const bool erased = card.media.Erase(block) == MemoryStickMedia::Result::ok;
+        return FinishBatch(erased);
+    }
+
+    bool MoveBlock(uint16_t block, uint16_t previous, uint16_t logical,
+                   uint16_t firstPage, uint16_t lastPage, const uint8_t* data) override {
+        const auto pageCount = PagesPerBlock();
+        if (block < 2 || block >= Blocks() || previous == 0 || previous == 1 ||
+            (previous != 0xffff && previous >= Blocks()) || firstPage > lastPage || lastPage >= pageCount ||
+            WriteProtected())
+            return false;
+
+        // The command supplies only the changed range. Keep the other pages in the old block.
+        std::vector<MemoryStickMedia::Page> pages(pageCount);
+        for (uint32_t page = 0; page < pageCount; ++page) {
+            auto& record = pages[page];
+            record.fill(0xff);
+            if (page >= firstPage && page <= lastPage)
+                std::memcpy(record.data(), data + (page - firstPage) * MemoryStickMedia::dataBytes,
+                            MemoryStickMedia::dataBytes);
+            else if (previous != 0xffff && !ReadPage(previous, page, record.data(), nullptr))
+                return false;
+            auto* extra = record.data() + MemoryStickMedia::dataBytes;
+            extra[0] = 0xf8;
+            extra[2] = uint8_t(logical >> 8);
+            extra[3] = uint8_t(logical);
+        }
+
+        image->BeginBatch();
+        bool ok = card.media.Erase(block) == MemoryStickMedia::Result::ok;
+        for (uint32_t page = 0; ok && page < pageCount; ++page)
+            ok = card.media.Program(block, page, pages[page], true, true) == MemoryStickMedia::Result::ok;
+        if (ok && previous != 0xffff && previous != block)
+            ok = card.media.Erase(previous) == MemoryStickMedia::Result::ok;
+        return FinishBatch(ok);
+    }
+
     void SaveState(uint8_t* out) const override {
         const auto& s = card.state;
         std::memcpy(out, s.reg.data(), 32);
@@ -124,6 +177,17 @@ class FrondMsBackend : public MemoryStickBackend {
     }
 
    private:
+    static void SonyBootPage(uint8_t* data) {
+        if (data[0x178] == 1 && !data[0x174] && !data[0x175] && !data[0x176] && data[0x177] == 2)
+            data[0x177] = 0;
+    }
+
+    bool FinishBatch(bool ok) {
+        if (image->EndBatch(ok)) return true;
+        Remount(*image);
+        return false;
+    }
+
     // The Sony driver reads all 31 register bytes without setting a read window first.
     void ResetCard() {
         card.Reset();

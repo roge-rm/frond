@@ -246,7 +246,7 @@ fun CardPickerDialogs(model: RunningModel) {
         }
     }
     if (model.pickerMaking) {
-        NewCardDialog(com.rm.frond.Cards.libraryFor(com.rm.frond.Sessions.folder(context)), model.device,
+        NewCardDialog(com.rm.frond.Cards.libraryFor(com.rm.frond.Sessions.folder(context)), model.device, slot = model.cardSlot,
             onDismiss = { model.pickerMaking = false }) { name, kind, size -> model.makeCard(name, kind, size) }
     }
     model.pickerLinking?.let { (card, options) ->

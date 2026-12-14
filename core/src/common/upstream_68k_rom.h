@@ -70,7 +70,12 @@ Upstream68kRom inspectUpstream68kRom(uint64_t size, const uint8_t (&first)[256],
                         default: return {"sony-clie-t6xx", {}, true};
                     }
                 case 0x79736d74: // ysmt
-                    return {split ? "sony-clie-n710c" : "sony-clie-n770c", {}};
+                    if (!split) return {"sony-clie-n770c", {}};
+                    if (version == 4 && flags == 0x20 && next == 0x8000 &&
+                        std::memcmp(first + 0x30, "Sony Corporation US00", sizeof("Sony Corporation US00")) == 0 &&
+                        upstreamRomWord(first + 4) == 0x100002b6)
+                        return {"sony-clie-n710c", {}, true};
+                    return {};
                 case 0x6e706c73: // npls
                     return {upstreamRomWord(first + 0x52) == 0xb9072021 ?
                                 "sony-clie-t650c" : "sony-clie-t675c", {}, true};
@@ -94,9 +99,12 @@ Upstream68kRom inspectUpstream68kRom(uint64_t size, const uint8_t (&first)[256],
     if (flags == 0x20 && std::memcmp(manufacturer, "SONY Corporation0101", sizeof("SONY Corporation0101")) == 0)
         return {"sony-clie-s300", {}};
     const uint32_t reset = upstreamRomWord(first + 4);
-    if (flags == 0x20 && !split && std::memcmp(manufacturer, "Sony Corporation", 16) == 0 &&
-        (reset == 0x100091d0 || reset == 0x10009218))
-        return {"sony-clie-n700c", {}};
+    if (flags == 0x20 && !split && next == 0x8000 &&
+        ((reset == 0x100091d0 &&
+          std::memcmp(manufacturer, "Sony Corporation US00", sizeof("Sony Corporation US00")) == 0) ||
+         (reset == 0x10009218 &&
+          std::memcmp(manufacturer, "Sony Corporation 0000", sizeof("Sony Corporation 0000")) == 0)))
+        return {"sony-clie-n700c", {}, true};
 
     if (std::memcmp(manufacturer, "Palm Computing", sizeof("Palm Computing")) == 0 && next == 0x10000) {
         if (flags == 0x10 && !split && reset == 0x10c1111c)

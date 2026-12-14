@@ -8,7 +8,7 @@
 
 #include "CardImage.h"
 
-// A stick behind the MB86189 that works on whole transfer protocol commands and keeps the stick's
+// A stick behind the MB86189 or Sony DSP that keeps the stick's
 // flash pages itself, so the guest's own driver owns the block map. Frond's runner supplies one
 // (the TG50's stick model); without it the MB86189 uses Cloudpilot's logical MemoryStick.
 class MemoryStickBackend {
@@ -34,10 +34,19 @@ class MemoryStickBackend {
     virtual uint8_t Interrupt() const = 0;
     virtual void SetInterrupt(uint8_t value) = 0;
 
+    // The Sony DSP issues whole physical flash requests instead of TPCs.
+    virtual uint32_t Blocks() const = 0;
+    virtual uint32_t PagesPerBlock() const = 0;
+    virtual bool WriteProtected() const = 0;
+    virtual bool ReadPage(uint32_t block, uint32_t page, uint8_t* data, uint8_t* extra) const = 0;
+    virtual bool MoveBlock(uint16_t block, uint16_t previous, uint16_t logical,
+                           uint16_t firstPage, uint16_t lastPage, const uint8_t* data) = 0;
+    virtual bool EraseBlock(uint32_t block) = 0;
+
     virtual void SaveState(uint8_t* out) const = 0;
     virtual bool LoadState(const uint8_t* in) = 0;
 
-    // Set before the core starts; EmDevice hands one to each MB86189.
+    // Set before the core starts; each Sony controller can request a backend.
     static std::function<std::unique_ptr<MemoryStickBackend>()> factory;
 };
 

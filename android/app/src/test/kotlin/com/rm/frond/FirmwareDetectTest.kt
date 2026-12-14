@@ -480,6 +480,183 @@ class FirmwareDetectTest {
         }
     }
 
+    @Test fun handEra330UsesTheBigV4Card() {
+        val handEra = checkNotNull(Device.byId("handera-330"))
+        val rom = tmp.newFile()
+        RandomAccessFile(rom, "rw").use { file ->
+            file.setLength(handEra.norSize)
+            file.seek(4)
+            file.writeInt(0x10c08e72)
+            file.writeInt(0xfeedbeef.toInt())
+            file.writeShort(4)
+            file.writeShort(0x40)
+            file.write("PalmCard\u0000".toByteArray(Charsets.US_ASCII))
+            file.seek(0x30)
+            file.write("TRG Products\u0000".toByteArray(Charsets.US_ASCII))
+            file.seek(0x68)
+            file.writeInt(0x10c08000)
+            file.writeInt(handEra.norSize.toInt())
+        }
+        assertEquals(handEra, Firmware.detect(rom))
+        assertNull(Firmware.check(handEra, rom, null))
+        assertNotNull(Firmware.check(checkNotNull(Device.byId("trgpro")), rom, null))
+    }
+
+    @Test fun tungstenWAcceptsOnlyItsOwnCard() {
+        val tungstenW = checkNotNull(Device.byId("palm-tungsten-w"))
+        val i705 = checkNotNull(Device.byId("palm-i705"))
+        val rom = tmp.newFile()
+        RandomAccessFile(rom, "rw").use { file ->
+            file.setLength(tungstenW.norSize)
+            file.seek(4)
+            file.writeInt(0x10040874)
+            file.writeInt(0xfeedbeef.toInt())
+            file.writeShort(5)
+            file.writeShort(0x40)
+            file.write("PalmCard\u0000".toByteArray(Charsets.US_ASCII))
+            file.seek(0x7e)
+            file.writeInt(0x70616c6d)
+            file.writeInt(0x61746c63)
+        }
+        assertEquals(tungstenW, Firmware.detect(rom))
+        assertNull(Firmware.check(tungstenW, rom, null))
+        assertNotNull(Firmware.check(i705, rom, null))
+        assertTrue(tungstenW.keyboard)
+        assertTrue(tungstenW.runs("built-in-keyboard"))
+        assertFalse(tungstenW.infraredKeyboard)
+        assertTrue(tungstenW.linkedCards)
+        assertTrue(tungstenW.networkSupported)
+        assertEquals(Device.HARDWARE_REASON, tungstenW.reasonFor(Device.USB))
+    }
+
+    @Test fun legendP168AcceptsItsSzCard() {
+        val legend = checkNotNull(Device.byId("legend-p168"))
+        val rom = tmp.newFile()
+        RandomAccessFile(rom, "rw").use { file ->
+            file.setLength(legend.norSize)
+            file.seek(4)
+            file.writeInt(0x100002a2)
+            file.writeInt(0xfeedbeef.toInt())
+            file.writeShort(5)
+            file.writeShort(0x40)
+            file.write("PalmCard\u0000".toByteArray(Charsets.US_ASCII))
+            file.seek(0x7e)
+            file.writeInt(0x6c676e64)
+            file.writeInt(0x70313638)
+        }
+        assertEquals(legend, Firmware.detect(rom))
+        assertNull(Firmware.check(legend, rom, null))
+        assertNotNull(Firmware.check(checkNotNull(Device.byId("palm-m515")), rom, null))
+        assertTrue(legend.holdSupported)
+        assertTrue(legend.linkedCards)
+        assertTrue(legend.sound)
+        assertTrue(legend.microphone)
+        assertTrue(legend.runs("speaker"))
+        assertTrue(legend.runs("microphone"))
+        assertEquals(Device.HARDWARE_REASON, legend.reasonFor("headphones"))
+    }
+
+    @Test fun szClieRomIdentities() {
+        val models = mapOf(
+            "nr70v" to (0x72647764 to 0),
+            "t650c" to (0x6e706c73 to 0xb9072021.toInt()),
+            "t675c" to (0x6e706c73 to 0),
+            "sj33" to (0x6d636e64 to 0)
+        )
+        val clies = Device.entries.filter { it.id.removePrefix("sony-clie-") in models.keys + "nr70" }
+        assertEquals(5, clies.size)
+        for ((model, header) in models) {
+            val rom = tmp.newFile()
+            RandomAccessFile(rom, "rw").use { file ->
+                file.setLength(8L shl 20)
+                file.seek(4)
+                file.writeInt(0x100002a2)
+                file.writeInt(0xfeedbeef.toInt())
+                file.writeShort(5)
+                file.writeShort(0x40)
+                file.write("PalmCard\u0000".toByteArray(Charsets.US_ASCII))
+                file.seek(0x52)
+                file.writeInt(header.second)
+                file.seek(0x7e)
+                file.writeInt(0x736f6e79)
+                file.writeInt(header.first)
+            }
+
+            assertEquals("sony-clie-$model", Firmware.detect(rom)?.id)
+            assertEquals("sony-clie-$model", Firmware.inspectRom68k(rom, clies).device?.id)
+            for (choice in clies) {
+                val matches = choice.id == "sony-clie-$model" || (model == "nr70v" && choice.id == "sony-clie-nr70")
+                assertEquals(choice.id, matches, Firmware.check(choice, rom, null) == null)
+                assertTrue(choice.holdSupported && choice.memoryStick && !choice.usb)
+            }
+        }
+    }
+
+    @Test fun n7xxRomIdentities() {
+        val cards = mapOf(
+            "n700c" to Triple(0x340000L, 4, 0x100091d0),
+            "n710c" to Triple(0x400000L, 4, 0x100002b6),
+            "n770c" to Triple(0x3d8000L, 5, 0x1000c8da),
+        )
+        val clies = Device.entries.filter { it.id.removePrefix("sony-clie-") in cards }
+        assertEquals(3, clies.size)
+        for ((model, card) in cards) {
+            val (size, version, reset) = card
+            val rom = tmp.newFile()
+            RandomAccessFile(rom, "rw").use { file ->
+                fun writeCard(offset: Long, headerVersion: Int, resetVector: Int) {
+                    file.seek(offset + 4)
+                    file.writeInt(resetVector)
+                    file.writeInt(0xfeedbeef.toInt())
+                    file.writeShort(headerVersion)
+                    file.writeShort(if (headerVersion == 4) 0x20 else 0x40)
+                    file.write("PalmCard\u0000".toByteArray(Charsets.US_ASCII))
+                    file.seek(offset + 0x30)
+                    file.write("Sony Corporation US00\u0000".toByteArray(Charsets.US_ASCII))
+                    file.seek(offset + 0x68)
+                    file.writeInt(0x10008000)
+                    if (headerVersion == 5) {
+                        file.seek(offset + 0x7e)
+                        file.writeInt(0x736f6e79)
+                        file.writeInt(0x79736d74)
+                    }
+                }
+                file.setLength(size)
+                writeCard(0, version, reset)
+                if (model == "n710c") writeCard(0x8000, 5, 0x1000c786)
+            }
+            assertEquals("sony-clie-$model", Firmware.detect(rom)?.id)
+            assertEquals("sony-clie-$model", Firmware.inspectRom68k(rom, clies).device?.id)
+            for (choice in clies) {
+                assertEquals(choice.id == "sony-clie-$model", Firmware.check(choice, rom, null) == null)
+                assertTrue(choice.runs("hold-switch") && choice.memoryStick)
+                assertFalse(choice.usb)
+            }
+        }
+    }
+
+    @Test fun groupBStockRomsMatchThePicker() {
+        val root = System.getenv("FROND_GROUP_B_ROM_ROOT")
+        assumeTrue("Set FROND_GROUP_B_ROM_ROOT to the private boot library.", root != null)
+        val fixtures = javaClass.getResource("/com/rm/frond/upstream-b-boot.tsv")!!.readText()
+        val models = fixtures.lineSequence().filter { it.isNotBlank() }.drop(1).associate { line ->
+            val (id, path) = line.split('\t')
+            id to File(checkNotNull(root), path)
+        }
+        assertEquals(11, models.size)
+        for ((id, rom) in models) {
+            assertTrue(rom.path, rom.isFile)
+            val choice = checkNotNull(Device.shown.firstOrNull { it.id == id }) { id }
+            val detected = if (id == "sony-clie-nr70") "sony-clie-nr70v" else id
+            assertEquals(id, detected, Firmware.detect(rom)?.id)
+            assertNull(id, Firmware.check(choice, rom, null))
+            for (wrong in models.keys + listOf("palm-iiix", "sony-clie-t415")) {
+                if (wrong == id || models[wrong] == rom) continue
+                assertNotNull("$id as $wrong", Firmware.check(checkNotNull(Device.byId(wrong)), rom, null))
+            }
+        }
+    }
+
     @Test fun groupAStockRomsMatchThePicker() {
         val cliePath = System.getenv("FROND_CLIE_68K_IMAGES")
         val otherPath = System.getenv("FROND_A4_IMAGES")

@@ -207,6 +207,7 @@ class EmRegsMediaQ11xx : public EmRegs, public MediaQFramebuffer<EmRegsMediaQ11x
     void EnableUsb(std::function<void(bool)> dock, std::function<void(bool)> irq);
     UsbDevicePort UsbPort();
     void SetUsbCable(bool attached);
+    void EnableKeyboardPresence() { keyboardPresent = true; }
 
     // EmRegs overrides
     virtual void Initialize();
@@ -241,6 +242,7 @@ class EmRegsMediaQ11xx : public EmRegs, public MediaQFramebuffer<EmRegsMediaQ11x
 
    private:
     bool UsbSwapped();
+    bool keyboardPresent{false};
     std::unique_ptr<MediaQUsbDevice> usb;
     std::function<void(bool)> usbDock;
 

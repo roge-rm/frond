@@ -571,7 +571,11 @@ object Firmware {
         val hal = if (version >= 5) be32(0x82) else 0L
         val header = Rom68kInfo(hasHeader = true)
         val upstream = upstream68kModel(file, size, h, version, flags)
-        if (upstream != null) return@use Rom68kInfo(devices.firstOrNull { it.id == upstream && it.norSize == size }, true)
+        if (upstream != null) {
+            val profile = devices.firstOrNull { it.id == upstream && it.norSize == size }
+                ?: devices.firstOrNull { upstream == "sony-clie-nr70v" && it.id == "sony-clie-nr70" && it.norSize == size }
+            return@use Rom68kInfo(profile, true)
+        }
         // Keep an unrecognised wireless ROM out of the generic EZ picker.
         if (version == 4 && flags == 0x20 && reset == 0x10c002a2L && size == 0x200000L &&
             cardBytes == 0x4000L && (be32(0x68) and 0xfffffL) == 0x10000L &&
@@ -683,7 +687,7 @@ object Firmware {
         Rom68kInfo(device, true)
     }
 
-    // The Group A fingerprints match core/src/common/upstream_68k_rom.h.
+    // The upstream fingerprints match core/src/common/upstream_68k_rom.h.
     private fun upstream68kModel(file: RandomAccessFile, size: Long, first: ByteArray, version: Int, flags: Int): String? {
         if (version !in 3..5 || flags and 1 != 0) return null
         fun word(bytes: ByteArray, at: Int): Long =
@@ -708,6 +712,15 @@ object Firmware {
                     0x7973746eL -> return "sony-clie-n600c"
                     0x66727461L -> return "sony-clie-sl10"
                     0x676c7073L -> return "sony-clie-sj22"
+                    0x79736d74L -> {
+                        if (second == null) return "sony-clie-n770c"
+                        if (version == 4 && flags == 0x20 && address == 0x8000L &&
+                            text(first, 0x30, "Sony Corporation US00") && word(first, 4) == 0x100002b6L)
+                            return "sony-clie-n710c"
+                    }
+                    0x6d636e64L -> return "sony-clie-sj33"
+                    0x72647764L -> return "sony-clie-nr70v"
+                    0x6e706c73L -> return if (word(first, 0x52) == 0xb9072021L) "sony-clie-t650c" else "sony-clie-t675c"
                     0x6d646e61L -> return when (word(first, 0x52)) {
                         0xb81727bfL -> "sony-clie-t600c"
                         0xb82c9c91L -> "sony-clie-t615c"
@@ -716,8 +729,13 @@ object Firmware {
                     }
                     else -> Unit
                 }
+                0x6c676e64L -> if (word(card, 0x82) == 0x70313638L) return "legend-p168"
                 0x61636572L -> if (word(card, 0x82) == 0x6d6f6d6fL) return "acer-s11"
-                0x70616c6dL -> if (word(card, 0x82) == 0x736b7977L) return "palm-i705"
+                0x70616c6dL -> when (word(card, 0x82)) {
+                    0x736b7977L -> return "palm-i705"
+                    0x61746c63L -> return "palm-tungsten-w"
+                    else -> Unit
+                }
                 else -> Unit
             }
         }
@@ -732,10 +750,14 @@ object Firmware {
                 else -> null
             }
         }
+        if (flags == 0x40 && text(card, 0x30, "TRG Products")) return "handera-330"
         if (flags != 0x20) return null
         return when {
             second != null && text(card, 0x30, "TRG Products") -> "trgpro"
             text(card, 0x30, "SONY Corporation0101") -> "sony-clie-s300"
+            second == null && address == 0x8000L &&
+                ((word(first, 4) == 0x100091d0L && text(first, 0x30, "Sony Corporation US00")) ||
+                 (word(first, 4) == 0x10009218L && text(first, 0x30, "Sony Corporation 0000"))) -> "sony-clie-n700c"
             else -> null
         }
     }
@@ -764,18 +786,21 @@ object Firmware {
     private const val PALM_III = "palm-iii"
     private fun isHandspring(device: Device) = device.id == "visor" || device.id.startsWith("visor-") ||
         device.id.startsWith("treo-")
-    private val groupA68kIds = setOf(
+    private val upstream68kIds = setOf(
         "sony-clie-s300", "sony-clie-s320", "sony-clie-s360", "sony-clie-n600c", "sony-clie-n610c",
         "sony-clie-t600c", "sony-clie-t615c", "sony-clie-t625c", "sony-clie-sj22", "sony-clie-sl10",
-        "acer-s11", "trgpro", "palm-vii", "palm-vii-ez", "palm-viix", "palm-i705",
+        "sony-clie-nr70v", "sony-clie-nr70", "sony-clie-t650c", "sony-clie-t675c", "sony-clie-sj33",
+        "sony-clie-n700c", "sony-clie-n710c", "sony-clie-n770c",
+        "acer-s11", "trgpro", "handera-330", "legend-p168", "palm-vii", "palm-vii-ez", "palm-viix", "palm-i705",
+        "palm-tungsten-w",
     )
 
     private fun isEz(device: Device) = device.cohort == "ez68k-rom" &&
-        !device.id.startsWith("pilot-") && !isHandspring(device) && device.id !in groupA68kIds
+        !device.id.startsWith("pilot-") && !isHandspring(device) && device.id !in upstream68kIds
     // The VZ Palms (m125, m500, WorkPad c500) take a ROM with their company and HAL IDs, so the c500 takes
     // the m500's.
     private fun isVzPalm(device: Device) = device.cohort == "vz68k-rom" &&
-        !device.isDana() && !isHandspring(device) && device.id !in groupA68kIds
+        !device.isDana() && !isHandspring(device) && device.id !in upstream68kIds
 
     // A picked NOR is copied here first, so the device can be found before the import.
     fun picked(context: Context) = File(File(context.filesDir, "firmware"), "picked-nor.bin")
@@ -1011,7 +1036,8 @@ object Firmware {
         }
         // The Dana Wireless runs the Dana's ROM, whose header still says Dana.
         val danaRom = device.id == "alphasmart-dana-wireless" && info.device.id == "alphasmart-dana"
-        val clieN610c = device.id == "sony-clie-n610c" && info.device.id == "sony-clie-n600c"
+        val clieSharedRom = (device.id == "sony-clie-n610c" && info.device.id == "sony-clie-n600c") ||
+            (device.id == "sony-clie-nr70" && info.device.id == "sony-clie-nr70v")
         val ezRom = isEz(device) && isEz(info.device) && device.id != IIIC && info.device.id != IIIC &&
             device.id != PALM_III && info.device.id != PALM_III
         val vzRom = isVzPalm(device) && isVzPalm(info.device) &&
@@ -1022,7 +1048,7 @@ object Firmware {
             (device.id == "visor-pro" && info.device.id == "visor-neo")
         val treo180 = listOf("treo-180", "treo-180g")
         val treoRom = device.id in treo180 && info.device.id in treo180
-        if (info.device != device && !danaRom && !clieN610c && !ezRom && !vzRom && !pilotRom && !gordonRom &&
+        if (info.device != device && !danaRom && !clieSharedRom && !ezRom && !vzRom && !pilotRom && !gordonRom &&
             !visorRom && !treoRom && unsupported?.tolerate() != true)
             return "This is ${aOrAn(info.device.label)} ${info.device.label} ROM. Choose ${info.device.label}."
         if (nand != null) return "The ${device.label} has no NAND. Leave the NAND image empty."

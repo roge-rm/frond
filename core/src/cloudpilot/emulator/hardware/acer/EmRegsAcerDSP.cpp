@@ -43,21 +43,6 @@ constexpr uint16 recordAddressB = 0xcc00;
 constexpr size_t recordBufferBytes = 0x3400;
 constexpr size_t maxRecordedBytes = recordBufferBytes * 2 + 2048;
 
-bool LooksLikeMp3(const uint8_t* bytes) {
-    return bytes[0] == 0xff && (bytes[1] & 0xe0) == 0xe0 &&
-           (bytes[1] & 0x18) != 0x08 && (bytes[1] & 0x06) == 0x02 &&
-           (bytes[2] & 0xf0) && (bytes[2] & 0xf0) != 0xf0 && (bytes[2] & 0x0c) != 0x0c;
-}
-
-unsigned Mp3FrameSize(const uint8_t* bytes) {
-    constexpr unsigned rates[] = {44100, 48000, 32000};
-    constexpr unsigned mpeg1[] = {0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320};
-    constexpr unsigned mpeg2[] = {0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160};
-    const unsigned version = (bytes[1] >> 3) & 3;
-    const unsigned bitRate = (version == 3 ? mpeg1 : mpeg2)[bytes[2] >> 4];
-    const unsigned rate = rates[(bytes[2] >> 2) & 3] / (version == 3 ? 1 : version == 2 ? 2 : 4);
-    return (version == 3 ? 144000 : 72000) * bitRate / rate + ((bytes[2] >> 1) & 1);
-}
 }
 
 EmRegsAcerDSP::~EmRegsAcerDSP() {
@@ -86,7 +71,7 @@ void EmRegsAcerDSP::ClearPlayback() {
     end = {};
     consumed = 0;
     playing = false;
-    decoder = {};
+    decoder.Reset();
     pcmPosition = pcmCount = pcmRate = phase = 0;
 }
 
@@ -265,22 +250,17 @@ bool EmRegsAcerDSP::Playing() const {
 bool EmRegsAcerDSP::Decode() {
     while (stream.size() - consumed >= 4) {
         const auto* bytes = stream.data() + consumed;
-        if (!LooksLikeMp3(bytes)) {
+        const unsigned size = frondMp3::FrameBytes(bytes);
+        if (!size) {
             ++consumed;
             continue;
         }
-        const unsigned size = Mp3FrameSize(bytes);
         if (size > stream.size() - consumed) break;
-        mp3dec_frame_info_t info{};
-        const int frames = mp3dec_decode_frame(&decoder, bytes, size, pcm.data(), &info);
+        const unsigned frames = decoder.Decode(bytes, size, pcm, pcmRate);
         consumed += size;
-        if (frames <= 0 || info.hz <= 0) continue;
-        if (info.channels == 2) {
-            for (int n = 0; n < frames; ++n) pcm[n] = (int(pcm[2 * n]) + pcm[2 * n + 1]) / 2;
-        }
+        if (!frames) continue;
         pcmPosition = 0;
         pcmCount = frames;
-        pcmRate = info.hz;
         return true;
     }
     return false;
@@ -417,7 +397,7 @@ void EmRegsAcerDSP::DoSave(State& savestate) {
     SaveBytes(*chunk, recorded);
     if (pcmCount) chunk->PutBuffer16(reinterpret_cast<uint16_t*>(pcm.data()), pcmCount);
     if (recordPcmCount) chunk->PutBuffer16(reinterpret_cast<uint16_t*>(recordPcm.data()), recordPcmCount);
-    DoDecoder(helper);
+    decoder.SaveLoad(helper);
     chunk->Put32(encoder ? encoder->mpeg.bitr : 0);
     if (encoder) DoEncoder(helper);
 }
@@ -450,9 +430,7 @@ void EmRegsAcerDSP::Load(SavestateLoader<ChunkType>& loader) {
 
     if (pcmCount) chunk->GetBuffer16(reinterpret_cast<uint16_t*>(pcm.data()), pcmCount);
     if (recordPcmCount) chunk->GetBuffer16(reinterpret_cast<uint16_t*>(recordPcm.data()), recordPcmCount);
-    if (!DoDecoder(helper) || decoder.reserv < 0 || decoder.reserv > int(sizeof(decoder.reserv_buf)) ||
-        decoder.free_format_bytes < 0 || decoder.free_format_bytes > 2304)
-        return reject();
+    if (!decoder.SaveLoad(helper)) return reject();
     const unsigned bitrate = chunk->Get32();
     if (bitrate) {
         if (bitrate != 64 && bitrate != 128) return reject();
@@ -483,25 +461,6 @@ void EmRegsAcerDSP::DoRegisters(Helper& helper) {
         .Do32(recordBitrate).Do32(recordPcmCount).Do32(recordBank).Do32(recordOffset).Do32(recordTail)
         .Do16(recordReply).Do32(captureRemainder)
         .DoBool(recordReady).DoBool(readingRecord).DoBool(recordFinished);
-}
-
-template <typename Helper>
-bool EmRegsAcerDSP::DoDecoder(Helper& helper) {
-    bool finite = true;
-    auto sample = [&](float& value) {
-        static_assert(sizeof(float) == sizeof(uint32_t));
-        uint32_t bits;
-        std::memcpy(&bits, &value, sizeof(bits));
-        helper.Do32(bits);
-        std::memcpy(&value, &bits, sizeof(bits));
-        finite = finite && std::isfinite(value);
-    };
-    for (auto& channel : decoder.mdct_overlap)
-        for (auto& value : channel) sample(value);
-    for (auto& value : decoder.qmf_state) sample(value);
-    helper.Do32(decoder.reserv).Do32(decoder.free_format_bytes)
-        .DoBuffer(decoder.header, sizeof(decoder.header)).DoBuffer(decoder.reserv_buf, sizeof(decoder.reserv_buf));
-    return finite;
 }
 
 template <typename Helper>

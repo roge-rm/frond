@@ -681,7 +681,8 @@ private fun CardSlotRows(model: RunningModel, n: Int) {
     var creatingCf by remember { mutableStateOf(false) }
     val cf = model.device.compactFlash && n == 1
     val pcCard = model.device.psionSeries7Family && n == 0
-    val cfNetworkSlot = cf && (model.device.zaurus || model.device.ipaq210)
+    val separateCf = model.device.separateCompactFlash && n == 1
+    val cfNetworkSlot = separateCf && (model.device.zaurus || model.device.ipaq210)
     val pickCf = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             if (pcCard) model.insertPsionPcCard(uri) else model.insertCompactFlash(uri)
@@ -771,7 +772,7 @@ private fun CardSlotRows(model: RunningModel, n: Int) {
     }
     for (row in rows) when (row) {
         CardRow.SLOT -> {
-            val usable = !cf && RunningSheets.slotUsable(state, model.busy != null, shown.pending) && !shown.oldPlace
+            val usable = !separateCf && RunningSheets.slotUsable(state, model.busy != null, shown.pending) && !shown.oldPlace
             ListItem(
                 headlineContent = {
                     Text(if (state == SdCard.State.UNKNOWN) "Not known" else shown.name,
@@ -813,7 +814,7 @@ private fun CardSlotRows(model: RunningModel, n: Int) {
         CardRow.EXPORT_IMAGE -> SheetAction(if (cf) "Export image…" else "Export image", R.drawable.ic_export) {
             // frond-68k exports a card file.
             val ext = if (device.runs68k) "frondsd" else "img"
-            saveImage.launch(if (cf) "${device.compactFlashLabel}.img" else if (n != 0) "SD card 2.$ext" else if (model.memoryStickPro) "Memory Stick Pro.img" else if (stick) "Memory Stick.frondms" else "${device.cardLabel}.$ext")
+            saveImage.launch(if (cf) "${device.compactFlashLabel}.$ext" else if (n != 0) "SD card 2.$ext" else if (model.memoryStickPro) "Memory Stick Pro.img" else if (stick) "Memory Stick.frondms" else "${device.cardLabel}.$ext")
         }
         CardRow.INSERT_PALM_WIFI -> SheetAction("Insert Palm Wi-Fi Card", R.drawable.ic_card_in) {
             if (model.selectSlot(n)) model.job("Inserting", "Couldn't insert the Palm Wi-Fi Card") { it.insertPalmWifi() }
@@ -955,6 +956,9 @@ private fun DisplaySheet(model: RunningModel, state: RunningBarState, actions: R
                 val open = model.treoLid == "open"
                 SheetAction(if (open) "Close lid" else "Open lid",
                     enabled = model.treoLid != null && model.busy == null) { model.changeTreoLid(!open) }
+            }
+            if (DisplayRow.SWIVEL in rows) {
+                SheetAction("Swivel screen", enabled = model.busy == null && !model.waitingForGdb) { model.swivelClieScreen() }
             }
             if (DisplayRow.PSION_CASE in rows) {
                 val closed = model.psionCase == "closed"

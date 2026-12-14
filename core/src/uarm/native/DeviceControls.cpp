@@ -2914,6 +2914,22 @@ struct JogWheelLook { Rgb side, crown, edge; };
 // presses in, then a silver Back key. Every CLIÉ draws it with this look.
 const SilverKeyLook clieJogLook{Rgb{92,90,88},Rgb{240,239,236},Rgb{196,194,190},Rgb{14,14,14},Rgb{226,223,216},
                                 Rgb{60,60,66},Rgb{50,50,56},1.1f,0.74f};
+void paintCompactKeySymbol(Canvas& canvas, const SDL_Rect& rect, DeviceControlIcon icon, Rgb ink) {
+    const float cx = rect.x + rect.w * 0.5f;
+    const float cy = rect.y + rect.h * 0.5f;
+    canvas.paint(cx-7,cy-7,cx+7,cy+7,[&](float x,float y) {
+        x -= cx;
+        y -= cy;
+        if (icon == DeviceControlIcon::power) {
+            const float rim = arc(x,y,0,0.5f,4.5f,degrees(-51),degrees(231));
+            return canvas.edge(std::min(rim,segment(x,y,0,-5,0,0))-0.75f);
+        }
+        const float sign = icon == DeviceControlIcon::up ? -1.f : 1.f;
+        return canvas.edge(std::min(segment(x,y,-4,-2*sign,0,2*sign),
+                                    segment(x,y,0,2*sign,4,-2*sign))-0.75f);
+    },[&](float,float,Rgb) {return ink;});
+}
+
 void paintClieJog(Canvas& canvas, const DeviceControlProfile& profile, int ox, DeviceKeyMask pressed) {
     const SilverKeyLook& keys=clieJogLook;
     const Rgb ink{62,62,68},glow{226,146,44};
@@ -3441,9 +3457,12 @@ const Rgb t615cBody{202,203,206};
 const Rgb t600cBody{50,60,98},t625cBody{198,202,208};
 // The T615C's bar: the surround stops at the silkscreen and a housing lip holds the keys.
 inline bool clieT615cBar(DeviceControlStyle style) {
-    return style==DeviceControlStyle::t615c || style==DeviceControlStyle::t600c || style==DeviceControlStyle::t625c;
+    return style==DeviceControlStyle::t615c || style==DeviceControlStyle::t600c || style==DeviceControlStyle::t625c ||
+           style==DeviceControlStyle::t650c || style==DeviceControlStyle::t675c;
 }
 inline Rgb clieT415Body(DeviceControlStyle style) {
+    if (style == DeviceControlStyle::t650c) return {159,168,182};
+    if (style == DeviceControlStyle::t675c) return {206,208,211};
     return style==DeviceControlStyle::t600c ? t600cBody : style==DeviceControlStyle::t625c ? t625cBody
          : style==DeviceControlStyle::t615c ? t615cBody : t415Body;
 }
@@ -3452,6 +3471,7 @@ const Rgb clieBackground{26,26,28};
 // Strip row where the black surround below the silkscreen ends, on each style.
 inline float clieSurroundBottom(DeviceControlStyle style) {
     return style==DeviceControlStyle::n710c ? 98.f : clieT615cBar(style) ? 2.f
+         : style==DeviceControlStyle::sj33 ? 76.f
          : style==DeviceControlStyle::sj22 || style==DeviceControlStyle::sl10 ? 78.f : 84.f;
 }
 // The strip's lower corners, as round as the surround's so the thin edge under it keeps its width.
@@ -3525,7 +3545,7 @@ void paintT415Controls(Canvas& canvas, const DeviceControlProfile& profile, int 
     const Rgb print=t615c ? Rgb{44,44,48} : Rgb{196,196,200};
     for(size_t i=0;i<profile.count;++i) {
         const auto& b=profile.buttons[i];
-        if(b.section!=DeviceControlSection::main || b.key==keyIdUp || b.key==keyIdDown)continue;
+        if(b.section!=DeviceControlSection::main || b.key==keyIdUp || b.key==keyIdDown || b.key==keyIdPower)continue;
         const SDL_Rect k=shifted(b.bounds);
         const float cx=k.x+k.w*0.5f,cy=row.y*0.5f+1,s=1.2f;
         canvas.paint(cx-14,cy-14,cx+14,cy+14,[&](float x,float y) {
@@ -3556,6 +3576,11 @@ void paintT415Controls(Canvas& canvas, const DeviceControlProfile& profile, int 
         const auto& b=profile.buttons[i];
         if(b.section!=DeviceControlSection::main || b.key==keyIdUp || b.key==keyIdDown)continue;
         const SDL_Rect k=shifted(b.bounds);
+        if (b.key == keyIdPower) {
+            paintSilverKey(canvas,k,deviceButtonCorner(profile,b),down(b.key),b.icon,0.65f,clieJogLook,false);
+            paintCompactKeySymbol(canvas,k,b.icon,Rgb{65,65,71});
+            continue;
+        }
         chrome(k,deviceButtonCorner(profile,b),down(b.key),float(k.y)-1,float(k.y+k.h)+1);
     }
 
@@ -3874,7 +3899,8 @@ void paintClieOvalControls(Canvas& canvas, const DeviceControlProfile& profile, 
 // CLIE PEG-SL10: the same face and lip, with its own key row (paintSl10Keys).
 const Rgb sj22Body{172,174,178},sl10Body{164,166,170};
 inline Rgb clieBlackFaceBody(DeviceControlStyle style,float x,float y,float H) {
-    const Rgb b=style==DeviceControlStyle::sl10 ? sl10Body : sj22Body;
+    const Rgb b=style==DeviceControlStyle::sj33 ? Rgb{56,66,93}
+                : style==DeviceControlStyle::sl10 ? sl10Body : sj22Body;
     return mix(b,b*0.8f,std::pow(clamp01(y/H),1.3f))+Rgb{4,4,4}*speckle(x*0.05f,y*1.5f);
 }
 
@@ -4016,6 +4042,95 @@ void paintSj22Controls(Canvas& canvas, const DeviceControlProfile& profile, int 
     },[](float,float,Rgb) {return Rgb{60,62,68};});
     paintSplitRocker(canvas,shape,deviceButtonCorner(profile,*up),0,down(keyIdUp),down(keyIdDown),
                      Rgb{210,212,216},Rgb{156,158,164},Rgb{40,42,48},0.7f);
+}
+
+Rgb upstreamBMetal(DeviceControlStyle style) {
+    switch (style) {
+        case DeviceControlStyle::handera330: return {118,114,106};
+        case DeviceControlStyle::legendP168: return {193,199,213};
+        case DeviceControlStyle::nr70: return {200,202,206};
+        case DeviceControlStyle::sj33: return {68,83,125};
+        default: return {151,156,167};
+    }
+}
+
+void paintUpstreamBControls(Canvas& canvas, const DeviceControlProfile& profile, int width,
+                           DeviceKeyMask pressed, DeviceStick stick) {
+    const float height = profile.height;
+    const int offset = (width - profile.width) / 2;
+    const auto style = profile.style;
+    const bool handera = style == DeviceControlStyle::handera330;
+    const bool redwood = style == DeviceControlStyle::nr70;
+    const bool tungsten = style == DeviceControlStyle::tungstenW;
+    const Rgb metal = upstreamBMetal(style);
+    canvas.paint(0,0,width,height,[](float,float) {return 1.f;},[&](float x,float y,Rgb) {
+        Rgb colour = clieT415Metal(metal,x,y,height);
+        if (handera) {
+            const float cx = x < width/2 ? 0.f : float(width);
+            const float edge = std::hypot((x-cx)*0.78f,(y-45)*1.45f);
+            if (edge < 71) {
+                const float d = std::hypot(std::remainder(x,4.6f),std::remainder(y,4.6f));
+                colour = colour * (0.74f + 0.25f * clamp01((d-0.6f)/0.8f));
+            }
+        }
+        if (redwood && y < 32)
+            colour = mix(Rgb{133,139,145},Rgb{228,230,232},std::sin(clamp01(y/32)*3.14159265f));
+        if (redwood && y > 103) colour = colour * 0.87f;
+        if (tungsten && y > 145) colour = colour * (1.f - 0.18f * clamp01((y-145)/60));
+        return colour;
+    });
+    paintRoundFoot(canvas,0,width,height,tungsten ? 21.f : 11.f,clieBackground,true,true);
+    const SilverKeyLook silver{Rgb{74,78,87},Rgb{235,239,245},Rgb{177,184,195},Rgb{9,11,15},
+                               Rgb{214,222,231},Rgb{42,49,61},Rgb{22,32,48},1.3f,0.8f};
+    const SilverKeyLook graphite{Rgb{89,84,77},Rgb{54,51,47},Rgb{29,27,25},Rgb{11,10,10},
+                                 Rgb{100,96,86},Rgb{233,232,221},Rgb{255,208,120},1.3f,0.8f};
+    auto held = [&](KeyId key) { return bool(pressed & deviceKeyBit(key)); };
+    for (size_t i = 0; i < profile.count; ++i) {
+        const auto& button = profile.buttons[i];
+        if (button.section == DeviceControlSection::sideTab) continue;
+        SDL_Rect cap = button.bounds;
+        cap.x += offset;
+        const bool down = held(button.key) || (tungsten && button.key == keyIdHome && held(tungstenWKey(27)));
+        const auto& look = handera ? graphite : silver;
+        const bool legend = button.icon == DeviceControlIcon::legend;
+        const bool symbol = button.key == keyIdUp || button.key == keyIdDown || button.key == keyIdPower;
+        paintSilverKey(canvas,cap,deviceButtonCorner(profile,button),down,button.icon,
+                       cap.h > 23 ? 0.89f : 0.67f,look,!legend && !symbol);
+        if (symbol) paintCompactKeySymbol(canvas,cap,button.icon,down ? look.inkHeld : look.ink);
+        if (legend) {
+            const float cx = cap.x + cap.w * 0.5f, cy = cap.y + cap.h * 0.5f + (down ? 1.f : 0.f);
+            const auto n = std::strlen(button.label);
+            const float scale = std::min(n == 1 ? 1.5f : 0.95f,(cap.w-4)/tg50TextWidth(button.label,1));
+            const bool digits = (tungsten && cap.y == 8) || (redwood && cap.y == 109);
+            canvas.paint(cap.x,cap.y,cap.x+cap.w,cap.y+cap.h,[&](float x,float y) {
+                return canvas.edge(tg50TextDistance(button.label,x-cx,y-cy+3*scale-(digits ? 3.f : 0.f),scale)-0.6f);
+            },[&](float,float,Rgb) {return down ? Rgb{117,66,26} : Rgb{37,44,58};});
+            if (digits) {
+                const int first = tungsten ? 18 : 12;
+                const int pitch = tungsten ? 29 : 30;
+                const char digit[]{char('0'+((button.bounds.x-first)/pitch+1)%10),0};
+                canvas.paint(cap.x,cap.y,cap.x+cap.w,cap.y+cap.h,[&](float x,float y) {
+                    return canvas.edge(tg50TextDistance(digit,x-cx,y-cap.y-3,0.74f)-0.48f);
+                },[](float,float,Rgb) {return Rgb{53,77,126};});
+            }
+        }
+    }
+    if (tungsten && stick.lampShown) {
+        const Rgb lamp = stick.lamp == 1 ? Rgb{66,222,129} : stick.lamp == 2 ? Rgb{234,74,65} : Rgb{44,53,61};
+        const SDL_Rect lens{width-12,87,6,20};
+        canvas.paint(width-13,86,width-5,108,[&](float x,float y) {
+            return canvas.edge(deviceRoundedDistance(lens,3,x,y));
+        },[&](float,float,Rgb) {return lamp;});
+    }
+    if (tungsten) {
+        if (held(tungstenWKey(7))) pressed |= deviceKeyBit(keyIdSelect);
+        if (held(tungstenWKey(45))) pressed |= deviceKeyBit(keyIdLeft);
+        if (held(tungstenWKey(46))) pressed |= deviceKeyBit(keyIdRight);
+        paintNavigator(canvas,profile,offset,pressed,{
+            Rgb{55,62,76},Rgb{248,249,253},Rgb{143,152,169},Rgb{171,181,198},
+            Rgb{236,241,247},Rgb{255,255,255},6,0.35f,0.14f,0.7f,
+            Rgb{58,61,69},Rgb{234,237,243},Rgb{160,169,186},Rgb{255,255,255}});
+    }
 }
 
 // Acer s11: brushed silver, lit from above. Four flat wide pill keys in a shallow V either side of
@@ -8324,13 +8439,16 @@ void paintClieColumn(Canvas& canvas, const DeviceControlProfile& profile, Device
     auto sy=[&](float y) {return (y-stripTop)/k;};
     // The strip's body at strip (x,y).
     auto body=[&](float x,float y) -> Rgb {
-        if(style==DeviceControlStyle::sj22 || style==DeviceControlStyle::sl10)return clieBlackFaceBody(style,x,y,H);
+        if(style==DeviceControlStyle::sj22 || style==DeviceControlStyle::sl10 || style==DeviceControlStyle::sj33)return clieBlackFaceBody(style,x,y,H);
         if(style==DeviceControlStyle::th55)return th55Metal(x,y,H);
         if(style==DeviceControlStyle::nx70v) {
             const Rgb c=nx70vBody*(1.02f-0.14f*std::pow(clamp01(y/H),1.3f));
             return c+Rgb{4,4,4}*speckle(x*0.05f,y*1.5f)+Rgb{2,2,2}*std::sin(y*4.7f+std::sin(x*0.06f)*1.3f);
         }
-        const Rgb b=oval ? clieOvalLook(style).body : style==DeviceControlStyle::n710c ? n710cBody : clieT415Body(style);
+        const bool groupB = style == DeviceControlStyle::handera330 || style == DeviceControlStyle::legendP168 ||
+                            style == DeviceControlStyle::nr70;
+        const Rgb b=groupB ? upstreamBMetal(style) : oval ? clieOvalLook(style).body :
+                    style==DeviceControlStyle::n710c ? n710cBody : clieT415Body(style);
         return clieT415Metal(b,x,y,H);
     };
     canvas.paint(left,top,right,bottom,[](float,float) {return 1.f;},[&](float x,float y,Rgb) {
@@ -8361,7 +8479,7 @@ void paintClieColumn(Canvas& canvas, const DeviceControlProfile& profile, Device
         panel(clieSurroundBottom(style),12,Rgb{240,241,243},52,20,[](float x,float y) {return Rgb{20,20,22}+Rgb{3,3,3}*speckle(x,y);});
         panel(foot,8,Rgb{},none,1,[](float x,float y) {return n710cFace(x,std::max(y,float(n710cFaceTop)+3));});
     }
-    else if(style==DeviceControlStyle::sj22 || style==DeviceControlStyle::sl10)
+    else if(style==DeviceControlStyle::sj22 || style==DeviceControlStyle::sl10 || style==DeviceControlStyle::sj33)
         panel(foot,8,Rgb{236,237,239},50,20,[](float x,float y) {return Rgb{22,22,24}+Rgb{3,3,3}*speckle(x,y);});
     else if(oval && !n6) {
         const ClieOvalLook& look=clieOvalLook(style);
@@ -8387,9 +8505,15 @@ void paintClieColumn(Canvas& canvas, const DeviceControlProfile& profile, Device
     }
     if(profile.sideTabWidth>0) {
         paintClieJog(canvas,profile,0,pressed);
-        for(size_t i=0;i<profile.count;++i)
-            if(profile.buttons[i].key==keyIdHold)
-                paintN710cHold(canvas,profile.buttons[i].bounds,(pressed&deviceKeyBit(keyIdHold))!=0);
+        for (size_t i = 0; i < profile.count; ++i) {
+            const auto& b = profile.buttons[i];
+            const bool held = bool(pressed & deviceKeyBit(b.key));
+            if (b.key == keyIdHold) paintN710cHold(canvas,b.bounds,held);
+            if (b.key == keyIdPower && b.section == DeviceControlSection::sideTab) {
+                paintSilverKey(canvas,b.bounds,deviceButtonCorner(profile,b),held,b.icon,0.65f,clieJogLook,false);
+                paintCompactKeySymbol(canvas,b.bounds,b.icon,held ? Rgb{190,100,35} : Rgb{62,62,68});
+            }
+        }
     }
     const float radius=style==DeviceControlStyle::nx70v ? (H>=profile.height ? 18.f : 10.f) : clieFootRadius;
     paintRoundFoot(canvas,left,right,stripTop+H*k,radius*k,clieBackground,true,false);
@@ -8400,6 +8524,426 @@ void paintClieScreenEdge(Canvas& canvas, bool across, float at, float a, float b
     auto depth=[&](float x,float y) {return across ? y-at : at-x;};
     const float x0=across ? a : at-1.5f*k,x1=across ? b : at,y0=across ? at : a,y1=across ? at+1.5f*k : b;
     canvas.paint(x0,y0,x1,y1,[&](float x,float y) {return canvas.edge(depth(x,y)-0.6f*k);},[](float,float,Rgb) {return Rgb{6,6,7};});
+}
+
+// Nokia Maemo tablets: the key column left of the LCD and the N810's and N900's keyboard tray.
+// Each model's colours: the face round the LCD and its speckle, the column's key caps, the grooves
+// round them and their ink; the tray, its keys, their outline and the two legend inks.
+struct MaemoLook {
+    Rgb face, cap, groove, ink, tray, key, keyEdge, legend, second;
+    float speck;
+};
+const MaemoLook maemoLooks[]={
+    // 770: charcoal face, silver keys.
+    {Rgb{58,60,64},Rgb{200,202,207},Rgb{18,18,20},Rgb{52,54,60},Rgb{},Rgb{},Rgb{},Rgb{},Rgb{},2},
+    // N800: silver face and keys.
+    {Rgb{192,194,198},Rgb{206,208,212},Rgb{92,94,100},Rgb{66,68,74},Rgb{},Rgb{},Rgb{},Rgb{},Rgb{},1.5f},
+    // N810: dark slate face with a lighter metal key strip; silver tray with white keys.
+    {Rgb{50,56,66},Rgb{96,104,118},Rgb{16,18,22},Rgb{212,216,222},Rgb{194,196,200},Rgb{240,241,243},Rgb{126,128,134},
+     Rgb{56,60,68},Rgb{34,116,158},1.5f},
+    // N900: black tray and keys, white legends, light blue second legends.
+    {Rgb{30,31,34},Rgb{},Rgb{},Rgb{},Rgb{32,33,35},Rgb{54,55,59},Rgb{8,8,9},Rgb{232,234,238},Rgb{96,190,226},1},
+};
+// maemoModel and maemoLooks index by style, so the four styles must stay consecutive.
+static_assert(int(DeviceControlStyle::nokiaN900)-int(DeviceControlStyle::nokia770)==3);
+int maemoModel(DeviceControlStyle style) {return int(style)-int(DeviceControlStyle::nokia770);}
+
+// Signed distance to a rounded rectangle given by its edges; negative inside.
+float maemoBox(float x, float y, float x0, float y0, float x1, float y1, float r) {
+    const float qx=std::fabs(x-(x0+x1)*0.5f)-(x1-x0)*0.5f+r,qy=std::fabs(y-(y0+y1)*0.5f)-(y1-y0)*0.5f+r;
+    return std::hypot(std::max(qx,0.f),std::max(qy,0.f))+std::min(std::max(qx,qy),0.f)-r;
+}
+float maemoBox(float x, float y, const SDL_Rect& r, float corner) {
+    return maemoBox(x,y,float(r.x),float(r.y),float(r.x+r.w),float(r.y+r.h),corner);
+}
+
+enum class MaemoGlyph { back, menu, home, swap, menuLines, backspace, enter, shift, up, down, left, right, fn, space };
+// Key and legend marks round their centre, about 16 units across; stroke centre lines, or negative
+// inside the filled arrowheads.
+float maemoGlyph(MaemoGlyph glyph, float x, float y) {
+    float d=1e9f;
+    auto line=[&](float ax,float ay,float bx,float by) {d=std::min(d,segment(x,y,ax,ay,bx,by));};
+    auto head=[&](std::array<std::array<float,2>,3> p) {d=std::min(d,polygon(x,y,p));};
+    switch(glyph) {
+        case MaemoGlyph::back: return iconDistance(DeviceControlIcon::back,x,y);
+        case MaemoGlyph::home: return iconDistance(DeviceControlIcon::home,x,y);
+        case MaemoGlyph::menu:
+            // A page of lines with a small arrowhead at its right side.
+            d=std::fabs(box(x,y,-7,-7,2,7));
+            line(-4.5f,-3.5f,-0.5f,-3.5f);line(-4.5f,0,-0.5f,0);line(-4.5f,3.5f,-0.5f,3.5f);
+            head({{{4,0},{7.5f,-3},{7.5f,3}}});
+            break;
+        case MaemoGlyph::swap:
+            // Two overlapping windows, the front one lower right.
+            d=std::min(std::fabs(box(x,y,-2,-2,6,6)),std::max(std::fabs(box(x,y,-6,-6,2,2)),-box(x,y,-2,-2,6,6)));
+            break;
+        case MaemoGlyph::menuLines:
+            line(-6,-4,6,-4);line(-6,0,4,0);line(-6,4,4,4);line(0,-7,0,-4);
+            break;
+        case MaemoGlyph::backspace:
+            line(-7,0,7,0);line(-7,0,-3,-4);line(-7,0,-3,4);
+            break;
+        case MaemoGlyph::enter:
+            line(6,-7,6,2);line(6,2,-6,2);line(-6,2,-2,-2);line(-6,2,-2,6);
+            break;
+        case MaemoGlyph::shift: {
+            const std::array<std::array<float,2>,7> p{{{0,-7},{6.5f,-0.5f},{2.8f,-0.5f},{2.8f,6.5f},{-2.8f,6.5f},
+                                                       {-2.8f,-0.5f},{-6.5f,-0.5f}}};
+            d=std::fabs(polygon(x,y,p));
+            break;
+        }
+        case MaemoGlyph::up: head({{{0,-4},{5,3.5f},{-5,3.5f}}});break;
+        case MaemoGlyph::down: head({{{0,4},{5,-3.5f},{-5,-3.5f}}});break;
+        case MaemoGlyph::left: head({{{-4,0},{3.5f,-5},{3.5f,5}}});break;
+        case MaemoGlyph::right: head({{{4,0},{-3.5f,-5},{-3.5f,5}}});break;
+        case MaemoGlyph::fn:
+            // The N900's Fn key: an arrow pointing up and right.
+            line(-5,5,5,-5);line(5,-5,-1,-5);line(5,-5,5,1);
+            break;
+        case MaemoGlyph::space:
+            line(-13,3,13,3);line(-13,3,-13,0);line(13,3,13,0);
+            break;
+    }
+    return d;
+}
+// A mark centred on (cx,cy), size units per glyph unit, strokes weight units either side.
+void paintMaemoMark(Canvas& canvas, MaemoGlyph glyph, float cx, float cy, float size, float weight, Rgb ink) {
+    const float R=16*size;
+    canvas.paint(cx-R,cy-R,cx+R,cy+R,[&](float x,float y) {
+        return canvas.edge(maemoGlyph(glyph,(x-cx)/size,(y-cy)/size)*size-weight);
+    },[&](float,float,Rgb) {return ink;});
+}
+// Text from the stroke font, centred on cx with its cap height from top, size per font unit.
+void paintMaemoText(Canvas& canvas, const char* text, float cx, float top, float size, Rgb ink) {
+    const float hw=tg50TextWidth(text,size)*0.5f+2+2*size,weight=0.26f*size+0.15f;
+    canvas.paint(cx-hw,top-2*size,cx+hw,top+8*size+1,[&](float x,float y) {
+        return canvas.edge(tg50TextDistance(text,x-cx,y-top,size)-weight);
+    },[&](float,float,Rgb) {return ink;});
+}
+
+// A raised key: a soft shadow under it, a dark outline, a face lit from above that rounds off at
+// its edge and a fine highlight along its top. Held, it sinks and darkens. Returns the sink.
+float paintMaemoKey(Canvas& canvas, float x0, float y0, float x1, float y1, float r, Rgb top, Rgb foot, Rgb edge,
+                    bool held, float shadow=0.35f) {
+    const float sink=held ? 0.8f : 0;
+    auto d=[&](float x,float y) {return maemoBox(x,y,x0,y0,x1,y1,r);};
+    canvas.paint(x0-3,y0-2,x1+3,y1+4,[&](float x,float y) {return clamp01((1.5f-d(x,y-1.6f))/3.5f)*shadow;},
+                 [](float,float,Rgb) {return Rgb{0,0,0};});
+    canvas.paint(x0-1,y0-1,x1+1,y1+1,[&](float x,float y) {return canvas.edge(d(x,y));},[&](float,float,Rgb) {return edge;});
+    canvas.paint(x0,y0,x1,y1+1,[&](float x,float y) {return canvas.edge(d(x,y-sink)+0.9f);},[&](float x,float y,Rgb) {
+        Rgb c=mix(top,foot,clamp01((y-y0-sink)/(y1-y0)));
+        c=c*(1-0.14f*clamp01(1+(d(x,y-sink)+0.9f)/2.5f));
+        return held ? c*0.78f : c;
+    });
+    canvas.paint(x0,y0,x1,y1,[&](float x,float y) {
+        return canvas.edge(std::fabs(d(x,y-sink)+1.7f)-0.35f)*(held ? 0.1f : 0.5f)*
+               clamp01((y0+(y1-y0)*0.45f-y)/((y1-y0)*0.45f));
+    },[&](float,float,Rgb) {return top*1.1f+Rgb{16,16,16};});
+    return sink;
+}
+
+// A five-way pad: a rounded square lit from above, then its centre key in a groove. kind 0 is the
+// 770's convex silver pad with a chevron at each side, 1 the N800's raised rim round a dished face
+// with a dash at each side, 2 the N810's bevelled metal ring round a light centre key. Held
+// directions darken the quarter they own.
+void paintMaemoPad(Canvas& canvas, const SDL_Rect& pad, float r, const SDL_Rect& sel, float sr, DeviceKeyMask pressed,
+                   int kind, const MaemoLook& look) {
+    const float x0=pad.x,y0=pad.y,x1=pad.x+pad.w,y1=pad.y+pad.h,cx=(x0+x1)*0.5f,cy=(y0+y1)*0.5f;
+    auto d=[&](float x,float y) {return maemoBox(x,y,pad,r);};
+    auto ds=[&](float x,float y) {return maemoBox(x,y,sel,sr);};
+    const Rgb metal=kind==2 ? Rgb{170,172,178} : look.cap;
+    canvas.paint(x0-4,y0-3,x1+4,y1+6,[&](float x,float y) {return clamp01((2-d(x,y-2.2f))/5)*0.45f;},
+                 [](float,float,Rgb) {return Rgb{0,0,0};});
+    canvas.paint(x0-3,y0-3,x1+3,y1+3,[&](float x,float y) {return canvas.edge(d(x,y)-1.3f);},
+                 [&](float,float,Rgb) {return kind==1 ? look.groove : look.groove*0.8f;});
+    canvas.paint(x0,y0,x1,y1,[&](float x,float y) {return canvas.edge(d(x,y));},[&](float x,float y,Rgb) {
+        const float t=clamp01((y-y0)/pad.h),e=-d(x,y);
+        Rgb c=mix(metal*1.08f,metal*0.84f,t);
+        if(kind==1) {
+            // A raised rim 11 units wide, its inner slope shaded, round a face dished towards the middle.
+            const float inner=clamp01((e-11)*canvas.s);
+            c=mix(c,mix(metal*0.9f,metal*1.04f,t),inner);
+            c=c*(1-0.18f*canvas.edge(std::fabs(e-11)-0.6f));
+        } else if(kind==2) {
+            // A bevelled ring: lit on its outer slope at the top and its inner slope at the bottom.
+            const float ring=clamp01(e/12);
+            c=c*(1+0.16f*(1-ring)*(0.5f-t)+0.12f*ring*(t-0.5f));
+            c=c+Rgb{10,10,10}*speckle(x*0.2f,y*3);
+        } else {
+            // Convex: brightest in the middle, rolling off to the edge.
+            c=c*(1+0.08f*(1-std::hypot((x-cx)/(pad.w*0.5f),(y-cy-pad.h*0.15f)/(pad.h*0.5f))));
+        }
+        c=c*(1-0.22f*clamp01(1-e/3));
+        const float inCentre=clamp01(1-(ds(x,y)-6)/4);
+        return c*(1-0.3f*navigatorHeld(pad,x,y,pressed)*(1-inCentre));
+    });
+    // Highlight along the top edge.
+    canvas.paint(x0,y0,x1,y1,[&](float x,float y) {
+        return canvas.edge(std::fabs(d(x,y)+1.1f)-0.4f)*0.6f*clamp01((cy-y)/(pad.h*0.5f))*(1-0.7f*navigatorHeld(pad,x,y,pressed));
+    },[](float,float,Rgb) {return Rgb{250,251,253};});
+    // Marks at the four sides.
+    const Rgb mark=kind==1 ? look.ink*1.2f : look.ink;
+    for(int i=0;i<4;++i) {
+        const float ux=i==2 ? -1.f : i==3 ? 1.f : 0.f,uy=i==0 ? -1.f : i==1 ? 1.f : 0.f;
+        const float reach=(ux!=0 ? pad.w : pad.h)*0.5f-(kind==0 ? 13.f : 6.f),mx=cx+ux*reach,my=cy+uy*reach;
+        if(kind==0) {
+            canvas.paint(mx-10,my-10,mx+10,my+10,[&](float x,float y) {
+                const float px=x-mx,py=y-my,along=ux*px+uy*py,across=-uy*px+ux*py;
+                return canvas.edge(segment(across,along,-7,-3,0,2.5f)-0.8f)+canvas.edge(segment(across,along,0,2.5f,7,-3)-0.8f);
+            },[&](float,float,Rgb) {return mark;});
+        } else if(kind==1) {
+            canvas.paint(mx-10,my-10,mx+10,my+10,[&](float x,float y) {
+                const float px=x-mx,py=y-my,along=ux*px+uy*py,across=-uy*px+ux*py;
+                return canvas.edge(segment(across,along,-7,0,7,0)-0.7f)*0.8f;
+            },[&](float,float,Rgb) {return mark;});
+        }
+    }
+    // The centre key.
+    const bool held=(pressed&deviceKeyBit(keyIdSelect))!=0;
+    const float sink=held ? 0.8f : 0;
+    canvas.paint(sel.x-3,sel.y-3,sel.x+sel.w+3,sel.y+sel.h+3,[&](float x,float y) {return canvas.edge(ds(x,y)-1.4f);},
+                 [&](float,float,Rgb) {return look.groove;});
+    const Rgb top=kind==2 ? Rgb{232,233,236} : kind==0 ? metal*0.86f : metal*1.06f;
+    const Rgb foot=kind==2 ? Rgb{206,208,212} : kind==0 ? metal*0.7f : metal*0.86f;
+    canvas.paint(sel.x,sel.y,sel.x+sel.w,sel.y+sel.h+1,[&](float x,float y) {return canvas.edge(ds(x,y-sink)+0.4f);},
+                 [&](float x,float y,Rgb) {
+        Rgb c=mix(top,foot,clamp01((y-sel.y-sink)/sel.h));
+        // Domed: lighter in the middle, darker at the rim.
+        const float rx=(x-sel.x-sel.w*0.5f)/(sel.w*0.5f),ry=(y-sel.y-sink-sel.h*0.4f)/(sel.h*0.5f);
+        c=c*(1+0.1f*(0.5f-clamp01(rx*rx+ry*ry)));
+        c=c*(1-0.18f*clamp01(1+ds(x,y-sink)/2.5f));
+        return held ? c*0.75f : c;
+    });
+    canvas.paint(sel.x,sel.y,sel.x+sel.w,sel.y+sel.h,[&](float x,float y) {
+        return canvas.edge(std::fabs(ds(x,y-sink)+1.2f)-0.35f)*(held ? 0.1f : 0.5f)*clamp01((sel.y+sel.h*0.5f-y)/(sel.h*0.5f));
+    },[](float,float,Rgb) {return Rgb{252,253,255};});
+    if(kind==0) {
+        // A small dark dot in the middle of the 770's centre key.
+        const float px=sel.x+sel.w*0.5f,py=sel.y+sel.h*0.5f+sink;
+        canvas.paint(px-4,py-4,px+4,py+4,[&](float x,float y) {return canvas.edge(std::hypot(x-px,y-py)-2);},
+                     [&](float,float,Rgb) {return look.groove;});
+    }
+}
+
+const DeviceButton* maemoButton(const DeviceControlProfile& profile, KeyId key, DeviceControlSection section) {
+    for(size_t i=0;i<profile.count;++i)
+        if(profile.buttons[i].key==key && profile.buttons[i].section==section)return &profile.buttons[i];
+    return nullptr;
+}
+
+// The column left of the LCD, in side tab units: x from -column width to 0, y from the window's
+// top to 0 at the LCD's foot. The face runs from the window's left edge to the LCD with rounded
+// outer corners; under the lower corner the tray shows while the N810's keyboard is out.
+void paintMaemoColumn(Canvas& canvas, const DeviceControlProfile& profile, DeviceKeyMask pressed, bool keyboardShown) {
+    const int model=maemoModel(profile.style);
+    const MaemoLook& look=maemoLooks[model];
+    const float x0=-profile.sideTabWidth,x1=0,y0=-canvas.originY,y1=canvas.h/canvas.s-canvas.originY;
+    auto down=[&](KeyId key) {return (pressed&deviceKeyBit(key))!=0;};
+    const float radius=26;
+    auto face=[&](float x,float y) {return maemoBox(x,y,x0,y0,x1+radius*2,y1,radius);};
+    const bool tray=keyboardShown && profile.keyboardHeight>0;
+    canvas.paint(x0,y0,x1,y1,[](float,float) {return 1.f;},[&](float,float y,Rgb) {
+        return tray && y>y1-radius*2 ? look.tray*0.8f : palmBackdrop;
+    });
+    canvas.paint(x0,y0,x1,y1,[&](float x,float y) {return canvas.edge(face(x,y));},[&](float x,float y,Rgb) {
+        Rgb c=mix(look.face*1.06f,look.face*0.94f,clamp01((y-y0)/(y1-y0)));
+        if(model==2)c=c+Rgb{1,1,1}*(look.speck*2*speckle(x*0.04f,y*2));
+        else c=c+Rgb{1,1,1}*look.speck*speckle(x,y);
+        // Rolls away at the outer edge.
+        return c*(1-0.35f*clamp01(1+face(x,y)/6));
+    });
+    canvas.paint(x0,y0,x1,y1,[&](float x,float y) {return canvas.edge(std::fabs(face(x,y)+2.2f)-0.5f)*0.35f;},
+                 [&](float,float,Rgb) {return look.face*1.5f+Rgb{20,20,20};});
+    constexpr auto tab=DeviceControlSection::sideTab;
+    const auto* sel=maemoButton(profile,keyIdSelect,tab);
+    const auto* up=maemoButton(profile,keyIdUp,tab);
+    if(sel && up)paintMaemoPad(canvas,up->shape,up->corner,sel->bounds,sel->corner,pressed,model,look);
+    const auto* back=maemoButton(profile,keyIdBack,tab);
+    const auto* menu=maemoButton(profile,keyIdHard1,tab);
+    const auto* home=maemoButton(profile,keyIdHome,tab);
+    auto centre=[](const SDL_Rect& r) {return std::pair<float,float>{r.x+r.w*0.5f,r.y+r.h*0.5f};};
+    if(model==0) {
+        // Three separate silver keys.
+        for(auto [b,glyph]:{std::pair<const DeviceButton*,MaemoGlyph>{back,MaemoGlyph::back},{menu,MaemoGlyph::menu},
+                           {home,MaemoGlyph::home}}) {
+            const auto& r=b->bounds;
+            canvas.paint(r.x-3,r.y-3,r.x+r.w+3,r.y+r.h+3,[&](float x,float y) {return canvas.edge(maemoBox(x,y,r,b->corner)-1.4f);},
+                         [&](float,float,Rgb) {return look.groove;});
+            const float sink=paintMaemoKey(canvas,r.x,r.y,r.x+r.w,r.y+r.h,b->corner,look.cap*1.04f,look.cap*0.8f,
+                                           look.groove,down(b->key),0);
+            const auto [kx,ky]=centre(r);
+            paintMaemoMark(canvas,glyph,kx,ky+sink,1.25f,1.05f,down(b->key) ? look.ink*0.8f : look.ink);
+        }
+    } else if(model==1) {
+        // One rounded frame: Back its top, a raised Menu key across its middle, Home its foot.
+        const SDL_Rect& g=back->shape;
+        const float gx0=g.x,gy0=g.y,gx1=g.x+g.w,gy1=g.y+g.h,gr=back->corner;
+        auto dg=[&](float x,float y) {return maemoBox(x,y,g,gr);};
+        canvas.paint(gx0-4,gy0-3,gx1+4,gy1+6,[&](float x,float y) {return clamp01((2-dg(x,y-2.2f))/5)*0.4f;},
+                     [](float,float,Rgb) {return Rgb{0,0,0};});
+        canvas.paint(gx0-3,gy0-3,gx1+3,gy1+3,[&](float x,float y) {return canvas.edge(dg(x,y)-1.3f);},
+                     [&](float,float,Rgb) {return look.groove;});
+        const float split0=menu->bounds.y,split1=menu->bounds.y+menu->bounds.h;
+        canvas.paint(gx0,gy0,gx1,gy1,[&](float x,float y) {return canvas.edge(dg(x,y));},[&](float x,float y,Rgb) {
+            const float t=clamp01((y-gy0)/g.h),e=-dg(x,y);
+            Rgb c=mix(look.cap*1.06f,look.cap*0.84f,t);
+            c=c*(1-0.2f*clamp01(1-e/3));
+            const bool held=(y<split0 && down(keyIdBack)) || (y>=split1 && down(keyIdHome));
+            return held ? c*0.75f : c;
+        });
+        canvas.paint(gx0,gy0,gx1,gy1,[&](float x,float y) {
+            return canvas.edge(std::fabs(dg(x,y)+1.1f)-0.4f)*0.6f*clamp01((split0-y)/(split0-gy0));
+        },[](float,float,Rgb) {return Rgb{250,251,253};});
+        const auto& m=menu->bounds;
+        canvas.paint(m.x-3,m.y-3,m.x+m.w+3,m.y+m.h+3,[&](float x,float y) {return canvas.edge(maemoBox(x,y,m,menu->corner)-1.3f);},
+                     [&](float,float,Rgb) {return look.groove;});
+        const float sink=paintMaemoKey(canvas,m.x,m.y,m.x+m.w,m.y+m.h,menu->corner,look.cap*1.1f,look.cap*0.86f,
+                                       look.groove,down(keyIdHard1),0.3f);
+        const auto [mx,my]=centre(m);
+        paintMaemoMark(canvas,MaemoGlyph::menu,mx,my+sink,1.1f,0.9f,look.ink);
+        const float gcx=gx0+g.w*0.5f;
+        paintMaemoMark(canvas,MaemoGlyph::back,gcx,(gy0+split0)*0.5f+(down(keyIdBack) ? 0.8f : 0),0.85f,0.85f,look.ink);
+        paintMaemoMark(canvas,MaemoGlyph::home,gcx,(split1+gy1)*0.5f+(down(keyIdHome) ? 0.8f : 0),0.85f,0.85f,look.ink);
+    } else if(model==2) {
+        // A slim metal strip with rounded ends, split in the middle: task switcher over Back.
+        const SDL_Rect& p=back->shape;
+        const float px0=p.x,py0=p.y,px1=p.x+p.w,py1=p.y+p.h,pr=back->corner,mid=p.y+p.h*0.5f;
+        auto dp=[&](float x,float y) {return maemoBox(x,y,p,pr);};
+        canvas.paint(px0-3,py0-3,px1+3,py1+3,[&](float x,float y) {return canvas.edge(dp(x,y)-1.4f);},
+                     [&](float,float,Rgb) {return look.groove;});
+        canvas.paint(px0,py0,px1,py1,[&](float x,float y) {return canvas.edge(dp(x,y));},[&](float x,float y,Rgb) {
+            // Brushed metal, rounded across its width.
+            const float across=(x-(px0+px1)*0.5f)/(p.w*0.5f);
+            Rgb c=look.cap*(1.08f-0.22f*across*across)+Rgb{6,6,6}*speckle(x*3,y*0.05f);
+            c=c*(1-0.2f*clamp01(1+dp(x,y)/2.5f));
+            const bool held=(y<mid && down(keyIdHome)) || (y>=mid && down(keyIdBack));
+            return held ? c*0.72f : c;
+        });
+        canvas.paint(px0,mid-2,px1,mid+2,[&](float x,float y) {return canvas.edge(std::fabs(y-mid)-0.6f)*canvas.edge(dp(x,y));},
+                     [&](float,float,Rgb) {return look.groove;});
+        const float kcx=(px0+px1)*0.5f;
+        paintMaemoMark(canvas,MaemoGlyph::swap,kcx,(py0+mid)*0.5f+(down(keyIdHome) ? 0.8f : 0),1.1f,0.9f,look.ink);
+        paintMaemoMark(canvas,MaemoGlyph::back,kcx,(mid+py1)*0.5f+(down(keyIdBack) ? 0.8f : 0),0.9f,0.8f,look.ink);
+    }
+}
+
+// Keyboard legends: the main legend (a letter low left, or a word or mark centred), a second one
+// top right, both in the main ink unless blue is set.
+struct MaemoLegend { const char* face; const char* second; MaemoGlyph mark; bool marked; };
+constexpr MaemoLegend maemoLetter(const char* face, const char* second) {return {face,second,MaemoGlyph::back,false};}
+constexpr MaemoLegend maemoMarked(MaemoGlyph mark) {return {"","",mark,true};}
+const MaemoLegend n810Legends[n810KeyCount]={
+    maemoLetter("Q","1"),maemoLetter("W","2"),maemoLetter("E","3"),maemoLetter("R","4"),maemoLetter("T","5"),
+    maemoLetter("Y","6"),maemoLetter("U","7"),maemoLetter("I","8"),maemoLetter("O","9"),maemoLetter("P","0"),
+    maemoMarked(MaemoGlyph::backspace),
+    maemoLetter("A","!"),maemoLetter("S","\""),maemoLetter("D","@"),maemoLetter("F","#"),maemoLetter("G","\\"),
+    maemoLetter("H","/"),maemoLetter("J","("),maemoLetter("K",")"),maemoLetter("L","*"),maemoLetter(",","?"),
+    maemoMarked(MaemoGlyph::enter),
+    maemoLetter("Z",""),maemoLetter("X","^"),maemoLetter("C","~"),maemoLetter("V","%"),maemoLetter("B","&"),
+    maemoLetter("N","$"),maemoLetter("M",""),maemoLetter(";",":"),maemoLetter("-","_"),maemoLetter("+","="),
+    maemoLetter("Fn",""),maemoMarked(MaemoGlyph::shift),maemoLetter("Chr",""),maemoLetter("",""),
+    maemoLetter(",","<"),maemoLetter(".",">"),maemoLetter("Ctrl",""),maemoMarked(MaemoGlyph::shift),
+};
+const MaemoLegend n900Legends[n900KeyCount]={
+    maemoLetter("Ctrl","Sym"),maemoLetter("Q","1"),maemoLetter("W","2"),maemoLetter("E","3"),maemoLetter("R","4"),
+    maemoLetter("T","5"),maemoLetter("Y","6"),maemoLetter("U","7"),maemoLetter("I","8"),maemoLetter("O","9"),
+    maemoLetter("P","0"),maemoLetter(",","?"),maemoMarked(MaemoGlyph::backspace),
+    maemoMarked(MaemoGlyph::fn),maemoLetter("A","*"),maemoLetter("S","+"),maemoLetter("D","#"),maemoLetter("F","-"),
+    maemoLetter("G","_"),maemoLetter("H","("),maemoLetter("J",")"),maemoLetter("K",";"),maemoLetter("L",":"),
+    maemoLetter(".","!"),maemoMarked(MaemoGlyph::up),maemoMarked(MaemoGlyph::enter),
+    maemoMarked(MaemoGlyph::shift),maemoLetter("Z",""),maemoLetter("X","$"),maemoLetter("C","="),maemoLetter("V","/"),
+    maemoLetter("B","\\"),maemoLetter("N","\""),maemoLetter("M","'"),maemoLetter("","@"),
+    maemoMarked(MaemoGlyph::left),maemoMarked(MaemoGlyph::down),maemoMarked(MaemoGlyph::right),
+};
+
+// One keyboard key with its legends; the N900's sit on black caps in white and light blue, the
+// N810's on white caps in dark grey and blue.
+void paintMaemoKeyboardKey(Canvas& canvas, const DeviceButton& b, const MaemoLegend& legend, bool held, bool n900,
+                           const MaemoLook& look) {
+    const auto& r=b.bounds;
+    const float x0=r.x,y0=r.y,x1=r.x+r.w,y1=r.y+r.h;
+    const Rgb top=n900 ? look.key*1.1f : look.key,foot=n900 ? look.key*0.78f : look.key*0.9f;
+    const float sink=paintMaemoKey(canvas,x0,y0,x1,y1,b.corner,top,foot,look.keyEdge,held,n900 ? 0.5f : 0.3f);
+    const Rgb ink=held ? look.legend*(n900 ? 0.8f : 1.2f) : look.legend,blue=look.second;
+    const float cx=(x0+x1)*0.5f,cy=(y0+y1)*0.5f+sink;
+    const float big=n900 ? 2.f : 2.2f,small=n900 ? 1.3f : 1.45f;
+    if(legend.marked) {
+        const bool arrow=legend.mark==MaemoGlyph::up || legend.mark==MaemoGlyph::down || legend.mark==MaemoGlyph::left ||
+                         legend.mark==MaemoGlyph::right;
+        paintMaemoMark(canvas,legend.mark,cx,cy,arrow ? 1.f : 1.2f,arrow ? 0.2f : 0.85f,legend.mark==MaemoGlyph::fn ? blue : ink);
+    } else if(std::strlen(legend.face)>1) {
+        if(*legend.second) {
+            // The N900's Sym over Ctrl.
+            paintMaemoText(canvas,legend.second,cx,cy-9.5f,1.25f,ink);
+            paintMaemoText(canvas,legend.face,cx,cy+1.5f,1.25f,ink);
+        } else paintMaemoText(canvas,legend.face,cx,cy-4.8f,1.6f,ink);
+    } else {
+        if(*legend.face) {
+            const float w=tg50TextWidth(legend.face,big);
+            const float lx=n900 ? cx-4 : x0+8+w*0.5f,baseline=y1-(n900 ? 9.f : 8.f)+sink;
+            paintMaemoText(canvas,legend.face,lx,baseline-6*big,big,ink);
+        }
+        if(*legend.second) {
+            const float w=tg50TextWidth(legend.second,small);
+            paintMaemoText(canvas,legend.second,x1-6-w*0.5f,y0+(n900 ? 4.f : 5.f)+sink,small,
+                           n900 || std::isalnum(static_cast<unsigned char>(*legend.face)) ? blue : ink);
+        }
+    }
+    if(n900 && b.key==maemoKey(34))paintMaemoMark(canvas,MaemoGlyph::space,cx-4,cy+5,1,0.8f,ink);
+}
+
+// The N810's and N900's keyboard tray under the LCD, in strip units across the column and LCD: a
+// shadow along the slider's foot at the top, rounded lower corners, the N810's five-way and Menu
+// key left of its white keys, the N900's black keys in a shallow well.
+void paintMaemoKeyboard(Canvas& canvas, const DeviceControlProfile& profile, DeviceKeyMask pressed) {
+    const int model=maemoModel(profile.style);
+    const MaemoLook& look=maemoLooks[model];
+    const bool n900=model==3;
+    const float W=profile.width,H=profile.height,radius=n900 ? 30.f : 24.f;
+    auto down=[&](KeyId key) {return (pressed&deviceKeyBit(key))!=0;};
+    auto tray=[&](float x,float y) {return maemoBox(x,y,0,-2*radius,W,H,radius);};
+    canvas.paint(0,0,W,H,[](float,float) {return 1.f;},[](float,float,Rgb) {return palmBackdrop;});
+    canvas.paint(0,0,W,H,[&](float x,float y) {return canvas.edge(tray(x,y));},[&](float x,float y,Rgb) {
+        Rgb c=mix(look.tray*1.04f,look.tray*0.92f,clamp01(y/H));
+        c=c+Rgb{1,1,1}*(n900 ? look.speck*speckle(x,y) : 3*speckle(x*0.03f,y*2));
+        return c*(1-0.4f*clamp01(1+tray(x,y)/7));
+    });
+    canvas.paint(0,H*0.5f,W,H,[&](float x,float y) {return canvas.edge(std::fabs(tray(x,y)+2.4f)-0.5f)*0.4f;},
+                 [&](float,float,Rgb) {return look.tray*1.25f+Rgb{18,18,18};});
+    // The slider's shadow along the top.
+    canvas.paint(0,0,W,10,[&](float,float y) {return 0.55f*clamp01(1-y/(n900 ? 9.f : 7.f));},
+                 [](float,float,Rgb) {return Rgb{6,6,8};});
+    constexpr auto kb=DeviceControlSection::keyboard;
+    if(n900) {
+        // The keys' well, a little darker, with a lit lower lip.
+        const auto& first=profile.buttons[0].bounds;const auto& last=profile.buttons[n900KeyCount-1].bounds;
+        const float wx0=first.x-9,wy0=first.y-9,wx1=last.x+last.w+9,wy1=last.y+last.h+9;
+        auto dw=[&](float x,float y) {return maemoBox(x,y,wx0,wy0,wx1,wy1,14);};
+        canvas.paint(wx0-2,wy0-2,wx1+2,wy1+2,[&](float x,float y) {return canvas.edge(dw(x,y));},[&](float,float y,Rgb) {
+            return mix(look.tray*0.55f,look.tray*0.75f,clamp01((y-wy0)/(wy1-wy0)));
+        });
+        canvas.paint(wx0-2,wy0-2,wx1+2,wy1+2,[&](float x,float y) {
+            return canvas.edge(std::fabs(dw(x,y)-0.8f)-0.5f)*0.5f*clamp01((y-wy0)/(wy1-wy0));
+        },[](float,float,Rgb) {return Rgb{92,94,100};});
+    } else {
+        const auto* sel=maemoButton(profile,keyIdSelect,kb);
+        const auto* up=maemoButton(profile,keyIdUp,kb);
+        if(sel && up)paintMaemoPad(canvas,up->shape,up->corner,sel->bounds,sel->corner,pressed,2,look);
+        if(const auto* menu=maemoButton(profile,keyIdHard1,kb)) {
+            const auto& m=menu->bounds;
+            canvas.paint(m.x-3,m.y-3,m.x+m.w+3,m.y+m.h+3,[&](float x,float y) {return canvas.edge(maemoBox(x,y,m,menu->corner)-1.6f);},
+                         [&](float,float,Rgb) {return look.tray*0.62f;});
+            const float sink=paintMaemoKey(canvas,m.x,m.y,m.x+m.w,m.y+m.h,menu->corner,look.key,look.key*0.88f,look.keyEdge,
+                                           down(keyIdHard1),0.3f);
+            paintMaemoMark(canvas,MaemoGlyph::menuLines,m.x+m.w*0.5f,m.y+m.h*0.5f+sink,1.05f,0.75f,look.legend);
+        }
+    }
+    const MaemoLegend* legends=n900 ? n900Legends : n810Legends;
+    const int keys=n900 ? n900KeyCount : n810KeyCount;
+    for(int i=0;i<keys;++i) {
+        const auto& b=profile.buttons[i];
+        paintMaemoKeyboardKey(canvas,b,legends[i],down(b.key),n900,look);
+    }
 }
 
 void drawDeviceLamp(SDL_Renderer* renderer, int x, int y, uint8_t colour) {
@@ -8487,6 +9031,8 @@ void drawDeviceControls(SDL_Renderer* renderer, const DeviceControlProfile& prof
         case DeviceControlStyle::t415:
         case DeviceControlStyle::t600c:
         case DeviceControlStyle::t625c:
+        case DeviceControlStyle::t650c:
+        case DeviceControlStyle::t675c:
         case DeviceControlStyle::t615c: paintT415Controls(canvas,profile,beside || scaled ? profile.width : width*u,pressed,beside);break;
         case DeviceControlStyle::n710c: paintN710cControls(canvas,profile,beside || scaled ? profile.width : width*u,pressed,beside);break;
         case DeviceControlStyle::clieS300:
@@ -8500,6 +9046,12 @@ void drawDeviceControls(SDL_Renderer* renderer, const DeviceControlProfile& prof
         case DeviceControlStyle::palmVII: paintIIIxControls(canvas,profile,width*u,pressed,palmVIILook);break;
         case DeviceControlStyle::trgPro: paintIIIxControls(canvas,profile,width*u,pressed,trgProLook);break;
         case DeviceControlStyle::i705: paintM515Controls(canvas,profile,width*u,pressed,i705Look);break;
+        case DeviceControlStyle::sj33:
+            paintUpstreamBControls(canvas,profile,beside || scaled ? profile.width : width*u,pressed,stick);break;
+        case DeviceControlStyle::handera330:
+        case DeviceControlStyle::legendP168:
+        case DeviceControlStyle::nr70:
+        case DeviceControlStyle::tungstenW: paintUpstreamBControls(canvas,profile,width*u,pressed,stick);break;
         case DeviceControlStyle::acerS11: paintAcerS11Controls(canvas,profile,width*u,pressed);break;
         case DeviceControlStyle::nx70v: paintNx70vControls(canvas,profile,pressed,view,transform);break;
         case DeviceControlStyle::ux50:
@@ -8532,6 +9084,10 @@ void drawDeviceControls(SDL_Renderer* renderer, const DeviceControlProfile& prof
                                    tungstenTLooks[profile.style==DeviceControlStyle::tungstenT2 ? 1 : 0]);
             break;
         case DeviceControlStyle::rx5915: paintRx5915Controls(canvas,profile,width*u,pressed);break;
+        case DeviceControlStyle::nokia770:
+        case DeviceControlStyle::nokiaN800:
+        case DeviceControlStyle::nokiaN810:
+        case DeviceControlStyle::nokiaN900: paintMaemoKeyboard(canvas,profile,pressed);break;
         default: paintTxControls(canvas,profile,width*u,pressed);
     }
     if (stick.lampShown) {
@@ -8691,8 +9247,8 @@ void drawDeviceSidebar(SDL_Renderer* renderer, const DeviceControlProfile& profi
     canvas.pixels.resize(size_t(canvas.w)*canvas.h);
     canvas.originX=left*profile.unit;
     canvas.originY=screenHeight*profile.unit;
-    const DeviceControlTransform transform(profile,screenWidth,view);
-    paintTg50Controls(canvas,profile,profile.width,pressed,view,transform,true);
+    if(maemoStyle(profile.style))paintMaemoColumn(canvas,profile,pressed,view.keyboard);
+    else paintTg50Controls(canvas,profile,profile.width,pressed,view,DeviceControlTransform(profile,screenWidth,view),true);
     if(auto* texture=canvasTexture(renderer,canvas)) {
         const SDL_Rect dest{0,0,canvas.w,canvas.h};
         SDL_RenderCopy(renderer,texture,nullptr,&dest);

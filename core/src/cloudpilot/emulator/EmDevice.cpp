@@ -231,7 +231,7 @@ struct DeviceInfo {
                         // Set it to zero if the ROM for your device doesn't have
                         // a v5 CardHeader.
 
-    } fCardHeaderInfo[1];  // It's possible that in the future, more than one HAL
+    } fCardHeaderInfo[2];  // It's possible that in the future, more than one HAL
                            // could properly execute on this device.  Make this an
                            // array so that we can add more than one HAL ID.
 };
@@ -606,7 +606,7 @@ static const DeviceInfo kDeviceInfo[] = {
      16384,
      UNSUPPORTED,
      UNSUPPORTED,
-     {{'sony', 'npls'}}},
+     {{'sony', 'npls'}, {'sony', 'mcnd'}}},
     {kDeviceYSX1100,
      "NR70 series",
      {"NR70"},
@@ -1226,12 +1226,14 @@ void EmDevice::CreateRegs(void) const {
         }
 
         case kDevicePalmI710: {
-            EmBankRegs::AddSubBank(new EmRegsVZAtlantiC());
-            EmBankRegs::AddSubBank(new EmRegsPLDAtlantiC(0x10800000));
+            auto* board = new EmRegsVZAtlantiC(true);
+            EmBankRegs::AddSubBank(board);
+            EmBankRegs::AddSubBank(new EmRegsPLDAtlantiC(0x10800000, board));
 
             EmRegsFrameBuffer* framebuffer = new EmRegsFrameBuffer(T_BASE);
-
-            EmBankRegs::AddSubBank(new EmRegsMediaQ11xx(*framebuffer, MMIO_BASE, T_BASE));
+            auto* mediaq = new EmRegsMediaQ11xx(*framebuffer, MMIO_BASE, T_BASE);
+            mediaq->EnableKeyboardPresence();
+            EmBankRegs::AddSubBank(mediaq);
             EmBankRegs::AddSubBank(framebuffer);
 
             break;
@@ -1342,7 +1344,9 @@ void EmDevice::CreateRegs(void) const {
             EmBankRegs::AddSubBank(new EmRegs330CPLD(kMemoryStartCPLD330, fPortMgr,
                                                      regsVZHandera330->GetSPISlaveSD(),
                                                      EmRegs330CPLD::Model::h330));
-            EmBankRegs::AddSubBank(new EmRegsCFMemCard(&fPortMgr->CFBus));
+            auto* cf = new EmRegsCFMemCard(&fPortMgr->CFBus);
+            regsVZHandera330->SetCardController(cf);
+            EmBankRegs::AddSubBank(cf);
         } break;
 
         case kDeviceHandEra330c: {
@@ -1474,6 +1478,9 @@ void EmDevice::CreateRegs(void) const {
             EmRegsSzRedwood* soc = new EmRegsSzRedwood(*dsp);
             EmBankRegs::AddSubBank(soc);
             EmBankRegs::AddSubBank(soc->GetESRAM());
+            auto* fm = new EmRegsFMSound(EmRegsFMSound::kSzBaseAddress, true);
+            fm->onInterrupt = [soc](bool asserted, bool restoring) { soc->SetPa1Irq(asserted, restoring); };
+            EmBankRegs::AddSubBank(fm);
 
             EmRegsFrameBuffer* framebuffer = new EmRegsFrameBuffer(T_BASE);
             EmBankRegs::AddSubBank(new EmRegsMQLCDControlT2(
@@ -1489,6 +1496,9 @@ void EmDevice::CreateRegs(void) const {
             EmRegsSzNaples* soc = new EmRegsSzNaples(*dsp);
             EmBankRegs::AddSubBank(soc);
             EmBankRegs::AddSubBank(soc->GetESRAM());
+            auto* fm = new EmRegsFMSound(EmRegsFMSound::kSzBaseAddress, true);
+            fm->onInterrupt = [soc](bool asserted, bool restoring) { soc->SetPa1Irq(asserted, restoring); };
+            EmBankRegs::AddSubBank(fm);
 
             EmRegsFrameBuffer* framebuffer = new EmRegsFrameBuffer(T_BASE);
             EmBankRegs::AddSubBank(new EmRegsMediaQ11xx(*framebuffer, MMIO_BASE, T_BASE));

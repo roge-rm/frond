@@ -64,6 +64,27 @@ class RunningSheetsTest {
         }
     }
 
+    @Test fun groupBDevicePickerAndPeripherals() {
+        fun shown(id: String) = checkNotNull(Device.shown.firstOrNull { it.id == id }) { id }
+        fun checkPending(device: Device, part: String) {
+            assertFalse(device.id, device.runs(part))
+            assertEquals(device.id, Device.HARDWARE_REASON, device.reasonFor(part))
+        }
+        for (model in listOf("nr70", "nr70v", "t650c", "t675c", "sj33", "n700c", "n710c", "n770c")) {
+            val device = shown("sony-clie-$model")
+            assertTrue(device.id, device.memoryStick && device.holdSupported)
+            for (part in listOf(Device.USB, Device.SERIAL, Device.INFRARED, Device.HEADPHONES,
+                Device.ATRAC, Device.WIRED_REMOTE)) checkPending(device, part)
+        }
+        val handEra = shown("handera-330")
+        val legend = shown("legend-p168")
+        assertTrue(handEra.compactFlash && handEra.microphone)
+        assertTrue(legend.runs("speaker") && legend.microphone)
+        checkPending(handEra, Device.COMPACT_FLASH_MODEM)
+        checkPending(handEra, "network")
+        for (part in listOf(Device.USB, Device.INFRARED, Device.HEADPHONES)) checkPending(legend, part)
+    }
+
     @Test fun groupADevicePicker() {
         val available = listOf(
             "sony-clie-s300", "sony-clie-s320", "sony-clie-s360", "sony-clie-n600c", "sony-clie-n610c",
@@ -91,11 +112,17 @@ class RunningSheetsTest {
         }
     }
 
-    @Test fun groupADeferredPeripheralsAreGreyed() {
+    @Test fun deferredUpstreamPeripheralsAreGreyed() {
         val pending = mapOf(
-            Device.WIRED_REMOTE to setOf("sony-clie-s360"),
-            Device.INFRARED_REMOTE to setOf("sony-clie-t600c", "sony-clie-t615c", "sony-clie-t625c"),
-            Device.COMPACT_FLASH_MODEM to setOf("trgpro"),
+            Device.WIRED_REMOTE to setOf(
+                "sony-clie-s360", "sony-clie-nr70", "sony-clie-nr70v", "sony-clie-t650c", "sony-clie-t675c", "sony-clie-sj33",
+                "sony-clie-n700c", "sony-clie-n710c", "sony-clie-n770c"
+            ),
+            Device.INFRARED_REMOTE to setOf(
+                "sony-clie-t600c", "sony-clie-t615c", "sony-clie-t625c",
+                "sony-clie-nr70", "sony-clie-nr70v", "sony-clie-t650c", "sony-clie-t675c"
+            ),
+            Device.COMPACT_FLASH_MODEM to setOf("trgpro", "handera-330"),
         )
         for ((part, models) in pending) {
             for (device in Device.entries + stagedDeviceInventory) {
@@ -348,16 +375,29 @@ class RunningSheetsTest {
     }
 
     @Test fun cameraRowsFollowTheBoard() {
-        val cameras = Device.entries.filter { DisplayRow.CAMERA in RunningSheets.displayRows(it) }.map { it.id }.toSet()
+        val cameras = (Device.entries + stagedDeviceInventory)
+            .filter { DisplayRow.CAMERA in RunningSheets.displayRows(it) }.map { it.id }.toSet()
         val visors = Device.entries.filter { it.springboard }.map { it.id }.toSet()
         assertEquals(setOf("visor", "visor-deluxe", "visor-solo", "visor-platinum", "visor-edge", "visor-prism",
             "visor-neo", "visor-pro"), visors)
-        assertEquals(setOf("palm-zire-72", "palm-treo650", "sony-clie-ux50", "sony-clie-ux40", "sony-clie-th55") + visors, cameras)
+        assertEquals(setOf("palm-zire-72", "palm-treo650", "sony-clie-ux50", "sony-clie-ux40", "sony-clie-th55",
+            "sony-clie-nr70v") + visors, cameras)
         assertEquals(DisplayRow.CAMERA, RunningSheets.displayRows(Device.ZIRE72).last())
     }
 
+    @Test fun redwoodSwivelAndCameraFollowTheModel() {
+        val redwood = (Device.entries + stagedDeviceInventory).filter {
+            DisplayRow.SWIVEL in RunningSheets.displayRows(it)
+        }.associateBy { it.id }
+        assertEquals(setOf("sony-clie-nr70", "sony-clie-nr70v"), redwood.keys)
+        for ((id, device) in redwood) {
+            assertTrue(device.runs("built-in-keyboard"))
+            assertEquals(id, id.endsWith("70v"), device.runs(Device.CAMERA))
+        }
+    }
+
     @Test fun audioRowsFollowTheHardware() {
-        val vibrating = setOf("palm-i705", "palm-m500", "palm-m505", "palm-m515", "palm-m520", "ibm-workpad-c500",
+        val vibrating = setOf("palm-tungsten-w", "palm-i705", "palm-m500", "palm-m505", "palm-m515", "palm-m520", "ibm-workpad-c500",
             "sony-clie-t415", "sony-clie-t600c", "sony-clie-t615c", "sony-clie-t625c",
             "tapwave-zodiac-1", "tapwave-zodiac-2", "palm-treo650", "microsoft-device-emulator",
             "visor", "visor-deluxe", "visor-solo", "visor-platinum", "visor-edge", "visor-prism", "visor-neo", "visor-pro",

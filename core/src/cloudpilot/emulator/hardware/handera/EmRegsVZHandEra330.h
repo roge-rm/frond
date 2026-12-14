@@ -16,6 +16,8 @@
 
 #include <memory>
 
+#include <functional>
+
 #include "EmHandEra330Defs.h"
 #include "EmPalmStructs.h"
 #include "EmRegsVZ.h"
@@ -91,6 +93,10 @@ class EmRegsVZHandEra330 : public EmRegsVZ {
     virtual void Initialize(void);
     virtual void Dispose(void);
     virtual void Reset(Bool hardwareReset);
+    void SetSubBankHandlers() override;
+    void TurnSoundOff() override;
+    uint32 CyclesToNextInterrupt(uint64 cycles) override;
+    void ScaleCycles(uint32 factor) override;
 
     virtual Bool GetLCDScreenOn(void);
     virtual Bool GetLCDBacklightOn(void);
@@ -106,14 +112,22 @@ class EmRegsVZHandEra330 : public EmRegsVZ {
     virtual int32 GetInterruptLevel(void);
 
     EmSPISlaveSD* GetSPISlaveSD();
+    unsigned MicrophoneRate();
+    std::function<int16(unsigned)> pullMicrophone;
+    std::function<void(uint64, int16)> onPcmSample;
+    void RestoreAudioOutput(uint64 cycle);
 
     virtual bool SupportsImageInSlot(EmHAL::Slot slot, uint32 blocksTotal);
     virtual void Mount(EmHAL::Slot slot, CardImage& cardImage);
+    void Remount(EmHAL::Slot slot, CardImage& cardImage) override;
     virtual void Unmount(EmHAL::Slot slot);
+    void SetCardController(class EmRegsCFMemCard* controller) { cfController = controller; }
 
    protected:
     virtual EmSPISlave* GetSPI2Slave(void);
     virtual EmSPISlave* GetSPI1Slave(void);
+    void DispatchPwmChange() override;
+    void Pwm2Changed() override;
     virtual uint16 ButtonToBits(ButtonEvent::Button btn);
 
     virtual uint32 GetBootKeyHoldTime();
@@ -126,6 +140,21 @@ class EmRegsVZHandEra330 : public EmRegsVZ {
     void DoSaveLoad(T& helper);
 
    private:
+    static void PwmCycle(void* context, uint64 cycle, bool sleeping);
+    uint32 ReadPwmControl(emuptr address, int size);
+    void WritePwmControl(emuptr address, int size, uint32 value);
+    void WritePwmSample(emuptr address, int size, uint32 value);
+    void WritePwmPeriod(emuptr address, int size, uint32 value);
+    void UpdatePwmInterrupt();
+    uint64 PwmSampleCycles();
+    void AdvancePwm(uint64 cycle);
+    void StopPwm(uint64 cycle);
+
+    Fifo<uint8> pwmFifo{4};
+    uint64 nextPwmSample{0};
+    uint8 pwmSample{0x80};
+    bool pwmSampleLoaded{false};
+
     uint8 GetPortD(uint8 result);
     UInt16 PortD;
     UInt16 PortF;
@@ -135,6 +164,7 @@ class EmRegsVZHandEra330 : public EmRegsVZ {
     UInt16 PortM;
     EmSPISlave* fSPISlaveCurrent;
     HandEra330PortManager PortMgr;
+    EmRegsCFMemCard* cfController{nullptr};
 
     unique_ptr<EmSPISlaveSD> spiSlaveSD = make_unique<EmSPISlaveSD>();
 

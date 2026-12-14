@@ -1551,6 +1551,9 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     displayGrid->addWidget(psionCaseButton, 15, 0, 1, 3);
     treoLidButton = button(tr("Open lid"), "treoLid");
     displayGrid->addWidget(treoLidButton, 16, 0, 1, 3);
+    swivelButton = button(tr("Swivel screen"), "redwoodSwivel");
+    displayGrid->addWidget(swivelButton, 17, 0, 1, 3);
+    connect(swivelButton, &QPushButton::clicked, this, [this] { send("swivel", "toggle"); });
     connect(treoLidButton, &QPushButton::clicked, this, [this] {
         send("treo-lid", treoLid == "open" ? "closed" : "open");
     });
@@ -2938,7 +2941,7 @@ void MainWindow::refresh() {
     // Hardware the device doesn't have is hidden.
     shown(has(DeviceHardware5::serial), {serialLabel, serial, serialPort});
     if (!has(DeviceHardware5::serial)) serialState->setVisible(false);
-    shown(has(DeviceHardware5::network), {networkLabel, network});
+    shown(int(currentDevice()) != deviceTypePalmTungstenW && has(DeviceHardware5::network), {networkLabel, network});
     shown(has(DeviceHardware5::infraredKeyboard), {keyboardLabel, keyboard});
     shown(has(DeviceHardware5::infrared), {irdaLabel, irda, irdaPort});
     if (!has(DeviceHardware5::infrared)) irdaState->setVisible(false);
@@ -3001,6 +3004,8 @@ void MainWindow::refresh() {
     shown(frondFirmware::psionCaseSwitch(currentDevice()), {psionCaseButton});
     shown(frondFirmware::has(currentDevice(), DeviceHardware5::lid), {treoLidButton});
     treoLidButton->setEnabled(enabled && !treoLid.isEmpty());
+    shown(deviceTypeIsClieRedwood5(int(currentDevice())), {swivelButton});
+    swivelButton->setEnabled(enabled);
     psionCaseButton->setEnabled(enabled && !psionCase.isEmpty());
     shown(frondFirmware::isZaurus(currentDevice()), {zaurusLidLabel, zaurusLid, zaurusBatteryDoor});
     zaurusLid->setEnabled(enabled && zaurusLid->currentIndex() >= 0);
@@ -7108,9 +7113,8 @@ bool MainWindow::continueCardMove(const QString& command, const QString& message
                     }
                     // frond-68k only says taken-out; the entry keeps its protection.
                     if (parts.size() == 2) card.writeProtected = parts.value(1) == "protected";
-                    if (deviceProfileStorageSlot5(frondFirmware::profile(runningDevice)) == DeviceStorageSlot5::pcCard)
-                        card.type = QStringLiteral("pc-card");
-                    if (frondFirmware::isNetPad(runningDevice)) card.type = QStringLiteral("mmc");
+                    const auto type = frondCards::fixedCardType(frondFirmware::profile(runningDevice), cardSlot);
+                    if (card.kind == "sd" && !type.isEmpty()) card.type = type;
                     frondCards::writeCard(frondCards::entryDir(library, card.id), card);
                     error = frondCards::toDrawer(library, dir, card.id, cardSlot);
                 }

@@ -444,6 +444,7 @@ class MainWindow : public QMainWindow {
     QPushButton* psionCaseButton{nullptr};
     QString psionCase;
     QPushButton* treoLidButton{nullptr};
+    QPushButton* swivelButton{nullptr};
     QString treoLid;  // open or closed; empty until the core answers
     void showTreoLid(const QString& state);
     void showPsionCase(const QString& state);

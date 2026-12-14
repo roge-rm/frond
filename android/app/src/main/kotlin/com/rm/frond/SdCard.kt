@@ -27,16 +27,8 @@ class SdCard(private val context: Context, private val link: ControlLink, privat
     private val stickDevice = device.storageSlot == "memory-stick"
     private val memoryStick get() = stickDevice && slot == 0
     private val m68k = device.runs68k
-    private val compactFlash get() = device.compactFlash && slot == 1
-    private fun command(operation: String, n: Int = slot): String {
-        val op = if (!m68k) operation else when (operation) { "reinsert" -> "insert"; "put-in" -> "attach"; else -> operation }
-        return when {
-            n == 1 && device.compactFlash -> "cf-$op"
-            n != 0 -> "sd2-$op"
-            stickDevice -> "ms-$op"
-            else -> "sd-$op"
-        }
-    }
+    private val compactFlash get() = device.separateCompactFlash && slot == 1
+    private fun command(operation: String, n: Int = slot) = commandFor(device, n, operation)
     enum class State { NONE, INSERTED, EJECTED, PALM_WIFI, UNKNOWN }
 
     class Failed(message: String, val code: String? = null) : Exception(message)
@@ -520,6 +512,21 @@ class SdCard(private val context: Context, private val link: ControlLink, privat
     } ?: uri.lastPathSegment?.substringAfterLast('/')
 
     companion object {
+        internal fun commandFor(device: Device, n: Int, operation: String): String {
+            val prefix = when {
+                n == 1 && device.separateCompactFlash -> "cf-"
+                n != 0 -> device.storageSlots.getOrNull(n)?.commandPrefix ?: "sd2-"
+                device.storageSlot == "memory-stick" -> "ms-"
+                else -> "sd-"
+            }
+            val op = if (device.runs68k) when (operation) {
+                "reinsert" -> "insert"
+                "put-in" -> "attach"
+                else -> operation
+            } else operation
+            return prefix + op
+        }
+
         internal fun parseState(message: String, m68k: Boolean): State =
             when (if (m68k) message.substringBefore(' ') else message) {
                 "inserted" -> State.INSERTED

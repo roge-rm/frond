@@ -245,10 +245,11 @@ class FatImage {
         return std::nullopt;
     }
 
-    // The file's bytes, a cluster at a time.
-    void read(const Entry& entry, const std::function<void(const char*, int64_t)>& out) {
+    // The file's bytes, a cluster at a time. A limit reads only a prefix.
+    void read(const Entry& entry, const std::function<void(const char*, int64_t)>& out,
+              int64_t limit = INT64_MAX) {
         if (entry.directory) throw Error(entry.name + " is a folder.");
-        int64_t left = entry.size;
+        int64_t left = std::min(entry.size, limit);
         std::vector<char> buffer(static_cast<size_t>(clusterBytes()));
         for (const auto c : chain(entry.firstCluster)) {
             if (left <= 0) break;

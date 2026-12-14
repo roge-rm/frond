@@ -10,7 +10,7 @@ extern "C" {
 #include "../../../shine/src/lib/layer3.h"
 }
 
-#include "../../../../../../vendor/minimp3/minimp3.h"
+#include "FrondMp3Decoder.h"
 
 class EmRegsAcerDSP : public EmRegs {
    public:
@@ -53,7 +53,6 @@ class EmRegsAcerDSP : public EmRegs {
     void SetInterrupt(bool asserted);
     template <typename State> void DoSave(State& savestate);
     template <typename Helper> void DoRegisters(Helper& helper);
-    template <typename Helper> bool DoDecoder(Helper& helper);
     template <typename Helper> void DoEncoder(Helper& helper);
 
     std::function<bool()> selected;
@@ -68,8 +67,8 @@ class EmRegsAcerDSP : public EmRegs {
     std::array<uint32_t, 2> end{};
     uint32_t consumed{};
     bool playing{};
-    mp3dec_t decoder{};
-    std::array<int16_t, MINIMP3_MAX_SAMPLES_PER_FRAME> pcm{};
+    frondMp3::Decoder decoder;
+    frondMp3::Decoder::Samples pcm{};
     unsigned pcmPosition{}, pcmCount{}, pcmRate{}, phase{};
 
     shine_t encoder{};

@@ -1,6 +1,5 @@
 #include "EmRegsSZNaples.h"
 
-#include "EmBattery.h"
 #include "EmBankRegs.h"  // EmBankRegs::InvalidAccess
 #include "EmCommon.h"
 #include "EmMemory.h"
@@ -38,29 +37,20 @@
 
 // Port N Bit settings for Naples
 #define hwrSZNaplesPortNMS_INS 0x10    // PN4: MS_INS (IRQ3)
-#define hwrSZNaplesPortNAlermLED 0x20  // PN5: ATNLED_ON AlermLED
 #define hwrSZNaplesPortNVibrate 0x80   // PN7: VIBRATE
 
 // Port P Bit settings for Naples
-#define hwrSZNaplesPortPDC_IN 0x80  // PP7 : DC_IN / DC�ެ���d����������
 // #define hwrSZNaplesPortPADC_CNVST		0x40		// PP6 : ADC Conversion Start
-
-#define keyBitJogBack (0x0800)  // JogDial: Back key
 
 const int kNumButtonRows = 3;
 const int kNumButtonCols = 3;
-
-const uint16 kButtonMap[kNumButtonRows][kNumButtonCols] = {
-    {keyBitHard1, keyBitHard2, keyBitHard3},
-    {keyBitPageUp, keyBitPageDown, 0},
-    {keyBitPower, keyBitHard4, keyBitJogBack}};
 
 // ---------------------------------------------------------------------------
 //		� EmRegsSzNaples::EmRegsSzNaples
 // ---------------------------------------------------------------------------
 
 EmRegsSzNaples::EmRegsSzNaples(EmRegsSonyDSP& dsp)
-    : EmRegsSZNoScreen(), fSPISlaveADC(new EmSPISlaveADS784x(kChannelSet2)), dsp(dsp) {
+    : fSPISlaveADC(new EmSPISlaveADS784x(kChannelSet2)), dsp(dsp) {
     dsp.irqChange.AddHandler([=](bool lineState) {
         if (lineState) {
             fPortXEdge['D' - 'D'] |= 0x08;
@@ -119,8 +109,7 @@ uint8 EmRegsSzNaples::GetPortInputValue(int port) {
             return 0xff;
 
         case 'P':
-            // DC_IN is low on the charger, as on Redwood (same code; not checked in a Naples ROM).
-            return gBattery.charging ? 0x0a : 0x0a | hwrSZNaplesPortPDC_IN;
+            return PortPInputs();
 
         default:
             return 0;
@@ -149,7 +138,11 @@ void EmRegsSzNaples::GetKeyInfo(int* numRows, int* numCols, uint16* keyMap, Bool
     *numRows = kNumButtonRows;
     *numCols = kNumButtonCols;
 
-    memcpy(keyMap, kButtonMap, sizeof(kButtonMap));
+    constexpr uint16 keyMapRows[kNumButtonRows][kNumButtonCols] = {
+        {keyBitHard1, keyBitHard2, keyBitHard3},
+        {keyBitPageUp, keyBitPageDown, kJogPush},
+        {keyBitPower, keyBitHard4, kJogBack}};
+    memcpy(keyMap, keyMapRows, sizeof(keyMapRows));
 
     // Determine what row is being asked for.
     UInt8 portCDir = READ_REGISTER(portCDir);
@@ -173,19 +166,6 @@ EmSPISlave* EmRegsSzNaples::GetSPISlave(void) {
     }
 
     return NULL;
-}
-
-// ---------------------------------------------------------------------------
-//		� EmRegsSzNaples::GetLEDState
-// ---------------------------------------------------------------------------
-
-uint16 EmRegsSzNaples::GetLEDState(void) {
-    uint16 result = kLEDOff;
-    UInt8 portNData = READ_REGISTER(portNData);
-
-    if (portNData & hwrSZNaplesPortNAlermLED) result |= (kLEDRed | kLEDGreen);
-
-    return result;
 }
 
 // ---------------------------------------------------------------------------
