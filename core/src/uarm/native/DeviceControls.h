@@ -33,7 +33,8 @@ enum class DeviceControlStyle { tx, e2, zire72, m515, iiix, tg50, zodiac, ipaq21
                                 handera330, legendP168, nr70, tungstenW, t650c, t675c, sj33,
                                 tungstenE, zire21, zire71, treo600,
                                 tungstenC, tungstenT3, nx73v, nx80v, nz90,
-                                tungstenT5, lifeDrive, treo680, treo700p, treo755p, centro };
+                                tungstenT5, lifeDrive, treo680, treo700p, treo755p, centro,
+                                tj25, tj27, tj37 };
 // Parts of a strip that can be hidden: the TG50's and h4350's keyboards and the TG50's side tab. A device with two
 // arrangements, like the Zodiac, puts its keys under the screen (below) or in panels either side of
 // it (around), and only the current arrangement's keys are shown.
@@ -850,6 +851,57 @@ inline const DeviceControlProfile& centroControls() {
         return p;
     }();
     return profile;
+}
+// Sony CLIE PEG-TJ25, TJ35, TJ27 and TJ37 under the 320x320 LCD and the T615C's silkscreen, 1 unit
+// per pixel, measured from straight-on photos. The whole body width is drawn across the strip
+// (0.92 units per photo pixel of the TJ25's 348-pixel body, 0.87 of the TJ37's 367), so the rounded
+// lower corners show. The Jog Dial sits on the face, upright in the middle of the key row, with the
+// Left and Right keys either side of it; there's no side tab and no Back key.
+// TJ25 and TJ35 (one body): Date Book and Address, To Do and Memo Pad as round keys in pairs, each
+// pair in one figure-eight groove, either side of a pill well holding a satin pill key with the
+// left and right arrows at its ends and the chrome jog barrel through its middle.
+// TJ27 and TJ37 (one body, pewter and platinum): two long chrome bars each split into two keys,
+// their icons printed on the body above them, either side of a dark oval ring holding two glossy
+// black square arrow keys and the jog barrel in its own slot.
+// ASSUMPTION: Hard1 to Hard4 run Date Book, Address, To Do, Memo Pad; the arrow keys send Left and
+// Right; the barrel's upper and lower thirds are jog up and down, its middle the jog press.
+constexpr int clieTj25StripHeight=96,clieTj37StripHeight=110;
+// The TJ25's pill well and the TJ37's oval ring round the arrow keys and the jog barrel.
+constexpr SDL_Rect clieTj25Well{109,19,102,43},clieTj37Ring{118,13,84,74};
+constexpr SDL_Rect clieTj25Barrel{138,24,44,33},clieTj37Barrel{138,33,44,34};
+inline const DeviceControlProfile& clieTjControls(DeviceArt art) {
+    static const DeviceButton tj25[] = {
+        {keyIdHard1, {25,25,31,31}, "Date Book", DeviceControlIcon::calendar, 15.5f},
+        {keyIdHard2, {61,25,31,31}, "Address", DeviceControlIcon::phone, 15.5f},
+        {keyIdHard3, {228,25,31,31}, "To Do", DeviceControlIcon::tasks, 15.5f},
+        {keyIdHard4, {264,25,31,31}, "Memo Pad", DeviceControlIcon::memo, 15.5f},
+        {keyIdLeft, {113,24,25,33}, "Left", DeviceControlIcon::left, 16.5f, DeviceControlSection::main, {113,24,94,33}},
+        {keyIdRight, {182,24,25,33}, "Right", DeviceControlIcon::right, 16.5f, DeviceControlSection::main, {113,24,94,33}},
+        {keyIdJogUp, {138,24,44,10}, "Jog up", DeviceControlIcon::up, 1},
+        {keyIdJogPress, {138,34,44,13}, "Jog press", DeviceControlIcon::select, 1},
+        {keyIdJogDown, {138,47,44,10}, "Jog down", DeviceControlIcon::down, 1},
+    };
+    static const DeviceButton tj37[] = {
+        {keyIdHard1, {13,40,40,20}, "Date Book", DeviceControlIcon::calendar, 10},
+        {keyIdHard2, {53,40,40,20}, "Address", DeviceControlIcon::phone, 10},
+        {keyIdHard3, {227,40,40,20}, "To Do", DeviceControlIcon::tasks, 10},
+        {keyIdHard4, {267,40,40,20}, "Memo Pad", DeviceControlIcon::memo, 10},
+        {keyIdLeft, {96,35,35,30}, "Left", DeviceControlIcon::left, 6},
+        {keyIdRight, {189,35,35,30}, "Right", DeviceControlIcon::right, 6},
+        {keyIdJogUp, {138,33,44,11}, "Jog up", DeviceControlIcon::up, 1},
+        {keyIdJogPress, {138,44,44,12}, "Jog press", DeviceControlIcon::select, 1},
+        {keyIdJogDown, {138,56,44,11}, "Jog down", DeviceControlIcon::down, 1},
+    };
+    static const DeviceControlProfile tj25Profile{320,clieTj25StripHeight,tj25,std::size(tj25),{0,0,0,0},0,{0,0,0,0},
+                                                  DeviceControlStyle::tj25,0.5f,1};
+    static const DeviceControlProfile tj27Profile{320,clieTj37StripHeight,tj37,std::size(tj37),{0,0,0,0},0,{0,0,0,0},
+                                                  DeviceControlStyle::tj27,0.5f,1};
+    static const DeviceControlProfile tj37Profile=[] {auto p=tj27Profile;p.style=DeviceControlStyle::tj37;return p;}();
+    switch(art) {
+        case DeviceArt::tj27: return tj27Profile;
+        case DeviceArt::tj37: return tj37Profile;
+        default: return tj25Profile;
+    }
 }
 // HP iPAQ rx5915 held in portrait, under its 240x320 LCD at 2 units per pixel, measured from a
 // straight-on landscape photo turned a quarter clockwise. The whole body width (244 photo pixels
@@ -1985,6 +2037,7 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         case DeviceArt::treo700p: return treo700Controls(Treo700Model::treo700p);
         case DeviceArt::treo755p: return treo700Controls(Treo700Model::treo755p);
         case DeviceArt::centro: return centroControls();
+        case DeviceArt::tj25: case DeviceArt::tj27: case DeviceArt::tj35: case DeviceArt::tj37: return clieTjControls(art);
         case DeviceArt::s300: return s300Profile;
         case DeviceArt::s320: return s320Profile;
         case DeviceArt::s360: return s360Profile;
@@ -3509,6 +3562,8 @@ inline const DeviceSilkscreen& deviceSilkscreen(DeviceArt art) {
         case DeviceArt::t415: case DeviceArt::sl10: return t415Silkscreen;
         // The two 'silk' 10000 records match the T615C in each Naples ROM.
         case DeviceArt::t650c: case DeviceArt::t675c: case DeviceArt::sj33: return t615cSilkscreen;
+        // The TJs' SilkCord 'aslk' 10000 (the same in all four) has the T615C's rectangles.
+        case DeviceArt::tj25: case DeviceArt::tj27: case DeviceArt::tj35: case DeviceArt::tj37: return t615cSilkscreen;
         case DeviceArt::zire31: return zire31Silkscreen;
         case DeviceArt::palmZ22: return palmZ22Silkscreen;
         case DeviceArt::pilotProfessional:

@@ -6333,6 +6333,224 @@ void paintCentroControls(Canvas& canvas, const DeviceControlProfile& profile, in
     }
 }
 
+// The CLIE TJ's Jog Dial: an upright chrome barrel lit along its upper middle, ridged across, in a
+// dark slot. Each third darkens while its key (jog up, press, down) is held.
+void paintClieTjBarrel(Canvas& canvas, const DeviceControlProfile& profile, SDL_Rect barrel, DeviceKeyMask pressed) {
+    const SDL_Rect slot{barrel.x-1,barrel.y-1,barrel.w+2,barrel.h+2};
+    canvas.paint(slot.x-1,slot.y-1,slot.x+slot.w+1,slot.y+slot.h+1,
+                 [&](float x,float y) {return canvas.edge(deviceRoundedDistance(slot,2,x,y));},
+                 [](float,float,Rgb) {return Rgb{24,24,27};});
+    const float cy=barrel.y+barrel.h*0.5f,half=barrel.h*0.5f;
+    canvas.paint(barrel.x,barrel.y,barrel.x+barrel.w,barrel.y+barrel.h,
+                 [&](float x,float y) {return canvas.edge(deviceRoundedDistance(barrel,1.5f,x,y));},[&](float x,float y,Rgb) {
+        const float v=(y-cy)/half;
+        // Round in section: bright a little over the middle, dark at the top and bottom where it turns away.
+        const float lit=std::pow(clamp01(1-std::fabs(v+0.2f)),0.8f);
+        Rgb c=mix(Rgb{58,60,66},Rgb{236,238,242},lit);
+        // Fine ridges across, closer together towards the edges as they turn away.
+        const float a=std::asin(std::max(-0.98f,std::min(0.98f,v)))*half;
+        c=c*(0.9f+0.1f*std::cos(a*2.1f));
+        // Darker at the barrel's ends, where the slot shades it.
+        const float e=std::min(x-barrel.x,barrel.x+barrel.w-x);
+        c=c*(0.78f+0.22f*clamp01(e/5));
+        for(size_t i=0;i<profile.count;++i) {
+            const auto& b=profile.buttons[i];
+            if((b.key!=keyIdJogUp && b.key!=keyIdJogPress && b.key!=keyIdJogDown) || !(pressed&deviceKeyBit(b.key)))continue;
+            if(y>=b.bounds.y && y<b.bounds.y+b.bounds.h)c=c*0.78f;
+        }
+        return c;
+    });
+}
+
+// An outlined arrow pointing left (dir -1) or right (dir 1), centred at cx,cy.
+void paintClieTjArrow(Canvas& canvas, float cx, float cy, float dir, float size, Rgb ink) {
+    const std::array<std::array<float,2>,3> tri{{{cx+dir*size*0.75f,cy},{cx-dir*size*0.55f,cy-size},{cx-dir*size*0.55f,cy+size}}};
+    canvas.paint(cx-size-2,cy-size-2,cx+size+2,cy+size+2,
+                 [&](float x,float y) {return canvas.edge(std::fabs(polygon(x,y,tri))-0.55f);},[&](float,float,Rgb) {return ink;});
+}
+
+// Sony CLIE TJ25 and TJ35 (satin silver), TJ27 (pewter) and TJ37 (platinum): the body lit from above
+// with the silkscreen glass's lower edge along the top and rounded lower corners rolling under.
+// TJ25: round satin keys with printed icons in figure-eight grooves, a pill well with the arrow
+// pill and the jog barrel. TJ37: chrome bars in grooves with their icons printed above, a dark oval
+// ring with glossy black square arrow keys and the barrel in its slot.
+void paintClieTjControls(Canvas& canvas, const DeviceControlProfile& profile, int width, DeviceKeyMask pressed) {
+    const float H=profile.height,W=width;
+    const int ox=(width-profile.width)/2;
+    auto down=[&](KeyId key) {return (pressed&deviceKeyBit(key))!=0;};
+    auto shifted=[&](SDL_Rect r) {r.x+=ox;return r;};
+    const bool tj25=profile.style==DeviceControlStyle::tj25;
+    const Rgb body=tj25 ? Rgb{168,170,174} : profile.style==DeviceControlStyle::tj27 ? Rgb{136,137,140} : Rgb{178,178,176};
+    canvas.paint(0,0,W,H,[](float,float) {return 1.f;},[&](float x,float y,Rgb) {
+        Rgb c=mix(body*1.06f,body*0.9f,std::pow(y/H,1.2f))+Rgb{1.5f,1.5f,1.5f}*speckle(x,y);
+        const float t=std::fabs(x-W*0.5f)/(W*0.5f);
+        return c*(1-0.08f*t*t);
+    });
+    // The silkscreen glass's dark lower edge and the lit step under it.
+    canvas.paint(0,0,W,4,[&](float,float y) {return canvas.edge(y-1.2f);},[](float,float,Rgb) {return Rgb{36,37,40};});
+    canvas.paint(0,1,W,6,[&](float,float y) {return 0.55f*clamp01(1-std::fabs(y-2.8f)/1.4f);},
+                 [&](float,float,Rgb) {return Rgb{240,241,244};});
+    // The sides roll under all the way down.
+    paintSmoothFoot(canvas,W,0,H,1,tj25 ? 16 : 30,5,Rgb{238,239,242},0.45f);
+
+    if(tj25) {
+        // Each pair of round keys in one figure-eight groove.
+        for(int pair=0;pair<2;++pair) {
+            const SDL_Rect a=shifted(profile.buttons[pair*2].bounds),b=shifted(profile.buttons[pair*2+1].bounds);
+            const float r=a.w*0.5f+3,ax=a.x+a.w*0.5f,ay=a.y+a.h*0.5f,bx=b.x+b.w*0.5f;
+            auto d=[&](float x,float y) {
+                const float da=std::hypot(x-ax,y-ay)-r,db=std::hypot(x-bx,y-ay)-r,k=7;
+                const float h=clamp01(0.5f+0.5f*(db-da)/k);
+                return db+(da-db)*h-k*h*(1-h);
+            };
+            const float x0=std::min(ax,bx)-r-4,x1=std::max(ax,bx)+r+4,y0=ay-r-4,y1=ay+r+5;
+            canvas.paint(x0,y0,x1,y1,[&](float x,float y) {return canvas.edge(d(x,y));},
+                         [&](float,float y,Rgb c) {return c*(0.9f+0.06f*clamp01((y-y0)/(y1-y0)));});
+            canvas.paint(x0,y0,x1,y1,[&](float x,float y) {
+                return canvas.edge(std::fabs(d(x,y)-1.3f)-0.6f)*clamp01(0.1f+(y-ay+r*0.3f)/r)*0.8f;
+            },[](float,float,Rgb) {return Rgb{242,243,246};});
+            canvas.paint(x0,y0,x1,y1,[&](float x,float y) {return canvas.edge(std::fabs(d(x,y))-0.55f)*0.85f;},
+                         [](float,float,Rgb) {return Rgb{88,90,95};});
+        }
+        const SilverKeyLook keys{Rgb{78,80,85},body*1.1f,body*0.96f,Rgb{6,6,6},Rgb{236,237,240},
+                                 Rgb{112,115,122},Rgb{92,94,100},1.1f,0.86f,0.12f};
+        for(int i=0;i<4;++i) {
+            const auto& b=profile.buttons[i];
+            paintSilverKey(canvas,shifted(b.bounds),b.corner,down(b.key),b.icon,0.82f,keys);
+        }
+        // The well round the arrow pill and the barrel.
+        const SDL_Rect well=shifted(clieTj25Well);
+        const float wc=well.h*0.5f;
+        auto dw=[&](float x,float y) {return deviceRoundedDistance(well,wc,x,y);};
+        canvas.paint(well.x-4,well.y-4,well.x+well.w+4,well.y+well.h+5,[&](float x,float y) {
+            return canvas.edge(std::fabs(dw(x,y)-1.4f)-0.7f)*clamp01(0.15f+(y-well.y)/well.h)*0.85f;
+        },[](float,float,Rgb) {return Rgb{244,245,248};});
+        canvas.paint(well.x-1,well.y-1,well.x+well.w+1,well.y+well.h+1,[&](float x,float y) {return canvas.edge(dw(x,y));},
+                     [&](float,float y,Rgb) {return mix(body*0.62f,body*0.8f,clamp01((y-well.y)/well.h));});
+        canvas.paint(well.x-1,well.y-1,well.x+well.w+1,well.y+well.h+1,
+                     [&](float x,float y) {return canvas.edge(std::fabs(dw(x,y)+0.3f)-0.5f)*0.8f;},
+                     [](float,float,Rgb) {return Rgb{72,74,78};});
+        // The arrow pill: satin grey, lit along its top; a held end sinks and darkens.
+        const auto& lb=profile.buttons[4];
+        const SDL_Rect pill=shifted(lb.shape);
+        const float pc=lb.corner;
+        const float leftEnd=ox+lb.bounds.x+lb.bounds.w,rightEnd=ox+profile.buttons[5].bounds.x;
+        const bool leftHeld=down(keyIdLeft),rightHeld=down(keyIdRight);
+        auto heldAt=[&](float x) {return (x<leftEnd && leftHeld) || (x>=rightEnd && rightHeld);};
+        auto dp=[&](float x,float y) {return deviceRoundedDistance(pill,pc,x,y-(heldAt(x) ? 0.6f : 0.f));};
+        canvas.paint(pill.x-1,pill.y-1,pill.x+pill.w+1,pill.y+pill.h+2,[&](float x,float y) {return canvas.edge(dp(x,y));},
+                     [&](float x,float y,Rgb) {
+            const float t=clamp01((y-pill.y)/pill.h);
+            Rgb c=mix(body*1.12f,body*0.84f,t)+Rgb{1.2f,1.2f,1.2f}*speckle(x,y);
+            c=mix(c*0.7f,c,clamp01(-dp(x,y)/2.2f));
+            return heldAt(x) ? c*0.82f : c;
+        });
+        canvas.paint(pill.x,pill.y,pill.x+pill.w,pill.y+pill.h*0.5f,[&](float x,float y) {
+            return canvas.edge(std::fabs(dp(x,y)+1.1f)-0.35f)*(heldAt(x) ? 0.15f : 0.6f);
+        },[](float,float,Rgb) {return Rgb{252,253,255};});
+        const float cy=pill.y+pill.h*0.5f;
+        paintClieTjArrow(canvas,pill.x+13.5f,cy+(leftHeld ? 0.6f : 0),-1,4.5f,leftHeld ? Rgb{96,98,104} : Rgb{118,121,128});
+        paintClieTjArrow(canvas,pill.x+pill.w-13.5f,cy+(rightHeld ? 0.6f : 0),1,4.5f,rightHeld ? Rgb{96,98,104} : Rgb{118,121,128});
+        paintClieTjBarrel(canvas,profile,shifted(clieTj25Barrel),pressed);
+        return;
+    }
+
+    // TJ27 and TJ37: each pair of keys is one chrome bar in a dark groove, split at its middle, the
+    // icons printed above.
+    const Rgb ink=profile.style==DeviceControlStyle::tj27 ? Rgb{44,45,48} : Rgb{74,76,82};
+    for(int pair=0;pair<2;++pair) {
+        const SDL_Rect a=shifted(profile.buttons[pair*2].bounds),b=shifted(profile.buttons[pair*2+1].bounds);
+        const SDL_Rect bar{a.x,a.y,b.x+b.w-a.x,a.h};
+        const SDL_Rect rod{bar.x+3,bar.y+4,bar.w-6,bar.h-8};
+        auto dg=[&](float x,float y) {return deviceRoundedDistance(bar,bar.h*0.5f,x,y);};
+        canvas.paint(bar.x-4,bar.y-4,bar.x+bar.w+4,bar.y+bar.h+5,[&](float x,float y) {
+            return canvas.edge(std::fabs(dg(x,y)-1.3f)-0.6f)*clamp01(0.15f+(y-bar.y)/bar.h)*0.85f;
+        },[](float,float,Rgb) {return Rgb{244,245,248};});
+        canvas.paint(bar.x-1,bar.y-1,bar.x+bar.w+1,bar.y+bar.h+1,[&](float x,float y) {return canvas.edge(dg(x,y));},
+                     [&](float,float y,Rgb) {return mix(Rgb{30,31,34},Rgb{58,60,64},clamp01((y-bar.y)/bar.h));});
+        const float mid=b.x;
+        for(int k=0;k<2;++k) {
+            const auto& key=profile.buttons[pair*2+k];
+            const bool held=down(key.key);
+            const float sink=held ? 0.6f : 0;
+            const float kx0=k==0 ? rod.x : mid+0.6f,kx1=k==0 ? mid-0.6f : rod.x+rod.w;
+            auto dr=[&](float x,float y) {
+                return std::max(deviceRoundedDistance(rod,rod.h*0.5f,x,y-sink),std::max(kx0-x,x-kx1));
+            };
+            canvas.paint(kx0-1,rod.y-1,kx1+1,rod.y+rod.h+2,[&](float x,float y) {return canvas.edge(dr(x,y));},
+                         [&](float x,float y,Rgb) {
+                const float v=(y-sink-rod.y)/rod.h;
+                // Chrome rod: a bright band over its upper middle, a dark band under it, lit below.
+                const float lit=std::exp(-std::pow((v-0.32f)/0.16f,2.f))+0.45f*std::exp(-std::pow((v-0.9f)/0.12f,2.f));
+                Rgb c=mix(Rgb{70,72,78},Rgb{246,247,250},clamp01(lit));
+                c=c+Rgb{1.5f,1.5f,1.5f}*speckle(x,y);
+                return held ? c*0.72f : c;
+            });
+            // A small dimple at the key's middle.
+            const float dx=(kx0+kx1)*0.5f,dy=rod.y+rod.h*0.5f+sink;
+            canvas.paint(dx-3,dy-3,dx+3,dy+3,[&](float x,float y) {return canvas.edge(std::hypot(x-dx,y-dy)-1.3f)*0.8f;},
+                         [&](float,float,Rgb) {return held ? Rgb{30,31,34} : Rgb{60,62,68};});
+            // Its icon printed on the body above the bar.
+            const float ix=ox+key.bounds.x+key.bounds.w*0.5f,iy=key.bounds.y-13,s=0.72f;
+            canvas.paint(ix-10,iy-10,ix+10,iy+10,[&](float x,float y) {
+                return canvas.edge(iconDistance(key.icon,(x-ix)/s,(y-iy)/s)*s-0.5f*s);
+            },[&](float,float,Rgb) {return ink;});
+        }
+    }
+    // The dark oval ring.
+    const SDL_Rect ring=shifted(clieTj37Ring);
+    auto dRing=[&](float x,float y) {return deviceRoundedDistance(ring,ring.w*0.45f,x,y);};
+    canvas.paint(ring.x-4,ring.y-4,ring.x+ring.w+4,ring.y+ring.h+5,[&](float x,float y) {
+        return canvas.edge(std::fabs(dRing(x,y)-1.4f)-0.7f)*clamp01(0.1f+(y-ring.y)/ring.h)*0.85f;
+    },[](float,float,Rgb) {return Rgb{244,245,248};});
+    canvas.paint(ring.x-1,ring.y-1,ring.x+ring.w+1,ring.y+ring.h+1,[&](float x,float y) {return canvas.edge(dRing(x,y));},
+                 [&](float x,float y,Rgb) {
+        // Lit from above: lighter over its upper half, a soft lit band just inside the edge.
+        const float t=clamp01((y-ring.y)/ring.h);
+        Rgb c=mix(Rgb{104,106,112},Rgb{62,64,69},t)+Rgb{1.2f,1.2f,1.2f}*speckle(x,y);
+        c=c+Rgb{30,30,32}*clamp01(1-std::fabs(dRing(x,y)+3.5f)/2.5f)*(1-t);
+        return c;
+    });
+    canvas.paint(ring.x-1,ring.y-1,ring.x+ring.w+1,ring.y+ring.h+1,
+                 [&](float x,float y) {return canvas.edge(std::fabs(dRing(x,y)+0.3f)-0.5f)*0.8f;},
+                 [](float,float,Rgb) {return Rgb{38,39,42};});
+    // The square arrow keys: glossy black in a dark bezel.
+    for(int i=4;i<6;++i) {
+        const auto& b=profile.buttons[i];
+        const SDL_Rect r=shifted(b.bounds);
+        const SDL_Rect bezel{r.x-3,r.y-3,r.w+6,r.h+6};
+        auto dz=[&](float x,float y) {return deviceRoundedDistance(bezel,b.corner+3,x,y);};
+        canvas.paint(bezel.x-3,bezel.y-3,bezel.x+bezel.w+3,bezel.y+bezel.h+4,[&](float x,float y) {
+            return canvas.edge(std::fabs(dz(x,y)-1.2f)-0.6f)*clamp01(0.1f+(y-bezel.y)/bezel.h)*0.8f;
+        },[](float,float,Rgb) {return Rgb{214,216,220};});
+        canvas.paint(bezel.x-1,bezel.y-1,bezel.x+bezel.w+1,bezel.y+bezel.h+1,[&](float x,float y) {return canvas.edge(dz(x,y));},
+                     [](float,float,Rgb) {return Rgb{26,27,30};});
+        const bool held=down(b.key);
+        const float sink=held ? 0.6f : 0;
+        auto dk=[&](float x,float y) {return deviceRoundedDistance(r,b.corner,x,y-sink);};
+        canvas.paint(r.x-1,r.y-1,r.x+r.w+1,r.y+r.h+2,[&](float x,float y) {return canvas.edge(dk(x,y));},[&](float,float y,Rgb) {
+            const float t=clamp01((y-sink-r.y)/r.h);
+            Rgb c=mix(Rgb{66,68,74},Rgb{14,14,16},std::sqrt(t));
+            return held ? c*0.6f : c;
+        });
+        canvas.paint(r.x,r.y,r.x+r.w,r.y+r.h*0.5f,[&](float x,float y) {
+            return canvas.edge(std::fabs(dk(x,y)+1)-0.35f)*(held ? 0.15f : 0.55f);
+        },[](float,float,Rgb) {return Rgb{220,222,228};});
+        paintClieTjArrow(canvas,r.x+r.w*0.5f,r.y+r.h*0.5f+sink,b.key==keyIdLeft ? -1.f : 1.f,5,
+                         held ? Rgb{110,112,118} : Rgb{168,170,176});
+    }
+    // The barrel's slot, lit along its lower rim.
+    const SDL_Rect barrel=shifted(clieTj37Barrel);
+    const SDL_Rect slot{barrel.x-3,barrel.y-3,barrel.w+6,barrel.h+6};
+    canvas.paint(slot.x-3,slot.y-3,slot.x+slot.w+3,slot.y+slot.h+4,[&](float x,float y) {
+        return canvas.edge(std::fabs(deviceRoundedDistance(slot,4,x,y)-1.1f)-0.6f)*clamp01((y-slot.y)/slot.h)*0.7f;
+    },[](float,float,Rgb) {return Rgb{170,172,178};});
+    canvas.paint(slot.x-1,slot.y-1,slot.x+slot.w+1,slot.y+slot.h+1,
+                 [&](float x,float y) {return canvas.edge(deviceRoundedDistance(slot,4,x,y));},
+                 [](float,float,Rgb) {return Rgb{20,20,22};});
+    paintClieTjBarrel(canvas,profile,barrel,pressed);
+}
+
 // What's printed on each HP 360LX key, in hp360lxKey and profile order (US layout): the face, the shifted
 // character above it, the number-pad digit in a small dark box at its upper right, a drawn mark,
 // the key's colour and the face's ink where it isn't the key's usual one.
@@ -9826,6 +10044,9 @@ void drawDeviceControls(SDL_Renderer* renderer, const DeviceControlProfile& prof
             paintTreo650Controls(canvas,profile,width*u,pressed,view,treo755pLook,stick.keyboardLit);
             break;
         case DeviceControlStyle::centro: paintCentroControls(canvas,profile,width*u,pressed,view,stick.keyboardLit);break;
+        case DeviceControlStyle::tj25:
+        case DeviceControlStyle::tj27:
+        case DeviceControlStyle::tj37: paintClieTjControls(canvas,profile,width*u,pressed);break;
         default: paintTxControls(canvas,profile,width*u,pressed);
     }
     if (stick.lampShown) {

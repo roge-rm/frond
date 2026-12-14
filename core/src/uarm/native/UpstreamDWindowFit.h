@@ -8,7 +8,8 @@
 // deviceControlsHeight and the silkscreen's height.
 
 enum class UpstreamDModel { tungstenE, zire21, zire71, treo600, tungstenC, tungstenT3, nx60, nx73v, nx80v, nz90,
-                            tungstenT5, lifeDrive, treo680, treo700p, treo755p, centro };
+                            tungstenT5, lifeDrive, treo680, treo700p, treo755p, centro,
+                            tj25, tj27, tj35, tj37 };
 
 struct UpstreamDFitSize { int width, height; };
 
@@ -43,6 +44,12 @@ inline UpstreamDFitSize upstreamDWindowFit(UpstreamDModel model, bool sliderOpen
         case UpstreamDModel::treo755p: return {320, 320 + (keyboard ? 262 : 103)};
         // No silkscreen; 284 strip rows, 119 with the keyboard hidden.
         case UpstreamDModel::centro: return {320, 320 + (keyboard ? 284 : 119)};
+        // The TJs: 120 silkscreen rows (the T615C's), 96 strip rows on the TJ25 and TJ35, 110 on
+        // the TJ27 and TJ37.
+        case UpstreamDModel::tj25:
+        case UpstreamDModel::tj35: return {320, 320 + 120 + 96};
+        case UpstreamDModel::tj27:
+        case UpstreamDModel::tj37: return {320, 320 + 120 + 110};
     }
     return {0, 0};
 }
