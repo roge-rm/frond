@@ -93,6 +93,9 @@ uint64_t jitPsrInterprets();
 void jitKernelCalls(uint64_t *psr, uint64_t *cp15);
 // XScale WinCE coprocessor words run in generated code (jitCpSlotWordXscaleCe), all JITs (tests and stats).
 uint64_t jitXscaleCeCalls();
+// XScale WinCE MSR CPSRs run in place and LDM^s with PC run in generated code (cpuSetJitXscaleKernelOps), all JITs.
+uint64_t jitXscaleMsrCalls();
+uint64_t jitXscaleLdmCalls();
 // ARM920T data and prefetch aborts the CPU took right after a run instead of leaving them to the step
 // (cpuArm920RunJit), all JITs: noted by the CPU, read by tests.
 void jitNoteAbortTaken(bool fetch);

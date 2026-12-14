@@ -114,6 +114,7 @@ struct Stats {
     uint64_t cp15 = 0, cp15User = 0;  // MRC and MCR p15 c3 and c7 c5 1 calls, and those in user mode
     uint64_t psrInPlace = 0, cp15Kernel = 0;  // ARM920T kernel words (cpuJitKernelOps): MSR CPSRs, PID and TLB MCRs
     uint64_t xscaleCe = 0;  // XScale WinCE coprocessor words run in generated code (jitCpSlotWordXscaleCe)
+    uint64_t xscaleMsr = 0, xscaleLdm = 0;  // XScale WinCE MSR CPSRs in place (PsrInPlace), LDM^s with PC (LdmReturn)
     uint64_t abortData = 0, abortFetch = 0;  // ARM920T aborts the CPU took right after a run (jitNoteAbortTaken)
     uint64_t hleClears = 0, hleClearsEmpty = 0, hleRestores = 0, hleFallbacks = 0;  // WinCE slot HLE (Env::Hle)
     uint64_t hleAborts = 0;  // data aborts whose handler and slot restore ran natively (Env::HleAbort)
@@ -307,7 +308,8 @@ struct Stats {
                 "jit: codePages %llu unwatched %llu pagesWritten %llu mapChecks %llu mapChanged %llu "
                 "unwatchedDropped %llu fetchDropped %llu msrCpsr %llu writeMaps %llu writeProtects %llu cp15 %llu "
                 "cp15User %llu icacheLine %llu privSwitches %llu swi %llu msrCpsrInterpret %llu msrCpsrInPlace %llu "
-                "cp15Kernel %llu xscaleCe %llu abortData %llu abortFetch %llu wordMaps %llu hintWordMaps %llu\n",
+                "cp15Kernel %llu xscaleCe %llu xscaleMsr %llu xscaleLdm %llu abortData %llu abortFetch %llu "
+                "wordMaps %llu hintWordMaps %llu\n",
                 (unsigned long long)codePages, (unsigned long long)unwatched, (unsigned long long)pagesWritten,
                 (unsigned long long)mapChecks, (unsigned long long)mapChanged, (unsigned long long)unwatchedDropped,
                 (unsigned long long)fetchDropped,
@@ -315,6 +317,7 @@ struct Stats {
                 (unsigned long long)cp15, (unsigned long long)cp15User, (unsigned long long)icacheLine,
                 (unsigned long long)privSwitches, (unsigned long long)swi, (unsigned long long)psrInterpret,
                 (unsigned long long)psrInPlace, (unsigned long long)cp15Kernel, (unsigned long long)xscaleCe,
+                (unsigned long long)xscaleMsr, (unsigned long long)xscaleLdm,
                 (unsigned long long)abortData,
                 (unsigned long long)abortFetch, (unsigned long long)wordMaps, (unsigned long long)hintWordMaps);
         if (hleClears || hleRestores || hleFallbacks || hleAborts)
@@ -4537,13 +4540,16 @@ struct Env final : public A32::UserCallbacks {
         // Its block didn't count it (the fork's frond_interpreted); the interpreter charges it.
         jit->HaltExecution(kInterpret);
     }
-    // ARM920T kernel words (cpuJitKernelOps): an MSR CPSR the in-place check turned down (a mode change, or an
-    // interrupt waiting) runs through cpuJitSetCpsr as SetCpsr does, with its tick already counted. The run goes
-    // on at the next instruction unless the privilege changed or an interrupt is now unmasked (AfterPsr).
+    // ARM920T kernel words (cpuJitKernelOps), and the XScale's in its FCSE mode (cpuSetJitXscaleKernelOps): an MSR
+    // CPSR the in-place check turned down (a mode change, or an interrupt waiting) runs through cpuJitSetCpsr as
+    // SetCpsr does, with its tick (or its cost) already counted. The run goes on at the next instruction unless the
+    // privilege changed or an interrupt is now unmasked (AfterPsr).
+    bool KernelOps() const { return arm920 ? cpuJitKernelOps(cpu) : xscaleFcse && cpuJitXscaleKernelOps(cpu); }
     bool PsrInPlace(uint32_t pc, uint32_t mask, uint32_t value) {
-        if (!arm920 || (jit->Cpsr() & 0x20) || !cpuJitKernelOps(cpu)) return false;
+        if ((jit->Cpsr() & 0x20) || !KernelOps()) return false;
         stats.psr++;
         stats.psrInPlace++;
+        stats.xscaleMsr += !arm920;
         const uint32_t cpsr = cpuJitSetCpsr(cpu, jit->Regs().data(), jit->Cpsr(), mask, value);
         jit->Regs()[15] = pc + 4;
         jit->SetCpsr(cpsr);
@@ -4623,12 +4629,20 @@ struct Env final : public A32::UserCallbacks {
 
     // LDM with PC and the S bit (frond_PSR). With an SPSR: CPSR = SPSR, then the loaded PC loses bit 0 in Thumb
     // and bits 1:0 in ARM, as the interpreter does. In USR and SYS mode the S bit means nothing there, so it is a
-    // plain ARMv4T LDM: bits 1:0 cleared, CPSR left as it was.
+    // plain LDM: on the ARM920T (ARMv4T) bits 1:0 cleared, on the XScale (ARMv5) bit 0 picks Thumb, CPSR left as it
+    // was otherwise. cpuJitPlain admits these on the ARM920T (cpuJitKernelOps) and the XScale in its FCSE mode
+    // (cpuSetJitXscaleKernelOps).
     static std::uint64_t LdmReturn(void *arg, std::uint32_t target, std::uint32_t) {
         Env &e = *static_cast<Env *>(arg);
         const uint32_t mode = e.jit->Cpsr() & 0x1f;
+        stats.xscaleLdm += !e.arm920;
         if (mode == 0x10 || mode == 0x1f) {
-            e.jit->Regs()[15] = target & ~3u;
+            if (e.arm920) {
+                e.jit->Regs()[15] = target & ~3u;
+            } else {
+                e.jit->Regs()[15] = target & ~1u;
+                if (target & 1) e.jit->SetCpsr(e.jit->Cpsr() | 0x20);
+            }
             return 0;
         }
         stats.psr++;
@@ -6089,6 +6103,8 @@ void jitStoreWordStats(uint64_t *maps, uint64_t *writes, uint64_t *codeDrops) {
 }
 
 uint64_t jitXscaleCeCalls() { return stats.xscaleCe; }
+uint64_t jitXscaleMsrCalls() { return stats.xscaleMsr; }
+uint64_t jitXscaleLdmCalls() { return stats.xscaleLdm; }
 
 void jitKernelCalls(uint64_t *psr, uint64_t *cp15) {
     *psr = stats.psrInPlace;

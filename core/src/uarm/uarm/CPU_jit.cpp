@@ -1371,6 +1371,13 @@ static bool cpuPrvJitKernelOps(const ArmCpu *cpu) {
 
 bool cpuJitKernelOps(const ArmCpu *cpu) { return cpuPrvJitKernelOps(cpu); }
 
+// LDM with PC and the S bit, not PC as the base or the base in the list with writeback.
+static bool cpuPrvJitLdmReturnWord(uint32_t word) {
+    if ((word >> 28) == 15 || (word & 0x0e508000) != 0x08508000) return false;
+    const uint32_t rn = (word >> 16) & 15;
+    return rn != 15 && !((word & (1u << 21)) && (word & (1u << rn)));
+}
+
 // The words cpuPrvJitKernelOps lets in: MOVS PC, Rm and SUBS PC, Rn, #imm with any register, LDM with PC and the
 // S bit (an exception return through the JIT's psr slot, a plain LDM in USR and SYS mode), and MCR p15 c13 (FCSE
 // PID) and the c8 TLB invalidates the ARM920T's coprocessor 15 takes (the JIT's p15 slot, jitCp15KernelWord920).
@@ -1378,10 +1385,7 @@ static bool cpuPrvJitKernelWord(uint32_t word) {
     if ((word >> 28) == 15) return false;
     if ((word & 0x0ffffff0) == 0x01b0f000) return (word & 15) != 15;
     if ((word & 0x0ff0f000) == 0x0250f000) return ((word >> 16) & 15) != 15;
-    if ((word & 0x0e508000) == 0x08508000) {
-        const uint32_t rn = (word >> 16) & 15;
-        return rn != 15 && !((word & (1u << 21)) && (word & (1u << rn)));
-    }
+    if ((word & 0x0e508000) == 0x08508000) return cpuPrvJitLdmReturnWord(word);
     return jitCp15KernelWord920(word) && ((word >> 12) & 15) != 15;
 }
 
@@ -1552,6 +1556,9 @@ bool cpuJitPlain(ArmCpu *cpu, uint32_t pc, uint32_t word, bool thumb) {
     // WinCE's abort handler words (cpuSetJitXscaleKernelOps), once the JIT runs under PID tags.
     const bool xscaleCe = !thumb && (word >> 28) != 15 && jitCpSlotWordXscaleCe(word) && cpuJitXscaleKernelOps(cpu) &&
                           cpu->jit && jitXscaleFcse(cpu->jit);
+    // Its exception returns, LDM with PC and the S bit, under the same setting (the JIT's psr slot, Env::LdmReturn).
+    const bool xscaleLdm = !thumb && cpuPrvJitLdmReturnWord(word) && cpuJitXscaleKernelOps(cpu) && cpu->jit &&
+                           jitXscaleFcse(cpu->jit);
     if (!thumb && (word & 0x0c000000) == 0x0c000000 && !jitCp15SlotWord(word) && !pxa310Cp15 && !xscaleCe) {
         const uint32_t cp = (word >> 8) & 15;
         if ((word & 0x0f000000) == 0x0f000000) {
@@ -1567,6 +1574,7 @@ bool cpuJitPlain(ArmCpu *cpu, uint32_t pc, uint32_t word, bool thumb) {
     if (icacheBufferedWord(cpu->ic, cpuPrvXscaleMva(cpu, pc & ~3u), &buffered) && buffered != word) return false;
     if (!thumb) {
         if (pxa310Cp15 || xscaleCe) return ((word >> 12) & 15) != 15;
+        if (xscaleLdm) return true;
         if (pxa310 && (word & 0x0f000010) == 0x0e000000 && ((word >> 8) & 14) == 0)
             return pxa3xxWmmxJitValid(word);
         // The ARM710T runs EPOC, which has no Palm OS syscall dispatch: those loads are plain there.
