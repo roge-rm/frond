@@ -17,7 +17,7 @@
   <img src="doc/images/readme-devices-light.png" width="100%" alt="The Palm T|X, Tapwave Zodiac, iPAQ rx1950, Psion Revo and Sharp Zaurus SL-C3000 in Frond on Linux, side by side at about real relative size" />
 </picture>
 
-Frond runs old PDAs on your computer or phone, for their apps and games or for writing your own. It covers Palm OS from the Pilot 1000 to the T|X and Zodiac, Windows CE and Windows Mobile, Psion SIBO and EPOC, and the Sharp Zaurus, with sound, cards, infrared, Bluetooth, sync and networking depending on the model, and it saves sessions. You need your own firmware for each device, none is included. 
+Frond runs old PDAs on your computer or phone, for their apps and games or for writing your own. It covers Palm OS from the Pilot 1000 to the T|X and Zodiac, Handspring and Sony CLIÉ included, Windows CE and Windows Mobile, Psion SIBO and EPOC, and the Sharp Zaurus, with sound, cards, infrared, Bluetooth, sync and networking depending on the model, and it saves sessions. You need your own firmware for each device, none is included.
 
 Let me know what works, what doesn't, and what you'd like in #frond [on my discord](https://discord.gg/9Wun47jGC6), or open an issue here.
 
@@ -50,6 +50,15 @@ Let me know what works, what doesn't, and what you'd like in #frond [on my disco
     <td align="center"><img src="doc/images/desktop-zaurus.png" height="300" alt="The Qtopia Applications tab on the Sharp Zaurus SL-C3000, on Linux" /><br>Sharp Zaurus SL-C3000, on Linux</td>
     <td align="center"><img src="doc/images/desktop-palmpilot.png" height="300" alt="The Applications screen on the PalmPilot Professional, on Linux" /><br>PalmPilot Professional, on Linux</td>
   </tr>
+  <tr>
+    <td align="center"><img src="doc/images/desktop-visor.png" height="390" alt="The Handspring Visor launcher with its silkscreen and buttons, on Linux" /><br>Handspring Visor, on Linux</td>
+    <td align="center" colspan="2"><img src="doc/images/desktop-ux50.png" height="390" alt="The Sony CLIÉ UX50 launcher with its keyboard, on Linux" /><br>Sony CLIÉ UX50, on Linux</td>
+    <td align="center"><img src="doc/images/desktop-h4350.png" height="390" alt="The iPAQ h4350's Today screen with its keyboard, on Linux" /><br>HP iPAQ h4350, on Linux</td>
+  </tr>
+  <tr>
+    <td align="center" colspan="2"><img src="doc/images/desktop-360lx.png" height="300" alt="The Windows CE desktop on the HP 360LX, with its keyboard, on Linux" /><br>HP 360LX, on Linux</td>
+    <td align="center" colspan="2"><img src="doc/images/desktop-5mx.png" height="300" alt="The Psion Series 5mx's System screen with its keyboard, on Linux" /><br>Psion Series 5mx, on Linux</td>
+  </tr>
 </table>
 
 </details>
@@ -58,24 +67,29 @@ Let me know what works, what doesn't, and what you'd like in #frond [on my disco
 
 - **Palm OS 5:** Palm T|X, Treo 650, Tungsten T, T2, E2 and E3, Zire 31, Z22 and Zire 72, Sony CLIÉ TG50, UX50, UX40, TH55 and VZ90, Tapwave Zodiac 1 and 2.
 - **Palm OS 1 to 4 and Dana:** Pilot 1000 and 5000, PalmPilot Personal and Professional, the Palm 2 MB Upgrade, Palm III, IIIx, IIIe, IIIxe, IIIc, V and Vx, m100, m105, m125, m130, m500, m505, m515 and m520, IBM WorkPad c500, Sony CLIÉ T415, AlphaSmart Dana and Dana Wireless.
-- **More 68k Palm OS devices:** Sony CLIÉ S300, S320, S360, N600C, N610C, N700C, N710C, N770C, NR70, NR70V, T600C, T615C, T625C, T650C, T675C, SJ22, SJ33 and SL10, Acer s11, TRGpro, HandEra 330, Legend P168 and Palm Tungsten W.
+- **More 68k Palm OS devices:** Sony CLIÉ S300, S320, S360, N600C, N610C, N700C, N710C, N770C, NR70, NR70V, T600C, T615C, T625C, T650C, T675C, SJ22, SJ33 and SL10, Acer s11, TRGpro, HandEra 330, Legend P168, Palm Tungsten W, Palm VII, VII EZ and VIIx, and Palm i705.
 - **Handspring:** Visor, Visor Deluxe, Solo, Platinum, Edge, Prism, Neo and Pro, and Treo 90, 180, 180g, 270 and 300.
 - **Windows CE and Windows Mobile:** HP iPAQ 210, h4350 and rx1950, Microsoft Device Emulator (Pocket PC 2003 SE to Windows Mobile 6.5.3), HP 360LX.
 - **Psion SIBO:** Series 3, 3a, 3c and 3mx, Siena, Workabout and Workabout MX, Acorn Pocket Book and Pocket Book II.
 - **Psion EPOC:** Revo, Revo Plus (Diamond Mako) and Revo 618c, Series 5, Series 5mx and 5mx Pro, Ericsson MC218, Oregon Osaris, Geofox One, Series 7, netBook and netPad.
 - **Sharp Zaurus:** SL-C1000, SL-C3000, SL-C3100 and SL-C3200.
 
-The Palm VII, VII EZ, VIIx and i705 support Mobitex and Palm.Net. See [68k Palm device notes](doc/using-frond.md#additional-68k-palm-devices).
-
 What each device supports is in [Devices](doc/using-frond.md#devices) and [Availability and limits](doc/using-frond.md#availability-and-limits).
 
 ## Features
 
 - Sessions and saves: each machine has its own settings and speed, from the real device's up to Uncapped, and you can duplicate, export and import it. See [Running a machine](doc/using-frond.md#running-a-machine).
+- Settings export and import: the app's settings and each machine's go to a JSON file that both apps read. See [Firmware and machines](doc/using-frond.md#firmware-and-machines).
+- Engines: Exact runs the device exactly, and Fast, on the ARM devices and the SIBO Psions, runs quicker on slower computers and phones. See [Engines](doc/using-frond.md#engines).
 - Buttons, keyboard and controllers: the device's own buttons and silkscreen, your keyboard or a game controller. See [Buttons, keys and controllers](doc/using-frond.md#buttons-keys-and-controllers).
+- Apps: install PRC, PDB, CAB and SIS files, launch, export and delete apps, and time the device with FrondBench. See [Apps](doc/using-frond.md#apps).
+- Storage: SD cards, Memory Sticks, CompactFlash and PC Cards, Psion SSD packs and Visor Springboard modules, with a file manager for cards and the device's own storage. See [Storage cards](doc/using-frond.md#storage-cards).
 - Connections: infrared, Bluetooth, serial, a dial-up modem or mobile phone, and networking, between machines or Fronds on your network. See [Connections](doc/using-frond.md#connections).
+- Messages: the Messaging Centre sends texts and pictures to machines with a phone and keeps Series 3a faxes. See [Messaging Centre](doc/using-frond.md#messaging-centre).
+- Palm.Net: web clipping on the Palm VII, VII EZ, VIIx and i705, and mail on the VIIx and i705, over Frond's own Mobitex network. See [Palm.Net](doc/using-frond.md#palmnet-on-the-palm-vii-and-i705).
 - Sync: [Sync Manager](doc/using-frond.md#sync-manager) and [HotSync](doc/using-frond.md#usb-hotsync) for Palm OS, [ActiveSync](doc/using-frond.md#activesync) for Windows Mobile and [Psion sync](doc/using-frond.md#psion-sync).
 - Printing: over infrared, serial or USB, to a PDF or a raw file. See [Printing over infrared](doc/using-frond.md#printing-over-infrared).
+- Zodiac music: play the games' music through a SoundFont or a MIDI device. See [Music output](doc/using-frond.md#music-output).
 - Debugger: GDB for ARM, Thumb and PACE, and prc-tools gdb for the 68k Palms. See [GDB and PACE monitor](doc/developer-reference.md#gdb-and-pace-monitor).
 
 The rest is in [Using Frond](doc/using-frond.md) and the [Developer reference](doc/developer-reference.md).
@@ -105,7 +119,7 @@ The AppImage needs a fairly recent distribution, Debian 12 or Ubuntu 22.10 or ne
 
 ## Firmware
 
-Which file each device takes, and how to add a machine from it, is in [Firmware files](doc/using-frond.md#firmware-files) and [Firmware and machines](doc/using-frond.md#firmware-and-machines).
+Which file each device takes, and how to add a machine from it, is in [Firmware files](doc/using-frond.md#firmware-files) and [Firmware and machines](doc/using-frond.md#firmware-and-machines). To try a ROM Frond doesn't recognise, turn on [Allow unsupported ROMs](doc/using-frond.md#allow-unsupported-roms).
 
 ## Building
 
