@@ -1493,6 +1493,29 @@ inline QString copyPackable(const QString& fromDir, const QString& toDir, const 
         total += entry.size();
     }
     if (frondFirmware::isSibo(frondFirmware::deviceFromId(id)) && !siboCardJobs(fromDir, toDir, jobs, total)) return failed;
+    // Settled generation files of each card come along, the root last; temporaries stay.
+    {
+        QList<QPair<QString, QString>> roots;
+        for (const auto* card : {"sd.frondsd", "sd2.frondsd", "ms.frondms", "ms.frondmsp", "nand.frondnand"}) {
+            const QString cardName = QLatin1String(card);
+            if (packNandFile && cardName == nandName) continue;
+            if (!QFileInfo::exists(fromDir + '/' + cardName)) continue;
+            const auto prefix = QStringLiteral(".gen-") + cardName + '-';
+            for (const auto& entry : QDir(fromDir).entryInfoList({prefix + '*'}, QDir::Files | QDir::Hidden)) {
+                const auto leaf = entry.fileName().mid(prefix.size());
+                if (leaf.startsWith("tmp-") || leaf.startsWith("tmp-idx-") || leaf.startsWith("tmp-root-") || entry.isSymLink())
+                    continue;
+                const auto base = leaf.endsWith(".idx") ? leaf.chopped(4) : leaf;
+                bool number = leaf == "root" || (!base.isEmpty() && base[0] != '0');
+                for (const auto ch : base)
+                    if (leaf != "root" && !ch.isDigit()) number = false;
+                if (!number) continue;
+                (leaf == "root" ? roots : jobs).append({entry.absoluteFilePath(), toDir + '/' + entry.fileName()});
+                total += entry.size();
+            }
+        }
+        jobs.append(roots);
+    }
     if (jobs.isEmpty() && packFrom.isEmpty()) return failed;
     if (!settle.full.isEmpty()) {
         jobs.append({settle.full, toDir + '/' + settle.sibling});
