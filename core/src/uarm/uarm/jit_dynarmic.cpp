@@ -4747,7 +4747,16 @@ struct Env final : public A32::UserCallbacks {
         if (slot && !t) return false;
         CheckGen();
         AfterFill();
-        if (CheckHidden(slot)) CheckMappings();
+        // The mapping checks jitPrvRun starts a run with: a table edit since the last check can move a code page.
+        bool check = CheckHidden(slot);
+        if (const uint32_t g = cpuJitMapGen(cpu); g != mapGen) {
+            mapGen = g;
+            check = check || !code.empty();
+        } else if (watchTables && TablesMoved()) {
+            stats.tableMoves++;
+            check = true;
+        }
+        if (check) CheckMappings();
         if (slot != lastSlot) {
             lastSlot = slot;
             if (!parkedSlot[slot].empty()) ResumeSlot(slot);
