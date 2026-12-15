@@ -2141,6 +2141,7 @@ inline const char* deviceProfileCloudpilotId5(int32_t deviceType) {
 // by the other cores take it.
 inline bool deviceProfileChargingEmulated5(const DeviceProfile5& p) {
     if (!deviceProfileCloudpilotId5(p.deviceType)) return true;
+    if (deviceTypeIsClieSz5(p.deviceType)) return true;
     switch (p.deviceType) {
         case deviceTypeVisorEdge: case deviceTypeIIIc: case deviceTypeV: case deviceTypeVx: case deviceTypeM130:
         case deviceTypeDana: case deviceTypeDanaWireless: case deviceTypeM500: case deviceTypeC500:
@@ -2148,7 +2149,8 @@ inline bool deviceProfileChargingEmulated5(const DeviceProfile5& p) {
         case deviceTypeClieS300: case deviceTypeClieS320: case deviceTypeClieS360:
         case deviceTypeClieN600C: case deviceTypeClieN610C:
         case deviceTypeClieT600C: case deviceTypeClieT615C: case deviceTypeClieT625C:
-        case deviceTypeClieSJ22: case deviceTypePalmI705: case deviceTypeAcerS11: return true;
+        case deviceTypeClieSJ22: case deviceTypePalmI705: case deviceTypeAcerS11: case deviceTypeHandEra330:
+        case deviceTypePalmTungstenW: return true;
         default: return false;
     }
 }
@@ -2203,7 +2205,9 @@ inline uint64_t deviceProfilePendingHardware5(const DeviceProfile5& p) {
         pending |= uint64_t(DeviceHardware5::serial) | uint64_t(DeviceHardware5::usb) |
                    uint64_t(DeviceHardware5::infrared) | uint64_t(DeviceHardware5::bluetooth) |
                    uint64_t(DeviceHardware5::infraredKeyboard) | uint64_t(DeviceHardware5::microphone);
-    if (p.capabilities.infrared && !deviceProfileFullKeyboard5(p.deviceType))
+    // Infrared Frond doesn't run yet counts too.
+    if ((p.capabilities.infrared || (pending & uint64_t(DeviceHardware5::infrared))) &&
+        !deviceProfileFullKeyboard5(p.deviceType))
         pending |= uint64_t(DeviceHardware5::infraredKeyboard);
     if (deviceProfileRuns68k5(p.deviceType) && p.capabilities.serial && !deviceTypeIsPilot5(p.deviceType) &&
         (p.group == DeviceGroup5::palmClassic || p.group == DeviceGroup5::handspring || p.group == DeviceGroup5::ibm))

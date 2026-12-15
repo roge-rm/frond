@@ -7876,7 +7876,7 @@
       "runs_68k": true,
       "hot_sync_button": true,
       "voice_key": false,
-      "charging_emulated": false,
+      "charging_emulated": true,
       "pending_usb": "USB HotSync",
       "hardware_present": [
         "network",
@@ -8029,6 +8029,7 @@
       "charging_emulated": false,
       "pending_usb": "",
       "hardware_present": [
+        "infrared-keyboard",
         "serial",
         "usb",
         "infrared",
@@ -8160,7 +8161,7 @@
       "runs_68k": true,
       "hot_sync_button": false,
       "voice_key": false,
-      "charging_emulated": false,
+      "charging_emulated": true,
       "pending_usb": "",
       "hardware_present": [
         "serial",
@@ -8275,7 +8276,7 @@
       "runs_68k": true,
       "hot_sync_button": false,
       "voice_key": false,
-      "charging_emulated": false,
+      "charging_emulated": true,
       "pending_usb": "",
       "hardware_present": [
         "serial",
@@ -8388,9 +8389,10 @@
       "runs_68k": true,
       "hot_sync_button": false,
       "voice_key": false,
-      "charging_emulated": false,
+      "charging_emulated": true,
       "pending_usb": "",
       "hardware_present": [
+        "infrared-keyboard",
         "serial",
         "usb",
         "infrared",
@@ -8499,9 +8501,10 @@
       "runs_68k": true,
       "hot_sync_button": false,
       "voice_key": false,
-      "charging_emulated": false,
+      "charging_emulated": true,
       "pending_usb": "",
       "hardware_present": [
+        "infrared-keyboard",
         "serial",
         "usb",
         "infrared",
@@ -8610,9 +8613,10 @@
       "runs_68k": true,
       "hot_sync_button": false,
       "voice_key": false,
-      "charging_emulated": false,
+      "charging_emulated": true,
       "pending_usb": "",
       "hardware_present": [
+        "infrared-keyboard",
         "serial",
         "usb",
         "infrared",
@@ -8723,6 +8727,7 @@
       "charging_emulated": false,
       "pending_usb": "USB HotSync",
       "hardware_present": [
+        "infrared-keyboard",
         "serial",
         "usb",
         "infrared",
@@ -8833,6 +8838,7 @@
       "charging_emulated": false,
       "pending_usb": "USB HotSync",
       "hardware_present": [
+        "infrared-keyboard",
         "serial",
         "usb",
         "infrared",
@@ -8943,6 +8949,7 @@
       "charging_emulated": false,
       "pending_usb": "USB HotSync",
       "hardware_present": [
+        "infrared-keyboard",
         "serial",
         "usb",
         "infrared",
@@ -9050,7 +9057,7 @@
       "runs_68k": true,
       "hot_sync_button": true,
       "voice_key": false,
-      "charging_emulated": false,
+      "charging_emulated": true,
       "pending_usb": "USB HotSync",
       "hardware_present": [
         "network",
