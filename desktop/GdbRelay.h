@@ -6,8 +6,8 @@
 #include <QTcpSocket>
 
 // Allow gdb over the network: the core's gdb server listens on loopback only, so this takes gdb on a port of every
-// address and joins it to the core's port, one gdb at a time. Bytes pass both ways unchanged. The core closes its
-// side when gdb detaches, which ends gdb's connection here too, and the next gdb can connect.
+// address and joins it to the core's port, one gdb at a time. Bytes pass both ways unchanged, but for gdb's resends
+// of its first packet while a core just started hasn't answered. The core closes its side when gdb detaches, which ends gdb's connection here too, and the next gdb can connect.
 class GdbRelay : public QObject {
     Q_OBJECT
  public:
@@ -36,4 +36,9 @@ class GdbRelay : public QObject {
     int tries = 0;
     // gdb's bytes from before the core's port answered.
     QByteArray early;
+    // gdb resends a packet the core hasn't acknowledged after its 2 s timeout, and a core just started can take
+    // longer: until the core first answers, copies of the packet passed on (sent) are dropped.
+    QByteArray sent;
+    bool answered = false;
+    void toCore(QByteArray bytes);
 };

@@ -23,8 +23,19 @@ void GdbRelay::stop() {
     close(false);
 }
 
+void GdbRelay::toCore(QByteArray bytes) {
+    if (!answered) {
+        if (!sent.isEmpty()) bytes.replace(sent, QByteArray());
+        else if (bytes.contains('$')) sent = bytes.mid(bytes.indexOf('$'));
+        if (bytes.isEmpty()) return;
+    }
+    core->write(bytes);
+}
+
 void GdbRelay::close(bool drain) {
     early.clear();
+    sent.clear();
+    answered = false;
     tries = 0;
     // Taken first, so the disconnect each close sends doesn't come back here.
     QTcpSocket* const gdb = peer;
@@ -62,15 +73,20 @@ void GdbRelay::take() {
         connect(peer, &QTcpSocket::readyRead, this, [this] {
             if (!peer || !core) return;
             const QByteArray bytes = peer->readAll();
-            if (core->state() == QAbstractSocket::ConnectedState) core->write(bytes);
+            if (core->state() == QAbstractSocket::ConnectedState) toCore(bytes);
             else early += bytes;
         });
         connect(core, &QTcpSocket::connected, this, [this] {
             if (!core) return;
-            core->write(early);
+            // gdb sends nothing new until a packet is acknowledged, so what came before the core was joined is the
+            // same packet resent after gdb's timeout: pass on the last copy only, or the core answers each one.
+            const qsizetype last = early.lastIndexOf('$');
+            toCore(last > 0 ? early.mid(last) : early);
             early.clear();
         });
         connect(core, &QTcpSocket::readyRead, this, [this] {
+            answered = true;
+            sent.clear();
             if (peer && core) peer->write(core->readAll());
         });
         // Either side going ends both, after what the core sent last has reached gdb.
