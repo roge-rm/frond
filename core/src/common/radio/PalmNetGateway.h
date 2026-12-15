@@ -59,7 +59,7 @@ class Gateway {
         if (fragment->sequence == 0 && (!transfer || !SamePeer(packet) ||
                                          transfer->nextSequence == 0)) {
             ClearTransfer();
-            transfer.emplace();
+            transfer.emplace(Transfer{});
             std::copy_n(packet.begin() + 12, 4, transfer->address.begin());
             transfer->port = Read16(packet.data() + ipHeaderSize);
             transfer->expires = now + timeout;
@@ -81,7 +81,7 @@ class Gateway {
 
     bool SubmitWireline(std::vector<uint8_t> message, uint64_t) {
         if (!enabled || hostMailId || radioReplyCursor || transfer || message.size() > maxMessage) return false;
-        transfer.emplace();
+        transfer.emplace(Transfer{});
         transfer->wireline = true;
         transfer->message = std::move(message);
         Submit();
