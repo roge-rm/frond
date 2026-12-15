@@ -50,6 +50,15 @@ Let me know what works, what doesn't, and what you'd like in #frond [on my disco
     <td align="center"><img src="doc/images/desktop-zaurus.png" height="300" alt="The Qtopia Applications tab on the Sharp Zaurus SL-C3000, on Linux" /><br>Sharp Zaurus SL-C3000, on Linux</td>
     <td align="center"><img src="doc/images/desktop-palmpilot.png" height="300" alt="The Applications screen on the PalmPilot Professional, on Linux" /><br>PalmPilot Professional, on Linux</td>
   </tr>
+  <tr>
+    <td align="center"><img src="doc/images/desktop-visor.png" height="390" alt="The Handspring Visor launcher with its silkscreen and buttons, on Linux" /><br>Handspring Visor, on Linux</td>
+    <td align="center" colspan="2"><img src="doc/images/desktop-ux50.png" height="390" alt="The Sony CLIÉ UX50 launcher with its keyboard, on Linux" /><br>Sony CLIÉ UX50, on Linux</td>
+    <td align="center"><img src="doc/images/desktop-h4350.png" height="390" alt="The iPAQ h4350's Today screen with its keyboard, on Linux" /><br>HP iPAQ h4350, on Linux</td>
+  </tr>
+  <tr>
+    <td align="center" colspan="2"><img src="doc/images/desktop-360lx.png" height="300" alt="The Windows CE desktop on the HP 360LX, with its keyboard, on Linux" /><br>HP 360LX, on Linux</td>
+    <td align="center" colspan="2"><img src="doc/images/desktop-5mx.png" height="300" alt="The Psion Series 5mx's System screen with its keyboard, on Linux" /><br>Psion Series 5mx, on Linux</td>
+  </tr>
 </table>
 
 </details>
