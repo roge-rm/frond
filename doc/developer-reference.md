@@ -949,6 +949,16 @@ To try GSM voice on one computer, start two native cores with `FROND_TREO_GSM_LI
 | `FROND_DELAY_SKIP`, `FROND_POLL_SKIP` | Set to `0` to disable Fast delay-loop or GPIO polling-loop skips, respectively. |
 | `FROND_COPY_SKIP` | Set to `0` when a Series 5mx Pro machine is made to turn off only the skip of the bootloader's sector copy from the CF card. `FROND_POLL_SKIP=0` turns it off too. |
 | `FROND_JIT_COMPILED_TAILS` | Set to `0` so a Fast block that doesn't fit the cycles left runs in the interpreter instead of its checked compiled version. Not for the ARM920T. |
+| `FROND_JIT_LOOKUP_CACHE` | Set to `0` to turn off the Fast engine's lookup caches in front of its code page and store page maps. |
+| `FROND_JIT_HINT_DROP_WALK` | Set to `1` to walk all of a page's cache hint entries each time the hint drops them, for measuring. |
+| `FROND_JIT_NO_HINT_WORDS` | Set to `1` to turn off the XScale Fast store word masks for pages with 1 KiB subpages. |
+| `FROND_JIT_MEMORY_RUNS` | Set to `0` so an ARM920T Windows CE Fast LDM or STM looks its page up once a word instead of once a page. |
+| `FROND_JIT_SHARED_HIGH` | Set to `0` so ARM920T Windows CE Fast keeps a copy of the code above 32 MB for each process instead of one shared copy. |
+| `FROND_JIT_WORD_HIDE` | Set to `0` to turn off the Fast hiding of page table words the kernel clears and puts back, on the Device Emulator and the iPAQ h4350. |
+| `FROND_JIT_XSCALE_KERNEL_OPS` | Set to `0` to run the Windows CE kernel's coprocessor and mode instructions in the interpreter on the XScale machines that run them in generated code. |
+| `FROND_PXA_LITE` | Set to `0` to keep the full memory timing model in Fast on the XScale machines that use the lite one at Original. |
+| `FROND_WINCE_HLE` | Set to `0` to turn off the Fast engine's native Windows CE slot clear and restore. Takes effect for code compiled after. |
+| `FROND_WINCE_ABORT_IN_RUN`, `FROND_WINCE_API` | Set to `0` to leave Windows CE data aborts, or API trap prefetch aborts, from generated code to the end of the Fast run instead of taking them in it. |
 | `FROND_SH3_SINGLE_STEP` | `1` runs the HP 360LX's Exact engine one instruction at a time, without the block runner or quiet chains. For tests; `test-sh3-jit-differential` uses it as the reference. |
 | `FROND_ASP_POLL_SKIP` | Set to `0` to disable the Zodiac Fast skip for the pen FIFO poll. |
 | `FROND_CARD_POLL_SKIP`, `FROND_CARD_LOOKAHEAD` | Set to `0` to turn off the Zodiac's Fast skip of the ROM card driver's STATUS waits, or its Fast card lookahead (the MMC/SD status reads worked out ahead of the board's time). |
