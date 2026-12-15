@@ -122,9 +122,12 @@ class PalmIIIxTest {
         assertFalse(d.network || d.keyboard || d.usb || d.bluetooth || d.microphone || d.camera || d.fastAudio)
         assertFalse(d.cardSupported || d.holdPresent)
         assertEquals(listOf("--device", "palm-iiix"), d.coreFlags)
-        val clieIds = listOf("s300", "s320", "s360", "n600c", "n610c", "t600c", "t615c", "t625c", "sj22", "sl10")
+        val clieIds = listOf("s300", "s320", "s360", "n600c", "n610c", "t600c", "t615c", "t625c", "sj22", "sl10",
+            "n700c", "n710c", "n770c", "nr70", "nr70v", "sj33", "t650c", "t675c")
             .map { "sony-clie-$it" }
         val known68k = listOf(d.id, "palm-iii", "alphasmart-dana", "alphasmart-dana-wireless", "acer-s11", "trgpro") +
+            // Group A and B devices.
+            listOf("handera-330", "legend-p168", "palm-i705", "palm-tungsten-w", "palm-vii", "palm-vii-ez", "palm-viix") +
             ezIds + pilotIds + vzIds + colourIds + greyVzIds + handspringIds + clieIds
         assertEquals(known68k.sorted(), Device.entries.filter { it.runs68k }.map { it.id }.sorted())
     }

@@ -118,8 +118,10 @@ class RunningMenuTest {
         for (device in Device.entries.filter { it.runs68k }) {
             val ids = ids(device)
             assertEquals(device.id, device.has(Device.INFRARED_KEYBOARD), RunningMenu.Id.KEYBOARD in ids)
-            assertEquals(device.id, device.microphone, RunningMenu.Id.MICROPHONE in ids)
-            assertEquals(device.id, device.network, RunningMenu.Id.NETWORK in ids)
+            // A row shows for hardware the device has, greyed where Frond doesn't run it.
+            assertEquals(device.id, device.has(Device.MICROPHONE), RunningMenu.Id.MICROPHONE in ids)
+            // The Tungsten W connects through its stock Network Preferences, so it has no Network row.
+            assertEquals(device.id, device.has(Device.NETWORK) && device.id != "palm-tungsten-w", RunningMenu.Id.NETWORK in ids)
         }
     }
 
@@ -129,7 +131,7 @@ class RunningMenuTest {
             val byId = rows(device, RunningMenu.State(keyboard = false, network = NetworkMode.DISABLED)).associateBy { it.id }
             assertEquals(device.id, device.has(Device.INFRARED_KEYBOARD), RunningMenu.Id.KEYBOARD in byId)
             assertEquals(device.id, device.has(Device.MICROPHONE), RunningMenu.Id.MICROPHONE in byId)
-            assertEquals(device.id, device.has(Device.NETWORK), RunningMenu.Id.NETWORK in byId)
+            assertEquals(device.id, device.has(Device.NETWORK) && device.id != "palm-tungsten-w", RunningMenu.Id.NETWORK in byId)
             for (id in listOf(RunningMenu.Id.KEYBOARD, RunningMenu.Id.MICROPHONE, RunningMenu.Id.NETWORK))
                 byId[id]?.let { assertEquals(device.id, it.enabled, it.note == null) }
         }
