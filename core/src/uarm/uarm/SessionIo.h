@@ -1064,6 +1064,25 @@ inline bool copySidecar(const std::filesystem::path& from, const std::filesystem
     return true;
 }
 
+// Copies the settled `.gen-<media>-*` generation files beside a media file (the root last), so the
+// copy sees the same writes. Cut-off temporaries stay behind.
+inline bool copyGenerations(const std::filesystem::path& source, const std::filesystem::path& work, const std::string& name) {
+    std::error_code ec, fec;
+    std::vector<std::filesystem::path> found;
+    for (std::filesystem::directory_iterator it(source, ec), end; !ec && it != end; it.increment(ec)) {
+        const auto entry = it->path().filename().string();
+        if (FileCardBacking::GeneratedName(name, entry) && !FileCardBacking::NeighbourName(source / name, entry) &&
+            entry.compare(5 + name.size() + 1, 4, "tmp-") && std::filesystem::is_regular_file(it->path(), fec))
+            found.push_back(it->path());
+    }
+    if (ec) return false;
+    const std::string root = ".gen-" + name + "-root";
+    std::stable_partition(found.begin(), found.end(), [&](const auto& p) { return p.filename() != root; });
+    for (const auto& path : found)
+        if (!copySidecar(path, work / path.filename(), ".frondgen.tmp-")) return false;
+    return true;
+}
+
 // Loads a session that lives somewhere else into the empty machine folder `work`: a v6 file is
 // extracted there and a v7 session's cards are copied there. Nothing is written beside the source.
 inline bool loadIntoWorkFolder(const std::filesystem::path& path, const std::filesystem::path& work, Contents& out,
@@ -1113,6 +1132,7 @@ inline bool loadIntoWorkFolder(const std::filesystem::path& path, const std::fil
         if (!copySidecar(source / media.name, work / media.name, prefix) &&
             (!hasFull || std::filesystem::exists(source / media.name, jec)))
             return false;
+        if (!copyGenerations(source, work, media.name)) return false;
         if (sd && std::filesystem::is_regular_file(journal, jec) &&
             !copySidecar(journal, sdJournalPath(work, media.contentGeneration, media.kind), ".frondsd.tmp-"))
             return false;

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cerrno>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -11,6 +12,12 @@
 #include <sstream>
 #include <stdexcept>
 #include <vector>
+
+#include <fcntl.h>
+#ifdef __linux__
+#include <sys/syscall.h>
+#include <unistd.h>
+#endif
 
 #include "PwiNote.h"
 #include "Sha256.h"
@@ -155,6 +162,18 @@ void WriteGuestFile(FrondRapi* client, const std::string& name, const Bytes& dat
     }
 }
 
+// Links `from` to `to` without replacing `to`. Android apps may not make hard links, so a refused
+// link falls back to a rename that won't replace a file.
+void LinkNoReplace(const fs::path& from, const fs::path& to, std::error_code& error) {
+    error.clear();
+    fs::create_hard_link(from, to, error);
+#if defined(__linux__) && defined(SYS_renameat2)
+    if (error == std::errc::operation_not_permitted || error == std::errc::permission_denied)
+        error = syscall(SYS_renameat2, AT_FDCWD, from.c_str(), AT_FDCWD, to.c_str(), 1u /* RENAME_NOREPLACE */) == 0
+                    ? std::error_code() : std::error_code(errno, std::generic_category());
+#endif
+}
+
 void WriteHostFile(const fs::path& folder, const std::string& name, const Bytes& data) {
     const auto temporary = folder / TemporaryName();
     if (!fs::create_directory(temporary)) throw std::runtime_error("Couldn't create a temporary sync folder.");
@@ -165,8 +184,11 @@ void WriteHostFile(const fs::path& folder, const std::string& name, const Bytes&
             throw std::runtime_error("Couldn't write " + name + " to the profile.");
         out.close();
         if (!out) throw std::runtime_error("Couldn't finish writing " + name + " to the profile.");
-        fs::create_hard_link(file, folder / fs::u8path(name));
-        fs::remove(file);
+        std::error_code linked;
+        LinkNoReplace(file, folder / fs::u8path(name), linked);
+        if (linked) throw std::runtime_error("Couldn't write " + name + " to the profile.");
+        std::error_code gone;
+        fs::remove(file, gone);
         fs::remove(temporary);
     } catch (...) {
         std::error_code unused;
@@ -232,7 +254,7 @@ void ChangeHostFile(const fs::path& folder, const File& old, const Bytes& expect
     } catch (...) {
         // Put the original back only if its name is still free.
         std::error_code error;
-        fs::create_hard_link(parkedFile, original, error);
+        LinkNoReplace(parkedFile, original, error);
         if (!error) {
             fs::remove(parkedFile, error);
             fs::remove(parked, error);
