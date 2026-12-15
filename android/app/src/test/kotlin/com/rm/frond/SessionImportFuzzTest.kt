@@ -30,6 +30,11 @@ class SessionImportFuzzTest {
     fun unzip(data: ByteArray) = inFolder { dir ->
         unzipPackable(ByteArrayInputStream(data), dir, nandMax = 1L shl 16)
         for (f in dir.listFiles().orEmpty()) {
+            // A SIBO machine's SSD files come in a cards folder.
+            if (f.name == "cards" && f.isDirectory) {
+                for (c in f.listFiles().orEmpty()) check(c.isFile && siboSsdName(c.name)) { "unpacked cards/${c.name}" }
+                continue
+            }
             check(f.isFile && (packableName(f.name) || f.name == "sd0.frondsd" || f.name == NAND_FILE)) { "unpacked ${f.name}" }
             if (f.name == NAND_FILE) check(f.length() <= 1L shl 16)
         }

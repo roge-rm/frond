@@ -899,7 +899,7 @@ internal fun packableName(name: String): Boolean {
         (name.endsWith(".frond") && !name.endsWith(".frond.new"))
 }
 
-private fun siboSsdName(name: String): Boolean =
+internal fun siboSsdName(name: String): Boolean =
     name.none { it == '/' || it == '\\' || it == '\r' || it == '\n' || it == '\u0000' } &&
         (name == SiboAccessories.LINK_FILE || name == SiboAccessories.FAX_FILE || name == "eeprom" || name == "slot-a" || name == "slot-b" || name.length > 9 && name.endsWith(".frondssd") ||
             name.length > 13 && name.endsWith(".frondssd.bak") || SiboAccessories.faxPageFile(name))
