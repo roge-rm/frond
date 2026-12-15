@@ -4373,6 +4373,7 @@ void paintUpstreamBControls(Canvas& canvas, const DeviceControlProfile& profile,
     for (size_t i = 0; i < profile.count; ++i) {
         const auto& button = profile.buttons[i];
         if (button.section == DeviceControlSection::sideTab) continue;
+        if (deviceNavigatorButton(profile,button)) continue;
         SDL_Rect cap = button.bounds;
         cap.x += offset;
         const bool down = held(button.key) || (tungsten && button.key == keyIdHome && held(tungstenWKey(27)));

@@ -2094,6 +2094,12 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
             {keyIdHard3,{205,163,29,29},"Messages",DeviceControlIcon::inbox,14.5f},
             {keyIdHard4,{253,163,29,29},"Browser",DeviceControlIcon::wireless,14.5f},
             {keyIdPower,{276,135,26,17},"Power",DeviceControlIcon::power,8.5f},
+            // The five-way's parts, so its keys are listed; the navigator ring draws and hits them.
+            {keyIdUp,{150,147,20,15},"Up",DeviceControlIcon::up},
+            {keyIdDown,{150,191,20,15},"Down",DeviceControlIcon::down},
+            {keyIdLeft,{129,166,17,21},"Left",DeviceControlIcon::left},
+            {keyIdRight,{174,166,17,21},"Right",DeviceControlIcon::right},
+            {keyIdSelect,{147,164,26,25},"Select",DeviceControlIcon::select},
         };
         using Entry = std::pair<int, const char*>;
         auto row = [&](int y, int left, const auto& entries) {
