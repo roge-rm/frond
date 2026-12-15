@@ -1198,7 +1198,8 @@ inline bool deviceProfileColourLcd5(int32_t deviceType) {
         case deviceTypeClieT625C: case deviceTypeClieSJ22: case deviceTypeLegendP168:
         case deviceTypeClieNR70V: case deviceTypeClieNR70: case deviceTypeClieT650C:
         case deviceTypeClieT675C: case deviceTypeClieSJ33:
-        case deviceTypeClieN700C: case deviceTypeClieN710C: case deviceTypeClieN770C: return true;
+        case deviceTypeClieN700C: case deviceTypeClieN710C: case deviceTypeClieN770C:
+        case deviceTypePalmTungstenW: return true;
         default: return false;
     }
 }
