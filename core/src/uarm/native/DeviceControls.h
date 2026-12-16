@@ -37,7 +37,7 @@ enum class DeviceControlStyle { tx, e2, zire72, m515, iiix, tg50, zodiac, ipaq21
                                 tungstenT5, lifeDrive, treo680, treo700p, treo755p, centro,
                                 tj25, tj27, tj37, aximX51v,
                                 ipaqH3600, ipaqH3700, ipaqH3800, jornada545, jornada548, jornada720, jornada728,
-                                mobilePro900, mobilePro790, workPadZ50, velo1, mobilePro450, casioA11, casioA51, mobilePro750, mobilePro880, casioE55, casioEm500, casioE700, casioBe300, philipsNino,
+                                mobilePro900, mobilePro790, workPadZ50, velo1, mobilePro450, casioA11, casioA51, mobilePro750, mobilePro700, mobilePro880, casioE55, casioEm500, casioE700, casioBe300, philipsNino,
                                 newtonOmp, newtonPi7000, newtonNotePhone, newtonLindy, newtonMarco, emate300,
                                 magicLink, envoy, p900, p800, p910 };
 // Parts of a strip that can be hidden: the TG50's and h4350's keyboards and the TG50's side tab. A device with two
@@ -1265,7 +1265,13 @@ inline const DeviceControlProfile& mobilePro900Controls(DeviceControlStyle style
         p.style=DeviceControlStyle::mobilePro750;
         return p;
     }();
-    return style==DeviceControlStyle::mobilePro790 ? mp790 : style==DeviceControlStyle::mobilePro750 ? mp750 : profile;
+    static const DeviceControlProfile mp700=[] {
+        auto p=profile;
+        p.style=DeviceControlStyle::mobilePro700;
+        return p;
+    }();
+    return style==DeviceControlStyle::mobilePro790 ? mp790 : style==DeviceControlStyle::mobilePro750 ? mp750
+         : style==DeviceControlStyle::mobilePro700 ? mp700 : profile;
 }
 // NEC MobilePro 880 under the 800x600 screen: the MobilePro 900's keyboard (the 880 user's guide's
 // keyboard figure has the same keys in the same places) scaled by 5/4 to the wider screen.
@@ -3113,7 +3119,7 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         case DeviceArt::jornada728: return jornada720Controls(DeviceControlStyle::jornada728);
         case DeviceArt::mobilePro900: return mobilePro900Controls();
         case DeviceArt::mobilePro790: return mobilePro900Controls(DeviceControlStyle::mobilePro790);
-        case DeviceArt::mobilePro700:
+        case DeviceArt::mobilePro700: return mobilePro900Controls(DeviceControlStyle::mobilePro700);
         case DeviceArt::mobilePro750c: return mobilePro900Controls(DeviceControlStyle::mobilePro750);
         case DeviceArt::mobilePro880: return mobilePro880Controls();
         case DeviceArt::casioE55: return casioPalmControls(DeviceControlStyle::casioE55);

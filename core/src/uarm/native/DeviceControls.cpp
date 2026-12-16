@@ -5748,21 +5748,28 @@ const ClamKeyboardLook mobilePro790Look{Rgb{74,82,98},Rgb{70,78,94},Rgb{40,45,56
                   0.9f,0.72f,0.08f},
     Rgb{36,84,170},Rgb{36,84,170},Rgb{30,130,96}};
 
-// MobilePro 700 and 750c, from a small colour photo of a 750c: black body and hinge, dark slate
-// keys with white print, Fn legends in blue. The 700 is the same body; no colour photo of one.
+// MobilePro 750c, from a small colour photo: black body and hinge, dark slate keys with white
+// print, Fn legends in blue.
 const ClamKeyboardLook mobilePro750Look{Rgb{30,31,34},Rgb{32,33,36},Rgb{20,21,23},
     SilverKeyLook{Rgb{8,8,10},Rgb{78,84,94},Rgb{56,61,70},Rgb{8,8,10},Rgb{56,58,62},Rgb{232,234,238},Rgb{186,188,192},
                   0.9f,0.72f,0.08f},
     Rgb{70,150,230},Rgb{70,150,230},Rgb{232,234,238}};
+
+// MobilePro 700, from a photo: black body and hinge, mid grey keys with dark print.
+const ClamKeyboardLook mobilePro700Look{Rgb{28,29,32},Rgb{30,31,34},Rgb{18,19,21},
+    SilverKeyLook{Rgb{8,8,10},Rgb{132,134,140},Rgb{106,108,114},Rgb{8,8,10},Rgb{60,62,66},Rgb{22,24,28},Rgb{20,22,26},
+                  0.9f,0.72f,0.08f},
+    Rgb{34,80,170},Rgb{34,80,170},Rgb{30,32,36}};
 
 void paintMobilePro900Controls(Canvas& canvas, const DeviceControlProfile& profile, int width, DeviceKeyMask pressed,
                                const DeviceControlView& view) {
     if(!view.keyboard)return;
     const bool mp790=profile.style==DeviceControlStyle::mobilePro790;
     const bool mp750=profile.style==DeviceControlStyle::mobilePro750;
-    const auto& look=mp790 ? mobilePro790Look : mp750 ? mobilePro750Look : mobilePro900Look;
-    // The 790's and 750c's hinge barrels are in the body colour.
-    paintClamBase(canvas,profile,width,look,5,24,27,248,mp790 || mp750 ? 0 : 300,Rgb{176,178,184});
+    const bool mp700=profile.style==DeviceControlStyle::mobilePro700;
+    const auto& look=mp790 ? mobilePro790Look : mp750 ? mobilePro750Look : mp700 ? mobilePro700Look : mobilePro900Look;
+    // The 790's, 750c's and 700's hinge barrels are in the body colour.
+    paintClamBase(canvas,profile,width,look,5,24,27,248,mp790 || mp750 || mp700 ? 0 : 300,Rgb{176,178,184});
     paintClamKeys(canvas,profile,(width-profile.width)/2,pressed,mobilePro900Legends,std::size(mobilePro900Legends),look);
 }
 
@@ -11672,6 +11679,7 @@ void drawDeviceControls(SDL_Renderer* renderer, const DeviceControlProfile& prof
             break;
         case DeviceControlStyle::mobilePro900:
         case DeviceControlStyle::mobilePro750:
+        case DeviceControlStyle::mobilePro700:
         case DeviceControlStyle::mobilePro790: paintMobilePro900Controls(canvas,profile,width*u,pressed,view);break;
         case DeviceControlStyle::mobilePro880: paintMobilePro880Controls(canvas,profile,width*u,pressed,view);break;
         case DeviceControlStyle::casioE55: paintCasioPalmControls(canvas,profile,width*u,pressed,casioE55Look);break;
