@@ -37,7 +37,7 @@ enum class DeviceControlStyle { tx, e2, zire72, m515, iiix, tg50, zodiac, ipaq21
                                 tungstenT5, lifeDrive, treo680, treo700p, treo755p, centro,
                                 tj25, tj27, tj37, aximX51v,
                                 ipaqH3600, ipaqH3700, ipaqH3800, jornada545, jornada548, jornada720, jornada728,
-                                mobilePro900, mobilePro790 };
+                                mobilePro900, mobilePro790, workPadZ50 };
 // Parts of a strip that can be hidden: the TG50's and h4350's keyboards and the TG50's side tab. A device with two
 // arrangements, like the Zodiac, puts its keys under the screen (below) or in panels either side of
 // it (around), and only the current arrangement's keys are shown.
@@ -284,6 +284,8 @@ constexpr KeyId jornada720Key(int n) { return KeyId(keyIdGeofoxKeyboard + n); }
 constexpr int jornada720KeyCount=73;
 constexpr KeyId mobilePro900Key(int n) { return KeyId(keyIdGeofoxKeyboard + n); }
 constexpr int mobilePro900KeyCount=78;
+constexpr KeyId z50Key(int n) { return KeyId(keyIdGeofoxKeyboard + n); }
+constexpr int z50KeyCount=79;
 // The PEGA-GC10 game controller's keys.
 constexpr bool clieGamepadKey(KeyId key) { return key>=keyIdPadUp && key<=keyIdPadHold; }
 constexpr int deviceEmulatorKeypadTop=220;
@@ -1227,6 +1229,100 @@ inline const DeviceControlProfile& mobilePro900Controls(DeviceControlStyle style
         return p;
     }();
     return style==DeviceControlStyle::mobilePro790 ? mp790 : profile;
+}
+// IBM WorkPad z50 under the 640x480 screen, 1 unit per pixel: the lid's edge and hinge, the
+// keyboard from straight-on photos with its rows' perspective taken out (keys square in pitch),
+// then the palm rest with the TrackPoint's two buttons. A row of short keys (Esc, A1-A12, NumLk,
+// Delete), five rows, the arrows set low in the bottom right. The real base is about 1.8 times
+// the screen's width; it keeps the screen's width here with its proportions kept. The whole strip
+// is the keyboard. Ids are z50Key placeholders.
+inline const DeviceControlProfile& workPadZ50Controls() {
+    constexpr auto kb=DeviceControlSection::keyboard;
+    static const DeviceButton keys[] = {
+        {z50Key(0), {18,34,37,20}, "Esc", DeviceControlIcon::legend, 0, kb},
+        {z50Key(1), {59,34,36,20}, "A1", DeviceControlIcon::legend, 0, kb},
+        {z50Key(2), {99,34,37,20}, "A2", DeviceControlIcon::legend, 0, kb},
+        {z50Key(3), {140,34,36,20}, "A3", DeviceControlIcon::legend, 0, kb},
+        {z50Key(4), {180,34,37,20}, "A4", DeviceControlIcon::legend, 0, kb},
+        {z50Key(5), {221,34,36,20}, "A5", DeviceControlIcon::legend, 0, kb},
+        {z50Key(6), {261,34,37,20}, "A6", DeviceControlIcon::legend, 0, kb},
+        {z50Key(7), {302,34,36,20}, "A7", DeviceControlIcon::legend, 0, kb},
+        {z50Key(8), {342,34,37,20}, "A8", DeviceControlIcon::legend, 0, kb},
+        {z50Key(9), {383,34,36,20}, "A9", DeviceControlIcon::legend, 0, kb},
+        {z50Key(10), {423,34,37,20}, "A10", DeviceControlIcon::legend, 0, kb},
+        {z50Key(11), {464,34,36,20}, "A11", DeviceControlIcon::legend, 0, kb},
+        {z50Key(12), {504,34,37,20}, "A12", DeviceControlIcon::legend, 0, kb},
+        {z50Key(13), {545,34,36,20}, "NumLk", DeviceControlIcon::legend, 0, kb},
+        {z50Key(14), {585,34,37,20}, "Delete", DeviceControlIcon::legend, 0, kb},
+        {z50Key(15), {18,58,41,38}, "1", DeviceControlIcon::legend, 0, kb},
+        {z50Key(16), {63,58,40,38}, "2", DeviceControlIcon::legend, 0, kb},
+        {z50Key(17), {107,58,41,38}, "3", DeviceControlIcon::legend, 0, kb},
+        {z50Key(18), {152,58,41,38}, "4", DeviceControlIcon::legend, 0, kb},
+        {z50Key(19), {197,58,41,38}, "5", DeviceControlIcon::legend, 0, kb},
+        {z50Key(20), {242,58,40,38}, "6", DeviceControlIcon::legend, 0, kb},
+        {z50Key(21), {286,58,41,38}, "7", DeviceControlIcon::legend, 0, kb},
+        {z50Key(22), {331,58,41,38}, "8", DeviceControlIcon::legend, 0, kb},
+        {z50Key(23), {376,58,40,38}, "9", DeviceControlIcon::legend, 0, kb},
+        {z50Key(24), {420,58,41,38}, "0", DeviceControlIcon::legend, 0, kb},
+        {z50Key(25), {465,58,41,38}, "Minus", DeviceControlIcon::legend, 0, kb},
+        {z50Key(26), {510,58,40,38}, "Equals", DeviceControlIcon::legend, 0, kb},
+        {z50Key(27), {554,58,68,38}, "Backspace", DeviceControlIcon::legend, 0, kb},
+        {z50Key(28), {18,100,38,38}, "Grave", DeviceControlIcon::legend, 0, kb},
+        {z50Key(29), {60,100,37,38}, "Q", DeviceControlIcon::legend, 0, kb},
+        {z50Key(30), {101,100,38,38}, "W", DeviceControlIcon::legend, 0, kb},
+        {z50Key(31), {143,100,38,38}, "E", DeviceControlIcon::legend, 0, kb},
+        {z50Key(32), {185,100,37,38}, "R", DeviceControlIcon::legend, 0, kb},
+        {z50Key(33), {226,100,38,38}, "T", DeviceControlIcon::legend, 0, kb},
+        {z50Key(34), {268,100,38,38}, "Y", DeviceControlIcon::legend, 0, kb},
+        {z50Key(35), {310,100,37,38}, "U", DeviceControlIcon::legend, 0, kb},
+        {z50Key(36), {351,100,38,38}, "I", DeviceControlIcon::legend, 0, kb},
+        {z50Key(37), {393,100,37,38}, "O", DeviceControlIcon::legend, 0, kb},
+        {z50Key(38), {434,100,38,38}, "P", DeviceControlIcon::legend, 0, kb},
+        {z50Key(39), {476,100,38,38}, "Left bracket", DeviceControlIcon::legend, 0, kb},
+        {z50Key(40), {518,100,37,38}, "Right bracket", DeviceControlIcon::legend, 0, kb},
+        {z50Key(41), {559,100,63,38}, "Backslash", DeviceControlIcon::legend, 0, kb},
+        {z50Key(42), {18,142,52,38}, "Tab", DeviceControlIcon::legend, 0, kb},
+        {z50Key(43), {74,142,38,38}, "A", DeviceControlIcon::legend, 0, kb},
+        {z50Key(44), {116,142,38,38}, "S", DeviceControlIcon::legend, 0, kb},
+        {z50Key(45), {158,142,37,38}, "D", DeviceControlIcon::legend, 0, kb},
+        {z50Key(46), {199,142,38,38}, "F", DeviceControlIcon::legend, 0, kb},
+        {z50Key(47), {241,142,37,38}, "G", DeviceControlIcon::legend, 0, kb},
+        {z50Key(48), {282,142,38,38}, "H", DeviceControlIcon::legend, 0, kb},
+        {z50Key(49), {324,142,38,38}, "J", DeviceControlIcon::legend, 0, kb},
+        {z50Key(50), {366,142,37,38}, "K", DeviceControlIcon::legend, 0, kb},
+        {z50Key(51), {407,142,38,38}, "L", DeviceControlIcon::legend, 0, kb},
+        {z50Key(52), {449,142,38,38}, "Semicolon", DeviceControlIcon::legend, 0, kb},
+        {z50Key(53), {491,142,37,38}, "Apostrophe", DeviceControlIcon::legend, 0, kb},
+        {z50Key(54), {532,142,90,38}, "Enter", DeviceControlIcon::legend, 0, kb},
+        {z50Key(55), {18,184,73,38}, "Shift", DeviceControlIcon::legend, 0, kb},
+        {z50Key(56), {95,184,38,38}, "Z", DeviceControlIcon::legend, 0, kb},
+        {z50Key(57), {137,184,37,38}, "X", DeviceControlIcon::legend, 0, kb},
+        {z50Key(58), {178,184,38,38}, "C", DeviceControlIcon::legend, 0, kb},
+        {z50Key(59), {220,184,38,38}, "V", DeviceControlIcon::legend, 0, kb},
+        {z50Key(60), {262,184,37,38}, "B", DeviceControlIcon::legend, 0, kb},
+        {z50Key(61), {303,184,38,38}, "N", DeviceControlIcon::legend, 0, kb},
+        {z50Key(62), {345,184,38,38}, "M", DeviceControlIcon::legend, 0, kb},
+        {z50Key(63), {387,184,37,38}, "Comma", DeviceControlIcon::legend, 0, kb},
+        {z50Key(64), {428,184,38,38}, "Full stop", DeviceControlIcon::legend, 0, kb},
+        {z50Key(65), {470,184,37,38}, "Slash", DeviceControlIcon::legend, 0, kb},
+        {z50Key(66), {511,184,111,38}, "Right shift", DeviceControlIcon::legend, 0, kb},
+        {z50Key(67), {18,226,55,38}, "Ctrl", DeviceControlIcon::legend, 0, kb},
+        {z50Key(68), {77,226,39,38}, "Windows", DeviceControlIcon::legend, 0, kb},
+        {z50Key(69), {120,226,39,38}, "Alt", DeviceControlIcon::legend, 0, kb},
+        {z50Key(70), {163,226,218,38}, "Space", DeviceControlIcon::legend, 0, kb},
+        {z50Key(71), {385,226,39,38}, "Right alt", DeviceControlIcon::legend, 0, kb},
+        {z50Key(72), {428,226,55,38}, "Right ctrl", DeviceControlIcon::legend, 0, kb},
+        {z50Key(73), {489,256,40,22}, "Left", DeviceControlIcon::legend, 0, kb},
+        {z50Key(74), {533,230,42,22}, "Up", DeviceControlIcon::legend, 0, kb},
+        {z50Key(75), {533,256,42,22}, "Down", DeviceControlIcon::legend, 0, kb},
+        {z50Key(76), {579,256,42,22}, "Right", DeviceControlIcon::legend, 0, kb},
+        {z50Key(77), {212,290,58,20}, "Left button", DeviceControlIcon::legend, 0, kb},
+        {z50Key(78), {274,290,58,20}, "Right button", DeviceControlIcon::legend, 0, kb},
+    };
+    static_assert(std::size(keys)==size_t(z50KeyCount));
+    static const DeviceControlProfile profile{640,324,keys,std::size(keys),{0,0,0,0},0,{0,0,0,0},
+                                              DeviceControlStyle::workPadZ50,0.14f,1,0,324};
+    return profile;
 }
 // Nokia Maemo tablets (770, N800, N810, N900) beside and under their 800x480 LCD, 1 unit per
 // pixel, measured from straight-on photos. The front keys sit in a column left of the LCD (side
@@ -2461,6 +2557,7 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         case DeviceArt::jornada728: return jornada720Controls(DeviceControlStyle::jornada728);
         case DeviceArt::mobilePro900: return mobilePro900Controls();
         case DeviceArt::mobilePro790: return mobilePro900Controls(DeviceControlStyle::mobilePro790);
+        case DeviceArt::workPadZ50: return workPadZ50Controls();
         case DeviceArt::nokia770: return maemoControls(MaemoModel::n770);
         case DeviceArt::nokiaN800: return maemoControls(MaemoModel::n800);
         case DeviceArt::nokiaN810: return maemoControls(MaemoModel::n810);

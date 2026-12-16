@@ -5755,6 +5755,55 @@ void paintMobilePro900Controls(Canvas& canvas, const DeviceControlProfile& profi
     paintClamKeys(canvas,profile,(width-profile.width)/2,pressed,mobilePro900Legends,std::size(mobilePro900Legends),look);
 }
 
+// IBM WorkPad z50: black body, charcoal keys with white print, Alt and the arrows' Fn words in
+// green; the TrackPoint's red cap and red stripes on its buttons.
+const ClamLegend z50Legends[77]={
+    {"Esc",""}, {"A1",""}, {"A2",""}, {"A3",""}, {"A4",""}, {"A5",""}, {"A6",""}, {"A7",""}, {"A8",""}, {"A9",""},
+    {"A10",""}, {"A11",""}, {"A12",""}, {"NumLk",""}, {"Delete",""}, {"1","!"}, {"2","@"}, {"3","#"}, {"4","$"},
+    {"5","%"}, {"6","^"}, {"7","&"}, {"8","*"}, {"9","("}, {"0",")"}, {"-","_"}, {"=","+"},
+    {"Back","",CM::backspace}, {"`","~"}, {"Q",""}, {"W",""}, {"E",""}, {"R",""}, {"T",""}, {"Y",""}, {"U",""},
+    {"I",""}, {"O",""}, {"P",""}, {"[","{"}, {"]","}"}, {"\\","|"}, {"Tab",""}, {"A",""}, {"S",""}, {"D",""},
+    {"F",""}, {"G",""}, {"H",""}, {"J",""}, {"K",""}, {"L",""}, {";",":"}, {"'","\""}, {"Enter","",CM::enter},
+    {"Shift","",CM::shift}, {"Z",""}, {"X",""}, {"C",""}, {"V",""}, {"B",""}, {"N",""}, {"M",""}, {",","<"},
+    {".",">"}, {"/","?"}, {"Shift","Caps Lock",CM::shift}, {"Ctrl",""}, {"","",CM::window},
+    {"Alt","",CM::none,CI::alt}, {"",""}, {"Alt","",CM::none,CI::alt}, {"Ctrl",""}, {"Home","",CM::left,CI::fn},
+    {"PgUp","",CM::up,CI::fn}, {"PgDn","",CM::down,CI::fn}, {"End","",CM::right,CI::fn},
+};
+const ClamKeyboardLook z50Look{Rgb{34,35,38},Rgb{38,39,42},Rgb{22,23,25},
+    SilverKeyLook{Rgb{10,10,12},Rgb{70,72,76},Rgb{50,52,56},Rgb{8,8,10},Rgb{60,62,66},Rgb{232,234,236},Rgb{186,188,192},
+                  0.9f,0.72f,0.08f},
+    Rgb{110,190,110},Rgb{232,234,236},Rgb{110,190,110}};
+
+void paintWorkPadZ50Controls(Canvas& canvas, const DeviceControlProfile& profile, int width, DeviceKeyMask pressed,
+                             const DeviceControlView& view) {
+    if(!view.keyboard)return;
+    const int ox=(width-profile.width)/2;
+    paintClamBase(canvas,profile,width,z50Look,5,24,28,282,180,Rgb{30,31,34});
+    paintClamKeys(canvas,profile,ox,pressed,z50Legends,std::size(z50Legends),z50Look);
+    // The TrackPoint's buttons: dark slabs in a shallow dish, each with a red stripe along its foot.
+    const SDL_Rect dish{ox+190,284,164,34};
+    canvas.paint(dish.x-2,dish.y-2,dish.x+dish.w+2,dish.y+dish.h+2,[&](float x,float y) {
+        return canvas.edge(deviceRoundedDistance(dish,16,x,y));
+    },[&](float,float y,Rgb) {return z50Look.deck*(0.75f+0.3f*clamp01((y-dish.y)/dish.h));});
+    for(size_t i=std::size(z50Legends);i<profile.count;++i) {
+        const auto& b=profile.buttons[i];
+        SDL_Rect r=b.bounds;r.x+=ox;
+        const bool held=(pressed&deviceKeyBit(b.key))!=0;
+        paintSilverKey(canvas,r,3,held,b.icon,1,z50Look.key,false);
+        const float sink=held ? 0.7f : 0;
+        canvas.paint(r.x+4,r.y+r.h-7+sink,r.x+r.w-4,r.y+r.h-3+sink,[&](float x,float y) {
+            return canvas.edge(std::max(std::fabs(y-(r.y+r.h-5+sink))-1.2f,std::fabs(x-(r.x+r.w*0.5f))-(r.w*0.5f-7)));
+        },[&](float,float,Rgb) {return Rgb{214,58,44}*(held ? 0.75f : 1.f);});
+    }
+    // The TrackPoint's red cap where G, H and B meet.
+    const auto& g=profile.buttons[47];
+    const float cx=ox+g.bounds.x+g.bounds.w+2,cy=g.bounds.y+g.bounds.h+2;
+    canvas.paint(cx-8,cy-8,cx+8,cy+8,[&](float x,float y) {return canvas.edge(std::hypot(x-cx,y-cy)-6);},
+                 [&](float x,float y,Rgb) {
+        return mix(Rgb{240,70,60},Rgb{150,20,20},clamp01(std::hypot(x-cx+2,y-cy+2)/7));
+    });
+}
+
 // Dell Axim X51v: the black glass face down to its rounded lower corners and the bulge round the
 // five-way, on the satin silver body, whose sides roll away darker towards its outline. Round
 // satin keys with printed icons sit in dark wells; the five-way is a wide satin pad in a dark
@@ -11038,6 +11087,7 @@ void drawDeviceControls(SDL_Renderer* renderer, const DeviceControlProfile& prof
             break;
         case DeviceControlStyle::mobilePro900:
         case DeviceControlStyle::mobilePro790: paintMobilePro900Controls(canvas,profile,width*u,pressed,view);break;
+        case DeviceControlStyle::workPadZ50: paintWorkPadZ50Controls(canvas,profile,width*u,pressed,view);break;
         case DeviceControlStyle::nokia770:
         case DeviceControlStyle::nokiaN800:
         case DeviceControlStyle::nokiaN810:
