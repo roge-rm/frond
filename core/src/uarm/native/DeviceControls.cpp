@@ -5766,6 +5766,21 @@ void paintMobilePro900Controls(Canvas& canvas, const DeviceControlProfile& profi
     paintClamKeys(canvas,profile,(width-profile.width)/2,pressed,mobilePro900Legends,std::size(mobilePro900Legends),look);
 }
 
+// NEC MobilePro 880, from the user's guide's grey photos: light silver grey lid and hinge, mid grey
+// deck, light grey keys with dark print. GUESS: the exact tints and the blue Fn print.
+const ClamKeyboardLook mobilePro880Look{Rgb{176,178,182},Rgb{120,122,126},Rgb{84,86,90},
+    SilverKeyLook{Rgb{40,41,44},Rgb{196,198,202},Rgb{164,166,170},Rgb{8,8,10},Rgb{150,152,156},Rgb{36,38,42},Rgb{30,32,36},
+                  0.9f,0.72f,0.08f},
+    Rgb{40,90,180},Rgb{40,90,180},Rgb{36,38,42}};
+
+void paintMobilePro880Controls(Canvas& canvas, const DeviceControlProfile& profile, int width, DeviceKeyMask pressed,
+                               const DeviceControlView& view) {
+    if(!view.keyboard)return;
+    paintClamBase(canvas,profile,width,mobilePro880Look,6,30,34,310,0,mobilePro880Look.body);
+    paintClamKeys(canvas,profile,(width-profile.width)/2,pressed,mobilePro900Legends,std::size(mobilePro900Legends),
+                  mobilePro880Look);
+}
+
 // IBM WorkPad z50: black body, charcoal keys with white print, Alt and the arrows' Fn words in
 // green; the TrackPoint's red cap and red stripes on its buttons.
 const ClamLegend z50Legends[77]={
@@ -11183,6 +11198,7 @@ void drawDeviceControls(SDL_Renderer* renderer, const DeviceControlProfile& prof
         case DeviceControlStyle::mobilePro900:
         case DeviceControlStyle::mobilePro750:
         case DeviceControlStyle::mobilePro790: paintMobilePro900Controls(canvas,profile,width*u,pressed,view);break;
+        case DeviceControlStyle::mobilePro880: paintMobilePro880Controls(canvas,profile,width*u,pressed,view);break;
         case DeviceControlStyle::workPadZ50: paintWorkPadZ50Controls(canvas,profile,width*u,pressed,view);break;
         case DeviceControlStyle::casioA11:
         case DeviceControlStyle::casioA51: paintCasioA11Controls(canvas,profile,width*u,pressed,view);break;
