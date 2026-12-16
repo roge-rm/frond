@@ -1268,38 +1268,33 @@ inline const DeviceControlProfile& mobilePro880Controls() {
                                               DeviceControlStyle::mobilePro880,0.16f,1,0,322};
     return profile;
 }
-// Casio palm-size PCs under a 240x320 screen, 2 units per pixel, from their user's guides' front
-// figures: a round control at the lower left and the three program buttons in a triangle at the
-// right (Menu and Contacts over Calendar). The EM-500 and E-700 (one body) have a four-way cursor
-// disc; the E-55 has an up and down rocker. The Action control, Record and power keys are on the
-// left side, not drawn.
-constexpr int casioPalmChinBottom=196;
+// Casio E-55, EM-500 and E-700 (one body) under a 240x320 screen, 2 units per pixel, from straight-on
+// photos of all three, the body's width scaled to the strip's: a round four-way control at the
+// lower left with Select in its middle, and the three program keys at the right, one high and two
+// lower ones joined by a plate. The E-55 also has a tiny round key in the lower left corner
+// (keyIdPower, a guess). The speaker slots and grille aren't drawn. Program key order (Menu,
+// Contacts, Calendar) is a guess; Action, Record and the side keys aren't drawn.
+constexpr int casioPalmChinBottom=194;
 inline const DeviceControlProfile& casioPalmControls(DeviceControlStyle style) {
-    static const DeviceButton jx670[] = {
-        {keyIdHard1, {318,42,58,58}, "Menu", DeviceControlIcon::menu, 29},
-        {keyIdHard2, {390,42,58,58}, "Contacts", DeviceControlIcon::contacts, 29},
-        {keyIdHard3, {354,110,58,58}, "Calendar", DeviceControlIcon::calendarGrid, 29},
-        {keyIdUp, {50,36,128,64}, "Up", DeviceControlIcon::up},
-        {keyIdDown, {50,100,128,64}, "Down", DeviceControlIcon::down},
-        {keyIdLeft, {50,36,64,128}, "Left", DeviceControlIcon::left},
-        {keyIdRight, {114,36,64,128}, "Right", DeviceControlIcon::right},
+#define CASIO_PALM_KEYS \
+        {keyIdHard1, {329,45,54,54}, "Menu", DeviceControlIcon::menu, 27}, \
+        {keyIdHard2, {301,116,54,54}, "Contacts", DeviceControlIcon::contacts, 27}, \
+        {keyIdHard3, {392,84,54,54}, "Calendar", DeviceControlIcon::calendarGrid, 27}, \
+        {keyIdUp, {40,38,136,68}, "Up", DeviceControlIcon::up}, \
+        {keyIdDown, {40,106,136,68}, "Down", DeviceControlIcon::down}, \
+        {keyIdLeft, {40,38,68,136}, "Left", DeviceControlIcon::left}, \
+        {keyIdRight, {108,38,68,136}, "Right", DeviceControlIcon::right}, \
+        {keyIdSelect, {78,76,60,60}, "Select", DeviceControlIcon::select}
+    static const DeviceButton body[] = {CASIO_PALM_KEYS};
+    static const DeviceButton e55[] = {CASIO_PALM_KEYS,
+        {keyIdPower, {12,160,22,22}, "Power", DeviceControlIcon::legend, 11}};
+#undef CASIO_PALM_KEYS
+    auto profile=[](const DeviceButton* keys, size_t count, DeviceControlStyle s) {
+        return DeviceControlProfile{480,200,keys,count,{40,38,136,136},68,{78,76,60,60},s,0.5f,2,30};
     };
-    static const DeviceButton e55[] = {
-        {keyIdHard1, {312,40,60,60}, "Menu", DeviceControlIcon::menu, 30},
-        {keyIdHard2, {388,40,60,60}, "Contacts", DeviceControlIcon::contacts, 30},
-        {keyIdHard3, {350,112,60,60}, "Calendar", DeviceControlIcon::calendarGrid, 30},
-        {keyIdUp, {58,36,116,64}, "Up", DeviceControlIcon::up, 30},
-        {keyIdDown, {58,100,116,64}, "Down", DeviceControlIcon::down, 30},
-    };
-    static const DeviceControlProfile em500{480,200,jx670,std::size(jx670),{50,36,128,128},64,{0,0,0,0},
-                                            DeviceControlStyle::casioEm500,0.5f,2,0};
-    static const DeviceControlProfile e700=[] {
-        auto p=em500;
-        p.style=DeviceControlStyle::casioE700;
-        return p;
-    }();
-    static const DeviceControlProfile e55p{480,200,e55,std::size(e55),{0,0,0,0},0,{0,0,0,0},
-                                           DeviceControlStyle::casioE55,0.5f,2,0};
+    static const DeviceControlProfile em500=profile(body,std::size(body),DeviceControlStyle::casioEm500);
+    static const DeviceControlProfile e700=profile(body,std::size(body),DeviceControlStyle::casioE700);
+    static const DeviceControlProfile e55p=profile(e55,std::size(e55),DeviceControlStyle::casioE55);
     return style==DeviceControlStyle::casioE55 ? e55p : style==DeviceControlStyle::casioE700 ? e700 : em500;
 }
 // Casio Cassiopeia BE-300 under its 240x320 screen, 2 units per pixel, from the user's guide's front
