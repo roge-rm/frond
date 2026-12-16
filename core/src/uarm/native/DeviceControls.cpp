@@ -5926,6 +5926,9 @@ const NewtonSilkLook newtonPi7000Look{Rgb{58,57,55},Rgb{158,163,150},Rgb{176,180
 // Siemens NotePhone: charcoal case, a greener glass, German names.
 const NewtonSilkLook newtonNotePhoneLook{Rgb{58,61,63},Rgb{164,172,154},Rgb{180,188,170},Rgb{50,54,50},
                                          {"Kartei","Termine","Extras","Storno","Suchen","Assist."}};
+// MessagePad 110, 120 and 130: dark grey with a green cast.
+const NewtonSilkLook newtonLindyLook{Rgb{44,50,49},Rgb{156,160,148},Rgb{174,177,166},Rgb{44,47,44},
+                                     {"Names","Dates","Extras","Undo","Find","Assist"}};
 
 // Icon outlines in a disc's own units, about 30 across, as a distance.
 float newtonSilkIcon(int which, float u, float v) {
@@ -11459,6 +11462,7 @@ void drawDeviceControls(SDL_Renderer* renderer, const DeviceControlProfile& prof
         case DeviceControlStyle::newtonOmp: paintNewtonSilkControls(canvas,profile,width*u,pressed,newtonOmpLook);break;
         case DeviceControlStyle::newtonPi7000: paintNewtonSilkControls(canvas,profile,width*u,pressed,newtonPi7000Look);break;
         case DeviceControlStyle::newtonNotePhone: paintNewtonSilkControls(canvas,profile,width*u,pressed,newtonNotePhoneLook);break;
+        case DeviceControlStyle::newtonLindy: paintNewtonSilkControls(canvas,profile,width*u,pressed,newtonLindyLook);break;
         case DeviceControlStyle::workPadZ50: paintWorkPadZ50Controls(canvas,profile,width*u,pressed,view);break;
         case DeviceControlStyle::casioA11:
         case DeviceControlStyle::casioA51: paintCasioA11Controls(canvas,profile,width*u,pressed,view);break;
