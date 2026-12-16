@@ -672,7 +672,7 @@ uint64_t SocRevo::Run(uint64_t maxCycles, uint64_t cyclesPerSecond) {
     return uint64_t(std::min<__uint128_t>(credit / 1000000000, UINT64_MAX));
 }
 
-// The LCD as greys at the contrast (WindermereMachine::screenGrey), black while it's off or before EPOC has
+// The LCD as greys at the contrast (revoBoard::shade), black while it's off or before EPOC has
 // set it up.
 uint32_t* SocRevo::GetPendingFrame(uint32_t& firstDirtyLine, uint32_t& lastDirtyLine) {
     const unsigned width = displayConfiguration.width, height = displayConfiguration.height;
@@ -711,22 +711,44 @@ uint32_t* SocRevo::GetPendingFrame(uint32_t& firstDirtyLine, uint32_t& lastDirty
         if (on) colourPixels.swap(frame.rgb565);
         else colourPixels.clear();
     } else {
-        std::vector<uint8_t> grey;
-        unsigned w = 0, h = 0;
-        const bool on = LcdEnabled() && machine->screenGrey(grey, w, h) && w == width && h == height;
-        const auto colour = machine->backlightOn() ? litLcd : abgr;
-        for (unsigned y = 0; y < height; ++y) {
-            const size_t offset = size_t(y) * width;
-            bool changed = false;
-            for (unsigned x = 0; x < width; ++x) {
-                const size_t at = offset + x;
-                const uint32_t p = on ? colour(grey[at]) : abgr(0);
-                if (pixels[at] != p) {
-                    pixels[at] = p;
-                    changed = true;
-                }
+        WinFrame frame;
+        const bool on = LcdEnabled() && machine->screen(frame) && frame.width == width && frame.height == height &&
+                        frame.level.size() == size_t(width) * height;
+        const unsigned contrast = on ? machine->contrast() : 0;
+        const bool lit = machine->backlightOn();
+        // The same levels at the same contrast and backlight give the same pixels: nothing changes.
+        const bool same = !redraw && on == shownOn &&
+                          (!on || (contrast == shownContrast && lit == shownLit && frame.level == shownLevels));
+        if (!same) {
+            if (on && (!levelPixelSet || contrast != levelContrast || lit != levelLit)) {
+                const auto colour = lit ? litLcd : abgr;
+                for (unsigned level = 0; level < 256; ++level)
+                    levelPixel[level] = colour(revoBoard::shade(uint8_t(level), contrast));
+                levelContrast = contrast;
+                levelLit = lit;
+                levelPixelSet = true;
             }
-            markDirty(y, changed);
+            const uint32_t off = abgr(0);
+            uint32_t* const out = pixels.data();
+            const uint8_t* const levels = frame.level.data();
+            for (unsigned y = 0; y < height; ++y) {
+                const size_t offset = size_t(y) * width;
+                uint32_t* line = out + offset;
+                bool changed = false;
+                for (unsigned x = 0; x < width; ++x) {
+                    const uint32_t p = on ? levelPixel[levels[offset + x]] : off;
+                    if (line[x] != p) {
+                        line[x] = p;
+                        changed = true;
+                    }
+                }
+                markDirty(y, changed);
+            }
+            shownOn = on;
+            shownContrast = contrast;
+            shownLit = lit;
+            if (on) shownLevels.swap(frame.level);
+            else shownLevels.clear();
         }
     }
     if (redraw) {

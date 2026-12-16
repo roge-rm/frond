@@ -1060,7 +1060,11 @@ bool WindermereMachine::readDram(uint32_t address, void* data, size_t n) const {
     if (bank < 0 || n > bytes) return false;
     auto* out = static_cast<uint8_t*>(data);
     const auto* ram = ramBuffer + bank * bytes;
-    for (size_t i = 0; i < n; ++i) out[i] = ram[(address + i) & (bytes - 1)];
+    // The bank repeats: a read that runs past its end goes on from its start.
+    const uint32_t at = address & (bytes - 1);
+    const size_t first = std::min<size_t>(n, bytes - at);
+    std::memcpy(out, ram + at, first);
+    std::memcpy(out + first, ram, n - first);
     return true;
 }
 
@@ -1101,8 +1105,10 @@ bool WindermereMachine::screenGrey(std::vector<uint8_t>& grey, unsigned& width, 
     const unsigned c = contrast();
     width = frame.width;
     height = frame.height;
+    uint8_t shades[256];
+    for (unsigned level = 0; level < 256; ++level) shades[level] = revoBoard::shade(uint8_t(level), c);
     grey.resize(frame.level.size());
-    for (size_t i = 0; i < grey.size(); ++i) grey[i] = revoBoard::shade(frame.level[i], c);
+    for (size_t i = 0; i < grey.size(); ++i) grey[i] = shades[frame.level[i]];
     return true;
 }
 

@@ -152,6 +152,12 @@ class SocRevo : public SoC {
     std::vector<uint32_t> pixels;
     // StrongARM's last decoded frame. Empty when the LCD is blank.
     std::vector<uint16_t> colourPixels;
+    // The levels, contrast and backlight pixels shows (Windermere and Eiger), so an unchanged frame skips the
+    // conversion. levelPixel is each level's pixel at levelContrast and levelLit.
+    std::vector<uint8_t> shownLevels;
+    unsigned shownContrast{0}, levelContrast{0};
+    bool shownOn{false}, shownLit{false}, levelLit{false}, levelPixelSet{false};
+    uint32_t levelPixel[256]{};
     uint32_t dirtyFirst{UINT32_MAX}, dirtyLast{0};
     bool pending{false}, redraw{true};
     // Guest ns Run still owes the main loop, as cycles.
