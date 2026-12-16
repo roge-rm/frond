@@ -36,7 +36,8 @@ enum class DeviceControlStyle { tx, e2, zire72, m515, iiix, tg50, zodiac, ipaq21
                                 tungstenC, tungstenT3, nx73v, nx80v, nz90,
                                 tungstenT5, lifeDrive, treo680, treo700p, treo755p, centro,
                                 tj25, tj27, tj37, aximX51v,
-                                ipaqH3600, ipaqH3700, ipaqH3800, jornada545, jornada548, jornada720, jornada728 };
+                                ipaqH3600, ipaqH3700, ipaqH3800, jornada545, jornada548, jornada720, jornada728,
+                                mobilePro900 };
 // Parts of a strip that can be hidden: the TG50's and h4350's keyboards and the TG50's side tab. A device with two
 // arrangements, like the Zodiac, puts its keys under the screen (below) or in panels either side of
 // it (around), and only the current arrangement's keys are shown.
@@ -277,10 +278,12 @@ constexpr int tungstenCKeyCount=34;
 // id range holds, so they take the Geofox's range, free on a CLIE, until a board maps them.
 constexpr KeyId uxKey(int n) { return KeyId(keyIdGeofoxKeyboard + n); }
 constexpr int uxKeyCount=50;
-// HP Jornada 720 keyboard key n from the top left. They are more than the keyboard id range
-// holds, so they take the Geofox's range until a board maps them.
+// HP Jornada 720 and NEC MobilePro 900 keyboard key n from the top left. They are more than the
+// keyboard id range holds, so they take the Geofox's range until a board maps them.
 constexpr KeyId jornada720Key(int n) { return KeyId(keyIdGeofoxKeyboard + n); }
 constexpr int jornada720KeyCount=73;
+constexpr KeyId mobilePro900Key(int n) { return KeyId(keyIdGeofoxKeyboard + n); }
+constexpr int mobilePro900KeyCount=78;
 // The PEGA-GC10 game controller's keys.
 constexpr bool clieGamepadKey(KeyId key) { return key>=keyIdPadUp && key<=keyIdPadHold; }
 constexpr int deviceEmulatorKeypadTop=220;
@@ -1126,6 +1129,99 @@ inline const DeviceControlProfile& jornada720Controls(DeviceControlStyle style) 
         return p;
     }();
     return style==DeviceControlStyle::jornada728 ? j728 : j720;
+}
+// NEC MobilePro 900 and 900c under the 640x240 screen, 1 unit per pixel: the lid's edge and the
+// hinge with its silver barrel, then the 78-key keyboard from the user's guide's straight-on
+// figure: a row of short keys (Esc, grave, ten application keys, brightness down and up, Del,
+// Insert), then five rows. The real base is about 1.3 times the screen's width; it keeps the
+// screen's width here with its proportions kept. The whole strip is the keyboard. Ids are
+// mobilePro900Key placeholders.
+inline const DeviceControlProfile& mobilePro900Controls() {
+    constexpr auto kb=DeviceControlSection::keyboard;
+    static const DeviceButton keys[] = {
+        {mobilePro900Key(0), {24,33,32,20}, "Esc", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(1), {60,33,26,20}, "Grave", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(2), {97,33,32,20}, "App key 1", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(3), {134,33,31,20}, "App key 2", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(4), {171,33,31,20}, "App key 3", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(5), {208,33,31,20}, "App key 4", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(6), {245,33,31,20}, "App key 5", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(7), {282,33,31,20}, "App key 6", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(8), {319,33,31,20}, "App key 7", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(9), {356,33,31,20}, "App key 8", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(10), {393,33,31,20}, "App key 9", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(11), {430,33,31,20}, "App key 10", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(12), {476,33,27,20}, "Brightness down", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(13), {508,33,28,20}, "Brightness up", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(14), {544,33,30,20}, "Del", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(15), {581,33,35,20}, "Insert", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(16), {24,57,45,33}, "1", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(17), {74,57,41,33}, "2", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(18), {118,57,42,33}, "3", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(19), {163,57,41,33}, "4", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(20), {208,57,41,33}, "5", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(21), {252,57,41,33}, "6", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(22), {297,57,41,33}, "7", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(23), {341,57,42,33}, "8", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(24), {386,57,41,33}, "9", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(25), {431,57,41,33}, "0", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(26), {475,57,40,33}, "Minus", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(27), {519,57,36,33}, "Equals", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(28), {559,57,57,33}, "Backspace", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(29), {24,93,27,34}, "Tab", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(30), {55,93,39,34}, "Q", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(31), {99,93,40,34}, "W", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(32), {144,93,39,34}, "E", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(33), {188,93,39,34}, "R", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(34), {232,93,39,34}, "T", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(35), {276,93,39,34}, "Y", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(36), {321,93,39,34}, "U", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(37), {365,93,39,34}, "I", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(38), {409,93,39,34}, "O", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(39), {453,93,39,34}, "P", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(40), {497,93,38,34}, "Left bracket", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(41), {539,93,37,34}, "Right bracket", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(42), {580,93,36,34}, "Backslash", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(43), {22,130,37,36}, "Caps lock", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(44), {62,130,39,36}, "A", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(45), {107,130,39,36}, "S", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(46), {151,130,39,36}, "D", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(47), {195,130,40,36}, "F", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(48), {240,130,39,36}, "G", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(49), {284,130,39,36}, "H", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(50), {328,130,40,36}, "J", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(51), {373,130,39,36}, "K", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(52), {417,130,39,36}, "L", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(53), {462,130,39,36}, "Semicolon", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(54), {506,130,39,36}, "Apostrophe", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(55), {550,130,66,36}, "Enter", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(56), {22,168,61,35}, "Shift", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(57), {86,168,40,35}, "Z", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(58), {131,168,39,35}, "X", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(59), {175,168,39,35}, "C", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(60), {220,168,39,35}, "V", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(61), {264,168,39,35}, "B", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(62), {309,168,39,35}, "N", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(63), {353,168,39,35}, "M", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(64), {398,168,39,35}, "Comma", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(65), {442,168,39,35}, "Full stop", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(66), {487,168,39,35}, "Slash", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(67), {529,168,87,35}, "Right shift", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(68), {19,206,35,35}, "Ctrl", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(69), {63,206,32,35}, "Windows", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(70), {104,206,42,35}, "Alt", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(71), {150,206,44,35}, "Fn", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(72), {204,206,189,35}, "Space", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(73), {398,206,35,35}, "Right alt", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(74), {441,206,40,35}, "Left", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(75), {486,206,43,35}, "Up", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(76), {534,206,40,35}, "Down", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(77), {579,206,42,35}, "Right", DeviceControlIcon::legend, 0, kb},
+    };
+    static_assert(std::size(keys)==size_t(mobilePro900KeyCount));
+    static const DeviceControlProfile profile{640,258,keys,std::size(keys),{0,0,0,0},0,{0,0,0,0},
+                                              DeviceControlStyle::mobilePro900,0.16f,1,0,258};
+    return profile;
 }
 // Nokia Maemo tablets (770, N800, N810, N900) beside and under their 800x480 LCD, 1 unit per
 // pixel, measured from straight-on photos. The front keys sit in a column left of the LCD (side
@@ -2358,6 +2454,7 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         case DeviceArt::jornada548: return jornada540Controls(DeviceControlStyle::jornada548);
         case DeviceArt::jornada720: return jornada720Controls(DeviceControlStyle::jornada720);
         case DeviceArt::jornada728: return jornada720Controls(DeviceControlStyle::jornada728);
+        case DeviceArt::mobilePro900: return mobilePro900Controls();
         case DeviceArt::nokia770: return maemoControls(MaemoModel::n770);
         case DeviceArt::nokiaN800: return maemoControls(MaemoModel::n800);
         case DeviceArt::nokiaN810: return maemoControls(MaemoModel::n810);

@@ -5473,7 +5473,8 @@ void paintJornada540Controls(Canvas& canvas, const DeviceControlProfile& profile
     }
 }
 
-// Clamshell keyboards (HP Jornada 720 and 728): what's printed on each key, in profile order. face is the main legend, upper a second one above it (the shifted character, or
+// Clamshell keyboards (HP Jornada 720 and 728, NEC MobilePro 900): what's printed on each key, in
+// profile order. face is the main legend, upper a second one above it (the shifted character, or
 // the word under an arrow); a mark is drawn instead of or beside the text.
 enum class ClamMark { none, icon, sheet, backspace, enter, shift, up, down, left, right, window, record, sunDown,
                       sunUp, slides };
@@ -5508,6 +5509,26 @@ const ClamLegend jornada720Legends[73]={
     {"ctrl","num"},{"","",CM::window},{"alt","",CM::none,CI::alt},{"fn","",CM::none,CI::lock},{"",""},{"/","?"},
     {"del",""},{"home","",CM::left,CI::fn},{"pg dn","",CM::down,CI::fn},{"end","",CM::right,CI::fn},
 };
+const ClamLegend mobilePro900Legends[78]={
+    {"Esc",""},{"`","~"},
+    {"","",CM::icon,CI::plain,DeviceControlIcon::inbox},{"","",CM::icon,CI::plain,DeviceControlIcon::web},
+    {"","",CM::icon,CI::plain,DeviceControlIcon::calendarGrid},{"","",CM::icon,CI::plain,DeviceControlIcon::contacts},
+    {"","",CM::icon,CI::plain,DeviceControlIcon::tasks},{"","",CM::icon,CI::plain,DeviceControlIcon::notes},
+    {"","",CM::sheet},{"","",CM::slides},{"","",CM::icon,CI::plain,DeviceControlIcon::memo},
+    {"","",CM::icon,CI::plain,DeviceControlIcon::files},
+    {"","",CM::sunDown},{"","",CM::sunUp},{"Del",""},{"Insert",""},
+    {"1","!"},{"2","@"},{"3","#"},{"4","$"},{"5","%"},{"6","^"},{"7","&"},{"8","*"},{"9","("},{"0",")"},
+    {"-","_"},{"=","+"},{"Back","",CM::backspace},
+    {"Tab",""},{"Q",""},{"W",""},{"E",""},{"R",""},{"T",""},{"Y",""},{"U",""},{"I",""},{"O",""},{"P",""},
+    {"[","{"},{"]","}"},{"\\","|"},
+    {"Caps",""},{"A",""},{"S",""},{"D",""},{"F",""},{"G",""},{"H",""},{"J",""},{"K",""},{"L",""},{";",":"},{"'","\""},
+    {"Enter","",CM::enter},
+    {"Shift","",CM::shift},{"Z",""},{"X",""},{"C",""},{"V",""},{"B",""},{"N",""},{"M",""},{",","<"},{".",">"},{"/","?"},
+    {"Shift","Num",CM::shift},
+    {"Ctrl",""},{"","",CM::window},{"Alt",""},{"Fn","",CM::none,CI::fn},{"",""},{"Alt",""},
+    {"Home","",CM::left,CI::fn},{"PgUp","",CM::up,CI::fn},{"PgDn","",CM::down,CI::fn},{"End","",CM::right,CI::fn},
+};
+
 // Draws every keyboard key of a clamshell with its legend. Text is upright in the keyboard's
 // sans; sizes follow the key's height so the short top row gets smaller print.
 void paintClamKeys(Canvas& canvas, const DeviceControlProfile& profile, int ox, DeviceKeyMask pressed,
@@ -5703,11 +5724,26 @@ const ClamKeyboardLook jornada728Look{Rgb{168,166,182},Rgb{76,79,86},Rgb{40,42,4
     SilverKeyLook{Rgb{24,25,28},Rgb{152,156,162},Rgb{118,122,128},Rgb{8,8,10},Rgb{136,140,146},Rgb{242,243,246},Rgb{200,202,206},
                   0.9f,0.72f,0.08f},
     Rgb{150,210,250},Rgb{246,222,110},Rgb{150,214,246}};
+// GUESS: the MobilePro 900 colours, from the user's guide's grey figure and memory of the unit:
+// charcoal body and keys, white print, Fn legends in blue.
+const ClamKeyboardLook mobilePro900Look{Rgb{58,60,64},Rgb{50,52,56},Rgb{28,29,32},
+    SilverKeyLook{Rgb{12,12,14},Rgb{84,86,92},Rgb{60,62,67},Rgb{8,8,10},Rgb{80,82,88},Rgb{234,236,240},Rgb{188,190,196},
+                  0.9f,0.72f,0.08f},
+    Rgb{110,160,236},Rgb{110,160,236},Rgb{234,236,240}};
+
 void paintJornada720Controls(Canvas& canvas, const DeviceControlProfile& profile, int width, DeviceKeyMask pressed,
                              const DeviceControlView& view, const ClamKeyboardLook& look) {
     if(!view.keyboard)return;
     paintClamBase(canvas,profile,width,look,5,26,30,252,0,look.body);
     paintClamKeys(canvas,profile,(width-profile.width)/2,pressed,jornada720Legends,std::size(jornada720Legends),look);
+}
+
+void paintMobilePro900Controls(Canvas& canvas, const DeviceControlProfile& profile, int width, DeviceKeyMask pressed,
+                               const DeviceControlView& view) {
+    if(!view.keyboard)return;
+    paintClamBase(canvas,profile,width,mobilePro900Look,5,24,27,248,300,Rgb{176,178,184});
+    paintClamKeys(canvas,profile,(width-profile.width)/2,pressed,mobilePro900Legends,std::size(mobilePro900Legends),
+                  mobilePro900Look);
 }
 
 // Dell Axim X51v: the black glass face down to its rounded lower corners and the bulge round the
@@ -10991,6 +11027,7 @@ void drawDeviceControls(SDL_Renderer* renderer, const DeviceControlProfile& prof
         case DeviceControlStyle::jornada728:
             paintJornada720Controls(canvas,profile,width*u,pressed,view,jornada728Look);
             break;
+        case DeviceControlStyle::mobilePro900: paintMobilePro900Controls(canvas,profile,width*u,pressed,view);break;
         case DeviceControlStyle::nokia770:
         case DeviceControlStyle::nokiaN800:
         case DeviceControlStyle::nokiaN810:
