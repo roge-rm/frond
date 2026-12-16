@@ -5841,6 +5841,56 @@ const CasioPalmLook casioEm500Look{Rgb{92,120,176},Rgb{70,94,146}};
 const CasioPalmLook casioE700Look{Rgb{184,188,194},Rgb{150,154,162}};
 const CasioPalmLook casioE55Look{Rgb{82,90,110},Rgb{62,68,86}};
 
+// Casio BE-300: a dark warm grey face to rounded lower corners, chrome leaf keys and a chrome
+// cursor diamond in a dark groove, its held quarter darker.
+void paintCasioBe300Controls(Canvas& canvas, const DeviceControlProfile& profile, int width, DeviceKeyMask pressed) {
+    const float W=width,H=profile.height;
+    const int ox=(width-profile.width)/2;
+    auto down=[&](KeyId key) {return (pressed&deviceKeyBit(key))!=0;};
+    canvas.paint(0,0,W,H,[](float,float) {return 1.f;},[](float,float,Rgb) {return ipaqBackground;});
+    paintChinBody(canvas,W,H,ox-30.f,ox+profile.width+30.f,float(casioBe300ChinBottom),110,80,Rgb{78,72,68},Rgb{62,57,54},3);
+    canvas.paint(0,0,W,4,[&](float,float y) {return canvas.edge(y-1.5f)*0.85f;},[](float,float,Rgb) {return Rgb{30,28,27};});
+    const SilverKeyLook chrome{Rgb{20,18,18},Rgb{246,247,250},Rgb{150,154,162},Rgb{40,42,46},Rgb{110,104,100},
+                               Rgb{40,42,48},Rgb{34,36,42},1.6f,0.72f,0.25f};
+    for(size_t i=0;i<profile.count;++i) {
+        const auto& b=profile.buttons[i];
+        if(deviceNavigatorButton(profile,b))continue;
+        SDL_Rect r=b.bounds;r.x+=ox;
+        paintSilverKey(canvas,r,deviceButtonCorner(profile,b),down(b.key),b.icon,1.2f,chrome,b.key!=keyIdPower);
+        if(b.key!=keyIdPower)continue;
+        // The power mark: a ring open at the top with a bar through the gap.
+        const float px=r.x+r.w*0.5f,py=r.y+r.h*0.5f+(down(b.key) ? 0.7f : 0);
+        canvas.paint(px-12,py-12,px+12,py+12,[&](float x,float y) {
+            const float u=x-px,v=y-py;
+            float d=std::fabs(std::hypot(u,v)-8)-1.4f;
+            if(v<-3 && std::fabs(u)<5)d=std::max(d,5-std::fabs(u));
+            return canvas.edge(std::min(d,std::max(std::fabs(u)-1.4f,std::fabs(v+5)-6)));
+        },[&](float,float,Rgb) {return down(b.key) ? chrome.inkHeld : chrome.ink;});
+    }
+    // The diamond: corners at the navigator's edge middles, slightly rounded.
+    SDL_Rect n=profile.navigator;n.x+=ox;
+    const float cx=n.x+n.w*0.5f,cy=n.y+n.h*0.5f,R=n.w*0.5f;
+    auto diamond=[&](float x,float y,float grow) {return (std::fabs(x-cx)+std::fabs(y-cy)-(R+grow))*0.7071f;};
+    canvas.paint(cx-R-6,cy-R-6,cx+R+6,cy+R+8,[&](float x,float y) {return canvas.edge(diamond(x,y-1,3));},
+                 [&](float,float,Rgb) {return chrome.groove;});
+    canvas.paint(cx-R,cy-R,cx+R,cy+R,[&](float x,float y) {return canvas.edge(diamond(x,y,-2));},
+                 [&](float x,float y,Rgb) {
+        const float dx=x-cx,dy=y-cy;
+        Rgb c=mix(chrome.faceTop,chrome.faceBottom,clamp01((dy+R)/(2*R)));
+        c=mix(c*0.72f,c,clamp01(-diamond(x,y,-2)/3));
+        const KeyId part=std::fabs(dx)>std::fabs(dy) ? (dx<0 ? keyIdLeft : keyIdRight) : (dy<0 ? keyIdUp : keyIdDown);
+        return down(part) && std::hypot(dx,dy)>4 ? c*0.72f : c;
+    });
+    for(int k=0;k<4;++k) {
+        const float ux=k==2 ? -1.f : k==3 ? 1.f : 0.f,uy=k==0 ? -1.f : k==1 ? 1.f : 0.f;
+        const float ax=cx+ux*R*0.55f,ay=cy+uy*R*0.55f;
+        canvas.paint(ax-10,ay-10,ax+10,ay+10,[&](float x,float y) {
+            const float a=(x-ax)*ux+(y-ay)*uy,b=-(x-ax)*uy+(y-ay)*ux;
+            return canvas.edge(std::max(-a-4.f,a*0.9f+std::fabs(b)*1.1f-4.f));
+        },[&](float,float,Rgb) {return chrome.ink;});
+    }
+}
+
 // IBM WorkPad z50: black body, charcoal keys with white print, Alt and the arrows' Fn words in
 // green; the TrackPoint's red cap and red stripes on its buttons.
 const ClamLegend z50Legends[77]={
@@ -11262,6 +11312,7 @@ void drawDeviceControls(SDL_Renderer* renderer, const DeviceControlProfile& prof
         case DeviceControlStyle::casioE55: paintCasioPalmControls(canvas,profile,width*u,pressed,casioE55Look);break;
         case DeviceControlStyle::casioEm500: paintCasioPalmControls(canvas,profile,width*u,pressed,casioEm500Look);break;
         case DeviceControlStyle::casioE700: paintCasioPalmControls(canvas,profile,width*u,pressed,casioE700Look);break;
+        case DeviceControlStyle::casioBe300: paintCasioBe300Controls(canvas,profile,width*u,pressed);break;
         case DeviceControlStyle::workPadZ50: paintWorkPadZ50Controls(canvas,profile,width*u,pressed,view);break;
         case DeviceControlStyle::casioA11:
         case DeviceControlStyle::casioA51: paintCasioA11Controls(canvas,profile,width*u,pressed,view);break;
