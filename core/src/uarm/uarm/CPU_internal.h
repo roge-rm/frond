@@ -6,6 +6,7 @@
 #ifndef _CPU_INTERNAL_H_
 #define _CPU_INTERNAL_H_
 
+#include <type_traits>
 #include <utility>
 #include "CPU.h"
 #include "arm920_state.h"
@@ -29,6 +30,7 @@
 #include "CPEndian.h"
 #include "MMU.h"
 #include "MMU_internal.h"
+#include "arm1136_tlb.h"
 #include "MPU.h"
 #include "cp15mmu.h"
 #include "cp15mpu.h"
@@ -54,6 +56,8 @@
 #include "pxa3xx_WMMX.h"
 #include "savestate/savestateAll.h"
 #include "system_state.h"
+#include "vfpv2.h"
+#include "cortex_a8_cache.h"
 
 #pragma GCC diagnostic ignored "-Wunused-but-set-parameter"
 
@@ -550,7 +554,7 @@ struct ArmCpu {
     // ARM920T Fast blocks (cpuArm920SetJit): the JIT is run only by cpuArm920RunJit, never by cpuCycle
     // (jitLoopOnly), and while jitBlocks is on it reads code and data from the lean pages. jitCode has the
     // RAM pages and lines it has translated code from, as leanCode.
-    bool jitLoopOnly, jitBlocks;
+    bool jitLoopOnly, jitBlocks, jitArm926Blocks;
     Arm920CodeMap *jitCode;
     // Fast blocks: RAM pages holding code whose stores came through the lean slow path, keyed as the host TLB
     // is, with their host page and physical page (cpuJitCodePageWrite). A store there that meets no code goes
@@ -560,6 +564,32 @@ struct ArmCpu {
     // as jitCodeWrite, with the subpages that do (bit q for subpage q). cpuJitStoreWords gives these a mask too.
     struct { uint64_t key; uint8_t *host; uint32_t pa, epoch, allowed; } jitSubpageWrite[16];
 #endif
+
+    uint32_t armv6Status;
+    struct {
+        std::array<uint64_t, 16> neon;
+        uint64_t issueClock;
+        uint32_t nextPc, debt;
+        uint16_t write;
+        uint8_t head, count;
+    } a8Timing;
+    CortexA8L1Cache a8Icache, a8Dcache;
+    struct {
+        ExecFn execute;
+        uint32_t word;
+        uint16_t read, write;
+        bool sequential;
+    } a8ArmDecode[1024];
+    uint64_t a8DelayClocks;
+    bool a8FoldDelay;
+    CortexA8SecureCall a8SecureCall;
+    void* a8SecureContext;
+    uint32_t armv6ExclusiveAddress;
+    uint8_t armv6ExclusiveSize;
+    bool armv6k;
+    bool arm1136ExactOptimisations;
+    bool arm1136ExactRam;
+    ArmVfpV2 vfpV2;
 
     template <typename T>
     void DoSaveLoad(T &chunkHelper, uint32_t version);
@@ -665,7 +695,7 @@ static FORCE_INLINE uint32_t cpuPrvClz(uint32_t val) {
 }
 
 static FORCE_INLINE uint32_t cpuPrvROR(uint32_t val, uint_fast8_t ror) {
-    return (val >> ror) | (val << (32 - ror));
+    return (val >> (ror & 31)) | (val << ((32u - ror) & 31));
 }
 
 // Whether cpu is an ARM920T: fixed by an interpreter copy's kind, looked up for ARM_KIND_ANY, which the
@@ -684,6 +714,12 @@ template <int kind>
 static FORCE_INLINE bool cpuPrvArm926(const struct ArmCpu* cpu) {
     if constexpr (kind == ARM_KIND_ANY) return cpu->model == ArmCpuModel::arm926ejs;
     else return armKindIsArm926(kind);
+}
+
+template <int kind>
+static FORCE_INLINE bool cpuPrvArm1136(const ArmCpu* cpu) {
+    if constexpr (kind == ARM_KIND_ANY) return cpuModelIsArmV6OrA8(cpu->model);
+    return armKindIsArm1136(kind);
 }
 
 static FORCE_INLINE bool cpuModelHasSplitCache(ArmCpuModel model) {
@@ -741,7 +777,7 @@ static FORCE_INLINE void cpuPrvSetPC(struct ArmCpu *cpu, uint32_t pc)  // with i
     const bool wasT = cpu->T;
 
     const bool armOnly = cpuPrvArmOnly<kind>(cpu);
-    cpu->regs[REG_NO_PC] = pc & (armOnly ? ~3u : ~1u);
+    cpu->regs[REG_NO_PC] = pc & ((armOnly || (cpuPrvArm1136<kind>(cpu) && !(pc & 1))) ? ~3u : ~1u);
     cpu->T = !armOnly && (pc & 1);
 
     if (cpu->T != wasT) cpuPrvSetSlowPath(cpu, SLOW_PATH_REASON_INSTRUCTION_SET_CHANGE);
@@ -771,7 +807,7 @@ static FORCE_INLINE void cpuPrvSetRegNotPC(struct ArmCpu *cpu, uint_fast8_t reg,
 
 template <int kind>
 static FORCE_INLINE uint32_t cpuPrvLoadedPc(const ArmCpu* cpu, uint32_t value) {
-    if constexpr (armKindIsArm926(kind))
+    if constexpr (armKindIsArm926(kind) || armKindIsArm1136(kind))
         if (*cpu->cp15ControlWord & 0x8000)
             return (value & (cpu->T ? ~1u : ~3u)) | uint32_t(cpu->T);
     return value;
@@ -829,7 +865,7 @@ static FORCE_INLINE struct ArmBankedRegs *cpuPrvModeToBankedRegsPtr(struct ArmCp
 
 template <int kind = ARM_KIND_ANY>
 static FORCE_INLINE void cpuUpdateSlowPath(struct ArmCpu *cpu) {
-    const bool separateMasks = cpuPrvV4T<kind>(cpu) || cpuPrvArm926<kind>(cpu) || cpu->pxa270IrqMask;
+    const bool separateMasks = cpuPrvV4T<kind>(cpu) || cpuPrvArm926<kind>(cpu) || cpuPrvArm1136<kind>(cpu) || cpu->pxa270IrqMask;
     if (separateMasks ? (cpu->waitingFiqs && !cpu->F) || (cpu->waitingIrqs && !cpu->I)
                       : cpu->waitingEventsTotal && !cpu->F) {
         cpuPrvSetSlowPath(cpu, SLOW_PATH_REASON_EVENTS);
@@ -902,6 +938,16 @@ static FORCE_INLINE void cpuPrvSetPSRhi8(struct ArmCpu *cpu, uint32_t val) {
              cpu->model != ArmCpuModel::arm925t;
 }
 
+template <int kind = ARM_KIND_ANY>
+static FORCE_INLINE void cpuPrvRestoreCpsr(ArmCpu* cpu, uint32_t status) {
+    cpuPrvSetPSRlo8<kind>(cpu, status);
+    cpuPrvSetPSRhi8(cpu, status);
+    if (cpuPrvArm1136<kind>(cpu)) {
+        const uint32_t it = cpu->model == ArmCpuModel::cortexA8 ? 0x0600fc00u : 0;
+        cpu->armv6Status = status & (ARM_SR_GE | ARM_SR_E | ARM_SR_A | it);
+    }
+}
+
 static FORCE_INLINE uint32_t cpuPrvMaterializeCPSR(struct ArmCpu *cpu) {
     uint32_t ret = cpu->flags;
 
@@ -909,7 +955,7 @@ static FORCE_INLINE uint32_t cpuPrvMaterializeCPSR(struct ArmCpu *cpu) {
     if (cpu->T) ret |= ARM_SR_T;
     if (cpu->I) ret |= ARM_SR_I;
     if (cpu->F) ret |= ARM_SR_F;
-    ret |= cpu->M;
+    ret |= cpu->M | cpu->armv6Status;
 
     return ret;
 }
@@ -921,6 +967,7 @@ static void cpuPrvException(struct ArmCpu *cpu, uint32_t vector_pc, uint32_t lr,
                             uint_fast8_t newLowBits)  // enters arm mode
 {
     ++cpu->exceptionSequence;
+    if (cpu->model == ArmCpuModel::cortexA8) cpu->a8Timing.write = 0;
     if (cpuPrvArm920<kind>(cpu) || cpuPrvArm926<kind>(cpu)) icacheArm920BranchInline(cpu->ic);
     if (cpu->nativeCallDepth && ((newLowBits & 0x1f) == ARM_SR_MODE_ABT ||
                                   (newLowBits & 0x1f) == ARM_SR_MODE_UND))
@@ -952,7 +999,20 @@ static void cpuPrvException(struct ArmCpu *cpu, uint32_t vector_pc, uint32_t lr,
 
     // ARM DDI0100I A2.6: only Reset and FIQ force F; other exceptions preserve it. Only on the
     // ARM920T and ARM710T, so the other cores' timing and results stay as they were.
-    cpuPrvSetPSRlo8<kind>(cpu, (cpuPrvV4T<kind>(cpu) || cpuPrvArm926<kind>(cpu)) ? newLowBits | (spsr & ARM_SR_F) : newLowBits);
+    uint32_t entry = newLowBits;
+    if (cpuPrvV4T<kind>(cpu) || cpuPrvArm926<kind>(cpu) || cpuPrvArm1136<kind>(cpu))
+        entry |= spsr & ARM_SR_F;
+    if (cpu->model == ArmCpuModel::cortexA8 && (*cpu->cp15ControlWord & (1u << 30)))
+        entry |= ARM_SR_T;
+    cpuPrvSetPSRlo8<kind>(cpu, entry);
+    if (cpuPrvArm1136<kind>(cpu)) {
+        cpu->armv6ExclusiveSize = 0;
+        cpu->armv6Status &= ARM_SR_GE | ARM_SR_A;
+        if (*cpu->cp15ControlWord & (1u << 25)) cpu->armv6Status |= ARM_SR_E;
+        const unsigned mode = newLowBits & ARM_SR_M;
+        if (mode == ARM_SR_MODE_ABT || mode == ARM_SR_MODE_IRQ || mode == ARM_SR_MODE_FIQ)
+            cpu->armv6Status |= ARM_SR_A;
+    }
     cpu->SPSR = spsr;
     cpu->regs[REG_NO_LR] = lr;
     cpu->regs[REG_NO_PC] = vector_pc;
@@ -968,7 +1028,8 @@ static FORCE_INLINE uint32_t cpuPrvXscaleMva(const ArmCpu *cpu, uint32_t va) {
 }
 
 static FORCE_INLINE bool cpuPrvHasFcse(const ArmCpu *cpu) {
-    return cpu->xscale || cpuModelHasSplitCache(cpu->model) || cpu->model == ArmCpuModel::arm926ejs;
+    return cpu->xscale || cpuModelHasSplitCache(cpu->model) || cpu->model == ArmCpuModel::arm926ejs ||
+           cpu->model == ArmCpuModel::arm1136jfs;
 }
 
 // input addr is VA not MVA
@@ -993,11 +1054,12 @@ static void cpuPrvHandleMemErr(struct ArmCpu *cpu, uint32_t addr, bool write, bo
 
     // The ARM710T keeps FSR and FAR for data aborts only.
     if (cpu->memorySystemKind == ARM_MEMORY_SYSTEM_MMU &&
-        !(instrFetch && (cpuPrvV4T<kind>(cpu) || cpuPrvArm926<kind>(cpu)))) {
-        cp15MMUSetFaultStatus(cpu->cp15.cp15mmu, addr, fsr);
-    } else if (instrFetch && ((cpuPrvArm920<kind>(cpu) && cpu->model != ArmCpuModel::sa1100) || cpuPrvArm926<kind>(cpu))) {
+        !(instrFetch && (cpuPrvV4T<kind>(cpu) || cpuPrvArm926<kind>(cpu) || cpuPrvArm1136<kind>(cpu)))) {
+        cp15MMUSetFaultStatus(cpu->cp15.cp15mmu, addr, fsr, write);
+    } else if (instrFetch && ((cpuPrvArm920<kind>(cpu) && cpu->model != ArmCpuModel::sa1100) ||
+                              cpuPrvArm926<kind>(cpu) || cpuPrvArm1136<kind>(cpu))) {
         // The ARM920T keeps a prefetch abort's status in its own FSR and leaves FSR and FAR as they were.
-        cp15MMUSetInstructionFaultStatus(cpu->cp15.cp15mmu, fsr);
+        cp15MMUSetInstructionFaultStatus(cpu->cp15.cp15mmu, addr, fsr);
     }
 
     if (instrFetch) {
@@ -1244,6 +1306,22 @@ static FORCE_INLINE uint_fast8_t cpuPrvArmAdrMode_5(struct ArmCpu *cpu, uint32_t
 
 template <bool spsr, int kind = ARM_KIND_ANY>
 static FORCE_INLINE void cpuPrvSetPSR(struct ArmCpu *cpu, uint_fast8_t mask, uint32_t val) {
+    if (cpuPrvArm1136<kind>(cpu)) {
+        if constexpr (spsr) {
+            const uint32_t bytes = ((mask & 1) ? 0xffu : 0) | ((mask & 2) ? 0xff00u : 0) |
+                                   ((mask & 4) ? 0xff0000u : 0) | ((mask & 8) ? 0xff000000u : 0);
+            if (cpu->M != ARM_SR_MODE_SYS && cpu->privileged)
+                cpu->SPSR = (cpu->SPSR & ~bytes) | (val & bytes);
+        } else {
+            if (mask & 4) cpu->armv6Status = (cpu->armv6Status & ~ARM_SR_GE) | (val & ARM_SR_GE);
+            if (cpu->privileged && (mask & 2))
+                cpu->armv6Status = (cpu->armv6Status & ~(ARM_SR_E | ARM_SR_A)) | (val & (ARM_SR_E | ARM_SR_A));
+            if (cpu->privileged && (mask & 1))
+                cpuPrvSetPSRlo8<kind>(cpu, (val & ~ARM_SR_T) | (cpu->T ? ARM_SR_T : 0));
+            if (mask & 8) cpuPrvSetPSRhi8(cpu, val);
+        }
+        return;
+    }
     if constexpr (spsr)  // setting SPSR in sys or usr mode is no harm since they arent used, so
                          // just do it without any checks
         cpu->SPSR = val;
@@ -1649,15 +1727,7 @@ static FORCE_INLINE bool cpuPrvSa1100DirectRamLine(const ArmCpu* cpu, uint32_t p
 }
 
 template <int size>
-static FORCE_INLINE bool cpuPrvSa1100WriteRecent(ArmCpu* cpu, Arm920DataCache* cache, uint32_t va,
-                                                uint32_t pa, const void* data) {
-    if (cache->guard.active || cache->check || !cache->usesLines()) return false;
-    const unsigned segment = (va >> 5) & 7, offset = va & 31;
-    const unsigned way = cache->recent[segment][0] & 63;
-    auto& line = cache->lines[segment][way];
-    if (!line.valid || line.va != (va & ~31u) || pa != line.pa + offset ||
-        !cpuPrvSa1100DirectRamLine(cpu, line.pa))
-        return false;
+static FORCE_INLINE void cpuPrvWriteCachedWord(Arm920DataCache::Line& line, unsigned offset, const void* data) {
     auto& word = line.words[offset / 4];
     if constexpr (size == 4) {
         word = *static_cast<const uint32_t*>(data);
@@ -1668,6 +1738,36 @@ static FORCE_INLINE bool cpuPrvSa1100WriteRecent(ArmCpu* cpu, Arm920DataCache* c
         word = (word & ~mask) | (value << shift);
     }
     line.dirty |= uint8_t(1u << (offset / 16));
+}
+
+template <int size>
+static FORCE_INLINE bool cpuPrvArm926WriteRecent(Arm920DataCache* cache, uint32_t va, MMUTranslateResult translation,
+                                                const ArmMemRegion& ram, const void* data) {
+    if (!cache->ramSupported || cache->guard.active || !cache->usesLines() ||
+        !MMU_TRANSLATE_RESULT_CACHEABLE(translation) || !MMU_TRANSLATE_RESULT_BUFFERABLE(translation))
+        return false;
+    const unsigned set = armCacheSet<true>(va), offset = va & 31;
+    const unsigned way = cache->recent[set][0] & 3;
+    auto& line = cache->lines[set & 7][armCacheWayBase<true>(set) + way];
+    if (!line.valid || line.va != (va & ~31u) || !line.bufferable || !ram.ub) return false;
+    // A write-back hit keeps the physical address that filled the line.
+    const uint32_t pa = line.pa + offset;
+    if (pa < ram.pa || uint64_t(pa) + size > ram.ub) return false;
+    cpuPrvWriteCachedWord<size>(line, offset, data);
+    return true;
+}
+
+template <int size>
+static FORCE_INLINE bool cpuPrvSa1100WriteRecent(ArmCpu* cpu, Arm920DataCache* cache, uint32_t va,
+                                                uint32_t pa, const void* data) {
+    if (cache->guard.active || cache->check || !cache->usesLines()) return false;
+    const unsigned segment = (va >> 5) & 7, offset = va & 31;
+    const unsigned way = cache->recent[segment][0] & 63;
+    auto& line = cache->lines[segment][way];
+    if (!line.valid || line.va != (va & ~31u) || pa != line.pa + offset ||
+        !cpuPrvSa1100DirectRamLine(cpu, line.pa))
+        return false;
+    cpuPrvWriteCachedWord<size>(line, offset, data);
     if (way >= 32) cache->saMiniVictim[segment] = uint8_t((way & 1) ^ 1);
     return true;
 }
@@ -1757,8 +1857,28 @@ static FORCE_INLINE bool cpuPrvMemOpExModel(struct ArmCpu *cpu, void *buf, uint3
     uint32_t pa;
     uint8_t costInfo = 0;
     if constexpr (armMemorySystemOf(memorySystemKind) == ARM_MEMORY_SYSTEM_MMU) {
-        MMUTranslateResult translateResult =
-            mmuTranslateCached<write, true>(cpu->memorySystem.mmu, mva, priviledged);
+        // ARM926 blocks leave a TLB miss or MMIO to the interpreter at the accessing instruction.
+        if constexpr (arm926 && jit) {
+            auto* mmu = cpu->memorySystem.mmu;
+            if (mmu->transTablPA != MMU_DISABLED_TTP && mmu->tlb[mva >> 12].gen != mmu->gen) return false;
+        }
+        auto* mmu = cpu->memorySystem.mmu;
+        MMUTranslateResult translateResult;
+        bool checkedResident = false;
+        if constexpr (arm926 && !jit && !write && size <= 4) {
+            auto* dc = cpu->arm920DataCache;
+            if (dc->arm926ResidentRead && !cpu->costMemory && mmu->transTablPA != MMU_DISABLED_TTP) {
+                const auto& entry = mmu->tlb[mva >> 12];
+                if (entry.gen == mmu->gen && mmuArm926Allows(mmu, entry, priviledged, false)) {
+                    if (entry.c && (*cpu->cp15ControlWord & 4) && dc->readArm926Resident<size>(mva, entry.b, buf))
+                        return true;
+                    translateResult = mmuTlbResult(entry, mva);
+                    checkedResident = true;
+                }
+            }
+        }
+        if (!checkedResident)
+            translateResult = mmuTranslateCached<write, true, false, arm926 && !jit>(mmu, mva, priviledged);
 
         if (!MMU_TRANSLATE_RESULT_OK(translateResult)) {
             if (fsrP) *fsrP = MMU_TRANSLATE_RESULT_FSR(translateResult);
@@ -1766,6 +1886,10 @@ static FORCE_INLINE bool cpuPrvMemOpExModel(struct ArmCpu *cpu, void *buf, uint3
         }
 
         pa = MMU_TRANSLATE_RESULT_PA(translateResult);
+        if constexpr (arm926 && jit) {
+            const auto& ram = cpu->mem->regions[REGION_RAM];
+            if (pa < ram.pa || uint64_t(pa) + size > ram.ub) return false;
+        }
         costInfo = cpuPrvCostInfo(MMU_TRANSLATE_RESULT_CACHEABLE(translateResult),
                                   MMU_TRANSLATE_RESULT_BUFFERABLE(translateResult),
                                   MMU_TRANSLATE_RESULT_XSCALE_X(translateResult), cost::pxaRegion(pa));
@@ -1801,8 +1925,14 @@ static FORCE_INLINE bool cpuPrvMemOpExModel(struct ArmCpu *cpu, void *buf, uint3
             if (!(size <= 8 && dc->coherent && dc->ramSupported && !dc->guard.active && ram.ub && ram.pa <= line &&
                   uint64_t(line) + 32 <= uint64_t(ram.ub))) {
                 const auto ctl = *cpu->cp15ControlWord;
-                if constexpr (!write && size <= 4) {
-                    if ((ctl & 4) && dc->readRecent<size, arm926>(mva, translateResult, buf)) return true;
+                if constexpr (size <= 4) {
+                    if constexpr (!write) {
+                        if (!checkedResident && (ctl & 4) &&
+                            dc->readRecent<size, arm926>(mva, translateResult, buf))
+                            return true;
+                    } else if constexpr (arm926) {
+                        if ((ctl & 4) && cpuPrvArm926WriteRecent<size>(dc, mva, translateResult, ram, buf)) return true;
+                    }
                 }
                 const auto result = [&] {
                     if constexpr (size == 4)
@@ -1846,11 +1976,168 @@ static FORCE_INLINE bool cpuPrvMemOpExModel(struct ArmCpu *cpu, void *buf, uint3
     return true;
 }
 
+CPU_HIDDEN bool cpuCortexA8DataAccess(ArmCpu*, uint64_t translation, void*, unsigned length, bool write, bool allocate);
+
+static inline const Arm1136TlbEntry* cpuPrvArm1136DataEntry(const Arm1136Mmu& state, uint32_t mva, uint8_t& slot) {
+    slot = state.recent[0];
+    const auto* entry = &state.tlb[slot];
+    if (arm1136TlbMatches(*entry, mva, state.asid)) return entry;
+
+    slot = state.pageHint[(mva >> 12) & 1023];
+    entry = &state.tlb[slot];
+    return arm1136TlbMatches(*entry, mva, state.asid) ? entry : nullptr;
+}
+
 // The ARM920T's lean run, data cache model and missing host TLB are only in its own kind's copy, and the
 // ARM710T's cache charges in its own.
-template <int memorySystemKind, int size, bool write, bool jit = false>
+template <int size, bool write, bool allowUnaligned, bool allocate = true, bool ramOnly = false>
+static bool cpuPrvArm1136MemOp(ArmCpu* cpu, void* buf, uint32_t va, bool privileged, uint_fast8_t* fsr) {
+    static_assert(!ramOnly || !allowUnaligned);
+    const auto fail = [&](unsigned status) {
+        if (fsr) *fsr = status;
+        return false;
+    };
+    const auto translate = [&](uint32_t address) {
+        auto* mmu = cpu->memorySystem.mmu;
+        return mmuTranslate(mmu, mmuIsOn(mmu) ? cpuPrvMva(cpu, address) : address, privileged, write);
+    };
+    const auto touched = [&](uint32_t pa, unsigned length) {
+        if constexpr (write) {
+            const auto exclusive = cpu->armv6ExclusiveAddress;
+            if (cpu->armv6ExclusiveSize && uint64_t(pa) + length > exclusive &&
+                pa < uint64_t(exclusive) + cpu->armv6ExclusiveSize)
+                cpu->armv6ExclusiveSize = 0;
+        }
+    };
+
+    if constexpr (!ramOnly && size <= 4) {
+        auto* mmu = cpu->memorySystem.mmu;
+        if (cpu->arm1136ExactRam && mmu->transTablPA != MMU_DISABLED_TTP &&
+            !(va & (size - 1)) && !(cpu->armv6Status & ARM_SR_E)) {
+            const uint32_t mva = cpuPrvMva(cpu, va);
+            auto& state = mmu->arm1136;
+            auto& recent = state.recent[0];
+            uint8_t slot;
+            if (const auto* entry = cpuPrvArm1136DataEntry(state, mva, slot)) {
+                const auto translation = arm1136Result(mmu, *entry, mva, privileged, write, false, true);
+                const auto pa = MMU_TRANSLATE_RESULT_PA(translation);
+                const auto& ram = cpu->mem->regions[REGION_RAM];
+                if (MMU_TRANSLATE_RESULT_OK(translation) && ram.pa <= pa && uint64_t(pa) + size <= ram.ub) {
+                    if (recent != slot) recent = slot;
+                    using Value = std::conditional_t<size == 1, uint8_t,
+                        std::conditional_t<size == 2, uint16_t, uint32_t>>;
+                    Value value;
+                    if constexpr (write) std::memcpy(&value, buf, size);
+                    if (!ramAccessInline<size, write>(ram.uD, pa, &value)) return fail(8);
+                    if constexpr (!write) std::memcpy(buf, &value, size);
+                    touched(pa, size);
+                    return true;
+                }
+            }
+        }
+    }
+
+    const uint32_t control = *cpu->cp15ControlWord;
+    const bool big = cpu->armv6Status & ARM_SR_E;
+    const auto byteAccess = [&](uint64_t translation, uint8_t& value) {
+        if (cpu->model == ArmCpuModel::cortexA8 && (control & 4) && MMU_TRANSLATE_RESULT_CACHEABLE(translation))
+            return cpuCortexA8DataAccess(cpu, translation, &value, 1, write, allocate);
+        return memAccessRamInline<1, write>(cpu->mem, MMU_TRANSLATE_RESULT_PA(translation), &value);
+    };
+    if (va & (size - 1)) {
+        if (control & 2) return fail(1);
+        if (control & (1u << 22)) {
+            if constexpr (!allowUnaligned) {
+                return fail(1);
+            } else if constexpr (size == 8) {
+                if ((va & 3) || !mmuIsOn(cpu->memorySystem.mmu)) return fail(1);
+                for (uint32_t address : {va, va + 4}) {
+                    const auto translation = translate(address);
+                    if (!MMU_TRANSLATE_RESULT_OK(translation)) return fail(MMU_TRANSLATE_RESULT_FSR(translation));
+                    if (MMU_TRANSLATE_RESULT_DEVICE(translation)) return fail(1);
+                }
+                uint32_t words[2];
+                if constexpr (write) std::memcpy(words, buf, size);
+                for (unsigned i = 0; i < 2; ++i)
+                    if (!cpuPrvArm1136MemOp<4, write, false, allocate>(cpu, &words[i], va + 4 * i, privileged, fsr)) return false;
+                if constexpr (!write) std::memcpy(buf, words, size);
+                return true;
+            } else {
+                if (!mmuIsOn(cpu->memorySystem.mmu)) return fail(1);
+                uint64_t addresses[size];
+                for (unsigned i = 0; i < size; ++i) {
+                    const auto translation = translate(va + i);
+                    if (!MMU_TRANSLATE_RESULT_OK(translation)) return fail(MMU_TRANSLATE_RESULT_FSR(translation));
+                    if (MMU_TRANSLATE_RESULT_DEVICE(translation)) return fail(1);
+                    addresses[i] = translation;
+                }
+                using Value = std::conditional_t<size == 4, uint32_t, uint16_t>;
+                Value value = 0;
+                if constexpr (write) std::memcpy(&value, buf, size);
+                for (unsigned i = 0; i < size; ++i) {
+                    const unsigned shift = 8 * (big ? size - 1 - i : i);
+                    uint8_t byte = value >> shift;
+                    if (!byteAccess(addresses[i], byte)) return fail(8);
+                    if constexpr (write) touched(MMU_TRANSLATE_RESULT_PA(addresses[i]), 1);
+                    else value |= Value(byte) << shift;
+                }
+                if constexpr (!write) std::memcpy(buf, &value, size);
+                return true;
+            }
+        }
+        if constexpr (size == 4) va &= ~3u;
+        else return fail(1);
+    }
+    const auto translation = translate(va);
+    if (!MMU_TRANSLATE_RESULT_OK(translation)) return fail(MMU_TRANSLATE_RESULT_FSR(translation));
+    const uint32_t pa = MMU_TRANSLATE_RESULT_PA(translation);
+    if constexpr (ramOnly)
+        if (!memIsBufferRange(cpu->mem, pa, size, write)) return false;
+    const auto physicalAccess = [&](void* bytes) {
+        if (cpu->model == ArmCpuModel::cortexA8 && (control & 4) && MMU_TRANSLATE_RESULT_CACHEABLE(translation))
+            return cpuCortexA8DataAccess(cpu, translation, bytes, size, write, allocate);
+        return memAccessRamInline<size, write>(cpu->mem, pa, bytes);
+    };
+    if constexpr (size == 1) {
+        if (!physicalAccess(buf)) return fail(8);
+    } else {
+        using Value = std::conditional_t<size == 2, uint16_t, uint32_t>;
+        Value values[size / sizeof(Value)];
+        const auto swap = [&] {
+            for (auto& value : values) {
+                if constexpr (size == 2) value = __builtin_bswap16(value);
+                else value = __builtin_bswap32(value);
+            }
+        };
+        if constexpr (write) {
+            std::memcpy(values, buf, size);
+            if (big) swap();
+        }
+        if constexpr (size == 8) {
+            uint64_t packed;
+            if constexpr (write) packed = (uint64_t(values[1]) << 32) | values[0];
+            if (!physicalAccess(&packed)) return fail(8);
+            if constexpr (!write) {
+                values[0] = packed;
+                values[1] = packed >> 32;
+            }
+        } else {
+            if (!physicalAccess(values)) return fail(8);
+        }
+        if constexpr (!write) {
+            if (big) swap();
+            std::memcpy(buf, values, size);
+        }
+    }
+    touched(pa, size);
+    return true;
+}
+
+template <int memorySystemKind, int size, bool write, bool jit = false, bool allowUnaligned = false>
 static FORCE_INLINE bool cpuPrvMemOpEx(struct ArmCpu *cpu, void *buf, uint32_t vaddr,
                                        bool priviledged, uint_fast8_t *fsrP) {
+    if constexpr (armKindIsArm1136(memorySystemKind))
+        return cpuPrvArm1136MemOp<size, write, allowUnaligned>(cpu, buf, vaddr, priviledged, fsrP);
     return cpuPrvMemOpExModel<armMemorySystemOf(memorySystemKind), size, write, armKindIsArm920(memorySystemKind),
                               jit, armKindIsArm710(memorySystemKind), armKindIsArm926(memorySystemKind)>(cpu, buf, vaddr, priviledged, fsrP);
 }
@@ -1864,6 +2151,8 @@ static FORCE_INLINE bool cpuPrvMemOpExGeneric(struct ArmCpu *cpu, void *buf, uin
         return cpuPrvMemOpEx<ARM_MEMORY_SYSTEM_ARM710T, size, write>(cpu, buf, vaddr, priviledged, fsrP);
     if (cpu->model == ArmCpuModel::arm926ejs)
         return cpuPrvMemOpEx<ARM_MEMORY_SYSTEM_ARM926EJS, size, write>(cpu, buf, vaddr, priviledged, fsrP);
+    if (cpuModelIsArmV6OrA8(cpu->model))
+        return cpuPrvMemOpEx<ARM_MEMORY_SYSTEM_ARM1136JFS, size, write>(cpu, buf, vaddr, priviledged, fsrP);
     if (cpu->memorySystemKind == ARM_MEMORY_SYSTEM_MMU) {
         return cpuPrvMemOpEx<ARM_MEMORY_SYSTEM_MMU, size, write>(cpu, buf, vaddr, priviledged,
                                                                  fsrP);
@@ -1877,10 +2166,10 @@ static FORCE_INLINE bool cpuPrvMemOpExGeneric(struct ArmCpu *cpu, void *buf, uin
 CPU_HIDDEN void cpuPrvLogAbort(struct ArmCpu *cpu, bool write, unsigned size, uint32_t vaddr, unsigned fsr);
 
 // for internal use
-template <int memorySystemKind, int size, bool write>
+template <int memorySystemKind, int size, bool write, bool allowUnaligned = false>
 static FORCE_INLINE bool cpuPrvMemOp(struct ArmCpu *cpu, void *buf, uint32_t vaddr,
                                      bool priviledged, uint_fast8_t *fsrP) {
-    if (cpuPrvMemOpEx<memorySystemKind, size, write>(cpu, buf, vaddr, priviledged, fsrP))
+    if (cpuPrvMemOpEx<memorySystemKind, size, write, false, allowUnaligned>(cpu, buf, vaddr, priviledged, fsrP))
         return true;
     if (cpu->leanExit) return false;
 
@@ -2113,6 +2402,8 @@ CPU_HIDDEN bool cpuPrvLeanStepWord(void *ctx, uint32_t va, unsigned size, bool p
 template <int memorySystemKind, bool thumb>
 CPU_HIDDEN uint32_t cpuPrvCycleOne(struct ArmCpu *cpu);
 
+CPU_HIDDEN uint32_t cpuCycleCortexA8(ArmCpu* cpu, uint32_t cycles, bool singleStep);
+
 // CPU_cost.cpp, for the savestate types cpuSave and cpuLoad use.
 template <typename T>
 void cpuCostSave(const struct ArmCpu *cpu, T &savestate);
@@ -2130,6 +2421,7 @@ CPU_HIDDEN const uint8_t *cpuPrvJitWatchFetch(void *ctx, uint32_t pa);
 // Instantiated there for all six kinds.
 template <int memorySystemKind>
 CPU_HIDDEN uint32_t cpuPrvCycleJit(struct ArmCpu *cpu, uint32_t cycles);
+CPU_HIDDEN uint32_t cpuPrvCycleArm1136Jit(ArmCpu* cpu, uint32_t cycles);
 #endif
 
 #pragma GCC diagnostic pop

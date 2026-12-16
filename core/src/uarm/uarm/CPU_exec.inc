@@ -3,6 +3,8 @@
 // The interpreter: instruction handlers, decoders and cycle loops. Each CPU_exec_*.cpp includes this and
 // instantiates it for its own kinds, so each kind's handlers build in their own file.
 #include "CPU_internal.h"
+#include "arm1136_crc.h"
+#include <cassert>
 
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-function"
@@ -292,10 +294,18 @@ static void execFn_cp_mem2reg(struct ArmCpu *cpu, uint32_t instr) {
     if (cpuPrvConditionFails(cpu, instr)) return;
 
     cpNo = (instr >> 8) & 0x0F;
+    if constexpr (armKindIsArm1136(memorySystemKind)) {
+        if (!two && (cpNo == 10 || cpNo == 11)) {
+            if (!armVfpV2Execute(cpu, cpu->vfpV2, instr)) execFn_invalid<memorySystemKind, wasT>(cpu, instr);
+            return;
+        }
+    }
     mode = cpuPrvArmAdrMode_5(cpu, instr, &addBefore, &addAfter, &memVal8);
 
-    if (cpNo >= 14) {  // cp14 and cp15 are for priviledged users only
-        if (!cpu->privileged) goto invalid_instr;
+    if (cpNo >= 14) {
+        // ARM1136 CP15 checks its user-accessible range transfers in the callback.
+        if (!cpu->privileged && !(armKindIsArm1136(memorySystemKind) && cpNo == 15 && !two &&
+                                 (mode & ARM_MODE_5_RR))) goto invalid_instr;
     } else if (!(cpu->CPAR & (1UL << cpNo)))  // others are access-controlled by CPAR
         goto invalid_instr;
 
@@ -331,9 +341,17 @@ static void execFn_cp_dp(struct ArmCpu *cpu, uint32_t instr) {
     if (cpuPrvConditionFails(cpu, instr)) return;
 
     cpNo = (instr >> 8) & 0x0F;
+    if constexpr (armKindIsArm1136(memorySystemKind)) {
+        if (!two && (cpNo == 10 || cpNo == 11)) {
+            if (!armVfpV2Execute(cpu, cpu->vfpV2, instr)) execFn_invalid<memorySystemKind, wasT>(cpu, instr);
+            return;
+        }
+    }
 
-    if (cpNo >= 14) {  // cp14 and cp15 are for priviledged users only
-        if (!cpu->privileged) goto invalid_instr;
+    if (cpNo >= 14) {
+        // ARM1136 CP15 checks its user-accessible register transfers itself.
+        if (!cpu->privileged && !(armKindIsArm1136(memorySystemKind) && cpNo == 15 && !two &&
+                                 (instr & 0x10u))) goto invalid_instr;
     } else if (!(cpu->CPAR & (1UL << cpNo)))  // others are access-controlled by CPAR
         goto invalid_instr;
 
@@ -546,7 +564,7 @@ static void execFn_load_store_1(struct ArmCpu *cpu, uint32_t instr) {
         switch (mode & ARM_MODE_3_TYPE) {
             case ARM_MODE_3_H:
 
-                ok = cpuPrvMemOp<memorySystemKind, 2, false>(cpu, &memVal16, ea, cpu->privileged,
+                ok = cpuPrvMemOp<memorySystemKind, 2, false, true>(cpu, &memVal16, ea, cpu->privileged,
                                                              &fsr);
                 if (!ok) {
                     cpuPrvArm710AbortBase<memorySystemKind, addBefore, addAfter>(cpu, reg, ea, increment);
@@ -558,7 +576,7 @@ static void execFn_load_store_1(struct ArmCpu *cpu, uint32_t instr) {
 
             case ARM_MODE_3_SH:
 
-                ok = cpuPrvMemOp<memorySystemKind, 2, false>(cpu, &memVal16, ea, cpu->privileged,
+                ok = cpuPrvMemOp<memorySystemKind, 2, false, true>(cpu, &memVal16, ea, cpu->privileged,
                                                              &fsr);
                 if (!ok) {
                     cpuPrvArm710AbortBase<memorySystemKind, addBefore, addAfter>(cpu, reg, ea, increment);
@@ -582,7 +600,7 @@ static void execFn_load_store_1(struct ArmCpu *cpu, uint32_t instr) {
 
             case ARM_MODE_3_D:
 
-                ok = cpuPrvMemOp<memorySystemKind, 8, false>(cpu, doubleMem, ea, cpu->privileged,
+                ok = cpuPrvMemOp<memorySystemKind, 8, false, true>(cpu, doubleMem, ea, cpu->privileged,
                                                              &fsr);
                 if (!ok) {
                     cpuPrvArm710AbortBase<memorySystemKind, addBefore, addAfter>(cpu, reg, ea, increment);
@@ -600,7 +618,7 @@ static void execFn_load_store_1(struct ArmCpu *cpu, uint32_t instr) {
                 memVal16 = mode & ARM_MDOE_3_PCREL
                                ? cpuPrvGetReg<wasT, true>(cpu, (instr >> 12) & 0x0F)
                                : cpuPrvGetRegNotPC(cpu, (instr >> 12) & 0x0F);
-                ok = cpuPrvMemOp<memorySystemKind, 2, true>(cpu, &memVal16, ea, cpu->privileged,
+                ok = cpuPrvMemOp<memorySystemKind, 2, true, true>(cpu, &memVal16, ea, cpu->privileged,
                                                             &fsr);
                 if (!ok) {
                     cpuPrvArm710AbortBase<memorySystemKind, addBefore, addAfter>(cpu, reg, ea, increment);
@@ -617,7 +635,7 @@ static void execFn_load_store_1(struct ArmCpu *cpu, uint32_t instr) {
 
                 doubleMem[0] = cpuPrvGetRegNotPC(cpu, ((instr >> 12) & 0x0F) + 0);
                 doubleMem[1] = cpuPrvGetRegNotPC(cpu, ((instr >> 12) & 0x0F) + 1);
-                ok = cpuPrvMemOp<memorySystemKind, 8, true>(cpu, doubleMem, ea, cpu->privileged,
+                ok = cpuPrvMemOp<memorySystemKind, 8, true, true>(cpu, doubleMem, ea, cpu->privileged,
                                                             &fsr);
                 if (!ok) {
                     cpuPrvArm710AbortBase<memorySystemKind, addBefore, addAfter>(cpu, reg, ea, increment);
@@ -981,18 +999,22 @@ static void execFn_dproc(struct ArmCpu *cpu, uint32_t instr) {
             break;
     }
 
-    if (!setFlags)  // simple store
-        cpuPrvSetReg<destPc, memorySystemKind>(cpu, (instr >> 12) & 0x0F, res);
-    else if (destPc) {  // copy SPSR to CPSR. we allow in user
+    if (!setFlags) {
+        if constexpr (destPc && armKindIsArm1136(memorySystemKind)) {
+            if (!wasT && cpu->model == ArmCpuModel::cortexA8) cpuPrvSetPC<memorySystemKind>(cpu, res);
+            else cpu->regs[REG_NO_PC] = res & (wasT ? ~1u : ~3u);
+        } else
+            cpuPrvSetReg<destPc, memorySystemKind>(cpu, (instr >> 12) & 0x0F, res);
+    } else if (destPc) {  // copy SPSR to CPSR. we allow in user
                         // mode too - allowed and faster
 
         if (armKindIsArm920(memorySystemKind) || armKindIsArm926(memorySystemKind)) icacheArm920BranchInline(cpu->ic);
         sr = cpu->SPSR;
-        cpuPrvSetPSRlo8<memorySystemKind>(cpu, sr);
-        cpuPrvSetPSRhi8(cpu, sr);
-        cpu->regs[REG_NO_PC] = res;  // do it right here - if we let it use cpuPrvSetReg, it
-                                     // will check lower bit...
-    } else {                         // store and set flags
+        cpuPrvRestoreCpsr<memorySystemKind>(cpu, sr);
+        // Exception return takes the instruction set from SPSR, not the target address.
+        cpu->regs[REG_NO_PC] = (armKindIsArm926(memorySystemKind) || armKindIsArm1136(memorySystemKind))
+                                  ? res & (cpu->T ? ~1u : ~3u) : res;
+    } else {  // store and set flags
 
         cpuPrvSetRegNotPC(cpu, (instr >> 12) & 0x0F, res);
         cpu->flags &= ~(ARM_SR_Z | ARM_SR_N | ARM_SR_C);
@@ -1057,14 +1079,15 @@ static void execFn_memop_load_store_2(struct ArmCpu *cpu, uint32_t instr) {
 
     if (mode & ARM_MODE_2_LOAD) {
         if (mode & ARM_MODE_2_WORD) {
-            ok = cpuPrvMemOp<memorySystemKind, 4, false>(cpu, &memVal32, ea, privileged, &fsr);
+            ok = cpuPrvMemOp<memorySystemKind, 4, false, !destPc>(cpu, &memVal32, ea, privileged, &fsr);
             if (!ok) {
                 cpuPrvArm710AbortBase<memorySystemKind, addBefore, addAfter>(cpu, sourceReg, ea, increment);
                 cpuPrvHandleMemErr<memorySystemKind>(cpu, ea, false, false, fsr);
                 return;
             }
 
-            if (ea & 3) memVal32 = cpuPrvROR(memVal32, (ea & 3) * 8);
+            const bool oldAlignment = !armKindIsArm1136(memorySystemKind) || !(*cpu->cp15ControlWord & (1u << 22));
+            if ((ea & 3) && oldAlignment) memVal32 = cpuPrvROR(memVal32, (ea & 3) * 8);
             destReg = (instr >> 12) & 0x0F;
 
             // from RePalm:
@@ -1102,7 +1125,7 @@ static void execFn_memop_load_store_2(struct ArmCpu *cpu, uint32_t instr) {
 
         if (mode & ARM_MODE_2_WORD) {
             memVal32 = op1;
-            ok = cpuPrvMemOp<memorySystemKind, 4, true>(cpu, &memVal32, ea, privileged, &fsr);
+            ok = cpuPrvMemOp<memorySystemKind, 4, true, true>(cpu, &memVal32, ea, privileged, &fsr);
             if (!ok) {
                 cpuPrvArm710AbortBase<memorySystemKind, addBefore, addAfter>(cpu, sourceReg, ea, increment);
                 cpuPrvHandleMemErr<memorySystemKind>(cpu, ea, true, false, fsr);
@@ -1242,6 +1265,188 @@ static __attribute__((noinline)) void cpuPrvSa1100Multiple(ArmCpu* cpu, unsigned
     if (updateBase) cpuPrvSetRegNotPC(cpu, base, writeback);
 }
 
+// Consecutive aligned transfers within the newest ARM926 data-cache line need one permission check.
+template <bool load>
+static bool cpuPrvArm926MultipleHit(ArmCpu* cpu, unsigned list, unsigned count, uint32_t address) {
+    const unsigned offset = address & 31;
+    const unsigned bytes = count * 4;
+    auto* cache = cpu->arm920DataCache;
+    if (count < 2 || (address & 3) || offset + bytes > 32 || cpu->nativeCallDepth || cpu->leanPage ||
+        cpu->costMemory || cache->guard.active || !cache->usesLines() || !(*cpu->cp15ControlWord & 4))
+        return false;
+
+    const uint32_t mva = cpuPrvMva(cpu, address);
+    const unsigned set = armCacheSet<true>(mva);
+    auto& line = cache->lines[set & 7][armCacheWayBase<true>(set) + (cache->recent[set][0] & 3)];
+    if (!line.valid || line.va != (mva & ~31u)) return false;
+    auto* mmu = cpu->memorySystem.mmu;
+    if (!mmuTlbLive(mmu, mva)) return false;
+    const auto translation = mmuTranslateCached<!load, true>(mmu, mva, cpu->privileged);
+    if (!MMU_TRANSLATE_RESULT_OK(translation) || !MMU_TRANSLATE_RESULT_CACHEABLE(translation) ||
+        line.bufferable != bool(MMU_TRANSLATE_RESULT_BUFFERABLE(translation)))
+        return false;
+    if constexpr (!load) {
+        const auto& ram = cpu->mem->regions[REGION_RAM];
+        const uint32_t pa = line.pa + offset;
+        if (!line.bufferable || !cache->ramSupported || !ram.ub || pa < ram.pa || uint64_t(pa) + bytes > ram.ub)
+            return false;
+    }
+
+    auto* words = line.words + offset / 4;
+    const unsigned first = __builtin_ctz(list);
+    const unsigned packed = list >> first;
+    if (!(packed & (packed + 1))) {
+        if constexpr (load) std::memcpy(cpu->regs + first, words, bytes);
+        else std::memcpy(words, cpu->regs + first, bytes);
+    } else {
+        do {
+            const unsigned r = __builtin_ctz(list);
+            if constexpr (load) cpu->regs[r] = *words++;
+            else *words++ = cpu->regs[r];
+            list &= list - 1;
+        } while (list);
+    }
+    if constexpr (!load)
+        line.dirty |= uint8_t((1u << (offset / 16)) | (1u << ((offset + bytes - 1) / 16)));
+    return true;
+}
+
+// A resident VIVT line keeps its original physical address after a TLB change.
+static FORCE_INLINE Arm920DataCache::Line* cpuPrvArm926FindLine(Arm920DataCache* cache, uint32_t mva,
+                                                              uint8_t*& recent, unsigned& way) {
+    const unsigned set = armCacheSet<true>(mva), base = armCacheWayBase<true>(set);
+    const auto* tags = cache->tags[set & 7] + base;
+    const uint32_t lineVa = mva & ~31u;
+    recent = &cache->recent[set][0];
+    way = *recent & 3;
+    if (tags[way] != lineVa) way = arm926FindTag(tags, lineVa);
+    return way == 4 ? nullptr : &cache->lines[set & 7][base + way];
+}
+
+template <bool load>
+static __attribute__((noinline)) bool cpuPrvArm926MultiplePage(ArmCpu* cpu, unsigned list, unsigned count,
+                                                             uint32_t address) {
+    const unsigned bytes = count * 4;
+    auto* cache = cpu->arm920DataCache;
+    if (!cache->arm926ResidentRead || count < 2 || (address & 3) || (address & 4095) > 4096 - bytes ||
+        cpu->nativeCallDepth || cpu->leanPage || cpu->costMemory || cpu->ic->costOn || cache->guard.active ||
+        !cache->usesLines() || !(*cpu->cp15ControlWord & 4))
+        return false;
+#ifdef FROND_DYNARMIC
+    if (cpu->jit && (!cache->arm926BoardFast || !cpu->jitLoopOnly || cpu->jitArm926Blocks)) return false;
+#endif
+    const auto* mmu = cpu->memorySystem.mmu;
+    const uint32_t mva = cpuPrvMva(cpu, address);
+    const auto& entry = mmu->tlb[mva >> 12];
+    if (mmu->transTablPA == MMU_DISABLED_TTP || entry.gen != mmu->gen || !entry.c ||
+        !mmuArm926Allows(mmu, entry, cpu->privileged, !load))
+        return false;
+
+    const auto& ram = cpu->mem->regions[REGION_RAM];
+    const uint32_t pa = MMU_TRANSLATE_RESULT_PA(mmuTlbResult(entry, mva));
+    if constexpr (!load) {
+        if (!entry.b || !cache->ramSupported || !ram.ub || pa < ram.pa || uint64_t(pa) + bytes > ram.ub)
+            return false;
+    }
+    struct Run {
+        Arm920DataCache::Line* line;
+        uint8_t* recent;
+        unsigned way, offset, words;
+    } runs[3];
+    unsigned runCount = 0;
+    for (unsigned offset = 0; offset < bytes;) {
+        const uint32_t at = mva + offset;
+        auto& run = runs[runCount++];
+        run.line = cpuPrvArm926FindLine(cache, at, run.recent, run.way);
+        run.offset = at & 31;
+        run.words = std::min(32 - run.offset, bytes - offset) / 4;
+        if (run.line && run.line->bufferable != bool(entry.b)) return false;
+        if constexpr (load) {
+            if (!run.line) return false;
+        } else if (run.line) {
+            const uint32_t retained = run.line->pa + run.offset;
+            if (retained < ram.pa || uint64_t(retained) + run.words * 4 > ram.ub) return false;
+        }
+        offset += run.words * 4;
+    }
+    // Every word is proved before changing any architected state.
+    uint32_t physical = pa;
+    for (unsigned i = 0; i < runCount; ++i) {
+        auto& run = runs[i];
+        if (run.line) *run.recent = uint8_t(run.way);
+        const unsigned offset = run.offset / 4;
+        for (unsigned word = 0; word < run.words; ++word, physical += 4) {
+            const unsigned reg = unsigned(__builtin_ctz(list));
+            list &= list - 1;
+            if constexpr (load) {
+                const uint32_t value = run.line->words[offset + word];
+                if (reg == REG_NO_PC) {
+                    constexpr int kind = ARM_MEMORY_SYSTEM_ARM926EJS;
+                    cpuPrvSetRegK<kind>(cpu, reg, cpuPrvLoadedPc<kind>(cpu, value));
+                } else {
+                    cpu->regs[reg] = value;
+                }
+            } else {
+                uint32_t value = cpuPrvGetReg<false>(cpu, reg);
+                if (run.line) run.line->words[offset + word] = value;
+                else ramAccessInline<4, true>(ram.uD, physical, &value);
+            }
+        }
+        if constexpr (!load) {
+            if (run.line)
+                run.line->dirty |= uint8_t((1u << (offset / 4)) | (1u << ((offset + run.words - 1) / 4)));
+        }
+    }
+    return true;
+}
+
+template <bool load>
+static bool cpuPrvArm1136Multiple(ArmCpu* cpu, unsigned list, unsigned count, uint32_t address) {
+    if (count < 2 || (address & 3) || (cpu->armv6Status & ARM_SR_E)) return false;
+    const unsigned bytes = count * 4;
+    if ((address & 4095) > 4096 - bytes) return false;
+    auto* mmu = cpu->memorySystem.mmu;
+    if (mmu->transTablPA == MMU_DISABLED_TTP) return false;
+    const auto mva = cpuPrvMva(cpu, address);
+    auto& state = mmu->arm1136;
+    auto& recent = state.recent[0];
+    uint8_t slot;
+    const auto* entry = cpuPrvArm1136DataEntry(state, mva, slot);
+    if (!entry || entry->offsetMask < 4095 || entry->subpageShift) return false;
+    const auto translation = arm1136Result(mmu, *entry, mva, cpu->privileged, !load, false, true);
+    if (!MMU_TRANSLATE_RESULT_OK(translation)) return false;
+    const auto begin = MMU_TRANSLATE_RESULT_PA(translation);
+    const auto& ram = cpu->mem->regions[REGION_RAM];
+    if (begin < ram.pa || uint64_t(begin) + bytes > ram.ub) return false;
+    if (recent != slot) recent = slot;
+    uint32_t pa = begin;
+    do {
+        const auto r = __builtin_ctz(list);
+        if constexpr (load) {
+            uint32_t value;
+            ramAccessInline<4, false>(ram.uD, pa, &value);
+            if (r == REG_NO_PC) {
+                constexpr int arm1136 = ARM_MEMORY_SYSTEM_ARM1136JFS;
+                cpuPrvSetRegK<arm1136>(cpu, r, cpuPrvLoadedPc<arm1136>(cpu, value));
+            } else {
+                cpu->regs[r] = value;
+            }
+        } else {
+            uint32_t value = cpuPrvGetReg<false>(cpu, r);
+            ramAccessInline<4, true>(ram.uD, pa, &value);
+        }
+        pa += 4;
+        list &= list - 1;
+    } while (list);
+    if constexpr (!load) {
+        const auto exclusive = cpu->armv6ExclusiveAddress;
+        if (cpu->armv6ExclusiveSize && uint64_t(begin) + bytes > exclusive &&
+            begin < uint64_t(exclusive) + cpu->armv6ExclusiveSize)
+            cpu->armv6ExclusiveSize = 0;
+    }
+    return true;
+}
+
 template <int memorySystemKind, bool wasT, int mode, bool isLoad, bool sBit>
 static void execFn_memop_load_store_multi(struct ArmCpu *cpu, uint32_t instr) {
     if (cpuPrvConditionFails(cpu, instr)) return;
@@ -1258,8 +1463,30 @@ static void execFn_memop_load_store_multi(struct ArmCpu *cpu, uint32_t instr) {
     // edge takes before the abort.
     constexpr bool up = mode & ARM_MODE_4_INC;
     constexpr bool before = ((mode & ARM_MODE_4_BFR) != 0) == up;
-    const uint32_t bottom = origBaseRegVal - 4 * uint32_t(__builtin_popcount(regsList));
+    const unsigned transferCount = __builtin_popcount(regsList);
+    const uint32_t bottom = origBaseRegVal - 4 * transferCount;
     if (!up) ea = bottom;
+
+    if constexpr (armKindIsArm1136(memorySystemKind) && !wasT && !sBit) {
+        if (cpu->arm1136ExactRam && reg != REG_NO_PC &&
+            (!(mode & ARM_MODE_4_WBK) || !(regsList & (1u << reg))) &&
+            cpuPrvArm1136Multiple<isLoad>(cpu, regsList, transferCount, ea + (before ? 4 : 0))) {
+            if (mode & ARM_MODE_4_WBK)
+                cpuPrvSetRegNotPC(cpu, reg, up ? origBaseRegVal + 4 * transferCount : bottom);
+            return;
+        }
+    }
+
+    if constexpr (armKindIsArm926(memorySystemKind) && !wasT && !sBit) {
+        const uint32_t address = ea + (before ? 4 : 0);
+        if (reg != REG_NO_PC && (!(mode & ARM_MODE_4_WBK) || !(regsList & (1u << reg))) &&
+            ((!(regsList & (1u << REG_NO_PC)) && cpuPrvArm926MultipleHit<isLoad>(cpu, regsList, transferCount, address)) ||
+             cpuPrvArm926MultiplePage<isLoad>(cpu, regsList, transferCount, address))) {
+            if (mode & ARM_MODE_4_WBK)
+                cpuPrvSetRegNotPC(cpu, reg, up ? origBaseRegVal + 4 * transferCount : bottom);
+            return;
+        }
+    }
 
     if constexpr (armKindIsArm920(memorySystemKind) && !wasT && !sBit) {
         if (cpu->model == ArmCpuModel::sa1100 && cpuPrvJitBlocks(cpu) && !cpu->nativeCallDepth && !(ea & 3) &&
@@ -1356,8 +1583,7 @@ static void execFn_memop_load_store_multi(struct ArmCpu *cpu, uint32_t instr) {
     if (copySPSR) {
         if (armKindIsArm920(memorySystemKind) || armKindIsArm926(memorySystemKind)) icacheArm920BranchInline(cpu->ic);
         sr = cpu->SPSR;
-        cpuPrvSetPSRlo8<memorySystemKind>(cpu, sr);
-        cpuPrvSetPSRhi8(cpu, sr);
+        cpuPrvRestoreCpsr<memorySystemKind>(cpu, sr);
         cpu->regs[REG_NO_PC] = loadedPc;  // direct write - yes
         if (cpu->T)
             cpu->regs[REG_NO_PC] &= ~1;
@@ -1463,8 +1689,13 @@ static void execFn_peephole_ADC_sdivmod(struct ArmCpu *cpu, uint32_t instr) {
     cpuPrvPeepholeCharge<memorySystemKind>(cpu, instr, before);
 }
 
+template <bool thumb>
+static ExecFn cpuPrvArmv6Decode(uint32_t instr);
+
 template <int memorySystemKind, bool wasT>
 static ExecFn ATTR_EMCC_NOINLINE cpuPrvDecoderArm(uint32_t instr) {
+    if constexpr (armKindIsArm1136(memorySystemKind) && !wasT)
+        if (auto exec = cpuPrvArmv6Decode<false>(instr)) return exec;
     if ((instr >> 28) == 0x0f) {
         // ARMv4 NV: never runs on the ARM710T, so BLX immediate and PLD do nothing there.
         if constexpr (armKindIsArm710(memorySystemKind) && !wasT)
@@ -2205,6 +2436,12 @@ uint32_t cpuDecodeArm(uint32_t instr) {
 
 template <int memorySystemKind>
 uint32_t cpuDecodeThumb(uint16_t instr, uint32_t &translatedInstr) {
+    if constexpr (armKindIsArm1136(memorySystemKind)) {
+        if (auto exec = cpuPrvArmv6Decode<true>(instr)) {
+            translatedInstr = instr;
+            return cpuPrvCompressExecFn(exec);
+        }
+    }
     translatedInstr = table_thumb2arm[instr];
 
     if (translatedInstr) {
@@ -2319,7 +2556,7 @@ static FORCE_INLINE bool cpuPrvArm710FetchRom(ArmCpu* cpu, uint32_t pc, uint32_t
     return cpuPrvArm710FetchRomMiss(cpu, pc, fsr, instr, decoded);
 }
 
-template <bool thumb>
+template <bool thumb, bool unitCost = false>
 static FORCE_INLINE bool cpuPrvArmCacheSlot(struct icache* ic, const icache::Arm920Line& line, uint32_t pc,
                                              uint32_t& instr, uint32_t& decoded) {
     constexpr unsigned size = thumb ? 2 : 4;
@@ -2328,18 +2565,18 @@ static FORCE_INLINE bool cpuPrvArmCacheSlot(struct icache* ic, const icache::Arm
         if (!(line.thumbDecoded & (1u << slot))) return false;
         instr = line.thumbInstr[slot];
         decoded = line.thumbExec[slot];
-        ic->lastCost = line.thumbCost[slot];
+        if constexpr (!unitCost) ic->lastCost = line.thumbCost[slot];
     } else {
         if (!(line.armDecoded & (1u << slot))) return false;
         instr = line.words[slot];
         decoded = line.armExec[slot];
-        ic->lastCost = line.armCost[slot];
+        if constexpr (!unitCost) ic->lastCost = line.armCost[slot];
     }
     return true;
 }
 
 // The decoded hit through the translation memo and the most recent or hinted line. On a miss icacheFetch fills it.
-template <bool arm926 = false, bool thumb = false>
+template <bool arm926 = false, bool thumb = false, bool unitCost = false>
 static FORCE_INLINE bool cpuPrvArm920FetchHit(const struct ArmCpu *cpu, struct icache *ic, uint32_t pc, uint32_t &instr,
                                              uint32_t &decoded, icache::Arm920Line **hitLine = nullptr) {
     if (ic->arm920Prefetched) {
@@ -2380,7 +2617,7 @@ static FORCE_INLINE bool cpuPrvArm920FetchHit(const struct ArmCpu *cpu, struct i
         index = hint;
     }
     auto& line = ic->arm920Lines[set & 7][wayBase + index];
-    if (!cpuPrvArmCacheSlot<thumb>(ic, line, pc, instr, decoded)) return false;
+    if (!cpuPrvArmCacheSlot<thumb, unitCost>(ic, line, pc, instr, decoded)) return false;
     if (hitLine) *hitLine = &line;
     return true;
 }
@@ -2415,12 +2652,446 @@ static uint32_t cpuPrvArm926JitLength(icache::Arm920Line& line, uint32_t pc) {
 
 #endif
 
-template <bool arm926, bool thumb = false, bool fast = false>
+static FORCE_INLINE bool cpuPrvArm926ResidentTransfer(ArmCpu* cpu, uint32_t w) {
+    // Unconditional pre-indexed LDR/STR without writeback, PC operands or patch dispatch.
+    if ((w & 0xfd200000u) != 0xe5000000u) return false;
+    const unsigned base = (w >> 16) & 15;
+    const unsigned data = (w >> 12) & 15;
+    if (base == 15 || data == 15 || (base == 9 && data == 12)) return false;
+    uint32_t offset = w & 4095;
+    if (w & (1u << 25)) {
+        if (offset >= 15) return false;
+        offset = cpu->regs[offset];
+    }
+    const uint32_t va = cpu->regs[base] + ((w & (1u << 23)) ? offset : -offset);
+    const bool byte = (w & (1u << 22)) != 0, load = (w & (1u << 20)) != 0;
+    if (!byte && (va & 3)) return false;
+    auto* cache = cpu->arm920DataCache;
+    const auto* mmu = cpu->memorySystem.mmu;
+    if (!cache->arm926BoardFast || cache->guard.active || !cache->usesLines() ||
+        !(*cpu->cp15ControlWord & 4) || mmu->transTablPA == MMU_DISABLED_TTP)
+        return false;
+    const uint32_t mva = cpuPrvMva(cpu, va);
+    const auto& entry = mmu->tlb[mva >> 12];
+    if (entry.gen != mmu->gen || !entry.c || !mmuArm926Allows(mmu, entry, cpu->privileged, !load)) return false;
+    const auto set = armCacheSet<true>(mva);
+    const auto way = cache->recent[set][0] & 3;
+    auto& line = cache->lines[set & 7][armCacheWayBase<true>(set) + way];
+    if (!line.valid || line.va != (mva & ~31u) || line.bufferable != bool(entry.b)) return false;
+    if (load) {
+        const uint32_t value = line.words[(mva & 31) / 4];
+        cpu->regs[data] = byte ? uint8_t(value >> (8 * (mva & 3))) : value;
+    } else {
+        const auto& ram = cpu->mem->regions[REGION_RAM];
+        // A dirty line keeps the physical address it was filled from.
+        const uint32_t pa = line.pa + (mva & 31);
+        if (!line.bufferable || !cache->ramSupported || !ram.ub || pa < ram.pa ||
+            uint64_t(pa) + (byte ? 1 : 4) > ram.ub) return false;
+        const uint32_t value = cpu->regs[data];
+        if (byte) {
+            const uint8_t low = uint8_t(value);
+            cpuPrvWriteCachedWord<1>(line, mva & 31, &low);
+        } else {
+            cpuPrvWriteCachedWord<4>(line, mva & 31, &value);
+        }
+    }
+    return true;
+}
+
+// Enter with a live code line and an approved, decoded prefix bounded by the remaining clocks.
+template <bool fast = false>
+static bool cpuPrvArm926ExecuteResident(ArmCpu* cpu, const icache::Arm920Line& initial, uint32_t pc, unsigned length,
+                                       uint32_t& acc, uint32_t& done, uint32_t& cycleAcc, uint32_t budget = 0) {
+    const auto* ic = cpu->ic;
+    const auto* mmu = ic->memorySystem.mmu;
+    const auto epoch = ic->epoch;
+    const auto tlb = mmu->tlbWrites;
+    const auto privileged = cpu->privileged;
+    const auto sequence = cpu->exceptionSequence;
+    const auto* active = &initial;
+    for (;;) {
+        const auto& line = *active;
+        const unsigned first = (pc & 31) / 4;
+        const unsigned last = first + length;
+        const unsigned quiet = line.arm926Quiet;
+        unsigned slot = first;
+        for (; slot < last; ++slot, pc += 4) {
+            cpu->regs[REG_NO_PC] = pc + 4;
+            if (quiet & (1u << slot)) {
+                cpuPrvDecompressExecFn(line.armExec[slot])(cpu, line.words[slot]);
+                ++acc;
+                ++done;
+                continue;
+            }
+
+            if constexpr (fast) {
+                const uint32_t w = line.words[slot];
+                if ((w >> 28) != 15 && (w & 0x0e000000) == 0x0a000000) {
+                    ++acc;
+                    ++done;
+                    if (cpuPrvConditionFails(cpu, w)) continue;
+                    cpu->curInstrPC = pc;
+                    if (w & (1u << 24)) cpu->regs[REG_NO_LR] = pc + 4;
+                    const uint32_t target = pc + 8 + uint32_t(int32_t(w << 8) >> 6);
+                    cpuPrvSetPC<ARM_MEMORY_SYSTEM_ARM926EJS>(cpu, target);
+                    break;
+                }
+                if (cpuPrvArm926ResidentTransfer(cpu, w)) {
+                    ++acc;
+                    ++done;
+                    continue;
+                }
+            }
+            cpu->curInstrPC = pc;
+            const uint32_t charged = ++acc;
+            cycleAcc = charged;
+            ++done;
+            cpuPrvDecompressExecFn(line.armExec[slot])(cpu, line.words[slot]);
+            cpuPrvTakeCharge(cpu, acc, cycleAcc);
+            if (cpu->slowPath || cpu->T || cpu->exceptionSequence != sequence) return true;
+            if (acc != charged || ic->epoch != epoch || mmu->tlbWrites != tlb || cpu->privileged != privileged ||
+                ic->arm920Prefetched || ic->arm920ContinuationCount)
+                return false;
+            if (cpu->regs[REG_NO_PC] != pc + 4) break;
+        }
+        if (slot == last) cpu->curInstrPC = pc - 4;
+        cycleAcc = acc;
+        if constexpr (!fast) return false;
+
+        pc = cpu->regs[REG_NO_PC];
+        if (acc >= budget || (pc & 3) || cpu->jitHint.pending || cpu->codeHookCount || cpu->slowPath) return false;
+        // Recheck the translation even for a branch within the line. No fetch or fill on a miss.
+        const uint32_t mva = cpuPrvMva(cpu, pc);
+        const auto& memo = ic->armV4Translation;
+        if (!memo.valid || !memo.cacheable || memo.page != (mva >> 12) || memo.privileged != privileged ||
+            memo.tlbWrites != tlb || memo.permGen != ic->permGen || memo.ttp != mmu->transTablPA ||
+            !ic->arm920Enabled || ic->arm920LeanWord)
+            return false;
+        if (active->base != (mva & ~31u)) {
+            const unsigned set = armCacheSet<true>(mva);
+            const unsigned index = armCacheWayBase<true>(set) + (ic->arm920Recent[set] & 3);
+            if (ic->arm920Tags[set & 7][index] != (mva & ~31u)) return false;
+            active = &ic->arm920Lines[set & 7][index];
+        }
+        const unsigned next = (pc & 31) / 4;
+        const unsigned ready = (active->armDecoded & active->armNote[2]) >> next;
+        if (!(ready & 1)) return false;
+        const uint32_t left = budget - acc;
+        if (next < 3 && left >= 6) {
+            // Every six-word JIT run on this line includes slots 2 through 5.
+            const unsigned bits = active->arm926JitSlots;
+            if (!(bits & (1u << 30)) || (bits & 0x3c) == 0x3c) return false;
+        }
+        length = std::min(unsigned(__builtin_ctz(~ready)), left);
+    }
+}
+
+constexpr uint32_t arm926DelayBranch = 0x8afffffd, arm926EraseBranch = 0x3afffff2;
+
+static FORCE_INLINE uint32_t cpuPrvArm926DelayPasses(ArmCpu* cpu, const icache::Arm920Line& line,
+                                                   uint32_t pc, uint32_t instr, uint32_t clocks) {
+    // SUBS r0,#1; BHI head must both be in this valid cache line.
+    const unsigned slot = (pc & 31) / 4;
+    if (slot >= 7 || instr != 0xe2500001 || line.words[slot + 1] != arm926DelayBranch || cpu->regs[0] <= 2)
+        return 0;
+    const uint32_t passes = std::min(clocks / 2, cpu->regs[0] - 1);
+    if (passes < 2) return 0;
+
+    const auto value = cpu->regs[0] -= passes;
+    cpu->flags = ARM_SR_C | (value & ARM_SR_N) | (value == 0x7fffffffu ? ARM_SR_V : 0);
+    cpu->curInstrPC = pc + 4;
+    return passes * 2;
+}
+
+// A fold may use an ordinary buffered line after proving both the translation
+// and the retained physical range. The newest way needs no replacement update.
+static Arm920DataCache::Line* cpuPrvArm926LoopDataLine(ArmCpu* cpu, uint32_t va, unsigned bytes, bool write) {
+    auto* cache = cpu->arm920DataCache;
+    if (cache->guard.active || !cache->usesLines() || !(*cpu->cp15ControlWord & 4)) return nullptr;
+    const auto* mmu = cpu->memorySystem.mmu;
+    const uint32_t mva = cpuPrvMva(cpu, va);
+    const auto& entry = mmu->tlb[mva >> 12];
+    if (mmu->transTablPA == MMU_DISABLED_TTP || entry.gen != mmu->gen || !entry.c ||
+        !mmuArm926Allows(mmu, entry, cpu->privileged, false))
+        return nullptr;
+    const unsigned set = armCacheSet<true>(mva);
+    const unsigned index = armCacheWayBase<true>(set) + (cache->recent[set][0] & 3);
+    if (cache->tags[set & 7][index] != (mva & ~31u)) return nullptr;
+    auto& line = cache->lines[set & 7][index];
+    if (line.bufferable != bool(entry.b)) return nullptr;
+    if (write) {
+        const auto& ram = cpu->mem->regions[REGION_RAM];
+        const uint32_t pa = line.pa + (mva & 31);
+        if (!entry.b || !mmuArm926Allows(mmu, entry, cpu->privileged, true) ||
+            !cache->ramSupported || !ram.ub || pa < ram.pa || uint64_t(pa) + bytes > ram.ub)
+            return nullptr;
+    }
+    return &line;
+}
+
+template <size_t count>
+static bool cpuPrvArm926LoopCode(ArmCpu* cpu, uint32_t pc, const uint32_t (&words)[count]) {
+    for (unsigned i = 0; i < std::size(words); ++i) {
+        uint32_t word, pa;
+        if (!cpuArm920ExactPeekFetch(cpu, pc + i * 4, &word, &pa) || word != words[i]) return false;
+    }
+    return true;
+}
+
+static FORCE_INLINE uint8_t cpuPrvArm926CachedByte(const Arm920DataCache::Line& line, uint32_t va) {
+    return uint8_t(line.words[(va & 31) / 4] >> ((va & 3) * 8));
+}
+
+// The stock ECC loop shifts one source byte and writes its low bit on each pass.
+static uint32_t cpuPrvArm926EccUnpack(ArmCpu* cpu, uint32_t pc, uint32_t instr, uint32_t clocks) {
+    const unsigned sourceReg = (instr >> 16) & 15, sourceOffset = instr & 4095;
+    const uint32_t remaining = cpu->regs[1], dest = cpu->regs[0];
+    if ((instr & 0xfff0f000) != 0xe5d03000 || (sourceReg != 5 && sourceReg != 6) || sourceOffset > 2 ||
+        remaining < 2 || remaining > 7)
+        return 0;
+    const unsigned count = std::min({clocks / 7, remaining, 32 - (dest & 31)});
+    if (count < 2) return 0;
+    const uint32_t source = cpu->regs[sourceReg] + sourceOffset;
+    auto* from = cpuPrvArm926LoopDataLine(cpu, source, 1, true);
+    auto* to = cpuPrvArm926LoopDataLine(cpu, dest, count, true);
+    if (!from || !to) return 0;
+
+    const uint32_t store = instr & ~((1u << 20) | (1u << 12));
+    const uint32_t code[] = {instr, 0xe2511001, 0xe1a020a3, 0xe2033001, 0xe4c03001, store, 0x5afffff8};
+    if (!cpuPrvArm926LoopCode(cpu, pc, code)) return 0;
+
+    const uint8_t sourceByte = cpuPrvArm926CachedByte(*from, source);
+    for (unsigned i = 0; i < count; ++i) {
+        const uint8_t bit = (sourceByte >> i) & 1;
+        cpuPrvWriteCachedWord<1>(*to, (dest & 31) + i, &bit);
+    }
+    // The final source store runs after every destination store, including on an alias.
+    const uint8_t value = sourceByte >> count;
+    cpuPrvWriteCachedWord<1>(*from, source & 31, &value);
+    cpu->regs[0] = dest + count;
+    cpu->regs[1] = remaining - count;
+    cpu->regs[2] = value;
+    cpu->regs[3] = (sourceByte >> (count - 1)) & 1;
+    cpu->flags = (cpu->flags & 0x0fffffffu) | ARM_SR_C | (remaining == count ? ARM_SR_Z : 0);
+    cpu->curInstrPC = pc + 24;
+    return count * 7;
+}
+
+// The three ECC XOR loops differ only in their stack offsets.
+static uint32_t cpuPrvArm926EccXor(ArmCpu* cpu, uint32_t pc, uint32_t instr, uint32_t clocks) {
+    const uint32_t cursor = cpu->regs[1], end = cpu->regs[0];
+    if ((instr & 0xfffff000) != 0xe5513000 || cursor >= end || end - cursor > 8) return 0;
+    uint32_t second, store, pa;
+    if (!cpuArm920ExactPeekFetch(cpu, pc + 4, &second, &pa) || (second & 0xfffff000) != 0xe5512000 ||
+        !cpuArm920ExactPeekFetch(cpu, pc + 12, &store, &pa) || (store & 0xfffff000) != 0xe5413000)
+        return 0;
+    const uint32_t left = cursor - (instr & 4095), right = cursor - (second & 4095), dest = cursor - (store & 4095);
+    const unsigned count = std::min({clocks / 7, end - cursor, 32 - (left & 31), 32 - (right & 31),
+                                     32 - (dest & 31)});
+    if (count < 2) return 0;
+    const auto* a = cpuPrvArm926LoopDataLine(cpu, left, count, false);
+    const auto* b = cpuPrvArm926LoopDataLine(cpu, right, count, false);
+    auto* out = cpuPrvArm926LoopDataLine(cpu, dest, count, true);
+    if (!a || !b || !out) return 0;
+    const uint32_t code[] = {instr, second, 0xe0233002, store, 0xe2811001, 0xe1510000, 0x9afffff8};
+    if (!cpuPrvArm926LoopCode(cpu, pc, code)) return 0;
+
+    uint8_t value = 0, rhs = 0;
+    for (unsigned i = 0; i < count; ++i) {
+        rhs = cpuPrvArm926CachedByte(*b, right + i);
+        value = cpuPrvArm926CachedByte(*a, left + i) ^ rhs;
+        cpuPrvWriteCachedWord<1>(*out, (dest & 31) + i, &value);
+    }
+    const uint32_t next = cursor + count, diff = next - end;
+    cpu->regs[1] = next;
+    cpu->regs[2] = rhs;
+    cpu->regs[3] = value;
+    cpu->flags = (cpu->flags & 0x0fffffffu) | (diff & ARM_SR_N) | (next == end ? ARM_SR_Z | ARM_SR_C : 0) |
+                 (cpuPrvSignedSubtractionOverflows(next, end, diff) ? ARM_SR_V : 0);
+    cpu->curInstrPC = pc + 24;
+    return count * 7;
+}
+
+// Maemo calibrates its delay against a resident jiffies word. The board
+// already limits this slice to the next event that can change the word.
+static uint32_t cpuPrvArm926JiffyWait(ArmCpu* cpu, uint32_t pc, uint32_t instr, uint32_t clocks) {
+    const uint32_t address = cpu->regs[5];
+    if (instr != 0xe5953000 || clocks < 6 || (address & 3)) return 0;
+    const auto* line = cpuPrvArm926LoopDataLine(cpu, address, 4, false);
+    if (!line || line->words[(address & 31) / 4] != cpu->regs[4]) return 0;
+    constexpr uint32_t code[] = {0xe5953000, 0xe1540003, 0x0afffffc};
+    if (!cpuPrvArm926LoopCode(cpu, pc, code)) return 0;
+
+    cpu->regs[3] = cpu->regs[4];
+    cpu->flags = (cpu->flags & 0x0fffffffu) | ARM_SR_Z | ARM_SR_C;
+    cpu->curInstrPC = pc + 8;
+    return clocks - clocks % 3;
+}
+
+struct Arm926LoopCodeProof {
+    uint32_t pc = UINT32_MAX;
+    uint32_t epoch, permissions, tlbWrites, ttp, pid;
+    bool privileged;
+
+    bool current(const ArmCpu* cpu, uint32_t at) const {
+        const auto* ic = cpu->ic;
+        const auto* mmu = ic->memorySystem.mmu;
+        return pc == at && ic->arm920Enabled && !ic->arm920Prefetched && !ic->arm920ContinuationCount &&
+               !ic->arm920LeanWord && mmu->transTablPA != MMU_DISABLED_TTP && epoch == ic->epoch && permissions == ic->permGen && tlbWrites == mmu->tlbWrites &&
+               ttp == mmu->transTablPA && pid == cpu->pid && privileged == cpu->privileged;
+    }
+
+    void remember(const ArmCpu* cpu, uint32_t at) {
+        const auto* ic = cpu->ic;
+        const auto* mmu = ic->memorySystem.mmu;
+        *this = {at, ic->epoch, ic->permGen, mmu->tlbWrites, mmu->transTablPA, cpu->pid, cpu->privileged};
+    }
+};
+
+// Read whole taken passes of Maemo's erased-block check from the newest D-cache way.
+static uint32_t cpuPrvArm926BlankCheckPasses(ArmCpu* cpu, uint32_t pc, uint32_t instr, uint32_t clocks,
+                                              Arm926LoopCodeProof* proof) {
+    const uint32_t cursor = cpu->regs[1], limit = cpu->regs[5];
+    if (instr != 0xe7993001 || clocks < 12 || cursor >= limit) return 0;
+    const uint32_t va = cpu->regs[9] + cursor;
+    if ((va & 3) || !(*cpu->cp15ControlWord & 4)) return 0;
+    const uint32_t mva = cpuPrvMva(cpu, va);
+    const auto* cache = cpu->arm920DataCache;
+    if (cache->guard.active || !cache->usesLines()) return 0;
+    const unsigned set = armCacheSet<true>(mva), offset = mva & 31;
+    const unsigned way = cache->recent[set][0] & 3;
+    const auto& line = cache->lines[set & 7][armCacheWayBase<true>(set) + way];
+    if (!line.valid || line.va != (mva & ~31u)) return 0;
+    MMUTranslateResult translation;
+    if (!cpuPrvExactTranslate(cpu, mva, translation) || !MMU_TRANSLATE_RESULT_CACHEABLE(translation) ||
+        line.bufferable != bool(MMU_TRANSLATE_RESULT_BUFFERABLE(translation)))
+        return 0;
+
+    const auto limitPasses = std::min({clocks / 6, (32 - offset) / 4, (limit - cursor - 1) / 4});
+    unsigned passes = 0;
+    while (passes < limitPasses && line.words[offset / 4 + passes] == UINT32_MAX) ++passes;
+    if (passes < 2) return 0;
+
+    // LDR/CMN/BEQ read an erased word, skip the error path and reach ADD/CMP/BLO.
+    constexpr unsigned instructionOffsets[] = {0, 4, 8, 40, 44, 48};
+    constexpr uint32_t instructionWords[] = {0xe7993001, 0xe3730001, 0x0a000006, 0xe2811004, 0xe1510005, arm926EraseBranch};
+    if (!proof || !proof->current(cpu, pc)) {
+        for (unsigned i = 0; i < std::size(instructionOffsets); ++i) {
+            uint32_t word, pa;
+            if (!cpuArm920ExactPeekFetch(cpu, pc + instructionOffsets[i], &word, &pa) || word != instructionWords[i])
+                return 0;
+        }
+        if (proof) proof->remember(cpu, pc);
+    }
+
+    const uint32_t next = cursor + passes * 4;
+    const uint32_t diff = next - limit;
+    cpu->regs[1] = next;
+    cpu->regs[3] = UINT32_MAX;
+    cpu->flags = (diff & ARM_SR_N) | (cpuPrvSignedSubtractionOverflows(next, limit, diff) ? ARM_SR_V : 0);
+    cpu->curInstrPC = pc + instructionOffsets[5];
+    return passes * 6;
+}
+
+// Cover successive words of an erased block while keeping every real cache fill.
+static uint32_t cpuPrvArm926BlankBlock(ArmCpu* cpu, uint32_t pc, uint32_t instr, uint32_t clocks,
+                                       Arm926LoopCodeProof& proof, uint32_t& cycleAcc) {
+    const uint32_t start = cpu->regs[1], limit = cpu->regs[5], base = cpu->regs[9];
+    if (instr != 0xe7993001 || clocks < 12 || start >= limit || ((base + start) & 3)) return 0;
+    auto* cache = cpu->arm920DataCache;
+    if (!cache->ramSupported || cache->guard.active || !cache->usesLines() || !(*cpu->cp15ControlWord & 4))
+        return 0;
+
+#ifdef FROND_DYNARMIC
+    if (cpu->jit && (!cache->arm926BoardFast || !cpu->jitLoopOnly || cpu->jitArm926Blocks)) return 0;
+#endif
+    const auto& ram = cpu->mem->regions[REGION_RAM];
+    if (!ram.ub) return 0;
+    auto* mmu = cpu->memorySystem.mmu;
+    uint32_t cursor = start, charged = 0;
+    const uint32_t maxPasses = std::min(clocks / 6, (limit - start - 1) / 4);
+    while ((cursor - start) / 4 < maxPasses) {
+        const uint32_t mva = cpuPrvMva(cpu, base + cursor);
+        const auto& entry = mmu->tlb[mva >> 12];
+        if (mmu->transTablPA == MMU_DISABLED_TTP || entry.gen != mmu->gen || !entry.c ||
+            !mmuArm926Allows(mmu, entry, cpu->privileged, false))
+            break;
+        uint8_t* recent;
+        unsigned way;
+        auto* line = cpuPrvArm926FindLine(cache, mva, recent, way);
+        if (line && line->bufferable != bool(entry.b)) break;
+        if (!charged && !proof.current(cpu, pc)) {
+            constexpr unsigned offsets[] = {0, 4, 8, 40, 44, 48};
+            constexpr uint32_t words[] = {0xe7993001, 0xe3730001, 0x0a000006, 0xe2811004, 0xe1510005, arm926EraseBranch};
+            for (unsigned i = 0; i < std::size(offsets); ++i) {
+                uint32_t word, pa;
+                if (!cpuArm920ExactPeekFetch(cpu, pc + offsets[i], &word, &pa) || word != words[i]) return 0;
+            }
+            proof.remember(cpu, pc);
+        }
+
+        if (!line) {
+            const auto translation = mmuTlbResult(entry, mva);
+            const uint32_t pa = MMU_TRANSLATE_RESULT_PA(translation) & ~31u;
+            if (pa < ram.pa || uint64_t(pa) + 32 > ram.ub) break;
+            const bool roundRobin = *cpu->cp15ControlWord & 0x4000;
+            const unsigned set = armCacheSet<true>(mva);
+            const unsigned victim = (roundRobin ? cache->victim[set] : (cache->random * 1664525u + 1013904223u) >> 24) & 3;
+            const auto& replaced = cache->lines[set & 7][armCacheWayBase<true>(set) + victim];
+            if (replaced.valid && replaced.dirty &&
+                (replaced.pa < ram.pa || uint64_t(replaced.pa) + 32 > ram.ub))
+                break;
+            cache->mem = cpu->mem;
+            cpu->curInstrPC = pc;
+            cpu->regs[REG_NO_PC] = pc + 4;
+            cycleAcc += 1;
+            uint32_t word;
+            const auto read = cache->access<true>(mva, translation, 4, false, &word, true, roundRobin);
+            assert(read == Arm920DataResult::ok);
+            (void)read;
+            if (word != UINT32_MAX || cpu->slowPath) {
+                cpu->regs[1] = cursor;
+                cpu->regs[3] = word;
+                return charged + 1;
+            }
+            --cycleAcc;
+            cpu->regs[REG_NO_PC] = pc;
+            line = cpuPrvArm926FindLine(cache, mva, recent, way);
+            assert(line);
+        }
+        const unsigned offset = (mva & 31) / 4;
+        const unsigned passes = std::min(8 - offset, maxPasses - (cursor - start) / 4);
+        unsigned erased = 0;
+        while (erased < passes && line->words[offset + erased] == UINT32_MAX) ++erased;
+        if (!erased) break;
+        *recent = uint8_t(way);
+        cursor += erased * 4;
+        charged += erased * 6;
+        cycleAcc += erased * 6;
+        const uint32_t diff = cursor - limit;
+        cpu->flags = (diff & ARM_SR_N) | (cpuPrvSignedSubtractionOverflows(cursor, limit, diff) ? ARM_SR_V : 0);
+        if (erased != passes) break;
+    }
+    if (!charged) return 0;
+    cpu->regs[1] = cursor;
+    cpu->regs[3] = UINT32_MAX;
+    cpu->curInstrPC = pc + 48;
+    return charged;
+}
+
+#include "arm926_mixed.h"
+
+template <bool arm926, bool thumb = false, bool fast = false, bool observe = true, bool unitCost = false,
+          bool mixed = false>
 static uint32_t cpuPrvRunExact(ArmCpu *cpu, uint32_t budget, uint32_t count, const uint32_t *stops, uint32_t stopCount,
                                uint32_t rangeStart, uint32_t rangeEnd, ArmExactCheck check, void *context,
-                               ArmExactRun *run) {
+                               ArmExactRun *run, uint32_t delayPc = UINT32_MAX, uint32_t blankCheckPc = UINT32_MAX,
+                               bool loopFolds = false, Arm926MixedState* mixedState = nullptr) {
+    static_assert(!mixed || (arm926 && !thumb && !fast && !observe && unitCost));
+    static_assert(observe || !fast || unitCost);
+    static_assert(!unitCost || (arm926 && !observe));
     run->count = 0;
-    run->stopAfter = false;
+    if constexpr (observe) run->stopAfter = false;
     struct icache *const ic = cpu->ic;
     constexpr auto model = arm926 ? ArmCpuModel::arm926ejs : ArmCpuModel::arm920t;
     if (cpu->model != model || cpu->T != thumb || cpu->leanPage || !budget || !count || ic->arm920Prefetched ||
@@ -2440,39 +3111,97 @@ static uint32_t cpuPrvRunExact(ArmCpu *cpu, uint32_t budget, uint32_t count, con
     constexpr unsigned size = thumb ? 2 : 4;
     uint32_t lineVa = 0, lineEpoch = 0, lineTlb = 0;
     bool linePrivileged = false;
+    Arm926LoopCodeProof blankProof{};
     icache::Arm920Line* recentLine = nullptr;
     const auto* mmu = ic->memorySystem.mmu;
-    if constexpr (arm926) {
+    if constexpr (arm926 && observe) {
         for (uint32_t i = 0; i < stopCount; ++i) stopMask |= uint64_t(1) << ((stops[i] >> 2) & 63);
     }
+    constexpr uint32_t jitMinLength = 6;
 #ifdef FROND_DYNARMIC
     const bool jitOn = fast && cpu->jitLoopOnly && !ic->costOn && !cpu->costMemory;
+#else
+    constexpr bool jitOn = false;
 #endif
-    while (acc < budget && done < count) {
+    while (acc < budget && (unitCost || done < count)) {
         const uint32_t pc = cpu->regs[REG_NO_PC];
-        if constexpr (arm926) {
-            if (pc >= rangeStart && pc < rangeEnd) break;
-        }
-        if (!arm926 || ((stopMask >> ((pc >> 2) & 63)) & 1)) {
-            bool stop = false;
-            for (uint32_t i = 0; i < stopCount; ++i) stop |= stops[i] == pc;
-            if (stop) break;
+        if constexpr (observe) {
+            if constexpr (arm926) {
+                if (pc >= rangeStart && pc < rangeEnd) break;
+            }
+            if (!arm926 || ((stopMask >> ((pc >> 2) & 63)) & 1)) {
+                bool stop = false;
+                for (uint32_t i = 0; i < stopCount; ++i) stop |= stops[i] == pc;
+                if (stop) break;
+            }
         }
         uint32_t instr, decoded;
         icache::Arm920Line *line = nullptr;
+        [[maybe_unused]] bool openedLine = false;
         if constexpr (arm926) {
             // A decoded slot on the same line needs no new lookup while the cache, TLB and privilege still agree.
             if (recentLine && (pc & ~(32u - size)) == lineVa && lineEpoch == ic->epoch &&
                 lineTlb == mmu->tlbWrites && linePrivileged == cpu->privileged &&
-                cpuPrvArmCacheSlot<thumb>(ic, *recentLine, pc, instr, decoded)) {
+                cpuPrvArmCacheSlot<thumb, unitCost>(ic, *recentLine, pc, instr, decoded)) {
                 line = recentLine;
             } else {
-                if (!cpuPrvArm920FetchHit<true, thumb>(cpu, ic, pc, instr, decoded, &line)) break;
+                if (!cpuPrvArm920FetchHit<true, thumb, unitCost>(cpu, ic, pc, instr, decoded, &line)) {
+                    if constexpr (!unitCost) break;
+                    if (!icacheArm926FetchHeld(ic, pc, thumb, cpu->privileged, &instr, &decoded, &line)) break;
+                }
+                openedLine = true;
                 recentLine = line;
                 lineVa = pc & ~31u;
                 lineEpoch = ic->epoch;
                 lineTlb = mmu->tlbWrites;
                 linePrivileged = cpu->privileged;
+#ifdef FROND_DYNARMIC
+                if constexpr (mixed) {
+                    constexpr unsigned minimumRun = 24;
+                    constexpr unsigned probeWords = 3;
+                    const unsigned slot = (pc & 31) / 4;
+                    const unsigned left = budget - acc;
+                    if (left >= minimumRun && slot + probeWords <= 8 && !cpu->jitHint.pending && !cpu->codeHookCount) {
+                        const uint32_t key = pc >> 2;
+                        auto& entry = mixedState->entries[(key ^ (key >> 12)) & 1023];
+                        const uint32_t word = line->words[slot];
+                        if (entry.pc != pc || entry.word != word) entry = {pc, word, 0};
+
+                        if (entry.skip) {
+                            --entry.skip;
+                        } else if (const bool cacheRuns = cpuArm926JitCacheRuns();
+                                   cpuArm926JitBlockWord(word, cacheRuns) &&
+                                   cpuArm926JitBlockWord(line->words[slot + 1], cacheRuns) &&
+                                   cpuArm926JitBlockWord(line->words[slot + 2], cacheRuns)) {
+                            ++mixedState->attempts;
+                            const auto clocks = cpuArm926RunOpenedBlocks(cpu, left);
+                            if (clocks < minimumRun) entry.skip = 15;
+                            if (clocks) {
+                                mixedState->translated += clocks;
+                                cycleAcc = acc += clocks;
+                                done += clocks;
+                                recentLine = nullptr;
+                                if (cpu->slowPath || cpu->T || cpu->exceptionSequence != sequence) break;
+                                continue;
+                            }
+                        } else {
+                            entry.skip = 15;
+                        }
+                    }
+                }
+#endif
+                if constexpr (unitCost && !thumb && !fast) {
+                    const unsigned slot = (pc & 31) / 4;
+                    const unsigned ready = (line->armDecoded & line->armNote[2]) >> slot;
+                    const unsigned length = std::min(unsigned(__builtin_ctz(~ready)), budget - acc);
+                    if (length >= 2 && !cpu->jitHint.pending && !cpu->codeHookCount) {
+                        if (!done)
+                            cpuClearSlowPath(cpu, SLOW_PATH_REASON_INSTRUCTION_SET_CHANGE | SLOW_PATH_REASON_RESCHEDULE |
+                                                      SLOW_PATH_REASON_PACE_SYSCALL_BREAK | SLOW_PATH_REASON_INJECTED_CALL_DONE);
+                        if (cpuPrvArm926ExecuteResident(cpu, *line, pc, length, acc, done, cycleAcc)) break;
+                        continue;
+                    }
+                }
             }
         } else if (!cpuPrvArm920FetchHit(cpu, ic, pc, instr, decoded, &line) &&
                    !icacheArm920FetchHeld(ic, pc, cpu->privileged, &instr, &decoded, &line)) {
@@ -2480,13 +3209,12 @@ static uint32_t cpuPrvRunExact(ArmCpu *cpu, uint32_t budget, uint32_t count, con
         }
 #ifdef FROND_DYNARMIC
         if constexpr (fast) {
-            constexpr uint32_t minLength = 6;
             const auto left = std::min(budget - acc, count - done);
-            if (jitOn && left >= minLength && ((pc & 31) + minLength * size <= 32) && !cpu->jitHint.pending) {
+            if (jitOn && left >= jitMinLength && ((pc & 31) + jitMinLength * size <= 32) && !cpu->jitHint.pending) {
                 const auto length = cpuPrvArm926JitLength<thumb>(*line, pc);
                 // Dynarmic may finish a whole block at a deadline. Admit only
                 // complete straight-line runs that fit before every boundary.
-                if (length >= minLength && length <= left) {
+                if (length >= jitMinLength && length <= left) {
                     const auto end = uint64_t(pc) + length * size;
                     bool blocked = rangeStart < rangeEnd && pc < rangeEnd && rangeStart < end;
                     for (uint32_t i = 0; i < stopCount; ++i) blocked |= pc <= stops[i] && stops[i] < end;
@@ -2507,13 +3235,17 @@ static uint32_t cpuPrvRunExact(ArmCpu *cpu, uint32_t budget, uint32_t count, con
                         if (clocks) {
                             cpu->flags = cpsr & 0xf0000000u;
                             cpu->Q = (cpsr & ARM_SR_Q) != 0;
-                            run->pc = cpu->curInstrPC = pc + (clocks - 1) * size;
-                            const uint32_t word = line->words[(run->pc & 31) / 4];
-                            run->instr = thumb ? uint16_t(word >> ((run->pc & 2) * 8)) : word;
-                            run->flags = before;
-                            run->accBefore = acc + clocks - 1;
+                            cpu->curInstrPC = pc + (clocks - 1) * size;
+                            if constexpr (observe) {
+                                run->pc = cpu->curInstrPC;
+                                const uint32_t word = line->words[(run->pc & 31) / 4];
+                                run->instr = thumb ? uint16_t(word >> ((run->pc & 2) * 8)) : word;
+                                run->flags = before;
+                                run->accBefore = acc + clocks - 1;
+                            }
                             cycleAcc = acc += clocks;
-                            run->count = done += clocks;
+                            done += clocks;
+                            if constexpr (observe) run->count = done;
                             continue;
                         }
                     }
@@ -2521,33 +3253,118 @@ static uint32_t cpuPrvRunExact(ArmCpu *cpu, uint32_t budget, uint32_t count, con
             }
         }
 #endif
+        if constexpr (unitCost && fast && !thumb) {
+            // A resident span must not pass a slot that can start the existing six-instruction JIT run.
+            constexpr unsigned firstShortSlot = 32 / size - jitMinLength + 1;
+            const unsigned slot = (pc & 31) / size;
+            const uint32_t left = budget - acc;
+            // The current JIT attempt declined. Only later slots with a complete
+            // six-word run need their own dispatch before the next line.
+            const unsigned bits = line->arm926JitSlots;
+            constexpr unsigned runMask = (1u << jitMinLength) - 1;
+            static_assert(firstShortSlot == 3);
+            const bool laterJit = jitOn && left > jitMinLength &&
+                ((slot == 0 && ((bits >> 1) & runMask) == runMask) ||
+                 (slot < 2 && left >= jitMinLength + 2 - slot && ((bits >> 2) & runMask) == runMask));
+            if ((openedLine || slot == firstShortSlot) && !laterJit) {
+                const unsigned ready = (line->armDecoded & line->armNote[2]) >> slot;
+                const unsigned length = std::min(unsigned(__builtin_ctz(~ready)), left);
+                if (length >= 2 && !cpu->jitHint.pending && !cpu->codeHookCount) {
+                    if (!done)
+                        cpuClearSlowPath(cpu, SLOW_PATH_REASON_INSTRUCTION_SET_CHANGE | SLOW_PATH_REASON_RESCHEDULE |
+                                                  SLOW_PATH_REASON_PACE_SYSCALL_BREAK | SLOW_PATH_REASON_INJECTED_CALL_DONE);
+                    if (cpuPrvArm926ExecuteResident<true>(cpu, *line, pc, length, acc, done, cycleAcc, budget)) break;
+                    recentLine = nullptr;
+                    continue;
+                }
+            }
+        }
         if constexpr (thumb) {
             const auto half = uint16_t(line->words[(pc & 31) / 4] >> ((pc & 2) * 8));
             if ((half & 0xff00) == 0xdf00) break;  // SWI runs in the single step path.
         } else {
             const uint8_t bit = uint8_t(1u << ((pc & 31) / 4));
-            if (!(line->armNote[2] & bit) && !check(context, instr, line->armNote, bit)) break;
+            if (!(line->armNote[2] & bit)) {
+                if (!check(context, instr, line->armNote, bit)) break;
+                if constexpr (arm926 && (!observe || fast)) {
+                    const bool delay = pc == delayPc;
+                    const bool blank = pc == blankCheckPc;
+                    const bool canFold = loopFolds && !cpu->costMemory && !cpu->codeHookCount &&
+                                         (!fast || (unitCost && cpu->arm920DataCache->arm926BoardFast));
+                    const bool ecc = canFold && pc >= 0xc015c7c0 && pc <= 0xc015c8e0 &&
+                        (pc == 0xc015c7c0 || pc == 0xc015c7e4 || pc == 0xc015c808 || pc == 0xc015c82c ||
+                         pc == 0xc015c850 || pc == 0xc015c874 || pc == 0xc015c898 || pc == 0xc015c8bc ||
+                         pc == 0xc015c8e0);
+                    const bool jiffyWait = canFold && (pc == 0xc001f7b8 || pc == 0xc001f810);
+                    if (delay || blank || ecc || jiffyWait) {
+                        // Recheck only the recognised loop head each time it is reached.
+                        line->armNote[2] &= uint8_t(~bit);
+                        if (!ic->costOn && !cpu->jitHint.pending &&
+                            (!observe || (!stopCount && rangeStart == rangeEnd && !run->stopAfter))) {
+                            const uint32_t left = unitCost ? budget - acc : std::min(budget - acc, count - done);
+                            uint32_t passed;
+                            if (delay) {
+                                passed = cpuPrvArm926DelayPasses(cpu, *line, pc, instr, left);
+                            } else if (blank) {
+                                if (canFold && cpu->arm920DataCache->arm926ResidentRead && (done || !cpu->slowPath))
+                                    passed = cpuPrvArm926BlankBlock(cpu, pc, instr, left, blankProof, cycleAcc);
+                                else
+                                    passed = cpuPrvArm926BlankCheckPasses(cpu, pc, instr, left,
+                                                                        canFold ? &blankProof : nullptr);
+                            } else if (jiffyWait) {
+                                passed = cpuPrvArm926JiffyWait(cpu, pc, instr, left);
+                            } else {
+                                passed = pc < 0xc015c898 ? cpuPrvArm926EccUnpack(cpu, pc, instr, left)
+                                                         : cpuPrvArm926EccXor(cpu, pc, instr, left);
+                            }
+                            if (passed) {
+                                if (!done)
+                                    cpuClearSlowPath(cpu, SLOW_PATH_REASON_INSTRUCTION_SET_CHANGE |
+                                                              SLOW_PATH_REASON_RESCHEDULE |
+                                                              SLOW_PATH_REASON_PACE_SYSCALL_BREAK |
+                                                              SLOW_PATH_REASON_INJECTED_CALL_DONE);
+                                cycleAcc = acc += passed;
+                                done += passed;
+                                if constexpr (observe) {
+                                    run->pc = cpu->curInstrPC;
+                                    run->instr = delay ? arm926DelayBranch : arm926EraseBranch;
+                                    run->flags = cpuPrvMaterializeCPSR(cpu);
+                                    run->accBefore = acc - 1;
+                                    run->count = done;
+                                }
+                                if (canFold && cpu->slowPath) break;
+                                continue;
+                            }
+                        }
+                    }
+                }
+            }
         }
         if (!done)
             cpuPrvClearSlowPath(cpu, SLOW_PATH_REASON_INSTRUCTION_SET_CHANGE | SLOW_PATH_REASON_RESCHEDULE |
                                       SLOW_PATH_REASON_PACE_SYSCALL_BREAK | SLOW_PATH_REASON_INJECTED_CALL_DONE);
-        run->pc = pc;
-        run->instr = instr;
-        if constexpr (arm926)
-            run->flags = cpu->flags | (cpu->Q ? ARM_SR_Q : 0) | (cpu->I ? ARM_SR_I : 0) |
-                         (cpu->F ? ARM_SR_F : 0) | (thumb ? ARM_SR_T : 0) | cpu->M;
-        else
-            run->flags = cpu->flags;
-        run->accBefore = acc;
+        if constexpr (observe) {
+            run->pc = pc;
+            run->instr = instr;
+            if constexpr (arm926)
+                run->flags = cpu->flags | (cpu->Q ? ARM_SR_Q : 0) | (cpu->I ? ARM_SR_I : 0) |
+                             (cpu->F ? ARM_SR_F : 0) | (thumb ? ARM_SR_T : 0) | cpu->M;
+            else
+                run->flags = cpu->flags;
+            run->accBefore = acc;
+        }
         cpu->curInstrPC = pc;
-        acc += cpuPrvSlotCharge(cpu, ic->lastCost);
+        if constexpr (unitCost) ++acc;
+        else acc += cpuPrvSlotCharge(cpu, ic->lastCost);
         cycleAcc = acc;
         cpu->regs[REG_NO_PC] = pc + size;
         cpuPrvDecompressExecFn(decoded)(cpu, instr);
         cpuPrvTakeCharge(cpu, acc, cycleAcc);
-        run->count = ++done;
-        if (cpu->slowPath || run->stopAfter || cpu->T != thumb || cpu->exceptionSequence != sequence) break;
+        ++done;
+        if constexpr (observe) run->count = done;
+        if (cpu->slowPath || (observe && run->stopAfter) || cpu->T != thumb || cpu->exceptionSequence != sequence) break;
     }
+    if constexpr (!observe) run->count = done;
     // As cpuPrvEndBatch.
     acc += cpu->jitHint.pending;
     cpu->jitHint.pending = 0;
@@ -2780,7 +3597,7 @@ static bool cpuPrvSa1100SectorCopy(ArmCpu* cpu, uint32_t cycles, uint32_t& acc, 
 // decoded. Per instruction it keeps the general loop's order: curInstrPC and the cycle
 // count, then the PC, the execFn and the slow path check.
 // ARMv4T uses its own fetch paths, including the ARM710A Fast ROM shortcut.
-template <int memorySystemKind, int size, bool fastRom = false, bool strongArm = false, bool follow = false>
+template <int memorySystemKind, int size, bool fastRom = false, bool strongArm = false, bool follow = false, bool oneClock = false>
 ATTR_EMCC_NOINLINE static uint32_t cpuCycleLine(struct ArmCpu *cpu, uint32_t cycles) {
     constexpr bool alwaysFetch = armKindIsV4T(memorySystemKind) || armKindIsArm926(memorySystemKind);
     uint32_t cycleAcc = 0;
@@ -2789,6 +3606,13 @@ ATTR_EMCC_NOINLINE static uint32_t cpuCycleLine(struct ArmCpu *cpu, uint32_t cyc
     struct icache *const ic = cpu->ic;
     constexpr uint32_t kind = size == 4 ? DECODED_BITS_ARM : DECODED_BITS_THUMB;
     constexpr uint32_t lineSize = 1u << CACHE_LINE_WIDTH_BITS;
+
+    uint32_t crcDecode = 0;
+    if constexpr (armKindIsArm1136(memorySystemKind) && size == 4 && oneClock) {
+        static const auto decode = cpuPrvCompressExecFn(
+            cpuPrvDecoderArm<memorySystemKind, false>(arm1136CrcWords.front()));
+        crcDecode = (decode << DECODED_BITS_SHIFT) | DECODED_BITS_ARM;
+    }
 
     while (acc < cycles) {
         uint32_t pc = cpu->regs[REG_NO_PC];
@@ -2894,23 +3718,51 @@ ATTR_EMCC_NOINLINE static uint32_t cpuCycleLine(struct ArmCpu *cpu, uint32_t cyc
             continue;
         }
 
+        if constexpr (armKindIsArm1136(memorySystemKind) && size == 4 && oneClock) {
+            if (cached == crcDecode && pc == mva && cycles - acc >= arm1136CrcWords.size()) {
+                uint32_t instruction;
+                std::memcpy(&instruction, line->data + offset, sizeof(instruction));
+                if (instruction == arm1136CrcWords.front() &&
+                    !patchDispatchTailpatchPending(cpu->patchDispatch)) {
+                    auto cpsr = cpuPrvMaterializeCPSR(cpu);
+                    if (const auto ran = cpuArm1136Crc(cpu, cpu->regs, cpsr, cycles - acc)) {
+                        cpu->flags = cpsr & 0xf0000000u;
+                        cpu->curInstrPC = pc + (arm1136CrcWords.size() - 1) * 4;
+                        acc += ran;
+                        cycleAcc = acc;
+                        continue;
+                    }
+                }
+            }
+        }
+
         const uint32_t epoch = ic->epoch;
         for (;;) {
             uint32_t instr;
             if constexpr (size == 4) std::memcpy(&instr, line->data + offset, sizeof(instr));
             else instr = line->translatedThumbInstructions[offset >> 1];
-            acc += cpuPrvSlotCharge<strongArm>(cpu, line->cost[offset >> 1]);
+            if constexpr (oneClock) ++acc;
+            else acc += cpuPrvSlotCharge<strongArm>(cpu, line->cost[offset >> 1]);
             cycleAcc = acc;
             cpu->regs[REG_NO_PC] = pc + size;
             cpuPrvDecompressExecFn(int32_t(cached) >> DECODED_BITS_SHIFT)(cpu, instr);
             cpuPrvTakeCharge(cpu, acc, cycleAcc);
             if (cpu->slowPath) return acc;
 
-            pc += size;
-            offset += size;
-            if (cpu->regs[REG_NO_PC] != pc || offset == lineSize || ic->epoch != epoch ||
-                acc >= cycles)
-                break;
+            if constexpr (oneClock) {
+                const uint32_t nextPc = cpu->regs[REG_NO_PC];
+                if (((nextPc ^ pc) >= lineSize) || (nextPc & (size - 1)) ||
+                    ic->epoch != epoch || acc >= cycles)
+                    break;
+                pc = nextPc;
+                offset = calculateLineIndex(nextPc);
+            } else {
+                pc += size;
+                offset += size;
+                if (cpu->regs[REG_NO_PC] != pc || offset == lineSize || ic->epoch != epoch ||
+                    acc >= cycles)
+                    break;
+            }
             cached = line->decoded[offset >> 1];
             if ((cached & DECODED_BITS) != kind) break;
 
@@ -3085,7 +3937,8 @@ ATTR_EMCC_NOINLINE static uint32_t cpuCycleArm(struct ArmCpu *cpu, uint32_t cycl
 // memorySystemKind is cpuInterpreterKind(cpu), picked by the caller when it made the CPU.
 template <int memorySystemKind, bool injected>
 static FORCE_INLINE uint32_t cpuPrvCycleBody(struct ArmCpu *cpu, uint32_t cycles) {
-    if ((armKindIsArm920(memorySystemKind) || armKindIsArm926(memorySystemKind)) && cpu->arm920Waiting) return 0;
+    if ((armKindIsArm920(memorySystemKind) || armKindIsArm926(memorySystemKind) ||
+         armKindIsArm1136(memorySystemKind)) && cpu->arm920Waiting) return 0;
     if (cpuPrvInterruptDue(cpu)) cpuProcessPendingInterrupts(cpu);
 
     if (cpu->memorySystemKind == ARM_MEMORY_SYSTEM_MMU) {
@@ -3106,13 +3959,19 @@ static FORCE_INLINE uint32_t cpuPrvCycleBody(struct ArmCpu *cpu, uint32_t cycles
 
     // nativePc is only set by RunToNativePc around a whole run, so it holds for this batch.
 #ifdef FROND_DYNARMIC
-    if (armMemorySystemOf(memorySystemKind) == ARM_MEMORY_SYSTEM_MMU && cpu->jit && !cpu->jitLoopOnly && !injected && !cpu->debugStub &&
-        (!cpu->nativePc[0] || cpu->jitNativePcBreak) && !cpu->slowPath) {
-        if (cycles > cpu->pxa310JitPolicy.shortBudget && !cpu->pxa310InterpreterSlices &&
-            cpu->costClock >= cpu->pxa310InterpretUntil)
-            return cpuPrvCycleJit<memorySystemKind>(cpu, cycles);
-        if (cpu->pxa310InterpreterSlices) --cpu->pxa310InterpreterSlices;
-        cpu->jitResume = false;
+    if constexpr (armKindIsArm1136(memorySystemKind)) {
+        if (!injected && cpu->jit && !cpu->debugStub && !cpu->nativePc[0] && !cpu->nativeCallDepth &&
+            !cpu->codeHookCount && !cpu->earlyAudioHook && !cpu->slowPath)
+            return cpuPrvCycleArm1136Jit(cpu, cycles);
+    } else {
+        if (armMemorySystemOf(memorySystemKind) == ARM_MEMORY_SYSTEM_MMU && cpu->jit && !cpu->jitLoopOnly &&
+            !injected && !cpu->debugStub && (!cpu->nativePc[0] || cpu->jitNativePcBreak) && !cpu->slowPath) {
+            if (cycles > cpu->pxa310JitPolicy.shortBudget && !cpu->pxa310InterpreterSlices &&
+                cpu->costClock >= cpu->pxa310InterpretUntil)
+                return cpuPrvCycleJit<memorySystemKind>(cpu, cycles);
+            if (cpu->pxa310InterpreterSlices) --cpu->pxa310InterpreterSlices;
+            cpu->jitResume = false;
+        }
     }
 #endif
     if (!injected && !cpu->debugStub && !cpu->nativePc[0]) {
@@ -3124,6 +3983,17 @@ static FORCE_INLINE uint32_t cpuPrvCycleBody(struct ArmCpu *cpu, uint32_t cycles
             if (cpu->model == ArmCpuModel::sa1100) {
                 if (cpuPrvJitBlocks(cpu)) return cpuCycleLine<memorySystemKind, 4, false, true, true>(cpu, cycles);
                 return cpuCycleLine<memorySystemKind, 4, false, true>(cpu, cycles);
+            }
+        }
+        if constexpr (armKindIsArm1136(memorySystemKind)) {
+            if (cpu->arm1136ExactOptimisations && !cpu->T && !cpu->ic->costOn && !cpu->costMemory &&
+                !cpu->codeHookCount && !cpu->earlyAudioHook && !cpu->nativeCallDepth &&
+                !cpu->exactStopCount && !cpu->jitHint.pending && !cpu->slowPath &&
+                !(cpu->waitingIrqs && !cpu->I) && !(cpu->waitingFiqs && !cpu->F)) {
+                cpu->arm1136ExactRam = true;
+                const auto ran = cpuCycleLine<memorySystemKind, 4, false, false, false, true>(cpu, cycles);
+                cpu->arm1136ExactRam = false;
+                return ran;
             }
         }
         return cpu->T ? cpuCycleLine<memorySystemKind, 2>(cpu, cycles) : cpuCycleLine<memorySystemKind, 4>(cpu, cycles);

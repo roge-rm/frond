@@ -7,6 +7,7 @@
 #include <cstring>
 
 #include "../cputil.h"
+#include "CardBacking.h"
 #include "machine_state_archive.h"
 #include "memory_buffer.h"
 #include "sd_log_limit.h"
@@ -38,6 +39,7 @@ enum State : uint8_t {  // matches and must match SD spec (v2 spec page 67 has t
 struct VSD {
     SdSectorR secR;
     SdSectorW secW;
+    CardBacking* backing;
     uint32_t nSec;
     enum State state;
     uint8_t busyCount;
@@ -47,6 +49,7 @@ struct VSD {
     bool hcCard;
     bool supportsLegacyMmc;
     bool legacyMmc;
+    bool switchStatus;
     bool writeProtected;  // The host card descriptor owns this switch.
     bool acmdShift;
     bool reportAcmdNext;
@@ -101,6 +104,14 @@ struct VSD {
         state = static_cast<State>(state8);
     }
 };
+
+static bool readSector(VSD* card, uint32_t sector, void* data) {
+    return card->backing ? card->backing->Read(uint64_t(sector) * 512, 512, data) : card->secR(sector, data);
+}
+
+static bool writeSector(VSD* card, uint32_t sector, const void* data) {
+    return card->backing ? card->backing->Write(uint64_t(sector) * 512, 512, data) : card->secW(sector, data);
+}
 
 bool vsdIsCardBusy(struct VSD *vsd) {
     if (!vsd->busyCount) return false;
@@ -401,13 +412,23 @@ enum SdReplyType vsdCommand(struct VSD *vsd, uint8_t cmd, uint32_t param,
                     vsd->wideBus = (param & 3) == 2;
                     replTyp = vsdPrepareR1resp(vsd, cmd, reply, 0, 0);
                 }
-            } else {
-                if (vsd->state != StateTran)
-                    replTyp = vsdRejectCmd(vsd, cmd, param, reply, InvalidInCurrentState, wasAcmd);
-                else {
-                    // Function switching is not modelled. Decline it without terminating the emulator.
-                    replTyp = vsdPrepareR1resp(vsd, cmd, reply, 0, 1u << 22);
+            } else if (vsd->state != StateTran) {
+                replTyp = vsdRejectCmd(vsd, cmd, param, reply, InvalidInCurrentState, wasAcmd);
+            } else if (vsd->switchStatus && !vsd->legacyMmc) {
+                memset(vsd->curBuf, 0, sizeof(vsd->curBuf));
+                vsd->curBuf[1] = 100;  // Maximum current, in mA.
+                for (unsigned group = 0; group < 6; ++group) {
+                    vsd->curBuf[13 - group * 2] = 1;  // Only function zero is supported.
+                    const unsigned requested = (param >> (4 * group)) & 15;
+                    if (requested && requested != 15)
+                        vsd->curBuf[16 - group / 2] |= 15u << (4 * (group & 1));
                 }
+                vsd->curBufLen = 64;
+                vsd->bufIsData = false;
+                vsd->state = StateData;
+                replTyp = vsdPrepareR1resp(vsd, cmd, reply, 0, 0);
+            } else {
+                replTyp = vsdPrepareR1resp(vsd, cmd, reply, 0, 1u << 22);
             }
             break;
 
@@ -619,7 +640,7 @@ enum SdReplyType vsdCommand(struct VSD *vsd, uint8_t cmd, uint32_t param,
                 memset(zero, 0, sizeof(zero));
                 if (last >= vsd->nSec) last = vsd->nSec - 1;
                 for (sec = vsd->eraseStart; ok && sec <= last && sec < vsd->nSec; sec++)
-                    ok = vsd->secW(sec, zero);
+                    ok = writeSector(vsd, sec, zero);
                 vsd->eraseHaveStart = vsd->eraseHaveEnd = false;
                 replTyp = vsdPrepareR1resp(vsd, cmd, reply, 0, ok ? 0 : 1UL << 19);
             }
@@ -771,7 +792,7 @@ enum SdDataReplyType vsdDataXferBlockToCard(struct VSD *vsd, const void *data, u
     // fprintf(stderr, "host to card xfer: %u bytes for sec %u\n", blockSz, vsd->curSec);
 
     if (vsd->bufIsData) {
-        if (vsd->writeProtected || !vsd->secW(vsd->curSec, data)) {
+        if (vsd->writeProtected || !writeSector(vsd, vsd->curSec, data)) {
             fprintf(stderr, "failed to write SD backing store sec %lu\n",
                     (unsigned long)vsd->curSec);
             // A failed single block ends the command; a multiple block one waits for CMD12.
@@ -806,7 +827,7 @@ enum SdDataReplyType vsdDataXferBlockFromCard(struct VSD *vsd, void *data, uint3
     }
 
     if (vsd->bufIsData) {
-        if (!vsd->secR(vsd->curSec, data)) {
+        if (!readSector(vsd, vsd->curSec, data)) {
             fprintf(stderr, "failed to read SD backing store sec %lu\n",
                     (unsigned long)vsd->curSec);
             // A failed single block ends the command; a multiple block one waits for CMD12.
@@ -848,6 +869,14 @@ struct VSD *vsdInit(SdSectorR sR, SdSectorW sW, uint32_t nSec, bool supportsLega
     return vsd;
 }
 
+VSD* vsdInit(CardBacking& backing, bool supportsLegacyMmc) {
+    const uint64_t bytes = backing.Size();
+    if (!bytes || bytes % 512 || bytes / 512 > UINT32_MAX) return nullptr;
+    auto* card = vsdInit(nullptr, nullptr, bytes / 512, supportsLegacyMmc);
+    if (card) card->backing = &backing;
+    return card;
+}
+
 void vsdReset(struct VSD *vsd, uint32_t nSec) {
     vsd->nSec = nSec;
     vsd->hcCard = !vsd->legacyMmc && nSec > 4194304;
@@ -855,6 +884,8 @@ void vsdReset(struct VSD *vsd, uint32_t nSec) {
 
     vsdCardReset(vsd);
 }
+
+void vsdEnableSwitchStatus(VSD* vsd) { vsd->switchStatus = true; }
 
 void vsdSetWriteProtect(struct VSD *vsd, bool on) { vsd->writeProtected = on; }
 

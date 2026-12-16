@@ -191,6 +191,15 @@ class ChunkCrcs {
             n -= take;
         }
     }
+    bool addAlignedZeroChunk(size_t bytes) {
+        if (filled_ || bytes != chunkBytes) return false;
+        static const uint32_t zero = [] {
+            const std::vector<uint8_t> empty(chunkBytes);
+            return crc32(empty.data(), empty.size());
+        }();
+        table_.push_back(zero);
+        return true;
+    }
     const std::vector<uint32_t>& table() const { return table_; }
 
    private:

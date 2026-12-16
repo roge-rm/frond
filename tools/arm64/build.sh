@@ -6,6 +6,8 @@ cd /src
 JOBS=${JOBS:-10}
 TRIPLE=aarch64-linux-gnu
 export PKG_CONFIG_LIBDIR=/usr/lib/$TRIPLE/pkgconfig:/usr/share/pkgconfig
+export FROND_MAEMO_CODECS=1 MAEMO_CODEC_ROOT=/src/build/arm64/maemo-codecs
+export MAEMO_CODEC_CC=$TRIPLE-gcc MAEMO_CODEC_CXX=$TRIPLE-g++
 SDL_CFLAGS=$(pkg-config --cflags sdl2)
 SDL_LIBS=$(pkg-config --libs sdl2)
 TOOLS="CC_NATIVE=$TRIPLE-gcc CXX_NATIVE=$TRIPLE-g++ LD_NATIVE=$TRIPLE-g++ AR_NATIVE=$TRIPLE-ar RANLIB_NATIVE=$TRIPLE-ranlib"
@@ -56,6 +58,7 @@ rm -rf $PHONE && mkdir -p $PHONE/emulator
 cp $BLUEZ/emulator/bthost.c $PHONE/emulator/bthost.c
 patch --batch -p1 -d $PHONE -i /src/tools/bluez-bthost-config.patch
 patch --batch -p1 -d $PHONE -i /src/tools/bluez-bthost-stream.patch
+patch --batch -p1 -d $PHONE -i /src/tools/bluez-bthost-msc.patch
 SLIRP=$(pkg-config --cflags --libs slirp)
 $TRIPLE-gcc -std=gnu11 -O2 -DHAVE_CONFIG_H -I$BT -I$BLUEZ -I$BLUEZ/emulator -Itools -c $PHONE/emulator/bthost.c -o $PHONE/bthost.o
 $TRIPLE-gcc -std=gnu11 -O2 -DHAVE_CONFIG_H -I$BT -I$BLUEZ -I$BLUEZ/emulator -Itools -c tools/bluetooth-opp-peer.c -o $PHONE/peer.o

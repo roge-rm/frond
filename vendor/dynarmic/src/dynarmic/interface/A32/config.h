@@ -14,6 +14,7 @@
 
 #include "dynarmic/frontend/A32/translate/translate_callbacks.h"
 #include "dynarmic/interface/A32/arch_version.h"
+#include "dynarmic/interface/A32/frond_cache.h"
 #include "dynarmic/interface/optimization_flags.h"
 
 namespace Dynarmic {
@@ -125,6 +126,11 @@ struct UserCallbacks : public TranslateCallbacks {
 
     // The block stopped before running any instructions on a guarded code page.
     virtual void FrondPageGuardExit(VAddr /*page_address*/) {}
+    // A validated instruction-line entry may resume after its guard misses.
+    virtual bool FrondInstructionLineMiss(VAddr address) {
+        FrondPageGuardExit(address);
+        return false;
+    }
 
     // This callback is called whenever a SVC instruction is executed.
     virtual void CallSVC(std::uint32_t swi) = 0;
@@ -232,6 +238,26 @@ struct UserConfig {
         if (!frond_page_guard || !tag)
             return nullptr;
         return frond_page_guard + (tag >> std::countr_zero(frond_page_guard_fpscr)) * (frond_page_guard_end >> 12);
+    }
+
+    /// Frond: ARM926 translations run only while their I-cache line is resident and validated.
+    /// The line tag includes a valid bit. Each block and checked entry stays within one line.
+    static constexpr size_t frond_instruction_lines = 1 << 16;
+    const std::uint32_t* frond_instruction_line_guard = nullptr;
+    // ARM926 Fast reads use only previously validated model data or primary RAM.
+    const FrondArm926ReadLine* frond_arm926_read_lines = nullptr;
+    const FrondArm926ReadLine* frond_arm926_write_lines = nullptr;
+
+    static constexpr size_t FrondInstructionLineIndex(std::uint32_t pc) {
+        return ((pc >> 5) * 0x9e3779b1u) >> 16;
+    }
+    static constexpr std::uint32_t FrondInstructionLineTag(std::uint32_t pc) {
+        return (pc & ~31u) | 1;
+    }
+    const std::uint32_t* FrondInstructionLineGuard(std::uint32_t pc) const {
+        return frond_instruction_line_guard
+                 ? frond_instruction_line_guard + FrondInstructionLineIndex(pc)
+                 : nullptr;
     }
 
     /// Frond: shared high code. Blocks at or above frond_shared_from (a power of two, 0 for off) are kept under

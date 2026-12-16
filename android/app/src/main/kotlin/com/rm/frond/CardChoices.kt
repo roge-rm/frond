@@ -15,7 +15,7 @@ object CardChoices {
         device.storageSlots.indices.any { Cards.linkedFamily(device, kind, it) != null }
     else when (kind) {
         "sd" -> device.sdSlot
-        "mmc" -> device.netPad
+        "mmc" -> device.storageSlot == "mmc"
         "pc-card" -> device.psionSeries7Family
         "ms" -> device.memoryStick && device.msSizes.isNotEmpty()
         else -> device.memoryStick && device.msProMax >= 256
@@ -26,14 +26,14 @@ object CardChoices {
     fun fits(device: Device, kind: String, size: Int, n: Int = 0): Boolean = deviceTakesKind(device, kind, n) && Cards.deviceTakes(device, kind, size, n)
 
     // Kinds slot `n` takes: the second slot is SD only (SD or MMC on the Dana).
-    fun deviceTakesKind(device: Device, kind: String, n: Int): Boolean = deviceTakesKind(device, kind) && Cards.hasSlot(device, n) &&
+    fun deviceTakesKind(device: Device, kind: String, n: Int): Boolean = deviceTakesKind(device, kind) && Cards.hasRemovableSlot(device, n) &&
         if (device.runs68k) Cards.linkedFamily(device, kind, n) != null else (n == 0 || kind == "sd")
 
     fun tooBig(device: Device, kind: String, size: Int, n: Int = 0): Boolean {
         if (!deviceTakesKind(device, kind, n) || fits(device, kind, size, n)) return false
         return when (kind) {
             "sd" -> (size.toLong() shl 20) > device.sdMax
-            "mmc" -> (size.toLong() shl 20) > (if (device.netPad) device.sdMax else 256L shl 20)
+            "mmc" -> (size.toLong() shl 20) > (if (device.storageSlot == "mmc") device.sdMax else 256L shl 20)
             "pc-card" -> (size.toLong() shl 20) > (Cards.linkedFamily(device, kind, n)?.maxBytes ?: device.sdMax)
             "ms" -> size > (device.msSizes.maxOrNull() ?: 0)
             else -> size > device.msProMax
@@ -102,7 +102,11 @@ object CardChoices {
     }
 
     fun mmcImageFits(bytes: Long, devices: List<Device> = Device.entries): Boolean =
-        netPadMmcFamily.accepts(bytes) || devices.any { Cards.linkedFamily(it, "mmc", 0)?.accepts(bytes) == true }
+        netPadMmcFamily.accepts(bytes) || devices.any { device ->
+            Cards.linkedFamily(device, "mmc", 0)?.accepts(bytes) == true ||
+                (device.storageSlot == "mmc" &&
+                    device.storageSlots.firstOrNull()?.families?.any { it.protocol == "mmc" && it.accepts(bytes) } == true)
+        }
 
     fun pcCardImageFits(bytes: Long, devices: List<Device> = Device.entries): Boolean =
         bytes % 512 == 0L && bytes in (32L shl 20)..(1886L shl 20) &&
@@ -152,7 +156,7 @@ object CardChoices {
         val ref: Cards.SlotRef get() = Cards.SlotRef(dir, n)
     }
 
-    fun slotsOf(device: Device) = (0 until Cards.SLOTS).count { Cards.hasSlot(device, it) }
+    fun slotsOf(device: Device) = (0 until Cards.SLOTS).count { Cards.hasRemovableSlot(device, it) }
 
     // Each slot of the saved machines with a card slot, by name. `held` is the caller's own
     // machine, which isn't running elsewhere.

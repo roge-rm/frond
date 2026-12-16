@@ -27,6 +27,7 @@ internal class SpringboardLocation(
     private val context: Context,
     private val scope: CoroutineScope,
     private val link: ControlLink,
+    private val commandName: String = "springboard-location",
 ) : LocationListener {
     enum class Source { MANUAL, HOST }
 
@@ -190,6 +191,6 @@ internal class SpringboardLocation(
     override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) = Unit
 
     private suspend fun command(argument: String = "") = withContext(Dispatchers.IO) {
-        link.request("springboard-location", argument, timeoutSeconds = 5)
+        link.request(commandName, argument, timeoutSeconds = 5)
     }
 }

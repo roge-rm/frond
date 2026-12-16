@@ -1475,6 +1475,7 @@ inline QString copyPackable(const QString& fromDir, const QString& toDir, const 
     };
     for (const auto& entry : QDir(fromDir).entryInfoList(QDir::Files)) {
         const auto name = entry.fileName();
+        if (frondFirmware::isMaemoSlider(frondFirmware::deviceFromId(id)) && name == "slot2.json") continue;
         const bool companion = (zaurus && zaurusFileName(name)) || (hasCf && compactFlashFileName(name));
         if (!packableName(name) && !companion) continue;
         if ((zaurus || companion) && entry.isSymLink()) return failed;
@@ -1518,7 +1519,7 @@ inline QString copyPackable(const QString& fromDir, const QString& toDir, const 
         QFile::remove(target);
         const auto name = QFileInfo(target).fileName();
         const bool companion = (zaurus && zaurusFileName(name)) || (hasCf && compactFlashFileName(name));
-        if (!copyChunked(source, target, &done, total, watch, companion)) return cancelled ? cancelledText() : failed;
+        if (!copyChunked(source, target, &done, total, watch, companion || (id == "nokia-n900" && name == "sd2.frondsd"))) return cancelled ? cancelledText() : failed;
         if ((zaurus || companion) && !QFile::setPermissions(target, QFileDevice::ReadOwner | QFileDevice::WriteOwner)) return failed;
     }
     if (!settle.journal.isEmpty() && !applySdJournalCopy(settle.journal, toDir + '/' + settle.sibling)) return failed;
@@ -1766,6 +1767,7 @@ inline QString duplicate(const QString& folder, const Info& info, QString* newNa
     SdSettle settle, nandSettle, sd2Settle, cfSettle;
     qint64 total = 0;
     const bool copyCard = choice == CardChoice::copy;
+    const bool copySecond = copyCard || frondFirmware::isMaemoSlider(frondFirmware::deviceFromId(info.device));
     if (info.saved) {
         // frond-68k's saved changes beside a card go into its file first, so the copy has them.
         if (copyCard)
@@ -1776,12 +1778,12 @@ inline QString duplicate(const QString& folder, const Info& info, QString* newNa
         if (!copyCard) settle = {};
         nandSettle = sdSettleOf(fromDir, info.path, true);
         sd2Settle = sdSettleOf(fromDir, info.path, false, true);
-        // Without the card, slot 2's card file stays out too; the copy loads as a swap with slot 2 empty.
-        if (!copyCard) sd2Settle = {};
+        if (!copySecond) sd2Settle = {};
         for (const auto& entry : QDir(fromDir).entryInfoList(QDir::Files)) {
             if (!packableName(entry.fileName()) || entry.fileName() == "slot.json" || entry.fileName() == "slot2.json") continue;
             if (zaurus && entry.isSymLink()) return fail(failed);
-            if ((frondCards::cardFiles.contains(entry.fileName()) || entry.fileName() == "sd2.frondsd") && !copyCard) continue;
+            if ((!copyCard && frondCards::cardFiles.contains(entry.fileName())) ||
+                (!copySecond && entry.fileName() == "sd2.frondsd")) continue;
             auto source = entry.absoluteFilePath();
             if (!settle.full.isEmpty() && entry.fileName() == settle.sibling) source = settle.full;
             if (!nandSettle.full.isEmpty() && entry.fileName() == nandSettle.sibling) source = nandSettle.full;
@@ -1859,7 +1861,7 @@ inline QString duplicate(const QString& folder, const Info& info, QString* newNa
     for (const auto& [source, target] : jobs) {
         const auto name = QFileInfo(target).fileName();
         const bool companion = (zaurus && zaurusFileName(name)) || (hasCf && compactFlashFileName(name)) ||
-                               psionProBootInput(name);
+                               psionProBootInput(name) || (info.device == "nokia-n900" && name == "sd2.frondsd");
         if (!copyChunked(source, target, &done, total, watch, companion))
             return fail(cancelled ? QStringLiteral("Duplicate cancelled.") : failed);
         if (zaurus || companion) {
@@ -2089,9 +2091,13 @@ inline QString importArchive(const QString& folder, const QString& from, QString
     struct Archive { mz_zip_archive& zip; ~Archive() { mz_zip_reader_end(&zip); } } close{zip};
     int sessions = 0;
     const auto count = mz_zip_reader_get_num_files(&zip);
+    const int sessionIndex = mz_zip_reader_locate_file(&zip, "session.frond", nullptr, MZ_ZIP_FLAG_CASE_SENSITIVE);
+    if (sessionIndex < 0) return invalid;
     quint64 ssdBytes = 0;
     unsigned ssdFiles = 0;
-    for (mz_uint i = 0; i < count; ++i) {
+    for (mz_uint position = 0; position < count; ++position) {
+        // Read the session first so the storage limits follow its device, regardless of archive order.
+        const auto i = position == 0 ? mz_uint(sessionIndex) : position <= mz_uint(sessionIndex) ? position - 1 : position;
         mz_zip_archive_file_stat entry{};
         if (!mz_zip_reader_file_stat(&zip, i, &entry)) return invalid;
         if (mz_zip_reader_is_file_a_directory(&zip, i)) continue;
@@ -2106,7 +2112,9 @@ inline QString importArchive(const QString& folder, const QString& from, QString
             name != "ms.frondms" && name != "ms.frondmsp" && name != "nand.frondnand" &&
             name != "slot.json" && name != "slot2.json" && name != "session.frond.settings.json" && !zaurusFileName(name) && !siboCard) return invalid;
         if (name == "session.frond" && ++sessions > 1) return invalid;
+        const bool n900Emmc = name == "sd2.frondsd" && readHeader(staged.filePath("session.frond")).device == "nokia-n900";
         const quint64 limit = siboCard ? siboSsdLimit(name.mid(6))
+                            : n900Emmc ? nokiaN900EmmcBytes5 + (1ull << 20)
                             : name == zaurusCf ? (1ull << 37)
                             : name == zaurusCfId || name == zaurusCfCommit ? 32
                             : name == zaurusNand ? spitzLargeNandDbkSize
@@ -2123,7 +2131,7 @@ inline QString importArchive(const QString& folder, const QString& from, QString
             qint64 size;
             bool sparse;
             bool cancelled = false;
-        } write{file, progress, qint64(entry.m_uncomp_size), name == zaurusCf || name == zaurusExternalCf};
+        } write{file, progress, qint64(entry.m_uncomp_size), n900Emmc || name == zaurusCf || name == zaurusExternalCf};
         const auto append = [](void* context, mz_uint64 offset, const void* bytes, size_t size) -> size_t {
             auto& state = *static_cast<Write*>(context);
             const auto limit = mz_uint64(state.size);

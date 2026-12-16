@@ -10,7 +10,13 @@ The 68k Palms (the Palm IIIx and the rest of the 68k group in the [Devices](usin
 
 The README has the Debian 13 packages and `make -j4` for the desktop app. `make deb` builds a Debian package in `out/` instead, which also needs `dpkg-dev` and `binutils`. Neither the packages nor the APK have firmware or apps in them.
 
-The Android app is in `android/` and builds with Gradle (`./gradlew assembleDebug`). On top of the desktop packages it needs `meson` and a JDK, 17 or newer (`sudo apt install meson openjdk-21-jdk`), and the Android SDK with its location in `ANDROID_HOME` or `android/local.properties`. Install NDK 28.2.13676358 and CMake 4.1.2 into the SDK first (`sdkmanager "ndk;28.2.13676358" "cmake;4.1.2"`). The first build downloads and builds GLib and libslirp for Android, so it needs internet access.
+For full Nokia 770 audio in a native build, install `libavcodec-dev`, `libavutil-dev` and
+`libfaad-dev`, then run `make -j4 FROND_MAEMO_CODECS=1`. The build uses those system
+decoders and builds a pinned static iLBC encoder. It can reuse the Android source archive
+cache or download the encoder archive on the first build. Use the same flag with `make deb`
+to include all the codecs in a native Debian package.
+
+The Android app is in `android/` and builds with Gradle (`./gradlew assembleDebug`). On top of the desktop packages it needs `meson` and a JDK, 17 or newer (`sudo apt install meson openjdk-21-jdk`), and the Android SDK with its location in `ANDROID_HOME` or `android/local.properties`. Install NDK 28.2.13676358 and CMake 4.1.2 into the SDK first (`sdkmanager "ndk;28.2.13676358" "cmake;4.1.2"`). The first build downloads the native dependencies, including the Nokia 770 audio codecs, so it needs internet access.
 
 The core is in `core/` (based on CloudpilotEmu) and Dynarmic is in `vendor/dynarmic`.
 
@@ -70,6 +76,7 @@ The core is in `core/` (based on CloudpilotEmu) and Dynarmic is in `vendor/dynar
 | `--zaurus-usb-network-probe` | Attach the virtual USB network cable for stock PC Link USB (TCP/IP), without a file listener. |
 | `--zaurus-pc-link-files PORT` | In stock PC Link USB (TCP/IP) mode, forward `127.0.0.1:PORT` to the guest file server's TCP 139 after DHCP. The listener closes with the cable. |
 | `--work-folder DIR` | Run a session from elsewhere, in this empty machine folder. Its card files are copied there. |
+| `--prepare-n900 NEW_FOLDER` | Build a new Nokia N900 machine from `onenand.bin` beside its prepared OTP and eMMC files. Use an absolute path for the output folder. |
 | `--card-swap` | Load a session whose card files the launcher changed while it was off. A slot with another card, the same card changed elsewhere, or none comes up ejected, and the card there now goes in once the Palm has run 500 ms awake (5 s at most), with a `card` event. |
 | `--card-identity HEX` | With `--card-swap`, the identity of the first SD card or Memory Stick put in, as 64 hex digits (its 32 descriptor bytes, as in `card.json`). |
 | `--card-protected` | With `--card-swap`, the first SD card or Memory Stick put in is write protected. |
@@ -500,6 +507,17 @@ The positional firmware argument accepts a Sharp NAND backup. Use the matching d
 | `zaurus-hardware` | | `hardware` with lid and battery door state, and any active `charging-led` and `disk-led` flags. |
 | `zaurus-lid` | `open`, `closed` or `folded` | Set the lid and return `hardware`. `folded` switches to the side controls. |
 | `zaurus-battery-door` | `locked` or `unlocked` | Set the battery-door switch and return `hardware`. |
+| `maemo-camera-open` | `on` or `off` | Sets or reads the N800 pop-out camera switch or the N900 lens cover. |
+| `maemo-camera-turn` | `on` or `off` | Sets or reads the N800 swivel switch. |
+| `maemo-keyboard-lock` | `on` or `off` | Locks or unlocks the N810 keyboard. |
+| `maemo-slide` | `on` or `off` | Sets or reads the N810 or N900 slide input. Use `display` to move the artwork with the slide. |
+| `maemo-location` | `off`, `manual LAT,LON`, `host`, `fix LAT,LON` or `unavailable` | Sets the N810 serial GPS. An empty argument reads the source. |
+| `maemo-fm` | `off` or `HZ WAV_PATH` | Sets or reads the N800 or N900 FM station audio input. The WAV uses 44.1 kHz, 16-bit stereo PCM. |
+| `maemo-acceleration` | `X Y Z` | Sets the N900 acceleration in milli-g. |
+| `maemo-light` | `BROAD IR` | Sets the two N900 light sensor readings. |
+| `maemo-proximity` | `near` or `far` | Sets the N900 proximity switch. |
+| `maemo-usb-host` | `off`, `keyboard`, `mouse` or an absolute disk image path | Controls the device on the N8x0 USB host connector. An empty argument reads the connection. |
+| `maemo-usb-print` | Output path | Reads the USB printer spool if the guest uses the USB printer. |
 | `headphones-preference` | `in` or `out` | Same as `headphones`, with the attached CE-RH2 kept in place. |
 | `zaurus-remote-state`, `zaurus-remote` | None to read, `in` or `out` to set | `zaurus-remote`: the CE-RH2 jack state. |
 | `zaurus-remote-key` | `volume-down`, `mute`, `previous`, `volume-up`, `next`, `play` or `stop`, followed by `down` or `up` | Press or release a button on the attached CE-RH2. |

@@ -36,7 +36,7 @@ def main():
     root.mkdir(parents=True, exist_ok=True)
     tools = Path(__file__).resolve().parents[1] / 'tools'
     patch = tools / 'bluez-bdaddr.patch'
-    phone_patches = [tools / name for name in ('bluez-bthost-config.patch', 'bluez-bthost-stream.patch')]
+    phone_patches = [tools / name for name in ('bluez-bthost-config.patch', 'bluez-bthost-stream.patch', 'bluez-bthost-msc.patch')]
     identity = hashlib.sha256(Path(__file__).read_bytes() + patch.read_bytes()
                               + b''.join(path.read_bytes() for path in phone_patches)
                               + str(args.ndk.resolve()).encode()

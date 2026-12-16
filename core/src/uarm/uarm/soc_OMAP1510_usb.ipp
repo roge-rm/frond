@@ -10,7 +10,7 @@ struct OmapUsbDevice {
     static constexpr uint16_t irqControl = irqSetup | irqOut0 | irqIn0;
     static constexpr uint16_t irqMask = irqFrame | irqOut | irqIn | irqState | irqIn0;
     static constexpr uint16_t configured = 1u << 3, addressed = 1u << 2, defaultState = 1u << 1,
-                              attached = 1u;
+                              attached = 1u, busReset = 1u << 5;
 
     struct Fifo {
         std::array<uint8_t, packetCapacity> data{};
@@ -77,6 +77,8 @@ struct OmapUsbDevice {
     uint32_t enableCount = 0;
     void (*notify)(void*) = nullptr;
     void* notifyContext = nullptr;
+    void (*resetStarted)(void*) = nullptr;
+    void* resetContext = nullptr;
 
     bool enabled() const { return (systemConfig & pullup) && (systemConfig & configLock); }
     bool listening() const { return enabled() && clockOn && vbus; }
@@ -125,10 +127,20 @@ struct OmapUsbDevice {
         if (!listening()) return false;
         clearBus();
         irqEnable &= irqState;
-        output[0].enabled = true;
-        changeState(attached | defaultState);
+        if (resetStarted) {
+            changeState(attached | busReset);
+            resetStarted(resetContext);
+        } else {
+            finishReset();
+        }
         irqStatus |= irqState;
         return true;
+    }
+
+    void finishReset() {
+        if (!listening() || (resetStarted && !(deviceStatus & busReset))) return;
+        output[0].enabled = true;
+        changeState(attached | defaultState);
     }
 
     bool hostFrame() {

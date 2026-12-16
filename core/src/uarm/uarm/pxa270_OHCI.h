@@ -30,6 +30,9 @@ class Pxa270Ohci {
     bool FinishPrint(RawPrintJob::Output output, void* context);
     void Eject();
     bool Attached() const { return drive || accessory; }
+    void ResetMedia();
+    int PeripheralPacket(unsigned address, unsigned endpoint, unsigned pid, bool toggle,
+                         uint8_t* data, unsigned length);
     void SetBus(bool clockEnabled, bool portPowered, uint64_t now);
     void Tick(uint64_t now);
     uint64_t Wake() const;
@@ -47,7 +50,6 @@ class Pxa270Ohci {
     uint32_t Read(unsigned offset) const;
     void Write(unsigned offset, uint32_t value);
     void Reset();
-    void ResetMedia();
     void SyncPort();
     void SyncIrq();
     void RunFrame();

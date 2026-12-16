@@ -209,6 +209,8 @@ EmittedBlockInfo EmitArm64(oaknut::CodeGenerator& code, IR::Block block, const E
 
     ebi.entry_point = code.xptr<CodePtr>();
 
+    EmitInstructionLineGuard(code, ctx, A32::LocationDescriptor{block.Location()}.PC());
+
     // Frond: the page guard (A32::UserConfig::frond_page_guard), before anything runs.
     const auto* guard_config = conf.frond_page_guard_config;
     const auto* guard = guard_config

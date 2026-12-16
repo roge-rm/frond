@@ -265,7 +265,7 @@ inline bool writeSdFile(const std::filesystem::path& path, const uint8_t* payloa
 template <typename ReadFn>
 inline bool writeSdFromReader(const std::filesystem::path& path, uint64_t size, ReadFn read,
                               std::array<uint8_t, frondMachine::identityBytes>& identity,
-                              uint64_t generation = 1, StoredShape shape = {}) {
+                              uint64_t generation = 1, StoredShape shape = {}, bool sparse = false) {
     if (!shape.classic && !shape.nand) shape = sdShape(size);
     if (!frondSdFile::validPayloadSize(shape.payloadBytes) || shape.stored() != size) return false;
     auto dir = path.parent_path();
@@ -283,6 +283,7 @@ inline bool writeSdFromReader(const std::filesystem::path& path, uint64_t size, 
     }
     // 1 MiB at a time; the MD5 is only for a card with no identity yet (a small card).
     std::vector<uint8_t> chunk(size_t(std::min<uint64_t>(size, 1u << 20)));
+    const std::vector<uint8_t> zeroes(sparse ? chunk.size() : 0);
     frondSdFile::ChunkCrcs crcs;
     MD5Context digest{};
     md5Init(&digest);
@@ -294,8 +295,10 @@ inline bool writeSdFromReader(const std::filesystem::path& path, uint64_t size, 
             unlink(name.data());
             return false;
         }
-        crcs.add(chunk.data(), want);
+        const bool hole = sparse && std::memcmp(chunk.data(), zeroes.data(), want) == 0;
+        if (!hole || !crcs.addAlignedZeroChunk(want)) crcs.add(chunk.data(), want);
         if (needDigest) md5Update(&digest, chunk.data(), want);
+        if (hole && lseek(fd, want, SEEK_CUR) >= 0) continue;
         size_t wrote = 0;
         while (wrote < want) {
             const auto n = write(fd, chunk.data() + wrote, want - wrote);

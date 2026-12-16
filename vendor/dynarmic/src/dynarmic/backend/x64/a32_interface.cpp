@@ -49,6 +49,8 @@ static std::function<void(BlockOfCode&)> GenRCP(const A32::UserConfig& conf) {
         }
         if (conf.fastmem_pointer) {
             code.mov(code.r13, *conf.fastmem_pointer);
+        } else if (conf.frond_instruction_line_guard && conf.arch_version == A32::ArchVersion::v6K) {
+            code.mov(code.r13, mcl::bit_cast<u64>(conf.frond_instruction_line_guard));
         }
     };
 }
@@ -247,7 +249,14 @@ private:
     CodePtr GetCurrentBlock() {
         FrondFixTag();
         const IR::LocationDescriptor location = GetCurrentLocation();
-        if (const auto block = emitter.GetBasicBlock(location)) {
+        if (entry_cache) {
+            auto& entry = (*entry_cache)[(location.Value() >> 2) & (entry_cache->size() - 1)];
+            if (entry.generation == entry_generation && entry.key == location.Value()) return entry.code;
+            if (const auto block = emitter.GetBasicBlock(location)) {
+                entry = {location.Value(), entry_generation, block->entrypoint};
+                return entry.code;
+            }
+        } else if (const auto block = emitter.GetBasicBlock(location)) {
             return block->entrypoint;
         }
         // Frond: the callbacks can leave new code to the caller for now (they halt the run).
@@ -532,6 +541,7 @@ private:
             }
 
             jit_state.ResetRSB();
+            ++entry_generation;
             // Frond: waits for a block the compile thread is emitting.
             std::lock_guard code_lock{code_mutex};
             if (invalidate_entire_cache) {
@@ -561,6 +571,15 @@ private:
     const A32::UserConfig conf;
 
     Jit* jit_interface;
+
+    struct Entry {
+        u64 key, generation;
+        CodePtr code;
+    };
+    using Entries = std::array<Entry, 8192>;
+    std::unique_ptr<Entries> entry_cache = conf.frond_instruction_line_guard && conf.arch_version == A32::ArchVersion::v6K
+        ? std::make_unique<Entries>() : nullptr;
+    u64 entry_generation = 1;
 
     // Requests made during execution to invalidate the cache are queued up here.
     bool invalidate_entire_cache = false;

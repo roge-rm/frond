@@ -88,6 +88,14 @@ class RunningMenuTest {
         assertTrue(RunningMenu.Id.HARD_RESET in ids(Device.entries.first { it.id == "palm-tx" }))
     }
 
+    @Test fun maemoHardReset() {
+        for (id in listOf("nokia-770", "nokia-n800", "nokia-n810", "nokia-n900")) {
+            val device = Device.byId(id)!!
+            assertTrue(id, device.hardResetWorks)
+            assertTrue(id, rows(device).first { it.id == RunningMenu.Id.HARD_RESET }.enabled)
+        }
+    }
+
     @Test fun hp360lxHardResetAndGreyedPhone() {
         val hp = Device.entries.first { it.hp360lx }
         assertTrue(hp.hardResetWorks && !hp.installsToCard)

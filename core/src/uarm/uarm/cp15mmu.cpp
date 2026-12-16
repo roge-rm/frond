@@ -2,6 +2,7 @@
 
 #include "cp15mmu.h"
 
+#include <array>
 #include <cstdlib>
 #include <cstring>
 
@@ -19,6 +20,7 @@
 #include "savestate/savestateAll.h"
 
 #define SAVESTATE_VERSION 1
+constexpr uint32_t ARM1136_CP15_SAVESTATE_VERSION = 4;
 
 struct ArmCP15MMU {
     struct ArmCpu* cpu;
@@ -52,6 +54,12 @@ struct ArmCP15MMU {
     bool arm926;
     uint32_t arm926Tcm[2];
     uint32_t arm926ContextId, arm926FcsePid;
+    bool arm1136;
+    bool cortexA8;
+    uint32_t a8Csselr, a8Vbar, a8Ifar, a8Par, a8L2Actlr, a8L2Auxcr;
+    uint32_t a8DfsrAux, a8IfsrAux;
+    uint32_t arm1136Ttbr1, arm1136Ttbcr, arm1136Actlr, arm1136Cpacr, arm1136Context, arm1136Wfar;
+    uint32_t arm1136Prrr, arm1136Nmrr, arm1136ThreadId[3];
     bool arm710;
     bool sa1100;
     bool sa1100UserReadBuffer;
@@ -68,6 +76,8 @@ struct ArmCP15MMU {
     void DoSaveLoad(T& chunkHelper);
     template <bool loading, typename T>
     bool Arm926State(T& helper);
+    template <bool loading, typename T, typename C>
+    bool Arm1136State(T& helper, C& chunk);
 
 };
 
@@ -360,6 +370,201 @@ static bool sa1100RegXfer(ArmCP15MMU* cp15, bool read, uint8_t reg, uint8_t crn,
     return false;
 }
 
+// ARM DDI 0211K, chapter 3. The OMAP2420 uses the r0 core. Feature IDs,
+// TEX remap and the three TLS registers were added in r1.
+static bool arm1136Transfer(ArmCP15MMU* cp15, bool read, uint8_t rd, uint8_t crn, uint8_t crm,
+                            uint8_t op2, uint32_t value) {
+    auto* cpu = cp15->cpu;
+    auto* mmu = cp15->mmu;
+    const bool privileged = (cpuGetRegExternal(cpu, ARM_REG_NUM_CPSR) & ARM_SR_M) != ARM_SR_MODE_USR;
+    const bool r1 = (cp15->cpuid & 0x00f00000) != 0;
+    const bool userTls = r1 && crn == 13 && crm == 0 && (op2 == 2 || (read && op2 == 3));
+    const bool barrier = !read && crn == 7 && ((crm == 5 && op2 == 4) ||
+                                              (crm == 10 && (op2 == 4 || op2 == 5)));
+    if (rd == 15 || (!privileged && !userTls && !barrier)) return false;
+
+    const auto access = [&](uint32_t& reg, uint32_t mask = ~0u) {
+        if (read) cpuSetReg(cpu, rd, reg);
+        else reg = value & mask;
+        return true;
+    };
+    if (crn == 0 && read) {
+        if (cp15->cortexA8) {
+            // DDI 0344K, table 3-3. MIDR is supplied by the board.
+            constexpr uint32_t features[] = {0x00001131, 0x11, 0x400, 0, 0x01100003,
+                                             0x20000000, 0x01202000, 0x211};
+            constexpr uint32_t isa[] = {0x00101111, 0x13112111, 0x21232031, 0x11112131,
+                                        0x00011142, 0, 0, 0};
+            const uint32_t id[] = {cp15->cpuid, cp15->cacheId, 0, 0x00202001,
+                                   cp15->cpuid, 0, cp15->cpuid, cp15->cpuid};
+            if (crm > 7) return false;
+            cpuSetReg(cpu, rd, crm == 0 ? id[op2] : crm == 1 ? features[op2] : crm == 2 ? isa[op2] : 0);
+            return true;
+        }
+        if (crm == 0) {
+            const uint32_t ids[] = {cp15->cpuid, cp15->cacheId, 0x00010001, 0x00000800};
+            cpuSetReg(cpu, rd, op2 < 4 ? ids[op2] : cp15->cpuid);
+        } else if (r1 && crm == 1) {
+            const uint32_t ids[] = {0x00000111, 0x00000001, 0x00000002, 0,
+                                    0x01130003, 0x10030302, 0x01222110, 0};
+            cpuSetReg(cpu, rd, ids[op2]);
+        } else if (r1 && crm == 2) {
+            const uint32_t ids[] = {0x00140011, 0x12002111, 0x11231111, 0x01102131, 0x00000141, 0};
+            if (op2 >= 6) return false;
+            cpuSetReg(cpu, rd, ids[op2]);
+        } else {
+            return false;
+        }
+        return true;
+    }
+    if (crn == 1 && crm == 0) {
+        if (op2 == 0) {
+            if (read) return access(cp15->control);
+            if (value & (1u << 7)) return false;  // BE-32 is not supported.
+            constexpr uint32_t basic = (0x3eu << 20) | 0xfb07;
+            const uint32_t control = cp15->cortexA8
+                ? ((value & 0x76203807u) | 0x00c50078u)
+                : (value & (basic | (r1 ? 3u << 28 : 0))) | 0x50078;
+            const uint32_t changed = cp15->control ^ control;
+            cp15->control = control;
+            mmuArm1136SetControl(mmu, control);
+            cpuSetVectorAddr(cpu, control & (1u << 13) ? 0xffff0000 : cp15->a8Vbar);
+            if (!cp15->cortexA8 && (changed & (1u << 12))) icacheInvalGuest(cp15->ic);
+            if (changed & (1u | (1u << 12))) cpuDropPrefetch(cpu);
+            return true;
+        }
+        // OMAP2420 uses bit 31 with SCTLR.FI for the r0 hit-under-miss erratum.
+        if (op2 == 1) return access(cp15->arm1136Actlr, cp15->cortexA8 ? 0x000d1103u : r1 ? 0x7f : 0x8000003fu);
+        if (op2 == 2) return access(cp15->arm1136Cpacr, cp15->cortexA8 ? 0xc0f00000u : 0x00f00000u);
+    }
+    if (crn == 2 && crm == 0 && op2 <= 2) {
+        if (op2 == 0) access(cp15->ttb, cp15->cortexA8 ? ~0u : 0xfffffffb);
+        else if (op2 == 1) access(cp15->arm1136Ttbr1, cp15->cortexA8 ? 0xffffc07bu : 0xffffc01b);
+        else access(cp15->arm1136Ttbcr, cp15->cortexA8 ? 0x37 : 7);
+        if (!read) mmuArm1136SetTables(mmu, cp15->ttb, cp15->arm1136Ttbr1, cp15->arm1136Ttbcr);
+        return true;
+    }
+    if (crn == 3 && crm == 0 && op2 == 0) {
+        if (read) cpuSetReg(cpu, rd, mmuGetDomainCfg(mmu));
+        else mmuSetDomainCfg(mmu, value);
+        return true;
+    }
+    if (crn == 5 && crm == 0 && op2 <= 1)
+        return op2 ? access(cp15->IFSR, cp15->cortexA8 ? 0x40fu : 0xf) : access(cp15->FSR, 0xcff);
+    if (crn == 6 && crm == 0 && op2 <= 1)
+        return op2 ? access(cp15->arm1136Wfar) : access(cp15->FAR);
+    if (crn == 7 && read && crm == 12 && op2 == 4) {
+        cpuSetReg(cpu, rd, 0);  // No background cache operations are pending.
+        return true;
+    }
+    if (crn == 7 && !read) {
+        if (crm == 0 && op2 == 4) return cpuArm920BeginWait(cpu);
+        if (crm == 5 && op2 == 4) {
+            cpuDropPrefetch(cpu);
+            return true;
+        }
+        if ((crm == 5 && (op2 == 0 || op2 == 2)) || ((crm == 7 || crm == 15) && op2 == 0)) {
+            if (cp15->cortexA8) cpuInvalidateCodeCache(cpu);
+            else icacheInvalGuest(cp15->ic);
+            return true;
+        }
+        if ((crm == 5 || crm == 7 || crm == 15) && op2 == 1) {
+            if (cp15->cortexA8) cpuCortexA8InvalidateInstructionLine(cpu, value);
+            else icacheInvalAddr(cp15->ic, value);
+            return true;
+        }
+        // Data writes are synchronous. Branch and prefetch operations have no backing cache here.
+        if ((crm == 5 && (op2 == 6 || op2 == 7)) ||
+            ((crm == 6 || crm == 10 || crm == 14) && op2 <= 2) ||
+            (crm == 10 && (op2 == 4 || op2 == 5)) ||
+            ((crm == 11 || crm == 13) && op2 == 1))
+            return true;
+    }
+    if (crn == 8 && !read && crm >= 5 && crm <= 7 && op2 <= 2) {
+        mmuArm1136Invalidate(mmu, op2, value);
+        if (!op2) cpuDropPrefetch(cpu);
+        return true;
+    }
+    if (r1 && crn == 10 && crm == 2 && op2 <= 1) {
+        access(op2 ? cp15->arm1136Nmrr : cp15->arm1136Prrr);
+        if (!read) mmuArm1136SetRemap(mmu, cp15->arm1136Prrr, cp15->arm1136Nmrr);
+        return true;
+    }
+    if (crn == 13 && crm == 0) {
+        if (op2 == 0) {
+            if (read) cpuSetReg(cpu, rd, cpuGetPid(cpu));
+            else cpuSetPid(cpu, value & 0xfe000000);
+            return true;
+        }
+        if (op2 == 1) {
+            access(cp15->arm1136Context);
+            if (!read) mmuArm1136SetAsid(mmu, value);
+            return true;
+        }
+        if (r1 && op2 >= 2 && op2 <= 4) return access(cp15->arm1136ThreadId[op2 - 2]);
+    }
+    return false;
+}
+
+static bool cortexA8Transfer(ArmCP15MMU* cp15, bool read, uint8_t rd, uint8_t op1,
+                             uint8_t crn, uint8_t crm, uint8_t op2, uint32_t value) {
+    auto* cpu = cp15->cpu;
+    if (rd == 15) return false;
+    if (!op1 && crn == 13 && crm == 0 && op2 == 0) return false;  // No FCSE.
+    if ((cpuGetRegExternal(cpu, ARM_REG_NUM_CPSR) & ARM_SR_M) == ARM_SR_MODE_USR)
+        return !op1 && arm1136Transfer(cp15, read, rd, crn, crm, op2, value);
+
+    const auto access = [&](uint32_t& reg, uint32_t mask = ~0u) {
+        if (read) cpuSetReg(cpu, rd, reg);
+        else reg = value & mask;
+        return true;
+    };
+    if (crn == 0 && crm == 0) {
+        if (op1 == 2 && op2 == 0) return access(cp15->a8Csselr, 15);
+        if (op1 == 1 && read) {
+            if (op2 == 1) cpuSetReg(cpu, rd, 0x0a000023);
+            else if (op2 == 0) {
+                constexpr uint32_t sizes[] = {0xe007e01a, 0x2007e01a, 0xe03fe03a};
+                if (cp15->a8Csselr >= 3) return false;
+                cpuSetReg(cpu, rd, sizes[cp15->a8Csselr]);
+            } else return false;
+            return true;
+        }
+    }
+    if (crn == 9 && op1 == 1 && crm == 0 && op2 >= 2 && op2 <= 3)
+        return access(op2 == 2 ? cp15->a8L2Actlr : cp15->a8L2Auxcr);
+    if (op1) return false;
+    if (crn == 5 && crm == 1 && op2 <= 1)
+        return access(op2 ? cp15->a8IfsrAux : cp15->a8DfsrAux);
+    if (crn == 6 && crm == 0 && op2 == 2) return access(cp15->a8Ifar);
+    if (crn == 7 && crm == 4 && op2 == 0) return access(cp15->a8Par);
+    if (crn == 7 && (crm == 6 || crm == 10 || crm == 11 || crm == 14) &&
+        (op2 == 1 || (op2 == 2 && crm != 11)) && !read) {
+        const bool bySetWay = op2 == 2;
+        const auto fault = cpuCortexA8MaintainDataCache(cpu, value, bySetWay, crm != 6, crm == 6 || crm == 14);
+        if (fault) cpuDataAbortExternal(cpu, value, 4, true, fault);
+        return true;
+    }
+    if (crn == 7 && crm == 8 && op2 <= 3 && !read) {
+        const auto result = mmuTranslate(cp15->mmu, value, op2 < 2, op2 & 1);
+        cp15->a8Par = MMU_TRANSLATE_RESULT_OK(result)
+            ? MMU_TRANSLATE_RESULT_PA(result) & ~0xfffu
+            : 1 | (uint32_t(MMU_TRANSLATE_RESULT_FSR(result) & 15) << 1);
+        return true;
+    }
+    if (crn == 8 && crm >= 5 && crm <= 7 && op2 == 3 && !read) {
+        mmuArm1136Invalidate(cp15->mmu, 3, value);
+        return true;
+    }
+    if (crn == 12 && crm == 0 && op2 == 0) {
+        access(cp15->a8Vbar, ~31u);
+        if (!read && !(cp15->control & (1 << 13))) cpuSetVectorAddr(cpu, cp15->a8Vbar);
+        return true;
+    }
+    if (crn == 6 && crm == 0 && op2 == 1) return false;
+    return arm1136Transfer(cp15, read, rd, crn, crm, op2, value);
+}
+
 static bool cp15prvCoprocRegXferFunc(struct ArmCpu* cpu, void* userData, bool two, bool read,
                                      uint8_t op1, uint8_t Rx, uint8_t CRn, uint8_t CRm,
                                      uint8_t op2) {
@@ -374,12 +579,14 @@ static bool cp15prvCoprocRegXferFunc(struct ArmCpu* cpu, void* userData, bool tw
         return true;
     }
 
+    if (cp15->cortexA8) return !two && cortexA8Transfer(cp15, read, Rx, op1, CRn, CRm, op2, val);
     if (op1 != 0 || two) goto fail;  // CP15 only accessed with MCR/MRC with op1 == 0
     if (cp15->cpuid == pxa310CpuId && !read && CRn == 7 && CRm == 5 && op2 == 4) {
         cpuDropPrefetch(cpu);
         return true;
     }
 
+    if (cp15->arm1136) return arm1136Transfer(cp15, read, Rx, CRn, CRm, op2, val);
     if (cp15->arm926) return arm926Transfer(cp15, read, Rx, CRn, CRm, op2, val);
     if (cp15->sa1100) return sa1100RegXfer(cp15, read, Rx, CRn, CRm, op2, val);
 
@@ -886,6 +1093,49 @@ success:
     return true;
 }
 
+static void arm1136InvalidateInstructionRange(icache* ic, uint32_t start, uint32_t end) {
+    start = maskLine(start);
+    end = maskLine(end);
+    if (start > end) return;
+
+    constexpr unsigned lineSize = 1u << CACHE_LINE_WIDTH_BITS;
+    constexpr unsigned lineCount = 1u << CACHE_INDEX_BITS;
+    if ((end - start) / lineSize < lineCount) {
+        for (uint32_t address = start;; address += lineSize) {
+            icacheInvalAddr(ic, address);
+            if (address == end) break;
+        }
+        return;
+    }
+
+    // For long ranges only visit resident lines. ARM1136 decode tags use the untranslated VA.
+    for (unsigned i = 0; i < lineCount; ++i) {
+        const auto& line = ic->cache[i];
+        if (line.revision != ic->revision) continue;
+        const uint32_t address = (uint32_t(line.tag) << (CACHE_LINE_WIDTH_BITS + CACHE_INDEX_BITS)) |
+                                 (i << CACHE_LINE_WIDTH_BITS);
+        if (address >= start && address <= end) icacheInvalAddr(ic, address);
+    }
+}
+
+static bool cp15TwoReg(ArmCpu* cpu, void* opaque, bool read, uint8_t op,
+                       uint8_t rt, uint8_t rt2, uint8_t crm) {
+    const auto* cp15 = static_cast<const ArmCP15MMU*>(opaque);
+    if (!cp15->arm1136 || read || rt == 15 || rt2 == 15 || (cp15->arm1136Actlr & (1u << 5)))
+        return false;
+
+    // ARM DDI 0211K, Table 3-78. Clean and prefetch are also allowed in user mode.
+    if (crm == 12 && op <= 2) return true;
+    if (op != 0 || (cpuGetRegExternal(cpu, ARM_REG_NUM_CPSR) & ARM_SR_M) == ARM_SR_MODE_USR)
+        return false;
+    if (crm == 5) {
+        arm1136InvalidateInstructionRange(cp15->ic, cpuGetRegExternal(cpu, rt2), cpuGetRegExternal(cpu, rt));
+        return true;
+    }
+    // Data writes have already reached memory.
+    return crm == 6 || crm == 14;
+}
+
 struct ArmCP15MMU* cp15MMUInit(struct ArmCpu* cpu, struct ArmMmu* mmu, struct icache* ic,
                                uint32_t cpuid, uint32_t cacheId, bool xscale, bool omap) {
     struct ArmCP15MMU* cp15 = (struct ArmCP15MMU*)malloc(sizeof(*cp15));
@@ -893,7 +1143,7 @@ struct ArmCP15MMU* cp15MMUInit(struct ArmCpu* cpu, struct ArmMmu* mmu, struct ic
         .regXfer = cp15prvCoprocRegXferFunc,
         .dataProcessing = nullptr,
         .memAccess = nullptr,
-        .twoRegF = nullptr,
+        .twoRegF = cp15TwoReg,
         .userData = cp15,
     };
 
@@ -989,12 +1239,49 @@ void cp15MMUConfigureArm926(struct ArmCP15MMU* cp15) {
     cp15->dataCache.reset();
     cp15->dataCache.mem = cpuGetMem(cp15->cpu);
     cp15->dataCache.ramSupported = true;
+    const char* resident = std::getenv("FROND_ARM926_RESIDENT_READ");
+    cp15->dataCache.arm926BoardFast = false;
+    cp15->dataCache.arm926ResidentRead = resident && std::strcmp(resident, "1") == 0;
     cpuClearSlowPath(cp15->cpu, SLOW_PATH_REASON_CP15);
     icacheConfigureArm926(cp15->ic);
     cpuSetVectorAddr(cp15->cpu, 0);
     cpuSetPid(cp15->cpu, 0);
     mmuSetS(cp15->mmu, false);
     mmuSetR(cp15->mmu, false);
+}
+
+void cp15MMUConfigureArm1136(ArmCP15MMU* cp15) {
+    cp15->arm1136 = true;
+    cp15->cortexA8 = cpuGetModel(cp15->cpu) == ArmCpuModel::cortexA8;
+    if (cp15->cortexA8) {
+        if ((cp15->cpuid & 0xff00fff0) != 0x4100c080) cp15->cpuid = 0x411fc083;
+        if (!cp15->cacheId) cp15->cacheId = 0x82048004;
+        cp15->a8Csselr = cp15->a8Vbar = cp15->a8Ifar = cp15->a8Par = cp15->a8L2Actlr = 0;
+        cp15->a8L2Auxcr = cp15->a8DfsrAux = cp15->a8IfsrAux = 0;
+    } else if ((cp15->cpuid & 0xff00fff0) != 0x4100b360) {
+        cp15->cpuid = 0x4107b362;
+    }
+    if (!cp15->cacheId) cp15->cacheId = 0x1d992992;  // 32K I-cache and D-cache
+    cp15->control = cp15->cortexA8 ? 0x00c50078 : 0x00050078;
+    cp15->arm1136Actlr = cp15->cortexA8 ? 2 : 7;
+    cp15->ttb = cp15->FSR = cp15->FAR = cp15->IFSR = cp15->mmuSwitchCy = 0;
+    cp15->arm1136Ttbr1 = cp15->arm1136Ttbcr = cp15->arm1136Cpacr = 0;
+    cp15->arm1136Context = cp15->arm1136Wfar = cp15->arm1136Prrr = cp15->arm1136Nmrr = 0;
+    for (auto& id : cp15->arm1136ThreadId) id = 0;
+    mmuConfigureArm1136(cp15->mmu, cp15->cortexA8);
+    mmuArm1136SetControl(cp15->mmu, cp15->control);
+    cpuClearSlowPath(cp15->cpu, SLOW_PATH_REASON_CP15);
+    cpuSetVectorAddr(cp15->cpu, 0);
+    cpuSetPid(cp15->cpu, 0);
+    cpuArm920EnableWait(cp15->cpu);
+}
+
+uint32_t cp15MMUArm1136CoprocessorAccess(const ArmCP15MMU* cp15) {
+    return cp15->arm1136Cpacr;
+}
+
+uint32_t cp15MMUArm1136MainId(const ArmCP15MMU* cp15) {
+    return cp15->cpuid;
 }
 
 void cp15MMUConfigureArm710(struct ArmCP15MMU* cp15) {
@@ -1013,13 +1300,15 @@ void cp15MMUConfigureArm710(struct ArmCP15MMU* cp15) {
     mmuSetTTPArm920(cp15->mmu, MMU_DISABLED_TTP);
 }
 
-void cp15MMUSetFaultStatus(struct ArmCP15MMU* cp15, uint32_t addr, uint_fast8_t faultStatus) {
+void cp15MMUSetFaultStatus(struct ArmCP15MMU* cp15, uint32_t addr, uint_fast8_t faultStatus, bool write) {
+    if (cp15->arm1136 && addr < 0x02000000 && (cp15->control & 1)) addr |= cpuGetPid(cp15->cpu);
     cp15->FAR = addr;
-    cp15->FSR = faultStatus;
+    cp15->FSR = faultStatus | ((cp15->arm1136 && write) ? (1u << 11) : 0);
 }
 
-void cp15MMUSetInstructionFaultStatus(struct ArmCP15MMU* cp15, uint_fast8_t faultStatus) {
-    cp15->IFSR = faultStatus;
+void cp15MMUSetInstructionFaultStatus(struct ArmCP15MMU* cp15, uint32_t address, uint_fast8_t faultStatus) {
+    if (cp15->cortexA8) cp15->a8Ifar = address;
+    cp15->IFSR = cp15->arm1136 ? faultStatus & 0xf : faultStatus;
 }
 
 template <bool loading, typename T>
@@ -1093,9 +1382,93 @@ bool ArmCP15MMU::Arm926State(T& helper) {
     return true;
 }
 
+template <bool loading, typename T, typename C>
+bool ArmCP15MMU::Arm1136State(T& helper, C& chunk) {
+    Arm1136Mmu state = mmu->arm1136;
+    uint32_t regs[] = {arm1136Actlr, arm1136Cpacr, arm1136Context, arm1136Wfar, IFSR,
+                       arm1136ThreadId[0], arm1136ThreadId[1], arm1136ThreadId[2]};
+    uint32_t savedId = cpuid;
+    helper.Do32(savedId).DoBuffer32(regs, 8)
+        .Do32(state.ttbr[1]).Do32(state.prrr).Do32(state.nmrr).Do8(state.ttbcr).Do8(state.replace)
+        .Do8(state.recent[0]).Do8(state.recent[1]);
+    for (auto& entry : state.tlb) {
+        helper.Do32(entry.va).Do32(entry.pa).Do32(entry.offsetMask).Do64(entry.attributes)
+            .Do8(entry.ap[0]).Do8(entry.ap[1]).Do8(entry.ap[2]).Do8(entry.ap[3])
+            .Do8(entry.domain).Do8(entry.subpageShift).Do8(entry.asid)
+            .Do(typename T::BoolPack() << entry.section << entry.global << entry.xn);
+        if constexpr (loading) {
+            const uint32_t offset = entry.offsetMask;
+            if ((offset && offset != 0xfff && offset != 0xffff && offset != 0xfffff && offset != 0xffffff) ||
+                ((entry.va | entry.pa) & offset) || entry.domain > 15 ||
+                (entry.subpageShift && entry.subpageShift != 10 && entry.subpageShift != 14) ||
+                (entry.attributes & ~((cortexA8 ? 0x6aull : 0x68ull) << 56)))
+                return false;
+            for (const auto ap : entry.ap)
+                if (ap > 7) return false;
+        }
+    }
+    if constexpr (loading) {
+        if (chunk.HasError() || savedId != cpuid || (state.ttbcr & ~(cortexA8 ? 0x37 : 7)) ||
+            (state.ttbr[1] & ~(cortexA8 ? 0xffffc07bu : 0xffffc01bu)) ||
+            (!cortexA8 && (ttb & 4)) ||
+            (regs[1] & ~(cortexA8 ? 0xc0f00000u : 0x00f00000u)) ||
+            (regs[4] & ~(cortexA8 ? 0x40fu : 0xfu)))
+            return false;
+        state.control = control;
+        state.ttbr[0] = ttb;
+        state.asid = regs[2];
+        arm1136Actlr = regs[0];
+        arm1136Cpacr = regs[1];
+        arm1136Context = regs[2];
+        arm1136Wfar = regs[3];
+        IFSR = regs[4];
+        for (unsigned i = 0; i < 3; ++i) arm1136ThreadId[i] = regs[5 + i];
+        arm1136Ttbr1 = state.ttbr[1];
+        arm1136Prrr = state.prrr;
+        arm1136Nmrr = state.nmrr;
+        arm1136Ttbcr = state.ttbcr;
+        std::memset(state.sectionSlots, 0, sizeof(state.sectionSlots));
+        for (unsigned slot = 0; slot < 256; ++slot) state.IndexSlot(slot, true);
+        mmu->arm1136 = state;
+        mmu->transTablPA = (control & 1) ? ttb & ~31u : MMU_DISABLED_TTP;
+    }
+    return true;
+}
+
+template <bool loading, typename T>
+static bool arm1136SaveLoadInstructionLines(icache& cache, T& helper) {
+    constexpr unsigned lines = 1u << CACHE_INDEX_BITS;
+    std::array<uint8_t, lines / 8> resident{};
+    if constexpr (!loading) {
+        for (unsigned slot = 0; slot < lines; ++slot) {
+            const auto& line = cache.cache[slot];
+            if (line.revision == cache.revision && (line.fetchKey >> 1) == cache.permGen)
+                resident[slot / 8] |= 1u << (slot % 8);
+        }
+    }
+    helper.DoBuffer(resident.data(), resident.size());
+    for (unsigned slot = 0; slot < lines; ++slot) {
+        if (!(resident[slot / 8] & (1u << (slot % 8)))) continue;
+        auto& line = cache.cache[slot];
+        uint32_t tag = line.tag;
+        bool privileged = line.fetchKey & 1;
+        helper.Do32(tag).DoBool(privileged).DoBuffer(line.data, sizeof(line.data));
+        if constexpr (loading) {
+            if (tag > calculateTag(UINT32_MAX)) return false;
+            line.tag = tag;
+            line.revision = cache.revision;
+            line.fetchKey = icacheFetchKey(&cache, privileged);
+            std::memset(line.decoded, 0, sizeof(line.decoded));
+        }
+    }
+    return true;
+}
+
 template <typename T>
 void cp15MMUSave(struct ArmCP15MMU* cp15, T& savestate) {
-    auto chunk = savestate.GetChunk(ChunkType::cp15mmu, cp15->arm926 ? 2 : SAVESTATE_VERSION);
+    const uint32_t version = cp15->cortexA8 ? 5 : cp15->arm1136 ? ARM1136_CP15_SAVESTATE_VERSION :
+                             cp15->arm926 ? 2 : SAVESTATE_VERSION;
+    auto chunk = savestate.GetChunk(ChunkType::cp15mmu, version);
     if (!chunk) ERR("unable to allocate chunk");
 
     SaveChunkHelper helper(*chunk);
@@ -1104,14 +1477,26 @@ void cp15MMUSave(struct ArmCP15MMU* cp15, T& savestate) {
     icacheGetFetchState(cp15->ic, fetchState);
     helper.DoBuffer32(fetchState, ICACHE_FETCH_STATE_WORDS);
     if (cp15->arm926) cp15->Arm926State<false>(helper);
+    if (cp15->arm1136) {
+        cp15->Arm1136State<false>(helper, *chunk);
+        arm1136SaveLoadInstructionLines<false>(*cp15->ic, helper);
+        if (cp15->cortexA8)
+            helper.Do32(cp15->a8Csselr).Do32(cp15->a8Vbar).Do32(cp15->a8Ifar).Do32(cp15->a8Par)
+                .Do32(cp15->a8L2Actlr).Do32(cp15->a8L2Auxcr).Do32(cp15->a8DfsrAux).Do32(cp15->a8IfsrAux);
+    }
 }
 
 template <typename T>
 void cp15MMULoad(struct ArmCP15MMU* cp15, T& loader) {
     uint32_t version;
-    auto chunk = loader.GetChunkOrFail(ChunkType::cp15mmu, cp15->arm926 ? 2 : SAVESTATE_VERSION,
-                                       "cp15mmu", version);
+    const uint32_t maxVersion = cp15->cortexA8 ? 5 : cp15->arm1136 ? ARM1136_CP15_SAVESTATE_VERSION :
+                                cp15->arm926 ? 2 : SAVESTATE_VERSION;
+    auto chunk = loader.GetChunkOrFail(ChunkType::cp15mmu, maxVersion, "cp15mmu", version);
     if (!chunk) return;
+    if (cp15->arm1136 && (version < 3 || (cp15->cortexA8 && version != 5))) {
+        loader.NotifyError();
+        return;
+    }
 
     LoadChunkHelper helper(*chunk);
     const uint32_t previous[7] = {cp15->control, cp15->ttb, cp15->FSR, cp15->FAR, cp15->CPAR, cp15->ACP, uint32_t(cp15->mmuSwitchCy)};
@@ -1124,11 +1509,22 @@ void cp15MMULoad(struct ArmCP15MMU* cp15, T& loader) {
         return;
     }
 
-    if (cp15->arm926 && (version != 2 || !cp15->Arm926State<true>(helper))) {
+    if ((cp15->arm926 && (version != 2 || !cp15->Arm926State<true>(helper))) ||
+        (cp15->arm1136 && (!cp15->Arm1136State<true>(helper, *chunk) ||
+            (version >= 4 && (!arm1136SaveLoadInstructionLines<true>(*cp15->ic, helper) ||
+                              (!cp15->cortexA8 && !chunk->IsAtEnd())))))) {
         cp15->control = previous[0], cp15->ttb = previous[1], cp15->FSR = previous[2], cp15->FAR = previous[3];
         cp15->CPAR = previous[4], cp15->ACP = previous[5], cp15->mmuSwitchCy = previous[6];
         loader.NotifyError();
         return;
+    }
+    if (cp15->cortexA8) {
+        helper.Do32(cp15->a8Csselr).Do32(cp15->a8Vbar).Do32(cp15->a8Ifar).Do32(cp15->a8Par)
+            .Do32(cp15->a8L2Actlr).Do32(cp15->a8L2Auxcr).Do32(cp15->a8DfsrAux).Do32(cp15->a8IfsrAux);
+        if (chunk->HasError() || !chunk->IsAtEnd() || cp15->a8Csselr > 15 || (cp15->a8Vbar & 31)) {
+            loader.NotifyError();
+            return;
+        }
     }
     if ((cp15->arm920Bootstrap && !cp15->arm926) || cp15->sa1100)
         icacheArm920Control(cp15->ic, cp15->control & 0x1000, cp15->sa1100 || (cp15->control & 0x4000));

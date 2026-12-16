@@ -434,7 +434,7 @@ fun MachineSettingsScreen(model: HomeModel) {
                     }
                 }
                 // A card for each slot of a two-slot machine.
-                if (!editing && com.rm.frond.Cards.hasSlot(draft.device, 1)) {
+                if (!editing && com.rm.frond.Cards.hasRemovableSlot(draft.device, 1)) {
                     Header("Cards")
                     for (n in 0 until 2) {
                         val choices = remember(draft.device, n) {
@@ -446,7 +446,7 @@ fun MachineSettingsScreen(model: HomeModel) {
                         }
                     }
                 }
-                Header("Display", if (!editing && com.rm.frond.Cards.hasSlot(draft.device, 1)) Modifier.padding(top = 16.dp) else Modifier)
+                Header("Display", if (!editing && com.rm.frond.Cards.hasRemovableSlot(draft.device, 1)) Modifier.padding(top = 16.dp) else Modifier)
                 MachineDisplayRows(draft.device, draft.settings, false) { model.changeMachineSettings(it) }
                 val rows = MachineRows.of(draft.device)
                 Header("Audio", Modifier.padding(top = 16.dp))

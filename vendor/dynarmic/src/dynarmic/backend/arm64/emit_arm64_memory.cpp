@@ -180,6 +180,9 @@ void CallbackOnlyEmitReadMemory(oaknut::CodeGenerator& code, EmitContext& ctx, I
     FrondCyclesNow(code, ctx, through, true, apc);
     EmitRelocation(code, ctx, ReadMemoryLinkTarget(bitsize));
     FrondCyclesNow(code, ctx, through, false);
+    oaknut::Label end;
+    ctx.conf.emit_check_memory_abort(code, ctx, inst, end);
+    code.l(end);
     if (ordered) {
         code.DMB(oaknut::BarrierOp::ISH);
     }
@@ -228,6 +231,9 @@ void CallbackOnlyEmitWriteMemory(oaknut::CodeGenerator& code, EmitContext& ctx, 
     FrondCyclesNow(code, ctx, through, true, apc);
     EmitRelocation(code, ctx, WriteMemoryLinkTarget(bitsize));
     FrondCyclesNow(code, ctx, through, false);
+    oaknut::Label end;
+    ctx.conf.emit_check_memory_abort(code, ctx, inst, end);
+    code.l(end);
     if (ordered) {
         code.DMB(oaknut::BarrierOp::ISH);
     }
@@ -443,11 +449,68 @@ void EmitMemoryAccessChecks(oaknut::CodeGenerator& code, EmitContext& ctx, oaknu
 
 }
 
+template<size_t bitsize>
+std::pair<oaknut::XReg, oaknut::XReg> FrondArm926DataLineLookup(oaknut::CodeGenerator& code, oaknut::WReg addr,
+                                                            const A32::FrondArm926ReadLine* table,
+                                                            const SharedLabel& fallback) {
+    using Line = A32::FrondArm926ReadLine;
+    static_assert(sizeof(Line) == 16 && Line::count == 1024 && offsetof(Line, bytes) == 8);
+    if constexpr (bitsize > 8) {
+        code.TST(addr, bitsize / 8 - 1);
+        code.B(NE, *fallback);
+    }
+
+    code.UBFX(Wscratch0, addr, 5, 10);
+    code.MOV(Xscratch1, reinterpret_cast<u64>(table));
+    code.ADD(Xscratch0, Xscratch1, Xscratch0, LSL, 4);
+    code.LDP(Xscratch2, Xscratch0, Xscratch0);
+    code.CMP(Wscratch2, addr, LSR, 5);
+    code.B(NE, *fallback);
+    code.AND(Wscratch1, addr, 31);
+    return {Xscratch0, Xscratch1};
+}
+
+// A guarded store stays within one cache line. Mark each of its dirty halves.
+void FrondArm926Dirty(oaknut::CodeGenerator& code, oaknut::XReg line, oaknut::WReg offset, unsigned bytes) {
+    const auto dirty = A32::FrondArm926ReadLine::dirtyOffset;
+    if (bytes > 16) {
+        code.MOV(Wscratch2, 3);
+    } else {
+        oaknut::Label upper, done;
+        code.TBNZ(offset, 4, upper);
+        code.LDRB(Wscratch2, line, dirty);
+        code.ORR(Wscratch2, Wscratch2, 1);
+        if (bytes > 1) {
+            oaknut::Label low_only;
+            code.CMP(offset, 16 - bytes);
+            code.B(LS, low_only);
+            code.ORR(Wscratch2, Wscratch2, 2);
+            code.l(low_only);
+        }
+        code.B(done);
+        code.l(upper);
+        code.LDRB(Wscratch2, line, dirty);
+        code.ORR(Wscratch2, Wscratch2, 2);
+        code.l(done);
+    }
+    code.STRB(Wscratch2, line, dirty);
+}
+
 template<size_t bitsize, bool write = false>
 std::pair<oaknut::XReg, oaknut::XReg> InlinePageTableEmitVAddrLookup(oaknut::CodeGenerator& code, EmitContext& ctx, oaknut::XReg Xaddr, const SharedLabel& fallback) {
     const size_t valid_page_index_bits = ctx.conf.page_table_address_space_bits - page_bits;
     const size_t unused_top_bits = 64 - ctx.conf.page_table_address_space_bits;
 
+    if constexpr (bitsize <= 32) {
+        if (const auto* config = ctx.conf.frond_page_guard_config) {
+            const auto* table = write ? config->frond_arm926_write_lines : config->frond_arm926_read_lines;
+            if (table) {
+                const auto [base, offset] = FrondArm926DataLineLookup<bitsize>(code, Xaddr.toW(), table, fallback);
+                if constexpr (write) FrondArm926Dirty(code, base, offset.toW(), 1);
+                return {base, offset};
+            }
+        }
+    }
     EmitMemoryAccessChecks<bitsize, write>(code, ctx, Xaddr, fallback);
     if (ctx.conf.frond_split_page_tables) {
         // Frond: with the hint on, a store the hint or the store thunk took, to a page without a store table entry,
@@ -963,6 +1026,31 @@ void EmitFrondMemoryRun(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst*
     const bool on = ctx.conf.frond_memory_runs && ctx.conf.frond_split_page_tables && !ctx.conf.frond_split_write_table &&
                     !ctx.conf.fastmem_pointer && ctx.conf.page_table_pointer != 0 && !hint && bytes != 0 && bytes <= page_size;
     auto Xbias = ctx.reg_alloc.WriteX(inst);
+    const auto* config = ctx.conf.frond_page_guard_config;
+    if (config && config->frond_arm926_write_lines) {
+        const auto* lines = write ? config->frond_arm926_write_lines : config->frond_arm926_read_lines;
+        if (!bytes || bytes > 32) {
+            RegAlloc::Realize(Xbias);
+            code.MOV(Xbias, XZR);
+            return;
+        }
+        auto Xaddr = ctx.reg_alloc.ReadX(args[0]);
+        ctx.reg_alloc.SpillFlags();
+        RegAlloc::Realize(Xaddr, Xbias);
+        const auto miss = GenSharedLabel();
+        oaknut::Label done;
+        const auto [base, offset] = FrondArm926DataLineLookup<32>(code, Xaddr->toW(), lines, miss);
+        code.CMP(offset.toW(), 32 - bytes);
+        code.B(HI, *miss);
+        if (write) FrondArm926Dirty(code, base, offset.toW(), bytes);
+        code.ADD(base, base, offset);
+        code.SUB(Xbias, base, Xaddr->toW(), oaknut::AddSubExt::UXTW);
+        code.B(done);
+        code.l(*miss);
+        code.MOV(Xbias, XZR);
+        code.l(done);
+        return;
+    }
     if (!on) {
         RegAlloc::Realize(Xbias);
         code.MOV(Xbias, XZR);

@@ -380,7 +380,8 @@ fun LinkChoiceDialog(kind: LinkKind, model: RunningModel, onDismiss: () -> Unit)
                 }
             }
         } else if (model.device.usbNetwork)
-            ConnectionChoiceDialog("USB", if (model.usbCable) "on" else "off", onDismiss, listOf("off" to "Off", "on" to "On")) {
+            ConnectionChoiceDialog(if (model.device.maemo) "USB cable" else "USB",
+                if (model.usbCable) "on" else "off", onDismiss, listOf("off" to "Off", "on" to "On")) {
                 onDismiss(); model.changeUsbCable(it == "on")
             }
         else {

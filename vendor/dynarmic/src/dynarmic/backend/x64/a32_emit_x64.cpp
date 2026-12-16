@@ -4,6 +4,7 @@
  */
 
 #include "dynarmic/backend/x64/a32_emit_x64.h"
+#include "dynarmic/interface/A32/frond_arm1136_icache.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -94,6 +95,31 @@ A32EmitX64::A32EmitX64(BlockOfCode& code, A32::UserConfig conf, A32::Jit* jit_in
         const u8* const before = code.getCurr<const u8*>();
         GenFrondStoreThunk();
         GenFrondLoadThunk();
+        if (this->conf.frond_instruction_line_guard && this->conf.arch_version == A32::ArchVersion::v6K) {
+            // The call pushed a return address above the dispatcher's stack frame.
+            line_miss = code.getCurr<CodePtr>();
+            const auto host = dword[rsp + 8 + ABI_SHADOW_SPACE + offsetof(StackLayout, save_host_MXCSR)];
+            const auto guest = dword[r15 + offsetof(A32JitState, guest_MXCSR)];
+            code.mov(MJitStateReg(A32::Reg::PC), code.ABI_PARAM2.cvt32());
+            code.stmxcsr(guest);
+            code.ldmxcsr(host);
+            code.sub(rsp, ABI_SHADOW_SPACE + 8);
+            Devirtualize<&A32::UserCallbacks::FrondInstructionLineMiss>(this->conf.callbacks).EmitCall(code);
+            code.add(rsp, ABI_SHADOW_SPACE + 8);
+            code.stmxcsr(host);
+            code.ldmxcsr(guest);
+            code.ret();
+            if (this->conf.frond_deadline_halt && !this->conf.frond_compiled_tails) {
+                short_tail = code.getCurr<CodePtr>();
+                Xbyak::Label out;
+                code.cmp(qword[rsp + ABI_SHADOW_SPACE + offsetof(StackLayout, cycles_remaining)], 0);
+                code.jle(out);
+                code.lock();
+                code.or_(dword[r15 + offsetof(A32JitState, halt_reason)], this->conf.frond_deadline_halt);
+                code.L(out);
+                code.ForceReturnFromRunCode();
+            }
+        }
         size_t bytes = static_cast<size_t>(code.getCurr<const u8*>() - before);
         if (bytes) {
             for (; bytes % 16; bytes++)
@@ -147,7 +173,7 @@ A32EmitX64::EmittedBlock A32EmitX64::EmitUnregistered(IR::Block& block) {
         if (conf.page_table) {
             gprs.erase(std::find(gprs.begin(), gprs.end(), HostLoc::R14));
         }
-        if (conf.fastmem_pointer) {
+        if (conf.fastmem_pointer || line_miss) {
             gprs.erase(std::find(gprs.begin(), gprs.end(), HostLoc::R13));
         }
         return gprs;
@@ -158,9 +184,27 @@ A32EmitX64::EmittedBlock A32EmitX64::EmitUnregistered(IR::Block& block) {
     ctx.frond_store_thunk = frond_store_thunk;
     ctx.frond_load_thunk = frond_load_thunk;
 
-    // Start emitting.
+    // Place the miss path just before the entry so both branches fit in two bytes.
+    const u32 pc = A32::LocationDescriptor{block.Location()}.PC();
+    Xbyak::Label miss, resume;
+    if (line_miss && !conf.fastmem_pointer) {
+        code.L(miss);
+        code.mov(code.ABI_PARAM2.cvt32(), pc);
+        code.call(line_miss);
+        code.test(al, al);
+        code.jnz(resume, code.T_SHORT);
+        code.jmp(code.GetReturnFromRunCodeAddress());
+    }
     code.align();
     const u8* const entrypoint = code.getCurr();
+    if (line_miss && !conf.fastmem_pointer) {
+        const auto index = A32::FrondArm1136InstructionCache::Index(pc);
+        code.cmp(dword[r13 + index * sizeof(u32)], conf.FrondInstructionLineTag(pc));
+        code.jne(miss, code.T_SHORT);
+        code.L(resume);
+    } else {
+        EmitInstructionLineGuard(pc);
+    }
 
     // Frond: the page guard (A32::UserConfig::frond_page_guard), before anything runs.
     if (const auto* guard = conf.FrondPageGuard(A32::LocationDescriptor{block.Location()}.FPSCR().Value())) {
@@ -210,6 +254,10 @@ A32EmitX64::EmittedBlock A32EmitX64::EmitUnregistered(IR::Block& block) {
         ctx.deferred_emits.emplace_back([this, tail, start, last] {
             code.L(*tail);
             code.mov(MJitStateReg(A32::Reg::PC), start.PC());
+            if (last && short_tail) {
+                code.jmp(short_tail);
+                return;
+            }
             if (last) {
                 // Cycles are left (the dispatcher only enters with some): the checked version or the interpreter runs them.
                 code.cmp(qword[rsp + ABI_SHADOW_SPACE + offsetof(StackLayout, cycles_remaining)], 0);
@@ -298,6 +346,37 @@ void A32EmitX64::ClearCache() {
 
 void A32EmitX64::InvalidateCacheRanges(const boost::icl::interval_set<u32>& ranges) {
     InvalidateBasicBlocks(block_ranges.InvalidateRanges(ranges));
+}
+
+void A32EmitX64::EmitInstructionLineGuard(u32 pc) {
+    if (!conf.frond_instruction_line_guard) return;
+    Xbyak::Label open;
+    const auto* guard = line_miss
+        ? conf.frond_instruction_line_guard + A32::FrondArm1136InstructionCache::Index(pc)
+        : conf.FrondInstructionLineGuard(pc);
+    code.mov(rax, mcl::bit_cast<u64>(guard));
+    code.cmp(dword[rax], conf.FrondInstructionLineTag(pc));
+    if (line_miss) {
+        code.je(open);
+        code.mov(code.ABI_PARAM2.cvt32(), pc);
+        code.call(line_miss);
+        code.test(al, al);
+        code.jz(code.GetReturnFromRunCodeAddress());
+        code.L(open);
+        return;
+    }
+    code.je(open, code.T_NEAR);
+    code.mov(MJitStateReg(A32::Reg::PC), pc);
+    code.mov(code.ABI_PARAM2.cvt32(), pc);
+    code.SwitchMxcsrOnExit();
+    Devirtualize<&A32::UserCallbacks::FrondInstructionLineMiss>(conf.callbacks).EmitCall(code);
+    Xbyak::Label retry;
+    code.test(al, al);
+    code.jnz(retry, code.T_NEAR);
+    code.ReturnFromRunCode(true);
+    code.L(retry);
+    code.SwitchMxcsrOnEntry();
+    code.L(open);
 }
 
 void A32EmitX64::EmitCondPrelude(A32EmitContext& ctx) {
@@ -963,6 +1042,7 @@ void A32EmitX64::EmitA32FrondCheckCycles(A32EmitContext& ctx, IR::Inst* inst) {
             code.and_(dword[r15 + offsetof(A32JitState, upper_location_descriptor)], ~u32(8));
             // The page guard for the pages from here on, as at the block's start.
             const u32 pc = current_location.PC();
+            EmitInstructionLineGuard(pc);
             const u32 last = A32::LocationDescriptor{ctx.block.EndLocation()}.PC() - 1;
             if (const auto* guard = conf.FrondPageGuard(A32::LocationDescriptor{ctx.block.Location()}.FPSCR().Value())) {
                 for (u32 page = pc >> 12; page <= last >> 12 && page < (conf.frond_page_guard_end >> 12); page++) {
@@ -1395,7 +1475,7 @@ std::string A32EmitX64::LocationDescriptorToFriendlyName(const IR::LocationDescr
                        descriptor.FPSCR().Value());
 }
 
-void A32EmitX64::EmitTerminalImpl(IR::Term::Interpret terminal, IR::LocationDescriptor initial_location, bool) {
+void A32EmitX64::EmitTerminalImpl(IR::Term::Interpret terminal, IR::LocationDescriptor initial_location, bool is_single_step) {
     ASSERT_MSG(A32::LocationDescriptor{terminal.next}.TFlag() == A32::LocationDescriptor{initial_location}.TFlag(), "Unimplemented");
     ASSERT_MSG(A32::LocationDescriptor{terminal.next}.EFlag() == A32::LocationDescriptor{initial_location}.EFlag(), "Unimplemented");
     ASSERT_MSG(terminal.num_instructions == 1, "Unimplemented");
@@ -1405,7 +1485,23 @@ void A32EmitX64::EmitTerminalImpl(IR::Term::Interpret terminal, IR::LocationDesc
     code.mov(MJitStateReg(A32::Reg::PC), code.ABI_PARAM2.cvt32());
     code.SwitchMxcsrOnExit();
     Devirtualize<&A32::UserCallbacks::InterpreterFallback>(conf.callbacks).EmitCall(code);
-    code.ReturnFromRunCode(true);  // TODO: Check cycles
+    if (line_miss && !is_single_step && !A32::LocationDescriptor{terminal.next}.TFlag() &&
+        conf.enable_cycle_counting && conf.FrondDeadlineChecks()) {
+        const auto next = A32::LocationDescriptor{terminal.next}.AdvancePC(4);
+        Xbyak::Label dispatch;
+        code.cmp(dword[r15 + offsetof(A32JitState, halt_reason)], 0);
+        code.jne(dispatch, code.T_NEAR);
+        code.cmp(qword[rsp + ABI_SHADOW_SPACE + offsetof(StackLayout, cycles_remaining)], 0);
+        code.jle(dispatch, code.T_NEAR);
+        code.cmp(MJitStateReg(A32::Reg::PC), next.PC());
+        code.jne(dispatch, code.T_NEAR);
+        code.cmp(dword[r15 + offsetof(A32JitState, upper_location_descriptor)], u32(next.UniqueHash() >> 32));
+        code.jne(dispatch, code.T_NEAR);
+        code.SwitchMxcsrOnEntry();
+        EmitTerminalImpl(IR::Term::LinkBlock{next}, initial_location, false);
+        code.L(dispatch);
+    }
+    code.ReturnFromRunCode(true);
 }
 
 void A32EmitX64::EmitTerminalImpl(IR::Term::ReturnToDispatch, IR::LocationDescriptor, bool) {
@@ -1492,6 +1588,7 @@ void A32EmitX64::EmitTerminalImpl(IR::Term::LinkBlock terminal, IR::LocationDesc
         }
     }
 
+    if (line_miss && !conf.check_halt_on_link && conf.enable_cycle_counting && conf.FrondDeadlineChecks()) return;
     code.L(no_link);
     code.mov(MJitStateReg(A32::Reg::PC), A32::LocationDescriptor{terminal.next}.PC());
     PushRSBHelper(rax, rbx, terminal.next);

@@ -115,6 +115,8 @@ struct Arm920DataCache {
     // Spans check accepts every range inside (reads and writes), as lo, hi, lo, hi, kept current by the machine;
     // supported answers those itself. Null for none.
     const uint32_t* checkWindows;
+    bool arm926ResidentRead;
+    bool arm926BoardFast;  // Only during an untimed OMAP1710 count-only run.
     bool usesLines() const { return !(lean || coherent); }
     void reset();
     void retag();
@@ -133,10 +135,27 @@ struct Arm920DataCache {
         const auto& line = lines[set & 7][armCacheWayBase<arm926>(set) + way];
         if (!line.valid || line.va != (va & ~31u) || line.bufferable != bool(MMU_TRANSLATE_RESULT_BUFFERABLE(translation)))
             return false;
-        const uint32_t value = line.words[(va & 31) / 4] >> ((va & 3) * 8);
-        if constexpr (size == 1) *static_cast<uint8_t*>(data) = value;
-        if constexpr (size == 2) *static_cast<uint16_t*>(data) = value;
-        if constexpr (size == 4) *static_cast<uint32_t*>(data) = value;
+        readResidentWord<size>(line, va, data);
+        return true;
+    }
+    // The live descriptor has already allowed and classified this cacheable read.
+    template <unsigned size>
+    bool readArm926Resident(uint32_t va, bool bufferable, void* data) {
+        if (guard.active || !usesLines()) return false;
+        const unsigned set = armCacheSet<true>(va);
+        const unsigned base = armCacheWayBase<true>(set);
+        const uint32_t address = va & ~31u;
+        const auto* validTags = tags[set & 7] + base;
+        auto& newest = recent[set][0];
+        unsigned way = newest & 3;
+        if (validTags[way] != address) {
+            way = arm926FindTag(validTags, address);
+            if (way == 4) return false;
+        }
+        const auto& line = lines[set & 7][base + way];
+        if (line.bufferable != bufferable) return false;
+        newest = uint8_t(way);
+        readResidentWord<size>(line, va, data);
         return true;
     }
     bool arm926Maintain(uint32_t operand, bool index, bool clean, bool invalidate);
@@ -148,6 +167,15 @@ struct Arm920DataCache {
     Arm920DataResult accessSa1100Word(uint32_t va, uint64_t translation, void* data, bool enabled, bool writeBuffer);
 
    private:
+    template <unsigned size>
+    static void readResidentWord(const Line& line, uint32_t va, void* data) {
+        static_assert(size == 1 || size == 2 || size == 4);
+        const uint32_t value = line.words[(va & 31) / 4] >> ((va & 3) * 8);
+        if constexpr (size == 1) *static_cast<uint8_t*>(data) = value;
+        if constexpr (size == 2) *static_cast<uint16_t*>(data) = value;
+        if constexpr (size == 4) *static_cast<uint32_t*>(data) = value;
+    }
+
     template <unsigned fixedSize = 0, int fixedWrite = -1, bool strongArm = false, bool arm926 = false>
     Arm920DataResult accessImpl(uint32_t va, uint64_t translation, unsigned size, bool write,
                                 void* data, bool enabled, bool roundRobin, bool writeBuffer);

@@ -1049,7 +1049,9 @@ internal fun zipPackable(dir: File, output: java.io.OutputStream, linked: Boolea
         throw IOException("Independent-card sessions require a native portable folder export.")
     val settles = listOf(sdSettleOf(dir), sdSettleOf(dir, nand = true), sdSettleOf(dir, second = true), sdSettleOf(dir, cf = true))
     ZipOutputStream(output).use { zip ->
-        val files = dir.listFiles()?.filter { it.isFile && packableName(it.name) }.orEmpty()
+        val internalSecond = Cards.internalSlot(dir, 1)
+        val files = dir.listFiles()?.filter { it.isFile && packableName(it.name) &&
+            !(internalSecond && it.name == "slot2.json") }.orEmpty()
             .filterNot { f -> settles.any { it.full != null && f.name == it.sibling } }
         val entries = (files.map { it.name to it } + settles.mapNotNull { s -> s.full?.let { s.sibling to it } } +
             siboSsdFiles(dir).map { "cards/${it.name}" to it })
@@ -1120,6 +1122,9 @@ internal fun unzipPackable(input: java.io.InputStream, dest: File, nandMax: Long
             if (name in ZaurusImages.companions) {
                 if (target.exists()) throw IOException("Duplicate Zaurus image.")
                 ZaurusImages.copyImage(zip, target, ZaurusImages.limit(name), sparse = name == ZaurusImages.CF)
+            } else if (name == "sd2.frondsd") {
+                if (target.exists()) throw IOException("Duplicate second storage image.")
+                ZaurusImages.copyImage(zip, target, (32L shl 30) + (1L shl 20), sparse = true)
             } else target.outputStream().use { zip.copyTo(it, 1 shl 20) }
         }
     }
@@ -1156,14 +1161,16 @@ internal const val COPY_PART = ".copy.part"
 // message, or null; `dest` is removed on any failure or cancel (COPY_CANCELLED). `free` is the room left on the disk.
 internal fun copyMachine(from: File, dest: File, free: Long, copyCard: Boolean = true, cancelled: () -> Boolean = { false }): String? {
     if (dest.exists()) return "Couldn't duplicate the session."
+    val copySecond = copyCard || Cards.internalSlot(from, 1)
     val settles = listOfNotNull(if (copyCard) sdSettleOf(from) else null, sdSettleOf(from, nand = true),
-        if (copyCard) sdSettleOf(from, second = true) else null, sdSettleOf(from, cf = true))
+        if (copySecond) sdSettleOf(from, second = true) else null, sdSettleOf(from, cf = true))
     val frond = sessionFile(from)
     // A Pro's setup input is needed until its first save embeds RAM and links the card.
     val setupFiles = if (frond == null) PsionProImages.Source.entries.map { it.file } else emptyList()
     // slot.json and slot2.json are written by the duplicate; card files only when the card is copied.
     val files = from.listFiles()?.filter { it.isFile && (it.name in setupFiles || packableName(it.name)) &&
-        it.name != "slot.json" && it.name != "slot2.json" && (copyCard || (it.name !in Cards.cardFiles && it.name != "sd2.frondsd")) }.orEmpty()
+        it.name != "slot.json" && it.name != "slot2.json" &&
+        (copyCard || it.name !in Cards.cardFiles) && (copySecond || it.name != "sd2.frondsd") }.orEmpty()
     val entries = (files.map { file ->
         val source = settles.firstOrNull { it.full != null && file.name == it.sibling }?.full ?: file
         val name = when {

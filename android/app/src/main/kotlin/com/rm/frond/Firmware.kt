@@ -374,7 +374,45 @@ object Firmware {
         H4350_DOC_REQUIRED
     } else H4350FirmwareNative.imageError(image.path).takeIf { it.isNotEmpty() }
 
+    private const val NOKIA_770_NAND_BYTES = 2112L * 65536
+    private const val NOKIA_770_CHOOSE = "Choose the Nokia 770 nand.bin made by tools/nokia-770-import.py."
+
+    private const val NOKIA_N900_CHOOSE = "Prepare the Nokia N900 machine with frond --prepare-n900, then use Import machine."
+
+    private const val NOKIA_N8X0_NAND_BYTES = 2112L * 131072
+    private const val NOKIA_N8X0_CHOOSE = "Choose the Nokia N800 or N810 onenand.bin made by tools/nokia-n8x0-import.py."
+
+    // The CAL product and embedded zImage identify the prepared image.
+    private fun nokiaModel(image: File): String? {
+        if (image.length() !in listOf(NOKIA_770_NAND_BYTES, NOKIA_N8X0_NAND_BYTES)) return null
+        return try {
+            java.io.RandomAccessFile(image, "r").use { file ->
+                file.seek(64L * 2112)
+                val cal = ByteArray(42)
+                file.readFully(cal)
+                val product = cal.decodeToString(36, 42)
+                file.seek((if (product == "RX-51\u0000") 384L else 256L) * 2112 + 36)
+                val magic = Integer.reverseBytes(file.readInt())
+                val start = Integer.reverseBytes(file.readInt())
+                val end = Integer.reverseBytes(file.readInt())
+                if (magic != 0x016f2818 || (end - start) !in 49..(2 shl 20) ||
+                    cal.decodeToString(0, 4) != "ConF" || cal.decodeToString(8, 16) != "product\u0000")
+                    return null
+                when (product) {
+                    "RX-51\u0000" -> "nokia-n900".takeIf { image.length() == NOKIA_N8X0_NAND_BYTES }
+                    "SU-18\u0000" -> "nokia-770".takeIf { image.length() == NOKIA_770_NAND_BYTES }
+                    "RX-34\u0000" -> "nokia-n800".takeIf { image.length() == NOKIA_N8X0_NAND_BYTES }
+                    "RX-44\u0000" -> "nokia-n810".takeIf { image.length() == NOKIA_N8X0_NAND_BYTES }
+                    else -> null
+                }
+            }
+        } catch (_: IOException) {
+            null
+        }
+    }
+
     fun detect(nor: File): Device? {
+        nokiaModel(nor)?.let { return Device.byId(it) }
         if (x51vStatus(nor) in setOf(X51vFirmwareNative.Status.ACCEPTED, X51vFirmwareNative.Status.OTHER_FIRMWARE))
             return Device.byId("dell-axim-x51v")
         if (ipaq210Update(nor)) return Device.byId("hp-ipaq-210")
@@ -833,17 +871,23 @@ object Firmware {
     // A Z22 NAND of another size is taken with the unsupported setting on, up to twice the chip.
     internal fun pickLimit(device: Device?, anyFirmware: Boolean = false) =
         when {
+            device?.nokiaN8x0 == true -> NOKIA_N8X0_NAND_BYTES
+            device?.nokia770 == true -> NOKIA_770_NAND_BYTES
             device?.ipaq210 == true -> IPAQ210_IMAGE.bytes
             device?.aximX51v == true -> X51V_MAX_IMAGE_BYTES
             device?.clieHhe == true -> CLIE_HHE_MAX_ARCHIVE
             device?.rx1950 == true -> RX1950_NBF_MAX
-            device == null || device.deviceEmulator -> DeviceEmulator.MAX_IMAGE_BYTES
+            device == null -> maxOf(DeviceEmulator.MAX_IMAGE_BYTES, NOKIA_N8X0_NAND_BYTES)
+            device.deviceEmulator -> DeviceEmulator.MAX_IMAGE_BYTES
             device.nandBoot && anyFirmware -> Z22_NAND_BYTES * 2
             else -> Z22_NAND_BYTES
         }
     // The message for a picked file over pickLimit: the rx1950's NOR is CEBL.nbf, other devices can't be told.
     internal fun tooBig(device: Device?, anyFirmware: Boolean = false) =
-        if (device?.ipaq210 == true) IPAQ210_CHOOSE
+        if (device?.nokiaN900 == true) NOKIA_N900_CHOOSE
+        else if (device?.nokiaN8x0 == true) NOKIA_N8X0_CHOOSE
+        else if (device?.nokia770 == true) NOKIA_770_CHOOSE
+        else if (device?.ipaq210 == true) IPAQ210_CHOOSE
         else if (device?.aximX51v == true) X51V_CHOOSE
         else if (device?.clieHhe == true) CLIE_HHE_CHOOSE
         else if (device?.rx1950 == true && anyFirmware) RX1950_ANY_SIZE
@@ -943,6 +987,15 @@ object Firmware {
             !aximDisk -> X51V_CHOOSE
             nand != null -> "The Dell Axim X51v takes one firmware image."
             axim == X51vFirmwareNative.Status.OTHER_FIRMWARE && unsupported?.tolerate() != true -> X51V_OTHER
+            else -> null
+        }
+        val nokia = nokiaModel(nor)?.let { Device.byId(it) }
+        if (device.nokiaN900 || nokia?.nokiaN900 == true) return NOKIA_N900_CHOOSE
+        if (device.maemo || nokia != null) return when {
+            nokia == null -> if (device.nokia770) NOKIA_770_CHOOSE else NOKIA_N8X0_CHOOSE
+            nokia.id != device.id -> "This firmware is for ${nokia.label}. Choose ${nokia.label}."
+            nand != null -> if (device.nokia770) "The Nokia 770 takes one NAND image."
+                           else "The Nokia N800 and N810 take one OneNAND image."
             else -> null
         }
         val clieImage = clieHheImage(nor)

@@ -25,6 +25,23 @@ namespace Dynarmic::Backend::Arm64 {
 
 using namespace oaknut::util;
 
+void EmitInstructionLineGuard(oaknut::CodeGenerator& code, EmitContext& ctx, u32 pc) {
+    const auto* config = ctx.conf.frond_page_guard_config;
+    if (!config || !config->frond_instruction_line_guard) return;
+    oaknut::Label open;
+    code.MOV(Xscratch0, reinterpret_cast<u64>(config->FrondInstructionLineGuard(pc)));
+    code.LDR(Wscratch0, Xscratch0);
+    code.MOV(Wscratch1, config->FrondInstructionLineTag(pc));
+    code.EOR(Wscratch0, Wscratch0, Wscratch1);
+    code.CBZ(Wscratch0, open);
+    code.MOV(W1, pc);
+    code.STR(W1, Xstate, offsetof(A32JitState, regs) + sizeof(u32) * 15);
+    EmitRelocation(code, ctx, LinkTarget::FrondInstructionLineMiss);
+    code.TBNZ(W0, 0, open);
+    EmitRelocation(code, ctx, LinkTarget::ReturnToDispatcher);
+    code.l(open);
+}
+
 oaknut::Label EmitA32Cond(oaknut::CodeGenerator& code, EmitContext&, IR::Cond cond) {
     oaknut::Label pass;
     // TODO: Flags in host flags
@@ -367,6 +384,7 @@ void EmitIR<IR::Opcode::A32FrondCheckCycles>(oaknut::CodeGenerator& code, EmitCo
             code.STR(Wscratch0, Xstate, offsetof(A32JitState, upper_location_descriptor));
             // The page guard for the pages from here on, as at the block's start.
             const u32 pc = current_location.PC();
+            EmitInstructionLineGuard(code, ctx, pc);
             const u32 last = A32::LocationDescriptor{ctx.block.EndLocation()}.PC() - 1;
             if (const auto* guard = a32->FrondPageGuard(A32::LocationDescriptor{ctx.block.Location()}.FPSCR().Value())) {
                 for (u32 page = pc >> 12; page <= last >> 12 && page < (a32->frond_page_guard_end >> 12); page++) {

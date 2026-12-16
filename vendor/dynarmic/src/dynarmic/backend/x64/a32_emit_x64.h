@@ -89,6 +89,9 @@ protected:
     A32::Jit* jit_interface;
     BlockRangeInformation<u32> block_ranges;
 
+    const void* line_miss = nullptr;
+    const void* short_tail = nullptr;
+    void EmitInstructionLineGuard(u32 pc);
     void EmitCondPrelude(A32EmitContext& ctx);
 
     struct FastDispatchEntry {

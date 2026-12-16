@@ -161,6 +161,7 @@ SOURCE_CXX =		 					\
 	uarm/CPU_exec_arm920t.cpp		\
 	uarm/CPU_exec_arm710t.cpp		\
 	uarm/CPU_exec_arm925t.cpp		\
+	uarm/CPU_exec_arm1136.cpp		\
 	uarm/CPU_exec_arm926.cpp		\
 	uarm/pace.cpp 						\
 	uarm/MMU.cpp						\
@@ -188,6 +189,7 @@ SOURCE_CXX =		 					\
 	uarm/pxa255_DSP.cpp					\
 	uarm/pxa255_UDC.cpp					\
 	uarm/ac97dev_WM9712L.cpp			\
+	uarm/omap_onenand.cpp		\
 	uarm/nand.cpp 						\
 	uarm/mmiodev_DiskOnChip.cpp \
 	uarm/treo650_asic6.cpp \
@@ -208,6 +210,7 @@ SOURCE_CXX =		 					\
 	uarm/camera_pattern.cpp \
 	uarm/mmiodev_MemoryStickController.cpp \
 	uarm/cp15mmu.cpp 					\
+	uarm/vfpv2.cpp					\
 	uarm/cp15mpu.cpp 					\
 	uarm/memcpy.cpp						\
 	uarm/native_boundary.cpp \
@@ -233,6 +236,7 @@ SOURCE_CXX =		 					\
 	uarm/system_state.cpp
 
 SOURCE_C_NATIVE = $(SOURCE_C)
+
 SOURCE_CXX_NATIVE =						\
 	$(SOURCE_CXX)						\
 	uarm/soc_Sibo.cpp uarm/sibo_machine.cpp uarm/sibo_asic9.cpp uarm/sibo_ssd.cpp uarm/sibo_3fax.cpp uarm/sibo_asic5.cpp uarm/sibo_condor.cpp \
@@ -254,7 +258,7 @@ SOURCE_CXX_SH3 = ../sh3/sh3_cpu.cpp ../sh3/sh3_mmu.cpp
 SH3_OBJECTS = $(SOURCE_CXX_SH3:../sh3/%.cpp=$(BUILDDIR_NATIVE)/sh3/%.o)
 SOURCE_CXX_V30 = ../v30/v30_blocks.cpp ../v30/v30_cpu.cpp ../v30/v30_execute.cpp ../v30/v30_extended.cpp
 V30_OBJECTS = $(SOURCE_CXX_V30:../v30/%.cpp=$(BUILDDIR_NATIVE)/v30/%.o)
-OBJECTS_EXTRA_NATIVE = $(SH3_OBJECTS) $(V30_OBJECTS) $(COMMON_LIB_DIR)libcommon-net.a $(COMMON_LIB_DIR)libcommon.a
+OBJECTS_EXTRA_NATIVE = $(BUILDDIR_NATIVE)/native/soc_OMAP1710.o $(BUILDDIR_NATIVE)/native/soc_OMAP2420.o $(BUILDDIR_NATIVE)/native/omap2420_display.o $(SH3_OBJECTS) $(V30_OBJECTS) $(COMMON_LIB_DIR)libcommon-net.a $(COMMON_LIB_DIR)libcommon.a
 
 # Fast engine: FROND_DYNARMIC_SRC is a patched Dynarmic source tree and FROND_DYNARMIC_LIBS its
 # built static libraries, in link order. Without them the core builds with the interpreter only.
@@ -264,6 +268,15 @@ OBJECTS_EXTRA_NATIVE += $(FROND_DYNARMIC_LIBS)
 endif
 
 BINARY_NATIVE = cp-uarm$(EXE_SUFFIX)
+
+OBJECTS_EXTRA_NATIVE += $(BUILDDIR_NATIVE)/native/soc_OMAP3430.o
+
+ifeq ($(filter macos windows,$(HOST_OS)),)
+MAEMO_GPU := $(shell pkg-config --exists egl glesv2 && echo yes)
+ifeq ($(MAEMO_GPU),yes)
+OBJECTS_EXTRA_NATIVE += $(BUILDDIR_NATIVE)/native/maemo-gpu-host.o
+endif
+endif
 
 include ../Makefile.common
 
@@ -279,6 +292,43 @@ $(BUILDDIR_NATIVE)/v30/%.o: ../v30/%.cpp
 	mkdir -p $(dir $@) $(DEPDIR_NATIVE)/v30
 	$(CXX_NATIVE) -MT '$$(BUILDDIR_NATIVE)/v30/$*.o' -MMD -MP -MF $(DEPDIR_NATIVE)/v30/$*.d \
 		$(STD_CXX) $(CXXFLAGS_COMMON) $(CXXFLAGS_NATIVE) $(CXXFLAGS_NATIVE_EXTRA) $(INCLUDE) $(INCLUDE_EXTRA) -c -o $@ $<
+
+include maemo-codecs.mk
+
+$(BUILDDIR_NATIVE)/native/maemo-codecs.config: check-maemo-codec-config $(MAEMO_CODEC_DEP)
+	$(maemo-codec-config)
+
+$(BUILDDIR_NATIVE)/native/soc_OMAP1710.o: uarm/soc_OMAP1710.cpp $(BUILDDIR_NATIVE)/native/maemo-codecs.config
+	mkdir -p $(dir $@) $(DEPDIR_NATIVE)/native
+	$(CXX_NATIVE) -MT '$$(BUILDDIR_NATIVE)/native/soc_OMAP1710.o' -MMD -MP -MF $(DEPDIR_NATIVE)/native/soc_OMAP1710.d \
+		$(STD_CXX) $(CXXFLAGS_COMMON) $(CXXFLAGS_NATIVE) $(CXXFLAGS_NATIVE_EXTRA) $(MAEMO_CODEC_FLAGS) $(INCLUDE) $(INCLUDE_EXTRA) -c -o $@ $<
+
+$(BUILDDIR_NATIVE)/native/soc_OMAP2420.o: uarm/soc_OMAP2420.cpp $(BUILDDIR_NATIVE)/native/maemo-codecs.config
+	mkdir -p $(dir $@) $(DEPDIR_NATIVE)/native
+	$(CXX_NATIVE) -MT '$$(BUILDDIR_NATIVE)/native/soc_OMAP2420.o' -MMD -MP -MF $(DEPDIR_NATIVE)/native/soc_OMAP2420.d \
+		$(STD_CXX) $(CXXFLAGS_COMMON) $(CXXFLAGS_NATIVE) $(CXXFLAGS_NATIVE_EXTRA) $(MAEMO_CODEC_FLAGS) $(INCLUDE) $(INCLUDE_EXTRA) -c -o $@ $<
+
+$(BUILDDIR_NATIVE)/native/omap2420_display.o: uarm/omap2420_display.cpp $(BUILDDIR_NATIVE)/native/maemo-codecs.config
+	mkdir -p $(dir $@) $(DEPDIR_NATIVE)/native
+	$(CXX_NATIVE) -MT '$$(BUILDDIR_NATIVE)/native/omap2420_display.o' -MMD -MP -MF $(DEPDIR_NATIVE)/native/omap2420_display.d \
+		$(STD_CXX) $(CXXFLAGS_COMMON) $(CXXFLAGS_NATIVE) $(CXXFLAGS_NATIVE_EXTRA) $(MAEMO_CODEC_FLAGS) $(INCLUDE) $(INCLUDE_EXTRA) -c -o $@ $<
+
+LDFLAGS_NATIVE_EXTRA += $(MAEMO_CODEC_LIBS)
+
+$(BUILDDIR_NATIVE)/native/soc_OMAP3430.o: uarm/soc_OMAP3430.cpp
+	mkdir -p $(dir $@) $(DEPDIR_NATIVE)/native
+	$(CXX_NATIVE) -MT '$$(BUILDDIR_NATIVE)/native/soc_OMAP3430.o' -MMD -MP -MF $(DEPDIR_NATIVE)/native/soc_OMAP3430.d \
+		$(STD_CXX) $(CXXFLAGS_COMMON) $(CXXFLAGS_NATIVE) $(CXXFLAGS_NATIVE_EXTRA) $(INCLUDE) $(INCLUDE_EXTRA) -c -o $@ $<
+
+$(BUILDDIR_NATIVE)/native/maemo-gpu-host.o: maemo-gpu/host.cpp
+	mkdir -p $(dir $@) $(DEPDIR_NATIVE)/native
+	$(CXX_NATIVE) -MT '$$(BUILDDIR_NATIVE)/native/maemo-gpu-host.o' -MMD -MP -MF $(DEPDIR_NATIVE)/native/maemo-gpu-host.d \
+		$(STD_CXX) $(CXXFLAGS_COMMON) $(CXXFLAGS_NATIVE) $(CXXFLAGS_NATIVE_EXTRA) $(INCLUDE) $(INCLUDE_EXTRA) -c -o $@ $<
+
+ifeq ($(MAEMO_GPU),yes)
+CXXFLAGS_NATIVE_EXTRA += -DFROND_MAEMO_GPU $(shell pkg-config --cflags egl glesv2)
+LDFLAGS_NATIVE_EXTRA += $(shell pkg-config --libs egl glesv2)
+endif
 
 bin: $(BINARY_NATIVE)
 
@@ -310,6 +360,7 @@ LDFLAGS_NATIVE_EXTRA += $(shell pkg-config --libs slirp) -lz
 
 ifneq ($(FROND_DYNARMIC_SRC),)
 CXXFLAGS_NATIVE_EXTRA += -DFROND_DYNARMIC
+$(BUILDDIR_NATIVE)/uarm/CPU_jit.o: INCLUDE += -I$(FROND_DYNARMIC_SRC)/src
 $(BUILDDIR_NATIVE)/uarm/jit_dynarmic.o: STD_CXX = -std=c++20
 # Only Dynarmic's headers: the core's include folders hide system ones (uarm/syscall.h).
 $(BUILDDIR_NATIVE)/uarm/jit_dynarmic.o: INCLUDE = -I$(FROND_DYNARMIC_SRC)/src \
@@ -319,10 +370,10 @@ endif
 # The CPU's objects. The interpreter copies and the JIT glue build with -g1 (line tables, no locals): full
 # debug info took a quarter of their build time. make DEBUG_CPU=1 gives them the full -g.
 CPU_OBJECTS := $(addprefix $(BUILDDIR_NATIVE)/uarm/,CPU.o CPU_cost.o CPU_jit.o CPU_exec_mmu.o CPU_exec_arm920t.o \
-	CPU_exec_arm710t.o CPU_exec_arm925t.o CPU_exec_arm926.o)
+	CPU_exec_arm710t.o CPU_exec_arm925t.o CPU_exec_arm926.o CPU_exec_arm1136.o)
 ifneq ($(DEBUG_CPU),1)
 $(filter %/CPU_jit.o %/CPU_exec_mmu.o %/CPU_exec_arm920t.o %/CPU_exec_arm710t.o %/CPU_exec_arm925t.o \
-	%/CPU_exec_arm926.o,$(CPU_OBJECTS)): CXXFLAGS_NATIVE := $(patsubst -g,-g1,$(CXXFLAGS_NATIVE))
+	%/CPU_exec_arm926.o %/CPU_exec_arm1136.o,$(CPU_OBJECTS)): CXXFLAGS_NATIVE := $(patsubst -g,-g1,$(CXXFLAGS_NATIVE))
 endif
 
 # These objects change with FROND_DYNARMIC, so switching it rebuilds them.

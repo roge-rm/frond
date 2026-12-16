@@ -753,9 +753,40 @@ void nandDestroy(struct NAND *nand) {
     delete nand;
 }
 
+void nandSetPageBuffer(struct NAND *nand, const struct MemoryBuffer &buffer) {
+    if (buffer.size < nand->bytesPerPage) ERR("not enough space for page buffer");
+    nand->pageBuf = buffer;
+}
+
 void nandResetPageBuffer(struct NAND *nand) {
     memset(nand->pageBuf.buffer, 0, nand->bytesPerPage);
     memoryBufferMarkRangeDirty(&nand->pageBuf, 0, nand->bytesPerPage);
+}
+
+bool nandLastOperationFailed(const NAND *nand) { return nand->lastOpFailed; }
+void nandSetLastOperationFailed(NAND *nand, bool failed) { nand->lastOpFailed = failed; }
+
+bool nandControllerCanRestore(const NAND *nand) {
+    const bool readMarker = nand->state == K9nandStateReading && nand->addrBytesRxed >= 0xfe;
+    return nand->state <= K9nandStateStatusReading && nand->area <= K9nandAreaC &&
+           (readMarker || nand->addrBytesRxed <= sizeof(nand->addrBytes)) &&
+           nand->pageOfst <= nand->bytesPerPage + 1;
+}
+
+bool nandRestoreController(struct NAND *nand, const struct NAND *prepared, const MemoryBuffer &page) {
+    if (nand->dataSize != prepared->dataSize || nand->bytesPerPage != prepared->bytesPerPage ||
+        page.size < prepared->bytesPerPage || !nandControllerCanRestore(prepared)) return false;
+
+    nand->state = prepared->state;
+    nand->area = prepared->area;
+    nand->addrBytesRxed = prepared->addrBytesRxed;
+    std::memcpy(nand->addrBytes, prepared->addrBytes, sizeof(nand->addrBytes));
+    nand->pageNo = prepared->pageNo;
+    nand->pageOfst = prepared->pageOfst;
+    nand->busyCt = prepared->busyCt;
+    nand->lastOpFailed = prepared->lastOpFailed;
+    nand->pageBuf = page;
+    return true;
 }
 
 template <typename T>

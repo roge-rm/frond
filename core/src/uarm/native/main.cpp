@@ -101,6 +101,10 @@ void frondGuestAttentionChanged(int ledColour, bool vibrate, bool lamp);
 #include "soc_pv.h"
 #include "soc_IMX1.h"
 #include "soc_TungstenT.h"
+#include "Nokia770Soc.h"
+#include "NokiaN8x0Soc.h"
+#include "NokiaN900Soc.h"
+#include "storage/NoReplace.h"
 #include "timeutil.h"
 #include "soc_PalmZ22.h"
 #include "soc_S3C2442.h"
@@ -172,6 +176,7 @@ struct Options {
     bool testPalmWifi;
     optional<string> saveOnDisconnect;
     optional<string> workFolder;
+    optional<string> prepareN900;
     optional<string> serial, ipaqUart;
     optional<string> acornSpell, threeLinkRom, threeFaxRom;
     optional<string> workaboutSerial;
@@ -491,6 +496,46 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             cerr << "Device Emulator session requires its image and saved board state" << endl;
             return false;
         }
+        if (sessionDevice == deviceTypeNokiaN900) {
+            const auto got = [&](uint32_t kind, uint64_t bytes) {
+                return std::count_if(contents.media.begin(), contents.media.end(), [&](const auto& media) {
+                    return media.kind == kind && media.physicalSize == bytes && media.inserted && !media.writeProtected;
+                }) == 1;
+            };
+            if (!NokiaN900Soc::KernelSize(contents.nor.data(), contents.nor.size()) ||
+                !contents.nand.empty() || !contents.memory.empty() || contents.ramSize != profile->minRam ||
+                contents.displayMode != int(profile->defaultDisplay) ||
+                !got(frondMachine::kindNand, nokiaN900OneNandBytes5) ||
+                !got(frondMachine::kindSd2, nokiaN900EmmcBytes5)) {
+                cerr << "Nokia N900 session requires its kernel, OneNAND and internal eMMC" << endl;
+                return false;
+            }
+        }
+        if (deviceTypeIsN8x05(sessionDevice)) {
+            const auto kernelSize = nokiaN8x0Firmware::kernelLength(contents.nor.data(), contents.nor.size());
+            if (!kernelSize || kernelSize != contents.nor.size() || !contents.nand.empty() ||
+                !contents.memory.empty() || contents.ramSize != profile->minRam ||
+                contents.displayMode != int(profile->defaultDisplay) ||
+                std::count_if(contents.media.begin(), contents.media.end(), [](const auto& media) {
+                    return media.kind == frondMachine::kindNand && media.physicalSize == nokiaN8x0OneNandBytes5;
+                }) != 1) {
+                cerr << "Nokia N800 or N810 session requires its kernel and OneNAND file" << endl;
+                return false;
+            }
+        }
+        if (sessionDevice == deviceTypeNokia770) {
+            const auto kernelSize = nokia770Firmware::kernelLength(contents.nor.data(), contents.nor.size());
+            if (!kernelSize || kernelSize != contents.nor.size() || !contents.nand.empty() ||
+                !contents.memory.empty() ||
+                contents.ramSize != profile->minRam ||
+                contents.displayMode != int(profile->defaultDisplay) ||
+                std::count_if(contents.media.begin(), contents.media.end(), [](const auto& media) {
+                    return media.kind == frondMachine::kindNand && media.physicalSize == nokia770NandBytes5;
+                }) != 1) {
+                cerr << "Nokia 770 session requires its kernel and NAND file" << endl;
+                return false;
+            }
+        }
         const bool ipaq210 = sessionDevice == deviceTypeIpaq210;
         if (ipaq210 && (!contents.nor.empty() || !contents.nand.empty() ||
                         contents.memory.size() != ipaq210Boot::ddrSize || contents.ramSize != ipaq210Boot::ddrSize ||
@@ -587,7 +632,12 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         // The Zodiac's second SD slot opens into its own card store, and goes in before the state loads.
         for (const auto& media : contents.media) {
             if (media.kind != frondMachine::kindSd2) continue;
-            if (profile->board != DeviceBoard5::imx1Zodiac || !deviceProfileSdSizeValid5(profile->deviceType, media.physicalSize)) {
+            const bool n900 = profile->deviceType == deviceTypeNokiaN900;
+            const bool internal = profile->deviceType == deviceTypeNokiaN810;
+            const bool valid = n900 ? media.inserted && !media.writeProtected && media.physicalSize == nokiaN900EmmcBytes5
+                : internal ? media.physicalSize == (2ull << 30)
+                : deviceProfileSdSizeValid5(profile->deviceType, media.physicalSize);
+            if (deviceProfileCardSlotCount5(*profile) < 2 || !valid) {
                 cerr << "session second SD card is not supported by device profile" << endl;
                 return false;
             }
@@ -624,7 +674,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         sdSwapped = contents.sdSwapped;
         sd2Swapped = contents.sd2Swapped;
         msSwapped = contents.msSwapped;
-        if (x51v || hplx || siboSession || ipaq210 || clieRom || sessionDevice == deviceTypeMicrosoftDeviceEmulator) return true;
+        if (x51v || hplx || siboSession || ipaq210 || clieRom || sessionDevice == deviceTypeMicrosoftDeviceEmulator ||
+            sessionDevice == deviceTypeNokia770) return true;
         if (profile->detect == DeviceDetect5::h4350Updater) {
             if (nor.size || nand.size != H4350Doc::rawBytes || !ram.size || !savestate.size) {
                 cerr << "HP iPAQ h4350 session requires its DiskOnChip, RAM and saved machine state" << endl;
@@ -657,6 +708,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             }
             return true;
         }
+        if (deviceTypeIsN8x05(sessionDevice) || sessionDevice == deviceTypeNokiaN900) return true;
         romInfo = RomInfo5(nor.data, nor.size);
         if (!options.anyFirmware && !sessionAnyFirmware && !deviceTypeIsZaurus5(sessionDevice) && profile->detect != DeviceDetect5::norSize &&
             !deviceProfileTakesArmRom5(sessionDevice, romInfo.GetDeviceType())) {
@@ -905,6 +957,88 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             requestedDevice = deviceTypeHp360lx;
             return true;
         }
+        const auto* input = norOrSessionData.get();
+        const auto readRx51 = [&](size_t at, uint8_t* bytes, size_t count) {
+            if (at > norOrSessionLen || count > norOrSessionLen - at) return false;
+            std::memcpy(bytes, input + at, count);
+            return true;
+        };
+        const bool rx51 = nokiaN900Firmware::matches(norOrSessionLen, readRx51);
+        if (rx51 || requestedDevice == deviceTypeNokiaN900 || options.prepareN900) {
+            if (!rx51 || options.nand || (requestedDevice != deviceTypeInvalid && requestedDevice != deviceTypeNokiaN900)) {
+                cerr << "Choose Nokia N900 onenand.bin made by tools/nokia-n900-import.py" << endl;
+                return false;
+            }
+            const auto folder = path.parent_path();
+            std::vector<uint8_t> otp(nokiaN900Firmware::otpBytes);
+            std::ifstream otpFile(folder / "onenand-otp.bin", std::ios::binary);
+            if (!otpFile.read(reinterpret_cast<char*>(otp.data()), otp.size()) || otpFile.get() != EOF) {
+                cerr << "Nokia N900 requires onenand-otp.bin beside onenand.bin" << endl;
+                return false;
+            }
+            std::vector<uint8_t> kernel(nokiaN900Firmware::kernelSize(readRx51));
+            for (size_t at = 0; at < kernel.size(); at += nokia770Firmware::pageData)
+                readRx51(nokia770Firmware::rawOffset(nokiaN900Firmware::kernelOffset + at),
+                         kernel.data() + at, std::min(nokia770Firmware::pageData, kernel.size() - at));
+            const auto boot = NokiaN900Soc::BootImage(nokiaN900Firmware::hardwareBuild(readRx51), kernel.data(), kernel.size(), otp);
+            if (boot.empty()) {
+                cerr << "Nokia N900: invalid kernel or CAL hardware revision" << endl;
+                return false;
+            }
+            auto rom = std::make_unique<uint8_t[]>(boot.size());
+            std::copy(boot.begin(), boot.end(), rom.get());
+            nor = {boot.size(), rom.release()};
+            nand = {norOrSessionLen, norOrSessionData.release()};
+            requestedDevice = deviceTypeNokiaN900;
+            return true;
+        }
+        const auto n8x0Flash = nokiaN8x0Firmware::model(norOrSessionLen,
+            [input](size_t at, uint8_t* bytes, size_t count) {
+                memcpy(bytes, input + at, count);
+                return true;
+            });
+        if (n8x0Flash != deviceTypeInvalid || deviceTypeIsN8x05(requestedDevice)) {
+            if (n8x0Flash == deviceTypeInvalid || options.nand ||
+                (requestedDevice != deviceTypeInvalid && requestedDevice != n8x0Flash)) {
+                cerr << "Choose the matching N800 or N810 onenand.bin made by tools/nokia-n8x0-import.py" << endl;
+                return false;
+            }
+            using namespace nokia770Firmware;
+            const auto size = kernelLength(input + rawOffset(kernelOffset), 48);
+            auto kernel = std::make_unique<uint8_t[]>(size);
+            for (size_t offset = 0; offset < size; offset += pageData)
+                memcpy(kernel.get() + offset, input + rawOffset(kernelOffset + offset),
+                       std::min(pageData, size - offset));
+            nor = {size, kernel.release()};
+            nand = {norOrSessionLen, norOrSessionData.release()};
+            requestedDevice = n8x0Flash;
+            return true;
+        }
+        const bool nokiaFlash = nokia770Firmware::isNand(norOrSessionLen,
+            [input](size_t at, uint8_t* bytes, size_t count) {
+                memcpy(bytes, input + at, count);
+                return true;
+            });
+        if (requestedDevice == deviceTypeNokia770 || nokiaFlash) {
+            if (!nokiaFlash || options.nand) {
+                cerr << "Choose the Nokia 770 nand.bin made by tools/nokia-770-import.py as the firmware image" << endl;
+                return false;
+            }
+            if (requestedDevice != deviceTypeInvalid && requestedDevice != deviceTypeNokia770) {
+                cerr << "selected device profile does not match Nokia 770 NAND" << endl;
+                return false;
+            }
+            using namespace nokia770Firmware;
+            const auto kernelBytes = kernelLength(input + rawOffset(kernelOffset), 48);
+            auto kernel = std::make_unique<uint8_t[]>(kernelBytes);
+            for (size_t offset = 0; offset < kernelBytes; offset += pageData)
+                memcpy(kernel.get() + offset, input + rawOffset(kernelOffset + offset),
+                       std::min(pageData, kernelBytes - offset));
+            nor = {kernelBytes, kernel.release()};
+            nand = {norOrSessionLen, norOrSessionData.release()};
+            requestedDevice = deviceTypeNokia770;
+            return true;
+        }
         SpitzNandInfo zaurusInfo;
         const auto zaurusDevice = spitzReadNandInfo(norOrSessionData.get(), norOrSessionLen, zaurusInfo)
             ? spitzNandDevice(zaurusInfo.model) : deviceTypeInvalid;
@@ -1089,6 +1223,36 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         return true;
     }
 
+    static bool OpenN900Emmc(const std::filesystem::path& input, const std::filesystem::path& folder) {
+        namespace fs = std::filesystem;
+        std::error_code ec;
+        const auto image = input.parent_path() / "emmc.img";
+        if (folder.empty() || fs::file_size(image, ec) != nokiaN900EmmcBytes5 || ec) {
+            cerr << "Nokia N900 requires emmc.img beside onenand.bin and a machine folder" << endl;
+            return false;
+        }
+        const auto sidecar = folder / frondMachine::fileCardSibling(frondMachine::kindSd2);
+        if (fs::exists(sidecar, ec) || ec) {
+            cerr << "Nokia N900: the machine folder already has internal eMMC" << endl;
+            return false;
+        }
+        std::ifstream raw(image, std::ios::binary);
+        frondNative::StoreIdentity identity{};
+        const auto id = frondSdCandidate::randomIdentity();
+        std::copy(id.begin(), id.end(), identity.begin());
+        const auto read = [&](uint64_t offset, uint64_t size, void* output) {
+            raw.seekg(offset);
+            return bool(raw.read(static_cast<char*>(output), size));
+        };
+        if (!raw || !frondSession::writeSdFromReader(sidecar, nokiaN900EmmcBytes5, read, identity, 1, {}, true) ||
+            !sdCardStore(1).initializeFromFile(sidecar.c_str(), nokiaN900EmmcBytes5, frondSdFile::headerBytes,
+                                               id.c_str())) {
+            cerr << "Nokia N900: could not prepare internal eMMC" << endl;
+            return false;
+        }
+        return true;
+    }
+
     bool run(const Options& requested) {
         frondNative::managedMicrodriveFolder().clear();
         frondNative::microdriveGeneration().clear();
@@ -1253,6 +1417,10 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         const DeviceType5 deviceType = sessionDevice != DeviceType5::deviceTypeInvalid
             ? sessionDevice : requestedDevice != deviceTypeInvalid ? requestedDevice
                                                                    : romInfo.GetDeviceType();
+        const bool nokia770 = deviceType == deviceTypeNokia770;
+        const bool n8x0 = deviceTypeIsN8x05(deviceType);
+        const bool n900 = deviceType == deviceTypeNokiaN900;
+        const bool maemo = deviceTypeIsMaemo5(deviceType);
         const bool spitz = deviceTypeIsZaurus5(deviceType);
         const bool hasMicrodrive = deviceTypeHasZaurusMicrodrive5(deviceType);
         const bool z22 = deviceType == deviceTypePalmZ22;
@@ -1369,7 +1537,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         }
         const bool tungstenT = deviceTypeIsTungstenSlider5(deviceType);
         if (options.sliderOpen && !tungstenT) throw runtime_error("--slider requires a Tungsten T or T2");
-        const bool fastByDefault = tungstenT || spitz || revo || deviceType == deviceTypeZire31 || z22 || treo || mde || h4350 || x51v || ipaq210 || clieHhe;
+        const bool fastByDefault = tungstenT || spitz || revo || deviceType == deviceTypeZire31 || z22 || treo || mde || h4350 || x51v || ipaq210 || clieHhe || n8x0;
         const bool fastEngine = options.engine.value_or(fastByDefault ? "fast" : "exact") == "fast";
         if (tungstenT && (options.nand || options.gdbPort || options.lowLatencyQueue ||
                           romInfo.GetDeviceType() != deviceType || !romInfo.HasSmallAndBigCards())) {
@@ -1395,7 +1563,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         const bool unknownIdentity = romInfo.IsValid() && romInfo.GetDeviceType() == deviceTypeInvalid &&
             (romInfo.GetCompanyId() == 0x736f6e79 /* sony */ || !deviceProfile5(deviceType) ||
              deviceProfile5(deviceType)->detect != DeviceDetect5::norSize);
-        const bool identityFailed = !spitz && !ipaq210 && !clieHhe && (
+        const bool identityFailed = !maemo && !spitz && !ipaq210 && !clieHhe && (
             (romInfo.IsValid() && deviceProfile5(romInfo.GetDeviceType()) && !deviceProfileTakesArmRom5(deviceType, romInfo.GetDeviceType())) ||
             unknownIdentity ||
             (!revo && !z22 && !treo && !hplx && !siboDevice && !(deviceProfile5(deviceType) && deviceProfile5(deviceType)->detect == DeviceDetect5::norSize) && (!romInfo.IsValid() || deviceType == DeviceType5::deviceTypeInvalid)) ||
@@ -1456,15 +1624,15 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             cerr << "device: dell-axim-x51v (OS disk, " << nor.size << " bytes)" << endl;
         } else if (hplx) {
             cerr << "device: hp-360lx (Windows CE ROM, " << nor.size << " bytes)" << endl;
-        } else if (ipaq210) {
-            cerr << "device: hp-ipaq-210 (raw NAND, " << nand.size << " bytes)" << endl;
+        } else if (ipaq210 || maemo) {
+            cerr << "device: " << deviceName5(deviceType) << " (raw NAND, " << nand.size << " bytes)" << endl;
         } else if (clieHhe) {
             cerr << "device: " << deviceName5(deviceType) << " (split ROM archive)" << endl;
         } else if (!rx1950 && !spitz && !mde) {
             romInfo.Print(cerr, deviceType);
         }
 
-        if (!anyRom && !spitz && !revo && !z22 && !treo && !h4350 && !x51v && !hplx && !siboDevice && !mde && !ipaq210 && !clieHhe && !sizeDetected && (!romInfo.IsValid() || deviceType == DeviceType5::deviceTypeInvalid))
+        if (!anyRom && !spitz && !revo && !z22 && !treo && !h4350 && !x51v && !hplx && !siboDevice && !mde && !ipaq210 && !clieHhe && !maemo && !sizeDetected && (!romInfo.IsValid() || deviceType == DeviceType5::deviceTypeInvalid))
             return false;
 
         // A new rx1950 takes HP's CEBL.nbf as its NOR and an OS .nbf (HP's CEOS.nbf, or one that lays out the same) as --nand, made into the 64 MB flash here.
@@ -1529,7 +1697,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                                                                                            : romInfo.GetRecommendedRamSize();
         // The ROM header doesn't distinguish the Zodiac models or report their RAM sizes.
         if (!options.ramSize && sessionDevice == deviceTypeInvalid &&
-            (deviceProfile5(deviceType)->board == DeviceBoard5::imx1Zodiac || rx1950 || ipaq210 || spitz || revo || z22 || treo || h4350 || x51v || hplx || clieHhe))
+            (deviceProfile5(deviceType)->board == DeviceBoard5::imx1Zodiac || rx1950 || ipaq210 || spitz || revo || z22 || treo || h4350 || x51v || hplx || clieHhe || maemo))
             ramSize = deviceType == deviceTypeGeofoxOne ? 16u << 20 :
                       deviceType == deviceTypePsionSeries5 || deviceType == deviceTypeOregonOsaris ? 8u << 20 :
                       deviceProfile5(deviceType)->minRam;
@@ -1551,7 +1719,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         }
 
         auto firmwareError = clieHhe || x51v ? DeviceFirmwareError5::none : deviceProfileValidateFirmware5(deviceType, nor.size, nand.size,
-            sessionDevice != deviceTypeInvalid, options.nand.has_value() || spitz || z22 || ipaq210, romInfo.GetFirmwareVariant());
+            sessionDevice != deviceTypeInvalid, options.nand.has_value() || spitz || z22 || ipaq210 || maemo, romInfo.GetFirmwareVariant());
         if (firmwareError == DeviceFirmwareError5::none && romInfo.IsValid())
             firmwareError = deviceProfileValidateNorLayout5(deviceType, romInfo.GetHeaderOffset(),
                                                             sessionDevice != deviceTypeInvalid,
@@ -1574,18 +1742,72 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         }
 
         // Windows CE, EPOC and Linux boards also run here.
-        if (!deviceProfileRunnerEligible5(deviceType) && !rx1950 && !spitz && !revo && !h4350 && !x51v && !hplx && !siboDevice && !mde && !ipaq210 && !clieHhe) {
+        if (!deviceProfileRunnerEligible5(deviceType) && !rx1950 && !spitz && !revo && !h4350 && !x51v && !hplx &&
+            !siboDevice && !mde && !ipaq210 && !clieHhe && !maemo) {
             cerr << deviceName5(deviceType) << ": native board is not implemented" << endl;
             return false;
         }
 
+        struct N900Preparation {
+            std::filesystem::path stage, target;
+            ~N900Preparation() {
+                if (stage.empty()) return;
+                std::error_code ec;
+                std::filesystem::remove_all(stage, ec);
+            }
+            bool Publish(SoC& soc) {
+                namespace fs = std::filesystem;
+                if (!frondNative::saveMachine(stage, soc)) return false;
+                fs::path file;
+                if (!frondMachine::sessionFile(stage, file)) return false;
+                std::error_code ec;
+                fs::rename(file, stage / (target.filename().string() + ".frond"), ec);
+                if (ec) return false;
+#ifdef __linux__
+                bool moved = false;
+                if (frondStorage::renameNoReplaceAt(AT_FDCWD, stage.c_str(), AT_FDCWD, target.c_str(),
+                                                   false, ENOTSUP, moved) || !moved) return false;
+                stage.clear();
+                return true;
+#else
+                return false;
+#endif
+            }
+        } n900Preparation;
         // A ROM start has a machine folder only through --work-folder. Candidate cards a stopped
         // process left there are removed before anything else runs.
         if (sessionFolder.empty() && options.workFolder) {
             std::error_code ec;
             if (std::filesystem::is_directory(*options.workFolder, ec)) sessionFolder = *options.workFolder;
         }
+        if (options.prepareN900) {
+            if (!n900 || sessionDevice != deviceTypeInvalid || !frondPosix::IsAbsolutePath(*options.prepareN900)) {
+                cerr << "--prepare-n900 takes a new absolute machine folder and a Nokia N900 OneNAND image" << endl;
+                return false;
+            }
+            namespace fs = std::filesystem;
+            const auto target = fs::path(*options.prepareN900);
+            std::error_code ec;
+            if (target.filename().empty() || fs::exists(target, ec) || ec) {
+                cerr << "Choose a new Nokia N900 machine folder" << endl;
+                return false;
+            }
+            const auto stage = target.parent_path() / (".frond-n900-" + frondSdCandidate::randomIdentity());
+            if (!fs::create_directory(stage, ec)) {
+                cerr << "Could not create a temporary Nokia N900 machine folder" << endl;
+                return false;
+            }
+            n900Preparation.stage = stage;
+            n900Preparation.target = target;
+            fs::permissions(stage, fs::perms::owner_all, fs::perm_options::replace, ec);
+            if (ec) {
+                cerr << "Could not make the Nokia N900 machine folder private" << endl;
+                return false;
+            }
+            sessionFolder = stage.string();
+        }
         if (!sessionFolder.empty()) frondSdCandidate::cleanup(sessionFolder);
+        if (n900 && sessionDevice == deviceTypeInvalid && !OpenN900Emmc(options.norOrSession, sessionFolder)) return false;
 
         if (options.pcCard && !deviceTypeIsPsionThera5(deviceType)) {
             cerr << "--pc-card requires a Series 7 or netBook" << endl;
@@ -1670,6 +1892,9 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         }
         SoC* soc = nullptr;
         std::unique_ptr<SocHhe> clieMachine;
+        std::unique_ptr<Nokia770Soc> nokiaMachine;
+        std::unique_ptr<NokiaN8x0Soc> n8x0Machine;
+        std::unique_ptr<NokiaN900Soc> n900Machine;
         unique_ptr<SocSibo> sibo;
         unique_ptr<SocTungstenT> tungstenSoc;
         unique_ptr<deviceEmulator::Soc> mdeSoc;
@@ -1747,6 +1972,61 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             else free(nor.data);
             if (fastEngine && !tungstenSoc->EnableFast())
                 cerr << "Palm Tungsten T: Fast is unavailable, running Exact" << endl;
+        } else if (n900) {
+            if (options.gdbPort || options.experimentalFastAudio) {
+                cerr << "--gdb and --fast-audio are not available on Nokia N900" << endl;
+                return false;
+            }
+            try {
+                n900Machine = make_unique<NokiaN900Soc>(nor, static_cast<const uint8_t*>(nand.data));
+            } catch (const std::exception& e) {
+                cerr << "Nokia N900: " << e.what() << endl;
+                return false;
+            }
+            if (sessionDevice == deviceTypeInvalid) {
+                delete[] static_cast<uint8_t*>(nor.data);
+                delete[] static_cast<uint8_t*>(nand.data);
+            } else free(nor.data);
+            soc = n900Machine.get();
+            if (!n900Machine->SetFastEngine(fastEngine))
+                cerr << "Nokia N900: Fast is unavailable, running Exact" << endl;
+            if (options.prepareN900) {
+                if (n900Preparation.Publish(*soc)) return true;
+                cerr << "Could not publish the prepared Nokia N900 machine folder" << endl;
+                return false;
+            }
+        } else if (n8x0) {
+            if (options.gdbPort || options.experimentalFastAudio) {
+                cerr << "--gdb and --fast-audio are not available on Nokia N800 or N810" << endl;
+                return false;
+            }
+            try {
+                n8x0Machine = make_unique<NokiaN8x0Soc>(deviceType, nor, static_cast<uint8_t*>(nand.data));
+            } catch (const std::exception& e) {
+                cerr << deviceProfile5(deviceType)->displayName << ": " << e.what() << endl;
+                return false;
+            }
+            if (sessionDevice == deviceTypeInvalid) delete[] static_cast<uint8_t*>(nor.data);
+            else free(nor.data);
+            soc = n8x0Machine.get();
+            if (!n8x0Machine->SetFastEngine(fastEngine))
+                cerr << "Fast is unavailable, running Exact" << endl;
+        } else if (nokia770) {
+            if (options.gdbPort || options.experimentalFastAudio) {
+                cerr << "--gdb and --fast-audio are not available on Nokia 770" << endl;
+                return false;
+            }
+            try {
+                nokiaMachine = make_unique<Nokia770Soc>(nor, static_cast<uint8_t*>(nand.data));
+            } catch (const std::exception& e) {
+                cerr << "Nokia 770: " << e.what() << endl;
+                return false;
+            }
+            if (sessionDevice == deviceTypeInvalid) delete[] static_cast<uint8_t*>(nor.data);
+            else free(nor.data);
+            soc = nokiaMachine.get();
+            if (fastEngine && !nokiaMachine->SetFastEngine(true))
+                cerr << "Nokia 770: Fast is unavailable, running Exact" << endl;
         } else if (board == DeviceBoard5::imx1Zodiac) {
             // The Zodiac's machine has its own options and no GDB stub, fast audio or replay yet.
             if (options.gdbPort || options.experimentalFastAudio || options.lowLatencyQueue) {
@@ -2027,13 +2307,38 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         if (soc->CradleSupported()) soc->SetCradle(true);
 
         if (auto* chip = soc->GetNand()) {
-            if (!clieHhe && !x51v) {
+            if (!clieHhe && !x51v && !n900) {
                 if (nandFromMalloc) nandSetDataRelease(chip, [](void* p) { free(p); });
                 else nandSetDataRelease(chip, [](void* p) { delete[] static_cast<uint8_t*>(p); });
             }
             if (nandMedia && !h4350 && !frondNand::attachFile(chip, sessionFolder, *nandMedia)) {
                 cerr << "session NAND file is missing or unreadable" << endl;
                 return false;
+            }
+            if (n900Machine && nandMedia && !nokiaN900Firmware::matches(nandRawBytes(chip),
+                [chip](size_t at, uint8_t* output, size_t count) {
+                    std::array<uint8_t, nokia770Firmware::pageRaw> page;
+                    if (at % page.size() + count > page.size() ||
+                        !nandReadRawPage(chip, at / page.size(), page.data())) return false;
+                    std::memcpy(output, page.data() + at % page.size(), count);
+                    return true;
+                })) {
+                cerr << "session OneNAND does not match Nokia N900" << endl;
+                return false;
+            }
+            if (n8x0Machine && nandMedia) {
+                const auto model = nokiaN8x0Firmware::model(nandRawBytes(chip),
+                    [chip](size_t at, uint8_t* output, size_t count) {
+                        std::array<uint8_t, nokia770Firmware::pageRaw> page;
+                        if (at % page.size() + count > page.size() ||
+                            !nandReadRawPage(chip, at / page.size(), page.data())) return false;
+                        std::memcpy(output, page.data() + at % page.size(), count);
+                        return true;
+                    });
+                if (model != deviceType) {
+                    cerr << "session OneNAND does not match its Nokia device profile" << endl;
+                    return false;
+                }
             }
             if (clieMachine && nandMedia && !clieMachine->UpgradeNand()) {
                 cerr << "could not upgrade CLIÉ Internal Media" << endl;
@@ -2142,6 +2447,15 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         }
         soc->SetSd2WriteProtect(frondNative::slotCards().sd2Protected);
         // Only the saved card carries on from the state's SD2 section.
+        if (deviceType == deviceTypeNokiaN810 && sessionDevice == deviceTypeInvalid &&
+            !sessionFolder.empty() && !sdCardStore(1).initialized()) {
+            const auto internal = frondNative::createNokiaN810InternalStorage(sessionFolder);
+            if (!internal.ok) {
+                cerr << "Nokia N810 Internal Storage: " << internal.message << endl;
+                return false;
+            }
+            secondCardIn = true;
+        }
         if (secondCardIn && !sd2Swapped && !soc->Sd2Insert()) {
             cerr << "session second SD card could not be put in" << endl;
             return false;
@@ -2166,7 +2480,13 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 }
             }
         }
-        if (!soc->Load(savestate.size, savestate.data)) {
+        // A replacement MMC cannot resume the saved controller's view of the old card.
+        if (n900 && sd2Swapped) {
+            cerr << "Nokia N900 internal eMMC is part of the machine" << endl;
+            return false;
+        }
+        const size_t resumeSize = (maemo && sdSwapped) || (n8x0 && sd2Swapped) ? 0 : savestate.size;
+        if (!soc->Load(resumeSize, savestate.data)) {
             cerr << "failed to restore savestate" << endl;
             return false;
         }
@@ -2312,8 +2632,13 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 cerr << "failed to remount SD card: session and card image do not match" << endl;
                 return false;
             }
-        } else if (sdCardInitialized() && !embeddedCard && !(socPxa && socPxa->PalmWifiInserted())) {
+        } else if (sdCardInitialized() && (!embeddedCard || (nokia770 && sdInsertOnSwap)) &&
+                   !(socPxa && socPxa->PalmWifiInserted())) {
             soc->SdInsert();
+            if (nokia770 && !soc->SdInserted()) {
+                cerr << "Nokia 770 MMC card could not be inserted" << endl;
+                return false;
+            }
         }
         const uint64_t ejectedAt = soc->GetTime();
         std::optional<uint64_t> awakeAt;
@@ -2383,6 +2708,10 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 SiboVariant::workaboutLaser : siboVariant(deviceType);
         if (mde) controlView.deviceEmulator = mdeSoc->Skin();
         if (revo || treo || h4350 || siboDevice || mde || deviceType == deviceTypeHp360lx) controlView.keyboard = display.keyboard;
+        if (deviceType == deviceTypeNokiaN810 && n8x0Machine) {
+            controlView.keyboard = display.keyboard;
+            n8x0Machine->SetSlideOpen(display.keyboard);
+        }
         if (tungstenSoc) {
             display.keyboard = options.sliderOpen.value_or(!options.hideKeyboard && tungstenSoc->SliderOpen());
             controlView.sliderClosed = !display.keyboard;
@@ -2596,12 +2925,16 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             commandContext.camera = &camera;
             camera.attach = [&](const CameraSource* source) {
                 if (soc->PowerSleeping()) return false;
-                if (clieMachine) clieMachine->SetCameraSource(source);
+                if (n8x0Machine) n8x0Machine->SetCameraSource(source);
+                if (n900Machine) n900Machine->SetCameraSource(source);
+                else if (clieMachine) clieMachine->SetCameraSource(source);
                 else socPxa->SetCameraSource(source);
                 return true;
             };
             camera.detach = [&] {
-                if (clieMachine) clieMachine->SetCameraSource(nullptr);
+                if (n8x0Machine) n8x0Machine->SetCameraSource(nullptr);
+                if (n900Machine) n900Machine->SetCameraSource(nullptr);
+                else if (clieMachine) clieMachine->SetCameraSource(nullptr);
                 else socPxa->SetCameraSource(nullptr);
             };
         }
@@ -2747,12 +3080,21 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 cerr << "This USB connection takes --usb on, off, pty, tcp:PORT or unix:PATH" << endl;
                 return false;
             }
-            if (network != usbCable && !ipaq210 && !x51v) {
+            if (maemo && !usbCable) {
+                cerr << "Maemo USB takes --usb on or off" << endl;
+                return false;
+            }
+            if (!maemo && network != usbCable && !ipaq210 && !x51v) {
                 cerr << (network ? "This USB network link takes --usb on or off"
                                  : "This USB link takes --usb off, pty, tcp:PORT, unix:PATH or sync") << endl;
                 return false;
             }
-            if (usbCable ? !usb.StartCable(soc, commandContext.usbError) : !usb.Start(soc, usbConfig, commandContext.usbError))
+            const bool started = n900 ? n900Machine->AttachUsbStorage(usb, commandContext.usbError)
+                               : n8x0 ? n8x0Machine->AttachUsbStorage(usb, commandContext.usbError)
+                               : nokia770 ? nokiaMachine->AttachUsbStorage(usb, commandContext.usbError)
+                               : usbCable ? usb.StartCable(soc, commandContext.usbError)
+                                          : usb.Start(soc, usbConfig, commandContext.usbError);
+            if (!started)
                 cerr << "usb: " << commandContext.usbError << endl;
             cout << "usb: " << usb.Describe() << endl;
         } else if (capabilities.usb) {
@@ -2851,6 +3193,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         optional<DisplayChange> displayRequest;
         commandContext.changeDisplay = [&](const DisplayChange& change) {
             if (tungstenSoc && change.keyboard) tungstenSoc->SetSliderOpen(*change.keyboard);
+            if (n8x0Machine && change.keyboard) n8x0Machine->SetSlideOpen(*change.keyboard);
+            if (n900Machine && change.keyboard) n900Machine->SetSlideOpen(*change.keyboard);
             {
                 lock_guard<mutex> lock(displayMutex);
                 if (displayRequest) displayRequest->Merge(change);
@@ -3478,6 +3822,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                         controlView.jogLandscape = display.jogLandscape;
                     }
                     if (revo || treo || h4350 || siboDevice || mde || deviceType == deviceTypeHp360lx) controlView.keyboard = display.keyboard;
+                    if (deviceType == deviceTypeNokiaN810 || n900) controlView.keyboard = display.keyboard;
                     if (tungstenSoc) controlView.sliderClosed = !display.keyboard;
                     controlView.bare = !display.buttons;
                     arrangeForRotation(shownRotation);
@@ -4023,6 +4368,10 @@ int main(int argc, char** argv) {
         .help("run a session from elsewhere in this empty machine folder; its cards are copied there")
         .metavar("<folder>");
 
+    program.add_argument("--prepare-n900")
+        .help("make a Nokia N900 machine from prepared onenand.bin, OTP and eMMC files")
+        .metavar("<new machine folder>");
+
     program.add_argument("--card-swap")
         .help("the machine folder's card files may have changed since the save; a changed slot resumes as a hot swap")
         .default_value(false).implicit_value(true);
@@ -4212,6 +4561,7 @@ int main(int argc, char** argv) {
                        .testPalmWifi = program.get<bool>("--test-palm-wifi"),
                        .saveOnDisconnect = program.present("--save-on-disconnect"),
                        .workFolder = program.present("--work-folder"),
+                       .prepareN900 = program.present("--prepare-n900"),
                        .serial = program.present("--serial"),
                        .ipaqUart = program.present("--ipaq-uart"),
                        .acornSpell = program.present("--acorn-spell"),

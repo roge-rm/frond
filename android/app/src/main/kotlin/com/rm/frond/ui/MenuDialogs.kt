@@ -98,6 +98,7 @@ fun HardResetDialog(device: Device, onDismiss: () -> Unit, onHardReset: (saveFir
         title = { Text("Hard reset") },
         text = {
             Text(when {
+                device.maemo -> "Restart from power off? Files and settings are kept."
                 device.h4350 -> "Clear programs, settings and files in RAM? iPAQ File Store and the SD card are kept."
                 device.ipaq210 -> "Start a clean boot? Windows Mobile may erase installed programs and files."
                 else -> "Erase everything on the ${device.label}?"
@@ -106,7 +107,7 @@ fun HardResetDialog(device: Device, onDismiss: () -> Unit, onHardReset: (saveFir
         confirmButton = {
             Row {
                 TextButton(onClick = { onHardReset(true) }) { Text("Save first") }
-                TextButton(onClick = { onHardReset(false) }) { Text(if (device.ipaq210) "Clean boot" else "Erase") }
+                TextButton(onClick = { onHardReset(false) }) { Text(if (device.maemo) "Restart" else if (device.ipaq210) "Clean boot" else "Erase") }
             }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },

@@ -126,7 +126,9 @@ object Cards {
         val swap: Boolean = false, // the slot changed since the last save
     )
 
-    fun readSlot(machineDir: File, n: Int = 0): Slot = try {
+    fun internalSlot(dir: File, n: Int): Boolean = n == 1 && Device.byId(sessionFile(dir)?.let(Sessions::deviceIdOf))?.maemoInternalStorage == true
+
+    fun readSlot(machineDir: File, n: Int = 0): Slot = if (internalSlot(machineDir, n)) Slot() else try {
         val o = JSONObject(File(machineDir, slotFile(n)).readText())
         if (o.optInt("version") != 1) Slot()
         else Slot(true, o.text("card"), o.text("link"), o.text("name"), o.optBoolean("swap"))
@@ -134,7 +136,7 @@ object Cards {
         Slot()
     }
 
-    fun writeSlot(machineDir: File, slot: Slot, n: Int = 0): Boolean = writeJson(File(machineDir, slotFile(n)), JSONObject()
+    fun writeSlot(machineDir: File, slot: Slot, n: Int = 0): Boolean = !internalSlot(machineDir, n) && writeJson(File(machineDir, slotFile(n)), JSONObject()
         .put("version", 1).put("card", nullable(slot.card)).put("link", nullable(slot.link))
         .put("name", nullable(slot.name)).put("swap", slot.swap))
 
@@ -160,7 +162,7 @@ object Cards {
     fun newIdentity(): ByteArray = hex(ByteArray(16).also { random.nextBytes(it) }).toByteArray(Charsets.US_ASCII)
 
     fun cardFileIn(dir: File, n: Int = 0): String? =
-        if (n == 0) cardFiles.firstOrNull { File(dir, it).isFile } else "sd2.frondsd".takeIf { File(dir, it).isFile }
+        if (n == 0) cardFiles.firstOrNull { File(dir, it).isFile } else "sd2.frondsd".takeIf { !internalSlot(dir, n) && File(dir, it).isFile }
 
     // ---- What the .frond and the card files say ----
 
@@ -666,6 +668,10 @@ object Cards {
             val (version, savedCards) = descriptorsOf(frond)
             if (version < 7L && !linkedSession(frond)) continue
             for (n in 0 until SLOTS) {
+                if (internalSlot(dir, n)) {
+                    if (File(dir, "sd2.frondsd").isFile) File(dir, slotFile(n)).delete()
+                    continue
+                }
                 val slot = readSlot(dir, n)
                 val file = cardFileIn(dir, n)
                 val e = find(slot.card)
@@ -1343,6 +1349,7 @@ object Cards {
 
     // Whether `device` has slot `n`: the second is an SD slot on machines with two (the Zodiac and the Dana).
     fun hasSlot(device: Device, n: Int) = n == 0 || device.storageSlots.size > n
+    fun hasRemovableSlot(device: Device, n: Int) = hasSlot(device, n) && !(n == 1 && device.maemoInternalStorage)
 
     // The card family a frond-68k slot takes for a kind ("sd", "mmc" or "ms"), or null.
     fun linkedFamily(device: Device, kind: String, n: Int): CardFamily? {
@@ -1355,9 +1362,9 @@ object Cards {
     // Whether `device` takes a card of this kind and size (MiB for SD and Pro, MB for a classic stick),
     // in slot `n`. frond-68k's slots go by their card families: SD and MMC in the Dana's and VZ
     // Palms', a classic stick in the T415's.
-    fun deviceTakes(device: Device, kind: String, size: Int, n: Int = 0): Boolean = hasSlot(device, n) && when {
+    fun deviceTakes(device: Device, kind: String, size: Int, n: Int = 0): Boolean = hasRemovableSlot(device, n) && when {
         device.runs68k -> linkedFamily(device, kind, n)?.let { if (it.isStick) size in device.msSizes else it.accepts(size.toLong() shl 20) } == true
-        device.netPad -> kind == "mmc" && n == 0 &&
+        device.storageSlot == "mmc" -> kind == "mmc" && n == 0 &&
             device.storageSlots.firstOrNull()?.families?.any { it.protocol == "mmc" && it.accepts(size.toLong() shl 20) } == true
         device.psionSeries7Family -> kind == "pc-card" && n == 0 && (size == 0 ||
             device.storageSlots.firstOrNull()?.families?.any { it.family == "ata" && it.accepts(size.toLong() shl 20) } == true)
@@ -1369,7 +1376,7 @@ object Cards {
     }
 
     internal fun sdBytesFit(device: Device, bytes: Long, n: Int = 0): Boolean {
-        if (!device.sdSlot || !hasSlot(device, n) || bytes <= 0 || bytes % 512 != 0L ||
+        if (!device.sdSlot || !hasRemovableSlot(device, n) || bytes <= 0 || bytes % 512 != 0L ||
             bytes !in device.sdMin..device.sdMax) return false
         if (bytes > (2048L shl 20)) return device.sdhcFamily(n)?.accepts(bytes) == true
         return !device.runs68k || linkedFamily(device, "sd", n)?.accepts(bytes) == true
@@ -1411,7 +1418,7 @@ object Cards {
             for (dir in sessions.listFiles { f -> f.isDirectory && !f.name.startsWith(".") }.orEmpty().sortedBy { it.name }) for (n in 0 until SLOTS) {
                 if (sessionFile(dir) == null) continue
                 val device = machineDevice(dir) ?: continue
-                if (!hasSlot(device, n)) continue
+                if (!hasRemovableSlot(device, n)) continue
                 val slot = readSlot(dir, n)
                 val want = (dir.canonicalFile to n) in wanted
                 if (want == (slot.link == id)) continue

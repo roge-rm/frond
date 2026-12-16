@@ -61,7 +61,13 @@ prepare:
 .PHONY: FORCE
 FORCE:
 
-out/frond: $(COMMON_LIB) $(COMMON_NET_LIB) $(CORE_JIT_DEPS)
+ifneq ($(filter deb,$(MAKECMDGOALS)),)
+export FROND_MAEMO_CODECS := 1
+endif
+export MAEMO_CODEC_ROOT ?= $(abspath $(OBJ_ROOT))/maemo-codecs
+include core/src/uarm/maemo-codecs.mk
+
+out/frond: $(COMMON_LIB) $(COMMON_NET_LIB) $(CORE_JIT_DEPS) $(MAEMO_CODEC_DEP)
 	$(MAKE) -C core/src/uarm $(CORE_OBJ_FLAGS) bin $(CORE_JIT_FLAGS)
 	mkdir -p out
 	cp core/src/uarm/cp-uarm$(EXE_SUFFIX) out/frond$(EXE_SUFFIX).new

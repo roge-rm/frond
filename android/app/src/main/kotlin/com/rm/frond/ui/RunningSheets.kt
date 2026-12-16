@@ -125,6 +125,11 @@ private fun ApplicationsSheet(model: RunningModel, actions: RunningBarActions) {
     if (model.device.zaurus) { ZaurusApplications(model); return }
     model.psion?.let { PsionApplications(it); return }
     if (model.device.epoc) return
+    if (model.device.nokiaN8x0 || model.device.nokiaN900) {
+        val maemo = if (model.device.nokiaN900) "Fremantle" else "Diablo"
+        UnavailableRow("Install…", "Use ${maemo}’s Application manager.")
+        return
+    }
     if (!model.device.palmOs) { WindowsCeApplications(model); return }
     if (!RunningSheets.palmApplications(model.device)) {
         UnavailableRow("Install…", Device.UNSUPPORTED_REASON)
@@ -344,14 +349,14 @@ private fun BarcodeRows(model: RunningModel) {
 }
 
 @Composable
-private fun SpringboardGpsRows(gps: SpringboardLocation, ready: Boolean) {
+private fun SpringboardGpsRows(gps: SpringboardLocation, ready: Boolean, label: String = "GPS", hostLabel: String = "Phone location") {
     var editing by remember { mutableStateOf(false) }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         gps.useHost()
     }
-    Header("GPS", Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp))
+    Header(label, Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp))
     val hostEnabled = ready && gps.hostSupported
-    GpsSourceRow("Phone location", gps.source == SpringboardLocation.Source.HOST, hostEnabled,
+    GpsSourceRow(hostLabel, gps.source == SpringboardLocation.Source.HOST, hostEnabled,
         gps.status ?: if (!gps.hostSupported) "Unavailable" else null) {
         if (gps.hasPermission) gps.useHost() else ask.launch(arrayOf(
             android.Manifest.permission.ACCESS_FINE_LOCATION,
@@ -540,6 +545,12 @@ private fun StorageRows(model: RunningModel, actions: RunningBarActions) {
         return
     }
     for (n in 0 until if (model.twoSlots) 2 else 1) key(n) { CardSlotRows(model, n) }
+    if (model.device.nokiaN8x0 || model.device.nokiaN900) {
+        val maemo = if (model.device.nokiaN900) "Fremantle" else "Diablo"
+        UnavailableRow("Files…", "Use ${maemo}’s File Manager.")
+        UnavailableRow("Back up…", "Use ${maemo}’s Backup.")
+        UnavailableRow("Restore…", "Use ${maemo}’s Backup.")
+    }
     if (model.device.clieHhe) model.device.reasonFor(Device.COMPACT_FLASH)?.let {
         UnavailableRow(model.device.compactFlashLabel, it)
     }
@@ -715,8 +726,15 @@ private fun CardSlotRows(model: RunningModel, n: Int) {
     val heading = when {
         cf -> device.compactFlashLabel
         pcCard -> "PC Card"
+        device.nokiaN900 -> if (n == 0) "microSD" else "Internal Storage"
+        device.id == "nokia-n810" -> if (n == 0) "miniSD" else "Internal Storage"
         model.twoSlots && !device.zaurus -> "Card ${n + 1}"
         else -> device.cardLabel
+    }
+    if (device.maemoInternalStorage && n == 1) {
+        Header(heading, Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp))
+        UnavailableRow("Files…", "Use Diablo’s File Manager.")
+        return
     }
     if (pcCard && model.psionAccessoryInserted) {
         Header(heading, Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp))
@@ -958,6 +976,21 @@ private fun DisplaySheet(model: RunningModel, state: RunningBarState, actions: R
                 SheetAction("Decrease contrast", enabled = ready) { model.pressHpPanelKey("contrast-down") }
                 SheetAction("Increase contrast", enabled = ready) { model.pressHpPanelKey("contrast-up") }
             }
+            if (device.nokiaN8x0 || device.nokiaN900) {
+                val ready = model.busy == null && !model.waitingForGdb
+                val switches = when {
+                    device.nokiaN900 -> listOf("Camera cover open" to "maemo-camera-open")
+                    device.id == "nokia-n800" -> listOf("Camera open" to "maemo-camera-open", "Turn camera" to "maemo-camera-turn")
+                    else -> listOf("Keyboard lock" to "maemo-keyboard-lock")
+                }
+                LaunchedEffect(model) { switches.forEach { (_, command) -> model.readMaemoSwitch(command) } }
+                for ((label, command) in switches) {
+                    val on = model.maemoSwitch(command)
+                    ConnItem(label, ready && on != null, on?.let { if (it) "On" else "Off" }) {
+                        if (on != null) model.setMaemoSwitch(command, !on)
+                    }
+                }
+            }
             if (DisplayRow.CAMERA in rows) {
                 if (model.cameraAvailable) CameraRow(model)
                 else if (!device.springboard) UnavailableRow("Camera")
@@ -1171,7 +1204,7 @@ private fun ConnectionsSheet(model: RunningModel, state: RunningBarState, action
                         device.ipaq210 && model.usb.mode != BeamMode.Off -> relayText(model.usb)
                         else -> "Off"
                     }
-                    ConnItem("USB", device.usb, state) { choosing = LinkKind.USB }
+                    ConnItem(if (device.maemo) "USB cable" else "USB", device.usb, state) { choosing = LinkKind.USB }
                 }
                 else ConnItem("USB HotSync", device.usb, if (device.usb) (if (model.usbSync) "Sync Manager" else relayText(model.usb)) else device.reasonFor(Device.USB)) { choosing = LinkKind.USB }
             ConnRow.ZAURUS_USB -> {
@@ -1275,6 +1308,43 @@ private fun ConnectionsSheet(model: RunningModel, state: RunningBarState, action
         ConnItem("Fast IR dock", false, Device.IMAGE_REASON) { }
     }
     choosing?.let { LinkChoiceDialog(it, model) { choosing = null } }
+    if (device.nokiaN900) {
+        UnavailableRow("Cellular calls and SMS", "Maemo runs without a SIM.")
+        UnavailableRow("Internal GPS receiver")
+        UnavailableRow("DSP video")
+        UnavailableRow("TV-out")
+    }
+    if (device.nokiaN8x0 || device.nokiaN900) {
+        UnavailableRow("High-speed USB cable", "The virtual USB cable runs at full speed.")
+        val ready = model.busy == null && !model.waitingForGdb
+        if (device.id == "nokia-n810") {
+            UnavailableRow("Internal GPS receiver", "Use Serial GPS for virtual fixes.")
+            model.springboardGps?.let { gps -> SpringboardGpsRows(gps, ready && !gps.changing, "Serial GPS", "Host location") }
+        } else {
+            var choosingFrequency by remember { mutableStateOf(false) }
+            var frequency by remember { mutableStateOf("98.8") }
+            val hz = frequency.toDoubleOrNull()?.let { (it * 1_000_000).toInt() } ?: 0
+            val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+                if (uri != null) model.setMaemoFm(hz, uri)
+            }
+            ConnItem("FM station audio…", ready, null) { choosingFrequency = true }
+            ConnItem("Disconnect FM station", ready, null) { model.setMaemoFm(0, null) }
+            UnavailableRow("Live FM receiver", "Choose a WAV as the FM station source.")
+            if (choosingFrequency) AlertDialog(
+                onDismissRequest = { choosingFrequency = false },
+                title = { Text("FM station audio") },
+                text = { OutlinedTextField(frequency, { frequency = it }, label = { Text("Frequency (MHz)") }, singleLine = true) },
+                confirmButton = {
+                    TextButton(onClick = {
+                        choosingFrequency = false
+                        pick.launch(arrayOf("audio/wav", "audio/x-wav"))
+                    }, enabled = hz in 87_500_000..108_000_000) { Text("Choose WAV") }
+                },
+                dismissButton = { TextButton(onClick = { choosingFrequency = false }) { Text("Cancel") } },
+            )
+        }
+    }
+
 }
 
 @Composable
@@ -1283,7 +1353,7 @@ private fun IpaqUsbDockRow(model: RunningModel) {
     val kind = model.ipaqUsbDock?.substringBefore(' ')
     val busy = model.busy != null || model.waitingForGdb
     val options = listOf("off" to "Off", "drive" to "USB flash drive", "keyboard" to "Keyboard",
-        "mouse" to "Mouse", "printer" to "Printer")
+        "mouse" to "Mouse", "printer" to "Printer").filterNot { device.nokiaN8x0 && it.first == "printer" }
     var picking by remember { mutableStateOf(false) }
     val image = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) model.insertUsbDrive(uri)
@@ -1297,14 +1367,16 @@ private fun IpaqUsbDockRow(model: RunningModel) {
             if (model.busy == null) model.readUsbHost()
         }
     }
-    ConnItem("USB dock", device.runs(Device.USB_HOST) && !busy && kind != null,
+    val title = if (device.nokiaN8x0) "USB host" else "USB dock"
+    ConnItem(title, device.runs(Device.USB_HOST) && !busy && kind != null,
         device.reasonFor(Device.USB_HOST) ?: options.firstOrNull { it.first == kind }?.second) { picking = true }
     if (kind == null && device.runs(Device.USB_HOST))
-        SheetAction("Refresh USB dock", icon = Icons.Default.Refresh, enabled = !busy) { model.readUsbHost() }
+        SheetAction(if (device.nokiaN8x0) "Refresh USB host" else "Refresh USB dock", icon = Icons.Default.Refresh, enabled = !busy) { model.readUsbHost() }
+    if (device.nokiaN8x0) ConnItem("USB printer", false, "The stock Diablo kernel has no USB printer driver.") {}
     if (model.ipaqPrintReady)
         SheetAction("Save print output…", enabled = !busy) { print.launch("print.prn") }
     if (picking && kind != null) {
-        ConnectionChoiceDialog("USB dock", kind, { picking = false },
+        ConnectionChoiceDialog(title, kind, { picking = false },
             if (kind == "off") options else options.filter { it.first == "off" || it.first == kind }) {
             picking = false
             if (it != kind) {

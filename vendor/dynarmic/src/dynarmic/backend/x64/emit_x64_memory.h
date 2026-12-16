@@ -257,6 +257,12 @@ template<>
     page_index();
 
     code.mov(page, qword[r14 + tmp.cvt64() * sizeof(void*)]);
+    // An ARM1136 bus page accepts only byte, halfword and word reads.
+    if (bitsize > 32 && ctx.conf.page_table_pointer_mask_bits == 2 &&
+        ctx.conf.arch_version == A32::ArchVersion::v6K && ctx.conf.frond_instruction_line_guard) {
+        code.test(page.cvt8(), 2);
+        code.jnz(abort, code.T_NEAR);
+    }
     if (write && ctx.conf.page_table_write_protect_bit) {
         code.test(page.cvt8(), 1);
         // Frond: a store the hint let through to a read-only page may still go there by the page's store word

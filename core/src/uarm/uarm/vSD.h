@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <vector>
 
+class CardBacking;
 struct VSD;
 typedef struct VSD VSD;
 
@@ -28,8 +29,10 @@ typedef bool (*SdSectorR)(uint32_t secNum, void *buf);
 typedef bool (*SdSectorW)(uint32_t secNum, const void *buf);
 
 struct VSD *vsdInit(SdSectorR, SdSectorW, uint32_t nSec, bool supportsLegacyMmc = false);
+VSD* vsdInit(CardBacking& backing, bool supportsLegacyMmc = false);
 void vsdReset(struct VSD *vsd, uint32_t nSec);
 void vsdSetInitializationPolls(VSD* vsd, uint8_t polls);
+void vsdEnableSwitchStatus(VSD* vsd);
 void vsdSetWriteProtect(struct VSD *vsd, bool on);
 void vsdSetLegacyMmc(VSD* vsd, bool enabled);
 bool vsdLegacyMmc(const VSD* vsd);

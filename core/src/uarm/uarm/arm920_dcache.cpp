@@ -2,6 +2,7 @@
 
 #include <cstring>
 #include "CPU.h"
+#include "arm926_jit_lines.h"
 #include "MMU.h"
 #include "mem.h"
 #include "mem_internal.h"
@@ -9,6 +10,7 @@
 #include "sa1100_cost.h"
 
 void Arm920DataCache::retag() {
+    cpuArm926ForgetDataLines(cpu);
     for (unsigned segment = 0; segment < 8; ++segment)
         for (unsigned index = 0; index < 64; ++index)
             tags[segment][index] = lines[segment][index].valid ? lines[segment][index].va : 1;
@@ -26,6 +28,7 @@ void Arm920DataCache::reset() {
 bool Arm920DataCache::reject(uint32_t pa, uint32_t size, bool write) {
     if (guard.active) return false;
     guard = {pa, size, write, true};
+    cpuArm926ForgetDataLines(cpu);
     // End the interpreter call so the stop's pc is the access that tripped it.
     if (cpu) cpuSetSlowPath(cpu, SLOW_PATH_REASON_RESCHEDULE);
     return false;
@@ -112,6 +115,7 @@ bool Arm920DataCache::arm926Maintain(uint32_t operand, bool index, bool cleaning
     auto& line = lines[set & 7][base + way];
     if (cleaning && !clean(line)) return false;
     if (invalidating) {
+        if (line.valid) cpuArm926ForgetDataLine(cpu, line.va);
         line.valid = false;
         tags[set & 7][base + way] = 1;
     }
@@ -287,6 +291,9 @@ Arm920DataResult Arm920DataCache::accessImpl(uint32_t va, uint64_t translation, 
                     return Arm920DataResult::unsupported;
                 }
             }
+        }
+        if constexpr (arm926) {
+            if (line.valid) cpuArm926ForgetDataLine(cpu, line.va);
         }
         line.va = va & ~31u;
         line.pa = basePa;

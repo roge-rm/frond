@@ -24,8 +24,7 @@ uint32_t cpuGetRegExternal(struct ArmCpu *cpu, uint_fast8_t reg) {
 
 void cpuSetReg(struct ArmCpu *cpu, uint_fast8_t reg, uint32_t val) {
     if (reg == ARM_REG_NUM_CPSR) {
-        cpuPrvSetPSRlo8(cpu, val);
-        cpuPrvSetPSRhi8(cpu, val);
+        cpuPrvRestoreCpsr(cpu, val);
     } else if (reg < 16)
         cpuPrvSetReg(cpu, reg, val);
 }
@@ -77,7 +76,76 @@ void cpuDropPrefetch(ArmCpu *cpu) {
     }
 }
 
-void cpuInvalidateCodeCache(struct ArmCpu *cpu) { icacheInval(cpu->ic); }
+void cpuInvalidateCodeCache(struct ArmCpu *cpu) {
+    if (cpu->model == ArmCpuModel::cortexA8) cpu->a8Icache.clear();
+    icacheInval(cpu->ic);
+}
+
+namespace {
+
+bool cleanA8Line(ArmCpu* cpu, CortexA8L1Cache::Line& line) {
+    if (!line.dirty) return true;
+    if (!memAccess<CortexA8L1Cache::lineBytes, true>(cpu->mem, line.physical, line.words.data()))
+        return false;
+    line.dirty = false;
+    return true;
+}
+
+}  // namespace
+
+bool cpuCortexA8DataAccess(ArmCpu* cpu, uint64_t translation, void* value, unsigned length, bool write, bool allocate) {
+    const uint32_t pa = MMU_TRANSLATE_RESULT_PA(translation);
+    auto& cache = cpu->a8Dcache;
+    const auto base = cache.lineAddress(pa);
+    const bool writeBack = MMU_TRANSLATE_RESULT_BUFFERABLE(translation);
+    auto* line = cache.find(pa, pa);
+    if (!line && allocate && (!write || (translation & (1ull << 57))) &&
+        memIsBufferRange(cpu->mem, base, CortexA8L1Cache::lineBytes, false)) {
+        line = &cache.select(pa);
+        if (!cleanA8Line(cpu, *line)) return false;
+        if (!memAccess<CortexA8L1Cache::lineBytes, false>(cpu->mem, base, line->words.data()))
+            return false;
+        line->physical = base;
+    }
+    if (!line) return memAccess(cpu->mem, pa, length, write, value);
+    auto* bytes = reinterpret_cast<uint8_t*>(line->words.data()) + (pa - base);
+    if (!write) {
+        std::memcpy(value, bytes, length);
+        return true;
+    }
+    if (!writeBack && !memAccess(cpu->mem, pa, length, true, value)) return false;
+    std::memcpy(bytes, value, length);
+    line->dirty |= writeBack;
+    return true;
+}
+
+uint8_t cpuCortexA8MaintainDataCache(ArmCpu* cpu, uint32_t operand, bool bySetWay, bool clean, bool invalidate) {
+    auto& cache = cpu->a8Dcache;
+    CortexA8L1Cache::Line* line;
+    if (bySetWay) {
+        if (operand & 14) return 0;  // L2 state is outside this L1 cache.
+        line = &cache.sets[cache.setIndex(operand)][operand >> 30];
+    } else {
+        const auto translation = mmuTranslate(cpu->memorySystem.mmu, operand, true, false);
+        if (!MMU_TRANSLATE_RESULT_OK(translation)) return MMU_TRANSLATE_RESULT_FSR(translation);
+        const auto pa = MMU_TRANSLATE_RESULT_PA(translation);
+        line = cache.find(pa, pa);
+    }
+    if (!line || line->physical == CortexA8L1Cache::invalid) return 0;
+    if (clean && !cleanA8Line(cpu, *line)) return 8;
+    if (invalidate) {
+        line->physical = CortexA8L1Cache::invalid;
+        line->dirty = false;
+        line->words.fill(0);
+    }
+    return 0;
+}
+
+void cpuCortexA8InvalidateInstructionLine(ArmCpu* cpu, uint32_t va) {
+    const auto translation = mmuTranslateFetch(cpu->memorySystem.mmu, va, true);
+    if (MMU_TRANSLATE_RESULT_OK(translation))
+        cpu->a8Icache.invalidate(va, MMU_TRANSLATE_RESULT_PA(translation));
+}
 
 void cpuDropTranslatedCode(struct ArmCpu *cpu) {
 #ifdef FROND_DYNARMIC
@@ -611,6 +679,16 @@ void cpuReset(struct ArmCpu *cpu, uint32_t pc) {
     cpu->sa1100WriteBuffer = {};
     cpu->sa1100ClockSwitch = cpu->sa1100FullClock = cpu->sa1100ReadBufferActive = false;
     cpu->exceptionSequence = 0;
+    if (cpuModelIsArmV6OrA8(cpu->model)) {
+        cpu->armv6Status = ARM_SR_A;
+        cpu->armv6ExclusiveSize = 0;
+        armVfpV2Reset(cpu->vfpV2);
+        if (cpu->model == ArmCpuModel::cortexA8) {
+            cpu->a8Timing = {};
+            cpu->a8Icache.clear();
+            cpu->a8Dcache.clear();
+        }
+    }
     cpuClearNativeRuntime(cpu);
     gdbStubResetPace(cpu->debugStub);
     cpu->modePace = false; // Reset starts at the native vector, never stale 68k state.
@@ -635,6 +713,8 @@ void cpuReset(struct ArmCpu *cpu, uint32_t pc) {
                 cp15MMUResetPxa310(cpu->cp15.cp15mmu);
             }
             if (cpu->model == ArmCpuModel::arm926ejs) cp15MMUConfigureArm926(cpu->cp15.cp15mmu);
+            if (cpuModelIsArmV6OrA8(cpu->model))
+                cp15MMUConfigureArm1136(cpu->cp15.cp15mmu);
             break;
 
         case ARM_MEMORY_SYSTEM_MPU:
@@ -678,6 +758,8 @@ struct ArmCpu *cpuInit(uint32_t pc, struct ArmMem *mem, uint8_t memorySystemKind
         ERR("ARM710 requires the non-XScale MMU");
     if (model == ArmCpuModel::arm926ejs && (xscale || omap || memorySystemKind != ARM_MEMORY_SYSTEM_MMU))
         ERR("ARM926 requires the non-XScale MMU");
+    if (cpuModelIsArmV6OrA8(model) && (xscale || omap || memorySystemKind != ARM_MEMORY_SYSTEM_MMU))
+        ERR("ARMv6/ARMv7 requires the non-XScale MMU");
     initStatic();
 
     struct ArmCpu *cpu = (struct ArmCpu *)malloc(sizeof(*cpu));
@@ -686,6 +768,9 @@ struct ArmCpu *cpuInit(uint32_t pc, struct ArmMem *mem, uint8_t memorySystemKind
 
     memset(cpu, 0, sizeof(*cpu));
     cpu->model = model;
+    cpu->a8FoldDelay = model == ArmCpuModel::cortexA8;
+    cpu->armv6k = model == ArmCpuModel::cortexA8 ||
+                   (model == ArmCpuModel::arm1136jfs && (cpuid & 0x00f00000));
     cpu->xscale = xscale;
     cpu->delayProfile = delayProfile;
     cpu->paceCost = 20;  // cost model off: 20 per PACE op (cpuSetCostModel)
@@ -698,12 +783,14 @@ struct ArmCpu *cpuInit(uint32_t pc, struct ArmMem *mem, uint8_t memorySystemKind
     if (memorySystemKind == ARM_MEMORY_SYSTEM_MMU) {
         cpu->memorySystem.mmu = mmuInit(mem, xscale);
         cpu->ic = icacheInit(mem, cpu->memorySystem.mmu);
-        if (model == ArmCpuModel::arm920t || model == ArmCpuModel::sa1100 || model == ArmCpuModel::pxa310)
+        if (model == ArmCpuModel::arm920t || model == ArmCpuModel::sa1100 || model == ArmCpuModel::pxa310 ||
+            model == ArmCpuModel::arm1136jfs)
             icacheSetFcsePid(cpu->ic, &cpu->pid);
         cpu->cp15.cp15mmu =
             cp15MMUInit(cpu, cpu->memorySystem.mmu, cpu->ic, cpuid, cacheId, xscale, omap);
         cpu->arm920DataCache = cp15MMUArm920DataCache(cpu->cp15.cp15mmu);
         cpu->cp15ControlWord = cp15MMUControlWord(cpu->cp15.cp15mmu);
+        if (cpuModelIsArmV6OrA8(model)) cpu->ic->arm1136Control = cpu->cp15ControlWord;
 
         paceInit(cpu->mem, cpu->memorySystem.mmu);
     } else {
@@ -730,10 +817,16 @@ struct ArmCpu *cpuInit(uint32_t pc, struct ArmMem *mem, uint8_t memorySystemKind
 
 #ifdef FROND_DYNARMIC
     if (memorySystemKind == ARM_MEMORY_SYSTEM_MMU && cpuPrvJitWanted(model, allowJitEnv)) {
-        if (model == ArmCpuModel::pxa310 && !jitSingleStep) cpu->pxa310JitPolicy = jitPxa310SlicePolicy();
-        cpu->jit = jitCreate(cpu, jitSingleStep);
-        icacheSetInvalHook(cpu->ic, cpuPrvJitInval, cpu);
-        icacheSetFetchWatch(cpu->ic, cpuPrvJitWatchFetch, cpu);
+        if (model == ArmCpuModel::cortexA8) {
+            cpuCortexA8SetJit(cpu, true);
+        } else if (model == ArmCpuModel::arm1136jfs) {
+            cpuArm1136SetJit(cpu, true);
+        } else {
+            if (model == ArmCpuModel::pxa310 && !jitSingleStep) cpu->pxa310JitPolicy = jitPxa310SlicePolicy();
+            cpu->jit = jitCreate(cpu, jitSingleStep);
+            icacheSetInvalHook(cpu->ic, cpuPrvJitInval, cpu);
+            icacheSetFetchWatch(cpu->ic, cpuPrvJitWatchFetch, cpu);
+        }
     }
 #endif
 
@@ -1399,6 +1492,38 @@ bool cpuArm920SetExactStops(ArmCpu *cpu, const uint32_t *pcs, uint32_t count) {
     return true;
 }
 
+uint32_t cpuArm1136SkipDelay(ArmCpu* cpu, uint32_t delayPc, uint32_t budget) {
+    const uint32_t pc = cpu->regs[REG_NO_PC];
+    if ((delayPc & 31) || (pc != delayPc && pc != delayPc + 4) || budget < 4 ||
+        cpu->model != ArmCpuModel::arm1136jfs || !cpu->privileged || cpu->T || cpu->slowPath ||
+        cpu->arm920Waiting || cpu->modePace || cpu->nativeCallDepth || cpu->nativePc[0] || cpu->debugStub ||
+        cpu->codeHookCount || cpu->earlyAudioHook || cpu->jitHint.pending || cpu->costMemory || cpu->ic->costOn ||
+        (cpu->waitingIrqs && !cpu->I) || (cpu->waitingFiqs && !cpu->F) ||
+        patchDispatchTailpatchPending(cpu->patchDispatch))
+        return 0;
+
+    const bool atBranch = pc != delayPc;
+    if (atBranch && (cpu->flags & (ARM_SR_C | ARM_SR_Z)) != ARM_SR_C) return 0;
+    if (cpu->regs[0] <= 2) return 0;
+
+    // The line already passed this address space's fetch and permission checks.
+    const auto* ic = cpu->ic;
+    const auto& line = ic->cache[calculateIndex(delayPc)];
+    if (line.revision != ic->revision || line.tag != calculateTag(delayPc) ||
+        line.fetchKey != icacheFetchKey(ic, cpu->privileged))
+        return 0;
+    uint32_t words[2];
+    std::memcpy(words, line.data, sizeof(words));
+    if (words[0] != 0xe2500001 || words[1] != 0x8afffffd) return 0;
+
+    // Stay in the same phase of the loop and leave the final subtraction to the CPU.
+    const uint32_t passes = std::min(budget / 2, cpu->regs[0] - 1);
+    const uint32_t value = cpu->regs[0] -= passes;
+    cpu->flags = ARM_SR_C | (value & ARM_SR_N) | (value == 0x7fffffffu ? ARM_SR_V : 0);
+    cpu->curInstrPC = atBranch ? delayPc : delayPc + 4;
+    return cpuPrvEndBatch(cpu, passes * 2);
+}
+
 bool cpuArm920ExactSkipAllowed(const ArmCpu *cpu) {
     // The reasons cpuPrvCycleBody clears before it runs anything.
     constexpr uint32_t cleared = SLOW_PATH_REASON_INSTRUCTION_SET_CHANGE | SLOW_PATH_REASON_RESCHEDULE |
@@ -1517,9 +1642,11 @@ bool cpuProcessPendingInterrupts(struct ArmCpu* cpu) {
 }
 
 uint32_t cpuCycleAnyKind(struct ArmCpu *cpu, uint32_t cycles) {
+    if (cpu->model == ArmCpuModel::cortexA8) return cpuCycleCortexA8(cpu, cycles, false);
     switch (cpuInterpreterKind(cpu)) {
         case ARM_MEMORY_SYSTEM_ARM920T: return cpuCycle<ARM_MEMORY_SYSTEM_ARM920T, false>(cpu, cycles);
         case ARM_MEMORY_SYSTEM_ARM710T: return cpuCycle<ARM_MEMORY_SYSTEM_ARM710T, false>(cpu, cycles);
+        case ARM_MEMORY_SYSTEM_ARM1136JFS: return cpuCycle<ARM_MEMORY_SYSTEM_ARM1136JFS, false>(cpu, cycles);
         case ARM_MEMORY_SYSTEM_ARM926EJS: return cpuCycle<ARM_MEMORY_SYSTEM_ARM926EJS, false>(cpu, cycles);
         case ARM_MEMORY_SYSTEM_ARM925T: return cpuCycle<ARM_MEMORY_SYSTEM_ARM925T, false>(cpu, cycles);
         case ARM_MEMORY_SYSTEM_MMU: return cpuCycle<ARM_MEMORY_SYSTEM_MMU, false>(cpu, cycles);
@@ -1538,6 +1665,11 @@ static uint32_t cpuPrvCyclePureBody(struct ArmCpu *cpu) {
 
     if (cpu->modePace)
         return cpuCyclePace(cpu, 1);
+    else if (cpu->model == ArmCpuModel::cortexA8)
+        return cpuCycleCortexA8(cpu, 1, true);
+    else if (cpu->model == ArmCpuModel::arm1136jfs)
+        return cpu->T ? cpuPrvCycleOne<ARM_MEMORY_SYSTEM_ARM1136JFS, true>(cpu)
+                      : cpuPrvCycleOne<ARM_MEMORY_SYSTEM_ARM1136JFS, false>(cpu);
     else if (cpu->model == ArmCpuModel::arm926ejs)
         return cpu->T ? cpuPrvCycleOne<ARM_MEMORY_SYSTEM_ARM926EJS, true>(cpu)
                       : cpuPrvCycleOne<ARM_MEMORY_SYSTEM_ARM926EJS, false>(cpu);
@@ -1715,6 +1847,7 @@ void cpuSetPid(struct ArmCpu *cpu, uint32_t pid) {
 #endif
         icacheInvalGuest(cpu->ic);
     }
+    if (cpu->model == ArmCpuModel::arm1136jfs && cpu->pid != pid) icacheInvalGuest(cpu->ic);
     cpu->pid = pid;
 }
 
@@ -1767,8 +1900,14 @@ struct ArmMem *cpuGetMem(struct ArmCpu *cpu) { return cpu->mem; }
 
 uint32_t cpuGetMemorySystemKind(struct ArmCpu *cpu) { return cpu->memorySystemKind; }
 
+void cpuSetCortexA8SecureCall(ArmCpu* cpu, CortexA8SecureCall call, void* context) {
+    cpu->a8SecureCall = call;
+    cpu->a8SecureContext = context;
+}
+
 int cpuInterpreterKind(const struct ArmCpu *cpu) {
     if (cpuModelIsArm710(cpu->model)) return ARM_MEMORY_SYSTEM_ARM710T;
+    if (cpuModelIsArmV6OrA8(cpu->model)) return ARM_MEMORY_SYSTEM_ARM1136JFS;
     if (cpu->model == ArmCpuModel::arm926ejs) return ARM_MEMORY_SYSTEM_ARM926EJS;
     if (cpu->model == ArmCpuModel::arm925t) return ARM_MEMORY_SYSTEM_ARM925T;
     return cpuModelHasSplitCache(cpu->model) ? ARM_MEMORY_SYSTEM_ARM920T : cpu->memorySystemKind;
@@ -1827,7 +1966,9 @@ void cpuSave(ArmCpu *cpu, T &savestate) {
     patchDispatchSave(cpu->patchDispatch, savestate);
     cpuCostSave(cpu, savestate);
 
-    const uint32_t version = cpu->model == ArmCpuModel::arm926ejs ? 4 : SAVESTATE_VERSION;
+    const uint32_t version = cpu->model == ArmCpuModel::cortexA8 ? 6 :
+                             cpu->model == ArmCpuModel::arm1136jfs ? 5 :
+                             cpu->model == ArmCpuModel::arm926ejs ? 4 : SAVESTATE_VERSION;
     auto chunk = savestate.GetChunk(ChunkType::cpu, version);
     if (!chunk) ERR("unable to allocate chunk");
 
@@ -1855,11 +1996,14 @@ void cpuLoad(ArmCpu *cpu, T &loader) {
     cpuCostLoad(cpu, loader);
 
     uint32_t version;
-    auto chunk = loader.GetChunkOrFail(ChunkType::cpu, cpu->model == ArmCpuModel::arm926ejs ? 4 : SAVESTATE_VERSION,
-                                       "cpu", version);
+    const uint32_t maxVersion = cpu->model == ArmCpuModel::cortexA8 ? 6 :
+                                cpu->model == ArmCpuModel::arm1136jfs ? 5 :
+                                cpu->model == ArmCpuModel::arm926ejs ? 4 : SAVESTATE_VERSION;
+    auto chunk = loader.GetChunkOrFail(ChunkType::cpu, maxVersion, "cpu", version);
     if (!chunk) return;
 
-    if (version < 3) {
+    if (version < 3 || (cpu->model == ArmCpuModel::arm1136jfs && version != 5) ||
+        (cpu->model == ArmCpuModel::cortexA8 && version != 6)) {
         std::cerr << "not restoring incompatible CPU savestate version " << version << std::endl;
         loader.NotifyError();
         return;
@@ -1867,6 +2011,20 @@ void cpuLoad(ArmCpu *cpu, T &loader) {
 
     LoadChunkHelper helper(*chunk);
     cpu->DoSaveLoad(helper, version);
+    if (version >= 6) {
+        bool bad = cpu->a8Timing.head > 15 || cpu->a8Timing.count > 16 || cpu->a8Timing.debt > 128;
+        for (const auto* cache : {&cpu->a8Icache, &cpu->a8Dcache}) {
+            for (auto index : cache->next) bad = bad || index >= CortexA8L1Cache::wayCount;
+            for (const auto& set : cache->sets)
+                for (const auto& line : set)
+                    bad = bad || (line.physical == CortexA8L1Cache::invalid ? line.dirty :
+                                  (line.physical & (CortexA8L1Cache::lineBytes - 1)) != 0);
+        }
+        if (bad) {
+            loader.NotifyError();
+            return;
+        }
+    }
 
     cpuPrvClearSlowPath(cpu, SLOW_PATH_REASON_NATIVE_PC | SLOW_PATH_REASON_NATIVE_FAULT);
     cpu->waitingEventsTotal = cpu->waitingFiqs + cpu->waitingIrqs;
@@ -1891,7 +2049,24 @@ void ArmCpu::DoSaveLoad(U &chunkHelper, uint32_t version) {
     if (version > 1) chunkHelper.Do32(slowPath);
     if (version >= 4)
         chunkHelper.Do64(costClock).Do64(exceptionSequence).DoBool(arm920Waiting);
+    if (version >= 5) {
+        chunkHelper.Do32(armv6Status).Do32(armv6ExclusiveAddress).Do8(armv6ExclusiveSize);
+        chunkHelper.DoBuffer32(vfpV2.singles.data(), version >= 6 ? 64 : 32)
+            .Do32(vfpV2.fpscr).Do32(vfpV2.fpexc).Do32(vfpV2.fpinst).Do32(vfpV2.fpinst2);
+    }
 
+    if (version >= 6) {
+        for (auto& clock : a8Timing.neon) chunkHelper.Do64(clock);
+        chunkHelper.Do64(a8Timing.issueClock).Do32(a8Timing.nextPc).Do32(a8Timing.debt)
+            .Do16(a8Timing.write).Do8(a8Timing.head).Do8(a8Timing.count);
+        for (auto* cache : {&a8Icache, &a8Dcache}) {
+            for (auto& index : cache->next) chunkHelper.Do8(index);
+            for (auto& set : cache->sets)
+                for (auto& line : set)
+                    chunkHelper.Do32(line.physical).DoBool(line.dirty)
+                        .DoBuffer32(line.words.data(), line.words.size());
+        }
+    }
 
     bank_usr.DoSaveLoad(chunkHelper);
     bank_svc.DoSaveLoad(chunkHelper);

@@ -1043,6 +1043,9 @@ void A32AddressSpace::EmitPrelude() {
     // Frond: the fallback may charge ticks in the run (the WinCE slot HLE), so Xticks goes through ticks_now.
     prelude_info.interpreter_fallback = EmitReadCallTrampoline<&A32::UserCallbacks::InterpreterFallback>(code, conf.callbacks, &ticks_now);
     prelude_info.frond_page_guard_exit = EmitCallTrampoline<&A32::UserCallbacks::FrondPageGuardExit>(code, conf.callbacks);
+    if (conf.frond_instruction_line_guard)
+        prelude_info.frond_instruction_line_miss =
+            EmitReadCallTrampoline<&A32::UserCallbacks::FrondInstructionLineMiss>(code, conf.callbacks, &ticks_now);
     prelude_info.exception_raised = EmitCallTrampoline<&A32::UserCallbacks::ExceptionRaised>(code, conf.callbacks);
     prelude_info.isb_raised = EmitCallTrampoline<&A32::UserCallbacks::InstructionSynchronizationBarrierRaised>(code, conf.callbacks);
     prelude_info.add_ticks = EmitCallTrampoline<&A32::UserCallbacks::AddTicks>(code, conf.callbacks);

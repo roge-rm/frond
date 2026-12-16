@@ -495,7 +495,7 @@ class HomeModel(private val activity: HomeActivity) {
             } else if (!draft.siboAccessories.empty) {
                 addSibo(draft)
             } else {
-                val cards = if (Cards.hasSlot(draft.device, 1)) draft.cards else emptyList()
+                val cards = if (Cards.hasRemovableSlot(draft.device, 1)) draft.cards else emptyList()
                 if (cards.size == 2 && cards[0].isNotEmpty() && cards[0] == cards[1]) {
                     alert = "Cards" to "Pick a different card for each slot."
                     return

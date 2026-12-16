@@ -3,9 +3,34 @@
 // The Fast engine's glue (Dynarmic): its memory, fetch and code callbacks, the idle, delay and poll loop
 // skips, WinCE HLE and the JIT batch loop. Stubs without FROND_DYNARMIC.
 #include "CPU_internal.h"
+#include "arm926_jit_fetch.h"
+#include "arm926_jit_lines.h"
+#include "arm926_jit_resume.h"
+
+thread_local bool (*arm1136ReadBuffer)(ArmCpu*, uint32_t, unsigned, void*) = nullptr;
+thread_local const uint8_t* (*arm1136ReadBusPage)(ArmCpu*, uint32_t) = nullptr;
+
+bool cpuArm1136BusPages() {
+#if defined(FROND_DYNARMIC) && defined(__x86_64__) && defined(__linux__)
+    return true;
+#else
+    return false;
+#endif
+}
+
+void cpuArm1136BusRemap(ArmCpu* cpu) { hostTlbFlush(&cpu->mem->hostTlb); }
+
 
 #ifdef FROND_DYNARMIC
 #include "jit_kernel_stats.h"
+#include "dynarmic/interface/A32/frond_cache.h"
+#include "dynarmic/interface/A32/frond_arm1136_icache.h"
+#include "arm1136_crc.h"
+#include "arm1136_tlb.h"
+
+static_assert(Dynarmic::A32::FrondArm1136InstructionCache::count == (1u << CACHE_INDEX_BITS));
+static_assert(Dynarmic::A32::FrondArm1136InstructionCache::lineBits == CACHE_LINE_WIDTH_BITS);
+
 static bool cpuPrvFastEngine;
 bool cpuSetFastEngine(bool fast) {
     cpuPrvFastEngine = fast;
@@ -329,6 +354,12 @@ bool cpuJitFetchPa(ArmCpu *cpu, uint32_t pa, uint32_t *word) {
 
 bool cpuJitFetch(ArmCpu *cpu, uint32_t va, uint32_t *word) {
     va &= ~3u;
+    if (cpu->model == ArmCpuModel::arm1136jfs) {
+        uint32_t words[8];
+        if (!cpuArm1136JitLine(cpu, va, words)) return false;
+        *word = words[(va & 31) / 4];
+        return true;
+    }
     if (cpuModelIsArm710(cpu->model) && cpu->jitBlocks) return cpuPrvJitFetchMva(cpu, va, word);
     if (cpuModelHasSplitCache(cpu->model)) {
         if (cpu->jitBlocks) return cpuPrvJitFetchMva(cpu, cpuPrvMva(cpu, va), word);  // the MMU sees the MVA
@@ -755,6 +786,434 @@ static bool cpuPrvJitPlainArm(uint32_t i, bool thumb, bool palmDispatch = true) 
             return false;
         }
     }
+    return true;
+}
+
+bool cpuArm926JitPlain(uint32_t word) {
+    if (word >> 28 == 15) return false;
+    if (jitArm926Plain(word, false, 0)) return true;
+    if ((word & 0x0e000000u) == 0x0a000000u) return true;  // B, BL
+    if ((word & 0x0ffffff0u) == 0x012fff10u) return (word & 15) != 15;  // BX
+    if ((word & 0x0e000090u) == 0x00000010u) {
+        // A register-controlled shift involving PC has interpreter-specific PC timing.
+        constexpr uint32_t noRegisterShift = 1u << 4;
+        return (word & 15) != 15 && ((word >> 8) & 15) != 15 &&
+               ((word >> 16) & 15) != 15 && jitArm926Plain(word & ~noRegisterShift, false, 0);
+    }
+    const bool singleTransfer = (word & 0x0c000000u) == 0x04000000u;
+    const unsigned extraTransfer = (word >> 5) & 3;
+    const bool load = word & (1u << 20);
+    const bool halfTransfer = (word & 0x0e000090u) == 0x00000090u && extraTransfer &&
+                              (extraTransfer == 1 || load);
+    if (!singleTransfer && !halfTransfer) return false;
+    const unsigned base = (word >> 16) & 15, dest = (word >> 12) & 15;
+    const bool pre = word & (1u << 24), writeback = !pre || (word & (1u << 21));
+    if (dest == 15 || (writeback && (base == 15 || base == dest)) || (!pre && (word & (1u << 21)))) return false;
+    if (halfTransfer) return (word & (1u << 22)) || (!(word & 0xf00u) && (word & 15) != 15);
+    return !(word & (1u << 25)) || (!(word & (1u << 4)) && (word & 15) != 15);
+}
+
+bool cpuArm926JitCacheRuns() {
+    static const bool on = [] {
+        const char* value = std::getenv("FROND_NOKIA770_JIT_CACHE_RUNS");
+        return value && std::strcmp(value, "1") == 0;
+    }();
+    return on;
+}
+
+bool cpuArm926JitRunExits() {
+    static const bool on = [] {
+        const char* value = std::getenv("FROND_NOKIA770_JIT_RUN_EXITS");
+        return value && std::strcmp(value, "1") == 0;
+    }();
+    return on;
+}
+
+bool cpuArm926JitBlockWord(uint32_t word, bool cacheRuns) {
+    if (cpuArm926JitPlain(word)) return true;
+    // The interpreter treats ARM926 PLD as a no-op.
+    if ((word & 0xfd70f000u) == 0xf550f000u &&
+        (!(word & (1u << 25)) || !(word & (1u << 4))) && cpuArm926JitRunExits()) return true;
+    if (!cacheRuns || word >> 28 == 15 || (word & 0x0e400000u) != 0x08000000u) return false;
+    // Keep PC transfers and base overlap in the interpreter.
+    const unsigned base = (word >> 16) & 15;
+    const unsigned list = word & 0xffffu;
+    return base != 15 && !(list & (0x8000u | (1u << base))) && list;
+}
+
+uint8_t* cpuArm1136DataPage(ArmCpu* cpu, uint32_t va, bool write, unsigned& slot) {
+
+    auto* mmu = cpu->memorySystem.mmu;
+    if (!mmuIsOn(mmu)) return nullptr;
+    const auto mva = cpuPrvMva(cpu, va);
+    const auto& state = mmu->arm1136;
+    slot = state.recent[0];
+    const auto& entry = state.tlb[slot];
+    if (entry.offsetMask < 4095 || entry.subpageShift || !arm1136TlbMatches(entry, mva, state.asid))
+        return nullptr;
+    const auto hit = arm1136Result(mmu, entry, mva, cpu->privileged, write, false, true);
+    if (!MMU_TRANSLATE_RESULT_OK(hit)) return nullptr;
+    const auto pa = MMU_TRANSLATE_RESULT_PA(hit) & ~4095u;
+    if (write && cpu->armv6ExclusiveSize && (cpu->armv6ExclusiveAddress & ~4095u) == pa) return nullptr;
+    const auto& region = cpu->mem->regions[REGION_RAM];
+    if (pa < region.pa || uint64_t(pa) + 4096 > region.ub) {
+        if (!write && arm1136ReadBusPage) {
+            if (const auto* host = arm1136ReadBusPage(cpu, pa))
+                return reinterpret_cast<uint8_t*>(uintptr_t(host) | 2);
+        }
+        return nullptr;
+    }
+    auto* ram = static_cast<ArmRam*>(region.uD);
+    if (ram->codeLines || ram->framebufferEnd || (ram->adr & 4095)) return nullptr;
+    return write ? ramDirectWritePage(ram, pa) : ram->buf.buffer + (pa - ram->adr);
+}
+
+// Refill only at the live instruction. Follow the same TLB priority as
+// mmuTranslateFetch and let the interpreter handle a fault or a device page.
+const uint8_t* cpuArm1136RefreshLine(ArmCpu* cpu, uint32_t pc, bool thumb) {
+    auto* ic = cpu->ic;
+    auto& line = ic->cache[calculateIndex(pc)];
+    __builtin_prefetch(&line);
+    const auto key = icacheFetchKey(ic, cpu->privileged);
+    if (line.revision == ic->revision && line.tag == calculateTag(pc) && line.fetchKey == key)
+        return line.data;
+    if (!(*cpu->cp15ControlWord & 0x1000)) return nullptr;
+
+    auto* mmu = cpu->memorySystem.mmu;
+    uint32_t pa = pc & ~31u;
+    if (mmuIsOn(mmu)) {
+        const auto mva = ic->fcsePid && pc < 0x02000000u ? pc | *ic->fcsePid : pc;
+        auto& state = mmu->arm1136;
+        auto slot = state.recent[1];
+        if (!arm1136TlbMatches(state.tlb[slot], mva, state.asid))
+            slot = state.pageHint[(mva >> 12) & 1023];
+        const auto& entry = state.tlb[slot];
+        MMUTranslateResult hit;
+        if (arm1136TlbMatches(entry, mva, state.asid)) {
+            hit = arm1136Result(mmu, entry, mva, cpu->privileged, false, true, true);
+            if (!MMU_TRANSLATE_RESULT_OK(hit) || !MMU_TRANSLATE_RESULT_CACHEABLE(hit)) return nullptr;
+            state.recent[1] = slot;
+        } else {
+            const auto probe = mmuTranslateInspectAccess(mmu, mva, cpu->privileged, false);
+            if (!MMU_TRANSLATE_RESULT_OK(probe) || !MMU_TRANSLATE_RESULT_CACHEABLE(probe) ||
+                !memIsBufferRange(cpu->mem, MMU_TRANSLATE_RESULT_PA(probe) & ~31u, 32, false)) return nullptr;
+            hit = mmuTranslateFetch(mmu, mva, cpu->privileged);
+            if (!MMU_TRANSLATE_RESULT_OK(hit) || !MMU_TRANSLATE_RESULT_CACHEABLE(hit)) return nullptr;
+        }
+        pa = MMU_TRANSLATE_RESULT_PA(hit) & ~31u;
+    }
+    const auto& region = cpu->mem->regions[REGION_RAM];
+    if (pa < region.pa || uint64_t(pa) + 32 > region.ub) {
+        if (!memIsBufferRange(cpu->mem, pa, 32, false)) return nullptr;
+        uint32_t instr, decoded;
+        uint_fast8_t fsr;
+        const bool ok = thumb ? icacheFetch<ARM_MEMORY_SYSTEM_ARM1136JFS, 2>(ic, pc, cpu->privileged, &fsr, instr, decoded)
+                              : icacheFetch<ARM_MEMORY_SYSTEM_ARM1136JFS, 4>(ic, pc, cpu->privileged, &fsr, instr, decoded);
+        return ok && line.revision == ic->revision && line.tag == calculateTag(pc) && line.fetchKey == key
+            ? line.data : nullptr;
+    }
+    const auto* ram = static_cast<ArmRam*>(region.uD);
+    const auto* bytes = ram->buf.buffer + (pa - ram->adr);
+    if (ic->invalHook && line.revision == ic->revision && (line.fetchKey >> 1) == ic->permGen) {
+        const uint32_t old = (uint32_t(line.tag) << (CACHE_INDEX_BITS + CACHE_LINE_WIDTH_BITS)) |
+                             (calculateIndex(pc) << CACHE_LINE_WIDTH_BITS);
+        ic->invalHook(ic->invalHookCtx, old, 32, true);
+    }
+    if (std::memcmp(line.data, bytes, sizeof(line.data))) {
+        std::memcpy(line.data, bytes, sizeof(line.data));
+        std::memset(line.decoded, 0, sizeof(line.decoded));
+    }
+    line.tag = calculateTag(pc);
+    line.revision = ic->revision;
+    line.fetchKey = key;
+    ++ic->epoch;
+    return line.data;
+}
+
+const uint8_t* cpuArm1136JitLineBytes(ArmCpu* cpu, uint32_t va) {
+    const auto* ic = cpu->ic;
+    const auto& line = ic->cache[calculateIndex(va)];
+    if (line.revision != ic->revision || line.tag != calculateTag(va) ||
+        line.fetchKey != icacheFetchKey(ic, cpu->privileged)) return nullptr;
+    return line.data;
+}
+
+bool cpuArm1136FetchLine(ArmCpu* cpu, uint32_t pc, bool thumb) {
+    return !cpuArm1136JitLineBytes(cpu, pc) && cpuArm1136RefreshLine(cpu, pc, thumb);
+}
+
+bool cpuArm1136JitWord(ArmCpu* cpu, uint32_t pc, uint32_t& word) {
+    const auto* line = cpuArm1136JitLineBytes(cpu, pc);
+    if (!line) return false;
+    std::memcpy(&word, line + (pc & 28), sizeof(word));
+    return true;
+}
+
+bool cpuArm1136JitLine(ArmCpu* cpu, uint32_t va, uint32_t* words) {
+    const auto* line = cpuArm1136JitLineBytes(cpu, va);
+    if (!line) return false;
+    std::memcpy(words, line, 32);
+    return true;
+}
+
+template <unsigned size, bool write>
+static bool cpuPrvArm1136JitAccess(ArmCpu* cpu, uint32_t va, void* data) {
+    if (va & (size - 1)) return false;
+    auto* mmu = cpu->memorySystem.mmu;
+    const bool enabled = mmu->transTablPA != MMU_DISABLED_TTP;
+    const auto mva = enabled ? cpuPrvMva(cpu, va) : va;
+    // Consecutive words usually hit the last data entry. Check its current
+    // permissions once and leave exclusive stores to the monitor-aware path.
+    auto& state = mmu->arm1136;
+    auto slot = state.recent[0];
+    if (enabled && !arm1136TlbMatches(state.tlb[slot], mva, state.asid))
+        slot = state.pageHint[(mva >> 12) & 1023];
+    const auto& entry = state.tlb[slot];
+    if ((!write || !cpu->armv6ExclusiveSize) && !(cpu->armv6Status & ARM_SR_E) &&
+        (!enabled || arm1136TlbMatches(entry, mva, state.asid))) {
+        state.recent[0] = slot;
+        const auto hit = enabled ? arm1136Result(mmu, entry, mva, cpu->privileged, write, false, true) : mva;
+        if (!MMU_TRANSLATE_RESULT_OK(hit)) return false;
+        const auto pa = MMU_TRANSLATE_RESULT_PA(hit);
+        const auto& ram = cpu->mem->regions[REGION_RAM];
+        if (ram.pa <= pa && uint64_t(pa) + size <= ram.ub)
+            return ramAccessInline<size, write>(ram.uD, pa, data);
+        if constexpr (!write) {
+            if (arm1136ReadBuffer && arm1136ReadBuffer(cpu, pa, size, data)) return true;
+        }
+    }
+    // Probing must not perform device reads while walking an unsupported table.
+    const auto translation = mmuTranslateInspectAccess(mmu, mva, cpu->privileged, write);
+    if (!MMU_TRANSLATE_RESULT_OK(translation)) return false;
+    const auto pa = MMU_TRANSLATE_RESULT_PA(translation);
+    if (!memIsBufferRange(cpu->mem, pa, size, write)) {
+        if constexpr (!write) {
+            if (arm1136ReadBuffer && arm1136ReadBuffer(cpu, pa, size, data)) {
+                const auto actual = mmuTranslate(mmu, mva, cpu->privileged, false);
+                return MMU_TRANSLATE_RESULT_OK(actual) && MMU_TRANSLATE_RESULT_PA(actual) == pa;
+            }
+        }
+        return false;
+    }
+    return cpuPrvArm1136MemOp<size, write, false>(cpu, data, va, cpu->privileged, nullptr);
+}
+
+bool cpuArm1136JitMemory(ArmCpu* cpu, uint32_t va, unsigned size, void* data, bool write) {
+    // Device accesses, alignment and faults are retried by the exact instruction.
+    switch (size) {
+        case 1: return write ? cpuPrvArm1136JitAccess<1, true>(cpu, va, data) : cpuPrvArm1136JitAccess<1, false>(cpu, va, data);
+        case 2: return write ? cpuPrvArm1136JitAccess<2, true>(cpu, va, data) : cpuPrvArm1136JitAccess<2, false>(cpu, va, data);
+        case 4: return write ? cpuPrvArm1136JitAccess<4, true>(cpu, va, data) : cpuPrvArm1136JitAccess<4, false>(cpu, va, data);
+        default: return false;
+    }
+}
+
+const uint32_t* cpuArm926JitLine(ArmCpu* cpu, uint32_t va) {
+    auto* ic = cpu->ic;
+    auto* mmu = ic->memorySystem.mmu;
+    const uint32_t mva = cpuPrvMva(cpu, va);
+    if (mmuIsOn(mmu)) {
+        MMUTranslateResult translation;
+        if (!mmuTlbLive(mmu, mva) || !mmuInspectReadWithoutFill(mmu, mva, cpu->privileged, translation) ||
+            !MMU_TRANSLATE_RESULT_CACHEABLE(translation)) return nullptr;
+    }
+    const auto set = armCacheSet<true>(mva);
+    const auto base = armCacheWayBase<true>(set);
+    const uint32_t tag = mva & ~31u;
+    const auto* tags = ic->arm920Tags[set & 7] + base;
+    for (unsigned way = 0; way < 4; ++way) {
+        if (tags[way] != tag) continue;
+        return ic->arm920Lines[set & 7][base + way].words;
+    }
+    return nullptr;
+}
+
+bool cpuArm926JitWord(ArmCpu* cpu, uint32_t va, uint32_t* word) {
+    const auto* line = cpuArm926JitLine(cpu, va);
+    if (!line) return false;
+    *word = line[(va & 31) / 4];
+    return true;
+}
+
+// Preflight an LDM return against one resident cache line. On refusal the
+// interpreter still sees the original registers and cache state.
+static bool cpuArm926ResumeLoad(ArmCpu* cpu, uint32_t word, uint32_t* regs) {
+    const unsigned baseReg = (word >> 16) & 15;
+    const uint32_t list = word & 0xffffu;
+    if (baseReg == 15 || (list & (1u << baseReg))) return false;
+
+    const unsigned count = __builtin_popcount(list);
+    const bool up = word & (1u << 23), pre = word & (1u << 24);
+    const uint32_t base = regs[baseReg], end = up ? base + count * 4 : base - count * 4;
+    const uint32_t addr = (up ? base : end) + (pre == up ? 4 : 0);
+    if ((addr & 3) || (addr & 31) + count * 4 > 32) return false;
+
+    auto* mmu = cpu->memorySystem.mmu;
+    auto& cache = *cpu->arm920DataCache;
+    if (!mmuIsOn(mmu) || !(*cpu->cp15ControlWord & 4) || !cache.usesLines() || cache.guard.active) return false;
+    const uint32_t mva = cpuPrvMva(cpu, addr);
+    const auto& tlb = mmu->tlb[mva >> 12];
+    if (tlb.gen != mmu->gen || !tlb.c || !mmuArm926Allows(mmu, tlb, cpu->privileged, false))
+        return false;
+    const uint32_t pa = MMU_TRANSLATE_RESULT_PA(mmuTlbResult(tlb, mva));
+    const auto& ram = cpu->mem->regions[REGION_RAM];
+    if (pa < ram.pa || uint64_t(pa) + count * 4 > ram.ub) return false;
+
+    const unsigned set = armCacheSet<true>(mva), firstWay = armCacheWayBase<true>(set);
+    const auto* tags = cache.tags[set & 7] + firstWay;
+    const unsigned way = arm926FindTag(tags, mva & ~31u);
+    if (way == 4) return false;
+    const auto& line = cache.lines[set & 7][firstWay + way];
+    if (line.bufferable != bool(tlb.b)) return false;
+
+    const auto* values = line.words + ((addr & 31) >> 2);
+    // Aligned ARM targets work with either value of CP15 L4.
+    if (values[count - 1] & 3) return false;
+    cache.recent[set][0] = uint8_t(way);
+    for (uint32_t remaining = list; remaining; remaining &= remaining - 1)
+        regs[__builtin_ctz(remaining)] = *values++;
+    if (word & (1u << 21)) regs[baseReg] = end;
+    return true;
+}
+
+bool cpuArm926JitResume(ArmCpu* cpu, uint32_t pc, uint32_t* regs, uint32_t cpsr) {
+    uint32_t word;
+    if (!cpuArm926JitWord(cpu, pc, &word)) return false;
+    const bool add = (word & 0x0ffff070u) == 0x008ff000u && (word & 15) != 15;
+    const bool mov = (word & 0x0fffffffu) == 0x01a0f00eu;
+    const bool load = (word & 0x0e508000u) == 0x08108000u;
+    const unsigned cond = word >> 28;
+    if (cond == 15 || !(add || mov || load)) return false;
+    if (table_conditions[((cpsr >> 24) & 0xf0) | cond]) {
+        regs[15] = pc + 4;
+        return true;
+    }
+
+    if (load) {
+        if (!cpuArm926ResumeLoad(cpu, word, regs)) return false;
+    } else {
+        const uint32_t target = mov ? regs[14] : pc + 8 + (regs[word & 15] << ((word >> 7) & 31));
+        if (target & 3) return false;
+        regs[15] = target;
+    }
+    icacheArm920BranchInline(cpu->ic);
+    return true;
+}
+
+const uint32_t* cpuArm926JitFetchLine(ArmCpu* cpu, uint32_t va, bool& filled) {
+    return icacheArm926JitFetchLine(cpu->ic, va, cpu->privileged, filled);
+}
+
+// The guard has reached this instruction. Use the ordinary fetch only for a known RAM line.
+bool cpuArm926JitPrimeLine(ArmCpu* cpu, uint32_t pc) {
+    auto* ic = cpu->ic;
+    auto* mmu = ic->memorySystem.mmu;
+    if ((pc & 3) || !ic->arm920Enabled || ic->arm920Prefetched || icacheArm920ContinuationPending(ic)) return false;
+    const uint32_t mva = cpuPrvMva(cpu, pc);
+    uint32_t pa = mva;
+    if (mmuIsOn(mmu)) {
+        MMUTranslateResult translation;
+        if (!mmuTlbLive(mmu, mva) || !mmuInspectReadWithoutFill(mmu, mva, cpu->privileged, translation) ||
+            !MMU_TRANSLATE_RESULT_CACHEABLE(translation)) return false;
+        pa = MMU_TRANSLATE_RESULT_PA(translation);
+    }
+    const uint32_t base = pa & ~31u;
+    const auto& ram = cpu->mem->regions[REGION_RAM];
+    if (base < ram.pa || uint64_t(base) + 32 > ram.ub) return false;
+    uint_fast8_t fsr = 0;
+    uint32_t instruction;
+    return icacheArm920Word(ic, pc, cpu->privileged, &fsr, &instruction);
+}
+
+template <bool write>
+static bool cpuArm926JitMem(ArmCpu* cpu, uint32_t va, unsigned size, void* data) {
+    if (va & (size - 1)) return false;
+    uint_fast8_t fsr = 0;
+    switch (size) {
+        case 1: return cpuPrvMemOpEx<ARM_MEMORY_SYSTEM_ARM926EJS, 1, write, true>(cpu, data, va, cpu->privileged, &fsr);
+        case 2: return cpuPrvMemOpEx<ARM_MEMORY_SYSTEM_ARM926EJS, 2, write, true>(cpu, data, va, cpu->privileged, &fsr);
+        case 4: return cpuPrvMemOpEx<ARM_MEMORY_SYSTEM_ARM926EJS, 4, write, true>(cpu, data, va, cpu->privileged, &fsr);
+        default: return false;
+    }
+}
+
+bool cpuArm926JitMemory(ArmCpu* cpu, uint32_t va, unsigned size, void* data, bool write) {
+    return write ? cpuArm926JitMem<true>(cpu, va, size, data) : cpuArm926JitMem<false>(cpu, va, size, data);
+}
+
+void cpuArm926ForgetDataLine(ArmCpu* cpu, uint32_t mva) {
+    if (cpu && cpu->jitArm926Blocks && cpu->jit) jitArm926ForgetDataLine(cpu->jit, mva);
+}
+
+void cpuArm926ForgetDataLines(ArmCpu* cpu) {
+    if (cpu && cpu->jitArm926Blocks && cpu->jit) jitArm926ForgetDataLines(cpu->jit);
+}
+
+// Called after a load has used the normal path. Keep only reads that need no cache or bus update.
+static void cpuArm926RememberRead(ArmCpu* cpu, uint32_t va, FrondArm926ReadLine& entry) {
+    const uint32_t mva = cpuPrvMva(cpu, va);
+    const auto translation = mmuTranslateCached<false, true>(cpu->memorySystem.mmu, mva, cpu->privileged);
+    if (!MMU_TRANSLATE_RESULT_OK(translation)) return;
+    const uint32_t key = va >> 5;
+    if ((*cpu->cp15ControlWord & 4) && MMU_TRANSLATE_RESULT_CACHEABLE(translation)) {
+        auto& cache = *cpu->arm920DataCache;
+        if (!cache.usesLines()) return;
+        const unsigned set = armCacheSet<true>(mva);
+        const uint8_t way = cache.recent[set][0] & 3;
+        const unsigned index = armCacheWayBase<true>(set) + way;
+        const auto& line = cache.lines[set & 7][index];
+        if (!line.valid || line.va != (mva & ~31u) ||
+            line.bufferable != bool(MMU_TRANSLATE_RESULT_BUFFERABLE(translation))) return;
+        entry = {key, reinterpret_cast<const uint8_t*>(line.words)};
+    } else {
+        const auto& ram = cpu->mem->regions[REGION_RAM];
+        const uint32_t pa = MMU_TRANSLATE_RESULT_PA(translation) & ~31u;
+        if (pa < ram.pa || uint64_t(pa) + 32 > ram.ub) return;
+        const auto* bytes = static_cast<const uint8_t*>(ramResolveAddress(static_cast<ArmRam*>(ram.uD), pa, 32));
+        if (bytes) entry = {key, bytes};
+    }
+}
+
+bool cpuArm926JitRead(ArmCpu* cpu, uint32_t va, unsigned size, void* data, FrondArm926ReadLine* entries, uint64_t* hits) {
+    if (va & (size - 1)) return false;
+    auto& entry = entries[FrondArm926ReadLine::index(va)];
+    if (entry.key == (va >> 5)) {
+        if (hits) ++*hits;
+        const auto* source = entry.bytes + (va & 31);
+        switch (size) {
+            case 1: std::memcpy(data, source, 1); return true;
+            case 2: std::memcpy(data, source, 2); return true;
+            case 4: std::memcpy(data, source, 4); return true;
+            default: return false;
+        }
+    }
+    if (!cpuArm926JitMem<false>(cpu, va, size, data)) return false;
+    cpuArm926RememberRead(cpu, va, entry);
+    return true;
+}
+
+bool cpuArm926JitWrite(ArmCpu* cpu, uint32_t va, unsigned size, void* data, FrondArm926ReadLine* entries) {
+    if (!cpuArm926JitMem<true>(cpu, va, size, data)) return false;
+    auto& entry = entries[FrondArm926ReadLine::index(va)];
+    entry = {};
+    auto& cache = *cpu->arm920DataCache;
+    if (!cache.ramSupported || !cache.usesLines() || !(*cpu->cp15ControlWord & 4)) return true;
+    const uint32_t mva = cpuPrvMva(cpu, va);
+    const auto translation = mmuTranslateCached<true, true>(cpu->memorySystem.mmu, mva, cpu->privileged);
+    if (!MMU_TRANSLATE_RESULT_OK(translation) || !MMU_TRANSLATE_RESULT_CACHEABLE(translation) ||
+        !MMU_TRANSLATE_RESULT_BUFFERABLE(translation)) return true;
+    const unsigned set = armCacheSet<true>(mva);
+    const uint8_t way = cache.recent[set][0] & 3;
+    const unsigned index = armCacheWayBase<true>(set) + way;
+    const auto& line = cache.lines[set & 7][index];
+    const auto& ram = cpu->mem->regions[REGION_RAM];
+    const uint32_t pa = MMU_TRANSLATE_RESULT_PA(translation) & ~31u;
+    if (!line.valid || line.va != (mva & ~31u) || !line.bufferable ||
+        pa < ram.pa || uint64_t(pa) + 32 > ram.ub || line.pa < ram.pa || uint64_t(line.pa) + 32 > ram.ub)
+        return true;
+    using Line = Arm920DataCache::Line;
+    static_assert(offsetof(Line, dirty) - offsetof(Line, words) == FrondArm926ReadLine::dirtyOffset);
+    entry = {va >> 5, reinterpret_cast<const uint8_t*>(line.words)};
     return true;
 }
 
@@ -1624,8 +2083,20 @@ bool cpuJitPlain(ArmCpu *cpu, uint32_t pc, uint32_t word, bool thumb) {
 
 void cpuPrvJitInval(void *ctx, uint32_t va, uint32_t size, bool guest) {
     ArmCpu *cpu = (ArmCpu *)ctx;
+    if (cpu->model == ArmCpuModel::cortexA8) {
+        if (!size) jitClear(cpu->jit);
+        return;
+    }
     // Host writes (patches, a test's code) don't flag code lines; they invalidate instead.
-    if (cpu->model == ArmCpuModel::arm926ejs && guest) return;
+    if (cpu->model == ArmCpuModel::arm1136jfs && guest) {
+        // Retain translations while the line guard requires a resident byte-for-byte match.
+        jitArm926GuestInvalidate(cpu->jit, va, size);
+        return;
+    }
+    if (cpu->model == ArmCpuModel::arm926ejs && guest) {
+        if (cpu->jitArm926Blocks) jitArm926GuestInvalidate(cpu->jit, va, size);
+        return;
+    }
     cpuPrvIdleForget(cpu);
     if (size)
         jitInvalidate(cpu->jit, va, size);
@@ -1657,9 +2128,10 @@ bool cpuPrvJitWanted(ArmCpuModel model, bool allowEnvironment) {
 // One instruction through the interpreter, as cpuCycleLine's slow path does it. With abort,
 // the instruction is fetched as usual and then takes that data abort instead of running
 // (FROND_JIT_ABORT: the JIT already ran it up to its failed access).
+// A fetch abort returns false so the caller can end the slice at the vector.
 template <int memorySystemKind>
-static void cpuPrvJitInterpretOne(struct ArmCpu *cpu, uint32_t &acc, const FrondJitAbort *abort = nullptr) {
-    if (!abort && unlikely(cpu->jitNativePcBreak && cpu->nativePc[0]) && nativeHook(cpu, false)) return;
+static bool cpuPrvJitInterpretOne(struct ArmCpu *cpu, uint32_t &acc, const FrondJitAbort *abort = nullptr) {
+    if (!abort && unlikely(cpu->jitNativePcBreak && cpu->nativePc[0]) && nativeHook(cpu, false)) return true;
     const uint32_t pc = cpu->regs[REG_NO_PC];
     cpu->curInstrPC = pc;
     acc += 1;
@@ -1674,7 +2146,7 @@ static void cpuPrvJitInterpretOne(struct ArmCpu *cpu, uint32_t &acc, const Frond
     // access changed the mapping) doesn't stop the abort.
     if (!ok && !abort) {
         cpuPrvHandleMemErr<memorySystemKind>(cpu, pc, false, true, fsr);
-        return;
+        return false;
     }
     if (ok) acc += cpuPrvSlotCharge(cpu, cpu->ic->lastCost) - 1;
     cpu->regs[REG_NO_PC] = pc + size;
@@ -1683,6 +2155,7 @@ static void cpuPrvJitInterpretOne(struct ArmCpu *cpu, uint32_t &acc, const Frond
     else
         cpuPrvDecompressExecFn(decoded)(cpu, instr);
     cpuPrvTakeCharge(cpu, acc, shown);
+    return true;
 }
 
 // FROND_JIT_STATS: the state the interpreter exit counts (jit_kernel_stats.h) compare before and after a word.
@@ -1868,16 +2341,265 @@ template uint32_t cpuPrvCycleJit<ARM_MEMORY_SYSTEM_ARM710T>(struct ArmCpu *cpu, 
 template uint32_t cpuPrvCycleJit<ARM_MEMORY_SYSTEM_ARM926EJS>(struct ArmCpu *cpu, uint32_t cycles);
 template uint32_t cpuPrvCycleJit<ARM_MEMORY_SYSTEM_ARM925T>(struct ArmCpu *cpu, uint32_t cycles);
 
-bool cpuArm926SetJit(ArmCpu* cpu, bool on) {
+uint32_t cpuArm1136JitCrc(ArmCpu* cpu, uint32_t* regs, uint32_t& cpsr, uint32_t budget) {
+    return cpuArm1136Crc(cpu, regs, cpsr, budget);
+}
+
+// These handlers can run at a JIT dispatch boundary without touching a device.
+uint32_t cpuArm1136JitKernelStep(ArmCpu* cpu, uint32_t* regs, uint32_t& cpsr, uint32_t word) {
+    if ((cpsr & (ARM_SR_T | ARM_SR_E)) || cpu->jitNativePcBreak) return 0;
+    if (cpu->privileged && (word == 0xf1080080u || word == 0xf10c0080u)) {
+        cpu->I = word == 0xf10c0080u;
+        cpsr = cpu->I ? cpsr | ARM_SR_I : cpsr & ~ARM_SR_I;
+        cpuUpdateSlowPath<ARM_MEMORY_SYSTEM_ARM1136JFS>(cpu);
+        regs[15] += 4;
+        return 1;
+    }
+    const bool psr = (word & 0x0ffffff0u) == 0x016ff000u ||
+                     (word & 0x0ffffff0u) == 0x01b0f000u ||
+                     (word & 0x0fff0fffu) == 0x014f0000u;
+    if (!psr) {
+        if (word >> 28 == 15) return 0;
+        const unsigned base = (word >> 16) & 15;
+        const unsigned rd = (word >> 12) & 15;
+        const unsigned rm = word & 15;
+        if (base == 15 || rd == 15) return 0;
+
+        uint32_t va = regs[base];
+        unsigned size = 4;
+        bool privileged = cpu->privileged;
+        bool write = false;
+        bool readBeforeWrite = false;
+        if ((word & 0x0ff00fffu) == 0x01900f9fu) {
+            // LDREX
+        } else if ((word & 0x0ff00ff0u) == 0x01800f90u) {
+            if (rm == 15 || rd == base || rd == rm) return 0;
+            write = true;
+        } else if ((word & 0x0f200000u) == 0x04200000u) {
+            // Post-indexed unprivileged transfers use the user permissions.
+            if (rd == base) return 0;
+            privileged = false;
+            size = (word & (1u << 22)) ? 1 : 4;
+            write = !(word & (1u << 20));
+        } else if ((word & 0x0fb00ff0u) == 0x01000090u) {
+            if (rm == 15) return 0;
+            size = (word & (1u << 22)) ? 1 : 4;
+            write = true;
+            readBeforeWrite = true;
+        } else if ((word & 0x0f7000d0u) == 0x014000d0u) {
+            if ((rd & 1) || rd == 14) return 0;
+            const uint32_t offset = ((word >> 4) & 0xf0) | (word & 15);
+            va = (word & (1u << 23)) ? va + offset : va - offset;
+            size = 8;
+            write = (word & 0x20) != 0;
+        } else {
+            return 0;
+        }
+
+        if (va & (size - 1)) return 0;
+        auto* mmu = cpu->memorySystem.mmu;
+        const uint32_t mva = mmuIsOn(mmu) ? cpuPrvMva(cpu, va) : va;
+        auto& state = mmu->arm1136;
+        auto slot = state.recent[0];
+        if (!arm1136TlbMatches(state.tlb[slot], mva, state.asid))
+            slot = state.pageHint[(mva >> 12) & 1023];
+        const auto& entry = state.tlb[slot];
+        const bool live = mmuIsOn(mmu) && arm1136TlbMatches(entry, mva, state.asid);
+        const auto hit = live ? arm1136Result(mmu, entry, mva, privileged, write, false, true)
+                              : mmuTranslateInspectAccess(mmu, mva, privileged, write);
+        if (!MMU_TRANSLATE_RESULT_OK(hit)) return 0;
+        const auto pa = MMU_TRANSLATE_RESULT_PA(hit);
+        const auto& ram = cpu->mem->regions[REGION_RAM];
+        if (pa < ram.pa || uint64_t(pa) + size > ram.ub) return 0;
+        // Post-indexed user transfers can use the JIT registers on a live RAM translation.
+        const auto cond = word >> 28;
+        if (live && (word & 0x0f200000u) == 0x04200000u && (cond == 14 || cond == 5) &&
+            (!write || !cpu->armv6ExclusiveSize)) {
+            if (cond == 14 || !(cpsr & ARM_SR_N)) {
+                state.recent[0] = slot;
+                if (size == 1) {
+                    uint8_t byte = regs[rd];
+                    if (write) ramAccessInline<1, true>(ram.uD, pa, &byte);
+                    else {
+                        ramAccessInline<1, false>(ram.uD, pa, &byte);
+                        regs[rd] = byte;
+                    }
+                } else if (write) ramAccessInline<4, true>(ram.uD, pa, &regs[rd]);
+                else ramAccessInline<4, false>(ram.uD, pa, &regs[rd]);
+                const uint32_t offset = word & 4095;
+                regs[base] = word & (1u << 23) ? va + offset : va - offset;
+            }
+            regs[15] += 4;
+            return 1;
+        }
+        // An unconditional word exclusive can use the JIT register file directly.
+        const bool ldrex = (word & 0xfff00fffu) == 0xe1900f9fu;
+        const bool strex = (word & 0xfff00ff0u) == 0xe1800f90u;
+        if ((ldrex || strex) && !(ram.pa & 4095)) {
+            if (live) state.recent[0] = slot;
+            else {
+                const auto actual = mmuTranslate(mmu, mva, privileged, write);
+                if (!MMU_TRANSLATE_RESULT_OK(actual) || MMU_TRANSLATE_RESULT_PA(actual) != pa) return 0;
+            }
+            if (ldrex) {
+                ramAccessInline<4, false>(ram.uD, pa, &regs[rd]);
+                cpu->armv6ExclusiveAddress = pa;
+                cpu->armv6ExclusiveSize = 4;
+                auto* memory = static_cast<ArmRam*>(ram.uD);
+                jitArm1136ReservePage(cpu->jit, memory->buf.buffer + ((pa & ~4095u) - memory->adr));
+            } else {
+                const bool reserved = cpu->armv6ExclusiveSize == 4 && cpu->armv6ExclusiveAddress == pa;
+                cpu->armv6ExclusiveSize = 0;
+                if (reserved) ramAccessInline<4, true>(ram.uD, pa, &regs[rm]);
+                regs[rd] = !reserved;
+            }
+            regs[15] += 4;
+            return 1;
+        }
+        if (readBeforeWrite) {
+            const auto read = mmuTranslateInspectAccess(mmu, mva, privileged, false);
+            if (!MMU_TRANSLATE_RESULT_OK(read) || MMU_TRANSLATE_RESULT_PA(read) != pa) return 0;
+        }
+    } else if (!cpu->privileged || word >> 28 == 15) {
+        return 0;
+    }
+
+    std::memcpy(cpu->regs, regs, sizeof(cpu->regs));
+    cpu->flags = cpsr & 0xf0000000u;
+    cpu->Q = (cpsr & ARM_SR_Q) != 0;
+    cpu->T = false;
+    cpu->armv6Status = (cpu->armv6Status & ~(ARM_SR_GE | ARM_SR_E | ARM_SR_A)) |
+                       (cpsr & (ARM_SR_GE | ARM_SR_E | ARM_SR_A));
+    uint32_t clocks = 0;
+    cpuPrvJitInterpretOne<ARM_MEMORY_SYSTEM_ARM1136JFS>(cpu, clocks);
+    cpsr = cpuPrvMaterializeCPSR(cpu);
+    std::memcpy(regs, cpu->regs, sizeof(cpu->regs));
+    return clocks;
+}
+
+static bool cpuArm1136StartBlock(ArmCpu* cpu, uint32_t pc) {
+    const auto* line = cpuArm1136RefreshLine(cpu, pc, cpu->T);
+    if (!line) return false;
+    uint32_t word;
+    std::memcpy(&word, line + (pc & 28), sizeof(word));
+    return cpuArm1136JitPlain(word, cpu->T, pc);
+}
+
+uint32_t cpuPrvCycleArm1136Jit(ArmCpu* cpu, uint32_t cycles) {
+    uint32_t acc = 0;
+    CycleProgress progress(cpu, &acc);
+    while (acc < cycles && !cpu->slowPath) {
+        const auto pc = cpu->regs[REG_NO_PC];
+        // With SCTLR.L4 set, loading PC must preserve ARM state even for odd addresses.
+        if (!(cpu->armv6Status & ARM_SR_E) &&
+            !(*cpu->cp15ControlWord & 0x8000) && !cpu->costMemory &&
+            !(pc & (cpu->T ? 1u : 3u)) && cpuArm1136StartBlock(cpu, pc)) {
+            jitArm1136Context(cpu->jit, icacheFetchKey(cpu->ic, cpu->privileged));
+            uint32_t cpsr = cpuPrvMaterializeCPSR(cpu);
+            int stop;
+            cpu->costInJitRun = true;
+            const uint32_t ran = jitRun(cpu->jit, cpu->regs, cpsr, cycles - acc, stop);
+            cpu->costInJitRun = false;
+            acc += ran;
+            cpu->flags = cpsr & 0xf0000000u;
+            cpu->Q = (cpsr & ARM_SR_Q) != 0;
+            cpu->T = (cpsr & ARM_SR_T) != 0;
+            cpu->armv6Status = (cpu->armv6Status & ~ARM_SR_GE) | (cpsr & ARM_SR_GE);
+            if (acc >= cycles || cpu->slowPath) break;
+            if (stop == FROND_JIT_COLD || stop == FROND_JIT_TAIL) {
+                // Give cold straight-line code one chance to warm at its start.
+                const bool thumb = cpu->T;
+                do {
+                    const uint32_t here = cpu->regs[REG_NO_PC];
+                    if (!cpuPrvJitInterpretOne<ARM_MEMORY_SYSTEM_ARM1136JFS>(cpu, acc)) return acc;
+                    if (cpu->T != thumb || cpu->regs[REG_NO_PC] != here + (thumb ? 2 : 4)) break;
+                } while (acc < cycles && !cpu->slowPath);
+                continue;
+            }
+            if (ran && stop == FROND_JIT_BUDGET) continue;
+        }
+        // CP15, VFP, exclusives and exceptions share the Exact state and handlers.
+        if (!cpuPrvJitInterpretOne<ARM_MEMORY_SYSTEM_ARM1136JFS>(cpu, acc)) break;
+    }
+    return acc;
+}
+
+bool cpuCortexA8SetJit(ArmCpu* cpu, bool on) {
+    if (cpu->model != ArmCpuModel::cortexA8) return false;
+    if (!on) {
+        cpuDropJit(cpu);
+    } else if (!cpu->jit) {
+        cpu->jit = jitCreate(cpu, false);
+        icacheSetInvalHook(cpu->ic, cpuPrvJitInval, cpu);
+    }
+    return true;
+}
+
+bool cpuArm1136SetJit(ArmCpu* cpu, bool on) {
+    if (cpu->model != ArmCpuModel::arm1136jfs) return false;
+    if (!on) {
+        cpuDropJit(cpu);
+    } else if (!cpu->jit) {
+        cpu->arm1136ExactOptimisations = false;
+        cpu->jit = jitCreate(cpu, false);
+        cpu->memorySystem.mmu->arm1136DropSlot = jitArm1136DropSlot;
+        cpu->memorySystem.mmu->arm1136DropContext = cpu->jit;
+        icacheSetInvalHook(cpu->ic, cpuPrvJitInval, cpu);
+    }
+    return true;
+}
+
+bool cpuArm926SetJit(ArmCpu* cpu, bool on) { return cpuArm926SetJit(cpu, on, false); }
+
+bool cpuArm926SetJit(ArmCpu* cpu, bool on, bool blocks) {
     if (cpu->model != ArmCpuModel::arm926ejs) return false;
     if (!on) {
         cpuDropJit(cpu);
     } else if (!cpu->jit) {
         cpu->jitLoopOnly = true;
-        cpu->jit = jitCreate(cpu, false);
+        cpu->jitArm926Blocks = blocks;
+        cpu->jit = jitCreate(cpu, false, blocks);
         icacheSetInvalHook(cpu->ic, cpuPrvJitInval, cpu);
     }
     return true;
+}
+
+static bool cpuPrvArm926BlocksReady(ArmCpu* cpu) {
+    const auto* ic = cpu->ic;
+    return cpu->jitArm926Blocks && cpu->jit && !cpu->T && ic->arm920Enabled && !ic->arm920Prefetched &&
+           !icacheArm920ContinuationPending(ic) && !cpu->arm920Waiting && !cpu->modePace && !cpu->nativeCallDepth &&
+           !cpu->nativePc[0] && !cpu->debugStub && !cpu->costMemory && !ic->costOn && !cpu->arm920DataCache->guard.active &&
+           !(cpu->slowPath & SLOW_PATH_REASON_CP15) && !patchDispatchTailpatchPending(cpu->patchDispatch);
+}
+
+static uint32_t cpuPrvArm926RunBlocks(ArmCpu* cpu, uint32_t budget) {
+    auto* ic = cpu->ic;
+    cpuClearSlowPath(cpu, SLOW_PATH_REASON_INSTRUCTION_SET_CHANGE | SLOW_PATH_REASON_RESCHEDULE |
+                              SLOW_PATH_REASON_PACE_SYSCALL_BREAK | SLOW_PATH_REASON_INJECTED_CALL_DONE);
+    const uint32_t dataControl = (*cpu->cp15ControlWord & 12) | (uint32_t(cpu->arm920DataCache->usesLines()) << 4);
+    jitArm926Context(cpu->jit, ic->memorySystem.mmu->tlbWrites, ic->permGen, cpu->pid, dataControl);
+    uint32_t cpsr = cpuPrvMaterializeCPSR(cpu);
+    int stop;
+    const uint32_t clocks = jitRun(cpu->jit, cpu->regs, cpsr, budget, stop);
+    cpu->flags = cpsr & 0xf0000000u;
+    cpu->Q = (cpsr & ARM_SR_Q) != 0;
+    cpu->T = (cpsr & ARM_SR_T) != 0;
+    return clocks;
+}
+
+uint32_t cpuArm926RunBlocks(ArmCpu* cpu, uint32_t budget) {
+    if (!cpuPrvArm926BlocksReady(cpu)) return 0;
+    const uint32_t pc = cpu->regs[REG_NO_PC];
+    uint32_t word;
+    if ((pc & 3) || !cpuArm926JitWord(cpu, pc, &word) || !cpuArm926JitBlockWord(word, cpuArm926JitCacheRuns())) return 0;
+    const auto clocks = cpuPrvArm926RunBlocks(cpu, budget);
+    cpu->costClock += clocks;
+    return clocks;
+}
+
+uint32_t cpuArm926RunOpenedBlocks(ArmCpu* cpu, uint32_t budget) {
+    // Entry code was just fetched by the mixed runner. The JIT still checks its own instruction guards.
+    return cpuPrvArm926BlocksReady(cpu) ? cpuPrvArm926RunBlocks(cpu, budget) : 0;
 }
 
 bool cpuArm925EnableJit(ArmCpu* cpu) {
@@ -1917,8 +2639,13 @@ void cpuDropJit(ArmCpu *cpu) {
     if (!cpu || !cpu->jit) return;
     icacheSetInvalHook(cpu->ic, nullptr, nullptr);
     icacheSetFetchWatch(cpu->ic, nullptr, nullptr);
+    if (cpu->model == ArmCpuModel::arm1136jfs) {
+        cpu->memorySystem.mmu->arm1136DropSlot = nullptr;
+        cpu->memorySystem.mmu->arm1136DropContext = nullptr;
+    }
     jitDestroy(cpu->jit);
     cpu->jit = nullptr;
+    cpu->jitArm926Blocks = false;
     cpu->jitBlocks = cpu->jitLoopOnly = false;
     cpuJitForgetCode(cpu);
     delete cpu->jitCode;
@@ -2263,8 +2990,14 @@ void cpuSetPollPeek(ArmCpu *, bool (*)(void *, uint32_t, uint32_t *), void *) {}
 void cpuSetVsyncWait(ArmCpu *, uint32_t (*)(void *, uint32_t, bool, uint32_t, uint32_t), void *) {}
 void cpuSetJitHot(ArmCpu *, uint32_t) {}
 void cpuSetJitTtbTags(ArmCpu *, bool) {}
+void cpuArm926ForgetDataLine(ArmCpu*, uint32_t) {}
+void cpuArm926ForgetDataLines(ArmCpu*) {}
 bool cpuArm926SetJit(ArmCpu*, bool on) { return !on; }
+bool cpuArm926SetJit(ArmCpu*, bool on, bool) { return !on; }
+uint32_t cpuArm926RunBlocks(ArmCpu*, uint32_t) { return 0; }
 bool cpuArm925EnableJit(ArmCpu*) { return false; }
+bool cpuCortexA8SetJit(ArmCpu*, bool on) { return !on; }
+bool cpuArm1136SetJit(ArmCpu*, bool on) { return !on; }
 bool cpuArm920SetJit(ArmCpu *, bool on) { return !on; }
 bool cpuArm920JitOn(const ArmCpu *) { return false; }
 void cpuArm920DropJit(ArmCpu *) {}

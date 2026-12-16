@@ -532,7 +532,7 @@ struct Pxa270Ohci::UsbAccessory {
 Pxa270Ohci::Pxa270Ohci(ArmMem* memory, std::function<void(bool)> irq,
                        std::function<void()> reschedule)
     : memory(memory), irq(std::move(irq)), reschedule(std::move(reschedule)) {
-    if (!memRegionAdd(memory, base, registers.size() * sizeof(uint32_t), Access, this))
+    if (memory && !memRegionAdd(memory, base, registers.size() * sizeof(uint32_t), Access, this))
         std::abort();
     Reset();
 }
@@ -645,6 +645,14 @@ std::string Pxa270Ohci::Diagnostics() const {
     return "printer" + common + " bytes=" + std::to_string(accessory->printer.size());
 }
 
+int Pxa270Ohci::PeripheralPacket(unsigned address, unsigned endpoint, unsigned pid, bool toggle,
+                                 uint8_t* data, unsigned length) {
+    const int result = drive ? drive->Packet(address, endpoint, pid, data, length, sectorsRead)
+        : accessory ? accessory->Transfer(address, endpoint, pid, toggle, data, length) : noResponse;
+    if (result == 8 && pid == 0) ++setupPackets;
+    return result;
+}
+
 void Pxa270Ohci::ResetMedia() {
     if (drive) drive->Reset();
     if (accessory) accessory->Reset();
@@ -678,7 +686,7 @@ void Pxa270Ohci::SyncPort() {
 }
 
 void Pxa270Ohci::SyncIrq() {
-    irq(clockEnabled && (registers[interruptEnable] & masterEnable) &&
+    if (irq) irq(clockEnabled && (registers[interruptEnable] & masterEnable) &&
         (registers[interrupt] & registers[interruptEnable]));
 }
 
@@ -845,11 +853,9 @@ bool Pxa270Ohci::ServiceList(uint32_t& current, unsigned& budget, bool& foundTra
             int result = noResponse;
             if ((port & (enabled | portSuspend | portReset)) == enabled) {
                 const unsigned address = ep[0] & 0x7f, endpoint = ep[0] >> 7 & 15;
-                if (drive) result = drive->Packet(address, endpoint, pid, packet, count, sectorsRead);
-                else if (accessory) result = accessory->Transfer(address, endpoint, pid, toggle, packet, count);
+                result = PeripheralPacket(address, endpoint, pid, toggle, packet, count);
             }
             if (result == nak) break;
-            if (result == 8 && pid == 0) ++setupPackets;
             if (result > 0 && pid == 2 && !Transfer(start, end, packet, result, true)) return false;
             if (result > 0) {
                 if (unsigned(result) >= length) td[1] = 0;

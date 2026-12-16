@@ -569,6 +569,7 @@ static uint32_t cpuPrvMaxInstructionCharge(const struct ArmCpu *cpu) {
 // A batch stops once its count reaches the budget, so it passes it by at most the largest single charge
 // - 1: an interpreted instruction or a PACE op.
 uint32_t cpuMaxOvershootCycles(const struct ArmCpu *cpu) {
+    if (cpu && cpu->model == ArmCpuModel::cortexA8) return 0;
     const uint32_t instruction = cpuPrvMaxInstructionCharge(cpu);
     const uint32_t pace = cpu ? cpu->paceCost : 20;
     const uint32_t interpreter = std::max(instruction, pace) - 1;

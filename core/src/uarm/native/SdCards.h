@@ -98,6 +98,20 @@ inline SdResult createSdCard(const std::filesystem::path& folder, int32_t device
     return {true, "inserted", {}};
 }
 
+// The N810's built-in iNAND has fixed 2 GiB geometry and a FAT32 data partition.
+inline SdResult createNokiaN810InternalStorage(const std::filesystem::path& folder) {
+    constexpr uint64_t bytes = 2ull << 30;
+    const auto layout = frondSd::fat32CardLayout(2048, 32);
+    std::vector<frondSdCandidate::LayoutSector> sectors;
+    for (const auto& sector : layout) sectors.push_back({sector.index, sector.bytes.data()});
+    frondSdCandidate::Candidate candidate;
+    auto result = frondSdCandidate::create(folder, bytes, sectors, candidate, {});
+    if (!result.ok) return result;
+    if (!frondSdCandidate::attach(candidate, bytes, frondSdCandidate::randomIdentity(), 1))
+        return frondSdCandidate::fail("write", "Could not open Internal Storage.");
+    return {true, "inserted", {}};
+}
+
 // Copies a raw image into a candidate or RAM, as for a new card.
 inline SdResult loadSdImage(const std::filesystem::path& folder, int32_t deviceType,
                             const std::filesystem::path& source, const frondSdCandidate::Progress& progress = {},

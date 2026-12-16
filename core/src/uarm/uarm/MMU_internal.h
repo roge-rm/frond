@@ -26,6 +26,38 @@ struct SubpageWriteMemo {
     bool valid;
 };
 
+struct Arm1136TlbEntry {
+    uint32_t va, pa, offsetMask;
+    uint64_t attributes;
+    uint8_t ap[4], domain, subpageShift, asid;
+    bool section, global, xn;
+};
+
+struct Arm1136Mmu {
+    Arm1136TlbEntry tlb[256];
+    // Each bit selects a slot that may cover this 1 MiB address range.
+    uint64_t sectionSlots[256][4];
+    static unsigned SectionIndex(unsigned section) { return (section ^ (section >> 8)) & 255; }
+    void IndexSlot(unsigned slot, bool present) {
+        const auto& entry = tlb[slot];
+        if (!entry.offsetMask) return;
+        const unsigned first = entry.va >> 20;
+        const unsigned last = (entry.va | entry.offsetMask) >> 20;
+        const uint64_t bit = uint64_t(1) << (slot % 64);
+        for (unsigned section = first; section <= last; ++section) {
+            auto& slots = sectionSlots[SectionIndex(section)][slot / 64];
+            if (present) slots |= bit;
+            else slots &= ~bit;
+        }
+    }
+    // A page hint only selects a candidate. The live entry still checks its range and ASID.
+    uint8_t pageHint[1024];
+    uint32_t control, ttbr[2], prrr, nmrr;
+    uint8_t ttbcr, asid, replace, recent[2];
+    bool enabled;
+    bool cortexA8;
+};
+
 struct ArmMmu {
     struct ArmMem *mem;
     uint32_t transTablPA;
@@ -61,6 +93,12 @@ struct ArmMmu {
     void *permChangedCtx;
     SubpageWriteMemo subpageWrites[4];
     bool arm920Z22BootCompatibility;
+    // ARM926's hot TLB test. Each bit is indexed by the descriptor's domain and AP.
+    uint64_t arm926Access[2][2];  // [write][privileged]
+    Arm1136Mmu arm1136;
+    // Direct JIT data pages are valid only while their guest TLB slot is live.
+    void (*arm1136DropSlot)(void*, unsigned);
+    void* arm1136DropContext;
 
     template <typename T>
     void DoSaveLoad(T &chunkHelper);
@@ -103,10 +141,20 @@ static inline uint8_t checkPermissions(struct ArmMmu *mmu, uint_fast8_t ap, uint
 
 MMUTranslateResult mmuTranslateArm920SubpageWrite(ArmMmu* mmu, uint32_t addr, bool privileged);
 
+static FORCE_INLINE bool mmuArm926Allows(const ArmMmu* mmu, const TlbEntry& entry, bool privileged, bool write) {
+    const unsigned bit = (entry.domain << 2) | entry.ap;
+    return (mmu->arm926Access[write][privileged] & (uint64_t(1) << bit)) != 0;
+}
+
+static FORCE_INLINE MMUTranslateResult mmuTlbResult(const TlbEntry& entry, uint32_t addr) {
+    return uint64_t((addr & 0xfff) | (entry.pa << 12)) | (uint64_t(entry.c) << 62) |
+           (uint64_t(entry.b) << 61) | (uint64_t(entry.x) << 60);
+}
+
 // Match mmuTranslate's cached translations and share its permission check.
 // Misses keep the authoritative page walk, with a descriptor memo for ARM920T Fast writes. Data accesses (data
 // true) with the MMU off go through the stale D-cache window while it's open.
-template <bool write, bool data = false, bool subpageWrite = false>
+template <bool write, bool data = false, bool subpageWrite = false, bool arm926 = false>
 static FORCE_INLINE MMUTranslateResult mmuTranslateCached(ArmMmu* mmu, uint32_t addr,
                                                         bool privileged) {
     if (mmu->transTablPA == MMU_DISABLED_TTP) {
@@ -122,8 +170,15 @@ static FORCE_INLINE MMUTranslateResult mmuTranslateCached(ArmMmu* mmu, uint32_t 
         }
         return mmuTranslate(mmu, addr, privileged, write);
     }
-    const auto fsr = checkPermissions(mmu, entry.ap, entry.domain, entry.section, privileged, write);
-    if (fsr) return (1ull << 63) | (uint64_t(fsr) << 32);
-    return uint64_t((addr & 0xfff) | (entry.pa << 12)) | (uint64_t(entry.c) << 62) | (uint64_t(entry.b) << 61) | (uint64_t(entry.x) << 60);
+    if constexpr (arm926) {
+        if (!mmuArm926Allows(mmu, entry, privileged, write)) {
+            const auto fsr = checkPermissions(mmu, entry.ap, entry.domain, entry.section, privileged, write);
+            return (1ull << 63) | (uint64_t(fsr) << 32);
+        }
+    } else {
+        const auto fsr = checkPermissions(mmu, entry.ap, entry.domain, entry.section, privileged, write);
+        if (fsr) return (1ull << 63) | (uint64_t(fsr) << 32);
+    }
+    return mmuTlbResult(entry, addr);
 }
 #endif

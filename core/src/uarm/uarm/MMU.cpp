@@ -2,6 +2,7 @@
 
 #include "MMU.h"
 #include "MMU_internal.h"
+#include "arm1136_tlb.h"
 #include "arm920_state.h"
 
 #include <cstdlib>
@@ -15,6 +16,23 @@
 #define TRANSLATE_RESULT_FAULT(fsr) ((1ull << 63) | ((uint64_t)(fsr) << 32))
 
 #define SAVESTATE_VERSION 0
+
+// Build the ARM926 TLB access masks when the guest changes DACR or S/R.
+static void mmuPrvArm926Access(ArmMmu* mmu) {
+    for (unsigned write = 0; write < 2; ++write) {
+        for (unsigned privileged = 0; privileged < 2; ++privileged) {
+            uint64_t client = 0;
+            for (unsigned ap = 0; ap < 4; ++ap)
+                if (apAllows(mmu, ap, privileged, write)) client |= uint64_t(1) << ap;
+            uint64_t mask = 0;
+            for (unsigned domain = 0; domain < 16; ++domain) {
+                const unsigned access = (mmu->domainCfg >> (domain * 2)) & 3;
+                if (access & 1) mask |= (access == 3 ? 15 : client) << (domain * 4);
+            }
+            mmu->arm926Access[write][privileged] = mask;
+        }
+    }
+}
 
 static void mmuPrvPermChanged(struct ArmMmu *mmu) {
     hostTlbFlush(&mmu->mem->hostTlb);
@@ -40,6 +58,10 @@ void mmuTlbFlush(struct ArmMmu *mmu) {
     mmu->flushes++;
     mmu->revision = mmu->revision % 15 + 1;
     mmuPrvNextGen(mmu);
+    if (mmu->arm1136.enabled) {
+        for (auto& entry : mmu->arm1136.tlb) entry.offsetMask = 0;
+        std::memset(mmu->arm1136.sectionSlots, 0, sizeof(mmu->arm1136.sectionSlots));
+    }
 }
 
 void mmuTlbInvalidate(struct ArmMmu *mmu) {
@@ -49,6 +71,10 @@ void mmuTlbInvalidate(struct ArmMmu *mmu) {
     mmu->flushes++;
     mmu->revision = mmu->revision % 15 + 1;
     mmuPrvNextGen(mmu);
+    if (mmu->arm1136.enabled) {
+        for (auto& entry : mmu->arm1136.tlb) entry.offsetMask = 0;
+        std::memset(mmu->arm1136.sectionSlots, 0, sizeof(mmu->arm1136.sectionSlots));
+    }
 }
 
 void mmuReset(struct ArmMmu *mmu) {
@@ -372,7 +398,212 @@ MMUTranslateResult mmuTranslateArm920SubpageWrite(ArmMmu* mmu, uint32_t addr, bo
     return walkSubpageWrite(mmu, addr, privileged, memo);
 }
 
+// ARM DDI 0211K, chapter 6. The ARM1136 tables describe whole regions, with
+// optional legacy AP subpages. The unified TLB keeps global and ASID-tagged entries.
+namespace {
+constexpr uint32_t arm1136Xp = 1u << 23;
+constexpr uint32_t arm1136Afe = 1u << 29;
+constexpr uint32_t arm1136Tre = 1u << 28;
+constexpr uint32_t arm1136Ee = 1u << 25;
+
+uint64_t arm1136Attributes(const Arm1136Mmu& state, unsigned texcb) {
+    unsigned innerPolicy = 0;
+    bool device;
+    if (state.control & arm1136Tre) {
+        const unsigned region = texcb & 7;
+        device = ((state.prrr >> (2 * region)) & 3) < 2;
+        if (!device) innerPolicy = (state.nmrr >> (2 * region)) & 3;
+    } else {
+        device = texcb < 2 || texcb == 8;
+        if (texcb >= 16) innerPolicy = texcb & 3;
+        else if (texcb == 7) innerPolicy = 1;
+        else if (texcb == 2 || texcb == 3) innerPolicy = texcb;
+    }
+    if (device) return 1ull << 59;
+    const bool writeAllocate = innerPolicy == 1 && state.cortexA8;
+    return (innerPolicy ? 1ull << 62 : 0) | ((innerPolicy & 1) ? 1ull << 61 : 0) |
+           (writeAllocate ? 1ull << 57 : 0);
+}
+
+uint8_t arm1136Walk(ArmMmu* mmu, uint32_t mva, bool inspect, Arm1136TlbEntry& entry) {
+    const auto& state = mmu->arm1136;
+    const bool extended = (state.control & arm1136Xp) != 0;
+    const unsigned split = state.ttbcr & 7;
+    const bool upper = split && (mva >> (32 - split));
+    if (state.ttbcr & (upper ? 0x20 : 0x10)) return 0x05;
+    const uint32_t firstMask = ~0u << (upper ? 14 : 14 - split);
+    const uint32_t firstAddress = (state.ttbr[upper] & firstMask) | ((mva >> 18) & 0x3ffc);
+    const auto readTable = [&](uint32_t pa, uint32_t& word) {
+        if (inspect && !memIsBufferRange(mmu->mem, pa, 4, false)) return false;
+        if (!memAccess<4, false>(mmu->mem, pa, &word)) return false;
+        if (state.control & arm1136Ee) word = __builtin_bswap32(word);
+        return true;
+    };
+    uint32_t desc;
+    if (!readTable(firstAddress, desc)) return 0x0c;
+    const unsigned firstType = desc & 3;
+    if (firstType == 0 || firstType == 3) return 0x05;
+
+    unsigned ap, tex;
+    bool subpages = false;
+    entry.section = firstType == 2;
+    entry.domain = (desc >> 5) & 15;
+    if (entry.section) {
+        const bool supersection = (desc & (1u << 18)) != 0;
+        entry.offsetMask = supersection ? 0x00ffffff : 0x000fffff;
+        if (supersection) entry.domain = 0;
+        ap = ((desc >> 10) & 3) | (extended ? (desc >> 13) & 4 : 0);
+        tex = (desc >> 12) & 7;
+        entry.global = !extended || !(desc & (1u << 17));
+        entry.xn = extended && (desc & (1u << 4));
+    } else {
+        const uint32_t secondAddress = (desc & 0xfffffc00) | ((mva >> 10) & 0x3fc);
+        if (!readTable(secondAddress, desc)) return 0x0e | (entry.domain << 4);
+        const unsigned secondType = desc & 3;
+        if (!secondType) return 0x07 | (entry.domain << 4);
+        const bool large = secondType == 1;
+        entry.offsetMask = large ? 0xffff : 0xfff;
+        subpages = !extended && (large || secondType == 2);
+        entry.subpageShift = large ? 14 : 10;
+        entry.global = !extended || !(desc & (1u << 11));
+        entry.xn = extended && (desc & (large ? (1u << 15) : 1));
+        ap = ((desc >> 4) & 3) | (extended ? (desc >> 7) & 4 : 0);
+        tex = large ? (desc >> 12) & 7 : subpages ? 0 : (desc >> 6) & 7;
+    }
+    entry.va = mva & ~entry.offsetMask;
+    entry.pa = desc & ~entry.offsetMask;
+    entry.asid = state.asid;
+    entry.attributes = arm1136Attributes(state, (tex << 2) | ((desc >> 2) & 3));
+
+    // AP=0 with legacy S/R keeps the permissions in effect when the entry was filled.
+    const unsigned zeroAp = mmu->S == mmu->R ? 0 : mmu->S ? 5 : 6;
+    for (unsigned i = 0; i < 4; ++i) {
+        const unsigned access = subpages ? (desc >> (4 + 2 * i)) & 3 : ap;
+        entry.ap[i] = access ? access : zeroAp;
+    }
+    if (!subpages || (entry.ap[0] == entry.ap[1] && entry.ap[0] == entry.ap[2] && entry.ap[0] == entry.ap[3]))
+        entry.subpageShift = 0;
+    if (extended && (state.control & arm1136Afe) && !(ap & 1) && (ap || !zeroAp))
+        return (entry.section ? 0x03 : 0x06) | (entry.domain << 4);
+    return 0;
+}
+
+MMUTranslateResult arm1136Translate(ArmMmu* mmu, uint32_t mva, bool privileged, bool write,
+                                    bool fetch, bool inspect, bool check = true) {
+    if (!mmuIsOn(mmu)) return mva;
+    auto& state = mmu->arm1136;
+    const auto result = [&](const Arm1136TlbEntry& entry) {
+        return arm1136Result(mmu, entry, mva, privileged, write, fetch, check);
+    };
+    auto& recent = state.recent[fetch];
+    if (arm1136TlbMatches(state.tlb[recent], mva, state.asid)) return result(state.tlb[recent]);
+    auto& hint = state.pageHint[(mva >> 12) & 1023];
+    if (hint != recent && arm1136TlbMatches(state.tlb[hint], mva, state.asid)) {
+        if (!inspect) recent = hint;
+        return result(state.tlb[hint]);
+    }
+    const auto& section = state.sectionSlots[Arm1136Mmu::SectionIndex(mva >> 20)];
+    for (unsigned group = 0; group < 4; ++group) {
+        for (auto slots = section[group]; slots; slots &= slots - 1) {
+            const unsigned slot = group * 64 + __builtin_ctzll(slots);
+            if (arm1136TlbMatches(state.tlb[slot], mva, state.asid)) {
+                if (!inspect) hint = recent = slot;
+                return result(state.tlb[slot]);
+            }
+        }
+    }
+    Arm1136TlbEntry entry{};
+    const uint8_t fsr = arm1136Walk(mmu, mva, inspect, entry);
+    if (fsr) return TRANSLATE_RESULT_FAULT(fsr);
+    if (!inspect) {
+        hint = recent = state.replace++;
+        if (mmu->arm1136DropSlot) mmu->arm1136DropSlot(mmu->arm1136DropContext, recent);
+        state.IndexSlot(recent, false);
+        state.tlb[recent] = entry;
+        state.IndexSlot(recent, true);
+    }
+    return result(entry);
+}
+}  // namespace
+
+void mmuConfigureArm1136(ArmMmu* mmu, bool cortexA8) {
+    mmu->arm1136 = {};
+    mmu->arm1136.enabled = true;
+    mmu->arm1136.cortexA8 = cortexA8;
+    mmu->transTablPA = MMU_DISABLED_TTP;
+    mmuSetDomainCfg(mmu, 0);
+    mmuSetS(mmu, false);
+    mmuSetR(mmu, false);
+    mmuTlbFlush(mmu);
+}
+
+void mmuArm1136SetControl(ArmMmu* mmu, uint32_t control) {
+    auto& state = mmu->arm1136;
+    const uint32_t changed = state.control ^ control;
+    state.control = control;
+    mmu->transTablPA = (control & 1) ? state.ttbr[0] & ~31u : MMU_DISABLED_TTP;
+    mmuSetS(mmu, (control & 0x100) != 0);
+    mmuSetR(mmu, (control & 0x200) != 0);
+    if (changed & (arm1136Xp | arm1136Ee | arm1136Afe | arm1136Tre)) mmuTlbFlush(mmu);
+    else if (changed & 1) mmuPrvPermChanged(mmu);
+}
+
+void mmuArm1136SetTables(ArmMmu* mmu, uint32_t ttbr0, uint32_t ttbr1, uint8_t ttbcr) {
+    auto& state = mmu->arm1136;
+    ttbcr &= 0x37;
+    if (state.ttbr[0] == ttbr0 && state.ttbr[1] == ttbr1 && state.ttbcr == ttbcr) return;
+    state.ttbr[0] = ttbr0;
+    state.ttbr[1] = ttbr1;
+    state.ttbcr = ttbcr;
+    if (state.control & 1) {
+        mmu->transTablPA = ttbr0 & ~31u;
+        mmuPrvPermChanged(mmu);
+    }
+}
+
+void mmuArm1136SetAsid(ArmMmu* mmu, uint8_t asid) {
+    if (mmu->arm1136.asid == asid) return;
+    mmu->arm1136.asid = asid;
+    mmuPrvPermChanged(mmu);
+}
+
+void mmuArm1136SetRemap(ArmMmu* mmu, uint32_t prrr, uint32_t nmrr) {
+    auto& state = mmu->arm1136;
+    state.prrr = prrr;
+    state.nmrr = nmrr;
+}
+
+void mmuArm1136Invalidate(ArmMmu* mmu, unsigned operation, uint32_t mvaAsid) {
+    if (!operation) {
+        mmuTlbInvalidate(mmu);
+        return;
+    }
+    const uint8_t asid = mvaAsid;
+    const uint32_t mva = mvaAsid & ~0x3ffu;
+    for (unsigned slot = 0; slot < 256; ++slot) {
+        auto& entry = mmu->arm1136.tlb[slot];
+        if (!entry.offsetMask) continue;
+        const bool match = operation == 3 ? (mva & ~entry.offsetMask) == entry.va :
+                           operation == 1 ? arm1136TlbMatches(entry, mva, asid) :
+                                            (!entry.global && entry.asid == asid);
+        if (match) {
+            if (mmu->arm1136DropSlot) mmu->arm1136DropSlot(mmu->arm1136DropContext, slot);
+            mmu->arm1136.IndexSlot(slot, false);
+            entry.offsetMask = 0;
+        }
+    }
+    // ARM1136 data accesses use the decoded TLB or a live JIT slot.
+    // Instruction fetch keeps its permission epoch.
+    if (mmu->permChanged) mmu->permChanged(mmu->permChangedCtx);
+}
+
+MMUTranslateResult mmuTranslateFetch(ArmMmu* mmu, uint32_t mva, bool privileged) {
+    if (mmu->arm1136.enabled) return arm1136Translate(mmu, mva, privileged, false, true, false);
+    return mmuTranslate(mmu, mva, privileged, false);
+}
+
 MMUTranslateResult mmuTranslate(struct ArmMmu *mmu, uint32_t addr, bool priviledged, bool write) {
+    if (mmu->arm1136.enabled) return arm1136Translate(mmu, addr, priviledged, write, false, false);
     if (mmu->transTablPA == MMU_DISABLED_TTP) return addr;
 
     struct TlbEntry *tlbEntry = mmu->tlb + (addr >> 12);
@@ -395,6 +626,7 @@ MMUTranslateResult mmuTranslate(struct ArmMmu *mmu, uint32_t addr, bool priviled
 }
 
 MMUTranslateResult mmuTranslateInspectAccess(ArmMmu* mmu, uint32_t addr, bool privileged, bool write) {
+    if (mmu->arm1136.enabled) return arm1136Translate(mmu, addr, privileged, write, false, true);
     if (mmu->transTablPA == MMU_DISABLED_TTP) return addr;
     const auto& entry=mmu->tlb[addr >> 12];
     if (entry.gen != mmu->gen) return translateAndCache(mmu,addr,privileged,write,true);
@@ -407,6 +639,11 @@ bool mmuInspectReadWithoutFill(ArmMmu* mmu, uint32_t address, bool privileged, M
         if (mmu->staleOn) return false;
         result = address;
         return true;
+    }
+    if (mmu->arm1136.enabled) {
+        if (!mmuTlbLive(mmu, address)) return false;
+        result = arm1136Translate(mmu, address, privileged, false, false, true);
+        return MMU_TRANSLATE_RESULT_OK(result);
     }
     if (mmu->tlb[address >> 12].gen == mmu->gen) {
         result = mmuTranslateCached<false>(mmu, address, privileged);
@@ -421,6 +658,7 @@ bool mmuInspectReadWithoutFill(ArmMmu* mmu, uint32_t address, bool privileged, M
 // Privileged, and reads skip the permission check, so a debugger or the JIT's code map
 // sees every mapped page.
 MMUTranslateResult mmuTranslateInspect(ArmMmu* mmu, uint32_t addr, bool write) {
+    if (mmu->arm1136.enabled) return arm1136Translate(mmu, addr, true, write, false, true, write);
     if (mmu->transTablPA == MMU_DISABLED_TTP) return addr;
     const auto& entry=mmu->tlb[addr >> 12];
     if (entry.gen != mmu->gen) return translateAndCache(mmu,addr,true,write,true,false);
@@ -568,7 +806,13 @@ uint32_t mmuWatchedFills(const struct ArmMmu *mmu, const uint32_t **pages) {
 }
 
 bool mmuTlbLive(const struct ArmMmu *mmu, uint32_t va) {
-    return mmu->transTablPA != MMU_DISABLED_TTP && mmu->tlb[va >> 12].gen == mmu->gen;
+    if (mmu->transTablPA == MMU_DISABLED_TTP) return false;
+    if (mmu->arm1136.enabled) {
+        for (const auto& entry : mmu->arm1136.tlb)
+            if (arm1136TlbMatches(entry, va, mmu->arm1136.asid)) return true;
+        return false;
+    }
+    return mmu->tlb[va >> 12].gen == mmu->gen;
 }
 
 void mmuSetTTP(struct ArmMmu *mmu, uint32_t ttp) {
@@ -638,12 +882,14 @@ void mmuSetTTPArm920(struct ArmMmu *mmu, uint32_t ttp) {
 void mmuSetS(struct ArmMmu *mmu, bool on) {
     if (mmu->S == on) return;
     mmu->S = on;
+    mmuPrvArm926Access(mmu);
     mmuPrvPermChanged(mmu);
 }
 
 void mmuSetR(struct ArmMmu *mmu, bool on) {
     if (mmu->R == on) return;
     mmu->R = on;
+    mmuPrvArm926Access(mmu);
     mmuPrvPermChanged(mmu);
 }
 
@@ -659,6 +905,7 @@ void mmuSetDomainCfg(struct ArmMmu *mmu, uint32_t val) {
     for (unsigned d = 0; d < 16; d++)
         if (mmuDomainRank((val >> (2 * d)) & 3) < mmuDomainRank((mmu->domainCfg >> (2 * d)) & 3)) lost = true;
     mmu->domainCfg = val;
+    mmuPrvArm926Access(mmu);
     // The host TLB only holds accesses that were allowed, and still are if no domain lost rights.
     if (lost)
         hostTlbFlushDomains(&mmu->mem->hostTlb);
@@ -826,6 +1073,7 @@ void mmuLoad(struct ArmMmu *mmu, T &loader) {
 
     LoadChunkHelper helper(*chunk);
     mmu->DoSaveLoad(helper);
+    mmuPrvArm926Access(mmu);
 
     // Sessions from before the D-cache state ran with C on whenever the MMU was, and no window.
     mmu->dcOn = mmu->xscale && mmu->transTablPA != MMU_DISABLED_TTP;
@@ -881,6 +1129,7 @@ void mmuArm920Apply(ArmMmu* mmu, const Arm920SavedState& s) {
     mmu->domainCfg = s.domainCfg;
     mmu->S = s.mmuS;
     mmu->R = s.mmuR;
+    mmuPrvArm926Access(mmu);
     // A new gen leaves every other entry dead.
     mmu->tlbWrites++;
     mmuPrvNextGen(mmu);

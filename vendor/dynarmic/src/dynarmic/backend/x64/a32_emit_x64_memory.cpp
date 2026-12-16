@@ -600,6 +600,9 @@ void A32EmitX64::GenFrondLoadThunk() {
 // count is noted for the access's lookup (frond_through) and stored around its callback calls.
 static u32 FrondNoteThrough(A32EmitContext& ctx, IR::Inst* inst) {
     ctx.frond_through = 0;
+    // ARM1136 refuses timed device accesses before invoking a device callback.
+    if (ctx.conf.arch_version == A32::ArchVersion::v6K && ctx.conf.frond_instruction_line_guard &&
+        !ctx.conf.frond_deadline_check) return 0;
     if (!ctx.conf.enable_cycle_counting || !ctx.conf.frond_cost_hint) return 0;
     const A32::LocationDescriptor location{IR::LocationDescriptor{inst->GetArg(0).GetU64()}};
     ctx.frond_through = static_cast<u32>(ctx.block.FrondCyclesThrough(location.PC()));

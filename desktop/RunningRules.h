@@ -74,9 +74,10 @@ inline Traits traitsFor(frondFirmware::Device device, bool powerSupported = true
     t.palmOs = frondFirmware::palmOs(device);
     t.guestServices = t.palmOs && frondFirmware::guestServices(device);
     t.cardInstall = frondFirmware::installsToCard(device);
-    t.hardReset = t.palmOs || frondFirmware::ceHardReset(device) || frondFirmware::isPsion(device);
+    t.hardReset = t.palmOs || frondFirmware::ceHardReset(device) || frondFirmware::isPsion(device) || frondFirmware::isMaemo(device);
     t.saveCopy = !frondFirmware::isZaurus(device);
-    t.cardSlot = profile.frontend.sdSlot || profile.frontend.memoryStick;
+    t.cardSlot = profile.frontend.sdSlot || profile.frontend.memoryStick ||
+                 frondFirmware::isMaemo(device);
     t.powerKey = powerSupported && (frondFirmware::isZaurus(device) ||
                  QString::fromLatin1(profile.frontend.buttons).split('|').contains(QLatin1String("power")));
     t.gamepad = profile.frontend.clieGamepad;
@@ -95,6 +96,7 @@ inline Traits traitsFor(frondFirmware::Device device, bool powerSupported = true
 // has the same rules; palm-panels.tsv in the tests keeps them the same.
 inline bool internalFiles(frondFirmware::Device device) {
     return !frondFirmware::isHp360lx(device) && !frondFirmware::isIpaq210(device) && !frondFirmware::isZaurus(device) &&
+           !frondFirmware::isNokiaN8x0(device) &&
            (!frondFirmware::isPsion(device) || frondFirmware::psionLink(device));
 }
 inline bool palmBackups(frondFirmware::Device device) {

@@ -404,6 +404,35 @@ class CardsTest {
         assertEquals(3, cards().size)
     }
 
+    @Test fun n810KeepsIndependentInternalStorageWhenDuplicatingOrPacking() {
+        val source = File(sessions, "n810").apply { mkdirs() }
+        File(source, "n810.frond").writeBytes(frond("nokia-n810", listOf(Media(), Media(kind = 5L, identity = "internal"))))
+        File(source, "n810.json").writeText("""{"name":"Nokia N810","device":"nokia-n810"}""")
+        File(source, "sd.frondsd").writeBytes(sdCard(1))
+        val internal = File(source, "sd2.frondsd").apply { writeBytes(sdCard(1, ByteArray(512) { 19 })) }
+        val expected = internal.readBytes()
+        assertNull(Cards.reconcile(sessions))
+        assertEquals(1, Cards.entries(library).size)
+        assertNull(Cards.cardFileIn(source, 1))
+        assertFalse(Cards.hasRemovableSlot(checkNotNull(Device.byId("nokia-n810")), 1))
+        for (choice in listOf(CardChoice.NONE, CardChoice.LINK)) {
+            val copy = File(sessions, "copy-${choice.name}")
+            assertNull(dup(source, copy, choice))
+            assertFalse(File(copy, "sd.frondsd").exists())
+            val copiedInternal = File(copy, "sd2.frondsd")
+            assertArrayEquals(expected, copiedInternal.readBytes())
+            copiedInternal.writeBytes(sdCard(1, ByteArray(512) { 23 }))
+            assertArrayEquals(expected, internal.readBytes())
+        }
+        File(source, "slot2.json").writeText("""{"version":1,"link":"old-internal-link"}""")
+        val packed = ByteArrayOutputStream()
+        zipPackable(source, packed)
+        val unpacked = tmp.newFolder("n810-portable")
+        assertTrue(unzipPackable(packed.toByteArray().inputStream(), unpacked))
+        assertArrayEquals(expected, File(unpacked, "sd2.frondsd").readBytes())
+        assertFalse(File(unpacked, "slot2.json").exists())
+    }
+
     // As Sessions.duplicate: the copy's marker goes once it's listed.
     private fun dup(from: File, dest: File, choice: CardChoice): String? =
         duplicateMachine(sessions, from, dest, { false }, choice).also { if (it == null) File(dest, COPY_PART).delete() }

@@ -37,6 +37,7 @@ struct FrondJitAbort {
 };
 
 FrondJit *jitCreate(ArmCpu *cpu, bool singleStep);
+FrondJit *jitCreate(ArmCpu *cpu, bool singleStep, bool arm926Blocks);
 // Fast stops at every instruction boundary for this CPU (the Treo 650 takes timer interrupts there in cold boot).
 bool cpuJitEveryBoundary(const ArmCpu *cpu);
 // Sync mode for JITs made after this: each block is compiled where it was asked for, on the
@@ -64,6 +65,27 @@ uint32_t jitRun(FrondJit *jit, uint32_t *regs, uint32_t &cpsr, uint32_t cycles, 
 unsigned jitQueuedBranches(const FrondJit *jit);
 // The instructions the last jitRun ran, a Thumb pair counted 2 (ARM920T); its clocks elsewhere.
 bool jitArm926Plain(uint32_t word, bool thumb, uint32_t pc);
+const uint32_t* cpuArm926JitLine(ArmCpu*, uint32_t va);
+bool cpuArm926JitWord(ArmCpu*, uint32_t va, uint32_t* word);
+bool cpuArm926JitPrimeLine(ArmCpu*, uint32_t pc);
+bool cpuArm926JitPlain(uint32_t word);
+bool cpuArm926JitBlockWord(uint32_t word, bool cacheRuns);
+bool cpuArm926JitCacheRuns();
+bool cpuArm1136JitPlain(uint32_t word, bool thumb, uint32_t pc);
+uint32_t cpuArm1136JitKernelStep(ArmCpu* cpu, uint32_t* regs, uint32_t& cpsr, uint32_t word);
+bool cpuArm1136JitLine(ArmCpu* cpu, uint32_t va, uint32_t* words);
+bool cpuArm1136JitMemory(ArmCpu* cpu, uint32_t va, unsigned size, void* data, bool write);
+void jitArm1136Context(FrondJit* jit, uint32_t fetchKey);
+void jitArm1136DropSlot(void* jit, unsigned slot);
+uint8_t* cpuArm1136DataPage(ArmCpu* cpu, uint32_t va, bool write, unsigned& slot);
+bool cpuArm1136FetchLine(ArmCpu* cpu, uint32_t pc, bool thumb);
+bool cpuArm926JitMemory(ArmCpu*, uint32_t va, unsigned size, void* data, bool write);
+namespace Dynarmic::A32 { struct FrondArm926ReadLine; }
+using FrondArm926ReadLine = Dynarmic::A32::FrondArm926ReadLine;
+bool cpuArm926JitRead(ArmCpu*, uint32_t va, unsigned size, void* data, FrondArm926ReadLine*, uint64_t* hits);
+bool cpuArm926JitWrite(ArmCpu*, uint32_t va, unsigned size, void* data, FrondArm926ReadLine*);
+void jitArm926Context(FrondJit*, uint32_t tlbWrites, uint32_t permGen, uint32_t pid, uint32_t dataControl);
+void jitArm926GuestInvalidate(FrondJit*, uint32_t mva, uint32_t size);
 uint32_t jitArm926Run(FrondJit*, uint32_t* regs, uint32_t& cpsr, uint32_t cycles,
                        uint32_t line, const uint32_t* words);
 uint32_t jitLastInstructions(const FrondJit *jit);
@@ -185,6 +207,7 @@ struct JitWordHideStats {
 };
 JitWordHideStats jitWordHideStats();
 // Sends stores to the RAM pages in [host, host + size) back through the callbacks.
+void jitArm1136ReservePage(FrondJit* jit, uint8_t* host);
 void jitWriteProtect(FrondJit *jit, const uint8_t *host, uint32_t size);
 // The same for the one RAM page at hostPage, after a line of it was flagged.
 void jitWriteProtectPage(FrondJit *jit, uint8_t *hostPage);

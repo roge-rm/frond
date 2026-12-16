@@ -440,7 +440,10 @@ void UsbBusHost::StopRndis() {
 
 bool UsbBusHost::SelectStorage() {
     if (vendor == 0x054c && product == 0x0145) return SelectClieStorage();
-    if (vendor != 0x04dd || product != 0x9050 || configDescriptor[4] != 1) return false;
+    const bool zaurus = vendor == 0x04dd && product == 0x9050;
+    const bool maemo = vendor == 0x0421 &&
+                       (product == 0x0431 || product == 0x04c3 || product == 0x0096 || product == 0x01c7);
+    if ((!zaurus && !maemo) || configDescriptor[4] != 1) return false;
     unsigned bulkIn = 0, bulkOut = 0;
     bool massStorage = false;
     for (size_t pos = 9; pos < configDescriptor.size(); pos += configDescriptor[pos]) {

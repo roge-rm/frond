@@ -42,6 +42,7 @@ struct NAND *nandInit(uint8_t *nandContent, const struct MemoryBuffer *pageBuffe
 void nandDestroy(struct NAND *nand);
 
 void nandResetPageBuffer(struct NAND *nand);
+void nandSetPageBuffer(struct NAND *nand, const struct MemoryBuffer &buffer);
 
 void nandSecondReadyCbkSet(struct NAND *nand, NandReadyCbk readyCbk, void *readyCbkData);
 
@@ -97,6 +98,11 @@ struct NandCheckpoint {
 };
 bool nandSaveCheckpoint(struct NAND *nand, NandCheckpoint &checkpoint);
 bool nandRestoreCheckpoint(struct NAND *nand, const NandCheckpoint &checkpoint);
+// Restores a validated controller against the existing backing and uses its prepared page buffer.
+bool nandControllerCanRestore(const struct NAND *nand);
+bool nandLastOperationFailed(const struct NAND *nand);
+void nandSetLastOperationFailed(struct NAND *nand, bool failed);
+bool nandRestoreController(struct NAND *nand, const struct NAND *prepared, const struct MemoryBuffer &page);
 
 template <typename T>
 void nandSave(struct NAND *nand, T &savestate);

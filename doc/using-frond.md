@@ -84,6 +84,10 @@ How to run machines in Frond on Linux and Android. This guide covers both and sa
 | Sharp Zaurus SL-C1000 | Sharp Qtopia (Linux) | 640×480 colour | CF and SD | yes | yes | | CF network card, IR phone | USB |
 | Sharp Zaurus SL-C3100 | Sharp Qtopia (Linux) | 640×480 colour | CF and SD | yes | yes | | CF network card, IR phone | USB |
 | Sharp Zaurus SL-C3200 | Sharp Qtopia (Linux) | 640×480 colour | CF and SD | yes | yes | | CF network card, IR phone | USB |
+| Nokia 770 | Maemo 2.2 | 800×480 colour | RS-MMC | yes | | yes | Wi-Fi | |
+| Nokia N800 | Maemo 4.1 | 800×480 colour | two SD slots | yes | | yes | Wi-Fi, FM | USB |
+| Nokia N810 | Maemo 4.1 | 800×480 colour | miniSD, 2 GB internal | yes | | yes | Wi-Fi, serial GPS | USB |
+| Nokia N900 | Maemo 5 | 800×480 colour | microSD, 32 GB internal | yes | | yes | Wi-Fi, FM | USB |
 
 - The ARM devices have two engines. Exact runs the device exactly and Fast is a JIT that runs quicker on a slow computer or phone. New machines start on Fast. Pick one in each machine's [Settings](#settings). The HP 360LX always runs Exact.
 - The 68k devices, from the Pilot 1000 to the m520, the Handsprings, the Danas and the CLIÉ T415, run in their own runner, `frond-68k`, with the Exact engine only. Models with networking use PPP over serial or the dial-up modem, see [68k Palm serial and PPP](#68k-palm-serial-and-ppp).
@@ -255,6 +259,10 @@ Which file each device takes. The sections below cover the ones that need more.
 | Psion Series 7 | English EPOC 1.05 (254), build 754 or 756, 12 or 16 MiB | none |
 | Psion netBook | 2 MiB v11 boot flash, `nb_bl_v011.bin` or `netbook.zip` | OS image: UK EPOC 1.05 (450), `OS.IMG` or `nb_450uk.zip`; optional raw CompactFlash image |
 | Psion netPad | 16 MiB German EPOC 1.40 (174) dump, or the English EPOC 1.75 (247) updater or matching flash | none |
+| Nokia 770 | | `nand.bin` from the [Maemo 2.2 firmware import](#nokia-770) |
+| Nokia N800 | | `onenand.bin` from the [Diablo firmware import](#nokia-n800-and-n810) |
+| Nokia N810 | | `onenand.bin` from the [Diablo firmware import](#nokia-n800-and-n810) |
+| Nokia N900 | | Prepared [Maemo 5 machine](#nokia-n900) |
 | Sharp Zaurus SL-C3000 | optional CS0 boot PROM dump | `SYSTC300.DBK` backup or raw NAND dump with spare bytes, plus a CF image or Sharp's HDD1 archive |
 | Sharp Zaurus SL-C1000 | optional CS0 dump for fonts | `SYSTC100.DBK` or raw NAND with spare bytes |
 | Sharp Zaurus SL-C3100 and SL-C3200 | optional CS0 dump for fonts | `SYSTC310.DBK`, `SYSTC320.DBK` or raw NAND with spare bytes, plus an internal CF image, Sharp HDD1 or TRIsoft SYSPART ZIP |
@@ -395,6 +403,32 @@ Under **Storage**, insert or create a CompactFlash image. Turn on **Use PC Card 
 - To print, set **Connections → Infrared** or **Serial port** to **Printer**. In Pocket Word choose **File → Print**, with Port **Infrared**, **Serial @ 57600** or **Serial @ 9600**. Windows CE prints PCL, so use **Save raw file** and send the file to a PCL printer. See [Printing over infrared](#printing-over-infrared).
 - For infrared file transfer, connect two Fronds over infrared. In Explorer choose **File → Send To → Infrared Recipient**, and choose **File → Receive** on the receiving handheld.
 - **PC Link** can start the Windows CE serial or infrared connection. The guest reaches the first PPP negotiation with the legacy SynCE handshake. File sync still needs the legacy Linux SynCE stack and has yet to be verified. Infrared modem calls also remain unverified, so **Mobile phone** is greyed under Infrared.
+
+### Nokia N800 and N810
+
+Run `python3 tools/nokia-n8x0-import.py FIRMWARE MACHINE-FOLDER` on the stock RX-34 or RX-44 Diablo combined update. In **Add machine**, choose the matching Nokia and open `onenand.bin` from the folder the importer creates.
+
+Both have the directional pad, Back, Menu and Home. The N810 also has a slide keyboard. The N800 takes two SD cards. The N810 uses the first slot for its removable miniSD and the second for its 2 GB internal storage. **USB cable** connects the virtual host to Diablo’s USB mass-storage gadget. **USB host** connects a read-only flash drive image, keyboard or mouse to Diablo. Disconnect one USB mode before using the other.
+
+### Nokia N900
+
+The N900 runs on Linux with EGL and OpenGL ES or on Android. Prepare it on Linux from Nokia’s RX-51 PR1.3 combined image and PR1.2 Vanilla eMMC image. The graphics step builds Frond’s guest EGL and GLES libraries and adds the Ubuntu Jaunty armel fbdev 0.4.0-4 driver. Extract `fbdev_drv.so` from the [armel driver package](https://old-releases.ubuntu.com/ubuntu/pool/main/x/xserver-xorg-video-fbdev/xserver-xorg-video-fbdev_0.4.0-4_armel.deb). The build needs an Arm EABI compiler, the EGL, GLES and X11 development headers, fakeroot, ubi-reader and the UBIFS tools.
+
+```sh
+tools/nokia-n900-import.py PR1.3-COMBINED PR1.2-VANILLA stock-n900
+tools/nokia-n900-graphics.sh stock-n900 fbdev_drv.so graphics-n900
+out/frond --prepare-n900 "$PWD/Nokia N900" graphics-n900/onenand.bin
+```
+
+With the Debian package, use `/usr/lib/frond/frond-core` in place of `out/frond`. On desktop, use **Import machine** on the prepared machine folder. For Android, make a ZIP containing the prepared machine’s `.frond` file named `session.frond`, `nand.frondnand` and `sd2.frondsd`. Import the ZIP from the machine list. Keep it private, like the original firmware.
+
+The N900 starts in Exact. Use **Show keyboard** to move the slide. A hardware keyboard uses F4 and F5 for volume, F6 for half-press focus, F7 for the full press and F10 for power. Open the lens cover in the machine controls. Choose a Frond camera source or use the test pattern. Maemo apps can receive camera frames through V4L2. The stock Camera app currently fails to save photos. Find applications, backups and files in Maemo’s Application manager, Backup and File Manager. Frond can refuse a live save after a long graphics session fills the saved graphics history. Save open work in Maemo and use **Hard reset** to start a fresh graphics session with the same storage. Maemo runs without a SIM. Cellular calls and SMS, internal GPS, TV-out and DSP video are greyed out. The virtual USB cable runs at full speed. Supply a WAV file for FM reception. FM transmission and consumer infrared have no host connection.
+
+### Nokia 770
+
+Run `python3 tools/nokia-770-import.py FIRMWARE MACHINE-FOLDER` on the stock Nokia 770 Maemo 2.2 combined update. In **Add machine → Nokia 770**, choose the `nand.bin` in the folder the importer creates.
+
+Frond saves the internal storage and card files with the machine. A live save reopens where you left off. If a host link or audio decoder was active during the save, Maemo starts from the saved storage. **Hard reset** restarts the tablet from power off and keeps files and settings. The buttons to the left of the screen are the directional pad, Back, Menu and Home. On a hardware keyboard, Escape is Back, F4 and F5 are Menu and Home, F6 is Full screen, F7 and F8 are Zoom in and Zoom out, and F10 is Power. The card slot takes RS-MMC images. To reset Maemo’s settings, use **Restore original settings** in the guest Control panel. **USB cable** connects the virtual host to Maemo’s mass-storage gadget. Use Frond’s MMC tools to copy files.
 
 ### Sharp Zaurus SL-C3000
 
@@ -1182,21 +1216,21 @@ What each device has, beyond the [Devices](#devices) table. The additional CLIÉ
 | Network | PPP and supported Springboard modules | PPP | PPP, GPRS tested on 270 | PPP, virtual CDMA 1xRTT |
 | Input | Graffiti | QWERTY | QWERTY, Graffiti on 180g | QWERTY |
 
-| | X51v | h4350 | rx1950 | iPAQ 210 | Microsoft Device Emulator | Zaurus | HP 360LX | Psion Revo family | Psion 5mx family | Series 5 | Osaris | Geofox One |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| Sound | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | buzzer | yes |
-| Low-latency audio | | shorter queue | shorter queue | shorter queue | | shorter queue | | | | | | |
-| Microphone | yes | yes | yes | yes | yes | yes | | | yes | yes | | yes |
-| Network | Virtual Wi-Fi | Virtual Wi-Fi | Virtual Wi-Fi | Virtual Wi-Fi, CF Ethernet | CS8900, NE2000, GSM on supported images | CF network card, IR dial-up | Serial and PC Card dial-up, PC Card Ethernet | IR and dial-up modem | IR and dial-up modem | IR and dial-up modem | IR and dial-up modem | IR, serial and PC Card dial-up |
-| Serial port | ActiveSync, RAPI 1 | ActiveSync, RAPI 1 | ActiveSync | | COM1–3, ActiveSync on COM1 | not offered | yes | yes, the dock | yes | yes | yes | yes |
-| USB HotSync | ActiveSync | not offered | ActiveSync | ActiveSync, USB serial route | | PC Link | | | | | | |
-| ActiveSync over DMA | | | | | yes | | | | | | | |
-| Infrared beaming | yes | yes | yes | | UART2 with guest driver | yes | yes | yes | yes | yes | yes | yes |
-| Mobile phone (infrared) | | | | | | yes | | yes | yes | yes | yes | yes |
-| Dial-up modem | | | | | | | yes | yes | yes | yes | yes | yes |
-| Card | SD and CompactFlash | SD | SD | SD, SDHC and CompactFlash | Folder share | CompactFlash and SD | CompactFlash, PC Card | none | CompactFlash | CompactFlash | CompactFlash | PC Card |
-| Bluetooth | yes | yes | | OPP | | | | | | | | |
-| USB dock | | | | flash drive, keyboard, mouse, printer | | | | | | | | |
+| | X51v | h4350 | rx1950 | iPAQ 210 | Microsoft Device Emulator | Zaurus | HP 360LX | Psion Revo family | Psion 5mx family | Series 5 | Osaris | Geofox One | Nokia 770 | Nokia N800 | Nokia N810 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---| --- | --- | --- |
+| Sound | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | buzzer | yes | yes | yes | yes |
+| Low-latency audio | | shorter queue | shorter queue | shorter queue | | shorter queue | | | | | | |  |  |  |
+| Microphone | yes | yes | yes | yes | yes | yes | | | yes | yes | | yes | yes | yes | yes |
+| Network | Virtual Wi-Fi | Virtual Wi-Fi | Virtual Wi-Fi | Virtual Wi-Fi, CF Ethernet | CS8900, NE2000, GSM on supported images | CF network card, IR dial-up | Serial and PC Card dial-up, PC Card Ethernet | IR and dial-up modem | IR and dial-up modem | IR and dial-up modem | IR and dial-up modem | IR, serial and PC Card dial-up | Virtual Wi-Fi | Virtual Wi-Fi | Virtual Wi-Fi |
+| Serial port | ActiveSync, RAPI 1 | ActiveSync, RAPI 1 | ActiveSync | | COM1–3, ActiveSync on COM1 | not offered | yes | yes, the dock | yes | yes | yes | yes |  |  |  |
+| USB HotSync | ActiveSync | not offered | ActiveSync | ActiveSync, USB serial route | | PC Link | | | | | | |  |  |  |
+| ActiveSync over DMA | | | | | yes | | | | | | | |  |  |  |
+| Infrared beaming | yes | yes | yes | | UART2 with guest driver | yes | yes | yes | yes | yes | yes | yes |  |  |  |
+| Mobile phone (infrared) | | | | | | yes | | yes | yes | yes | yes | yes |  |  |  |
+| Dial-up modem | | | | | | | yes | yes | yes | yes | yes | yes |  |  |  |
+| Card | SD and CompactFlash | SD | SD | SD, SDHC and CompactFlash | Folder share | CompactFlash and SD | CompactFlash, PC Card | none | CompactFlash | CompactFlash | CompactFlash | PC Card | RS-MMC | SD and SD | miniSD and iNAND |
+| Bluetooth | yes | yes | | OPP | | | | | | | | | yes | yes | yes |
+| USB dock | | | | flash drive, keyboard, mouse, printer | | | | | | | | |  |  |  |
 
 The Psion Revo family is the Revo, Revo Plus and 618c. The Psion 5mx family is the Series 5mx, Ericsson MC218 and Series 5mx Pro.
 

@@ -3,6 +3,9 @@
 
 #include "../core/src/common/device_emulator_firmware.h"
 #include "../core/src/uarm/uarm/ipaq210_nand_image.h"
+#include "../core/src/common/Nokia770Firmware.h"
+#include "../core/src/common/NokiaN8x0Firmware.h"
+#include "../core/src/common/NokiaN900Firmware.h"
 
 #include <QCryptographicHash>
 #include <QDateTime>
@@ -30,6 +33,27 @@ enum class Device { automatic = -1, tx = deviceTypeTX, e2 = deviceTypeE2, zire31
                     zaurus = deviceTypeSpitz, zaurusC1000 = deviceTypeAkita,
                     zaurusC3100 = deviceTypeBorzoi, zaurusC3200 = deviceTypeTerrier };
 // The Dana and the Dana Wireless share one board, ROM, art and keyboard.
+inline constexpr Device nokia770Device = static_cast<Device>(deviceTypeNokia770);
+inline bool isNokia770(Device device) { return device == nokia770Device; }
+inline bool isNokiaN8x0(Device device) { return deviceTypeIsN8x05(int(device)); }
+inline bool isNokiaN900(Device device) { return int(device) == deviceTypeNokiaN900; }
+inline bool isMaemo(Device device) { return deviceTypeIsMaemo5(int(device)); }
+inline bool isMaemoSlider(Device device) { return int(device) == deviceTypeNokiaN810 || isNokiaN900(device); }
+inline bool nokiaN900Nand(QFile& file) {
+    return nokiaN900Firmware::matches(size_t(file.size()), [&](size_t at, uint8_t* data, size_t bytes) {
+        return file.seek(qint64(at)) && file.read(reinterpret_cast<char*>(data), qint64(bytes)) == qint64(bytes);
+    });
+}
+inline Device nokiaN8x0Nand(QFile& file) {
+    return static_cast<Device>(nokiaN8x0Firmware::model(size_t(file.size()), [&](size_t offset, uint8_t* bytes, size_t count) {
+        return file.seek(qint64(offset)) && file.read(reinterpret_cast<char*>(bytes), qint64(count)) == qint64(count);
+    }));
+}
+inline bool nokia770Nand(QFile& file) {
+    return nokia770Firmware::isNand(size_t(file.size()), [&](size_t offset, uint8_t* bytes, size_t count) {
+        return file.seek(qint64(offset)) && file.read(reinterpret_cast<char*>(bytes), qint64(count)) == qint64(count);
+    });
+}
 inline bool isZaurus(Device device) { return deviceTypeIsZaurus5(int(device)); }
 inline bool hasZaurusMicrodrive(Device device) { return deviceTypeHasZaurusMicrodrive5(int(device)); }
 inline bool hasCompactFlash(Device device) { return deviceTypeHasCompactFlash5(int(device)); }
@@ -208,7 +232,7 @@ inline bool nandBootDevice(Device device) {
     return device != Device::automatic && profile(device).detect == DeviceDetect5::nandBoot;
 }
 
-inline bool singleNandDevice(Device device) { return nandBootDevice(device) || isH4350(device); }
+inline bool singleNandDevice(Device device) { return nandBootDevice(device) || isH4350(device) || isMaemo(device); }
 
 inline QString deviceName(Device device) { return QString::fromUtf8(profile(device).displayName); }
 inline bool isZodiac(Device device) {
@@ -221,7 +245,7 @@ inline bool gdbServer(Device device) {
     const auto board = profile(device).board;
     return board != DeviceBoard5::imx1Zodiac && board != DeviceBoard5::s3c2442Rx1950 &&
            board != DeviceBoard5::s3c2410Z22 && !deviceTypeIsPsionEpoc5(int(device)) && !isHp360lx(device) &&
-           !isSibo(device) && !isMde(device) && !isIpaq210(device) && !isClieHhe(device);
+           !isSibo(device) && !isMde(device) && !isIpaq210(device) && !isClieHhe(device) && !isMaemo(device);
 }
 
 // Which settings a device supports, from the device table.
@@ -277,7 +301,7 @@ inline bool psionLink(Device device) { return deviceTypeIsPsionEpoc5(int(device)
 // Frond Printer on the serial port: the Psions and the HP 360LX's COM1.
 inline bool serialPrinter(Device device) { return psionLink(device) || ((isSibo(device) || isHp360lx(device)) && capabilities(device).serial); }
 inline bool headphonesSupported(Device device) {
-    return isH4350(device) || isIpaq210(device) || isZaurus(device) || isClieHhe(device) ||
+    return isH4350(device) || isIpaq210(device) || isZaurus(device) || isClieHhe(device) || isMaemo(device) ||
            int(device) == deviceTypeAximX51v || deviceProfileHasPalmBoardInputs5(int(device));
 }
 // Windows CE hard reset clears RAM or starts the stock clean boot.
@@ -289,7 +313,7 @@ inline bool usbNetwork(Device device) { return device != Device::automatic && !p
 // These cores start on Fast and need an explicit Exact override.
 inline bool coreDefaultsFast(Device device) {
     return isZaurus(device) || device == Device::zire31 || nandBootDevice(device) || deviceTypeIsPsionEpoc5(int(device)) ||
-           deviceTypeIsPsion5mxFamily5(int(device)) || int(device) == deviceTypeTreo650 || isMde(device) || isH4350(device) || isIpaq210(device) || device == aximX51vDevice || isTungstenSlider(device) || isClieHhe(device);
+           deviceTypeIsPsion5mxFamily5(int(device)) || int(device) == deviceTypeTreo650 || isMde(device) || isH4350(device) || isIpaq210(device) || device == aximX51vDevice || isTungstenSlider(device) || isClieHhe(device) || isNokiaN8x0(device);
 }
 // A 68k device has no JIT to pick and the HP 360LX always runs Exact.
 inline bool engineChoice(Device device) { return !runs68k(device) && !isHp360lx(device); }
@@ -594,6 +618,9 @@ inline bool siboLayout(Device device, QFile& rom) {
 inline Device detectDevice(const QString& norPath) {
     QFile nor(norPath);
     if (!QFileInfo(norPath).isFile() || !nor.open(QIODevice::ReadOnly)) return Device::automatic;
+    if (nokiaN900Nand(nor)) return static_cast<Device>(deviceTypeNokiaN900);
+    if (const auto n8x0 = nokiaN8x0Nand(nor); n8x0 != Device::automatic) return n8x0;
+    if (nokia770Nand(nor)) return nokia770Device;
     const auto axim = aximX51vImage(nor);
     if (axim == x51vImage::Status::accepted || axim == x51vImage::Status::otherFirmware) return aximX51vDevice;
     if (const auto archive = clieArchive(nor); pickerOffers(int(archive.device))) return archive.device;
@@ -718,6 +745,26 @@ inline QString validateFiles(Device chosen, const QString& norPicked, const QStr
             if (resolved) *resolved = h4350Device;
             return {};
         }
+    }
+    if (isNokiaN900(chosen) || nokiaN900Nand(nor))
+        return QStringLiteral("Prepare the Nokia N900 machine with frond --prepare-n900, then use Import machine.");
+    const auto n8x0 = nokiaN8x0Nand(nor);
+    if (n8x0 != Device::automatic || isNokiaN8x0(chosen)) {
+        if (n8x0 == Device::automatic) return QStringLiteral("Choose the Nokia N800 or N810 onenand.bin made by tools/nokia-n8x0-import.py.");
+        if (chosen != Device::automatic && chosen != n8x0)
+            return QStringLiteral("This firmware is for %1. Choose %1.").arg(deviceName(n8x0));
+        if (!nandPath.isEmpty()) return QStringLiteral("The Nokia N800 and N810 take one OneNAND image.");
+        if (resolved) *resolved = n8x0;
+        return {};
+    }
+    const bool nokia = nokia770Nand(nor);
+    if (nokia || isNokia770(chosen)) {
+        if (!nokia) return QStringLiteral("Choose the Nokia 770 nand.bin made by tools/nokia-770-import.py.");
+        if (chosen != Device::automatic && !isNokia770(chosen))
+            return QStringLiteral("This is a Nokia 770 NAND image. Choose Nokia 770.");
+        if (!nandPath.isEmpty()) return QStringLiteral("The Nokia 770 takes one NAND image.");
+        if (resolved) *resolved = nokia770Device;
+        return {};
     }
     const bool bootNand = z22Nand(nor);
     if (bootNand || nandBootDevice(chosen)) {

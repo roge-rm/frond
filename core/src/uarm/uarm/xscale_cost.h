@@ -25,7 +25,7 @@
 
 namespace cost {
 
-enum class Core : uint8_t { pxa25x, pxa27x, arm920t, arm710t, sa1100 };
+enum class Core : uint8_t { pxa25x, pxa27x, arm920t, arm710t, sa1100, arm926BranchRefill, arm1136 };
 
 // ARMv4T cores: no v5 instructions, and no XScale Thumb branch penalty.
 constexpr bool coreIsV4T(Core core) { return core == Core::arm920t || core == Core::arm710t || core == Core::sa1100; }
@@ -197,7 +197,36 @@ constexpr Table kSa1100 = {
 };
 
 
+// ARM DDI0222B, sections 8.3–8.6. This table models branch refills only.
+constexpr Table kArm926BranchRefill = [] {
+    Table table{};
+    for (auto& cycles : table.cls) cycles = 1;
+    table.cls[branch] = table.cls[branchExchange] = 3;
+    table.ldmMin = table.ldmPcMin = table.conditionFailed = 1;
+    table.paceOp = 20;
+    return table;
+}();
+
+// ARM DDI 0211K, chapter 16. Fixed issue costs. Immediate branches use the static-taken cost;
+// register branches use the middle of the unpredicted range. No dependency or memory stalls.
+constexpr Table kArm1136 = {
+    {
+        /* dp */ 1, /* dpRegShift */ 1, /* dpPc */ 6, /* dpPcRegShift */ 7,
+        /* mul */ 2, /* mulS */ 5, /* mulLong */ 3, /* mulLongAcc */ 3, /* mulLongS */ 6,
+        /* dspMul */ 1, /* dspMulLong */ 2,
+        /* clzSat */ 1, /* load */ 1, /* loadPc */ 8, /* store */ 1, /* loadDouble */ 1, /* storeDouble */ 1,
+        /* swp */ 2, /* ldm */ 1, /* ldmPc */ 9, /* stm */ 1,
+        /* branch */ 4, /* branchExchange */ 6, /* thumbBlPrefix */ 1,
+        /* mrs */ 1, /* msr */ 1, /* msrControl */ 4, /* cp15 */ 1, /* cp15Read */ 1, /* cp14 */ 1,
+        /* dspAcc */ 8, /* dspAccWrite */ 8, /* wmmx */ 8, /* wmmxLoadStore */ 8, /* swi */ 8, /* exception */ 8,
+    },
+    /* ldmWord */ 0, /* ldmMin */ 1, /* ldmPcMin */ 9, /* conditionFailed */ 1,
+    /* paceOp */ 20,
+};
+
 constexpr const Table& tableFor(Core core) {
+    if (core == Core::arm1136) return kArm1136;
+    if (core == Core::arm926BranchRefill) return kArm926BranchRefill;
     return core == Core::sa1100 ? kSa1100
            : core == Core::arm920t ? kArm920 : core == Core::arm710t ? kArm710 : kXscale;
 }
@@ -213,7 +242,16 @@ constexpr unsigned popcount16(uint32_t v) {
 constexpr Class armClass(uint32_t w, Core core, unsigned& words) {
     words = 0;
     const bool v5 = !coreIsV4T(core);
-    if ((w >> 28) == 0xf) {  // unconditional space: BLX immediate and PLD on v5TE, nothing else
+    const bool v6 = core == Core::arm1136;
+    if ((w >> 28) == 0xf) {
+        if (v6) {
+            if ((w & 0x0e000000u) == 0x0a000000u) return branch;  // BLX immediate
+            if ((w & 0xfe50ffffu) == 0xf8100a00u) return ldmPc;  // RFE
+            if ((w & 0xfe5fffe0u) == 0xf84d0500u) return storeDouble;  // SRS
+            if ((w & 0xfff1fe20u) == 0xf1000000u ||  // CPS
+                (w & 0xfffffdffu) == 0xf1010000u ||  // SETEND
+                w == 0xf57ff01fu) return dp;  // CLREX
+        }
         if (v5 && (w & 0x0e000000u) == 0x0a000000u) return branchExchange;
         if (v5 && (w & 0x0d70f000u) == 0x0550f000u) return dp;
         return exception;
@@ -227,6 +265,8 @@ constexpr Class armClass(uint32_t w, Core core, unsigned& words) {
             if ((w & 0x0f9000f0u) == 0x01000050u) return v5 ? clzSat : exception;  // QADD, QSUB, QDADD, QDSUB
             if ((w & 0x0fc000f0u) == 0x00000090u) return (w & (1u << 20)) ? mulS : mul;
             if ((w & 0x0f8000f0u) == 0x00800090u) return (w & (1u << 20)) ? mulLongS : (w & (1u << 21)) ? mulLongAcc : mulLong;
+            if (v6 && (w & 0x0f800ff0u) == 0x01800f90u && (!(w & (1u << 20)) || (w & 15) == 15))
+                return (w & (1u << 20)) ? load : store;  // LDREX, STREX and size variants
             if ((w & 0x0fb00ff0u) == 0x01000090u) return swp;
             if ((w & 0x0e000090u) == 0x00000090u && (w & 0x60u)) {  // halfword, signed byte, LDRD, STRD
                 const bool l = w & (1u << 20);
@@ -252,7 +292,10 @@ constexpr Class armClass(uint32_t w, Core core, unsigned& words) {
             break;
         case 2:
         case 3:
-            if (((w >> 25) & 7) == 3 && (w & 0x10u)) return exception;
+            if (((w >> 25) & 7) == 3 && (w & 0x10u)) {
+                if (v6 && (w & 0x0ff000f0u) != 0x07f000f0u) return dp;  // ARMv6 media
+                return exception;
+            }
             if (w & (1u << 20)) return ((w >> 12) & 15) == 15 ? loadPc : load;
             return store;
         case 4:
@@ -263,6 +306,7 @@ constexpr Class armClass(uint32_t w, Core core, unsigned& words) {
             return branch;
         case 6: {
             const unsigned cp = (w >> 8) & 15;
+            if (v6 && (cp == 10 || cp == 11)) return dp;  // VFP transfer issue
             if (core == Core::pxa27x && cp <= 1) {
                 if ((w & 0x0fe00000u) == 0x0c400000u) return wmmx;  // TMCRR, TMRRC
                 return wmmxLoadStore;
@@ -274,6 +318,7 @@ constexpr Class armClass(uint32_t w, Core core, unsigned& words) {
         default: {  // 7
             if (w & (1u << 24)) return swi;
             const unsigned cp = (w >> 8) & 15;
+            if (v6 && (cp == 10 || cp == 11)) return dp;  // VFP arithmetic and transfers
             if (w & 0x10u) {  // MCR, MRC
                 if (cp == 15) return (w & (1u << 20)) ? cp15Read : cp15;
                 if (cp == 14) return v5 ? cp14 : exception;
@@ -329,6 +374,12 @@ constexpr Class thumbClass(uint32_t h, Core core, unsigned& words) {
             return dp;  // ADD to PC or SP
         case 0x16:
         case 0x17:
+            if (core == Core::arm1136) {
+                if ((h & 0xff00u) == 0xb200u ||  // SXTH, SXTB, UXTH, UXTB
+                    ((h & 0xff00u) == 0xba00u && (h & 0xc0u) != 0x80u) ||  // REV, REV16, REVSH
+                    (h & 0xfff7u) == 0xb650u ||  // SETEND
+                    (h & 0xffe8u) == 0xb660u) return dp;  // CPS
+            }
             switch ((h >> 8) & 15) {
                 case 0x0:
                     return dp;  // ADD, SUB SP
@@ -381,12 +432,24 @@ constexpr uint32_t classCost(const Table& t, Class c, unsigned words) {
 constexpr uint32_t armCost(uint32_t word, Core core) {
     unsigned words = 0;
     const Class c = armClass(word, core, words);
-    return classCost(tableFor(core), c, words);
+    const auto cycles = classCost(tableFor(core), c, words);
+    if (core != Core::arm1136) return cycles;
+
+    // DDI 0211K, tables 16-15 and 16-17. Assume aligned data.
+    if ((word & 0x0e000010u) == 0x06000000u && (c == load || c == loadPc || c == store)) {
+        const uint32_t shift = word & 0xfe0u;
+        if (!(word & (1u << 23)) || (shift != 0 && shift != 0x100u)) return cycles + 1;
+    }
+    if ((word & 0x0ec00090u) == 0x00000090u &&
+        (c == load || c == loadDouble || c == store || c == storeDouble) && !(word & (1u << 23)))
+        return cycles + 1;
+    return cycles;
 }
 
 // The XScale's extra cycle for a taken Thumb BX, BLX, POP {pc} or MOV/ADD pc (manual 10.4.11).
 constexpr uint32_t thumbPenalty(Class c, Core core) {
-    return !coreIsV4T(core) && (c == branchExchange || c == ldmPc || c == dpPc) ? 1 : 0;
+    const bool xscale = core == Core::pxa25x || core == Core::pxa27x;
+    return xscale && (c == branchExchange || c == ldmPc || c == dpPc) ? 1 : 0;
 }
 
 // Clocks for a 16-bit Thumb instruction whose condition passed (only conditional B has one).
@@ -414,9 +477,10 @@ constexpr uint32_t jitInstructionCost(bool thumb, uint32_t instruction, Core cor
 // thumbCost of every halfword, one table per core, built on first use.
 inline const uint8_t* thumbCostTable(Core core) {
     struct Tables {
-        uint8_t cost[4][65536];
+        enum { cores = unsigned(Core::arm1136) + 1 };
+        uint8_t cost[cores][65536];
         Tables() {
-            for (unsigned k = 0; k < 4; k++)
+            for (unsigned k = 0; k < cores; k++)
                 for (uint32_t h = 0; h < 65536; h++) cost[k][h] = uint8_t(thumbCost(h, Core(k)));
         }
     };

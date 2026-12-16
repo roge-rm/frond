@@ -16,6 +16,7 @@ typedef uint64_t MMUTranslateResult;
 #define MMU_TRANSLATE_RESULT_CACHEABLE(x) (x & (1ull << 62))
 #define MMU_TRANSLATE_RESULT_BUFFERABLE(x) (x & (1ull << 61))
 #define MMU_TRANSLATE_RESULT_XSCALE_X(x) (x & (1ull << 60))
+#define MMU_TRANSLATE_RESULT_DEVICE(x) (x & (1ull << 59))
 #define MMU_TRANSLATE_RESULT_PA(x) ((uint32_t)x)
 #define MMU_TRANSLATE_RESULT_FSR(x) ((uint8_t)((x >> 32) & 0xff))
 
@@ -27,6 +28,14 @@ struct ArmMmu *mmuInit(struct ArmMem *mem, bool xscaleMode);
 void mmuReset(struct ArmMmu *mmu);
 
 MMUTranslateResult mmuTranslate(struct ArmMmu *mmu, uint32_t va, bool priviledged, bool write);
+
+MMUTranslateResult mmuTranslateFetch(ArmMmu*, uint32_t mva, bool privileged);
+void mmuConfigureArm1136(ArmMmu*, bool cortexA8 = false);
+void mmuArm1136SetControl(ArmMmu*, uint32_t control);
+void mmuArm1136SetTables(ArmMmu*, uint32_t ttbr0, uint32_t ttbr1, uint8_t ttbcr);
+void mmuArm1136SetAsid(ArmMmu*, uint8_t asid);
+void mmuArm1136SetRemap(ArmMmu*, uint32_t prrr, uint32_t nmrr);
+void mmuArm1136Invalidate(ArmMmu*, unsigned operation, uint32_t mvaAsid);
 
 bool mmuIsOn(struct ArmMmu *mmu);
 // The Z22 SPL uses ARM920T cache controls outside the documented boot sequence.

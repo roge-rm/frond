@@ -628,7 +628,15 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     // A switch between apps waiting for the background slot goes once it's free.
     connect(&client, &DesktopClient::backgroundResult, this, [this] { QTimer::singleShot(0, this, [this] { sendAppActive(); sendVoiceKey(); sendPartnershipAnswer(); }); });
     connect(&client, &DesktopClient::backgroundResult, this, [this](const QString& command, bool ok, const QString& message) {
-        if (command == "ipaq-usb-host") {
+        if (auto* box = maemoSwitchFor(command)) {
+            if (ok && !stopping) {
+                box->setProperty("maemoStateKnown", true);
+                box->setChecked(message == "on");
+                refresh();
+            }
+            return;
+        }
+        if (command == "ipaq-usb-host" || command == "maemo-usb-host") {
             if (ok && !stopping && ipaqUsbHostState != message) {
                 ipaqUsbHostState = message;
                 refresh();
@@ -683,14 +691,16 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     connect(printerTimer, &QTimer::timeout, this, [this] {
         printerPoll();
         pollGamepad();
+        pollMaemoSwitches();
         pollPhone();
         sendPartnershipAnswer();
         if (frondFirmware::isZaurus(runningDevice) && client.available() && !stopping)
             client.requestBackground(zaurusRemoteState.isEmpty() ? "zaurus-remote-state"
                                      : zaurusUpdateState.isEmpty() ? "zaurus-update-state" : "zaurus-hardware");
-        if (int(runningDevice) == deviceTypeIpaq210 && client.available() && !stopping &&
+        if ((int(runningDevice) == deviceTypeIpaq210 || frondFirmware::isNokiaN8x0(runningDevice)) &&
+            client.available() && !stopping &&
             (ipaqUsbHostState.isEmpty() || ipaqUsbHostState.startsWith("printer ")))
-            client.requestBackground("ipaq-usb-host");
+            client.requestBackground(frondFirmware::isNokiaN8x0(runningDevice) ? "maemo-usb-host" : "ipaq-usb-host");
     });
     printerTimer->start(1000);
     phoneGroup = new QGroupBox(tr("Phone"), root);
@@ -1001,6 +1011,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     ipaqUsbHost->addItem(tr("Mouse"), "mouse");
     ipaqUsbHost->addItem(tr("Printer"), "printer");
     dockLayout->addRow(tr("USB dock"), ipaqUsbHost);
+    ipaqUsbHost->setObjectName("guestUsbHost");
     ipaqUsbHostImage = button(tr("Insert flash drive image…"), "ipaqUsbHostImage", true);
     ipaqUsbHostSave = button(tr("Save print output…"), "ipaqUsbHostSave", true);
     dockLayout->addRow(ipaqUsbHostImage);
@@ -1012,12 +1023,12 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         ipaqUsbHost->setCurrentIndex(ipaqUsbHost->findData(current));
         if (choice == current) return;
         if (choice == "drive") ipaqUsbHostImage->click();
-        else send("ipaq-usb-host", choice);
+        else send(frondFirmware::isNokiaN8x0(runningDevice) ? "maemo-usb-host" : "ipaq-usb-host", choice);
     });
     connect(ipaqUsbHostImage, &QPushButton::clicked, this, [this] {
         const auto path = QFileDialog::getOpenFileName(this, tr("Insert a USB flash drive image"), {},
                                                        tr("Disk images (*.img);;All files (*)"));
-        if (!path.isEmpty()) send("ipaq-usb-host", path);
+        if (!path.isEmpty()) send(frondFirmware::isNokiaN8x0(runningDevice) ? "maemo-usb-host" : "ipaq-usb-host", path);
     });
     connect(ipaqUsbHostSave, &QPushButton::clicked, this, [this] {
         const auto path = QFileDialog::getSaveFileName(this, tr("Save print output"), "print.prn",
@@ -1569,6 +1580,79 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     connect(zaurusBatteryDoor, &QCheckBox::clicked, this, [this](bool locked) {
         send("zaurus-battery-door", locked ? "locked" : "unlocked");
     });
+    auto maemoSwitch = [this, root, displayGrid](const QString& label, const char* command, int row) {
+        auto* box = new QCheckBox(label, root);
+        box->setObjectName(command);
+        displayGrid->addWidget(box, row, 0, 1, 3);
+        connect(box, &QCheckBox::clicked, this, [this, command](bool on) { send(command, on ? "on" : "off"); });
+        return box;
+    };
+    maemoCameraOpen = maemoSwitch(tr("Camera open"), "maemo-camera-open", 18);
+    maemoCameraTurn = maemoSwitch(tr("Turn camera"), "maemo-camera-turn", 19);
+    maemoKeyboardLock = maemoSwitch(tr("Keyboard lock"), "maemo-keyboard-lock", 20);
+    maemoFm = button(tr("FM station audio…"), "maemoFm");
+    maemoFmOff = button(tr("Disconnect FM station"), "maemoFmOff");
+    maemoGpsHeading = new QLabel(tr("Serial GPS"), root);
+    maemoGps = button(tr("Manual position…"), "maemoGps");
+    maemoGpsHost = button(tr("Host location"), "maemoGpsHost");
+    maemoGpsOff = button(tr("Off"), "maemoGpsOff");
+    maemoLiveFm = new QLabel(tr("Live FM receiver"), root);
+    maemoUsbHighSpeed = new QLabel(tr("High-speed USB cable"), root);
+    maemoGpsInternal = new QLabel(tr("Internal GPS receiver"), root);
+    n900Cellular = new QLabel(tr("Cellular calls and SMS"), root);
+    n900DspVideo = new QLabel(tr("DSP video"), root);
+    n900TvOut = new QLabel(tr("TV-out"), root);
+    n900Cellular->setToolTip(tr("Maemo runs without a SIM."));
+    maemoLiveFm->setToolTip(tr("Choose a WAV as the FM station source."));
+    maemoUsbHighSpeed->setToolTip(tr("The virtual USB cable runs at full speed."));
+    maemoGpsInternal->setToolTip(tr("Use Serial GPS for virtual fixes."));
+    for (auto* row : {maemoLiveFm, maemoUsbHighSpeed, maemoGpsInternal, n900Cellular, n900DspVideo, n900TvOut}) row->setEnabled(false);
+    for (QWidget* row : std::initializer_list<QWidget*>{
+            maemoFm, maemoFmOff, maemoLiveFm, maemoUsbHighSpeed, maemoGpsInternal, maemoGpsHeading,
+            maemoGpsHost, maemoGps, maemoGpsOff, n900Cellular, n900DspVideo, n900TvOut})
+        connectionsLayout->addWidget(row, 0, Qt::AlignLeft);
+    connect(maemoFm, &QPushButton::clicked, this, [this] {
+        bool ok = false;
+        const auto frequency = QInputDialog::getDouble(this, tr("FM station audio"), tr("Frequency (MHz)"),
+                                                       98.8, 87.5, 108.0, 1, &ok);
+        if (!ok) return;
+        const auto path = QFileDialog::getOpenFileName(this, tr("FM station audio"), {}, tr("WAV audio (*.wav)"));
+        if (!path.isEmpty()) send("maemo-fm", QString::number(qRound(frequency * 1000000)) + " " + path);
+    });
+    connect(maemoFmOff, &QPushButton::clicked, this, [this] { send("maemo-fm", "off"); });
+    auto* maemoGpsd = new GpsdPosition(this);
+    auto* maemoGpsTimer = new QTimer(this);
+    maemoGpsTimer->setInterval(1000);
+    connect(maemoGpsTimer, &QTimer::timeout, this, [this, maemoGpsd] {
+        maemoGpsd->poll();
+        const auto fix = maemoGpsd->fix();
+        client.requestBackground("maemo-location", fix.isEmpty() ? QString("unavailable") : QString("fix ") + fix);
+    });
+    connect(&client, &DesktopClient::finished, this, [maemoGpsTimer, maemoGpsd] {
+        maemoGpsTimer->stop();
+        maemoGpsd->stop();
+    });
+    connect(maemoGps, &QPushButton::clicked, this, [this, maemoGpsTimer, maemoGpsd] {
+        bool accepted = false;
+        const auto position = QInputDialog::getText(this, tr("Serial GPS"), tr("Latitude, longitude"),
+                                                   QLineEdit::Normal, {}, &accepted);
+        if (!accepted) return;
+        auto coordinates = position.split(',');
+        for (auto& coordinate : coordinates) coordinate = coordinate.trimmed();
+        if (send("maemo-location", "manual " + coordinates.join(','))) {
+            maemoGpsTimer->stop();
+            maemoGpsd->stop();
+        }
+    });
+    connect(maemoGpsHost, &QPushButton::clicked, this, [this, maemoGpsTimer] {
+        if (send("maemo-location", "host")) maemoGpsTimer->start();
+    });
+    connect(maemoGpsOff, &QPushButton::clicked, this, [this, maemoGpsTimer, maemoGpsd] {
+        if (send("maemo-location", "off")) {
+            maemoGpsTimer->stop();
+            maemoGpsd->stop();
+        }
+    });
     displayLayout->addStretch();
     connectionsLayout->addWidget(hotSyncButton, 0, Qt::AlignLeft);
     auto* pair = new QPushButton(tr("Pair with another Frond…"), root);
@@ -1613,12 +1697,14 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         connect(saveButton, &QPushButton::clicked, this, [this] { save(); });
     connect(hardReset, &QPushButton::clicked, this, [this] {
         const bool cleanBoot = frondFirmware::isIpaq210(currentDevice());
-        const auto message = cleanBoot ? tr("Start a clean boot? Windows Mobile may erase installed programs and files.")
+        const bool maemo = frondFirmware::isMaemo(currentDevice());
+        const auto message = maemo ? tr("Restart the tablet from power off? Files and settings are kept.")
+                             : cleanBoot ? tr("Start a clean boot? Windows Mobile may erase installed programs and files.")
                              : frondFirmware::isH4350(currentDevice())
                                  ? tr("Clear programs, settings and files in RAM? iPAQ File Store and the SD card are kept.")
                                  : tr("Erase everything on the %1?").arg(deviceLabel());
         QMessageBox box(QMessageBox::Warning, tr("Hard reset"), message, QMessageBox::NoButton, this);
-        auto* erase = box.addButton(cleanBoot ? tr("Clean boot") : tr("Erase"), QMessageBox::DestructiveRole);
+        auto* erase = box.addButton(maemo ? tr("Restart") : cleanBoot ? tr("Clean boot") : tr("Erase"), QMessageBox::DestructiveRole);
         auto* saveFirst = box.addButton(tr("Save first"), QMessageBox::AcceptRole);
         box.setDefaultButton(box.addButton(QMessageBox::Cancel));
         box.exec();
@@ -1749,6 +1835,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
                "On the CLIÉ UX50, UX40, TH55 and VZ90, Page Up and Page Down turn the jog, End presses it, and Home is Back. The UX50 and UX40 take typing from the host keyboard.\n"
                "On the Tapwave Zodiac, the arrow keys push the stick, Enter and F10 press its centre, F1 to F4 are the Action buttons (bottom, right, left, top), F6 is Home, F7 is Function, and F8 and F9 are the left and right triggers.\n"
                "On the HP iPAQ rx1950, F5 is the record button.\n"
+               "On the Nokia 770, Escape is Back, F4 is Menu, F5 is Home, F6 is Full screen, F7 and F8 are Zoom, and F10 is Power.\n"
                "On the Psions, the host keyboard is the device's keyboard, by key position: Alt is Fn, F1 and the Menu key are Menu, Escape is Esc, and Backspace and Delete are Delete.\n"
                "On the Series 5 and Series 5mx family, Insert, Home and Page Up are Record, Play and Stop.\n"
                "On the Geofox One, the number pad is the device's number pad.\n"
@@ -1852,6 +1939,10 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         geofoxModemState.clear();
         zaurusUsbDriveKnown = zaurusUsbDriveAttached = zaurusUsbDriveStartup = false;
         ipaqUsbHostState.clear();
+        for (auto* box : {maemoCameraOpen, maemoCameraTurn, maemoKeyboardLock}) {
+            box->setProperty("maemoStateKnown", false);
+            box->setChecked(false);
+        }
         zaurusSdFamily->setCurrentIndex(-1);
         card2Present = card2Inserted = sd2Known = secondStartPending = firstStartPending = false; cardSlot = 0; startCards.clear(); runningDevice = frondFirmware::Device::tx;
         copyLock.reset(); savingPath.clear();
@@ -2087,7 +2178,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             }
             return;
         }
-        if (command == "ipaq-usb-host" || command == "ipaq-usb-print") {
+        if (command == "ipaq-usb-host" || command == "ipaq-usb-print" || command == "maemo-usb-host") {
             if (ok) ipaqUsbHostState = message;
             else if (!stopping) failure(message);
             refresh();
@@ -2110,6 +2201,19 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             else failure(message);
             refresh();
             if (stopping) save();
+            return;
+        }
+        if (auto* box = maemoSwitchFor(command)) {
+            if (ok) box->setChecked(message == "on");
+            else {
+                box->setProperty("maemoStateKnown", false);
+                refresh();
+                failure(message);
+            }
+            return;
+        }
+        if (command == "maemo-location" || command == "maemo-fm") {
+            if (!ok) failure(message);
             return;
         }
         if (command == "zaurus-lid" || command == "zaurus-battery-door") {
@@ -2985,7 +3089,7 @@ void MainWindow::refresh() {
         audioNote->setVisible(!greyed.isEmpty());
     }
     const auto& jogFrontend = frondFirmware::profile(currentDevice()).frontend;
-    shown(frondSessions::jogControlsShown(jogFrontend), {jogLabel, jogBox});
+    shown(!frondFirmware::isMaemo(currentDevice()) && frondSessions::jogControlsShown(jogFrontend), {jogLabel, jogBox});
     shown(frondSessions::jogLandscapeShown(jogFrontend), {jogLandscapeLabel, jogLandscapeBox});
     fillJogPlacementBox(jogBox, currentDevice());
     shown(true, {speedLabel, speedBox});
@@ -3007,6 +3111,22 @@ void MainWindow::refresh() {
     shown(deviceTypeIsClieRedwood5(int(currentDevice())), {swivelButton});
     swivelButton->setEnabled(enabled);
     psionCaseButton->setEnabled(enabled && !psionCase.isEmpty());
+    const bool n800 = int(currentDevice()) == deviceTypeNokiaN800;
+    const bool n810 = int(currentDevice()) == deviceTypeNokiaN810;
+    const bool n900 = frondFirmware::isNokiaN900(currentDevice());
+    maemoCameraOpen->setText(n900 ? tr("Camera cover open") : tr("Camera open"));
+    shown(n800 || n900, {maemoCameraOpen, maemoFm, maemoFmOff, maemoLiveFm});
+    shown(n800, {maemoCameraTurn});
+    shown(n810, {maemoKeyboardLock, maemoGpsHeading, maemoGps, maemoGpsHost, maemoGpsOff});
+    shown(n810 || n900, {maemoGpsInternal});
+    maemoGpsInternal->setToolTip(n900 ? QString() : tr("Use Serial GPS for virtual fixes."));
+    shown(n900, {n900Cellular, n900DspVideo, n900TvOut});
+    shown(n800 || n810 || n900, {maemoUsbHighSpeed});
+    for (QWidget* row : std::initializer_list<QWidget*>{
+            maemoFm, maemoFmOff, maemoGps, maemoGpsHost, maemoGpsOff})
+        row->setEnabled(enabled);
+    for (auto* box : {maemoCameraOpen, maemoCameraTurn, maemoKeyboardLock})
+        box->setEnabled(enabled && box->property("maemoStateKnown").toBool());
     shown(frondFirmware::isZaurus(currentDevice()), {zaurusLidLabel, zaurusLid, zaurusBatteryDoor});
     zaurusLid->setEnabled(enabled && zaurusLid->currentIndex() >= 0);
     zaurusBatteryDoor->setEnabled(enabled && zaurusLid->currentIndex() >= 0);
@@ -3065,7 +3185,8 @@ void MainWindow::refresh() {
     h4350BatteryDoor->setVisible(h4350);
     h4350BatteryDoor->setEnabled(enabled && !h4350BatteryDoorState.isEmpty());
     h4350BatteryDoor->setChecked(h4350BatteryDoorState == "open");
-    usbLabel->setText(h4350 ? tr("USB ActiveSync") : usbNetwork ? tr("USB") : tr("USB HotSync"));
+    usbLabel->setText(h4350 ? tr("USB ActiveSync") : frondFirmware::isMaemo(currentDevice()) ? tr("USB cable")
+                          : usbNetwork ? tr("USB") : tr("USB HotSync"));
     part(usbLabel, DeviceHardware5::usb, {});
     usb->setItemText(usb->findData("on"), ipaq210 ? tr("ActiveSync cable") : tr("On"));
     // A port field shows only for the mode that uses it.
@@ -3092,7 +3213,7 @@ void MainWindow::refresh() {
     const bool memoryStick = this->memoryStick();
     const bool supported = storageSupported();
     const bool second = secondSlot();
-    storageHeading->setText(second ? tr("Card 1") : memoryStick ? tr("Memory Stick")
+    storageHeading->setText(n810 ? tr("miniSD") : second ? tr("Card 1") : memoryStick ? tr("Memory Stick")
                             : netPad ? tr("MMC") : pcCard ? tr("PC Card") : tr("SD card"));
     panels->setTitle(1, tr("Storage"));
     internalButton->setEnabled(enabled && !internalFiles);
@@ -3106,7 +3227,8 @@ void MainWindow::refresh() {
     appsPanel->setInstallOnly(!guest, x51v || (!guest && traits.cardInstall && !h4350));
     appsPanel->setPackageQueue(zaurus);
     appsPanel->setToolTip(guest || traits.cardInstall || zaurus || sisInstall || folderInstall || x51v
-                             ? QString() : runningRules::notOnDeviceReason());
+                             ? QString() : (n800 || n810) ? tr("Use Diablo’s Application manager.")
+                             : n900 ? tr("Use Fremantle’s Application manager.") : runningRules::notOnDeviceReason());
     zaurusSdFamilyRow->setVisible(zaurus && supported);
     zaurusSdFamily->setEnabled(enabled && !cardInserted && !zaurusSdFamilyState.isEmpty());
     const bool psion = frondFirmware::isPsion(currentDevice());
@@ -3115,16 +3237,19 @@ void MainWindow::refresh() {
     const bool hp = frondFirmware::isHp360lx(currentDevice());
     internalHeading->setVisible(!hp && !ipaq210 &&
                                (!zaurus || frondFirmware::hasZaurusMicrodrive(currentDevice())) && (!psion || sisInstall));
-    internalButton->setVisible(runningRules::internalFiles(currentDevice()));
+    const bool diablo = n800 || n810;
+    internalButton->setVisible(diablo || runningRules::internalFiles(currentDevice()));
+    internalButton->setEnabled(!diablo && enabled && !internalFiles);
+    internalButton->setToolTip(diablo ? tr("Use Diablo’s File Manager.") : QString());
     psionBackupButton->setVisible(sisInstall);
     psionRestoreButton->setVisible(sisInstall);
     psionBackupButton->setEnabled(enabled && !internalFiles && !internalJob.active);
     psionRestoreButton->setEnabled(enabled && !internalFiles && !internalJob.active);
     const bool palmBackups = runningRules::palmBackups(currentDevice());
     for (auto* button : {palmBackupButton, palmRestoreButton}) {
-        button->setVisible(palmBackups || x51v);
+        button->setVisible(diablo || n900 || palmBackups || x51v);
         button->setEnabled(palmBackups && enabled && !internalFiles && !internalJob.active && !palmBackup.active);
-        button->setToolTip(x51v ? tr("Guest backup and restore are unavailable.") : QString());
+        button->setToolTip(x51v ? tr("Guest backup and restore are unavailable.") : diablo ? tr("Use Diablo’s Backup.") : n900 ? tr("Use Fremantle’s Backup.") : QString());
     }
     zaurusUsbDrivePanel->setVisible(zaurus);
     zaurusUsbDrivePanel->setEnabled(enabled);
@@ -3134,12 +3259,20 @@ void MainWindow::refresh() {
     zaurusUsbDriveInsert->setVisible(zaurusUsbDriveKnown && !zaurusUsbDriveAttached);
     zaurusUsbDriveInsert->setEnabled(!zaurusUsbCableAttached);
     zaurusUsbDriveEject->setVisible(zaurusUsbDriveKnown && zaurusUsbDriveAttached);
-    ipaqUsbHostPanel->setVisible(ipaq210);
+    ipaqUsbHostPanel->setVisible(ipaq210 || frondFirmware::runs(currentDevice(), DeviceHardware5::usbHost));
     const auto dock = ipaqUsbHostState.section(' ', 0, 0);
     ipaqUsbHost->setCurrentIndex(ipaqUsbHost->findData(dock));
     ipaqUsbHost->setEnabled(enabled && !dock.isEmpty());
     for (const auto* choice : {"drive", "keyboard", "mouse", "printer"})
         offerMode(ipaqUsbHost, choice, dock == "off" || dock == choice);
+    if (auto* form = qobject_cast<QFormLayout*>(ipaqUsbHostPanel->layout()))
+        if (auto* label = qobject_cast<QLabel*>(form->labelForField(ipaqUsbHost)))
+            label->setText(diablo ? tr("USB host") : tr("USB dock"));
+    if (auto* model = qobject_cast<QStandardItemModel*>(ipaqUsbHost->model())) {
+        auto* printer = model->item(ipaqUsbHost->findData("printer"));
+        printer->setToolTip(diablo ? tr("The stock Diablo kernel has no USB printer driver.") : QString());
+        if (diablo) printer->setEnabled(false);
+    }
     ipaqUsbHostImage->setVisible(dock == "off");
     ipaqUsbHostImage->setEnabled(enabled);
     ipaqUsbHostSave->setVisible(dock == "printer");
@@ -3304,8 +3437,11 @@ void MainWindow::refresh() {
     // Slot 2, as slot 1 above.
     const bool known2 = sd2Known && running && second;
     storage2Heading->setVisible(second);
-    sd2Status->setText(!known2 ? tr("Not known") : !card2Present ? tr("No card") : card2Inserted ? tr("Inserted") : tr("Ejected"));
-    sd2Status->setVisible(second && (!known2 || (card2Present && !card2Inserted)));
+    storage2Heading->setText(n810 ? tr("Internal Storage") : tr("Card 2"));
+    sd2Status->setText(n810 ? tr("2 GB") :
+                      !known2 ? tr("Not known") : !card2Present ? tr("No card") : card2Inserted ? tr("Inserted") : tr("Ejected"));
+    sd2Status->setToolTip(n810 ? tr("Use Diablo’s File Manager.") : QString());
+    sd2Status->setVisible(second && (n810 || !known2 || (card2Present && !card2Inserted)));
     sd2Reinsert->setVisible(second && known2 && card2Present && !card2Inserted);
     sd2Exchange->setVisible(second && known2 && card2Present);
     sd2Eject->setVisible(second && known2 && card2Inserted);
@@ -3338,6 +3474,8 @@ void MainWindow::refresh() {
     sd2Unlink->setEnabled(enabled);
     for (auto* b : {card2Pick, sd2Import, sd2Reinsert, sd2Exchange, sd2Eject, sd2Export, sd2Retry, linked2Insert}) b->setEnabled(enabled && second);
     if (oldPlace(1)) { for (auto* b : {card2Pick, sd2Exchange, sd2Import}) b->setEnabled(false); sd2Unlink->setVisible(false); }
+    if (n810) for (auto* b : {card2Pick, sd2Import, sd2Reinsert, sd2Exchange, sd2Eject, sd2Export,
+                              sd2Retry, linked2Insert, sd2Unlink}) b->hide();
     // frond-68k's stick takes its protection from Cards when it goes in.
     cardReadOnly->setVisible((memoryStick || sdWriteProtection) && supported && known && cardPresent && !m68k);
     cardReadOnly->setEnabled(enabled && protectionKnown && !cardInserted);
@@ -3924,6 +4062,25 @@ void MainWindow::changePhonePower(bool on) {
     });
 }
 
+QCheckBox* MainWindow::maemoSwitchFor(const QString& command) const {
+    if (command == "maemo-camera-open") return maemoCameraOpen;
+    if (command == "maemo-camera-turn") return maemoCameraTurn;
+    if (command == "maemo-keyboard-lock") return maemoKeyboardLock;
+    return nullptr;
+}
+
+void MainWindow::pollMaemoSwitches() {
+    const bool n900 = frondFirmware::isNokiaN900(runningDevice);
+    if (!client.available() || stopping || !(frondFirmware::isNokiaN8x0(runningDevice) || n900)) return;
+    const QStringList commands = n900 ? QStringList{"maemo-camera-open"} : int(runningDevice) == deviceTypeNokiaN800
+        ? QStringList{"maemo-camera-open", "maemo-camera-turn"} : QStringList{"maemo-keyboard-lock"};
+    for (const auto& command : commands) {
+        if (maemoSwitchFor(command)->property("maemoStateKnown").toBool()) continue;
+        client.requestBackground(command);
+        return;
+    }
+}
+
 void MainWindow::pollGamepad() {
     if (!client.running() || stopping || !frondFirmware::profile(runningDevice).frontend.clieGamepad) return;
     client.requestBackground("gamepad-state");
@@ -4374,7 +4531,8 @@ void MainWindow::duplicateSession(const QString& path) {
                 clause->setText(link->isChecked() ? tr("The copy shares %1 with %2.").arg(cardName, info.name)
                                 : copy->isChecked() ? (names.size() > 1 ? tr("The copy gets its own cards, %1.") : tr("The copy gets its own card, %1.")).arg(copyName)
                                                     : frondFirmware::isZaurus(frondFirmware::deviceFromId(info.device))
-                                                        ? tr("The copy has no SD card.") : tr("The copy has no card."));
+                                                        || frondFirmware::isMaemoSlider(frondFirmware::deviceFromId(info.device))
+                                                        ? tr("The copy has no removable card.") : tr("The copy has no card."));
             };
             for (auto* r : {link, copy, none}) connect(r, &QRadioButton::toggled, &dialog, update);
             update();
@@ -4777,7 +4935,7 @@ void MainWindow::openSession(const QString& path, bool launchNow) {
     const auto load = QFileInfo(source).isDir() ? frondSessions::sessionFrondIn(source) : source;
     const auto header = frondSessions::readHeader(load);
     auto device = frondFirmware::deviceFromId(header.device);
-    if (frondFirmware::isZaurus(device) || frondFirmware::isSibo(device)) {
+    if (frondFirmware::isZaurus(device) || frondFirmware::isSibo(device) || frondFirmware::isNokiaN900(device)) {
         if (!source.startsWith(managedRoot + '/')) {
             QString name;
             const auto error = runCardJob(this, tr("Importing the machine…"), [&](const frondSessions::CopyProgress& progress) {
@@ -5082,7 +5240,7 @@ void MainWindow::launch(const QString& target, QStringList arguments, frondFirmw
         arguments << "--psion-model" << (runningPreferences.mako ? "mako" : "revo-plus");
     if (frondFirmware::isGeofox(startDevice) && !runningPreferences.geofoxKeyboard.isEmpty())
         arguments << "--geofox-keyboard" << runningPreferences.geofoxKeyboard;
-    if (frondSessions::jogControlsShown(frondFirmware::profile(startDevice).frontend))
+    if (!frondFirmware::isMaemo(startDevice) && frondSessions::jogControlsShown(frondFirmware::profile(startDevice).frontend))
         arguments << "--jog-controls" << frondSessions::jogControlsName(runningPreferences.jogControls);
     if (frondSessions::jogLandscapeShown(frondFirmware::profile(startDevice).frontend))
         arguments << "--jog-controls-landscape" << frondSessions::jogLandscapeName(runningPreferences.jogLandscape);

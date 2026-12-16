@@ -80,6 +80,7 @@ enum class LinkTarget {
     CallSVC,
     InterpreterFallback,
     FrondPageGuardExit,
+    FrondInstructionLineMiss,
     FrondStoreThunk,
     FrondLoadThunk,
     ExceptionRaised,
@@ -211,6 +212,7 @@ EmittedBlockInfo EmitArm64(oaknut::CodeGenerator& code, IR::Block block, const E
 template<IR::Opcode op>
 void EmitIR(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst);
 void EmitRelocation(oaknut::CodeGenerator& code, EmitContext& ctx, LinkTarget link_target);
+void EmitInstructionLineGuard(oaknut::CodeGenerator& code, EmitContext& ctx, u32 pc);
 void EmitBlockLinkRelocation(oaknut::CodeGenerator& code, EmitContext& ctx, const IR::LocationDescriptor& descriptor, BlockRelocationType type);
 oaknut::Label EmitA32Cond(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Cond cond);
 // Frond: looks up the current location in the fast dispatch table at Xscratch1 and jumps to

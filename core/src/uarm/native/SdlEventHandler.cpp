@@ -1,4 +1,5 @@
 #include "SdlEventHandler.h"
+#include "NokiaN8x0Soc.h"
 #include "DeviceEmulatorKeys.h"
 
 #include <SDL.h>
@@ -259,7 +260,8 @@ void SdlEventHandler::FollowGamepadAttach() {
 }
 
 void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
-    if (soc->GetDeviceType() == deviceTypeIpaq210 && RouteIpaqUsbInput(polled)) return;
+    if ((soc->GetDeviceType() == deviceTypeIpaq210 || deviceTypeIsN8x05(soc->GetDeviceType())) &&
+        RouteIpaqUsbInput(polled)) return;
     SDL_Event event = polled;
     {
         switch (event.type) {
@@ -631,7 +633,8 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
 }
 
 bool SdlEventHandler::RouteIpaqUsbInput(const SDL_Event& event) {
-    auto& dock = static_cast<SocIpaq210*>(soc)->UsbDock();
+    auto& dock = deviceTypeIsN8x05(soc->GetDeviceType()) ? static_cast<NokiaN8x0Soc*>(soc)->UsbHostAccessory()
+                                                       : static_cast<SocIpaq210*>(soc)->UsbDock();
     const auto accessory = dock.AttachedAccessory();
     using Accessory = Pxa270Ohci::Accessory;
     if (accessory == Accessory::keyboard && (event.type == SDL_KEYDOWN || event.type == SDL_KEYUP) &&
@@ -718,6 +721,56 @@ KeyId SdlEventHandler::FallbackKey(const SDL_Keysym& event) const {
     if (event.scancode == SDL_SCANCODE_UNKNOWN && controlView.revo && (osaris || Geofox() || revoHasRecorder(*controlView.revo)))
         if (const auto key = psionControllerKey(event.sym, osaris, Geofox())) return key;
     const auto style = inputControls->style;
+    if (style == DeviceControlStyle::nokiaN900) {
+        static constexpr std::array<SDL_Scancode, 38> keyboard{
+            SDL_SCANCODE_LCTRL, SDL_SCANCODE_Q, SDL_SCANCODE_W, SDL_SCANCODE_E, SDL_SCANCODE_R,
+            SDL_SCANCODE_T, SDL_SCANCODE_Y, SDL_SCANCODE_U, SDL_SCANCODE_I, SDL_SCANCODE_O,
+            SDL_SCANCODE_P, SDL_SCANCODE_COMMA, SDL_SCANCODE_BACKSPACE, SDL_SCANCODE_RALT,
+            SDL_SCANCODE_A, SDL_SCANCODE_S, SDL_SCANCODE_D, SDL_SCANCODE_F, SDL_SCANCODE_G,
+            SDL_SCANCODE_H, SDL_SCANCODE_J, SDL_SCANCODE_K, SDL_SCANCODE_L, SDL_SCANCODE_PERIOD,
+            SDL_SCANCODE_UP, SDL_SCANCODE_RETURN, SDL_SCANCODE_LSHIFT, SDL_SCANCODE_Z, SDL_SCANCODE_X,
+            SDL_SCANCODE_C, SDL_SCANCODE_V, SDL_SCANCODE_B, SDL_SCANCODE_N, SDL_SCANCODE_M,
+            SDL_SCANCODE_SPACE, SDL_SCANCODE_LEFT, SDL_SCANCODE_DOWN, SDL_SCANCODE_RIGHT};
+        if (event.scancode == SDL_SCANCODE_RCTRL) return maemoKey(0);
+        if (event.scancode == SDL_SCANCODE_LALT) return maemoKey(13);
+        if (event.scancode == SDL_SCANCODE_RSHIFT) return maemoKey(26);
+        if (event.scancode == SDL_SCANCODE_KP_ENTER) return maemoKey(25);
+        const auto key = std::find(keyboard.begin(), keyboard.end(), event.scancode);
+        if (key != keyboard.end()) return n900KeyboardKey(int(key - keyboard.begin())).key;
+        if (event.sym == SDLK_F4 || event.sym == SDLK_VOLUMEDOWN) return keyIdHard1;
+        if (event.sym == SDLK_F5 || event.sym == SDLK_VOLUMEUP) return keyIdHard2;
+        if (event.sym == SDLK_F6) return keyIdHard3;
+        if (event.sym == SDLK_F7) return keyIdHard4;
+        if (event.sym == SDLK_F10) return keyIdPower;
+        return keyInvalid;
+    }
+    if (style == DeviceControlStyle::nokiaN810) {
+        static constexpr std::array<SDL_Scancode, 40> keyboard{
+            SDL_SCANCODE_Q, SDL_SCANCODE_W, SDL_SCANCODE_E, SDL_SCANCODE_R, SDL_SCANCODE_T,
+            SDL_SCANCODE_Y, SDL_SCANCODE_U, SDL_SCANCODE_I, SDL_SCANCODE_O, SDL_SCANCODE_P,
+            SDL_SCANCODE_BACKSPACE, SDL_SCANCODE_A, SDL_SCANCODE_S, SDL_SCANCODE_D, SDL_SCANCODE_F,
+            SDL_SCANCODE_G, SDL_SCANCODE_H, SDL_SCANCODE_J, SDL_SCANCODE_K, SDL_SCANCODE_L,
+            SDL_SCANCODE_COMMA, SDL_SCANCODE_RETURN, SDL_SCANCODE_Z, SDL_SCANCODE_X, SDL_SCANCODE_C,
+            SDL_SCANCODE_V, SDL_SCANCODE_B, SDL_SCANCODE_N, SDL_SCANCODE_M, SDL_SCANCODE_SEMICOLON,
+            SDL_SCANCODE_MINUS, SDL_SCANCODE_EQUALS, SDL_SCANCODE_LALT, SDL_SCANCODE_LSHIFT,
+            SDL_SCANCODE_RALT, SDL_SCANCODE_SPACE, SDL_SCANCODE_APOSTROPHE, SDL_SCANCODE_PERIOD,
+            SDL_SCANCODE_LCTRL, SDL_SCANCODE_RSHIFT};
+        const auto key = std::find(keyboard.begin(), keyboard.end(), event.scancode);
+        if (key != keyboard.end()) return maemoKey(int(key - keyboard.begin()));
+    }
+    if (maemoStyle(style) && event.scancode != SDL_SCANCODE_UNKNOWN) {
+        switch (event.sym) {
+            case SDLK_F1: case SDLK_F2: case SDLK_F3: return keyInvalid;
+            case SDLK_F4: return keyIdHard1;
+            case SDLK_F5: return keyIdHome;
+            case SDLK_F6: return keyIdHard2;
+            case SDLK_F7: return keyIdHard3;
+            case SDLK_F8: return keyIdHard4;
+            case SDLK_F10: return keyIdPower;
+            case SDLK_ESCAPE: return keyIdBack;
+            default: break;
+        }
+    }
     if (style == DeviceControlStyle::ux50 || style == DeviceControlStyle::ux40 ||
         style == DeviceControlStyle::th55 || style == DeviceControlStyle::vz90) {
         switch (event.sym) {
@@ -1089,8 +1142,9 @@ void SdlEventHandler::ReleaseInputs(bool keepTimedHolds) {
     ReleaseFingers();
     ReleasePointer();
     soc->ReleaseKeyboard();
-    if (soc->GetDeviceType() == deviceTypeIpaq210) {
-        auto& dock = static_cast<SocIpaq210*>(soc)->UsbDock();
+    if (soc->GetDeviceType() == deviceTypeIpaq210 || deviceTypeIsN8x05(soc->GetDeviceType())) {
+        auto& dock = deviceTypeIsN8x05(soc->GetDeviceType()) ? static_cast<NokiaN8x0Soc*>(soc)->UsbHostAccessory()
+                                                       : static_cast<SocIpaq210*>(soc)->UsbDock();
         dock.ReleaseKeyboard();
         if (usbMouseButtons) dock.Mouse(0, 0, 0);
         usbMouseButtons = 0;

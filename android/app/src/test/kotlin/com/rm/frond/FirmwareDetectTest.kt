@@ -14,6 +14,102 @@ import java.io.RandomAccessFile
 
 class FirmwareDetectTest {
 
+    @Test fun nokia770TakesOnePreparedNandImage() {
+        val device = checkNotNull(Device.byId("nokia-770"))
+        val flash = tmp.newFile("nokia-nand.bin")
+        RandomAccessFile(flash, "rw").use { image ->
+            image.setLength(2112L * 65536)
+            image.seek(64L * 2112)
+            image.writeBytes("ConF")
+            image.seek(64L * 2112 + 8)
+            image.writeBytes("product")
+            image.seek(64L * 2112 + 36)
+            image.writeBytes("SU-18")
+            image.seek(256L * 2112 + 36)
+            image.writeInt(Integer.reverseBytes(0x016f2818))
+            image.writeInt(0)
+            image.writeInt(Integer.reverseBytes(1 shl 20))
+        }
+        assertEquals(device, Firmware.detect(flash))
+        assertNull(Firmware.check(device, flash, null))
+        assertNotNull(Firmware.check(device, flash, flash))
+        assertEquals("mmc", device.storageSlot)
+        assertTrue(CardChoices.fits(device, "mmc", 64))
+        assertTrue(CardChoices.mmcImageFits(512L shl 20, listOf(device)))
+        assertFalse(CardChoices.fits(device, "sd", 64))
+        RandomAccessFile(flash, "rw").use { it.setLength(flash.length() - 1) }
+        assertNotNull(Firmware.check(device, flash, null))
+    }
+
+    @Test fun nokiaN8x0PreparedImagesMatchTheirSpecificDevice() {
+        val n800 = checkNotNull(Device.byId("nokia-n800"))
+        val n810 = checkNotNull(Device.byId("nokia-n810"))
+        val image = tmp.newFile("onenand.bin")
+        RandomAccessFile(image, "rw").use { flash ->
+            flash.setLength(2112L * 131072)
+            flash.seek(64L * 2112)
+            flash.writeBytes("ConF")
+            flash.seek(64L * 2112 + 8)
+            flash.writeBytes("product")
+            flash.seek(64L * 2112 + 36)
+            flash.writeBytes("RX-34")
+            flash.seek(256L * 2112 + 36)
+            flash.writeInt(Integer.reverseBytes(0x016f2818))
+            flash.writeInt(0)
+            flash.writeInt(Integer.reverseBytes(1 shl 20))
+        }
+        assertEquals(n800, Firmware.detect(image))
+        assertNull(Firmware.check(n800, image, null))
+        assertNotNull(Firmware.check(n810, image, null))
+        RandomAccessFile(image, "rw").use { flash ->
+            flash.seek(64L * 2112 + 36)
+            flash.writeBytes("RX-44")
+        }
+        assertEquals(n810, Firmware.detect(image))
+        assertNull(Firmware.check(n810, image, null))
+        assertNotNull(Firmware.check(n800, image, null))
+        assertNotNull(Firmware.check(n810, image, image))
+        for (device in listOf(n800, n810)) {
+            assertEquals(2, device.storageSlots.size)
+            assertEquals(Engine.FAST, device.defaultEngine)
+            assertFalse(device.palmOs)
+            assertTrue(device.hardResetWorks)
+            for (capability in listOf(Device.NETWORK, Device.USB, Device.USB_HOST, Device.BLUETOOTH, Device.CAMERA, Device.MICROPHONE)) {
+                assertTrue(device.runs(capability))
+            }
+        }
+    }
+
+    @Test fun nokiaN900RequiresAnImportedMachine() {
+        val n900 = checkNotNull(Device.byId("nokia-n900"))
+        val image = tmp.newFile("rx51-onenand.bin")
+        RandomAccessFile(image, "rw").use { flash ->
+            flash.setLength(2112L * 131072)
+            flash.seek(64L * 2112)
+            flash.writeBytes("ConF")
+            flash.seek(64L * 2112 + 8)
+            flash.writeBytes("product")
+            flash.seek(64L * 2112 + 36)
+            flash.writeBytes("RX-51")
+            flash.seek(384L * 2112 + 36)
+            flash.writeInt(Integer.reverseBytes(0x016f2818))
+            flash.writeInt(0)
+            flash.writeInt(Integer.reverseBytes(1 shl 20))
+        }
+        assertEquals(n900, Firmware.detect(image))
+        assertTrue(Firmware.check(n900, image, null)?.contains("--prepare-n900") == true)
+        assertEquals(2, n900.storageSlots.size)
+        assertTrue(n900.maemoInternalStorage)
+        assertTrue(n900.hardResetWorks)
+        assertTrue(n900.keyboardChoice)
+        assertEquals(Engine.EXACT, n900.defaultEngine)
+        RandomAccessFile(image, "rw").use { flash ->
+            flash.seek(384L * 2112 + 36)
+            flash.writeInt(0)
+        }
+        assertNull(Firmware.detect(image))
+    }
+
     @Test fun treoStockUpdatersProduceUsablePairs() {
         val directory = System.getenv("TREO650_UPDATERS")
         assumeTrue("Set TREO650_UPDATERS for the two stock Treo updater fixtures.", !directory.isNullOrEmpty())

@@ -1,0 +1,217 @@
+#ifndef FROND_OMAP1710_MMC_H
+#define FROND_OMAP1710_MMC_H
+
+#include <algorithm>
+#include <array>
+#include <cstdlib>
+#include <cstdint>
+
+#include "LegacyCardGeometry.h"
+#include "omap1_peripherals.h"
+#include "sdcard.h"
+#include "vSD.h"
+
+class Omap1710Mmc {
+   public:
+    static constexpr uint32_t base = 0xfffb7c00, dataAddress = base + 0x20;
+    static constexpr unsigned irq = 74, dmaTx = 54, dmaRx = 55;
+
+    Omap1710Mmc() = default;
+    Omap1710Mmc(const Omap1710Mmc&) = delete;
+    Omap1710Mmc& operator=(const Omap1710Mmc&) = delete;
+
+    bool mount(bool locked) {
+        const auto sectors = sdCardSectorCount();
+        uint32_t multiplier, size;
+        if (!legacyCardLayout(sectors, multiplier, size)) return false;
+        if (!card) card = vsdInit(sdCardRead, sdCardWrite, sectors, true);
+        if (!card) return false;
+        vsdSetLegacyMmc(card, true);
+        vsdReset(card, sectors);
+        vsdSetWriteProtect(card, locked);
+        epoch = sdCardEpoch();
+        remainingBlocks = 0;
+        return true;
+    }
+
+    void unmount() {
+        if (remainingBlocks) finish(dataTimeout);
+        std::free(card);
+        card = nullptr;
+    }
+
+    ~Omap1710Mmc() { std::free(card); }
+
+    void setWriteProtect(bool enabled) { if (card) vsdSetWriteProtect(card, enabled); }
+
+    bool present() const { return externalSlot ? slotCard != nullptr : card && epoch == sdCardEpoch(); }
+
+    void selectCard(VSD* selected, bool on) {
+        if (remainingBlocks && (selected != slotCard || !on)) finish(dataTimeout);
+        externalSlot = true;
+        slotCard = selected;
+        powered = on;
+    }
+    bool irqPending() const { return status() & regs[5]; }
+
+    void power(bool on) {
+        const bool available = present();
+        if (remainingBlocks && (!on || !available)) finish(dataTimeout);
+        if (on == powered) return;
+        powered = on;
+        if (!on && available) vsdPowerOff(activeCard());
+    }
+
+    unsigned clocksPerWord() const {
+        // 252 MHz CPU, 48 MHz MMC source and 16 data bits per word.
+        return std::max<unsigned>(1, regs[3] & 0xff) * (regs[3] & 0x8000 ? 21 : 84);
+    }
+
+    uint64_t transferClocks(unsigned words, unsigned cpuHz, unsigned sourceHz) const {
+        const unsigned width = regs[3] & 0x8000 ? 4 : 1;
+        const unsigned divider = std::max<unsigned>(1, regs[3] & 0xff);
+        const uint64_t clocks = uint64_t(words) * divider * (16 / width) * cpuHz;
+        return (clocks + sourceHz - 1) / sourceHz;
+    }
+
+    bool dmaReady(bool write) const {
+        return remainingBlocks && writing == write && present() && powered &&
+               (regs[11] & (write ? dmaWrite : dmaRead));
+    }
+
+    bool data(bool write, uint32_t& value) {
+        if (!remainingBlocks || write != writing) return false;
+        if (!present() || !powered) {
+            finish(dataTimeout);
+            return false;
+        }
+        if (!cursor && !write && vsdDataXferBlockFromCard(activeCard(), block.data(), blockLength) != SdDataOk) {
+            finish(dataTimeout);
+            return false;
+        }
+        if (!write) value = 0;
+        for (unsigned i = 0; i < 2 && cursor < blockLength; ++i) {
+            if (write) block[cursor] = value >> (i * 8);
+            else value |= uint32_t(block[cursor]) << (i * 8);
+            ++cursor;
+        }
+        if (cursor == blockLength) {
+            if (write && vsdDataXferBlockToCard(activeCard(), block.data(), blockLength) != SdDataOk) {
+                finish(dataTimeout);
+                return false;
+            }
+            cursor = 0;
+            if (!--remainingBlocks) finish(endData);
+        }
+        return true;
+    }
+
+    bool access(unsigned offset, unsigned size, bool write, uint32_t& value) {
+        if ((offset & 3) || size != 2 || offset >= regs.size() * 4) return false;
+        switch (offset / 4) {
+            case 0:
+                if (write) command(value);
+                else value = regs[0];
+                return true;
+            case 4:
+                if (write) regs[4] &= ~value;
+                else value = status();
+                return true;
+            case 8:
+                if (!data(write, value) && !write) value = 0;
+                return true;
+            case 15:
+                if (!write) value = 0x20;
+                return true;
+            case 25:
+                if (write && (value & 2)) {
+                    regs.fill(0);
+                    remainingBlocks = 0;
+                    if (present()) vsdStopTransfer(activeCard());
+                }
+                return omap1::readWrite(regs[25], write, value);
+            case 26:
+                if (!write) value = 1;
+                return true;
+            default:
+                return omap1::readWrite(regs[offset / 4], write, value);
+        }
+    }
+
+   private:
+    friend struct Omap1710SnapshotCodec;
+    friend struct Omap2420SnapshotCodec;
+
+    static constexpr uint16_t endCommand = 1, endData = 1 << 3, endBusy = 1 << 4,
+                              dataTimeout = 1 << 5, commandTimeout = 1 << 7, fifoFull = 1 << 10,
+                              fifoEmpty = 1 << 11, ocrBusy = 1 << 12, cardError = 1 << 14;
+    static constexpr unsigned dmaRead = 1 << 15, dmaWrite = 1 << 7;
+
+    VSD* card = nullptr;
+    VSD* slotCard = nullptr;
+    bool externalSlot = false;
+    VSD* activeCard() const { return externalSlot ? slotCard : card; }
+    uint64_t epoch = 0;
+    bool powered = false, writing = false;
+    unsigned remainingBlocks = 0, blockLength = 0, cursor = 0;
+    std::array<uint8_t, 2048> block{};
+    std::array<uint16_t, 27> regs{};
+
+    unsigned status() const {
+        unsigned result = regs[4];
+        if (remainingBlocks && !writing && !(regs[11] & dmaRead)) result |= fifoFull;
+        if (remainingBlocks && writing && !(regs[11] & dmaWrite)) result |= fifoEmpty;
+        return result;
+    }
+
+    void finish(uint16_t event) {
+        remainingBlocks = 0;
+        regs[4] |= event;
+    }
+
+    void command(uint16_t value) {
+        const unsigned opcode = value & 63;
+        const unsigned response = (value >> 8) & 7;
+        const unsigned commandType = (value >> 12) & 3;
+        regs[0] = value;
+        std::fill_n(regs.begin() + 16, 8, 0);
+        // INIT asks the controller to transmit idle clocks and completes without a card response.
+        if (value & (1u << 7)) {
+            regs[4] |= endCommand;
+            return;
+        }
+        if (!present() || !powered) {
+            regs[4] |= response ? commandTimeout : endCommand;
+            return;
+        }
+        uint8_t reply[17]{};
+        const uint32_t arg = regs[1] | (uint32_t(regs[2]) << 16);
+        const auto type = vsdCommand(activeCard(), opcode, arg, reply);
+        if (response && type == SdReplyNone) {
+            regs[4] |= commandTimeout;
+            return;
+        }
+        regs[4] |= endCommand;
+        if (type == SdReply136bits) {
+            for (unsigned i = 0; i < 8; ++i)
+                regs[23 - i] = (reply[1 + 2 * i] << 8) | reply[2 + 2 * i];
+        } else if (type != SdReplyNone) {
+            regs[23] = (reply[1] << 8) | reply[2];
+            regs[22] = (reply[3] << 8) | reply[4];
+            if (type == SdReply48bitsAndBusy) regs[4] |= endBusy;
+            if (response == 3 && (reply[1] & 0x80)) regs[4] |= ocrBusy;
+        }
+        if (opcode == 0 || opcode == 12) remainingBlocks = 0;
+        if (commandType != 3) return;
+        if (vsdWriteRejected(opcode, reply)) {
+            finish(cardError);
+            return;
+        }
+        blockLength = (regs[9] & 0x7ff) + 1;
+        remainingBlocks = (regs[10] & 0x7ff) + 1;
+        writing = !(value & (1 << 15));
+        cursor = 0;
+    }
+};
+
+#endif

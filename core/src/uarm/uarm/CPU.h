@@ -13,7 +13,7 @@
 #include "pace_patch.h"
 
 struct ArmCpu;
-enum class ArmCpuModel { armv5te, arm920t, arm710t, arm7100, sa1100, pxa310, arm925t, arm926ejs };
+enum class ArmCpuModel { armv5te, arm920t, arm710t, arm7100, sa1100, pxa310, arm925t, arm926ejs, arm1136jfs, cortexA8 };
 
 constexpr uint32_t arm7100CpuId = 0x41047100;
 constexpr uint32_t sa1100CpuId = 0x4401a11b;
@@ -30,6 +30,9 @@ void cpuSetEarlyAudioHook(ArmCpu*, EarlyAudioHook, void*, uint32_t readySite, ui
 #define ARM_SR_C 0x20000000UL
 #define ARM_SR_V 0x10000000UL
 #define ARM_SR_Q 0x08000000UL
+#define ARM_SR_GE 0x000F0000UL
+#define ARM_SR_E 0x00000200UL
+#define ARM_SR_A 0x00000100UL
 #define ARM_SR_I 0x00000080UL
 #define ARM_SR_F 0x00000040UL
 #define ARM_SR_T 0x00000020UL
@@ -78,15 +81,21 @@ void cpuSetEarlyAudioHook(ArmCpu*, EarlyAudioHook, void*, uint32_t readySite, ui
 // ARM925T uses the regular MMU with ARMv4T decode.
 #define ARM_MEMORY_SYSTEM_ARM925T 4
 #define ARM_MEMORY_SYSTEM_ARM926EJS 5
+constexpr bool cpuModelIsArmV6OrA8(ArmCpuModel model) {
+    return model == ArmCpuModel::arm1136jfs || model == ArmCpuModel::cortexA8;
+}
+
+#define ARM_MEMORY_SYSTEM_ARM1136JFS 6
 // The memory system an interpreter kind uses.
 constexpr int armMemorySystemOf(int kind) {
     return kind >= ARM_MEMORY_SYSTEM_ARM920T ? ARM_MEMORY_SYSTEM_MMU : kind;
 }
 constexpr bool armKindIsArm920(int kind) { return kind == ARM_MEMORY_SYSTEM_ARM920T; }
 constexpr bool armKindIsArm926(int kind) { return kind == ARM_MEMORY_SYSTEM_ARM926EJS; }
+constexpr bool armKindIsArm1136(int kind) { return kind == ARM_MEMORY_SYSTEM_ARM1136JFS; }
 constexpr bool armKindIsArm710(int kind) { return kind == ARM_MEMORY_SYSTEM_ARM710T; }
 // ARMv4T decode: no v5 instructions, and no interworking on loads to the PC.
-constexpr bool armKindIsV4T(int kind) { return kind >= ARM_MEMORY_SYSTEM_ARM920T && kind != ARM_MEMORY_SYSTEM_ARM926EJS; }
+constexpr bool armKindIsV4T(int kind) { return kind >= ARM_MEMORY_SYSTEM_ARM920T && kind <= ARM_MEMORY_SYSTEM_ARM925T; }
 
 typedef bool (*ArmCoprocRegXferF)(struct ArmCpu *cpu, void *userData, bool two /* MCR2/MRC2 ? */,
                                   bool MRC, uint8_t op1, uint8_t Rx, uint8_t CRn, uint8_t CRm,
@@ -177,11 +186,22 @@ uint32_t cpuArm920RunExact(ArmCpu*, uint32_t budget, uint32_t count, const uint3
 uint32_t cpuArm926RunExact(ArmCpu*, uint32_t budget, uint32_t count, const uint32_t* stops, uint32_t stopCount,
                            uint32_t rangeStart, uint32_t rangeEnd, ArmExactCheck check, void* context,
                            ArmExactRun* run);
+// Exact run without PC stops or per-instruction observer state. Instruction and clock progress stay visible to MMIO.
+uint32_t cpuArm926RunExactCount(ArmCpu*, uint32_t budget, ArmExactCheck check, void* context, uint32_t& executed,
+                              uint32_t delayPc = UINT32_MAX, uint32_t blankCheckPc = UINT32_MAX);
 // Fast uses the same progress and stops, with ARMv5TE blocks from hot cached code.
 bool cpuArm926SetJit(ArmCpu*, bool);
+bool cpuArm926SetJit(ArmCpu*, bool, bool blocks);
+uint32_t cpuArm926RunBlocks(ArmCpu*, uint32_t budget);
 uint32_t cpuArm926RunFast(ArmCpu*, uint32_t budget, uint32_t count, const uint32_t* stops, uint32_t stopCount,
                           uint32_t rangeStart, uint32_t rangeEnd, ArmExactCheck check, void* context,
                           ArmExactRun* run);
+// Complete taken stock DMA cache-maintenance passes, with one instruction per clock.
+uint32_t cpuArm926RunDmaCacheLoop(ArmCpu*, uint32_t budget, bool clean);
+uint32_t cpuArm926RunBoardFast(ArmCpu*, uint32_t budget, ArmExactCheck check, void* context, ArmExactRun* run,
+                               uint32_t delayPc, uint32_t blankCheckPc);
+uint32_t cpuArm926RunBoardFastCount(ArmCpu*, uint32_t budget, ArmExactCheck check, void* context,
+                                   uint32_t& executed, uint32_t delayPc, uint32_t blankCheckPc);
 // Where the CPU keeps what a machine's step reads every instruction, for reads without a call. The pointers hold
 // for the CPU's life once CP15 is set up.
 struct ArmCpuStepView {
@@ -217,6 +237,18 @@ void cpuWriteProtectHost(struct ArmCpu *cpu, const uint8_t *host, uint32_t size)
 // FROND_JIT=1 or 0 in the environment overrides it. Returns false if Fast isn't built in.
 bool cpuSetFastEngine(bool fast);
 bool cpuArm925EnableJit(ArmCpu* cpu);
+bool cpuCortexA8SetJit(ArmCpu* cpu, bool on);
+void cpuCortexA8SetDelayFold(ArmCpu* cpu, bool on);
+uint64_t cpuCortexA8FoldedDelayClocks(const ArmCpu* cpu);
+bool cpuArm1136SetJit(ArmCpu* cpu, bool on);
+void cpuArm1136SetExactOptimisations(ArmCpu* cpu, bool on);
+// The board supplies the secure firmware service reached by a privileged SMC.
+using CortexA8SecureCall = bool (*)(void* context, ArmCpu* cpu, uint8_t immediate);
+void cpuSetCortexA8SecureCall(ArmCpu* cpu, CortexA8SecureCall call, void* context);
+void cpuCortexA8InvalidateInstructionLine(ArmCpu* cpu, uint32_t address);
+uint8_t cpuCortexA8MaintainDataCache(ArmCpu* cpu, uint32_t operand, bool bySetWay, bool clean, bool invalidate);
+// Whole taken SUBS/BHI passes at the board's delay address, or zero on a miss.
+uint32_t cpuArm1136SkipDelay(ArmCpu* cpu, uint32_t delayPc, uint32_t budget);
 // Fast engine's compiles for CPUs made from now on: sync waits for each where it was asked
 // for, so runs repeat exactly (tests and replays); otherwise they run on a thread of their
 // own. FROND_JIT_SYNC=1 or 0 overrides it.

@@ -209,6 +209,8 @@ class MainWindow : public QMainWindow {
     void afterCradle();
     void showCradle(const QString& state);
     void pollGamepad();
+    QCheckBox* maemoSwitchFor(const QString& command) const;
+    void pollMaemoSwitches();
     void gamepadReply(const QString& message);
     void setBarShown(bool shown);
     // Full screen: the Palm fills the screen, the bar and an open panel float over it.
@@ -451,6 +453,10 @@ class MainWindow : public QMainWindow {
     QLabel* zaurusLidLabel{nullptr};
     QComboBox* zaurusLid{nullptr};
     QCheckBox* zaurusBatteryDoor{nullptr};
+    QCheckBox *maemoCameraOpen{}, *maemoCameraTurn{}, *maemoKeyboardLock{};
+    QPushButton *maemoFm{}, *maemoGps{}, *maemoGpsHost{}, *maemoGpsOff{}, *maemoFmOff{};
+    QLabel *maemoLiveFm{}, *maemoUsbHighSpeed{}, *maemoGpsInternal{}, *maemoGpsHeading{};
+    QLabel *n900Cellular{}, *n900DspVideo{}, *n900TvOut{};
     QCheckBox* h4350BatteryDoor{};
     QString h4350BatteryDoorState;
     QCheckBox* zaurusRemoteToggle{};

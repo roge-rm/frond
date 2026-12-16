@@ -585,8 +585,43 @@ class RunningModel(
         }
     }
 
-    internal val springboardGps = if (device.springboard && link != null)
-        SpringboardLocation(activity.applicationContext, activity.lifecycleScope, link) else null
+    internal val springboardGps = if ((device.springboard || device.id == "nokia-n810") && link != null)
+        SpringboardLocation(activity.applicationContext, activity.lifecycleScope, link,
+            if (device.id == "nokia-n810") "maemo-location" else "springboard-location") else null
+
+    private var maemoSwitches by mutableStateOf<Map<String, Boolean>>(emptyMap())
+    fun maemoSwitch(command: String): Boolean? = maemoSwitches[command]
+
+    suspend fun readMaemoSwitch(command: String) {
+        val l = link ?: return
+        val reply = withContext(Dispatchers.IO) { l.request(command, timeoutSeconds = 5) }
+        if (reply.ok) maemoSwitches = maemoSwitches + (command to (reply.message == "on"))
+    }
+
+    fun setMaemoSwitch(command: String, on: Boolean) = device("Changing switch", "Couldn't change the switch", false) { l ->
+        val result = l.request(command, if (on) "on" else "off", timeoutSeconds = 5)
+        if (!result.ok) result.message else {
+            activity.runOnUiThread { maemoSwitches = maemoSwitches + (command to (result.message == "on")) }
+            null
+        }
+    }
+
+    fun setMaemoFm(hz: Int, uri: Uri?) = device("Changing FM station", "Couldn't use the FM station", false) { l ->
+        if (uri == null) {
+            val result = l.request("maemo-fm", "off", timeoutSeconds = 5)
+            if (result.ok) null else result.message
+        } else {
+            val file = File.createTempFile("maemo-fm-", ".wav", activity.cacheDir)
+            try {
+                val input = activity.contentResolver.openInputStream(uri) ?: return@device "Couldn't read the WAV file."
+                input.use { bytes -> file.outputStream().use { bytes.copyTo(it) } }
+                val result = l.request("maemo-fm", "$hz ${file.path}", timeoutSeconds = 10)
+                if (result.ok) null else result.message
+            } finally {
+                file.delete()
+            }
+        }
+    }
 
     fun setGpsForeground(foreground: Boolean) {
         springboardGps?.setForeground(foreground)
@@ -1833,7 +1868,11 @@ class RunningModel(
 
     var ipaqUsbDock by mutableStateOf<String?>(null)
         private set
-    private val usbHostCommand get() = if (device.ipaq210) "ipaq-usb-host" else "zaurus-usb-host"
+    private val usbHostCommand get() = when {
+        device.ipaq210 -> "ipaq-usb-host"
+        device.nokiaN8x0 -> "maemo-usb-host"
+        else -> "zaurus-usb-host"
+    }
     private var ipaqPrintFile by mutableStateOf<File?>(null)
     val ipaqPrintReady get() = ipaqPrintFile != null ||
         (ipaqUsbDock?.substringAfter(" bytes=", "0")?.toLongOrNull() ?: 0) > 0
@@ -1841,7 +1880,7 @@ class RunningModel(
     @Volatile private var usbCopyInput: java.io.InputStream? = null
 
     private fun showUsbHost(reply: ControlLink.Reply) {
-        if (device.ipaq210) {
+        if (device.ipaq210 || device.nokiaN8x0) {
             if (reply.ok) ipaqUsbDock = reply.message
             else if (reply.code == "timeout" || reply.code == "closed") ipaqUsbDock = null
             return
@@ -1856,18 +1895,20 @@ class RunningModel(
 
     fun readUsbHost() {
         val l = link ?: return
-        if ((!device.zaurus && !device.ipaq210) || waitingForGdb) return
+        if ((!device.zaurus && !device.ipaq210 && !device.nokiaN8x0) || waitingForGdb) return
         activity.lifecycleScope.launch {
             showUsbHost(withContext(Dispatchers.IO) { l.request(usbHostCommand, timeoutSeconds = 5) })
         }
     }
 
-    fun changeIpaqUsbDock(choice: String) =
-        device("Changing USB dock", "Couldn't change the USB dock", false) { l ->
+    fun changeIpaqUsbDock(choice: String) {
+        val port = if (device.nokiaN8x0) "USB host" else "USB dock"
+        device("Changing $port", "Couldn't change the $port", false) { l ->
             val reply = l.request(usbHostCommand, choice, timeoutSeconds = 5)
             activity.runOnUiThread { showUsbHost(reply) }
             if (reply.ok) null else reply.message
         }
+    }
 
     fun saveIpaqPrint(uri: Uri) {
         val held = ipaqPrintFile

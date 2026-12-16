@@ -112,10 +112,25 @@ target_include_directories(frondcommon PUBLIC "${COMMON}" "${COMMON}/zip")
 target_compile_definitions(frondcommon PUBLIC _FILE_OFFSET_BITS=64)
 target_compile_options(frondcommon PRIVATE -O2 -g -Wno-unused-parameter)
 
-add_library(frondcore STATIC ${uarm_c} ${uarm_cxx})
+set(maemo_board "${UARM}/uarm/soc_OMAP1710.cpp" "${UARM}/uarm/soc_OMAP2420.cpp")
+add_library(frondcore STATIC ${uarm_c} ${uarm_cxx} ${maemo_board} "${UARM}/uarm/omap2420_display.cpp"
+    "${UARM}/uarm/soc_OMAP3430.cpp" "${UARM}/maemo-gpu/host.cpp")
+target_link_libraries(frondcore PRIVATE EGL GLESv2)
 target_include_directories(frondcore PUBLIC
     "${UARM}/uarm" "${UARM}" "${FROND_CORE}/src/argparse" "${FROND_CORE}/src/sh3" "${FROND_CORE}/src/v30")
 target_link_libraries(frondcore PUBLIC frondcommon)
+# Audio decoders and the iLBC encoder for the Nokia 770 DSP.
+set(maemo_codecs "${FROND_MAEMO_CODECS_ROOT}/${ANDROID_ABI}/install")
+set_source_files_properties(${maemo_board} PROPERTIES
+    INCLUDE_DIRECTORIES "${maemo_codecs}/include"
+    COMPILE_DEFINITIONS "FROND_MAEMO_FFMPEG;FROND_MAEMO_ILBC;FROND_MAEMO_FAAD")
+target_link_libraries(frondcore PRIVATE
+    "${maemo_codecs}/lib/libavcodec.a" "${maemo_codecs}/lib/libavutil.a"
+    "${maemo_codecs}/lib/libilbc.a" "${maemo_codecs}/lib/libfaad.a" m)
+# The codec archives are internal. FFmpeg's assembly binds its tables locally.
+target_link_options(frondcore INTERFACE
+    "LINKER:--exclude-libs=libavcodec.a" "LINKER:--exclude-libs=libavutil.a"
+    "LINKER:--exclude-libs=libilbc.a" "LINKER:--exclude-libs=libfaad.a")
 set(network "${FROND_NETWORK_ROOT}/${ANDROID_ABI}/install")
 add_library(slirp STATIC IMPORTED)
 set_target_properties(slirp PROPERTIES
@@ -250,6 +265,20 @@ if(FROND_JIT_DIFFERENTIAL AND TARGET dynarmic)
     target_compile_definitions(clie-boot-probe PRIVATE SDL_MAIN_HANDLED)
     target_compile_options(clie-boot-probe PRIVATE -O2 -g)
     target_link_libraries(clie-boot-probe PRIVATE frondcore SDL2 SDL2_image log z)
+    add_executable(nokia-770-boot-probe "${FROND_DEV}/tools/nokia-770-boot-probe.cpp")
+    target_compile_options(nokia-770-boot-probe PRIVATE -O2 -g)
+    target_link_libraries(nokia-770-boot-probe PRIVATE frondcore log z)
+    add_executable(nokia-n8x0-boot-probe "${FROND_DEV}/tools/nokia-n8x0-boot-probe.cpp")
+    target_compile_options(nokia-n8x0-boot-probe PRIVATE -O2 -g)
+    target_link_libraries(nokia-n8x0-boot-probe PRIVATE frondcore log z)
+    add_executable(nokia-n900-boot-probe "${FROND_DEV}/tools/nokia-n900-boot-probe.cpp")
+    target_compile_options(nokia-n900-boot-probe PRIVATE -O2 -g)
+    target_link_libraries(nokia-n900-boot-probe PRIVATE frondcore log z EGL GLESv2)
+    add_executable(cortex-a8-exact "${FROND_DEV}/tests/cortex-a8-exact.cpp")
+    target_compile_features(cortex-a8-exact PRIVATE cxx_std_20)
+    target_compile_definitions(cortex-a8-exact PRIVATE FROND_VFP_TEST_DYNARMIC)
+    target_compile_options(cortex-a8-exact PRIVATE -O2 -g -UNDEBUG -Wno-macro-redefined)
+    target_link_libraries(cortex-a8-exact PRIVATE frondcore dynarmic log)
 endif()
 
 # Cloudpilot's 68k core for DragonBall devices, in its own libmain68k.so and never in libmain.so, as

@@ -6,6 +6,8 @@
 #include <optional>
 #include <string>
 
+#include "GpsPosition.h"
+
 class SpringboardGps {
    public:
     bool SetPosition(const std::string& position);
@@ -76,13 +78,8 @@ class SpringboardGps {
     bool DataReady() const { return nextByte < ready; }
     std::string Sentences(uint64_t second) const;
 
-    struct Coordinates {
-        // Ten-millionths of a degree.
-        int32_t latitude, longitude;
-    };
-    static std::optional<Coordinates> ParsePosition(const std::string& position);
-    Coordinates manualPosition{481173000, 115166667};
-    std::optional<Coordinates> hostPosition;
+    frondGps::Coordinates manualPosition{481173000, 115166667};
+    std::optional<frondGps::Coordinates> hostPosition;
     bool useHost{};
     std::string data, command;
     size_t nextByte{}, ready{};

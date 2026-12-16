@@ -284,6 +284,8 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
                                  : treo ? tr("Firmware updater (ZIP or EXE)")
                                  : frondFirmware::isTungstenSlider(selected) ? tr("Split ROM ZIP")
                                  : frondFirmware::isH4350(selected) ? tr("DiskOnChip image")
+                                 : frondFirmware::isNokiaN900(selected) ? tr("Prepared machine")
+                                 : frondFirmware::isNokiaN8x0(selected) ? tr("OneNAND image (onenand.bin)")
                                  : bootNand ? tr("NAND image")
                                  : psionPro ? tr("Bootloader image (v1.09)")
                                  : netBook ? tr("Boot flash (v011)")
@@ -401,7 +403,7 @@ void FirmwareDialog::fillCards() {
     if (!cards[0]) return;
     auto selected = frondFirmware::deviceFromId(device->currentData().toString());
     if (selected == Device::automatic) selected = frondFirmware::detectPicked(nor->text());
-    const bool two = frondCards::secondSlot(selected);
+    const bool two = frondCards::slotsOf(selected) > 1;
     QList<frondCards::Entry> drawer;
     if (two)
         for (const auto& e : frondCards::entries(frondCards::libraryFor(sessions)))
@@ -1911,8 +1913,9 @@ void MachineSettings::setDevice(Device device) {
                                          frondFirmware::isGeofox(device)));
     psionModelLabel->setVisible(revoPlus);
     psionModel->setVisible(revoPlus);
-    jogControlsLabel->setVisible(frondSessions::jogControlsShown(frontend));
-    jogControls->setVisible(frondSessions::jogControlsShown(frontend));
+    const bool jogShown = !frondFirmware::isMaemo(device) && frondSessions::jogControlsShown(frontend);
+    jogControlsLabel->setVisible(jogShown);
+    jogControls->setVisible(jogShown);
     jogLandscapeLabel->setVisible(frondSessions::jogLandscapeShown(frontend));
     jogLandscape->setVisible(frondSessions::jogLandscapeShown(frontend));
     fillJogPlacementBox(jogControls, device);

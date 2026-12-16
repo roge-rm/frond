@@ -3167,6 +3167,39 @@ mz_bool mz_zip_reader_is_file_a_directory(mz_zip_archive *pZip, mz_uint file_ind
     return MZ_FALSE;
 }
 
+static mz_bool mz_zip_reader_read_zip64_fields(mz_zip_archive *pZip, const mz_uint8 *p,
+                                               mz_zip_archive_file_stat *pStat) {
+    const mz_uint name_size = MZ_READ_LE16(p + MZ_ZIP_CDH_FILENAME_LEN_OFS);
+    mz_uint remaining = MZ_READ_LE16(p + MZ_ZIP_CDH_EXTRA_LEN_OFS);
+    const mz_uint8 *field = p + MZ_ZIP_CENTRAL_DIR_HEADER_SIZE + name_size;
+    mz_uint64 *const values[] = {&pStat->m_uncomp_size, &pStat->m_comp_size, &pStat->m_local_header_ofs};
+    // ZIP64 carries only the fields with saturated 32-bit values, in central-directory order.
+    while (remaining >= 4) {
+        const mz_uint id = MZ_READ_LE16(field);
+        mz_uint size = MZ_READ_LE16(field + 2);
+        if (size > remaining - 4) break;
+        if (id == MZ_ZIP64_EXTENDED_INFORMATION_FIELD_HEADER_ID) {
+            field += 4;
+            for (unsigned i = 0; i < sizeof(values) / sizeof(values[0]); ++i) {
+                if (*values[i] != MZ_UINT32_MAX) continue;
+                if (size < 8) return mz_zip_set_error(pZip, MZ_ZIP_INVALID_HEADER_OR_CORRUPTED);
+                *values[i] = MZ_READ_LE64(field);
+                field += 8;
+                size -= 8;
+            }
+            if (pStat->m_local_header_ofs > pZip->m_archive_size ||
+                pZip->m_archive_size - pStat->m_local_header_ofs < MZ_ZIP_LOCAL_DIR_HEADER_SIZE ||
+                pStat->m_comp_size >
+                    pZip->m_archive_size - pStat->m_local_header_ofs - MZ_ZIP_LOCAL_DIR_HEADER_SIZE)
+                return mz_zip_set_error(pZip, MZ_ZIP_INVALID_HEADER_OR_CORRUPTED);
+            return MZ_TRUE;
+        }
+        field += 4 + size;
+        remaining -= 4 + size;
+    }
+    return mz_zip_set_error(pZip, MZ_ZIP_INVALID_HEADER_OR_CORRUPTED);
+}
+
 mz_bool mz_zip_reader_file_stat(mz_zip_archive *pZip, mz_uint file_index,
                                 mz_zip_archive_file_stat *pStat) {
     mz_uint n;
@@ -3191,6 +3224,9 @@ mz_bool mz_zip_reader_file_stat(mz_zip_archive *pZip, mz_uint file_index,
     pStat->m_internal_attr = MZ_READ_LE16(p + MZ_ZIP_CDH_INTERNAL_ATTR_OFS);
     pStat->m_external_attr = MZ_READ_LE32(p + MZ_ZIP_CDH_EXTERNAL_ATTR_OFS);
     pStat->m_local_header_ofs = MZ_READ_LE32(p + MZ_ZIP_CDH_LOCAL_HEADER_OFS);
+    if ((pStat->m_uncomp_size == MZ_UINT32_MAX || pStat->m_comp_size == MZ_UINT32_MAX ||
+         pStat->m_local_header_ofs == MZ_UINT32_MAX) &&
+        !mz_zip_reader_read_zip64_fields(pZip, p, pStat)) return MZ_FALSE;
 
     // Copy as much of the filename and comment as possible.
     n = MZ_READ_LE16(p + MZ_ZIP_CDH_FILENAME_LEN_OFS);

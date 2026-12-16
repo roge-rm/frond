@@ -185,6 +185,7 @@ protected:
         void* call_svc;
         void* interpreter_fallback;
         void* frond_page_guard_exit;
+        void* frond_instruction_line_miss;
         void* frond_store_thunk = nullptr;
         void* frond_load_thunk = nullptr;
         void* exception_raised;

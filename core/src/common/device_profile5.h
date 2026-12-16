@@ -20,18 +20,18 @@ enum class DisplayMode {
     mode_240x400 = 21, mode_480x800 = 22, mode_800x480 = 23, mode_480x854 = 24, mode_640x480 = 25
 };
 
-enum class DeviceCohort5 { txNand, e2Nand, patchedE2, paravirtual, zire72Nor, tg50Nor, reserved, ez68k, vz68k, zodiacNor, rx1950Nand, spitzNand, epoc, zire31Nor, z22Nand, hplxRom, treoDiskOnChip, siboRom, deviceEmulator, h4350DiskOnChip, ipaq210Nand, tungstenTNor, clieHhe, sz68k, aximX51vDiskOnChip };
+enum class DeviceCohort5 { txNand, e2Nand, patchedE2, paravirtual, zire72Nor, tg50Nor, reserved, ez68k, vz68k, zodiacNor, rx1950Nand, spitzNand, epoc, zire31Nor, z22Nand, hplxRom, treoDiskOnChip, siboRom, deviceEmulator, h4350DiskOnChip, ipaq210Nand, tungstenTNor, clieHhe, sz68k, aximX51vDiskOnChip, nokia770Nand, nokiaN8x0OneNand, nokiaN900OneNand };
 enum class DeviceSupport5 { txDesktop, e2Desktop, zire72Desktop, inheritedUnverified, staged, reserved, experimentalDesktop, deviceEmulatorDesktop, desktop };
 // How a device is told from its firmware: the card header's company and HAL IDs, the NOR size, or a
 // big-endian 68k card header, an EPOC ROM image, a NAND boot header or an HP LX Windows CE ROM.
-enum class DeviceDetect5 { cardHeader, norSize, none, romHeader68k, epocRom, nandBoot, hplxRom, treoUpdater, siboRom, deviceEmulator, h4350Updater, ipaq210Update, clieHheSplit, aximX51vDisk };
+enum class DeviceDetect5 { cardHeader, norSize, none, romHeader68k, epocRom, nandBoot, hplxRom, treoUpdater, siboRom, deviceEmulator, h4350Updater, ipaq210Update, clieHheSplit, aximX51vDisk, nokia770Nand, nokiaN8x0OneNand, nokiaN900OneNand };
 // Which board model runs it. ez328, vz328 and sz328 run in frond-68k, the others in frond. imx1Zodiac is the
 // guarded i.MX1 machine behind SocIMX1, s3c2442Rx1950 the S3C2442 machine behind SocS3C2442, windermereRevo
 // the Windermere machine behind SocRevo.
 enum class DeviceBoard5 { pxa255E2, pxa270Tx, pxa270Zire72, paravirtual, none, pxa250SonyTG50, ez328, vz328, imx1Zodiac,
                           s3c2442Rx1950, pxa270Spitz, windermereRevo, pxa255Zire31, s3c2410Z22, sh7707HpLx, eigerSeries5, eigerOsaris, eigerGeofox,
                           pxa270Treo650, siboAsic9, s3c2410DeviceEmulator, pxa255H4350, pxa310Ipaq210, sa1100Series7,
-                          sa1110NetPad, omap1510TungstenT, sonyHhe, sz328, pxa270AximX51v };
+                          sa1110NetPad, omap1510TungstenT, sonyHhe, sz328, pxa270AximX51v, omap1710Nokia770, omap2420NokiaN8x0, omap3430NokiaN900 };
 // Which button bar and silkscreen art a device gets (native/DeviceControls.h draws them).
 enum class DeviceArt { none, tx, e2, zire72, m515, iiix, tg50, zodiac, hpIpaq210, hpIpaqRx1950, hpIpaqH4350,
                        m125, iiie, iiixe, v, vx, m100, m105, m500, c500, iiic, m505, m130, m520, t415, iii,
@@ -102,9 +102,9 @@ struct DeviceFrontend5 {
 };
 
 // The picker's groups, in the order it lists them. psion isn't listed until a Psion is offered.
-enum class DeviceGroup5 { none, palmOs5, palmClassic, sonyClie, tapwave, hp, alphaSmart, ibm, sharp, psion, microsoft, handspring, dell };
+enum class DeviceGroup5 { none, palmOs5, palmClassic, sonyClie, tapwave, hp, alphaSmart, ibm, sharp, psion, microsoft, handspring, dell, nokia };
 inline constexpr DeviceGroup5 deviceGroups5[] = {DeviceGroup5::palmOs5, DeviceGroup5::palmClassic, DeviceGroup5::handspring, DeviceGroup5::sonyClie,
-    DeviceGroup5::tapwave, DeviceGroup5::dell, DeviceGroup5::hp, DeviceGroup5::alphaSmart, DeviceGroup5::ibm, DeviceGroup5::sharp, DeviceGroup5::psion, DeviceGroup5::microsoft};
+    DeviceGroup5::tapwave, DeviceGroup5::dell, DeviceGroup5::hp, DeviceGroup5::alphaSmart, DeviceGroup5::ibm, DeviceGroup5::sharp, DeviceGroup5::psion, DeviceGroup5::microsoft, DeviceGroup5::nokia};
 inline constexpr const char* deviceGroupName5(DeviceGroup5 group) {
     switch (group) {
         case DeviceGroup5::palmOs5: return "Palm OS 5";
@@ -119,6 +119,7 @@ inline constexpr const char* deviceGroupName5(DeviceGroup5 group) {
         case DeviceGroup5::sharp: return "Sharp";
         case DeviceGroup5::psion: return "Psion";
         case DeviceGroup5::microsoft: return "Microsoft";
+        case DeviceGroup5::nokia: return "Nokia";
         case DeviceGroup5::none: break;
     }
     return "";
@@ -175,6 +176,10 @@ inline constexpr size_t treo650IplBytes5 = 2048;
 inline constexpr size_t treo650DiskOnChipBytes5 = 528u * 131072;
 inline constexpr size_t h4350DiskOnChipBytes5 = 1056u * 32768;
 inline constexpr size_t palmZ22NandBytes5 = 34603008;
+inline constexpr size_t nokia770NandBytes5 = 2112u * 65536;
+inline constexpr size_t nokiaN8x0OneNandBytes5 = 2112u * 131072;
+inline constexpr size_t nokiaN900OneNandBytes5 = 2112u * 131072;
+inline constexpr uint64_t nokiaN900EmmcBytes5 = 32000000000ull;
 inline constexpr size_t psionSeries5RomBytes5 = 6u << 20;
 inline constexpr size_t hp360lxNorBytes5 = 0x9086a8;
 
@@ -951,6 +956,56 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {true, "", 240, 320, 0, 106, "Calendar|Contacts|Inbox|Wireless",
       "app1|app2|app3|app4|up|down|left|right|centre|power", -1, -1, -1, -1, false, true},
      0, 0, 296352000},
+    {deviceTypeNokia770, "nokia-770", "Nokia 770", DeviceGroup5::nokia, 200511,
+     DeviceCohort5::nokia770Nand, DeviceSupport5::experimentalDesktop,
+     DeviceDetect5::nokia770Nand, 0, 0, DeviceBoard5::omap1710Nokia770, DeviceArt::nokia770,
+     {.network = true, .keyboard = false, .serial = false, .usb = true, .fastAudio = false,
+      .infrared = false, .bluetooth = true, .sound = true, .microphone = true, .wifiOnlyNetwork = true},
+     0, nokia770NandBytes5, 64u << 20, 64u << 20, DisplayMode::mode_800x480, 1u << 23, false,
+     DeviceNorLayout5::any, 0, 0, false, 8u << 20, 1ull << 30,
+     {.available = true, .setup = "nokia-770", .width = 800, .height = 480,
+      .appNames = "Menu|Full screen|Zoom in|Zoom out",
+      .buttons = "up|down|left|right|select|back|app1|app2|app3|app4|home|power",
+      .launcher = "nokia-770", .storageSlot = DeviceStorageSlot5::mmc, .sideTabWidth = 182},
+     0, 0, 252000000},
+    {deviceTypeNokiaN800, "nokia-n800", "Nokia N800", DeviceGroup5::nokia, 200701,
+     DeviceCohort5::nokiaN8x0OneNand, DeviceSupport5::desktop,
+     DeviceDetect5::nokiaN8x0OneNand, 0, 0, DeviceBoard5::omap2420NokiaN8x0, DeviceArt::nokiaN800,
+     {.network = true, .keyboard = false, .serial = false, .usb = true, .fastAudio = false,
+      .infrared = false, .bluetooth = true, .sound = true, .microphone = true, .wifiOnlyNetwork = true},
+     0, nokiaN8x0OneNandBytes5, 128u << 20, 128u << 20, DisplayMode::mode_800x480, 1u << 23, false,
+     DeviceNorLayout5::any, 0, 0, false, 8u << 20, 32ull << 30,
+     {.available = true, .setup = "nokia-n800", .width = 800, .height = 480,
+      .appNames = "Menu|Full screen|Zoom in|Zoom out",
+      .buttons = "up|down|left|right|select|back|app1|app2|app3|app4|home|power",
+      .sdSlot = true, .camera = true, .launcher = "nokia-n800", .storageSlot = DeviceStorageSlot5::sd,
+      .sideTabWidth = 182},
+     0, 0, 330000000},
+    {deviceTypeNokiaN810, "nokia-n810", "Nokia N810", DeviceGroup5::nokia, 200711,
+     DeviceCohort5::nokiaN8x0OneNand, DeviceSupport5::desktop,
+     DeviceDetect5::nokiaN8x0OneNand, 0, 0, DeviceBoard5::omap2420NokiaN8x0, DeviceArt::nokiaN810,
+     {.network = true, .keyboard = true, .serial = false, .usb = true, .fastAudio = false,
+      .infrared = false, .bluetooth = true, .sound = true, .microphone = true, .wifiOnlyNetwork = true},
+     0, nokiaN8x0OneNandBytes5, 128u << 20, 128u << 20, DisplayMode::mode_800x480, 1u << 23, false,
+     DeviceNorLayout5::any, 0, 0, false, 8u << 20, 32ull << 30,
+     {.available = true, .setup = "nokia-n810", .width = 800, .height = 480,
+      .appNames = "Menu|Full screen|Zoom in|Zoom out",
+      .buttons = "up|down|left|right|select|back|app1|app2|app3|app4|home|power",
+      .sdSlot = true, .camera = true, .launcher = "nokia-n810", .storageSlot = DeviceStorageSlot5::sd,
+      .sideTabWidth = 70},
+     0, 0, 330000000},
+    {deviceTypeNokiaN900, "nokia-n900", "Nokia N900", DeviceGroup5::nokia, 200911,
+     DeviceCohort5::nokiaN900OneNand, DeviceSupport5::desktop,
+     DeviceDetect5::nokiaN900OneNand, 0, 0, DeviceBoard5::omap3430NokiaN900, DeviceArt::nokiaN900,
+     {.network = true, .keyboard = true, .usb = true,
+      .bluetooth = true, .sound = true, .microphone = true, .wifiOnlyNetwork = true},
+     0, nokiaN900OneNandBytes5, 256u << 20, 256u << 20, DisplayMode::mode_800x480, 1u << 23, false,
+     DeviceNorLayout5::any, 0, 0, false, 32u << 20, 32ull << 30,
+     {.available = true, .setup = "nokia-n900", .width = 800, .height = 480,
+      .appNames = "Volume down|Volume up|Camera focus|Shutter",
+      .buttons = "up|down|left|right|app1|app2|app3|app4|power",
+      .sdSlot = true, .camera = true, .launcher = "nokia-n900", .storageSlot = DeviceStorageSlot5::sd},
+     0, 0, 500000000},
     {deviceTypeSpitz, "sharp-zaurus-sl-c3000", "Sharp Zaurus SL-C3000", DeviceGroup5::sharp, 200411,
      DeviceCohort5::spitzNand, DeviceSupport5::experimentalDesktop, DeviceDetect5::none, 0, 0,
      DeviceBoard5::pxa270Spitz, DeviceArt::none, {true, true, false, true, false, true, false, true, true, false, false, true},
@@ -1253,7 +1308,8 @@ inline bool deviceTypeIsPsionEpoc5(int32_t deviceType) {
 // A drawn keyboard, keypad or slider that can be closed in the display settings.
 inline bool deviceKeyboardChoice5(int32_t deviceType) {
     return deviceTypeIsTungstenSlider5(deviceType) || deviceType == deviceTypeTG50 || deviceTypeIsClieUx5(deviceType) ||
-           deviceType == deviceTypeTreo650 || deviceType == deviceTypeH4350 ||
+           deviceType == deviceTypeTreo650 || deviceType == deviceTypeH4350 || deviceType == deviceTypeNokiaN810 ||
+           deviceType == deviceTypeNokiaN900 ||
            deviceType == deviceTypeHp360lx || deviceType == deviceTypeMicrosoftDeviceEmulator ||
            (deviceTypeIsPsionEpoc5(deviceType) && deviceType != deviceTypePsionNetPad) || deviceTypeIsSibo5(deviceType);
 }
@@ -1917,14 +1973,17 @@ inline bool deviceProfileRunnerEligible5(int32_t deviceType) {
            profile->board != DeviceBoard5::pxa270Spitz && !deviceTypeIsPsionEpoc5(deviceType) &&
            profile->board != DeviceBoard5::sh7707HpLx && profile->board != DeviceBoard5::siboAsic9 &&
            profile->board != DeviceBoard5::s3c2410DeviceEmulator && profile->board != DeviceBoard5::pxa310Ipaq210 &&
-           profile->board != DeviceBoard5::sonyHhe && profile->board != DeviceBoard5::pxa270AximX51v;
+           profile->board != DeviceBoard5::sonyHhe && profile->board != DeviceBoard5::pxa270AximX51v && profile->board != DeviceBoard5::omap1710Nokia770 &&
+           profile->board != DeviceBoard5::omap2420NokiaN8x0 && profile->board != DeviceBoard5::omap3430NokiaN900;
 }
 
 // The OS a device runs, from its board. Palm OS guest services (installing, the application list, hard reset)
 // only exist on Palm OS.
 enum class DeviceOs5 { palmOs, windowsCe, linuxOs, epoc };
 inline DeviceOs5 deviceProfileOs5(const DeviceProfile5& profile) {
-    if (profile.board == DeviceBoard5::pxa270Spitz) return DeviceOs5::linuxOs;
+    if (profile.board == DeviceBoard5::pxa270Spitz || profile.board == DeviceBoard5::omap1710Nokia770 ||
+        profile.board == DeviceBoard5::omap2420NokiaN8x0 || profile.board == DeviceBoard5::omap3430NokiaN900)
+        return DeviceOs5::linuxOs;
     if (deviceTypeIsPsionEpoc5(profile.deviceType) || deviceTypeIsSibo5(profile.deviceType)) return DeviceOs5::epoc;
     if (profile.board == DeviceBoard5::pxa310Ipaq210 || profile.board == DeviceBoard5::s3c2442Rx1950 ||
         profile.board == DeviceBoard5::sh7707HpLx || profile.board == DeviceBoard5::s3c2410DeviceEmulator ||
@@ -2048,18 +2107,19 @@ inline uint64_t deviceProfileSupportedHardware5(const DeviceProfile5& p) {
     const bool hhe = p.board == DeviceBoard5::sonyHhe;
     const bool x51v = p.board == DeviceBoard5::pxa270AximX51v;
     const bool hheMedia = hhe && p.deviceType != deviceTypeClieTH55;
-    return bit(hhe || x51v, DeviceHardware5::display) | bit(hhe || x51v, DeviceHardware5::touch) |
-           bit((hhe && p.deviceType != deviceTypeClieVZ90) || x51v, DeviceHardware5::backlight) |
-           bit(hhe || x51v, DeviceHardware5::buttons) | bit(hhe, DeviceHardware5::jogDial) |
-           bit((hhe || deviceTypeIsClieRedwood5(p.deviceType) || p.deviceType == deviceTypePalmTungstenW) &&
+    const bool maemo = deviceTypeIsMaemo5(p.deviceType);
+    return bit(hhe || x51v || maemo, DeviceHardware5::display) | bit(hhe || x51v || maemo, DeviceHardware5::touch) |
+           bit((hhe && p.deviceType != deviceTypeClieVZ90) || x51v || maemo, DeviceHardware5::backlight) |
+           bit(hhe || x51v || maemo, DeviceHardware5::buttons) | bit(hhe, DeviceHardware5::jogDial) |
+           bit((hhe || deviceTypeIsClieRedwood5(p.deviceType) || p.deviceType == deviceTypePalmTungstenW ||
+                (p.deviceType == deviceTypeNokiaN810 || p.deviceType == deviceTypeNokiaN900)) &&
                caps.keyboard,
                DeviceHardware5::builtInKeyboard) |
            bit(p.frontend.holdSupported, DeviceHardware5::holdSwitch) |
            bit(hhe && p.frontend.memoryStick, DeviceHardware5::memoryStick) |
-           bit(hheMedia, DeviceHardware5::internalMedia) |
-           bit((hhe || x51v || p.deviceType == deviceTypeLegendP168) && caps.sound, DeviceHardware5::speaker) |
-           bit(hhe || x51v, DeviceHardware5::headphones) |
-           bit(hhe || x51v, DeviceHardware5::battery) | bit((hhe || x51v) && caps.ledColours, DeviceHardware5::indicators) |
+           bit(hheMedia || maemo, DeviceHardware5::internalMedia) |
+           bit((hhe || x51v || maemo || p.deviceType == deviceTypeLegendP168) && caps.sound, DeviceHardware5::speaker) | bit(hhe || x51v || maemo, DeviceHardware5::headphones) |
+           bit(hhe || x51v || maemo, DeviceHardware5::battery) | bit((hhe || x51v) && caps.ledColours, DeviceHardware5::indicators) |
            bit((caps.network || deviceProfileHasPalmSdioWifi5(p.deviceType)) && !deviceTypeIsZaurus5(p.deviceType),
                DeviceHardware5::network) |
            // The Dana and the Treos have their own keyboards.
@@ -2076,7 +2136,7 @@ inline uint64_t deviceProfileSupportedHardware5(const DeviceProfile5& p) {
            bit(x51v || p.deviceType == deviceTypeIpaq210 || p.deviceType == deviceTypeClieVZ90 ||
                p.deviceType == deviceTypeTrgPro || p.deviceType == deviceTypeHandEra330,
                DeviceHardware5::compactFlash) |
-           bit(p.deviceType == deviceTypeIpaq210, DeviceHardware5::usbHost) |
+           bit(p.deviceType == deviceTypeIpaq210 || deviceTypeIsN8x05(p.deviceType), DeviceHardware5::usbHost) |
            bit(deviceTypeIsTreoPhone5(p.deviceType), DeviceHardware5::lid) |
            bit(deviceTypeIsTreoPhone5(p.deviceType), DeviceHardware5::callAudio);
 }
@@ -2273,13 +2333,14 @@ struct DeviceCardSlotInfo5 {
 };
 inline unsigned deviceProfileCardSlotCount5(const DeviceProfile5& p) {
     return deviceTypeIsDana5(p.deviceType) || p.board == DeviceBoard5::imx1Zodiac ||
-        p.deviceType == deviceTypeHandEra330 ? 2 :
+        p.deviceType == deviceTypeHandEra330 || deviceTypeIsN8x05(p.deviceType) || p.deviceType == deviceTypeNokiaN900 ? 2 :
         deviceProfileStorageSlot5(p) == DeviceStorageSlot5::none ? 0 : 1;
 }
 inline bool deviceProfileCardSlot5(const DeviceProfile5& p, unsigned index, DeviceCardSlotInfo5& out) {
     if (index >= deviceProfileCardSlotCount5(p)) return false;
-    const auto kind = index == 1 && p.deviceType == deviceTypeHandEra330
-        ? DeviceStorageSlot5::pcCard : deviceProfileStorageSlot5(p);
+    auto kind = deviceProfileStorageSlot5(p);
+    if (index == 1 && p.deviceType == deviceTypeHandEra330) kind = DeviceStorageSlot5::pcCard;
+    if (index == 1 && (p.deviceType == deviceTypeNokiaN810 || p.deviceType == deviceTypeNokiaN900)) kind = DeviceStorageSlot5::mmc;
     out = {kind == DeviceStorageSlot5::memoryStick ? DeviceCardSlot5::memoryStick :
            index ? DeviceCardSlot5::sd2 : DeviceCardSlot5::sd0, index + 1, kind};
     return true;
@@ -2318,7 +2379,11 @@ inline bool deviceProfileCardRule5(const DeviceProfile5& p, DeviceCardSlot5 slot
     } else if (info.kind == DeviceStorageSlot5::pcCard && family == DeviceCardFamily5::ata) {
         rule = {p.sdMin, p.deviceType == deviceTypeHandEra330 ? 512ull << 20 : p.sdMax};
     } else if (info.kind == DeviceStorageSlot5::mmc && family == DeviceCardFamily5::legacyMmc) {
-        rule = {p.sdMin, p.sdMax, nullptr, 0, true};
+        if (p.deviceType == deviceTypeNokiaN900 && slot == DeviceCardSlot5::sd2)
+            rule = {nokiaN900EmmcBytes5, nokiaN900EmmcBytes5, nullptr, 0, false};
+        else if (p.deviceType == deviceTypeNokiaN810 && slot == DeviceCardSlot5::sd2)
+            rule = {2ull << 30, 2ull << 30};
+        else rule = {p.sdMin, p.sdMax, nullptr, 0, true};
     } else if (info.kind == DeviceStorageSlot5::sd && deviceProfileLinkedCards5(p) && family == DeviceCardFamily5::legacyMmc) {
         rule = {danaMmcSizes5[0], danaMmcSizes5[3], danaMmcSizes5, 4};
     } else return false;

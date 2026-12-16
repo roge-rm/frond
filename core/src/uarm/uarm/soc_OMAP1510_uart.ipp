@@ -1,4 +1,6 @@
 struct OmapUart {
+    explicit OmapUart(uint32_t frequency) : cpuFrequency(frequency) {}
+
     struct Fifo {
         std::array<uint8_t, 64> bytes{};
         uint8_t head = 0, count = 0;
@@ -37,6 +39,7 @@ struct OmapUart {
     frondIr::Bytes irEncoded;
     bool irEof = false, irEofPending = false, irLastRead = false, sirStarted = false;
     uint64_t txAt = 0, rxAt = 0;
+    uint32_t cpuFrequency;
     frondIr::SirUnwrapper wire;
 
     bool sir() const { return (registers[8] & 7) == 1; }
@@ -57,7 +60,7 @@ struct OmapUart {
     uint64_t byteCycles(unsigned speed) const {
         const unsigned lcr = registers[3];
         const unsigned bits = sir() ? 10 : 7 + (lcr & 3) + bool(lcr & 4) + bool(lcr & 8);
-        return (uint64_t(Omap1510::cpuHz) * bits + speed - 1) / speed;
+        return (uint64_t(cpuFrequency) * bits + speed - 1) / speed;
     }
 
     unsigned capacity() const { return fifoControl & 1 ? 64 : 1; }

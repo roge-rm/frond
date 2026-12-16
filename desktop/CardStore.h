@@ -125,7 +125,13 @@ struct Slot {
     QString card, link, name;  // ids, empty for null
     bool swap{false};          // the slot changed since the last save
 };
+inline bool internalSlot(const QString& machineDir, int n) {
+    return n == 1 && frondFirmware::isMaemoSlider(frondFirmware::deviceFromId(
+        frondSessions::readHeader(frondSessions::sessionFrondIn(machineDir)).device));
+}
+
 inline Slot readSlot(const QString& machineDir, int n = 0) {
+    if (internalSlot(machineDir, n)) return {};
     Slot slot;
     QFile file(machineDir + '/' + slotFile(n));
     if (!file.open(QIODevice::ReadOnly)) return slot;
@@ -135,6 +141,7 @@ inline Slot readSlot(const QString& machineDir, int n = 0) {
     return slot;
 }
 inline bool writeSlot(const QString& machineDir, const Slot& slot, int n = 0) {
+    if (internalSlot(machineDir, n)) return false;
     auto value = [](const QString& s) { return s.isEmpty() ? QJsonValue() : QJsonValue(s); };
     QJsonObject o{{"version", 1}, {"card", value(slot.card)}, {"link", value(slot.link)}, {"name", value(slot.name)}, {"swap", slot.swap}};
     QSaveFile file(machineDir + '/' + slotFile(n));
@@ -153,7 +160,8 @@ inline QByteArray newIdentity() {
 
 // The card file in a machine folder's slot n, or empty.
 inline QString cardFileIn(const QString& dir, int n = 0) {
-    if (n) return QFileInfo(dir + "/sd2.frondsd").isFile() ? QStringLiteral("sd2.frondsd") : QString();
+    if (n) return !internalSlot(dir, n) && QFileInfo(dir + "/sd2.frondsd").isFile()
+        ? QStringLiteral("sd2.frondsd") : QString();
     for (const auto& name : cardFiles)
         if (QFileInfo(dir + '/' + name).isFile()) return name;
     return {};
@@ -525,6 +533,8 @@ inline QString toMachine(const QString& library, const QString& id, const QStrin
     if (!readCard(entryDir(library, id), &card)) return QStringLiteral("Couldn't find that card.");
     const auto machine = frondSessions::describe(dir);
     const auto& machineProfile = frondFirmware::profile(frondFirmware::deviceFromId(machine.device));
+    if (n == 1 && frondFirmware::isMaemoSlider(static_cast<frondFirmware::Device>(machineProfile.deviceType)))
+        return QStringLiteral("The N810’s internal storage stays in the machine.");
     const bool pcSlot = fixedCardType(machineProfile, n) == "pc-card";
     if (pcSlot && card.kind == "sd" && card.type == "sd" && machine.saved) {
         const auto descriptors = descriptorsOf(machine.path);
@@ -724,6 +734,10 @@ inline void reconcileLocked(const QString& sessions, const QString& held = {}) {
         // A v6 card is inside the .frond until its first run. frond-68k saves link card files.
         if (version < 7 && !linkedSession(m.frond)) continue;
         for (int n = 0; n < slotCount; ++n) {
+            if (n == 1 && frondFirmware::isMaemoSlider(device)) {
+                if (QFileInfo(m.dir + "/sd2.frondsd").isFile()) QFile::remove(m.dir + "/slot2.json");
+                continue;
+            }
             auto slot = readSlot(m.dir, n);
             const auto file = cardFileIn(m.dir, n);
             auto* e = find(slot.card);
@@ -1208,9 +1222,11 @@ inline QString cardSizeText(const Card& card) {
 inline bool secondSlot(frondFirmware::Device device) {
     return device != frondFirmware::Device::automatic && deviceProfileCardSlotCount5(frondFirmware::profile(device)) > 1;
 }
-inline int slotsOf(frondFirmware::Device device) { return secondSlot(device) ? 2 : 1; }
+inline int slotsOf(frondFirmware::Device device) {
+    return !frondFirmware::isMaemoSlider(device) && secondSlot(device) ? 2 : 1;
+}
 inline bool deviceTakesKind(frondFirmware::Device device, const QString& kind, int n = 0) {
-    if (device == frondFirmware::Device::automatic) return false;
+    if (device == frondFirmware::Device::automatic || n >= slotsOf(device)) return false;
     if (frondFirmware::runs68k(device)) {
         const auto& p = frondFirmware::profile(device);
         if (deviceProfileLinkedStick5(p)) return kind == "ms" && !n;
@@ -1219,12 +1235,12 @@ inline bool deviceTakesKind(frondFirmware::Device device, const QString& kind, i
         if (slot.kind == DeviceStorageSlot5::pcCard) return kind == "pc-card";
         return slot.kind == DeviceStorageSlot5::sd && (kind == "sd" || kind == "mmc");
     }
-    if (int(device) == deviceTypePsionNetPad) return kind == "mmc" && n == 0;
+    const auto& p = frondFirmware::profile(device);
+    const auto slot = deviceProfileStorageSlot5(p);
+    if (slot == DeviceStorageSlot5::mmc) return kind == "mmc" && n == 0;
     if (deviceTypeIsPsionThera5(int(device))) return kind == "pc-card" && n == 0;
     if (kind == "mmc" || kind == "pc-card") return false;
     if (n && (!secondSlot(device) || kind != "sd")) return false;
-    const auto& p = frondFirmware::profile(device);
-    const auto slot = deviceProfileStorageSlot5(p);
     if (kind == "sd") return slot == DeviceStorageSlot5::sd && p.frontend.sdSlot;
     if (slot != DeviceStorageSlot5::memoryStick || !p.frontend.memoryStick) return false;
     return kind == "ms" ? p.msSizes != 0 : p.msProMaxMib >= 256;
@@ -1235,7 +1251,7 @@ inline bool deviceTakes(frondFirmware::Device device, const QString& kind, int s
     if (!deviceTakesKind(device, kind, n)) return false;
     const auto& p = frondFirmware::profile(device);
     bool fits, big;
-    if (int(device) == deviceTypePsionNetPad) {
+    if (deviceProfileStorageSlot5(p) == DeviceStorageSlot5::mmc) {
         const auto bytes = quint64(size) << 20;
         fits = deviceProfileCardSizeValid5(p.deviceType, DeviceCardSlot5::sd0, DeviceCardFamily5::legacyMmc, bytes);
         big = bytes > p.sdMax;

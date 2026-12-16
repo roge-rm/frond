@@ -33,8 +33,8 @@ inline void putChs(uint8_t* p, uint32_t lba, uint32_t heads) {
     p[2] = uint8_t(cylinder);
 }
 
-inline frondFat32::Geometry sdhcGeometry(uint32_t partitionSectors, uint16_t heads) {
-    constexpr uint32_t unit = 8192, cluster = 64, minReserved = 9;
+inline frondFat32::Geometry sdhcGeometry(uint32_t partitionSectors, uint16_t heads, uint32_t cluster = 64) {
+    constexpr uint32_t unit = 8192, minReserved = 9;
     frondFat32::Geometry g;
     g.sectors = partitionSectors;
     g.clusterSectors = cluster;
@@ -52,9 +52,8 @@ inline frondFat32::Geometry sdhcGeometry(uint32_t partitionSectors, uint16_t hea
     return g;
 }
 
-// The non-zero sectors of a fresh SDHC card, in ascending order.
-inline std::vector<LayoutSector> sdhcLayout(unsigned mib) {
-    if (!validSdhcMib(mib)) throw std::runtime_error("Choose a 4096, 8192, 16384 or 30436 MiB card.");
+// The non-zero sectors of the partition table and FAT32 volume, in ascending order.
+inline std::vector<LayoutSector> fat32CardLayout(unsigned mib, uint32_t cluster) {
     constexpr uint32_t start = 8192;
     const uint32_t total = uint32_t((uint64_t(mib) << 20) / 512), sectors = total - start;
     // 128 heads up to 4032 MiB, 255 above.
@@ -67,7 +66,7 @@ inline std::vector<LayoutSector> sdhcLayout(unsigned mib) {
             written[uint32_t((offset + at) / 512)] = sector;
         }
     };
-    frondFat32::Writer fat(write, uint64_t(start) * 512, sdhcGeometry(sectors, heads), start, 0);
+    frondFat32::Writer fat(write, uint64_t(start) * 512, sdhcGeometry(sectors, heads, cluster), start, 0);
     fat.finish({});
     std::array<uint8_t, 512> mbr{};
     auto* partition = mbr.data() + 446;
@@ -85,6 +84,11 @@ inline std::vector<LayoutSector> sdhcLayout(unsigned mib) {
     for (const auto& [index, bytes] : written)
         if (bytes != zero) out.push_back({index, bytes});
     return out;
+}
+
+inline std::vector<LayoutSector> sdhcLayout(unsigned mib) {
+    if (!validSdhcMib(mib)) throw std::runtime_error("Choose a 4096, 8192, 16384 or 30436 MiB card.");
+    return fat32CardLayout(mib, 64);
 }
 
 }  // namespace frondSd

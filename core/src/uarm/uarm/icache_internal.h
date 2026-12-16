@@ -85,6 +85,7 @@ struct icache {
         // A machine's own answers about each ARM slot's word (cpuArm920PeekStep): bits known, bits set, and bits
         // its Exact runner may run without asking (cpuArm920RunExact). Cleared with armDecoded. Not saved.
         uint8_t armNote[3];
+        uint8_t arm926Quiet;  // Decoded ARM slots that only change registers and flags.
         uint32_t armExec[8];
         uint16_t thumbCost[16];
         uint32_t thumbExec[16], thumbInstr[16];
@@ -140,6 +141,7 @@ struct icache {
     void* arm920LeanWordCtx;
     // The CPU's FCSE PID moves fetches below 32 MB to VA | PID on cores that wire it in.
     const uint32_t* fcsePid;
+    const uint32_t* arm1136Control;
     uint32_t nextFetchBuffer;
     struct {
         uint32_t base;
@@ -200,6 +202,8 @@ static FORCE_INLINE unsigned icacheArm920Find(const struct icache* ic, unsigned 
 // fill, a misaligned pc, a prefetch, a continuation or lean words.
 bool icacheArm920FetchHeld(struct icache* ic, uint32_t va, bool privileged, uint32_t* instr, uint32_t* decoded,
                            icache::Arm920Line** line);
+bool icacheArm926FetchHeld(struct icache*, uint32_t va, bool thumb, bool privileged, uint32_t* instr,
+                          uint32_t* decoded, icache::Arm920Line** line);
 
 // Permissions and privilege a line's fetch was checked under.
 static inline uint32_t icacheFetchKey(const struct icache* ic, bool privileged) {

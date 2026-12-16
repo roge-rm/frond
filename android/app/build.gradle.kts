@@ -159,6 +159,30 @@ tasks.configureEach {
     }
 }
 
+val maemoCodecsRoot = rootProject.layout.buildDirectory.dir("maemo-codecs").get().asFile
+val maemoCodecTasks = frondAbis.map { abi ->
+    tasks.register<Exec>("buildMaemoCodecs${abi.replace("-", "").replace("_", "")}") {
+        group = "build"
+        val ndk = File(androidComponents.sdkComponents.sdkDirectory.get().asFile, "ndk/28.2.13676358")
+        inputs.file(rootProject.file("build-maemo-codecs.py"))
+        inputs.file(File(ndk, "source.properties"))
+        outputs.files(listOf(".built", "install/include/libavcodec/avcodec.h",
+            "install/include/libavutil/samplefmt.h", "install/include/ilbc.h",
+            "install/include/ilbc_export.h", "install/include/neaacdec.h",
+            "install/lib/libavcodec.a", "install/lib/libavutil.a",
+            "install/lib/libilbc.a", "install/lib/libfaad.a")
+            .map { File(maemoCodecsRoot, "$abi/$it") })
+        commandLine("python3", rootProject.file("build-maemo-codecs.py"),
+            "--ndk", ndk, "--abi", abi, "--root", maemoCodecsRoot)
+    }
+}
+maemoCodecTasks.zipWithNext { a, b -> b.configure { mustRunAfter(a) } }
+tasks.configureEach {
+    if (name.startsWith("configureCMake") || name.startsWith("buildCMake")) {
+        dependsOn(maemoCodecTasks)
+    }
+}
+
 val bluetoothRoot = rootProject.layout.buildDirectory.dir("bt").get().asFile
 val bluetoothTasks = frondAbis.map { abi ->
     tasks.register<Exec>("buildBluetooth${abi.replace("-", "").replace("_", "")}") {
@@ -167,6 +191,7 @@ val bluetoothTasks = frondAbis.map { abi ->
         inputs.file(File(repoRoot, "tools/bluez-bdaddr.patch"))
         inputs.file(File(repoRoot, "tools/bluez-bthost-config.patch"))
         inputs.file(File(repoRoot, "tools/bluez-bthost-stream.patch"))
+        inputs.file(File(repoRoot, "tools/bluez-bthost-msc.patch"))
         inputs.file(File(androidComponents.sdkComponents.sdkDirectory.get().asFile,
             "ndk/28.2.13676358/source.properties"))
         outputs.file(File(bluetoothRoot, "$abi/.built"))
@@ -209,6 +234,7 @@ android {
                     "-DFROND_CORE=${coreSource.absolutePath}",
                     "-DFROND_NETWORK_ROOT=${networkRoot.absolutePath}",
                     "-DFROND_BLUETOOTH_ROOT=${bluetoothRoot.absolutePath}",
+                    "-DFROND_MAEMO_CODECS_ROOT=${maemoCodecsRoot.absolutePath}",
                     "-DSDL2_SOURCE=${sdlSource.absolutePath}",
                     "-DSDL2_IMAGE_SOURCE=${sdlImageSource.absolutePath}",
                     "-DFROND_SELF_TEST=${if (selfTest) "ON" else "OFF"}",

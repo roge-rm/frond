@@ -26,6 +26,10 @@ else
 fi
 CC="${CROSS}gcc"
 CXX="${CROSS}g++"
+export FROND_MAEMO_CODECS=1 MAEMO_CODEC_ROOT="$WORK/maemo-codecs"
+if [ -n "$CROSS" ]; then
+    export MAEMO_CODEC_CC="$CC" MAEMO_CODEC_CXX="$CXX"
+fi
 # The C++ runtime is linked into the cores and the phone. The desktop app uses the system's, as Qt does.
 STATIC="-static-libstdc++ -static-libgcc"
 SDL_CFLAGS=$(pkg-config --cflags sdl2)
@@ -75,6 +79,7 @@ rm -rf $PHONE && mkdir -p $PHONE/emulator
 cp $BLUEZ/emulator/bthost.c $PHONE/emulator/bthost.c
 patch --batch -p1 -d $PHONE -i /src/tools/bluez-bthost-config.patch
 patch --batch -p1 -d $PHONE -i /src/tools/bluez-bthost-stream.patch
+patch --batch -p1 -d $PHONE -i /src/tools/bluez-bthost-msc.patch
 SLIRP=$(pkg-config --cflags --libs slirp)
 $CC -std=gnu11 -O2 -DHAVE_CONFIG_H -I$BT -I$BLUEZ -I$BLUEZ/emulator -Itools -c $PHONE/emulator/bthost.c -o $PHONE/bthost.o
 $CC -std=gnu11 -O2 -DHAVE_CONFIG_H -I$BT -I$BLUEZ -I$BLUEZ/emulator -Itools -c tools/bluetooth-opp-peer.c -o $PHONE/peer.o

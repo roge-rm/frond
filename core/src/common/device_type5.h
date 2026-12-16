@@ -115,8 +115,20 @@ enum DeviceType5 {
     deviceTypeClieN770C = 111,
     deviceTypePalmTungstenW = 112,
     deviceTypeAximX51v = 113,
+    deviceTypeNokiaN800 = 114,
+    deviceTypeNokiaN810 = 115,
+    deviceTypeNokia770 = 116,
+    deviceTypeNokiaN900 = 117,
     deviceTypeInvalid = -1
 };
+
+inline constexpr bool deviceTypeIsN8x05(int deviceType) {
+    return deviceType == deviceTypeNokiaN800 || deviceType == deviceTypeNokiaN810;
+}
+
+inline constexpr bool deviceTypeIsMaemo5(int deviceType) {
+    return deviceType == deviceTypeNokia770 || deviceTypeIsN8x05(deviceType) || deviceType == deviceTypeNokiaN900;
+}
 
 inline constexpr bool deviceTypeIsGroupAOther5(int deviceType) {
     return deviceType == deviceTypeAcerS11 || deviceType == deviceTypeTrgPro;

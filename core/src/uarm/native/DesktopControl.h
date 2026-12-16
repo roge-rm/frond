@@ -36,6 +36,9 @@
 #include <charconv>
 #include "HostInfrared.h"
 #include "UsbHostBridge.h"
+#include "Nokia770Soc.h"
+#include "NokiaN8x0Soc.h"
+#include "NokiaN900Soc.h"
 #include "../../common/sync/ActiveSync.h"
 #include "../../common/sync/SyncManager.h"
 #include "../../common/sync/SyncStore.h"
@@ -345,7 +348,9 @@ class DesktopControl {
     }
     static std::string UsbState(commands::Context& ctx) {
         if (!ctx.usb) return "off";
-        const auto state = ctx.usb->Describe();
+        auto state = ctx.usb->Describe();
+        if (ctx.soc->GetDeviceType() == deviceTypeNokia770 && state.rfind("storage-probe ", 0) == 0)
+            state.replace(0, sizeof("storage-probe") - 1, "on");
         return state == "off" && !ctx.usbError.empty() ? "off " + ctx.usbError : state;
     }
     // Reads the TX display driver's rotation in degrees, the value SysGetOrientation converts, without
@@ -553,6 +558,10 @@ class DesktopControl {
     }
     // The second SD slot's commands (the Zodiac's), as the sd- ones on sdCardStore(1).
     Reply dispatchSecondSd(commands::Context& ctx, const std::string& command, const std::string& path, const std::string& job) {
+        if (ctx.soc->GetDeviceType() == deviceTypeNokiaN810 &&
+            (command == "sd2-create" || command == "sd2-insert" || command == "sd2-eject" ||
+             command == "sd2-put-in" || command == "sd2-take-out" || command == "sd2-set-protection"))
+            return {false, "unsupported", "Internal Storage is built into this tablet."};
         auto& store = sdCardStore(1);
         auto& soc = *ctx.soc;
         if (command == "sd2-state") return {true, "card", !store.initialized() ? "none" : soc.Sd2Inserted() ? "inserted" : "ejected"};
@@ -999,7 +1008,101 @@ class DesktopControl {
         return {true, soc->HasFactorySpell() ? "ssd-factory-spell" : "ssd", state};
     }
 
+    Reply dispatchMaemo(SoC& soc, const std::string& command, const std::string& argument) {
+        auto* maemo = dynamic_cast<NokiaN8x0Soc*>(&soc);
+        auto* n900 = dynamic_cast<NokiaN900Soc*>(&soc);
+        if (!maemo && !n900) return {false, "unsupported", "This control requires an N800, N810 or N900."};
+        if (n900 && (command == "maemo-slide" || command == "maemo-camera-open")) {
+            const bool slide = command == "maemo-slide";
+            if (!argument.empty()) {
+                if (argument != "on" && argument != "off") return {false, "argument", "Use on or off."};
+                if (slide) n900->SetSlideOpen(argument == "on");
+                else n900->SetCameraCover(argument == "on");
+            }
+            return {true, "switch", (slide ? n900->SlideOpen() : n900->CameraCoverOpen()) ? "on" : "off"};
+        }
+        if (n900 && command == "maemo-proximity") {
+            if (argument != "near" && argument != "far") return {false, "argument", "Use near or far."};
+            n900->SetProximity(argument == "near");
+            return {true, "proximity", argument};
+        }
+        if (n900 && (command == "maemo-light" || command == "maemo-acceleration")) {
+            const bool light = command == "maemo-light";
+            std::istringstream fields(argument);
+            int x, y, z;
+            char extra;
+            if (!(fields >> x >> y) || (!light && !(fields >> z)) || (fields >> extra) ||
+                (light && (x < 0 || x > 65535 || y < 0 || y > 65535)) ||
+                (!light && (x < -8000 || x > 8000 || y < -8000 || y > 8000 || z < -8000 || z > 8000)))
+                return {false, "argument", light ? "Give the two light readings (0–65535)." :
+                                                 "Give X, Y and Z in milli-g (−8000 to 8000)."};
+            if (light) n900->SetAmbientLight(x, y);
+            else n900->SetAcceleration(x, y, z);
+            return {true, light ? "light" : "acceleration", argument};
+        }
+        if (n900 && command != "maemo-fm") return {false, "unsupported", "This control is unavailable on the N900."};
+        if (command == "maemo-usb-host") {
+            if (!argument.empty() && !maemo->SetGuestUsbHost(argument))
+                return {false, "usb-host", "Disconnect the current USB connection first, or check the drive image."};
+            return {true, "usb-host", maemo->GuestUsbHostState()};
+        }
+        if (command == "maemo-location") {
+            if (soc.GetDeviceType() != deviceTypeNokiaN810)
+                return {false, "unsupported", "Serial GPS requires an N810."};
+            bool valid = true;
+            if (argument == "off") maemo->DisableGps();
+            else if (argument == "host") valid = maemo->UseHostGps();
+            else if (argument == "unavailable") valid = maemo->SetGpsHostFix("");
+            else if (argument.rfind("manual ", 0) == 0) valid = maemo->SetGpsPosition(argument.substr(7));
+            else if (argument.rfind("fix ", 0) == 0) valid = maemo->SetGpsHostFix(argument.substr(4));
+            else if (!argument.empty()) valid = false;
+            if (!valid) return {false, "argument", "The serial GPS setting or position is invalid."};
+            return {true, maemo->GpsSource(), maemo->GpsSource() + " " + maemo->GpsManual()};
+        }
+        if (command == "maemo-fm") {
+            if (soc.GetDeviceType() != deviceTypeNokiaN800 && !n900)
+                return {false, "unsupported", "FM radio requires an N800 or N900."};
+            const auto setStation = [&](unsigned hz, const std::string& wave) {
+                return n900 ? n900->SetFmStation(hz, wave) : maemo->SetFmStation(hz, wave);
+            };
+            if (argument == "off") setStation(0, {});
+            else if (!argument.empty()) {
+                const auto separator = argument.find(' ');
+                unsigned hz = 0;
+                const auto end = argument.data() + (separator == std::string::npos ? argument.size() : separator);
+                const auto read = std::from_chars(argument.data(), end, hz);
+                if (separator == std::string::npos || read.ec != std::errc{} || read.ptr != end ||
+                    !frondPosix::IsAbsolutePath(argument.substr(separator + 1)) ||
+                    !setStation(hz, argument.substr(separator + 1)))
+                    return {false, "argument", "Choose a station frequency and a 44.1 kHz, 16-bit stereo WAV."};
+            }
+            const auto hz = n900 ? n900->FmFrequency() : maemo->FmFrequency();
+            return {true, "station", hz ? std::to_string(hz) : "off"};
+        }
+        const auto get = [&]() -> std::optional<bool> {
+            if (command == "maemo-slide" && soc.GetDeviceType() == deviceTypeNokiaN810) return maemo->SlideOpen();
+            if (command == "maemo-keyboard-lock" && soc.GetDeviceType() == deviceTypeNokiaN810)
+                return maemo->KeyboardLocked();
+            if (command == "maemo-camera-open" && soc.GetDeviceType() == deviceTypeNokiaN800)
+                return maemo->CameraOpen();
+            if (command == "maemo-camera-turn" && soc.GetDeviceType() == deviceTypeNokiaN800)
+                return maemo->CameraTurned();
+            return std::nullopt;
+        };
+        if (!get()) return {false, "unsupported", "This switch is unavailable on this model."};
+        if (!argument.empty()) {
+            if (argument != "on" && argument != "off") return {false, "argument", "Use on or off."};
+            const bool on = argument == "on";
+            if (command == "maemo-slide") maemo->SetSlideOpen(on);
+            else if (command == "maemo-keyboard-lock") maemo->SetKeyboardLocked(on);
+            else if (command == "maemo-camera-open") maemo->SetCameraOpen(on);
+            else maemo->SetCameraTurned(on);
+        }
+        return {true, "switch", *get() ? "on" : "off"};
+    }
+
     Reply dispatch(commands::Context& ctx, const std::string& command, const std::string& path, const std::string& job) {
+        if (command.rfind("maemo-", 0) == 0) return dispatchMaemo(*ctx.soc, command, path);
         if (command == "scan-barcode") {
             if (ctx.soc->GetDeviceType() == deviceTypePsionNetPad) {
                 std::string error;
@@ -1902,6 +2005,17 @@ class DesktopControl {
                 return {true, "usb", UsbState(ctx)};
             }
             if (!caps.usb) return {false,"unsupported","USB is not supported on this device."};
+            const auto maemoUsb = [&](auto* nokia) -> Reply {
+                if (!ctx.usb || (path != "on" && path != "off"))
+                    return {false, "argument", "Use on or off."};
+                ctx.usbError.clear();
+                if (path == "off") ctx.usb->Stop();
+                else if (!nokia->AttachUsbStorage(*ctx.usb, ctx.usbError)) return {false, "usb", ctx.usbError};
+                return {true, "usb", UsbState(ctx)};
+            };
+            if (auto* nokia = dynamic_cast<NokiaN900Soc*>(ctx.soc)) return maemoUsb(nokia);
+            if (auto* nokia = dynamic_cast<NokiaN8x0Soc*>(ctx.soc)) return maemoUsb(nokia);
+            if (auto* nokia = dynamic_cast<Nokia770Soc*>(ctx.soc)) return maemoUsb(nokia);
             HostSerial::Config config;
             const bool network = UsbHostBridge::NetworkLink(ctx.soc);
             const bool serialUsb = ctx.soc->GetDeviceType() == deviceTypeIpaq210 || X51v(ctx.soc);
@@ -2097,7 +2211,8 @@ class DesktopControl {
         if (command == "sd-state") return {true, "card", !sdCardInitialized() ? "none" : ctx.soc->SdInserted() ? "inserted" : "ejected"};
         const auto cardDevice = ctx.soc->GetDeviceType();
         const bool ataCard = deviceTypeIsPsionThera5(cardDevice);
-        const bool mmc = cardDevice == deviceTypePsionNetPad;
+        const auto* cardProfile = deviceProfile5(cardDevice);
+        const bool mmc = cardProfile && deviceProfileStorageSlot5(*cardProfile) == DeviceStorageSlot5::mmc;
         const std::string cardName = ataCard ? "PC Card" : mmc ? "MMC" : "SD card";
         if (ataCard &&
             (command == "sd-create" || command == "sd-insert" || command == "sd-reinsert" || command == "sd-put-in")) {
