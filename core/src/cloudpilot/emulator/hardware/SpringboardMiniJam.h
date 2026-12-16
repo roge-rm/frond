@@ -3,6 +3,7 @@
 
 #include <array>
 #include <cstdint>
+#include <cstddef>
 #include <vector>
 
 #include "../../../../../vendor/minimp3/minimp3.h"
