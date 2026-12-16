@@ -36,7 +36,7 @@ enum class DeviceControlStyle { tx, e2, zire72, m515, iiix, tg50, zodiac, ipaq21
                                 tungstenC, tungstenT3, nx73v, nx80v, nz90,
                                 tungstenT5, lifeDrive, treo680, treo700p, treo755p, centro,
                                 tj25, tj27, tj37, aximX51v,
-                                ipaqH3600, ipaqH3700, ipaqH3800, jornada545, jornada548 };
+                                ipaqH3600, ipaqH3700, ipaqH3800, jornada545, jornada548, jornada720, jornada728 };
 // Parts of a strip that can be hidden: the TG50's and h4350's keyboards and the TG50's side tab. A device with two
 // arrangements, like the Zodiac, puts its keys under the screen (below) or in panels either side of
 // it (around), and only the current arrangement's keys are shown.
@@ -277,6 +277,10 @@ constexpr int tungstenCKeyCount=34;
 // id range holds, so they take the Geofox's range, free on a CLIE, until a board maps them.
 constexpr KeyId uxKey(int n) { return KeyId(keyIdGeofoxKeyboard + n); }
 constexpr int uxKeyCount=50;
+// HP Jornada 720 keyboard key n from the top left. They are more than the keyboard id range
+// holds, so they take the Geofox's range until a board maps them.
+constexpr KeyId jornada720Key(int n) { return KeyId(keyIdGeofoxKeyboard + n); }
+constexpr int jornada720KeyCount=73;
 // The PEGA-GC10 game controller's keys.
 constexpr bool clieGamepadKey(KeyId key) { return key>=keyIdPadUp && key<=keyIdPadHold; }
 constexpr int deviceEmulatorKeypadTop=220;
@@ -1029,6 +1033,99 @@ inline const DeviceControlProfile& jornada540Controls(DeviceControlStyle style) 
         return p;
     }();
     return style==DeviceControlStyle::jornada548 ? j548 : j545;
+}
+// HP Jornada 720 and 728 under the 640x240 screen, 1 unit per pixel: the lid's edge and the
+// hinge, then the keyboard from a straight-on photo of a 720, its rows evened out of the photo's
+// perspective. The real base is about 1.4 times the screen's width; it keeps the screen's width
+// here, scaled down with its proportions kept. A row of short keys on top (Esc, eleven hot keys,
+// On/off), then five rows: a tall Enter across two, the record key left of Q, arrows in the
+// bottom right. The whole strip is the keyboard. Ids are jornada720Key placeholders.
+inline const DeviceControlProfile& jornada720Controls(DeviceControlStyle style) {
+    constexpr auto kb=DeviceControlSection::keyboard;
+    static const DeviceButton keys[] = {
+        {jornada720Key(0), {16,36,38,18}, "Esc", DeviceControlIcon::legend, 0, kb},
+        {jornada720Key(1), {78,36,40,18}, "Hot key 1", DeviceControlIcon::legend, 0, kb},
+        {jornada720Key(2), {123,36,39,18}, "Hot key 2", DeviceControlIcon::legend, 0, kb},
+        {jornada720Key(3), {167,36,39,18}, "Hot key 3", DeviceControlIcon::legend, 0, kb},
+        {jornada720Key(4), {211,36,39,18}, "Hot key 4", DeviceControlIcon::legend, 0, kb},
+        {jornada720Key(5), {255,36,39,18}, "Hot key 5", DeviceControlIcon::legend, 0, kb},
+        {jornada720Key(6), {299,36,39,18}, "Hot key 6", DeviceControlIcon::legend, 0, kb},
+        {jornada720Key(7), {343,36,39,18}, "Hot key 7", DeviceControlIcon::legend, 0, kb},
+        {jornada720Key(8), {387,36,40,18}, "Hot key 8", DeviceControlIcon::legend, 0, kb},
+        {jornada720Key(9), {432,36,39,18}, "Hot key 9", DeviceControlIcon::legend, 0, kb},
+        {jornada720Key(10), {476,36,39,18}, "Hot key 10", DeviceControlIcon::legend, 0, kb},
+        {jornada720Key(11), {520,36,39,18}, "Hot key 11", DeviceControlIcon::legend, 0, kb},
+        {jornada720Key(12), {581,36,38,18}, "On/off", DeviceControlIcon::legend, 0, kb},
+        {jornada720Key(13), {16,61,41,33}, "1", DeviceControlIcon::legend, 0, kb},
+        {jornada720Key(14), {62,61,40,33}, "2", DeviceControlIcon::legend, 0, kb},
+        {jornada720Key(15), {107,61,41,33}, "3", DeviceControlIcon::legend, 0, kb},
+        {jornada720Key(16), {153,61,40,33}, "4", DeviceControlIcon::legend, 0, kb},
+        {jornada720Key(17), {198,61,41,33}, "5", DeviceControlIcon::legend, 0, kb},
+        {jornada720Key(18), {244,61,40,33}, "6", DeviceControlIcon::legend, 0, kb},
+        {jornada720Key(19), {289,61,41,33}, "7", DeviceControlIcon::legend, 0, kb},
+        {jornada720Key(20), {335,61,41,33}, "8", DeviceControlIcon::legend, 0, kb},
+        {jornada720Key(21), {381,61,40,33}, "9", DeviceControlIcon::legend, 0, kb},
+        {jornada720Key(22), {426,61,41,33}, "0", DeviceControlIcon::legend, 0, kb},
+        {jornada720Key(23), {472,61,40,33}, "Minus", DeviceControlIcon::legend, 0, kb},
+        {jornada720Key(24), {517,61,41,33}, "Equals", DeviceControlIcon::legend, 0, kb},
+        {jornada720Key(25), {563,61,56,33}, "Backspace", DeviceControlIcon::legend, 0, kb},
+        {jornada720Key(26), {16,99,20,33}, "Record", DeviceControlIcon::legend, 0, kb},
+        {jornada720Key(27), {41,99,44,33}, "Q", DeviceControlIcon::legend, 0, kb},
+        {jornada720Key(28), {90,99,44,33}, "W", DeviceControlIcon::legend, 0, kb},
+        {jornada720Key(29), {139,99,44,33}, "E", DeviceControlIcon::legend, 0, kb},
+        {jornada720Key(30), {188,99,44,33}, "R", DeviceControlIcon::legend, 0, kb},
+        {jornada720Key(31), {237,99,44,33}, "T", DeviceControlIcon::legend, 0, kb},
+        {jornada720Key(32), {286,99,44,33}, "Y", DeviceControlIcon::legend, 0, kb},
+        {jornada720Key(33), {335,99,44,33}, "U", DeviceControlIcon::legend, 0, kb},
+        {jornada720Key(34), {384,99,44,33}, "I", DeviceControlIcon::legend, 0, kb},
+        {jornada720Key(35), {433,99,44,33}, "O", DeviceControlIcon::legend, 0, kb},
+        {jornada720Key(36), {482,99,44,33}, "P", DeviceControlIcon::legend, 0, kb},
+        {jornada720Key(37), {531,99,44,33}, "Backslash", DeviceControlIcon::legend, 0, kb},
+        {jornada720Key(38), {580,99,39,71}, "Enter", DeviceControlIcon::legend, 0, kb},
+        {jornada720Key(39), {16,137,31,33}, "Tab", DeviceControlIcon::legend, 0, kb},
+        {jornada720Key(40), {52,137,43,33}, "A", DeviceControlIcon::legend, 0, kb},
+        {jornada720Key(41), {100,137,43,33}, "S", DeviceControlIcon::legend, 0, kb},
+        {jornada720Key(42), {148,137,43,33}, "D", DeviceControlIcon::legend, 0, kb},
+        {jornada720Key(43), {196,137,43,33}, "F", DeviceControlIcon::legend, 0, kb},
+        {jornada720Key(44), {244,137,43,33}, "G", DeviceControlIcon::legend, 0, kb},
+        {jornada720Key(45), {292,137,43,33}, "H", DeviceControlIcon::legend, 0, kb},
+        {jornada720Key(46), {340,137,43,33}, "J", DeviceControlIcon::legend, 0, kb},
+        {jornada720Key(47), {388,137,43,33}, "K", DeviceControlIcon::legend, 0, kb},
+        {jornada720Key(48), {436,137,43,33}, "L", DeviceControlIcon::legend, 0, kb},
+        {jornada720Key(49), {484,137,43,33}, "Semicolon", DeviceControlIcon::legend, 0, kb},
+        {jornada720Key(50), {532,137,43,33}, "Apostrophe", DeviceControlIcon::legend, 0, kb},
+        {jornada720Key(51), {16,175,52,33}, "Shift", DeviceControlIcon::legend, 0, kb},
+        {jornada720Key(52), {73,175,44,33}, "Z", DeviceControlIcon::legend, 0, kb},
+        {jornada720Key(53), {122,175,45,33}, "X", DeviceControlIcon::legend, 0, kb},
+        {jornada720Key(54), {172,175,44,33}, "C", DeviceControlIcon::legend, 0, kb},
+        {jornada720Key(55), {221,175,45,33}, "V", DeviceControlIcon::legend, 0, kb},
+        {jornada720Key(56), {271,175,44,33}, "B", DeviceControlIcon::legend, 0, kb},
+        {jornada720Key(57), {320,175,44,33}, "N", DeviceControlIcon::legend, 0, kb},
+        {jornada720Key(58), {369,175,45,33}, "M", DeviceControlIcon::legend, 0, kb},
+        {jornada720Key(59), {419,175,44,33}, "Comma", DeviceControlIcon::legend, 0, kb},
+        {jornada720Key(60), {468,175,45,33}, "Full stop", DeviceControlIcon::legend, 0, kb},
+        {jornada720Key(61), {518,175,44,33}, "Up", DeviceControlIcon::legend, 0, kb},
+        {jornada720Key(62), {567,175,52,33}, "Right shift", DeviceControlIcon::legend, 0, kb},
+        {jornada720Key(63), {16,213,50,33}, "Ctrl", DeviceControlIcon::legend, 0, kb},
+        {jornada720Key(64), {71,213,43,33}, "Windows", DeviceControlIcon::legend, 0, kb},
+        {jornada720Key(65), {119,213,42,33}, "Alt", DeviceControlIcon::legend, 0, kb},
+        {jornada720Key(66), {166,213,43,33}, "Fn", DeviceControlIcon::legend, 0, kb},
+        {jornada720Key(67), {214,213,167,33}, "Space", DeviceControlIcon::legend, 0, kb},
+        {jornada720Key(68), {386,213,42,33}, "Slash", DeviceControlIcon::legend, 0, kb},
+        {jornada720Key(69), {433,213,43,33}, "Del", DeviceControlIcon::legend, 0, kb},
+        {jornada720Key(70), {481,213,43,33}, "Left", DeviceControlIcon::legend, 0, kb},
+        {jornada720Key(71), {529,213,42,33}, "Down", DeviceControlIcon::legend, 0, kb},
+        {jornada720Key(72), {576,213,43,33}, "Right", DeviceControlIcon::legend, 0, kb},
+    };
+    static_assert(std::size(keys)==size_t(jornada720KeyCount));
+    static const DeviceControlProfile j720{640,264,keys,std::size(keys),{0,0,0,0},0,{0,0,0,0},
+                                           DeviceControlStyle::jornada720,0.16f,1,0,264};
+    static const DeviceControlProfile j728=[] {
+        auto p=j720;
+        p.style=DeviceControlStyle::jornada728;
+        return p;
+    }();
+    return style==DeviceControlStyle::jornada728 ? j728 : j720;
 }
 // Nokia Maemo tablets (770, N800, N810, N900) beside and under their 800x480 LCD, 1 unit per
 // pixel, measured from straight-on photos. The front keys sit in a column left of the LCD (side
@@ -2259,6 +2356,8 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         case DeviceArt::ipaqH3800: return ipaqH3800Controls();
         case DeviceArt::jornada545: return jornada540Controls(DeviceControlStyle::jornada545);
         case DeviceArt::jornada548: return jornada540Controls(DeviceControlStyle::jornada548);
+        case DeviceArt::jornada720: return jornada720Controls(DeviceControlStyle::jornada720);
+        case DeviceArt::jornada728: return jornada720Controls(DeviceControlStyle::jornada728);
         case DeviceArt::nokia770: return maemoControls(MaemoModel::n770);
         case DeviceArt::nokiaN800: return maemoControls(MaemoModel::n800);
         case DeviceArt::nokiaN810: return maemoControls(MaemoModel::n810);

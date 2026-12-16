@@ -5473,6 +5473,243 @@ void paintJornada540Controls(Canvas& canvas, const DeviceControlProfile& profile
     }
 }
 
+// Clamshell keyboards (HP Jornada 720 and 728): what's printed on each key, in profile order. face is the main legend, upper a second one above it (the shifted character, or
+// the word under an arrow); a mark is drawn instead of or beside the text.
+enum class ClamMark { none, icon, sheet, backspace, enter, shift, up, down, left, right, window, record, sunDown,
+                      sunUp, slides };
+enum class ClamInk { plain, fn, lock, alt };
+struct ClamLegend {
+    const char* face; const char* upper; ClamMark mark{ClamMark::none}; ClamInk ink{ClamInk::plain};
+    DeviceControlIcon icon{DeviceControlIcon::legend};
+};
+struct ClamKeyboardLook {
+    Rgb body, deck, well;
+    SilverKeyLook key;
+    Rgb fn, lock, alt;
+};
+using CM=ClamMark;
+using CI=ClamInk;
+const ClamLegend jornada720Legends[73]={
+    {"esc",""},
+    {"","",CM::icon,CI::plain,DeviceControlIcon::web},{"","",CM::icon,CI::plain,DeviceControlIcon::inbox},
+    {"","",CM::icon,CI::plain,DeviceControlIcon::memo},{"","",CM::icon,CI::plain,DeviceControlIcon::contacts},
+    {"","",CM::icon,CI::plain,DeviceControlIcon::tasks},{"","",CM::icon,CI::plain,DeviceControlIcon::calendarGrid},
+    {"","",CM::icon,CI::plain,DeviceControlIcon::photos},{"","",CM::icon,CI::plain,DeviceControlIcon::files},
+    {"","",CM::icon,CI::plain,DeviceControlIcon::favorites},{"","",CM::sheet},
+    {"","",CM::icon,CI::plain,DeviceControlIcon::notes},{"on/off",""},
+    {"1","!"},{"2","@"},{"3","#"},{"4","$"},{"5","%"},{"6","^"},{"7","&"},{"8","*"},{"9","("},{"0",")"},
+    {"-","_"},{"=","+"},{"","",CM::backspace},
+    {"","",CM::record},
+    {"Q",""},{"W",""},{"E",""},{"R",""},{"T",""},{"Y",""},{"U",""},{"I",""},{"O",""},{"P",""},{"\\","|"},
+    {"enter","",CM::enter},
+    {"tab",""},{"A",""},{"S",""},{"D",""},{"F",""},{"G",""},{"H",""},{"J",""},{"K",""},{"L",""},{";",":"},{"'","\""},
+    {"shift","caps",CM::shift},{"Z",""},{"X",""},{"C",""},{"V",""},{"B",""},{"N",""},{"M",""},{",","<"},{".",">"},
+    {"pg up","",CM::up,CI::fn},{"shift","",CM::shift},
+    {"ctrl","num"},{"","",CM::window},{"alt","",CM::none,CI::alt},{"fn","",CM::none,CI::lock},{"",""},{"/","?"},
+    {"del",""},{"home","",CM::left,CI::fn},{"pg dn","",CM::down,CI::fn},{"end","",CM::right,CI::fn},
+};
+// Draws every keyboard key of a clamshell with its legend. Text is upright in the keyboard's
+// sans; sizes follow the key's height so the short top row gets smaller print.
+void paintClamKeys(Canvas& canvas, const DeviceControlProfile& profile, int ox, DeviceKeyMask pressed,
+                   const ClamLegend* legends, size_t count, const ClamKeyboardLook& look) {
+    auto text=[&](const char* t,float gx,float gy,float size,float weight,Rgb colour) {
+        const float hw=tg50TextWidth(t,size)*0.5f+2;
+        canvas.paint(gx-hw,gy-2*size-1,gx+hw,gy+8*size+1,[&](float x,float y) {
+            return canvas.edge(tg50TextDistance(t,x-gx,y-gy,size)-weight);
+        },[&](float,float,Rgb) {return colour;});
+    };
+    auto mark=[&](float gx,float gy,float reach,Rgb colour,auto distance) {
+        canvas.paint(gx-reach,gy-reach,gx+reach,gy+reach,[&](float x,float y) {
+            return canvas.edge(distance(x-gx,y-gy));
+        },[&](float,float,Rgb) {return colour;});
+    };
+    auto arrow=[&](float u,float v,float dx,float dy,float s) {
+        const float a=(u*dx+v*dy)/s,b=(-u*dy+v*dx)/s;
+        return std::max(-a-3.4f,a*0.62f+std::fabs(b)*0.8f-2.1f)*s;
+    };
+    for(size_t i=0;i<profile.count && i<count;++i) {
+        const auto& b=profile.buttons[i];
+        if(b.section!=DeviceControlSection::keyboard)continue;
+        const auto& legend=legends[i];
+        SDL_Rect r=b.bounds;r.x+=ox;
+        const bool held=(pressed&deviceKeyBit(b.key))!=0;
+        const float kc=deviceButtonCorner(profile,b);
+        canvas.paint(r.x-2,r.y,r.x+r.w+3,r.y+r.h+4,[&](float x,float y) {
+            return clamp01(0.5f-deviceRoundedDistance(r,kc,x-0.8f,y-1.8f)/2.2f)*0.55f;
+        },[](float,float,Rgb) {return Rgb{6,6,8};});
+        paintSilverKey(canvas,r,kc,held,b.icon,1,look.key,false);
+        const float sink=held ? 0.7f : 0,kx=r.x+r.w*0.5f,ky=r.y+r.h*0.5f+sink,s=std::min(1.f,r.h/33.f);
+        // Icons on the short top row fill most of the key's height.
+        const float k=std::min(0.75f,r.h/24.f);
+        Rgb ink=held ? look.key.inkHeld : look.key.ink;
+        Rgb face=legend.ink==CI::fn ? look.fn : legend.ink==CI::lock ? look.lock : legend.ink==CI::alt ? look.alt : ink;
+        if(held)face=face*0.8f+look.key.faceBottom*0.2f;
+        const size_t faceLen=std::strlen(legend.face);
+        // The mark.
+        switch(legend.mark) {
+            case CM::icon:
+                mark(kx,ky,11*k,ink,[&](float u,float v) {return iconDistance(legend.icon,u/k,v/k)*k-0.45f;});
+                break;
+            case CM::sheet:
+                // A spreadsheet: a box ruled into cells.
+                mark(kx,ky,10,ink,[&](float u,float v) {
+                    float d=std::fabs(box(u,v,-6*k,-4.5f*k,6*k,4.5f*k))-0.6f;
+                    d=std::min(d,std::max(std::fabs(u)-6*k,std::fabs(v+1.5f*k)-0.45f));
+                    d=std::min(d,std::max(std::fabs(u)-6*k,std::fabs(v-1.5f*k)-0.45f));
+                    d=std::min(d,std::max(std::fabs(v)-4.5f*k,std::fabs(u+2*k)-0.45f));
+                    return std::min(d,std::max(std::fabs(v)-4.5f*k,std::fabs(u-2*k)-0.45f));
+                });
+                break;
+            case CM::slides:
+                // A slide on a stand.
+                mark(kx,ky,10,ink,[&](float u,float v) {
+                    float d=std::fabs(box(u,v,-6*k,-5*k,6*k,2*k))-0.6f;
+                    d=std::min(d,segment(u,v,0,2*k,-3*k,5.5f*k)-0.55f);
+                    return std::min(d,segment(u,v,0,2*k,3*k,5.5f*k)-0.55f);
+                });
+                break;
+            case CM::backspace:
+                mark(faceLen ? kx+r.w*0.18f : kx,ky+(faceLen ? 4 : 0),12,face,[&](float u,float v) {
+                    return std::min(segment(u,v,-6,0,8,0)-1.1f,arrow(u+6,v,-1,0,1.1f));
+                });
+                break;
+            case CM::enter:
+                mark(kx+r.w*0.12f,ky+(r.h>40 ? 8 : 5),12,face,[&](float u,float v) {
+                    float d=segment(u,v,6,-5,6,1)-1;
+                    d=std::min(d,segment(u,v,6,1,-4,1)-1);
+                    return std::min(d,arrow(u+4,v-1,-1,0,0.9f));
+                });
+                break;
+            case CM::shift:
+                mark(faceLen>3 && legend.upper[0] ? kx-r.w*0.3f : kx+tg50TextWidth(legend.face,1.05f*s)*0.5f+6,ky+3,9,ink,
+                     [&](float u,float v) {
+                    const std::array<std::array<float,2>,7> a{{{0,-5},{5.6f,0.2f},{2.3f,0.2f},{2.3f,4.4f},{-2.3f,4.4f},{-2.3f,0.2f},{-5.6f,0.2f}}};
+                    return std::fabs(polygon(u,v,a))-0.55f;
+                });
+                break;
+            case CM::up: case CM::down: case CM::left: case CM::right: {
+                const float dx=legend.mark==CM::left ? -1 : legend.mark==CM::right ? 1 : 0;
+                const float dy=legend.mark==CM::up ? -1 : legend.mark==CM::down ? 1 : 0;
+                mark(kx,ky-6*s,9,ink,[&](float u,float v) {return arrow(u,v,dx,dy,1.1f);});
+                break;
+            }
+            case CM::window:
+                mark(kx,ky,9,ink,[&](float u,float v) {
+                    float d=1e9f;
+                    for(float a:{-1.f,1.f})for(float c:{-1.f,1.f})
+                        d=std::min(d,box(u,v,a*2.9f-2.3f,c*2.6f-2.1f,a*2.9f+2.3f,c*2.6f+2.1f));
+                    return d;
+                });
+                break;
+            case CM::record:
+                mark(kx,ky-3,6,Rgb{190,40,36}*(held ? 0.7f : 1.f),[&](float u,float v) {return std::hypot(u,v)-3.2f;});
+                break;
+            case CM::sunDown: case CM::sunUp:
+                mark(kx-3,ky,9,ink,[&](float u,float v) {
+                    float d=std::fabs(std::hypot(u,v)-2.6f)-0.5f;
+                    for(int k=0;k<8;++k) {
+                        const float a=k*0.785398f;
+                        d=std::min(d,segment(u,v,std::cos(a)*4.4f,std::sin(a)*4.4f,std::cos(a)*6,std::sin(a)*6)-0.5f);
+                    }
+                    return d;
+                });
+                mark(kx+7,ky,4,ink,[&](float u,float v) {
+                    float d=segment(u,v,-2,0,2,0)-0.55f;
+                    return legend.mark==CM::sunUp ? std::min(d,segment(u,v,0,-2,0,2)-0.55f) : d;
+                });
+                break;
+            default: break;
+        }
+        // The text.
+        const bool arrowKey=legend.mark==CM::up || legend.mark==CM::down || legend.mark==CM::left || legend.mark==CM::right;
+        if(arrowKey) {
+            text(legend.face,kx,ky+2.5f*s,0.9f*s,0.5f,face);
+        } else if(legend.mark==CM::shift && *legend.upper) {
+            text(legend.upper,kx+3,ky-11*s,0.9f*s,0.5f,look.lock);
+            text(legend.face,kx+3,ky+1*s,0.95f*s,0.55f,face);
+        } else if(legend.mark==CM::enter) {
+            text(legend.face,kx,ky-(r.h>40 ? 18 : 11),0.95f*s,0.55f,face);
+        } else if(legend.mark==CM::backspace) {
+            if(faceLen)text(legend.face,kx-r.w*0.12f,ky-10,0.9f*s,0.5f,face);
+        } else if(legend.mark==CM::shift) {
+            text(legend.face,kx-5,ky-3,0.95f*s,0.55f,face);
+        } else if(*legend.upper && faceLen<=1) {
+            text(legend.upper,kx-5,ky-12*s,1.15f*s,0.6f,face);
+            text(legend.face,kx-5,ky+1*s,1.15f*s,0.6f,face);
+        } else if(*legend.upper) {
+            text(legend.upper,kx,ky-11*s,0.9f*s,0.5f,look.lock);
+            text(legend.face,kx,ky+1*s,0.95f*s,0.55f,face);
+        } else if(faceLen>1) {
+            text(legend.face,kx,ky-3*s,(r.h<24 ? 0.85f : 1.0f)*std::max(s,0.8f),0.55f,face);
+        } else if(faceLen) {
+            text(legend.face,kx,ky-5.5f*s,1.8f*s,0.85f,face);
+        }
+    }
+}
+
+// The base under a clamshell's lid: the lid's lower edge, the hinge barrel shaded as a cylinder
+// with its shadow, the deck to rounded front corners and a darker keyboard well.
+void paintClamBase(Canvas& canvas, const DeviceControlProfile& profile, int width, const ClamKeyboardLook& look,
+                   float hingeTop, float hingeBottom, float wellTop, float wellBottom, float barrel, Rgb barrelColour) {
+    const float W=width,H=profile.height;
+    const int ox=(width-profile.width)/2;
+    const float L=ox,R=ox+profile.width,cx=(L+R)*0.5f;
+    auto grain=[&](float x,float y) {return Rgb{2.5f,2.5f,2.5f}*speckle(x,y);};
+    canvas.paint(0,0,W,H,[](float,float) {return 1.f;},[](float,float,Rgb) {return Rgb{14,14,16};});
+    const SDL_Rect deck{int(L),-20,profile.width,int(H-2)+20};
+    canvas.paint(L,0,R,H,[&](float x,float y) {return canvas.edge(deviceRoundedDistance(deck,16,x,y));},[&](float x,float y,Rgb) {
+        Rgb c=look.deck*(0.96f+0.06f*clamp01(y/H))+grain(x,y);
+        // The front edge rolls under.
+        return c*(1-0.35f*clamp01((y-(H-10))/8));
+    });
+    // The lid's lower edge.
+    canvas.paint(L,0,R,hingeTop,[&](float,float) {return 1.f;},[&](float x,float y,Rgb) {
+        return look.body*(1.05f-0.25f*clamp01(y/hingeTop))+grain(x,y);
+    });
+    canvas.paint(L,0,R,3,[&](float,float y) {return canvas.edge(y-1.2f);},[](float,float,Rgb) {return Rgb{10,10,12};});
+    // The hinge: the whole width in the body colour, with a lighter barrel in its middle if given.
+    auto cylinder=[&](float x,float y,Rgb base) {
+        const float t=clamp01((y-hingeTop)/(hingeBottom-hingeTop));
+        return base*(0.5f+0.65f*std::pow(std::sin(t*3.14159265f),0.7f)-0.2f*t+0.15f*clamp01(1-std::fabs(t-0.3f)*6))+grain(x,y);
+    };
+    canvas.paint(L,hingeBottom-1,R,hingeBottom+4,[&](float,float y) {return clamp01((hingeBottom+4-y)/5)*0.6f;},
+                 [](float,float,Rgb) {return Rgb{6,6,8};});
+    canvas.paint(L,hingeTop,R,hingeBottom,[&](float,float) {return 1.f;},[&](float x,float y,Rgb) {return cylinder(x,y,look.body);});
+    if(barrel>0) {
+        const SDL_Rect b{int(cx-barrel*0.5f),int(hingeTop+1),int(barrel),int(hingeBottom-hingeTop-2)};
+        canvas.paint(b.x-2,b.y-1,b.x+b.w+2,b.y+b.h+1,[&](float x,float y) {return canvas.edge(deviceRoundedDistance(b,4,x,y));},
+                     [&](float x,float y,Rgb) {return cylinder(x,y,barrelColour);});
+        for(float bx:{float(b.x),float(b.x+b.w)})
+            canvas.paint(bx-1.5f,b.y,bx+1.5f,b.y+b.h,[&](float x,float) {return canvas.edge(std::fabs(x-bx)-0.5f)*0.7f;},
+                         [](float,float,Rgb) {return Rgb{12,12,14};});
+    }
+    // The keyboard well, shadowed under its top edge.
+    const SDL_Rect well{int(L+8),int(wellTop),profile.width-16,int(wellBottom-wellTop)};
+    auto wd=[&](float x,float y) {return deviceRoundedDistance(well,8,x,y);};
+    canvas.paint(well.x-2,well.y-2,well.x+well.w+2,well.y+well.h+2,[&](float x,float y) {return canvas.edge(wd(x,y)-1.2f);},
+                 [&](float,float y,Rgb) {return mix(look.deck*0.5f,look.deck*1.2f,clamp01((y-well.y)/well.h*1.3f));});
+    canvas.paint(well.x,well.y,well.x+well.w,well.y+well.h,[&](float x,float y) {return canvas.edge(wd(x,y));},
+                 [&](float x,float y,Rgb) {return look.well*(1-0.35f*clamp01(1-(y-well.y)/5.f))+grain(x,y);});
+}
+
+// HP Jornada 720: navy all over, dark grey keys with white print. The 728 has a lilac silver lid
+// and hinge over a charcoal deck with mid grey keys. Fn legends in blue, the lock and Fn words in
+// yellow.
+const ClamKeyboardLook jornada720Look{Rgb{36,42,66},Rgb{32,38,60},Rgb{20,24,38},
+    SilverKeyLook{Rgb{12,14,20},Rgb{92,94,102},Rgb{62,64,70},Rgb{8,8,10},Rgb{60,66,90},Rgb{236,238,242},Rgb{190,192,198},
+                  0.9f,0.72f,0.08f},
+    Rgb{96,186,232},Rgb{226,200,80},Rgb{96,200,230}};
+const ClamKeyboardLook jornada728Look{Rgb{168,166,182},Rgb{76,79,86},Rgb{40,42,47},
+    SilverKeyLook{Rgb{24,25,28},Rgb{152,156,162},Rgb{118,122,128},Rgb{8,8,10},Rgb{136,140,146},Rgb{242,243,246},Rgb{200,202,206},
+                  0.9f,0.72f,0.08f},
+    Rgb{150,210,250},Rgb{246,222,110},Rgb{150,214,246}};
+void paintJornada720Controls(Canvas& canvas, const DeviceControlProfile& profile, int width, DeviceKeyMask pressed,
+                             const DeviceControlView& view, const ClamKeyboardLook& look) {
+    if(!view.keyboard)return;
+    paintClamBase(canvas,profile,width,look,5,26,30,252,0,look.body);
+    paintClamKeys(canvas,profile,(width-profile.width)/2,pressed,jornada720Legends,std::size(jornada720Legends),look);
+}
+
 // Dell Axim X51v: the black glass face down to its rounded lower corners and the bulge round the
 // five-way, on the satin silver body, whose sides roll away darker towards its outline. Round
 // satin keys with printed icons sit in dark wells; the five-way is a wide satin pad in a dark
@@ -10748,6 +10985,12 @@ void drawDeviceControls(SDL_Renderer* renderer, const DeviceControlProfile& prof
         case DeviceControlStyle::ipaqH3800: paintIpaqH3800Controls(canvas,profile,width*u,pressed);break;
         case DeviceControlStyle::jornada545: paintJornada540Controls(canvas,profile,width*u,pressed,jornada545Look);break;
         case DeviceControlStyle::jornada548: paintJornada540Controls(canvas,profile,width*u,pressed,jornada548Look);break;
+        case DeviceControlStyle::jornada720:
+            paintJornada720Controls(canvas,profile,width*u,pressed,view,jornada720Look);
+            break;
+        case DeviceControlStyle::jornada728:
+            paintJornada720Controls(canvas,profile,width*u,pressed,view,jornada728Look);
+            break;
         case DeviceControlStyle::nokia770:
         case DeviceControlStyle::nokiaN800:
         case DeviceControlStyle::nokiaN810:

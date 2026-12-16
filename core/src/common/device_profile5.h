@@ -49,7 +49,7 @@ enum class DeviceArt { none, tx, e2, zire72, m515, iiix, tg50, zodiac, hpIpaq210
                        tungstenC, tungstenT3, nx60, nx73v, nx80v, nz90,
                        tungstenT5, lifeDrive, treo680, treo700p, treo755p, centro,
                        tj25, tj27, tj35, tj37, aximX51v,
-                       ipaqH3600, ipaqH3700, ipaqH3800, jornada545, jornada548 };
+                       ipaqH3600, ipaqH3700, ipaqH3800, jornada545, jornada548, jornada720, jornada728 };
 // Settings and peripherals a device supports; the desktop and core gate on these.
 // backgroundPanel: the device menu keeps the machine running without drawing and fences its audio.
 // modem: a Hayes modem for the serial port, snap-on on the Palms and on the serial cable on the Psions (the core's
