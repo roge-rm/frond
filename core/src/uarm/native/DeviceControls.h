@@ -38,7 +38,7 @@ enum class DeviceControlStyle { tx, e2, zire72, m515, iiix, tg50, zodiac, ipaq21
                                 tj25, tj27, tj37, aximX51v,
                                 ipaqH3600, ipaqH3700, ipaqH3800, jornada545, jornada548, jornada720, jornada728,
                                 mobilePro900, mobilePro790, workPadZ50, velo1, mobilePro450, casioA11, casioA51, mobilePro750, mobilePro880, casioE55, casioEm500, casioE700, casioBe300, philipsNino,
-                                newtonOmp, newtonPi7000 };
+                                newtonOmp, newtonPi7000, newtonNotePhone };
 // Parts of a strip that can be hidden: the TG50's and h4350's keyboards and the TG50's side tab. A device with two
 // arrangements, like the Zodiac, puts its keys under the screen (below) or in panels either side of
 // it (around), and only the current arrangement's keys are shown.
@@ -1322,7 +1322,8 @@ inline const DeviceControlProfile& casioBe300Controls() {
 // board maps them: Names keyIdHard1, Dates keyIdHard2, Extras keyIdHome, Undo keyIdBack, Find
 // keyIdHard3, Assist keyIdHard4, the arrows keyIdUp and keyIdDown and Overview keyIdSelect.
 // Positions are measured from straight-on photos of a MessagePad 130 and the original. The Sharp
-// PI-7000 (ExpertPad) shares the layout; no photo of one was found, so its case is a guess.
+// PI-7000 (ExpertPad) shares the layout; no photo of one was found, so its case is a guess. The
+// Siemens NotePhone's Newton slate has the same strip with German names.
 // glassBottom is where the glass ends at the sides; the original's dips by glassDip in the middle.
 struct NewtonSilkGeometry { int height, glassBottom, glassDip; };
 constexpr NewtonSilkGeometry newtonSilkGeometry(DeviceControlStyle style) {
@@ -1344,7 +1345,8 @@ inline const DeviceControlProfile& newtonSilkControls(DeviceControlStyle style) 
         return DeviceControlProfile{480,newtonSilkGeometry(s).height,keys,std::size(keys),{0,0,0,0},0,{0,0,0,0},s,0.15f,2,0};
     };
     static const DeviceControlProfile omp=make(DeviceControlStyle::newtonOmp),pi7000=make(DeviceControlStyle::newtonPi7000);
-    return style==DeviceControlStyle::newtonPi7000 ? pi7000 : omp;
+    static const DeviceControlProfile notePhone=make(DeviceControlStyle::newtonNotePhone);
+    return style==DeviceControlStyle::newtonPi7000 ? pi7000 : style==DeviceControlStyle::newtonNotePhone ? notePhone : omp;
 }
 // Philips Nino 300 under its 240x320 screen, 2 units per pixel, from a straight-on photo: the top
 // of the chin down to just under its one small oval key at the right, under the screen's right
@@ -2931,6 +2933,7 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         case DeviceArt::philipsNino: return philipsNinoControls();
         case DeviceArt::newtonOmp: return newtonSilkControls(DeviceControlStyle::newtonOmp);
         case DeviceArt::sharpPi7000: return newtonSilkControls(DeviceControlStyle::newtonPi7000);
+        case DeviceArt::siemensNotePhone: return newtonSilkControls(DeviceControlStyle::newtonNotePhone);
         case DeviceArt::workPadZ50: return workPadZ50Controls();
         case DeviceArt::casioA11: return casioA11Controls();
         case DeviceArt::casioA51: return casioA11Controls(DeviceControlStyle::casioA51);
