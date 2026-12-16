@@ -1188,7 +1188,7 @@ inline const DeviceControlProfile& mobilePro900Controls(DeviceControlStyle style
         {mobilePro900Key(12), {476,33,27,20}, "Brightness down", DeviceControlIcon::legend, 0, kb},
         {mobilePro900Key(13), {508,33,28,20}, "Brightness up", DeviceControlIcon::legend, 0, kb},
         {mobilePro900Key(14), {544,33,30,20}, "Del", DeviceControlIcon::legend, 0, kb},
-        {mobilePro900Key(15), {581,33,35,20}, "Insert", DeviceControlIcon::legend, 0, kb},
+        {keyIdPower, {581,33,35,20}, "Power", DeviceControlIcon::legend, 0, kb},
         {mobilePro900Key(16), {24,57,45,33}, "1", DeviceControlIcon::legend, 0, kb},
         {mobilePro900Key(17), {74,57,41,33}, "2", DeviceControlIcon::legend, 0, kb},
         {mobilePro900Key(18), {118,57,42,33}, "3", DeviceControlIcon::legend, 0, kb},

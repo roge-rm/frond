@@ -5516,7 +5516,7 @@ const ClamLegend mobilePro900Legends[78]={
     {"","",CM::icon,CI::plain,DeviceControlIcon::tasks},{"","",CM::icon,CI::plain,DeviceControlIcon::notes},
     {"","",CM::sheet},{"","",CM::slides},{"","",CM::icon,CI::plain,DeviceControlIcon::memo},
     {"","",CM::icon,CI::plain,DeviceControlIcon::files},
-    {"","",CM::sunDown},{"","",CM::sunUp},{"Del",""},{"Insert",""},
+    {"","",CM::sunDown},{"","",CM::sunUp},{"Del",""},{"Power",""},
     {"1","!"},{"2","@"},{"3","#"},{"4","$"},{"5","%"},{"6","^"},{"7","&"},{"8","*"},{"9","("},{"0",")"},
     {"-","_"},{"=","+"},{"Back","",CM::backspace},
     {"Tab",""},{"Q",""},{"W",""},{"E",""},{"R",""},{"T",""},{"Y",""},{"U",""},{"I",""},{"O",""},{"P",""},
@@ -5525,7 +5525,7 @@ const ClamLegend mobilePro900Legends[78]={
     {"Enter","",CM::enter},
     {"Shift","",CM::shift},{"Z",""},{"X",""},{"C",""},{"V",""},{"B",""},{"N",""},{"M",""},{",","<"},{".",">"},{"/","?"},
     {"Shift","Num",CM::shift},
-    {"Ctrl",""},{"","",CM::window},{"Alt",""},{"Fn","",CM::none,CI::fn},{"",""},{"Alt",""},
+    {"Ctrl",""},{"","",CM::window},{"Alt","",CM::none,CI::alt},{"Fn","",CM::none,CI::fn},{"",""},{"Alt","",CM::none,CI::alt},
     {"Home","",CM::left,CI::fn},{"PgUp","",CM::up,CI::fn},{"PgDn","",CM::down,CI::fn},{"End","",CM::right,CI::fn},
 };
 
@@ -5727,12 +5727,12 @@ const ClamKeyboardLook jornada728Look{Rgb{168,166,182},Rgb{76,79,86},Rgb{40,42,4
     SilverKeyLook{Rgb{24,25,28},Rgb{152,156,162},Rgb{118,122,128},Rgb{8,8,10},Rgb{136,140,146},Rgb{242,243,246},Rgb{200,202,206},
                   0.9f,0.72f,0.08f},
     Rgb{150,210,250},Rgb{246,222,110},Rgb{150,214,246}};
-// GUESS: the MobilePro 900 colours, from the user's guide's grey figure and memory of the unit:
-// charcoal body and keys, white print, Fn legends in blue.
-const ClamKeyboardLook mobilePro900Look{Rgb{58,60,64},Rgb{50,52,56},Rgb{28,29,32},
-    SilverKeyLook{Rgb{12,12,14},Rgb{84,86,92},Rgb{60,62,67},Rgb{8,8,10},Rgb{80,82,88},Rgb{234,236,240},Rgb{188,190,196},
+// MobilePro 900, from a photo of a real one: slate navy-grey body, dark charcoal keys with white
+// print, Fn, Alt and the arrows' words in teal.
+const ClamKeyboardLook mobilePro900Look{Rgb{66,70,92},Rgb{60,64,86},Rgb{30,32,44},
+    SilverKeyLook{Rgb{12,12,16},Rgb{84,86,94},Rgb{62,64,72},Rgb{8,8,10},Rgb{80,84,100},Rgb{234,236,240},Rgb{188,190,196},
                   0.9f,0.72f,0.08f},
-    Rgb{110,160,236},Rgb{110,160,236},Rgb{234,236,240}};
+    Rgb{80,192,196},Rgb{80,192,196},Rgb{80,192,196}};
 
 void paintJornada720Controls(Canvas& canvas, const DeviceControlProfile& profile, int width, DeviceKeyMask pressed,
                              const DeviceControlView& view, const ClamKeyboardLook& look) {
