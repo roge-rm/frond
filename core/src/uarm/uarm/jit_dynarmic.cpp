@@ -234,7 +234,7 @@ struct Stats {
         const char *v = getenv("FROND_JIT_STATS");
         return v && *v && strcmp(v, "0");
     }();
-    uint64_t domainLists = 0, domainSkips = 0;
+    uint64_t domainLists = 0, domainSkips = 0, domainPartials = 0;
     uint64_t pageClears = 0, pageFills = 0, reads = 0, writes = 0, domainChecks = 0, pageDrops = 0, pageReadOnly = 0;
     // Pages mapped for direct stores, and pages sent back to the callbacks by
     // jitWriteProtect or a code flag.
@@ -302,8 +302,8 @@ struct Stats {
                 (unsigned long long)invalRange, (unsigned long long)clears, (unsigned long long)pageClears,
                 (unsigned long long)domainChecks, (unsigned long long)pageDrops, (unsigned long long)pageReadOnly,
                 (unsigned long long)pageFills, (unsigned long long)reads, (unsigned long long)writes);
-        fprintf(stderr, "jit: domainLists %llu domainSkips %llu\n", (unsigned long long)domainLists,
-                (unsigned long long)domainSkips);
+        fprintf(stderr, "jit: domainLists %llu domainSkips %llu domainPartials %llu\n", (unsigned long long)domainLists,
+                (unsigned long long)domainSkips, (unsigned long long)domainPartials);
         fprintf(stderr,
                 "jit: codePages %llu unwatched %llu pagesWritten %llu mapChecks %llu mapChanged %llu "
                 "unwatchedDropped %llu fetchDropped %llu msrCpsr %llu writeMaps %llu writeProtects %llu cp15 %llu "
@@ -827,6 +827,13 @@ struct Env final : public A32::UserCallbacks {
     // the list, became writable or got a store word mask, so another check at those bits would change nothing.
     std::array<bool, 2 * (MMU_DOMAIN_UNKNOWN + 1)> domainChecked{};
     std::array<uint8_t, 2 * (MMU_DOMAIN_UNKNOWN + 1)> checkedBits{};
+    // Without keepOn: pages whose entry gained (DomainGains) in order, and per list how many of them its last check
+    // saw. A list checked at the same bits again only looks at the entries of later ones (CheckGained), as the rest
+    // would come out unchanged. Past kGainLogMax every list is checked in full again.
+    static constexpr size_t kGainLogMax = 64;
+    std::vector<uint32_t> gainLog;
+    std::array<uint32_t, 2 * (MMU_DOMAIN_UNKNOWN + 1)> gainSeen{};
+    std::vector<uint32_t> gainCandidates;
     // Set when an entry was noted with no words; cleared by an invalidation that found none left.
     bool anyUnkept = false;
     // A watched table line: its host address (null when free) and physical address (pa >> 6, 64-byte aligned), a
@@ -984,6 +991,7 @@ struct Env final : public A32::UserCallbacks {
     // With hintWords: pages whose store found every subpage writable (no mask to make), so MapHintWords skips them.
     // That holds while the entry and the domain's rights do: cleared by SetPage and CheckDomain.
     std::vector<uint8_t> hintRefused;
+    std::vector<uint32_t> refusedPages;  // pages hintRefused was set on, some since cleared
     std::unordered_map<uintptr_t, std::unique_ptr<uint64_t[]>> hintMasks;
     std::unordered_map<const uint8_t *, std::vector<uint32_t>> hintPages;  // pages given a mask, by host page
     void DropHintWords(const uint8_t *host) {
@@ -3303,61 +3311,117 @@ struct Env final : public A32::UserCallbacks {
                 for (unsigned low = 0; low < 2; low++) CheckDomain(2 * d + low, now);
         }
         for (unsigned low = 0; low < 2; low++) CheckDomain(2 * MMU_DOMAIN_UNKNOWN + low, 0);
+        // Once every checked list has seen the whole log it can start again.
+        if (!gainLog.empty()) {
+            for (size_t d = 0; d < filled.size(); d++)
+                if (domainChecked[d] && gainSeen[d] != gainLog.size()) return;
+            gainLog.clear();
+            gainSeen.fill(0);
+        }
     }
 
     // The pages of one domain (filled[d]) whose two DACR bits are now bits.
     void CheckDomain(uint32_t d, uint32_t bits) {
         stats.domainLists++;
         if (domainChecked[d] && checkedBits[d] == bits) {
-            stats.domainSkips++;
-            return;
+            if (gainSeen[d] == gainLog.size()) {
+                stats.domainSkips++;
+                return;
+            }
+            if (CheckGained(d, bits)) return;
         }
         auto &list = filled[d];
         size_t kept = 0;
         for (Filled &f : list) {
-            const unsigned access = bits == 3 ? 3 : bits == 1 ? f.client : 0;
-            // A hidden entry is changed where it waits (its page table entry is null).
-            uint8_t *const entry = f.hidden ? f.hidden : (*pages)[f.page];
-            const bool writableEntry = entry && !(uintptr_t(entry) & 1);
-            if (writeWords && !(access & 2)) (*writeWords)[f.page] = nullptr;
-            if (hintWords) {
-                if (!(access & 2)) (*hintWords)[f.page] = nullptr;
-                hintRefused[f.page] = 0;
-            }
-            if (!(access & 1) || (writableEntry && !(access & 2))) {
-                if (writableEntry) {
-                    const auto it = writable.find(entry);
-                    if (it != writable.end()) {
-                        std::erase(it->second, f.page);
-                        Unlisted(f.page);
-                        if (it->second.empty()) writable.erase(it);
-                    }
-                }
-                if (access & 1) {
-                    if (f.hidden) f.hidden = ReadOnly(entry);
-                    else SetPage(f.page, ReadOnly(entry));
-                    stats.pageReadOnly++;
-                } else {
-                    SetPage(f.page, nullptr);
-                    if (keepOn) recordAt[f.page] = kNoRecord;
-                    ReleaseWords(f);
-                    stats.pageDrops++;
-                    continue;
-                }
-            }
+            if (!CheckEntry(f, bits)) continue;
             if (keepOn) recordAt[f.page] = d << 24 | uint32_t(kept);
             list[kept++] = f;
         }
         list.resize(kept);
         domainChecked[d] = true;
         checkedBits[d] = uint8_t(bits);
+        gainSeen[d] = uint32_t(gainLog.size());
+    }
+
+    // One entry of a list checked at DACR bits: false when it was dropped.
+    [[gnu::always_inline]] bool CheckEntry(Filled &f, uint32_t bits) {
+        const unsigned access = bits == 3 ? 3 : bits == 1 ? f.client : 0;
+        // A hidden entry is changed where it waits (its page table entry is null).
+        uint8_t *const entry = f.hidden ? f.hidden : (*pages)[f.page];
+        const bool writableEntry = entry && !(uintptr_t(entry) & 1);
+        if (writeWords && !(access & 2)) (*writeWords)[f.page] = nullptr;
+        if (hintWords) {
+            if (!(access & 2)) (*hintWords)[f.page] = nullptr;
+            hintRefused[f.page] = 0;
+        }
+        if (!(access & 1) || (writableEntry && !(access & 2))) {
+            if (writableEntry) {
+                const auto it = writable.find(entry);
+                if (it != writable.end()) {
+                    std::erase(it->second, f.page);
+                    Unlisted(f.page);
+                    if (it->second.empty()) writable.erase(it);
+                }
+            }
+            if (access & 1) {
+                if (f.hidden) f.hidden = ReadOnly(entry);
+                else SetPage(f.page, ReadOnly(entry));
+                stats.pageReadOnly++;
+            } else {
+                SetPage(f.page, nullptr);
+                if (keepOn) recordAt[f.page] = kNoRecord;
+                ReleaseWords(f);
+                stats.pageDrops++;
+                return false;
+            }
+        }
+        return true;
+    }
+
+    // A list last checked at bits, since when only pages in gainLog gained: the full check would change only the
+    // entries of those pages and of pages hintRefused holds, so only those are checked, in list order. False when
+    // there are too many and the caller checks it in full. Only without keepOn (recordAt isn't kept up here).
+    [[gnu::noinline]] bool CheckGained(uint32_t d, uint32_t bits) {
+        auto &c = gainCandidates;
+        c.assign(gainLog.begin() + gainSeen[d], gainLog.end());
+        if (hintWords)
+            for (uint32_t p : refusedPages)
+                if (hintRefused[p]) c.push_back(p);
+        if (c.size() > 32) return false;
+        stats.domainPartials++;
+        uint64_t filter = 0;
+        for (uint32_t p : c) filter |= uint64_t(1) << (p & 63);
+        auto &list = filled[d];
+        size_t kept = 0;
+        bool dropped = false;
+        for (size_t i = 0; i < list.size(); i++) {
+            Filled &f = list[i];
+            if (((filter >> (f.page & 63)) & 1) && std::find(c.begin(), c.end(), f.page) != c.end() &&
+                !CheckEntry(f, bits)) {
+                dropped = true;
+                continue;
+            }
+            if (dropped) list[kept] = f;
+            kept++;
+        }
+        list.resize(kept);
+        gainSeen[d] = uint32_t(gainLog.size());
+        if (hintWords) std::erase_if(refusedPages, [&](uint32_t p) { return !hintRefused[p]; });
+        return true;
     }
 
     // An entry for page may now grant more than its list's last CheckDomain left: that list is checked in full next
     // time (every list when the page's isn't known).
     void DomainGains(uint32_t page) {
-        if (keepOn && !recordAt.empty() && recordAt[page] != kNoRecord) domainChecked[recordAt[page] >> 24] = false;
-        else domainChecked.fill(false);
+        if (keepOn && !recordAt.empty() && recordAt[page] != kNoRecord) {
+            domainChecked[recordAt[page] >> 24] = false;
+        } else if (keepOn || gainLog.size() >= kGainLogMax) {
+            domainChecked.fill(false);
+            gainLog.clear();
+            gainSeen.fill(0);
+        } else {
+            gainLog.push_back(page);
+        }
     }
 
     void CheckGen() {
@@ -3707,7 +3771,11 @@ struct Env final : public A32::UserCallbacks {
             stats.hintWordRefusals++;
             // Every subpage writable (the L1 table page, whose lines are flagged): no mask while the entry and the
             // domain's rights stay. Other refusals may hang on passing state (a native call) and aren't kept.
-            if (allowed == 15) hintRefused[page] = 1;
+            if (allowed == 15) {
+                hintRefused[page] = 1;
+                refusedPages.push_back(page);
+                if (refusedPages.size() > 64) std::erase_if(refusedPages, [&](uint32_t p) { return !hintRefused[p]; });
+            }
             return;
         }
         auto &m = hintMasks[uintptr_t(host) | allowed];
