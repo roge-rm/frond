@@ -14,11 +14,8 @@
 #include <vector>
 
 #include <fcntl.h>
-#ifdef __linux__
-#include <sys/syscall.h>
-#include <unistd.h>
-#endif
 
+#include "../storage/NoReplace.h"
 #include "PwiNote.h"
 #include "Sha256.h"
 #include "SyncStore.h"
@@ -162,15 +159,17 @@ void WriteGuestFile(FrondRapi* client, const std::string& name, const Bytes& dat
     }
 }
 
-// Links `from` to `to` without replacing `to`. Android apps may not make hard links, so a refused
-// link falls back to a rename that won't replace a file.
+// Links `from` to `to` without replacing `to`. Every write to the profile folder holds the
+// ProfileSyncLock, so where links and renameat2 are both refused (Android before 11) a checked
+// rename is safe.
 void LinkNoReplace(const fs::path& from, const fs::path& to, std::error_code& error) {
     error.clear();
+#ifdef _WIN32
     fs::create_hard_link(from, to, error);
-#if defined(__linux__) && defined(SYS_renameat2)
-    if (error == std::errc::operation_not_permitted || error == std::errc::permission_denied)
-        error = syscall(SYS_renameat2, AT_FDCWD, from.c_str(), AT_FDCWD, to.c_str(), 1u /* RENAME_NOREPLACE */) == 0
-                    ? std::error_code() : std::error_code(errno, std::generic_category());
+#else
+    bool moved = false;
+    if (const int failed = frondStorage::publishNoReplace(AT_FDCWD, from.c_str(), AT_FDCWD, to.c_str(), true, moved))
+        error = std::error_code(failed, std::generic_category());
 #endif
 }
 

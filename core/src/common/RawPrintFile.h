@@ -2,9 +2,7 @@
 #include "RawPrintJob.h"
 #include <fcntl.h>
 #include <unistd.h>
-#ifdef __linux__
-#include <sys/syscall.h>
-#endif
+#include "storage/NoReplace.h"
 #include <cerrno>
 #include <string>
 #ifdef _WIN32
@@ -30,16 +28,14 @@ class RawPrintFile {
     static constexpr int WalkFlags=O_RDONLY;
 #endif
     static int closeFd(int& fd) { int old=fd;fd=-1;return old<0?0:close(old); }
-    // Android apps may not make hard links, so a refused link falls back to a rename that
-    // won't replace an existing file. moved tells the caller the staging name is gone.
+    // Publishes without replacing an existing file. Android apps may not make hard links; where
+    // renameat2 is refused too (before Android 11), a checked rename is used: the app's callers pass a
+    // fresh, unique destination in its own folders, which nothing else writes. moved: the staging
+    // name is gone.
     bool link(int dir,const std::string& from,const std::string& to,bool& moved) const {
-        moved=false;
-        if(fault!=Fault::link && linkat(dir,from.c_str(),dir,to.c_str(),0)==0) return true;
-        if(fault!=Fault::link && errno!=EPERM && errno!=EACCES) return false;
-#if defined(__linux__) && defined(SYS_renameat2)
-        moved=syscall(SYS_renameat2,dir,from.c_str(),dir,to.c_str(),1u /* RENAME_NOREPLACE */)==0;
-#endif
-        return moved;
+        if(fault==Fault::link)
+            return frondStorage::renameNoReplaceAt(dir,from.c_str(),dir,to.c_str(),true,EPERM,moved)==0;
+        return frondStorage::publishNoReplace(dir,from.c_str(),dir,to.c_str(),true,moved)==0;
     }
     struct Guard { int& fd; ~Guard() { closeFd(fd); } };
     struct Staging { int& dir; const std::string& name; ~Staging() { if(dir>=0) unlinkat(dir,name.c_str(),0); } };

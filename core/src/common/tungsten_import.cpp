@@ -13,13 +13,10 @@
 #include "ZipfileWalker.h"
 #include "plp/PlpLink.h"
 #include "storage/Io.h"
+#include "storage/NoReplace.h"
 #include "sync/Sha256.h"
 
 #include <fcntl.h>
-#ifdef __linux__
-#include <sys/syscall.h>
-#include <unistd.h>
-#endif
 
 namespace tungstenFirmware {
 namespace {
@@ -368,13 +365,16 @@ bool WriteNew(const fs::path& output, const Bytes& image) {
         complete = file.fd >= 0 && frondStorage::writeAllAt(file.fd, image.data(), image.size(), 0) &&
                    fsync(file.fd) == 0;
     }
+    // On Android the output is a fresh path in the app's own files that nothing else writes, so a
+    // checked rename is safe where links and renameat2 are both refused (Android before 11).
     std::error_code error;
+#ifdef _WIN32
     if (complete) fs::create_hard_link(temporary, output, error);
-#if defined(__linux__) && defined(SYS_renameat2)
-    // Android apps may not make hard links: a refused link falls back to a rename that won't replace a file.
-    if (complete && (error == std::errc::operation_not_permitted || error == std::errc::permission_denied))
-        error = syscall(SYS_renameat2, AT_FDCWD, temporary.c_str(), AT_FDCWD, output.c_str(), 1u /* RENAME_NOREPLACE */) == 0
-                    ? std::error_code() : std::error_code(errno, std::generic_category());
+#else
+    bool moved = false;
+    if (complete)
+        if (const int failed = frondStorage::publishNoReplace(AT_FDCWD, temporary.c_str(), AT_FDCWD, output.c_str(), true, moved))
+            error = std::error_code(failed, std::generic_category());
 #endif
     frondStorage::removePath(temporary);
     if (complete && !error) frondStorage::syncDir(folder);

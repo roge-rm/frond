@@ -9,6 +9,7 @@
 #include "SdhcImage.h"
 #include "SessionIo.h"
 #include "device_profile5.h"
+#include "storage/NoReplace.h"
 #include "storage/Settle.h"
 
 #include <algorithm>
@@ -30,9 +31,6 @@
 #include "PosixCompat.h"
 #ifndef EDQUOT
 #define EDQUOT ENOSPC  // no quota error here
-#endif
-#if defined(__ANDROID__)
-#include <sys/system_properties.h>
 #endif
 #include <cstdlib>
 #include <unistd.h>
@@ -596,20 +594,6 @@ inline bool sameInode(const std::filesystem::path& a, const std::filesystem::pat
     return ::lstat(a.c_str(), &x) == 0 && ::lstat(b.c_str(), &y) == 0 && x.st_dev == y.st_dev && x.st_ino == y.st_ino;
 #endif
 }
-// Whether renameat2 may be called. Android's app seccomp filter only allows it from Android 11 (API
-// 30); before that the call can kill the app (SIGSYS), so the fallbacks are used.
-inline bool renameNoReplaceAllowed() {
-#if defined(__ANDROID__)
-    static const bool allowed = [] {
-        char value[PROP_VALUE_MAX]{};
-        return __system_property_get("ro.build.version.sdk", value) > 0 && std::atoi(value) >= 30;
-    }();
-    return allowed;
-#else
-    return true;
-#endif
-}
-
 // A rename that never replaces `to`: renameat2 with RENAME_NOREPLACE, or where the kernel or the
 // disk lacks it, a hard link and an unlink, or where there are no hard links either (exFAT), a
 // rename after checking `to` is free (the card lock and the library lock keep others out). A crash
@@ -617,7 +601,7 @@ inline bool renameNoReplaceAllowed() {
 inline bool moveNoReplace(const std::filesystem::path& from, const std::filesystem::path& to) {
     if (sameInode(from, to)) return ::unlink(from.c_str()) == 0;
 #if defined(__linux__) && defined(SYS_renameat2)
-    if (renameNoReplaceAllowed()) {
+    if (frondStorage::renameNoReplaceAllowed()) {
         if (::syscall(SYS_renameat2, AT_FDCWD, from.c_str(), AT_FDCWD, to.c_str(), 1u /* RENAME_NOREPLACE */) == 0) return true;
         if (errno == EEXIST) return false;
     }
