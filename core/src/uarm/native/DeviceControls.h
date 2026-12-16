@@ -1880,7 +1880,15 @@ inline const DeviceControlProfile& casioA11Controls(DeviceControlStyle style=Dev
     static const DeviceControlProfile a11{480,210,keys,std::size(keys),{0,0,0,0},0,{0,0,0,0},
                                           DeviceControlStyle::casioA11,0.5f,1,0,210};
     static const DeviceControlProfile a51=[] {
+        // The A-51 has a round power key at the deck's top right with two small keys left of it.
+        static DeviceButton moved[std::size(keys)];
+        std::copy(std::begin(keys),std::end(keys),moved);
+        moved[63].bounds={444,18,24,24};
+        moved[63].corner=12;
+        moved[64].bounds={366,24,30,14};
+        moved[65].bounds={404,24,30,14};
         auto p=a11;
+        p.buttons=moved;
         p.style=DeviceControlStyle::casioA51;
         return p;
     }();

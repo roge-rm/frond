@@ -6368,7 +6368,7 @@ void paintMobilePro450Controls(Canvas& canvas, const DeviceControlProfile& profi
 }
 
 // Casio Cassiopeia A-11: black body, dark grey oval keys with white print, Fn words in blue.
-// GUESS: the A-51 in warm dark grey with mid grey keys; no colour photo of either was found.
+// The A-51: slate charcoal body, dark keys with white print, from a photo.
 const ClamLegend casioA11Legends[66]={
     {"Esc",""}, {"1","!"}, {"2","@"}, {"3","#"}, {"4","$"}, {"5","%"}, {"6","^"}, {"7","&"}, {"8","*"}, {"9","("},
     {"0",")"}, {"-","_"}, {"=","+"}, {"BS","",CM::backspace}, {"Tab",""}, {"Q",""}, {"W",""}, {"E",""}, {"R",""},
@@ -6383,17 +6383,34 @@ const ClamKeyboardLook casioA11Look{Rgb{34,35,37},Rgb{36,37,40},Rgb{26,27,29},
     SilverKeyLook{Rgb{10,10,12},Rgb{74,76,80},Rgb{52,54,58},Rgb{8,8,10},Rgb{60,62,66},Rgb{232,234,236},Rgb{186,188,192},
                   0.9f,0.72f,0.12f},
     Rgb{100,150,230},Rgb{232,234,236},Rgb{232,234,236}};
-const ClamKeyboardLook casioA51Look{Rgb{84,82,80},Rgb{80,78,76},Rgb{58,57,55},
-    SilverKeyLook{Rgb{24,24,24},Rgb{140,138,134},Rgb{112,110,106},Rgb{8,8,10},Rgb{110,108,104},Rgb{28,28,30},Rgb{24,24,26},
+const ClamKeyboardLook casioA51Look{Rgb{90,91,99},Rgb{84,85,93},Rgb{44,45,50},
+    SilverKeyLook{Rgb{20,20,24},Rgb{70,72,80},Rgb{54,56,63},Rgb{8,8,10},Rgb{62,64,71},Rgb{232,234,236},Rgb{186,188,192},
                   0.9f,0.72f,0.12f},
-    Rgb{40,80,170},Rgb{28,28,30},Rgb{28,28,30}};
+    Rgb{110,160,236},Rgb{232,234,236},Rgb{232,234,236}};
 
 void paintCasioA11Controls(Canvas& canvas, const DeviceControlProfile& profile, int width, DeviceKeyMask pressed,
                            const DeviceControlView& view) {
     if(!view.keyboard)return;
     const auto& look=profile.style==DeviceControlStyle::casioA51 ? casioA51Look : casioA11Look;
     paintClamBase(canvas,profile,width,look,4,18,42,204,0,look.body);
-    paintClamKeys(canvas,profile,(width-profile.width)/2,pressed,casioA11Legends,std::size(casioA11Legends),look);
+    if(profile.style!=DeviceControlStyle::casioA51) {
+        paintClamKeys(canvas,profile,(width-profile.width)/2,pressed,casioA11Legends,std::size(casioA11Legends),look);
+        return;
+    }
+    // The A-51's power key carries the power mark, its Off key is blank.
+    ClamLegend legends[std::size(casioA11Legends)];
+    std::copy(std::begin(casioA11Legends),std::end(casioA11Legends),legends);
+    legends[63]={"",""};
+    legends[64]={"",""};
+    const int ox=(width-profile.width)/2;
+    paintClamKeys(canvas,profile,ox,pressed,legends,std::size(legends),look);
+    const auto& b=profile.buttons[63];
+    const bool held=(pressed&deviceKeyBit(b.key))!=0;
+    const float cx=ox+b.bounds.x+b.bounds.w*0.5f,cy=b.bounds.y+b.bounds.h*0.5f+(held ? 0.7f : 0);
+    canvas.paint(cx-7,cy-7,cx+7,cy+7,[&](float x,float y) {
+        x-=cx;y-=cy;
+        return canvas.edge(std::min(arc(x,y,0,0.5f,4.5f,degrees(-51),degrees(231)),segment(x,y,0,-5,0,0))-0.75f);
+    },[&](float,float,Rgb) {return held ? look.key.inkHeld : look.key.ink;});
 }
 
 // Dell Axim X51v: the black glass face down to its rounded lower corners and the bulge round the
