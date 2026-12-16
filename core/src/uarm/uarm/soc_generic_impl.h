@@ -241,6 +241,10 @@ uint64_t SocGeneric<T>::RunUntil(uint64_t maxCycles, uint64_t cyclesPerSecond) {
         uint64_t left = maxCycles - cycles;
         if (rate != cyclesPerSecond) left = std::max<uint64_t>(1, uint64_t(__uint128_t(left) * rate / cyclesPerSecond));
 
+        if (__builtin_expect(cpuExitStatsOn, 0)) {
+            const uint32_t task = scheduler->NextTask();
+            cpuExitStatsBatch(cyclesToAdvance > left || task > 7 ? 8 : task);
+        }
         if (cyclesToAdvance > left) cyclesToAdvance = left;
 
         uint64_t cyclesAdvanced;

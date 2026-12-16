@@ -38,6 +38,8 @@ class Scheduler {
     uint64_t ElapsedNsec(uint64_t cycles, uint64_t cyclesPerSecond) const;
 
     uint64_t GetTime() const;
+    // The task whose deadline comes first (SCHEDULER_TASK_MAX + 1 and up: none).
+    uint32_t NextTask() const { return queue[-1]; }
     bool TaskPeriodIs(uint32_t type, uint64_t period) const { return tasks[type].period == period; }
     uint64_t ElapsedTicks(uint32_t taskType, uint64_t extraNsec = 0) const {
         const auto& task = tasks[taskType];

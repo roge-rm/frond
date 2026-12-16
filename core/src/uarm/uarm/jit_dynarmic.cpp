@@ -6184,6 +6184,22 @@ static uint32_t jitPrvRun(FrondJit *j, uint32_t *regs, uint32_t &cpsr, uint32_t 
     } else
         stop = FROND_JIT_BUDGET;
     j->lastSwitched = stop == FROND_JIT_BUDGET && cpuJitPrivileged(j->cpu) != privileged;
+    if (__builtin_expect(cpuExitStatsOn, 0)) {
+        const unsigned cause = abortEnded ? 6
+                             : stop == FROND_JIT_ABORT ? 5
+                             : Has(hr, kFault) ? 4
+                             : Has(hr, kInterpret) ? 3
+                             : Has(hr, kSlowPath) ? 2
+                             : Has(hr, kDeadline) ? 1
+                             : Has(hr, kCold) ? (stop == FROND_JIT_BUDGET ? 8 : 7)
+                             : Has(hr, kPrivilege) ? 9
+                             : Has(hr, kSwi) ? 10
+                             : Has(hr, kStepped) ? 11
+                             : 0;
+        uint32_t word = 0;
+        if (cause == 3) cpuJitFetch(j->cpu, regs[15] & ~3u, &word);
+        cpuExitStatsNote(cause, regs[15], word, clocks, cycles);
+    }
     return clocks;
 }
 

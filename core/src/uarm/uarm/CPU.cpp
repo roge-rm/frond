@@ -3,6 +3,10 @@
 // The CPU: setup, registers, PACE, native calls, the ARM920T and SA-1100 state, savestates and the
 // plain exported functions. The interpreter copies are in CPU_exec_*.cpp, the cost model in
 // CPU_cost.cpp and the Fast engine glue in CPU_jit.cpp.
+#include <algorithm>
+#include <map>
+#include <vector>
+
 #include "CPU_internal.h"
 
 uint32_t *table_thumb2arm = NULL;
@@ -1223,7 +1227,81 @@ FORCE_INLINE static void cpuPrvCyclePace(struct ArmCpu *cpu) {
 
 // In a JIT run the count holds the run's start, so the blocks run since are added: device reads see
 // the time through the current instruction, as the interpreter shows it.
+bool cpuExitStatsOn = [] {
+    const char *v = getenv("FROND_EXIT_STATS");
+    return v && *v && strcmp(v, "0") != 0;
+}();
+uint8_t cpuExitStatsTask = 8;
+namespace {
+struct ExitStats {
+    uint64_t count[12] = {}, clocks[12] = {}, budget[12] = {};
+    uint64_t budgetByTask[9] = {}, batches[9] = {};
+    std::map<uint64_t, uint64_t> words;               // pc << 32 | word at interpret exits
+    std::map<uint32_t, uint64_t> coldPcs, steppedPcs;  // pc
+    std::map<uint32_t, uint64_t> clockReads[2];       // [in a JIT run] pc of the reading instruction
+};
+ExitStats &cpuPrvExitStats() {
+    static ExitStats s;
+    return s;
+}
+}  // namespace
+
+void cpuExitStatsBatch(unsigned task) {
+    cpuExitStatsTask = uint8_t(task);
+    cpuPrvExitStats().batches[task]++;
+}
+
+void cpuExitStatsNote(unsigned cause, uint32_t pc, uint32_t word, uint32_t clocks, uint32_t budget) {
+    ExitStats &s = cpuPrvExitStats();
+    s.count[cause]++;
+    s.clocks[cause] += clocks;
+    s.budget[cause] += budget;
+    if (cause == 0) s.budgetByTask[cpuExitStatsTask]++;
+    else if (cause == 3) s.words[uint64_t(pc) << 32 | word]++;
+    else if (cause == 7) s.coldPcs[pc]++;
+    else if (cause == 11) s.steppedPcs[pc]++;
+}
+
+void cpuExitStatsReport(bool reset) {
+    if (!cpuExitStatsOn) return;
+    ExitStats &s = cpuPrvExitStats();
+    if (reset) {
+        s = ExitStats();
+        return;
+    }
+    static const char *const names[12] = {"budget end", "deadline", "slow path", "interpret", "fault", "data abort",
+                                          "abort ended", "cold", "revalidated", "privilege", "swi", "stepped"};
+    static const char *const tasks[9] = {"timer", "rtc", "lcd", "i2s", "pcm", "aux1", "aux2", "aux3", "request"};
+    for (unsigned i = 0; i < 12; i++)
+        if (s.count[i])
+            fprintf(stderr, "exits, %s: %llu, clocks %llu, budget %llu\n", names[i], (unsigned long long)s.count[i],
+                    (unsigned long long)s.clocks[i], (unsigned long long)s.budget[i]);
+    for (unsigned i = 0; i < 9; i++)
+        if (s.batches[i] || s.budgetByTask[i])
+            fprintf(stderr, "batches set by %s: %llu, budget ends %llu\n", tasks[i], (unsigned long long)s.batches[i],
+                    (unsigned long long)s.budgetByTask[i]);
+    const auto top = [](const char *what, const auto &m, unsigned n, bool word) {
+        std::vector<std::pair<uint64_t, uint64_t>> v;
+        for (const auto &e : m) v.push_back({e.second, uint64_t(e.first)});
+        std::sort(v.begin(), v.end(), [](const auto &a, const auto &b) { return a.first > b.first; });
+        for (size_t i = 0; i < v.size() && i < n; i++) {
+            if (word)
+                fprintf(stderr, "%s %08x %08x: %llu\n", what, unsigned(v[i].second >> 32), unsigned(v[i].second),
+                        (unsigned long long)v[i].first);
+            else
+                fprintf(stderr, "%s %08x: %llu\n", what, unsigned(v[i].second), (unsigned long long)v[i].first);
+        }
+    };
+    top("interpret word", s.words, 40, true);
+    top("cold pc", s.coldPcs, 15, false);
+    top("stepped pc", s.steppedPcs, 15, false);
+    top("clock read, interpreter, pc", s.clockReads[0], 30, false);
+    top("clock read, jit, run start pc", s.clockReads[1], 30, false);
+}
+
 uint32_t cpuCyclesInProgress(const ArmCpu* cpu) {
+    if (unlikely(cpuExitStatsOn) && cpu->cyclesInProgress)
+        cpuPrvExitStats().clockReads[cpu->costInJitRun ? 1 : 0][cpu->costInJitRun ? cpu->regs[REG_NO_PC] : cpu->curInstrPC]++;
     if (!cpu->cyclesInProgress) return 0;
     uint32_t cycles = *cpu->cyclesInProgress + cpu->jitHint.pending;
 #ifdef FROND_DYNARMIC

@@ -357,6 +357,15 @@ void cpuGetInstructionFetchState(ArmCpu*, uint32_t*);
 bool cpuRestoreInstructionFetchState(ArmCpu*, const uint32_t*);
 
 uint32_t cpuCyclesInProgress(const ArmCpu* cpu);
+// FROND_EXIT_STATS=1 (dev counts): JIT run exits by cause, budget ends by the scheduler task whose deadline
+// set the batch (cpuExitStatsTask, 8 for the end of the caller's request), interpreted words at interpret
+// exits, and device reads of the clock in the JIT and in the interpreter by PC. cpuExitStatsReport prints
+// them to stderr, or with reset starts them again.
+extern bool cpuExitStatsOn;
+extern uint8_t cpuExitStatsTask;
+void cpuExitStatsBatch(unsigned task);
+void cpuExitStatsNote(unsigned cause, uint32_t pc, uint32_t word, uint32_t clocks, uint32_t budget);
+void cpuExitStatsReport(bool reset);
 // Core cycles charged, including the portion of the current batch already executed.
 uint64_t cpuCoreCycles(const ArmCpu* cpu);
 
