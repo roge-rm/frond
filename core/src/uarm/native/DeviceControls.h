@@ -38,7 +38,7 @@ enum class DeviceControlStyle { tx, e2, zire72, m515, iiix, tg50, zodiac, ipaq21
                                 tj25, tj27, tj37, aximX51v,
                                 ipaqH3600, ipaqH3700, ipaqH3800, jornada545, jornada548, jornada720, jornada728,
                                 mobilePro900, mobilePro790, workPadZ50, velo1, mobilePro450, casioA11, casioA51, mobilePro750, mobilePro880, casioE55, casioEm500, casioE700, casioBe300, philipsNino,
-                                newtonOmp, newtonPi7000, newtonNotePhone, newtonLindy, newtonMarco };
+                                newtonOmp, newtonPi7000, newtonNotePhone, newtonLindy, newtonMarco, emate300 };
 // Parts of a strip that can be hidden: the TG50's and h4350's keyboards and the TG50's side tab. A device with two
 // arrangements, like the Zodiac, puts its keys under the screen (below) or in panels either side of
 // it (around), and only the current arrangement's keys are shown.
@@ -293,6 +293,8 @@ constexpr KeyId mobilePro450Key(int n) { return KeyId(keyIdGeofoxKeyboard + n); 
 constexpr int mobilePro450KeyCount=61;
 constexpr KeyId veloKey(int n) { return KeyId(keyIdGeofoxKeyboard + n); }
 constexpr int veloKeyCount=61;
+constexpr KeyId emateKey(int n) { return KeyId(keyIdGeofoxKeyboard + n); }
+constexpr int emateKeyCount=77;
 // The PEGA-GC10 game controller's keys.
 constexpr bool clieGamepadKey(KeyId key) { return key>=keyIdPadUp && key<=keyIdPadHold; }
 constexpr int deviceEmulatorKeypadTop=220;
@@ -1357,6 +1359,98 @@ inline const DeviceControlProfile& newtonSilkControls(DeviceControlStyle style) 
         case DeviceControlStyle::newtonMarco: return marco;
         default: return omp;
     }
+}
+// Apple eMate 300 under the 480x320 screen, 1 unit per pixel: the lid's edge and hinge, then the
+// keyboard from a three-quarter photo with the perspective taken out, the real base scaled to the
+// screen's width. A short row of Newton keys on top (Close, Extras; Dock, Send, Receive; the scroll
+// keys and Overview; Undo, Find, Assist; Light and Power), then five rows with the arrows bottom
+// right. The whole strip is the keyboard. Ids are emateKey(n) placeholders by position, Power is
+// keyIdPower (it sits on the keyboard).
+inline const DeviceControlProfile& emate300Controls() {
+    constexpr auto kb=DeviceControlSection::keyboard;
+    static const DeviceButton keys[] = {
+        {emateKey(0), {45,30,25,18}, "Close", DeviceControlIcon::legend, 0, kb},
+        {emateKey(1), {73,30,24,18}, "Extras", DeviceControlIcon::legend, 0, kb},
+        {emateKey(2), {117,30,24,18}, "Dock", DeviceControlIcon::legend, 0, kb},
+        {emateKey(3), {144,30,25,18}, "Send", DeviceControlIcon::legend, 0, kb},
+        {emateKey(4), {172,30,24,18}, "Receive", DeviceControlIcon::legend, 0, kb},
+        {emateKey(5), {216,30,24,18}, "Scroll up", DeviceControlIcon::legend, 0, kb},
+        {emateKey(6), {243,30,24,18}, "Overview", DeviceControlIcon::legend, 0, kb},
+        {emateKey(7), {270,30,25,18}, "Scroll down", DeviceControlIcon::legend, 0, kb},
+        {emateKey(8), {314,30,25,18}, "Undo", DeviceControlIcon::legend, 0, kb},
+        {emateKey(9), {342,30,24,18}, "Find", DeviceControlIcon::legend, 0, kb},
+        {emateKey(10), {369,30,25,18}, "Assist", DeviceControlIcon::legend, 0, kb},
+        {emateKey(11), {413,30,25,18}, "Light", DeviceControlIcon::legend, 0, kb},
+        {keyIdPower, {441,30,24,18}, "Power", DeviceControlIcon::legend, 0, kb},
+        {emateKey(13), {42,52,28,28}, "1", DeviceControlIcon::legend, 0, kb},
+        {emateKey(14), {73,52,27,28}, "2", DeviceControlIcon::legend, 0, kb},
+        {emateKey(15), {103,52,28,28}, "3", DeviceControlIcon::legend, 0, kb},
+        {emateKey(16), {134,52,27,28}, "4", DeviceControlIcon::legend, 0, kb},
+        {emateKey(17), {164,52,27,28}, "5", DeviceControlIcon::legend, 0, kb},
+        {emateKey(18), {194,52,28,28}, "6", DeviceControlIcon::legend, 0, kb},
+        {emateKey(19), {225,52,27,28}, "7", DeviceControlIcon::legend, 0, kb},
+        {emateKey(20), {255,52,28,28}, "8", DeviceControlIcon::legend, 0, kb},
+        {emateKey(21), {286,52,27,28}, "9", DeviceControlIcon::legend, 0, kb},
+        {emateKey(22), {316,52,27,28}, "0", DeviceControlIcon::legend, 0, kb},
+        {emateKey(23), {346,52,28,28}, "Minus", DeviceControlIcon::legend, 0, kb},
+        {emateKey(24), {377,52,27,28}, "Equals", DeviceControlIcon::legend, 0, kb},
+        {emateKey(25), {407,52,58,28}, "Delete", DeviceControlIcon::legend, 0, kb},
+        {emateKey(26), {12,83,43,28}, "Tab", DeviceControlIcon::legend, 0, kb},
+        {emateKey(27), {58,83,27,28}, "Q", DeviceControlIcon::legend, 0, kb},
+        {emateKey(28), {88,83,27,28}, "W", DeviceControlIcon::legend, 0, kb},
+        {emateKey(29), {118,83,28,28}, "E", DeviceControlIcon::legend, 0, kb},
+        {emateKey(30), {149,83,27,28}, "R", DeviceControlIcon::legend, 0, kb},
+        {emateKey(31), {179,83,28,28}, "T", DeviceControlIcon::legend, 0, kb},
+        {emateKey(32), {210,83,27,28}, "Y", DeviceControlIcon::legend, 0, kb},
+        {emateKey(33), {240,83,27,28}, "U", DeviceControlIcon::legend, 0, kb},
+        {emateKey(34), {270,83,28,28}, "I", DeviceControlIcon::legend, 0, kb},
+        {emateKey(35), {301,83,27,28}, "O", DeviceControlIcon::legend, 0, kb},
+        {emateKey(36), {331,83,28,28}, "P", DeviceControlIcon::legend, 0, kb},
+        {emateKey(37), {362,83,27,28}, "LeftBracket", DeviceControlIcon::legend, 0, kb},
+        {emateKey(38), {392,83,27,28}, "RightBracket", DeviceControlIcon::legend, 0, kb},
+        {emateKey(39), {422,83,43,28}, "Backslash", DeviceControlIcon::legend, 0, kb},
+        {emateKey(40), {12,114,50,28}, "Caps lock", DeviceControlIcon::legend, 0, kb},
+        {emateKey(41), {65,114,28,28}, "A", DeviceControlIcon::legend, 0, kb},
+        {emateKey(42), {96,114,27,28}, "S", DeviceControlIcon::legend, 0, kb},
+        {emateKey(43), {126,114,27,28}, "D", DeviceControlIcon::legend, 0, kb},
+        {emateKey(44), {156,114,28,28}, "F", DeviceControlIcon::legend, 0, kb},
+        {emateKey(45), {187,114,27,28}, "G", DeviceControlIcon::legend, 0, kb},
+        {emateKey(46), {217,114,28,28}, "H", DeviceControlIcon::legend, 0, kb},
+        {emateKey(47), {248,114,27,28}, "J", DeviceControlIcon::legend, 0, kb},
+        {emateKey(48), {278,114,27,28}, "K", DeviceControlIcon::legend, 0, kb},
+        {emateKey(49), {308,114,28,28}, "L", DeviceControlIcon::legend, 0, kb},
+        {emateKey(50), {339,114,27,28}, "Semicolon", DeviceControlIcon::legend, 0, kb},
+        {emateKey(51), {369,114,28,28}, "Quote", DeviceControlIcon::legend, 0, kb},
+        {emateKey(52), {400,114,65,28}, "Return", DeviceControlIcon::legend, 0, kb},
+        {emateKey(53), {12,145,50,28}, "Shift", DeviceControlIcon::legend, 0, kb},
+        {emateKey(54), {65,145,28,28}, "Z", DeviceControlIcon::legend, 0, kb},
+        {emateKey(55), {96,145,27,28}, "X", DeviceControlIcon::legend, 0, kb},
+        {emateKey(56), {126,145,27,28}, "C", DeviceControlIcon::legend, 0, kb},
+        {emateKey(57), {156,145,28,28}, "V", DeviceControlIcon::legend, 0, kb},
+        {emateKey(58), {187,145,27,28}, "B", DeviceControlIcon::legend, 0, kb},
+        {emateKey(59), {217,145,28,28}, "N", DeviceControlIcon::legend, 0, kb},
+        {emateKey(60), {248,145,27,28}, "M", DeviceControlIcon::legend, 0, kb},
+        {emateKey(61), {278,145,27,28}, "Comma", DeviceControlIcon::legend, 0, kb},
+        {emateKey(62), {308,145,28,28}, "Period", DeviceControlIcon::legend, 0, kb},
+        {emateKey(63), {339,145,27,28}, "Slash", DeviceControlIcon::legend, 0, kb},
+        {emateKey(64), {369,145,35,28}, "Right shift", DeviceControlIcon::legend, 0, kb},
+        {emateKey(65), {407,145,28,28}, "Up", DeviceControlIcon::legend, 0, kb},
+        {emateKey(66), {12,176,27,28}, "Ctrl", DeviceControlIcon::legend, 0, kb},
+        {emateKey(67), {42,176,28,28}, "Grave", DeviceControlIcon::legend, 0, kb},
+        {emateKey(68), {73,176,27,28}, "Option", DeviceControlIcon::legend, 0, kb},
+        {emateKey(69), {103,176,28,28}, "Command", DeviceControlIcon::legend, 0, kb},
+        {emateKey(70), {134,176,149,28}, "Space", DeviceControlIcon::legend, 0, kb},
+        {emateKey(71), {286,176,27,28}, "Right command", DeviceControlIcon::legend, 0, kb},
+        {emateKey(72), {316,176,27,28}, "Right option", DeviceControlIcon::legend, 0, kb},
+        {emateKey(73), {346,176,28,28}, "Enter", DeviceControlIcon::legend, 0, kb},
+        {emateKey(74), {377,176,27,28}, "Left", DeviceControlIcon::legend, 0, kb},
+        {emateKey(75), {407,176,28,28}, "Down", DeviceControlIcon::legend, 0, kb},
+        {emateKey(76), {438,176,27,28}, "Right", DeviceControlIcon::legend, 0, kb},
+    };
+    static_assert(std::size(keys)==size_t(emateKeyCount));
+    static const DeviceControlProfile profile{480,216,keys,std::size(keys),{0,0,0,0},0,{0,0,0,0},
+                                              DeviceControlStyle::emate300,0.16f,1,0,216};
+    return profile;
 }
 // Philips Nino 300 under its 240x320 screen, 2 units per pixel, from a straight-on photo: the top
 // of the chin down to just under its one small oval key at the right, under the screen's right
@@ -2948,6 +3042,7 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         case DeviceArt::newtonMp120:
         case DeviceArt::newtonMp130: return newtonSilkControls(DeviceControlStyle::newtonLindy);
         case DeviceArt::motorolaMarco: return newtonSilkControls(DeviceControlStyle::newtonMarco);
+        case DeviceArt::emate300: return emate300Controls();
         case DeviceArt::workPadZ50: return workPadZ50Controls();
         case DeviceArt::casioA11: return casioA11Controls();
         case DeviceArt::casioA51: return casioA11Controls(DeviceControlStyle::casioA51);

@@ -6039,6 +6039,34 @@ void paintNewtonSilkControls(Canvas& canvas, const DeviceControlProfile& profile
     }
 }
 
+// Apple eMate 300: a dark translucent teal body, dark green-grey keys with white print, the Newton
+// keys' words small.
+const ClamLegend emateLegends[77]={
+    {"close",""},{"extras",""},{"dock",""},{"send",""},{"receive",""},{"","",CM::up},{"overview",""},{"","",CM::down},
+    {"undo",""},{"find",""},{"assist",""},{"","",CM::sunUp},{"power",""},
+    {"1","!"},{"2","@"},{"3","#"},{"4","$"},{"5","%"},{"6","^"},{"7","&"},{"8","*"},{"9","("},{"0",")"},
+    {"-","_"},{"=","+"},{"delete",""},
+    {"tab",""},{"Q",""},{"W",""},{"E",""},{"R",""},{"T",""},{"Y",""},{"U",""},{"I",""},{"O",""},{"P",""},
+    {"[","{"},{"]","}"},{"\\","|"},
+    {"caps",""},{"A",""},{"S",""},{"D",""},{"F",""},{"G",""},{"H",""},{"J",""},{"K",""},{"L",""},{";",":"},{"'","\""},
+    {"return",""},
+    {"shift",""},{"Z",""},{"X",""},{"C",""},{"V",""},{"B",""},{"N",""},{"M",""},{",","<"},{".",">"},{"/","?"},
+    {"shift",""},{"","",CM::up},
+    {"ctrl",""},{"`","~"},{"option",""},{"cmd",""},{"",""},{"cmd",""},{"option",""},{"enter",""},
+    {"","",CM::left},{"","",CM::down},{"","",CM::right},
+};
+const ClamKeyboardLook emateLook{Rgb{30,62,74},Rgb{26,52,62},Rgb{16,30,38},
+    SilverKeyLook{Rgb{10,16,18},Rgb{74,94,92},Rgb{52,68,66},Rgb{8,8,10},Rgb{40,74,84},Rgb{230,236,234},Rgb{184,190,188},
+                  0.9f,0.72f,0.08f},
+    Rgb{230,236,234},Rgb{230,236,234},Rgb{230,236,234}};
+
+void paintEmate300Controls(Canvas& canvas, const DeviceControlProfile& profile, int width, DeviceKeyMask pressed,
+                           const DeviceControlView& view) {
+    if(!view.keyboard)return;
+    paintClamBase(canvas,profile,width,emateLook,4,18,24,210,0,emateLook.body);
+    paintClamKeys(canvas,profile,(width-profile.width)/2,pressed,emateLegends,std::size(emateLegends),emateLook);
+}
+
 // IBM WorkPad z50: black body, charcoal keys with white print, Alt and the arrows' Fn words in
 // green; the TrackPoint's red cap and red stripes on its buttons.
 const ClamLegend z50Legends[77]={
@@ -11467,6 +11495,7 @@ void drawDeviceControls(SDL_Renderer* renderer, const DeviceControlProfile& prof
         case DeviceControlStyle::newtonNotePhone: paintNewtonSilkControls(canvas,profile,width*u,pressed,newtonNotePhoneLook);break;
         case DeviceControlStyle::newtonLindy: paintNewtonSilkControls(canvas,profile,width*u,pressed,newtonLindyLook);break;
         case DeviceControlStyle::newtonMarco: paintNewtonSilkControls(canvas,profile,width*u,pressed,newtonMarcoLook);break;
+        case DeviceControlStyle::emate300: paintEmate300Controls(canvas,profile,width*u,pressed,view);break;
         case DeviceControlStyle::workPadZ50: paintWorkPadZ50Controls(canvas,profile,width*u,pressed,view);break;
         case DeviceControlStyle::casioA11:
         case DeviceControlStyle::casioA51: paintCasioA11Controls(canvas,profile,width*u,pressed,view);break;
