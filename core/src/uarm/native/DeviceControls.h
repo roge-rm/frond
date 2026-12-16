@@ -37,7 +37,7 @@ enum class DeviceControlStyle { tx, e2, zire72, m515, iiix, tg50, zodiac, ipaq21
                                 tungstenT5, lifeDrive, treo680, treo700p, treo755p, centro,
                                 tj25, tj27, tj37, aximX51v,
                                 ipaqH3600, ipaqH3700, ipaqH3800, jornada545, jornada548, jornada720, jornada728,
-                                mobilePro900, mobilePro790, workPadZ50 };
+                                mobilePro900, mobilePro790, workPadZ50, velo1 };
 // Parts of a strip that can be hidden: the TG50's and h4350's keyboards and the TG50's side tab. A device with two
 // arrangements, like the Zodiac, puts its keys under the screen (below) or in panels either side of
 // it (around), and only the current arrangement's keys are shown.
@@ -286,6 +286,8 @@ constexpr KeyId mobilePro900Key(int n) { return KeyId(keyIdGeofoxKeyboard + n); 
 constexpr int mobilePro900KeyCount=78;
 constexpr KeyId z50Key(int n) { return KeyId(keyIdGeofoxKeyboard + n); }
 constexpr int z50KeyCount=79;
+constexpr KeyId veloKey(int n) { return KeyId(keyIdGeofoxKeyboard + n); }
+constexpr int veloKeyCount=61;
 // The PEGA-GC10 game controller's keys.
 constexpr bool clieGamepadKey(KeyId key) { return key>=keyIdPadUp && key<=keyIdPadHold; }
 constexpr int deviceEmulatorKeypadTop=220;
@@ -1322,6 +1324,81 @@ inline const DeviceControlProfile& workPadZ50Controls() {
     static_assert(std::size(keys)==size_t(z50KeyCount));
     static const DeviceControlProfile profile{640,324,keys,std::size(keys),{0,0,0,0},0,{0,0,0,0},
                                               DeviceControlStyle::workPadZ50,0.14f,1,0,324};
+    return profile;
+}
+// Philips Velo 1 under the 480x240 screen, 1 unit per pixel: the lid's edge and hinge, the power
+// key on the deck, then five rows of oval keys from a straight-on photo, the tall Enter across two
+// rows and the arrows in the bottom right. The real base is about 1.4 times the screen's width; it
+// keeps the screen's width here with its proportions kept. The whole strip is the keyboard. Ids
+// are veloKey placeholders, the power key is keyIdPower.
+inline const DeviceControlProfile& velo1Controls() {
+    constexpr auto kb=DeviceControlSection::keyboard;
+    static const DeviceButton keys[] = {
+        {veloKey(0), {10,52,30,24}, "Esc", DeviceControlIcon::legend, 0, kb},
+        {veloKey(1), {46,52,27,24}, "1", DeviceControlIcon::legend, 0, kb},
+        {veloKey(2), {79,52,27,24}, "2", DeviceControlIcon::legend, 0, kb},
+        {veloKey(3), {112,52,27,24}, "3", DeviceControlIcon::legend, 0, kb},
+        {veloKey(4), {145,52,27,24}, "4", DeviceControlIcon::legend, 0, kb},
+        {veloKey(5), {178,52,27,24}, "5", DeviceControlIcon::legend, 0, kb},
+        {veloKey(6), {211,52,27,24}, "6", DeviceControlIcon::legend, 0, kb},
+        {veloKey(7), {244,52,27,24}, "7", DeviceControlIcon::legend, 0, kb},
+        {veloKey(8), {277,52,27,24}, "8", DeviceControlIcon::legend, 0, kb},
+        {veloKey(9), {310,52,27,24}, "9", DeviceControlIcon::legend, 0, kb},
+        {veloKey(10), {343,52,27,24}, "0", DeviceControlIcon::legend, 0, kb},
+        {veloKey(11), {376,52,26,24}, "Minus", DeviceControlIcon::legend, 0, kb},
+        {veloKey(12), {408,52,62,24}, "Backspace", DeviceControlIcon::legend, 0, kb},
+        {veloKey(13), {10,84,27,24}, "Grave", DeviceControlIcon::legend, 0, kb},
+        {veloKey(14), {43,84,26,24}, "Q", DeviceControlIcon::legend, 0, kb},
+        {veloKey(15), {75,84,27,24}, "W", DeviceControlIcon::legend, 0, kb},
+        {veloKey(16), {108,84,27,24}, "E", DeviceControlIcon::legend, 0, kb},
+        {veloKey(17), {141,84,27,24}, "R", DeviceControlIcon::legend, 0, kb},
+        {veloKey(18), {174,84,26,24}, "T", DeviceControlIcon::legend, 0, kb},
+        {veloKey(19), {206,84,27,24}, "Y", DeviceControlIcon::legend, 0, kb},
+        {veloKey(20), {239,84,27,24}, "U", DeviceControlIcon::legend, 0, kb},
+        {veloKey(21), {272,84,26,24}, "I", DeviceControlIcon::legend, 0, kb},
+        {veloKey(22), {304,84,27,24}, "O", DeviceControlIcon::legend, 0, kb},
+        {veloKey(23), {337,84,27,24}, "P", DeviceControlIcon::legend, 0, kb},
+        {veloKey(24), {370,84,26,24}, "Equals", DeviceControlIcon::legend, 0, kb},
+        {veloKey(25), {402,84,27,24}, "Backslash", DeviceControlIcon::legend, 0, kb},
+        {veloKey(26), {435,84,35,58}, "Enter", DeviceControlIcon::legend, 0, kb},
+        {veloKey(27), {10,118,46,24}, "Tab", DeviceControlIcon::legend, 0, kb},
+        {veloKey(28), {62,118,27,24}, "A", DeviceControlIcon::legend, 0, kb},
+        {veloKey(29), {95,118,27,24}, "S", DeviceControlIcon::legend, 0, kb},
+        {veloKey(30), {128,118,26,24}, "D", DeviceControlIcon::legend, 0, kb},
+        {veloKey(31), {160,118,27,24}, "F", DeviceControlIcon::legend, 0, kb},
+        {veloKey(32), {193,118,27,24}, "G", DeviceControlIcon::legend, 0, kb},
+        {veloKey(33), {226,118,27,24}, "H", DeviceControlIcon::legend, 0, kb},
+        {veloKey(34), {259,118,26,24}, "J", DeviceControlIcon::legend, 0, kb},
+        {veloKey(35), {291,118,27,24}, "K", DeviceControlIcon::legend, 0, kb},
+        {veloKey(36), {324,118,27,24}, "L", DeviceControlIcon::legend, 0, kb},
+        {veloKey(37), {357,118,26,24}, "Semicolon", DeviceControlIcon::legend, 0, kb},
+        {veloKey(38), {389,118,27,24}, "Apostrophe", DeviceControlIcon::legend, 0, kb},
+        {veloKey(39), {10,152,63,24}, "Shift", DeviceControlIcon::legend, 0, kb},
+        {veloKey(40), {79,152,26,24}, "Z", DeviceControlIcon::legend, 0, kb},
+        {veloKey(41), {111,152,27,24}, "X", DeviceControlIcon::legend, 0, kb},
+        {veloKey(42), {144,152,27,24}, "C", DeviceControlIcon::legend, 0, kb},
+        {veloKey(43), {177,152,26,24}, "V", DeviceControlIcon::legend, 0, kb},
+        {veloKey(44), {209,152,27,24}, "B", DeviceControlIcon::legend, 0, kb},
+        {veloKey(45), {242,152,27,24}, "N", DeviceControlIcon::legend, 0, kb},
+        {veloKey(46), {275,152,27,24}, "M", DeviceControlIcon::legend, 0, kb},
+        {veloKey(47), {308,152,26,24}, "Comma", DeviceControlIcon::legend, 0, kb},
+        {veloKey(48), {340,152,27,24}, "Full stop", DeviceControlIcon::legend, 0, kb},
+        {veloKey(49), {373,152,27,24}, "Slash", DeviceControlIcon::legend, 0, kb},
+        {veloKey(50), {406,152,26,24}, "Up", DeviceControlIcon::legend, 0, kb},
+        {veloKey(51), {438,152,32,24}, "Right shift", DeviceControlIcon::legend, 0, kb},
+        {veloKey(52), {10,186,50,24}, "Ctrl", DeviceControlIcon::legend, 0, kb},
+        {veloKey(53), {66,186,28,24}, "Fn", DeviceControlIcon::legend, 0, kb},
+        {veloKey(54), {100,186,50,24}, "Alt", DeviceControlIcon::legend, 0, kb},
+        {veloKey(55), {156,186,175,24}, "Space", DeviceControlIcon::legend, 0, kb},
+        {veloKey(56), {337,186,29,24}, "Start", DeviceControlIcon::legend, 0, kb},
+        {veloKey(57), {372,186,28,24}, "Left", DeviceControlIcon::legend, 0, kb},
+        {veloKey(58), {406,186,29,24}, "Down", DeviceControlIcon::legend, 0, kb},
+        {veloKey(59), {441,186,29,24}, "Right", DeviceControlIcon::legend, 0, kb},
+        {keyIdPower, {14,22,34,16}, "Power", DeviceControlIcon::legend, 0, kb},
+    };
+    static_assert(std::size(keys)==size_t(veloKeyCount));
+    static const DeviceControlProfile profile{480,222,keys,std::size(keys),{0,0,0,0},0,{0,0,0,0},
+                                              DeviceControlStyle::velo1,0.5f,1,0,222};
     return profile;
 }
 // Nokia Maemo tablets (770, N800, N810, N900) beside and under their 800x480 LCD, 1 unit per
@@ -2558,6 +2635,7 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         case DeviceArt::mobilePro900: return mobilePro900Controls();
         case DeviceArt::mobilePro790: return mobilePro900Controls(DeviceControlStyle::mobilePro790);
         case DeviceArt::workPadZ50: return workPadZ50Controls();
+        case DeviceArt::velo1: return velo1Controls();
         case DeviceArt::nokia770: return maemoControls(MaemoModel::n770);
         case DeviceArt::nokiaN800: return maemoControls(MaemoModel::n800);
         case DeviceArt::nokiaN810: return maemoControls(MaemoModel::n810);

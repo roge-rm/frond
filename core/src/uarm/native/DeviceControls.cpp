@@ -5530,9 +5530,11 @@ const ClamLegend mobilePro900Legends[78]={
 };
 
 // Draws every keyboard key of a clamshell with its legend. Text is upright in the keyboard's
-// sans; sizes follow the key's height so the short top row gets smaller print.
+// sans; sizes follow the key's height so the short top row gets smaller print. Keys useSecond
+// picks (by profile index) take the second key look, like the Velo's dark wide keys.
 void paintClamKeys(Canvas& canvas, const DeviceControlProfile& profile, int ox, DeviceKeyMask pressed,
-                   const ClamLegend* legends, size_t count, const ClamKeyboardLook& look) {
+                   const ClamLegend* legends, size_t count, const ClamKeyboardLook& look,
+                   const SilverKeyLook* second=nullptr, bool (*useSecond)(size_t)=nullptr) {
     auto text=[&](const char* t,float gx,float gy,float size,float weight,Rgb colour) {
         const float hw=tg50TextWidth(t,size)*0.5f+2;
         canvas.paint(gx-hw,gy-2*size-1,gx+hw,gy+8*size+1,[&](float x,float y) {
@@ -5558,13 +5560,14 @@ void paintClamKeys(Canvas& canvas, const DeviceControlProfile& profile, int ox, 
         canvas.paint(r.x-2,r.y,r.x+r.w+3,r.y+r.h+4,[&](float x,float y) {
             return clamp01(0.5f-deviceRoundedDistance(r,kc,x-0.8f,y-1.8f)/2.2f)*0.55f;
         },[](float,float,Rgb) {return Rgb{6,6,8};});
-        paintSilverKey(canvas,r,kc,held,b.icon,1,look.key,false);
+        const SilverKeyLook& kl=second && useSecond(i) ? *second : look.key;
+        paintSilverKey(canvas,r,kc,held,b.icon,1,kl,false);
         const float sink=held ? 0.7f : 0,kx=r.x+r.w*0.5f,ky=r.y+r.h*0.5f+sink,s=std::min(1.f,r.h/33.f);
         // Icons on the short top row fill most of the key's height.
         const float k=std::min(0.75f,r.h/24.f);
-        Rgb ink=held ? look.key.inkHeld : look.key.ink;
+        Rgb ink=held ? kl.inkHeld : kl.ink;
         Rgb face=legend.ink==CI::fn ? look.fn : legend.ink==CI::lock ? look.lock : legend.ink==CI::alt ? look.alt : ink;
-        if(held)face=face*0.8f+look.key.faceBottom*0.2f;
+        if(held)face=face*0.8f+kl.faceBottom*0.2f;
         const size_t faceLen=std::strlen(legend.face);
         // The mark.
         switch(legend.mark) {
@@ -5802,6 +5805,37 @@ void paintWorkPadZ50Controls(Canvas& canvas, const DeviceControlProfile& profile
                  [&](float x,float y,Rgb) {
         return mix(Rgb{240,70,60},Rgb{150,20,20},clamp01(std::hypot(x-cx+2,y-cy+2)/7));
     });
+}
+
+// Philips Velo 1: charcoal grey body, light warm grey oval keys with dark print, dark grey wide
+// keys and arrows with white print; Fn words in blue.
+const ClamLegend veloLegends[61]={
+    {"esc",""}, {"1","!"}, {"2","@"}, {"3","#"}, {"4","$"}, {"5","%"}, {"6","^"}, {"7","&"}, {"8","*"}, {"9","("},
+    {"0",")"}, {"-","_"}, {"","",CM::backspace}, {"`","~"}, {"Q",""}, {"W",""}, {"E",""}, {"R",""}, {"T",""},
+    {"Y",""}, {"U",""}, {"I",""}, {"O",""}, {"P",""}, {"=","+"}, {"\\","|"}, {"enter","",CM::enter}, {"tab",""},
+    {"A",""}, {"S",""}, {"D",""}, {"F",""}, {"G",""}, {"H",""}, {"J",""}, {"K",""}, {"L",""}, {";",":"}, {"'","\""},
+    {"shift",""}, {"Z",""}, {"X",""}, {"C",""}, {"V",""}, {"B",""}, {"N",""}, {"M",""}, {",","<"}, {".",">"},
+    {"/","?"}, {"PgUp","",CM::up,CI::fn}, {"shift","",CM::none,CI::fn}, {"ctrl",""}, {"fn","",CM::none,CI::fn},
+    {"alt",""}, {"",""}, {"","",CM::window}, {"Home","",CM::left,CI::fn}, {"PgDn","",CM::down,CI::fn},
+    {"End","",CM::right,CI::fn}, {"power",""},
+};
+const ClamKeyboardLook veloLook{Rgb{80,82,86},Rgb{76,78,82},Rgb{50,52,55},
+    SilverKeyLook{Rgb{26,27,29},Rgb{176,172,166},Rgb{146,142,136},Rgb{8,8,10},Rgb{100,102,106},Rgb{40,40,42},Rgb{34,34,36},
+                  0.9f,0.72f,0.12f},
+    Rgb{80,130,210},Rgb{80,130,210},Rgb{80,130,210}};
+const SilverKeyLook veloDarkKey{Rgb{24,25,27},Rgb{88,90,94},Rgb{66,68,72},Rgb{8,8,10},Rgb{100,102,106},Rgb{236,237,240},
+                                Rgb{190,192,196},0.9f,0.72f,0.12f};
+bool veloDark(size_t i) {
+    constexpr size_t dark[]={0,12,26,27,39,50,51,52,54,55,57,58,59,60};
+    return std::find(std::begin(dark),std::end(dark),i)!=std::end(dark);
+}
+
+void paintVelo1Controls(Canvas& canvas, const DeviceControlProfile& profile, int width, DeviceKeyMask pressed,
+                        const DeviceControlView& view) {
+    if(!view.keyboard)return;
+    paintClamBase(canvas,profile,width,veloLook,4,18,46,216,0,veloLook.body);
+    paintClamKeys(canvas,profile,(width-profile.width)/2,pressed,veloLegends,std::size(veloLegends),veloLook,
+                  &veloDarkKey,veloDark);
 }
 
 // Dell Axim X51v: the black glass face down to its rounded lower corners and the bulge round the
@@ -11088,6 +11122,7 @@ void drawDeviceControls(SDL_Renderer* renderer, const DeviceControlProfile& prof
         case DeviceControlStyle::mobilePro900:
         case DeviceControlStyle::mobilePro790: paintMobilePro900Controls(canvas,profile,width*u,pressed,view);break;
         case DeviceControlStyle::workPadZ50: paintWorkPadZ50Controls(canvas,profile,width*u,pressed,view);break;
+        case DeviceControlStyle::velo1: paintVelo1Controls(canvas,profile,width*u,pressed,view);break;
         case DeviceControlStyle::nokia770:
         case DeviceControlStyle::nokiaN800:
         case DeviceControlStyle::nokiaN810:
