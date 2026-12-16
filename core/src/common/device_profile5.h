@@ -51,7 +51,8 @@ enum class DeviceArt { none, tx, e2, zire72, m515, iiix, tg50, zodiac, hpIpaq210
                        tj25, tj27, tj35, tj37, aximX51v,
                        ipaqH3600, ipaqH3700, ipaqH3800, jornada545, jornada548, jornada720, jornada728,
                        mobilePro900, mobilePro790, workPadZ50, velo1, mobilePro450, casioA11, casioA51, mobilePro700, mobilePro750c, mobilePro880, casioE55, casioEm500, casioE700, casioBe300, philipsNino,
-                       newtonOmp, sharpPi7000, siemensNotePhone, newtonMp110, newtonMp120, newtonMp130, motorolaMarco, emate300 };
+                       newtonOmp, sharpPi7000, siemensNotePhone, newtonMp110, newtonMp120, newtonMp130, motorolaMarco, emate300,
+                       magicLink, envoy };
 // Settings and peripherals a device supports; the desktop and core gate on these.
 // backgroundPanel: the device menu keeps the machine running without drawing and fences its audio.
 // modem: a Hayes modem for the serial port, snap-on on the Palms and on the serial cable on the Psions (the core's

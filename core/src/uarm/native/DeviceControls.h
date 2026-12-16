@@ -38,7 +38,8 @@ enum class DeviceControlStyle { tx, e2, zire72, m515, iiix, tg50, zodiac, ipaq21
                                 tj25, tj27, tj37, aximX51v,
                                 ipaqH3600, ipaqH3700, ipaqH3800, jornada545, jornada548, jornada720, jornada728,
                                 mobilePro900, mobilePro790, workPadZ50, velo1, mobilePro450, casioA11, casioA51, mobilePro750, mobilePro880, casioE55, casioEm500, casioE700, casioBe300, philipsNino,
-                                newtonOmp, newtonPi7000, newtonNotePhone, newtonLindy, newtonMarco, emate300 };
+                                newtonOmp, newtonPi7000, newtonNotePhone, newtonLindy, newtonMarco, emate300,
+                                magicLink, envoy };
 // Parts of a strip that can be hidden: the TG50's and h4350's keyboards and the TG50's side tab. A device with two
 // arrangements, like the Zodiac, puts its keys under the screen (below) or in panels either side of
 // it (around), and only the current arrangement's keys are shown.
@@ -1450,6 +1451,32 @@ inline const DeviceControlProfile& emate300Controls() {
     static_assert(std::size(keys)==size_t(emateKeyCount));
     static const DeviceControlProfile profile{480,216,keys,std::size(keys),{0,0,0,0},0,{0,0,0,0},
                                               DeviceControlStyle::emate300,0.16f,1,0,216};
+    return profile;
+}
+// Magic Cap machines under their 480x320 screens, 1 unit per pixel. Magic Cap draws its own
+// controls on the screen, so only the case keys are drawn, in a short chin of the dark case. The
+// Magic Link (PIC-1000, PIC-2000) has an Option key in a slot at each top corner beside the
+// screen; here they sit at the chin's ends, "OPTION" printed over each. The power switch is on the
+// front edge, not drawn. Ids are placeholders (Hard1 left, Hard2 right) until a board maps them.
+inline const DeviceControlProfile& magicLinkControls() {
+    static const DeviceButton keys[] = {
+        {keyIdHard1, {20,24,16,34}, "Option", DeviceControlIcon::legend, 4},
+        {keyIdHard2, {444,24,16,34}, "Option", DeviceControlIcon::legend, 4},
+    };
+    static const DeviceControlProfile profile{480,72,keys,std::size(keys),{0,0,0,0},0,{0,0,0,0},
+                                              DeviceControlStyle::magicLink,0.3f,1,0};
+    return profile;
+}
+// Motorola Envoy: an oval key under the screen right of centre, and a small key at the screen's
+// top left moved here to the chin's left end. Which is which is a guess from the Magic Link (its
+// Option keys are at the top corners): the small one Option (keyIdHard1), the oval one power.
+inline const DeviceControlProfile& envoyControls() {
+    static const DeviceButton keys[] = {
+        {keyIdHard1, {24,18,28,15}, "Option", DeviceControlIcon::legend, 7},
+        {keyIdPower, {322,16,46,19}, "Power", DeviceControlIcon::legend, 9.5f},
+    };
+    static const DeviceControlProfile profile{480,56,keys,std::size(keys),{0,0,0,0},0,{0,0,0,0},
+                                              DeviceControlStyle::envoy,0.5f,1,0};
     return profile;
 }
 // Philips Nino 300 under its 240x320 screen, 2 units per pixel, from a straight-on photo: the top
@@ -3043,6 +3070,8 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         case DeviceArt::newtonMp130: return newtonSilkControls(DeviceControlStyle::newtonLindy);
         case DeviceArt::motorolaMarco: return newtonSilkControls(DeviceControlStyle::newtonMarco);
         case DeviceArt::emate300: return emate300Controls();
+        case DeviceArt::magicLink: return magicLinkControls();
+        case DeviceArt::envoy: return envoyControls();
         case DeviceArt::workPadZ50: return workPadZ50Controls();
         case DeviceArt::casioA11: return casioA11Controls();
         case DeviceArt::casioA51: return casioA11Controls(DeviceControlStyle::casioA51);

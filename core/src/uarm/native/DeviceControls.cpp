@@ -6067,6 +6067,39 @@ void paintEmate300Controls(Canvas& canvas, const DeviceControlProfile& profile, 
     paintClamKeys(canvas,profile,(width-profile.width)/2,pressed,emateLegends,std::size(emateLegends),emateLook);
 }
 
+// Magic Cap machines: one dark case colour to rounded lower corners, the keys dark plastic in
+// a shallow well.
+struct MagicCapLook {
+    Rgb body;
+    SilverKeyLook key;
+    bool optionPrint;
+};
+const MagicCapLook magicLinkLook{Rgb{76,78,84},
+    SilverKeyLook{Rgb{22,22,26},Rgb{70,72,78},Rgb{54,56,62},Rgb{8,8,10},Rgb{98,100,106},Rgb{0,0,0},Rgb{0,0,0},
+                  1.6f,0.7f,0.1f},true};
+const MagicCapLook envoyLook{Rgb{48,48,52},
+    SilverKeyLook{Rgb{12,12,14},Rgb{58,58,62},Rgb{40,40,44},Rgb{6,6,8},Rgb{72,72,76},Rgb{0,0,0},Rgb{0,0,0},
+                  1.4f,0.7f,0.15f},false};
+
+void paintMagicCapControls(Canvas& canvas, const DeviceControlProfile& profile, int width, DeviceKeyMask pressed,
+                           const MagicCapLook& look) {
+    const float W=width,H=profile.height;
+    const int ox=(width-profile.width)/2;
+    canvas.paint(0,0,W,H,[](float,float) {return 1.f;},[](float,float,Rgb) {return ipaqBackground;});
+    paintChinBody(canvas,W,H,ox-36.f,ox+profile.width+36.f,H-5,70,40,look.body,look.body,2);
+    canvas.paint(0,0,W,4,[&](float,float y) {return canvas.edge(y-1.5f)*0.85f;},[](float,float,Rgb) {return Rgb{20,20,22};});
+    for(size_t i=0;i<profile.count;++i) {
+        const auto& b=profile.buttons[i];
+        SDL_Rect r=b.bounds;r.x+=ox;
+        paintSilverKey(canvas,r,deviceButtonCorner(profile,b),(pressed&deviceKeyBit(b.key))!=0,b.icon,1,look.key,false);
+        if(!look.optionPrint)continue;
+        const float tx=r.x+r.w*0.5f,ty=r.y-15.f;
+        canvas.paint(tx-24,ty-3,tx+24,ty+10,[&](float x,float y) {
+            return canvas.edge(tg50TextDistance("OPTION",x-tx,y-ty,0.95f)-0.45f);
+        },[](float,float,Rgb) {return Rgb{150,152,156};});
+    }
+}
+
 // IBM WorkPad z50: black body, charcoal keys with white print, Alt and the arrows' Fn words in
 // green; the TrackPoint's red cap and red stripes on its buttons.
 const ClamLegend z50Legends[77]={
@@ -11490,6 +11523,8 @@ void drawDeviceControls(SDL_Renderer* renderer, const DeviceControlProfile& prof
         case DeviceControlStyle::casioE700: paintCasioPalmControls(canvas,profile,width*u,pressed,casioE700Look);break;
         case DeviceControlStyle::casioBe300: paintCasioBe300Controls(canvas,profile,width*u,pressed);break;
         case DeviceControlStyle::philipsNino: paintPhilipsNinoControls(canvas,profile,width*u,pressed);break;
+        case DeviceControlStyle::magicLink: paintMagicCapControls(canvas,profile,width*u,pressed,magicLinkLook);break;
+        case DeviceControlStyle::envoy: paintMagicCapControls(canvas,profile,width*u,pressed,envoyLook);break;
         case DeviceControlStyle::newtonOmp: paintNewtonSilkControls(canvas,profile,width*u,pressed,newtonOmpLook);break;
         case DeviceControlStyle::newtonPi7000: paintNewtonSilkControls(canvas,profile,width*u,pressed,newtonPi7000Look);break;
         case DeviceControlStyle::newtonNotePhone: paintNewtonSilkControls(canvas,profile,width*u,pressed,newtonNotePhoneLook);break;
