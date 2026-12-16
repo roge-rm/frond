@@ -23,10 +23,22 @@ void GdbRelay::stop() {
     close(false);
 }
 
+// Whether a packet has its "#xx" checksum in.
+static bool wholePacket(const QByteArray& packet) {
+    const qsizetype hash = packet.indexOf('#');
+    return hash >= 0 && packet.size() >= hash + 3;
+}
+
 void GdbRelay::toCore(QByteArray bytes) {
     if (!answered) {
-        if (!sent.isEmpty()) bytes.replace(sent, QByteArray());
-        else if (bytes.contains('$')) sent = bytes.mid(bytes.indexOf('$'));
+        if (wholePacket(sent)) {
+            bytes.replace(sent, QByteArray());
+        } else {
+            // The first packet can come in more than one read: collect it up to its checksum.
+            if (!sent.isEmpty()) sent += bytes;
+            else if (bytes.contains('$')) sent = bytes.mid(bytes.indexOf('$'));
+            if (wholePacket(sent)) sent.truncate(sent.indexOf('#') + 3);
+        }
         if (bytes.isEmpty()) return;
     }
     core->write(bytes);
