@@ -733,7 +733,6 @@ private fun CardSlotRows(model: RunningModel, n: Int) {
     }
     if (device.maemoInternalStorage && n == 1) {
         Header(heading, Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp))
-        UnavailableRow("Files…", "Use Diablo’s File Manager.")
         return
     }
     if (pcCard && model.psionAccessoryInserted) {
