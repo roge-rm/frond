@@ -66,12 +66,15 @@ class IrPhone : public IrPeer, private IrCommPort {
     // Where the guest's IrCOMM bytes go: undecided until the first bytes match CLIENT or don't.
     enum class Route { Undecided, Modem, Direct };
     void ResetRoute();
+    void EndDirect();
 
     frondModem::HayesModem modem;
     frondModem::ModemLine* direct;
     Route route{Route::Undecided};
     // Bytes of CLIENT matched so far, and of CLIENTSERVER sent.
     size_t matched{0}, replied{0};
+    // After a direct session: skipping its leftover PPP frames while waiting for CLIENT or the modem's bytes.
+    bool afterDirect{false}, inFrame{false};
     IrLmp lmp;
     IrLap lap;
     IasServer ias;
