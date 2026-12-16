@@ -653,11 +653,11 @@ bool EndsBlock(uint32_t w, uint32_t pc, bool thumb) {
 // run still stops once its clocks reach the budget. With no cost model there a Thumb pair is 2 clocks
 // too, so clocks are instructions and a budget can be given in instructions.
 // The models that run Fast blocks (cpuArm920SetJit): the ARM920T and the ARM710T.
-inline bool jitPrvFastBlocksModel(const ArmCpu *cpu) {
-    const ArmCpuModel m = cpuGetModel(cpu);
+inline bool jitPrvFastBlocksModel(ArmCpuModel m) {
     return m == ArmCpuModel::arm920t || m == ArmCpuModel::arm710t || m == ArmCpuModel::arm7100 ||
            m == ArmCpuModel::sa1100;
 }
+inline bool jitPrvFastBlocksModel(const ArmCpu *cpu) { return jitPrvFastBlocksModel(cpuGetModel(cpu)); }
 
 struct TickModel {
     bool on = false;
@@ -679,9 +679,12 @@ TickModel jitPrvTickModel(ArmCpu *cpu) {
     uint8_t core = 0;
     m.on = cpuJitCostCore(cpu, &core);
     m.core = core;
-    m.shift = jitPrvFastBlocksModel(cpu) ? 32 : 0;
-    m.fetchClocks = cpuSa1100FetchClocks(cpu);
-    m.issueScale = cpuSa1100JitIssueScale(cpu);
+    const ArmCpuModel model = cpuGetModel(cpu);
+    m.shift = jitPrvFastBlocksModel(model) ? 32 : 0;
+    if (model == ArmCpuModel::sa1100) {
+        m.fetchClocks = cpuSa1100FetchClocks(cpu);
+        m.issueScale = cpuSa1100JitIssueScale(cpu);
+    }
     return m;
 }
 

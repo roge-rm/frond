@@ -367,7 +367,9 @@ class WindermereMachine {
     bool hasEtna() const { return options.series5mx || series5Etna(); }
     bool series5Etna() const { return options.asic == WindermereOptions::Asic::eiger7110; }
     uint32_t ramBankBytes() const { return options.ramBankBytes ? options.ramBankBytes : options.ramBytes; }
-    uint32_t ramBankSpan() const { return sa11x0 ? 0x08000000 : bankSize; }
+    // The StrongARM boards' banks are 128 MiB apart, the others' 256 MiB.
+    unsigned ramBankShift() const { return sa11x0 ? 27 : 28; }
+    uint32_t ramBankSpan() const { return 1u << ramBankShift(); }
     // Physical DRAM bank number, or -1 outside a populated bank.
     int dramBank(uint32_t address) const;
     bool refuse(uint32_t address, unsigned size, bool write, uint32_t value, const std::string& text);
@@ -380,6 +382,7 @@ class WindermereMachine {
     void step(uint64_t clocks);
     void runFast(uint64_t clocks);
     void runStrongArmFast(uint32_t clocks);
+    __attribute__((noinline)) void advanceStrongArm(uint64_t ns);
     void strongArmOstPass(uint64_t target);
     void chargeFast(uint64_t instructions);
     void settle(uint64_t ran);

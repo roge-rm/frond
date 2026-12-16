@@ -1050,7 +1050,7 @@ std::vector<uint32_t> WindermereMachine::recentPcs() const {
 
 int WindermereMachine::dramBank(uint32_t address) const {
     if (address < dramBase) return -1;
-    const unsigned bank = (address - dramBase) / ramBankSpan();
+    const unsigned bank = (address - dramBase) >> ramBankShift();
     return bank < dramBanks ? int(bank) : -1;
 }
 
@@ -2359,6 +2359,34 @@ void WindermereMachine::settle(uint64_t ran) {
 }
 
 // Moves every clock domain on by clocks at the CPU clock as it is now.
+// The StrongARM boards' part of advance, out of line so the Windermere and Eiger path stays short.
+void WindermereMachine::advanceStrongArm(uint64_t ns) {
+    const bool changed = sa11x0->advance(ns);
+    if (thera) {
+        const bool old = thera->irq();
+        thera->advance(ns);
+        bool cardChanged = false;
+        if (options.netBook)
+            for (auto& card : series7Cards) cardChanged |= card.advance(ns);
+        if (cardChanged || old != thera->irq()) {
+            updateTheraPins();
+            updateLines();
+            return;
+        }
+    }
+    bool audioIrq = false;
+    if (netPad && elapsedNs >= netPad->mmc.nextEvent()) netPad->mmc.advance(elapsedNs);
+    if (netPad && netPad->ac97.powered() && elapsedNs >= netPad->ac97.nextEvent()) {
+        const unsigned flags = netPad->ac97.advance(elapsedNs, strongArmMicrophone, netPadSpeaker);
+        if (flags) {
+            netPad->fpga.setAudioIrq(flags);
+            updateNetPadIrq();
+            audioIrq = true;
+        }
+    }
+    if (changed || audioIrq) updateLines();
+}
+
 void WindermereMachine::advance(uint64_t clocks) {
     const uint64_t hz = runHz();
     if (!clocks) return;
@@ -2366,30 +2394,7 @@ void WindermereMachine::advance(uint64_t clocks) {
     const uint64_t ns = mulDiv(clocks, 1000000000, hz, nsRest);
     elapsedNs += ns;
     if (sa11x0) {
-        const bool changed = sa11x0->advance(ns);
-        if (thera) {
-            const bool old = thera->irq();
-            thera->advance(ns);
-            bool cardChanged = false;
-            if (options.netBook)
-                for (auto& card : series7Cards) cardChanged |= card.advance(ns);
-            if (cardChanged || old != thera->irq()) {
-                updateTheraPins();
-                updateLines();
-                return;
-            }
-        }
-        bool audioIrq = false;
-        if (netPad && elapsedNs >= netPad->mmc.nextEvent()) netPad->mmc.advance(elapsedNs);
-        if (netPad && netPad->ac97.powered() && elapsedNs >= netPad->ac97.nextEvent()) {
-            const unsigned flags = netPad->ac97.advance(elapsedNs, strongArmMicrophone, netPadSpeaker);
-            if (flags) {
-                netPad->fpga.setAudioIrq(flags);
-                updateNetPadIrq();
-                audioIrq = true;
-            }
-        }
-        if (changed || audioIrq) updateLines();
+        advanceStrongArm(ns);
         return;
     }
     const uint64_t t32k = mulDiv(clocks, hz32k, hz, rest32k);
