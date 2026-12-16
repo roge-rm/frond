@@ -5773,9 +5773,9 @@ void paintMobilePro900Controls(Canvas& canvas, const DeviceControlProfile& profi
     paintClamKeys(canvas,profile,(width-profile.width)/2,pressed,mobilePro900Legends,std::size(mobilePro900Legends),look);
 }
 
-// NEC MobilePro 880, from the user's guide's grey photos: light silver grey lid and hinge, mid grey
-// deck, light grey keys with dark print. GUESS: the exact tints and the blue Fn print.
-const ClamKeyboardLook mobilePro880Look{Rgb{176,178,182},Rgb{120,122,126},Rgb{84,86,90},
+// NEC MobilePro 880, from a photo: black body, hinge and deck, light silver grey keys with dark
+// print. GUESS: the blue Fn print.
+const ClamKeyboardLook mobilePro880Look{Rgb{30,31,34},Rgb{26,27,30},Rgb{14,14,16},
     SilverKeyLook{Rgb{40,41,44},Rgb{196,198,202},Rgb{164,166,170},Rgb{8,8,10},Rgb{150,152,156},Rgb{36,38,42},Rgb{30,32,36},
                   0.9f,0.72f,0.08f},
     Rgb{40,90,180},Rgb{40,90,180},Rgb{36,38,42}};
