@@ -611,12 +611,14 @@ bool Io::readSerial(unsigned channel, unsigned reg, unsigned size, uint32_t& val
             } else {
                 value = port.rx.pop();
                 port.status = (port.status & ~0x0c) | port.rxErrors.pop();
-                if (port.rx.count < receiveTrigger[port.fifoControl >> 6]) {
+                const unsigned trigger = receiveTrigger[port.fifoControl >> 6];
+                if (port.rx.count < trigger) {
                     port.status &= ~0x02;
                     port.statusRead &= ~0x02;
                     // DR: the 15 etu after the last byte ran out while the FIFO was still at the
-                    // trigger, so what's left below it is ready at once.
-                    if (port.rx.count && !port.rxTimeout) port.status |= 0x01;
+                    // trigger, so this read leaves bytes below it that are ready at once. Later
+                    // reads leave DR as the guest set it.
+                    if (port.rx.count && port.rx.count + 1 == trigger && !port.rxTimeout) port.status |= 0x01;
                 }
                 if (!port.rx.count) port.rxTimeout = 0;
             }
