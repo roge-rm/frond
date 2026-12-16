@@ -1314,16 +1314,16 @@ inline const DeviceControlProfile& casioBe300Controls() {
                                               DeviceControlStyle::casioBe300,0.5f,2,0};
     return profile;
 }
-// Philips Nino 300 under its 240x320 screen, 2 units per pixel, from a straight-on photo: the tall
-// chin to rounded lower corners with one small oval key at the right, under the screen's right
-// edge. The speaker arch and the program keys on the left side aren't drawn. The key is keyIdHard1
-// until a board maps it.
-constexpr int ninoChinBottom=432;
+// Philips Nino 300 under its 240x320 screen, 2 units per pixel, from a straight-on photo: the top
+// of the chin down to just under its one small oval key at the right, under the screen's right
+// edge, then rounded lower corners. The rest of the chin (the speaker arch) and the program keys
+// on the left side aren't drawn. The key is keyIdHard1 until a board maps it.
+constexpr int ninoChinBottom=152;
 inline const DeviceControlProfile& philipsNinoControls() {
     static const DeviceButton keys[] = {
-        {keyIdHard1, {392,22,70,50}, "Record", DeviceControlIcon::legend, 25},
+        {keyIdHard1, {392,60,70,50}, "Record", DeviceControlIcon::legend, 25},
     };
-    static const DeviceControlProfile profile{480,440,keys,std::size(keys),{0,0,0,0},0,{0,0,0,0},
+    static const DeviceControlProfile profile{480,160,keys,std::size(keys),{0,0,0,0},0,{0,0,0,0},
                                               DeviceControlStyle::philipsNino,0.5f,2,0};
     return profile;
 }

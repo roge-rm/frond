@@ -5897,7 +5897,7 @@ void paintPhilipsNinoControls(Canvas& canvas, const DeviceControlProfile& profil
     const float W=width,H=profile.height;
     const int ox=(width-profile.width)/2;
     canvas.paint(0,0,W,H,[](float,float) {return 1.f;},[](float,float,Rgb) {return ipaqBackground;});
-    paintChinBody(canvas,W,H,ox-60.f,ox+profile.width+40.f,float(ninoChinBottom),120,90,Rgb{200,194,182},Rgb{176,170,158},3);
+    paintChinBody(canvas,W,H,ox-60.f,ox+profile.width+40.f,float(ninoChinBottom),70,46,Rgb{200,194,182},Rgb{188,182,170},3);
     canvas.paint(0,0,W,4,[&](float,float y) {return canvas.edge(y-1.5f)*0.85f;},[](float,float,Rgb) {return Rgb{60,58,54};});
     const SilverKeyLook key{Rgb{40,38,36},Rgb{116,116,120},Rgb{76,76,80},Rgb{8,8,10},Rgb{222,216,204},
                             Rgb{200,200,204},Rgb{160,160,164},1.4f,0.72f,0.15f};
