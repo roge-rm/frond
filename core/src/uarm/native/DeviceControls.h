@@ -37,7 +37,7 @@ enum class DeviceControlStyle { tx, e2, zire72, m515, iiix, tg50, zodiac, ipaq21
                                 tungstenT5, lifeDrive, treo680, treo700p, treo755p, centro,
                                 tj25, tj27, tj37, aximX51v,
                                 ipaqH3600, ipaqH3700, ipaqH3800, jornada545, jornada548, jornada720, jornada728,
-                                mobilePro900, mobilePro790, workPadZ50, velo1, mobilePro450, casioA11, casioA51 };
+                                mobilePro900, mobilePro790, workPadZ50, velo1, mobilePro450, casioA11, casioA51, mobilePro750 };
 // Parts of a strip that can be hidden: the TG50's and h4350's keyboards and the TG50's side tab. A device with two
 // arrangements, like the Zodiac, puts its keys under the screen (below) or in panels either side of
 // it (around), and only the current arrangement's keys are shown.
@@ -1143,7 +1143,8 @@ inline const DeviceControlProfile& jornada720Controls(DeviceControlStyle style) 
 // figure: a row of short keys (Esc, grave, ten application keys, brightness down and up, Del,
 // Insert), then five rows. The real base is about 1.3 times the screen's width; it keeps the
 // screen's width here with its proportions kept. The whole strip is the keyboard. Ids are
-// mobilePro900Key placeholders. The MobilePro 790 has the same keyboard in its own colours.
+// mobilePro900Key placeholders. The MobilePro 790, 700 and 750c have the same keyboard in their
+// own colours.
 inline const DeviceControlProfile& mobilePro900Controls(DeviceControlStyle style=DeviceControlStyle::mobilePro900) {
     constexpr auto kb=DeviceControlSection::keyboard;
     static const DeviceButton keys[] = {
@@ -1234,7 +1235,12 @@ inline const DeviceControlProfile& mobilePro900Controls(DeviceControlStyle style
         p.style=DeviceControlStyle::mobilePro790;
         return p;
     }();
-    return style==DeviceControlStyle::mobilePro790 ? mp790 : profile;
+    static const DeviceControlProfile mp750=[] {
+        auto p=profile;
+        p.style=DeviceControlStyle::mobilePro750;
+        return p;
+    }();
+    return style==DeviceControlStyle::mobilePro790 ? mp790 : style==DeviceControlStyle::mobilePro750 ? mp750 : profile;
 }
 // IBM WorkPad z50 under the 640x480 screen, 1 unit per pixel: the lid's edge and hinge, the
 // keyboard from straight-on photos with its rows' perspective taken out (keys square in pitch),
@@ -2798,6 +2804,8 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         case DeviceArt::jornada728: return jornada720Controls(DeviceControlStyle::jornada728);
         case DeviceArt::mobilePro900: return mobilePro900Controls();
         case DeviceArt::mobilePro790: return mobilePro900Controls(DeviceControlStyle::mobilePro790);
+        case DeviceArt::mobilePro700:
+        case DeviceArt::mobilePro750c: return mobilePro900Controls(DeviceControlStyle::mobilePro750);
         case DeviceArt::workPadZ50: return workPadZ50Controls();
         case DeviceArt::casioA11: return casioA11Controls();
         case DeviceArt::casioA51: return casioA11Controls(DeviceControlStyle::casioA51);
