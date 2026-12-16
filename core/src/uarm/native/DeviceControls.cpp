@@ -5862,6 +5862,35 @@ void paintMobilePro450Controls(Canvas& canvas, const DeviceControlProfile& profi
                   mobilePro450Look);
 }
 
+// Casio Cassiopeia A-11: black body, dark grey oval keys with white print, Fn words in blue.
+// GUESS: the A-51 in warm dark grey with mid grey keys; no colour photo of either was found.
+const ClamLegend casioA11Legends[66]={
+    {"Esc",""}, {"1","!"}, {"2","@"}, {"3","#"}, {"4","$"}, {"5","%"}, {"6","^"}, {"7","&"}, {"8","*"}, {"9","("},
+    {"0",")"}, {"-","_"}, {"=","+"}, {"BS","",CM::backspace}, {"Tab",""}, {"Q",""}, {"W",""}, {"E",""}, {"R",""},
+    {"T",""}, {"Y",""}, {"U",""}, {"I",""}, {"O",""}, {"P",""}, {"[","{"}, {"]","}"}, {"\\","|"}, {"Caps",""},
+    {"A",""}, {"S",""}, {"D",""}, {"F",""}, {"G",""}, {"H",""}, {"J",""}, {"K",""}, {"L",""}, {";",":"}, {"'","\""},
+    {"Enter","",CM::enter}, {"Shift","",CM::shift}, {"Z",""}, {"X",""}, {"C",""}, {"V",""}, {"B",""}, {"N",""},
+    {"M",""}, {",","<"}, {".",">"}, {"/","?"}, {"PgUp","",CM::up,CI::fn}, {"Shift",""}, {"Ctrl",""},
+    {"Fn","",CM::none,CI::fn}, {"","",CM::window}, {"Alt",""}, {"",""}, {"`","~"}, {"Home","",CM::left,CI::fn},
+    {"PgDn","",CM::down,CI::fn}, {"End","",CM::right,CI::fn}, {"I",""}, {"O",""}, {"","",CM::sunUp},
+};
+const ClamKeyboardLook casioA11Look{Rgb{34,35,37},Rgb{36,37,40},Rgb{26,27,29},
+    SilverKeyLook{Rgb{10,10,12},Rgb{74,76,80},Rgb{52,54,58},Rgb{8,8,10},Rgb{60,62,66},Rgb{232,234,236},Rgb{186,188,192},
+                  0.9f,0.72f,0.12f},
+    Rgb{100,150,230},Rgb{232,234,236},Rgb{232,234,236}};
+const ClamKeyboardLook casioA51Look{Rgb{84,82,80},Rgb{80,78,76},Rgb{58,57,55},
+    SilverKeyLook{Rgb{24,24,24},Rgb{140,138,134},Rgb{112,110,106},Rgb{8,8,10},Rgb{110,108,104},Rgb{28,28,30},Rgb{24,24,26},
+                  0.9f,0.72f,0.12f},
+    Rgb{40,80,170},Rgb{28,28,30},Rgb{28,28,30}};
+
+void paintCasioA11Controls(Canvas& canvas, const DeviceControlProfile& profile, int width, DeviceKeyMask pressed,
+                           const DeviceControlView& view) {
+    if(!view.keyboard)return;
+    const auto& look=profile.style==DeviceControlStyle::casioA51 ? casioA51Look : casioA11Look;
+    paintClamBase(canvas,profile,width,look,4,18,42,204,0,look.body);
+    paintClamKeys(canvas,profile,(width-profile.width)/2,pressed,casioA11Legends,std::size(casioA11Legends),look);
+}
+
 // Dell Axim X51v: the black glass face down to its rounded lower corners and the bulge round the
 // five-way, on the satin silver body, whose sides roll away darker towards its outline. Round
 // satin keys with printed icons sit in dark wells; the five-way is a wide satin pad in a dark
@@ -11146,6 +11175,8 @@ void drawDeviceControls(SDL_Renderer* renderer, const DeviceControlProfile& prof
         case DeviceControlStyle::mobilePro900:
         case DeviceControlStyle::mobilePro790: paintMobilePro900Controls(canvas,profile,width*u,pressed,view);break;
         case DeviceControlStyle::workPadZ50: paintWorkPadZ50Controls(canvas,profile,width*u,pressed,view);break;
+        case DeviceControlStyle::casioA11:
+        case DeviceControlStyle::casioA51: paintCasioA11Controls(canvas,profile,width*u,pressed,view);break;
         case DeviceControlStyle::mobilePro450: paintMobilePro450Controls(canvas,profile,width*u,pressed,view);break;
         case DeviceControlStyle::velo1: paintVelo1Controls(canvas,profile,width*u,pressed,view);break;
         case DeviceControlStyle::nokia770:

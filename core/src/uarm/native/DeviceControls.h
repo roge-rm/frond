@@ -37,7 +37,7 @@ enum class DeviceControlStyle { tx, e2, zire72, m515, iiix, tg50, zodiac, ipaq21
                                 tungstenT5, lifeDrive, treo680, treo700p, treo755p, centro,
                                 tj25, tj27, tj37, aximX51v,
                                 ipaqH3600, ipaqH3700, ipaqH3800, jornada545, jornada548, jornada720, jornada728,
-                                mobilePro900, mobilePro790, workPadZ50, velo1, mobilePro450 };
+                                mobilePro900, mobilePro790, workPadZ50, velo1, mobilePro450, casioA11, casioA51 };
 // Parts of a strip that can be hidden: the TG50's and h4350's keyboards and the TG50's side tab. A device with two
 // arrangements, like the Zodiac, puts its keys under the screen (below) or in panels either side of
 // it (around), and only the current arrangement's keys are shown.
@@ -286,6 +286,8 @@ constexpr KeyId mobilePro900Key(int n) { return KeyId(keyIdGeofoxKeyboard + n); 
 constexpr int mobilePro900KeyCount=78;
 constexpr KeyId z50Key(int n) { return KeyId(keyIdGeofoxKeyboard + n); }
 constexpr int z50KeyCount=79;
+constexpr KeyId casioA11Key(int n) { return KeyId(keyIdGeofoxKeyboard + n); }
+constexpr int casioA11KeyCount=66;
 constexpr KeyId mobilePro450Key(int n) { return KeyId(keyIdGeofoxKeyboard + n); }
 constexpr int mobilePro450KeyCount=61;
 constexpr KeyId veloKey(int n) { return KeyId(keyIdGeofoxKeyboard + n); }
@@ -1476,6 +1478,92 @@ inline const DeviceControlProfile& mobilePro450Controls() {
     static const DeviceControlProfile profile{480,200,keys,std::size(keys),{0,0,0,0},0,{0,0,0,0},
                                               DeviceControlStyle::mobilePro450,0.16f,1,0,200};
     return profile;
+}
+// Casio Cassiopeia A-11 (and the A-51, the same body) under the 480x240 screen, 1 unit per
+// pixel: the lid's edge and hinge, the On and Off push switch at the deck's top left and the
+// backlight key at its top right, then five rows of oval keys. The layout follows the user's
+// manual's small figure (oval keys, five rows, the switch and backlight key); the legends are the
+// usual H/PC set. The whole strip is the keyboard. Ids are casioA11Key placeholders, On is
+// keyIdPower.
+inline const DeviceControlProfile& casioA11Controls(DeviceControlStyle style=DeviceControlStyle::casioA11) {
+    constexpr auto kb=DeviceControlSection::keyboard;
+    static const DeviceButton keys[] = {
+        {casioA11Key(0), {10,48,29,24}, "Esc", DeviceControlIcon::legend, 0, kb},
+        {casioA11Key(1), {45,48,26,24}, "1", DeviceControlIcon::legend, 0, kb},
+        {casioA11Key(2), {77,48,26,24}, "2", DeviceControlIcon::legend, 0, kb},
+        {casioA11Key(3), {109,48,26,24}, "3", DeviceControlIcon::legend, 0, kb},
+        {casioA11Key(4), {141,48,26,24}, "4", DeviceControlIcon::legend, 0, kb},
+        {casioA11Key(5), {173,48,26,24}, "5", DeviceControlIcon::legend, 0, kb},
+        {casioA11Key(6), {205,48,26,24}, "6", DeviceControlIcon::legend, 0, kb},
+        {casioA11Key(7), {237,48,26,24}, "7", DeviceControlIcon::legend, 0, kb},
+        {casioA11Key(8), {269,48,25,24}, "8", DeviceControlIcon::legend, 0, kb},
+        {casioA11Key(9), {300,48,26,24}, "9", DeviceControlIcon::legend, 0, kb},
+        {casioA11Key(10), {332,48,26,24}, "0", DeviceControlIcon::legend, 0, kb},
+        {casioA11Key(11), {364,48,26,24}, "Minus", DeviceControlIcon::legend, 0, kb},
+        {casioA11Key(12), {396,48,26,24}, "Equals", DeviceControlIcon::legend, 0, kb},
+        {casioA11Key(13), {428,48,42,24}, "Backspace", DeviceControlIcon::legend, 0, kb},
+        {casioA11Key(14), {10,80,42,24}, "Tab", DeviceControlIcon::legend, 0, kb},
+        {casioA11Key(15), {58,80,26,24}, "Q", DeviceControlIcon::legend, 0, kb},
+        {casioA11Key(16), {90,80,26,24}, "W", DeviceControlIcon::legend, 0, kb},
+        {casioA11Key(17), {122,80,26,24}, "E", DeviceControlIcon::legend, 0, kb},
+        {casioA11Key(18), {154,80,26,24}, "R", DeviceControlIcon::legend, 0, kb},
+        {casioA11Key(19), {186,80,25,24}, "T", DeviceControlIcon::legend, 0, kb},
+        {casioA11Key(20), {217,80,26,24}, "Y", DeviceControlIcon::legend, 0, kb},
+        {casioA11Key(21), {249,80,26,24}, "U", DeviceControlIcon::legend, 0, kb},
+        {casioA11Key(22), {281,80,26,24}, "I", DeviceControlIcon::legend, 0, kb},
+        {casioA11Key(23), {313,80,26,24}, "O", DeviceControlIcon::legend, 0, kb},
+        {casioA11Key(24), {345,80,26,24}, "P", DeviceControlIcon::legend, 0, kb},
+        {casioA11Key(25), {377,80,26,24}, "Left bracket", DeviceControlIcon::legend, 0, kb},
+        {casioA11Key(26), {409,80,26,24}, "Right bracket", DeviceControlIcon::legend, 0, kb},
+        {casioA11Key(27), {441,80,29,24}, "Backslash", DeviceControlIcon::legend, 0, kb},
+        {casioA11Key(28), {10,112,51,24}, "Caps", DeviceControlIcon::legend, 0, kb},
+        {casioA11Key(29), {67,112,26,24}, "A", DeviceControlIcon::legend, 0, kb},
+        {casioA11Key(30), {99,112,26,24}, "S", DeviceControlIcon::legend, 0, kb},
+        {casioA11Key(31), {131,112,26,24}, "D", DeviceControlIcon::legend, 0, kb},
+        {casioA11Key(32), {163,112,26,24}, "F", DeviceControlIcon::legend, 0, kb},
+        {casioA11Key(33), {195,112,26,24}, "G", DeviceControlIcon::legend, 0, kb},
+        {casioA11Key(34), {227,112,26,24}, "H", DeviceControlIcon::legend, 0, kb},
+        {casioA11Key(35), {259,112,26,24}, "J", DeviceControlIcon::legend, 0, kb},
+        {casioA11Key(36), {291,112,26,24}, "K", DeviceControlIcon::legend, 0, kb},
+        {casioA11Key(37), {323,112,26,24}, "L", DeviceControlIcon::legend, 0, kb},
+        {casioA11Key(38), {355,112,26,24}, "Semicolon", DeviceControlIcon::legend, 0, kb},
+        {casioA11Key(39), {387,112,26,24}, "Apostrophe", DeviceControlIcon::legend, 0, kb},
+        {casioA11Key(40), {419,112,51,24}, "Enter", DeviceControlIcon::legend, 0, kb},
+        {casioA11Key(41), {10,144,67,24}, "Shift", DeviceControlIcon::legend, 0, kb},
+        {casioA11Key(42), {83,144,26,24}, "Z", DeviceControlIcon::legend, 0, kb},
+        {casioA11Key(43), {115,144,26,24}, "X", DeviceControlIcon::legend, 0, kb},
+        {casioA11Key(44), {147,144,26,24}, "C", DeviceControlIcon::legend, 0, kb},
+        {casioA11Key(45), {179,144,26,24}, "V", DeviceControlIcon::legend, 0, kb},
+        {casioA11Key(46), {211,144,26,24}, "B", DeviceControlIcon::legend, 0, kb},
+        {casioA11Key(47), {243,144,26,24}, "N", DeviceControlIcon::legend, 0, kb},
+        {casioA11Key(48), {275,144,26,24}, "M", DeviceControlIcon::legend, 0, kb},
+        {casioA11Key(49), {307,144,26,24}, "Comma", DeviceControlIcon::legend, 0, kb},
+        {casioA11Key(50), {339,144,26,24}, "Full stop", DeviceControlIcon::legend, 0, kb},
+        {casioA11Key(51), {371,144,26,24}, "Slash", DeviceControlIcon::legend, 0, kb},
+        {casioA11Key(52), {403,144,26,24}, "Up", DeviceControlIcon::legend, 0, kb},
+        {casioA11Key(53), {435,144,35,24}, "Right shift", DeviceControlIcon::legend, 0, kb},
+        {casioA11Key(54), {10,176,38,24}, "Ctrl", DeviceControlIcon::legend, 0, kb},
+        {casioA11Key(55), {54,176,28,24}, "Fn", DeviceControlIcon::legend, 0, kb},
+        {casioA11Key(56), {88,176,28,24}, "Windows", DeviceControlIcon::legend, 0, kb},
+        {casioA11Key(57), {122,176,35,24}, "Alt", DeviceControlIcon::legend, 0, kb},
+        {casioA11Key(58), {163,176,171,24}, "Space", DeviceControlIcon::legend, 0, kb},
+        {casioA11Key(59), {340,176,28,24}, "Grave", DeviceControlIcon::legend, 0, kb},
+        {casioA11Key(60), {374,176,28,24}, "Left", DeviceControlIcon::legend, 0, kb},
+        {casioA11Key(61), {408,176,28,24}, "Down", DeviceControlIcon::legend, 0, kb},
+        {casioA11Key(62), {442,176,28,24}, "Right", DeviceControlIcon::legend, 0, kb},
+        {keyIdPower, {22,24,24,14}, "On", DeviceControlIcon::legend, 0, kb},
+        {casioA11Key(64), {48,24,24,14}, "Off", DeviceControlIcon::legend, 0, kb},
+        {casioA11Key(65), {428,24,30,14}, "Backlight", DeviceControlIcon::legend, 0, kb},
+    };
+    static_assert(std::size(keys)==size_t(casioA11KeyCount));
+    static const DeviceControlProfile a11{480,210,keys,std::size(keys),{0,0,0,0},0,{0,0,0,0},
+                                          DeviceControlStyle::casioA11,0.5f,1,0,210};
+    static const DeviceControlProfile a51=[] {
+        auto p=a11;
+        p.style=DeviceControlStyle::casioA51;
+        return p;
+    }();
+    return style==DeviceControlStyle::casioA51 ? a51 : a11;
 }
 // Nokia Maemo tablets (770, N800, N810, N900) beside and under their 800x480 LCD, 1 unit per
 // pixel, measured from straight-on photos. The front keys sit in a column left of the LCD (side
@@ -2711,6 +2799,8 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         case DeviceArt::mobilePro900: return mobilePro900Controls();
         case DeviceArt::mobilePro790: return mobilePro900Controls(DeviceControlStyle::mobilePro790);
         case DeviceArt::workPadZ50: return workPadZ50Controls();
+        case DeviceArt::casioA11: return casioA11Controls();
+        case DeviceArt::casioA51: return casioA11Controls(DeviceControlStyle::casioA51);
         case DeviceArt::mobilePro450: return mobilePro450Controls();
         case DeviceArt::velo1: return velo1Controls();
         case DeviceArt::nokia770: return maemoControls(MaemoModel::n770);
