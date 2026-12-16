@@ -4,7 +4,9 @@
 // A mobile phone with a data modem, reached over infrared: the IrLAP secondary, IrLMP, IAS,
 // Tiny TP and IrCOMM, with the IrCOMM port joined to a HayesModem whose calls go to a
 // ModemLine. The core feeds it the guest's IR transmitter bytes (Write), drains its receiver
-// bytes (Read) and calls Service between slices. Single-threaded; time is guest nanoseconds.
+// bytes (Read) and calls Service between slices. With a direct line, a guest whose first IrCOMM
+// bytes are CLIENT (Windows CE's null-modem handshake) gets CLIENTSERVER and that line instead of
+// the modem. Single-threaded; time is guest nanoseconds.
 
 #include <cstddef>
 #include <cstdint>
@@ -24,6 +26,8 @@ class IrPhone : public IrPeer, private IrCommPort {
     struct Options {
         IrLap::Options lap;
         frondModem::HayesModem::Options modem;
+        // The line a CLIENT guest gets, answered at once; null keeps every guest on the modem.
+        frondModem::ModemLine* direct{nullptr};
     };
 
     explicit IrPhone(frondModem::ModemLine& line);
@@ -42,7 +46,7 @@ class IrPhone : public IrPeer, private IrCommPort {
     // IrCOMM the modem has the saved settings and says NO CARRIER, and the first DCE line settings
     // carry a CD drop. False, and nothing kept, for text SavedCall didn't write.
     bool CallDropped(const std::string& saved);
-    // phone idle, phone linked (IrLAP up), phone dialling or phone online SPEED.
+    // phone idle, phone linked (IrLAP up), phone dialling, phone online SPEED or phone direct.
     std::string Describe() const override;
 
     const IrLap& Lap() const override { return lap; }
@@ -59,7 +63,15 @@ class IrPhone : public IrPeer, private IrCommPort {
     uint8_t Lines(uint64_t now) override;
     uint8_t OpenedDeltas(uint64_t now) override;
 
+    // Where the guest's IrCOMM bytes go: undecided until the first bytes match CLIENT or don't.
+    enum class Route { Undecided, Modem, Direct };
+    void ResetRoute();
+
     frondModem::HayesModem modem;
+    frondModem::ModemLine* direct;
+    Route route{Route::Undecided};
+    // Bytes of CLIENT matched so far, and of CLIENTSERVER sent.
+    size_t matched{0}, replied{0};
     IrLmp lmp;
     IrLap lap;
     IasServer ias;

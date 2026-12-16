@@ -33,7 +33,9 @@ struct HostInfrared::Impl {
     struct Phone {
         frondNet::SlirpIp network;
         frondModem::PppServer ppp{network};
-        frondIr::IrPhone ir{ppp};
+        // Windows CE's direct connection (CLIENT, then PPP at once): no login prompt.
+        frondModem::PppServer direct{network, {false, false}};
+        frondIr::IrPhone ir{ppp, {{}, {}, &direct}};
     };
     HostInfraredPort* soc{};
     // The adapter the SocPXA forms made, and its SoC.
