@@ -5959,8 +5959,8 @@ struct NewtonSilkLook {
 };
 const NewtonSilkLook newtonOmpLook{Rgb{30,31,33},Rgb{158,163,150},Rgb{176,180,168},Rgb{46,49,46},
                                    {"Names","Dates","Extras","Undo","Find","Assist"}};
-// GUESS: the PI-7000 in Sharp's dark warm grey; no photo found.
-const NewtonSilkLook newtonPi7000Look{Rgb{58,57,55},Rgb{158,163,150},Rgb{176,180,168},Rgb{46,49,46},
+// The PI-7000, from a photo: dark gunmetal case, pale greenish glass.
+const NewtonSilkLook newtonPi7000Look{Rgb{64,66,70},Rgb{156,166,146},Rgb{176,180,168},Rgb{46,49,46},
                                       {"Names","Dates","Extras","Undo","Find","Assist"}};
 // Siemens NotePhone: charcoal case, a greener glass, German names.
 const NewtonSilkLook newtonNotePhoneLook{Rgb{58,61,63},Rgb{164,172,154},Rgb{180,188,170},Rgb{50,54,50},
