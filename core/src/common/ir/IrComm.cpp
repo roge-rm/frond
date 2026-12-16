@@ -99,11 +99,12 @@ void IrComm::Pump(uint64_t now) {
     lines = current;
     while (tinyTp.Queued() < ahead && tinyTp.Queued() < tinyTp.SendCredit()) {
         // An SDU never exceeds the guest's limit: the parameters go whole, or wait if the limit
-        // can't take them with the length byte.
+        // can't take them with the length byte. Parameters go in an SDU of their own, as Windows
+        // CE 2.0's IrCOMM loses the data of an SDU that carries both.
         const size_t limit = tinyTp.MaxSdu();
         if (limit == 0) break;
         const size_t clen = pending.size() < limit ? pending.size() : 0;
-        const size_t room = limit - 1 - clen;
+        const size_t room = clen ? 0 : limit - 1;
         Bytes sdu(1 + clen + room);
         sdu[0] = uint8_t(clen);
         std::copy(pending.begin(), pending.begin() + long(clen), sdu.begin() + 1);

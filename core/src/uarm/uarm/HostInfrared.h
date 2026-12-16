@@ -8,7 +8,8 @@
 class SocPXA;
 // A SIR byte endpoint. The guest owns IrLAP, IAS, TinyTP and OBEX.
 // Or, in phone mode, the core's mobile phone (frondIr::IrPhone, the IrLAP secondary) with PPP
-// and slirp behind its modem, on guest time; or in printer mode the core's IrDA printer
+// and slirp behind its modem, or straight behind IrCOMM for a Windows CE direct connection
+// (CLIENT), on guest time; or in printer mode the core's IrDA printer
 // (frondIr::IrPrinter); or in sync mode a PC running HotSync over IrCOMM (frondIr::IrSync) that feeds
 // the Sync Manager.
 // All calls run on the emulation thread; HostByteLink owns the host worker.
