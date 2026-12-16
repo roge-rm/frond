@@ -5781,6 +5781,66 @@ void paintMobilePro880Controls(Canvas& canvas, const DeviceControlProfile& profi
                   mobilePro880Look);
 }
 
+// Casio palm-size PCs: one body colour to rounded lower corners, satin silver round program buttons
+// in dark wells, the cursor disc (EM-500, E-700) or up and down rocker (E-55) in a dark ring.
+// GUESS: every colour; no colour photo of these was found. EM-500 metallic blue, E-700 silver,
+// E-55 dark blue-grey.
+struct CasioPalmLook { Rgb top, bottom; };
+void paintCasioPalmControls(Canvas& canvas, const DeviceControlProfile& profile, int width, DeviceKeyMask pressed,
+                            const CasioPalmLook& look) {
+    const float W=width,H=profile.height;
+    const int ox=(width-profile.width)/2;
+    auto down=[&](KeyId key) {return (pressed&deviceKeyBit(key))!=0;};
+    canvas.paint(0,0,W,H,[](float,float) {return 1.f;},[](float,float,Rgb) {return ipaqBackground;});
+    paintChinBody(canvas,W,H,ox-24.f,ox+profile.width+24.f,float(casioPalmChinBottom),90,70,look.top,look.bottom,3);
+    canvas.paint(0,0,W,4,[&](float,float y) {return canvas.edge(y-1.5f)*0.85f;},[](float,float,Rgb) {return Rgb{40,42,48};});
+    const SilverKeyLook keys{Rgb{24,25,30},Rgb{226,228,232},Rgb{170,174,182},Rgb{14,14,16},look.top*1.15f,
+                             Rgb{48,50,58},Rgb{40,42,50},2.2f,0.72f,0.1f};
+    auto well=[&](const SDL_Rect& r,float corner) {
+        canvas.paint(r.x-10,r.y-8,r.x+r.w+10,r.y+r.h+12,[&](float x,float y) {
+            return clamp01(0.5f-(deviceRoundedDistance(r,corner,x,y-2)-4)/5)*0.5f;
+        },[](float,float,Rgb) {return Rgb{8,8,10};});
+    };
+    auto arrow=[&](float ax,float ay,float ux,float uy,bool held) {
+        canvas.paint(ax-10,ay-10,ax+10,ay+10,[&](float x,float y) {
+            const float a=(x-ax)*ux+(y-ay)*uy,b=-(x-ax)*uy+(y-ay)*ux;
+            return canvas.edge(std::max(-a-4.f,a*0.9f+std::fabs(b)*1.1f-4.f));
+        },[&](float,float,Rgb) {return held ? keys.inkHeld : keys.ink;});
+    };
+    for(size_t i=0;i<profile.count;++i) {
+        const auto& b=profile.buttons[i];
+        if(deviceNavigatorButton(profile,b))continue;
+        SDL_Rect r=b.bounds;r.x+=ox;
+        const bool rocker=b.key==keyIdUp || b.key==keyIdDown;
+        well(r,deviceButtonCorner(profile,b));
+        paintSilverKey(canvas,r,deviceButtonCorner(profile,b),down(b.key),b.icon,1.4f,keys,!rocker);
+        // The E-55's rocker halves carry their arrow.
+        if(rocker)arrow(r.x+r.w*0.5f,r.y+r.h*0.5f+(down(b.key) ? 0.7f : 0),0,b.key==keyIdUp ? -1.f : 1.f,down(b.key));
+    }
+    if(profile.navigator.w<=0)return;
+    // The cursor disc: a satin dome in a dark ring, four arrows, the held quarter darker.
+    SDL_Rect n=profile.navigator;n.x+=ox;
+    const float cx=n.x+n.w*0.5f,cy=n.y+n.h*0.5f,R=n.w*0.5f;
+    well(n,R);
+    canvas.paint(cx-R-3,cy-R-3,cx+R+3,cy+R+3,[&](float x,float y) {return canvas.edge(std::hypot(x-cx,y-cy)-R);},
+                 [](float,float,Rgb) {return Rgb{24,25,30};});
+    canvas.paint(cx-R,cy-R,cx+R,cy+R,[&](float x,float y) {return canvas.edge(std::hypot(x-cx,y-cy)-(R-5));},
+                 [&](float x,float y,Rgb) {
+        const float dx=x-cx,dy=y-cy;
+        Rgb c=mix(keys.faceTop,keys.faceBottom,clamp01((dy+R)/(2*R)));
+        c=c*(1+0.12f*(0.3f-clamp01((dx*dx+(dy+R*0.15f)*(dy+R*0.15f))/(R*R))));
+        const KeyId part=std::fabs(dx)>std::fabs(dy) ? (dx<0 ? keyIdLeft : keyIdRight) : (dy<0 ? keyIdUp : keyIdDown);
+        return down(part) && std::hypot(dx,dy)>4 ? c*0.72f : c;
+    });
+    for(int k=0;k<4;++k) {
+        const float ux=k==2 ? -1.f : k==3 ? 1.f : 0.f,uy=k==0 ? -1.f : k==1 ? 1.f : 0.f;
+        arrow(cx+ux*R*0.62f,cy+uy*R*0.62f,ux,uy,false);
+    }
+}
+const CasioPalmLook casioEm500Look{Rgb{92,120,176},Rgb{70,94,146}};
+const CasioPalmLook casioE700Look{Rgb{184,188,194},Rgb{150,154,162}};
+const CasioPalmLook casioE55Look{Rgb{82,90,110},Rgb{62,68,86}};
+
 // IBM WorkPad z50: black body, charcoal keys with white print, Alt and the arrows' Fn words in
 // green; the TrackPoint's red cap and red stripes on its buttons.
 const ClamLegend z50Legends[77]={
@@ -11199,6 +11259,9 @@ void drawDeviceControls(SDL_Renderer* renderer, const DeviceControlProfile& prof
         case DeviceControlStyle::mobilePro750:
         case DeviceControlStyle::mobilePro790: paintMobilePro900Controls(canvas,profile,width*u,pressed,view);break;
         case DeviceControlStyle::mobilePro880: paintMobilePro880Controls(canvas,profile,width*u,pressed,view);break;
+        case DeviceControlStyle::casioE55: paintCasioPalmControls(canvas,profile,width*u,pressed,casioE55Look);break;
+        case DeviceControlStyle::casioEm500: paintCasioPalmControls(canvas,profile,width*u,pressed,casioEm500Look);break;
+        case DeviceControlStyle::casioE700: paintCasioPalmControls(canvas,profile,width*u,pressed,casioE700Look);break;
         case DeviceControlStyle::workPadZ50: paintWorkPadZ50Controls(canvas,profile,width*u,pressed,view);break;
         case DeviceControlStyle::casioA11:
         case DeviceControlStyle::casioA51: paintCasioA11Controls(canvas,profile,width*u,pressed,view);break;

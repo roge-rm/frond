@@ -37,7 +37,7 @@ enum class DeviceControlStyle { tx, e2, zire72, m515, iiix, tg50, zodiac, ipaq21
                                 tungstenT5, lifeDrive, treo680, treo700p, treo755p, centro,
                                 tj25, tj27, tj37, aximX51v,
                                 ipaqH3600, ipaqH3700, ipaqH3800, jornada545, jornada548, jornada720, jornada728,
-                                mobilePro900, mobilePro790, workPadZ50, velo1, mobilePro450, casioA11, casioA51, mobilePro750, mobilePro880 };
+                                mobilePro900, mobilePro790, workPadZ50, velo1, mobilePro450, casioA11, casioA51, mobilePro750, mobilePro880, casioE55, casioEm500, casioE700 };
 // Parts of a strip that can be hidden: the TG50's and h4350's keyboards and the TG50's side tab. A device with two
 // arrangements, like the Zodiac, puts its keys under the screen (below) or in panels either side of
 // it (around), and only the current arrangement's keys are shown.
@@ -1259,6 +1259,40 @@ inline const DeviceControlProfile& mobilePro880Controls() {
     static const DeviceControlProfile profile{800,322,keys.data(),keys.size(),{0,0,0,0},0,{0,0,0,0},
                                               DeviceControlStyle::mobilePro880,0.16f,1,0,322};
     return profile;
+}
+// Casio palm-size PCs under a 240x320 screen, 2 units per pixel, from their user's guides' front
+// figures: a round control at the lower left and the three program buttons in a triangle at the
+// right (Menu and Contacts over Calendar). The EM-500 and E-700 (one body) have a four-way cursor
+// disc; the E-55 has an up and down rocker. The Action control, Record and power keys are on the
+// left side, not drawn.
+constexpr int casioPalmChinBottom=196;
+inline const DeviceControlProfile& casioPalmControls(DeviceControlStyle style) {
+    static const DeviceButton jx670[] = {
+        {keyIdHard1, {318,42,58,58}, "Menu", DeviceControlIcon::menu, 29},
+        {keyIdHard2, {390,42,58,58}, "Contacts", DeviceControlIcon::contacts, 29},
+        {keyIdHard3, {354,110,58,58}, "Calendar", DeviceControlIcon::calendarGrid, 29},
+        {keyIdUp, {50,36,128,64}, "Up", DeviceControlIcon::up},
+        {keyIdDown, {50,100,128,64}, "Down", DeviceControlIcon::down},
+        {keyIdLeft, {50,36,64,128}, "Left", DeviceControlIcon::left},
+        {keyIdRight, {114,36,64,128}, "Right", DeviceControlIcon::right},
+    };
+    static const DeviceButton e55[] = {
+        {keyIdHard1, {312,40,60,60}, "Menu", DeviceControlIcon::menu, 30},
+        {keyIdHard2, {388,40,60,60}, "Contacts", DeviceControlIcon::contacts, 30},
+        {keyIdHard3, {350,112,60,60}, "Calendar", DeviceControlIcon::calendarGrid, 30},
+        {keyIdUp, {58,36,116,64}, "Up", DeviceControlIcon::up, 30},
+        {keyIdDown, {58,100,116,64}, "Down", DeviceControlIcon::down, 30},
+    };
+    static const DeviceControlProfile em500{480,200,jx670,std::size(jx670),{50,36,128,128},64,{0,0,0,0},
+                                            DeviceControlStyle::casioEm500,0.5f,2,0};
+    static const DeviceControlProfile e700=[] {
+        auto p=em500;
+        p.style=DeviceControlStyle::casioE700;
+        return p;
+    }();
+    static const DeviceControlProfile e55p{480,200,e55,std::size(e55),{0,0,0,0},0,{0,0,0,0},
+                                           DeviceControlStyle::casioE55,0.5f,2,0};
+    return style==DeviceControlStyle::casioE55 ? e55p : style==DeviceControlStyle::casioE700 ? e700 : em500;
 }
 // IBM WorkPad z50 under the 640x480 screen, 1 unit per pixel: the lid's edge and hinge, the
 // keyboard from straight-on photos with its rows' perspective taken out (keys square in pitch),
@@ -2825,6 +2859,9 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         case DeviceArt::mobilePro700:
         case DeviceArt::mobilePro750c: return mobilePro900Controls(DeviceControlStyle::mobilePro750);
         case DeviceArt::mobilePro880: return mobilePro880Controls();
+        case DeviceArt::casioE55: return casioPalmControls(DeviceControlStyle::casioE55);
+        case DeviceArt::casioEm500: return casioPalmControls(DeviceControlStyle::casioEm500);
+        case DeviceArt::casioE700: return casioPalmControls(DeviceControlStyle::casioE700);
         case DeviceArt::workPadZ50: return workPadZ50Controls();
         case DeviceArt::casioA11: return casioA11Controls();
         case DeviceArt::casioA51: return casioA11Controls(DeviceControlStyle::casioA51);
