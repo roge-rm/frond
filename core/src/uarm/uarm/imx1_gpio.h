@@ -21,7 +21,13 @@ class Imx1Gpio {
     Imx1GpioAccess updateInput(unsigned port, uint32_t sample, uint32_t known);
     // Change only lanes owned by an explicit diagnostic baseline.
     Imx1GpioAccess transitionInput(unsigned port, uint32_t sample, uint32_t mask);
-    Imx1GpioLine interruptOutput(unsigned port) const;
+    Imx1GpioLine interruptOutput(unsigned port) const {
+        if (port >= 4) return Imx1GpioLine::unknown;
+        const auto& p = ports[port];
+        const uint32_t enabled = p.registers[12];
+        if (enabled & p.registers[13] & p.statusKnown) return Imx1GpioLine::asserted;
+        return enabled & ~p.statusKnown ? Imx1GpioLine::unknown : Imx1GpioLine::clear;
+    }
     // The port's input sample and the lanes fixed by setInputMasked.
     uint32_t inputSample(unsigned port) const { return port < 4 ? ports[port].sample : 0; }
     uint32_t fixedInputs(unsigned port) const { return port < 4 && ports[port].sampleKnown ? ports[port].fixedMask : 0; }

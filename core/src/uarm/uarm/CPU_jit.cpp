@@ -2138,7 +2138,7 @@ uint32_t cpuArm920RunJit(ArmCpu *cpu, uint32_t budget, int *stop, uint32_t span,
     *stop = arm920JitExit;
     if (instructions) *instructions = 0;
     if (!cpu->jitBlocks || !budget) return 0;
-    cpuClearSlowPath(cpu, arm920JitClearedSlowPath);
+    cpuPrvClearSlowPath(cpu, arm920JitClearedSlowPath);
     if (!cpuArm920JitCanRun(cpu)) return 0;
     const bool strongArm = cpu->model == ArmCpuModel::sa1100;
     const bool strongArmCached = strongArm && cpu->ic->arm920Enabled;
@@ -2174,7 +2174,7 @@ uint32_t cpuArm920RunJit(ArmCpu *cpu, uint32_t budget, int *stop, uint32_t span,
         if (!goOn || jitStop != FROND_JIT_BUDGET || !part || part >= budget || !jitLastSwitched(cpu->jit)) break;
         budget -= part;
         if (span) span -= std::min(span, part);
-        cpuClearSlowPath(cpu, arm920JitClearedSlowPath);
+        cpuPrvClearSlowPath(cpu, arm920JitClearedSlowPath);
         if (!cpuArm920JitCanRun(cpu)) break;
         cpu->leanExit = false;
         cpu->leanDone = 0;

@@ -1,15 +1,21 @@
 // Windermere LCD: the frame buffer and its palette.
 
+#include <cstring>
+
 #include "soc_Windermere.h"
 
+// Each byte's 8 / bpp levels come from a table of all 256 bytes.
 template <unsigned bpp>
 static void unpackLevels(const std::vector<uint8_t>& data, const uint16_t (&palette)[16], uint8_t* out) {
-    constexpr unsigned levels = 1u << bpp;
+    constexpr unsigned levels = 1u << bpp, perByte = 8 / bpp;
     uint8_t level[levels];
     for (unsigned i = 0; i < levels; ++i) level[i] = uint8_t(palette[i] & 0xf);
+    uint8_t table[256][perByte];
+    for (unsigned packed = 0; packed < 256; ++packed)
+        for (unsigned k = 0; k < perByte; ++k) table[packed][k] = level[(packed >> (k * bpp)) & (levels - 1)];
     for (const uint8_t packed : data) {
-        for (unsigned shift = 0; shift < 8; shift += bpp)
-            *out++ = level[(packed >> shift) & (levels - 1)];
+        std::memcpy(out, table[packed], perByte);
+        out += perByte;
     }
 }
 

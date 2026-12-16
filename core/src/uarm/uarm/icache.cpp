@@ -256,6 +256,7 @@ static FORCE_INLINE bool icachePrvArm920Fetch(struct icache* ic, uint32_t va, un
     std::memcpy(line.words, words, sizeof(words));
     line.valid = true;
     tags[victim] = line.base;
+    ic->arm920Filled[set & 7] |= uint64_t(1) << (wayBase + victim);
     line.armDecoded = 0;
     line.armNote[0] = line.armNote[1] = line.armNote[2] = 0;
     line.thumbDecoded = 0;
@@ -372,6 +373,7 @@ void icacheArm920Apply(struct icache* ic, const Arm920SavedState& s) {
             std::memcpy(to.words, from.words, sizeof(to.words));
             to.valid = from.valid;
             ic->arm920Tags[segment][index] = to.valid ? to.base : 1;
+            if (to.valid) ic->arm920Filled[segment] |= uint64_t(1) << index;
             to.armDecoded = 0;
             to.armNote[0] = to.armNote[1] = to.armNote[2] = 0;
             to.thumbDecoded = 0;
@@ -397,6 +399,7 @@ bool icacheSetFetchState(struct icache* ic, const uint32_t* state) {
     for (unsigned i : {1u, 10u})
         if (state[i] != 0xffffffff && (state[i] & 31)) return false;
     ic->nextFetchBuffer = *state++;
+    ic->fetchBuffersUsed = true;
     for (auto& buffer : ic->fetchBuffers) {
         buffer.base = *state++;
         std::memcpy(buffer.words, state, sizeof(buffer.words));
@@ -418,6 +421,7 @@ static void icacheRememberFetch(struct icache* ic, uint32_t va, uint32_t pa, uin
     if (!ic->xscale) return;
     auto& buffer = ic->fetchBuffers[ic->nextFetchBuffer];
     ic->nextFetchBuffer ^= 1;
+    ic->fetchBuffersUsed = true;
     buffer.base = maskLine(va);
     buffer.fetchKey = key;
     std::memcpy(buffer.words, data, sizeof(buffer.words));
@@ -554,15 +558,23 @@ static void icacheInvalWhole(struct icache* ic, bool guest) {
 #else
     (void)guest;
 #endif
-    for (auto& segment : ic->arm920Lines)
-        for (auto& line : segment) line.valid = false;
-    for (auto& segment : ic->arm920Tags)
-        for (auto& tag : segment) tag = 1;
+    // Only the lines filled since the last whole invalidate (the guest does this up to 140k times a second).
+    for (unsigned segment = 0; segment < 8; ++segment) {
+        for (uint64_t filled = ic->arm920Filled[segment]; filled; filled &= filled - 1) {
+            const unsigned index = unsigned(__builtin_ctzll(filled));
+            ic->arm920Lines[segment][index].valid = false;
+            ic->arm920Tags[segment][index] = 1;
+        }
+        ic->arm920Filled[segment] = 0;
+    }
     ic->nextFetchBuffer = 0;
-    for (auto& buffer : ic->fetchBuffers) {
-        buffer.base = 0xffffffff;
-        std::memset(buffer.words, 0, sizeof(buffer.words));
-        buffer.fetchKey = 0;
+    if (ic->fetchBuffersUsed) {
+        for (auto& buffer : ic->fetchBuffers) {
+            buffer.base = 0xffffffff;
+            std::memset(buffer.words, 0, sizeof(buffer.words));
+            buffer.fetchKey = 0;
+        }
+        ic->fetchBuffersUsed = false;
     }
     ic->revision++;
     ic->epoch++;
@@ -589,6 +601,9 @@ static icache* icacheInitCommon(struct ArmMem* mem) {
 
     ic->mem = mem;
     ic->permGen = 1;
+    // Every line and buffer for the first invalidate.
+    for (auto& filled : ic->arm920Filled) filled = ~uint64_t(0);
+    ic->fetchBuffersUsed = true;
 
     icacheInval(ic);
 

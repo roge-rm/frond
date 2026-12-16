@@ -179,7 +179,7 @@ namespace detail {
 inline unsigned dirtyHalves(uint32_t l) { return ((l & kLineDirtyLow) ? 1 : 0) + ((l & kLineDirtyHigh) ? 1 : 0); }
 
 // The way holding va's line in its set, or -1.
-inline int findIndexedWay(const CacheWayIndex& index, const CacheGeometry& g, const uint32_t* base,
+__attribute__((always_inline)) inline int findIndexedWay(const CacheWayIndex& index, const CacheGeometry& g, const uint32_t* base,
                           unsigned set, uint32_t va) {
     const uint32_t line = va >> 5;
     const uint32_t wanted = line | kLineValid;
@@ -193,7 +193,7 @@ inline int findIndexedWay(const CacheWayIndex& index, const CacheGeometry& g, co
 }
 
 template <typename Directory = std::nullptr_t>
-inline int findWay(const DataCacheState& s, const CacheGeometry& g, uint32_t va, Directory index = nullptr) {
+__attribute__((always_inline)) inline int findWay(const DataCacheState& s, const CacheGeometry& g, uint32_t va, Directory index = nullptr) {
     const uint32_t tag = (va >> 5) | kLineValid;
     const unsigned set = (va >> 5) & ((1u << g.setBits) - 1);
     const uint32_t* base = s.line + set * g.ways;
@@ -286,7 +286,7 @@ struct BufferedStore {
     uint64_t oldStart = 0;
 };
 
-inline BufferedStore writeBufferStore(DataCacheState& s, Core core, uint32_t va, uint64_t now, uint32_t drain) {
+__attribute__((always_inline)) inline BufferedStore writeBufferStore(DataCacheState& s, Core core, uint32_t va, uint64_t now, uint32_t drain) {
     BufferedStore r;
     const uint32_t block = ((va >> 4) & 0x0fffffffu) | (1u << 31);
     const unsigned depth = writeBufferDepth(core), mask = depth - 1;

@@ -345,6 +345,9 @@ struct ArmCpu {
     // cost::Policy; an entry of an older epoch is empty. cpuPrvHintClear bumps the epoch. Allocated with the hint.
     uint16_t *hintPolicies;
     uint16_t hintEpoch;
+    // The hint's tables and policies hold nothing since the last cpuPrvHintClear (false after the CPU's memset),
+    // so the next clear can leave them. Every C++ note clears it; the thunks only note behind a page entry C++ wrote.
+    bool hintClean;
     // The last charged access's MVA page and policy (costLastPage ~0 when none), for the drop at the fill after it.
     uint32_t costLastPage;
     uint8_t costLastPolicy;
@@ -562,6 +565,15 @@ struct ArmCpu {
     void DoSaveLoad(T &chunkHelper, uint32_t version);
 };
 
+// Inline copies of cpuSetSlowPath and cpuClearSlowPath (CPU.h) for the CPU files.
+static FORCE_INLINE void cpuPrvSetSlowPath(struct ArmCpu *cpu, uint32_t reason) { cpu->slowPath |= reason; }
+static FORCE_INLINE void cpuPrvClearSlowPath(struct ArmCpu *cpu, uint32_t reason) { cpu->slowPath &= ~reason; }
+
+// Whether cpuProcessPendingInterrupts would take an interrupt, so the interpreter only calls it then.
+static FORCE_INLINE bool cpuPrvInterruptDue(const struct ArmCpu *cpu) {
+    return !cpu->arm920Waiting && ((cpu->waitingFiqs && !cpu->F) || (cpu->waitingIrqs && !cpu->I));
+}
+
 // Drops the idle, delay and poll loop matches (cpuPrvIdleLoopAt, cpuPrvDelayLoopAt, cpuPrvPollLoopAt): those with a line in the RAM
 // page at host, or all of them for null.
 static void cpuPrvIdleForget(ArmCpu *cpu, const uint8_t *host = nullptr) {
@@ -732,7 +744,7 @@ static FORCE_INLINE void cpuPrvSetPC(struct ArmCpu *cpu, uint32_t pc)  // with i
     cpu->regs[REG_NO_PC] = pc & (armOnly ? ~3u : ~1u);
     cpu->T = !armOnly && (pc & 1);
 
-    if (cpu->T != wasT) cpuSetSlowPath(cpu, SLOW_PATH_REASON_INSTRUCTION_SET_CHANGE);
+    if (cpu->T != wasT) cpuPrvSetSlowPath(cpu, SLOW_PATH_REASON_INSTRUCTION_SET_CHANGE);
 }
 
 template <bool wasT>
@@ -816,19 +828,19 @@ static FORCE_INLINE struct ArmBankedRegs *cpuPrvModeToBankedRegsPtr(struct ArmCp
 }
 
 template <int kind = ARM_KIND_ANY>
-static void cpuUpdateSlowPath(struct ArmCpu *cpu) {
+static FORCE_INLINE void cpuUpdateSlowPath(struct ArmCpu *cpu) {
     const bool separateMasks = cpuPrvV4T<kind>(cpu) || cpuPrvArm926<kind>(cpu) || cpu->pxa270IrqMask;
     if (separateMasks ? (cpu->waitingFiqs && !cpu->F) || (cpu->waitingIrqs && !cpu->I)
                       : cpu->waitingEventsTotal && !cpu->F) {
-        cpuSetSlowPath(cpu, SLOW_PATH_REASON_EVENTS);
+        cpuPrvSetSlowPath(cpu, SLOW_PATH_REASON_EVENTS);
     } else {
-        cpuClearSlowPath(cpu, SLOW_PATH_REASON_EVENTS);
+        cpuPrvClearSlowPath(cpu, SLOW_PATH_REASON_EVENTS);
     }
 
     if (cpu->sleeping) {
-        cpuSetSlowPath(cpu, SLOW_PATH_REASON_SLEEP);
+        cpuPrvSetSlowPath(cpu, SLOW_PATH_REASON_SLEEP);
     } else {
-        cpuClearSlowPath(cpu, SLOW_PATH_REASON_SLEEP);
+        cpuPrvClearSlowPath(cpu, SLOW_PATH_REASON_SLEEP);
     }
 }
 
@@ -880,7 +892,7 @@ static FORCE_INLINE void cpuPrvSetPSRlo8(struct ArmCpu *cpu, uint_fast8_t val) {
     cpu->I = !!(val & ARM_SR_I);
 
     cpuUpdateSlowPath<kind>(cpu);
-    if (cpu->T != wasT) cpuSetSlowPath(cpu, SLOW_PATH_REASON_INSTRUCTION_SET_CHANGE);
+    if (cpu->T != wasT) cpuPrvSetSlowPath(cpu, SLOW_PATH_REASON_INSTRUCTION_SET_CHANGE);
 }
 
 static FORCE_INLINE void cpuPrvSetPSRhi8(struct ArmCpu *cpu, uint32_t val) {
@@ -912,7 +924,7 @@ static void cpuPrvException(struct ArmCpu *cpu, uint32_t vector_pc, uint32_t lr,
     if (cpuPrvArm920<kind>(cpu) || cpuPrvArm926<kind>(cpu)) icacheArm920BranchInline(cpu->ic);
     if (cpu->nativeCallDepth && ((newLowBits & 0x1f) == ARM_SR_MODE_ABT ||
                                   (newLowBits & 0x1f) == ARM_SR_MODE_UND))
-        cpuSetSlowPath(cpu, SLOW_PATH_REASON_NATIVE_FAULT);
+        cpuPrvSetSlowPath(cpu, SLOW_PATH_REASON_NATIVE_FAULT);
     if (cpu->modePace) {
 #ifdef TRACE_PACE
         fprintf(stderr, "exception in PACE %#010x %#010x\n", lr,
@@ -933,7 +945,7 @@ static void cpuPrvException(struct ArmCpu *cpu, uint32_t vector_pc, uint32_t lr,
         }
 
         cpu->modePace = false;
-        cpuSetSlowPath(cpu, SLOW_PATH_REASON_INSTRUCTION_SET_CHANGE);
+        cpuPrvSetSlowPath(cpu, SLOW_PATH_REASON_INSTRUCTION_SET_CHANGE);
     }
 
     uint32_t spsr = cpuPrvMaterializeCPSR(cpu);

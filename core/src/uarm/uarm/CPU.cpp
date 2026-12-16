@@ -768,7 +768,7 @@ void cpuClearNativeRuntime(ArmCpu* cpu) {
     cpu->nativeStackOwnerAddress = cpu->nativeStackOwnerValue = 0;
     cpu->nativeScratchData = nullptr;
     cpu->nativeScratchBase = cpu->nativeScratchSize = 0;
-    cpuClearSlowPath(cpu, SLOW_PATH_REASON_NATIVE_PC | SLOW_PATH_REASON_NATIVE_FAULT);
+    cpuPrvClearSlowPath(cpu, SLOW_PATH_REASON_NATIVE_PC | SLOW_PATH_REASON_NATIVE_FAULT);
 }
 
 bool cpuAcquireNativeSession(ArmCpu* cpu) {
@@ -785,7 +785,7 @@ bool cpuSetNativePcBreak(ArmCpu* cpu, uint32_t first, uint32_t second) {
     if (cpu->jitNativePcBreak && (cpu->nativePc[0] != first || cpu->nativePc[1] != second))
         cpuDropTranslatedCode(cpu);
     cpu->nativePc[0] = first; cpu->nativePc[1] = second;
-    cpuClearSlowPath(cpu, SLOW_PATH_REASON_NATIVE_PC);
+    cpuPrvClearSlowPath(cpu, SLOW_PATH_REASON_NATIVE_PC);
     return true;
 }
 
@@ -805,7 +805,7 @@ void cpuUnregisterNativeCallback(ArmCpu* cpu, uint32_t address) {
 bool cpuStartNativeCall(ArmCpu* cpu, uint32_t entry) {
     if (cpu->nativeCallDepth >= 4 || !entry || (!(entry & 1) && (entry & 3))) return false;
     ++cpu->nativeCallDepth;
-    cpuClearSlowPath(cpu, SLOW_PATH_REASON_NATIVE_FAULT | SLOW_PATH_REASON_INJECTED_CALL_DONE);
+    cpuPrvClearSlowPath(cpu, SLOW_PATH_REASON_NATIVE_FAULT | SLOW_PATH_REASON_INJECTED_CALL_DONE);
     cpu->modePace = false;
     cpuPrvSetReg(cpu, REG_NO_PC, entry);
     cpu->regs[REG_NO_LR] = INJECTED_CALL_LR_MAGIC;
@@ -818,7 +818,7 @@ void cpuSetNativeStackBounds(ArmCpu* cpu, uint32_t lower, uint32_t upper,
 }
 void cpuEndNativeCall(ArmCpu* cpu) {
     if (cpu->nativeCallDepth) --cpu->nativeCallDepth;
-    cpuClearSlowPath(cpu, SLOW_PATH_REASON_NATIVE_FAULT | SLOW_PATH_REASON_INJECTED_CALL_DONE);
+    cpuPrvClearSlowPath(cpu, SLOW_PATH_REASON_NATIVE_FAULT | SLOW_PATH_REASON_INJECTED_CALL_DONE);
 }
 
 // Validate each 1KB mapping segment before any transfer. Virtual buffers may
@@ -927,7 +927,7 @@ bool nativeHook(ArmCpu* cpu, bool injected) {
     const uint32_t address = cpu->regs[REG_NO_PC] | (cpu->T ? 1u : 0u);
     if (!injected) {
         if (address && (address == cpu->nativePc[0] || address == cpu->nativePc[1])) {
-            cpuSetSlowPath(cpu, SLOW_PATH_REASON_NATIVE_PC); return true;
+            cpuPrvSetSlowPath(cpu, SLOW_PATH_REASON_NATIVE_PC); return true;
         }
         return false;
     }
@@ -940,7 +940,7 @@ bool nativeHook(ArmCpu* cpu, bool injected) {
         if (!cpu->nativeStackOwnerAddress ||
             !cpuNativeBuffer(cpu,cpu->nativeStackOwnerAddress,&owner,4,false) ||
             owner==cpu->nativeStackOwnerValue) {
-            cpuSetSlowPath(cpu,SLOW_PATH_REASON_NATIVE_FAULT); return true;
+            cpuPrvSetSlowPath(cpu,SLOW_PATH_REASON_NATIVE_FAULT); return true;
         }
     }
     for (const auto& slot : cpu->nativeCallbacks) if (slot.callback && slot.address == address) {
@@ -949,7 +949,7 @@ bool nativeHook(ArmCpu* cpu, bool injected) {
         callback(cpu, context);
         cpuPrvSetReg(cpu, REG_NO_PC, cpu->regs[REG_NO_LR]);
         if (cpu->regs[REG_NO_PC] == INJECTED_CALL_LR_MAGIC)
-            cpuSetSlowPath(cpu, SLOW_PATH_REASON_INJECTED_CALL_DONE);
+            cpuPrvSetSlowPath(cpu, SLOW_PATH_REASON_INJECTED_CALL_DONE);
         return true;
     }
     return false;
@@ -971,7 +971,7 @@ static bool cpuPrvPaceCallout(struct ArmCpu *cpu, uint32_t destination) {
     cpuPrvSetReg(cpu, REG_NO_PC, destination + cpu->paceOffset);
 
     cpu->modePace = false;
-    cpuSetSlowPath(cpu, SLOW_PATH_REASON_INSTRUCTION_SET_CHANGE);
+    cpuPrvSetSlowPath(cpu, SLOW_PATH_REASON_INSTRUCTION_SET_CHANGE);
 
     return true;
 }
@@ -988,7 +988,7 @@ static void cpuPrvPaceSyscall(struct ArmCpu *cpu) {
 
     if (cpu->breakPaceSyscall && cpu->breakPaceSyscall == trapWord) {
         paceSetPC(paceGetPC() - 4);
-        cpuSetSlowPath(cpu, SLOW_PATH_REASON_PACE_SYSCALL_BREAK);
+        cpuPrvSetSlowPath(cpu, SLOW_PATH_REASON_PACE_SYSCALL_BREAK);
 
         return;
     }
@@ -1020,7 +1020,7 @@ static void cpuPrvPaceReturn(struct ArmCpu *cpu) {
     cpuPrvSetPC(cpu, cpu->regs[REG_NO_LR]);
 
     cpu->modePace = false;
-    cpuSetSlowPath(cpu, SLOW_PATH_REASON_INSTRUCTION_SET_CHANGE);
+    cpuPrvSetSlowPath(cpu, SLOW_PATH_REASON_INSTRUCTION_SET_CHANGE);
 
 #ifdef TRACE_PACE
     fprintf(stderr, "return from PACE\n");
@@ -1158,7 +1158,7 @@ static bool cpuPrvPaceRomFallback(struct ArmCpu *cpu) {
     cpu->regs[REG_NO_PC] = table + handler;
 
     cpu->modePace = false;
-    cpuSetSlowPath(cpu, SLOW_PATH_REASON_INSTRUCTION_SET_CHANGE);
+    cpuPrvSetSlowPath(cpu, SLOW_PATH_REASON_INSTRUCTION_SET_CHANGE);
 
     return true;
 }
@@ -1420,7 +1420,7 @@ bool cpuArm926CommitExactPoll(ArmCpu *cpu, uint32_t clocks, uint32_t branchPc, u
 #ifdef FROND_DYNARMIC
     if (cpu->jit && !cpu->jitLoopOnly) return false;
 #endif
-    cpuClearSlowPath(cpu, cleared);
+    cpuPrvClearSlowPath(cpu, cleared);
     cpu->regs[0] = r0;
     cpu->flags = nzcv;
     cpu->curInstrPC = branchPc;
@@ -1530,7 +1530,7 @@ uint32_t cpuCycleAnyKind(struct ArmCpu *cpu, uint32_t cycles) {
 static uint32_t cpuPrvCyclePureBody(struct ArmCpu *cpu) {
     if (cpu->arm920Waiting) return 0;
     const bool arm920 = cpuModelHasSplitCache(cpu->model);
-    cpuClearSlowPath(cpu, SLOW_PATH_REASON_INSTRUCTION_SET_CHANGE | SLOW_PATH_REASON_RESCHEDULE |
+    cpuPrvClearSlowPath(cpu, SLOW_PATH_REASON_INSTRUCTION_SET_CHANGE | SLOW_PATH_REASON_RESCHEDULE |
                               SLOW_PATH_REASON_PACE_SYSCALL_BREAK |
                               SLOW_PATH_REASON_INJECTED_CALL_DONE);
 
@@ -1664,7 +1664,7 @@ void cpuArm920EnableWait(ArmCpu* cpu) { cpu->arm920WaitEnabled = true; }
 bool cpuArm920BeginWait(ArmCpu* cpu) {
     if (!cpu->arm920WaitEnabled) return false;
     cpu->arm920Waiting = true;
-    cpuSetSlowPath(cpu, SLOW_PATH_REASON_RESCHEDULE);
+    cpuPrvSetSlowPath(cpu, SLOW_PATH_REASON_RESCHEDULE);
     return true;
 }
 bool cpuArm920Waiting(const ArmCpu* cpu) { return cpu->arm920Waiting; }
@@ -1868,7 +1868,7 @@ void cpuLoad(ArmCpu *cpu, T &loader) {
     LoadChunkHelper helper(*chunk);
     cpu->DoSaveLoad(helper, version);
 
-    cpuClearSlowPath(cpu, SLOW_PATH_REASON_NATIVE_PC | SLOW_PATH_REASON_NATIVE_FAULT);
+    cpuPrvClearSlowPath(cpu, SLOW_PATH_REASON_NATIVE_PC | SLOW_PATH_REASON_NATIVE_FAULT);
     cpu->waitingEventsTotal = cpu->waitingFiqs + cpu->waitingIrqs;
     cpuUpdateSlowPath(cpu);
 }

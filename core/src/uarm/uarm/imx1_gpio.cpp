@@ -133,14 +133,6 @@ Imx1GpioAccess Imx1Gpio::updateInterrupts(Port& next, const Port& old, unsigned 
     return Imx1GpioAccess::ok;
 }
 
-Imx1GpioLine Imx1Gpio::interruptOutput(unsigned port) const {
-    if (port >= 4) return Imx1GpioLine::unknown;
-    const auto& p = ports[port];
-    const uint32_t enabled = p.registers[12];
-    if (enabled & p.registers[13] & p.statusKnown) return Imx1GpioLine::asserted;
-    return enabled & ~p.statusKnown ? Imx1GpioLine::unknown : Imx1GpioLine::clear;
-}
-
 const char* Imx1Gpio::registerName(uint32_t address) {
     if (address < 0x0021c000 || address >= 0x0021c400 || (address & 0xfc) > 0x40) return nullptr;
     static const char* const names[4][17] = {

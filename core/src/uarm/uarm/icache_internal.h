@@ -93,6 +93,9 @@ struct icache {
     // Each line's base while it's valid, 1 (no base) while it isn't, so a whole-segment search reads 256 bytes
     // instead of the lines. Kept with valid and base wherever they change. Not saved.
     uint32_t arm920Tags[8][64];
+    // Per segment, a bit for each line that may be valid or have a tag other than 1. A clear bit means the line is
+    // invalid with tag 1, so a whole invalidate only visits the set bits. Not saved.
+    uint64_t arm920Filled[8];
     ArmCpu* sa1100Cpu;
     bool sa1100HasLines;
     uint8_t sa1100Victim[16];
@@ -149,6 +152,8 @@ struct icache {
         const uint8_t* host;
 #endif
     } fetchBuffers[2];
+    // False while both fetch buffers are as a whole invalidate leaves them. Not saved.
+    bool fetchBuffersUsed;
     struct icacheline cache[1 << CACHE_INDEX_BITS];
     // Cost model (xscale_cost.h): costOn charges costCore's table, otherwise every instruction costs 1.
     // lastCost is the charge slot of the instruction icacheFetch returned last. The memo caches armCost
