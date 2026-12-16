@@ -153,7 +153,7 @@ data class Device internal constructor(
     val installsToCard: Boolean get() = rx1950 || h4350 || ipaq210
     // The core refuses rotate on the Revo; the 68k Palms have no rotate either.
     val rotates: Boolean get() = !runs68k && !epoc && !sibo
-    val hardResetWorks: Boolean get() = palmOs || installsToCard || epoc || sibo || hp360lx || deviceEmulator
+    val hardResetWorks: Boolean get() = palmOs || installsToCard || epoc || sibo || hp360lx || deviceEmulator || aximX51v
     // The HP 360LX links to the infrared phone but its infrared dial-up isn't checked: the choice is greyed with this.
     val irPhoneGreyed: String? get() = if (irPhone && hp360lx) HARDWARE_REASON else null
     val irPhoneUsable: Boolean get() = irPhone && irPhoneGreyed == null
@@ -204,8 +204,9 @@ data class Device internal constructor(
     val networkSupported: Boolean get() = runs(NETWORK)
     val networkWifiOnly: Boolean get() = wifiOnlyNetwork || (palmWifiCard && !network)
     private val zire31: Boolean get() = id == "palm-zire-31"
-    val headphonesSupported: Boolean get() = pxaPalm || zaurus || zire31 || treo650 || h4350 || ipaq210 || (clieHhe && runs(HEADPHONES))
-    val sdWriteProtection: Boolean get() = pxaPalm || zaurus || zodiac || zire31 || treo650 || h4350 || ipaq210 || tungstenSlider
+    val headphonesSupported: Boolean get() = pxaPalm || zaurus || zire31 || treo650 || h4350 || ipaq210 ||
+        ((clieHhe || aximX51v) && runs(HEADPHONES))
+    val sdWriteProtection: Boolean get() = pxaPalm || zaurus || zodiac || zire31 || treo650 || h4350 || ipaq210 || tungstenSlider || aximX51v
     // A 68k device's slots take linked card files through frond-68k's sd-, sd2- and ms- commands (SdCard, Cards).
     val linkedCards: Boolean get() = runs68k && storageSlots.isNotEmpty()
     // A 68k grey LCD has a contrast setting; a colour one is shown as the guest draws it.
@@ -246,6 +247,7 @@ data class Device internal constructor(
     val firmwareLabel: String get() = when {
         clieHhe -> "Split ROM ZIP"
         ipaq210 -> "Firmware image (HPImage.bin)"
+        aximX51v -> "Firmware image (.nb0 or ZIP)"
         treo650 -> "Firmware updater (ZIP or EXE)"
         tungstenSlider -> "Split ROM ZIP"
         h4350 -> "DiskOnChip image"
@@ -279,6 +281,7 @@ data class Device internal constructor(
     val rx1950: Boolean get() = id == RX1950_ID
     val h4350: Boolean get() = id == H4350_ID
     val ipaq210: Boolean get() = cohort == "ipaq210-nand"
+    val aximX51v: Boolean get() = id == "dell-axim-x51v"
     val hp360lx: Boolean get() = id == HP360LX_ID
     val zaurus: Boolean get() = cohort == "spitz-nand"
     val zaurusHasInternalCf: Boolean get() = zaurus && id != ZAURUS_C1000_ID
@@ -298,7 +301,7 @@ data class Device internal constructor(
     // A 68k device has no JIT to pick and the HP 360LX always runs Exact.
     val engineChoice: Boolean get() = !runs68k && !hp360lx
     // These cores need an explicit Exact override.
-    val coreDefaultsFast: Boolean get() = zaurus || epoc || zire31 || singleNand || deviceEmulator || ipaq210 || treo650 || tungstenSlider || clieHhe
+    val coreDefaultsFast: Boolean get() = zaurus || epoc || zire31 || singleNand || deviceEmulator || ipaq210 || treo650 || tungstenSlider || clieHhe || aximX51v
     val buttons: List<String> get() = buttonsText.split('|')
 
     internal fun unresolvedFirmware(): Device = withFirmware(firmwareVariants.firstOrNull { !it.powerSupported })

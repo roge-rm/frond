@@ -20,18 +20,18 @@ enum class DisplayMode {
     mode_240x400 = 21, mode_480x800 = 22, mode_800x480 = 23, mode_480x854 = 24, mode_640x480 = 25
 };
 
-enum class DeviceCohort5 { txNand, e2Nand, patchedE2, paravirtual, zire72Nor, tg50Nor, reserved, ez68k, vz68k, zodiacNor, rx1950Nand, spitzNand, epoc, zire31Nor, z22Nand, hplxRom, treoDiskOnChip, siboRom, deviceEmulator, h4350DiskOnChip, ipaq210Nand, tungstenTNor, clieHhe, sz68k };
+enum class DeviceCohort5 { txNand, e2Nand, patchedE2, paravirtual, zire72Nor, tg50Nor, reserved, ez68k, vz68k, zodiacNor, rx1950Nand, spitzNand, epoc, zire31Nor, z22Nand, hplxRom, treoDiskOnChip, siboRom, deviceEmulator, h4350DiskOnChip, ipaq210Nand, tungstenTNor, clieHhe, sz68k, aximX51vDiskOnChip };
 enum class DeviceSupport5 { txDesktop, e2Desktop, zire72Desktop, inheritedUnverified, staged, reserved, experimentalDesktop, deviceEmulatorDesktop, desktop };
 // How a device is told from its firmware: the card header's company and HAL IDs, the NOR size, or a
 // big-endian 68k card header, an EPOC ROM image, a NAND boot header or an HP LX Windows CE ROM.
-enum class DeviceDetect5 { cardHeader, norSize, none, romHeader68k, epocRom, nandBoot, hplxRom, treoUpdater, siboRom, deviceEmulator, h4350Updater, ipaq210Update, clieHheSplit };
+enum class DeviceDetect5 { cardHeader, norSize, none, romHeader68k, epocRom, nandBoot, hplxRom, treoUpdater, siboRom, deviceEmulator, h4350Updater, ipaq210Update, clieHheSplit, aximX51vDisk };
 // Which board model runs it. ez328, vz328 and sz328 run in frond-68k, the others in frond. imx1Zodiac is the
 // guarded i.MX1 machine behind SocIMX1, s3c2442Rx1950 the S3C2442 machine behind SocS3C2442, windermereRevo
 // the Windermere machine behind SocRevo.
 enum class DeviceBoard5 { pxa255E2, pxa270Tx, pxa270Zire72, paravirtual, none, pxa250SonyTG50, ez328, vz328, imx1Zodiac,
                           s3c2442Rx1950, pxa270Spitz, windermereRevo, pxa255Zire31, s3c2410Z22, sh7707HpLx, eigerSeries5, eigerOsaris, eigerGeofox,
                           pxa270Treo650, siboAsic9, s3c2410DeviceEmulator, pxa255H4350, pxa310Ipaq210, sa1100Series7,
-                          sa1110NetPad, omap1510TungstenT, sonyHhe, sz328 };
+                          sa1110NetPad, omap1510TungstenT, sonyHhe, sz328, pxa270AximX51v };
 // Which button bar and silkscreen art a device gets (native/DeviceControls.h draws them).
 enum class DeviceArt { none, tx, e2, zire72, m515, iiix, tg50, zodiac, hpIpaq210, hpIpaqRx1950, hpIpaqH4350,
                        m125, iiie, iiixe, v, vx, m100, m105, m500, c500, iiic, m505, m130, m520, t415, iii,
@@ -98,9 +98,9 @@ struct DeviceFrontend5 {
 };
 
 // The picker's groups, in the order it lists them. psion isn't listed until a Psion is offered.
-enum class DeviceGroup5 { none, palmOs5, palmClassic, sonyClie, tapwave, hp, alphaSmart, ibm, sharp, psion, microsoft, handspring };
+enum class DeviceGroup5 { none, palmOs5, palmClassic, sonyClie, tapwave, hp, alphaSmart, ibm, sharp, psion, microsoft, handspring, dell };
 inline constexpr DeviceGroup5 deviceGroups5[] = {DeviceGroup5::palmOs5, DeviceGroup5::palmClassic, DeviceGroup5::handspring, DeviceGroup5::sonyClie,
-    DeviceGroup5::tapwave, DeviceGroup5::hp, DeviceGroup5::alphaSmart, DeviceGroup5::ibm, DeviceGroup5::sharp, DeviceGroup5::psion, DeviceGroup5::microsoft};
+    DeviceGroup5::tapwave, DeviceGroup5::dell, DeviceGroup5::hp, DeviceGroup5::alphaSmart, DeviceGroup5::ibm, DeviceGroup5::sharp, DeviceGroup5::psion, DeviceGroup5::microsoft};
 inline constexpr const char* deviceGroupName5(DeviceGroup5 group) {
     switch (group) {
         case DeviceGroup5::palmOs5: return "Palm OS 5";
@@ -108,6 +108,7 @@ inline constexpr const char* deviceGroupName5(DeviceGroup5 group) {
         case DeviceGroup5::handspring: return "Handspring";
         case DeviceGroup5::sonyClie: return "Sony CLIÉ";
         case DeviceGroup5::tapwave: return "Tapwave";
+        case DeviceGroup5::dell: return "Dell";
         case DeviceGroup5::hp: return "HP";
         case DeviceGroup5::alphaSmart: return "AlphaSmart";
         case DeviceGroup5::ibm: return "IBM";
@@ -1111,6 +1112,17 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
       .appNames = "Calendar|Contacts|Inbox|Task switcher", .buttons = "app1|app2|app3|app4|up|down|left|right|centre|power",
       .sdSlot = true},
      0, 0, 398000000},
+    {deviceTypeAximX51v, "dell-axim-x51v", "Dell Axim X51v", DeviceGroup5::dell, 200509,
+     DeviceCohort5::aximX51vDiskOnChip, DeviceSupport5::desktop, DeviceDetect5::aximX51vDisk, 0, 0,
+     DeviceBoard5::pxa270AximX51v, DeviceArt::aximX51v,
+     {.network = true, .keyboard = false, .serial = true, .usb = true, .fastAudio = false,
+      .infrared = true, .bluetooth = true, .sound = true, .microphone = true, .ledColours = 3,
+      .wifiOnlyNetwork = true}, 0, 0, 64u << 20, 64u << 20, DisplayMode::mode_480x640, 1u << int(DisplayMode::mode_480x640), false,
+     DeviceNorLayout5::any, 0, 0, false, 32u << 20, 2048ull << 20,
+     {.available = true, .setup = "x51v", .width = 480, .height = 640, .stripHeight = 202, .appNames = "Calendar|Contacts|Inbox|Home",
+      .buttons = "app1|app2|app3|app4|up|down|left|right|centre|power|voice",
+      .sdSlot = true, .launcher = "x51v", .holdPresent = true, .holdSupported = true},
+     0, 0, 624000000},
     // Spitfire with Windows CE 2.0, keyboard, touch, speaker, serial, IrDA, PC Card and CF.
     {deviceTypeHp360lx, "hp-360lx", "HP 360LX", DeviceGroup5::hp, 199711,
      DeviceCohort5::hplxRom, DeviceSupport5::experimentalDesktop, DeviceDetect5::hplxRom, 0, 0,
@@ -1287,7 +1299,8 @@ inline bool deviceProfileHasPalmBoardInputs5(int32_t deviceType) {
 }
 
 inline bool deviceProfileSdWriteProtection5(int32_t deviceType) {
-    return deviceTypeIsTungstenSlider5(deviceType) || deviceType == deviceTypeH4350 || deviceTypeIsZodiac5(deviceType) || deviceTypeIsZaurus5(deviceType) ||
+    return deviceTypeIsTungstenSlider5(deviceType) || deviceType == deviceTypeH4350 ||
+           deviceType == deviceTypeAximX51v || deviceTypeIsZodiac5(deviceType) || deviceTypeIsZaurus5(deviceType) ||
            deviceProfileHasPalmBoardInputs5(deviceType);
 }
 
@@ -1334,7 +1347,7 @@ inline bool deviceProfileHasHotSyncButton5(int32_t deviceType) {
 inline bool deviceProfileHasVoiceKey5(int32_t deviceType) {
     return deviceType == deviceTypeZire72 || deviceType == deviceTypeTG50 || deviceTypeIsTungstenSlider5(deviceType) ||
            deviceType == deviceTypeRx1950 || deviceType == deviceTypeH4350 || deviceType == deviceTypeIpaq210 ||
-           deviceTypeIsClieUx5(deviceType) || deviceType == deviceTypeClieTH55;
+           deviceType == deviceTypeAximX51v || deviceTypeIsClieUx5(deviceType) || deviceType == deviceTypeClieTH55;
 }
 
 // The disabled USB entry in Connections. The Dana computer port and the remaining
@@ -1899,7 +1912,7 @@ inline bool deviceProfileRunnerEligible5(int32_t deviceType) {
            profile->board != DeviceBoard5::pxa270Spitz && !deviceTypeIsPsionEpoc5(deviceType) &&
            profile->board != DeviceBoard5::sh7707HpLx && profile->board != DeviceBoard5::siboAsic9 &&
            profile->board != DeviceBoard5::s3c2410DeviceEmulator && profile->board != DeviceBoard5::pxa310Ipaq210 &&
-           profile->board != DeviceBoard5::sonyHhe;
+           profile->board != DeviceBoard5::sonyHhe && profile->board != DeviceBoard5::pxa270AximX51v;
 }
 
 // The OS a device runs, from its board. Palm OS guest services (installing, the application list, hard reset)
@@ -1910,7 +1923,7 @@ inline DeviceOs5 deviceProfileOs5(const DeviceProfile5& profile) {
     if (deviceTypeIsPsionEpoc5(profile.deviceType) || deviceTypeIsSibo5(profile.deviceType)) return DeviceOs5::epoc;
     if (profile.board == DeviceBoard5::pxa310Ipaq210 || profile.board == DeviceBoard5::s3c2442Rx1950 ||
         profile.board == DeviceBoard5::sh7707HpLx || profile.board == DeviceBoard5::s3c2410DeviceEmulator ||
-        profile.board == DeviceBoard5::pxa255H4350)
+        profile.board == DeviceBoard5::pxa255H4350 || profile.board == DeviceBoard5::pxa270AximX51v)
         return DeviceOs5::windowsCe;
     return DeviceOs5::palmOs;
 }
@@ -2028,18 +2041,20 @@ inline uint64_t deviceProfileSupportedHardware5(const DeviceProfile5& p) {
     const bool palmOs = deviceProfileOs5(p) == DeviceOs5::palmOs;
     auto bit = [](bool on, DeviceHardware5 part) { return on ? uint64_t(part) : 0u; };
     const bool hhe = p.board == DeviceBoard5::sonyHhe;
+    const bool x51v = p.board == DeviceBoard5::pxa270AximX51v;
     const bool hheMedia = hhe && p.deviceType != deviceTypeClieTH55;
-    return bit(hhe, DeviceHardware5::display) | bit(hhe, DeviceHardware5::touch) |
-           bit(hhe && p.deviceType != deviceTypeClieVZ90, DeviceHardware5::backlight) |
-           bit(hhe, DeviceHardware5::buttons) | bit(hhe, DeviceHardware5::jogDial) |
+    return bit(hhe || x51v, DeviceHardware5::display) | bit(hhe || x51v, DeviceHardware5::touch) |
+           bit((hhe && p.deviceType != deviceTypeClieVZ90) || x51v, DeviceHardware5::backlight) |
+           bit(hhe || x51v, DeviceHardware5::buttons) | bit(hhe, DeviceHardware5::jogDial) |
            bit((hhe || deviceTypeIsClieRedwood5(p.deviceType) || p.deviceType == deviceTypePalmTungstenW) &&
                caps.keyboard,
                DeviceHardware5::builtInKeyboard) |
            bit(p.frontend.holdSupported, DeviceHardware5::holdSwitch) |
            bit(hhe && p.frontend.memoryStick, DeviceHardware5::memoryStick) |
            bit(hheMedia, DeviceHardware5::internalMedia) |
-           bit((hhe || p.deviceType == deviceTypeLegendP168) && caps.sound, DeviceHardware5::speaker) | bit(hhe, DeviceHardware5::headphones) |
-           bit(hhe, DeviceHardware5::battery) | bit(hhe && caps.ledColours, DeviceHardware5::indicators) |
+           bit((hhe || x51v || p.deviceType == deviceTypeLegendP168) && caps.sound, DeviceHardware5::speaker) |
+           bit(hhe || x51v, DeviceHardware5::headphones) |
+           bit(hhe || x51v, DeviceHardware5::battery) | bit((hhe || x51v) && caps.ledColours, DeviceHardware5::indicators) |
            bit((caps.network || deviceProfileHasPalmSdioWifi5(p.deviceType)) && !deviceTypeIsZaurus5(p.deviceType),
                DeviceHardware5::network) |
            // The Dana and the Treos have their own keyboards.
@@ -2053,7 +2068,7 @@ inline uint64_t deviceProfileSupportedHardware5(const DeviceProfile5& p) {
            bit(caps.infrared, DeviceHardware5::infrared) | bit(caps.bluetooth, DeviceHardware5::bluetooth) |
            bit(caps.microphone, DeviceHardware5::microphone) | bit(p.frontend.camera, DeviceHardware5::camera) |
            bit(caps.serial && deviceProfileSerialKeyboard5(p.deviceType), DeviceHardware5::serialKeyboard) |
-           bit(p.deviceType == deviceTypeIpaq210 || p.deviceType == deviceTypeClieVZ90 ||
+           bit(x51v || p.deviceType == deviceTypeIpaq210 || p.deviceType == deviceTypeClieVZ90 ||
                p.deviceType == deviceTypeTrgPro || p.deviceType == deviceTypeHandEra330,
                DeviceHardware5::compactFlash) |
            bit(p.deviceType == deviceTypeIpaq210, DeviceHardware5::usbHost) |
@@ -2154,6 +2169,11 @@ inline bool deviceProfileChargingEmulated5(const DeviceProfile5& p) {
 }
 inline uint64_t deviceProfilePendingHardware5(const DeviceProfile5& p) {
     uint64_t pending = p.deviceType == deviceTypeH4350 ? uint64_t(DeviceHardware5::usb) : 0;
+    if (p.deviceType == deviceTypeAximX51v)
+        pending |= uint64_t(DeviceHardware5::display) | uint64_t(DeviceHardware5::touch) |
+                   uint64_t(DeviceHardware5::buttons) |
+                   uint64_t(DeviceHardware5::infrared) |
+                   uint64_t(DeviceHardware5::infraredKeyboard);
     if (p.deviceType == deviceTypeClieS360) pending |= uint64_t(DeviceHardware5::wiredRemote);
     if (p.deviceType == deviceTypeClieT600C || p.deviceType == deviceTypeClieT615C ||
         p.deviceType == deviceTypeClieT625C)

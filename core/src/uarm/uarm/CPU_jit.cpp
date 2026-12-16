@@ -1012,13 +1012,13 @@ void cpuSetDelayTimer(ArmCpu *cpu, uint32_t oscrPa, bool (*peek)(void *, uint32_
 }
 
 static bool cpuPrvDelayCodeAt(ArmCpu *cpu, uint32_t va, const DelayLoop &l) {
-    const bool h4350 = cpu->delayProfile == CpuDelayProfile::h4350;
+    const bool winCe = delayProfileIsWinCe(cpu->delayProfile);
     for (uint32_t i = 0; i < l.count; ++i) {
         const uint32_t at = va + (l.thumb ? 2 : 4) * i;
         uint32_t w;
         // WinCE may remap a previously matched loop to MMIO.
-        const bool fetched = h4350 ? cpuJitFetchMva(cpu, cpuPrvXscaleMva(cpu, at), &w)
-                                  : cpuJitFetch(cpu, at, &w);
+        const bool fetched = winCe ? cpuJitFetchMva(cpu, cpuPrvXscaleMva(cpu, at), &w)
+                                   : cpuJitFetch(cpu, at, &w);
         if (!fetched) return false;
         if (l.thumb) w = (at & 2) ? w >> 16 : w & 0xffff;
         if (w != l.code[i]) return false;
@@ -1038,10 +1038,12 @@ static FORCE_INLINE bool cpuPrvDelayFirst(const ArmCpu *cpu, uint32_t pc, uint32
            (word == kDelayLoopZire31[0] && cpu->delayProfile == CpuDelayProfile::zire31) ||
            (cpu->delayProfile == CpuDelayProfile::h4350 &&
             (word == kDelayLoopH4350Oem[0] || word == kDelayLoopH4350Driver[0])) ||
+           (cpu->delayProfile == CpuDelayProfile::x51v &&
+            (word == kDelayLoopX51vOem[0] || word == kDelayLoopX51vOal[0])) ||
            (treo && (word == kDelayLoopTreoIpl[0] || word == kDelayLoopTreoTpl[0]));
 }
 
-// FROND_POLL_SKIP=0 disables the GPIO and Treo OSCR poll skips.
+// FROND_POLL_SKIP=0 disables GPIO polls and the Treo and X51v OSCR skips.
 static bool cpuPrvPollSkipOn = [] {
     const char *v = getenv("FROND_POLL_SKIP");
     return !(v && *v && !strcmp(v, "0"));
@@ -1060,7 +1062,7 @@ static FORCE_INLINE bool cpuPrvDelayHead(const ArmCpu *cpu, uint32_t pc) {
 static const DelayLoop *cpuPrvDelayLoopAt(ArmCpu *cpu, uint32_t pc, bool thumb, ArmCpu::IdleMatch **match = nullptr) {
     if (match) *match = nullptr;
     if (!cpuPrvDelaySkipOn || !cpu->delayPeek || cpuPrvFastBlocksModel(cpu) || !cpu->jit ||
-        (pc & (thumb ? 1 : 3)))
+        (cpu->delayProfile == CpuDelayProfile::x51v && !cpuPrvPollSkipOn) || (pc & (thumb ? 1 : 3)))
         return nullptr;
     const uint32_t mapGen = mmuFlushCount(cpu->memorySystem.mmu);
     const uint64_t perm = cpuJitPermContext(cpu);
@@ -1068,14 +1070,14 @@ static const DelayLoop *cpuPrvDelayLoopAt(ArmCpu *cpu, uint32_t pc, bool thumb, 
         if (m.pc == pc && m.delay->thumb == thumb && m.mapGen == mapGen && m.permContext == perm &&
             m.privileged == cpu->privileged) {
             // WinCE can edit a slot mapping without flushing an uncached translation.
-            if (cpu->delayProfile == CpuDelayProfile::h4350 && !cpuPrvDelayCodeAt(cpu, pc, *m.delay)) continue;
+            if (delayProfileIsWinCe(cpu->delayProfile) && !cpuPrvDelayCodeAt(cpu, pc, *m.delay)) continue;
             if (match) *match = &m;
             return m.delay;
         }
     for (const DelayLoop &l : kDelayLoops) {
         if (l.thumb != thumb) continue;
         if (l.only != CpuDelayProfile::common && l.only != cpu->delayProfile) continue;
-        if (!delayIsH4350(l) && l.start != kNoLow &&
+        if (!delayProfileIsWinCe(l.only) && l.start != kNoLow &&
             (cpu->delayProfile != CpuDelayProfile::treo650 || !cpuPrvPollSkipOn))
             continue;
         if (!cpuPrvDelayCodeAt(cpu, pc, l)) continue;

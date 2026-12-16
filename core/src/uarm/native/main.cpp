@@ -88,6 +88,8 @@ void frondGuestAttentionChanged(int ledColour, bool vibrate, bool lamp);
 #include "deviceSonyTG50.h"
 #include "device_configuration.h"
 #include "device_type5.h"
+#include "x51v_doc_image.h"
+#include "x51v_image.h"
 #include "treo650_firmware.h"
 #include "radio/MessagingStore.h"
 #include "radio/MmsService.h"
@@ -461,6 +463,20 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             }
             clieRom = std::move(image);
         }
+        const bool x51v = sessionDevice == deviceTypeAximX51v;
+        if (x51v && (contents.nor.size() != x51vImage::diskBytes ||
+                     x51vImage::Inspect(contents.nor.data(), contents.nor.size(), anySession) !=
+                         x51vImage::Status::accepted ||
+                     contents.memory.empty() || contents.ramSize != profile->minRam ||
+                     contents.displayMode != int(DisplayMode::mode_480x640) || contents.savestate.empty() ||
+                     !contents.nand.empty() ||
+                     std::count_if(contents.media.begin(), contents.media.end(), [](const auto& media) {
+                         return media.kind == frondMachine::kindNand &&
+                                media.physicalSize == X51vDoc::imageSize;
+                     }) != 1)) {
+            cerr << "Dell Axim X51v session requires its firmware, DiskOnChip, RAM and saved machine state" << endl;
+            return false;
+        }
         const bool hplx = profile->detect == DeviceDetect5::hplxRom;
         if (hplx && (contents.nor.size() != HpLx::romBytes ||
                      (!anySession && !HpLx::firmwareSize(contents.nor.data(), contents.nor.size())) ||
@@ -608,7 +624,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         sdSwapped = contents.sdSwapped;
         sd2Swapped = contents.sd2Swapped;
         msSwapped = contents.msSwapped;
-        if (hplx || siboSession || ipaq210 || clieRom || sessionDevice == deviceTypeMicrosoftDeviceEmulator) return true;
+        if (x51v || hplx || siboSession || ipaq210 || clieRom || sessionDevice == deviceTypeMicrosoftDeviceEmulator) return true;
         if (profile->detect == DeviceDetect5::h4350Updater) {
             if (nor.size || nand.size != H4350Doc::rawBytes || !ram.size || !savestate.size) {
                 cerr << "HP iPAQ h4350 session requires its DiskOnChip, RAM and saved machine state" << endl;
@@ -723,6 +739,29 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         }
         const auto* image = norOrSessionData.get();
         const auto* requestedProfile = deviceProfile5(requestedDevice);
+        if (requestedDevice == deviceTypeInvalid || requestedDevice == deviceTypeAximX51v) {
+            std::vector<uint8_t> disk;
+            const auto status = x51vImage::Inspect(image, norOrSessionLen, options.anyFirmware, &disk);
+            if (status == x51vImage::Status::accepted) {
+                if (options.nand) {
+                    cerr << "The Dell Axim X51v takes one firmware image." << endl;
+                    return false;
+                }
+                if (!disk.empty()) {
+                    norOrSessionData = std::make_unique<uint8_t[]>(disk.size());
+                    std::copy(disk.begin(), disk.end(), norOrSessionData.get());
+                    norOrSessionLen = disk.size();
+                }
+                requestedDevice = deviceTypeAximX51v;
+                nor = {norOrSessionLen, norOrSessionData.release()};
+                return true;
+            }
+            if (requestedDevice == deviceTypeAximX51v ||
+                status == x51vImage::Status::updater || status == x51vImage::Status::otherFirmware) {
+                cerr << x51vImage::Error(status) << endl;
+                return false;
+            }
+        }
         const bool namedClie = requestedProfile && requestedProfile->detect == DeviceDetect5::clieHheSplit;
         if (namedClie || (requestedDevice == deviceTypeInvalid && norOrSessionLen >= 4 &&
                           std::memcmp(image, "PK\x03\x04", 4) == 0)) {
@@ -1219,6 +1258,13 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         const bool z22 = deviceType == deviceTypePalmZ22;
         const bool treo = deviceType == deviceTypeTreo650;
         const bool h4350 = deviceType == deviceTypeH4350;
+        const bool x51v = deviceType == deviceTypeAximX51v;
+        const auto releaseX51vDisk = [fromSession = sessionDevice != deviceTypeInvalid](uint8_t* bytes) {
+            if (fromSession) free(bytes);
+            else delete[] bytes;
+        };
+        std::unique_ptr<uint8_t[], decltype(releaseX51vDisk)> x51vDisk(
+            x51v ? static_cast<uint8_t*>(nor.data) : nullptr, releaseX51vDisk);
         const auto treoVariant = treo ? treo650Firmware::identifyIpl(static_cast<const uint8_t*>(nor.data), nor.size)
                                       : treo650Firmware::Variant::Unknown;
         const bool revo = deviceTypeIsPsionEpoc5(deviceType);
@@ -1323,7 +1369,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         }
         const bool tungstenT = deviceTypeIsTungstenSlider5(deviceType);
         if (options.sliderOpen && !tungstenT) throw runtime_error("--slider requires a Tungsten T or T2");
-        const bool fastByDefault = tungstenT || spitz || revo || deviceType == deviceTypeZire31 || z22 || treo || mde || h4350 || ipaq210 || clieHhe;
+        const bool fastByDefault = tungstenT || spitz || revo || deviceType == deviceTypeZire31 || z22 || treo || mde || h4350 || x51v || ipaq210 || clieHhe;
         const bool fastEngine = options.engine.value_or(fastByDefault ? "fast" : "exact") == "fast";
         if (tungstenT && (options.nand || options.gdbPort || options.lowLatencyQueue ||
                           romInfo.GetDeviceType() != deviceType || !romInfo.HasSmallAndBigCards())) {
@@ -1406,6 +1452,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             cerr << "device: " << deviceName5(deviceType) << " (SIBO ROM, " << nor.size << " bytes)" << endl;
         } else if (treo || h4350) {
             cerr << "device: " << deviceName5(deviceType) << " (DiskOnChip, " << nand.size << " bytes)" << endl;
+        } else if (x51v) {
+            cerr << "device: dell-axim-x51v (OS disk, " << nor.size << " bytes)" << endl;
         } else if (hplx) {
             cerr << "device: hp-360lx (Windows CE ROM, " << nor.size << " bytes)" << endl;
         } else if (ipaq210) {
@@ -1416,7 +1464,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             romInfo.Print(cerr, deviceType);
         }
 
-        if (!anyRom && !spitz && !revo && !z22 && !treo && !h4350 && !hplx && !siboDevice && !mde && !ipaq210 && !clieHhe && !sizeDetected && (!romInfo.IsValid() || deviceType == DeviceType5::deviceTypeInvalid))
+        if (!anyRom && !spitz && !revo && !z22 && !treo && !h4350 && !x51v && !hplx && !siboDevice && !mde && !ipaq210 && !clieHhe && !sizeDetected && (!romInfo.IsValid() || deviceType == DeviceType5::deviceTypeInvalid))
             return false;
 
         // A new rx1950 takes HP's CEBL.nbf as its NOR and an OS .nbf (HP's CEOS.nbf, or one that lays out the same) as --nand, made into the 64 MB flash here.
@@ -1481,7 +1529,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                                                                                            : romInfo.GetRecommendedRamSize();
         // The ROM header doesn't distinguish the Zodiac models or report their RAM sizes.
         if (!options.ramSize && sessionDevice == deviceTypeInvalid &&
-            (deviceProfile5(deviceType)->board == DeviceBoard5::imx1Zodiac || rx1950 || ipaq210 || spitz || revo || z22 || treo || h4350 || hplx || clieHhe))
+            (deviceProfile5(deviceType)->board == DeviceBoard5::imx1Zodiac || rx1950 || ipaq210 || spitz || revo || z22 || treo || h4350 || x51v || hplx || clieHhe))
             ramSize = deviceType == deviceTypeGeofoxOne ? 16u << 20 :
                       deviceType == deviceTypePsionSeries5 || deviceType == deviceTypeOregonOsaris ? 8u << 20 :
                       deviceProfile5(deviceType)->minRam;
@@ -1502,7 +1550,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             return false;
         }
 
-        auto firmwareError = clieHhe ? DeviceFirmwareError5::none : deviceProfileValidateFirmware5(deviceType, nor.size, nand.size,
+        auto firmwareError = clieHhe || x51v ? DeviceFirmwareError5::none : deviceProfileValidateFirmware5(deviceType, nor.size, nand.size,
             sessionDevice != deviceTypeInvalid, options.nand.has_value() || spitz || z22 || ipaq210, romInfo.GetFirmwareVariant());
         if (firmwareError == DeviceFirmwareError5::none && romInfo.IsValid())
             firmwareError = deviceProfileValidateNorLayout5(deviceType, romInfo.GetHeaderOffset(),
@@ -1526,7 +1574,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         }
 
         // Windows CE, EPOC and Linux boards also run here.
-        if (!deviceProfileRunnerEligible5(deviceType) && !rx1950 && !spitz && !revo && !h4350 && !hplx && !siboDevice && !mde && !ipaq210 && !clieHhe) {
+        if (!deviceProfileRunnerEligible5(deviceType) && !rx1950 && !spitz && !revo && !h4350 && !x51v && !hplx && !siboDevice && !mde && !ipaq210 && !clieHhe) {
             cerr << deviceName5(deviceType) << ": native board is not implemented" << endl;
             return false;
         }
@@ -1566,7 +1614,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         }
         const int gdbPort = options.gdbPort ? static_cast<int>(*options.gdbPort) : -1;
 
-        if (options.desktopSocket && !revo && !deviceProfileSupportsDesktop5(deviceType)) {
+        if (options.desktopSocket && !revo && !x51v && !deviceProfileSupportsDesktop5(deviceType)) {
             cerr << deviceProfile5(deviceType)->displayName << " doesn't run in the desktop app yet" << endl;
             return false;
         }
@@ -1937,7 +1985,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                                                gdbPort, pxa270 ? 2 : deviceGetSocRev(),
                                                sessionDevice != deviceTypeInvalid, options.spitzFactoryReset,
                                                options.spitzUpdateMode, std::move(h4350Backing)));
-            if (h4350) cpuSetAbortLogLimit(soc->GetCpu(), true);
+            if (h4350 || x51v) cpuSetAbortLogLimit(soc->GetCpu(), true);
+            x51vDisk.reset();
             if (options.spitzUpdateMode && !static_cast<SocPXA*>(soc)->SpitzUpdateModeAvailable()) {
                 cerr << "This NAND has no update mode (MAINTE.BIN, the maintenance zImage and INITRD.GZ). "
                         "Copy it from a DBK of the same model with frond --zaurus-maintenance." << endl;
@@ -1978,7 +2027,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         if (soc->CradleSupported()) soc->SetCradle(true);
 
         if (auto* chip = soc->GetNand()) {
-            if (!clieHhe) {
+            if (!clieHhe && !x51v) {
                 if (nandFromMalloc) nandSetDataRelease(chip, [](void* p) { free(p); });
                 else nandSetDataRelease(chip, [](void* p) { delete[] static_cast<uint8_t*>(p); });
             }
@@ -2011,7 +2060,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             cerr << "RAM size mismatch" << endl;
             return false;
         }
-        if ((sessionDevice == deviceTypeTX || sessionDevice == deviceTypeH4350 || deviceTypeIsTungstenSlider5(sessionDevice) ||
+        if ((sessionDevice == deviceTypeTX || sessionDevice == deviceTypeH4350 ||
+             sessionDevice == deviceTypeAximX51v || deviceTypeIsTungstenSlider5(sessionDevice) ||
              deviceTypeIsZaurus5(sessionDevice)) &&
             (memory.size != soc->GetMemoryData().size || !savestate.size)) {
             cerr << deviceProfile5(sessionDevice)->displayName
@@ -2573,7 +2623,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         const auto& capabilities = deviceProfile5(deviceType)->capabilities;
         if (soc->GetDeviceType() == DeviceType5::deviceTypeTX || deviceProfileIsE2Board5(soc->GetDeviceType()) ||
             soc->GetDeviceType() == DeviceType5::deviceTypeTreo650 || soc->GetDeviceType() == DeviceType5::deviceTypeTG50 ||
-            soc->GetDeviceType() == DeviceType5::deviceTypeH4350) {
+            soc->GetDeviceType() == DeviceType5::deviceTypeH4350 || x51v) {
             commandContext.serialUart = static_cast<SocPXA*>(soc)->GetSerialUart();
             commandContext.serialRoute = static_cast<SocPXA*>(soc)->GetSerialRoute();
         }
@@ -2582,8 +2632,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             commandContext.serialUart = static_cast<SocIpaq210*>(soc)->DebugUart(*options.ipaqUart == "stuart");
         const bool serialFree = !sibo || !sibo->HasThreeFax();
         if (serialFree && serialConfig.kind != HostSerial::Kind::off) {
-            if (h4350 && serialConfig.kind == HostSerial::Kind::syncManager) {
-                cerr << "--serial on the h4350 takes off, pty, tcp:PORT or unix:PATH" << endl;
+            if ((h4350 || x51v) && serialConfig.kind == HostSerial::Kind::syncManager) {
+                cerr << "This serial connection takes off, pty, tcp:PORT or unix:PATH" << endl;
                 return false;
             }
             if (!capabilities.serial && !options.ipaqUart) {
@@ -2693,11 +2743,11 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 return false;
             }
             const bool network = UsbHostBridge::NetworkLink(soc);
-            if (ipaq210 && usbConfig.kind == HostSerial::Kind::syncManager) {
-                cerr << "iPAQ 210 USB takes --usb on, off, pty, tcp:PORT or unix:PATH" << endl;
+            if ((ipaq210 || x51v) && usbConfig.kind == HostSerial::Kind::syncManager) {
+                cerr << "This USB connection takes --usb on, off, pty, tcp:PORT or unix:PATH" << endl;
                 return false;
             }
-            if (network != usbCable && !ipaq210) {
+            if (network != usbCable && !ipaq210 && !x51v) {
                 cerr << (network ? "This USB network link takes --usb on or off"
                                  : "This USB link takes --usb off, pty, tcp:PORT, unix:PATH or sync") << endl;
                 return false;
@@ -3153,6 +3203,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 if (hasCamera) camera.Service();
                 serial.Service();
                 if (h4350) static_cast<SocPXA*>(soc)->SetH4350SerialCableAttached(serial.Connected());
+                if (x51v) static_cast<SocPXA*>(soc)->AximX51vBoard()->SetSerialCradle(
+                    serial.Connected() || static_cast<SocPXA*>(soc)->AximX51vBoard()->SerialActiveSyncAttached());
                 modem.Service();
                 printer.Service();
                 pcPrinter.Service();

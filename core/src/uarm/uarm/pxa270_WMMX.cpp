@@ -591,7 +591,7 @@ bool regXfer(Pxa270wmmx *w, bool cp1, struct ArmCpu *cpu, bool two, bool read, u
     if (two) return false;
     if (op1 == 1) {
         if (read) return false;
-        return tmia(w, cp1, CRn, op2, cpuGetRegExternal(cpu, CRm), cpuGetRegExternal(cpu, Rx));
+        return pxa270wmmxTmia(w, cp1, CRn, op2, cpuGetRegExternal(cpu, CRm), cpuGetRegExternal(cpu, Rx));
     }
     if (read) {
         uint32_t val;
@@ -743,6 +743,10 @@ bool twoReg1(struct ArmCpu *cpu, void *userData, bool MRRC, uint8_t op, uint8_t 
 
 }  // namespace
 
+bool pxa270wmmxTmia(Pxa270wmmx* w, bool cp1, unsigned CRn, unsigned op2, uint32_t vm, uint32_t vs) {
+    return tmia(w, cp1, CRn, op2, vm, vs);
+}
+
 bool pxa270wmmxCdp(Pxa270wmmx *w, bool cp1, unsigned op1, unsigned CRd, unsigned CRn, unsigned CRm, unsigned op2) {
     return cp1 ? cdp1(w, op1, op2, CRd, CRn, CRm) : cdp0(w, op1, op2, CRd, CRn, CRm);
 }
@@ -784,7 +788,9 @@ static bool wmmxJitValid(uint32_t i, bool mmx2) {
             uint32_t v;
             return pxa270wmmxMrc(&scratch, cp1, op1, CRn, CRm, op2, &v);
         }
-        return ((i >> 12) & 15) != 15 && pxa270wmmxMcr(&scratch, cp1, op1, CRn, CRm, op2, 0);
+        if (((i >> 12) & 15) == 15) return false;
+        if (op1 == 1) return CRm != 15 && pxa270wmmxTmia(&scratch, cp1, CRn, op2, 0, 0);
+        return pxa270wmmxMcr(&scratch, cp1, op1, CRn, CRm, op2, 0);
     }
     if ((i & 0x0fe00000) == 0x0c400000) {  // MCRR, MRRC
         const uint32_t rt = (i >> 12) & 15, rt2 = (i >> 16) & 15;

@@ -41,6 +41,39 @@ class RunningSheetsTest {
         assertTrue(RunningSheets.cardRows(slotless, SdCard.State.NONE, false, false).isEmpty())
     }
 
+    @Test fun x51vPickerControlsAndStorage() {
+        val device = Device.shown.single { it.id == "dell-axim-x51v" }
+        assertEquals("Firmware image (.nb0 or ZIP)", device.firmwareLabel)
+        assertEquals(480, device.width)
+        assertEquals(640, device.height)
+        assertEquals(listOf("Calendar", "Contacts", "Inbox", "Home"), device.appNames)
+        assertFalse(device.hasSecondaryNand)
+        assertTrue(device.hardResetWorks && device.sdSlot && device.separateCompactFlash)
+        assertTrue(device.coreDefaultsFast && device.sdWriteProtection)
+        assertTrue(device.holdSupported && RunningSheets.controlsShown(device))
+        assertTrue(RunningBar.recordKey(device))
+        assertTrue(listOf("display", "touch", "buttons", "backlight").all { device.runs(it) })
+        assertFalse(RunningSheets.palmBackups(device))
+        assertTrue(DisplayRow.SCREEN_ONLY in RunningSheets.displayRows(device))
+        assertFalse(DisplayRow.SHOW_KEYBOARD in RunningSheets.displayRows(device))
+        assertTrue(MachineSettings().displayArgument().endsWith("buttons=on"))
+        assertTrue(MachineSettings(screenOnly = true).displayArgument().endsWith("buttons=off"))
+    }
+
+    @Test fun x51vFirmwareGateRecognisesA12() {
+        val input = System.getenv("X51V_BOOT_A12")
+        org.junit.Assume.assumeTrue(!input.isNullOrEmpty())
+        val firmware = java.io.File(checkNotNull(input))
+        val device = checkNotNull(Device.byId("dell-axim-x51v"))
+        assertTrue(Firmware.ready(device, firmware, firmware))
+        assertFalse(Firmware.ready(device, checkNotNull(firmware.parentFile), firmware))
+        assertEquals(device, Firmware.detect(firmware))
+        assertNull(Firmware.check(device, firmware, null))
+        assertEquals("The Dell Axim X51v takes one firmware image.", Firmware.check(device, firmware, firmware))
+        val other = checkNotNull(Device.byId("palm-tx"))
+        assertEquals("This firmware is for the Dell Axim X51v.", Firmware.check(other, firmware, null))
+    }
+
     @Test fun treoOffersApplicationsAndBackups() {
         val device = checkNotNull(Device.byId("palm-treo650"))
         assertEquals(listOf(Sheet.APPLICATIONS, Sheet.CARD), RunningSheets.barSheets(device))

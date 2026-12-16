@@ -33,6 +33,8 @@ struct PxaI2s {
     void *codec{};
     PxaI2sFrame frame{};
     PxaI2sBoundary boundary{};
+    void* clockContext{};
+    PxaI2sClockChange clockChange{};
     uint32_t externalHz{};
     uint32_t lastTx{};
     uint64_t phase{};
@@ -51,6 +53,12 @@ struct PxaI2s {
 
 static bool pxaI2sEnabled(const PxaI2s *i2s) {
     return (i2s->sacr0 & 9) == 1 && i2s->clockEnabled;
+}
+
+static void pxaI2sPrvClockChange(PxaI2s *i2s, bool wasClocking) {
+    if (!i2s->clockChange) return;
+    const bool clocking = pxaI2sClocking(i2s);
+    if (clocking != wasClocking) i2s->clockChange(i2s->clockContext, clocking);
 }
 
 static void pxaI2sPrvRecalc(PxaI2s *i2s) {
@@ -139,6 +147,8 @@ static bool pxaI2sPrvMemAccessF(void *userData, uint32_t pa, uint_fast8_t size, 
     if (write) val = *(uint32_t *)buf;
     if (write && pa != 0 && (i2s->sacr0 & 8)) return true;
 
+    const bool clockWrite = write && i2s->clockChange && (pa == 0 || pa == 24);
+    const bool wasClocking = clockWrite && pxaI2sClocking(i2s);
     switch (pa) {
         case 0:
             if (write) {
@@ -202,6 +212,7 @@ static bool pxaI2sPrvMemAccessF(void *userData, uint32_t pa, uint_fast8_t size, 
     }
 
     if (write) pxaI2sPrvRecalc(i2s);
+    if (clockWrite) pxaI2sPrvClockChange(i2s, wasClocking);
     if (!write) *(uint32_t *)buf = val;
 
     return true;
@@ -234,17 +245,28 @@ void pxaI2sAttach(PxaI2s *i2s, void *codec, PxaI2sFrame frame, PxaI2sBoundary bo
     pxaI2sPrvBoundary(i2s);
 }
 
+void pxaI2sSetClockChangeHandler(PxaI2s *i2s, void *context, PxaI2sClockChange handler) {
+    i2s->clockContext = context;
+    i2s->clockChange = handler;
+}
+
 void pxaI2sSetExternalRate(PxaI2s *i2s, uint32_t hz, bool discontinuity) {
     if (hz == i2s->externalHz) return;
+    const bool wasClocking = i2s->clockChange && pxaI2sClocking(i2s);
     i2s->externalHz = hz;
-    if (discontinuity) pxaI2sPrvBoundary(i2s);
+    if (discontinuity) {
+        pxaI2sPrvBoundary(i2s);
+        pxaI2sPrvClockChange(i2s, wasClocking);
+    }
 }
 
 void pxaI2sSetClockEnabled(PxaI2s *i2s, bool enabled, bool discontinuity) {
     if (i2s->clockEnabled != enabled) {
+        const bool wasClocking = i2s->clockChange && pxaI2sClocking(i2s);
         i2s->clockEnabled = enabled;
         if (discontinuity) pxaI2sPrvBoundary(i2s);
         pxaI2sPrvRecalc(i2s);
+        if (discontinuity) pxaI2sPrvClockChange(i2s, wasClocking);
     }
 }
 

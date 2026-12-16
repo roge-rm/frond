@@ -17,6 +17,7 @@ public:
     static constexpr size_t imageSize = rowCount * rowSize;
 
     explicit DiskOnChip(NAND* storage);
+    DiskOnChip(NAND* storage, unsigned floors);
     void SetTrace(bool value) { trace = value; }
     bool Access(uint32_t offset, uint_fast8_t size, bool write, void* data);
     bool AccessVz90(uint32_t offset, uint_fast8_t size, bool write, void* data);
@@ -24,13 +25,14 @@ public:
     void InvalidateReads() { cachedRows.fill(UINT32_MAX); }
 
     template <typename T>
-    void State(T& helper) {
+    void State(T& helper, bool includeCachedRead = false) {
         helper.DoBuffer16(registers.data(), registers.size())
             .DoBuffer(pending.data(), pending.size())
             .DoBuffer(address.data(), address.size())
             .DoBuffer32(rows.data(), rows.size()).Do16(column)
             .Do(typename T::Pack8() << addressCount << command << target << floor)
             .DoBool(upperWindow).DoBool(reliable).DoBool(failed).DoBool(programming);
+        if (includeCachedRead) helper.DoBool(cachedRead);
     }
 
     bool StateValid() const { return target <= 1 && addressCount <= 4; }
@@ -66,5 +68,6 @@ private:
     bool reliable = false;
     bool failed = false;
     bool programming = false;
+    bool cachedRead = false;
     bool trace = false;
 };

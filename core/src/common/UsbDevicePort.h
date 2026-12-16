@@ -63,6 +63,10 @@ class UsbDevicePort {
         if(p) { context=p; ops=&operations; }
     }
     UsbDevicePort(Pxa255Udc* p, bool (*gate)(void*), void* gateContext): UsbDevicePort(p) { listeningGate=gate; this->gateContext=gateContext; }
+    UsbDevicePort(Pxa270Udc* p, bool (*gate)(void*), void* context): UsbDevicePort(p) {
+        listeningGate = gate;
+        gateContext = context;
+    }
     explicit operator bool() const { return ops && context; }
     bool Reset() const { return *this ? ops->Reset(context) : false; }
     bool Frame() const { return *this ? ops->Frame(context) : false; }

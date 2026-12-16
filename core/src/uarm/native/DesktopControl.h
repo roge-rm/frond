@@ -38,7 +38,9 @@
 #include "UsbHostBridge.h"
 #include "../../common/sync/ActiveSync.h"
 #include "../../common/sync/SyncManager.h"
+#include "../../common/sync/SyncStore.h"
 #include "soc_PXA.h"
+#include "x51v_board.h"
 #include "soc_HpLx.h"
 #include "soc_Ipaq210.h"
 #include "pxa270_OHCI.h"
@@ -71,6 +73,11 @@
 // Private Unix socket, owned by the launcher; DesktopChannel has the framing. Only the emulation
 // thread dispatches requests.
 class DesktopControl {
+    static X51vBoard* X51v(SoC* soc) {
+        auto* pxa = dynamic_cast<SocPXA*>(soc);
+        return pxa ? pxa->AximX51vBoard() : nullptr;
+    }
+
  public:
     // saveOnLoss: the session the launcher saves on close, or empty to quit without saving when it goes.
     DesktopControl(const std::string& path, bool sound, std::string saveOnLoss = {})
@@ -398,6 +405,7 @@ class DesktopControl {
         if (applicationListCable) ctx.usb->Stop();
         else if (auto* device = dynamic_cast<SocS3C2442*>(ctx.soc)) device->StopActiveSync();
         else if (auto* ipaq = dynamic_cast<SocIpaq210*>(ctx.soc)) ipaq->StopActiveSync();
+        else if (auto* x51v = X51v(ctx.soc)) x51v->StopActiveSync();
     }
     // A save request: the snapshot and any card or NAND journal here on the emulation thread, then
     // the .frond compressed and written on saveJob while the guest runs. True when the reply waits
@@ -1284,6 +1292,37 @@ class DesktopControl {
         if (fileCommand && !frondPosix::IsAbsolutePath(path)) return {false, "argument", "An absolute file path is required."};
         if (!fileCommand && !msFilesCommand && command != "sd-create" && command != "ms-create" && command != "sd-put-in" && command != "ms-put-in" && command != "sd2-create" && command != "sd2-put-in" && command != "ms-read-only" && command != "launch-app" && command != "delete-db" && command != "db-list" && command != "network-mode" && command != "keyboard-attach" && command != "keyboard-key" && command != "gamepad" && command != "gamepad-key" && command != "controller-map" && command != "rumble" && command != "app-active" && command != "serial-mode" && command != "usb-mode" && command != "irda-mode" && command != "irprinter" && command != "serialprinter" && command != "wprt-printer" && command != "printer" && command != "bluetooth-mode" && command != "sound-mode" && command != "display" && command != "microphone-mode" && command != "camera-mode" && command != "hold" && command != "phone-power" && command != "phone-sim" && command != "phone-signal" && command != "battery" && command != "zaurus-lid" && command != "zaurus-battery-door" && command != "ipaq-battery-door" && command != "headphones" && command != "headphones-preference" && command != "zaurus-remote" && command != "zaurus-remote-key" && command != "cradle-button" && command != "voice-key" && command != "cradle" && command != "speed" && command != "sync-profile" && command != "sync-start" && command != "activesync-start" && command != "activesync-answer" && !path.empty()) return {false, "argument", "This command takes no argument."};
         if (command == "install") {
+            if (X51v(ctx.soc)) {
+                const auto file = std::filesystem::u8path(path);
+                const auto name = file.filename().u8string();
+                std::error_code sizeError;
+                const auto size = std::filesystem::file_size(file, sizeError);
+                if (sizeError || size < 36 || size > (64u << 20) || !frondSync::IsCabFileName(name))
+                    return {false, "install", "Choose a valid Windows Mobile CAB file."};
+                frondSync::Bytes bytes(size);
+                std::ifstream input(file, std::ios::binary);
+                if (!input.read(reinterpret_cast<char*>(bytes.data()), bytes.size()) ||
+                    input.peek() != std::char_traits<char>::eof())
+                    return {false, "read", "Couldn't read the CAB file."};
+                auto& sync = frondSync::SyncManager::Get();
+                const auto options = sync.Options();
+                const auto key = options.machineKey.empty() ? std::string{} : frondSync::MachineDeviceKey(options.machineKey);
+                frondSync::SyncLibrary library;
+                std::string error;
+                if (!library.Open(sync.Root(), error)) return {false, "sync", error};
+                const auto assignment = library.FindAssignment(key);
+                const auto chosen = options.profile.empty()
+                    ? (assignment ? library.FindProfile(assignment->profileId) : std::nullopt)
+                    : library.FindProfile(options.profile);
+                if (!chosen) return {false, "sync", "Assign a sync profile to this device first."};
+                frondSync::ProfileSyncLock lock;
+                frondSync::SyncProfile profile;
+                if (!lock.Acquire(library.Root(), chosen->id, error) ||
+                    !profile.Open(library.ProfilePath(*chosen), error)) return {false, "sync", error};
+                frondSync::InstallItem queued;
+                if (!profile.QueueInstall(key, name, bytes, queued, error, "cab")) return {false, "install", error};
+                return {true, "queued", "CAB queued for ActiveSync."};
+            }
             if (auto* device = dynamic_cast<deviceEmulator::Soc*>(ctx.soc)) {
                 if (device->PowerSleeping()) return {false, "asleep", "Windows Mobile is asleep."};
                 std::string error;
@@ -1511,16 +1550,19 @@ class DesktopControl {
         if (command == "winmo-apps") {
             auto* device = dynamic_cast<SocS3C2442*>(ctx.soc);
             auto* ipaq = dynamic_cast<SocIpaq210*>(ctx.soc);
-            if ((!device && !ipaq) || !ctx.usb)
+            auto* x51v = X51v(ctx.soc);
+            if ((!device && !ipaq && !x51v) || !ctx.usb)
                 return {false, "unsupported", "Installed programs are unavailable for this device."};
-            if (applicationListPending || (device && device->ActiveSyncRunning()) || (ipaq && ipaq->ActiveSyncRunning()))
+            if (applicationListPending || (device && device->ActiveSyncRunning()) ||
+                (ipaq && ipaq->ActiveSyncRunning()) || (x51v && x51v->ActiveSyncRunning()))
                 return {false, "busy", "An ActiveSync connection is already open."};
             if (ctx.soc->PowerSleeping()) return {false, "asleep", "Windows Mobile is asleep."};
             applicationListCable = !ctx.usb->Host();
             std::string error;
             if (!ctx.usb->StartCable(ctx.soc, error)) return {false, "usb", error};
             applicationListUsbGeneration = ctx.usb->RouteGeneration();
-            applicationList = ipaq ? ipaq->StartActiveSync(true) : device->StartActiveSync(true);
+            if (x51v) applicationList = x51v->StartActiveSync(true);
+            else applicationList = ipaq ? ipaq->StartActiveSync(true) : device->StartActiveSync(true);
             applicationListPending = true;
             return {true, "pending", {}};
         }
@@ -1528,10 +1570,11 @@ class DesktopControl {
             auto* device = dynamic_cast<SocS3C2442*>(ctx.soc);
             auto* ipaq210 = dynamic_cast<SocIpaq210*>(ctx.soc);
             auto* mde = dynamic_cast<deviceEmulator::Soc*>(ctx.soc);
-            if (!mde && ((!device && !ipaq210) || !ctx.usb))
+            auto* x51v = X51v(ctx.soc);
+            if (!mde && ((!device && !ipaq210 && !x51v) || !ctx.usb))
                 return {false, "unsupported", "ActiveSync is unavailable for this device."};
             if ((device && device->ActiveSyncRunning()) ||
-                (ipaq210 && ipaq210->ActiveSyncRunning()) ||
+                (ipaq210 && ipaq210->ActiveSyncRunning()) || (x51v && x51v->ActiveSyncRunning()) ||
                 frondSync::SyncManager::Get().Status().state == frondSync::SyncStatus::State::syncing)
                 return {false, "busy", "An ActiveSync is already running."};
             // A trailing "ask": the frontend answers the partnership question; without it the device pairs.
@@ -1550,8 +1593,8 @@ class DesktopControl {
                 if (!mde->Hardware().reconnectActiveSync(error)) return {false, "sync", error};
                 return {true, "sync", "Starting ActiveSync."};
             }
-            if (transport == "serial" || (device && transport.empty() && frondSync::ConfiguredActiveSyncUsesSerial())) {
-                if (!device || !ctx.serial || !ctx.serialPort)
+            if (transport == "serial" || ((device || x51v) && transport.empty() && frondSync::ConfiguredActiveSyncUsesSerial())) {
+                if ((!device && !x51v) || !ctx.serial || (!x51v && !ctx.serialPort))
                     return {false, "unsupported", "Serial ActiveSync is unavailable."};
                 ctx.usb->Stop();
                 ctx.serial->Stop();
@@ -1559,14 +1602,16 @@ class DesktopControl {
                 if (ctx.serialPrinter) ctx.serialPrinter->Stop();
                 if (ctx.wprtPrinter) ctx.wprtPrinter->Stop();
                 ctx.serialError.clear();
-                if (!device->StartSerialActiveSync()) return {false, "serial", "Couldn't attach the serial ActiveSync cable."};
+                if (!(x51v ? x51v->StartSerialActiveSync() : device->StartSerialActiveSync()))
+                    return {false, "serial", "Couldn't attach the serial ActiveSync cable."};
                 return {true, "sync", "Starting ActiveSync over serial."};
             }
             if (!transport.empty() && transport != "usb")
-                return {false, "argument", device ? "Use usb or serial." : "Use usb."};
+                return {false, "argument", device || x51v ? "Use usb or serial." : "Use usb."};
             ctx.usbError.clear();
             if (!ctx.usb->StartCable(ctx.soc, ctx.usbError)) return {false, "usb", ctx.usbError};
-            if (ipaq210) ipaq210->StartActiveSync();
+            if (x51v) x51v->StartActiveSync();
+            else if (ipaq210) ipaq210->StartActiveSync();
             else device->StartActiveSync();
             return {true, "sync", "Starting ActiveSync over USB."};
         }
@@ -1826,7 +1871,7 @@ class DesktopControl {
                 return {false, "argument", ctx.serialPrinter && ctx.serialPort && caps.modem ? "Use off, pty, tcp:PORT, unix:PATH, sync, modem or printer." : caps.modem ? "Use off, pty, tcp:PORT, unix:PATH, sync or modem." : "Use off, pty, tcp:PORT, unix:PATH or sync."};
             if (deviceTypeIsSibo5(ctx.soc->GetDeviceType()) && config.kind == HostSerial::Kind::syncManager)
                 return {false, "unsupported", "Use a serial endpoint with plptools for Remote Link."};
-            if (dynamic_cast<SocS3C2442*>(ctx.soc) && config.kind == HostSerial::Kind::syncManager)
+            if ((dynamic_cast<SocS3C2442*>(ctx.soc) || X51v(ctx.soc)) && config.kind == HostSerial::Kind::syncManager)
                 return {false, "argument", "Use activesync-start serial."};
             if (ctx.soc->GetDeviceType() == deviceTypeH4350 && config.kind == HostSerial::Kind::syncManager)
                 return {false, "argument", "Use a PTY, TCP or Unix endpoint for the h4350's serial ActiveSync."};
@@ -1834,6 +1879,7 @@ class DesktopControl {
             if (ctx.serialPrinter) ctx.serialPrinter->Stop();
             if (ctx.wprtPrinter) ctx.wprtPrinter->Stop();
             if (auto* device = dynamic_cast<SocS3C2442*>(ctx.soc)) device->StopSerialActiveSync();
+            if (auto* x51v = X51v(ctx.soc)) x51v->StopSerialActiveSync();
             // A new endpoint detaches the old one first; queued bytes are dropped.
             ctx.serialError.clear();
             std::string error;
@@ -1858,7 +1904,7 @@ class DesktopControl {
             if (!caps.usb) return {false,"unsupported","USB is not supported on this device."};
             HostSerial::Config config;
             const bool network = UsbHostBridge::NetworkLink(ctx.soc);
-            const bool serialUsb = ctx.soc->GetDeviceType() == deviceTypeIpaq210;
+            const bool serialUsb = ctx.soc->GetDeviceType() == deviceTypeIpaq210 || X51v(ctx.soc);
             const bool valid = path == "on" ? network : HostSerial::Parse(path, config);
             if (!ctx.usb || !valid || (network && !serialUsb && config.kind != HostSerial::Kind::off) ||
                 (network && config.kind == HostSerial::Kind::syncManager)) {

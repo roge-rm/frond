@@ -80,7 +80,7 @@ bool InputReplay::Load(const std::string& path, int width, int height, std::stri
         {"home", keyIdHard1}, {"home-key", keyIdHome}, {"calendar", keyIdHard2}, {"contacts", keyIdHard3},
         {"web", keyIdHard4}, {"up", keyIdUp}, {"down", keyIdDown},
         {"left", keyIdLeft}, {"right", keyIdRight}, {"center", keyIdSelect},
-        {"power", keyIdPower}, {"voice", keyIdVoice},
+        {"power", keyIdPower}, {"voice", keyIdVoice}, {"wireless", keyIdWireless},
         {"graffiti", keyIdGraffiti}, {"back", keyIdBack}, {"hold", keyIdHold}, {"hotsync", keyIdHotSync},
         {"jog-up", keyIdJogUp}, {"jog-down", keyIdJogDown}, {"jog-press", keyIdJogPress},
         {"pad-up", keyIdPadUp}, {"pad-down", keyIdPadDown}, {"pad-left", keyIdPadLeft}, {"pad-right", keyIdPadRight},

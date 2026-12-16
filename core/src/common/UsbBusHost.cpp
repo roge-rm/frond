@@ -698,8 +698,8 @@ void UsbBusHost::EnumerationStep(Result result) {
                         std::to_string(outEndpoint) + " interrupt " + std::to_string(intEndpoint));
                 return;
             }
-            if (vendor == 0x03f0 && product == 0x1016) {
-                if (!SelectSingleBulkPort("serial")) return fail("HP USB serial configuration");
+            if ((vendor == 0x03f0 && product == 0x1016) || (vendor == 0x413c && product == 0x4005)) {
+                if (!SelectSingleBulkPort("serial")) return fail("ActiveSync USB serial configuration");
                 step = 8;
                 return StartControl(0x21, 0x22, 1, 0, 0);  // Assert DTR to start the guest's serial handshake.
             }
@@ -758,7 +758,7 @@ void UsbBusHost::EnumerationStep(Result result) {
                 if (result != Result::ok) return fail("iPAQ USB serial control lines");
                 portFunction = "ActiveSync";
             } else if (result != Result::ok) {
-                return fail("HP USB serial line state");
+                return fail("ActiveSync USB serial line state");
             }
             break;
         case 9:

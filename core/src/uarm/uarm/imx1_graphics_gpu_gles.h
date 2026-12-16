@@ -2,6 +2,7 @@
 #define FROND_IMX1_GRAPHICS_GPU_GLES_H
 
 #include "imx1_graphics_gpu.h"
+#include "mbx2700g_shader.h"
 
 // The GLES 3 backend over EGL, for the Linux desktop and Android alike. libEGL and libGLESv2 are opened at run
 // time, so nothing links against them and a host without them just has no GPU. It draws on a thread of its own
@@ -38,8 +39,9 @@ class Imx1GraphicsGpuGles final : public Imx1GraphicsGpuBackend {
     // FROND_ZODIAC_GPU_DEVICE names an EGL device's DRM node to use (e.g. /dev/dri/renderD128), or surfaceless;
     // otherwise the first hardware device with a DRM node, then Mesa's surfaceless platform, then the default
     // display (Android's).
-    static std::unique_ptr<Imx1GraphicsGpuGles> create(const uint32_t (&bankBytes)[2], std::string& error) {
-        std::unique_ptr<Imx1GraphicsGpuGles> gpu(new Imx1GraphicsGpuGles());
+    static std::unique_ptr<Imx1GraphicsGpuGles> create(const uint32_t (&bankBytes)[2], std::string& error,
+                                                       bool singleBank = false) {
+        std::unique_ptr<Imx1GraphicsGpuGles> gpu(new Imx1GraphicsGpuGles(singleBank));
         for (unsigned bank = 0; bank < 2; ++bank) gpu->rows[bank] = bankBytes[bank] / pageBytes;
         gpu->worker = std::thread([raw = gpu.get()] { raw->run(); });
         {
@@ -60,8 +62,8 @@ class Imx1GraphicsGpuGles final : public Imx1GraphicsGpuBackend {
         changed.notify_all();
         if (worker.joinable()) worker.join();
         if (posted && !std::getenv("FROND_ZODIAC_GPU_QUIET"))
-            std::fprintf(stderr, "zodiac gpu: per command %.1f us queued, %.1f us drawing; per batch %.1f us reading back\n",
-                         stats.queueNs / 1e3 / double(posted), stats.drawNs / 1e3 / double(posted),
+            std::fprintf(stderr, "%s: per command %.1f us queued, %.1f us drawing; per batch %.1f us reading back\n",
+                         singleBank ? "x51v gpu" : "zodiac gpu", stats.queueNs / 1e3 / double(posted), stats.drawNs / 1e3 / double(posted),
                          stats.batches ? stats.readNs / 1e3 / double(stats.batches) : 0.0);
     }
     const std::string& renderer() const override { return name; }
@@ -79,6 +81,12 @@ class Imx1GraphicsGpuGles final : public Imx1GraphicsGpuBackend {
         Job job{Job::fill, 0, fill.bank, firstPage, pages, nullptr, fill, std::move(pixels), {}};
         return post(std::move(job));
     }
+    bool supportsTriangles() const override { return triangleProgram != 0; }
+    bool supportsTiles() const override { return tileProgram != 0; }
+    uint64_t triangles(Triangles geometry, uint32_t firstPage, uint32_t pages) override {
+        Job job{Job::triangles, 0, 0, firstPage, pages, nullptr, {}, nullptr, {}, std::move(geometry)};
+        return post(std::move(job));
+    }
     uint64_t patch(unsigned bank, uint32_t firstPage, uint32_t pages, Bytes data) override {
         Job job{Job::patch, 0, bank, firstPage, pages, std::move(data), {}, nullptr, {}};
         return post(std::move(job));
@@ -91,12 +99,15 @@ class Imx1GraphicsGpuGles final : public Imx1GraphicsGpuBackend {
             if (broken) break;
         }
         std::unique_lock<std::mutex> lock(mutex);
+        requestCheckpoint(number);
         finished.wait(lock, [&] { return confirmed() >= number || broken; });
         return confirmed() >= number;
     }
     void drain() override {
         std::unique_lock<std::mutex> lock(mutex);
-        finished.wait(lock, [&] { return taken >= posted; });
+        const uint64_t last = posted;
+        requestCheckpoint(last);
+        finished.wait(lock, [&] { return taken >= last && (!singleBank || confirmed() >= last || broken); });
     }
     const Stats& backendStatistics() const override { return stats; }
     void injectError(uint64_t number) override { injectAt = number; }
@@ -109,7 +120,7 @@ class Imx1GraphicsGpuGles final : public Imx1GraphicsGpuBackend {
     }
 
    private:
-    Imx1GraphicsGpuGles() = default;
+    explicit Imx1GraphicsGpuGles(bool singleBank) : singleBank(singleBank) {}
     struct Functions {
         PFNGLGETSTRINGPROC GetString;
         PFNGLGETERRORPROC GetError;
@@ -146,6 +157,7 @@ class Imx1GraphicsGpuGles final : public Imx1GraphicsGpuBackend {
         PFNGLGETUNIFORMLOCATIONPROC GetUniformLocation;
         PFNGLUNIFORM1UIPROC Uniform1ui;
         PFNGLUNIFORM4UIVPROC Uniform4uiv;
+        PFNGLUNIFORM4IVPROC Uniform4iv;
         PFNGLUNIFORM1IPROC Uniform1i;
         PFNGLGENVERTEXARRAYSPROC GenVertexArrays;
         PFNGLBINDVERTEXARRAYPROC BindVertexArray;
@@ -178,7 +190,7 @@ class Imx1GraphicsGpuGles final : public Imx1GraphicsGpuBackend {
     enum Unit { sourceUnit, underUnit, pixelsUnit };
 
     struct Job {
-        enum Kind { upload, fill, patch } kind;
+        enum Kind { upload, fill, patch, triangles } kind;
         uint64_t number;
         unsigned bank;
         uint32_t firstPage, pages;
@@ -186,22 +198,33 @@ class Imx1GraphicsGpuGles final : public Imx1GraphicsGpuBackend {
         Imx1GpuFill drawn;
         Pixels pixels;
         std::chrono::steady_clock::time_point queued;
+        Triangles geometry{};
     };
+    void requestCheckpoint(uint64_t number) {
+        if (singleBank && number > checkpoint) {
+            checkpoint = number;
+            changed.notify_all();
+        }
+    }
     uint64_t post(Job job) {
-        job.number = ++posted;
+        uint64_t number;
         job.queued = std::chrono::steady_clock::now();
         bool wake = false;
         {
             std::lock_guard<std::mutex> lock(mutex);
+            job.number = number = ++posted;
+            // Start the MBX frame readback while the CPU runs up to the next scanout.
+            if (singleBank && job.kind == Job::triangles) checkpoint = number;
             jobs.push_back(std::move(job));
             wake = idle;
         }
         // Only a sleeping worker needs waking; a busy one takes the job with its next batch.
         if (wake) changed.notify_all();
-        return posted;
+        return number;
     }
-    // Takes every command posted so far as one batch, runs them, then reads back the pages they changed and
-    // confirms the batch. After an error it only takes commands, so a waiter sees broken.
+    static constexpr uint64_t maxCommandsBeforeCheckpoint = 32;
+    // Submit draws as they arrive. MBX reads the replica on demand and checkpoints periodically to bound replay.
+    // After an error the worker only takes commands, so a waiter sees broken.
     void run() {
         const bool ok = start();
         {
@@ -213,12 +236,16 @@ class Imx1GraphicsGpuGles final : public Imx1GraphicsGpuBackend {
         if (ok) {
             for (;;) {
                 std::deque<Job> batch;
+                uint64_t last;
                 {
                     std::unique_lock<std::mutex> lock(mutex);
                     idle = true;
-                    changed.wait(lock, [&] { return stopping || (!jobs.empty() && !holding); });
+                    changed.wait(lock, [&] {
+                        return stopping || (!holding && (!jobs.empty() || (checkpoint > confirmed() && !broken)));
+                    });
                     idle = false;
-                    if (jobs.empty()) break;
+                    if (jobs.empty() && stopping) break;
+                    last = jobs.empty() ? taken : jobs.back().number;
                     batch.swap(jobs);
                 }
                 const auto started = std::chrono::steady_clock::now();
@@ -229,12 +256,19 @@ class Imx1GraphicsGpuGles final : public Imx1GraphicsGpuBackend {
                 }
                 const auto drawn = std::chrono::steady_clock::now();
                 stats.drawNs += uint64_t(std::chrono::duration_cast<ns>(drawn - started).count());
-                if (!broken) finish(batch.back().number);
+                bool readBack;
+                {
+                    std::lock_guard<std::mutex> lock(mutex);
+                    const uint64_t done = confirmed();
+                    readBack = !singleBank || (checkpoint > done && last >= checkpoint) ||
+                               last - done >= maxCommandsBeforeCheckpoint;
+                }
+                if (readBack && !broken) finish(last);
                 stats.readNs += uint64_t(std::chrono::duration_cast<ns>(std::chrono::steady_clock::now() - drawn).count());
                 ++stats.batches;
                 {
                     std::lock_guard<std::mutex> lock(mutex);
-                    taken = batch.back().number;
+                    taken = last;
                 }
                 finished.notify_all();
             }
@@ -253,6 +287,7 @@ class Imx1GraphicsGpuGles final : public Imx1GraphicsGpuBackend {
             return;
         }
         if (job.kind == Job::fill) draw(job.drawn, job.pixels ? job.pixels->data() : nullptr);
+        else if (job.kind == Job::triangles) drawTriangles(job);
         else drawPatch(job);
         auto& rowsChanged = changedRows[job.bank];
         if (rowsChanged.size() != rows[job.bank]) rowsChanged.assign(rows[job.bank], 0);
@@ -377,7 +412,7 @@ class Imx1GraphicsGpuGles final : public Imx1GraphicsGpuBackend {
             egl.GetProcAddress("eglGetPlatformDisplayEXT"));
         auto queryDevices = reinterpret_cast<PFNEGLQUERYDEVICESEXTPROC>(egl.GetProcAddress("eglQueryDevicesEXT"));
         auto deviceString = reinterpret_cast<PFNEGLQUERYDEVICESTRINGEXTPROC>(egl.GetProcAddress("eglQueryDeviceStringEXT"));
-        const char* wanted = std::getenv("FROND_ZODIAC_GPU_DEVICE");
+        const char* wanted = std::getenv(singleBank ? "FROND_X51V_GPU_DEVICE" : "FROND_ZODIAC_GPU_DEVICE");
         // "surfaceless" skips the devices, for Mesa's software rasteriser.
         const bool devices = !wanted || std::strcmp(wanted, "surfaceless");
         if (!devices) wanted = nullptr;
@@ -481,6 +516,7 @@ class Imx1GraphicsGpuGles final : public Imx1GraphicsGpuBackend {
         const char* version = reinterpret_cast<const char*>(gl.GetString(GL_VERSION));
         name = std::string(renderer ? renderer : "?") + " (" + (version ? version : "?") + ", " + device + ")";
         for (unsigned bank = 0; bank < 2; ++bank) {
+            if (!rows[bank]) continue;
             banks[bank] = makeTarget(rows[bank]);
             if (!banks[bank].texture) return false;
         }
@@ -498,9 +534,13 @@ class Imx1GraphicsGpuGles final : public Imx1GraphicsGpuBackend {
         gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
         gl.GenBuffers(1, &packBuffer);
         if (!makePatchProgram() || !makeProgram()) return false;
+        if (singleBank && load(glLibrary, gl.Uniform4iv, "glUniform4iv")) {
+            makeTriangleProgram();
+            if (triangleProgram) makeTileProgram();
+        }
         gl.GenVertexArrays(1, &vertexArray);
         gl.BindVertexArray(vertexArray);
-        gl.BindFramebuffer(GL_READ_FRAMEBUFFER, banks[1].framebuffer);
+        gl.BindFramebuffer(GL_READ_FRAMEBUFFER, banks[singleBank ? 0 : 1].framebuffer);
         GLint format = 0, type = 0;
         gl.GetIntegerv(GL_IMPLEMENTATION_COLOR_READ_FORMAT, &format);
         gl.GetIntegerv(GL_IMPLEMENTATION_COLOR_READ_TYPE, &type);
@@ -513,7 +553,11 @@ class Imx1GraphicsGpuGles final : public Imx1GraphicsGpuBackend {
             egl.MakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
             if (surface != EGL_NO_SURFACE) egl.DestroySurface(display, surface);
             if (context != EGL_NO_CONTEXT) egl.DestroyContext(display, context);
-            egl.Terminate(display);
+#ifdef __ANDROID__
+            // SDL can own a context on the same default display.
+            if (!singleBank || device != "default")
+#endif
+                egl.Terminate(display);
         }
         // The libraries stay loaded: some drivers keep threads that outlive the display.
     }
@@ -604,6 +648,65 @@ void main() {
     vec2 at = vec2(float((gl_VertexID & 1) * 4 - 1), float((gl_VertexID & 2) * 2 - 1));
     gl_Position = vec4(at, 0.0, 1.0);
 })";
+    }
+    void makeTileProgram() {
+        static_assert(GraphicsRgb565Tiles::rowWidth == 256);
+        const std::string vertex = std::string("#version 320 es") + std::strchr(vertexSource(), '\n');
+        const GLuint made = link(vertex.c_str(), mbx2700gTileShader);
+        if (!made) {
+            std::fprintf(stderr, "x51v gpu: tiled draws use software, %s\n", failure.c_str());
+            return;
+        }
+        tileTarget = gl.GetUniformLocation(made, "target");
+        if (tileTarget < 0) return;
+        tileProgram = made;
+        gl.UseProgram(tileProgram);
+        gl.Uniform1i(gl.GetUniformLocation(made, "under"), underUnit);
+        gl.Uniform1i(gl.GetUniformLocation(made, "packets"), pixelsUnit);
+        gl.UseProgram(program);
+    }
+    void makeTriangleProgram() {
+        static_assert(GraphicsRgb565Triangles::limit == 8);
+        static const char* fragment = R"(#version 300 es
+precision highp float;
+precision highp int;
+uniform ivec4 target;
+uniform int count;
+uniform ivec4 vertices[16];
+layout(location = 0) out uint result;
+
+bool covered(ivec2 a, ivec2 b, ivec2 halfPixel) {
+    ivec2 delta = b - a;
+    ivec2 point = halfPixel - 2 * a;
+    int edge = delta.x * point.y - delta.y * point.x;
+    return edge > 0 || (edge == 0 && (delta.y < 0 || (delta.y == 0 && delta.x > 0)));
+}
+void main() {
+    int address = int(gl_FragCoord.y) * 2048 + int(gl_FragCoord.x);
+    if (address < target.x) discard;
+    int offset = address - target.x;
+    int y = offset / target.y, x = offset - y * target.y;
+    if (y >= target.w || x >= target.z) discard;
+    ivec2 halfPixel = ivec2(2 * x + 1, 2 * y + 1);
+    for (int i = count - 1; i >= 0; --i) {
+        ivec4 first = vertices[i * 2], last = vertices[i * 2 + 1];
+        if (covered(first.xy, first.zw, halfPixel) && covered(first.zw, last.xy, halfPixel) &&
+            covered(last.xy, first.xy, halfPixel)) {
+            result = uint(last.z);
+            return;
+        }
+    }
+    discard;
+})";
+        const GLuint made = link(vertexSource(), fragment);
+        if (!made) {
+            std::fprintf(stderr, "x51v gpu: triangles use software, %s\n", failure.c_str());
+            return;
+        }
+        triangleTarget = gl.GetUniformLocation(made, "target");
+        triangleCount = gl.GetUniformLocation(made, "count");
+        triangleVertices = gl.GetUniformLocation(made, "vertices[0]");
+        if (triangleTarget >= 0 && triangleCount >= 0 && triangleVertices >= 0) triangleProgram = made;
     }
     bool makeProgram() {
         // One texel per destination address: which pixel of the fill it is, if any, and that pixel's colour as the
@@ -700,6 +803,38 @@ void main() {
         gl.UseProgram(program);
         if (checkEach) check("patch");
     }
+    void drawTriangles(const Job& job) {
+        const auto& draw = *job.geometry;
+        const GLint values[] = {GLint(draw.base / 2), GLint(draw.pitch / 2), GLint(draw.width), GLint(draw.height)};
+        if (draw.tiles) {
+            const auto& records = draw.tiles->records;
+            constexpr auto width = GraphicsRgb565Tiles::rowWidth;
+            copyRows(banks[0], underCopy, job.firstPage, job.firstPage + job.pages - 1);
+            bindUnit(underUnit, underCopy.texture);
+            bindUnit(pixelsUnit, pixelTexture);
+            gl.PixelStorei(GL_UNPACK_ALIGNMENT, 4);
+            gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32UI, width, GLsizei(records.size() / width), 0,
+                          GL_RGBA_INTEGER, GL_UNSIGNED_INT, records.data());
+            gl.UseProgram(tileProgram);
+            gl.Uniform4iv(tileTarget, 1, values);
+        } else {
+            std::array<GLint, GraphicsRgb565Triangles::limit * 8> vertices;
+            auto out = vertices.begin();
+            for (const auto& triangle : draw.triangles) out = std::copy(triangle.begin(), triangle.end(), out);
+            gl.UseProgram(triangleProgram);
+            gl.Uniform4iv(triangleTarget, 1, values);
+            gl.Uniform1i(triangleCount, GLint(draw.triangles.size()));
+            gl.Uniform4iv(triangleVertices, GLsizei(draw.triangles.size() * 2), vertices.data());
+        }
+        gl.BindFramebuffer(GL_DRAW_FRAMEBUFFER, banks[0].framebuffer);
+        gl.Viewport(0, 0, rowTexels, GLsizei(rows[0]));
+        gl.Enable(GL_SCISSOR_TEST);
+        gl.Scissor(0, GLint(job.firstPage), rowTexels, GLsizei(job.pages));
+        gl.DrawArrays(GL_TRIANGLES, 0, 3);
+        gl.UseProgram(program);
+        gl.Disable(GL_SCISSOR_TEST);
+        if (checkEach) check("triangles");
+    }
     void draw(const Imx1GpuFill& fill, const uint16_t* pixels) {
         if (broken) return;
         // In texels from here on.
@@ -748,8 +883,8 @@ void main() {
     bool started = false, ready = false, stopping = false, holding = false, idle = false;
     // broken is set on the worker and read anywhere; ready is set once before create returns.
     std::atomic<bool> broken{false};
-    // Commands posted (emulation thread), taken by the worker (under mutex) and confirmed (worker).
-    uint64_t posted = 0, taken = 0;
+    // Command numbers under the mutex. Only the worker updates the atomic confirmation.
+    uint64_t posted = 0, taken = 0, checkpoint = 0;
     std::atomic<uint64_t> done{0};
     std::atomic<uint64_t> injectAt{0};
     // Worker thread from here on, read by others only after it stops (stats) or once drained (replica).
@@ -762,9 +897,13 @@ void main() {
     std::vector<uint16_t> patchScratch;
     GLuint packBuffer = 0, patchTexture = 0, patchProgram = 0;
     GLint patchFirst = -1;
+    GLuint triangleProgram = 0, tileProgram = 0;
+    GLint tileTarget = -1;
+    GLint triangleTarget = -1, triangleCount = -1, triangleVertices = -1;
     size_t packBytes = 0;
     bool readShort = false;
-    const bool checkEach = std::getenv("FROND_ZODIAC_GPU_CHECK") != nullptr;
+    const bool singleBank;
+    const bool checkEach = std::getenv(singleBank ? "FROND_X51V_GPU_CHECK" : "FROND_ZODIAC_GPU_CHECK") != nullptr;
     std::string failure, name, device;
     void *eglLibrary = nullptr, *glLibrary = nullptr;
     Egl egl{};
@@ -780,11 +919,13 @@ void main() {
 
 // The host's GPU backend, or null with why in error.
 inline std::unique_ptr<Imx1GraphicsGpuBackend> imx1MakeGraphicsGpuBackend(const uint32_t (&bankBytes)[2],
-                                                                          std::string& error) {
-    return Imx1GraphicsGpuGles::create(bankBytes, error);
+                                                                          std::string& error,
+                                                                          bool singleBank = false) {
+    return Imx1GraphicsGpuGles::create(bankBytes, error, singleBank);
 }
 #else
-inline std::unique_ptr<Imx1GraphicsGpuBackend> imx1MakeGraphicsGpuBackend(const uint32_t (&)[2], std::string& error) {
+inline std::unique_ptr<Imx1GraphicsGpuBackend> imx1MakeGraphicsGpuBackend(const uint32_t (&)[2], std::string& error,
+                                                                          bool = false) {
     error = "built without EGL and GLES 3";
     return nullptr;
 }

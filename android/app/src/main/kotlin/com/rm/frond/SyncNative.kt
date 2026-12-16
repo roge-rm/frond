@@ -36,7 +36,7 @@ internal enum class SyncProtocol(val label: String, val startCommand: String) {
         // Contacts and Agenda over the PLP link.
         fun forDevice(device: Device): SyncProtocol? = when {
             serialHotSync(device) || usbHotSync(device) || device.palmOs && device.infrared -> HOT_SYNC
-            device.deviceEmulator || (device.rx1950 || device.ipaq210) && device.usb -> ACTIVE_SYNC
+            device.deviceEmulator || (device.rx1950 || device.ipaq210 || device.aximX51v) && device.usb -> ACTIVE_SYNC
             device.epoc && device.serialPort -> PSION
             else -> null
         }

@@ -60,7 +60,7 @@ Let me know what works, what doesn't, and what you'd like in #frond [on my disco
 - **Palm OS 1 to 4 and Dana:** Pilot 1000 and 5000, PalmPilot Personal and Professional, the Palm 2 MB Upgrade, Palm III, IIIx, IIIe, IIIxe, IIIc, V and Vx, m100, m105, m125, m130, m500, m505, m515 and m520, IBM WorkPad c500, Sony CLIÉ T415, AlphaSmart Dana and Dana Wireless.
 - **More 68k Palm OS devices:** Sony CLIÉ S300, S320, S360, N600C, N610C, N700C, N710C, N770C, NR70, NR70V, T600C, T615C, T625C, T650C, T675C, SJ22, SJ33 and SL10, Acer s11, TRGpro, HandEra 330, Legend P168 and Palm Tungsten W.
 - **Handspring:** Visor, Visor Deluxe, Solo, Platinum, Edge, Prism, Neo and Pro, and Treo 90, 180, 180g, 270 and 300.
-- **Windows CE and Windows Mobile:** HP iPAQ 210, h4350 and rx1950, Microsoft Device Emulator (Pocket PC 2003 SE to Windows Mobile 6.5.3), HP 360LX.
+- **Windows CE and Windows Mobile:** Dell Axim X51v, HP iPAQ 210, h4350 and rx1950, Microsoft Device Emulator (Pocket PC 2003 SE to Windows Mobile 6.5.3), HP 360LX.
 - **Psion SIBO:** Series 3, 3a, 3c and 3mx, Siena, Workabout and Workabout MX, Acorn Pocket Book and Pocket Book II.
 - **Psion EPOC:** Revo, Revo Plus (Diamond Mako) and Revo 618c, Series 5, Series 5mx and 5mx Pro, Ericsson MC218, Oregon Osaris, Geofox One, Series 7, netBook and netPad.
 - **Sharp Zaurus:** SL-C1000, SL-C3000, SL-C3100 and SL-C3200.

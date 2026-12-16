@@ -282,7 +282,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             installFiles(QFileDialog::getOpenFileNames(this, tr("Install application"), {}, tr("EPOC installers (*.sis);;All files (*)")));
             return;
         }
-        if (frondFirmware::isMde(currentDevice())) {
+        if (frondFirmware::isMde(currentDevice()) || int(currentDevice()) == deviceTypeAximX51v) {
             const auto path = QFileDialog::getOpenFileName(this, tr("Install application"), {}, tr("Windows CE programs (*.cab)"));
             if (!path.isEmpty()) installFiles({path});
             return;
@@ -3101,10 +3101,11 @@ void MainWindow::refresh() {
     const bool guest = traits.guestServices;
     const bool sisInstall = frondFirmware::psionLink(currentDevice());
     const bool folderInstall = frondFirmware::isMde(currentDevice());
-    appsPanel->setEnabled(enabled && (guest || traits.cardInstall || zaurus || sisInstall || folderInstall));
-    appsPanel->setInstallOnly(!guest, !guest && traits.cardInstall && !h4350);
+    const bool x51v = int(currentDevice()) == deviceTypeAximX51v;
+    appsPanel->setEnabled(enabled && (guest || traits.cardInstall || zaurus || sisInstall || folderInstall || x51v));
+    appsPanel->setInstallOnly(!guest, x51v || (!guest && traits.cardInstall && !h4350));
     appsPanel->setPackageQueue(zaurus);
-    appsPanel->setToolTip(guest || traits.cardInstall || zaurus || sisInstall || folderInstall
+    appsPanel->setToolTip(guest || traits.cardInstall || zaurus || sisInstall || folderInstall || x51v
                              ? QString() : runningRules::notOnDeviceReason());
     zaurusSdFamilyRow->setVisible(zaurus && supported);
     zaurusSdFamily->setEnabled(enabled && !cardInserted && !zaurusSdFamilyState.isEmpty());
@@ -3121,8 +3122,9 @@ void MainWindow::refresh() {
     psionRestoreButton->setEnabled(enabled && !internalFiles && !internalJob.active);
     const bool palmBackups = runningRules::palmBackups(currentDevice());
     for (auto* button : {palmBackupButton, palmRestoreButton}) {
-        button->setVisible(palmBackups);
-        button->setEnabled(enabled && !internalFiles && !internalJob.active && !palmBackup.active);
+        button->setVisible(palmBackups || x51v);
+        button->setEnabled(palmBackups && enabled && !internalFiles && !internalJob.active && !palmBackup.active);
+        button->setToolTip(x51v ? tr("Guest backup and restore are unavailable.") : QString());
     }
     zaurusUsbDrivePanel->setVisible(zaurus);
     zaurusUsbDrivePanel->setEnabled(enabled);
@@ -6068,6 +6070,10 @@ void MainWindow::databasesReply(bool ok, const QString& code, const QString& mes
 }
 void MainWindow::openInternal() {
     if (!client.running()) return;
+    if (int(runningDevice) == deviceTypeAximX51v) {
+        editSyncSettings(sessionPath, this);
+        return;
+    }
     if (internalFiles) { internalFiles->raise(); internalFiles->activateWindow(); return; }
     if (frondFirmware::isPsion(runningDevice)) {
         if (frondFirmware::psionLink(runningDevice)) openPsionFiles();
@@ -6485,7 +6491,8 @@ bool MainWindow::installDropAllowed() const {
     const auto device = currentDevice();
     return client.running() && ((frondFirmware::palmOs(device) && frondFirmware::guestServices(device)) ||
                                 frondFirmware::installsToCard(device) || frondFirmware::isZaurus(device) ||
-                                frondFirmware::psionLink(device) || frondFirmware::isMde(device));
+                                frondFirmware::psionLink(device) || frondFirmware::isMde(device) ||
+                                int(device) == deviceTypeAximX51v);
 }
 // Palm databases, or any file for a device that installs onto its SD card.
 QStringList MainWindow::installPaths(const QMimeData* data) const {
@@ -6493,16 +6500,16 @@ QStringList MainWindow::installPaths(const QMimeData* data) const {
     const bool anyFile = frondFirmware::installsToCard(device);
     const bool psion = frondFirmware::psionLink(device);
     const bool zaurus = frondFirmware::isZaurus(device);
-    const bool mde = frondFirmware::isMde(device);
+    const bool installCab = frondFirmware::isMde(device) || int(device) == deviceTypeAximX51v;
     QStringList out;
     for (const auto& url : data->urls()) {
         const auto path = url.toLocalFile();
         const auto suffix = QFileInfo(path).suffix().toLower();
         if (path.isEmpty() || !QFileInfo(path).isFile()) continue;
         if (anyFile || (psion ? suffix == "sis" : zaurus ? suffix == "ipk" :
-                        mde ? suffix == "cab" : suffix == "prc" || suffix == "pdb" || suffix == "pqa")) out << path;
+                        installCab ? suffix == "cab" : suffix == "prc" || suffix == "pdb" || suffix == "pqa")) out << path;
     }
-    if (mde && out.size() != 1) return {};
+    if (installCab && out.size() != 1) return {};
     return out;
 }
 void MainWindow::installFrondBench() {

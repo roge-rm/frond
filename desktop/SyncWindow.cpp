@@ -306,7 +306,8 @@ namespace frondDesktopSync {
 
 Protocol protocol(frondFirmware::Device device) {
     if (device == frondFirmware::Device::automatic) return Protocol::none;
-    if (int(device) == deviceTypeRx1950 || int(device) == deviceTypeIpaq210 || frondFirmware::isMde(device))
+    if (int(device) == deviceTypeRx1950 || int(device) == deviceTypeIpaq210 ||
+        int(device) == deviceTypeAximX51v || frondFirmware::isMde(device))
         return Protocol::activeSync;
     if (frondFirmware::psionLink(device)) return Protocol::psion;
     const auto caps = frondFirmware::capabilities(device);

@@ -4913,6 +4913,12 @@ struct Env final : public A32::UserCallbacks {
         pxa270wmmxCdp(op.w, op.cp1, op.op1, op.a, op.b, op.c, op.op2);
         return 0;
     }
+    static std::uint64_t WmmxTmia(void* arg, std::uint32_t vm, std::uint32_t vs) {
+        const WmmxOp& op = *static_cast<WmmxOp*>(arg);
+        stats.wmmx++;
+        pxa270wmmxTmia(op.w, op.cp1, op.a, op.op2, vm, vs);
+        return 0;
+    }
     static std::uint64_t WmmxMcr(void *arg, std::uint32_t value, std::uint32_t) {
         const WmmxOp &op = *static_cast<WmmxOp *>(arg);
         stats.wmmx++;
@@ -5171,8 +5177,17 @@ struct WmmxCoprocessor final : public A32::Coprocessor {
         return Callback{&Env::WmmxMrc, Op(w, opc1, R(CRn), R(CRm), 0, opc2)};
     }
     CallbackOrAccessTwoWords CompileSendTwoWords(bool two, unsigned opc, A32::CoprocReg CRm) override {
+        if (two || !cpuJitWmmx(env->cpu)) return std::monostate{};
+        if (opc >= A32::iwmmxt_accumulate_opcode_base) {
+            const unsigned kind = opc - A32::iwmmxt_accumulate_opcode_base;
+            const unsigned op2 = R(CRm);
+            if (kind >= 16 || op2 >= 8) return std::monostate{};
+            const uint32_t w = Word(0x0e200010 | (kind << 16) | (op2 << 5));
+            if (!pxa270wmmxJitValid(w)) return std::monostate{};
+            return Callback{&Env::WmmxTmia, Op(w, 1, kind, 0, 0, op2)};
+        }
         const uint32_t w = Word(0x0c410000 | (opc << 4) | R(CRm));
-        if (two || !cpuJitWmmx(env->cpu) || !pxa270wmmxJitValid(w)) return std::monostate{};
+        if (!pxa270wmmxJitValid(w)) return std::monostate{};
         return Callback{&Env::WmmxMcrr, Op(w, opc, 0, 0, R(CRm), 0)};
     }
     CallbackOrAccessTwoWords CompileGetTwoWords(bool two, unsigned opc, A32::CoprocReg CRm) override {
@@ -5559,6 +5574,7 @@ static Level *jitPrvMakeLevel(FrondJit *j, bool privileged) {
     conf.coprocessors[0] = l->wmmx[0];
     conf.coprocessors[1] = l->wmmx[1];
     conf.coprocessor_unscaled_offsets = 1;  // iWMMXt WLDRB/H and WSTRB/H offsets are in bytes
+    conf.iwmmxt_multiply_accumulate = true;
     l->jit = std::make_unique<A32::Jit>(conf);
     e.jit = l->jit.get();
     if (e.mva) e.mvaPid = e.jit->FrondFcsePidSlot();
@@ -5752,8 +5768,14 @@ bool jitWmmxCompiles(FrondJit *j, uint32_t w) {
     const auto isCallback = [](const auto &v) { return std::holds_alternative<A32::Coprocessor::Callback>(v); };
     if ((w & 0x0f000010) == 0x0e000000)
         return c.CompileInternalOperation(false, (w >> 20) & 15, reg(12), reg(16), reg(0), (w >> 5) & 7).has_value();
-    if ((w & 0x0f100010) == 0x0e000010)
-        return isCallback(c.CompileSendOneWord(false, (w >> 21) & 7, reg(16), reg(0), (w >> 5) & 7));
+    if ((w & 0x0f100010) == 0x0e000010) {
+        const unsigned op1 = (w >> 21) & 7, op2 = (w >> 5) & 7;
+        if (op1 == 1)
+            return pxa270wmmxJitValid(w) &&
+                   isCallback(c.CompileSendTwoWords(false, A32::iwmmxt_accumulate_opcode_base | ((w >> 16) & 15),
+                                                    A32::CoprocReg(op2)));
+        return isCallback(c.CompileSendOneWord(false, op1, reg(16), reg(0), op2));
+    }
     if ((w & 0x0f100010) == 0x0e100010)
         return isCallback(c.CompileGetOneWord(false, (w >> 21) & 7, reg(16), reg(0), (w >> 5) & 7));
     if ((w & 0x0ff00000) == 0x0c400000) return isCallback(c.CompileSendTwoWords(false, (w >> 4) & 15, reg(0)));

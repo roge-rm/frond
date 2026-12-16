@@ -20,7 +20,7 @@ struct Ad7873;
 struct ArmMem;
 struct AudioQueue;
 struct PxaGpio;
-class H4350Bluetooth;
+class TiH4Bluetooth;
 struct PxaI2c;
 struct PxaI2s;
 struct PxaSsp;
@@ -45,9 +45,9 @@ class H4350Board {
     void SetSdCard(VSD* card, bool signalChange);
     void SetSdWriteProtected(bool locked);
     bool SdRemovalHandled() const { return !sd.Present() && !sd.Powered(); }
-    void AttachBluetooth(H4350Bluetooth& radio);
+    void AttachBluetooth(TiH4Bluetooth& radio);
     void RefreshBluetoothPower();
-    H4350Wifi& Wifi() { return wifi; }
+    PcmciaAcxWifi& Wifi() { return wifi; }
     void Reset();
     void ResetDiskOnChip() { flash.Reset(); }
     void Key(KeyId key, bool down);
@@ -91,8 +91,8 @@ class H4350Board {
 
     H4350Doc::Controller flash;
     H4350Sd sd;
-    H4350Wifi wifi;
-    H4350Bluetooth* bluetooth{};
+    PcmciaAcxWifi wifi;
+    TiH4Bluetooth* bluetooth{};
     const unsigned kernelFirstPage;
     PxaGpio* gpio{};
     PxaSsp* touchBus{};

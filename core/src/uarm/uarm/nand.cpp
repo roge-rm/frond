@@ -70,6 +70,7 @@ struct NAND {
     uint32_t mainBytes;
     uint32_t spareBytes;
     std::unique_ptr<CardBacking> backing;
+    std::vector<uint8_t> ownedData;
     uint64_t sideOffset;
     std::vector<uint8_t> rawView;  // nandGetData's copy of a backed NAND, made when asked for
     bool rawViewValid;
@@ -577,6 +578,22 @@ bool nandWriteRawPage(struct NAND *nand, uint32_t page, const uint8_t *src) {
     return page < nandPrvPageCount(nand) && nandPrvWritePage(nand, page, src);
 }
 
+bool nandReplaceData(struct NAND *nand, std::vector<uint8_t> data) {
+    if (data.size() != nand->dataSize) return false;
+    if (nand->data && nand->releaseData) nand->releaseData(nand->data);
+    nand->ownedData = std::move(data);
+    nand->data = nand->ownedData.data();
+    nand->releaseData = nullptr;
+    nand->backing.reset();
+    nand->rawView.clear();
+    nand->rawView.shrink_to_fit();
+    nand->rawViewValid = false;
+    std::fill(nand->writtenPages.begin(), nand->writtenPages.end(), true);
+    memset(nand->dirtyPages, 0xff, nand->dirtyPagesSize);
+    nand->dirty = true;
+    return true;
+}
+
 void nandTrackWrites(struct NAND *nand, bool on) {
     nand->trackWrites = on;
     nand->writtenPages.assign(on ? nandPrvPageCount(nand) : 0, false);
@@ -610,6 +627,8 @@ bool nandAdoptBacking(struct NAND *nand, std::unique_ptr<CardBacking> backing, u
     nand->sideOffset = sideOffset;
     if (nand->data && nand->releaseData) nand->releaseData(nand->data);
     nand->data = nullptr;
+    nand->ownedData.clear();
+    nand->ownedData.shrink_to_fit();
     nand->rawView.clear();
     nand->rawView.shrink_to_fit();
     nand->rawViewValid = false;

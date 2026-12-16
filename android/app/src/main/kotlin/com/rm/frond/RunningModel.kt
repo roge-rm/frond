@@ -947,7 +947,7 @@ class RunningModel(
                 InstallBatch.run(uris, { displayName(it) ?: "A file" }, { n, total ->
                     if (total > 1) activity.runOnUiThread { busy = "Installing $n of $total" }
                 }) {
-                    last = d.install(it, if (device.installsToCard || device.deviceEmulator) displayName(it) ?: "file" else null,
+                    last = d.install(it, if (device.installsToCard || device.deviceEmulator || device.aximX51v) displayName(it) ?: "file" else null,
                         copyOnly = device.installsToCard && uris.size > 1)
                 }
             }
@@ -2176,7 +2176,7 @@ class RunningModel(
         runHardReset(FrondActivity.running?.session, saveFirst, onSaved = { FrondActivity.running?.savedMachine() }) { command, argument ->
             l.request(command, argument, timeoutSeconds = if (command == "save") 120 else 30)
         }.also { error ->
-            if (error == null && (device.rx1950 || device.ipaq210)) activity.runOnUiThread {
+            if (error == null && (device.rx1950 || device.ipaq210 || device.aximX51v)) activity.runOnUiThread {
                 installedPrograms = emptyList()
                 readingInstalledPrograms = false
                 installedProgramsNote = "Installed programs haven’t been read"

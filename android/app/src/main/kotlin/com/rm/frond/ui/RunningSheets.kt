@@ -110,7 +110,7 @@ fun BoxScope.SheetLayer(sheet: Sheet, state: RunningBarState, actions: RunningBa
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
                 when (sheet) {
                     Sheet.APPLICATIONS -> ApplicationsSheet(model, actions)
-                    Sheet.CARD -> CardSheet(model, actions)
+                    Sheet.CARD -> CardSheet(model, state, actions)
                     Sheet.DISPLAY -> DisplaySheet(model, state, actions)
                     Sheet.CONNECTIONS -> ConnectionsSheet(model, state, actions)
                     Sheet.CONTROLS -> state.controls?.let { ControlsSheet(it) }
@@ -258,15 +258,15 @@ private fun WindowsCeApplications(model: RunningModel) {
         if (uri != null) model.install(listOf(uri))
     }
     Row(Modifier.padding(horizontal = 8.dp)) {
-        TextButton(enabled = (model.device.installsToCard || model.device.deviceEmulator) && model.busy == null, onClick = {
-            if (model.device.deviceEmulator) pickCab.launch(arrayOf("*/*")) else pick.launch(arrayOf("*/*"))
+        TextButton(enabled = (model.device.installsToCard || model.device.deviceEmulator || model.device.aximX51v) && model.busy == null, onClick = {
+            if (model.device.deviceEmulator || model.device.aximX51v) pickCab.launch(arrayOf("*/*")) else pick.launch(arrayOf("*/*"))
         }) { Text("Install…") }
-        if (model.device.rx1950 || model.device.ipaq210) TextButton(
+        if (model.device.rx1950 || model.device.ipaq210 || model.device.aximX51v) TextButton(
             enabled = !model.readingInstalledPrograms && model.busy == null,
             onClick = model::refreshInstalledPrograms,
         ) { Text("Refresh") }
     }
-    if (model.device.rx1950 || model.device.ipaq210) {
+    if (model.device.rx1950 || model.device.ipaq210 || model.device.aximX51v) {
         if (model.readingInstalledPrograms) Progress()
         model.installedProgramsNote?.let { EmptyNote(it) }
         for (name in model.installedPrograms) ListItem(
@@ -435,9 +435,19 @@ private fun MiniJamMmcRows(model: RunningModel, slot: String, fitted: Boolean, r
 // Storage: the device's own rows, then the Internal group on every device that has one. StorageRows may return early,
 // so the Internal group stays out here.
 @Composable
-private fun CardSheet(model: RunningModel, actions: RunningBarActions) {
+private fun CardSheet(model: RunningModel, state: RunningBarState, actions: RunningBarActions) {
     StorageRows(model, actions)
-    InternalRows(model)
+    if (model.device.aximX51v) {
+        Header("Internal", Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp))
+        SheetAction("Files…", R.drawable.ic_folder) {
+            actions.closeSheet()
+            state.syncSettings = true
+        }
+        ConnItem("Back up…", false, "Guest backup is unavailable") { }
+        ConnItem("Restore…", false, "Guest restore is unavailable") { }
+    } else {
+        InternalRows(model)
+    }
 }
 
 @Composable

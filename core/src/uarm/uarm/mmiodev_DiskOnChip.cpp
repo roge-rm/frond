@@ -18,11 +18,17 @@ constexpr std::array<uint16_t, 4> erasedBchSyndrome{0x72cf, 0x1bfc, 0xc7a9, 0x00
 }
 
 DiskOnChip::DiskOnChip(NAND* storage)
-    : storage(storage), floorCount(storage ? nandRawBytes(storage) / imageSize : 0) {}
+    : DiskOnChip(storage, storage ? nandRawBytes(storage) / imageSize : 0) {}
+
+DiskOnChip::DiskOnChip(NAND* storage, unsigned floors)
+    : storage(storage), floorCount(storage && nandPageBytes(storage) == rowSize &&
+                                   floors <= 8 && floors <= nandRawBytes(storage) / imageSize
+                                       ? floors
+                                       : 0) {}
 
 void DiskOnChip::Reset() {
     const bool tracing = trace;
-    *this = DiskOnChip(storage);
+    *this = DiskOnChip(storage, floorCount);
     trace = tracing;
 }
 
@@ -48,7 +54,11 @@ bool DiskOnChip::Command(uint8_t value) {
             target = 0;
             upperWindow = reliable = failed = programming = false;
             addressCount = 0;
+            cachedRead = false;
             return true;
+        case 0xb3:
+            cachedRead = registers[(0x1032 - registerStart) / 2] == 0x0c;
+            return cachedRead;
         case 0x00:
         case 0x50:
             target = 0;
@@ -214,6 +224,17 @@ uint16_t DiskOnChip::ReadRegister(uint32_t offset) const {
 
 bool DiskOnChip::WriteRegister(uint32_t offset, uint16_t value) {
     switch (offset) {
+        case 0x101a: {
+            // Cached reads return the next plane pair when the data port is selected again.
+            const auto ecc = registers[(0x1040 - registerStart) / 2];
+            if (cachedRead && command == 0xe0 && value == dataStart &&
+                (ecc == 0x9a0f || ecc == 0x820f) && column == 2 * rowSize) {
+                rows[0] += reliable ? 2 : 1;
+                rows[1] += reliable ? 2 : 1;
+                column = 0;
+            }
+            break;
+        }
         case 0x100a: floor = value; break;
         case 0x1032: if (value == 0x12 || value == 0x27) target = 0; break;
         case 0x1034: return Command(value);

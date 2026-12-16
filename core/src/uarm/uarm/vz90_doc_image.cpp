@@ -4,49 +4,19 @@
 #include <array>
 #include <cstring>
 
+#include "cnand_image.h"
 #include "storage/FatImage.h"
 
 namespace Vz90Doc {
 namespace {
-using Sector = std::array<uint8_t, DiskOnChip::pageSize>;
+using namespace CnandImage;
 
-constexpr unsigned sectorsPerUnit = DiskOnChip::rowsPerBlockPair;
-constexpr unsigned unitsPerFloor = DiskOnChip::rowCount / sectorsPerUnit;
 constexpr unsigned mediaUnit = 5;
 constexpr unsigned systemFirst = 6;
 constexpr unsigned internalFirst = 32;
 constexpr unsigned systemUnits = 16;
 constexpr unsigned internalUnits = (95u << 20) / (sectorsPerUnit * DiskOnChip::pageSize);
 constexpr unsigned tokenSector = 30, lcdConfigSector = 40;
-
-void put16(uint8_t* at, uint16_t value) {
-    at[0] = uint8_t(value);
-    at[1] = uint8_t(value >> 8);
-}
-
-void put32(uint8_t* at, uint32_t value) {
-    put16(at, uint16_t(value));
-    put16(at + 2, uint16_t(value >> 16));
-}
-
-uint8_t* page(std::vector<uint8_t>& image, unsigned unit, unsigned sector) {
-    const unsigned row = unit * sectorsPerUnit + sector / 2 + (sector % 2) * (sectorsPerUnit / 2);
-    return image.data() + row * DiskOnChip::rowSize;
-}
-
-void putSector(std::vector<uint8_t>& image, unsigned unit, unsigned sector, const uint8_t* bytes) {
-    std::memcpy(page(image, unit, sector), bytes, DiskOnChip::pageSize);
-}
-
-void putDescriptor(uint8_t* entry, unsigned physicalUnits, unsigned logicalUnits,
-                   unsigned first, unsigned last, uint32_t flags) {
-    put32(entry, physicalUnits);
-    put32(entry + 4, logicalUnits);
-    put32(entry + 20, first);
-    put32(entry + 24, last);
-    put32(entry + 28, first);
-    put32(entry + 32, flags);
-}
 
 void putMediaHeaders(std::vector<uint8_t>& image) {
     constexpr uint32_t translated = 0x14000000;
@@ -63,7 +33,7 @@ void putMediaHeaders(std::vector<uint8_t>& image) {
         std::memcpy(header.data() + 48, "CORE", 4);
         std::memcpy(header.data() + 52, "0000", 4);
         auto* system = header.data() + 60;
-        auto* internal = system + 56;
+        auto* internal = system + descriptorSize;
         if (!floor) {
             putDescriptor(system, internalFirst - systemFirst, systemUnits,
                           systemFirst, internalFirst - 1, translated);
@@ -81,16 +51,6 @@ void putMediaHeaders(std::vector<uint8_t>& image) {
         const unsigned unit = first + mediaUnit;
         putSector(image, unit, 0, header.data());
         putSector(image, unit, 8, header.data());
-    }
-}
-
-void mapUnit(std::vector<uint8_t>& image, unsigned physical, unsigned logical, unsigned last) {
-    // CNAND finds the end of each unit's programmed sector run with a binary search.
-    for (unsigned sector = 0; sector <= last; ++sector) {
-        auto* spare = page(image, physical, sector) + DiskOnChip::pageSize;
-        put16(spare, 0xb800 | sector);
-        put16(spare + 2, sector == 0 ? logical : 0xc000 | (sector - 1));
-        if (sector == 0) spare[6] = 0x70;
     }
 }
 

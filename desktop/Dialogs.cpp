@@ -128,6 +128,7 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
             for (auto d : members) {
                 const auto id = frondFirmware::deviceId(d);
                 auto* action = sub->addAction(frondFirmware::deviceName(d));
+                action->setEnabled(frondFirmware::pickerOffers(int(d)));
                 action->setData(id);
                 connect(action, &QAction::triggered, this, [pick, id] { pick(id); });
             }
@@ -147,7 +148,7 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
     connect(device, &QComboBox::currentIndexChanged, this, showChoice);
     showChoice();
     form->addRow(tr("Device"), deviceButton);
-    const auto images = tr("Firmware images (*.bin *.rom *.img *.zip *.exe *.prc *.nbf *.DBK *.dbk *.raw);;All files (*)");
+    const auto images = tr("Firmware images (*.bin *.rom *.img *.zip *.exe *.prc *.nbf *.nb0 *.DBK *.dbk *.raw);;All files (*)");
     auto field = [&](const QString& label, const QString& key, QLabel** labelWidget, const QString& filter) {
         auto* row = new QHBoxLayout;
         auto* edit = new QLineEdit(this);
@@ -220,6 +221,7 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
         const bool treo = frondFirmware::isTreo(selected);
         const bool mde = frondFirmware::isMde(selected);
         const bool ipaq210 = frondFirmware::isIpaq210(selected);
+        const bool x51v = selected == frondFirmware::aximX51vDevice;
         const bool clieHhe = frondFirmware::isClieHhe(selected);
         const auto id = mdeChoice->currentData().toString();
         mdeChoice->clear();
@@ -277,6 +279,7 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
                                     : c3000 ? tr("CS0 boot PROM (optional)") : tr("CS0 dump (optional)"))
                                  : mde ? tr("Image file")
                                  : ipaq210 ? tr("Firmware image (HPImage.bin)")
+                                 : x51v ? tr("Firmware image (.nb0 or ZIP)")
                                  : clieHhe ? tr("Split ROM ZIP")
                                  : treo ? tr("Firmware updater (ZIP or EXE)")
                                  : frondFirmware::isTungstenSlider(selected) ? tr("Split ROM ZIP")
@@ -294,7 +297,7 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
                            : frondFirmware::profile(selected).requiresExplicitNand ? tr("NAND image") : tr("NAND image (optional)"));
         norLabel->setToolTip(zaurus ? tr("A dump of the boot PROM on chip select 0 (CS0).")
                              : mde ? tr("The Device Emulator image: the OS, edition and screen it was built for.")
-                             : treo || psionPro || clieHhe || selected == Device::automatic ? QString()
+                             : treo || psionPro || clieHhe || x51v || selected == Device::automatic ? QString()
                              : bootNand ? tr("The NAND flash image the device boots from.")
                              : tr("The device's NOR flash: the ROM it boots from."));
         nandLabel->setToolTip(zaurus ? tr("A backup of the NAND flash with its spare bytes.")

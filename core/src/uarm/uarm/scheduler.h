@@ -27,6 +27,7 @@ class Scheduler {
     explicit Scheduler(T& dispatchDelegate);
 
     void ScheduleTask(uint32_t taskType, uint64_t period, uint32_t batchTicks);
+    void ScheduleTaskFrom(uint32_t taskType, uint64_t period, uint64_t guestNs);
     void RescheduleTask(uint32_t taskType, uint32_t batchTicks);
     void RescheduleTaskAtLeast(uint32_t taskType, uint32_t batchTicks);
     inline void UnscheduleTask(uint32_t taskType);
@@ -105,6 +106,15 @@ void Scheduler<T>::ScheduleTask(uint32_t taskType, uint64_t period, uint32_t bat
     task.batchedTicks = 0;
 
     RescheduleTask(taskType, batchTicks);
+}
+
+template <typename T>
+void Scheduler<T>::ScheduleTaskFrom(uint32_t taskType, uint64_t period, uint64_t guestNs) {
+    Task& task{tasks[taskType]};
+    task.period = period;
+    task.lastUpdate = guestNs;
+    task.batchedTicks = 1;
+    RescheduleTask(taskType, 1);
 }
 
 template <typename T>

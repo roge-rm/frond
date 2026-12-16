@@ -179,7 +179,9 @@ class Treo650BootBoard;
 namespace frondRadio { class GsmModem; }
 void deviceAttachTreoRadio(Device*, frondRadio::GsmModem*);
 class H4350Board;
+class X51vBoard;
 void deviceAttachH4350Bluetooth(Device*, H4350Board&, PxaUart*, GetEmuTime);
+void deviceAttachX51vBluetooth(Device*, X51vBoard&, PxaUart*, GetEmuTime);
 void deviceAttachTreoBluetooth(Device*, Treo650BootBoard&, GetEmuTime);
 bool deviceSetBluetooth(Device*,const std::string& socketPath,std::string& error);
 std::string deviceBluetoothState(Device*);

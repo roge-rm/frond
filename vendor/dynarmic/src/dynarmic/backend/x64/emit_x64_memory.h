@@ -60,13 +60,14 @@ void EmitDetectMisalignedVAddr(BlockOfCode& code, EmitContext& ctx, size_t bitsi
     code.jnz(*detect_boundary, code.T_NEAR);
     code.L(*resume);
 
+    Xbyak::Label* const fallback = &abort;
     ctx.deferred_emits.emplace_back([=, &code] {
         code.L(*detect_boundary);
         code.mov(tmp, vaddr);
         code.and_(tmp, page_align_mask);
         code.cmp(tmp, page_align_mask);
         code.jne(*resume, code.T_NEAR);
-        // NOTE: We expect to fallthrough into abort code here.
+        code.jmp(*fallback, code.T_NEAR);
     });
 }
 
@@ -90,23 +91,41 @@ template<>
     const bool key_mva = hint && ctx.conf.frond_fcse_mva;
     if (key_mva) {
         key = ctx.reg_alloc.ScratchGpr().cvt32();
-        Xbyak::Label above;
-        code.mov(key, vaddr.cvt32());
-        code.cmp(key, 0x02000000);
-        code.jae(above);
-        code.or_(key, dword[r15 + offsetof(A32JitState, frond_fcse_pid)]);
-        code.L(above);
+        // The carry selects the FCSE PID for addresses below 32 MiB.
+        const auto* const start = code.getCurr<const u8*>();
+        code.cmp(vaddr.cvt32(), 0x02000000);
+        code.sbb(key, key);
+        // Charge the cache for CMP key, imm32 and a short branch. MOV and OR have equal lengths,
+        // as do the two operations on the PID. The deadline stub adds a near jump and widens Jcc.
+        const size_t cmp = key == eax ? 5 : key.isExtIdx() ? 7 : 6;
+        ctx.frond_stub_bytes += static_cast<size_t>(code.getCurr<const u8*>() - start) + 5 + 4 - cmp - 2;
+        code.and_(key, dword[r15 + offsetof(A32JitState, frond_fcse_pid)]);
+        code.or_(key, vaddr.cvt32());
     }
     if (hint) {
         const Xbyak::Reg32 t = ctx.conf.absolute_offset_page_table ? ctx.reg_alloc.ScratchGpr().cvt32() : tmp;
         code.mov(page, mcl::bit_cast<u64>(ctx.conf.frond_cost_hint));
-        Xbyak::Label left;
         code.mov(t, dword[page + 3072 * 4]);
         code.cmp(qword[rsp + ABI_SHADOW_SPACE + offsetof(StackLayout, cycles_remaining)], t.cvt64());
-        code.jg(left);
-        code.cmp(dword[page + 12296], 0);
-        code.je(abort, code.T_NEAR);
-        code.L(left);
+        if (key_mva) {
+            // Keep the common case in line. A run past its budget can still finish a transfer.
+            const SharedLabel check = GenSharedLabel(), resume = GenSharedLabel();
+            Xbyak::Label* const fallback = &abort;
+            code.jle(*check, code.T_NEAR);
+            code.L(*resume);
+            ctx.deferred_emits.emplace_back([=, &code] {
+                code.L(*check);
+                code.cmp(dword[page + 12296], 0);
+                code.je(*fallback, code.T_NEAR);
+                code.jmp(*resume, code.T_NEAR);
+            });
+        } else {
+            Xbyak::Label left;
+            code.jg(left);
+            code.cmp(dword[page + 12296], 0);
+            code.je(abort, code.T_NEAR);
+            code.L(left);
+        }
         code.mov(t, key);
         if (write) {
             // A store: a dirty half (store) or a write buffer entry it joins (join, joinStart[i] at or after
@@ -144,27 +163,44 @@ template<>
             code.mov(t, dword[page + t.cvt64() + 1024 * 4]);
             code.xor_(t, key);
             code.cmp(t, 15);
-            code.jbe(*hit, code.T_NEAR);
-            code.mov(t, key);
-            code.shr(t, 2);
-            code.and_(t, 0x1ffc);
-            code.mov(t, dword[page + t.cvt64() + 12320]);
-            code.xor_(t, key);
-            code.cmp(t, 15);
-            code.ja(*miss, code.T_NEAR);
-            code.mov(t, key);
-            code.shr(t, 1);
-            code.and_(t, 0x3ff8);
-            code.mov(t.cvt64(), qword[page + t.cvt64() + 20512]);
-            code.add(t.cvt64(), remaining);
-            code.sub(t.cvt64(), qword[page + 12288]);
-            // The store's clock counts this block's cycles through its instruction, as the interpreter's does.
-            if (ctx.frond_through) code.sub(t.cvt64(), static_cast<u32>(ctx.frond_through));
-            code.cmp(t.cvt64(), qword[page + 12304]);
-            code.jl(*miss, code.T_NEAR);
-            code.mov(t.cvt64(), remaining);
-            code.cmp(t.cvt64(), qword[page + 12312]);
-            code.jg(abort, code.T_NEAR);
+            // On a dirty hit go straight to the page lookup. Only a miss needs the write buffer.
+            const u32 through = static_cast<u32>(ctx.frond_through);
+            Xbyak::Label* const fallback = &abort;
+            const auto join = [=, &code] {
+                code.mov(t, key);
+                code.shr(t, 2);
+                code.and_(t, 0x1ffc);
+                code.mov(t, dword[page + t.cvt64() + 12320]);
+                code.xor_(t, key);
+                code.cmp(t, 15);
+                code.ja(*miss, code.T_NEAR);
+                code.mov(t, key);
+                code.shr(t, 1);
+                code.and_(t, 0x3ff8);
+                code.mov(t.cvt64(), qword[page + t.cvt64() + 20512]);
+                code.add(t.cvt64(), remaining);
+                code.sub(t.cvt64(), qword[page + 12288]);
+                // The store's clock counts this block's cycles through its instruction, as the interpreter's does.
+                if (through) code.sub(t.cvt64(), static_cast<u32>(through));
+                code.cmp(t.cvt64(), qword[page + 12304]);
+                code.jl(*miss, code.T_NEAR);
+                code.mov(t.cvt64(), remaining);
+                code.cmp(t.cvt64(), qword[page + 12312]);
+                code.jg(*fallback, code.T_NEAR);
+            };
+            if (key_mva) {
+                const SharedLabel check = GenSharedLabel();
+                code.ja(*check, code.T_NEAR);
+                ctx.frond_stub_bytes += 5;  // near jump back from the write buffer check
+                ctx.deferred_emits.emplace_back([=, &code] {
+                    code.L(*check);
+                    join();
+                    code.jmp(*hit, code.T_NEAR);
+                });
+            } else {
+                code.jbe(*hit, code.T_NEAR);
+                join();
+            }
             code.L(*hit);
         } else {
             // With the lite cost model a load whose entry misses goes to the load thunk (GenFrondLoadThunk)

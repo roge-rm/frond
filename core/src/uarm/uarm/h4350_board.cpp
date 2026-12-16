@@ -245,7 +245,7 @@ void H4350Board::Load(SavestateLoader<ChunkType>& loader) {
     SetBattery(battery);
 }
 
-void H4350Board::AttachBluetooth(H4350Bluetooth& radio) {
+void H4350Board::AttachBluetooth(TiH4Bluetooth& radio) {
     bluetooth = &radio;
     RefreshBluetoothPower();
 }
