@@ -39,7 +39,7 @@ static void execFn_paceEnter(struct ArmCpu *cpu, uint32_t instr) {
     cpu->modePace = true;
     cpu->paceOffset = cpu->curInstrPC - cpu->pacePatch->enterPace;
 
-    cpuSetSlowPath(cpu, SLOW_PATH_REASON_INSTRUCTION_SET_CHANGE);
+    cpuPrvSetSlowPath(cpu, SLOW_PATH_REASON_INSTRUCTION_SET_CHANGE);
 
 #ifdef TRACE_PACE
     fprintf(stderr, "enter PACE\n");
@@ -59,7 +59,7 @@ static void execFn_paceResume(struct ArmCpu *cpu, uint32_t instr) {
     cpu->paceOffset = cpu->curInstrPC - 4 - cpu->pacePatch->enterPace;
     cpu->regs[REG_NO_PC] = cpu->paceOffset + cpu->pacePatch->resumePace;
 
-    cpuSetSlowPath(cpu, SLOW_PATH_REASON_INSTRUCTION_SET_CHANGE);
+    cpuPrvSetSlowPath(cpu, SLOW_PATH_REASON_INSTRUCTION_SET_CHANGE);
 
 #ifdef TRACE_PACE
     fprintf(stderr, "resume PACE\n");
@@ -90,7 +90,7 @@ static void execFn_paceReturnFromCallout(struct ArmCpu *cpu, uint32_t instr) {
     cpu->paceOffset = cpu->curInstrPC - 8 - cpu->pacePatch->enterPace;
     cpu->regs[REG_NO_PC] = cpu->paceOffset + cpu->pacePatch->resumePace;
 
-    cpuSetSlowPath(cpu, SLOW_PATH_REASON_INSTRUCTION_SET_CHANGE);
+    cpuPrvSetSlowPath(cpu, SLOW_PATH_REASON_INSTRUCTION_SET_CHANGE);
 
 #ifdef TRACE_PACE
     fprintf(stderr, "PACE return from callout\n");
@@ -132,7 +132,7 @@ static void execFn_paceDispatch(struct ArmCpu *cpu, uint32_t instr) {
     cpu->modePace = true;
     cpu->regs[REG_NO_PC] = cpu->paceOffset + cpu->pacePatch->resumePace;
 
-    cpuSetSlowPath(cpu, SLOW_PATH_REASON_INSTRUCTION_SET_CHANGE);
+    cpuPrvSetSlowPath(cpu, SLOW_PATH_REASON_INSTRUCTION_SET_CHANGE);
 }
 
 // TG50 automatic library Sleep/Wake, in place of "mov r3, #0" before "bl 200ec798".
@@ -2118,7 +2118,7 @@ static void execFn_thumb_blx_suffix(struct ArmCpu *cpu, uint32_t instr) {
     const uint32_t lr = cpu->regs[REG_NO_PC] | 1ul;
     const uint32_t offsetLo = instr & 0x7FF;
 
-    if (cpu->T) cpuSetSlowPath(cpu, SLOW_PATH_REASON_INSTRUCTION_SET_CHANGE);
+    if (cpu->T) cpuPrvSetSlowPath(cpu, SLOW_PATH_REASON_INSTRUCTION_SET_CHANGE);
 
     cpu->regs[REG_NO_PC] = (cpu->regs[REG_NO_LR] + (offsetLo << 1)) & ~3ul;
     cpu->regs[REG_NO_LR] = lr;
@@ -2499,7 +2499,7 @@ static uint32_t cpuPrvRunExact(ArmCpu *cpu, uint32_t budget, uint32_t count, con
                     }
                     if (!blocked) {
                         if (!done)
-                            cpuClearSlowPath(cpu, SLOW_PATH_REASON_INSTRUCTION_SET_CHANGE | SLOW_PATH_REASON_RESCHEDULE |
+                            cpuPrvClearSlowPath(cpu, SLOW_PATH_REASON_INSTRUCTION_SET_CHANGE | SLOW_PATH_REASON_RESCHEDULE |
                                                       SLOW_PATH_REASON_PACE_SYSCALL_BREAK | SLOW_PATH_REASON_INJECTED_CALL_DONE);
                         const uint32_t before = cpuPrvMaterializeCPSR(cpu);
                         uint32_t cpsr = before;
@@ -2529,7 +2529,7 @@ static uint32_t cpuPrvRunExact(ArmCpu *cpu, uint32_t budget, uint32_t count, con
             if (!(line->armNote[2] & bit) && !check(context, instr, line->armNote, bit)) break;
         }
         if (!done)
-            cpuClearSlowPath(cpu, SLOW_PATH_REASON_INSTRUCTION_SET_CHANGE | SLOW_PATH_REASON_RESCHEDULE |
+            cpuPrvClearSlowPath(cpu, SLOW_PATH_REASON_INSTRUCTION_SET_CHANGE | SLOW_PATH_REASON_RESCHEDULE |
                                       SLOW_PATH_REASON_PACE_SYSCALL_BREAK | SLOW_PATH_REASON_INJECTED_CALL_DONE);
         run->pc = pc;
         run->instr = instr;
@@ -2994,7 +2994,7 @@ ATTR_EMCC_NOINLINE static uint32_t cpuCycleThumb(struct ArmCpu *cpu, uint32_t cy
 
         if constexpr (injected) {
             if (cpu->regs[REG_NO_PC] == INJECTED_CALL_LR_MAGIC)
-                cpuSetSlowPath(cpu, SLOW_PATH_REASON_INJECTED_CALL_DONE);
+                cpuPrvSetSlowPath(cpu, SLOW_PATH_REASON_INJECTED_CALL_DONE);
         }
 
         if (cpu->slowPath) break;
@@ -3073,7 +3073,7 @@ ATTR_EMCC_NOINLINE static uint32_t cpuCycleArm(struct ArmCpu *cpu, uint32_t cycl
 
         if constexpr (injected) {
             if (cpu->regs[REG_NO_PC] == INJECTED_CALL_LR_MAGIC)
-                cpuSetSlowPath(cpu, SLOW_PATH_REASON_INJECTED_CALL_DONE);
+                cpuPrvSetSlowPath(cpu, SLOW_PATH_REASON_INJECTED_CALL_DONE);
         }
 
         if (cpu->slowPath) break;
@@ -3086,14 +3086,14 @@ ATTR_EMCC_NOINLINE static uint32_t cpuCycleArm(struct ArmCpu *cpu, uint32_t cycl
 template <int memorySystemKind, bool injected>
 static FORCE_INLINE uint32_t cpuPrvCycleBody(struct ArmCpu *cpu, uint32_t cycles) {
     if ((armKindIsArm920(memorySystemKind) || armKindIsArm926(memorySystemKind)) && cpu->arm920Waiting) return 0;
-    cpuProcessPendingInterrupts(cpu);
+    if (cpuPrvInterruptDue(cpu)) cpuProcessPendingInterrupts(cpu);
 
     if (cpu->memorySystemKind == ARM_MEMORY_SYSTEM_MMU) {
         cp15MMUCycle(cpu->cp15.cp15mmu);
     }
     patchOnBeforeExecute(cpu->patchDispatch, cpu->regs);
 
-    cpuClearSlowPath(cpu, SLOW_PATH_REASON_INSTRUCTION_SET_CHANGE | SLOW_PATH_REASON_RESCHEDULE |
+    cpuPrvClearSlowPath(cpu, SLOW_PATH_REASON_INSTRUCTION_SET_CHANGE | SLOW_PATH_REASON_RESCHEDULE |
                               SLOW_PATH_REASON_PACE_SYSCALL_BREAK |
                               SLOW_PATH_REASON_INJECTED_CALL_DONE);
 

@@ -286,7 +286,7 @@ struct BufferedStore {
     uint64_t oldStart = 0;
 };
 
-inline BufferedStore writeBufferStore(DataCacheState& s, Core core, uint32_t va, uint64_t now, uint32_t drain) {
+__attribute__((always_inline)) inline BufferedStore writeBufferStore(DataCacheState& s, Core core, uint32_t va, uint64_t now, uint32_t drain) {
     BufferedStore r;
     const uint32_t block = ((va >> 4) & 0x0fffffffu) | (1u << 31);
     const unsigned depth = writeBufferDepth(core), mask = depth - 1;
