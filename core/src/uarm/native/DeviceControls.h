@@ -37,7 +37,8 @@ enum class DeviceControlStyle { tx, e2, zire72, m515, iiix, tg50, zodiac, ipaq21
                                 tungstenT5, lifeDrive, treo680, treo700p, treo755p, centro,
                                 tj25, tj27, tj37, aximX51v,
                                 ipaqH3600, ipaqH3700, ipaqH3800, jornada545, jornada548, jornada720, jornada728,
-                                mobilePro900, mobilePro790, workPadZ50, velo1, mobilePro450, casioA11, casioA51, mobilePro750, mobilePro880, casioE55, casioEm500, casioE700, casioBe300, philipsNino };
+                                mobilePro900, mobilePro790, workPadZ50, velo1, mobilePro450, casioA11, casioA51, mobilePro750, mobilePro880, casioE55, casioEm500, casioE700, casioBe300, philipsNino,
+                                newtonOmp };
 // Parts of a strip that can be hidden: the TG50's and h4350's keyboards and the TG50's side tab. A device with two
 // arrangements, like the Zodiac, puts its keys under the screen (below) or in panels either side of
 // it (around), and only the current arrangement's keys are shown.
@@ -1313,6 +1314,35 @@ inline const DeviceControlProfile& casioBe300Controls() {
     static const DeviceControlProfile profile{480,220,keys,std::size(keys),{176,36,128,128},40,{0,0,0,0},
                                               DeviceControlStyle::casioBe300,0.5f,2,0};
     return profile;
+}
+// Newton MessagePads before the 2000 under their portrait screens, 2 units per pixel: the
+// silkscreen printed on the digitiser glass under the LCD (Names, Dates, Extras, the scroll
+// arrows with Overview between them, Undo, Find, Assist), then a band of the case under the
+// glass. The real icons are part of the touch area; here they're keys with placeholder ids until a
+// board maps them: Names keyIdHard1, Dates keyIdHard2, Extras keyIdHome, Undo keyIdBack, Find
+// keyIdHard3, Assist keyIdHard4, the arrows keyIdUp and keyIdDown and Overview keyIdSelect.
+// Positions are measured from straight-on photos of a MessagePad 130 and the original.
+// glassBottom is where the glass ends at the sides; the original's dips by glassDip in the middle.
+struct NewtonSilkGeometry { int height, glassBottom, glassDip; };
+constexpr NewtonSilkGeometry newtonSilkGeometry(DeviceControlStyle style) {
+    return style==DeviceControlStyle::newtonOmp ? NewtonSilkGeometry{148,100,26} : NewtonSilkGeometry{124,100,6};
+}
+inline const DeviceControlProfile& newtonSilkControls(DeviceControlStyle style) {
+    static const DeviceButton keys[] = {
+        {keyIdHard1, {8,6,60,88}, "Names", DeviceControlIcon::contacts},
+        {keyIdHard2, {84,6,60,88}, "Dates", DeviceControlIcon::calendar},
+        {keyIdHome, {154,6,60,88}, "Extras", DeviceControlIcon::home},
+        {keyIdUp, {222,4,32,34}, "Scroll up", DeviceControlIcon::up},
+        {keyIdSelect, {222,40,32,28}, "Overview", DeviceControlIcon::select},
+        {keyIdDown, {222,70,32,28}, "Scroll down", DeviceControlIcon::down},
+        {keyIdBack, {261,6,60,88}, "Undo", DeviceControlIcon::back},
+        {keyIdHard3, {331,6,60,88}, "Find", DeviceControlIcon::legend},
+        {keyIdHard4, {404,6,60,88}, "Assist", DeviceControlIcon::legend},
+    };
+    static const DeviceControlProfile omp{480,newtonSilkGeometry(DeviceControlStyle::newtonOmp).height,keys,std::size(keys),
+                                          {0,0,0,0},0,{0,0,0,0},DeviceControlStyle::newtonOmp,0.15f,2,0};
+    (void)style;
+    return omp;
 }
 // Philips Nino 300 under its 240x320 screen, 2 units per pixel, from a straight-on photo: the top
 // of the chin down to just under its one small oval key at the right, under the screen's right
@@ -2897,6 +2927,7 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         case DeviceArt::casioE700: return casioPalmControls(DeviceControlStyle::casioE700);
         case DeviceArt::casioBe300: return casioBe300Controls();
         case DeviceArt::philipsNino: return philipsNinoControls();
+        case DeviceArt::newtonOmp: return newtonSilkControls(DeviceControlStyle::newtonOmp);
         case DeviceArt::workPadZ50: return workPadZ50Controls();
         case DeviceArt::casioA11: return casioA11Controls();
         case DeviceArt::casioA51: return casioA11Controls(DeviceControlStyle::casioA51);

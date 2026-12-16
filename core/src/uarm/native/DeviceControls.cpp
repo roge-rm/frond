@@ -5911,6 +5911,122 @@ void paintPhilipsNinoControls(Canvas& canvas, const DeviceControlProfile& profil
     },[&](float,float,Rgb) {return held ? key.inkHeld : key.ink;});
 }
 
+// Newton silkscreens: the icons printed on the digitiser glass under the LCD, each in a pale disc
+// with its name under it, and the scroll arrows and Overview dot in a column. A held icon's disc
+// darkens. The case shows under the glass in one body colour.
+struct NewtonSilkLook {
+    Rgb body, glass, disc, ink;
+    const char* names[6];
+};
+const NewtonSilkLook newtonOmpLook{Rgb{30,31,33},Rgb{158,163,150},Rgb{176,180,168},Rgb{46,49,46},
+                                   {"Names","Dates","Extras","Undo","Find","Assist"}};
+
+// Icon outlines in a disc's own units, about 30 across, as a distance.
+float newtonSilkIcon(int which, float u, float v) {
+    switch(which) {
+        case 0: {
+            // Names: two cards, the front one lower right.
+            const float front=box(u,v,-6,-3,13,10),back=box(u,v,-13,-10,6,3);
+            return std::min(std::fabs(front)-1.1f,std::max(std::fabs(back)-1.1f,-front));
+        }
+        case 1: {
+            // Dates: a page with two rings and a 1 on it.
+            float d=std::fabs(box(u,v,-11,-8,11,12))-1.1f;
+            d=std::min(d,segment(u,v,-5,-11,-5,-5)-1.2f);
+            d=std::min(d,segment(u,v,5,-11,5,-5)-1.2f);
+            return std::min(d,tg50TextDistance("1",u,v+1,1.6f)-1.1f);
+        }
+        case 2: {
+            // Extras: an open-topped box drawn in perspective.
+            float d=std::fabs(box(u,v,-13,-2,6,12))-1.1f;
+            d=std::min(d,segment(u,v,-13,-2,-7,-9)-1.1f);
+            d=std::min(d,segment(u,v,-7,-9,12,-9)-1.1f);
+            d=std::min(d,segment(u,v,12,-9,6,-2)-1.1f);
+            d=std::min(d,segment(u,v,12,-9,12,5)-1.1f);
+            return std::min(d,segment(u,v,12,5,6,12)-1.1f);
+        }
+        case 3: {
+            // Undo: a squiggle, a small loop on top of a curve that swings back left.
+            float d=arc(u,v,1,-6,5,degrees(100),degrees(400));
+            d=std::min(d,arc(u,v,-3,3,6,degrees(-70),degrees(140)));
+            return std::min(d,segment(u,v,-7.6f,6.9f,-9,10))-1.2f;
+        }
+        case 4:
+            // Find: a magnifying glass, its handle down to the left.
+            return std::min(std::fabs(std::hypot(u-3,v+3)-8)-1.2f,segment(u,v,-3,3,-11,11)-1.8f);
+        default: {
+            // Assist: a plain bulb on a short screw base.
+            float d=arc(u,v,0,-4,8,degrees(135),degrees(405))-1.1f;
+            d=std::min(d,segment(u,v,-5.7f,1.7f,-3.5f,6)-1.1f);
+            d=std::min(d,segment(u,v,5.7f,1.7f,3.5f,6)-1.1f);
+            d=std::min(d,segment(u,v,-3.5f,6,3.5f,6)-1.1f);
+            d=std::min(d,segment(u,v,-3,9,3,9)-1.1f);
+            return std::min(d,segment(u,v,-1.5f,12,1.5f,12)-1.1f);
+        }
+    }
+}
+
+void paintNewtonSilkControls(Canvas& canvas, const DeviceControlProfile& profile, int width, DeviceKeyMask pressed,
+                             const NewtonSilkLook& look) {
+    const float W=width,H=profile.height;
+    const int ox=(width-profile.width)/2;
+    const auto g=newtonSilkGeometry(profile.style);
+    auto down=[&](KeyId key) {return (pressed&deviceKeyBit(key))!=0;};
+    canvas.paint(0,0,W,H,[](float,float) {return 1.f;},[&](float x,float y,Rgb) {
+        return look.body*(1.04f-0.1f*clamp01(y/H))+Rgb{2,2,2}*speckle(x,y);
+    });
+    // The glass, its lower edge bowed down in the middle, with a dark seam where it meets the case.
+    const float cx=ox+profile.width*0.5f,half=profile.width*0.5f;
+    auto edgeY=[&](float x) {const float t=clamp01(std::fabs(x-cx)/half);return g.glassBottom+g.glassDip*(1-t*t);};
+    canvas.paint(0,0,W,g.glassBottom+g.glassDip+4.f,[&](float x,float y) {return canvas.edge(y-edgeY(x)-1.5f);},
+                 [&](float,float,Rgb) {return look.body*0.45f;});
+    canvas.paint(0,0,W,g.glassBottom+g.glassDip+2.f,[&](float x,float y) {return canvas.edge(y-edgeY(x));},
+                 [&](float x,float y,Rgb) {return look.glass*(1.02f-0.05f*clamp01(y/g.glassBottom))+Rgb{1.5f,1.5f,1.5f}*speckle(x,y);});
+    // The LCD's lower edge.
+    canvas.paint(0,0,W,3,[&](float,float y) {return canvas.edge(y-1.f)*0.6f;},[&](float,float,Rgb) {return look.ink;});
+    auto ink=[&](float gx,float gy,float reach,auto distance) {
+        canvas.paint(gx-reach,gy-reach,gx+reach,gy+reach,[&](float x,float y) {return canvas.edge(distance(x-gx,y-gy));},
+                     [&](float,float,Rgb) {return look.ink;});
+    };
+    int icon=0;
+    for(size_t i=0;i<profile.count;++i) {
+        const auto& b=profile.buttons[i];
+        SDL_Rect r=b.bounds;r.x+=ox;
+        const float kx=r.x+r.w*0.5f;
+        const bool held=down(b.key);
+        if(b.key==keyIdUp || b.key==keyIdDown || b.key==keyIdSelect) {
+            const float ky=r.y+r.h*0.5f;
+            if(held)canvas.paint(r.x,r.y,r.x+r.w,r.y+r.h,[&](float x,float y) {
+                return canvas.edge(std::hypot(x-kx,y-ky)-13);
+            },[&](float,float,Rgb) {return look.disc*0.78f;});
+            if(b.key==keyIdSelect)ink(kx,ky,8,[&](float u,float v) {return std::hypot(u,v)-4.5f;});
+            else {
+                const float s=b.key==keyIdUp ? 1 : -1;
+                ink(kx,ky,14,[&](float u,float v) {
+                    v*=s;
+                    const std::array<std::array<float,2>,7> a{{{0,-11},{10,0},{4,0},{4,10},{-4,10},{-4,0},{-10,0}}};
+                    return polygon(u,v,a);
+                });
+            }
+            continue;
+        }
+        const float ky=r.y+30.f;
+        canvas.paint(kx-28,ky-28,kx+28,ky+28,[&](float x,float y) {return canvas.edge(std::hypot(x-kx,y-ky)-25.5f);},
+                     [&](float x,float y,Rgb) {
+            const Rgb c=look.disc*(1.03f-0.06f*clamp01((y-ky+25)/50));
+            return held ? c*0.74f : c+Rgb{1.5f,1.5f,1.5f}*speckle(x,y);
+        });
+        const int which=icon++;
+        ink(kx,ky,18,[&](float u,float v) {return newtonSilkIcon(which,u,v);});
+        const char* name=look.names[which];
+        const float size=std::min(1.9f,58/std::max(1.f,tg50TextWidth(name,1)));
+        const float ty=r.y+r.h-20.f;
+        ink(kx,ty+5,std::max(36.f,tg50TextWidth(name,size)*0.5f+3),[&](float u,float v) {
+            return tg50TextDistance(name,u,v+3*size,size)-0.75f*size;
+        });
+    }
+}
+
 // IBM WorkPad z50: black body, charcoal keys with white print, Alt and the arrows' Fn words in
 // green; the TrackPoint's red cap and red stripes on its buttons.
 const ClamLegend z50Legends[77]={
@@ -11334,6 +11450,7 @@ void drawDeviceControls(SDL_Renderer* renderer, const DeviceControlProfile& prof
         case DeviceControlStyle::casioE700: paintCasioPalmControls(canvas,profile,width*u,pressed,casioE700Look);break;
         case DeviceControlStyle::casioBe300: paintCasioBe300Controls(canvas,profile,width*u,pressed);break;
         case DeviceControlStyle::philipsNino: paintPhilipsNinoControls(canvas,profile,width*u,pressed);break;
+        case DeviceControlStyle::newtonOmp: paintNewtonSilkControls(canvas,profile,width*u,pressed,newtonOmpLook);break;
         case DeviceControlStyle::workPadZ50: paintWorkPadZ50Controls(canvas,profile,width*u,pressed,view);break;
         case DeviceControlStyle::casioA11:
         case DeviceControlStyle::casioA51: paintCasioA11Controls(canvas,profile,width*u,pressed,view);break;
