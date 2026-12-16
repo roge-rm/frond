@@ -36,7 +36,7 @@ enum class DeviceControlStyle { tx, e2, zire72, m515, iiix, tg50, zodiac, ipaq21
                                 tungstenC, tungstenT3, nx73v, nx80v, nz90,
                                 tungstenT5, lifeDrive, treo680, treo700p, treo755p, centro,
                                 tj25, tj27, tj37, aximX51v,
-                                ipaqH3600, ipaqH3700, ipaqH3800 };
+                                ipaqH3600, ipaqH3700, ipaqH3800, jornada545, jornada548 };
 // Parts of a strip that can be hidden: the TG50's and h4350's keyboards and the TG50's side tab. A device with two
 // arrangements, like the Zodiac, puts its keys under the screen (below) or in panels either side of
 // it (around), and only the current arrangement's keys are shown.
@@ -1008,6 +1008,27 @@ inline const DeviceControlProfile& ipaqH3800Controls() {
     static const DeviceControlProfile profile{480,304,keys,std::size(keys),{106,76,268,136},68,{212,128,56,32},
                                               DeviceControlStyle::ipaqH3800,0.5f,2,0};
     return profile;
+}
+// HP Jornada 545 and 548 under a 240-wide screen, 2 units per pixel, from a straight-on photo of
+// a 548 and the 540 series manual's drawing. Four dark oval hot keys in a shallow arc, the outer
+// ones higher, and the round power key under them. The face's lower corners round off past the
+// strip's sides at row 330. The action rocker and record key are on the left side, not drawn.
+inline const DeviceControlProfile& jornada540Controls(DeviceControlStyle style) {
+    static const DeviceButton keys[] = {
+        {keyIdHard1, {17,52,70,54}, "Home", DeviceControlIcon::home, 27},
+        {keyIdHard2, {141,70,70,54}, "Contacts", DeviceControlIcon::contacts, 27},
+        {keyIdHard3, {269,70,70,54}, "Calendar", DeviceControlIcon::calendarGrid, 27},
+        {keyIdHard4, {393,52,70,54}, "Tasks", DeviceControlIcon::tasks, 27},
+        {keyIdPower, {216,232,48,48}, "On/off", DeviceControlIcon::power, 24},
+    };
+    static const DeviceControlProfile j545{480,340,keys,std::size(keys),{0,0,0,0},0,{0,0,0,0},
+                                           DeviceControlStyle::jornada545,0.5f,2,0};
+    static const DeviceControlProfile j548=[] {
+        auto p=j545;
+        p.style=DeviceControlStyle::jornada548;
+        return p;
+    }();
+    return style==DeviceControlStyle::jornada548 ? j548 : j545;
 }
 // Nokia Maemo tablets (770, N800, N810, N900) beside and under their 800x480 LCD, 1 unit per
 // pixel, measured from straight-on photos. The front keys sit in a column left of the LCD (side
@@ -2236,6 +2257,8 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         case DeviceArt::ipaqH3600: return ipaqH3600Controls(DeviceControlStyle::ipaqH3600);
         case DeviceArt::ipaqH3700: return ipaqH3600Controls(DeviceControlStyle::ipaqH3700);
         case DeviceArt::ipaqH3800: return ipaqH3800Controls();
+        case DeviceArt::jornada545: return jornada540Controls(DeviceControlStyle::jornada545);
+        case DeviceArt::jornada548: return jornada540Controls(DeviceControlStyle::jornada548);
         case DeviceArt::nokia770: return maemoControls(MaemoModel::n770);
         case DeviceArt::nokiaN800: return maemoControls(MaemoModel::n800);
         case DeviceArt::nokiaN810: return maemoControls(MaemoModel::n810);

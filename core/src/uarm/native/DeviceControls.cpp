@@ -5419,6 +5419,60 @@ void paintIpaqH3800Controls(Canvas& canvas, const DeviceControlProfile& profile,
     },[](float,float,Rgb) {return Rgb{150,154,162};});
 }
 
+// HP Jornada 545 and 548: one metallic body colour to rounded lower corners past the strip's
+// sides, the dark rubber edge under them, dark glossy oval keys with light icons.
+struct Jornada540Look { Rgb top, bottom, key; };
+const Jornada540Look jornada548Look{Rgb{140,143,149},Rgb{114,117,123},Rgb{44,46,52}};
+// GUESS: the 545 in a lighter blue-grey; no colour photo of a 545 was found.
+const Jornada540Look jornada545Look{Rgb{170,176,190},Rgb{140,146,160},Rgb{50,54,66}};
+
+// A dark glossy oval key filling its rectangle: a shadow, a seam, a lit top and a light icon.
+void paintGlossOvalKey(Canvas& canvas, const SDL_Rect& r, bool held, DeviceControlIcon icon, float iconScale, Rgb key) {
+    const float cx=r.x+r.w*0.5f,cy=r.y+r.h*0.5f,ax=r.w*0.5f,ay=r.h*0.5f,sink=held ? 0.8f : 0;
+    auto oval=[&](float x,float y,float a,float b) {
+        const float e=ellipse(x-cx,y-cy,a,b);
+        return (x-cx)*(x-cx)/(a*a)+(y-cy)*(y-cy)/(b*b)>1 ? e : -e;
+    };
+    const float x0=r.x-5,y0=r.y-5,x1=r.x+r.w+5,y1=r.y+r.h+7;
+    canvas.paint(x0,y0,x1,y1,[&](float x,float y) {return clamp01((2.5f-oval(x,y-2.2f,ax,ay))/5)*0.5f;},
+                 [](float,float,Rgb) {return Rgb{10,10,12};});
+    canvas.paint(x0,y0,x1,y1,[&](float x,float y) {return canvas.edge(oval(x,y,ax,ay));},[](float,float,Rgb) {return Rgb{18,18,21};});
+    canvas.paint(x0,y0,x1,y1,[&](float x,float y) {return canvas.edge(oval(x,y-sink,ax-1.6f,ay-1.6f));},[&](float x,float y,Rgb) {
+        const float t=clamp01((y-r.y-sink)/r.h);
+        Rgb c=mix(key*1.5f,key*0.8f,t);
+        const float g=std::hypot((x-cx)/(ax*0.6f),(y-cy-sink+ay*0.45f)/(ay*0.3f));
+        c=c+Rgb{70,72,78}*std::pow(clamp01(1-g),1.5f);
+        return held ? c*0.6f : c;
+    });
+    const Rgb ink=held ? Rgb{120,122,128} : Rgb{214,216,222};
+    const float reach=11*iconScale,icy=cy+sink+1;
+    canvas.paint(cx-reach,icy-reach,cx+reach,icy+reach,[&](float x,float y) {
+        const float u=(x-cx)/iconScale,v=(y-icy)/iconScale;
+        const float d=icon==DeviceControlIcon::power
+                          ? std::min(arc(u,v,0,1,7,degrees(-51),degrees(231)),segment(u,v,0,-7.5f,0,0.5f))-0.5f
+                          : iconDistance(icon,u,v);
+        return canvas.edge(d*iconScale-0.6f*iconScale);
+    },[&](float,float,Rgb) {return ink;});
+}
+
+void paintJornada540Controls(Canvas& canvas, const DeviceControlProfile& profile, int width, DeviceKeyMask pressed,
+                             const Jornada540Look& look) {
+    const float W=width,H=profile.height;
+    const int ox=(width-profile.width)/2;
+    auto down=[&](KeyId key) {return (pressed&deviceKeyBit(key))!=0;};
+    const float L=ox-80.f,R=ox+profile.width+80.f,B=330;
+    canvas.paint(0,0,W,H,[](float,float) {return 1.f;},[](float,float,Rgb) {return ipaqBackground;});
+    canvas.paint(0,0,W,H,[&](float x,float y) {return canvas.edge(roundedChinDistance(x,y,L+3,R-3,B+8,72,72));},
+                 [&](float x,float y,Rgb) {return Rgb{40,41,45}+Rgb{2,2,2}*speckle(x,y);});
+    paintChinBody(canvas,W,H,L,R,B,70,70,look.top,look.bottom,5);
+    canvas.paint(0,0,W,4,[&](float,float y) {return canvas.edge(y-1.5f)*0.85f;},[](float,float,Rgb) {return Rgb{30,31,35};});
+    for(size_t i=0;i<profile.count;++i) {
+        const auto& b=profile.buttons[i];
+        SDL_Rect r=b.bounds;r.x+=ox;
+        paintGlossOvalKey(canvas,r,down(b.key),b.icon,b.key==keyIdPower ? 0.9f : 1.35f,look.key);
+    }
+}
+
 // Dell Axim X51v: the black glass face down to its rounded lower corners and the bulge round the
 // five-way, on the satin silver body, whose sides roll away darker towards its outline. Round
 // satin keys with printed icons sit in dark wells; the five-way is a wide satin pad in a dark
@@ -10692,6 +10746,8 @@ void drawDeviceControls(SDL_Renderer* renderer, const DeviceControlProfile& prof
         case DeviceControlStyle::ipaqH3600: paintIpaqH3600Controls(canvas,profile,width*u,pressed,ipaqH3600Look);break;
         case DeviceControlStyle::ipaqH3700: paintIpaqH3600Controls(canvas,profile,width*u,pressed,ipaqH3700Look);break;
         case DeviceControlStyle::ipaqH3800: paintIpaqH3800Controls(canvas,profile,width*u,pressed);break;
+        case DeviceControlStyle::jornada545: paintJornada540Controls(canvas,profile,width*u,pressed,jornada545Look);break;
+        case DeviceControlStyle::jornada548: paintJornada540Controls(canvas,profile,width*u,pressed,jornada548Look);break;
         case DeviceControlStyle::nokia770:
         case DeviceControlStyle::nokiaN800:
         case DeviceControlStyle::nokiaN810:
