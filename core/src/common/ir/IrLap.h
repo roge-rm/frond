@@ -98,7 +98,9 @@ class IrLap {
     // Counters for tests and the transport's stats.
     struct Stats {
         unsigned discoveries{0}, xidReplies{0}, connects{0}, disconnects{0}, timeouts{0};
-        unsigned framesIn{0}, framesOut{0}, outOfSequence{0}, rejects{0}, resent{0};
+        unsigned framesIn{0}, framesOut{0}, outOfSequence{0}, resent{0};
+        // Answers dropped unread because the guest sent again first.
+        unsigned unheard{0};
     };
     const Stats& GetStats() const { return stats; }
     unsigned BadFrames() const { return unwrapper.BadFrames(); }
@@ -139,7 +141,7 @@ class IrLap {
     uint8_t vs{0}, vr{0};
     std::deque<Sent> window;
     std::deque<Bytes> queue;
-    bool localBusy{false}, remoteBusy{false}, rejected{false};
+    bool localBusy{false}, remoteBusy{false}, missed{false};
     uint64_t lastHeard{0};
     // When the link came up, and whether print data has reached the printer on it since.
     uint64_t lastData{0};

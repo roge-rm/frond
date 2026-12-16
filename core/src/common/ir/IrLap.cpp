@@ -241,6 +241,13 @@ void IrLap::Test(const Bytes& frame, uint8_t address, uint64_t now) {
 
 void IrLap::Nrm(const Bytes& frame, uint64_t now) {
     lastHeard = now;
+    // The guest is sending, so an answer it hasn't read went out while it wasn't listening (or
+    // it gave up first). Frames of ours in it are still unacknowledged and go again on a poll.
+    if (out.size() > outPos) {
+        out.clear();
+        outPos = 0;
+        ++stats.unheard;
+    }
     const uint8_t control = frame[1];
     const bool poll = control & pf;
     if (!(control & 1)) {
@@ -252,7 +259,7 @@ void IrLap::Nrm(const Bytes& frame, uint64_t now) {
             user.Data(frame.data() + 2, frame.size() - 2, now);
         } else if (ns != vr) {
             ++stats.outOfSequence;
-            rejected = true;
+            missed = true;
         }
     } else if ((control & 3) == 1) {
         // Supervisory: RR, RNR, REJ, SREJ. A reject needs nothing more: the unacknowledged
@@ -296,11 +303,12 @@ void IrLap::Respond(uint64_t now) {
     user.Pump(now);
     if (out.size() == outPos) holdUntil = std::max(holdUntil, now + link.minTurnNs);
     const uint8_t nr = uint8_t(vr << 5);
-    if (rejected) {
-        // Out of sequence: ask for everything from vr again, and send nothing of ours this turn.
-        rejected = false;
-        ++stats.rejects;
-        Emit({caddr, uint8_t(rej | pf | nr)}, now);
+    if (missed) {
+        // Out of sequence, often frames resent after the guest missed our last answer: RR with
+        // vr tells it where we are, as Linux IrLAP does, and nothing of ours goes this turn.
+        // Windows CE 2.0 can answer a REJ here with DISC.
+        missed = false;
+        Emit({caddr, uint8_t(rr | pf | nr)}, now);
         return;
     }
     // Go-back-N: frames still in the window weren't received, so they go again, then new ones up
@@ -362,7 +370,7 @@ void IrLap::Down(uint64_t now, bool keepOutput) {
 void IrLap::ResetSequence() {
     vs = vr = 0;
     window.clear();
-    remoteBusy = rejected = false;
+    remoteBusy = missed = false;
 }
 
 }  // namespace frondIr
