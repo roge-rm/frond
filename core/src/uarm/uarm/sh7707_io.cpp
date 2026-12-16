@@ -614,6 +614,9 @@ bool Io::readSerial(unsigned channel, unsigned reg, unsigned size, uint32_t& val
                 if (port.rx.count < receiveTrigger[port.fifoControl >> 6]) {
                     port.status &= ~0x02;
                     port.statusRead &= ~0x02;
+                    // DR: the 15 etu after the last byte ran out while the FIFO was still at the
+                    // trigger, so what's left below it is ready at once.
+                    if (port.rx.count && !port.rxTimeout) port.status |= 0x01;
                 }
                 if (!port.rx.count) port.rxTimeout = 0;
             }
