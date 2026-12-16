@@ -5275,10 +5275,10 @@ void paintRx1950Controls(Canvas& canvas, const DeviceControlProfile& profile, in
 
 // Compaq iPAQ H3600 and H3700: one silver body colour, a little lighter high up, rolling away
 // darker towards its outline, which runs to elliptical lower corners past the strip's sides.
-struct IpaqH3600Look { Rgb top, bottom; };
-const IpaqH3600Look ipaqH3600Look{Rgb{206,209,214},Rgb{172,175,181}};
-// GUESS: the H3700 in a cooler, darker silver; no colour photo of one was found.
-const IpaqH3600Look ipaqH3700Look{Rgb{190,195,205},Rgb{152,157,168}};
+// The H3700 has dark keys in chrome rings and its joypad's upper and lower lobes pulled in.
+struct IpaqH3600Look { Rgb top, bottom; float chinBottom; bool darkKeys; float lobeY; };
+const IpaqH3600Look ipaqH3600Look{Rgb{206,209,214},Rgb{172,175,181},float(ipaqH3600ChinBottom),false,66};
+const IpaqH3600Look ipaqH3700Look{Rgb{206,209,214},Rgb{172,175,181},float(ipaqH3700ChinBottom),true,40};
 
 // Distance to a body whose sides run straight down at L and R to elliptical lower corners rx
 // across and ry high, with its lowest row at B; negative inside.
@@ -5307,7 +5307,7 @@ void paintIpaqH3600Controls(Canvas& canvas, const DeviceControlProfile& profile,
     const int ox=(width-profile.width)/2;
     auto down=[&](KeyId key) {return (pressed&deviceKeyBit(key))!=0;};
     canvas.paint(0,0,W,H,[](float,float) {return 1.f;},[](float,float,Rgb) {return ipaqBackground;});
-    paintChinBody(canvas,W,H,ox-60.f,ox+profile.width+60.f,float(ipaqH3600ChinBottom),210,150,look.top,look.bottom,3);
+    paintChinBody(canvas,W,H,ox-60.f,ox+profile.width+60.f,look.chinBottom,210,150,look.top,look.bottom,3);
     // The LCD's lower edge.
     canvas.paint(0,0,W,4,[&](float,float y) {return canvas.edge(y-1.5f)*0.85f;},[](float,float,Rgb) {return Rgb{40,42,48};});
     // Round keys: a soft dark well, then a silver dome in a bright ring.
@@ -5319,7 +5319,7 @@ void paintIpaqH3600Controls(Canvas& canvas, const DeviceControlProfile& profile,
         canvas.paint(cx-R-8,cy-R-8,cx+R+8,cy+R+9,[&](float x,float y) {
             return clamp01((3-(std::hypot(x-cx,y-cy-1)-R-3))/5)*0.55f;
         },[&](float,float,Rgb) {return look.bottom*0.35f;});
-        paintIpaqRoundKey(canvas,r,down(b.key),b.icon,1.35f,true);
+        paintIpaqRoundKey(canvas,r,down(b.key),b.icon,look.darkKeys ? 1.1f : 1.35f,!look.darkKeys);
     }
     // The joypad's chrome surround: a disc with four lobes, blended smoothly.
     const SDL_Rect n{profile.navigator.x+ox,profile.navigator.y,profile.navigator.w,profile.navigator.h};
@@ -5328,7 +5328,7 @@ void paintIpaqH3600Controls(Canvas& canvas, const DeviceControlProfile& profile,
     auto flower=[&](float x,float y) {
         const float u=x-cx,v=y-cy;
         float d=std::hypot(u,v)-92;
-        for(auto [ax,ay]:{std::pair<float,float>{66,0},{-66,0},{0,66},{0,-66}})d=smin(d,std::hypot(u-ax,v-ay)-46,18);
+        for(auto [ax,ay]:{std::pair<float,float>{66,0},{-66,0},{0,look.lobeY},{0,-look.lobeY}})d=smin(d,std::hypot(u-ax,v-ay)-46,18);
         return d;
     };
     const float x0=n.x-10,y0=n.y-10,x1=n.x+n.w+10,y1=n.y+n.h+12;

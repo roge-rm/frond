@@ -988,7 +988,7 @@ inline const DeviceControlProfile& aximX51vControls() {
 // Inbox, iPAQ Task), the outer ones lower, either side of the big joypad: a light disc with eight
 // dark slots in a four-lobed chrome surround. The chin runs to elliptical lower corners at row 352.
 // Record and power aren't on the front strip.
-constexpr int ipaqH3600ChinBottom=352;
+constexpr int ipaqH3600ChinBottom=352,ipaqH3700ChinBottom=272;
 inline const DeviceControlProfile& ipaqH3600Controls(DeviceControlStyle style) {
     static const DeviceButton keys[] = {
         {keyIdHard1, {24,57,56,56}, "Calendar", DeviceControlIcon::calendarGrid, 28},
@@ -1003,11 +1003,22 @@ inline const DeviceControlProfile& ipaqH3600Controls(DeviceControlStyle style) {
     };
     static const DeviceControlProfile h3600{480,356,keys,std::size(keys),{128,48,224,224},96,{212,140,56,40},
                                             DeviceControlStyle::ipaqH3600,0.5f,2,0};
-    static const DeviceControlProfile h3700=[] {
-        auto p=h3600;
-        p.style=DeviceControlStyle::ipaqH3700;
-        return p;
-    }();
+    // The H3700 from a straight-on photo of a real one: the same silver body and joypad with its
+    // surround wider than tall, small dark keys in chrome rings close to it (the inner pair higher)
+    // and a shorter chin.
+    static const DeviceButton h3700Keys[] = {
+        {keyIdHard1, {22,48,58,58}, "Calendar", DeviceControlIcon::calendarGrid, 29},
+        {keyIdHard2, {87,26,58,58}, "Contacts", DeviceControlIcon::contacts, 29},
+        {keyIdHard3, {335,26,58,58}, "Inbox", DeviceControlIcon::inbox, 29},
+        {keyIdHard4, {400,48,58,58}, "iPAQ Task", DeviceControlIcon::taskSwitch, 29},
+        {keyIdUp, {128,52,224,92}, "Up", DeviceControlIcon::up},
+        {keyIdDown, {128,144,224,92}, "Down", DeviceControlIcon::down},
+        {keyIdLeft, {128,52,112,184}, "Left", DeviceControlIcon::left},
+        {keyIdRight, {240,52,112,184}, "Right", DeviceControlIcon::right},
+        {keyIdSelect, {212,124,56,40}, "Action", DeviceControlIcon::select},
+    };
+    static const DeviceControlProfile h3700{480,ipaqH3700ChinBottom+4,h3700Keys,std::size(h3700Keys),{128,52,224,184},92,
+                                            {212,124,56,40},DeviceControlStyle::ipaqH3700,0.5f,2,0};
     return style==DeviceControlStyle::ipaqH3700 ? h3700 : h3600;
 }
 // Compaq iPAQ H3800 under a 240-wide screen, 2 units per pixel, from a straight-on photo of a
