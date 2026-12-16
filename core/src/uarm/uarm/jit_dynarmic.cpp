@@ -6027,7 +6027,8 @@ static uint32_t jitPrvRun(FrondJit *j, uint32_t *regs, uint32_t &cpsr, uint32_t 
     e.AfterFill();
     if (e.fcse && (e.arm920 || e.xscaleFcse)) {
         if (stats.on) e.NoteSlotReturn(cpuGetPid(j->cpu) >> 25);
-        e.CheckHidden(cpuGetPid(j->cpu) >> 25, e.xscaleFcse);  // sets TablesMoved
+        const uint32_t slot = cpuGetPid(j->cpu) >> 25;
+        if (!e.codeHiddenAt[slot & 127].empty()) e.CheckHidden(slot, e.xscaleFcse);  // sets TablesMoved
     }
     const uint32_t g = cpuJitMapGen(e.cpu);
     bool check = g != e.mapGen;
