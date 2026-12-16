@@ -31,11 +31,15 @@ static void cpuPrvHintPoliciesClear(struct ArmCpu *cpu) {
 }
 
 static void cpuPrvHintClear(struct ArmCpu *cpu) {
-    cpuPrvHintPoliciesClear(cpu);
-    for (uint32_t i = 0; i < 1024; i++) cpu->jitHint.load[i] = ((i + 1) & 1023) << 5;
-    cpuPrvHintPagesClear(cpu);
-    for (uint32_t i = 0; i < 2048; i++) cpu->jitHint.store[i] = ((i + 1) & 2047) << 4;
-    cpuPrvJoinClear(cpu);
+    if (!cpu->hintClean) {
+        cpuPrvHintPoliciesClear(cpu);
+        for (uint32_t i = 0; i < 1024; i++) cpu->jitHint.load[i] = ((i + 1) & 1023) << 5;
+        cpuPrvHintPagesClear(cpu);
+        for (uint32_t i = 0; i < 2048; i++) cpu->jitHint.store[i] = ((i + 1) & 2047) << 4;
+        cpuPrvJoinClear(cpu);
+        cpu->hintClean = true;
+    }
+    cpu->costLastPage = ~0u;
     cpu->jitHint.pad = 0;
     cpu->jitHint.halted = 0;
     cpu->jitHint.runBase = INT64_MAX / 2;
@@ -54,6 +58,7 @@ static FORCE_INLINE void cpuPrvJoinDrop(struct ArmCpu *cpu, uint32_t block) {
 static void cpuPrvJoinNote(struct ArmCpu *cpu, cost::Core core, uint32_t block, bool queued) {
     const uint32_t i = (block >> 4) & 2047;
     const unsigned depth = cost::writeBufferDepth(core);
+    cpu->hintClean = false;
     if (queued) {
         cpu->jitHint.join[i] = block;
         cpu->jitHint.joinStart[i] = cpu->dcache.bufferStart[(cpu->dcache.bufferNext + depth - 1) & (depth - 1)];
@@ -119,6 +124,7 @@ static FORCE_INLINE bool cpuPrvLineMatches(uint32_t line, uint32_t va) {
 // Notes a resident line and, on a write-back page, its dirty halves in the JIT hints.
 static FORCE_INLINE void cpuPrvHintNote(struct ArmCpu *cpu, uint32_t va, cost::Policy p, uint32_t l) {
     const uint32_t line = va & ~31u;
+    cpu->hintClean = false;
     cpu->jitHint.load[(line >> 5) & 1023] = line;
     if (p < cost::Policy::writeBack) return;
     if (l & cost::kLineDirtyLow) cpu->jitHint.store[(line >> 4) & 2047] = line;
@@ -128,6 +134,7 @@ static FORCE_INLINE void cpuPrvHintNote(struct ArmCpu *cpu, uint32_t va, cost::P
 // Notes that the hint may take entries for va's page under policy p (cpuJitCostHintDropPage): before any line,
 // store half, join or page entry of the page goes in, from C++ or from the thunks behind a page entry.
 static FORCE_INLINE void cpuPrvHintPolicy(struct ArmCpu *cpu, uint32_t va, cost::Policy p) {
+    cpu->hintClean = false;
     uint16_t &e = cpu->hintPolicies[va >> 12];
     const uint16_t now = uint16_t(cpu->hintEpoch << 5);
     e = uint16_t(((e & ~31u) == now ? e : now) | (1u << unsigned(p)));
@@ -255,6 +262,7 @@ static FORCE_INLINE uint32_t cpuPrvBufferedStore(struct ArmCpu *cpu, cost::Core 
         const uint32_t entry = (va & ~0xfffu) | drain << 2 | uint32_t(p);
         uint32_t &slot = cpu->jitHint.page[(va >> 12) & 1023];
         if (slot != entry) {
+            cpu->hintClean = false;
             slot = entry;
             cpu->jitHint.state = &s;
             cpu->jitHint.index = cpuPrvCacheIndex(cpu);
@@ -336,6 +344,7 @@ static FORCE_INLINE void cpuPrvLitePage(struct ArmCpu *cpu, uint32_t va, cost::P
     if (!cpu->costJitHint || charge >= 1024) return;
     const uint32_t policy = p > cost::Policy::writeBack ? uint32_t(cost::Policy::writeBack) : uint32_t(p);
     uint32_t &slot = (write ? cpu->jitHint.page : cpu->jitHint.loadPage)[(va >> 12) & 1023];
+    cpu->hintClean = false;
     slot = (va & ~0xfffu) | charge << 2 | policy;
 }
 

@@ -345,6 +345,9 @@ struct ArmCpu {
     // cost::Policy; an entry of an older epoch is empty. cpuPrvHintClear bumps the epoch. Allocated with the hint.
     uint16_t *hintPolicies;
     uint16_t hintEpoch;
+    // The hint's tables and policies hold nothing since the last cpuPrvHintClear (false after the CPU's memset),
+    // so the next clear can leave them. Every C++ note clears it; the thunks only note behind a page entry C++ wrote.
+    bool hintClean;
     // The last charged access's MVA page and policy (costLastPage ~0 when none), for the drop at the fill after it.
     uint32_t costLastPage;
     uint8_t costLastPolicy;
