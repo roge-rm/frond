@@ -5968,8 +5968,8 @@ const NewtonSilkLook newtonNotePhoneLook{Rgb{58,61,63},Rgb{164,172,154},Rgb{180,
 // MessagePad 110, 120 and 130: dark grey with a green cast.
 const NewtonSilkLook newtonLindyLook{Rgb{44,50,49},Rgb{156,160,148},Rgb{174,177,166},Rgb{44,47,44},
                                      {"Names","Dates","Extras","Undo","Find","Assist"}};
-// Motorola Marco: slate grey with a blue cast.
-const NewtonSilkLook newtonMarcoLook{Rgb{60,64,72},Rgb{158,164,154},Rgb{176,181,170},Rgb{44,47,46},
+// Motorola Marco, from a photo: black case.
+const NewtonSilkLook newtonMarcoLook{Rgb{30,31,34},Rgb{158,164,154},Rgb{176,181,170},Rgb{44,47,46},
                                      {"Names","Dates","Extras","Undo","Find","Assist"}};
 
 // Icon outlines in a disc's own units, about 30 across, as a distance.
