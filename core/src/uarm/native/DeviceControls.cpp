@@ -5891,6 +5891,26 @@ void paintCasioBe300Controls(Canvas& canvas, const DeviceControlProfile& profile
     }
 }
 
+// Philips Nino 300: champagne silver body to rounded lower corners, a dark grey oval key with a
+// small raised triangle.
+void paintPhilipsNinoControls(Canvas& canvas, const DeviceControlProfile& profile, int width, DeviceKeyMask pressed) {
+    const float W=width,H=profile.height;
+    const int ox=(width-profile.width)/2;
+    canvas.paint(0,0,W,H,[](float,float) {return 1.f;},[](float,float,Rgb) {return ipaqBackground;});
+    paintChinBody(canvas,W,H,ox-60.f,ox+profile.width+40.f,float(ninoChinBottom),120,90,Rgb{200,194,182},Rgb{176,170,158},3);
+    canvas.paint(0,0,W,4,[&](float,float y) {return canvas.edge(y-1.5f)*0.85f;},[](float,float,Rgb) {return Rgb{60,58,54};});
+    const SilverKeyLook key{Rgb{40,38,36},Rgb{116,116,120},Rgb{76,76,80},Rgb{8,8,10},Rgb{222,216,204},
+                            Rgb{200,200,204},Rgb{160,160,164},1.4f,0.72f,0.15f};
+    const auto& b=profile.buttons[0];
+    SDL_Rect r=b.bounds;r.x+=ox;
+    const bool held=(pressed&deviceKeyBit(b.key))!=0;
+    paintSilverKey(canvas,r,deviceButtonCorner(profile,b),held,b.icon,1,key,false);
+    const float tx=r.x+r.w*0.5f,ty=r.y+r.h*0.5f+(held ? 0.7f : 0);
+    canvas.paint(tx-9,ty-9,tx+9,ty+9,[&](float x,float y) {
+        return canvas.edge(std::max(y-ty-4.f,(y-ty)*-0.5f+std::fabs(x-tx)*0.9f-3.5f));
+    },[&](float,float,Rgb) {return held ? key.inkHeld : key.ink;});
+}
+
 // IBM WorkPad z50: black body, charcoal keys with white print, Alt and the arrows' Fn words in
 // green; the TrackPoint's red cap and red stripes on its buttons.
 const ClamLegend z50Legends[77]={
@@ -11313,6 +11333,7 @@ void drawDeviceControls(SDL_Renderer* renderer, const DeviceControlProfile& prof
         case DeviceControlStyle::casioEm500: paintCasioPalmControls(canvas,profile,width*u,pressed,casioEm500Look);break;
         case DeviceControlStyle::casioE700: paintCasioPalmControls(canvas,profile,width*u,pressed,casioE700Look);break;
         case DeviceControlStyle::casioBe300: paintCasioBe300Controls(canvas,profile,width*u,pressed);break;
+        case DeviceControlStyle::philipsNino: paintPhilipsNinoControls(canvas,profile,width*u,pressed);break;
         case DeviceControlStyle::workPadZ50: paintWorkPadZ50Controls(canvas,profile,width*u,pressed,view);break;
         case DeviceControlStyle::casioA11:
         case DeviceControlStyle::casioA51: paintCasioA11Controls(canvas,profile,width*u,pressed,view);break;

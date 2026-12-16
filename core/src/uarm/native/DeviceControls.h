@@ -37,7 +37,7 @@ enum class DeviceControlStyle { tx, e2, zire72, m515, iiix, tg50, zodiac, ipaq21
                                 tungstenT5, lifeDrive, treo680, treo700p, treo755p, centro,
                                 tj25, tj27, tj37, aximX51v,
                                 ipaqH3600, ipaqH3700, ipaqH3800, jornada545, jornada548, jornada720, jornada728,
-                                mobilePro900, mobilePro790, workPadZ50, velo1, mobilePro450, casioA11, casioA51, mobilePro750, mobilePro880, casioE55, casioEm500, casioE700, casioBe300 };
+                                mobilePro900, mobilePro790, workPadZ50, velo1, mobilePro450, casioA11, casioA51, mobilePro750, mobilePro880, casioE55, casioEm500, casioE700, casioBe300, philipsNino };
 // Parts of a strip that can be hidden: the TG50's and h4350's keyboards and the TG50's side tab. A device with two
 // arrangements, like the Zodiac, puts its keys under the screen (below) or in panels either side of
 // it (around), and only the current arrangement's keys are shown.
@@ -1312,6 +1312,19 @@ inline const DeviceControlProfile& casioBe300Controls() {
     };
     static const DeviceControlProfile profile{480,220,keys,std::size(keys),{176,36,128,128},40,{0,0,0,0},
                                               DeviceControlStyle::casioBe300,0.5f,2,0};
+    return profile;
+}
+// Philips Nino 300 under its 240x320 screen, 2 units per pixel, from a straight-on photo: the tall
+// chin to rounded lower corners with one small oval key at the right, under the screen's right
+// edge. The speaker arch and the program keys on the left side aren't drawn. The key is keyIdHard1
+// until a board maps it.
+constexpr int ninoChinBottom=432;
+inline const DeviceControlProfile& philipsNinoControls() {
+    static const DeviceButton keys[] = {
+        {keyIdHard1, {392,22,70,50}, "Record", DeviceControlIcon::legend, 25},
+    };
+    static const DeviceControlProfile profile{480,440,keys,std::size(keys),{0,0,0,0},0,{0,0,0,0},
+                                              DeviceControlStyle::philipsNino,0.5f,2,0};
     return profile;
 }
 // IBM WorkPad z50 under the 640x480 screen, 1 unit per pixel: the lid's edge and hinge, the
@@ -2883,6 +2896,7 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         case DeviceArt::casioEm500: return casioPalmControls(DeviceControlStyle::casioEm500);
         case DeviceArt::casioE700: return casioPalmControls(DeviceControlStyle::casioE700);
         case DeviceArt::casioBe300: return casioBe300Controls();
+        case DeviceArt::philipsNino: return philipsNinoControls();
         case DeviceArt::workPadZ50: return workPadZ50Controls();
         case DeviceArt::casioA11: return casioA11Controls();
         case DeviceArt::casioA51: return casioA11Controls(DeviceControlStyle::casioA51);
