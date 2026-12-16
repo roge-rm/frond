@@ -8,6 +8,9 @@
 namespace Dynarmic {
 namespace A32 {
 
+// SendTwoWords opcode range for iWMMXt MCR instructions with two ARM operands.
+constexpr unsigned iwmmxt_accumulate_opcode_base = 16;
+
 enum class CoprocReg {
     C0,
     C1,

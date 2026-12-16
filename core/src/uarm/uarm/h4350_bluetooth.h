@@ -8,12 +8,13 @@
 
 struct PxaUart;
 
-// The BRF6100's H4 UART on the h4350. The TI script configures a virtual
-// radio here. Standard HCI commands and data use the selected controller.
-class H4350Bluetooth {
+// The TI initialization script configures the radio. Standard HCI commands
+// and data use the selected host controller.
+class TiH4Bluetooth {
 public:
-    H4350Bluetooth(PxaUart*, GetEmuTime);
-    ~H4350Bluetooth();
+    enum class Chip { brf6100, brf6150 };
+    TiH4Bluetooth(PxaUart*, GetEmuTime, Chip);
+    ~TiH4Bluetooth();
 
     void SetPower(bool on);
     void Suspend();
@@ -39,6 +40,7 @@ private:
     PxaUart* uart;
     GetEmuTime clock;
     BluetoothBackend backend;
+    const Chip chip;
     std::string socketPath, lastError;
     std::vector<uint8_t> packet;
     std::deque<uint8_t> replies;

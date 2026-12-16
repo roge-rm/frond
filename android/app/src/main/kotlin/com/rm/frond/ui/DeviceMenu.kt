@@ -24,11 +24,12 @@ fun DeviceMenu(
     detect: String? = null,
     onDetect: () -> Unit = {},
     devices: List<Device> = Device.shown,
+    disabled: List<Device> = emptyList(),
     onPick: (Device) -> Unit,
 ) {
     val context = LocalContext.current
     var group by remember { mutableStateOf<String?>(null) }
-    val groups = remember(devices) { DevicePicker.groups(devices) }
+    val groups = remember(devices, disabled) { DevicePicker.groups(devices + disabled) }
     val recent = remember(expanded, devices) { DevicePicker.recent(context, devices) }
     DropdownMenu(expanded = expanded, onDismissRequest = { group = null; onDismiss() }) {
         val open = groups.firstOrNull { it.first == group }
@@ -45,7 +46,7 @@ fun DeviceMenu(
                 leadingIcon = { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") },
                 onClick = { group = null },
             )
-            for (d in open.second) DropdownMenuItem(text = { Text(d.listLabel) }, onClick = {
+            for (d in open.second) DropdownMenuItem(text = { Text(d.listLabel) }, enabled = d !in disabled, onClick = {
                 group = null
                 onPick(d)
                 onDismiss()

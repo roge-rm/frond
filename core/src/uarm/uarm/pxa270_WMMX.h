@@ -13,7 +13,9 @@ struct Pxa270wmmx* pxa270wmmxInit(struct ArmCpu* cpu);
 // The instructions on their own, for the Fast engine; the interpreter's coprocessor entries
 // call the same code. Each returns false, changing nothing, for an encoding that is
 // undefined. op1, CRd, CRn, CRm and op2 are the CDP and MCR/MRC fields; for MCRR and MRRC
-// op is bits 7:4 and wR is CRm. TMIA (MCR op1 1) needs two core registers and isn't here.
+// op is bits 7:4 and wR is CRm. TMIA (MCR op1 1) takes both source operands.
+bool pxa270wmmxTmia(struct Pxa270wmmx* w, bool cp1, unsigned CRn, unsigned op2,
+                    uint32_t vm, uint32_t vs);
 bool pxa270wmmxCdp(struct Pxa270wmmx* w, bool cp1, unsigned op1, unsigned CRd, unsigned CRn, unsigned CRm,
                    unsigned op2);
 bool pxa270wmmxMcr(struct Pxa270wmmx* w, bool cp1, unsigned op1, unsigned CRn, unsigned CRm, unsigned op2,
@@ -37,9 +39,10 @@ bool pxa270wmmxTransfer(struct Pxa270wmmx* w, struct ArmCpu* cpu, bool cp1, bool
                         uint32_t ea, struct Pxa270wmmxFault* fault);
 
 // Whether the ARM word is a coprocessor 0 or 1 instruction the Fast engine runs: CDP, MCR,
-// MRC, MCRR, MRRC, LDC or STC, defined for iWMMXt, not a cond NV (two) form, not TMIA, MCR
-// with Rt not r15, MCRR and MRRC with two different registers other than r15, LDC and STC
-// with a base other than r15 and not the option form. Depends only on the word; the CPU's
+// MRC, MCRR, MRRC, LDC or STC, defined for iWMMXt, excluding cond NV (two) forms. MCR and
+// TMIA require core operands other than r15, and MCRR and MRRC require two different core
+// registers other than r15. LDC and STC need an address register
+// other than r15 and no option byte. Depends only on the word; the CPU's
 // CPAR is checked separately.
 bool pxa270wmmxJitValid(uint32_t word);
 

@@ -28,6 +28,7 @@ struct PxaSsp;
 struct PxaGpio;
 class Treo650BootBoard;
 class H4350Board;
+class X51vBoard;
 struct PxaAC97;
 struct PxaDma;
 struct MemoryStickController;
@@ -78,6 +79,7 @@ class SocPXA : public SocGeneric<SocPXA> {
     void ConfigureSpitzMemoryAndClocks();
     void BootSpitzKernel(bool rtcReset, bool factoryReset = false);
     void BootH4350Kernel();
+    void BootX51vKernel();
     bool ResumeH4350Kernel();
     // Starts Sharp's NAND loader the way the PROM does, for update mode. False without one.
     bool BootSpitzLoader();
@@ -108,6 +110,7 @@ class SocPXA : public SocGeneric<SocPXA> {
            std::unique_ptr<CardBacking> h4350Backing = {});
 
     void HardReset() override;
+    Buffer GetRomData() override;
 
     // A Zaurus whose NAND has Sharp's loader, maintenance zImage and INITRD.GZ: the next reset
     // starts in update mode (Sharp's Maintenance Menu). False, with nothing asked, for anything else.
@@ -117,12 +120,14 @@ class SocPXA : public SocGeneric<SocPXA> {
     uint32_t ResetCount() const { return resetCount; }
     bool SpitzUpdateModeAvailable();
 
-    bool GuestServicesSupported() const override { return !h4350Board; }
+    bool GuestServicesSupported() const override { return !h4350Board && !x51vBoard; }
     // The Treo 650 runs guest calls through its own PACE in RAM (TreoPace); the others through SocGeneric.
     bool RunToPaceSyscall(uint16_t syscall, uint64_t maxCycles, uint64_t cyclesPerSecond) override;
     bool ExecuteInjected(uint64_t maxCycles, uint64_t cyclesPerSecond) override;
     Treo650BootBoard* TreoBoard() { return treoBoard.get(); }
     H4350Board* IpaqH4350Board() { return h4350Board.get(); }
+    X51vBoard* AximX51vBoard() { return x51vBoard.get(); }
+    const X51vBoard* AximX51vBoard() const { return x51vBoard.get(); }
     PxaUart* IpaqH4350DebugUart() { return h4350Board ? ffUart : nullptr; }
     bool SetTreoMessaging(std::shared_ptr<frondRadio::MessagingRouter> router,
                           std::shared_ptr<frondRadio::MmsService> mms, std::string_view number,
@@ -179,6 +184,7 @@ class SocPXA : public SocGeneric<SocPXA> {
     bool BatterySupported() const override;
     bool SetBattery(const BatteryPower&) override;
     uint8_t H4350BacklightLevel() const;
+    uint8_t X51vBacklightLevel() const;
     bool SetH4350BatteryDoor(bool open);
     bool H4350BatteryDoorOpen() const;
     bool SetSpitzPower(unsigned batteryPercent, bool acConnected, bool batteryDoorLocked);
@@ -247,7 +253,7 @@ class SocPXA : public SocGeneric<SocPXA> {
         const auto type = GetDeviceType();
         if (type == deviceTypeTreo650) return stUart;
         return type == deviceTypeTX || deviceProfileIsE2Board5(type) ||
-               type == deviceTypeTG50 || type == deviceTypeH4350 ? ffUart : nullptr;
+               type == deviceTypeTG50 || type == deviceTypeH4350 || x51vBoard ? ffUart : nullptr;
     }
     // Pulls the connector's HotSync line low for a moment; false where there is none or a key is already being held.
     bool PressHotSync() override;
@@ -262,11 +268,13 @@ class SocPXA : public SocGeneric<SocPXA> {
     Pxa270Udc* GetUsbController() {
         const auto type = GetDeviceType();
         return type == deviceTypeTX || type == deviceTypeZire72 || type == deviceTypeTreo650 ||
-               deviceTypeIsZaurus5(type) ? udc2 : nullptr;
+               (x51vBoard || deviceTypeIsZaurus5(type)) ? udc2 : nullptr;
     }
     UsbDevicePort GetUsbPort() {
         if (GetDeviceType() == deviceTypeTX || GetDeviceType() == deviceTypeZire72 ||
             GetDeviceType() == deviceTypeTreo650) return UsbDevicePort(udc2);
+        if (x51vBoard) return UsbDevicePort(udc2,
+            [](void* context) { return static_cast<SocPXA*>(context)->UsbBoardListening(); }, this);
         if (GetDeviceType() == deviceTypeH4350) return UsbDevicePort(udc1,
             [](void* context) { return static_cast<SocPXA*>(context)->UsbTestCableAttached(); }, this);
         if(GetDeviceType()==deviceTypeZire31 || deviceProfileIsE2Board5(GetDeviceType()))return UsbDevicePort(udc1);
@@ -373,7 +381,10 @@ class SocPXA : public SocGeneric<SocPXA> {
     void DisarmInput();
     void FenceInput(bool on);
     std::unique_ptr<Treo650BootBoard> treoBoard;
+    class PcmciaAcxWifi* PcmciaWifi();
     std::unique_ptr<H4350Board> h4350Board;
+    std::unique_ptr<X51vBoard> x51vBoard;
+    std::vector<uint8_t> x51vFirmware;
     bool h4350DirectBoot{};
     frondNet::SlirpIp* treoNetwork = nullptr;
     void ApplySdWriteProtect(bool inserted);

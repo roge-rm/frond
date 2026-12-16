@@ -21,6 +21,7 @@
 #include "hplx_firmware.h"
 #include "sibo_firmware.h"
 #include "storage/Container.h"
+#include "x51v_image.h"
 
 namespace frondFirmware {
 // The devices the desktop starts. Settings and the core get the device's fixed name from
@@ -66,6 +67,18 @@ inline constexpr Device mdeDevice = static_cast<Device>(deviceTypeMicrosoftDevic
 inline bool isMde(Device device) { return device == mdeDevice; }
 inline constexpr Device ipaq210Device = static_cast<Device>(deviceTypeIpaq210);
 inline bool isIpaq210(Device device) { return device == ipaq210Device; }
+inline constexpr Device aximX51vDevice = static_cast<Device>(deviceTypeAximX51v);
+
+inline x51vImage::Status aximX51vImage(QFile& file) {
+    const auto size = file.size();
+    if (size < 4 || size > qint64(x51vImage::maxInputBytes) || !file.seek(0))
+        return x51vImage::Status::unrelated;
+    const auto header = file.peek(4);
+    if (header.size() != 4 || !x51vImage::IsCandidate(reinterpret_cast<const uint8_t*>(header.constData()), size_t(size)))
+        return x51vImage::Status::unrelated;
+    const auto bytes = file.readAll();
+    return x51vImage::Inspect(reinterpret_cast<const uint8_t*>(bytes.constData()), size_t(bytes.size()));
+}
 inline constexpr DeviceFirmwareFile5 ipaq210Update{
     "HPImage.bin", ipaq210Nand::imageBytes, ipaq210Nand::firmwareSha256, 0};
 inline bool ipaq210UpdateCandidate(QFile& file) {
@@ -155,8 +168,9 @@ inline const DeviceProfile5& profile(Device device);
 // The devices of a picker group, oldest release first; the Zodiac 2 follows the Zodiac 1 and the table order breaks any other tie.
 inline std::vector<Device> devicesInGroup(DeviceGroup5 group) {
     std::vector<Device> result;
-    for (auto device : devices)
-        if (deviceProfile5(int(device))->group == group) result.push_back(device);
+    for (const auto& p : deviceProfiles5)
+        if (p.group == group && (pickerOffers(p.deviceType) || p.support == DeviceSupport5::staged))
+            result.push_back(static_cast<Device>(p.deviceType));
     std::stable_sort(result.begin(), result.end(), [](Device a, Device b) {
         const auto &pa = *deviceProfile5(int(a)), &pb = *deviceProfile5(int(b));
         return pa.released != pb.released ? pa.released < pb.released
@@ -263,10 +277,11 @@ inline bool psionLink(Device device) { return deviceTypeIsPsionEpoc5(int(device)
 // Frond Printer on the serial port: the Psions and the HP 360LX's COM1.
 inline bool serialPrinter(Device device) { return psionLink(device) || ((isSibo(device) || isHp360lx(device)) && capabilities(device).serial); }
 inline bool headphonesSupported(Device device) {
-    return isH4350(device) || isIpaq210(device) || isZaurus(device) || isClieHhe(device) || deviceProfileHasPalmBoardInputs5(int(device));
+    return isH4350(device) || isIpaq210(device) || isZaurus(device) || isClieHhe(device) ||
+           int(device) == deviceTypeAximX51v || deviceProfileHasPalmBoardInputs5(int(device));
 }
 // Windows CE hard reset clears RAM or starts the stock clean boot.
-inline bool ceHardReset(Device device) { return installsToCard(device) || isHp360lx(device) || isMde(device); }
+inline bool ceHardReset(Device device) { return installsToCard(device) || isHp360lx(device) || isMde(device) || int(device) == deviceTypeAximX51v; }
 // The infrared phone links on the HP 360LX but its infrared dial-up isn't checked, so the choice is greyed.
 inline bool irPhoneUnchecked(Device device) { return isHp360lx(device); }
 // The device's USB is a network link (RNDIS) with no host endpoint: on or off.
@@ -274,7 +289,7 @@ inline bool usbNetwork(Device device) { return device != Device::automatic && !p
 // These cores start on Fast and need an explicit Exact override.
 inline bool coreDefaultsFast(Device device) {
     return isZaurus(device) || device == Device::zire31 || nandBootDevice(device) || deviceTypeIsPsionEpoc5(int(device)) ||
-           deviceTypeIsPsion5mxFamily5(int(device)) || int(device) == deviceTypeTreo650 || isMde(device) || isH4350(device) || isIpaq210(device) || isTungstenSlider(device) || isClieHhe(device);
+           deviceTypeIsPsion5mxFamily5(int(device)) || int(device) == deviceTypeTreo650 || isMde(device) || isH4350(device) || isIpaq210(device) || device == aximX51vDevice || isTungstenSlider(device) || isClieHhe(device);
 }
 // A 68k device has no JIT to pick and the HP 360LX always runs Exact.
 inline bool engineChoice(Device device) { return !runs68k(device) && !isHp360lx(device); }
@@ -579,6 +594,8 @@ inline bool siboLayout(Device device, QFile& rom) {
 inline Device detectDevice(const QString& norPath) {
     QFile nor(norPath);
     if (!QFileInfo(norPath).isFile() || !nor.open(QIODevice::ReadOnly)) return Device::automatic;
+    const auto axim = aximX51vImage(nor);
+    if (axim == x51vImage::Status::accepted || axim == x51vImage::Status::otherFirmware) return aximX51vDevice;
     if (const auto archive = clieArchive(nor); pickerOffers(int(archive.device))) return archive.device;
     if (pickerOffers(deviceTypeIpaq210) && ipaq210UpdateCandidate(nor)) return ipaq210Device;
     if (mdeImage(nor) || !mdeOtherImage(nor).isEmpty()) return mdeDevice;
@@ -636,6 +653,21 @@ inline QString validateFiles(Device chosen, const QString& norPicked, const QStr
                  : nandBootDevice(chosen) ? QStringLiteral("Choose a readable Palm Z22 NAND image.")
                  : isIpaq210(chosen) ? QStringLiteral("Choose HPImage.bin for the HP iPAQ 210.")
                                       : QStringLiteral("Choose a readable firmware file.");
+    const auto axim = aximX51vImage(nor);
+    if (chosen == aximX51vDevice || axim == x51vImage::Status::accepted ||
+        axim == x51vImage::Status::otherFirmware || axim == x51vImage::Status::updater) {
+        if (axim == x51vImage::Status::updater)
+            return QString::fromUtf8(x51vImage::Error(axim));
+        if (chosen != Device::automatic && chosen != aximX51vDevice)
+            return QStringLiteral("This firmware is for the Dell Axim X51v.");
+        if (axim == x51vImage::Status::otherFirmware && !(anyFirmware && (!unsupported || unsupported->tolerate())))
+            return QStringLiteral("This Axim X51v image needs Allow unsupported ROMs in Settings.");
+        if (axim != x51vImage::Status::accepted && axim != x51vImage::Status::otherFirmware)
+            return QString::fromUtf8(x51vImage::Error(axim));
+        if (!nandPath.isEmpty()) return QStringLiteral("The Dell Axim X51v takes one firmware image.");
+        if (resolved) *resolved = aximX51vDevice;
+        return {};
+    }
     const auto clie = clieArchive(nor);
     if (isClieHhe(chosen) || clie.device != Device::automatic) {
         if (clie.device == Device::automatic)

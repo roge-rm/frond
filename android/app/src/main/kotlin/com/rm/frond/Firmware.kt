@@ -55,9 +55,10 @@ object Firmware {
         // The import and native runner both hash the iPAQ update. Checking readiness just reads the header.
         if (device.ipaq210) return ipaq210Update(primary)
         if (device.clieHhe) return clieHheZip(primary)
+        if (device.aximX51v) return x51vStoredImage(primary)
         val nand = secondary.takeIf { !device.singleNand && it.isFile }
         return primary.isFile && (!device.hasSecondaryNand || !device.nandRequired || nand != null) &&
-            check(device, primary, nand, unsupported = Unsupported(anyFirmware)) == null
+            check(device, primary, nand, unsupported = Unsupported(anyFirmware), stored = true) == null
     }
 
     // A firmware file Frond takes only as it is, by size and SHA-256 (core/src/common/device_profile5.h).
@@ -81,14 +82,34 @@ object Firmware {
 
     private val RAR_MAGIC = byteArrayOf(0x52, 0x61, 0x72, 0x21, 0x1a, 7)
 
-    private fun startsWith(file: File, prefix: ByteArray): Boolean = try {
+    private fun startsWith(file: File, prefix: ByteArray, offset: Long = 0): Boolean = try {
         RandomAccessFile(file, "r").use {
+            it.seek(offset)
             val bytes = ByteArray(prefix.size)
             it.readFully(bytes)
             bytes.contentEquals(prefix)
         }
     } catch (_: IOException) {
         false
+    }
+
+    private const val X51V_DISK_BYTES = 40L shl 20
+    private val X51V_DISK_MAGIC = "MSFLSH50".encodeToByteArray()
+    private const val X51V_MAX_IMAGE_BYTES = 48L shl 20
+    private const val X51V_CHOOSE = "Choose a full Dell Axim X51v disk image (.nb0 or ZIP)."
+    private const val X51V_UPDATER = "Use the Axim X51v SD flash image (.nb0 or ZIP) or a full FrondCeDump image."
+    private const val X51V_OTHER = "This Axim X51v image needs Allow unsupported ROMs in Settings."
+
+    // Import and native start validate the image. Readiness only reads the stored header.
+    private fun x51vStoredImage(file: File): Boolean =
+        (file.length() == X51V_DISK_BYTES && startsWith(file, X51V_DISK_MAGIC, 512)) ||
+            (file.length() in 4..X51V_MAX_IMAGE_BYTES && startsWith(file, ZIP_MAGIC))
+
+    private fun x51vStatus(file: File): X51vFirmwareNative.Status = when {
+        file.length() in 4..X51V_MAX_IMAGE_BYTES &&
+            (file.length() >= (32L shl 20) || startsWith(file, ZIP_MAGIC)) ->
+            X51vFirmwareNative.inspect(file)
+        else -> X51vFirmwareNative.Status.UNRELATED
     }
 
     private fun ipaq210Update(file: File): Boolean =
@@ -354,6 +375,8 @@ object Firmware {
     } else H4350FirmwareNative.imageError(image.path).takeIf { it.isNotEmpty() }
 
     fun detect(nor: File): Device? {
+        if (x51vStatus(nor) in setOf(X51vFirmwareNative.Status.ACCEPTED, X51vFirmwareNative.Status.OTHER_FIRMWARE))
+            return Device.byId("dell-axim-x51v")
         if (ipaq210Update(nor)) return Device.byId("hp-ipaq-210")
         clieHheImage(nor)?.let { return it.device }
         if (DeviceEmulator.identify(nor, other = true) != null) return Device.byId(DeviceEmulator.ID)
@@ -811,6 +834,7 @@ object Firmware {
     internal fun pickLimit(device: Device?, anyFirmware: Boolean = false) =
         when {
             device?.ipaq210 == true -> IPAQ210_IMAGE.bytes
+            device?.aximX51v == true -> X51V_MAX_IMAGE_BYTES
             device?.clieHhe == true -> CLIE_HHE_MAX_ARCHIVE
             device?.rx1950 == true -> RX1950_NBF_MAX
             device == null || device.deviceEmulator -> DeviceEmulator.MAX_IMAGE_BYTES
@@ -820,6 +844,7 @@ object Firmware {
     // The message for a picked file over pickLimit: the rx1950's NOR is CEBL.nbf, other devices can't be told.
     internal fun tooBig(device: Device?, anyFirmware: Boolean = false) =
         if (device?.ipaq210 == true) IPAQ210_CHOOSE
+        else if (device?.aximX51v == true) X51V_CHOOSE
         else if (device?.clieHhe == true) CLIE_HHE_CHOOSE
         else if (device?.rx1950 == true && anyFirmware) RX1950_ANY_SIZE
         else if (device?.rx1950 == true) "The NOR image must be CEBL.nbf from HP's WM5 ROM 1.01.00 ENG."
@@ -850,6 +875,22 @@ object Firmware {
                         }
                         o.write(buffer, 0, n)
                     }
+                }
+            }
+            when (x51vStatus(to)) {
+                X51vFirmwareNative.Status.ACCEPTED -> return null
+                X51vFirmwareNative.Status.OTHER_FIRMWARE -> {
+                    if (anyFirmware) return null
+                    to.delete()
+                    return X51V_OTHER
+                }
+                X51vFirmwareNative.Status.UPDATER -> {
+                    to.delete()
+                    return X51V_UPDATER
+                }
+                else -> if (device?.aximX51v == true) {
+                    to.delete()
+                    return X51V_CHOOSE
                 }
             }
             if (device?.ipaq210 == true && startsWith(to, RAR_MAGIC)) {
@@ -892,7 +933,18 @@ object Firmware {
 
     // The same checks as desktop/FirmwareInput.h: the header names this device and the sizes fit.
     // Returns a message to show, or null when the files are fine. nand is null when none was chosen.
-    fun check(device: Device, nor: File, nand: File?, anyFirmware: Boolean = false, unsupported: Unsupported? = null): String? {
+    fun check(device: Device, nor: File, nand: File?, anyFirmware: Boolean = false,
+              unsupported: Unsupported? = null, stored: Boolean = false): String? {
+        val axim = if (stored) X51vFirmwareNative.Status.UNRELATED else x51vStatus(nor)
+        val aximDisk = axim == X51vFirmwareNative.Status.ACCEPTED || axim == X51vFirmwareNative.Status.OTHER_FIRMWARE
+        if (device.aximX51v || aximDisk || axim == X51vFirmwareNative.Status.UPDATER) return when {
+            axim == X51vFirmwareNative.Status.UPDATER -> X51V_UPDATER
+            !device.aximX51v -> "This firmware is for the Dell Axim X51v."
+            !aximDisk -> X51V_CHOOSE
+            nand != null -> "The Dell Axim X51v takes one firmware image."
+            axim == X51vFirmwareNative.Status.OTHER_FIRMWARE && unsupported?.tolerate() != true -> X51V_OTHER
+            else -> null
+        }
         val clieImage = clieHheImage(nor)
         if (device.clieHhe || clieImage != null) return when {
             clieImage == null -> CLIE_HHE_CHOOSE

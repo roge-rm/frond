@@ -395,6 +395,9 @@ struct UserConfig {
     /// a word offset, in the address and the base writeback (iWMMXt's coprocessor 0).
     std::uint16_t coprocessor_unscaled_offsets = 0;
 
+    /// Frond: iWMMXt TMIA forms send two core registers to the coprocessor.
+    bool iwmmxt_multiply_accumulate = false;
+
     /// Frond: when set, MRS SPSR, MSR SPSR and MSR CPSR writes to anything but the flags
     /// are sent to this coprocessor slot, for a privileged guest. MRS Rd, SPSR is
     /// GetOneWord (opc1 0). MSR is SendTwoWords with the value and the field mask, opc 0

@@ -19,7 +19,7 @@ constexpr uint32_t attributeBase = 0x28000000;
 constexpr uint32_t commonBase = 0x2c000000;
 constexpr uint32_t windowSize = 0x04000000;
 // pcmcia.dll tests this pin for READY and then arms its falling edge for IREQ.
-constexpr unsigned readyPin = 11;
+constexpr unsigned h4350ReadyPin = 11, x51vIrqPin = 107;
 constexpr uint32_t optionAddress = 0x200;
 // The original EEPROM is unavailable. WinCE's CIS checksum is EE1D for this
 // tuple set, which matches the ROM's Texas_Instruments-ACX100-EE1D driver key.
@@ -37,10 +37,12 @@ constexpr uint8_t cis[] = {
 constexpr uint32_t maxStateBytes = 1u << 20;
 }
 
-H4350Wifi::H4350Wifi() = default;
-H4350Wifi::~H4350Wifi() = default;
+PcmciaAcxWifi::PcmciaAcxWifi(Board board) : board(board) {}
 
-bool H4350Wifi::Attach(ArmMem* mem, PxaGpio* pins, SoC& machine, Reschedule schedule) {
+const char* PcmciaAcxWifi::Name() const { return board == Board::x51v ? "X51v" : "h4350"; }
+PcmciaAcxWifi::~PcmciaAcxWifi() = default;
+
+bool PcmciaAcxWifi::Attach(ArmMem* mem, PxaGpio* pins, SoC& machine, Reschedule schedule) {
     gpio = pins;
     soc = &machine;
     reschedule = schedule;
@@ -49,7 +51,7 @@ bool H4350Wifi::Attach(ArmMem* mem, PxaGpio* pins, SoC& machine, Reschedule sche
         const bool associated = ap.associated();
         ap.stationFrame(data, size, channel, now);
         if (chip.trace && associated != ap.associated())
-            std::fprintf(stderr, "h4350 WLAN associated=%d\n", ap.associated());
+            std::fprintf(stderr, "%s WLAN associated=%d\n", Name(), ap.associated());
     };
     chip.airTuned = [this](unsigned channel, uint64_t now) { if (apEnabled) ap.tuned(channel, now); };
     ap.toStation = [this](const uint8_t* data, size_t size, unsigned channel, uint64_t now) {
@@ -64,13 +66,13 @@ bool H4350Wifi::Attach(ArmMem* mem, PxaGpio* pins, SoC& machine, Reschedule sche
     };
     if (const char* trace = std::getenv("FROND_ACX_TRACE"); trace && *trace != '0') {
         traceBus = *trace >= '2';
-        chip.trace = [](const auto& line) { std::fprintf(stderr, "h4350 ACX100 %s\n", line.c_str()); };
+        chip.trace = [this](const auto& line) { std::fprintf(stderr, "%s ACX100 %s\n", Name(), line.c_str()); };
     }
     return memRegionAdd(mem, ioBase, windowSize, Access, this) &&
            memRegionAdd(mem, attributeBase, 2 * windowSize, Access, this);
 }
 
-void H4350Wifi::DropHost() {
+void PcmciaAcxWifi::DropHost() {
     if (soc->networkSimulation.Frozen()) {
         hostDropPending = bool(router);
         return;
@@ -80,11 +82,11 @@ void H4350Wifi::DropHost() {
     hostDropPending = false;
 }
 
-std::function<void()> H4350Wifi::CaptureHostState() {
+std::function<void()> PcmciaAcxWifi::CaptureHostState() {
     return [this, pending = hostDropPending] { hostDropPending = pending; };
 }
 
-void H4350Wifi::SyncNetworkMode() {
+void PcmciaAcxWifi::SyncNetworkMode() {
     const bool enabled = soc->networkSimulation.GetMode() == NetworkSimulation::wireless;
     if (enabled != apEnabled) {
         apEnabled = enabled;
@@ -98,34 +100,35 @@ void H4350Wifi::SyncNetworkMode() {
         reschedule.rescheduleCb(reschedule.ctx, RESCHEDULE_TASK_DEVICE_TIER0);
 }
 
-void H4350Wifi::ResetCard() {
+void PcmciaAcxWifi::ResetCard() {
     chip.reset();
     ap.reset();
     DropHost();
 }
 
-void H4350Wifi::Reset() {
+void PcmciaAcxWifi::Reset() {
     powered = resetHeld = false;
     option = 0;
     ResetCard();
     UpdatePins();
 }
 
-void H4350Wifi::SetLines(bool power, bool reset) {
+void PcmciaAcxWifi::SetLines(bool power, bool reset) {
     if (powered == power && resetHeld == reset) return;
     powered = power;
     resetHeld = reset;
     option = 0;
     ResetCard();
     UpdatePins();
-    if (chip.trace) std::fprintf(stderr, "h4350 WLAN power=%d reset=%d\n", power, reset);
+    if (chip.trace) std::fprintf(stderr, "%s WLAN power=%d reset=%d\n", Name(), power, reset);
 }
 
-void H4350Wifi::UpdatePins() {
-    pxaGpioSetState(gpio, readyPin, Live() && !chip.irq());
+void PcmciaAcxWifi::UpdatePins() {
+    const auto pin = board == Board::x51v ? x51vIrqPin : h4350ReadyPin;
+    pxaGpioSetState(gpio, pin, Live() && !chip.irq());
 }
 
-void H4350Wifi::Service(uint64_t now) {
+void PcmciaAcxWifi::Service(uint64_t now) {
     if (!Live()) return;
     chip.advance(now);
     if (apEnabled && router && now >= pollAt && !hostDropPending &&
@@ -140,15 +143,15 @@ void H4350Wifi::Service(uint64_t now) {
     UpdatePins();
 }
 
-uint64_t H4350Wifi::NextEvent() const {
+uint64_t PcmciaAcxWifi::NextEvent() const {
     if (!Live()) return UINT64_MAX;
     if (!apEnabled) return chip.nextEvent();
     const uint64_t poll = soc->networkSimulation.Frozen() || hostDropPending ? UINT64_MAX : pollAt;
     return std::min({poll, chip.nextEvent(), ap.nextEvent(chip.listening() == WifiAccessPoint::apChannel)});
 }
 
-bool H4350Wifi::Access(void* context, uint32_t address, uint_fast8_t size, bool write, void* data) {
-    auto& self = *static_cast<H4350Wifi*>(context);
+bool PcmciaAcxWifi::Access(void* context, uint32_t address, uint_fast8_t size, bool write, void* data) {
+    auto& self = *static_cast<PcmciaAcxWifi*>(context);
     if (size != 1 && size != 2 && size != 4) return false;
     const uint32_t offset = address & (windowSize - 1);
     const uint64_t now = self.soc->GetTime();
@@ -181,11 +184,11 @@ bool H4350Wifi::Access(void* context, uint32_t address, uint_fast8_t size, bool 
 
     if (!write) std::memcpy(data, &value, size);
     if (self.traceBus && (offset & ~3u) != 0x18)
-        std::fprintf(stderr, "h4350 WLAN %c%u %08x %08x\n", write ? 'W' : 'R', unsigned(size), address, value);
+        std::fprintf(stderr, "%s WLAN %c%u %08x %08x\n", self.Name(), write ? 'W' : 'R', unsigned(size), address, value);
     return true;
 }
 
-template <typename H> void H4350Wifi::Save(H& helper) {
+template <typename H> void PcmciaAcxWifi::Save(H& helper) {
     std::vector<uint8_t> bytes;
     if (powered) {
         StateWriter archive(bytes);
@@ -197,7 +200,7 @@ template <typename H> void H4350Wifi::Save(H& helper) {
     if (!bytes.empty()) helper.DoBuffer(bytes.data(), bytes.size());
 }
 
-template <typename H> bool H4350Wifi::Load(H& helper, bool present, bool power, bool reset) {
+template <typename H> bool PcmciaAcxWifi::Load(H& helper, bool present, bool power, bool reset) {
     powered = power;
     resetHeld = reset;
     option = 0;
@@ -223,6 +226,6 @@ template <typename H> bool H4350Wifi::Load(H& helper, bool present, bool power, 
     return true;
 }
 
-template void H4350Wifi::Save(SaveChunkHelper<Chunk>&);
-template void H4350Wifi::Save(SaveChunkHelper<ChunkProbe>&);
-template bool H4350Wifi::Load(LoadChunkHelper<Chunk>&, bool, bool, bool);
+template void PcmciaAcxWifi::Save(SaveChunkHelper<Chunk>&);
+template void PcmciaAcxWifi::Save(SaveChunkHelper<ChunkProbe>&);
+template bool PcmciaAcxWifi::Load(LoadChunkHelper<Chunk>&, bool, bool, bool);

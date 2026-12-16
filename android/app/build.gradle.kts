@@ -318,6 +318,7 @@ val buildHostStorage = tasks.register<Exec>("buildHostStorage") {
     val tungstenRomJni = File(projectDir, "src/main/cpp/TungstenRomJni.cpp")
     val treoMessagingJni = File(projectDir, "src/main/cpp/TreoMessagingJni.cpp")
     val h4350Jni = File(projectDir, "src/main/cpp/H4350FirmwareJni.cpp")
+    val x51vJni = File(projectDir, "src/main/cpp/X51vFirmwareJni.cpp")
     val clieJni = File(projectDir, "src/main/cpp/ClieHheFirmwareJni.cpp")
     val common = File(coreSource, "src/common")
     val uarm = File(coreSource, "src/uarm/uarm")
@@ -335,6 +336,7 @@ val buildHostStorage = tasks.register<Exec>("buildHostStorage") {
     inputs.file(File(common, "tungsten_import.h"))
     inputs.file(File(common, "plp/PlpLink.h"))
     inputs.file(h4350Jni)
+    inputs.files(x51vJni, File(common, "x51v_image.h"), File(common, "x51v_image.cpp"))
     inputs.file(clieJni)
     inputs.files(clieSources)
     inputs.files(listOf("clie_hhe_import.h", "ZipfileWalker.h", "sync/PalmDb.h", "sync/Sha256.h").map { File(common, it) })
@@ -362,7 +364,7 @@ val buildHostStorage = tasks.register<Exec>("buildHostStorage") {
         "-I\"$jdk/include\" -I\"$jdk/include/linux\" -I\"$common\" -I\"$uarm\" " +
         "\"$jni\" \"$zaurusJni\" \"$h4350Jni\" \"$zaurusNand\" $zaurusSources " +
         "-I\"$common/sync/vendor/arduinojson\" \"$treoMessagingJni\" \"$tungstenRomJni\" " +
-        "\"$clieJni\" " + (messagingSources + clieSources).joinToString(" ") { "\"$it\"" } + " " +
+        "\"$clieJni\" \"$x51vJni\" \"$common/x51v_image.cpp\" " + (messagingSources + clieSources).joinToString(" ") { "\"$it\"" } + " " +
         "\"$hostStorage/miniz.o\" \"$hostStorage/zip.o\" \"$hostStorage/sqlite.o\" -lz -ldl -pthread " +
         "-o \"$hostStorage/libfrondcard.so\"")
 }

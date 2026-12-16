@@ -319,23 +319,35 @@ void EmitMemoryAccessChecks(oaknut::CodeGenerator& code, EmitContext& ctx, oaknu
         };
         if (mva) key_into(Wscratch2, Wscratch2);
         code.LDR(Xscratch1, Xstate, offsetof(A32JitState, frond_cost_hint));
-        oaknut::Label left;
         code.LDR(Wscratch0, Xscratch1, 3072 * 4);
         code.CMP(Xticks, Xscratch0);
-        code.B(GT, left);
-        code.LDR(Wscratch0, Xscratch1, 12296);
-        code.CBZ(Wscratch0, *fallback);
-        code.l(left);
+        if (mva) {
+            const SharedLabel check = GenSharedLabel(), resume = GenSharedLabel();
+            code.B(LE, *check);
+            code.l(*resume);
+            ctx.deferred_emits.emplace_back([&code, check, resume, fallback] {
+                code.l(*check);
+                code.LDR(Wscratch0, Xscratch1, 12296);
+                code.CBZ(Wscratch0, *fallback);
+                code.B(*resume);
+            });
+        } else {
+            oaknut::Label left;
+            code.B(GT, left);
+            code.LDR(Wscratch0, Xscratch1, 12296);
+            code.CBZ(Wscratch0, *fallback);
+            code.l(left);
+        }
         if constexpr (write) {
             // A store: a dirty half (store) or a write buffer entry it joins (join, joinStart[i] at or after
             // its clock runBase - Xticks + pending, with Xticks at most budget). Xscratch2 is free here.
             // One that does neither goes to the store thunk (EmitFrondStoreThunk) when there is one, and to
             // the callbacks when that leaves it.
             const SharedLabel hit = GenSharedLabel();
-            oaknut::Label* miss = &*fallback;
+            SharedLabel miss = fallback;
             if (ctx.conf.frond_store_thunk && bitsize <= 32) {
                 const SharedLabel thunk_entry = GenSharedLabel();
-                miss = &*thunk_entry;
+                miss = thunk_entry;
                 // The thunk takes the block's guard above the cycles through the store (EmitFrondStoreThunk).
                 const u64 through = ctx.frond_through | u64(ctx.frond_guard) << 32;
                 ctx.deferred_emits.emplace_back([&code, &ctx, Xaddr, fallback, hit, thunk_entry, through, mva, key_into] {
@@ -347,6 +359,7 @@ void EmitMemoryAccessChecks(oaknut::CodeGenerator& code, EmitContext& ctx, oaknu
                     code.MOV(Xscratch1, through);
                     EmitRelocation(code, ctx, LinkTarget::FrondStoreThunk);
                     code.CBNZ(Wscratch0, *fallback);
+                    if (mva) key_into(Wscratch2, Wscratch2);
                     code.B(*hit);
                     ctx.ebi.frond_stub_bytes += static_cast<size_t>(code.offset() - before);
                 });
@@ -356,30 +369,45 @@ void EmitMemoryAccessChecks(oaknut::CodeGenerator& code, EmitContext& ctx, oaknu
             code.LDR(Wscratch0, Xscratch1, Xscratch0, LSL, 2);
             code.EOR(Wscratch0, Wscratch0, Wkey);
             code.CMP(Wscratch0, 15);
-            code.B(LS, *hit);
-            code.UBFX(Wscratch0, Xaddr.toW(), 4, 11);
-            code.ADD(Wscratch0, Wscratch0, 12320 / 4);
-            code.LDR(Wscratch0, Xscratch1, Xscratch0, LSL, 2);
-            code.EOR(Wscratch0, Wscratch0, Wkey);
-            code.CMP(Wscratch0, 15);
-            code.B(HI, *miss);
-            code.UBFX(Wscratch0, Xaddr.toW(), 4, 11);
-            code.ADD(Wscratch0, Wscratch0, 20512 / 8);
-            code.LDR(Xscratch0, Xscratch1, Xscratch0, LSL, 3);
-            code.ADD(Xscratch0, Xscratch0, Xticks);
-            code.LDR(Xscratch2, Xscratch1, 12288);
-            code.SUB(Xscratch0, Xscratch0, Xscratch2);
-            // The store's clock counts this block's cycles through its instruction, as the interpreter's does.
-            if (ctx.frond_through) {
-                code.MOV(Xscratch2, ctx.frond_through);
+            const auto through = ctx.frond_through;
+            const auto join = [&code, Xaddr, Wkey, through, miss, fallback] {
+                code.UBFX(Wscratch0, Xaddr.toW(), 4, 11);
+                code.ADD(Wscratch0, Wscratch0, 12320 / 4);
+                code.LDR(Wscratch0, Xscratch1, Xscratch0, LSL, 2);
+                code.EOR(Wscratch0, Wscratch0, Wkey);
+                code.CMP(Wscratch0, 15);
+                code.B(HI, *miss);
+                code.UBFX(Wscratch0, Xaddr.toW(), 4, 11);
+                code.ADD(Wscratch0, Wscratch0, 20512 / 8);
+                code.LDR(Xscratch0, Xscratch1, Xscratch0, LSL, 3);
+                code.ADD(Xscratch0, Xscratch0, Xticks);
+                code.LDR(Xscratch2, Xscratch1, 12288);
                 code.SUB(Xscratch0, Xscratch0, Xscratch2);
+                // The store's clock counts this block's cycles through its instruction, as the interpreter's does.
+                if (through) {
+                    code.MOV(Xscratch2, through);
+                    code.SUB(Xscratch0, Xscratch0, Xscratch2);
+                }
+                code.LDR(Xscratch2, Xscratch1, 12304);
+                code.CMP(Xscratch0, Xscratch2);
+                code.B(LT, *miss);
+                code.LDR(Xscratch2, Xscratch1, 12312);
+                code.CMP(Xticks, Xscratch2);
+                code.B(GT, *fallback);
+            };
+            if (mva) {
+                const SharedLabel check = GenSharedLabel();
+                code.B(HI, *check);
+                ctx.deferred_emits.emplace_back([&code, check, hit, join, key_into] {
+                    code.l(*check);
+                    join();
+                    key_into(Wscratch2, Wscratch2);
+                    code.B(*hit);
+                });
+            } else {
+                code.B(LS, *hit);
+                join();
             }
-            code.LDR(Xscratch2, Xscratch1, 12304);
-            code.CMP(Xscratch0, Xscratch2);
-            code.B(LT, *miss);
-            code.LDR(Xscratch2, Xscratch1, 12312);
-            code.CMP(Xticks, Xscratch2);
-            code.B(GT, *fallback);
             code.l(*hit);
         } else {
             // With the lite cost model a load whose entry misses goes to the load thunk (EmitFrondLoadThunk)
@@ -399,6 +427,7 @@ void EmitMemoryAccessChecks(oaknut::CodeGenerator& code, EmitContext& ctx, oaknu
                     code.MOV(Xscratch1, guard);
                     EmitRelocation(code, ctx, LinkTarget::FrondLoadThunk);
                     code.CBNZ(Wscratch0, *fallback);
+                    if (mva) key_into(Wscratch2, Wscratch2);
                     code.B(*hit);
                     ctx.ebi.frond_stub_bytes += static_cast<size_t>(code.offset() - before);
                 });
@@ -466,10 +495,15 @@ std::pair<oaknut::XReg, oaknut::XReg> InlinePageTableEmitVAddrLookup(oaknut::Cod
             // Below 32 MiB the tables are kept by MVA (A32::UserConfig::frond_fcse_mva), and their entries are
             // the host page less the MVA page.
             ASSERT(!ctx.conf.frond_split_write_table);
-            code.LDR(Wscratch1, Xstate, *ctx.conf.frond_fcse_pid_offset);
-            code.TST(Xaddr.toW(), 0xfe000000);
-            code.CSEL(Wscratch1, Wscratch1, WZR, EQ);
-            code.ORR(Wscratch1, Wscratch1, Xaddr.toW());
+            if (FrondHintOn(ctx)) {
+                // The hint leaves the MVA in Wscratch2. The store word mask needs that register.
+                code.MOV(Wscratch1, Wscratch2);
+            } else {
+                code.LDR(Wscratch1, Xstate, *ctx.conf.frond_fcse_pid_offset);
+                code.TST(Xaddr.toW(), 0xfe000000);
+                code.CSEL(Wscratch1, Wscratch1, WZR, EQ);
+                code.ORR(Wscratch1, Wscratch1, Xaddr.toW());
+            }
             code.UBFX(Xscratch0, Xscratch1, page_bits, valid_page_index_bits);
             code.LDR(Xscratch0, table, Xscratch0, LSL, 3);
             missing(Wscratch1);

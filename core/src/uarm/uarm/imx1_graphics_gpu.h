@@ -14,6 +14,53 @@
 #include <vector>
 #include "imx1_graphics_memory.h"
 
+struct GraphicsRgb565Tiles {
+    static constexpr unsigned rowWidth = 256;
+    using Record = std::array<uint32_t, 4>;
+    std::vector<Record> records;
+    virtual ~GraphicsRgb565Tiles() = default;
+    virtual void DrawOnCpu(uint8_t* memory) const = 0;
+};
+
+struct GraphicsRgb565Triangles {
+    static constexpr unsigned limit = 8;
+    // The three integer pixel positions, packed RGB565 colour and padding.
+    using Triangle = std::array<int32_t, 8>;
+    uint32_t base{}, pitch{}, width{}, height{};
+    std::vector<Triangle> triangles;
+    std::shared_ptr<const GraphicsRgb565Tiles> tiles{};
+    uint32_t end() const { return base + (height - 1) * pitch + width * 2; }
+
+    static int32_t Edge(int32_t ax, int32_t ay, int32_t bx, int32_t by, int32_t x, int32_t y) {
+        return (bx - ax) * (y - ay) - (by - ay) * (x - ax);
+    }
+
+    void DrawOnCpu(uint8_t* memory) const {
+        if (tiles) return tiles->DrawOnCpu(memory);
+        const auto covered = [](int32_t ax, int32_t ay, int32_t bx, int32_t by, int32_t x, int32_t y) {
+            const auto edge = Edge(ax * 2, ay * 2, bx * 2, by * 2, x, y);
+            return edge > 0 || (edge == 0 && (by < ay || (ay == by && ax < bx)));
+        };
+        for (const auto& triangle : triangles) {
+            const auto [ax, ay, bx, by, cx, cy, rgb, pad] = triangle;
+            const auto left = std::max(0, std::min({ax, bx, cx}));
+            const auto top = std::max(0, std::min({ay, by, cy}));
+            const auto right = std::min(int32_t(width), std::max({ax, bx, cx}));
+            const auto bottom = std::min(int32_t(height), std::max({ay, by, cy}));
+            for (int32_t y = top; y < bottom; ++y) {
+                for (int32_t x = left; x < right; ++x) {
+                    const int32_t cx2 = x * 2 + 1, cy2 = y * 2 + 1;
+                    if (!covered(ax, ay, bx, by, cx2, cy2) || !covered(bx, by, cx, cy, cx2, cy2) ||
+                        !covered(cx, cy, ax, ay, cx2, cy2)) continue;
+                    auto* pixel = memory + base + y * pitch + x * 2;
+                    pixel[0] = uint8_t(rgb);
+                    pixel[1] = uint8_t(rgb >> 8);
+                }
+            }
+        }
+    }
+};
+
 // A host GPU that keeps a copy of both graphics memory banks and draws engine fills on it. Each bank is a texture
 // of 16-bit texels, 2048 wide, so one texture row is one 4 KB page. Commands run in order on the backend's own
 // thread and each gets a number, counting up from 1. After each batch of commands the backend reads the pages it
@@ -23,6 +70,7 @@ class Imx1GraphicsGpuBackend {
     static constexpr uint32_t rowTexels = 2048, pageBytes = 4096;
     using Bytes = std::shared_ptr<const std::vector<uint8_t>>;
     using Pixels = std::shared_ptr<const std::vector<uint16_t>>;
+    using Triangles = std::shared_ptr<const GraphicsRgb565Triangles>;
     struct Stats {
         // Written by the backend's thread and read by others, so atomic (relaxed).
         std::atomic<uint64_t> batches{0}, readbacks{0}, readbackBytes{0};
@@ -38,6 +86,9 @@ class Imx1GraphicsGpuBackend {
     virtual uint64_t upload(unsigned bank, uint32_t firstPage, uint32_t pages, Bytes data) = 0;
     // A fill, with its inline pixels if it has any. It changes the pages from firstPage.
     virtual uint64_t fill(const Imx1GpuFill& fill, Pixels pixels, uint32_t firstPage, uint32_t pages) = 0;
+    virtual bool supportsTriangles() const { return false; }
+    virtual bool supportsTiles() const { return false; }
+    virtual uint64_t triangles(Triangles, uint32_t, uint32_t) { return 0; }
     // Writes CPU bytes into pages whole pages of bank from firstPage: data holds the pages' bytes, then a byte for
     // each that is nonzero where the byte is to be written.
     virtual uint64_t patch(unsigned bank, uint32_t firstPage, uint32_t pages, Bytes data) = 0;
@@ -86,7 +137,8 @@ class Imx1GraphicsGpu final : public Imx1GraphicsResidency {
         // Backend failures recovered from, and the commands run again on the CPU for them.
         uint64_t recoveries = 0, replayed = 0;
     };
-    Imx1GraphicsGpu(std::unique_ptr<Imx1GraphicsGpuBackend> gpu, bool differential) : backend(std::move(gpu)) {
+    Imx1GraphicsGpu(std::unique_ptr<Imx1GraphicsGpuBackend> gpu, bool differential, const char* name = "zodiac gpu")
+        : backend(std::move(gpu)), label(name) {
         mirror = differential;
     }
     ~Imx1GraphicsGpu() override {
@@ -97,15 +149,16 @@ class Imx1GraphicsGpu final : public Imx1GraphicsResidency {
     Imx1GraphicsGpu(const Imx1GraphicsGpu&) = delete;
     Imx1GraphicsGpu& operator=(const Imx1GraphicsGpu&) = delete;
     const std::string& renderer() const { return backend->renderer(); }
+    bool healthy() const { return !lost && backend->healthy(); }
     const Stats& statistics() const { return stats; }
     Imx1GraphicsGpuBackend& gpuBackend() { return *backend; }
     Imx1GraphicsMemory* attachedMemory() const { return memory; }
     void report(FILE* out) const {
-        std::fprintf(out, "zodiac gpu: %s, %" PRIu64 " fills (solid %" PRIu64 ", inline %" PRIu64 ", copy %" PRIu64
+        std::fprintf(out, "%s: %s, %" PRIu64 " fills (solid %" PRIu64 ", inline %" PRIu64 ", copy %" PRIu64
                      ", keyed %" PRIu64 ", doubled %" PRIu64 ", invert %" PRIu64 ", a4 %" PRIu64 "), uploads %" PRIu64
                      " (%" PRIu64 " pages), patches %" PRIu64 " (%" PRIu64 " pages), downloads %" PRIu64 " (%" PRIu64
                      " pages, %" PRIu64 " waits, %.1f ms waiting, %.1f ms in calls)",
-                     backend->renderer().c_str(), stats.fills, stats.solid, stats.inlinePixels, stats.copies,
+                     label, backend->renderer().c_str(), stats.fills, stats.solid, stats.inlinePixels, stats.copies,
                      stats.keyed, stats.doubled, stats.inverts, stats.a4, stats.uploads, stats.uploadPages,
                      stats.patches, stats.patchPages, stats.downloads, stats.downloadPages, stats.waits,
                      stats.waitNs / 1e6, stats.callNs / 1e6);
@@ -127,10 +180,36 @@ class Imx1GraphicsGpu final : public Imx1GraphicsResidency {
     void attach(Imx1GraphicsMemory* graphics) {
         detach();
         memory = graphics;
+        initializeBanks();
+        if (mirror) {
+            if (!shadow) shadow = std::make_unique<Imx1GraphicsMemory>();
+            for (unsigned bank = 0; bank < 2; ++bank) {
+                uint32_t size = 0, shadowSize = 0;
+                const uint8_t* from = graphics->rawBank(bank, size);
+                uint8_t* to = shadow->rawBank(bank, shadowSize);
+                std::memcpy(to, from, std::min(size, shadowSize));
+            }
+        }
+        memory->setResidency(this);
+    }
+    // A single bank of borrowed graphics memory. The caller keeps it alive and reports CPU reads and writes.
+    void attachBytes(uint8_t* bytes, uint32_t size) {
+        detach();
+        borrowed = bytes;
+        borrowedSize = size;
+        initializeBanks();
+    }
+   private:
+    uint8_t* rawBank(unsigned bank, uint32_t& size) {
+        if (memory) return memory->rawBank(bank, size);
+        size = bank == 0 ? borrowedSize : 0;
+        return bank == 0 ? borrowed : nullptr;
+    }
+    void initializeBanks() {
         gpuNewerPages = 0;
         for (unsigned bank = 0; bank < 2; ++bank) {
             uint32_t size = 0;
-            memory->rawBank(bank, size);
+            rawBank(bank, size);
             pages[bank].assign(size / pageBytes, cpuNewer);
             need[bank].assign(size / pageBytes, 0);
             drawnFirst[bank].assign(size / pageBytes, pageBytes);
@@ -142,32 +221,25 @@ class Imx1GraphicsGpu final : public Imx1GraphicsResidency {
         freeSlots.clear();
         log.clear();
         backend->setReplica(replica[0].data(), replica[1].data());
-        if (mirror) {
-            if (!shadow) shadow = std::make_unique<Imx1GraphicsMemory>();
-            for (unsigned bank = 0; bank < 2; ++bank) {
-                uint32_t size = 0, shadowSize = 0;
-                const uint8_t* from = memory->rawBank(bank, size);
-                uint8_t* to = shadow->rawBank(bank, shadowSize);
-                std::memcpy(to, from, std::min(size, shadowSize));
-            }
-        }
-        memory->setResidency(this);
     }
+   public:
     // Brings every GPU-newer page back and lets the memory go.
     void detach() {
-        if (!memory) return;
+        if (!memory && !borrowed) return;
         cause = whole;
         for (unsigned bank = 0; bank < 2; ++bank) cpuReads(bank, 0, uint32_t(pages[bank].size()) * pageBytes);
         backend->drain();
         log.clear();
-        memory->setResidency(nullptr);
+        if (memory) memory->setResidency(nullptr);
         memory = nullptr;
+        borrowed = nullptr;
+        borrowedSize = 0;
     }
     void cpuReads(unsigned bank, uint32_t first, uint32_t end) override {
         if (!gpuNewerPages || end <= first) return;
         const uint32_t last = std::min<uint32_t>((end - 1) / pageBytes, uint32_t(pages[bank].size()) - 1);
         uint32_t size = 0;
-        uint8_t* bytes = memory->rawBank(bank, size);
+        uint8_t* bytes = rawBank(bank, size);
         // A small read of bytes the CPU itself wrote since the page went to the GPU needs nothing from it.
         if (end - first <= 4 && first / pageBytes == last && pages[bank][last] == gpuNewer && slot[bank][last] >= 0) {
             const uint8_t* mask = masks[size_t(slot[bank][last])].data();
@@ -272,15 +344,8 @@ class Imx1GraphicsGpu final : public Imx1GraphicsResidency {
         posted.pixels = nullptr;
         const uint64_t number = backend->fill(posted, pixels, firstPage, last - firstPage + 1);
         logCommand({number, Entry::fill, fill.bank, firstPage, last - firstPage + 1, nullptr, posted, pixels});
-        for (uint32_t page = firstPage; page <= last; ++page) {
-            if (pages[fill.bank][page] != gpuNewer) ++gpuNewerPages;
-            pages[fill.bank][page] = gpuNewer;
-            need[fill.bank][page] = number;
-            const uint32_t start = page * pageBytes;
-            drawnFirst[fill.bank][page] = uint16_t(std::min<uint32_t>(drawnFirst[fill.bank][page], std::max(fill.base, start) - start));
-            drawnEnd[fill.bank][page] = uint16_t(std::max<uint32_t>(drawnEnd[fill.bank][page], std::min(end, start + pageBytes) - start));
-        }
-        memory->noteDirty(fill.bank, dirtyFirst, dirtyEnd, writes);
+        markDrawn(fill.bank, fill.base, end, number);
+        if (memory) memory->noteDirty(fill.bank, dirtyFirst, dirtyEnd, writes);
         stats.callNs += uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
             std::chrono::steady_clock::now() - start).count());
         ++stats.fills;
@@ -291,6 +356,21 @@ class Imx1GraphicsGpu final : public Imx1GraphicsResidency {
         else if (fill.copy) ++stats.copies;
         else if (fill.pixels) ++stats.inlinePixels;
         else ++stats.solid;
+        return true;
+    }
+    bool triangles(Imx1GraphicsGpuBackend::Triangles draw) {
+        if (lost || !backend->supportsTriangles() || (draw->tiles && !backend->supportsTiles())) return false;
+        if (!backend->healthy()) {
+            recover();
+            return false;
+        }
+        const uint32_t base = draw->base, end = draw->end();
+        const uint32_t firstPage = base / pageBytes, last = (end - 1) / pageBytes;
+        prepare(0, base, end);
+        const uint64_t number = backend->triangles(draw, firstPage, last - firstPage + 1);
+        logCommand({number, Entry::triangles, 0, firstPage, last - firstPage + 1, nullptr, {}, nullptr,
+                    std::move(draw)});
+        markDrawn(0, base, end, number);
         return true;
     }
     // The writes and dirty span the CPU loop makes for a keyed copy, from the source bytes.
@@ -345,7 +425,7 @@ class Imx1GraphicsGpu final : public Imx1GraphicsResidency {
         cause = whole;
         cpuReads(fill.bank, first, end);
         uint32_t size = 0, shadowSize = 0;
-        uint8_t* bytes = memory->rawBank(fill.bank, size);
+        uint8_t* bytes = rawBank(fill.bank, size);
         const uint8_t* expected = shadow->rawBank(fill.bank, shadowSize);
         ++stats.compared;
         if (!std::memcmp(bytes + first, expected + first, end - first)) return;
@@ -396,15 +476,27 @@ class Imx1GraphicsGpu final : public Imx1GraphicsResidency {
             }
     }
    private:
+    void markDrawn(unsigned bank, uint32_t first, uint32_t end, uint64_t number) {
+        const uint32_t last = (end - 1) / pageBytes;
+        for (uint32_t page = first / pageBytes; page <= last; ++page) {
+            if (pages[bank][page] != gpuNewer) ++gpuNewerPages;
+            pages[bank][page] = gpuNewer;
+            need[bank][page] = number;
+            const uint32_t start = page * pageBytes;
+            drawnFirst[bank][page] = uint16_t(std::min<uint32_t>(drawnFirst[bank][page], std::max(first, start) - start));
+            drawnEnd[bank][page] = uint16_t(std::max<uint32_t>(drawnEnd[bank][page], std::min(end, start + pageBytes) - start));
+        }
+    }
     // A command posted to the backend and not yet confirmed, kept to run again on the CPU if the backend breaks.
     struct Entry {
         uint64_t number;
-        enum Kind { upload, fill, patch } kind;
+        enum Kind { upload, fill, patch, triangles } kind;
         unsigned bank;
         uint32_t firstPage, pages;
         Imx1GraphicsGpuBackend::Bytes data;
         Imx1GpuFill drawn;
         Imx1GraphicsGpuBackend::Pixels pixels;
+        Imx1GraphicsGpuBackend::Triangles geometry{};
     };
     void logCommand(Entry entry) {
         const uint64_t done = backend->confirmed();
@@ -445,7 +537,7 @@ class Imx1GraphicsGpu final : public Imx1GraphicsResidency {
         if (end <= first) return;
         const uint32_t last = std::min<uint32_t>((end - 1) / pageBytes, uint32_t(pages[bank].size()) - 1);
         uint32_t size = 0;
-        const uint8_t* bytes = memory->rawBank(bank, size);
+        const uint8_t* bytes = rawBank(bank, size);
         for (uint32_t page = first / pageBytes; page <= last;) {
             if (pages[bank][page] == cpuNewer) {
                 uint32_t run = page;
@@ -497,15 +589,16 @@ class Imx1GraphicsGpu final : public Imx1GraphicsResidency {
                 const uint8_t* values = entry.data->data();
                 for (size_t i = 0; i < span; ++i)
                     if (values[span + i]) to[i] = values[i];
-            } else drawOnCpu(banks, entry.drawn, entry.pixels ? entry.pixels->data() : nullptr);
+            } else if (entry.kind == Entry::triangles) entry.geometry->DrawOnCpu(banks[entry.bank]);
+            else drawOnCpu(banks, entry.drawn, entry.pixels ? entry.pixels->data() : nullptr);
         }
         log.clear();
         ++stats.recoveries;
-        std::fprintf(stderr, "zodiac gpu: the GPU failed after command %" PRIu64 ", %" PRIu64
-                     " commands since then ran again on the CPU; fills stay on the CPU\n", done, stats.replayed);
+        std::fprintf(stderr, "%s: the GPU failed after command %" PRIu64 ", %" PRIu64
+                     " commands since then ran again on the CPU; fills stay on the CPU\n", label, done, stats.replayed);
         for (unsigned bank = 0; bank < 2; ++bank) {
             uint32_t size = 0;
-            uint8_t* bytes = memory->rawBank(bank, size);
+            uint8_t* bytes = rawBank(bank, size);
             for (uint32_t page = 0; page < pages[bank].size(); ++page) {
                 const uint8_t* mask = slot[bank][page] >= 0 ? masks[size_t(slot[bank][page])].data() : nullptr;
                 if (pages[bank][page] == gpuNewer) {
@@ -523,6 +616,9 @@ class Imx1GraphicsGpu final : public Imx1GraphicsResidency {
     static constexpr uint32_t pageBytes = Imx1GraphicsGpuBackend::pageBytes;
     std::unique_ptr<Imx1GraphicsGpuBackend> backend;
     Imx1GraphicsMemory* memory = nullptr;
+    const char* label;
+    uint8_t* borrowed = nullptr;
+    uint32_t borrowedSize = 0;
     std::unique_ptr<Imx1GraphicsMemory> shadow;
     // The backend's replica of each bank (its thread writes it, see setReplica). A page is copied from it only once
     // need, the last command that changed the page, is confirmed; a later command on the page raises need first,

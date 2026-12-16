@@ -1,5 +1,6 @@
 #include "UsbHostBridge.h"
 #include "soc_PXA.h"
+#include "x51v_board.h"
 #include "soc_Ipaq210.h"
 #include "soc_IMX1.h"
 #include "soc_ClieHhe.h"
@@ -39,7 +40,18 @@ bool UsbHostBridge::Start(SocPXA* soc, const Config& config, std::string& error)
         error = "Use a PTY, TCP or Unix endpoint for the h4350's USB ActiveSync.";
         return false;
     }
-    return Start(PxaBackend(soc, mode), config, error);
+    auto backend = PxaBackend(soc, mode);
+    if (auto* board = soc->AximX51vBoard()) {
+        backend.ethernetOut = [board](const uint8_t* frame, size_t size, uint64_t now) {
+            board->UsbEthernetOut(frame, size, now);
+        };
+        backend.ethernetPoll = [board](uint64_t now, const uint8_t* mac, uint32_t link) {
+            board->UsbEthernetPoll(now, mac, link);
+        };
+        backend.ethernetIn = [board](std::vector<uint8_t>& frame) { return board->UsbEthernetIn(frame); };
+        backend.plugReadyAt = [board] { return board->UsbPlugReadyAt(); };
+    }
+    return Start(std::move(backend), config, error);
 }
 
 bool UsbHostBridge::StartZaurusProbe(SocPXA* soc, bool readStorage, std::string& error) {
@@ -218,7 +230,8 @@ bool UsbHostBridge::Start(SoC* soc, const Config& config, std::string& error) {
     return Start(std::move(backend), config, error);
 }
 bool UsbHostBridge::NetworkLink(SoC* soc) {
-    return dynamic_cast<SocS3C2442*>(soc) || dynamic_cast<SocIpaq210*>(soc);
+    return (soc && soc->GetDeviceType() == deviceTypeAximX51v) ||
+           dynamic_cast<SocS3C2442*>(soc) || dynamic_cast<SocIpaq210*>(soc);
 }
 bool UsbHostBridge::StartCable(SoC* soc, std::string& error) {
     if (!NetworkLink(soc)) {

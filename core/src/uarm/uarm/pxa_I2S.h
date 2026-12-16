@@ -13,6 +13,8 @@ struct PxaI2s *pxaI2sInit(struct ArmMem *physMem, struct PxaIc *ic, struct PxaDm
 using PxaI2sFrame = uint32_t (*)(void *, uint32_t, bool playing, bool msbJustified, uint32_t rateNumerator, uint32_t rateDenominator);
 using PxaI2sBoundary = void (*)(void *);
 void pxaI2sAttach(PxaI2s *, void *, PxaI2sFrame, PxaI2sBoundary);
+using PxaI2sClockChange = void (*)(void *, bool clocking);
+void pxaI2sSetClockChangeHandler(PxaI2s *, void *, PxaI2sClockChange);
 void pxaI2sSetExternalRate(PxaI2s *, uint32_t hz, bool discontinuity = true);
 void pxaI2sSetClockEnabled(PxaI2s *, bool, bool discontinuity = true);
 void pxaI2sOutputBoundary(PxaI2s *);

@@ -44,14 +44,16 @@ struct FatLayout {
     static constexpr uint32_t reserved = 1, rootEntries = 512, rootSectors = 32;
 };
 
-inline FatLayout fatLayout(int64_t bytes) {
+inline FatLayout fatLayout(int64_t bytes, uint32_t clusterSectors = 0) {
     if (bytes < (int64_t(1) << 20) || bytes > (int64_t(2048) << 20) || bytes % 512)
         throw Error("Use a card of 1 MB to 2 GB.");
     const uint32_t total = uint32_t(bytes / 512);
     const int64_t mib = bytes >> 20;
     FatLayout l;
     l.bits = mib <= 64 ? 12 : 16;
-    l.clusterSectors = mib <= 8 ? 16 : mib <= 1024 ? 32 : 64;
+    l.clusterSectors = clusterSectors ? clusterSectors : mib <= 8 ? 16 : mib <= 1024 ? 32 : 64;
+    if (l.clusterSectors > 64 || (l.clusterSectors & (l.clusterSectors - 1)))
+        throw Error("Invalid FAT cluster size.");
     l.boundary = mib <= 8 ? 16 : mib <= 64 ? 32 : mib <= 256 ? 64 : 128;
     const uint32_t maxClusters = l.bits == 12 ? 4084 : 65524;
     struct Fit {
@@ -154,7 +156,11 @@ class FatImage {
     static void format(Blocks& blocks, const std::string& label = "FROND",
                        std::optional<fat::Stamp> when = {}) {
         if (blocks.formatStick()) return;
-        const auto l = fatLayout(blocks.length());
+        format(blocks, fatLayout(blocks.length()), label, when);
+    }
+
+    static void format(Blocks& blocks, const FatLayout& l, const std::string& label,
+                       std::optional<fat::Stamp> when = {}) {
         Sectors out;
         auto sector = [&](int64_t index) -> std::vector<uint8_t>& {
             auto& s = out[index * sectorBytes];

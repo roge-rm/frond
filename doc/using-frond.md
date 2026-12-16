@@ -54,6 +54,7 @@ How to run machines in Frond on Linux and Android. This guide covers both and sa
 | AlphaSmart Dana | 4.1 | 560×160 grey | two SD or MMC | yes | yes | | USB Wi-Fi adapter, IR phone | |
 | AlphaSmart Dana Wireless | 4.1 | 560×160 grey | two SD or MMC | yes | yes | | built in, IR phone | |
 | **Windows Mobile, ARM** | | | | | | | | |
+| [Dell Axim X51v](#dell-axim-x51v) | Windows Mobile 5 | 480×640 colour | SD and CompactFlash | yes | yes | yes | virtual Wi-Fi | ActiveSync via USB |
 | HP iPAQ h4350 | Windows Mobile 2003 | 240×320 colour | SD | yes | yes | yes | virtual Wi-Fi | ActiveSync via native USB or serial |
 | HP iPAQ rx1950 | Windows Mobile 5 | 240×320 colour | SD | yes | yes | | virtual Wi-Fi | ActiveSync, USB and serial |
 | [HP iPAQ 210](#hp-ipaq-210) | Windows Mobile 6 | 480×640 colour | SD, SDHC and CompactFlash | yes | | yes | virtual Wi-Fi, CF Ethernet | USB ActiveSync |
@@ -149,6 +150,7 @@ Each device you run is a machine on the Devices list (Home on Android). For devi
 
 - **Firmware…** (File menu on Linux, the menu on Android) imports a NOR image and, where the device has one, a NAND image. **Add machine** does the same and then starts a new machine with its own settings. On Android you can also import the firmware when you add a device. Device can detect the model from the NOR image, or you can choose it. The 68k Palms take one ROM file each (see [Firmware files](#firmware-files)), shown as ROM image, and no NAND. The Zodiac also takes Tapwave's Zodiac 1.1 update, the zip or the PRC in it, as its NOR image. Frond makes the ROM from it and stops if it isn't that update. The HP iPAQ rx1950 takes `CEBL.nbf` from HP's Windows Mobile 5 ROM 1.01.00 ENG as its NOR image and `CEOS.nbf` from the same ROM as its OS image. Another OS `.nbf`, like a custom ROM, works as the OS image too, with a warning that it isn't the tested one; a file that isn't an `.nbf` is refused. A NOR image that belongs to another device than the one chosen is refused. The images are copied into `~/.local/share/frond/firmware/<device>/` on Linux, so you can move the originals. Importing a different file over a device's stored firmware asks first. **Stored firmware…** (File menu on Linux) lists what is stored with Remove, which asks first and lists the machines of that device. Saved machines still start; new machines of that device need the firmware again.
 - On the CLIÉ UX50, UX40, TH55 and VZ90, pick the original split firmware ZIP. Frond builds the ROM from the archive.
+- On the [Dell Axim X51v](#dell-axim-x51v), pick the SD flash image or a full disk dump.
 - On the iPAQ 210, pick the extracted stock `HPImage.bin` as the firmware image. See [HP iPAQ 210](#hp-ipaq-210).
 - The first start runs the device's own setup. On Palm OS, if taps land in the wrong place, calibrate the screen in Prefs. The iPAQs start with Windows Mobile's screen alignment, then their setup; to calibrate again later use Settings, System, Screen.
 - **Edit settings…** changes a machine's display and sound settings while it's stopped. Cancel keeps the old ones. Two machines of the same model can have different settings.
@@ -158,6 +160,8 @@ Each device you run is a machine on the Devices list (Home on Android). For devi
 - **Reset…** (a soft reset) is in the Machine menu on Linux and the ⋮ menu on Android.
 
 On Linux each machine is a folder, `~/.local/share/frond/sessions/<name>/`, with the session (`<name>.frond`), its settings (`<name>.frond.settings.json`), a lock file, the card files (`sd.frondsd`, `ms.frondms` or `ms.frondmsp`) and, on a device with NAND, its internal NAND (`nand.frondnand`). A machine that was never saved has a `<name>.frond.new` marker instead of the session. Export writes the same folder with the NAND packed as `nand.frondnand.gz`, so keep the settings with it when you move it. A T|X exports at about 43 MB though its folder is about 160 MB, and an E2 at about 9 MB against 40 MB. Android exports the folder as a zip, and both apps import either. Android keeps the same folders in the app's storage. A machine is locked while it's open, so two windows can't overwrite it. SIBO machines keep their SSD packs, the slot assignments and accessory images under `cards/`. Keep that folder with the session when moving it by hand.
+
+A Dell Axim X51v session keeps the source OS disk in the session and the live DiskOnChip in `nand.frondnand`. Keep the NAND, SD and CompactFlash files with the session when moving it by hand.
 
 Additional 68k Palm sessions keep the guest’s RAM, ROM and linked card files. When moving a HandEra 330 machine by hand, keep both its SD and CompactFlash files with it. The NR70 and NR70V also keep the swivel position. Export the machine from the app to carry the card files with it.
 
@@ -231,6 +235,7 @@ Which file each device takes. The sections below cover the ones that need more.
 | Handspring Treo 270 | stock 3.5.2H5.7 ROM | none |
 | Handspring Treo 300 | raw 4 MiB 3.5.2H6.2 ROM from the updater | none |
 | AlphaSmart Dana and Dana Wireless | one ROM file, 6 MiB | none |
+| Dell Axim X51v | [Dell A12 English or A04 Spanish](#dell-axim-x51v), a 40 MiB `.nb0` or a ZIP containing it | built from the disk image |
 | HP iPAQ h4350 | [HP ROM 1.10.03 ENG](#hp-ipaq-h4350) | one staged DiskOnChip image made from the updater |
 | HP iPAQ rx1950 | `CEBL.nbf` from HP's WM5 ROM 1.01.00 ENG (264,794 bytes) | OS image: `CEOS.nbf` from the same ROM (67,095,130 bytes), or another OS `.nbf` |
 | HP iPAQ 210 | `HPImage.bin` extracted from HP's stock Windows Mobile 6 update (56,365,056 bytes) | included in `HPImage.bin` |
@@ -320,6 +325,14 @@ For USB HotSync, choose Sync Manager in the USB connection settings, then start 
 The UX50 and UX40 have a keyboard below the screen. **Show keyboard** folds away its keys. The TH55's jog controls go to the left of the screen or can be hidden. Turn the VZ90's disc dial by dragging around its centre. Each click sends one jog step.
 
 The UX50, UX40 and VZ90 have built-in Internal Media. These four models take classic Memory Stick and Memory Stick PRO. The VZ90 also takes CompactFlash storage. The Audio Player supports MP3. ATRAC/OpenMG and SMF/SMAF are unavailable, as are the VZ90’s PHS card and wired remote.
+
+### Dell Axim X51v
+
+Choose **Add machine → Dell Axim X51v** and pick the Dell A12 English SD flash image as a `.nb0` or a ZIP, or a full Dell A04 Spanish disk dump made with FrondCeDump. The Windows updater EXE and IMG are for flashing the handheld. Other X51v firmware needs **Allow unsupported ROMs**.
+
+The first start opens Windows Mobile setup. Follow screen alignment to Today. **Hard reset** rebuilds the internal DiskOnChip from the installed firmware and clears the machine's internal files and settings. The SD and CompactFlash cards keep their contents.
+
+Assign an ActiveSync profile to install a CAB. Choose **Install…** in Applications to queue it, start USB ActiveSync and follow the installer in Windows Mobile. Frond provides card files, serial and infrared ports, Bluetooth and virtual Wi-Fi. Guest backup and restore are unavailable. 3D uses the Dell drivers. Demanding games can run slowly.
 
 ### HP iPAQ h4350
 
@@ -1169,21 +1182,21 @@ What each device has, beyond the [Devices](#devices) table. The additional CLIÉ
 | Network | PPP and supported Springboard modules | PPP | PPP, GPRS tested on 270 | PPP, virtual CDMA 1xRTT |
 | Input | Graffiti | QWERTY | QWERTY, Graffiti on 180g | QWERTY |
 
-| | h4350 | rx1950 | iPAQ 210 | Microsoft Device Emulator | Zaurus | HP 360LX | Psion Revo family | Psion 5mx family | Series 5 | Osaris | Geofox One |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| Sound | yes | yes | yes | yes | yes | yes | yes | yes | yes | buzzer | yes |
-| Low-latency audio | shorter queue | shorter queue | shorter queue | | shorter queue | | | | | | |
-| Microphone | yes | yes | yes | yes | yes | | | yes | yes | | yes |
-| Network | Virtual Wi-Fi | Virtual Wi-Fi | Virtual Wi-Fi, CF Ethernet | CS8900, NE2000, GSM on supported images | CF network card, IR dial-up | Serial and PC Card dial-up, PC Card Ethernet | IR and dial-up modem | IR and dial-up modem | IR and dial-up modem | IR and dial-up modem | IR, serial and PC Card dial-up |
-| Serial port | ActiveSync, RAPI 1 | ActiveSync | | COM1–3, ActiveSync on COM1 | not offered | yes | yes, the dock | yes | yes | yes | yes |
-| USB HotSync | not offered | ActiveSync | ActiveSync, USB serial route | | PC Link | | | | | | |
-| ActiveSync over DMA | | | | yes | | | | | | | |
-| Infrared beaming | yes | yes | | UART2 with guest driver | yes | yes | yes | yes | yes | yes | yes |
-| Mobile phone (infrared) | | | | | yes | | yes | yes | yes | yes | yes |
-| Dial-up modem | | | | | | yes | yes | yes | yes | yes | yes |
-| Card | SD | SD | SD, SDHC and CompactFlash | Folder share | CompactFlash and SD | CompactFlash, PC Card | none | CompactFlash | CompactFlash | CompactFlash | PC Card |
-| Bluetooth | yes | | OPP | | | | | | | | |
-| USB dock | | | flash drive, keyboard, mouse, printer | | | | | | | | |
+| | X51v | h4350 | rx1950 | iPAQ 210 | Microsoft Device Emulator | Zaurus | HP 360LX | Psion Revo family | Psion 5mx family | Series 5 | Osaris | Geofox One |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Sound | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | buzzer | yes |
+| Low-latency audio | | shorter queue | shorter queue | shorter queue | | shorter queue | | | | | | |
+| Microphone | yes | yes | yes | yes | yes | yes | | | yes | yes | | yes |
+| Network | Virtual Wi-Fi | Virtual Wi-Fi | Virtual Wi-Fi | Virtual Wi-Fi, CF Ethernet | CS8900, NE2000, GSM on supported images | CF network card, IR dial-up | Serial and PC Card dial-up, PC Card Ethernet | IR and dial-up modem | IR and dial-up modem | IR and dial-up modem | IR and dial-up modem | IR, serial and PC Card dial-up |
+| Serial port | ActiveSync, RAPI 1 | ActiveSync, RAPI 1 | ActiveSync | | COM1–3, ActiveSync on COM1 | not offered | yes | yes, the dock | yes | yes | yes | yes |
+| USB HotSync | ActiveSync | not offered | ActiveSync | ActiveSync, USB serial route | | PC Link | | | | | | |
+| ActiveSync over DMA | | | | | yes | | | | | | | |
+| Infrared beaming | yes | yes | yes | | UART2 with guest driver | yes | yes | yes | yes | yes | yes | yes |
+| Mobile phone (infrared) | | | | | | yes | | yes | yes | yes | yes | yes |
+| Dial-up modem | | | | | | | yes | yes | yes | yes | yes | yes |
+| Card | SD and CompactFlash | SD | SD | SD, SDHC and CompactFlash | Folder share | CompactFlash and SD | CompactFlash, PC Card | none | CompactFlash | CompactFlash | CompactFlash | PC Card |
+| Bluetooth | yes | yes | | OPP | | | | | | | | |
+| USB dock | | | | flash drive, keyboard, mouse, printer | | | | | | | | |
 
 The Psion Revo family is the Revo, Revo Plus and 618c. The Psion 5mx family is the Series 5mx, Ericsson MC218 and Series 5mx Pro.
 

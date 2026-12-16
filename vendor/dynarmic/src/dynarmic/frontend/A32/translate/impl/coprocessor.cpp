@@ -67,7 +67,16 @@ bool TranslatorVisitor::arm_MCR(Cond cond, size_t opc1, CoprocReg CRn, Reg t, si
     const bool two = cond == Cond::NV;
 
     if (two || ArmConditionPassed(cond)) {
-        ir.CoprocSendOneWord(coproc_no, two, opc1, CRn, CRm, opc2, ir.GetRegister(t));
+        if (!two && options.iwmmxt_multiply_accumulate && coproc_no < 2 && opc1 == 1) {
+            const auto m = static_cast<Reg>(CRm);
+            if (m == Reg::PC) {
+                return UnpredictableInstruction();
+            }
+            ir.CoprocSendTwoWords(coproc_no, false, iwmmxt_accumulate_opcode_base | static_cast<unsigned>(CRn),
+                                  static_cast<CoprocReg>(opc2), ir.GetRegister(m), ir.GetRegister(t));
+        } else {
+            ir.CoprocSendOneWord(coproc_no, two, opc1, CRn, CRm, opc2, ir.GetRegister(t));
+        }
     }
     return true;
 }

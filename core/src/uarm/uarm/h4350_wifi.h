@@ -13,10 +13,11 @@ struct PxaGpio;
 class SoC;
 namespace frondNet { class WifiRouter; }
 
-class H4350Wifi {
+class PcmciaAcxWifi {
    public:
-    H4350Wifi();
-    ~H4350Wifi();
+    enum class Board { h4350, x51v };
+    explicit PcmciaAcxWifi(Board board = Board::h4350);
+    ~PcmciaAcxWifi();
     bool Attach(ArmMem*, PxaGpio*, SoC&, Reschedule);
     void Reset();
     void SetLines(bool power, bool reset);
@@ -34,6 +35,8 @@ class H4350Wifi {
     void ResetCard();
     void UpdatePins();
 
+    const Board board;
+    const char* Name() const;
     PxaGpio* gpio{};
     SoC* soc{};
     Reschedule reschedule{};

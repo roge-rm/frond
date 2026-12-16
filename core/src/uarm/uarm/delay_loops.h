@@ -10,7 +10,7 @@
 // and compares it or its elapsed ticks with a target. The TG50's also checks a low bound (r4).
 // Matched by these instructions, from the head (the load) to the branch back.
 
-enum class DelayLoopKind : uint8_t { e2, tg50, zire72, zire31, treoIpl, treoTpl, treoDal, h4350Oem, h4350Driver };
+enum class DelayLoopKind : uint8_t { e2, tg50, zire72, zire31, treoIpl, treoTpl, treoDal, h4350Oem, h4350Driver, x51vOem, x51vOal };
 constexpr uint8_t kNoLow = 0xff;
 
 struct DelayLoop {
@@ -50,6 +50,10 @@ constexpr uint32_t kDelayLoopTreoDal[] = {0x6929, 0x1b09, 0x4281, 0xd9fb};
 constexpr uint32_t kDelayLoopH4350Oem[] = {0xe5930000, 0xe0401002, 0xe3510b5a, 0x3afffffb};
 constexpr uint32_t kDelayLoopH4350Driver[] = {0xe5940000, 0xe0401002, 0xe1510003, 0x3afffffb};
 
+// X51v PlatformInit at 0x8c248c38 and the OAL delays at 0x8c253e38..0x8c253eac.
+constexpr uint32_t kDelayLoopX51vOem[] = {0xe5913000, 0xe0433002, 0xe3530b5a, 0x3afffffb};
+constexpr uint32_t kDelayLoopX51vOal[] = {0xe5923000, 0xe0433000, 0xe1530001, 0x3afffffb};
+
 constexpr DelayLoop kDelayLoops[] = {
     {DelayLoopKind::e2, true, kDelayLoopE2, 3, 1, 2, 0, kNoLow, kNoLow, kNoLow, false, CpuDelayProfile::e2},
     {DelayLoopKind::tg50, false, kDelayLoopTg50, 5, 1, 6, 0, 4, 2},
@@ -60,11 +64,9 @@ constexpr DelayLoop kDelayLoops[] = {
     {DelayLoopKind::treoDal, true, kDelayLoopTreoDal, 4, 1, 5, 0, kNoLow, kNoLow, 4},
     {DelayLoopKind::h4350Oem, false, kDelayLoopH4350Oem, 4, 0, 3, kNoLow, kNoLow, kNoLow, 2, true, CpuDelayProfile::h4350, 0, 1, 0x16800},
     {DelayLoopKind::h4350Driver, false, kDelayLoopH4350Driver, 4, 0, 4, 3, kNoLow, kNoLow, 2, true, CpuDelayProfile::h4350, 0, 1},
+    {DelayLoopKind::x51vOem, false, kDelayLoopX51vOem, 4, 3, 1, kNoLow, kNoLow, kNoLow, 2, true, CpuDelayProfile::x51v, 0, kNoLow, 0x16800},
+    {DelayLoopKind::x51vOal, false, kDelayLoopX51vOal, 4, 3, 2, 1, kNoLow, kNoLow, 0, true, CpuDelayProfile::x51v, 0},
 };
-
-inline bool delayIsH4350(const DelayLoop& l) {
-    return l.kind == DelayLoopKind::h4350Oem || l.kind == DelayLoopKind::h4350Driver;
-}
 
 // What a pass that stays in the loop costs, and in *load what its load costs. on: the cost model's
 // table for core, otherwise 1 an instruction.

@@ -13,73 +13,85 @@ constexpr uint8_t invalidParameters = 0x12;
 constexpr uint8_t commandDisallowed = 0x0c;
 constexpr unsigned maxReplies = 512;
 
-uint8_t tiStatus(uint16_t opcode, const uint8_t* params, size_t size) {
-    // Parameter sizes come from the public TI post-load script and its DLL.
+uint8_t tiStatus(TiH4Bluetooth::Chip chip, uint16_t opcode, const uint8_t* params, size_t size) {
+    const bool brf6150 = chip == TiH4Bluetooth::Chip::brf6150;
+    // Parameter sizes come from each board's stock TI initialization script.
     size_t expected;
     switch (opcode) {
+        case 0xfe08: expected = 14; break;
+        case 0xfe21: case 0xfe37: expected = 2; break;
+        case 0xfe30: expected = 4; break;
+        case 0xfe38: expected = 0; break;
         case 0xff01: expected = 6; break; // Write Hardware Register
         case 0xff05: // Write Memory Block
+            if (brf6150) return size == 205 ? success : invalidParameters;
             return size >= 5 && size == 5u + params[4] ? success : invalidParameters;
         case 0xff1d: expected = 5; break; // RF Power Control
         case 0xff32: expected = 8; break; // Set Debug Pins
         case 0xff36: expected = 4; break; // Update UART Baud Rate
         case 0xff61: expected = 5; break; // Write RF Register
         case 0xff66: expected = 2; break; // RF Set Power Table Value
+        case 0xff0c: case 0xff6c:
+            if (!brf6150) return unknownCommand;
+            expected = 2;
+            break;
         case 0xff83: expected = 20; break; // Go to Address
         case 0xff88: expected = 10; break; // Set RF Trimming Params
         case 0xff89: expected = 9; break; // Set RF Calibration Params
-        case 0xff90: expected = 6; break; // Enable RF Calibration
+        case 0xff90: expected = brf6150 ? 3 : 6; break; // Enable RF Calibration
         default: return unknownCommand;
     }
+    if (!brf6150 && (opcode & 0xff00) == 0xfe00) return unknownCommand;
     return size == expected ? success : invalidParameters;
 }
 }
 
-H4350Bluetooth::H4350Bluetooth(PxaUart* port, GetEmuTime getTime)
-    : uart(port), clock(getTime), trace(std::getenv("FROND_H4350_BLUETOOTH_TRACE") != nullptr) {
+TiH4Bluetooth::TiH4Bluetooth(PxaUart* port, GetEmuTime getTime, Chip chip)
+    : uart(port), clock(getTime), chip(chip),
+      trace(std::getenv(chip == Chip::brf6150 ? "FROND_X51V_BLUETOOTH_TRACE" : "FROND_H4350_BLUETOOTH_TRACE") != nullptr) {
     pxaUartSetPacing(uart, true);
     pxaUartSetFuncs(uart,
-        [](void* context) { return static_cast<H4350Bluetooth*>(context)->Read(); },
-        [](uint_fast16_t v, void* context) { static_cast<H4350Bluetooth*>(context)->Write(v); },
-        [](void* context) { return static_cast<H4350Bluetooth*>(context)->Active(); },
-        [](void* context) { static_cast<H4350Bluetooth*>(context)->Poll(); }, this);
+        [](void* context) { return static_cast<TiH4Bluetooth*>(context)->Read(); },
+        [](uint_fast16_t v, void* context) { static_cast<TiH4Bluetooth*>(context)->Write(v); },
+        [](void* context) { return static_cast<TiH4Bluetooth*>(context)->Active(); },
+        [](void* context) { static_cast<TiH4Bluetooth*>(context)->Poll(); }, this);
     pxaUartSetModemInputs(uart, 0);
 }
 
-H4350Bluetooth::~H4350Bluetooth() {
+TiH4Bluetooth::~TiH4Bluetooth() {
     pxaUartSetFuncs(uart, nullptr, nullptr, nullptr, nullptr, nullptr);
 }
 
-void H4350Bluetooth::Clear() {
+void TiH4Bluetooth::Clear() {
     backend.Close();
     packet.clear();
     replies.clear();
     expected = nextPoll = 0;
 }
 
-void H4350Bluetooth::SetPower(bool on) {
+void TiH4Bluetooth::SetPower(bool on) {
     if (checkpoints || powered == on) return;
     Clear();
     lastError.clear();
     powered = on;
     blocked = false;
     pxaUartSetModemInputs(uart, powered ? PXA_UART_CTS : 0);
-    if (trace) std::fprintf(stderr, "h4350 Bluetooth power %s\n", on ? "on" : "off");
+    if (trace) std::fprintf(stderr, "%s Bluetooth power %s\n", chip == Chip::brf6150 ? "X51v" : "h4350", on ? "on" : "off");
 }
 
-void H4350Bluetooth::Suspend() {
+void TiH4Bluetooth::Suspend() {
     if (checkpoints) return;
     Clear();
     blocked = powered;
 }
 
-void H4350Bluetooth::BeginCheckpoint() { ++checkpoints; }
+void TiH4Bluetooth::BeginCheckpoint() { ++checkpoints; }
 
-void H4350Bluetooth::EndCheckpoint(bool sleeping) {
+void TiH4Bluetooth::EndCheckpoint(bool sleeping) {
     if (checkpoints && !--checkpoints && sleeping) Suspend();
 }
 
-bool H4350Bluetooth::SetBackend(const std::string& socket, std::string& error) {
+bool TiH4Bluetooth::SetBackend(const std::string& socket, std::string& error) {
     if (checkpoints) {
         error = "Bluetooth cannot change during temporary guest work.";
         return false;
@@ -96,7 +108,7 @@ bool H4350Bluetooth::SetBackend(const std::string& socket, std::string& error) {
     return true;
 }
 
-std::string H4350Bluetooth::State() const {
+std::string TiH4Bluetooth::State() const {
     if (socketPath.empty()) return "off";
     if (!lastError.empty()) return "disconnected: " + lastError;
     if (!powered) return "configured; radio off";
@@ -104,11 +116,11 @@ std::string H4350Bluetooth::State() const {
     return backend.Connected() ? "connected" : "configured";
 }
 
-bool H4350Bluetooth::Active() const {
+bool TiH4Bluetooth::Active() const {
     return !checkpoints && powered && !blocked && (!replies.empty() || backend.Connected());
 }
 
-void H4350Bluetooth::Poll() {
+void TiH4Bluetooth::Poll() {
     if (checkpoints || !backend.Connected()) return;
     const auto now = clock.getTimeF(clock.userdata);
     if (!backend.Queued() && now < nextPoll) return;
@@ -120,7 +132,7 @@ void H4350Bluetooth::Poll() {
     }
 }
 
-uint_fast16_t H4350Bluetooth::Read() {
+uint_fast16_t TiH4Bluetooth::Read() {
     if (!Active() || !pxaUartHwReceiveReady(uart)) return UART_CHAR_NONE;
     if (backend.FrameInProgress() || replies.empty()) return backend.Read();
     const auto value = replies.front();
@@ -128,7 +140,7 @@ uint_fast16_t H4350Bluetooth::Read() {
     return value;
 }
 
-void H4350Bluetooth::Write(uint_fast16_t value) {
+void TiH4Bluetooth::Write(uint_fast16_t value) {
     if (checkpoints || !powered || blocked) return;
     if (value > 0xff) {
         packet.clear();
@@ -146,7 +158,7 @@ void H4350Bluetooth::Write(uint_fast16_t value) {
     }
 }
 
-void H4350Bluetooth::Complete(uint16_t opcode, uint8_t status) {
+void TiH4Bluetooth::Complete(uint16_t opcode, uint8_t status) {
     const uint8_t event[]{4, 0x0e, 4, 1, uint8_t(opcode), uint8_t(opcode >> 8), status};
     if (replies.size() + sizeof(event) > maxReplies) {
         Suspend();
@@ -155,14 +167,15 @@ void H4350Bluetooth::Complete(uint16_t opcode, uint8_t status) {
     replies.insert(replies.end(), std::begin(event), std::end(event));
 }
 
-void H4350Bluetooth::Packet() {
+void TiH4Bluetooth::Packet() {
     if (packet[0] == 1) {
         const uint16_t opcode = packet[1] | (uint16_t(packet[2]) << 8);
-        if (trace) std::fprintf(stderr, "h4350 Bluetooth HCI %04x (%u bytes)\n", opcode, packet[3]);
+        if (trace) std::fprintf(stderr, "%s Bluetooth HCI %04x (%u bytes)\n",
+                                chip == Chip::brf6150 ? "X51v" : "h4350", opcode, packet[3]);
         if ((opcode & 0xfc00) == 0xfc00) {
-            const auto status = tiStatus(opcode, packet.data() + 4, packet[3]);
+            const auto status = tiStatus(chip, opcode, packet.data() + 4, packet[3]);
             if (trace && status)
-                std::fprintf(stderr, "h4350 Bluetooth vendor status %02x\n", status);
+                std::fprintf(stderr, "%s Bluetooth vendor status %02x\n", chip == Chip::brf6150 ? "X51v" : "h4350", status);
             Complete(opcode, status);
             return;
         }

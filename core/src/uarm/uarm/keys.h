@@ -67,6 +67,7 @@ enum KeyId {
     keyIdRedwoodSwivel,
     keyIdCameraRotate,
     keyIdCapture,
+    keyIdWireless,
     keyIdGeofoxKeyboard = keyIdKeyboard + 7 * 11,
     keyIdSiboKeyboard = keyIdGeofoxKeyboard + 8 * 12,
     keyIdAsic2Keyboard = keyIdSiboKeyboard + 8 * 11,

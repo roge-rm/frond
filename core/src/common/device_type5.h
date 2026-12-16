@@ -114,6 +114,7 @@ enum DeviceType5 {
     deviceTypeClieN710C = 110,
     deviceTypeClieN770C = 111,
     deviceTypePalmTungstenW = 112,
+    deviceTypeAximX51v = 113,
     deviceTypeInvalid = -1
 };
 
@@ -230,6 +231,7 @@ constexpr bool deviceTypeHasCompactFlash5(int deviceType) {
            deviceType == deviceTypeHp360lx || deviceType == deviceTypePsionSeries5 ||
            deviceType == deviceTypeOregonOsaris || deviceType == deviceTypeGeofoxOne ||
            deviceType == deviceTypeIpaq210 || deviceType == deviceTypeClieVZ90 ||
+           deviceType == deviceTypeAximX51v ||
            deviceTypeIsPsionThera5(deviceType);
 }
 

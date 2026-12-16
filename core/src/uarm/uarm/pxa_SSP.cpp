@@ -113,7 +113,7 @@ static bool pxaSspPrvMemAccessF(void *userData, uint32_t pa, uint_fast8_t size, 
     struct PxaSsp *ssp = (struct PxaSsp *)userData;
     uint32_t val;
 
-    if (size != 4) {
+    if (size != 4 && !(size == 2 && pa == ssp->base + 0x10)) {
         fprintf(stderr, "%s: Unexpected %s of %u bytes to 0x%08lx\n", __func__,
                 write ? "write" : "read", size, (unsigned long)pa);
         return false;
@@ -121,7 +121,7 @@ static bool pxaSspPrvMemAccessF(void *userData, uint32_t pa, uint_fast8_t size, 
 
     pa = (pa - ssp->base) >> 2;
 
-    if (write) val = *(uint32_t *)buf;
+    if (write) val = size == 2 ? *(uint16_t *)buf : *(uint32_t *)buf;
 
     switch (pa) {
         case 0:
@@ -160,7 +160,10 @@ static bool pxaSspPrvMemAccessF(void *userData, uint32_t pa, uint_fast8_t size, 
             return false;
     }
 
-    if (!write) *(uint32_t *)buf = val;
+    if (!write) {
+        if (size == 2) *(uint16_t *)buf = val;
+        else *(uint32_t *)buf = val;
+    }
 
     return true;
 }

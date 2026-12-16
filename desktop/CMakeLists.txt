@@ -45,7 +45,8 @@ target_sources(frond-client PRIVATE QtMailConnection.cpp
 add_library(frond-zaurus-nand STATIC ${FROND_PREPARED_SOURCE}/src/uarm/uarm/spitz_nand_image.cpp)
 target_include_directories(frond-zaurus-nand PUBLIC ${FROND_PREPARED_SOURCE}/src/uarm/uarm)
 add_library(frond-palm-db STATIC ${FROND_PREPARED_SOURCE}/src/common/sync/PalmDb.cpp)
-add_library(frond-card-files STATIC ${FROND_PREPARED_SOURCE}/src/common/clie_hhe_import.cpp ${FROND_PREPARED_SOURCE}/src/common/device_emulator_firmware.cpp CardFiles.cpp
+add_library(frond-card-files STATIC ${FROND_PREPARED_SOURCE}/src/common/clie_hhe_import.cpp ${FROND_PREPARED_SOURCE}/src/common/device_emulator_firmware.cpp
+  ${FROND_PREPARED_SOURCE}/src/common/x51v_image.cpp CardFiles.cpp
   ${FROND_PREPARED_SOURCE}/src/common/zip/miniz.c ${FROND_PREPARED_SOURCE}/src/common/zip/zip.c
   ${FROND_PREPARED_SOURCE}/src/common/ZipfileWalker.cpp ${FROND_PREPARED_SOURCE}/src/common/treo650_import.cpp
   ${FROND_PREPARED_SOURCE}/src/common/tungsten_import.cpp ${FROND_PREPARED_SOURCE}/src/common/plp/PlpLink.cpp)

@@ -5,7 +5,11 @@
 
 // Which ROM's skip loops a CPU may match (cpuSetDelayTimer). A loop made for one ROM's code carries its
 // profile and matches only there; common loops match on any PXA device. e2: the Tungsten E2 and the E3
-// (palm-e2-franken), which share the E2's DAL. tx: the Tungsten T|X. zaurus: the Sharp Zaurus models. h4350: the iPAQ h4350.
-enum class CpuDelayProfile : uint8_t { common, zire31, treo650, e2, tx, zaurus, h4350 };
+// (palm-e2-franken), which share the E2's DAL. tx: the Tungsten T|X. zaurus: the Sharp Zaurus models.
+enum class CpuDelayProfile : uint8_t { common, zire31, treo650, e2, tx, zaurus, h4350, x51v };
+
+constexpr bool delayProfileIsWinCe(CpuDelayProfile profile) {
+    return profile == CpuDelayProfile::h4350 || profile == CpuDelayProfile::x51v;
+}
 
 #endif

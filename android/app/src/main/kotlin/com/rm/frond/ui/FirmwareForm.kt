@@ -33,6 +33,7 @@ import com.rm.frond.DeviceEmulator
 import com.rm.frond.Firmware
 import com.rm.frond.HomeModel
 import com.rm.frond.TreoFirmware
+import com.rm.frond.stagedFirmwareDevices
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -119,7 +120,7 @@ internal class FirmwareForm(
         busy = true
         scope.launch {
             val (failed, found) = withContext(Dispatchers.IO) {
-                val e = Firmware.pick(context, uri, forDevice, anyFirmware && (forDevice?.rx1950 == true || forDevice?.nandBoot == true))
+                val e = Firmware.pick(context, uri, forDevice, anyFirmware)
                 e to if (e == null) Firmware.detect(Firmware.picked(context)) else null
             }
             busy = false
@@ -218,7 +219,7 @@ internal fun FirmwareRows(form: FirmwareForm, zaurus: Boolean, stored: Boolean) 
                 Box {
                     TextButton(onClick = { choosing = true }, enabled = !form.busy) { Text("Change") }
                     DeviceMenu(choosing, { choosing = false }, "Detect from the firmware", { form.changeDevice(null) },
-                        Device.shown.filter { zaurus || !it.zaurus }) { form.changeDevice(it) }
+                        Device.shown.filter { zaurus || !it.zaurus }, disabled = stagedFirmwareDevices) { form.changeDevice(it) }
                 }
             },
         )

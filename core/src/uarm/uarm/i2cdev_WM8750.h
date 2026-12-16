@@ -14,12 +14,20 @@
 
 class Wm8750 {
    public:
-    enum class SpeakerRoute { differential, stereo };
+    enum class SpeakerRoute { differential, stereo, mono };
+
+    explicit Wm8750(uint8_t address = 0x1b) : i2cAddress(address) {}
 
     bool Attach(PxaI2c* bus) {
         return pxaI2cDeviceAdd(bus, [](void* context, ActionI2C action, uint_fast8_t value) {
             return static_cast<Wm8750*>(context)->Transfer(action, value);
         }, this);
+    }
+
+    void Reset() {
+        phase = idle;
+        first = 0;
+        WriteRegister(resetRegister, 0);
     }
 
     void SetQueue(AudioQueue* newQueue) {
@@ -35,11 +43,12 @@ class Wm8750 {
     }
 
     void Output(uint32_t frame, bool playing, bool msbJustified, uint32_t numerator,
-                uint32_t denominator, bool headphones, uint16_t scoopPins) {
+                uint32_t denominator, bool headphones, uint16_t headphonePins,
+                SpeakerRoute speaker = SpeakerRoute::differential) {
         if (!queue || !playing || !numerator || !denominator ||
             msbJustified || !I2sFormat()) return;
 
-        const auto samples = OutputFrame(frame, headphones, scoopPins);
+        const auto samples = OutputFrame(frame, headphones, headphonePins, false, speaker);
         Resample(int16_t(samples), int16_t(samples >> 16), numerator, denominator);
     }
 
@@ -73,6 +82,8 @@ class Wm8750 {
             if (speaker == SpeakerRoute::stereo) {
                 mixed[0] = left;
                 mixed[1] = right;
+            } else if (speaker == SpeakerRoute::mono) {
+                mixed[0] = mixed[1] = (left + right) / 2;
             } else {
                 // A mono speaker is driven across the two OUT2 pins.
                 mixed[0] = mixed[1] = (left + (registers[24] & 0x10 ? right : -right)) / 2;
@@ -177,6 +188,7 @@ class Wm8750 {
         0x079, 0x079, 0x079,
     };
     enum Phase : uint8_t { idle, address, firstByte, secondByte, complete };
+    uint8_t i2cAddress;
     uint8_t phase{idle}, first{};
     std::array<uint16_t, resetValues.size()> registers = resetValues;
 
@@ -206,6 +218,7 @@ class Wm8750 {
     }
 
     void ApplyState(Wm8750& state) {
+        state.i2cAddress = i2cAddress;
         state.queue = queue;
         state.input = input;
         state.inputFences = inputFences;
@@ -322,8 +335,7 @@ class Wm8750 {
     bool WriteByte(uint8_t value) {
         switch (phase) {
             case address:
-                // The SL-C3000 straps the write-only codec to 7-bit address 0x1b.
-                phase = value == 0x36 ? firstByte : idle;
+                phase = value == (i2cAddress << 1) ? firstByte : idle;
                 return phase == firstByte;
             case firstByte:
                 first = value;

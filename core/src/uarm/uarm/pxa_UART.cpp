@@ -632,7 +632,8 @@ bool pxaUartHostReceiveReady(const PxaUart* uart) {
 }
 
 bool pxaUartHwReceiveReady(const PxaUart* uart) {
-    return uart->baseAddr==PXA_HWUART_BASE && uart->Clocked() && uart->Divisor() &&
+    return (uart->baseAddr == PXA_HWUART_BASE || uart->baseAddr == PXA_BTUART_BASE) &&
+        uart->Clocked() && uart->Divisor() &&
         !(uart->MCR & UART_MCR_LOOP) && pxaUartPrvRtsAsserted(uart);
 }
 

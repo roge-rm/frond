@@ -5,6 +5,9 @@
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
+#include <utility>
+
+#include "pxa_DMA.h"
 
 #include "cputil.h"
 #include "savestate/savestateAll.h"
@@ -113,7 +116,10 @@ struct Pxa270Udc {
 
 // Intel PXA27x Developer's Manual 280000-003, sections 12.4.1,
 // 12.4.2 and 12.6.5-12.6.11. ISR latches are independent of endpoint status.
+static void pxa270UdcPrvRefreshDma(Pxa270Udc* udc);
+
 static void pxa270UdcPrvIrq(Pxa270Udc *udc) {
+    pxa270UdcPrvRefreshDma(udc);
     pxaIcInt(udc->ic, PXA_I_USB, (udc->udcisr[0] & udc->udcicr[0]) ||
              (udc->udcisr[1] & udc->udcicr[1]) || (udc->udcotgisr & udc->udcotgicr));
 }
@@ -212,6 +218,88 @@ static uint16_t pxa270UdcPrvReadCsrX(const Pxa270Udc *udc, unsigned n) {
     return v;
 }
 
+static void pxa270UdcPrvPopOut(Pxa270Udc* udc, unsigned n) {
+    auto& e = udc->ep[n];
+    auto& f = udc->fifo[n];
+    f.head = (f.head + 1) & 1;
+    f.count--;
+    f.pos = 0;
+    if (f.count) e.csr |= CSRX_PC;
+    else e.csr &= ~CSRX_PC;
+}
+
+static bool pxa270UdcPrvDmaEnabled(const Pxa270Udc* udc, unsigned n) {
+    const auto& e = udc->ep[n];
+    return udc->dma && (udc->udccr & UDCCR_UDE) && udc->memSwitched &&
+           pxa270UdcPrvEpActive(udc, n) && pxa270UdcPrvEpType(e.ccra) == 2 &&
+           (e.csr & (CSRX_DME | CSRX_FST)) == CSRX_DME && !(udc->halted & (1u << n));
+}
+
+static unsigned pxa270UdcPrvDmaBytes(const Pxa270Udc* udc, unsigned n) {
+    if (!pxa270UdcPrvDmaEnabled(udc, n)) return 0;
+    const auto c = udc->ep[n].ccra;
+    const auto& f = udc->fifo[n];
+    if (pxa270UdcPrvEpIn(c))
+        return f.count < pxa270UdcPrvEpBuffers(c) ? pxa270UdcPrvEpCapacity(c) - f.fill : 0;
+    return f.count ? f.size[f.head] - f.pos : 0;
+}
+
+static bool pxa270UdcPrvDmaRequested(const Pxa270Udc* udc, unsigned n) {
+    if (!pxa270UdcPrvDmaEnabled(udc, n)) return false;
+    const auto c = udc->ep[n].ccra;
+    const auto& f = udc->fifo[n];
+    const unsigned burst = std::min(32u, pxa270UdcPrvEpCapacity(c));
+    if (pxa270UdcPrvEpIn(c))
+        return f.count < pxa270UdcPrvEpBuffers(c) && pxa270UdcPrvEpCapacity(c) - f.fill >= burst;
+    return f.count && f.pos < f.size[f.head];
+}
+
+static void pxa270UdcPrvRefreshDma(Pxa270Udc* udc, unsigned n) {
+    if (udc->dma) pxaDmaExternalReq(udc->dma, DMA_CMR_USB_EP0 + n, pxa270UdcPrvDmaRequested(udc, n));
+}
+
+static void pxa270UdcPrvRefreshDma(Pxa270Udc* udc) {
+    if (udc->dma)
+        for (unsigned n = 1; n < 24; ++n) pxa270UdcPrvRefreshDma(udc, n);
+}
+
+static void pxa270UdcPrvOutEvent(Pxa270Udc* udc, unsigned n) {
+    const auto& f = udc->fifo[n];
+    // DMA transfers the short tail before the packet interrupt. Keep SP and PC
+    // until software acknowledges the packet.
+    if (f.count && (!pxa270UdcPrvDmaEnabled(udc, n) ||
+                    (f.pos == f.size[f.head] && f.size[f.head] < pxa270UdcPrvEpMps(udc->ep[n].ccra))))
+        pxa270UdcPrvEpEvent(udc, n, 0);
+}
+
+static bool pxa270UdcPrvDmaEndReceive(Pxa270Udc* udc, unsigned n) {
+    const auto c = udc->ep[n].ccra;
+    const auto& f = udc->fifo[n];
+    if (!pxa270UdcPrvDmaEnabled(udc, n) || pxa270UdcPrvEpIn(c) || !f.count) return false;
+    const bool drained = f.pos == f.size[f.head];
+    const bool shortPacket = f.size[f.head] < pxa270UdcPrvEpMps(c);
+    if (drained && !shortPacket) pxa270UdcPrvPopOut(udc, n);
+    pxa270UdcPrvOutEvent(udc, n);
+    pxa270UdcPrvIrq(udc);
+    return drained && shortPacket;
+}
+
+template <unsigned n>
+static void pxa270UdcPrvBindDma(Pxa270Udc* udc) {
+    const PxaDmaPeripheral peripheral{
+        [](void* ctx) -> uint_fast8_t { return pxa270UdcPrvDmaBytes(static_cast<Pxa270Udc*>(ctx), n); },
+        [](void* ctx) { return pxa270UdcPrvDmaEndReceive(static_cast<Pxa270Udc*>(ctx), n); },
+        nullptr, udc, 0,
+        [](void* ctx) { return pxa270UdcPrvDmaRequested(static_cast<Pxa270Udc*>(ctx), n); }
+    };
+    pxaDmaSetPeripheral(udc->dma, DMA_CMR_USB_EP0 + n, &peripheral);
+}
+
+template <size_t... indices>
+static void pxa270UdcPrvBindDma(Pxa270Udc* udc, std::index_sequence<indices...>) {
+    (pxa270UdcPrvBindDma<indices + 1>(udc), ...);
+}
+
 static void pxa270UdcPrvWriteCsrX(Pxa270Udc *udc, unsigned n, uint32_t val) {
     auto &e = udc->ep[n];
     auto &f = udc->fifo[n];
@@ -230,10 +318,8 @@ static void pxa270UdcPrvWriteCsrX(Pxa270Udc *udc, unsigned n, uint32_t val) {
         }
     } else if ((val & CSRX_PC) && f.count) {
         // Clearing PC drops whatever is left of the packet and shows the next one.
-        f.head = (f.head + 1) & 1;
-        f.count--;
-        f.pos = 0;
-        if (f.count) e.csr |= CSRX_PC;
+        pxa270UdcPrvPopOut(udc, n);
+        pxa270UdcPrvOutEvent(udc, n);
     }
 }
 
@@ -241,7 +327,7 @@ static bool pxa270UdcPrvFifoX(Pxa270Udc *udc, unsigned n, uint_fast8_t size, boo
     const uint32_t c = udc->ep[n].ccra;
     // With the UDC or the endpoint disabled, reads return 0 and writes are ignored.
     if (!(udc->udccr & UDCCR_UDE) || !(c & 1)) {
-        if (!write) memset(buf, 0, 4);
+        if (!write) memset(buf, 0, size);
         return true;
     }
     auto &f = udc->fifo[n];
@@ -262,11 +348,12 @@ static bool pxa270UdcPrvFifoX(Pxa270Udc *udc, unsigned n, uint_fast8_t size, boo
     } else {
         uint32_t value = 0;
         if (!pxa270UdcPrvEpIn(c) && f.count) {
-            const unsigned left = f.size[f.head] - f.pos, count = std::min(4u, left);
+            const unsigned left = f.size[f.head] - f.pos, count = std::min<unsigned>(size, left);
             for (unsigned i = 0; i < count; ++i) value |= uint32_t(f.data[f.head][f.pos++]) << (8 * i);
         }
-        memcpy(buf, &value, 4);
+        memcpy(buf, &value, size);
     }
+    if (write) pxa270UdcPrvRefreshDma(udc, n);
     return true;
 }
 
@@ -341,7 +428,8 @@ static bool pxa270UdcPrvMemAccessF(void *userData, uint32_t pa, uint_fast8_t siz
 
     if (pa < PXA_UDC_BASE || pa >= PXA_UDC_BASE + PXA_UDC_SIZE || (pa & 3)) return false;
     const bool fifo = pa >= PXA_UDC_BASE + 0x300 && pa < PXA_UDC_BASE + 0x360;
-    if (size != 4 && !(fifo && write && (size == 1 || size == 2))) return false;
+    const bool narrowFifo = fifo && (write || pa != PXA_UDC_BASE + 0x300) && (size == 1 || size == 2);
+    if (size != 4 && !narrowFifo) return false;
     if (write) pxa270UdcPrvNotify(udc);
     if (pa == PXA_UDC_BASE + 0x300) return pxa270UdcPrvFifo0(udc, size, write, buf);
     if (fifo) return pxa270UdcPrvFifoX(udc, (pa - PXA_UDC_BASE - 0x300) >> 2, size, write, buf);
@@ -744,8 +832,9 @@ static Pxa270UdcHostResult pxa270UdcPrvEpToken(const Pxa270Udc *udc, uint8_t end
     *n = pxa270UdcPrvFindEp(udc, endpoint, in);
     if (!*n) return Pxa270UdcHostResult::Timeout;
     const auto &e = udc->ep[*n];
-    // Isochronous endpoints and endpoint DMA are not modelled.
-    if (pxa270UdcPrvEpType(e.ccra) == 1 || (e.csr & CSRX_DME)) return Pxa270UdcHostResult::Unsupported;
+    // Isochronous endpoints are unmodelled.
+    if (pxa270UdcPrvEpType(e.ccra) == 1 || ((e.csr & CSRX_DME) && !udc->dma))
+        return Pxa270UdcHostResult::Unsupported;
     if ((e.csr & CSRX_FST) || (udc->halted & (1ul << *n))) return Pxa270UdcHostResult::Stall;
     // Manual 12.6.1.2: bulk and interrupt tokens NAK from SET_CONFIGURATION until SMAC.
     if (!udc->memSwitched) return Pxa270UdcHostResult::Nak;
@@ -804,7 +893,7 @@ Pxa270UdcHostResult pxa270UdcHostEpOut(Pxa270Udc *udc, uint8_t endpoint, const u
     if (!f.count) f.pos = 0;
     f.count++;
     e.csr |= CSRX_PC;
-    pxa270UdcPrvEpEvent(udc, n, 0);
+    pxa270UdcPrvOutEvent(udc, n);
     pxa270UdcPrvIrq(udc);
     return Pxa270UdcHostResult::Ack;
 }
@@ -846,6 +935,7 @@ struct Pxa270Udc *pxa270UdcInit(struct ArmMem *physMem, struct PxaIc *ic, struct
     udc->ic = ic;
     udc->dma = dma;
     udc->up2ocr = 0x00030000ul;
+    if (dma) pxa270UdcPrvBindDma(udc, std::make_index_sequence<23>{});
 
     if (!memRegionAdd(physMem, PXA_UDC_BASE, PXA_UDC_SIZE, pxa270UdcPrvMemAccessF, udc))
         ERR("cannot add UDC to MEM\n");
