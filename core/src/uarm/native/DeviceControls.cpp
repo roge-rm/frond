@@ -5838,6 +5838,30 @@ void paintVelo1Controls(Canvas& canvas, const DeviceControlProfile& profile, int
                   &veloDarkKey,veloDark);
 }
 
+// NEC MobilePro 450: slate blue-grey body, darker slate keys with white print, Fn words in cyan.
+const ClamLegend mobilePro450Legends[61]={
+    {"Esc",""}, {"1","!"}, {"2","@"}, {"3","#"}, {"4","$"}, {"5","%"}, {"6","^"}, {"7","&"}, {"8","*"}, {"9","("},
+    {"0",")"}, {"-","_"}, {"Del","",CM::backspace}, {"`","~"}, {"Q",""}, {"W",""}, {"E",""}, {"R",""}, {"T",""},
+    {"Y",""}, {"U",""}, {"I",""}, {"O",""}, {"P",""}, {"=","+"}, {"\\","|"}, {"Enter","",CM::enter}, {"Tab",""},
+    {"A",""}, {"S",""}, {"D",""}, {"F",""}, {"G",""}, {"H",""}, {"J",""}, {"K",""}, {"L",""}, {";",":"}, {"'","\""},
+    {"Shift",""}, {"Z",""}, {"X",""}, {"C",""}, {"V",""}, {"B",""}, {"N",""}, {"M",""}, {",","<"}, {".",">"},
+    {"/","?"}, {"PgUp","",CM::up,CI::fn}, {"Shift","Caps"}, {"Ctrl",""}, {"","",CM::window}, {"Alt",""},
+    {"Space",""}, {"[","{"}, {"]","}"}, {"Home","",CM::left,CI::fn}, {"PgDn","",CM::down,CI::fn},
+    {"End","",CM::right,CI::fn},
+};
+const ClamKeyboardLook mobilePro450Look{Rgb{62,72,84},Rgb{60,70,82},Rgb{60,70,82},
+    SilverKeyLook{Rgb{18,22,27},Rgb{60,68,80},Rgb{42,49,58},Rgb{8,8,10},Rgb{84,96,110},Rgb{234,237,240},Rgb{188,192,196},
+                  0.9f,0.72f,0.08f},
+    Rgb{40,170,220},Rgb{234,237,240},Rgb{234,237,240}};
+
+void paintMobilePro450Controls(Canvas& canvas, const DeviceControlProfile& profile, int width, DeviceKeyMask pressed,
+                               const DeviceControlView& view) {
+    if(!view.keyboard)return;
+    paintClamBase(canvas,profile,width,mobilePro450Look,4,22,28,194,0,mobilePro450Look.body);
+    paintClamKeys(canvas,profile,(width-profile.width)/2,pressed,mobilePro450Legends,std::size(mobilePro450Legends),
+                  mobilePro450Look);
+}
+
 // Dell Axim X51v: the black glass face down to its rounded lower corners and the bulge round the
 // five-way, on the satin silver body, whose sides roll away darker towards its outline. Round
 // satin keys with printed icons sit in dark wells; the five-way is a wide satin pad in a dark
@@ -11122,6 +11146,7 @@ void drawDeviceControls(SDL_Renderer* renderer, const DeviceControlProfile& prof
         case DeviceControlStyle::mobilePro900:
         case DeviceControlStyle::mobilePro790: paintMobilePro900Controls(canvas,profile,width*u,pressed,view);break;
         case DeviceControlStyle::workPadZ50: paintWorkPadZ50Controls(canvas,profile,width*u,pressed,view);break;
+        case DeviceControlStyle::mobilePro450: paintMobilePro450Controls(canvas,profile,width*u,pressed,view);break;
         case DeviceControlStyle::velo1: paintVelo1Controls(canvas,profile,width*u,pressed,view);break;
         case DeviceControlStyle::nokia770:
         case DeviceControlStyle::nokiaN800:
