@@ -37,7 +37,7 @@ enum class DeviceControlStyle { tx, e2, zire72, m515, iiix, tg50, zodiac, ipaq21
                                 tungstenT5, lifeDrive, treo680, treo700p, treo755p, centro,
                                 tj25, tj27, tj37, aximX51v,
                                 ipaqH3600, ipaqH3700, ipaqH3800, jornada545, jornada548, jornada720, jornada728,
-                                mobilePro900 };
+                                mobilePro900, mobilePro790 };
 // Parts of a strip that can be hidden: the TG50's and h4350's keyboards and the TG50's side tab. A device with two
 // arrangements, like the Zodiac, puts its keys under the screen (below) or in panels either side of
 // it (around), and only the current arrangement's keys are shown.
@@ -1135,8 +1135,8 @@ inline const DeviceControlProfile& jornada720Controls(DeviceControlStyle style) 
 // figure: a row of short keys (Esc, grave, ten application keys, brightness down and up, Del,
 // Insert), then five rows. The real base is about 1.3 times the screen's width; it keeps the
 // screen's width here with its proportions kept. The whole strip is the keyboard. Ids are
-// mobilePro900Key placeholders.
-inline const DeviceControlProfile& mobilePro900Controls() {
+// mobilePro900Key placeholders. The MobilePro 790 has the same keyboard in its own colours.
+inline const DeviceControlProfile& mobilePro900Controls(DeviceControlStyle style=DeviceControlStyle::mobilePro900) {
     constexpr auto kb=DeviceControlSection::keyboard;
     static const DeviceButton keys[] = {
         {mobilePro900Key(0), {24,33,32,20}, "Esc", DeviceControlIcon::legend, 0, kb},
@@ -1221,7 +1221,12 @@ inline const DeviceControlProfile& mobilePro900Controls() {
     static_assert(std::size(keys)==size_t(mobilePro900KeyCount));
     static const DeviceControlProfile profile{640,258,keys,std::size(keys),{0,0,0,0},0,{0,0,0,0},
                                               DeviceControlStyle::mobilePro900,0.16f,1,0,258};
-    return profile;
+    static const DeviceControlProfile mp790=[] {
+        auto p=profile;
+        p.style=DeviceControlStyle::mobilePro790;
+        return p;
+    }();
+    return style==DeviceControlStyle::mobilePro790 ? mp790 : profile;
 }
 // Nokia Maemo tablets (770, N800, N810, N900) beside and under their 800x480 LCD, 1 unit per
 // pixel, measured from straight-on photos. The front keys sit in a column left of the LCD (side
@@ -2455,6 +2460,7 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         case DeviceArt::jornada720: return jornada720Controls(DeviceControlStyle::jornada720);
         case DeviceArt::jornada728: return jornada720Controls(DeviceControlStyle::jornada728);
         case DeviceArt::mobilePro900: return mobilePro900Controls();
+        case DeviceArt::mobilePro790: return mobilePro900Controls(DeviceControlStyle::mobilePro790);
         case DeviceArt::nokia770: return maemoControls(MaemoModel::n770);
         case DeviceArt::nokiaN800: return maemoControls(MaemoModel::n800);
         case DeviceArt::nokiaN810: return maemoControls(MaemoModel::n810);

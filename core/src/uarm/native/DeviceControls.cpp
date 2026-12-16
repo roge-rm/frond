@@ -5738,12 +5738,21 @@ void paintJornada720Controls(Canvas& canvas, const DeviceControlProfile& profile
     paintClamKeys(canvas,profile,(width-profile.width)/2,pressed,jornada720Legends,std::size(jornada720Legends),look);
 }
 
+// MobilePro 790, from a colour photo: blue-grey charcoal body and hinge, light blue-grey keys
+// with dark print, Fn legends in blue and Alt in green.
+const ClamKeyboardLook mobilePro790Look{Rgb{74,82,98},Rgb{70,78,94},Rgb{40,45,56},
+    SilverKeyLook{Rgb{22,25,32},Rgb{166,174,190},Rgb{134,142,158},Rgb{8,8,10},Rgb{110,118,134},Rgb{34,38,48},Rgb{30,33,42},
+                  0.9f,0.72f,0.08f},
+    Rgb{36,84,170},Rgb{36,84,170},Rgb{30,130,96}};
+
 void paintMobilePro900Controls(Canvas& canvas, const DeviceControlProfile& profile, int width, DeviceKeyMask pressed,
                                const DeviceControlView& view) {
     if(!view.keyboard)return;
-    paintClamBase(canvas,profile,width,mobilePro900Look,5,24,27,248,300,Rgb{176,178,184});
-    paintClamKeys(canvas,profile,(width-profile.width)/2,pressed,mobilePro900Legends,std::size(mobilePro900Legends),
-                  mobilePro900Look);
+    const bool mp790=profile.style==DeviceControlStyle::mobilePro790;
+    const auto& look=mp790 ? mobilePro790Look : mobilePro900Look;
+    // The 790's hinge barrel is in the body colour.
+    paintClamBase(canvas,profile,width,look,5,24,27,248,mp790 ? 0 : 300,Rgb{176,178,184});
+    paintClamKeys(canvas,profile,(width-profile.width)/2,pressed,mobilePro900Legends,std::size(mobilePro900Legends),look);
 }
 
 // Dell Axim X51v: the black glass face down to its rounded lower corners and the bulge round the
@@ -11027,7 +11036,8 @@ void drawDeviceControls(SDL_Renderer* renderer, const DeviceControlProfile& prof
         case DeviceControlStyle::jornada728:
             paintJornada720Controls(canvas,profile,width*u,pressed,view,jornada728Look);
             break;
-        case DeviceControlStyle::mobilePro900: paintMobilePro900Controls(canvas,profile,width*u,pressed,view);break;
+        case DeviceControlStyle::mobilePro900:
+        case DeviceControlStyle::mobilePro790: paintMobilePro900Controls(canvas,profile,width*u,pressed,view);break;
         case DeviceControlStyle::nokia770:
         case DeviceControlStyle::nokiaN800:
         case DeviceControlStyle::nokiaN810:
