@@ -5423,8 +5423,8 @@ void paintIpaqH3800Controls(Canvas& canvas, const DeviceControlProfile& profile,
 // sides, the dark rubber edge under them, dark glossy oval keys with light icons.
 struct Jornada540Look { Rgb top, bottom, key; };
 const Jornada540Look jornada548Look{Rgb{140,143,149},Rgb{114,117,123},Rgb{44,46,52}};
-// GUESS: the 545 in a lighter blue-grey; no colour photo of a 545 was found.
-const Jornada540Look jornada545Look{Rgb{170,176,190},Rgb{140,146,160},Rgb{50,54,66}};
+// The 545 charcoal, from a photo.
+const Jornada540Look jornada545Look{Rgb{88,90,94},Rgb{80,82,86},Rgb{36,37,40}};
 
 // A dark glossy oval key filling its rectangle: a shadow, a seam, a lit top and a light icon.
 void paintGlossOvalKey(Canvas& canvas, const SDL_Rect& r, bool held, DeviceControlIcon icon, float iconScale, Rgb key) {

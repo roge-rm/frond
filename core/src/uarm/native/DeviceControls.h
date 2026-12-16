@@ -1055,13 +1055,19 @@ inline const DeviceControlProfile& jornada540Controls(DeviceControlStyle style) 
         {keyIdHard4, {393,52,70,54}, "Tasks", DeviceControlIcon::tasks, 27},
         {keyIdPower, {216,232,48,48}, "On/off", DeviceControlIcon::power, 24},
     };
-    static const DeviceControlProfile j545{480,340,keys,std::size(keys),{0,0,0,0},0,{0,0,0,0},
+    // The 545 from a photo of a real one: four round keys in a row, the inner pair a little lower,
+    // and the oval power key well below them.
+    static const DeviceButton keys545[] = {
+        {keyIdHard1, {28,39,64,64}, "Home", DeviceControlIcon::home, 32},
+        {keyIdHard2, {148,55,64,64}, "Contacts", DeviceControlIcon::contacts, 32},
+        {keyIdHard3, {268,55,64,64}, "Calendar", DeviceControlIcon::calendarGrid, 32},
+        {keyIdHard4, {388,39,64,64}, "Tasks", DeviceControlIcon::tasks, 32},
+        {keyIdPower, {192,236,96,42}, "On/off", DeviceControlIcon::power, 21},
+    };
+    static const DeviceControlProfile j545{480,340,keys545,std::size(keys545),{0,0,0,0},0,{0,0,0,0},
                                            DeviceControlStyle::jornada545,0.5f,2,0};
-    static const DeviceControlProfile j548=[] {
-        auto p=j545;
-        p.style=DeviceControlStyle::jornada548;
-        return p;
-    }();
+    static const DeviceControlProfile j548{480,340,keys,std::size(keys),{0,0,0,0},0,{0,0,0,0},
+                                           DeviceControlStyle::jornada548,0.5f,2,0};
     return style==DeviceControlStyle::jornada548 ? j548 : j545;
 }
 // HP Jornada 720 and 728 under the 640x240 screen, 1 unit per pixel: the lid's edge and the
