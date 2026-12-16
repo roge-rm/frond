@@ -72,14 +72,25 @@ struct LineCache {
         V value = none;
     };
     std::array<Slot, 1024> slots{};
-    Slot &At(uint32_t key) { return slots[(key * 0x9e3779b1u) >> 22]; }
+    // The slots set since the last Clear, so a Clear empties only those; past kUsed it empties them all.
+    static constexpr unsigned kUsed = 32;
+    std::array<uint16_t, kUsed> used{};
+    unsigned usedCount = 0;
+    static uint32_t Index(uint32_t key) { return (key * 0x9e3779b1u) >> 22; }
+    Slot &At(uint32_t key) { return slots[Index(key)]; }
+    void Set(uint32_t key, V v) {
+        const uint32_t i = Index(key);
+        if (usedCount < kUsed) used[usedCount] = uint16_t(i);
+        if (usedCount <= kUsed) usedCount++;
+        slots[i] = {key, v};
+    }
     template <typename M>
     V Find(const M &map, uint32_t key) {
         Slot &s = At(key);
         if (s.key == key) return s.value;
         const auto it = map.find(key);
         if (it == map.end()) return none;
-        if (LookupCacheOn()) s = {key, it->second};
+        if (LookupCacheOn()) Set(key, it->second);
         return it->second;
     }
     // Find that remembers a missing key too: every insert into map has to Erase its key.
@@ -89,13 +100,18 @@ struct LineCache {
         if (s.key == key) return s.value;
         const auto it = map.find(key);
         const V v = it == map.end() ? none : it->second;
-        if (LookupCacheOn()) s = {key, v};
+        if (LookupCacheOn()) Set(key, v);
         return v;
     }
     void Erase(uint32_t key) {
         if (Slot &s = At(key); s.key == key) s = {};
     }
-    void Clear() { slots.fill({}); }
+    void Clear() {
+        if (usedCount > kUsed) slots.fill({});
+        else
+            for (unsigned k = 0; k < usedCount; k++) slots[used[k]] = {};
+        usedCount = 0;
+    }
 };
 
 // Counters for FROND_JIT_STATS=1.
