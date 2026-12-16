@@ -1504,14 +1504,13 @@ inline const DeviceControlProfile& envoyControls() {
 // Sony Ericsson P800, P900 and P910 under their 208x320 screens, 2 units per pixel, from a
 // straight-on P900 photo. The flip closed over the screen's foot is drawn under the screen as a
 // keyboard (hiding it is the flip open or off): OK, Back, C and Menu, then twelve keys in four
-// rows. Under it a band of the body with the side Jog Dial turned on its side (jog up left, press
-// in the middle, down right) and the side Back key after it, the CLIE order. The P910's thumb
-// keyboard on the flip's inside isn't drawn.
-constexpr int p900FlipHeight=340,p900BandHeight=46;
+// rows. The Jog Dial and Back are on the left side beside the upper screen, drawn as the CLIE side
+// tab with jog up clieJogTopGap units under the window's top. The P910's thumb keyboard on the
+// flip's inside isn't drawn.
+constexpr int p900FlipHeight=340;
+constexpr int p900JogTop=clieJogTopGap-6-320*2;
 inline const DeviceControlProfile& p900Controls(DeviceControlStyle style) {
     constexpr auto kb=DeviceControlSection::keyboard;
-    constexpr int f=p900FlipHeight;
-    constexpr SDL_Rect barrel{121,f+7,120,32};
     static const DeviceButton keys[] = {
         {p900Key(0), {10,18,114,38}, "OK", DeviceControlIcon::legend, 19, kb},
         {p900Key(1), {146,24,47,38}, "Back", DeviceControlIcon::back, 9, kb},
@@ -1529,15 +1528,14 @@ inline const DeviceControlProfile& p900Controls(DeviceControlStyle style) {
         {p900Key(13), {12,244,113,52}, "*", DeviceControlIcon::legend, 0, kb},
         {p900Key(14), {148,244,117,52}, "0", DeviceControlIcon::legend, 0, kb},
         {p900Key(15), {288,244,115,52}, "#", DeviceControlIcon::legend, 0, kb},
-        {keyIdJogUp, {121,f+7,30,32}, "Jog up", DeviceControlIcon::up, 8, DeviceControlSection::main, barrel},
-        {keyIdJogPress, {151,f+7,60,32}, "Jog press", DeviceControlIcon::select, 8, DeviceControlSection::main, barrel},
-        {keyIdJogDown, {211,f+7,30,32}, "Jog down", DeviceControlIcon::down, 8, DeviceControlSection::main, barrel},
-        {keyIdBack, {253,f+9,44,28}, "Back", DeviceControlIcon::back, 8},
+        clieJogKey(0,p900JogTop),clieJogKey(1,p900JogTop),clieJogKey(2,p900JogTop),clieJogKey(3,p900JogTop),
     };
     auto body=[](DeviceControlStyle s) {
-        DeviceControlProfile p{416,p900FlipHeight+p900BandHeight,keys,std::size(keys),{0,0,0,0},0,{0,0,0,0},s,0.3f,2};
+        DeviceControlProfile p{416,p900FlipHeight,keys,std::size(keys),{0,0,0,0},0,{0,0,0,0},s,0.3f,2};
         p.keyboardHeight=p900FlipHeight;
         p.keyboardTop=0;
+        p.sideTab=clieJogTab(p900JogTop,208);
+        p.sideTabWidth=clieJogWidth;
         return p;
     };
     static const DeviceControlProfile profiles[]={body(DeviceControlStyle::p900),body(DeviceControlStyle::p800),

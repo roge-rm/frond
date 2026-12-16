@@ -6142,7 +6142,8 @@ void paintMagicCapControls(Canvas& canvas, const DeviceControlProfile& profile, 
 
 // Sony Ericsson P800, P900 and P910: the body colour round a silver flip plate with a dark seam.
 // The P800 and P900 have slim bar keys with their print above them on the flip, the P910 boxed keys
-// with the print on them. The band under the flip holds the jog barrel and Back.
+// with the print on them. The Jog Dial and Back are on the CLIE side tab in the body colour
+// (paintP900Column).
 struct P900Look {
     Rgb body, flip, ink;
     SilverKeyLook key;
@@ -6158,8 +6159,19 @@ const P900Look p910Look{Rgb{108,110,118},Rgb{168,170,176},Rgb{40,40,46},
     SilverKeyLook{Rgb{90,92,98},Rgb{206,208,212},Rgb{178,180,186},Rgb{20,20,24},Rgb{200,202,206},Rgb{40,40,46},
                   Rgb{28,28,32},1.3f,0.78f,0.08f},true};
 
-void paintP900Body(Canvas& canvas, const DeviceControlProfile& profile, int ox, DeviceKeyMask pressed,
-                   const P900Look& look, bool flip) {
+const P900Look& p900LookFor(DeviceControlStyle style) {
+    return style==DeviceControlStyle::p800 ? p800Look : style==DeviceControlStyle::p910 ? p910Look : p900Look;
+}
+bool p900Style(DeviceControlStyle style) {
+    return style==DeviceControlStyle::p900 || style==DeviceControlStyle::p800 || style==DeviceControlStyle::p910;
+}
+// The body round the flip, painted over the whole canvas so the jog column beside it meets it
+// with no seam.
+Rgb p900BodyAt(const P900Look& look, float x, float y) {return look.body+Rgb{2,2,2}*speckle(x,y);}
+
+void paintP900Controls(Canvas& canvas, const DeviceControlProfile& profile, int width, DeviceKeyMask pressed,
+                       const P900Look& look) {
+    const int ox=(width-profile.width)/2;
     const float left=-canvas.originX,right=canvas.w/canvas.s-canvas.originX;
     const float top=-canvas.originY,bottom=canvas.h/canvas.s-canvas.originY;
     auto down=[&](KeyId key) {return (pressed&deviceKeyBit(key))!=0;};
@@ -6167,10 +6179,10 @@ void paintP900Body(Canvas& canvas, const DeviceControlProfile& profile, int ox, 
         canvas.paint(x0,y0,x1,y1,[&](float x,float y) {return canvas.edge(distance(x,y));},[&](float,float,Rgb) {return colour;});
     };
     canvas.paint(left,top,right,bottom,[](float,float) {return 1.f;},[&](float x,float y,Rgb) {
-        return look.body+Rgb{2,2,2}*speckle(x,y);
+        return p900BodyAt(look,x,y);
     });
     const float fh=float(p900FlipHeight);
-    if(flip) {
+    {
         // The flip plate, its top corners rounded, a dark seam round it.
         const SDL_Rect plate{ox+2,2,profile.width-4,int(fh)-8};
         auto d=[&](float x,float y) {return deviceRoundedDistance(plate,22,x,y);};
@@ -6216,52 +6228,17 @@ void paintP900Body(Canvas& canvas, const DeviceControlProfile& profile, int ox, 
             }
         }
     }
-    // The band: the jog barrel with chevrons on its ends, then Back.
-    for(size_t i=0;i<profile.count;++i) {
-        const auto& b=profile.buttons[i];
-        if(b.section!=DeviceControlSection::main)continue;
-        SDL_Rect r=b.bounds;r.x+=ox;
-        if(b.key==keyIdBack) {
-            paintSilverKey(canvas,r,deviceButtonCorner(profile,b),down(b.key),b.icon,1,look.key,false);
-            const float cx=r.x+r.w*0.5f,cy=r.y+r.h*0.5f+(down(b.key) ? 0.7f : 0);
-            ink(cx-12,cy-12,cx+12,cy+12,down(b.key) ? look.key.inkHeld : look.ink,[&](float x,float y) {
-                return iconDistance(DeviceControlIcon::back,x-cx,y-cy)-0.9f;
-            });
-            continue;
-        }
-        if(b.key!=keyIdJogPress)continue;
-        SDL_Rect s=b.shape;s.x+=ox;
-        auto d=[&](float x,float y) {return deviceRoundedDistance(s,8,x,y);};
-        canvas.paint(s.x-4,s.y-4,s.x+s.w+4,s.y+s.h+5,[&](float x,float y) {return canvas.edge(d(x,y)-1.8f);},
-                     [&](float,float,Rgb) {return look.body*0.4f;});
-        canvas.paint(s.x,s.y,s.x+s.w,s.y+s.h,[&](float x,float y) {return canvas.edge(d(x,y));},[&](float x,float y,Rgb) {
-            const float across=clamp01((y-s.y)/s.h);
-            const float ridge=0.84f+0.16f*std::cos(x*2.4f);
-            const float end=clamp01(std::min(x-s.x,s.x+s.w-x)/10);
-            const KeyId part=x<s.x+30 ? keyIdJogUp : x<s.x+90 ? keyIdJogPress : keyIdJogDown;
-            const Rgb c=mix(look.key.faceBottom*0.6f,look.key.faceTop,std::sin(across*3.14159265f));
-            return c*(ridge*(0.7f+0.3f*end)*(down(part) ? 0.62f : 1.f));
-        });
-        for(int side:{-1,1}) {
-            const float cx=s.x+s.w*0.5f+side*(s.w*0.5f-13),cy=s.y+s.h*0.5f;
-            const KeyId part=side<0 ? keyIdJogUp : keyIdJogDown;
-            ink(cx-6,cy-7,cx+6,cy+7,down(part) ? Rgb{226,146,44} : look.ink,[&](float x,float y) {
-                return std::min(segment(x,y,cx-side*2.5f,cy-4,cx+side*2.5f,cy),segment(x,y,cx+side*2.5f,cy,cx-side*2.5f,cy+4))-0.8f;
-            });
-        }
-    }
 }
-void paintP900Controls(Canvas& canvas, const DeviceControlProfile& profile, int width, DeviceKeyMask pressed,
-                       const DeviceControlView& view, const P900Look& look) {
-    const int ox=(width-profile.width)/2;
-    if(view.keyboard) {paintP900Body(canvas,profile,ox,pressed,look,true);return;}
-    // Flip open or off: the band moves up over the flip's place.
-    const float kh=float(profile.keyboardHeight);
-    canvas.originY-=kh;
-    canvas.clipTop=kh;
-    paintP900Body(canvas,profile,ox,pressed,look,false);
-    canvas.clipTop=-1e9f;
-    canvas.originY+=kh;
+// The jog column beside the screen or the flip, in side tab units: the body all over, then the
+// CLIE jog keys (paintClieJog).
+void paintP900Column(Canvas& canvas, const DeviceControlProfile& profile, DeviceKeyMask pressed) {
+    const P900Look& look=p900LookFor(profile.style);
+    const float left=-canvas.originX,right=canvas.w/canvas.s-canvas.originX;
+    const float top=-canvas.originY,bottom=canvas.h/canvas.s-canvas.originY;
+    canvas.paint(left,top,right,bottom,[](float,float) {return 1.f;},[&](float x,float y,Rgb) {
+        return p900BodyAt(look,x,y);
+    });
+    paintClieJog(canvas,profile,0,pressed);
 }
 
 // IBM WorkPad z50: black body, charcoal keys with white print, Alt and the arrows' Fn words in
@@ -11707,9 +11684,11 @@ void drawDeviceControls(SDL_Renderer* renderer, const DeviceControlProfile& prof
         case DeviceControlStyle::philipsNino: paintPhilipsNinoControls(canvas,profile,width*u,pressed);break;
         case DeviceControlStyle::magicLink: paintMagicCapControls(canvas,profile,width*u,pressed,magicLinkLook);break;
         case DeviceControlStyle::envoy: paintMagicCapControls(canvas,profile,width*u,pressed,envoyLook);break;
-        case DeviceControlStyle::p900: paintP900Controls(canvas,profile,width*u,pressed,view,p900Look);break;
-        case DeviceControlStyle::p800: paintP900Controls(canvas,profile,width*u,pressed,view,p800Look);break;
-        case DeviceControlStyle::p910: paintP900Controls(canvas,profile,width*u,pressed,view,p910Look);break;
+        case DeviceControlStyle::p900:
+        case DeviceControlStyle::p800:
+        case DeviceControlStyle::p910:
+            paintP900Controls(canvas,profile,beside || scaled ? profile.width : width*u,pressed,p900LookFor(profile.style));
+            break;
         case DeviceControlStyle::newtonOmp: paintNewtonSilkControls(canvas,profile,width*u,pressed,newtonOmpLook);break;
         case DeviceControlStyle::newtonPi7000: paintNewtonSilkControls(canvas,profile,width*u,pressed,newtonPi7000Look);break;
         case DeviceControlStyle::newtonNotePhone: paintNewtonSilkControls(canvas,profile,width*u,pressed,newtonNotePhoneLook);break;
@@ -11797,6 +11776,7 @@ void drawDeviceControls(SDL_Renderer* renderer, const DeviceControlProfile& prof
     tab.originY=transform.sidebarTop*u;
     if(profile.style==DeviceControlStyle::nx70v)paintNx70vControls(tab,profile,pressed,view,transform,true);
     else if(deviceNxStyle(profile.style))paintNxControls(tab,profile,pressed,view,transform,true);
+    else if(p900Style(profile.style))paintP900Column(tab,profile,pressed);
     else paintTg50Controls(tab,profile,profile.width,pressed,view,transform,true);
     if(auto* texture=canvasTexture(renderer,tab)) {
         const SDL_Rect dest{0,int(std::lround(height*scale)),tab.w,tab.h};
@@ -11822,6 +11802,16 @@ void drawDeviceSidebar(SDL_Renderer* renderer, const DeviceControlProfile& profi
         tab.originX=tabWidth*u;
         tab.originY=(columnTop-screenHeight-transform.sidebarTop)*-u;
         const float stripTop=float((transform.top-transform.sidebarTop)*u),k=transform.scale*u;
+        if(p900Style(profile.style)) {
+            // The phones' screens have no dark edge line, so the column is only body and keys.
+            paintP900Column(tab,profile,pressed);
+            if(auto* texture=canvasTexture(renderer,tab)) {
+                const SDL_Rect dest{0,0,tab.w,tab.h};
+                SDL_RenderCopy(renderer,texture,nullptr,&dest);
+                SDL_DestroyTexture(texture);
+            }
+            return;
+        }
         paintClieColumn(tab,profile,pressed,stripTop,k,float(deviceControlsUnits(profile,view)));
         // The dark screen-edge line where the column meets the LCD (above it beside the buttons) and
         // down its right side beside the LCD and silkscreen, the same 1.5 window pixels on every CLIE.
