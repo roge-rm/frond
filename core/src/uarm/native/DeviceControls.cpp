@@ -5273,6 +5273,152 @@ void paintRx1950Controls(Canvas& canvas, const DeviceControlProfile& profile, in
     if(stick.lampShown) paintLedLamp(canvas,float(ox+458),10,stick.lamp,1.4f);
 }
 
+// Compaq iPAQ H3600 and H3700: one silver body colour, a little lighter high up, rolling away
+// darker towards its outline, which runs to elliptical lower corners past the strip's sides.
+struct IpaqH3600Look { Rgb top, bottom; };
+const IpaqH3600Look ipaqH3600Look{Rgb{206,209,214},Rgb{172,175,181}};
+// GUESS: the H3700 in a cooler, darker silver; no colour photo of one was found.
+const IpaqH3600Look ipaqH3700Look{Rgb{190,195,205},Rgb{152,157,168}};
+
+// Distance to a body whose sides run straight down at L and R to elliptical lower corners rx
+// across and ry high, with its lowest row at B; negative inside.
+float roundedChinDistance(float x, float y, float L, float R, float B, float rx, float ry) {
+    const float cx=x<L+rx ? L+rx : x>R-rx ? R-rx : x,cy=B-ry;
+    if(y<=cy || cx==x)return box(x,y,L,-400,R,B);
+    const float dx=x-cx,dy=y-cy,e=ellipse(dx,dy,rx,ry);
+    return dx*dx/(rx*rx)+dy*dy/(ry*ry)>1 ? e : -e;
+}
+
+// The body filled to its chin, its colour running from top to bottom, darker near the outline
+// with a fine lit line where the edge turns under.
+void paintChinBody(Canvas& canvas, float W, float H, float L, float R, float B, float rx, float ry, Rgb top,
+                   Rgb bottom, float grain) {
+    auto d=[&](float x,float y) {return roundedChinDistance(x,y,L,R,B,rx,ry);};
+    canvas.paint(0,0,W,H,[&](float x,float y) {return canvas.edge(d(x,y));},[&](float x,float y,Rgb) {
+        Rgb c=mix(top,bottom,std::pow(clamp01(y/B),1.2f))+Rgb{grain,grain,grain}*speckle(x,y);
+        c=c*(1-0.35f*std::pow(clamp01(1+d(x,y)/14),2.f));
+        return mix(c,top*1.05f,canvas.edge(std::fabs(d(x,y)+2.5f)-0.6f)*0.4f*clamp01((y-B*0.4f)/(B*0.3f)));
+    });
+}
+
+void paintIpaqH3600Controls(Canvas& canvas, const DeviceControlProfile& profile, int width, DeviceKeyMask pressed,
+                            const IpaqH3600Look& look) {
+    const float W=width,H=profile.height;
+    const int ox=(width-profile.width)/2;
+    auto down=[&](KeyId key) {return (pressed&deviceKeyBit(key))!=0;};
+    canvas.paint(0,0,W,H,[](float,float) {return 1.f;},[](float,float,Rgb) {return ipaqBackground;});
+    paintChinBody(canvas,W,H,ox-60.f,ox+profile.width+60.f,float(ipaqH3600ChinBottom),210,150,look.top,look.bottom,3);
+    // The LCD's lower edge.
+    canvas.paint(0,0,W,4,[&](float,float y) {return canvas.edge(y-1.5f)*0.85f;},[](float,float,Rgb) {return Rgb{40,42,48};});
+    // Round keys: a soft dark well, then a silver dome in a bright ring.
+    for(size_t i=0;i<profile.count;++i) {
+        const auto& b=profile.buttons[i];
+        if(deviceNavigatorButton(profile,b))continue;
+        SDL_Rect r=b.bounds;r.x+=ox;
+        const float cx=r.x+r.w*0.5f,cy=r.y+r.h*0.5f,R=r.w*0.5f;
+        canvas.paint(cx-R-8,cy-R-8,cx+R+8,cy+R+9,[&](float x,float y) {
+            return clamp01((3-(std::hypot(x-cx,y-cy-1)-R-3))/5)*0.55f;
+        },[&](float,float,Rgb) {return look.bottom*0.35f;});
+        paintIpaqRoundKey(canvas,r,down(b.key),b.icon,1.35f,true);
+    }
+    // The joypad's chrome surround: a disc with four lobes, blended smoothly.
+    const SDL_Rect n{profile.navigator.x+ox,profile.navigator.y,profile.navigator.w,profile.navigator.h};
+    const float cx=n.x+n.w*0.5f,cy=n.y+n.h*0.5f;
+    auto smin=[](float a,float b,float k) {const float h=clamp01(0.5f+0.5f*(b-a)/k);return b+(a-b)*h-k*h*(1-h);};
+    auto flower=[&](float x,float y) {
+        const float u=x-cx,v=y-cy;
+        float d=std::hypot(u,v)-92;
+        for(auto [ax,ay]:{std::pair<float,float>{66,0},{-66,0},{0,66},{0,-66}})d=smin(d,std::hypot(u-ax,v-ay)-46,18);
+        return d;
+    };
+    const float x0=n.x-10,y0=n.y-10,x1=n.x+n.w+10,y1=n.y+n.h+12;
+    canvas.paint(x0,y0,x1,y1,[&](float x,float y) {return clamp01((3-flower(x,y-2.5f))/6)*0.5f;},
+                 [](float,float,Rgb) {return Rgb{20,21,24};});
+    canvas.paint(x0,y0,x1,y1,[&](float x,float y) {return canvas.edge(flower(x,y));},[&](float x,float y,Rgb) {
+        const float t=clamp01((y-n.y)/n.h);
+        Rgb c=t<0.2f ? mix(Rgb{246,247,250},Rgb{120,124,134},t/0.2f)
+            : t<0.6f ? mix(Rgb{120,124,134},Rgb{176,180,188},(t-0.2f)/0.4f)
+            : t<0.86f ? mix(Rgb{176,180,188},Rgb{70,72,80},(t-0.6f)/0.26f)
+                      : mix(Rgb{70,72,80},Rgb{226,229,235},(t-0.86f)/0.14f);
+        c=mix(c,Rgb{250,251,253},canvas.edge(std::fabs(flower(x,y)+1.6f)-0.5f)*0.6f);
+        return c*(1-0.35f*navigatorHeld(n,x,y,pressed));
+    });
+    // The pad: a pale disc in a dark seam, dished a little, with eight dark slots.
+    const float pr=82;
+    canvas.paint(cx-pr-4,cy-pr-4,cx+pr+4,cy+pr+4,[&](float x,float y) {return canvas.edge(std::hypot(x-cx,y-cy)-pr-2);},
+                 [](float,float,Rgb) {return Rgb{38,40,46};});
+    canvas.paint(cx-pr,cy-pr,cx+pr,cy+pr,[&](float x,float y) {return canvas.edge(std::hypot(x-cx,y-cy)-pr);},
+                 [&](float x,float y,Rgb) {
+        const float r=std::hypot(x-cx,y-cy)/pr,t=clamp01((y-cy+pr)/(2*pr));
+        Rgb c=mix(Rgb{214,220,226},Rgb{178,184,192},t)*(1-0.06f*std::exp(-std::pow((r-0.6f)/0.25f,2.f)));
+        c=mix(c*0.75f,c,clamp01((pr-std::hypot(x-cx,y-cy))/4));
+        const float held=navigatorHeld(n,x,y,pressed);
+        const bool centre=(pressed&deviceKeyBit(keyIdSelect))!=0 && r<0.25f;
+        return c*(1-0.3f*held)*(centre ? 0.7f : 1.f);
+    });
+    for(int k=0;k<8;++k) {
+        const float a=k*0.785398f,dx=std::cos(a),dy=std::sin(a),r0=k%4==0 ? 28.f : 30.f,r1=k%4==0 ? 72.f : 66.f;
+        canvas.paint(cx-pr,cy-pr,cx+pr,cy+pr,[&](float x,float y) {
+            return canvas.edge(segment(x,y,cx+dx*r0,cy+dy*r0,cx+dx*r1,cy+dy*r1)-2.6f);
+        },[&](float x,float y,Rgb) {return Rgb{44,46,52}*(1-0.3f*navigatorHeld(n,x,y,pressed));});
+    }
+}
+
+// Compaq iPAQ H3800: the silver face to a shallow chin, the dark underside under it, small chrome
+// keys and the wide oval joypad in a chrome rim.
+void paintIpaqH3800Controls(Canvas& canvas, const DeviceControlProfile& profile, int width, DeviceKeyMask pressed) {
+    const float W=width,H=profile.height;
+    const int ox=(width-profile.width)/2;
+    auto down=[&](KeyId key) {return (pressed&deviceKeyBit(key))!=0;};
+    const float L=ox-14.f,R=ox+profile.width+14.f,B=ipaqH3800FaceBottom;
+    canvas.paint(0,0,W,H,[](float,float) {return 1.f;},[](float,float,Rgb) {return ipaqBackground;});
+    // The dark underside showing under the chin.
+    canvas.paint(0,0,W,H,[&](float x,float y) {return canvas.edge(roundedChinDistance(x,y,L+6,R-6,B+10,224,120));},
+                 [&](float x,float y,Rgb) {return Rgb{36,37,42}+Rgb{2,2,2}*speckle(x,y);});
+    paintChinBody(canvas,W,H,L,R,B,230,120,Rgb{220,222,227},Rgb{186,189,195},2.5f);
+    canvas.paint(0,0,W,4,[&](float,float y) {return canvas.edge(y-1.5f)*0.85f;},[](float,float,Rgb) {return Rgb{44,46,52};});
+    for(size_t i=0;i<profile.count;++i) {
+        const auto& b=profile.buttons[i];
+        if(deviceNavigatorButton(profile,b))continue;
+        SDL_Rect r=b.bounds;r.x+=ox;
+        paintIpaqRoundKey(canvas,r,down(b.key),b.icon,1.05f,true);
+    }
+    const SDL_Rect n{profile.navigator.x+ox,profile.navigator.y,profile.navigator.w,profile.navigator.h};
+    const float cx=n.x+n.w*0.5f,cy=n.y+n.h*0.5f,rx=n.w*0.5f,ry=n.h*0.5f;
+    auto oval=[&](float x,float y,float ax,float ay) {
+        const float e=ellipse(x-cx,y-cy,ax,ay);
+        return (x-cx)*(x-cx)/(ax*ax)+(y-cy)*(y-cy)/(ay*ay)>1 ? e : -e;
+    };
+    const float x0=n.x-8,y0=n.y-8,x1=n.x+n.w+8,y1=n.y+n.h+10;
+    canvas.paint(x0,y0,x1,y1,[&](float x,float y) {return clamp01((3-oval(x,y-2.5f,rx,ry))/6)*0.45f;},
+                 [](float,float,Rgb) {return Rgb{20,21,24};});
+    canvas.paint(x0,y0,x1,y1,[&](float x,float y) {return canvas.edge(oval(x,y,rx,ry));},[](float,float,Rgb) {return Rgb{22,23,27};});
+    // The chrome rim: bright along the top, dark reflections across the middle, lit at the foot.
+    canvas.paint(x0,y0,x1,y1,[&](float x,float y) {return canvas.edge(oval(x,y,rx-3,ry-3));},[&](float x,float y,Rgb) {
+        const float t=clamp01((y-n.y)/n.h);
+        Rgb c=t<0.25f ? mix(Rgb{248,249,252},Rgb{110,114,124},t/0.25f)
+            : t<0.75f ? mix(Rgb{110,114,124},Rgb{60,62,70},(t-0.25f)/0.5f)
+                      : mix(Rgb{60,62,70},Rgb{236,238,243},(t-0.75f)/0.25f);
+        return c*(1-0.3f*navigatorHeld(n,x,y,pressed));
+    });
+    // The pad: satin silver, dished, a faint cross through its middle.
+    const float px=rx-18,py=ry-12;
+    canvas.paint(x0,y0,x1,y1,[&](float x,float y) {return canvas.edge(oval(x,y,px+1.5f,py+1.5f));},[](float,float,Rgb) {return Rgb{70,72,80};});
+    canvas.paint(x0,y0,x1,y1,[&](float x,float y) {return canvas.edge(oval(x,y,px,py));},[&](float x,float y,Rgb) {
+        const float t=clamp01((y-cy+py)/(2*py));
+        Rgb c=mix(Rgb{232,234,238},Rgb{196,199,205},t)+Rgb{2,2,2}*speckle(x,y);
+        c=c*(1-0.05f*std::exp(-std::pow(std::hypot((x-cx)/px,(y-cy)/py)-0.55f,2.f)/0.04f));
+        c=mix(c*0.8f,c,clamp01(-oval(x,y,px,py)/3));
+        const bool centre=(pressed&deviceKeyBit(keyIdSelect))!=0 && oval(x,y,24,13)<0;
+        return c*(1-0.3f*navigatorHeld(n,x,y,pressed))*(centre ? 0.72f : 1.f);
+    });
+    canvas.paint(x0,y0,x1,y1,[&](float x,float y) {
+        const float u=std::fabs(x-cx),v=std::fabs(y-cy);
+        const float h=u>16 && u<px-14 ? v : 1e9f,vv=v>9 && v<py-8 ? u : 1e9f;
+        return canvas.edge(std::min(h,vv)-0.7f)*0.4f;
+    },[](float,float,Rgb) {return Rgb{150,154,162};});
+}
+
 // Dell Axim X51v: the black glass face down to its rounded lower corners and the bulge round the
 // five-way, on the satin silver body, whose sides roll away darker towards its outline. Round
 // satin keys with printed icons sit in dark wells; the five-way is a wide satin pad in a dark
@@ -10543,6 +10689,9 @@ void drawDeviceControls(SDL_Renderer* renderer, const DeviceControlProfile& prof
             break;
         case DeviceControlStyle::rx5915: paintRx5915Controls(canvas,profile,width*u,pressed);break;
         case DeviceControlStyle::aximX51v: paintAximX51vControls(canvas,profile,width*u,pressed);break;
+        case DeviceControlStyle::ipaqH3600: paintIpaqH3600Controls(canvas,profile,width*u,pressed,ipaqH3600Look);break;
+        case DeviceControlStyle::ipaqH3700: paintIpaqH3600Controls(canvas,profile,width*u,pressed,ipaqH3700Look);break;
+        case DeviceControlStyle::ipaqH3800: paintIpaqH3800Controls(canvas,profile,width*u,pressed);break;
         case DeviceControlStyle::nokia770:
         case DeviceControlStyle::nokiaN800:
         case DeviceControlStyle::nokiaN810:

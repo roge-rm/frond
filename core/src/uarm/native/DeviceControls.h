@@ -35,7 +35,8 @@ enum class DeviceControlStyle { tx, e2, zire72, m515, iiix, tg50, zodiac, ipaq21
                                 tungstenE, zire21, zire71, treo600,
                                 tungstenC, tungstenT3, nx73v, nx80v, nz90,
                                 tungstenT5, lifeDrive, treo680, treo700p, treo755p, centro,
-                                tj25, tj27, tj37, aximX51v };
+                                tj25, tj27, tj37, aximX51v,
+                                ipaqH3600, ipaqH3700, ipaqH3800 };
 // Parts of a strip that can be hidden: the TG50's and h4350's keyboards and the TG50's side tab. A device with two
 // arrangements, like the Zodiac, puts its keys under the screen (below) or in panels either side of
 // it (around), and only the current arrangement's keys are shown.
@@ -956,6 +957,56 @@ inline const DeviceControlProfile& aximX51vControls() {
     };
     static const DeviceControlProfile profile{480,aximX51vStripHeight,keys,std::size(keys),{181,49,118,102},46,{213,86,54,28},
                                               DeviceControlStyle::aximX51v,0.5f,1,0};
+    return profile;
+}
+// Compaq iPAQ H3600 and H3700 under a 240-wide screen, 2 units per pixel, measured from a
+// straight-on H3630 photo (its height corrected for the photo's lean) and the H3700 manual's
+// drawing, which shows the same body. Four round silver keys in dark wells (Calendar, Contacts,
+// Inbox, iPAQ Task), the outer ones lower, either side of the big joypad: a light disc with eight
+// dark slots in a four-lobed chrome surround. The chin runs to elliptical lower corners at row 352.
+// Record and power aren't on the front strip.
+constexpr int ipaqH3600ChinBottom=352;
+inline const DeviceControlProfile& ipaqH3600Controls(DeviceControlStyle style) {
+    static const DeviceButton keys[] = {
+        {keyIdHard1, {24,57,56,56}, "Calendar", DeviceControlIcon::calendarGrid, 28},
+        {keyIdHard2, {92,34,56,56}, "Contacts", DeviceControlIcon::contacts, 28},
+        {keyIdHard3, {332,34,56,56}, "Inbox", DeviceControlIcon::inbox, 28},
+        {keyIdHard4, {400,57,56,56}, "iPAQ Task", DeviceControlIcon::taskSwitch, 28},
+        {keyIdUp, {128,48,224,112}, "Up", DeviceControlIcon::up},
+        {keyIdDown, {128,160,224,112}, "Down", DeviceControlIcon::down},
+        {keyIdLeft, {128,48,112,224}, "Left", DeviceControlIcon::left},
+        {keyIdRight, {240,48,112,224}, "Right", DeviceControlIcon::right},
+        {keyIdSelect, {212,140,56,40}, "Action", DeviceControlIcon::select},
+    };
+    static const DeviceControlProfile h3600{480,356,keys,std::size(keys),{128,48,224,224},96,{212,140,56,40},
+                                            DeviceControlStyle::ipaqH3600,0.5f,2,0};
+    static const DeviceControlProfile h3700=[] {
+        auto p=h3600;
+        p.style=DeviceControlStyle::ipaqH3700;
+        return p;
+    }();
+    return style==DeviceControlStyle::ipaqH3700 ? h3700 : h3600;
+}
+// Compaq iPAQ H3800 under a 240-wide screen, 2 units per pixel, from a straight-on photo of a
+// real unit (height corrected for the lean) and Pen Computing's front shots. Four small round
+// chrome keys with dark icons, the inner pair higher, either side of a wide oval joypad: a silver
+// pad in a chrome rim with a faint cross. The silver face ends in a shallow curve at row 292 with
+// the dark underside below it; the dark side grips are outside the strip.
+constexpr int ipaqH3800FaceBottom=292;
+inline const DeviceControlProfile& ipaqH3800Controls() {
+    static const DeviceButton keys[] = {
+        {keyIdHard1, {12,122,44,44}, "Calendar", DeviceControlIcon::calendarGrid, 22},
+        {keyIdHard2, {66,70,44,44}, "Contacts", DeviceControlIcon::contacts, 22},
+        {keyIdHard3, {370,70,44,44}, "Inbox", DeviceControlIcon::inbox, 22},
+        {keyIdHard4, {424,122,44,44}, "iPAQ Task", DeviceControlIcon::taskSwitch, 22},
+        {keyIdUp, {106,76,268,68}, "Up", DeviceControlIcon::up},
+        {keyIdDown, {106,144,268,68}, "Down", DeviceControlIcon::down},
+        {keyIdLeft, {106,76,134,136}, "Left", DeviceControlIcon::left},
+        {keyIdRight, {240,76,134,136}, "Right", DeviceControlIcon::right},
+        {keyIdSelect, {212,128,56,32}, "Action", DeviceControlIcon::select},
+    };
+    static const DeviceControlProfile profile{480,304,keys,std::size(keys),{106,76,268,136},68,{212,128,56,32},
+                                              DeviceControlStyle::ipaqH3800,0.5f,2,0};
     return profile;
 }
 // Nokia Maemo tablets (770, N800, N810, N900) beside and under their 800x480 LCD, 1 unit per
@@ -2182,6 +2233,9 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         case DeviceArt::tungstenT2: return tungstenTControls(true);
         case DeviceArt::hpIpaqRx5915: return rx5915Controls();
         case DeviceArt::aximX51v: return aximX51vControls();
+        case DeviceArt::ipaqH3600: return ipaqH3600Controls(DeviceControlStyle::ipaqH3600);
+        case DeviceArt::ipaqH3700: return ipaqH3600Controls(DeviceControlStyle::ipaqH3700);
+        case DeviceArt::ipaqH3800: return ipaqH3800Controls();
         case DeviceArt::nokia770: return maemoControls(MaemoModel::n770);
         case DeviceArt::nokiaN800: return maemoControls(MaemoModel::n800);
         case DeviceArt::nokiaN810: return maemoControls(MaemoModel::n810);
