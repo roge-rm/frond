@@ -1238,6 +1238,7 @@ struct ExitStats {
     uint64_t budgetByTask[9] = {}, batches[9] = {};
     std::map<uint64_t, uint64_t> words;               // pc << 32 | word at interpret exits
     std::map<uint32_t, uint64_t> coldPcs, steppedPcs;  // pc
+    std::map<uint32_t, uint64_t> abortPcs, abortSections;  // data aborts: pc, and the address's MB with the FSR in its low bits
     std::map<uint32_t, uint64_t> clockReads[2];       // [in a JIT run] pc of the reading instruction
 };
 ExitStats &cpuPrvExitStats() {
@@ -1260,6 +1261,10 @@ void cpuExitStatsNote(unsigned cause, uint32_t pc, uint32_t word, uint32_t clock
     else if (cause == 3) s.words[uint64_t(pc) << 32 | word]++;
     else if (cause == 7) s.coldPcs[pc]++;
     else if (cause == 11) s.steppedPcs[pc]++;
+    else if (cause == 5) {
+        s.abortPcs[pc]++;
+        s.abortSections[word]++;
+    }
 }
 
 void cpuExitStatsReport(bool reset) {
@@ -1295,6 +1300,8 @@ void cpuExitStatsReport(bool reset) {
     top("interpret word", s.words, 40, true);
     top("cold pc", s.coldPcs, 15, false);
     top("stepped pc", s.steppedPcs, 15, false);
+    top("data abort pc", s.abortPcs, 15, false);
+    top("data abort MB and fsr", s.abortSections, 15, false);
     top("clock read, interpreter, pc", s.clockReads[0], 30, false);
     top("clock read, jit, run start pc", s.clockReads[1], 30, false);
 }

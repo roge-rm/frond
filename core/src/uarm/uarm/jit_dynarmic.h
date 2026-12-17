@@ -26,6 +26,8 @@ enum FrondJitStop {
     FROND_JIT_QUEUED,     // PXA270 async compilation pending, with a longer branch retry budget
     FROND_JIT_TAIL,       // the run stopped where its block no longer fit the budget: the interpreter
                           // runs the rest of it
+    FROND_JIT_STEP,       // the run took an exception as the interpreter step after an exit would, and
+                          // regs[15] is where that step's loop goes on in the interpreter (no loop skips)
 };
 
 // The failed access behind FROND_JIT_ABORT: its address, fault status, size in bytes and
@@ -98,8 +100,8 @@ uint64_t jitXscaleCeCalls();
 // XScale WinCE MSR CPSRs run in place and LDM^s with PC run in generated code (cpuSetJitXscaleKernelOps), all JITs.
 uint64_t jitXscaleMsrCalls();
 uint64_t jitXscaleLdmCalls();
-// ARM920T FCSE PID writes and ARM920T and XScale TLB invalidates whose run went on (Env::PidInRun,
-// Env::TlbFlushInRun), all JITs.
+// FCSE PID writes (ARM920T, XScale with late charges) and ARM920T and XScale TLB invalidates whose run went on
+// (Env::PidInRun, Env::TlbFlushInRun), all JITs.
 uint64_t jitPidWritesInRun();
 uint64_t jitTlbFlushesInRun();
 // ARM920T data and prefetch aborts the CPU took right after a run instead of leaving them to the step
@@ -378,6 +380,12 @@ uint32_t cpuJitFetchAbortInRun(ArmCpu *cpu, uint32_t *regs, uint32_t *cpsr);
 // write) the MMU faults, taken inside a run by the interpreter step the run's end would make. As
 // cpuJitFetchAbortInRun otherwise.
 uint32_t cpuJitDataAbortInRun(ArmCpu *cpu, uint32_t *regs, uint32_t *cpsr, uint32_t addr, uint32_t size, bool write);
+// XScale Fast with late charges: the interpreter step a run's exit would make for a data abort the run ended at
+// (abort) or a WinCE API trap at regs[15] (abort null), taken inside the run, ran being the run's clocks so far.
+// regs and cpsr are updated; *toRun when the next instruction goes back to the JIT. Its clocks, or 0 when it can't
+// go here.
+uint32_t cpuJitXscaleStepInRun(ArmCpu *cpu, uint32_t *regs, uint32_t *cpsr, const FrondJitAbort *abort, uint32_t ran,
+                               uint32_t budget, bool *toRun);
 // ARM920T Fast blocks: whether an SWI returning to returnPc ends the run at the vector (cpuArm920SetJitSwiHalt).
 bool cpuJitSwiHalts(const ArmCpu *cpu, uint32_t returnPc);
 

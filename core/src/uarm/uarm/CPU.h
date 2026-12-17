@@ -382,8 +382,9 @@ bool cpuRestoreInstructionFetchState(ArmCpu*, const uint32_t*);
 uint32_t cpuCyclesInProgress(const ArmCpu* cpu);
 // FROND_EXIT_STATS=1 (dev counts): JIT run exits by cause, budget ends by the scheduler task whose deadline
 // set the batch (cpuExitStatsTask, 8 for the end of the caller's request), interpreted words at interpret
-// exits, and device reads of the clock in the JIT and in the interpreter by PC. cpuExitStatsReport prints
-// them to stderr, or with reset starts them again.
+// exits (word: the instruction; at data abort exits the address's MB with the FSR in its low bits), and device
+// reads of the clock in the JIT and in the interpreter by PC. cpuExitStatsReport prints them to stderr, or with
+// reset starts them again.
 extern bool cpuExitStatsOn;
 extern uint8_t cpuExitStatsTask;
 void cpuExitStatsBatch(unsigned task);
@@ -659,7 +660,8 @@ uint32_t cpuDelayLive(const ArmCpu*);
 bool cpuJitWordHide(const ArmCpu*);
 // XScale Fast runs WinCE's kernel words in generated code once the JIT is in its FCSE mode: MRC p15 c5, c6 and c13,
 // the CPAR read alias and write (c15), MRC p7 c4 (PSFS), MSR CPSR, LDM^ with PC, the c8 TLB invalidates and the
-// FCSE PID write (which ends the run). Off by default; FROND_JIT_XSCALE_KERNEL_OPS=0 turns it off where set.
+// FCSE PID write (which ends the run unless late charges are on). Off by default; FROND_JIT_XSCALE_KERNEL_OPS=0 turns
+// it off where set.
 void cpuSetJitXscaleKernelOps(ArmCpu*, bool on);
 bool cpuJitXscaleKernelOps(const ArmCpu*);
 // The USR/SYS bank's sp and lr, whatever the mode.

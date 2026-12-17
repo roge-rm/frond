@@ -305,6 +305,8 @@ struct ArmCpu {
 
     uint32_t curInstrPC;
     const uint32_t* cyclesInProgress;
+    // cpuPrvCycleJit's count during a JIT run (cpuJitXscaleStepInRun), null outside one.
+    const uint32_t* jitRunAcc;
 
     // Cost model (xscale_cost.h, dcache_cost.h). The I-cache charges costCore's table per instruction when
     // its costOn is set (1 per instruction otherwise); costMemory adds the region and data cache charges

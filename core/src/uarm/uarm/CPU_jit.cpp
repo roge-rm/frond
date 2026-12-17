@@ -1752,7 +1752,9 @@ uint32_t cpuPrvCycleJit(struct ArmCpu *cpu, uint32_t cycles) {
         cpu->costInJitRun = true;
         // Late charges: the log's time field holds runs up to cpuLateMaxBudget.
         const uint32_t room = cpu->lateOn ? std::min(cycles - acc, cpuLateMaxBudget) : cycles - acc;
+        cpu->jitRunAcc = &acc;
         const uint32_t ran = jitRun(cpu->jit, cpu->regs, cpsr, room, stop);
+        cpu->jitRunAcc = nullptr;
         translated += ran;
         acc += ran;
         cpu->costInJitRun = false;
@@ -1801,7 +1803,7 @@ uint32_t cpuPrvCycleJit(struct ArmCpu *cpu, uint32_t cycles) {
         // A run that used the whole budget leaves the instruction it stopped at to the next request, as
         // Exact does, unless it is an access that already aborted.
         if (acc >= cycles && !abort) break;
-        if (stop == FROND_JIT_INTERPRET || abort) {
+        if (stop == FROND_JIT_INTERPRET || stop == FROND_JIT_STEP || abort) {
             // Stay in the interpreter while the next instruction would come straight back.
             for (bool first = true;; first = false) {
                 JitKernelNote before;
@@ -2135,6 +2137,43 @@ uint32_t cpuJitDataAbortInRun(ArmCpu *cpu, uint32_t *regs, uint32_t *cpsr, uint3
     memcpy(regs, cpu->regs, 16 * sizeof(uint32_t));
     *cpsr = cpuPrvMaterializeCPSR(cpu);
     return ran;
+}
+
+// XScale Fast with late charges: the interpreter step an exit of the run would make, taken inside the run: a data
+// abort the run ended at (abort), or the prefetch abort of a WinCE API trap at regs[15] (an unmapped fetch, abort
+// null). The step sees the count it would see after the exit, the count at the run's start plus ran (the run's clocks
+// so far, its charges settled). regs and cpsr are the run's and hold the state after the step on return. Its clocks,
+// or 0 when it's left to the run's end. *toRun says whether the instruction it reached would go back to the JIT, as
+// the step loop after the exit asks it, which is only asked while the run's budget has room after the step.
+uint32_t cpuJitXscaleStepInRun(ArmCpu *cpu, uint32_t *regs, uint32_t *cpsr, const FrondJitAbort *abort, uint32_t ran,
+                               uint32_t budget, bool *toRun) {
+    *toRun = false;
+    // Not after an idle skip, whose held count the run shows until it ends.
+    if (cpu->memorySystemKind != ARM_MEMORY_SYSTEM_MMU || !cpu->xscale || !cpu->jitRunAcc ||
+        cpu->cyclesInProgress != cpu->jitRunAcc || !cpu->costInJitRun || cpu->T || (*cpsr & ARM_SR_T) ||
+        (cpu->jitNativePcBreak && cpu->nativePc[0]) || cpu->jitHint.pending || cpu->slowPath || cpu->jitResume ||
+        cpu->pxa310PidFlushPending)
+        return 0;
+    uint32_t word;
+    if (!abort && cpuJitFetch(cpu, regs[REG_NO_PC], &word)) return 0;
+    cpu->flags = *cpsr & 0xf0000000UL;
+    cpu->Q = !!(*cpsr & ARM_SR_Q);
+    memcpy(cpu->regs, regs, 16 * sizeof(uint32_t));
+    const uint32_t start = *cpu->jitRunAcc + ran;
+    uint32_t acc = start;
+    cpu->costInJitRun = false;
+    cpu->cyclesInProgress = &acc;
+    cpuPrvJitInterpretOne<ARM_MEMORY_SYSTEM_MMU>(cpu, acc, abort);
+    cpu->cyclesInProgress = cpu->jitRunAcc;
+    cpu->costInJitRun = true;
+    memcpy(regs, cpu->regs, 16 * sizeof(uint32_t));
+    *cpsr = cpuPrvMaterializeCPSR(cpu);
+    const uint32_t clocks = acc - start;
+    if (!cpu->slowPath && uint64_t(ran) + clocks < budget) {
+        const uint32_t pc = cpu->regs[REG_NO_PC];
+        *toRun = cpuJitFetch(cpu, pc, &word) && cpuJitPlain(cpu, pc, word, cpu->T);
+    }
+    return clocks;
 }
 
 uint32_t cpuArm920RunJit(ArmCpu *cpu, uint32_t budget, int *stop, uint32_t span, uint32_t *instructions) {
