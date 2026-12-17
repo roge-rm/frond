@@ -43,6 +43,10 @@ struct LateCost {
     alignas(64) std::atomic<uint64_t> doneSeq{0};
     uint64_t handed = 0;  // the charges up to the last end record, written before doneSeq
     alignas(64) std::atomic<uint32_t> sleeping{0};
+    // The model thread sleeps on these when idle. Kept with the log, which a process can leave behind at exit
+    // with the thread asleep.
+    std::mutex sleepMutex;
+    std::condition_variable sleepWake;
     std::thread thread;
     // Model thread; the guest thread reads and changes these only between a settle and its next record.
     alignas(64) uint64_t runBase = 0;  // the running JIT run's base clock + budget + 1 << 21
@@ -623,9 +627,6 @@ static const uint8_t *cpuPrvLateProcess(LateCost *L, const uint8_t *p, const uin
     return p;
 }
 
-static std::mutex lateSleepMutex;
-static std::condition_variable lateSleepWake;
-
 static void cpuPrvLateThread(LateCost *L) {
     const uint8_t *p = L->base;
     uint64_t done = 0;
@@ -655,9 +656,9 @@ static void cpuPrvLateThread(LateCost *L) {
             continue;
         }
         // Nothing for a while (a pause, an idle guest): sleep until the guest thread settles.
-        std::unique_lock<std::mutex> lock(lateSleepMutex);
+        std::unique_lock<std::mutex> lock(L->sleepMutex);
         L->sleeping.store(1, std::memory_order_seq_cst);
-        lateSleepWake.wait(lock, [&] { return L->settleSeq.load(std::memory_order_seq_cst) != done; });
+        L->sleepWake.wait(lock, [&] { return L->settleSeq.load(std::memory_order_seq_cst) != done; });
         L->sleeping.store(0, std::memory_order_seq_cst);
         spins = 0;
     }
@@ -694,8 +695,8 @@ static void cpuPrvLateSync(struct ArmCpu *cpu, uint32_t kind) {
     L->settleSeq.store(seq, std::memory_order_seq_cst);
     if (unlikely(L->sleeping.load(std::memory_order_seq_cst))) {
         // Taking the lock waits out a model thread between its check and its wait.
-        { std::lock_guard<std::mutex> lock(lateSleepMutex); }
-        lateSleepWake.notify_all();
+        { std::lock_guard<std::mutex> lock(L->sleepMutex); }
+        L->sleepWake.notify_all();
     }
     while (L->doneSeq.load(std::memory_order_acquire) != seq) cpuPrvLateRelax();
     if (rewind) c = L->base;
@@ -1124,14 +1125,20 @@ void cpuCostCacheOp(struct ArmCpu *cpu, uint32_t crm, uint32_t op2, uint32_t va)
 template <typename T>
 void cpuCostSave(const struct ArmCpu *cpu, T &savestate) {
     if (!cpu->costMemory) return;
+    // The model thread finishes the log first; its charges not yet handed over stay with it, so a save
+    // doesn't move the run.
     cpuPrvLateQuiet(cpu);
-    // Version 2 adds the write buffer slots.
-    auto chunk = savestate.GetChunk(ChunkType::costDataCache, 2);
+    // Version 2 adds the write buffer slots, version 3 (late charges on only) the late charge debt.
+    auto chunk = savestate.GetChunk(ChunkType::costDataCache, cpu->lateOn ? 3 : 2);
     if (!chunk) ERR("unable to allocate chunk");
     uint8_t bytes[cost::kDataCacheSaveBytes];
     cost::dataCacheSaveBytes(cpu->dcache, bytes);
     SaveChunkHelper helper(*chunk);
     helper.Do64(cpu->costClock).DoBuffer(bytes, sizeof(bytes));
+    if (cpu->lateOn) {
+        uint64_t debt = cpu->lateDebt;
+        helper.Do64(debt);
+    }
 }
 
 // A session without the section starts with an empty cache: the first accesses miss.
@@ -1141,8 +1148,8 @@ void cpuCostLoad(struct ArmCpu *cpu, T &loader) {
     cpuCostHintClear(cpu);  // refilled from the loaded model by the accesses that follow
     cpu->costClock = 0;
     cpu->jitHint.pending = 0;
-    // Late charges not yet handed over go as the pending charge does; the page notes start again as the JIT's
-    // page table does.
+    // Late charges not yet handed over go as the pending charge does (a save between SoC Run calls has none
+    // but the debt, which version 3 keeps); the page notes start again as the JIT's page table does.
     cpu->lateDebt = 0;
     if (cpu->lateOn) {
         cpu->late->sliceCharges = 0;
@@ -1150,12 +1157,13 @@ void cpuCostLoad(struct ArmCpu *cpu, T &loader) {
     }
     if (!cpu->costMemory || !loader.HasChunk(ChunkType::costDataCache)) return;
     uint32_t version = 0;
-    auto chunk = loader.GetChunkOrFail(ChunkType::costDataCache, 2, "data cache cost model", version);
+    auto chunk = loader.GetChunkOrFail(ChunkType::costDataCache, 3, "data cache cost model", version);
     if (!chunk) return;
     uint8_t bytes[cost::kDataCacheSaveBytes];
-    uint64_t clock = 0;
+    uint64_t clock = 0, debt = 0;
     LoadChunkHelper helper(*chunk);
     helper.Do64(clock).DoBuffer(bytes, version >= 2 ? cost::kDataCacheSaveBytes : cost::kDataCacheSaveBytesV1);
+    if (version >= 3) helper.Do64(debt);
     if (chunk->HasError()) {
         loader.NotifyError();
         return;
@@ -1163,6 +1171,7 @@ void cpuCostLoad(struct ArmCpu *cpu, T &loader) {
     cost::dataCacheLoadBytes(cpu->dcache, bytes, version);
     if (auto* index = cpuPrvCacheIndex(cpu)) index->rebuild(cpu->dcache, cost::Core(cpu->costCore));
     cpu->costClock = clock;
+    if (cpu->lateOn) cpu->lateDebt = debt;
 }
 
 template void cpuCostSave<Savestate<ChunkType>>(const struct ArmCpu *cpu, Savestate<ChunkType> &savestate);
