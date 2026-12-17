@@ -8,11 +8,8 @@
 #include <condition_variable>
 #include <mutex>
 #include <thread>
+#if !defined(_WIN32)
 #include <sys/mman.h>
-#if defined(__linux__)
-#include <linux/futex.h>
-#include <sys/syscall.h>
-#include <unistd.h>
 #endif
 
 #include "CPU_internal.h"
@@ -65,6 +62,7 @@ static void cpuPrvLateSync(struct ArmCpu *cpu, uint32_t kind = LateCost::kSync);
 static FORCE_INLINE void cpuPrvLateQuiet(const struct ArmCpu *cpu) {
     if (cpu->lateOn) cpuPrvLateSync(const_cast<struct ArmCpu *>(cpu));
 }
+
 // The hint's empty entries: each one holds a block of the next index, which no address of its own index
 // matches.
 static void cpuPrvJoinClear(struct ArmCpu *cpu) {
@@ -667,11 +665,16 @@ static void cpuPrvLateThread(LateCost *L) {
 static void cpuPrvLateStart(struct ArmCpu *cpu) {
     LateCost *L = new LateCost;
     L->cpu = cpu;
+#if defined(_WIN32)
+    void *m = calloc(LateCost::kBytes, 1);
+    if (!m) ERR("cannot alloc the late charge log");
+#else
     // A guard page after the log stops a run that fills it.
     void *m = mmap(nullptr, LateCost::kBytes + 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE,
                    -1, 0);
     if (m == MAP_FAILED) ERR("cannot map the late charge log");
     mprotect(static_cast<uint8_t *>(m) + LateCost::kBytes, 4096, PROT_NONE);
+#endif
     L->base = L->cursor = static_cast<uint8_t *>(m);
     L->where = &L->cursor;
     L->page = static_cast<uint8_t *>(calloc(size_t(1) << 20, 1));
@@ -717,7 +720,11 @@ static void cpuPrvLateStop(struct ArmCpu *cpu) {
     L->stop = true;
     cpuPrvLateSync(cpu);
     L->thread.join();
+#if defined(_WIN32)
+    free(L->base);
+#else
     munmap(L->base, LateCost::kBytes + 4096);
+#endif
     free(L->page);
     delete L;
     cpu->late = nullptr;
