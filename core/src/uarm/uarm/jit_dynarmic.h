@@ -98,8 +98,8 @@ uint64_t jitXscaleCeCalls();
 // XScale WinCE MSR CPSRs run in place and LDM^s with PC run in generated code (cpuSetJitXscaleKernelOps), all JITs.
 uint64_t jitXscaleMsrCalls();
 uint64_t jitXscaleLdmCalls();
-// FCSE PID writes (ARM920T, XScale with late charges) and ARM920T and XScale TLB invalidates whose run went on
-// (Env::PidInRun, Env::TlbFlushInRun), all JITs.
+// ARM920T FCSE PID writes and ARM920T and XScale TLB invalidates whose run went on (Env::PidInRun,
+// Env::TlbFlushInRun), all JITs.
 uint64_t jitPidWritesInRun();
 uint64_t jitTlbFlushesInRun();
 // ARM920T data and prefetch aborts the CPU took right after a run instead of leaving them to the step
