@@ -1270,6 +1270,7 @@ void cpuExitStatsNote(unsigned cause, uint32_t pc, uint32_t word, uint32_t clock
 void cpuExitStatsReport(bool reset) {
     if (!cpuExitStatsOn) return;
     ExitStats &s = cpuPrvExitStats();
+    cpuLateWaitsReport(reset);
     if (reset) {
         s = ExitStats();
         return;

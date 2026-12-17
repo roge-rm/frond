@@ -328,10 +328,11 @@ void cpuJitCostHalted(struct ArmCpu *cpu);
 void cpuSetLateCharges(struct ArmCpu *cpu, bool on);
 bool cpuLateAsked(const struct ArmCpu *cpu);
 // The JIT keeps the log pointer in its own state during a run: cpuLateEnterRun moves it to slot and returns
-// where it was (null when off), cpuLateLeaveRun moves it back. cpuLateRunExit settles when settle is set.
+// where it was (null when off), cpuLateLeaveRun moves it back. cpuLateRunExit settles for every exit cause but
+// a budget end (0).
 uint8_t **cpuLateEnterRun(struct ArmCpu *cpu, uint8_t **slot);
 void cpuLateLeaveRun(struct ArmCpu *cpu, uint8_t **slot, uint8_t **previous);
-void cpuLateRunExit(struct ArmCpu *cpu, bool settle);
+void cpuLateRunExit(struct ArmCpu *cpu, unsigned cause);
 // The end of a SoC Run call (a work slice), on the guest thread.
 void cpuLateSliceEnd(struct ArmCpu *cpu);
 // Stops the model thread and frees the log (the JIT is going); the charges so far stay as debt.
@@ -390,6 +391,8 @@ extern uint8_t cpuExitStatsTask;
 void cpuExitStatsBatch(unsigned task);
 void cpuExitStatsNote(unsigned cause, uint32_t pc, uint32_t word, uint32_t clocks, uint32_t budget);
 void cpuExitStatsReport(bool reset);
+// The late charge settle waits by reason, part of cpuExitStatsReport.
+void cpuLateWaitsReport(bool reset);
 // Core cycles charged, including the portion of the current batch already executed.
 uint64_t cpuCoreCycles(const ArmCpu* cpu);
 
