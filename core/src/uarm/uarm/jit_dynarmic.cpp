@@ -163,7 +163,7 @@ struct Stats {
     uint64_t parks = 0, fillResumes = 0, slotResumes = 0;
     // ResumeSlot calls, list entries, kept, and kept with no walk (SlotMemoMisses)
     uint64_t slotResumeCalls = 0, slotResumeItems = 0, slotResumeKept = 0, slotResumeSkips = 0;
-    uint64_t guardExits = 0, guardAbsent = 0;
+    uint64_t guardExits = 0, guardAbsent = 0, guardParkedClear = 0;
     // PXA270 TTB tags (jitSetTtbTags): tags handed out, tags taken back from the least recently run TTB with
     // their code pages dropped, the pages that took, and mapping checks of the incoming tag's pages.
     uint64_t ttbAssigns = 0, ttbEvicts = 0, ttbEvictedPages = 0, ttbChecks = 0;
@@ -409,8 +409,8 @@ struct Stats {
                 (unsigned long long)hintHeldWrites, (unsigned long long)hintMvaReads, (unsigned long long)hintMvaWrites);
         fprintf(stderr, "jit: subpagedFills %llu subpagedUnkept %llu\n", (unsigned long long)subpagedFills,
                 (unsigned long long)subpagedUnkept);
-        fprintf(stderr, "jit: guardExits %llu guardAbsent %llu\n",
-                (unsigned long long)guardExits, (unsigned long long)guardAbsent);
+        fprintf(stderr, "jit: guardExits %llu guardAbsent %llu guardParkedClear %llu\n",
+                (unsigned long long)guardExits, (unsigned long long)guardAbsent, (unsigned long long)guardParkedClear);
         fprintf(stderr, "jit: ttbAssigns %llu ttbEvicts %llu ttbEvictedPages %llu ttbChecks %llu\n",
                 (unsigned long long)ttbAssigns, (unsigned long long)ttbEvicts, (unsigned long long)ttbEvictedPages,
                 (unsigned long long)ttbChecks);
@@ -1188,6 +1188,7 @@ struct Env final : public A32::UserCallbacks {
     std::unique_ptr<uint8_t[], FreeGuard> ttbGuard;
     uint8_t *guardBase = nullptr;  // guard's or ttbGuard's bytes, null without a guard
     uint32_t guardExitPage = ~0u;
+    bool lateCharged = false;  // the last run wrote the late charge log (cpuLateEnterRun)
     std::vector<uint32_t> scratchMoved, scratchFilled, scratchFillMoved;
     // ARM920T Fast blocks: a copy of each 64-byte line of page table words the code pages' walk memos read,
     // with the pages that read it, so a mapping check compares the lines touched since the last one and walks
@@ -2086,6 +2087,24 @@ struct Env final : public A32::UserCallbacks {
         stats.slotResumeKept += kept;
     }
 
+    // A parked page whose walk reads its park word, still a fault entry under the same TTB, with no live TLB entry
+    // for the page: a walk would fault. Its guard leaves it to the fetch's abort with no walk, so its memo and its
+    // line copy stay as parked (a walk off the copy would dirty the line, and the word's restore would then end the
+    // run for a mapping check), and the store that puts the word back resumes it (ParkedFilled). Runs with late
+    // charges keep the walk: their charges settle at exits, so fewer exits would move their results.
+    bool ParkedStillClear(uint32_t mvaPage, const CodePage &c) {
+        if (lateCharged || !c.parked || c.stale || !c.trackable) return false;
+        const MmuCodeWalkMemo &w = c.parkWalk;
+        if (!w.n || w.n == 0xff || w.tlb || w.ttb != cpuJitTtb(cpu)) return false;
+        for (uint8_t k = 0; k < w.n; k++) {
+            if (w.pa[k] != c.parkPa) continue;
+            uint32_t v;
+            std::memcpy(&v, w.word[k], 4);
+            return !(v & 3) && !cpuJitTlbLive(cpu, mvaPage << 12);
+        }
+        return false;
+    }
+
     // Called after the JIT returns. An absent mapping stays guarded so the guest can fault it in.
     bool RevalidateGuard(uint32_t vaPage) {
         const uint32_t page = CodePageOf(vaPage << 12) | codeKey;
@@ -2095,6 +2114,11 @@ struct Env final : public A32::UserCallbacks {
             return true;
         }
         CodePage &c = it->second;
+        if (ParkedStillClear(PageOf(page), c)) {
+            stats.guardAbsent++;
+            stats.guardParkedClear++;
+            return false;
+        }
         uint32_t access;
         const uint32_t pa = CodePa(PageOf(page), c, access);
         if (!c.stale && pa == ~0u) {
@@ -6136,6 +6160,7 @@ static uint32_t jitPrvRun(FrondJit *j, uint32_t *regs, uint32_t &cpsr, uint32_t 
     // Late charges: the run's log records go through the JIT state's pointer.
     uint8_t **const lateSlot = jit.FrondLateLogSlot();
     uint8_t **const latePrevious = e.memoryCost ? cpuLateEnterRun(j->cpu, lateSlot) : nullptr;
+    e.lateCharged = latePrevious != nullptr;
     const HaltReason hr = jit.Run();
     if (latePrevious) cpuLateLeaveRun(j->cpu, lateSlot, latePrevious);
     e.inRun = false;
