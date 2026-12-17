@@ -39,6 +39,7 @@ struct LateCost {
     static constexpr size_t kCommitStep = size_t(1) << 20;  // Windows commits the log in steps as it's written
 #endif
     static constexpr unsigned kSpins = 200000;           // idle polls before the model thread sleeps
+    static constexpr unsigned kAhead = 4;                 // lines the writer is ahead before the model reads
     enum : uint32_t { kAccess = 1, kRun = 2, kEnd = 3, kSync = 4 };
     ArmCpu *cpu = nullptr;
     // Guest thread.
@@ -704,8 +705,10 @@ static void cpuPrvLateThread(LateCost *L) {
             spins = 0;
             continue;
         }
-        // The writer is past this cache line once the next one has a record.
-        const uint8_t *const line = reinterpret_cast<const uint8_t *>((reinterpret_cast<uintptr_t>(p) | 63) + 1);
+        // The writer is past the cache lines before one with a record. The model thread waits until it's
+        // kAhead lines on: reading the line the writer is in takes it from the writer's core at every record.
+        const uint8_t *const line =
+            reinterpret_cast<const uint8_t *>((reinterpret_cast<uintptr_t>(p) | 63) + 1 + 64 * (LateCost::kAhead - 1));
         if (cpuPrvLateLoad(line) | cpuPrvLateLoad(line + 8)) {
             // Pairs with the guest thread's release before the record: its changes to the model are seen.
             std::atomic_thread_fence(std::memory_order_acquire);
