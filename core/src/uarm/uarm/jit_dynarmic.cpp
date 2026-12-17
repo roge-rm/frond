@@ -1013,6 +1013,14 @@ struct Env final : public A32::UserCallbacks {
     std::vector<uint32_t> refusedPages;  // pages hintRefused was set on, some since cleared
     std::unordered_map<uintptr_t, std::unique_ptr<uint64_t[]>> hintMasks;
     std::unordered_map<const uint8_t *, std::vector<uint32_t>> hintPages;  // pages given a mask, by host page
+    // A word newly watched on a line already flagged (cpuJitWatchTableWord): the host page's masks take it.
+    void HintWordWatched(const uint8_t *host, uint32_t offset) {
+        if (!hintWords || !hintPages.count(host)) return;
+        const uint64_t bit = uint64_t(1) << ((offset >> 2) & 63);
+        for (uint32_t allowed = 1; allowed < 16; allowed++)
+            if (const auto it = hintMasks.find(uintptr_t(host) | allowed); it != hintMasks.end())
+                it->second[offset >> 8] |= bit;
+    }
     void DropHintWords(const uint8_t *host) {
         const auto it = hintPages.find(host);
         if (it == hintPages.end()) return;
@@ -1378,10 +1386,10 @@ struct Env final : public A32::UserCallbacks {
         // Fast blocks: the CPU keeps the 64-byte lines by physical page; a store to one drops the page's code.
         if (arm920 && !lineBound && it->second.host) cpuJitNoteArm920Code(cpu, (it->second.pa << 12) | (va & 0xfffu));
         uint8_t *lines = it->second.lines;
-        if (lines && !lines[(va & 0xfffu) >> 6]) {
+        if (lines && !(lines[(va & 0xfffu) >> 6] & 1)) {
             // The flags are the CPU's, so both privilege levels' direct stores to the page
             // have to come back through the callbacks.
-            lines[(va & 0xfffu) >> 6] = 1;
+            lines[(va & 0xfffu) >> 6] |= 1;
             ProtectHost(it->second.host);
             if (other) other->ProtectHost(it->second.host);
         }
@@ -3798,7 +3806,7 @@ struct Env final : public A32::UserCallbacks {
     }
 
     // A store the MMU allowed to a page with a read-only entry (XScale, with the hint): the page's store word mask
-    // when its subpages don't all take stores (cpuJitSubpagedStoreWords). FROND_JIT_NO_HINT_WORDS=1 turns it off.
+    // when its subpages don't all take stores or it has flagged lines (cpuJitSubpagedStoreWords). FROND_JIT_NO_HINT_WORDS=1 turns it off.
     void MapHintWords(uint32_t va) {
         const uint32_t page = Mva(va) >> 12;
         uint8_t *const entry = (*pages)[page];
@@ -3812,8 +3820,7 @@ struct Env final : public A32::UserCallbacks {
         uint32_t allowed = 0;
         if (!cpuJitSubpagedStoreWords(cpu, va, host, mask, &allowed)) {
             stats.hintWordRefusals++;
-            // Every subpage writable (the L1 table page, whose lines are flagged): no mask while the entry and the
-            // domain's rights stay. Other refusals may hang on passing state (a native call) and aren't kept.
+            // Every subpage writable and no line flagged: no mask while the entry and the domain's rights stay. Other refusals may hang on passing state (a native call) and aren't kept.
             if (allowed == 15) {
                 hintRefused[page] = 1;
                 refusedPages.push_back(page);
@@ -5994,6 +6001,14 @@ void jitWriteProtect(FrondJit *j, const uint8_t *host, uint32_t size) {
     jitPrvEach(j, [&](Env &e) {
         if (!e.writable.empty() || !e.hintPages.empty()) e.Protect(host, size);
     });
+}
+
+void jitHintWordWatched(FrondJit *j, uint8_t *hostPage, uint32_t offset) {
+    if (j) jitPrvEach(j, [&](Env &e) { e.HintWordWatched(hostPage, offset); });
+}
+
+void jitTableWatchedWords(FrondJit *j, uint32_t pa, uint64_t *words) {
+    if (j) jitPrvEach(j, [&](Env &e) { e.CodeWordsPa(pa >> 12, words); });
 }
 
 void jitWriteProtectPage(FrondJit *j, uint8_t *hostPage) {
