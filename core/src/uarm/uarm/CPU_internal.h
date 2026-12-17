@@ -566,6 +566,9 @@ struct ArmCpu {
 #endif
 
     uint32_t armv6Status;
+    // Cortex-A8 Thumb: set by an exception return, whose SPSR gives the IT state, so the step
+    // doesn't advance it. Only valid for the instruction being run; not saved.
+    bool a8ItRestored;
     struct {
         std::array<uint64_t, 16> neon;
         uint64_t issueClock;

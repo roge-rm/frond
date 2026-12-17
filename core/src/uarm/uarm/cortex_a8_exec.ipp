@@ -129,7 +129,8 @@ bool cortexA8ArmExtra(ArmCpu* cpu, uint32_t word) {
     const uint32_t op = word & 0x0fffffffu;
     const bool uncond = word >> 28 == 15;
     if (uncond) {
-        if ((word & 0xfe000000) == 0xf2000000 || (word & 0xff000000) == 0xf4000000) {
+        // NEON element and structure loads have bit 20 clear; with it set, F4 is PLI (immediate).
+        if ((word & 0xfe000000) == 0xf2000000 || (word & 0xff100000) == 0xf4000000) {
             if (!armNeonV7Execute(cpu, cpu->vfpV2, word)) undefined(cpu, word);
             return true;
         }
@@ -368,6 +369,7 @@ bool cortexA8Thumb32(ArmCpu* cpu, uint16_t first, uint16_t second) {
             if (!cpu->privileged || cpu->M == ARM_SR_MODE_SYS) return false;
             const uint32_t target = cpu->regs[14] - (second & 255);
             cpuPrvRestoreCpsr<arm1136>(cpu, cpu->SPSR);
+            cpu->a8ItRestored = true;
             cpu->regs[15] = target & (cpu->T ? ~1u : ~3u);
             return true;
         }
@@ -580,7 +582,8 @@ bool cortexA8Thumb32(ArmCpu* cpu, uint16_t first, uint16_t second) {
     if ((first & 0xfe40) == 0xe840) {
         const unsigned target = second >> 12;
         if ((first & 0xfff0) == 0xe8d0 && (second & 0xffe0) == 0xf000) {
-            const uint32_t base = rn == 15 ? (cpu->curInstrPC + 4) & ~3u : cpu->regs[rn];
+            // TBB/TBH read the PC unaligned, unlike LDRD and the literal loads.
+            const uint32_t base = rn == 15 ? cpu->curInstrPC + 4 : cpu->regs[rn];
             if (rm == 15) return false;
             uint32_t index;
             if (second & 16) {
@@ -608,9 +611,14 @@ bool cortexA8Thumb32(ArmCpu* cpu, uint16_t first, uint16_t second) {
             const uint32_t final = up ? base + offset : base - offset;
             const uint32_t addr = pre ? final : base;
             if (load) {
-                if (!thumbMem<uint32_t, false>(cpu, addr, cpu->regs[target], cpu->privileged) ||
-                    !thumbMem<uint32_t, false>(cpu, addr + 4, cpu->regs[other], cpu->privileged))
+                // Both words load before either register changes, so an abort on the second
+                // restarts from the same address.
+                uint32_t low, high;
+                if (!thumbMem<uint32_t, false>(cpu, addr, low, cpu->privileged) ||
+                    !thumbMem<uint32_t, false>(cpu, addr + 4, high, cpu->privileged))
                     return true;
+                cpu->regs[target] = low;
+                cpu->regs[other] = high;
             } else if (!thumbMem<uint32_t, true>(cpu, addr, cpu->regs[target], cpu->privileged) ||
                        !thumbMem<uint32_t, true>(cpu, addr + 4, cpu->regs[other], cpu->privileged))
                 return true;
@@ -1094,15 +1102,21 @@ uint32_t cpuCycleCortexA8(ArmCpu* cpu, uint32_t cycles, bool singleStep) {
                 const auto it = cortexA8It(cpu);
                 inIt = it & 15;
                 retires = !inIt || !cpuPrvConditionFails(cpu, uint32_t(it >> 4) << 28);
+                bool advanced = false;
                 if (retires) {
+                    if (inIt) {
+                        // SVC saves the IT state after its own advance in SPSR.
+                        advanced = !wide && (word & 0xff00) == 0xdf00;
+                        if (advanced) cortexA8SetIt(cpu, cortexA8AdvanceIt(it));
+                        cpu->a8ItRestored = false;
+                    }
                     const bool handled = wide ? cortexA8Thumb32(cpu, word, second)
                                               : cortexA8Thumb16(cpu, word, it & 15);
-                    if (!handled) {
-                        undefined<true>(cpu, wide ? word << 16 | second : word);
-                        if (wide) cpu->regs[14] = pc + 4;
-                    }
+                    // LR_und is the instruction address plus 2 for 16- and 32-bit Thumb alike.
+                    if (!handled) undefined<true>(cpu, wide ? word << 16 | second : word);
                 }
-                if (inIt && before == cpu->exceptionSequence) cortexA8SetIt(cpu, cortexA8AdvanceIt(it));
+                if (inIt && !advanced && !(retires && cpu->a8ItRestored) && before == cpu->exceptionSequence)
+                    cortexA8SetIt(cpu, cortexA8AdvanceIt(it));
             }
             if (!singleStep) {
                 const uint32_t extra = cortexA8ExtraIssue(cpu, word, second, thumb, wide, inIt, elapsed,

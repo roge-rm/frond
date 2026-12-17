@@ -159,9 +159,12 @@ struct NokiaH4Radio {
         if (replies.size() + length <= 512) replies.insert(replies.end(), data, data + length);
     }
 
+    // Bytes in the startup packet the current stage takes; bootBytes stays below it.
+    size_t startupLength() const { return stage == negotiation ? (alignedH4() ? 12 : bootPacket.size()) : 4; }
+
     void receiveStartup(uint8_t byte) {
         const auto type = stage == negotiation ? 6 : 7;
-        const size_t length = stage == negotiation ? (alignedH4() ? 12 : bootPacket.size()) : 4;
+        const size_t length = startupLength();
         uint8_t* packet = alignedH4() ? csrBootPacket.data() : bootPacket.data();
         if (!bootBytes && byte != type) return;
         packet[bootBytes++] = byte;

@@ -122,6 +122,7 @@ struct Omap3430SnapshotCodec {
         fields(ar, b.batteryCharge, b.batteryNext, c.regs, c.inputLimit, c.full, c.pointer, c.first,
                f.registers, f.pointer, f.highByte, f.firstByte, f.dataWritten, f.highByteReady);
         ar.Require(b.batteryCharge >= 0 && b.batteryCharge <= b.batteryCapacity, "N900 battery charge");
+        ar.Require(f.pointer < f.registers.size(), "N900 fuel gauge register");
         auto& i = b.touch;
         fields(ar, b.touchReset, b.penDown, b.touchZ1, i.registers, i.sample, i.now, i.nextSample,
                i.penX, i.penY, i.pending, i.spiReg, i.heldKeys, i.penZ1, i.penDown, i.scanning,
@@ -218,7 +219,7 @@ struct Omap3430SnapshotCodec {
         uint32_t bootBytes = bt.bootBytes;
         fields(ar, bt.bootPacket, bt.csrBootPacket, bootBytes, bt.controllerAddress,
                bt.writePadding, bt.readPadding, bt.backendFrameOdd);
-        ar.Require(bootBytes <= bt.csrBootPacket.size(), "N900 Bluetooth packet");
+        ar.Require(bootBytes < bt.startupLength(), "N900 Bluetooth packet");
         if constexpr (A::loading) bt.bootBytes = ar.ok() ? bootBytes : 0;
         bt.hci.Transfer(ar);
         ar.Require(bt.hci.Valid(), "N900 Bluetooth protocol");
@@ -249,6 +250,7 @@ struct Omap3430SnapshotCodec {
         auto& n = *b.flash;
         fields(ar, n.transfer, n.mainWindow, n.bootSpare, n.dataSpare, n.addresses, n.startBuffer, n.lastCommand,
                n.sysConfig1, n.sysConfig2, n.status, n.interrupt, n.startBlock, n.readId, n.otpMode);
+        ar.Require(n.startBlock < n.blocks, "OneNAND start block");
         for (auto& item : n.protection) ar.DoEnum(item, 3);
         bool external = bool(b.microSd), internal = bool(b.emmc);
         ar.FixedBool(external).FixedBool(internal);
@@ -310,9 +312,16 @@ struct Omap3430SnapshotCodec {
         for (auto* bank : {&b.dram, &b.sram}) ar.DoBuffer(bank->data.buffer, bank->data.size);
     }
 
+    // The reader would take this board back. Writing leaves the board as it was.
+    static bool restorable(const Omap3430::Impl& b) {
+        StateCheck check;
+        board(check, const_cast<Omap3430::Impl&>(b));
+        return check.ok();
+    }
+
     template <class S>
     static void save(Omap3430::Impl& b, S& state) {
-        if (!safe(b)) { state.NotifyError(); return; }
+        if (!safe(b) || !restorable(b)) { state.NotifyError(); return; }
         std::vector<uint8_t> bytes;
         StateWriter writer(bytes);
         board(writer, b);
@@ -380,8 +389,9 @@ struct Omap3430SnapshotCodec {
 };
 
 NAND* Omap3430::flashStorage() const { return impl->flash->storage(); }
-bool Omap3430::canSaveLive() const { return Omap3430SnapshotCodec::safe(*impl); }
-bool Omap3430::canSaveGraphics() const { return !impl->graphics || impl->graphics->canSave(); }
+bool Omap3430::canSaveLive() const {
+    return Omap3430SnapshotCodec::safe(*impl) && Omap3430SnapshotCodec::restorable(*impl);
+}
 void Omap3430::saveLive(Savestate<ChunkType>& state) { Omap3430SnapshotCodec::save(*impl, state); }
 void Omap3430::saveLive(SavestateProbe<ChunkType>& state) { Omap3430SnapshotCodec::save(*impl, state); }
 void Omap3430::loadLive(SavestateLoader<ChunkType>& state) { Omap3430SnapshotCodec::load(*impl, state); }

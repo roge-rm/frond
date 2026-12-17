@@ -104,7 +104,7 @@ uint32_t cortexA8ExtraIssue(ArmCpu* cpu, uint32_t word, uint32_t second, bool th
     if ((arm & 0x0f8000f0) == 0x00800090) return 2;  // Long multiply.
     if ((arm & 0x0f8000f0) == 0x00000090) return 1;
     const bool neonData = (arm & 0xfe000000) == 0xf2000000;
-    const bool neonMemory = (arm & 0xff000000) == 0xf4000000;
+    const bool neonMemory = (arm & 0xff100000) == 0xf4000000;
     const bool vfpData = (arm & 0x0f000e10) == 0x0e000a00;
     const bool fromNeon = (arm & 0x0f100e10) == 0x0e100a10;
     if (!neonData && !neonMemory && !vfpData && !fromNeon) return 0;

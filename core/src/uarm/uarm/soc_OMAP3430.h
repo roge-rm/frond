@@ -58,7 +58,6 @@ public:
                 std::unique_ptr<maemo_gpu::Renderer> graphics);
     void forwardClock(uint64_t seconds);
     bool canSaveLive() const;
-    bool canSaveGraphics() const;
     void saveLive(Savestate<ChunkType>& state);
     void saveLive(SavestateProbe<ChunkType>& state);
     void loadLive(SavestateLoader<ChunkType>& state);

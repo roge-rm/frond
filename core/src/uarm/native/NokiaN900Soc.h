@@ -97,10 +97,8 @@ public:
     void ForwardClock(uint64_t seconds) override { board->forwardClock(seconds); }
 
     bool Save() override {
-        if (!board->canSaveGraphics()) {
-            std::cerr << "Nokia N900: the current graphics state is too large to save" << std::endl;
-            return false;
-        }
+        // A graphics log past its limit saves like any other unsafe moment: cards and NAND
+        // without the live state, so the session boots again when opened.
         savestate->Reset();
         if (!board->clocks()) return true;
         if (std::any_of(keys.begin(), keys.end(), [](const auto& pin) { return pin.delivered; }) ||

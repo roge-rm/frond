@@ -422,7 +422,7 @@ out/frond --prepare-n900 "$PWD/Nokia N900" graphics-n900/onenand.bin
 
 With the Debian package, use `/usr/lib/frond/frond-core` in place of `out/frond`. On desktop, use **Import machine** on the prepared machine folder. For Android, make a ZIP containing the prepared machine’s `.frond` file named `session.frond`, `nand.frondnand` and `sd2.frondsd`. Import the ZIP from the machine list. Keep it private, like the original firmware.
 
-The N900 starts in Exact. Use **Show keyboard** to move the slide. A hardware keyboard uses F4 and F5 for volume, F6 for half-press focus, F7 for the full press and F10 for power. Open the lens cover in the machine controls. Choose a Frond camera source or use the test pattern. Maemo apps can receive camera frames through V4L2. The stock Camera app currently fails to save photos. Find applications, backups and files in Maemo’s Application manager, Backup and File Manager. Frond can refuse a live save after a long graphics session fills the saved graphics history. Save open work in Maemo and use **Hard reset** to start a fresh graphics session with the same storage. Maemo runs without a SIM. Cellular calls and SMS, internal GPS, TV-out and DSP video are greyed out. The virtual USB cable runs at full speed. Supply a WAV file for FM reception. FM transmission and consumer infrared have no host connection.
+The N900 starts in Exact. Use **Show keyboard** to move the slide. A hardware keyboard uses F4 and F5 for volume, F6 for half-press focus, F7 for the full press and F10 for power. Open the lens cover in the machine controls. Choose a Frond camera source or use the test pattern. Maemo apps can receive camera frames through V4L2. The stock Camera app currently fails to save photos. Find applications, backups and files in Maemo’s Application manager, Backup and File Manager. After a long graphics session fills the saved graphics history, a save keeps the storage but not the running state, so the N900 starts again when you open it. Save open work in Maemo first. **Hard reset** starts a fresh graphics session with the same storage. Maemo runs without a SIM. Cellular calls and SMS, internal GPS, TV-out and DSP video are greyed out. The virtual USB cable runs at full speed. Supply a WAV file for FM reception. FM transmission and consumer infrared have no host connection.
 
 ### Nokia 770
 
@@ -1216,21 +1216,21 @@ What each device has, beyond the [Devices](#devices) table. The additional CLIÉ
 | Network | PPP and supported Springboard modules | PPP | PPP, GPRS tested on 270 | PPP, virtual CDMA 1xRTT |
 | Input | Graffiti | QWERTY | QWERTY, Graffiti on 180g | QWERTY |
 
-| | X51v | h4350 | rx1950 | iPAQ 210 | Microsoft Device Emulator | Zaurus | HP 360LX | Psion Revo family | Psion 5mx family | Series 5 | Osaris | Geofox One | Nokia 770 | Nokia N800 | Nokia N810 |
-|---|---|---|---|---|---|---|---|---|---|---|---|---| --- | --- | --- |
-| Sound | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | buzzer | yes | yes | yes | yes |
-| Low-latency audio | | shorter queue | shorter queue | shorter queue | | shorter queue | | | | | | |  |  |  |
-| Microphone | yes | yes | yes | yes | yes | yes | | | yes | yes | | yes | yes | yes | yes |
-| Network | Virtual Wi-Fi | Virtual Wi-Fi | Virtual Wi-Fi | Virtual Wi-Fi, CF Ethernet | CS8900, NE2000, GSM on supported images | CF network card, IR dial-up | Serial and PC Card dial-up, PC Card Ethernet | IR and dial-up modem | IR and dial-up modem | IR and dial-up modem | IR and dial-up modem | IR, serial and PC Card dial-up | Virtual Wi-Fi | Virtual Wi-Fi | Virtual Wi-Fi |
-| Serial port | ActiveSync, RAPI 1 | ActiveSync, RAPI 1 | ActiveSync | | COM1–3, ActiveSync on COM1 | not offered | yes | yes, the dock | yes | yes | yes | yes |  |  |  |
-| USB HotSync | ActiveSync | not offered | ActiveSync | ActiveSync, USB serial route | | PC Link | | | | | | |  |  |  |
-| ActiveSync over DMA | | | | | yes | | | | | | | |  |  |  |
-| Infrared beaming | yes | yes | yes | | UART2 with guest driver | yes | yes | yes | yes | yes | yes | yes |  |  |  |
-| Mobile phone (infrared) | | | | | | yes | | yes | yes | yes | yes | yes |  |  |  |
-| Dial-up modem | | | | | | | yes | yes | yes | yes | yes | yes |  |  |  |
-| Card | SD and CompactFlash | SD | SD | SD, SDHC and CompactFlash | Folder share | CompactFlash and SD | CompactFlash, PC Card | none | CompactFlash | CompactFlash | CompactFlash | PC Card | RS-MMC | SD and SD | miniSD and iNAND |
-| Bluetooth | yes | yes | | OPP | | | | | | | | | yes | yes | yes |
-| USB dock | | | | flash drive, keyboard, mouse, printer | | | | | | | | |  |  |  |
+| | X51v | h4350 | rx1950 | iPAQ 210 | Microsoft Device Emulator | Zaurus | HP 360LX | Psion Revo family | Psion 5mx family | Series 5 | Osaris | Geofox One | Nokia 770 | Nokia N800 | Nokia N810 | Nokia N900 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---| --- | --- | --- | --- |
+| Sound | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | buzzer | yes | yes | yes | yes | yes |
+| Low-latency audio | | shorter queue | shorter queue | shorter queue | | shorter queue | | | | | | |  |  |  |  |
+| Microphone | yes | yes | yes | yes | yes | yes | | | yes | yes | | yes | yes | yes | yes | yes |
+| Network | Virtual Wi-Fi | Virtual Wi-Fi | Virtual Wi-Fi | Virtual Wi-Fi, CF Ethernet | CS8900, NE2000, GSM on supported images | CF network card, IR dial-up | Serial and PC Card dial-up, PC Card Ethernet | IR and dial-up modem | IR and dial-up modem | IR and dial-up modem | IR and dial-up modem | IR, serial and PC Card dial-up | Virtual Wi-Fi | Virtual Wi-Fi | Virtual Wi-Fi | Virtual Wi-Fi |
+| Serial port | ActiveSync, RAPI 1 | ActiveSync, RAPI 1 | ActiveSync | | COM1–3, ActiveSync on COM1 | not offered | yes | yes, the dock | yes | yes | yes | yes |  |  |  |  |
+| USB HotSync | ActiveSync | not offered | ActiveSync | ActiveSync, USB serial route | | PC Link | | | | | | |  |  |  |  |
+| ActiveSync over DMA | | | | | yes | | | | | | | |  |  |  |  |
+| Infrared beaming | yes | yes | yes | | UART2 with guest driver | yes | yes | yes | yes | yes | yes | yes |  |  |  |  |
+| Mobile phone (infrared) | | | | | | yes | | yes | yes | yes | yes | yes |  |  |  |  |
+| Dial-up modem | | | | | | | yes | yes | yes | yes | yes | yes |  |  |  |  |
+| Card | SD and CompactFlash | SD | SD | SD, SDHC and CompactFlash | Folder share | CompactFlash and SD | CompactFlash, PC Card | none | CompactFlash | CompactFlash | CompactFlash | PC Card | RS-MMC | SD and SD | miniSD and iNAND | microSD and eMMC |
+| Bluetooth | yes | yes | | OPP | | | | | | | | | yes | yes | yes | yes |
+| USB dock | | | | flash drive, keyboard, mouse, printer | | | | | | | | |  |  |  |  |
 
 The Psion Revo family is the Revo, Revo Plus and 618c. The Psion 5mx family is the Series 5mx, Ericsson MC218 and Series 5mx Pro.
 

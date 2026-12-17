@@ -72,8 +72,11 @@ public:
         if (!--blocks) {
             if (sdMode && (registers[0x10c / 4] & 4)) vsdStopTransfer(sd);
             interrupt |= 2;
+            return true;
         }
-        else if (!write && !load()) return false;
+        if (!write && !load()) return false;
+        // PIO: the buffer is ready again, BWR for a write or BRR for a read, once per block.
+        if (!useDma) interrupt |= 1u << (write ? 4 : 5);
         return true;
     }
 

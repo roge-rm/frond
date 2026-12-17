@@ -337,7 +337,13 @@ class Omap1710Dsp {
         p[1] = value >> 8;
     }
 
+    // The DSP waits for the ARM to empty its mailbox before posting again. Replies past this
+    // depth stand for a DSP stalled on a full mailbox, so they're dropped (and the snapshot's
+    // 4096 limit is never reached).
+    static constexpr size_t replyDepth = 64;
+
     void reply(unsigned command, unsigned argument, uint16_t data = 0) {
+        if (replies.size() >= replyDepth) return;
         const auto value = uint16_t((command << 8) | argument | ((replySequence++ & 1) << 15));
         replies.push_back({value, data});
         store(sequence, replySequence);

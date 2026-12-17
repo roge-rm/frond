@@ -6,7 +6,9 @@
 #include "savestate/SavestateLoader.h"
 
 struct Omap1710SnapshotCodec {
-    static constexpr uint32_t version = 1;
+    // Version 2 keeps the OS timer deadline in the rescaled 32 kHz units; version 1 kept it 256 times
+    // larger. Memory stays at version 1.
+    static constexpr uint32_t version = 2, memoryVersion = 1;
     static constexpr uint32_t maxBoardState = 4 * 1024 * 1024;
 
     class CheckedWriter : public StateWriter {
@@ -86,7 +88,7 @@ struct Omap1710SnapshotCodec {
         registers(a, radio.bootPacket);
         uint32_t bootBytes = radio.bootBytes;
         a.Do32(bootBytes);
-        a.Require(bootBytes <= radio.bootPacket.size(), "OMAP1710 Bluetooth boot size");
+        a.Require(bootBytes < radio.startupLength(), "OMAP1710 Bluetooth boot size");
         if constexpr (A::loading) radio.bootBytes = a.ok() ? bootBytes : 0;
         radio.hci.Transfer(a);
         a.Require(radio.hci.Valid(), "OMAP1710 Bluetooth protocol");
@@ -256,7 +258,7 @@ struct Omap1710SnapshotCodec {
         board(writer, b);
         if (!writer.ok() || bytes.size() > maxBoardState) { state.NotifyError(); return; }
         auto boardChunk = state.GetChunk(ChunkType::omap1710, version);
-        auto ramChunk = state.GetChunk(ChunkType::omap1710Memory, version);
+        auto ramChunk = state.GetChunk(ChunkType::omap1710Memory, memoryVersion);
         if (!boardChunk || !ramChunk) { state.NotifyError(); return; }
         SaveChunkHelper boardHelper(*boardChunk), ramHelper(*ramChunk);
         boardHelper.Do32(bytes.size()).DoBuffer(bytes.data(), bytes.size());
@@ -269,8 +271,8 @@ struct Omap1710SnapshotCodec {
     static void load(Omap1710::Impl& b, SavestateLoader<ChunkType>& loader) {
         uint32_t boardVersion, ramVersion;
         auto* boardChunk = loader.GetChunkOrFail(ChunkType::omap1710, version, "OMAP1710 board", boardVersion);
-        auto* ramChunk = loader.GetChunkOrFail(ChunkType::omap1710Memory, version, "OMAP1710 memory", ramVersion);
-        if (!boardChunk || !ramChunk || boardVersion != version || ramVersion != version) {
+        auto* ramChunk = loader.GetChunkOrFail(ChunkType::omap1710Memory, memoryVersion, "OMAP1710 memory", ramVersion);
+        if (!boardChunk || !ramChunk || boardVersion < 1 || ramVersion != memoryVersion) {
             loader.NotifyError();
             return;
         }
@@ -280,6 +282,10 @@ struct Omap1710SnapshotCodec {
         boardChunk->GetBuffer(bytes.data(), bytes.size());
         StateReader reader(bytes.data(), bytes.size());
         board(reader, b);
+        if (boardVersion < 2) {
+            reader.Require(b.osTimer.deadline % 256 == 0, "OMAP1710 OS timer");
+            b.osTimer.deadline /= 256;
+        }
         if (!reader.complete() || !boardChunk->IsAtEnd()) { loader.NotifyError(); return; }
         LoadChunkHelper ramHelper(*ramChunk);
         memory(ramHelper, b);

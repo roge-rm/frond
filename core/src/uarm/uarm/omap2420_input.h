@@ -180,7 +180,7 @@ public:
         // Both stock drivers report a light contact as the primary pointer button.
         constexpr unsigned pressure = 32;
         const unsigned resistance = n810 ? 280 : 180;
-        const unsigned z2 = std::min(4094u, penZ1 + std::min(3744u, pressure * 4096 * penZ1 / (penX * resistance)));
+        const unsigned z2 = std::min(4094u, penZ1 + std::min(3744u, pressure * 4096 * penZ1 / (std::max(penX, 1u) * resistance)));
         sample = {uint16_t(penX), uint16_t(penY), penZ1, uint16_t(z2)};
         pending = 0x0f;
     }

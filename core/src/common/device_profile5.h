@@ -997,8 +997,8 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
     {deviceTypeNokiaN900, "nokia-n900", "Nokia N900", DeviceGroup5::nokia, 200911,
      DeviceCohort5::nokiaN900OneNand, DeviceSupport5::desktop,
      DeviceDetect5::nokiaN900OneNand, 0, 0, DeviceBoard5::omap3430NokiaN900, DeviceArt::nokiaN900,
-     {.network = true, .keyboard = true, .usb = true,
-      .bluetooth = true, .sound = true, .microphone = true, .wifiOnlyNetwork = true},
+     {.network = true, .keyboard = true, .serial = false, .usb = true, .fastAudio = false,
+      .infrared = false, .bluetooth = true, .sound = true, .microphone = true, .wifiOnlyNetwork = true},
      0, nokiaN900OneNandBytes5, 256u << 20, 256u << 20, DisplayMode::mode_800x480, 1u << 23, false,
      DeviceNorLayout5::any, 0, 0, false, 32u << 20, 32ull << 30,
      {.available = true, .setup = "nokia-n900", .width = 800, .height = 480,
@@ -2352,6 +2352,7 @@ struct DeviceCardRule5 {
     bool legacyCsd{};
     const uint64_t* guestSizes{};
     unsigned guestSizeCount{};
+    bool legacyCsdFull{};  // C_SIZE may reach 0xFFF, as the Maemo MMC slots allow
 };
 inline constexpr uint64_t danaMmcSizes5[] = {32ull<<20, 64ull<<20, 128ull<<20, 256ull<<20};
 inline constexpr uint64_t danaGuestCardSizes5[] = {32ull<<20};
@@ -2383,7 +2384,10 @@ inline bool deviceProfileCardRule5(const DeviceProfile5& p, DeviceCardSlot5 slot
             rule = {nokiaN900EmmcBytes5, nokiaN900EmmcBytes5, nullptr, 0, false};
         else if (p.deviceType == deviceTypeNokiaN810 && slot == DeviceCardSlot5::sd2)
             rule = {2ull << 30, 2ull << 30};
-        else rule = {p.sdMin, p.sdMax, nullptr, 0, true};
+        else {
+            rule = {p.sdMin, p.sdMax, nullptr, 0, true};
+            rule.legacyCsdFull = deviceTypeIsMaemo5(p.deviceType);
+        }
     } else if (info.kind == DeviceStorageSlot5::sd && deviceProfileLinkedCards5(p) && family == DeviceCardFamily5::legacyMmc) {
         rule = {danaMmcSizes5[0], danaMmcSizes5[3], danaMmcSizes5, 4};
     } else return false;
@@ -2407,7 +2411,7 @@ inline bool deviceProfileCardSizeValid5(int32_t type, DeviceCardSlot5 slot,
         if (!found) return false;
     }
     uint32_t mult, size;
-    return !rule.legacyCsd || legacyCardLayout(bytes/512,mult,size);
+    return !rule.legacyCsd || legacyCardLayout(bytes/512,mult,size,rule.legacyCsdFull);
 }
 
 // Slots that take SDHC cards, past 2 GiB.

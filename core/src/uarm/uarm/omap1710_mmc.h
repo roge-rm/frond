@@ -23,7 +23,7 @@ class Omap1710Mmc {
     bool mount(bool locked) {
         const auto sectors = sdCardSectorCount();
         uint32_t multiplier, size;
-        if (!legacyCardLayout(sectors, multiplier, size)) return false;
+        if (!legacyCardLayout(sectors, multiplier, size, true)) return false;
         if (!card) card = vsdInit(sdCardRead, sdCardWrite, sectors, true);
         if (!card) return false;
         vsdSetLegacyMmc(card, true);
