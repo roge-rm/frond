@@ -69,7 +69,7 @@ struct Omap2420SnapshotCodec {
         uint32_t bootBytes = bt.bootBytes;
         fields(ar, bt.bootPacket, bt.csrBootPacket, bootBytes, bt.controllerAddress,
                bt.writePadding, bt.readPadding, bt.backendFrameOdd);
-        ar.Require(bootBytes <= bt.csrBootPacket.size(), "CSR packet size");
+        ar.Require(bootBytes < bt.startupLength(), "CSR packet size");
         if constexpr (A::loading) bt.bootBytes = ar.ok() ? bootBytes : 0;
         bt.hci.Transfer(ar);
         ar.Require(bt.hci.Valid(), "Bluetooth protocol");
@@ -150,6 +150,7 @@ struct Omap2420SnapshotCodec {
         }
         auto& t = b.temperature;
         fields(ar, t.temperature, t.limits, t.config, t.index, t.selecting, t.highByte, t.alert);
+        ar.Require(t.index < 4, "TMP105 register");
         auto& l = b.light;
         fields(ar, l.registers, l.samples, l.index, l.selecting, l.alert);
         auto& f = b.fm;
@@ -184,7 +185,8 @@ struct Omap2420SnapshotCodec {
         fields(ar, c.dmaAt, c.frameStart, c.frameClocks, c.frameNumber, c.frameOffset, c.active,
                c.config, c.gpo, c.coreConfig, c.coreControl, c.coreIrq, c.coreIrqEnable, c.dmaControl, c.xclk,
                c.dmaConfig, c.dmaFifo, c.mmuConfig, c.irqStatuses, c.irqEnables, c.channels);
-        ar.Require(c.active >= -1 && c.active < int(c.channels.size()) && c.format.width <= 640 &&
+        ar.Require(c.active >= -1 && c.active < int(c.channels.size()) &&
+                   (c.active >= 0 || c.dmaAt == c.inactive) && c.format.width <= 640 &&
                    c.format.height <= 480 && c.format.yuvOrder < 4 &&
                    c.frameOffset <= c.frame.size(), "Camera transfer");
     }
@@ -194,6 +196,7 @@ struct Omap2420SnapshotCodec {
         auto& n = *b.flash;
         fields(ar, n.transfer, n.mainWindow, n.bootSpare, n.dataSpare, n.addresses, n.startBuffer, n.lastCommand,
                n.sysConfig1, n.sysConfig2, n.status, n.interrupt, n.startBlock, n.readId, n.otpMode);
+        ar.Require(n.startBlock < n.blocks, "OneNAND start block");
         for (auto& item : n.protection) ar.DoEnum(item, 3);
         for (auto& socket : b.storage) {
             bool inserted = bool(socket.card);
@@ -258,8 +261,18 @@ struct Omap2420SnapshotCodec {
     static void memory(A& ar, Omap2420::Impl& b) {
         for (auto* memory : {&b.dram, &b.sram, &b.dspRam}) ar.DoBuffer(memory->data.buffer, memory->data.size);
     }
+    // The reader would take this board back. Writing leaves the board as it was.
+    static bool restorable(const Omap2420::Impl& b) {
+        auto& live = const_cast<Omap2420::Impl&>(b);
+        StateCheck check;
+        board(check, live);
+        value(check, live.fm.available);
+        return check.ok();
+    }
+
     template <class S>
     static void save(Omap2420::Impl& b, S& state) {
+        if (!restorable(b)) { state.NotifyError(); return; }
         std::vector<uint8_t> bytes;
         StateWriter writer(bytes);
         board(writer, b);
@@ -313,7 +326,9 @@ struct Omap2420SnapshotCodec {
     }
 };
 
-bool Omap2420::canSaveLive() const { return Omap2420SnapshotCodec::safe(*impl); }
+bool Omap2420::canSaveLive() const {
+    return Omap2420SnapshotCodec::safe(*impl) && Omap2420SnapshotCodec::restorable(*impl);
+}
 void Omap2420::saveLive(Savestate<ChunkType>& state) { Omap2420SnapshotCodec::save(*impl, state); }
 void Omap2420::saveLive(SavestateProbe<ChunkType>& state) { Omap2420SnapshotCodec::save(*impl, state); }
 void Omap2420::loadLive(SavestateLoader<ChunkType>& state) { Omap2420SnapshotCodec::load(*impl, state); }

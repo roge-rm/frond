@@ -659,17 +659,31 @@ bool neonExtractTableDup(ArmVfpV2& vfp, uint32_t word, const NeonOperands& op) {
 }
 
 template <typename T>
-bool neonElement(ArmCpu* cpu, uint64_t& value, uint32_t address, bool load) {
-    T data = T(value);
+bool neonAccess(ArmCpu* cpu, T& data, uint32_t address, bool load) {
     uint_fast8_t fault = 0;
     const bool ok = load ? cpuPrvArm1136MemOp<sizeof(T), false, true, false>(
                                cpu, &data, address, cpu->privileged, &fault)
                          : cpuPrvArm1136MemOp<sizeof(T), true, true, false>(
                                cpu, &data, address, cpu->privileged, &fault);
-    if (!ok) {
-        cpuPrvHandleMemErr<ARM_MEMORY_SYSTEM_ARM1136JFS>(cpu, address, !load, false, fault);
-        return false;
+    if (!ok) cpuPrvHandleMemErr<ARM_MEMORY_SYSTEM_ARM1136JFS>(cpu, address, !load, false, fault);
+    return ok;
+}
+
+template <typename T>
+bool neonElement(ArmCpu* cpu, uint64_t& value, uint32_t address, bool load) {
+    if constexpr (sizeof(T) == 8) {
+        // Without an alignment qualifier a 64-bit element may sit at any address; the 8-byte
+        // access keeps LDRD's word rule, so off a word boundary this takes two unaligned words.
+        if (address & 3) {
+            uint32_t words[2] = {uint32_t(value), uint32_t(value >> 32)};
+            for (unsigned i = 0; i < 2; ++i)
+                if (!neonAccess(cpu, words[i], address + 4 * i, load)) return false;
+            if (load) value = words[0] | uint64_t(words[1]) << 32;
+            return true;
+        }
     }
+    T data = T(value);
+    if (!neonAccess(cpu, data, address, load)) return false;
     if (load) value = data;
     return true;
 }

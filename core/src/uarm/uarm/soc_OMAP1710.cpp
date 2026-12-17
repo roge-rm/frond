@@ -39,6 +39,12 @@ constexpr uint32_t tagsOffset = 0x100;
 constexpr uint32_t dmaBase = 0xfffed800;
 constexpr uint32_t nandBase = 0xfffbcc00;
 constexpr uint32_t osTimerBase = 0xfffb9000;
+// The 32 kHz clocks count in units of 1/(128 * 984375) s: a CPU cycle is 128 of them and a
+// 32 kHz tick 984375, the 32768 / 252 MHz ratio in lowest terms. That keeps cycle * scale
+// inside 64 bits for about 18 years of guest time.
+constexpr uint32_t osTimerScale = 128;
+constexpr uint32_t osTimerRate = Omap1710::cpuHz / 256;
+static_assert(Omap1710::cpuHz % 256 == 0 && osTimerScale * 256 == 32768);
 constexpr uint32_t interruptBase = 0xfffe0000;
 constexpr uint32_t mpuInterruptBase = 0xfffecb00;
 constexpr uint32_t otgBase = 0xfffb0400;
@@ -518,7 +524,7 @@ struct Omap1710::Impl {
         uint64_t next = std::min({rtcNext, usbResetEnd, nextAdcSample, bluetooth.deadline()});
         const auto wifiNs = wifi.deadlineNs();
         if (wifiNs != UINT64_MAX) next = std::min(next, wifiNs / 250 * 63 + (wifiNs % 250 * 63 + 249) / 250);
-        if (osTimer.deadline) next = std::min(next, (osTimer.deadline - 1) / 32768 + 1);
+        if (osTimer.deadline) next = std::min(next, (osTimer.deadline - 1) / osTimerScale + 1);
         for (const auto& timer : mpuTimers) if (timer.deadline) next = std::min(next, timer.deadline);
         for (const auto& port : uart) next = std::min(next, port.deadline());
         next = std::min(next, nandReadyAt);
@@ -591,7 +597,7 @@ struct Omap1710::Impl {
             if (i == Brf6150::uart) armUart(i, cycle);
             setIrq(uartIrq[i], uart[i].irq());
         }
-        if (osTimer.expire(cycle * 32768, 8, cpuHz) && (osTimer.control & 4)) setIrq(54, true);
+        if (osTimer.expire(cycle * osTimerScale, 8, osTimerRate) && (osTimer.control & 4)) setIrq(54, true);
         for (unsigned i = 0; i < mpuTimers.size(); ++i) {
             auto& timer = mpuTimers[i];
             if (timer.expire(cycle, 2, mpuRate(timer.control))) setIrq(mpuTimerIrqs[i], true);
@@ -606,11 +612,11 @@ struct Omap1710::Impl {
     bool accessTimer(uint32_t address, bool write, uint32_t& value, uint64_t now) {
         if (address == osTimerBase) return readWrite(osTimer.load, write, value);
         if (address == osTimerBase + 4) {
-            if (!write) value = osTimer.read(now * 32768, cpuHz);
+            if (!write) value = osTimer.read(now * osTimerScale, osTimerRate);
             return true;
         }
         if (address == osTimerBase + 8) {
-            if (write) osTimer.setControl(value & 15, 1, cpuHz, now * 32768);
+            if (write) osTimer.setControl(value & 15, 1, osTimerRate, now * osTimerScale);
             else value = osTimer.control;
             return true;
         }
@@ -1033,7 +1039,8 @@ struct Omap1710::Impl {
         if (address - mpuInterruptBase < 0xa0)
             return interrupts[0].access(address - mpuInterruptBase, write, value);
         if (address - interruptBase < 0x300) return accessCascade(address - interruptBase, write, value);
-        if (address - osTimerBase <= 8 || address - 0xfffec500 < 0x300)
+        if (address == osTimerBase || address == osTimerBase + 4 || address == osTimerBase + 8 ||
+            address - 0xfffec500 < 0x300)
             return accessTimer(address, write, value, now);
         for (unsigned i = 0; i < mcbsp.size(); ++i) {
             if (address - mcbspBases[i] >= 0x40) continue;
@@ -1057,7 +1064,7 @@ struct Omap1710::Impl {
             return readWrite(dspClocks[(address - 0xe1008000) / 4], write, value);
         if (address == 0xfffed308) return readWrite(dspCkctl, write, value);
         if (address == 0xfffeca08) return readWrite(secureClock, write, value);
-        if (address == 0xfffbc410) { if (!write) value = now * 32768 / cpuHz; return true; }
+        if (address == 0xfffbc410) { if (!write) value = now * osTimerScale / osTimerRate; return true; }
         if (address == 0xfffed400) { if (!write) value = 0x03330000; return true; }
         if (address == 0xfffed404) { if (!write) value = 0x0b5f702f; return true; }
         if (address == 0xfffe1800 || address == 0xfffe1804 ||

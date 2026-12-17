@@ -59,6 +59,38 @@ class StateWriter {
     std::vector<uint8_t>& out;
 };
 
+// Runs a writer's field list without keeping the bytes, to learn whether the reader would
+// take them back: every Require holds and no vector or string is past its limit.
+class StateCheck {
+   public:
+    static constexpr bool loading = false;
+    StateCheck& Do8(uint8_t&) { return *this; }
+    StateCheck& Do16(uint16_t&) { return *this; }
+    StateCheck& Do32(uint32_t&) { return *this; }
+    StateCheck& Do64(uint64_t&) { return *this; }
+    StateCheck& DoBool(bool&) { return *this; }
+    template <class E> StateCheck& DoEnum(E& v, uint32_t count) { return Require(uint32_t(v) < count, "enum"); }
+    StateCheck& DoBuffer(void*, size_t) { return *this; }
+    StateCheck& DoString(const std::string& text, size_t maxBytes) { return Require(text.size() <= maxBytes, "string length"); }
+    StateCheck& DoBuffer16(uint16_t*, size_t) { return *this; }
+    StateCheck& DoBuffer32(uint32_t*, size_t) { return *this; }
+    template <class T, class Allocator> StateCheck& DoVector(std::vector<T, Allocator>& v, uint64_t maxCount) {
+        return Require(v.size() <= maxCount, "vector length");
+    }
+    StateCheck& Fixed8(uint8_t&) { return *this; }
+    StateCheck& Fixed16(uint16_t&) { return *this; }
+    StateCheck& Fixed32(uint32_t&) { return *this; }
+    StateCheck& FixedBool(bool&) { return *this; }
+    StateCheck& Require(bool condition, const char*) {
+        valid = valid && condition;
+        return *this;
+    }
+    bool ok() const { return valid; }
+
+   private:
+    bool valid = true;
+};
+
 // The first failure sticks: later reads leave their targets alone and the detail stays.
 class StateReader {
    public:

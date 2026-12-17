@@ -292,6 +292,13 @@ private:
             case FROND_GPU_glFramebufferRenderbuffer: rewrite(3, group.renderbuffers); break;
             case FROND_GPU_glFramebufferTexture2D: rewrite(3, group.textures); break;
             case FROND_GPU_glUniform1f: args[0] = uint32_t(context.hostLocation(GLint(args[0]))); break;
+            case FROND_GPU_glPixelStorei:
+                // ES 2 takes only the two alignments. Other names would let host reads and uploads
+                // run past the mailbox buffers, so they become a name or value the host GL refuses
+                // with the same GL_INVALID_ENUM or GL_INVALID_VALUE the SGX driver gives.
+                if (args[0] != GL_PACK_ALIGNMENT && args[0] != GL_UNPACK_ALIGNMENT) args[0] = 0;
+                else if (args[1] != 1 && args[1] != 2 && args[1] != 4 && args[1] != 8) args[1] = 0;
+                break;
             case FROND_GPU_glCreateProgram: {
                 if (header.inputBytes || header.outputBytes != 4) return FROND_GPU_BAD_SIZE;
                 const auto program = glCreateProgram();

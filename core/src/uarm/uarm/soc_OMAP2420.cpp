@@ -959,7 +959,7 @@ bool Omap2420::setStorage(unsigned slot, std::shared_ptr<CardBacking> backing, b
         if (internal) {
             const uint64_t blocks = sectors > 2097152 ? sectors / 2 : sectors;
             if (sectors > 4194304 || (sectors > 2097152 && (sectors & 1)) ||
-                !legacyCardLayout(blocks, multiplier, size)) return false;
+                !legacyCardLayout(blocks, multiplier, size, true)) return false;
         }
         card.reset(vsdInit(*backing, internal));
         if (!card) return false;

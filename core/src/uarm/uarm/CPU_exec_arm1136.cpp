@@ -93,6 +93,7 @@ static void returnOrSaveState(ArmCpu* cpu, uint32_t instr) {
         if (!validMode(status & ARM_SR_M)) return undefined(cpu, instr);
         if (instr & (1u << 21)) base += increment ? 8 : -8;
         cpuPrvRestoreCpsr<arm1136>(cpu, status);
+        cpu->a8ItRestored = true;
         cpu->regs[REG_NO_PC] = returnPc & (cpu->T ? ~1u : ~3u);
     } else {
         if (instr & (1u << 21)) base += increment ? 8 : -8;

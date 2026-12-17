@@ -401,6 +401,11 @@ U binaryResult(unsigned op, U a, U b, U acc, uint32_t fpscr, uint32_t& flags) {
 
 template <typename U>
 uint32_t compareResult(U a, U b, bool signalAllNaNs, uint32_t fpscr, uint32_t& flags) {
+    // VFPv3 flushes compare inputs like any other; VFP11 compares them as they are.
+    if (fpscr & PreserveFlushedSign) {
+        a = processInput(a, fpscr, flags);
+        b = processInput(b, fpscr, flags);
+    }
     if ((fpscr & InputDenormalEnable) && (isSubnormal(a) || isSubnormal(b))) {
         flags |= InputDenormal;
         return 0;
@@ -416,7 +421,7 @@ uint32_t compareResult(U a, U b, bool signalAllNaNs, uint32_t fpscr, uint32_t& f
 }
 
 template <typename U>
-void convertPrecision(ArmVfpV2& vfp, unsigned dest, U source, uint32_t instr) {
+void convertPrecision(ArmVfpV2& vfp, unsigned dest, U source, uint32_t fpscr, uint32_t instr) {
     using Other = std::conditional_t<sizeof(U) == 4, uint64_t, uint32_t>;
     uint32_t flags = 0;
     Other result;
@@ -432,10 +437,10 @@ void convertPrecision(ArmVfpV2& vfp, unsigned dest, U source, uint32_t instr) {
                 result |= Other(payload >> (fractionBits<U> - fractionBits<Other>));
         }
     } else {
-        volatile Float<U> input = fpBits<Float<U>>(processInput(source, vfp.fpscr, flags));
+        volatile Float<U> input = fpBits<Float<U>>(processInput(source, fpscr, flags));
         result = fpBits<Other>(static_cast<Float<Other>>(input));
         flags |= hostExceptionFlags();
-        result = processOutput(result, vfp.fpscr, flags);
+        result = processOutput(result, fpscr, flags);
     }
     if (finishArithmetic(vfp, flags, instr)) writeFP(vfp, dest, result);
 }
@@ -450,13 +455,14 @@ void convertFromInt(ArmVfpV2& vfp, unsigned dest, uint32_t source, bool isSigned
 }
 
 template <typename U>
-void convertToInt(ArmVfpV2& vfp, unsigned dest, U source, bool isSigned, bool truncate, uint32_t instr) {
+void convertToInt(ArmVfpV2& vfp, unsigned dest, U source, bool isSigned, bool truncate, uint32_t fpscr,
+                  uint32_t instr) {
     uint32_t flags = 0;
     uint32_t result = 0;
     if (isNaN(source)) {
         flags = Invalid;
     } else {
-        const Float<U> input = fpBits<Float<U>>(processInput(source, vfp.fpscr, flags));
+        const Float<U> input = fpBits<Float<U>>(processInput(source, fpscr, flags));
         const double rounded = truncate ? std::trunc(input) : std::nearbyint(input);
         const double min = isSigned ? -2147483648.0 : 0.0;
         const double max = isSigned ? 2147483647.0 : 4294967295.0;
@@ -495,6 +501,9 @@ bool dataProcessing(ArmVfpV2& vfp, uint32_t instr, bool a8, bool d32) {
         return false;
 
     HostFPEnvironment environment(vfp.fpscr);
+    // VFPv3 flushes to a zero of the input's sign, VFP11 to +0. Only mode bits are read from this
+    // copy, so the flag updates below don't need to reach it.
+    const uint32_t fpscr = vfp.fpscr | (a8 ? PreserveFlushedSign : 0);
 
     if (unary) {
         if (!odd) {
@@ -516,7 +525,7 @@ bool dataProcessing(ArmVfpV2& vfp, uint32_t instr, bool a8, bool d32) {
             uint32_t flags = 0;
             U result;
             if (toFixed) {
-                double value = std::ldexp(double(fpBits<Float<U>>(processInput(source, vfp.fpscr, flags))), fraction);
+                double value = std::ldexp(double(fpBits<Float<U>>(processInput(source, fpscr, flags))), fraction);
                 const double lo = isSigned ? -std::ldexp(1., width - 1) : 0;
                 const double hi = std::ldexp(1., width - unsigned(isSigned)) - 1;
                 const bool nan = isNaN(source);
@@ -542,20 +551,20 @@ bool dataProcessing(ArmVfpV2& vfp, uint32_t instr, bool a8, bool d32) {
                 if (nField == 5 && (mField || mHigh)) return false;
                 uint32_t flags = 0;
                 const uint32_t nzcv = compareResult(readFP<U>(vfp, d), nField == 4 ? value : U{0}, nHigh,
-                                                    vfp.fpscr, flags);
+                                                    fpscr, flags);
                 if (finishArithmetic(vfp, flags, instr)) vfp.fpscr = (vfp.fpscr & ~Nzcv) | nzcv;
                 return true;
             }
             case 7:
                 if (!nHigh || (!dp && !d32 && dHigh)) return false;
-                convertPrecision(vfp, dp ? dField * 2 + dHigh : dField + (d32 && dHigh ? 16 : 0), value, instr);
+                convertPrecision(vfp, dp ? dField * 2 + dHigh : dField + (d32 && dHigh ? 16 : 0), value, fpscr, instr);
                 return true;
             case 8:
                 convertFromInt<U>(vfp, d, vfp.singles[mField * 2 + mHigh], nHigh, instr);
                 return true;
             case 12:
             case 13:
-                convertToInt(vfp, dField * 2 + dHigh, value, nField == 13, nHigh, instr);
+                convertToInt(vfp, dField * 2 + dHigh, value, nField == 13, nHigh, fpscr, instr);
                 return true;
             case 0:
             case 1:
@@ -576,7 +585,7 @@ bool dataProcessing(ArmVfpV2& vfp, uint32_t instr, bool a8, bool d32) {
         const U value = readFP<U>(vfp, m);
         if (!unary) {
             result = binaryResult(opcode * 2 + unsigned(odd), readFP<U>(vfp, n), value,
-                                  opcode < 2 ? readFP<U>(vfp, d) : U{0}, vfp.fpscr, flags);
+                                  opcode < 2 ? readFP<U>(vfp, d) : U{0}, fpscr, flags);
         } else if (nField == 0) {
             result = nHigh ? value & ~signBit<U> : value;
         } else if (!nHigh) {
@@ -585,10 +594,10 @@ bool dataProcessing(ArmVfpV2& vfp, uint32_t instr, bool a8, bool d32) {
             if (isSignallingNaN(value)) flags |= Invalid;
             result = (vfp.fpscr & DefaultNaN) ? exponentMask<U> | quietBit<U> : value | quietBit<U>;
         } else {
-            volatile Float<U> input = fpBits<Float<U>>(processInput(value, vfp.fpscr, flags));
+            volatile Float<U> input = fpBits<Float<U>>(processInput(value, fpscr, flags));
             const U bits = fpBits<U>(std::sqrt(Float<U>(input)));
             flags |= hostExceptionFlags();
-            result = isNaN(bits) ? exponentMask<U> | quietBit<U> : processOutput(bits, vfp.fpscr, flags);
+            result = isNaN(bits) ? exponentMask<U> | quietBit<U> : processOutput(bits, fpscr, flags);
         }
         // FPINST points to the iteration where the exception was detected.
         uint32_t current = instr & ~((15u << 12) | (15u << 16) | 15u | (1u << 22) | (1u << 5));
