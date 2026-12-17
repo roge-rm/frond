@@ -5,6 +5,7 @@
 #include <type_traits>
 #include <utility>
 
+#include "gles_hle.h"
 #include "imx1_graphics_gpu_gles.h"
 #include "mbx2700g_gpu.h"
 #include "savestate/ChunkHelper.h"
@@ -461,9 +462,23 @@ class Mbx2700gVideo {
 };
 
 Mbx2700g::Mbx2700g()
-    : video(std::make_unique<Mbx2700gVideo>()), memory(memoryBytes), frame(width * height) { Reset(0); }
+    : video(std::make_unique<Mbx2700gVideo>()), memory(memoryBytes), frame(width * height) {
+    Reset(0);
+    gleshle::SetLocalMemory(this, [](void* owner, uint32_t pa, const void* data, uint32_t bytes) {
+        return static_cast<Mbx2700g*>(owner)->WriteLocal(pa, data, bytes);
+    });
+}
 
-Mbx2700g::~Mbx2700g() = default;
+Mbx2700g::~Mbx2700g() { gleshle::SetLocalMemory(nullptr, nullptr); }
+
+bool Mbx2700g::WriteLocal(uint32_t pa, const void* data, uint32_t bytes) {
+    const uint32_t offset = pa - memoryBase;
+    if (pa < memoryBase || offset > memory.size() || bytes > memory.size() - offset) return false;
+    if (gpu) gpu->Write(offset, offset + bytes);
+    std::memcpy(memory.data() + offset, data, bytes);
+    frameDirty = true;
+    return true;
+}
 
 bool Mbx2700g::EnableHostGpu() {
     if (gpu) return true;

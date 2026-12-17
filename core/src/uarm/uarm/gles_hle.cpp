@@ -247,12 +247,11 @@ bool TakePass(uint32_t pc) {
     return true;
 }
 
-bool Call(ArmCpu *, int index, uint32_t *r, uint32_t, uint64_t *) {
+void CountCall(int index, const uint32_t *r) {
     census.calls[index]++;
     const uint32_t va = kExportTable[index].va;
     if (va == 0x162c9a4) census.vertices += r[2];       // glDrawArrays(mode, first, count)
     else if (va == 0x162ca48) census.vertices += r[1];  // glDrawElements(mode, count, type, indices)
-    return false;
 }
 
 }  // namespace gleshle

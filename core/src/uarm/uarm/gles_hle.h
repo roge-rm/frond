@@ -5,8 +5,9 @@
 
 // Fast only: Dell's OpenGL ES driver (libGLES_CL.dll, A12 build) replaced at its exports (doc: step-gles-hle-plan).
 // An export's entry pc is recognised when its 4 KB text page hashes as in the known build, so any other build
-// or a patched DLL runs the guest code. FROND_GLES_HLE=trace counts the calls by export and passes them on
-// (printed at exit); 0 or unset is off.
+// or a patched DLL runs the guest code. FROND_GLES_HLE=1 runs GL ES on the host GPU (gles_hle_calls.cpp) for the
+// contexts made while it's on, trace counts the calls by export and passes them on (printed at exit), 0 or unset is
+// off. FROND_GLES_HLE_DEBUG=1 prints every call with its arguments.
 
 struct ArmCpu;
 
@@ -42,6 +43,13 @@ bool Call(ArmCpu *cpu, int index, uint32_t *r, uint32_t cpsr, uint64_t *clocks);
 // without asking again (TakePass true once).
 void Pass(uint32_t pc);
 bool TakePass(uint32_t pc);
+
+// The X51v's 2700G local memory, for the HLE's frames: write takes a physical address. One board at a time.
+using LocalWrite = bool (*)(void *owner, uint32_t pa, const void *data, uint32_t bytes);
+void SetLocalMemory(void *owner, LocalWrite write);
+
+// Inside the HLE: counts a call for the census (gles_hle.cpp).
+void CountCall(int index, const uint32_t *r);
 
 }  // namespace gleshle
 

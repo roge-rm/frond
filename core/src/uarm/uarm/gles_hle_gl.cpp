@@ -1,0 +1,725 @@
+#include "gles_hle_gl.h"
+
+#if __has_include(<EGL/egl.h>) && __has_include(<GLES3/gl3.h>)
+#include <EGL/egl.h>
+#include <EGL/eglext.h>
+#include <GLES3/gl3.h>
+#include <dlfcn.h>
+
+#include <chrono>
+#include <condition_variable>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <functional>
+#include <mutex>
+#include <thread>
+#include <unordered_map>
+
+#ifndef EGL_PLATFORM_DEVICE_EXT
+#define EGL_PLATFORM_DEVICE_EXT 0x313F
+#endif
+#ifndef EGL_DRM_DEVICE_FILE_EXT
+#define EGL_DRM_DEVICE_FILE_EXT 0x3233
+#endif
+#ifndef EGL_DRM_RENDER_NODE_FILE_EXT
+#define EGL_DRM_RENDER_NODE_FILE_EXT 0x3377
+#endif
+#ifndef EGL_PLATFORM_SURFACELESS_MESA
+#define EGL_PLATFORM_SURFACELESS_MESA 0x31DD
+#endif
+
+namespace gleshle {
+namespace {
+
+#define FROND_HLE_GL_FUNCTIONS(X)                                                                                  \
+    X(GetString, PFNGLGETSTRINGPROC)                                                                               \
+    X(GetError, PFNGLGETERRORPROC)                                                                                 \
+    X(GetIntegerv, PFNGLGETINTEGERVPROC)                                                                           \
+    X(GenTextures, PFNGLGENTEXTURESPROC)                                                                           \
+    X(DeleteTextures, PFNGLDELETETEXTURESPROC)                                                                     \
+    X(BindTexture, PFNGLBINDTEXTUREPROC)                                                                           \
+    X(TexParameteri, PFNGLTEXPARAMETERIPROC)                                                                       \
+    X(TexImage2D, PFNGLTEXIMAGE2DPROC)                                                                             \
+    X(TexSubImage2D, PFNGLTEXSUBIMAGE2DPROC)                                                                       \
+    X(CopyTexImage2D, PFNGLCOPYTEXIMAGE2DPROC)                                                                     \
+    X(PixelStorei, PFNGLPIXELSTOREIPROC)                                                                           \
+    X(ActiveTexture, PFNGLACTIVETEXTUREPROC)                                                                       \
+    X(GenFramebuffers, PFNGLGENFRAMEBUFFERSPROC)                                                                   \
+    X(DeleteFramebuffers, PFNGLDELETEFRAMEBUFFERSPROC)                                                             \
+    X(BindFramebuffer, PFNGLBINDFRAMEBUFFERPROC)                                                                   \
+    X(FramebufferRenderbuffer, PFNGLFRAMEBUFFERRENDERBUFFERPROC)                                                   \
+    X(GenRenderbuffers, PFNGLGENRENDERBUFFERSPROC)                                                                 \
+    X(DeleteRenderbuffers, PFNGLDELETERENDERBUFFERSPROC)                                                           \
+    X(BindRenderbuffer, PFNGLBINDRENDERBUFFERPROC)                                                                 \
+    X(RenderbufferStorage, PFNGLRENDERBUFFERSTORAGEPROC)                                                           \
+    X(CheckFramebufferStatus, PFNGLCHECKFRAMEBUFFERSTATUSPROC)                                                     \
+    X(ReadPixels, PFNGLREADPIXELSPROC)                                                                             \
+    X(Viewport, PFNGLVIEWPORTPROC)                                                                                 \
+    X(Scissor, PFNGLSCISSORPROC)                                                                                   \
+    X(Enable, PFNGLENABLEPROC)                                                                                     \
+    X(Disable, PFNGLDISABLEPROC)                                                                                   \
+    X(BlendFunc, PFNGLBLENDFUNCPROC)                                                                               \
+    X(DepthFunc, PFNGLDEPTHFUNCPROC)                                                                               \
+    X(DepthMask, PFNGLDEPTHMASKPROC)                                                                               \
+    X(DepthRangef, PFNGLDEPTHRANGEFPROC)                                                                           \
+    X(CullFace, PFNGLCULLFACEPROC)                                                                                 \
+    X(FrontFace, PFNGLFRONTFACEPROC)                                                                               \
+    X(ColorMask, PFNGLCOLORMASKPROC)                                                                               \
+    X(StencilFunc, PFNGLSTENCILFUNCPROC)                                                                           \
+    X(StencilOp, PFNGLSTENCILOPPROC)                                                                               \
+    X(StencilMask, PFNGLSTENCILMASKPROC)                                                                           \
+    X(PolygonOffset, PFNGLPOLYGONOFFSETPROC)                                                                       \
+    X(LineWidth, PFNGLLINEWIDTHPROC)                                                                               \
+    X(ClearColor, PFNGLCLEARCOLORPROC)                                                                             \
+    X(ClearDepthf, PFNGLCLEARDEPTHFPROC)                                                                           \
+    X(ClearStencil, PFNGLCLEARSTENCILPROC)                                                                         \
+    X(Clear, PFNGLCLEARPROC)                                                                                       \
+    X(CreateShader, PFNGLCREATESHADERPROC)                                                                         \
+    X(ShaderSource, PFNGLSHADERSOURCEPROC)                                                                         \
+    X(CompileShader, PFNGLCOMPILESHADERPROC)                                                                       \
+    X(GetShaderiv, PFNGLGETSHADERIVPROC)                                                                           \
+    X(GetShaderInfoLog, PFNGLGETSHADERINFOLOGPROC)                                                                 \
+    X(CreateProgram, PFNGLCREATEPROGRAMPROC)                                                                       \
+    X(AttachShader, PFNGLATTACHSHADERPROC)                                                                         \
+    X(BindAttribLocation, PFNGLBINDATTRIBLOCATIONPROC)                                                             \
+    X(LinkProgram, PFNGLLINKPROGRAMPROC)                                                                           \
+    X(GetProgramiv, PFNGLGETPROGRAMIVPROC)                                                                         \
+    X(GetProgramInfoLog, PFNGLGETPROGRAMINFOLOGPROC)                                                               \
+    X(UseProgram, PFNGLUSEPROGRAMPROC)                                                                             \
+    X(GetUniformLocation, PFNGLGETUNIFORMLOCATIONPROC)                                                             \
+    X(Uniform1i, PFNGLUNIFORM1IPROC)                                                                               \
+    X(GetUniformBlockIndex, PFNGLGETUNIFORMBLOCKINDEXPROC)                                                         \
+    X(UniformBlockBinding, PFNGLUNIFORMBLOCKBINDINGPROC)                                                           \
+    X(GenVertexArrays, PFNGLGENVERTEXARRAYSPROC)                                                                   \
+    X(BindVertexArray, PFNGLBINDVERTEXARRAYPROC)                                                                   \
+    X(GenBuffers, PFNGLGENBUFFERSPROC)                                                                             \
+    X(BindBuffer, PFNGLBINDBUFFERPROC)                                                                             \
+    X(BufferData, PFNGLBUFFERDATAPROC)                                                                             \
+    X(BindBufferRange, PFNGLBINDBUFFERRANGEPROC)                                                                   \
+    X(VertexAttribPointer, PFNGLVERTEXATTRIBPOINTERPROC)                                                           \
+    X(EnableVertexAttribArray, PFNGLENABLEVERTEXATTRIBARRAYPROC)                                                   \
+    X(DrawArrays, PFNGLDRAWARRAYSPROC)
+
+// The fixed-function pipeline of GL ES 1.0 over one uniform block (gles_hle_gl.h, Block).
+const char *const kVertexShader = R"(
+layout(std140) uniform State { vec4 u[88]; };
+in vec4 aPos;
+in vec4 aColor;
+in vec4 aTex0;
+in vec4 aTex1;
+in vec3 aNormal;
+COLOR_QUALIFIER out vec4 vColor;
+out vec4 vTex0;
+out vec4 vTex1;
+out float vFog;
+bool flag(int bit) { return (int(u[29].x) & bit) != 0; }
+void main() {
+    mat4 mv = mat4(u[0], u[1], u[2], u[3]);
+    vec4 eye = mv * aPos;
+    gl_Position = mat4(u[4], u[5], u[6], u[7]) * eye;
+    gl_PointSize = max(u[23].z, 1.0);
+    vec4 color = aColor;
+    if (flag(1)) {
+        vec4 ambient = flag(2) ? aColor : u[19];
+        vec4 diffuse = flag(2) ? aColor : u[20];
+        vec3 n = mat3(u[16].xyz, u[17].xyz, u[18].xyz) * aNormal;
+        if (flag(4)) n = normalize(n);
+        vec3 v = eye.xyz / (eye.w == 0.0 ? 1.0 : eye.w);
+        vec3 c = u[22].rgb + ambient.rgb * u[24].rgb;
+        for (int i = 0; i < 8; i++) {
+            if (!flag(256 << i)) continue;
+            int b = 31 + 7 * i;
+            vec4 p = u[b + 3];
+            vec3 l;
+            float att = 1.0;
+            if (p.w != 0.0) {
+                vec3 d = p.xyz / p.w - v;
+                float dist = length(d);
+                l = d / max(dist, 1e-6);
+                att = 1.0 / max(u[b + 5].z + u[b + 5].w * dist + u[b + 6].x * dist * dist, 1e-6);
+            } else {
+                l = normalize(p.xyz);
+            }
+            if (u[b + 5].y > -1.0) {
+                float s = dot(-l, normalize(u[b + 4].xyz));
+                att *= s < u[b + 5].y ? 0.0 : pow(max(s, 0.0), u[b + 5].x);
+            }
+            float nl = max(dot(n, l), 0.0);
+            vec3 t = ambient.rgb * u[b].rgb + nl * diffuse.rgb * u[b + 1].rgb;
+            if (nl > 0.0) {
+                float nh = max(dot(n, normalize(l + vec3(0.0, 0.0, 1.0))), 0.0);
+                t += (u[23].x > 0.0 ? pow(nh, u[23].x) : 1.0) * u[21].rgb * u[b + 2].rgb;
+            }
+            c += att * t;
+        }
+        color = vec4(clamp(c, 0.0, 1.0), diffuse.a);
+    }
+    vColor = clamp(color, 0.0, 1.0);
+    vTex0 = mat4(u[8], u[9], u[10], u[11]) * aTex0;
+    vTex1 = mat4(u[12], u[13], u[14], u[15]) * aTex1;
+    vFog = abs(eye.z / (eye.w == 0.0 ? 1.0 : eye.w));
+}
+)";
+
+const char *const kFragmentShader = R"(
+precision highp float;
+layout(std140) uniform State { vec4 u[88]; };
+uniform sampler2D uTex0;
+uniform sampler2D uTex1;
+COLOR_QUALIFIER in vec4 vColor;
+in vec4 vTex0;
+in vec4 vTex1;
+in float vFog;
+out vec4 fragColor;
+bool flag(int bit) { return (int(u[29].x) & bit) != 0; }
+// Texture environment: 0 replace, 1 modulate, 2 decal, 3 blend, 4 add. has: the texture's rgb, alpha.
+vec4 env(vec4 p, vec4 s, float mode, vec2 has, vec4 c) {
+    vec3 rgb = p.rgb;
+    float a = p.a;
+    int m = int(mode);
+    if (m == 0) {
+        if (has.x > 0.0) rgb = s.rgb;
+        if (has.y > 0.0) a = s.a;
+    } else if (m == 1) {
+        if (has.x > 0.0) rgb = p.rgb * s.rgb;
+        if (has.y > 0.0) a = p.a * s.a;
+    } else if (m == 2) {
+        if (has.x > 0.0) rgb = has.y > 0.0 ? mix(p.rgb, s.rgb, s.a) : s.rgb;
+    } else if (m == 3) {
+        if (has.x > 0.0) rgb = mix(p.rgb, c.rgb, s.rgb);
+        if (has.y > 0.0) a = p.a * s.a;
+    } else {
+        if (has.x > 0.0) rgb = p.rgb + s.rgb;
+        if (has.y > 0.0) a = p.a * s.a;
+    }
+    return clamp(vec4(rgb, a), 0.0, 1.0);
+}
+void main() {
+    vec4 c = vColor;
+    if (flag(32)) c = env(c, textureProj(uTex0, vTex0.xyw), u[29].y, u[30].xy, u[27]);
+    if (flag(64)) c = env(c, textureProj(uTex1, vTex1.xyw), u[29].z, u[30].zw, u[28]);
+    if (flag(16)) {
+        int f = int(u[26].w);
+        float r = u[23].y;
+        bool pass = f == 7 || (f == 1 && c.a < r) || (f == 2 && c.a == r) || (f == 3 && c.a <= r) ||
+                    (f == 4 && c.a > r) || (f == 5 && c.a != r) || (f == 6 && c.a >= r);
+        if (!pass) discard;
+    }
+    if (flag(8)) {
+        int m = int(u[26].z);
+        float f;
+        if (m == 0) f = (u[26].y - vFog) / max(u[26].y - u[26].x, 1e-6);
+        else if (m == 1) f = exp(-u[23].w * vFog);
+        else f = exp(-(u[23].w * vFog) * (u[23].w * vFog));
+        c.rgb = mix(u[25].rgb, c.rgb, clamp(f, 0.0, 1.0));
+    }
+    fragColor = c;
+}
+)";
+
+class GlesRenderer final : public Renderer {
+   public:
+    ~GlesRenderer() override {
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            stopping = true;
+        }
+        changed.notify_all();
+        if (worker.joinable()) worker.join();
+    }
+    bool Start(std::string &error) {
+        worker = std::thread([this] { Loop(); });
+        std::unique_lock<std::mutex> lock(mutex);
+        changed.wait(lock, [&] { return started; });
+        if (!ready) error = failure;
+        return ready;
+    }
+    void Run(Frame &frame, uint32_t readSurface, std::vector<uint32_t> *pixels) override {
+        const auto start = std::chrono::steady_clock::now();
+        Do([&] { Draw(frame, readSurface, pixels); });
+        frame.clear();
+        times.runNs += Since(start);
+        times.runs++;
+    }
+    Times Spent() const override { return times; }
+    void DropSurface(uint32_t key) override {
+        Do([&] {
+            auto at = surfaces.find(key);
+            if (at == surfaces.end()) return;
+            gl.DeleteFramebuffers(1, &at->second.framebuffer);
+            gl.DeleteRenderbuffers(2, at->second.renderbuffers);
+            surfaces.erase(at);
+            if (current == key) current = 0;
+        });
+    }
+    const std::string &Name() const override { return name; }
+
+   private:
+    struct Functions {
+#define FROND_DECLARE(f, type) type f;
+        FROND_HLE_GL_FUNCTIONS(FROND_DECLARE)
+#undef FROND_DECLARE
+    } gl{};
+    struct Surface {
+        GLuint framebuffer = 0, renderbuffers[2] = {};
+        uint32_t width = 0, height = 0;
+    };
+
+    void Do(const std::function<void()> &job) {
+        std::unique_lock<std::mutex> lock(mutex);
+        pending = &job;
+        changed.notify_all();
+        changed.wait(lock, [&] { return !pending; });
+    }
+    void Loop() {
+        const bool ok = Init();
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            started = true;
+            ready = ok;
+        }
+        changed.notify_all();
+        if (!ok) return;
+        std::unique_lock<std::mutex> lock(mutex);
+        for (;;) {
+            changed.wait(lock, [&] { return stopping || pending; });
+            if (pending) {
+                (*pending)();
+                pending = nullptr;
+                changed.notify_all();
+                continue;
+            }
+            if (stopping) break;
+        }
+    }
+
+    template <class F> bool Load(void *library, F &to, const char *symbol) {
+        void *found = library ? dlsym(library, symbol) : nullptr;
+        if (!found && eglGetProc) found = reinterpret_cast<void *>(eglGetProc(symbol));
+        to = reinterpret_cast<F>(found);
+        if (!found) failure = std::string("no ") + symbol;
+        return found;
+    }
+    static bool HasWord(const char *list, const char *word) {
+        if (!list) return false;
+        const size_t length = strlen(word);
+        for (const char *at = strstr(list, word); at; at = strstr(at + 1, word))
+            if ((at == list || at[-1] == ' ') && (at[length] == ' ' || !at[length])) return true;
+        return false;
+    }
+    // The first hardware EGL device with a DRM node (FROND_X51V_GPU_DEVICE names one, or surfaceless), then
+    // Mesa's surfaceless platform, then the default display (Android's).
+    EGLDisplay PickDisplay(PFNEGLQUERYSTRINGPROC queryString, PFNEGLGETDISPLAYPROC getDisplay,
+                           PFNEGLINITIALIZEPROC initialize) {
+        const char *client = queryString(EGL_NO_DISPLAY, EGL_EXTENSIONS);
+        auto platformDisplay =
+            reinterpret_cast<PFNEGLGETPLATFORMDISPLAYEXTPROC>(eglGetProc("eglGetPlatformDisplayEXT"));
+        auto queryDevices = reinterpret_cast<PFNEGLQUERYDEVICESEXTPROC>(eglGetProc("eglQueryDevicesEXT"));
+        auto deviceString =
+            reinterpret_cast<PFNEGLQUERYDEVICESTRINGEXTPROC>(eglGetProc("eglQueryDeviceStringEXT"));
+        const char *wanted = getenv("FROND_X51V_GPU_DEVICE");
+        const bool devices = !wanted || strcmp(wanted, "surfaceless");
+        if (!devices) wanted = nullptr;
+        if (devices && platformDisplay && queryDevices && deviceString &&
+            HasWord(client, "EGL_EXT_platform_device")) {
+            EGLDeviceEXT list[16];
+            EGLint count = 0;
+            if (queryDevices(16, list, &count)) {
+                for (EGLint i = 0; i < count; ++i) {
+                    const char *ext = deviceString(list[i], EGL_EXTENSIONS);
+                    if (HasWord(ext, "EGL_MESA_device_software")) continue;
+                    const char *node = HasWord(ext, "EGL_EXT_device_drm_render_node")
+                                           ? deviceString(list[i], EGL_DRM_RENDER_NODE_FILE_EXT)
+                                           : nullptr;
+                    const char *card =
+                        HasWord(ext, "EGL_EXT_device_drm") ? deviceString(list[i], EGL_DRM_DEVICE_FILE_EXT) : nullptr;
+                    if (wanted && !((node && !strcmp(node, wanted)) || (card && !strcmp(card, wanted)))) continue;
+                    if (!wanted && !node && !card) continue;
+                    EGLDisplay d = platformDisplay(EGL_PLATFORM_DEVICE_EXT, list[i], nullptr);
+                    if (d != EGL_NO_DISPLAY && initialize(d, nullptr, nullptr)) {
+                        device = node ? node : card ? card : "";
+                        return d;
+                    }
+                }
+            }
+        }
+        if (wanted) return EGL_NO_DISPLAY;
+        if (platformDisplay && HasWord(client, "EGL_MESA_platform_surfaceless")) {
+            EGLDisplay d = platformDisplay(EGL_PLATFORM_SURFACELESS_MESA, EGL_DEFAULT_DISPLAY, nullptr);
+            if (d != EGL_NO_DISPLAY && initialize(d, nullptr, nullptr)) {
+                device = "surfaceless";
+                return d;
+            }
+        }
+        EGLDisplay d = getDisplay(EGL_DEFAULT_DISPLAY);
+        if (d != EGL_NO_DISPLAY && initialize(d, nullptr, nullptr)) {
+            device = "default";
+            return d;
+        }
+        return EGL_NO_DISPLAY;
+    }
+    bool Init() {
+        void *eglLibrary = nullptr, *glLibrary = nullptr;
+        for (const char *n : {"libEGL.so.1", "libEGL.so"})
+            if ((eglLibrary = dlopen(n, RTLD_NOW | RTLD_LOCAL))) break;
+        for (const char *n : {"libGLESv2.so.2", "libGLESv3.so", "libGLESv2.so"})
+            if ((glLibrary = dlopen(n, RTLD_NOW | RTLD_LOCAL))) break;
+        if (!eglLibrary || !glLibrary) {
+            failure = "no libEGL or libGLESv2";
+            return false;
+        }
+        eglGetProc = reinterpret_cast<PFNEGLGETPROCADDRESSPROC>(dlsym(eglLibrary, "eglGetProcAddress"));
+        if (!eglGetProc) {
+            failure = "no eglGetProcAddress";
+            return false;
+        }
+        PFNEGLQUERYSTRINGPROC queryString;
+        PFNEGLGETDISPLAYPROC getDisplay;
+        PFNEGLINITIALIZEPROC initialize;
+        PFNEGLBINDAPIPROC bindApi;
+        PFNEGLCHOOSECONFIGPROC chooseConfig;
+        PFNEGLCREATECONTEXTPROC createContext;
+        PFNEGLCREATEPBUFFERSURFACEPROC createPbuffer;
+        PFNEGLMAKECURRENTPROC makeCurrent;
+        if (!Load(eglLibrary, queryString, "eglQueryString") || !Load(eglLibrary, getDisplay, "eglGetDisplay") ||
+            !Load(eglLibrary, initialize, "eglInitialize") || !Load(eglLibrary, bindApi, "eglBindAPI") ||
+            !Load(eglLibrary, chooseConfig, "eglChooseConfig") ||
+            !Load(eglLibrary, createContext, "eglCreateContext") ||
+            !Load(eglLibrary, createPbuffer, "eglCreatePbufferSurface") ||
+            !Load(eglLibrary, makeCurrent, "eglMakeCurrent"))
+            return false;
+        EGLDisplay display = PickDisplay(queryString, getDisplay, initialize);
+        if (display == EGL_NO_DISPLAY) {
+            failure = "no EGL display";
+            return false;
+        }
+        if (!bindApi(EGL_OPENGL_ES_API)) {
+            failure = "no GLES API";
+            return false;
+        }
+        const bool surfaceless = HasWord(queryString(display, EGL_EXTENSIONS), "EGL_KHR_surfaceless_context");
+        const EGLint pbufferConfig[] = {EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT, EGL_SURFACE_TYPE, EGL_PBUFFER_BIT,
+                                        EGL_NONE};
+        const EGLint anyConfig[] = {EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT, EGL_SURFACE_TYPE, 0, EGL_NONE};
+        EGLConfig config = nullptr;
+        EGLint configs = 0;
+        const bool pbuffer = chooseConfig(display, pbufferConfig, &config, 1, &configs) && configs;
+        if (!pbuffer && !(surfaceless && chooseConfig(display, anyConfig, &config, 1, &configs) && configs)) {
+            failure = "no GLES 3 config";
+            return false;
+        }
+        const EGLint attributes[] = {EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE};
+        EGLContext context = createContext(display, config, EGL_NO_CONTEXT, attributes);
+        if (context == EGL_NO_CONTEXT) {
+            failure = "no GLES 3 context";
+            return false;
+        }
+        EGLSurface surface = EGL_NO_SURFACE;
+        if (!surfaceless) {
+            const EGLint size[] = {EGL_WIDTH, 1, EGL_HEIGHT, 1, EGL_NONE};
+            surface = createPbuffer(display, config, size);
+            if (surface == EGL_NO_SURFACE) {
+                failure = "no pbuffer";
+                return false;
+            }
+        }
+        if (!makeCurrent(display, surface, surface, context)) {
+            failure = "eglMakeCurrent failed";
+            return false;
+        }
+#define FROND_LOAD(f, type) &&Load(glLibrary, gl.f, "gl" #f)
+        if (!(true FROND_HLE_GL_FUNCTIONS(FROND_LOAD))) return false;
+#undef FROND_LOAD
+        const char *renderer = reinterpret_cast<const char *>(gl.GetString(GL_RENDERER));
+        name = std::string(renderer ? renderer : "?") + " (" + device + ")";
+        if (!(programs[0] = Program(false)) || !(programs[1] = Program(true))) return false;
+        GLint align = 256;
+        gl.GetIntegerv(GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT, &align);
+        blockStride = (sizeof(Block) + align - 1) / align * align;
+        gl.GenVertexArrays(1, &vertexArray);
+        gl.BindVertexArray(vertexArray);
+        gl.GenBuffers(1, &vertexBuffer);
+        gl.GenBuffers(1, &uniformBuffer);
+        gl.BindBuffer(GL_ARRAY_BUFFER, vertexBuffer);
+        const GLsizei stride = sizeof(Vertex);
+        gl.VertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, stride, reinterpret_cast<void *>(offsetof(Vertex, pos)));
+        gl.VertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, stride, reinterpret_cast<void *>(offsetof(Vertex, color)));
+        gl.VertexAttribPointer(2, 4, GL_FLOAT, GL_FALSE, stride, reinterpret_cast<void *>(offsetof(Vertex, tex)));
+        gl.VertexAttribPointer(3, 4, GL_FLOAT, GL_FALSE, stride,
+                               reinterpret_cast<void *>(offsetof(Vertex, tex) + 4 * sizeof(float)));
+        gl.VertexAttribPointer(4, 3, GL_FLOAT, GL_FALSE, stride, reinterpret_cast<void *>(offsetof(Vertex, normal)));
+        for (GLuint i = 0; i < 5; i++) gl.EnableVertexAttribArray(i);
+        gl.PixelStorei(GL_UNPACK_ALIGNMENT, 1);
+        gl.PixelStorei(GL_PACK_ALIGNMENT, 4);
+        return true;
+    }
+    GLuint Shader(GLenum kind, const char *body, bool flat) {
+        const char *parts[] = {"#version 300 es\n", flat ? "#define COLOR_QUALIFIER flat\n" : "#define COLOR_QUALIFIER\n",
+                               body};
+        GLuint s = gl.CreateShader(kind);
+        gl.ShaderSource(s, 3, parts, nullptr);
+        gl.CompileShader(s);
+        GLint ok = 0;
+        gl.GetShaderiv(s, GL_COMPILE_STATUS, &ok);
+        if (!ok) {
+            char log[2048] = {};
+            gl.GetShaderInfoLog(s, sizeof log, nullptr, log);
+            failure = std::string("shader: ") + log;
+            return 0;
+        }
+        return s;
+    }
+    GLuint Program(bool flat) {
+        GLuint vs = Shader(GL_VERTEX_SHADER, kVertexShader, flat), fs = Shader(GL_FRAGMENT_SHADER, kFragmentShader, flat);
+        if (!vs || !fs) return 0;
+        GLuint p = gl.CreateProgram();
+        gl.AttachShader(p, vs);
+        gl.AttachShader(p, fs);
+        const char *names[] = {"aPos", "aColor", "aTex0", "aTex1", "aNormal"};
+        for (GLuint i = 0; i < 5; i++) gl.BindAttribLocation(p, i, names[i]);
+        gl.LinkProgram(p);
+        GLint ok = 0;
+        gl.GetProgramiv(p, GL_LINK_STATUS, &ok);
+        if (!ok) {
+            char log[2048] = {};
+            gl.GetProgramInfoLog(p, sizeof log, nullptr, log);
+            failure = std::string("program: ") + log;
+            return 0;
+        }
+        gl.UniformBlockBinding(p, gl.GetUniformBlockIndex(p, "State"), 0);
+        gl.UseProgram(p);
+        gl.Uniform1i(gl.GetUniformLocation(p, "uTex0"), 0);
+        gl.Uniform1i(gl.GetUniformLocation(p, "uTex1"), 1);
+        return p;
+    }
+
+    void BindSurface(uint32_t key, uint32_t width, uint32_t height) {
+        Surface &s = surfaces[key];
+        if (!s.framebuffer || s.width != width || s.height != height) {
+            if (s.framebuffer) {
+                gl.DeleteFramebuffers(1, &s.framebuffer);
+                gl.DeleteRenderbuffers(2, s.renderbuffers);
+            }
+            s.width = width;
+            s.height = height;
+            gl.GenFramebuffers(1, &s.framebuffer);
+            gl.GenRenderbuffers(2, s.renderbuffers);
+            gl.BindRenderbuffer(GL_RENDERBUFFER, s.renderbuffers[0]);
+            gl.RenderbufferStorage(GL_RENDERBUFFER, GL_RGBA8, width, height);
+            gl.BindRenderbuffer(GL_RENDERBUFFER, s.renderbuffers[1]);
+            gl.RenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, width, height);
+            gl.BindFramebuffer(GL_FRAMEBUFFER, s.framebuffer);
+            gl.FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, s.renderbuffers[0]);
+            gl.FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER,
+                                       s.renderbuffers[1]);
+            if (gl.CheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
+                fprintf(stderr, "gles hle: surface %ux%u incomplete\n", width, height);
+            gl.ClearColor(0, 0, 0, 0);
+            gl.ClearDepthf(1);
+            gl.ClearStencil(0);
+            gl.ColorMask(1, 1, 1, 1);
+            gl.DepthMask(1);
+            gl.StencilMask(~0u);
+            gl.Disable(GL_SCISSOR_TEST);
+            gl.Clear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
+            lastRaster = ~0u;
+        }
+        gl.BindFramebuffer(GL_FRAMEBUFFER, s.framebuffer);
+        current = key;
+    }
+    GLuint Texture(uint32_t key) {
+        GLuint &t = textures[key];
+        if (!t) {
+            gl.GenTextures(1, &t);
+            gl.BindTexture(GL_TEXTURE_2D, t);
+            gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST_MIPMAP_LINEAR);
+            gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        }
+        return t;
+    }
+    static void Toggle(const Functions &gl, GLenum cap, bool on) { on ? gl.Enable(cap) : gl.Disable(cap); }
+    void ApplyRaster(const Raster &r) {
+        gl.Viewport(r.viewport[0], r.viewport[1], r.viewport[2], r.viewport[3]);
+        Toggle(gl, GL_SCISSOR_TEST, r.scissorTest);
+        gl.Scissor(r.scissor[0], r.scissor[1], r.scissor[2], r.scissor[3]);
+        gl.DepthRangef(r.depthRange[0], r.depthRange[1]);
+        Toggle(gl, GL_POLYGON_OFFSET_FILL, r.polygonOffsetFill);
+        gl.PolygonOffset(r.polygonOffset[0], r.polygonOffset[1]);
+        gl.LineWidth(r.lineWidth > 0 ? r.lineWidth : 1);
+        Toggle(gl, GL_BLEND, r.blend);
+        gl.BlendFunc(r.blendSrc, r.blendDst);
+        Toggle(gl, GL_DEPTH_TEST, r.depthTest);
+        gl.DepthFunc(r.depthFunc);
+        gl.DepthMask(r.depthMask);
+        Toggle(gl, GL_CULL_FACE, r.cull);
+        gl.CullFace(r.cullFace);
+        gl.FrontFace(r.frontFace);
+        Toggle(gl, GL_STENCIL_TEST, r.stencilTest);
+        gl.StencilFunc(r.stencilFunc, r.stencilRef, r.stencilMask);
+        gl.StencilOp(r.stencilFail, r.stencilZfail, r.stencilZpass);
+        gl.StencilMask(r.stencilWriteMask);
+        gl.ColorMask(r.colorMask[0], r.colorMask[1], r.colorMask[2], r.colorMask[3]);
+        for (unsigned unit = 0; unit < 2; unit++) {
+            gl.ActiveTexture(GL_TEXTURE0 + unit);
+            gl.BindTexture(GL_TEXTURE_2D, r.texture[unit] ? Texture(r.texture[unit]) : 0);
+        }
+        gl.UseProgram(programs[r.flat ? 1 : 0]);
+    }
+    void Draw(Frame &frame, uint32_t readSurface, std::vector<uint32_t> *pixels) {
+        if (!frame.vertices.empty()) {
+            gl.BindBuffer(GL_ARRAY_BUFFER, vertexBuffer);
+            gl.BufferData(GL_ARRAY_BUFFER, frame.vertices.size() * sizeof(Vertex), frame.vertices.data(),
+                          GL_STREAM_DRAW);
+        }
+        if (!frame.blocks.empty()) {
+            staging.assign(frame.blocks.size() * blockStride, 0);
+            for (size_t i = 0; i < frame.blocks.size(); i++)
+                memcpy(staging.data() + i * blockStride, &frame.blocks[i], sizeof(Block));
+            gl.BindBuffer(GL_UNIFORM_BUFFER, uniformBuffer);
+            gl.BufferData(GL_UNIFORM_BUFFER, staging.size(), staging.data(), GL_STREAM_DRAW);
+        }
+        if (current) BindSurface(current, surfaces[current].width, surfaces[current].height);
+        lastRaster = ~0u;
+        uint32_t lastBlock = ~0u;
+        for (Command &c : frame.commands) {
+            switch (c.type) {
+                case Command::surface:
+                    BindSurface(c.a, c.b, c.c);
+                    break;
+                case Command::clear: {
+                    if (!current) break;
+                    const Raster &r = frame.rasters[c.state];
+                    ApplyRaster(r);
+                    lastRaster = c.state;
+                    gl.ClearColor(c.f[0], c.f[1], c.f[2], c.f[3]);
+                    gl.ClearDepthf(c.f[4]);
+                    gl.ClearStencil(c.b);
+                    gl.Clear(c.a & (GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT));
+                    break;
+                }
+                case Command::draw:
+                    if (!current) break;
+                    if (c.state != lastRaster) {
+                        ApplyRaster(frame.rasters[c.state]);
+                        lastRaster = c.state;
+                    }
+                    if (c.state != lastBlock) {
+                        gl.BindBufferRange(GL_UNIFORM_BUFFER, 0, uniformBuffer, GLintptr(c.state) * blockStride,
+                                           sizeof(Block));
+                        lastBlock = c.state;
+                    }
+                    gl.DrawArrays(c.a, c.b, c.c);
+                    break;
+                case Command::texImage:
+                    gl.ActiveTexture(GL_TEXTURE0);
+                    gl.BindTexture(GL_TEXTURE_2D, Texture(c.a));
+                    gl.TexImage2D(GL_TEXTURE_2D, c.b, GL_RGBA8, c.c, c.d, 0, GL_RGBA, GL_UNSIGNED_BYTE,
+                                  c.data.empty() ? nullptr : c.data.data());
+                    lastRaster = ~0u;
+                    break;
+                case Command::texSubImage:
+                    gl.ActiveTexture(GL_TEXTURE0);
+                    gl.BindTexture(GL_TEXTURE_2D, Texture(c.a));
+                    gl.TexSubImage2D(GL_TEXTURE_2D, c.b, c.e[0], c.e[1], c.c, c.d, GL_RGBA, GL_UNSIGNED_BYTE,
+                                     c.data.data());
+                    lastRaster = ~0u;
+                    break;
+                case Command::texParams:
+                    gl.ActiveTexture(GL_TEXTURE0);
+                    gl.BindTexture(GL_TEXTURE_2D, Texture(c.a));
+                    gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, c.b);
+                    gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, c.c);
+                    gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, c.d);
+                    gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, c.e[0]);
+                    gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, c.e[1]);
+                    lastRaster = ~0u;
+                    break;
+                case Command::texDelete: {
+                    auto at = textures.find(c.a);
+                    if (at != textures.end()) {
+                        gl.DeleteTextures(1, &at->second);
+                        textures.erase(at);
+                    }
+                    lastRaster = ~0u;
+                    break;
+                }
+                case Command::copyTexImage:
+                    if (!current) break;
+                    gl.ActiveTexture(GL_TEXTURE0);
+                    gl.BindTexture(GL_TEXTURE_2D, Texture(c.a));
+                    gl.CopyTexImage2D(GL_TEXTURE_2D, c.b, GL_RGBA8, c.e[0], c.e[1], c.e[2], c.e[3], 0);
+                    lastRaster = ~0u;
+                    break;
+            }
+        }
+        if (!readSurface || !pixels) return;
+        auto at = surfaces.find(readSurface);
+        if (at == surfaces.end()) {
+            pixels->clear();
+            return;
+        }
+        const Surface &s = at->second;
+        gl.BindFramebuffer(GL_FRAMEBUFFER, s.framebuffer);
+        readback.resize(size_t(s.width) * s.height);
+        const auto start = std::chrono::steady_clock::now();
+        gl.ReadPixels(0, 0, s.width, s.height, GL_RGBA, GL_UNSIGNED_BYTE, readback.data());
+        times.readNs += Since(start);
+        times.reads++;
+        pixels->resize(readback.size());
+        for (uint32_t y = 0; y < s.height; y++)
+            memcpy(pixels->data() + size_t(y) * s.width, readback.data() + size_t(s.height - 1 - y) * s.width,
+                   s.width * 4);
+        // The 2700G keeps depth and stencil on chip a tile at a time: each frame starts with them cleared.
+        gl.DepthMask(1);
+        gl.StencilMask(~0u);
+        gl.Disable(GL_SCISSOR_TEST);
+        gl.ClearDepthf(1);
+        gl.ClearStencil(0);
+        gl.Clear(GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
+        lastRaster = ~0u;
+        if (current) gl.BindFramebuffer(GL_FRAMEBUFFER, surfaces[current].framebuffer);
+    }
+
+    static uint64_t Since(std::chrono::steady_clock::time_point start) {
+        return uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start)
+                            .count());
+    }
+
+    Times times;
+    std::thread worker;
+    std::mutex mutex;
+    std::condition_variable changed;
+    const std::function<void()> *pending = nullptr;
+    bool started = false, ready = false, stopping = false;
+    std::string failure, name, device;
+    PFNEGLGETPROCADDRESSPROC eglGetProc = nullptr;
+    GLuint programs[2] = {}, vertexArray = 0, vertexBuffer = 0, uniformBuffer = 0;
+    size_t blockStride = 0;
+    std::vector<uint8_t> staging;
+    std::vector<uint32_t> readback;
+    std::unordered_map<uint32_t, Surface> surfaces;
+    std::unordered_map<uint32_t, GLuint> textures;
+    uint32_t current = 0, lastRaster = ~0u;
+};
+
+}  // namespace
+
+std::unique_ptr<Renderer> Renderer::Create(std::string &error) {
+    std::unique_ptr<GlesRenderer> r(new GlesRenderer);
+    if (!r->Start(error)) return nullptr;
+    return r;
+}
+
+}  // namespace gleshle
+
+#else
+
+namespace gleshle {
+std::unique_ptr<Renderer> Renderer::Create(std::string &error) {
+    error = "no GLES 3 headers";
+    return nullptr;
+}
+}  // namespace gleshle
+
+#endif
