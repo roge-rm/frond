@@ -4009,6 +4009,14 @@ static FORCE_INLINE uint32_t cpuPrvCycleBody(struct ArmCpu *cpu, uint32_t cycles
 
 template <int memorySystemKind, bool injected>
 ATTR_EMCC_NOINLINE uint32_t cpuCycle(struct ArmCpu *cpu, uint32_t cycles) {
+    // Late charges: the debt from the last SoC Run call comes off the budget before anything runs.
+    if constexpr (!injected && memorySystemKind == ARM_MEMORY_SYSTEM_MMU) {
+        if (unlikely(cpu->lateDebt != 0)) {
+            const uint32_t take = uint32_t(std::min<uint64_t>(cpu->lateDebt, cycles));
+            cpu->lateDebt -= take;
+            return cpuPrvEndBatch(cpu, take);
+        }
+    }
     return cpuPrvEndBatch(cpu, cpuPrvCycleBody<memorySystemKind, injected>(cpu, cycles));
 }
 

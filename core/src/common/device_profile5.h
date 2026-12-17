@@ -156,6 +156,8 @@ struct DeviceProfile5 {
     // Real CPU clock in Hz, the fallback for Original speed until the guest sets one (PXA, from CCCR and
     // CLKCFG); 0 where the board works it out itself (an ARM device then runs at 100 MHz).
     uint32_t cpuHz{0};
+    // XScale Fast charges data cache and write buffer time late, on a model thread (cpuSetLateCharges).
+    bool lateCharges{false};
 };
 
 inline constexpr uint32_t deviceCompanyPalm5 = 0x50616c6d;  // 'Palm'
@@ -1181,7 +1183,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {.available = true, .setup = "x51v", .width = 480, .height = 640, .stripHeight = 202, .appNames = "Calendar|Contacts|Inbox|Home",
       .buttons = "app1|app2|app3|app4|up|down|left|right|centre|power|voice",
       .sdSlot = true, .launcher = "x51v", .holdPresent = true, .holdSupported = true},
-     0, 0, 624000000},
+     0, 0, 624000000, true},
     // Spitfire with Windows CE 2.0, keyboard, touch, speaker, serial, IrDA, PC Card and CF.
     {deviceTypeHp360lx, "hp-360lx", "HP 360LX", DeviceGroup5::hp, 199711,
      DeviceCohort5::hplxRom, DeviceSupport5::experimentalDesktop, DeviceDetect5::hplxRom, 0, 0,

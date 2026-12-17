@@ -150,6 +150,8 @@ struct EmitConfig {
     const u32* frond_cost_hint = nullptr;
     bool frond_cost_hint_entries = true;
     const bool* frond_cost_hint_on = nullptr;
+    // Frond: A32::UserConfig::frond_late_log, the offset of the log pointer in the JIT state.
+    std::optional<size_t> frond_late_log_offset = std::nullopt;
     // Frond: the write buffer store thunk is in the prelude (A32AddressSpace::EmitFrondStoreThunk).
     bool frond_store_thunk = false;
     // Frond: the lite cost model (A32::UserConfig::frond_cost_lite) and its load thunk in the prelude

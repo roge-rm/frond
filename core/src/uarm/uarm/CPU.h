@@ -352,6 +352,29 @@ const uint32_t *cpuJitCostHint(struct ArmCpu *cpu);
 void cpuJitCostRunStart(struct ArmCpu *cpu, uint32_t budget, bool joins);
 // The run is ending for its memory charges (at the next link).
 void cpuJitCostHalted(struct ArmCpu *cpu);
+// Late charges, XScale Fast with the full memory model (the device profile's lateCharges). Generated code and
+// the callbacks log their cached accesses in place of charging them; a model thread runs the data cache and
+// write buffer model on the log. The guest thread settles with it at every JIT run exit but budget ends (the
+// charges go into the run's pending charge) and at the end of each SoC Run call (they become lateDebt, which
+// the next batches pay before running anything), so results don't depend on host timing.
+void cpuSetLateCharges(struct ArmCpu *cpu, bool on);
+bool cpuLateAsked(const struct ArmCpu *cpu);
+// The JIT keeps the log pointer in its own state during a run: cpuLateEnterRun moves it to slot and returns
+// where it was (null when off), cpuLateLeaveRun moves it back. cpuLateRunExit settles when settle is set.
+uint8_t **cpuLateEnterRun(struct ArmCpu *cpu, uint8_t **slot);
+void cpuLateLeaveRun(struct ArmCpu *cpu, uint8_t **slot, uint8_t **previous);
+void cpuLateRunExit(struct ArmCpu *cpu, bool settle);
+// The end of a SoC Run call (a work slice), on the guest thread.
+void cpuLateSliceEnd(struct ArmCpu *cpu);
+// Stops the model thread and frees the log (the JIT is going); the charges so far stay as debt.
+void cpuLateStop(struct ArmCpu *cpu);
+// The largest JIT run budget the log's time field holds.
+constexpr uint32_t cpuLateMaxBudget = (1u << 21) - 1;
+// Counters since late charges started, for benchmark-replay; settles first. False when off.
+struct CpuLateStats {
+    uint64_t accesses, inlineRecords, guestRecords, charges, settles, exitSettles, slices, debt, unknownPages, skipped;
+};
+bool cpuLateStats(struct ArmCpu *cpu, struct CpuLateStats *out);
 // Empties the hint (a TLB flush, the page table cleared or the control register's C bit changed).
 enum class Sa1100Bus;
 void cpuSa1100BusCharge(ArmCpu* cpu, Sa1100Bus op);
@@ -389,6 +412,15 @@ void cpuGetInstructionFetchState(ArmCpu*, uint32_t*);
 bool cpuRestoreInstructionFetchState(ArmCpu*, const uint32_t*);
 
 uint32_t cpuCyclesInProgress(const ArmCpu* cpu);
+// FROND_EXIT_STATS=1 (dev counts): JIT run exits by cause, budget ends by the scheduler task whose deadline
+// set the batch (cpuExitStatsTask, 8 for the end of the caller's request), interpreted words at interpret
+// exits, and device reads of the clock in the JIT and in the interpreter by PC. cpuExitStatsReport prints
+// them to stderr, or with reset starts them again.
+extern bool cpuExitStatsOn;
+extern uint8_t cpuExitStatsTask;
+void cpuExitStatsBatch(unsigned task);
+void cpuExitStatsNote(unsigned cause, uint32_t pc, uint32_t word, uint32_t clocks, uint32_t budget);
+void cpuExitStatsReport(bool reset);
 // Core cycles charged, including the portion of the current batch already executed.
 uint64_t cpuCoreCycles(const ArmCpu* cpu);
 

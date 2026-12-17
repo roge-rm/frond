@@ -352,6 +352,13 @@ struct UserConfig {
     /// or buffered page's charge the same way and notes a line the way index finds on a cached page. Either
     /// thunk leaves anything else to the callbacks. x64.
     const bool* frond_cost_lite = nullptr;
+    /// Frond: late charges. With the cost hint on, loads and stores leave out the hint check and
+    /// go straight to the page table; each one the table takes appends 8 bytes at the pointer in
+    /// Jit::FrondLateLogSlot: the address (the MVA with frond_fcse_mva) and a word holding the cycles left less
+    /// the block's cycles through the access plus 1 << 21, with bit 22 set for a store and bit 23 for a 64-bit
+    /// access. Accesses the table refuses go to the callbacks unlogged. Read when a block is compiled.
+    /// x64 and arm64 without fastmem.
+    bool frond_late_log = false;
 
     /// Frond: with the cost hint on and these set, a run stops where an interpreter that checks
     /// the cycles left before each instruction would. A block whose cycles up to its last

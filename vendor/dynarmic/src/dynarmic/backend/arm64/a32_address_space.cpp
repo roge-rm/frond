@@ -1295,6 +1295,8 @@ EmitConfig A32AddressSpace::GetEmitConfig() {
         .frond_cost_hint = conf.frond_cost_hint,
         .frond_cost_hint_entries = conf.frond_cost_hint_entries,
         .frond_cost_hint_on = conf.frond_cost_hint_on,
+        .frond_late_log_offset = conf.frond_late_log && !conf.fastmem_pointer ? std::optional<size_t>{offsetof(A32JitState, frond_late_log)}
+                                                                              : std::nullopt,
         .frond_store_thunk = prelude_info.frond_store_thunk != nullptr,
         .frond_cost_lite = conf.frond_cost_lite,
         .frond_load_thunk = prelude_info.frond_load_thunk != nullptr,

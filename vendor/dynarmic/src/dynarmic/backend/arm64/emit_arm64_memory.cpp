@@ -302,9 +302,45 @@ void EmitDetectMisalignedVAddr(oaknut::CodeGenerator& code, EmitContext& ctx, oa
     }
 }
 
+// Frond: late charges (A32::UserConfig::frond_late_log) are on for this block: no hint check, a log record
+// for each access the page table takes.
+static bool FrondLateOn(const EmitContext& ctx) {
+    return ctx.conf.frond_late_log_offset && ctx.conf.frond_cost_hint && ctx.conf.frond_cost_hint_on && *ctx.conf.frond_cost_hint_on && ctx.conf.enable_cycle_counting;
+}
+
 // Frond: the data cache hint (A32::UserConfig::frond_cost_hint) is on for this block.
 static bool FrondHintOn(const EmitContext& ctx) {
-    return ctx.conf.frond_cost_hint && ctx.conf.frond_cost_hint_entries && ctx.conf.frond_cost_hint_on && *ctx.conf.frond_cost_hint_on && ctx.conf.enable_cycle_counting;
+    return !ctx.conf.frond_late_log_offset && ctx.conf.frond_cost_hint && ctx.conf.frond_cost_hint_entries && ctx.conf.frond_cost_hint_on && *ctx.conf.frond_cost_hint_on && ctx.conf.enable_cycle_counting;
+}
+
+// Frond: the late charge log record of an access the page table took, after the access: the address in
+// Xoffset's low word, then the cycles left less through plus 1 << 21, bit 22 for a store, bit 23 for 64 bits.
+// Uses Xscratch0 and Xscratch2.
+template<size_t bitsize, bool write>
+void EmitFrondLateLog(oaknut::CodeGenerator& code, EmitContext& ctx, oaknut::XReg Xoffset, u32 through) {
+    if (!FrondLateOn(ctx)) return;
+    const u32 flags = (1u << 21) | (write ? 1u << 22 : 0) | (bitsize == 64 ? 1u << 23 : 0);
+    const size_t slot = *ctx.conf.frond_late_log_offset;
+    code.LDR(Xscratch2, Xstate, slot);
+    if (through < 4096) {
+        if (through) {
+            code.SUB(Wscratch0, Xticks.toW(), through);
+            code.ADD(Wscratch0, Wscratch0, flags);
+        } else {
+            code.ADD(Wscratch0, Xticks.toW(), flags);
+        }
+    } else {
+        code.MOV(Wscratch0, flags - through);
+        code.ADD(Wscratch0, Wscratch0, Xticks.toW());
+    }
+    // One 64-bit store, single-copy atomic: the model thread never sees half a record.
+    code.LSL(Xscratch0, Xscratch0, 32);
+    code.BFI(Xscratch0, Xoffset, 0, 32);
+    code.STR(Xscratch0, Xscratch2, POST_INDEXED, 8);
+    code.STR(Xscratch2, Xstate, slot);
+    // The code cache counts the record as the two-word store it replaced (LSL and BFI aren't counted), so blocks
+    // fill it as before.
+    ctx.ebi.frond_stub_bytes += 8;
 }
 
 template<size_t bitsize, bool write>
@@ -516,7 +552,7 @@ std::pair<oaknut::XReg, oaknut::XReg> InlinePageTableEmitVAddrLookup(oaknut::Cod
         // Frond: with the hint on, a store the hint or the store thunk took, to a page without a store table entry,
         // goes on when the page's store word mask (A32::UserConfig::frond_hint_write_words) has its word clear,
         // to the load table's page; the address (MVA with frond_fcse_mva) is in Waddr. Uses Xscratch2.
-        const bool masked = write && bitsize <= 32 && ctx.conf.frond_hint_write_words && !ctx.conf.frond_split_write_table && FrondHintOn(ctx);
+        const bool masked = write && bitsize <= 32 && ctx.conf.frond_hint_write_words && !ctx.conf.frond_split_write_table && (FrondHintOn(ctx) || FrondLateOn(ctx));
         const auto missing = [&code, &ctx, &fallback, masked](oaknut::WReg Waddr) {
             if (!masked) {
                 code.CBZ(Xscratch0, *fallback);
@@ -753,6 +789,7 @@ void InlinePageTableEmitReadMemory(oaknut::CodeGenerator& code, EmitContext& ctx
     const auto [Xbase, Xoffset] = InlinePageTableEmitVAddrLookup<bitsize>(code, ctx, Xaddr, fallback);
     ctx.frond_through = 0;
     EmitMemoryLdr<bitsize>(code, Rvalue->index(), Xbase, Xoffset, ordered);
+    EmitFrondLateLog<bitsize, false>(code, ctx, Xoffset, through);
 
     ctx.deferred_emits.emplace_back([&code, &ctx, inst, Xaddr = *Xaddr, Rvalue = *Rvalue, ordered, fallback, end, through, apc] {
         code.l(*fallback);
@@ -799,6 +836,7 @@ void InlinePageTableEmitWriteMemory(oaknut::CodeGenerator& code, EmitContext& ct
     const auto [Xbase, Xoffset] = InlinePageTableEmitVAddrLookup<bitsize, true>(code, ctx, Xaddr, fallback);
     ctx.frond_through = 0;
     EmitMemoryStr<bitsize>(code, Rvalue->index(), Xbase, Xoffset, ordered);
+    EmitFrondLateLog<bitsize, true>(code, ctx, Xoffset, through);
 
     ctx.deferred_emits.emplace_back([&code, &ctx, inst, Xaddr = *Xaddr, Rvalue = *Rvalue, ordered, fallback, end, through, apc] {
         code.l(*fallback);

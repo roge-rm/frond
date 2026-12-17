@@ -84,11 +84,16 @@ template<>
     EmitDetectMisalignedVAddr(code, ctx, bitsize, abort, vaddr, tmp.cvt64());
 
     // Frond: the data cache hint (A32::UserConfig::frond_cost_hint), in page and t.
-    const bool hint = ctx.conf.frond_cost_hint && ctx.conf.frond_cost_hint_entries && ctx.conf.frond_cost_hint_on && *ctx.conf.frond_cost_hint_on && ctx.conf.enable_cycle_counting;
+    // Frond: late charges (A32::UserConfig::frond_late_log): no hint check, a log record once the table took the access.
+    const bool late = ctx.conf.frond_late_log && ctx.conf.frond_cost_hint && ctx.conf.frond_cost_hint_on && *ctx.conf.frond_cost_hint_on && ctx.conf.enable_cycle_counting;
+    const bool hint = !late && ctx.conf.frond_cost_hint && ctx.conf.frond_cost_hint_entries && ctx.conf.frond_cost_hint_on && *ctx.conf.frond_cost_hint_on && ctx.conf.enable_cycle_counting;
+    const u32 late_word = (1u << 21) + (write ? 1u << 22 : 0) + (bitsize == 64 ? 1u << 23 : 0) - static_cast<u32>(ctx.frond_through);
     // Frond: with frond_fcse_mva the hint and the table are by MVA below 32 MiB, in key; the offset in the page is
     // the address's.
     Xbyak::Reg32 key = vaddr.cvt32();
-    const bool key_mva = hint && ctx.conf.frond_fcse_mva;
+    const bool key_mva = (hint || late) && ctx.conf.frond_fcse_mva;
+    const Xbyak::Reg64 late_ptr = late ? ctx.reg_alloc.ScratchGpr() : Xbyak::Reg64{};
+    const Xbyak::Reg32 late_time = !late ? Xbyak::Reg32{} : ctx.conf.frond_fcse_mva ? Xbyak::Reg32{} : ctx.reg_alloc.ScratchGpr().cvt32();
     if (key_mva) {
         key = ctx.reg_alloc.ScratchGpr().cvt32();
         // The carry selects the FCSE PID for addresses below 32 MiB.
@@ -267,7 +272,7 @@ template<>
         code.test(page.cvt8(), 1);
         // Frond: a store the hint let through to a read-only page may still go there by the page's store word
         // mask (A32::UserConfig::frond_hint_write_words): its word's bit clear, the host page with bit 0 off.
-        if (hint && ctx.conf.frond_hint_write_words && bitsize <= 32 && ctx.conf.page_table_pointer_mask_bits >= 1 &&
+        if ((hint || late) && ctx.conf.frond_hint_write_words && bitsize <= 32 && ctx.conf.page_table_pointer_mask_bits >= 1 &&
             !ctx.conf.absolute_offset_page_table) {
             const SharedLabel masked = GenSharedLabel(), resume = GenSharedLabel();
             code.jnz(*masked, code.T_NEAR);
@@ -299,6 +304,35 @@ template<>
         code.and_(page, ~u32(0) << ctx.conf.page_table_pointer_mask_bits);
     }
     code.jz(abort, code.T_NEAR);
+    if (late) {
+        // The record: the address (key), then the cycles left with late_word added, in one 64-bit store so the
+        // model thread never sees half of it. key is free after it when it holds the MVA.
+        const Xbyak::Reg32 time = key_mva ? key : late_time;
+        // The code cache counts the record as the two 32-bit stores it replaced, so blocks fill it as before: the
+        // bytes of the new MOV, SHL, OR and 64-bit store are extra, less MOV [late_ptr], key and
+        // MOV [late_ptr + 4], time (REX for a high register, SIB for an r12 base, disp8 for r13).
+        size_t added = 0;
+        const auto measure = [&](auto&& emit) {
+            const auto* const at = code.getCurr<const u8*>();
+            emit();
+            added += static_cast<size_t>(code.getCurr<const u8*>() - at);
+        };
+        measure([&] { code.mov(late_ptr.cvt32(), key); });
+        code.mov(time, dword[rsp + ABI_SHADOW_SPACE + offsetof(StackLayout, cycles_remaining)]);
+        code.add(time, late_word);
+        measure([&] {
+            code.shl(time.cvt64(), 32);
+            code.or_(time.cvt64(), late_ptr);
+        });
+        code.mov(late_ptr, qword[r15 + offsetof(A32JitState, frond_late_log)]);
+        measure([&] { code.mov(qword[late_ptr], time.cvt64()); });
+        code.add(qword[r15 + offsetof(A32JitState, frond_late_log)], 8);
+        const int base = late_ptr.getIdx();
+        const size_t sib = (base & 7) == 4 ? 1 : 0, disp = (base & 7) == 5 ? 1 : 0;
+        const size_t replaced = (2 + (key.getIdx() >= 8 || base >= 8 ? 1 : 0) + sib + disp) +
+                                (3 + (time.getIdx() >= 8 || base >= 8 ? 1 : 0) + sib);
+        ctx.frond_stub_bytes += added - replaced;
+    }
     if (ctx.conf.absolute_offset_page_table) {
         return page + vaddr;
     }

@@ -141,6 +141,9 @@ public:
     /// Frond: where generated code reads the FCSE PID with UserConfig::frond_fcse_mva, valid for the Jit's life.
     /// Reset clears it; the owner sets it before each Run and whenever the PID changes in one.
     std::uint32_t* FrondFcsePidSlot();
+    /// Frond: where generated code keeps the late charge log's write pointer (UserConfig::frond_late_log),
+    /// valid for the Jit's life. The owner sets it before each Run and reads it back after.
+    std::uint8_t** FrondLateLogSlot();
     /// Frond: the FPSCR tag bits of blocks below UserConfig::frond_shared_from, valid for the Jit's life. Reset
     /// clears it; the owner sets it before each Run and whenever the tag changes in one.
     std::uint32_t* FrondLowTagSlot();

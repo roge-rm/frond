@@ -215,6 +215,7 @@ struct Jit::Impl final {
                 &current_state.frond_block_guard};
     }
     u32* FrondFcsePidSlot() { return &current_state.frond_fcse_pid; }
+    u8** FrondLateLogSlot() { return &current_state.frond_late_log; }
     u32* FrondLowTagSlot() { return &current_state.frond_low_tag; }
 
     void DumpDisassembly() const {
@@ -381,6 +382,10 @@ Jit::FrondLiveState Jit::FrondLiveStateNow() {
 
 std::uint32_t* Jit::FrondFcsePidSlot() {
     return impl->FrondFcsePidSlot();
+}
+
+std::uint8_t** Jit::FrondLateLogSlot() {
+    return impl->FrondLateLogSlot();
 }
 
 std::uint32_t* Jit::FrondLowTagSlot() {
