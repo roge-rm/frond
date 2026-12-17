@@ -3593,7 +3593,6 @@ struct Env final : public A32::UserCallbacks {
     bool costLite = false;
     bool inRun = false;  // jit.Run is in progress for this level
     bool lateRun = false;  // the run in progress writes the late charge log (cpuLateEnterRun)
-    bool stepNext = false;  // the run took an exception in it and ends for the step loop (FROND_JIT_STEP)
     bool hinted = true;  // without the hint (jitSetCostHint), the page table stays empty while memoryCost is set
 
     // Only from memory and coprocessor callbacks: on ARM64 their calls take Xticks back afterwards.
@@ -4593,73 +4592,11 @@ struct Env final : public A32::UserCallbacks {
         return true;
     }
 
-    // XScale with late charges in its FCSE mode (lateRun, KernelOps): a WinCE API trap's prefetch abort is taken here
-    // as the run's interpret exit would take it. The charges settle first, as at that exit; a run whose budget they
-    // use up ends there as before. Then the step (cpuJitXscaleStepInRun), and the run goes on at the vector when the
-    // step loop after the exit would go back to the JIT there, else it ends for the interpreter.
-    bool XscaleTrapAbort(uint32_t pc) {
-        if (!lateRun || !WinceApiOn() || !KernelOps()) return false;
-        Live();
-        if (!live.ticks || CyclesInBlock()) return false;
-        cpuLateRunExit(cpu, true);
-        Charged();
-        if (*live.ticks <= 0) return false;
-        auto &r = jit->Regs();
-        r[15] = pc;
-        uint32_t cpsr = jit->Cpsr();
-        bool toRun;
-        const uint32_t clocks = cpuJitXscaleStepInRun(cpu, r.data(), &cpsr, nullptr, RanNow(), uint32_t(budget), &toRun);
-        if (!clocks) return false;
-        jit->SetCpsr(cpsr);
-        *live.ticks -= int64_t(clocks);
-        stats.trapAborts++;
-        AfterFill();
-        AfterPsr();
-        if (!toRun) {
-            stepNext = true;
-            jit->HaltExecution(kInterpret);
-        }
-        return true;
-    }
-
-    // XScale with late charges in its FCSE mode: jit.Run ended at a data abort of generated code (dataAbort, kFault
-    // alone). The charges settle and the abort is taken as the run's exit would take them (cpuJitXscaleStepInRun),
-    // and the run goes on at the vector when the step loop after the exit would go back to the JIT there and the run
-    // has budget left at the same privilege. Otherwise the run ends with the abort taken (abortEnded), for the
-    // interpreter at regs[15] when the step loop would go on there (stepNext). False when it ends.
-    bool XscaleAbortInRun() {
-        if (!lateRun || !dataAbort.set || abortEnded || model.shift || undo || !AbortInRunOn() || !KernelOps())
-            return false;
-        auto &r = jit->Regs();
-        uint32_t cpsr = jit->Cpsr();
-        cpuLateRunExit(cpu, true);
-        ran += std::exchange(*pendingCharge, 0);
-        bool toRun;
-        const uint32_t clocks =
-            cpuJitXscaleStepInRun(cpu, r.data(), &cpsr, &dataAbort.fault, uint32_t(ran), uint32_t(budget), &toRun);
-        if (!clocks) return false;
-        ran += clocks;
-        jit->SetCpsr(cpsr);
-        dataAbort.set = false;
-        refused.set = false;
-        stats.dataAbortsInRun++;
-        CheckGen();
-        AfterFill();
-        if (!toRun || cpuJitPrivileged(cpu) != privileged || *slowPath || ran >= budget) {
-            abortEnded = true;
-            stepNext = toRun ? false : !*slowPath && ran < budget;
-            return false;
-        }
-        jit->ClearHalt(kFault);
-        live.ticks = nullptr;
-        return true;
-    }
-
     // An in-place MSR CPSR that couldn't run in place (psrInterpret set, to its field mask << 1 | 1) has had its
     // tick counted, so it's taken back for the interpreter's. psrValue is the value it would write.
     uint32_t psrInterpret = 0, psrValue = 0;
     void InterpreterFallback(A32::VAddr pc, size_t) override {
-        if ((pc >> 16) == 0xf000u && !psrInterpret && (arm920 ? TrapAbort(pc) : XscaleTrapAbort(pc))) return;
+        if (arm920 && (pc >> 16) == 0xf000u && !psrInterpret && TrapAbort(pc)) return;
         if (arm920 &&
             (pc == wincehle::rx1950::kClearHead || pc == wincehle::rx1950::kRestoreHead ||
              pc == wincehle::rx1950::kAbortHead) &&
@@ -6222,9 +6159,7 @@ static uint32_t jitPrvRun(FrondJit *j, uint32_t *regs, uint32_t &cpsr, uint32_t 
     uint8_t **const lateSlot = jit.FrondLateLogSlot();
     uint8_t **const latePrevious = e.memoryCost ? cpuLateEnterRun(j->cpu, lateSlot) : nullptr;
     e.lateRun = latePrevious != nullptr;
-    e.stepNext = false;
-    HaltReason hr = jit.Run();
-    while (hr == kFault && e.XscaleAbortInRun()) hr = jit.Run();
+    const HaltReason hr = jit.Run();
     if (latePrevious) cpuLateLeaveRun(j->cpu, lateSlot, latePrevious);
     e.lateRun = false;
     e.inRun = false;
@@ -6262,9 +6197,7 @@ static uint32_t jitPrvRun(FrondJit *j, uint32_t *regs, uint32_t &cpsr, uint32_t 
     if (Has(hr, kSlowPath)) stats.halt++;
     j->refused = e.refused.set && !e.dataAbort.set && !abortEnded ? e.refused.fault : FrondJitAbort{};
     e.refused.set = false;
-    if (std::exchange(e.stepNext, false)) {
-        stop = FROND_JIT_STEP;
-    } else if (abortEnded) {
+    if (abortEnded) {
         stop = FROND_JIT_BUDGET;
     } else if (e.dataAbort.set) {
         j->abort = e.dataAbort.fault;
