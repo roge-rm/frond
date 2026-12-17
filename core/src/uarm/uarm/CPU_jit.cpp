@@ -1750,7 +1750,9 @@ uint32_t cpuPrvCycleJit(struct ArmCpu *cpu, uint32_t cycles) {
             jitClear(cpu->jit);
         }
         cpu->costInJitRun = true;
-        const uint32_t ran = jitRun(cpu->jit, cpu->regs, cpsr, cycles - acc, stop);
+        // Late charges: the log's time field holds runs up to cpuLateMaxBudget.
+        const uint32_t room = cpu->lateOn ? std::min(cycles - acc, cpuLateMaxBudget) : cycles - acc;
+        const uint32_t ran = jitRun(cpu->jit, cpu->regs, cpsr, room, stop);
         translated += ran;
         acc += ran;
         cpu->costInJitRun = false;
@@ -1917,6 +1919,7 @@ void cpuDropJit(ArmCpu *cpu) {
     if (!cpu || !cpu->jit) return;
     icacheSetInvalHook(cpu->ic, nullptr, nullptr);
     icacheSetFetchWatch(cpu->ic, nullptr, nullptr);
+    cpuLateStop(cpu);
     jitDestroy(cpu->jit);
     cpu->jit = nullptr;
     cpu->jitBlocks = cpu->jitLoopOnly = false;

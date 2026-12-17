@@ -37,6 +37,7 @@ struct A32JitState {
     u32 frond_access_pc = 0;  // Frond: see Jit::FrondAccessPcSlot
     // Frond: A32::UserConfig::frond_cost_hint, set at each run, so blocks load it in one instruction.
     const u32* frond_cost_hint = nullptr;
+    u8* frond_late_log = nullptr;  // Frond: see Jit::FrondLateLogSlot
 
     u32 Cpsr() const;
     void SetCpsr(u32 cpsr);

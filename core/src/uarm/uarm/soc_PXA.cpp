@@ -404,6 +404,8 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
     const char* x51vLite = x51v ? std::getenv("FROND_PXA_LITE") : nullptr;
     if ((h4350 && cpuCostLiteAllowed()) || (x51vLite && std::strcmp(x51vLite, "1") == 0))
         cpuSetCostLite(cpu, true);
+    // Late charges in Fast, where the profile turns them on.
+    if (profile && profile->lateCharges) cpuSetLateCharges(cpu, true);
 
     cpuSetDebugSoc(cpu,this);
     if (!spitz && !winCe) cpuSetM68kSyscallHandler(cpu, NetworkSimulation::Dispatch, &networkSimulation);

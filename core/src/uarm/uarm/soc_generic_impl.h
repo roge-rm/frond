@@ -278,6 +278,8 @@ uint64_t SocGeneric<T>::RunUntil(uint64_t maxCycles, uint64_t cyclesPerSecond) {
             if (this->HostInputPending()) break;
         }
     }
+    // Late charges: the slice's charges become the debt the next batches pay.
+    if constexpr (!injected) cpuLateSliceEnd(cpu);
 
     return cycles;
 }

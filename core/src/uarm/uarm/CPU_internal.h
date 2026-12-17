@@ -340,6 +340,12 @@ struct ArmCpu {
     // instruction's memory charges (pendingCharge), which generated code compares with the cycles left.
     CostJitHint jitHint;
     bool costJitHint;  // Fast with memory charges: jitHint is kept
+    // Late charges (cpuSetLateCharges, CPU_cost.cpp): Fast's cached-region accesses go to a log that a model
+    // thread charges; charges handed over at a SoC Run call's end come off the next batches as lateDebt. lateOn
+    // follows costMemory and the JIT; late is made at the first use and kept until the JIT goes.
+    struct LateCost *late;
+    bool lateAsked, lateOn;
+    uint64_t lateDebt;
     // For the hint's page drop (cpuJitCostHintDropPage): per MVA page (2^20), the policies the hint noted lines,
     // store halves, joins or page entries under since the page's last drop, as hintEpoch << 5 | a bit per
     // cost::Policy; an entry of an older epoch is empty. cpuPrvHintClear bumps the epoch. Allocated with the hint.

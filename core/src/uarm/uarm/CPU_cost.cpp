@@ -2,8 +2,65 @@
 
 // The cost model's non-inline parts: data cache and write buffer charges, the JIT's cost hints, the
 // SA-1100 bus charges and the cost setters.
+// The late charge headers come first: CPU_internal.h defines macros that break libc++'s <thread>.
+#include <algorithm>
+#include <atomic>
+#include <condition_variable>
+#include <mutex>
+#include <thread>
+#include <sys/mman.h>
+#if defined(__linux__)
+#include <linux/futex.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+#endif
+
 #include "CPU_internal.h"
 
+// Late charges (cpuSetLateCharges). The log is one mapping the guest thread fills from its base; slots ahead of
+// it are zero and no record's second word is. Generated code writes 8-byte records (A32::UserConfig::
+// frond_late_log), the guest thread 16-byte ones with a kind in the second word's top byte, the payload stored
+// first. The model thread reads while a run is still writing: it takes a cache line's records once the writer is
+// past the line, and zeroes what it has read. To settle, the guest thread writes an end or sync record, gives the
+// model thread the position (settleEnd, settleSeq) and waits for doneSeq; past kRingBytes it starts again at the
+// base then. Settles happen at fixed points of the guest's run (JIT run exits other than budget ends, the end of
+// each SoC Run call, snapshots and model changes), so results don't depend on the model thread's timing.
+struct LateCost {
+    static constexpr size_t kBytes = size_t(1) << 30;     // reserved; only what the ring uses is touched
+    static constexpr size_t kRunAt = size_t(1) << 28;     // a JIT run starting past this settles first
+    static constexpr size_t kSyncAt = size_t(1) << 29;    // so does a callback record past this
+    static constexpr size_t kRingBytes = size_t(4) << 20; // a settle past this starts the log again at its base
+    static constexpr unsigned kSpins = 200000;           // idle polls before the model thread sleeps
+    enum : uint32_t { kAccess = 1, kRun = 2, kEnd = 3, kSync = 4 };
+    ArmCpu *cpu = nullptr;
+    // Guest thread.
+    uint8_t *base = nullptr, *cursor = nullptr;
+    uint8_t **where = nullptr;  // the write pointer: cursor, or the running JIT's slot
+    uint64_t settles = 0, exitSettles = 0, slices = 0, debt = 0;
+    alignas(64) std::atomic<uint64_t> settleSeq{0};
+    uint8_t *settleEnd = nullptr;  // written before settleSeq, with settleRewind and stop
+    bool settleRewind = false, stop = false;
+    alignas(64) std::atomic<uint64_t> doneSeq{0};
+    uint64_t handed = 0;  // the charges up to the last end record, written before doneSeq
+    alignas(64) std::atomic<uint32_t> sleeping{0};
+    std::thread thread;
+    // Model thread; the guest thread reads and changes these only between a settle and its next record.
+    alignas(64) uint64_t runBase = 0;  // the running JIT run's base clock + budget + 1 << 21
+    uint32_t runBudget = 0;
+    bool runCharged = false;
+    uint64_t sliceCharges = 0;  // charges made since the last end record: the model's clock runs ahead by them
+    uint8_t *page = nullptr;    // per MVA page: 0x80 | cache costs index << 3 | policy, from the guest's records
+    uint64_t inlineRecords = 0, guestRecords = 0, wide = 0, charges = 0, unknownPages = 0, skipped = 0;
+};
+// A record's first eight bytes, stored after its payload.
+static FORCE_INLINE void cpuPrvLateRecord(uint8_t *c, uint32_t first, uint32_t second) {
+    __atomic_store_n(reinterpret_cast<uint64_t *>(c), uint64_t(second) << 32 | first, __ATOMIC_RELEASE);
+}
+static void cpuPrvLateSync(struct ArmCpu *cpu, uint32_t kind = LateCost::kSync);
+// Before the guest thread reads or changes the data cache model or its costs: the model thread finishes first.
+static FORCE_INLINE void cpuPrvLateQuiet(const struct ArmCpu *cpu) {
+    if (cpu->lateOn) cpuPrvLateSync(const_cast<struct ArmCpu *>(cpu));
+}
 // The hint's empty entries: each one holds a block of the next index, which no address of its own index
 // matches.
 static void cpuPrvJoinClear(struct ArmCpu *cpu) {
@@ -236,6 +293,18 @@ void cpuJitCostRunStart(struct ArmCpu *cpu, uint32_t budget, bool joins) {
                                ? int64_t(cpu->costClock + *cpu->cyclesInProgress + budget)
                                : INT64_MAX / 2;
     cpu->jitHint.budget = budget;
+    if (cpu->lateOn) {
+        // The run's base for its records' time field; a run outside a batch isn't charged.
+        LateCost *L = cpu->late;
+        if (unlikely(size_t(*L->where - L->base) > LateCost::kRunAt)) cpuPrvLateSync(cpu);
+        const bool charged = cpu->cyclesInProgress && cpu->costInJitRun;
+        const uint32_t word = LateCost::kRun << 24 | (charged ? 1 : 0);
+        const uint64_t base = charged ? cpu->costClock + *cpu->cyclesInProgress + budget + (1u << 21) : 0;
+        uint8_t *&c = *L->where;
+        std::memcpy(c + 8, &base, 8);
+        cpuPrvLateRecord(c, budget, word);
+        c += 16;
+    }
 }
 
 void cpuJitCostHalted(struct ArmCpu *cpu) { cpu->jitHint.halted = 1; }
@@ -254,8 +323,9 @@ static FORCE_INLINE uint64_t cpuPrvCostNow(struct ArmCpu *cpu) {
 // cpuPrvJoinNote in one, with the same state, charge and hint as those: a write-back store that finds its
 // line in another way is a hit, a write-through one notes a line it finds and still goes to the buffer, where
 // the store joins an entry or takes one. Returns the charge.
+template <class Now>
 static FORCE_INLINE uint32_t cpuPrvBufferedStore(struct ArmCpu *cpu, cost::Core core, uint32_t va, cost::Policy p,
-                                                 uint32_t drain) {
+                                                 uint32_t drain, Now &&now) {
     cost::DataCacheState &s = cpu->dcache;
     // The store thunk's page entry (CostJitHint::page), XScale only (its write buffer is 8 deep).
     if (cpu->costJitHint && (core == cost::Core::pxa25x || core == cost::Core::pxa27x) && drain < 1024) {
@@ -285,7 +355,7 @@ static FORCE_INLINE uint32_t cpuPrvBufferedStore(struct ArmCpu *cpu, cost::Core 
             if (cpu->costJitHint) cpuPrvHintNote(cpu, va, p, line);
         }
     }
-    const cost::BufferedStore r = cost::writeBufferStore(s, core, va, cpuPrvCostNow(cpu), drain);
+    const cost::BufferedStore r = cost::writeBufferStore(s, core, va, now(), drain);
     if (!cpu->costJitHint) return r.stall;
     const uint32_t block = va & ~15u, j = (block >> 4) & 2047;
     CostJitHint &h = cpu->jitHint;
@@ -311,8 +381,9 @@ static FORCE_INLINE uint32_t cpuPrvBufferedStore(struct ArmCpu *cpu, cost::Core 
 // A load on a cached page whose hinted way missed: dataCacheAccess and cpuPrvCacheStall as the general path
 // runs them, without its branches. A line in another way is a hit; otherwise the set's victim is written back
 // if dirty and the line filled. Returns the charge.
+template <class Now>
 static FORCE_INLINE uint32_t cpuPrvCachedLoad(struct ArmCpu *cpu, cost::Core core, uint32_t va, cost::Policy p,
-                                              const cost::CacheCosts &k) {
+                                              const cost::CacheCosts &k, Now &&now) {
     cost::DataCacheState &s = cpu->dcache;
     const cost::CacheGeometry &g = cost::cacheGeometry(core);
     const unsigned set = (va >> 5) & ((1u << g.setBits) - 1);
@@ -335,7 +406,7 @@ static FORCE_INLINE uint32_t cpuPrvCachedLoad(struct ArmCpu *cpu, cost::Core cor
         cpuPrvJoinDrop(cpu, va & ~31u);
         cpuPrvJoinDrop(cpu, (va & ~31u) + 16);
     }
-    return cpuPrvCacheStall(cpu, core, e, k, cpuPrvCostNow(cpu));
+    return cpuPrvCacheStall(cpu, core, e, k, now());
 }
 
 // Notes a page for the JIT's lite thunks: its policy (write-allocate as write-back, which only loads use) and
@@ -397,6 +468,314 @@ static void cpuPrvLiteAccess(struct ArmCpu *cpu, uint32_t va, uint8_t info, bool
     if (!cpu->modePace) cpu->jitHint.pending += charge;
 }
 
+// The full model's charge for a load or store at va on a cached region's page under policy p, with costs k
+// and the model's clock from now(). The guest thread's accesses and the late charge model thread's alike.
+template <class Now>
+static FORCE_INLINE uint32_t cpuPrvFullAccess(struct ArmCpu *cpu, cost::Core core, uint32_t va, cost::Policy p,
+                                              const cost::CacheCosts &k, bool write, Now &&now) {
+    // A load hit or write-back store hit leaves the bus and write buffer alone.
+    if (cost::policyCached(p) && (!write || p >= cost::Policy::writeBack)) {
+        uint32_t &line = cpuPrvHintedLine(cpu, core, va);
+        if (cpuPrvLineMatches(line, va)) {
+            if (write) line |= (va & 16) ? cost::kLineDirtyHigh : cost::kLineDirtyLow;
+            if (cpu->costJitHint) cpuPrvHintNote(cpu, va, p, line);
+            return 0;
+        }
+    }
+    // Everything but a write-allocate store miss takes a shorter path that gives the same results.
+    if (!cost::policyCached(p)) {
+        if (write && p == cost::Policy::buffered) return cpuPrvBufferedStore(cpu, core, va, p, k.buffered, now);
+        return cost::fillStall(cpu->dcache.busFreeAt, now(), write ? k.uncachedStore : k.uncachedLoad);
+    }
+    if (!write || p != cost::Policy::writeBackAllocate)
+        return write ? cpuPrvBufferedStore(cpu, core, va, p, k.buffered, now) : cpuPrvCachedLoad(cpu, core, va, p, k, now);
+    const uint64_t at = now();
+    const cost::CacheEvents e = cost::dataCacheAccessHinted(cpu->dcache, core, va, p, write, at, cpu->dcacheHint,
+                                                             true, cpuPrvCacheIndex(cpu));
+    if (cpu->costJitHint) {
+        if (e.evicted) cpuPrvHintDrop(cpu, cpuPrvEvictedLine(e.evicted), true);
+        if (cost::policyCached(p)) {
+            const uint32_t line = cpuPrvHintedLine(cpu, core, va);
+            if (cpuPrvLineMatches(line, va)) cpuPrvHintNote(cpu, va, p, line);
+        }
+        // A filled line turns its blocks' stores into hits.
+        if (e.fills) {
+            cpuPrvJoinDrop(cpu, va & ~31u);
+            cpuPrvJoinDrop(cpu, (va & ~31u) + 16);
+        }
+    }
+    // Stores that go to the write buffer: buffered and write-through pages, and write-back ones that
+    // missed without allocating.
+    const bool buffer = cpu->costJitHint && write &&
+                        (p == cost::Policy::buffered || p == cost::Policy::writeThrough ||
+                         (p == cost::Policy::writeBack && !e.hits));
+    if (!(e.fills | e.writebacks | e.buffered | e.uncachedLoads | e.uncachedStores)) {
+        if (buffer) cpuPrvJoinNote(cpu, core, va & ~15u, false);
+        return 0;
+    }
+    const uint32_t charge = cpuPrvCacheStall(cpu, core, e, k, at);
+    if (buffer) cpuPrvJoinNote(cpu, core, va & ~15u, e.buffered);
+    return charge;
+}
+
+// ---- Late charges ----
+
+static FORCE_INLINE void cpuPrvLateRelax() {
+#if defined(__aarch64__)
+    __asm__ __volatile__("yield");
+#elif defined(__x86_64__)
+    __builtin_ia32_pause();
+#endif
+}
+
+static FORCE_INLINE uint64_t cpuPrvLateLoad(const uint8_t *p) {
+    return __atomic_load_n(reinterpret_cast<const uint64_t *>(p), __ATOMIC_RELAXED);
+}
+
+static FORCE_INLINE void cpuPrvLateClear(const uint8_t *p) {
+    __atomic_store_n(reinterpret_cast<uint64_t *>(const_cast<uint8_t *>(p)), uint64_t(0), __ATOMIC_RELAXED);
+}
+
+// Runs the model over the records from p to end (a record that starts before end is taken whole) and zeroes
+// them. Returns where it stopped. Model thread.
+static const uint8_t *cpuPrvLateProcess(LateCost *L, const uint8_t *p, const uint8_t *end) {
+    struct ArmCpu *cpu = L->cpu;
+    const cost::Core core = cost::Core(cpu->costCore);
+    uint64_t charges = L->sliceCharges, base = L->runBase, inl = 0, wide = 0;
+    uint32_t budget = L->runBudget;
+    bool charged = L->runCharged;
+    uint8_t *const page = L->page;
+    while (p < end) {
+        // A record the writer is past shows up at once; one not there yet is on its way.
+        uint64_t rec = cpuPrvLateLoad(p);
+        while (unlikely(!(rec >> 32))) {
+            cpuPrvLateRelax();
+            rec = cpuPrvLateLoad(p);
+        }
+        const uint32_t va = uint32_t(rec), t = uint32_t(rec >> 32);
+        if (likely(!(t >> 24))) {
+            // Generated code's record: the address, then the run's ticks left less the block's through the
+            // access, plus 1 << 21, bit 22 for a store, bit 23 for 64 bits.
+            cpuPrvLateClear(p);
+            p += 8;
+            if (unlikely(!charged)) {
+                L->skipped++;
+                continue;
+            }
+            const uint8_t info = page[va >> 12];
+            if (unlikely(!info)) {
+                L->unknownPages++;
+                continue;
+            }
+            const uint64_t fixed = base - (t & 0x3fffffu);
+            const cost::Policy policy = cost::Policy(info & 7);
+            const cost::CacheCosts &k = cpu->cacheCosts[(info >> 3) & 3];
+            const bool write = t & (1u << 22);
+            charges += cpuPrvFullAccess(cpu, core, va, policy, k, write, [&] { return fixed + charges; });
+            if (unlikely(t & (1u << 23))) {
+                charges += cpuPrvFullAccess(cpu, core, va + 4, policy, k, write, [&] { return fixed + charges; });
+                ++wide;
+            }
+            ++inl;
+            continue;
+        }
+        // The guest thread stores the first word last with a release: the payload is there after this load.
+        (void)__atomic_load_n(reinterpret_cast<const uint64_t *>(p), __ATOMIC_ACQUIRE);
+        cpuPrvLateClear(p);
+        switch (t >> 24) {
+            case LateCost::kAccess: {
+                const uint64_t now = cpuPrvLateLoad(p + 8);
+                cpuPrvLateClear(p + 8);
+                p += 16;
+                const cost::Policy policy = cost::Policy((t >> 1) & 7);
+                const unsigned costs = (t >> 4) & 3;
+                page[va >> 12] = uint8_t(0x80 | costs << 3 | unsigned(policy));
+                charges += cpuPrvFullAccess(cpu, core, va, policy, cpu->cacheCosts[costs], t & 1,
+                                            [&] { return now + charges; });
+                L->guestRecords++;
+                break;
+            }
+            case LateCost::kRun:
+                base = cpuPrvLateLoad(p + 8);
+                cpuPrvLateClear(p + 8);
+                p += 16;
+                budget = va;
+                charged = t & 1;
+                break;
+            case LateCost::kEnd:
+                p += 8;
+                L->handed = charges;
+                L->charges += charges;
+                charges = 0;
+                break;
+            default:
+                p += 8;
+                break;
+        }
+    }
+    (void)budget;
+    L->sliceCharges = charges;
+    L->runBase = base;
+    L->runBudget = budget;
+    L->runCharged = charged;
+    L->inlineRecords += inl;
+    L->wide += wide;
+    return p;
+}
+
+static std::mutex lateSleepMutex;
+static std::condition_variable lateSleepWake;
+
+static void cpuPrvLateThread(LateCost *L) {
+    const uint8_t *p = L->base;
+    uint64_t done = 0;
+    unsigned spins = 0;
+    for (;;) {
+        const uint64_t seq = L->settleSeq.load(std::memory_order_acquire);
+        if (seq != done) {
+            // Everything up to settleEnd is written.
+            p = cpuPrvLateProcess(L, p, L->settleEnd);
+            if (L->settleRewind) p = L->base;
+            const bool stop = L->stop;
+            done = seq;
+            L->doneSeq.store(done, std::memory_order_release);
+            if (stop) return;
+            spins = 0;
+            continue;
+        }
+        // The writer is past this cache line once the next one has a record.
+        const uint8_t *const line = reinterpret_cast<const uint8_t *>((reinterpret_cast<uintptr_t>(p) | 63) + 1);
+        if (cpuPrvLateLoad(line) | cpuPrvLateLoad(line + 8)) {
+            p = cpuPrvLateProcess(L, p, line);
+            spins = 0;
+            continue;
+        }
+        if (++spins < LateCost::kSpins) {
+            cpuPrvLateRelax();
+            continue;
+        }
+        // Nothing for a while (a pause, an idle guest): sleep until the guest thread settles.
+        std::unique_lock<std::mutex> lock(lateSleepMutex);
+        L->sleeping.store(1, std::memory_order_seq_cst);
+        lateSleepWake.wait(lock, [&] { return L->settleSeq.load(std::memory_order_seq_cst) != done; });
+        L->sleeping.store(0, std::memory_order_seq_cst);
+        spins = 0;
+    }
+}
+
+static void cpuPrvLateStart(struct ArmCpu *cpu) {
+    LateCost *L = new LateCost;
+    L->cpu = cpu;
+    // A guard page after the log stops a run that fills it.
+    void *m = mmap(nullptr, LateCost::kBytes + 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE,
+                   -1, 0);
+    if (m == MAP_FAILED) ERR("cannot map the late charge log");
+    mprotect(static_cast<uint8_t *>(m) + LateCost::kBytes, 4096, PROT_NONE);
+    L->base = L->cursor = static_cast<uint8_t *>(m);
+    L->where = &L->cursor;
+    L->page = static_cast<uint8_t *>(calloc(size_t(1) << 20, 1));
+    if (!L->page) ERR("cannot alloc late charge pages");
+    cpu->late = L;
+    L->thread = std::thread(cpuPrvLateThread, L);
+}
+
+// Settles: ends the log with a sync or end record and waits for the model thread to reach it. The model's
+// state and counters are the guest thread's to read and change until it writes the next record. After an end
+// record the charges since the last one are in handed.
+static void cpuPrvLateSync(struct ArmCpu *cpu, uint32_t kind) {
+    LateCost *L = cpu->late;
+    uint8_t *&c = *L->where;
+    cpuPrvLateRecord(c, 0, kind << 24);
+    c += 8;
+    const bool rewind = size_t(c - L->base) > LateCost::kRingBytes;
+    L->settleEnd = c;
+    L->settleRewind = rewind;
+    const uint64_t seq = ++L->settles;
+    L->settleSeq.store(seq, std::memory_order_seq_cst);
+    if (unlikely(L->sleeping.load(std::memory_order_seq_cst))) {
+        // Taking the lock waits out a model thread between its check and its wait.
+        { std::lock_guard<std::mutex> lock(lateSleepMutex); }
+        lateSleepWake.notify_all();
+    }
+    while (L->doneSeq.load(std::memory_order_acquire) != seq) cpuPrvLateRelax();
+    if (rewind) c = L->base;
+}
+
+// Settles and moves the charges so far into the debt the next batches pay. Guest thread, outside a JIT run.
+static void cpuPrvLateToDebt(struct ArmCpu *cpu) {
+    LateCost *L = cpu->late;
+    cpuPrvLateSync(cpu, LateCost::kEnd);
+    cpu->lateDebt += L->handed;
+    L->debt += L->handed;
+}
+
+// Stops the model thread and frees the log. Its charges not yet handed over are dropped.
+static void cpuPrvLateStop(struct ArmCpu *cpu) {
+    LateCost *L = cpu->late;
+    if (!L) return;
+    L->stop = true;
+    cpuPrvLateSync(cpu);
+    L->thread.join();
+    munmap(L->base, LateCost::kBytes + 4096);
+    free(L->page);
+    delete L;
+    cpu->late = nullptr;
+    cpu->lateOn = false;
+    cpu->lateDebt = 0;
+}
+
+// A callback's access on a cached region's page: the record carries the policy, the costs and the clock.
+static FORCE_INLINE void cpuPrvLateAccess(struct ArmCpu *cpu, uint32_t va, cost::Policy p, unsigned costs, bool write) {
+    LateCost *L = cpu->late;
+    if (unlikely(size_t(*L->where - L->base) > LateCost::kSyncAt)) cpuPrvLateSync(cpu);
+    uint8_t *&c = *L->where;
+    const uint32_t word = LateCost::kAccess << 24 | costs << 4 | unsigned(p) << 1 | (write ? 1 : 0);
+    const uint64_t now = cpuPrvCostNow(cpu);
+    std::memcpy(c + 8, &now, 8);
+    cpuPrvLateRecord(c, va, word);
+    c += 16;
+}
+
+uint8_t **cpuLateEnterRun(struct ArmCpu *cpu, uint8_t **slot) {
+    if (!cpu->lateOn) return nullptr;
+    LateCost *L = cpu->late;
+    uint8_t **const previous = L->where;
+    *slot = *previous;
+    L->where = slot;
+    return previous;
+}
+
+void cpuLateLeaveRun(struct ArmCpu *cpu, uint8_t **slot, uint8_t **previous) {
+    LateCost *L = cpu->late;
+    *previous = *slot;
+    L->where = previous;
+}
+
+void cpuLateRunExit(struct ArmCpu *cpu, bool settle) {
+    // Interpret exits and the kernel entries behind the others are where device.exe's mixer reads the clock
+    // closely enough that a lagging one moves the guest; budget ends are most exits and don't.
+    if (!settle || !cpu->lateOn || !cpu->cyclesInProgress || !cpu->costInJitRun) return;
+    LateCost *L = cpu->late;
+    cpuPrvLateSync(cpu, LateCost::kEnd);
+    cpu->jitHint.pending += uint32_t(L->handed);
+    L->exitSettles++;
+}
+
+void cpuLateSliceEnd(struct ArmCpu *cpu) {
+    if (!cpu->lateOn) return;
+    cpuPrvLateToDebt(cpu);
+    cpu->late->slices++;
+}
+
+bool cpuLateStats(struct ArmCpu *cpu, struct CpuLateStats *out) {
+    if (!cpu->lateOn) return false;
+    LateCost *L = cpu->late;
+    cpuPrvLateSync(cpu);
+    *out = {L->inlineRecords + L->wide + L->guestRecords, L->inlineRecords, L->guestRecords,
+            L->charges + L->sliceCharges, L->settles, L->exitSettles, L->slices, L->debt, L->unknownPages, L->skipped};
+    return true;
+}
+
 // One load or store's charge: the data cache model's for SDRAM, SRAM and flash, the region charge for the
 // rest. info is the page's (cpuPrvCostInfo). Only inside a batch: accesses from outside one (host reads,
 // injected call setup) neither change the model nor charge. PACE's accesses change it without a charge,
@@ -419,57 +798,14 @@ __attribute__((noinline)) void cpuPrvCostAccess(struct ArmCpu *cpu, uint32_t va,
         const struct ArmMmu *mmu = cpu->memorySystem.mmu;
         const cost::Policy p = cost::policyOf(core, mmu->transTablPA != MMU_DISABLED_TTP, mmu->dcOn, info & 1,
                                               info & 2, info & 4);
+        const unsigned costs = region == cost::sram ? 1 : region == cost::flash ? 2 : 0;
+        if (cpu->lateOn) {
+            // Late charges: the model thread charges it, with the clock it has here.
+            cpuPrvLateAccess(cpu, va, p, costs, write);
+            return;
+        }
         if (cpu->costJitHint) cpuPrvNoteAccessPolicy(cpu, va, p);
-        // A load hit or write-back store hit leaves the bus and write buffer alone.
-        if (cost::policyCached(p) && (!write || p >= cost::Policy::writeBack)) {
-            uint32_t &line = cpuPrvHintedLine(cpu, core, va);
-            if (cpuPrvLineMatches(line, va)) {
-                if (write) line |= (va & 16) ? cost::kLineDirtyHigh : cost::kLineDirtyLow;
-                if (cpu->costJitHint) cpuPrvHintNote(cpu, va, p, line);
-                return;
-            }
-        }
-        // Everything but a write-allocate store miss takes a shorter path that gives the same results.
-        const cost::CacheCosts &k = cpu->cacheCosts[region == cost::sram ? 1 : region == cost::flash ? 2 : 0];
-        if (!cost::policyCached(p)) {
-            if (write && p == cost::Policy::buffered) charge = cpuPrvBufferedStore(cpu, core, va, p, k.buffered);
-            else
-                charge = cost::fillStall(cpu->dcache.busFreeAt, cpuPrvCostNow(cpu),
-                                         write ? k.uncachedStore : k.uncachedLoad);
-            if (!cpu->modePace) cpu->jitHint.pending += charge;
-            return;
-        }
-        if (!write || p != cost::Policy::writeBackAllocate) {
-            charge = write ? cpuPrvBufferedStore(cpu, core, va, p, k.buffered) : cpuPrvCachedLoad(cpu, core, va, p, k);
-            if (!cpu->modePace) cpu->jitHint.pending += charge;
-            return;
-        }
-        const uint64_t now = cpuPrvCostNow(cpu);
-        const cost::CacheEvents e = cost::dataCacheAccessHinted(cpu->dcache, core, va, p, write, now, cpu->dcacheHint,
-                                                                 true, cpuPrvCacheIndex(cpu));
-        if (cpu->costJitHint) {
-            if (e.evicted) cpuPrvHintDrop(cpu, cpuPrvEvictedLine(e.evicted), true);
-            if (cost::policyCached(p)) {
-                const uint32_t line = cpuPrvHintedLine(cpu, core, va);
-                if (cpuPrvLineMatches(line, va)) cpuPrvHintNote(cpu, va, p, line);
-            }
-            // A filled line turns its blocks' stores into hits.
-            if (e.fills) {
-                cpuPrvJoinDrop(cpu, va & ~31u);
-                cpuPrvJoinDrop(cpu, (va & ~31u) + 16);
-            }
-        }
-        // Stores that go to the write buffer: buffered and write-through pages, and write-back ones that
-        // missed without allocating.
-        const bool buffer = cpu->costJitHint && write &&
-                            (p == cost::Policy::buffered || p == cost::Policy::writeThrough ||
-                             (p == cost::Policy::writeBack && !e.hits));
-        if (!(e.fills | e.writebacks | e.buffered | e.uncachedLoads | e.uncachedStores)) {
-            if (buffer) cpuPrvJoinNote(cpu, core, va & ~15u, false);
-            return;
-        }
-        charge = cpuPrvCacheStall(cpu, core, e, k, now);
-        if (buffer) cpuPrvJoinNote(cpu, core, va & ~15u, e.buffered);
+        charge = cpuPrvFullAccess(cpu, core, va, p, cpu->cacheCosts[costs], write, [cpu] { return cpuPrvCostNow(cpu); });
     }
     if (!cpu->modePace) cpu->jitHint.pending += charge;
 }
@@ -598,6 +934,7 @@ bool cpuJitCostCore(const struct ArmCpu *cpu, uint8_t *core) {
 void cpuSetCostClocks(struct ArmCpu *cpu, uint32_t coreKHz, uint32_t busKHz, uint32_t memoryKHz) {
     const cost::Clocks c = {coreKHz, busKHz, memoryKHz};
     const cost::Core core = cost::Core(cpu->costCore);
+    cpuPrvLateQuiet(cpu);
     cpu->costClocks = c;
     for (unsigned r = 0; r < cost::regionCount; r++)
         for (unsigned w = 0; w < 2; w++) cpu->regionCharge[r][w] = cost::regionCost(core, cost::Region(r), w, c);
@@ -640,11 +977,19 @@ static void cpuPrvSetCostMemory(struct ArmCpu *cpu) {
 #ifdef FROND_DYNARMIC
     fast = cpu->jit && !cpu->jitLoopOnly;
 #endif
-    // Not on the PXA310: its generated code has no hint check, so every access goes to the callbacks.
-    const bool hint = cpu->costMemory && fast && cpu->model != ArmCpuModel::pxa310;
     const cost::Core core = cost::Core(cpu->costCore);
     const bool lite = cpu->costMemory && cpu->costLiteAsked && (fast || cpu->costLiteExact) &&
                       (core == cost::Core::pxa25x || core == cost::Core::pxa27x);
+    // Late charges (cpuSetLateCharges): Fast with the full XScale model only, on the model thread; generated code
+    // logs and keeps no hint. Turning them off hands the charges so far to the debt.
+    const bool late = cpuLateAsked(cpu) && cpu->costMemory && fast;
+    if (late != cpu->lateOn) {
+        if (cpu->lateOn) cpuPrvLateToDebt(cpu);
+        if (late && !cpu->late) cpuPrvLateStart(cpu);
+        cpu->lateOn = late;
+    }
+    // Not on the PXA310: its generated code has no hint check, so every access goes to the callbacks.
+    const bool hint = cpu->costMemory && fast && cpu->model != ArmCpuModel::pxa310 && !late;
     // The hint's entries mean the same in both models, but the full model's store pages and joins don't.
     if (hint && (!cpu->costJitHint || lite != cpu->costLite)) cpuPrvHintClear(cpu);
     cpu->costJitHint = hint;
@@ -664,6 +1009,31 @@ void cpuSetCostLite(struct ArmCpu *cpu, bool on, bool exactToo) {
 
 bool cpuJitCostLite(const struct ArmCpu *cpu) { return cpu->costLite; }
 
+void cpuSetLateCharges(struct ArmCpu *cpu, bool on) {
+    if (on == cpu->lateAsked) return;
+    cpu->lateAsked = on;
+    cpuPrvSetCostMemory(cpu);
+#ifdef FROND_DYNARMIC
+    // Generated code logs or checks the hint as its level was made.
+    if (cpu->jit) jitRemakeLevels(cpu->jit);
+#endif
+}
+
+// Asked for and possible: with the JIT's memory charges on, late charges are on (cpuPrvSetCostMemory).
+bool cpuLateAsked(const struct ArmCpu *cpu) {
+    const cost::Core core = cost::Core(cpu->costCore);
+    return cpu->lateAsked && !cpu->costLiteAsked && (core == cost::Core::pxa25x || core == cost::Core::pxa27x);
+}
+
+void cpuLateStop(struct ArmCpu *cpu) {
+    if (!cpu->late) return;
+    if (cpu->lateOn) cpuPrvLateToDebt(cpu);
+    const uint64_t debt = cpu->lateDebt;
+    cpuPrvLateStop(cpu);
+    cpu->lateDebt = debt;
+}
+
+
 bool cpuCostLiteAllowed() {
     static const bool allowed = [] {
         const char *v = getenv("FROND_PXA_LITE");
@@ -673,6 +1043,7 @@ bool cpuCostLiteAllowed() {
 }
 
 static void cpuPrvResetDataCache(struct ArmCpu* cpu) {
+    cpuPrvLateQuiet(cpu);
     cost::dataCacheReset(cpu->dcache, cost::Core(cpu->costCore), cpuPrvCacheIndex(cpu));
     cpu->arm710Cache.reset();
     cpu->sa1100WriteBuffer = {};
@@ -718,6 +1089,7 @@ void cpuCostCacheOp(struct ArmCpu *cpu, uint32_t crm, uint32_t op2, uint32_t va)
     const cost::Core core = cost::Core(cpu->costCore);
     auto index = cpuPrvCacheIndex(cpu);
     cost::CacheEvents e;
+    cpuPrvLateQuiet(cpu);
     if ((crm == 7 || crm == 6) && op2 == 0) cost::dataCacheInvalidateAll(cpu->dcache, index);
     else if (crm == 6 && op2 == 1) e = cost::dataCacheLineOp(cpu->dcache, core, va, false, true, index);
     else if (crm == 10 && op2 == 1) e = cost::dataCacheLineOp(cpu->dcache, core, va, true, false, index);
@@ -743,7 +1115,8 @@ void cpuCostCacheOp(struct ArmCpu *cpu, uint32_t crm, uint32_t op2, uint32_t va)
     if (e.writebacks && cpu->cyclesInProgress && cpu->costLite) {
         cpu->jitHint.pending += e.writebacks * cpu->cacheCosts[0].writeback;
     } else if (e.writebacks && cpu->cyclesInProgress) {
-        const uint64_t now = cpu->costClock + cpuCyclesInProgress(cpu);
+        // With late charges the model's clock is ahead by the charges it hasn't handed over.
+        const uint64_t now = cpu->costClock + cpuCyclesInProgress(cpu) + (cpu->lateOn ? cpu->late->sliceCharges : 0);
         cpu->jitHint.pending += cpuPrvCacheStall(cpu, core, e, cpu->cacheCosts[0], now);
     }
 }
@@ -751,6 +1124,7 @@ void cpuCostCacheOp(struct ArmCpu *cpu, uint32_t crm, uint32_t op2, uint32_t va)
 template <typename T>
 void cpuCostSave(const struct ArmCpu *cpu, T &savestate) {
     if (!cpu->costMemory) return;
+    cpuPrvLateQuiet(cpu);
     // Version 2 adds the write buffer slots.
     auto chunk = savestate.GetChunk(ChunkType::costDataCache, 2);
     if (!chunk) ERR("unable to allocate chunk");
@@ -767,6 +1141,13 @@ void cpuCostLoad(struct ArmCpu *cpu, T &loader) {
     cpuCostHintClear(cpu);  // refilled from the loaded model by the accesses that follow
     cpu->costClock = 0;
     cpu->jitHint.pending = 0;
+    // Late charges not yet handed over go as the pending charge does; the page notes start again as the JIT's
+    // page table does.
+    cpu->lateDebt = 0;
+    if (cpu->lateOn) {
+        cpu->late->sliceCharges = 0;
+        std::memset(cpu->late->page, 0, size_t(1) << 20);
+    }
     if (!cpu->costMemory || !loader.HasChunk(ChunkType::costDataCache)) return;
     uint32_t version = 0;
     auto chunk = loader.GetChunkOrFail(ChunkType::costDataCache, 2, "data cache cost model", version);

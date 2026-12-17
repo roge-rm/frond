@@ -56,6 +56,7 @@ struct A32JitState {
     u32 rsb_ptr = 0;
     std::array<u64, RSBSize> rsb_location_descriptors;
     std::array<u64, RSBSize> rsb_codeptrs;
+    u8* frond_late_log = nullptr;  // Frond: see Jit::FrondLateLogSlot
     void ResetRSB();
 
     u32 fpsr_exc = 0;

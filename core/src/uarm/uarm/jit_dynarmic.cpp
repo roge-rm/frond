@@ -5560,6 +5560,8 @@ static Level *jitPrvMakeLevel(FrondJit *j, bool privileged) {
     static constexpr bool preciseTiming = true;
     conf.frond_cost_hint_on = arm925 ? &preciseTiming : &e.memoryCost;
     conf.frond_cost_lite = &e.costLite;
+    // Late charges: generated code logs its accesses in place of the hint check.
+    conf.frond_late_log = cpuLateAsked(j->cpu) && !e.arm920 && !arm925;
     // XScale store word masks for pages of 1 KB subpages, behind the hint (Env::hintWords).
     static const bool noHintWords = [] {
         const char *v = getenv("FROND_JIT_NO_HINT_WORDS");
@@ -6001,8 +6003,7 @@ static void jitPrvSetTag(Env &e, A32::Jit &jit, uint8_t tag) {
     jit.SetFpscr(jitPrvTagFpscr(tag));
 }
 
-// XScale guests that use FCSE switch to PID-tagged blocks at their first nonzero PID.
-static void jitPrvEnableXscaleFcse(FrondJit *j) {
+void jitRemakeLevels(FrondJit *j) {
     uint64_t blocks, instructions;
     jitExecutionCounts(j, &blocks, &instructions);
     jitClear(j);
@@ -6015,9 +6016,14 @@ static void jitPrvEnableXscaleFcse(FrondJit *j) {
         }
     }
     for (auto &l : j->level) l.reset();
-    j->xscaleFcse = true;
     jitPrvMakeLevel(j, true);
     jitSetExecutionCounts(j, blocks, instructions);
+}
+
+// XScale guests that use FCSE switch to PID-tagged blocks at their first nonzero PID.
+static void jitPrvEnableXscaleFcse(FrondJit *j) {
+    j->xscaleFcse = true;
+    jitRemakeLevels(j);
 }
 
 // Runs the JIT for the CPU's current privilege level. A privilege change in generated code
@@ -6127,7 +6133,11 @@ static uint32_t jitPrvRun(FrondJit *j, uint32_t *regs, uint32_t &cpsr, uint32_t 
     e.inRun = true;
     e.live.ticks = nullptr;
     if (e.mvaPid) *e.mvaPid = cpuGetPid(j->cpu);
+    // Late charges: the run's log records go through the JIT state's pointer.
+    uint8_t **const lateSlot = jit.FrondLateLogSlot();
+    uint8_t **const latePrevious = e.memoryCost ? cpuLateEnterRun(j->cpu, lateSlot) : nullptr;
     const HaltReason hr = jit.Run();
+    if (latePrevious) cpuLateLeaveRun(j->cpu, lateSlot, latePrevious);
     e.inRun = false;
     e.live.ticks = nullptr;
     j->running = nullptr;
@@ -6184,7 +6194,7 @@ static uint32_t jitPrvRun(FrondJit *j, uint32_t *regs, uint32_t &cpsr, uint32_t 
     } else
         stop = FROND_JIT_BUDGET;
     j->lastSwitched = stop == FROND_JIT_BUDGET && cpuJitPrivileged(j->cpu) != privileged;
-    if (__builtin_expect(cpuExitStatsOn, 0)) {
+    if (latePrevious || __builtin_expect(cpuExitStatsOn, 0)) {
         const unsigned cause = abortEnded ? 6
                              : stop == FROND_JIT_ABORT ? 5
                              : Has(hr, kFault) ? 4
@@ -6196,9 +6206,13 @@ static uint32_t jitPrvRun(FrondJit *j, uint32_t *regs, uint32_t &cpsr, uint32_t 
                              : Has(hr, kSwi) ? 10
                              : Has(hr, kStepped) ? 11
                              : 0;
-        uint32_t word = 0;
-        if (cause == 3) cpuJitFetch(j->cpu, regs[15] & ~3u, &word);
-        cpuExitStatsNote(cause, regs[15], word, clocks, cycles);
+        if (__builtin_expect(cpuExitStatsOn, 0)) {
+            uint32_t word = 0;
+            if (cause == 3) cpuJitFetch(j->cpu, regs[15] & ~3u, &word);
+            cpuExitStatsNote(cause, regs[15], word, clocks, cycles);
+        }
+        // Late charges: every exit but a budget end settles (cpuLateRunExit).
+        if (latePrevious) cpuLateRunExit(j->cpu, cause != 0);
     }
     return clocks;
 }
