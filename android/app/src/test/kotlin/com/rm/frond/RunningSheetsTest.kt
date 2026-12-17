@@ -175,7 +175,7 @@ class RunningSheetsTest {
         val source = java.io.File("src/main/kotlin/com/rm/frond/ui/RunningSheets.kt").readText()
         fun body(name: String) = Regex("private fun $name\\([^)]*\\) \\{\\n(.*?)\\n}\\n", RegexOption.DOT_MATCHES_ALL)
             .find(source)!!.groupValues[1]
-        assertEquals(listOf("StorageRows(model, actions)", "InternalRows(model)"), body("CardSheet").lines().map { it.trim() })
+        assertEquals(listOf("StorageRows(model, actions)", "InternalRows(model, state, actions)"), body("CardSheet").lines().map { it.trim() })
         assertFalse(body("StorageRows").contains("InternalRows("))
         assertTrue(body("InternalRows").contains("RunningSheets.internalRows(model.device)"))
         for (device in Device.entries.filter { it.springboard || it.tungstenSlider && !it.cardSupported }) {
@@ -303,9 +303,10 @@ class RunningSheetsTest {
         val armPalms = setOf("palm-tx", "palm-e2", "palm-e2-franken", "palm-zire-31", "palm-zire-72", "palm-treo650")
         for (device in Device.entries) {
             val supported = device.id in armPalms || device.h4350 || device.ipaq210
-            assertEquals(device.id, supported || device.zaurus || (device.clieHhe && device.runs(Device.HEADPHONES)),
+            assertEquals(device.id, supported || device.zaurus ||
+                ((device.clieHhe || device.aximX51v || device.maemo) && device.runs(Device.HEADPHONES)),
                 AudioRow.HEADPHONES in RunningSheets.audioRows(device))
-            assertEquals(device.id, supported || device.zodiac || device.zaurus || device.tungstenSlider,
+            assertEquals(device.id, supported || device.zodiac || device.zaurus || device.tungstenSlider || device.aximX51v || device.maemo,
                 device.sdWriteProtection)
             if (supported || device.tungstenSlider) {
                 val card = RunningSheets.cardRows(device, SdCard.State.EJECTED, false, false)
@@ -380,7 +381,8 @@ class RunningSheetsTest {
         assertTrue(clie.jogControls && clie.jogBesideButtons)
         val rows = RunningSheets.displayRows(clie)
         assertTrue(DisplayRow.JOG in rows && DisplayRow.SHOW_KEYBOARD !in rows)
-        for (device in Device.entries) assertEquals(device.id, device.sideTabWidth > 0, device.jogControls)
+        // A Maemo device's side tab holds its hardware keys, not a jog dial.
+        for (device in Device.entries) assertEquals(device.id, device.sideTabWidth > 0 && !device.maemo, device.jogControls)
     }
 
     @Test fun everyPsionHasTheCaseSwitchInDisplaySettings() {
@@ -414,7 +416,7 @@ class RunningSheetsTest {
         assertEquals(setOf("visor", "visor-deluxe", "visor-solo", "visor-platinum", "visor-edge", "visor-prism",
             "visor-neo", "visor-pro"), visors)
         assertEquals(setOf("palm-zire-72", "palm-treo650", "sony-clie-ux50", "sony-clie-ux40", "sony-clie-th55",
-            "sony-clie-nr70v") + visors, cameras)
+            "sony-clie-nr70v", "nokia-n800", "nokia-n810", "nokia-n900") + visors, cameras)
         assertEquals(DisplayRow.CAMERA, RunningSheets.displayRows(Device.ZIRE72).last())
     }
 

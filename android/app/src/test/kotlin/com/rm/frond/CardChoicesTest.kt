@@ -133,7 +133,8 @@ class CardChoicesTest {
         assertEquals(4, CardChoices.stickOfLogicalBytes(494L * 8192))
         assertEquals(32, CardChoices.stickOfLogicalBytes(1982L * 16384))
         assertNull(CardChoices.stickOfLogicalBytes(128L shl 20))
-        assertEquals(listOf("ms", "sd", "pc-card"), CardChoices.imageKinds(none, 7934L * 16384))
+        // The Nokia 770 takes RS-MMC up to 1 GB.
+        assertEquals(listOf("ms", "sd", "mmc", "pc-card"), CardChoices.imageKinds(none, 7934L * 16384))
         assertEquals(listOf("ms", "sd", "mmc", "pc-card"), CardChoices.imageKinds(none, 3966L * 16384))
         assertEquals(listOf("ms", "mmc"), CardChoices.imageKinds(none, 1982L * 16384))
         assertEquals(listOf("ms"), CardChoices.imageKinds(none, 494L * 8192))

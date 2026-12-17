@@ -78,7 +78,8 @@ class Rx1950FirmwareTest {
     // the other devices past their limit, the message says what's wrong.
     @Test fun pickLimitTakesCeosForTheRx1950() {
         assertTrue(Firmware.pickLimit(rx1950) >= Firmware.RX1950_NBF_MAX)
-        assertEquals(DeviceEmulator.MAX_IMAGE_BYTES, Firmware.pickLimit(null))
+        // With no device chosen yet, a Device Emulator image or a Nokia N8x0 NAND.
+        assertEquals(maxOf(DeviceEmulator.MAX_IMAGE_BYTES, Firmware.NOKIA_N8X0_NAND_BYTES), Firmware.pickLimit(null))
         assertEquals(Firmware.NOT_DETECTED, Firmware.tooBig(null))
         assertEquals("The NOR image must be CEBL.nbf from HP's WM5 ROM 1.01.00 ENG.", Firmware.tooBig(rx1950))
     }

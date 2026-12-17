@@ -442,17 +442,7 @@ private fun MiniJamMmcRows(model: RunningModel, slot: String, fitted: Boolean, r
 @Composable
 private fun CardSheet(model: RunningModel, state: RunningBarState, actions: RunningBarActions) {
     StorageRows(model, actions)
-    if (model.device.aximX51v) {
-        Header("Internal", Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp))
-        SheetAction("Files…", R.drawable.ic_folder) {
-            actions.closeSheet()
-            state.syncSettings = true
-        }
-        ConnItem("Back up…", false, "Guest backup is unavailable") { }
-        ConnItem("Restore…", false, "Guest restore is unavailable") { }
-    } else {
-        InternalRows(model)
-    }
+    InternalRows(model, state, actions)
 }
 
 @Composable
@@ -589,7 +579,18 @@ private fun StorageRows(model: RunningModel, actions: RunningBarActions) {
 
 // Storage's Internal group: Files… and, on a Palm, Back up… and Restore… once the database list is there.
 @Composable
-private fun InternalRows(model: RunningModel) {
+private fun InternalRows(model: RunningModel, state: RunningBarState, actions: RunningBarActions) {
+    // The X51v's Files… opens its sync settings; it has no guest backup.
+    if (model.device.aximX51v) {
+        Header("Internal", Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp))
+        SheetAction("Files…", R.drawable.ic_folder) {
+            actions.closeSheet()
+            state.syncSettings = true
+        }
+        ConnItem("Back up…", false, "Guest backup is unavailable") { }
+        ConnItem("Restore…", false, "Guest restore is unavailable") { }
+        return
+    }
     val rows = RunningSheets.internalRows(model.device)
     if (rows.isEmpty()) return
     Header("Internal", Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp))

@@ -379,7 +379,7 @@ object Firmware {
 
     private const val NOKIA_N900_CHOOSE = "Prepare the Nokia N900 machine with frond --prepare-n900, then use Import machine."
 
-    private const val NOKIA_N8X0_NAND_BYTES = 2112L * 131072
+    internal const val NOKIA_N8X0_NAND_BYTES = 2112L * 131072
     private const val NOKIA_N8X0_CHOOSE = "Choose the Nokia N800 or N810 onenand.bin made by tools/nokia-n8x0-import.py."
 
     // The CAL product and embedded zImage identify the prepared image.
