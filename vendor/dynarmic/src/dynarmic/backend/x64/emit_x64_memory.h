@@ -299,15 +299,33 @@ template<>
     }
     code.jz(abort, code.T_NEAR);
     if (late) {
-        // The record: the address (key), then the cycles left with late_word added. key is free after it
-        // when it holds the MVA.
+        // The record: the address (key), then the cycles left with late_word added, in one 64-bit store so the
+        // model thread never sees half of it. key is free after it when it holds the MVA.
         const Xbyak::Reg32 time = key_mva ? key : late_time;
-        code.mov(late_ptr, qword[r15 + offsetof(A32JitState, frond_late_log)]);
-        code.mov(dword[late_ptr], key);
+        // The code cache counts the record as the two 32-bit stores it replaced, so blocks fill it as before: the
+        // bytes of the new MOV, SHL, OR and 64-bit store are extra, less MOV [late_ptr], key and
+        // MOV [late_ptr + 4], time (REX for a high register, SIB for an r12 base, disp8 for r13).
+        size_t added = 0;
+        const auto measure = [&](auto&& emit) {
+            const auto* const at = code.getCurr<const u8*>();
+            emit();
+            added += static_cast<size_t>(code.getCurr<const u8*>() - at);
+        };
+        measure([&] { code.mov(late_ptr.cvt32(), key); });
         code.mov(time, dword[rsp + ABI_SHADOW_SPACE + offsetof(StackLayout, cycles_remaining)]);
         code.add(time, late_word);
-        code.mov(dword[late_ptr + 4], time);
+        measure([&] {
+            code.shl(time.cvt64(), 32);
+            code.or_(time.cvt64(), late_ptr);
+        });
+        code.mov(late_ptr, qword[r15 + offsetof(A32JitState, frond_late_log)]);
+        measure([&] { code.mov(qword[late_ptr], time.cvt64()); });
         code.add(qword[r15 + offsetof(A32JitState, frond_late_log)], 8);
+        const int base = late_ptr.getIdx();
+        const size_t sib = (base & 7) == 4 ? 1 : 0, disp = (base & 7) == 5 ? 1 : 0;
+        const size_t replaced = (2 + (key.getIdx() >= 8 || base >= 8 ? 1 : 0) + sib + disp) +
+                                (3 + (time.getIdx() >= 8 || base >= 8 ? 1 : 0) + sib);
+        ctx.frond_stub_bytes += added - replaced;
     }
     if (ctx.conf.absolute_offset_page_table) {
         return page + vaddr;

@@ -327,8 +327,14 @@ void EmitFrondLateLog(oaknut::CodeGenerator& code, EmitContext& ctx, oaknut::XRe
         code.MOV(Wscratch0, flags - through);
         code.ADD(Wscratch0, Wscratch0, Xticks.toW());
     }
-    code.STP(Xoffset.toW(), Wscratch0, Xscratch2, POST_INDEXED, 8);
+    // One 64-bit store, single-copy atomic: the model thread never sees half a record.
+    code.LSL(Xscratch0, Xscratch0, 32);
+    code.BFI(Xscratch0, Xoffset, 0, 32);
+    code.STR(Xscratch0, Xscratch2, POST_INDEXED, 8);
     code.STR(Xscratch2, Xstate, slot);
+    // The code cache counts the record as the two-word store it replaced (LSL and BFI aren't counted), so blocks
+    // fill it as before.
+    ctx.ebi.frond_stub_bytes += 8;
 }
 
 template<size_t bitsize, bool write>
