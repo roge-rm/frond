@@ -6,6 +6,7 @@
 
 #ifdef FROND_DYNARMIC
 #include "jit_kernel_stats.h"
+#include "gles_hle.h"
 static bool cpuPrvFastEngine;
 bool cpuSetFastEngine(bool fast) {
     cpuPrvFastEngine = fast;
@@ -1456,6 +1457,10 @@ bool cpuJitPlain(ArmCpu *cpu, uint32_t pc, uint32_t word, bool thumb) {
     }
     // A code hook's pc goes to the step.
     if (unlikely(cpu->codeHookCount) && cpuPrvCodeHookAt(cpu, pc)) return false;
+    // A GLES HLE export's entry (gles_hle.h): the JIT's interpreter fallback hands the call to the HLE.
+    if (unlikely(gleshle::ModeNow() != gleshle::Mode::off) && !thumb && gleshle::InText(pc) &&
+        gleshle::EntryAt(cpu, pc, true) >= 0)
+        return false;
     // A WinCE slot routine's head: the JIT's interpreter fallback runs the routine natively (Env::Hle).
     if (unlikely(cpu->jitFcseMva) && !thumb && cpuJitWinceHleHead(cpu, pc, word)) return false;
     if (cpuPrvArmOnly<ARM_KIND_ANY>(cpu)) return !thumb && !(pc & 3) && cpuPrvArm7100JitPlain(word);
@@ -1661,6 +1666,18 @@ template <int memorySystemKind>
 static void cpuPrvJitInterpretOne(struct ArmCpu *cpu, uint32_t &acc, const FrondJitAbort *abort = nullptr) {
     if (!abort && unlikely(cpu->jitNativePcBreak && cpu->nativePc[0]) && nativeHook(cpu, false)) return;
     const uint32_t pc = cpu->regs[REG_NO_PC];
+    // A GLES HLE export's entry reached here (a run ended at it, or the JIT passed it on): the HLE or the guest code.
+    if (!abort && unlikely(gleshle::ModeNow() != gleshle::Mode::off) && !cpu->T && gleshle::InText(pc) &&
+        !gleshle::TakePass(pc)) {
+        const int index = gleshle::EntryAt(cpu, pc, false);
+        uint64_t clocks = 0;
+        if (index >= 0 && gleshle::Call(cpu, index, cpu->regs, cpuPrvMaterializeCPSR(cpu), &clocks)) {
+            cpu->T = cpu->regs[REG_NO_PC] & 1;
+            cpu->regs[REG_NO_PC] &= ~1u;
+            acc += uint32_t(clocks);
+            return;
+        }
+    }
     cpu->curInstrPC = pc;
     acc += 1;
     uint32_t shown = acc;

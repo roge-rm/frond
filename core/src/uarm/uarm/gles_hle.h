@@ -1,0 +1,48 @@
+#ifndef FROND_GLES_HLE_H
+#define FROND_GLES_HLE_H
+
+#include <cstdint>
+
+// Fast only: Dell's OpenGL ES driver (libGLES_CL.dll, A12 build) replaced at its exports (doc: step-gles-hle-plan).
+// An export's entry pc is recognised when its 4 KB text page hashes as in the known build, so any other build
+// or a patched DLL runs the guest code. FROND_GLES_HLE=trace counts the calls by export and passes them on
+// (printed at exit); 0 or unset is off.
+
+struct ArmCpu;
+
+namespace gleshle {
+
+enum class Mode : uint8_t { off, trace, on };
+extern const Mode mode;  // from FROND_GLES_HLE at start
+inline Mode ModeNow() { return mode; }
+
+// The DLL loads at the same address in every process: the low 25 bits of a pc under the FCSE.
+constexpr uint32_t kTextStart = 0x1621000, kTextEnd = 0x163b390;
+inline bool InText(uint32_t pc) { return (pc & 0x01ffffffu) - kTextStart < kTextEnd - kTextStart; }
+
+constexpr unsigned kExports = 102;
+struct Export {
+    uint32_t va;
+    const char *name;
+};
+extern const Export kExportTable[kExports];
+
+// The export whose entry is at va (low 25 bits), or -1.
+int ExportAt(uint32_t va);
+
+// The export whose entry is at pc, when the HLE is armed for this cpu and pc's page matches the known build;
+// -1 otherwise. compile: check the page now (block compile), else trust a check of the same physical page.
+int EntryAt(ArmCpu *cpu, uint32_t pc, bool compile);
+
+// A call reaching an export (r: r0-r15 as the guest has them). Returns true when the HLE ran it (r0 and the
+// pc set, clocks charged in *clocks); false passes it on to the guest code.
+bool Call(ArmCpu *cpu, int index, uint32_t *r, uint32_t cpsr, uint64_t *clocks);
+
+// A call Call passed on from the JIT's fallback: the interpreter step at pc then runs the guest's instruction
+// without asking again (TakePass true once).
+void Pass(uint32_t pc);
+bool TakePass(uint32_t pc);
+
+}  // namespace gleshle
+
+#endif
