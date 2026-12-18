@@ -225,6 +225,8 @@ constexpr KernelSegs kernelSegs(uint32_t clear, uint32_t memset, uint32_t restor
         else if (i == abort1 || i == abort2) g.pc = g.pc - 0x8000f2a0u + handler;
         k.segs[i] = g;
     }
+    // The rx1950 OAL's flush, interrupt and TLB pieces are not in these builds (HleModel fetches every segment).
+    for (unsigned i = flush1; i <= flush11; i++) k.segs[i] = {};
     // Device Emulator flush, from its head: push, the three movs, the zone load and test (tstne and the log call fail
     // in A), then the tests of r2's bits 0, 2 and 1 (branches taken), bit 3 (I TLB: length 0 against the KData
     // word, bne taken, bl), bit 4 (D TLB the same), the zone test again, pop and return.

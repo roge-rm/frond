@@ -4243,7 +4243,10 @@ struct Env final : public A32::UserCallbacks {
         k.marked = false;
         uint32_t pas[16];
         for (uint32_t i = 0; i < n; i++)
-            if (!HleRangeMatches(ranges[i], i < 16 ? &pas[i] : nullptr)) return false;
+            if (!HleRangeMatches(ranges[i], i < 16 ? &pas[i] : nullptr)) {
+                hleModelSet = false;  // the ticks came from words that are no longer the table's
+                return false;
+            }
         if (ttb == MMU_DISABLED_TTP || n > 16) return true;
         // A range in a section has its first-level word watched; one in a coarse table (the vector page) its
         // second-level word too. 0 for none.
