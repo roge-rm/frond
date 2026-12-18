@@ -4242,18 +4242,28 @@ struct Env final : public A32::UserCallbacks {
         for (uint32_t i = 0; i < n; i++)
             if (!HleRangeMatches(ranges[i], i < 16 ? &pas[i] : nullptr)) return false;
         if (ttb == MMU_DISABLED_TTP || n > 16) return true;
+        // A range in a section has its first-level word watched; one in a coarse table (the vector page) its
+        // second-level word too. 0 for none.
+        uint32_t second[16];
         for (uint32_t i = 0; i < n; i++) {
             const wincehle::Range &g = ranges[i];
             uint32_t section, pa, access;
-            if (!cpuJitFetchPa(cpu, ttb + 4 * (g.va >> 20), &section) || (section & 3) != 2 ||
-                !cpuJitCodePa(cpu, g.va, &pa, &access) || pa != pas[i] ||
-                !cpuJitWatchTableWord(cpu, ttb + 4 * (g.va >> 20)))
+            second[i] = 0;
+            if (!cpuJitFetchPa(cpu, ttb + 4 * (g.va >> 20), &section) || !cpuJitCodePa(cpu, g.va, &pa, &access) ||
+                pa != pas[i] || !cpuJitWatchTableWord(cpu, ttb + 4 * (g.va >> 20)))
                 return true;
+            if ((section & 3) == 1) {
+                second[i] = (section & 0xfffffc00u) + ((g.va >> 10) & 0x3fcu);
+                if (!cpuJitWatchTableWord(cpu, second[i])) return true;
+            } else if ((section & 3) != 2) {
+                return true;
+            }
             for (uint32_t w = 0; w < g.count; w++)
                 if (!cpuJitWatchTableWord(cpu, pa + 4 * w)) return true;
         }
         for (uint32_t i = 0; i < n; i++) {
             HleMark(ttb + 4 * (ranges[i].va >> 20));
+            if (second[i]) HleMark(second[i]);
             for (uint32_t w = 0; w < ranges[i].count; w++) HleMark(pas[i] + 4 * w);
         }
         k.ttb = ttb;
