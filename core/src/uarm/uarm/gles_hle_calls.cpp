@@ -15,6 +15,7 @@
 
 #include "CPU.h"
 #include "gles_hle.h"
+#include "gles_hle_charges.h"
 #include "gles_hle_gl.h"
 #include "mbx2700g_pvrtc.h"
 
@@ -95,6 +96,9 @@ struct TexObject {
     uint16_t levels = 0;
     uint32_t base = kRgba;
     bool paramsDirty = true;
+    // Texels uploaded with glTexImage2D since it was last drawn with: the guest driver converts them at that draw
+    // (charged there).
+    uint64_t freshTexels = 0;
     bool Mipmapped() const { return minFilter != kNearest && minFilter != kLinearFilter; }
     // Complete as GL ES 1.0 has it: level 0, and every level down to 1x1 when the filter mipmaps.
     int MaxLevel() const {
@@ -195,11 +199,11 @@ struct Hle {
     void *localOwner = nullptr;
     LocalWrite localWrite = nullptr;
     LocalDirty localDirty = nullptr;
-    uint64_t handled = 0, passed = 0, unknown[kExports] = {};
+    uint64_t handled = 0, passed = 0, charged = 0, unknown[kExports] = {};
     ~Hle() {
         if (mode != Mode::on) return;
-        fprintf(stderr, "gles hle: on, %llu calls on the host, %llu passed on, renderer %s\n",
-                (unsigned long long)handled, (unsigned long long)passed,
+        fprintf(stderr, "gles hle: on, %llu calls on the host charged %llu clocks, %llu passed on, renderer %s\n",
+                (unsigned long long)handled, (unsigned long long)charged, (unsigned long long)passed,
                 renderer ? renderer->Name().c_str() : "none");
         if (renderer) {
             const Renderer::Times t = renderer->Spent();
@@ -797,6 +801,38 @@ void MultMatrix(Ctx &c, const Matrix &m) {
     c.Dirty();
 }
 
+// Texels first used by a draw now: uploads since each enabled unit's texture was last drawn with.
+uint64_t TakeFreshTexels(Ctx &c) {
+    uint64_t texels = 0;
+    for (unsigned unit = 0; unit < 2; unit++) {
+        if (!c.texEnabled[unit]) continue;
+        auto at = c.textures.find(c.bound[unit]);
+        if (at == c.textures.end()) continue;
+        texels += at->second.freshTexels;
+        at->second.freshTexels = 0;
+    }
+    return texels;
+}
+
+// The guest time the guest driver takes for the call (gles_hle_charges.h, fitted on Exact traces), as core
+// clocks. r as the call had it (before the result goes into r0).
+uint64_t Charge(ArmCpu *cpu, int index, const uint32_t *r, uint64_t freshTexels) {
+    static_assert(sizeof(kExportCharges) / sizeof(kExportCharges[0]) == kExports, "one charge an export");
+    const uint32_t va = kExportTable[index].va;
+    if (va == 0x162c9a4 || va == 0x162ca48) {  // glDrawArrays(mode, first, count), glDrawElements(mode, count, ...)
+        const uint64_t vertices = va == 0x162c9a4 ? r[2] : r[1];
+        return kDrawFixed[r[0] < 7 ? r[0] : 4] + ((vertices * kDrawPerVertex256 + freshTexels * kDrawPerTexel256) >> 8);
+    }
+    const ExportCharge &e = kExportCharges[index];
+    if (!e.perUnit256) return e.fixed;
+    uint64_t units = 0;
+    if (va == 0x1628028) units = uint64_t(r[3]) * Arg(cpu, r, 4);  // glTexImage2D: texels
+    else if (va == 0x1628334) units = uint64_t(Arg(cpu, r, 4)) * Arg(cpu, r, 5);  // glTexSubImage2D: texels
+    else if (va == 0x162866c) units = Arg(cpu, r, 6);  // glCompressedTexImage2D: bytes
+    else if (va == 0x1633270) units = uint64_t(r[2]) * r[3];  // glReadPixels: pixels
+    return e.fixed + ((units * e.perUnit256) >> 8);
+}
+
 // Queues the frame and, for a surface, its write into the guest's current back buffer as RGB565 (ResolveLocal
 // writes it). The guest surface keeps the GL size at +0x60 and +0x64 and the turn into the buffer at +0x70 (0, 90,
 // 180 or 270); the buffer's own size is at +0x24 and +0x28, its stride at +0x90 and the buffer being drawn at +0x8c
@@ -976,6 +1012,7 @@ bool Call(ArmCpu *cpu, int index, uint32_t *r, uint32_t, uint64_t *clocks) {
     }
     Ctx &c = *cp;
     uint32_t result = 0;
+    uint64_t freshTexels = 0;
     float v[4];
     switch (va) {
         case 0x16222c8: c.raster.depthMask = r[0] != 0; c.Dirty(); break;  // glDepthMask
@@ -1144,6 +1181,7 @@ bool Call(ArmCpu *cpu, int index, uint32_t *r, uint32_t, uint64_t *clocks) {
             break;
         case 0x1628028: {  // glTexImage2D(target, level, internal, w, h, border, format, type, pixels)
             const uint32_t width = r[3], height = Arg(cpu, r, 4), format = Arg(cpu, r, 6), type = Arg(cpu, r, 7);
+            Bound(c).freshTexels += uint64_t(width) * height;
             if (!width || !height || width > 2048 || height > 2048) break;
             std::vector<uint8_t> rgba;
             if (!Unpack(cpu, c, Arg(cpu, r, 8), width, height, format, type, rgba)) break;
@@ -1168,6 +1206,7 @@ bool Call(ArmCpu *cpu, int index, uint32_t *r, uint32_t, uint64_t *clocks) {
             break;
         }
         case 0x162866c:  // glCompressedTexImage2D(target, level, internal, w, h, border, size, data)
+            // PVRTC goes to the chip as it is: no conversion at the first draw.
             if (r[3] && r[3] <= 2048 && Arg(cpu, r, 4) && Arg(cpu, r, 4) <= 2048)
                 CompressedImage(cpu, c, int32_t(r[1]), r[2], r[3], Arg(cpu, r, 4), Arg(cpu, r, 6), Arg(cpu, r, 7));
             break;
@@ -1248,8 +1287,14 @@ bool Call(ArmCpu *cpu, int index, uint32_t *r, uint32_t, uint64_t *clocks) {
         case 0x162c3c4: SetPointer(c.normals, 3, r[0], r[1], r[2]); break;  // glNormalPointer
         case 0x162c47c: SetPointer(c.tex[c.clientTexture], r[0], r[1], r[2], r[3]); break;  // glTexCoordPointer
         case 0x162c53c: SetPointer(c.vertex, r[0], r[1], r[2], r[3]); break;  // glVertexPointer
-        case 0x162c9a4: DrawArrays(cpu, c, *t, r[0], r[1], r[2]); break;  // glDrawArrays
-        case 0x162ca48: DrawElements(cpu, c, *t, r[0], r[1], r[2], r[3]); break;  // glDrawElements
+        case 0x162c9a4:  // glDrawArrays
+            freshTexels = TakeFreshTexels(c);
+            DrawArrays(cpu, c, *t, r[0], r[1], r[2]);
+            break;
+        case 0x162ca48:  // glDrawElements
+            freshTexels = TakeFreshTexels(c);
+            DrawElements(cpu, c, *t, r[0], r[1], r[2], r[3]);
+            break;
         case 0x1631dc8:  // glFogxv
             ReadFixed(cpu, r[1], v, Count(r[0]));
             FogParam(c, r[0], v, Read32(cpu, r[1]));
@@ -1262,9 +1307,10 @@ bool Call(ArmCpu *cpu, int index, uint32_t *r, uint32_t, uint64_t *clocks) {
             break;
     }
     hle.handled++;
+    if (clocks) *clocks = Charge(cpu, index, r, freshTexels);
+    hle.charged += clocks ? *clocks : 0;
     r[0] = result;
     r[15] = r[14];
-    if (clocks) *clocks = 0;
     return true;
 }
 
