@@ -1903,19 +1903,24 @@ void cpuSetWinceHle(bool on) { cpuPrvWinceHleOn = on; }
 bool cpuWinceHleOn() { return cpuPrvWinceHleOn; }
 
 // Which slot routine starts at pc (wincehle::headAt), when the WinCE HLE may run it: ARM920T Fast blocks
-// under the FCSE, and every word of the routine and what it calls as the table has them. 0 otherwise.
-int cpuJitWinceHleHead(ArmCpu *cpu, uint32_t pc, uint32_t word) {
+// under the FCSE, and every word of the routine and what it calls as some kernel build's table has them. 0 otherwise.
+int cpuJitWinceHleHead(ArmCpu *cpu, uint32_t pc, uint32_t) {
     if (!cpuPrvWinceHleOn || !cpu->jitFcseMva || !cpuPrvFastBlocksModel(cpu) || !cpu->jitBlocks) return 0;
-    const int head = wincehle::headAt(pc, word);
-    if (!head) return 0;
-    uint32_t n;
-    const wincehle::Range *ranges = wincehle::rangesOf(head, &n);
-    for (uint32_t i = 0; i < n; i++)
-        for (uint32_t k = 0; k < ranges[i].count; k++) {
-            uint32_t w;
-            if (!cpuJitFetch(cpu, ranges[i].va + 4 * k, &w) || w != ranges[i].words[k]) return 0;
+    for (const wincehle::Kernel *k : wincehle::kKernels) {
+        const int head = wincehle::headAt(*k, pc);
+        if (!head || !wincehle::kernelOn(*k)) continue;
+        uint32_t n;
+        const wincehle::Range *ranges = wincehle::rangesOf(*k, head, &n);
+        bool all = true;
+        for (uint32_t i = 0; i < n && all; i++) {
+            uint32_t w[128];
+            all = ranges[i].count <= 128;
+            for (uint32_t j = 0; j < ranges[i].count && all; j++) all = cpuJitFetch(cpu, ranges[i].va + 4 * j, &w[j]);
+            all = all && wincehle::rangeMatches(ranges[i], w);
         }
-    return head;
+        if (all) return head;
+    }
+    return 0;
 }
 
 // Whether a word store at va in the current mode would land in plain memory with no abort (ARM920T Fast blocks).

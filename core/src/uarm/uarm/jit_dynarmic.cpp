@@ -140,6 +140,7 @@ struct Stats {
     uint64_t psrInterpret = 0;  // MSR CPSRs the in-place check sent to the interpreter
     uint64_t cp15 = 0, cp15User = 0;  // MRC and MCR p15 c3 and c7 c5 1 calls, and those in user mode
     uint64_t psrInPlace = 0, cp15Kernel = 0;  // ARM920T kernel words (cpuJitKernelOps): MSR CPSRs, PID and TLB MCRs
+    uint64_t psrCallback = 0;  // MSR CPSRs through the callback (Env::SetCpsr), psr_immediate_callback's among them
     uint64_t xscaleCe = 0;  // XScale WinCE coprocessor words run in generated code (jitCpSlotWordXscaleCe)
     uint64_t xscaleMsr = 0, xscaleLdm = 0;  // XScale WinCE MSR CPSRs in place (PsrInPlace), LDM^s with PC (LdmReturn)
     uint64_t abortData = 0, abortFetch = 0;  // ARM920T aborts the CPU took right after a run (jitNoteAbortTaken)
@@ -1793,7 +1794,7 @@ struct Env final : public A32::UserCallbacks {
             stats.suspends++;
             Suspend(page, c);
             c.noted = false;
-            if (jit->HasCodeIn(page << 12, 4096)) jit->InvalidateCacheRange(page << 12, 4096);
+            if (c.mvaCode && jit->HasCodeIn(page << 12, 4096)) jit->InvalidateCacheRange(page << 12, 4096);
             if (parkable && pa == ~0u) Park(page, c, before);
             return;
         }
@@ -2099,9 +2100,12 @@ struct Env final : public A32::UserCallbacks {
     void Unpark(uint32_t page, CodePage &c, bool resume) {
         c.parked = false;
         if (!resume) return;
+        // Still listed on its lines when nothing walked it since it was parked with its watched walk (GateHidden
+        // parks that way); a check that takes it off a line sets watched apart from the walk.
+        const bool listed = c.walk.walks == c.parkWalk.walks && c.watched == c.walk.walks;
         c.walk = c.parkWalk;
         Resume(page, c);
-        if (watchTables) WatchWalk(page, c);
+        if (watchTables && !listed) WatchWalk(page, c);
     }
 
     // A store of word now over a fault entry at table word at (physical address): each page parked under it whose
@@ -3078,11 +3082,10 @@ struct Env final : public A32::UserCallbacks {
         pages.clear();
         for (uint32_t page : l.pages) {
             CodePage *const c = FindCode(page);
-            if (!c || !c->walk.n || c->walk.n == 0xff) continue;
+            if (!c || !c->walk.n || c->walk.n == 0xff || (c->suspended && !c->noted)) continue;
             int i = c->walk.n - 1;
             while (i >= 0 && c->walk.pa[i] != at) i--;
             if (i < 0) continue;
-            if (c->suspended && !c->noted) continue;
             if (c->suspended || !c->trackable || c->stale || c->rechecking || c->walk.tlb || c->walk.ttb != ttb ||
                 c->watched != c->walk.walks || c->walk.value[i] != copy || page >> 13 != slot ||
                 cpuJitMemoPage(cpu, &c->walk) != c->pa || c->walk.access != c->access) {
@@ -3106,7 +3109,7 @@ struct Env final : public A32::UserCallbacks {
             ListParked(page, *c, at);
             stats.parks++;
             stats.hideGates++;
-            if (jit->HasCodeIn(page << 12, 4096)) jit->InvalidateCacheRange(page << 12, 4096);
+            if (c->mvaCode && jit->HasCodeIn(page << 12, 4096)) jit->InvalidateCacheRange(page << 12, 4096);
         }
         // A page of the slot the memo can't vouch for (in recheck) waits for the next check, as after the store.
         for (uint32_t page : recheck)
@@ -4546,9 +4549,11 @@ struct Env final : public A32::UserCallbacks {
     // and the routine is compared again at its next call. Until then a call only checks the TTB. Marked only when
     // every range is in a section mapping that a walk of the tables gives as the fetch does (no stale TLB entry),
     // in RAM the code map takes; otherwise every call compares.
+    // The kernel build whose routines ran last (wince_hle.h kKernels); a machine runs one.
+    const wincehle::Kernel *hk = nullptr;
     TickModel hleModel;
     bool hleModelSet = false;
-    uint64_t hleTicks[wincehle::rx1950::segCount] = {};
+    uint64_t hleTicks[wincehle::kSegCount] = {};
     struct HleCheck {
         bool marked = false;
         uint32_t ttb = 0;
@@ -4560,6 +4565,7 @@ struct Env final : public A32::UserCallbacks {
 
     void HleForget() {
         hleCheck[0].marked = hleCheck[1].marked = hleCheck[2].marked = false;
+        hleModelSet = false;
         hleMarks.clear();
         hleMarkCount.Clear();
     }
@@ -4575,28 +4581,49 @@ struct Env final : public A32::UserCallbacks {
             }
     }
 
+    // Each segment's ticks from the words the guest has there (the ones HleCode compares).
     void HleModel() {
-        using namespace wincehle::rx1950;
         if (hleModelSet && hleModel.on == model.on && hleModel.core == model.core && hleModel.shift == model.shift &&
             hleModel.fetchClocks == model.fetchClocks && hleModel.issueScale == model.issueScale)
             return;
         hleModel = model;
-        hleModelSet = true;
-        constexpr uint32_t clearCount = sizeof kClearRanges / sizeof kClearRanges[0];
-        constexpr uint32_t restoreCount = sizeof kRestoreRanges / sizeof kRestoreRanges[0];
-        constexpr uint32_t abortCount = sizeof kAbortRanges / sizeof kAbortRanges[0];
-        for (unsigned i = 0; i < segCount; i++) {
-            const wincehle::Seg &g = kSegs[i];
+        bool all = true;
+        for (unsigned i = 0; i < wincehle::kSegCount; i++) {
+            const wincehle::Seg &g = hk->segs[i];
             uint64_t t = 0;
             for (unsigned k = 0; k < g.count; k++) {
-                const uint32_t pc = g.pc + 4 * k;
-                uint32_t w = wincehle::wordAt(kClearRanges, clearCount, pc);
-                if (!w) w = wincehle::wordAt(kRestoreRanges, restoreCount, pc);
-                if (!w) w = wincehle::wordAt(kAbortRanges, abortCount, pc);
+                uint32_t w = 0;
+                if (!((g.failed >> k) & 1) && !cpuJitFetch(cpu, g.pc + 4 * k, &w)) all = false;
                 t += (g.failed >> k) & 1 ? model.Failed() : model.Ticks(false, w);
             }
             hleTicks[i] = t;
         }
+        hleModelSet = all;
+    }
+
+    // The kernel build with a routine head at pc whose words the guest has (HleCode's compare, nothing marked).
+    bool HlePick(uint32_t pc) {
+        if (hk && wincehle::headAt(*hk, pc)) return true;
+        for (const wincehle::Kernel *k : wincehle::kKernels) {
+            const int head = k == hk ? 0 : wincehle::headAt(*k, pc);
+            if (!head || !wincehle::kernelOn(*k)) continue;
+            uint32_t n;
+            const wincehle::Range *ranges = wincehle::rangesOf(*k, head, &n);
+            bool all = true;
+            for (uint32_t i = 0; i < n && all; i++) all = HleRangeMatches(ranges[i], nullptr);
+            if (!all) continue;
+            HleForget();
+            hk = k;
+            return true;
+        }
+        return false;
+    }
+
+    // Range g's words as the guest fetches them are the table's (host words in one page); pa their address.
+    bool HleRangeMatches(const wincehle::Range &g, uint32_t *pa) {
+        const uint8_t *host = (g.va & 0xfffu) + 4 * g.count <= 0x1000 ? cpuJitHostWords(cpu, g.va, pa) : nullptr;
+        if (!host) return false;
+        return g.words ? !std::memcmp(host, g.words, 4 * g.count) : wincehle::hashBytes(host, 4 * g.count) == g.hash;
     }
 
     void HleMark(uint32_t pa) {
@@ -4613,25 +4640,34 @@ struct Env final : public A32::UserCallbacks {
         if (k.marked && ttb == k.ttb) return true;
         k.marked = false;
         uint32_t pas[16];
-        for (uint32_t i = 0; i < n; i++) {
-            const wincehle::Range &g = ranges[i];
-            const uint8_t *host =
-                (g.va & 0xfffu) + 4 * g.count <= 0x1000 ? cpuJitHostWords(cpu, g.va, &pas[i]) : nullptr;
-            if (!host || std::memcmp(host, g.words, 4 * g.count)) return false;
-        }
+        for (uint32_t i = 0; i < n; i++)
+            if (!HleRangeMatches(ranges[i], i < 16 ? &pas[i] : nullptr)) {
+                hleModelSet = false;  // the ticks came from words that are no longer the table's
+                return false;
+            }
         if (ttb == MMU_DISABLED_TTP || n > 16) return true;
+        // A range in a section has its first-level word watched; one in a coarse table (the vector page) its
+        // second-level word too. 0 for none.
+        uint32_t second[16];
         for (uint32_t i = 0; i < n; i++) {
             const wincehle::Range &g = ranges[i];
             uint32_t section, pa, access;
-            if (!cpuJitFetchPa(cpu, ttb + 4 * (g.va >> 20), &section) || (section & 3) != 2 ||
-                !cpuJitCodePa(cpu, g.va, &pa, &access) || pa != pas[i] ||
-                !cpuJitWatchTableWord(cpu, ttb + 4 * (g.va >> 20)))
+            second[i] = 0;
+            if (!cpuJitFetchPa(cpu, ttb + 4 * (g.va >> 20), &section) || !cpuJitCodePa(cpu, g.va, &pa, &access) ||
+                pa != pas[i] || !cpuJitWatchTableWord(cpu, ttb + 4 * (g.va >> 20)))
                 return true;
+            if ((section & 3) == 1) {
+                second[i] = (section & 0xfffffc00u) + ((g.va >> 10) & 0x3fcu);
+                if (!cpuJitWatchTableWord(cpu, second[i])) return true;
+            } else if ((section & 3) != 2) {
+                return true;
+            }
             for (uint32_t w = 0; w < g.count; w++)
                 if (!cpuJitWatchTableWord(cpu, pa + 4 * w)) return true;
         }
         for (uint32_t i = 0; i < n; i++) {
             HleMark(ttb + 4 * (ranges[i].va >> 20));
+            if (second[i]) HleMark(second[i]);
             for (uint32_t w = 0; w < ranges[i].count; w++) HleMark(pas[i] + 4 * w);
         }
         k.ttb = ttb;
@@ -4652,6 +4688,10 @@ struct Env final : public A32::UserCallbacks {
     }
     // The same for every word of [from, to] (at most 1 KB apart, so at most two 1 KB subpages).
     bool HleWritable(uint32_t from, uint32_t to) { return HleWritable(from) && HleWritable(to); }
+
+    // The word hide takes the clear's and restore's first-level stores (Device Emulator), in place of the slot
+    // cache and gates (rx1950).
+    bool HleHides() const { return WordHideOn() && cpuJitWordHide(cpu); }
 
     // HleClear reads the slot's first-level words straight through their page's entry. FROND_JIT_HLE_SCAN=0 reads
     // each through HleLoad.
@@ -4703,7 +4743,7 @@ struct Env final : public A32::UserCallbacks {
     // in the run's budget, which the board keeps short of the next event, and the routine touches no device.
     bool HleAllowed(uint32_t pc, uint32_t cpsr, uint32_t lr) {
         if (!cpuWinceHleOn() || !cpuArm920JitFcseMva(cpu) || !cpuJitPrivileged(cpu) || (cpsr & 0x20) || (lr & 3) ||
-            memoryCost || *cpuJitWaitingWord(cpu) || cpuArm920CodeHookAt(cpu, pc))
+            memoryCost || *cpuJitWaitingWord(cpu) || cpuArm920CodeHookAt(cpu, pc) || !HlePick(pc))
             return false;
         HleModel();
         return true;
@@ -4715,23 +4755,45 @@ struct Env final : public A32::UserCallbacks {
             stats.hleFallbacks++;
             return false;
         }
-        const bool done = pc == wincehle::rx1950::kClearHead     ? HleClear(cpsr)
-                          : pc == wincehle::rx1950::kRestoreHead ? HleRestore(cpsr)
-                                                                 : HleAbort(cpsr);
+        const bool done = pc == hk->clearHead     ? HleClear(cpsr)
+                          : pc == hk->restoreHead ? HleRestore(cpsr)
+                                                  : HleAbort(cpsr);
         if (!done) stats.hleFallbacks++;
         return done;
     }
 
-    // rx1950 SlotClear (wince_hle.h). The mask bit of process 0 never goes (the real loop wouldn't end).
+    // SlotClear (wince_hle.h). The mask bit of process 0 never goes (the real loop wouldn't end).
     bool HleClear(uint32_t cpsr) {
         using namespace wincehle::rx1950;
-        if (!HleCode(kClearRanges, sizeof kClearRanges / sizeof kClearRanges[0], 0)) return false;
+        using wincehle::Flush;
+        const wincehle::Kernel &K = *hk;
+        if (K.ce42) return HleClear42(cpsr);
+        const bool de = K.flush == Flush::deviceEmulator;
+        if (!HleCode(K.clear, K.clearCount, 0)) return false;
         auto &r = jit->Regs();
         uint32_t thread, key, maskAt, procs, flagAt, mask, flag;
-        if (!HleLoad(kCurThread, thread) || !HleLoad(thread + 20, key) || !HleLoad(kLitMask, maskAt) ||
-            !HleLoad(kLitProcs, procs) || !HleLoad(kLitFlag, flagAt) || !HleLoad(maskAt, mask) ||
+        if (!HleLoad(kCurThread, thread) || !HleLoad(thread + 20, key) || !HleLoad(K.litMask, maskAt) ||
+            !HleLoad(K.litProcs, procs) || !HleLoad(K.litFlag, flagAt) || !HleLoad(maskAt, mask) ||
             !HleLoad(flagAt, flag) || flag)
             return false;
+        // CE 5.2's second flag (clearH) must be clear too; its address is the flush's r4.
+        // CE 5.2's second flag (clearH): clear, or set with the current process's byte 3 at 2 so the code leaves it be
+        // (r3 ends as that byte). Its address is the flush's r4.
+        uint32_t flag2At = 0, flag2 = 0, proc, procWord;
+        if (K.litFlag2 &&
+            (!HleLoad(K.litFlag2, flag2At) || !HleLoad(flag2At, flag2) ||
+             (flag2 && (!HleLoad(kCurProc, proc) || !HleLoad(proc, procWord) || procWord >> 24 != 2))))
+            return false;
+        const uint64_t tH = K.litFlag2 ? hleTicks[flag2 ? clearH2 : clearH] : 0;
+        // Device Emulator flush: no CeLog call (zone bits 20 and 15 not both set) and a nonzero KData length word,
+        // so both TLBs go whole.
+        uint32_t zone = 0, tlbSize = 0;
+        if (de) {
+            uint32_t zoneAt;
+            if (!HleLoad(K.litZone, zoneAt) || !HleLoad(zoneAt, zone) || ((zone >> 20) & (zone >> 15) & 1) ||
+                !HleLoad(K.tlbSize, tlbSize) || !tlbSize)
+                return false;
+        }
         const uint32_t go = mask & ~key;
         if (go & 1) return false;
         const uint64_t *t = hleTicks;
@@ -4739,7 +4801,7 @@ struct Env final : public A32::UserCallbacks {
         uint32_t base[32];
         unsigned last = 0;
         if (!go) {
-            ticks = t[clearA0] + t[clearE] + t[clearF0] + t[clearG];
+            ticks = t[clearA0] + t[clearE] + tH + t[clearF0] + t[clearG];
         } else {
             last = 31 - __builtin_clz(go);
             const uint64_t memset = t[memset1] + 7 * t[memsetLoopMore] + t[memsetLoopLast] + t[memset2] + t[memset3];
@@ -4753,14 +4815,22 @@ struct Env final : public A32::UserCallbacks {
                 }
                 ticks += k < last ? t[clearTailMore] : t[clearTailLast];
             }
-            const bool irqOn = !(cpsr & 0x80);
-            ticks += t[clearD] + t[clearE] + t[clearF1] + t[clearG] + t[flush1] + t[flush2] + t[flush3] + t[flush4] +
-                     t[flush5] + t[flush6] + t[tlbI] + t[flush7] + t[flush8] + t[tlbD] + t[flush9] + t[flush10] +
-                     t[flush11] + (irqOn ? t[irqOffWasOn] + t[irqBackOn] : t[irqOffWasOff] + t[irqStaysOff]);
+            ticks += t[clearD] + t[clearE] + tH + t[clearF1] + t[clearG];
+            if (de) {
+                const bool a = !((zone >> 20) & 1);
+                ticks += t[a ? deFlush1A : deFlush1B] + t[deFlush2] + t[deFlush3] + t[deFlush4] + t[deFlush5] +
+                         t[deFlush6] + t[deTlbI] + t[deFlush7] + t[deFlush8] + t[deTlbD] + t[a ? deFlush9A : deFlush9B];
+            } else {
+                const bool irqOn = !(cpsr & 0x80);
+                ticks += t[flush1] + t[flush2] + t[flush3] + t[flush4] + t[flush5] + t[flush6] + t[tlbI] + t[flush7] +
+                         t[flush8] + t[tlbD] + t[flush9] + t[flush10] + t[flush11] +
+                         (irqOn ? t[irqOffWasOn] + t[irqBackOn] : t[irqOffWasOff] + t[irqStaysOff]);
+            }
         }
-        // Every store the real code makes takes no abort, or the real code runs (and aborts where it does).
+        // Every store the real code makes takes no abort, or the real code runs (and aborts where it does). The
+        // flush pushes five words (rx1950) or six (Device Emulator) below the clear's eight.
         const uint32_t sp0 = r[13];
-        if (!HleWritable(go ? sp0 - 52 : sp0 - 32, sp0 - 4) || (go && !HleWritable(maskAt))) return false;
+        if (!HleWritable(go ? sp0 - (de ? 56 : 52) : sp0 - 32, sp0 - 4) || (go && !HleWritable(maskAt))) return false;
         for (unsigned k = 1; k <= last; k++)
             if (((go >> k) & 1) && !HleWritable((base[k] >> 20) * 4 + kL1, (base[k] >> 20) * 4 + kL1 + 124))
                 return false;
@@ -4772,18 +4842,22 @@ struct Env final : public A32::UserCallbacks {
         if (!go) {
             r[1] = 0;
             r[2] = mask;
-            r[3] = flag;
+            r[3] = flag2 ? 2 : flag;
             flags = 0x60000000;
             stats.hleClearsEmpty++;
         } else {
             for (unsigned k = 1; k <= last; k++) {
                 if (!((go >> k) & 1)) continue;
                 const uint32_t at = (base[k] >> 20) * 4 + kL1;
-                GateSlot(base[k] >> 20);
-                // The slot's entries go to the stash (KeepWordsWritten), replacing what their blocks held.
-                stashClear++;
-                stashFrom = (base[k] >> 20) << 8;
-                stashPages = 32 << 8;
+                // With the word hide the stores hide the slot's entries as the real code's would; else the slot's
+                // code pages are gated and its entries go to the stash (KeepWordsWritten).
+                const bool hides = HleHides();
+                if (!hides) {
+                    GateSlot(base[k] >> 20);
+                    stashClear++;
+                    stashFrom = (base[k] >> 20) << 8;
+                    stashPages = 32 << 8;
+                }
                 // The 32 words are in one page (at is 128-byte aligned): read through its entry while it stays put,
                 // as HleLoad would, and most of them are 0 already.
                 const uint32_t page = Mva(at) >> 12;
@@ -4798,27 +4872,45 @@ struct Env final : public A32::UserCallbacks {
                         Write<uint32_t>(at + 4 * w, 0);
                     }
                 }
-                stashPages = 0;
-                ReleaseOldStash();
+                if (!hides) {
+                    stashPages = 0;
+                    ReleaseOldStash();
+                }
             }
             HleStore(maskAt, key & mask);
-            const uint32_t sp2 = sp - 32;
-            HleStore(sp2 - 20, last + 1);
+            // The flush's push: the clear's r4-r7 (and r8, the mask's address, on the Device Emulator) and lr.
+            uint32_t sp2 = sp - 32;
+            HleStore(sp2 - 4, K.flushReturn);
+            if (de) {
+                HleStore(sp2 - 8, maskAt);
+                sp2 -= 4;
+            }
+            HleStore(sp2 - 20, K.litFlag2 ? flag2At : last + 1);
             HleStore(sp2 - 16, procs + 240 * (last + 1));
             HleStore(sp2 - 12, kCurThread);
             HleStore(sp2 - 8, flagAt);
-            HleStore(sp2 - 4, 0x80012a00);
             uint32_t zero = 0;
             cpuJitCp15Xfer(cpu, 0xee080f15, &zero);
             zero = 0;
             cpuJitCp15Xfer(cpu, 0xee080f16, &zero);
             if (mvaPid) *mvaPid = cpuGetPid(cpu);
-            r[0] = 0;
-            r[1] = 0x80;
-            r[2] = 0xa0000000u | (cpsr & 0x0fffffffu);
-            r[3] = 0xfe000000u;
-            r[12] = 0;
-            flags = 0x20000000;
+            if (de) {
+                // r2 0x18 and r1 0 as passed, r0 from the TLB routines, r3 the zone word; the zone tests leave Z set,
+                // N and C clear (rotated immediates), V from cmp r4 (0), the length word.
+                r[0] = 0;
+                r[1] = 0;
+                r[2] = 0x18;
+                r[3] = zone;
+                r[12] = 0;
+                flags = 0x40000000u | (tlbSize == 0x80000000u ? 0x10000000u : 0);
+            } else {
+                r[0] = 0;
+                r[1] = 0x80;
+                r[2] = 0xa0000000u | (cpsr & 0x0fffffffu);
+                r[3] = 0xfe000000u;
+                r[12] = 0;
+                flags = 0x20000000;
+            }
             stats.hleClears++;
         }
         r[15] = lr;
@@ -4827,10 +4919,119 @@ struct Env final : public A32::UserCallbacks {
         return true;
     }
 
+    // CE 4.2's clear (wince_hle.h dePpc): the same work as CE 5's, its own pieces and registers. The flag must be 0.
+    bool HleClear42(uint32_t cpsr) {
+        using namespace wincehle::rx1950;
+        const wincehle::Kernel &K = *hk;
+        if (!HleCode(K.clear, K.clearCount, 0)) return false;
+        auto &r = jit->Regs();
+        uint32_t thread, key, maskAt, procs, flagAt, mask, flag;
+        if (!HleLoad(kCurThread, thread) || !HleLoad(thread + 20, key) || !HleLoad(K.litMask, maskAt) ||
+            !HleLoad(K.litProcs, procs) || !HleLoad(K.litFlag, flagAt) || !HleLoad(maskAt, mask) ||
+            !HleLoad(flagAt, flag) || flag)
+            return false;
+        const uint32_t go = mask & ~key;
+        if (go & 1) return false;
+        const uint64_t *t = hleTicks;
+        uint64_t ticks;
+        uint32_t base[32];
+        unsigned last = 0;
+        if (!go) {
+            ticks = t[ce42ClearA0] + t[ce42ClearD] + t[ce42ClearG0];
+        } else {
+            last = 31 - __builtin_clz(go);
+            const uint64_t memset = t[memset1] + 7 * t[memsetLoopMore] + t[memsetLoopLast] + t[memset2] + t[memset3];
+            ticks = t[ce42ClearA] + t[ce42ClearB];
+            for (unsigned k = 1; k <= last; k++) {
+                if ((go >> k) & 1) {
+                    if (!HleLoad(procs + K.procStride * k + 12, base[k])) return false;
+                    ticks += t[ce42TestSet] + t[ce42Set] + t[ce42Helper] + memset + t[ce42After];
+                } else {
+                    ticks += t[ce42TestClear];
+                }
+                ticks += k < last ? t[ce42TailMore] : t[ce42TailLast];
+            }
+            ticks += t[ce42ClearE] + t[ce42ClearD] + t[ce42ClearG1] + t[ce42Flush1] + t[ce42Flush2] + t[ce42Flush3] +
+                     t[ce42Flush4] + t[ce42Flush5] + t[ce42TlbI] + t[ce42Flush6] + t[ce42TlbD] + t[ce42Flush7];
+        }
+        // The clear pushes r4-r11 and lr; the flush r4-r6 and lr below them.
+        const uint32_t sp = r[13], lr = r[14];
+        if (!HleWritable(go ? sp - 52 : sp - 36, sp - 4) || (go && !HleWritable(maskAt))) return false;
+        for (unsigned k = 1; k <= last; k++)
+            if (((go >> k) & 1) && !HleWritable((base[k] >> 20) * 4 + kL1, (base[k] >> 20) * 4 + kL1 + 124))
+                return false;
+        if (!HleCharge(ticks)) return false;
+        for (unsigned i = 0; i < 8; i++) HleStore(sp - 36 + 4 * i, r[4 + i]);
+        HleStore(sp - 4, lr);
+        uint32_t flags;
+        if (!go) {
+            // ldr r0 (the flag), r1 the key, r2 the mask, r3 0; cmp r3, #0.
+            r[0] = flag;
+            r[1] = key;
+            r[2] = mask;
+            r[3] = 0;
+            flags = 0x60000000;
+            stats.hleClearsEmpty++;
+        } else {
+            for (unsigned k = 1; k <= last; k++) {
+                if (!((go >> k) & 1)) continue;
+                const uint32_t at = (base[k] >> 20) * 4 + kL1;
+                const bool hides = HleHides();
+                if (!hides) {
+                    GateSlot(base[k] >> 20);
+                    stashClear++;
+                    stashFrom = (base[k] >> 20) << 8;
+                    stashPages = 32 << 8;
+                }
+                const uint32_t page = Mva(at) >> 12;
+                for (uint32_t w = 0; w < 32; w++) {
+                    uint32_t old;
+                    const uint8_t *const e = (*pages)[page];
+                    if (e && HleScanOn()) {
+                        std::memcpy(&old, (const uint8_t *)(uintptr_t(e) & ~uintptr_t(1)) + ((at + 4 * w) & 0xfffu), 4);
+                        if (!old) continue;
+                        Write<uint32_t>(at + 4 * w, 0);
+                    } else if (!HleLoad(at + 4 * w, old) || old) {
+                        Write<uint32_t>(at + 4 * w, 0);
+                    }
+                }
+                if (!hides) {
+                    stashPages = 0;
+                    ReleaseOldStash();
+                }
+            }
+            HleStore(maskAt, key & mask);
+            // The flush's push: the clear's r4 (the process after the last), r5 (last + 1), r6 (0) and lr.
+            HleStore(sp - 52, procs + K.procStride * (last + 1));
+            HleStore(sp - 48, last + 1);
+            HleStore(sp - 44, 0);
+            HleStore(sp - 40, K.flushReturn);
+            uint32_t zero = 0;
+            cpuJitCp15Xfer(cpu, 0xee080f15, &zero);
+            zero = 0;
+            cpuJitCp15Xfer(cpu, 0xee080f16, &zero);
+            if (mvaPid) *mvaPid = cpuGetPid(cpu);
+            // r0 from the TLB routines, r1 0 and r2 0x18 as passed, r3 1, r12 0 from the memset; the flush's last
+            // compare (r1 0 against 0x1000) leaves N set.
+            r[0] = 0;
+            r[1] = 0;
+            r[2] = 0x18;
+            r[3] = 1;
+            r[12] = 0;
+            flags = 0x80000000u;
+            stats.hleClears++;
+        }
+        r[15] = lr;
+        jit->SetCpsr((cpsr & 0x0fffffffu) | flags);
+        if (go && !TlbFlushInRun()) jit->HaltExecution(kStepped);
+        return true;
+    }
+
     // The slot restore's common path for the fault address addr (wince_hle.h): it maps the block. Everything it
     // loads, and the stores it makes, which must all land.
     struct RestorePlan {
         uint32_t maskAt, mask, bit, at, desc;
+        uint32_t r2;  // CE 4.2: the descriptor before its bit 0 is set
     };
     bool HleRestorePlan(uint32_t addr, uint32_t sp, RestorePlan &p) {
         using namespace wincehle::rx1950;
@@ -4839,31 +5040,36 @@ struct Env final : public A32::UserCallbacks {
         p.bit = 1u << (slot - 1);
         uint32_t thread, key, procs, page, l1, sect, attrAt, attr;
         if (!HleLoad(kCurThread, thread) || !HleLoad(thread + 20, key) || !(key & p.bit) ||
-            !HleLoad(kLitMask2, p.maskAt) || !HleLoad(kLitProcs2, procs) || !HleLoad(p.maskAt, p.mask) ||
-            !HleLoad(procs + 204 + 240 * (slot - 1) + 4 * ((addr << 7) >> 29), page) || !page)
+            !HleLoad(hk->litMask2, p.maskAt) || !HleLoad(hk->litProcs2, procs) || !HleLoad(p.maskAt, p.mask) ||
+            !HleLoad(procs + hk->procSect + hk->procStride * (slot - 1) + 4 * ((addr << 7) >> 29), page) || !page)
             return false;
         p.at = ((0xffcu & (addr >> 20)) << 2) + kL1;
-        if (!HleLoad(p.at, l1) || l1 || !HleLoad((page >> 20) * 4 + kL1, sect) || !HleLoad(kLitAttr, attrAt) ||
+        if (!HleLoad(p.at, l1) || l1 || !HleLoad((page >> 20) * 4 + kL1, sect) || !HleLoad(hk->litAttr, attrAt) ||
             !HleLoad(attrAt, attr))
             return false;
-        p.desc = (sect & 0xfff00001u) | (page & 0xff000u) | attr | 1;
-        return HleWritable(sp - 16, sp - 4) && HleWritable(p.maskAt) && HleWritable(p.at, p.at + 12);
+        p.r2 = (sect & 0xfff00001u) | (page & 0xff000u) | attr;
+        p.desc = p.r2 | 1;
+        return HleWritable(sp - HlePush(), sp - 4) && HleWritable(p.maskAt) && HleWritable(p.at, p.at + 12);
     }
+    // The bytes the restore pushes: r4-r6 and lr (CE 5), r4-r9 and lr (CE 4.2).
+    uint32_t HlePush() const { return hk->ce42 ? 28 : 16; }
     uint64_t HleRestoreTicks() const {
         using namespace wincehle::rx1950;
         const uint64_t *t = hleTicks;
+        if (hk->ce42)
+            return t[ce42Load1] + t[ce42Load2] + t[ce42Load3] + 3 * t[ce42LoopMore] + t[ce42LoopLast] + t[ce42Load5];
         return t[restore1] + t[restore2] + t[restore3] + t[restore4] + t[restore5] + t[restore6] + t[restore7] +
                3 * t[restoreLoopMore] + t[restoreLoopLast] + t[restore8];
     }
-    // The restore's stores: r4-r6 and lr pushed below sp, the mask bit, the block's four coarse entries; then the
-    // slot cache puts the block's entries back.
-    void HleRestoreDo(const RestorePlan &p, uint32_t sp, uint32_t r4, uint32_t r5, uint32_t r6, uint32_t lr) {
-        HleStore(sp - 16, r4);
-        HleStore(sp - 12, r5);
-        HleStore(sp - 8, r6);
+    // The restore's stores: r4 up (HlePush) and lr pushed below sp, the mask bit, the block's four coarse entries;
+    // then the slot cache puts the block's entries back.
+    void HleRestoreDo(const RestorePlan &p, uint32_t sp, const uint32_t *r, uint32_t lr) {
+        const uint32_t n = HlePush() / 4 - 1;
+        for (uint32_t i = 0; i < n; i++) HleStore(sp - HlePush() + 4 * i, r[4 + i]);
         HleStore(sp - 4, lr);
         HleStore(p.maskAt, p.mask | p.bit);
         for (uint32_t i = 0; i < 4; i++) Write<uint32_t>(p.at + 4 * i, p.desc + 0x400 * i);
+        if (HleHides()) return;
         Unstash((p.at - wincehle::rx1950::kL1) >> 4);
         OpenGate((p.at - wincehle::rx1950::kL1) >> 4);
     }
@@ -4871,15 +5077,15 @@ struct Env final : public A32::UserCallbacks {
     // rx1950 slot restore (wince_hle.h): the common path that maps the block, else the real code.
     bool HleRestore(uint32_t cpsr) {
         using namespace wincehle::rx1950;
-        if (!HleCode(kRestoreRanges, sizeof kRestoreRanges / sizeof kRestoreRanges[0], 1)) return false;
+        if (!HleCode(hk->restore, hk->restoreCount, 1)) return false;
         auto &r = jit->Regs();
         RestorePlan p;
         if (!HleRestorePlan(r[0], r[13], p) || !HleCharge(HleRestoreTicks())) return false;
-        HleRestoreDo(p, r[13], r[4], r[5], r[6], r[14]);
+        HleRestoreDo(p, r[13], r.data(), r[14]);
         r[0] = 1;
         r[1] = 0;
-        r[2] = p.desc + 0x1000;
-        r[3] = p.at + 12;
+        r[2] = hk->ce42 ? p.r2 : p.desc + 0x1000;
+        r[3] = hk->ce42 ? p.desc + 0x1000 : p.at + 12;
         r[15] = r[14];
         jit->SetCpsr((cpsr & 0x0fffffffu) | 0x60000000u);
         stats.hleRestores++;
@@ -4903,8 +5109,7 @@ struct Env final : public A32::UserCallbacks {
     bool HleAbortOn(uint32_t *r, uint32_t cpsr, uint32_t &now) {
         using namespace wincehle::rx1950;
         if ((cpsr & 0x1f) != 0x17 ||
-            !HleCode(kAbortRanges, sizeof kAbortRanges / sizeof kAbortRanges[0], 2) ||
-            !HleCode(kRestoreRanges, sizeof kRestoreRanges / sizeof kRestoreRanges[0], 1))
+            !HleCode(hk->abort, hk->abortCount, 2) || !HleCode(hk->restore, hk->restoreCount, 1))
             return false;
         // Back to ARM code in another mode (a nested abort would return through the same banked registers).
         const uint32_t spsr = *cpuJitSpsr(cpu);
@@ -4914,20 +5119,22 @@ struct Env final : public A32::UserCallbacks {
         if (pc + 0x3480 < 0x80) return false;
         uint32_t far = 0, fsr = 0;
         if (!cpuJitCp15Xfer(cpu, 0xee160f10, &far) || !cpuJitCp15Xfer(cpu, 0xee151f10, &fsr)) return false;
-        // Above slot 1 (no PID added, orreq fails) with status 5: the path the segments charge.
-        if (!(far & 0xfe000000u) || (fsr & 15) != 5) return false;
+        // Above slot 1 (no PID added, orreq fails) with status 5 (CE 4.2: 5 or 7): the path the segments charge.
+        if (!(far & 0xfe000000u) || (fsr & (hk->ce42 ? 13 : 15)) != 5) return false;
         RestorePlan p;
         if (!HleWritable(sp - 24, sp - 4) || !HleRestorePlan(far, sp - 24, p)) return false;
         const uint64_t *t = hleTicks;
-        if (!HleCharge(t[abortVector] + t[abortBranch] + t[abort1] + HleRestoreTicks() + t[abort2])) return false;
+        const uint64_t ticks = hk->ce42 ? t[abortVector] + t[ce42Abort1] + HleRestoreTicks() + t[ce42Abort2]
+                                        : t[abortVector] + t[abortBranch] + t[abort1] + HleRestoreTicks() + t[abort2];
+        if (!HleCharge(ticks)) return false;
         HleStore(sp - 24, r[0]);
         HleStore(sp - 20, r[1]);
         HleStore(sp - 16, r[2]);
         HleStore(sp - 12, r[3]);
         HleStore(sp - 8, r[12]);
         HleStore(sp - 4, pc);
-        HleRestoreDo(p, sp - 24, r[4], r[5], r[6], kAbortReturn);
-        r[14] = kAbortReturn;
+        HleRestoreDo(p, sp - 24, r, hk->abortReturn);
+        r[14] = hk->abortReturn;
         // The LDM^: r0-r3 and r12 come back as they were, CPSR = SPSR, pc the aborted instruction.
         // The abort mode flags before it (C from the restore, tst r0 clears N and Z) give way to the SPSR's.
         now = cpuJitExceptionReturn(cpu, r, (cpsr & 0x0fffffffu) | 0x20000000u, pc);
@@ -5033,10 +5240,7 @@ struct Env final : public A32::UserCallbacks {
             return;
         }
         if (arm920 && (pc >> 16) == 0xf000u && !psrInterpret && TrapAbort(pc)) return;
-        if (arm920 &&
-            (pc == wincehle::rx1950::kClearHead || pc == wincehle::rx1950::kRestoreHead ||
-             pc == wincehle::rx1950::kAbortHead) &&
-            !psrInterpret && Hle(pc))
+        if (arm920 && wincehle::anyHeadAt(pc) && !psrInterpret && Hle(pc))
             return;
         if (psrInterpret) {
             const uint32_t mask = psrInterpret >> 1;
@@ -5142,6 +5346,7 @@ struct Env final : public A32::UserCallbacks {
     static std::uint64_t SetCpsr(void *arg, std::uint32_t value, std::uint32_t mask) {
         Env &e = *static_cast<Env *>(arg);
         stats.psr++;
+        stats.psrCallback++;
         const uint32_t cpsr = cpuJitSetCpsr(e.cpu, e.jit->Regs().data(), e.jit->Cpsr(), mask, value);
         e.jit->SetCpsr(cpsr);
         e.AfterPsr();
@@ -5291,7 +5496,7 @@ struct Env final : public A32::UserCallbacks {
         CheckGen();
         AfterFill();
         // The mapping checks jitPrvRun starts a run with: a table edit since the last check can move a code page.
-        bool check = CheckHidden(slot);
+        bool check = CheckHidden(slot, true);
         if (const uint32_t g = cpuJitMapGen(cpu); g != mapGen) {
             mapGen = g;
             check = check || !code.empty();
@@ -5907,11 +6112,19 @@ static unsigned jitPrvAhead(A32::Jit::CompileThread mode) {
     return mode == A32::Jit::CompileThread::On ? kAhead : 0;
 }
 
+// FROND_JIT_PSR_IMMEDIATE=0 keeps WinCE's immediate MSR CPSRs on the in-place path (A32 psr_immediate_callback).
+static bool jitPrvPsrImmediateCallback() {
+    static const bool on = Env::KeepEnv("FROND_JIT_PSR_IMMEDIATE", true);
+    return on;
+}
+
 static uint32_t jitPrvMaxUnchecked(const ArmCpu* cpu) {
     const char *v = getenv("FROND_JIT_MAX_UNCHECKED");
     if (v && *v) return uint32_t(strtoul(v, nullptr, 10));
     // The Treo uses instruction boundaries to deliver timer interrupts during cold boot.
-    return cpuJitEveryBoundary(cpu) ? 1 : kMaxUnchecked;
+    if (cpuJitEveryBoundary(cpu)) return 1;
+    const uint32_t cap = cpuArm920JitBlockCap(cpu);
+    return cap ? cap : kMaxUnchecked;
 }
 
 // Code cache per JIT, address space reserved up front and used as code is written. The user
@@ -6156,6 +6369,9 @@ static Level *jitPrvMakeLevel(FrondJit *j, bool privileged) {
     // An MSR CPSR that only masks or unmasks interrupts, with none waiting, runs in place.
     // User mode can't write the control byte, so its MSRs all take the callback.
     conf.psr_inline_interrupt_mask = privileged;
+    // WinCE on the ARM920T switches modes with immediate MSRs (twice a kernel call, once an API trap): those take
+    // the callback and link on, without the Interpret exit and dispatcher lookup of the in-place path.
+    conf.psr_immediate_callback = privileged && e.arm920 && cpuArm920JitFcseMva(j->cpu) && jitPrvPsrImmediateCallback();
     // The ARM710 cores have no Q flag.
     conf.no_q_flag = strongArm || arm925 || arm7100 || model == ArmCpuModel::arm710t;
     conf.coprocessors[15] = std::make_shared<Cp15Coprocessor>(&e);
@@ -6702,7 +6918,7 @@ static uint32_t jitPrvRun(FrondJit *j, uint32_t *regs, uint32_t &cpsr, uint32_t 
         if (e.fcse && (e.arm920 || e.xscaleFcse)) {
             if (stats.on) e.NoteSlotReturn(cpuGetPid(j->cpu) >> 25);
             const uint32_t slot = cpuGetPid(j->cpu) >> 25;
-            if (!e.codeHiddenAt[slot & 127].empty()) e.CheckHidden(slot, e.xscaleFcse);  // sets TablesMoved
+            if (!e.codeHiddenAt[slot & 127].empty()) e.CheckHidden(slot, true);  // sets TablesMoved
         }
         const uint32_t g = cpuJitMapGen(e.cpu);
         bool check = g != e.mapGen;
@@ -6930,7 +7146,7 @@ uint64_t jitPidWritesInRun() { return stats.pidInRun; }
 uint64_t jitTlbFlushesInRun() { return stats.tlbInRun; }
 
 void jitKernelCalls(uint64_t *psr, uint64_t *cp15) {
-    *psr = stats.psrInPlace;
+    *psr = stats.psrInPlace + stats.psrCallback;
     *cp15 = stats.cp15Kernel;
 }
 

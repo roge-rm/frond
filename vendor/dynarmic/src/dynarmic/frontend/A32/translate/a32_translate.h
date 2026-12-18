@@ -62,6 +62,10 @@ struct TranslationOptions {
 
     /// Frond: ARM LDM and STM of two words or more do one page table lookup (IREmitter::FrondMemoryRun).
     bool frond_memory_runs = false;
+
+    /// Frond: see UserConfig::psr_immediate_callback. The backends set it by name after their brace list, so it
+    /// stays below the fields that list sets by position.
+    bool psr_immediate_callback = false;
 };
 
 /**

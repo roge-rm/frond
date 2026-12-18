@@ -1514,6 +1514,8 @@ void cpuArm920SetJitSwiHalt(ArmCpu *cpu, uint32_t returnPc) { cpu->jitSwiHalt = 
 
 void cpuArm920SetJitMixedBlockKeys(ArmCpu *cpu, bool on) { cpu->jitMixedBlockKeys = on; }
 bool cpuArm920JitMixedBlockKeys(const ArmCpu *cpu) { return cpu->jitMixedBlockKeys; }
+void cpuArm920SetJitBlockCap(ArmCpu *cpu, uint32_t n) { cpu->jitBlockCap = n; }
+uint32_t cpuArm920JitBlockCap(const ArmCpu *cpu) { return cpu->jitBlockCap; }
 
 void cpuArm920SetJitFcseMva(ArmCpu *cpu, bool on) { cpu->jitFcseMva = on; }
 bool cpuArm920JitFcseMva(const ArmCpu *cpu) { return cpu->jitFcseMva; }

@@ -113,7 +113,7 @@ uint64_t jitDomainCalls();
 // MSR CPSRs the in-place check sent to the interpreter, in every JIT so far (tests).
 uint64_t jitPsrInterprets();
 // ARM920T kernel words run in generated code (cpuJitKernelOps), all JITs: MSR CPSRs the in-place check turned
-// down, and FCSE PID writes and TLB invalidates (tests).
+// down or the callback took, and FCSE PID writes and TLB invalidates (tests).
 void jitKernelCalls(uint64_t *psr, uint64_t *cp15);
 // XScale WinCE coprocessor words run in generated code (jitCpSlotWordXscaleCe), all JITs (tests and stats).
 uint64_t jitXscaleCeCalls();
@@ -256,7 +256,7 @@ const uint8_t *cpuJitHostWords(ArmCpu *cpu, uint32_t va, uint32_t *pa = nullptr)
 bool cpuJitStoreAllowed(ArmCpu *cpu, uint32_t va);
 uint32_t cpuJitFoldPa(const ArmCpu *cpu, uint32_t pa);
 void jitWinceHleCalls(uint64_t *clears, uint64_t *empty, uint64_t *restores, uint64_t *fallbacks);
-// Data aborts whose handler and slot restore Fast ran natively (wincehle::rx1950::kAbortHead).
+// Data aborts whose handler and slot restore Fast ran natively (wince_hle.h, every kernel in kKernels).
 uint64_t jitWinceHleAborts();
 // WinCE API trap prefetch aborts taken inside Fast runs (FROND_WINCE_API).
 uint64_t jitWinceTrapAborts();
