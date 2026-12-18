@@ -233,7 +233,7 @@ const uint8_t *cpuJitHostWords(ArmCpu *cpu, uint32_t va, uint32_t *pa = nullptr)
 bool cpuJitStoreAllowed(ArmCpu *cpu, uint32_t va);
 uint32_t cpuJitFoldPa(const ArmCpu *cpu, uint32_t pa);
 void jitWinceHleCalls(uint64_t *clears, uint64_t *empty, uint64_t *restores, uint64_t *fallbacks);
-// Data aborts whose handler and slot restore Fast ran natively (wincehle::rx1950::kAbortHead).
+// Data aborts whose handler and slot restore Fast ran natively (wince_hle.h, every kernel in kKernels).
 uint64_t jitWinceHleAborts();
 // WinCE API trap prefetch aborts taken inside Fast runs (FROND_WINCE_API).
 uint64_t jitWinceTrapAborts();
