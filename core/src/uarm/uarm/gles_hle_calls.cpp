@@ -96,8 +96,8 @@ struct TexObject {
     uint16_t levels = 0;
     uint32_t base = kRgba;
     bool paramsDirty = true;
-    // Texels uploaded with glTexImage2D since it was last drawn with: the guest driver converts them at that draw
-    // (charged there).
+    // Texels uploaded with glTexImage2D or glTexSubImage2D since it was last drawn with: the guest driver converts
+    // them at that draw (charged there).
     uint64_t freshTexels = 0;
     bool Mipmapped() const { return minFilter != kNearest && minFilter != kLinearFilter; }
     // Complete as GL ES 1.0 has it: level 0, and every level down to 1x1 when the filter mipmaps.
@@ -192,7 +192,7 @@ struct Hle {
         std::shared_ptr<Readback> out;
     };
     std::vector<Pending> pending;
-    uint64_t resolves = 0, superseded = 0;
+    uint64_t resolves = 0, superseded = 0, readPixels = 0;
     // Writes by cause: a range (the screen or the CPU), everything (the 2D, 3D and video engines, save, reset);
     // and how long the emulation thread waited for the host GPU in them.
     uint64_t rangeWrites = 0, allWrites = 0, rangeWaitNs = 0, allWaitNs = 0;
@@ -220,6 +220,7 @@ struct Hle {
                     "reset %llu (%.3f ms waiting)\n",
                     (unsigned long long)rangeWrites, rangeWaitNs / 1e6, (unsigned long long)allWrites,
                     allWaitNs / 1e6);
+            if (readPixels) fprintf(stderr, "gles hle: %llu glReadPixels\n", (unsigned long long)readPixels);
         }
         for (unsigned i = 0; i < kExports; i++)
             if (unknown[i]) fprintf(stderr, "gles hle:   not done %-24s %llu\n", kExportTable[i].name,
@@ -833,6 +834,55 @@ uint64_t Charge(ArmCpu *cpu, int index, const uint32_t *r, uint64_t freshTexels)
     return e.fixed + ((units * e.perUnit256) >> 8);
 }
 
+// glReadPixels(x, y, w, h, format, type, pixels) from the current draw surface: RGBA/UNSIGNED_BYTE or the
+// 2700G's own RGB/UNSIGNED_SHORT_5_6_5 (OES_read_format), each pixel cut to the 565 the chip keeps, rows bottom
+// first at the pack alignment. Waits for the renderer. False when the guest's buffer isn't all mapped RAM, for the
+// guest's driver to take it with its page faults.
+bool ReadPixels(ArmCpu *cpu, Ctx &c, const Thread &t, const uint32_t *r) {
+    const int32_t x = int32_t(r[0]), y = int32_t(r[1]);
+    const uint32_t width = r[2], height = r[3], format = Arg(cpu, r, 4), type = Arg(cpu, r, 5), to = Arg(cpu, r, 6);
+    const bool rgba = format == kRgba && type == kUnsignedByte, rgb565 = format == kRgb && type == k565;
+    if (!width || !height || width > 2048 || height > 2048 || !(rgba || rgb565) || !t.draw) return true;
+    const uint32_t bytes = rgba ? 4 : 2, align = c.packAlignment ? c.packAlignment : 4;
+    const uint32_t row = (width * bytes + align - 1) / align * align, total = row * (height - 1) + width * bytes;
+    if (!cpuInspectWritableRamRange(cpu, to, total, false)) return false;
+    UseSurface(t.draw);
+    Command cmd{};
+    cmd.type = Command::readPixels;
+    cmd.e[0] = x, cmd.e[1] = y, cmd.e[2] = int32_t(width), cmd.e[3] = int32_t(height);
+    cmd.out = std::make_shared<std::vector<uint8_t>>();
+    auto pixels = cmd.out;
+    hle.frame.commands.push_back(std::move(cmd));
+    hle.renderer->Wait(hle.renderer->Run(hle.frame, 0, nullptr));
+    hle.frameSerial++;
+    hle.frameSurface = 0;
+    hle.readPixels++;
+    if (pixels->size() < size_t(width) * height * 4) return true;
+    std::vector<uint8_t> out(total);
+    for (uint32_t line = 0; line < height; line++) {
+        const uint8_t *p = pixels->data() + size_t(line) * width * 4;
+        uint8_t *q = out.data() + size_t(line) * row;
+        for (uint32_t i = 0; i < width; i++, p += 4) {
+            const uint32_t r5 = p[0] >> 3, g6 = p[1] >> 2, b5 = p[2] >> 3;
+            if (rgba) {
+                q[4 * i] = uint8_t(Expand(r5, 5)), q[4 * i + 1] = uint8_t(Expand(g6, 6));
+                q[4 * i + 2] = uint8_t(Expand(b5, 5)), q[4 * i + 3] = 255;
+            } else {
+                const uint16_t v = uint16_t(r5 << 11 | g6 << 5 | b5);
+                q[2 * i] = uint8_t(v), q[2 * i + 1] = uint8_t(v >> 8);
+            }
+        }
+    }
+    for (uint32_t i = 0; i < total; i += 4) {
+        uint32_t word = 0;
+        const uint32_t n = std::min(4u, total - i);
+        memcpy(&word, out.data() + i, n);
+        if (n == 4 && !((to + i) & 3)) cpuMemOpExternal(cpu, &word, to + i, 4, true);
+        else for (uint32_t k = 0; k < n; k++) cpuMemOpExternal(cpu, out.data() + i + k, to + i + k, 1, true);
+    }
+    return true;
+}
+
 // Queues the frame and, for a surface, its write into the guest's current back buffer as RGB565 (ResolveLocal
 // writes it). The guest surface keeps the GL size at +0x60 and +0x64 and the turn into the buffer at +0x70 (0, 90,
 // 180 or 270); the buffer's own size is at +0x24 and +0x28, its stride at +0x90 and the buffer being drawn at +0x8c
@@ -1190,6 +1240,7 @@ bool Call(ArmCpu *cpu, int index, uint32_t *r, uint32_t, uint64_t *clocks) {
         }
         case 0x1628334: {  // glTexSubImage2D(target, level, x, y, w, h, format, type, pixels)
             const uint32_t width = Arg(cpu, r, 4), height = Arg(cpu, r, 5);
+            Bound(c).freshTexels += uint64_t(width) * height;
             if (!width || !height || width > 2048 || height > 2048) break;
             std::vector<uint8_t> rgba;
             if (!Unpack(cpu, c, Arg(cpu, r, 8), width, height, Arg(cpu, r, 6), Arg(cpu, r, 7), rgba)) break;
@@ -1228,6 +1279,40 @@ bool Call(ArmCpu *cpu, int index, uint32_t *r, uint32_t, uint64_t *clocks) {
             c.Dirty();
             break;
         }
+        case 0x1628ff8: {  // glCopyTexSubImage2D(target, level, xoffset, yoffset, x, y, w, h)
+            const uint32_t width = Arg(cpu, r, 6), height = Arg(cpu, r, 7);
+            TexObject &tex = Bound(c);
+            if (!width || !height || r[1] >= 12 || !(tex.levels & (1u << r[1])) ||
+                uint64_t(r[2]) + width > tex.width[r[1]] || uint64_t(r[3]) + height > tex.height[r[1]])
+                break;
+            UseSurface(t->draw);
+            Command cmd{};
+            cmd.type = Command::copyTexSubImage;
+            cmd.a = tex.key;
+            cmd.b = r[1];
+            cmd.c = r[2];
+            cmd.d = r[3];
+            cmd.e[0] = int32_t(Arg(cpu, r, 4)), cmd.e[1] = int32_t(Arg(cpu, r, 5)), cmd.e[2] = int32_t(width),
+            cmd.e[3] = int32_t(height);
+            hle.frame.commands.push_back(std::move(cmd));
+            c.Dirty();
+            break;
+        }
+        case 0x1628b50: {  // glCompressedTexSubImage2D(target, level, x, y, w, h, format, size, data)
+            // PVRTC takes only a whole level (IMG_texture_compression_pvrtc), paletted textures none.
+            const uint32_t width = Arg(cpu, r, 4), height = Arg(cpu, r, 5), format = Arg(cpu, r, 6);
+            const TexObject &tex = Bound(c);
+            if (format >= 0x8C00 && format <= 0x8C03 && r[1] < 12 && !r[2] && !r[3] && (tex.levels & (1u << r[1])) &&
+                width == tex.width[r[1]] && height == tex.height[r[1]])
+                CompressedImage(cpu, c, int32_t(r[1]), format, width, height, Arg(cpu, r, 7), Arg(cpu, r, 8));
+            break;
+        }
+        case 0x1633270:  // glReadPixels(x, y, w, h, format, type, pixels)
+            if (!ReadPixels(cpu, c, *t, r)) {
+                hle.passed++;
+                return false;
+            }
+            break;
         case 0x1629350: {  // glDeleteTextures(n, names): the host's go, then the guest frees the names
             if (r[0] > 4096) break;
             std::vector<uint32_t> names(r[0]);
@@ -1301,8 +1386,8 @@ bool Call(ArmCpu *cpu, int index, uint32_t *r, uint32_t, uint64_t *clocks) {
             break;
         case 0x1631e28: v[0] = X(r[1]); FogParam(c, r[0], v, r[1]); break;  // glFogx
         default:
-            // Not done yet (glReadPixels, glCopyTexSubImage2D, glCompressedTexSubImage2D, glTexSubImage...):
-            // nothing happens, so the guest's own context never gets half the state.
+            // Not done (none left in GL ES 1.0 CL): nothing happens, so the guest's own context never gets half the
+            // state.
             hle.unknown[index]++;
             break;
     }

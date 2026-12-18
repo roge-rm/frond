@@ -44,6 +44,7 @@ namespace {
     X(TexImage2D, PFNGLTEXIMAGE2DPROC)                                                                             \
     X(TexSubImage2D, PFNGLTEXSUBIMAGE2DPROC)                                                                       \
     X(CopyTexImage2D, PFNGLCOPYTEXIMAGE2DPROC)                                                                     \
+    X(CopyTexSubImage2D, PFNGLCOPYTEXSUBIMAGE2DPROC)                                                               \
     X(PixelStorei, PFNGLPIXELSTOREIPROC)                                                                           \
     X(ActiveTexture, PFNGLACTIVETEXTUREPROC)                                                                       \
     X(GenFramebuffers, PFNGLGENFRAMEBUFFERSPROC)                                                                   \
@@ -754,6 +755,19 @@ class GlesRenderer final : public Renderer {
                     gl.BindTexture(GL_TEXTURE_2D, Texture(c.a));
                     gl.CopyTexImage2D(GL_TEXTURE_2D, c.b, GL_RGBA8, c.e[0], c.e[1], c.e[2], c.e[3], 0);
                     lastRaster = ~0u;
+                    break;
+                case Command::copyTexSubImage:
+                    if (!current) break;
+                    gl.ActiveTexture(GL_TEXTURE0);
+                    gl.BindTexture(GL_TEXTURE_2D, Texture(c.a));
+                    gl.CopyTexSubImage2D(GL_TEXTURE_2D, c.b, c.c, c.d, c.e[0], c.e[1], c.e[2], c.e[3]);
+                    lastRaster = ~0u;
+                    break;
+                case Command::readPixels:
+                    if (!c.out) break;
+                    c.out->assign(size_t(c.e[2]) * c.e[3] * 4, 0);
+                    if (!current) break;
+                    gl.ReadPixels(c.e[0], c.e[1], c.e[2], c.e[3], GL_RGBA, GL_UNSIGNED_BYTE, c.out->data());
                     break;
             }
         }

@@ -14,79 +14,79 @@ struct ExportCharge {
 };
 constexpr ExportCharge kExportCharges[] = {
     {106, 0},  // glDepthMask
-    {0, 0},  // glColorMask (not seen)
-    {0, 0},  // glStencilMask (not seen)
+    {217, 0},  // glColorMask (not seen: the median)
+    {217, 0},  // glStencilMask (not seen: the median)
     {3645, 0},  // glClearColorx
     {275, 0},  // glClearDepthx
-    {0, 0},  // glClearStencil (not seen)
-    {0, 0},  // glSampleCoveragex (not seen)
-    {0, 0},  // glPixelStorei (not seen)
+    {217, 0},  // glClearStencil (not seen: the median)
+    {217, 0},  // glSampleCoveragex (not seen: the median)
+    {217, 0},  // glPixelStorei (not seen: the median)
     {179, 0},  // glScissor
     {786, 0},  // glClear
-    {0, 0},  // glViewport (not seen)
+    {217, 0},  // glViewport (not seen: the median)
     {376, 0},  // glDepthRangex
-    {0, 0},  // glFrustumx (not seen)
+    {217, 0},  // glFrustumx (not seen: the median)
     {477406, 0},  // glOrthox
-    {0, 0},  // glLoadMatrixx (not seen)
-    {0, 0},  // glMultMatrixx (not seen)
-    {0, 0},  // glRotatex (not seen)
+    {217, 0},  // glLoadMatrixx (not seen: the median)
+    {217, 0},  // glMultMatrixx (not seen: the median)
+    {217, 0},  // glRotatex (not seen: the median)
     {834, 0},  // glScalex
     {525, 0},  // glTranslatex
-    {0, 0},  // glPopMatrix (not seen)
-    {0, 0},  // glPushMatrix (not seen)
+    {217, 0},  // glPopMatrix (not seen: the median)
+    {217, 0},  // glPushMatrix (not seen: the median)
     {241, 0},  // glLoadIdentity
     {360, 0},  // glMatrixMode
-    {0, 0},  // glFinish (not seen)
-    {0, 0},  // glFlush (not seen)
-    {0, 0},  // glGetError (not seen)
-    {0, 0},  // glGetIntegerv (not seen)
+    {217, 0},  // glFinish (not seen: the median)
+    {217, 0},  // glFlush (not seen: the median)
+    {217, 0},  // glGetError (not seen: the median)
+    {217, 0},  // glGetIntegerv (not seen: the median)
     {193, 0},  // glGetString
-    {0, 0},  // glHint (not seen)
-    {0, 0},  // glLineWidthx (not seen)
-    {0, 0},  // glPointSizex (not seen)
+    {217, 0},  // glHint (not seen: the median)
+    {217, 0},  // glLineWidthx (not seen: the median)
+    {217, 0},  // glPointSizex (not seen: the median)
     {153, 0},  // glEnable
     {158, 0},  // glDisable
-    {0, 0},  // glAlphaFuncx (not seen)
+    {217, 0},  // glAlphaFuncx (not seen: the median)
     {155, 0},  // glBlendFunc
-    {0, 0},  // glCullFace (not seen)
+    {217, 0},  // glCullFace (not seen: the median)
     {103, 0},  // glDepthFunc
-    {0, 0},  // glFrontFace (not seen)
-    {0, 0},  // glLogicOp (not seen)
-    {0, 0},  // glPolygonOffsetx (not seen)
+    {217, 0},  // glFrontFace (not seen: the median)
+    {217, 0},  // glLogicOp (not seen: the median)
+    {217, 0},  // glPolygonOffsetx (not seen: the median)
     {171, 0},  // glShadeModel
-    {0, 0},  // glStencilFunc (not seen)
-    {0, 0},  // glStencilOp (not seen)
-    {0, 0},  // glActiveTexture (not seen)
+    {217, 0},  // glStencilFunc (not seen: the median)
+    {217, 0},  // glStencilOp (not seen: the median)
+    {217, 0},  // glActiveTexture (not seen: the median)
     {394, 0},  // glGenTextures
-    {0, 0},  // glTexEnvxv (not seen)
-    {0, 0},  // glTexEnvx (not seen)
+    {217, 0},  // glTexEnvxv (not seen: the median)
+    {217, 0},  // glTexEnvx (not seen: the median)
     {152, 0},  // glTexParameterx
     {347, 0},  // glBindTexture
     {3448, 4625},  // glTexImage2D
-    {0, 0},  // glTexSubImage2D (not seen)
+    {3448, 4625},  // glTexSubImage2D
     {3502, 0},  // glCompressedTexImage2D
-    {0, 0},  // glCompressedTexSubImage2D (not seen)
-    {0, 0},  // glCopyTexImage2D (not seen)
-    {0, 0},  // glCopyTexSubImage2D (not seen)
+    {3502, 0},  // glCompressedTexSubImage2D
+    {217, 0},  // glCopyTexImage2D (not seen: the median)
+    {217, 0},  // glCopyTexSubImage2D (not seen: the median)
     {4488, 0},  // glDeleteTextures
-    {0, 0},  // glLightModelxv (not seen)
-    {0, 0},  // glLightModelx (not seen)
-    {0, 0},  // glLightxv (not seen)
-    {0, 0},  // glLightx (not seen)
-    {0, 0},  // glMaterialxv (not seen)
-    {0, 0},  // glMaterialx (not seen)
-    {0, 0},  // glClientActiveTexture (not seen)
+    {217, 0},  // glLightModelxv (not seen: the median)
+    {217, 0},  // glLightModelx (not seen: the median)
+    {217, 0},  // glLightxv (not seen: the median)
+    {217, 0},  // glLightx (not seen: the median)
+    {217, 0},  // glMaterialxv (not seen: the median)
+    {217, 0},  // glMaterialx (not seen: the median)
+    {217, 0},  // glClientActiveTexture (not seen: the median)
     {112, 0},  // glEnableClientState
     {114, 0},  // glDisableClientState
-    {0, 0},  // glColor4x (not seen)
-    {0, 0},  // glMultiTexCoord4x (not seen)
-    {0, 0},  // glNormal3x (not seen)
+    {217, 0},  // glColor4x (not seen: the median)
+    {217, 0},  // glMultiTexCoord4x (not seen: the median)
+    {217, 0},  // glNormal3x (not seen: the median)
     {118, 0},  // glColorPointer
-    {0, 0},  // glNormalPointer (not seen)
+    {217, 0},  // glNormalPointer (not seen: the median)
     {124, 0},  // glTexCoordPointer
     {119, 0},  // glVertexPointer
-    {0, 0},  // glDrawArrays (not seen)
-    {0, 0},  // glDrawElements (not seen)
+    {217, 0},  // glDrawArrays (not seen: the median)
+    {217, 0},  // glDrawElements (not seen: the median)
     {0, 0},  // eglGetError (guest)
     {0, 0},  // eglGetDisplay (guest)
     {0, 0},  // eglInitialize (guest)
@@ -112,9 +112,9 @@ constexpr ExportCharge kExportCharges[] = {
     {0, 0},  // eglWaitNative (guest)
     {0, 0},  // eglSwapBuffers (guest)
     {0, 0},  // eglCopyBuffers (guest)
-    {0, 0},  // glFogxv (not seen)
+    {217, 0},  // glFogxv (not seen: the median)
     {619, 0},  // glFogx
-    {0, 0},  // glReadPixels (not seen)
+    {217, 0},  // glReadPixels (not seen: the median)
 };
 
 // Draws: fixed clocks by mode (GL_POINTS to GL_TRIANGLE_FAN; a mode not seen takes the middle one),
