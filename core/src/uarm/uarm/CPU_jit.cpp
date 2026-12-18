@@ -272,6 +272,18 @@ uint8_t *cpuJitSubpagedPage(ArmCpu *cpu, uint32_t va, bool write) {
     return (uint8_t *)ram->buf.buffer + (pa - ram->adr);
 }
 
+// Store word masks for wholly writable pages with flagged lines (FROND_JIT_FLAGGED_MASKS=0 turns them off), and
+// by word on table lines. Table lines take them only without late charges (1 gives them those too): on a machine
+// without word hide each store to a table line is a mapping change, which ends the run, and with late charges
+// where runs end moves the settles and so the guest.
+static int cpuPrvFlaggedMasksMode() {
+    static const int mode = [] {
+        const char *v = getenv("FROND_JIT_FLAGGED_MASKS");
+        return v && *v ? atoi(v) : -1;
+    }();
+    return mode;
+}
+
 bool cpuJitSubpagedStoreWords(ArmCpu *cpu, uint32_t va, const uint8_t *host, uint64_t *mask, uint32_t *allowed) {
     if (!cpu->xscale || cpu->nativeCallDepth || !host) return false;
     ArmMmu *mmu = cpu->memorySystem.mmu;
@@ -287,13 +299,34 @@ bool cpuJitSubpagedStoreWords(ArmCpu *cpu, uint32_t va, const uint8_t *host, uin
     if ((const uint8_t *)ram->buf.buffer + (pa - ram->adr) != host) return false;
     const uint32_t ok = mmuPageWriteSubpages(mmu, mva & ~0xfffu, cpu->privileged, pa);
     *allowed = ok;  // 15 on a refusal: every subpage takes stores
-    if (!ok || ok == 15) return false;
+    const uint8_t *lines = ram->codeLines ? ram->codeLines + ((pa - ram->adr) >> 6) : nullptr;
+    bool flagged = false;
+    if (lines)
+        for (unsigned line = 0; line < 64; line++) flagged |= lines[line] != 0;
+    // A wholly writable page only comes here with flagged lines (the vector page, the first-level table page).
+    const int mode = cpuPrvFlaggedMasksMode();
+    const bool fine = mode < 0 ? !cpu->lateOn : mode == 1;
+    if (!ok || (ok == 15 && (!flagged || !mode))) return false;
     if (!ramMaskedWritePage(ram, pa)) return false;
     for (unsigned i = 0; i < 16; i++) mask[i] = (ok >> (i >> 2)) & 1 ? 0 : ~uint64_t(0);
-    if (ram->codeLines) {
-        const uint8_t *lines = ram->codeLines + ((pa - ram->adr) >> 6);
-        for (unsigned line = 0; line < 64; line++)
-            if (lines[line]) mask[line >> 2] |= uint64_t(0xffff) << ((line & 3) * 16);
+    if (flagged) {
+        // Code lines go to the callbacks whole, and table lines too with late charges; otherwise a line flagged only
+        // for table words sends just the words the JIT watches there (walks, kept entries, HLE marks). Words watched
+        // later are added (jitHintWordWatched).
+        uint64_t watched[16] = {};
+        bool haveWatched = false;
+        for (unsigned line = 0; line < 64; line++) {
+            const uint64_t lineBits = uint64_t(0xffff) << ((line & 3) * 16);
+            if ((lines[line] & ~RAM_LINE_TABLE) || (lines[line] && !fine)) {
+                mask[line >> 2] |= lineBits;
+            } else if (lines[line]) {
+                if (!haveWatched) {
+                    jitTableWatchedWords(cpu->jit, pa, watched);
+                    haveWatched = true;
+                }
+                mask[line >> 2] |= watched[line >> 2] & lineBits;
+            }
+        }
     }
     *allowed = ok;
     return true;
@@ -538,8 +571,9 @@ const uint8_t *cpuPrvJitWatchFetch(void *ctx, uint32_t pa) {
     uint8_t *page = memWatchRamCode(cpu->mem, pa, cpuPrvJitCodeWritten, cpu, &lines);
     if (!page) return nullptr;
     uint8_t &flag = lines[(pa & 0xfffu) >> 6];
-    if (!flag) {
-        flag = 1;
+    if (!(flag & 1)) {
+        // Set on a table line too, so its store word masks (cpuJitSubpagedStoreWords) take the whole line.
+        flag |= 1;
         jitWriteProtectPage(cpu->jit, page);
     }
     return page + (pa & 0xfffu);
@@ -577,6 +611,7 @@ bool cpuJitWatchTableWord(ArmCpu *cpu, uint32_t pa) {
         if (!page) return false;
         uint8_t &flag = lines[(pa & 0xfffu) >> 6];
         if (!flag) jitWriteProtectPage(cpu->jit, page);
+        else jitHintWordWatched(cpu->jit, page, pa & 0xffcu);
         flag |= RAM_LINE_TABLE;
         return true;
     }
@@ -1298,8 +1333,8 @@ static bool cpuPrvIdleWatch(ArmCpu *cpu, ArmCpu::IdleMatch &m, uint32_t va, uint
         if (!page) return false;
         bool flagged = false;
         for (uint32_t line = (pa & 0xfffu) >> 6; line <= ((pa + (next - at) - 1) & 0xfffu) >> 6; line++)
-            if (!lines[line]) {
-                lines[line] = 1;
+            if (!(lines[line] & 1)) {
+                lines[line] |= 1;
                 flagged = true;
             }
         if (flagged) jitWriteProtectPage(cpu->jit, page);

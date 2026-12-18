@@ -174,7 +174,7 @@ struct Stats {
     uint64_t parks = 0, fillResumes = 0, slotResumes = 0;
     // ResumeSlot calls, list entries, kept, and kept with no walk (SlotMemoMisses)
     uint64_t slotResumeCalls = 0, slotResumeItems = 0, slotResumeKept = 0, slotResumeSkips = 0;
-    uint64_t guardExits = 0, guardAbsent = 0;
+    uint64_t guardExits = 0, guardAbsent = 0, guardParkedClear = 0;
     // PXA270 TTB tags (jitSetTtbTags): tags handed out, tags taken back from the least recently run TTB with
     // their code pages dropped, the pages that took, and mapping checks of the incoming tag's pages.
     uint64_t ttbAssigns = 0, ttbEvicts = 0, ttbEvictedPages = 0, ttbChecks = 0;
@@ -434,8 +434,8 @@ struct Stats {
                 (unsigned long long)hintHeldWrites, (unsigned long long)hintMvaReads, (unsigned long long)hintMvaWrites);
         fprintf(stderr, "jit: subpagedFills %llu subpagedUnkept %llu\n", (unsigned long long)subpagedFills,
                 (unsigned long long)subpagedUnkept);
-        fprintf(stderr, "jit: guardExits %llu guardAbsent %llu\n",
-                (unsigned long long)guardExits, (unsigned long long)guardAbsent);
+        fprintf(stderr, "jit: guardExits %llu guardAbsent %llu guardParkedClear %llu\n",
+                (unsigned long long)guardExits, (unsigned long long)guardAbsent, (unsigned long long)guardParkedClear);
         fprintf(stderr, "jit: ttbAssigns %llu ttbEvicts %llu ttbEvictedPages %llu ttbChecks %llu\n",
                 (unsigned long long)ttbAssigns, (unsigned long long)ttbEvicts, (unsigned long long)ttbEvictedPages,
                 (unsigned long long)ttbChecks);
@@ -1113,6 +1113,14 @@ struct Env final : public A32::UserCallbacks {
     std::vector<uint32_t> refusedPages;  // pages hintRefused was set on, some since cleared
     std::unordered_map<uintptr_t, std::unique_ptr<uint64_t[]>> hintMasks;
     std::unordered_map<const uint8_t *, std::vector<uint32_t>> hintPages;  // pages given a mask, by host page
+    // A word newly watched on a line already flagged (cpuJitWatchTableWord): the host page's masks take it.
+    void HintWordWatched(const uint8_t *host, uint32_t offset) {
+        if (!hintWords || !hintPages.count(host)) return;
+        const uint64_t bit = uint64_t(1) << ((offset >> 2) & 63);
+        for (uint32_t allowed = 1; allowed < 16; allowed++)
+            if (const auto it = hintMasks.find(uintptr_t(host) | allowed); it != hintMasks.end())
+                it->second[offset >> 8] |= bit;
+    }
     void DropHintWords(const uint8_t *host) {
         const auto it = hintPages.find(host);
         if (it == hintPages.end()) return;
@@ -1288,6 +1296,7 @@ struct Env final : public A32::UserCallbacks {
     std::unique_ptr<uint8_t[], FreeGuard> ttbGuard;
     uint8_t *guardBase = nullptr;  // guard's or ttbGuard's bytes, null without a guard
     uint32_t guardExitPage = ~0u;
+    bool lateCharged = false;  // the last run wrote the late charge log (cpuLateEnterRun)
     std::vector<uint32_t> scratchMoved, scratchFilled, scratchFillMoved;
     // ARM920T Fast blocks: a copy of each 64-byte line of page table words the code pages' walk memos read,
     // with the pages that read it, so a mapping check compares the lines touched since the last one and walks
@@ -1477,10 +1486,10 @@ struct Env final : public A32::UserCallbacks {
         // Fast blocks: the CPU keeps the 64-byte lines by physical page; a store to one drops the page's code.
         if (arm920 && !lineBound && it->second.host) cpuJitNoteArm920Code(cpu, (it->second.pa << 12) | (va & 0xfffu));
         uint8_t *lines = it->second.lines;
-        if (lines && !lines[(va & 0xfffu) >> 6]) {
+        if (lines && !(lines[(va & 0xfffu) >> 6] & 1)) {
             // The flags are the CPU's, so both privilege levels' direct stores to the page
             // have to come back through the callbacks.
-            lines[(va & 0xfffu) >> 6] = 1;
+            lines[(va & 0xfffu) >> 6] |= 1;
             ProtectHost(it->second.host);
             if (other) other->ProtectHost(it->second.host);
         }
@@ -1639,7 +1648,11 @@ struct Env final : public A32::UserCallbacks {
     }
     void CodeWordsPa(uint32_t pa, uint64_t *words) {
         if (const auto it = byPa.find(pa); it != byPa.end()) CodeWords(it->second, true, pa, nullptr, words);
-        // The table words walks read stay watched too, and the slot HLE's routine words.
+        TableWordsPa(pa, words);
+    }
+    // The words but the code's: table words walks read, kept entries' words and the slot HLE's routine words.
+    // Safe in a run (no Dynarmic call).
+    void TableWordsPa(uint32_t pa, uint64_t *words) {
         for (const auto &l : tableLines)
             if (l->pa >> 6 == pa) words[(l->pa & 63) >> 2] |= uint64_t(l->words) << ((l->pa & 3) * 16);
         KeepWordsPa(pa, words);
@@ -2334,6 +2347,24 @@ struct Env final : public A32::UserCallbacks {
         return true;
     }
 
+    // A parked page whose walk reads its park word, still a fault entry under the same TTB, with no live TLB entry
+    // for the page: a walk would fault. Its guard leaves it to the fetch's abort with no walk, so its memo and its
+    // line copy stay as parked (a walk off the copy would dirty the line, and the word's restore would then end the
+    // run for a mapping check), and the store that puts the word back resumes it (ParkedFilled). Runs with late
+    // charges keep the walk: their charges settle at exits, so fewer exits would move their results.
+    bool ParkedStillClear(uint32_t mvaPage, const CodePage &c) {
+        if (lateCharged || !c.parked || c.stale || !c.trackable) return false;
+        const MmuCodeWalkMemo &w = c.parkWalk;
+        if (!w.n || w.n == 0xff || w.tlb || w.ttb != cpuJitTtb(cpu)) return false;
+        for (uint8_t k = 0; k < w.n; k++) {
+            if (w.pa[k] != c.parkPa) continue;
+            uint32_t v;
+            std::memcpy(&v, w.word[k], 4);
+            return !(v & 3) && !cpuJitTlbLive(cpu, mvaPage << 12);
+        }
+        return false;
+    }
+
     // Called after the JIT returns. An absent mapping stays guarded so the guest can fault it in.
     bool RevalidateGuard(uint32_t vaPage, bool room) {
         if (GuardsInstructionLines()) {
@@ -2347,6 +2378,11 @@ struct Env final : public A32::UserCallbacks {
             return true;
         }
         CodePage &c = it->second;
+        if (ParkedStillClear(PageOf(page), c)) {
+            stats.guardAbsent++;
+            stats.guardParkedClear++;
+            return false;
+        }
         uint32_t access;
         const uint32_t pa = CodePa(PageOf(page), c, access);
         if (!c.stale && pa == ~0u) {
@@ -4105,7 +4141,7 @@ struct Env final : public A32::UserCallbacks {
     }
 
     // A store the MMU allowed to a page with a read-only entry (XScale, with the hint): the page's store word mask
-    // when its subpages don't all take stores (cpuJitSubpagedStoreWords). FROND_JIT_NO_HINT_WORDS=1 turns it off.
+    // when its subpages don't all take stores or it has flagged lines (cpuJitSubpagedStoreWords). FROND_JIT_NO_HINT_WORDS=1 turns it off.
     void MapHintWords(uint32_t va) {
         const uint32_t page = Mva(va) >> 12;
         uint8_t *const entry = (*pages)[page];
@@ -4119,8 +4155,7 @@ struct Env final : public A32::UserCallbacks {
         uint32_t allowed = 0;
         if (!cpuJitSubpagedStoreWords(cpu, va, host, mask, &allowed)) {
             stats.hintWordRefusals++;
-            // Every subpage writable (the L1 table page, whose lines are flagged): no mask while the entry and the
-            // domain's rights stay. Other refusals may hang on passing state (a native call) and aren't kept.
+            // Every subpage writable and no line flagged: no mask while the entry and the domain's rights stay. Other refusals may hang on passing state (a native call) and aren't kept.
             if (allowed == 15) {
                 hintRefused[page] = 1;
                 refusedPages.push_back(page);
@@ -6556,6 +6591,14 @@ void jitWriteProtect(FrondJit *j, const uint8_t *host, uint32_t size) {
     });
 }
 
+void jitHintWordWatched(FrondJit *j, uint8_t *hostPage, uint32_t offset) {
+    if (j) jitPrvEach(j, [&](Env &e) { e.HintWordWatched(hostPage, offset); });
+}
+
+void jitTableWatchedWords(FrondJit *j, uint32_t pa, uint64_t *words) {
+    if (j) jitPrvEach(j, [&](Env &e) { e.TableWordsPa(pa >> 12, words); });
+}
+
 void jitWriteProtectPage(FrondJit *j, uint8_t *hostPage) {
     jitPrvEach(j, [&](Env &e) { e.ProtectHost(hostPage); });
 }
@@ -6727,6 +6770,7 @@ static uint32_t jitPrvRun(FrondJit *j, uint32_t *regs, uint32_t &cpsr, uint32_t 
     // Late charges: the run's log records go through the JIT state's pointer.
     uint8_t **const lateSlot = jit.FrondLateLogSlot();
     uint8_t **const latePrevious = e.memoryCost ? cpuLateEnterRun(j->cpu, lateSlot) : nullptr;
+    e.lateCharged = latePrevious != nullptr;
     const HaltReason hr = jit.Run();
     if (latePrevious) cpuLateLeaveRun(j->cpu, lateSlot, latePrevious);
     e.inRun = false;
@@ -6800,10 +6844,11 @@ static uint32_t jitPrvRun(FrondJit *j, uint32_t *regs, uint32_t &cpsr, uint32_t 
         if (__builtin_expect(cpuExitStatsOn, 0)) {
             uint32_t word = 0;
             if (cause == 3) cpuJitFetch(j->cpu, regs[15] & ~3u, &word);
+            else if (cause == 5) word = (j->abort.addr & 0xfff00000u) | j->abort.fsr;
             cpuExitStatsNote(cause, regs[15], word, clocks, cycles);
         }
         // Late charges: every exit but a budget end settles (cpuLateRunExit).
-        if (latePrevious) cpuLateRunExit(j->cpu, cause != 0);
+        if (latePrevious) cpuLateRunExit(j->cpu, cause);
     }
     return clocks;
 }

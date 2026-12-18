@@ -5,6 +5,7 @@
 // The late charge headers come first: CPU_internal.h defines macros that break libc++'s <thread>.
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <mutex>
 #include <thread>
@@ -38,6 +39,7 @@ struct LateCost {
     static constexpr size_t kCommitStep = size_t(1) << 20;  // Windows commits the log in steps as it's written
 #endif
     static constexpr unsigned kSpins = 200000;           // idle polls before the model thread sleeps
+    static constexpr unsigned kAhead = 4;                 // lines the writer is ahead before the model reads
     enum : uint32_t { kAccess = 1, kRun = 2, kEnd = 3, kSync = 4 };
     ArmCpu *cpu = nullptr;
     // Guest thread.
@@ -62,7 +64,62 @@ struct LateCost {
     uint64_t sliceCharges = 0;  // charges made since the last end record: the model's clock runs ahead by them
     uint8_t *page = nullptr;    // per MVA page: 0x80 | cache costs index << 3 | policy, from the guest's records
     uint64_t inlineRecords = 0, guestRecords = 0, wide = 0, charges = 0, unknownPages = 0, skipped = 0;
+    // FROND_EXIT_STATS: where the model thread has read to, after each pass.
+    std::atomic<const uint8_t *> readAt{nullptr};
 };
+
+// FROND_EXIT_STATS: settle waits by reason (exit cause 0-11, 12 slice end, 13 the rest), with log2 buckets of the
+// wait in ns, the log bytes still unread when the settle starts and the bytes since the last settle.
+namespace {
+struct LateWaits {
+    static constexpr unsigned kReasons = 14, kBuckets = 26;
+    uint64_t count[kReasons] = {}, ns[kReasons] = {}, unread[kReasons] = {}, since[kReasons] = {};
+    uint64_t hist[kReasons][kBuckets] = {}, unreadHist[kBuckets] = {};
+    unsigned reason = 13;
+    const uint8_t *last = nullptr;
+};
+LateWaits &cpuPrvLateWaits() {
+    static LateWaits w;
+    return w;
+}
+}  // namespace
+
+void cpuLateWaitsReport(bool reset) {
+    LateWaits &w = cpuPrvLateWaits();
+    if (reset) {
+        const unsigned reason = w.reason;
+        const uint8_t *last = w.last;
+        w = LateWaits();
+        w.reason = reason;
+        w.last = last;
+        return;
+    }
+    static const char *const names[LateWaits::kReasons] = {
+        "budget end", "deadline", "slow path", "interpret", "fault", "data abort", "abort ended",
+        "cold", "revalidated", "privilege", "swi", "stepped", "slice end", "other"};
+    uint64_t all = 0, allNs = 0;
+    for (unsigned i = 0; i < LateWaits::kReasons; i++) {
+        if (!w.count[i]) continue;
+        all += w.count[i];
+        allNs += w.ns[i];
+        fprintf(stderr, "late settles, %s: %llu, wait ns %llu (mean %.0f), unread bytes mean %.0f, bytes since last mean %.0f\n",
+                names[i], (unsigned long long)w.count[i], (unsigned long long)w.ns[i], double(w.ns[i]) / w.count[i],
+                double(w.unread[i]) / w.count[i], double(w.since[i]) / w.count[i]);
+        fprintf(stderr, "late wait hist, %s:", names[i]);
+        for (unsigned b = 0; b < LateWaits::kBuckets; b++)
+            if (w.hist[i][b]) fprintf(stderr, " <%llu:%llu", 1ull << b, (unsigned long long)w.hist[i][b]);
+        fprintf(stderr, "\n");
+    }
+    fprintf(stderr, "late settles: %llu, wait ns %llu\nlate unread bytes hist:", (unsigned long long)all,
+            (unsigned long long)allNs);
+    for (unsigned b = 0; b < LateWaits::kBuckets; b++)
+        if (w.unreadHist[b]) fprintf(stderr, " <%llu:%llu", 1ull << b, (unsigned long long)w.unreadHist[b]);
+    fprintf(stderr, "\n");
+}
+static FORCE_INLINE unsigned cpuPrvLog2Bucket(uint64_t v) {
+    const unsigned b = v ? 64 - unsigned(__builtin_clzll(v)) : 0;
+    return b < LateWaits::kBuckets ? b : LateWaits::kBuckets - 1;
+}
 // A record's first eight bytes, stored after its payload.
 static FORCE_INLINE void cpuPrvLateRecord(uint8_t *c, uint32_t first, uint32_t second) {
     __atomic_store_n(reinterpret_cast<uint64_t *>(c), uint64_t(second) << 32 | first, __ATOMIC_RELEASE);
@@ -640,6 +697,7 @@ static void cpuPrvLateThread(LateCost *L) {
             // Everything up to settleEnd is written.
             p = cpuPrvLateProcess(L, p, L->settleEnd);
             if (L->settleRewind) p = L->base;
+            if (unlikely(cpuExitStatsOn)) L->readAt.store(p, std::memory_order_relaxed);
             const bool stop = L->stop;
             done = seq;
             L->doneSeq.store(done, std::memory_order_release);
@@ -647,12 +705,15 @@ static void cpuPrvLateThread(LateCost *L) {
             spins = 0;
             continue;
         }
-        // The writer is past this cache line once the next one has a record.
-        const uint8_t *const line = reinterpret_cast<const uint8_t *>((reinterpret_cast<uintptr_t>(p) | 63) + 1);
+        // The writer is past the cache lines before one with a record. The model thread waits until it's
+        // kAhead lines on: reading the line the writer is in takes it from the writer's core at every record.
+        const uint8_t *const line =
+            reinterpret_cast<const uint8_t *>((reinterpret_cast<uintptr_t>(p) | 63) + 1 + 64 * (LateCost::kAhead - 1));
         if (cpuPrvLateLoad(line) | cpuPrvLateLoad(line + 8)) {
             // Pairs with the guest thread's release before the record: its changes to the model are seen.
             std::atomic_thread_fence(std::memory_order_acquire);
             p = cpuPrvLateProcess(L, p, line);
+            if (unlikely(cpuExitStatsOn)) L->readAt.store(p, std::memory_order_relaxed);
             spins = 0;
             continue;
         }
@@ -760,6 +821,26 @@ static void cpuPrvLateSync(struct ArmCpu *cpu, uint32_t kind) {
         { std::lock_guard<std::mutex> lock(L->sleepMutex); }
         L->sleepWake.notify_all();
     }
+    if (unlikely(cpuExitStatsOn)) {
+        LateWaits &w = cpuPrvLateWaits();
+        const unsigned r = w.reason;
+        w.reason = 13;
+        const uint8_t *read = L->readAt.load(std::memory_order_relaxed);
+        if (!read || read > c) read = L->base;
+        const uint64_t unread = uint64_t(c - read);
+        const uint8_t *from = w.last && w.last <= c ? w.last : L->base;
+        const auto t0 = std::chrono::steady_clock::now();
+        while (L->doneSeq.load(std::memory_order_acquire) != seq) cpuPrvLateRelax();
+        const uint64_t ns = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now() - t0).count());
+        w.count[r]++;
+        w.ns[r] += ns;
+        w.hist[r][cpuPrvLog2Bucket(ns)]++;
+        w.unread[r] += unread;
+        w.unreadHist[cpuPrvLog2Bucket(unread)]++;
+        w.since[r] += uint64_t(c - from);
+        w.last = rewind ? L->base : c;
+    }
     while (L->doneSeq.load(std::memory_order_acquire) != seq) cpuPrvLateRelax();
     if (rewind) {
         // The model thread has read and zeroed the log up to c.
@@ -832,11 +913,13 @@ void cpuLateLeaveRun(struct ArmCpu *cpu, uint8_t **slot, uint8_t **previous) {
     L->where = previous;
 }
 
-void cpuLateRunExit(struct ArmCpu *cpu, bool settle) {
+void cpuLateRunExit(struct ArmCpu *cpu, unsigned cause) {
+    const bool settle = cause != 0;
     // Interpret exits and the kernel entries behind the others are where device.exe's mixer reads the clock
     // closely enough that a lagging one moves the guest; budget ends are most exits and don't.
     if (!settle || !cpu->lateOn || !cpu->cyclesInProgress || !cpu->costInJitRun) return;
     LateCost *L = cpu->late;
+    if (unlikely(cpuExitStatsOn)) cpuPrvLateWaits().reason = cause < 12 ? cause : 13;
     cpuPrvLateSync(cpu, LateCost::kEnd);
     cpu->jitHint.pending += uint32_t(L->handed);
     L->exitSettles++;
@@ -844,6 +927,7 @@ void cpuLateRunExit(struct ArmCpu *cpu, bool settle) {
 
 void cpuLateSliceEnd(struct ArmCpu *cpu) {
     if (!cpu->lateOn) return;
+    if (unlikely(cpuExitStatsOn)) cpuPrvLateWaits().reason = 12;
     cpuPrvLateToDebt(cpu);
     cpu->late->slices++;
 }
