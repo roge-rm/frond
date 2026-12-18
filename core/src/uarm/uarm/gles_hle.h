@@ -74,6 +74,9 @@ inline void ResolveLocal(uint32_t first, uint32_t end) {
     if (localPending) ResolveLocalSlow(first, end);
 }
 
+// Forgets every context, thread and surface, host ones dropped on the renderer (the 2700G's reset).
+void ResetContexts();
+
 // Recomputes armed and interpreterArmed after the switch or the host contexts change (gles_hle_calls.cpp).
 void UpdateArmed();
 

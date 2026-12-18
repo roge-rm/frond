@@ -147,6 +147,7 @@ struct Ctx {
     uint32_t clearStencil = 0;
     uint32_t unpackAlignment = 4, packAlignment = 4;
     bool viewportSet = false;
+    uint32_t error = 0;  // the first GL error since the last glGetError (not saved)
     // The frame and index of the last state block made for this context, while nothing has changed since.
     uint64_t snapFrame = ~0ull;
     uint32_t snap = 0;
@@ -185,6 +186,7 @@ struct Hle {
     std::unordered_map<uint32_t, std::unique_ptr<Ctx>> contexts;  // guest EGLContext to state, null if guest's
     std::unordered_map<uint32_t, Thread> threads;                 // by the guest thread's TLS block
     std::unordered_map<uint32_t, std::pair<uint32_t, uint32_t>> surfaces;  // guest surface to width, height
+    std::unordered_map<uint32_t, uint32_t> owners;  // guest EGLContext to the process that made it (not saved)
     unsigned creates = 0;  // eglCreateContext calls not yet matched with a context made current
     Frame frame;
     uint64_t frameSerial = 0;
@@ -438,15 +440,18 @@ unsigned TypeBytes(uint32_t type) {
 
 // Reads array elements [first, first + count) as floats, 4 a vertex (missing ones left as they are).
 // normalized: signed types map to [-1, 1] (normals), unsigned byte to [0, 1] (colours).
+// size is 1-4 and stride under 2^31 (SetPointer, ArrayState); a span past the guest's RAM drops the draw.
 bool Fetch(ArmCpu *cpu, const Array &a, uint32_t first, uint32_t count, float *out, bool normalized) {
+    if (a.size < 1 || a.size > 4 || int32_t(a.stride) < 0) return false;
     const unsigned bytes = TypeBytes(a.type);
     const uint32_t stride = a.stride ? a.stride : a.size * bytes;
-    const uint32_t span = (count - 1) * stride + a.size * bytes;
+    const uint64_t span = uint64_t(count - 1) * stride + a.size * bytes;
+    if (span > (64u << 20)) return false;
     hle.scratch.resize(span);
-    if (!ReadBytes(cpu, a.pointer + first * stride, hle.scratch.data(), span)) return false;
+    if (!ReadBytes(cpu, a.pointer + first * stride, hle.scratch.data(), uint32_t(span))) return false;
     const uint8_t *p = hle.scratch.data();
     for (uint32_t v = 0; v < count; v++, p += stride, out += 4) {
-        for (unsigned k = 0; k < a.size && k < 4; k++) {
+        for (unsigned k = 0; k < a.size; k++) {
             float f;
             switch (a.type) {
                 case kByte: {
@@ -568,6 +573,15 @@ void Clear(Ctx &c, Thread &t, uint32_t mask) {
     hle.frame.commands.push_back(std::move(cmd));
 }
 
+// A GL error, kept until glGetError when none is pending.
+void SetError(Ctx &c, uint32_t error) {
+    if (!c.error) c.error = error;
+}
+constexpr uint32_t kInvalidValue = 0x0501;
+
+bool ValidAlignment(uint32_t a) { return a == 1 || a == 2 || a == 4 || a == 8; }
+uint32_t Alignment(uint32_t a) { return ValidAlignment(a) ? a : 4; }
+
 uint32_t Expand(uint32_t v, unsigned bits) { return bits == 8 ? v : (v * 255 + ((1u << bits) - 1) / 2) / ((1u << bits) - 1); }
 
 // Guest pixels in format and type to RGBA8; base is the GL base format the texture environment sees.
@@ -583,12 +597,13 @@ bool Unpack(ArmCpu *cpu, Ctx &c, uint32_t pointer, uint32_t width, uint32_t heig
     }
     rgba.assign(size_t(width) * height * 4, 0);
     if (!pointer) return true;
-    const uint32_t align = c.unpackAlignment ? c.unpackAlignment : 4;
-    const uint32_t row = (width * bytes + align - 1) / align * align;
-    std::vector<uint8_t> raw(size_t(row) * height);
+    const uint64_t align = Alignment(c.unpackAlignment);
+    const uint64_t row = (uint64_t(width) * bytes + align - 1) / align * align;
+    if (row * height > (64u << 20)) return false;
+    std::vector<uint8_t> raw(row * height);
     if (!ReadBytes(cpu, pointer, raw.data(), uint32_t(raw.size()))) return false;
     for (uint32_t y = 0; y < height; y++) {
-        const uint8_t *p = raw.data() + size_t(y) * row;
+        const uint8_t *p = raw.data() + y * row;
         uint8_t *o = rgba.data() + size_t(y) * width * 4;
         for (uint32_t x = 0; x < width; x++, o += 4) {
             uint32_t r = 0, g = 0, b = 0, a = 255;
@@ -649,7 +664,8 @@ void CompressedImage(ArmCpu *cpu, Ctx &c, int32_t level, uint32_t format, uint32
     if (!size || size > (8u << 20) || !ReadBytes(cpu, pointer, raw.data(), size)) return;
     TexObject &t = Bound(c);
     if (format >= 0x8C00 && format <= 0x8C03) {
-        if (level < 0) return;
+        // The guest driver takes only power-of-two sizes; the decoder's twiddling relies on it.
+        if (level < 0 || (width & (width - 1)) || (height & (height - 1))) return SetError(c, kInvalidValue);
         const bool twoBit = format & 1;
         const uint32_t need = std::max(width, twoBit ? 16u : 8u) * std::max(height, 8u) * (twoBit ? 2 : 4) / 8;
         if (size < need) return;
@@ -736,7 +752,11 @@ Array *ClientArray(Ctx &c, uint32_t array) {
     }
 }
 
-void SetPointer(Array &a, uint32_t size, uint32_t type, uint32_t stride, uint32_t pointer) {
+// size from lo to hi components (GL ES 1.0: vertex and texture 2-4, colour 4, normal 3) and stride >= 0, else
+// GL_INVALID_VALUE and the array stays as it was.
+void SetPointer(Ctx &c, Array &a, uint32_t lo, uint32_t hi, uint32_t size, uint32_t type, uint32_t stride,
+                uint32_t pointer) {
+    if (size < lo || size > hi || int32_t(stride) < 0) return SetError(c, kInvalidValue);
     a.size = size;
     a.type = type;
     a.stride = stride;
@@ -862,8 +882,11 @@ bool ReadPixels(ArmCpu *cpu, Ctx &c, const Thread &t, const uint32_t *r) {
     const uint32_t width = r[2], height = r[3], format = Arg(cpu, r, 4), type = Arg(cpu, r, 5), to = Arg(cpu, r, 6);
     const bool rgba = format == kRgba && type == kUnsignedByte, rgb565 = format == kRgb && type == k565;
     if (!width || !height || width > 2048 || height > 2048 || !(rgba || rgb565) || !t.draw) return true;
-    const uint32_t bytes = rgba ? 4 : 2, align = c.packAlignment ? c.packAlignment : 4;
-    const uint32_t row = (width * bytes + align - 1) / align * align, total = row * (height - 1) + width * bytes;
+    const uint32_t bytes = rgba ? 4 : 2;
+    const uint64_t align = Alignment(c.packAlignment);
+    const uint64_t row64 = (uint64_t(width) * bytes + align - 1) / align * align;
+    // Under 17 MB with width and height at most 2048 and the alignment at most 8.
+    const uint32_t row = uint32_t(row64), total = uint32_t(row64 * (height - 1) + width * bytes);
     if (!cpuInspectWritableRamRange(cpu, to, total, false)) return false;
     UseSurface(t.draw);
     Command cmd{};
@@ -966,6 +989,52 @@ void Flush() {
     hle.frameSurface = 0;
 }
 
+// The current guest process (WinCE KData ahSys[SH_CURPROC], what GetCurrentProcessId reads).
+uint32_t ProcessKey(ArmCpu *cpu) { return Read32(cpu, 0xffffc80cu); }
+
+// Forgets a context: its host textures go on the renderer thread, threads it was current on lose it.
+void DropContext(std::unordered_map<uint32_t, std::unique_ptr<Ctx>>::iterator at) {
+    if (at->second && hle.renderer) {
+        for (auto &t : at->second->textures) {
+            if (!t.second.key) continue;
+            Command cmd{};
+            cmd.type = Command::texDelete;
+            cmd.a = t.second.key;
+            hle.frame.commands.push_back(std::move(cmd));
+        }
+        Flush();
+    }
+    for (auto t = hle.threads.begin(); t != hle.threads.end();)
+        t = t->second.context == at->first ? hle.threads.erase(t) : std::next(t);
+    hle.owners.erase(at->first);
+    hle.contexts.erase(at);
+}
+
+void DropSurface(uint32_t surface) {
+    if (hle.surfaces.erase(surface) && hle.renderer) {
+        Flush();
+        hle.renderer->DropSurface(surface);
+    }
+}
+
+// eglTerminate: the process's contexts and the surfaces its threads drew to go, as in the guest's driver.
+// Contexts from a loaded session whose process isn't known yet stay.
+void Terminate(uint32_t process) {
+    std::vector<uint32_t> surfaces;
+    for (auto at = hle.contexts.begin(); at != hle.contexts.end();) {
+        auto owner = hle.owners.find(at->first);
+        if (owner == hle.owners.end() || owner->second != process) {
+            ++at;
+            continue;
+        }
+        for (auto &t : hle.threads)
+            if (t.second.context == at->first && t.second.draw) surfaces.push_back(t.second.draw);
+        DropContext(at++);
+    }
+    for (uint32_t s : surfaces) DropSurface(s);
+    UpdateArmed();
+}
+
 // EGL calls the HLE watches before the guest's code runs them.
 void Egl(ArmCpu *cpu, uint32_t va, const uint32_t *r) {
     switch (va) {
@@ -979,6 +1048,15 @@ void Egl(ArmCpu *cpu, uint32_t va, const uint32_t *r) {
                 break;
             }
             auto at = hle.contexts.find(r[3]);
+            // A handle another process made: that one has gone (or reuses the number), so it's a new context.
+            const uint32_t process = ProcessKey(cpu);
+            auto owner = hle.owners.find(r[3]);
+            if (at != hle.contexts.end() && owner != hle.owners.end() && owner->second != process) {
+                DropContext(at);
+                UpdateArmed();
+                at = hle.contexts.end();
+            }
+            hle.owners[r[3]] = process;
             if (at == hle.contexts.end()) {
                 std::unique_ptr<Ctx> c;
                 if (hle.creates && hle.renderer) {
@@ -1010,26 +1088,12 @@ void Egl(ArmCpu *cpu, uint32_t va, const uint32_t *r) {
         case 0x162e248: {  // eglDestroyContext(dpy, ctx)
             auto at = hle.contexts.find(r[1]);
             if (at == hle.contexts.end()) break;
-            if (at->second) {
-                for (auto &t : at->second->textures) {
-                    if (!t.second.key) continue;
-                    Command cmd{};
-                    cmd.type = Command::texDelete;
-                    cmd.a = t.second.key;
-                    hle.frame.commands.push_back(std::move(cmd));
-                }
-                Flush();
-            }
-            hle.contexts.erase(at);
+            DropContext(at);
             UpdateArmed();
             break;
         }
-        case 0x162ddf8:  // eglDestroySurface(dpy, surface)
-            if (hle.surfaces.erase(r[1]) && hle.renderer) {
-                Flush();
-                hle.renderer->DropSurface(r[1]);
-            }
-            break;
+        case 0x162ddf8: DropSurface(r[1]); break;  // eglDestroySurface(dpy, surface)
+        case 0x162d148: Terminate(ProcessKey(cpu)); break;  // eglTerminate(dpy)
     }
 }
 
@@ -1046,6 +1110,15 @@ void SetLocalMemory(void *owner, LocalWrite write, LocalDirty dirty) {
 }
 
 bool localPending = false;
+
+void ResetContexts() {
+    while (!hle.contexts.empty()) DropContext(hle.contexts.begin());
+    while (!hle.surfaces.empty()) DropSurface(hle.surfaces.begin()->first);
+    hle.threads.clear();
+    hle.owners.clear();
+    hle.creates = 0;
+    UpdateArmed();
+}
 
 void ResolveLocalSlow(uint32_t first, uint32_t end) {
     for (size_t i = 0; i < hle.pending.size();) {
@@ -1110,7 +1183,9 @@ bool Call(ArmCpu *cpu, int index, uint32_t *r, uint32_t, uint64_t *clocks) {
         case 0x1622490: c.clearStencil = r[0]; break;  // glClearStencil
         case 0x16224b0: break;  // glSampleCoveragex
         case 0x16224f8:  // glPixelStorei
-            if (r[0] == kUnpackAlignment) c.unpackAlignment = r[1];
+            if ((r[0] == kUnpackAlignment || r[0] == kPackAlignment) && !ValidAlignment(r[1]))
+                SetError(c, kInvalidValue);
+            else if (r[0] == kUnpackAlignment) c.unpackAlignment = r[1];
             else if (r[0] == kPackAlignment) c.packAlignment = r[1];
             break;
         case 0x1622e0c:  // glScissor
@@ -1206,7 +1281,7 @@ bool Call(ArmCpu *cpu, int index, uint32_t *r, uint32_t, uint64_t *clocks) {
             else if (r[0] == kTexture) c.matrixMode = 2 + c.activeTexture;
             break;
         case 0x1624154: case 0x1624180: break;  // glFinish, glFlush
-        case 0x1624194: result = 0; break;  // glGetError
+        case 0x1624194: result = c.error, c.error = 0; break;  // glGetError
         case 0x1624450: case 0x16247b0:  // glGetIntegerv, glGetString: the guest's answers for now
             hle.passed++;
             return false;
@@ -1400,10 +1475,12 @@ bool Call(ArmCpu *cpu, int index, uint32_t *r, uint32_t, uint64_t *clocks) {
             break;
         }
         case 0x162c2e8: for (unsigned i = 0; i < 3; i++) c.normal[i] = X(r[i]); break;  // glNormal3x
-        case 0x162c320: SetPointer(c.colors, r[0], r[1], r[2], r[3]); break;  // glColorPointer
-        case 0x162c3c4: SetPointer(c.normals, 3, r[0], r[1], r[2]); break;  // glNormalPointer
-        case 0x162c47c: SetPointer(c.tex[c.clientTexture], r[0], r[1], r[2], r[3]); break;  // glTexCoordPointer
-        case 0x162c53c: SetPointer(c.vertex, r[0], r[1], r[2], r[3]); break;  // glVertexPointer
+        case 0x162c320: SetPointer(c, c.colors, 4, 4, r[0], r[1], r[2], r[3]); break;  // glColorPointer
+        case 0x162c3c4: SetPointer(c, c.normals, 3, 3, 3, r[0], r[1], r[2]); break;  // glNormalPointer
+        case 0x162c47c:  // glTexCoordPointer
+            SetPointer(c, c.tex[c.clientTexture], 2, 4, r[0], r[1], r[2], r[3]);
+            break;
+        case 0x162c53c: SetPointer(c, c.vertex, 2, 4, r[0], r[1], r[2], r[3]); break;  // glVertexPointer
         case 0x162c9a4:  // glDrawArrays
             freshTexels = TakeFreshTexels(c);
             DrawArrays(cpu, c, *t, r[0], r[1], r[2]);
@@ -1444,7 +1521,10 @@ template <typename H> void Bools(H &h, bool *p, size_t n) {
     for (size_t i = 0; i < n; i++) h.DoBool(p[i]);
 }
 template <typename H> void Words(H &h, uint32_t *p, size_t n) { h.DoBuffer32(p, n); }
-template <typename H> void ArrayState(H &h, Array &a) { h.DoBool(a.on).Do32(a.size).Do32(a.type).Do32(a.stride).Do32(a.pointer); }
+template <typename H> bool ArrayState(H &h, Array &a) {
+    h.DoBool(a.on).Do32(a.size).Do32(a.type).Do32(a.stride).Do32(a.pointer);
+    return a.size >= 1 && a.size <= 4 && int32_t(a.stride) >= 0;
+}
 
 // Every Ctx field but the textures.
 template <typename H> bool CtxState(H &h, Ctx &c) {
@@ -1460,11 +1540,9 @@ template <typename H> bool CtxState(H &h, Ctx &c) {
     Floats(h, c.color, 4);
     Floats(h, c.normal, 3);
     Floats(h, &c.texcoord[0][0], 8);
-    ArrayState(h, c.vertex);
-    ArrayState(h, c.colors);
-    ArrayState(h, c.normals);
-    ArrayState(h, c.tex[0]);
-    ArrayState(h, c.tex[1]);
+    if (!ArrayState(h, c.vertex) || !ArrayState(h, c.colors) || !ArrayState(h, c.normals) ||
+        !ArrayState(h, c.tex[0]) || !ArrayState(h, c.tex[1]))
+        return false;
     Words(h, c.bound, 2);
     Bools(h, c.texEnabled, 2);
     Words(h, c.envMode, 2);
@@ -1490,7 +1568,7 @@ template <typename H> bool CtxState(H &h, Ctx &c) {
     Floats(h, c.clearColor, 4);
     Floats(h, &c.clearDepth, 1);
     h.Do32(c.clearStencil).Do32(c.unpackAlignment).Do32(c.packAlignment).DoBool(c.viewportSet);
-    return true;
+    return ValidAlignment(c.unpackAlignment) && ValidAlignment(c.packAlignment);
 }
 
 template <typename H> void TexState(H &h, TexObject &t) {
@@ -1628,6 +1706,7 @@ void Load(SavestateLoader<ChunkType> &loader) {
     hle.pending.clear();
     localPending = false;
     hle.contexts.clear();
+    hle.owners.clear();
     hle.threads.clear();
     hle.surfaces.clear();
     hle.creates = 0;

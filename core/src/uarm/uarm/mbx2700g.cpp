@@ -503,6 +503,7 @@ bool Mbx2700g::EnableHostGpu() {
 
 void Mbx2700g::Reset(uint64_t now) {
     gleshle::ResolveLocal(0, ~0u);
+    gleshle::ResetContexts();
     if (gpu) {
         gpu->Read(0, memory.size());
         gpu->Write(0, memory.size());
