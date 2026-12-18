@@ -3,6 +3,7 @@
 // before the guest's own eglSwapBuffers flips it. EGL stays in the guest; its calls are watched on the way in.
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdio>
@@ -188,6 +189,9 @@ struct Hle {
     };
     std::vector<Pending> pending;
     uint64_t resolves = 0, superseded = 0;
+    // Writes by cause: a range (the screen or the CPU), everything (the 2D, 3D and video engines, save, reset);
+    // and how long the emulation thread waited for the host GPU in them.
+    uint64_t rangeWrites = 0, allWrites = 0, rangeWaitNs = 0, allWaitNs = 0;
     void *localOwner = nullptr;
     LocalWrite localWrite = nullptr;
     LocalDirty localDirty = nullptr;
@@ -207,6 +211,11 @@ struct Hle {
                     (unsigned long long)t.runs, t.runNs / 1e6 / runs, t.waitNs / 1e6 / runs,
                     (unsigned long long)t.waits, t.drawNs / 1e6 / runs, t.readNs / 1e6 / reads,
                     (unsigned long long)t.reads, (unsigned long long)resolves, (unsigned long long)superseded);
+            fprintf(stderr,
+                    "gles hle: written for the screen or the CPU %llu (%.3f ms waiting), for the engines, save or "
+                    "reset %llu (%.3f ms waiting)\n",
+                    (unsigned long long)rangeWrites, rangeWaitNs / 1e6, (unsigned long long)allWrites,
+                    allWaitNs / 1e6);
         }
         for (unsigned i = 0; i < kExports; i++)
             if (unknown[i]) fprintf(stderr, "gles hle:   not done %-24s %llu\n", kExportTable[i].name,
@@ -928,7 +937,13 @@ void ResolveLocalSlow(uint32_t first, uint32_t end) {
         }
         Hle::Pending p = std::move(hle.pending[i]);
         hle.pending.erase(hle.pending.begin() + i);
+        const auto start = std::chrono::steady_clock::now();
         hle.renderer->Wait(p.ticket);
+        const uint64_t ns = uint64_t(
+            std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count());
+        const bool all = first == 0 && end == ~0u;
+        (all ? hle.allWrites : hle.rangeWrites)++;
+        (all ? hle.allWaitNs : hle.rangeWaitNs) += ns;
         hle.resolves++;
         const Readback &b = *p.out;
         if (b.packed.empty() || !hle.localWrite) continue;
