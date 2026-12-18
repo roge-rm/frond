@@ -9,9 +9,11 @@
 #include <array>
 #include <climits>
 #include <condition_variable>
+#include <cstring>
 #include <limits>
 #include <map>
 #include <mutex>
+#include <string>
 #include <thread>
 #include <tuple>
 #include <type_traits>
@@ -72,6 +74,7 @@ struct GlNames {
     }
 
     void remove(GLuint guest) { handles.erase(guest); }
+    void replace(GLuint guest, GLuint host) { handles[guest] = host; }
 
     GLuint next = 1;
     std::map<GLuint, GLuint> handles;
@@ -80,6 +83,18 @@ struct GlNames {
 struct GlShareGroup {
     GlNames textures, renderbuffers, programs, shaders;
     std::map<GLuint, std::vector<GLint>> locations;
+    // Attribute bindings per host program, replayed when a program in use links into a fresh one.
+    std::map<GLuint, std::map<std::string, GLuint>> attributes;
+    // Host programs kept in use after a failed relink, with the guest program they still run.
+    // They are already deleted on the host, so GL frees them once nothing uses them.
+    std::map<GLuint, GLuint> retired;
+
+    // A new host program can reuse a freed name.
+    void forget(GLuint host) {
+        locations.erase(host);
+        attributes.erase(host);
+        retired.erase(host);
+    }
 };
 
 struct Context : Object<EGLContext> {
@@ -302,7 +317,7 @@ private:
             case FROND_GPU_glCreateProgram: {
                 if (header.inputBytes || header.outputBytes != 4) return FROND_GPU_BAD_SIZE;
                 const auto program = glCreateProgram();
-                group.locations.erase(program);
+                group.forget(program);
                 const auto id = group.programs.add(program);
                 std::memcpy(output, &id, sizeof(id));
                 return FROND_GPU_OK;
@@ -316,12 +331,51 @@ private:
             case FROND_GPU_glLinkProgram: {
                 if (header.inputBytes != 4 || header.outputBytes) return FROND_GPU_BAD_SIZE;
                 const auto program = group.programs.host(args[0]);
-                glLinkProgram(program);
-                if (program && program != UINT32_MAX) {
-                    GLint linked = GL_FALSE;
-                    glGetProgramiv(program, GL_LINK_STATUS, &linked);
-                    if (linked) group.locations.erase(program);
+                if (!program || program == UINT32_MAX) {
+                    glLinkProgram(program);
+                    return FROND_GPU_OK;
                 }
+                const auto linked = [](GLuint name) {
+                    GLint status = GL_FALSE;
+                    glGetProgramiv(name, GL_LINK_STATUS, &status);
+                    return status == GL_TRUE;
+                };
+                // As in the ES 2 spec and the SGX driver, a failed relink of the program in use leaves its
+                // last executable running and taking uniforms; some host drivers (Mesa) refuse the uniforms.
+                // So a program this context uses links into a fresh host program, which replaces it only
+                // on success. Use by other contexts of the share group is left to the host driver.
+                if (context.currentProgram != program) {
+                    glLinkProgram(program);
+                    if (linked(program)) {
+                        group.locations.erase(program);
+                        // This guest program still runs the executable kept from a failed relink.
+                        const auto old = group.retired.find(context.currentProgram);
+                        if (old != group.retired.end() && old->second == args[0]) {
+                            glUseProgram(program);
+                            context.currentProgram = program;
+                        }
+                    }
+                    return FROND_GPU_OK;
+                }
+                const auto fresh = glCreateProgram();
+                if (!fresh) return FROND_GPU_DRIVER_ERROR;
+                group.forget(fresh);
+                GLint count = 0;
+                glGetProgramiv(program, GL_ATTACHED_SHADERS, &count);
+                std::vector<GLuint> shaders(size_t(std::max(count, 0)));
+                if (count > 0) glGetAttachedShaders(program, count, nullptr, shaders.data());
+                for (const auto shader : shaders) glAttachShader(fresh, shader);
+                const auto attributes = group.attributes[program];
+                for (const auto& [name, index] : attributes) glBindAttribLocation(fresh, index, name.c_str());
+                glLinkProgram(fresh);
+                group.attributes[fresh] = attributes;
+                group.programs.replace(args[0], fresh);
+                // GL frees the old program once no context uses it.
+                glDeleteProgram(program);
+                if (linked(fresh)) {
+                    glUseProgram(fresh);
+                    context.currentProgram = fresh;
+                } else group.retired[program] = args[0];
                 return FROND_GPU_OK;
             }
             case FROND_GPU_glUseProgram: {
@@ -374,7 +428,16 @@ private:
                     cmd.outputBytes != (uniform ? 4 : 0) || input[cmd.inputBytes - 1])
                     return FROND_GPU_BAD_SIZE;
                 const char* text = reinterpret_cast<const char*>(input + offset);
-                if (attrib) glBindAttribLocation(group.programs.host(args[0]), args[1], text);
+                if (attrib) {
+                    const auto program = group.programs.host(args[0]);
+                    glBindAttribLocation(program, args[1], text);
+                    // Only bindings the host took; checked by hand so the guest's GL error stays pending.
+                    GLint limit = 0;
+                    glGetIntegerv(GL_MAX_VERTEX_ATTRIBS, &limit);
+                    if (program && program != UINT32_MAX && args[1] < GLuint(std::max(limit, 0)) &&
+                        std::strncmp(text, "gl_", 3))
+                        group.attributes[program][text] = args[1];
+                }
                 else if (uniform) {
                     const auto program = group.programs.host(args[0]);
                     const GLint host = glGetUniformLocation(program, text);
@@ -427,7 +490,9 @@ private:
                 if (const auto* names = context.binding(args[0])) {
                     GLint value = 0;
                     glGetIntegerv(args[0], &value);
-                    const GLuint guest = names->guest(GLuint(value));
+                    GLuint guest = names->guest(GLuint(value));
+                    const auto old = args[0] == GL_CURRENT_PROGRAM ? group.retired.find(GLuint(value)) : group.retired.end();
+                    if (!guest && old != group.retired.end()) guest = old->second;
                     if (cmd.opcode == FROND_GPU_GL_GET_INT) std::memcpy(output, &guest, sizeof(guest));
                     else {
                         const GLfloat number = guest;
