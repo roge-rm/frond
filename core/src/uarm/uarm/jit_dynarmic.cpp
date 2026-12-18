@@ -1548,7 +1548,11 @@ struct Env final : public A32::UserCallbacks {
     }
     void CodeWordsPa(uint32_t pa, uint64_t *words) {
         if (const auto it = byPa.find(pa); it != byPa.end()) CodeWords(it->second, true, pa, nullptr, words);
-        // The table words walks read stay watched too, and the slot HLE's routine words.
+        TableWordsPa(pa, words);
+    }
+    // The words but the code's: table words walks read, kept entries' words and the slot HLE's routine words.
+    // Safe in a run (no Dynarmic call).
+    void TableWordsPa(uint32_t pa, uint64_t *words) {
         for (const auto &l : tableLines)
             if (l->pa >> 6 == pa) words[(l->pa & 63) >> 2] |= uint64_t(l->words) << ((l->pa & 3) * 16);
         KeepWordsPa(pa, words);
@@ -6008,7 +6012,7 @@ void jitHintWordWatched(FrondJit *j, uint8_t *hostPage, uint32_t offset) {
 }
 
 void jitTableWatchedWords(FrondJit *j, uint32_t pa, uint64_t *words) {
-    if (j) jitPrvEach(j, [&](Env &e) { e.CodeWordsPa(pa >> 12, words); });
+    if (j) jitPrvEach(j, [&](Env &e) { e.TableWordsPa(pa >> 12, words); });
 }
 
 void jitWriteProtectPage(FrondJit *j, uint8_t *hostPage) {
