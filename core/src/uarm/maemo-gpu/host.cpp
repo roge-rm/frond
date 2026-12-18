@@ -303,7 +303,22 @@ private:
                 if (args[0] == UINT32_MAX) args[0] = 0;
                 break;
             case FROND_GPU_glCompileShader: case FROND_GPU_glDeleteShader: rewrite(0, group.shaders); break;
-            case FROND_GPU_glDeleteProgram: rewrite(0, group.programs); break;
+            case FROND_GPU_glDeleteProgram: {
+                if (header.inputBytes != 4 || header.outputBytes) return FROND_GPU_BAD_SIZE;
+                const auto program = group.programs.host(args[0]);
+                glDeleteProgram(program);
+                // Drop what is kept for host programs that are really gone; one still in use lives on.
+                if (!glIsProgram(program)) group.forget(program);
+                for (auto it = group.retired.begin(); it != group.retired.end();) {
+                    if (glIsProgram(it->first)) ++it;
+                    else {
+                        const auto gone = it->first;
+                        ++it;
+                        group.forget(gone);
+                    }
+                }
+                return FROND_GPU_OK;
+            }
             case FROND_GPU_glFramebufferRenderbuffer: rewrite(3, group.renderbuffers); break;
             case FROND_GPU_glFramebufferTexture2D: rewrite(3, group.textures); break;
             case FROND_GPU_glUniform1f: args[0] = uint32_t(context.hostLocation(GLint(args[0]))); break;
@@ -343,8 +358,15 @@ private:
                 // As in the ES 2 spec and the SGX driver, a failed relink of the program in use leaves its
                 // last executable running and taking uniforms; some host drivers (Mesa) refuse the uniforms.
                 // So a program this context uses links into a fresh host program, which replaces it only
-                // on success. Use by other contexts of the share group is left to the host driver.
-                if (context.currentProgram != program) {
+                // on success. If another context of the share group also has it current, it keeps linking
+                // in place so that context picks up the new executable too.
+                const auto usedBy = [&](GLuint name, bool others) {
+                    for (const auto& other : client.contexts)
+                        if (other.id && other.shared == context.shared && (!others || &other != &context) &&
+                            other.currentProgram == name) return true;
+                    return false;
+                };
+                if (context.currentProgram != program || usedBy(program, true)) {
                     glLinkProgram(program);
                     if (linked(program)) {
                         group.locations.erase(program);
@@ -352,7 +374,9 @@ private:
                         const auto old = group.retired.find(context.currentProgram);
                         if (old != group.retired.end() && old->second == args[0]) {
                             glUseProgram(program);
+                            const auto kept = context.currentProgram;
                             context.currentProgram = program;
+                            if (!usedBy(kept, false)) group.forget(kept);
                         }
                     }
                     return FROND_GPU_OK;
