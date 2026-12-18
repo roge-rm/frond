@@ -50,6 +50,8 @@ namespace {
     X(DeleteFramebuffers, PFNGLDELETEFRAMEBUFFERSPROC)                                                             \
     X(BindFramebuffer, PFNGLBINDFRAMEBUFFERPROC)                                                                   \
     X(FramebufferRenderbuffer, PFNGLFRAMEBUFFERRENDERBUFFERPROC)                                                   \
+    X(FramebufferTexture2D, PFNGLFRAMEBUFFERTEXTURE2DPROC)                                                         \
+    X(Uniform4i, PFNGLUNIFORM4IPROC)                                                                               \
     X(GenRenderbuffers, PFNGLGENRENDERBUFFERSPROC)                                                                 \
     X(DeleteRenderbuffers, PFNGLDELETERENDERBUFFERSPROC)                                                           \
     X(BindRenderbuffer, PFNGLBINDRENDERBUFFERPROC)                                                                 \
@@ -219,6 +221,37 @@ void main() {
 }
 )";
 
+// The guest buffer from a surface's colour texture: RGB565 turned by uTurn.x degrees, two pixels to an RGBA8
+// texel (low byte first) so a ReadPixels gives the guest's bytes. uTurn.yz is the GL image's width and height;
+// target row r is buffer row r. Bits are cut as the CPU packing does (5, 6, 5 high bits).
+const char *const kPackVertexShader = R"(
+void main() {
+    vec2 p = vec2(float((gl_VertexID & 1) * 4 - 1), float((gl_VertexID & 2) * 2 - 1));
+    gl_Position = vec4(p, 0.0, 1.0);
+}
+)";
+const char *const kPackFragmentShader = R"(
+precision highp float;
+precision highp int;
+uniform highp sampler2D uImage;
+uniform ivec4 uTurn;
+out vec4 fragColor;
+uint Pixel(int bx, int by) {
+    int w = uTurn.y, h = uTurn.z, x = bx, y = by;
+    if (uTurn.x == 90) { x = w - 1 - by; y = bx; }
+    else if (uTurn.x == 270) { x = by; y = h - 1 - bx; }
+    else if (uTurn.x == 180) { x = w - 1 - bx; y = h - 1 - by; }
+    if (x < 0 || y < 0 || x >= w || y >= h) return 0u;
+    uvec3 v = uvec3(round(texelFetch(uImage, ivec2(x, h - 1 - y), 0).rgb * 255.0));
+    return ((v.r & 0xf8u) << 8) | ((v.g & 0xfcu) << 3) | (v.b >> 3);
+}
+void main() {
+    int bx = int(gl_FragCoord.x) * 2, by = int(gl_FragCoord.y);
+    uint a = Pixel(bx, by), b = Pixel(bx + 1, by);
+    fragColor = vec4(float(a & 255u), float(a >> 8), float(b & 255u), float(b >> 8)) / 255.0;
+}
+)";
+
 class GlesRenderer final : public Renderer {
    public:
     ~GlesRenderer() override {
@@ -281,7 +314,8 @@ class GlesRenderer final : public Renderer {
             auto at = surfaces.find(key);
             if (at == surfaces.end()) return;
             gl.DeleteFramebuffers(1, &at->second.framebuffer);
-            gl.DeleteRenderbuffers(2, at->second.renderbuffers);
+            gl.DeleteRenderbuffers(1, &at->second.depth);
+            gl.DeleteTextures(1, &at->second.color);
             surfaces.erase(at);
             if (current == key) current = 0;
         });
@@ -295,7 +329,7 @@ class GlesRenderer final : public Renderer {
 #undef FROND_DECLARE
     } gl{};
     struct Surface {
-        GLuint framebuffer = 0, renderbuffers[2] = {};
+        GLuint framebuffer = 0, color = 0, depth = 0;  // colour is a texture for the pack pass
         uint32_t width = 0, height = 0;
     };
 
@@ -471,6 +505,7 @@ class GlesRenderer final : public Renderer {
         const char *renderer = reinterpret_cast<const char *>(gl.GetString(GL_RENDERER));
         name = std::string(renderer ? renderer : "?") + " (" + device + ")";
         if (!(programs[0] = Program(false)) || !(programs[1] = Program(true))) return false;
+        if (!getenv("FROND_GLES_HLE_CPU_PACK")) PackProgram();
         GLint align = 256;
         gl.GetIntegerv(GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT, &align);
         blockStride = (sizeof(Block) + align - 1) / align * align;
@@ -507,6 +542,31 @@ class GlesRenderer final : public Renderer {
         }
         return s;
     }
+    // The pack pass's program and empty vertex array; packing falls back to the CPU without them.
+    void PackProgram() {
+        GLuint vs = Shader(GL_VERTEX_SHADER, kPackVertexShader, false);
+        GLuint fs = Shader(GL_FRAGMENT_SHADER, kPackFragmentShader, false);
+        if (!vs || !fs) {
+            fprintf(stderr, "gles hle: no pack pass, packing on the CPU (%s)\n", failure.c_str());
+            failure.clear();
+            return;
+        }
+        GLuint p = gl.CreateProgram();
+        gl.AttachShader(p, vs);
+        gl.AttachShader(p, fs);
+        gl.LinkProgram(p);
+        GLint ok = 0;
+        gl.GetProgramiv(p, GL_LINK_STATUS, &ok);
+        if (!ok) {
+            fprintf(stderr, "gles hle: no pack pass, packing on the CPU (link)\n");
+            return;
+        }
+        gl.UseProgram(p);
+        gl.Uniform1i(gl.GetUniformLocation(p, "uImage"), 0);
+        packTurn = gl.GetUniformLocation(p, "uTurn");
+        gl.GenVertexArrays(1, &packArray);
+        packProgram = p;
+    }
     GLuint Program(bool flat) {
         GLuint vs = Shader(GL_VERTEX_SHADER, kVertexShader, flat), fs = Shader(GL_FRAGMENT_SHADER, kFragmentShader, flat);
         if (!vs || !fs) return 0;
@@ -536,20 +596,26 @@ class GlesRenderer final : public Renderer {
         if (!s.framebuffer || s.width != width || s.height != height) {
             if (s.framebuffer) {
                 gl.DeleteFramebuffers(1, &s.framebuffer);
-                gl.DeleteRenderbuffers(2, s.renderbuffers);
+                gl.DeleteRenderbuffers(1, &s.depth);
+                gl.DeleteTextures(1, &s.color);
             }
             s.width = width;
             s.height = height;
             gl.GenFramebuffers(1, &s.framebuffer);
-            gl.GenRenderbuffers(2, s.renderbuffers);
-            gl.BindRenderbuffer(GL_RENDERBUFFER, s.renderbuffers[0]);
-            gl.RenderbufferStorage(GL_RENDERBUFFER, GL_RGBA8, width, height);
-            gl.BindRenderbuffer(GL_RENDERBUFFER, s.renderbuffers[1]);
+            gl.GenTextures(1, &s.color);
+            gl.ActiveTexture(GL_TEXTURE0);
+            gl.BindTexture(GL_TEXTURE_2D, s.color);
+            gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+            gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+            gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+            gl.BindTexture(GL_TEXTURE_2D, 0);
+            lastRaster = ~0u;
+            gl.GenRenderbuffers(1, &s.depth);
+            gl.BindRenderbuffer(GL_RENDERBUFFER, s.depth);
             gl.RenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, width, height);
             gl.BindFramebuffer(GL_FRAMEBUFFER, s.framebuffer);
-            gl.FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, s.renderbuffers[0]);
-            gl.FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER,
-                                       s.renderbuffers[1]);
+            gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, s.color, 0);
+            gl.FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, s.depth);
             if (gl.CheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
                 fprintf(stderr, "gles hle: surface %ux%u incomplete\n", width, height);
             gl.ClearColor(0, 0, 0, 0);
@@ -720,6 +786,13 @@ class GlesRenderer final : public Renderer {
     // Reads the surface and packs it as the guest's buffer wants it.
     void Read(const Surface &s, Readback &out) {
         const auto start = std::chrono::steady_clock::now();
+        if (packProgram && s.width == out.width && s.height == out.height && !(out.bufferWidth & 1) &&
+            !(out.pitch & 1)) {
+            Pack(s, out);
+            worker_.readNs += Since(start);
+            worker_.reads++;
+            return;
+        }
         readback.resize(size_t(s.width) * s.height);
         gl.ReadPixels(0, 0, s.width, s.height, GL_RGBA, GL_UNSIGNED_BYTE, readback.data());
         const uint32_t width = out.width, height = out.height, rotation = out.rotation, pitch = out.pitch;
@@ -745,6 +818,46 @@ class GlesRenderer final : public Renderer {
         worker_.reads++;
     }
 
+    // The pack pass: draws the guest's buffer bytes into packTarget and reads them straight into out.packed.
+    void Pack(const Surface &s, Readback &out) {
+        const uint32_t w = out.bufferWidth / 2, h = out.bufferHeight;
+        if (!packFramebuffer || packWidth != w || packHeight != h) {
+            if (!packFramebuffer) {
+                gl.GenFramebuffers(1, &packFramebuffer);
+                gl.GenRenderbuffers(1, &packTarget);
+            }
+            gl.BindRenderbuffer(GL_RENDERBUFFER, packTarget);
+            gl.RenderbufferStorage(GL_RENDERBUFFER, GL_RGBA8, w, h);
+            gl.BindFramebuffer(GL_FRAMEBUFFER, packFramebuffer);
+            gl.FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, packTarget);
+            packWidth = w;
+            packHeight = h;
+        }
+        gl.BindFramebuffer(GL_FRAMEBUFFER, packFramebuffer);
+        gl.Viewport(0, 0, w, h);
+        gl.Disable(GL_SCISSOR_TEST);
+        gl.Disable(GL_BLEND);
+        gl.Disable(GL_DEPTH_TEST);
+        gl.Disable(GL_STENCIL_TEST);
+        gl.Disable(GL_CULL_FACE);
+        gl.Disable(GL_POLYGON_OFFSET_FILL);
+        gl.ColorMask(1, 1, 1, 1);
+        gl.UseProgram(packProgram);
+        gl.Uniform4i(packTurn, int(out.rotation), int(out.width), int(out.height), 0);
+        gl.ActiveTexture(GL_TEXTURE0);
+        gl.BindTexture(GL_TEXTURE_2D, s.color);
+        gl.BindVertexArray(packArray);
+        gl.DrawArrays(GL_TRIANGLES, 0, 3);
+        gl.BindVertexArray(vertexArray);
+        out.packed.assign(size_t(out.pitch) * h, 0);
+        gl.PixelStorei(GL_PACK_ROW_LENGTH, out.pitch / 2);
+        gl.ReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, out.packed.data());
+        gl.PixelStorei(GL_PACK_ROW_LENGTH, 0);
+        gl.BindTexture(GL_TEXTURE_2D, 0);
+        gl.BindFramebuffer(GL_FRAMEBUFFER, s.framebuffer);
+        lastRaster = ~0u;
+    }
+
     static constexpr uint64_t kQueued = 2;
     Times times;  // the emulation thread's
     struct {
@@ -760,6 +873,9 @@ class GlesRenderer final : public Renderer {
     std::string failure, name, device;
     PFNEGLGETPROCADDRESSPROC eglGetProc = nullptr;
     GLuint programs[2] = {}, vertexArray = 0, vertexBuffer = 0, uniformBuffer = 0;
+    GLuint packProgram = 0, packArray = 0, packFramebuffer = 0, packTarget = 0;
+    GLint packTurn = -1;
+    uint32_t packWidth = 0, packHeight = 0;
     size_t blockStride = 0;
     std::vector<uint8_t> staging;
     std::vector<uint32_t> readback;
