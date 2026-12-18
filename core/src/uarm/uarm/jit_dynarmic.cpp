@@ -1996,9 +1996,12 @@ struct Env final : public A32::UserCallbacks {
     void Unpark(uint32_t page, CodePage &c, bool resume) {
         c.parked = false;
         if (!resume) return;
+        // Still listed on its lines when nothing walked it since it was parked with its watched walk (GateHidden
+        // parks that way); a check that takes it off a line sets watched apart from the walk.
+        const bool listed = c.walk.walks == c.parkWalk.walks && c.watched == c.walk.walks;
         c.walk = c.parkWalk;
         Resume(page, c);
-        if (watchTables) WatchWalk(page, c);
+        if (watchTables && !listed) WatchWalk(page, c);
     }
 
     // A store of word now over a fault entry at table word at (physical address): each page parked under it whose
@@ -2783,11 +2786,10 @@ struct Env final : public A32::UserCallbacks {
         pages.clear();
         for (uint32_t page : l.pages) {
             CodePage *const c = FindCode(page);
-            if (!c || !c->walk.n || c->walk.n == 0xff) continue;
+            if (!c || !c->walk.n || c->walk.n == 0xff || (c->suspended && !c->noted)) continue;
             int i = c->walk.n - 1;
             while (i >= 0 && c->walk.pa[i] != at) i--;
             if (i < 0) continue;
-            if (c->suspended && !c->noted) continue;
             if (c->suspended || !c->trackable || c->stale || c->rechecking || c->walk.tlb || c->walk.ttb != ttb ||
                 c->watched != c->walk.walks || c->walk.value[i] != copy || page >> 13 != slot ||
                 cpuJitMemoPage(cpu, &c->walk) != c->pa || c->walk.access != c->access) {
