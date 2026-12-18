@@ -2587,7 +2587,9 @@ struct Env final : public A32::UserCallbacks {
             }
             list.clear();
         }
-        writable.clear();
+        // Erased one by one: libc++ clear() walks every bucket, and the table keeps the bucket count of its busiest
+        // moment, while a clear here usually finds a few entries. Same buckets left either way.
+        while (!writable.empty()) writable.erase(writable.begin());
         keepLines.clear();
         keepLineAt.clear();
         keepLineCache.Clear();
