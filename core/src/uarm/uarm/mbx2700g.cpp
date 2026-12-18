@@ -5,6 +5,8 @@
 #include <type_traits>
 #include <utility>
 
+#include "gles_hle.h"
+#include "gles_hle_state.h"
 #include "imx1_graphics_gpu_gles.h"
 #include "mbx2700g_gpu.h"
 #include "savestate/ChunkHelper.h"
@@ -461,12 +463,29 @@ class Mbx2700gVideo {
 };
 
 Mbx2700g::Mbx2700g()
-    : video(std::make_unique<Mbx2700gVideo>()), memory(memoryBytes), frame(width * height) { Reset(0); }
+    : video(std::make_unique<Mbx2700gVideo>()), memory(memoryBytes), frame(width * height) {
+    Reset(0);
+    gleshle::SetLocalMemory(
+        this,
+        [](void* owner, uint32_t pa, const void* data, uint32_t bytes) {
+            return static_cast<Mbx2700g*>(owner)->WriteLocal(pa, data, bytes);
+        },
+        [](void* owner) { static_cast<Mbx2700g*>(owner)->frameDirty = true; });
+}
 
-Mbx2700g::~Mbx2700g() = default;
+Mbx2700g::~Mbx2700g() { gleshle::SetLocalMemory(nullptr, nullptr, nullptr); }
+
+bool Mbx2700g::WriteLocal(uint32_t pa, const void* data, uint32_t bytes) {
+    const uint32_t offset = pa - memoryBase;
+    if (pa < memoryBase || offset > memory.size() || bytes > memory.size() - offset) return false;
+    if (gpu) gpu->Write(offset, offset + bytes);
+    std::memcpy(memory.data() + offset, data, bytes);
+    return true;
+}
 
 bool Mbx2700g::EnableHostGpu() {
     if (gpu) return true;
+    gleshle::ResolveLocal(0, ~0u);
     const char* mode = std::getenv("FROND_X51V_GPU");
     if (!mode || (std::strcmp(mode, "on") && std::strcmp(mode, "diff") && std::strcmp(mode, "1"))) return false;
 
@@ -483,6 +502,8 @@ bool Mbx2700g::EnableHostGpu() {
 }
 
 void Mbx2700g::Reset(uint64_t now) {
+    gleshle::ResolveLocal(0, ~0u);
+    gleshle::ResetContexts();
     if (gpu) {
         gpu->Read(0, memory.size());
         gpu->Write(0, memory.size());
@@ -526,6 +547,7 @@ bool Mbx2700g::AccessSlave(uint32_t offset, uint_fast8_t size, bool write, const
         video->interruptStatus |= 0x400;
         return true;
     }
+    gleshle::ResolveLocal(0, ~0u);
     return drawing.Submit(word, memory.data(), memory.size(), frameDirty, gpu.get());
 }
 
@@ -548,6 +570,7 @@ bool Mbx2700g::AccessVideoFifo(uint32_t address, uint_fast8_t size, bool write, 
     if ((Reg(clockSleep) & 1) || !write || size != 4 || (address & 3)) return false;
     uint32_t word;
     std::memcpy(&word, data, sizeof(word));
+    gleshle::ResolveLocal(0, ~0u);
     return video->Submit(address >= videoResidualBase, word, memory, gpu.get(), frameDirty);
 }
 
@@ -558,6 +581,7 @@ bool Mbx2700g::AccessMemory(uint32_t offset, uint_fast8_t size, bool write, void
         if (!write) std::memset(data, 0xff, size);
         return true;
     }
+    gleshle::ResolveLocal(memoryBase + offset, memoryBase + offset + size);
     if (write) {
         if (gpu) gpu->Write(offset, offset + size);
         std::memcpy(memory.data() + offset, data, size);
@@ -576,6 +600,7 @@ bool Mbx2700g::AccessRegister(uint32_t offset, uint_fast8_t size, bool write, vo
         if (write) {
             uint32_t value;
             std::memcpy(&value, data, 4);
+            gleshle::ResolveLocal(0, ~0u);
             video->interruptStatus |= graphics3d.Write(reg, value, memory.data(), memory.size(), gpu.get(), frameDirty);
         } else {
             const uint32_t value = graphics3d.Read(reg);
@@ -716,6 +741,7 @@ void Mbx2700g::WriteRegister(unsigned offset, uint32_t value, uint64_t now) {
     if ((offset == memoryPower || offset == framePower) && (value & 3) == 3) {
         const size_t first = offset == framePower ? 0 : onDieBytes;
         const size_t end = offset == framePower ? onDieBytes : memory.size();
+        gleshle::ResolveLocal(memoryBase + first, memoryBase + end);
         if (gpu) {
             gpu->Read(first, end);
             gpu->Write(first, end);
@@ -841,7 +867,9 @@ void Mbx2700g::Scanout() {
     if ((address & streamEnabled) && ((surface >> 27) & 15) == 7 && x < panelWidth && y < panelHeight) {
         const auto rows = std::min(panelHeight - y, (surface & 0x7ff) + 1);
         const auto columns = std::min({panelWidth - x, ((surface >> 11) & 0x7ff) + 1, unsigned(pitch / 2)});
-        if (gpu) gpu->Read(base, base + (rows - 1) * pitch + columns * 2);
+        const size_t last = base + (rows - 1) * pitch + columns * 2;
+        gleshle::ResolveLocal(memoryBase + base, memoryBase + last);
+        if (gpu) gpu->Read(base, last);
         for (unsigned row = 0; row < rows; ++row) {
             const size_t source = base + row * pitch;
             const size_t end = source + columns * 2;
@@ -892,6 +920,7 @@ void Mbx2700g::ScanoutVideo(unsigned panelWidth, unsigned panelHeight) {
     if (!planeReady(base, pitch, srcHeight, planar ? srcWidth : packedBytes)) return;
     if (planar && (!planeReady(uBase, uvPitch, (srcHeight + 1) / 2, (srcWidth + 1) / 2) ||
                    !planeReady(vBase, uvPitch, (srcHeight + 1) / 2, (srcWidth + 1) / 2))) return;
+    gleshle::ResolveLocal(0, ~0u);
     if (gpu) {
         gpu->Read(base, base + (srcHeight - 1) * pitch + (planar ? srcWidth : packedBytes));
         if (planar) {
@@ -969,6 +998,7 @@ template <typename T> void Mbx2700g::Save(T& savestate) {
         savestate.NotifyError();
         return;
     }
+    gleshle::ResolveLocal(0, ~0u);
     if constexpr (std::is_same_v<T, Savestate<ChunkType>>) {
         if (gpu) gpu->Read(0, memory.size());
     }
@@ -980,12 +1010,14 @@ template <typename T> void Mbx2700g::Save(T& savestate) {
     video->State(helper, 6);
     if (!graphics3d.State(helper, stateVersion)) savestate.NotifyError();
     drawing.ClipState(helper);
+    gleshle::Save(savestate);
 }
 
 void Mbx2700g::Load(SavestateLoader<ChunkType>& loader) {
     uint32_t version = 0;
     auto* chunk = loader.GetChunkOrFail(ChunkType::mbx2700g, stateVersion, "2700G", version);
     if (!chunk) return;
+    gleshle::ResolveLocal(0, ~0u);
     if (gpu) {
         gpu->Read(0, memory.size());
         gpu->Write(0, memory.size());
@@ -1018,6 +1050,7 @@ void Mbx2700g::Load(SavestateLoader<ChunkType>& loader) {
     if (scanStart > lastSync || !drawing.StateValid() || !video->StateValid()) loader.NotifyError();
     frameDirty = true;
     framePending = false;
+    gleshle::Load(loader);
 }
 
 template void Mbx2700g::Save(Savestate<ChunkType>&);

@@ -37,6 +37,9 @@ SOURCE_CXX =		 					\
 	uarm/mbx2700g_3d.cpp \
 	uarm/mbx2700g_pvrtc.cpp \
 	uarm/mbx2700g.cpp \
+	uarm/gles_hle.cpp \
+	uarm/gles_hle_calls.cpp \
+	uarm/gles_hle_gl.cpp \
 	uarm/x51v_board.cpp \
 	uarm/x51v_boot.cpp \
 	uarm/spitz_pcmcia.cpp \

@@ -5184,6 +5184,7 @@ void MainWindow::launch(const QString& target, QStringList arguments, frondFirmw
         arguments << "--controller-map" << runningPreferences.controllerMap;
     if (frondFirmware::profile(startDevice).board == DeviceBoard5::imx1Zodiac)
         arguments << frondSessions::musicArguments(runningPreferences) << frondSessions::directStickArguments(runningPreferences);
+    if (int(startDevice) == deviceTypeAximX51v) arguments << frondSessions::hostGpu3dArguments(runningPreferences);
     // Nothing is known about this machine yet; the core's answer to battery-state sets it right.
     batteryKnown = batterySupported = false;
     h4350BatteryDoorState.clear();

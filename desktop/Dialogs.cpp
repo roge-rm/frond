@@ -1301,10 +1301,16 @@ MachineSettings::MachineSettings(const frondSessions::Preferences& prefs, bool a
     directStick->setObjectName("directStick");
     directStick->setChecked(prefs.directStick);
     speedLayout->addWidget(directStick);
+    hostGpu3d = new QCheckBox(tr("Host GPU 3D"), speedBox);
+    hostGpu3d->setObjectName("hostGpu3d");
+    hostGpu3d->setChecked(prefs.hostGpu3d);
+    speedLayout->addWidget(hostGpu3d);
     connect(engine, qOverload<int>(&QComboBox::currentIndexChanged), this,
             [this] {
                 directStick->setEnabled(engine->currentData().toBool());
                 directStick->setText(directStick->isEnabled() ? tr("Direct stick") : tr("Direct stick (Needs the Fast engine)"));
+                hostGpu3d->setEnabled(engine->currentData().toBool());
+                hostGpu3d->setText(hostGpu3d->isEnabled() ? tr("Host GPU 3D") : tr("Host GPU 3D (Needs the Fast engine)"));
             });
     {
         // Speed and Engine start at the same x.
@@ -1655,6 +1661,7 @@ frondSessions::Preferences MachineSettings::values() const {
     prefs.jogLandscape = frondSessions::JogLandscape(jogLandscape->currentData().toInt());
     prefs.fastEngine = engine->currentData().toBool() && (device == Device::automatic || frondFirmware::engineChoice(device));
     prefs.directStick = directStick->isChecked();
+    prefs.hostGpu3d = hostGpu3d->isChecked();
     if (contrast->value() != prefs.contrast) prefs.contrastSet = true;
     prefs.contrast = contrast->value();
     frondSessions::setSpeed(&prefs, speed->currentData().toString());
@@ -1948,6 +1955,9 @@ void MachineSettings::setDevice(Device device) {
     directStick->setVisible(device != Device::automatic && frondFirmware::profile(device).board == DeviceBoard5::imx1Zodiac);
     directStick->setEnabled(engine->currentData().toBool());
     directStick->setText(directStick->isEnabled() ? tr("Direct stick") : tr("Direct stick (Needs the Fast engine)"));
+    hostGpu3d->setVisible(device == frondFirmware::aximX51vDevice);
+    hostGpu3d->setEnabled(engine->currentData().toBool());
+    hostGpu3d->setText(hostGpu3d->isEnabled() ? tr("Host GPU 3D") : tr("Host GPU 3D (Needs the Fast engine)"));
     speedGroup->setVisible(true);
     const bool soundSupported = device != Device::automatic && frondFirmware::capabilities(device).sound;
     audio->setEnabled(soundSupported);

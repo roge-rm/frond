@@ -29,6 +29,7 @@
                 "geofoxKeyboard": "",
                 "geofoxRamMib": 16,
                 "headphonesIn": false,
+                "hostGpu3d": true,
                 "jogControls": "hidden",
                 "jogControlsLandscape": "beside",
                 "microphone": false,

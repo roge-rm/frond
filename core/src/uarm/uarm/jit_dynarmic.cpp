@@ -38,6 +38,7 @@
 #include "pxa270_WMMX.h"
 #include "pxa3xx_WMMX.h"
 #include "wince_hle.h"
+#include "gles_hle.h"
 #include "xscale_cost.h"
 #include "dynarmic/frontend/A32/a32_ir_emitter.h"
 #include "dynarmic/interface/A32/a32.h"
@@ -5227,6 +5228,30 @@ struct Env final : public A32::UserCallbacks {
         return true;
     }
 
+    // A GLES HLE export's entry (gles_hle.h, cpuJitPlain left it out of the block): the HLE runs the call and the
+    // run goes on at the return address, its clocks taken from the budget (a late charge past it, then the run
+    // ends). A call it passes on goes to the interpreter step, which runs the guest's instruction.
+    bool GlesHle(uint32_t pc) {
+        const int index = gleshle::EntryAt(cpu, pc, false);
+        if (index < 0) return false;
+        auto &r = jit->Regs();
+        r[15] = pc;
+        uint64_t clocks = 0;
+        if (!gleshle::Call(cpu, index, r.data(), jit->Cpsr(), &clocks)) {
+            gleshle::Pass(pc);
+            return false;
+        }
+        const uint32_t to = r[15];
+        r[15] = to & ~1u;
+        jit->SetCpsr((jit->Cpsr() & ~0x20u) | ((to & 1) << 5));
+        Live();
+        if (live.ticks && clocks) {
+            *live.ticks -= int64_t((clocks << model.shift) | 1);
+            if (*live.ticks <= 0) jit->HaltExecution(kInterpret);
+        }
+        return true;
+    }
+
     // An in-place MSR CPSR that couldn't run in place (psrInterpret set, to its field mask << 1 | 1) has had its
     // tick counted, so it's taken back for the interpreter's. psrValue is the value it would write.
     uint32_t psrInterpret = 0, psrValue = 0;
@@ -5242,6 +5267,7 @@ struct Env final : public A32::UserCallbacks {
         if (arm920 && (pc >> 16) == 0xf000u && !psrInterpret && TrapAbort(pc)) return;
         if (arm920 && wincehle::anyHeadAt(pc) && !psrInterpret && Hle(pc))
             return;
+        if (!psrInterpret && gleshle::Armed() && GlesHle(pc)) return;
         if (psrInterpret) {
             const uint32_t mask = psrInterpret >> 1;
             psrInterpret = 0;

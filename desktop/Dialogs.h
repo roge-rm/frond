@@ -123,6 +123,8 @@ class MachineSettings : public QWidget {
     QComboBox* engine;
     // Zodiac only, used in Fast only.
     QCheckBox* directStick;
+    // X51v only, used in Fast only.
+    QCheckBox* hostGpu3d;
     // 68k devices only.
     QSlider* contrast;
     QComboBox* speed;

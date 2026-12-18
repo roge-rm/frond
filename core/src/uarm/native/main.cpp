@@ -90,6 +90,7 @@ void frondGuestAttentionChanged(int ledColour, bool vibrate, bool lamp);
 #include "device_type5.h"
 #include "x51v_doc_image.h"
 #include "x51v_image.h"
+#include "gles_hle.h"
 #include "treo650_firmware.h"
 #include "radio/MessagingStore.h"
 #include "radio/MmsService.h"
@@ -217,6 +218,7 @@ struct Options {
     bool viewFollowsWindow;  // --view-turn window
     bool disableRumble;      // --no-rumble
     bool directStick;        // --direct-stick
+    bool noHostGpu3d;        // --no-host-gpu-3d
     optional<string> controllerMap;  // --controller-map
     bool headphonesIn;       // --headphones-in
     BatteryPower battery{};  // --battery
@@ -2257,7 +2259,10 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                     return false;
                 }
             }
-            if (!cpuSetFastEngine(fastEngine)) cerr << "the Fast engine isn't built in here, running Exact" << endl;
+            const bool fastRuns = cpuSetFastEngine(fastEngine) && fastEngine;
+            if (fastEngine && !fastRuns) cerr << "the Fast engine isn't built in here, running Exact" << endl;
+            // The X51v's OpenGL ES on the host GPU (gles_hle.h): Fast only, on unless turned off.
+            if (x51v) gleshle::SetMachineSetting(fastRuns && !options.noHostGpu3d);
             soc = (board == DeviceBoard5::paravirtual)
                 ? static_cast<SoC*>(new SocPV(ramSize, nor.data, nor.size, *displayMode, gdbPort))
                 : static_cast<SoC*>(new SocPXA(deviceType, ramSize, nor.data, nor.size,
@@ -4245,6 +4250,11 @@ int main(int argc, char** argv) {
         .default_value(false)
         .implicit_value(true);
 
+    program.add_argument("--no-host-gpu-3d")
+        .help("Dell Axim X51v, Fast engine only: OpenGL ES through the guest's own driver instead of the host GPU")
+        .default_value(false)
+        .implicit_value(true);
+
     program.add_argument("--no-sound", "-q")
         .help("start with audio off")
         .default_value(false)
@@ -4620,6 +4630,7 @@ int main(int argc, char** argv) {
                        .viewFollowsWindow = program.get("--view-turn") == "window",
                        .disableRumble = program.get<bool>("--no-rumble"),
                        .directStick = program.get<bool>("--direct-stick"),
+                       .noHostGpu3d = program.get<bool>("--no-host-gpu-3d"),
                        .controllerMap = program.present("--controller-map"),
                        .headphonesIn = program.get<bool>("--headphones-in"),
                        .anyFirmware = program.get<bool>("--any-firmware")};

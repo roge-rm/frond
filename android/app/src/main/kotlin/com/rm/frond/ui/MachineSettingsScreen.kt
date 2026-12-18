@@ -467,6 +467,7 @@ fun MachineSettingsScreen(model: HomeModel) {
                 if (rows.speed) MachineSpeedRow(draft.device, draft.settings, false) { model.changeMachineSettings(it) }
                 if (rows.engine) MachineEngineRow(draft.settings, false) { model.changeMachineSettings(it) }
                 if (rows.engine && draft.device.zodiac) MachineDirectStickRow(draft.settings, false) { model.changeMachineSettings(it) }
+                if (rows.engine && draft.device.aximX51v) MachineHostGpu3dRow(draft.settings, false) { model.changeMachineSettings(it) }
                 if (draft.device.infrared || draft.device.serialPort || draft.device.bluetooth || draft.device.clieHhe)
                     Header("Connections", Modifier.padding(top = 16.dp))
                 if (syncId != null) TextButton(onClick = { syncOpen = true }) { Text("Sync settings") }

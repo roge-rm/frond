@@ -229,6 +229,15 @@ fun MachineDirectStickRow(settings: MachineSettings, listStyle: Boolean, onChang
     }
 }
 
+// X51v only; the core uses it in Fast only, so it's greyed in Exact.
+@Composable
+fun MachineHostGpu3dRow(settings: MachineSettings, listStyle: Boolean, onChange: (MachineSettings) -> Unit) {
+    MachineSwitchRow("Host GPU 3D", settings.hostGpu3d, listStyle, enabled = settings.engine == Engine.FAST,
+        reason = "Needs the Fast engine") {
+        onChange(settings.copy(hostGpu3d = it))
+    }
+}
+
 // The LCD contrast, 0 to 100. The change is saved when the slider is let go.
 @Composable
 fun MachineContrastRow(settings: MachineSettings, listStyle: Boolean, onChange: (MachineSettings) -> Unit) {
