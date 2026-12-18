@@ -5562,7 +5562,9 @@ static uint32_t jitPrvMaxUnchecked(const ArmCpu* cpu) {
     const char *v = getenv("FROND_JIT_MAX_UNCHECKED");
     if (v && *v) return uint32_t(strtoul(v, nullptr, 10));
     // The Treo uses instruction boundaries to deliver timer interrupts during cold boot.
-    return cpuJitEveryBoundary(cpu) ? 1 : kMaxUnchecked;
+    if (cpuJitEveryBoundary(cpu)) return 1;
+    const uint32_t cap = cpuArm920JitBlockCap(cpu);
+    return cap ? cap : kMaxUnchecked;
 }
 
 // Code cache per JIT, address space reserved up front and used as code is written. The user

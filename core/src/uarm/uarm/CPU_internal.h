@@ -534,6 +534,7 @@ struct ArmCpu {
     uint32_t jitSwiHalt;
     bool jitAccessPcsStartBlocks;  // each access pc starts its block (cpuArm920SetJitAccessPcs)
     bool jitMixedBlockKeys;  // cpuArm920SetJitMixedBlockKeys
+    uint32_t jitBlockCap;  // cpuArm920SetJitBlockCap
     bool jitFcseMva;  // cpuArm920SetJitFcseMva
     bool jitWordHide;  // cpuSetJitWordHide
     bool jitXscaleKernelOps;  // cpuSetJitXscaleKernelOps

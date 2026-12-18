@@ -648,6 +648,10 @@ void cpuArm920SetJitSwiHalt(ArmCpu*, uint32_t returnPc);
 // raw key, for a guest whose blocks bunch up under one PC (WinCE's FCSE slots). Set before cpuArm920SetJit.
 void cpuArm920SetJitMixedBlockKeys(ArmCpu*, bool on);
 bool cpuArm920JitMixedBlockKeys(const ArmCpu*);
+// Fast blocks: at most n instructions a block (0 the default), so a run ends at most n - 1 past its budget and the
+// board's lean path runs fewer instructions up to its next event. Set before cpuArm920SetJit.
+void cpuArm920SetJitBlockCap(ArmCpu*, uint32_t n);
+uint32_t cpuArm920JitBlockCap(const ArmCpu*);
 // Fast blocks keep the data page table and store word masks by MVA below 32 MB (A32 frond_fcse_mva), for a guest that
 // runs its processes under FCSE PIDs (WinCE). Others keep them by VA, with no PID compare. ARM920T: set before
 // cpuArm920SetJit. XScale: set before the guest's first nonzero PID (the JIT's FCSE mode starts there).
