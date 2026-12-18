@@ -12,7 +12,8 @@
 DesktopClient::DesktopClient(QObject* parent) : QObject(parent) {
     deadline.setSingleShot(true);
     connect(&deadline, &QTimer::timeout, this, &DesktopClient::stalled);
-    lostConnection.setSingleShot(true); lostConnection.setInterval(1000);
+    // A crash handler that takes the core dump (systemd-coredump, SteamOS) can hold the exit for seconds.
+    lostConnection.setSingleShot(true); lostConnection.setInterval(5000);
     connect(&lostConnection, &QTimer::timeout, this, [this] {
         if (!expectingExit && running()) emit error(tr("The emulator control connection closed."));
     });
