@@ -14,8 +14,17 @@ struct ArmCpu;
 namespace gleshle {
 
 enum class Mode : uint8_t { off, trace, on };
-extern const Mode mode;  // from FROND_GLES_HLE at start
+// The switch, the one place it's decided: FROND_GLES_HLE at start, SetMode after (for a per-machine setting). It
+// picks where new contexts go; contexts already on the host (made while on, or from a loaded session) stay there.
+extern Mode mode;
 inline Mode ModeNow() { return mode; }
+void SetMode(Mode m);
+// Whether the hooks ask at all: the switch isn't off, or some context is on the host.
+extern bool armed;
+inline bool Armed() { return armed; }
+// The interpreter's hook (CPU_exec.inc, gles_hle_interp.h): on while some context is on the host, so a session
+// with host contexts keeps them in Exact or without the JIT.
+extern bool interpreterArmed;
 
 // The DLL loads at the same address in every process: the low 25 bits of a pc under the FCSE.
 constexpr uint32_t kTextStart = 0x1621000, kTextEnd = 0x163b390;
@@ -59,6 +68,9 @@ void ResolveLocalSlow(uint32_t first, uint32_t end);
 inline void ResolveLocal(uint32_t first, uint32_t end) {
     if (localPending) ResolveLocalSlow(first, end);
 }
+
+// Recomputes armed and interpreterArmed after the switch or the host contexts change (gles_hle_calls.cpp).
+void UpdateArmed();
 
 // Inside the HLE: counts a call for the census (gles_hle.cpp).
 void CountCall(int index, const uint32_t *r);

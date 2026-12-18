@@ -1458,7 +1458,7 @@ bool cpuJitPlain(ArmCpu *cpu, uint32_t pc, uint32_t word, bool thumb) {
     // A code hook's pc goes to the step.
     if (unlikely(cpu->codeHookCount) && cpuPrvCodeHookAt(cpu, pc)) return false;
     // A GLES HLE export's entry (gles_hle.h): the JIT's interpreter fallback hands the call to the HLE.
-    if (unlikely(gleshle::ModeNow() != gleshle::Mode::off) && !thumb && gleshle::InText(pc) &&
+    if (unlikely(gleshle::Armed()) && !thumb && gleshle::InText(pc) &&
         gleshle::EntryAt(cpu, pc, true) >= 0)
         return false;
     // A WinCE slot routine's head: the JIT's interpreter fallback runs the routine natively (Env::Hle).
@@ -1667,7 +1667,7 @@ static void cpuPrvJitInterpretOne(struct ArmCpu *cpu, uint32_t &acc, const Frond
     if (!abort && unlikely(cpu->jitNativePcBreak && cpu->nativePc[0]) && nativeHook(cpu, false)) return;
     const uint32_t pc = cpu->regs[REG_NO_PC];
     // A GLES HLE export's entry reached here (a run ended at it, or the JIT passed it on): the HLE or the guest code.
-    if (!abort && unlikely(gleshle::ModeNow() != gleshle::Mode::off) && !cpu->T && gleshle::InText(pc) &&
+    if (!abort && unlikely(gleshle::Armed()) && !cpu->T && gleshle::InText(pc) &&
         !gleshle::TakePass(pc)) {
         const int index = gleshle::EntryAt(cpu, pc, false);
         uint64_t clocks = 0;

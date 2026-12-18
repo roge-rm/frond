@@ -71,6 +71,7 @@ enum class ChunkType : uint32_t {
     mbx2700g = 0x0390,
     x51vBoard = 0x0391,
     x51vTouch = 0x0392,
+    x51vGlesHle = 0x0393,
     omap1510 = 0x0400,
 
     pvIc = 0x1000,

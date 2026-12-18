@@ -769,6 +769,30 @@ class GlesRenderer final : public Renderer {
                     gl.CopyTexSubImage2D(GL_TEXTURE_2D, c.b, c.c, c.d, c.e[0], c.e[1], c.e[2], c.e[3]);
                     lastRaster = ~0u;
                     break;
+                case Command::readTexture: {
+                    if (!c.out) break;
+                    c.out->assign(size_t(c.c) * c.d * 4, 0);
+                    auto at = textures.find(c.a);
+                    if (at == textures.end()) break;
+                    if (!readFramebuffer) gl.GenFramebuffers(1, &readFramebuffer);
+                    gl.BindFramebuffer(GL_FRAMEBUFFER, readFramebuffer);
+                    gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, at->second, int(c.b));
+                    if (gl.CheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE)
+                        gl.ReadPixels(0, 0, int(c.c), int(c.d), GL_RGBA, GL_UNSIGNED_BYTE, c.out->data());
+                    gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0);
+                    gl.BindFramebuffer(GL_FRAMEBUFFER, current ? surfaces[current].framebuffer : 0);
+                    break;
+                }
+                case Command::surfaceImage: {
+                    BindSurface(c.a, c.b, c.c);
+                    if (c.data.size() < size_t(c.b) * c.c * 4) break;
+                    gl.ActiveTexture(GL_TEXTURE0);
+                    gl.BindTexture(GL_TEXTURE_2D, surfaces[c.a].color);
+                    gl.TexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, int(c.b), int(c.c), GL_RGBA, GL_UNSIGNED_BYTE, c.data.data());
+                    gl.BindTexture(GL_TEXTURE_2D, 0);
+                    lastRaster = ~0u;
+                    break;
+                }
                 case Command::readPixels:
                     if (!c.out) break;
                     c.out->assign(size_t(c.e[2]) * c.e[3] * 4, 0);
@@ -893,7 +917,7 @@ class GlesRenderer final : public Renderer {
     std::string failure, name, device;
     PFNEGLGETPROCADDRESSPROC eglGetProc = nullptr;
     GLuint programs[2] = {}, vertexArray = 0, vertexBuffer = 0, uniformBuffer = 0;
-    GLuint packProgram = 0, packArray = 0, packFramebuffer = 0, packTarget = 0;
+    GLuint packProgram = 0, packArray = 0, packFramebuffer = 0, packTarget = 0, readFramebuffer = 0;
     GLint packTurn = -1;
     uint32_t packWidth = 0, packHeight = 0;
     size_t blockStride = 0, uniformCapacity = 0;

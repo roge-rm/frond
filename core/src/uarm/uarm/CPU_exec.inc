@@ -3,6 +3,7 @@
 // The interpreter: instruction handlers, decoders and cycle loops. Each CPU_exec_*.cpp includes this and
 // instantiates it for its own kinds, so each kind's handlers build in their own file.
 #include "CPU_internal.h"
+#include "gles_hle_interp.h"
 
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-function"
@@ -2868,7 +2869,7 @@ ATTR_EMCC_NOINLINE static uint32_t cpuCycleLine(struct ArmCpu *cpu, uint32_t cyc
                     acc += cpuPrvSlotCharge<strongArm>(cpu, ic->lastCost);
                     cycleAcc = acc;
                     cpu->regs[REG_NO_PC] = pc + size;
-                    cpuPrvDecompressExecFn(decoded)(cpu, instr);
+                    if (!glesHleInterpret(cpu, acc, cycleAcc)) cpuPrvDecompressExecFn(decoded)(cpu, instr);
                     cpuPrvTakeCharge(cpu, acc, cycleAcc);
                     if (cpu->slowPath) break;
                     continue;
@@ -2888,7 +2889,7 @@ ATTR_EMCC_NOINLINE static uint32_t cpuCycleLine(struct ArmCpu *cpu, uint32_t cyc
             acc += cpuPrvSlotCharge<strongArm>(cpu, ic->lastCost) - 1;
             cycleAcc = acc;
             cpu->regs[REG_NO_PC] = pc + size;
-            cpuPrvDecompressExecFn(decoded)(cpu, instr);
+            if (!glesHleInterpret(cpu, acc, cycleAcc)) cpuPrvDecompressExecFn(decoded)(cpu, instr);
             cpuPrvTakeCharge(cpu, acc, cycleAcc);
             if (cpu->slowPath) break;
             continue;
@@ -2902,7 +2903,7 @@ ATTR_EMCC_NOINLINE static uint32_t cpuCycleLine(struct ArmCpu *cpu, uint32_t cyc
             acc += cpuPrvSlotCharge<strongArm>(cpu, line->cost[offset >> 1]);
             cycleAcc = acc;
             cpu->regs[REG_NO_PC] = pc + size;
-            cpuPrvDecompressExecFn(int32_t(cached) >> DECODED_BITS_SHIFT)(cpu, instr);
+            if (!glesHleInterpret(cpu, acc, cycleAcc)) cpuPrvDecompressExecFn(int32_t(cached) >> DECODED_BITS_SHIFT)(cpu, instr);
             cpuPrvTakeCharge(cpu, acc, cycleAcc);
             if (cpu->slowPath) return acc;
 
@@ -3064,7 +3065,7 @@ ATTR_EMCC_NOINLINE static uint32_t cpuCycleArm(struct ArmCpu *cpu, uint32_t cycl
 
         cpu->regs[REG_NO_PC] += 4;
 
-        cpuPrvDecompressExecFn(decoded)(cpu, instr);
+        if (!glesHleInterpret(cpu, acc, cycleAcc)) cpuPrvDecompressExecFn(decoded)(cpu, instr);
 
         cpuPrvTakeCharge(cpu, acc, cycleAcc);
         if constexpr (debug) {

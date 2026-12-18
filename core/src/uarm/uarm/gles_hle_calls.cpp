@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <type_traits>
 #include <unordered_map>
 #include <vector>
 
@@ -17,6 +18,11 @@
 #include "gles_hle.h"
 #include "gles_hle_charges.h"
 #include "gles_hle_gl.h"
+#include "gles_hle_state.h"
+#include "savestate/ChunkHelper.h"
+#include "savestate/Savestate.h"
+#include "savestate/SavestateLoader.h"
+#include "savestate/SavestateProbe.h"
 #include "mbx2700g_pvrtc.h"
 
 namespace gleshle {
@@ -201,7 +207,7 @@ struct Hle {
     LocalDirty localDirty = nullptr;
     uint64_t handled = 0, passed = 0, charged = 0, unknown[kExports] = {};
     ~Hle() {
-        if (mode != Mode::on) return;
+        if (mode != Mode::on && !handled) return;
         fprintf(stderr, "gles hle: on, %llu calls on the host charged %llu clocks, %llu passed on, renderer %s\n",
                 (unsigned long long)handled, (unsigned long long)charged, (unsigned long long)passed,
                 renderer ? renderer->Name().c_str() : "none");
@@ -230,6 +236,19 @@ struct Hle {
         (void)renderer.release();
     }
 } hle;
+
+unsigned hostContexts = 0;  // contexts on the host
+
+}  // namespace
+
+void UpdateArmed() {
+    hostContexts = 0;
+    for (auto &c : hle.contexts) hostContexts += c.second != nullptr;
+    armed = mode != Mode::off || hostContexts;
+    interpreterArmed = hostContexts != 0;
+}
+
+namespace {
 
 uint32_t Read32(ArmCpu *cpu, uint32_t va) {
     uint32_t v = 0;
@@ -951,7 +970,7 @@ void Flush() {
 void Egl(ArmCpu *cpu, uint32_t va, const uint32_t *r) {
     switch (va) {
         case 0x162e0a0:  // eglCreateContext(dpy, config, share, attribs)
-            if (EnsureRenderer()) hle.creates++;
+            if (mode == Mode::on && EnsureRenderer()) hle.creates++;
             break;
         case 0x162e328: {  // eglMakeCurrent(dpy, draw, read, ctx)
             const uint32_t key = ThreadKey(cpu);
@@ -966,7 +985,9 @@ void Egl(ArmCpu *cpu, uint32_t va, const uint32_t *r) {
                     hle.creates--;
                     c = std::make_unique<Ctx>();
                 }
+                const bool host = bool(c);
                 at = hle.contexts.emplace(r[3], std::move(c)).first;
+                if (host) UpdateArmed();
             }
             hle.threads[key] = Thread{r[3], r[1]};
             if (!at->second || !r[1]) break;
@@ -1000,6 +1021,7 @@ void Egl(ArmCpu *cpu, uint32_t va, const uint32_t *r) {
                 Flush();
             }
             hle.contexts.erase(at);
+            UpdateArmed();
             break;
         }
         case 0x162ddf8:  // eglDestroySurface(dpy, surface)
@@ -1057,7 +1079,7 @@ bool Call(ArmCpu *cpu, int index, uint32_t *r, uint32_t, uint64_t *clocks) {
         fprintf(stderr, "gles hle: %s %08x %08x %08x %08x | %08x %08x %08x %08x %08x\n", kExportTable[index].name, r[0],
                 r[1], r[2], r[3], Read32(cpu, r[13]), Read32(cpu, r[13] + 4), Read32(cpu, r[13] + 8),
                 Read32(cpu, r[13] + 12), Read32(cpu, r[13] + 16));
-    if (mode != Mode::on) return false;
+    if (mode == Mode::trace || !(mode == Mode::on || hostContexts)) return false;
     const uint32_t va = kExportTable[index].va;
     if (va >= 0x162cf80 && va <= 0x162e914) {
         Egl(cpu, va, r);
@@ -1407,6 +1429,287 @@ bool Call(ArmCpu *cpu, int index, uint32_t *r, uint32_t, uint64_t *clocks) {
     r[0] = result;
     r[15] = r[14];
     return true;
+}
+
+// Sessions (gles_hle_state.h).
+namespace {
+
+constexpr uint32_t kStateVersion = 1;
+static_assert(sizeof(Matrix) == 64 && sizeof(Light) == 100 && sizeof(Raster) % 4 == 0, "state layout");
+
+template <typename H> constexpr bool kLoading = std::is_same_v<H, LoadChunkHelper<Chunk>>;
+
+template <typename H> void Floats(H &h, float *p, size_t n) { h.DoBuffer32(reinterpret_cast<uint32_t *>(p), n); }
+template <typename H> void Bools(H &h, bool *p, size_t n) {
+    for (size_t i = 0; i < n; i++) h.DoBool(p[i]);
+}
+template <typename H> void Words(H &h, uint32_t *p, size_t n) { h.DoBuffer32(p, n); }
+template <typename H> void ArrayState(H &h, Array &a) { h.DoBool(a.on).Do32(a.size).Do32(a.type).Do32(a.stride).Do32(a.pointer); }
+
+// Every Ctx field but the textures.
+template <typename H> bool CtxState(H &h, Ctx &c) {
+    for (auto &stack : c.stacks) {
+        uint32_t depth = uint32_t(stack.size());
+        h.Do32(depth);
+        if (!depth || depth > 64) return false;
+        if constexpr (kLoading<H>) stack.resize(depth);
+        for (Matrix &m : stack) Floats(h, m.m, 16);
+    }
+    h.Do32(c.matrixMode).Do32(c.activeTexture).Do32(c.clientTexture);
+    if (c.matrixMode > 3 || c.activeTexture > 1 || c.clientTexture > 1) return false;
+    Floats(h, c.color, 4);
+    Floats(h, c.normal, 3);
+    Floats(h, &c.texcoord[0][0], 8);
+    ArrayState(h, c.vertex);
+    ArrayState(h, c.colors);
+    ArrayState(h, c.normals);
+    ArrayState(h, c.tex[0]);
+    ArrayState(h, c.tex[1]);
+    Words(h, c.bound, 2);
+    Bools(h, c.texEnabled, 2);
+    Words(h, c.envMode, 2);
+    Floats(h, &c.envColor[0][0], 8);
+    h.DoBool(c.lighting).DoBool(c.colorMaterial).DoBool(c.normalize).DoBool(c.fog).DoBool(c.alphaTest);
+    Bools(h, c.lightOn, 8);
+    for (Light &l : c.lights) Floats(h, reinterpret_cast<float *>(&l), sizeof(Light) / 4);
+    Floats(h, c.matAmbient, 4);
+    Floats(h, c.matDiffuse, 4);
+    Floats(h, c.matSpecular, 4);
+    Floats(h, c.matEmission, 4);
+    Floats(h, &c.shininess, 1);
+    Floats(h, c.modelAmbient, 4);
+    h.Do32(c.fogMode);
+    Floats(h, &c.fogDensity, 1);
+    Floats(h, &c.fogStart, 1);
+    Floats(h, &c.fogEnd, 1);
+    Floats(h, c.fogColor, 4);
+    h.Do32(c.alphaFunc);
+    Floats(h, &c.alphaRef, 1);
+    Floats(h, &c.pointSize, 1);
+    h.DoBuffer32(reinterpret_cast<uint32_t *>(&c.raster), sizeof(Raster) / 4);
+    Floats(h, c.clearColor, 4);
+    Floats(h, &c.clearDepth, 1);
+    h.Do32(c.clearStencil).Do32(c.unpackAlignment).Do32(c.packAlignment).DoBool(c.viewportSet);
+    return true;
+}
+
+template <typename H> void TexState(H &h, TexObject &t) {
+    h.Do32(t.key).Do32(t.minFilter).Do32(t.magFilter).Do32(t.wrapS).Do32(t.wrapT);
+    Words(h, t.width, 12);
+    Words(h, t.height, 12);
+    h.Do16(t.levels).Do32(t.base).Do64(t.freshTexels);
+}
+
+bool LevelSized(const TexObject &t, unsigned level) {
+    return t.key && (t.levels & (1u << level)) && t.width[level] && t.height[level] && t.width[level] <= 2048 &&
+           t.height[level] <= 2048;
+}
+
+using Pixels = std::shared_ptr<std::vector<uint8_t>>;
+
+}  // namespace
+
+template <typename T> void Save(T &savestate) {
+    constexpr bool probe = !std::is_same_v<T, Savestate<ChunkType>>;
+    auto *chunk = savestate.GetChunk(ChunkType::x51vGlesHle, kStateVersion);
+    if (!chunk) {
+        savestate.NotifyError();
+        return;
+    }
+    SaveChunkHelper helper(*chunk);
+    // The texture levels and surface colours, read back from the host in the order they're written below.
+    std::vector<Pixels> pixels;
+    if (!probe && hle.renderer) {
+        Flush();
+        for (auto &c : hle.contexts) {
+            if (!c.second) continue;
+            for (auto &t : c.second->textures)
+                for (unsigned l = 0; l < 12; l++) {
+                    if (!LevelSized(t.second, l)) continue;
+                    Command cmd{};
+                    cmd.type = Command::readTexture;
+                    cmd.a = t.second.key;
+                    cmd.b = l;
+                    cmd.c = t.second.width[l];
+                    cmd.d = t.second.height[l];
+                    cmd.out = std::make_shared<std::vector<uint8_t>>();
+                    pixels.push_back(cmd.out);
+                    hle.frame.commands.push_back(std::move(cmd));
+                }
+        }
+        for (auto &s : hle.surfaces) {
+            Command cmd{};
+            cmd.type = Command::surface;
+            cmd.a = s.first;
+            cmd.b = s.second.first;
+            cmd.c = s.second.second;
+            hle.frame.commands.push_back(std::move(cmd));
+            Command read{};
+            read.type = Command::readPixels;
+            read.e[2] = int32_t(s.second.first);
+            read.e[3] = int32_t(s.second.second);
+            read.out = std::make_shared<std::vector<uint8_t>>();
+            pixels.push_back(read.out);
+            hle.frame.commands.push_back(std::move(read));
+        }
+        hle.renderer->Wait(hle.renderer->Run(hle.frame, 0, nullptr));
+        hle.frameSerial++;
+        hle.frameSurface = 0;
+    }
+    size_t next = 0;
+    // In the probe pass only the sizes count.
+    const auto put = [&](size_t bytes) {
+        if (!probe && next < pixels.size() && pixels[next]->size() == bytes) {
+            helper.DoBuffer(pixels[next]->data(), bytes);
+        } else {
+            hle.scratch.assign(bytes, 0);
+            helper.DoBuffer(hle.scratch.data(), bytes);
+        }
+        next++;
+    };
+    const bool host = bool(hle.renderer);
+    uint32_t count = uint32_t(hle.contexts.size());
+    helper.DoBool(host).Do32(count);
+    for (auto &c : hle.contexts) {
+        uint32_t key = c.first;
+        const bool owned = host && c.second;
+        helper.Do32(key).DoBool(owned);
+        if (!owned) continue;
+        CtxState(helper, *c.second);
+        uint32_t textures = uint32_t(c.second->textures.size());
+        helper.Do32(textures);
+        for (auto &t : c.second->textures) {
+            uint32_t name = t.first;
+            helper.Do32(name);
+            TexState(helper, t.second);
+            for (unsigned l = 0; l < 12; l++)
+                if (LevelSized(t.second, l)) put(size_t(t.second.width[l]) * t.second.height[l] * 4);
+        }
+    }
+    count = uint32_t(hle.threads.size());
+    helper.Do32(count);
+    for (auto &t : hle.threads) {
+        uint32_t key = t.first;
+        helper.Do32(key).Do32(t.second.context).Do32(t.second.draw);
+    }
+    count = uint32_t(hle.surfaces.size());
+    helper.Do32(count);
+    for (auto &s : hle.surfaces) {
+        uint32_t key = s.first;
+        helper.Do32(key).Do32(s.second.first).Do32(s.second.second);
+        if (host) put(size_t(s.second.first) * s.second.second * 4);
+    }
+    helper.Do32(hle.creates).Do32(hle.nextTexture);
+}
+
+template void Save(Savestate<ChunkType> &);
+template void Save(SavestateProbe<ChunkType> &);
+
+void Load(SavestateLoader<ChunkType> &loader) {
+    // What the host had: its textures and surfaces go, queued frames were written by the 2700G's load.
+    if (hle.renderer) {
+        for (auto &c : hle.contexts) {
+            if (!c.second) continue;
+            for (auto &t : c.second->textures) {
+                if (!t.second.key) continue;
+                Command cmd{};
+                cmd.type = Command::texDelete;
+                cmd.a = t.second.key;
+                hle.frame.commands.push_back(std::move(cmd));
+            }
+        }
+        Flush();
+        hle.frame.clear();
+        for (auto &s : hle.surfaces) hle.renderer->DropSurface(s.first);
+    }
+    hle.frame.clear();
+    hle.frameSerial++;
+    hle.frameSurface = 0;
+    hle.pending.clear();
+    localPending = false;
+    hle.contexts.clear();
+    hle.threads.clear();
+    hle.surfaces.clear();
+    hle.creates = 0;
+    const auto done = [] { UpdateArmed(); };
+    if (!loader.HasChunk(ChunkType::x51vGlesHle)) return done();
+    uint32_t version = 0;
+    auto *chunk = loader.GetChunk(ChunkType::x51vGlesHle, kStateVersion, "GLES HLE", version);
+    if (!chunk) return done();
+    LoadChunkHelper helper(*chunk);
+    bool host = false;
+    uint32_t count = 0;
+    helper.DoBool(host).Do32(count);
+    if (count > 4096) return loader.NotifyError();
+    // Contexts on the host need the renderer; without one they go to the guest's driver, which never saw them.
+    const bool restore = host && EnsureRenderer();
+    if (host && !restore) fprintf(stderr, "gles hle: no host renderer for the session's contexts\n");
+    std::vector<uint8_t> data;
+    for (uint32_t i = 0; i < count; i++) {
+        uint32_t key = 0;
+        bool owned = false;
+        helper.Do32(key).DoBool(owned);
+        std::unique_ptr<Ctx> c;
+        if (owned) {
+            c = std::make_unique<Ctx>();
+            if (!CtxState(helper, *c)) return loader.NotifyError();
+            uint32_t textures = 0;
+            helper.Do32(textures);
+            if (textures > 65536) return loader.NotifyError();
+            for (uint32_t k = 0; k < textures; k++) {
+                uint32_t name = 0;
+                helper.Do32(name);
+                TexObject &t = c->textures[name];
+                TexState(helper, t);
+                t.paramsDirty = true;
+                for (unsigned l = 0; l < 12; l++) {
+                    if (!LevelSized(t, l)) continue;
+                    data.resize(size_t(t.width[l]) * t.height[l] * 4);
+                    helper.DoBuffer(data.data(), data.size());
+                    if (!restore) continue;
+                    Command cmd{};
+                    cmd.type = Command::texImage;
+                    cmd.a = t.key;
+                    cmd.b = l;
+                    cmd.c = t.width[l];
+                    cmd.d = t.height[l];
+                    cmd.data = data;
+                    hle.frame.commands.push_back(std::move(cmd));
+                }
+            }
+        }
+        hle.contexts.emplace(key, restore ? std::move(c) : nullptr);
+    }
+    helper.Do32(count);
+    if (count > 4096) return loader.NotifyError();
+    for (uint32_t i = 0; i < count; i++) {
+        uint32_t key = 0;
+        Thread t;
+        helper.Do32(key).Do32(t.context).Do32(t.draw);
+        hle.threads[key] = t;
+    }
+    helper.Do32(count);
+    if (count > 4096) return loader.NotifyError();
+    for (uint32_t i = 0; i < count; i++) {
+        uint32_t key = 0, width = 0, height = 0;
+        helper.Do32(key).Do32(width).Do32(height);
+        if (!width || !height || width > 2048 || height > 2048) return loader.NotifyError();
+        hle.surfaces[key] = {width, height};
+        if (!host) continue;
+        Command cmd{};
+        cmd.type = Command::surfaceImage;
+        cmd.a = key;
+        cmd.b = width;
+        cmd.c = height;
+        cmd.data.resize(size_t(width) * height * 4);
+        helper.DoBuffer(cmd.data.data(), cmd.data.size());
+        if (restore) hle.frame.commands.push_back(std::move(cmd));
+    }
+    helper.Do32(hle.creates).Do32(hle.nextTexture);
+    if (!restore) hle.creates = 0;
+    if (restore) Flush();
+    hle.frame.clear();
+    done();
 }
 
 }  // namespace gleshle

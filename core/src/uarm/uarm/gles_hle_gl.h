@@ -71,7 +71,8 @@ struct Raster {
 
 struct Command {
     enum Type : uint8_t {
-        surface, clear, draw, texImage, texSubImage, texParams, texDelete, copyTexImage, copyTexSubImage, readPixels
+        surface, clear, draw, texImage, texSubImage, texParams, texDelete, copyTexImage, copyTexSubImage, readPixels,
+        readTexture, surfaceImage
     } type;
     uint32_t a = 0, b = 0, c = 0, d = 0;  // per type, below
     uint32_t state = 0;  // the Block and Raster index for clear and draw
@@ -80,7 +81,8 @@ struct Command {
     // texSubImage: as texImage plus x, y in e[0-1]. texParams: a key, b min, c mag, d wrap s, e[0] wrap t,
     // e[1] the highest level. texDelete: a key. copyTexImage: a key, b level, x y w h in e[0-3]. copyTexSubImage: as
     // copyTexImage plus the offset in the texture in c, d. readPixels: x y w h in e[0-3], RGBA8 rows bottom first
-    // into out.
+    // into out. readTexture: a key, b level, c width, d height, RGBA8 rows bottom first into out. surfaceImage: as
+    // surface, its colour from data (RGBA8 rows bottom first), depth and stencil cleared.
     float f[5] = {};
     int32_t e[4] = {};
     std::vector<uint8_t> data;

@@ -206,7 +206,14 @@ bool PageMatches(ArmCpu *cpu, uint32_t pageMva, const Page &p) {
 
 }  // namespace
 
-const Mode mode = ReadMode();
+Mode mode = ReadMode();
+bool armed = mode != Mode::off;
+bool interpreterArmed = false;
+
+void SetMode(Mode m) {
+    mode = m;
+    UpdateArmed();
+}
 
 int ExportAt(uint32_t va) {
     va &= 0x01ffffffu;
@@ -216,7 +223,7 @@ int ExportAt(uint32_t va) {
 }
 
 int EntryAt(ArmCpu *cpu, uint32_t pc, bool compile) {
-    if (mode == Mode::off || cpu->delayProfile != CpuDelayProfile::x51v || !InText(pc) || (pc & 3)) return -1;
+    if (!armed || cpu->delayProfile != CpuDelayProfile::x51v || !InText(pc) || (pc & 3)) return -1;
     const int index = ExportAt(pc);
     if (index < 0) return -1;
     const unsigned page = ((pc & 0x01ffffffu) - kTextStart) >> 12;

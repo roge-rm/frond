@@ -4650,7 +4650,7 @@ struct Env final : public A32::UserCallbacks {
              pc == wincehle::rx1950::kAbortHead) &&
             !psrInterpret && Hle(pc))
             return;
-        if (!psrInterpret && gleshle::ModeNow() != gleshle::Mode::off && GlesHle(pc)) return;
+        if (!psrInterpret && gleshle::Armed() && GlesHle(pc)) return;
         if (psrInterpret) {
             const uint32_t mask = psrInterpret >> 1;
             psrInterpret = 0;

@@ -6,6 +6,7 @@
 #include <utility>
 
 #include "gles_hle.h"
+#include "gles_hle_state.h"
 #include "imx1_graphics_gpu_gles.h"
 #include "mbx2700g_gpu.h"
 #include "savestate/ChunkHelper.h"
@@ -1008,6 +1009,7 @@ template <typename T> void Mbx2700g::Save(T& savestate) {
     video->State(helper, 6);
     if (!graphics3d.State(helper, stateVersion)) savestate.NotifyError();
     drawing.ClipState(helper);
+    gleshle::Save(savestate);
 }
 
 void Mbx2700g::Load(SavestateLoader<ChunkType>& loader) {
@@ -1047,6 +1049,7 @@ void Mbx2700g::Load(SavestateLoader<ChunkType>& loader) {
     if (scanStart > lastSync || !drawing.StateValid() || !video->StateValid()) loader.NotifyError();
     frameDirty = true;
     framePending = false;
+    gleshle::Load(loader);
 }
 
 template void Mbx2700g::Save(Savestate<ChunkType>&);
