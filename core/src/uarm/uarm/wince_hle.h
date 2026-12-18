@@ -140,6 +140,13 @@ enum SegId : uint8_t {
     // CE 5.2: the clear's test of a second flag before its flush: clear (ldr, ldr, cmp, beq taken), or set with the
     // current process's byte 3 at 2 (beq fails, then mov, sub, ldr, ldrb, cmp, beq taken).
     clearH, clearH2,
+    // CE 4.2 (Device Emulator PPC 2003 SE): the abort handler before and after its LoadPageTable call, and
+    // LoadPageTable's path for a slot 2 to 32 block (kernelSegs42).
+    ce42Abort1, ce42Abort2, ce42Load1, ce42Load2, ce42Load3, ce42LoopMore, ce42LoopLast, ce42Load5,
+    // CE 4.2's clear (as clearA to clearG, with its slot helper) and its OAL flush with r2 0x18 (F1 to F7).
+    ce42ClearA, ce42ClearA0, ce42ClearB, ce42TestClear, ce42TestSet, ce42Set, ce42Helper, ce42After, ce42TailMore,
+    ce42TailLast, ce42ClearE, ce42ClearD, ce42ClearG0, ce42ClearG1,
+    ce42Flush1, ce42Flush2, ce42Flush3, ce42Flush4, ce42Flush5, ce42TlbI, ce42Flush6, ce42TlbD, ce42Flush7,
     segCount
 };
 constexpr Seg kSegs[segCount] = {
@@ -193,6 +200,9 @@ struct Kernel {
     const Range *abort;
     uint32_t abortCount;
     const Seg *segs;  // kSegCount of them
+    // The restore's process array: bytes a process, and where its section pointers are in it.
+    uint32_t procStride, procSect;
+    bool ce42;  // CE 4.2's abort handler and LoadPageTable (dePpc)
 };
 
 struct KernelSegs {
@@ -265,6 +275,7 @@ constexpr Kernel kRx1950 = {
     rx1950::kRestoreRanges, sizeof rx1950::kRestoreRanges / sizeof(Range),
     rx1950::kAbortRanges, sizeof rx1950::kAbortRanges / sizeof(Range),
     rx1950::kSegs,
+    240, 204, false,
 };
 // Literals sit where the rx1950's do from each routine's head.
 constexpr Kernel kDeWm5 = {
@@ -276,6 +287,7 @@ constexpr Kernel kDeWm5 = {
     deWm5::kRestoreRanges, sizeof deWm5::kRestoreRanges / sizeof(Range),
     deWm5::kAbortRanges, sizeof deWm5::kAbortRanges / sizeof(Range),
     deWm5::kSegs.segs,
+    240, 204, false,
 };
 
 // Device Emulator, Windows Mobile 6.1.4 Professional (CE 5.2), nk.exe at 88030000. The clear tests a second flag
@@ -309,9 +321,93 @@ constexpr Kernel kDeWm614 = {
     deWm614::kRestoreRanges, sizeof deWm614::kRestoreRanges / sizeof(Range),
     deWm614::kAbortRanges, sizeof deWm614::kAbortRanges / sizeof(Range),
     deWm614::kSegs.segs,
+    240, 204, false,
 };
 
-constexpr const Kernel *kKernels[] = {&kRx1950, &kDeWm5, &kDeWm614};
+// Device Emulator, Pocket PC 2003 SE (CE 4.2), nk.exe at 80040000. The data abort vector's literal points straight
+// at the handler (8004471c): it pushes r0-r3, r12 and the aborted pc, and for a translation fault (FSR & 0xd is 5)
+// above slot 1 calls LoadPageTable (80048380), then returns with LDM^ when that mapped the block. LoadPageTable
+// for a slot 2 to 32 address the current key reaches: sets the process's bit in the mask (lit 80048514), takes the
+// block's section pointer from the process (216 bytes a process, pointers at +184) and, if the block's first L1
+// word is a fault, stores four coarse entries as the CE 5 restore does.
+// The clear (8004794c) is CE 5's with its memset call in a helper (80047a58): for each process bit in the mask
+// (lit 80047a50) the current key lacks, memset the slot's 32 L1 words (process array lit 80047a4c, VM base at +12),
+// then mask &= key; then, when the flag at lit 80047a48 is 0 (the native code needs it 0) and anything went, the
+// OAL's cache routine (8007c0a8) with r2 0x18 invalidates the I and D TLBs.
+namespace dePpc {
+constexpr uint32_t kHandler = 0x8004471c, kLoad = 0x80048380, kClear = 0x8004794c, kFlush = 0x8007c0a8;
+constexpr uint32_t kMemset = 0x8007c1e0, kTlb = 0x8007c7c8;
+constexpr Range kRestoreRanges[] = {{kLoad, nullptr, 103, 0x143d2ddd043df42bull}};
+// The clear with its literals and helper, the flush with the memset after it, the TLB routines.
+constexpr Range kClearRanges[] = {
+    {kClear, nullptr, 73, 0x45d50d66207f3df3ull}, {kFlush, nullptr, 105, 0x4cc85a571e6524c4ull},
+    {kTlb, nullptr, 8, 0x1f0f9107b679c102ull},
+};
+constexpr Range kAbortRanges[] = {
+    {rx1950::kAbortHead, nullptr, 1, 0x22eee9844e3598d4ull}, {0xffff03f0, nullptr, 1, 0xaaf88a2524de7010ull},
+    {kHandler, nullptr, 16, 0xb19114bb21bc832aull},
+};
+constexpr KernelSegs kernelSegs42() {
+    using namespace rx1950;
+    KernelSegs k{};
+    k.segs[abortVector] = {kAbortHead, 1, 0};
+    // sub, push, add, cmp, bllo fails, three mrc, tst, orreq fails, and, cmp, movne fails, bleq.
+    k.segs[ce42Abort1] = {kHandler, 14, (1u << 4) | (1u << 9) | (1u << 12)};
+    k.segs[ce42Abort2] = {kHandler + 0x38, 2, 0};  // tst r0, ldmne^
+    k.segs[ce42Load1] = {kLoad, 6, 0};
+    k.segs[ce42Load2] = {kLoad + 0x24, 27, (1u << 4) | (1u << 10) | (1u << 12) | (1u << 14) | (1u << 16)};
+    k.segs[ce42Load3] = {kLoad + 0xe4, 26, (1u << 4) | (1u << 12)};
+    k.segs[ce42LoopMore] = {kLoad + 0x14c, 7, 0};
+    k.segs[ce42LoopLast] = {kLoad + 0x14c, 7, 1u << 6};
+    k.segs[ce42Load5] = {kLoad + 0x168, 2, 0};
+    k.segs[ce42ClearA] = {kClear, 12, 1u << 11};  // bics leaves something to clear: beq fails
+    k.segs[ce42ClearA0] = {kClear, 12, 0};
+    k.segs[ce42ClearB] = {kClear + 0x30, 2, 0};
+    k.segs[ce42TestClear] = {kClear + 0x38, 3, 0};
+    k.segs[ce42TestSet] = {kClear + 0x38, 3, 1u << 2};
+    k.segs[ce42Set] = {kClear + 0x44, 3, 0};
+    k.segs[ce42Helper] = {kClear + 0x10c, 6, 0};
+    k.segs[ce42After] = {kClear + 0x50, 1, 0};
+    k.segs[ce42TailMore] = {kClear + 0x54, 4, 0};
+    k.segs[ce42TailLast] = {kClear + 0x54, 4, 1u << 3};
+    k.segs[ce42ClearE] = {kClear + 0x64, 5, 0};
+    k.segs[ce42ClearD] = {kClear + 0x78, 4, 0};                // flag 0: beq taken
+    k.segs[ce42ClearG0] = {kClear + 0xe0, 6, 0x1eu};           // r3 0: the movne and blne fail
+    k.segs[ce42ClearG1] = {kClear + 0xe0, 6, 0};
+    // The memset's 128-byte word-aligned path, as CE 5's (rx1950 memset1 to memset3).
+    k.segs[memset1] = {kMemset, 11, (1u << 2) | (1u << 6) | (1u << 10)};
+    k.segs[memsetLoopMore] = {kMemset + 0x2c, 4, 0};
+    k.segs[memsetLoopLast] = {kMemset + 0x2c, 4, 1u << 3};
+    k.segs[memset2] = {kMemset + 0x3c, 7, (1u << 1) | (1u << 2) | (1u << 4)};
+    k.segs[memset3] = {kMemset + 0x68, 1, 0};
+    // r2 0x18: bits 0, 2 and 1 clear (beq taken), bit 3 (r1 0 is not 0x1000: bne to the whole I TLB), bit 4 (the
+    // moveq, popeq and beq fail: the whole D TLB), pop.
+    k.segs[ce42Flush1] = {kFlush, 6, 0};
+    k.segs[ce42Flush2] = {kFlush + 0x68, 2, 0};
+    k.segs[ce42Flush3] = {kFlush + 0xb8, 2, 0};
+    k.segs[ce42Flush4] = {kFlush + 0xf8, 4, 1u << 1};
+    k.segs[ce42Flush5] = {kFlush + 0x114, 1, 0};
+    k.segs[ce42TlbI] = {kTlb + 0x14, 3, 0};
+    k.segs[ce42Flush6] = {kFlush + 0x118, 7, (1u << 1) | (1u << 3) | (1u << 4) | (1u << 5)};
+    k.segs[ce42TlbD] = {kTlb, 3, 0};
+    k.segs[ce42Flush7] = {kFlush + 0x134, 1, 0};
+    return k;
+}
+constexpr KernelSegs kSegs = kernelSegs42();
+}  // namespace dePpc
+
+constexpr Kernel kDePpc = {
+    "Device Emulator PPC 2003 SE", dePpc::kClear, dePpc::kLoad, dePpc::kHandler + 0x38, dePpc::kClear + 0xf4,
+    dePpc::kClear + 0xfc, dePpc::kClear + 0x100, dePpc::kClear + 0x104, 0x800484fc, 0x80048508, 0x80048514, 0,
+    Flush::deviceEmulator, 0, 0,
+    dePpc::kClearRanges, sizeof dePpc::kClearRanges / sizeof(Range),
+    dePpc::kRestoreRanges, sizeof dePpc::kRestoreRanges / sizeof(Range),
+    dePpc::kAbortRanges, sizeof dePpc::kAbortRanges / sizeof(Range),
+    dePpc::kSegs.segs,
+    216, 184, true,
+};
+
+constexpr const Kernel *kKernels[] = {&kRx1950, &kDeWm5, &kDeWm614, &kDePpc};
 
 // FROND_KERNEL_HLE=0 leaves only the rx1950's table on, for measuring the other kernels against Fast without them.
 inline bool kernelOn(const Kernel &k) {
