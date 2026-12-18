@@ -12,6 +12,7 @@
 #include <memory>
 #include <string>
 #include "twglue_log.h"
+#include "twgfx_trace.h"
 #include "zodiac_led.h"
 #include "imx1_graphics_frame.h"
 #include "imx1_graphics_commands.h"
@@ -3376,6 +3377,13 @@ Imx1Machine* imx1MachineCreate(const uint8_t* rom, uint32_t size, Imx1ProbeEntry
     if (observer) {
         if (std::getenv("FROND_TWGLUE_LOG"))
             std::fprintf(stderr, "FROND_TWGLUE_LOG: this run has its own observer, so the TwGlue log is off.\n");
+    } else if (auto* trace = twGfxTraceCreate(p->cpu, &p->peripherals.referenceTime(), Probe::peekPhysical, p)) {
+            p->observer = twGfxTraceObserve;
+            p->observerContext = trace;
+            if (!p->options.busObserver) {
+                p->options.busObserver = twGfxTraceBus;
+                p->options.busContext = trace;
+            }
     } else if (auto* log = twGlueLogCreate(p->cpu, &p->peripherals.referenceTime(), Probe::peekPhysical, p)) {
             p->observer = twGlueLogObserve;
             p->observerContext = log;
@@ -4825,8 +4833,10 @@ void imx1MachineDestroy(Imx1Machine* machine) {
     if (!machine) return;
     auto* p = machine->probe;
     const bool ownLog = p->observer == twGlueLogObserve && p->observerContext == twGlueLogInstance().get();
+    const bool ownTrace = p->observer == twGfxTraceObserve && p->observerContext == twGfxTraceInstance().get();
     imx1MachineStop(machine);
     if (ownLog) twGlueLogInstance().reset();
+    if (ownTrace) twGfxTraceInstance().reset();
     cpuArm920Destroy(p->cpu);
     destroyPatchDispatch(machine->patches);
     delete machine->pace;
