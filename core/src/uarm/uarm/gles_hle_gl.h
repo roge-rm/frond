@@ -95,22 +95,32 @@ struct Frame {
     }
 };
 
+// A surface read back for the guest: RGB565, turned by rotation (0, 90, 180 or 270) from the GL image (width x
+// height, rows top first) into bufferHeight rows of pitch pixels, bufferWidth of them used.
+struct Readback {
+    uint32_t width = 0, height = 0, rotation = 0, bufferWidth = 0, bufferHeight = 0, pitch = 0;
+    std::vector<uint16_t> packed;  // empty when the surface wasn't the size given
+};
+
 class Renderer {
    public:
     // Null with why in error when there is no usable host GLES 3.
     static std::unique_ptr<Renderer> Create(std::string &error);
     virtual ~Renderer() = default;
-    // Draws the frame's commands (and empties it). When readSurface is non-zero, then reads that surface back as
-    // RGBA8 rows top first into pixels (width x height as its surface command gave), and clears its depth and
-    // stencil for the next frame. Waits for both.
-    virtual void Run(Frame &frame, uint32_t readSurface, std::vector<uint32_t> *pixels) = 0;
+    // Queues the frame's commands for the renderer's thread and empties frame; returns its ticket for Wait. When
+    // readSurface is non-zero, that surface is read back into out (when given) after the frame and its depth and
+    // stencil are cleared for the next one. out stays the caller's until Wait(ticket) returns.
+    virtual uint64_t Run(Frame &frame, uint32_t readSurface, std::shared_ptr<Readback> out) = 0;
+    // Waits until the frame with ticket (and every one before it) is done.
+    virtual void Wait(uint64_t ticket) = 0;
     virtual void DropSurface(uint32_t key) = 0;
     virtual const std::string &Name() const = 0;
-    // Host time so far: whole Run calls, and the readbacks in them (waiting for the GPU to finish included).
+    // Host time so far. On the emulation thread: Run calls (waiting for room in the queue included) and Wait
+    // calls. On the renderer's thread: drawing and the readbacks (waiting for the GPU to finish included).
     struct Times {
-        uint64_t runNs = 0, readNs = 0, runs = 0, reads = 0;
+        uint64_t runNs = 0, waitNs = 0, drawNs = 0, readNs = 0, runs = 0, waits = 0, reads = 0;
     };
-    virtual Times Spent() const = 0;
+    virtual Times Spent() = 0;
 };
 
 }  // namespace gleshle

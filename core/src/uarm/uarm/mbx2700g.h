@@ -32,7 +32,8 @@ public:
     bool Access3d(uint32_t address, uint_fast8_t size, bool write, const void* data);
     bool AccessVideoFifo(uint32_t address, uint_fast8_t size, bool write, const void* data);
     bool AccessMemory(uint32_t offset, uint_fast8_t size, bool write, void* data);
-    // A block written into local memory from the host (the GLES HLE's frames), by physical address.
+    // A block written into local memory from the host (the GLES HLE's frames), by physical address. Doesn't mark
+    // the frame changed: the HLE does that when it queues the frame.
     bool WriteLocal(uint32_t pa, const void* data, uint32_t bytes);
     bool AccessRegister(uint32_t offset, uint_fast8_t size, bool write, void* data, uint64_t now);
     void Tick(uint64_t now);

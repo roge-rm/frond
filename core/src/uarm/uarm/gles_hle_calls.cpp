@@ -180,10 +180,17 @@ struct Hle {
     uint32_t frameSurface = 0;
     uint32_t nextTexture = 1;
     std::vector<uint8_t> scratch;
-    std::vector<uint32_t> pixels;
-    std::vector<uint16_t> packed;
+    // Frames queued for local memory: written by ResolveLocalSlow, oldest first.
+    struct Pending {
+        uint64_t ticket;
+        uint32_t pa, end, stride;
+        std::shared_ptr<Readback> out;
+    };
+    std::vector<Pending> pending;
+    uint64_t resolves = 0, superseded = 0;
     void *localOwner = nullptr;
     LocalWrite localWrite = nullptr;
+    LocalDirty localDirty = nullptr;
     uint64_t handled = 0, passed = 0, unknown[kExports] = {};
     ~Hle() {
         if (mode != Mode::on) return;
@@ -192,9 +199,14 @@ struct Hle {
                 renderer ? renderer->Name().c_str() : "none");
         if (renderer) {
             const Renderer::Times t = renderer->Spent();
-            fprintf(stderr, "gles hle: host %llu frames, %.3f ms a frame, read back %.3f ms a frame (%llu reads)\n",
-                    (unsigned long long)t.runs, t.runs ? t.runNs / 1e6 / double(t.runs) : 0.0,
-                    t.reads ? t.readNs / 1e6 / double(t.reads) : 0.0, (unsigned long long)t.reads);
+            const double runs = t.runs ? double(t.runs) : 1.0, reads = t.reads ? double(t.reads) : 1.0;
+            fprintf(stderr,
+                    "gles hle: host %llu frames, emulation thread %.3f ms a frame queueing and %.3f ms waiting "
+                    "(%llu waits), renderer thread %.3f ms drawing and %.3f ms reading back a frame (%llu reads), "
+                    "%llu frames written, %llu overdrawn before written\n",
+                    (unsigned long long)t.runs, t.runNs / 1e6 / runs, t.waitNs / 1e6 / runs,
+                    (unsigned long long)t.waits, t.drawNs / 1e6 / runs, t.readNs / 1e6 / reads,
+                    (unsigned long long)t.reads, (unsigned long long)resolves, (unsigned long long)superseded);
         }
         for (unsigned i = 0; i < kExports; i++)
             if (unknown[i]) fprintf(stderr, "gles hle:   not done %-24s %llu\n", kExportTable[i].name,
@@ -776,43 +788,50 @@ void MultMatrix(Ctx &c, const Matrix &m) {
     c.Dirty();
 }
 
-// Draws the frame and, for a surface, writes it into the guest's current back buffer as RGB565. The guest
-// surface keeps the GL size at +0x60 and +0x64 and the turn into the buffer at +0x70 (0, 90, 180 or 270); the
-// buffer's own size is at +0x24 and +0x28, its stride at +0x90 and the buffer being drawn at +0x8c (its
-// physical address at +0x18).
+// Queues the frame and, for a surface, its write into the guest's current back buffer as RGB565 (ResolveLocal
+// writes it). The guest surface keeps the GL size at +0x60 and +0x64 and the turn into the buffer at +0x70 (0, 90,
+// 180 or 270); the buffer's own size is at +0x24 and +0x28, its stride at +0x90 and the buffer being drawn at +0x8c
+// (its physical address at +0x18).
 void Present(ArmCpu *cpu, uint32_t surface) {
-    hle.renderer->Run(hle.frame, surface, &hle.pixels);
+    std::shared_ptr<Readback> out;
+    uint32_t pa = 0, stride = 0;
+    auto s = hle.surfaces.find(surface);
+    if (s != hle.surfaces.end() && hle.localWrite) {
+        Readback b;
+        b.width = s->second.first;
+        b.height = s->second.second;
+        b.rotation = Read32(cpu, surface + 0x70);
+        b.bufferWidth = Read32(cpu, surface + 0x24);
+        b.bufferHeight = Read32(cpu, surface + 0x28);
+        const bool turned = b.rotation == 90 || b.rotation == 270;
+        const uint32_t buffer = Read32(cpu, surface + 0x8c);
+        pa = buffer ? Read32(cpu, buffer + 0x18) : 0;
+        stride = Read32(cpu, surface + 0x90);
+        b.pitch = stride / 2;
+        if ((turned ? b.height : b.width) == b.bufferWidth && (turned ? b.width : b.height) == b.bufferHeight &&
+            b.bufferHeight && pa && stride >= b.bufferWidth * 2 && stride <= 8192 && !(stride & 1))
+            out = std::make_shared<Readback>(std::move(b));
+    }
+    const uint64_t ticket = hle.renderer->Run(hle.frame, surface, out);
     hle.frameSerial++;
     hle.frameSurface = 0;
-    auto s = hle.surfaces.find(surface);
-    if (s == hle.surfaces.end() || !hle.localWrite) return;
-    const uint32_t width = s->second.first, height = s->second.second;
-    if (hle.pixels.size() != size_t(width) * height) return;
-    const uint32_t rotation = Read32(cpu, surface + 0x70);
-    const uint32_t bufferWidth = Read32(cpu, surface + 0x24), bufferHeight = Read32(cpu, surface + 0x28);
-    const bool turned = rotation == 90 || rotation == 270;
-    if ((turned ? height : width) != bufferWidth || (turned ? width : height) != bufferHeight) return;
-    const uint32_t buffer = Read32(cpu, surface + 0x8c);
-    const uint32_t pa = buffer ? Read32(cpu, buffer + 0x18) : 0;
-    const uint32_t stride = Read32(cpu, surface + 0x90);
-    if (!pa || stride < bufferWidth * 2 || stride > 8192 || (stride & 1)) return;
-    const uint32_t pitch = stride / 2;
-    hle.packed.assign(size_t(pitch) * bufferHeight, 0);
-    uint16_t *out = hle.packed.data();
-    for (uint32_t y = 0; y < height; y++) {
-        const uint32_t *p = hle.pixels.data() + size_t(y) * width;
-        for (uint32_t x = 0; x < width; x++) {
-            const uint32_t v = p[x];
-            const uint16_t c = uint16_t(((v & 0xf8) << 8) | ((v >> 5) & 0x7e0) | ((v >> 19) & 0x1f));
-            uint32_t bx = x, by = y;
-            if (rotation == 90) bx = y, by = width - 1 - x;
-            else if (rotation == 270) bx = height - 1 - y, by = x;
-            else if (rotation == 180) bx = width - 1 - x, by = height - 1 - y;
-            out[size_t(by) * pitch + bx] = c;
+    if (!out) return;
+    Hle::Pending p{ticket, pa, pa + stride * (out->bufferHeight - 1) + out->bufferWidth * 2, stride, out};
+    // A queued frame for the same buffer is overdrawn whole; one partly over it is written first.
+    for (size_t i = 0; i < hle.pending.size();) {
+        Hle::Pending &q = hle.pending[i];
+        if (q.pa == p.pa && q.end == p.end && q.stride == p.stride) {
+            hle.pending.erase(hle.pending.begin() + i);
+            hle.superseded++;
+        } else if (q.pa < p.end && p.pa < q.end) {
+            ResolveLocalSlow(q.pa, q.end);
+        } else {
+            i++;
         }
     }
-    for (uint32_t y = 0; y < bufferHeight; y++)
-        hle.localWrite(hle.localOwner, pa + y * stride, out + size_t(y) * pitch, bufferWidth * 2);
+    hle.pending.push_back(std::move(p));
+    localPending = true;
+    if (hle.localDirty) hle.localDirty(hle.localOwner);
 }
 
 // Starts the frame over at the next draw (a context or surface going away).
@@ -889,9 +908,35 @@ void Egl(ArmCpu *cpu, uint32_t va, const uint32_t *r) {
 
 }  // namespace
 
-void SetLocalMemory(void *owner, LocalWrite write) {
+void SetLocalMemory(void *owner, LocalWrite write, LocalDirty dirty) {
+    if (!owner) {
+        hle.pending.clear();
+        localPending = false;
+    }
     hle.localOwner = owner;
     hle.localWrite = write;
+    hle.localDirty = dirty;
+}
+
+bool localPending = false;
+
+void ResolveLocalSlow(uint32_t first, uint32_t end) {
+    for (size_t i = 0; i < hle.pending.size();) {
+        if (!(hle.pending[i].pa < end && first < hle.pending[i].end)) {
+            i++;
+            continue;
+        }
+        Hle::Pending p = std::move(hle.pending[i]);
+        hle.pending.erase(hle.pending.begin() + i);
+        hle.renderer->Wait(p.ticket);
+        hle.resolves++;
+        const Readback &b = *p.out;
+        if (b.packed.empty() || !hle.localWrite) continue;
+        for (uint32_t y = 0; y < b.bufferHeight; y++)
+            hle.localWrite(hle.localOwner, p.pa + y * p.stride, b.packed.data() + size_t(y) * b.pitch,
+                           b.bufferWidth * 2);
+    }
+    localPending = !hle.pending.empty();
 }
 
 bool Call(ArmCpu *cpu, int index, uint32_t *r, uint32_t, uint64_t *clocks) {

@@ -11,6 +11,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <functional>
 #include <mutex>
 #include <thread>
@@ -235,16 +236,48 @@ class GlesRenderer final : public Renderer {
         if (!ready) error = failure;
         return ready;
     }
-    void Run(Frame &frame, uint32_t readSurface, std::vector<uint32_t> *pixels) override {
+    uint64_t Run(Frame &frame, uint32_t readSurface, std::shared_ptr<Readback> out) override {
         const auto start = std::chrono::steady_clock::now();
-        Do([&] { Draw(frame, readSurface, pixels); });
-        frame.clear();
+        std::shared_ptr<Frame> job;
+        {
+            std::unique_lock<std::mutex> lock(mutex);
+            // At most kQueued frames ahead of the GPU, so a slow host GPU holds the guest back.
+            changed.wait(lock, [&] { return queued - finished < kQueued; });
+            if (!spare.empty()) {
+                job = std::move(spare.back());
+                spare.pop_back();
+            }
+        }
+        if (!job) job = std::make_shared<Frame>();
+        std::swap(*job, frame);
+        const uint64_t ticket = Push([this, job, readSurface, out] {
+            Draw(*job, readSurface, out.get());
+            job->clear();
+            std::lock_guard<std::mutex> lock(mutex);
+            spare.push_back(job);
+        });
         times.runNs += Since(start);
         times.runs++;
+        return ticket;
     }
-    Times Spent() const override { return times; }
+    void Wait(uint64_t ticket) override {
+        const auto start = std::chrono::steady_clock::now();
+        std::unique_lock<std::mutex> lock(mutex);
+        changed.wait(lock, [&] { return finished >= ticket; });
+        times.waitNs += Since(start);
+        times.waits++;
+    }
+    Times Spent() override {
+        std::unique_lock<std::mutex> lock(mutex);
+        changed.wait(lock, [&] { return finished >= queued; });
+        Times t = times;
+        t.drawNs = worker_.drawNs;
+        t.readNs = worker_.readNs;
+        t.reads = worker_.reads;
+        return t;
+    }
     void DropSurface(uint32_t key) override {
-        Do([&] {
+        Push([this, key] {
             auto at = surfaces.find(key);
             if (at == surfaces.end()) return;
             gl.DeleteFramebuffers(1, &at->second.framebuffer);
@@ -266,11 +299,11 @@ class GlesRenderer final : public Renderer {
         uint32_t width = 0, height = 0;
     };
 
-    void Do(const std::function<void()> &job) {
-        std::unique_lock<std::mutex> lock(mutex);
-        pending = &job;
+    uint64_t Push(std::function<void()> job) {
+        std::lock_guard<std::mutex> lock(mutex);
+        jobs.push_back(std::move(job));
         changed.notify_all();
-        changed.wait(lock, [&] { return !pending; });
+        return ++queued;
     }
     void Loop() {
         const bool ok = Init();
@@ -283,10 +316,14 @@ class GlesRenderer final : public Renderer {
         if (!ok) return;
         std::unique_lock<std::mutex> lock(mutex);
         for (;;) {
-            changed.wait(lock, [&] { return stopping || pending; });
-            if (pending) {
-                (*pending)();
-                pending = nullptr;
+            changed.wait(lock, [&] { return stopping || !jobs.empty(); });
+            if (!jobs.empty()) {
+                std::function<void()> job = std::move(jobs.front());
+                jobs.pop_front();
+                lock.unlock();
+                job();
+                lock.lock();
+                finished++;
                 changed.notify_all();
                 continue;
             }
@@ -566,7 +603,8 @@ class GlesRenderer final : public Renderer {
         }
         gl.UseProgram(programs[r.flat ? 1 : 0]);
     }
-    void Draw(Frame &frame, uint32_t readSurface, std::vector<uint32_t> *pixels) {
+    void Draw(Frame &frame, uint32_t readSurface, Readback *out) {
+        const auto start = std::chrono::steady_clock::now();
         if (!frame.vertices.empty()) {
             gl.BindBuffer(GL_ARRAY_BUFFER, vertexBuffer);
             gl.BufferData(GL_ARRAY_BUFFER, frame.vertices.size() * sizeof(Vertex), frame.vertices.data(),
@@ -653,23 +691,16 @@ class GlesRenderer final : public Renderer {
                     break;
             }
         }
-        if (!readSurface || !pixels) return;
+        worker_.drawNs += Since(start);
+        if (!readSurface) return;
         auto at = surfaces.find(readSurface);
         if (at == surfaces.end()) {
-            pixels->clear();
+            if (out) out->packed.clear();
             return;
         }
         const Surface &s = at->second;
         gl.BindFramebuffer(GL_FRAMEBUFFER, s.framebuffer);
-        readback.resize(size_t(s.width) * s.height);
-        const auto start = std::chrono::steady_clock::now();
-        gl.ReadPixels(0, 0, s.width, s.height, GL_RGBA, GL_UNSIGNED_BYTE, readback.data());
-        times.readNs += Since(start);
-        times.reads++;
-        pixels->resize(readback.size());
-        for (uint32_t y = 0; y < s.height; y++)
-            memcpy(pixels->data() + size_t(y) * s.width, readback.data() + size_t(s.height - 1 - y) * s.width,
-                   s.width * 4);
+        if (out) Read(s, *out);
         // The 2700G keeps depth and stencil on chip a tile at a time: each frame starts with them cleared.
         gl.DepthMask(1);
         gl.StencilMask(~0u);
@@ -686,11 +717,45 @@ class GlesRenderer final : public Renderer {
                             .count());
     }
 
-    Times times;
+    // Reads the surface and packs it as the guest's buffer wants it.
+    void Read(const Surface &s, Readback &out) {
+        const auto start = std::chrono::steady_clock::now();
+        readback.resize(size_t(s.width) * s.height);
+        gl.ReadPixels(0, 0, s.width, s.height, GL_RGBA, GL_UNSIGNED_BYTE, readback.data());
+        const uint32_t width = out.width, height = out.height, rotation = out.rotation, pitch = out.pitch;
+        if (s.width != width || s.height != height) {
+            out.packed.clear();
+        } else {
+            out.packed.assign(size_t(pitch) * out.bufferHeight, 0);
+            uint16_t *packed = out.packed.data();
+            for (uint32_t y = 0; y < height; y++) {
+                const uint32_t *p = readback.data() + size_t(height - 1 - y) * width;  // GL rows are bottom first
+                for (uint32_t x = 0; x < width; x++) {
+                    const uint32_t v = p[x];
+                    const uint16_t c = uint16_t(((v & 0xf8) << 8) | ((v >> 5) & 0x7e0) | ((v >> 19) & 0x1f));
+                    uint32_t bx = x, by = y;
+                    if (rotation == 90) bx = y, by = width - 1 - x;
+                    else if (rotation == 270) bx = height - 1 - y, by = x;
+                    else if (rotation == 180) bx = width - 1 - x, by = height - 1 - y;
+                    packed[size_t(by) * pitch + bx] = c;
+                }
+            }
+        }
+        worker_.readNs += Since(start);
+        worker_.reads++;
+    }
+
+    static constexpr uint64_t kQueued = 2;
+    Times times;  // the emulation thread's
+    struct {
+        uint64_t drawNs = 0, readNs = 0, reads = 0;
+    } worker_;  // the renderer thread's, read under the lock once the queue is empty
     std::thread worker;
     std::mutex mutex;
     std::condition_variable changed;
-    const std::function<void()> *pending = nullptr;
+    std::deque<std::function<void()>> jobs;
+    std::vector<std::shared_ptr<Frame>> spare;
+    uint64_t queued = 0, finished = 0;
     bool started = false, ready = false, stopping = false;
     std::string failure, name, device;
     PFNEGLGETPROCADDRESSPROC eglGetProc = nullptr;

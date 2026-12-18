@@ -44,9 +44,21 @@ bool Call(ArmCpu *cpu, int index, uint32_t *r, uint32_t cpsr, uint64_t *clocks);
 void Pass(uint32_t pc);
 bool TakePass(uint32_t pc);
 
-// The X51v's 2700G local memory, for the HLE's frames: write takes a physical address. One board at a time.
+// The X51v's 2700G local memory, for the HLE's frames: write takes a physical address, dirty marks the screen
+// changed. One board at a time.
 using LocalWrite = bool (*)(void *owner, uint32_t pa, const void *data, uint32_t bytes);
-void SetLocalMemory(void *owner, LocalWrite write);
+using LocalDirty = void (*)(void *owner);
+void SetLocalMemory(void *owner, LocalWrite write, LocalDirty dirty);
+
+// Host frames queued for local memory and not written yet. The 2700G model calls ResolveLocal before it or the
+// CPU reads or writes [first, end) of local memory (physical addresses): it waits for the host GPU and writes the
+// queued frames that overlap, oldest first, so the guest sees them as if written at eglSwapBuffers.
+// ResolveLocal(0, ~0u) writes them all.
+extern bool localPending;
+void ResolveLocalSlow(uint32_t first, uint32_t end);
+inline void ResolveLocal(uint32_t first, uint32_t end) {
+    if (localPending) ResolveLocalSlow(first, end);
+}
 
 // Inside the HLE: counts a call for the census (gles_hle.cpp).
 void CountCall(int index, const uint32_t *r);
