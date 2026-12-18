@@ -1690,7 +1690,7 @@ struct Env final : public A32::UserCallbacks {
             stats.suspends++;
             Suspend(page, c);
             c.noted = false;
-            if (jit->HasCodeIn(page << 12, 4096)) jit->InvalidateCacheRange(page << 12, 4096);
+            if (c.mvaCode && jit->HasCodeIn(page << 12, 4096)) jit->InvalidateCacheRange(page << 12, 4096);
             if (parkable && pa == ~0u) Park(page, c, before);
             return;
         }
@@ -2811,7 +2811,7 @@ struct Env final : public A32::UserCallbacks {
             ListParked(page, *c, at);
             stats.parks++;
             stats.hideGates++;
-            if (jit->HasCodeIn(page << 12, 4096)) jit->InvalidateCacheRange(page << 12, 4096);
+            if (c->mvaCode && jit->HasCodeIn(page << 12, 4096)) jit->InvalidateCacheRange(page << 12, 4096);
         }
         // A page of the slot the memo can't vouch for (in recheck) waits for the next check, as after the store.
         for (uint32_t page : recheck)
@@ -5066,7 +5066,7 @@ struct Env final : public A32::UserCallbacks {
         CheckGen();
         AfterFill();
         // The mapping checks jitPrvRun starts a run with: a table edit since the last check can move a code page.
-        bool check = CheckHidden(slot);
+        bool check = CheckHidden(slot, true);
         if (const uint32_t g = cpuJitMapGen(cpu); g != mapGen) {
             mapGen = g;
             check = check || !code.empty();
@@ -6322,7 +6322,7 @@ static uint32_t jitPrvRun(FrondJit *j, uint32_t *regs, uint32_t &cpsr, uint32_t 
     if (e.fcse && (e.arm920 || e.xscaleFcse)) {
         if (stats.on) e.NoteSlotReturn(cpuGetPid(j->cpu) >> 25);
         const uint32_t slot = cpuGetPid(j->cpu) >> 25;
-        if (!e.codeHiddenAt[slot & 127].empty()) e.CheckHidden(slot, e.xscaleFcse);  // sets TablesMoved
+        if (!e.codeHiddenAt[slot & 127].empty()) e.CheckHidden(slot, true);  // sets TablesMoved
     }
     const uint32_t g = cpuJitMapGen(e.cpu);
     bool check = g != e.mapGen;
