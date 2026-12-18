@@ -1449,7 +1449,7 @@ int cpuJitWinceHleHead(ArmCpu *cpu, uint32_t pc, uint32_t) {
     if (!cpuPrvWinceHleOn || !cpu->jitFcseMva || !cpuPrvFastBlocksModel(cpu) || !cpu->jitBlocks) return 0;
     for (const wincehle::Kernel *k : wincehle::kKernels) {
         const int head = wincehle::headAt(*k, pc);
-        if (!head) continue;
+        if (!head || !wincehle::kernelOn(*k)) continue;
         uint32_t n;
         const wincehle::Range *ranges = wincehle::rangesOf(*k, head, &n);
         bool all = true;

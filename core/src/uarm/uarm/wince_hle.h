@@ -2,6 +2,8 @@
 #define _WINCE_HLE_H_
 
 #include <cstdint>
+#include <cstdlib>
+#include <cstring>
 
 // Fast only: the WinCE kernel's slot clear and slot restore, run natively (Env::Hle in jit_dynarmic.cpp).
 // On each switch away from a process the kernel clears the L1 entries of every slot the new thread can't
@@ -310,6 +312,15 @@ constexpr Kernel kDeWm614 = {
 };
 
 constexpr const Kernel *kKernels[] = {&kRx1950, &kDeWm5, &kDeWm614};
+
+// FROND_KERNEL_HLE=0 leaves only the rx1950's table on, for measuring the other kernels against Fast without them.
+inline bool kernelOn(const Kernel &k) {
+    static const bool on = [] {
+        const char *v = getenv("FROND_KERNEL_HLE");
+        return !(v && *v && !strcmp(v, "0"));
+    }();
+    return on || &k == &kRx1950;
+}
 
 }  // namespace wincehle
 

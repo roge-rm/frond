@@ -4205,7 +4205,7 @@ struct Env final : public A32::UserCallbacks {
         if (hk && wincehle::headAt(*hk, pc)) return true;
         for (const wincehle::Kernel *k : wincehle::kKernels) {
             const int head = k == hk ? 0 : wincehle::headAt(*k, pc);
-            if (!head) continue;
+            if (!head || !wincehle::kernelOn(*k)) continue;
             uint32_t n;
             const wincehle::Range *ranges = wincehle::rangesOf(*k, head, &n);
             bool all = true;
