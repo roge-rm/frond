@@ -176,7 +176,8 @@ struct Census {
     uint64_t calls[kExports] = {};
     uint64_t vertices = 0, foreign = 0;
     ~Census() {
-        if (mode == Mode::off) return;
+        // Printed for test runs only (FROND_GLES_HLE set).
+        if (mode == Mode::off || !EnvSet()) return;
         uint64_t total = 0;
         for (uint64_t c : calls) total += c;
         int swap = ExportAt(0x162e83c);
@@ -213,6 +214,15 @@ bool interpreterArmed = false;
 void SetMode(Mode m) {
     mode = m;
     UpdateArmed();
+}
+
+bool EnvSet() {
+    const char *v = getenv("FROND_GLES_HLE");
+    return v && *v;
+}
+
+void SetMachineSetting(bool on) {
+    if (!EnvSet()) SetMode(on ? Mode::on : Mode::off);
 }
 
 int ExportAt(uint32_t va) {

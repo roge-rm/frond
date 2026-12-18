@@ -5,20 +5,25 @@
 
 // Fast only: Dell's OpenGL ES driver (libGLES_CL.dll, A12 build) replaced at its exports (doc: step-gles-hle-plan).
 // An export's entry pc is recognised when its 4 KB text page hashes as in the known build, so any other build
-// or a patched DLL runs the guest code. FROND_GLES_HLE=1 runs GL ES on the host GPU (gles_hle_calls.cpp) for the
-// contexts made while it's on, trace counts the calls by export and passes them on (printed at exit), 0 or unset is
-// off. FROND_GLES_HLE_DEBUG=1 prints every call with its arguments.
+// or a patched DLL runs the guest code. On (the X51v's Fast default, or FROND_GLES_HLE=1) runs GL ES on the host GPU
+// (gles_hle_calls.cpp) for the contexts made while it's on; FROND_GLES_HLE=trace counts the calls by export and
+// passes them on (printed at exit), 0 is off. FROND_GLES_HLE_DEBUG=1 prints every call with its arguments.
 
 struct ArmCpu;
 
 namespace gleshle {
 
 enum class Mode : uint8_t { off, trace, on };
-// The switch, the one place it's decided: FROND_GLES_HLE at start, SetMode after (for a per-machine setting). It
-// picks where new contexts go; contexts already on the host (made while on, or from a loaded session) stay there.
+// The switch: off until the machine's setting comes in through SetMachineSetting (on for an X51v in Fast unless
+// turned off), FROND_GLES_HLE over both when set. It picks where new contexts go; contexts already on the host
+// (made while on, or from a loaded session) stay there.
 extern Mode mode;
 inline Mode ModeNow() { return mode; }
 void SetMode(Mode m);
+// The machine's setting at start: on or off, unless FROND_GLES_HLE is set.
+void SetMachineSetting(bool on);
+// FROND_GLES_HLE is set (a test run: the exit summaries print).
+bool EnvSet();
 // Whether the hooks ask at all: the switch isn't off, or some context is on the host.
 extern bool armed;
 inline bool Armed() { return armed; }

@@ -164,6 +164,8 @@ data class MachineSettings(
     val rumble: Boolean = true,
     // Zodiac in Fast: the ROM takes each stick sample as it is (the core's --direct-stick).
     val directStick: Boolean = true,
+    // Dell Axim X51v in Fast: OpenGL ES drawn on the phone's GPU; off passes the core --no-host-gpu-3d.
+    val hostGpu3d: Boolean = true,
     // CLIE TG50: the game controller on the connector. null leaves what the session has (nothing was chosen yet).
     val gamepad: Boolean? = null,
     // The battery the Palm reads: Maximum, a set level (0 to 100), or this phone's. Charging is the Palm on its charger,
@@ -207,6 +209,7 @@ data class MachineSettings(
         if (!batteryCharging) it.put("batteryCharging", false)
         if (headphonesIn) it.put("headphonesIn", true)
         if (!directStick) it.put("directStick", false)
+        if (!hostGpu3d) it.put("hostGpu3d", false)
         if (musicOutput != MusicOutput.FM) it.put("musicOutput", musicOutput.arg)
         if (soundFont.isNotEmpty()) it.put("soundFont", soundFont)
         if (midiDevice.isNotEmpty()) it.put("midiDevice", midiDevice)
@@ -273,6 +276,10 @@ data class MachineSettings(
     // The Zodiac's Direct stick for the core, used only with the Fast engine.
     fun directStickArguments(): List<String> =
         if (engine == Engine.FAST && directStick) listOf("--direct-stick") else emptyList()
+
+    // The X51v's Host GPU 3D for the core, Fast only (the core turns it on there by default).
+    fun hostGpu3dArguments(): List<String> =
+        if (engine == Engine.FAST && !hostGpu3d) listOf("--no-host-gpu-3d") else emptyList()
 
     // The Zodiac's Music output for the core: a SoundFont that is there, or a MIDI device the activity found
     // (midiDeviceId, its MidiManager id). Nothing for the game's own sound or a choice with nothing to use.
@@ -373,6 +380,7 @@ data class MachineSettings(
                 wifiModule = json.optBoolean("wifiModule", fallback.wifiModule),
                 rumble = json.optBoolean("rumble", fallback.rumble),
                 directStick = json.optBoolean("directStick", fallback.directStick),
+                hostGpu3d = json.optBoolean("hostGpu3d", fallback.hostGpu3d),
                 gamepad = if (json.has("gamepad")) json.optBoolean("gamepad") else fallback.gamepad,
                 batteryMode = BatteryMode.entries.firstOrNull { it.arg == json.optString("batteryMode") } ?: BatteryMode.MAX,
                 batteryLevel = json.optInt("batteryLevel", DEFAULT_BATTERY_LEVEL).coerceIn(0, 100),

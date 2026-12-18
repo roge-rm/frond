@@ -207,7 +207,7 @@ struct Hle {
     LocalDirty localDirty = nullptr;
     uint64_t handled = 0, passed = 0, charged = 0, unknown[kExports] = {};
     ~Hle() {
-        if (mode != Mode::on && !handled) return;
+        if (!handled && (mode != Mode::on || !EnvSet())) return;
         fprintf(stderr, "gles hle: on, %llu calls on the host charged %llu clocks, %llu passed on, renderer %s\n",
                 (unsigned long long)handled, (unsigned long long)charged, (unsigned long long)passed,
                 renderer ? renderer->Name().c_str() : "none");

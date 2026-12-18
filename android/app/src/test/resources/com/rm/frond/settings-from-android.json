@@ -25,6 +25,7 @@
       "engine": "fast",
       "smoothing": true,
       "microphone": false,
+      "hostGpu3d": true,
       "batteryLevel": 40,
       "jogControlsLandscape": "beside",
       "usbPort": "off",
