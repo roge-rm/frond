@@ -88,6 +88,7 @@ The core is in `core/` (based on CloudpilotEmu) and Dynarmic is in `vendor/dynar
 | `--audio-period FRAMES` | Host audio period, 64 to 8192. Default 512. Low-latency audio sizes its limits from it; Android passes 1024 or more. |
 | `-q`, `--no-sound` | Start with audio off. |
 | `--no-rumble` | Zodiac: turn rumble off (the machine setting Rumble off), on game controllers and in the window. |
+| `--no-host-gpu-3d` | Dell Axim X51v in Fast: run OpenGL ES through the guest's own driver instead of the host GPU (the Host GPU 3D setting turned off). |
 | `--controller-map MAP` | Game controller buttons for the device's buttons, as `KEY:BUTTON,...` with SDL button names, or `none`. Entries the device can't use are dropped. |
 | `--controller-listen` | Print each game controller button as it is pressed, for 60 seconds, then exit. Takes no session. |
 | `--direct-stick` | Zodiac, Fast engine only: the ROM takes each stick sample as it is, without its filter. |
@@ -1002,6 +1003,8 @@ To try GSM voice on one computer, start two native cores with `FROND_TREO_GSM_LI
 | `FROND_ZODIAC_GPU_CHECK` | Check for a GL error after every fill and patch, as well as after each batch. |
 | `FROND_ZODIAC_GPU_MIN_PIXELS` | Fills under this many pixels stay on the CPU when the GPU hasn't drawn their bytes. Default 0, every fill the GPU can take. |
 | `FROND_ZODIAC_GPU_READ_RGBA` | Read GPU pages back as RGBA integers, the GLES path every driver has. |
+| `FROND_GLES_HLE` | Dell Axim X51v: `1` runs Dell's OpenGL ES calls on the host GPU, `trace` counts the calls by export and passes them on to the guest driver, `0` turns it off. Overrides the machine's Host GPU 3D setting. Fast only, on by default; when set, a summary prints at exit. |
+| `FROND_GLES_HLE_DEBUG` | Set to `1` to print every GLES HLE call with its arguments. |
 | `FROND_PACE_FAULT_DIAGNOSTICS` | Log guest permission faults seen from PACE. |
 | `FROND_TG50_ORIGINAL_PACE_DIAGNOSTIC` | TG50 PACE entry diagnostics. |
 | `FROND_TG50_AUDIO_TRACE` | Trace the TG50 audio codec to stderr. |
