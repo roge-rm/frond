@@ -32,6 +32,7 @@ static_assert(Dynarmic::A32::FrondArm1136InstructionCache::count == (1u << CACHE
 static_assert(Dynarmic::A32::FrondArm1136InstructionCache::lineBits == CACHE_LINE_WIDTH_BITS);
 
 #include "gles_hle.h"
+#include "zodiac_twgfx_hle.h"
 static bool cpuPrvFastEngine;
 bool cpuSetFastEngine(bool fast) {
     cpuPrvFastEngine = fast;
@@ -151,6 +152,24 @@ int cpuJitLeanDeviceWrite(ArmCpu *cpu, uint32_t va, unsigned size, uint32_t valu
     e = {};
     cpu->leanExit = true;
     return -1;
+}
+
+bool cpuJitHleDeviceWrite(ArmCpu *cpu, uint32_t pa, uint32_t value, uint32_t pc, uint32_t ranNow, Arm920HleWrite write) {
+    if (!cpu->leanRun || !cpu->leanJit || cpu->nativeCallDepth || !write) return false;
+    for (const bool full : {false, true}) {
+        const uint32_t ran = ranNow > cpu->jitCharged ? ranNow - cpu->jitCharged : 0;
+        const uint32_t left = ran + 1 < cpu->leanBudget ? cpu->leanBudget - ran - 1 : 0;
+        uint32_t cost = 0;
+        cpu->jitAccessPc = pc;
+        const bool ok = write(cpu->leanContext, pa, value, pc, ran, left, &cost, full);
+        cpu->jitAccessPc = 0;
+        if (ok) {
+            cpu->leanBudget -= cost;
+            ++cpu->leanBus;
+            return true;
+        }
+    }
+    return false;
 }
 
 // An ARM920T Fast blocks store to a RAM page holding code that an earlier store took through the lean slow path:
@@ -1960,6 +1979,8 @@ bool cpuJitPlain(ArmCpu *cpu, uint32_t pc, uint32_t word, bool thumb) {
     if (unlikely(gleshle::Armed()) && !thumb && gleshle::InText(pc) &&
         gleshle::EntryAt(cpu, pc, true) >= 0)
         return false;
+    // A Zodiac TwGfx entry (zodiac_twgfx_hle.h): the JIT's interpreter fallback runs the call as host code.
+    if (unlikely(twgfxhle::Armed()) && !thumb && twgfxhle::EntryAt(pc) >= 0) return false;
     // A WinCE slot routine's head: the JIT's interpreter fallback runs the routine natively (Env::Hle).
     if (unlikely(cpu->jitFcseMva) && !thumb && cpuJitWinceHleHead(cpu, pc, word)) return false;
     if (cpuPrvArmOnly<ARM_KIND_ANY>(cpu)) return !thumb && !(pc & 3) && cpuPrvArm7100JitPlain(word);

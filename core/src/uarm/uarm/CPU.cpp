@@ -1688,6 +1688,18 @@ bool cpuArm920ExactPeekRead(ArmCpu *cpu, uint32_t va, uint32_t *pa, uint32_t *wo
     return dc->check ? dc->check(dc->context, *pa, 4, false) : memIsBufferRange(dc->mem, *pa, 4, false);
 }
 
+bool cpuArm920PeekCachedData(ArmCpu *cpu, uint32_t va, uint32_t *word) {
+    const uint32_t mva = cpuPrvMva(cpu, va & ~3u);
+    const auto *dc = cpu->arm920DataCache;
+    if (!dc || !dc->usesLines()) return false;
+    for (const auto &line : dc->lines[(mva >> 5) & 7]) {
+        if (!line.valid || line.va != (mva & ~31u)) continue;
+        *word = line.words[(mva & 31) / 4];
+        return true;
+    }
+    return false;
+}
+
 bool cpuSa1100PeekUncachedWord(ArmCpu* cpu, uint32_t va, uint32_t pa) {
     if (cpu->model != ArmCpuModel::sa1100 || (va & 3) || cpu->sa1100ReadBufferActive) return false;
     const uint32_t mva = cpuPrvMva(cpu, va);

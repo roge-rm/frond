@@ -39,6 +39,8 @@
 #include "pxa3xx_WMMX.h"
 #include "wince_hle.h"
 #include "gles_hle.h"
+#include "zodiac_twgfx_hle.h"
+#include "zodiac_twgfx_charges.h"
 #include "xscale_cost.h"
 #include "dynarmic/frontend/A32/a32_ir_emitter.h"
 #include "dynarmic/interface/A32/a32.h"
@@ -5230,6 +5232,208 @@ struct Env final : public A32::UserCallbacks {
         return true;
     }
 
+    // A Zodiac TwGfx entry (zodiac_twgfx_hle.h, cpuJitPlain left it out of the block): the host code runs the
+    // whole call against a journal; when it covers it, the chip stores go to the board as the guest's would (the
+    // producer write with its pc), then the RAM stores, r0 and the return, and the call's Exact cycles are charged
+    // first (a late charge past the budget ends the run after it). A call it declines runs as guest code: the
+    // entry's first instruction here and the rest in blocks, so the run doesn't end at it.
+    static bool TwGfxRead(void *context, uint32_t va, uint32_t size, uint32_t *value) {
+        auto *self = static_cast<Env *>(context);
+        uint32_t w;
+        const uint32_t page = (va < 0x02000000u ? va | self->twgfxPid : va) >> 12;
+        if (const uint8_t *e = (*self->pages)[page]) {
+            std::memcpy(&w, (const uint8_t *)(uintptr_t(e) & ~uintptr_t(1)) + (va & 0xffcu), 4);
+        } else if (!cpuJitFetch(self->cpu, va & ~3u, &w)) {
+            return false;
+        }
+        *value = size == 4 ? w : (w >> (8 * (va & 3))) & 0xff;
+        return true;
+    }
+    struct TwGfxReader {
+        Env *env;
+        bool operator()(uint32_t va, uint32_t *w) const {
+            const uint32_t page = (va < 0x02000000u ? va | env->twgfxPid : va) >> 12;
+            if (const uint8_t *e = (*env->pages)[page]) {
+                std::memcpy(w, (const uint8_t *)(uintptr_t(e) & ~uintptr_t(1)) + (va & 0xffcu), 4);
+                return true;
+            }
+            return cpuJitFetch(env->cpu, va & ~3u, w);
+        }
+    };
+    // A store the commit can make without a refusal: a writable page table entry, a read-only one whose store word
+    // mask leaves the word clear, or a page the host TLB takes stores to.
+    bool TwGfxStoreReady(uint32_t va) {
+        const uint32_t page = Mva(va) >> 12;
+        uint8_t *const e = (*pages)[page];
+        if (e && !(uintptr_t(e) & 1)) return true;
+        if (e && writeWords && !memoryCost) {
+            const uint64_t *const words = (*writeWords)[page];
+            const uint32_t w = (va & 0xfffu) >> 2;
+            if (words && !((words[w >> 6] >> (w & 63)) & 1)) return true;
+        }
+        return cpuJitWritePage(cpu, va) != nullptr;
+    }
+    void TwGfxStore(uint32_t va, uint32_t v, unsigned size) {
+        if (size == 4) {
+            HleStore(va, v);
+            return;
+        }
+        const uint32_t page = Mva(va) >> 12;
+        uint8_t *const e = (*pages)[page];
+        const uint8_t b = uint8_t(v);
+        if (e && !(uintptr_t(e) & 1)) {
+            e[va & 0xfffu] = b;
+            return;
+        }
+        if (e && writeWords && !memoryCost) {
+            const uint64_t *const words = (*writeWords)[page];
+            const uint32_t w = (va & 0xfffu) >> 2;
+            if (words && !((words[w >> 6] >> (w & 63)) & 1)) {
+                ((uint8_t *)(uintptr_t(e) & ~uintptr_t(1)))[va & 0xfffu] = b;
+                return;
+            }
+        }
+        Write<uint8_t>(va, b);
+    }
+    uint32_t twgfxPid = 0;  // the FCSE PID for TwGfxRead, taken at each call
+    bool TwGfxHle(uint32_t pc) {
+        using namespace twgfxhle;
+        twgfxPid = mva ? cpuGetPid(cpu) : 0;
+        const int entry = EntryAt(pc);
+        if (entry < 0 || (jit->Cpsr() & 0x20)) return false;
+        Hook &h = hook;
+        if (!h.pages) h.pages = PagesMatch(&Env::TwGfxRead, this) ? 1 : -1;
+        if (h.pages < 0) return TwGfxDecline(pc);
+        if (h.countOnly) {
+            h.declined[entry]++;
+            return TwGfxDecline(pc);
+        }
+        auto &r = jit->Regs();
+        r[15] = pc;
+        Journal<TwGfxReader> j(TwGfxReader{this});
+        Result o;
+        const bool ran = Run(entry, r.data(), j, o);
+        if (!ran) {
+            h.declined[entry]++;
+            return TwGfxDecline(pc);
+        }
+        // Every store's page first, so the commit can't stop half way: chip stores get their PA, stores to a
+        // writable page table entry their host address, the rest go through TwGfxStore.
+        constexpr unsigned kMax = Journal<TwGfxReader>::kMax;
+        uint32_t pas[kMax];
+        uint8_t *hosts[kMax];
+        struct Seen {
+            uint32_t page = 1, pa = 0;
+            uint8_t *host = nullptr;
+            bool chip = false;
+        } seen[4];
+        unsigned next = 0;
+        for (unsigned i = 0; i < j.count; i++) {
+            const twgfxhle::Write &w = j.writes[i];
+            const uint32_t page = w.va & ~0xfffu;
+            Seen *k = nullptr;
+            for (Seen &x : seen)
+                if (x.page == page) k = &x;
+            if (!k) {
+                k = &seen[next++ & 3];
+                *k = Seen{};
+                uint32_t pa;
+                if (!cpuArm920PeekWord(cpu, w.va, nullptr, &pa)) {
+                    h.declined[entry]++;
+                    return TwGfxDecline(pc);
+                }
+                k->page = page;
+                k->pa = pa & ~0xfffu;
+                k->chip = pa >= 0x16000000u && pa < 0x17000000u;
+                if (!k->chip) {
+                    uint8_t *const e = (*pages)[(page < 0x02000000u ? page | twgfxPid : page) >> 12];
+                    if (e && !(uintptr_t(e) & 1)) k->host = e;
+                    else if (!TwGfxStoreReady(w.va)) {
+                        h.declined[entry]++;
+                        return TwGfxDecline(pc);
+                    }
+                }
+            }
+            if (k->chip && w.size != 4) {
+                h.declined[entry]++;
+                return TwGfxDecline(pc);
+            }
+            pas[i] = k->chip ? k->pa | (w.va & 0xfffu) : 0;
+            hosts[i] = k->host ? k->host + (w.va & 0xfffu) : nullptr;
+        }
+        Live();
+        const int64_t before = live.ticks ? *live.ticks : 0;
+        const uint64_t clocks = uint64_t(twgfxcharge::Cycles(entry, o) + 0.5);
+        h.charged += double(clocks);
+        if (live.ticks && clocks) *live.ticks -= int64_t((clocks << model.shift) | 1);
+        // The chip stores: ring words, then the producer write. Ring words past the producer are free words the
+        // chip doesn't read, so a refusal before the producer write leaves nothing the guest code won't write again.
+        bool chip = false;
+        for (unsigned i = 0; i < j.count; i++) {
+            if (!pas[i]) continue;
+            const twgfxhle::Write &w = j.writes[i];
+            if (!cpuJitHleDeviceWrite(cpu, pas[i], w.value, w.pc ? w.pc : pc, RanNow(), h.write)) {
+                if (live.ticks) *live.ticks = before;
+                if (chip) h.late++;
+                h.declined[entry]++;
+                CheckGen();
+                AfterFill();
+                AfterIo();
+                return TwGfxDecline(pc);
+            }
+            chip = true;
+        }
+        for (unsigned i = 0; i < j.count; i++) {
+            if (pas[i]) continue;
+            const twgfxhle::Write &w = j.writes[i];
+            if (hosts[i]) std::memcpy(hosts[i], &w.value, w.size);
+            else TwGfxStore(w.va, w.value, w.size);
+        }
+        if (chip) {
+            CheckGen();
+            AfterFill();
+            AfterIo();
+        }
+        h.taken[entry]++;
+        r[0] = o.r0;
+        const uint32_t to = r[14];
+        r[15] = to & ~1u;
+        jit->SetCpsr((jit->Cpsr() & ~0x20u) | ((to & 1) << 5));
+        if (live.ticks && *live.ticks <= 0) jit->HaltExecution(kInterpret);
+        return true;
+    }
+    // The entry's first instruction as guest code (push or cmp r0, #0), then the run goes on at the next. False
+    // where it can't (the stack page isn't one the commit could store to): the interpreter runs it.
+    bool TwGfxDecline(uint32_t pc) {
+        uint32_t word;
+        if (!HleLoad(pc, word)) return false;
+        auto &r = jit->Regs();
+        if (word == 0xe3500000u) {
+            const uint32_t n = r[0] >> 31, z = r[0] == 0;
+            jit->SetCpsr((jit->Cpsr() & 0x0fffffffu) | n << 31 | z << 30 | 1u << 29);
+        } else if ((word & 0xffff0000u) == 0xe92d0000u && !(word & 0xa000u)) {
+            const uint32_t list = word & 0xffffu, count = __builtin_popcount(list);
+            const uint32_t sp = r[13] - 4 * count;
+            if (!TwGfxStoreReady(sp) || !TwGfxStoreReady(r[13] - 4)) return false;
+            uint32_t at = sp;
+            for (unsigned i = 0; i < 16; i++)
+                if (list & (1u << i)) {
+                    HleStore(at, r[i]);
+                    at += 4;
+                }
+            r[13] = sp;
+        } else {
+            return false;
+        }
+        r[15] = pc + 4;
+        Live();
+        if (live.ticks) {
+            *live.ticks -= int64_t(TicksAt(pc, false));
+            if (*live.ticks <= 0) jit->HaltExecution(kInterpret);
+        }
+        return true;
+    }
+
     // A GLES HLE export's entry (gles_hle.h, cpuJitPlain left it out of the block): the HLE runs the call and the
     // run goes on at the return address, its clocks taken from the budget (a late charge past it, then the run
     // ends). A call it passes on goes to the interpreter step, which runs the guest's instruction.
@@ -5270,6 +5474,7 @@ struct Env final : public A32::UserCallbacks {
         if (arm920 && wincehle::anyHeadAt(pc) && !psrInterpret && Hle(pc))
             return;
         if (!psrInterpret && gleshle::Armed() && GlesHle(pc)) return;
+        if (arm920 && !psrInterpret && twgfxhle::Armed() && TwGfxHle(pc)) return;
         if (psrInterpret) {
             const uint32_t mask = psrInterpret >> 1;
             psrInterpret = 0;
