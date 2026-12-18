@@ -199,6 +199,9 @@ struct Hle {
         for (unsigned i = 0; i < kExports; i++)
             if (unknown[i]) fprintf(stderr, "gles hle:   not done %-24s %llu\n", kExportTable[i].name,
                                     (unsigned long long)unknown[i]);
+        // Left to process exit: this runs in static destruction, where the vendor EGL may already be gone (Mali
+        // crashes in the worker's teardown), and the worker thread stays blocked on its condition until then.
+        (void)renderer.release();
     }
 } hle;
 
