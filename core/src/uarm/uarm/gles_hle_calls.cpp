@@ -873,12 +873,22 @@ bool ReadPixels(ArmCpu *cpu, Ctx &c, const Thread &t, const uint32_t *r) {
             }
         }
     }
-    for (uint32_t i = 0; i < total; i += 4) {
-        uint32_t word = 0;
-        const uint32_t n = std::min(4u, total - i);
-        memcpy(&word, out.data() + i, n);
-        if (n == 4 && !((to + i) & 3)) cpuMemOpExternal(cpu, &word, to + i, 4, true);
-        else for (uint32_t k = 0; k < n; k++) cpuMemOpExternal(cpu, out.data() + i + k, to + i + k, 1, true);
+    // Row padding is left as it was, as the guest driver does.
+    const uint32_t used = width * bytes;
+    for (uint32_t line = 0; line < height; line++) {
+        const uint32_t start = line * row;
+        for (uint32_t i = start; i < start + used;) {
+            const uint32_t n = std::min(4u, start + used - i);
+            if (n == 4 && !((to + i) & 3)) {
+                uint32_t word;
+                memcpy(&word, out.data() + i, 4);
+                cpuMemOpExternal(cpu, &word, to + i, 4, true);
+                i += 4;
+            } else {
+                cpuMemOpExternal(cpu, out.data() + i, to + i, 1, true);
+                i++;
+            }
+        }
     }
     return true;
 }

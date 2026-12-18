@@ -100,6 +100,7 @@ namespace {
     X(GenBuffers, PFNGLGENBUFFERSPROC)                                                                             \
     X(BindBuffer, PFNGLBINDBUFFERPROC)                                                                             \
     X(BufferData, PFNGLBUFFERDATAPROC)                                                                             \
+    X(BufferSubData, PFNGLBUFFERSUBDATAPROC)                                                                       \
     X(BindBufferRange, PFNGLBINDBUFFERRANGEPROC)                                                                   \
     X(VertexAttribPointer, PFNGLVERTEXATTRIBPOINTERPROC)                                                           \
     X(EnableVertexAttribArray, PFNGLENABLEVERTEXATTRIBARRAYPROC)                                                   \
@@ -682,7 +683,12 @@ class GlesRenderer final : public Renderer {
             for (size_t i = 0; i < frame.blocks.size(); i++)
                 memcpy(staging.data() + i * blockStride, &frame.blocks[i], sizeof(Block));
             gl.BindBuffer(GL_UNIFORM_BUFFER, uniformBuffer);
-            gl.BufferData(GL_UNIFORM_BUFFER, staging.size(), staging.data(), GL_STREAM_DRAW);
+            // A size that only grows, orphaned each frame: after a BufferData that shrank the buffer, the NVIDIA
+            // desktop driver drew with the old contents.
+            if (staging.size() > uniformCapacity)
+                uniformCapacity = std::max<size_t>(staging.size() * 2, 64 * blockStride);
+            gl.BufferData(GL_UNIFORM_BUFFER, GLsizeiptr(uniformCapacity), nullptr, GL_STREAM_DRAW);
+            gl.BufferSubData(GL_UNIFORM_BUFFER, 0, GLsizeiptr(staging.size()), staging.data());
         }
         if (current) BindSurface(current, surfaces[current].width, surfaces[current].height);
         lastRaster = ~0u;
@@ -890,7 +896,7 @@ class GlesRenderer final : public Renderer {
     GLuint packProgram = 0, packArray = 0, packFramebuffer = 0, packTarget = 0;
     GLint packTurn = -1;
     uint32_t packWidth = 0, packHeight = 0;
-    size_t blockStride = 0;
+    size_t blockStride = 0, uniformCapacity = 0;
     std::vector<uint8_t> staging;
     std::vector<uint32_t> readback;
     std::unordered_map<uint32_t, Surface> surfaces;
