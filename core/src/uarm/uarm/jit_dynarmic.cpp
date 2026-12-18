@@ -129,6 +129,7 @@ struct Stats {
     uint64_t psrInterpret = 0;  // MSR CPSRs the in-place check sent to the interpreter
     uint64_t cp15 = 0, cp15User = 0;  // MRC and MCR p15 c3 and c7 c5 1 calls, and those in user mode
     uint64_t psrInPlace = 0, cp15Kernel = 0;  // ARM920T kernel words (cpuJitKernelOps): MSR CPSRs, PID and TLB MCRs
+    uint64_t psrCallback = 0;  // MSR CPSRs through the callback (Env::SetCpsr), psr_immediate_callback's among them
     uint64_t xscaleCe = 0;  // XScale WinCE coprocessor words run in generated code (jitCpSlotWordXscaleCe)
     uint64_t xscaleMsr = 0, xscaleLdm = 0;  // XScale WinCE MSR CPSRs in place (PsrInPlace), LDM^s with PC (LdmReturn)
     uint64_t abortData = 0, abortFetch = 0;  // ARM920T aborts the CPU took right after a run (jitNoteAbortTaken)
@@ -4799,6 +4800,7 @@ struct Env final : public A32::UserCallbacks {
     static std::uint64_t SetCpsr(void *arg, std::uint32_t value, std::uint32_t mask) {
         Env &e = *static_cast<Env *>(arg);
         stats.psr++;
+        stats.psrCallback++;
         const uint32_t cpsr = cpuJitSetCpsr(e.cpu, e.jit->Regs().data(), e.jit->Cpsr(), mask, value);
         e.jit->SetCpsr(cpsr);
         e.AfterPsr();
@@ -5558,6 +5560,12 @@ static unsigned jitPrvAhead(A32::Jit::CompileThread mode) {
     return mode == A32::Jit::CompileThread::On ? kAhead : 0;
 }
 
+// FROND_JIT_PSR_IMMEDIATE=0 keeps WinCE's immediate MSR CPSRs on the in-place path (A32 psr_immediate_callback).
+static bool jitPrvPsrImmediateCallback() {
+    static const bool on = Env::KeepEnv("FROND_JIT_PSR_IMMEDIATE", true);
+    return on;
+}
+
 static uint32_t jitPrvMaxUnchecked(const ArmCpu* cpu) {
     const char *v = getenv("FROND_JIT_MAX_UNCHECKED");
     if (v && *v) return uint32_t(strtoul(v, nullptr, 10));
@@ -5778,6 +5786,9 @@ static Level *jitPrvMakeLevel(FrondJit *j, bool privileged) {
     // An MSR CPSR that only masks or unmasks interrupts, with none waiting, runs in place.
     // User mode can't write the control byte, so its MSRs all take the callback.
     conf.psr_inline_interrupt_mask = privileged;
+    // WinCE on the ARM920T switches modes with immediate MSRs (twice a kernel call, once an API trap): those take
+    // the callback and link on, without the Interpret exit and dispatcher lookup of the in-place path.
+    conf.psr_immediate_callback = privileged && e.arm920 && cpuArm920JitFcseMva(j->cpu) && jitPrvPsrImmediateCallback();
     // The ARM710 cores have no Q flag.
     conf.no_q_flag = strongArm || arm925 || arm7100 || model == ArmCpuModel::arm710t;
     conf.coprocessors[15] = std::make_shared<Cp15Coprocessor>(&e);
@@ -6419,7 +6430,7 @@ uint64_t jitPidWritesInRun() { return stats.pidInRun; }
 uint64_t jitTlbFlushesInRun() { return stats.tlbInRun; }
 
 void jitKernelCalls(uint64_t *psr, uint64_t *cp15) {
-    *psr = stats.psrInPlace;
+    *psr = stats.psrInPlace + stats.psrCallback;
     *cp15 = stats.cp15Kernel;
 }
 

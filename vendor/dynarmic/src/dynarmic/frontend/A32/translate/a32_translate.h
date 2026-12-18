@@ -46,6 +46,9 @@ struct TranslationOptions {
     /// Frond: see UserConfig::psr_inline_interrupt_mask.
     bool psr_inline_interrupt_mask = false;
 
+    /// Frond: see UserConfig::psr_immediate_callback.
+    bool psr_immediate_callback = false;
+
     /// Frond: see UserConfig::no_q_flag.
     bool no_q_flag = false;
 

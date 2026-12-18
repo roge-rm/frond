@@ -223,7 +223,7 @@ bool TranslatorVisitor::frond_PSR(u32 instruction, bool& should_continue) {
     }
     const IR::U32 value = imm ? ir.Imm32(mcl::bit::rotate_right<u32>(instruction & 0xFF, static_cast<int>((instruction >> 8) & 0xF) * 2))
                               : ir.GetRegister(static_cast<Reg>(instruction & 0xF));
-    if (!spsr && options.psr_inline_interrupt_mask && (mask & 1)) {
+    if (!spsr && options.psr_inline_interrupt_mask && (mask & 1) && !(imm && options.psr_immediate_callback)) {
         // In place when the control byte changes only in I and F and no interrupt is
         // waiting: bad is 0 then, and keep is all ones otherwise, so the write and the host's
         // I and F bytes are left as they were for the interpreter.

@@ -91,7 +91,7 @@ uint64_t jitDomainCalls();
 // MSR CPSRs the in-place check sent to the interpreter, in every JIT so far (tests).
 uint64_t jitPsrInterprets();
 // ARM920T kernel words run in generated code (cpuJitKernelOps), all JITs: MSR CPSRs the in-place check turned
-// down, and FCSE PID writes and TLB invalidates (tests).
+// down or the callback took, and FCSE PID writes and TLB invalidates (tests).
 void jitKernelCalls(uint64_t *psr, uint64_t *cp15);
 // XScale WinCE coprocessor words run in generated code (jitCpSlotWordXscaleCe), all JITs (tests and stats).
 uint64_t jitXscaleCeCalls();

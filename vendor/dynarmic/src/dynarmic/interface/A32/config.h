@@ -422,6 +422,11 @@ struct UserConfig {
     /// opc1 2 (the host's own copy of them). Either way the block ends at the MSR.
     bool psr_inline_interrupt_mask = false;
 
+    /// Frond: with psr_inline_interrupt_mask, an MSR CPSR of an immediate takes the psr_coprocessor callback and links
+    /// on to the next instruction, as without it, rather than the in-place path, which ends the block at an Interpret
+    /// terminal for a mode change. For a guest whose immediate MSRs mostly switch modes.
+    bool psr_immediate_callback = false;
+
     /// Frond: a core without the Q flag (the ARM710T's ARMv4T): MSR CPSR leaves bit 27 clear.
     bool no_q_flag = false;
 
