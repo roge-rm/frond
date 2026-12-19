@@ -47,6 +47,9 @@ class HayesModem {
         uint64_t handshakeNs = 6000000000ull;
         // Dialled digits that don't connect, with what they give instead.
         std::map<std::string, Result> dialPlan;
+        // A dial with no digits connects as any number does (a mobile phone with a fixed data
+        // number); otherwise it gives NO CARRIER.
+        bool dialWithoutNumber = false;
     };
 
     explicit HayesModem(ModemLine& line);

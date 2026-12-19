@@ -1015,7 +1015,7 @@ Devices with an infrared phone can use Mobile phone in the Infrared list (Linux,
 
 1. Palm OS 3.5: in Prefs, Connection, make a new connection with Via IrCOMM to Modem. Use it from Network as above.
 2. Palm OS 4.1: use the built-in IR to Phone connection. The Danas have none, see [Dana IR phone](#dana-ir-phone).
-3. Dial any number, with PPP and Query DNS as above, and Connect.
+3. Dial any number or leave it empty, with PPP and Query DNS as above, and Connect. The user name and password can be anything or empty.
 
 On a Zodiac, make a new connection in Prefs → Connection. Set **Connect to** to **Modem** and **Via** to **Infrared**, then select that connection in the Network panel.
 
@@ -1045,6 +1045,8 @@ Modem and phone by device:
 | 68k Palms | yes, Palm OS 3.1, 3.5, 4.1, not the m100 and m105 | yes, Palm OS 3.5 and 4.1 | no |
 | T\|X, TG50, E2, Zire 72 | no | yes | yes, Android and Linux |
 | Zodiac 1 and 2 | no | yes | yes, Android and Linux |
+| Tungsten T, T2, Treo 650, CLIÉ UX50, UX40, TH55, VZ90 | no | yes | no |
+| Handspring Visor Platinum, Edge, Prism, Neo, Pro, Treos | no | yes, Palm OS 3.5H | no |
 | Tungsten E3 | no | no | no |
 | Dana, Dana Wireless | no | yes | no |
 
@@ -1201,7 +1203,7 @@ What each device has, beyond the [Devices](#devices) table. The additional CLIÉ
 | USB HotSync | yes | yes | yes | yes | yes | yes | yes | yes | m125, m130, m500, c500, m505, m515, m520 | yes | | yes | yes |
 | Infrared beaming | yes | yes | yes | yes | yes | yes | yes | yes | yes, not the Pilots and PalmPilots without the 2 MB Upgrade | yes | yes | yes | yes |
 | Infrared keyboard | yes | yes | yes | yes | yes | yes | yes | | | | | |  |
-| Mobile phone (infrared) | yes | yes | | yes | | yes | yes | yes | yes | yes | | |  |
+| Mobile phone (infrared) | yes | yes | | yes | | yes | yes | yes | yes | yes | yes | yes | yes |
 | Dial-up modem | | | | | | | | | yes, not m100, m105 | | | |  |
 | Bluetooth | yes | yes | | | | yes | yes | yes | | | | yes | yes |
 | Camera | | | | | | yes | | | | | | yes |  |
@@ -1212,6 +1214,7 @@ What each device has, beyond the [Devices](#devices) table. The additional CLIÉ
 |---|---|---|---|---|
 | USB / serial | USB HotSync except Solo, serial | USB HotSync, serial | USB, serial | USB, serial |
 | Infrared | yes | yes | yes | yes |
+| Mobile phone (infrared) | Platinum, Edge, Prism, Neo and Pro | yes | yes | yes |
 | Card | Springboard | SD or MMC | | |
 | Network | PPP and supported Springboard modules | PPP | PPP, GPRS tested on 270 | PPP, virtual CDMA 1xRTT |
 | Input | Graffiti | QWERTY | QWERTY, Graffiti on 180g | QWERTY |

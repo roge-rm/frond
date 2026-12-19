@@ -156,8 +156,8 @@ data class Device internal constructor(
     // The core refuses rotate on the Revo; the 68k Palms have no rotate either.
     val rotates: Boolean get() = !runs68k && !epoc && !sibo
     val hardResetWorks: Boolean get() = palmOs || installsToCard || epoc || sibo || hp360lx || deviceEmulator || aximX51v || maemo
-    // The HP 360LX links to the infrared phone but its infrared dial-up isn't checked: the choice is greyed with this.
-    val irPhoneGreyed: String? get() = if (irPhone && hp360lx) HARDWARE_REASON else null
+    // Windows CE links to the infrared phone but its infrared dial-up isn't checked there: the choice is greyed with this.
+    val irPhoneGreyed: String? get() = if (irPhone && (hp360lx || aximX51v || h4350 || rx1950)) HARDWARE_REASON else null
     val irPhoneUsable: Boolean get() = irPhone && irPhoneGreyed == null
     // The USB link is a network (RNDIS): on or off, with no endpoint.
     val usbNetwork: Boolean get() = !palmOs && !zaurus && !epoc && !sibo

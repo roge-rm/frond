@@ -11,8 +11,16 @@ constexpr size_t requestSize = sizeof(request) - 1, replySize = sizeof(reply) - 
 
 IrPhone::IrPhone(frondModem::ModemLine& line) : IrPhone(line, Options{}) {}
 
+namespace {
+// The phone dials its data number whatever the guest gives, an empty number included.
+HayesModem::Options PhoneModem(HayesModem::Options options) {
+    options.dialWithoutNumber = true;
+    return options;
+}
+}  // namespace
+
 IrPhone::IrPhone(frondModem::ModemLine& line, Options options)
-    : modem(line, options.modem),
+    : modem(line, PhoneModem(options.modem)),
       direct(options.direct),
       lmp(lap),
       lap(lmp, options.lap),
