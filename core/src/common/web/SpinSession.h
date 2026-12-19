@@ -11,6 +11,8 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -34,6 +36,32 @@ struct SpinTarget {
     bool clearCookies{false};  // &k=c, once after Blazer's Clear Cookies
     bool noCookies{false};     // &k=n, Accept Cookies off
     bool acceptedAlert{false}; // &s=0
+};
+
+// What Blazer's user-agent says about the device: "Blazer/2.1.4 (Color; 8-bit)", or Grayscale
+// with 1, 2 or 4 bits, from its image preference.
+struct BlazerProfile {
+    bool colour{true};
+    int depth{8};
+    static BlazerProfile FromUserAgent(std::string_view agent);
+};
+
+// The later parts of long pages, for their "More" links. Kept for the last few pages; shared
+// with the worker, so locked.
+class SpinParts {
+   public:
+    // Where part n of a new page is served: prefix + n.
+    std::string Reserve();
+    void Put(const std::string& prefix, std::vector<std::string> parts);  // parts 2 on
+    std::optional<std::string> Get(std::string_view url) const;
+
+    static constexpr std::string_view host = "http://frond.invalid/part/";
+    static constexpr size_t keep = 8;
+
+   private:
+    mutable std::mutex mutex;
+    unsigned next{0};
+    std::vector<std::pair<std::string, std::vector<std::string>>> pages;  // oldest first
 };
 
 // Splits a byte stream into whole HTTP requests (Content-Length bodies only, as Blazer sends).
@@ -74,10 +102,12 @@ class SpinSession {
     explicit SpinSession(std::shared_ptr<WebService> web = nullptr);
     SpinAnswer Answer(const SpinRequest& request);
 
-    // A finished web reply into what Blazer reads: WMLC and Palm bitmaps as they are, other pages
-    // a placeholder for now, failures and site errors a 200 error page. Runs on the web
-    // service's worker (or the core thread for a job answered at once), so it only touches the reply.
-    static void Transcode(WebReply& reply);
+    // A finished web reply into what Blazer reads: WMLC and Palm bitmaps as they are, HTML and
+    // plain text through HtmlToWmlc (parts past the first go into parts, if given), WML compiled,
+    // other types a placeholder for now, failures and site errors a 200 error page. Runs on the
+    // web service's worker (or the core thread for a job answered at once), so it only touches
+    // the reply and parts.
+    static void Transcode(WebReply& reply, const BlazerProfile& profile = {}, SpinParts* parts = nullptr);
     // The HTTP/1.1 reply for a transcoded web reply; url is the address Blazer asked for.
     static std::string HttpReply(const WebReply& reply, std::string_view url);
 
@@ -95,6 +125,7 @@ class SpinSession {
     SpinAnswer Page(const SpinTarget& target, const SpinRequest& request);
 
     std::shared_ptr<WebService> web;
+    std::shared_ptr<SpinParts> parts{std::make_shared<SpinParts>()};
     unsigned sessions{0};
     bool log{false};
     std::string home;  // test only: Home fetches this instead of the start page

@@ -70,9 +70,12 @@ Bytes Signed(const Bytes& tbs, const k163::Scalar& signer, const k163::Random& r
         if (!k163::Sign(signer, digest.data(), k163::RandomScalar(random), r, s)) continue;
         Bytes bits{0x00};
         const auto signature = k163::SignatureDer(r, s);
+        // r and s are 21 bytes long unless their top bytes are 0, about one time in four each.
+        // Blazer refuses the handshake when the leaf's are shorter, and the root has to keep the
+        // original's length, so both are signed again until r and s are full length.
+        if (signature.size() != 2 + 2 * (2 + 21)) continue;
         bits.insert(bits.end(), signature.begin(), signature.end());
         auto cert = Tlv(0x30, Join({tbs, Algorithm(), Tlv(0x03, bits)}));
-        // r and s are shorter now and then; the root has to keep the original's length.
         if (!wantSize || cert.size() == wantSize) return cert;
     }
 }

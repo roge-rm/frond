@@ -5,6 +5,9 @@
 #include <cstdio>
 #include <cstdlib>
 
+#include "HtmlToWmlc.h"
+#include "WebText.h"
+
 namespace frondWeb {
 
 namespace {
@@ -12,60 +15,23 @@ namespace {
 constexpr size_t headerLimit = 16 * 1024;
 constexpr size_t bodyLimit = 1024 * 1024;
 
-// WMLC as Blazer 2 reads it: WBXML 1.2, WML 1.3, ISO-8859-1, inline strings only. Tag and
-// attribute codes are as measured on Blazer 2.1.4; 0x94 and 0x95 are SPIN's own meta attributes.
-namespace wml {
-constexpr uint8_t deck = 0x3f, card = 0x27, p = 0x20, a = 0x1c, br = 0x26, b = 0x24, meta = 0x30, head = 0x2c;
-constexpr uint8_t id = 0x55, title = 0x36, href = 0x4a, content = 0x0d;
-constexpr uint8_t session = 0x94, lifetime = 0x95;  // meta attributes Blazer stores
-}  // namespace wml
-
-class Wmlc {
-   public:
-    Wmlc() { out = {0x02, 0x08, 0x04, 0x00}; }
-    // Opens a tag; attributes as (code, value) with value empty for a bare code.
-    Wmlc& Open(uint8_t tag, std::initializer_list<std::pair<uint8_t, std::string_view>> attributes = {},
-               bool content = true) {
-        out.push_back(char(tag | (attributes.size() ? 0x80 : 0) | (content ? 0x40 : 0)));
-        for (const auto& [code, value] : attributes) {
-            out.push_back(char(code));
-            if (!value.empty()) String(value);
-        }
-        if (attributes.size()) out.push_back(0x01);
-        return *this;
-    }
-    Wmlc& Empty(uint8_t tag, std::initializer_list<std::pair<uint8_t, std::string_view>> attributes = {}) {
-        return Open(tag, attributes, false);
-    }
-    Wmlc& Close() {
-        out.push_back(0x01);
-        return *this;
-    }
-    Wmlc& Text(std::string_view text) {
-        if (!text.empty()) String(text);
-        return *this;
-    }
-    Wmlc& EmptyString() {
-        out.append("\x03\x00", 2);
-        return *this;
-    }
-    std::string Take() { return std::move(out); }
-
-   private:
-    void String(std::string_view text) {
-        out.push_back(0x03);
-        for (char c : text) out.push_back(c ? c : ' ');
-        out.push_back(0x00);
-    }
-    std::string out;
-};
+// The end of the headers and the body. Decks go chunked: with a content-length, Blazer shows a
+// deck but goes on loading until its data timeout unless the deck has images, whose replies end
+// the load. Other types keep a content-length.
+std::string Body(std::string_view type, const std::string& body) {
+    if (type != "text/vnd.wap.wmlc") return "content-length: " + std::to_string(body.size()) + "\r\n\r\n" + body;
+    char size[20];
+    std::snprintf(size, sizeof size, "%zx", body.size());
+    std::string out = "transfer-encoding: chunked\r\n\r\n";
+    if (!body.empty()) out += std::string(size) + "\r\n" + body + "\r\n";
+    return out + "0\r\n\r\n";
+}
 
 std::string Response(std::string_view type, const std::string& body) {
     std::string out = "HTTP/1.1 200 OK\r\ncontent-type: ";
     out += type;
-    out += "\r\ncontent-length: " + std::to_string(body.size()) + "\r\n\r\n";
-    out += body;
-    return out;
+    out += "\r\n";
+    return out + Body(type, body);
 }
 
 std::string Lower(std::string_view text) {
@@ -90,6 +56,48 @@ bool IsHome(std::string_view url) {
 }
 
 }  // namespace
+
+BlazerProfile BlazerProfile::FromUserAgent(std::string_view agent) {
+    BlazerProfile profile;
+    const auto open = agent.find('(');
+    if (agent.substr(0, 7) != "Blazer/" || open == agent.npos) return profile;
+    const auto inside = agent.substr(open + 1, agent.find(')', open) - open - 1);
+    profile.colour = inside.find("Grayscale") == inside.npos && inside.find("Greyscale") == inside.npos;
+    const auto bits = inside.find("-bit");
+    if (bits != inside.npos) {
+        auto start = bits;
+        while (start > 0 && inside[start - 1] >= '0' && inside[start - 1] <= '9') --start;
+        int depth = 0;
+        std::from_chars(inside.data() + start, inside.data() + bits, depth);
+        if (depth == 1 || depth == 2 || depth == 4 || depth == 8 || depth == 16) profile.depth = depth;
+    }
+    return profile;
+}
+
+std::string SpinParts::Reserve() {
+    std::lock_guard<std::mutex> lock(mutex);
+    return std::string(host) + std::to_string(++next) + "/";
+}
+
+void SpinParts::Put(const std::string& prefix, std::vector<std::string> parts) {
+    std::lock_guard<std::mutex> lock(mutex);
+    pages.emplace_back(prefix, std::move(parts));
+    if (pages.size() > keep) pages.erase(pages.begin());
+}
+
+std::optional<std::string> SpinParts::Get(std::string_view url) const {
+    const auto slash = url.rfind('/');
+    if (slash == url.npos) return std::nullopt;
+    const auto prefix = url.substr(0, slash + 1);
+    size_t n = 0;
+    const auto number = url.substr(slash + 1);
+    const auto parsed = std::from_chars(number.data(), number.data() + number.size(), n);
+    if (parsed.ec != std::errc{} || parsed.ptr != number.data() + number.size() || n < 2) return std::nullopt;
+    std::lock_guard<std::mutex> lock(mutex);
+    for (const auto& [key, parts] : pages)
+        if (key == prefix && n - 2 < parts.size()) return parts[n - 2];
+    return std::nullopt;
+}
 
 bool SpinRequestReader::Feed(const char* data, size_t size) {
     if (broken) return false;
@@ -223,7 +231,7 @@ std::string SpinSession::SessionDeck(std::string_view session, int minutes) {
     Wmlc deck;
     deck.Open(wml::deck)
         .Open(wml::head)
-        .Empty(wml::meta, {{wml::session, {}}, {wml::content, session}})
+        .Empty(wml::meta, {{wml::session, {}}, {wml::content, std::string(session)}})
         .Empty(wml::meta, {{wml::lifetime, {}}, {wml::content, lifetime}})
         .Close()
         .Open(wml::card, {{wml::id, "s"}})
@@ -277,7 +285,7 @@ std::string SpinAnswer::Take() {
     return out;
 }
 
-void SpinSession::Transcode(WebReply& reply) {
+void SpinSession::Transcode(WebReply& reply, const BlazerProfile& profile, SpinParts* parts) {
     using Failure = WebReply::Failure;
     reply.outType = "text/vnd.wap.wmlc";
     const auto error = [&](std::string_view title, std::string_view detail) {
@@ -303,33 +311,36 @@ void SpinSession::Transcode(WebReply& reply) {
         return error("Page not loaded", "The site answered " + std::to_string(reply.status) + ".");
     if (reply.status != 401 && (reply.status < 200 || reply.status >= 300 || reply.body.empty()))
         return error("Page not loaded", "The site sent no page.");
-    // Blazer's own types as they are; HTML and WML are compiled in M4, images converted in M5.
-    if (reply.contentType == "text/vnd.wap.wmlc" || reply.contentType == "image/vnd.palm.pbmp") {
-        reply.outType = reply.contentType;
+    // Blazer's own types as they are; images are converted in M5.
+    const auto& type = reply.contentType;
+    if (type == "text/vnd.wap.wmlc" || type == "image/vnd.palm.pbmp") {
+        reply.outType = type;
         reply.outBody = std::move(reply.body);
         return;
     }
-    std::string title;
-    if (reply.contentType == "text/html" || reply.contentType == "application/xhtml+xml") {
-        std::string lower(reply.body.substr(0, 64 * 1024));
-        for (auto& c : lower)
-            if (c >= 'A' && c <= 'Z') c = char(c + ('a' - 'A'));
-        const auto open = lower.find("<title");
-        const auto start = open == lower.npos ? lower.npos : lower.find('>', open);
-        const auto end = start == lower.npos ? lower.npos : lower.find("</title", start);
-        if (end != lower.npos) {
-            for (char c : reply.body.substr(start + 1, std::min<size_t>(end - start - 1, 80))) {
-                const auto byte = uint8_t(c);
-                if (byte < 0x20) c = ' ';
-                else if (byte > 0x7e) c = '?';
-                if (c != ' ' || (!title.empty() && title.back() != ' ')) title += c;
-            }
-            while (!title.empty() && title.back() == ' ') title.pop_back();
-        }
+    const bool html = type == "text/html" || type == "application/xhtml+xml" || type == "application/vnd.wap.xhtml+xml" ||
+                      (type.empty() && reply.body.find('<') != std::string::npos);
+    if (type == "text/vnd.wap.wml") {
+        const auto text = DecodeToUtf8(reply.body, SniffCharset(reply.body, reply.charset));
+        reply.outBody = WmlToWmlc(text);
+        if (reply.outBody.empty()) error("Page not loaded", "Frond couldn't read this WAP page.");
+        return;
     }
-    reply.outBody = ErrorPage(title.empty() ? "Page loaded" : title,
-                              "Frond can't show " + (reply.contentType.empty() ? std::string("this") : reply.contentType) +
-                                  " pages yet.",
+    if (html || type == "text/plain") {
+        const auto base = Url::Parse(reply.url);
+        if (!base) return error("Page not loaded", "Frond can't open that address.");
+        const auto text = DecodeToUtf8(reply.body, SniffCharset(reply.body, reply.charset));
+        const std::string prefix = parts ? parts->Reserve() : std::string();
+        auto pages = HtmlToWmlc(text, *base, prefix, {}, !html);
+        reply.outBody = std::move(pages.parts.front());
+        if (parts && pages.parts.size() > 1) {
+            pages.parts.erase(pages.parts.begin());
+            parts->Put(prefix, std::move(pages.parts));
+        }
+        return;
+    }
+    (void)profile;
+    reply.outBody = ErrorPage("Page not loaded", "Frond can't show " + (type.empty() ? std::string("this") : type) + " pages yet.",
                               reply.url);
 }
 
@@ -344,9 +355,7 @@ std::string SpinSession::HttpReply(const WebReply& reply, std::string_view url) 
     out += "content-type: " + reply.outType + "\r\n";
     // After redirects, the address Blazer shows and resolves links against.
     if (!reply.url.empty() && reply.url != url) out += "content-location: " + reply.url + "\r\n";
-    out += "content-length: " + std::to_string(reply.outBody.size()) + "\r\n\r\n";
-    out += reply.outBody;
-    return out;
+    return out + Body(reply.outType, reply.outBody);
 }
 
 SpinAnswer SpinSession::Page(const SpinTarget& target, const SpinRequest& request) {
@@ -354,6 +363,12 @@ SpinAnswer SpinSession::Page(const SpinTarget& target, const SpinRequest& reques
     answer.url = target.url;
     answer.log = log;
     std::string url = target.url;
+    if (url.compare(0, SpinParts::host.size(), SpinParts::host) == 0) {
+        const auto part = parts->Get(url);
+        answer.reply = Response("text/vnd.wap.wmlc",
+                                part ? *part : ErrorPage("Page not loaded", "That part of the page has gone. Open the page again.", {}));
+        return answer;
+    }
     if (IsHome(url)) {
         if (home.empty()) {
             answer.reply = Response("text/vnd.wap.wmlc", StartPage());
@@ -379,7 +394,11 @@ SpinAnswer SpinSession::Page(const SpinTarget& target, const SpinRequest& reques
         const auto found = request.headers.find(name);
         if (found != request.headers.end() && !found->second.empty()) fetch.headers.emplace_back(name, found->second);
     }
-    answer.job = web->Submit(std::move(fetch), Transcode);
+    const auto agent = request.headers.find("user-agent");
+    const auto profile = BlazerProfile::FromUserAgent(agent == request.headers.end() ? std::string_view{} : agent->second);
+    answer.job = web->Submit(std::move(fetch), [profile, parts = parts](WebReply& reply) {
+        Transcode(reply, profile, parts.get());
+    });
     return answer;
 }
 

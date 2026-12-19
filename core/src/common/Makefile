@@ -102,7 +102,7 @@ LIBRARY_NET = $(FROND_CORE_OBJ_DIR)libcommon-net.a
 OBJECTS_NET = $(BUILDDIR_NATIVE)/net/SlirpIp.o $(BUILDDIR_NATIVE)/net/WifiRouter.o $(BUILDDIR_NATIVE)/net/DesktopLink.o \
 	$(BUILDDIR_NATIVE)/web/K163.o $(BUILDDIR_NATIVE)/web/SpinCrypto.o $(BUILDDIR_NATIVE)/web/SpinPki.o \
 	$(BUILDDIR_NATIVE)/web/SpinSession.o $(BUILDDIR_NATIVE)/web/SpinTls.o $(BUILDDIR_NATIVE)/web/WebService.o \
-	$(BUILDDIR_NATIVE)/web/CurlFetcher.o
+	$(BUILDDIR_NATIVE)/web/CurlFetcher.o $(BUILDDIR_NATIVE)/web/HtmlToWmlc.o $(BUILDDIR_NATIVE)/web/WebText.o
 GARBAGE_EXTRA = $(LIBRARY_NET)
 
 include ../Makefile.common
