@@ -202,14 +202,6 @@ inline std::vector<Device> devicesInGroup(DeviceGroup5 group) {
     });
     return result;
 }
-// The ids of the last 3 devices a machine was made for, newest first: `id` goes to the front.
-inline QStringList pushRecentDevice(QStringList recent, const QString& id) {
-    if (id.isEmpty()) return recent;
-    recent.removeAll(id);
-    recent.prepend(id);
-    while (recent.size() > 3) recent.removeLast();
-    return recent;
-}
 
 inline const DeviceProfile5& profile(Device device) {
     const auto* p = deviceProfile5(int(device));

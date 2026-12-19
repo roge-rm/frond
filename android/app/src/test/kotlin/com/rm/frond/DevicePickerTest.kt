@@ -57,20 +57,4 @@ class DevicePickerTest {
             ids("Handspring"),
         )
     }
-
-    @Test fun recentKeepsThreeNewestFirst() {
-        var recent = emptyList<String>()
-        for (id in listOf("palm-tx", "palm-e2", "palm-v")) recent = DevicePicker.pushRecent(recent, id)
-        assertEquals(listOf("palm-v", "palm-e2", "palm-tx"), recent)
-        recent = DevicePicker.pushRecent(recent, "palm-tx")
-        assertEquals(listOf("palm-tx", "palm-v", "palm-e2"), recent)
-        recent = DevicePicker.pushRecent(recent, "palm-m515")
-        assertEquals(listOf("palm-m515", "palm-tx", "palm-v"), recent)
-    }
-
-    @Test fun savedRecentSkipsUnknownIds() {
-        assertEquals(listOf("palm-tx", "palm-e2"), DevicePicker.parse("palm-tx,gone,palm-e2", Device.shown).map { it.id })
-        assertTrue(DevicePicker.parse(null, Device.shown).isEmpty())
-        assertTrue(DevicePicker.parse("", Device.shown).isEmpty())
-    }
 }

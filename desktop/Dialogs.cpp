@@ -79,7 +79,7 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
     setObjectName("firmwareDialog");
     form = new QFormLayout;
     // The combo holds the choice (its items are the device's fixed name; empty detects) and stays hidden. The
-    // button opens the menu: Detect, Recent, then a submenu for each group.
+    // button opens the menu: Detect, then a submenu for each group.
     device = new QComboBox(this);
     device->setObjectName("device");
     device->setVisible(false);
@@ -101,19 +101,6 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
         auto* detect = menu->addAction(tr("Detect from the firmware"));
         detect->setObjectName("deviceDetect");
         connect(detect, &QAction::triggered, this, [pick] { pick(QString()); });
-        const auto recent = QSettings().value("recentDevices").toStringList();
-        QList<QString> shown;
-        for (const auto& id : recent)
-            if (const auto d = frondFirmware::deviceFromId(id); d != Device::automatic && offered(d)) shown.append(id);
-        if (!shown.isEmpty()) {
-            auto* sub = menu->addMenu(tr("Recent"));
-            sub->setObjectName("deviceGroupRecent");
-            for (const auto& id : shown) {
-                auto* action = sub->addAction(frondFirmware::deviceName(frondFirmware::deviceFromId(id)));
-                action->setData(id);
-                connect(action, &QAction::triggered, this, [pick, id] { pick(id); });
-            }
-        }
         for (auto group : deviceGroups5) {
             auto members = frondFirmware::devicesInGroup(group);
             // The Zaurus models go by model number, not release date.

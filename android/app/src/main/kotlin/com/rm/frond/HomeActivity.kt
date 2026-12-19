@@ -381,7 +381,6 @@ class HomeModel(private val activity: HomeActivity) {
         val app = activity.applicationContext
         lateinit var session: Session
         runJob("Copying accessory images", "Couldn't add the machine", null, cancellable = true, onSuccess = { current ->
-            DevicePicker.remember(app, draft.device)
             current.machineDraft = null
             current.start(session)
         }) { cancelled, _ ->
@@ -395,7 +394,6 @@ class HomeModel(private val activity: HomeActivity) {
         val app = activity.applicationContext
         lateinit var session: Session
         runJob("Copying the boot image", "Couldn't add the ${draft.device.label}", null, cancellable = true, onSuccess = { current ->
-            DevicePicker.remember(app, draft.device)
             current.machineDraft = null
             current.start(session)
         }) { cancelled, progress ->
@@ -511,7 +509,6 @@ class HomeModel(private val activity: HomeActivity) {
                     draft.settings.copy(deviceEmulatorSettings = options.copy(image = id))
                 } else draft.settings
                 val session = Sessions.create(activity, draft.device, settings = machine)
-                DevicePicker.remember(activity, draft.device)
                 if (cards.any { it.isNotEmpty() }) HomeWork.startCards[session.id] = cards
                 machineDraft = null
                 reload()
