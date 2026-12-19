@@ -36,6 +36,34 @@ uint64 RadioTime() {
     return (cycles / clocks) * 1'000'000'000 + (cycles % clocks) * 1'000'000'000 / clocks;
 }
 
+// Bytes the guest could have received from a radio since the mark at the baud rate the UART is set
+// to (10 bits a byte), up to 64. The radio's serial line runs at that rate; a data burst handed
+// over at once overflows Palm OS's serial receive queue and TCP loses all but the first segment
+// of it.
+class RadioBaudCredit {
+   public:
+    void Reset() {
+        credit = 0;
+        mark = RadioTime();
+    }
+    long Available(long baud) {
+        const uint64 now = RadioTime();
+        const uint64 perByte = 10'000'000'000ull / uint64(std::max<long>(baud, 300));
+        if (now < mark) mark = now;
+        const uint64 more = (now - mark) / perByte;
+        if (more) {
+            credit = long(std::min<uint64>(uint64(credit) + more, 64));
+            mark += more * perByte;
+        }
+        return credit;
+    }
+    void Take(long count) { credit -= count; }
+
+   private:
+    long credit{0};
+    uint64 mark{0};
+};
+
 class TreoPhoneAdc final : public EmSPISlaveADS784x {
    public:
     TreoPhoneAdc() : EmSPISlaveADS784x(kChannelUnused, kChannelPenY, kChannelVirtualInput,
@@ -64,12 +92,21 @@ class TreoGsmSerial : public EmTransportSerial {
         return ports ? frondRadio::CellularLink::Local(ports) : frondRadio::CellularLink::TestLine();
     }
 
-    bool Open() override { return true; }
+    bool Open() override {
+        credit.Reset();
+        return true;
+    }
     bool Close() override { return true; }
     bool Read(long& size, void* data) override {
         auto* bytes = static_cast<uint8*>(data);
+        const long allowed = std::min<long>(size, credit.Available(GetConfig().fBaud));
         long read = 0;
-        while (read < size && modem.Pending()) bytes[read++] = modem.Read();
+        while (read < allowed) {
+            const int byte = modem.Read();
+            if (byte < 0) break;
+            bytes[read++] = byte;
+        }
+        credit.Take(read);
         size = read;
         return read != 0;
     }
@@ -85,7 +122,7 @@ class TreoGsmSerial : public EmTransportSerial {
         const auto now = RadioTime();
         modem.Service(now);
         modem.PollPeer(now);
-        return modem.BytesPending();
+        return std::min<size_t>(modem.BytesPending(), size_t(credit.Available(GetConfig().fBaud)));
     }
     void SetRTS(RTSControl) override {}
     void SetDTR(bool) override {}
@@ -97,6 +134,9 @@ class TreoGsmSerial : public EmTransportSerial {
 
     void SetPower(bool on) { modem.SetPower(on, RadioTime()); }
     frondRadio::GsmModem modem;
+
+   private:
+    RadioBaudCredit credit;
 };
 
 class TreoCdmaSerial final : public EmTransportSerial, public EmSPISlave {
@@ -114,21 +154,20 @@ class TreoCdmaSerial final : public EmTransportSerial, public EmSPISlave {
     }
 
     bool Open() override {
-        credit = 0;
-        creditMark = RadioTime();
+        credit.Reset();
         return true;
     }
     bool Close() override { return true; }
     bool Read(long& size, void* data) override {
         auto* bytes = static_cast<uint8*>(data);
-        const long allowed = std::min<long>(size, Credit());
+        const long allowed = std::min<long>(size, credit.Available(GetConfig().fBaud));
         long count = 0;
         while (count < allowed) {
             const int byte = modem.ReadData();
             if (byte < 0) break;
             bytes[count++] = byte;
         }
-        credit -= count;
+        credit.Take(count);
         size = count;
         return count != 0;
     }
@@ -145,7 +184,7 @@ class TreoCdmaSerial final : public EmTransportSerial, public EmSPISlave {
     bool CanWrite() override { return true; }
     size_t BytesPending() override {
         modem.Service(RadioTime());
-        return std::min<size_t>(modem.DataBytesPending(), size_t(Credit()));
+        return std::min<size_t>(modem.DataBytesPending(), size_t(credit.Available(GetConfig().fBaud)));
     }
     void SetRTS(RTSControl) override {}
     void SetDTR(bool) override {}
@@ -190,25 +229,8 @@ class TreoCdmaSerial final : public EmTransportSerial, public EmSPISlave {
     uint64 nextControlByte{0};
 
    private:
-    // Bytes the guest could have received from the radio since the mark at the baud rate it set
-    // (10 bits a byte), up to 64. The radio's serial line runs at that rate; a 1x burst handed
-    // over at once overflows Palm OS's serial receive queue and TCP loses all but the first
-    // segment of it.
-    long Credit() {
-        const uint64 now = RadioTime();
-        const uint64 perByte = 10'000'000'000ull / uint64(std::max<long>(GetConfig().fBaud, 300));
-        if (now < creditMark) creditMark = now;
-        const uint64 more = (now - creditMark) / perByte;
-        if (more) {
-            credit = long(std::min<uint64>(uint64(credit) + more, 64));
-            creditMark += more * perByte;
-        }
-        return credit;
-    }
-
     bool trace{false};
-    long credit{0};
-    uint64 creditMark{0};
+    RadioBaudCredit credit;
 };
 
 class TreoFuelGauge {
