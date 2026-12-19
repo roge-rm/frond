@@ -3113,6 +3113,18 @@ int EmRegsVZ::GetPort(emuptr address) {
     return 0;
 }
 
+void EmRegsVZ::QueueSpi1Polls(uint16 word) {
+    constexpr uint16 enabledMasterLevel = 0x1600, exchange = 0x0100;
+    const uint16 control = READ_REGISTER(spiCont1);
+    if ((control & 0x1e00) != enabledMasterLevel || spi1TransferInProgress || spi1TxFifo.Size() ||
+        spi1RxFifo.Size())
+        return;
+    for (unsigned i = 0; i < 8; ++i) spi1TxFifo.Push(word);
+    WRITE_REGISTER(spiCont1, control | exchange);
+    spi1Countdown = 0;
+    Spi1TransmitWord();
+}
+
 bool EmRegsVZ::Spi1Waiting() {
     return !spi1TransferInProgress && spi1TxFifo.Size() &&
            (READ_REGISTER(spiCont1) & 0x0700) == 0x0700;

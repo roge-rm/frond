@@ -162,7 +162,8 @@ std::optional<std::string> CdmaModem::DialString(const std::string& line) {
             if (!number.empty() && number.back() == ';') number.pop_back();
             return number;
         }
-        if (c == '$' || c == '+') {
+        // Extended and vendor commands run to the next ';'.
+        if (c == '$' || c == '+' || c == '#' || c == '%' || c == '\\' || c == '*') {
             while (i < text.size() && text[i] != ';') ++i;
             if (i < text.size()) ++i;
             continue;
@@ -200,6 +201,14 @@ void CdmaModem::AtByte(uint8_t byte, uint64_t now) {
 
 bool CdmaModem::PacketDataUp() const {
     return dataActive && ppp && ppp->IpcpOpen();
+}
+
+void CdmaModem::Treo300ReportOneX() {
+    if (protocol != Protocol::treo300 || !powered) return;
+    // The 1x status event carries the base station's protocol revision; NetMaster only
+    // dials packet data when it is above 3 (IS-2000 is 6).
+    const uint8_t oneX[3]{uint8_t(online ? 6 : 0), 0, 0};
+    Treo300Event(0x0701, 0, oneX, sizeof(oneX));
 }
 
 void CdmaModem::ConnectData(uint64_t now) {
@@ -247,6 +256,11 @@ void CdmaModem::ServiceStatus(uint8_t kind) {
 }
 
 void CdmaModem::DisconnectData() {
+    if (treo300ConnectAt) {
+        treo300ConnectAt = 0;
+        Text("\r\nNO CARRIER\r\n");
+        return;
+    }
     if (!dataActive) return;
     if (ppp) ppp->HangUp();
     dataActive = false;
@@ -333,10 +347,7 @@ void CdmaModem::Treo300Command(const uint8_t* bytes, size_t size, uint64_t now) 
         // The service event reports the radio mode, registration and the serving system.
         const uint8_t service[14]{1, 3, uint8_t(online), 0, 0, 0, 0, 0, 1, 0};
         Treo300Event(0x0101, 0x0f, service, sizeof(service));
-        // The 1x status event carries the base station's protocol revision; NetMaster only
-        // dials packet data when it is above 3 (IS-2000 is 6).
-        const uint8_t oneX[3]{uint8_t(online ? 6 : 0), 0, 0};
-        Treo300Event(0x0701, 0, oneX, sizeof(oneX));
+        Treo300ReportOneX();
     } else if (group == 0x0703) {
         Treo300ProfileCommand(bytes, size);
     } else if (group == 0x0202 && command == 0 && size == 52 && online && bytes[6] <= 32) {

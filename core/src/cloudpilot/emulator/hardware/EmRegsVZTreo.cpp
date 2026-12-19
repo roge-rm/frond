@@ -398,6 +398,12 @@ void EmRegsVZTreo::Load(SavestateLoader<ChunkType>& state) {
         gauge->RestoreHostDrive(!(READ_REGISTER(portBDir) & 0x40) ||
                                 (READ_REGISTER(portBData) & 0x40));
         cdma->modem.RestoreLinks();
+        // Before version 7 the board sent idle polls itself, so an idle save has none queued.
+        // Those saves also predate the 1x status event, so it comes now.
+        if (version < 7 && cdma->modem.Powered()) {
+            cdma->modem.Treo300ReportOneX();
+            QueueSpi1Polls(0x8600);
+        }
         return;
     }
     if (!radio) return;

@@ -113,6 +113,8 @@ class EmRegsVZ : public EmRegs, public EmHALHandler {
     void UpdateIRQ2(uint8 oldBit);
     void UpdateIRQ3(uint8 oldBit);
     void CaptureTimer1(bool rising);
+    // Queues an idle driver's eight read polls with XCH set, as its idle transition does.
+    void QueueSpi1Polls(uint16 word);
     bool Spi1Waiting();
     void ResumeSpi1();
     bool IRQ3Settled(uint8 pin);

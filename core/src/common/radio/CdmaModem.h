@@ -48,6 +48,8 @@ public:
     bool DataConnected() const { return dataActive; }
     // PPP has reached IPCP, so the guest has an address on the network.
     bool PacketDataUp() const;
+    // Sends the Treo 300's unsolicited 1x status, as the network does on registration.
+    void Treo300ReportOneX();
     // A Treo 300 voice call to the test line, once it has connected. The test line echoes the
     // caller's voice back in 20 ms blocks.
     bool VoiceActive() const { return protocol == Protocol::treo300 && powered && treo300CallResult == 1 && !treo300CallAt; }
