@@ -33,13 +33,22 @@ enum Entry : int {
     kBlendBlt,
     kAsyncBlt,
     kDrawRect,
+    kLockSurface,
+    kUnlockSurface,
+    kReadSurface,
+    kWriteSurface,
+    kReadSurfaceRegion,
+    kWriteSurfaceRegion,
     kEntries
 };
 constexpr uint32_t kEntryVa[kEntries] = {0x2009a37c, 0x2009bc3c, 0x20099bfc, 0x20099c94, 0x20099a14, 0x20099424,
-                                         0x20098cec, 0x2009a6d8, 0x2009ab24, 0x2009a520, 0x2009bb24};
+                                         0x20098cec, 0x2009a6d8, 0x2009ab24, 0x2009a520, 0x2009bb24, 0x20099cd4,
+                                         0x20099d68, 0x20099f98, 0x2009a30c, 0x20099de4, 0x2009a008};
 constexpr const char* kEntryName[kEntries] = {"BitBlt",         "FillRect",       "SetClip",  "GetClip",
                                               "GetSurfaceInfo", "GetDisplaySurface", "IsSurfaceReady",
-                                              "TransparentBlt", "BlendBlt",       "AsyncBlt", "DrawRect"};
+                                              "TransparentBlt", "BlendBlt",       "AsyncBlt", "DrawRect",
+                                              "LockSurface",    "UnlockSurface",  "ReadSurface",
+                                              "WriteSurface",   "ReadSurfaceRegion", "WriteSurfaceRegion"};
 
 inline int EntryAt(uint32_t pc) {
     switch (pc) {
@@ -54,12 +63,19 @@ inline int EntryAt(uint32_t pc) {
         case 0x2009ab24: return kBlendBlt;
         case 0x2009a520: return kAsyncBlt;
         case 0x2009bb24: return kDrawRect;
+        case 0x20099cd4: return kLockSurface;
+        case 0x20099d68: return kUnlockSurface;
+        case 0x20099f98: return kReadSurface;
+        case 0x2009a30c: return kWriteSurface;
+        case 0x20099de4: return kReadSurfaceRegion;
+        case 0x2009a008: return kWriteSurfaceRegion;
         default: return -1;
     }
 }
 
 // The ROM pages the host code stands in for (the entries, the helpers they call, the copy, keyed copy and blend
-// cores, the shadow setters, the divide, the shadow flush and its register table): FNV-1a 64 of each 4 KB page in the v1.1 ROM.
+// cores, the shadow setters, the divide, the shadow flush and its register table, the lock's map and idle check):
+// FNV-1a 64 of each 4 KB page in the v1.1 ROM.
 struct Page {
     uint32_t va;
     uint64_t hash;
@@ -69,7 +85,7 @@ constexpr Page kPages[] = {
     {0x2009b000, 0x8e7d8284f42e3374ull}, {0x2009c000, 0xd178378b1b45d781ull}, {0x200a9000, 0x0c317b769aa7282eull},
     {0x200af000, 0xa57041006e69b22aull}, {0x200b8000, 0xcd96b66ed6a55fc7ull}, {0x200d5000, 0x10d7bacf33159ad2ull},
     {0x200aa000, 0x478cdbb487d8d0f8ull}, {0x200c7000, 0x64efee8c25823b41ull}, {0x200b0000, 0x0a47e0d51e83bdf6ull},
-    {0x200cf000, 0x8f26dbf8ba7554f1ull},
+    {0x200cf000, 0x8f26dbf8ba7554f1ull}, {0x200b2000, 0x1394fbca5f0082bbull}, {0x200b3000, 0x5f1e5f816eb670a7ull},
 };
 
 // Reads guest memory at va (aligned, size 1 or 4) with no side effect. False where it can't (a device, unmapped).
@@ -225,6 +241,13 @@ enum : uint32_t {
     pAlpha = pFillColour,     // BlendBlt: the context's alpha changed (2009c1a0)
     pTail = 1u << 14,         // AsyncBlt went on to BitBlt's code (charged as BitBlt plus the hop)
     kExit = 1u << 15,         // an early return; the low bits number it
+    // LockSurface and UnlockSurface.
+    pMapped = 1u << 0,      // the first lock mapped the surface (200b2198 stored its address)
+    pMapRefused = 1u << 1,  // the first lock's map returned an error: the address isn't stored
+    pTable1 = 1u << 2,      // the map found the surface in its second table
+    pTable2 = 1u << 3,      // in its third table
+    pNoChip = 1u << 4,      // no chip context: the map and the idle wait return at once
+    pLast = 1u << 0,        // UnlockSurface: the last unlock (the address cleared)
 };
 
 struct Result {
@@ -232,7 +255,12 @@ struct Result {
     uint32_t path = 0;
     uint8_t pairs = 0, singles = 0;  // shadow flush packets: register pairs and single registers
     uint8_t ringWords = 0;
-    uint8_t loops = 0, steps = 0;  // DrawRect: segments drawn and clip steps taken
+    // The shadow flush's loop steps (the highest dirty register plus one) and which of its five heads it took
+    // (0 no format change; 1 format bit set, 2 format already right, 3 format number changed, 4 format bit cleared).
+    uint8_t scan = 0, head = 0;
+    // DrawRect: segments drawn and clip steps taken. LockSurface: map search steps in the first table and the others.
+    // BlendBlt: loops counts the alpha divides that took the long way.
+    uint16_t loops = 0, steps = 0;
 };
 
 namespace detail {
@@ -543,6 +571,7 @@ inline uint32_t Flush(H& h, uint32_t C, uint32_t ptr) {
     const uint32_t r1 = h.r32(C + 52), rf = h.r32(R);
     const uint32_t want = h.r32(C + 108) & 31;
     if (r1 & 0x80000000u) {
+        h.o.head = !(rf & 0x800) ? 1 : (rf & 31) != want ? 3 : 2;
         if (!(rf & 0x800) || (rf & 31) != want) {
             h.w32(C + 48, 0);
             h.dirty(C, 1);
@@ -551,12 +580,15 @@ inline uint32_t Flush(H& h, uint32_t C, uint32_t ptr) {
             h.w32(h.r32(C + 4), v | want | (rf & 0x800 ? 0 : 0x800));
         }
     } else if (rf & 0x800) {
+        h.o.head = 4;
         h.w32(C + 48, 0);
         h.dirty(C, 1);
         h.w32(R, h.r32(R) & ~0x800u);
     }
     uint32_t bits = h.r32(C + 44);
     h.w32(C + 44, 0);
+    for (unsigned i = 0; i < 29; i++)
+        if (bits & (1u << i)) h.o.scan = uint8_t(i + 1);
     int pending = -1;
     for (unsigned i = 0; i < 29 && bits; i++) {
         if (!(bits & (1u << i))) continue;
@@ -809,8 +841,12 @@ inline void SetAlpha(H& h, uint32_t alpha) {
     if (h.r32(G + 56) == alpha) return;
     h.w32(G + 56, alpha);
     h.o.path |= pAlpha;
-    // 200c78b4 is an unsigned divide: x * 15 / 255.
-    const auto q = [](uint32_t x) { return x * 15 / 255; };
+    // 200c78b4 is an unsigned divide: x * 15 / 255. It takes its longer way (five more steps) when x * 15 >> 3
+    // reaches 255, so loops counts the channels of 136 and up for the charge.
+    const auto q = [&h](uint32_t x) {
+        if (x >= 136) h.o.loops++;
+        return x * 15 / 255;
+    };
     const uint32_t packed = q((alpha >> 16) & 0xff) << 16 | q((alpha >> 8) & 0xff) << 8 | q(alpha & 0xff);
     const uint32_t C = h.r32(G + 4);
     if (!C) {
@@ -1191,6 +1227,151 @@ inline bool IsSurfaceReady(H& h) {
     return h.ok;
 }
 
+// 200b8d1c from 2009c684 and 200b0498: the wait for the chip to finish its batches. The host code takes it only
+// when the ring struct already says the chip is idle (0x100, 200b8c14's first test, no stores); anything else
+// polls the chip's registers, so the guest runs the call. No chip context returns at once (200b0498's 4).
+template <class H>
+inline void IdleWait(H& h, uint32_t C) {
+    if (!C) return;
+    if (!(h.r32(h.r32(C + 4)) & 0x100)) h.decline();
+}
+
+// 200b2198 with flags 0 for the surface S's chip surface: the map of a first lock. Its address goes in S + 32,
+// or nothing is stored when it returns an error (the callers don't look at the error).
+template <class H>
+inline void LockMap(H& h, uint32_t C, uint32_t S) {
+    const uint32_t cs = h.r32(S + 28);
+    if (!C || !cs) {
+        h.o.path |= pNoChip;
+        return;
+    }
+    const uint32_t R = h.r32(C + 4);
+    if (!h.r32(R + 0xa964)) {
+        h.o.path |= pMapRefused;
+        return;
+    }
+    IdleWait(h, C);
+    // 200b2f34: the chip surface's entry in one of three tables of 512 entries (key, value, ..., owner).
+    const uint32_t key = h.r32(cs + 16);
+    if (!key) {
+        h.o.path |= pMapRefused;  // 200b2f34 returns 3 at once
+        return;
+    }
+    static constexpr uint32_t kTables[3] = {160, 0x28a0, 0x50a0};
+    bool found = false;
+    for (unsigned t = 0; t < 3 && !found && h.ok; t++)
+        for (uint32_t i = 0; i < 512 && h.ok; i++) {
+            if (t) h.o.steps++;
+            else h.o.loops++;
+            const uint32_t e = R + kTables[t] + 20 * i;
+            if (h.r32(e) == key && h.r32(e + 12) == C) {
+                found = true;
+                h.o.path |= t == 1 ? uint32_t(pTable1) : t == 2 ? uint32_t(pTable2) : 0u;
+                break;
+            }
+        }
+    if (!found) {
+        h.o.path |= pMapRefused;
+        return;
+    }
+    // 200b1f8c: formats 8 and 9 want a location in the flags' top bits, which flags 0 doesn't give.
+    const uint32_t format = h.r32(cs + 72);
+    if (format > 11 || format == 8 || format == 9) {
+        h.o.path |= pMapRefused;
+        return;
+    }
+    const uint32_t offset = h.r32(cs + 28);
+    const bool high = h.r32(cs + 4) & 16;
+    uint32_t address = h.r32(C + (high ? 36 : 40)) + offset;
+    if (high) address -= 0x400000;
+    h.w32(S + 32, address);
+    h.o.path |= pMapped;
+}
+
+// The lock count in S + 36; the first lock maps the surface; then the chip idle wait and the address out.
+template <class H>
+inline bool LockSurface(H& h) {
+    const uint32_t S = h.a[0], out = h.a[1];
+    if (BadSurface(h, S)) return h.exit(0x710a, 0);
+    if (!out) return h.exit(0x7101, 1);
+    h.globals();
+    const uint32_t n = h.r32(S + 36);
+    h.w32(S + 36, n + 1);
+    const uint32_t C = h.r32(h.G() + 4);
+    if (!n) LockMap(h, C, S);
+    else if (!C) h.o.path |= pNoChip;  // a nested lock with no chip context: never measured, so declined
+    IdleWait(h, C);
+    h.w32(out, h.r32(S + 24) + h.r32(S + 32));
+    h.o.r0 = 0;
+    return h.ok;
+}
+
+// The last unlock clears the address (200b2258 does nothing past its checks).
+template <class H>
+inline bool UnlockSurface(H& h) {
+    const uint32_t S = h.a[0];
+    if (BadSurface(h, S)) return h.exit(0x710a, 0);
+    const uint32_t n = h.r32(S + 36);
+    if (!n) return h.exit(0x7114, 1);
+    h.w32(S + 36, n - 1);
+    if (n == 1) {
+        h.o.path |= pLast;
+        h.w32(S + 32, 0);
+        // No chip context: never measured, so declined.
+        h.globals();
+        if (!h.r32(h.G() + 4)) h.o.path |= pNoChip;
+    }
+    h.o.r0 = 0;
+    return h.ok;
+}
+
+// The checks WriteSurfaceRegion and ReadSurfaceRegion make (surface, rect r at rectVa, pixels, row bytes), exits
+// numbered from first. False when the call returns early (h.o set). Past them the call locks the surface, waits
+// for the chip and copies (a DMA for whole-width writes, the CPU otherwise): guest code.
+template <class H>
+inline bool RegionArgs(H& h, uint32_t S, const int32_t* r, uint32_t rectVa, uint32_t pixels, uint32_t rowBytes,
+                       unsigned first) {
+    if (BadSurface(h, S)) return h.exit(0x710a, first), false;
+    if (h.r32(S + 44) & 1) return h.exit(0x7115, first + 1), false;
+    if (!rectVa || !pixels) return h.exit(0x7101, first + 2), false;
+    if (r[0] < 0) return h.exit(0x7112, first + 3), false;
+    if (Add(r[0], r[2]) > int32_t(h.r32(S + 52))) return h.exit(0x7112, first + 4), false;
+    if (r[1] < 0) return h.exit(0x7112, first + 5), false;
+    if (Add(r[1], r[3]) > int32_t(h.r32(S + 56))) return h.exit(0x7112, first + 6), false;
+    if (!(r[2] > 0 && r[3] > 0)) return h.exit(0x7112, first + 7), false;
+    if (pixels & 1) return h.exit(0x7109, first + 8), false;
+    if (rowBytes < uint32_t(r[2]) << 1) return h.exit(0x710d, first + 9), false;
+    return true;
+}
+
+// WriteSurfaceRegion or ReadSurfaceRegion: surface, rect, pixels, row bytes, flags (stack).
+template <class H>
+inline bool Region(H& h) {
+    const uint32_t S = h.a[0], rectVa = h.a[1];
+    int32_t r[4] = {};
+    if (rectVa && h.a[2] && !BadSurface(h, S) && !(h.r32(S + 44) & 1)) h.rect(rectVa, r);
+    if (!RegionArgs(h, S, r, rectVa, h.a[2], h.a[3], 0)) return h.ok;
+    h.decline();
+    return false;
+}
+
+// WriteSurface or ReadSurface: surface, pixels, flags. The whole surface at its own row bytes through the DAL
+// table's region entry at slot (declined when the table points elsewhere); exits from 2 are the region's.
+template <class H>
+inline bool Whole(H& h, uint32_t slot, uint32_t region) {
+    const uint32_t S = h.a[0], pixels = h.a[1];
+    if (BadSurface(h, S)) return h.exit(0x710a, 0);
+    if (!pixels) return h.exit(0x7101, 1);
+    if (h.r32(h.r32(h.a[9] - 4) + slot) != region) {
+        h.decline();
+        return false;
+    }
+    const int32_t r[4] = {0, 0, int32_t(h.r32(S + 52)), int32_t(h.r32(S + 56))};
+    if (!RegionArgs(h, S, r, 1, pixels, h.r32(S + 60), 2)) return h.ok;
+    h.decline();
+    return false;
+}
+
 }  // namespace detail
 
 // The call at entry with the guest's registers r (r0-r15) against j. True when the host code covers it: o.r0 is
@@ -1212,6 +1393,12 @@ inline bool Run(int entry, const uint32_t* r, J& j, Result& o) {
         case kBlendBlt: done = detail::BlendBlt(h); break;
         case kAsyncBlt: done = detail::AsyncBlt(h); break;
         case kDrawRect: done = detail::DrawRect(h); break;
+        case kLockSurface: done = detail::LockSurface(h); break;
+        case kUnlockSurface: done = detail::UnlockSurface(h); break;
+        case kReadSurface: done = detail::Whole(h, 0x4dc, kEntryVa[kReadSurfaceRegion]); break;
+        case kWriteSurface: done = detail::Whole(h, 0x4d8, kEntryVa[kWriteSurfaceRegion]); break;
+        case kReadSurfaceRegion:
+        case kWriteSurfaceRegion: done = detail::Region(h); break;
         default: return false;
     }
     return done && h.ok && !j.full;

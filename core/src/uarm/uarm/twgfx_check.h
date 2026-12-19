@@ -255,10 +255,10 @@ class TwGfxCheck {
             s.lines++;
             std::fprintf(out,
                          "sample %s path=%04x pairs=%u singles=%u words=%u cycles=%llu wait=%llu charge=%.0f loops=%u "
-                         "steps=%u\n",
+                         "steps=%u scan=%u head=%u\n",
                          twgfxhle::kEntryName[c.entry], c.result.path, c.result.pairs, c.result.singles,
                          c.result.ringWords, (unsigned long long) cycles, (unsigned long long) c.wait, charge,
-                         c.result.loops, c.result.steps);
+                         c.result.loops, c.result.steps, c.result.scan, c.result.head);
         }
     }
 
