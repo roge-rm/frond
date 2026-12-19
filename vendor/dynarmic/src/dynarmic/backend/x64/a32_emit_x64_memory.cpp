@@ -331,7 +331,7 @@ void A32EmitX64::GenFrondStoreThunk() {
     for (const auto& r : saved) code.push(r);
     // The stub's two pushes and the return address sit above these.
     const size_t remaining = sizeof(saved) + 8 + 16 + ABI_SHADOW_SPACE + offsetof(StackLayout, cycles_remaining);
-    Xbyak::Label fail, done, buffered, scan, new_entry, no_old, lite;
+    Xbyak::Label fail, done, buffered, scan, new_entry, no_old, lite, uncached;
 
     code.mov(r8, mcl::bit_cast<u64>(conf.frond_cost_hint));
     code.cmp(dword[r8 + 41016], 0);
@@ -347,7 +347,6 @@ void A32EmitX64::GenFrondStoreThunk() {
     code.jnz(fail, code.T_NEAR);
     code.mov(eax, edx);
     code.and_(eax, 3);
-    code.jz(fail, code.T_NEAR);
     // Mapped writable (page_table_write_protect_bit, page_table_pointer_mask_bits 1), or allowed by a store word mask.
     code.mov(ecx, edi);
     code.shr(ecx, 12);
@@ -370,6 +369,8 @@ void A32EmitX64::GenFrondStoreThunk() {
     code.mov(r9, qword[r8 + 40992]);
     code.test(r9, r9);
     code.jz(fail, code.T_NEAR);
+    code.test(eax, eax);
+    code.jz(uncached, code.T_NEAR);
     code.cmp(eax, 1);
     code.je(buffered, code.T_NEAR);
     // Write-through or write-back: the line mustn't be in the cache (the way index's candidates, 32 ways).
@@ -487,6 +488,27 @@ void A32EmitX64::GenFrondStoreThunk() {
     code.and_(edx, ~15u);
     code.mov(dword[r8 + rcx * 4 + 12320], edx);
     code.mov(qword[r8 + rcx * 8 + 20512], rax);
+    code.jmp(done, code.T_NEAR);
+
+    // An uncached page (policy 0, the store's bus time in edx's bits 2-11): fillStall's charge, start when the bus
+    // is free, comes off the cycles left when the run goes on past the block's guard, as the callback's Charged would.
+    code.L(uncached);
+    code.shr(edx, 2);
+    code.and_(edx, 1023);
+    code.mov(rax, qword[r9 + 4136]);
+    code.cmp(rax, r10);
+    code.cmovb(rax, r10);
+    code.lea(r11, ptr[rax + rdx]);
+    code.mov(rcx, r11);
+    code.sub(rcx, r10);
+    code.mov(rbx, qword[rsp + remaining]);
+    code.sub(rbx, rcx);
+    code.mov(rax, rsi);
+    code.shr(rax, 32);
+    code.cmp(rbx, rax);
+    code.jle(fail, code.T_NEAR);
+    code.mov(qword[r9 + 4136], r11);
+    code.mov(qword[rsp + remaining], rbx);
     code.jmp(done, code.T_NEAR);
 
     // The lite model: the page's charge on an uncached or buffered page; on a write-back page the store's half

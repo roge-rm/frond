@@ -743,7 +743,7 @@ static void* EmitFrondStoreThunk(oaknut::CodeGenerator& code, const A32::UserCon
     if (!conf.frond_cost_hint || !conf.enable_cycle_counting || !conf.frond_write_page_table) return nullptr;
 
     void* target = code.xptr<void*>();
-    oaknut::Label fail, done, out, buffered, scan, new_entry, no_old, lite;
+    oaknut::Label fail, done, out, buffered, scan, new_entry, no_old, lite, uncached;
     code.STP(X0, X1, SP, PRE_INDEXED, -80);
     code.STP(X2, X3, SP, 16);
     code.STP(X4, X5, SP, 32);
@@ -763,7 +763,6 @@ static void* EmitFrondStoreThunk(oaknut::CodeGenerator& code, const A32::UserCon
     code.LSR(W1, W1, 12);
     code.CBNZ(W1, fail);
     code.AND(W2, W3, 3);
-    code.CBZ(W2, fail);
     // Mapped writable, or allowed by a store word mask.
     FrondThunkStoreAllowed(code, conf, fail);
     // now = runBase - cycles left + pending + through, in X4.
@@ -783,6 +782,7 @@ static void* EmitFrondStoreThunk(oaknut::CodeGenerator& code, const A32::UserCon
     code.ADD(X1, X8, X1);
     code.LDR(X5, X1);
     code.CBZ(X5, fail);
+    code.CBZ(W2, uncached);
     code.CMP(W2, 1);
     code.B(EQ, buffered);
     // Write-through or write-back: the line mustn't be in the cache (the way index's candidates, 32 ways).
@@ -896,6 +896,23 @@ static void* EmitFrondStoreThunk(oaknut::CodeGenerator& code, const A32::UserCon
     code.AND(W9, W16, 0xfffffff0);
     code.STR(W9, X0, X2, LSL, 2);
     code.STR(X6, X1, X2, LSL, 3);
+    code.B(done);
+
+    // An uncached page (policy 0, the store's bus time in W3's bits 2-11): fillStall's charge, start when the bus
+    // is free, comes off Xticks when the run goes on past the block's guard, as the callback's Charged would.
+    code.l(uncached);
+    code.UBFX(W3, W3, 2, 10);
+    code.LDR(X6, X5, 4136);
+    code.CMP(X6, X4);
+    code.CSEL(X6, X6, X4, HI);
+    code.ADD(X9, X6, X3);
+    code.SUB(X1, X9, X4);
+    code.SUB(X2, Xticks, X1);
+    code.LSR(X6, X17, 32);
+    code.CMP(X2, X6);
+    code.B(LE, fail);
+    code.STR(X9, X5, 4136);
+    code.MOV(Xticks, X2);
     code.B(done);
 
     // The lite model: the page's charge on an uncached or buffered page; on a write-back page the store's half

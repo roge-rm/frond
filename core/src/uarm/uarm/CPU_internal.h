@@ -248,6 +248,8 @@ struct Arm920CodeMap {
 // page[VA[21:12]] is the page (va & ~0xfff) with its policy in bits 0-1 (1 buffered, 2 write-through, 3
 // write-back) and its write buffer drain in bits 2-11 when an XScale store there went to the write buffer: the
 // generated store thunk then runs cpuPrvBufferedStore itself for stores that touch no line and don't stall.
+// Policy 0 is an uncached page with the store's bus time in bits 2-11: the thunk charges it as fillStall does,
+// from the cycles left, when the run goes on past the block's guard.
 // state, lines and index point at the data cache model (DataCacheState, its line array and CacheWayIndex,
 // null without one).
 struct CostJitHint {

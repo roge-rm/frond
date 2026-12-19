@@ -446,6 +446,20 @@ static FORCE_INLINE uint32_t cpuPrvBufferedStore(struct ArmCpu *cpu, cost::Core 
     return r.stall;
 }
 
+// An XScale store on an uncached page: notes the page for the store thunk (CostJitHint::page, policy 0) with the
+// store's bus time, which the thunk charges as fillStall does.
+static FORCE_INLINE void cpuPrvUncachedStorePage(struct ArmCpu *cpu, cost::Core core, uint32_t va, uint32_t fill) {
+    if (!cpu->costJitHint || (core != cost::Core::pxa25x && core != cost::Core::pxa27x) || fill >= 1024) return;
+    const uint32_t entry = (va & ~0xfffu) | fill << 2;
+    uint32_t &slot = cpu->jitHint.page[(va >> 12) & 1023];
+    if (slot != entry) {
+        cpu->hintClean = false;
+        slot = entry;
+        cpu->jitHint.state = &cpu->dcache;
+        cpu->jitHint.index = cpuPrvCacheIndex(cpu);
+    }
+}
+
 // A load on a cached page whose hinted way missed: dataCacheAccess and cpuPrvCacheStall as the general path
 // runs them, without its branches. A line in another way is a hit; otherwise the set's victim is written back
 // if dirty and the line filled. Returns the charge.
@@ -553,6 +567,7 @@ static FORCE_INLINE uint32_t cpuPrvFullAccess(struct ArmCpu *cpu, cost::Core cor
     // Everything but a write-allocate store miss takes a shorter path that gives the same results.
     if (!cost::policyCached(p)) {
         if (write && p == cost::Policy::buffered) return cpuPrvBufferedStore(cpu, core, va, p, k.buffered, now);
+        if (write) cpuPrvUncachedStorePage(cpu, core, va, k.uncachedStore);
         return cost::fillStall(cpu->dcache.busFreeAt, now(), write ? k.uncachedStore : k.uncachedLoad);
     }
     if (!write || p != cost::Policy::writeBackAllocate)
