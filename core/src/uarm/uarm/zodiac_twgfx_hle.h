@@ -255,7 +255,11 @@ struct Result {
     uint32_t path = 0;
     uint8_t pairs = 0, singles = 0;  // shadow flush packets: register pairs and single registers
     uint8_t ringWords = 0;
+    // The shadow flush's loop steps (the highest dirty register plus one) and which of its five heads it took
+    // (0 no format change; 1 format bit set, 2 format already right, 3 format number changed, 4 format bit cleared).
+    uint8_t scan = 0, head = 0;
     // DrawRect: segments drawn and clip steps taken. LockSurface: map search steps in the first table and the others.
+    // BlendBlt: loops counts the alpha divides that took the long way.
     uint16_t loops = 0, steps = 0;
 };
 
@@ -567,6 +571,7 @@ inline uint32_t Flush(H& h, uint32_t C, uint32_t ptr) {
     const uint32_t r1 = h.r32(C + 52), rf = h.r32(R);
     const uint32_t want = h.r32(C + 108) & 31;
     if (r1 & 0x80000000u) {
+        h.o.head = !(rf & 0x800) ? 1 : (rf & 31) != want ? 3 : 2;
         if (!(rf & 0x800) || (rf & 31) != want) {
             h.w32(C + 48, 0);
             h.dirty(C, 1);
@@ -575,12 +580,15 @@ inline uint32_t Flush(H& h, uint32_t C, uint32_t ptr) {
             h.w32(h.r32(C + 4), v | want | (rf & 0x800 ? 0 : 0x800));
         }
     } else if (rf & 0x800) {
+        h.o.head = 4;
         h.w32(C + 48, 0);
         h.dirty(C, 1);
         h.w32(R, h.r32(R) & ~0x800u);
     }
     uint32_t bits = h.r32(C + 44);
     h.w32(C + 44, 0);
+    for (unsigned i = 0; i < 29; i++)
+        if (bits & (1u << i)) h.o.scan = uint8_t(i + 1);
     int pending = -1;
     for (unsigned i = 0; i < 29 && bits; i++) {
         if (!(bits & (1u << i))) continue;
@@ -833,8 +841,12 @@ inline void SetAlpha(H& h, uint32_t alpha) {
     if (h.r32(G + 56) == alpha) return;
     h.w32(G + 56, alpha);
     h.o.path |= pAlpha;
-    // 200c78b4 is an unsigned divide: x * 15 / 255.
-    const auto q = [](uint32_t x) { return x * 15 / 255; };
+    // 200c78b4 is an unsigned divide: x * 15 / 255. It takes its longer way (five more steps) when x * 15 >> 3
+    // reaches 255, so loops counts the channels of 136 and up for the charge.
+    const auto q = [&h](uint32_t x) {
+        if (x >= 136) h.o.loops++;
+        return x * 15 / 255;
+    };
     const uint32_t packed = q((alpha >> 16) & 0xff) << 16 | q((alpha >> 8) & 0xff) << 8 | q(alpha & 0xff);
     const uint32_t C = h.r32(G + 4);
     if (!C) {
