@@ -1253,6 +1253,10 @@ inline void LockMap(H& h, uint32_t C, uint32_t S) {
     IdleWait(h, C);
     // 200b2f34: the chip surface's entry in one of three tables of 512 entries (key, value, ..., owner).
     const uint32_t key = h.r32(cs + 16);
+    if (!key) {
+        h.o.path |= pMapRefused;  // 200b2f34 returns 3 at once
+        return;
+    }
     static constexpr uint32_t kTables[3] = {160, 0x28a0, 0x50a0};
     bool found = false;
     for (unsigned t = 0; t < 3 && !found && h.ok; t++)
@@ -1295,6 +1299,7 @@ inline bool LockSurface(H& h) {
     h.w32(S + 36, n + 1);
     const uint32_t C = h.r32(h.G() + 4);
     if (!n) LockMap(h, C, S);
+    else if (!C) h.o.path |= pNoChip;  // a nested lock with no chip context: never measured, so declined
     IdleWait(h, C);
     h.w32(out, h.r32(S + 24) + h.r32(S + 32));
     h.o.r0 = 0;
@@ -1312,6 +1317,9 @@ inline bool UnlockSurface(H& h) {
     if (n == 1) {
         h.o.path |= pLast;
         h.w32(S + 32, 0);
+        // No chip context: never measured, so declined.
+        h.globals();
+        if (!h.r32(h.G() + 4)) h.o.path |= pNoChip;
     }
     h.o.r0 = 0;
     return h.ok;
