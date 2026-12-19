@@ -5433,8 +5433,8 @@ struct Env final : public A32::UserCallbacks {
         if (live.ticks && *live.ticks <= 0) jit->HaltExecution(kInterpret);
         return true;
     }
-    // The entry's first instruction as guest code (push or cmp r0, #0), then the run goes on at the next. False
-    // where it can't (the stack page isn't one the commit could store to): the interpreter runs it.
+    // The entry's first instruction as guest code (push, str lr or cmp r0, #0), then the run goes on at the next.
+    // False where it can't (the stack page isn't one the commit could store to): the interpreter runs it.
     bool TwGfxDecline(uint32_t pc) {
         uint32_t word;
         if (!HleLoad(pc, word)) return false;
@@ -5453,6 +5453,11 @@ struct Env final : public A32::UserCallbacks {
                     at += 4;
                 }
             r[13] = sp;
+        } else if (word == 0xe52de004u) {
+            // str lr, [sp, #-4]! (WriteSurface and ReadSurface)
+            if (!TwGfxStoreReady(r[13] - 4)) return false;
+            HleStore(r[13] - 4, r[14]);
+            r[13] -= 4;
         } else {
             return false;
         }
