@@ -336,7 +336,7 @@ bool cpuJitMemoryCost(const struct ArmCpu *cpu);
 void cpuSetCostLite(struct ArmCpu *cpu, bool on, bool exactToo = false);
 // Whether the lite model is charging now.
 bool cpuJitCostLite(const struct ArmCpu *cpu);
-// Fast's data cache hint on the PXA310 (default on; FROND_PXA310_HINT=0 sends every access to the callbacks).
+// Fast's data cache hint on the PXA310 (FROND_PXA310_HINT=1; off by default, every access goes to the callbacks).
 bool cpuPxa310CostHint();
 // FROND_PXA_LITE=0 keeps the full model in Fast on the machines that ask for the lite one.
 bool cpuCostLiteAllowed();
