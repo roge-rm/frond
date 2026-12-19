@@ -118,9 +118,10 @@ class SpinForward {
         if (!link) return;
         const uint8_t flags = tcp[13];
         if ((flags & 0x12) == 0x02) {
-            // A new connection replaces whatever this port had; slirp hands replies to the
-            // newest socket on the port.
-            if (source != link->peer) link->Clear();
+            // A SYN only starts a connection, so it replaces whatever this port had, even from
+            // the same source port (a guest reset without FIN reuses it). Slirp hands replies to
+            // the newest socket on the port.
+            link->Clear();
             link->peer = source;
         } else if ((flags & 0x05) && source == link->peer) {
             link->Clear();
