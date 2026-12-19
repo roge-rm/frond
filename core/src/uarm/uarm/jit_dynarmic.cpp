@@ -5340,18 +5340,22 @@ struct Env final : public A32::UserCallbacks {
             if (!k) {
                 k = &seen[next++ & 3];
                 *k = Seen{};
+                // A writable page table entry: the guest's store goes straight to it, as generated code's would.
+                uint8_t *const e = (*pages)[(page < 0x02000000u ? page | twgfxPid : page) >> 12];
+                if (e && !(uintptr_t(e) & 1)) {
+                    k->page = page;
+                    k->host = e;
+                }
                 uint32_t pa;
-                if (!cpuArm920PeekWord(cpu, w.va, nullptr, &pa)) {
+                if (!k->host && !cpuArm920PeekWord(cpu, w.va, nullptr, &pa)) {
                     h.declined[entry]++;
                     return TwGfxDecline(pc);
                 }
-                k->page = page;
-                k->pa = pa & ~0xfffu;
-                k->chip = pa >= 0x16000000u && pa < 0x17000000u;
-                if (!k->chip) {
-                    uint8_t *const e = (*pages)[(page < 0x02000000u ? page | twgfxPid : page) >> 12];
-                    if (e && !(uintptr_t(e) & 1)) k->host = e;
-                    else if (!TwGfxStoreReady(w.va)) {
+                if (!k->host) {
+                    k->page = page;
+                    k->pa = pa & ~0xfffu;
+                    k->chip = pa >= 0x16000000u && pa < 0x17000000u;
+                    if (!k->chip && !TwGfxStoreReady(w.va)) {
                         h.declined[entry]++;
                         return TwGfxDecline(pc);
                     }
@@ -5372,10 +5376,11 @@ struct Env final : public A32::UserCallbacks {
         // The chip stores: ring words, then the producer write. Ring words past the producer are free words the
         // chip doesn't read, so a refusal before the producer write leaves nothing the guest code won't write again.
         bool chip = false;
+        const uint32_t ranNow = RanNow();  // the run's ticks don't move in the loop
         for (unsigned i = 0; i < j.count; i++) {
             if (!pas[i]) continue;
             const twgfxhle::Write &w = j.writes[i];
-            if (!cpuJitHleDeviceWrite(cpu, pas[i], w.value, w.pc ? w.pc : pc, RanNow(), h.write)) {
+            if (!cpuJitHleDeviceWrite(cpu, pas[i], w.value, w.pc ? w.pc : pc, ranNow, h.write)) {
                 if (live.ticks) *live.ticks = before;
                 if (chip) h.late++;
                 h.declined[entry]++;
