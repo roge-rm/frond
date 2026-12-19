@@ -423,8 +423,14 @@ SpinAnswer SpinSession::Page(const SpinTarget& target, const SpinRequest& reques
     }
     WebRequest fetch;
     fetch.method = request.method;
-    fetch.url = url;
+    // Radio and checkbox names from HtmlToWmlc's forms lose their mark here.
+    fetch.url = UnmarkFormUrl(url);
     fetch.body = request.body;
+    const auto type = request.headers.find("content-type");
+    if (fetch.method == "POST" &&
+        (type == request.headers.end() ||
+         Lower(Trim(type->second)).compare(0, 33, "application/x-www-form-urlencoded") == 0))
+        fetch.body = UnmarkFormData(request.body);
     fetch.useCookies = !target.noCookies;
     fetch.clearCookies = target.clearCookies;
     // A plain set of headers: Blazer's user agent and language, its credentials after a 401 and

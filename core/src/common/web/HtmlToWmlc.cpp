@@ -570,6 +570,10 @@ class Builder {
 // HTML to the builder. Nesting is kept as counters, so mismatched or unclosed tags can't break
 // the output; elements whose content can't be shown are skipped up to their end tag.
 
+std::string Marked(const std::string& name) {
+    return name.empty() ? name : std::string(checkableMark) + name;
+}
+
 bool AnyOf(std::string_view name, std::initializer_list<const char*> names) {
     for (const char* n : names)
         if (name == n) return true;
@@ -939,7 +943,7 @@ class HtmlConverter {
             add(wml::value, value);
         } else if (type == "checkbox" || type == "radio") {
             attributes.emplace_back(type == "checkbox" ? wml::typeCheckbox : wml::typeRadio, std::string());
-            add(wml::name, name);
+            add(wml::name, Marked(name));
             add(wml::value, value.empty() ? std::string("on") : value);
             if (t.Attribute("checked")) attributes.emplace_back(wml::checked, std::string());
         } else if (type == "submit" || type == "image") {
@@ -983,7 +987,7 @@ class HtmlConverter {
                     const auto value = option.hasValue ? option.value : label;
                     if (label.empty()) label = value.empty() ? std::string("-") : value;
                     Wmlc::Attributes attributes{{selectMultiple ? wml::typeCheckbox : wml::typeRadio, {}}};
-                    if (!selectName.empty()) attributes.emplace_back(wml::name, selectName);
+                    if (!selectName.empty()) attributes.emplace_back(wml::name, Marked(selectName));
                     attributes.emplace_back(wml::value, value);
                     // A single select with nothing marked sends its first option.
                     if (option.selected || (first && !any && !selectMultiple))
@@ -1239,6 +1243,43 @@ std::string WmlToWmlc(std::string_view utf8, const WmlcLimits& limits) {
     if (!started) return {};
     while (!open.empty()) close();
     return out.Take();
+}
+
+std::string UnmarkFormData(std::string_view data) {
+    // Blazer may write the mark's underscores as %5F.
+    const auto markLength = [](std::string_view pair) -> size_t {
+        if (pair.substr(0, checkableMark.size()) == checkableMark) return checkableMark.size();
+        if (pair.size() >= 8 && Lower(pair.substr(0, 8)) == "%5ffr%5f") return 8;
+        return 0;
+    };
+    std::string out;
+    std::vector<std::string_view> seen;
+    size_t at = 0;
+    while (at <= data.size()) {
+        auto end = data.find('&', at);
+        if (end == data.npos) end = data.size();
+        auto pair = data.substr(at, end - at);
+        at = end + 1;
+        bool keep = true;
+        if (const auto mark = markLength(pair)) {
+            pair.remove_prefix(mark);
+            keep = std::find(seen.begin(), seen.end(), pair) == seen.end();
+            if (keep && seen.size() < 1000) seen.push_back(pair);
+        }
+        if (!keep) continue;
+        if (!out.empty()) out += '&';
+        out += pair;
+    }
+    return out;
+}
+
+std::string UnmarkFormUrl(std::string_view url) {
+    const auto query = url.find('?');
+    if (query == url.npos) return std::string(url);
+    const auto fragment = url.find('#', query);
+    const auto end = fragment == url.npos ? url.size() : fragment;
+    return std::string(url.substr(0, query + 1)) + UnmarkFormData(url.substr(query + 1, end - query - 1)) +
+           std::string(url.substr(end));
 }
 
 }  // namespace frondWeb

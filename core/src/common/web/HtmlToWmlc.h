@@ -86,6 +86,17 @@ struct WmlcPages {
 WmlcPages HtmlToWmlc(std::string_view utf8, const Url& base, std::string_view partUrl, const WmlcLimits& limits = {},
                      bool plainText = false);
 
+// Radio and checkbox names go out with this in front. Blazer 2.1 sends a checked radio twice, once
+// for its group and once for the button; UnmarkFormData takes the mark off and drops the repeat.
+constexpr std::string_view checkableMark = "_fr_";
+
+// A form's query or urlencoded body as Blazer sends it, with checkableMark taken off the names
+// that have it and repeated marked pairs left out. Other pairs are kept as they are.
+std::string UnmarkFormData(std::string_view data);
+
+// The same for the query of a URL; the rest of it is kept.
+std::string UnmarkFormUrl(std::string_view url);
+
 // A WML deck into WMLC, element and attribute codes as WML 1.3 has them; elements Blazer doesn't
 // know are left out with their content kept. Empty when it isn't a WML deck.
 std::string WmlToWmlc(std::string_view utf8, const WmlcLimits& limits = {});
