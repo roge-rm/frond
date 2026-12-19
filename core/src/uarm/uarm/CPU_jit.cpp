@@ -101,7 +101,7 @@ static FORCE_INLINE int cpuPrvJitIo(ArmCpu *cpu, uint32_t va, unsigned size, voi
     if (cpu->costMemory) {
         // Fast at Original: the region charge, before the access as in cpuPrvMemOpExModel. A cached
         // region needs the page's C and B bits, which only the full path has.
-        const cost::Region region = cost::pxaRegion(pa);
+        const cost::Region region = cpuPrvPxaRegion(cpu, pa);
         if (cost::regionCached(region)) return 0;
         const uint8_t info = cpuPrvCostInfo(false, false, false, region);
         const uint32_t mva = cpuPrvXscaleMva(cpu, va);
@@ -1655,7 +1655,7 @@ static uint32_t cpuPrvDelaySkip(ArmCpu *cpu, uint32_t left) {
     }
     // The load's region charge (Fast at Original), which the interpreter adds before the access.
     if (cpu->costMemory) {
-        const uint32_t charge = cpu->regionCharge[cost::pxaRegion(cpu->delayOscrPa)][0];
+        const uint32_t charge = cpu->regionCharge[cpuPrvPxaRegion(cpu, cpu->delayOscrPa)][0];
         pass += charge;
         load += charge;
     }
@@ -1796,7 +1796,7 @@ static uint32_t cpuPrvVsyncWaitSkip(ArmCpu *cpu, const PollLoop &l, ArmCpu::Idle
     for (int i = 0; i < 5; i++) {
         const MMUTranslateResult t = mmuTranslateCached<false, true>(cpu->memorySystem.mmu, cpuPrvXscaleMva(cpu, va[i]), cpu->privileged);
         if (!MMU_TRANSLATE_RESULT_OK(t) || MMU_TRANSLATE_RESULT_PA(t) != kPa[i]) return 0;
-        if (cpu->costMemory) charges += cpu->regionCharge[cost::pxaRegion(kPa[i])][0];
+        if (cpu->costMemory) charges += cpu->regionCharge[cpuPrvPxaRegion(cpu, kPa[i])][0];
     }
     const bool on = cpu->ic->costOn;
     const cost::Core core = cost::Core(cpu->costCore);
@@ -1862,7 +1862,7 @@ static uint32_t cpuPrvPollSkip(ArmCpu *cpu, uint32_t left) {
         pass = pollPassCost(*l, on, core, &load);
     }
     // The load's region charge (Fast at Original), which the interpreter adds before the access.
-    if (cpu->costMemory) pass += cpu->regionCharge[cost::pxaRegion(pa)][0];
+    if (cpu->costMemory) pass += cpu->regionCharge[cpuPrvPxaRegion(cpu, pa)][0];
     most = std::min(most, (left - 1) / pass);
     if (!most) return 0;
     cpu->flags = pollAfter(*l, v, most, r, cpu->flags);
@@ -2171,8 +2171,6 @@ void cpuPrvJitInval(void *ctx, uint32_t va, uint32_t size, bool guest) {
     else {
         cpu->pxa310ColdSlices = 0;
         cpu->pxa310InterpreterSlices = 0;
-        cpu->pxa310PidFlushPending = false;
-        cpu->pxa310LastPidClock = cpu->pxa310InterpretUntil = 0;
         jitClear(cpu->jit);
     }
 }
@@ -2296,10 +2294,6 @@ uint32_t cpuPrvCycleJit(struct ArmCpu *cpu, uint32_t cycles) {
         const uint32_t runStart = acc;
         const bool guarded = cpuPrvArm920<memorySystemKind>(cpu) &&
                              cp15MMUArm920DataCache(cpu->cp15.cp15mmu)->guard.active;
-        if (unlikely(cpu->pxa310PidFlushPending)) {
-            cpu->pxa310PidFlushPending = false;
-            jitClear(cpu->jit);
-        }
         cpu->costInJitRun = true;
         // Late charges: the log's time field holds runs up to cpuLateMaxBudget.
         const uint32_t room = cpu->lateOn ? std::min(cycles - acc, cpuLateMaxBudget) : cycles - acc;

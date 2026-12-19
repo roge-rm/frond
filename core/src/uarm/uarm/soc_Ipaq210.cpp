@@ -73,9 +73,11 @@ SocIpaq210* SocIpaq210::Create(uint8_t* flash, size_t size, std::string& error) 
         return nullptr;
     }
     std::memset(memory.buffer, 0, memory.size);
-    self.ram = ramInit(self.mem, &self, ddrBase, ddrSize, &memory, true);
+    // WinCE's tables map the DDR at its 0xBC000000 alias, so that copy is primary RAM: the host TLB, the JIT's page
+    // table and its page table walk checks take primary RAM only.
+    self.ram = ramInit(self.mem, &self, ddrBase, ddrSize, &memory, false);
     self.bootAlias = ramInit(self.mem, &self, ddrBootAlias, ddrSize, &memory, false);
-    self.executionAlias = ramInit(self.mem, &self, ddrAlias, ddrSize, &memory, false);
+    self.executionAlias = ramInit(self.mem, &self, ddrAlias, ddrSize, &memory, true);
     if (!self.ram || !self.bootAlias || !self.executionAlias) {
         error = "could not map iPAQ 210 memory";
         return nullptr;

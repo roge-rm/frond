@@ -341,7 +341,7 @@ int cpuJitCostPagePolicy(struct ArmCpu *cpu, uint32_t mva, bool afterAccess) {
     const MMUTranslateResult r =
         mmuTranslateInspectAccess(cpu->memorySystem.mmu, mva & ~0xfffu, cpu->privileged, false);
     if (!MMU_TRANSLATE_RESULT_OK(r)) return -1;
-    const cost::Region region = cost::pxaRegion(MMU_TRANSLATE_RESULT_PA(r));
+    const cost::Region region = cpuPrvPxaRegion(cpu, MMU_TRANSLATE_RESULT_PA(r));
     if (!cost::regionCached(region)) return -1;
     return int(cost::policyOf(cost::Core(cpu->costCore), mmu->transTablPA != MMU_DISABLED_TTP, mmu->dcOn,
                               MMU_TRANSLATE_RESULT_CACHEABLE(r), MMU_TRANSLATE_RESULT_BUFFERABLE(r),
@@ -1156,8 +1156,7 @@ static void cpuPrvSetCostMemory(struct ArmCpu *cpu) {
         if (late) cpu->late->publish = true;
         cpu->lateOn = late;
     }
-    // Not on the PXA310: its generated code has no hint check, so every access goes to the callbacks.
-    const bool hint = cpu->costMemory && fast && cpu->model != ArmCpuModel::pxa310 && !late;
+    const bool hint = cpu->costMemory && fast && !late;
     // The hint's entries mean the same in both models, but the full model's store pages and joins don't.
     if (hint && (!cpu->costJitHint || lite != cpu->costLite)) cpuPrvHintClear(cpu);
     cpu->costJitHint = hint;

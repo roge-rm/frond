@@ -4,6 +4,7 @@
 #include "mem_internal.h"
 #include "mem_open_bus.h"
 
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 
@@ -316,16 +317,22 @@ uint8_t *memWatchRamCode(struct ArmMem *mem, uint32_t pa, RamCodeWritten written
         });
     if (!ram || pa - ram->adr >= ram->sz) return nullptr;
     if (!ram->codeLines) {
-        uint8_t *flags = (uint8_t *)calloc(memRamCodeLineCount(ram), 1);
-        if (!flags) ERR("cannot alloc code page flags");
+        const size_t count = memRamCodeLineCount(ram);
+        uint8_t *flags = (uint8_t *)calloc(count, 1);
+        const size_t pageCount = (count + 63) >> 6;
+        uint8_t *pages = (uint8_t *)calloc(pageCount, 1);
+        if (!flags || !pages) ERR("cannot alloc code page flags");
         memForEachRam(mem, [&](const struct ArmMemRegion &, struct ArmRam *other) {
             if (other->buf.buffer != ram->buf.buffer || other->codeLines) return;
             other->codeLines = flags;
+            other->codePages = pages;
+            other->codePageCount = pageCount;
             other->codeWritten = written;
             other->codeContext = context;
         });
     }
     const uint32_t offset = (pa - ram->adr) & ~0xfffu;
+    ram->codePages[offset >> 12] = 1;
     *lines = ram->codeLines + (offset >> 6);
     return ram->buf.buffer + offset;
 }
@@ -339,7 +346,11 @@ void memForgetRamCode(struct ArmMem *mem, bool tableLines) {
         // A RAM bank's aliases share its code flags.
         if (ram->codeLines == cleared && count <= clearedBytes) return;
         const uint8_t keep = tableLines ? uint8_t(~RAM_LINE_TABLE) : RAM_LINE_TABLE;
-        for (size_t i = 0; i < count; ++i) ram->codeLines[i] &= keep;
+        // Only pages whose flags were handed out (memWatchRamCode) can hold set lines.
+        for (size_t page = 0; page < ram->codePageCount; ++page) {
+            if (!ram->codePages[page]) continue;
+            for (size_t i = page << 6; i < std::min(count, (page + 1) << 6); ++i) ram->codeLines[i] &= keep;
+        }
         cleared = ram->codeLines;
         clearedBytes = count;
     });

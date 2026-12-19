@@ -188,7 +188,7 @@ static void cpuPrvPeepholeCharge(struct ArmCpu *cpu, uint32_t instr, const uint3
                 cpuPrvCostAccess(cpu, va,
                                  cpuPrvCostInfo(MMU_TRANSLATE_RESULT_CACHEABLE(r), MMU_TRANSLATE_RESULT_BUFFERABLE(r),
                                                 MMU_TRANSLATE_RESULT_XSCALE_X(r),
-                                                cost::pxaRegion(MMU_TRANSLATE_RESULT_PA(r))),
+                                                cpuPrvPxaRegion(cpu, MMU_TRANSLATE_RESULT_PA(r))),
                                  store);
             } else {
                 (void)cpu, (void)va, (void)store;
@@ -3967,8 +3967,7 @@ static FORCE_INLINE uint32_t cpuPrvCycleBody(struct ArmCpu *cpu, uint32_t cycles
     } else {
         if (armMemorySystemOf(memorySystemKind) == ARM_MEMORY_SYSTEM_MMU && cpu->jit && !cpu->jitLoopOnly &&
             !injected && !cpu->debugStub && (!cpu->nativePc[0] || cpu->jitNativePcBreak) && !cpu->slowPath) {
-            if (cycles > cpu->pxa310JitPolicy.shortBudget && !cpu->pxa310InterpreterSlices &&
-                cpu->costClock >= cpu->pxa310InterpretUntil)
+            if (cycles > cpu->pxa310JitPolicy.shortBudget && !cpu->pxa310InterpreterSlices)
                 return cpuPrvCycleJit<memorySystemKind>(cpu, cycles);
             if (cpu->pxa310InterpreterSlices) --cpu->pxa310InterpreterSlices;
             cpu->jitResume = false;

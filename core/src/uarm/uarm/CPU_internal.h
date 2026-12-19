@@ -428,8 +428,6 @@ struct ArmCpu {
     // Host-only state for choosing between translated and interpreter slices on PXA310.
     Pxa310JitSlicePolicy pxa310JitPolicy;
     uint8_t pxa310ColdSlices, pxa310InterpreterSlices;
-    bool pxa310PidFlushPending;
-    uint64_t pxa310LastPidClock, pxa310InterpretUntil;
 #endif
     // The idle loops matched at those heads and their pass costs (cpuPrvIdleLoopAt). Host only, never saved.
     struct IdleMatch {
@@ -673,6 +671,10 @@ static FORCE_INLINE void cpuPrvTakeCharge(struct ArmCpu *cpu, uint32_t &acc, uin
         cpu->jitHint.pending = 0;
         shown = acc;
     }
+}
+
+static FORCE_INLINE cost::Region cpuPrvPxaRegion(const struct ArmCpu *cpu, uint32_t pa) {
+    return cost::pxaRegion(pa, cpu->model == ArmCpuModel::pxa310);
 }
 
 static FORCE_INLINE uint8_t cpuPrvCostInfo(bool c, bool b, bool x, cost::Region region) {
@@ -1902,7 +1904,7 @@ static FORCE_INLINE bool cpuPrvMemOpExModel(struct ArmCpu *cpu, void *buf, uint3
         }
         costInfo = cpuPrvCostInfo(MMU_TRANSLATE_RESULT_CACHEABLE(translateResult),
                                   MMU_TRANSLATE_RESULT_BUFFERABLE(translateResult),
-                                  MMU_TRANSLATE_RESULT_XSCALE_X(translateResult), cost::pxaRegion(pa));
+                                  MMU_TRANSLATE_RESULT_XSCALE_X(translateResult), cpuPrvPxaRegion(cpu, pa));
         // Before the access, so a device read sees its own charge.
         if constexpr (!arm920 && !arm926) {
             if (cpu->costMemory) {
