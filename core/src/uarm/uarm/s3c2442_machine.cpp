@@ -1970,7 +1970,9 @@ bool S3c2442Machine::setFastEngine(bool fast) {
     cpuArm920SetJitBlockCap(cpuCore, options.s3c2410 ? 0 : 8);
     // WinCE runs its processes under FCSE PIDs; the Z22's Palm OS doesn't.
     cpuArm920SetJitFcseMva(cpuCore, !options.s3c2410);
-    cpuSetJitWordHide(cpuCore, options.deviceEmulator);
+    // Word hide on every WinCE board: the slot HLE's clears hide entries in place of the slot gate and stash (on the
+    // Tab, rx1950 SimCity 2000 +7 %).
+    cpuSetJitWordHide(cpuCore, !options.s3c2410);
     if (fast && !cpuArm920SetJit(cpuCore, true)) {
         cpuArm920SetLean(cpuCore, nullptr, nullptr, this);
         return false;

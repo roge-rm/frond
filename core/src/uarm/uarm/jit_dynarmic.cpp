@@ -2757,8 +2757,7 @@ struct Env final : public A32::UserCallbacks {
     // running PID's and no code was read at the slot's MVA, so its code pages aren't suspended and resumed; before a
     // run or an in-run PID write puts that slot's PID back, CheckHidden marks the line dirty where the word moved,
     // as the store would have. ARM920T and XScale FCSE, only for machines that ask for it (cpuSetJitWordHide: the
-    // Device Emulator and the iPAQ h4350, whose kernels the WinCE slot HLE doesn't cover); FROND_JIT_WORD_HIDE=0 turns
-    // both off.
+    // S3C2442 WinCE boards and the XScale WinCE machines); FROND_JIT_WORD_HIDE=0 turns both off.
     static bool WordHideOn() {
         static const bool on = KeepEnv("FROND_JIT_WORD_HIDE", true);
         return on;
