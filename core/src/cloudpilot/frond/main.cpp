@@ -1143,6 +1143,7 @@ class Runner {
         // The default is on the charger, and the frontends always pass it; a device that can't show it stays on battery.
         if (gBattery.charging && !BatteryChargingSupported()) gBattery.charging = false;
         lcd.SetContrast(options.contrast.value_or(metadata.contrast));
+        lcd.SetFollowScreenOn(profile.group == DeviceGroup5::handspring);
         this->metadata.contrast = lcd.Contrast();
         SetSpeed(options.speed);
         soundOn = options.sound && profile.capabilities.sound;

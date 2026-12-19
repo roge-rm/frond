@@ -54,11 +54,15 @@ class Lcd68k {
         }
     }
     int Contrast() const { return contrast; }
+    // With this on the panel also follows the display controller's on bit, so a key that wakes
+    // the CPU only to be checked (the Handsprings) doesn't flash the last frame.
+    void SetFollowScreenOn(bool follow) { followScreenOn = follow; }
 
     // Reads the guest frame. False with the LCD off or an unexpected frame size; the pixels
     // then show the unlit panel.
     bool Update() {
-        on = gSession->IsPowerOn() && EmHAL::CopyLCDFrame(frame, true) &&
+        on = gSession->IsPowerOn() && (!followScreenOn || EmHAL::GetLCDScreenOn()) &&
+             EmHAL::CopyLCDFrame(frame, true) &&
              (frame.scaleX == 1 || frame.scaleX == 2) && (frame.scaleY == 1 || frame.scaleY == 2) &&
              uint64_t(frame.lineWidth) * frame.scaleX == unsigned(width) &&
              uint64_t(frame.lines) * frame.scaleY == unsigned(height) &&
@@ -157,6 +161,7 @@ class Lcd68k {
     std::vector<uint8_t> pixels;
     int contrast{kDefaultContrast};
     bool on{false};
+    bool followScreenOn{false};
     bool lit{false};
 };
 
