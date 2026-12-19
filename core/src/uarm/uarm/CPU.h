@@ -598,6 +598,12 @@ void cpuArm920SetLeanRead(ArmCpu*, Arm920LeanRead read);
 using Arm920LeanWrite = bool (*)(void* context, uint32_t pa, uint32_t size, uint32_t value, uint32_t ran,
                                  uint32_t left, uint32_t* cost);
 void cpuArm920SetLeanWrite(ArmCpu*, Arm920LeanWrite write);
+// A store of a whole-call HLE (zodiac_twgfx_hle.h) to a device page from Fast blocks: write(context, pa, value,
+// pc, ran, left, cost, full) takes it as the store at pc would be taken, the lean way, or with full the step's
+// way. cpuJitHleDeviceWrite tries the lean way, then the full one; false when both refuse.
+using Arm920HleWrite = bool (*)(void* context, uint32_t pa, uint32_t value, uint32_t pc, uint32_t ran,
+                                uint32_t left, uint32_t* cost, bool full);
+bool cpuJitHleDeviceWrite(ArmCpu*, uint32_t pa, uint32_t value, uint32_t pc, uint32_t ranNow, Arm920HleWrite write);
 // From a read or write hook: whether translated code made the access (ran then counts the JIT's clocks, a
 // Thumb BL pair as one) rather than the lean path (ran counts instructions).
 bool cpuArm920LeanInJit(const ArmCpu*);
@@ -717,6 +723,8 @@ bool cpuArm920CodeHookAt(const ArmCpu*, uint32_t pc);
 // when it is on a plain page (cpuArm920SetLean). False when the MMU refuses it (translation, domain or permission
 // fault in this mode) or the page isn't plain.
 bool cpuArm920PeekWord(ArmCpu*, uint32_t va, uint32_t* word, uint32_t* pa);
+// True when the MMU allows a store to va in the current mode (no fault).
+bool cpuArm920WriteAllowed(ArmCpu*, uint32_t va);
 // Exact: pcs (bit 0 ignored) an interpreter call stops before once it has run its first instruction, so its caller
 // sees them. Replaces the ones before; none set runs as before. False on another model or for too many.
 bool cpuArm920SetExactStops(ArmCpu*, const uint32_t* pcs, uint32_t count);
@@ -733,6 +741,8 @@ bool cpuArm926CommitExactPoll(ArmCpu*, uint32_t clocks, uint32_t branchPc, uint3
 // would fault, walk the page tables, fill a data cache line or trip the cache's guard. With *cached a data cache
 // line answers it and *word is the word; otherwise the read goes to the bus at *pa.
 bool cpuArm920ExactPeekRead(ArmCpu*, uint32_t va, uint32_t* pa, uint32_t* word, bool* cached);
+// The word at va in a valid D-cache line (Exact's line model), with no side effect. False where no line holds it.
+bool cpuArm920PeekCachedData(ArmCpu*, uint32_t va, uint32_t* word);
 // Sets the Fast engine's counters. False without a JIT.
 bool cpuJitSetExecutionCounts(ArmCpu*, uint64_t blocks, uint64_t instructions);
 

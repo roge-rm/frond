@@ -12,6 +12,8 @@
 #include <memory>
 #include <string>
 #include "twglue_log.h"
+#include "twgfx_trace.h"
+#include "twgfx_check.h"
 #include "zodiac_led.h"
 #include "imx1_graphics_frame.h"
 #include "imx1_graphics_commands.h"
@@ -1476,6 +1478,36 @@ struct Probe {
         slot2HaltOff = false;
         respan();
         return true;
+    }
+    // A chip store of the TwGfx HLE (zodiac_twgfx_hle.h): the lean path's answer with the store's pc taken from the
+    // access pc slot, else (full) access's with pc as the instruction's, as jitSlot2Access takes it.
+    static bool hleWrite(void* context, uint32_t pa, uint32_t value, uint32_t pc, uint32_t ran, uint32_t left,
+                         uint32_t* cost, bool full) {
+        auto& p = *static_cast<Probe*>(context);
+        if (!full) return leanWrite(context, pa, 4, value, ran, left, cost);
+        if (p.failed || p.graphicsWireStatus != Imx1BootstrapAccess::ok || p.options.busObserver ||
+            p.options.cs5ConfigurationObserver)
+            return false;
+        deferredHclk += leanCs5.waitClocks;
+        p.result.cs5WaitClocks += leanCs5.waitClocks;
+        p.work += leanCs5.waitClocks;
+        leanCs5 = {};
+        deferredCycles += ran;
+        cpuArm920JitCharge(p.cpu, ran, 0);
+        if (!p.chargeDeferred()) return false;
+        p.finishGraphicsBusStall();
+        if (p.graphicsWireStatus != Imx1BootstrapAccess::ok) return false;
+        auto& t = p.result.trace;
+        const auto saved = t;
+        t.pc = pc;
+        t.cpsr = cpuGetRegExternal(p.cpu, ARM_REG_NUM_CPSR);
+        p.graphicsSampledPin = 32;
+        p.graphicsSampleOffset = 0;
+        uint32_t datum = value;
+        const bool ok = access(&p, pa, 4, true, &datum);
+        t = saved;
+        if (ok) p.respan();
+        return ok;
     }
     // A graphics memory write on the lean path, answered as access answers it: the write now, its wait clocks
     // deferred with the CPU cycles.
@@ -3376,6 +3408,20 @@ Imx1Machine* imx1MachineCreate(const uint8_t* rom, uint32_t size, Imx1ProbeEntry
     if (observer) {
         if (std::getenv("FROND_TWGLUE_LOG"))
             std::fprintf(stderr, "FROND_TWGLUE_LOG: this run has its own observer, so the TwGlue log is off.\n");
+    } else if (auto* check = twGfxCheckCreate(p->cpu, Probe::peekPhysical, p)) {
+            p->observer = twGfxCheckObserve;
+            p->observerContext = check;
+            if (!p->options.busObserver) {
+                p->options.busObserver = twGfxCheckBus;
+                p->options.busContext = check;
+            }
+    } else if (auto* trace = twGfxTraceCreate(p->cpu, &p->peripherals.referenceTime(), Probe::peekPhysical, p)) {
+            p->observer = twGfxTraceObserve;
+            p->observerContext = trace;
+            if (!p->options.busObserver) {
+                p->options.busObserver = twGfxTraceBus;
+                p->options.busContext = trace;
+            }
     } else if (auto* log = twGlueLogCreate(p->cpu, &p->peripherals.referenceTime(), Probe::peekPhysical, p)) {
             p->observer = twGlueLogObserve;
             p->observerContext = log;
@@ -4173,6 +4219,13 @@ bool imx1MachineSetFastEngine(Imx1Machine* machine, bool fast) {
                                              0x204d2574, 0x204d257e, 0x204d2bbe, 0x204d2bcc};
     cpuArm920SetJitAccessPcs(p->cpu, accessPcs, sizeof accessPcs / sizeof accessPcs[0]);
     cpuArm920SetJitSwiHalt(p->cpu, fast && surfaceWaitSkip ? surfaceWaitSwiReturn : 0);
+    // Whole TwGfx calls as host code (zodiac_twgfx_hle.h), Fast blocks only, never Exact.
+    const auto twgfxMode = twgfxhle::ReadMode();
+    twgfxhle::hook.armed = fast && p->fastBlocks && p->options.bootstrapPeripherals &&
+                           (twgfxMode == twgfxhle::Mode::on || twgfxMode == twgfxhle::Mode::count);
+    twgfxhle::hook.countOnly = twgfxMode == twgfxhle::Mode::count;
+    twgfxhle::hook.pages = 0;  // checked again at the first call: this machine's ROM may differ
+    twgfxhle::hook.write = Probe::hleWrite;
     p->fastJit = fast && p->fastBlocks && p->options.bootstrapPeripherals && cpuArm920SetJit(p->cpu, true);
     if (!p->fastJit) cpuArm920SetJit(p->cpu, false);
     // Fast keeps no cache contents: dirty data goes to memory first.
@@ -4825,8 +4878,10 @@ void imx1MachineDestroy(Imx1Machine* machine) {
     if (!machine) return;
     auto* p = machine->probe;
     const bool ownLog = p->observer == twGlueLogObserve && p->observerContext == twGlueLogInstance().get();
+    const bool ownTrace = p->observer == twGfxTraceObserve && p->observerContext == twGfxTraceInstance().get();
     imx1MachineStop(machine);
     if (ownLog) twGlueLogInstance().reset();
+    if (ownTrace) twGfxTraceInstance().reset();
     cpuArm920Destroy(p->cpu);
     destroyPatchDispatch(machine->patches);
     delete machine->pace;
