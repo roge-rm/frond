@@ -63,6 +63,8 @@ class WebPagesTest {
             assertFalse(other, WebFetcher.isLocal(InetAddress.getByName(other).address))
     }
 
+    private val hits = java.util.concurrent.atomic.AtomicInteger()
+
     @Test fun fetchesOneExchangeAndBlocksLocalHosts() {
         val server = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0)
         server.createContext("/") { exchange ->
@@ -80,6 +82,16 @@ class WebPagesTest {
                     exchange.responseHeaders.add("Content-Type", "text/plain")
                     exchange.sendResponseHeaders(200, body.size.toLong())
                     exchange.responseBody.write(body)
+                }
+                "/host" -> {
+                    hits.incrementAndGet()
+                    val text = (exchange.requestHeaders.getFirst("Host") ?: "").toByteArray()
+                    exchange.sendResponseHeaders(200, text.size.toLong())
+                    exchange.responseBody.write(text)
+                }
+                "/chunked" -> {
+                    exchange.sendResponseHeaders(200, 0)
+                    repeat(3) { exchange.responseBody.write("part$it ".toByteArray()); exchange.responseBody.flush() }
                 }
                 "/big" -> {
                     exchange.sendResponseHeaders(200, 50_000)
@@ -120,6 +132,52 @@ class WebPagesTest {
             assertEquals(WebFetcher.BLOCKED,
                 WebFetcher.fetch("GET", "http://localhost:${server.address.port}/start", agent, null, 10_000, 5000, true) { false }.error)
             assertEquals(WebFetcher.BAD_URL, WebFetcher.fetch("GET", "ftp://example.com/", agent, null, 10_000, 5000, false) { false }.error)
+            r = WebFetcher.fetch("GET", "$base/chunked", agent, null, 10_000, 5000, false) { false }
+            assertEquals("part0 part1 part2 ", String(r.body))
+            assertEquals(WebFetcher.TOO_BIG, WebFetcher.fetch("GET", "$base/chunked", agent, null, 10, 5000, false) { false }.error)
+
+            // One lookup: the socket goes to the address it gave, the request names the host.
+            val lookups = java.util.concurrent.atomic.AtomicInteger()
+            val system = WebFetcher.resolve
+            val proxies = WebFetcher.proxyFor
+            try {
+                WebFetcher.resolve = { name ->
+                    lookups.incrementAndGet()
+                    if (name == "pinned.test") arrayOf(InetAddress.getLoopbackAddress()) else system(name)
+                }
+                r = WebFetcher.fetch("GET", "http://pinned.test:${server.address.port}/host", agent, null, 10_000, 5000, false) { false }
+                assertEquals(200, r.status)
+                assertEquals("pinned.test:${server.address.port}", String(r.body))
+                assertEquals(1, lookups.get())
+
+                // A name that answers with a public address and then a local one: checked once, and the
+                // connection goes to the checked address, so the local server never sees it.
+                lookups.set(0)
+                hits.set(0)
+                WebFetcher.resolve = { _ ->
+                    if (lookups.getAndIncrement() == 0) arrayOf(InetAddress.getByName("192.0.2.1"))
+                    else arrayOf(InetAddress.getLoopbackAddress())
+                }
+                r = WebFetcher.fetch("GET", "http://rebind.test:${server.address.port}/host", agent, null, 10_000, 800, true) { false }
+                assertTrue(r.error == WebFetcher.TIMEOUT || r.error == WebFetcher.NETWORK)
+                assertEquals(1, lookups.get())
+                assertEquals(0, hits.get())
+                // Any local address in the answer blocks it.
+                WebFetcher.resolve = { _ -> arrayOf(InetAddress.getByName("192.0.2.1"), InetAddress.getLoopbackAddress()) }
+                assertEquals(WebFetcher.BLOCKED,
+                    WebFetcher.fetch("GET", "http://mixed.test:${server.address.port}/host", agent, null, 10_000, 800, true) { false }.error)
+                assertEquals(0, hits.get())
+                // Through a proxy the proxy gets the whole URL, and it's the proxy that is checked.
+                WebFetcher.resolve = system
+                WebFetcher.proxyFor = { InetSocketAddress("127.0.0.1", server.address.port) }
+                r = WebFetcher.fetch("GET", "http://via.proxy.test/host", agent, null, 10_000, 5000, false) { false }
+                assertEquals(200, r.status)
+                assertEquals("via.proxy.test", String(r.body))
+                assertEquals(WebFetcher.BLOCKED, WebFetcher.fetch("GET", "http://via.proxy.test/host", agent, null, 10_000, 5000, true) { false }.error)
+            } finally {
+                WebFetcher.resolve = system
+                WebFetcher.proxyFor = proxies
+            }
             var start = System.nanoTime()
             assertEquals(WebFetcher.TIMEOUT, WebFetcher.fetch("GET", "$base/slow", agent, null, 10_000, 600, false) { false }.error)
             assertTrue((System.nanoTime() - start) / 1_000_000 < 2500)
