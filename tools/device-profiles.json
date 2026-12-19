@@ -3900,7 +3900,6 @@
       "charging_emulated": false,
       "pending_usb": "",
       "hardware_present": [
-        "network",
         "serial",
         "usb",
         "infrared",
@@ -3910,7 +3909,6 @@
         "call-audio"
       ],
       "hardware_supported": [
-        "network",
         "serial",
         "usb",
         "infrared",
@@ -3959,7 +3957,7 @@
       "sd_slot": false,
       "camera": false,
       "fast_audio_md5": "",
-      "network": true,
+      "network": false,
       "microphone": true,
       "vibrate": true,
       "serial": true,
@@ -4000,7 +3998,6 @@
       "charging_emulated": false,
       "pending_usb": "",
       "hardware_present": [
-        "network",
         "serial",
         "usb",
         "infrared",
@@ -4010,7 +4007,6 @@
         "call-audio"
       ],
       "hardware_supported": [
-        "network",
         "serial",
         "usb",
         "infrared",
@@ -4059,7 +4055,7 @@
       "sd_slot": false,
       "camera": false,
       "fast_audio_md5": "",
-      "network": true,
+      "network": false,
       "microphone": true,
       "vibrate": true,
       "serial": true,
