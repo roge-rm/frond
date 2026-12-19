@@ -292,10 +292,12 @@ uint8_t *cpuJitSubpagedPage(ArmCpu *cpu, uint32_t va, bool write) {
     return (uint8_t *)ram->buf.buffer + (pa - ram->adr);
 }
 
-// Store word masks for wholly writable pages with flagged lines (FROND_JIT_FLAGGED_MASKS=0 turns them off), and
-// by word on table lines. Table lines take them only without late charges (1 gives them those too): on a machine
-// without word hide each store to a table line is a mapping change, which ends the run, and with late charges
-// where runs end moves the settles and so the guest.
+// Store word masks for wholly writable pages with flagged lines (FROND_JIT_FLAGGED_MASKS=0 turns them off and sends
+// table lines whole), and by word on table lines (1 forces that on). With word hide (jitTableWordsWritten gets the
+// stored word) a store to a clean line's unwatched word changes nothing, so it goes inline; a store to any word of a
+// dirty line ends the run, so those lines go whole. Without word hide every store to a line with walked words ends
+// the run, and with late charges where runs end moves the settles and so the guest, so with late charges and no
+// word hide table lines go whole.
 static int cpuPrvFlaggedMasksMode() {
     static const int mode = [] {
         const char *v = getenv("FROND_JIT_FLAGGED_MASKS");
@@ -325,14 +327,15 @@ bool cpuJitSubpagedStoreWords(ArmCpu *cpu, uint32_t va, const uint8_t *host, uin
         for (unsigned line = 0; line < 64; line++) flagged |= lines[line] != 0;
     // A wholly writable page only comes here with flagged lines (the vector page, the first-level table page).
     const int mode = cpuPrvFlaggedMasksMode();
-    const bool fine = mode < 0 ? !cpu->lateOn : mode == 1;
+    const bool fine = mode < 0 ? cpuJitWordHide(cpu) || !cpu->lateOn : mode == 1;
     if (!ok || (ok == 15 && (!flagged || !mode))) return false;
     if (!ramMaskedWritePage(ram, pa)) return false;
     for (unsigned i = 0; i < 16; i++) mask[i] = (ok >> (i >> 2)) & 1 ? 0 : ~uint64_t(0);
     if (flagged) {
-        // Code lines go to the callbacks whole, and table lines too with late charges; otherwise a line flagged only
-        // for table words sends just the words the JIT watches there (walks, kept entries, HLE marks). Words watched
-        // later are added (jitHintWordWatched).
+        // Code lines go to the callbacks whole, and table lines too when not fine; otherwise a line flagged only for
+        // table words sends just the words the JIT watches there (walks, kept entries, HLE marks), or the whole line
+        // while it's dirty. Words watched and lines dirtied later are added (jitHintWordWatched, HintLineWhole); a
+        // cleaned line drops the page's masks.
         uint64_t watched[16] = {};
         bool haveWatched = false;
         for (unsigned line = 0; line < 64; line++) {

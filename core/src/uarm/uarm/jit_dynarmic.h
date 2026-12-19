@@ -322,7 +322,7 @@ bool cpuJitXscale(const ArmCpu *cpu);
 void cpuJitForgetTableLines(ArmCpu *cpu);
 void jitTableWordsWritten(FrondJit *j, uint32_t pa, uint32_t size, const void *data);
 // XScale store word masks (cpuJitSubpagedStoreWords): a table word newly watched at offset of hostPage, whose line was
-// already flagged, and the table, kept-entry and HLE words the JIT watches on physical page pa, ORed into words (16).
+// already flagged, and the table, kept-entry and HLE words the JIT watches on physical page pa (dirty table lines whole), ORed into words (16).
 void jitHintWordWatched(FrondJit *j, uint8_t *hostPage, uint32_t offset);
 void jitTableWatchedWords(FrondJit *j, uint32_t pa, uint64_t *words);
 // After a store dropped code from a page, its marks become what the JIT's live blocks still hold code

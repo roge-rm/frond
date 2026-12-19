@@ -54,6 +54,9 @@ extern const uint8_t* cpuArm1136RefreshLine(ArmCpu*, uint32_t, bool);
 extern const uint8_t* cpuArm1136JitLineBytes(ArmCpu*, uint32_t);
 extern bool cpuArm1136JitWord(ArmCpu*, uint32_t, uint32_t&);
 
+static void jitPrvTableLineDirty(FrondJit *j, const uint8_t *lineHost, uint32_t pa);
+static void jitPrvTableLineClean(FrondJit *j, const uint8_t *lineHost, uint32_t pa);
+
 namespace {
 
 using namespace Dynarmic;
@@ -1125,6 +1128,15 @@ struct Env final : public A32::UserCallbacks {
             if (const auto it = hintMasks.find(uintptr_t(host) | allowed); it != hintMasks.end())
                 it->second[offset >> 8] |= bit;
     }
+    // A table line with walked words went dirty (MarkDirty): every store to it goes to the callbacks until the check
+    // that cleans it, as a store to any of its words then counts as a mapping change (TableWordsWritten).
+    void HintLineWhole(const uint8_t *host, unsigned line) {
+        if (!hintWords) return;
+        if (!hintPages.count(host)) return;
+        for (uint32_t allowed = 1; allowed < 16; allowed++)
+            if (const auto it = hintMasks.find(uintptr_t(host) | allowed); it != hintMasks.end())
+                it->second[line >> 2] |= uint64_t(0xffff) << ((line & 3) * 16);
+    }
     void DropHintWords(const uint8_t *host) {
         const auto it = hintPages.find(host);
         if (it == hintPages.end()) return;
@@ -1334,6 +1346,13 @@ struct Env final : public A32::UserCallbacks {
     bool watchTables = false, checking = false, tablesWritten = false;
     uint32_t checkedTtb = ~0u, checkStamp = 0;
     std::vector<std::unique_ptr<TableLine>> tableLines;
+    FrondJit *owner = nullptr;  // the JIT this level belongs to
+    // Store word masks follow a line's dirty state (HintLineWhole, HintTableWords).
+    void MarkDirty(TableLine &l) {
+        if (l.dirty) return;
+        l.dirty = true;
+        jitPrvTableLineDirty(owner, l.host, l.pa << 6);
+    }
     std::unordered_map<uint32_t, TableLine *> tableLineAt;  // by pa >> 6
     LineCache<TableLine *, nullptr> tableLineCache;
     // Lines (pa >> 6) touched since the last watched check by a store to a walked word, a walk off the copy or a
@@ -1417,7 +1436,7 @@ struct Env final : public A32::UserCallbacks {
                     uint32_t v;
                     std::memcpy(&v, c.walkLines[i]->copy + (c.walk.pa[i] & 60), 4);
                     if (v != c.walk.value[i]) {
-                        c.walkLines[i]->dirty = true;
+                        MarkDirty(*c.walkLines[i]);
                         Touch(*c.walkLines[i]);
                     }
                 }
@@ -1726,7 +1745,7 @@ struct Env final : public A32::UserCallbacks {
                         continue;
                     }
                     l.hidden &= uint16_t(~bit);
-                    l.dirty = true;
+                    MarkDirty(l);
                     Touch(l);
                     tablesWritten = true;
                     continue;
@@ -1740,11 +1759,17 @@ struct Env final : public A32::UserCallbacks {
                 // A check HideCodeAt makes on the way brings the line up to date.
                 if ((old & 3) && !(now & 3) && HideCodeAt(l, (pa << 12) | offset, old) && !l.dirty) continue;
             }
-            l.dirty = true;
+            MarkDirty(l);
             Touch(l);
             tablesWritten = true;
         }
         for (const auto &[at, now] : filled) ParkedFilled(at, now);
+    }
+    // TableWordsPa for store word masks: dirty lines whole.
+    void HintTableWords(uint32_t pa, uint64_t *words) {
+        TableWordsPa(pa, words);
+        for (const auto &l : tableLines)
+            if (l->pa >> 6 == pa && l->dirty) words[(l->pa & 63) >> 2] |= uint64_t(0xffff) << ((l->pa & 3) * 16);
     }
     void CodeWordsHost(uint8_t *host, uint64_t *words) {
         if (const auto it = byHost.find(host); it != byHost.end()) CodeWords(it->second, false, 0, host, words);
@@ -2008,7 +2033,10 @@ struct Env final : public A32::UserCallbacks {
                 const unsigned w = unsigned(__builtin_ctz(m));
                 std::memcpy(l.copy + w * 4, keep + w * 4, 4);
             }
-            l.dirty = false;
+            if (l.dirty) {
+                l.dirty = false;
+                jitPrvTableLineClean(owner, l.host, l.pa << 6);
+            }
             stats.tableLinesChanged++;
             // A suspended page with no code noted leaves the list: RevalidateGuard and NoteSuspended walk it again
             // before its code can run, and their CodePa puts it back (watched no longer matches walks).
@@ -3173,7 +3201,7 @@ struct Env final : public A32::UserCallbacks {
                 stats.hiddenClear++;
                 if (gate && !l->dirty && GateHidden(*l, at, slot & 127)) continue;
             }
-            l->dirty = true;
+            MarkDirty(*l);
             Touch(*l);
             any = true;
         }
@@ -6448,6 +6476,7 @@ static Level *jitPrvMakeLevel(FrondJit *j, bool privileged) {
     if (!l->readPages || !l->writePages) abort();
 #endif
     Env &e = l->env;
+    e.owner = j;
     e.cpu = j->cpu;
     e.pendingCharge = cpuJitPendingChargeSlot(j->cpu);
     e.slowPath = cpuJitSlowPathSlot(j->cpu);
@@ -7108,7 +7137,18 @@ void jitHintWordWatched(FrondJit *j, uint8_t *hostPage, uint32_t offset) {
 }
 
 void jitTableWatchedWords(FrondJit *j, uint32_t pa, uint64_t *words) {
-    if (j) jitPrvEach(j, [&](Env &e) { e.TableWordsPa(pa >> 12, words); });
+    if (j) jitPrvEach(j, [&](Env &e) { e.HintTableWords(pa >> 12, words); });
+}
+
+static void jitPrvTableLineDirty(FrondJit *j, const uint8_t *lineHost, uint32_t pa) {
+    if (j) jitPrvEach(j, [&](Env &e) { e.HintLineWhole(lineHost - (pa & 0xfff), (pa & 0xfff) >> 6); });
+}
+
+// The masks are made again at the next store with the line's words alone.
+// RAM host pages aren't 4 KB aligned: the page start comes from the line's address.
+static void jitPrvTableLineClean(FrondJit *j, const uint8_t *lineHost, uint32_t pa) {
+    const uint8_t *const host = lineHost - (pa & 0xfff);
+    if (j) jitPrvEach(j, [&](Env &e) { e.DropHintWords(host); });
 }
 
 void jitWriteProtectPage(FrondJit *j, uint8_t *hostPage) {
