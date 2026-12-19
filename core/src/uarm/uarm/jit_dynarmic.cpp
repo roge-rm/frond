@@ -6529,12 +6529,13 @@ static Level *jitPrvMakeLevel(FrondJit *j, bool privileged) {
     conf.frond_cost_lite = &e.costLite;
     // Late charges: generated code logs its accesses in place of the hint check.
     conf.frond_late_log = cpuLateAsked(j->cpu) && !e.arm920 && !arm925;
-    // XScale store word masks for pages of 1 KB subpages, behind the hint (Env::hintWords).
+    // XScale store word masks for pages of 1 KB subpages, behind the hint (Env::hintWords). The PXA310 takes them
+    // too: WinCE's kernel stack (KData), vector page and first-level table get them there.
     static const bool noHintWords = [] {
         const char *v = getenv("FROND_JIT_NO_HINT_WORDS");
         return v && *v && std::strcmp(v, "0");
     }();
-    if (e.hinted && !e.arm920 && model == ArmCpuModel::armv5te && !e.lineBound && !noHintWords && !conf.fastmem_pointer) {
+    if (e.hinted && !e.arm920 && (model == ArmCpuModel::armv5te || model == ArmCpuModel::pxa310) && !e.lineBound && !noHintWords && !conf.fastmem_pointer) {
         l->hintWords = static_cast<WordTable *>(calloc(1, sizeof(WordTable)));
         if (!l->hintWords) abort();
         e.hintWords = l->hintWords;
