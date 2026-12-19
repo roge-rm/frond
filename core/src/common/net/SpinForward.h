@@ -66,8 +66,15 @@ class SpinForward {
         if (at + 5 > room) return {};
         for (auto& c : name)
             if (c >= 'A' && c <= 'Z') c = char(c + ('a' - 'A'));
-        // Blazer 2.1.4 on the Treo 300; the 270 and 180 names come with their profiles.
-        if (name != "spin.handspring.com" && name != "pin.handspring.com") return {};
+        // spin and pin for Blazer 2.1.4 (Treo 300), proxy, sproxy, jack and jill for 2.1.3 (270)
+        // and 2.0.1 (180, 180g). The port, not the name, picks TLS or plain HTTP.
+        static constexpr std::string_view names[] = {"spin", "pin", "proxy", "sproxy", "jack", "jill"};
+        constexpr std::string_view domain = ".handspring.com";
+        const std::string_view host(name);
+        if (host.size() <= domain.size() || host.substr(host.size() - domain.size()) != domain ||
+            std::find(std::begin(names), std::end(names), host.substr(0, host.size() - domain.size())) ==
+                std::end(names))
+            return {};
         if (Get16(question + at + 1) != 1 || Get16(question + at + 3) != 1) return {};  // A, IN
         const size_t questionSize = at + 1 + 4;
         std::vector<uint8_t> response(20 + 8 + 12 + questionSize + 16);
@@ -174,7 +181,8 @@ class SpinForward {
             if (!link.tls) {
                 const auto& pki = frondWeb::SpinPki::Get();
                 link.tls = std::make_unique<frondWeb::SpinTls>(
-                    frondWeb::SpinTls::Identity{pki.leafKey, {pki.leaf, pki.root}}, frondWeb::SpinPki::SystemRandom);
+                    frondWeb::SpinTls::Identity{pki.leafKey, {frondWeb::SpinPki::Leaf(session->SecureHost()), pki.root}},
+                    frondWeb::SpinPki::SystemRandom);
             }
             link.tls->Input(reinterpret_cast<const uint8_t*>(bytes), size);
             text = link.tls->TakePlain();

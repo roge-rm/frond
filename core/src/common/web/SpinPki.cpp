@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <map>
 #include <mutex>
 #include <random>
 #include <string_view>
@@ -98,6 +99,20 @@ void SpinPki::SystemRandom(uint8_t* data, size_t size) {
     }
 }
 
+namespace {
+
+constexpr const char* defaultHost = "spin.handspring.com";
+
+// keyUsage critical digitalSignature and keyAgreement.
+Bytes MakeLeaf(const k163::Scalar& rootKey, const k163::Scalar& leafKey, const std::string& host,
+               const k163::Random& random) {
+    const Bytes leafExtensions =
+        Tlv(0x30, Join({Tlv(0x06, {0x55, 0x1d, 0x0f}), {0x01, 0x01, 0xff}, Tlv(0x04, {0x03, 0x02, 0x03, 0x88})}));
+    return Signed(Tbs(2, rootName, host, leafKey, leafExtensions), rootKey, random, 0);
+}
+
+}  // namespace
+
 SpinPki SpinPki::Make(const k163::Scalar& rootKey, const k163::Scalar& leafKey, const std::string& host,
                       const k163::Random& random) {
     SpinPki pki;
@@ -108,11 +123,20 @@ SpinPki SpinPki::Make(const k163::Scalar& rootKey, const k163::Scalar& leafKey, 
         Join({Tlv(0x30, Join({Tlv(0x06, {0x55, 0x1d, 0x0f}), Tlv(0x04, {0x03, 0x02, 0x01, 0x06})})),
               Tlv(0x30, Join({Tlv(0x06, {0x55, 0x1d, 0x13}), {0x01, 0x01, 0xff}, Tlv(0x04, {0x30, 0x03, 0x01, 0x01, 0xff})}))});
     pki.root = Signed(Tbs(1, rootName, rootName, rootKey, rootExtensions), rootKey, random, rootSize);
-    // keyUsage critical digitalSignature and keyAgreement.
-    const Bytes leafExtensions =
-        Tlv(0x30, Join({Tlv(0x06, {0x55, 0x1d, 0x0f}), {0x01, 0x01, 0xff}, Tlv(0x04, {0x03, 0x02, 0x03, 0x88})}));
-    pki.leaf = Signed(Tbs(2, rootName, host, leafKey, leafExtensions), rootKey, random, 0);
+    pki.leaf = MakeLeaf(rootKey, leafKey, host, random);
     return pki;
+}
+
+const std::vector<uint8_t>& SpinPki::Leaf(const std::string& host) {
+    const auto& pki = Get();
+    if (host == defaultHost) return pki.leaf;
+    static std::mutex lock;
+    static std::map<std::string, Bytes> leaves;
+    std::lock_guard<std::mutex> hold(lock);
+    auto found = leaves.find(host);
+    if (found == leaves.end())
+        found = leaves.emplace(host, MakeLeaf(pki.rootKey, pki.leafKey, host, SystemRandom)).first;
+    return found->second;
 }
 
 const SpinPki& SpinPki::Get() {
@@ -120,7 +144,7 @@ const SpinPki& SpinPki::Get() {
         const k163::Random random = SystemRandom;
         const auto rootKey = k163::RandomScalar(random);
         const auto leafKey = k163::RandomScalar(random);
-        return Make(rootKey, leafKey, "spin.handspring.com", random);
+        return Make(rootKey, leafKey, defaultHost, random);
     }();
     return pki;
 }

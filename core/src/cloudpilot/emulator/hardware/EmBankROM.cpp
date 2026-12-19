@@ -683,7 +683,8 @@ bool EmBankROM::LoadROM(size_t len, const uint8* buffer) {
     }
 
     // Blazer's SPIN proxy root for Frond's own, in memory only.
-    if (gSession->GetDevice().GetIDString() == "Treo300")
+    if (const auto id = gSession->GetDevice().GetIDString();
+        id == "Treo300" || id == "Treo270" || id == "Treo180" || id == "Treo180g")
         frondWeb::SpinPki::SwapTrustAnchor(romImage.get(), gROMImage_Size);
 
     // Byteswap all the words in the ROM (if necessary). Most accesses

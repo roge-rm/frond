@@ -83,8 +83,18 @@ class TreoPhoneAdc final : public EmSPISlaveADS784x {
 class TreoGsmSerial : public EmTransportSerial {
    public:
     TreoGsmSerial()
-        : modem(std::make_unique<frondNet::SlirpIp>(), Link(), frondRadio::GsmModem::Protocol::wavecom) {
+        : modem(Network(), Link(), frondRadio::GsmModem::Protocol::wavecom) {
         modem.SetTrace(std::getenv("FROND_TREO_GSM_TRACE") != nullptr);
+    }
+
+    // GPRS and circuit data, with Handspring's SPIN proxy for Blazer, whose TLS host is
+    // sproxy.handspring.com on the 180, 180g and 270.
+    static std::unique_ptr<frondNet::SlirpIp> Network() {
+        auto network = std::make_unique<frondNet::SlirpIp>();
+        auto spin = std::make_shared<frondWeb::SpinSession>();
+        spin->SetSecureHost("sproxy.handspring.com");
+        network->SetSpinSession(std::move(spin));
+        return network;
     }
 
     static std::unique_ptr<frondRadio::CellularLink> Link() {

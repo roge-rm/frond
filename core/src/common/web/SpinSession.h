@@ -108,6 +108,11 @@ class SpinSession {
     explicit SpinSession(std::shared_ptr<WebService> web = nullptr);
     SpinAnswer Answer(const SpinRequest& request);
 
+    // The TLS host name Blazer checks the certificate against: spin.handspring.com (Treo 300,
+    // the default) or sproxy.handspring.com (Treo 270 and 180). Set before the first connection.
+    void SetSecureHost(std::string host) { secureHost = std::move(host); }
+    const std::string& SecureHost() const { return secureHost; }
+
     // A finished web reply into what Blazer reads: WMLC and Palm bitmaps as they are, HTML and
     // plain text through HtmlToWmlc (parts past the first and the images go into parts, if
     // given), WML compiled, PNG, JPEG and GIF to Palm bitmaps at the profile's depth, failures
@@ -137,6 +142,7 @@ class SpinSession {
     std::shared_ptr<SpinParts> parts{std::make_shared<SpinParts>()};
     unsigned sessions{0};
     bool log{false};
+    std::string secureHost{"spin.handspring.com"};
     std::string home;  // test only: Home fetches this instead of the start page
 };
 

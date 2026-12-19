@@ -33,6 +33,11 @@ class SpinPki {
 
     static void SystemRandom(uint8_t* data, size_t size);
 
+    // Get()'s leaf with the given host name as its CN, made on first use (thread safe). Blazer
+    // checks the CN against the TLS host it connected to: spin.handspring.com on the Treo 300,
+    // sproxy.handspring.com on the 270 and 180.
+    static const std::vector<uint8_t>& Leaf(const std::string& host);
+
     k163::Scalar rootKey{}, leafKey{};
     std::vector<uint8_t> root, leaf;
 };

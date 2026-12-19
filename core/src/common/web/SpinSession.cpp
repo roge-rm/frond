@@ -52,8 +52,8 @@ bool IsHome(std::string_view url) {
     if (url == SpinSession::homeUrl) return true;
     if (url.substr(0, 4) != "kwd:") return false;
     const auto word = url.substr(4);
-    // Home on the Treo 300, 270 and 180.
-    return word == "sprint2" || word == "cingular" || word == "home" || word.substr(0, 5) == "home_";
+    // Home on the Treo 300, 270 and 180; the 270 sends no word on a network it has none for.
+    return word.empty() || word == "sprint2" || word == "cingular" || word == "home" || word.substr(0, 5) == "home_";
 }
 
 }  // namespace
@@ -209,7 +209,7 @@ SpinTarget SpinSession::Parse(std::string_view path) {
     auto location = rest.substr(second + 1);
     if (scheme == "kwd") {
         if (!location.empty() && location.back() == '/') location.remove_suffix(1);
-        if (location.empty()) return target;
+        // An empty word is Home on the 270 when the SIM's network has no carrier keyword.
         target.url = "kwd:" + std::string(location);
     } else if (scheme == "http" || scheme == "https") {
         const auto hostEnd = location.find_first_of("/?");
