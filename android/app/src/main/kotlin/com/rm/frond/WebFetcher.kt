@@ -15,8 +15,10 @@ import java.net.SocketTimeoutException
 import java.net.URL
 import java.net.UnknownHostException
 import java.security.cert.CertificateException
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicReference
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLException
@@ -64,6 +66,10 @@ object WebFetcher {
     // blocked connect or read ends.
     private val watcher = Executors.newSingleThreadScheduledExecutor { Thread(it, "web-fetch-cancel").apply { isDaemon = true } }
 
+    // Name lookups, each on its own thread so fetch can give up on one that stalls (getAllByName can't be
+    // interrupted); an abandoned lookup ends when the system's resolver gives up.
+    private val lookups = Executors.newCachedThreadPool { Thread(it, "web-fetch-lookup").apply { isDaemon = true } }
+
     private const val MAX_LINE = 16 * 1024
     private const val MAX_HEADER_LINES = 400
 
@@ -102,20 +108,50 @@ object WebFetcher {
         val proxy = proxyFor(target)
         val connectHost = proxy?.hostString ?: host.removePrefix("[").removeSuffix("]")
         val connectPort = proxy?.port ?: port
-        // The one lookup: every address is checked, and only these are connected to.
+        // The one lookup: every address is checked, and only these are connected to. It runs under the
+        // deadline and the cancel flag, checked every 200 ms.
+        val lookup = resolve
+        val pending = try {
+            lookups.submit<Array<InetAddress>> { lookup(connectHost) }
+        } catch (e: RuntimeException) {
+            return Result(NETWORK, e.message ?: e.javaClass.simpleName)
+        }
         val addresses = try {
-            resolve(connectHost)
-        } catch (e: UnknownHostException) {
-            return Result(NO_HOST, e.message ?: "Unknown host")
-        } catch (e: SecurityException) {
-            return Result(NETWORK, e.message ?: "No network permission")
+            var found: Array<InetAddress>? = null
+            while (found == null) {
+                if (isCancelled()) return Result(CANCELLED)
+                if (left() <= 0) return Result(TIMEOUT, "Name lookup timed out")
+                found = try {
+                    pending.get(minOf(left(), 200).coerceAtLeast(1).toLong(), TimeUnit.MILLISECONDS)
+                } catch (_: TimeoutException) {
+                    null
+                }
+            }
+            found
+        } catch (e: ExecutionException) {
+            return when (val cause = e.cause) {
+                is UnknownHostException -> Result(NO_HOST, cause.message ?: "Unknown host")
+                is SecurityException -> Result(NETWORK, cause.message ?: "No network permission")
+                else -> Result(NETWORK, cause?.message ?: "Name lookup failed")
+            }
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
+            return Result(CANCELLED)
+        } finally {
+            pending.cancel(true)
         }
         if (addresses.isEmpty()) return Result(NO_HOST, "Unknown host")
         if (blockLocal && addresses.any { isLocal(it.address) }) return Result(BLOCKED, "Local address")
         if (left() <= 0) return Result(TIMEOUT)
         val open = AtomicReference<Socket?>(null)
+        // isCancelled reads the core's job, which is gone once fetch returns: the watcher only calls it
+        // under `guard` while `done` is false, and fetch sets `done` under `guard` before it returns.
+        val guard = Any()
+        var done = false
         val watch = watcher.scheduleWithFixedDelay({
-            if (isCancelled() || left() <= 0) try { open.get()?.close() } catch (_: IOException) {}
+            synchronized(guard) {
+                if (!done && (isCancelled() || left() <= 0)) try { open.get()?.close() } catch (_: IOException) {}
+            }
         }, 200, 200, TimeUnit.MILLISECONDS)
         try {
             var socket: Socket? = null
@@ -185,6 +221,7 @@ object WebFetcher {
         } catch (e: RuntimeException) {
             return Result(NETWORK, e.message ?: e.javaClass.simpleName)
         } finally {
+            synchronized(guard) { done = true }
             watch.cancel(false)
             try { open.get()?.close() } catch (_: IOException) {}
         }

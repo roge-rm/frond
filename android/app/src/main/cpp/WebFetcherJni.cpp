@@ -1,5 +1,5 @@
 // frond-68k's web fetcher on Android: common/web's Fetcher over JNI into the Kotlin WebFetcher
-// (HttpURLConnection, the system's CA store). Installed by android_main.cpp before the core starts.
+// (its own HTTP/1.1 client, the system's CA store). Installed by android_main.cpp before the core starts.
 // The web worker thread calls Fetch; SDL_AndroidGetJNIEnv attaches it to the JVM on its first call
 // and detaches it when the thread ends.
 #include <SDL.h>

@@ -189,4 +189,56 @@ class WebPagesTest {
             server.stop(0)
         }
     }
+
+    // A lookup that never answers gives up at the deadline or on cancel.
+    @Test fun stalledLookupEndsOnDeadlineAndCancel() {
+        val system = WebFetcher.resolve
+        val release = java.util.concurrent.CountDownLatch(1)
+        try {
+            WebFetcher.resolve = { _ -> release.await(); arrayOf(InetAddress.getLoopbackAddress()) }
+            var start = System.nanoTime()
+            assertEquals(WebFetcher.TIMEOUT, WebFetcher.fetch("GET", "http://stall.test/", emptyArray(), null, 10_000, 500, false) { false }.error)
+            assertTrue((System.nanoTime() - start) / 1_000_000 < 2000)
+            start = System.nanoTime()
+            val stop = start + 300_000_000
+            assertEquals(WebFetcher.CANCELLED,
+                WebFetcher.fetch("GET", "http://stall.test/", emptyArray(), null, 10_000, 60_000, false) { System.nanoTime() > stop }.error)
+            assertTrue((System.nanoTime() - start) / 1_000_000 < 2000)
+        } finally {
+            release.countDown()
+            WebFetcher.resolve = system
+        }
+    }
+
+    // The cancel check reads the core's job, so the watcher never calls it once fetch has returned.
+    @Test fun watcherStopsAskingOnceFetchReturns() {
+        val server = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0)
+        server.createContext("/") { exchange ->
+            Thread.sleep(450)
+            exchange.sendResponseHeaders(200, -1)
+            exchange.close()
+        }
+        server.executor = java.util.concurrent.Executors.newCachedThreadPool()
+        server.start()
+        try {
+            val returned = java.util.concurrent.atomic.AtomicBoolean(false)
+            val late = java.util.concurrent.atomic.AtomicInteger()
+            val asked = java.util.concurrent.atomic.AtomicInteger()
+            repeat(3) {
+                returned.set(false)
+                val r = WebFetcher.fetch("GET", "http://127.0.0.1:${server.address.port}/", emptyArray(), null, 10_000, 5000, false) {
+                    asked.incrementAndGet()
+                    if (returned.get()) late.incrementAndGet()
+                    false
+                }
+                returned.set(true)
+                assertEquals(200, r.status)
+            }
+            Thread.sleep(600)
+            assertTrue(asked.get() > 0)
+            assertEquals(0, late.get())
+        } finally {
+            server.stop(0)
+        }
+    }
 }
