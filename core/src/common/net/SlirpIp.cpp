@@ -6,6 +6,7 @@
 #include "NetSyncWakeup.h"
 #include "PalmNetTcpForward.h"
 #include "SlirpPoll.h"
+#include "SpinForward.h"
 #include "radio/MmsWap.h"
 
 #include <arpa/inet.h>
@@ -102,6 +103,7 @@ struct SlirpIp::Impl {
     NetSyncForward netSync;
     PalmNetTcpForward palmNet;
     MmsForward mms;
+    SpinForward spin;
     std::unique_ptr<frondRadio::MmsWap> mmsWap;
     bool zodiacWakeup{false};
     ActiveSyncForward activeSync;
@@ -225,6 +227,11 @@ void SlirpIp::SetMmsService(std::shared_ptr<frondRadio::MmsService> service, std
     Reset();
 }
 
+void SlirpIp::SetSpinSession(std::shared_ptr<frondWeb::SpinSession> session) {
+    spinSession = std::move(session);
+    Reset();
+}
+
 bool SlirpIp::IsMmsPacket(const uint8_t* packet, std::size_t size) const {
     return impl->mms.Owns(packet, size) || (impl->mmsWap && IsMmsWapPacket(packet, size));
 }
@@ -242,6 +249,11 @@ void SlirpIp::Input(const uint8_t* packet, size_t size, uint64_t now) {
             if (impl->incoming.size() < queueLimit) impl->incoming.push_back(WapReply(source, reply));
         return;
     }
+    if (auto answer = impl->spin.DnsReply(packet, size); !answer.empty()) {
+        if (impl->incoming.size() < queueLimit) impl->incoming.push_back(std::move(answer));
+        return;
+    }
+    impl->spin.Input(packet, size);
     if (auto answer = impl->palmNet.DnsReply(packet, size); !answer.empty()) {
         if (impl->incoming.size() < queueLimit) impl->incoming.push_back(std::move(answer));
         return;
@@ -285,6 +297,7 @@ void SlirpIp::Poll(uint64_t now) {
     PollSlirp(impl->slirp, impl->descriptors, Impl::Add, Impl::Events, impl.get());
     impl->netSync.Poll();
     impl->mms.Poll();
+    impl->spin.Poll();
     impl->activeSync.Poll();
     impl->palmNet.Poll(now);
 }
@@ -299,6 +312,7 @@ void SlirpIp::Reset() {
         impl->mms.Configure(impl->slirp, mmsService, mmsLine);
         impl->mmsWap = std::make_unique<frondRadio::MmsWap>(mmsService, mmsLine);
     }
+    impl->spin.Configure(impl->slirp, spinSession);
     impl->now = now;
     impl->zodiacWakeup = zodiacWakeup;
 }

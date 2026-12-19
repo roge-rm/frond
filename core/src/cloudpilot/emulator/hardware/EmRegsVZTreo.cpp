@@ -13,6 +13,7 @@
 #include "net/SlirpIp.h"
 #include "radio/CdmaModem.h"
 #include "radio/GsmModem.h"
+#include "web/SpinSession.h"
 #include "savestate/ChunkHelper.h"
 #include "Frame.h"
 #include "savestate/Savestate.h"
@@ -100,9 +101,16 @@ class TreoGsmSerial : public EmTransportSerial {
 
 class TreoCdmaSerial final : public EmTransportSerial, public EmSPISlave {
    public:
-    TreoCdmaSerial() : modem(std::make_unique<frondNet::SlirpIp>(), frondRadio::CdmaModem::Protocol::treo300) {
+    TreoCdmaSerial() : modem(Network(), frondRadio::CdmaModem::Protocol::treo300) {
         trace = std::getenv("FROND_TREO_CDMA_TRACE") != nullptr;
         modem.SetTrace(trace);
+    }
+
+    // The 1x data link, with Handspring's SPIN proxy for Blazer.
+    static std::unique_ptr<frondNet::SlirpIp> Network() {
+        auto network = std::make_unique<frondNet::SlirpIp>();
+        network->SetSpinSession(std::make_shared<frondWeb::SpinSession>());
+        return network;
     }
 
     bool Open() override { return true; }

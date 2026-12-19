@@ -99,7 +99,9 @@ SOURCE_CXX_NATIVE = 				\
 LIBRARY_NATIVE = $(FROND_CORE_OBJ_DIR)libcommon.a
 # libslirp behind PPP and Wi-Fi, a library of its own so only the cores link libslirp.
 LIBRARY_NET = $(FROND_CORE_OBJ_DIR)libcommon-net.a
-OBJECTS_NET = $(BUILDDIR_NATIVE)/net/SlirpIp.o $(BUILDDIR_NATIVE)/net/WifiRouter.o $(BUILDDIR_NATIVE)/net/DesktopLink.o
+OBJECTS_NET = $(BUILDDIR_NATIVE)/net/SlirpIp.o $(BUILDDIR_NATIVE)/net/WifiRouter.o $(BUILDDIR_NATIVE)/net/DesktopLink.o \
+	$(BUILDDIR_NATIVE)/web/K163.o $(BUILDDIR_NATIVE)/web/SpinCrypto.o $(BUILDDIR_NATIVE)/web/SpinPki.o \
+	$(BUILDDIR_NATIVE)/web/SpinSession.o $(BUILDDIR_NATIVE)/web/SpinTls.o
 GARBAGE_EXTRA = $(LIBRARY_NET)
 
 include ../Makefile.common

@@ -14,6 +14,8 @@
 
 namespace frondSync { class ActiveSyncSession; }
 
+namespace frondWeb { class SpinSession; }
+
 namespace frondRadio {
 class MmsService;
 namespace palmNet { class Gateway; }
@@ -30,6 +32,8 @@ class SlirpIp : public IpNetwork {
     void EnableZodiacNetSyncWakeup();
     void SetPalmNetGateway(frondRadio::palmNet::Gateway* gateway);
     void SetMmsService(std::shared_ptr<frondRadio::MmsService> service, std::string line);
+    // Serves Blazer 2's SPIN proxy at 10.0.2.7 from this session, kept across Reset.
+    void SetSpinSession(std::shared_ptr<frondWeb::SpinSession> session);
     bool IsMmsPacket(const uint8_t* packet, std::size_t size) const;
     void Input(const uint8_t* packet, size_t size, uint64_t now) override;
     void Poll(uint64_t now) override;
@@ -46,6 +50,7 @@ class SlirpIp : public IpNetwork {
     std::unique_ptr<Impl> impl;
     std::shared_ptr<frondRadio::MmsService> mmsService;
     std::string mmsLine;
+    std::shared_ptr<frondWeb::SpinSession> spinSession;
     frondRadio::palmNet::Gateway* palmNetGateway{};
 };
 
