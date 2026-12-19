@@ -1357,7 +1357,31 @@ struct Env final : public A32::UserCallbacks {
     // ran then; a cold page would otherwise be resumed and suspended again on every switch.
     static constexpr uint8_t kWarmVisits = 16;
     using Parked = std::pair<uint32_t, uint32_t>;  // page, parkGen
+    // Lists that empty stay in the map with their storage for the next park there; parkedLists counts the
+    // non-empty ones.
     std::unordered_map<uint32_t, std::vector<Parked>> parkedAt;
+    uint32_t parkedLists = 0;
+    // A direct-mapped cache of parkedAt's lists by word: the map's nodes stay put until parkedAt.clear(), which
+    // empties it too.
+    struct ParkedSlot {
+        uint32_t at = ~0u;
+        std::vector<Parked> *list = nullptr;
+    };
+    std::array<ParkedSlot, 512> parkedCache{};
+    std::vector<Parked> *ParkedList(uint32_t at, bool make) {
+        ParkedSlot &s = parkedCache[((at >> 2) * 0x9e3779b1u) >> 23];
+        if (s.at == at) return s.list;
+        std::vector<Parked> *list;
+        if (make) {
+            list = &parkedAt[at];
+        } else {
+            const auto it = parkedAt.find(at);
+            if (it == parkedAt.end()) return nullptr;
+            list = &it->second;
+        }
+        s = {at, list};
+        return list;
+    }
     std::array<std::vector<Parked>, 128> parkedSlot;
     uint32_t parkGen = 0, lastSlot = ~0u;
     std::vector<std::pair<uint32_t, uint32_t>> scratchFills;
@@ -1689,7 +1713,7 @@ struct Env final : public A32::UserCallbacks {
                     // A word HideCodeAt left put back as the copy holds it changes nothing a check would see.
                     uint32_t was;
                     std::memcpy(&was, l.copy + (offset & 63), 4);
-                    if (!parkedAt.empty()) filled.emplace_back((pa << 12) | offset, now);
+                    if (parkedLists) filled.emplace_back((pa << 12) | offset, now);
                     const uint16_t bit = uint16_t(1u << ((offset & 63) >> 2));
                     if (was == now && WordHideOn() && cpuJitWordHide(cpu)) {
                         stats.codeHideBacks++;
@@ -2087,7 +2111,8 @@ struct Env final : public A32::UserCallbacks {
         stats.parks++;
     }
     void ListParked(uint32_t page, const CodePage &c, uint32_t at) {
-        std::vector<Parked> &list = parkedAt[at];
+        std::vector<Parked> &list = *ParkedList(at, true);
+        parkedLists += list.empty();
         if (list.size() >= 64) std::erase_if(list, [&](const Parked &p) { return !ParkedPage(p); });
         list.emplace_back(page, c.parkGen);
     }
@@ -2116,10 +2141,10 @@ struct Env final : public A32::UserCallbacks {
     // The store lands after this returns, before anything walks the page again. A live TLB entry for the page
     // would answer its fetches instead, so such a page is left to its guard. Other PIDs' pages stay parked.
     void ParkedFilled(uint32_t at, uint32_t now) {
-        const auto p = parkedAt.find(at);
-        if (p == parkedAt.end()) return;
+        std::vector<Parked> *const p = ParkedList(at, false);
+        if (!p || p->empty()) return;
         const uint32_t slot = cpuGetPid(cpu) >> 25, ttb = cpuJitTtb(cpu);
-        std::vector<Parked> &list = p->second;
+        std::vector<Parked> &list = *p;
         size_t kept = 0;
         for (size_t i = 0; i < list.size(); i++) {
             const uint32_t page = list[i].first;
@@ -2141,7 +2166,7 @@ struct Env final : public A32::UserCallbacks {
             }
         }
         list.resize(kept);
-        if (list.empty()) parkedAt.erase(p);
+        parkedLists -= list.empty();
     }
 
     // ResumeSlot's skip of pages whose memo still says they aren't mapped as before. FROND_JIT_SLOT_SKIP=0 walks
@@ -2546,6 +2571,8 @@ struct Env final : public A32::UserCallbacks {
         touchedLines.clear();
         recheck.clear();
         parkedAt.clear();
+        parkedLists = 0;
+        parkedCache.fill({});
         for (auto &l : parkedSlot) l.clear();
         for (auto &v : codeHiddenAt) v.clear();
         mvaCodeSlot.fill(0);
