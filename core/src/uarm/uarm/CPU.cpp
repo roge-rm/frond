@@ -1725,6 +1725,10 @@ bool cpuArm920PeekWord(ArmCpu *cpu, uint32_t va, uint32_t *word, uint32_t *pa) {
     return true;
 }
 
+bool cpuArm920WriteAllowed(ArmCpu *cpu, uint32_t va) {
+    return MMU_TRANSLATE_RESULT_OK(mmuTranslateCached<true>(cpu->memorySystem.mmu, cpuPrvMva(cpu, va & ~3u), cpu->privileged));
+}
+
 bool cpuProcessPendingInterrupts(struct ArmCpu* cpu) {
     if (cpu->arm920Waiting) return false;
     if (cpu->waitingFiqs && !cpu->F) {

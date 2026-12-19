@@ -5261,7 +5261,8 @@ struct Env final : public A32::UserCallbacks {
         }
     };
     // A store the commit can make without a refusal: a writable page table entry, a read-only one whose store word
-    // mask leaves the word clear, or a page the host TLB takes stores to.
+    // mask leaves the word clear, a page the host TLB takes stores to, or any other memory page the MMU allows the store to
+    // (RAM holding code, say: it goes through Write as the guest's would, dropping any code it meets).
     bool TwGfxStoreReady(uint32_t va) {
         const uint32_t page = Mva(va) >> 12;
         uint8_t *const e = (*pages)[page];
@@ -5271,7 +5272,9 @@ struct Env final : public A32::UserCallbacks {
             const uint32_t w = (va & 0xfffu) >> 2;
             if (words && !((words[w >> 6] >> (w & 63)) & 1)) return true;
         }
-        return cpuJitWritePage(cpu, va) != nullptr;
+        if (cpuJitWritePage(cpu, va)) return true;
+        uint32_t word, pa;
+        return cpuArm920WriteAllowed(cpu, va) && cpuArm920PeekWord(cpu, va, &word, &pa);
     }
     void TwGfxStore(uint32_t va, uint32_t v, unsigned size) {
         if (size == 4) {

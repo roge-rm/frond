@@ -723,6 +723,8 @@ bool cpuArm920CodeHookAt(const ArmCpu*, uint32_t pc);
 // when it is on a plain page (cpuArm920SetLean). False when the MMU refuses it (translation, domain or permission
 // fault in this mode) or the page isn't plain.
 bool cpuArm920PeekWord(ArmCpu*, uint32_t va, uint32_t* word, uint32_t* pa);
+// True when the MMU allows a store to va in the current mode (no fault).
+bool cpuArm920WriteAllowed(ArmCpu*, uint32_t va);
 // Exact: pcs (bit 0 ignored) an interpreter call stops before once it has run its first instruction, so its caller
 // sees them. Replaces the ones before; none set runs as before. False on another model or for too many.
 bool cpuArm920SetExactStops(ArmCpu*, const uint32_t* pcs, uint32_t count);
