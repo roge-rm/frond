@@ -1002,6 +1002,9 @@ To try GSM voice on one computer, start two native cores with `FROND_TREO_GSM_LI
 | `FROND_ZODIAC_GPU_QUIET` | Leave out the GPU's fill and transfer counts when it stops. |
 | `FROND_ZODIAC_GPU_CHECK` | Check for a GL error after every fill and patch, as well as after each batch. |
 | `FROND_ZODIAC_GPU_MIN_PIXELS` | Fills under this many pixels stay on the CPU when the GPU hasn't drawn their bytes. Default 0, every fill the GPU can take. |
+| `FROND_TWGFX_HLE` | Tapwave Zodiac 2 (v1.1 ROM) in Fast: `1` runs the TwGfx blits, fills and surface calls as host code, charging the cycles the ROM's own code takes, `0` turns it off, `count` counts the calls and runs them all as guest code, `check` (Exact) runs the host code beside every call and compares the results. On by default. |
+| `FROND_TWGFX_HLE_STATS` | Set to `1` to print the TwGfx calls taken and declined per entry at exit. |
+| `FROND_TWGFX_CHECK_OUT` | With `FROND_TWGFX_HLE=check`, write the summary and a sample line per call to this file instead of stderr. |
 | `FROND_ZODIAC_GPU_READ_RGBA` | Read GPU pages back as RGBA integers, the GLES path every driver has. |
 | `FROND_GLES_HLE` | Dell Axim X51v: `1` runs Dell's OpenGL ES calls on the host GPU, `trace` counts the calls by export and passes them on to the guest driver, `0` turns it off. Overrides the machine's Host GPU 3D setting. Fast only, on by default; when set, a summary prints at exit. |
 | `FROND_GLES_HLE_DEBUG` | Set to `1` to print every GLES HLE call with its arguments. |
