@@ -18,7 +18,8 @@
 
 namespace wincehle {
 
-// count words from va: as words has them, or with words null, hashing to hash (FNV-1a 64 over the bytes).
+// count words from va (at most 128, in one 4 KB page): as words has them, or with words null, hashing to hash
+// (FNV-1a 64 over the bytes).
 struct Range {
     uint32_t va;
     const uint32_t *words;
@@ -147,6 +148,10 @@ enum SegId : uint8_t {
     ce42ClearA, ce42ClearA0, ce42ClearB, ce42TestClear, ce42TestSet, ce42Set, ce42Helper, ce42After, ce42TailMore,
     ce42TailLast, ce42ClearE, ce42ClearD, ce42ClearG0, ce42ClearG1,
     ce42Flush1, ce42Flush2, ce42Flush3, ce42Flush4, ce42Flush5, ce42TlbI, ce42Flush6, ce42TlbD, ce42Flush7,
+    // The WM 6.5.3 Device Emulator OAL's cache routine with r2 0x18 (wince_hle.h, deWm653): its frame, the tests of
+    // r2's bits 0, 2 and 1 (beq taken), bit 3 (length 0 against the KData word, bne taken, bl to the I TLB), bit 4
+    // (the same, D TLB), the frame back.
+    dbgFlush1, dbgFlush2, dbgFlush3, dbgFlush4, dbgFlush5, dbgTlbI, dbgFlush6, dbgFlush7, dbgTlbD, dbgFlush8,
     segCount
 };
 constexpr Seg kSegs[segCount] = {
@@ -179,7 +184,8 @@ constexpr unsigned kSegCount = rx1950::segCount;
 
 // The cache and TLB flush the slot clear ends with: the rx1950 OAL's (interrupts off, I and D TLB, interrupts back)
 // or the Device Emulator OAL's (a CeLog zone test, the I and D TLB, the zone test again).
-enum class Flush : uint8_t { rx1950, deviceEmulator };
+// deDebug: the WM 6.5.3 Device Emulator OAL's, built without optimisation (no CeLog test; the I and D TLB).
+enum class Flush : uint8_t { rx1950, deviceEmulator, deDebug };
 
 // One kernel build's slot routines. The clear, memset, restore and abort handler are the same code in every CE 5.0
 // build, at other addresses (the rx1950's segments moved, kernelSegs); the flush is the OAL's.
@@ -409,7 +415,165 @@ constexpr Kernel kDePpc = {
     216, 184, true,
 };
 
-constexpr const Kernel *kKernels[] = {&kRx1950, &kDeWm5, &kDeWm614, &kDePpc};
+// Device Emulator, Windows Mobile 6 Professional (CE 5.2), nk.exe at 88030000: WM5's routines word for word at
+// other addresses (no second flag before the flush).
+namespace deWm6 {
+constexpr uint32_t kClearHead = 0x8803ae44, kMemset = 0x88073a54, kRestoreHead = 0x8803b850, kHandler = 0x88037804;
+constexpr uint32_t kBranch = 0x8807067c, kFlush = 0x88070680, kTlbI = 0x88070b54, kTlbD = 0x88070b40;
+constexpr Range kClearRanges[] = {
+    {kClearHead, nullptr, 74, 0xe1521cadad9ebbaaull}, {kMemset, nullptr, 27, 0x40402161e4337d88ull}, {kFlush, nullptr, 98, 0x61addb416f86638dull}, {kTlbD, nullptr, 3, 0xf509e05b79f0f482ull}, {kTlbI, nullptr, 3, 0x6b641e1ef8a8547dull},
+};
+constexpr Range kRestoreRanges[] = {{kRestoreHead, nullptr, 95, 0x85044ac63f1ac4c8ull}};
+constexpr Range kAbortRanges[] = {
+    {rx1950::kAbortHead, nullptr, 1, 0x22eee9844e3598d4ull}, {0xffff03f0, nullptr, 1, 0xdd4b1c312a735cb8ull},
+    {kBranch, nullptr, 1, 0x5a1d5789db4abb88ull}, {kHandler, nullptr, 20, 0xf74a327da17de0f2ull}, {0x88038708, nullptr, 1, 0x513bdf18dedb8dbeull},
+};
+constexpr KernelSegs kSegs = kernelSegs(kClearHead, kMemset, kRestoreHead, kHandler, kBranch, kFlush, kTlbI, kTlbD);
+}  // namespace deWm6
+constexpr Kernel kDeWm6 = {
+    "Device Emulator WM6", deWm6::kClearHead, deWm6::kRestoreHead, deWm6::kHandler + 0x48, deWm6::kClearHead + 0x120,
+    deWm6::kClearHead + 0x12c, deWm6::kClearHead + 0x130, deWm6::kClearHead + 0x134,
+    deWm6::kRestoreHead + 0x188, deWm6::kRestoreHead + 0x190, deWm6::kRestoreHead + 0x19c, 0,
+    Flush::deviceEmulator, deWm6::kFlush + 0x194, 0xffffcb04,
+    deWm6::kClearRanges, sizeof deWm6::kClearRanges / sizeof(Range),
+    deWm6::kRestoreRanges, sizeof deWm6::kRestoreRanges / sizeof(Range),
+    deWm6::kAbortRanges, sizeof deWm6::kAbortRanges / sizeof(Range),
+    deWm6::kSegs.segs,
+    240, 204, false,
+};
+
+// Device Emulator, Windows Mobile 6 Standard (CE 5.2), nk.exe at 88030000: as WM6 Professional.
+namespace deWm6Std {
+constexpr uint32_t kClearHead = 0x8803ae34, kMemset = 0x88073a44, kRestoreHead = 0x8803b840, kHandler = 0x880377f4;
+constexpr uint32_t kBranch = 0x8807066c, kFlush = 0x88070670, kTlbI = 0x88070b44, kTlbD = 0x88070b30;
+constexpr Range kClearRanges[] = {
+    {kClearHead, nullptr, 74, 0xe1521cadad9ebbaaull}, {kMemset, nullptr, 27, 0x40402161e4337d88ull}, {kFlush, nullptr, 98, 0x61addb416f86638dull}, {kTlbD, nullptr, 3, 0xf509e05b79f0f482ull}, {kTlbI, nullptr, 3, 0x6b641e1ef8a8547dull},
+};
+constexpr Range kRestoreRanges[] = {{kRestoreHead, nullptr, 95, 0x85044ac63f1ac4c8ull}};
+constexpr Range kAbortRanges[] = {
+    {rx1950::kAbortHead, nullptr, 1, 0x22eee9844e3598d4ull}, {0xffff03f0, nullptr, 1, 0xdda15babc71946a8ull},
+    {kBranch, nullptr, 1, 0x5a1d5789db4abb88ull}, {kHandler, nullptr, 20, 0xf74a327da17de0f2ull}, {0x880386f8, nullptr, 1, 0x3c61be92de7fef4eull},
+};
+constexpr KernelSegs kSegs = kernelSegs(kClearHead, kMemset, kRestoreHead, kHandler, kBranch, kFlush, kTlbI, kTlbD);
+}  // namespace deWm6Std
+constexpr Kernel kDeWm6Std = {
+    "Device Emulator WM6 Standard", deWm6Std::kClearHead, deWm6Std::kRestoreHead, deWm6Std::kHandler + 0x48, deWm6Std::kClearHead + 0x120,
+    deWm6Std::kClearHead + 0x12c, deWm6Std::kClearHead + 0x130, deWm6Std::kClearHead + 0x134,
+    deWm6Std::kRestoreHead + 0x188, deWm6Std::kRestoreHead + 0x190, deWm6Std::kRestoreHead + 0x19c, 0,
+    Flush::deviceEmulator, deWm6Std::kFlush + 0x194, 0xffffcb04,
+    deWm6Std::kClearRanges, sizeof deWm6Std::kClearRanges / sizeof(Range),
+    deWm6Std::kRestoreRanges, sizeof deWm6Std::kRestoreRanges / sizeof(Range),
+    deWm6Std::kAbortRanges, sizeof deWm6Std::kAbortRanges / sizeof(Range),
+    deWm6Std::kSegs.segs,
+    240, 204, false,
+};
+
+// Device Emulator, Windows Mobile 6.1 Professional QVGA, VGA and WVGA (CE 5.2), nk.exe at 88030000: WM 6.1.4's
+// routines; the clear computes its memset address in r0 where 6.1.4 goes through r3 (the memset overwrites r3).
+namespace deWm61 {
+constexpr uint32_t kClearHead = 0x8803b054, kMemset = 0x88074c6c, kRestoreHead = 0x8803babc, kHandler = 0x88037a14;
+constexpr uint32_t kBranch = 0x88071894, kFlush = 0x88071898, kTlbI = 0x88071d6c, kTlbD = 0x88071d58;
+constexpr Range kClearRanges[] = {
+    {kClearHead, nullptr, 92, 0xde0c51f21d06981bull}, {kMemset, nullptr, 27, 0x40402161e4337d88ull}, {kFlush, nullptr, 98, 0x72ca3a42d568e6a5ull}, {kTlbD, nullptr, 3, 0xf509e05b79f0f482ull}, {kTlbI, nullptr, 3, 0x6b641e1ef8a8547dull},
+};
+constexpr Range kRestoreRanges[] = {{kRestoreHead, nullptr, 100, 0x875d41ea09dc12b4ull}};
+constexpr Range kAbortRanges[] = {
+    {rx1950::kAbortHead, nullptr, 1, 0x22eee9844e3598d4ull}, {0xffff03f0, nullptr, 1, 0x9a2f990f38feb72eull},
+    {kBranch, nullptr, 1, 0xdb5db94d09b5e212ull}, {kHandler, nullptr, 20, 0xf74a327da17de0f2ull}, {0x88038918, nullptr, 1, 0x7f8e62431d90bb08ull},
+};
+constexpr KernelSegs kSegs = kernelSegs(kClearHead, kMemset, kRestoreHead, kHandler, kBranch, kFlush, kTlbI, kTlbD, 0x48, 0x14);
+}  // namespace deWm61
+constexpr Kernel kDeWm61 = {
+    "Device Emulator WM 6.1", deWm61::kClearHead, deWm61::kRestoreHead, deWm61::kHandler + 0x48, deWm61::kClearHead + 0x168,
+    deWm61::kClearHead + 0x178, deWm61::kClearHead + 0x17c, deWm61::kClearHead + 0x180,
+    deWm61::kRestoreHead + 0x19c, deWm61::kRestoreHead + 0x1a4, deWm61::kRestoreHead + 0x1b4, deWm61::kClearHead + 0x170,
+    Flush::deviceEmulator, deWm61::kFlush + 0x194, 0xffffcb04,
+    deWm61::kClearRanges, sizeof deWm61::kClearRanges / sizeof(Range),
+    deWm61::kRestoreRanges, sizeof deWm61::kRestoreRanges / sizeof(Range),
+    deWm61::kAbortRanges, sizeof deWm61::kAbortRanges / sizeof(Range),
+    deWm61::kSegs.segs,
+    240, 204, false,
+};
+
+// Device Emulator, Windows Mobile 6.5 Professional (CE 5.2), nk.exe at 88030000: WM 6.1.4's routines, the OAL's
+// at other addresses.
+namespace deWm65 {
+constexpr uint32_t kClearHead = 0x8803b578, kMemset = 0x880759a0, kRestoreHead = 0x8803bff4, kHandler = 0x88037bcc;
+constexpr uint32_t kBranch = 0x880725c8, kFlush = 0x880725cc, kTlbI = 0x88072aa0, kTlbD = 0x88072a8c;
+constexpr Range kClearRanges[] = {
+    {kClearHead, nullptr, 92, 0x5685f3188f2aa6f7ull}, {kMemset, nullptr, 27, 0x40402161e4337d88ull}, {kFlush, nullptr, 98, 0x5a82a4ddc6d78f67ull}, {kTlbD, nullptr, 3, 0xf509e05b79f0f482ull}, {kTlbI, nullptr, 3, 0x6b641e1ef8a8547dull},
+};
+constexpr Range kRestoreRanges[] = {{kRestoreHead, nullptr, 3, 0x8b011e926ded7b21ull}, {kRestoreHead + 12, nullptr, 97, 0xc9c30aad592d3358ull}};
+constexpr Range kAbortRanges[] = {
+    {rx1950::kAbortHead, nullptr, 1, 0x22eee9844e3598d4ull}, {0xffff03f0, nullptr, 1, 0x086ba00242325ad1ull},
+    {kBranch, nullptr, 1, 0xdc9cf739b6aeced0ull}, {kHandler, nullptr, 20, 0xf74a327da17de0f2ull}, {0x88038ad0, nullptr, 1, 0xe1b6e91bdb99b4c7ull},
+};
+constexpr KernelSegs kSegs = kernelSegs(kClearHead, kMemset, kRestoreHead, kHandler, kBranch, kFlush, kTlbI, kTlbD, 0x48, 0x14);
+}  // namespace deWm65
+constexpr Kernel kDeWm65 = {
+    "Device Emulator WM 6.5", deWm65::kClearHead, deWm65::kRestoreHead, deWm65::kHandler + 0x48, deWm65::kClearHead + 0x168,
+    deWm65::kClearHead + 0x178, deWm65::kClearHead + 0x17c, deWm65::kClearHead + 0x180,
+    deWm65::kRestoreHead + 0x19c, deWm65::kRestoreHead + 0x1a4, deWm65::kRestoreHead + 0x1b4, deWm65::kClearHead + 0x170,
+    Flush::deviceEmulator, deWm65::kFlush + 0x194, 0xffffcb04,
+    deWm65::kClearRanges, sizeof deWm65::kClearRanges / sizeof(Range),
+    deWm65::kRestoreRanges, sizeof deWm65::kRestoreRanges / sizeof(Range),
+    deWm65::kAbortRanges, sizeof deWm65::kAbortRanges / sizeof(Range),
+    deWm65::kSegs.segs,
+    240, 204, false,
+};
+
+// Device Emulator, Windows Mobile 6.5.3 Professional and FWVGA (CE 5.2), nk.exe at 88030000: WM 6.1.4's clear,
+// memset, restore and handler; the OAL's cache routine (88070430) is another build of the same source, without
+// optimisation: it saves r0-r2, sp and lr and keeps r2 on the stack, then for r2 0x18 calls the whole I TLB (88070a30)
+// and D TLB (88070a1c) routines when the length it was given (0) isn't the KData word at ffffcb04.
+namespace deWm653 {
+constexpr uint32_t kClearHead = 0x88038a18, kMemset = 0x88075424, kRestoreHead = 0x88039494, kHandler = 0x8803506c;
+constexpr uint32_t kBranch = 0x8807042c, kFlush = 0x88070430, kTlbI = 0x88070a30, kTlbD = 0x88070a1c;
+constexpr Range kClearRanges[] = {
+    {kClearHead, nullptr, 92, 0xbd51f448ff78d96eull}, {kMemset, nullptr, 27, 0x40402161e4337d88ull},
+    {kFlush, nullptr, 128, 0x2054a803362a1644ull},    {kFlush + 0x200, nullptr, 14, 0xefe3d5632c8895f1ull},
+    {kTlbD, nullptr, 10, 0x402003e02fd15549ull},
+};
+constexpr Range kRestoreRanges[] = {{kRestoreHead, nullptr, 100, 0x875d41ea09dc12b4ull}};
+constexpr Range kAbortRanges[] = {
+    {rx1950::kAbortHead, nullptr, 1, 0x22eee9844e3598d4ull}, {0xffff03f0, nullptr, 1, 0xf055d7964383de32ull},
+    {kBranch, nullptr, 1, 0x8bc3b1b15a0a46e3ull}, {kHandler, nullptr, 20, 0xf74a327da17de0f2ull},
+    {0x88035f70, nullptr, 1, 0x22be950cb153da5eull},
+};
+constexpr KernelSegs kernelSegs653() {
+    using namespace rx1950;
+    KernelSegs k = kernelSegs(kClearHead, kMemset, kRestoreHead, kHandler, kBranch, kFlush, kTlbI, kTlbD, 0x48, 0x14);
+    for (unsigned i = deFlush1A; i <= deFlush9B; i++) k.segs[i] = {};
+    k.segs[dbgFlush1] = {kFlush, 7, 0};              // mov, push, push, sub, ldr, tst, beq
+    k.segs[dbgFlush2] = {kFlush + 0xa4, 3, 0};       // bit 2
+    k.segs[dbgFlush3] = {kFlush + 0x134, 3, 0};      // bit 1
+    k.segs[dbgFlush4] = {kFlush + 0x1c4, 9, 1u << 2};  // bit 3 set: ldr, tst, beq fails, the length test, bne
+    k.segs[dbgFlush5] = {kFlush + 0x1f4, 1, 0};      // bl
+    k.segs[dbgTlbI] = {kTlbI, 3, 0};
+    k.segs[dbgFlush6] = {kFlush + 0x1f8, 9, 1u << 2};  // bit 4 the same
+    k.segs[dbgFlush7] = {kFlush + 0x228, 1, 0};
+    k.segs[dbgTlbD] = {kTlbD, 3, 0};
+    k.segs[dbgFlush8] = {kFlush + 0x22c, 3, 0};      // add sp, ldm sp, bx lr
+    return k;
+}
+constexpr KernelSegs kSegs = kernelSegs653();
+}  // namespace deWm653
+constexpr Kernel kDeWm653 = {
+    "Device Emulator WM 6.5.3", deWm653::kClearHead, deWm653::kRestoreHead, deWm653::kHandler + 0x48,
+    deWm653::kClearHead + 0x168,
+    deWm653::kClearHead + 0x178, deWm653::kClearHead + 0x17c, deWm653::kClearHead + 0x180,
+    deWm653::kRestoreHead + 0x19c, deWm653::kRestoreHead + 0x1a4, deWm653::kRestoreHead + 0x1b4,
+    deWm653::kClearHead + 0x170,
+    Flush::deDebug, 0, 0xffffcb04,
+    deWm653::kClearRanges, sizeof deWm653::kClearRanges / sizeof(Range),
+    deWm653::kRestoreRanges, sizeof deWm653::kRestoreRanges / sizeof(Range),
+    deWm653::kAbortRanges, sizeof deWm653::kAbortRanges / sizeof(Range),
+    deWm653::kSegs.segs,
+    240, 204, false,
+};
+
+constexpr const Kernel *kKernels[] = {&kRx1950, &kDeWm5, &kDeWm614, &kDePpc, &kDeWm6, &kDeWm6Std, &kDeWm61, &kDeWm65,
+                                      &kDeWm653};
 
 // FROND_KERNEL_HLE=0 leaves only the rx1950's table on, for measuring the other kernels against Fast without them.
 inline bool kernelOn(const Kernel &k) {
@@ -457,6 +621,30 @@ inline const Range *rangesOf(const Kernel &k, int head, uint32_t *n) {
     }
     *n = k.restoreCount;
     return k.restore;
+}
+
+// The kernel build with a routine head at pc whose ranges all match (matches(range) says whether the guest has a
+// range's words), nullptr for none. At a restore or abort head, a build whose clear matches too comes first, as
+// builds share those routines (WM 6.1.4 and WM 6.5 have the same restore) and the clear tells them apart; failing
+// that (the clear changed), the first build whose head matches.
+template <class Matches>
+inline const Kernel *pickKernel(uint32_t pc, Matches matches) {
+    const Kernel *headOnly = nullptr;
+    for (const Kernel *k : kKernels) {
+        const int head = headAt(*k, pc);
+        if (!head || !kernelOn(*k)) continue;
+        uint32_t n;
+        const Range *ranges = rangesOf(*k, head, &n);
+        bool all = true;
+        for (uint32_t i = 0; i < n && all; i++) all = matches(ranges[i]);
+        if (!all) continue;
+        if (head == 1) return k;
+        bool clear = true;
+        for (uint32_t i = 0; i < k->clearCount && clear; i++) clear = matches(k->clear[i]);
+        if (clear) return k;
+        if (!headOnly) headOnly = k;
+    }
+    return headOnly;
 }
 
 // FNV-1a 64 of count words as little-endian bytes.
