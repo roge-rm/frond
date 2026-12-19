@@ -623,6 +623,30 @@ inline const Range *rangesOf(const Kernel &k, int head, uint32_t *n) {
     return k.restore;
 }
 
+// The kernel build with a routine head at pc whose ranges all match (matches(range) says whether the guest has a
+// range's words), nullptr for none. At a restore or abort head, a build whose clear matches too comes first, as
+// builds share those routines (WM 6.1.4 and WM 6.5 have the same restore) and the clear tells them apart; failing
+// that (the clear changed), the first build whose head matches.
+template <class Matches>
+inline const Kernel *pickKernel(uint32_t pc, Matches matches) {
+    const Kernel *headOnly = nullptr;
+    for (const Kernel *k : kKernels) {
+        const int head = headAt(*k, pc);
+        if (!head || !kernelOn(*k)) continue;
+        uint32_t n;
+        const Range *ranges = rangesOf(*k, head, &n);
+        bool all = true;
+        for (uint32_t i = 0; i < n && all; i++) all = matches(ranges[i]);
+        if (!all) continue;
+        if (head == 1) return k;
+        bool clear = true;
+        for (uint32_t i = 0; i < k->clearCount && clear; i++) clear = matches(k->clear[i]);
+        if (clear) return k;
+        if (!headOnly) headOnly = k;
+    }
+    return headOnly;
+}
+
 // FNV-1a 64 of count words as little-endian bytes.
 inline uint64_t hashWords(const uint32_t *w, uint32_t count) {
     uint64_t h = 0xcbf29ce484222325ull;

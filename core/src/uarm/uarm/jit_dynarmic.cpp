@@ -4607,19 +4607,12 @@ struct Env final : public A32::UserCallbacks {
     // The kernel build with a routine head at pc whose words the guest has (HleCode's compare, nothing marked).
     bool HlePick(uint32_t pc) {
         if (hk && wincehle::headAt(*hk, pc)) return true;
-        for (const wincehle::Kernel *k : wincehle::kKernels) {
-            const int head = k == hk ? 0 : wincehle::headAt(*k, pc);
-            if (!head || !wincehle::kernelOn(*k)) continue;
-            uint32_t n;
-            const wincehle::Range *ranges = wincehle::rangesOf(*k, head, &n);
-            bool all = true;
-            for (uint32_t i = 0; i < n && all; i++) all = HleRangeMatches(ranges[i], nullptr);
-            if (!all) continue;
-            HleForget();
-            hk = k;
-            return true;
-        }
-        return false;
+        const wincehle::Kernel *k =
+            wincehle::pickKernel(pc, [&](const wincehle::Range &g) { return HleRangeMatches(g, nullptr); });
+        if (!k) return false;
+        HleForget();
+        hk = k;
+        return true;
     }
 
     // Range g's words as the guest fetches them are the table's (host words in one page); pa their address.
