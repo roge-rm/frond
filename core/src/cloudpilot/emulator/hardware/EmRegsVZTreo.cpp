@@ -40,7 +40,8 @@ uint64 RadioTime() {
 // Bytes the guest could have received from a radio since the mark at the baud rate the UART is set
 // to (10 bits a byte), up to 64. The radio's serial line runs at that rate; a data burst handed
 // over at once overflows Palm OS's serial receive queue and TCP loses all but the first segment
-// of it.
+// of it. Saved with the radio from Treo CDMA chunk version 8 and GSM version 2; older saves
+// load with credit 0 and mark 0.
 class RadioBaudCredit {
    public:
     void Reset() {
@@ -59,6 +60,21 @@ class RadioBaudCredit {
         return credit;
     }
     void Take(long count) { credit -= count; }
+
+    template <typename T>
+    void Save(SaveChunkHelper<T>& helper) const {
+        helper.Do32(uint32(credit)).Do64(mark);
+    }
+    template <typename T>
+    bool Load(LoadChunkHelper<T>& helper) {
+        uint32 savedCredit = 0;
+        uint64 savedMark = 0;
+        helper.Do32(savedCredit).Do64(savedMark);
+        if (savedCredit > 64) return false;
+        credit = long(savedCredit);
+        mark = savedMark;
+        return true;
+    }
 
    private:
     long credit{0};
@@ -146,8 +162,6 @@ class TreoGsmSerial : public EmTransportSerial {
 
     void SetPower(bool on) { modem.SetPower(on, RadioTime()); }
     frondRadio::GsmModem modem;
-
-   private:
     RadioBaudCredit credit;
 };
 
@@ -240,9 +254,10 @@ class TreoCdmaSerial final : public EmTransportSerial, public EmSPISlave {
     uint16 bridgeConfig{0};
     uint64 nextControlByte{0};
 
+    RadioBaudCredit credit;
+
    private:
     bool trace{false};
-    RadioBaudCredit credit;
 };
 
 class TreoFuelGauge {
@@ -406,7 +421,7 @@ void EmRegsVZTreo::SaveRadio(T& state) {
     if (cdma) {
         auto* chunk = state.GetChunk(ChunkType::regsTreoCdma);
         if (!chunk) return;
-        chunk->Put32(7);
+        chunk->Put32(8);
         SaveChunkHelper helper(*chunk);
         helper.DoBool(lidOpen).Do16(cdma->bridgeConfig).Do64(cdma->nextControlByte);
         cdma->modem.SettingsState(helper, true);
@@ -416,16 +431,18 @@ void EmRegsVZTreo::SaveRadio(T& state) {
         cdma->modem.Treo300CallState(helper);
         cdma->modem.Treo300ProfileState(helper, true);
         cdma->modem.Treo300DataState(helper, true);
+        cdma->credit.Save(helper);
         return;
     }
     if (!radio) return;
     auto* chunk = state.GetChunk(ChunkType::regsTreoGsm);
     if (!chunk) return;
-    chunk->Put32(1);
+    chunk->Put32(2);
     SaveChunkHelper helper(*chunk);
     helper.DoBool(lidOpen);
     radio->modem.SettingsState(helper, true);
     radio->modem.State(helper);
+    radio->credit.Save(helper);
 }
 
 void EmRegsVZTreo::Save(Savestate<ChunkType>& state) {
@@ -443,7 +460,7 @@ void EmRegsVZTreo::Load(SavestateLoader<ChunkType>& state) {
     if (cdma) {
         auto* chunk = state.GetChunk(ChunkType::regsTreoCdma);
         const auto version = chunk ? chunk->Get32() : 0;
-        if (version < 1 || version == 3 || version > 7) {
+        if (version < 1 || version == 3 || version > 8) {
             state.NotifyError();
             return;
         }
@@ -457,6 +474,7 @@ void EmRegsVZTreo::Load(SavestateLoader<ChunkType>& state) {
             (version >= 5 && !cdma->modem.Treo300CallState(helper)) ||
             !cdma->modem.Treo300ProfileState(helper, version >= 6) ||
             !cdma->modem.Treo300DataState(helper, version >= 7) ||
+            (version >= 8 && !cdma->credit.Load(helper)) ||
             chunk->HasError() || !chunk->IsAtEnd()) {
             state.NotifyError();
             return;
@@ -474,14 +492,15 @@ void EmRegsVZTreo::Load(SavestateLoader<ChunkType>& state) {
     }
     if (!radio) return;
     auto* chunk = state.GetChunk(ChunkType::regsTreoGsm);
-    if (!chunk || chunk->Get32() != 1) {
+    const auto version = chunk ? chunk->Get32() : 0;
+    if (version < 1 || version > 2) {
         state.NotifyError();
         return;
     }
     LoadChunkHelper helper(*chunk);
     helper.DoBool(lidOpen);
     if (!radio->modem.SettingsState(helper, true) || !radio->modem.State(helper) ||
-        chunk->HasError() || !chunk->IsAtEnd()) {
+        (version >= 2 && !radio->credit.Load(helper)) || chunk->HasError() || !chunk->IsAtEnd()) {
         state.NotifyError();
         return;
     }
