@@ -18,6 +18,7 @@
 #include "imx1_graphics_frame.h"
 #include "imx1_graphics_commands.h"
 #include "imx1_graphics_gpu_gles.h"
+#include "imx1_graphics_dma.h"
 #include <array>
 #include <vector>
 
@@ -556,64 +557,14 @@ struct Probe {
         std::unique_ptr<Imx1GraphicsGpu> gpu;
         bool failed = false;
     } graphicsGpu;
-    // Graphics memory as a memory-to-memory DMA reaches it: through the EIM's CS5 set-up like a CPU access, with
-    // its wait clocks a beat, in the virtual graphics profile only.
-    struct GraphicsDma final : Imx1DmaExternal {
-        Probe& p;
-        explicit GraphicsDma(Probe& probe) : p(probe) {}
-        bool owns(uint32_t address) const override {
-            return p.graphicsMemory && p.cs5Configuration.virtualProfile() && Imx1GraphicsMemory::owns(address);
-        }
-        Imx1BootstrapAccess check(uint32_t address, uint32_t size, bool write) const override {
-            const auto transfer = p.peripherals.eimState().cs5Transfer(address, size, write);
-            if (transfer == Imx1EimAccess::width) return Imx1BootstrapAccess::width;
-            if (transfer != Imx1EimAccess::ok) return Imx1BootstrapAccess::sideEffect;
-            if (!p.cs5Configuration.memoryReady(p.peripherals.eimState())) return Imx1BootstrapAccess::sequence;
-            return p.graphicsMemory->validate(p.cs5Configuration, p.peripherals.eimState(), address, size);
-        }
-        void move(uint32_t address, uint32_t size, bool write, uint32_t& value) override {
-            const auto status = p.graphicsMemory->access(p.cs5Configuration, p.peripherals.eimState(), address, size,
-                                                         write, value);
-            assert(status == Imx1BootstrapAccess::ok);
-            (void)status;
-        }
-        bool clocks(uint32_t& perBeat) const override { return p.quietWriteClocks(perBeat); }
-        // Whole ranges only inside the internal or the external bank's window, where every beat resolves the
-        // same way and contains() over the range holds exactly when it holds for each beat.
-        static bool linear(uint32_t address, uint32_t count) {
-            const uint64_t end = uint64_t(address) + count;
-            return (address >= 0x16100000 && end <= 0x16160000) || (address >= 0x16800000 && end <= 0x17000000);
-        }
-        bool checkRange(uint32_t address, uint32_t count, uint32_t size, bool write,
-                        Imx1BootstrapAccess& status) const override {
-            if (!count || !linear(address, count) || !owns(address)) return false;
-            // Every beat is aligned as the first one is, and the EIM and memory checks don't depend on the address.
-            status = check(address, size, write);
-            if (status != Imx1BootstrapAccess::ok) return true;
-            status = p.graphicsMemory->contains(p.cs5Configuration, p.peripherals.eimState(), address - 0x16000000,
-                                                count) ? Imx1BootstrapAccess::ok : Imx1BootstrapAccess::sequence;
-            return true;
-        }
-        uint8_t* span(uint32_t address, uint32_t count, bool) override {
-            // Writes through the host GPU's copy go a beat at a time for its page marks and mirror.
-            if (!count || !linear(address, count) || !owns(address) || p.graphicsMemory->gpuResidency()) return nullptr;
-            unsigned bank = 0;
-            uint32_t offset = 0;
-            return p.graphicsMemory->gpuSpan(p.cs5Configuration, p.peripherals.eimState(), address - 0x16000000, count,
-                                             bank, offset);
-        }
-        void written(uint32_t address, uint32_t count, uint32_t size) override {
-            unsigned bank = 0;
-            uint32_t offset = 0;
-            p.graphicsMemory->contains(p.cs5Configuration, p.peripherals.eimState(), address - 0x16000000, count, &bank,
-                                       &offset);
-            p.graphicsMemory->noteWrites(bank, offset, offset + count, count / size);
-        }
-    } graphicsDma{*this};
+    Imx1GraphicsDma graphicsDma{graphicsMemory, cs5Configuration, peripherals.eimState(),
+                                [](const void* probe, uint32_t& perBeat) {
+                                    return static_cast<const Probe*>(probe)->quietWriteClocks(perBeat);
+                                }, this};
     // graphicsGpu, graphicsDma, graphicsUndo and the lean read rates, left out of the saved layout's size, and
     // mmcsdCardId, saved in a section of its own, slot 2's card part, saved in its SD2 section, the pc stop, the code
     // hooks, the quietWriteClocks memo and the data guard pointer.
-    static constexpr size_t unsavedBytes = sizeof(GraphicsGpu) + sizeof(GraphicsDma) + sizeof(std::string) +
+    static constexpr size_t unsavedBytes = sizeof(GraphicsGpu) + sizeof(Imx1GraphicsDma) + sizeof(std::string) +
                                            sizeof(Imx1GraphicsCommands::Undo) + 3 * sizeof(Imx1GraphicsRate) +
                                            Imx1GraphicsSd::unsavedBytes + sizeof(PcStop) + sizeof(CodeHooks) +
                                            sizeof(QuietWriteMemo) + Imx1GraphicsCommands::unsavedBytes +

@@ -694,6 +694,8 @@ class Imx1Bootstrap {
     uint32_t dmaControl = 0, dmaMask = 0x7ff, dmaBurstTimeout = 0;
     uint32_t dmaResetClocks = 0;
     uint32_t dmaChannels[11][7] = {};
+    // Bit 2n is set while channel n's SAR was last written with low bits set, bit 2n+1 for its DAR. Not saved.
+    uint32_t dmaUnaligned = 0;
     uint32_t dmaStatus = 0, dmaPcmCount = 0, dmaPcmSource = 0;
     uint32_t dmaPcmBurst = 0, dmaPcmPhase = 0, dmaPcmPacked = 0;
     bool dmaPcmActive = false;

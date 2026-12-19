@@ -136,6 +136,7 @@ bool Imx1Bootstrap::cardRegisterLatch(uint32_t address, uint32_t value, uint64_t
             return false;
         SourceChange change(*this);
         dmaChannels[number][word] = word < 2 ? value & ~3u : value;
+        if (word < 2) dmaUnaligned = (dmaUnaligned & ~(1u << (number * 2 + word))) | ((value & 3) ? 1u << (number * 2 + word) : 0);
         return true;
     }
     if (address < 0x00214000 || address > 0x00214030 || !mmcsd.statusReadable() || cgm.systemRestartRemaining() ||
@@ -519,12 +520,16 @@ Imx1BootstrapAccess Imx1Bootstrap::memoryDmaPlan(unsigned number, const uint32_t
     const uint32_t sourceSize = sizes[(control >> 4) & 3], destinationSize = sizes[(control >> 6) & 3];
     const uint32_t count = channel[2];
     if (!count || count % sourceSize || count % destinationSize) return Imx1BootstrapAccess::sideEffect;
+    // SAR and DAR keep only their word bits, so a start the guest wrote unaligned would move from another address.
+    if (dmaUnaligned & (3u << (number * 2))) return Imx1BootstrapAccess::sideEffect;
     uint64_t beatClocks[2] = {}, openClocks[2] = {};
     for (unsigned end = 0; end < 2; ++end) {
         const bool write = end == 1;
         const uint32_t base = channel[end], size = write ? destinationSize : sourceSize;
         if (cacheMemoryRange(base, count, write)) {
-            if (write && pcmDmaReads(base, count)) return Imx1BootstrapAccess::memoryUnavailable;
+            // The move writes whole pages, so a page the PCM DMA buffer touches at all is refused.
+            if (write && pcmDmaReads(base & ~0xfffu, uint32_t((uint64_t(base) + count + 0xfff) & ~uint64_t(0xfff)) - (base & ~0xfffu)))
+                return Imx1BootstrapAccess::memoryUnavailable;
             beatClocks[end] = 1;
             openClocks[end] = 3;
             continue;
@@ -1171,6 +1176,7 @@ Imx1BootstrapAccess Imx1Bootstrap::access(uint32_t address, uint32_t size, bool 
                 return Imx1BootstrapAccess::sideEffect;
             // The selected probe is little endian; both DMA address registers are word aligned.
             channel[word] = word < 2 ? value & ~3u : value;
+            if (word < 2) dmaUnaligned = (dmaUnaligned & ~(1u << (number * 2 + word))) | ((value & 3) ? 1u << (number * 2 + word) : 0);
             if (number != 10 && word == 3 && memoryClocks) {
                 // Started with the plan checked above.
                 memoryDmaMove(number);
