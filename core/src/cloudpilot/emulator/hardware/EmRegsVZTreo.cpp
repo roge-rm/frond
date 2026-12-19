@@ -113,16 +113,22 @@ class TreoCdmaSerial final : public EmTransportSerial, public EmSPISlave {
         return network;
     }
 
-    bool Open() override { return true; }
+    bool Open() override {
+        credit = 0;
+        creditMark = RadioTime();
+        return true;
+    }
     bool Close() override { return true; }
     bool Read(long& size, void* data) override {
         auto* bytes = static_cast<uint8*>(data);
+        const long allowed = std::min<long>(size, Credit());
         long count = 0;
-        while (count < size) {
+        while (count < allowed) {
             const int byte = modem.ReadData();
             if (byte < 0) break;
             bytes[count++] = byte;
         }
+        credit -= count;
         size = count;
         return count != 0;
     }
@@ -139,7 +145,7 @@ class TreoCdmaSerial final : public EmTransportSerial, public EmSPISlave {
     bool CanWrite() override { return true; }
     size_t BytesPending() override {
         modem.Service(RadioTime());
-        return modem.DataBytesPending();
+        return std::min<size_t>(modem.DataBytesPending(), size_t(Credit()));
     }
     void SetRTS(RTSControl) override {}
     void SetDTR(bool) override {}
@@ -184,7 +190,25 @@ class TreoCdmaSerial final : public EmTransportSerial, public EmSPISlave {
     uint64 nextControlByte{0};
 
    private:
+    // Bytes the guest could have received from the radio since the mark at the baud rate it set
+    // (10 bits a byte), up to 64. The radio's serial line runs at that rate; a 1x burst handed
+    // over at once overflows Palm OS's serial receive queue and TCP loses all but the first
+    // segment of it.
+    long Credit() {
+        const uint64 now = RadioTime();
+        const uint64 perByte = 10'000'000'000ull / uint64(std::max<long>(GetConfig().fBaud, 300));
+        if (now < creditMark) creditMark = now;
+        const uint64 more = (now - creditMark) / perByte;
+        if (more) {
+            credit = long(std::min<uint64>(uint64(credit) + more, 64));
+            creditMark += more * perByte;
+        }
+        return credit;
+    }
+
     bool trace{false};
+    long credit{0};
+    uint64 creditMark{0};
 };
 
 class TreoFuelGauge {
