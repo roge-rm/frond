@@ -45,6 +45,7 @@ jobs:
             SDL2:p
             SDL2_image:p
             libslirp:p
+            curl:p
             boost:p
             zlib:p
             qt6-base:p

@@ -4,12 +4,15 @@
 // guest forwards on port 443 (TLS, SpinTls) and 80 (plain HTTP), both into the machine's
 // SpinSession. Blazer keeps at most one connection to each port open, so each port tracks one
 // guest connection, picked up from its SYN and dropped on FIN or RST, like MmsForward.
-// Core thread only.
+// Core thread only. Page requests wait on the machine's WebService: each link keeps its answers in
+// request order, and Poll sends each one once it and every one before it is ready. A link that
+// closes cancels what it was still waiting for.
 
 #include <arpa/inet.h>
 #include <libslirp.h>
 
 #include <algorithm>
+#include <deque>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -119,6 +122,7 @@ class SpinForward {
 
     void Poll() {
         for (auto* link : {&secure, &plain}) {
+            Flush(*link);
             if (link->offset == link->response.size()) continue;
             const auto count =
                 std::min(link->response.size() - link->offset, slirp_socket_can_recv(slirp, server, link->port));
@@ -136,8 +140,11 @@ class SpinForward {
    private:
     struct Link {
         explicit Link(uint16_t port) : port(port) {}
+        ~Link() { Clear(); }
         void Clear() {
             peer = 0;
+            for (auto& answer : waiting) answer.Cancel();
+            waiting.clear();
             tls.reset();
             reader = {};
             response.clear();
@@ -148,6 +155,7 @@ class SpinForward {
         uint16_t peer{0};
         std::unique_ptr<frondWeb::SpinTls> tls;
         frondWeb::SpinRequestReader reader;
+        std::deque<frondWeb::SpinAnswer> waiting;  // in request order
         std::string response;
         size_t offset{0};
     };
@@ -177,10 +185,19 @@ class SpinForward {
             frondWeb::SpinRequest request;
             while (link.reader.Next(request)) {
                 request.secure = secureLink;
-                const auto reply = session->Reply(request);
-                if (secureLink) link.tls->Send(reply);
-                else link.response += reply;
+                link.waiting.push_back(session->Answer(request));
             }
+        }
+        Flush(link);
+    }
+
+    // Moves ready answers, oldest first, into the link's outgoing bytes.
+    static void Flush(Link& link) {
+        while (!link.waiting.empty() && link.waiting.front().Ready()) {
+            auto reply = link.waiting.front().Take();
+            link.waiting.pop_front();
+            if (link.tls) link.tls->Send(reply);
+            else link.response += reply;
         }
         if (link.tls) link.response += link.tls->TakeOutput();
     }

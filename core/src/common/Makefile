@@ -101,7 +101,8 @@ LIBRARY_NATIVE = $(FROND_CORE_OBJ_DIR)libcommon.a
 LIBRARY_NET = $(FROND_CORE_OBJ_DIR)libcommon-net.a
 OBJECTS_NET = $(BUILDDIR_NATIVE)/net/SlirpIp.o $(BUILDDIR_NATIVE)/net/WifiRouter.o $(BUILDDIR_NATIVE)/net/DesktopLink.o \
 	$(BUILDDIR_NATIVE)/web/K163.o $(BUILDDIR_NATIVE)/web/SpinCrypto.o $(BUILDDIR_NATIVE)/web/SpinPki.o \
-	$(BUILDDIR_NATIVE)/web/SpinSession.o $(BUILDDIR_NATIVE)/web/SpinTls.o
+	$(BUILDDIR_NATIVE)/web/SpinSession.o $(BUILDDIR_NATIVE)/web/SpinTls.o $(BUILDDIR_NATIVE)/web/WebService.o \
+	$(BUILDDIR_NATIVE)/web/CurlFetcher.o
 GARBAGE_EXTRA = $(LIBRARY_NET)
 
 include ../Makefile.common
@@ -111,6 +112,8 @@ bin: $(LIBRARY_NATIVE)
 net: $(LIBRARY_NET)
 
 $(OBJECTS_NET): CXXFLAGS_NATIVE_EXTRA += $(shell pkg-config --cflags slirp)
+# The desktop's page fetcher. Only binaries that install it (frond-68k) link libcurl.
+$(BUILDDIR_NATIVE)/web/CurlFetcher.o: CXXFLAGS_NATIVE_EXTRA += $(shell pkg-config --cflags libcurl 2>/dev/null)
 
 $(LIBRARY_NET): $(OBJECTS_NET)
 	$(AR_NATIVE) cru $@ $^

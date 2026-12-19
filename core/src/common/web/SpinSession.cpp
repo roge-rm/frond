@@ -1,10 +1,9 @@
 #include "SpinSession.h"
 
+#include <algorithm>
 #include <charconv>
 #include <cstdio>
 #include <cstdlib>
-#include <fstream>
-#include <sstream>
 
 namespace frondWeb {
 
@@ -143,11 +142,10 @@ bool SpinRequestReader::Next(SpinRequest& request) {
     return true;
 }
 
-SpinSession::SpinSession() {
+SpinSession::SpinSession(std::shared_ptr<WebService> web) : web(std::move(web)) {
     log = std::getenv("FROND_SPIN_LOG") != nullptr;
-    // Test only: page targets are served from files under this folder (host/path, kwd/word),
-    // .pbmp as images and anything else as WMLC.
-    if (const char* folder = std::getenv("FROND_SPIN_FIXTURES")) fixtures = folder;
+    // Test only: Home fetches this URL instead of showing the start page.
+    if (const char* url = std::getenv("FROND_SPIN_HOME")) home = url;
 }
 
 SpinTarget SpinSession::Parse(std::string_view path) {
@@ -268,45 +266,141 @@ std::string SpinSession::ErrorPage(std::string_view title, std::string_view deta
     return deck.Take();
 }
 
-std::string SpinSession::Page(const SpinTarget& target, const SpinRequest& request) {
-    if (!fixtures.empty()) {
-        std::string file;
-        if (target.url.substr(0, 4) == "kwd:") {
-            file = fixtures + "/kwd/" + target.url.substr(4);
-        } else {
-            const auto at = target.url.find("://") + 3;
-            file = fixtures + "/" + target.url.substr(at, target.url.find('?', at) - at);
-            if (file.back() == '/') file += "index.wmlc";
-        }
-        if (file.find("..") == std::string::npos) {
-            std::ifstream in(file, std::ios::binary);
-            if (in) {
-                std::ostringstream body;
-                body << in.rdbuf();
-                const bool image = file.size() > 5 && file.substr(file.size() - 5) == ".pbmp";
-                return Response(image ? "image/vnd.palm.pbmp" : "text/vnd.wap.wmlc", body.str());
-            }
-        }
-    }
-    if (IsHome(target.url)) return Response("text/vnd.wap.wmlc", StartPage());
-    return Response("text/vnd.wap.wmlc",
-                    ErrorPage("Page not loaded", "Frond doesn't fetch web pages yet.", target.url));
+std::string SpinAnswer::Take() {
+    if (!job) return std::move(reply);
+    const auto& web = job->Reply();
+    auto out = SpinSession::HttpReply(web, url);
+    if (log)
+        std::fprintf(stderr, "SPIN reply %d %s %zu %s\n", web.status, web.outType.c_str(), web.outBody.size(),
+                     web.url.c_str());
+    job.reset();
+    return out;
 }
 
-std::string SpinSession::Reply(const SpinRequest& request) {
+void SpinSession::Transcode(WebReply& reply) {
+    using Failure = WebReply::Failure;
+    reply.outType = "text/vnd.wap.wmlc";
+    const auto error = [&](std::string_view title, std::string_view detail) {
+        reply.outBody = ErrorPage(title, detail, reply.url);
+    };
+    switch (reply.failure) {
+        case Failure::none: break;
+        case Failure::busy: return error("Page not loaded", "Frond is still loading other pages.");
+        case Failure::noFetcher: return error("Page not loaded", "This version of Frond can't fetch web pages.");
+        case Failure::badUrl: return error("Page not loaded", "Frond can't open that address.");
+        case Failure::badMethod: return error("Page not loaded", "Blazer asked for something Frond doesn't know.");
+        case Failure::noHost: return error("Site not found", "Frond couldn't find the site's address.");
+        case Failure::network: return error("Site not reached", reply.detail.empty() ? "The connection failed." : reply.detail);
+        case Failure::timeout: return error("Page not loaded", "The site took too long to answer.");
+        case Failure::tooBig: return error("Page not loaded", "The page is too big.");
+        case Failure::certificate: return error("Secure page not loaded", "The site's certificate isn't valid.");
+        case Failure::redirects: return error("Page not loaded", "The site redirected too many times.");
+        case Failure::cancelled: return error("Page not loaded", "The request was stopped.");
+    }
+    const bool authenticate = reply.status == 401 &&
+        std::any_of(reply.headers.begin(), reply.headers.end(), [](const auto& h) { return h.first == "www-authenticate"; });
+    if (reply.status >= 400 && !authenticate)
+        return error("Page not loaded", "The site answered " + std::to_string(reply.status) + ".");
+    if (reply.status != 401 && (reply.status < 200 || reply.status >= 300 || reply.body.empty()))
+        return error("Page not loaded", "The site sent no page.");
+    // Blazer's own types as they are; HTML and WML are compiled in M4, images converted in M5.
+    if (reply.contentType == "text/vnd.wap.wmlc" || reply.contentType == "image/vnd.palm.pbmp") {
+        reply.outType = reply.contentType;
+        reply.outBody = std::move(reply.body);
+        return;
+    }
+    std::string title;
+    if (reply.contentType == "text/html" || reply.contentType == "application/xhtml+xml") {
+        std::string lower(reply.body.substr(0, 64 * 1024));
+        for (auto& c : lower)
+            if (c >= 'A' && c <= 'Z') c = char(c + ('a' - 'A'));
+        const auto open = lower.find("<title");
+        const auto start = open == lower.npos ? lower.npos : lower.find('>', open);
+        const auto end = start == lower.npos ? lower.npos : lower.find("</title", start);
+        if (end != lower.npos) {
+            for (char c : reply.body.substr(start + 1, std::min<size_t>(end - start - 1, 80))) {
+                const auto byte = uint8_t(c);
+                if (byte < 0x20) c = ' ';
+                else if (byte > 0x7e) c = '?';
+                if (c != ' ' || (!title.empty() && title.back() != ' ')) title += c;
+            }
+            while (!title.empty() && title.back() == ' ') title.pop_back();
+        }
+    }
+    reply.outBody = ErrorPage(title.empty() ? "Page loaded" : title,
+                              "Frond can't show " + (reply.contentType.empty() ? std::string("this") : reply.contentType) +
+                                  " pages yet.",
+                              reply.url);
+}
+
+std::string SpinSession::HttpReply(const WebReply& reply, std::string_view url) {
+    std::string out = "HTTP/1.1 200 OK\r\n";
+    if (reply.failure == WebReply::Failure::none && reply.status == 401) {
+        // Blazer asks for a name and password and sends the request again with Authorization.
+        out = "HTTP/1.1 401 Unauthorized\r\n";
+        for (const auto& [name, value] : reply.headers)
+            if (name == "www-authenticate") out += "www-authenticate: " + value + "\r\n";
+    }
+    out += "content-type: " + reply.outType + "\r\n";
+    // After redirects, the address Blazer shows and resolves links against.
+    if (!reply.url.empty() && reply.url != url) out += "content-location: " + reply.url + "\r\n";
+    out += "content-length: " + std::to_string(reply.outBody.size()) + "\r\n\r\n";
+    out += reply.outBody;
+    return out;
+}
+
+SpinAnswer SpinSession::Page(const SpinTarget& target, const SpinRequest& request) {
+    SpinAnswer answer;
+    answer.url = target.url;
+    answer.log = log;
+    std::string url = target.url;
+    if (IsHome(url)) {
+        if (home.empty()) {
+            answer.reply = Response("text/vnd.wap.wmlc", StartPage());
+            return answer;
+        }
+        url = home;
+    } else if (url.substr(0, 4) == "kwd:") {
+        answer.reply =
+            Response("text/vnd.wap.wmlc", ErrorPage("Page not loaded", "Frond doesn't look up keywords.", target.url));
+        return answer;
+    }
+    if (!web) web = std::make_shared<WebService>(MakeHostFetcher());
+    WebRequest fetch;
+    fetch.method = request.method;
+    fetch.url = url;
+    fetch.body = request.body;
+    fetch.useCookies = !target.noCookies;
+    fetch.clearCookies = target.clearCookies;
+    // A plain set of headers: Blazer's user agent and language, its credentials after a 401 and
+    // a form's type. Nothing that names the device or the user (x-blazer-mid, x-wap-profile).
+    fetch.headers.emplace_back("Accept", "text/vnd.wap.wmlc, text/vnd.wap.wml, text/html;q=0.9, image/*;q=0.8, */*;q=0.5");
+    for (const char* name : {"user-agent", "accept-language", "authorization", "content-type"}) {
+        const auto found = request.headers.find(name);
+        if (found != request.headers.end() && !found->second.empty()) fetch.headers.emplace_back(name, found->second);
+    }
+    answer.job = web->Submit(std::move(fetch), Transcode);
+    return answer;
+}
+
+SpinAnswer SpinSession::Answer(const SpinRequest& request) {
     const auto target = Parse(request.path);
     if (log) std::fprintf(stderr, "SPIN %s %s %s\n", request.secure ? "spin" : "pin", request.method.c_str(), request.path.c_str());
+    SpinAnswer answer;
     switch (target.kind) {
         case SpinTarget::Kind::registration:
-            return Response("application/x-certificate", Registration());
+            answer.reply = Response("application/x-certificate", Registration());
+            return answer;
         case SpinTarget::Kind::sessionStart:
-            return Response("text/vnd.wap.wmlc", SessionDeck("frond" + std::to_string(++sessions), sessionMinutes));
+            answer.reply = Response("text/vnd.wap.wmlc", SessionDeck("frond" + std::to_string(++sessions), sessionMinutes));
+            return answer;
         case SpinTarget::Kind::page:
             return Page(target, request);
         case SpinTarget::Kind::bad:
             break;
     }
-    return Response("text/vnd.wap.wmlc", ErrorPage("Page not loaded", "Blazer asked for something Frond doesn't know.", {}));
+    answer.reply = Response("text/vnd.wap.wmlc", ErrorPage("Page not loaded", "Blazer asked for something Frond doesn't know.", {}));
+    return answer;
 }
 
 }  // namespace frondWeb

@@ -1,6 +1,7 @@
 #include "EmBattery.h"
 #include "AttentionState.h"
 #include "sync/PimRecord.h"
+#include "web/CurlFetcher.h"
 #include "BackgroundJob.h"
 #include "PortablePublication.h"
 #include "EmBankRegs.h"
@@ -5513,6 +5514,8 @@ int main(int argc, char** argv) {
     signal(SIGPIPE, SIG_IGN);
 #endif
     MemoryStickBackend::factory = [] { return make_unique<FrondMsBackend>(); };
+    // Web pages for the Treo's Blazer (SPIN) come through libcurl.
+    frondWeb::CurlFetcher::Install();
     if (argc == 2 && string(argv[1]) == "--version") return cout << "frond-68k 0.23.0" << endl, 0;
     Options options;
     if (!parseOptions(argc, argv, options)) {

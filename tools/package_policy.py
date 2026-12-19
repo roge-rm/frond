@@ -56,6 +56,9 @@ def check_dependencies(value):
     # Each required package must be unconditional, not just one alternative.
     packages = {part.strip().split()[0] for part in value.split(',') if part.strip() and '|' not in part}
     missing = set(RUNTIME_PACKAGES) - packages
+    # libcurl's package name changes between releases (libcurl4, libcurl4t64), so any one will do.
+    if not any(package.startswith('libcurl') for package in packages):
+        missing.add('libcurl4')
     if missing:
         raise ValueError('Missing runtime dependencies: ' + ', '.join(sorted(missing)))
 
