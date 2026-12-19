@@ -204,6 +204,8 @@ data class Device internal constructor(
     }
     val palmWifiCard: Boolean get() = pxaPalm && id != "palm-tx"
     val networkSupported: Boolean get() = runs(NETWORK)
+    // Blazer 2 on these Treos reaches web pages through Frond's SPIN proxy (the Web pages setting).
+    val webPages: Boolean get() = id == "treo-180" || id == "treo-180g" || id == "treo-270" || id == "treo-300"
     // The Network modes this device offers, none without an emulated network.
     val networkModes: List<NetworkMode> get() = if (networkSupported && id != "palm-tungsten-w") NetworkMode.offered(networkWifiOnly) else emptyList()
     val networkWifiOnly: Boolean get() = wifiOnlyNetwork || (palmWifiCard && !network)

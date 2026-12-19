@@ -930,6 +930,22 @@ The 68k Palms connect over PPP on their serial port, see [68k Palm serial and PP
 
 The mode is saved. Live connections close when the machine resumes, so reload or reconnect in the app.
 
+### Web pages
+
+The Treo 180, 180g, 270 and 300 browse with Blazer, which fetched every page through Handspring's own proxy server. That server is long gone, so Frond answers in its place: Blazer's requests go to Frond, your computer or phone fetches the page and Frond turns it into what Blazer shows, with HTML, forms, tables and images made to fit. **Home** opens Frond's start page. HTTPS sites are checked with the computer's or phone's own certificates; a site with a bad certificate isn't loaded.
+
+Two settings per machine, in Connections:
+
+- **Web pages**, on by default. Off gives Blazer no proxy, like a real Treo without a data service, and leaves the ROM untouched. It applies at the next start.
+- **Block sites on this computer and home network** (on this phone on Android), off by default. On, Frond refuses pages on your computer's loopback, private, link-local and similar addresses, including names that look up to one and redirects to one, and Blazer shows an error page. A proxy on your home network is refused too while this is on.
+
+Privacy: pages are fetched by your computer or phone, from its own connection, and nothing goes through anyone else's server. Frond doesn't log the addresses you open. Cookies are kept per machine in `web-cookies.txt` in the machine's folder (cookies with no expiry date last until the machine stops and aren't written there); Blazer's **Clear Cookies** empties it, and deleting the machine deletes it. Forms and passwords go to the site as you typed them.
+
+| | Treo 180 and 180g | Treo 270 | Treo 300 |
+|---|---|---|---|
+| Blazer | 2.0.1 | 2.1.3 | 2.1.4 |
+| Web pages | set up, not tested: no wireless data in Frond yet | GPRS, tested | 1x, tested |
+
 ### Serial port
 
 The serial port (the T|X, E2 and E3 connector, the TG50 and the 68k Palms' cradle) goes to a PTY or a TCP port. Open the path with `screen` or `minicom`, or connect to the port, for example `nc 127.0.0.1 5023`. Peers get CTS, DSR and DCD while connected, RTS flow control is honoured, and bytes sent with no peer are dropped. On Android the serial port goes to another Frond through a connection.
@@ -1217,6 +1233,7 @@ What each device has, beyond the [Devices](#devices) table. The additional CLIÉ
 | Mobile phone (infrared) | Platinum, Edge, Prism, Neo and Pro | yes | yes | yes |
 | Card | Springboard | SD or MMC | | |
 | Network | PPP and supported Springboard modules | PPP | PPP, GPRS tested on 270 | PPP, virtual CDMA 1xRTT |
+| Web pages in Blazer | | | 270 | yes |
 | Input | Graffiti | QWERTY | QWERTY, Graffiti on 180g | QWERTY |
 
 | | X51v | h4350 | rx1950 | iPAQ 210 | Microsoft Device Emulator | Zaurus | HP 360LX | Psion Revo family | Psion 5mx family | Series 5 | Osaris | Geofox One | Nokia 770 | Nokia N800 | Nokia N810 | Nokia N900 |
@@ -1262,7 +1279,7 @@ The Psion Revo family is the Revo, Revo Plus and 618c. The Psion 5mx family is t
 
 The Handsprings use the Exact engine. The Treo 90 takes [SD or MMC](#zodiac-and-68k-palm-cards). The Treo 180g has a Graffiti area, and the other Treos have a keyboard strip. On the GSM Treos, call or text **202-555-0102** from the stock apps. Frond’s simulated test line answers the call or sends back a confirmation text. The CDMA Treo 300 can make a simulated outgoing call and run virtual IOTA activation. On the 180, 180g, 270 and 300, **Display → Open lid** or **Close lid** moves the flip lid, and the 270's keyboard lights up with its backlight. Call audio isn't emulated yet. For the Visor's Springboard slot see [Visor Springboard modules](#visor-springboard-modules).
 
-For 1x data on the Treo 300, hold **Power** for about three seconds to turn wireless on. The phone comes already activated on Frond's virtual Sprint network, so it goes straight back to the Launcher. Open **Prefs → Network**, keep the **Sprint PCS** service and tap **Connect**. It dials `#777` and signs on, and **Disconnect** ends the call. Network apps then reach the internet, and services listening on the host loopback address as `10.0.2.2`. The stock Blazer browser can't load pages yet, as it only fetches through Handspring's own proxy server, which no longer exists.
+For 1x data on the Treo 300, hold **Power** for about three seconds to turn wireless on. The phone comes already activated on Frond's virtual Sprint network, so it goes straight back to the Launcher. Open **Prefs → Network**, keep the **Sprint PCS** service and tap **Connect**. It dials `#777` and signs on, and **Disconnect** ends the call. Network apps then reach the internet, and services listening on the host loopback address as `10.0.2.2`. Blazer loads pages through Frond, see [Web pages](#web-pages).
 
 #### Pilot and PalmPilot
 

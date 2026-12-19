@@ -13,6 +13,7 @@
   },
   "machines": [{
     "settings": {
+      "webPages": true,
       "headphonesIn": false,
       "barShown": false,
       "siboRamKib": 0,
@@ -35,6 +36,7 @@
       "osarisRamMib": 8,
       "wifiModule": true,
       "directStick": true,
+      "webBlockLocal": false,
       "psionModel": "revo-plus",
       "showMips": false,
       "series5RamMib": 8,

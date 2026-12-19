@@ -259,6 +259,11 @@ inline QStringList networkModes(Device device) {
     if (!wifiOnly) modes << "internet" << "connected" << "timeout" << "disconnected";
     return modes;
 }
+// Blazer 2 on the Treo 180, 180g, 270 and 300 reaches web pages through Frond's SPIN proxy.
+inline bool webPages(Device device) {
+    const int type = int(device);
+    return type == deviceTypeTreo180 || type == deviceTypeTreo180g || type == deviceTypeTreo270 || type == deviceTypeTreo300;
+}
 inline QString networkModeLabel(const QString& mode) {
     if (mode == "wireless") return QCoreApplication::translate("Network", "Virtual Wi-Fi (Frond)");
     if (mode == "internet") return QCoreApplication::translate("Network", "Internet via host");

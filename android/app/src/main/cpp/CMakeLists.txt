@@ -141,7 +141,11 @@ target_link_libraries(frondcore PUBLIC slirp
 # common/net (slirp behind PPP and Wi-Fi) for frond-68k's snap-on modem, both cores' infrared
 # phone and the Wi-Fi router, as libcommon-net.a on the desktop. The phone's IrDA stack
 # (common/ir) is in frondcommon.
-add_library(frondnet STATIC "${COMMON}/net/SlirpIp.cpp" "${COMMON}/net/WifiRouter.cpp" "${COMMON}/net/DesktopLink.cpp")
+add_library(frondnet STATIC "${COMMON}/net/SlirpIp.cpp" "${COMMON}/net/WifiRouter.cpp" "${COMMON}/net/DesktopLink.cpp"
+    "${COMMON}/web/K163.cpp" "${COMMON}/web/SpinCrypto.cpp" "${COMMON}/web/SpinPki.cpp"
+    "${COMMON}/web/SpinSession.cpp" "${COMMON}/web/SpinTls.cpp" "${COMMON}/web/WebService.cpp"
+    "${COMMON}/web/HtmlToWmlc.cpp" "${COMMON}/web/WebText.cpp" "${COMMON}/web/ImageToPbmp.cpp"
+    "${COMMON}/web/StbImage.cpp")
 target_compile_options(frondnet PRIVATE -O2 -g -Wno-unused-parameter)
 target_link_libraries(frondnet PUBLIC frondcommon slirp
     "${network}/lib/libglib-2.0.a" "${network}/lib/libpcre2-8.a" "${network}/lib/libiconv.a" "${network}/lib/libintl.a" m)
@@ -313,7 +317,7 @@ target_compile_options(frond68kcore PRIVATE -O2 -g
 # as libmain.so. frond/ goes first for its keys.h.
 core_sources("${CLOUDPILOT}" SOURCE_CXX_FROND cloudpilot_frond)
 list(REMOVE_ITEM cloudpilot_frond ${cloudpilot_cxx})
-add_library(main68k SHARED android_main.cpp ${cloudpilot_frond})
+add_library(main68k SHARED android_main.cpp WebFetcherJni.cpp ${cloudpilot_frond})
 target_include_directories(main68k BEFORE PRIVATE "${CLOUDPILOT}/frond")
 target_include_directories(main68k PRIVATE "${CLOUDPILOT}/native")
 set_source_files_properties("${CLOUDPILOT}/frond/main.cpp" PROPERTIES

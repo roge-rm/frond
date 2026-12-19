@@ -19,7 +19,7 @@ DYNARMIC_LICENCES = {
 # Other third-party licence texts installed from licences/ under the same name.
 # BlueZ's notices go with btvirt, This Frond's Bluetooth radio, and the Bluetooth phone built on its bthost.
 BLUEZ_LICENCES = ('bluez-COPYING', 'bluez-COPYING.LIB', 'bluez-ecc-BSD-2-Clause')
-LICENCE_FILES = ('argparse-LICENSE', 'zip-UNLICENSE', 'monocypher-LICENCE', 'nanopb-LICENSE', 'ymfm-LICENSE', 'rtmidi-LICENSE', 'tinysoundfont-LICENSE', 'noto-sans-cjk-OFL', 'mplus-bitmap-fonts-LICENSE', 'shinonome-PUBLIC-DOMAIN', 'sqlite-PUBLIC-DOMAIN', 'synce-LICENSE', *DYNARMIC_LICENCES,
+LICENCE_FILES = ('argparse-LICENSE', 'zip-UNLICENSE', 'monocypher-LICENCE', 'nanopb-LICENSE', 'ymfm-LICENSE', 'rtmidi-LICENSE', 'tinysoundfont-LICENSE', 'noto-sans-cjk-OFL', 'mplus-bitmap-fonts-LICENSE', 'shinonome-PUBLIC-DOMAIN', 'sqlite-PUBLIC-DOMAIN', 'stb-LICENSE', 'synce-LICENSE', *DYNARMIC_LICENCES,
                  *BLUEZ_LICENCES, 'minimp3-LICENSE', 'vo-aacenc-COPYING',
                  'vo-aacenc-NOTICE', 'vo-aacenc-NOTICE-Android', 'faad2-COPYING',
                  'ffmpeg-COPYING.LGPLv3', 'libilbc-COPYING', 'libilbc-PATENTS', 'Apache-2.0')
@@ -56,6 +56,9 @@ def check_dependencies(value):
     # Each required package must be unconditional, not just one alternative.
     packages = {part.strip().split()[0] for part in value.split(',') if part.strip() and '|' not in part}
     missing = set(RUNTIME_PACKAGES) - packages
+    # libcurl's package name changes between releases (libcurl4, libcurl4t64), so any one will do.
+    if not any(package.startswith('libcurl') for package in packages):
+        missing.add('libcurl4')
     if missing:
         raise ValueError('Missing runtime dependencies: ' + ', '.join(sorted(missing)))
 

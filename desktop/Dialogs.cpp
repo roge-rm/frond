@@ -1369,7 +1369,19 @@ MachineSettings::MachineSettings(const frondSessions::Preferences& prefs, bool a
     peripheralsLayout->addWidget(network, 4, 1);
     networkLabel->setVisible(false);
     network->setVisible(false);
-    peripheralsLayout->addWidget(cliePendingRow(peripherals, "cliePendingConnections"), 5, 0, 1, 3);
+    webPages = new QCheckBox(tr("Web pages"), peripherals);
+    webPages->setObjectName("machineWebPages");
+    webPages->setChecked(prefs.webPages);
+    webBlockLocal = new QCheckBox(tr("Block sites on this computer and home network"), peripherals);
+    webBlockLocal->setObjectName("machineWebBlockLocal");
+    webBlockLocal->setChecked(prefs.webBlockLocal);
+    webBlockLocal->setEnabled(prefs.webPages);
+    connect(webPages, &QCheckBox::toggled, webBlockLocal, &QWidget::setEnabled);
+    peripheralsLayout->addWidget(webPages, 5, 0, 1, 3);
+    peripheralsLayout->addWidget(webBlockLocal, 6, 0, 1, 3);
+    webPages->setVisible(false);
+    webBlockLocal->setVisible(false);
+    peripheralsLayout->addWidget(cliePendingRow(peripherals, "cliePendingConnections"), 7, 0, 1, 3);
     peripheralsLayout->setColumnStretch(1, 1);
     layout->addWidget(peripherals);
     peripherals->setVisible(false);
@@ -1683,6 +1695,10 @@ frondSessions::Preferences MachineSettings::values() const {
     if (peripheralsShown && device != Device::automatic) {
         prefs.network = network->count() ? network->currentData().toString() : QStringLiteral("disabled");
     }
+    if (peripheralsShown && frondFirmware::webPages(device)) {
+        prefs.webPages = webPages->isChecked();
+        prefs.webBlockLocal = webBlockLocal->isChecked();
+    }
     return prefs;
 }
 void MachineSettings::setNewMachine() {
@@ -1830,7 +1846,10 @@ void MachineSettings::setDevice(Device device) {
             widget->setToolTip(frondFirmware::hardwareTip(device, part));
         }
     };
-    peripherals->setVisible(hasInfrared || hasSerial || hasBluetooth || hasNetwork || peripherals->findChild<QPushButton*>("machineSyncSettings") ||
+    const bool hasWebPages = known && frondFirmware::webPages(device);
+    webPages->setVisible(hasWebPages);
+    webBlockLocal->setVisible(hasWebPages);
+    peripherals->setVisible(hasInfrared || hasSerial || hasBluetooth || hasNetwork || hasWebPages || peripherals->findChild<QPushButton*>("machineSyncSettings") ||
                             (known && frondFirmware::isClieHhe(device)));
     showPeripheral(DeviceHardware5::bluetooth, hasBluetooth, {bluetoothLabel, bluetooth});
     showPeripheral(DeviceHardware5::bluetooth, hasBluetooth && bluetooth->currentData() == "socket", {bluetoothSocket});

@@ -789,6 +789,9 @@ out/frond-68k iiix.frond --serial pty
 | `--gdb PORT` | Start the GDB stub on 127.0.0.1:PORT, see below. |
 | `--desktop-socket PATH` | Connect to the desktop's control socket, see [Control socket](#control-socket). The console is off then. |
 | `--save-on-disconnect FILE` | As on the ARM core. |
+| `--no-web-pages` | Treo 180, 180g, 270 and 300: the Web pages setting off. Blazer gets no SPIN proxy and the ROM's trust anchor isn't swapped. |
+| `--web-cookies FILE` | The web pages' cookie jar (the desktop and Android pass `web-cookies.txt` in the machine's folder). Loaded before the first page, written again after a page changes it, removed when it's empty. Cookies with no expiry stay in memory. Without it, cookies are kept in memory only. |
+| `--web-block-local` | Refuse web pages on loopback, private, link-local, CGNAT and other non-public addresses: literal addresses and `localhost` before fetching, every address a name resolves to in the fetcher, on every redirect. |
 
 `--work-folder`, `--nand`, `--engine`, `--jog-controls`, `--bluetooth`, `--fast-audio`, `--hide-keyboard` and `--hide-jog-controls` are taken and ignored, as the desktop passes them to every core. `--card-swap`, `--card-identity` and `--card-protected` are refused with a one-line message and exit 2 on every 68k device; cards go in with `--sd-attach` and `--sd2-attach`.
 

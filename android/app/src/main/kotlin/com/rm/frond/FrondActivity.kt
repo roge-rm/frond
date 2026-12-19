@@ -526,6 +526,7 @@ open class FrondActivity : SDLActivity() {
             arguments += machineSettings.directStickArguments()
         }
         if (launchDevice().aximX51v) arguments += machineSettings.hostGpu3dArguments()
+        if (launchDevice().webPages) arguments += machineSettings.webPagesArguments(machineFolder())
         arguments += listOf("--window-background", BACKGROUND_HEX)
         // The core turns the Zodiac's view with its OS only when the app turns with it too.
         if (launchDevice().zodiac && !followsProgram()) arguments += listOf("--view-turn", "window")

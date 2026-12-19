@@ -1,6 +1,8 @@
 #include "EmBattery.h"
 #include "AttentionState.h"
 #include "sync/PimRecord.h"
+#include "web/CurlFetcher.h"
+#include "web/WebService.h"
 #include "BackgroundJob.h"
 #include "PortablePublication.h"
 #include "EmBankRegs.h"
@@ -256,6 +258,8 @@ struct Options {
     // Where a jog side panel goes (T415): hidden, left of the LCD, or beside the silkscreen and buttons.
     optional<JogPlacement> jog;
     bool hideButtons{false};  // start without the button bar art
+    // The Treo Blazer's web pages (SPIN): on, local sites blocked, the cookie jar's file.
+    frondWeb::WebPagesSettings webPages;
 };
 
 void usage() {
@@ -272,6 +276,7 @@ void usage() {
             "                 [--dana-view \"keyboard=auto zoom=2 pointer=touch\"]\n"
             "                 [--window-fit fit|whole|fill|fixed:SCALE] [--window-hidden] [--window-background RRGGBB] [--audio-period FRAMES]\n"
             "                 [--battery \"max|level N|host N [charging|battery]\"] (default max charging)\n"
+            "                 [--no-web-pages] [--web-block-local] [--web-cookies FILE]\n"
             "FILE is a ROM or a saved session. --run-for runs headless for that many guest seconds.\n"
             "The desktop's ARM-only options are taken and ignored."
          << endl;
@@ -5388,6 +5393,14 @@ bool parseOptions(int argc, char** argv, Options& options) {
             options.sound = false;
         } else if (arg == "--no-rumble") {
             options.disableRumble = true;
+        } else if (arg == "--no-web-pages") {
+            options.webPages.on = false;
+        } else if (arg == "--web-block-local") {
+            options.webPages.blockLocal = true;
+        } else if (arg == "--web-cookies") {
+            const char* v = value();
+            if (!v) return false;
+            options.webPages.cookieFile = v;
         } else if (arg == "--controller-map") {
             const char* v = value();
             if (!v) return false;
@@ -5513,6 +5526,11 @@ int main(int argc, char** argv) {
     signal(SIGPIPE, SIG_IGN);
 #endif
     MemoryStickBackend::factory = [] { return make_unique<FrondMsBackend>(); };
+#ifndef __ANDROID__
+    // Web pages for the Treo's Blazer (SPIN) come through libcurl; Android's entry point installs
+    // its own fetcher before calling this.
+    frondWeb::CurlFetcher::Install();
+#endif
     if (argc == 2 && string(argv[1]) == "--version") return cout << "frond-68k 0.23.0" << endl, 0;
     Options options;
     if (!parseOptions(argc, argv, options)) {
@@ -5520,6 +5538,7 @@ int main(int argc, char** argv) {
         cerr << "frond-68k: " << options.refused << " is not supported: 68k devices have no SD card or Memory Stick slot" << endl;
         return 2;
     }
+    frondWeb::SetWebPages(options.webPages);
     if (options.desktopSocket && (options.runFor > 0 || options.checkOnly)) {
         cerr << "--desktop-socket cannot be combined with --run-for or --check-rom" << endl;
         return 2;
