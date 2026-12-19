@@ -55,7 +55,7 @@ class Lcd68k {
     }
     int Contrast() const { return contrast; }
     // With this on the panel also follows the display controller's on bit, so a key that wakes
-    // the CPU only to be checked (the Handsprings) doesn't flash the last frame.
+    // the CPU only to be checked (the Handspring Treos) doesn't flash the last frame.
     void SetFollowScreenOn(bool follow) { followScreenOn = follow; }
 
     // Reads the guest frame. False with the LCD off or an unexpected frame size; the pixels
