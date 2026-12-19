@@ -2150,8 +2150,6 @@ void cpuPrvJitInval(void *ctx, uint32_t va, uint32_t size, bool guest) {
     else {
         cpu->pxa310ColdSlices = 0;
         cpu->pxa310InterpreterSlices = 0;
-        cpu->pxa310PidFlushPending = false;
-        cpu->pxa310LastPidClock = cpu->pxa310InterpretUntil = 0;
         jitClear(cpu->jit);
     }
 }
@@ -2275,10 +2273,6 @@ uint32_t cpuPrvCycleJit(struct ArmCpu *cpu, uint32_t cycles) {
         const uint32_t runStart = acc;
         const bool guarded = cpuPrvArm920<memorySystemKind>(cpu) &&
                              cp15MMUArm920DataCache(cpu->cp15.cp15mmu)->guard.active;
-        if (unlikely(cpu->pxa310PidFlushPending)) {
-            cpu->pxa310PidFlushPending = false;
-            jitClear(cpu->jit);
-        }
         cpu->costInJitRun = true;
         // Late charges: the log's time field holds runs up to cpuLateMaxBudget.
         const uint32_t room = cpu->lateOn ? std::min(cycles - acc, cpuLateMaxBudget) : cycles - acc;

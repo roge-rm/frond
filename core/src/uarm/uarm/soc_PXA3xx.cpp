@@ -75,6 +75,8 @@ ArmCpu* SocPxa3xx::CreateCpu(ArmMem* memory, uint32_t resetPc, PatchDispatch* pa
     cpuSetJitMemoryCost(cpu, true);
     // The iPAQ 210's WinCE runs its processes under FCSE PIDs.
     cpuArm920SetJitFcseMva(cpu, true);
+    cpuSetJitWordHide(cpu, true);
+    cpuSetJitXscaleKernelOps(cpu, true);
 #ifdef FROND_DYNARMIC
     // Boot SRAM is a device mapping and cannot invalidate generated code on writes.
     cpuJitMemoryOnly(cpu, true);

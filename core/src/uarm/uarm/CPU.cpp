@@ -1911,34 +1911,10 @@ void cpuSetPid(struct ArmCpu *cpu, uint32_t pid) {
 #endif
         }
     }
-    if (cpu->model == ArmCpuModel::pxa310 && pid != cpu->pid) {
-        // A PID write runs in the interpreter.
-#ifdef FROND_DYNARMIC
-        if (cpu->jit) {
-            cpu->pid = pid;
-            if (cpu->pxa310JitPolicy.shortBudget ||
-                (cpu->pxa310JitPolicy.coldSlices && cpu->pxa310JitPolicy.interpreterSlices)) {
-                // PID writes run in the interpreter. Clear translated code before it runs again.
-                cpu->pxa310PidFlushPending = true;
-                // Rapid PID switches discard translations before they can be reused.
-                static const uint64_t retryClocks = [] {
-                    const char *v = getenv("FROND_PXA310_RETRY");  // dev knob, guest clocks
-                    return v && *v ? strtoull(v, nullptr, 10) : 65536ull;
-                }();
-                const uint64_t now = cpuCoreCycles(cpu);
-                if (cpu->pxa310LastPidClock && now - cpu->pxa310LastPidClock < retryClocks)
-                    cpu->pxa310InterpretUntil = now + retryClocks;
-                cpu->pxa310LastPidClock = now;
-                icacheInvalGuest(cpu->ic);
-            } else {
-                icacheInval(cpu->ic);
-            }
-            return;
-        }
-#endif
+    // The PXA310's translated code stays as on the other FCSE XScales (PID-tagged blocks, watched table lines);
+    // only unwatched blocks go.
+    if ((cpu->model == ArmCpuModel::pxa310 || cpu->model == ArmCpuModel::arm1136jfs) && cpu->pid != pid)
         icacheInvalGuest(cpu->ic);
-    }
-    if (cpu->model == ArmCpuModel::arm1136jfs && cpu->pid != pid) icacheInvalGuest(cpu->ic);
     cpu->pid = pid;
 }
 

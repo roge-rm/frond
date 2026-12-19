@@ -1156,10 +1156,7 @@ static void cpuPrvSetCostMemory(struct ArmCpu *cpu) {
         if (late) cpu->late->publish = true;
         cpu->lateOn = late;
     }
-    // Off on the PXA310: most of its Fast time is interpreted, where noting the hint costs more than generated code
-    // saves (FROND_PXA310_HINT=1 keeps it by MVA as the other FCSE XScales do).
-    static const bool pxa310Hint = cpuPxa310CostHint();
-    const bool hint = cpu->costMemory && fast && (pxa310Hint || cpu->model != ArmCpuModel::pxa310) && !late;
+    const bool hint = cpu->costMemory && fast && !late;
     // The hint's entries mean the same in both models, but the full model's store pages and joins don't.
     if (hint && (!cpu->costJitHint || lite != cpu->costLite)) cpuPrvHintClear(cpu);
     cpu->costJitHint = hint;
@@ -1207,14 +1204,6 @@ void cpuLateStop(struct ArmCpu *cpu) {
     cpu->lateDebt = debt;
 }
 
-
-bool cpuPxa310CostHint() {
-    static const bool on = [] {
-        const char *v = getenv("FROND_PXA310_HINT");
-        return v && !strcmp(v, "1");
-    }();
-    return on;
-}
 
 bool cpuCostLiteAllowed() {
     static const bool allowed = [] {

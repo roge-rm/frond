@@ -428,8 +428,6 @@ struct ArmCpu {
     // Host-only state for choosing between translated and interpreter slices on PXA310.
     Pxa310JitSlicePolicy pxa310JitPolicy;
     uint8_t pxa310ColdSlices, pxa310InterpreterSlices;
-    bool pxa310PidFlushPending;
-    uint64_t pxa310LastPidClock, pxa310InterpretUntil;
 #endif
     // The idle loops matched at those heads and their pass costs (cpuPrvIdleLoopAt). Host only, never saved.
     struct IdleMatch {

@@ -502,7 +502,8 @@ constexpr uint32_t maxInstructionCost(Core core) {
 
 // Region of a physical address.
 constexpr Region pxaRegion(uint32_t pa) {
-    if (pa >= 0xA0000000u && pa < 0xC0000000u) return sdram;  // SDRAM banks 0-3
+    // SDRAM banks 0-3, and the top of the iPAQ 210's 128 MB DDR alias at 0xBC000000.
+    if (pa >= 0xA0000000u && pa < 0xC4000000u) return sdram;
     if (pa >= 0x5C000000u && pa < 0x5C040000u) return sram;   // PXA27x internal SRAM
     if (pa < 0x04000000u) return flash;                       // static chip select 0
     if (pa < 0x40000000u) return staticBus;                   // static chip selects 1-5, PCMCIA
