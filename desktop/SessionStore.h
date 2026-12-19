@@ -986,10 +986,15 @@ inline bool tempName(const QString& name) {
            name.contains(".frondnand.tmp-") || name.contains(".frondcf.tmp-") ||
            (name.startsWith(".gen-") && name.contains("-tmp-"));
 }
+// The Treo web cookie jar the core keeps in the machine folder, and its temporary file while it's written.
+inline constexpr auto webCookiesName = "web-cookies.txt";
+inline bool webCookiesFile(const QString& name) {
+    return name == webCookiesName || name == QLatin1String(webCookiesName) + ".new";
+}
 // Files Frond keeps in a machine folder, saved or working.
 inline bool machineFileName(const QString& name) {
     return zaurusFileName(name) || packableName(name) || ignoredName(name) || name.endsWith(".frond.lock") || name.endsWith(".frond.new") ||
-           name.endsWith(".frond.work") || name.endsWith(".frond.core") || psionProBootInput(name);
+           name.endsWith(".frond.work") || name.endsWith(".frond.core") || psionProBootInput(name) || webCookiesFile(name);
 }
 inline QString packableDestName(const QString& name, const QString& sessionName) {
     if (name.endsWith(".frond.settings.json")) return sessionName + ".frond.settings.json";
@@ -1133,7 +1138,7 @@ inline bool removeStaleWork(const QString& frond) {
                               QFileInfo(preferencesPath(frond)).fileName(), QFileInfo(frond).fileName() + ".lock",
                               QFileInfo(corePath(frond)).fileName(), QFileInfo(syncIdPath(frond)).fileName()};
     for (const auto& entry : folder.entryInfoList(QDir::Files | QDir::Hidden | QDir::System))
-        if (!markers.contains(entry.fileName()) && entry.lastModified() > work.lastModified()) return false;
+        if (!markers.contains(entry.fileName()) && !webCookiesFile(entry.fileName()) && entry.lastModified() > work.lastModified()) return false;
     QFile::remove(markerPath(frond));
     QFile::remove(preferencesPath(frond));
     QFile::remove(syncIdPath(frond));
@@ -2320,7 +2325,7 @@ inline bool isMachineFolder(const QString& dir) {
             continue;
         }
         if (zaurusFileName(name) && !zaurus && !(hasCf && compactFlashFileName(name))) return false;
-        if (zaurusFileName(name) || ignoredName(name) || name == "sd.frondsd" || name == "sd2.frondsd" || name == "ms.frondms" || name == "ms.frondmsp" || name == "nand.frondnand" ||
+        if (zaurusFileName(name) || ignoredName(name) || webCookiesFile(name) || name == "sd.frondsd" || name == "sd2.frondsd" || name == "ms.frondms" || name == "ms.frondmsp" || name == "nand.frondnand" ||
             name == "nand.frondnand.gz" ||
             name == "slot.json" || name == "slot2.json")
             continue;
