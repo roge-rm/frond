@@ -317,7 +317,7 @@ target_compile_options(frond68kcore PRIVATE -O2 -g
 # as libmain.so. frond/ goes first for its keys.h.
 core_sources("${CLOUDPILOT}" SOURCE_CXX_FROND cloudpilot_frond)
 list(REMOVE_ITEM cloudpilot_frond ${cloudpilot_cxx})
-add_library(main68k SHARED android_main.cpp ${cloudpilot_frond})
+add_library(main68k SHARED android_main.cpp WebFetcherJni.cpp ${cloudpilot_frond})
 target_include_directories(main68k BEFORE PRIVATE "${CLOUDPILOT}/frond")
 target_include_directories(main68k PRIVATE "${CLOUDPILOT}/native")
 set_source_files_properties("${CLOUDPILOT}/frond/main.cpp" PROPERTIES

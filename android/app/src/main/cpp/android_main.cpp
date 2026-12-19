@@ -25,6 +25,8 @@
 #endif
 
 int frond_core_main(int argc, char** argv);
+// libmain68k.so only (WebFetcherJni.cpp): the Treo Blazer's web fetcher.
+extern "C" void frondInstallWebFetcher() __attribute__((weak));
 
 #define LOG(...) logFormat(__VA_ARGS__)
 
@@ -118,6 +120,7 @@ extern "C" int SDL_main(int argc, char** argv) {
     std::string line;
     for (int i = 1; i < argc; ++i) line += std::string(" ") + argv[i];
     LOG("starting core:%s", line.c_str());
+    if (frondInstallWebFetcher) frondInstallWebFetcher();
     const int status = frond_core_main(argc, argv);
     std::fflush(stdout);
     LOG("core exited with %d", status);

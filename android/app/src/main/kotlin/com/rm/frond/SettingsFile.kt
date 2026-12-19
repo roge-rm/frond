@@ -50,6 +50,7 @@ object SettingsFile {
             .put("jogControls", m.jogControls.arg).put("jogControlsLandscape", m.jogLandscape.arg)
             .put("engine", m.engine.arg).put("speed", m.speed.arg).put("barShown", m.barShown).put("showMips", m.showMips)
             .put("rumble", m.rumble).put("directStick", m.directStick).put("hostGpu3d", m.hostGpu3d).put("headphonesIn", m.headphonesIn)
+            .put("webPages", m.webPages).put("webBlockLocal", m.webBlockLocal)
             .put("batteryMode", m.batteryMode.arg).put("batteryLevel", m.batteryLevel).put("batteryCharging", m.batteryCharging)
             .put("usbPort", m.usbPort).put("wifiModule", m.wifiModule).put("psionModel", m.psionModel.arg)
             .put("series5RamMib", m.series5RamMib).put("siboRamKib", m.siboRamKib).put("workaboutSerial", m.workaboutSerial)
@@ -134,6 +135,7 @@ object SettingsFile {
             speed = CpuSpeed.entries.firstOrNull { it.arg == s.optString("speed") } ?: m.speed,
             barShown = bool("barShown", m.barShown), showMips = bool("showMips", m.showMips), rumble = bool("rumble", m.rumble),
             directStick = bool("directStick", m.directStick), hostGpu3d = bool("hostGpu3d", m.hostGpu3d), headphonesIn = bool("headphonesIn", m.headphonesIn),
+            webPages = bool("webPages", m.webPages), webBlockLocal = bool("webBlockLocal", m.webBlockLocal),
             batteryMode = BatteryMode.entries.firstOrNull { it.arg == s.optString("batteryMode") } ?: m.batteryMode,
             batteryLevel = if (s.opt("batteryLevel") is Number) s.getInt("batteryLevel").coerceIn(0, 100) else m.batteryLevel,
             batteryCharging = bool("batteryCharging", m.batteryCharging),
@@ -173,7 +175,7 @@ object SettingsFile {
         "smoothing" to "Smooth screen", "sound" to "Sound", "fastAudio" to "Low-latency audio", "microphone" to "Microphone",
         "showKeyboard" to "Show keyboard", "screenOnly" to "Screen only", "touchControls" to "Touch controls", "jogControls" to "Jog controls",
         "jogControlsLandscape" to "Jog controls in landscape", "engine" to "Engine", "speed" to "Speed", "contrast" to "Contrast",
-        "barShown" to "Bar", "showMips" to "CPU speed readout", "rumble" to "Rumble", "directStick" to "Direct stick", "hostGpu3d" to "Host GPU 3D",
+        "barShown" to "Bar", "showMips" to "CPU speed readout", "rumble" to "Rumble", "directStick" to "Direct stick", "hostGpu3d" to "Host GPU 3D", "webPages" to "Web pages", "webBlockLocal" to "Block local sites",
         "headphonesIn" to "Headphones", "batteryMode" to "Battery", "batteryLevel" to "Battery level", "batteryCharging" to "Charging",
         "infrared" to "Infrared", "serial" to "Serial port", "bluetooth" to "Bluetooth", "usbPort" to "USB port",
         "wifiModule" to "Wi-Fi module", "psionModel" to "Model", "gamepad" to "Game controller", "controllerMap" to "Controls",

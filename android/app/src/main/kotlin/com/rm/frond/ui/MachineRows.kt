@@ -238,6 +238,16 @@ fun MachineHostGpu3dRow(settings: MachineSettings, listStyle: Boolean, onChange:
     }
 }
 
+// Treo 180, 180g, 270 and 300: Blazer's web pages, and sites on this phone or the home network blocked.
+@Composable
+fun MachineWebPagesRows(settings: MachineSettings, listStyle: Boolean, onChange: (MachineSettings) -> Unit) {
+    MachineSwitchRow("Web pages", settings.webPages, listStyle) { onChange(settings.copy(webPages = it)) }
+    MachineSwitchRow("Block sites on this phone and home network", settings.webBlockLocal, listStyle, enabled = settings.webPages,
+        reason = "Needs Web pages") {
+        onChange(settings.copy(webBlockLocal = it))
+    }
+}
+
 // The LCD contrast, 0 to 100. The change is saved when the slider is let go.
 @Composable
 fun MachineContrastRow(settings: MachineSettings, listStyle: Boolean, onChange: (MachineSettings) -> Unit) {

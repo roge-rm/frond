@@ -470,7 +470,7 @@ fun MachineSettingsScreen(model: HomeModel) {
                 if (rows.engine && draft.device.zodiac) MachineDirectStickRow(draft.settings, false) { model.changeMachineSettings(it) }
                 if (rows.engine && draft.device.aximX51v) MachineHostGpu3dRow(draft.settings, false) { model.changeMachineSettings(it) }
                 if (draft.device.infrared || draft.device.serialPort || draft.device.bluetooth || draft.device.clieHhe ||
-                    draft.device.networkModes.isNotEmpty())
+                    draft.device.networkModes.isNotEmpty() || draft.device.webPages)
                     Header("Connections", Modifier.padding(top = 16.dp))
                 if (syncId != null) TextButton(onClick = { syncOpen = true }) { Text("Sync settings") }
                 if (draft.device.infrared) {
@@ -521,6 +521,7 @@ fun MachineSettingsScreen(model: HomeModel) {
                         model.changeMachineSettings(draft.settings.copy(network = it))
                     }
                 }
+                if (draft.device.webPages) MachineWebPagesRows(draft.settings, false) { model.changeMachineSettings(it) }
                 if (draft.device.clieHhe) {
                     draft.device.reasonFor(Device.INFRARED)?.let { UnavailableRow("Infrared beaming", it) }
                     draft.device.reasonFor(Device.SERIAL)?.let { UnavailableRow("Serial port", it) }
