@@ -5306,7 +5306,11 @@ struct Env final : public A32::UserCallbacks {
         if (entry < 0 || (jit->Cpsr() & 0x20)) return false;
         Hook &h = hook;
         if (!h.pages) h.pages = PagesMatch(&Env::TwGfxRead, this) ? 1 : -1;
-        if (h.pages < 0) return TwGfxDecline(pc);
+        if (h.pages < 0) {
+            // Another ROM: new blocks stop ending at these addresses.
+            h.armed = false;
+            return TwGfxDecline(pc);
+        }
         if (h.countOnly) {
             h.declined[entry]++;
             return TwGfxDecline(pc);

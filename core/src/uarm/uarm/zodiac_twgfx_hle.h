@@ -9,9 +9,10 @@
 // finish, so any path the host code doesn't cover declines with nothing changed and the guest code runs instead.
 // What the caller sees is r0 and memory; inside the call Fast doesn't match Exact instruction by instruction, and
 // the call is charged the CPU cycles Exact spends on its path (zodiac_twgfx_charges.h).
-// FROND_TWGFX_HLE: 0 off (the default for now), 1 on in Fast, check (Exact) runs the host code beside the guest at
+// FROND_TWGFX_HLE: 1 on in Fast (the default, unset), 0 off, check (Exact) runs the host code beside the guest at
 // every call and compares the result at the return (imx1_boot_probe.cpp, twgfx_check.h), count arms the hook but
-// declines every call (the baseline for the window gate). Never on in Exact.
+// declines every call (the baseline for the window gate). Never on in Exact. Only a ROM whose pages match kPages
+// takes it; with any other ROM the hook disarms at the first call.
 
 #include <cstdint>
 #include <cstdio>
@@ -78,14 +79,15 @@ inline bool PagesMatch(ReadFn read, void* context) {
 enum class Mode : uint8_t { off, on, check, count };
 inline Mode ReadMode() {
     const char* v = std::getenv("FROND_TWGFX_HLE");
-    if (!v || !*v || !std::strcmp(v, "0")) return Mode::off;
+    if (!v || !*v) return Mode::on;
+    if (!std::strcmp(v, "0")) return Mode::off;
     if (!std::strcmp(v, "check")) return Mode::check;
     if (!std::strcmp(v, "count")) return Mode::count;
     return Mode::on;
 }
 
-// Fast's hook (jit_dynarmic.cpp Env::TwGfxHle), armed by the board in Fast with FROND_TWGFX_HLE=1. pages is 0
-// until the first call checks the ROM pages, then 1 (match) or -1 (the hook stays off). write takes the chip
+// Fast's hook (jit_dynarmic.cpp Env::TwGfxHle), armed by the board in Fast unless FROND_TWGFX_HLE is 0 or check.
+// pages is 0 until the first call checks the ROM pages, then 1 (match) or -1 (the hook disarms). write takes the chip
 // stores (CPU.h Arm920HleWrite). FROND_TWGFX_HLE_STATS=1 prints calls taken and declined per entry at exit.
 using DeviceWrite = bool (*)(void* context, uint32_t pa, uint32_t value, uint32_t pc, uint32_t ran, uint32_t left,
                              uint32_t* cost, bool full);

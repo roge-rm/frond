@@ -4224,6 +4224,7 @@ bool imx1MachineSetFastEngine(Imx1Machine* machine, bool fast) {
     twgfxhle::hook.armed = fast && p->fastBlocks && p->options.bootstrapPeripherals &&
                            (twgfxMode == twgfxhle::Mode::on || twgfxMode == twgfxhle::Mode::count);
     twgfxhle::hook.countOnly = twgfxMode == twgfxhle::Mode::count;
+    twgfxhle::hook.pages = 0;  // checked again at the first call: this machine's ROM may differ
     twgfxhle::hook.write = Probe::hleWrite;
     p->fastJit = fast && p->fastBlocks && p->options.bootstrapPeripherals && cpuArm920SetJit(p->cpu, true);
     if (!p->fastJit) cpuArm920SetJit(p->cpu, false);
