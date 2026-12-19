@@ -97,6 +97,8 @@ data class Device internal constructor(
     val holdPresent: Boolean = false, val holdSupported: Boolean = false,
     val memoryStick: Boolean = false,
     val microphone: Boolean = false,
+    // Set when the firmware ignores the power key (the de-NVFS E2).
+    val powerKeyOff: Boolean = false,
     // A snap-on modem for the serial port, run by the core.
     val modem: Boolean = false,
     // A mobile phone on the infrared port, run by the core.
@@ -316,7 +318,7 @@ data class Device internal constructor(
 
     fun withFirmware(variant: FirmwareVariant?): Device =
         if (variant?.powerSupported == false && variant in firmwareVariants)
-            copy(buttonsText = buttons.filter { it != "power" }.joinToString("|")) else this
+            copy(buttonsText = buttons.filter { it != "power" }.joinToString("|"), powerKeyOff = true) else this
 
     companion object {
         val SD_SIZES = listOf(32, 64, 128, 256, 512, 1024, 1886)

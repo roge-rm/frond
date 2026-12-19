@@ -22,8 +22,8 @@ import androidx.savedstate.SavedStateRegistryOwner
 object RunningBar {
     const val HEIGHT_DP = 48
 
-    // Power shows only where the device's button bar has a power key (a firmware without one drops it).
-    fun powerKey(device: Device) = "power" in device.buttons
+    // Power shows on every machine, except on firmware that ignores the key.
+    fun powerKey(device: Device) = !device.powerKeyOff
 
     // Record shows only where the device has a voice or record key.
     fun recordKey(device: Device) = device.voiceKey

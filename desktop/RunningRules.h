@@ -78,8 +78,7 @@ inline Traits traitsFor(frondFirmware::Device device, bool powerSupported = true
     t.saveCopy = !frondFirmware::isZaurus(device);
     t.cardSlot = profile.frontend.sdSlot || profile.frontend.memoryStick ||
                  frondFirmware::isMaemo(device);
-    t.powerKey = powerSupported && (frondFirmware::isZaurus(device) ||
-                 QString::fromLatin1(profile.frontend.buttons).split('|').contains(QLatin1String("power")));
+    t.powerKey = powerSupported;
     t.gamepad = profile.frontend.clieGamepad;
     t.controls = !controllerPalmKeys(profile).empty();
     t.voiceKey = frondFirmware::hasVoiceKey(device);
