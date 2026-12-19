@@ -489,7 +489,7 @@ void HayesModem::Dial(const std::string& text, uint64_t now) {
     const auto planned = options.dialPlan.find(digits);
     Result result = planned != options.dialPlan.end() ? planned->second : Result::Connect;
     if (!line.Route(digits) && result == Result::Connect) result = Result::NoAnswer;
-    if (digits.empty() && !dialStay) result = Result::NoCarrier;
+    if (digits.empty() && !dialStay && !options.dialWithoutNumber) result = Result::NoCarrier;
     // X0 and X1 dial blind and can't tell busy from no answer; X2 and up hear the dial tone,
     // X3 and up the busy tone.
     if (result == Result::NoDialtone && (x == 0 || x == 1 || x == 3)) result = Result::NoCarrier;
