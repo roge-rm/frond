@@ -4920,8 +4920,6 @@ void MainWindow::addDevice() {
         return failure(error);
     }
     lock.unlock();
-    settings.setValue("recentDevices", frondFirmware::pushRecentDevice(
-        settings.value("recentDevices").toStringList(), frondFirmware::deviceId(device)));
     refreshSessions(path);
     startSession(infoFor(path));
     if (client.running()) startCards = chosenCards;

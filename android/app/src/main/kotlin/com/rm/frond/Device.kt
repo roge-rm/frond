@@ -97,6 +97,8 @@ data class Device internal constructor(
     val holdPresent: Boolean = false, val holdSupported: Boolean = false,
     val memoryStick: Boolean = false,
     val microphone: Boolean = false,
+    // Set when the firmware ignores the power key (the de-NVFS E2).
+    val powerKeyOff: Boolean = false,
     // A snap-on modem for the serial port, run by the core.
     val modem: Boolean = false,
     // A mobile phone on the infrared port, run by the core.
@@ -154,8 +156,8 @@ data class Device internal constructor(
     // The core refuses rotate on the Revo; the 68k Palms have no rotate either.
     val rotates: Boolean get() = !runs68k && !epoc && !sibo
     val hardResetWorks: Boolean get() = palmOs || installsToCard || epoc || sibo || hp360lx || deviceEmulator || aximX51v || maemo
-    // The HP 360LX links to the infrared phone but its infrared dial-up isn't checked: the choice is greyed with this.
-    val irPhoneGreyed: String? get() = if (irPhone && hp360lx) HARDWARE_REASON else null
+    // Windows CE links to the infrared phone but its infrared dial-up isn't checked there: the choice is greyed with this.
+    val irPhoneGreyed: String? get() = if (irPhone && (hp360lx || aximX51v || h4350 || rx1950)) HARDWARE_REASON else null
     val irPhoneUsable: Boolean get() = irPhone && irPhoneGreyed == null
     // The USB link is a network (RNDIS): on or off, with no endpoint.
     val usbNetwork: Boolean get() = !palmOs && !zaurus && !epoc && !sibo
@@ -318,7 +320,7 @@ data class Device internal constructor(
 
     fun withFirmware(variant: FirmwareVariant?): Device =
         if (variant?.powerSupported == false && variant in firmwareVariants)
-            copy(buttonsText = buttons.filter { it != "power" }.joinToString("|")) else this
+            copy(buttonsText = buttons.filter { it != "power" }.joinToString("|"), powerKeyOff = true) else this
 
     companion object {
         val SD_SIZES = listOf(32, 64, 128, 256, 512, 1024, 1886)

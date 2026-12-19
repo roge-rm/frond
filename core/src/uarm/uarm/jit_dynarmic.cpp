@@ -4607,19 +4607,12 @@ struct Env final : public A32::UserCallbacks {
     // The kernel build with a routine head at pc whose words the guest has (HleCode's compare, nothing marked).
     bool HlePick(uint32_t pc) {
         if (hk && wincehle::headAt(*hk, pc)) return true;
-        for (const wincehle::Kernel *k : wincehle::kKernels) {
-            const int head = k == hk ? 0 : wincehle::headAt(*k, pc);
-            if (!head || !wincehle::kernelOn(*k)) continue;
-            uint32_t n;
-            const wincehle::Range *ranges = wincehle::rangesOf(*k, head, &n);
-            bool all = true;
-            for (uint32_t i = 0; i < n && all; i++) all = HleRangeMatches(ranges[i], nullptr);
-            if (!all) continue;
-            HleForget();
-            hk = k;
-            return true;
-        }
-        return false;
+        const wincehle::Kernel *k =
+            wincehle::pickKernel(pc, [&](const wincehle::Range &g) { return HleRangeMatches(g, nullptr); });
+        if (!k) return false;
+        HleForget();
+        hk = k;
+        return true;
     }
 
     // Range g's words as the guest fetches them are the table's (host words in one page); pa their address.
@@ -4771,7 +4764,7 @@ struct Env final : public A32::UserCallbacks {
         using wincehle::Flush;
         const wincehle::Kernel &K = *hk;
         if (K.ce42) return HleClear42(cpsr);
-        const bool de = K.flush == Flush::deviceEmulator;
+        const bool de = K.flush == Flush::deviceEmulator, dbg = K.flush == Flush::deDebug;
         if (!HleCode(K.clear, K.clearCount, 0)) return false;
         auto &r = jit->Regs();
         uint32_t thread, key, maskAt, procs, flagAt, mask, flag;
@@ -4797,6 +4790,8 @@ struct Env final : public A32::UserCallbacks {
                 !HleLoad(K.tlbSize, tlbSize) || !tlbSize)
                 return false;
         }
+        // WM 6.5.3's flush: the same KData length word, no CeLog test.
+        if (dbg && (!HleLoad(K.tlbSize, tlbSize) || !tlbSize)) return false;
         const uint32_t go = mask & ~key;
         if (go & 1) return false;
         const uint64_t *t = hleTicks;
@@ -4819,7 +4814,10 @@ struct Env final : public A32::UserCallbacks {
                 ticks += k < last ? t[clearTailMore] : t[clearTailLast];
             }
             ticks += t[clearD] + t[clearE] + tH + t[clearF1] + t[clearG];
-            if (de) {
+            if (dbg) {
+                ticks += t[dbgFlush1] + t[dbgFlush2] + t[dbgFlush3] + t[dbgFlush4] + t[dbgFlush5] + t[dbgTlbI] +
+                         t[dbgFlush6] + t[dbgFlush7] + t[dbgTlbD] + t[dbgFlush8];
+            } else if (de) {
                 const bool a = !((zone >> 20) & 1);
                 ticks += t[a ? deFlush1A : deFlush1B] + t[deFlush2] + t[deFlush3] + t[deFlush4] + t[deFlush5] +
                          t[deFlush6] + t[deTlbI] + t[deFlush7] + t[deFlush8] + t[deTlbD] + t[a ? deFlush9A : deFlush9B];
@@ -4831,7 +4829,7 @@ struct Env final : public A32::UserCallbacks {
             }
         }
         // Every store the real code makes takes no abort, or the real code runs (and aborts where it does). The
-        // flush pushes five words (rx1950) or six (Device Emulator) below the clear's eight.
+        // flush pushes five words (rx1950, WM 6.5.3) or six (Device Emulator) below the clear's eight.
         const uint32_t sp0 = r[13];
         if (!HleWritable(go ? sp0 - (de ? 56 : 52) : sp0 - 32, sp0 - 4) || (go && !HleWritable(maskAt))) return false;
         for (unsigned k = 1; k <= last; k++)
@@ -4881,23 +4879,42 @@ struct Env final : public A32::UserCallbacks {
                 }
             }
             HleStore(maskAt, key & mask);
-            // The flush's push: the clear's r4-r7 (and r8, the mask's address, on the Device Emulator) and lr.
+            // The flush's push: the clear's r4-r7 (and r8, the mask's address, on the Device Emulator) and lr; WM 6.5.3's
+            // pushes r0-r2 (0, 0, 0x18), then its sp on entry and lr.
             uint32_t sp2 = sp - 32;
-            HleStore(sp2 - 4, K.flushReturn);
-            if (de) {
-                HleStore(sp2 - 8, maskAt);
-                sp2 -= 4;
+            if (dbg) {
+                HleStore(sp2 - 4, 0x18);
+                HleStore(sp2 - 8, 0);
+                HleStore(sp2 - 12, 0);
+                HleStore(sp2 - 16, K.flushReturn);
+                HleStore(sp2 - 20, sp2);
+            } else {
+                HleStore(sp2 - 4, K.flushReturn);
+                if (de) {
+                    HleStore(sp2 - 8, maskAt);
+                    sp2 -= 4;
+                }
+                HleStore(sp2 - 20, K.litFlag2 ? flag2At : last + 1);
+                HleStore(sp2 - 16, procs + 240 * (last + 1));
+                HleStore(sp2 - 12, kCurThread);
+                HleStore(sp2 - 8, flagAt);
             }
-            HleStore(sp2 - 20, K.litFlag2 ? flag2At : last + 1);
-            HleStore(sp2 - 16, procs + 240 * (last + 1));
-            HleStore(sp2 - 12, kCurThread);
-            HleStore(sp2 - 8, flagAt);
             uint32_t zero = 0;
             cpuJitCp15Xfer(cpu, 0xee080f15, &zero);
             zero = 0;
             cpuJitCp15Xfer(cpu, 0xee080f16, &zero);
             if (mvaPid) *mvaPid = cpuGetPid(cpu);
-            if (de) {
+            if (dbg) {
+                // r0 from the TLB routines, r1 0 as passed, r2 the length (0) read back, r3 the KData word, r12 its sp
+                // on entry; flags from cmp r2, r3 (0 - length word: C clear, Z clear as the word isn't 0).
+                const uint32_t diff = 0u - tlbSize;
+                r[0] = 0;
+                r[1] = 0;
+                r[2] = 0;
+                r[3] = tlbSize;
+                r[12] = sp2;
+                flags = (diff & 0x80000000u) | ((tlbSize & diff & 0x80000000u) >> 3);
+            } else if (de) {
                 // r2 0x18 and r1 0 as passed, r0 from the TLB routines, r3 the zone word; the zone tests leave Z set,
                 // N and C clear (rotated immediates), V from cmp r4 (0), the length word.
                 r[0] = 0;

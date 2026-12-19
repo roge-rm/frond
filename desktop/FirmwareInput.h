@@ -203,14 +203,6 @@ inline std::vector<Device> devicesInGroup(DeviceGroup5 group) {
     });
     return result;
 }
-// The ids of the last 3 devices a machine was made for, newest first: `id` goes to the front.
-inline QStringList pushRecentDevice(QStringList recent, const QString& id) {
-    if (id.isEmpty()) return recent;
-    recent.removeAll(id);
-    recent.prepend(id);
-    while (recent.size() > 3) recent.removeLast();
-    return recent;
-}
 
 inline const DeviceProfile5& profile(Device device) {
     const auto* p = deviceProfile5(int(device));
@@ -326,8 +318,11 @@ inline bool headphonesSupported(Device device) {
 }
 // Windows CE hard reset clears RAM or starts the stock clean boot.
 inline bool ceHardReset(Device device) { return installsToCard(device) || isHp360lx(device) || isMde(device) || int(device) == deviceTypeAximX51v; }
-// The infrared phone links on the HP 360LX but its infrared dial-up isn't checked, so the choice is greyed.
-inline bool irPhoneUnchecked(Device device) { return isHp360lx(device); }
+// The infrared phone links on Windows CE but its infrared dial-up isn't checked there, so the choice is greyed.
+inline bool irPhoneUnchecked(Device device) {
+    const int type = int(device);
+    return isHp360lx(device) || type == deviceTypeAximX51v || type == deviceTypeH4350 || type == deviceTypeRx1950;
+}
 // The device's USB is a network link (RNDIS) with no host endpoint: on or off.
 inline bool usbNetwork(Device device) { return device != Device::automatic && !palmOs(device); }
 // These cores start on Fast and need an explicit Exact override.

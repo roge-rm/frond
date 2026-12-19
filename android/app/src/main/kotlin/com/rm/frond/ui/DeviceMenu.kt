@@ -12,11 +12,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.platform.LocalContext
 import com.rm.frond.Device
 import com.rm.frond.DevicePicker
 
-// The device menu: Detect (when given), Recent, then the groups. A group shows its devices under a back row.
+// The device menu: Detect (when given), then the groups. A group shows its devices under a back row.
 @Composable
 fun DeviceMenu(
     expanded: Boolean,
@@ -27,18 +26,12 @@ fun DeviceMenu(
     disabled: List<Device> = emptyList(),
     onPick: (Device) -> Unit,
 ) {
-    val context = LocalContext.current
     var group by remember { mutableStateOf<String?>(null) }
     val groups = remember(devices, disabled) { DevicePicker.groups(devices + disabled) }
-    val recent = remember(expanded, devices) { DevicePicker.recent(context, devices) }
     DropdownMenu(expanded = expanded, onDismissRequest = { group = null; onDismiss() }) {
         val open = groups.firstOrNull { it.first == group }
         if (open == null) {
             if (detect != null) DropdownMenuItem(text = { Text(detect) }, onClick = { onDetect(); onDismiss() })
-            if (recent.isNotEmpty()) {
-                DropdownMenuItem(text = { Text("Recent") }, enabled = false, onClick = {})
-                for (d in recent) DropdownMenuItem(text = { Text(d.listLabel) }, onClick = { onPick(d); onDismiss() })
-            }
             for ((name, _) in groups) DropdownMenuItem(text = { Text(name) }, onClick = { group = name })
         } else {
             DropdownMenuItem(

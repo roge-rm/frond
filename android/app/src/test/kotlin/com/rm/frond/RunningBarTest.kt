@@ -16,10 +16,11 @@ class RunningBarTest {
         assertEquals(hidden.copy(barShown = true), MachineSettings.from(hidden.copy(barShown = true).json()))
     }
 
-    @Test fun powerFollowsTheButtonBar() {
-        for (device in Device.entries) assertEquals(device.id, "power" in device.buttons, RunningBar.powerKey(device))
+    @Test fun powerShowsOnEveryMachine() {
+        for (device in Device.entries) assertTrue(device.id, RunningBar.powerKey(device))
+        for (id in listOf("palm-m515", "treo-300", "sony-clie-t415", "alphasmart-dana", "psion-series7")) assertTrue(id, RunningBar.powerKey(Device.entries.first { it.id == id }))
         val tx = Device.TX
-        assertFalse(RunningBar.powerKey(tx.copy(buttonsText = tx.buttons.filter { it != "power" }.joinToString("|"))))
+        assertFalse(RunningBar.powerKey(tx.copy(powerKeyOff = true)))
     }
 
     @Test fun recordFollowsTheVoiceKey() {

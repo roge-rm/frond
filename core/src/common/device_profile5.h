@@ -287,7 +287,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
     {deviceTypeTungstenT, "palm-tungsten-t", "Palm Tungsten T", DeviceGroup5::palmOs5, 200210,
      DeviceCohort5::tungstenTNor, DeviceSupport5::desktop, DeviceDetect5::cardHeader,
      deviceCompanyPalm5, 0x61466731 /* aFg1 */, DeviceBoard5::omap1510TungstenT, DeviceArt::tungstenT,
-     {false, false, true, true, false, true, true, true, true},
+     {false, false, true, true, false, true, true, true, true, false, false, true},
      8u << 20, 0, 16u << 20, 16u << 20, DisplayMode::mode_320x320, 1u << 5, false,
      DeviceNorLayout5::smallAndBigCards, 0, 0x20000, false, 32u << 20, 2048ull << 20,
      {true, "tungsten-t", 320, 320, 120, 128, "Date Book|Address Book|To Do List|Note Pad",
@@ -297,7 +297,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
     {deviceTypeTungstenT2, "palm-tungsten-t2", "Palm Tungsten T2", DeviceGroup5::palmOs5, 200307,
      DeviceCohort5::tungstenTNor, DeviceSupport5::desktop, DeviceDetect5::cardHeader,
      deviceCompanyPalm5, 0x61466732 /* aFg2 */, DeviceBoard5::omap1510TungstenT, DeviceArt::tungstenT2,
-     {false, false, true, true, false, true, true, true, true},
+     {false, false, true, true, false, true, true, true, true, false, false, true},
      8u << 20, 0, 32u << 20, 32u << 20, DisplayMode::mode_320x320, 1u << 5, false,
      DeviceNorLayout5::smallAndBigCards, 0, 0x20000, false, 32u << 20, 2048ull << 20,
      {true, "tungsten-t2", 320, 320, 120, 128, "Date Book|Address Book|To Do List|Note Pad",
@@ -341,7 +341,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      DeviceCohort5::treoDiskOnChip, DeviceSupport5::experimentalDesktop, DeviceDetect5::treoUpdater,
      0, 0, DeviceBoard5::pxa270Treo650, DeviceArt::treo650,
      {.network = false, .keyboard = true, .serial = true, .usb = true, .fastAudio = false,
-      .infrared = true, .bluetooth = true, .sound = true, .microphone = true,
+      .infrared = true, .bluetooth = true, .sound = true, .microphone = true, .irPhone = true,
       .ledColours = 3, .vibrate = true},
      treo650IplBytes5, treo650DiskOnChipBytes5, 32u << 20, 32u << 20,
      DisplayMode::mode_320x320, 1u << 5, true,
@@ -378,7 +378,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      DeviceCohort5::clieHhe, DeviceSupport5::desktop, DeviceDetect5::clieHheSplit, 0x736f6e79 /* sony */, 0x70726d72 /* prmr */,
      DeviceBoard5::sonyHhe, DeviceArt::ux50,
      {.network = true, .keyboard = true, .serial = true, .usb = true, .fastAudio = false, .infrared = true, .bluetooth = true, .sound = true,
-      .microphone = true, .ledColours = 3, .wifiOnlyNetwork = true},
+      .microphone = true, .irPhone = true, .ledColours = 3, .wifiOnlyNetwork = true},
      16u << 20, 64u << 20, 32u << 20, 32u << 20, DisplayMode::mode_480x320, 1u << 10, false,
      DeviceNorLayout5::any, 0, 0, false, 0, 0,
      {.available = true, .width = 480, .height = 320, .stripHeight = 336,
@@ -389,7 +389,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      DeviceCohort5::clieHhe, DeviceSupport5::desktop, DeviceDetect5::clieHheSplit, 0x736f6e79 /* sony */, 0x616d6e6f /* amno */,
      DeviceBoard5::sonyHhe, DeviceArt::ux40,
      {.network = false, .keyboard = true, .serial = true, .usb = true, .fastAudio = false, .infrared = true, .bluetooth = true, .sound = true,
-      .microphone = true, .ledColours = 3, .wifiOnlyNetwork = false},
+      .microphone = true, .irPhone = true, .ledColours = 3, .wifiOnlyNetwork = false},
      16u << 20, 64u << 20, 32u << 20, 32u << 20, DisplayMode::mode_480x320, 1u << 10, false,
      DeviceNorLayout5::any, 0, 0, false, 0, 0,
      {.available = true, .width = 480, .height = 320, .stripHeight = 336,
@@ -400,7 +400,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      DeviceCohort5::clieHhe, DeviceSupport5::desktop, DeviceDetect5::clieHheSplit, 0x736f6e79 /* sony */, 0x61746f6d /* atom */,
      DeviceBoard5::sonyHhe, DeviceArt::th55,
      {.network = true, .keyboard = false, .serial = true, .usb = true, .fastAudio = false, .infrared = true, .bluetooth = true, .sound = true,
-      .microphone = true, .ledColours = 3, .wifiOnlyNetwork = true},
+      .microphone = true, .irPhone = true, .ledColours = 3, .wifiOnlyNetwork = true},
      32u << 20, 0, 32u << 20, 32u << 20, DisplayMode::mode_320x480, 1u << 6, false,
      DeviceNorLayout5::any, 0, 0, false, 0, 0,
      {.available = true, .width = 320, .height = 480, .stripHeight = 54,
@@ -411,7 +411,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      DeviceCohort5::clieHhe, DeviceSupport5::desktop, DeviceDetect5::clieHheSplit, 0x736f6e79 /* sony */, 0x616e6379 /* ancy */,
      DeviceBoard5::sonyHhe, DeviceArt::vz90,
      {.network = true, .keyboard = false, .serial = false, .usb = true, .fastAudio = false, .infrared = true, .bluetooth = false, .sound = true,
-      .microphone = false, .ledColours = 3, .wifiOnlyNetwork = true},
+      .microphone = false, .irPhone = true, .ledColours = 3, .wifiOnlyNetwork = true},
      23u << 20, 132u << 20, 64u << 20, 64u << 20, DisplayMode::mode_480x320, 1u << 10, false,
      DeviceNorLayout5::any, 0, 0, false, 0, 0,
      {.available = true, .width = 480, .height = 320, .stripHeight = 128,
@@ -560,7 +560,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      DeviceCohort5::vz68k, DeviceSupport5::desktop, DeviceDetect5::none, 0, 0,
      DeviceBoard5::vz328, DeviceArt::visorPlatinum,
      {.network = false, .keyboard = false, .serial = true, .usb = true, .fastAudio = false,
-      .infrared = true, .bluetooth = false, .sound = true},
+      .infrared = true, .bluetooth = false, .sound = true, .irPhone = true},
      0, 0, 8u << 20, 8u << 20, DisplayMode::mode_160x160, 1u << 1, false,
      DeviceNorLayout5::any, 0, 0, false, 0, 0,
      {true, "visor", 160, 160, 60, 62, "Date Book|Address|To Do List|Memo Pad",
@@ -570,7 +570,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      DeviceCohort5::vz68k, DeviceSupport5::desktop, DeviceDetect5::none, 0, 0,
      DeviceBoard5::vz328, DeviceArt::visorEdge,
      {.network = false, .keyboard = false, .serial = true, .usb = true, .fastAudio = false,
-      .infrared = true, .bluetooth = false, .sound = true, .ledColours = 1},
+      .infrared = true, .bluetooth = false, .sound = true, .irPhone = true, .ledColours = 1},
      0, 0, 8u << 20, 8u << 20, DisplayMode::mode_160x160, 1u << 1, false,
      DeviceNorLayout5::any, 0, 0, false, 0, 0,
      {true, "visor", 160, 160, 60, 63, "Date Book|Address|To Do List|Memo Pad",
@@ -580,7 +580,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      DeviceCohort5::vz68k, DeviceSupport5::desktop, DeviceDetect5::none, 0, 0,
      DeviceBoard5::vz328, DeviceArt::visorPrism,
      {.network = false, .keyboard = false, .serial = true, .usb = true, .fastAudio = false,
-      .infrared = true, .bluetooth = false, .sound = true},
+      .infrared = true, .bluetooth = false, .sound = true, .irPhone = true},
      0, 0, 8u << 20, 8u << 20, DisplayMode::mode_160x160, 1u << 1, false,
      DeviceNorLayout5::any, 0, 0, false, 0, 0,
      {true, "visor", 160, 160, 60, 62, "Date Book|Address|To Do List|Memo Pad",
@@ -590,7 +590,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      DeviceCohort5::vz68k, DeviceSupport5::desktop, DeviceDetect5::none, 0, 0,
      DeviceBoard5::vz328, DeviceArt::visorNeo,
      {.network = false, .keyboard = false, .serial = true, .usb = true, .fastAudio = false,
-      .infrared = true, .bluetooth = false, .sound = true},
+      .infrared = true, .bluetooth = false, .sound = true, .irPhone = true},
      0, 0, 8u << 20, 8u << 20, DisplayMode::mode_160x160, 1u << 1, false,
      DeviceNorLayout5::any, 0, 0, false, 0, 0,
      {true, "visor", 160, 160, 60, 62, "Date Book|Address|To Do List|Memo Pad",
@@ -600,7 +600,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      DeviceCohort5::vz68k, DeviceSupport5::desktop, DeviceDetect5::none, 0, 0,
      DeviceBoard5::vz328, DeviceArt::visorPro,
      {.network = false, .keyboard = false, .serial = true, .usb = true, .fastAudio = false,
-      .infrared = true, .bluetooth = false, .sound = true},
+      .infrared = true, .bluetooth = false, .sound = true, .irPhone = true},
      0, 0, 16u << 20, 16u << 20, DisplayMode::mode_160x160, 1u << 1, false,
      DeviceNorLayout5::any, 0, 0, false, 0, 0,
      {true, "visor", 160, 160, 60, 62, "Date Book|Address|To Do List|Memo Pad",
@@ -610,7 +610,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      DeviceCohort5::vz68k, DeviceSupport5::desktop, DeviceDetect5::romHeader68k,
      0x68737072 /* hspr */, 0x73686570 /* shep */, DeviceBoard5::vz328, DeviceArt::treo90,
      {.network = false, .keyboard = true, .serial = true, .usb = true, .fastAudio = false,
-      .infrared = true, .bluetooth = false, .sound = true, .ledColours = 1},
+      .infrared = true, .bluetooth = false, .sound = true, .irPhone = true, .ledColours = 1},
      0, 0, 16u << 20, 16u << 20, DisplayMode::mode_160x160, 1u << 1, false,
      DeviceNorLayout5::any, 0, 0x8000, false, 32u << 20, 1024ull << 20,
      {true, "treo90", 160, 160, 0, 107, "Date Book|Contacts|To Do List|Memo Pad",
@@ -620,7 +620,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      DeviceCohort5::vz68k, DeviceSupport5::desktop, DeviceDetect5::none, 0, 0,
      DeviceBoard5::vz328, DeviceArt::treo180,
      {.network = false, .keyboard = true, .serial = true, .usb = true, .fastAudio = false,
-      .infrared = true, .bluetooth = false, .sound = true, .microphone = true, .ledColours = 3,
+      .infrared = true, .bluetooth = false, .sound = true, .microphone = true, .irPhone = true, .ledColours = 3,
       .vibrate = true},
      0, 0, 16u << 20, 16u << 20, DisplayMode::mode_160x160, 1u << 1, false,
      DeviceNorLayout5::any, 0, 0x8000, false, 0, 0,
@@ -631,7 +631,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      DeviceCohort5::vz68k, DeviceSupport5::desktop, DeviceDetect5::none, 0, 0,
      DeviceBoard5::vz328, DeviceArt::treo180g,
      {.network = false, .keyboard = false, .serial = true, .usb = true, .fastAudio = false,
-      .infrared = true, .bluetooth = false, .sound = true, .microphone = true, .ledColours = 3,
+      .infrared = true, .bluetooth = false, .sound = true, .microphone = true, .irPhone = true, .ledColours = 3,
       .vibrate = true},
      0, 0, 16u << 20, 16u << 20, DisplayMode::mode_160x160, 1u << 1, false,
      DeviceNorLayout5::any, 0, 0x8000, false, 0, 0,
@@ -641,8 +641,8 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
     {deviceTypeTreo270, "treo-270", "Handspring Treo 270", DeviceGroup5::handspring, 200205,
      DeviceCohort5::vz68k, DeviceSupport5::desktop, DeviceDetect5::none, 0, 0,
      DeviceBoard5::vz328, DeviceArt::treo270,
-     {.network = true, .keyboard = true, .serial = true, .usb = true, .fastAudio = false,
-      .infrared = true, .bluetooth = false, .sound = true, .microphone = true, .ledColours = 3,
+     {.network = false, .keyboard = true, .serial = true, .usb = true, .fastAudio = false,
+      .infrared = true, .bluetooth = false, .sound = true, .microphone = true, .irPhone = true, .ledColours = 3,
       .vibrate = true},
      0, 0, 16u << 20, 16u << 20, DisplayMode::mode_160x160, 1u << 1, false,
      DeviceNorLayout5::any, 0, 0x8000, false, 0, 0,
@@ -652,8 +652,8 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
     {deviceTypeTreo300, "treo-300", "Handspring Treo 300", DeviceGroup5::handspring, 200208,
      DeviceCohort5::vz68k, DeviceSupport5::desktop, DeviceDetect5::none, 0, 0,
      DeviceBoard5::vz328, DeviceArt::treo300,
-     {.network = true, .keyboard = true, .serial = true, .usb = true, .fastAudio = false,
-      .infrared = true, .bluetooth = false, .sound = true, .microphone = true, .ledColours = 3,
+     {.network = false, .keyboard = true, .serial = true, .usb = true, .fastAudio = false,
+      .infrared = true, .bluetooth = false, .sound = true, .microphone = true, .irPhone = true, .ledColours = 3,
       .vibrate = true},
      0, 0, 16u << 20, 16u << 20, DisplayMode::mode_160x160, 1u << 1, false,
      DeviceNorLayout5::any, 0, 0x8000, false, 0, 0,
@@ -898,7 +898,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      DeviceCohort5::vz68k, DeviceSupport5::desktop, DeviceDetect5::romHeader68k, 0x74726770, 0x74726732,
      DeviceBoard5::vz328, DeviceArt::handera330,
      {.network = false, .keyboard = false, .serial = true, .usb = false, .fastAudio = false,
-      .infrared = true, .bluetooth = false, .sound = true, .microphone = true},
+      .infrared = true, .bluetooth = false, .sound = true, .microphone = true, .irPhone = true},
      0x1f8000, 0, 8u << 20, 8u << 20, DisplayMode::mode_240x320, 1u << 4, false,
      DeviceNorLayout5::any, 0, 0, false, 32u << 20, 2ull << 30,
      {true, "handera-330", 240, 320, 0, 82, "Date Book|Address|To Do List|Memo Pad",
@@ -952,7 +952,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
     // CEOS.nbf at import.
     {deviceTypeRx1950, "hp-ipaq-rx1950", "HP iPAQ rx1950", DeviceGroup5::hp, 200509, DeviceCohort5::rx1950Nand, DeviceSupport5::experimentalDesktop,
      DeviceDetect5::norSize, 0, 0, DeviceBoard5::s3c2442Rx1950, DeviceArt::hpIpaqRx1950,
-     {true, false, true, true, false, true, false, true, true, false, false, false, false, false, false, 3, false, true},
+     {true, false, true, true, false, true, false, true, true, false, false, true, false, false, false, 3, false, true},
      264794, 69206016, 32u << 20, 32u << 20, DisplayMode::mode_240x320, 1u << 4, true,
      DeviceNorLayout5::any, 0, 0, false, 32u << 20, 2048ull << 20,
      {true, "", 240, 320, 0, 106, "Calendar|Contacts|Inbox|Wireless",
@@ -1166,7 +1166,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      DeviceCohort5::h4350DiskOnChip, DeviceSupport5::desktop, DeviceDetect5::h4350Updater, 0, 0,
      DeviceBoard5::pxa255H4350, DeviceArt::hpIpaqH4350,
      {.network = true, .keyboard = true, .serial = true, .usb = true, .fastAudio = false,
-      .infrared = true, .bluetooth = true, .sound = true, .microphone = true, .ledColours = 3, .wifiOnlyNetwork = true},
+      .infrared = true, .bluetooth = true, .sound = true, .microphone = true, .irPhone = true, .ledColours = 3, .wifiOnlyNetwork = true},
      1024, 32u << 20, 64u << 20, 64u << 20, DisplayMode::mode_240x320, 1u << 4, true,
      DeviceNorLayout5::any, 0, 0, false, 32u << 20, 2048ull << 20,
      {.available = true, .width = 240, .height = 320, .stripHeight = 143,
@@ -1177,7 +1177,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      DeviceCohort5::aximX51vDiskOnChip, DeviceSupport5::desktop, DeviceDetect5::aximX51vDisk, 0, 0,
      DeviceBoard5::pxa270AximX51v, DeviceArt::aximX51v,
      {.network = true, .keyboard = false, .serial = true, .usb = true, .fastAudio = false,
-      .infrared = true, .bluetooth = true, .sound = true, .microphone = true, .ledColours = 3,
+      .infrared = true, .bluetooth = true, .sound = true, .microphone = true, .irPhone = true, .ledColours = 3,
       .wifiOnlyNetwork = true}, 0, 0, 64u << 20, 64u << 20, DisplayMode::mode_480x640, 1u << int(DisplayMode::mode_480x640), false,
      DeviceNorLayout5::any, 0, 0, false, 32u << 20, 2048ull << 20,
      {.available = true, .setup = "x51v", .width = 480, .height = 640, .stripHeight = 202, .appNames = "Calendar|Contacts|Inbox|Home",
@@ -2101,11 +2101,6 @@ inline constexpr const char* deviceAbsentReason5 = "Not on this device";
 inline constexpr const char* deviceImageReason5 = "Not in this image";
 inline constexpr const char* h4350UsbReason5 = deviceHardwareReason5;
 
-// The 68k runner has no emulated network for these yet (the Treos' radio): their Network is greyed out and
-// the core refuses every mode but disabled.
-inline bool deviceProfileNetworkPending5(int32_t deviceType) {
-    return deviceType == deviceTypeTreo270 || deviceType == deviceTypeTreo300;
-}
 // What Frond runs, from the capabilities.
 inline uint64_t deviceProfileSupportedHardware5(const DeviceProfile5& p) {
     const auto& caps = p.capabilities;
@@ -2127,8 +2122,7 @@ inline uint64_t deviceProfileSupportedHardware5(const DeviceProfile5& p) {
            bit(hheMedia || maemo, DeviceHardware5::internalMedia) |
            bit((hhe || x51v || maemo || p.deviceType == deviceTypeLegendP168) && caps.sound, DeviceHardware5::speaker) | bit(hhe || x51v || maemo, DeviceHardware5::headphones) |
            bit(hhe || x51v || maemo, DeviceHardware5::battery) | bit((hhe || x51v) && caps.ledColours, DeviceHardware5::indicators) |
-           bit((caps.network || deviceProfileHasPalmSdioWifi5(p.deviceType)) && !deviceTypeIsZaurus5(p.deviceType) &&
-                   !deviceProfileNetworkPending5(p.deviceType),
+           bit((caps.network || deviceProfileHasPalmSdioWifi5(p.deviceType)) && !deviceTypeIsZaurus5(p.deviceType),
                DeviceHardware5::network) |
            // The Dana and the Treos have their own keyboards.
            bit(palmOs && caps.keyboard && caps.infrared && !hhe && !deviceTypeIsDana5(p.deviceType) &&
@@ -2265,8 +2259,7 @@ inline uint64_t deviceProfilePendingHardware5(const DeviceProfile5& p) {
     if (p.deviceType == deviceTypeLegendP168)
         pending |= uint64_t(DeviceHardware5::usb) | uint64_t(DeviceHardware5::headphones) |
                    uint64_t(DeviceHardware5::infrared);
-    if (p.deviceType == deviceTypeHandEra330 || deviceProfileNetworkPending5(p.deviceType))
-        pending |= uint64_t(DeviceHardware5::network);
+    if (p.deviceType == deviceTypeHandEra330) pending |= uint64_t(DeviceHardware5::network);
     if (p.deviceType == deviceTypeTrgPro || p.deviceType == deviceTypeHandEra330) pending |= uint64_t(DeviceHardware5::compactFlashModem);
     if (p.cohort == DeviceCohort5::clieHhe)
         pending |= uint64_t(DeviceHardware5::atrac) | uint64_t(DeviceHardware5::smaf);
