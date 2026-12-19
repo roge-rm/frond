@@ -532,9 +532,14 @@ Imx1BootstrapAccess Imx1Bootstrap::memoryDmaPlan(unsigned number, const uint32_t
         if (!dmaExternal || uint64_t(base) + count > 0x100000000ull || !dmaExternal->owns(base) ||
             !dmaExternal->owns(base + count - 1))
             return Imx1BootstrapAccess::memoryUnavailable;
-        for (uint32_t offset = 0; offset < count; offset += size) {
-            const auto status = dmaExternal->check(base + offset, size, write);
+        auto status = Imx1BootstrapAccess::ok;
+        if (dmaExternal->checkRange(base, count, size, write, status)) {
             if (status != Imx1BootstrapAccess::ok) return status;
+        } else {
+            for (uint32_t offset = 0; offset < count; offset += size) {
+                status = dmaExternal->check(base + offset, size, write);
+                if (status != Imx1BootstrapAccess::ok) return status;
+            }
         }
         uint32_t perBeat = 0;
         if (!dmaExternal->clocks(perBeat)) return Imx1BootstrapAccess::sideEffect;
@@ -557,6 +562,7 @@ void Imx1Bootstrap::memoryDmaMove(unsigned number) {
     const uint32_t count = channel[2], burst = channel[5] ? channel[5] : 64;
     const bool sourceRam = cacheMemoryRange(channel[0], count, false);
     const bool destinationRam = cacheMemoryRange(channel[1], count, true);
+    if (sourceRam != destinationRam && memoryDmaBulk(number)) return;
     uint8_t data[64];
     uint32_t storedPage = 1;
     for (uint32_t done = 0; done < count;) {
@@ -587,6 +593,33 @@ void Imx1Bootstrap::memoryDmaMove(unsigned number) {
         }
         done += bytes;
     }
+}
+
+// A planned transfer between RAM and graphics memory as one copy. The two never overlap and both ends are
+// little endian, so the bytes, the writes recorded and the code pages cleared are what the bursts give. False,
+// with nothing moved, where graphics memory or a RAM page can't be reached whole.
+bool Imx1Bootstrap::memoryDmaBulk(unsigned number) {
+    const auto* channel = dmaChannels[number];
+    static constexpr uint32_t sizes[]{4, 1, 2, 0};
+    const uint32_t destinationSize = sizes[(channel[3] >> 6) & 3];
+    const uint32_t count = channel[2], source = channel[0], destination = channel[1];
+    const bool toRam = cacheMemoryRange(destination, count, true);
+    const uint32_t ram = toRam ? destination : source;
+    for (uint32_t page = ram & ~0xfffu; page - (ram & ~0xfffu) < count + (ram & 0xfff); page += 0x1000)
+        if (!plainPage(page, toRam)) return false;
+    uint8_t* external = dmaExternal->span(toRam ? source : destination, count, !toRam);
+    if (!external) return false;
+    for (uint32_t done = 0; done < count;) {
+        const uint32_t address = ram + done, bytes = std::min(count - done, 0x1000 - (address & 0xfff));
+        uint8_t* host = plainPage(address & ~0xfffu, toRam) + (address & 0xfff);
+        if (toRam) {
+            std::memcpy(host, external + done, bytes);
+            if (dmaStoreHook) dmaStoreHook(dmaStoreContext, address & ~0xfffu);
+        } else std::memcpy(external + done, host, bytes);
+        done += bytes;
+    }
+    if (!toRam) dmaExternal->written(destination, count, destinationSize);
+    return true;
 }
 
 // A memory-to-memory channel whose time is up sets its DISR bit and stops.

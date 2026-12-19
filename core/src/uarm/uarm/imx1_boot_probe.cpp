@@ -578,6 +578,37 @@ struct Probe {
             (void)status;
         }
         bool clocks(uint32_t& perBeat) const override { return p.quietWriteClocks(perBeat); }
+        // Whole ranges only inside the internal or the external bank's window, where every beat resolves the
+        // same way and contains() over the range holds exactly when it holds for each beat.
+        static bool linear(uint32_t address, uint32_t count) {
+            const uint64_t end = uint64_t(address) + count;
+            return (address >= 0x16100000 && end <= 0x16160000) || (address >= 0x16800000 && end <= 0x17000000);
+        }
+        bool checkRange(uint32_t address, uint32_t count, uint32_t size, bool write,
+                        Imx1BootstrapAccess& status) const override {
+            if (!count || !linear(address, count) || !owns(address)) return false;
+            // Every beat is aligned as the first one is, and the EIM and memory checks don't depend on the address.
+            status = check(address, size, write);
+            if (status != Imx1BootstrapAccess::ok) return true;
+            status = p.graphicsMemory->contains(p.cs5Configuration, p.peripherals.eimState(), address - 0x16000000,
+                                                count) ? Imx1BootstrapAccess::ok : Imx1BootstrapAccess::sequence;
+            return true;
+        }
+        uint8_t* span(uint32_t address, uint32_t count, bool) override {
+            // Writes through the host GPU's copy go a beat at a time for its page marks and mirror.
+            if (!count || !linear(address, count) || !owns(address) || p.graphicsMemory->gpuResidency()) return nullptr;
+            unsigned bank = 0;
+            uint32_t offset = 0;
+            return p.graphicsMemory->gpuSpan(p.cs5Configuration, p.peripherals.eimState(), address - 0x16000000, count,
+                                             bank, offset);
+        }
+        void written(uint32_t address, uint32_t count, uint32_t size) override {
+            unsigned bank = 0;
+            uint32_t offset = 0;
+            p.graphicsMemory->contains(p.cs5Configuration, p.peripherals.eimState(), address - 0x16000000, count, &bank,
+                                       &offset);
+            p.graphicsMemory->noteWrites(bank, offset, offset + count, count / size);
+        }
     } graphicsDma{*this};
     // graphicsGpu, graphicsDma, graphicsUndo and the lean read rates, left out of the saved layout's size, and
     // mmcsdCardId, saved in a section of its own, slot 2's card part, saved in its SD2 section, the pc stop, the code

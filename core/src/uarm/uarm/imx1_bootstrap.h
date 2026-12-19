@@ -43,6 +43,13 @@ class Imx1DmaExternal {
     virtual Imx1BootstrapAccess check(uint32_t address, uint32_t size, bool write) const = 0;
     virtual void move(uint32_t address, uint32_t size, bool write, uint32_t& value) = 0;
     virtual bool clocks(uint32_t& perBeat) const = 0;
+    // A whole transfer's end at once, for the ones that can take it; false or null sends it a beat at a time.
+    // checkRange sets status to what check gives for the first beat of size bytes in [address, address + count)
+    // that isn't ok, or ok. span gives that range's bytes to read or write in place, and written records the
+    // count / size writes made through it as move records each one.
+    virtual bool checkRange(uint32_t, uint32_t, uint32_t, bool, Imx1BootstrapAccess&) const { return false; }
+    virtual uint8_t* span(uint32_t, uint32_t, bool) { return nullptr; }
+    virtual void written(uint32_t, uint32_t, uint32_t) {}
 };
 
 // Startup memory/register subset. External pin samples require an explicit input source.
@@ -664,6 +671,7 @@ class Imx1Bootstrap {
     // plans it (every beat checked, the HCLK periods until its DISR bit sets), then moves the data.
     Imx1BootstrapAccess memoryDmaPlan(unsigned number, const uint32_t* channel, uint32_t& clocks) const;
     void memoryDmaMove(unsigned number);
+    bool memoryDmaBulk(unsigned number);
     bool memoryDmaCounting() const { return memoryDma.active && sysctrl.dmaClockEnabled() && !dmaResetClocks && (dmaControl & 1); }
     void advanceMemoryDma(uint64_t hclk);
     // A counting memory-to-memory transfer whose DISR bit will raise the DMA interrupt (source 61).
