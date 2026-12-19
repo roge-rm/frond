@@ -673,6 +673,10 @@ static FORCE_INLINE void cpuPrvTakeCharge(struct ArmCpu *cpu, uint32_t &acc, uin
     }
 }
 
+static FORCE_INLINE cost::Region cpuPrvPxaRegion(const struct ArmCpu *cpu, uint32_t pa) {
+    return cost::pxaRegion(pa, cpu->model == ArmCpuModel::pxa310);
+}
+
 static FORCE_INLINE uint8_t cpuPrvCostInfo(bool c, bool b, bool x, cost::Region region) {
     return uint8_t((c ? 1 : 0) | (b ? 2 : 0) | (x ? 4 : 0) | (unsigned(region) << 4));
 }
@@ -1900,7 +1904,7 @@ static FORCE_INLINE bool cpuPrvMemOpExModel(struct ArmCpu *cpu, void *buf, uint3
         }
         costInfo = cpuPrvCostInfo(MMU_TRANSLATE_RESULT_CACHEABLE(translateResult),
                                   MMU_TRANSLATE_RESULT_BUFFERABLE(translateResult),
-                                  MMU_TRANSLATE_RESULT_XSCALE_X(translateResult), cost::pxaRegion(pa));
+                                  MMU_TRANSLATE_RESULT_XSCALE_X(translateResult), cpuPrvPxaRegion(cpu, pa));
         // Before the access, so a device read sees its own charge.
         if constexpr (!arm920 && !arm926) {
             if (cpu->costMemory) {

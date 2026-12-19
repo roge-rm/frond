@@ -341,7 +341,7 @@ int cpuJitCostPagePolicy(struct ArmCpu *cpu, uint32_t mva, bool afterAccess) {
     const MMUTranslateResult r =
         mmuTranslateInspectAccess(cpu->memorySystem.mmu, mva & ~0xfffu, cpu->privileged, false);
     if (!MMU_TRANSLATE_RESULT_OK(r)) return -1;
-    const cost::Region region = cost::pxaRegion(MMU_TRANSLATE_RESULT_PA(r));
+    const cost::Region region = cpuPrvPxaRegion(cpu, MMU_TRANSLATE_RESULT_PA(r));
     if (!cost::regionCached(region)) return -1;
     return int(cost::policyOf(cost::Core(cpu->costCore), mmu->transTablPA != MMU_DISABLED_TTP, mmu->dcOn,
                               MMU_TRANSLATE_RESULT_CACHEABLE(r), MMU_TRANSLATE_RESULT_BUFFERABLE(r),

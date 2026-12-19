@@ -188,7 +188,7 @@ static void cpuPrvPeepholeCharge(struct ArmCpu *cpu, uint32_t instr, const uint3
                 cpuPrvCostAccess(cpu, va,
                                  cpuPrvCostInfo(MMU_TRANSLATE_RESULT_CACHEABLE(r), MMU_TRANSLATE_RESULT_BUFFERABLE(r),
                                                 MMU_TRANSLATE_RESULT_XSCALE_X(r),
-                                                cost::pxaRegion(MMU_TRANSLATE_RESULT_PA(r))),
+                                                cpuPrvPxaRegion(cpu, MMU_TRANSLATE_RESULT_PA(r))),
                                  store);
             } else {
                 (void)cpu, (void)va, (void)store;
