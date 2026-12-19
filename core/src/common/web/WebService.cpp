@@ -1,8 +1,14 @@
 #include "WebService.h"
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <cstdio>
+#include <fstream>
+#include <sstream>
+#ifndef _WIN32
+#include <sys/stat.h>
+#endif
 
 namespace frondWeb {
 
@@ -10,6 +16,7 @@ namespace {
 
 std::mutex factoryMutex;
 FetcherFactory hostFactory;
+WebPagesSettings webPages;  // guarded by factoryMutex
 
 std::string Lower(std::string_view text) {
     std::string out(text);
@@ -157,6 +164,7 @@ WebReply::Failure FailureFor(FetchResponse::Error error) {
         case FetchResponse::Error::certificate: return WebReply::Failure::certificate;
         case FetchResponse::Error::cancelled: return WebReply::Failure::cancelled;
         case FetchResponse::Error::badUrl: return WebReply::Failure::badUrl;
+        case FetchResponse::Error::blocked: return WebReply::Failure::blocked;
     }
     return WebReply::Failure::network;
 }
@@ -171,6 +179,117 @@ void SetHostFetcherFactory(FetcherFactory factory) {
 std::unique_ptr<Fetcher> MakeHostFetcher() {
     std::lock_guard<std::mutex> lock(factoryMutex);
     return hostFactory ? hostFactory() : nullptr;
+}
+
+void SetWebPages(WebPagesSettings settings) {
+    std::lock_guard<std::mutex> lock(factoryMutex);
+    webPages = std::move(settings);
+}
+
+WebPagesSettings WebPages() {
+    std::lock_guard<std::mutex> lock(factoryMutex);
+    return webPages;
+}
+
+namespace {
+
+std::optional<std::array<uint8_t, 4>> ParseIpv4(std::string_view text) {
+    std::array<uint8_t, 4> out{};
+    for (int i = 0; i < 4; ++i) {
+        if (i) {
+            if (text.empty() || text[0] != '.') return std::nullopt;
+            text.remove_prefix(1);
+        }
+        unsigned value = 0;
+        const auto parsed = std::from_chars(text.data(), text.data() + text.size(), value);
+        const auto used = size_t(parsed.ptr - text.data());
+        if (parsed.ec != std::errc{} || !used || used > 3 || value > 255) return std::nullopt;
+        out[i] = uint8_t(value);
+        text.remove_prefix(used);
+    }
+    if (!text.empty()) return std::nullopt;
+    return out;
+}
+
+bool LocalIpv4(const std::array<uint8_t, 4>& a) {
+    return a[0] == 0 || a[0] == 10 || a[0] == 127 || (a[0] == 100 && (a[1] & 0xc0) == 64) ||
+           (a[0] == 169 && a[1] == 254) || (a[0] == 172 && (a[1] & 0xf0) == 16) || (a[0] == 192 && a[1] == 168) ||
+           (a[0] == 192 && a[1] == 0 && a[2] == 0) || (a[0] == 198 && (a[1] & 0xfe) == 18) || a[0] >= 224;
+}
+
+std::optional<std::array<uint8_t, 16>> ParseIpv6(std::string_view text) {
+    if (const auto zone = text.find('%'); zone != text.npos) text = text.substr(0, zone);
+    std::array<uint8_t, 16> out{};
+    std::vector<uint16_t> head, tail;
+    bool gap = false;
+    auto* group = &head;
+    size_t at = 0;
+    if (text.substr(0, 2) == "::") {
+        gap = true;
+        group = &tail;
+        at = 2;
+    }
+    while (at < text.size()) {
+        const auto colon = text.find(':', at);
+        const auto part = text.substr(at, colon == text.npos ? text.npos : colon - at);
+        if (part.find('.') != part.npos) {
+            // An IPv4 tail, as in ::ffff:10.0.0.1.
+            const auto v4 = ParseIpv4(part);
+            if (!v4 || colon != text.npos) return std::nullopt;
+            group->push_back(uint16_t((*v4)[0] << 8 | (*v4)[1]));
+            group->push_back(uint16_t((*v4)[2] << 8 | (*v4)[3]));
+            at = text.size();
+            break;
+        }
+        unsigned value = 0;
+        const auto parsed = std::from_chars(part.data(), part.data() + part.size(), value, 16);
+        if (part.empty() || part.size() > 4 || parsed.ec != std::errc{} || parsed.ptr != part.data() + part.size())
+            return std::nullopt;
+        group->push_back(uint16_t(value));
+        if (colon == text.npos) break;
+        at = colon + 1;
+        if (at < text.size() && text[at] == ':') {
+            if (gap) return std::nullopt;
+            gap = true;
+            group = &tail;
+            ++at;
+        } else if (at == text.size()) {
+            return std::nullopt;
+        }
+    }
+    const size_t groups = head.size() + tail.size();
+    if (groups > 8 || (!gap && groups != 8) || (gap && groups == 8)) return std::nullopt;
+    for (size_t i = 0; i < head.size(); ++i) out[2 * i] = uint8_t(head[i] >> 8), out[2 * i + 1] = uint8_t(head[i]);
+    for (size_t i = 0; i < tail.size(); ++i) {
+        const size_t g = 8 - tail.size() + i;
+        out[2 * g] = uint8_t(tail[i] >> 8), out[2 * g + 1] = uint8_t(tail[i]);
+    }
+    return out;
+}
+
+}  // namespace
+
+bool IsLocalAddress(std::string_view address) {
+    if (address.size() >= 2 && address.front() == '[' && address.back() == ']')
+        address = address.substr(1, address.size() - 2);
+    if (const auto v4 = ParseIpv4(address)) return LocalIpv4(*v4);
+    const auto v6 = ParseIpv6(address);
+    if (!v6) return false;
+    const auto& a = *v6;
+    const bool zeroTo10 = std::all_of(a.begin(), a.begin() + 10, [](uint8_t b) { return b == 0; });
+    // IPv4-mapped (::ffff:a.b.c.d) and the old IPv4-compatible (::a.b.c.d) forms.
+    if (zeroTo10 && ((a[10] == 0xff && a[11] == 0xff) || (a[10] == 0 && a[11] == 0)))
+        if (a[10] || a[12] || a[13] || a[14] || a[15] > 1) return LocalIpv4({a[12], a[13], a[14], a[15]});
+    if (zeroTo10 && !a[10] && !a[11] && !a[12] && !a[13] && !a[14] && a[15] <= 1) return true;  // :: and ::1
+    if ((a[0] & 0xfe) == 0xfc) return true;                // fc00::/7 unique local
+    if (a[0] == 0xfe && (a[1] & 0xc0) == 0x80) return true;  // fe80::/10 link-local
+    if (a[0] == 0xfe && (a[1] & 0xc0) == 0xc0) return true;  // fec0::/10 old site-local
+    if (a[0] == 0xff) return true;                         // multicast
+    // NAT64 (64:ff9b::/96) and 6to4 (2002::/16) carry an IPv4 address.
+    if (a[0] == 0 && a[1] == 0x64 && a[2] == 0xff && a[3] == 0x9b && std::all_of(a.begin() + 4, a.begin() + 12, [](uint8_t b) { return b == 0; }))
+        return LocalIpv4({a[12], a[13], a[14], a[15]});
+    if (a[0] == 0x20 && a[1] == 0x02) return LocalIpv4({a[2], a[3], a[4], a[5]});
+    return false;
 }
 
 std::optional<Url> Url::Parse(std::string_view text) {
@@ -324,10 +443,15 @@ void CookieJar::Store(const Url& url, std::string_view setCookie) {
         cookie.order = same->order;
         cookies.erase(same);
     }
+    ++changes;
     if (cookie.expires >= 0 && cookie.expires <= now) return;
     cookies.push_back(std::move(cookie));
     Expire();
-    const auto& added = cookies.back().domain;
+    KeepCaps(cookies.back().domain);
+}
+
+void CookieJar::KeepCaps(const std::string& domain) {
+    const auto added = domain;
     const auto oldest = [&](bool sameDomain) {
         auto pick = cookies.end();
         for (auto it = cookies.begin(); it != cookies.end(); ++it)
@@ -338,6 +462,68 @@ void CookieJar::Store(const Url& url, std::string_view setCookie) {
            maxPerDomain)
         cookies.erase(oldest(true));
     while (cookies.size() > maxCookies) cookies.erase(oldest(false));
+}
+
+// One cookie a line: domain, host-only, path, secure, expiry (seconds since 1970), name, value,
+// separated by tabs. Cookies holding a tab or line break aren't saved.
+std::string CookieJar::Save() const {
+    std::vector<const Cookie*> kept;
+    const auto now = Now();
+    for (const auto& cookie : cookies) {
+        if (cookie.expires < 0 || cookie.expires <= now) continue;
+        bool plain = true;
+        for (const auto* text : {&cookie.name, &cookie.value, &cookie.domain, &cookie.path})
+            if (text->find_first_of("\t\r\n") != std::string::npos) plain = false;
+        if (plain) kept.push_back(&cookie);
+    }
+    std::stable_sort(kept.begin(), kept.end(), [](const Cookie* a, const Cookie* b) { return a->order < b->order; });
+    std::string out = "# Frond cookies 1\n";
+    for (const auto* c : kept)
+        out += c->domain + "\t" + (c->hostOnly ? "1" : "0") + "\t" + c->path + "\t" + (c->secure ? "1" : "0") + "\t" +
+               std::to_string(c->expires) + "\t" + c->name + "\t" + c->value + "\n";
+    return out;
+}
+
+void CookieJar::Load(std::string_view text) {
+    const auto now = Now();
+    while (!text.empty()) {
+        const auto end = text.find('\n');
+        auto line = text.substr(0, end);
+        text = end == text.npos ? std::string_view{} : text.substr(end + 1);
+        if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
+        if (line.empty() || line[0] == '#' || line.size() > maxCookieSize + 512) continue;
+        std::vector<std::string_view> fields;
+        while (fields.size() < 6) {
+            const auto tab = line.find('\t');
+            if (tab == line.npos) break;
+            fields.push_back(line.substr(0, tab));
+            line.remove_prefix(tab + 1);
+        }
+        if (fields.size() != 6) continue;
+        fields.push_back(line);
+        Cookie cookie;
+        cookie.domain = Lower(fields[0]);
+        cookie.hostOnly = fields[1] == "1";
+        cookie.path = std::string(fields[2]);
+        cookie.secure = fields[3] == "1";
+        const auto parsed = std::from_chars(fields[4].data(), fields[4].data() + fields[4].size(), cookie.expires);
+        cookie.name = std::string(fields[5]);
+        cookie.value = std::string(fields[6]);
+        if (parsed.ec != std::errc{} || parsed.ptr != fields[4].data() + fields[4].size() || cookie.expires <= now ||
+            cookie.domain.empty() || cookie.name.empty() || cookie.path.empty() || cookie.path[0] != '/' ||
+            cookie.name.size() + cookie.value.size() > maxCookieSize ||
+            (fields[1] != "0" && fields[1] != "1") || (fields[3] != "0" && fields[3] != "1"))
+            continue;
+        cookies.erase(std::remove_if(cookies.begin(), cookies.end(), [&](const Cookie& c) {
+                          return c.name == cookie.name && c.domain == cookie.domain && c.path == cookie.path &&
+                                 c.hostOnly == cookie.hostOnly;
+                      }),
+                      cookies.end());
+        cookie.order = ++made;
+        cookies.push_back(std::move(cookie));
+        KeepCaps(cookies.back().domain);
+    }
+    ++changes;
 }
 
 std::string CookieJar::Header(const Url& url) const {
@@ -406,7 +592,50 @@ std::shared_ptr<WebJob> WebService::Submit(WebRequest request, std::function<voi
     return job;
 }
 
+void WebService::SetCookieFile(std::string path) { cookieFile = std::move(path); }
+
+void WebService::LoadCookies() {
+    if (cookieFile.empty()) return;
+    std::ifstream in(cookieFile, std::ios::binary);
+    if (in) {
+        std::ostringstream text;
+        text << in.rdbuf();
+        // A sane jar is far smaller; anything bigger isn't ours.
+        if (text.str().size() <= 4 * 1024 * 1024) jar.Load(text.str());
+    }
+    savedChanges = jar.Changes();
+}
+
+void WebService::SaveCookies() {
+    if (cookieFile.empty() || jar.Changes() == savedChanges) return;
+    savedChanges = jar.Changes();
+    const auto text = jar.Save();
+    if (text.find('\n') + 1 == text.size()) {
+        std::remove(cookieFile.c_str());
+        return;
+    }
+    const auto temporary = cookieFile + ".new";
+    {
+        std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
+        if (!out) return;
+#ifndef _WIN32
+        chmod(temporary.c_str(), 0600);
+#endif
+        out << text;
+        if (!out.flush()) {
+            out.close();
+            std::remove(temporary.c_str());
+            return;
+        }
+    }
+#ifdef _WIN32
+    std::remove(cookieFile.c_str());
+#endif
+    std::rename(temporary.c_str(), cookieFile.c_str());
+}
+
 void WebService::Run() {
+    LoadCookies();
     for (;;) {
         std::shared_ptr<WebJob> job;
         {
@@ -419,6 +648,7 @@ void WebService::Run() {
         }
         if (job->cancelled.load(std::memory_order_relaxed)) job->reply.failure = WebReply::Failure::cancelled;
         else Process(*job);
+        SaveCookies();
         Finish(*job);
         std::lock_guard<std::mutex> lock(mutex);
         current.reset();
@@ -469,7 +699,12 @@ void WebService::Process(WebJob& job) {
             return;
         }
         reply.url = url->Text();
-        FetchRequest fetch{method, reply.url, {}, method == "POST" ? body : std::string()};
+        if (blockLocal && (IsLocalAddress(url->host) || url->host == "localhost" ||
+                           (url->host.size() > 10 && url->host.compare(url->host.size() - 10, 10, ".localhost") == 0))) {
+            reply.failure = WebReply::Failure::blocked;
+            return;
+        }
+        FetchRequest fetch{method, reply.url, {}, method == "POST" ? body : std::string(), blockLocal};
         for (const auto& [name, value] : request.headers) {
             const auto lower = Lower(name);
             // The guest's credentials only go to the host it typed them for.

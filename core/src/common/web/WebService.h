@@ -49,7 +49,8 @@ struct Url {
 };
 
 // The machine's cookies, kept by the proxy as Handspring's was (Blazer never sees them).
-// Worker thread only. In memory for as long as the machine runs.
+// Worker thread only. Cookies with an expiry can be saved to text and loaded back; the rest last
+// as long as the machine runs.
 class CookieJar {
    public:
     using Clock = std::function<int64_t()>;  // seconds since 1970
@@ -58,8 +59,18 @@ class CookieJar {
     void Store(const Url& url, std::string_view setCookie);
     // The Cookie header value for a request to url, empty with none.
     std::string Header(const Url& url) const;
-    void Clear() { cookies.clear(); }
+    void Clear() {
+        if (!cookies.empty()) ++changes;
+        cookies.clear();
+    }
     size_t Size() const { return cookies.size(); }
+    // Counts every change, so a caller can tell when to save.
+    uint64_t Changes() const { return changes; }
+
+    // The cookies with an expiry, one per line, oldest first. Load adds them back in that order,
+    // skipping bad or expired lines and keeping the caps.
+    std::string Save() const;
+    void Load(std::string_view text);
 
     static constexpr size_t maxCookies = 300, maxPerDomain = 50, maxCookieSize = 4096;
 
@@ -72,10 +83,12 @@ class CookieJar {
     };
     int64_t Now() const;
     void Expire();
+    void KeepCaps(const std::string& domain);
 
     Clock clock;
     std::vector<Cookie> cookies;
     uint64_t made{0};
+    uint64_t changes{0};
 };
 
 struct WebRequest {
@@ -89,7 +102,7 @@ struct WebRequest {
 
 struct WebReply {
     enum class Failure { none, busy, noFetcher, badUrl, badMethod, noHost, network, timeout, tooBig, certificate,
-                         redirects, cancelled };
+                         redirects, cancelled, blocked };
     Failure failure{Failure::none};
     std::string detail;       // the fetcher's own words for a failure
     int status{0};            // the last hop's
@@ -142,6 +155,14 @@ class WebService {
     // transcode on the caller's thread.
     std::shared_ptr<WebJob> Submit(WebRequest request, std::function<void(WebReply&)> transcode = {});
 
+    // Refuse hosts on this computer or the home network: literal addresses here, every address a
+    // name resolves to in the fetcher. Checked on every redirect hop. Set before the first Submit.
+    void SetBlockLocal(bool block) { blockLocal = block; }
+
+    // The file the cookie jar lives in, loaded by the worker before its first request and written
+    // again (or removed when empty) after any request that changed it. Set before the first Submit.
+    void SetCookieFile(std::string path);
+
     // The bare content type and its charset from a Content-Type value.
     static void SplitContentType(std::string_view value, std::string& type, std::string& charset);
 
@@ -149,10 +170,15 @@ class WebService {
     void Run();
     void Process(WebJob& job);
     void Finish(WebJob& job);
+    void LoadCookies();
+    void SaveCookies();
 
     const Limits limits;
     std::unique_ptr<Fetcher> fetcher;  // worker thread only once started
     CookieJar jar;                     // worker thread only
+    std::string cookieFile;            // set before the worker starts
+    bool blockLocal{false};            // set before the worker starts
+    uint64_t savedChanges{0};          // worker thread only
 
     std::mutex mutex;  // guards queue, stopping and the worker's start
     std::condition_variable wake;
@@ -161,5 +187,21 @@ class WebService {
     bool stopping{false};
     std::thread worker;
 };
+
+// The machine's web settings, given by the runner before the machine starts.
+// on: the "Web pages" setting; off leaves the ROM untouched and gives Blazer no proxy, as a real
+// Treo with no data service. blockLocal: refuse sites on this computer or the home network.
+// cookieFile: the jar's file in the machine's folder, empty to keep cookies in memory only.
+struct WebPagesSettings {
+    bool on{true};
+    bool blockLocal{false};
+    std::string cookieFile;
+};
+void SetWebPages(WebPagesSettings settings);
+WebPagesSettings WebPages();
+
+// Loopback, private (RFC 1918, fc00::/7), link-local, CGNAT (100.64/10), unspecified, multicast and
+// other non-public IPv4 and IPv6 addresses, as text. false for names and bad text.
+bool IsLocalAddress(std::string_view address);
 
 }  // namespace frondWeb

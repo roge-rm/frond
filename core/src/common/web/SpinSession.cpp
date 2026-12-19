@@ -326,6 +326,8 @@ void SpinSession::Transcode(WebReply& reply, const BlazerProfile& profile, SpinP
         case Failure::certificate: return error("Secure page not loaded", "The site's certificate isn't valid.");
         case Failure::redirects: return error("Page not loaded", "The site redirected too many times.");
         case Failure::cancelled: return error("Page not loaded", "The request was stopped.");
+        case Failure::blocked:
+            return error("Page not loaded", "Sites on this computer and the home network are blocked in this machine's settings.");
     }
     const bool authenticate = !image && reply.status == 401 &&
         std::any_of(reply.headers.begin(), reply.headers.end(), [](const auto& h) { return h.first == "www-authenticate"; });
@@ -413,7 +415,12 @@ SpinAnswer SpinSession::Page(const SpinTarget& target, const SpinRequest& reques
             Response("text/vnd.wap.wmlc", ErrorPage("Page not loaded", "Frond doesn't look up keywords.", target.url));
         return answer;
     }
-    if (!web) web = std::make_shared<WebService>(MakeHostFetcher());
+    if (!web) {
+        const auto settings = WebPages();
+        web = std::make_shared<WebService>(MakeHostFetcher());
+        web->SetBlockLocal(settings.blockLocal);
+        web->SetCookieFile(settings.cookieFile);
+    }
     WebRequest fetch;
     fetch.method = request.method;
     fetch.url = url;

@@ -14,6 +14,7 @@
 #include "radio/CdmaModem.h"
 #include "radio/GsmModem.h"
 #include "web/SpinSession.h"
+#include "web/WebService.h"
 #include "savestate/ChunkHelper.h"
 #include "Frame.h"
 #include "savestate/Savestate.h"
@@ -87,10 +88,11 @@ class TreoGsmSerial : public EmTransportSerial {
         modem.SetTrace(std::getenv("FROND_TREO_GSM_TRACE") != nullptr);
     }
 
-    // GPRS and circuit data, with Handspring's SPIN proxy for Blazer, whose TLS host is
-    // sproxy.handspring.com on the 180, 180g and 270.
+    // GPRS and circuit data, with Handspring's SPIN proxy for Blazer when Web pages is on, whose
+    // TLS host is sproxy.handspring.com on the 180, 180g and 270.
     static std::unique_ptr<frondNet::SlirpIp> Network() {
         auto network = std::make_unique<frondNet::SlirpIp>();
+        if (!frondWeb::WebPages().on) return network;
         auto spin = std::make_shared<frondWeb::SpinSession>();
         spin->SetSecureHost("sproxy.handspring.com");
         network->SetSpinSession(std::move(spin));
@@ -156,10 +158,10 @@ class TreoCdmaSerial final : public EmTransportSerial, public EmSPISlave {
         modem.SetTrace(trace);
     }
 
-    // The 1x data link, with Handspring's SPIN proxy for Blazer.
+    // The 1x data link, with Handspring's SPIN proxy for Blazer when Web pages is on.
     static std::unique_ptr<frondNet::SlirpIp> Network() {
         auto network = std::make_unique<frondNet::SlirpIp>();
-        network->SetSpinSession(std::make_shared<frondWeb::SpinSession>());
+        if (frondWeb::WebPages().on) network->SetSpinSession(std::make_shared<frondWeb::SpinSession>());
         return network;
     }
 

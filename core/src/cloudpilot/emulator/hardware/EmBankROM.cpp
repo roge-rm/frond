@@ -30,6 +30,7 @@
 #include "savestate/SavestateLoader.h"
 #include "savestate/SavestateProbe.h"
 #include "web/SpinPki.h"
+#include "web/WebService.h"
 
 // Private function declarations
 
@@ -682,9 +683,9 @@ bool EmBankROM::LoadROM(size_t len, const uint8* buffer) {
             SeedLegacyMobitexCalibration(romImage.get(), gROMImage_Size, cardHdr.readOnlyParmsOffset);
     }
 
-    // Blazer's SPIN proxy root for Frond's own, in memory only.
+    // Blazer's SPIN proxy root for Frond's own, in memory only, with the Web pages setting on.
     if (const auto id = gSession->GetDevice().GetIDString();
-        id == "Treo300" || id == "Treo270" || id == "Treo180" || id == "Treo180g")
+        frondWeb::WebPages().on && (id == "Treo300" || id == "Treo270" || id == "Treo180" || id == "Treo180g"))
         frondWeb::SpinPki::SwapTrustAnchor(romImage.get(), gROMImage_Size);
 
     // Byteswap all the words in the ROM (if necessary). Most accesses

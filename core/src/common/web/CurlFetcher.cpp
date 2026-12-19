@@ -2,8 +2,16 @@
 
 #include <curl/curl.h>
 
+#ifndef _WIN32
+#include <netinet/in.h>
+#include <sys/socket.h>
+#endif
+
 #include <algorithm>
+#include <cstdio>
 #include <mutex>
+
+#include "WebService.h"
 
 namespace frondWeb {
 
@@ -13,7 +21,40 @@ struct Transfer {
     const FetchLimits* limits;
     FetchResponse* response;
     bool tooBig{false};
+    bool blockLocal{false};
+    bool blocked{false};
 };
+
+// The address curl is about to connect to, after DNS, as text for IsLocalAddress.
+std::string AddressText(const curl_sockaddr& address) {
+    char text[64] = {};
+    if (address.family == AF_INET) {
+        const auto* in = reinterpret_cast<const sockaddr_in*>(&address.addr);
+        const auto* b = reinterpret_cast<const unsigned char*>(&in->sin_addr);
+        std::snprintf(text, sizeof(text), "%u.%u.%u.%u", b[0], b[1], b[2], b[3]);
+    } else if (address.family == AF_INET6) {
+        const auto* in = reinterpret_cast<const sockaddr_in6*>(&address.addr);
+        const auto* b = reinterpret_cast<const unsigned char*>(&in->sin6_addr);
+        std::snprintf(text, sizeof(text), "%x:%x:%x:%x:%x:%x:%x:%x", b[0] << 8 | b[1], b[2] << 8 | b[3],
+                      b[4] << 8 | b[5], b[6] << 8 | b[7], b[8] << 8 | b[9], b[10] << 8 | b[11], b[12] << 8 | b[13],
+                      b[14] << 8 | b[15]);
+    }
+    return text;
+}
+
+// Every connection curl makes goes through here, so a name that resolves to a local address is
+// refused like a literal one. Anything not IPv4 or IPv6 is refused too.
+curl_socket_t OpenSocket(void* opaque, curlsocktype, curl_sockaddr* address) {
+    auto& transfer = *static_cast<Transfer*>(opaque);
+    if (transfer.blockLocal) {
+        const auto text = AddressText(*address);
+        if (text.empty() || IsLocalAddress(text)) {
+            transfer.blocked = true;
+            return CURL_SOCKET_BAD;
+        }
+    }
+    return socket(address->family, address->socktype, address->protocol);
+}
 
 size_t Body(char* data, size_t size, size_t count, void* opaque) {
     auto& transfer = *static_cast<Transfer*>(opaque);
@@ -83,6 +124,7 @@ FetchResponse CurlFetcher::Fetch(const FetchRequest& request, const FetchLimits&
     }
     curl_easy_reset(curl);
     Transfer transfer{&limits, &response};
+    transfer.blockLocal = request.blockLocal;
     curl_easy_setopt(curl, CURLOPT_URL, request.url.c_str());
 #if LIBCURL_VERSION_NUM >= 0x075500
     curl_easy_setopt(curl, CURLOPT_PROTOCOLS_STR, "http,https");
@@ -102,6 +144,10 @@ FetchResponse CurlFetcher::Fetch(const FetchRequest& request, const FetchLimits&
     curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
     curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, Progress);
     curl_easy_setopt(curl, CURLOPT_XFERINFODATA, &transfer);
+    curl_easy_setopt(curl, CURLOPT_OPENSOCKETFUNCTION, OpenSocket);
+    curl_easy_setopt(curl, CURLOPT_OPENSOCKETDATA, &transfer);
+    // A reused connection skips the check; it was checked when it opened, and one service never
+    // changes blockLocal.
 #ifdef _WIN32
     curl_easy_setopt(curl, CURLOPT_SSL_OPTIONS, long(CURLSSLOPT_NATIVE_CA));
 #endif
@@ -159,6 +205,7 @@ FetchResponse CurlFetcher::Fetch(const FetchRequest& request, const FetchLimits&
             response.error = FetchResponse::Error::network;
             break;
     }
+    if (result != CURLE_OK && transfer.blocked) response.error = FetchResponse::Error::blocked;
     if (result != CURLE_OK) {
         response.detail = curl_easy_strerror(result);
         response.body.clear();
