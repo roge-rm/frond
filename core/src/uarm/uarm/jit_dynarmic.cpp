@@ -6282,7 +6282,8 @@ static Level *jitPrvMakeLevel(FrondJit *j, bool privileged) {
         conf.frond_fastmem_defer_faults = true;
     }
 #endif
-    e.hinted = jitPrvCostHint && !arm925 && !e.GuardsInstructionLines() && model != ArmCpuModel::pxa310;
+    static const bool pxa310Hint = cpuPxa310CostHint();
+    e.hinted = jitPrvCostHint && !arm925 && !e.GuardsInstructionLines() && (pxa310Hint || model != ArmCpuModel::pxa310);
     // Without the hint every access comes to the callbacks; the hint's charge and block position fields
     // still serve the deadline checks.
     conf.frond_cost_hint = cpuJitCostHint(j->cpu);

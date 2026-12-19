@@ -25,6 +25,10 @@ struct ArmRam {
     // One byte per 64-byte line of buf, set while the JIT holds code translated from that
     // line. Null without the JIT. RAM regions over the same buffer share one array.
     uint8_t* codeLines;
+    // One byte per 4 KB page of codeLines, set once that page's flags were handed out (memWatchRamCode), and
+    // their count. Shared with codeLines.
+    uint8_t* codePages;
+    size_t codePageCount;
     RamCodeWritten codeWritten;
     void* codeContext;
 

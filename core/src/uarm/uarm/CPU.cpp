@@ -1921,7 +1921,10 @@ void cpuSetPid(struct ArmCpu *cpu, uint32_t pid) {
                 // PID writes run in the interpreter. Clear translated code before it runs again.
                 cpu->pxa310PidFlushPending = true;
                 // Rapid PID switches discard translations before they can be reused.
-                constexpr uint64_t retryClocks = 65536;
+                static const uint64_t retryClocks = [] {
+                    const char *v = getenv("FROND_PXA310_RETRY");  // dev knob, guest clocks
+                    return v && *v ? strtoull(v, nullptr, 10) : 65536ull;
+                }();
                 const uint64_t now = cpuCoreCycles(cpu);
                 if (cpu->pxa310LastPidClock && now - cpu->pxa310LastPidClock < retryClocks)
                     cpu->pxa310InterpretUntil = now + retryClocks;
