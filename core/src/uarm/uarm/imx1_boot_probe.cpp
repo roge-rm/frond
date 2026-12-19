@@ -5353,6 +5353,11 @@ Imx1StateInfo decodeState(const Probe& p, const uint8_t* data, size_t size, uint
         staged.board->stateMemoryDma(a);
         if (!finish(a)) return info;
     } else if (info.status != S::ok) return info;
+    // The unaligned DMA address mask, only in states saved with a SAR or DAR written unaligned.
+    if (open("UDMA", Imx1Bootstrap::unalignedDmaStateVersion, false, a)) {
+        staged.board->stateUnalignedDma(a);
+        if (!finish(a)) return info;
+    } else if (info.status != S::ok) return info;
     // The YMF768 section, in states saved with the chip on. Without it the chip starts reset and GPIO B15
     // stays at the state's level, so an older session runs as it did until the ROM next touches the chip.
     staged.ymfSection = open("YMF ", Imx1Bootstrap::ymf768StateVersion, false, a);
@@ -5526,6 +5531,11 @@ Imx1StateStatus imx1MachineSaveState(Imx1Machine* machine, std::vector<uint8_t>&
     if (p->peripherals.memoryDmaBusy()) {
         auto a = file.begin(stateFourcc("MDMA"), Imx1Bootstrap::memoryDmaStateVersion);
         p->peripherals.stateMemoryDma(a);
+        file.end();
+    }
+    if (p->peripherals.dmaUnalignedSet()) {
+        auto a = file.begin(stateFourcc("UDMA"), Imx1Bootstrap::unalignedDmaStateVersion);
+        p->peripherals.stateUnalignedDma(a);
         file.end();
     }
     if (p->peripherals.ymf768Enabled()) {

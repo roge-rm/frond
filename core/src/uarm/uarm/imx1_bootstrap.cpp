@@ -1110,6 +1110,7 @@ Imx1BootstrapAccess Imx1Bootstrap::access(uint32_t address, uint32_t size, bool 
                     dmaPcmActive = false; dmaStatus = dmaPcmCount = dmaPcmBurst = dmaPcmPhase = 0;
                     for (auto& channel : dmaChannels) for (auto& word : channel) word = 0;
                     memoryDma = {};
+                    dmaUnaligned = 0;
                 } else dmaControl = value;
             } else value = dmaControl;
             return Imx1BootstrapAccess::ok;

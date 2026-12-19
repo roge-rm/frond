@@ -102,6 +102,15 @@ class Imx1Bootstrap {
             a.Require(!(memoryDma.active & (1u << n)) ||
                       ((dmaChannels[n][3] & 9) == 1 && memoryDma.remaining[n]), "memory dma count");
     }
+    // The unaligned SAR/DAR mask: saved only while a bit is set, in a section of its own, so other states keep
+    // the BOOT layout and load with it clear.
+    static constexpr uint32_t unalignedDmaStateVersion = 1;
+    bool dmaUnalignedSet() const { return dmaUnaligned != 0; }
+    template <class A> void stateUnalignedDma(A& a) {
+        SourceChange change(*this);
+        a.Do32(dmaUnaligned);
+        a.Require(dmaUnaligned && !(dmaUnaligned & ~0x3fffffu), "unaligned dma mask");
+    }
     // Graphics memory for memory-to-memory DMA, or none. Not saved.
     void setDmaExternal(Imx1DmaExternal* external) { dmaExternal = external; }
     // Called with the physical address of each 4 KiB page a DMA transfer writes, so decoded code from it goes.
@@ -694,7 +703,7 @@ class Imx1Bootstrap {
     uint32_t dmaControl = 0, dmaMask = 0x7ff, dmaBurstTimeout = 0;
     uint32_t dmaResetClocks = 0;
     uint32_t dmaChannels[11][7] = {};
-    // Bit 2n is set while channel n's SAR was last written with low bits set, bit 2n+1 for its DAR. Not saved.
+    // Bit 2n is set while channel n's SAR was last written with low bits set, bit 2n+1 for its DAR. Saved in its own section while set (stateUnalignedDma).
     uint32_t dmaUnaligned = 0;
     uint32_t dmaStatus = 0, dmaPcmCount = 0, dmaPcmSource = 0;
     uint32_t dmaPcmBurst = 0, dmaPcmPhase = 0, dmaPcmPacked = 0;
