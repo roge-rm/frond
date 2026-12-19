@@ -82,7 +82,7 @@ class TwGfxCheck {
 
    private:
     struct Region {
-        uint32_t va, words[0x68];
+        uint32_t va, words[0x80];
         uint32_t size;
     };
     struct Call {
@@ -98,6 +98,7 @@ class TwGfxCheck {
     };
     struct Stat {
         uint64_t calls = 0, declined = 0, skipped = 0, compared = 0, foreign = 0, bad = 0, scratch = 0;
+        uint64_t lines = 0;  // sample lines written (100k per entry)
         std::map<uint32_t, uint64_t> paths, badPaths;
         double charged = 0, measured = 0;
     };
@@ -109,7 +110,6 @@ class TwGfxCheck {
     std::vector<Call> calls;
     Stat stats[twgfxhle::kEntries];
     bool verified = false, matches = false;
-    uint64_t lines = 0;
 
     static bool readFn(void* context, uint32_t va, uint32_t size, uint32_t* value) {
         auto* self = static_cast<TwGfxCheck*>(context);
@@ -167,13 +167,15 @@ class TwGfxCheck {
         if (word(a[9], M) && word(M, M) && word(M + 0x4a28 + 16, D) && word(D + 0x1dc, G)) {
             add(G, 0x3c);
             if (word(G + 4, C)) {
-                add(C, 0x190);
+                add(C, 0x1e0);  // to the line buffer's first 5 segments (C + 388)
                 if (word(C + 4, R)) add(R, 0x30);
             }
         }
         add(a[0] & ~3u, 0x68);
-        if (c.entry == twgfxhle::kBitBlt) add(a[2] & ~3u, 0x68);
-        if (c.entry != twgfxhle::kBitBlt && c.entry != twgfxhle::kFillRect) add(a[1] & ~3u, 0x18);
+        const bool blit = c.entry == twgfxhle::kBitBlt || c.entry == twgfxhle::kTransparentBlt ||
+                          c.entry == twgfxhle::kBlendBlt;
+        if (blit) add(a[2] & ~3u, 0x68);
+        if (!blit && c.entry != twgfxhle::kFillRect) add(a[1] & ~3u, 0x18);
     }
 
     void finish(Call& c, const uint32_t* r) {
@@ -249,11 +251,14 @@ class TwGfxCheck {
                              c.result.path, c.ret, c.r[0], c.r[1], c.r[2], c.r[3], why.c_str());
             return;
         }
-        if (lines < 400000) {
-            lines++;
-            std::fprintf(out, "sample %s path=%04x pairs=%u singles=%u words=%u cycles=%llu wait=%llu charge=%.0f\n",
+        if (s.lines < 100000) {
+            s.lines++;
+            std::fprintf(out,
+                         "sample %s path=%04x pairs=%u singles=%u words=%u cycles=%llu wait=%llu charge=%.0f loops=%u "
+                         "steps=%u\n",
                          twgfxhle::kEntryName[c.entry], c.result.path, c.result.pairs, c.result.singles,
-                         c.result.ringWords, (unsigned long long) cycles, (unsigned long long) c.wait, charge);
+                         c.result.ringWords, (unsigned long long) cycles, (unsigned long long) c.wait, charge,
+                         c.result.loops, c.result.steps);
         }
     }
 
