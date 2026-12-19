@@ -3113,13 +3113,13 @@ int EmRegsVZ::GetPort(emuptr address) {
     return 0;
 }
 
-void EmRegsVZ::RequestSpi1Receive(uint16 word) {
-    constexpr uint16 enabledMasterAutomatic = 0x1600, exchange = 0x0100;
-    const uint16 control = READ_REGISTER(spiCont1);
-    if ((control & enabledMasterAutomatic) != enabledMasterAutomatic ||
-        spi1TransferInProgress || spi1TxFifo.Size() || spi1RxFifo.Size()) return;
-    for (unsigned i = 0; i < 8; ++i) spi1TxFifo.Push(word);
-    WRITE_REGISTER(spiCont1, control | exchange);
+bool EmRegsVZ::Spi1Waiting() {
+    return !spi1TransferInProgress && spi1TxFifo.Size() &&
+           (READ_REGISTER(spiCont1) & 0x0700) == 0x0700;
+}
+
+void EmRegsVZ::ResumeSpi1() {
+    if (!Spi1Waiting()) return;
     spi1Countdown = 0;
     Spi1TransmitWord();
 }
@@ -3137,17 +3137,23 @@ void EmRegsVZ::Spi1TransmitWord() {
              << flush;
 #endif
 
-        if (Spi1ReceivesWord(READ_REGISTER(spiCont1), dataOut, dataIn)) {
-            if (spi1RxFifo.Size() == 0) {
-                uint16 spiIntCS = READ_REGISTER(spiIntCS);
-                WRITE_REGISTER(spiIntCS, spiIntCS | 0x0040);
-            }
-            spi1RxFifo.Push(dataIn);
+        if (spi1RxFifo.Size() == 0) {
+            uint16 spiIntCS = READ_REGISTER(spiIntCS);
+            WRITE_REGISTER(spiIntCS, spiIntCS | 0x0040);
         }
+        spi1RxFifo.Push(dataIn);
         Spi1UpdateInterrupts();
     }
 
     const bool transferWasInProgress = spi1TransferInProgress;
+    const uint16 control = READ_REGISTER(spiCont1);
+    if (spi1TxFifo.Size() && (control & 0x1800) == 0x1000 &&
+        !Spi1SlaveReady(control, spi1TxFifo.Peek())) {
+        // Waiting for SPI_RDY: the burst stays open with XCH set and the word stays queued.
+        spi1TransferInProgress = false;
+        if (transferWasInProgress) Spi1DeassertSlaveSelect();
+        return;
+    }
     spi1TransferInProgress = spi1TxFifo.Size() > 0;
 
     if (!transferWasInProgress && spi1TransferInProgress) Spi1AssertSlaveSelect();
@@ -3408,6 +3414,9 @@ void EmRegsVZ::spiCont1Write(emuptr address, int size, uint32 value) {
     if (value & ~valueOld & 0x0100) {
         spi1Countdown = 0;
         Spi1TransmitWord();
+    } else if (value & 0x0100) {
+        // Clearing DRCTL releases a burst that waits for SPI_RDY.
+        ResumeSpi1();
     }
 
     if (~value & valueOld & 0x0100) {

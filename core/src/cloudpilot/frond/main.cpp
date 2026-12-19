@@ -2020,6 +2020,7 @@ class Runner {
     // the built-in module's radio is on.
     string NetworkState() const {
         if (const auto* board = TungstenW()) return board->PacketDataConnected() ? "wireless" : "disabled";
+        if (const auto* phone = TreoPhone(); phone && phone->PacketDataConnected()) return "wireless";
         if(profile->capabilities.builtInWifi) return moduleOn ? "wireless" : "disabled";
         return usbPort=="wifi" ? "wireless" : "disabled";
     }
@@ -2911,6 +2912,8 @@ class Runner {
             cout << "backlight: " << (gSession->IsPowerOn() && EmHAL::GetLCDBacklightOn() ? "on" : "off") << endl;
         } else if (command == "speed-state") {
             cout << "speed: " << SpeedState() << endl;
+        } else if (command == "network-state") {
+            cout << "network: " << NetworkState() << endl;
         } else if (command == "battery" || command == "battery-state") {
             string spec;
             getline(words, spec);

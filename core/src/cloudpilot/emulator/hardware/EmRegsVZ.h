@@ -92,7 +92,9 @@ class EmRegsVZ : public EmRegs, public EmHALHandler {
     virtual uint16 ButtonToBits(ButtonEvent::Button btn);
     virtual EmSPISlave* GetSPI2Slave(void);
     virtual EmSPISlave* GetSPI1Slave(void);
-    virtual bool Spi1ReceivesWord(uint16, uint16, uint16) { return true; }
+    // SPI_RDY: with DRCTL level-triggered, the next word waits in the TX FIFO until the slave
+    // is ready for it.
+    virtual bool Spi1SlaveReady(uint16 control, uint16 word) { return true; }
     // Visor and Treo boards: UART2 TX read clear, PDPOL on the keyboard IRQ, timer 1 capture
     // IRQ and SPI1 IRQ update on spiIntCS writes. Other VZ boards keep Cloudpilot's behaviour.
     virtual bool HandspringBoard() const { return false; }
@@ -111,7 +113,8 @@ class EmRegsVZ : public EmRegs, public EmHALHandler {
     void UpdateIRQ2(uint8 oldBit);
     void UpdateIRQ3(uint8 oldBit);
     void CaptureTimer1(bool rising);
-    void RequestSpi1Receive(uint16 word);
+    bool Spi1Waiting();
+    void ResumeSpi1();
     bool IRQ3Settled(uint8 pin);
 
     void UARTStateChanged(Bool sendTxData, int uartNum);

@@ -29,6 +29,8 @@ class EmRegsVZTreo : public EMPalmVZWithSD<EmRegsVZ> {
     bool LidOpen() const { return lidOpen; }
     // The radio's analogue call path, outside the DragonBall: true while a voice call is up.
     bool CallVoiceActive() const;
+    // The Treo 300's 1x packet data link is up through PPP.
+    bool PacketDataConnected() const;
     // One 8 kHz sample each way: mic goes up the radio's uplink, the downlink sample comes back.
     int16 ExchangeCallVoice(int16 mic);
     bool KeyboardLight();
@@ -54,7 +56,7 @@ class EmRegsVZTreo : public EMPalmVZWithSD<EmRegsVZ> {
 
    protected:
     EmSPISlave* GetSPI1Slave() override;
-    bool Spi1ReceivesWord(uint16 control, uint16 tx, uint16 rx) override;
+    bool Spi1SlaveReady(uint16 control, uint16 word) override;
     EmSPISlave* GetSPI2Slave() override;
     bool SupportsImageInSlot(EmHAL::Slot slot, uint32 blocksTotal) override;
     uint8 GetKeyBits() override;

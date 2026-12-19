@@ -1,6 +1,7 @@
 #include "CdmaModem.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <utility>
 
@@ -36,6 +37,7 @@ CdmaModem::CdmaModem(std::unique_ptr<frondNet::IpNetwork> network, Protocol prot
     if (this->network)
         ppp = std::make_unique<frondModem::PppServer>(*this->network,
             frondModem::PppServer::Options{.loginPrompt = false});
+    if (protocol == Protocol::treo300) Treo300FactoryProfiles();
 }
 
 CdmaModem::~CdmaModem() = default;
@@ -50,7 +52,7 @@ void CdmaModem::SetPower(bool enabled, uint64_t) {
     treo300Provisioning = false;
     treo300ProfileQueries = 0;
     treo300CallResult = 0;
-    treo300CallAt = 0;
+    treo300CallAt = treo300ConnectAt = 0;
     voiceEcho.clear();
     echoing = false;
     out.clear();
@@ -89,6 +91,12 @@ int CdmaModem::ReadData() {
 
 void CdmaModem::ReceiveData(uint8_t byte, uint64_t now) {
     if (!powered || IoPaused()) return;
+    if (treo300ConnectAt) {
+        // Any character while the call is being set up abandons the dial.
+        treo300ConnectAt = 0;
+        Text("\r\nNO CARRIER\r\n");
+        return;
+    }
     if (dataActive) ppp->FromModem(&byte, 1, now);
     else AtByte(byte, now);
 }
@@ -125,6 +133,10 @@ void CdmaModem::Service(uint64_t now) {
         treo300CallAt = 0;
         if (treo300CallResult == 2) treo300CallResult = 0;
     }
+    if (treo300ConnectAt && now >= treo300ConnectAt) {
+        treo300ConnectAt = 0;
+        ConnectData(now);
+    }
     if (!dataActive) return;
     if (now >= nextNetworkPoll) {
         ppp->Service(now);
@@ -136,6 +148,35 @@ void CdmaModem::Service(uint64_t now) {
     if (!ppp->Carrier(now)) DisconnectData();
 }
 
+std::optional<std::string> CdmaModem::DialString(const std::string& line) {
+    // Walks the commands of one AT line; D takes the rest of the line as its number.
+    std::string text;
+    for (char c : line.substr(2))
+        if (c != ' ') text.push_back(c);
+    size_t i = 0;
+    while (i < text.size()) {
+        const char c = text[i++];
+        if (c == 'D') {
+            auto number = text.substr(i);
+            if (!number.empty() && (number[0] == 'T' || number[0] == 'P')) number.erase(0, 1);
+            if (!number.empty() && number.back() == ';') number.pop_back();
+            return number;
+        }
+        if (c == '$' || c == '+') {
+            while (i < text.size() && text[i] != ';') ++i;
+            if (i < text.size()) ++i;
+            continue;
+        }
+        if (c == '&' && i < text.size()) ++i;
+        if (c == 'S') {
+            while (i < text.size() && std::isdigit(static_cast<unsigned char>(text[i]))) ++i;
+            if (i < text.size() && (text[i] == '=' || text[i] == '?')) ++i;
+        }
+        while (i < text.size() && std::isdigit(static_cast<unsigned char>(text[i]))) ++i;
+    }
+    return std::nullopt;
+}
+
 void CdmaModem::AtByte(uint8_t byte, uint64_t now) {
     if (byte != '\r') {
         if (byte >= 32 && byte <= 126 && line.size() < maxLine)
@@ -144,18 +185,11 @@ void CdmaModem::AtByte(uint8_t byte, uint64_t now) {
     }
     if (line.size() >= 2 && line.compare(0, 2, "AT") == 0) {
         if (trace) std::fprintf(stderr, "Treo CDMA AT %s\n", line.c_str());
-        if (line == "ATD#777" || line == "ATDT#777" || line == "ATDP#777") {
-            if (online && ppp) {
-                dataActive = true;
-                DataStatus(1);
-                Text("\r\nCONNECT\r\n");
-                ppp->Answer(now);
-                nextNetworkPoll = now;
-                DataStatus(3);
-            } else {
-                Text("\r\nNO CARRIER\r\n");
-            }
-        } else if (line.compare(0, 3, "ATD") == 0) {
+        const auto dial = DialString(line);
+        if (dial == "#777") {
+            if (protocol == Protocol::treo300 && online && ppp) treo300ConnectAt = now + treo300CallSetup;
+            else ConnectData(now);
+        } else if (dial) {
             Text("\r\nNO CARRIER\r\n");
         } else {
             Text("\r\nOK\r\n");
@@ -164,7 +198,25 @@ void CdmaModem::AtByte(uint8_t byte, uint64_t now) {
     line.clear();
 }
 
+bool CdmaModem::PacketDataUp() const {
+    return dataActive && ppp && ppp->IpcpOpen();
+}
+
+void CdmaModem::ConnectData(uint64_t now) {
+    if (!online || !ppp) {
+        Text("\r\nNO CARRIER\r\n");
+        return;
+    }
+    dataActive = true;
+    DataStatus(1);
+    Text("\r\nCONNECT\r\n");
+    ppp->Answer(now);
+    nextNetworkPoll = now;
+    DataStatus(3);
+}
+
 void CdmaModem::Text(std::string_view text) {
+    if (trace) std::fprintf(stderr, "Treo CDMA reply %.*s\n", int(text.size() - 4), text.data() + 2);
     if (dataOut.size() + text.size() <= maxOutput)
         dataOut.insert(dataOut.end(), text.begin(), text.end());
 }
@@ -281,14 +333,12 @@ void CdmaModem::Treo300Command(const uint8_t* bytes, size_t size, uint64_t now) 
         // The service event reports the radio mode, registration and the serving system.
         const uint8_t service[14]{1, 3, uint8_t(online), 0, 0, 0, 0, 0, 1, 0};
         Treo300Event(0x0101, 0x0f, service, sizeof(service));
-    } else if (group == 0x0703 && command == 3 && size == 6) {
-        if (treo300ProfileQueries < 2) ++treo300ProfileQueries;
-        // The 1x profile list has fixed 15-byte names after its status bytes.
-        uint8_t profiles[184]{};
-        constexpr std::string_view provisioning = "Provisioning", packetData = "Frond 1x";
-        std::copy(provisioning.begin(), provisioning.end(), profiles + 13);
-        std::copy(packetData.begin(), packetData.end(), profiles + 28);
-        Treo300Send(bytes[1], bytes[2], 0x0704, command, profiles, sizeof(profiles));
+        // The 1x status event carries the base station's protocol revision; NetMaster only
+        // dials packet data when it is above 3 (IS-2000 is 6).
+        const uint8_t oneX[3]{uint8_t(online ? 6 : 0), 0, 0};
+        Treo300Event(0x0701, 0, oneX, sizeof(oneX));
+    } else if (group == 0x0703) {
+        Treo300ProfileCommand(bytes, size);
     } else if (group == 0x0202 && command == 0 && size == 52 && online && bytes[6] <= 32) {
         constexpr std::string_view testLine = "2025550101";
         const bool testCall = bytes[6] == testLine.size() &&
@@ -321,6 +371,151 @@ void CdmaModem::Treo300Command(const uint8_t* bytes, size_t size, uint64_t now) 
         }
         const uint8_t accepted[]{command, 0};
         Treo300Event(0x0901, 0xf0, accepted, sizeof(accepted));
+    }
+}
+
+namespace {
+// Offsets in a stored Treo 300 profile, which follows the radio's profile read reply.
+constexpr size_t profileName = 0, profileNaiLength = 16, profileNai = 17, profilePasswordSet = 90,
+                 profilePasswordLength = 91, profilePassword = 92, profileService = 155,
+                 profileServiceLength = 154, profileDialLength = 177, profileDial = 178,
+                 nameSize = 15, naiSize = 72, passwordSize = 16, serviceSize = 22, dialSize = 15;
+
+void PutText(uint8_t* bytes, size_t lengthAt, size_t at, size_t limit, std::string_view text) {
+    const auto size = std::min(text.size(), limit);
+    bytes[lengthAt] = size;
+    std::fill(bytes + at, bytes + at + limit, 0);
+    std::copy(text.begin(), text.begin() + size, bytes + at);
+}
+}
+
+void CdmaModem::Treo300FactoryProfiles() {
+    for (auto& profile : treo300Profiles) profile.fill(0);
+    treo300ProfileValid.fill(false);
+    treo300ProfileLocked.fill(false);
+    // Profile 0 reaches the carrier's provisioning server; profile 1 is the ordinary 1x data
+    // account. The network takes any NAI and password.
+    auto add = [this](size_t index, std::string_view name, std::string_view nai) {
+        auto* profile = treo300Profiles[index].data();
+        std::copy(name.begin(), name.begin() + std::min(name.size(), nameSize), profile + profileName);
+        PutText(profile, profileNaiLength, profileNai, naiSize, nai);
+        PutText(profile, profileServiceLength, profileService, serviceSize, name);
+        PutText(profile, profileDialLength, profileDial, dialSize, "#777");
+        treo300ProfileValid[index] = treo300ProfileLocked[index] = true;
+    };
+    add(0, "Provisioning", "provisioning@frond.invalid");
+    add(1, "Sprint PCS", "2025550100@frond.invalid");
+    treo300ActiveProfile = 1;
+}
+
+void CdmaModem::Treo300ProfileReply(uint8_t token, uint8_t sequence, uint8_t command,
+                                    uint8_t status, uint8_t index) {
+    uint8_t reply[2 + treo300ProfileSize]{status, index};
+    if (index < treo300ProfileCount)
+        std::copy(treo300Profiles[index].begin(), treo300Profiles[index].end(), reply + 2);
+    Treo300Send(token, sequence, 0x0704, command, reply, sizeof(reply));
+}
+
+void CdmaModem::Treo300ProfileCommand(const uint8_t* bytes, size_t size) {
+    const uint8_t token = bytes[1], sequence = bytes[2], command = bytes[5];
+    const uint8_t* data = bytes + 6;
+    const size_t length = size - 6;
+    // Replies carry a status byte first; zero is success, the stock library treats others as
+    // radio errors.
+    constexpr uint8_t ok = 0, failed = 1;
+    auto status = [&](uint8_t value) {
+        const uint8_t reply[1]{value};
+        Treo300Send(token, sequence, 0x0704, command, reply, sizeof(reply));
+    };
+    switch (command) {
+        case 3: {
+            if (length) return;
+            if (treo300ProfileQueries < 2) ++treo300ProfileQueries;
+            // Validity per profile, then whether one is active and its index, then the names.
+            uint8_t list[13 + treo300ProfileCount * nameSize + 6]{};
+            for (size_t i = 0; i < treo300ProfileCount; ++i) {
+                list[i] = treo300ProfileValid[i];
+                if (treo300ProfileValid[i])
+                    std::copy_n(treo300Profiles[i].begin() + profileName, nameSize, list + 13 + i * nameSize);
+            }
+            list[11] = treo300ActiveProfile < treo300ProfileCount && treo300ProfileValid[treo300ActiveProfile];
+            list[12] = treo300ActiveProfile;
+            Treo300Send(token, sequence, 0x0704, command, list, sizeof(list));
+            break;
+        }
+        case 2:
+            if (length != 1) return;
+            if (data[0] >= treo300ProfileCount || !treo300ProfileValid[data[0]])
+                Treo300ProfileReply(token, sequence, command, failed, data[0]);
+            else
+                Treo300ProfileReply(token, sequence, command, ok, data[0]);
+            break;
+        case 0:
+        case 1: {
+            // Write or copy: the request holds the profile without its name.
+            if (length < 96 || data[0] >= treo300ProfileCount) {
+                Treo300ProfileReply(token, sequence, command, failed, 0xff);
+                return;
+            }
+            const uint8_t index = data[0];
+            auto& profile = treo300Profiles[index];
+            if (!treo300ProfileValid[index]) {
+                profile.fill(0);
+                constexpr std::string_view name = "Temporary";
+                std::copy(name.begin(), name.end(), profile.begin() + profileName);
+            }
+            profile[15] = data[1];
+            PutText(profile.data(), profileNaiLength, profileNai, naiSize,
+                    std::string_view(reinterpret_cast<const char*>(data + 3), std::min<size_t>(data[2], naiSize)));
+            if (command == 0 && length >= 199) {
+                profile[89] = data[75];
+                profile[profilePasswordSet] = data[76];
+                PutText(profile.data(), profilePasswordLength, profilePassword, passwordSize,
+                        std::string_view(reinterpret_cast<const char*>(data + 78), std::min<size_t>(data[77], passwordSize)));
+                if (data[148])
+                    PutText(profile.data(), profileServiceLength, profileService, serviceSize,
+                            std::string_view(reinterpret_cast<const char*>(data + 149), std::min<size_t>(data[148], serviceSize)));
+            }
+            treo300ProfileValid[index] = true;
+            Treo300ProfileReply(token, sequence, command, ok, index);
+            break;
+        }
+        case 4:
+            if (length != 1) return;
+            if (data[0] < treo300ProfileCount && treo300ProfileValid[data[0]] && !treo300ProfileLocked[data[0]]) {
+                treo300ProfileValid[data[0]] = false;
+                treo300Profiles[data[0]].fill(0);
+                status(ok);
+            } else {
+                status(failed);
+            }
+            break;
+        case 5:
+        case 6:
+        case 7: {
+            // Replace the NAI, password or service name: index, length, then a fixed-size field.
+            const size_t limit = command == 5 ? naiSize : command == 6 ? passwordSize : serviceSize;
+            if (length != 2 + limit) return;
+            if (data[0] >= treo300ProfileCount || !treo300ProfileValid[data[0]]) {
+                status(failed);
+                return;
+            }
+            const std::string_view text(reinterpret_cast<const char*>(data + 2), std::min<size_t>(data[1], limit));
+            auto* profile = treo300Profiles[data[0]].data();
+            if (command == 5) PutText(profile, profileNaiLength, profileNai, naiSize, text);
+            if (command == 6) {
+                PutText(profile, profilePasswordLength, profilePassword, passwordSize, text);
+                profile[profilePasswordSet] = !text.empty();
+            }
+            if (command == 7) PutText(profile, profileServiceLength, profileService, serviceSize, text);
+            status(ok);
+            break;
+        }
+        case 8:
+            // Lock or unlock: index and a six-digit lock code; any code opens it.
+            if (length != 7) return;
+            status(data[0] < treo300ProfileCount && treo300ProfileValid[data[0]] ? ok : failed);
+            break;
     }
 }
 

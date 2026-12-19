@@ -306,7 +306,7 @@ void EmRegsVZTreo::ServiceTreo300() {
     const auto now = RadioTime();
     const auto callEvent = cdma->modem.NextCallEvent();
     if (callEvent && now >= callEvent) cdma->modem.Service(now);
-    if (cdma->ControlReady(now)) RequestSpi1Receive(0x8600);
+    if (cdma->ControlReady(now)) ResumeSpi1();
     const bool hostDriving = READ_REGISTER(portBDir) & 0x40;
     if (hostDriving && !(READ_REGISTER(portBData) & 0x40)) {
         gauge->HostDrive(false, RadioTime());
@@ -340,7 +340,7 @@ void EmRegsVZTreo::SaveRadio(T& state) {
     if (cdma) {
         auto* chunk = state.GetChunk(ChunkType::regsTreoCdma);
         if (!chunk) return;
-        chunk->Put32(6);
+        chunk->Put32(7);
         SaveChunkHelper helper(*chunk);
         helper.DoBool(lidOpen).Do16(cdma->bridgeConfig).Do64(cdma->nextControlByte);
         cdma->modem.SettingsState(helper, true);
@@ -349,6 +349,7 @@ void EmRegsVZTreo::SaveRadio(T& state) {
         cdma->modem.Treo300State(helper);
         cdma->modem.Treo300CallState(helper);
         cdma->modem.Treo300ProfileState(helper, true);
+        cdma->modem.Treo300DataState(helper, true);
         return;
     }
     if (!radio) return;
@@ -376,7 +377,7 @@ void EmRegsVZTreo::Load(SavestateLoader<ChunkType>& state) {
     if (cdma) {
         auto* chunk = state.GetChunk(ChunkType::regsTreoCdma);
         const auto version = chunk ? chunk->Get32() : 0;
-        if (version < 1 || version == 3 || version > 6) {
+        if (version < 1 || version == 3 || version > 7) {
             state.NotifyError();
             return;
         }
@@ -389,6 +390,7 @@ void EmRegsVZTreo::Load(SavestateLoader<ChunkType>& state) {
             (version >= 4 && !cdma->modem.Treo300State(helper)) ||
             (version >= 5 && !cdma->modem.Treo300CallState(helper)) ||
             !cdma->modem.Treo300ProfileState(helper, version >= 6) ||
+            !cdma->modem.Treo300DataState(helper, version >= 7) ||
             chunk->HasError() || !chunk->IsAtEnd()) {
             state.NotifyError();
             return;
@@ -629,6 +631,10 @@ bool EmRegsVZTreo::SetLidOpen(bool open) {
     return true;
 }
 
+bool EmRegsVZTreo::PacketDataConnected() const {
+    return cdma && cdma->modem.PacketDataUp();
+}
+
 bool EmRegsVZTreo::CallVoiceActive() const {
     return (radio && radio->modem.VoiceActive()) || (cdma && cdma->modem.VoiceActive());
 }
@@ -670,12 +676,10 @@ bool EmRegsVZTreo::SupportsImageInSlot(EmHAL::Slot slot, uint32 blocksTotal) {
     return model == Model::treo90 && EMPalmVZWithSD<EmRegsVZ>::SupportsImageInSlot(slot, blocksTotal);
 }
 
-bool EmRegsVZTreo::Spi1ReceivesWord(uint16 control, uint16 tx, uint16 rx) {
-    if (!cdma || !cdma->modem.Treo300ControlReady() ||
-        !(control & 0x1000) || tx != 0x8600 || (rx & 0x8000) ||
-        cdma->modem.BytesPending()) return true;
-    // Idle modem polling yields to the data UART and the battery pulse train.
-    return !gauge->Busy(RadioTime()) && !(READ_REGISTER(u2Control) & hwrVZ328UControlUARTEnable);
+bool EmRegsVZTreo::Spi1SlaveReady(uint16 control, uint16 word) {
+    // The bridge raises SPI_RDY for a read word only once it has a modem byte to return.
+    if (!cdma || (word & 0xc600) != 0x8600) return true;
+    return cdma->ControlReady(RadioTime());
 }
 
 EmSPISlave* EmRegsVZTreo::GetSPI1Slave() {

@@ -1262,6 +1262,8 @@ The Psion Revo family is the Revo, Revo Plus and 618c. The Psion 5mx family is t
 
 The Handsprings use the Exact engine. The Treo 90 takes [SD or MMC](#zodiac-and-68k-palm-cards). The Treo 180g has a Graffiti area, and the other Treos have a keyboard strip. On the GSM Treos, call or text **202-555-0102** from the stock apps. Frond’s simulated test line answers the call or sends back a confirmation text. The CDMA Treo 300 can make a simulated outgoing call and run virtual IOTA activation. On the 180, 180g, 270 and 300, **Display → Open lid** or **Close lid** moves the flip lid, and the 270's keyboard lights up with its backlight. Call audio isn't emulated yet. For the Visor's Springboard slot see [Visor Springboard modules](#visor-springboard-modules).
 
+For 1x data on the Treo 300, hold **Power** for about three seconds to turn wireless on. The phone comes already activated on Frond's virtual Sprint network, so it goes straight back to the Launcher. Open **Prefs → Network**, keep the **Sprint PCS** service and tap **Connect**. It dials `#777` and signs on, and **Disconnect** ends the call. Network apps then reach the internet, and services listening on the host loopback address as `10.0.2.2`. The stock Blazer browser can't load pages yet, as it only fetches through Handspring's own proxy server, which no longer exists.
+
 #### Pilot and PalmPilot
 
 Choose **Pilot 1000** for 128 KiB of RAM or **Pilot 5000** for 512 KiB. Both use the same Palm OS 1.0 ROM. The PalmPilot Personal has 512 KiB and the Professional has 1 MiB. Each uses its own Palm OS 2.0 ROM.

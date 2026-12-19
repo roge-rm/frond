@@ -15,6 +15,7 @@ class Fifo {
     void Push(T value);
 
     T Pop();
+    T Peek() const { return size ? buffer[start] : T(); }
 
     uint32 Size() const;
     uint32 Free() const;
