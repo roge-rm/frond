@@ -5319,7 +5319,8 @@ struct Env final : public A32::UserCallbacks {
         r[15] = pc;
         Journal<TwGfxReader> j(TwGfxReader{this});
         Result o;
-        const bool ran = Run(entry, r.data(), j, o);
+        // A path no sample measured has no charge: the guest runs it.
+        const bool ran = Run(entry, r.data(), j, o) && twgfxcharge::Fitted(entry, o);
         if (!ran) {
             h.declined[entry]++;
             return TwGfxDecline(pc);
@@ -5374,7 +5375,8 @@ struct Env final : public A32::UserCallbacks {
         }
         Live();
         const int64_t before = live.ticks ? *live.ticks : 0;
-        const uint64_t clocks = uint64_t(twgfxcharge::Cycles(entry, o) + 0.5);
+        const double cycles = twgfxcharge::Cycles(entry, o);  // a fit can go below 0 on a rare path
+        const uint64_t clocks = cycles > 0 ? uint64_t(cycles + 0.5) : 0;
         h.charged += double(clocks);
         if (live.ticks && clocks) *live.ticks -= int64_t((clocks << model.shift) | 1);
         // The chip stores: ring words, then the producer write. Ring words past the producer are free words the

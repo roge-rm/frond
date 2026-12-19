@@ -223,6 +223,7 @@ enum : uint32_t {
     pFormatError = 1u << 12,  // 200af860 or 200af6d4 refused the surface format
     pClipAll = 1u << 13,      // SetClip with no rect (the whole surface)
     pAlpha = pFillColour,     // BlendBlt: the context's alpha changed (2009c1a0)
+    pTail = 1u << 14,         // AsyncBlt went on to BitBlt's code (charged as BitBlt plus the hop)
     kExit = 1u << 15,         // an early return; the low bits number it
 };
 
@@ -237,6 +238,10 @@ struct Result {
 namespace detail {
 
 constexpr uint32_t kSurfaceMagic = 0xff051962, kContextMagic = 0xff072959;
+
+// Guest adds and subtracts: 32-bit wrap, then read as signed, as the driver's add and sub do.
+inline int32_t Add(int32_t a, int32_t b) { return int32_t(uint32_t(a) + uint32_t(b)); }
+inline int32_t Sub(int32_t a, int32_t b) { return int32_t(uint32_t(a) - uint32_t(b)); }
 constexpr uint32_t kGlobals = 0x4a28;      // the driver data's offset from the module globals
 constexpr uint32_t kRegTable = 0x200d53c4;  // the flush's register numbers (ROM)
 constexpr uint32_t kSubmitPc = 0x200a9ed4;  // the copy core's producer write
@@ -590,8 +595,8 @@ inline bool CoreClip(H& h, uint32_t C, const int32_t* dest, const int32_t* sourc
     out[1] = clip[1] > dest[1] ? clip[1] : dest[1];
     out[3] = clip[3] < dest[3] ? clip[3] : dest[3];
     if (out[1] >= out[3]) return false;
-    pt[0] = out[0] - dest[0] + source[0];
-    pt[1] = out[1] - dest[1] + source[1];
+    pt[0] = Add(Sub(out[0], dest[0]), source[0]);
+    pt[1] = Add(Sub(out[1], dest[1]), source[1]);
     return true;
 }
 
@@ -668,7 +673,7 @@ inline void Copy(H& h, uint32_t C, const int32_t* dest, const int32_t* source) {
     ptr += 4;
     h.w32(ptr, (uint32_t(out[1]) & 0xffff) | uint32_t(out[0]) << 16);
     ptr += 4;
-    h.w32(ptr, (uint32_t(out[3] - out[1]) & 0xffff) | uint32_t(out[2] - out[0]) << 16);
+    h.w32(ptr, ((uint32_t(out[3]) - uint32_t(out[1])) & 0xffff) | (uint32_t(out[2]) - uint32_t(out[0])) << 16);
     ptr += 4;
     RingClose(h, C, ptr, start, kSubmitPc);
 }
@@ -705,7 +710,7 @@ inline void KeyCopy(H& h, uint32_t C, const int32_t* dest, const int32_t* source
                                0,
                                (uint32_t(p[1]) & 0xffff) | uint32_t(p[0]) << 16,
                                (uint32_t(out[1]) & 0xffff) | uint32_t(out[0]) << 16,
-                               (uint32_t(out[3] - out[1]) & 0xffff) | uint32_t(out[2] - out[0]) << 16};
+                               ((uint32_t(out[3]) - uint32_t(out[1])) & 0xffff) | (uint32_t(out[2]) - uint32_t(out[0])) << 16};
     for (uint32_t w : words) {
         h.w32(ptr, w);
         ptr += 4;
@@ -763,8 +768,8 @@ inline void Blend(H& h, uint32_t C, const int32_t* dest, const int32_t* source) 
                                    h.r32(C + 100),
                                    h.r32(C + 96),
                                    0x40210c20,
-                                   uint32_t(out[2] - out[0]),
-                                   uint32_t(out[3] - out[1]),
+                                   (uint32_t(out[2]) - uint32_t(out[0])),
+                                   (uint32_t(out[3]) - uint32_t(out[1])),
                                    0x416,
                                    (uint32_t(p[1]) & 0xffff) | uint32_t(p[0]) << 16};
         for (uint32_t w : words) {
@@ -774,7 +779,7 @@ inline void Blend(H& h, uint32_t C, const int32_t* dest, const int32_t* source) 
     }
     h.w32(ptr, 0xc0011a00);
     h.w32(ptr + 4, (uint32_t(out[1]) & 0xffff) | uint32_t(out[0]) << 16);
-    h.w32(ptr + 8, (uint32_t(out[3] - out[1]) & 0xffff) | uint32_t(out[2] - out[0]) << 16);
+    h.w32(ptr + 8, ((uint32_t(out[3]) - uint32_t(out[1])) & 0xffff) | (uint32_t(out[2]) - uint32_t(out[0])) << 16);
     ptr += 12;
     RingClose(h, C, ptr, start, kBlendSubmitPc);
     if (!h.ok) return;
@@ -853,10 +858,10 @@ inline bool ClipSegment(H& h, uint32_t va, const int32_t* r) {
         int32_t x, y;
         if (c & 12) {
             y = c & 4 ? r[1] : r[3];
-            x = Div(int32_t(uint32_t(dx) * uint32_t(y - y0)), dy) + x0;
+            x = Add(Div(int32_t(uint32_t(dx) * (uint32_t(y) - uint32_t(y0))), dy), x0);
         } else {
             x = c & 2 ? r[2] : r[0];
-            y = Div(int32_t(uint32_t(dy) * uint32_t(x - x0)), dx) + y0;
+            y = Add(Div(int32_t(uint32_t(dy) * (uint32_t(x) - uint32_t(x0))), dx), y0);
         }
         if (c == c0) {
             x0 = x, y0 = y;
@@ -941,17 +946,17 @@ inline bool BlitArgs(H& h, int32_t* dest, int32_t* source) {
     int32_t s[4];
     h.rect(sr, s);
     if (s[0] < 0) return h.exit(0x7112, 7), false;
-    if (s[0] + s[2] > int32_t(h.r32(src + 52))) return h.exit(0x7112, 8), false;
+    if (Add(s[0], s[2]) > int32_t(h.r32(src + 52))) return h.exit(0x7112, 8), false;
     if (s[1] < 0) return h.exit(0x7112, 9), false;
-    if (s[1] + s[3] > int32_t(h.r32(src + 56))) return h.exit(0x7112, 10), false;
+    if (Add(s[1], s[3]) > int32_t(h.r32(src + 56))) return h.exit(0x7112, 10), false;
     if (!(s[2] > 0 && s[3] > 0)) return h.exit(0x7112, 11), false;
     if (flags & 32) return h.exit(0, 12), false;
-    source[0] = int32_t(h.r32(src + 16)) + s[0];
-    source[1] = int32_t(h.r32(src + 20)) + s[1];
-    dest[0] = int32_t(h.r32(dst + 16)) + int32_t(h.r32(pt));
-    dest[1] = int32_t(h.r32(dst + 20)) + int32_t(h.r32(pt + 4));
-    dest[2] = dest[0] + s[2];
-    dest[3] = dest[1] + s[3];
+    source[0] = Add(int32_t(h.r32(src + 16)), s[0]);
+    source[1] = Add(int32_t(h.r32(src + 20)), s[1]);
+    dest[0] = Add(int32_t(h.r32(dst + 16)), int32_t(h.r32(pt)));
+    dest[1] = Add(int32_t(h.r32(dst + 20)), int32_t(h.r32(pt + 4)));
+    dest[2] = Add(dest[0], s[2]);
+    dest[3] = Add(dest[1], s[3]);
     h.w8(h.G(), 1);
     SetDest(h, h.r32(dst + 28), dst + 0x58);
     SetSource(h, h.r32(src + 28));
@@ -990,7 +995,9 @@ inline bool AsyncBlt(H& h) {
         return false;
     }
     int32_t dest[4], source[2];
-    if (!BlitArgs(h, dest, source)) return h.ok;
+    const bool go = BlitArgs(h, dest, source);
+    h.o.path |= pTail;
+    if (!go) return h.ok;
     Copy(h, h.r32(h.G() + 4), dest, source);
     h.w8(h.G(), 0);
     h.o.r0 = 0;
@@ -1009,8 +1016,8 @@ inline bool DrawRect(H& h) {
     if (flags & 32) return h.exit(0, 3);
     int32_t r[4];
     h.rect(rectVa, r);
-    const int32_t x0 = int32_t(h.r32(S + 16)) + r[0], y0 = int32_t(h.r32(S + 20)) + r[1];
-    const int32_t x1 = x0 + r[2] - 1, y1 = y0 + r[3] - 1;
+    const int32_t x0 = Add(int32_t(h.r32(S + 16)), r[0]), y0 = Add(int32_t(h.r32(S + 20)), r[1]);
+    const int32_t x1 = Sub(Add(x0, r[2]), 1), y1 = Sub(Add(y0, r[3]), 1);
     const int32_t pts[5][2] = {{x0, y0}, {x1, y0}, {x1, y1}, {x0, y1}, {x0, y0}};
     h.w8(h.G(), 1);
     SetDest(h, h.r32(S + 28), S + 0x58);
@@ -1060,8 +1067,8 @@ inline bool FillRect(H& h) {
     if (flags & 32) return h.exit(0, 4);
     int32_t r[4], clip[4], dest[4];
     h.rect(rectVa, r);
-    const int32_t x0 = int32_t(h.r32(surface + 16)) + r[0], y0 = int32_t(h.r32(surface + 20)) + r[1];
-    const int32_t want[4] = {x0, y0, x0 + r[2], y0 + r[3]};
+    const int32_t x0 = Add(int32_t(h.r32(surface + 16)), r[0]), y0 = Add(int32_t(h.r32(surface + 20)), r[1]);
+    const int32_t want[4] = {x0, y0, Add(x0, r[2]), Add(y0, r[3])};
     h.rect(surface + 0x58, clip);
     if (!IntersectTo(want, clip, dest)) {
         h.o.path |= pEmpty;
@@ -1098,8 +1105,8 @@ inline void SurfaceClip(H& h, uint32_t S) {
     }
     int32_t c[4], out[4];
     h.rect(S + 72, c);
-    const int32_t a[4] = {ox + c[0], oy + c[1], ox + c[0] + c[2], oy + c[1] + c[3]};
-    const int32_t b[4] = {ox, oy, ox + int32_t(h.r32(S + 52)), oy + int32_t(h.r32(S + 56))};
+    const int32_t a[4] = {Add(ox, c[0]), Add(oy, c[1]), Add(Add(ox, c[0]), c[2]), Add(Add(oy, c[1]), c[3])};
+    const int32_t b[4] = {ox, oy, Add(ox, int32_t(h.r32(S + 52))), Add(oy, int32_t(h.r32(S + 56)))};
     const bool any = IntersectTo(a, b, out);
     if (any)
         for (unsigned i = 0; i < 4; i++) h.w32(S + 88 + 4 * i, uint32_t(out[i]));

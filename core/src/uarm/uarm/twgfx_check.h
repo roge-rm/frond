@@ -173,7 +173,7 @@ class TwGfxCheck {
         }
         add(a[0] & ~3u, 0x68);
         const bool blit = c.entry == twgfxhle::kBitBlt || c.entry == twgfxhle::kTransparentBlt ||
-                          c.entry == twgfxhle::kBlendBlt;
+                          c.entry == twgfxhle::kBlendBlt || c.entry == twgfxhle::kAsyncBlt;
         if (blit) add(a[2] & ~3u, 0x68);
         if (!blit && c.entry != twgfxhle::kFillRect) add(a[1] & ~3u, 0x18);
     }
