@@ -565,7 +565,7 @@ class MainWindow : public QMainWindow {
     void showCamera(const QString& state);
     void chooseCamera(int index);
     QStringList networkModes;
-    bool networkApplied{false};
+    bool networkApplied{false}, networkStartPending{false}, networkStartReply{false};
     void fillNetworkModes(const QStringList& modes);
     QString networkTip, keyboardTip, serialTip, usbTip, irdaTip;
     QWidget* home;

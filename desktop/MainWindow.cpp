@@ -2467,6 +2467,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             if (code == "not-ready" && (command == "export" || command == "export-db" || command == "install" || command == "launch-app"))
                 failure(message + tr("\n\nWait for Palm OS to finish its current activity, then try again."));
             else failure(message);
+            if (command == "network-mode" && networkStartPending) { networkStartPending = false; send("network-state"); return; }
             if (command == "network-mode" && moduleStartPending) { moduleStartPending = false; send("network-state"); return; }
             if (command == "hold" && !stopping) send("hold-state");
             if (command == "ms-read-only" && !stopping) send("ms-protection");
@@ -2619,12 +2620,18 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             const auto index = network->findData(message);
             if (index >= 0) network->setCurrentIndex(index);
             const bool offered = frondFirmware::networkModes(runningDevice).contains(message);
+            // The start-up apply's reply carries the start chain on, as network-state does.
+            networkStartReply = command == "network-mode" && networkStartPending;
+            networkStartPending = false;
             // The machine's saved mode goes on at the first read after start; a change from the menu is saved.
             if (command == "network-state" && !networkApplied) {
                 networkApplied = true;
                 const auto wanted = runningPreferences.network;
-                if (!stopping && wanted != message && frondFirmware::networkModes(runningDevice).contains(wanted) &&
-                    send("network-mode", wanted)) return;
+                if (!stopping && wanted != message && frondFirmware::networkModes(runningDevice).contains(wanted)) {
+                    networkStartPending = true;
+                    if (send("network-mode", wanted)) return;
+                    networkStartPending = false;
+                }
             } else if (command == "network-mode" && offered && message != runningPreferences.network) {
                 runningPreferences.network = message;
                 savePeripherals();
@@ -2690,7 +2697,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             if (bluetoothViaHub()) applyBluetoothLink();
             else if (const auto argument = bluetoothArgument(); argument != bluetoothCore && client.available() && send("bluetooth-mode", argument)) bluetoothSent = argument;
         }
-        if (command == "network-state" && !stopping && !frondFirmware::isDana(runningDevice)) { send("keyboard-state"); return; }
+        if ((command == "network-state" || (command == "network-mode" && networkStartReply)) && !stopping && !frondFirmware::isDana(runningDevice)) { send("keyboard-state"); return; }
         if (command == "keyboard-state" && !stopping && frondFirmware::capabilities(runningDevice).serial && serialArgument() != "off") { send("serial-state"); return; }
         if ((command == "keyboard-state" || command == "serial-state") && !stopping &&
             (frondFirmware::isZaurus(runningDevice) ||
@@ -2758,7 +2765,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         }
         // The Dana's USB port always gets the machine's choice, Off included, since a session brings the
         // device it was saved with.
-        if ((command == "network-state" || (command == "network-mode" && moduleStartPending)) && !stopping) {
+        if ((command == "network-state" || (command == "network-mode" && (moduleStartPending || networkStartReply))) && !stopping) {
             const auto caps = frondFirmware::capabilities(runningDevice);
             // The Dana Wireless's radio first, as the machine had it.
             if (caps.builtInWifi && !moduleStartSent) {
@@ -5172,7 +5179,7 @@ void MainWindow::launch(const QString& target, QStringList arguments, frondFirmw
     bluetoothCore = caps.bluetooth && !bluetoothViaHub() ? bluetoothArgument() : QStringLiteral("off");
     bluetoothCoreChoice = bluetoothCore == "off" ? QStringLiteral("off") : bluetoothChoice();
     bluetoothSent.clear(); bluetoothListening = false; bluetoothAttach = {};
-    networkApplied = false;
+    networkApplied = networkStartPending = networkStartReply = false;
     if (bluetoothCore != "off") arguments << "--bluetooth" << bluetoothCore;
     bluetoothLinkText = caps.bluetooth && bluetoothChoice().startsWith("link:") && !frondLink::knownLink(bluetoothChoice())
         ? tr("Bluetooth: Unknown connection") : QString();

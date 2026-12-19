@@ -203,7 +203,7 @@ data class Device internal constructor(
     val palmWifiCard: Boolean get() = pxaPalm && id != "palm-tx"
     val networkSupported: Boolean get() = runs(NETWORK)
     // The Network modes this device offers, none without an emulated network.
-    val networkModes: List<NetworkMode> get() = if (networkSupported) NetworkMode.offered(networkWifiOnly) else emptyList()
+    val networkModes: List<NetworkMode> get() = if (networkSupported && id != "palm-tungsten-w") NetworkMode.offered(networkWifiOnly) else emptyList()
     val networkWifiOnly: Boolean get() = wifiOnlyNetwork || (palmWifiCard && !network)
     private val zire31: Boolean get() = id == "palm-zire-31"
     val headphonesSupported: Boolean get() = pxaPalm || zaurus || zire31 || treo650 || h4350 || ipaq210 ||

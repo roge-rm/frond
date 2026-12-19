@@ -1506,15 +1506,18 @@ class RunningModel(
             val reply = withContext(Dispatchers.IO) { l.request("network-state", timeoutSeconds = 30) }
             if (!reply.ok) return@launch
             network = NetworkMode.byId(reply.message)
-            // The machine's saved mode goes on at the first read after start.
-            if (!networkApplied) {
-                networkApplied = true
+            // The machine's saved mode goes on once per start (per core link, so a re-created activity doesn't resend it).
+            if (networkAppliedLink?.get() !== l) {
                 val wanted = machineSettings().network
-                if (wanted != network && wanted in device.networkModes) changeNetwork(wanted)
+                if (wanted == network || wanted !in device.networkModes) { networkAppliedLink = java.lang.ref.WeakReference(l); return@launch }
+                val set = withContext(Dispatchers.IO) { l.request("network-mode", wanted.id, timeoutSeconds = 30) }
+                if (set.ok) {
+                    networkAppliedLink = java.lang.ref.WeakReference(l)
+                    network = NetworkMode.byId(set.message)
+                }
             }
         }
     }
-    private var networkApplied = false
 
     // Live, like the desktop's Network menu; changing it closes the Palm's connections.
     fun changeNetwork(mode: NetworkMode) = device("Changing the network", "Couldn't change the network", false) { l ->
@@ -2258,6 +2261,9 @@ class RunningModel(
     }
 
     companion object {
+        // The core link the saved Network mode has gone onto.
+        private var networkAppliedLink: java.lang.ref.WeakReference<ControlLink>? = null
+
         // Sends hard-reset, after a save of path when saveFirst is set; a failed save erases nothing.
         // onSaved runs after a good save. Returns an error message or null.
         fun runHardReset(path: String?, saveFirst: Boolean, onSaved: () -> Unit = {}, request: (String, String) -> ControlLink.Reply): String? {
