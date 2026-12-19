@@ -310,6 +310,39 @@ class Builder {
         Check();
     }
 
+    // An img inline with the text, in the current style and link. False when the part already
+    // has its share of images, or the page was cut short.
+    bool Image(const std::string& src, const std::string& alt, uint8_t style, const std::string& link) {
+        if (done) return false;
+        if (partImages >= limits.maxImages) return false;
+        if (separator || pendingSpace) Append({}, style, link);
+        Flush();
+        if (!Ready()) return false;
+        if (partImages >= limits.maxImages) return false;
+        WriteBreaks();
+        if (style != openStyle) {
+            CloseLink();
+            CloseStyles();
+            for (int bit = 0; bit < 5; ++bit)
+                if (style & (1 << bit)) body.Open(styleTags[bit]);
+            openStyle = style;
+        }
+        if (link != openLink) {
+            CloseLink();
+            if (!link.empty()) body.Open(wml::a, {{wml::href, link}});
+            openLink = link;
+        }
+        Wmlc::Attributes attributes{{wml::src, src}};
+        if (!alt.empty()) attributes.emplace_back(wml::alt, alt);
+        body.Empty(wml::img, attributes);
+        ++partImages;
+        if (images.size() < 1000) images.push_back(src);
+        lineContent = true;
+        lastSpace = false;
+        Check();
+        return true;
+    }
+
     // " | " before the next text on this line, for table cells.
     void CellSeparator() { separator = lineContent; }
 
@@ -367,6 +400,7 @@ class Builder {
         out.title = title;
         out.parts = std::move(parts);
         out.cut = cut;
+        out.images = std::move(images);
         return out;
     }
 
@@ -506,6 +540,7 @@ class Builder {
             .Close();
         parts.push_back(deck.Take());
         body = Wmlc();
+        partImages = 0;
     }
 
     std::string partUrl;
@@ -527,6 +562,8 @@ class Builder {
     bool lineContent{false}, pendingSpace{false}, separator{false}, lastSpace{false};
     int breaks{0};  // line breaks waiting for content
     bool splitWanted{false}, done{false}, cut{false};
+    size_t partImages{0};
+    std::vector<std::string> images;
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -822,8 +859,16 @@ class HtmlConverter {
     }
 
     void Image(const Token& t) {
-        // Images are their alt text until M5 converts them.
         const auto alt = Collapse(t.Get("alt"), 60);
+        // Web addresses only, and no tracking pixels or spacers going by their stated size.
+        const auto src = Resolve(t.Get("src"));
+        const auto width = t.Get("width"), height = t.Get("height");
+        const bool tiny = (!width.empty() && std::atoi(width.c_str()) <= 2) || (!height.empty() && std::atoi(height.c_str()) <= 2);
+        if ((src.compare(0, 7, "http://") == 0 || src.compare(0, 8, "https://") == 0) && !tiny &&
+            out.Image(src, alt, CurrentStyle(), link)) {
+            if (!link.empty()) linkShown = true;
+            return;
+        }
         if (alt.empty()) {
             if (!link.empty()) linkImage = true;
             return;

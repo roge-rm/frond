@@ -6,6 +6,7 @@
 #include <cstdlib>
 
 #include "HtmlToWmlc.h"
+#include "ImageToPbmp.h"
 #include "WebText.h"
 
 namespace frondWeb {
@@ -70,6 +71,8 @@ BlazerProfile BlazerProfile::FromUserAgent(std::string_view agent) {
         int depth = 0;
         std::from_chars(inside.data() + start, inside.data() + bits, depth);
         if (depth == 1 || depth == 2 || depth == 4 || depth == 8 || depth == 16) profile.depth = depth;
+        // High Color on the Treo 300's 4096-colour screen; it takes 16-bit bitmaps.
+        if (depth == 12) profile.depth = 16;
     }
     return profile;
 }
@@ -83,6 +86,20 @@ void SpinParts::Put(const std::string& prefix, std::vector<std::string> parts) {
     std::lock_guard<std::mutex> lock(mutex);
     pages.emplace_back(prefix, std::move(parts));
     if (pages.size() > keep) pages.erase(pages.begin());
+}
+
+void SpinParts::AddImages(const std::vector<std::string>& urls) {
+    std::lock_guard<std::mutex> lock(mutex);
+    for (const auto& url : urls) {
+        if (std::find(images.begin(), images.end(), url) != images.end()) continue;
+        images.push_back(url);
+        if (images.size() > keepImages) images.pop_front();
+    }
+}
+
+bool SpinParts::IsImage(std::string_view url) const {
+    std::lock_guard<std::mutex> lock(mutex);
+    return std::find(images.begin(), images.end(), url) != images.end();
 }
 
 std::optional<std::string> SpinParts::Get(std::string_view url) const {
@@ -285,10 +302,15 @@ std::string SpinAnswer::Take() {
     return out;
 }
 
-void SpinSession::Transcode(WebReply& reply, const BlazerProfile& profile, SpinParts* parts) {
+void SpinSession::Transcode(WebReply& reply, const BlazerProfile& profile, SpinParts* parts, bool image) {
     using Failure = WebReply::Failure;
     reply.outType = "text/vnd.wap.wmlc";
     const auto error = [&](std::string_view title, std::string_view detail) {
+        if (image) {
+            reply.outType = "image/vnd.palm.pbmp";
+            reply.outBody = BrokenImagePbmp(profile.colour, profile.depth);
+            return;
+        }
         reply.outBody = ErrorPage(title, detail, reply.url);
     };
     switch (reply.failure) {
@@ -305,19 +327,30 @@ void SpinSession::Transcode(WebReply& reply, const BlazerProfile& profile, SpinP
         case Failure::redirects: return error("Page not loaded", "The site redirected too many times.");
         case Failure::cancelled: return error("Page not loaded", "The request was stopped.");
     }
-    const bool authenticate = reply.status == 401 &&
+    const bool authenticate = !image && reply.status == 401 &&
         std::any_of(reply.headers.begin(), reply.headers.end(), [](const auto& h) { return h.first == "www-authenticate"; });
     if (reply.status >= 400 && !authenticate)
         return error("Page not loaded", "The site answered " + std::to_string(reply.status) + ".");
     if (reply.status != 401 && (reply.status < 200 || reply.status >= 300 || reply.body.empty()))
         return error("Page not loaded", "The site sent no page.");
-    // Blazer's own types as they are; images are converted in M5.
+    // Blazer's own types as they are.
     const auto& type = reply.contentType;
     if (type == "text/vnd.wap.wmlc" || type == "image/vnd.palm.pbmp") {
         reply.outType = type;
         reply.outBody = std::move(reply.body);
         return;
     }
+    // Images by type, or by their first bytes when the type says nothing useful.
+    const bool untyped = type.empty() || type == "application/octet-stream";
+    if (type.compare(0, 6, "image/") == 0 || ((image || untyped) && LooksLikeImage(reply.body))) {
+        auto bitmap = ImageToPbmp(reply.body, profile.colour, profile.depth);
+        reply.body.clear();
+        if (bitmap.empty()) return error("Image not shown", "Frond can't show this image.");
+        reply.outType = "image/vnd.palm.pbmp";
+        reply.outBody = std::move(bitmap);
+        return;
+    }
+    if (image) return error({}, {});
     const bool html = type == "text/html" || type == "application/xhtml+xml" || type == "application/vnd.wap.xhtml+xml" ||
                       (type.empty() && reply.body.find('<') != std::string::npos);
     if (type == "text/vnd.wap.wml") {
@@ -337,9 +370,9 @@ void SpinSession::Transcode(WebReply& reply, const BlazerProfile& profile, SpinP
             pages.parts.erase(pages.parts.begin());
             parts->Put(prefix, std::move(pages.parts));
         }
+        if (parts) parts->AddImages(pages.images);
         return;
     }
-    (void)profile;
     reply.outBody = ErrorPage("Page not loaded", "Frond can't show " + (type.empty() ? std::string("this") : type) + " pages yet.",
                               reply.url);
 }
@@ -389,22 +422,29 @@ SpinAnswer SpinSession::Page(const SpinTarget& target, const SpinRequest& reques
     fetch.clearCookies = target.clearCookies;
     // A plain set of headers: Blazer's user agent and language, its credentials after a 401 and
     // a form's type. Nothing that names the device or the user (x-blazer-mid, x-wap-profile).
-    fetch.headers.emplace_back("Accept", "text/vnd.wap.wmlc, text/vnd.wap.wml, text/html;q=0.9, image/*;q=0.8, */*;q=0.5");
+    // An img asks for the formats Frond reads, so sites that pick by Accept don't send WebP.
+    const bool image = parts->IsImage(target.url);
+    fetch.headers.emplace_back("Accept", image ? "image/png, image/jpeg, image/gif, */*;q=0.1"
+                                               : "text/vnd.wap.wmlc, text/vnd.wap.wml, text/html;q=0.9, image/*;q=0.8, */*;q=0.5");
     for (const char* name : {"user-agent", "accept-language", "authorization", "content-type"}) {
         const auto found = request.headers.find(name);
         if (found != request.headers.end() && !found->second.empty()) fetch.headers.emplace_back(name, found->second);
     }
     const auto agent = request.headers.find("user-agent");
     const auto profile = BlazerProfile::FromUserAgent(agent == request.headers.end() ? std::string_view{} : agent->second);
-    answer.job = web->Submit(std::move(fetch), [profile, parts = parts](WebReply& reply) {
-        Transcode(reply, profile, parts.get());
+    answer.job = web->Submit(std::move(fetch), [profile, image, parts = parts](WebReply& reply) {
+        Transcode(reply, profile, parts.get(), image);
     });
     return answer;
 }
 
 SpinAnswer SpinSession::Answer(const SpinRequest& request) {
     const auto target = Parse(request.path);
-    if (log) std::fprintf(stderr, "SPIN %s %s %s\n", request.secure ? "spin" : "pin", request.method.c_str(), request.path.c_str());
+    if (log) {
+        const auto agent = request.headers.find("user-agent");
+        std::fprintf(stderr, "SPIN %s %s %s (%s)\n", request.secure ? "spin" : "pin", request.method.c_str(),
+                     request.path.c_str(), agent == request.headers.end() ? "" : agent->second.c_str());
+    }
     SpinAnswer answer;
     switch (target.kind) {
         case SpinTarget::Kind::registration:

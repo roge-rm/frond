@@ -2,7 +2,7 @@
 
 // Web pages into the WMLC Blazer 2 reads. HTML goes through a small tolerant tokenizer and comes
 // out as one card per part: text, links, headings, lists, tables unrolled to lines, forms and
-// images as their alt text (M5 makes them real images). WML is compiled token for token. Plain
+// images, which Blazer then asks for one by one. WML is compiled token for token. Plain
 // functions on strings, run on the web service's worker; they only use what they're given.
 //
 // Built for hostile input: every loop moves forward through the page, nesting is counted rather
@@ -64,17 +64,21 @@ class Wmlc {
 };
 
 struct WmlcLimits {
-    // A part ends at the next line break past this. Blazer on the Treo 300 takes about 15 s to
-    // load 6 KB.
+    // A part ends at the next line break past this. The Treo 300 loads 6 KB in about a second
+    // over 1x; its images come after.
     size_t partSize{6 * 1024};
     size_t maxParts{20};  // then the page is cut short
     size_t maxWml{48 * 1024};  // a WML deck is cut short past this
+    // Images past this in one part show as their alt text; each one is another request on
+    // a slow link.
+    size_t maxImages{8};
 };
 
 struct WmlcPages {
     std::string title;               // the page's title, or empty
     std::vector<std::string> parts;  // whole WMLC decks; never empty
     bool cut{false};                 // more than maxParts: the rest was dropped
+    std::vector<std::string> images;  // every img src written, in all parts
 };
 
 // An HTML page (or plain text) into WMLC parts. base resolves links, partUrl + "2" etc. is where

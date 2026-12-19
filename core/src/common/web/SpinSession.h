@@ -9,6 +9,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -38,30 +39,35 @@ struct SpinTarget {
     bool acceptedAlert{false}; // &s=0
 };
 
-// What Blazer's user-agent says about the device: "Blazer/2.1.4 (Color; 8-bit)", or Grayscale
-// with 1, 2 or 4 bits, from its image preference.
+// What Blazer's user-agent says about the device: "Blazer/2.1.4 (Color; 8-bit)", "(Color; 12-bit)"
+// (High Color on the Treo 300, sent 16-bit), or Grayscale with 1, 2 or 4 bits, from its image
+// preference.
 struct BlazerProfile {
     bool colour{true};
     int depth{8};
     static BlazerProfile FromUserAgent(std::string_view agent);
 };
 
-// The later parts of long pages, for their "More" links. Kept for the last few pages; shared
-// with the worker, so locked.
+// The later parts of long pages, for their "More" links, and the image addresses pages held, so
+// an image that fails comes back as a broken-image bitmap rather than an error page. Kept for
+// the last few pages; shared with the worker, so locked.
 class SpinParts {
    public:
     // Where part n of a new page is served: prefix + n.
     std::string Reserve();
     void Put(const std::string& prefix, std::vector<std::string> parts);  // parts 2 on
     std::optional<std::string> Get(std::string_view url) const;
+    void AddImages(const std::vector<std::string>& urls);
+    bool IsImage(std::string_view url) const;
 
     static constexpr std::string_view host = "http://frond.invalid/part/";
-    static constexpr size_t keep = 8;
+    static constexpr size_t keep = 8, keepImages = 512;
 
    private:
     mutable std::mutex mutex;
     unsigned next{0};
     std::vector<std::pair<std::string, std::vector<std::string>>> pages;  // oldest first
+    std::deque<std::string> images;  // oldest first
 };
 
 // Splits a byte stream into whole HTTP requests (Content-Length bodies only, as Blazer sends).
@@ -103,11 +109,14 @@ class SpinSession {
     SpinAnswer Answer(const SpinRequest& request);
 
     // A finished web reply into what Blazer reads: WMLC and Palm bitmaps as they are, HTML and
-    // plain text through HtmlToWmlc (parts past the first go into parts, if given), WML compiled,
-    // other types a placeholder for now, failures and site errors a 200 error page. Runs on the
-    // web service's worker (or the core thread for a job answered at once), so it only touches
-    // the reply and parts.
-    static void Transcode(WebReply& reply, const BlazerProfile& profile = {}, SpinParts* parts = nullptr);
+    // plain text through HtmlToWmlc (parts past the first and the images go into parts, if
+    // given), WML compiled, PNG, JPEG and GIF to Palm bitmaps at the profile's depth, failures
+    // and site errors a 200 error page. With image set (the address was a page's img), anything
+    // that isn't a readable image is a broken-image bitmap instead. Runs on the web service's
+    // worker (or the core thread for a job answered at once), so it only touches the reply and
+    // parts.
+    static void Transcode(WebReply& reply, const BlazerProfile& profile = {}, SpinParts* parts = nullptr,
+                          bool image = false);
     // The HTTP/1.1 reply for a transcoded web reply; url is the address Blazer asked for.
     static std::string HttpReply(const WebReply& reply, std::string_view url);
 
