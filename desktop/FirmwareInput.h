@@ -7,6 +7,7 @@
 #include "../core/src/common/NokiaN8x0Firmware.h"
 #include "../core/src/common/NokiaN900Firmware.h"
 
+#include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QFile>
@@ -255,6 +256,25 @@ inline Capabilities capabilities(Device device) { return profile(device).capabil
 // doesn't run yet is greyed with hardwareReason().
 inline bool has(Device device, DeviceHardware5 part) { return deviceProfileHas5(profile(device), part); }
 inline bool runs(Device device, DeviceHardware5 part) { return deviceProfileRuns5(profile(device), part); }
+// The Network modes a device offers, as the core's network-mode names: none when it has no emulated network,
+// Disabled and Virtual Wi-Fi when it is Wi-Fi only (the Palm modes do nothing there), else all of them.
+inline QStringList networkModes(Device device) {
+    // The Tungsten W's network is the guest's own, with no menu.
+    if (!runs(device, DeviceHardware5::network) || int(device) == deviceTypePalmTungstenW) return {};
+    const auto& caps = capabilities(device);
+    const bool wifiOnly = caps.wifiOnlyNetwork || (deviceProfileHasPalmSdioWifi5(int(device)) && !caps.network);
+    QStringList modes{"disabled", "wireless"};
+    if (!wifiOnly) modes << "internet" << "connected" << "timeout" << "disconnected";
+    return modes;
+}
+inline QString networkModeLabel(const QString& mode) {
+    if (mode == "wireless") return QCoreApplication::translate("Network", "Virtual Wi-Fi (Frond)");
+    if (mode == "internet") return QCoreApplication::translate("Network", "Internet via host");
+    if (mode == "connected") return QCoreApplication::translate("Network", "Simulated echo server");
+    if (mode == "timeout") return QCoreApplication::translate("Network", "Simulated connection timeout");
+    if (mode == "disconnected") return QCoreApplication::translate("Network", "Simulated disconnection");
+    return QCoreApplication::translate("Network", "Disabled");
+}
 inline QString hardwareReason() { return QString::fromLatin1(deviceHardwareReason5); }
 inline QString imageReason() { return QString::fromLatin1(deviceImageReason5); }
 // The tooltip of a part's row: the reason when it's greyed, else tip.

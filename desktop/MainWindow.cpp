@@ -1220,7 +1220,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     connect(cameraBox, qOverload<int>(&QComboBox::activated), this, [this](int index) { chooseCamera(index); });
     network = new QComboBox(root);
     network->setObjectName("networkMode");
-    fillNetworkModes(false);
+    fillNetworkModes({});
     network->setToolTip(tr("Virtual Wi-Fi uses the device's networking stack and a Frond access point. Internet via host passes the device's basic network calls on to this computer. Changing mode closes connections."));
     connect(network, qOverload<int>(&QComboBox::activated), this, [this](int index) {
         send("network-mode", network->itemData(index).toString());
@@ -2618,6 +2618,17 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         if (command == "network-state" || command == "network-mode") {
             const auto index = network->findData(message);
             if (index >= 0) network->setCurrentIndex(index);
+            const bool offered = frondFirmware::networkModes(runningDevice).contains(message);
+            // The machine's saved mode goes on at the first read after start; a change from the menu is saved.
+            if (command == "network-state" && !networkApplied) {
+                networkApplied = true;
+                const auto wanted = runningPreferences.network;
+                if (!stopping && wanted != message && frondFirmware::networkModes(runningDevice).contains(wanted) &&
+                    send("network-mode", wanted)) return;
+            } else if (command == "network-mode" && offered && message != runningPreferences.network) {
+                runningPreferences.network = message;
+                savePeripherals();
+            }
         }
         if (command == "microphone-state" || command == "microphone-mode") {
             microphoneArmed = message == "on";
@@ -2826,19 +2837,13 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     });
 }
 // The bar's name and subtitle. With the readout on and the Palm not embedded, the speed goes in the subtitle.
-// The network modes the device supports: all of them, or off and Virtual Wi-Fi only.
-void MainWindow::fillNetworkModes(bool wifiOnly) {
+// The network modes the device supports, from its profile.
+void MainWindow::fillNetworkModes(const QStringList& modes) {
     const auto current = network->currentData().toString();
-    networkWifiOnly = wifiOnly;
+    networkModes = modes;
     network->clear();
-    network->addItem(tr("Disabled"), "disabled");
-    network->addItem(tr("Virtual Wi-Fi (Frond)"), "wireless");
-    if (!wifiOnly) {
-        network->addItem(tr("Internet via host"), "internet");
-        network->addItem(tr("Simulated echo server"), "connected");
-        network->addItem(tr("Simulated connection timeout"), "timeout");
-        network->addItem(tr("Simulated disconnection"), "disconnected");
-    }
+    for (const auto& mode : modes.isEmpty() ? QStringList{"disabled", "wireless"} : modes)
+        network->addItem(frondFirmware::networkModeLabel(mode), mode);
     if (const int at = network->findData(current); at >= 0) network->setCurrentIndex(at);
 }
 
@@ -2919,8 +2924,7 @@ void MainWindow::refresh() {
     const auto caps = frondFirmware::capabilities(currentDevice());
     const bool palmWifiAvailable = deviceProfileHasPalmSdioWifi5(int(currentDevice()));
     const bool supportsNetwork = frondFirmware::runs(currentDevice(), DeviceHardware5::network);
-    const bool wifiOnly = caps.wifiOnlyNetwork || (palmWifiAvailable && !caps.network);
-    if (wifiOnly != networkWifiOnly) fillNetworkModes(wifiOnly);
+    if (const auto modes = frondFirmware::networkModes(currentDevice()); modes != networkModes) fillNetworkModes(modes);
     const bool infraredKeyboard = frondFirmware::infraredKeyboard(currentDevice());
     const bool linkedCards = frondFirmware::linkedCards(currentDevice());
     const QString pendingUsb = QString::fromLatin1(deviceProfilePendingUsb5(int(currentDevice())));
@@ -5168,6 +5172,7 @@ void MainWindow::launch(const QString& target, QStringList arguments, frondFirmw
     bluetoothCore = caps.bluetooth && !bluetoothViaHub() ? bluetoothArgument() : QStringLiteral("off");
     bluetoothCoreChoice = bluetoothCore == "off" ? QStringLiteral("off") : bluetoothChoice();
     bluetoothSent.clear(); bluetoothListening = false; bluetoothAttach = {};
+    networkApplied = false;
     if (bluetoothCore != "off") arguments << "--bluetooth" << bluetoothCore;
     bluetoothLinkText = caps.bluetooth && bluetoothChoice().startsWith("link:") && !frondLink::knownLink(bluetoothChoice())
         ? tr("Bluetooth: Unknown connection") : QString();

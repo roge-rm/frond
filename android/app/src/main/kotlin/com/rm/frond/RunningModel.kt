@@ -1504,15 +1504,34 @@ class RunningModel(
         if (waitingForGdb) return
         activity.lifecycleScope.launch {
             val reply = withContext(Dispatchers.IO) { l.request("network-state", timeoutSeconds = 30) }
-            if (reply.ok) network = NetworkMode.byId(reply.message)
+            if (!reply.ok) return@launch
+            network = NetworkMode.byId(reply.message)
+            // The machine's saved mode goes on at the first read after start.
+            if (!networkApplied) {
+                networkApplied = true
+                val wanted = machineSettings().network
+                if (wanted != network && wanted in device.networkModes) changeNetwork(wanted)
+            }
         }
     }
+    private var networkApplied = false
 
     // Live, like the desktop's Network menu; changing it closes the Palm's connections.
     fun changeNetwork(mode: NetworkMode) = device("Changing the network", "Couldn't change the network", false) { l ->
         val reply = l.request("network-mode", mode.id, timeoutSeconds = 30)
-        if (reply.ok) activity.runOnUiThread { network = NetworkMode.byId(reply.message) }
-        if (reply.ok) null else reply.message
+        if (!reply.ok) return@device reply.message
+        val now = NetworkMode.byId(reply.message)
+        activity.runOnUiThread { network = now }
+        try {
+            sessionId?.let { id ->
+                if (now != null && now in device.networkModes)
+                    Sessions.updateSettings(activity.applicationContext, id) { it.copy(network = now) }
+            }
+            activity.runOnUiThread { settings = machineSettings() }
+            null
+        } catch (e: Exception) {
+            "Couldn't write the machine settings. Free some space and try again."
+        }
     }
 
     // Infrared over a connection, as IrLink says. Kept up to date while the menu is open.

@@ -2101,6 +2101,11 @@ inline constexpr const char* deviceAbsentReason5 = "Not on this device";
 inline constexpr const char* deviceImageReason5 = "Not in this image";
 inline constexpr const char* h4350UsbReason5 = deviceHardwareReason5;
 
+// The 68k runner has no emulated network for these yet (the Treos' radio): their Network is greyed out and
+// the core refuses every mode but disabled.
+inline bool deviceProfileNetworkPending5(int32_t deviceType) {
+    return deviceType == deviceTypeTreo270 || deviceType == deviceTypeTreo300;
+}
 // What Frond runs, from the capabilities.
 inline uint64_t deviceProfileSupportedHardware5(const DeviceProfile5& p) {
     const auto& caps = p.capabilities;
@@ -2122,7 +2127,8 @@ inline uint64_t deviceProfileSupportedHardware5(const DeviceProfile5& p) {
            bit(hheMedia || maemo, DeviceHardware5::internalMedia) |
            bit((hhe || x51v || maemo || p.deviceType == deviceTypeLegendP168) && caps.sound, DeviceHardware5::speaker) | bit(hhe || x51v || maemo, DeviceHardware5::headphones) |
            bit(hhe || x51v || maemo, DeviceHardware5::battery) | bit((hhe || x51v) && caps.ledColours, DeviceHardware5::indicators) |
-           bit((caps.network || deviceProfileHasPalmSdioWifi5(p.deviceType)) && !deviceTypeIsZaurus5(p.deviceType),
+           bit((caps.network || deviceProfileHasPalmSdioWifi5(p.deviceType)) && !deviceTypeIsZaurus5(p.deviceType) &&
+                   !deviceProfileNetworkPending5(p.deviceType),
                DeviceHardware5::network) |
            // The Dana and the Treos have their own keyboards.
            bit(palmOs && caps.keyboard && caps.infrared && !hhe && !deviceTypeIsDana5(p.deviceType) &&
@@ -2259,7 +2265,8 @@ inline uint64_t deviceProfilePendingHardware5(const DeviceProfile5& p) {
     if (p.deviceType == deviceTypeLegendP168)
         pending |= uint64_t(DeviceHardware5::usb) | uint64_t(DeviceHardware5::headphones) |
                    uint64_t(DeviceHardware5::infrared);
-    if (p.deviceType == deviceTypeHandEra330) pending |= uint64_t(DeviceHardware5::network);
+    if (p.deviceType == deviceTypeHandEra330 || deviceProfileNetworkPending5(p.deviceType))
+        pending |= uint64_t(DeviceHardware5::network);
     if (p.deviceType == deviceTypeTrgPro || p.deviceType == deviceTypeHandEra330) pending |= uint64_t(DeviceHardware5::compactFlashModem);
     if (p.cohort == DeviceCohort5::clieHhe)
         pending |= uint64_t(DeviceHardware5::atrac) | uint64_t(DeviceHardware5::smaf);

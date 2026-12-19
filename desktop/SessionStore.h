@@ -160,6 +160,10 @@ inline int sizeQuarters(int size, int width, int height, int availableWidth, int
 }
 
 // Host preferences stay beside the guest file, including before its first save.
+inline bool networkModeValid(const QString& mode) {
+    return mode == "disabled" || mode == "wireless" || mode == "internet" || mode == "connected" || mode == "timeout" ||
+           mode == "disconnected";
+}
 struct Preferences {
     int scale{4};  // sizeFit, sizeWhole or quarter steps
     bool smooth{false}, audio{true}, fastAudio{false}, microphone{false};
@@ -231,6 +235,8 @@ struct Preferences {
     int batteryLevel{100};
     bool batteryCharging{true};
     bool headphonesIn{false};
+    // Network mode of an emulated network (the core's network-mode names), applied at every start.
+    QString network{"disabled"};
     // Speed multiplier of Original (1.5x, 2x, 3x, 4x, 8x) when uncapped is false; empty is Original.
     QString multiplier;
     // Zodiac: the games' music as the guest's own FM ("fm"), through the SoundFont file soundFont ("soundfont"), or
@@ -257,6 +263,9 @@ inline bool dropAbsentPeripherals(frondFirmware::Device device, Preferences* pre
     if (prefs->serial == QLatin1String("keyboard") && !frondFirmware::runs(device, DeviceHardware5::serialKeyboard))
         prefs->serial = off, changed = true;
     if (prefs->microphone && !frondFirmware::has(device, DeviceHardware5::microphone)) prefs->microphone = false, changed = true;
+    // A mode the device doesn't offer is disabled.
+    if (prefs->network != "disabled" && !frondFirmware::networkModes(device).contains(prefs->network))
+        prefs->network = QStringLiteral("disabled"), changed = true;
     return changed;
 }
 // The core's arguments for the Music output setting: none for FM, or for a choice with nothing picked.
@@ -329,6 +338,7 @@ inline bool readPreferences(const QString& path, Preferences* result, bool defau
     result->batteryLevel = std::clamp(object.value("batteryLevel").toInt(100), 0, 100);
     result->batteryCharging = object.value("batteryCharging").toBool(true);
     result->headphonesIn = object.value("headphonesIn").toBool(false);
+    if (const auto mode = object.value("network").toString(); networkModeValid(mode)) result->network = mode;
     result->rumble = object.value("rumble").toBool(true);
     result->directStick = object.value("directStick").toBool(true);
     result->hostGpu3d = object.value("hostGpu3d").toBool(true);
@@ -410,6 +420,7 @@ inline QString writePreferences(const QString& path, const Preferences& prefs) {
     if (prefs.batteryLevel != 100) object.insert("batteryLevel", std::clamp(prefs.batteryLevel, 0, 100));
     if (!prefs.batteryCharging) object.insert("batteryCharging", false);
     if (prefs.headphonesIn) object.insert("headphonesIn", true);
+    if (prefs.network != "disabled") object.insert("network", prefs.network);
     if (!prefs.rumble) object.insert("rumble", false);
     if (!prefs.directStick) object.insert("directStick", false);
     if (!prefs.hostGpu3d) object.insert("hostGpu3d", false);

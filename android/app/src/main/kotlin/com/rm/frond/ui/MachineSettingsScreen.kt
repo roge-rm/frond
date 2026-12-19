@@ -45,6 +45,7 @@ import com.rm.frond.HostFiles
 import com.rm.frond.ShareGrants
 import com.rm.frond.BluetoothChoice
 import com.rm.frond.InfraredChoice
+import com.rm.frond.NetworkMode
 import com.rm.frond.SyncProtocol
 import com.rm.frond.supportsNetworkHotSync
 import com.rm.frond.LinkStore
@@ -468,7 +469,8 @@ fun MachineSettingsScreen(model: HomeModel) {
                 if (rows.engine) MachineEngineRow(draft.settings, false) { model.changeMachineSettings(it) }
                 if (rows.engine && draft.device.zodiac) MachineDirectStickRow(draft.settings, false) { model.changeMachineSettings(it) }
                 if (rows.engine && draft.device.aximX51v) MachineHostGpu3dRow(draft.settings, false) { model.changeMachineSettings(it) }
-                if (draft.device.infrared || draft.device.serialPort || draft.device.bluetooth || draft.device.clieHhe)
+                if (draft.device.infrared || draft.device.serialPort || draft.device.bluetooth || draft.device.clieHhe ||
+                    draft.device.networkModes.isNotEmpty())
                     Header("Connections", Modifier.padding(top = 16.dp))
                 if (syncId != null) TextButton(onClick = { syncOpen = true }) { Text("Sync settings") }
                 if (draft.device.infrared) {
@@ -512,6 +514,12 @@ fun MachineSettingsScreen(model: HomeModel) {
                         model.changeMachineSettings(draft.settings.copy(serial = it))
                     }
                     MachineListenFields(current) { model.changeMachineSettings(draft.settings.copy(serial = it)) }
+                }
+                if (draft.device.networkModes.isNotEmpty()) {
+                    val modes = draft.device.networkModes
+                    Choice("Network", draft.settings.network.takeIf { it in modes } ?: NetworkMode.DISABLED, modes, { it.label }) {
+                        model.changeMachineSettings(draft.settings.copy(network = it))
+                    }
                 }
                 if (draft.device.clieHhe) {
                     draft.device.reasonFor(Device.INFRARED)?.let { UnavailableRow("Infrared beaming", it) }

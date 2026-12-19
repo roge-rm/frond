@@ -174,6 +174,8 @@ data class MachineSettings(
     val batteryLevel: Int = DEFAULT_BATTERY_LEVEL,
     val batteryCharging: Boolean = true,
     val headphonesIn: Boolean = false,
+    // The emulated network's mode, for a device that has one. Applied at every start.
+    val network: NetworkMode = NetworkMode.DISABLED,
     // Zodiac: Music output, the SoundFont's copy in the app's files (SoundFonts) and the MIDI device's name. With
     // nothing picked the game's own sound plays. Applied at every start.
     val musicOutput: MusicOutput = MusicOutput.FM,
@@ -208,6 +210,7 @@ data class MachineSettings(
         if (batteryLevel != DEFAULT_BATTERY_LEVEL) it.put("batteryLevel", batteryLevel)
         if (!batteryCharging) it.put("batteryCharging", false)
         if (headphonesIn) it.put("headphonesIn", true)
+        if (network != NetworkMode.DISABLED) it.put("network", network.id)
         if (!directStick) it.put("directStick", false)
         if (!hostGpu3d) it.put("hostGpu3d", false)
         if (musicOutput != MusicOutput.FM) it.put("musicOutput", musicOutput.arg)
@@ -262,6 +265,7 @@ data class MachineSettings(
         },
         bluetooth = if (device.has(Device.BLUETOOTH)) bluetooth else BluetoothChoice.OFF,
         microphone = microphone && device.has(Device.MICROPHONE),
+        network = if (network in device.networkModes) network else NetworkMode.DISABLED,
     )
 
     // The Revo Plus's model for the core.
@@ -386,6 +390,7 @@ data class MachineSettings(
                 batteryLevel = json.optInt("batteryLevel", DEFAULT_BATTERY_LEVEL).coerceIn(0, 100),
                 batteryCharging = json.optBoolean("batteryCharging", true),
                 headphonesIn = json.optBoolean("headphonesIn", false),
+                network = NetworkMode.byId(json.optString("network")) ?: NetworkMode.DISABLED,
                 musicOutput = MusicOutput.entries.firstOrNull { it.arg == json.optString("musicOutput") } ?: MusicOutput.FM,
                 soundFont = json.optString("soundFont", ""),
                 midiDevice = json.optString("midiDevice", ""),

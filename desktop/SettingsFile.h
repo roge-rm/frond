@@ -48,6 +48,7 @@ inline QJsonObject sharedMachine(const frondSessions::Preferences& p) {
                   {"siboRamKib", p.siboRamKib}, {"workaboutSerial", p.workaboutSerial}, {"workaboutNicd", p.workaboutNicd},
                   {"osarisRamMib", p.osarisRamMib}, {"geofoxRamMib", p.geofoxRamMib}, {"geofoxKeyboard", p.geofoxKeyboard}};
     if (p.contrastSet) o.insert("contrast", p.contrast);
+    if (p.network != "disabled") o.insert("network", p.network);
     if (p.gamepadSet) o.insert("gamepad", p.gamepad);
     const bool mde = !p.mdeScreen.isEmpty() || p.mdeRamMib || p.mdeStorageMib || p.mdeNetwork != "off" || p.mdeBar != "phone" ||
                      p.mdeCellular != "off" || p.mdeSync != "off" || p.mdeCom1 != "off" || p.mdeCom2 != "off" ||
@@ -144,6 +145,7 @@ inline frondSessions::Preferences applyMachine(frondSessions::Preferences p, con
     boolean("microphone", p.microphone); boolean("showKeyboard", p.showKeyboard); boolean("screenOnly", p.screenOnly);
     boolean("barShown", p.barShown); boolean("showMips", p.showMips); boolean("rumble", p.rumble);
     boolean("directStick", p.directStick); boolean("hostGpu3d", p.hostGpu3d); boolean("headphonesIn", p.headphonesIn);
+    oneOf("network", {"disabled", "wireless", "internet", "connected", "timeout", "disconnected"}, p.network);
     boolean("batteryCharging", p.batteryCharging); boolean("wifiModule", p.wifiModule); boolean("workaboutNicd", p.workaboutNicd);
     if (s.value("gamepad").isBool()) { p.gamepad = s.value("gamepad").toBool(); p.gamepadSet = true; }
     if (const auto name = s.value("jogControls").toString(); name == "hidden" || name == "screen" || name == "keyboard")
@@ -198,7 +200,7 @@ inline QString labelFor(const QString& key) {
         {"showKeyboard", "Show keyboard"}, {"screenOnly", "Screen only"}, {"touchControls", "Touch controls"}, {"barMode", "Top bar"}, {"jogControls", "Jog controls"},
         {"jogControlsLandscape", "Jog controls in landscape"}, {"engine", "Engine"}, {"speed", "Speed"},
         {"contrast", "Contrast"}, {"barShown", "Bar"}, {"showMips", "CPU speed readout"}, {"rumble", "Rumble"},
-        {"directStick", "Direct stick"}, {"hostGpu3d", "Host GPU 3D"}, {"headphonesIn", "Headphones"}, {"batteryMode", "Battery"},
+        {"directStick", "Direct stick"}, {"hostGpu3d", "Host GPU 3D"}, {"headphonesIn", "Headphones"}, {"network", "Network"}, {"batteryMode", "Battery"},
         {"batteryLevel", "Battery level"}, {"batteryCharging", "Charging"}, {"infrared", "Infrared"}, {"serial", "Serial port"},
         {"bluetooth", "Bluetooth"}, {"usbPort", "USB port"}, {"wifiModule", "Wi-Fi module"}, {"psionModel", "Model"},
         {"gamepad", "Game controller"}, {"deviceEmulator", "Device Emulator"}, {"com1", "COM1"}, {"com2", "COM2"}, {"com3", "COM3"},

@@ -364,6 +364,7 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
         machineSettings = new MachineSettings(*initialSettings, automaticScale, this);
         machineSettings->setFirmwareRoot(root);
         machineSettings->setNewMachine();
+        machineSettings->showPeripherals(true);
         auto update = [this] {
             auto selected = frondFirmware::deviceFromId(device->currentData().toString());
             if (selected == Device::automatic) selected = frondFirmware::detectPicked(nor->text());
@@ -1373,7 +1374,15 @@ MachineSettings::MachineSettings(const frondSessions::Preferences& prefs, bool a
     peripheralsLayout->addWidget(bluetoothSocket, 3, 1, 1, 2);
     connect(bluetooth, &QComboBox::currentIndexChanged, this, [this] { bluetoothSocket->setVisible(bluetooth->currentData() == "socket"); });
     bluetoothSocket->setVisible(bluetooth->currentData() == "socket");
-    peripheralsLayout->addWidget(cliePendingRow(peripherals, "cliePendingConnections"), 4, 0, 1, 3);
+    networkLabel = new QLabel(tr("Network"), peripherals);
+    network = new QComboBox(peripherals);
+    network->setObjectName("machineNetwork");
+    networkLabel->setBuddy(network);
+    peripheralsLayout->addWidget(networkLabel, 4, 0);
+    peripheralsLayout->addWidget(network, 4, 1);
+    networkLabel->setVisible(false);
+    network->setVisible(false);
+    peripheralsLayout->addWidget(cliePendingRow(peripherals, "cliePendingConnections"), 5, 0, 1, 3);
     peripheralsLayout->setColumnStretch(1, 1);
     layout->addWidget(peripherals);
     peripherals->setVisible(false);
@@ -1684,6 +1693,9 @@ frondSessions::Preferences MachineSettings::values() const {
         prefs.bluetooth = mode == "socket" ? (path.isEmpty() ? QStringLiteral("off") : "socket:" + path) : mode;
         prefs.peripheralsSet = true;
     }
+    if (peripheralsShown && device != Device::automatic) {
+        prefs.network = network->count() ? network->currentData().toString() : QStringLiteral("disabled");
+    }
     return prefs;
 }
 void MachineSettings::setNewMachine() {
@@ -1812,6 +1824,18 @@ void MachineSettings::setDevice(Device device) {
     const bool hasInfrared = known && frondFirmware::has(device, DeviceHardware5::infrared);
     const bool hasSerial = known && frondFirmware::has(device, DeviceHardware5::serial) && !frondFirmware::serialAbsent(device);
     const bool hasBluetooth = known && frondFirmware::has(device, DeviceHardware5::bluetooth);
+    const auto networkChoices = known ? frondFirmware::networkModes(device) : QStringList();
+    const bool hasNetwork = !networkChoices.isEmpty();
+    {
+        // The saved mode stays chosen while the list changes with the device.
+        const auto keep = network->count() ? network->currentData().toString() : originalPreferences.network;
+        const QSignalBlocker blocked(network);
+        network->clear();
+        for (const auto& mode : networkChoices) network->addItem(frondFirmware::networkModeLabel(mode), mode);
+        network->setCurrentIndex(std::max(0, network->findData(keep)));
+        networkLabel->setVisible(hasNetwork);
+        network->setVisible(hasNetwork);
+    }
     const auto showPeripheral = [device](DeviceHardware5 part, bool present, std::initializer_list<QWidget*> widgets) {
         for (auto* widget : widgets) {
             widget->setVisible(present);
@@ -1819,7 +1843,7 @@ void MachineSettings::setDevice(Device device) {
             widget->setToolTip(frondFirmware::hardwareTip(device, part));
         }
     };
-    peripherals->setVisible(hasInfrared || hasSerial || hasBluetooth || peripherals->findChild<QPushButton*>("machineSyncSettings") ||
+    peripherals->setVisible(hasInfrared || hasSerial || hasBluetooth || hasNetwork || peripherals->findChild<QPushButton*>("machineSyncSettings") ||
                             (known && frondFirmware::isClieHhe(device)));
     showPeripheral(DeviceHardware5::bluetooth, hasBluetooth, {bluetoothLabel, bluetooth});
     showPeripheral(DeviceHardware5::bluetooth, hasBluetooth && bluetooth->currentData() == "socket", {bluetoothSocket});

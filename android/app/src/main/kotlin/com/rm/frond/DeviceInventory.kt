@@ -2492,7 +2492,7 @@ internal val deviceInventory = listOf(
         os = "palm-os",
         vibrate = true,
         hardwarePresent = setOf("network", "serial", "usb", "infrared", "microphone", "serial-keyboard", "lid", "call-audio"),
-        hardwareSupported = setOf("network", "serial", "usb", "infrared", "microphone", "lid", "call-audio"),
+        hardwareSupported = setOf("serial", "usb", "infrared", "microphone", "lid", "call-audio"),
     ),
     Device(
         id = "treo-300",
@@ -2559,7 +2559,7 @@ internal val deviceInventory = listOf(
         os = "palm-os",
         vibrate = true,
         hardwarePresent = setOf("network", "serial", "usb", "infrared", "microphone", "serial-keyboard", "lid", "call-audio"),
-        hardwareSupported = setOf("network", "serial", "usb", "infrared", "microphone", "lid", "call-audio"),
+        hardwareSupported = setOf("serial", "usb", "infrared", "microphone", "lid", "call-audio"),
     ),
     Device(
         id = "palm-v",

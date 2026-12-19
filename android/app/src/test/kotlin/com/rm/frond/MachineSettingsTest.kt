@@ -41,6 +41,24 @@ class MachineSettingsTest {
         assertFalse(tx.microphone)
     }
 
+    // The network mode saves and loads, and only a mode the device offers is kept.
+    @Test fun networkModeRoundTripsAndFollowsTheDevice() {
+        val tx = Device.TX
+        assertTrue(NetworkMode.INTERNET in tx.networkModes)
+        val saved = MachineSettings(network = NetworkMode.INTERNET)
+        assertEquals(NetworkMode.INTERNET, MachineSettings.from(saved.json()).network)
+        assertFalse(MachineSettings().json().has("network"))
+        assertEquals(NetworkMode.INTERNET, saved.forDevice(tx).network)
+        val zire = Device.byId("palm-zire-72")!!
+        assertEquals(listOf(NetworkMode.DISABLED, NetworkMode.WIRELESS), zire.networkModes)
+        assertEquals(NetworkMode.DISABLED, saved.forDevice(zire).network)
+        assertEquals(NetworkMode.WIRELESS, MachineSettings(network = NetworkMode.WIRELESS).forDevice(zire).network)
+        val treo = Device.byId("treo-300")!!
+        assertTrue(treo.networkModes.isEmpty())
+        assertEquals(NetworkMode.DISABLED, saved.forDevice(treo).network)
+        assertEquals(NetworkMode.DISABLED, MachineSettings.from(JSONObject().put("network", "nonsense")).network)
+    }
+
     @Test fun series5RamDefaultsAndRoundTrips() {
         assertEquals(8, MachineSettings.from(JSONObject()).series5RamMib)
         val chosen = MachineSettings(series5RamMib = 4)

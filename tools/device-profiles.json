@@ -3910,7 +3910,6 @@
         "call-audio"
       ],
       "hardware_supported": [
-        "network",
         "serial",
         "usb",
         "infrared",
@@ -4010,7 +4009,6 @@
         "call-audio"
       ],
       "hardware_supported": [
-        "network",
         "serial",
         "usb",
         "infrared",

@@ -138,6 +138,8 @@ class MachineSettings : public QWidget {
     // Bluetooth: Off, This Frond, a controller socket, the connections.
     QComboBox* bluetooth;
     QLineEdit* bluetoothSocket;
+    // Network: the emulated network's mode, for a device that has one.
+    QComboBox* network;
     void showPeripherals(bool shown);
     // Sync Manager (data "sync") on the serial and infrared pickers, where the main window offers it.
     void offerSync(bool serialSync, bool infraredSync);
@@ -151,7 +153,7 @@ class MachineSettings : public QWidget {
     QWidget *soundFontRow, *midiPortRow;
     bool midiPortsListed{false};
     void showMusic();
-    QLabel *contrastLabel, *engineLabel, *speedLabel, *infraredLabel, *serialLabel, *bluetoothLabel;
+    QLabel *contrastLabel, *engineLabel, *speedLabel, *infraredLabel, *serialLabel, *bluetoothLabel, *networkLabel;
     QGroupBox* deviceGroup;
     QGroupBox* peripherals;
     bool peripheralsShown{false};
