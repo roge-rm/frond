@@ -4,6 +4,7 @@
 #include "SiboControls.h"
 #include <algorithm>
 #include <array>
+#include <optional>
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
@@ -5514,13 +5515,6 @@ struct ClamKeyboardLook {
     // Scale for keys with two characters (a digit and its shifted symbol).
     float pairScale{1};
 };
-// A key drawn as a polygon of up to six corners in strip units (n 0 for its rounded rectangle),
-// rounded off by round; it hits on its rectangle, so it stays inside it.
-struct ClamKeyShape {
-    int n{0};
-    std::array<std::array<float,2>,6> p{};
-    float round{1.5f};
-};
 using CM=ClamMark;
 using CI=ClamInk;
 const ClamLegend jornada720Legends[73]={
@@ -5571,7 +5565,6 @@ void paintClamKeys(Canvas& canvas, const DeviceControlProfile& profile, int ox, 
                    const SilverKeyLook* second=nullptr, bool (*useSecond)(size_t)=nullptr,
                    DeviceControlSection section=DeviceControlSection::keyboard,
                    const SilverKeyLook* third=nullptr, bool (*useThird)(size_t)=nullptr,
-                   const ClamKeyShape* shapes=nullptr,
                    float (*keyDistance)(size_t,const SDL_Rect&,float,float,float)=nullptr) {
     auto text=[&](const char* t,float gx,float gy,float size,float weight,Rgb colour) {
         const float hw=tg50TextWidth(t,size)*0.5f+2;
@@ -5598,13 +5591,9 @@ void paintClamKeys(Canvas& canvas, const DeviceControlProfile& profile, int ox, 
         SDL_Rect r=b.bounds;r.x+=ox;
         const bool held=(pressed&deviceKeyBit(b.key))!=0;
         const float kc=deviceButtonCorner(profile,b);
-        const ClamKeyShape* shape=shapes && shapes[i].n>0 ? &shapes[i] : nullptr;
         auto kd=[&](float x,float y) {
             if(keyDistance)return keyDistance(i,b.bounds,kc,x-ox,y);
-            if(!shape)return deviceRoundedDistance(r,kc,x,y);
-            auto q=shape->p;
-            for(int k=shape->n;k<6;++k)q[k]=q[shape->n-1];
-            return polygon(x-ox,y,q)-shape->round;
+            return deviceRoundedDistance(r,kc,x,y);
         };
         if(look.shadow>0)canvas.paint(r.x-2,r.y,r.x+r.w+3,r.y+r.h+4,[&](float x,float y) {
             return clamp01(0.5f-kd(x-0.8f,y-1.8f)/2.2f)*look.shadow;
@@ -5619,11 +5608,14 @@ void paintClamKeys(Canvas& canvas, const DeviceControlProfile& profile, int ox, 
         if(held)face=face*0.8f+kl.faceBottom*0.2f;
         const size_t faceLen=std::strlen(legend.face);
         // The middle of the key's face, for marks that follow a curved or wedge-shaped key.
+        std::optional<std::array<float,2>> centre;
         auto faceCentre=[&] {
+            if(centre)return *centre;
             float sx=0,sy=0,n=0;
             for(float y=r.y-6;y<=r.y+r.h+6;y+=1)for(float x=r.x-6;x<=r.x+r.w+6;x+=1)
                 if(kd(x,y)<-2)sx+=x,sy+=y,n+=1;
-            return n>0 ? std::array<float,2>{sx/n,sy/n+sink} : std::array<float,2>{kx,ky};
+            centre=n>0 ? std::array<float,2>{sx/n,sy/n+sink} : std::array<float,2>{kx,ky};
+            return *centre;
         };
         auto fill=[&](float x0,float y0,float x1,float y1,Rgb colour,auto distance) {
             canvas.paint(x0,y0,x1,y1,[&](float x,float y) {return canvas.edge(distance(x,y));},
@@ -6050,8 +6042,6 @@ struct CommunicatorArt {
     bool (*third)(size_t){nullptr};
     const CommunicatorWell* wells{nullptr};
     size_t wellCount{0};
-    // Polygon outlines by profile index, nullptr for none.
-    const ClamKeyShape* shapes{nullptr};
     // A key's outline as a signed distance (index, bounds, corner, x, y in strip units), for curved keys
     // and keys that follow the housing; nullptr for rounded rectangles.
     float (*keyDistance)(size_t,const SDL_Rect&,float,float,float){nullptr};
@@ -6184,7 +6174,7 @@ void paintCommunicatorControls(Canvas& canvas, const DeviceControlProfile& profi
     }
     paintCommunicatorWells(canvas,art,0);
     paintClamKeys(canvas,profile,0,pressed,art.legends,art.count,look.board,&look.second,art.second,
-                  DeviceControlSection::keyboard,art.third ? &look.third : nullptr,art.third,art.shapes,art.keyDistance);
+                  DeviceControlSection::keyboard,art.third ? &look.third : nullptr,art.third,art.keyDistance);
     paintCommunicatorRockers(canvas,profile,pressed,art.closed ? look.second : look.board.key,
                              DeviceControlSection::keyboard,look.stick.grooveWidth>0 ? &look.stick : nullptr,
                              look.stickCentre,look.stickCentreRadius);
@@ -6204,7 +6194,7 @@ void paintCommunicatorLid(Canvas& canvas, const DeviceControlProfile& profile, D
     ClamKeyboardLook lid=look.board;
     lid.key=look.lidKey;
     paintClamKeys(canvas,profile,0,pressed,art.legends,art.count,lid,nullptr,nullptr,DeviceControlSection::lid,
-                  nullptr,nullptr,art.shapes);
+                  nullptr,nullptr);
     paintCommunicatorRockers(canvas,profile,pressed,look.lidKey,DeviceControlSection::lid);
 }
 void paintLidColumn(Canvas& canvas, const DeviceControlProfile& profile, DeviceKeyMask pressed,
@@ -6603,8 +6593,8 @@ float nokiaE90FrontOutline(size_t, const SDL_Rect& r, float c, float x, float y)
     return std::max(deviceRoundedDistance(r,c,x,y),deviceRoundedDistance(w,y<w.y+w.h*0.5f ? 4.f : 10.f,x,y)+3);
 }
 // Nokia 9210: warm silver lid, hinge and deck, dark grey keys with white print and green Chr
-// print, small slate application keys, dark grey command keys. Closed: a silver front, light
-// silver keypad keys with dark print, darker grey cluster keys with white print.
+// print, small slate application keys, dark grey command keys. Closed: a silver front, dark
+// keypad keys with white print, light cluster keys with dark print.
 const ClamLegend nokia9210Legends[68]={
     {"Desk","",CM::label},
     {"Tel","",CM::label},
@@ -6761,7 +6751,17 @@ float nokia9210FrontOutline(size_t i, const SDL_Rect& r, float c, float x, float
         case 4: {
             const std::array<std::array<float,2>,3> v{{{float(down.x),float(down.y)},{float(down.x+down.w),float(down.y)},
                                                        {mid,float(down.y+down.h)}}};
-            return polygon(x,y,v)-4;
+            // The triangle pulled in by 4 about its incentre, then rounded out by 4, so the V stays in its rectangle.
+            static const auto inner=[&] {
+                const auto& p0=v[0];const auto& p1=v[1];const auto& p2=v[2];
+                const float la=std::hypot(p1[0]-p2[0],p1[1]-p2[1]),lb=std::hypot(p0[0]-p2[0],p0[1]-p2[1]),lc=std::hypot(p0[0]-p1[0],p0[1]-p1[1]);
+                const float per=la+lb+lc,area=0.5f*std::fabs((p1[0]-p0[0])*(p2[1]-p0[1])-(p2[0]-p0[0])*(p1[1]-p0[1]));
+                const float ix=(la*p0[0]+lb*p1[0]+lc*p2[0])/per,iy=(la*p0[1]+lb*p1[1]+lc*p2[1])/per,k=1-4.f*per*0.5f/area;
+                auto q=v;
+                for(auto& p:q)p={ix+(p[0]-ix)*k,iy+(p[1]-iy)*k};
+                return q;
+            }();
+            return polygon(x,y,inner)-4;
         }
         case 3: case 5: {
             // The V's side, moved out by the gap between keys.
@@ -6773,9 +6773,11 @@ float nokia9210FrontOutline(size_t i, const SDL_Rect& r, float c, float x, float
         case 6: case 7: return std::hypot(x-r.x-r.w*0.5f,y-r.y-r.h*0.5f)-std::min(r.w,r.h)*0.5f;
         default: {
             const int col=int(i-8)%3;
-            const float t=col==0 ? 0.1f : col==2 ? -0.1f : 0;
+            static const float cosT[3]={std::cos(0.1f),std::cos(0.f),std::cos(-0.1f)};
+            static const float sinT[3]={std::sin(0.1f),std::sin(0.f),std::sin(-0.1f)};
+            const float ct=cosT[col],st=sinT[col];
             const float dx=x-r.x-r.w*0.5f,dy=y-r.y-r.h*0.5f-(col==1 ? 2.f : -2.f);
-            const float u=dx*std::cos(t)+dy*std::sin(t),v=-dx*std::sin(t)+dy*std::cos(t);
+            const float u=dx*ct+dy*st,v=-dx*st+dy*ct;
             const float a=r.w*0.42f,h=r.h*0.4f,R=(a*a+h*h)/(2*h);
             return std::max(std::hypot(u,v-(R-h))-R,std::hypot(u,v+(R-h))-R);
         }
@@ -6886,7 +6888,7 @@ const CommunicatorArt* communicatorArt(DeviceControlStyle style) {
         }
         case DeviceControlStyle::nokia9110Closed: {
             static const CommunicatorArt art{&nokia9110ClosedLook,nokia9110PhoneLegends,std::size(nokia9110PhoneLegends),
-                                             nokia9210Front,true,nullptr,nokia9110Shield,2,nullptr,nokia9210FrontOutline};
+                                             nokia9210Front,true,nullptr,nokia9110Shield,2,nokia9210FrontOutline};
             return &art;
         }
         case DeviceControlStyle::nokia9210: {
@@ -6896,7 +6898,7 @@ const CommunicatorArt* communicatorArt(DeviceControlStyle style) {
         }
         case DeviceControlStyle::nokia9210Closed: {
             static const CommunicatorArt art{&nokia9210ClosedLook,nokia9210PhoneLegends,std::size(nokia9210PhoneLegends),
-                                             nokia9210Front,true,nullptr,nokia9210Shield,1,nullptr,nokia9210FrontOutline};
+                                             nokia9210Front,true,nullptr,nokia9210Shield,1,nokia9210FrontOutline};
             return &art;
         }
         case DeviceControlStyle::nokiaE90: {
@@ -6906,7 +6908,7 @@ const CommunicatorArt* communicatorArt(DeviceControlStyle style) {
         }
         case DeviceControlStyle::nokiaE90Closed: {
             static const CommunicatorArt art{&nokiaE90ClosedLook,nokiaE90PhoneLegends,std::size(nokiaE90PhoneLegends),
-                                             [](size_t) {return false;},true,nullptr,nokiaE90Front,1,nullptr,nokiaE90FrontOutline};
+                                             [](size_t) {return false;},true,nullptr,nokiaE90Front,1,nokiaE90FrontOutline};
             return &art;
         }
         case DeviceControlStyle::nokia9500: {
@@ -6916,7 +6918,7 @@ const CommunicatorArt* communicatorArt(DeviceControlStyle style) {
         }
         case DeviceControlStyle::nokia9500Closed: {
             static const CommunicatorArt art{&nokia9500ClosedLook,nokia9500PhoneLegends,std::size(nokia9500PhoneLegends),
-                                             [](size_t) {return false;},true,nullptr,nullptr,0,nullptr,nokia9500FrontOutline};
+                                             [](size_t) {return false;},true,nullptr,nullptr,0,nokia9500FrontOutline};
             return &art;
         }
         case DeviceControlStyle::nokia9300: case DeviceControlStyle::nokia9300i: {
@@ -6928,7 +6930,7 @@ const CommunicatorArt* communicatorArt(DeviceControlStyle style) {
         }
         case DeviceControlStyle::nokia9300Closed: {
             static const CommunicatorArt art{&nokia9300ClosedLook,nokia9300PhoneLegends,std::size(nokia9300PhoneLegends),
-                                             [](size_t) {return false;},true,nullptr,nokia9300Front,1,nullptr,nokia9300FrontOutline};
+                                             [](size_t) {return false;},true,nullptr,nokia9300Front,1,nokia9300FrontOutline};
             return &art;
         }
         case DeviceControlStyle::nokia9000: {
