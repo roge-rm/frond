@@ -1784,8 +1784,9 @@ inline const DeviceControlProfile& nokiaE90Controls(bool closed) {
 }
 // Nokia 9210 and 9210i (one body). Open: the 640x200 inner screen, 1 unit per pixel, with the four
 // command keys in a 110-unit column right of it; the keyboard from a front photo of a 9210, its
-// camera lean taken out: eight small application keys, then five rows with Enter over two, the
-// arrow rocker bottom right and Menu beside the space bar. Closed: the 80x48 cover screen at 2 units
+// camera lean taken out: eight small application keys, then five rows on one 60-unit column grid
+// (no stagger once the lean is out), Enter over two rows, the arrow rocker two columns wide bottom
+// right and Menu a key after a gap beside the space bar. Closed: the 80x48 cover screen at 2 units
 // per pixel with the front 58 units either side, the soft keys, scroll rocker, Call and End in a
 // cluster under it, voice and power keys either side, then the 4x3 keypad of long oval keys.
 inline const DeviceControlProfile& nokia9210Controls(bool closed) {
@@ -1835,27 +1836,27 @@ inline const DeviceControlProfile& nokia9210Controls(bool closed) {
         {communicatorKey(40), {507,122,54,33}, "K", DeviceControlIcon::legend, 0, kb},
         {communicatorKey(41), {567,122,54,33}, "L", DeviceControlIcon::legend, 0, kb},
         {communicatorKey(42), {627,122,54,33}, "Apostrophe", DeviceControlIcon::legend, 0, kb},
-        {communicatorKey(43), {27,163,46,33}, "Shift", DeviceControlIcon::legend, 0, kb},
-        {communicatorKey(44), {79,163,54,33}, "Z", DeviceControlIcon::legend, 0, kb},
-        {communicatorKey(45), {139,163,54,33}, "X", DeviceControlIcon::legend, 0, kb},
-        {communicatorKey(46), {199,163,54,33}, "C", DeviceControlIcon::legend, 0, kb},
-        {communicatorKey(47), {259,163,54,33}, "V", DeviceControlIcon::legend, 0, kb},
-        {communicatorKey(48), {319,163,54,33}, "B", DeviceControlIcon::legend, 0, kb},
-        {communicatorKey(49), {379,163,54,33}, "N", DeviceControlIcon::legend, 0, kb},
-        {communicatorKey(50), {439,163,54,33}, "M", DeviceControlIcon::legend, 0, kb},
-        {communicatorKey(51), {499,163,54,33}, "Comma", DeviceControlIcon::legend, 0, kb},
-        {communicatorKey(52), {559,163,54,33}, "Full stop", DeviceControlIcon::legend, 0, kb},
+        {communicatorKey(43), {27,163,54,33}, "Shift", DeviceControlIcon::legend, 0, kb},
+        {communicatorKey(44), {87,163,54,33}, "Z", DeviceControlIcon::legend, 0, kb},
+        {communicatorKey(45), {147,163,54,33}, "X", DeviceControlIcon::legend, 0, kb},
+        {communicatorKey(46), {207,163,54,33}, "C", DeviceControlIcon::legend, 0, kb},
+        {communicatorKey(47), {267,163,54,33}, "V", DeviceControlIcon::legend, 0, kb},
+        {communicatorKey(48), {327,163,54,33}, "B", DeviceControlIcon::legend, 0, kb},
+        {communicatorKey(49), {387,163,54,33}, "N", DeviceControlIcon::legend, 0, kb},
+        {communicatorKey(50), {447,163,54,33}, "M", DeviceControlIcon::legend, 0, kb},
+        {communicatorKey(51), {507,163,54,33}, "Comma", DeviceControlIcon::legend, 0, kb},
+        {communicatorKey(52), {567,163,54,33}, "Full stop", DeviceControlIcon::legend, 0, kb},
         {communicatorKey(53), {27,204,54,33}, "Ctrl", DeviceControlIcon::legend, 0, kb},
         {communicatorKey(54), {87,204,54,33}, "Chr", DeviceControlIcon::legend, 0, kb},
         {communicatorKey(55), {147,204,54,33}, "Minus", DeviceControlIcon::legend, 0, kb},
         {communicatorKey(56), {207,204,54,33}, "Slash", DeviceControlIcon::legend, 0, kb},
         {communicatorKey(57), {267,204,54,33}, "Plus", DeviceControlIcon::legend, 0, kb},
-        {communicatorKey(58), {327,204,214,33}, "Space", DeviceControlIcon::legend, 0, kb},
-        {communicatorKey(59), {547,204,66,33}, "Menu", DeviceControlIcon::legend, 0, kb},
-        {communicatorKey(60), {659,163,42,24}, "Up", DeviceControlIcon::legend, 22, kb,{619,163,122,74}},
-        {communicatorKey(61), {619,187,40,26}, "Left", DeviceControlIcon::legend, 22, kb,{619,163,122,74}},
-        {communicatorKey(62), {701,187,40,26}, "Right", DeviceControlIcon::legend, 22, kb,{619,163,122,74}},
-        {communicatorKey(63), {659,213,42,24}, "Down", DeviceControlIcon::legend, 22, kb,{619,163,122,74}},
+        {communicatorKey(58), {327,204,191,33}, "Space", DeviceControlIcon::legend, 0, kb},
+        {communicatorKey(59), {538,204,54,33}, "Menu", DeviceControlIcon::legend, 0, kb},
+        {communicatorKey(60), {663,163,42,24}, "Up", DeviceControlIcon::legend, 22, kb,{627,163,114,74}},
+        {communicatorKey(61), {627,187,36,26}, "Left", DeviceControlIcon::legend, 22, kb,{627,163,114,74}},
+        {communicatorKey(62), {705,187,36,26}, "Right", DeviceControlIcon::legend, 22, kb,{627,163,114,74}},
+        {communicatorKey(63), {663,213,42,24}, "Down", DeviceControlIcon::legend, 22, kb,{627,163,114,74}},
         {communicatorKey(64), {710,2,52,47}, "Command key 1", DeviceControlIcon::legend, 3, lid},
         {communicatorKey(65), {710,51,52,47}, "Command key 2", DeviceControlIcon::legend, 3, lid},
         {communicatorKey(66), {710,100,52,47}, "Command key 3", DeviceControlIcon::legend, 3, lid},
