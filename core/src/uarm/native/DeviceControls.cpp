@@ -6315,6 +6315,231 @@ void paintP900Column(Canvas& canvas, const DeviceControlProfile& profile, Device
     paintClieJog(canvas,profile,0,pressed);
 }
 
+// Nokia N-Gage and N-Gage QD: one panel either side of the screen (ngageControls), in strip units, the right
+// panel from x 340. N-Gage: charcoal body, a silver band with a faint dimpled pattern beside the screen, a
+// darker plate under the silver controller disc, silver keys with dark print. QD: olive grey body, a pale
+// plate round the controller and strips beside the screen, a black band behind the dark keys, light and dark
+// keys and a grey controller with a pale cross and orange dots.
+struct NgageLook {
+    Rgb body, band, plate, ring, disc, game, call, end;
+    SilverKeyLook key, dark;
+    bool qd;
+};
+const NgageLook ngageLook{Rgb{80,82,87},Rgb{156,160,166},Rgb{66,67,72},Rgb{44,45,48},Rgb{214,215,216},
+    Rgb{168,94,42},Rgb{36,128,68},Rgb{178,56,42},
+    SilverKeyLook{Rgb{26,26,30},Rgb{230,231,230},Rgb{194,195,194},Rgb{14,14,14},Rgb{132,134,140},Rgb{40,40,44},
+                  Rgb{28,28,32},1.3f,0.8f,0.08f},
+    SilverKeyLook{Rgb{26,26,30},Rgb{230,231,230},Rgb{194,195,194},Rgb{14,14,14},Rgb{132,134,140},Rgb{40,40,44},
+                  Rgb{28,28,32},1.3f,0.8f,0.08f},false};
+
+void paintNgagePanel(Canvas& canvas, const DeviceControlProfile& profile, DeviceKeyMask pressed, float x0, float x1,
+                     float h) {
+    const NgageLook& look=ngageLook;
+    const bool right=x0>0;
+    const float mid=float(ngagePanelWidth);
+    auto down=[&](KeyId key) {return (pressed&deviceKeyBit(key))!=0;};
+    auto fill=[&](auto cover,auto colour) {canvas.paint(x0,0,x1,h,cover,colour);};
+    auto ink=[&](float cx,float cy,float reach,Rgb c,auto distance) {
+        canvas.paint(cx-reach,cy-reach,cx+reach,cy+reach,[&](float x,float y) {return canvas.edge(distance(x-cx,y-cy));},
+                     [&](float,float,Rgb) {return c;});
+    };
+    // The same at k times the size its distance function is drawn at.
+    auto inks=[&](float cx,float cy,float k,float reach,Rgb c,auto distance) {
+        ink(cx,cy,reach*k,c,[&](float u,float v) {return distance(u/k,v/k)*k;});
+    };
+    auto solid=[&](Rgb c) {return [c](float,float,Rgb) {return c;};};
+    // Black past the body's rounded outer end; the body is square where it meets the screen.
+    fill([](float,float) {return 1.f;},solid(Rgb{0,0,0}));
+    // Glyphs are bigger on the N-Gage's keys than on the QD's.
+    const float g=look.qd ? 1.3f : 1.6f;
+    const SDL_Rect bodyRect=right ? SDL_Rect{int(x0)-80,-90,int(x1-x0)+74,int(h)+180}
+                                  : SDL_Rect{int(x0)+6,-90,int(x1-x0)+80,int(h)+180};
+    auto body=[&](float x,float y) {return deviceRoundedDistance(bodyRect,130,x,y);};
+    fill([&](float x,float y) {return canvas.edge(body(x,y));},[&](float x,float y,Rgb) {
+        return look.body*(1-0.22f*clamp01(1+body(x,y)/18))+Rgb{3,3,3}*speckle(x,y);
+    });
+    // The controller disc, from the Up key's shape.
+    SDL_Rect disc{0,0,0,0};
+    for(size_t i=0;i<profile.count;++i)if(profile.buttons[i].key==ngageKey(9))disc=profile.buttons[i].shape;
+    const float R=disc.w*0.5f,dcx=disc.x+R,dcy=disc.y+R;
+    if(!look.qd) {
+        // The silver band beside the screen, wider at the middle, with a dimpled pattern and a dark seam.
+        auto band=[&](float x,float y) {
+            const float edge=190+0.0012f*(y-208)*(y-208);
+            return right ? x-(2*mid-edge) : edge-x;
+        };
+        fill([&](float x,float y) {return canvas.edge(band(x,y));},[&](float x,float y,Rgb) {
+            const float dimple=std::cos(x*0.55f)*std::cos(y*0.55f+0.5f*std::cos(x*0.27f));
+            return look.band+Rgb{9,9,10}*dimple+Rgb{3,3,3}*speckle(x,y);
+        });
+        fill([&](float x,float y) {return canvas.edge(std::fabs(band(x,y))-0.8f)*0.8f;},solid(look.body*0.45f));
+        if(!right) {
+            // The darker plate the controller sits in, square on the left and narrowing to a rounded point
+            // towards the screen, its top edge catching the light.
+            const SDL_Rect plate{25,40,239,163};
+            auto d=[&](float x,float y) {
+                const std::array<std::array<float,2>,6> p{{{37,52},{150,52},{252,122},{252,140},{150,191},{37,191}}};
+                return polygon(x,y,p)-12;
+            };
+            fill([&](float x,float y) {return canvas.edge(d(x,y)-1.2f)*0.8f;},solid(look.body*0.5f));
+            fill([&](float x,float y) {return canvas.edge(d(x,y));},[&](float x,float y,Rgb) {
+                return look.plate*(1.06f-0.1f*clamp01((y-plate.y)/plate.h))+Rgb{2,2,2}*speckle(x,y);
+            });
+            fill([&](float x,float y) {return canvas.edge(std::fabs(d(x,y)+1.2f)-0.5f)*0.5f*clamp01((plate.y+60-y)/60);},
+                 solid(Rgb{150,152,158}));
+        }
+    } else if(!right) {
+        // A pale plate rounded on the left, a black band curving down through it behind the controller,
+        // Menu and the left selection key, and a pale raised strip by the screen. Fitted to the photo's edges.
+        auto plate=[&](float x,float y) {return std::min(std::hypot(x-260,y-215)-192,box(x,y,260,23,400,407));};
+        fill([&](float x,float y) {return canvas.edge(plate(x,y));},[&](float x,float y,Rgb) {
+            return look.band+Rgb{2,2,2}*speckle(x,y);
+        });
+        auto band=[&](float x,float y) {return std::max(std::fabs(std::hypot(x-412,y-222)-233)-34,plate(x,y));};
+        fill([&](float x,float y) {return canvas.edge(band(x,y));},solid(look.plate));
+    } else {
+        const SDL_Rect strip{359,46,35,325},well{396,2,224,412};
+        fill([&](float x,float y) {return canvas.edge(deviceRoundedDistance(well,50,x,y));},solid(look.plate));
+        fill([&](float x,float y) {return canvas.edge(deviceRoundedDistance(strip,17,x,y));},[&](float x,float y,Rgb) {
+            return look.band+Rgb{2,2,2}*speckle(x,y);
+        });
+    }
+    if(!right && R>0) {
+        // The controller: a dark ring round the disc. The N-Gage's is brushed silver with four brown arrows and
+        // a mark where it presses in; the QD's is grey with a pale cross and orange dots at the arms' ends.
+        fill([&](float x,float y) {return canvas.edge(std::hypot(x-dcx,y-dcy)-R-7);},solid(look.ring));
+        fill([&](float x,float y) {return canvas.edge(std::hypot(x-dcx,y-dcy)-R);},[&](float x,float y,Rgb) {
+            const float t=std::hypot(x-dcx,y-dcy)/R,a=std::atan2(y-dcy,x-dcx);
+            return look.qd ? look.disc*(1.08f-0.16f*t)
+                           : look.disc*(1.04f-0.12f*t*t)+Rgb{7,7,7}*std::cos(2*a)*t;
+        });
+        auto arm=[&](float x,float y) {
+            const float u=x-dcx,v=y-dcy,len=R*0.86f,half=R*0.3f;
+            return std::min(box(u,v,-half,-len,half,len),box(u,v,-len,-half,len,half))-6;
+        };
+        if(look.qd)fill([&](float x,float y) {return canvas.edge(arm(x,y)+6);},[&](float x,float y,Rgb) {
+            return Rgb{190,192,188}*(1.04f-0.1f*std::hypot(x-dcx,y-dcy)/R);
+        });
+        for(size_t i=0;i<profile.count;++i) {
+            const auto& b=profile.buttons[i];
+            const int n=int(b.key)-int(ngageKey(0));
+            if(n<9 || n>13 || (n==13 && look.qd))continue;
+            const SDL_Rect& r=b.bounds;
+            const float kx=r.x+r.w*0.5f,ky=r.y+r.h*0.5f;
+            if(down(b.key))fill([&](float x,float y) {return canvas.edge(deviceRoundedDistance(r,std::min(r.w,r.h)*0.45f,x,y));},
+                                [&](float x,float y,Rgb p) {
+                                    const float k=clamp01(-deviceRoundedDistance(r,std::min(r.w,r.h)*0.45f,x,y)/6);
+                                    return p*(1-0.22f*k);
+                                });
+            if(n==13) {
+                ink(kx,ky,10,look.game,[&](float u,float v) {return segment(u,v,-4.5f,0,4.5f,0)-1.6f;});
+                continue;
+            }
+            // Each arrow sits at the outer end of its key, pointing out.
+            const float ux=float(n==11 ? -1 : n==12 ? 1 : 0),uy=float(n==9 ? -1 : n==10 ? 1 : 0);
+            const float ax=dcx+ux*R*(look.qd ? 0.62f : 0.74f),ay=dcy+uy*R*(look.qd ? 0.62f : 0.74f);
+            if(look.qd)ink(ax,ay,8,look.game,[&](float u,float v) {return std::hypot(u,v)-R*0.1f;});
+            else inks(ax,ay,1.5f,9,look.game,[&](float u,float v) {
+                const std::array<std::array<float,2>,3> tri{{{ux*4.2f,uy*4.2f},{-ux*2.4f+uy*4.4f,-uy*2.4f+ux*4.4f},
+                                                             {-ux*2.4f-uy*4.4f,-uy*2.4f-ux*4.4f}}};
+                return polygon(u,v,tri);
+            });
+        }
+    }
+    // The keys in this panel.
+    for(size_t i=0;i<profile.count;++i) {
+        const auto& b=profile.buttons[i];
+        const SDL_Rect& r=b.bounds;
+        if(r.x<x0 || r.x>=x1)continue;
+        const int n=int(b.key)-int(ngageKey(0));
+        if(n>=9 && n<=12)continue;
+        if(n==13 && !look.qd)continue;
+        const int digit=n-14;
+        const bool dark=look.qd && (n==2 || n==3 || n==4 || n==6 || n==13 || (digit>=0 && digit%3==1));
+        const SilverKeyLook& kl=dark ? look.dark : look.key;
+        const bool held=down(b.key);
+        paintSilverKey(canvas,r,b.corner,held,b.icon,1,kl,false);
+        const Rgb c=held ? kl.inkHeld : kl.ink;
+        const float cx=r.x+r.w*0.5f,cy=r.y+r.h*0.5f+(held ? 0.7f : 0);
+        auto text=[&](const char* t,float x,float y,float size,float weight,Rgb colour) {
+            const float w=tg50TextWidth(t,size);
+            canvas.paint(x-w*0.5f-2,y-2,x+w*0.5f+2,y+8*size+2,[&](float px,float py) {
+                return canvas.edge(tg50TextDistance(t,px-x,py-y,size)-weight);
+            },solid(colour));
+        };
+        switch(n) {
+            case 0: case 1: {
+                // A handset lying flat, ear and mouth cups down: green for Call, red for End.
+                const Rgb hc=held ? (n ? look.end : look.call)*0.8f : n ? look.end : look.call;
+                inks(cx,cy,g,13,hc,[&](float u,float v) {
+                    const float a=arc(u,v,0,5,8.5f,degrees(205),degrees(335))-1.5f;
+                    const float l=segment(u,v,-7.7f,1.4f,-8.6f,4.6f)-2.1f,rr=segment(u,v,7.7f,1.4f,8.6f,4.6f)-2.1f;
+                    return std::min({a,l,rr});
+                });
+                break;
+            }
+            case 2: case 3:
+                // The selection keys: a slanted wedge thickening to the right.
+                inks(cx,cy,g*0.9f,13,c,[&](float u,float v) {
+                    const std::array<std::array<float,2>,3> w{{{-10,4},{10,-4.5f},{10,0}}};
+                    return polygon(u,v,w)-0.3f;
+                });
+                break;
+            case 4:
+                // Menu: a small ring over a hook.
+                inks(cx,cy,g,12,c,[&](float u,float v) {
+                    return std::min(ring(u,v,2.6f,-4.2f,2.4f)-1.f,arc(u,v,-0.6f,2.6f,4.8f,degrees(70),degrees(290))-1.3f);
+                });
+                break;
+            case 5: text("C",cx,cy-6.6f,2.2f,1.2f,c);break;
+            case 6:
+                // Edit: a pencil pointing down to the left.
+                inks(cx,cy,g*0.9f,13,c,[&](float u,float v) {
+                    const float k=0.866f,s=0.5f,pu=-(u*k+v*s),pv=-u*s+v*k;
+                    const std::array<std::array<float,2>,3> tip{{{5,-2.6f},{9.5f,0},{5,2.6f}}};
+                    return std::min(std::fabs(box(pu,pv,-8,-2.6f,5,2.6f)),std::fabs(polygon(pu,pv,tip)))-0.75f;
+                });
+                break;
+            case 7:
+                inks(cx,cy,g,12,c,[&](float u,float v) {return iconDistance(DeviceControlIcon::music,u,v)-0.7f;});
+                break;
+            case 8:
+                // Radio: a box with a round speaker and a dial, its aerial up to the left.
+                inks(cx,cy,g*0.95f,13,c,[&](float u,float v) {
+                    const float d=std::fabs(box(u,v,-7.5f,-3,7.5f,6.5f))-0.8f;
+                    return std::min({d,ring(u,v,-3,1.8f,2.4f)-0.8f,box(u,v,1.5f,-0.2f,5,1.2f),
+                                     segment(u,v,-4,-3,1.5f,-9)-0.8f});
+                });
+                break;
+            case 13:
+                // The QD's OK key: a tick.
+                inks(cx,cy,g,12,c,[&](float u,float v) {
+                    return std::min(segment(u,v,-5,0,-1.5f,4.5f),segment(u,v,-1.5f,4.5f,6,-6))-1.2f;
+                });
+                break;
+            default: {
+                static const char* const letters[12]={"oo","abc","def","ghi","jkl","mno","pqrs","tuv","wxyz","+","",""};
+                const bool game=digit==4 || digit==6;
+                const Rgb dc=game ? (held ? look.game*0.8f : look.game) : c;
+                const char* small=letters[digit];
+                if(look.qd) {
+                    text(b.label,cx,cy-(*small ? 13.f : 7.5f),2.5f,1.3f,dc);
+                    if(*small)text(small,cx,cy+5,1.3f,0.7f,dc);
+                } else {
+                    const float dw=tg50TextWidth(b.label,2.7f),sw=*small ? tg50TextWidth(small,1.35f)+5 : 0;
+                    const float tx=cx-(dw+sw)*0.5f;
+                    text(b.label,tx+dw*0.5f,cy-8.1f,2.7f,1.4f,dc);
+                    if(*small)text(small,tx+dw+5+(sw-5)*0.5f,cy-2.4f,1.35f,0.75f,dc);
+                    // The N-Gage's game keys have a thin ring round their print.
+                    if(game)ink(cx,cy,std::min(r.w,r.h)*0.5f,dc,[&](float u,float v) {
+                        return std::fabs(std::hypot(u*0.8f,v)-std::min(r.w,r.h)*0.4f)-0.5f;
+                    });
+                }
+            }
+        }
+    }
+}
+
 // IBM WorkPad z50: black body, charcoal keys with white print, Alt and the arrows' Fn words in
 // green; the TrackPoint's red cap and red stripes on its buttons.
 const ClamLegend z50Legends[77]={
@@ -11928,6 +12153,8 @@ void drawDeviceSidebar(SDL_Renderer* renderer, const DeviceControlProfile& profi
                 const float down=float(deviceAroundOffset(profile,probe,screenWidth,screenHeight,view).y*profile.unit);
                 canvas.originY=down;
                 paintClieGamepadPanel(canvas,profile,pressed,float(x0),float(x0+profile.panelWidth),-down,rows*profile.unit-down);
+            } else if(profile.style==DeviceControlStyle::ngage) {
+                paintNgagePanel(canvas,profile,pressed,float(x0),float(x0+profile.panelWidth),float(rows*profile.unit));
             } else paintZodiacControls(canvas,profile,pressed,stick,DeviceControlSection::around,float(x0),
                                        float(x0+profile.panelWidth),float(screenHeight*profile.unit),screenHeight);
             if(auto* texture=canvasTexture(renderer,canvas)) {

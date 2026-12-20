@@ -39,7 +39,8 @@ enum class DeviceControlStyle { tx, e2, zire72, m515, iiix, tg50, zodiac, ipaq21
                                 ipaqH3600, ipaqH3700, ipaqH3800, jornada545, jornada548, jornada720, jornada728,
                                 mobilePro900, mobilePro790, workPadZ50, velo1, mobilePro450, casioA11, casioA51, mobilePro750, mobilePro700, mobilePro880, casioE55, casioEm500, casioE700, casioBe300, philipsNino,
                                 newtonOmp, newtonPi7000, newtonNotePhone, newtonLindy, newtonMarco, emate300,
-                                magicLink, envoy, p900, p800, p910, p910Open };
+                                magicLink, envoy, p900, p800, p910, p910Open,
+                                ngage };
 // Parts of a strip that can be hidden: the TG50's and h4350's keyboards and the TG50's side tab. A device with two
 // arrangements, like the Zodiac, puts its keys under the screen (below) or in panels either side of
 // it (around), and only the current arrangement's keys are shown.
@@ -306,6 +307,12 @@ constexpr int p900KeyCount=16;
 // keys and of the fixed keys after keyIdKeyboard's 42.
 constexpr KeyId p910ThumbKey(int n) { return KeyId(keyIdGeofoxKeyboard + n); }
 constexpr int p910ThumbKeyCount=33;
+// Nokia N-Gage and N-Gage QD key n: 0 Call, 1 End, 2 left and 3 right selection keys, 4 Menu, 5 Clear, 6 Edit,
+// 7 Music and 8 Radio (N-Gage only), 9 to 12 the controller's up, down, left and right, 13 select (the
+// controller pressed in, the QD's OK key), then 1 to 9, *, 0 and #. In the keyboard id range until a board
+// maps them.
+constexpr KeyId ngageKey(int n) { return KeyId(keyIdKeyboard + n); }
+constexpr int ngageKeyCount=26;
 // The PEGA-GC10 game controller's keys.
 constexpr bool clieGamepadKey(KeyId key) { return key>=keyIdPadUp && key<=keyIdPadHold; }
 constexpr int deviceEmulatorKeypadTop=220;
@@ -1625,6 +1632,67 @@ inline const DeviceControlProfile& p910OpenControls() {
         return p;
     }();
     return profile;
+}
+// Nokia N-Gage and N-Gage QD, held sideways for games with the 176x208 screen upright between the hands, so the
+// keys are always in panels either side of it (around, nothing under it): the controller on the left and the
+// keypad on the right, 5 and 7 being the game keys. 2 units per pixel, each panel 340 wide and as tall as the
+// screen (416), the right one authored from x 340. Measured from straight-on photos and scaled down
+// uniformly (0.525 units per photo pixel on both) so the keys above and below the real screen fit its height.
+// N-Gage: Call over the controller, Music, Radio and Menu in a row under it, Clear and the left selection key
+// at the foot; End over the keypad, the right selection key and Edit under it. QD: the controller with OK
+// beside it, Menu, the left selection key and Call down the left; Edit and Clear over the keypad, the right
+// selection key and End under it.
+constexpr int ngagePanelWidth=340;
+// The controller disc's left, top and width: select in its middle on the N-Gage, then the four directions,
+// each taking its quarter of the disc (deviceClusterKeyAt). Returns the keys written.
+inline int ngagePad(DeviceButton* k, int x, int y, int d, bool select) {
+    constexpr auto a=DeviceControlSection::around;
+    const int r=d/2,cx=x+r,cy=y+r,s=d/5,w=d/4,l=d/4;
+    const SDL_Rect disc{x,y,d,d};
+    int n=0;
+    if(select)k[n++]={ngageKey(13),{cx-s,cy-s,2*s,2*s},"Select",DeviceControlIcon::legend,float(s),a};
+    k[n++]={ngageKey(9),{cx-w,y,2*w,l},"Up",DeviceControlIcon::action,0,a,disc};
+    k[n++]={ngageKey(10),{cx-w,y+d-l,2*w,l},"Down",DeviceControlIcon::action,0,a,disc};
+    k[n++]={ngageKey(11),{x,cy-w,l,2*w},"Left",DeviceControlIcon::action,0,a,disc};
+    k[n++]={ngageKey(12),{x+d-l,cy-w,l,2*w},"Right",DeviceControlIcon::action,0,a,disc};
+    return n;
+}
+inline const DeviceControlProfile& ngageControls(DeviceControlStyle style) {
+    constexpr auto a=DeviceControlSection::around;
+    constexpr auto legend=DeviceControlIcon::legend;
+    static const char* const names[12]={"1","2","3","4","5","6","7","8","9","*","0","#"};
+    static const auto ngageKeys=[] {
+        std::array<DeviceButton,ngageKeyCount> k{};
+        const DeviceButton keys[]={
+            {ngageKey(0),{159,12,114,46},"Call",DeviceControlIcon::phone,23,a},
+            {ngageKey(1),{409,10,114,42},"End",DeviceControlIcon::phoneEnd,21,a},
+            {ngageKey(2),{216,347,57,55},"Left selection",legend,20,a},
+            {ngageKey(3),{412,345,58,55},"Right selection",legend,20,a},
+            {ngageKey(4),{184,236,74,57},"Menu",legend,22,a},
+            {ngageKey(5),{140,352,72,55},"Clear",legend,22,a},
+            {ngageKey(6),{474,349,71,56},"Edit",legend,20,a},
+            {ngageKey(7),{23,245,84,79},"Music",DeviceControlIcon::music,20,a},
+            {ngageKey(8),{111,237,68,76},"Radio",legend,12,a},
+        };
+        int n=0;
+        for(const auto& b:keys)k[n++]=b;
+        n+=ngagePad(&k[n],89,69,126,true);
+        const SDL_Rect digits[12]={{422,69,63,43},{489,53,70,58},{565,45,68,58},{426,131,77,49},{508,124,66,56},
+                                   {579,120,72,61},{425,200,76,47},{506,199,73,60},{585,201,76,64},{426,267,69,50},
+                                   {500,270,66,67},{570,280,72,62}};
+        // The left column's keys come to a rounded point towards the screen.
+        for(int i=0;i<12;++i)k[n++]={ngageKey(14+i),digits[i],names[i],legend,i%3==0 ? 20.f : 12.f,a};
+        return k;
+    }();
+    auto make=[](const DeviceButton* keys,size_t count,DeviceControlStyle s) {
+        DeviceControlProfile p{2*ngagePanelWidth,0,keys,count,{0,0,0,0},0,{0,0,0,0},s,0.3f,2};
+        p.panelWidth=ngagePanelWidth;
+        p.panelHeight=416;
+        return p;
+    };
+    static const DeviceControlProfile ngage=make(ngageKeys.data(),ngageKeys.size(),DeviceControlStyle::ngage);
+    (void)style;
+    return ngage;
 }
 // Philips Nino 300 under its 240x320 screen, 2 units per pixel, from a straight-on photo: the top
 // of the chin down to just under its one small oval key at the right, under the screen's right
@@ -3237,6 +3305,7 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         case DeviceArt::p800: return p900Controls(DeviceControlStyle::p800);
         case DeviceArt::p910: return p900Controls(DeviceControlStyle::p910);
         case DeviceArt::p910Open: return p910OpenControls();
+        case DeviceArt::ngage: return ngageControls(DeviceControlStyle::ngage);
         case DeviceArt::workPadZ50: return workPadZ50Controls();
         case DeviceArt::casioA11: return casioA11Controls();
         case DeviceArt::casioA51: return casioA11Controls(DeviceControlStyle::casioA51);
@@ -3902,6 +3971,8 @@ inline int deviceDialSteps(const SDL_Rect& disc, float& angle, float x, float y)
 inline DeviceControlView deviceControlViewForWindow(const DeviceControlProfile& profile, DeviceControlView view,
                                                     int windowWidth, int windowHeight) {
     if(profile.panelWidth<=0)return view;
+    // Nothing to put under the screen (the N-Gage's): always around.
+    if(profile.height==0) {view.arrangement=DeviceControlArrangement::around;return view;}
     view.arrangement=windowWidth>0 && windowHeight>windowWidth ? DeviceControlArrangement::below
                                                                : DeviceControlArrangement::around;
     return view;
