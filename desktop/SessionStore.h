@@ -197,6 +197,7 @@ struct Preferences {
     int siboRamKib{0};
     QString workaboutSerial;
     bool workaboutNicd{false};
+    QString sienaLanguage;
     int osarisRamMib{8};
     int geofoxRamMib{16};
     QString geofoxKeyboard;
@@ -370,6 +371,8 @@ inline bool readPreferences(const QString& path, Preferences* result, bool defau
     const auto connector = object.value("workaboutSerial").toString();
     if (connector == "dock" || connector == "a" || connector == "b" || connector == "laser") result->workaboutSerial = connector;
     result->workaboutNicd = object.value("workaboutNicd").toBool();
+    const auto sienaLanguage = object.value("sienaLanguage").toString();
+    if (sienaLanguage == "us" || sienaLanguage == "swedish" || sienaLanguage == "spanish") result->sienaLanguage = sienaLanguage;
     const int siboRam = object.value("siboRamKib").toInt();
     result->siboRamKib = siboRam == 128 || siboRam == 256 || siboRam == 512 || siboRam == 1024 || siboRam == 2048 ? siboRam : 0;
     result->series5RamMib = object.value("series5RamMib").toInt() == 4 ? 4 : 8;
@@ -470,6 +473,7 @@ inline QString writePreferences(const QString& path, const Preferences& prefs) {
     if (prefs.siboRamKib) object.insert("siboRamKib", prefs.siboRamKib);
     if (!prefs.workaboutSerial.isEmpty()) object.insert("workaboutSerial", prefs.workaboutSerial);
     if (prefs.workaboutNicd) object.insert("workaboutNicd", true);
+    if (!prefs.sienaLanguage.isEmpty()) object.insert("sienaLanguage", prefs.sienaLanguage);
     if (prefs.series5RamMib == 4) object.insert("series5RamMib", 4);
     if (prefs.osarisRamMib != 8) object.insert("osarisRamMib", prefs.osarisRamMib);
     if (prefs.contrastSet) object.insert("contrast", std::clamp(prefs.contrast, 0, 100));

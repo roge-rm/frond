@@ -493,6 +493,8 @@ open class FrondActivity : SDLActivity() {
             if (connector.isNotEmpty()) arguments += listOf("--workabout-serial", connector)
             if (machineSettings.workaboutNicd) arguments += "--workabout-nicd"
         }
+        if (device.siena && machineSettings.sienaLanguage.isNotEmpty())
+            arguments += listOf("--siena-language", machineSettings.sienaLanguage)
         if (device.zaurusHasInternalCf && machineFolder != null) {
             arguments += listOf("--microdrive", File(machineFolder, ZaurusImages.CF).path, "--microdrive-writable")
         }

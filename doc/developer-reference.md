@@ -37,6 +37,7 @@ The core is in `core/` (based on CloudpilotEmu) and Dynarmic is in `vendor/dynar
 | `--acorn-spell FILE` | Put the original Pocket Book's Acorn Spell image in SSD slot A. |
 | `--workabout-serial dock\|a\|b\|laser` | The Workabout's serial device: `dock` (guest C), `a` (guest A), `b` (the second expansion UART, guest D on the MX) or `laser` (the original Workabout's built-in scanner, with dock serial). Default `dock` on the Workabout and `a` on the MX. |
 | `--workabout-nicd` | Fit a rechargeable NiCd pack in the Workabout. |
+| `--siena-language` | Siena locale read at boot: `uk` (default), `us`, `swedish` or `spanish`. |
 | `--geofox-keyboard uk\|us` | The Geofox One's keyboard, taken at the next reset. |
 | `--battery SETTING` | Start with `max` (default), `level N` or `host N`, with N from 0 to 100. Quote settings with spaces. Add `charging` or `battery` for the charging state. |
 | `--headphones-in` | Start with headphones plugged in on the T\|X, Tungsten E2/E3, Zire 72, CLIÉ Handheld Engine models or Zaurus. |

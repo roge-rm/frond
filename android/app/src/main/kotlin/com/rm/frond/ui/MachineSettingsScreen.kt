@@ -396,6 +396,12 @@ fun MachineSettingsScreen(model: HomeModel) {
                         if (it) "NiCd pack" else "AA alkaline cells"
                     }) { model.changeMachineSettings(draft.settings.copy(workaboutNicd = it)) }
                 }
+                if (draft.device.siena) {
+                    val languages = mapOf("" to "English (UK)", "us" to "English (US)", "swedish" to "Swedish", "spanish" to "Spanish")
+                    Choice("Language", draft.settings.sienaLanguage, languages.keys.toList(), languages::getValue) {
+                        model.changeMachineSettings(draft.settings.copy(sienaLanguage = it))
+                    }
+                }
                 if (!editing && draft.device.psionSeries5) {
                     Choice("RAM", draft.settings.series5RamMib, listOf(4, 8), { "$it MiB" }) {
                         model.changeMachineSettings(draft.settings.copy(series5RamMib = it))

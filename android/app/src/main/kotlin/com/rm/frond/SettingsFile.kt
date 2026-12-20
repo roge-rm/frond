@@ -54,7 +54,7 @@ object SettingsFile {
             .put("batteryMode", m.batteryMode.arg).put("batteryLevel", m.batteryLevel).put("batteryCharging", m.batteryCharging)
             .put("usbPort", m.usbPort).put("wifiModule", m.wifiModule).put("psionModel", m.psionModel.arg)
             .put("series5RamMib", m.series5RamMib).put("siboRamKib", m.siboRamKib).put("workaboutSerial", m.workaboutSerial)
-            .put("workaboutNicd", m.workaboutNicd).put("osarisRamMib", m.osarisRamMib).put("geofoxRamMib", m.geofoxRamMib)
+            .put("workaboutNicd", m.workaboutNicd).put("sienaLanguage", m.sienaLanguage).put("osarisRamMib", m.osarisRamMib).put("geofoxRamMib", m.geofoxRamMib)
             .put("geofoxKeyboard", m.geofoxKeyboard)
         if (m.contrastSet) o.put("contrast", m.contrast)
         m.gamepad?.let { o.put("gamepad", it) }
@@ -141,6 +141,7 @@ object SettingsFile {
             batteryCharging = bool("batteryCharging", m.batteryCharging),
             usbPort = text("usbPort", listOf(UsbPort.OFF, UsbPort.PRINTER, UsbPort.WIFI), m.usbPort),
             wifiModule = bool("wifiModule", m.wifiModule), workaboutNicd = bool("workaboutNicd", m.workaboutNicd),
+            sienaLanguage = text("sienaLanguage", listOf("", "us", "swedish", "spanish"), m.sienaLanguage),
             psionModel = PsionModel.entries.firstOrNull { it.arg == s.optString("psionModel") } ?: m.psionModel,
             gamepad = if (s.opt("gamepad") is Boolean) s.getBoolean("gamepad") else m.gamepad,
             size = ScreenSize.entries.firstOrNull { it.name == mine.optString("size") } ?: m.size,

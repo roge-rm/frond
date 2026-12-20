@@ -884,6 +884,17 @@ MachineSettings::MachineSettings(const frondSessions::Preferences& prefs, bool a
     workaboutForm->addRow(tr("Serial connector"), workaboutSerial);
     workaboutForm->addRow(tr("Main battery"), workaboutBattery);
     layout->addWidget(workaboutSettings);
+    sienaSettings = new QWidget(this);
+    auto* sienaForm = new QFormLayout(sienaSettings);
+    sienaForm->setContentsMargins(0, 0, 0, 0);
+    sienaLanguage = new QComboBox(sienaSettings);
+    sienaLanguage->addItem(tr("English (UK)"), QString());
+    sienaLanguage->addItem(tr("English (US)"), "us");
+    sienaLanguage->addItem(tr("Swedish"), "swedish");
+    sienaLanguage->addItem(tr("Spanish"), "spanish");
+    sienaLanguage->setCurrentIndex(std::max(0, sienaLanguage->findData(prefs.sienaLanguage)));
+    sienaForm->addRow(tr("Language"), sienaLanguage);
+    layout->addWidget(sienaSettings);
     auto* display = new QGroupBox(tr("Display"), this);
     auto* displayLayout = new QVBoxLayout(display);
     displayLayout->addLayout(modelRow);
@@ -1652,6 +1663,7 @@ frondSessions::Preferences MachineSettings::values() const {
         prefs.workaboutSerial = workaboutSerial->currentData().toString();
         prefs.workaboutNicd = workaboutBattery->currentData().toBool();
     }
+    if (int(device) == deviceTypePsionSiena) prefs.sienaLanguage = sienaLanguage->currentData().toString();
     if (newMachine && deviceTypeIsPsionStrongArm5(int(device))) {
         prefs.strongArmRamMib = strongArmRam->currentData().toInt();
         if (frondFirmware::isNetPad(device)) {
@@ -1902,6 +1914,7 @@ void MachineSettings::setDevice(Device device) {
     updateMdeStorage();
     const bool osarisSetup = newMachine && int(device) == deviceTypeOregonOsaris;
     workaboutSettings->setVisible(deviceTypeIsWorkabout5(int(device)));
+    sienaSettings->setVisible(int(device) == deviceTypePsionSiena);
     const int laser = workaboutSerial->findData("laser");
     const bool originalWorkabout = int(device) == deviceTypePsionWorkabout;
     const bool lockedLaser = originalWorkabout && !newMachine && originalPreferences.workaboutSerial == "laser";

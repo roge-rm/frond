@@ -184,6 +184,7 @@ struct Options {
     optional<string> acornSpell, threeLinkRom, threeFaxRom;
     optional<string> workaboutSerial;
     bool workaboutNicd;
+    optional<string> sienaLanguage;
     optional<string> infrared;
     optional<string> usb;
     bool zaurusUsbProbe, zaurusUsbStorageProbe, zaurusUsbNetworkProbe;
@@ -1558,6 +1559,17 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             cerr << "--workabout-serial and --workabout-nicd require a Workabout" << endl;
             return false;
         }
+        if (options.sienaLanguage) {
+            const auto& l = *options.sienaLanguage;
+            if (deviceType != deviceTypePsionSiena) {
+                cerr << "--siena-language requires a Siena" << endl;
+                return false;
+            }
+            if (l != "uk" && l != "us" && l != "swedish" && l != "spanish") {
+                cerr << "--siena-language must be uk, us, swedish or spanish" << endl;
+                return false;
+            }
+        }
         if (siboDevice && serialConfig.kind == HostSerial::Kind::syncManager) {
             cerr << "--serial sync is for HotSync. Use --serial pty with frond-plp for SIBO Remote Link." << endl;
             return false;
@@ -2180,7 +2192,9 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                     return false;
                 }
             }
-            sibo = make_unique<SocSibo>(deviceType, vector<uint8_t>(image, image + nor.size), ramSize, fromSession, fastEngine, connector, options.workaboutNicd);
+            sibo = make_unique<SocSibo>(deviceType, vector<uint8_t>(image, image + nor.size), ramSize, fromSession, fastEngine, connector, options.workaboutNicd,
+                                     !options.sienaLanguage || *options.sienaLanguage == "uk" ? 0 :
+                                     *options.sienaLanguage == "us" ? 1 : *options.sienaLanguage == "swedish" ? 2 : 3);
             const auto accessory = [&](const optional<string>& input, bool supported, const char* name) {
                 if (input) return std::filesystem::path(*input);
                 if (sessionFolder.empty() || !supported) return std::filesystem::path{};
@@ -4490,6 +4504,10 @@ int main(int argc, char** argv) {
         .help("fit a rechargeable NiCd pack in the Workabout")
         .default_value(false).implicit_value(true);
 
+    program.add_argument("--siena-language")
+        .help("Siena locale held in the ROM, read at boot: uk (default), us, swedish or spanish")
+        .metavar("<uk|us|swedish|spanish>");
+
     program.add_argument("--bluetooth")
         .help("connect the virtual Bluetooth radio to a local H4 controller Unix socket; default off")
         .metavar("<off|/controller/socket>");
@@ -4640,6 +4658,7 @@ int main(int argc, char** argv) {
                        .threeFaxRom = program.present("--3fax-rom"),
                        .workaboutSerial = program.present("--workabout-serial"),
                        .workaboutNicd = program.get<bool>("--workabout-nicd"),
+                       .sienaLanguage = program.present("--siena-language"),
                        .infrared = program.present("--irda"),
                        .usb = program.present("--usb"),
                        .zaurusUsbProbe = program.get<bool>("--zaurus-usb-probe"),
