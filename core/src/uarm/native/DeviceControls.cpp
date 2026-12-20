@@ -7217,7 +7217,7 @@ void paintP910Keyboard(Canvas& canvas, const DeviceControlProfile& profile, int 
     canvas.paint(plate.x,plate.y,plate.x+plate.w,plate.y+plate.h,[&](float x,float y) {return canvas.edge(d(x,y));},
                  [&](float x,float y,Rgb) {return look.flip*(1.03f-0.06f*clamp01(y/fh))+Rgb{2,2,2}*speckle(x,y);});
     static const char* const small[30]={"1","2","3","4","5","6","7","8","9","0",
-                                        "!","\"","","$","","_",":",";","'","",
+                                        "!","\"","\xa3","$","","_",":",";","'","",
                                         "@","/","*","(",")","-","+","?","#",""};
     const SilverKeyLook maroon{Rgb{70,40,46},Rgb{150,82,96},Rgb{124,62,76},Rgb{14,8,10},Rgb{196,198,204},
                                Rgb{240,232,234},Rgb{220,210,212},1.3f,0.8f,0.08f};
