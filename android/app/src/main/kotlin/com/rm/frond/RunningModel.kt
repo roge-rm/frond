@@ -2358,6 +2358,74 @@ class RunningModel(
     var internal by mutableStateOf<InternalFiles?>(null)
         private set
 
+    val hasMagicCapLink: Boolean get() = device.cohort == "magic-cap-rom" && link != null
+    val hasMagicCapPackageRemoval: Boolean get() = device.id == "sony-magic-link-pic2000"
+    var magicCapInstalled by mutableStateOf(emptyList<String>())
+        private set
+    var magicCapCardApps by mutableStateOf(emptyList<String>())
+        private set
+    var magicCapStatus by mutableStateOf<String?>(null)
+        private set
+
+    fun magicCapCommand(command: String, argument: String = "", uri: Uri? = null) {
+        if (!hasMagicCapLink) return
+        val label = when (command) {
+            "magiccap-backup" -> "Backing up"
+            "magiccap-export-card1", "magiccap-export-card2" -> "Exporting"
+            else -> "Working"
+        }
+        device(label, "Frond Link", false) { l ->
+            try {
+                val reply = if (uri == null) {
+                    l.request(command, argument)
+                } else {
+                    val temp = java.nio.file.Files.createTempDirectory(activity.cacheDir.toPath(), "magiccap-").toFile()
+                    try {
+                        val file = File(temp, "card.img")
+                        if (command == "magiccap-backup" || command.startsWith("magiccap-export-card")) {
+                            val result = l.request(command, file.path)
+                            if (result.ok) {
+                                val output = activity.contentResolver.openOutputStream(uri, "wt")
+                                    ?: return@device "Couldn't write the chosen file."
+                                output.use { out -> file.inputStream().use { it.copyTo(out) } }
+                            }
+                            result
+                        } else {
+                            val copied = activity.contentResolver.openInputStream(uri)?.use {
+                                BoundedCardImage.copy(it, file, 64L * 1024 * 1024)
+                            } == true
+                            if (!copied) return@device "Couldn't read the selected card or package."
+                            l.request(command, file.path)
+                        }
+                    } finally {
+                        temp.deleteRecursively()
+                    }
+                }
+                if (!reply.ok) return@device reply.message
+                activity.runOnUiThread {
+                    fun packages() = reply.message.lineSequence().filter { it.isNotEmpty() }.map { ControlLink.decode(it) }.toList()
+                    when (command) {
+                        "magiccap-apps" -> magicCapInstalled = packages()
+                        "magiccap-card-apps" -> magicCapCardApps = packages()
+                        "magiccap-install", "magiccap-delete" -> magicCapInstalled = emptyList()
+                        "magiccap-stage", "magiccap-backup-card", "magiccap-backup" ->
+                            magicCapCardApps = emptyList()
+                        "magiccap-helper", "magiccap-eject" -> {
+                            magicCapInstalled = emptyList()
+                            magicCapCardApps = emptyList()
+                        }
+                    }
+                    magicCapStatus = if (reply.code == "packages") {
+                        if (reply.message.isEmpty()) "No packages." else null
+                    } else reply.message
+                }
+                null
+            } catch (e: java.io.IOException) {
+                e.localizedMessage ?: "Couldn't read or write the selected file."
+            }
+        }
+    }
+
     // A Psion's C: drive over the serial PLP link: Files…, Install, Back up and Restore.
     val psion: PsionFiles? = if (device.epoc && device.serialPort && link != null) PsionFiles(activity, link, object : PsionFiles.Jobs {
         override fun beginLinkJob(label: String, cancel: () -> Unit) = this@RunningModel.beginLinkJob(label, cancel)

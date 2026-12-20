@@ -25,6 +25,7 @@
 #include "sibo_firmware.h"
 #include "storage/Container.h"
 #include "x51v_image.h"
+#include "magiccap_image.h"
 
 namespace frondFirmware {
 // The devices the desktop starts. Settings and the core get the device's fixed name from
@@ -316,7 +317,8 @@ inline bool coreDefaultsFast(Device device) {
            deviceTypeIsPsion5mxFamily5(int(device)) || int(device) == deviceTypeTreo650 || isMde(device) || isH4350(device) || isIpaq210(device) || device == aximX51vDevice || isTungstenSlider(device) || isClieHhe(device) || isNokiaN8x0(device);
 }
 // A 68k device has no JIT to pick and the HP 360LX always runs Exact.
-inline bool engineChoice(Device device) { return !runs68k(device) && !isHp360lx(device); }
+inline bool engineChoice(Device device) { return !runs68k(device) && !isHp360lx(device) &&
+                                               profile(device).cohort != DeviceCohort5::magiccapRom; }
 
 // These devices start on the Fast engine, as they can fall behind Original speed on Exact.
 inline bool fastByDefault(Device device) {
@@ -615,9 +617,27 @@ inline bool siboLayout(Device device, QFile& rom) {
     return sibo::romLayout(DeviceType5(int(device)), reinterpret_cast<const uint8_t*>(data.constData()), size_t(data.size()));
 }
 
+inline magiccapImage::Result magiccapRom(QFile& rom) {
+    if (!rom.seek(0)) return {magiccapImage::Status::unrelated};
+    const auto header = rom.peek(magiccapImage::headerBytes);
+    if (header.size() != magiccapImage::headerBytes ||
+        !magiccapImage::IsCandidate(reinterpret_cast<const uint8_t*>(header.constData()), size_t(rom.size())))
+        return {magiccapImage::Status::unrelated};
+    const auto bytes = rom.readAll();
+    if (bytes.size() != rom.size()) return {magiccapImage::Status::unrelated};
+    return magiccapImage::Inspect(reinterpret_cast<const uint8_t*>(bytes.constData()), size_t(bytes.size()));
+}
+
 inline Device detectDevice(const QString& norPath) {
     QFile nor(norPath);
     if (!QFileInfo(norPath).isFile() || !nor.open(QIODevice::ReadOnly)) return Device::automatic;
+    const auto magiccap = magiccapRom(nor);
+    if (magiccap.status != magiccapImage::Status::unrelated) {
+        if (magiccap.status == magiccapImage::Status::accepted ||
+            magiccap.status == magiccapImage::Status::otherFirmware)
+            return static_cast<Device>(magiccap.device);
+        return Device::automatic;
+    }
     if (nokiaN900Nand(nor)) return static_cast<Device>(deviceTypeNokiaN900);
     if (const auto n8x0 = nokiaN8x0Nand(nor); n8x0 != Device::automatic) return n8x0;
     if (nokia770Nand(nor)) return nokia770Device;
@@ -680,6 +700,23 @@ inline QString validateFiles(Device chosen, const QString& norPicked, const QStr
                  : nandBootDevice(chosen) ? QStringLiteral("Choose a readable Palm Z22 NAND image.")
                  : isIpaq210(chosen) ? QStringLiteral("Choose HPImage.bin for the HP iPAQ 210.")
                                       : QStringLiteral("Choose a readable firmware file.");
+    const auto magiccap = magiccapRom(nor);
+    if (magiccap.status != magiccapImage::Status::unrelated) {
+        using magiccapImage::Status;
+        if (magiccap.status != Status::accepted &&
+            (magiccap.status != Status::otherFirmware || !anyFirmware))
+            return QString::fromUtf8(magiccapImage::Error(magiccap.status));
+        const auto detected = static_cast<Device>(magiccap.device);
+        if (chosen != Device::automatic && chosen != detected)
+            return QStringLiteral("This firmware is for the %1.").arg(deviceName(detected));
+        if (!nandPath.isEmpty()) return QStringLiteral("Magic Cap takes one firmware image.");
+        if (magiccap.status == Status::otherFirmware && unsupported && !unsupported->tolerate())
+            return QString::fromUtf8(magiccapImage::Error(magiccap.status));
+        if (resolved) *resolved = detected;
+        return {};
+    }
+    if (chosen != Device::automatic && profile(chosen).cohort == DeviceCohort5::magiccapRom)
+        return QStringLiteral("Choose a known Magic Cap ROM.");
     const auto axim = aximX51vImage(nor);
     if (chosen == aximX51vDevice || axim == x51vImage::Status::accepted ||
         axim == x51vImage::Status::otherFirmware || axim == x51vImage::Status::updater) {

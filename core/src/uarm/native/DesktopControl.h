@@ -64,6 +64,8 @@
 #include "db_installer.h"
 #include "session/session_file5.h"
 #include "MachineSession.h"
+#include "MagicCapSoc.h"
+#include "magiccap/CardPackage.h"
 #include "MsProCards.h"
 #include "CardSwap.h"
 #include "CardReinsert.h"
@@ -221,7 +223,7 @@ class DesktopControl {
                 break;
             case DesktopChannel::Poll::request: {
                 const auto& command = request.command;
-                const bool work = command == "guest-ready" || command == "save" || (command == "install" || command == "install-copy") || (command == "export" || command == "export-db") || command == "db-list" || command == "reset" || command == "hard-reset" || command == "zaurus-update-mode" || command == "launch-app" || (command == "sync-start" && request.argument == "network") || command == "delete-db" || command == "input-replay" || command == "zaurus-install" || (command.rfind("psion-", 0) == 0 && command != "psion-keyboard-state") ||
+                const bool work = command.rfind("magiccap-", 0) == 0 || command == "guest-ready" || command == "save" || (command == "install" || command == "install-copy") || (command == "export" || command == "export-db") || command == "db-list" || command == "reset" || command == "hard-reset" || command == "zaurus-update-mode" || command == "launch-app" || (command == "sync-start" && request.argument == "network") || command == "delete-db" || command == "input-replay" || command == "zaurus-install" || (command.rfind("psion-", 0) == 0 && command != "psion-keyboard-state") ||
                                   (command.rfind("cf-", 0) == 0 && command != "cf-state" &&
                                    command != "cf-identity" && command != "cf-protection") || (command.rfind("sd-", 0) == 0 && command != "sd-state") || (command.rfind("sd2-", 0) == 0 && command != "sd2-state") || (command.rfind("ms-",0)==0&&command!="ms-state"&&command!="ms-type"&&command!="ms-protection");
                 // Installs sent one after another finish together once they stop coming; any other
@@ -1101,7 +1103,163 @@ class DesktopControl {
         return {true, "switch", *get() ? "on" : "off"};
     }
 
+    std::vector<std::string> magicCapInstalledPackages, magicCapCardPackages;
+
+    Reply dispatchMagicCap(MagicCapSoc& board, const std::string& command, const std::string& arg) {
+        using Operation = MagicCap::Link::Operation;
+        if (command == "magiccap-restore")
+            return {false, "unsupported", "Restore using the Magic Cap Storeroom."};
+        if (board.GetDeviceType() == deviceTypeMotorolaEnvoy && command == "magiccap-delete")
+            return {false, "unsupported", "This operation is unavailable on the Envoy."};
+        if (command == "magiccap-connect" || command == "magiccap-disconnect") {
+            if (!arg.empty()) return {false, "argument", "This command takes no argument."};
+            if (command == "magiccap-disconnect") {
+                board.link.detach();
+                return {true, "done", "Frond Link disconnected."};
+            }
+            std::string error;
+            if (!board.link.attach(error)) return {false, "serial", error};
+            return {true, "done", "Open Frond Link on the device."};
+        }
+        if (command == "magiccap-sync") {
+            if (!arg.empty()) return {false, "argument", "This command takes no argument."};
+            frondSync::PimSyncCounts counts;
+            std::string error;
+            if (!board.link.syncProfile(frondSync::SyncManager::Get().Options(), counts, error))
+                return {false, "sync", error};
+            return {true, "done", std::to_string(counts.downloaded) + " downloaded, " +
+                    std::to_string(counts.uploaded) + " uploaded, " + std::to_string(counts.deleted) +
+                    " deleted, " + std::to_string(counts.conflicts) + " conflicts."};
+        }
+        if (command == "magiccap-eject") {
+            if (arg != "1 discard" && arg != "2 discard")
+                return {false, "argument", "Export the card first to keep changes to the mounted copy."};
+            if (!board.machine.isSleeping())
+                return {false, "awake", "Put the device to sleep before ejecting the card."};
+            const unsigned slot = arg.front() - '1';
+            if (!board.machine.removeCard(slot)) return {false, "card", "That slot is empty."};
+            if (slot == 0) {
+                board.link.detach();
+                magicCapInstalledPackages.clear();
+            }
+            magicCapCardPackages.clear();
+            return {true, "done", "Card ejected."};
+        }
+        if (command == "magiccap-export-card1" || command == "magiccap-export-card2") {
+            if (!frondPosix::IsAbsolutePath(arg))
+                return {false, "argument", "An absolute file path is required."};
+            std::error_code error;
+            if (std::filesystem::exists(arg, error) || error)
+                return {false, "file", "Choose a new card image path."};
+            const unsigned slot = command.back() - '1';
+            std::vector<uint8_t> card;
+            if (!board.machine.copyCard(slot, card)) return {false, "card", "That slot is empty."};
+            if (!frondSession::writeAtomicFrond(arg, card.data(), card.size()))
+                return {false, "file", "The card image could not be exported."};
+            return {true, "done", "Card image saved."};
+        }
+        if (command == "magiccap-helper" || command == "magiccap-stage" || command == "magiccap-backup-card") {
+            if (!frondPosix::IsAbsolutePath(arg))
+                return {false, "argument", "An absolute file path is required."};
+            std::error_code error;
+            const auto size = std::filesystem::file_size(arg, error);
+            if (error || !size || size > MagicCap::MemoryCard::maxBytes)
+                return {false, "file", "The card or package could not be read."};
+            std::unique_ptr<uint8_t[]> input;
+            size_t length{};
+            if (!util::ReadFile(arg, input, length) || length != size)
+                return {false, "file", "The card or package could not be read."};
+            std::vector<uint8_t> bytes(input.get(), input.get() + length);
+            if (command != "magiccap-backup-card") {
+                std::vector<uint8_t> card;
+                if (!MagicCap::WrapPackage(bytes, card))
+                    return {false, "format", "This file is not a supported Magic Cap package."};
+                bytes = std::move(card);
+            }
+            const auto slot = command == "magiccap-helper" ? 0u : 1u;
+            if (!board.machine.insertCard(slot, std::make_shared<RamCardBacking>(std::move(bytes)),
+                                          MagicCap::MemoryCard::Kind::sram))
+                return {false, "card", "The slot is occupied or the SRAM image has an invalid size."};
+            magicCapCardPackages.clear();
+            if (slot == 0) {
+                board.link.detach();
+                magicCapInstalledPackages.clear();
+            }
+            return {true, "done", slot == 0 ? "Connect, then open Frond Link on the device." : "Card inserted."};
+        }
+
+        Operation operation;
+        if (command == "magiccap-apps" || command == "magiccap-card-apps") operation = Operation::list;
+        else if (command == "magiccap-install") operation = Operation::install;
+        else if (command == "magiccap-delete") operation = Operation::remove;
+        else if (command == "magiccap-backup") operation = Operation::backup;
+        else return {false, "command", "Unknown Magic Cap command."};
+
+        unsigned index = 0;
+        if (operation == Operation::list) {
+            if (!arg.empty()) return {false, "argument", "This command takes no argument."};
+            index = command == "magiccap-card-apps" ? 2 : 0;
+        } else if (operation == Operation::backup) {
+            if (!frondPosix::IsAbsolutePath(arg))
+                return {false, "argument", "An absolute file path is required."};
+            std::error_code error;
+            if (std::filesystem::exists(arg, error) || error)
+                return {false, "file", "Choose a new backup image path."};
+            std::vector<uint8_t> card;
+            if (!board.machine.copyCard(1, card))
+                return {false, "card", "Insert a writable SRAM card in slot 2."};
+        } else {
+            const auto result = std::from_chars(arg.data(), arg.data() + arg.size(), index);
+            const bool valid = index >= 1 && index <= 254;
+            if (result.ec != std::errc{} || result.ptr != arg.data() + arg.size() || !valid)
+                return {false, "argument", "Invalid package index or location."};
+        }
+
+        MagicCap::Link::Reply reply;
+        std::string error;
+        if (operation == Operation::install || operation == Operation::remove) {
+            const auto location = operation == Operation::remove ? 0 : 2;
+            auto& listed = location == 0 ? magicCapInstalledPackages : magicCapCardPackages;
+            if (index > listed.size())
+                return {false, "packages", "List the packages and select one first."};
+            if (!board.link.request(Operation::list, location, reply, error)) return {false, "link", error};
+            if (reply.names != listed) {
+                listed.clear();
+                return {false, "packages", "The packages changed. List them again."};
+            }
+        }
+        if (!board.link.request(operation, uint8_t(index), reply, error)) return {false, "link", error};
+        board.SetFramebufferDirty();
+        if (operation == Operation::list) {
+            (index == 0 ? magicCapInstalledPackages : magicCapCardPackages) = reply.names;
+            constexpr char digits[] = "0123456789abcdef";
+            std::string rows;
+            for (const auto& name : reply.names) {
+                for (const unsigned char byte : name) {
+                    rows += digits[byte >> 4];
+                    rows += digits[byte & 15];
+                }
+                rows += '\n';
+            }
+            return {true, "packages", rows};
+        }
+        if (operation == Operation::backup) {
+            magicCapCardPackages.clear();
+            std::vector<uint8_t> card;
+            if (!board.machine.copyCard(1, card) || !frondSession::writeAtomicFrond(arg, card.data(), card.size()))
+                return {false, "file", "The backup is on the card, but could not be exported."};
+            return {true, "done", "Backup saved."};
+        }
+        magicCapInstalledPackages.clear();
+        return {true, "done", operation == Operation::install ? "Package installed." : "Package deleted."};
+    }
+
     Reply dispatch(commands::Context& ctx, const std::string& command, const std::string& path, const std::string& job) {
+        if (command.rfind("magiccap-", 0) == 0) {
+            auto* board = dynamic_cast<MagicCapSoc*>(ctx.soc);
+            return board ? dispatchMagicCap(*board, command, path)
+                         : Reply{false, "unsupported", "Frond Link requires a PIC-2000."};
+        }
         if (command.rfind("maemo-", 0) == 0) return dispatchMaemo(*ctx.soc, command, path);
         if (command == "scan-barcode") {
             if (ctx.soc->GetDeviceType() == deviceTypePsionNetPad) {

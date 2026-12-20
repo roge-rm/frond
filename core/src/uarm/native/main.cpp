@@ -90,6 +90,8 @@ void frondGuestAttentionChanged(int ledColour, bool vibrate, bool lamp);
 #include "device_type5.h"
 #include "x51v_doc_image.h"
 #include "x51v_image.h"
+#include "magiccap_image.h"
+#include "MagicCapSoc.h"
 #include "gles_hle.h"
 #include "treo650_firmware.h"
 #include "radio/MessagingStore.h"
@@ -137,6 +139,7 @@ struct Options {
     optional<string> nand;
     optional<string> sd;
     bool pcCard = false;
+    bool magicCapStaged = false;
     optional<unsigned int> gdbPort;
     optional<unsigned int> mips; // MHz of the core clock; unset follows the device's own clock (Original).
     optional<string> speed;      // --speed: original, a Faster multiplier (2x) or uncapped
@@ -427,6 +430,11 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             cerr << "this session is for " << contents.deviceName << ", which Frond can't run" << endl;
             return false;
         }
+        if (profile->cohort == DeviceCohort5::magiccapRom &&
+            !profile->frontend.available) {
+            cerr << "The " << profile->displayName << " isn't available yet." << endl;
+            return false;
+        }
         if (deviceProfileRuns68k5(profile->deviceType)) {
             cerr << "this session is for " << contents.deviceName << ", which runs in frond-68k" << endl;
             return false;
@@ -483,6 +491,17 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                      }) != 1)) {
             cerr << "Dell Axim X51v session requires its firmware, DiskOnChip, RAM and saved machine state" << endl;
             return false;
+        }
+        if (profile->cohort == DeviceCohort5::magiccapRom) {
+            const auto image = magiccapImage::Inspect(contents.nor.data(), contents.nor.size());
+            if ((image.status != magiccapImage::Status::accepted &&
+                 image.status != magiccapImage::Status::otherFirmware) || image.device != sessionDevice ||
+                !contents.nand.empty() || !contents.media.empty() || !contents.memory.empty() ||
+                contents.savestate.empty() || contents.ramSize != profile->minRam ||
+                contents.displayMode != int(profile->defaultDisplay)) {
+                cerr << "Magic Cap session requires the matching ROM and board state" << endl;
+                return false;
+            }
         }
         const bool hplx = profile->detect == DeviceDetect5::hplxRom;
         if (hplx && (contents.nor.size() != HpLx::romBytes ||
@@ -677,7 +696,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         sd2Swapped = contents.sd2Swapped;
         msSwapped = contents.msSwapped;
         if (x51v || hplx || siboSession || ipaq210 || clieRom || sessionDevice == deviceTypeMicrosoftDeviceEmulator ||
-            sessionDevice == deviceTypeNokia770) return true;
+            sessionDevice == deviceTypeNokia770 || profile->cohort == DeviceCohort5::magiccapRom) return true;
         if (profile->detect == DeviceDetect5::h4350Updater) {
             if (nor.size || nand.size != H4350Doc::rawBytes || !ram.size || !savestate.size) {
                 cerr << "HP iPAQ h4350 session requires its DiskOnChip, RAM and saved machine state" << endl;
@@ -793,6 +812,28 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         }
         const auto* image = norOrSessionData.get();
         const auto* requestedProfile = deviceProfile5(requestedDevice);
+        const auto magiccap = magiccapImage::Inspect(image, norOrSessionLen);
+        using MagicCapStatus = magiccapImage::Status;
+        if (magiccap.status == MagicCapStatus::accepted ||
+            (magiccap.status == MagicCapStatus::otherFirmware && options.anyFirmware)) {
+            if (options.nand || (requestedDevice != deviceTypeInvalid && requestedDevice != magiccap.device)) {
+                cerr << "Magic Cap requires one matching ROM image" << endl;
+                return false;
+            }
+            nor = {norOrSessionLen, norOrSessionData.release()};
+            requestedDevice = magiccap.device;
+            return true;
+        }
+        if (magiccap.status != MagicCapStatus::unrelated) {
+            cerr << (magiccap.status == MagicCapStatus::otherFirmware
+                         ? "This Magic Cap ROM needs --any-firmware."
+                         : magiccapImage::Error(magiccap.status)) << endl;
+            return false;
+        }
+        if (requestedProfile && requestedProfile->cohort == DeviceCohort5::magiccapRom) {
+            cerr << "Choose a known Magic Cap ROM." << endl;
+            return false;
+        }
         if (requestedDevice == deviceTypeInvalid || requestedDevice == deviceTypeAximX51v) {
             std::vector<uint8_t> disk;
             const auto status = x51vImage::Inspect(image, norOrSessionLen, options.anyFirmware, &disk);
@@ -1438,6 +1479,11 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         const auto treoVariant = treo ? treo650Firmware::identifyIpl(static_cast<const uint8_t*>(nor.data), nor.size)
                                       : treo650Firmware::Variant::Unknown;
         const bool revo = deviceTypeIsPsionEpoc5(deviceType);
+        const bool magicCap = deviceType == deviceTypeMagicLinkPic2000 || deviceType == deviceTypeMotorolaEnvoy;
+        if (options.magicCapStaged && deviceType != deviceTypeMagicLinkPic2000) {
+            cerr << "--magiccap-staged requires stock PIC-2000 firmware" << endl;
+            return false;
+        }
         const bool hplx = deviceType == deviceTypeHp360lx;
         const bool ipaq210 = deviceType == deviceTypeIpaq210;
         const bool clieHhe = clieRom.has_value();
@@ -1565,7 +1611,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         const bool unknownIdentity = romInfo.IsValid() && romInfo.GetDeviceType() == deviceTypeInvalid &&
             (romInfo.GetCompanyId() == 0x736f6e79 /* sony */ || !deviceProfile5(deviceType) ||
              deviceProfile5(deviceType)->detect != DeviceDetect5::norSize);
-        const bool identityFailed = !maemo && !spitz && !ipaq210 && !clieHhe && (
+        const bool identityFailed = !magicCap && !maemo && !spitz && !ipaq210 && !clieHhe && (
             (romInfo.IsValid() && deviceProfile5(romInfo.GetDeviceType()) && !deviceProfileTakesArmRom5(deviceType, romInfo.GetDeviceType())) ||
             unknownIdentity ||
             (!revo && !z22 && !treo && !hplx && !siboDevice && !(deviceProfile5(deviceType) && deviceProfile5(deviceType)->detect == DeviceDetect5::norSize) && (!romInfo.IsValid() || deviceType == DeviceType5::deviceTypeInvalid)) ||
@@ -1593,7 +1639,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         const bool sizeDetected = deviceProfile5(deviceType) && deviceProfile5(deviceType)->detect == DeviceDetect5::norSize;
         const bool rx1950 = deviceProfile5(deviceType) && deviceProfile5(deviceType)->board == DeviceBoard5::s3c2442Rx1950;
         // The desktop passes saved serial settings; unsupported devices skip them.
-        if (options.desktopSocket && !options.ipaqUart &&
+        if (options.desktopSocket && !options.ipaqUart && !magicCap &&
             !(deviceProfile5(deviceType) && deviceProfile5(deviceType)->capabilities.serial))
             serialConfig = HostSerial::Config{};
         if (options.experimentalFastAudio) {
@@ -1624,6 +1670,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             cerr << "device: " << deviceName5(deviceType) << " (DiskOnChip, " << nand.size << " bytes)" << endl;
         } else if (x51v) {
             cerr << "device: dell-axim-x51v (OS disk, " << nor.size << " bytes)" << endl;
+        } else if (magicCap) {
+            cerr << "device: " << deviceName5(deviceType) << " (Magic Cap ROM, " << nor.size << " bytes)" << endl;
         } else if (hplx) {
             cerr << "device: hp-360lx (Windows CE ROM, " << nor.size << " bytes)" << endl;
         } else if (ipaq210 || maemo) {
@@ -1634,7 +1682,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             romInfo.Print(cerr, deviceType);
         }
 
-        if (!anyRom && !spitz && !revo && !z22 && !treo && !h4350 && !x51v && !hplx && !siboDevice && !mde && !ipaq210 && !clieHhe && !maemo && !sizeDetected && (!romInfo.IsValid() || deviceType == DeviceType5::deviceTypeInvalid))
+        if (!magicCap && !anyRom && !spitz && !revo && !z22 && !treo && !h4350 && !x51v && !hplx && !siboDevice && !mde && !ipaq210 && !clieHhe && !maemo && !sizeDetected && (!romInfo.IsValid() || deviceType == DeviceType5::deviceTypeInvalid))
             return false;
 
         // A new rx1950 takes HP's CEBL.nbf as its NOR and an OS .nbf (HP's CEOS.nbf, or one that lays out the same) as --nand, made into the 64 MB flash here.
@@ -1699,7 +1747,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                                                                                            : romInfo.GetRecommendedRamSize();
         // The ROM header doesn't distinguish the Zodiac models or report their RAM sizes.
         if (!options.ramSize && sessionDevice == deviceTypeInvalid &&
-            (deviceProfile5(deviceType)->board == DeviceBoard5::imx1Zodiac || rx1950 || ipaq210 || spitz || revo || z22 || treo || h4350 || x51v || hplx || clieHhe || maemo))
+            (deviceProfile5(deviceType)->board == DeviceBoard5::imx1Zodiac || rx1950 || ipaq210 || spitz || revo || z22 || treo || h4350 || x51v || hplx || clieHhe || maemo || magicCap))
             ramSize = deviceType == deviceTypeGeofoxOne ? 16u << 20 :
                       deviceType == deviceTypePsionSeries5 || deviceType == deviceTypeOregonOsaris ? 8u << 20 :
                       deviceProfile5(deviceType)->minRam;
@@ -1744,7 +1792,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         }
 
         // Windows CE, EPOC and Linux boards also run here.
-        if (!deviceProfileRunnerEligible5(deviceType) && !rx1950 && !spitz && !revo && !h4350 && !x51v && !hplx &&
+        if (!deviceProfileRunnerEligible5(deviceType) && !magicCap && !rx1950 && !spitz && !revo && !h4350 && !x51v && !hplx &&
             !siboDevice && !mde && !ipaq210 && !clieHhe && !maemo) {
             cerr << deviceName5(deviceType) << ": native board is not implemented" << endl;
             return false;
@@ -1838,7 +1886,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         }
         const int gdbPort = options.gdbPort ? static_cast<int>(*options.gdbPort) : -1;
 
-        if (options.desktopSocket && !revo && !x51v && !deviceProfileSupportsDesktop5(deviceType)) {
+        if (options.desktopSocket && !magicCap && !revo && !x51v && !deviceProfileSupportsDesktop5(deviceType)) {
             cerr << deviceProfile5(deviceType)->displayName << " doesn't run in the desktop app yet" << endl;
             return false;
         }
@@ -2196,6 +2244,21 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 cerr << "Acorn Spell mount failed: " << error << endl;
                 return false;
             }
+        } else if (magicCap) {
+            if (fastEngine) {
+                cerr << "Magic Cap runs in Exact mode" << endl;
+                return false;
+            }
+            if (options.gdbPort || options.lowLatencyQueue) {
+                cerr << "--gdb and --low-latency-queue are unavailable on Magic Cap" << endl;
+                return false;
+            }
+            cpuSetFastEngine(false);
+            const auto* image = static_cast<const uint8_t*>(nor.data);
+            soc = new MagicCapSoc(deviceType, vector<uint8_t>(image, image + nor.size));
+            if (sessionDevice == deviceTypeInvalid) delete[] image;
+            else free(nor.data);
+            nor = {};
         } else if (board == DeviceBoard5::sh7707HpLx) {
             if (options.gdbPort || options.lowLatencyQueue) {
                 cerr << "--gdb and --low-latency-queue are unavailable on the HP 360LX" << endl;
@@ -2894,6 +2957,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         auto* const rx1950Soc = dynamic_cast<SocS3C2442*>(soc);
         auto* const z22Soc = dynamic_cast<SocPalmZ22*>(soc);
         auto* const hplxSoc = dynamic_cast<SocHpLx*>(soc);
+        auto* const magicCapSoc = dynamic_cast<MagicCapSoc*>(soc);
         const Imx1MachineCheapStatus zodiacStart = zodiac ? zodiac->Status() : Imx1MachineCheapStatus{};
         // The Zodiac's and the rx1950's speed figures over 5 s windows, made here on the SDL thread.
         std::unique_ptr<ZodiacSpeed> zodiacSpeed = zodiac ? std::make_unique<ZodiacSpeed>(5000000)
@@ -2974,7 +3038,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 cerr << "This serial connection takes off, pty, tcp:PORT or unix:PATH" << endl;
                 return false;
             }
-            if (!capabilities.serial && !options.ipaqUart) {
+            if (!capabilities.serial && !options.ipaqUart && !magicCap) {
                 cerr << "--serial is not available on this device" << endl;
                 return false;
             }
@@ -3416,7 +3480,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                     auto* revoSoc = dynamic_cast<SocRevo*>(soc);
                     cout << "bounded run complete; PC=0x" << hex
                          << (soc->GetCpu() ? cpuGetRegExternal(soc->GetCpu(), 15)
-                             : revoSoc ? revoSoc->Machine().pc() : z22Soc ? z22Soc->Pc() : hplxSoc ? hplxSoc->Pc() : 0) << dec
+                             : revoSoc ? revoSoc->Machine().pc() : z22Soc ? z22Soc->Pc() : hplxSoc ? hplxSoc->Pc() : magicCapSoc ? magicCapSoc->Pc() : 0) << dec
                          << ", LCD=" << soc->LcdEnabled() << endl;
                     if (spitz) {
                         cout << "Spitz: " << soc->GetTime() / 1000000 << " ms guest time at "
@@ -3451,6 +3515,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                     throw runtime_error(string(deviceProfile5(deviceType)->displayName) + ": the machine stopped: " + tungstenSoc->StopText());
                 if (z22Soc && z22Soc->Halted())
                     throw runtime_error("Palm Z22: the machine stopped: " + z22Soc->StopText());
+                if (magicCapSoc && magicCapSoc->Halted())
+                    throw runtime_error("Magic Cap stopped at " + magicCapSoc->StopText());
                 if (hplxSoc && hplxSoc->Halted())
                     throw runtime_error("HP 360LX: the machine stopped: " + hplxSoc->StopText());
                 // A Pro can stop after handing off to an invalid card image. Keep its card and reset controls.
@@ -4119,6 +4185,10 @@ int main(int argc, char** argv) {
     program.add_argument("--mmc").help("Use a legacy MMC for the Zaurus --sd image on cold boot")
         .default_value(false).implicit_value(true);
 
+    program.add_argument("--magiccap-staged")
+        .help("Run the staged PIC-2000 board in Exact mode")
+        .default_value(false).implicit_value(true);
+
     program.add_argument("--device")
         .help("device profile name for raw firmware; detected from firmware when omitted")
         .metavar("<name>");
@@ -4535,6 +4605,7 @@ int main(int argc, char** argv) {
                        .nand = program.present("--nand"),
                        .sd = pcCard ? pcCard : program.present("--sd"),
                        .pcCard = bool(pcCard),
+                       .magicCapStaged = program.get<bool>("--magiccap-staged"),
                        .gdbPort = program.present<unsigned int>("--gdb"),
                        .mips = program.present<unsigned int>("--mips"),
                        .speed = program.present("--speed"),

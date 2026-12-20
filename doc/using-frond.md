@@ -1415,3 +1415,9 @@ Choose the model and its firmware under **Add machine → Psion**. The Series 7 
 - A card that stops responding after an eject or sleep during writes: reset the device. The card image is intact.
 - "This machine is open in another Frond": close the other window, or it's still running.
 - Diagnostics and logs for bug reports: the Emulator log (Ctrl+L, or Emulator log in the running menu) has the core's messages.
+
+## Magic Cap
+
+Import the 4 MiB PIC-2000 or Envoy 1.0 ROM as one firmware file. Envoy pt4 is a comparison build and needs Allow unsupported ROMs. Frond rejects the known damaged PIC-1000, HIX-300 and Envoy mc31-b10 dumps.
+
+Frond Link requires an SDK-built Frond Link guest package, supplied separately. In Applications, insert the package, open Frond Link from the guest Hallway, then connect. Insert a package card to list and install its packages. The PIC-2000 also supports package deletion. Insert an SRAM image in Storage to make a backup. Use the guest Storeroom to restore a backup. Inserted images are mounted copies. Export the card to save its current contents, then suspend the machine before ejecting it. Disconnect Frond Link before routing the Magic Bus serial port to another host program. Magic Cap profiles sync through the Sync Manager.

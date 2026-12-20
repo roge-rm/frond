@@ -412,6 +412,7 @@ object Firmware {
     }
 
     fun detect(nor: File): Device? {
+        magicCapDevice(nor)?.let { return it }
         nokiaModel(nor)?.let { return Device.byId(it) }
         if (x51vStatus(nor) in setOf(X51vFirmwareNative.Status.ACCEPTED, X51vFirmwareNative.Status.OTHER_FIRMWARE))
             return Device.byId("dell-axim-x51v")
@@ -921,6 +922,11 @@ object Firmware {
                     }
                 }
             }
+            MagicCapFirmwareNative.rejection(to.path, anyFirmware)?.let {
+                to.delete()
+                return it
+            }
+            if (magicCapDevice(to) != null) return null
             when (x51vStatus(to)) {
                 X51vFirmwareNative.Status.ACCEPTED -> return null
                 X51vFirmwareNative.Status.OTHER_FIRMWARE -> {
@@ -975,10 +981,26 @@ object Firmware {
 
     private fun mib(bytes: Long) = if (bytes % (1L shl 20) == 0L) "${bytes shr 20} MiB" else "%,d bytes".format(bytes)
 
+    private fun magicCapDevice(file: File): Device? =
+        if (file.length() == (4L shl 20)) MagicCapFirmwareNative.deviceId(file.path)?.let(Device::byId)
+        else null
+
     // The same checks as desktop/FirmwareInput.h: the header names this device and the sizes fit.
     // Returns a message to show, or null when the files are fine. nand is null when none was chosen.
     fun check(device: Device, nor: File, nand: File?, anyFirmware: Boolean = false,
               unsupported: Unsupported? = null, stored: Boolean = false): String? {
+        val magicCap = magicCapDevice(nor)
+        if (magicCap != null || device.cohort == "magic-cap-rom") {
+            MagicCapFirmwareNative.rejection(nor.path, anyFirmware || unsupported?.allowed == true)?.let { return it }
+            return when {
+                magicCap == null -> "Choose a known Magic Cap ROM."
+                device != magicCap -> "This firmware is for the ${magicCap.label}."
+                nand != null -> "Magic Cap takes one firmware image."
+                !stored && MagicCapFirmwareNative.rejection(nor.path, false) != null &&
+                    unsupported?.tolerate() != true -> MagicCapFirmwareNative.rejection(nor.path, false)
+                else -> null
+            }
+        }
         val axim = if (stored) X51vFirmwareNative.Status.UNRELATED else x51vStatus(nor)
         val aximDisk = axim == X51vFirmwareNative.Status.ACCEPTED || axim == X51vFirmwareNative.Status.OTHER_FIRMWARE
         if (device.aximX51v || aximDisk || axim == X51vFirmwareNative.Status.UPDATER) return when {

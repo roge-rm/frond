@@ -277,6 +277,8 @@ class MainWindow : public QMainWindow {
     RunningBar* runningBar{nullptr};
     PanelHost* panels{nullptr};
     AppsPanel* appsPanel{nullptr};
+    QWidget *magicCapApps{}, *magicCapStorage{};
+    QListWidget *magicCapInstalled{}, *magicCapCardApps{};
     QWidget* drivers{nullptr};  // hidden home of the controls the bar and the menu use
     QWidget* runArea{nullptr};  // the handle strip, the Palm and the panels
     PalmHolder* palmHolder{nullptr};

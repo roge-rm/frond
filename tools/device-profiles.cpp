@@ -29,6 +29,7 @@ static const char* cohortName(DeviceCohort5 cohort) {
         case DeviceCohort5::nokia770Nand: return "nokia-770-nand";
         case DeviceCohort5::nokiaN8x0OneNand: return "nokia-n8x0-onenand";
         case DeviceCohort5::nokiaN900OneNand: return "nokia-n900-onenand";
+        case DeviceCohort5::magiccapRom: return "magic-cap-rom";
         case DeviceCohort5::spitzNand: return "spitz-nand";
         case DeviceCohort5::epoc: return "epoc-rom";
         case DeviceCohort5::treoDiskOnChip: return "treo-diskonchip";
@@ -130,7 +131,8 @@ int main() {
                   << ",\"colour_lcd\":" << (deviceProfileColourLcd5(p.deviceType) ? "true" : "false")
                   << ",\"os\":\"" << (deviceProfileOs5(p) == DeviceOs5::linuxOs ? "linux" :
                                       deviceProfileOs5(p) == DeviceOs5::windowsCe ? "windows-ce" :
-                                      deviceProfileOs5(p) == DeviceOs5::epoc ? "epoc" : "palm-os") << "\""
+                                      deviceProfileOs5(p) == DeviceOs5::epoc ? "epoc" :
+                                      deviceProfileOs5(p) == DeviceOs5::magiccap ? "magic-cap" : "palm-os") << "\""
                   << ",\"cpu_hz\":" << p.cpuHz
                   << ",\"original_hz\":" << (p.deviceType == deviceTypeInvalid && p.cpuHz ? p.cpuHz : deviceProfileOriginalHz5(p.deviceType))
                   << ",\"sound\":" << (p.capabilities.sound ? "true" : "false")

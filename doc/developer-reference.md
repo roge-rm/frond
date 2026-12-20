@@ -325,6 +325,12 @@ The core reads these from the terminal and from `--script`. A command with no ar
 
 The commands you start wake a sleeping Palm first with a power button press, here and on the control socket: `install`, `launch`, `set-auto-off`, the `db-export` commands, `launch-app`, `delete-db`, `export`, `export-db`, `db-list wake` and the Memory Stick file commands. No press is added while one from the host is held or queued. The guest runs until it's awake and takes host calls, 5 guest seconds at most. `db-list` and `os-version` leave it asleep. A Palm still asleep refuses the command, saying so (`asleep` on the control socket).
 
+### Magic Cap
+
+Start a PIC-2000 or Envoy 1.0 with its ROM file or a saved session. Envoy pt4 takes `--any-firmware` at raw import. `--magiccap-staged` is retained for old PIC-2000 probes. Both devices use Exact.
+
+Use `magiccap-card` with `insert`, `package`, `export` or `eject` to manage the two SRAM slots. Use `magiccap-link` to connect the serial helper, list or install packages, make a full backup or sync the assigned profile. The PIC-2000 also supports deleting packages and restoring backups. Suspend before swapping the staging card. Disconnect Frond Link before using raw serial.
+
 ## Control socket
 
 The desktop app listens on a Unix socket and the core connects to it with `--desktop-socket`. Only the emulation thread serves requests, one at a time.
@@ -567,6 +573,12 @@ The SSD commands and `sibo-ssd-state` need a machine folder. They reply `ssd`, o
 | `hp-cf-socket` | None to read, `cf` or `pc-card` to set | HP 360LX: whether the CompactFlash card goes in the CF slot or in the PC Card slot. Eject the card first. Replies `hp-cf-socket`. |
 | `hp-pc-card` | None to read, `modem`, `ethernet` or `off` to set | HP 360LX: the PC Card. Eject the card first. Replies `hp-pc-card`: `off`, `storage`, the modem's state, or `ethernet` with its packet counts, lease and address. |
 | `geofox-modem-state`, `geofox-modem` | None for `geofox-modem-state`, `modem` or `off` for `geofox-modem` | Geofox One: the PC Card modem. Replies `geofox-modem`: `off` or the modem's state. |
+
+### Magic Cap
+
+On PIC-2000 and Envoy, `magiccap-helper` mounts the guest helper in slot 1. `magiccap-stage` wraps a package for slot 2, and `magiccap-backup-card` mounts an SRAM image there. All three take an absolute file path. `magiccap-export-card1` and `magiccap-export-card2` write a mounted copy to a new absolute file path. `magiccap-eject` takes `1 discard` or `2 discard` while the machine sleeps. Ejecting slot 1 also disconnects Frond Link.
+
+`magiccap-connect` reserves Magic Bus serial for the helper. `magiccap-disconnect` releases it. `magiccap-apps` and `magiccap-card-apps` list internal and slot 2 packages. `magiccap-install` takes a one-based index from the latest card list. `magiccap-backup` takes the absolute path to a new export file and needs writable SRAM in slot 2. `magiccap-sync` uses the assigned profile. PIC-2000 alone offers `magiccap-delete` with an index from the internal list. Restore in the guest Storeroom. The diagnostic console restore request acknowledges submission before Magic Cap reports the outcome.
 
 ### Card commands
 

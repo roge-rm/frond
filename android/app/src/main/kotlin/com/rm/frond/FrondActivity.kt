@@ -1640,6 +1640,11 @@ open class FrondActivity : SDLActivity() {
                         link.request(protocol.startCommand, connection, timeoutSeconds = 10)
                     } else if (protocol == SyncProtocol.ACTIVE_SYNC) {
                         link.request(protocol.startCommand, PartnershipQuestion.START_ARGUMENT, timeoutSeconds = 10)
+                    } else if (protocol == SyncProtocol.MAGIC_CAP) {
+                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                            bar.syncStatus = "Syncing Magic Cap"
+                        }
+                        link.request(protocol.startCommand, timeoutSeconds = 3600)
                     } else if (protocol == SyncProtocol.PSION) {
                         // The reply comes when the sync is over; Cancel in the busy dialog stops it.
                         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
@@ -1650,7 +1655,7 @@ open class FrondActivity : SDLActivity() {
                     } else link.request(protocol.startCommand, timeoutSeconds = 10)
                 }
                 if (reply == null) bar.syncAssignment = true
-                else if (protocol == SyncProtocol.PSION) {
+                else if (protocol == SyncProtocol.PSION || protocol == SyncProtocol.MAGIC_CAP) {
                     bar.syncStatus = null
                     // No answer yet isn't a failure: the core may still finish, and its sync state says how it went.
                     menuModel?.note = when {
@@ -1671,6 +1676,7 @@ open class FrondActivity : SDLActivity() {
                 menuModel?.note = e.message ?: "Couldn't start ${protocol.label}."
             } finally {
                 if (linkJob) menuModel?.endLinkJob()
+                if (protocol == SyncProtocol.MAGIC_CAP) bar.syncStatus = null
                 bar.syncStarting = false
             }
         }
