@@ -699,7 +699,8 @@ void SdlEventHandler::MapPointer(int& x, int& y) const {
     y = int(std::floor((y + 0.5f - layout.y) / layout.scaleY));
 }
 int SdlEventHandler::PanelHeight() const {
-    return controlView.sliderClosed ? height - silkscreenHeight : height;
+    const int lcdHeight = deviceScreenShownHeight(*shownControls, controlView, height - silkscreenHeight);
+    return lcdHeight + (controlView.sliderClosed ? 0 : silkscreenHeight);
 }
 
 int SdlEventHandler::ScreenWidth() const {

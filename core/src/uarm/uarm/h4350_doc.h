@@ -23,12 +23,18 @@ constexpr unsigned osBytes = 0x01bf4000;
 constexpr unsigned clieDataBytes = 64u << 20;
 constexpr unsigned clieUnits = clieDataBytes / (pagesPerUnit * 2 * sectorBytes);
 constexpr unsigned clieRawBytes = clieUnits * pagesPerUnit * pageBytes;
-enum class Geometry { h4350, clie };
+enum class Geometry { h4350, clie, p910 };
 
 // Palm BDTL image with a blank storage backup and two FAT volumes.
 // The serial must be 12 bytes, as in the UX50 DAL's snum token.
 std::vector<uint8_t> MakeClieImage(
     std::string_view serial, const std::function<void(frondStorage::Blocks&)>& fillInternal = {});
+// P900 factory FAT sectors laid out as a single translated disk. Empty gives erased media.
+constexpr unsigned p900DiskSectors = 31968;
+constexpr unsigned p900FirstUnit = mediaUnit + 1;
+std::vector<uint8_t> MakeP900Image(const std::vector<uint8_t>& fat);
+std::vector<uint8_t> MakeP910Image(const std::vector<uint8_t>& fat);
+
 // Add the packed BBT to sidecars from the earlier UX50 image writer.
 bool UpgradeClieImage(NAND* nand);
 

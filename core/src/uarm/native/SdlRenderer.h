@@ -39,6 +39,7 @@ class SdlRenderer {
    private:
     void DrawSilkscreen();
     void ClearWindow();
+    int ShownLcdHeight() const;
     SDL_Rect ScreenRect() const;
     void DrawZaurus(DeviceKeyMask buttons, bool changed);
     // The Revo lid and keyboard, under the LCD frame. chargeLight lights the red charge light.

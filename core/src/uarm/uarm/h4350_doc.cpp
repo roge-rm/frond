@@ -1,6 +1,8 @@
 #include "h4350_doc.h"
+#include "machine_state_archive.h"
 
 #include <algorithm>
+#include <type_traits>
 
 #include "nand.h"
 #include "savestate/savestateAll.h"
@@ -31,8 +33,8 @@ bool dataPort(unsigned offset) {
 }
 
 NAND* InitNand(uint8_t* raw, size_t size, const MemoryBuffer* pageBuffer, Reschedule reschedule, Geometry geometry) {
-    const bool clie = geometry == Geometry::clie;
-    const NandSpecs specs{pageBytes, clie ? clieUnits : units, 5, 0, 2, {0x98, 0x73}};
+    const bool dualFloor = geometry != Geometry::h4350;
+    const NandSpecs specs{pageBytes, dualFloor ? clieUnits : units, 5, 0, 2, {0x98, 0x73}};
     return nandInit(raw, pageBuffer, reschedule, size, &specs, nullptr, nullptr);
 }
 
@@ -84,22 +86,29 @@ void Controller::Reset() {
 }
 
 template <typename H> void Controller::State(H& helper) {
+    constexpr bool packed = !std::is_same_v<H, StateReader> && !std::is_same_v<H, StateWriter>;
     helper.DoBuffer(ipl.data(), ipl.size()).DoBuffer(page.data(), page.size())
         .DoBuffer(address.data(), address.size())
-        .Do32(addressBytes).Do32(row).Do32(column).Do32(area).Do32(lastReadPrime).Do32(wakeReads)
-        .Do(typename H::Pack8() << command << control << pendingControl << confirmation)
-        .Do(typename H::Pack8() << flashControl << flashSelect << idSelect << configuration)
-        .Do(typename H::Pack8() << alias << eccControl)
-        .Do32(eccBytes).DoBuffer(eccInput.data(), eccInput.size()).DoBuffer(ecc.data(), ecc.size())
-        .Do(typename H::BoolPack() << toggle << failed << pageStarted);
+        .Do32(addressBytes).Do32(row).Do32(column).Do32(area).Do32(lastReadPrime).Do32(wakeReads);
+    if constexpr (packed) {
+        helper.Do(typename H::Pack8() << command << control << pendingControl << confirmation)
+            .Do(typename H::Pack8() << flashControl << flashSelect << idSelect << configuration)
+            .Do(typename H::Pack8() << alias << eccControl);
+    } else {
+        helper.Do8(command).Do8(control).Do8(pendingControl).Do8(confirmation)
+            .Do8(flashControl).Do8(flashSelect).Do8(idSelect).Do8(configuration).Do8(alias).Do8(eccControl);
+    }
+    helper.Do32(eccBytes).DoBuffer(eccInput.data(), eccInput.size()).DoBuffer(ecc.data(), ecc.size());
+    if constexpr (packed) helper.Do(typename H::BoolPack() << toggle << failed << pageStarted);
+    else helper.DoBool(toggle).DoBool(failed).DoBool(pageStarted);
 }
 
 unsigned Controller::pageCount() const {
-    return (geometry == Geometry::clie ? clieUnits : units) * pagesPerUnit;
+    return (geometry != Geometry::h4350 ? clieUnits : units) * pagesPerUnit;
 }
 
 bool Controller::devicePresent() const {
-    return idSelect < (geometry == Geometry::clie ? 2u : 1u);
+    return idSelect < (geometry != Geometry::h4350 ? 2u : 1u);
 }
 
 unsigned Controller::selectedPage(unsigned localPage) const {
@@ -115,6 +124,8 @@ bool Controller::StateValid() const {
            (area == 0 || area == 512 || area == 1024);
 }
 
+template void Controller::State(StateReader&);
+template void Controller::State(StateWriter&);
 template void Controller::State(SaveChunkHelper<Chunk>&);
 template void Controller::State(SaveChunkHelper<ChunkProbe>&);
 template void Controller::State(LoadChunkHelper<Chunk>&);

@@ -922,6 +922,10 @@ object Firmware {
                     }
                 }
             }
+            P900FirmwareNative.rejection(to.path)?.let {
+                to.delete()
+                return it
+            }
             MagicCapFirmwareNative.rejection(to.path, anyFirmware)?.let {
                 to.delete()
                 return it
@@ -989,6 +993,7 @@ object Firmware {
     // Returns a message to show, or null when the files are fine. nand is null when none was chosen.
     fun check(device: Device, nor: File, nand: File?, anyFirmware: Boolean = false,
               unsupported: Unsupported? = null, stored: Boolean = false): String? {
+        P900FirmwareNative.rejection(nor.path)?.let { return it }
         val magicCap = magicCapDevice(nor)
         if (magicCap != null || device.cohort == "magic-cap-rom") {
             MagicCapFirmwareNative.rejection(nor.path, anyFirmware || unsupported?.allowed == true)?.let { return it }

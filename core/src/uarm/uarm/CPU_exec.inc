@@ -1001,7 +1001,11 @@ static void execFn_dproc(struct ArmCpu *cpu, uint32_t instr) {
     }
 
     if (!setFlags) {
-        if constexpr (destPc && armKindIsArm1136(memorySystemKind)) {
+        if constexpr (destPc && armKindIsArm926(memorySystemKind)) {
+            // ARM926 ALU writes to PC stay in the current instruction set.
+            icacheArm920BranchInline(cpu->ic);
+            cpu->regs[REG_NO_PC] = res & (wasT ? ~1u : ~3u);
+        } else if constexpr (destPc && armKindIsArm1136(memorySystemKind)) {
             if (!wasT && cpu->model == ArmCpuModel::cortexA8) cpuPrvSetPC<memorySystemKind>(cpu, res);
             else cpu->regs[REG_NO_PC] = res & (wasT ? ~1u : ~3u);
         } else
@@ -3083,7 +3087,7 @@ static uint32_t cpuPrvArm926BlankBlock(ArmCpu* cpu, uint32_t pc, uint32_t instr,
 #include "arm926_mixed.h"
 
 template <bool arm926, bool thumb = false, bool fast = false, bool observe = true, bool unitCost = false,
-          bool mixed = false>
+          bool mixed = false, bool timedStop = false>
 static uint32_t cpuPrvRunExact(ArmCpu *cpu, uint32_t budget, uint32_t count, const uint32_t *stops, uint32_t stopCount,
                                uint32_t rangeStart, uint32_t rangeEnd, ArmExactCheck check, void *context,
                                ArmExactRun *run, uint32_t delayPc = UINT32_MAX, uint32_t blankCheckPc = UINT32_MAX,
@@ -3091,6 +3095,7 @@ static uint32_t cpuPrvRunExact(ArmCpu *cpu, uint32_t budget, uint32_t count, con
     static_assert(!mixed || (arm926 && !thumb && !fast && !observe && unitCost));
     static_assert(observe || !fast || unitCost);
     static_assert(!unitCost || (arm926 && !observe));
+    static_assert(!timedStop || (arm926 && fast && observe && !unitCost));
     run->count = 0;
     if constexpr (observe) run->stopAfter = false;
     struct icache *const ic = cpu->ic;
@@ -3115,7 +3120,8 @@ static uint32_t cpuPrvRunExact(ArmCpu *cpu, uint32_t budget, uint32_t count, con
     Arm926LoopCodeProof blankProof{};
     icache::Arm920Line* recentLine = nullptr;
     const auto* mmu = ic->memorySystem.mmu;
-    if constexpr (arm926 && observe) {
+    const uint32_t stopPc = timedStop ? stops[0] : 0;
+    if constexpr (arm926 && observe && !timedStop) {
         for (uint32_t i = 0; i < stopCount; ++i) stopMask |= uint64_t(1) << ((stops[i] >> 2) & 63);
     }
     constexpr uint32_t jitMinLength = 6;
@@ -3126,7 +3132,9 @@ static uint32_t cpuPrvRunExact(ArmCpu *cpu, uint32_t budget, uint32_t count, con
 #endif
     while (acc < budget && (unitCost || done < count)) {
         const uint32_t pc = cpu->regs[REG_NO_PC];
-        if constexpr (observe) {
+        if constexpr (timedStop) {
+            if (pc == stopPc) break;
+        } else if constexpr (observe) {
             if constexpr (arm926) {
                 if (pc >= rangeStart && pc < rangeEnd) break;
             }
@@ -3217,8 +3225,13 @@ static uint32_t cpuPrvRunExact(ArmCpu *cpu, uint32_t budget, uint32_t count, con
                 // complete straight-line runs that fit before every boundary.
                 if (length >= jitMinLength && length <= left) {
                     const auto end = uint64_t(pc) + length * size;
-                    bool blocked = rangeStart < rangeEnd && pc < rangeEnd && rangeStart < end;
-                    for (uint32_t i = 0; i < stopCount; ++i) blocked |= pc <= stops[i] && stops[i] < end;
+                    bool blocked;
+                    if constexpr (timedStop) {
+                        blocked = pc <= stopPc && stopPc < end;
+                    } else {
+                        blocked = rangeStart < rangeEnd && pc < rangeEnd && rangeStart < end;
+                        for (uint32_t i = 0; i < stopCount; ++i) blocked |= pc <= stops[i] && stops[i] < end;
+                    }
                     if (!blocked && !thumb) {
                         for (uint64_t at = pc; at < end && !blocked; at += size) {
                             const unsigned slot = (at & 31) / size;
@@ -3238,15 +3251,17 @@ static uint32_t cpuPrvRunExact(ArmCpu *cpu, uint32_t budget, uint32_t count, con
                             cpu->Q = (cpsr & ARM_SR_Q) != 0;
                             cpu->curInstrPC = pc + (clocks - 1) * size;
                             if constexpr (observe) {
-                                run->pc = cpu->curInstrPC;
-                                const uint32_t word = line->words[(run->pc & 31) / 4];
-                                run->instr = thumb ? uint16_t(word >> ((run->pc & 2) * 8)) : word;
-                                run->flags = before;
+                                if constexpr (!timedStop) {
+                                    run->pc = cpu->curInstrPC;
+                                    const uint32_t word = line->words[(run->pc & 31) / 4];
+                                    run->instr = thumb ? uint16_t(word >> ((run->pc & 2) * 8)) : word;
+                                    run->flags = before;
+                                }
                                 run->accBefore = acc + clocks - 1;
                             }
                             cycleAcc = acc += clocks;
                             done += clocks;
-                            if constexpr (observe) run->count = done;
+                            if constexpr (observe && !timedStop) run->count = done;
                             continue;
                         }
                     }
@@ -3287,7 +3302,7 @@ static uint32_t cpuPrvRunExact(ArmCpu *cpu, uint32_t budget, uint32_t count, con
             const uint8_t bit = uint8_t(1u << ((pc & 31) / 4));
             if (!(line->armNote[2] & bit)) {
                 if (!check(context, instr, line->armNote, bit)) break;
-                if constexpr (arm926 && (!observe || fast)) {
+                if constexpr (arm926 && (!observe || fast) && !timedStop) {
                     const bool delay = pc == delayPc;
                     const bool blank = pc == blankCheckPc;
                     const bool canFold = loopFolds && !cpu->costMemory && !cpu->codeHookCount &&
@@ -3345,13 +3360,15 @@ static uint32_t cpuPrvRunExact(ArmCpu *cpu, uint32_t budget, uint32_t count, con
             cpuPrvClearSlowPath(cpu, SLOW_PATH_REASON_INSTRUCTION_SET_CHANGE | SLOW_PATH_REASON_RESCHEDULE |
                                       SLOW_PATH_REASON_PACE_SYSCALL_BREAK | SLOW_PATH_REASON_INJECTED_CALL_DONE);
         if constexpr (observe) {
-            run->pc = pc;
-            run->instr = instr;
-            if constexpr (arm926)
-                run->flags = cpu->flags | (cpu->Q ? ARM_SR_Q : 0) | (cpu->I ? ARM_SR_I : 0) |
-                             (cpu->F ? ARM_SR_F : 0) | (thumb ? ARM_SR_T : 0) | cpu->M;
-            else
-                run->flags = cpu->flags;
+            if constexpr (!timedStop) {
+                run->pc = pc;
+                run->instr = instr;
+                if constexpr (arm926)
+                    run->flags = cpu->flags | (cpu->Q ? ARM_SR_Q : 0) | (cpu->I ? ARM_SR_I : 0) |
+                                 (cpu->F ? ARM_SR_F : 0) | (thumb ? ARM_SR_T : 0) | cpu->M;
+                else
+                    run->flags = cpu->flags;
+            }
             run->accBefore = acc;
         }
         cpu->curInstrPC = pc;
@@ -3362,10 +3379,10 @@ static uint32_t cpuPrvRunExact(ArmCpu *cpu, uint32_t budget, uint32_t count, con
         cpuPrvDecompressExecFn(decoded)(cpu, instr);
         cpuPrvTakeCharge(cpu, acc, cycleAcc);
         ++done;
-        if constexpr (observe) run->count = done;
+        if constexpr (observe && !timedStop) run->count = done;
         if (cpu->slowPath || (observe && run->stopAfter) || cpu->T != thumb || cpu->exceptionSequence != sequence) break;
     }
-    if constexpr (!observe) run->count = done;
+    if constexpr (!observe || timedStop) run->count = done;
     // As cpuPrvEndBatch.
     acc += cpu->jitHint.pending;
     cpu->jitHint.pending = 0;

@@ -332,6 +332,87 @@ std::vector<uint8_t> MakeClieImage(
     return image;
 }
 
+std::vector<uint8_t> MakeP900Image(const std::vector<uint8_t>& fat) {
+    if (fat.size() % sectorBytes || fat.size() > p900DiskSectors * sectorBytes) return {};
+    std::vector<uint8_t> image(rawBytes, 0xff);
+    if (fat.empty()) return image;
+
+    constexpr unsigned mapped = (p900DiskSectors + sectorsPerUnit - 1) / sectorsPerUnit;
+    constexpr unsigned spare = units - p900FirstUnit - mapped - 1;
+    static_assert(spare > 0);
+    constexpr unsigned first = mediaUnit * sectorsPerUnit;
+    Sector header{};
+    std::memcpy(header.data(), "BNAND", 6);
+    put32(header.data() + 8, 1);
+    put32(header.data() + 16, 1);
+    put32(header.data() + 28, 0x5120);
+    put32(header.data() + 32, 98);
+    std::fill(header.begin() + 36, header.end(), 0xff);
+    putPartition(header.data() + 36, mapped, p900FirstUnit, spare, 0xc0000000);
+    putSector(image, first, header.data());
+    putSector(image, first + 8, header.data());
+    putEraseMark(image, first + 1);
+    putDiskUnits(image, p900FirstUnit, mapped + spare, mapped);
+    putBadBlockTable(image);
+
+    const Sector empty{};
+    for (unsigned i = 0; i < mapped * sectorsPerUnit; ++i) {
+        const size_t offset = size_t(i) * sectorBytes;
+        putSector(image, p900FirstUnit * sectorsPerUnit + i,
+                  offset < fat.size() ? fat.data() + offset : empty.data());
+    }
+    return image;
+}
+
+std::vector<uint8_t> MakeP910Image(const std::vector<uint8_t>& fat) {
+    constexpr unsigned sectors = 125184;
+    // Stock R5B01 scans the BNAND headers at row 256 of each floor.
+    constexpr unsigned p910MediaUnit = 8;
+    constexpr unsigned firstUnit = p910MediaUnit + 1;
+    constexpr unsigned mapped = sectors / sectorsPerUnit;
+    constexpr unsigned lastUnit = clieUnits - 2;
+    // Floor 0's BBT and floor 1's initial blocks lie inside the physical range.
+    constexpr unsigned reserved = 1 + firstUnit;
+    constexpr unsigned spare = lastUnit + 1 - firstUnit - mapped - reserved;
+    static_assert(sectors % sectorsPerUnit == 0 && spare > 0);
+    if (fat.size() != sectors * sectorBytes) return {};
+
+    std::vector<uint8_t> image(clieRawBytes, 0xff);
+    constexpr unsigned first = p910MediaUnit * sectorsPerUnit;
+    Sector header{};
+    std::memcpy(header.data(), "BNAND", 6);
+    put32(header.data() + 8, 1);
+    put32(header.data() + 16, 1);
+    put32(header.data() + 28, 0x5120);
+    put32(header.data() + 32, 98);
+    std::fill(header.begin() + 36, header.end(), 0xff);
+    putPartition(header.data() + 36, mapped, firstUnit, spare, 0xc0000000);
+    put32(header.data() + 44, lastUnit);
+    putClieBadBlockTable(image);
+    for (unsigned floor = 0; floor < clieUnits / units; ++floor) {
+        const unsigned floorFirst = floor * units * sectorsPerUnit;
+        putSector(image, floorFirst + first, header.data());
+        putSector(image, floorFirst + first + 8, header.data());
+        putEraseMark(image, floorFirst + first + 1);
+        const unsigned bbt = floorFirst + clieBbtUnit * sectorsPerUnit;
+        const unsigned earlyBbt = floor * units * pagesPerUnit + earlyBbtPage;
+        std::copy_n(sectorData(image, bbt), pageBytes, image.data() + earlyBbt * pageBytes);
+    }
+    unsigned logical = 0;
+    for (unsigned physical = firstUnit; physical < clieUnits; ++physical) {
+        const unsigned local = physical % units;
+        if (local < firstUnit || local == clieBbtUnit) continue;
+        const unsigned sector = physical * sectorsPerUnit;
+        putEraseMark(image, sector + 2);
+        if (logical == mapped) continue;
+        putDiskUnitHeader(image, sector, logical);
+        for (unsigned i = 0; i < sectorsPerUnit; ++i)
+            putSector(image, sector + i, fat.data() + size_t(logical * sectorsPerUnit + i) * sectorBytes);
+        ++logical;
+    }
+    return image;
+}
+
 const char* InspectImage(const uint8_t* raw, size_t size, ImageLayout& layout) {
     return InspectLayout(size, [raw](unsigned page, auto& data) {
         if (!raw) return false;

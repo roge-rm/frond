@@ -168,6 +168,11 @@ static bool arm926Transfer(ArmCP15MMU* cp15, bool read, uint8_t rd, uint8_t crn,
         }
         if ((crm == 6 || crm == 10 || crm == 14) && (op2 == 1 || op2 == 2))
             return cp15->dataCache.arm926Maintain(value, op2 == 2, crm != 6, crm != 10);
+        if (crm == 13 && op2 == 1) {
+            if (cp15->dataCache.guard.active) return false;
+            icacheArm926PrefetchLine(cp15->ic, value);
+            return true;
+        }
         if (crm == 10 && op2 == 4) return !cp15->dataCache.guard.active;
         if (crm == 0 && op2 == 4) return !cp15->dataCache.guard.active && cpuArm920BeginWait(cpu);
     }

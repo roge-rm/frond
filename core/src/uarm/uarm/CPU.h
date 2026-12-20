@@ -196,6 +196,9 @@ uint32_t cpuArm926RunBlocks(ArmCpu*, uint32_t budget);
 uint32_t cpuArm926RunFast(ArmCpu*, uint32_t budget, uint32_t count, const uint32_t* stops, uint32_t stopCount,
                           uint32_t rangeStart, uint32_t rangeEnd, ArmExactCheck check, void* context,
                           ArmExactRun* run);
+// Fast runner for a single stop PC. Callbacks use accBefore and stopAfter. Read count after the run.
+uint32_t cpuArm926RunTimedFast(ArmCpu*, uint32_t budget, uint32_t stop, ArmExactCheck check,
+                               void* context, ArmExactRun* run);
 // Complete taken stock DMA cache-maintenance passes, with one instruction per clock.
 uint32_t cpuArm926RunDmaCacheLoop(ArmCpu*, uint32_t budget, bool clean);
 uint32_t cpuArm926RunBoardFast(ArmCpu*, uint32_t budget, ArmExactCheck check, void* context, ArmExactRun* run,

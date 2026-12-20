@@ -123,6 +123,9 @@ enum DeviceType5 {
     deviceTypeMagicLinkPic2000 = 119,
     deviceTypeMotorolaEnvoy = 120,
     deviceTypeHix300 = 121,
+    deviceTypeSonyEricssonP900 = 122,
+    deviceTypeSonyEricssonP800 = 123,
+    deviceTypeSonyEricssonP910 = 124,
     deviceTypeInvalid = -1
 };
 

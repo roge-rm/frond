@@ -29,6 +29,7 @@ SOURCE_CXX = 						\
 	treo650_import.cpp \
 	clie_hhe_import.cpp \
 	x51v_image.cpp \
+	p900_image.cpp \
 	magiccap_image.cpp \
 	magiccap/CardPackage.cpp \
 	magiccap/Link.cpp \
@@ -39,6 +40,7 @@ SOURCE_CXX = 						\
 	savestate/Chunk.cpp				\
 	savestate/ChunkProbe.cpp		\
 	modem/HayesModem.cpp			\
+	modem/MRouterCable.cpp \
 	modem/PppServer.cpp				\
 	radio/CellularLink.cpp \
 	radio/Cmux.cpp \
