@@ -332,6 +332,8 @@ uint32_t cpuArm920RunLeanFor(ArmCpu *cpu, uint32_t budget, uint32_t count, uint3
     *busAccesses = 0;
     if (clocks) *clocks = 0;
     if (!cpuPrvFastBlocksModel(cpu) || (cpuPrvArmOnly<ARM_KIND_ANY>(cpu) && !cpu->saLate) || !cpu->leanPage) return 0;
+    // As cpuArm920JitCanRun: an armed StrongARM read buffer is the interpreter's.
+    if (cpu->saLate && cpu->sa1100ReadBufferActive) return 0;
     cpuPrvClearSlowPath(cpu, SLOW_PATH_REASON_INSTRUCTION_SET_CHANGE | SLOW_PATH_REASON_RESCHEDULE |
                               SLOW_PATH_REASON_PACE_SYSCALL_BREAK | SLOW_PATH_REASON_INJECTED_CALL_DONE);
     if (cpu->slowPath || cpu->arm920Waiting || cpu->modePace || cpu->nativeCallDepth || cpu->nativePc[0] ||

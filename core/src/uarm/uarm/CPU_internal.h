@@ -567,6 +567,7 @@ struct ArmCpu {
     struct FrondJit *jit;
     // cpuJitMemoryOnly: code fetches outside RAM and ROM fail, and are noted.
     bool jitMemoryOnly, jitRefused;
+    bool jitFetchNoFill;  // cpuJitFetchNoFill
     // ARM920T Fast blocks (cpuArm920SetJit): the JIT is run only by cpuArm920RunJit, never by cpuCycle
     // (jitLoopOnly), and while jitBlocks is on it reads code and data from the lean pages. jitCode has the
     // RAM pages and lines it has translated code from, as leanCode.

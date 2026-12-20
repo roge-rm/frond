@@ -4466,7 +4466,9 @@ struct Env final : public A32::UserCallbacks {
         // A guarded page can't be fetched now.
         if (Guarded(pc)) return nullptr;
         cpuJitMemoryOnly(cpu, true);
+        cpuJitFetchNoFill(cpu, true);
         auto s = SnapshotCode(pc, thumb, whole);
+        cpuJitFetchNoFill(cpu, false);
         const bool refused = cpuJitRefused(cpu);
         // The PXA310 also requires watchable code outside lookahead.
         cpuJitMemoryOnly(cpu, cpuGetModel(cpu) == ArmCpuModel::pxa310);
@@ -4512,6 +4514,12 @@ struct Env final : public A32::UserCallbacks {
         // there. PID 0's slot 0 has no MVA of its own. Code from 32 MB up reads the same under every PID.
         const bool otherPid = fcse && s.pid != cpuGetPid(cpu) && s.base < 0x02000000u;
         if (otherPid && !s.pid) return false;
+        // Installs come when the compile finishes: the check walks without filling the TLB.
+        struct NoFill {
+            ArmCpu *c;
+            explicit NoFill(ArmCpu *c) : c(c) { cpuJitFetchNoFill(c, true); }
+            ~NoFill() { cpuJitFetchNoFill(c, false); }
+        } noFill(cpu);
         for (size_t i = 0; i < s.words.size(); i++) {
             if (!s.read[i]) continue;
             uint32_t w = 0;

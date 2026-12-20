@@ -377,8 +377,11 @@ static bool cpuPrvJitFetchMva(ArmCpu *cpu, uint32_t mva, uint32_t *word) {
                           (cpu->model == ArmCpuModel::sa1100 && cpu->ic->arm920Enabled && !cpu->saLate);
     // An interpreted fetch installs each new mapping on cache-backed CPUs.
     if (liveOnly && mmuIsOn(mmu) && !mmuTlbLive(mmu, mva)) return false;
+    // StrongARM late charges: an install's code check and an ahead snapshot come at times the host picks
+    // (background compiles), so they walk without filling the TLB, which the guest would see after a table edit.
     const MMUTranslateResult r = liveOnly ? mmuTranslateInspectAccess(mmu, mva, cpu->privileged, false)
-                                         : mmuTranslate(mmu, mva, cpu->privileged, false);
+                               : cpu->jitFetchNoFill && cpu->saLate ? mmuTranslateWithoutFill(mmu, mva, cpu->privileged, false)
+                                                     : mmuTranslate(mmu, mva, cpu->privileged, false);
     if (!MMU_TRANSLATE_RESULT_OK(r) || !cpu->leanPage) return false;
     // StrongARM late charges: generated code logs a fetch per line, so it runs only cached code.
     if (cpu->saLate && (!cpu->ic->arm920Enabled || (mmuIsOn(mmu) && !MMU_TRANSLATE_RESULT_CACHEABLE(r)))) return false;
@@ -445,6 +448,8 @@ void cpuJitMemoryOnly(ArmCpu *cpu, bool on) {
 }
 
 bool cpuJitRefused(const ArmCpu *cpu) { return cpu->jitRefused; }
+
+void cpuJitFetchNoFill(ArmCpu *cpu, bool on) { cpu->jitFetchNoFill = on; }
 
 bool cpuJitCodePa(ArmCpu *cpu, uint32_t va, uint32_t *pa, uint32_t *access) {
     ArmMmu* mmu = cpu->memorySystem.mmu;
@@ -1996,6 +2001,9 @@ bool cpuJitPlain(ArmCpu *cpu, uint32_t pc, uint32_t word, bool thumb) {
     if (cpu->saLate && (thumb || (pc & 3) || (word >> 28) == 15 ||
                         ((word & 0x0c000000) == 0x0c000000 && (word & 0x0f000000) != 0x0f000000)))
         return false;
+    // ARMv5TE and v6 doubleword and exclusive forms (LDRD, STRD, LDREX...) are undefined on the SA-1100, and the
+    // late log has no 64-bit record (a 64-bit write would read as a fetch line).
+    if (cpu->saLate && ((word & 0x0e1000d0) == 0x000000d0 || (word & 0x0f8000f0) == 0x01800090)) return false;
     // A delay loop's head ends a run, for cpuPrvDelaySkip.
     if (cpuPrvDelayFirst(cpu, pc, word, thumb) && cpuPrvDelayLoopAt(cpu, pc, thumb)) {
         if (!cpuPrvDelayHead(cpu, pc)) {
@@ -2765,8 +2773,9 @@ static constexpr uint32_t arm920JitClearedSlowPath = SLOW_PATH_REASON_INSTRUCTIO
 
 bool cpuArm920JitCanRun(const ArmCpu *cpu) {
     // Late: generated code issues at one rate a run, so a clock switch waiting for its bus read is the lean path's.
+    // Loads from an armed read buffer (CP15 c9) take its words, which only the interpreter's loads look at.
     if (cpu->model == ArmCpuModel::sa1100 && cpu->saLate &&
-        (!cpu->ic->arm920Enabled || cpu->sa1100FullClock != cpu->sa1100ClockSwitch))
+        (!cpu->ic->arm920Enabled || cpu->sa1100FullClock != cpu->sa1100ClockSwitch || cpu->sa1100ReadBufferActive))
         return false;
     if (cpu->model == ArmCpuModel::sa1100 && !cpu->saLate &&
         (cpu->ic->arm920Prefetched ||

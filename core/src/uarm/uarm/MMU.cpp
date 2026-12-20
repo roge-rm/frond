@@ -116,7 +116,7 @@ static FORCE_INLINE MMUTranslateResult translateAndCache(struct ArmMmu *mmu, uin
                                                          bool *uniformP = nullptr, MmuCodeWalkMemo *memo = nullptr,
                                                          const uint8_t *(*host)(void *, uint32_t) = nullptr,
                                                          void *hostCtx = nullptr,
-                                                         SubpageWriteMemo *subpage = nullptr) {
+                                                         SubpageWriteMemo *subpage = nullptr, bool fill = true) {
     bool c = false, b = false, x = false;
     bool section = false, coarse = true, pxa_tex_page = false;
     uint32_t va, paPage = 0, sz, t, pa;
@@ -270,7 +270,7 @@ static FORCE_INLINE MMUTranslateResult translateAndCache(struct ArmMmu *mmu, uin
 translated:
     pa = (adr - va) + paPage;
 
-    if (!inspect && sz > 1024) {
+    if (!inspect && fill && sz > 1024) {
         mmu->tlbWrites++;
         // The host TLB holds pages with a live entry, and pages of 1 KB subpages the lean path filled whole
         // (never in the TLB; Fast keeps those until a TLB flush even if the guest edits their entry). The
@@ -633,6 +633,21 @@ MMUTranslateResult mmuTranslateInspectAccess(ArmMmu* mmu, uint32_t addr, bool pr
     auto fsr=checkPermissions(mmu,entry.ap,entry.domain,entry.section,privileged,write);
     if (fsr) return TRANSLATE_RESULT_FAULT(fsr);
     return uint64_t((addr & 0xfff) | (entry.pa << 12));
+}
+// As mmuTranslateInspectAccess, but the walk reads its tables wherever they are, as the guest's would.
+MMUTranslateResult mmuTranslateWithoutFill(ArmMmu* mmu, uint32_t addr, bool privileged, bool write) {
+    if (mmu->arm1136.enabled) return arm1136Translate(mmu, addr, privileged, write, false, true);
+    if (mmu->transTablPA == MMU_DISABLED_TTP) return addr;
+    const auto& entry=mmu->tlb[addr >> 12];
+    if (entry.gen != mmu->gen)
+        return translateAndCache(mmu,addr,privileged,write,false,true,nullptr,nullptr,nullptr,nullptr,nullptr,nullptr,false);
+    auto fsr=checkPermissions(mmu,entry.ap,entry.domain,entry.section,privileged,write);
+    if (fsr) return TRANSLATE_RESULT_FAULT(fsr);
+    uint64_t result = (addr & 0xfff) | (entry.pa << 12);
+    if (entry.c) result |= 1ull << 62;
+    if (entry.b) result |= 1ull << 61;
+    if (entry.x) result |= 1ull << 60;
+    return result;
 }
 bool mmuInspectReadWithoutFill(ArmMmu* mmu, uint32_t address, bool privileged, MMUTranslateResult& result) {
     if (mmu->transTablPA == MMU_DISABLED_TTP) {

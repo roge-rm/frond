@@ -17,6 +17,8 @@
 
 #include "CPU_internal.h"
 #include "guest_memory.h"
+#include "arm920_state.h"
+#include "MMU.h"
 
 // Late charges (cpuSetLateCharges). The log is one mapping the guest thread fills from its base; slots ahead of
 // it are zero and no record's second word is. Generated code writes 8-byte records (A32::UserConfig::
@@ -1393,7 +1395,46 @@ void cpuSa1100LateTake(ArmCpu* cpu) {
     m.wb = cpu->sa1100WriteBuffer;
     cpu->late->publish = true;
     cpu->saLateLine = ~0u;
-    cpu->sa1100FullClock = cpu->sa1100ClockSwitch;
+}
+
+// The model's line at mva as a saved line: its physical address and words from memory, which Fast keeps current.
+// False when the page no longer maps to plain memory; the line is then left out.
+static bool cpuPrvSaLateLine(const ArmCpu* cpu, uint32_t mva, uint32_t& pa, uint32_t* words, bool* bufferable) {
+    const MMUTranslateResult r = mmuTranslateWithoutFill(cpu->memorySystem.mmu, mva, true, false);
+    if (!MMU_TRANSLATE_RESULT_OK(r) || !cpu->leanPage) return false;
+    pa = uint32_t(MMU_TRANSLATE_RESULT_PA(r));
+    bool counted;
+    const uint8_t* page = cpu->leanPage(cpu->leanContext, pa & ~0xfffu, false, &counted);
+    if (!page) return false;
+    std::memcpy(words, page + (pa & 0xfe0u), 32);
+    if (bufferable) *bufferable = (r >> 61) & 1;
+    return true;
+}
+
+void cpuSa1100LateCapture(const ArmCpu* cpu, Sa1100SavedState& s) {
+    if (!cpu->saLate || !cpu->late || !cpu->late->saModel) return;
+    const SaLateModel& m = *cpu->late->saModel;
+    for (unsigned set = 0; set < 8; ++set) {
+        for (unsigned way = 0; way < 64; ++way) {
+            auto& line = s.dataLines[set][way];
+            line = {};
+            if (way >= 34 || m.dTag[set][way] == 1) continue;
+            line.va = m.dTag[set][way];
+            line.valid = cpuPrvSaLateLine(cpu, line.va, line.pa, line.words, &line.bufferable);
+            line.dirty = line.valid ? m.dDirty[set][way] : 0;
+        }
+        s.dcacheVictim[set] = m.dVictim[set];
+        s.miniVictims[set] = m.dMini[set];
+        for (unsigned way = 0; way < 64; ++way) {
+            auto& line = s.instructionLines[set][way];
+            line = {};
+            if (m.iTag[set][way] == 1) continue;
+            line.base = m.iTag[set][way];
+            uint32_t pa;
+            line.valid = cpuPrvSaLateLine(cpu, line.base, pa, line.words, nullptr);
+        }
+    }
+    std::memcpy(s.instructionVictims, m.iVictim, sizeof s.instructionVictims);
 }
 
 void cpuSa1100LateSync(ArmCpu* cpu) {
@@ -1443,9 +1484,8 @@ uint32_t cpuSa1100JitIssueScale(const ArmCpu* cpu) {
 
 void cpuSa1100SetClockSwitch(ArmCpu* cpu, bool enabled) {
 #ifdef FROND_DYNARMIC
-    // Late charges' code counts full rate ticks, which each run scales (cpuArm920RunJit), but still clears: without
-    // it the netBook boot hangs at about 3.6 s in some runs with background compiles (cause not found yet).
-    if (cpu->jit && cpu->sa1100ClockSwitch != enabled) jitClear(cpu->jit);
+    // Late charges' code counts full rate ticks, which each run scales (cpuArm920RunJit), so it stays.
+    if (cpu->jit && !cpu->saLate && cpu->sa1100ClockSwitch != enabled) jitClear(cpu->jit);
 #endif
     cpu->sa1100ClockSwitch = enabled;
     if (enabled) cpu->sa1100FullClock = true;

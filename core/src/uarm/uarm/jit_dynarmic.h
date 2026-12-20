@@ -243,6 +243,8 @@ bool cpuJitFetchPa(ArmCpu *cpu, uint32_t pa, uint32_t *word);
 // noted for cpuJitRefused (turning it on clears that). For code compiled ahead, which the
 // guest may never run, so no device sees a read the guest didn't make.
 void cpuJitMemoryOnly(ArmCpu *cpu, bool on);
+// Code fetches walk the page tables without filling the TLB until turned off (host-timed code checks).
+void cpuJitFetchNoFill(ArmCpu *cpu, bool on);
 bool cpuJitRefused(const ArmCpu *cpu);
 // Whether the JIT may run the instruction at pc (word is the aligned word holding it).
 bool cpuJitPlain(ArmCpu *cpu, uint32_t pc, uint32_t word, bool thumb);

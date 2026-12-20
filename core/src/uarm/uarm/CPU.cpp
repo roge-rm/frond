@@ -2364,6 +2364,7 @@ bool cpuSa1100CaptureState(const ArmCpu* cpu, Sa1100SavedState& s) {
     s.fullClock = cpu->sa1100FullClock;
     std::memcpy(s.instructionVictims, cpu->ic->sa1100Victim, sizeof(s.instructionVictims));
     cp15MmuSa1100Capture(cpu->cp15.cp15mmu, s);
+    cpuSa1100LateCapture(cpu, s);
     return true;
 }
 

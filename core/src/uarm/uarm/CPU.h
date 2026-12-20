@@ -600,6 +600,8 @@ bool cpuArm920CaptureState(const ArmCpu*, Arm920SavedState&);
 bool cpuArm920StateFits(const ArmCpu*, const Arm920SavedState&);
 struct Sa1100SavedState;
 bool cpuSa1100CaptureState(const ArmCpu*, Sa1100SavedState&);
+// Late charges: the model's cache tags as saved lines, with words from memory, after the CPU's own (settled first).
+void cpuSa1100LateCapture(const ArmCpu*, Sa1100SavedState&);
 void cpuSa1100ApplyState(ArmCpu*, const Sa1100SavedState&);
 void cpuArm920ApplyState(ArmCpu*, const Arm920SavedState&);
 // The ARM920T Fast engine: the interpreter without cache contents, over host pages. page(context, pa, write,

@@ -2762,12 +2762,14 @@ void WindermereMachine::runStrongArmLate(uint64_t clocks) {
             const uint64_t left = end - cycleCount;
             uint64_t issue = 0;
             if (options.netBook && series7Cards[series7CompactFlash].reading()) {
-                // CF PIO and its per-sector idle and clock switches: the interpreter, as runStrongArmFast.
-                step(left);
+                // CF PIO and its per-sector idle and clock switches: the interpreter, as runStrongArmFast, in short
+                // steps. Its charges come in only after each step, and a step far past end would take the card's
+                // and the Thera's interrupts together (one GPIO 10 edge, which the netBook loader loses).
+                step(std::min<uint64_t>(left, 32));
             } else {
                 uint32_t blNext = ~0u, leanClocks = 0;
                 uint64_t bus = 0;
-                const uint32_t budget = one ? UINT32_MAX / 2 : uint32_t(std::min<uint64_t>(left, waiting ? 64 : UINT32_MAX / 2));
+                const uint32_t budget = one ? UINT32_MAX / 2 : uint32_t(std::min<uint64_t>(left, waiting ? 64 : lateTailStep));
                 const uint32_t ran = cpuArm920RunLeanFor(cpuCore, budget, one ? 1 : UINT32_MAX / 2, &blNext, &bus, &leanClocks);
                 if (ran) {
                     leanRetiredCount += ran;
@@ -2960,12 +2962,8 @@ bool WindermereMachine::setFastEngine(bool fast) {
     if (fast == fastOn) return true;
     if (eiger && options.cpuModel != ArmCpuModel::arm7100) return false;
     // The netBook and netPad's Fast translates data accesses with late charges, the Series 7's runs register-only
-    // blocks, which are faster there (FROND_SA_LATE=0 or 1 sets it for all three).
-    static const int saLateEnv = [] {
-        const char* v = std::getenv("FROND_SA_LATE");
-        return v ? std::strcmp(v, "0") != 0 : -1;
-    }();
-    const bool saLate = saLateEnv >= 0 ? saLateEnv == 1 : !thera || options.netBook;
+    // blocks, which are faster there.
+    const bool saLate = !thera || options.netBook;
     if (sa11x0 && fast && saLate) cpuSa1100SetLate(cpuCore, true);
     cpuArm920SetLean(cpuCore, fast ? leanPage : nullptr, fast ? leanGuard : nullptr, this);
     if (fast && !cpuArm920SetJit(cpuCore, true)) {
