@@ -6331,10 +6331,16 @@ const NgageLook ngageLook{Rgb{80,82,87},Rgb{156,160,166},Rgb{66,67,72},Rgb{44,45
                   Rgb{28,28,32},1.3f,0.8f,0.08f},
     SilverKeyLook{Rgb{26,26,30},Rgb{230,231,230},Rgb{194,195,194},Rgb{14,14,14},Rgb{132,134,140},Rgb{40,40,44},
                   Rgb{28,28,32},1.3f,0.8f,0.08f},false};
+const NgageLook ngageQdLook{Rgb{74,76,68},Rgb{208,209,202},Rgb{34,35,40},Rgb{26,27,30},Rgb{124,126,122},
+    Rgb{214,122,40},Rgb{84,112,64},Rgb{164,92,42},
+    SilverKeyLook{Rgb{22,22,24},Rgb{228,229,224},Rgb{194,195,190},Rgb{12,12,12},Rgb{236,237,232},Rgb{40,40,44},
+                  Rgb{28,28,32},1.2f,0.8f,0.08f},
+    SilverKeyLook{Rgb{10,10,12},Rgb{72,74,80},Rgb{36,37,42},Rgb{18,18,22},Rgb{92,94,98},Rgb{224,226,224},
+                  Rgb{176,176,178},1.2f,0.75f,0.1f},true};
 
 void paintNgagePanel(Canvas& canvas, const DeviceControlProfile& profile, DeviceKeyMask pressed, float x0, float x1,
                      float h) {
-    const NgageLook& look=ngageLook;
+    const NgageLook& look=profile.style==DeviceControlStyle::ngageQd ? ngageQdLook : ngageLook;
     const bool right=x0>0;
     const float mid=float(ngagePanelWidth);
     auto down=[&](KeyId key) {return (pressed&deviceKeyBit(key))!=0;};
@@ -12153,7 +12159,7 @@ void drawDeviceSidebar(SDL_Renderer* renderer, const DeviceControlProfile& profi
                 const float down=float(deviceAroundOffset(profile,probe,screenWidth,screenHeight,view).y*profile.unit);
                 canvas.originY=down;
                 paintClieGamepadPanel(canvas,profile,pressed,float(x0),float(x0+profile.panelWidth),-down,rows*profile.unit-down);
-            } else if(profile.style==DeviceControlStyle::ngage) {
+            } else if(profile.style==DeviceControlStyle::ngage || profile.style==DeviceControlStyle::ngageQd) {
                 paintNgagePanel(canvas,profile,pressed,float(x0),float(x0+profile.panelWidth),float(rows*profile.unit));
             } else paintZodiacControls(canvas,profile,pressed,stick,DeviceControlSection::around,float(x0),
                                        float(x0+profile.panelWidth),float(screenHeight*profile.unit),screenHeight);

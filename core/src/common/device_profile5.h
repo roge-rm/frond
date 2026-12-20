@@ -54,7 +54,7 @@ enum class DeviceArt { none, tx, e2, zire72, m515, iiix, tg50, zodiac, hpIpaq210
                        newtonOmp, sharpPi7000, siemensNotePhone, newtonMp110, newtonMp120, newtonMp130, motorolaMarco, emate300,
                        magicLink, envoy, p900, p800, p910,
                        p910Open,
-                       ngage };
+                       ngage, ngageQd };
 // Settings and peripherals a device supports; the desktop and core gate on these.
 // backgroundPanel: the device menu keeps the machine running without drawing and fences its audio.
 // modem: a Hayes modem for the serial port, snap-on on the Palms and on the serial cable on the Psions (the core's

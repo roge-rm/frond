@@ -40,7 +40,7 @@ enum class DeviceControlStyle { tx, e2, zire72, m515, iiix, tg50, zodiac, ipaq21
                                 mobilePro900, mobilePro790, workPadZ50, velo1, mobilePro450, casioA11, casioA51, mobilePro750, mobilePro700, mobilePro880, casioE55, casioEm500, casioE700, casioBe300, philipsNino,
                                 newtonOmp, newtonPi7000, newtonNotePhone, newtonLindy, newtonMarco, emate300,
                                 magicLink, envoy, p900, p800, p910, p910Open,
-                                ngage };
+                                ngage, ngageQd };
 // Parts of a strip that can be hidden: the TG50's and h4350's keyboards and the TG50's side tab. A device with two
 // arrangements, like the Zodiac, puts its keys under the screen (below) or in panels either side of
 // it (around), and only the current arrangement's keys are shown.
@@ -1684,6 +1684,27 @@ inline const DeviceControlProfile& ngageControls(DeviceControlStyle style) {
         for(int i=0;i<12;++i)k[n++]={ngageKey(14+i),digits[i],names[i],legend,i%3==0 ? 20.f : 12.f,a};
         return k;
     }();
+    static const auto qdKeys=[] {
+        std::array<DeviceButton,ngageKeyCount-2> k{};
+        const DeviceButton keys[]={
+            {ngageKey(0),{140,369,53,37},"Call",DeviceControlIcon::phone,16,a},
+            {ngageKey(1),{460,362,76,44},"End",DeviceControlIcon::phoneEnd,18,a},
+            {ngageKey(2),{197,346,78,43},"Left selection",legend,14,a},
+            {ngageKey(3),{402,339,52,48},"Right selection",legend,14,a},
+            {ngageKey(4),{152,279,78,66},"Menu",legend,16,a},
+            {ngageKey(5),{450,10,80,49},"Clear",legend,18,a},
+            {ngageKey(6),{398,31,48,40},"Edit",legend,14,a},
+            {ngageKey(13),{243,222,47,47},"OK",legend,23.5f,a},
+        };
+        int n=0;
+        for(const auto& b:keys)k[n++]=b;
+        n+=ngagePad(&k[n],124,86,136,false);
+        const SDL_Rect digits[12]={{398,90,58,57},{460,68,49,68},{513,61,77,70},{399,153,68,53},{471,141,57,66},
+                                   {532,132,79,76},{400,211,66,59},{471,214,59,67},{535,212,76,76},{399,274,56,58},
+                                   {460,287,49,57},{514,292,79,68}};
+        for(int i=0;i<12;++i)k[n++]={ngageKey(14+i),digits[i],names[i],legend,i%3==1 ? 8.f : 14.f,a};
+        return k;
+    }();
     auto make=[](const DeviceButton* keys,size_t count,DeviceControlStyle s) {
         DeviceControlProfile p{2*ngagePanelWidth,0,keys,count,{0,0,0,0},0,{0,0,0,0},s,0.3f,2};
         p.panelWidth=ngagePanelWidth;
@@ -1691,8 +1712,8 @@ inline const DeviceControlProfile& ngageControls(DeviceControlStyle style) {
         return p;
     };
     static const DeviceControlProfile ngage=make(ngageKeys.data(),ngageKeys.size(),DeviceControlStyle::ngage);
-    (void)style;
-    return ngage;
+    static const DeviceControlProfile qd=make(qdKeys.data(),qdKeys.size(),DeviceControlStyle::ngageQd);
+    return style==DeviceControlStyle::ngageQd ? qd : ngage;
 }
 // Philips Nino 300 under its 240x320 screen, 2 units per pixel, from a straight-on photo: the top
 // of the chin down to just under its one small oval key at the right, under the screen's right
@@ -3306,6 +3327,7 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         case DeviceArt::p910: return p900Controls(DeviceControlStyle::p910);
         case DeviceArt::p910Open: return p910OpenControls();
         case DeviceArt::ngage: return ngageControls(DeviceControlStyle::ngage);
+        case DeviceArt::ngageQd: return ngageControls(DeviceControlStyle::ngageQd);
         case DeviceArt::workPadZ50: return workPadZ50Controls();
         case DeviceArt::casioA11: return casioA11Controls();
         case DeviceArt::casioA51: return casioA11Controls(DeviceControlStyle::casioA51);
