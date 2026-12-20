@@ -1647,7 +1647,7 @@ constexpr int ngagePanelWidth=340;
 // each taking its quarter of the disc (deviceClusterKeyAt). Returns the keys written.
 inline int ngagePad(DeviceButton* k, int x, int y, int d, bool select) {
     constexpr auto a=DeviceControlSection::around;
-    const int r=d/2,cx=x+r,cy=y+r,s=d/5,w=d/4,l=d/4;
+    const int r=d/2,cx=x+r,cy=y+r,s=d*3/20,w=d/4,l=d/4;
     const SDL_Rect disc{x,y,d,d};
     int n=0;
     if(select)k[n++]={ngageKey(13),{cx-s,cy-s,2*s,2*s},"Select",DeviceControlIcon::legend,float(s),a};
@@ -1680,7 +1680,7 @@ inline const DeviceControlProfile& ngageControls(DeviceControlStyle style) {
         const SDL_Rect digits[12]={{422,69,63,43},{489,53,70,58},{565,45,68,58},{426,131,77,49},{508,124,66,56},
                                    {579,120,72,61},{425,200,76,47},{506,199,73,60},{585,201,76,64},{426,267,69,50},
                                    {500,270,66,67},{570,280,72,62}};
-        // The left column's keys come to a rounded point towards the screen.
+        // The left column's keys are rounder, standing in for their pointed ends towards the screen.
         for(int i=0;i<12;++i)k[n++]={ngageKey(14+i),digits[i],names[i],legend,i%3==0 ? 20.f : 12.f,a};
         return k;
     }();

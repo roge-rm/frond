@@ -6332,7 +6332,7 @@ const NgageLook ngageLook{Rgb{80,82,87},Rgb{156,160,166},Rgb{66,67,72},Rgb{44,45
     SilverKeyLook{Rgb{26,26,30},Rgb{230,231,230},Rgb{194,195,194},Rgb{14,14,14},Rgb{132,134,140},Rgb{40,40,44},
                   Rgb{28,28,32},1.3f,0.8f,0.08f},false};
 const NgageLook ngageQdLook{Rgb{74,76,68},Rgb{208,209,202},Rgb{34,35,40},Rgb{26,27,30},Rgb{124,126,122},
-    Rgb{214,122,40},Rgb{84,112,64},Rgb{164,92,42},
+    Rgb{214,122,40},Rgb{84,112,64},Rgb{148,100,54},
     SilverKeyLook{Rgb{22,22,24},Rgb{228,229,224},Rgb{194,195,190},Rgb{12,12,12},Rgb{236,237,232},Rgb{40,40,44},
                   Rgb{28,28,32},1.2f,0.8f,0.08f},
     SilverKeyLook{Rgb{10,10,12},Rgb{72,74,80},Rgb{36,37,42},Rgb{18,18,22},Rgb{92,94,98},Rgb{224,226,224},
@@ -6432,11 +6432,23 @@ void paintNgagePanel(Canvas& canvas, const DeviceControlProfile& profile, Device
             if(n<9 || n>13 || (n==13 && look.qd))continue;
             const SDL_Rect& r=b.bounds;
             const float kx=r.x+r.w*0.5f,ky=r.y+r.h*0.5f;
-            if(down(b.key))fill([&](float x,float y) {return canvas.edge(deviceRoundedDistance(r,std::min(r.w,r.h)*0.45f,x,y));},
-                                [&](float x,float y,Rgb p) {
-                                    const float k=clamp01(-deviceRoundedDistance(r,std::min(r.w,r.h)*0.45f,x,y)/6);
-                                    return p*(1-0.22f*k);
-                                });
+            // Held: the area that hits darkens, select's circle or a direction's quarter of the disc outside
+            // the dead middle and select (deviceClusterKeyAt), the disc rocking that way.
+            if(down(b.key)) {
+                const float ox=float(n==11 ? -1 : n==12 ? 1 : 0),oy=float(n==9 ? -1 : n==10 ? 1 : 0);
+                float inner=disc.w*deviceClusterMiddle;
+                for(size_t j=0;j<profile.count;++j)
+                    if(profile.buttons[j].key==ngageKey(13) && !look.qd)inner=profile.buttons[j].bounds.w*0.5f;
+                auto area=[&](float x,float y) {
+                    const float dx=x-dcx,dy=y-dcy,dist=std::hypot(dx,dy);
+                    if(n==13)return dist-r.w*0.5f;
+                    const float along=dx*ox+dy*oy,across=std::fabs(dx*oy-dy*ox);
+                    return std::max({(across-along)*0.7071f,-along,dist-R,inner-dist});
+                };
+                fill([&](float x,float y) {return canvas.edge(area(x,y));},[&](float x,float y,Rgb p) {
+                    return p*(1-0.2f*clamp01(0.4f-area(x,y)/8));
+                });
+            }
             if(n==13) {
                 ink(kx,ky,10,look.game,[&](float u,float v) {return segment(u,v,-4.5f,0,4.5f,0)-1.6f;});
                 continue;
