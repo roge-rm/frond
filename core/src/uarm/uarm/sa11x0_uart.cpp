@@ -106,6 +106,10 @@ bool Sa11x0::uartRxEnabled(unsigned port) const {
     return !sleep && uartSelected(port - 1) && (uarts[port - 1].control[3] & 0x21) == 1;
 }
 
+bool Sa11x0::uartRxInterruptEnabled(unsigned port) const {
+    return (interruptMask & (1u << (port + 14))) && (uarts[port - 1].control[3] & 8);
+}
+
 bool Sa11x0::uartTxEnabled(unsigned port) const {
     return !sleep && uartSelected(port - 1) && (uarts[port - 1].control[3] & 0x22) == 2;
 }
@@ -200,16 +204,54 @@ bool Sa11x0::accessSerial(uint32_t address, bool write, uint32_t& value) {
     const unsigned port = (address >> 16) & 7, reg = address & 0xffff;
     if (port == 1 || port == 3 || port == 5) {
         if (reg == 16 && port != 3) return false;
+        // The CE infrared driver writes the read-only UTSR1 when it clears status.
+        if (port == 3 && reg == 32 && write && (liveDmaUsb || jornadaSerial)) return true;
         const unsigned index = (port - 1) / 2;
         if (write && reg <= 16) serialHostLeft[index] = 0;
         return uarts[index].access(reg, write, value);
     }
     if (port == 2 && (reg == 0x60 || reg == 0x64 || reg == 0x6c || reg == 0x70 || reg == 0x74))
         return serialReg((reg - 0x60) >> 2, UINT32_MAX, gpClock, write, value);
+    if (port == 4 && (liveDmaUsb || jornadaSerial)) return accessIcp(reg, write, value);
     if (port == 4 && (reg == 0x60 || reg == 0x64 || reg == 0x6c || reg == 0x74 || reg == 0x78))
         return serialReg((reg - 0x60) >> 2, UINT32_MAX, hssp, write, value);
-    if (port == 6 && (reg == 0 || reg == 8 || reg == 12 || reg == 16 || reg == 24))
-        return serialReg(reg >> 2, UINT32_MAX, mcp, write, value);
+    if (port == 6 && (reg == 0 || reg == 8 || reg == 12 || reg == 16 || reg == 24)) {
+        if (mcpCodec && reg == 16) {
+            mcp[6] &= ~0x3000;
+            if (write) {
+                mcpCommand = value & 0x1fffff;
+                if (mcp[0] & (1u << 16)) mcpLeft = mcpFrameNs(mcpControl);
+            } else {
+                value = mcp[4];
+            }
+            return true;
+        }
+        if (mcpAudioTransfer && reg == 8) {
+            if (mcp[0] & Sa11x0McpAudio::enabledBit) {
+                if (write) mcpAudio.write(value);
+                else value = mcpAudio.read();
+            } else if (!write) value = 0;
+            return true;
+        }
+        if (mcpCodec && reg == 24) {
+            if (write) {
+                mcp[6] &= ~(value & 0xf0);
+                if (mcpAudioTransfer) mcpAudio.clearErrors(value);
+            } else {
+                const bool enabled = mcp[0] & Sa11x0McpAudio::enabledBit;
+                value = mcp[6] | (mcpAudioTransfer ? mcpAudio.status(enabled) | 0x400 | (enabled ? 4 : 0)
+                                                  : 0x505);
+            }
+            return true;
+        }
+        if (mcpCodec && reg == 0 && write && !(value & (1u << 16))) {
+            mcpLeft = 0;
+            mcp[6] = 0;
+        }
+        serialReg(reg >> 2, UINT32_MAX, mcp, write, value);
+        if (mcpAudioTransfer && reg == 0 && write) mcpAudio.updateClock(mcp[0], mcpControl);
+        return true;
+    }
     if (port != 7) return false;
 
     switch (reg) {

@@ -73,7 +73,11 @@ int main(int argc, char** argv) {
     using Clock = std::chrono::steady_clock;
     const auto start = Clock::now();
     const auto time = [&] { return std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - start).count(); };
-    frondModem::PppServer ppp(network, {false, false, true, usb});
+    frondModem::PppServer::Options options;
+    options.loginPrompt = false;
+    options.legacyActiveSync = true;
+    options.legacyActiveSyncUsb = usb;
+    frondModem::PppServer ppp(network, options);
     ppp.Answer(time());
     std::array<uint8_t, 4096> bytes;
     for (;;) {

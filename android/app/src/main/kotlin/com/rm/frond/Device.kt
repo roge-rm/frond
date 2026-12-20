@@ -155,12 +155,12 @@ data class Device internal constructor(
     val installsToCard: Boolean get() = rx1950 || h4350 || ipaq210
     // The core refuses rotate on the Revo; the 68k Palms have no rotate either.
     val rotates: Boolean get() = !runs68k && !epoc && !sibo
-    val hardResetWorks: Boolean get() = palmOs || installsToCard || epoc || sibo || hp360lx || deviceEmulator || aximX51v || maemo
+    val hardResetWorks: Boolean get() = palmOs || installsToCard || epoc || sibo || hp360lx || deviceEmulator || aximX51v || maemo || jornada
     // Windows CE links to the infrared phone but its infrared dial-up isn't checked there: the choice is greyed with this.
     val irPhoneGreyed: String? get() = if (irPhone && (hp360lx || aximX51v || h4350 || rx1950)) HARDWARE_REASON else null
     val irPhoneUsable: Boolean get() = irPhone && irPhoneGreyed == null
     // The USB link is a network (RNDIS): on or off, with no endpoint.
-    val usbNetwork: Boolean get() = !palmOs && !zaurus && !epoc && !sibo
+    val usbNetwork: Boolean get() = !palmOs && !zaurus && !epoc && !sibo && !jornada
     // EPOC Release 5: its own keyboard and C: over the PLP link.
     val sibo: Boolean get() = cohort == "sibo-rom"
     val threeLinkRom: Boolean get() = asic1Sibo || id == "psion-3a" || id == "acorn-pocket-book-2"
@@ -210,7 +210,7 @@ data class Device internal constructor(
     val networkModes: List<NetworkMode> get() = if (networkSupported && id != "palm-tungsten-w") NetworkMode.offered(networkWifiOnly) else emptyList()
     val networkWifiOnly: Boolean get() = wifiOnlyNetwork || (palmWifiCard && !network)
     private val zire31: Boolean get() = id == "palm-zire-31"
-    val headphonesSupported: Boolean get() = pxaPalm || zaurus || zire31 || treo650 || h4350 || ipaq210 ||
+    val headphonesSupported: Boolean get() = pxaPalm || zaurus || zire31 || treo650 || h4350 || ipaq210 || jornada720 ||
         ((clieHhe || aximX51v || maemo) && runs(HEADPHONES))
     val sdWriteProtection: Boolean get() = pxaPalm || zaurus || zodiac || zire31 || treo650 || h4350 || ipaq210 || tungstenSlider || aximX51v || maemo
     // A 68k device's slots take linked card files through frond-68k's sd-, sd2- and ms- commands (SdCard, Cards).
@@ -254,11 +254,16 @@ data class Device internal constructor(
     val singleNand: Boolean get() = nandBoot || h4350 || maemo
     val hasNand: Boolean get() = nandSize > 0
     val clieHhe: Boolean get() = cohort == "clie-hhe"
+    val jornada720: Boolean get() = cohort == "jornada720-rom"
+    val jornada820: Boolean get() = cohort == "jornada820-rom"
+    val jornada: Boolean get() = jornada720 || jornada820
     val hasSecondaryNand: Boolean get() = hasNand && !singleNand && !treo650 && !ipaq210 && !clieHhe
     val firmwareLabel: String get() = when {
         clieHhe -> "Split ROM ZIP"
         ipaq210 -> "Firmware image (HPImage.bin)"
         aximX51v -> "Firmware image (.nb0 or ZIP)"
+        jornada720 -> "Flash image (.bin or ZIP)"
+        jornada820 -> "ROM image"
         treo650 -> "Firmware updater (ZIP or EXE)"
         tungstenSlider -> "Split ROM ZIP"
         h4350 -> "DiskOnChip image"
@@ -289,7 +294,7 @@ data class Device internal constructor(
     // analogue stick and triggers that a controller drives through the core's own mapping.
     val zodiac: Boolean get() = cohort == "zodiac-nor"
     // The cores take --gdb on the PXA devices and the 68k ones.
-    val gdbServer: Boolean get() = !clieHhe && !zodiac && !rx1950 && !ipaq210 && !nandBoot && !epoc && !sibo && !hp360lx && !deviceEmulator && !maemo
+    val gdbServer: Boolean get() = !clieHhe && !zodiac && !rx1950 && !ipaq210 && !nandBoot && !epoc && !sibo && !hp360lx && !deviceEmulator && !maemo && !jornada
     // The HP iPAQ rx1950 (Windows Mobile 5): HP's CEBL.nbf as the NOR and CEOS.nbf as the NAND.
     val deviceEmulator: Boolean get() = id == DeviceEmulator.ID
     val rx1950: Boolean get() = id == RX1950_ID
@@ -301,7 +306,7 @@ data class Device internal constructor(
     val zaurusHasInternalCf: Boolean get() = zaurus && id != ZAURUS_C1000_ID
     val geofox: Boolean get() = id == GEOFOX_ID
     val psionContacts: Boolean get() = !(psionSeries5 || osaris || geofox)
-    val externalPower: Boolean get() = psionWithRecorder || osaris || geofox || hp360lx || sibo || ipaq210
+    val externalPower: Boolean get() = psionWithRecorder || osaris || geofox || hp360lx || sibo || ipaq210 || jornada
     val compactFlashLabel: String get() = if (geofox) "PC Card" else "CompactFlash"
     val osaris: Boolean get() = id == OSARIS_ID
     val psionSeries5: Boolean get() = id == PSION_SERIES_5_ID
@@ -312,8 +317,8 @@ data class Device internal constructor(
     val compactFlash: Boolean get() = zaurus || psionWithRecorder || psionSeries7Family || osaris || geofox || hp360lx || runs(COMPACT_FLASH)
     val defaultEngine: Engine get() =
         if (coreDefaultsFast || zodiac || rx1950 || id in setOf("palm-tx", "palm-zire-72", "palm-e2", "palm-e2-franken", "sony-clie-tg50")) Engine.FAST else Engine.EXACT
-    // A 68k device has no JIT to pick and the HP 360LX always runs Exact.
-    val engineChoice: Boolean get() = !runs68k && !hp360lx && cohort != "magic-cap-rom"
+    // A 68k device has no JIT to pick and the HP 360LX and Jornadas always run Exact.
+    val engineChoice: Boolean get() = !runs68k && !hp360lx && !jornada && cohort != "magic-cap-rom"
     // These cores need an explicit Exact override.
     val coreDefaultsFast: Boolean get() = zaurus || epoc || zire31 || nandBoot || h4350 || deviceEmulator || ipaq210 || treo650 || tungstenSlider || clieHhe || aximX51v || nokiaN8x0
     val buttons: List<String> get() = buttonsText.split('|')

@@ -1967,11 +1967,12 @@ void MachineSettings::setDevice(Device device) {
     showMips->setVisible(!m68k);
     contrastLabel->setVisible(frondFirmware::lcdContrast(device));
     contrast->setVisible(frondFirmware::lcdContrast(device));
-    // Speed for every device, without 8x on a 68k; the Engine choice has no JIT to pick on a 68k.
+    const bool originalSpeed = deviceTypeIsJornada5(int(device));
     const bool engineShown = frondFirmware::engineChoice(device);
-    fillSpeedBox(speed, m68k, chosenSpeed);
+    fillSpeedBox(speed, m68k, originalSpeed ? QStringLiteral("original") : chosenSpeed);
     speedLabel->setVisible(true);
     speed->setVisible(true);
+    speed->setEnabled(!originalSpeed);
     engineLabel->setVisible(engineShown);
     engine->setVisible(engineShown);
     if (automaticEngine && device != Device::automatic) {

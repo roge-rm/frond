@@ -59,6 +59,9 @@ How to run machines in Frond on Linux and Android. This guide covers both and sa
 | HP iPAQ rx1950 | Windows Mobile 5 | 240×320 colour | SD | yes | yes | | virtual Wi-Fi | ActiveSync, USB and serial |
 | [HP iPAQ 210](#hp-ipaq-210) | Windows Mobile 6 | 480×640 colour | SD, SDHC and CompactFlash | yes | | yes | virtual Wi-Fi, CF Ethernet | USB ActiveSync |
 | [Microsoft Device Emulator](#microsoft-device-emulator) | Pocket PC 2003 SE, Windows Mobile 5 to 6.5.3 | colour, by SDK image | shared folder | yes | yes | | Ethernet, GSM on supported images | ActiveSync over DMA or COM1 |
+| **Windows CE, ARM** | | | | | | | | |
+| [HP Jornada 720 and 728](#hp-jornada) | Windows CE 3.0 | 640×240 colour | CompactFlash | yes | | | serial or PC Card modem, PC Card Ethernet | USB serial, serial |
+| [HP Jornada 820](#hp-jornada) | Windows CE 2.11 | 640×480 colour | CompactFlash | yes | | | serial or PC Card modem, PC Card Ethernet | serial |
 | **Windows CE, SH-3** | | | | | | | | |
 | HP 360LX | Windows CE 2.0 | 640×240 grey | CompactFlash, PC Card | yes | yes | | serial or PC Card modem | PC Link transport |
 | **Psion SIBO, V30** | | | | | | | | |
@@ -249,6 +252,8 @@ Which file each device takes. The sections below cover the ones that need more.
 | HP iPAQ 210 | `HPImage.bin` extracted from HP's stock Windows Mobile 6 update (56,365,056 bytes) | included in `HPImage.bin` |
 | Microsoft Device Emulator | [stock Microsoft SDK image (.bin)](#microsoft-device-emulator) | built in the machine |
 | HP 360LX | 9,471,656-byte Windows CE 2.0 ROM, or 32 MiB flash dump with erased padding | none |
+| HP Jornada 720 and 728 | 32 MiB flash image, raw or MAME ZIP | none |
+| HP Jornada 820 | 15,680,824-byte stock English ROM dump | none |
 | Psion Series 3, Acorn Pocket Book | 512 KiB stock SIBO ROM for the chosen model | none |
 | Psion Siena | 1 MiB stock SIBO ROM | none |
 | Psion Series 3a, Pocket Book II, Series 3c, Series 3mx, Workabout and Workabout MX | 2 MiB stock SIBO ROM for the chosen model | none |
@@ -391,6 +396,20 @@ Pocket PC and Windows Mobile Professional and Classic boot to Today. In Settings
 - **Cellular radio** uses COM1 on the Windows Mobile 6 through 6.5 phone images. Use `local` for the virtual radio and Messaging Centre, or the [port pair setting](developer-reference.md#cellular-radio) to connect a Frond peer. Compatible guests can call and send SMS. The stock images have no MMS client. Pocket PC 2003 SE, the 6.5.3 SDK images and the Windows Mobile 5 phone images (a built-in fake radio) have no supported radio driver.
 
 A saved session keeps the image, RAM and emulated flash. Reopen it in Fast or Exact. The host folder and its files stay outside the session. Soft reset restarts the guest with its data. Hard reset runs the guest's clean boot. An active call or packet data connection disconnects on reopen.
+
+### HP Jornada
+
+Choose **Add machine** and pick the HP Jornada model and its firmware. The 720 and 728 take the same 32 MiB flash image as a raw file or MAME ZIP. Automatic detection chooses the 720, with 32 MiB of RAM. Choose the 728 for 64 MiB of RAM and a darker keyboard deck. The 820 takes the stock English Jornada 820 dump and has 16 MiB of RAM. All three run in Exact at Original speed.
+
+From the command line, use `frond --device hp-jornada-720 IMAGE`, `frond --device hp-jornada-728 IMAGE` or `frond --device hp-jornada-820 IMAGE`.
+
+Follow Windows CE Welcome. The 720 and 728 use a touchscreen for the calibration targets. The 820 uses the touchpad and its two buttons. A mouse moves the 820's pointer and left and right click work as they do on the deck.
+
+The soft reset restarts Windows CE and keeps its files and settings. The hard reset clears RAM and returns to Welcome. A saved machine keeps its ROM, RAM and device state when reopened.
+
+Under **Storage**, create or insert a CompactFlash image. Eject it to change write protection. The PC Card slot can take a modem or an Ethernet card while a CompactFlash image is still inserted. All three have a serial port, speaker and microphone. Use USB serial on the 720 and 728 or attach a USB mouse to the 820's USB host port.
+
+The 820's external VGA output and PC Card ATA on all three are available in the board probes. The apps show the internal screen and use CompactFlash for storage images.
 
 ### HP 360LX
 
@@ -1259,6 +1278,12 @@ What each device has, beyond the [Devices](#devices) table. The additional CLIÉ
 | USB dock | | | | flash drive, keyboard, mouse, printer | | | | | | | | |  |  |  |  |
 
 The Psion Revo family is the Revo, Revo Plus and 618c. The Psion 5mx family is the Series 5mx, Ericsson MC218 and Series 5mx Pro.
+
+| Jornada | Screen and input | RAM | Engine | Sessions |
+|---|---|---|---|---|
+| 720 | 640×240 colour touchscreen and keyboard | 32 MiB | Exact | Windows CE 3.0 |
+| 728 | 640×240 colour touchscreen and keyboard | 64 MiB | Exact | Windows CE 3.0 |
+| 820 | 640×480 colour display, keyboard and touchpad | 16 MiB | Exact | Windows CE 2.11 |
 
 | | Series 7 | netBook | netPad |
 |---|---|---|---|

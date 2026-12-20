@@ -8,6 +8,9 @@
 #include <vector>
 
 #include "soc_Windermere.h"
+#include "sa1110_dma.h"
+#include "sa1110_udc.h"
+#include "sa11x0_mcp_audio.h"
 
 class Sa11x0 {
    public:
@@ -18,7 +21,16 @@ class Sa11x0 {
     enum class CardSpace { io, attribute, memory };
     using CardAccess = std::function<bool(unsigned, CardSpace, uint32_t, unsigned, bool, uint32_t&)>;
 
-    explicit Sa11x0(bool sa1110) : sa1110(sa1110) { reset(Reset::hardware); }
+    explicit Sa11x0(bool sa1110, bool livePeripherals = false)
+        : sa1110(sa1110), liveDmaUsb(sa1110 && livePeripherals) { reset(Reset::hardware); }
+    uint32_t dramDecodeBytes(unsigned bank, unsigned columns) const;
+    uint32_t dramControl() const { return memory[0]; }
+    uint16_t staticConfig(unsigned chip) const;
+    Sa1110Udc& usbDevice() { return udc; }
+    Sa1110Dma::Memory dmaMemory;
+    void enableJornadaSerial() { jornadaSerial = true; }
+    bool dmaArmed() const;
+    bool serviceDma();
     void reset(Reset cause, uint32_t seconds = 0);
     Reset takeReset();
     bool access(uint32_t address, unsigned width, bool write, uint32_t& value);
@@ -32,7 +44,10 @@ class Sa11x0 {
     void setGpio(unsigned pin, bool level, bool detectEdge = true);
     bool receive(unsigned port, uint8_t byte);
     bool gpioLevel(unsigned pin) const;
+    uint32_t peripheralOutputs() const { return sleep ? 0 : ppDirection & ppLevel; }
+    bool alternateBusGranted() const;
     bool uartRxEnabled(unsigned port) const;
+    bool uartRxInterruptEnabled(unsigned port) const;
     bool uartTxEnabled(unsigned port) const;
     bool uartRxRoom(unsigned port) const;
     uint32_t uartBaud(unsigned port) const;
@@ -56,6 +71,12 @@ class Sa11x0 {
     template <class A> void state(A& a) {
         a.DoBuffer32(memory, 13).DoBuffer32(usb, 13);
         for (auto& channel : dma) a.DoBuffer32(channel, 8);
+        if (liveDmaUsb) {
+            udc.state(a);
+            for (auto& channel : dma)
+                a.Require(channel[3] <= 0xff && channel[5] <= 0x1fff && channel[7] <= 0x1fff, "SA-1110 DMA");
+            stateSerialHost(a);
+        }
         a.Do32(interruptMask).Do32(interruptLevel).Do32(interruptControl);
         a.Do32(gpioIn).Do32(gpioOut).Do32(gpioDir).Do32(gpioAlt).Do32(gpioRise).Do32(gpioFall).Do32(gpioEdge);
         a.Do32(ppDirection).Do32(ppLevel).Do32(ppAssign).Do32(ppSleep);
@@ -69,6 +90,10 @@ class Sa11x0 {
         a.Require(osRemainder < 1000000000 && rtcRemainder < 1000000000 &&
                   rtcTicks <= (rtcTrim & 0xffff), "StrongARM timer phase");
         a.DoBuffer32(gpClock, 5).DoBuffer32(hssp, 8).DoBuffer32(mcp, 7).Do32(hsspControl).Do32(mcpControl);
+        if (mcpCodec) {
+            a.Do32(mcpCommand).Do64(mcpLeft);
+            a.Require(mcpCommand <= 0x1fffff && mcpLeft <= mcpFrameNs(1u << 20), "StrongARM MCP command");
+        }
         for (auto& uart : uarts) {
             a.DoBuffer32(uart.control, 5).Do64(uart.txLeft).Do64(uart.rxIdle).Do8(uart.shifter);
             a.DoBool(uart.overrun).DoBool(uart.idle);
@@ -81,6 +106,11 @@ class Sa11x0 {
         a.Require(sspTx.empty() == !sspLeft, "StrongARM SSP transmit phase");
         a.DoBuffer32(lcd.control, 4).DoBuffer32(lcd.dbar, 2).DoBuffer32(lcd.current, 2)
             .Do32(lcd.status).Do64(lcd.frameLeft);
+    }
+    // The 820's serial host phase is saved in its own section, so sessions without it still load.
+    bool serialHostSeparate() const { return jornadaSerial && !liveDmaUsb; }
+    template <class A> void stateSerialHost(A& a) {
+        for (auto& left : serialHostLeft) a.Do64(left).Require(left <= 1'000'000'000, "StrongARM serial clock");
     }
     bool sspReceiveEnabled() const { return sspControl[1] & 1; }
     bool lcdEnabled() const { return !sleep && lcd.on(); }
@@ -102,6 +132,19 @@ class Sa11x0 {
     // The second argument is the nanoseconds from this frame to the end of advance().
     std::function<uint16_t(uint16_t, uint64_t)> sspTransfer;
     std::function<void()> sspStopped;
+    // Codec register address, write flag and data. Returns the value latched by the codec.
+    std::function<uint16_t(unsigned, bool, uint16_t)> mcpCodec;
+    std::function<uint16_t(uint16_t, bool, bool, uint32_t, uint32_t)> mcpAudioTransfer;
+    const Sa11x0McpAudio& mcpAudioPort() const { return mcpAudio; }
+    template <class A> void stateMcpAudio(A& a) { mcpAudio.state(a); }
+    void restoreLegacyMcpAudio() {
+        mcpAudio = {};
+        mcpAudio.updateClock(mcp[0], mcpControl);
+        if (mcpCodec && (mcp[0] & Sa11x0McpAudio::enabledBit)) {
+            const uint16_t control = mcpCodec(8, false, 0);
+            mcpAudio.directions(control & 0x8000, control & 0x4000);
+        }
+    }
 
    private:
     struct Uart {
@@ -133,6 +176,8 @@ class Sa11x0 {
     };
 
     uint32_t pending() const;
+    uint32_t dmaInterrupts() const;
+    bool accessIcp(unsigned reg, bool write, uint32_t& value);
     uint32_t peripheralPins() const;
     bool uartSelected(unsigned index) const {
         return index == 0 ? (gpClock[0] & 1) || (ppAssign & (1u << 12)) :
@@ -153,7 +198,9 @@ class Sa11x0 {
         if constexpr (A::loading) if (a.ok()) fifo.assign(data.begin(), data.end());
     }
 
-    bool sa1110;
+    bool sa1110, liveDmaUsb;
+    bool jornadaSerial = false;
+    Sa1110Udc udc;
     uint32_t interruptMask = 0, interruptLevel = 0, interruptControl = 0;
     uint32_t gpioIn = 0, gpioOut = 0, gpioDir = 0, gpioAlt = 0;
     uint32_t gpioRise = 0, gpioFall = 0, gpioEdge = 0;
@@ -168,6 +215,16 @@ class Sa11x0 {
     uint64_t rtcRemainder = 0;
     uint32_t rtcTicks = 0;
     uint32_t memory[13]{}, dma[6][8]{}, usb[13]{};
+    // A codec command and its reply fit within two 64-bit frames.
+    static constexpr uint64_t mcpFrameNs(uint32_t control) {
+        const uint32_t clock = (control & (1u << 20)) ? 9'584'640 : 11'980'800;
+        return (128'000'000'000ull + clock - 1) / clock;
+    }
+    bool dmaRequestLive(unsigned request) const;
+    bool dmaChannelLive(const uint32_t (&channel)[8]) const;
+    Sa11x0McpAudio mcpAudio;
+    uint32_t mcpCommand = 0;
+    uint64_t mcpLeft = 0;
     uint32_t gpClock[5]{}, hssp[8]{}, mcp[7]{}, hsspControl = 0, mcpControl = 0;
     Uart uarts[3];
     uint64_t serialHostLeft[3]{};
