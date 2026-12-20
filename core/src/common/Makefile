@@ -29,6 +29,8 @@ SOURCE_CXX = 						\
 	treo650_import.cpp \
 	clie_hhe_import.cpp \
 	x51v_image.cpp \
+	jornada720_image.cpp \
+	jornada820_image.cpp \
 	tungsten_import.cpp \
 	device_emulator_firmware.cpp \
 	session/rle.cpp					\

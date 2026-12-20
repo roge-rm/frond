@@ -697,7 +697,8 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         if (frondFirmware::isZaurus(runningDevice) && client.available() && !stopping)
             client.requestBackground(zaurusRemoteState.isEmpty() ? "zaurus-remote-state"
                                      : zaurusUpdateState.isEmpty() ? "zaurus-update-state" : "zaurus-hardware");
-        if ((int(runningDevice) == deviceTypeIpaq210 || frondFirmware::isNokiaN8x0(runningDevice)) &&
+        if ((int(runningDevice) == deviceTypeIpaq210 || int(runningDevice) == deviceTypeHpJornada820 ||
+             frondFirmware::isNokiaN8x0(runningDevice)) &&
             client.available() && !stopping &&
             (ipaqUsbHostState.isEmpty() || ipaqUsbHostState.startsWith("printer ")))
             client.requestBackground(frondFirmware::isNokiaN8x0(runningDevice) ? "maemo-usb-host" : "ipaq-usb-host");
@@ -3104,6 +3105,7 @@ void MainWindow::refresh() {
     shown(frondSessions::jogLandscapeShown(jogFrontend), {jogLandscapeLabel, jogLandscapeBox});
     fillJogPlacementBox(jogBox, currentDevice());
     shown(true, {speedLabel, speedBox});
+    speedBox->setEnabled(!deviceTypeIsJornada5(int(currentDevice())));
     shown(frondFirmware::engineChoice(currentDevice()), {engineLabel, engineBox, engineNote});
     engineBox->setCurrentIndex(runningPreferences.fastEngine ? 1 : 0);
     // Refilled only when the device family changes, so an open list isn't rebuilt by a later refresh.
@@ -3196,7 +3198,8 @@ void MainWindow::refresh() {
     h4350BatteryDoor->setVisible(h4350);
     h4350BatteryDoor->setEnabled(enabled && !h4350BatteryDoorState.isEmpty());
     h4350BatteryDoor->setChecked(h4350BatteryDoorState == "open");
-    usbLabel->setText(h4350 ? tr("USB ActiveSync") : frondFirmware::isMaemo(currentDevice()) ? tr("USB cable")
+    usbLabel->setText(deviceTypeIsJornada5(int(currentDevice())) ? tr("USB serial")
+                          : h4350 ? tr("USB ActiveSync") : frondFirmware::isMaemo(currentDevice()) ? tr("USB cable")
                           : usbNetwork ? tr("USB") : tr("USB HotSync"));
     part(usbLabel, DeviceHardware5::usb, {});
     usb->setItemText(usb->findData("on"), ipaq210 ? tr("ActiveSync cable") : tr("On"));
@@ -3274,17 +3277,19 @@ void MainWindow::refresh() {
     const auto dock = ipaqUsbHostState.section(' ', 0, 0);
     ipaqUsbHost->setCurrentIndex(ipaqUsbHost->findData(dock));
     ipaqUsbHost->setEnabled(enabled && !dock.isEmpty());
+    const bool jornada820 = int(currentDevice()) == deviceTypeHpJornada820;
     for (const auto* choice : {"drive", "keyboard", "mouse", "printer"})
-        offerMode(ipaqUsbHost, choice, dock == "off" || dock == choice);
+        offerMode(ipaqUsbHost, choice, (!jornada820 || QString::fromLatin1(choice) == "mouse") &&
+                                     (dock == "off" || dock == choice));
     if (auto* form = qobject_cast<QFormLayout*>(ipaqUsbHostPanel->layout()))
         if (auto* label = qobject_cast<QLabel*>(form->labelForField(ipaqUsbHost)))
-            label->setText(diablo ? tr("USB host") : tr("USB dock"));
+            label->setText(diablo || jornada820 ? tr("USB host") : tr("USB dock"));
     if (auto* model = qobject_cast<QStandardItemModel*>(ipaqUsbHost->model())) {
         auto* printer = model->item(ipaqUsbHost->findData("printer"));
         printer->setToolTip(diablo ? tr("The stock Diablo kernel has no USB printer driver.") : QString());
         if (diablo) printer->setEnabled(false);
     }
-    ipaqUsbHostImage->setVisible(dock == "off");
+    ipaqUsbHostImage->setVisible(!jornada820 && dock == "off");
     ipaqUsbHostImage->setEnabled(enabled);
     ipaqUsbHostSave->setVisible(dock == "printer");
     ipaqUsbHostSave->setEnabled(enabled && ipaqUsbHostState.section("bytes=", 1).toULongLong() > 0);
@@ -3300,8 +3305,9 @@ void MainWindow::refresh() {
     springboardPanel->setVisible(running && (deviceTypeIsLego5(springboardType) || deviceTypeIsVzVisor5(springboardType)));
     springboardPanel->setEnabled(enabled);
     zaurusCfPanel->setEnabled(enabled);
+    const bool jornada = deviceTypeIsJornada5(int(currentDevice()));
     hpCfSocketRow->setVisible(hp);
-    hpPcCardRow->setVisible(hp);
+    hpPcCardRow->setVisible(hp || jornada);
     const bool sibo = frondFirmware::isSibo(currentDevice());
     const bool siena = int(currentDevice()) == deviceTypePsionSiena;
     siboKeys->setVisible(sibo || netPad);
@@ -3341,17 +3347,19 @@ void MainWindow::refresh() {
     }
     hpPanelKeys->setVisible(hp);
     hpPanelKeys->setEnabled(enabled);
-    if (hp) {
-        const bool adapter = hpCfSocketState == "pc-card";
+    if (hp || jornada) {
+        const bool adapter = hp && hpCfSocketState == "pc-card";
         const bool modem = hpPcCardState == "modem";
         const bool ethernet = hpPcCardState == "ethernet";
-        const bool socketKnown = !hpCfSocketState.isEmpty() && !hpPcCardState.isEmpty();
-        hpCfAdapter->setChecked(adapter);
-        hpCfAdapter->setEnabled(enabled && socketKnown && zaurusCfKnown && !zaurusCfInserted && !modem && !ethernet);
+        const bool socketKnown = (jornada || !hpCfSocketState.isEmpty()) && !hpPcCardState.isEmpty();
+        if (hp) {
+            hpCfAdapter->setChecked(adapter);
+            hpCfAdapter->setEnabled(enabled && socketKnown && zaurusCfKnown && !zaurusCfInserted && !modem && !ethernet);
+        }
         hpPcModem->setChecked(modem);
-        hpPcModem->setEnabled(enabled && socketKnown && !adapter && !ethernet);
+        hpPcModem->setEnabled(enabled && socketKnown && !adapter && (modem || hpPcCardState == "off"));
         hpPcEthernet->setChecked(ethernet);
-        hpPcEthernet->setEnabled(enabled && socketKnown && !adapter && !modem);
+        hpPcEthernet->setEnabled(enabled && socketKnown && !adapter && (ethernet || hpPcCardState == "off"));
     }
     const bool cfNetworkSlot = zaurus || ipaq210;
     const bool cfNetworkAttached = !zaurusCfNetwork.isEmpty() && zaurusCfNetwork != "off";
@@ -3922,7 +3930,7 @@ void MainWindow::showBattery() {
     const int device = int(runningDevice);
     const bool externalPower = deviceTypeIsPsion5mxFamily5(device) || device == deviceTypePsionSeries5 || device == deviceTypeOregonOsaris ||
                                device == deviceTypeGeofoxOne || device == deviceTypeHp360lx || device == deviceTypeIpaq210 ||
-                               deviceTypeIsSibo5(device);
+                               deviceTypeIsSibo5(device) || deviceTypeIsJornada5(device);
     batteryCharging->setText(externalPower ? tr("External power") : tr("Charging"));
     const bool level = mode == "level";
     batteryLevelLabel->setVisible(level);
@@ -4020,6 +4028,7 @@ void MainWindow::afterIrSync() {
 void MainWindow::afterCradle() {
     if (frondFirmware::isSibo(runningDevice) && send("sibo-ssd-state")) return;
     if (frondFirmware::isHp360lx(runningDevice) && send("hp-cf-socket")) return;
+    if (deviceTypeIsJornada5(int(runningDevice)) && send("hp-pc-card")) return;
     if (frondFirmware::isGeofox(runningDevice) && send("geofox-modem-state")) return;
     send(frondFirmware::profile(runningDevice).frontend.holdPresent ? "hold-state" :
          storageSupported() ? cardCommand("state", 0) :
@@ -4421,6 +4430,7 @@ void MainWindow::savePeripherals() {
 }
 QString MainWindow::loadPreferences(const QString& path, frondFirmware::Device device, frondSessions::Preferences* prefs) {
     if (frondSessions::readPreferences(path, prefs, frondFirmware::fastByDefault(device))) {
+        if (deviceTypeIsJornada5(int(device))) frondSessions::setSpeed(prefs, "original");
         // Peripherals the device hasn't got are dropped in memory only; the file keeps them until the next save.
         if (prefs->peripheralsSet) {
             frondSessions::dropAbsentPeripherals(device, prefs);

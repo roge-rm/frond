@@ -39,7 +39,7 @@ enum class DeviceControlStyle { tx, e2, zire72, m515, iiix, tg50, zodiac, ipaq21
                                 ipaqH3600, ipaqH3700, ipaqH3800, jornada545, jornada548, jornada720, jornada728,
                                 mobilePro900, mobilePro790, workPadZ50, velo1, mobilePro450, casioA11, casioA51, mobilePro750, mobilePro700, mobilePro880, casioE55, casioEm500, casioE700, casioBe300, philipsNino,
                                 newtonOmp, newtonPi7000, newtonNotePhone, newtonLindy, newtonMarco, emate300,
-                                magicLink, envoy, p900, p800, p910 };
+                                magicLink, envoy, p900, p800, p910, jornada820 };
 // Parts of a strip that can be hidden: the TG50's and h4350's keyboards and the TG50's side tab. A device with two
 // arrangements, like the Zodiac, puts its keys under the screen (below) or in panels either side of
 // it (around), and only the current arrangement's keys are shown.
@@ -1162,6 +1162,107 @@ inline const DeviceControlProfile& jornada720Controls(DeviceControlStyle style) 
         return p;
     }();
     return style==DeviceControlStyle::jornada728 ? j728 : j720;
+}
+
+// The 820 uses the keyboard controller's scan code as its key index.
+constexpr KeyId jornada820Key(unsigned scan) { return KeyId(keyIdGeofoxKeyboard + scan); }
+constexpr KeyId jornada820PointerLeft = jornada820Key(0x80), jornada820PointerRight = jornada820Key(0x81);
+constexpr SDL_Rect jornada820Touchpad{218,305,124,86};
+constexpr int jornada820KeyCount = 75;
+
+inline const DeviceControlProfile& jornada820Controls() {
+    constexpr auto kb = DeviceControlSection::keyboard;
+    static constexpr DeviceButton keys[] = {
+        {jornada820Key(0x60), {16,35,45,30}, "Esc", DeviceControlIcon::legend, 0, kb},
+        {jornada820Key(0x01), {73,35,39,30}, "Hot key 1", DeviceControlIcon::legend, 0, kb},
+        {jornada820Key(0x09), {117,35,39,30}, "Hot key 2", DeviceControlIcon::legend, 0, kb},
+        {jornada820Key(0x11), {161,35,39,30}, "Hot key 3", DeviceControlIcon::legend, 0, kb},
+        {jornada820Key(0x19), {205,35,39,30}, "Hot key 4", DeviceControlIcon::legend, 0, kb},
+        {jornada820Key(0x21), {249,35,39,30}, "Hot key 5", DeviceControlIcon::legend, 0, kb},
+        {jornada820Key(0x29), {293,35,39,30}, "Hot key 6", DeviceControlIcon::legend, 0, kb},
+        {jornada820Key(0x31), {337,35,39,30}, "Hot key 7", DeviceControlIcon::legend, 0, kb},
+        {jornada820Key(0x39), {381,35,39,30}, "Hot key 8", DeviceControlIcon::legend, 0, kb},
+        {jornada820Key(0x41), {434,35,39,30}, "Hot key 9", DeviceControlIcon::legend, 0, kb},
+        {jornada820Key(0x49), {478,35,39,30}, "Hot key 10", DeviceControlIcon::legend, 0, kb},
+        {jornada820Key(0x51), {522,35,39,30}, "Hot key 11", DeviceControlIcon::legend, 0, kb},
+        {keyIdPower, {574,35,50,30}, "On/off", DeviceControlIcon::legend, 0, kb},
+
+        {jornada820Key(0x02), {16,69,41,40}, "1", DeviceControlIcon::legend, 0, kb},
+        {jornada820Key(0x0a), {61,69,41,40}, "2", DeviceControlIcon::legend, 0, kb},
+        {jornada820Key(0x12), {106,69,41,40}, "3", DeviceControlIcon::legend, 0, kb},
+        {jornada820Key(0x1a), {151,69,41,40}, "4", DeviceControlIcon::legend, 0, kb},
+        {jornada820Key(0x22), {196,69,41,40}, "5", DeviceControlIcon::legend, 0, kb},
+        {jornada820Key(0x2a), {241,69,41,40}, "6", DeviceControlIcon::legend, 0, kb},
+        {jornada820Key(0x32), {286,69,41,40}, "7", DeviceControlIcon::legend, 0, kb},
+        {jornada820Key(0x3a), {331,69,41,40}, "8", DeviceControlIcon::legend, 0, kb},
+        {jornada820Key(0x42), {376,69,41,40}, "9", DeviceControlIcon::legend, 0, kb},
+        {jornada820Key(0x4a), {421,69,41,40}, "0", DeviceControlIcon::legend, 0, kb},
+        {jornada820Key(0x52), {466,69,41,40}, "Minus", DeviceControlIcon::legend, 0, kb},
+        {jornada820Key(0x53), {511,69,41,40}, "Equals", DeviceControlIcon::legend, 0, kb},
+        {jornada820Key(0x54), {556,69,68,40}, "Backspace", DeviceControlIcon::legend, 0, kb},
+
+        {jornada820Key(0x03), {43,113,41,40}, "Q", DeviceControlIcon::legend, 0, kb},
+        {jornada820Key(0x0b), {88,113,41,40}, "W", DeviceControlIcon::legend, 0, kb},
+        {jornada820Key(0x13), {133,113,41,40}, "E", DeviceControlIcon::legend, 0, kb},
+        {jornada820Key(0x1b), {178,113,41,40}, "R", DeviceControlIcon::legend, 0, kb},
+        {jornada820Key(0x23), {223,113,41,40}, "T", DeviceControlIcon::legend, 0, kb},
+        {jornada820Key(0x2b), {268,113,41,40}, "Y", DeviceControlIcon::legend, 0, kb},
+        {jornada820Key(0x33), {313,113,41,40}, "U", DeviceControlIcon::legend, 0, kb},
+        {jornada820Key(0x3b), {358,113,41,40}, "I", DeviceControlIcon::legend, 0, kb},
+        {jornada820Key(0x43), {403,113,41,40}, "O", DeviceControlIcon::legend, 0, kb},
+        {jornada820Key(0x4b), {448,113,41,40}, "P", DeviceControlIcon::legend, 0, kb},
+        {jornada820Key(0x4c), {493,113,41,40}, "Left bracket", DeviceControlIcon::legend, 0, kb},
+        {jornada820Key(0x4d), {538,113,41,40}, "Right bracket", DeviceControlIcon::legend, 0, kb},
+        {jornada820Key(0x55), {583,113,41,40}, "Backslash", DeviceControlIcon::legend, 0, kb},
+
+        {jornada820Key(0x06), {16,157,34,40}, "Tab", DeviceControlIcon::legend, 0, kb},
+        {jornada820Key(0x04), {55,157,41,40}, "A", DeviceControlIcon::legend, 0, kb},
+        {jornada820Key(0x0c), {100,157,41,40}, "S", DeviceControlIcon::legend, 0, kb},
+        {jornada820Key(0x14), {145,157,41,40}, "D", DeviceControlIcon::legend, 0, kb},
+        {jornada820Key(0x1c), {190,157,41,40}, "F", DeviceControlIcon::legend, 0, kb},
+        {jornada820Key(0x24), {235,157,41,40}, "G", DeviceControlIcon::legend, 0, kb},
+        {jornada820Key(0x2c), {280,157,41,40}, "H", DeviceControlIcon::legend, 0, kb},
+        {jornada820Key(0x34), {325,157,41,40}, "J", DeviceControlIcon::legend, 0, kb},
+        {jornada820Key(0x3c), {370,157,41,40}, "K", DeviceControlIcon::legend, 0, kb},
+        {jornada820Key(0x44), {415,157,41,40}, "L", DeviceControlIcon::legend, 0, kb},
+        {jornada820Key(0x3d), {460,157,41,40}, "Semicolon", DeviceControlIcon::legend, 0, kb},
+        {jornada820Key(0x45), {505,157,41,40}, "Apostrophe", DeviceControlIcon::legend, 0, kb},
+        {jornada820Key(0x4e), {550,157,74,40}, "Enter", DeviceControlIcon::legend, 0, kb},
+
+        {jornada820Key(0x0e), {16,201,54,40}, "Left shift", DeviceControlIcon::legend, 0, kb},
+        {jornada820Key(0x05), {74,201,42,40}, "Z", DeviceControlIcon::legend, 0, kb},
+        {jornada820Key(0x0d), {120,201,42,40}, "X", DeviceControlIcon::legend, 0, kb},
+        {jornada820Key(0x15), {166,201,42,40}, "C", DeviceControlIcon::legend, 0, kb},
+        {jornada820Key(0x1d), {212,201,42,40}, "V", DeviceControlIcon::legend, 0, kb},
+        {jornada820Key(0x25), {258,201,42,40}, "B", DeviceControlIcon::legend, 0, kb},
+        {jornada820Key(0x2d), {304,201,42,40}, "N", DeviceControlIcon::legend, 0, kb},
+        {jornada820Key(0x35), {350,201,42,40}, "M", DeviceControlIcon::legend, 0, kb},
+        {jornada820Key(0x36), {396,201,42,40}, "Comma", DeviceControlIcon::legend, 0, kb},
+        {jornada820Key(0x3e), {442,201,42,40}, "Full stop", DeviceControlIcon::legend, 0, kb},
+        {jornada820Key(0x46), {488,201,42,40}, "Slash", DeviceControlIcon::legend, 0, kb},
+        {jornada820Key(0x56), {534,201,90,40}, "Right shift", DeviceControlIcon::legend, 0, kb},
+
+        {jornada820Key(0x68), {16,245,54,40}, "Ctrl", DeviceControlIcon::legend, 0, kb},
+        {jornada820Key(0x18), {74,245,43,40}, "Windows", DeviceControlIcon::legend, 0, kb},
+        {jornada820Key(0x17), {121,245,43,40}, "Alt", DeviceControlIcon::legend, 0, kb},
+        {jornada820Key(0x1f), {168,245,42,40}, "Grave", DeviceControlIcon::legend, 0, kb},
+        {jornada820Key(0x28), {214,245,175,40}, "Space", DeviceControlIcon::legend, 0, kb},
+        {jornada820Key(0x30), {393,245,44,40}, "Fn", DeviceControlIcon::legend, 0, kb},
+        {jornada820Key(0x38), {441,245,44,40}, "Delete", DeviceControlIcon::legend, 0, kb},
+
+        {jornada820Key(0x47), {535,245,42,31}, "Up", DeviceControlIcon::legend, 0, kb},
+
+        {jornada820Key(0x4f), {490,280,42,31}, "Left", DeviceControlIcon::legend, 0, kb},
+        {jornada820Key(0x48), {535,280,42,31}, "Down", DeviceControlIcon::legend, 0, kb},
+        {jornada820Key(0x50), {580,280,42,31}, "Right", DeviceControlIcon::legend, 0, kb},
+
+        {jornada820PointerLeft, {204,395,73,23}, "Left touchpad button", DeviceControlIcon::legend, 5, kb},
+        {jornada820PointerRight, {282,395,73,23}, "Right touchpad button", DeviceControlIcon::legend, 5, kb},
+    };
+    static_assert(std::size(keys) == jornada820KeyCount + 2);
+    static const DeviceControlProfile profile{640,426,keys,std::size(keys),{0,0,0,0},0,{0,0,0,0},
+                                              DeviceControlStyle::jornada820,0.13f,1,0,426};
+    return profile;
 }
 // NEC MobilePro 900 and 900c under the 640x240 screen, 1 unit per pixel: the lid's edge and the
 // hinge with its silver barrel, then the 78-key keyboard from the user's guide's straight-on
@@ -3129,6 +3230,7 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         case DeviceArt::jornada548: return jornada540Controls(DeviceControlStyle::jornada548);
         case DeviceArt::jornada720: return jornada720Controls(DeviceControlStyle::jornada720);
         case DeviceArt::jornada728: return jornada720Controls(DeviceControlStyle::jornada728);
+        case DeviceArt::jornada820: return jornada820Controls();
         case DeviceArt::mobilePro900: return mobilePro900Controls();
         case DeviceArt::mobilePro790: return mobilePro900Controls(DeviceControlStyle::mobilePro790);
         case DeviceArt::mobilePro700: return mobilePro900Controls(DeviceControlStyle::mobilePro700);
@@ -3725,6 +3827,14 @@ inline KeyId deviceControlAt(const DeviceControlProfile& profile, int screenWidt
     if(also && hit==keyInvalid)*also=keyInvalid;
     return hit;
 }
+inline SDL_Rect jornada820TouchpadRect(const DeviceControlProfile& profile, int screenWidth, int screenHeight,
+                                       const DeviceControlView& view) {
+    if (profile.style != DeviceControlStyle::jornada820 || !view.keyboard || view.bare) return {};
+    constexpr DeviceButton pad{keyInvalid, jornada820Touchpad, "Touchpad", DeviceControlIcon::legend,
+                               0, DeviceControlSection::keyboard};
+    return deviceButtonRect(profile,pad,screenWidth,screenHeight,view);
+}
+
 // The analogue stick's well in window pixels for this view, w 0 for none.
 inline SDL_Rect deviceStickRect(const DeviceControlProfile& profile, int screenWidth, int screenHeight,
                                 const DeviceControlView& view={}) {

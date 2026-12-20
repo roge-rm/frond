@@ -17,6 +17,21 @@ class Pxa270Ohci {
    public:
     Pxa270Ohci(ArmMem* memory, std::function<void(bool)> irq,
                std::function<void()> reschedule);
+    struct ExternalDma {
+        std::function<bool(uint32_t, unsigned)> range;
+        std::function<bool(uint32_t, void*, unsigned, bool)> access;
+    };
+    // SA-1101 uses the same OHCI registers with a board-mapped one-port aperture.
+    Pxa270Ohci(ExternalDma dma, std::function<void(bool)> irq, std::function<void()> reschedule);
+    bool AccessRegister(unsigned index, bool write, uint32_t& value);
+    void ResetController();
+    struct ControllerState {
+        std::array<uint32_t, 28> registers{};
+        uint64_t nextFrame = 0, portResetAt = 0, doneAt = 0;
+    };
+    ControllerState CaptureControllerState() const;
+    bool RestoreControllerState(const ControllerState& state);
+
     ~Pxa270Ohci();
 
     bool OpenDrive(const std::string& path);
@@ -54,10 +69,14 @@ class Pxa270Ohci {
     void SyncIrq();
     void RunFrame();
     bool ServiceList(uint32_t& current, unsigned& budget, bool& foundTransfer);
+    bool DmaRange(uint32_t address, unsigned size) const;
     bool Dma(uint32_t addr, void* data, unsigned size, bool write);
     bool Transfer(uint32_t start, uint32_t end, uint8_t* data, unsigned count, bool write);
 
-    ArmMem* memory;
+    ArmMem* memory = nullptr;
+    ExternalDma externalDma;
+    unsigned portCount = 3, attachedPort = 22;
+    uint32_t hubReset = 3 | (10u << 24);
     std::function<void(bool)> irq;
     std::function<void()> reschedule;
     RegisterArray registers{};

@@ -384,7 +384,10 @@ uint32_t cpuSa1100JitIssueScale(const ArmCpu* cpu);
 void cpuSa1100SetClockSwitch(ArmCpu* cpu, bool enabled);
 void cpuSa1100SetReadBufferActive(ArmCpu* cpu, bool active);
 void cpuSa1100EnableZeroBankBurst(ArmCpu* cpu);
+void cpuSa1100EnableExactBlocks(ArmCpu* cpu);
 bool cpuSa1100ChargeReadOnlyPoll(ArmCpu* cpu, uint64_t clocks);
+// An already resident StrongARM write-back word. Check writability and dirtiness for a skipped store.
+bool cpuSa1100PeekStableWord(ArmCpu* cpu, uint32_t va, uint32_t& word, bool store);
 bool cpuSa1100PeekUncachedWord(ArmCpu* cpu, uint32_t va, uint32_t pa);
 using Sa1100ReadCf = unsigned (*)(void* context, uint16_t* words, unsigned count);
 void cpuSa1100SetCfRead(ArmCpu* cpu, Sa1100ReadCf read, void* context);

@@ -1,4 +1,5 @@
 #include "SdlEventHandler.h"
+#include "JornadaKeyboardMapping.h"
 #include "NokiaN8x0Soc.h"
 #include "DeviceEmulatorKeys.h"
 
@@ -218,6 +219,10 @@ bool SdlEventHandler::ReplayKey(KeyId key, bool down) {
     if (key != keyIdPower) {
         if (deviceTypeIsSibo5(soc->GetDeviceType())) {
             if (siboKeyIndex(key, soc->GetDeviceType()) < 0) return false;
+        } else if (deviceTypeIsJornada5(soc->GetDeviceType())) {
+            const bool is820 = soc->GetDeviceType() == deviceTypeHpJornada820;
+            if ((!is820 || (key != jornada820PointerLeft && key != jornada820PointerRight)) &&
+                !jornadaScanForKey(key, is820)) return false;
         } else {
             if (soc->GetDeviceType() != deviceTypeHp360lx) return false;
             const int index = hp360lxKeyIndex(key);
@@ -286,6 +291,7 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
 
             case SDL_MOUSEBUTTONDOWN:
                 if (event.button.which == SDL_TOUCH_MOUSEID) break;
+                if (soc->GetDeviceType() == deviceTypeHpJornada820 && RouteJornada820Button(event.button, true)) break;
                 if (Geofox() && event.button.button == SDL_BUTTON_RIGHT) {
                     MapPointer(event.button.x, event.button.y);
                     if (!pointerMenu && (OnTouchpad(event.button.x, event.button.y) ||
@@ -342,6 +348,7 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
 
             case SDL_MOUSEBUTTONUP:
                 if (event.button.which == SDL_TOUCH_MOUSEID) break;
+                if (soc->GetDeviceType() == deviceTypeHpJornada820 && RouteJornada820Button(event.button, false)) break;
                 if (Geofox() && event.button.button == SDL_BUTTON_RIGHT) {
                     if (pointerMenu) {
                         pointerMenu = false;
@@ -379,6 +386,10 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
 
             case SDL_MOUSEMOTION:
                 if (event.motion.which == SDL_TOUCH_MOUSEID) break;
+                if (soc->GetDeviceType() == deviceTypeHpJornada820 && !pointerKey && !padPointer) {
+                    soc->PointerMoveBy(event.motion.xrel, event.motion.yrel);
+                    break;
+                }
                 if (sliderPointer) break;
                 MapPointer(event.motion.x, event.motion.y);
                 if (pointerDial.key) {
@@ -410,6 +421,8 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
 
             case SDL_KEYDOWN: {
                 const bool hp360lx = soc->GetDeviceType() == deviceTypeHp360lx;
+                const bool jornada820 = soc->GetDeviceType() == deviceTypeHpJornada820;
+                const bool jornada = jornada820 || jornada720Keyboard(soc->GetDeviceType());
                 const bool sibo = deviceTypeIsSibo5(soc->GetDeviceType());
                 const bool h4350 = soc->GetDeviceType() == deviceTypeH4350;
                 if (!shortcutSink && revo && !Geofox() && soc->GetDeviceType() != deviceTypePsionNetPad &&
@@ -423,7 +436,7 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
                 if (shortcutSink && !(sibo && event.key.keysym.scancode == SDL_SCANCODE_F11)) {
                     if (const auto name = shortcutName(event.key.keysym.sym, event.key.keysym.mod, soc->KeyboardAttached(),
                                                        controlView.zaurus.has_value() || controlView.deviceEmulator.has_value() || revo || hp360lx || sibo ||
-                                                       h4350 || deviceTypeIsClieUx5(soc->GetDeviceType()))) {
+                                                       h4350 || jornada || deviceTypeIsClieUx5(soc->GetDeviceType()))) {
                         if (!event.key.repeat) shortcutSink(*name);
                         break;
                     }
@@ -464,6 +477,7 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
                     else if (sibo) builtIn = siboHostKey(scan, soc->GetDeviceType(),
                                                         controlView.sibo == SiboVariant::workaboutLaser);
                     else if (hp360lx) builtIn = hp360lxHostKey(event.key.keysym);
+                    else if (jornada) builtIn = jornadaHostKey(scan, jornada820);
                     else if (controlView.deviceEmulator) builtIn = FallbackKey(event.key.keysym);
                     else if (h4350) {
                         builtIn = h4350HostKey(event.key.keysym);
@@ -835,8 +849,32 @@ int SdlEventHandler::TabletKeyAt(int x, int y) const {
     if (index < 0 || zaurusArt().keys[index].part != ZaurusPart::icons) return -1;
     return index - zaurusKeyIndex("icon-dictionary");
 }
+bool SdlEventHandler::RouteJornada820Button(const SDL_MouseButtonEvent& event, bool down) {
+    if (event.button == SDL_BUTTON_RIGHT) {
+        if (jornada820Right != down) soc->PointerMenu(down);
+        jornada820Right = down;
+        Capture(jornada820Left || jornada820Right);
+        return true;
+    }
+    if (event.button != SDL_BUTTON_LEFT) return false;
+    if (down) {
+        int x = event.x, y = event.y;
+        MapPointer(x, y);
+        if (ControlAt(x, y) || (OnTouchpad(x, y) && !OnScreen(x, y))) return false;
+    } else if (!jornada820Left) return false;
+    if (jornada820Left != down) soc->PointerTouch(down);
+    jornada820Left = down;
+    Capture(jornada820Left || jornada820Right);
+    return true;
+}
+
 bool SdlEventHandler::Geofox() const { return soc->GetDeviceType() == deviceTypeGeofoxOne; }
 bool SdlEventHandler::OnTouchpad(int x, int y) const {
+    if (soc->GetDeviceType() == deviceTypeHpJornada820) {
+        const auto pad = jornada820TouchpadRect(*shownControls, ScreenWidth(), ScreenHeight(), controlView);
+        const SDL_Point point{int((x + 0.5f) / scale), int((y + 0.5f) / scale)};
+        return pad.w ? SDL_PointInRect(&point, &pad) == SDL_TRUE : OnScreen(x, y);
+    }
     if (!Geofox() || !controlView.revo || controlView.bare) return false;
     const auto layout = revoDeviceLayout(controlView.keyboard, scale, *controlView.revo);
     const auto pad = revoScaledRect(layout, RevoPart::keyboard, revoGeofoxTouchpadFrame);
@@ -871,10 +909,15 @@ void SdlEventHandler::DropTouchpad() {
     padHeld = false;
 }
 void SdlEventHandler::StrokeTouchpad(int x, int y) {
-    if (!controlView.revo) return;
-    const auto layout = revoDeviceLayout(controlView.keyboard, scale, *controlView.revo);
-    if (layout.keyboard.w <= 0) return;
-    const float k = touchpadGain * revoGeometry(layout.variant).bodyWidth / layout.keyboard.w;
+    float k = 1;
+    if (soc->GetDeviceType() == deviceTypeHpJornada820) {
+        k = 1 / scale;
+    } else {
+        if (!controlView.revo) return;
+        const auto layout = revoDeviceLayout(controlView.keyboard, scale, *controlView.revo);
+        if (layout.keyboard.w <= 0) return;
+        k = touchpadGain * revoGeometry(layout.variant).bodyWidth / layout.keyboard.w;
+    }
     padRestX += (x - padX) * k;
     padRestY += (y - padY) * k;
     padX = x;
@@ -1012,7 +1055,8 @@ void SdlEventHandler::HandleFinger(const SDL_TouchFingerEvent& event) {
             finger->downY = y;
             return;
         }
-        const bool pen = OnScreen(x, y) || TabletKeyAt(x, y) >= 0;
+        const bool pen = (soc->GetDeviceType() != deviceTypeHpJornada820 && OnScreen(x, y)) ||
+                         TabletKeyAt(x, y) >= 0;
         if (pen && padHeld) return;
         // One finger at a time strokes the Geofox touchpad, and never the screen as well.
         if (!pen && OnTouchpad(x, y)) {
@@ -1142,6 +1186,9 @@ void SdlEventHandler::ReleaseInputs(bool keepTimedHolds) {
     ReleaseFingers();
     ReleasePointer();
     soc->ReleaseKeyboard();
+    if (jornada820Left) soc->PointerTouch(false);
+    if (jornada820Right) soc->PointerMenu(false);
+    jornada820Left = jornada820Right = false;
     if (soc->GetDeviceType() == deviceTypeIpaq210 || deviceTypeIsN8x05(soc->GetDeviceType())) {
         auto& dock = deviceTypeIsN8x05(soc->GetDeviceType()) ? static_cast<NokiaN8x0Soc*>(soc)->UsbHostAccessory()
                                                        : static_cast<SocIpaq210*>(soc)->UsbDock();

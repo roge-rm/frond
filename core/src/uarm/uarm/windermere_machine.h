@@ -39,6 +39,7 @@
 #include "soc_Eiger.h"
 #include "soc_SA11x0.h"
 #include "soc_Windermere.h"
+#include "win_machine_stop.h"
 
 class StateWriter;
 struct ArmRom;
@@ -51,22 +52,6 @@ class GeofoxModem;
 class NetBookEthernet;
 class PsionWaveLan;
 class NetPadGsm;
-
-enum class WinStop : uint8_t {
-    running,
-    budget,      // the clock budget ran out
-    refused,     // an access the machine doesn't model
-    idleNoWake,  // halted with no interrupt that can come
-    undefined,   // the CPU took the undefined instruction exception
-};
-
-struct WinStopInfo {
-    WinStop stop = WinStop::running;
-    uint32_t pc = 0, address = 0, value = 0;
-    uint8_t size = 0;
-    bool write = false;
-    std::string text;
-};
 
 class WindermereMachine {
    public:

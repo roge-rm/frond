@@ -56,6 +56,15 @@ object Firmware {
         if (device.ipaq210) return ipaq210Update(primary)
         if (device.clieHhe) return clieHheZip(primary)
         if (device.aximX51v) return x51vStoredImage(primary)
+        if (device.jornada) {
+            if (secondary.isFile) return false
+            return when (JornadaFirmwareNative.inspectStored(device, primary)) {
+                JornadaFirmwareNative.Status.ACCEPTED_720 -> device.jornada720
+                JornadaFirmwareNative.Status.OTHER_720 -> device.jornada720 && anyFirmware
+                JornadaFirmwareNative.Status.ACCEPTED_820 -> device.jornada820
+                else -> false
+            }
+        }
         val nand = secondary.takeIf { !device.singleNand && it.isFile }
         return primary.isFile && (!device.hasSecondaryNand || !device.nandRequired || nand != null) &&
             check(device, primary, nand, unsupported = Unsupported(anyFirmware), stored = true) == null
@@ -111,6 +120,10 @@ object Firmware {
             X51vFirmwareNative.inspect(file)
         else -> X51vFirmwareNative.Status.UNRELATED
     }
+
+    private fun jornadaUnavailable(id: String): String =
+        if (id == JornadaFirmwareNative.J820) "The HP Jornada 820 isn't available yet."
+        else "The HP Jornada 720/728 isn't available yet."
 
     private fun ipaq210Update(file: File): Boolean =
         file.length() == IPAQ210_IMAGE.bytes && startsWith(file, IPAQ210_TIM)
@@ -413,6 +426,8 @@ object Firmware {
 
     fun detect(nor: File): Device? {
         nokiaModel(nor)?.let { return Device.byId(it) }
+        val jornada = JornadaFirmwareNative.inspect(nor)
+        if (jornada != JornadaFirmwareNative.Status.UNRELATED) return jornada.deviceId?.let { Device.byId(it) }
         if (x51vStatus(nor) in setOf(X51vFirmwareNative.Status.ACCEPTED, X51vFirmwareNative.Status.OTHER_FIRMWARE))
             return Device.byId("dell-axim-x51v")
         if (ipaq210Update(nor)) return Device.byId("hp-ipaq-210")
@@ -889,6 +904,8 @@ object Firmware {
         else if (device?.nokia770 == true) NOKIA_770_CHOOSE
         else if (device?.ipaq210 == true) IPAQ210_CHOOSE
         else if (device?.aximX51v == true) X51V_CHOOSE
+        else if (device?.jornada720 == true) JornadaFirmwareNative.CHOOSE_720
+        else if (device?.jornada820 == true) JornadaFirmwareNative.CHOOSE_820
         else if (device?.clieHhe == true) CLIE_HHE_CHOOSE
         else if (device?.rx1950 == true && anyFirmware) RX1950_ANY_SIZE
         else if (device?.rx1950 == true) "The NOR image must be CEBL.nbf from HP's WM5 ROM 1.01.00 ENG."
@@ -920,6 +937,18 @@ object Firmware {
                         o.write(buffer, 0, n)
                     }
                 }
+            }
+            val jornada = JornadaFirmwareNative.inspect(to)
+            if (jornada != JornadaFirmwareNative.Status.UNRELATED) {
+                val error = jornada.error ?: jornada.deviceId?.let {
+                    when {
+                        Device.byId(it) == null -> jornadaUnavailable(it)
+                        jornada == JornadaFirmwareNative.Status.OTHER_720 && !anyFirmware -> JornadaFirmwareNative.OTHER_720
+                        else -> null
+                    }
+                }
+                if (error != null) to.delete()
+                return error
             }
             when (x51vStatus(to)) {
                 X51vFirmwareNative.Status.ACCEPTED -> return null
@@ -979,6 +1008,20 @@ object Firmware {
     // Returns a message to show, or null when the files are fine. nand is null when none was chosen.
     fun check(device: Device, nor: File, nand: File?, anyFirmware: Boolean = false,
               unsupported: Unsupported? = null, stored: Boolean = false): String? {
+        val jornada = JornadaFirmwareNative.inspect(nor)
+        if (device.jornada720 || device.jornada820 || jornada != JornadaFirmwareNative.Status.UNRELATED) {
+            jornada.error?.let { return it }
+            val id = jornada.deviceId ?: return if (device.jornada820) {
+                JornadaFirmwareNative.CHOOSE_820
+            } else JornadaFirmwareNative.CHOOSE_720
+            if (id == JornadaFirmwareNative.J820 && !device.jornada820) return "This firmware is for the HP Jornada 820."
+            if (id == JornadaFirmwareNative.J720 && !device.jornada720) return "This firmware is for the HP Jornada 720/728."
+            if (Device.byId(device.id) == null) return jornadaUnavailable(id)
+            if (nand != null) return "This machine takes one firmware image."
+            if (jornada == JornadaFirmwareNative.Status.OTHER_720 && unsupported?.tolerate() != true)
+                return JornadaFirmwareNative.OTHER_720
+            return null
+        }
         val axim = if (stored) X51vFirmwareNative.Status.UNRELATED else x51vStatus(nor)
         val aximDisk = axim == X51vFirmwareNative.Status.ACCEPTED || axim == X51vFirmwareNative.Status.OTHER_FIRMWARE
         if (device.aximX51v || aximDisk || axim == X51vFirmwareNative.Status.UPDATER) return when {

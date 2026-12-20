@@ -25,6 +25,7 @@
 #include "Cli.h"
 #include "Commands.h"
 #include "DesktopControl.h"
+#include "JornadaSoc.h"
 #include "WindowId.h"
 #include "CardSwap.h"
 #include "CardTool.h"
@@ -90,6 +91,9 @@ void frondGuestAttentionChanged(int ledColour, bool vibrate, bool lamp);
 #include "device_type5.h"
 #include "x51v_doc_image.h"
 #include "x51v_image.h"
+#include "jornada720_image.h"
+#include "jornada820_image.h"
+#include "jornada_usb_backend.h"
 #include "gles_hle.h"
 #include "treo650_firmware.h"
 #include "radio/MessagingStore.h"
@@ -448,6 +452,21 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         const auto records = frondNative::parseSessionMetadata(contents.metadata);
         // A session made with --any-firmware, or opened with it, keeps only the size and layout checks.
         const bool anySession = options.anyFirmware || records.anyFirmware;
+        const bool jornada = deviceTypeIsJornada5(sessionDevice);
+        if (jornada) {
+            const uint8_t* flash = contents.nor.data();
+            const size_t size = contents.nor.size();
+            const bool validRom = size == profile->norSize && (sessionDevice == deviceTypeHpJornada820
+                ? jornada820Image::Inspect(flash, size) == jornada820Image::Status::accepted
+                : jornada720Image::Inspect(flash, size, anySession) == jornada720Image::Status::accepted);
+            const bool otherMedia = std::any_of(contents.media.begin(), contents.media.end(),
+                [](const auto& media) { return media.kind != frondMachine::kindCf; });
+            if (!validRom || contents.ramSize != profile->minRam || contents.displayMode != int(profile->defaultDisplay) ||
+                contents.savestate.empty() || !contents.memory.empty() || !contents.nand.empty() || otherMedia) {
+                cerr << profile->displayName << " session requires matching firmware, RAM size and saved state" << endl;
+                return false;
+            }
+        }
         if (profile->detect == DeviceDetect5::clieHheSplit) {
             string why;
             clieHheFirmware::RomImage image;
@@ -676,7 +695,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         sdSwapped = contents.sdSwapped;
         sd2Swapped = contents.sd2Swapped;
         msSwapped = contents.msSwapped;
-        if (x51v || hplx || siboSession || ipaq210 || clieRom || sessionDevice == deviceTypeMicrosoftDeviceEmulator ||
+        if (x51v || hplx || jornada || siboSession || ipaq210 || clieRom || sessionDevice == deviceTypeMicrosoftDeviceEmulator ||
             sessionDevice == deviceTypeNokia770) return true;
         if (profile->detect == DeviceDetect5::h4350Updater) {
             if (nor.size || nand.size != H4350Doc::rawBytes || !ram.size || !savestate.size) {
@@ -813,6 +832,40 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             if (requestedDevice == deviceTypeAximX51v ||
                 status == x51vImage::Status::updater || status == x51vImage::Status::otherFirmware) {
                 cerr << x51vImage::Error(status) << endl;
+                return false;
+            }
+        }
+        const bool namedJornada820 = requestedDevice == deviceTypeHpJornada820;
+        if (namedJornada820 || requestedDevice == deviceTypeInvalid) {
+            const auto status = jornada820Image::Inspect(image, norOrSessionLen);
+            if (status == jornada820Image::Status::accepted) {
+                if (options.nand) {
+                    cerr << "The HP Jornada 820 takes one firmware image." << endl;
+                    return false;
+                }
+                requestedDevice = deviceTypeHpJornada820;
+                nor = {norOrSessionLen, norOrSessionData.release()};
+                return true;
+            }
+            if (namedJornada820 || status != jornada820Image::Status::unrelated) {
+                cerr << jornada820Image::Error(status) << endl;
+                return false;
+            }
+        }
+        const bool namedJornada = requestedProfile && requestedProfile->detect == DeviceDetect5::jornada720Rom;
+        if (requestedDevice == deviceTypeInvalid || namedJornada) {
+            const auto status = jornada720Image::Inspect(image, norOrSessionLen, options.anyFirmware);
+            if (status == jornada720Image::Status::accepted) {
+                if (options.nand) {
+                    cerr << "The HP Jornada 720/728 takes one firmware image." << endl;
+                    return false;
+                }
+                if (requestedDevice == deviceTypeInvalid) requestedDevice = deviceTypeHpJornada720;
+                nor = {norOrSessionLen, norOrSessionData.release()};
+                return true;
+            }
+            if (namedJornada || status != jornada720Image::Status::unrelated) {
+                cerr << jornada720Image::Error(status) << endl;
                 return false;
             }
         }
@@ -1429,12 +1482,15 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         const bool treo = deviceType == deviceTypeTreo650;
         const bool h4350 = deviceType == deviceTypeH4350;
         const bool x51v = deviceType == deviceTypeAximX51v;
+        const bool jornada = deviceTypeIsJornada5(deviceType);
         const auto releaseX51vDisk = [fromSession = sessionDevice != deviceTypeInvalid](uint8_t* bytes) {
             if (fromSession) free(bytes);
             else delete[] bytes;
         };
         std::unique_ptr<uint8_t[], decltype(releaseX51vDisk)> x51vDisk(
             x51v ? static_cast<uint8_t*>(nor.data) : nullptr, releaseX51vDisk);
+        std::unique_ptr<uint8_t[], decltype(releaseX51vDisk)> jornadaRom(
+            jornada ? static_cast<uint8_t*>(nor.data) : nullptr, releaseX51vDisk);
         const auto treoVariant = treo ? treo650Firmware::identifyIpl(static_cast<const uint8_t*>(nor.data), nor.size)
                                       : treo650Firmware::Variant::Unknown;
         const bool revo = deviceTypeIsPsionEpoc5(deviceType);
@@ -1541,6 +1597,14 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         if (options.sliderOpen && !tungstenT) throw runtime_error("--slider requires a Tungsten T or T2");
         const bool fastByDefault = tungstenT || spitz || revo || deviceType == deviceTypeZire31 || z22 || treo || mde || h4350 || x51v || ipaq210 || clieHhe || n8x0;
         const bool fastEngine = options.engine.value_or(fastByDefault ? "fast" : "exact") == "fast";
+        if (jornada && (fastEngine || options.gdbPort)) {
+            cerr << "The HP Jornada 720, 728 and 820 run Exact and have no GDB server." << endl;
+            return false;
+        }
+        if (jornada && (options.mips || speed.kind != SpeedSetting5::Kind::original)) {
+            cerr << "The HP Jornada 720, 728 and 820 use Original speed." << endl;
+            return false;
+        }
         if (tungstenT && (options.nand || options.gdbPort || options.lowLatencyQueue ||
                           romInfo.GetDeviceType() != deviceType || !romInfo.HasSmallAndBigCards())) {
             cerr << deviceProfile5(deviceType)->displayName << " requires its own NOR, with no NAND or debugger" << endl;
@@ -1565,7 +1629,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         const bool unknownIdentity = romInfo.IsValid() && romInfo.GetDeviceType() == deviceTypeInvalid &&
             (romInfo.GetCompanyId() == 0x736f6e79 /* sony */ || !deviceProfile5(deviceType) ||
              deviceProfile5(deviceType)->detect != DeviceDetect5::norSize);
-        const bool identityFailed = !maemo && !spitz && !ipaq210 && !clieHhe && (
+        const bool identityFailed = !maemo && !spitz && !ipaq210 && !clieHhe && !jornada && (
             (romInfo.IsValid() && deviceProfile5(romInfo.GetDeviceType()) && !deviceProfileTakesArmRom5(deviceType, romInfo.GetDeviceType())) ||
             unknownIdentity ||
             (!revo && !z22 && !treo && !hplx && !siboDevice && !(deviceProfile5(deviceType) && deviceProfile5(deviceType)->detect == DeviceDetect5::norSize) && (!romInfo.IsValid() || deviceType == DeviceType5::deviceTypeInvalid)) ||
@@ -1626,6 +1690,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             cerr << "device: dell-axim-x51v (OS disk, " << nor.size << " bytes)" << endl;
         } else if (hplx) {
             cerr << "device: hp-360lx (Windows CE ROM, " << nor.size << " bytes)" << endl;
+        } else if (jornada) {
+            cerr << "device: " << deviceName5(deviceType) << " (Windows CE ROM, " << nor.size << " bytes)" << endl;
         } else if (ipaq210 || maemo) {
             cerr << "device: " << deviceName5(deviceType) << " (raw NAND, " << nand.size << " bytes)" << endl;
         } else if (clieHhe) {
@@ -1634,7 +1700,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             romInfo.Print(cerr, deviceType);
         }
 
-        if (!anyRom && !spitz && !revo && !z22 && !treo && !h4350 && !x51v && !hplx && !siboDevice && !mde && !ipaq210 && !clieHhe && !maemo && !sizeDetected && (!romInfo.IsValid() || deviceType == DeviceType5::deviceTypeInvalid))
+        if (!anyRom && !spitz && !revo && !z22 && !treo && !h4350 && !x51v && !hplx && !jornada && !siboDevice && !mde && !ipaq210 && !clieHhe && !maemo && !sizeDetected && (!romInfo.IsValid() || deviceType == DeviceType5::deviceTypeInvalid))
             return false;
 
         // A new rx1950 takes HP's CEBL.nbf as its NOR and an OS .nbf (HP's CEOS.nbf, or one that lays out the same) as --nand, made into the 64 MB flash here.
@@ -1699,7 +1765,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                                                                                            : romInfo.GetRecommendedRamSize();
         // The ROM header doesn't distinguish the Zodiac models or report their RAM sizes.
         if (!options.ramSize && sessionDevice == deviceTypeInvalid &&
-            (deviceProfile5(deviceType)->board == DeviceBoard5::imx1Zodiac || rx1950 || ipaq210 || spitz || revo || z22 || treo || h4350 || x51v || hplx || clieHhe || maemo))
+            (deviceProfile5(deviceType)->board == DeviceBoard5::imx1Zodiac || rx1950 || ipaq210 || spitz || revo || z22 || treo || h4350 || x51v || hplx || jornada || clieHhe || maemo))
             ramSize = deviceType == deviceTypeGeofoxOne ? 16u << 20 :
                       deviceType == deviceTypePsionSeries5 || deviceType == deviceTypeOregonOsaris ? 8u << 20 :
                       deviceProfile5(deviceType)->minRam;
@@ -1720,7 +1786,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             return false;
         }
 
-        auto firmwareError = clieHhe || x51v ? DeviceFirmwareError5::none : deviceProfileValidateFirmware5(deviceType, nor.size, nand.size,
+        auto firmwareError = clieHhe || x51v || jornada ? DeviceFirmwareError5::none : deviceProfileValidateFirmware5(deviceType, nor.size, nand.size,
             sessionDevice != deviceTypeInvalid, options.nand.has_value() || spitz || z22 || ipaq210 || maemo, romInfo.GetFirmwareVariant());
         if (firmwareError == DeviceFirmwareError5::none && romInfo.IsValid())
             firmwareError = deviceProfileValidateNorLayout5(deviceType, romInfo.GetHeaderOffset(),
@@ -1745,7 +1811,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
 
         // Windows CE, EPOC and Linux boards also run here.
         if (!deviceProfileRunnerEligible5(deviceType) && !rx1950 && !spitz && !revo && !h4350 && !x51v && !hplx &&
-            !siboDevice && !mde && !ipaq210 && !clieHhe && !maemo) {
+            !jornada && !siboDevice && !mde && !ipaq210 && !clieHhe && !maemo) {
             cerr << deviceName5(deviceType) << ": native board is not implemented" << endl;
             return false;
         }
@@ -1838,7 +1904,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         }
         const int gdbPort = options.gdbPort ? static_cast<int>(*options.gdbPort) : -1;
 
-        if (options.desktopSocket && !revo && !x51v && !deviceProfileSupportsDesktop5(deviceType)) {
+        if (options.desktopSocket && !revo && !x51v && !jornada && !deviceProfileSupportsDesktop5(deviceType)) {
             cerr << deviceProfile5(deviceType)->displayName << " doesn't run in the desktop app yet" << endl;
             return false;
         }
@@ -1893,6 +1959,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             return false;
         }
         SoC* soc = nullptr;
+        std::unique_ptr<JornadaSoc> jornadaMachine;
         std::unique_ptr<SocHhe> clieMachine;
         std::unique_ptr<Nokia770Soc> nokiaMachine;
         std::unique_ptr<NokiaN8x0Soc> n8x0Machine;
@@ -1900,7 +1967,19 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         unique_ptr<SocSibo> sibo;
         unique_ptr<SocTungstenT> tungstenSoc;
         unique_ptr<deviceEmulator::Soc> mdeSoc;
-        if (mde) {
+        if (jornada) {
+            string why;
+            const auto* bytes = static_cast<const uint8_t*>(nor.data);
+            jornadaMachine = JornadaSoc::Create(deviceType, vector<uint8_t>(bytes, bytes + nor.size), 0, anyRom, why);
+            if (!jornadaMachine) {
+                cerr << deviceProfile5(deviceType)->displayName << ": " << why << endl;
+                return false;
+            }
+            jornadaRom.reset();
+            jornadaMachine->SetHostTimeLimit(!options.emulatedTime);
+            cpuSetAbortLogLimit(jornadaMachine->Machine().cpu(), true);
+            soc = jornadaMachine.get();
+        } else if (mde) {
             if (options.gdbPort || options.experimentalFastAudio || options.lowLatencyQueue) {
                 cerr << "GDB and low-latency audio are unavailable on Microsoft Device Emulator" << endl;
                 return false;
@@ -2712,7 +2791,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             controlView.sibo = options.workaboutSerial == "laser" ?
                 SiboVariant::workaboutLaser : siboVariant(deviceType);
         if (mde) controlView.deviceEmulator = mdeSoc->Skin();
-        if (revo || treo || h4350 || siboDevice || mde || deviceType == deviceTypeHp360lx) controlView.keyboard = display.keyboard;
+        if (revo || treo || h4350 || jornada || siboDevice || mde || deviceType == deviceTypeHp360lx) controlView.keyboard = display.keyboard;
         if (deviceType == deviceTypeNokiaN810 && n8x0Machine) {
             controlView.keyboard = display.keyboard;
             n8x0Machine->SetSlideOpen(display.keyboard);
@@ -3081,6 +3160,10 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 return false;
             }
             const bool network = UsbHostBridge::NetworkLink(soc);
+            if (jornada && usbConfig.kind == HostSerial::Kind::syncManager) {
+                cerr << "The HP Jornada's USB serial link takes pty, tcp:PORT, unix:PATH or off" << endl;
+                return false;
+            }
             if ((ipaq210 || x51v) && usbConfig.kind == HostSerial::Kind::syncManager) {
                 cerr << "This USB connection takes --usb on, off, pty, tcp:PORT or unix:PATH" << endl;
                 return false;
@@ -3097,6 +3180,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             const bool started = n900 ? n900Machine->AttachUsbStorage(usb, commandContext.usbError)
                                : n8x0 ? n8x0Machine->AttachUsbStorage(usb, commandContext.usbError)
                                : nokia770 ? nokiaMachine->AttachUsbStorage(usb, commandContext.usbError)
+                               : jornadaMachine ? usb.Start(jornadaUsbBackend(jornadaMachine->Machine()), usbConfig, commandContext.usbError)
                                : usbCable ? usb.StartCable(soc, commandContext.usbError)
                                           : usb.Start(soc, usbConfig, commandContext.usbError);
             if (!started)
@@ -3416,7 +3500,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                     auto* revoSoc = dynamic_cast<SocRevo*>(soc);
                     cout << "bounded run complete; PC=0x" << hex
                          << (soc->GetCpu() ? cpuGetRegExternal(soc->GetCpu(), 15)
-                             : revoSoc ? revoSoc->Machine().pc() : z22Soc ? z22Soc->Pc() : hplxSoc ? hplxSoc->Pc() : 0) << dec
+                             : revoSoc ? revoSoc->Machine().pc() : jornadaMachine ? jornadaMachine->Machine().pc()
+                             : z22Soc ? z22Soc->Pc() : hplxSoc ? hplxSoc->Pc() : 0) << dec
                          << ", LCD=" << soc->LcdEnabled() << endl;
                     if (spitz) {
                         cout << "Spitz: " << soc->GetTime() / 1000000 << " ms guest time at "
@@ -3453,6 +3538,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                     throw runtime_error("Palm Z22: the machine stopped: " + z22Soc->StopText());
                 if (hplxSoc && hplxSoc->Halted())
                     throw runtime_error("HP 360LX: the machine stopped: " + hplxSoc->StopText());
+                if (jornadaMachine && jornadaMachine->Halted())
+                    throw runtime_error(string(deviceProfile5(deviceType)->displayName) + ": the machine stopped: " + jornadaMachine->StopText());
                 // A Pro can stop after handing off to an invalid card image. Keep its card and reset controls.
                 if (auto* revoSoc = dynamic_cast<SocRevo*>(soc); revoSoc && revoSoc->Halted() && !psionPro)
                     throw runtime_error(string(deviceProfile5(deviceType)->displayName) + ": the machine stopped: " + revoSoc->StopText());

@@ -263,6 +263,7 @@ data class MachineSettings(
     // starts off, so an older session that had one on loads without it.
     fun forDevice(device: Device): MachineSettings = copy(
         engine = if (device.engineChoice) engine else Engine.EXACT,
+        speed = if (device.jornada) CpuSpeed.ORIGINAL else speed,
         infrared = if (device.has(Device.INFRARED)) infrared else InfraredChoice.OFF,
         serial = when {
             !device.has(Device.SERIAL) -> InfraredChoice.OFF

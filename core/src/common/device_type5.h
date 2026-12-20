@@ -119,6 +119,9 @@ enum DeviceType5 {
     deviceTypeNokiaN810 = 115,
     deviceTypeNokia770 = 116,
     deviceTypeNokiaN900 = 117,
+    deviceTypeHpJornada720 = 129,
+    deviceTypeHpJornada728 = 130,
+    deviceTypeHpJornada820 = 131,
     deviceTypeInvalid = -1
 };
 
@@ -238,12 +241,16 @@ constexpr bool deviceTypeIsPsionStrongArm5(int deviceType) {
     return deviceTypeIsPsionThera5(deviceType) || deviceType == deviceTypePsionNetPad;
 }
 
+constexpr bool deviceTypeIsJornada5(int type) {
+    return type == deviceTypeHpJornada720 || type == deviceTypeHpJornada728 || type == deviceTypeHpJornada820;
+}
+
 constexpr bool deviceTypeHasCompactFlash5(int deviceType) {
     return deviceTypeIsZaurus5(deviceType) || deviceTypeIsPsion5mxFamily5(deviceType) ||
            deviceType == deviceTypeHp360lx || deviceType == deviceTypePsionSeries5 ||
            deviceType == deviceTypeOregonOsaris || deviceType == deviceTypeGeofoxOne ||
            deviceType == deviceTypeIpaq210 || deviceType == deviceTypeClieVZ90 ||
-           deviceType == deviceTypeAximX51v ||
+           deviceType == deviceTypeAximX51v || deviceTypeIsJornada5(deviceType) ||
            deviceTypeIsPsionThera5(deviceType);
 }
 

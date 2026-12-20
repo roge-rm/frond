@@ -36,6 +36,8 @@
 #include <charconv>
 #include "HostInfrared.h"
 #include "UsbHostBridge.h"
+#include "JornadaSoc.h"
+#include "jornada_usb_backend.h"
 #include "Nokia770Soc.h"
 #include "NokiaN8x0Soc.h"
 #include "NokiaN900Soc.h"
@@ -1198,6 +1200,14 @@ class DesktopControl {
             return {true, "zaurus-usb-host", spitz.SpitzUsbHostState()};
         }
         if (command == "ipaq-usb-host" || command == "ipaq-usb-print") {
+            if (ctx.soc->GetDeviceType() == deviceTypeHpJornada820 && command == "ipaq-usb-host") {
+                auto& jornada = static_cast<JornadaSoc&>(*ctx.soc);
+                if (!path.empty() && path != "off" && path != "mouse")
+                    return {false, "argument", "Choose Mouse or Off."};
+                if (!path.empty() && !jornada.SetUsbMouse(path == "mouse"))
+                    return {false, command, "Could not change the USB mouse connection."};
+                return {true, command, jornada.UsbMouseState()};
+            }
             auto* ipaq = dynamic_cast<SocIpaq210*>(ctx.soc);
             if (!ipaq) return {false, "unsupported", "This command requires an HP iPAQ 210."};
             if (command == "ipaq-usb-print") {
@@ -1296,6 +1306,11 @@ class DesktopControl {
             return {true, name, machine.pcCardModemState()};
         }
         if (command == "hp-pc-card") {
+            if (auto* jornada = dynamic_cast<JornadaSoc*>(ctx.soc)) {
+                if (!path.empty() && !jornada->SetPcCard(path))
+                    return {false, "card", "Eject the current card first. Use modem, ethernet or off."};
+                return {true, "hp-pc-card", jornada->PcCardState()};
+            }
             if (ctx.soc->GetDeviceType() != deviceTypeHp360lx)
                 return {false, "unsupported", "This command requires an HP 360LX."};
             auto& hp = static_cast<SocHpLx&>(*ctx.soc);
@@ -2016,6 +2031,15 @@ class DesktopControl {
             if (auto* nokia = dynamic_cast<NokiaN900Soc*>(ctx.soc)) return maemoUsb(nokia);
             if (auto* nokia = dynamic_cast<NokiaN8x0Soc*>(ctx.soc)) return maemoUsb(nokia);
             if (auto* nokia = dynamic_cast<Nokia770Soc*>(ctx.soc)) return maemoUsb(nokia);
+            if (auto* jornada = dynamic_cast<JornadaSoc*>(ctx.soc)) {
+                HostSerial::Config config;
+                if (!ctx.usb || !HostSerial::Parse(path, config) || config.kind == HostSerial::Kind::syncManager)
+                    return {false, "argument", "Use off, pty, tcp:PORT or unix:PATH."};
+                ctx.usbError.clear();
+                if (!ctx.usb->Start(jornadaUsbBackend(jornada->Machine()), config, ctx.usbError))
+                    return {false, "usb", ctx.usbError};
+                return {true, "usb", UsbState(ctx)};
+            }
             HostSerial::Config config;
             const bool network = UsbHostBridge::NetworkLink(ctx.soc);
             const bool serialUsb = ctx.soc->GetDeviceType() == deviceTypeIpaq210 || X51v(ctx.soc);
@@ -2386,6 +2410,8 @@ class DesktopControl {
             SpeedSetting5 speed;
             if (!SpeedSetting5::Parse(path, speed))
                 return {false, "argument", "Use original, 1.5x, 2x, 3x, 4x, 8x or uncapped."};
+            if (deviceTypeIsJornada5(ctx.soc->GetDeviceType()) && speed.kind != SpeedSetting5::Kind::original)
+                return {false, "unsupported", "The HP Jornada 720, 728 and 820 use Original speed."};
             ctx.mainLoop.SetSpeed(speed, deviceProfileOriginalHz5(ctx.soc->GetDeviceType()));
             return {true, "speed", speed.Name()};
         }

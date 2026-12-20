@@ -5728,6 +5728,37 @@ const ClamKeyboardLook jornada728Look{Rgb{168,166,182},Rgb{76,79,86},Rgb{40,42,4
     SilverKeyLook{Rgb{24,25,28},Rgb{152,156,162},Rgb{118,122,128},Rgb{8,8,10},Rgb{136,140,146},Rgb{242,243,246},Rgb{200,202,206},
                   0.9f,0.72f,0.08f},
     Rgb{150,210,250},Rgb{246,222,110},Rgb{150,214,246}};
+const ClamKeyboardLook jornada820Look{Rgb{62,64,75},Rgb{59,61,69},Rgb{34,35,39},
+    SilverKeyLook{Rgb{25,25,28},Rgb{190,181,163},Rgb{153,145,130},Rgb{17,16,18},Rgb{151,143,130},
+                  Rgb{36,33,29},Rgb{47,43,38},0.90f,0.73f,0.06f},
+    Rgb{154,217,229},Rgb{244,211,129},Rgb{154,217,229}};
+const SilverKeyLook jornada820ModifierLook{Rgb{20,21,26},Rgb{124,118,109},Rgb{91,86,80},Rgb{12,12,14},Rgb{104,98,89},
+    Rgb{248,241,227},Rgb{219,209,193},0.89f,0.71f,0.07f};
+const ClamLegend jornada820Legends[] = {
+    {"Esc",""},
+    {"","",CM::icon,CI::plain,DeviceControlIcon::inbox},{"","",CM::icon,CI::plain,DeviceControlIcon::web},
+    {"","",CM::icon,CI::plain,DeviceControlIcon::calendar},{"","",CM::icon,CI::plain,DeviceControlIcon::contacts},
+    {"","",CM::icon,CI::plain,DeviceControlIcon::tasks},{"","",CM::icon,CI::plain,DeviceControlIcon::notes},
+    {"","",CM::sheet},{"","",CM::slides},
+    {"","",CM::icon,CI::plain,DeviceControlIcon::phone},{"","",CM::icon,CI::plain,DeviceControlIcon::screen},
+    {"","",CM::icon,CI::plain,DeviceControlIcon::media},{"On/off",""},
+    {"1","!"},{"2","@"},{"3","#"},{"4","$"},{"5","%"},{"6","^"},{"7","&"},{"8","*"},{"9","("},{"0",")"},
+    {"-","_"},{"=","+"},{"","",CM::backspace},
+    {"Q",""},{"W",""},{"E",""},{"R",""},{"T",""},{"Y",""},{"U",""},{"I",""},{"O",""},{"P",""},
+    {"[","{"},{"]","}"},{"\\","|"},
+    {"Tab",""},{"A",""},{"S",""},{"D",""},{"F",""},{"G",""},{"H",""},{"J",""},{"K",""},{"L",""},
+    {";",":"},{"'","\""},{"Enter","",CM::enter},
+    {"Shift","Caps",CM::shift},{"Z",""},{"X",""},{"C",""},{"V",""},{"B",""},{"N",""},{"M",""},
+    {",","<"},{".",">"},{"/","?"},{"Shift","",CM::shift},
+    {"Ctrl","Num"},{"","",CM::window},{"Alt","",CM::none,CI::alt},{"\x60","~"},{"",""},
+    {"Fn","",CM::none,CI::fn},{"Del",""},
+    {"PgUp","",CM::up,CI::fn},{"Home","",CM::left,CI::fn},{"PgDn","",CM::down,CI::fn},{"End","",CM::right,CI::fn},
+};
+static_assert(std::size(jornada820Legends) == jornada820KeyCount);
+
+bool jornada820Modifier(size_t key) {
+    return key < 13 || key == 25 || key == 39 || key == 51 || key == 52 || (key >= 63 && key != 68);
+}
 // MobilePro 900, from a photo of a real one: slate navy-grey body, dark charcoal keys with white
 // print, Fn, Alt and the arrows' words in teal.
 const ClamKeyboardLook mobilePro900Look{Rgb{66,70,92},Rgb{60,64,86},Rgb{30,32,44},
@@ -5740,6 +5771,48 @@ void paintJornada720Controls(Canvas& canvas, const DeviceControlProfile& profile
     if(!view.keyboard)return;
     paintClamBase(canvas,profile,width,look,5,26,30,252,0,look.body);
     paintClamKeys(canvas,profile,(width-profile.width)/2,pressed,jornada720Legends,std::size(jornada720Legends),look);
+}
+
+void paintJornada820Controls(Canvas& canvas, const DeviceControlProfile& profile, int width, DeviceKeyMask pressed,
+                             const DeviceControlView& view) {
+    if (!view.keyboard) return;
+    const auto& look = jornada820Look;
+    const int ox = (width - profile.width) / 2;
+    paintClamBase(canvas,profile,width,look,5,29,33,290,272,look.body*1.18f);
+    const SDL_Rect arrows{ox+486,273,143,43};
+    canvas.paint(arrows.x-1,arrows.y,arrows.x+arrows.w+1,arrows.y+arrows.h+1,
+        [&](float x,float y) { return canvas.edge(deviceRoundedDistance(arrows,5,x,y)); },
+        [&](float,float,Rgb) { return look.well; });
+    paintClamKeys(canvas,profile,ox,pressed,jornada820Legends,std::size(jornada820Legends),look,
+                  &jornada820ModifierLook,jornada820Modifier);
+
+    SDL_Rect pad = jornada820Touchpad;
+    pad.x += ox;
+    const SDL_Rect rim{pad.x-6,pad.y-5,pad.w+12,pad.h+10};
+    canvas.paint(rim.x,rim.y,rim.x+rim.w,rim.y+rim.h,
+        [&](float x,float y) { return canvas.edge(deviceRoundedDistance(rim,6,x,y)); },
+        [&](float,float y,Rgb) { return mix(Rgb{24,24,27},Rgb{89,87,83},clamp01((y-rim.y)/rim.h)); });
+    canvas.paint(pad.x,pad.y,pad.x+pad.w,pad.y+pad.h,
+        [&](float x,float y) { return canvas.edge(deviceRoundedDistance(pad,3,x,y)); },
+        [&](float x,float y,Rgb) { return Rgb{64,62,59}+Rgb{3,3,3}*speckle(x,y); });
+    for (size_t i = jornada820KeyCount; i < profile.count; ++i) {
+        const auto& button = profile.buttons[i];
+        SDL_Rect r = button.bounds;
+        r.x += ox;
+        const bool held = (pressed & deviceKeyBit(button.key)) != 0;
+        paintSilverKey(canvas,r,button.corner,held,button.icon,1,jornada820ModifierLook,false);
+    }
+
+    // Short grille slots follow the arcs on the right palm rest.
+    for (int row = -4; row <= 4; ++row) {
+        const float y = 369 + row * 6;
+        for (int slot = 0; slot < 5; ++slot) {
+            const float x = ox + 529 + slot * 15 - row * row * 1.4f;
+            canvas.paint(x-5,y-2,x+5,y+2,
+                [=,&canvas](float px,float py) { return canvas.edge(segment(px,py,x-3,y,x+3,y)-0.9f); },
+                [](float,float,Rgb) { return Rgb{18,19,23}; });
+        }
+    }
 }
 
 // MobilePro 790, from a colour photo: blue-grey charcoal body and hinge, light blue-grey keys
@@ -11671,6 +11744,9 @@ void drawDeviceControls(SDL_Renderer* renderer, const DeviceControlProfile& prof
             break;
         case DeviceControlStyle::jornada728:
             paintJornada720Controls(canvas,profile,width*u,pressed,view,jornada728Look);
+            break;
+        case DeviceControlStyle::jornada820:
+            paintJornada820Controls(canvas,profile,width*u,pressed,view);
             break;
         case DeviceControlStyle::mobilePro900:
         case DeviceControlStyle::mobilePro750:

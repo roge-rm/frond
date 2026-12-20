@@ -1206,7 +1206,8 @@ private fun ConnectionsSheet(model: RunningModel, state: RunningBarState, action
                     }
                     ConnItem(if (device.maemo) "USB cable" else "USB", device.usb, state) { choosing = LinkKind.USB }
                 }
-                else ConnItem("USB HotSync", device.usb, if (device.usb) (if (model.usbSync) "Sync Manager" else relayText(model.usb)) else device.reasonFor(Device.USB)) { choosing = LinkKind.USB }
+                else ConnItem(if (device.jornada720) "USB serial" else "USB HotSync", device.usb,
+                    if (device.usb) (if (model.usbSync) "Sync Manager" else relayText(model.usb)) else device.reasonFor(Device.USB)) { choosing = LinkKind.USB }
             ConnRow.ZAURUS_USB -> {
                 val cable = model.zaurusUsbCable
                 val drive = model.zaurusUsbDriveAttached
@@ -1231,9 +1232,9 @@ private fun ConnectionsSheet(model: RunningModel, state: RunningBarState, action
             ConnRow.HOTSYNC -> SheetAction("HotSync", enabled = !model.outOfCradle) { actions.closeSheet(); model.hotSync() }
         }
     }
-    if (device.hp360lx) {
-        val adapter = model.hpCfSocket == "pc-card"
-        val ready = model.busy == null && !model.waitingForGdb && model.hpCfSocket != null
+    if (device.hp360lx || device.jornada) {
+        val adapter = device.hp360lx && model.hpCfSocket == "pc-card"
+        val ready = model.busy == null && !model.waitingForGdb && (device.jornada || model.hpCfSocket != null)
         MachineSwitchRow("PC Card modem", model.hpPcCard == "modem", true,
             enabled = ready && !adapter && model.hpPcCard in listOf("off", "modem"),
             onChange = model::changeHpPcCard)
@@ -1353,7 +1354,9 @@ private fun IpaqUsbDockRow(model: RunningModel) {
     val kind = model.ipaqUsbDock?.substringBefore(' ')
     val busy = model.busy != null || model.waitingForGdb
     val options = listOf("off" to "Off", "drive" to "USB flash drive", "keyboard" to "Keyboard",
-        "mouse" to "Mouse", "printer" to "Printer").filterNot { device.nokiaN8x0 && it.first == "printer" }
+        "mouse" to "Mouse", "printer" to "Printer").filterNot {
+        (device.nokiaN8x0 && it.first == "printer") || (device.jornada820 && it.first !in setOf("off", "mouse"))
+    }
     var picking by remember { mutableStateOf(false) }
     val image = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) model.insertUsbDrive(uri)
@@ -1367,11 +1370,11 @@ private fun IpaqUsbDockRow(model: RunningModel) {
             if (model.busy == null) model.readUsbHost()
         }
     }
-    val title = if (device.nokiaN8x0) "USB host" else "USB dock"
+    val title = if (device.nokiaN8x0 || device.jornada820) "USB host" else "USB dock"
     ConnItem(title, device.runs(Device.USB_HOST) && !busy && kind != null,
         device.reasonFor(Device.USB_HOST) ?: options.firstOrNull { it.first == kind }?.second) { picking = true }
     if (kind == null && device.runs(Device.USB_HOST))
-        SheetAction(if (device.nokiaN8x0) "Refresh USB host" else "Refresh USB dock", icon = Icons.Default.Refresh, enabled = !busy) { model.readUsbHost() }
+        SheetAction("Refresh $title", icon = Icons.Default.Refresh, enabled = !busy) { model.readUsbHost() }
     if (device.nokiaN8x0) ConnItem("USB printer", false, "The stock Diablo kernel has no USB printer driver.") {}
     if (model.ipaqPrintReady)
         SheetAction("Save print output…", enabled = !busy) { print.launch("print.prn") }
