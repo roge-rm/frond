@@ -23,6 +23,7 @@
 #include "PenEvent.h"
 #include "Platform.h"
 #include "ROMStubs.h"
+#include "TreoCarrier.h"
 #include "SuspendContextClipboardCopy.h"
 #include "SuspendContextClipboardPaste.h"
 #include "SuspendManager.h"
@@ -446,6 +447,9 @@ namespace {
 
         SetHotSyncUserName(gSystemState.GetHotsyncUserName().c_str());
 
+        if (const auto id = gSession->GetDevice().GetIDString(); id == "Treo180" || id == "Treo180g")
+            InstallTreoCarrierRecords();
+
         gSystemState.SetUIInitialized();
 
         gNetworkProxy.Reset();
@@ -563,6 +567,7 @@ namespace {
 
     CallROMType HeadpatchEvtGetEvent() {
         EmPalmOS::RunSafePoint();
+        NotifyTreoNetworkPanel();
         EmPalmOS::InjectUIEvent();
 
         return kExecuteROM;

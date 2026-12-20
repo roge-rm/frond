@@ -17,7 +17,7 @@
   <img src="doc/images/readme-devices-light.png" width="100%" alt="The Palm T|X, Tapwave Zodiac, iPAQ rx1950, Psion Revo and Sharp Zaurus SL-C3000 in Frond on Linux, side by side at about real relative size" />
 </picture>
 
-Frond runs old PDAs on your computer or phone, for their apps and games or for writing your own. It covers Palm OS from the Pilot 1000 to the T|X and Zodiac, Handspring and Sony CLIÉ included, Windows CE and Windows Mobile, Psion SIBO and EPOC, and the Sharp Zaurus, with sound, cards, infrared, Bluetooth, sync and networking depending on the model, and it saves sessions. You need your own firmware for each device, none is included.
+Frond runs old PDAs on your computer or phone, for their apps and games or for writing your own. It covers Palm OS from the Pilot 1000 to the T|X and Zodiac, Handspring and Sony CLIÉ included, Windows CE and Windows Mobile, Psion SIBO and EPOC, the Sharp Zaurus and Magic Cap, with sound, cards, infrared, Bluetooth, sync and networking depending on the model, and it saves sessions. You need your own firmware for each device, none is included.
 
 Let me know what works, what doesn't, and what you'd like in #frond [on my discord](https://discord.gg/9Wun47jGC6), or open an issue here.
 
@@ -74,6 +74,7 @@ Let me know what works, what doesn't, and what you'd like in #frond [on my disco
 - **Psion EPOC:** Revo, Revo Plus (Diamond Mako) and Revo 618c, Series 5, Series 5mx and 5mx Pro, Ericsson MC218, Oregon Osaris, Geofox One, Series 7, netBook and netPad.
 - **Sharp Zaurus:** SL-C1000, SL-C3000, SL-C3100 and SL-C3200.
 - **Nokia Maemo:** Nokia 770, N800 and N810 Internet Tablets and Nokia N900.
+- **Magic Cap:** Sony Magic Link PIC-2000 and Motorola Envoy.
 
 What each device supports is in [Devices](doc/using-frond.md#devices) and [Availability and limits](doc/using-frond.md#availability-and-limits).
 

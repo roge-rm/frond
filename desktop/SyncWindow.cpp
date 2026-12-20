@@ -310,6 +310,7 @@ Protocol protocol(frondFirmware::Device device) {
         int(device) == deviceTypeAximX51v || frondFirmware::isMde(device))
         return Protocol::activeSync;
     if (frondFirmware::psionLink(device)) return Protocol::psion;
+    if (int(device) == deviceTypeMagicLinkPic2000 || int(device) == deviceTypeMotorolaEnvoy) return Protocol::magicCap;
     const auto caps = frondFirmware::capabilities(device);
     const bool irHotSync = frondFirmware::palmOs(device) && caps.infrared;
     return serialHotSync(device) || usbHotSync(device) || irHotSync ? Protocol::hotSync : Protocol::none;
@@ -333,7 +334,7 @@ bool usbHotSync(frondFirmware::Device device) {
 
 bool startsFromBar(frondFirmware::Device device) {
     const auto kind = protocol(device);
-    return kind == Protocol::activeSync || kind == Protocol::psion || cradleHotSync(device);
+    return kind == Protocol::activeSync || kind == Protocol::psion || kind == Protocol::magicCap || cradleHotSync(device);
 }
 
 bool available(Protocol protocol) {
@@ -556,7 +557,7 @@ bool editMachine(QWidget* parent, const QString& id, Protocol protocol, bool net
                     return;
                 }
             }
-            if (!library.Assign(device, id, problem, psion ? "psion" : palm ? "palm" : "winmo")) { showError(&dialog, text(problem)); return; }
+            if (!library.Assign(device, id, problem, protocol == Protocol::magicCap ? "magiccap" : psion ? "psion" : palm ? "palm" : "winmo")) { showError(&dialog, text(problem)); return; }
         } else if (!library.Unassign(device, problem)) { showError(&dialog, text(problem)); return; }
         dialog.accept();
     });
@@ -685,8 +686,8 @@ SyncWindow::SyncWindow(QWidget* parent) : QDialog(parent) {
 void SyncWindow::setDeviceKind(const std::string& newKind) {
     deviceKind = newKind;
     // Backups and the install queue are HotSync's; the queue also holds ActiveSync's cabs.
-    tabs->setTabVisible(1, deviceKind != "winmo" && deviceKind != "psion");
-    tabs->setTabVisible(2, deviceKind != "psion");
+    tabs->setTabVisible(1, deviceKind != "winmo" && deviceKind != "psion" && deviceKind != "magiccap");
+    tabs->setTabVisible(2, deviceKind != "psion" && deviceKind != "magiccap");
     if (!tabs->isTabVisible(tabs->currentIndex())) tabs->setCurrentIndex(0);
     if (library.Root().empty()) return;
     showPalmConduits();

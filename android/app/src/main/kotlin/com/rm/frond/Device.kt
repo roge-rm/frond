@@ -317,7 +317,8 @@ data class Device internal constructor(
     val compactFlash: Boolean get() = zaurus || psionWithRecorder || psionSeries7Family || osaris || geofox || hp360lx || runs(COMPACT_FLASH)
     val defaultEngine: Engine get() =
         if (coreDefaultsFast || zodiac || rx1950 || id in setOf("palm-tx", "palm-zire-72", "palm-e2", "palm-e2-franken", "sony-clie-tg50")) Engine.FAST else Engine.EXACT
-    val engineChoice: Boolean get() = !runs68k && !hp360lx && !jornada
+    // A 68k device has no JIT to pick and the HP 360LX and Jornadas always run Exact.
+    val engineChoice: Boolean get() = !runs68k && !hp360lx && !jornada && cohort != "magic-cap-rom"
     // These cores need an explicit Exact override.
     val coreDefaultsFast: Boolean get() = zaurus || epoc || zire31 || nandBoot || h4350 || deviceEmulator || ipaq210 || treo650 || tungstenSlider || clieHhe || aximX51v || nokiaN8x0
     val buttons: List<String> get() = buttonsText.split('|')

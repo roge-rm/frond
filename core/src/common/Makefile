@@ -31,6 +31,9 @@ SOURCE_CXX = 						\
 	x51v_image.cpp \
 	jornada720_image.cpp \
 	jornada820_image.cpp \
+	magiccap_image.cpp \
+	magiccap/CardPackage.cpp \
+	magiccap/Link.cpp \
 	tungsten_import.cpp \
 	device_emulator_firmware.cpp \
 	session/rle.cpp					\
@@ -71,6 +74,7 @@ SOURCE_CXX = 						\
 	sync/EpocPim.cpp \
 	sync/EpocAgenda.cpp \
 	sync/PsionSync.cpp \
+	sync/MagicCapSync.cpp \
 	sync/PimRecord.cpp			\
 	sync/PimSync.cpp				\
 	sync/PalmDb.cpp				\

@@ -23,6 +23,7 @@
 #include "ROMStubs.h"
 #include "SessionImage.h"
 #include "SuspendManager.h"
+#include "TreoCarrier.h"
 #include "savestate/ChunkHelper.h"
 #include "savestate/Savestate.h"
 #include "savestate/SavestateLoader.h"
@@ -256,6 +257,7 @@ void EmSession::Load(SavestateLoader<ChunkType>& loader) {
     subroutineReturn = false;
 
     buttonEventQueue.Clear();
+    ResetTreoCarrierNotify();
 
     LoadChunkHelper helper(*chunk);
     DoSaveLoad(helper, version);
@@ -339,6 +341,7 @@ void EmSession::Reset(ResetType resetType) {
     EmAssert(nestLevel == 0);
 
     gNetworkProxy.Reset();
+    ResetTreoCarrierNotify();
     SuspendManager::Reset();
     EmBusTiming::Reset(systemCycles);
     Memory::Reset(resetType != ResetType::sys);

@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdint>
 #include <fstream>
+#include <filesystem>
 #include <iostream>
 #include <memory>
 #include <sstream>
@@ -33,6 +34,8 @@
 #include "device_profile5.h"
 #include "session/session_file5.h"
 #include "MachineSession.h"
+#include "MagicCapSoc.h"
+#include "magiccap/CardPackage.h"
 #include "CardSwap.h"
 #include "CardInstall.h"
 #include "syscall_dispatch.h"
@@ -54,6 +57,150 @@ namespace {
 
             default:
                 return Rotation::portrait_0;
+        }
+    }
+
+    void CmdMagicCapCard(vector<string> args, cli::CommandEnvironment& env, void* context) {
+        if (args.size() < 2 || args.size() > 3 || (args[1] != "1" && args[1] != "2"))
+            return env.PrintUsage();
+        auto* board = dynamic_cast<MagicCapSoc*>(static_cast<commands::Context*>(context)->soc);
+        if (!board) {
+            cout << "Magic Cap card commands require a Magic Cap machine." << endl;
+            return;
+        }
+
+        const unsigned slot = args[1] == "1" ? 0 : 1;
+        if (args[0] == "eject" && args.size() == 2) {
+            cout << (board->machine.removeCard(slot) ? "Card ejected." : "No card in that slot.") << endl;
+            return;
+        }
+        if (args.size() != 3) return env.PrintUsage();
+        if (args[0] == "export") {
+            vector<uint8_t> bytes;
+            if (!board->machine.copyCard(slot, bytes)) {
+                cout << "No card in that slot." << endl;
+                return;
+            }
+            error_code pathError;
+            if (filesystem::exists(args[2], pathError) || pathError) {
+                cout << "Choose a new card image path." << endl;
+                return;
+            }
+            cout << (frondSession::writeAtomicFrond(args[2], bytes.data(), bytes.size())
+                         ? "Card exported." : "Could not export the card.") << endl;
+            return;
+        }
+        if (args[0] != "insert" && args[0] != "package") return env.PrintUsage();
+        unique_ptr<uint8_t[]> input;
+        size_t length{};
+        if (!util::ReadFile(args[2], input, length) || !length || length > MagicCap::MemoryCard::maxBytes) {
+            cout << "Could not read the card or package." << endl;
+            return;
+        }
+        vector<uint8_t> bytes(input.get(), input.get() + length);
+        if (args[0] == "package") {
+            vector<uint8_t> image;
+            if (!MagicCap::WrapPackage(bytes, image)) {
+                cout << "This file is not a supported Magic Cap package." << endl;
+                return;
+            }
+            bytes = std::move(image);
+        }
+        cout << (board->machine.insertCard(slot, make_shared<RamCardBacking>(std::move(bytes)),
+                                          MagicCap::MemoryCard::Kind::sram)
+                     ? "Card inserted." : "The slot is occupied or the SRAM image has an invalid size.") << endl;
+    }
+
+    void CmdMagicCapLink(vector<string> args, cli::CommandEnvironment& env, void* context) {
+        if (args.empty() || args.size() > 2) return env.PrintUsage();
+        auto* board = dynamic_cast<MagicCapSoc*>(static_cast<commands::Context*>(context)->soc);
+        if (!board) {
+            cout << "Frond Link requires a Magic Cap machine." << endl;
+            return;
+        }
+        if (args.size() == 1 && args[0] == "disconnect") {
+            board->link.detach();
+            cout << "Frond Link disconnected." << endl;
+            return;
+        }
+        if (args.size() == 1 && args[0] == "connect") {
+            string error;
+            if (!board->link.attach(error)) cout << error << endl;
+            else cout << "Open Frond Link on the Magic Cap device." << endl;
+            return;
+        }
+
+        if (args.size() == 1 && args[0] == "sync") {
+            auto& manager = frondSync::SyncManager::Get();
+            frondSync::PimSyncCounts counts;
+            string error;
+            if (!board->link.syncProfile(manager.Options(), counts, error)) {
+                cout << "Magic Cap sync failed. " << error << endl;
+                return;
+            }
+            cout << "Magic Cap sync passed. " << counts.downloaded << " downloaded, "
+                 << counts.uploaded << " uploaded, " << counts.deleted << " deleted, "
+                 << counts.conflicts << " conflicts." << endl;
+            return;
+        }
+        if (args.size() == 1 && args[0] == "identity") {
+            string id, error;
+            vector<uint8_t> owner;
+            if (!board->link.readIdentity(id, owner, error)) {
+                cout << error << endl;
+                return;
+            }
+            constexpr char digits[] = "0123456789abcdef";
+            cout << "Magic Cap communicator " << id << endl;
+            cout << "Magic Cap owner (UTF-16BE hex) ";
+            for (auto byte : owner) cout << digits[byte >> 4] << digits[byte & 15];
+            cout << endl;
+            return;
+        }
+
+        using Operation = MagicCap::Link::Operation;
+        Operation operation;
+        if (args[0] == "ping") operation = Operation::ping;
+        else if (args[0] == "list") operation = Operation::list;
+        else if (args[0] == "install") operation = Operation::install;
+        else if (args[0] == "delete") operation = Operation::remove;
+        else if (args[0] == "backup") operation = Operation::backup;
+        else if (args[0] == "restore") operation = Operation::restore;
+        else return env.PrintUsage();
+
+        if (board->GetDeviceType() == deviceTypeMotorolaEnvoy &&
+            (operation == Operation::remove || operation == Operation::restore)) {
+            cout << "This operation is unavailable on the Envoy." << endl;
+            return;
+        }
+
+        const bool needsNumber = operation == Operation::list || operation == Operation::install ||
+                                 operation == Operation::remove || operation == Operation::restore;
+        if (needsNumber != (args.size() == 2)) return env.PrintUsage();
+        unsigned argument{};
+        if (needsNumber) {
+            const auto& text = args[1];
+            const auto result = from_chars(text.data(), text.data() + text.size(), argument);
+            if (result.ec != errc{} || result.ptr != text.data() + text.size() ||
+                (operation == Operation::list ? argument > 2 : argument == 0 || argument > 254))
+                return env.PrintUsage();
+        }
+
+        MagicCap::Link::Reply reply;
+        string error;
+        if (!board->link.request(operation, uint8_t(argument), reply, error)) {
+            cout << error << endl;
+            return;
+        }
+        board->SetFramebufferDirty();
+        if (operation == Operation::list) {
+            cout << "Magic Cap packages: " << reply.names.size() << endl;
+            for (size_t i = 0; i < reply.names.size(); ++i)
+                cout << i + 1 << ' ' << reply.names[i] << endl;
+        } else if (operation == Operation::restore) {
+            cout << "Magic Cap accepted the restore. Check the device for the result." << endl;
+        } else {
+            cout << "Magic Cap " << args[0] << " passed." << endl;
         }
     }
 
@@ -997,6 +1144,14 @@ namespace {
           .usage = "ms-put-in <identity> [protected|writable]",
           .description = "Insert the Memory Stick file in the machine folder.",
           .cmd = CmdMsPutIn},
+         {.name = "magiccap-card",
+          .usage = "magiccap-card insert|package|export <1|2> <file> or eject <1|2>",
+          .description = "Manage the Magic Cap SRAM cards.",
+          .cmd = CmdMagicCapCard},
+         {.name = "magiccap-link",
+          .usage = "magiccap-link connect|disconnect|ping|identity|sync|backup or list <0|1|2> or install|delete|restore <index>",
+          .description = "Send a command to Frond Link on a Magic Cap machine.",
+          .cmd = CmdMagicCapLink},
          {.name = "reset", .description = "Reset Pilot.", .cmd = CmdReset},
          {.name = "reset-no-ext",
           .description = "Reset Pilot w/o loading extensions.",

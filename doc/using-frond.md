@@ -91,6 +91,9 @@ How to run machines in Frond on Linux and Android. This guide covers both and sa
 | Nokia N800 | Maemo 4.1 | 800×480 colour | two SD slots | yes | | yes | Wi-Fi, FM | USB |
 | Nokia N810 | Maemo 4.1 | 800×480 colour | miniSD, 2 GB internal | yes | | yes | Wi-Fi, serial GPS | USB |
 | Nokia N900 | Maemo 5 | 800×480 colour | microSD, 32 GB internal | yes | | yes | Wi-Fi, FM | USB |
+| **Magic Cap, 68k** | | | | | | | | |
+| Sony Magic Link PIC-2000 | Magic Cap | 480×320 grey | PC Card | yes | yes | | built-in modem | Magic Bus serial |
+| Motorola Envoy | Magic Cap | 480×320 grey | PC Card | | | | | Magic Bus serial |
 
 - The ARM devices have two engines. Exact runs the device exactly and Fast is a JIT that runs quicker on a slow computer or phone. New machines start on Fast. Pick one in each machine's [Settings](#settings). The HP 360LX always runs Exact.
 - The 68k devices, from the Pilot 1000 to the m520, the Handsprings, the Danas and the CLIÉ T415, run in their own runner, `frond-68k`, with the Exact engine only. Models with networking use PPP over serial or the dial-up modem, see [68k Palm serial and PPP](#68k-palm-serial-and-ppp).
@@ -102,6 +105,7 @@ How to run machines in Frond on Linux and Android. This guide covers both and sa
 - The SIBO machines use RAM and flash SSD packs and connect to a PC over serial. They have an Exact interpreter and a Fast engine that reuses decoded ROM blocks. See [Psion SIBO](#psion-sibo).
 - The ARM Psions install `.sis` files, back up and restore C: and sync Agenda over PLP. The Revo and Series 5mx families also sync Contacts. The Series 5 and 5mx families and the Osaris take CompactFlash. The Geofox One takes an ATA PC Card or a PC Card modem. See [Psion Revo](#psion-revo), [Series 5mx family](#psion-series-5mx-family) and [Series 5, Osaris and Geofox One](#psion-series-5-oregon-osaris-and-geofox-one).
 - The Series 7, netBook and netPad run EPOC R5. They have colour screens, cards and a serial or infrared PLP link. See [Psion Series 7, netBook and netPad](#psion-series-7-netbook-and-netpad).
+- The PIC-2000 and Envoy run Magic Cap on a 68349 in the Exact engine only. See [Magic Cap](#magic-cap).
 - The Zaurus clamshells run Sharp's Qtopia on Linux. Each takes its own NAND backup. The SL-C3000, SL-C3100 and SL-C3200 also need an internal CF image, which Frond can build. See [Sharp Zaurus setup](#sharp-zaurus-sl-c3000).
 
 What each device has, and what isn't done yet, is in [Availability and limits](#availability-and-limits) and its [Device notes](#device-notes).
@@ -192,7 +196,7 @@ ROM choices for the 68k devices, Zodiac and Psion models
 - The m505, m515 and m520 take their own OS 4.1 ROMs (4 MiB), and none of these four takes another's.
 - The CLIÉ T415 takes the retail T415 ROM, including the 8 MiB dump with two identical copies of its 4 MiB flash. The Sony T400 ROM from POSE also works.
 - The original Visor and Visor Deluxe share the 3.1H ROM. Detection picks Deluxe, so choose Visor yourself for the 2 MiB model. The image sometimes labelled Visor 3.52 belongs to the Platinum. The Neo and Pro share a ROM too. Choose Pro yourself for the 16 MiB model.
-- For the Treo 90, use the raw ROM from the 1.1 updater (4.1H3) if you have it. The 1.0 updater ROM and the POSE ROM also work. Choose the Treo 180g when using a shared 180 ROM with that model. Use the raw ROM image from the updater for the Treo 300.
+- For the Treo 90, use the raw ROM from the 1.1 updater (4.1H3) if you have it. The 1.0 updater ROM and the POSE ROM also work. For the Treo 180 and 180g, use the raw ROM from the Treo 180 Series Updater 1.0, which is for both models, and choose the Treo 180g when using it on that model. The 180g image in the Handspring 3.3H1 POSE ROM pack is damaged and Blazer crashes at launch. Use the raw ROM image from the updater for the Treo 300.
 - Both Danas use the same ROM, so choose AlphaSmart Dana Wireless when you add one, as the ROM itself says Dana.
 - Zodiac 1 (32 MiB) and Zodiac 2 (128 MiB) use the same 1.1 ROM. Choose **Tapwave Zodiac 1** when adding that model. Automatic detection picks the Zodiac 2. For either model, pick Tapwave's `Zodiac_1.1_ROM_Update.zip` (or the `.prc` in it) as the NOR image and Frond takes the ROM out of it. `tools/zodiac-rom.py UPDATE OUT.rom` does the same on its own.
 - The Psion Revo and Revo Plus take an 8 MiB EPOC ROM file and the 618c a 16 MiB one. Frond picks the Revo for an 8 MiB ROM, so choose Psion Revo Plus yourself for that one. A ROM for another Psion is refused with the name of the right device.
@@ -238,7 +242,7 @@ Which file each device takes. The sections below cover the ones that need more.
 | Handspring Visor Platinum, Edge and Prism | one stock ROM dump for the chosen model | none |
 | Handspring Visor Neo and Pro | shared 3.5.2H3.0 ROM dump | none |
 | Handspring Treo 90 | one raw 4.1H ROM, preferably the 1.1 updater ROM | none |
-| Handspring Treo 180 and 180g | stock 3.5.2H4.0 ROM for the chosen model | none |
+| Handspring Treo 180 and 180g | Treo 180 Series Updater 1.0 raw ROM, for both models (3.5.2H4.0) | none |
 | Handspring Treo 270 | stock 3.5.2H5.7 ROM | none |
 | Handspring Treo 300 | raw 4 MiB 3.5.2H6.2 ROM from the updater | none |
 | AlphaSmart Dana and Dana Wireless | one ROM file, 6 MiB | none |
@@ -264,6 +268,8 @@ Which file each device takes. The sections below cover the ones that need more.
 | Psion Series 7 | English EPOC 1.05 (254), build 754 or 756, 12 or 16 MiB | none |
 | Psion netBook | 2 MiB v11 boot flash, `nb_bl_v011.bin` or `netbook.zip` | OS image: UK EPOC 1.05 (450), `OS.IMG` or `nb_450uk.zip`; optional raw CompactFlash image |
 | Psion netPad | 16 MiB German EPOC 1.40 (174) dump, or the English EPOC 1.75 (247) updater or matching flash | none |
+| Sony Magic Link PIC-2000 | 4 MiB ROM, see [Magic Cap](#magic-cap) | none |
+| Motorola Envoy | 4 MiB Envoy 1.0 ROM, see [Magic Cap](#magic-cap) | none |
 | Nokia 770 | | `nand.bin` from the [Maemo 2.2 firmware import](#nokia-770) |
 | Nokia N800 | | `onenand.bin` from the [Diablo firmware import](#nokia-n800-and-n810) |
 | Nokia N810 | | `onenand.bin` from the [Diablo firmware import](#nokia-n800-and-n810) |
@@ -963,7 +969,7 @@ Privacy: pages are fetched by your computer or phone, from its own connection, a
 | | Treo 180 and 180g | Treo 270 | Treo 300 |
 |---|---|---|---|
 | Blazer | 2.0.1 | 2.1.3 | 2.1.4 |
-| Web pages | set up, not tested: no wireless data in Frond yet | GPRS, tested | 1x, tested |
+| Web pages | GSM circuit data, tested, the 180g with the updater ROM | GPRS, tested | 1x, tested |
 
 ### Serial port
 
@@ -1251,8 +1257,8 @@ What each device has, beyond the [Devices](#devices) table. The additional CLIÉ
 | Infrared | yes | yes | yes | yes |
 | Mobile phone (infrared) | Platinum, Edge, Prism, Neo and Pro | yes | yes | yes |
 | Card | Springboard | SD or MMC | | |
-| Network | PPP and supported Springboard modules | PPP | PPP, GPRS tested on 270 | PPP, virtual CDMA 1xRTT |
-| Web pages in Blazer | | | 270 | yes |
+| Network | PPP and supported Springboard modules | PPP | PPP, GSM circuit data on 180 and 180g, GPRS on 270 | PPP, virtual CDMA 1xRTT |
+| Web pages in Blazer | | | yes | yes |
 | Input | Graffiti | QWERTY | QWERTY, Graffiti on 180g | QWERTY |
 
 | | X51v | h4350 | rx1950 | iPAQ 210 | Microsoft Device Emulator | Zaurus | HP 360LX | Psion Revo family | Psion 5mx family | Series 5 | Osaris | Geofox One | Nokia 770 | Nokia N800 | Nokia N810 | Nokia N900 |
@@ -1298,11 +1304,21 @@ The Psion Revo family is the Revo, Revo Plus and 618c. The Psion 5mx family is t
 | Workabout | two SSD slots | buzzer | | LIF dock and expansion connectors |
 | Workabout MX | two SSD slots | buzzer | beaming and printing | LIF dock and expansion connectors, modem with PPP |
 
+| | PIC-2000 | Envoy |
+|---|---|---|
+| Sound and microphone | yes | |
+| Infrared beaming | yes | |
+| Dial-up modem | yes, PPP | |
+| Radio modem | | not offered |
+| Serial | Magic Bus, Frond Link | Magic Bus, Frond Link |
+| Card | PC Card, SRAM | PC Card, SRAM |
+| Sync Manager | Sync, needs the Frond Link package | Sync, needs the Frond Link package |
+
 ### Device notes
 
 #### Handspring Visor and Treo
 
-The Handsprings use the Exact engine. The Treo 90 takes [SD or MMC](#zodiac-and-68k-palm-cards). The Treo 180g has a Graffiti area, and the other Treos have a keyboard strip. On the GSM Treos, call or text **202-555-0102** from the stock apps. Frond’s simulated test line answers the call or sends back a confirmation text. The CDMA Treo 300 can make a simulated outgoing call and run virtual IOTA activation. On the 180, 180g, 270 and 300, **Display → Open lid** or **Close lid** moves the flip lid, and the 270's keyboard lights up with its backlight. Call audio isn't emulated yet. For the Visor's Springboard slot see [Visor Springboard modules](#visor-springboard-modules).
+The Handsprings use the Exact engine. The Treo 90 takes [SD or MMC](#zodiac-and-68k-palm-cards). The Treo 180g has a Graffiti area, and the other Treos have a keyboard strip. On the GSM Treos, call or text **202-555-0102** from the stock apps. Frond’s simulated test line answers the call or sends back a confirmation text. The 180 and 180g make data calls the way a real one did after "Configure your Treo": Frond puts in carrier settings for its network at each reset if they are missing, so the stock **Wireless Internet** service in Prefs > Network and Blazer work as they come. A machine saved before this gets them at its next reset. A service with any phone number you type, for example 555-0100, and Connection **Wireless Modem** works too. On the 180g, use the updater ROM: Blazer crashes on the 3.3H1 pack's 180g image. The CDMA Treo 300 can make a simulated outgoing call and run virtual IOTA activation. On the 180, 180g, 270 and 300, **Display → Open lid** or **Close lid** moves the flip lid, and the 270's keyboard lights up with its backlight. Call audio isn't emulated yet. For the Visor's Springboard slot see [Visor Springboard modules](#visor-springboard-modules).
 
 For 1x data on the Treo 300, hold **Power** for about three seconds to turn wireless on. The phone comes already activated on Frond's virtual Sprint network, so it goes straight back to the Launcher. Open **Prefs → Network**, keep the **Sprint PCS** service and tap **Connect**. It dials `#777` and signs on, and **Disconnect** ends the call. Network apps then reach the internet, and services listening on the host loopback address as `10.0.2.2`. Blazer loads pages through Frond, see [Web pages](#web-pages).
 
@@ -1453,6 +1469,12 @@ Choose the model and its firmware under **Add machine → Psion**. The Series 7 
 - To send a barcode to a netPad scanner app, turn off Cable Remote Link in EPOC and choose **Scan barcode** in Frond.
 - netPad WaveLAN was tested on German 174. In EPOC, use **Ethernet → New → Settings from file** and choose the `Lucent.ETH` preset to get the radio settings. The Fast IR dock stays greyed out. The normal infrared link uses SIR.
 
+### Magic Cap
+
+Import the 4 MiB PIC-2000 or Envoy 1.0 ROM as one firmware file. Envoy pt4 is a comparison build and needs Allow unsupported ROMs. Frond rejects the known damaged PIC-1000, HIX-300 and Envoy mc31-b10 dumps.
+
+Frond Link requires an SDK-built Frond Link guest package, supplied separately. In Applications, insert the package, open Frond Link from the guest Hallway, then connect. Insert a package card to list and install its packages. The PIC-2000 also supports package deletion. Insert an SRAM image in Storage to make a backup. Use the guest Storeroom to restore a backup. Inserted images are mounted copies. Export the card to save its current contents, then suspend the machine before ejecting it. Disconnect Frond Link before routing the Magic Bus serial port to another host program. Sync in the running bar syncs with the assigned Sync Manager profile, and like the other Frond Link controls it needs the package.
+
 ## Troubleshooting
 
 - Gaps in sound on a PipeWire desktop: check that PipeWire's real-time threads get priority. `systemctl status rtkit-daemon` and `ps -eLo pid,tid,cls,rtprio,comm | grep -E 'pipewire|data-loop|frond'` show it.
@@ -1462,3 +1484,4 @@ Choose the model and its firmware under **Add machine → Psion**. The Series 7 
 - A card that stops responding after an eject or sleep during writes: reset the device. The card image is intact.
 - "This machine is open in another Frond": close the other window, or it's still running.
 - Diagnostics and logs for bug reports: the Emulator log (Ctrl+L, or Emulator log in the running menu) has the core's messages.
+

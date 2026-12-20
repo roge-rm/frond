@@ -437,12 +437,13 @@ void EmRegsVZTreo::SaveRadio(T& state) {
     if (!radio) return;
     auto* chunk = state.GetChunk(ChunkType::regsTreoGsm);
     if (!chunk) return;
-    chunk->Put32(2);
+    chunk->Put32(3);
     SaveChunkHelper helper(*chunk);
     helper.DoBool(lidOpen);
     radio->modem.SettingsState(helper, true);
     radio->modem.State(helper);
     radio->credit.Save(helper);
+    radio->modem.CircuitDataState(helper, true);
 }
 
 void EmRegsVZTreo::Save(Savestate<ChunkType>& state) {
@@ -493,14 +494,15 @@ void EmRegsVZTreo::Load(SavestateLoader<ChunkType>& state) {
     if (!radio) return;
     auto* chunk = state.GetChunk(ChunkType::regsTreoGsm);
     const auto version = chunk ? chunk->Get32() : 0;
-    if (version < 1 || version > 2) {
+    if (version < 1 || version > 3) {
         state.NotifyError();
         return;
     }
     LoadChunkHelper helper(*chunk);
     helper.DoBool(lidOpen);
     if (!radio->modem.SettingsState(helper, true) || !radio->modem.State(helper) ||
-        (version >= 2 && !radio->credit.Load(helper)) || chunk->HasError() || !chunk->IsAtEnd()) {
+        (version >= 2 && !radio->credit.Load(helper)) || !radio->modem.CircuitDataState(helper, version >= 3) ||
+        chunk->HasError() || !chunk->IsAtEnd()) {
         state.NotifyError();
         return;
     }
@@ -723,7 +725,7 @@ bool EmRegsVZTreo::SetLidOpen(bool open) {
 }
 
 bool EmRegsVZTreo::PacketDataConnected() const {
-    return cdma && cdma->modem.PacketDataUp();
+    return (cdma && cdma->modem.PacketDataUp()) || (radio && radio->modem.PacketDataConnected());
 }
 
 bool EmRegsVZTreo::CallVoiceActive() const {

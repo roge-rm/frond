@@ -273,6 +273,66 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     };
     appsPanel = new AppsPanel(root);
     appsLayout->addWidget(appsPanel, 1);
+    magicCapApps = new QWidget(root);
+    auto* magicApps = new QVBoxLayout(magicCapApps);
+    magicCapStorage = new QWidget(root);
+    auto* magicStorage = new QVBoxLayout(magicCapStorage);
+    auto magicAction = [this, root](QVBoxLayout* layout, const QString& label, const QString& command,
+                                    std::function<QString()> argument = {}) {
+        auto* action = new QPushButton(label, root);
+        action->setObjectName(command);
+        layout->addWidget(action);
+        connect(action, &QPushButton::clicked, this, [this, command, argument] {
+            const auto value = argument ? argument() : QString();
+            if (!argument || !value.isEmpty()) send(command, value);
+        });
+    };
+    auto choose = [this](const QString& title, const QString& filter) {
+        return [this, title, filter] { return QFileDialog::getOpenFileName(this, title, {}, filter); };
+    };
+    magicAction(magicApps, tr("Insert Frond Link package…"), "magiccap-helper",
+                choose(tr("Choose your Frond Link package"), tr("All files (*)")));
+    magicCapNote = new QLabel(tr("The rest needs the Frond Link package."), root);
+    magicApps->addWidget(magicCapNote);
+    magicAction(magicApps, tr("Connect Frond Link"), "magiccap-connect");
+    magicAction(magicApps, tr("Disconnect Frond Link"), "magiccap-disconnect");
+    magicAction(magicApps, tr("List installed packages"), "magiccap-apps");
+    magicCapInstalled = new QListWidget(magicCapApps);
+    magicApps->addWidget(magicCapInstalled);
+    auto selected = [this](QListWidget* list, bool confirm) {
+        return [this, list, confirm] {
+            if (!list->currentItem()) return QString();
+            if (confirm && QMessageBox::question(this, tr("Delete package"),
+                    tr("Delete %1?").arg(list->currentItem()->text())) != QMessageBox::Yes) return QString();
+            return QString::number(list->currentRow() + 1);
+        };
+    };
+    magicAction(magicApps, tr("Delete selected package"), "magiccap-delete", selected(magicCapInstalled, true));
+    magicAction(magicApps, tr("Insert package card…"), "magiccap-stage",
+                choose(tr("Choose Magic Cap package"), tr("All files (*)")));
+    magicAction(magicApps, tr("List card packages"), "magiccap-card-apps");
+    magicCapCardApps = new QListWidget(magicCapApps);
+    magicApps->addWidget(magicCapCardApps);
+    magicAction(magicApps, tr("Install selected package"), "magiccap-install", selected(magicCapCardApps, false));
+    magicAction(magicStorage, tr("Insert SRAM image…"), "magiccap-backup-card",
+                choose(tr("Choose SRAM card"), tr("Card images (*.img);;All files (*)")));
+    for (int slot : {1, 2}) {
+        magicAction(magicStorage, tr("Export card %1…").arg(slot), QString("magiccap-export-card%1").arg(slot),
+                    [this, slot] {
+            return QFileDialog::getSaveFileName(this, tr("Export card %1").arg(slot), {}, tr("Card images (*.img)"));
+        });
+        magicAction(magicStorage, tr("Eject card %1…").arg(slot), "magiccap-eject", [this, slot] {
+            if (!confirmVerb(this, tr("Eject card %1?").arg(slot),
+                             tr("This discards the mounted copy. Export it first to keep it."), tr("Eject"))) return QString();
+            return QString("%1 discard").arg(slot);
+        });
+    }
+    magicAction(magicStorage, tr("Back up…"), "magiccap-backup", [this] {
+        return QFileDialog::getSaveFileName(this, tr("Save Magic Cap backup"), {}, tr("Card images (*.img)"));
+    });
+    magicAction(magicStorage, tr("List card packages"), "magiccap-card-apps");
+    appsLayout->addWidget(magicCapApps, 1);
+    cardLayout->addWidget(magicCapStorage);
     connect(appsPanel, &AppsPanel::installRequested, this, [this] {
         if (frondFirmware::isZaurus(currentDevice())) {
             installFiles(QFileDialog::getOpenFileNames(this, tr("Queue IPK packages"), {}, tr("Qtopia packages (*.ipk)")));
@@ -1919,6 +1979,9 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         batteryTimer->stop();
         palmHolder->release(); embedded = embedWanted = embedTried = panelWasOpen = fitOffPending = showPending = false;
         appsStale = false; deleteApp = {}; knownDatabases.clear(); appsPanel->setDatabases({});
+        magicCapInstalled->clear();
+        magicCapCardApps->clear();
+        magicCapPackage = magicCapPackageAsked = false;
         if (internalFiles) internalFiles->close();
         internalJob = {}; internalListWanted = false;
         microphoneArmed = false; microphoneState->clear();
@@ -2224,6 +2287,34 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             return;
         }
         if (command == "db-list") { databasesReply(ok, code, message); return; }
+        if (command.startsWith("magiccap-")) {
+            if (command == "magiccap-package") {
+                magicCapPackage = ok && code == "present";
+            } else if (!ok) {
+                failure(message);
+            } else if (command == "magiccap-sync") {
+                notify(tr("Sync complete: %1").arg(message), 10000);
+                if (syncWindow) syncWindow->refresh();
+            } else if (command == "magiccap-apps" || command == "magiccap-card-apps") {
+                auto* list = command == "magiccap-apps" ? magicCapInstalled : magicCapCardApps;
+                list->clear();
+                for (const auto& row : message.split('\n', Qt::SkipEmptyParts))
+                    list->addItem(QString::fromUtf8(QByteArray::fromHex(row.toLatin1())));
+                notify(list->count() == 0 ? tr("No packages.") : QString());
+            } else {
+                if (command == "magiccap-helper") magicCapPackage = true;
+                if (command == "magiccap-eject") magicCapPackageAsked = false;
+                if (command == "magiccap-delete" || command == "magiccap-install" ||
+                    command == "magiccap-helper" || command == "magiccap-eject")
+                    magicCapInstalled->clear();
+                if (command == "magiccap-helper" || command == "magiccap-stage" || command == "magiccap-backup-card" ||
+                    command == "magiccap-eject" || command == "magiccap-backup")
+                    magicCapCardApps->clear();
+                notify(message);
+            }
+            refresh();
+            return;
+        }
         if (command == "psion-files") { psionFilesReply(ok, message); return; }
         // The reply carries the sync's result.
         if (command == "psion-sync") {
@@ -3237,6 +3328,22 @@ void MainWindow::refresh() {
     const bool sisInstall = frondFirmware::psionLink(currentDevice());
     const bool folderInstall = frondFirmware::isMde(currentDevice());
     const bool x51v = int(currentDevice()) == deviceTypeAximX51v;
+    const bool astro = int(runningDevice) == deviceTypeMagicLinkPic2000;
+    const bool magicCap = running && (astro || int(runningDevice) == deviceTypeMotorolaEnvoy);
+    magicCapApps->findChild<QPushButton*>("magiccap-delete")->setVisible(astro);
+    appsPanel->setVisible(!magicCap);
+    magicCapApps->setVisible(magicCap);
+    magicCapStorage->setVisible(magicCap);
+    magicCapApps->setEnabled(enabled);
+    magicCapStorage->setEnabled(enabled);
+    if (magicCap && enabled && !magicCapPackageAsked) { magicCapPackageAsked = true; send("magiccap-package"); }
+    // Everything that talks to Frond Link needs its package, which Frond doesn't ship.
+    for (const char* name : {"magiccap-connect", "magiccap-disconnect", "magiccap-apps", "magiccap-delete",
+                             "magiccap-card-apps", "magiccap-install"})
+        magicCapApps->findChild<QPushButton*>(name)->setEnabled(magicCapPackage);
+    magicCapStorage->findChild<QPushButton*>("magiccap-backup")->setEnabled(magicCapPackage);
+    magicCapStorage->findChild<QPushButton*>("magiccap-card-apps")->setEnabled(magicCapPackage);
+    magicCapNote->setVisible(!magicCapPackage);
     appsPanel->setEnabled(enabled && (guest || traits.cardInstall || zaurus || sisInstall || folderInstall || x51v));
     appsPanel->setInstallOnly(!guest, x51v || (!guest && traits.cardInstall && !h4350));
     appsPanel->setPackageQueue(zaurus);
@@ -3249,10 +3356,10 @@ void MainWindow::refresh() {
     internalHeading->setText(zaurus ? tr("Internal CF") : psion ? tr("C: drive") : tr("Internal"));
     placeInternalGroup(psion);
     const bool hp = frondFirmware::isHp360lx(currentDevice());
-    internalHeading->setVisible(!hp && !ipaq210 &&
+    internalHeading->setVisible(!magicCap && !hp && !ipaq210 &&
                                (!zaurus || frondFirmware::hasZaurusMicrodrive(currentDevice())) && (!psion || sisInstall));
     const bool diablo = n800 || n810;
-    internalButton->setVisible(diablo || runningRules::internalFiles(currentDevice()));
+    internalButton->setVisible(!magicCap && (diablo || runningRules::internalFiles(currentDevice())));
     internalButton->setEnabled(!diablo && enabled && !internalFiles);
     internalButton->setToolTip(diablo ? tr("Use Diablo’s File Manager.") : QString());
     psionBackupButton->setVisible(sisInstall);
@@ -3533,9 +3640,10 @@ void MainWindow::refresh() {
     const bool syncButton = frondDesktopSync::startsFromBar(currentDevice());
     const auto syncLabel = !syncButton ? QString() : protocol == frondDesktopSync::Protocol::hotSync ? tr("HotSync") :
                            protocol == frondDesktopSync::Protocol::activeSync ? tr("ActiveSync") :
-                           protocol == frondDesktopSync::Protocol::psion ? tr("Sync") : QString();
+                           protocol == frondDesktopSync::Protocol::psion || protocol == frondDesktopSync::Protocol::magicCap ? tr("Sync") : QString();
     runningBar->setSyncButton(syncLabel, protocol == frondDesktopSync::Protocol::activeSync ? "activesync" : "hotsync",
-                              syncAvailable && !syncRunning && enabled && !outOfCradle());
+                              syncAvailable && !syncRunning && enabled && !outOfCradle() &&
+                              (protocol != frondDesktopSync::Protocol::magicCap || magicCapPackage));
     if (barFloats()) showOverlayBar(overlayBarShown && (fullScreenOn || runningBar->barShown()));
     else runningBar->setVisible(running && runningBar->barShown());
 }
@@ -5688,6 +5796,7 @@ void MainWindow::showSyncManager() {
     syncWindow->setDeviceKind(protocol == frondDesktopSync::Protocol::hotSync      ? "palm"
                               : protocol == frondDesktopSync::Protocol::activeSync ? "winmo"
                               : protocol == frondDesktopSync::Protocol::psion      ? "psion"
+                              : protocol == frondDesktopSync::Protocol::magicCap   ? "magiccap"
                                                                                    : "");
     syncWindow->show();
     syncWindow->refresh();
@@ -5748,6 +5857,10 @@ void MainWindow::startSync() {
     }
     if (frondDesktopSync::protocol(runningDevice) == frondDesktopSync::Protocol::psion) {
         send("psion-sync");
+        return;
+    }
+    if (frondDesktopSync::protocol(runningDevice) == frondDesktopSync::Protocol::magicCap) {
+        send("magiccap-sync");
         return;
     }
     QString connection;

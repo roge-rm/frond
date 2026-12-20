@@ -261,6 +261,7 @@ SOURCE_CXX_NATIVE =						\
 	native/JornadaSoc.cpp				\
 	native/SdlAudioDriver.cpp			\
 	native/ZodiacRtMidi.cpp				\
+	native/MagicCapLinkSession.cpp \
 	native/Commands.cpp					\
 	native/InputReplay.cpp				\
 	native/WindowId.cpp				\
@@ -273,7 +274,9 @@ SOURCE_CXX_SH3 = ../sh3/sh3_cpu.cpp ../sh3/sh3_mmu.cpp
 SH3_OBJECTS = $(SOURCE_CXX_SH3:../sh3/%.cpp=$(BUILDDIR_NATIVE)/sh3/%.o)
 SOURCE_CXX_V30 = ../v30/v30_blocks.cpp ../v30/v30_cpu.cpp ../v30/v30_execute.cpp ../v30/v30_extended.cpp
 V30_OBJECTS = $(SOURCE_CXX_V30:../v30/%.cpp=$(BUILDDIR_NATIVE)/v30/%.o)
-OBJECTS_EXTRA_NATIVE = $(BUILDDIR_NATIVE)/native/soc_OMAP1710.o $(BUILDDIR_NATIVE)/native/soc_OMAP2420.o $(BUILDDIR_NATIVE)/native/omap2420_display.o $(SH3_OBJECTS) $(V30_OBJECTS) $(COMMON_LIB_DIR)libcommon-net.a $(COMMON_LIB_DIR)libcommon.a
+M68K32_SOURCES = $(wildcard ../m68k32/mc68349_*.cpp ../m68k32/magiccap_*.cpp) ../m68k32/m68k32_cpu.cpp
+M68K32_OBJECTS = $(M68K32_SOURCES:../m68k32/%.cpp=$(BUILDDIR_NATIVE)/m68k32/%.o)
+OBJECTS_EXTRA_NATIVE = $(M68K32_OBJECTS) $(BUILDDIR_NATIVE)/native/soc_OMAP1710.o $(BUILDDIR_NATIVE)/native/soc_OMAP2420.o $(BUILDDIR_NATIVE)/native/omap2420_display.o $(SH3_OBJECTS) $(V30_OBJECTS) $(COMMON_LIB_DIR)libcommon-net.a $(COMMON_LIB_DIR)libcommon.a
 
 # Fast engine: FROND_DYNARMIC_SRC is a patched Dynarmic source tree and FROND_DYNARMIC_LIBS its
 # built static libraries, in link order. Without them the core builds with the interpreter only.
@@ -351,6 +354,7 @@ bin: $(BINARY_NATIVE)
 # bring-up state file from FROND_ZODIAC_STATE. Its object follows main.o for the header dependencies.
 BINARY_ZODIAC_DEVELOPER = cp-uarm-zodiac-developer$(EXE_SUFFIX)
 MAIN_ZODIAC_DEVELOPER = $(BUILDDIR_NATIVE)/native/main-zodiac-developer.o
+$(BUILDDIR_NATIVE)/native/main.o $(MAIN_ZODIAC_DEVELOPER) $(BUILDDIR_NATIVE)/native/Commands.o $(BUILDDIR_NATIVE)/native/MagicCapLinkSession.o: INCLUDE += -I../m68k32
 $(MAIN_ZODIAC_DEVELOPER): native/main.cpp $(BUILDDIR_NATIVE)/native/main.o
 	$(CXX_NATIVE) $(STD_CXX) $(CXXFLAGS_COMMON) $(CXXFLAGS_NATIVE) $(CXXFLAGS_NATIVE_EXTRA) -DFROND_ZODIAC_DEVELOPER $(INCLUDE) $(INCLUDE_EXTRA) -c -o $@ $<
 $(BINARY_ZODIAC_DEVELOPER): $(filter-out $(BUILDDIR_NATIVE)/native/main.o,$(OBJECTS_NATIVE)) $(MAIN_ZODIAC_DEVELOPER)
@@ -396,3 +400,7 @@ JIT_STAMP := $(BUILDDIR_NATIVE)/.jit-$(if $(FROND_DYNARMIC_SRC),on,off)
 $(CPU_OBJECTS) $(BUILDDIR_NATIVE)/uarm/icache.o $(BUILDDIR_NATIVE)/uarm/guest_memory.o: $(JIT_STAMP)
 $(JIT_STAMP):
 	mkdir -p $(BUILDDIR_NATIVE) && rm -f $(BUILDDIR_NATIVE)/.jit-* && touch $@
+
+$(BUILDDIR_NATIVE)/m68k32/%.o: ../m68k32/%.cpp
+	mkdir -p $(dir $@) $(DEPDIR_NATIVE)/m68k32
+	$(CXX_NATIVE) -MT '$$(BUILDDIR_NATIVE)/m68k32/$*.o' -MMD -MP -MF $(DEPDIR_NATIVE)/m68k32/$*.d $(STD_CXX) $(CXXFLAGS_COMMON) $(CXXFLAGS_NATIVE) $(CXXFLAGS_NATIVE_EXTRA) $(INCLUDE) $(INCLUDE_EXTRA) -c -o $@ $<
