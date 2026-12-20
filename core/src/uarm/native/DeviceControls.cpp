@@ -5539,7 +5539,8 @@ const ClamLegend mobilePro900Legends[78]={
 void paintClamKeys(Canvas& canvas, const DeviceControlProfile& profile, int ox, DeviceKeyMask pressed,
                    const ClamLegend* legends, size_t count, const ClamKeyboardLook& look,
                    const SilverKeyLook* second=nullptr, bool (*useSecond)(size_t)=nullptr,
-                   DeviceControlSection section=DeviceControlSection::keyboard) {
+                   DeviceControlSection section=DeviceControlSection::keyboard,
+                   const SilverKeyLook* third=nullptr, bool (*useThird)(size_t)=nullptr) {
     auto text=[&](const char* t,float gx,float gy,float size,float weight,Rgb colour) {
         const float hw=tg50TextWidth(t,size)*0.5f+2;
         canvas.paint(gx-hw,gy-2*size-1,gx+hw,gy+8*size+1,[&](float x,float y) {
@@ -5565,7 +5566,7 @@ void paintClamKeys(Canvas& canvas, const DeviceControlProfile& profile, int ox, 
         canvas.paint(r.x-2,r.y,r.x+r.w+3,r.y+r.h+4,[&](float x,float y) {
             return clamp01(0.5f-deviceRoundedDistance(r,kc,x-0.8f,y-1.8f)/2.2f)*0.55f;
         },[](float,float,Rgb) {return Rgb{6,6,8};});
-        const SilverKeyLook& kl=second && useSecond(i) ? *second : look.key;
+        const SilverKeyLook& kl=third && useThird(i) ? *third : second && useSecond(i) ? *second : look.key;
         paintSilverKey(canvas,r,kc,held,b.icon,1,kl,false);
         const float sink=held ? 0.7f : 0,kx=r.x+r.w*0.5f,ky=r.y+r.h*0.5f+sink,s=std::min(1.f,r.h/33.f);
         // Icons on the short top row fill most of the key's height.
@@ -5821,6 +5822,8 @@ struct CommunicatorLook {
     Rgb hinge;
     // Strip rows: the lid's foot ends at lidFoot and the hinge at hingeBottom, where the deck starts.
     float lidFoot, hingeBottom;
+    // A third key colour where the art's third() picks it, like the 9000's dark function keys.
+    SilverKeyLook third{};
 };
 struct CommunicatorArt {
     const CommunicatorLook* look;
@@ -5828,6 +5831,7 @@ struct CommunicatorArt {
     size_t count;
     bool (*second)(size_t);
     bool closed;
+    bool (*third)(size_t){nullptr};
 };
 // The art for a Communicator style, nullptr for any other.
 const CommunicatorArt* communicatorArt(DeviceControlStyle style);
@@ -5900,7 +5904,8 @@ void paintCommunicatorControls(Canvas& canvas, const DeviceControlProfile& profi
         canvas.paint(0,t1,W,t1+5,[&](float,float y) {return clamp01((t1+5-y)/5)*0.5f;},
                      [](float,float,Rgb) {return Rgb{6,6,8};});
     }
-    paintClamKeys(canvas,profile,0,pressed,art.legends,art.count,look.board,&look.second,art.second);
+    paintClamKeys(canvas,profile,0,pressed,art.legends,art.count,look.board,&look.second,art.second,
+                  DeviceControlSection::keyboard,art.third ? &look.third : nullptr,art.third);
     paintCommunicatorRockers(canvas,profile,pressed,art.closed ? look.second : look.board.key,
                              DeviceControlSection::keyboard);
 }
@@ -6128,9 +6133,143 @@ const CommunicatorLook nokia9110ClosedLook{
     SilverKeyLook{Rgb{14,14,16},Rgb{96,100,106},Rgb{72,76,82},Rgb{4,4,6},Rgb{90,92,94},Rgb{226,228,230},Rgb{186,188,192},
                   1.2f,0.72f,0.08f},
     SilverKeyLook{},Rgb{0,0,0},0,0};
+// Nokia 9000: charcoal body, light grey keys with dark print, dark function keys with white print,
+// blue application keys. Closed: charcoal front, dark grey keys with white print.
+const ClamLegend nokia9000Legends[73]={
+    {"Esc","",CM::label},
+    {"Tel","",CM::label},
+    {"Fax","",CM::label},
+    {"SMS","",CM::label},
+    {"Internet","",CM::label},
+    {"Contacts","",CM::label},
+    {"Notes","",CM::label},
+    {"Calendar","",CM::label},
+    {"System","",CM::label},
+    {"Extras","",CM::label},
+    {"Help","",CM::label},
+    {"Tab","",CM::label},
+    {"1","!"},
+    {"2","\""},
+    {"3","#"},
+    {"4","$"},
+    {"5","%"},
+    {"6","&"},
+    {"7","/"},
+    {"8","("},
+    {"9",")"},
+    {"0","="},
+    {"+","-"},
+    {"","",CM::backspace},
+    {"Caps","",CM::label},
+    {"Q",""},
+    {"W",""},
+    {"E",""},
+    {"R",""},
+    {"T",""},
+    {"Y",""},
+    {"U",""},
+    {"I",""},
+    {"O",""},
+    {"P",""},
+    {"","",CM::enter},
+    {"Shift","",CM::shift},
+    {"A",""},
+    {"S",""},
+    {"D",""},
+    {"F",""},
+    {"G",""},
+    {"H",""},
+    {"J",""},
+    {"K",""},
+    {"L",""},
+    {";",":"},
+    {"Ctrl","",CM::label},
+    {"Z",""},
+    {"X",""},
+    {"C",""},
+    {"V",""},
+    {"B",""},
+    {"N",""},
+    {"M",""},
+    {",","<"},
+    {".",">"},
+    {"Chr","",CM::label,CI::fn},
+    {"'","*"},
+    {"/","?"},
+    {"",""},
+    {"-","_"},
+    {"@",""},
+    {"","",CM::up},
+    {"","",CM::left},
+    {"","",CM::right},
+    {"","",CM::down},
+    {"","",CM::up},
+    {"","",CM::down},
+    {"",""},
+    {"",""},
+    {"",""},
+    {"",""}
+};
+const ClamLegend nokia9000PhoneLegends[20]={
+    {"","",CM::bar,CI::fn},
+    {"","",CM::up},
+    {"","",CM::bar,CI::fn},
+    {"C","",CM::label},
+    {"","",CM::down},
+    {"ABC","",CM::label},
+    {"","",CM::icon,CI::lock,DeviceControlIcon::phone},
+    {"","",CM::icon,CI::alt,DeviceControlIcon::phoneEnd},
+    {"1","",CM::digit},
+    {"2","abc",CM::digit},
+    {"3","def",CM::digit},
+    {"4","ghi",CM::digit},
+    {"5","jkl",CM::digit},
+    {"6","mno",CM::digit},
+    {"7","pqrs",CM::digit},
+    {"8","tuv",CM::digit},
+    {"9","wxyz",CM::digit},
+    {"*","+",CM::digit},
+    {"0","",CM::digit},
+    {"#","",CM::digit}
+};
+const CommunicatorLook nokia9000Look{
+    ClamKeyboardLook{Rgb{72,72,74},Rgb{68,68,70},Rgb{68,68,70},
+        SilverKeyLook{Rgb{22,22,24},Rgb{176,178,180},Rgb{150,152,156},Rgb{6,6,8},Rgb{96,96,98},Rgb{30,32,36},Rgb{28,30,34},
+                      0.9f,0.72f,0.04f},
+        Rgb{90,160,220},Rgb{90,160,220},Rgb{90,160,220}},
+    SilverKeyLook{Rgb{18,18,22},Rgb{52,92,160},Rgb{36,68,128},Rgb{6,6,8},Rgb{96,96,98},Rgb{232,236,244},Rgb{196,200,210},
+                  0.9f,0.72f,0.06f},
+    SilverKeyLook{Rgb{14,14,16},Rgb{50,52,54},Rgb{32,33,35},Rgb{6,6,8},Rgb{96,96,98},Rgb{220,222,224},Rgb{180,182,186},
+                  0.9f,0.72f,0.1f},
+    Rgb{66,66,68},8,22,
+    SilverKeyLook{Rgb{14,14,16},Rgb{58,60,62},Rgb{38,40,42},Rgb{6,6,8},Rgb{96,96,98},Rgb{226,228,230},Rgb{186,188,192},
+                  0.9f,0.72f,0.06f}};
+const CommunicatorLook nokia9000ClosedLook{
+    ClamKeyboardLook{Rgb{60,60,62},Rgb{60,60,62},Rgb{60,60,62},
+        SilverKeyLook{Rgb{16,16,18},Rgb{84,86,88},Rgb{62,64,66},Rgb{4,4,6},Rgb{90,90,92},Rgb{226,228,230},Rgb{184,186,190},
+                      1.0f,0.72f,0.06f},
+        Rgb{80,190,226},Rgb{60,180,120},Rgb{214,56,48}},
+    SilverKeyLook{Rgb{14,14,16},Rgb{84,86,90},Rgb{60,62,66},Rgb{4,4,6},Rgb{90,90,92},Rgb{226,228,230},Rgb{184,186,190},
+                  1.0f,0.72f,0.06f},
+    SilverKeyLook{},Rgb{0,0,0},0,0};
+// The 9000's dark function keys: Esc, Help, Tab, Backspace, Caps, Enter, Shift, Ctrl, Chr.
+bool nokia9000Function(size_t i) {
+    for(size_t f:{0,10,11,23,24,35,36,47,57})if(i==f)return true;
+    return false;
+}
 // Each Communicator's look and legends go above here.
 const CommunicatorArt* communicatorArt(DeviceControlStyle style) {
     switch(style) {
+        case DeviceControlStyle::nokia9000: {
+            static const CommunicatorArt art{&nokia9000Look,nokia9000Legends,std::size(nokia9000Legends),
+                                             [](size_t i) {return i>=1 && i<10;},false,nokia9000Function};
+            return &art;
+        }
+        case DeviceControlStyle::nokia9000Closed: {
+            static const CommunicatorArt art{&nokia9000ClosedLook,nokia9000PhoneLegends,std::size(nokia9000PhoneLegends),
+                                             nokia9210Cluster,true};
+            return &art;
+        }
         case DeviceControlStyle::nokia9110: {
             static const CommunicatorArt art{&nokia9110Look,nokia9110Legends,std::size(nokia9110Legends),
                                              [](size_t i) {return i>=1 && i<9;},false};
