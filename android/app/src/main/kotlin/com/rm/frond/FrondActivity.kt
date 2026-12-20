@@ -493,6 +493,8 @@ open class FrondActivity : SDLActivity() {
             if (connector.isNotEmpty()) arguments += listOf("--workabout-serial", connector)
             if (machineSettings.workaboutNicd) arguments += "--workabout-nicd"
         }
+        if (device.siena && machineSettings.sienaLanguage.isNotEmpty())
+            arguments += listOf("--siena-language", machineSettings.sienaLanguage)
         if (device.zaurusHasInternalCf && machineFolder != null) {
             arguments += listOf("--microdrive", File(machineFolder, ZaurusImages.CF).path, "--microdrive-writable")
         }
@@ -1348,7 +1350,9 @@ open class FrondActivity : SDLActivity() {
 
     // Sends the machine's saved Speed to the core, which changes it at once.
     fun applySpeed() {
-        val wanted = CpuSpeed.forCore((Sessions.forPath(this, sessionPath)?.settings ?: return).speed, launchDevice().runs68k).arg
+        val device = launchDevice()
+        val saved = Sessions.forPath(this, sessionPath)?.settings ?: return
+        val wanted = CpuSpeed.forCore(saved.forDevice(device).speed, device.runs68k).arg
         Thread({
             val reply = link.request("speed", wanted, timeoutSeconds = 10)
             if (!reply.ok) Log.w(TAG, "speed: ${reply.code} ${reply.message}")

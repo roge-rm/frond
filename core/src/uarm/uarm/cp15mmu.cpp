@@ -287,7 +287,9 @@ static bool sa1100RegXfer(ArmCP15MMU* cp15, bool read, uint8_t reg, uint8_t crn,
         return true;
     }
     if (!privileged) return false;
-    if (crm == 0 && op2 == 0) {
+    // StrongARM firmware can use the register number in CRm for these transfers.
+    const bool registerAlias = crm == crn && (crn == 1 || crn == 2 || crn == 3 || crn == 5 || crn == 6);
+    if (op2 == 0 && (crm == 0 || registerAlias)) {
         switch (crn) {
             case 0:
                 if (!read) return false;
@@ -341,8 +343,15 @@ static bool sa1100RegXfer(ArmCP15MMU* cp15, bool read, uint8_t reg, uint8_t crn,
                 return true;
         }
     }
+    // The stock resume routine restores the breakpoint registers. No debugger is attached.
+    if (crn == 14 && op2 == 0 && (crm <= 3 || crm == 8)) {
+        if (read) cpuSetReg(cpu, reg, 0);
+        return true;
+    }
     if (read) return false;
     if (crn == 7) {
+        // The SA-1100 Jornada resume code uses c15 for the combined flush.
+        if (crm == 15 && (cp15->cpuid & 0xfff0) == 0xa110) crm = 7;
         if (op2 == 0 && (crm == 5 || crm == 6 || crm == 7)) {
             if (crm != 5) cp15->dataCache.invalidate();
             if (crm != 6) icacheInvalGuest(cp15->ic);

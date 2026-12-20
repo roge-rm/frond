@@ -120,6 +120,17 @@ SOURCE_CXX =		 					\
 	uarm/p900_machine.cpp \
 	uarm/windermere_machine.cpp			\
 	uarm/soc_SA11x0.cpp		\
+	uarm/sa1110_dma.cpp		\
+	uarm/sa1110_icp.cpp		\
+	uarm/sa1110_memory.cpp		\
+	uarm/sa1110_usb_port.cpp		\
+	uarm/sa1110_udc.cpp		\
+	uarm/sa1110_wince_machine.cpp		\
+	uarm/s1d13506.cpp		\
+	uarm/sa1111.cpp		\
+	uarm/jornada_link.cpp			\
+	uarm/jornada820_board.cpp		\
+	uarm/jornada720_board.cpp		\
 	uarm/sa11x0_lcd.cpp		\
 	uarm/netpad_ac97.cpp		\
 	uarm/netpad_fpga.cpp		\
@@ -254,6 +265,7 @@ SOURCE_CXX_NATIVE =						\
 	native/DeviceControls.cpp			\
 	native/SdlRenderer.cpp				\
 	native/SdlEventHandler.cpp			\
+	native/JornadaSoc.cpp				\
 	native/SdlAudioDriver.cpp			\
 	native/ZodiacRtMidi.cpp				\
 	native/MagicCapLinkSession.cpp \

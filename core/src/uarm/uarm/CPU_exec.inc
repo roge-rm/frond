@@ -249,6 +249,9 @@ static void execFn_peephole_ADC_memcpy(struct ArmCpu *cpu, uint32_t instr) {
 
 template <int memorySystemKind, bool wasT>
 static void execFn_invalid(struct ArmCpu *cpu, uint32_t instr) {
+    // StrongARM falls through unallocated NV words, including CE's abort handler literals.
+    if constexpr (!wasT)
+        if (cpu->model == ArmCpuModel::sa1100 && (instr >> 28) == 15) return;
     ++cpu->undefinedCount;
     cpu->undefinedPc = cpu->curInstrPC;
     cpu->undefinedInstr = instr;
@@ -264,6 +267,14 @@ static void execFn_invalid(struct ArmCpu *cpu, uint32_t instr) {
 
     cpuPrvException<memorySystemKind>(cpu, cpu->vectorBase + ARM_VECTOR_OFFT_UND, cpu->curInstrPC + (wasT ? 2 : 4),
                     ARM_SR_MODE_UND | ARM_SR_I);
+}
+
+template <int memorySystemKind, bool wasT>
+static void execFn_invalidMedia(struct ArmCpu* cpu, uint32_t instr) {
+    // StrongARM treats this space as undefined only when the ARM condition passes.
+    if (cpu->model == ArmCpuModel::sa1100 && (instr >> 28) != 15 && cpuPrvConditionFails(cpu, instr))
+        return;
+    execFn_invalid<memorySystemKind, wasT>(cpu, instr);
 }
 
 template <int memorySystemKind, bool wasT, bool align2>
@@ -1200,7 +1211,7 @@ static Arm920DataCache::Line* cpuPrvSa1100MultipleLine(ArmCpu* cpu, uint32_t add
     auto& line = cache->lines[segment][cache->recent[segment][0] & 63];
     if (!line.valid || line.va != (mva & ~31u)) return nullptr;
     if constexpr (!load) {
-        if (cache->check || !cpuPrvSa1100DirectRamLine(cpu, line.pa)) return nullptr;
+        if (!cpuPrvSa1100WritableLine(cpu, cache, line.pa)) return nullptr;
         // Code and page-table watches use the live translation, not the retained cache tag.
         const auto translation = mmuTranslateCached<true, true>(cpu->memorySystem.mmu, mva, cpu->privileged);
         const uint32_t pa = MMU_TRANSLATE_RESULT_PA(translation);
@@ -1494,8 +1505,8 @@ static void execFn_memop_load_store_multi(struct ArmCpu *cpu, uint32_t instr) {
     }
 
     if constexpr (armKindIsArm920(memorySystemKind) && !wasT && !sBit) {
-        if (cpu->model == ArmCpuModel::sa1100 && cpuPrvJitBlocks(cpu) && !cpu->nativeCallDepth && !(ea & 3) &&
-            (regsList & (regsList - 1))) {
+        if (cpu->model == ArmCpuModel::sa1100 && (cpuPrvJitBlocks(cpu) || cpu->sa1100ExactBlocks) &&
+            !cpu->nativeCallDepth && !(ea & 3) && (regsList & (regsList - 1))) {
             const uint32_t finalBase = up ? origBaseRegVal + 4 * uint32_t(__builtin_popcount(regsList)) : bottom;
             cpuPrvSa1100Multiple<isLoad>(cpu, regsList, ea + (before ? 4 : 0), reg, origBaseRegVal, finalBase,
                                         mode & ARM_MODE_4_WBK);
@@ -2097,7 +2108,7 @@ static ExecFn ATTR_EMCC_NOINLINE cpuPrvDecoderArm(uint32_t instr) {
         case 6:
         case 7:                        // load/store reg offset
             if (instr & 0x00000010UL)  // media and undefined instrs
-                return PREFIX_EXEC_FN(execFn_invalid<memorySystemKind, wasT>);
+                return PREFIX_EXEC_FN(execFn_invalidMedia<memorySystemKind, wasT>);
 
         load_store_mode_2: {
             const uint_fast8_t mode = cpuPrvArmAdrModeDecode_2(instr);
@@ -3650,8 +3661,10 @@ ATTR_EMCC_NOINLINE static uint32_t cpuCycleLine(struct ArmCpu *cpu, uint32_t cyc
         const uint32_t mva = cpuPrvXscaleMva(cpu, pc);
         const struct icacheline *line = ic->cache + calculateIndex(mva);
         uint32_t offset = calculateLineIndex(mva);
-        uint32_t cached = line->decoded[offset >> 1];
-        if (unlikely(alwaysFetch || (pc & (size - 1)) || line->revision != ic->revision ||
+        // StrongARM Exact keeps decoded instructions on the live hardware cache line.
+        const bool hardwareCacheOnly = strongArm && cpu->sa1100ExactBlocks;
+        uint32_t cached = hardwareCacheOnly ? 0 : line->decoded[offset >> 1];
+        if (unlikely(alwaysFetch || hardwareCacheOnly || (pc & (size - 1)) || line->revision != ic->revision ||
                      line->tag != calculateTag(mva) || (cached & DECODED_BITS) != kind ||
                      line->fetchKey != icacheFetchKey(ic, cpu->privileged))) {
             uint32_t instr = 0, decoded = 0;
@@ -3998,7 +4011,8 @@ static FORCE_INLINE uint32_t cpuPrvCycleBody(struct ArmCpu *cpu, uint32_t cycles
         }
         if constexpr (armKindIsArm920(memorySystemKind)) {
             if (cpu->model == ArmCpuModel::sa1100) {
-                if (cpuPrvJitBlocks(cpu)) return cpuCycleLine<memorySystemKind, 4, false, true, true>(cpu, cycles);
+                if (cpuPrvJitBlocks(cpu) || cpu->sa1100ExactBlocks)
+                    return cpuCycleLine<memorySystemKind, 4, false, true, true>(cpu, cycles);
                 return cpuCycleLine<memorySystemKind, 4, false, true>(cpu, cycles);
             }
         }

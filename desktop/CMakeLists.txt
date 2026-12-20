@@ -47,6 +47,8 @@ target_include_directories(frond-zaurus-nand PUBLIC ${FROND_PREPARED_SOURCE}/src
 add_library(frond-palm-db STATIC ${FROND_PREPARED_SOURCE}/src/common/sync/PalmDb.cpp)
 add_library(frond-card-files STATIC ${FROND_PREPARED_SOURCE}/src/common/clie_hhe_import.cpp ${FROND_PREPARED_SOURCE}/src/common/device_emulator_firmware.cpp
   ${FROND_PREPARED_SOURCE}/src/common/x51v_image.cpp
+  ${FROND_PREPARED_SOURCE}/src/common/jornada720_image.cpp
+  ${FROND_PREPARED_SOURCE}/src/common/jornada820_image.cpp
   ${FROND_PREPARED_SOURCE}/src/common/magiccap_image.cpp
   ${FROND_PREPARED_SOURCE}/src/common/p900_image.cpp CardFiles.cpp
   ${FROND_PREPARED_SOURCE}/src/common/zip/miniz.c ${FROND_PREPARED_SOURCE}/src/common/zip/zip.c

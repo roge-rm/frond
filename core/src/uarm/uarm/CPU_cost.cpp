@@ -1029,6 +1029,10 @@ void cpuSa1100EnableZeroBankBurst(ArmCpu* cpu) {
     if (cpu->model == ArmCpuModel::sa1100) cpu->arm920DataCache->sa1100BurstZeroBank = true;
 }
 
+void cpuSa1100EnableExactBlocks(ArmCpu* cpu) {
+    if (cpu->model == ArmCpuModel::sa1100) cpu->sa1100ExactBlocks = true;
+}
+
 void cpuSa1100SetReadBufferActive(ArmCpu* cpu, bool active) {
     cpu->sa1100ReadBufferActive = active;
 }

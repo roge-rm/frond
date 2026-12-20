@@ -69,12 +69,16 @@ void Sa11x0::reset(Reset cause, uint32_t seconds) {
         std::fill(std::begin(memory), std::end(memory), 0);
     }
     std::fill(std::begin(usb), std::end(usb), 0);
+    if (liveDmaUsb) udc = {};
     for (auto& channel : dma) std::fill(std::begin(channel), std::end(channel), 0);
     for (auto& uart : uarts) uart = {};
     std::fill(std::begin(serialHostLeft), std::end(serialHostLeft), 0);
     std::fill(std::begin(gpClock), std::end(gpClock), 0);
     std::fill(std::begin(hssp), std::end(hssp), 0);
     std::fill(std::begin(mcp), std::end(mcp), 0);
+    mcpCommand = 0;
+    mcpLeft = 0;
+    mcpAudio = {};
     hsspControl = mcpControl = sspControl[0] = sspControl[1] = sspStatus = 0;
     sspTx.clear();
     sspRx.clear();
@@ -100,7 +104,9 @@ uint32_t Sa11x0::pending() const {
     const bool ssp = (sspControl[0] & 0x80) &&
                      (((sspControl[1] & 1) && sspRx.size() >= 4) ||
                       ((sspControl[1] & 2) && sspTx.size() <= 4) || sspStatus);
-    return gpio | rtc | (osStatus << 26) | serial | (ssp ? 1u << 19 : 0) |
+    const uint32_t usbIrq = liveDmaUsb && udc.interrupt() ? 1u << 13 : 0;
+    const uint32_t audioIrq = mcpAudioTransfer && mcpAudio.interrupt(mcp[0]) ? 1u << 18 : 0;
+    return gpio | rtc | (osStatus << 26) | serial | dmaInterrupts() | usbIrq | audioIrq | (ssp ? 1u << 19 : 0) |
            (lcd.interrupt() ? 1u << 12 : 0);
 }
 
@@ -196,8 +202,30 @@ bool Sa11x0::advance(uint64_t ns) {
     const bool timerChanged = advanceOst(ns);
     const uint32_t oldLcd = lcd.status;
     if (lcd.frameLeft) lcd.advance(ns, cpuHz());
+    uint64_t audioNs = ns;
+    bool audioChanged = false;
+    if (mcpLeft) {
+        if (ns >= mcpLeft) {
+            if (mcpAudioTransfer) audioChanged = mcpAudio.advance(mcpLeft, mcpAudioTransfer);
+            audioNs -= mcpLeft;
+            mcpLeft = 0;
+            const bool write = mcpCommand & 0x10000;
+            const unsigned reg = (mcpCommand >> 17) & 15;
+            mcp[4] = (reg << 17) | mcpCodec(reg, write, mcpCommand & 0xffff);
+            mcp[6] |= write ? 0x1000 : 0x2000;
+            if (mcpAudioTransfer && write && reg == 8) {
+                // The MCP and codec start their sampling counters together at this write.
+                mcpAudio.directions(mcpCommand & 0x8000, mcpCommand & 0x4000);
+                audioChanged = true;
+            }
+        } else {
+            mcpLeft -= ns;
+        }
+    }
+    if (mcpAudioTransfer) audioChanged |= mcpAudio.advance(audioNs, mcpAudioTransfer);
     const bool serialChanged = advanceSerial(ns);
-    return rtcChanged || timerChanged || serialChanged || oldLcd != lcd.status;
+    const bool dmaChanged = serviceDma();
+    return rtcChanged || timerChanged || serialChanged || dmaChanged || audioChanged || oldLcd != lcd.status;
 }
 
 uint64_t Sa11x0::nsToEvent() const {
@@ -219,6 +247,8 @@ uint64_t Sa11x0::nsToEvent() const {
                 next = std::min(next, nsUntil(distance(osCount, osMatch[n]), ostHz, osRemainder));
     }
     if (lcd.frameLeft) next = std::min(next, lcd.frameLeft);
+    if (mcpLeft) next = std::min(next, mcpLeft);
+    if (mcpAudioTransfer) next = std::min(next, mcpAudio.nsToEvent());
     return std::min(next, serialEvent());
 }
 
@@ -252,7 +282,7 @@ bool Sa11x0::accessTimers(uint32_t address, bool write, uint32_t& value) {
 bool Sa11x0::accessSystem(uint32_t address, bool write, uint32_t& value) {
     switch (address) {
         case 0x90020000:
-            if (!write) return false;
+            if (!write) { value = sleep ? 1 : 0; return true; }
             if (value & 1) { sleep = true; pmStatus |= 1; }
             return true;
         case 0x90020004: return statusReg(write, value, pmStatus);
@@ -297,9 +327,14 @@ bool Sa11x0::accessSystem(uint32_t address, bool write, uint32_t& value) {
         case 0x90060004: return reg(write, value, ppLevel, ppDirection);
         case 0x90060008: return reg(write, value, ppAssign);
         case 0x9006000c: return reg(write, value, ppSleep, 0x3fffff);
-        case 0x90060010: return readOnly(write, value, peripheralPins());
+        case 0x90060010:
+            if (!write) value = peripheralPins();
+            return true; // PPFR flags are read-only.
         case 0x90060028: return reg(write, value, hsspControl);
-        case 0x90060030: return reg(write, value, mcpControl);
+        case 0x90060030:
+            reg(write, value, mcpControl);
+            if (write && mcpAudioTransfer) mcpAudio.updateClock(mcp[0], mcpControl);
+            return true;
         default: return false;
     }
 }
@@ -307,6 +342,12 @@ bool Sa11x0::accessSystem(uint32_t address, bool write, uint32_t& value) {
 bool Sa11x0::access(uint32_t address, unsigned width, bool write, uint32_t& value) {
     // SSP registers and UART data registers also accept accesses to their low byte or halfword.
     if (address & 3) return false;
+    if (liveDmaUsb && address >= 0x80000000 && address <= 0x80000030) {
+        const uint32_t offset = address - 0x80000000;
+        const bool narrow = offset == 0x1c || offset == 0x28 || (offset == 0x20 && !write);
+        if (width != 4 && !((width == 1 || width == 2) && narrow)) return false;
+        return udc.access(offset, write, value);
+    }
     if (width != 4) {
         const bool narrow = address == 0x80010014 || address == 0x80030014 || address == 0x80050014 ||
                             address == 0x80070060 || address == 0x80070064 ||
@@ -330,6 +371,8 @@ bool Sa11x0::access(uint32_t address, unsigned width, bool write, uint32_t& valu
     if (address >= 0xb0000000 && address < 0xb00000c0) {
         auto& channel = dma[(address - 0xb0000000) >> 5];
         const unsigned n = (address >> 2) & 7;
+        if (dmaChannelLive(channel) || (n == 0 && write && dmaRequestLive((value >> 4) & 15)))
+            return Sa1110Dma::access(channel, n, write, value);
         if (n == 1 || n == 2) {
             if (!write) return false;
             if (n == 1) channel[3] |= value & 0x7f;
