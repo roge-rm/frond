@@ -396,7 +396,7 @@ fun MachineSettingsScreen(model: HomeModel) {
                         if (it) "NiCd pack" else "AA alkaline cells"
                     }) { model.changeMachineSettings(draft.settings.copy(workaboutNicd = it)) }
                 }
-                if (draft.device.siena) {
+                if (!editing && draft.device.siena) {
                     val languages = mapOf("" to "English (UK)", "us" to "English (US)", "swedish" to "Swedish", "spanish" to "Spanish")
                     Choice("Language", draft.settings.sienaLanguage, languages.keys.toList(), languages::getValue) {
                         model.changeMachineSettings(draft.settings.copy(sienaLanguage = it))

@@ -1914,7 +1914,7 @@ void MachineSettings::setDevice(Device device) {
     updateMdeStorage();
     const bool osarisSetup = newMachine && int(device) == deviceTypeOregonOsaris;
     workaboutSettings->setVisible(deviceTypeIsWorkabout5(int(device)));
-    sienaSettings->setVisible(int(device) == deviceTypePsionSiena);
+    sienaSettings->setVisible(newMachine && int(device) == deviceTypePsionSiena);
     const int laser = workaboutSerial->findData("laser");
     const bool originalWorkabout = int(device) == deviceTypePsionWorkabout;
     const bool lockedLaser = originalWorkabout && !newMachine && originalPreferences.workaboutSerial == "laser";
