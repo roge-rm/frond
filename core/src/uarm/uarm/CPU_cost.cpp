@@ -1443,8 +1443,9 @@ uint32_t cpuSa1100JitIssueScale(const ArmCpu* cpu) {
 
 void cpuSa1100SetClockSwitch(ArmCpu* cpu, bool enabled) {
 #ifdef FROND_DYNARMIC
-    // Late charges' code counts full rate ticks, which each run scales (cpuArm920RunJit).
-    if (cpu->jit && !cpu->saLate && cpu->sa1100ClockSwitch != enabled) jitClear(cpu->jit);
+    // Late charges' code counts full rate ticks, which each run scales (cpuArm920RunJit), but still clears: without
+    // it the netBook boot hangs at about 3.6 s in some runs with background compiles (cause not found yet).
+    if (cpu->jit && cpu->sa1100ClockSwitch != enabled) jitClear(cpu->jit);
 #endif
     cpu->sa1100ClockSwitch = enabled;
     if (enabled) cpu->sa1100FullClock = true;
