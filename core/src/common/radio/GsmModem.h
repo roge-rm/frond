@@ -108,6 +108,18 @@ public:
         return true;
     }
 
+    // A Wavecom circuit data call being set up (Treo GSM chunk version 3); older saves have none.
+    template <typename Helper>
+    bool CircuitDataState(Helper& helper, bool present) {
+        if (!present) {
+            circuitConnectAt = 0;
+            circuitChannel = 0;
+            return true;
+        }
+        helper.Do64(circuitConnectAt).Do32(circuitChannel);
+        return circuitChannel < channelCount && (!circuitConnectAt || !dataChannel);
+    }
+
     void RestoreLinks();
     void BeforeReset();
     void BeginIoCheckpoint() { ++ioCheckpoints; }
@@ -221,6 +233,11 @@ private:
     uint64_t nextPeerPoll = 0, nextMessagePoll = 0;
     uint64_t nextRing = 0;
     uint64_t callDeadline = 0;
+    // A GSM data call takes a few seconds to set up; the Modem Manager also flushes its input
+    // right after the dial line, so an instant CONNECT would be lost.
+    static constexpr uint64_t circuitCallSetup = 3'000'000'000;
+    uint64_t circuitConnectAt = 0;
+    unsigned circuitChannel = 0;
     unsigned pcmMode = 0;
     // +CMUT, not saved: a call doesn't outlive a session load.
     bool muted = false;

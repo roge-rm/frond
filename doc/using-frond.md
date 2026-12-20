@@ -944,7 +944,7 @@ Privacy: pages are fetched by your computer or phone, from its own connection, a
 | | Treo 180 and 180g | Treo 270 | Treo 300 |
 |---|---|---|---|
 | Blazer | 2.0.1 | 2.1.3 | 2.1.4 |
-| Web pages | set up, not tested: no wireless data in Frond yet | GPRS, tested | 1x, tested |
+| Web pages | GSM circuit data, tested | GPRS, tested | 1x, tested |
 
 ### Serial port
 
@@ -1232,8 +1232,8 @@ What each device has, beyond the [Devices](#devices) table. The additional CLIÉ
 | Infrared | yes | yes | yes | yes |
 | Mobile phone (infrared) | Platinum, Edge, Prism, Neo and Pro | yes | yes | yes |
 | Card | Springboard | SD or MMC | | |
-| Network | PPP and supported Springboard modules | PPP | PPP, GPRS tested on 270 | PPP, virtual CDMA 1xRTT |
-| Web pages in Blazer | | | 270 | yes |
+| Network | PPP and supported Springboard modules | PPP | PPP, GSM circuit data on 180 and 180g, GPRS on 270 | PPP, virtual CDMA 1xRTT |
+| Web pages in Blazer | | | yes | yes |
 | Input | Graffiti | QWERTY | QWERTY, Graffiti on 180g | QWERTY |
 
 | | X51v | h4350 | rx1950 | iPAQ 210 | Microsoft Device Emulator | Zaurus | HP 360LX | Psion Revo family | Psion 5mx family | Series 5 | Osaris | Geofox One | Nokia 770 | Nokia N800 | Nokia N810 | Nokia N900 |
@@ -1277,7 +1277,7 @@ The Psion Revo family is the Revo, Revo Plus and 618c. The Psion 5mx family is t
 
 #### Handspring Visor and Treo
 
-The Handsprings use the Exact engine. The Treo 90 takes [SD or MMC](#zodiac-and-68k-palm-cards). The Treo 180g has a Graffiti area, and the other Treos have a keyboard strip. On the GSM Treos, call or text **202-555-0102** from the stock apps. Frond’s simulated test line answers the call or sends back a confirmation text. The CDMA Treo 300 can make a simulated outgoing call and run virtual IOTA activation. On the 180, 180g, 270 and 300, **Display → Open lid** or **Close lid** moves the flip lid, and the 270's keyboard lights up with its backlight. Call audio isn't emulated yet. For the Visor's Springboard slot see [Visor Springboard modules](#visor-springboard-modules).
+The Handsprings use the Exact engine. The Treo 90 takes [SD or MMC](#zodiac-and-68k-palm-cards). The Treo 180g has a Graffiti area, and the other Treos have a keyboard strip. On the GSM Treos, call or text **202-555-0102** from the stock apps. Frond’s simulated test line answers the call or sends back a confirmation text. The 180 and 180g make data calls the way a real one did after "Configure your Treo": Frond puts in carrier settings for its network at each reset if they are missing, so the stock **Wireless Internet** service in Prefs > Network and Blazer work as they come. A machine saved before this gets them at its next reset. A service with any phone number you type, for example 555-0100, and Connection **Wireless Modem** works too. The CDMA Treo 300 can make a simulated outgoing call and run virtual IOTA activation. On the 180, 180g, 270 and 300, **Display → Open lid** or **Close lid** moves the flip lid, and the 270's keyboard lights up with its backlight. Call audio isn't emulated yet. For the Visor's Springboard slot see [Visor Springboard modules](#visor-springboard-modules).
 
 For 1x data on the Treo 300, hold **Power** for about three seconds to turn wireless on. The phone comes already activated on Frond's virtual Sprint network, so it goes straight back to the Launcher. Open **Prefs → Network**, keep the **Sprint PCS** service and tap **Connect**. It dials `#777` and signs on, and **Disconnect** ends the call. Network apps then reach the internet, and services listening on the host loopback address as `10.0.2.2`. Blazer loads pages through Frond, see [Web pages](#web-pages).
 

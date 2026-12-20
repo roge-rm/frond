@@ -889,6 +889,10 @@ optional<KeyId> keyNamed(const string& name, bool treoKeyboard) {
         const auto index = string_view(treoCharacters, sizeof(treoCharacters) - 1).find(name.back());
         if (index != string_view::npos) return treoKey(int(index));
     }
+    // The keys between the letters: Option and Shift pick the next key's legend, 0 is its own key.
+    if (treoKeyboard && name == "treo.option") return treoKey(20);
+    if (treoKeyboard && name == "treo.shift") return treoKey(30);
+    if (treoKeyboard && name == "treo.0") return treoKey(31);
     static const pair<const char*, KeyId> names[] = {
         {"hard1", keyIdHard1}, {"hard2", keyIdHard2}, {"hard3", keyIdHard3}, {"hard4", keyIdHard4},
         {"up", keyIdUp},       {"down", keyIdDown},   {"power", keyIdPower},

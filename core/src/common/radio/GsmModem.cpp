@@ -23,6 +23,16 @@ static unsigned Number(std::string_view text) {
     return result.ec == std::errc{} && result.ptr == end ? number : 0;
 }
 
+// A Wavecom circuit-switched data dial: D, T or P, then a dial string with no ';' (a voice call).
+static bool CircuitDataDial(std::string_view command) {
+    if (command.size() < 2 || command.front() != 'D' || command.back() == ';') return false;
+    command.remove_prefix(1);
+    if (command.front() == 'T' || command.front() == 'P') command.remove_prefix(1);
+    // Other characters are ignored, as V.250 says; the Treo 180's carrier numbers end in one.
+    if (command.empty() || command.front() == '>' || StartsWith(command, "*99")) return false;
+    return command.find_first_of("0123456789") != command.npos;
+}
+
 static bool MatchesNumber(std::string_view dial, std::string_view number) {
     return dial == number || dial == number.substr(1) || dial == number.substr(2);
 }
@@ -46,6 +56,7 @@ void GsmModem::SetPower(bool enabled, uint64_t now) {
     readyAt = enabled && (protocol == Protocol::broadcom || protocol == Protocol::wavecom)
                   ? now + 1'000'000'000 : 0;
     startup = Startup::None;
+    circuitConnectAt = 0;
     if (trace) std::fprintf(stderr, "%s GSM power %u\n", protocol == Protocol::deviceEmulator ? "Device Emulator" :
                             protocol == Protocol::tiPmux ? "Tungsten W" : "Treo", enabled);
     HangUp();
@@ -176,10 +187,25 @@ void GsmModem::Service(uint64_t now) {
                 break;
         }
     }
+    if (circuitConnectAt && now >= circuitConnectAt) {
+        circuitConnectAt = 0;
+        dataChannel = circuitChannel ? circuitChannel : rawDataChannel;
+        Text(circuitChannel, "\r\nCONNECT 9600\r\n");
+        WavecomCarrier(true);
+        ppp->Answer(now);
+        nextNetworkPoll = now;
+    }
     if (!dataChannel) return;
     if (now >= nextNetworkPoll) {
         ppp->Service(now);
         nextNetworkPoll = now + 10'000'000;
+    }
+    if (RawData() && !multiplexed && !ppp->Carrier(now)) {
+        // The network ends a data call once PPP has terminated, and the module goes back to
+        // commands.
+        HangUp();
+        Text(0, "\r\nNO CARRIER\r\n");
+        return;
     }
     uint8_t bytes[pmuxPayload];
     // Backpressure the modem's PPP output until the UART has drained.
@@ -470,6 +496,13 @@ void GsmModem::Control(const CmuxFrame& frame) {
 
 void GsmModem::AtByte(unsigned channel, uint8_t byte, uint64_t now) {
     auto& line = lines[channel];
+    if (circuitConnectAt) {
+        // Any character while the data call is being set up abandons it.
+        circuitConnectAt = 0;
+        line.clear();
+        Text(circuitChannel, "\r\nNO CARRIER\r\n");
+        return;
+    }
     if (smsLength[channel]) {
         SmsByte(channel, byte, now);
         return;
@@ -488,6 +521,11 @@ void GsmModem::AtByte(unsigned channel, uint8_t byte, uint64_t now) {
 }
 
 void GsmModem::Text(unsigned channel, std::string_view text) {
+    if (trace && protocol == Protocol::wavecom) {
+        std::string shown;
+        for (char c : text) shown += c == '\r' ? std::string("\\r") : c == '\n' ? std::string("\\n") : std::string(1, c);
+        std::fprintf(stderr, "Treo GSM reply: %s\n", shown.c_str());
+    }
     if (protocol == Protocol::wavecom && multiplexed) {
         SendWavecom(0xaa, reinterpret_cast<const uint8_t*>(text.data()), text.size());
         return;
@@ -581,6 +619,9 @@ bool GsmModem::ApplySetting(std::string_view command) {
          command == "+ECHO=1,5,30,8000,256,65535" || command == "+WSST=10" ||
          command == "+STSF=2,\"1F7FFFFF1F\",30,0" || command == "+STSF=1" ||
          command == "+VGR=80" || command == "+VGT=22" || command == "+CBST=0,0,1" ||
+         // The Treo 180's older GSM Library sends these variants.
+         command == "+STSF=2,\"1F0FFFFF1F\",30, 0" || command == "+ECHO=1,3,30,8000,256" ||
+         command == "+VGT=62" || command == "+WSST=15" ||
          command == "+CNMI=2,1,0,0,0" || command == "+WIND=0" ||
          command == "+CPHS=1,1" || command == "+CPHS=1,2" || command == "+WRIM=1" ||
          command == "+SIDET=0" || command == "+W32K=1" || command == "+WMUX=1" ||
@@ -624,6 +665,9 @@ void GsmModem::AtCommand(unsigned channel, std::string_view command, uint64_t no
             else if (!quoted && character >= 'a' && character <= 'z') character -= 'a' - 'A';
         }
         command = wavecomCommand;
+        // Characters before AT are skipped, like the "+++" a guest sends to leave a data call
+        // that has already ended.
+        if (const auto at = command.find("AT"); at != command.npos) command.remove_prefix(at);
     }
     if (!StartsWith(command, "AT")) return;
     command.remove_prefix(2);
@@ -944,6 +988,16 @@ void GsmModem::AtCommand(unsigned channel, std::string_view command, uint64_t no
         nextNetworkPoll = now;
         if (ti && packetRegistrationMode == 3 && statusChannel != channel)
             Text(statusChannel, "\r\n" + TiPacketRegistration(false) + "\r\n");
+    } else if (protocol == Protocol::wavecom && CircuitDataDial(command)) {
+        // GSM circuit data (the Treo 180's only data bearer): any number reaches the network's
+        // dial-up PPP. CONNECT comes once the call is set up.
+        if (!registered || !ppp || dataChannel || circuitConnectAt || call != Call::Idle) {
+            Text(channel, "\r\nNO CARRIER\r\n");
+            return;
+        }
+        circuitConnectAt = now + circuitCallSetup;
+        circuitChannel = channel;
+        if (trace) std::fprintf(stderr, "Treo GSM circuit data call\n");
     } else if (CallCommand(channel, command, now)) {
         return;
     } else if (command == "H" || command == "H0") {
