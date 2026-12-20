@@ -537,6 +537,8 @@ struct ArmCpu {
     uint32_t saLateLine;
     // Issue clocks per tick of the running JIT run (cpuSa1100JitIssueScale): its code counts full rate clocks.
     uint32_t saLateScale;
+    // The pc a late JIT part last refused at its start (the uncached SWI vector): a part that ends there runs it lean.
+    uint32_t saLateRefused;
     Sa1100ReadCf sa1100ReadCf;
     void* sa1100CfContext;
     const uint32_t *jitAccessPcs;

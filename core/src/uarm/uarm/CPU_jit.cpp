@@ -2985,16 +2985,21 @@ uint32_t cpuArm920RunJit(ArmCpu *cpu, uint32_t budget, int *stop, uint32_t span,
     cpu->leanDone = 0;
     // In a JIT run leanBudget only gives the access hooks their left.
     cpu->leanBudget = span ? span : budget;
-    // ARM710T: a run that ends at a privilege change goes on at the other level here, as the board's next run would,
-    // with the budget and span less what it ran. Each part starts afresh for the access hooks (jitCharged, leanBudget).
-    const bool goOn = cpu->model == ArmCpuModel::arm710t && !cpu->jitSwiHalt;
+    // ARM710T and StrongARM late charges: a run that ends at a privilege change goes on at the other level here, as
+    // the board's next run would, with the budget and span less what it ran. Each part starts afresh for the access
+    // hooks (jitCharged, leanBudget). StrongARM also goes on past an instruction the JIT refuses (the uncached
+    // exception vector) with a lean run of one, as the board would, and stops at a settle (a register access).
+    const bool goOn = (cpu->model == ArmCpuModel::arm710t || cpu->saLate) && !cpu->jitSwiHalt;
+    const uint64_t settles = cpu->saLate ? cpuSa1100LateSettles(cpu) : 0;
     uint32_t ran = 0, done = 0;
+    uint64_t lateRan = 0;  // StrongARM late charges: issue clocks put on costClock so far
     int jitStop;
     for (;;) {
         cpu->jitAccessPc = 0;
         cpu->jitCharged = 0;
         uint32_t cpsr = cpuPrvMaterializeCPSR(cpu);
-        ran += jitRun(cpu->jit, cpu->regs, cpsr, budget, jitStop);
+        const uint32_t partRan = jitRun(cpu->jit, cpu->regs, cpsr, budget, jitStop);
+        ran += partRan;
         // A marked access that faulted, or ended the run, leaves its pc behind.
         cpu->jitAccessPc = 0;
         const uint32_t part = jitLastInstructions(cpu->jit);
@@ -3002,6 +3007,46 @@ uint32_t cpuArm920RunJit(ArmCpu *cpu, uint32_t budget, int *stop, uint32_t span,
         cpu->flags = cpsr & 0xf0000000UL;
         cpu->Q = !!(cpsr & ARM_SR_Q);
         cpu->T = !!(cpsr & ARM_SR_T);
+        if (cpu->saLate) {
+            // Generated code issues by the switch (cpuSa1100JitIssueScale), and some fill marks it.
+            if (part) cpu->sa1100FullClock = cpu->sa1100ClockSwitch;
+            const uint64_t clocks = uint64_t(partRan) * cpu->saLateScale;
+            cpu->costClock += clocks;
+            lateRan += clocks;
+            if (!goOn || (!part && jitStop != FROND_JIT_INTERPRET) || partRan >= budget ||
+                cpuSa1100LateSettles(cpu) != settles || cpuSa1100JitIssueScale(cpu) != cpu->saLateScale)
+                break;
+            budget -= partRan;
+            bool leanOne = jitStop == FROND_JIT_INTERPRET && !cpuPrvJitKernelOps(cpu);
+            if (leanOne && !part) cpu->saLateRefused = cpu->regs[REG_NO_PC];
+            else if (!leanOne && jitStop == FROND_JIT_BUDGET && jitLastSwitched(cpu->jit) &&
+                     cpu->regs[REG_NO_PC] == cpu->saLateRefused)
+                leanOne = true;
+            if (leanOne) {
+                uint32_t blNext, leanClocks = 0;
+                uint64_t bus;
+                cpu->leanJit = false;
+                const uint32_t one = cpuArm920RunLeanFor(cpu, budget * cpu->saLateScale, 1, &blNext, &bus, &leanClocks);
+                cpu->leanRun = cpu->leanJit = true;
+                if (!one) break;
+                done += one;
+                lateRan += leanClocks;
+                const uint32_t ticks = (leanClocks + cpu->saLateScale - 1) / cpu->saLateScale;
+                jitStop = FROND_JIT_BUDGET;
+                if (ticks >= budget || cpuSa1100LateSettles(cpu) != settles) break;
+                budget -= ticks;
+            } else if (jitStop != FROND_JIT_BUDGET || !jitLastSwitched(cpu->jit)) {
+                break;
+            }
+            cpuPrvClearSlowPath(cpu, arm920JitClearedSlowPath);
+            if (!cpuArm920JitCanRun(cpu)) break;
+            cpuSa1100LateRun(cpu, budget);
+            cpu->saLateLine = ~0u;
+            cpu->leanExit = false;
+            cpu->leanDone = 0;
+            cpu->leanBudget = budget;
+            continue;
+        }
         if (!goOn || jitStop != FROND_JIT_BUDGET || !part || part >= budget || !jitLastSwitched(cpu->jit)) break;
         budget -= part;
         if (span) span -= std::min(span, part);
@@ -3011,12 +3056,7 @@ uint32_t cpuArm920RunJit(ArmCpu *cpu, uint32_t budget, int *stop, uint32_t span,
         cpu->leanDone = 0;
         cpu->leanBudget = span ? span : budget;
     }
-    if (cpu->saLate) {
-        // Generated code issues by the switch (cpuSa1100JitIssueScale), and some fill marks it.
-        if (done) cpu->sa1100FullClock = cpu->sa1100ClockSwitch;
-        ran *= cpu->saLateScale;
-        cpu->costClock += ran;
-    }
+    if (cpu->saLate) ran = uint32_t(lateRan);
     if (strongArm) {
         if (strongArmCached) ran = done * cpuPrvSlotCharge(cpu, 1);
         else if (done && cpuSa1100FetchClocks(cpu)) cpu->sa1100FullClock = cpu->sa1100ClockSwitch;

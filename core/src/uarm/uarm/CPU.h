@@ -391,6 +391,8 @@ void cpuSa1100LateTake(ArmCpu* cpu);
 // Settles and gives the write buffer back to Exact's state, for a snapshot.
 void cpuSa1100LateSync(ArmCpu* cpu);
 bool cpuSa1100Late(const ArmCpu* cpu);
+// Settles so far: one happens at each register access (the board's catchUp).
+uint64_t cpuSa1100LateSettles(const ArmCpu* cpu);
 // Settles the log and returns the charges since the last settle, which are added to costClock. Outside a run.
 uint64_t cpuSa1100LateSettle(ArmCpu* cpu);
 // Turns local mode on or off (on settles first) and returns the charges handed over; on again takes the charges

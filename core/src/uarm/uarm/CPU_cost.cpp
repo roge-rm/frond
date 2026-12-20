@@ -1233,6 +1233,8 @@ void cpuSa1100BusCharge(ArmCpu* cpu, Sa1100Bus op) {
 
 bool cpuSa1100Late(const ArmCpu* cpu) { return cpu->saLate; }
 
+uint64_t cpuSa1100LateSettles(const ArmCpu* cpu) { return cpu->late ? cpu->late->settles : 0; }
+
 bool cpuSa1100ClockSwitchWaiting(const ArmCpu* cpu) { return cpu->sa1100FullClock != cpu->sa1100ClockSwitch; }
 
 int cpuSa1100LateFindLine(const ArmCpu* cpu, uint32_t mva, bool data) {
