@@ -5503,6 +5503,10 @@ struct ClamKeyboardLook {
     float shadow{0.55f};
     // A key's second symbol sits small to the right of its main one (the 9300's "1 !"), not above it.
     bool sideLegends{false};
+    // Largest legend scale; print grows with the key's height up to it (1 at a key 33 units high).
+    float legendMax{1};
+    // Scale for keys with two characters (a digit and its shifted symbol).
+    float pairScale{1};
 };
 // A key drawn as a polygon of up to six corners in strip units (n 0 for its rounded rectangle),
 // rounded off by round; it hits on its rectangle, so it stays inside it.
@@ -5561,16 +5565,20 @@ void paintClamKeys(Canvas& canvas, const DeviceControlProfile& profile, int ox, 
                    const SilverKeyLook* second=nullptr, bool (*useSecond)(size_t)=nullptr,
                    DeviceControlSection section=DeviceControlSection::keyboard,
                    const SilverKeyLook* third=nullptr, bool (*useThird)(size_t)=nullptr,
-                   const ClamKeyShape* shapes=nullptr) {
+                   const ClamKeyShape* shapes=nullptr,
+                   float (*keyDistance)(size_t,const SDL_Rect&,float,float,float)=nullptr) {
     auto text=[&](const char* t,float gx,float gy,float size,float weight,Rgb colour) {
         const float hw=tg50TextWidth(t,size)*0.5f+2;
         canvas.paint(gx-hw,gy-2*size-1,gx+hw,gy+8*size+1,[&](float x,float y) {
             return canvas.edge(tg50TextDistance(t,x-gx,y-gy,size)-weight);
         },[&](float,float,Rgb) {return colour;});
     };
-    auto mark=[&](float gx,float gy,float reach,Rgb colour,auto distance) {
+    // A mark drawn at the look's legend scale, or at scale g where it is sized from the key already.
+    auto mark=[&](float gx,float gy,float reach,Rgb colour,auto distance,float g=0) {
+        if(g<=0)g=look.legendMax;
+        reach*=g;
         canvas.paint(gx-reach,gy-reach,gx+reach,gy+reach,[&](float x,float y) {
-            return canvas.edge(distance(x-gx,y-gy));
+            return canvas.edge(distance((x-gx)/g,(y-gy)/g)*g);
         },[&](float,float,Rgb) {return colour;});
     };
     auto arrow=[&](float u,float v,float dx,float dy,float s) {
@@ -5586,6 +5594,7 @@ void paintClamKeys(Canvas& canvas, const DeviceControlProfile& profile, int ox, 
         const float kc=deviceButtonCorner(profile,b);
         const ClamKeyShape* shape=shapes && shapes[i].n>0 ? &shapes[i] : nullptr;
         auto kd=[&](float x,float y) {
+            if(keyDistance)return keyDistance(i,b.bounds,kc,x-ox,y);
             if(!shape)return deviceRoundedDistance(r,kc,x,y);
             auto q=shape->p;
             for(int k=shape->n;k<6;++k)q[k]=q[shape->n-1];
@@ -5596,7 +5605,7 @@ void paintClamKeys(Canvas& canvas, const DeviceControlProfile& profile, int ox, 
         },[](float,float,Rgb) {return Rgb{6,6,8};});
         const SilverKeyLook& kl=third && useThird(i) ? *third : second && useSecond(i) ? *second : look.key;
         paintSilverKeyShape(canvas,r,kd,held,b.icon,1,kl,false);
-        const float sink=held ? 0.7f : 0,kx=r.x+r.w*0.5f,ky=r.y+r.h*0.5f+sink,s=std::min(1.f,r.h/33.f);
+        const float sink=held ? 0.7f : 0,kx=r.x+r.w*0.5f,ky=r.y+r.h*0.5f+sink,s=std::min(look.legendMax,r.h/33.f);
         // Icons on the short top row fill most of the key's height; units finer than a pixel allow bigger ones.
         const float k=std::min(0.75f*profile.unit,r.h/24.f);
         Rgb ink=held ? kl.inkHeld : kl.ink;
@@ -5610,7 +5619,7 @@ void paintClamKeys(Canvas& canvas, const DeviceControlProfile& profile, int ox, 
                      [&](float u,float v) {return iconDistance(legend.icon,u/k,v/k)*k-0.45f;});
                 break;
             case CM::bar:
-                mark(kx,ky,r.w*0.3f,face,[&](float u,float v) {return segment(u,v,-r.w*0.22f,0,r.w*0.22f,0)-1.2f;});
+                mark(kx,ky,r.w*0.3f,face,[&](float u,float v) {return segment(u,v,-r.w*0.22f,0,r.w*0.22f,0)-1.2f;},1);
                 break;
             case CM::corner: {
                 // A line round one corner, the corner named by upper ("tl", "br" etc.), as on the E90.
@@ -5618,7 +5627,7 @@ void paintClamKeys(Canvas& canvas, const DeviceControlProfile& profile, int ox, 
                 const float cx=sx*r.w*0.225f,cy=sy*r.h*0.225f;
                 mark(kx,ky,std::max(r.w,r.h)*0.5f,face,[&](float u,float v) {
                     return std::min(segment(u,v,cx,cy,cx-sx*r.w*0.45f,cy),segment(u,v,cx,cy,cx,cy-sy*r.h*0.45f))-1.3f;
-                });
+                },1);
                 break;
             }
             case CM::sheet:
@@ -5711,14 +5720,14 @@ void paintClamKeys(Canvas& canvas, const DeviceControlProfile& profile, int ox, 
             text(legend.face,kx+3,ky+1*s,0.95f*s,0.55f,face);
         } else if(legend.mark==CM::digit) {
             // The number left of centre, the letters smaller to its right.
-            const float size=std::min({r.h/12.f,r.w/11.f,3.f}),small=size*0.6f;
+            const float size=std::min({r.h/12.f,r.w/11.f,3*look.legendMax}),small=size*0.6f;
             const float nw=tg50TextWidth(legend.face,size),lw=*legend.upper ? tg50TextWidth(legend.upper,small) : 0;
             const float left=kx-(nw+lw+(lw>0 ? 3 : 0))*0.5f;
             text(legend.face,left+nw*0.5f,ky-3*size,size,0.12f*size+0.35f,face);
             if(lw>0)text(legend.upper,left+nw+3+lw*0.5f,ky-0.6f*size,small,0.08f*size+0.3f,face);
         } else if(legend.mark==CM::label) {
             // Small print: about the shift key's on a key 30 units high, smaller where the word is long.
-            const float size=std::min({r.h/13.f,std::max(1.f,r.h/30.f),(r.w-6)/std::max(1.f,tg50TextWidth(legend.face,1))});
+            const float size=std::min({r.h/13.f,std::max(1.f,r.h/30.f)*std::max(1.f,look.legendMax*0.8f),(r.w-6)/std::max(1.f,tg50TextWidth(legend.face,1))});
             text(legend.face,kx,ky-3*size,size,0.12f*size+0.38f,face);
         } else if(legend.mark==CM::enter) {
             text(legend.face,kx,ky-(r.h>40 ? 18 : 11),0.95f*s,0.55f,face);
@@ -5727,12 +5736,13 @@ void paintClamKeys(Canvas& canvas, const DeviceControlProfile& profile, int ox, 
         } else if(legend.mark==CM::shift) {
             text(legend.face,kx-5,ky-3,0.95f*s,0.55f,face);
         } else if(*legend.upper && faceLen<=1 && look.sideLegends) {
-            const float z=std::max(s,std::min(1.3f,r.h/36.f));
-            text(legend.face,kx-r.w*0.16f,ky-6*z,1.25f*z,0.6f,face);
-            text(legend.upper,kx+r.w*0.2f,ky-9*z,0.95f*z,0.5f,face);
+            const float z=std::max(s,std::min(1.3f,r.h/36.f)),big=std::max(look.legendMax>1 ? 1.25f : 1.f,look.pairScale);
+            text(legend.face,kx-r.w*0.16f,ky-6*z*big,1.25f*z*big,0.6f,face);
+            text(legend.upper,kx+r.w*0.2f,ky-9*z*big,0.95f*z*big,0.5f,face);
         } else if(*legend.upper && faceLen<=1) {
-            text(legend.upper,kx-5,ky-12*s,1.15f*s,0.6f,face);
-            text(legend.face,kx-5,ky+1*s,1.15f*s,0.6f,face);
+            const float p=look.pairScale;
+            text(legend.upper,kx-5,ky-(12+(p-1)*2)*s,1.15f*s*p,0.6f,face);
+            text(legend.face,kx-5,ky+(1+(p-1)*2)*s,1.15f*s*p,0.6f,face);
         } else if(*legend.upper) {
             text(legend.upper,kx,ky-11*s,0.9f*s,0.5f,look.lock);
             text(legend.face,kx,ky+1*s,0.95f*s,0.55f,face);
@@ -5890,6 +5900,7 @@ struct CommunicatorLook {
 // round a cover screen: a rectangle in strip units with y from the screen's foot (negative beside
 // the screen, so it reaches into the lid columns), its top and bottom corners rounded apart, and
 // an optional rim round it.
+// A topCorner below 0 makes the well the ellipse filling r.
 struct CommunicatorWell {
     SDL_Rect r;
     float topCorner, bottomCorner;
@@ -5908,13 +5919,23 @@ struct CommunicatorArt {
     size_t wellCount{0};
     // Polygon outlines by profile index, nullptr for none.
     const ClamKeyShape* shapes{nullptr};
+    // A key's outline as a signed distance (index, bounds, corner, x, y in strip units), for curved keys
+    // and keys that follow the housing; nullptr for rounded rectangles.
+    float (*keyDistance)(size_t,const SDL_Rect&,float,float,float){nullptr};
 };
 // Draws an art's wells, moved down by dy (the lid columns' rows, so y 0 is the screen's foot).
+// Signed distance, near enough for edges, to the ellipse filling r.
+float ellipseDistance(const SDL_Rect& r, float x, float y) {
+    const float a=r.w*0.5f,b=r.h*0.5f,u=(x-r.x-a)/a,v=(y-r.y-b)/b,f=std::hypot(u,v);
+    const float gx=u/a,gy=v/b,g=std::hypot(gx,gy);
+    return g>1e-6f ? (f*f-1)/(2*g*std::max(f,1e-3f))*1.f : -std::min(a,b);
+}
 void paintCommunicatorWells(Canvas& canvas, const CommunicatorArt& art, float dy) {
     for(size_t i=0;i<art.wellCount;++i) {
         const auto& w=art.wells[i];
         SDL_Rect r=w.r;r.y+=int(dy);
         auto d=[&](float x,float y) {
+            if(w.topCorner<0)return ellipseDistance(r,x,y);
             return deviceRoundedDistance(r,y<r.y+r.h*0.5f ? w.topCorner : w.bottomCorner,x,y);
         };
         const float m=w.rim+2;
@@ -6030,7 +6051,7 @@ void paintCommunicatorControls(Canvas& canvas, const DeviceControlProfile& profi
     }
     paintCommunicatorWells(canvas,art,0);
     paintClamKeys(canvas,profile,0,pressed,art.legends,art.count,look.board,&look.second,art.second,
-                  DeviceControlSection::keyboard,art.third ? &look.third : nullptr,art.third,art.shapes);
+                  DeviceControlSection::keyboard,art.third ? &look.third : nullptr,art.third,art.shapes,art.keyDistance);
     paintCommunicatorRockers(canvas,profile,pressed,art.closed ? look.second : look.board.key,
                              DeviceControlSection::keyboard,look.stick.grooveWidth>0 ? &look.stick : nullptr,
                              look.stickCentre,look.stickCentreRadius);
@@ -6099,7 +6120,7 @@ const CommunicatorLook nokia9000Look{
     ClamKeyboardLook{Rgb{76,73,70},Rgb{76,73,70},Rgb{76,73,70},
         SilverKeyLook{Rgb{22,22,24},Rgb{170,174,182},Rgb{148,152,160},Rgb{6,6,8},Rgb{96,96,100},Rgb{28,30,34},Rgb{26,28,32},
                       0.9f,0.72f,0.04f},
-        Rgb{90,160,220},Rgb{90,160,220},Rgb{90,160,220},0.4f,true},
+        Rgb{90,160,220},Rgb{90,160,220},Rgb{90,160,220},0.4f,true,1,1.3f},
     SilverKeyLook{Rgb{18,18,22},Rgb{40,82,150},Rgb{28,62,120},Rgb{6,6,8},Rgb{96,96,98},Rgb{232,236,244},Rgb{196,200,210},
                   0.9f,0.72f,0.06f},
     SilverKeyLook{Rgb{10,10,12},Rgb{38,38,40},Rgb{26,26,28},Rgb{6,6,8},Rgb{80,80,82},Rgb{220,222,224},Rgb{180,182,186},
@@ -6175,11 +6196,11 @@ const SilverKeyLook nokia9300KnobDark{Rgb{20,20,22},Rgb{150,152,156},Rgb{96,98,1
                                       Rgb{40,40,44},Rgb{30,30,34},0.9f,0.72f,0.3f};
 const CommunicatorLook nokia9300Look{
     ClamKeyboardLook{Rgb{190,192,196},Rgb{182,184,188},Rgb{182,184,188},nokia9300Silver,
-                     Rgb{40,110,200},Rgb{58,60,66},Rgb{40,110,200},0.12f,true},
+                     Rgb{40,110,200},Rgb{58,60,66},Rgb{40,110,200},0.12f,true,1.25f},
     nokia9300Silver,nokia9300Command,Rgb{170,172,176},5,15,SilverKeyLook{},nokia9300Knob};
 const CommunicatorLook nokia9300iLook{
     ClamKeyboardLook{Rgb{190,192,196},Rgb{70,68,66},Rgb{70,68,66},nokia9300Black,
-                     Rgb{90,180,230},Rgb{228,228,230},Rgb{90,180,230},0.12f,true},
+                     Rgb{90,180,230},Rgb{228,228,230},Rgb{90,180,230},0.12f,true,1.25f},
     nokia9300Black,nokia9300Command,Rgb{170,172,176},5,15,SilverKeyLook{},nokia9300KnobDark};
 // The keyboard plate the 9300's keys sit in.
 const CommunicatorWell nokia9300Plate[]={{{6,20,814,241},4,8,Rgb{118,120,124}}};
@@ -6187,11 +6208,16 @@ const CommunicatorWell nokia9300iPlate[]={{{6,20,814,241},4,8,Rgb{14,14,16}}};
 const SilverKeyLook nokia9300FrontKey=tileKey(Rgb{40,38,36},Rgb{150,144,138},Rgb{240,240,240});
 const CommunicatorLook nokia9300ClosedLook{
     ClamKeyboardLook{Rgb{128,123,118},Rgb{128,123,118},Rgb{128,123,118},nokia9300FrontKey,
-        Rgb{60,150,230},Rgb{60,180,90},Rgb{214,60,70},0.1f},
+        Rgb{60,150,230},Rgb{60,180,90},Rgb{214,60,70},0.1f,false,2.0f},
     nokia9300FrontKey,SilverKeyLook{},Rgb{0,0,0},0,0,SilverKeyLook{},nokia9300Knob,
     Rgb{},0,0,0,0,Rgb{22,22,24},0.22f};
 // The 9300's keypad sits in a D-shaped well with a bright rim, its foot rounded.
-const CommunicatorWell nokia9300Front[]={{{6,8,376,446},12,60,Rgb{40,38,36},3,Rgb{206,204,200}}};
+// The 9300's keys stay 4 units in from the edge of the dark well, so the bottom row follows its curve.
+float nokia9300FrontOutline(size_t, const SDL_Rect& r, float c, float x, float y) {
+    const SDL_Rect w{6,8,376,442};
+    return std::max(deviceRoundedDistance(r,c,x,y),deviceRoundedDistance(w,y<w.y+w.h*0.5f ? 12.f : 60.f,x,y)+4);
+}
+const CommunicatorWell nokia9300Front[]={{{6,8,376,442},12,60,Rgb{40,38,36},3,Rgb{206,204,200}}};
 // Nokia 9500: a warm grey lid and base, black keys with white print and yellow-green Chr print, a
 // black joystick, grey command keys. Closed: silver sides round a navy panel with navy keys, white
 // print and a dark ring.
@@ -6297,7 +6323,7 @@ const ClamLegend nokia9500PhoneLegends[21]={
 };
 const CommunicatorLook nokia9500Look{
     ClamKeyboardLook{Rgb{156,154,152},Rgb{150,148,146},Rgb{150,148,146},nokia9300Black,
-                     Rgb{180,204,70},Rgb{228,228,230},Rgb{180,204,70},0.12f,true},
+                     Rgb{180,204,70},Rgb{228,228,230},Rgb{180,204,70},0.12f,true,1.25f},
     nokia9300Black,
     tileKey(Rgb{80,80,82},Rgb{160,158,156},Rgb{40,40,44}),
     Rgb{140,138,136},5,15,SilverKeyLook{},
@@ -6306,10 +6332,15 @@ const CommunicatorLook nokia9500Look{
 const SilverKeyLook nokia9500FrontKey=tileKey(Rgb{14,16,26},Rgb{46,54,74},Rgb{232,234,240});
 const CommunicatorLook nokia9500ClosedLook{
     ClamKeyboardLook{Rgb{170,172,176},Rgb{170,172,176},Rgb{170,172,176},nokia9500FrontKey,
-        Rgb{70,170,230},Rgb{60,180,90},Rgb{214,56,48},0.1f},
+        Rgb{70,170,230},Rgb{60,180,90},Rgb{214,56,48},0.1f,false,1.5f},
     nokia9500FrontKey,SilverKeyLook{},Rgb{0,0,0},0,0,SilverKeyLook{},nokia9300Knob,
-    Rgb{40,46,62},6,346,416,30,Rgb{16,16,20},0.24f};
+    Rgb{40,46,62},6,346,392,30,Rgb{16,16,20},0.24f};
 // The 9500's keys sit in a black plate, its command keys in a dark frame.
+// The 9500's front keys stay 8 units in from the navy panel's edge, following its rounded foot.
+float nokia9500FrontOutline(size_t, const SDL_Rect& r, float c, float x, float y) {
+    const SDL_Rect panel{6,-60,340,452};
+    return std::max(deviceRoundedDistance(r,c,x,y),deviceRoundedDistance(panel,30,x,y)+8);
+}
 const CommunicatorWell nokia9500Plate[]={{{33,20,742,236},4,8,Rgb{14,14,16}},{{728,-200,76,178},4,4,Rgb{80,80,82}}};
 // Nokia E90: a dark brown body, dark grey-brown keys with white print and blue Chr print, green
 // Call and red End, blue soft key bars. Closed: the brown body round a grey-brown inner panel, dark
@@ -6421,7 +6452,7 @@ const SilverKeyLook nokiaE90Ring{Rgb{60,56,54},Rgb{196,188,182},Rgb{160,152,146}
                                  Rgb{40,40,44},Rgb{30,30,34},0.9f,0.72f,0.1f};
 const CommunicatorLook nokiaE90Look{
     ClamKeyboardLook{Rgb{83,71,63},Rgb{80,69,61},Rgb{80,69,61},nokiaE90Key,
-                     Rgb{80,170,230},Rgb{70,190,90},Rgb{220,60,50},0.1f,true},
+                     Rgb{80,170,230},Rgb{70,190,90},Rgb{220,60,50},0.1f,true,1.8f},
     nokiaE90Key,nokiaE90LidKey,Rgb{50,44,40},5,15,SilverKeyLook{},nokiaE90Ring,
     Rgb{0,0,0},0,0,0,0,Rgb{70,63,58},0.3f};
 // The E90's keys sit in a dark plate, the application keys on a band of it.
@@ -6429,10 +6460,15 @@ const CommunicatorWell nokiaE90Plate[]={{{85,16,895,50},4,4,Rgb{40,34,30}},{{7,6
                                          {{860,70,192,135},3,3,Rgb{70,63,59}}};
 const CommunicatorLook nokiaE90ClosedLook{
     ClamKeyboardLook{Rgb{83,71,63},Rgb{83,71,63},Rgb{83,71,63},nokiaE90Key,
-                     Rgb{80,170,230},Rgb{70,190,90},Rgb{220,60,50},0.1f},
+                     Rgb{80,170,230},Rgb{70,190,90},Rgb{220,60,50},0.1f,false,1.4f},
     nokiaE90Key,SilverKeyLook{},Rgb{0,0,0},0,0,SilverKeyLook{},nokiaE90Ring,
     Rgb{58,51,46},6,326,346,18,Rgb{70,63,58},0.3f};
 const CommunicatorWell nokiaE90Front[]={{{15,27,302,317},4,10,Rgb{40,34,30}}};
+// The E90's front keys stay 3 units in from the plate's edge.
+float nokiaE90FrontOutline(size_t, const SDL_Rect& r, float c, float x, float y) {
+    const SDL_Rect w{15,27,302,317};
+    return std::max(deviceRoundedDistance(r,c,x,y),deviceRoundedDistance(w,y<w.y+w.h*0.5f ? 4.f : 10.f,x,y)+3);
+}
 // Nokia 9210: warm silver lid, hinge and deck, dark grey keys with white print and green Chr
 // print, small slate application keys, dark grey command keys. Closed: a silver front, light
 // silver keypad keys with dark print, darker grey cluster keys with white print.
@@ -6513,7 +6549,7 @@ const ClamLegend nokia9210PhoneLegends[20]={
     {"","",CM::icon,CI::lock,DeviceControlIcon::phone},
     {"","",CM::down},
     {"","",CM::icon,CI::alt,DeviceControlIcon::phoneEnd},
-    {"",""},
+    {"","",CM::icon,CI::fn,DeviceControlIcon::menu},
     {"","",CM::record},
     {"1","",CM::digit},
     {"2","abc",CM::digit},
@@ -6532,7 +6568,7 @@ const CommunicatorLook nokia9210Look{
     ClamKeyboardLook{Rgb{186,182,170},Rgb{178,174,162},Rgb{178,174,162},
         SilverKeyLook{Rgb{40,40,42},Rgb{92,95,98},Rgb{70,72,76},Rgb{8,8,10},Rgb{150,146,136},Rgb{238,238,240},Rgb{196,196,200},
                       0.9f,0.72f,0.08f},
-        Rgb{120,196,70},Rgb{120,196,70},Rgb{120,196,70}},
+        Rgb{120,196,70},Rgb{120,196,70},Rgb{120,196,70},0.55f,false,1,1.3f},
     SilverKeyLook{Rgb{40,40,44},Rgb{76,80,96},Rgb{58,62,78},Rgb{8,8,10},Rgb{150,146,136},Rgb{230,232,238},Rgb{190,192,198},
                   0.9f,0.72f,0.08f},
     tileKey(Rgb{14,14,16},Rgb{44,44,46},Rgb{230,230,232}),
@@ -6548,17 +6584,47 @@ const CommunicatorLook nokia9210ClosedLook{
                   0.8f,0.75f,0.04f},
     SilverKeyLook{},Rgb{0,0,0},0,0};
 // The 9210's and 9110's fan of keys under the cover screen, on a lighter shield round it.
-const ClamKeyShape nokia9210FrontShapes[20]={
-    {4,{{{18,26},{80,33},{80,62},{27,62}}}},
-    {5,{{{86,32},{166,32},{166,60},{126,64},{86,60}}}},
-    {4,{{{234,26},{172,33},{172,62},{225,62}}}},
-    {5,{{{30,72},{96,72},{96,156},{66,156},{36,120}}}},
-    {4,{{{102,72},{150,72},{138,152},{114,152}}}},
-    {5,{{{222,72},{156,72},{156,156},{186,156},{216,120}}}},
-};
-const CommunicatorWell nokia9210Shield[]={{{7,-120,238,288},14,100,Rgb{196,198,200}}};
-const CommunicatorWell nokia9110Shield[]={{{7,-120,238,288},14,100,Rgb{30,30,32}}};
-bool nokia9210Front(size_t i) {return i<6;}
+// The oval face round the cover screen and the soft keys, scroll keys, Call and End.
+const SDL_Rect nokia9210Oval{1,-188,250,302};
+const CommunicatorWell nokia9210Shield[]={{nokia9210Oval,-1,-1,Rgb{196,198,200}}};
+const CommunicatorWell nokia9110Shield[]={{nokia9210Oval,-1,-1,Rgb{30,30,32}}};
+bool nokia9210Front(size_t i) {return i<8;}
+// The 9210's and 9110's front keys: the cluster's keys follow the oval 3 units in from its edge, Up
+// bows down, Down is a V with Call and End as wedges either side of it, the two small keys round,
+// and the keypad's keys are lenses on rows that curve up at the ends.
+float nokia9210FrontOutline(size_t i, const SDL_Rect& r, float c, float x, float y) {
+    const float inOval=ellipseDistance(nokia9210Oval,x,y)+3,mid=nokia9210Oval.x+nokia9210Oval.w*0.5f;
+    const SDL_Rect down{100,44,52,56};
+    switch(i) {
+        case 0: case 2: return std::max(deviceRoundedDistance(r,10,x,y),inOval);
+        case 1: {
+            const SDL_Rect bow{r.x-8,r.y-r.h,r.w+16,2*r.h};
+            return std::max(deviceRoundedDistance(r,6,x,y),ellipseDistance(bow,x,y));
+        }
+        case 4: {
+            const std::array<std::array<float,2>,3> v{{{float(down.x),float(down.y)},{float(down.x+down.w),float(down.y)},
+                                                       {mid,float(down.y+down.h)}}};
+            return polygon(x,y,v)-4;
+        }
+        case 3: case 5: {
+            // The V's side, moved out by the gap between keys.
+            const float sx=i==3 ? 1.f : -1.f,ax=i==3 ? down.x : down.x+down.w;
+            const float dx=mid-ax,dy=float(down.h),n=std::hypot(dx,dy);
+            const float side=((x-ax)*dy*sx-(y-down.y)*dx*sx)/n+4;
+            return std::max({deviceRoundedDistance(r,10,x,y),inOval,side});
+        }
+        case 6: case 7: return std::hypot(x-r.x-r.w*0.5f,y-r.y-r.h*0.5f)-std::min(r.w,r.h)*0.5f;
+        default: {
+            const int col=int(i-8)%3;
+            const float t=col==0 ? 0.1f : col==2 ? -0.1f : 0;
+            const float dx=x-r.x-r.w*0.5f,dy=y-r.y-r.h*0.5f-(col==1 ? 2.f : -2.f);
+            const float u=dx*std::cos(t)+dy*std::sin(t),v=-dx*std::sin(t)+dy*std::cos(t);
+            const float a=r.w*0.42f,h=r.h*0.4f,R=(a*a+h*h)/(2*h);
+            return std::max(std::hypot(u,v-(R-h))-R,std::hypot(u,v+(R-h))-R);
+        }
+    }
+    (void)c;
+}
 bool nokia9210Cluster(size_t i) {return i<8;}
 // Nokia 9110: charcoal lid and deck, taupe lozenge keys with light grey print and yellow Chr print,
 // black function keys, slate blue application keys. Closed: charcoal front, dark keys, light print.
@@ -6639,7 +6705,7 @@ const CommunicatorLook nokia9110Look{
     ClamKeyboardLook{Rgb{56,55,56},Rgb{54,53,54},Rgb{54,53,54},
         SilverKeyLook{Rgb{18,18,20},Rgb{104,99,93},Rgb{84,80,75},Rgb{4,4,6},Rgb{88,90,92},Rgb{214,216,218},Rgb{170,172,176},
                       0.9f,0.72f,0.1f},
-        Rgb{214,200,90},Rgb{120,196,110},Rgb{120,196,110},0.55f,true},
+        Rgb{214,200,90},Rgb{120,196,110},Rgb{120,196,110},0.55f,true,1,1.3f},
     SilverKeyLook{Rgb{16,18,20},Rgb{66,80,98},Rgb{50,62,80},Rgb{4,4,6},Rgb{88,90,92},Rgb{222,230,232},Rgb{180,190,192},
                   0.9f,0.72f,0.1f},
     SilverKeyLook{Rgb{12,12,14},Rgb{46,46,48},Rgb{34,34,36},Rgb{4,4,6},Rgb{88,90,92},Rgb{214,216,218},Rgb{170,172,176},
@@ -6663,7 +6729,7 @@ const CommunicatorArt* communicatorArt(DeviceControlStyle style) {
         }
         case DeviceControlStyle::nokia9110Closed: {
             static const CommunicatorArt art{&nokia9110ClosedLook,nokia9210PhoneLegends,std::size(nokia9210PhoneLegends),
-                                             nokia9210Front,true,nullptr,nokia9110Shield,1,nokia9210FrontShapes};
+                                             nokia9210Front,true,nullptr,nokia9110Shield,1,nullptr,nokia9210FrontOutline};
             return &art;
         }
         case DeviceControlStyle::nokia9210: {
@@ -6673,7 +6739,7 @@ const CommunicatorArt* communicatorArt(DeviceControlStyle style) {
         }
         case DeviceControlStyle::nokia9210Closed: {
             static const CommunicatorArt art{&nokia9210ClosedLook,nokia9210PhoneLegends,std::size(nokia9210PhoneLegends),
-                                             nokia9210Front,true,nullptr,nokia9210Shield,1,nokia9210FrontShapes};
+                                             nokia9210Front,true,nullptr,nokia9210Shield,1,nullptr,nokia9210FrontOutline};
             return &art;
         }
         case DeviceControlStyle::nokiaE90: {
@@ -6683,7 +6749,7 @@ const CommunicatorArt* communicatorArt(DeviceControlStyle style) {
         }
         case DeviceControlStyle::nokiaE90Closed: {
             static const CommunicatorArt art{&nokiaE90ClosedLook,nokiaE90PhoneLegends,std::size(nokiaE90PhoneLegends),
-                                             [](size_t) {return false;},true,nullptr,nokiaE90Front,1};
+                                             [](size_t) {return false;},true,nullptr,nokiaE90Front,1,nullptr,nokiaE90FrontOutline};
             return &art;
         }
         case DeviceControlStyle::nokia9500: {
@@ -6693,7 +6759,7 @@ const CommunicatorArt* communicatorArt(DeviceControlStyle style) {
         }
         case DeviceControlStyle::nokia9500Closed: {
             static const CommunicatorArt art{&nokia9500ClosedLook,nokia9500PhoneLegends,std::size(nokia9500PhoneLegends),
-                                             [](size_t) {return false;},true};
+                                             [](size_t) {return false;},true,nullptr,nullptr,0,nullptr,nokia9500FrontOutline};
             return &art;
         }
         case DeviceControlStyle::nokia9300: case DeviceControlStyle::nokia9300i: {
@@ -6705,7 +6771,7 @@ const CommunicatorArt* communicatorArt(DeviceControlStyle style) {
         }
         case DeviceControlStyle::nokia9300Closed: {
             static const CommunicatorArt art{&nokia9300ClosedLook,nokia9300PhoneLegends,std::size(nokia9300PhoneLegends),
-                                             [](size_t) {return false;},true,nullptr,nokia9300Front,1};
+                                             [](size_t) {return false;},true,nullptr,nokia9300Front,1,nullptr,nokia9300FrontOutline};
             return &art;
         }
         case DeviceControlStyle::nokia9000: {
