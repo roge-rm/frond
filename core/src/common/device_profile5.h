@@ -300,6 +300,8 @@ constexpr DeviceProfile5 magiccapProfile5(DeviceType5 type, const char* name, co
     const uint32_t ramBytes = type == deviceTypeMagicLinkPic2000 ? 2u << 20 : 1u << 20;
     const bool astro = type == deviceTypeMagicLinkPic2000;
     const bool available = astro || type == deviceTypeMotorolaEnvoy;
+    // The keys drawn on each bar: the Magic Link's two Option keys, the Envoy's one, none on the HIX-300 yet.
+    const char* buttons = art == DeviceArt::magicLink ? "app1|app2|power" : art == DeviceArt::envoy ? "app1|power" : "power";
     return {type, name, label, DeviceGroup5::magiccap, released, DeviceCohort5::magiccapRom,
             available ? DeviceSupport5::desktop : DeviceSupport5::staged, DeviceDetect5::magiccapRom,
             0, 0, board, art, {.network = false, .keyboard = astro, .serial = available, .usb = false,
@@ -307,7 +309,7 @@ constexpr DeviceProfile5 magiccapProfile5(DeviceType5 type, const char* name, co
                               .microphone = astro},
             magiccapRomBytes5, 0, ramBytes, ramBytes, DisplayMode::mode_480x320, 1u << 10, false,
             DeviceNorLayout5::any, 0, 0, false, 512, UINT64_MAX,
-            {.available = available, .width = 480, .height = 320, .buttons = "app1|app2|power"}, 0, 0, 16777216};
+            {.available = available, .width = 480, .height = 320, .buttons = buttons}, 0, 0, 16777216};
 }
 
 inline constexpr DeviceProfile5 deviceProfiles5[] = {
