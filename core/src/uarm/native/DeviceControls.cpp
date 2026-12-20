@@ -7073,30 +7073,33 @@ void paintMagicCapControls(Canvas& canvas, const DeviceControlProfile& profile, 
     }
 }
 
-// Sony Ericsson P800, P900 and P910: the body colour round a silver flip plate with a dark seam.
-// The P800 and P900 have slim bar keys with their print above them on the flip, the P910 boxed keys
-// with the print on them. The Jog Dial and Back are on the CLIE side tab in the body colour
-// (paintP900Column).
+// Sony Ericsson P800, P900 and P910: the body colour round the flip plate with a dark seam. The
+// P900 has slim bar keys with their print above them on a silver flip, the P910 boxed keys with the
+// print on them, the P800 a clear pale blue flip with pill studs showing the LCD's keypad through
+// them. The Jog Dial and Back are on the CLIE side tab in the body colour (paintP900Column).
+enum class P900Keys { bars, boxes, studs };
 struct P900Look {
     Rgb body, flip, ink;
     SilverKeyLook key;
-    bool boxKeys;
+    P900Keys keys;
 };
 const P900Look p900Look{Rgb{50,54,80},Rgb{184,186,190},Rgb{44,44,50},
     SilverKeyLook{Rgb{96,98,104},Rgb{218,220,224},Rgb{180,182,188},Rgb{20,20,24},Rgb{226,228,232},Rgb{44,44,50},
-                  Rgb{30,30,34},1.3f,0.78f,0.1f},false};
-const P900Look p800Look{Rgb{104,136,164},Rgb{120,152,178},Rgb{28,40,56},
-    SilverKeyLook{Rgb{56,74,94},Rgb{168,192,212},Rgb{138,164,186},Rgb{16,20,26},Rgb{150,178,200},Rgb{28,40,56},
-                  Rgb{20,28,40},1.3f,0.78f,0.1f},false};
+                  Rgb{30,30,34},1.3f,0.78f,0.1f},P900Keys::bars};
+const P900Look p800Look{Rgb{104,136,164},Rgb{166,198,218},Rgb{38,48,60},
+    SilverKeyLook{Rgb{118,150,172},Rgb{232,240,245},Rgb{200,218,230},Rgb{12,14,16},Rgb{200,222,236},Rgb{38,48,60},
+                  Rgb{28,36,46},1.1f,0.84f,0.12f},P900Keys::studs};
 const P900Look p910Look{Rgb{108,110,118},Rgb{168,170,176},Rgb{40,40,46},
     SilverKeyLook{Rgb{90,92,98},Rgb{206,208,212},Rgb{178,180,186},Rgb{20,20,24},Rgb{200,202,206},Rgb{40,40,46},
-                  Rgb{28,28,32},1.3f,0.78f,0.08f},true};
+                  Rgb{28,28,32},1.3f,0.78f,0.08f},P900Keys::boxes};
 
 const P900Look& p900LookFor(DeviceControlStyle style) {
-    return style==DeviceControlStyle::p800 ? p800Look : style==DeviceControlStyle::p910 ? p910Look : p900Look;
+    return style==DeviceControlStyle::p800 ? p800Look
+         : style==DeviceControlStyle::p910 || style==DeviceControlStyle::p910Open ? p910Look : p900Look;
 }
 bool p900Style(DeviceControlStyle style) {
-    return style==DeviceControlStyle::p900 || style==DeviceControlStyle::p800 || style==DeviceControlStyle::p910;
+    return style==DeviceControlStyle::p900 || style==DeviceControlStyle::p800 || style==DeviceControlStyle::p910 ||
+           style==DeviceControlStyle::p910Open;
 }
 // The body round the flip, painted over the whole canvas so the jog column beside it meets it
 // with no seam.
@@ -7107,6 +7110,7 @@ void paintP900Controls(Canvas& canvas, const DeviceControlProfile& profile, int 
     const int ox=(width-profile.width)/2;
     const float left=-canvas.originX,right=canvas.w/canvas.s-canvas.originX;
     const float top=-canvas.originY,bottom=canvas.h/canvas.s-canvas.originY;
+    const bool studs=look.keys==P900Keys::studs,boxes=look.keys==P900Keys::boxes;
     auto down=[&](KeyId key) {return (pressed&deviceKeyBit(key))!=0;};
     auto ink=[&](float x0,float y0,float x1,float y1,Rgb colour,auto distance) {
         canvas.paint(x0,y0,x1,y1,[&](float x,float y) {return canvas.edge(distance(x,y));},[&](float,float,Rgb) {return colour;});
@@ -7114,15 +7118,19 @@ void paintP900Controls(Canvas& canvas, const DeviceControlProfile& profile, int 
     canvas.paint(left,top,right,bottom,[](float,float) {return 1.f;},[&](float x,float y,Rgb) {
         return p900BodyAt(look,x,y);
     });
-    const float fh=float(p900FlipHeight);
+    const float fh=float(profile.keyboardHeight);
     {
-        // The flip plate, its top corners rounded, a dark seam round it.
+        // The flip plate, its top corners rounded, a dark seam round it. The P800's clear plate has
+        // a light rim where its edge catches the light.
         const SDL_Rect plate{ox+2,2,profile.width-4,int(fh)-8};
         auto d=[&](float x,float y) {return deviceRoundedDistance(plate,22,x,y);};
         canvas.paint(plate.x-3,0,plate.x+plate.w+3,fh,[&](float x,float y) {return canvas.edge(d(x,y)-1.6f)*0.8f;},
                      [&](float,float,Rgb) {return look.body*0.5f;});
         canvas.paint(plate.x,plate.y,plate.x+plate.w,plate.y+plate.h,[&](float x,float y) {return canvas.edge(d(x,y));},
                      [&](float x,float y,Rgb) {return look.flip*(1.03f-0.06f*clamp01(y/fh))+Rgb{2,2,2}*speckle(x,y);});
+        if(studs)canvas.paint(plate.x,plate.y,plate.x+plate.w,plate.y+plate.h,
+                              [&](float x,float y) {return canvas.edge(std::fabs(d(x,y)+2.4f)-1.2f)*0.7f;},
+                              [&](float,float,Rgb) {return Rgb{222,236,244};});
         for(size_t i=0;i<profile.count;++i) {
             const auto& b=profile.buttons[i];
             if(b.section!=DeviceControlSection::keyboard)continue;
@@ -7144,14 +7152,15 @@ void paintP900Controls(Canvas& canvas, const DeviceControlProfile& profile, int 
             }
             // 1 to 9, *, 0, #: the digit big, the letters small beside it.
             static const char* const letters[12]={"","ABC","DEF","GHI","JKL","MNO","PQRS","TUV","WXYZ","a/A","+","_"};
+            static const char* const p800Letters[12]={"","ABC","DEF","GHI","JKL","MNO","PQRS","TUV","WXYZ","a/A","+","@"};
             const char* digit=b.label;
-            const char* small=letters[n-4];
+            const char* small=(studs ? p800Letters : letters)[n-4];
             SDL_Rect key=r;
             float ty=r.y+8.f;
-            if(look.boxKeys) {key.x+=3;key.w-=6;key.y+=4;key.h-=8;ty=key.y+key.h*0.5f-6.f+sink;}
+            if(boxes || studs)ty=r.y+r.h*0.5f-6.f+sink;
             else {key.y=r.y+r.h-20;key.h=17;key.x+=4;key.w-=8;}
-            paintSilverKey(canvas,key,look.boxKeys ? 8.f : 8.5f,held,b.icon,1,look.key,false);
-            const Rgb c=look.boxKeys && held ? look.key.inkHeld : look.ink;
+            paintSilverKey(canvas,key,boxes || studs ? deviceButtonCorner(profile,b) : 8.5f,held,b.icon,1,look.key,false);
+            const Rgb c=look.keys!=P900Keys::bars && held ? look.key.inkHeld : look.ink;
             const float dw=tg50TextWidth(digit,2.2f),sw=tg50TextWidth(small,1.15f);
             const float x0=cx-(dw+6+sw)*0.5f;
             ink(x0-2,ty-2,x0+dw+2,ty+15,c,[&](float x,float y) {return tg50TextDistance(digit,x-x0-dw*0.5f,y-ty,2.2f)-1.2f;});
@@ -7160,6 +7169,71 @@ void paintP900Controls(Canvas& canvas, const DeviceControlProfile& profile, int 
                 ink(sx-2,sy-2,sx+sw+2,sy+9,c,[&](float x,float y) {return tg50TextDistance(small,x-sx-sw*0.5f,y-sy,1.15f)-0.7f;});
             }
         }
+    }
+}
+// The P910's thumb keyboard with the flip open: the flip plate as on the face, light boxed keys with
+// the letter low and its number or symbol small above it, the arrow keys drawn, and 123 in maroon.
+void paintP910Keyboard(Canvas& canvas, const DeviceControlProfile& profile, int width, DeviceKeyMask pressed) {
+    const P900Look& look=p910Look;
+    const int ox=(width-profile.width)/2;
+    const float left=-canvas.originX,right=canvas.w/canvas.s-canvas.originX;
+    const float top=-canvas.originY,bottom=canvas.h/canvas.s-canvas.originY;
+    auto ink=[&](float x0,float y0,float x1,float y1,Rgb colour,auto distance) {
+        canvas.paint(x0,y0,x1,y1,[&](float x,float y) {return canvas.edge(distance(x,y));},[&](float,float,Rgb) {return colour;});
+    };
+    canvas.paint(left,top,right,bottom,[](float,float) {return 1.f;},[&](float x,float y,Rgb) {
+        return p900BodyAt(look,x,y);
+    });
+    const float fh=float(profile.keyboardHeight);
+    const SDL_Rect plate{ox+2,2,profile.width-4,int(fh)-8};
+    auto d=[&](float x,float y) {return deviceRoundedDistance(plate,16,x,y);};
+    canvas.paint(plate.x-3,0,plate.x+plate.w+3,fh,[&](float x,float y) {return canvas.edge(d(x,y)-1.6f)*0.8f;},
+                 [&](float,float,Rgb) {return look.body*0.5f;});
+    canvas.paint(plate.x,plate.y,plate.x+plate.w,plate.y+plate.h,[&](float x,float y) {return canvas.edge(d(x,y));},
+                 [&](float x,float y,Rgb) {return look.flip*(1.03f-0.06f*clamp01(y/fh))+Rgb{2,2,2}*speckle(x,y);});
+    static const char* const small[30]={"1","2","3","4","5","6","7","8","9","0",
+                                        "!","\"","","$","","_",":",";","'","",
+                                        "@","/","*","(",")","-","+","?","#",""};
+    const SilverKeyLook maroon{Rgb{70,40,46},Rgb{150,82,96},Rgb{124,62,76},Rgb{14,8,10},Rgb{196,198,204},
+                               Rgb{240,232,234},Rgb{220,210,212},1.3f,0.8f,0.08f};
+    for(size_t i=0;i<profile.count;++i) {
+        const auto& b=profile.buttons[i];
+        if(b.section!=DeviceControlSection::keyboard)continue;
+        SDL_Rect r=b.bounds;r.x+=ox;
+        const bool held=(pressed&deviceKeyBit(b.key))!=0;
+        const int n=int(b.key)-int(p910ThumbKey(0));
+        const SilverKeyLook& kl=n==32 ? maroon : look.key;
+        paintSilverKey(canvas,r,deviceButtonCorner(profile,b),held,b.icon,1,kl,false);
+        const Rgb c=held ? kl.inkHeld : kl.ink;
+        const float cx=r.x+r.w*0.5f,sink=held ? 0.7f : 0;
+        auto text=[&](const char* t,float x,float y,float size,float weight) {
+            const float w=tg50TextWidth(t,size);
+            ink(x-w*0.5f-2,y-2,x+w*0.5f+2,y+6*size+2,c,[&](float px,float py) {
+                return tg50TextDistance(t,px-x,py-y,size)-weight;
+            });
+        };
+        if(n==19 || n==29) {
+            // Backspace: a left arrow. Enter: an arrow turning left from a stem on the right.
+            const float cy=r.y+r.h*0.5f+sink;
+            ink(cx-12,cy-12,cx+12,cy+12,c,[&](float u,float v) {
+                u-=cx;v-=cy;
+                const std::array<std::array<float,2>,3> head{{{-8,n==19 ? 0.f : 3.f},{-3,n==19 ? -4.f : -1.f},
+                                                              {-3,n==19 ? 4.f : 7.f}}};
+                return n==19 ? std::min(polygon(u,v,head),segment(u,v,-4,0,7,0)-1.1f)
+                             : std::min({polygon(u,v,head),segment(u,v,-4,3,6,3)-1.1f,segment(u,v,6,3,6,-6)-1.1f});
+            });
+        } else if(n<30) {
+            text(b.label,cx,r.y+r.h*0.52f+sink,1.7f,1.f);
+            if(*small[n])text(small[n],cx,r.y+r.h*0.16f+sink,1.1f,0.65f);
+        } else if(n==30) {
+            // Caps: an up arrow before the word.
+            const float cy=r.y+r.h*0.5f+sink,ax=r.x+11.f;
+            ink(ax-7,cy-8,ax+7,cy+8,c,[&](float u,float v) {
+                const std::array<std::array<float,2>,7> p{{{0,-6},{5,-1},{2,-1},{2,5},{-2,5},{-2,-1},{-5,-1}}};
+                return polygon(u-ax,v-cy,p);
+            });
+            text("CAPS",cx+6,cy-3.6f,1.2f,0.6f);
+        } else if(n==32)text("123",cx,r.y+r.h*0.5f-4.2f+sink,1.4f,0.75f);
     }
 }
 // The jog column beside the screen or the flip, in side tab units: the body all over, then the
@@ -7172,6 +7246,249 @@ void paintP900Column(Canvas& canvas, const DeviceControlProfile& profile, Device
         return p900BodyAt(look,x,y);
     });
     paintClieJog(canvas,profile,0,pressed);
+}
+
+// Nokia N-Gage and N-Gage QD: one panel either side of the screen (ngageControls), in strip units, the right
+// panel from x 340. N-Gage: charcoal body, a silver band with a faint dimpled pattern beside the screen, a
+// darker plate under the silver controller disc, silver keys with dark print. QD: olive grey body, a pale
+// plate round the controller and strips beside the screen, a black band behind the dark keys, light and dark
+// keys and a grey controller with a pale cross and orange dots.
+struct NgageLook {
+    Rgb body, band, plate, ring, disc, game, call, end;
+    SilverKeyLook key, dark;
+    bool qd;
+};
+const NgageLook ngageLook{Rgb{80,82,87},Rgb{156,160,166},Rgb{66,67,72},Rgb{44,45,48},Rgb{214,215,216},
+    Rgb{168,94,42},Rgb{36,128,68},Rgb{178,56,42},
+    SilverKeyLook{Rgb{26,26,30},Rgb{230,231,230},Rgb{194,195,194},Rgb{14,14,14},Rgb{132,134,140},Rgb{40,40,44},
+                  Rgb{28,28,32},1.3f,0.8f,0.08f},
+    SilverKeyLook{Rgb{26,26,30},Rgb{230,231,230},Rgb{194,195,194},Rgb{14,14,14},Rgb{132,134,140},Rgb{40,40,44},
+                  Rgb{28,28,32},1.3f,0.8f,0.08f},false};
+const NgageLook ngageQdLook{Rgb{74,76,68},Rgb{208,209,202},Rgb{34,35,40},Rgb{26,27,30},Rgb{124,126,122},
+    Rgb{214,122,40},Rgb{84,112,64},Rgb{148,100,54},
+    SilverKeyLook{Rgb{22,22,24},Rgb{228,229,224},Rgb{194,195,190},Rgb{12,12,12},Rgb{236,237,232},Rgb{40,40,44},
+                  Rgb{28,28,32},1.2f,0.8f,0.08f},
+    SilverKeyLook{Rgb{10,10,12},Rgb{72,74,80},Rgb{36,37,42},Rgb{18,18,22},Rgb{92,94,98},Rgb{224,226,224},
+                  Rgb{176,176,178},1.2f,0.75f,0.1f},true};
+
+void paintNgagePanel(Canvas& canvas, const DeviceControlProfile& profile, DeviceKeyMask pressed, float x0, float x1,
+                     float h) {
+    const NgageLook& look=profile.style==DeviceControlStyle::ngageQd ? ngageQdLook : ngageLook;
+    const bool right=x0>0;
+    const float mid=float(ngagePanelWidth);
+    auto down=[&](KeyId key) {return (pressed&deviceKeyBit(key))!=0;};
+    auto fill=[&](auto cover,auto colour) {canvas.paint(x0,0,x1,h,cover,colour);};
+    auto ink=[&](float cx,float cy,float reach,Rgb c,auto distance) {
+        canvas.paint(cx-reach,cy-reach,cx+reach,cy+reach,[&](float x,float y) {return canvas.edge(distance(x-cx,y-cy));},
+                     [&](float,float,Rgb) {return c;});
+    };
+    // The same at k times the size its distance function is drawn at.
+    auto inks=[&](float cx,float cy,float k,float reach,Rgb c,auto distance) {
+        ink(cx,cy,reach*k,c,[&](float u,float v) {return distance(u/k,v/k)*k;});
+    };
+    auto solid=[&](Rgb c) {return [c](float,float,Rgb) {return c;};};
+    // Black past the body's rounded outer end; the body is square where it meets the screen.
+    fill([](float,float) {return 1.f;},solid(Rgb{0,0,0}));
+    // Glyphs are bigger on the N-Gage's keys than on the QD's.
+    const float g=look.qd ? 1.3f : 1.6f;
+    const SDL_Rect bodyRect=right ? SDL_Rect{int(x0)-80,-90,int(x1-x0)+74,int(h)+180}
+                                  : SDL_Rect{int(x0)+6,-90,int(x1-x0)+80,int(h)+180};
+    auto body=[&](float x,float y) {return deviceRoundedDistance(bodyRect,130,x,y);};
+    fill([&](float x,float y) {return canvas.edge(body(x,y));},[&](float x,float y,Rgb) {
+        return look.body*(1-0.22f*clamp01(1+body(x,y)/18))+Rgb{3,3,3}*speckle(x,y);
+    });
+    // The controller disc, from the Up key's shape.
+    SDL_Rect disc{0,0,0,0};
+    for(size_t i=0;i<profile.count;++i)if(profile.buttons[i].key==ngageKey(9))disc=profile.buttons[i].shape;
+    const float R=disc.w*0.5f,dcx=disc.x+R,dcy=disc.y+R;
+    if(!look.qd) {
+        // The silver band beside the screen, wider at the middle, with a dimpled pattern and a dark seam.
+        auto band=[&](float x,float y) {
+            const float edge=190+0.0012f*(y-208)*(y-208);
+            return right ? x-(2*mid-edge) : edge-x;
+        };
+        fill([&](float x,float y) {return canvas.edge(band(x,y));},[&](float x,float y,Rgb) {
+            const float dimple=std::cos(x*0.55f)*std::cos(y*0.55f+0.5f*std::cos(x*0.27f));
+            return look.band+Rgb{9,9,10}*dimple+Rgb{3,3,3}*speckle(x,y);
+        });
+        fill([&](float x,float y) {return canvas.edge(std::fabs(band(x,y))-0.8f)*0.8f;},solid(look.body*0.45f));
+        if(!right) {
+            // The darker plate the controller sits in, square on the left and narrowing to a rounded point
+            // towards the screen, its top edge catching the light.
+            const SDL_Rect plate{25,40,239,163};
+            auto d=[&](float x,float y) {
+                const std::array<std::array<float,2>,6> p{{{37,52},{150,52},{252,122},{252,140},{150,191},{37,191}}};
+                return polygon(x,y,p)-12;
+            };
+            fill([&](float x,float y) {return canvas.edge(d(x,y)-1.2f)*0.8f;},solid(look.body*0.5f));
+            fill([&](float x,float y) {return canvas.edge(d(x,y));},[&](float x,float y,Rgb) {
+                return look.plate*(1.06f-0.1f*clamp01((y-plate.y)/plate.h))+Rgb{2,2,2}*speckle(x,y);
+            });
+            fill([&](float x,float y) {return canvas.edge(std::fabs(d(x,y)+1.2f)-0.5f)*0.5f*clamp01((plate.y+60-y)/60);},
+                 solid(Rgb{150,152,158}));
+        }
+    } else if(!right) {
+        // A pale plate rounded on the left, a black band curving down through it behind the controller,
+        // Menu and the left selection key, and a pale raised strip by the screen. Fitted to the photo's edges.
+        auto plate=[&](float x,float y) {return std::min(std::hypot(x-260,y-215)-192,box(x,y,260,23,400,407));};
+        fill([&](float x,float y) {return canvas.edge(plate(x,y));},[&](float x,float y,Rgb) {
+            return look.band+Rgb{2,2,2}*speckle(x,y);
+        });
+        auto band=[&](float x,float y) {return std::max(std::fabs(std::hypot(x-412,y-222)-233)-34,plate(x,y));};
+        fill([&](float x,float y) {return canvas.edge(band(x,y));},solid(look.plate));
+    } else {
+        const SDL_Rect strip{359,46,35,325},well{396,2,224,412};
+        fill([&](float x,float y) {return canvas.edge(deviceRoundedDistance(well,50,x,y));},solid(look.plate));
+        fill([&](float x,float y) {return canvas.edge(deviceRoundedDistance(strip,17,x,y));},[&](float x,float y,Rgb) {
+            return look.band+Rgb{2,2,2}*speckle(x,y);
+        });
+    }
+    if(!right && R>0) {
+        // The controller: a dark ring round the disc. The N-Gage's is brushed silver with four brown arrows and
+        // a mark where it presses in; the QD's is grey with a pale cross and orange dots at the arms' ends.
+        fill([&](float x,float y) {return canvas.edge(std::hypot(x-dcx,y-dcy)-R-7);},solid(look.ring));
+        fill([&](float x,float y) {return canvas.edge(std::hypot(x-dcx,y-dcy)-R);},[&](float x,float y,Rgb) {
+            const float t=std::hypot(x-dcx,y-dcy)/R,a=std::atan2(y-dcy,x-dcx);
+            return look.qd ? look.disc*(1.08f-0.16f*t)
+                           : look.disc*(1.04f-0.12f*t*t)+Rgb{7,7,7}*std::cos(2*a)*t;
+        });
+        auto arm=[&](float x,float y) {
+            const float u=x-dcx,v=y-dcy,len=R*0.86f,half=R*0.3f;
+            return std::min(box(u,v,-half,-len,half,len),box(u,v,-len,-half,len,half))-6;
+        };
+        if(look.qd)fill([&](float x,float y) {return canvas.edge(arm(x,y)+6);},[&](float x,float y,Rgb) {
+            return Rgb{190,192,188}*(1.04f-0.1f*std::hypot(x-dcx,y-dcy)/R);
+        });
+        for(size_t i=0;i<profile.count;++i) {
+            const auto& b=profile.buttons[i];
+            const int n=int(b.key)-int(ngageKey(0));
+            if(n<9 || n>13 || (n==13 && look.qd))continue;
+            const SDL_Rect& r=b.bounds;
+            const float kx=r.x+r.w*0.5f,ky=r.y+r.h*0.5f;
+            // Held: the area that hits darkens, select's circle or a direction's quarter of the disc outside
+            // the dead middle and select (deviceClusterKeyAt), the disc rocking that way.
+            if(down(b.key)) {
+                const float ox=float(n==11 ? -1 : n==12 ? 1 : 0),oy=float(n==9 ? -1 : n==10 ? 1 : 0);
+                float inner=disc.w*deviceClusterMiddle;
+                for(size_t j=0;j<profile.count;++j)
+                    if(profile.buttons[j].key==ngageKey(13) && !look.qd)inner=profile.buttons[j].bounds.w*0.5f;
+                auto area=[&](float x,float y) {
+                    const float dx=x-dcx,dy=y-dcy,dist=std::hypot(dx,dy);
+                    if(n==13)return dist-r.w*0.5f;
+                    const float along=dx*ox+dy*oy,across=std::fabs(dx*oy-dy*ox);
+                    return std::max({(across-along)*0.7071f,-along,dist-R,inner-dist});
+                };
+                fill([&](float x,float y) {return canvas.edge(area(x,y));},[&](float x,float y,Rgb p) {
+                    return p*(1-0.2f*clamp01(0.4f-area(x,y)/8));
+                });
+            }
+            if(n==13) {
+                ink(kx,ky,10,look.game,[&](float u,float v) {return segment(u,v,-4.5f,0,4.5f,0)-1.6f;});
+                continue;
+            }
+            // Each arrow sits at the outer end of its key, pointing out.
+            const float ux=float(n==11 ? -1 : n==12 ? 1 : 0),uy=float(n==9 ? -1 : n==10 ? 1 : 0);
+            const float ax=dcx+ux*R*(look.qd ? 0.62f : 0.74f),ay=dcy+uy*R*(look.qd ? 0.62f : 0.74f);
+            if(look.qd)ink(ax,ay,8,look.game,[&](float u,float v) {return std::hypot(u,v)-R*0.1f;});
+            else inks(ax,ay,1.5f,9,look.game,[&](float u,float v) {
+                const std::array<std::array<float,2>,3> tri{{{ux*4.2f,uy*4.2f},{-ux*2.4f+uy*4.4f,-uy*2.4f+ux*4.4f},
+                                                             {-ux*2.4f-uy*4.4f,-uy*2.4f-ux*4.4f}}};
+                return polygon(u,v,tri);
+            });
+        }
+    }
+    // The keys in this panel.
+    for(size_t i=0;i<profile.count;++i) {
+        const auto& b=profile.buttons[i];
+        const SDL_Rect& r=b.bounds;
+        if(r.x<x0 || r.x>=x1)continue;
+        const int n=int(b.key)-int(ngageKey(0));
+        if(n>=9 && n<=12)continue;
+        if(n==13 && !look.qd)continue;
+        const int digit=n-14;
+        const bool dark=look.qd && (n==2 || n==3 || n==4 || n==6 || n==13 || (digit>=0 && digit%3==1));
+        const SilverKeyLook& kl=dark ? look.dark : look.key;
+        const bool held=down(b.key);
+        paintSilverKey(canvas,r,b.corner,held,b.icon,1,kl,false);
+        const Rgb c=held ? kl.inkHeld : kl.ink;
+        const float cx=r.x+r.w*0.5f,cy=r.y+r.h*0.5f+(held ? 0.7f : 0);
+        auto text=[&](const char* t,float x,float y,float size,float weight,Rgb colour) {
+            const float w=tg50TextWidth(t,size);
+            canvas.paint(x-w*0.5f-2,y-2,x+w*0.5f+2,y+8*size+2,[&](float px,float py) {
+                return canvas.edge(tg50TextDistance(t,px-x,py-y,size)-weight);
+            },solid(colour));
+        };
+        switch(n) {
+            case 0: case 1: {
+                // A handset lying flat, ear and mouth cups down: green for Call, red for End.
+                const Rgb hc=held ? (n ? look.end : look.call)*0.8f : n ? look.end : look.call;
+                inks(cx,cy,g,13,hc,[&](float u,float v) {
+                    const float a=arc(u,v,0,5,8.5f,degrees(205),degrees(335))-1.5f;
+                    const float l=segment(u,v,-7.7f,1.4f,-8.6f,4.6f)-2.1f,rr=segment(u,v,7.7f,1.4f,8.6f,4.6f)-2.1f;
+                    return std::min({a,l,rr});
+                });
+                break;
+            }
+            case 2: case 3:
+                // The selection keys: a slanted wedge thickening to the right.
+                inks(cx,cy,g*0.9f,13,c,[&](float u,float v) {
+                    const std::array<std::array<float,2>,3> w{{{-10,4},{10,-4.5f},{10,0}}};
+                    return polygon(u,v,w)-0.3f;
+                });
+                break;
+            case 4:
+                // Menu: a small ring over a hook.
+                inks(cx,cy,g,12,c,[&](float u,float v) {
+                    return std::min(ring(u,v,2.6f,-4.2f,2.4f)-1.f,arc(u,v,-0.6f,2.6f,4.8f,degrees(70),degrees(290))-1.3f);
+                });
+                break;
+            case 5: text("C",cx,cy-6.6f,2.2f,1.2f,c);break;
+            case 6:
+                // Edit: a pencil pointing down to the left.
+                inks(cx,cy,g*0.9f,13,c,[&](float u,float v) {
+                    const float k=0.866f,s=0.5f,pu=-(u*k+v*s),pv=-u*s+v*k;
+                    const std::array<std::array<float,2>,3> tip{{{5,-2.6f},{9.5f,0},{5,2.6f}}};
+                    return std::min(std::fabs(box(pu,pv,-8,-2.6f,5,2.6f)),std::fabs(polygon(pu,pv,tip)))-0.75f;
+                });
+                break;
+            case 7:
+                inks(cx,cy,g,12,c,[&](float u,float v) {return iconDistance(DeviceControlIcon::music,u,v)-0.7f;});
+                break;
+            case 8:
+                // Radio: a box with a round speaker and a dial, its aerial up to the left.
+                inks(cx,cy,g*0.95f,13,c,[&](float u,float v) {
+                    const float d=std::fabs(box(u,v,-7.5f,-3,7.5f,6.5f))-0.8f;
+                    return std::min({d,ring(u,v,-3,1.8f,2.4f)-0.8f,box(u,v,1.5f,-0.2f,5,1.2f),
+                                     segment(u,v,-4,-3,1.5f,-9)-0.8f});
+                });
+                break;
+            case 13:
+                // The QD's OK key: a tick.
+                inks(cx,cy,g,12,c,[&](float u,float v) {
+                    return std::min(segment(u,v,-5,0,-1.5f,4.5f),segment(u,v,-1.5f,4.5f,6,-6))-1.2f;
+                });
+                break;
+            default: {
+                static const char* const letters[12]={"oo","abc","def","ghi","jkl","mno","pqrs","tuv","wxyz","+","",""};
+                const bool game=digit==4 || digit==6;
+                const Rgb dc=game ? (held ? look.game*0.8f : look.game) : c;
+                const char* small=letters[digit];
+                if(look.qd) {
+                    text(b.label,cx,cy-(*small ? 13.f : 7.5f),2.5f,1.3f,dc);
+                    if(*small)text(small,cx,cy+5,1.3f,0.7f,dc);
+                } else {
+                    const float dw=tg50TextWidth(b.label,2.7f),sw=*small ? tg50TextWidth(small,1.35f)+5 : 0;
+                    const float tx=cx-(dw+sw)*0.5f;
+                    text(b.label,tx+dw*0.5f,cy-8.1f,2.7f,1.4f,dc);
+                    if(*small)text(small,tx+dw+5+(sw-5)*0.5f,cy-2.4f,1.35f,0.75f,dc);
+                    // The N-Gage's game keys have a thin ring round their print.
+                    if(game)ink(cx,cy,std::min(r.w,r.h)*0.5f,dc,[&](float u,float v) {
+                        return std::fabs(std::hypot(u*0.8f,v)-std::min(r.w,r.h)*0.4f)-0.5f;
+                    });
+                }
+            }
+        }
+    }
 }
 
 // IBM WorkPad z50: black body, charcoal keys with white print, Alt and the arrows' Fn words in
@@ -12622,6 +12939,9 @@ void drawDeviceControls(SDL_Renderer* renderer, const DeviceControlProfile& prof
         case DeviceControlStyle::p910:
             paintP900Controls(canvas,profile,beside || scaled ? profile.width : width*u,pressed,p900LookFor(profile.style));
             break;
+        case DeviceControlStyle::p910Open:
+            paintP910Keyboard(canvas,profile,beside || scaled ? profile.width : width*u,pressed);
+            break;
         case DeviceControlStyle::newtonOmp: paintNewtonSilkControls(canvas,profile,width*u,pressed,newtonOmpLook);break;
         case DeviceControlStyle::newtonPi7000: paintNewtonSilkControls(canvas,profile,width*u,pressed,newtonPi7000Look);break;
         case DeviceControlStyle::newtonNotePhone: paintNewtonSilkControls(canvas,profile,width*u,pressed,newtonNotePhoneLook);break;
@@ -12810,6 +13130,8 @@ void drawDeviceSidebar(SDL_Renderer* renderer, const DeviceControlProfile& profi
                 const float down=float(deviceAroundOffset(profile,probe,screenWidth,screenHeight,view).y*profile.unit);
                 canvas.originY=down;
                 paintClieGamepadPanel(canvas,profile,pressed,float(x0),float(x0+profile.panelWidth),-down,rows*profile.unit-down);
+            } else if(profile.style==DeviceControlStyle::ngage || profile.style==DeviceControlStyle::ngageQd) {
+                paintNgagePanel(canvas,profile,pressed,float(x0),float(x0+profile.panelWidth),float(rows*profile.unit));
             } else paintZodiacControls(canvas,profile,pressed,stick,DeviceControlSection::around,float(x0),
                                        float(x0+profile.panelWidth),float(screenHeight*profile.unit),screenHeight);
             if(auto* texture=canvasTexture(renderer,canvas)) {

@@ -39,7 +39,8 @@ enum class DeviceControlStyle { tx, e2, zire72, m515, iiix, tg50, zodiac, ipaq21
                                 ipaqH3600, ipaqH3700, ipaqH3800, jornada545, jornada548, jornada720, jornada728,
                                 mobilePro900, mobilePro790, workPadZ50, velo1, mobilePro450, casioA11, casioA51, mobilePro750, mobilePro700, mobilePro880, casioE55, casioEm500, casioE700, casioBe300, philipsNino,
                                 newtonOmp, newtonPi7000, newtonNotePhone, newtonLindy, newtonMarco, emate300,
-                                magicLink, envoy, p900, p800, p910,
+                                magicLink, envoy, p900, p800, p910, p910Open,
+                                ngage, ngageQd,
                                 nokia9000, nokia9000Closed, nokia9110, nokia9110Closed, nokia9210, nokia9210Closed,
                                 nokia9300, nokia9300i, nokia9300Closed, nokia9500, nokia9500Closed, nokiaE90, nokiaE90Closed };
 // Parts of a strip that can be hidden: the TG50's and h4350's keyboards and the TG50's side tab. A device with two
@@ -311,6 +312,17 @@ constexpr int emateKeyCount=77;
 // *, 0 and #), in the keyboard id range until a board maps them.
 constexpr KeyId p900Key(int n) { return KeyId(keyIdKeyboard + n); }
 constexpr int p900KeyCount=16;
+// P910 thumb keyboard key n, in rows: Q to P, A to L and Backspace, the comma key, Z to M, the full
+// stop key and Enter, then Caps, Space and 123. In the Geofox keyboard id range, clear of the flip's
+// keys and of the fixed keys after keyIdKeyboard's 42.
+constexpr KeyId p910ThumbKey(int n) { return KeyId(keyIdGeofoxKeyboard + n); }
+constexpr int p910ThumbKeyCount=33;
+// Nokia N-Gage and N-Gage QD key n: 0 Call, 1 End, 2 left and 3 right selection keys, 4 Menu, 5 Clear, 6 Edit,
+// 7 Music and 8 Radio (N-Gage only), 9 to 12 the controller's up, down, left and right, 13 select (the
+// controller pressed in, the QD's OK key), then 1 to 9, *, 0 and #. In the keyboard id range until a board
+// maps them.
+constexpr KeyId ngageKey(int n) { return KeyId(keyIdKeyboard + n); }
+constexpr int ngageKeyCount=26;
 // Nokia Communicator keyboard and lid key n (open) and phone keypad key n (closed), in profile
 // order, in the Geofox's and the keyboard's id ranges until a board maps them.
 constexpr KeyId communicatorKey(int n) { return KeyId(keyIdGeofoxKeyboard + n); }
@@ -2209,17 +2221,23 @@ inline const DeviceControlProfile& envoyControls() {
                                               DeviceControlStyle::envoy,0.5f,1,0};
     return profile;
 }
-// Sony Ericsson P800, P900 and P910 under their 208x320 screens, 2 units per pixel, from a
-// straight-on P900 photo. The flip closed over the screen's foot is drawn under the screen as a
-// keyboard (hiding it is the flip open or off): OK, Back, C and Menu, then twelve keys in four
-// rows. The Jog Dial and Back are on the left side beside the upper screen, drawn as the CLIE side
-// tab with jog up clieJogTopGap units under the window's top. The P910's thumb keyboard on the
-// flip's inside isn't drawn.
+// Sony Ericsson P800, P900 and P910 under their 208x320 screens, 2 units per pixel. The flip closed
+// over the screen's foot is drawn under the screen as a keyboard (hiding it is the flip open or
+// off): OK, Back, C and Menu, then twelve keys in four rows. The P900's come from a straight-on
+// photo. The P800's flip is clear with sixteen pill studs over the keypad the LCD draws under them,
+// placed from a closed-flip screen shot (the flip covers rows 144 to 319,
+// drawn a little shorter here to leave the plate's foot). The Jog Dial is on the
+// left side beside the upper screen, drawn as the CLIE side tab with jog up clieJogTopGap units
+// under the window's top; its Back key stands for pushing the jog backwards, which all three
+// phones do. The P910's face keys are boxed and measured from a closed-flip photo; the thumb
+// keyboard on the flip's inside is p910OpenControls.
 constexpr int p900FlipHeight=340;
+// The P910's boxed keypad, measured from a closed-flip photo, ends higher.
+constexpr int p910FlipHeight=314;
 constexpr int p900JogTop=clieJogTopGap-6-320*2;
 inline const DeviceControlProfile& p900Controls(DeviceControlStyle style) {
     constexpr auto kb=DeviceControlSection::keyboard;
-    static const DeviceButton keys[] = {
+    static const DeviceButton p900Keys[] = {
         {p900Key(0), {10,18,114,38}, "OK", DeviceControlIcon::legend, 19, kb},
         {p900Key(1), {146,24,47,38}, "Back", DeviceControlIcon::back, 9, kb},
         {p900Key(2), {215,24,47,38}, "C", DeviceControlIcon::legend, 9, kb},
@@ -2238,17 +2256,171 @@ inline const DeviceControlProfile& p900Controls(DeviceControlStyle style) {
         {p900Key(15), {288,244,115,52}, "#", DeviceControlIcon::legend, 0, kb},
         clieJogKey(0,p900JogTop),clieJogKey(1,p900JogTop),clieJogKey(2,p900JogTop),clieJogKey(3,p900JogTop),
     };
-    auto body=[](DeviceControlStyle s) {
-        DeviceControlProfile p{416,p900FlipHeight,keys,std::size(keys),{0,0,0,0},0,{0,0,0,0},s,0.3f,2};
-        p.keyboardHeight=p900FlipHeight;
+    static const DeviceButton p800Keys[] = {
+        {p900Key(0), {37,30,75,34}, "OK", DeviceControlIcon::legend, 17, kb},
+        {p900Key(1), {137,49,60,30}, "Back", DeviceControlIcon::back, 15, kb},
+        {p900Key(2), {223,49,61,30}, "C", DeviceControlIcon::legend, 15, kb},
+        {p900Key(3), {306,30,75,34}, "Menu", DeviceControlIcon::menu, 17, kb},
+        {p900Key(4), {34,97,79,36}, "1", DeviceControlIcon::legend, 18, kb},
+        {p900Key(5), {170,97,79,36}, "2", DeviceControlIcon::legend, 18, kb},
+        {p900Key(6), {303,97,79,36}, "3", DeviceControlIcon::legend, 18, kb},
+        {p900Key(7), {34,157,79,36}, "4", DeviceControlIcon::legend, 18, kb},
+        {p900Key(8), {170,157,79,36}, "5", DeviceControlIcon::legend, 18, kb},
+        {p900Key(9), {303,157,79,36}, "6", DeviceControlIcon::legend, 18, kb},
+        {p900Key(10), {34,217,79,36}, "7", DeviceControlIcon::legend, 18, kb},
+        {p900Key(11), {170,217,79,36}, "8", DeviceControlIcon::legend, 18, kb},
+        {p900Key(12), {303,217,79,36}, "9", DeviceControlIcon::legend, 18, kb},
+        {p900Key(13), {34,277,79,36}, "*", DeviceControlIcon::legend, 18, kb},
+        {p900Key(14), {170,277,79,36}, "0", DeviceControlIcon::legend, 18, kb},
+        {p900Key(15), {303,277,79,36}, "#", DeviceControlIcon::legend, 18, kb},
+        clieJogKey(0,p900JogTop),clieJogKey(1,p900JogTop),clieJogKey(2,p900JogTop),clieJogKey(3,p900JogTop),
+    };
+    static const DeviceButton p910Keys[] = {
+        {p900Key(0), {11,16,121,44}, "OK", DeviceControlIcon::legend, 6, kb},
+        {p900Key(1), {150,16,58,44}, "Back", DeviceControlIcon::back, 6, kb},
+        {p900Key(2), {215,16,57,44}, "C", DeviceControlIcon::legend, 6, kb},
+        {p900Key(3), {285,16,121,44}, "Menu", DeviceControlIcon::menu, 6, kb},
+        {p900Key(4), {11,84,121,48}, "1", DeviceControlIcon::legend, 6, kb},
+        {p900Key(5), {148,84,121,48}, "2", DeviceControlIcon::legend, 6, kb},
+        {p900Key(6), {285,84,121,48}, "3", DeviceControlIcon::legend, 6, kb},
+        {p900Key(7), {11,137,121,48}, "4", DeviceControlIcon::legend, 6, kb},
+        {p900Key(8), {148,137,121,48}, "5", DeviceControlIcon::legend, 6, kb},
+        {p900Key(9), {285,137,121,48}, "6", DeviceControlIcon::legend, 6, kb},
+        {p900Key(10), {11,190,121,48}, "7", DeviceControlIcon::legend, 6, kb},
+        {p900Key(11), {148,190,121,48}, "8", DeviceControlIcon::legend, 6, kb},
+        {p900Key(12), {285,190,121,48}, "9", DeviceControlIcon::legend, 6, kb},
+        {p900Key(13), {11,243,121,48}, "*", DeviceControlIcon::legend, 6, kb},
+        {p900Key(14), {148,243,121,48}, "0", DeviceControlIcon::legend, 6, kb},
+        {p900Key(15), {285,243,121,48}, "#", DeviceControlIcon::legend, 6, kb},
+        clieJogKey(0,p900JogTop),clieJogKey(1,p900JogTop),clieJogKey(2,p900JogTop),clieJogKey(3,p900JogTop),
+    };
+    auto body=[](DeviceControlStyle s,const DeviceButton* keys,size_t count,int height=p900FlipHeight) {
+        DeviceControlProfile p{416,height,keys,count,{0,0,0,0},0,{0,0,0,0},s,0.3f,2};
+        p.keyboardHeight=height;
         p.keyboardTop=0;
         p.sideTab=clieJogTab(p900JogTop,208);
         p.sideTabWidth=clieJogWidth;
         return p;
     };
-    static const DeviceControlProfile profiles[]={body(DeviceControlStyle::p900),body(DeviceControlStyle::p800),
-                                                   body(DeviceControlStyle::p910)};
+    static const DeviceControlProfile profiles[]={body(DeviceControlStyle::p900,p900Keys,std::size(p900Keys)),
+                                                   body(DeviceControlStyle::p800,p800Keys,std::size(p800Keys)),
+                                                   body(DeviceControlStyle::p910,p910Keys,std::size(p910Keys),p910FlipHeight)};
     return profiles[style==DeviceControlStyle::p800 ? 1 : style==DeviceControlStyle::p910 ? 2 : 0];
+}
+// The P910 with its flip open: the thumb keyboard on the flip's inside hangs under the screen in
+// place of the keypad face (hiding it is the flip off). Ten columns of tall boxed keys in three
+// rows, then Caps, Space and 123 under the middle, from an open-flip photo scaled to the screen's
+// width. The jog tab is the same as with the flip closed.
+constexpr int p910OpenHeight=232;
+inline const DeviceControlProfile& p910OpenControls() {
+    static const auto keys=[] {
+        static const char* const names[p910ThumbKeyCount]={
+            "Q","W","E","R","T","Y","U","I","O","P",
+            "A","S","D","F","G","H","J","K","L","Backspace",
+            ",","Z","X","C","V","B","N","M",".","Enter",
+            "Caps","Space","123"};
+        std::array<DeviceButton,p910ThumbKeyCount+4> k{};
+        for(int i=0;i<30;++i)
+            k[i]={p910ThumbKey(i),{20+38*(i%10),18+54*(i/10),34,44},names[i],DeviceControlIcon::legend,6,
+                  DeviceControlSection::keyboard};
+        const SDL_Rect bottom[3]={{56,180,53,30},{119,180,140,30},{269,180,53,30}};
+        for(int i=0;i<3;++i)
+            k[30+i]={p910ThumbKey(30+i),bottom[i],names[30+i],DeviceControlIcon::legend,6,DeviceControlSection::keyboard};
+        for(int i=0;i<4;++i)k[p910ThumbKeyCount+i]=clieJogKey(i,p900JogTop);
+        return k;
+    }();
+    static const DeviceControlProfile profile=[] {
+        DeviceControlProfile p{416,p910OpenHeight,keys.data(),keys.size(),{0,0,0,0},0,{0,0,0,0},
+                               DeviceControlStyle::p910Open,0.3f,2};
+        p.keyboardHeight=p910OpenHeight;
+        p.keyboardTop=0;
+        p.sideTab=clieJogTab(p900JogTop,208);
+        p.sideTabWidth=clieJogWidth;
+        return p;
+    }();
+    return profile;
+}
+// Nokia N-Gage and N-Gage QD, held sideways for games with the 176x208 screen upright between the hands, so the
+// keys are always in panels either side of it (around, nothing under it): the controller on the left and the
+// keypad on the right, 5 and 7 being the game keys. 2 units per pixel, each panel 340 wide and as tall as the
+// screen (416), the right one authored from x 340. Measured from straight-on photos and scaled down
+// uniformly (0.525 units per photo pixel on both) so the keys above and below the real screen fit its height.
+// N-Gage: Call over the controller, Music, Radio and Menu in a row under it, Clear and the left selection key
+// at the foot; End over the keypad, the right selection key and Edit under it. QD: the controller with OK
+// beside it, Menu, the left selection key and Call down the left; Edit and Clear over the keypad, the right
+// selection key and End under it.
+constexpr int ngagePanelWidth=340;
+// The controller disc's left, top and width: select in its middle on the N-Gage, then the four directions,
+// each taking its quarter of the disc (deviceClusterKeyAt). Returns the keys written.
+inline int ngagePad(DeviceButton* k, int x, int y, int d, bool select) {
+    constexpr auto a=DeviceControlSection::around;
+    const int r=d/2,cx=x+r,cy=y+r,s=d*3/20,w=d/4,l=d/4;
+    const SDL_Rect disc{x,y,d,d};
+    int n=0;
+    if(select)k[n++]={ngageKey(13),{cx-s,cy-s,2*s,2*s},"Select",DeviceControlIcon::legend,float(s),a};
+    k[n++]={ngageKey(9),{cx-w,y,2*w,l},"Up",DeviceControlIcon::action,0,a,disc};
+    k[n++]={ngageKey(10),{cx-w,y+d-l,2*w,l},"Down",DeviceControlIcon::action,0,a,disc};
+    k[n++]={ngageKey(11),{x,cy-w,l,2*w},"Left",DeviceControlIcon::action,0,a,disc};
+    k[n++]={ngageKey(12),{x+d-l,cy-w,l,2*w},"Right",DeviceControlIcon::action,0,a,disc};
+    return n;
+}
+inline const DeviceControlProfile& ngageControls(DeviceControlStyle style) {
+    constexpr auto a=DeviceControlSection::around;
+    constexpr auto legend=DeviceControlIcon::legend;
+    static const char* const names[12]={"1","2","3","4","5","6","7","8","9","*","0","#"};
+    static const auto ngageKeys=[] {
+        std::array<DeviceButton,ngageKeyCount> k{};
+        const DeviceButton keys[]={
+            {ngageKey(0),{159,12,114,46},"Call",DeviceControlIcon::phone,23,a},
+            {ngageKey(1),{409,10,114,42},"End",DeviceControlIcon::phoneEnd,21,a},
+            {ngageKey(2),{216,347,57,55},"Left selection",legend,20,a},
+            {ngageKey(3),{412,345,58,55},"Right selection",legend,20,a},
+            {ngageKey(4),{184,236,74,57},"Menu",legend,22,a},
+            {ngageKey(5),{140,352,72,55},"Clear",legend,22,a},
+            {ngageKey(6),{474,349,71,56},"Edit",legend,20,a},
+            {ngageKey(7),{23,245,84,79},"Music",DeviceControlIcon::music,20,a},
+            {ngageKey(8),{111,237,68,76},"Radio",legend,12,a},
+        };
+        int n=0;
+        for(const auto& b:keys)k[n++]=b;
+        n+=ngagePad(&k[n],89,69,126,true);
+        const SDL_Rect digits[12]={{422,69,63,43},{489,53,70,58},{565,45,68,58},{426,131,77,49},{508,124,66,56},
+                                   {579,120,72,61},{425,200,76,47},{506,199,73,60},{585,201,76,64},{426,267,69,50},
+                                   {500,270,66,67},{570,280,72,62}};
+        // The left column's keys are rounder, standing in for their pointed ends towards the screen.
+        for(int i=0;i<12;++i)k[n++]={ngageKey(14+i),digits[i],names[i],legend,i%3==0 ? 20.f : 12.f,a};
+        return k;
+    }();
+    static const auto qdKeys=[] {
+        std::array<DeviceButton,ngageKeyCount-2> k{};
+        const DeviceButton keys[]={
+            {ngageKey(0),{140,369,53,37},"Call",DeviceControlIcon::phone,16,a},
+            {ngageKey(1),{460,362,76,44},"End",DeviceControlIcon::phoneEnd,18,a},
+            {ngageKey(2),{197,346,78,43},"Left selection",legend,14,a},
+            {ngageKey(3),{402,339,52,48},"Right selection",legend,14,a},
+            {ngageKey(4),{152,279,78,66},"Menu",legend,16,a},
+            {ngageKey(5),{450,10,80,49},"Clear",legend,18,a},
+            {ngageKey(6),{398,31,48,40},"Edit",legend,14,a},
+            {ngageKey(13),{243,222,47,47},"OK",legend,23.5f,a},
+        };
+        int n=0;
+        for(const auto& b:keys)k[n++]=b;
+        n+=ngagePad(&k[n],124,86,136,false);
+        const SDL_Rect digits[12]={{398,90,58,57},{460,68,49,68},{513,61,77,70},{399,153,68,53},{471,141,57,66},
+                                   {532,132,79,76},{400,211,66,59},{471,214,59,67},{535,212,76,76},{399,274,56,58},
+                                   {460,287,49,57},{514,292,79,68}};
+        for(int i=0;i<12;++i)k[n++]={ngageKey(14+i),digits[i],names[i],legend,i%3==1 ? 8.f : 14.f,a};
+        return k;
+    }();
+    auto make=[](const DeviceButton* keys,size_t count,DeviceControlStyle s) {
+        DeviceControlProfile p{2*ngagePanelWidth,0,keys,count,{0,0,0,0},0,{0,0,0,0},s,0.3f,2};
+        p.panelWidth=ngagePanelWidth;
+        p.panelHeight=416;
+        return p;
+    };
+    static const DeviceControlProfile ngage=make(ngageKeys.data(),ngageKeys.size(),DeviceControlStyle::ngage);
+    static const DeviceControlProfile qd=make(qdKeys.data(),qdKeys.size(),DeviceControlStyle::ngageQd);
+    return style==DeviceControlStyle::ngageQd ? qd : ngage;
 }
 // Philips Nino 300 under its 240x320 screen, 2 units per pixel, from a straight-on photo: the top
 // of the chin down to just under its one small oval key at the right, under the screen's right
@@ -3860,6 +4032,9 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         case DeviceArt::p900: return p900Controls(DeviceControlStyle::p900);
         case DeviceArt::p800: return p900Controls(DeviceControlStyle::p800);
         case DeviceArt::p910: return p900Controls(DeviceControlStyle::p910);
+        case DeviceArt::p910Open: return p910OpenControls();
+        case DeviceArt::ngage: return ngageControls(DeviceControlStyle::ngage);
+        case DeviceArt::ngageQd: return ngageControls(DeviceControlStyle::ngageQd);
         case DeviceArt::nokia9210: return nokia9210Controls(false);
         case DeviceArt::nokia9210Closed: return nokia9210Controls(true);
         case DeviceArt::nokia9110: return nokia9110Controls(false);
@@ -4564,6 +4739,8 @@ inline int deviceDialSteps(const SDL_Rect& disc, float& angle, float x, float y)
 inline DeviceControlView deviceControlViewForWindow(const DeviceControlProfile& profile, DeviceControlView view,
                                                     int windowWidth, int windowHeight) {
     if(profile.panelWidth<=0)return view;
+    // Nothing to put under the screen (the N-Gage's): always around.
+    if(profile.height==0) {view.arrangement=DeviceControlArrangement::around;return view;}
     view.arrangement=windowWidth>0 && windowHeight>windowWidth ? DeviceControlArrangement::below
                                                                : DeviceControlArrangement::around;
     return view;
