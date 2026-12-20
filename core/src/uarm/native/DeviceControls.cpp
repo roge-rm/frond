@@ -6035,9 +6035,112 @@ const CommunicatorLook nokia9210ClosedLook{
                   1.2f,0.72f,0.08f},
     SilverKeyLook{},Rgb{0,0,0},0,0};
 bool nokia9210Cluster(size_t i) {return i<8;}
+// Nokia 9110: charcoal lid and deck, dark grey lozenge keys with light grey print and yellow Chr
+// print, dark teal application keys, a navy help key. Closed: charcoal front, dark keys, light print.
+const ClamLegend nokia9110Legends[71]={
+    {"Tel","",CM::label},
+    {"Fax","",CM::label},
+    {"SMS","",CM::label},
+    {"Internet","",CM::label},
+    {"Contacts","",CM::label},
+    {"Notes","",CM::label},
+    {"Calendar","",CM::label},
+    {"System","",CM::label},
+    {"?","",CM::label},
+    {"1",""},
+    {"2","\""},
+    {"3",""},
+    {"4","$"},
+    {"5","&"},
+    {"6","#"},
+    {"7","%"},
+    {"8","*"},
+    {"9","("},
+    {"0",")"},
+    {"","",CM::backspace},
+    {"Tab","",CM::label},
+    {"Q",""},
+    {"W",""},
+    {"E",""},
+    {"R",""},
+    {"T",""},
+    {"Y",""},
+    {"U",""},
+    {"I",""},
+    {"O",""},
+    {"P",""},
+    {"+","="},
+    {"Caps","",CM::label},
+    {"A",""},
+    {"S",""},
+    {"D",""},
+    {"F",""},
+    {"G",""},
+    {"H",""},
+    {"J",""},
+    {"K",""},
+    {"L",""},
+    {";",":"},
+    {"","",CM::enter},
+    {"Chr","",CM::label,CI::fn},
+    {"Z",""},
+    {"X",""},
+    {"C",""},
+    {"V",""},
+    {"B",""},
+    {"N",""},
+    {"M",""},
+    {",","@"},
+    {".","\\"},
+    {"Ctrl","",CM::label},
+    {"Shift","",CM::shift},
+    {"'","<"},
+    {"/",">"},
+    {"",""},
+    {"Shift","",CM::shift},
+    {"","",CM::up},
+    {"","",CM::left},
+    {"","",CM::right},
+    {"","",CM::down},
+    {"","",CM::icon,CI::plain,DeviceControlIcon::menu},
+    {"+",""},
+    {"","",CM::sunUp},
+    {"",""},
+    {"",""},
+    {"",""},
+    {"",""}
+};
+const CommunicatorLook nokia9110Look{
+    ClamKeyboardLook{Rgb{66,68,70},Rgb{62,64,66},Rgb{62,64,66},
+        SilverKeyLook{Rgb{18,18,20},Rgb{92,96,98},Rgb{70,73,76},Rgb{4,4,6},Rgb{88,90,92},Rgb{214,216,218},Rgb{170,172,176},
+                      0.9f,0.72f,0.1f},
+        Rgb{214,200,90},Rgb{120,196,110},Rgb{120,196,110}},
+    SilverKeyLook{Rgb{16,18,20},Rgb{54,96,104},Rgb{38,74,82},Rgb{4,4,6},Rgb{88,90,92},Rgb{222,230,232},Rgb{180,190,192},
+                  0.9f,0.72f,0.1f},
+    SilverKeyLook{Rgb{18,18,20},Rgb{80,84,88},Rgb{56,59,62},Rgb{4,4,6},Rgb{88,90,92},Rgb{214,216,218},Rgb{170,172,176},
+                  0.9f,0.72f,0.1f},
+    Rgb{60,62,64},8,24};
+const CommunicatorLook nokia9110ClosedLook{
+    ClamKeyboardLook{Rgb{64,66,68},Rgb{64,66,68},Rgb{64,66,68},
+        SilverKeyLook{Rgb{16,16,18},Rgb{78,81,84},Rgb{58,61,64},Rgb{4,4,6},Rgb{90,92,94},Rgb{220,222,224},Rgb{176,178,182},
+                      1.2f,0.72f,0.08f},
+        Rgb{70,190,226},Rgb{60,180,80},Rgb{214,56,48}},
+    SilverKeyLook{Rgb{14,14,16},Rgb{96,100,106},Rgb{72,76,82},Rgb{4,4,6},Rgb{90,92,94},Rgb{226,228,230},Rgb{186,188,192},
+                  1.2f,0.72f,0.08f},
+    SilverKeyLook{},Rgb{0,0,0},0,0};
 // Each Communicator's look and legends go above here.
 const CommunicatorArt* communicatorArt(DeviceControlStyle style) {
     switch(style) {
+        case DeviceControlStyle::nokia9110: {
+            static const CommunicatorArt art{&nokia9110Look,nokia9110Legends,std::size(nokia9110Legends),
+                                             [](size_t i) {return i>=1 && i<9;},false};
+            return &art;
+        }
+        case DeviceControlStyle::nokia9110Closed: {
+            static const CommunicatorArt art{&nokia9110ClosedLook,nokia9210PhoneLegends,std::size(nokia9210PhoneLegends),
+                                             nokia9210Cluster,true};
+            return &art;
+        }
         case DeviceControlStyle::nokia9210: {
             static const CommunicatorArt art{&nokia9210Look,nokia9210Legends,std::size(nokia9210Legends),
                                              [](size_t i) {return i<8;},false};
