@@ -99,6 +99,7 @@ struct icache {
     uint64_t arm920Filled[8];
     ArmCpu* sa1100Cpu;
     bool sa1100HasLines;
+    bool sa1100Late;  // cpuSa1100SetLate: the step's fetches go to the late model
     uint8_t sa1100Victim[16];
     // The line each segment's last fetch hit, looked at first. A segment never holds two valid lines
     // with one base, as a line is only filled after a search found none. Not saved.

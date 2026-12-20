@@ -1446,8 +1446,9 @@ void cpuArm920SetLean(ArmCpu *cpu, Arm920LeanPage page, Arm920LeanGuard guard, v
     cpu->leanPage = page;
     cpu->leanGuard = guard;
     cpu->leanContext = context;
-    // StrongARM's translated blocks cover registers only. Its interpreter retains both caches.
-    if (cpu->model != ArmCpuModel::sa1100) {
+    // StrongARM's translated blocks cover registers only and its interpreter keeps both caches, unless it has late
+    // charges (cpuSa1100SetLate), whose model keeps them as tags.
+    if (cpu->model != ArmCpuModel::sa1100 || cpu->saLate) {
         cp15MMUArm920DataCache(cpu->cp15.cp15mmu)->lean = page != nullptr;
         icacheArm920SetLeanWord(cpu->ic, page ? cpuPrvLeanStepWord : nullptr, cpu);
     }
@@ -1459,6 +1460,8 @@ void cpuArm920SetLean(ArmCpu *cpu, Arm920LeanPage page, Arm920LeanGuard guard, v
 
 void cpuArm920LeanReset(ArmCpu *cpu) {
     if (!cpuPrvFastBlocksModel(cpu)) return;
+    // StrongARM late charges: the model goes on from the caches as they are.
+    if (cpu->saLate) cpuSa1100LateTake(cpu);
     auto *dc = cp15MMUArm920DataCache(cpu->cp15.cp15mmu);
     dc->mem = cpu->mem;
     for (auto &segment : dc->lines)
@@ -1641,9 +1644,20 @@ bool cpuArm926CommitExactPoll(ArmCpu *cpu, uint32_t clocks, uint32_t branchPc, u
     return true;
 }
 
+// A word of memory by its physical address, through the lean path's pages.
+static bool cpuPrvPeekPhysical(ArmCpu *cpu, uint32_t pa, uint32_t *word) {
+    bool counted;
+    const uint8_t *page = cpu->leanPage ? cpu->leanPage(cpu->leanContext, pa & ~0xfffu, false, &counted) : nullptr;
+    if (!page) return false;
+    memcpy(word, page + (pa & 0xfffu), 4);
+    return true;
+}
+
 bool cpuArm920ExactPeekFetch(ArmCpu *cpu, uint32_t va, uint32_t *word, uint32_t *pa) {
     const struct icache *ic = cpu->ic;
-    if ((va & 3) || !ic->arm920 || ic->arm920Prefetched || ic->arm920ContinuationCount || ic->arm920LeanWord)
+    // Late charges' steps fetch through the lean word too.
+    if ((va & 3) || !ic->arm920 || ic->arm920Prefetched || ic->arm920ContinuationCount ||
+        (ic->arm920LeanWord && !cpu->saLate))
         return false;
     const uint32_t mva = va < 0x02000000u && ic->fcsePid ? va | *ic->fcsePid : va;
     MMUTranslateResult r;
@@ -1651,10 +1665,12 @@ bool cpuArm920ExactPeekFetch(ArmCpu *cpu, uint32_t va, uint32_t *word, uint32_t 
     const bool mmuOn = cpu->memorySystem.mmu->transTablPA != MMU_DISABLED_TTP;
     // The fetch's own rule: cacheable with the MMU off.
     if (!ic->arm920Enabled || (mmuOn && !MMU_TRANSLATE_RESULT_CACHEABLE(r))) return false;
+    *pa = MMU_TRANSLATE_RESULT_PA(r);
+    // StrongARM late charges: the model has the tags and memory the words.
+    if (cpu->saLate) return cpuSa1100LateFindLine(cpu, mva, false) >= 0 && cpuPrvPeekPhysical(cpu, *pa, word);
     const unsigned index = icacheArm920Find(ic, (mva >> 5) & 7, mva & ~31u);
     if (index == 64) return false;
     *word = ic->arm920Lines[(mva >> 5) & 7][index].words[(mva & 31) / 4];
-    *pa = MMU_TRANSLATE_RESULT_PA(r);
     return true;
 }
 
@@ -1670,7 +1686,17 @@ bool cpuArm920ExactPeekRead(ArmCpu *cpu, uint32_t va, uint32_t *pa, uint32_t *wo
     const bool bufferable = MMU_TRANSLATE_RESULT_BUFFERABLE(r);
     *pa = MMU_TRANSLATE_RESULT_PA(r);
     *cached = false;
-    if (enabled && dc->usesLines()) {
+    if (cpu->saLate && enabled) {
+        // The model's tags: the main cache's lines are bufferable, the mini cache's not.
+        const int way = cpuSa1100LateFindLine(cpu, mva, true);
+        if (way == -2) return false;
+        if (way >= 0) {
+            if (!cacheable || (way < 32) != bufferable) return false;
+            *cached = true;
+            return cpuPrvPeekPhysical(cpu, *pa, word);
+        }
+        if (cacheable) return false;
+    } else if (enabled && dc->usesLines()) {
         const auto &segment = dc->lines[(mva >> 5) & 7];
         for (const auto &line : segment) {
             if (!line.valid || line.va != (mva & ~31u)) continue;
@@ -1709,6 +1735,7 @@ bool cpuSa1100PeekUncachedWord(ArmCpu* cpu, uint32_t va, uint32_t pa) {
         MMU_TRANSLATE_RESULT_CACHEABLE(translation) || MMU_TRANSLATE_RESULT_BUFFERABLE(translation))
         return false;
     const auto* cache = cpu->arm920DataCache;
+    if (cpu->saLate) return !cache->guard.active && cpuSa1100LateFindLine(cpu, mva, true) == -1;
     return !cache->guard.active && arm920FindTag(cache->tags[(mva >> 5) & 7], mva & ~31u) == 64;
 }
 

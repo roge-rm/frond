@@ -63,6 +63,10 @@ struct TranslationOptions {
     /// Frond: ARM LDM and STM of two words or more do one page table lookup (IREmitter::FrondMemoryRun).
     bool frond_memory_runs = false;
 
+    /// Frond: an A32FrondFetchLine at a block's start and at each instruction that starts a 32-byte line
+    /// (UserConfig::frond_late_fetch_lines).
+    bool frond_fetch_lines = false;
+
     /// Frond: see UserConfig::psr_immediate_callback. The backends set it by name after their brace list, so it
     /// stays below the fields that list sets by position.
     bool psr_immediate_callback = false;

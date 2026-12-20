@@ -1313,6 +1313,7 @@ struct Env final : public A32::UserCallbacks {
     uint8_t *guardBase = nullptr;  // guard's or ttbGuard's bytes, null without a guard
     uint32_t guardExitPage = ~0u;
     bool lateCharged = false;  // the last run wrote the late charge log (cpuLateEnterRun)
+    bool saLate = false;       // StrongARM late charges (cpuSa1100SetLate): data accesses and fetch lines logged
     std::vector<uint32_t> scratchMoved, scratchFilled, scratchFillMoved;
     // ARM920T Fast blocks: a copy of each 64-byte line of page table words the code pages' walk memos read,
     // with the pages that read it, so a mapping check compares the lines touched since the last one and walks
@@ -6540,15 +6541,18 @@ static Level *jitPrvMakeLevel(FrondJit *j, bool privileged) {
 #endif
     }
     e.lineBound = (e.arm926 && !e.arm926Blocks) || (e.arm920 && j->singleStep);
-    e.codeBoundaryShift = e.lineBound || strongArm ? 5 : model == ArmCpuModel::arm7100 ? 12 : 0;
+    // StrongARM with late charges translates data accesses, whose blocks log their fetch lines.
+    e.saLate = strongArm && cpuSa1100Late(j->cpu);
+    const bool strongArmLines = strongArm && !e.saLate;
+    e.codeBoundaryShift = e.lineBound || strongArmLines ? 5 : model == ArmCpuModel::arm7100 ? 12 : 0;
     e.keepOn = (e.arm920 || e.fcse) && !e.lineBound && !getenv("FROND_JIT_NO_KEEP");
     e.watchTables = j->xscaleFcse;
     static const bool noStoreWords = [] {
         const char *v = getenv("FROND_JIT_NO_STORE_WORDS");
         return v && *v && std::strcmp(v, "0");
     }();
-    // StrongARM blocks make no data accesses, so they have no store word masks.
-    if (e.arm920 && !strongArm && !e.lineBound && !noStoreWords) {
+    // StrongARM blocks without late charges make no data accesses, so they have no store word masks.
+    if (e.arm920 && !strongArmLines && !e.lineBound && !noStoreWords) {
         l->writeWords = static_cast<WordTable *>(calloc(1, sizeof(WordTable)));
         if (!l->writeWords) abort();
         e.writeWords = l->writeWords;
@@ -6582,13 +6586,16 @@ static Level *jitPrvMakeLevel(FrondJit *j, bool privileged) {
     // Without the hint every access comes to the callbacks; the hint's charge and block position fields
     // still serve the deadline checks.
     conf.frond_cost_hint = cpuJitCostHint(j->cpu);
-    conf.frond_cost_hint_entries = e.hinted;
+    conf.frond_cost_hint_entries = e.hinted && !e.saLate;
     // OMAP uses instruction clocks and needs the same exact deadlines for its MMIO.
     static constexpr bool preciseTiming = true;
-    conf.frond_cost_hint_on = arm925 || e.GuardsInstructionLines() ? &preciseTiming : &e.memoryCost;
+    conf.frond_cost_hint_on = arm925 || e.GuardsInstructionLines() || e.saLate ? &preciseTiming : &e.memoryCost;
     conf.frond_cost_lite = &e.costLite;
     // Late charges: generated code logs its accesses in place of the hint check.
-    conf.frond_late_log = cpuLateAsked(j->cpu) && !e.arm920 && !arm925;
+    conf.frond_late_log = (cpuLateAsked(j->cpu) && !e.arm920 && !arm925) || e.saLate;
+    // StrongARM: ticks are clocks << 32 | instructions, and each line's first fetch is logged too.
+    conf.frond_late_high_ticks = e.saLate;
+    conf.frond_late_fetch_lines = e.saLate;
     // XScale store word masks for pages of 1 KB subpages, behind the hint (Env::hintWords). The PXA310 takes them
     // too: WinCE's kernel stack (KData), vector page and first-level table get them there.
     static const bool noHintWords = [] {
@@ -6747,7 +6754,7 @@ FrondJit *jitCreate(ArmCpu *cpu, bool singleStep, bool arm926Blocks) {
         return j;
     }
     // StrongARM keeps short blocks so an uncached fetch cannot run past a hardware event.
-    j->maxUnchecked = singleStep ? 1 : model == ArmCpuModel::sa1100 ? 8
+    j->maxUnchecked = singleStep ? 1 : model == ArmCpuModel::sa1100 && !cpuSa1100Late(cpu) ? 8
                                       : model == ArmCpuModel::arm7100 ? arm7100JitMaxInstructions
                                                                      : jitPrvMaxUnchecked(cpu);
     const char *branches = getenv("FROND_QUEUED_BRANCHES");
@@ -6755,7 +6762,8 @@ FrondJit *jitCreate(ArmCpu *cpu, bool singleStep, bool arm926Blocks) {
         j->queuedBranches = unsigned(branches[0] - '0');
     j->hot = jitPrvFastBlocksModel(cpu) && singleStep ? 1 : jitPrvHot(cpuGetModel(cpu), singleStep);
     j->mode = jitPrvCompileThread();
-    j->ahead = (model == ArmCpuModel::arm7100 || model == ArmCpuModel::sa1100) ? 0 : jitPrvAhead(j->mode);
+    j->ahead = (model == ArmCpuModel::arm7100 || (model == ArmCpuModel::sa1100 && !cpuSa1100Late(cpu))) ? 0
+                                                                                              : jitPrvAhead(j->mode);
     jitPrvMakeLevel(j, true);
     // The user level too, though some guests never run in user mode: making a JIT takes
     // 5-10 ms (its prelude and memory fallbacks), which here falls in session loading
@@ -6793,7 +6801,9 @@ uint32_t jitRanNow(const FrondJit *j) {
 uint32_t jitRanThroughNow(const FrondJit *j) {
     const Env *e = j->running;
     if (!e) return 0;
-    const int64_t ran = (int64_t(e->budget) - e->TicksLeft() + e->CyclesInBlock()) >> e->model.shift;
+    // StrongARM late charges note clocks in the block (frond_late_high_ticks), not ticks.
+    const int64_t ran = e->saLate ? ((int64_t(e->budget) - e->TicksLeft()) >> e->model.shift) + e->CyclesInBlock()
+                                  : (int64_t(e->budget) - e->TicksLeft() + e->CyclesInBlock()) >> e->model.shift;
     return ran <= 0 ? 0 : uint32_t(std::min<int64_t>(ran, UINT32_MAX));
 }
 
@@ -7306,6 +7316,9 @@ static uint32_t jitPrvRun(FrondJit *j, uint32_t *regs, uint32_t &cpsr, uint32_t 
     }
     // ARM920T ticks hold the clocks above bit 32 (TickModel); dynarmic's tick count is signed.
     e.budget = e.model.shift ? std::min<uint64_t>(cycles, INT32_MAX) << e.model.shift : cycles;
+    // Late records read the clocks left from the high word: a full low word keeps the instruction counts from
+    // borrowing from it.
+    if (e.saLate) e.budget |= 0xffffffffu;
     if (e.memoryCost) cpuJitCostRunStart(j->cpu, cycles, !e.model.shift);
     e.ran = 0;
     e.arm1136InterpretedClocks = 0;
@@ -7321,7 +7334,7 @@ static uint32_t jitPrvRun(FrondJit *j, uint32_t *regs, uint32_t &cpsr, uint32_t 
     if (e.mvaPid) *e.mvaPid = cpuGetPid(j->cpu);
     // Late charges: the run's log records go through the JIT state's pointer.
     uint8_t **const lateSlot = jit.FrondLateLogSlot();
-    uint8_t **const latePrevious = e.memoryCost ? cpuLateEnterRun(j->cpu, lateSlot) : nullptr;
+    uint8_t **const latePrevious = e.memoryCost || e.saLate ? cpuLateEnterRun(j->cpu, lateSlot) : nullptr;
     e.lateCharged = latePrevious != nullptr;
     const HaltReason hr = jit.Run();
     if (latePrevious) cpuLateLeaveRun(j->cpu, lateSlot, latePrevious);

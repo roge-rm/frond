@@ -176,6 +176,17 @@ static struct icacheline *cpuPrvLeanFillLine(struct ArmCpu *cpu, uint32_t va, bo
     return line;
 }
 
+// StrongARM late charges: a fetch from a line other than the last one logged, or an uncached fetch, goes to the
+// model (cpuSa1100SetLate). mva is the fetch's MVA.
+// first is 1 for the lean run's fetches, which come before the instruction's first clock; the step's fetch
+// (cpuPrvLeanStepWord) already sees it.
+static FORCE_INLINE void cpuPrvSaLateFetch(struct ArmCpu *cpu, uint32_t mva, bool cached, unsigned first = 1) {
+    if (likely(!cpu->saLate) || (cached && (mva | 31) == cpu->saLateLine)) return;
+    cpu->saLateLine = cached ? mva | 31 : ~0u;
+    // A fetch sees the first clock of its instruction, as the step's (cpuCycleArm).
+    cpuSa1100LateFetch(cpu, mva, cached, cpuSa1100LateNow(cpu) + first);
+}
+
 // The guarded step's fetch in Fast: the word from the decode cache, filling its line from a plain page
 // where the I-cache would cache it, or straight from a plain page where it wouldn't. False for anything
 // else (faults, pages that aren't plain), which the I-cache model then reads uncached.
@@ -200,10 +211,12 @@ bool cpuPrvLeanStepWord(void *ctx, uint32_t va, unsigned size, bool privileged, 
             } else {
                 memcpy(word, page + (pa & 0xfffu), 4);
             }
+            cpuPrvSaLateFetch(cpu, va, false, 0);
             return true;
         }
         line = cpuPrvLeanFillLine(cpu, va, privileged, pa, page, ram);
     }
+    cpuPrvSaLateFetch(cpu, va, true, 0);
     if (size == 2) {
         uint16_t half;
         memcpy(&half, line->data + calculateLineIndex(va), 2);
@@ -242,8 +255,10 @@ static __attribute__((noinline)) bool cpuPrvLeanFetchSlow(struct ArmCpu *cpu, ui
             decoded = cpuPrvLeanDecodeThumb(raw, instr);
             cost = icacheCostOf(ic, raw, true);
         }
+        cpuPrvSaLateFetch(cpu, pc, false);
         return true;
     }
+    cpuPrvSaLateFetch(cpu, pc, true);
     struct icacheline *line = cpuPrvLeanFillLine(cpu, pc, cpu->privileged, pa, page, ram);
     cpuPrvLeanDecodeSlot<size>(ic, line, calculateLineIndex(pc), instr, decoded, cost);
     return true;
@@ -258,6 +273,7 @@ static FORCE_INLINE bool cpuPrvLeanFetch(struct ArmCpu *cpu, uint32_t pc, uint32
     struct icacheline *line = ic->cache + calculateIndex(pc);
     if (likely(!(pc & (size - 1)) && line->revision == ic->revision && line->tag == calculateTag(pc) &&
                line->fetchKey == icacheFetchKey(ic, cpu->privileged))) {
+        cpuPrvSaLateFetch(cpu, pc, true);
         const unsigned offset = calculateLineIndex(pc);
         const uint32_t cached = line->decoded[offset >> 1];
         constexpr uint32_t kind = size == 4 ? DECODED_BITS_ARM : DECODED_BITS_THUMB;
@@ -315,7 +331,7 @@ uint32_t cpuArm920RunLeanFor(ArmCpu *cpu, uint32_t budget, uint32_t count, uint3
     *blNext = ~0u;
     *busAccesses = 0;
     if (clocks) *clocks = 0;
-    if (!cpuPrvFastBlocksModel(cpu) || cpuPrvArmOnly<ARM_KIND_ANY>(cpu) || !cpu->leanPage) return 0;
+    if (!cpuPrvFastBlocksModel(cpu) || (cpuPrvArmOnly<ARM_KIND_ANY>(cpu) && !cpu->saLate) || !cpu->leanPage) return 0;
     cpuPrvClearSlowPath(cpu, SLOW_PATH_REASON_INSTRUCTION_SET_CHANGE | SLOW_PATH_REASON_RESCHEDULE |
                               SLOW_PATH_REASON_PACE_SYSCALL_BREAK | SLOW_PATH_REASON_INJECTED_CALL_DONE);
     if (cpu->slowPath || cpu->arm920Waiting || cpu->modePace || cpu->nativeCallDepth || cpu->nativePc[0] ||
@@ -339,6 +355,8 @@ uint32_t cpuArm920RunLeanFor(ArmCpu *cpu, uint32_t budget, uint32_t count, uint3
     }
     cpu->leanRun = false;
     cpu->leanExit = false;
+    // StrongARM late charges: the clock the model's records count from.
+    if (cpu->saLate) cpu->costClock += cpu->leanDone;
     *blNext = cpu->leanBlNext;
     *busAccesses = cpu->leanBus;
     if (clocks) *clocks = cpu->leanDone;

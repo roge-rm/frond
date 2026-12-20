@@ -433,6 +433,36 @@ void EmitIR<IR::Opcode::A32FrondCheckCycles>(oaknut::CodeGenerator& code, EmitCo
     });
 }
 
+// Frond: the late charge log record of the code line the instruction is fetched from (A32::UserConfig::
+// frond_late_fetch_lines): its address, then the cycles left less the block's cycles before it, plus 1 << 21, with
+// bits 22 and 23 set. Only where the memory accesses log too (EmitFrondLateLog).
+template<>
+void EmitIR<IR::Opcode::A32FrondFetchLine>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
+    const A32::UserConfig* a32 = ctx.conf.frond_page_guard_config;
+    if (!a32 || !a32->frond_late_fetch_lines || !ctx.conf.frond_late_log_offset || !ctx.conf.frond_cost_hint ||
+        !ctx.conf.frond_cost_hint_on || !*ctx.conf.frond_cost_hint_on || !ctx.conf.enable_cycle_counting)
+        return;
+    const A32::LocationDescriptor current_location{IR::LocationDescriptor{inst->GetArg(0).GetU64()}};
+    const u32 pc = current_location.PC();
+    u64 before = ctx.block.FrondCyclesBefore(pc);
+    if (a32->frond_late_high_ticks) {
+        code.LSR(Xscratch0, Xticks, 32);
+        before >>= 32;
+    } else {
+        code.MOV(Wscratch0, Xticks.toW());
+    }
+    const u32 word = (7u << 21) - static_cast<u32>(before);
+    code.MOV(Wscratch1, word);
+    code.ADD(Wscratch0, Wscratch0, Wscratch1);
+    code.LSL(Xscratch0, Xscratch0, 32);
+    code.MOV(Wscratch1, pc);
+    code.ORR(Xscratch0, Xscratch0, Xscratch1);
+    const size_t slot = *ctx.conf.frond_late_log_offset;
+    code.LDR(Xscratch2, Xstate, slot);
+    code.STR(Xscratch0, Xscratch2, POST_INDEXED, 8);
+    code.STR(Xscratch2, Xstate, slot);
+}
+
 // Frond: before a Thumb BL or BLX pair, when the cycles left end within its first half, the interpreter runs
 // from the pair, as for a block's tail (frond_deadline_halt). The block's instructions before it are charged.
 template<>

@@ -492,6 +492,7 @@ private:
         options.frond_deadline_checks = conf.FrondDeadlineChecks();
         options.psr_immediate_callback = conf.psr_immediate_callback;
         options.frond_memory_runs = conf.frond_memory_runs;
+        options.frond_fetch_lines = conf.frond_late_log && conf.frond_late_fetch_lines;
         IR::Block ir_block = A32::Translate(A32::LocationDescriptor{descriptor}, tcb, options);
         Optimization::PolyfillPass(ir_block, polyfill_options);
         if (conf.HasOptimization(OptimizationFlag::GetSetElimination)) {

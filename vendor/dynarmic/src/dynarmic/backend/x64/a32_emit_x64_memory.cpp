@@ -627,7 +627,9 @@ static u32 FrondNoteThrough(A32EmitContext& ctx, IR::Inst* inst) {
         !ctx.conf.frond_deadline_check) return 0;
     if (!ctx.conf.enable_cycle_counting || !ctx.conf.frond_cost_hint) return 0;
     const A32::LocationDescriptor location{IR::LocationDescriptor{inst->GetArg(0).GetU64()}};
-    ctx.frond_through = static_cast<u32>(ctx.block.FrondCyclesThrough(location.PC()));
+    const u64 through = ctx.block.FrondCyclesThrough(location.PC());
+    // Late charges on clocks << 32 | instructions ticks: the clocks.
+    ctx.frond_through = static_cast<u32>(ctx.conf.frond_late_log && ctx.conf.frond_late_high_ticks ? through >> 32 : through);
     return ctx.frond_through;
 }
 
