@@ -129,7 +129,7 @@ class SpinSession {
     static std::string StartPage();
     static std::string ErrorPage(std::string_view title, std::string_view detail, std::string_view url);
     static std::string SessionDeck(std::string_view session, int minutes);
-    static std::string Registration();
+    static std::string Registration(std::string_view agent);
 
     // Session lifetime handed to Blazer, in minutes.
     static constexpr int sessionMinutes = 60;

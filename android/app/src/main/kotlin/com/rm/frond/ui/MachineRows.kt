@@ -325,6 +325,10 @@ private fun MachineBatteryLevelRow(settings: MachineSettings, listStyle: Boolean
 // Original, a multiplier or Uncapped; 8x isn't offered on a 68k device.
 @Composable
 fun MachineSpeedRow(device: Device, settings: MachineSettings, listStyle: Boolean, onChange: (MachineSettings) -> Unit) {
+    if (device.jornada) {
+        ListItem(headlineContent = { Text("Speed") }, supportingContent = { Text(CpuSpeed.ORIGINAL.label) })
+        return
+    }
     val m68k = device.runs68k
     MachineChoiceRow("Speed", CpuSpeed.forCore(settings.speed, m68k), CpuSpeed.options(m68k), { it.label }, listStyle, { it.line }) {
         onChange(settings.copy(speed = it))

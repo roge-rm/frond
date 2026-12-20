@@ -273,6 +273,66 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     };
     appsPanel = new AppsPanel(root);
     appsLayout->addWidget(appsPanel, 1);
+    magicCapApps = new QWidget(root);
+    auto* magicApps = new QVBoxLayout(magicCapApps);
+    magicCapStorage = new QWidget(root);
+    auto* magicStorage = new QVBoxLayout(magicCapStorage);
+    auto magicAction = [this, root](QVBoxLayout* layout, const QString& label, const QString& command,
+                                    std::function<QString()> argument = {}) {
+        auto* action = new QPushButton(label, root);
+        action->setObjectName(command);
+        layout->addWidget(action);
+        connect(action, &QPushButton::clicked, this, [this, command, argument] {
+            const auto value = argument ? argument() : QString();
+            if (!argument || !value.isEmpty()) send(command, value);
+        });
+    };
+    auto choose = [this](const QString& title, const QString& filter) {
+        return [this, title, filter] { return QFileDialog::getOpenFileName(this, title, {}, filter); };
+    };
+    magicAction(magicApps, tr("Insert Frond Link package…"), "magiccap-helper",
+                choose(tr("Choose your Frond Link package"), tr("All files (*)")));
+    magicCapNote = new QLabel(tr("The rest needs the Frond Link package."), root);
+    magicApps->addWidget(magicCapNote);
+    magicAction(magicApps, tr("Connect Frond Link"), "magiccap-connect");
+    magicAction(magicApps, tr("Disconnect Frond Link"), "magiccap-disconnect");
+    magicAction(magicApps, tr("List installed packages"), "magiccap-apps");
+    magicCapInstalled = new QListWidget(magicCapApps);
+    magicApps->addWidget(magicCapInstalled);
+    auto selected = [this](QListWidget* list, bool confirm) {
+        return [this, list, confirm] {
+            if (!list->currentItem()) return QString();
+            if (confirm && QMessageBox::question(this, tr("Delete package"),
+                    tr("Delete %1?").arg(list->currentItem()->text())) != QMessageBox::Yes) return QString();
+            return QString::number(list->currentRow() + 1);
+        };
+    };
+    magicAction(magicApps, tr("Delete selected package"), "magiccap-delete", selected(magicCapInstalled, true));
+    magicAction(magicApps, tr("Insert package card…"), "magiccap-stage",
+                choose(tr("Choose Magic Cap package"), tr("All files (*)")));
+    magicAction(magicApps, tr("List card packages"), "magiccap-card-apps");
+    magicCapCardApps = new QListWidget(magicCapApps);
+    magicApps->addWidget(magicCapCardApps);
+    magicAction(magicApps, tr("Install selected package"), "magiccap-install", selected(magicCapCardApps, false));
+    magicAction(magicStorage, tr("Insert SRAM image…"), "magiccap-backup-card",
+                choose(tr("Choose SRAM card"), tr("Card images (*.img);;All files (*)")));
+    for (int slot : {1, 2}) {
+        magicAction(magicStorage, tr("Export card %1…").arg(slot), QString("magiccap-export-card%1").arg(slot),
+                    [this, slot] {
+            return QFileDialog::getSaveFileName(this, tr("Export card %1").arg(slot), {}, tr("Card images (*.img)"));
+        });
+        magicAction(magicStorage, tr("Eject card %1…").arg(slot), "magiccap-eject", [this, slot] {
+            if (!confirmVerb(this, tr("Eject card %1?").arg(slot),
+                             tr("This discards the mounted copy. Export it first to keep it."), tr("Eject"))) return QString();
+            return QString("%1 discard").arg(slot);
+        });
+    }
+    magicAction(magicStorage, tr("Back up…"), "magiccap-backup", [this] {
+        return QFileDialog::getSaveFileName(this, tr("Save Magic Cap backup"), {}, tr("Card images (*.img)"));
+    });
+    magicAction(magicStorage, tr("List card packages"), "magiccap-card-apps");
+    appsLayout->addWidget(magicCapApps, 1);
+    cardLayout->addWidget(magicCapStorage);
     connect(appsPanel, &AppsPanel::installRequested, this, [this] {
         if (frondFirmware::isZaurus(currentDevice())) {
             installFiles(QFileDialog::getOpenFileNames(this, tr("Queue IPK packages"), {}, tr("Qtopia packages (*.ipk)")));
@@ -697,7 +757,8 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         if (frondFirmware::isZaurus(runningDevice) && client.available() && !stopping)
             client.requestBackground(zaurusRemoteState.isEmpty() ? "zaurus-remote-state"
                                      : zaurusUpdateState.isEmpty() ? "zaurus-update-state" : "zaurus-hardware");
-        if ((int(runningDevice) == deviceTypeIpaq210 || frondFirmware::isNokiaN8x0(runningDevice)) &&
+        if ((int(runningDevice) == deviceTypeIpaq210 || int(runningDevice) == deviceTypeHpJornada820 ||
+             frondFirmware::isNokiaN8x0(runningDevice)) &&
             client.available() && !stopping &&
             (ipaqUsbHostState.isEmpty() || ipaqUsbHostState.startsWith("printer ")))
             client.requestBackground(frondFirmware::isNokiaN8x0(runningDevice) ? "maemo-usb-host" : "ipaq-usb-host");
@@ -1918,6 +1979,9 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         batteryTimer->stop();
         palmHolder->release(); embedded = embedWanted = embedTried = panelWasOpen = fitOffPending = showPending = false;
         appsStale = false; deleteApp = {}; knownDatabases.clear(); appsPanel->setDatabases({});
+        magicCapInstalled->clear();
+        magicCapCardApps->clear();
+        magicCapPackage = magicCapPackageAsked = false;
         if (internalFiles) internalFiles->close();
         internalJob = {}; internalListWanted = false;
         microphoneArmed = false; microphoneState->clear();
@@ -2223,6 +2287,34 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             return;
         }
         if (command == "db-list") { databasesReply(ok, code, message); return; }
+        if (command.startsWith("magiccap-")) {
+            if (command == "magiccap-package") {
+                magicCapPackage = ok && code == "present";
+            } else if (!ok) {
+                failure(message);
+            } else if (command == "magiccap-sync") {
+                notify(tr("Sync complete: %1").arg(message), 10000);
+                if (syncWindow) syncWindow->refresh();
+            } else if (command == "magiccap-apps" || command == "magiccap-card-apps") {
+                auto* list = command == "magiccap-apps" ? magicCapInstalled : magicCapCardApps;
+                list->clear();
+                for (const auto& row : message.split('\n', Qt::SkipEmptyParts))
+                    list->addItem(QString::fromUtf8(QByteArray::fromHex(row.toLatin1())));
+                notify(list->count() == 0 ? tr("No packages.") : QString());
+            } else {
+                if (command == "magiccap-helper") magicCapPackage = true;
+                if (command == "magiccap-eject") magicCapPackageAsked = false;
+                if (command == "magiccap-delete" || command == "magiccap-install" ||
+                    command == "magiccap-helper" || command == "magiccap-eject")
+                    magicCapInstalled->clear();
+                if (command == "magiccap-helper" || command == "magiccap-stage" || command == "magiccap-backup-card" ||
+                    command == "magiccap-eject" || command == "magiccap-backup")
+                    magicCapCardApps->clear();
+                notify(message);
+            }
+            refresh();
+            return;
+        }
         if (command == "psion-files") { psionFilesReply(ok, message); return; }
         // The reply carries the sync's result.
         if (command == "psion-sync") {
@@ -3104,6 +3196,7 @@ void MainWindow::refresh() {
     shown(frondSessions::jogLandscapeShown(jogFrontend), {jogLandscapeLabel, jogLandscapeBox});
     fillJogPlacementBox(jogBox, currentDevice());
     shown(true, {speedLabel, speedBox});
+    speedBox->setEnabled(!deviceTypeIsJornada5(int(currentDevice())));
     shown(frondFirmware::engineChoice(currentDevice()), {engineLabel, engineBox, engineNote});
     engineBox->setCurrentIndex(runningPreferences.fastEngine ? 1 : 0);
     // Refilled only when the device family changes, so an open list isn't rebuilt by a later refresh.
@@ -3196,7 +3289,9 @@ void MainWindow::refresh() {
     h4350BatteryDoor->setVisible(h4350);
     h4350BatteryDoor->setEnabled(enabled && !h4350BatteryDoorState.isEmpty());
     h4350BatteryDoor->setChecked(h4350BatteryDoorState == "open");
-    usbLabel->setText(h4350 ? tr("USB ActiveSync") : frondFirmware::isMaemo(currentDevice()) ? tr("USB cable")
+    const bool usbJornada820 = int(currentDevice()) == deviceTypeHpJornada820;
+    usbLabel->setText(deviceTypeIsJornada5(int(currentDevice())) && !usbJornada820 ? tr("USB serial")
+                          : usbJornada820 ? tr("USB") : h4350 ? tr("USB ActiveSync") : frondFirmware::isMaemo(currentDevice()) ? tr("USB cable")
                           : usbNetwork ? tr("USB") : tr("USB HotSync"));
     part(usbLabel, DeviceHardware5::usb, {});
     usb->setItemText(usb->findData("on"), ipaq210 ? tr("ActiveSync cable") : tr("On"));
@@ -3234,6 +3329,22 @@ void MainWindow::refresh() {
     const bool sisInstall = frondFirmware::psionLink(currentDevice());
     const bool folderInstall = frondFirmware::isMde(currentDevice());
     const bool x51v = int(currentDevice()) == deviceTypeAximX51v;
+    const bool astro = int(runningDevice) == deviceTypeMagicLinkPic2000;
+    const bool magicCap = running && (astro || int(runningDevice) == deviceTypeMotorolaEnvoy);
+    magicCapApps->findChild<QPushButton*>("magiccap-delete")->setVisible(astro);
+    appsPanel->setVisible(!magicCap);
+    magicCapApps->setVisible(magicCap);
+    magicCapStorage->setVisible(magicCap);
+    magicCapApps->setEnabled(enabled);
+    magicCapStorage->setEnabled(enabled);
+    if (magicCap && enabled && !magicCapPackageAsked) { magicCapPackageAsked = true; send("magiccap-package"); }
+    // Everything that talks to Frond Link needs its package, which Frond doesn't ship.
+    for (const char* name : {"magiccap-connect", "magiccap-disconnect", "magiccap-apps", "magiccap-delete",
+                             "magiccap-card-apps", "magiccap-install"})
+        magicCapApps->findChild<QPushButton*>(name)->setEnabled(magicCapPackage);
+    magicCapStorage->findChild<QPushButton*>("magiccap-backup")->setEnabled(magicCapPackage);
+    magicCapStorage->findChild<QPushButton*>("magiccap-card-apps")->setEnabled(magicCapPackage);
+    magicCapNote->setVisible(!magicCapPackage);
     appsPanel->setEnabled(enabled && (guest || traits.cardInstall || zaurus || sisInstall || folderInstall || x51v));
     appsPanel->setInstallOnly(!guest, x51v || (!guest && traits.cardInstall && !h4350));
     appsPanel->setPackageQueue(zaurus);
@@ -3246,10 +3357,10 @@ void MainWindow::refresh() {
     internalHeading->setText(zaurus ? tr("Internal CF") : psion ? tr("C: drive") : tr("Internal"));
     placeInternalGroup(psion);
     const bool hp = frondFirmware::isHp360lx(currentDevice());
-    internalHeading->setVisible(!hp && !ipaq210 &&
+    internalHeading->setVisible(!magicCap && !hp && !ipaq210 &&
                                (!zaurus || frondFirmware::hasZaurusMicrodrive(currentDevice())) && (!psion || sisInstall));
     const bool diablo = n800 || n810;
-    internalButton->setVisible(diablo || runningRules::internalFiles(currentDevice()));
+    internalButton->setVisible(!magicCap && (diablo || runningRules::internalFiles(currentDevice())));
     internalButton->setEnabled(!diablo && enabled && !internalFiles);
     internalButton->setToolTip(diablo ? tr("Use Diablo’s File Manager.") : QString());
     psionBackupButton->setVisible(sisInstall);
@@ -3274,17 +3385,19 @@ void MainWindow::refresh() {
     const auto dock = ipaqUsbHostState.section(' ', 0, 0);
     ipaqUsbHost->setCurrentIndex(ipaqUsbHost->findData(dock));
     ipaqUsbHost->setEnabled(enabled && !dock.isEmpty());
+    const bool jornada820 = int(currentDevice()) == deviceTypeHpJornada820;
     for (const auto* choice : {"drive", "keyboard", "mouse", "printer"})
-        offerMode(ipaqUsbHost, choice, dock == "off" || dock == choice);
+        offerMode(ipaqUsbHost, choice, (!jornada820 || QString::fromLatin1(choice) == "mouse") &&
+                                     (dock == "off" || dock == choice));
     if (auto* form = qobject_cast<QFormLayout*>(ipaqUsbHostPanel->layout()))
         if (auto* label = qobject_cast<QLabel*>(form->labelForField(ipaqUsbHost)))
-            label->setText(diablo ? tr("USB host") : tr("USB dock"));
+            label->setText(diablo || jornada820 ? tr("USB host") : tr("USB dock"));
     if (auto* model = qobject_cast<QStandardItemModel*>(ipaqUsbHost->model())) {
         auto* printer = model->item(ipaqUsbHost->findData("printer"));
         printer->setToolTip(diablo ? tr("The stock Diablo kernel has no USB printer driver.") : QString());
         if (diablo) printer->setEnabled(false);
     }
-    ipaqUsbHostImage->setVisible(dock == "off");
+    ipaqUsbHostImage->setVisible(!jornada820 && dock == "off");
     ipaqUsbHostImage->setEnabled(enabled);
     ipaqUsbHostSave->setVisible(dock == "printer");
     ipaqUsbHostSave->setEnabled(enabled && ipaqUsbHostState.section("bytes=", 1).toULongLong() > 0);
@@ -3300,8 +3413,9 @@ void MainWindow::refresh() {
     springboardPanel->setVisible(running && (deviceTypeIsLego5(springboardType) || deviceTypeIsVzVisor5(springboardType)));
     springboardPanel->setEnabled(enabled);
     zaurusCfPanel->setEnabled(enabled);
+    const bool jornada = deviceTypeIsJornada5(int(currentDevice()));
     hpCfSocketRow->setVisible(hp);
-    hpPcCardRow->setVisible(hp);
+    hpPcCardRow->setVisible(hp || jornada);
     const bool sibo = frondFirmware::isSibo(currentDevice());
     const bool siena = int(currentDevice()) == deviceTypePsionSiena;
     siboKeys->setVisible(sibo || netPad);
@@ -3341,17 +3455,19 @@ void MainWindow::refresh() {
     }
     hpPanelKeys->setVisible(hp);
     hpPanelKeys->setEnabled(enabled);
-    if (hp) {
-        const bool adapter = hpCfSocketState == "pc-card";
+    if (hp || jornada) {
+        const bool adapter = hp && hpCfSocketState == "pc-card";
         const bool modem = hpPcCardState == "modem";
         const bool ethernet = hpPcCardState == "ethernet";
-        const bool socketKnown = !hpCfSocketState.isEmpty() && !hpPcCardState.isEmpty();
-        hpCfAdapter->setChecked(adapter);
-        hpCfAdapter->setEnabled(enabled && socketKnown && zaurusCfKnown && !zaurusCfInserted && !modem && !ethernet);
+        const bool socketKnown = (jornada || !hpCfSocketState.isEmpty()) && !hpPcCardState.isEmpty();
+        if (hp) {
+            hpCfAdapter->setChecked(adapter);
+            hpCfAdapter->setEnabled(enabled && socketKnown && zaurusCfKnown && !zaurusCfInserted && !modem && !ethernet);
+        }
         hpPcModem->setChecked(modem);
-        hpPcModem->setEnabled(enabled && socketKnown && !adapter && !ethernet);
+        hpPcModem->setEnabled(enabled && socketKnown && !adapter && (modem || hpPcCardState == "off"));
         hpPcEthernet->setChecked(ethernet);
-        hpPcEthernet->setEnabled(enabled && socketKnown && !adapter && !modem);
+        hpPcEthernet->setEnabled(enabled && socketKnown && !adapter && (ethernet || hpPcCardState == "off"));
     }
     const bool cfNetworkSlot = zaurus || ipaq210;
     const bool cfNetworkAttached = !zaurusCfNetwork.isEmpty() && zaurusCfNetwork != "off";
@@ -3525,9 +3641,10 @@ void MainWindow::refresh() {
     const bool syncButton = frondDesktopSync::startsFromBar(currentDevice());
     const auto syncLabel = !syncButton ? QString() : protocol == frondDesktopSync::Protocol::hotSync ? tr("HotSync") :
                            protocol == frondDesktopSync::Protocol::activeSync ? tr("ActiveSync") :
-                           protocol == frondDesktopSync::Protocol::psion ? tr("Sync") : QString();
+                           protocol == frondDesktopSync::Protocol::psion || protocol == frondDesktopSync::Protocol::magicCap ? tr("Sync") : QString();
     runningBar->setSyncButton(syncLabel, protocol == frondDesktopSync::Protocol::activeSync ? "activesync" : "hotsync",
-                              syncAvailable && !syncRunning && enabled && !outOfCradle());
+                              syncAvailable && !syncRunning && enabled && !outOfCradle() &&
+                              (protocol != frondDesktopSync::Protocol::magicCap || magicCapPackage));
     if (barFloats()) showOverlayBar(overlayBarShown && (fullScreenOn || runningBar->barShown()));
     else runningBar->setVisible(running && runningBar->barShown());
 }
@@ -3922,7 +4039,7 @@ void MainWindow::showBattery() {
     const int device = int(runningDevice);
     const bool externalPower = deviceTypeIsPsion5mxFamily5(device) || device == deviceTypePsionSeries5 || device == deviceTypeOregonOsaris ||
                                device == deviceTypeGeofoxOne || device == deviceTypeHp360lx || device == deviceTypeIpaq210 ||
-                               deviceTypeIsSibo5(device);
+                               deviceTypeIsSibo5(device) || deviceTypeIsJornada5(device);
     batteryCharging->setText(externalPower ? tr("External power") : tr("Charging"));
     const bool level = mode == "level";
     batteryLevelLabel->setVisible(level);
@@ -4020,6 +4137,7 @@ void MainWindow::afterIrSync() {
 void MainWindow::afterCradle() {
     if (frondFirmware::isSibo(runningDevice) && send("sibo-ssd-state")) return;
     if (frondFirmware::isHp360lx(runningDevice) && send("hp-cf-socket")) return;
+    if (deviceTypeIsJornada5(int(runningDevice)) && send("hp-pc-card")) return;
     if (frondFirmware::isGeofox(runningDevice) && send("geofox-modem-state")) return;
     send(frondFirmware::profile(runningDevice).frontend.holdPresent ? "hold-state" :
          storageSupported() ? cardCommand("state", 0) :
@@ -4421,6 +4539,7 @@ void MainWindow::savePeripherals() {
 }
 QString MainWindow::loadPreferences(const QString& path, frondFirmware::Device device, frondSessions::Preferences* prefs) {
     if (frondSessions::readPreferences(path, prefs, frondFirmware::fastByDefault(device))) {
+        if (deviceTypeIsJornada5(int(device))) frondSessions::setSpeed(prefs, "original");
         // Peripherals the device hasn't got are dropped in memory only; the file keeps them until the next save.
         if (prefs->peripheralsSet) {
             frondSessions::dropAbsentPeripherals(device, prefs);
@@ -5147,6 +5266,8 @@ void MainWindow::launch(const QString& target, QStringList arguments, frondFirmw
             arguments << "--workabout-serial" << connector;
         if (runningPreferences.workaboutNicd) arguments << "--workabout-nicd";
     }
+    if (int(runningDevice) == deviceTypePsionSiena && !runningPreferences.sienaLanguage.isEmpty())
+        arguments << "--siena-language" << runningPreferences.sienaLanguage;
     const bool dana = frondFirmware::isDana(startDevice);
     danaControls->setValues(runningPreferences.danaView);
     danaView.configure(dana, runningPreferences.danaView, devicePixelRatioF());
@@ -5678,6 +5799,7 @@ void MainWindow::showSyncManager() {
     syncWindow->setDeviceKind(protocol == frondDesktopSync::Protocol::hotSync      ? "palm"
                               : protocol == frondDesktopSync::Protocol::activeSync ? "winmo"
                               : protocol == frondDesktopSync::Protocol::psion      ? "psion"
+                              : protocol == frondDesktopSync::Protocol::magicCap   ? "magiccap"
                                                                                    : "");
     syncWindow->show();
     syncWindow->refresh();
@@ -5738,6 +5860,10 @@ void MainWindow::startSync() {
     }
     if (frondDesktopSync::protocol(runningDevice) == frondDesktopSync::Protocol::psion) {
         send("psion-sync");
+        return;
+    }
+    if (frondDesktopSync::protocol(runningDevice) == frondDesktopSync::Protocol::magicCap) {
+        send("magiccap-sync");
         return;
     }
     QString connection;

@@ -942,6 +942,23 @@ bool SyncProfile::ClearPendingPimWrite(const std::string& scope, int64_t id, std
     return true;
 }
 
+bool SyncProfile::AdvanceMagicCapCheckpoint(const std::string& scope, const std::string& previous,
+                                             std::string& next, std::string& error) {
+    Query get(db, "SELECT COALESCE((SELECT value FROM meta WHERE key=?),''),lower(hex(randomblob(16)))");
+    get.Bind(1, scope);
+    if (!get.Row()) return error = LastError(db), false;
+    const auto stored = get.Text(0);
+    if (!stored.empty() && stored != previous) {
+        error = "The Magic Cap session predates the profile's last sync. Open the latest session or use a new profile.";
+        return false;
+    }
+    next = get.Text(1);
+    Query put(db, "INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value");
+    put.Bind(1, scope).Bind(2, next);
+    if (!put.Run()) return error = LastError(db), false;
+    return true;
+}
+
 bool SyncProfile::BeginPimChange(std::string& error) { return Exec(db, "BEGIN IMMEDIATE", error); }
 bool SyncProfile::CommitPimChange(std::string& error) { return Exec(db, "COMMIT", error); }
 void SyncProfile::RollBackPimChange() {

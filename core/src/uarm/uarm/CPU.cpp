@@ -1577,7 +1577,8 @@ bool cpuArm920CodeHookAt(const ArmCpu *cpu, uint32_t pc) {
 }
 
 bool cpuArm920SetExactStops(ArmCpu *cpu, const uint32_t *pcs, uint32_t count) {
-    if (cpu->model != ArmCpuModel::arm920t || count > ARM920_MAX_CODE_HOOKS) return false;
+    if ((cpu->model != ArmCpuModel::arm920t && cpu->model != ArmCpuModel::sa1100) ||
+        count > ARM920_MAX_CODE_HOOKS) return false;
     for (uint32_t i = 0; i < count; ++i) cpu->exactStops[i] = pcs[i] & ~1u;
     cpu->exactStopCount = count;
     return true;
@@ -1724,6 +1725,30 @@ bool cpuArm920PeekCachedData(ArmCpu *cpu, uint32_t va, uint32_t *word) {
         return true;
     }
     return false;
+}
+
+bool cpuSa1100PeekStableWord(ArmCpu* cpu, uint32_t va, uint32_t& word, bool store) {
+    if (cpu->model != ArmCpuModel::sa1100 || (va & 3) || cpu->sa1100ReadBufferActive ||
+        cpu->codeHookCount || cpu->earlyAudioHook || !(*cpu->cp15ControlWord & 4)) return false;
+    const uint32_t mva = cpuPrvMva(cpu, va);
+    auto* mmu = cpu->memorySystem.mmu;
+    if (!mmuTlbLive(mmu, mva)) return false;
+    const auto translation = store ? mmuTranslateCached<true>(mmu, mva, cpu->privileged)
+                                   : mmuTranslateCached<false>(mmu, mva, cpu->privileged);
+    if (!MMU_TRANSLATE_RESULT_OK(translation) || !MMU_TRANSLATE_RESULT_CACHEABLE(translation) ||
+        !MMU_TRANSLATE_RESULT_BUFFERABLE(translation)) return false;
+    const uint32_t pa = MMU_TRANSLATE_RESULT_PA(translation), offset = mva & 31u;
+    const auto* cache = cpu->arm920DataCache;
+    if (!cache->usesLines() || cache->guard.active) return false;
+    const unsigned set = (mva >> 5) & 7;
+    const unsigned way = arm920FindTag<32>(cache->tags[set], mva & ~31u);
+    if (way == 64) return false;
+    const auto& line = cache->lines[set][way];
+    if (!line.valid || !line.bufferable || line.pa != (pa & ~31u) ||
+        (store && (!(line.dirty & (1u << (offset / 16))) ||
+                   !cache->check || !cache->check(cache->context, pa, 4, true)))) return false;
+    word = line.words[offset / 4];
+    return true;
 }
 
 bool cpuSa1100PeekUncachedWord(ArmCpu* cpu, uint32_t va, uint32_t pa) {
@@ -2248,7 +2273,8 @@ void cpuArm920SetIcacheIndexCompatibility(ArmCpu* cpu, bool enabled) {
 }
 
 void cpuArm920SetMemoryCheck(ArmCpu* cpu, Arm920MemoryCheck check, void* context, bool coherent, bool ramSupported) {
-    if (cpu->model != ArmCpuModel::arm920t && cpu->model != ArmCpuModel::arm926ejs) return;
+    if (cpu->model != ArmCpuModel::arm920t && cpu->model != ArmCpuModel::arm926ejs &&
+        cpu->model != ArmCpuModel::sa1100) return;
     auto* dc = cp15MMUArm920DataCache(cpu->cp15.cp15mmu);
     dc->mem = cpu->mem;
     dc->check = check;

@@ -17,7 +17,7 @@
   <img src="doc/images/readme-devices-light.png" width="100%" alt="The Palm T|X, Tapwave Zodiac, iPAQ rx1950, Psion Revo and Sharp Zaurus SL-C3000 in Frond on Linux, side by side at about real relative size" />
 </picture>
 
-Frond runs old PDAs on your computer or phone, for their apps and games or for writing your own. It covers Palm OS from the Pilot 1000 to the T|X and Zodiac, Handspring and Sony CLIÉ included, Windows CE and Windows Mobile, Psion SIBO and EPOC, and the Sharp Zaurus, with sound, cards, infrared, Bluetooth, sync and networking depending on the model, and it saves sessions. You need your own firmware for each device, none is included.
+Frond runs old PDAs on your computer or phone, for their apps and games or for writing your own. It covers Palm OS from the Pilot 1000 to the T|X and Zodiac, Handspring and Sony CLIÉ included, Windows CE and Windows Mobile, Psion SIBO and EPOC, the Sharp Zaurus and Magic Cap, with sound, cards, infrared, Bluetooth, sync and networking depending on the model, and it saves sessions. You need your own firmware for each device, none is included.
 
 Let me know what works, what doesn't, and what you'd like in #frond [on my discord](https://discord.gg/9Wun47jGC6), or open an issue here.
 
@@ -69,11 +69,12 @@ Let me know what works, what doesn't, and what you'd like in #frond [on my disco
 - **Palm OS 1 to 4 and Dana:** Pilot 1000 and 5000, PalmPilot Personal and Professional, the Palm 2 MB Upgrade, Palm III, IIIx, IIIe, IIIxe, IIIc, V and Vx, m100, m105, m125, m130, m500, m505, m515 and m520, IBM WorkPad c500, Sony CLIÉ T415, AlphaSmart Dana and Dana Wireless.
 - **More 68k Palm OS devices:** Sony CLIÉ S300, S320, S360, N600C, N610C, N700C, N710C, N770C, NR70, NR70V, T600C, T615C, T625C, T650C, T675C, SJ22, SJ33 and SL10, Acer s11, TRGpro, HandEra 330, Legend P168, Palm Tungsten W, Palm VII, VII EZ and VIIx, and Palm i705.
 - **Handspring:** Visor, Visor Deluxe, Solo, Platinum, Edge, Prism, Neo and Pro, and Treo 90, 180, 180g, 270 and 300.
-- **Windows CE and Windows Mobile:** Dell Axim X51v, HP iPAQ 210, h4350 and rx1950, Microsoft Device Emulator (Pocket PC 2003 SE to Windows Mobile 6.5.3), HP 360LX.
+- **Windows CE and Windows Mobile:** Dell Axim X51v, HP iPAQ 210, h4350 and rx1950, Microsoft Device Emulator (Pocket PC 2003 SE to Windows Mobile 6.5.3), HP 360LX and HP Jornada 720, 728 and 820.
 - **Psion SIBO:** Series 3, 3a, 3c and 3mx, Siena, Workabout and Workabout MX, Acorn Pocket Book and Pocket Book II.
 - **Psion EPOC:** Revo, Revo Plus (Diamond Mako) and Revo 618c, Series 5, Series 5mx and 5mx Pro, Ericsson MC218, Oregon Osaris, Geofox One, Series 7, netBook and netPad.
 - **Sharp Zaurus:** SL-C1000, SL-C3000, SL-C3100 and SL-C3200.
 - **Nokia Maemo:** Nokia 770, N800 and N810 Internet Tablets and Nokia N900.
+- **Magic Cap:** Sony Magic Link PIC-2000 and Motorola Envoy.
 
 What each device supports is in [Devices](doc/using-frond.md#devices) and [Availability and limits](doc/using-frond.md#availability-and-limits).
 

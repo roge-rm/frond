@@ -386,7 +386,8 @@ fun LinkChoiceDialog(kind: LinkKind, model: RunningModel, onDismiss: () -> Unit)
             }
         else {
             val sync = SyncProtocol.usbHotSync(model.device)
-            RelayDialog("USB HotSync", listOf("Off", "Wait for a peer", "Connect to an address"), UsbLink,
+            RelayDialog(if (model.device.jornada720) "USB serial" else "USB HotSync",
+                listOf("Off", "Wait for a peer", "Connect to an address"), UsbLink,
                 model.usb.mode, onDismiss, syncAttached = model.usbSync,
                 useSync = if (sync) ({ onDismiss(); model.changeUsbSync() }) else null,
             ) { onDismiss(); model.changeUsb(it) }

@@ -493,6 +493,8 @@ open class FrondActivity : SDLActivity() {
             if (connector.isNotEmpty()) arguments += listOf("--workabout-serial", connector)
             if (machineSettings.workaboutNicd) arguments += "--workabout-nicd"
         }
+        if (device.siena && machineSettings.sienaLanguage.isNotEmpty())
+            arguments += listOf("--siena-language", machineSettings.sienaLanguage)
         if (device.zaurusHasInternalCf && machineFolder != null) {
             arguments += listOf("--microdrive", File(machineFolder, ZaurusImages.CF).path, "--microdrive-writable")
         }
@@ -1348,7 +1350,9 @@ open class FrondActivity : SDLActivity() {
 
     // Sends the machine's saved Speed to the core, which changes it at once.
     fun applySpeed() {
-        val wanted = CpuSpeed.forCore((Sessions.forPath(this, sessionPath)?.settings ?: return).speed, launchDevice().runs68k).arg
+        val device = launchDevice()
+        val saved = Sessions.forPath(this, sessionPath)?.settings ?: return
+        val wanted = CpuSpeed.forCore(saved.forDevice(device).speed, device.runs68k).arg
         Thread({
             val reply = link.request("speed", wanted, timeoutSeconds = 10)
             if (!reply.ok) Log.w(TAG, "speed: ${reply.code} ${reply.message}")
@@ -1641,6 +1645,11 @@ open class FrondActivity : SDLActivity() {
                         link.request(protocol.startCommand, connection, timeoutSeconds = 10)
                     } else if (protocol == SyncProtocol.ACTIVE_SYNC) {
                         link.request(protocol.startCommand, PartnershipQuestion.START_ARGUMENT, timeoutSeconds = 10)
+                    } else if (protocol == SyncProtocol.MAGIC_CAP) {
+                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                            bar.syncStatus = "Syncing Magic Cap"
+                        }
+                        link.request(protocol.startCommand, timeoutSeconds = 3600)
                     } else if (protocol == SyncProtocol.PSION) {
                         // The reply comes when the sync is over; Cancel in the busy dialog stops it.
                         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
@@ -1651,7 +1660,7 @@ open class FrondActivity : SDLActivity() {
                     } else link.request(protocol.startCommand, timeoutSeconds = 10)
                 }
                 if (reply == null) bar.syncAssignment = true
-                else if (protocol == SyncProtocol.PSION) {
+                else if (protocol == SyncProtocol.PSION || protocol == SyncProtocol.MAGIC_CAP) {
                     bar.syncStatus = null
                     // No answer yet isn't a failure: the core may still finish, and its sync state says how it went.
                     menuModel?.note = when {
@@ -1672,6 +1681,7 @@ open class FrondActivity : SDLActivity() {
                 menuModel?.note = e.message ?: "Couldn't start ${protocol.label}."
             } finally {
                 if (linkJob) menuModel?.endLinkJob()
+                if (protocol == SyncProtocol.MAGIC_CAP) bar.syncStatus = null
                 bar.syncStarting = false
             }
         }

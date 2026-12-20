@@ -537,7 +537,39 @@ Pxa270Ohci::Pxa270Ohci(ArmMem* memory, std::function<void(bool)> irq,
     Reset();
 }
 
+Pxa270Ohci::Pxa270Ohci(ExternalDma dma, std::function<void(bool)> irq, std::function<void()> reschedule)
+    : externalDma(std::move(dma)), portCount(1), attachedPort(port2 - 1), hubReset(1),
+      irq(std::move(irq)), reschedule(std::move(reschedule)) {
+    Reset();
+}
+
 Pxa270Ohci::~Pxa270Ohci() = default;
+
+bool Pxa270Ohci::AccessRegister(unsigned index, bool write, uint32_t& value) {
+    if (index >= hubStatus + 1 + portCount) return false;
+    if (write) Write(index, value);
+    else value = Read(index);
+    return true;
+}
+
+void Pxa270Ohci::ResetController() {
+    Reset();
+    ResetMedia();
+}
+
+Pxa270Ohci::ControllerState Pxa270Ohci::CaptureControllerState() const {
+    return {registers, nextFrame, portResetAt, doneAt};
+}
+
+bool Pxa270Ohci::RestoreControllerState(const ControllerState& state) {
+    if (state.registers[revision] != 0x10 || (state.registers[hubA] & 0xff) != portCount ||
+        state.registers[frameNumber] > 0xffff || (state.registers[hcca] & 0xff)) return false;
+    registers = state.registers;
+    nextFrame = state.nextFrame;
+    portResetAt = state.portResetAt;
+    doneAt = state.doneAt;
+    return true;
+}
 
 bool Pxa270Ohci::OpenDrive(const std::string& path) {
     if (Attached()) return false;
@@ -635,7 +667,7 @@ uint64_t Pxa270Ohci::Wake() const {
 
 std::string Pxa270Ohci::Diagnostics() const {
     if (!Attached()) return "off";
-    std::string common = " port=" + std::to_string(registers[port2]) +
+    std::string common = " port=" + std::to_string(registers[attachedPort]) +
            " address=" + std::to_string(drive ? drive->address : accessory->Address()) +
            " config=" + std::to_string(drive ? drive->configuration : accessory->Configuration()) +
            " setups=" + std::to_string(setupPackets);
@@ -663,14 +695,14 @@ void Pxa270Ohci::Reset() {
     registers[revision] = 0x10;
     registers[frameInterval] = 0x2edf;
     registers[lowSpeedThreshold] = 0x628;
-    registers[hubA] = 3 | (10u << 24);
+    registers[hubA] = hubReset;
     portResetAt = doneAt = 0;
     nextFrame = now + frameNs;
     SyncIrq();
 }
 
 void Pxa270Ohci::SyncPort() {
-    auto& port = registers[port2];
+    auto& port = registers[attachedPort];
     const bool present = Attached() && portPowered && (port & portPower);
     if (present == bool(port & connected)) return;
     port |= connectChange;
@@ -747,13 +779,13 @@ void Pxa270Ohci::Write(unsigned reg, uint32_t value) {
         case pxaEnable:
         case 27: registers[reg] = value; break;
         case hubA:
-            registers[reg] = 3 | (value & 0xff001f00);
+            registers[reg] = portCount | (value & 0xff001f00);
             if (value & (1u << 9))
-                for (unsigned port = port2 - 1; port <= port2 + 1; ++port) registers[port] |= portPower;
+                for (unsigned port = port2 - 1; port < hubStatus + 1 + portCount; ++port) registers[port] |= portPower;
             SyncPort();
             break;
         case hubStatus:
-            for (unsigned port = port2 - 1; port <= port2 + 1; ++port) {
+            for (unsigned port = port2 - 1; port < hubStatus + 1 + portCount; ++port) {
                 if (value & (1u << 16)) registers[port] |= portPower;
                 if ((value & 1) && !(registers[hubA] & (1u << 9))) registers[port] &= ~portPower;
             }
@@ -764,6 +796,7 @@ void Pxa270Ohci::Write(unsigned reg, uint32_t value) {
         case port2 - 1:
         case port2:
         case port2 + 1:
+            if (reg >= hubStatus + 1 + portCount) break;
             registers[reg] &= ~(value & portChanges);
             if (value & connected) registers[reg] &= ~enabled;
             if (value & portPower) registers[reg] |= portPower;
@@ -792,9 +825,18 @@ void Pxa270Ohci::Write(unsigned reg, uint32_t value) {
     SyncIrq();
 }
 
+bool Pxa270Ohci::DmaRange(uint32_t address, unsigned size) const {
+    if (!size) return true;
+    if (address + size - 1 < address) return false;
+    if (externalDma.range) return externalDma.range(address, size);
+    return memory && memIsBufferRange(memory, address, size, true);
+}
+
 bool Pxa270Ohci::Dma(uint32_t address, void* data, unsigned size, bool write) {
     if (!size) return true;
-    if (address + size - 1 < address || !memIsBufferRange(memory, address, size, true)) return false;
+    if (!DmaRange(address, size)) return false;
+    if (externalDma.access) return externalDma.access(address, data, size, write);
+    if (!memory) return false;
     auto* bytes = static_cast<uint8_t*>(data);
     while (size) {
         const unsigned count = address % 4 == 0 && size >= 4 ? 4 : 1;
@@ -809,7 +851,7 @@ bool Pxa270Ohci::Dma(uint32_t address, void* data, unsigned size, bool write) {
 bool Pxa270Ohci::Transfer(uint32_t start, uint32_t end, uint8_t* data, unsigned count, bool write) {
     const unsigned first = std::min(count, 0x1000 - (start & 0xfff));
     const uint32_t secondPage = end & ~0xfffu;
-    if (count != first && !memIsBufferRange(memory, secondPage, count - first, true)) return false;
+    if (count != first && !DmaRange(secondPage, count - first)) return false;
     return Dma(start, data, first, write) && Dma(secondPage, data + first, count - first, write);
 }
 
@@ -847,7 +889,7 @@ bool Pxa270Ohci::ServiceList(uint32_t& current, unsigned& budget, bool& foundTra
             uint8_t packet[64]{};
             if (start && !length) return false;
             if (pid < 2 && !Transfer(start, end, packet, count, false)) return false;
-            const auto port = registers[port2];
+            const auto port = registers[attachedPort];
             const unsigned tdToggle = td[0] >> 24 & 3;
             const bool toggle = tdToggle & 2 ? tdToggle & 1 : ep[2] & 2;
             int result = noResponse;
@@ -950,8 +992,8 @@ void Pxa270Ohci::Tick(uint64_t time) {
     if (!clockEnabled) return;
     if (portResetAt && portResetAt <= now) {
         portResetAt = 0;
-        if (registers[port2] & connected) {
-            registers[port2] = (registers[port2] & ~(portReset | portSuspend)) | enabled | resetChange;
+        if (registers[attachedPort] & connected) {
+            registers[attachedPort] = (registers[attachedPort] & ~(portReset | portSuspend)) | enabled | resetChange;
             ResetMedia();
             registers[interrupt] |= rootChange;
         }
@@ -965,12 +1007,12 @@ void Pxa270Ohci::Tick(uint64_t time) {
 
 void Pxa270Ohci::MediaStateReplaced() {
     // A mounted host file never comes from a savestate. Replace its bus session on load.
-    const bool wasAttached = registers[port2] & connected;
+    const bool wasAttached = registers[attachedPort] & connected;
     ResetMedia();
-    registers[port2] &= ~(connected | enabled | portSuspend | portReset);
+    registers[attachedPort] &= ~(connected | enabled | portSuspend | portReset);
     portResetAt = 0;
     if (wasAttached) {
-        registers[port2] |= connectChange;
+        registers[attachedPort] |= connectChange;
         registers[interrupt] |= rootChange;
     }
     SyncPort();
@@ -1008,13 +1050,12 @@ void Pxa270Ohci::Load(SavestateLoader<ChunkType>& loader) {
     if (!loader.HasChunk(ChunkType::spitzOhci)) return Reset();
     auto* chunk = loader.GetChunk(ChunkType::spitzOhci, 0, "Spitz USB host");
     if (!chunk) return;
-    for (auto& value : registers) value = chunk->Get32();
-    nextFrame = chunk->Get64();
-    portResetAt = chunk->Get64();
-    doneAt = chunk->Get64();
-    if (registers[revision] != 0x10 || (registers[hubA] & 0xff) != 3 ||
-        registers[frameNumber] > 0xffff || (registers[hcca] & 0xff))
-        loader.NotifyError();
+    ControllerState state;
+    for (auto& value : state.registers) value = chunk->Get32();
+    state.nextFrame = chunk->Get64();
+    state.portResetAt = chunk->Get64();
+    state.doneAt = chunk->Get64();
+    if (!RestoreControllerState(state)) loader.NotifyError();
 }
 
 template void Pxa270Ohci::Save(Savestate<ChunkType>&);

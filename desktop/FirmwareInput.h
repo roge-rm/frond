@@ -26,6 +26,9 @@
 #include "sibo_firmware.h"
 #include "storage/Container.h"
 #include "x51v_image.h"
+#include "jornada720_image.h"
+#include "jornada820_image.h"
+#include "magiccap_image.h"
 
 namespace frondFirmware {
 // The devices the desktop starts. Settings and the core get the device's fixed name from
@@ -104,6 +107,34 @@ inline x51vImage::Status aximX51vImage(QFile& file) {
     const auto bytes = file.readAll();
     return x51vImage::Inspect(reinterpret_cast<const uint8_t*>(bytes.constData()), size_t(bytes.size()));
 }
+inline constexpr Device jornada720Device = static_cast<Device>(deviceTypeHpJornada720);
+inline constexpr Device jornada820Device = static_cast<Device>(deviceTypeHpJornada820);
+
+inline jornada820Image::Status jornada820Firmware(QFile& file) {
+    const auto size = file.size();
+    if (size < qint64(jornada820Image::headerBytes) || !file.seek(0))
+        return jornada820Image::Status::unrelated;
+    const auto header = file.peek(jornada820Image::headerBytes);
+    if (header.size() != qint64(jornada820Image::headerBytes) ||
+        !jornada820Image::IsCandidate(reinterpret_cast<const uint8_t*>(header.constData()), size_t(size)))
+        return jornada820Image::Status::unrelated;
+    if (size != qint64(jornada820Image::romBytes)) return jornada820Image::Status::wrongSize;
+    const auto bytes = file.readAll();
+    return jornada820Image::Inspect(reinterpret_cast<const uint8_t*>(bytes.constData()), size_t(bytes.size()));
+}
+
+inline jornada720Image::Status jornadaImage(QFile& file) {
+    const auto size = file.size();
+    if (size < 4 || size > qint64(jornada720Image::maxInputBytes) || !file.seek(0))
+        return jornada720Image::Status::unrelated;
+    const auto header = file.peek(jornada720Image::headerBytes);
+    if (header.size() != std::min<qint64>(size, jornada720Image::headerBytes) ||
+        !jornada720Image::IsCandidate(reinterpret_cast<const uint8_t*>(header.constData()), size_t(size)))
+        return jornada720Image::Status::unrelated;
+    const auto bytes = file.readAll();
+    return jornada720Image::Inspect(reinterpret_cast<const uint8_t*>(bytes.constData()), size_t(bytes.size()));
+}
+
 inline constexpr DeviceFirmwareFile5 ipaq210Update{
     "HPImage.bin", ipaq210Nand::imageBytes, ipaq210Nand::firmwareSha256, 0};
 inline bool ipaq210UpdateCandidate(QFile& file) {
@@ -238,7 +269,8 @@ inline bool gdbServer(Device device) {
     const auto board = profile(device).board;
     return board != DeviceBoard5::imx1Zodiac && board != DeviceBoard5::s3c2442Rx1950 &&
            board != DeviceBoard5::s3c2410Z22 && !deviceTypeIsPsionEpoc5(int(device)) && !isHp360lx(device) &&
-           !isSibo(device) && !isMde(device) && !isIpaq210(device) && !isClieHhe(device) && !isMaemo(device);
+           !isSibo(device) && !isMde(device) && !isIpaq210(device) && !isClieHhe(device) && !isMaemo(device) &&
+           !deviceTypeIsJornada5(int(device));
 }
 
 // Which settings a device supports, from the device table.
@@ -319,24 +351,33 @@ inline bool psionLink(Device device) { return deviceTypeIsPsionEpoc5(int(device)
 inline bool serialPrinter(Device device) { return psionLink(device) || ((isSibo(device) || isHp360lx(device)) && capabilities(device).serial); }
 inline bool headphonesSupported(Device device) {
     return isH4350(device) || isIpaq210(device) || isZaurus(device) || isClieHhe(device) || isMaemo(device) ||
-           int(device) == deviceTypeAximX51v || deviceProfileHasPalmBoardInputs5(int(device));
+           int(device) == deviceTypeAximX51v || int(device) == deviceTypeHpJornada720 ||
+           int(device) == deviceTypeHpJornada728 || deviceProfileHasPalmBoardInputs5(int(device));
 }
 // Windows CE hard reset clears RAM or starts the stock clean boot.
-inline bool ceHardReset(Device device) { return installsToCard(device) || isHp360lx(device) || isMde(device) || int(device) == deviceTypeAximX51v; }
+inline bool ceHardReset(Device device) {
+    return installsToCard(device) || isHp360lx(device) || isMde(device) || int(device) == deviceTypeAximX51v ||
+           deviceTypeIsJornada5(int(device));
+}
 // The infrared phone links on Windows CE but its infrared dial-up isn't checked there, so the choice is greyed.
 inline bool irPhoneUnchecked(Device device) {
     const int type = int(device);
     return isHp360lx(device) || type == deviceTypeAximX51v || type == deviceTypeH4350 || type == deviceTypeRx1950;
 }
 // The device's USB is a network link (RNDIS) with no host endpoint: on or off.
-inline bool usbNetwork(Device device) { return device != Device::automatic && !palmOs(device); }
+inline bool usbNetwork(Device device) {
+    return device != Device::automatic && !palmOs(device) && !deviceTypeIsJornada5(int(device));
+}
 // These cores start on Fast and need an explicit Exact override.
 inline bool coreDefaultsFast(Device device) {
     return isZaurus(device) || device == Device::zire31 || nandBootDevice(device) || deviceTypeIsPsionEpoc5(int(device)) ||
            deviceTypeIsPsion5mxFamily5(int(device)) || int(device) == deviceTypeTreo650 || isMde(device) || isH4350(device) || isIpaq210(device) || device == aximX51vDevice || isTungstenSlider(device) || isClieHhe(device) || isNokiaN8x0(device);
 }
-// A 68k device has no JIT to pick and the HP 360LX always runs Exact.
-inline bool engineChoice(Device device) { return !runs68k(device) && !isHp360lx(device); }
+// A 68k device has no JIT to pick and the HP 360LX and Jornadas always run Exact.
+inline bool engineChoice(Device device) {
+    return !runs68k(device) && !isHp360lx(device) && !deviceTypeIsJornada5(int(device)) &&
+           profile(device).cohort != DeviceCohort5::magiccapRom;
+}
 
 // These devices start on the Fast engine, as they can fall behind Original speed on Exact.
 inline bool fastByDefault(Device device) {
@@ -635,14 +676,36 @@ inline bool siboLayout(Device device, QFile& rom) {
     return sibo::romLayout(DeviceType5(int(device)), reinterpret_cast<const uint8_t*>(data.constData()), size_t(data.size()));
 }
 
+inline magiccapImage::Result magiccapRom(QFile& rom) {
+    if (!rom.seek(0)) return {magiccapImage::Status::unrelated};
+    const auto header = rom.peek(magiccapImage::headerBytes);
+    if (header.size() != magiccapImage::headerBytes ||
+        !magiccapImage::IsCandidate(reinterpret_cast<const uint8_t*>(header.constData()), size_t(rom.size())))
+        return {magiccapImage::Status::unrelated};
+    const auto bytes = rom.readAll();
+    if (bytes.size() != rom.size()) return {magiccapImage::Status::unrelated};
+    return magiccapImage::Inspect(reinterpret_cast<const uint8_t*>(bytes.constData()), size_t(bytes.size()));
+}
+
 inline Device detectDevice(const QString& norPath) {
     QFile nor(norPath);
     if (!QFileInfo(norPath).isFile() || !nor.open(QIODevice::ReadOnly)) return Device::automatic;
+    const auto magiccap = magiccapRom(nor);
+    if (magiccap.status != magiccapImage::Status::unrelated) {
+        if (magiccap.status == magiccapImage::Status::accepted ||
+            magiccap.status == magiccapImage::Status::otherFirmware)
+            return static_cast<Device>(magiccap.device);
+        return Device::automatic;
+    }
     if (nokiaN900Nand(nor)) return static_cast<Device>(deviceTypeNokiaN900);
     if (const auto n8x0 = nokiaN8x0Nand(nor); n8x0 != Device::automatic) return n8x0;
     if (nokia770Nand(nor)) return nokia770Device;
     const auto axim = aximX51vImage(nor);
     if (axim == x51vImage::Status::accepted || axim == x51vImage::Status::otherFirmware) return aximX51vDevice;
+    if (jornada820Firmware(nor) == jornada820Image::Status::accepted) return jornada820Device;
+    const auto jornada = jornadaImage(nor);
+    if (jornada == jornada720Image::Status::accepted || jornada == jornada720Image::Status::otherFirmware)
+        return jornada720Device;
     if (const auto archive = clieArchive(nor); pickerOffers(int(archive.device))) return archive.device;
     if (pickerOffers(deviceTypeIpaq210) && ipaq210UpdateCandidate(nor)) return ipaq210Device;
     if (mdeImage(nor) || !mdeOtherImage(nor).isEmpty()) return mdeDevice;
@@ -700,6 +763,23 @@ inline QString validateFiles(Device chosen, const QString& norPicked, const QStr
                  : nandBootDevice(chosen) ? QStringLiteral("Choose a readable Palm Z22 NAND image.")
                  : isIpaq210(chosen) ? QStringLiteral("Choose HPImage.bin for the HP iPAQ 210.")
                                       : QStringLiteral("Choose a readable firmware file.");
+    const auto magiccap = magiccapRom(nor);
+    if (magiccap.status != magiccapImage::Status::unrelated) {
+        using magiccapImage::Status;
+        if (magiccap.status != Status::accepted &&
+            (magiccap.status != Status::otherFirmware || !anyFirmware))
+            return QString::fromUtf8(magiccapImage::Error(magiccap.status));
+        const auto detected = static_cast<Device>(magiccap.device);
+        if (chosen != Device::automatic && chosen != detected)
+            return QStringLiteral("This firmware is for the %1.").arg(deviceName(detected));
+        if (!nandPath.isEmpty()) return QStringLiteral("Magic Cap takes one firmware image.");
+        if (magiccap.status == Status::otherFirmware && unsupported && !unsupported->tolerate())
+            return QString::fromUtf8(magiccapImage::Error(magiccap.status));
+        if (resolved) *resolved = detected;
+        return {};
+    }
+    if (chosen != Device::automatic && profile(chosen).cohort == DeviceCohort5::magiccapRom)
+        return QStringLiteral("Choose a known Magic Cap ROM.");
     const auto axim = aximX51vImage(nor);
     if (chosen == aximX51vDevice || axim == x51vImage::Status::accepted ||
         axim == x51vImage::Status::otherFirmware || axim == x51vImage::Status::updater) {
@@ -713,6 +793,35 @@ inline QString validateFiles(Device chosen, const QString& norPicked, const QStr
             return QString::fromUtf8(x51vImage::Error(axim));
         if (!nandPath.isEmpty()) return QStringLiteral("The Dell Axim X51v takes one firmware image.");
         if (resolved) *resolved = aximX51vDevice;
+        return {};
+    }
+    const auto jornada820 = jornada820Firmware(nor);
+    if (chosen == jornada820Device || jornada820 != jornada820Image::Status::unrelated) {
+        if (jornada820 == jornada820Image::Status::unrelated && jornadaImage(nor) == jornada720Image::Status::jornada820Zip)
+            return QString::fromUtf8(jornada820Image::zipError);
+        if (jornada820 != jornada820Image::Status::accepted)
+            return QString::fromUtf8(jornada820Image::Error(jornada820));
+        if (chosen != Device::automatic && chosen != jornada820Device)
+            return QStringLiteral("This firmware is for the HP Jornada 820.");
+        if (!pickerOffers(int(jornada820Device))) return QStringLiteral("The HP Jornada 820 isn't available yet.");
+        if (!nandPath.isEmpty()) return QStringLiteral("The HP Jornada 820 takes one firmware image.");
+        if (resolved) *resolved = jornada820Device;
+        return {};
+    }
+    const auto jornada = jornadaImage(nor);
+    const bool chosenJornada = chosen != Device::automatic && profile(chosen).detect == DeviceDetect5::jornada720Rom;
+    if (chosenJornada || jornada != jornada720Image::Status::unrelated) {
+        const bool otherJornada = jornada == jornada720Image::Status::otherFirmware;
+        if (jornada != jornada720Image::Status::accepted && !otherJornada)
+            return QString::fromUtf8(jornada720Image::Error(jornada));
+        if (!chosenJornada && chosen != Device::automatic)
+            return QStringLiteral("This firmware is for the HP Jornada 720/728.");
+        const auto target = chosenJornada ? chosen : jornada720Device;
+        if (!pickerOffers(int(target))) return QStringLiteral("The HP Jornada 720/728 isn't available yet.");
+        if (!nandPath.isEmpty()) return QStringLiteral("The HP Jornada 720/728 takes one firmware image.");
+        if (otherJornada && !(anyFirmware && (!unsupported || unsupported->tolerate())))
+            return QStringLiteral("This HP Jornada 720/728 image needs Allow unsupported ROMs in Settings.");
+        if (resolved) *resolved = target;
         return {};
     }
     const auto clie = clieArchive(nor);

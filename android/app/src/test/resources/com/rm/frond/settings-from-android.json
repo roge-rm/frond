@@ -33,6 +33,7 @@
       "fastAudio": false,
       "screenOnly": false,
       "workaboutSerial": "",
+      "sienaLanguage": "",
       "osarisRamMib": 8,
       "wifiModule": true,
       "directStick": true,

@@ -29,7 +29,7 @@ class EmRegsVZTreo : public EMPalmVZWithSD<EmRegsVZ> {
     bool LidOpen() const { return lidOpen; }
     // The radio's analogue call path, outside the DragonBall: true while a voice call is up.
     bool CallVoiceActive() const;
-    // The Treo 300's 1x packet data link is up through PPP.
+    // The Treo 300's 1x packet data or the GSM radio's data call is up through PPP.
     bool PacketDataConnected() const;
     // One 8 kHz sample each way: mic goes up the radio's uplink, the downlink sample comes back.
     int16 ExchangeCallVoice(int16 mic);

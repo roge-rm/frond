@@ -195,7 +195,9 @@ private fun Bar(state: RunningBarState, actions: RunningBarActions) {
             val device = state.device
             val syncProtocol = state.syncProtocol?.takeIf { state.syncButton }
             if (syncProtocol != null) LaunchedEffect(state.model) { state.model?.readCradle() }
-            val syncEnabled = !state.syncStarting && !state.syncRunning && state.model?.busy == null && state.model?.outOfCradle != true
+            if (syncProtocol == SyncProtocol.MAGIC_CAP) LaunchedEffect(state.model) { state.model?.magicCapCommand("magiccap-package") }
+            val syncEnabled = !state.syncStarting && !state.syncRunning && state.model?.busy == null && state.model?.outOfCradle != true &&
+                (syncProtocol != SyncProtocol.MAGIC_CAP || state.model?.magicCapPackage == true)
             // The optional buttons in bar order, with how soon each goes into More when the bar is too narrow (lowest first).
             val options = buildList {
                 if (state.keyboardKey) add(BarOption("Keyboard", 3, true, actions.keyboard) { Icon(painterResource(R.drawable.ic_keyboard), contentDescription = "Keyboard") })

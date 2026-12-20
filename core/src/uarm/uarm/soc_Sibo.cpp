@@ -95,8 +95,8 @@ int SocSibo::keyIndex(KeyId key) const {
 }
 
 SocSibo::SocSibo(DeviceType5 type, std::vector<uint8_t> rom, uint32_t ramBytes, bool fromSession, bool fast,
-                 SerialConnector connector, bool nicd)
-    : type(type), serialConnector(connector), nicd(nicd),
+                 SerialConnector connector, bool nicd, unsigned sienaLocale)
+    : type(type), serialConnector(connector), nicd(nicd), sienaLocale(sienaLocale & 3),
       machine(std::move(rom), ramBytes, CoreHz(), this, fast, isMx(), isAsic1()),
       pixels(lcdWidth() * lcdHeight(), 0xffffffff) {
     ramSize = ramBytes;
@@ -641,6 +641,12 @@ uint16_t SocSibo::portAB(uint8_t columns) {
         if (nicd) rows |= 0x4000;
     }
     return rows;
+}
+
+uint16_t SocSibo::portCD() {
+    // Locale straps: kernel index bit 0 is pin 1, bit 1 is pin 0, bit 2 is pin 5.
+    if (!isSiena()) return 0;
+    return (sienaLocale & 1 ? 0x02 : 0) | (sienaLocale & 2 ? 0x01 : 0);
 }
 
 uint8_t SocSibo::powerInputs() const {

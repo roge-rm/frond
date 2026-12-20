@@ -529,7 +529,7 @@ struct ArmCpu {
     // hot fields above.
     cost::Arm710Cache arm710Cache;
     Sa1100WriteBuffer sa1100WriteBuffer;
-    bool sa1100ClockSwitch, sa1100FullClock, sa1100ReadBufferActive;
+    bool sa1100ClockSwitch, sa1100FullClock, sa1100ReadBufferActive, sa1100ExactBlocks;
     // StrongARM Fast with late charges (cpuSa1100SetLate): data accesses and I-cache line fetches go to the late
     // charge log, the SA-1100 cache and write buffer model runs on the model thread. saLateLine is the MVA line the
     // last logged lean or interpreted fetch was in (~0 after a JIT run, an I-cache flush or an uncached fetch).
@@ -1799,15 +1799,20 @@ static FORCE_INLINE bool cpuPrvArm926WriteRecent(Arm920DataCache* cache, uint32_
     return true;
 }
 
+static FORCE_INLINE bool cpuPrvSa1100WritableLine(const ArmCpu* cpu, const Arm920DataCache* cache, uint32_t pa) {
+    if (!cache->check) return cpuPrvSa1100DirectRamLine(cpu, pa);
+    return cpu->sa1100ExactBlocks && cache->check(cache->context, pa, 32, true);
+}
+
 template <int size>
 static FORCE_INLINE bool cpuPrvSa1100WriteRecent(ArmCpu* cpu, Arm920DataCache* cache, uint32_t va,
                                                 uint32_t pa, const void* data) {
-    if (cache->guard.active || cache->check || !cache->usesLines()) return false;
+    if (cache->guard.active || !cache->usesLines()) return false;
     const unsigned segment = (va >> 5) & 7, offset = va & 31;
     const unsigned way = cache->recent[segment][0] & 63;
     auto& line = cache->lines[segment][way];
     if (!line.valid || line.va != (va & ~31u) || pa != line.pa + offset ||
-        !cpuPrvSa1100DirectRamLine(cpu, line.pa))
+        !cpuPrvSa1100WritableLine(cpu, cache, line.pa))
         return false;
     cpuPrvWriteCachedWord<size>(line, offset, data);
     if (way >= 32) cache->saMiniVictim[segment] = uint8_t((way & 1) ^ 1);
@@ -1964,7 +1969,7 @@ static FORCE_INLINE bool cpuPrvMemOpExModel(struct ArmCpu *cpu, void *buf, uint3
             // line) and read or write RAM, which memAccessRamInline below does the same way.
             const auto& ram = cpu->mem->regions[REGION_RAM];
             if constexpr (write && size <= 4) {
-                if (cpu->model == ArmCpuModel::sa1100 && cpuPrvJitBlocks(cpu) &&
+                if (cpu->model == ArmCpuModel::sa1100 && (cpuPrvJitBlocks(cpu) || cpu->sa1100ExactBlocks) &&
                     cpuPrvSa1100WriteRecent<size>(cpu, dc, mva, pa, buf))
                     return true;
             }

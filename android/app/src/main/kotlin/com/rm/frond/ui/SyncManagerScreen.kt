@@ -135,7 +135,8 @@ internal fun SyncDeviceDialog(
     val psion = protocol == SyncProtocol.PSION
     val palm = protocol == SyncProtocol.HOT_SYNC
     val winmo = protocol == SyncProtocol.ACTIVE_SYNC
-    val deviceKind = if (palm) "palm" else if (psion) "psion" else "winmo"
+    val magicCap = protocol == SyncProtocol.MAGIC_CAP
+    val deviceKind = SyncProtocol.deviceKind(protocol)
     val scope = rememberCoroutineScope()
     val work = remember(scope) { SyncWork(scope) }
     var profiles by remember { mutableStateOf(emptyList<ProfileChoice>()) }
@@ -267,7 +268,7 @@ internal fun SyncDeviceDialog(
                     }
                 }
                 // A Psion syncs Agenda through Calendar and Tasks.
-                if ((palm || psion) && assigned != 0L && start == null) SyncKind.entries.filter { palm || it != SyncKind.MEMOS }.forEach { kind ->
+                if ((palm || psion || magicCap) && assigned != 0L && start == null) SyncKind.entries.filter { !psion || it != SyncKind.MEMOS }.forEach { kind ->
                     if (kind == SyncKind.CONTACTS && !hasContacts) {
                         Text("Contacts · ${com.rm.frond.Device.ABSENT_REASON}")
                         return@forEach
@@ -312,8 +313,8 @@ internal fun SyncManagerScreen(machines: List<Session>, refresh: Int = 0, protoc
     val deviceKind = SyncProtocol.deviceKind(protocol)
     // Backups are HotSync's; a Psion has no install queue either.
     val sections = SyncSection.entries.filter {
-        (protocol != SyncProtocol.ACTIVE_SYNC && protocol != SyncProtocol.PSION || it != SyncSection.BACKUPS) &&
-            (protocol != SyncProtocol.PSION || it != SyncSection.INSTALLS)
+        (protocol != SyncProtocol.ACTIVE_SYNC && protocol != SyncProtocol.PSION && protocol != SyncProtocol.MAGIC_CAP || it != SyncSection.BACKUPS) &&
+            (protocol != SyncProtocol.PSION && protocol != SyncProtocol.MAGIC_CAP || it != SyncSection.INSTALLS)
     }
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
