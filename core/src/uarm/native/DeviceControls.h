@@ -1615,6 +1615,129 @@ inline const DeviceControlProfile& nokia9000Controls(bool closed) {
     }();
     return closed ? shut : open;
 }
+// Nokia 9300 and 9300i (one body, the 9300 silver all over, the 9300i on a charcoal base with black
+// keys). Open: the 640x200 screen at 1 unit per pixel with four square command keys in a column
+// right of it; the keyboard a flat grid of keys from a straight photo of a 9300i: eight application
+// keys, five rows, Enter over two, arrow keys round Down and the round joystick at the right.
+// Closed: the 128x128 cover screen at 2 units per pixel, soft keys over Call and End either side of
+// the five-way ring, and the keypad in three curved columns.
+inline const DeviceControlProfile& nokia9300Controls(DeviceControlStyle style) {
+    constexpr auto kb=DeviceControlSection::keyboard;
+    constexpr auto lid=DeviceControlSection::lid;
+    static const DeviceButton keys[] = {
+        {communicatorKey(0), {55,28,92,24}, "Desk", DeviceControlIcon::legend, 3, kb},
+        {communicatorKey(1), {155,28,65,24}, "Telephone", DeviceControlIcon::legend, 3, kb},
+        {communicatorKey(2), {229,28,78,24}, "Messaging", DeviceControlIcon::legend, 3, kb},
+        {communicatorKey(3), {316,28,78,24}, "Web", DeviceControlIcon::legend, 3, kb},
+        {communicatorKey(4), {403,28,78,24}, "Contacts", DeviceControlIcon::legend, 3, kb},
+        {communicatorKey(5), {489,28,78,24}, "Documents", DeviceControlIcon::legend, 3, kb},
+        {communicatorKey(6), {576,28,71,24}, "Calendar", DeviceControlIcon::legend, 3, kb},
+        {communicatorKey(7), {656,28,78,24}, "My own", DeviceControlIcon::legend, 3, kb},
+        {communicatorKey(8), {28,57,62,40}, "Esc", DeviceControlIcon::legend, 3, kb},
+        {communicatorKey(9), {92,57,58,40}, "1", DeviceControlIcon::legend, 3, kb},
+        {communicatorKey(10), {152,57,58,40}, "2", DeviceControlIcon::legend, 3, kb},
+        {communicatorKey(11), {212,57,58,40}, "3", DeviceControlIcon::legend, 3, kb},
+        {communicatorKey(12), {273,57,58,40}, "4", DeviceControlIcon::legend, 3, kb},
+        {communicatorKey(13), {333,57,58,40}, "5", DeviceControlIcon::legend, 3, kb},
+        {communicatorKey(14), {393,57,58,40}, "6", DeviceControlIcon::legend, 3, kb},
+        {communicatorKey(15), {454,57,58,40}, "7", DeviceControlIcon::legend, 3, kb},
+        {communicatorKey(16), {514,57,58,40}, "8", DeviceControlIcon::legend, 3, kb},
+        {communicatorKey(17), {575,57,58,40}, "9", DeviceControlIcon::legend, 3, kb},
+        {communicatorKey(18), {635,57,58,40}, "0", DeviceControlIcon::legend, 3, kb},
+        {communicatorKey(19), {695,57,53,40}, "Plus", DeviceControlIcon::legend, 3, kb},
+        {communicatorKey(20), {750,57,72,40}, "Backspace", DeviceControlIcon::legend, 3, kb},
+        {communicatorKey(21), {30,99,61,40}, "Tab", DeviceControlIcon::legend, 3, kb},
+        {communicatorKey(22), {93,99,58,40}, "Q", DeviceControlIcon::legend, 3, kb},
+        {communicatorKey(23), {153,99,58,40}, "W", DeviceControlIcon::legend, 3, kb},
+        {communicatorKey(24), {213,99,58,40}, "E", DeviceControlIcon::legend, 3, kb},
+        {communicatorKey(25), {273,99,58,40}, "R", DeviceControlIcon::legend, 3, kb},
+        {communicatorKey(26), {333,99,58,40}, "T", DeviceControlIcon::legend, 3, kb},
+        {communicatorKey(27), {394,99,58,40}, "Y", DeviceControlIcon::legend, 3, kb},
+        {communicatorKey(28), {454,99,58,40}, "U", DeviceControlIcon::legend, 3, kb},
+        {communicatorKey(29), {514,99,58,40}, "I", DeviceControlIcon::legend, 3, kb},
+        {communicatorKey(30), {574,99,58,40}, "O", DeviceControlIcon::legend, 3, kb},
+        {communicatorKey(31), {634,99,58,40}, "P", DeviceControlIcon::legend, 3, kb},
+        {communicatorKey(32), {694,99,52,40}, "At", DeviceControlIcon::legend, 3, kb},
+        {communicatorKey(33), {747,99,72,81}, "Enter", DeviceControlIcon::legend, 3, kb},
+        {communicatorKey(34), {32,140,61,40}, "Caps", DeviceControlIcon::legend, 3, kb},
+        {communicatorKey(35), {95,140,58,40}, "A", DeviceControlIcon::legend, 3, kb},
+        {communicatorKey(36), {155,140,58,40}, "S", DeviceControlIcon::legend, 3, kb},
+        {communicatorKey(37), {214,140,58,40}, "D", DeviceControlIcon::legend, 3, kb},
+        {communicatorKey(38), {274,140,58,40}, "F", DeviceControlIcon::legend, 3, kb},
+        {communicatorKey(39), {334,140,58,40}, "G", DeviceControlIcon::legend, 3, kb},
+        {communicatorKey(40), {394,140,58,40}, "H", DeviceControlIcon::legend, 3, kb},
+        {communicatorKey(41), {453,140,58,40}, "J", DeviceControlIcon::legend, 3, kb},
+        {communicatorKey(42), {513,140,58,40}, "K", DeviceControlIcon::legend, 3, kb},
+        {communicatorKey(43), {573,140,58,40}, "L", DeviceControlIcon::legend, 3, kb},
+        {communicatorKey(44), {633,140,58,40}, "Apostrophe", DeviceControlIcon::legend, 3, kb},
+        {communicatorKey(45), {692,140,52,40}, "Semicolon", DeviceControlIcon::legend, 3, kb},
+        {communicatorKey(46), {30,182,65,40}, "Shift", DeviceControlIcon::legend, 3, kb},
+        {communicatorKey(47), {97,182,57,40}, "Z", DeviceControlIcon::legend, 3, kb},
+        {communicatorKey(48), {156,182,57,40}, "X", DeviceControlIcon::legend, 3, kb},
+        {communicatorKey(49), {216,182,57,40}, "C", DeviceControlIcon::legend, 3, kb},
+        {communicatorKey(50), {275,182,57,40}, "V", DeviceControlIcon::legend, 3, kb},
+        {communicatorKey(51), {334,182,57,40}, "B", DeviceControlIcon::legend, 3, kb},
+        {communicatorKey(52), {394,182,57,40}, "N", DeviceControlIcon::legend, 3, kb},
+        {communicatorKey(53), {453,182,57,40}, "M", DeviceControlIcon::legend, 3, kb},
+        {communicatorKey(54), {513,182,58,40}, "Up", DeviceControlIcon::legend, 3, kb},
+        {communicatorKey(55), {573,182,57,40}, "Minus", DeviceControlIcon::legend, 3, kb},
+        {communicatorKey(56), {632,182,57,40}, "Right shift", DeviceControlIcon::legend, 3, kb},
+        {communicatorKey(57), {29,223,66,41}, "Ctrl", DeviceControlIcon::legend, 3, kb},
+        {communicatorKey(58), {97,223,58,41}, "Chr", DeviceControlIcon::legend, 3, kb},
+        {communicatorKey(59), {157,223,58,41}, "Comma", DeviceControlIcon::legend, 3, kb},
+        {communicatorKey(60), {217,223,58,41}, "Full stop", DeviceControlIcon::legend, 3, kb},
+        {communicatorKey(61), {277,223,58,41}, "Question", DeviceControlIcon::legend, 3, kb},
+        {communicatorKey(62), {337,223,131,41}, "Space", DeviceControlIcon::legend, 3, kb},
+        {communicatorKey(63), {470,223,61,41}, "Left", DeviceControlIcon::legend, 3, kb},
+        {communicatorKey(64), {532,223,58,41}, "Down", DeviceControlIcon::legend, 3, kb},
+        {communicatorKey(65), {592,223,63,41}, "Right", DeviceControlIcon::legend, 3, kb},
+        {communicatorKey(66), {657,223,70,41}, "Menu", DeviceControlIcon::legend, 3, kb},
+        {communicatorKey(67), {758,184,21,20}, "Stick up", DeviceControlIcon::legend, 30, kb,{738,184,61,61}},
+        {communicatorKey(68), {738,204,20,21}, "Stick left", DeviceControlIcon::legend, 30, kb,{738,184,61,61}},
+        {communicatorKey(69), {758,204,21,21}, "Stick select", DeviceControlIcon::legend, 30, kb,{738,184,61,61}},
+        {communicatorKey(70), {779,204,20,21}, "Stick right", DeviceControlIcon::legend, 30, kb,{738,184,61,61}},
+        {communicatorKey(71), {758,225,21,20}, "Stick down", DeviceControlIcon::legend, 30, kb,{738,184,61,61}},
+        {communicatorKey(72), {775,0,47,44}, "Command key 1", DeviceControlIcon::legend, 4, lid},
+        {communicatorKey(73), {775,47,47,47}, "Command key 2", DeviceControlIcon::legend, 4, lid},
+        {communicatorKey(74), {775,97,47,50}, "Command key 3", DeviceControlIcon::legend, 4, lid},
+        {communicatorKey(75), {775,150,47,47}, "Command key 4", DeviceControlIcon::legend, 4, lid},
+    };
+    static const DeviceButton phone[] = {
+        {communicatorPhoneKey(0), {39,54,82,45}, "Left soft key", DeviceControlIcon::legend, 10, kb},
+        {communicatorPhoneKey(1), {299,54,86,45}, "Right soft key", DeviceControlIcon::legend, 10, kb},
+        {communicatorPhoneKey(2), {39,111,82,64}, "Call", DeviceControlIcon::legend, 10, kb},
+        {communicatorPhoneKey(3), {299,111,86,64}, "End", DeviceControlIcon::legend, 10, kb},
+        {communicatorPhoneKey(4), {190,61,40,38}, "Navi up", DeviceControlIcon::legend, 58, kb,{152,61,116,116}},
+        {communicatorPhoneKey(5), {152,99,38,40}, "Navi left", DeviceControlIcon::legend, 58, kb,{152,61,116,116}},
+        {communicatorPhoneKey(6), {190,99,40,40}, "Navi select", DeviceControlIcon::legend, 58, kb,{152,61,116,116}},
+        {communicatorPhoneKey(7), {230,99,38,40}, "Navi right", DeviceControlIcon::legend, 58, kb,{152,61,116,116}},
+        {communicatorPhoneKey(8), {190,139,40,38}, "Navi down", DeviceControlIcon::legend, 58, kb,{152,61,116,116}},
+        {communicatorPhoneKey(9), {41,183,84,72}, "1", DeviceControlIcon::legend, 10, kb},
+        {communicatorPhoneKey(10), {152,204,107,57}, "2", DeviceControlIcon::legend, 10, kb},
+        {communicatorPhoneKey(11), {292,183,86,72}, "3", DeviceControlIcon::legend, 10, kb},
+        {communicatorPhoneKey(12), {41,261,84,79}, "4", DeviceControlIcon::legend, 10, kb},
+        {communicatorPhoneKey(13), {152,268,107,79}, "5", DeviceControlIcon::legend, 10, kb},
+        {communicatorPhoneKey(14), {292,261,86,79}, "6", DeviceControlIcon::legend, 10, kb},
+        {communicatorPhoneKey(15), {41,347,84,70}, "7", DeviceControlIcon::legend, 10, kb},
+        {communicatorPhoneKey(16), {152,354,107,68}, "8", DeviceControlIcon::legend, 10, kb},
+        {communicatorPhoneKey(17), {292,347,86,70}, "9", DeviceControlIcon::legend, 10, kb},
+        {communicatorPhoneKey(18), {41,428,84,61}, "*", DeviceControlIcon::legend, 10, kb},
+        {communicatorPhoneKey(19), {152,430,107,63}, "0", DeviceControlIcon::legend, 10, kb},
+        {communicatorPhoneKey(20), {292,428,86,61}, "#", DeviceControlIcon::legend, 10, kb},
+    };
+    auto open=[](DeviceControlStyle s) {
+        DeviceControlProfile p{840,276,keys,std::size(keys),{0,0,0,0},0,{0,0,0,0},s,0.2f,1,0,276};
+        p.lidLeft=96;p.lidRight=104;
+        return p;
+    };
+    static const DeviceControlProfile n9300=open(DeviceControlStyle::nokia9300),n9300i=open(DeviceControlStyle::nokia9300i);
+    static const DeviceControlProfile shut=[] {
+        DeviceControlProfile p{430,500,phone,std::size(phone),{0,0,0,0},0,{0,0,0,0},DeviceControlStyle::nokia9300Closed,0.3f,2,0,500};
+        p.lidLeft=90;p.lidRight=84;
+        return p;
+    }();
+    return style==DeviceControlStyle::nokia9300Closed ? shut : style==DeviceControlStyle::nokia9300i ? n9300i : n9300;
+}
 // Nokia Communicator profiles end here.
 // NEC MobilePro 880 under the 800x600 screen: the MobilePro 900's keyboard (the 880 user's guide's
 // keyboard figure has the same keys in the same places) scaled by 5/4 to the wider screen.
@@ -3501,6 +3624,9 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         case DeviceArt::nokia9110Closed: return nokia9110Controls(true);
         case DeviceArt::nokia9000: return nokia9000Controls(false);
         case DeviceArt::nokia9000Closed: return nokia9000Controls(true);
+        case DeviceArt::nokia9300: return nokia9300Controls(DeviceControlStyle::nokia9300);
+        case DeviceArt::nokia9300i: return nokia9300Controls(DeviceControlStyle::nokia9300i);
+        case DeviceArt::nokia9300Closed: return nokia9300Controls(DeviceControlStyle::nokia9300Closed);
         case DeviceArt::workPadZ50: return workPadZ50Controls();
         case DeviceArt::casioA11: return casioA11Controls();
         case DeviceArt::casioA51: return casioA11Controls(DeviceControlStyle::casioA51);
@@ -3557,6 +3683,7 @@ inline DeviceArt deviceClosedArt(DeviceArt art) {
         case DeviceArt::nokia9210: return DeviceArt::nokia9210Closed;
         case DeviceArt::nokia9110: return DeviceArt::nokia9110Closed;
         case DeviceArt::nokia9000: return DeviceArt::nokia9000Closed;
+        case DeviceArt::nokia9300: case DeviceArt::nokia9300i: return DeviceArt::nokia9300Closed;
         default: return DeviceArt::none;
     }
 }
