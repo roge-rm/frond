@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <utility>
 
 #include "HostUartPort.h"
 #include "modem/HayesModem.h"
@@ -20,7 +21,9 @@
 
 class SerialModem {
    public:
-    explicit SerialModem(frondModem::PppServer::Options pppOptions = {}) : pppOptions(pppOptions) {}
+    explicit SerialModem(frondModem::PppServer::Options pppOptions = {},
+                         frondModem::HayesModem::Options modemOptions = {})
+        : pppOptions(pppOptions), modemOptions(std::move(modemOptions)) {}
 
     // False with the reason in error for a port without ModemSide or when slirp won't start.
     bool Start(HostUartPort* port, std::string& error) {
@@ -31,7 +34,7 @@ class SerialModem {
             error = "This serial port has no modem.";
             return false;
         }
-        auto made = std::make_unique<Engine>(pppOptions);
+        auto made = std::make_unique<Engine>(pppOptions, modemOptions);
         if (!made->network.Valid()) {
             error = "slirp did not start";
             return false;
@@ -86,8 +89,9 @@ class SerialModem {
     struct Engine {
         frondNet::SlirpIp network;
         frondModem::PppServer ppp;
-        frondModem::HayesModem modem{ppp};
-        explicit Engine(frondModem::PppServer::Options options) : ppp(network, options) {}
+        frondModem::HayesModem modem;
+        Engine(frondModem::PppServer::Options options, const frondModem::HayesModem::Options& modemOptions)
+            : ppp(network, options), modem(ppp, modemOptions) {}
     };
     bool Carrier() const {
         const auto s = engine->modem.GetState();
@@ -139,6 +143,7 @@ class SerialModem {
 
     HostUartPort* port{nullptr};
     const frondModem::PppServer::Options pppOptions;
+    const frondModem::HayesModem::Options modemOptions;
     std::unique_ptr<Engine> engine;
     bool attached{false};
     int lastInputs{-1};

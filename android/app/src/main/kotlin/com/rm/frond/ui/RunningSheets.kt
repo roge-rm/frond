@@ -50,6 +50,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.draw.alpha
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -122,6 +123,7 @@ fun BoxScope.SheetLayer(sheet: Sheet, state: RunningBarState, actions: RunningBa
 
 @Composable
 private fun ApplicationsSheet(model: RunningModel, actions: RunningBarActions) {
+    if (model.hasMagicCapLink) { MagicCapApplications(model); return }
     if (model.device.zaurus) { ZaurusApplications(model); return }
     model.psion?.let { PsionApplications(it); return }
     if (model.device.epoc) return
@@ -579,7 +581,80 @@ private fun StorageRows(model: RunningModel, actions: RunningBarActions) {
 
 // Storage's Internal group: Files… and, on a Palm, Back up… and Restore… once the database list is there.
 @Composable
+private fun MagicCapApplications(model: RunningModel) {
+    val helper = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) model.magicCapCommand("magiccap-helper", uri = uri)
+    }
+    val stage = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) model.magicCapCommand("magiccap-stage", uri = uri)
+    }
+    var delete by remember { mutableStateOf<Pair<Int, String>?>(null) }
+    val enabled = model.busy == null
+    val linked = enabled && model.magicCapPackage
+    LaunchedEffect(Unit) { model.magicCapCommand("magiccap-package") }
+    SheetAction("Insert Frond Link package…", enabled = enabled) { helper.launch(arrayOf("*/*")) }
+    if (!model.magicCapPackage) Text("The rest needs the Frond Link package.", Modifier.padding(horizontal = 16.dp))
+    SheetAction("Connect Frond Link", enabled = linked) { model.magicCapCommand("magiccap-connect") }
+    SheetAction("Disconnect Frond Link", enabled = linked) { model.magicCapCommand("magiccap-disconnect") }
+    SheetAction("List installed packages", enabled = linked) { model.magicCapCommand("magiccap-apps") }
+    if (model.hasMagicCapPackageRemoval) model.magicCapInstalled.forEachIndexed { index, name ->
+        SheetAction("Delete $name…", enabled = linked) { delete = index + 1 to name }
+    }
+    SheetAction("Insert package card…", enabled = enabled) { stage.launch(arrayOf("*/*")) }
+    SheetAction("List card packages", enabled = linked) { model.magicCapCommand("magiccap-card-apps") }
+    model.magicCapCardApps.forEachIndexed { index, name ->
+        SheetAction("Install $name", enabled = linked) { model.magicCapCommand("magiccap-install", (index + 1).toString()) }
+    }
+    model.magicCapStatus?.let { Text(it, Modifier.padding(horizontal = 16.dp)) }
+    delete?.let { (index, name) ->
+        AlertDialog(onDismissRequest = { delete = null }, title = { Text("Delete $name?") },
+            confirmButton = { TextButton(onClick = {
+                delete = null
+                model.magicCapCommand("magiccap-delete", index.toString())
+            }) { Text("Delete") } },
+            dismissButton = { TextButton(onClick = { delete = null }) { Text("Cancel") } })
+    }
+}
+
+@Composable
+private fun MagicCapStorage(model: RunningModel) {
+    val card = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) model.magicCapCommand("magiccap-backup-card", uri = uri)
+    }
+    val backup = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        if (uri != null) model.magicCapCommand("magiccap-backup", uri = uri)
+    }
+    var exportSlot by remember { mutableIntStateOf(1) }
+    val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        if (uri != null) model.magicCapCommand("magiccap-export-card$exportSlot", uri = uri)
+    }
+    var ejectSlot by remember { mutableIntStateOf(0) }
+    val enabled = model.busy == null
+    SheetAction("Insert SRAM image…", enabled = enabled) { card.launch(arrayOf("*/*")) }
+    for (slot in 1..2) {
+        SheetAction("Export card $slot…", enabled = enabled) {
+            exportSlot = slot
+            export.launch("Magic-Cap-card-$slot.img")
+        }
+        SheetAction("Eject card $slot…", enabled = enabled) { ejectSlot = slot }
+    }
+    SheetAction("Back up…", enabled = enabled && model.magicCapPackage) { backup.launch("Magic-Cap-backup.img") }
+    if (!model.magicCapPackage) Text("Back up needs the Frond Link package.", Modifier.padding(horizontal = 16.dp))
+    model.magicCapStatus?.let { Text(it, Modifier.padding(horizontal = 16.dp)) }
+    if (ejectSlot != 0) {
+        AlertDialog(onDismissRequest = { ejectSlot = 0 }, title = { Text("Eject card $ejectSlot?") },
+            text = { Text("This discards the mounted copy. Export it first to keep it.") },
+            confirmButton = { TextButton(onClick = {
+                model.magicCapCommand("magiccap-eject", "$ejectSlot discard")
+                ejectSlot = 0
+            }) { Text("Eject") } },
+            dismissButton = { TextButton(onClick = { ejectSlot = 0 }) { Text("Cancel") } })
+    }
+}
+
+@Composable
 private fun InternalRows(model: RunningModel, state: RunningBarState, actions: RunningBarActions) {
+    if (model.hasMagicCapLink) { MagicCapStorage(model); return }
     // The X51v's Files… opens its sync settings; it has no guest backup.
     if (model.device.aximX51v) {
         Header("Internal", Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp))

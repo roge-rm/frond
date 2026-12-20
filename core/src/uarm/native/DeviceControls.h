@@ -55,6 +55,7 @@ struct DeviceButton {
     // A key that is part of a bigger rounded shape, like half a rocker, hits where that shape
     // (with the corner above) and its bounds overlap; w 0 for none.
     SDL_Rect shape{0,0,0,0};
+    bool interactive{true};
 };
 struct DeviceControlProfile {
     int width, height;
@@ -1482,8 +1483,8 @@ inline const DeviceControlProfile& emate300Controls() {
 // front edge, not drawn. Ids are placeholders (Hard1 left, Hard2 right) until a board maps them.
 inline const DeviceControlProfile& magicLinkControls() {
     static const DeviceButton keys[] = {
-        {keyIdHard1, {20,24,16,34}, "Option", DeviceControlIcon::legend, 4},
-        {keyIdHard2, {444,24,16,34}, "Option", DeviceControlIcon::legend, 4},
+        {keyIdHard1, {20,24,16,34}, "Option", DeviceControlIcon::legend, 4, DeviceControlSection::main, {}, false},
+        {keyIdHard2, {444,24,16,34}, "Option", DeviceControlIcon::legend, 4, DeviceControlSection::main, {}, false},
     };
     static const DeviceControlProfile profile{480,72,keys,std::size(keys),{0,0,0,0},0,{0,0,0,0},
                                               DeviceControlStyle::magicLink,0.3f,1,0};
@@ -1494,7 +1495,7 @@ inline const DeviceControlProfile& magicLinkControls() {
 // Option keys are at the top corners): the small one Option (keyIdHard1), the oval one power.
 inline const DeviceControlProfile& envoyControls() {
     static const DeviceButton keys[] = {
-        {keyIdHard1, {24,18,28,15}, "Option", DeviceControlIcon::legend, 7},
+        {keyIdHard1, {24,18,28,15}, "Option", DeviceControlIcon::legend, 7, DeviceControlSection::main, {}, false},
         {keyIdPower, {322,16,46,19}, "Power", DeviceControlIcon::legend, 9.5f},
     };
     static const DeviceControlProfile profile{480,56,keys,std::size(keys),{0,0,0,0},0,{0,0,0,0},
@@ -3691,7 +3692,7 @@ inline KeyId deviceControlAt(const DeviceControlProfile& profile, int screenWidt
         if(deviceNavigatorButton(profile,profile.buttons[i]) || !deviceControlShown(profile.buttons[i],view))continue;
         const auto& b=profile.buttons[i];
         const auto& r=b.bounds;
-        if(b.icon==DeviceControlIcon::stick)continue;
+        if(!b.interactive || b.icon==DeviceControlIcon::stick)continue;
         const bool sidebar=b.section==DeviceControlSection::sideTab;
         const bool panel=b.section==DeviceControlSection::around;
         const SDL_Point offset=panel ? deviceAroundOffset(profile,b,screenWidth,screenHeight,view) : SDL_Point{0,0};

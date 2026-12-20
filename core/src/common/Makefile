@@ -29,6 +29,9 @@ SOURCE_CXX = 						\
 	treo650_import.cpp \
 	clie_hhe_import.cpp \
 	x51v_image.cpp \
+	magiccap_image.cpp \
+	magiccap/CardPackage.cpp \
+	magiccap/Link.cpp \
 	tungsten_import.cpp \
 	device_emulator_firmware.cpp \
 	session/rle.cpp					\
@@ -69,6 +72,7 @@ SOURCE_CXX = 						\
 	sync/EpocPim.cpp \
 	sync/EpocAgenda.cpp \
 	sync/PsionSync.cpp \
+	sync/MagicCapSync.cpp \
 	sync/PimRecord.cpp			\
 	sync/PimSync.cpp				\
 	sync/PalmDb.cpp				\
