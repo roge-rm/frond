@@ -535,6 +535,8 @@ struct ArmCpu {
     // last logged lean or interpreted fetch was in (~0 after a JIT run, an I-cache flush or an uncached fetch).
     bool saLate;
     uint32_t saLateLine;
+    // Issue clocks per tick of the running JIT run (cpuSa1100JitIssueScale): its code counts full rate clocks.
+    uint32_t saLateScale;
     Sa1100ReadCf sa1100ReadCf;
     void* sa1100CfContext;
     const uint32_t *jitAccessPcs;

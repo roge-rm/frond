@@ -865,7 +865,7 @@ WindermereMachine::~WindermereMachine() {
 
 // Guest time and the clock counts carry on through a reset; they start at 0 with the machine.
 void WindermereMachine::bootStrongArm(Sa11x0::Reset cause) {
-    strongArmJitRetry = strongArmOstMark = 0;
+    strongArmJitRetry = strongArmOstMark = lateLocalUntil = 0;
     strongArmOstRead = false;
     const uint64_t oldHz = runHz();
     sa11x0->reset(cause, options.rtcStart);
@@ -2187,8 +2187,10 @@ void WindermereMachine::notePollRead() {
 }
 
 bool WindermereMachine::strongArmMmio(uint32_t offset, unsigned size, bool write, uint32_t& value) {
-    // Reading the OS timer counter moves no event: delay loops poll it, and the span goes on.
+    // Reading the OS timer counter moves no event: delay loops poll it, and the span goes on, local, as each read
+    // settles (lateLocalUntil).
     if (write || offset != 0x10000010) mmioSeen = true;
+    else if (cpuSa1100Late(cpuCore)) lateLocalUntil = cycleCount + lateLocalHold;
     catchUp();
     const uint64_t beforeHz = write ? runHz() : 0;
     const uint32_t address = Sa11x0::base + offset;
@@ -2681,11 +2683,15 @@ void WindermereMachine::runStrongArmLate(uint64_t clocks) {
     const auto broken = [&] { return mmioSeen || pollHit || copyHit || strongArmOstRead; };
     bool firstPart = true;
     lateShareSteady = false;
+    // A span left local by an OST wait (lateLocalUntil) goes back to the model thread once the wait is over.
+    if (cycleCount >= lateLocalUntil) advance(cpuSa1100LateLocal(cpuCore, false));
     for (;;) {
         // Parts with the charges owed, until the estimated clock is near the end or a clock switch waits for its
         // bus read or fill, which only the model sees.
         for (;;) {
-            if (stopped.stop != WinStop::running || halt || cpuSa1100ClockSwitchWaiting(cpuCore)) break;
+            if (stopped.stop != WinStop::running || halt || cpuSa1100ClockSwitchWaiting(cpuCore) ||
+                cycleCount < lateLocalUntil)
+                break;
             uint64_t owedCharges = strongArmLateOwed();
             // Near the end the estimate is put right first, as the share can be far out (a cache clean loop).
             if (lateOwed && cycleCount + 2 * owedCharges + 4 * lateTail >= end) {
@@ -2756,7 +2762,7 @@ void WindermereMachine::runStrongArmLate(uint64_t clocks) {
         bool one = false;
         while (cycleCount < end && stopped.stop == WinStop::running && !halt) {
             const bool waiting = cpuSa1100ClockSwitchWaiting(cpuCore);
-            if (!waiting && !one && end - cycleCount > 2 * lateTail &&
+            if (!waiting && !one && end - cycleCount > 2 * lateTail && cycleCount >= lateLocalUntil &&
                 !(options.netBook && series7Cards[series7CompactFlash].reading()))
                 break;
             const uint64_t left = end - cycleCount;
@@ -2783,7 +2789,8 @@ void WindermereMachine::runStrongArmLate(uint64_t clocks) {
             advance(cpuSa1100LateLocal(cpuCore, true));
             if (broken()) break;
         }
-        advance(cpuSa1100LateLocal(cpuCore, false));
+        // In an OST wait the next span starts local too.
+        advance(cpuSa1100LateLocal(cpuCore, cycleCount < lateLocalUntil));
         if (cycleCount >= end || broken() || stopped.stop != WinStop::running || halt) break;
     }
 }
@@ -2981,7 +2988,7 @@ bool WindermereMachine::setFastEngine(bool fast) {
     if (sa11x0 && fast && cpuSa1100Late(cpuCore)) cpuArm920LeanReset(cpuCore);
     if (sa11x0 && !fast) cpuSa1100SetLate(cpuCore, false);
     fastOn = fast;
-    strongArmJitRetry = strongArmOstMark = 0;
+    strongArmJitRetry = strongArmOstMark = lateLocalUntil = 0;
     strongArmOstRead = false;
     return true;
 }

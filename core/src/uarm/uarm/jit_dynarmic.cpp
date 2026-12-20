@@ -732,7 +732,8 @@ TickModel jitPrvTickModel(ArmCpu *cpu) {
     m.shift = (jitPrvFastBlocksModel(model) || (m.on && model == ArmCpuModel::arm1136jfs)) ? 32 : 0;
     if (model == ArmCpuModel::sa1100) {
         m.fetchClocks = cpuSa1100FetchClocks(cpu);
-        m.issueScale = cpuSa1100JitIssueScale(cpu);
+        // Late charges scale each run's ticks instead (cpuArm920RunJit).
+        m.issueScale = cpuSa1100Late(cpu) ? 1 : cpuSa1100JitIssueScale(cpu);
     }
     return m;
 }

@@ -2974,8 +2974,10 @@ uint32_t cpuArm920RunJit(ArmCpu *cpu, uint32_t budget, int *stop, uint32_t span,
     cpu->leanRun = !cpuPrvArmOnly<ARM_KIND_ANY>(cpu) || cpu->saLate;
     cpu->leanJit = cpu->leanRun;
     // StrongARM late charges: the run's base for its records' clocks. Its fetches start a line afresh after it.
+    // Its code counts full rate ticks, so the budget is in ticks and what it ran is scaled to issue clocks.
     if (cpu->saLate) {
-        budget = std::min(budget, cpuLateMaxBudget);
+        cpu->saLateScale = cpuSa1100JitIssueScale(cpu);
+        budget = std::max<uint32_t>(std::min(budget, cpuLateMaxBudget) / cpu->saLateScale, 1);
         cpuSa1100LateRun(cpu, budget);
         cpu->saLateLine = ~0u;
     }
@@ -3012,6 +3014,7 @@ uint32_t cpuArm920RunJit(ArmCpu *cpu, uint32_t budget, int *stop, uint32_t span,
     if (cpu->saLate) {
         // Generated code issues by the switch (cpuSa1100JitIssueScale), and some fill marks it.
         if (done) cpu->sa1100FullClock = cpu->sa1100ClockSwitch;
+        ran *= cpu->saLateScale;
         cpu->costClock += ran;
     }
     if (strongArm) {

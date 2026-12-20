@@ -41,6 +41,7 @@ struct SaLateModel {
     Sa1100WriteBuffer wb;
     uint32_t pid = 0;   // the running JIT run's FCSE PID
     uint32_t ctl = 0;   // and its control bits: 1 D-cache, 2 write buffer, 4 I-cache
+    unsigned scaleShift = 0;  // its ticks to clocks: 1 at half rate issue (ArmCpu::saLateScale 2)
     bool busRead = false;  // a read or fill went to the bus: a waiting clock switch takes effect (cpuSa1100BusCharge)
 
     void reset() {
@@ -832,7 +833,7 @@ static const uint8_t *cpuPrvLateProcessSa(LateCost *L, const uint8_t *p, const u
         if (likely(!(t >> 24))) {
             cpuPrvLateClear(p);
             p += 8;
-            const uint64_t now = base - (t & 0x3fffffu) + charges;
+            const uint64_t now = base - (uint64_t(t & 0x3fffffu) << m.scaleShift) + charges;
             const uint32_t mva = va < 0x02000000u ? va | m.pid : va;
             // Generated code runs only code its translation found cacheable (cpuPrvJitFetchMva).
             if ((t & (3u << 22)) == (3u << 22)) {
@@ -876,6 +877,7 @@ static const uint8_t *cpuPrvLateProcessSa(LateCost *L, const uint8_t *p, const u
                 p += 16;
                 m.pid = (t >> 8 & 0x3f) << 25;
                 m.ctl = t & 7;
+                m.scaleShift = (t >> 3) & 1;
                 break;
             case LateCost::kEnd: {
                 p += 8;
@@ -1060,14 +1062,21 @@ static void cpuPrvLateSync(struct ArmCpu *cpu, uint32_t kind) {
     }
 }
 
+// A StrongARM log left local between spans (runStrongArmLate) goes back to the model thread before a sync.
+static void cpuPrvSaLocalOff(struct ArmCpu *cpu) {
+    if (cpu->late && cpu->late->localFrom) cpuSa1100LateLocal(cpu, false);
+}
+
 static void cpuPrvLateQuiet(const struct ArmCpu *cpu) {
     if (!cpu->lateOn) return;
+    cpuPrvSaLocalOff(const_cast<struct ArmCpu *>(cpu));
     cpuPrvLateSync(const_cast<struct ArmCpu *>(cpu));
     cpu->late->publish = true;
 }
 
 // Settles and moves the charges so far into the debt the next batches pay. Guest thread, outside a JIT run.
 static void cpuPrvLateToDebt(struct ArmCpu *cpu) {
+    cpuPrvSaLocalOff(cpu);
     LateCost *L = cpu->late;
     cpuPrvLateSync(cpu, LateCost::kEnd);
     cpu->lateDebt += L->handed;
@@ -1078,6 +1087,7 @@ static void cpuPrvLateToDebt(struct ArmCpu *cpu) {
 static void cpuPrvLateStop(struct ArmCpu *cpu) {
     LateCost *L = cpu->late;
     if (!L) return;
+    cpuPrvSaLocalOff(cpu);
     L->stop = true;
     cpuPrvLateSync(cpu);
     L->thread.join();
@@ -1143,6 +1153,7 @@ void cpuLateSliceEnd(struct ArmCpu *cpu) {
 
 bool cpuLateStats(struct ArmCpu *cpu, struct CpuLateStats *out) {
     if (!cpu->lateOn) return false;
+    cpuPrvSaLocalOff(cpu);
     LateCost *L = cpu->late;
     cpuPrvLateSync(cpu);
     *out = {L->inlineRecords + L->wide + L->guestRecords, L->inlineRecords, L->guestRecords,
@@ -1222,7 +1233,7 @@ int cpuSa1100LateFindLine(const ArmCpu* cpu, uint32_t mva, bool data) {
 uint64_t cpuSa1100LateNow(const ArmCpu* cpu) {
     const uint64_t clock = cpu->costClock;
 #ifdef FROND_DYNARMIC
-    if (cpu->leanJit) return clock + jitRanThroughNow(cpu->jit);
+    if (cpu->leanJit) return clock + uint64_t(jitRanThroughNow(cpu->jit)) * cpu->saLateScale;
 #endif
     if (cpu->leanRun) return clock + cpu->leanDone;
     return cpu->cyclesInProgress ? clock + *cpu->cyclesInProgress : clock;
@@ -1268,9 +1279,9 @@ void cpuSa1100LateOp(ArmCpu* cpu, Sa1100LateOp op, uint32_t mva) {
 
 void cpuSa1100LateRun(ArmCpu* cpu, uint32_t budget) {
     const uint32_t ctl = *cpu->cp15ControlWord;
-    const uint32_t word = LateCost::kRun << 24 | (cpuGetPid(cpu) >> 25) << 8 | (ctl & 0x1000 ? 4u : 0u) |
-                          (ctl & 8 ? 2u : 0u) | (ctl & 4 ? 1u : 0u);
-    cpuPrvSaLateRecord(cpu, 1, word, cpu->costClock + budget + (uint64_t(1) << 21));
+    const uint32_t word = LateCost::kRun << 24 | (cpuGetPid(cpu) >> 25) << 8 | (cpu->saLateScale == 2 ? 8u : 0u) |
+                          (ctl & 0x1000 ? 4u : 0u) | (ctl & 8 ? 2u : 0u) | (ctl & 4 ? 1u : 0u);
+    cpuPrvSaLateRecord(cpu, 1, word, cpu->costClock + (budget + (uint64_t(1) << 21)) * cpu->saLateScale);
 }
 
 // Local mode: the guest thread works out its own records' charges, so a span can end on the clock an instruction
@@ -1341,6 +1352,7 @@ uint64_t cpuSa1100LateSettle(ArmCpu* cpu) {
 
 void cpuSa1100LateTake(ArmCpu* cpu) {
     if (!cpu->saLate) return;
+    if (cpu->late->localFrom) cpuSa1100LateLocal(cpu, false);
     cpuSa1100LateSettle(cpu);
     SaLateModel& m = *cpu->late->saModel;
     m.reset();
@@ -1368,6 +1380,7 @@ void cpuSa1100LateTake(ArmCpu* cpu) {
 
 void cpuSa1100LateSync(ArmCpu* cpu) {
     if (!cpu->saLate) return;
+    if (cpu->late->localFrom) cpuSa1100LateLocal(cpu, false);
     cpuSa1100LateSettle(cpu);
     cpu->sa1100WriteBuffer = cpu->late->saModel->wb;
 }
@@ -1388,6 +1401,7 @@ void cpuSa1100SetLate(ArmCpu* cpu, bool on) {
         cpu->saLate = true;
         cpu->ic->sa1100Late = true;
         cpu->saLateLine = ~0u;
+        cpu->saLateScale = 1;
         cpu->sa1100FullClock = cpu->sa1100ClockSwitch;
         return;
     }
@@ -1411,7 +1425,8 @@ uint32_t cpuSa1100JitIssueScale(const ArmCpu* cpu) {
 
 void cpuSa1100SetClockSwitch(ArmCpu* cpu, bool enabled) {
 #ifdef FROND_DYNARMIC
-    if (cpu->jit && cpu->sa1100ClockSwitch != enabled) jitClear(cpu->jit);
+    // Late charges' code counts full rate ticks, which each run scales (cpuArm920RunJit).
+    if (cpu->jit && !cpu->saLate && cpu->sa1100ClockSwitch != enabled) jitClear(cpu->jit);
 #endif
     cpu->sa1100ClockSwitch = enabled;
     if (enabled) cpu->sa1100FullClock = true;
