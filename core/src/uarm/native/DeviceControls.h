@@ -43,7 +43,8 @@ enum class DeviceControlStyle { tx, e2, zire72, m515, iiix, tg50, zodiac, ipaq21
 // Parts of a strip that can be hidden: the TG50's and h4350's keyboards and the TG50's side tab. A device with two
 // arrangements, like the Zodiac, puts its keys under the screen (below) or in panels either side of
 // it (around), and only the current arrangement's keys are shown.
-enum class DeviceControlSection { main, keyboard, sideTab, below, around };
+// A Nokia Communicator's lid keys sit in columns either side of the screen (lid).
+enum class DeviceControlSection { main, keyboard, sideTab, below, around, lid };
 struct DeviceButton {
     KeyId key;
     SDL_Rect bounds;
@@ -96,6 +97,13 @@ struct DeviceControlProfile {
     // Strip units at the foot that show only while a camera slider is pulled out (the Zire 71's
     // silver base under its face, DeviceControlView::sliderOpen). Keys sit above them.
     int sliderHeight{0};
+    // Columns left and right of the screen, in strip units, from the window's top to the screen's
+    // foot: a Nokia Communicator's command keys beside its inner screen, or its closed body beside
+    // the cover screen. Their keys are in the lid section, in lid units: x from 0 at the left
+    // column's left edge across the screen (its width times unit) to the right column's right
+    // edge, y from 0 at the screen's top. The strip under the screen spans both columns.
+    int lidLeft{0};
+    int lidRight{0};
 };
 // The CLIÉ Jog Dial and Back, the same on every Sony device: a side tab clieJogWidth units wide
 // with the jog up, press and down keys and Back at fixed places from its top, then a slot for an
@@ -301,6 +309,10 @@ constexpr int emateKeyCount=77;
 // *, 0 and #), in the keyboard id range until a board maps them.
 constexpr KeyId p900Key(int n) { return KeyId(keyIdKeyboard + n); }
 constexpr int p900KeyCount=16;
+// Nokia Communicator keyboard and lid key n (open) and phone keypad key n (closed), in profile
+// order, in the Geofox's and the keyboard's id ranges until a board maps them.
+constexpr KeyId communicatorKey(int n) { return KeyId(keyIdGeofoxKeyboard + n); }
+constexpr KeyId communicatorPhoneKey(int n) { return KeyId(keyIdKeyboard + n); }
 // The PEGA-GC10 game controller's keys.
 constexpr bool clieGamepadKey(KeyId key) { return key>=keyIdPadUp && key<=keyIdPadHold; }
 constexpr int deviceEmulatorKeypadTop=220;
@@ -1274,6 +1286,12 @@ inline const DeviceControlProfile& mobilePro900Controls(DeviceControlStyle style
     return style==DeviceControlStyle::mobilePro790 ? mp790 : style==DeviceControlStyle::mobilePro750 ? mp750
          : style==DeviceControlStyle::mobilePro700 ? mp700 : profile;
 }
+// Nokia Communicators. Each has two views that the device's open and closed state switch between:
+// open is the inner landscape screen with the keyboard under it (the real base scaled to the
+// strip's width, proportions kept) and the command keys in lid columns beside the screen; closed
+// is the portrait cover screen with the phone's front beside it in lid columns and the keypad
+// under it. Both keyboards hide like a flip. deviceClosedArt gives the closed view's art.
+// Nokia Communicator profiles end here.
 // NEC MobilePro 880 under the 800x600 screen: the MobilePro 900's keyboard (the 880 user's guide's
 // keyboard figure has the same keys in the same places) scaled by 5/4 to the wider screen.
 inline const DeviceControlProfile& mobilePro880Controls() {
@@ -3202,6 +3220,13 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
     }
 }
 inline const DeviceControlProfile& deviceControls(DeviceArt art) {return deviceControls(art,false);}
+// A device that opens and closes, like a Nokia Communicator, draws its closed view (cover screen and
+// keypad) with this art and its open view with its own; none for a device that doesn't close.
+inline DeviceArt deviceClosedArt(DeviceArt art) {
+    switch(art) {
+        default: return DeviceArt::none;
+    }
+}
 // The NX73V, NX80V and NZ90 on the NX70V's base: the same 330 strip rows, the keyboard's 42 keys at
 // the NX70V's places with its nx70vKey numbers, and the Jog Dial and Back on the base's left side.
 // What sits above the keyboard and the look differ (DeviceControls.cpp):
@@ -3333,6 +3358,7 @@ inline bool deviceControlShown(const DeviceButton& button, const DeviceControlVi
             return view.arrangement==DeviceControlArrangement::around ? view.jogLandscape!=JogLandscape::hidden : view.sideTab;
         case DeviceControlSection::below: return view.arrangement==DeviceControlArrangement::below;
         case DeviceControlSection::around: return view.arrangement==DeviceControlArrangement::around;
+        case DeviceControlSection::lid: return true;
     }
     return false;
 }
@@ -3399,7 +3425,10 @@ inline int deviceJogBarHeight(const DeviceControlProfile& profile, const DeviceC
 inline int deviceScreenTop(const DeviceControlProfile& profile, const DeviceControlView& view={}) {
     return deviceJogLandscape(profile,view)==JogLandscape::over ? profile.sideTabWidth/profile.unit : 0;
 }
+// True for a profile with lid columns beside the screen.
+inline bool deviceLidColumns(const DeviceControlProfile& profile) {return profile.lidLeft>0 || profile.lidRight>0;}
 inline int deviceScreenLeft(const DeviceControlProfile& profile, const DeviceControlView& view={}) {
+    if(deviceLidColumns(profile))return profile.lidLeft/profile.unit;
     if(deviceControlsAround(profile,view))
         return (profile.panelWidth+(deviceJogLandscape(profile,view)==JogLandscape::beside ? profile.sideTabWidth : 0))/profile.unit;
     return view.sideTab && !deviceSideTabBelowScreen(profile,view) && !deviceSideTabBesideButtons(profile,view)
@@ -3407,7 +3436,7 @@ inline int deviceScreenLeft(const DeviceControlProfile& profile, const DeviceCon
 }
 inline int deviceControlsWidth(const DeviceControlProfile& profile, int screenWidth, const DeviceControlView& view={}) {
     return screenWidth+deviceScreenLeft(profile,view)+
-           (deviceControlsAround(profile,view) ? profile.panelWidth/profile.unit : 0);
+           (deviceControlsAround(profile,view) ? profile.panelWidth/profile.unit : 0)+profile.lidRight/profile.unit;
 }
 // Top and bottom of the side tab's keys, in side tab units.
 inline std::pair<int,int> deviceSideTabKeys(const DeviceControlProfile& profile) {
@@ -3428,9 +3457,10 @@ inline bool deviceControlsFitWidth(const DeviceControlProfile& profile) {
            profile.style==DeviceControlStyle::ux40 || profile.style==DeviceControlStyle::vz90;
 }
 // Strips scaled to the window's width: the TG50's and the Maemo tablets', so with the tab beside the
-// screen the strip and keyboard span the tab's column and the screen together.
+// screen the strip and keyboard span the tab's column and the screen together, and any strip
+// under lid columns.
 inline bool deviceControlsSpanWindow(const DeviceControlProfile& profile) {
-    return profile.style==DeviceControlStyle::tg50 || maemoStyle(profile.style);
+    return profile.style==DeviceControlStyle::tg50 || maemoStyle(profile.style) || deviceLidColumns(profile);
 }
 // The CLIEs' Jog Dial column: wherever it shows it runs down to the strip's foot with the key bar
 // beside it, in the key bar's background. Every CLIE with a side tab but the TG50, whose keyboard
@@ -3600,6 +3630,11 @@ inline SDL_Rect deviceButtonRect(const DeviceControlProfile& profile,
         if(deviceJogBarHeight(profile,view))return {r.x+(b.y-tab.y)/u,r.y+(tab.x+tab.w-b.x-b.w)/u,b.h/u,b.w/u};
         return {r.x+(b.x-tab.x)/u,r.y+(b.y-tab.y)/u,b.w/u,b.h/u};
     }
+    if(button.section==DeviceControlSection::lid) {
+        const int u=profile.unit;
+        const auto& b=button.bounds;
+        return {b.x/u,b.y/u,(b.x+b.w)/u-b.x/u,(b.y+b.h)/u-b.y/u};
+    }
     if(button.section==DeviceControlSection::around) {
         const auto offset=deviceAroundOffset(profile,button,screenWidth,screenHeight,view);
         auto r=button.bounds;
@@ -3696,8 +3731,11 @@ inline KeyId deviceControlAt(const DeviceControlProfile& profile, int screenWidt
         const bool sidebar=b.section==DeviceControlSection::sideTab;
         const bool panel=b.section==DeviceControlSection::around;
         const SDL_Point offset=panel ? deviceAroundOffset(profile,b,screenWidth,screenHeight,view) : SDL_Point{0,0};
-        float bx=panel ? (x+0.5f-offset.x)*profile.unit : sidebar ? (x+0.5f-transform.sidebarLeft)*profile.unit : sx;
-        float by=panel ? (y+0.5f-offset.y)*profile.unit : sidebar ? (y-screenHeight-transform.sidebarTop+0.5f)*profile.unit : sy;
+        const bool lid=b.section==DeviceControlSection::lid;
+        float bx=lid ? (x+0.5f)*profile.unit : panel ? (x+0.5f-offset.x)*profile.unit
+                 : sidebar ? (x+0.5f-transform.sidebarLeft)*profile.unit : sx;
+        float by=lid ? (y+0.5f)*profile.unit : panel ? (y+0.5f-offset.y)*profile.unit
+                 : sidebar ? (y-screenHeight-transform.sidebarTop+0.5f)*profile.unit : sy;
         if(sidebar && deviceControlsAround(profile,view))
             deviceJogLandscapePoint(profile,screenWidth,screenHeight,view,x+0.5f,y+0.5f,bx,by);
         bool on=false;

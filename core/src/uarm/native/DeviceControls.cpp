@@ -5477,8 +5477,10 @@ void paintJornada540Controls(Canvas& canvas, const DeviceControlProfile& profile
 // Clamshell keyboards (HP Jornada 720 and 728, NEC MobilePro 900): what's printed on each key, in
 // profile order. face is the main legend, upper a second one above it (the shifted character, or
 // the word under an arrow); a mark is drawn instead of or beside the text.
+// digit is a phone key's number with its letters small beside it, label a word shrunk to fit the
+// key, bar a soft key's line in the fn colour.
 enum class ClamMark { none, icon, sheet, backspace, enter, shift, up, down, left, right, window, record, sunDown,
-                      sunUp, slides };
+                      sunUp, slides, digit, label, bar };
 enum class ClamInk { plain, fn, lock, alt };
 struct ClamLegend {
     const char* face; const char* upper; ClamMark mark{ClamMark::none}; ClamInk ink{ClamInk::plain};
@@ -5533,9 +5535,11 @@ const ClamLegend mobilePro900Legends[78]={
 // Draws every keyboard key of a clamshell with its legend. Text is upright in the keyboard's
 // sans; sizes follow the key's height so the short top row gets smaller print. Keys useSecond
 // picks (by profile index) take the second key look, like the Velo's dark wide keys.
+// Keys with a shape (parts of a rocker) are left to the caller; section picks the keys drawn.
 void paintClamKeys(Canvas& canvas, const DeviceControlProfile& profile, int ox, DeviceKeyMask pressed,
                    const ClamLegend* legends, size_t count, const ClamKeyboardLook& look,
-                   const SilverKeyLook* second=nullptr, bool (*useSecond)(size_t)=nullptr) {
+                   const SilverKeyLook* second=nullptr, bool (*useSecond)(size_t)=nullptr,
+                   DeviceControlSection section=DeviceControlSection::keyboard) {
     auto text=[&](const char* t,float gx,float gy,float size,float weight,Rgb colour) {
         const float hw=tg50TextWidth(t,size)*0.5f+2;
         canvas.paint(gx-hw,gy-2*size-1,gx+hw,gy+8*size+1,[&](float x,float y) {
@@ -5553,7 +5557,7 @@ void paintClamKeys(Canvas& canvas, const DeviceControlProfile& profile, int ox, 
     };
     for(size_t i=0;i<profile.count && i<count;++i) {
         const auto& b=profile.buttons[i];
-        if(b.section!=DeviceControlSection::keyboard)continue;
+        if(b.section!=section || b.shape.w>0)continue;
         const auto& legend=legends[i];
         SDL_Rect r=b.bounds;r.x+=ox;
         const bool held=(pressed&deviceKeyBit(b.key))!=0;
@@ -5573,7 +5577,11 @@ void paintClamKeys(Canvas& canvas, const DeviceControlProfile& profile, int ox, 
         // The mark.
         switch(legend.mark) {
             case CM::icon:
-                mark(kx,ky,11*k,ink,[&](float u,float v) {return iconDistance(legend.icon,u/k,v/k)*k-0.45f;});
+                mark(kx,ky,11*k,legend.ink==CI::plain ? ink : face,
+                     [&](float u,float v) {return iconDistance(legend.icon,u/k,v/k)*k-0.45f;});
+                break;
+            case CM::bar:
+                mark(kx,ky,r.w*0.3f,face,[&](float u,float v) {return segment(u,v,-r.w*0.22f,0,r.w*0.22f,0)-1.2f;});
                 break;
             case CM::sheet:
                 // A spreadsheet: a box ruled into cells.
@@ -5652,6 +5660,16 @@ void paintClamKeys(Canvas& canvas, const DeviceControlProfile& profile, int ox, 
         } else if(legend.mark==CM::shift && *legend.upper) {
             text(legend.upper,kx+3,ky-11*s,0.9f*s,0.5f,look.lock);
             text(legend.face,kx+3,ky+1*s,0.95f*s,0.55f,face);
+        } else if(legend.mark==CM::digit) {
+            // The number left of centre, the letters smaller to its right.
+            const float size=std::min(r.h/12.f,r.w/11.f),small=size*0.6f;
+            const float nw=tg50TextWidth(legend.face,size),lw=*legend.upper ? tg50TextWidth(legend.upper,small) : 0;
+            const float left=kx-(nw+lw+(lw>0 ? 3 : 0))*0.5f;
+            text(legend.face,left+nw*0.5f,ky-3*size,size,0.12f*size+0.35f,face);
+            if(lw>0)text(legend.upper,left+nw+3+lw*0.5f,ky-0.6f*size,small,0.08f*size+0.3f,face);
+        } else if(legend.mark==CM::label) {
+            const float size=std::min(r.h/13.f,(r.w-6)/std::max(1.f,tg50TextWidth(legend.face,1)));
+            text(legend.face,kx,ky-3*size,size,0.08f*size+0.3f,face);
         } else if(legend.mark==CM::enter) {
             text(legend.face,kx,ky-(r.h>40 ? 18 : 11),0.95f*s,0.55f,face);
         } else if(legend.mark==CM::backspace) {
@@ -5787,6 +5805,125 @@ void paintMobilePro880Controls(Canvas& canvas, const DeviceControlProfile& profi
     paintClamBase(canvas,profile,width,mobilePro880Look,6,30,34,310,0,mobilePro880Look.body);
     paintClamKeys(canvas,profile,(width-profile.width)/2,pressed,mobilePro900Legends,std::size(mobilePro900Legends),
                   mobilePro880Look);
+}
+
+// Nokia Communicators. Open: the lid's foot under the inner screen, the hinge and the keyboard deck
+// with its keys, scaled from the real base to the strip's width; the command keys beside the
+// screen in lid columns. Closed: the phone's front round the cover screen (the lid columns in the
+// face colour) and the keypad under it. One colour per surface. Keys with a shape are parts of a
+// rocker, drawn here as one key with the held part darker.
+struct CommunicatorLook {
+    // body is the lid (open) or the front (closed); deck the keyboard's base.
+    ClamKeyboardLook board;
+    // Application keys (open) or the soft key cluster (closed), and the keys beside the screen.
+    SilverKeyLook second, lidKey;
+    Rgb hinge;
+    // Strip rows: the lid's foot ends at lidFoot and the hinge at hingeBottom, where the deck starts.
+    float lidFoot, hingeBottom;
+};
+struct CommunicatorArt {
+    const CommunicatorLook* look;
+    const ClamLegend* legends;
+    size_t count;
+    bool (*second)(size_t);
+    bool closed;
+};
+// The art for a Communicator style, nullptr for any other.
+const CommunicatorArt* communicatorArt(DeviceControlStyle style);
+
+void paintCommunicatorRockers(Canvas& canvas, const DeviceControlProfile& profile, DeviceKeyMask pressed,
+                              const SilverKeyLook& look, DeviceControlSection section) {
+    for(size_t i=0;i<profile.count;++i) {
+        const auto& first=profile.buttons[i];
+        if(first.shape.w<=0 || first.section!=section)continue;
+        // The first part of each shape draws the whole rocker.
+        bool drawn=false;
+        for(size_t j=0;j<i;++j)if(SDL_RectEquals(&profile.buttons[j].shape,&first.shape))drawn=true;
+        if(drawn)continue;
+        const SDL_Rect s=first.shape;
+        const float corner=deviceButtonCorner(profile,first);
+        canvas.paint(s.x-2,s.y,s.x+s.w+3,s.y+s.h+4,[&](float x,float y) {
+            return clamp01(0.5f-deviceRoundedDistance(s,corner,x-0.8f,y-1.8f)/2.2f)*0.55f;
+        },[](float,float,Rgb) {return Rgb{6,6,8};});
+        paintSilverKey(canvas,s,corner,false,DeviceControlIcon::legend,1,look,false);
+        for(size_t j=i;j<profile.count;++j) {
+            const auto& b=profile.buttons[j];
+            if(!SDL_RectEquals(&b.shape,&s))continue;
+            const SDL_Rect& r=b.bounds;
+            const bool held=(pressed&deviceKeyBit(b.key))!=0;
+            if(held)canvas.paint(r.x,r.y,r.x+r.w,r.y+r.h,[&](float x,float y) {
+                return canvas.edge(deviceRoundedDistance(s,corner,x,y))*0.45f;
+            },[](float,float,Rgb) {return Rgb{0,0,0};});
+            // An arrow pointing away from the rocker's middle.
+            const float kx=r.x+r.w*0.5f,ky=r.y+r.h*0.5f+(held ? 0.7f : 0);
+            float dx=kx-(s.x+s.w*0.5f),dy=ky-(s.y+s.h*0.5f);
+            if(std::fabs(dx)*s.h>std::fabs(dy)*s.w)dx=dx>0 ? 1.f : -1.f,dy=0;else dy=dy>0 ? 1.f : -1.f,dx=0;
+            const float a=std::min(r.w,r.h)*0.22f;
+            const std::array<std::array<float,2>,3> tri{{{dx*a,dy*a},{-dx*a*0.6f-dy*a,-dy*a*0.6f+dx*a},
+                                                         {-dx*a*0.6f+dy*a,-dy*a*0.6f-dx*a}}};
+            const Rgb ink=held ? look.inkHeld : look.ink;
+            canvas.paint(kx-a-2,ky-a-2,kx+a+2,ky+a+2,[&](float x,float y) {
+                return canvas.edge(polygon(x-kx,y-ky,tri));
+            },[&](float,float,Rgb) {return ink;});
+        }
+    }
+}
+
+void paintCommunicatorControls(Canvas& canvas, const DeviceControlProfile& profile, DeviceKeyMask pressed) {
+    const auto& art=*communicatorArt(profile.style);
+    const auto& look=*art.look;
+    const float W=profile.width,H=profile.height;
+    auto grain=[&](float x,float y) {return Rgb{2,2,2}*speckle(x,y);};
+    canvas.paint(0,0,W,H,[](float,float) {return 1.f;},[](float,float,Rgb) {return Rgb{14,14,16};});
+    if(art.closed) {
+        // The front carries on from beside the cover screen, its lower corners rounded off.
+        const SDL_Rect face{0,-40,profile.width,profile.height+40};
+        canvas.paint(0,0,W,H,[&](float x,float y) {return canvas.edge(deviceRoundedDistance(face,W*0.09f,x,y));},
+                     [&](float x,float y,Rgb) {return look.board.body+grain(x,y);});
+    } else {
+        canvas.paint(0,0,W,look.lidFoot,[](float,float) {return 1.f;},
+                     [&](float x,float y,Rgb) {return look.board.body+grain(x,y);});
+        // The hinge, shaded as a cylinder.
+        const float t0=look.lidFoot,t1=look.hingeBottom;
+        canvas.paint(0,t0,W,t1,[](float,float) {return 1.f;},[&](float x,float y,Rgb) {
+            const float t=clamp01((y-t0)/(t1-t0));
+            return look.hinge*(0.55f+0.6f*std::pow(std::sin(t*3.14159265f),0.7f))+grain(x,y);
+        });
+        const SDL_Rect deck{0,int(t1)-20,profile.width,int(H-t1)+20};
+        canvas.paint(0,t1,W,H,[&](float x,float y) {return canvas.edge(deviceRoundedDistance(deck,18,x,y));},
+                     [&](float x,float y,Rgb) {
+            // The front edge rolls under.
+            return (look.board.deck+grain(x,y))*(1-0.35f*clamp01((y-(H-8))/7));
+        });
+        canvas.paint(0,t1,W,t1+5,[&](float,float y) {return clamp01((t1+5-y)/5)*0.5f;},
+                     [](float,float,Rgb) {return Rgb{6,6,8};});
+    }
+    paintClamKeys(canvas,profile,0,pressed,art.legends,art.count,look.board,&look.second,art.second);
+    paintCommunicatorRockers(canvas,profile,pressed,art.closed ? look.second : look.board.key,
+                             DeviceControlSection::keyboard);
+}
+
+// A lid column from x0 to x1 (lid units) the screen's height: the lid or front colour and its keys.
+void paintCommunicatorLid(Canvas& canvas, const DeviceControlProfile& profile, DeviceKeyMask pressed,
+                          float x0, float x1, float rows) {
+    const auto& art=*communicatorArt(profile.style);
+    const auto& look=*art.look;
+    canvas.paint(x0,0,x1,rows,[](float,float) {return 1.f;},
+                 [&](float x,float y,Rgb) {return look.board.body+Rgb{2,2,2}*speckle(x,y);});
+    ClamKeyboardLook lid=look.board;
+    lid.key=look.lidKey;
+    paintClamKeys(canvas,profile,0,pressed,art.legends,art.count,lid,nullptr,nullptr,DeviceControlSection::lid);
+    paintCommunicatorRockers(canvas,profile,pressed,look.lidKey,DeviceControlSection::lid);
+}
+void paintLidColumn(Canvas& canvas, const DeviceControlProfile& profile, DeviceKeyMask pressed,
+                    float x0, float x1, float rows) {
+    if(communicatorArt(profile.style))paintCommunicatorLid(canvas,profile,pressed,x0,x1,rows);
+}
+// Each Communicator's look and legends go above here.
+const CommunicatorArt* communicatorArt(DeviceControlStyle style) {
+    switch(style) {
+        default: return nullptr;
+    }
 }
 
 // Casio E-55, EM-500 and E-700: one body colour to rounded lower corners. The four-way control is
@@ -11723,7 +11860,9 @@ void drawDeviceControls(SDL_Renderer* renderer, const DeviceControlProfile& prof
         case DeviceControlStyle::tj25:
         case DeviceControlStyle::tj27:
         case DeviceControlStyle::tj37: paintClieTjControls(canvas,profile,width*u,pressed);break;
-        default: paintTxControls(canvas,profile,width*u,pressed);
+        default:
+            if(communicatorArt(profile.style))paintCommunicatorControls(canvas,profile,pressed);
+            else paintTxControls(canvas,profile,width*u,pressed);
     }
     if (stick.lampShown) {
         switch (profile.style) {
@@ -11788,6 +11927,30 @@ void drawDeviceControls(SDL_Renderer* renderer, const DeviceControlProfile& prof
 void drawDeviceSidebar(SDL_Renderer* renderer, const DeviceControlProfile& profile,
                        int screenWidth, int screenHeight, float scale, DeviceKeyMask pressed,
                        const DeviceControlView& view, DeviceStick stick) {
+    if(deviceLidColumns(profile)) {
+        // A canvas per lid column, the screen's height, in lid units from the column's left edge;
+        // the right one ends on the window's integer right edge.
+        const int u=profile.unit,left=deviceScreenLeft(profile,view);
+        const int right=int(left*scale)+int(screenWidth*scale);
+        const int windowWidth=int(deviceControlsWidth(profile,screenWidth,view)*scale);
+        for(bool second:{false,true}) {
+            const float x0=second ? float(profile.lidLeft+screenWidth*u) : 0.f;
+            const float x1=second ? x0+profile.lidRight : float(profile.lidLeft);
+            Canvas canvas(1,1,scale/u);
+            canvas.w=second ? windowWidth-right : int(left*scale);
+            canvas.h=int(screenHeight*scale);
+            if(x1<=x0 || canvas.w<=0 || canvas.h<=0)continue;
+            canvas.pixels.assign(size_t(canvas.w)*canvas.h,Rgb{0,0,0});
+            canvas.originX=-x0;
+            paintLidColumn(canvas,profile,pressed,x0,x1,float(screenHeight*u));
+            if(auto* texture=canvasTexture(renderer,canvas)) {
+                const SDL_Rect dest{second ? right : 0,0,canvas.w,canvas.h};
+                SDL_RenderCopy(renderer,texture,nullptr,&dest);
+                SDL_DestroyTexture(texture);
+            }
+        }
+        return;
+    }
     const bool besideButtons=deviceSideTabBesideButtons(profile,view);
     if(besideButtons || deviceJogColumnBesideScreen(profile,view)) {
         // A CLIE's jog column, in side tab units: from the LCD's bottom beside the buttons, or from
