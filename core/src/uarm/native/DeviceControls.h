@@ -2396,11 +2396,11 @@ inline const DeviceControlProfile& ngageControls(DeviceControlStyle style) {
     static const auto qdKeys=[] {
         std::array<DeviceButton,ngageKeyCount-2> k{};
         const DeviceButton keys[]={
-            {ngageKey(0),{131,359,75,49},"Call",DeviceControlIcon::phone,4,a},
+            {ngageKey(0),{133,355,48,40},"Call",DeviceControlIcon::phone,4,a},
             {ngageKey(1),{399,357,42,42},"End",DeviceControlIcon::phoneEnd,4,a},
-            {ngageKey(2),{213,339,55,37},"Left selection",legend,4,a},
+            {ngageKey(2),{211,332,50,64},"Left selection",legend,4,a},
             {ngageKey(3),{319,332,50,64},"Right selection",legend,4,a},
-            {ngageKey(4),{165,264,45,69},"Menu",legend,4,a},
+            {ngageKey(4),{152,274,52,71},"Menu",legend,4,a},
             {ngageKey(5),{392,30,35,34},"Clear",legend,4,a},
             {ngageKey(6),{314,29,55,54},"Edit",legend,4,a},
             {ngageKey(13),{224,216,55,55},"OK",legend,27.5f,a},

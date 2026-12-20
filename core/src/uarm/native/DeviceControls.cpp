@@ -7266,8 +7266,8 @@ struct NgagePoly {
     float p[28][2];
 };
 // A QD key as a segment of an arc: between two lines out from a fan point (angles a0 to a1, radians), inside
-// circle o, outside circle i, between xmin and ymin and ymax and, for the left arc's keys, outside the light plate
-// round the OK key. A zero angle range or radius leaves that side out. cx, cy is the legend's centre, x0 to y1
+// circle o, outside circle i, between xmin and ymin and ymax, mirrored to the left panel (x to 580-x) when mirror
+// is set. A zero angle range or radius leaves that side out. cx, cy is the legend's centre, x0 to y1
 // the area it covers.
 struct NgageArc {
     int key;
@@ -7276,7 +7276,7 @@ struct NgageArc {
     float fx, fy, a0, a1;
     float ox, oy, orad, ix, iy, irad;
     float xmin, ymin, ymax;
-    bool plate;
+    bool mirror;
 };
 struct NgageLook {
     Rgb body, face, plate, groove, key, keyDark, ink, inkDark, game, call, end, disc;
@@ -7326,11 +7326,11 @@ const NgageShape ngageShapes[]={
     {25,491.4,314.9,5,{{467.1,335.6},{478.8,295.2},{524.6,303.7},{486.7,335.4},{472.9,337}}},
 };
 const NgageArc qdArcs[]={
-    {0,180.1,383.7,135,361,238,403,338.1,209.9,2.059,3.491,0,0,0,338.1,209.9,204.1,134,360,404.4,false},
+    {0,174.9,386.5,122,354,236,417,62.3,207.8,0.384,0.637,332.5,218.3,202.3,242.2,212.8,219.6,-10000,-10000,10000,true},
     {1,405.1,386.5,344,354,458,417,62.3,207.8,0.384,0.637,332.5,218.3,202.3,242.2,212.8,219.6,-10000,-10000,10000,false},
-    {2,237.5,358.8,204,327,268,390,338.1,209.9,2.007,2.321,338.1,209.9,204.1,0,0,0,-10000,-10000,10000,true},
+    {2,229,364,179,323,262,402,62.3,207.8,0.4102,0.6109,242.2,212.8,219.6,0,0,0,317.3,-10000,10000,true},
     {3,351,364,318,323,401,402,62.3,207.8,0.4102,0.6109,242.2,212.8,219.6,0,0,0,317.3,-10000,10000,false},
-    {4,190.2,307,150,264,229,354,338.1,209.9,2.321,2.793,338.1,209.9,204.1,0,0,0,-10000,-10000,10000,true},
+    {4,175.8,312.9,135,275,213,354,62.3,207.8,0.199,0.4102,242.2,212.8,219.6,62.3,207.8,327.9,-10000,-10000,10000,true},
     {5,402.2,42.5,358,20,440,65,62.3,207.8,-0.637,-0.384,332.5,218.3,202.3,242.2,212.8,219.6,-10000,-10000,10000,false},
     {6,347.5,54.5,318,19,394,92,62.3,207.8,-0.6109,-0.4102,242.2,212.8,219.6,0,0,0,317.3,-10000,10000,false},
     {13,251.4,243.3,223,215,280,272,0,0,0,0,251.4,243.3,29.7,0,0,0,-10000,-10000,10000,false},
@@ -7369,19 +7369,11 @@ const NgagePoly qdBodyRight{28,{{194.8,-20.7},{290.2,-20.7},{417.5,-10.1},{505.4
     {592.4,244.3},{588.1,265.5},{582.8,286.7},{576.5,307.9},{568.5,329.1},{558.4,350.3},{544.7,371.5},{525.6,392.7},
     {499.6,413.9},{463.6,435.1},{411.6,456.3},{356,477.5},{307.2,498.7},{194.8,509.3}}};
 
-// The QD's light plate inside the left arc: a box open to the right with a tight top left corner and a wide
-// bottom left one.
-float ngageQdPlate(float x, float y) {
-    constexpr float x0=197.3f,y0=42.9f,y1=363.6f;
-    const float r=y<(y0+y1)*0.5f ? 37.f : 132.5f;
-    const float qx=x0+r-x,qy=std::max(y0+r-y,y-(y1-r));
-    return std::min(std::max(qx,qy),0.f)+std::hypot(std::max(qx,0.f),std::max(qy,0.f))-r;
-}
-
 // Signed distance to an arc key with half a gap of 2.2 units taken off every side and corners rounded by 7.
 float ngageArc(const NgageArc& a, float x, float y) {
+    if(a.mirror)x=580-x;
     constexpr float half=2.2f,round=7;
-    float t[8];
+    float t[7];
     int n=0;
     if(a.a1>a.a0) {
         const float px=x-a.fx,py=y-a.fy;
@@ -7393,7 +7385,6 @@ float ngageArc(const NgageArc& a, float x, float y) {
     if(a.xmin>-1000)t[n++]=a.xmin-x;
     if(a.ymin>-1000)t[n++]=a.ymin-y;
     if(a.ymax<1000)t[n++]=y-a.ymax;
-    if(a.plate)t[n++]=-ngageQdPlate(x,y);
     float m=-1e9f,s=0;
     for(int i=0;i<n;++i) {
         const float v=t[i]+half+round;
@@ -7466,11 +7457,17 @@ void paintNgagePanel(Canvas& canvas, const DeviceControlProfile& profile, Device
         fill([&](float x,float y) {return canvas.edge(face(x,y));},[&](float x,float y,Rgb) {
             return look.face*(1-0.08f*clamp01(1+face(x,y)/4))+Rgb{2,2,2}*speckle(x,y);
         });
-        // The arc: inside a circle round the controller's right, outside the light plate, from the screen at
-        // the top round to the screen at the foot, its ends rounded.
+        // The arc: the right keypad's middle column mirrored, its ends running in to the screen side, 4 units out
+        // from the keys on it.
+        const NgageArc mid{0,0,0,0,0,0,0,62.3f,207.8f,degrees(-35),degrees(35),242.2f,212.8f,219.6f,62.3f,207.8f,327.9f,
+                           -1e4f,-1e4f,1e4f,true};
+        const NgageArc top{0,0,0,0,0,0,0,62.3f,207.8f,degrees(-35),degrees(-23.5f),242.2f,212.8f,219.6f,0,0,0,317.3f,
+                           -1e4f,1e4f,true};
+        NgageArc foot=top;
+        foot.a0=degrees(23.5f);foot.a1=degrees(35);
         auto band=[&](float x,float y) {
-            const float d=std::max(std::hypot(x-338.1f,y-209.9f)-204.05f,-ngageQdPlate(x,y));
-            return std::max(meet(d,x-287,12),face(x,y)+2);
+            const float d=std::min({ngageArc(mid,x,y),ngageArc(top,x,y),ngageArc(foot,x,y)})-4.2f;
+            return std::max(d,face(x,y)+2);
         };
         fill([&](float x,float y) {return canvas.edge(band(x,y));},[&](float x,float y,Rgb) {
             return look.groove+Rgb{4,4,5}*speckle(x,y);
