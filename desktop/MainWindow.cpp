@@ -5266,6 +5266,8 @@ void MainWindow::launch(const QString& target, QStringList arguments, frondFirmw
             arguments << "--workabout-serial" << connector;
         if (runningPreferences.workaboutNicd) arguments << "--workabout-nicd";
     }
+    if (int(runningDevice) == deviceTypePsionSiena && !runningPreferences.sienaLanguage.isEmpty())
+        arguments << "--siena-language" << runningPreferences.sienaLanguage;
     const bool dana = frondFirmware::isDana(startDevice);
     danaControls->setValues(runningPreferences.danaView);
     danaView.configure(dana, runningPreferences.danaView, devicePixelRatioF());

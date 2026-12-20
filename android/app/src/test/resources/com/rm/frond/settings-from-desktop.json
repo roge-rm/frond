@@ -50,6 +50,7 @@
                 "webPages": true,
                 "wifiModule": true,
                 "workaboutNicd": false,
+                "sienaLanguage": "",
                 "workaboutSerial": ""
             }
         }

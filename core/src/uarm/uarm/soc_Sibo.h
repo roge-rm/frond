@@ -20,7 +20,8 @@ class SocSibo final : public SoC, private sibo::Asic9::Pins {
 public:
     enum class SerialConnector { automatic, dock, expansionA, expansionB, laser };
     SocSibo(DeviceType5 type, std::vector<uint8_t> rom, uint32_t ramBytes, bool fromSession, bool fast,
-            SerialConnector connector = SerialConnector::automatic, bool nicd = false);
+            SerialConnector connector = SerialConnector::automatic, bool nicd = false,
+            unsigned sienaLocale = 0);
 
     void Reset() override;
     void HardReset() override;
@@ -106,6 +107,8 @@ private:
     const DeviceType5 type;
     const SerialConnector serialConnector;
     const bool nicd;
+    // Index the Siena kernel reads from three port C straps; picks one of the ROM's four locales.
+    const unsigned sienaLocale;
     sibo::Machine machine;
     unsigned FaxChannel() const { return isAsic1() ? 7 : 4; }
     sibo::ThreeFax fax;
@@ -171,6 +174,7 @@ private:
     void driveAB(uint16_t data, uint16_t outputs) override;
     bool writeExpansionLatch(uint8_t value) override;
     uint8_t powerInputs() const override;
+    uint16_t portCD() override;
     void driveCD(uint16_t data, uint16_t outputs) override;
     void tone(int16_t sample, uint64_t clocks) override;
     void buzzer(bool high, uint64_t clocks) override;
