@@ -302,8 +302,9 @@ constexpr int emateKeyCount=77;
 constexpr KeyId p900Key(int n) { return KeyId(keyIdKeyboard + n); }
 constexpr int p900KeyCount=16;
 // P910 thumb keyboard key n, in rows: Q to P, A to L and Backspace, the comma key, Z to M, the full
-// stop key and Enter, then Caps, Space and 123. After the flip's keys in the keyboard id range.
-constexpr KeyId p910ThumbKey(int n) { return KeyId(keyIdKeyboard + p900KeyCount + n); }
+// stop key and Enter, then Caps, Space and 123. In the Geofox keyboard id range, clear of the flip's
+// keys and of the fixed keys after keyIdKeyboard's 42.
+constexpr KeyId p910ThumbKey(int n) { return KeyId(keyIdGeofoxKeyboard + n); }
 constexpr int p910ThumbKeyCount=33;
 // The PEGA-GC10 game controller's keys.
 constexpr bool clieGamepadKey(KeyId key) { return key>=keyIdPadUp && key<=keyIdPadHold; }

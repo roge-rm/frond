@@ -6299,7 +6299,7 @@ void paintP910Keyboard(Canvas& canvas, const DeviceControlProfile& profile, int 
                 const std::array<std::array<float,2>,7> p{{{0,-6},{5,-1},{2,-1},{2,5},{-2,5},{-2,-1},{-5,-1}}};
                 return polygon(u-ax,v-cy,p);
             });
-            text("CAPS",cx+6,cy-3.6f+sink*0,1.2f,0.6f);
+            text("CAPS",cx+6,cy-3.6f,1.2f,0.6f);
         } else if(n==32)text("123",cx,r.y+r.h*0.5f-4.2f+sink,1.4f,0.75f);
     }
 }
