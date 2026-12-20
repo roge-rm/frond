@@ -2346,7 +2346,8 @@ inline const DeviceControlProfile& p910OpenControls() {
 // screen (416), the right one authored from x 290. Traced from straight-on photos at 0.53 units per photo
 // pixel, so the keys above and below the real screen fit its height, and packed up to the screen with the
 // body past the keys trimmed. The keys' real shapes (lenses, wedges and arcs) are drawn by paintNgagePanel;
-// the bounds here are the hit rectangles, each inside its drawn key.
+// the bounds here are the hit rectangles, each over its drawn key, with corners on the curved and slanted
+// keys reaching up to about 11 units out into the groove.
 // N-Gage: Call over the controller, Music, Radio and Menu in a lens under it, Clear and the left selection key
 // in a lens at the foot; End over four rows of three keys tilted with the right edge, the right selection key
 // and Edit under them. QD: the controller with OK below it, Menu and the left selection key on a black arc,

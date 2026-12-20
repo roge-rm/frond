@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <tuple>
 #include <vector>
 
@@ -7249,7 +7250,9 @@ void paintP900Column(Canvas& canvas, const DeviceControlProfile& profile, Device
 }
 
 // Nokia N-Gage and N-Gage QD: one panel either side of the screen (ngageControls), in strip units, the right
-// panel from x 290. Every key is drawn in a smooth shape fitted to the photo (NgageKey, NgageArc), light or dark, with a black groove round it; its hit rectangle (the profile's bounds) sits inside it.
+// panel from x 290. Every key is drawn in a smooth shape fitted to the photo (NgageKey, NgageArc), light or dark,
+// with a black groove round it; its hit rectangle (the profile's bounds) sits over it, corners reaching up to
+// about 11 units into the groove.
 // N-Gage: silver body, a grey dimpled face round the screen, a lighter plate under the round silver
 // controller with orange arrows, silver keys with dark print. QD: olive rim, light grey face with a black arc
 // on the left and black wells round the keys, a clear cross controller with orange dots.
@@ -7302,6 +7305,113 @@ float ngagePolygon(const float (*p)[2], int n, float x, float y) {
     }
     return sign*d;
 }
+
+// ngagePolygon sped up with a grid of square cells over an area: each cell keeps the edges that can be
+// nearest to some point in it, nearest its centre first, and either whether it is inside (clear of the
+// outline) or the edges that cross its rows (the only ones the inside test can count). Gives exactly
+// ngagePolygon's values, except that with deep set a point more than deep units inside may get any value
+// below -deep, for uses that come out the same for every such value. Points off the grid fall back to
+// ngagePolygon. Built once per polygon, area and depth, per thread.
+class NgageField {
+ public:
+    static const NgageField& get(const float (*p)[2], int n, float x0, float y0, float x1, float y1,
+                                 float deep=0) {
+        thread_local std::vector<std::unique_ptr<NgageField>> cache;
+        for(const auto& f:cache)
+            if(f->n==n && f->x0==x0 && f->y0==y0 && f->x1==x1 && f->y1==y1 && f->deep==deep &&
+               std::equal(f->points.begin(),f->points.end(),&p[0][0]))return *f;
+        if(cache.size()>=16)cache.erase(cache.begin());
+        cache.emplace_back(new NgageField(p,n,x0,y0,x1,y1,deep));
+        return *cache.back();
+    }
+    float operator()(float x, float y) const {
+        const float fx=(x-x0)/cell,fy=(y-y0)/cell;
+        if(!(fx>=0 && fy>=0 && fx<cols && fy<rows))return ngagePolygon(poly(),n,x,y);
+        const int c=int(fy)*cols+int(fx);
+        if(depth[c]<0)return depth[c];
+        // An edge whose distance from the centre less half a diagonal is already past the nearest so far
+        // can't be nearer, nor can any after it.
+        float d=1e9f;
+        for(int k=start[c];k<start[c+1];++k) {
+            if(near[k]>d)break;
+            const int i=edges[k],j=i ? i-1 : n-1;
+            d=std::min(d,segment(x,y,points[2*i],points[2*i+1],points[2*j],points[2*j+1]));
+        }
+        if(inside[c])return inside[c]*d;
+        float sign=1;
+        for(int k=rowStart[c];k<rowStart[c+1];++k) {
+            const int i=rowEdges[k],j=i ? i-1 : n-1;
+            const float* a=&points[2*i];const float* b=&points[2*j];
+            const bool c0=y>=a[1],c1=y<b[1],c2=(b[0]-a[0])*(y-a[1])>(b[1]-a[1])*(x-a[0]);
+            if((c0 && c1 && c2) || (!c0 && !c1 && !c2))sign=-sign;
+        }
+        return sign*d;
+    }
+
+ private:
+    // Cell size in units, and slack for rounding in the bounds below.
+    static constexpr float cell=4,slack=0.5f;
+    NgageField(const float (*p)[2], int n, float x0, float y0, float x1, float y1, float deep)
+        : n(n), x0(x0), y0(y0), x1(x1), y1(y1), deep(deep), points(&p[0][0],&p[0][0]+2*n),
+          cols(std::max(1,int(std::ceil((x1-x0)/cell)))), rows(std::max(1,int(std::ceil((y1-y0)/cell)))) {
+        // A point in a cell is at most half a diagonal from its centre, so its nearest edge is within a
+        // diagonal of the nearest edge to the centre.
+        const float half=cell*0.70711f;
+        std::vector<float> dc(n);
+        std::vector<int> order(n);
+        start.reserve(size_t(cols)*rows+1);
+        rowStart.reserve(size_t(cols)*rows+1);
+        inside.resize(size_t(cols)*rows);
+        depth.resize(size_t(cols)*rows);
+        for(int r=0;r<rows;++r)for(int q=0;q<cols;++q) {
+            const float cx=x0+(q+0.5f)*cell,cy=y0+(r+0.5f)*cell;
+            float best=1e9f;
+            for(int i=0;i<n;++i) {
+                const int j=i ? i-1 : n-1;
+                dc[i]=segment(cx,cy,p[i][0],p[i][1],p[j][0],p[j][1]);
+                best=std::min(best,dc[i]);
+                order[i]=i;
+            }
+            std::sort(order.begin(),order.end(),[&](int a,int b) {return dc[a]<dc[b];});
+            start.push_back(int(edges.size()));
+            for(int i:order)if(dc[i]<=best+2*half+slack) {edges.push_back(i);near.push_back(dc[i]-half-slack);}
+            const bool clear=best>half+slack;
+            inside[size_t(r)*cols+q]=clear ? (ngagePolygon(p,n,cx,cy)<0 ? -1 : 1) : 0;
+            // Every point in the cell is at least this far inside.
+            const float least=best-half-slack;
+            if(deep>0 && inside[size_t(r)*cols+q]<0 && least>deep)depth[size_t(r)*cols+q]=-least;
+            rowStart.push_back(int(rowEdges.size()));
+            if(!clear)for(int i=0;i<n;++i) {
+                const int j=i ? i-1 : n-1;
+                const float lo=std::min(p[i][1],p[j][1]),hi=std::max(p[i][1],p[j][1]);
+                if(lo<=cy+cell*0.5f+slack && hi>=cy-cell*0.5f-slack)rowEdges.push_back(i);
+            }
+        }
+        start.push_back(int(edges.size()));
+        rowStart.push_back(int(rowEdges.size()));
+    }
+    const float (*poly() const)[2] {return reinterpret_cast<const float (*)[2]>(points.data());}
+    int n;
+    float x0, y0, x1, y1, deep;
+    std::vector<float> points;
+    int cols, rows;
+    std::vector<int> start, edges, rowStart, rowEdges;
+    std::vector<float> near, depth;
+    std::vector<signed char> inside;
+};
+
+// The last value of a distance function, for a fill's colour asking again at the pixel its cover just did.
+template <class F>
+struct NgageLast {
+    F f;
+    float lx=std::nanf(""),ly=0,v=0;
+    float operator()(float x, float y) {
+        if(x!=lx || y!=ly) {lx=x;ly=y;v=f(x,y);}
+        return v;
+    }
+};
+template <class F>
+NgageLast<F> ngageLast(F f) {return NgageLast<F>{f};}
 
 const NgageKey ngageKeys[]={
     {0,216.9,38.1,163,15,271,61,1,{{1,216.9,38.2,59.4,21.2,0.2182},{0,0,0,0,0,0},{0,0,0,0,0,0},{0,0,0,0,0,0},
@@ -7425,19 +7535,29 @@ const NgagePoly qdBodyRight{28,{{194.8,-20.7},{290.2,-20.7},{417.5,-10.1},{505.4
     {592.4,244.3},{588.1,265.5},{582.8,286.7},{576.5,307.9},{568.5,329.1},{558.4,350.3},{544.7,371.5},{525.6,392.7},
     {499.6,413.9},{463.6,435.1},{411.6,456.3},{356,477.5},{307.2,498.7},{194.8,509.3}}};
 
-// Signed distance to an arc key with half a gap of 2.2 units taken off every side and corners rounded by 7.
-float ngageArc(const NgageArc& a, float x, float y) {
+// An NgageArc with the sines and cosines of its angles worked out once.
+struct NgageArcTurns {
+    const NgageArc& a;
+    float s0, c0, s1, c1;
+    explicit NgageArcTurns(const NgageArc& a)
+        : a(a), s0(std::sin(a.a0)), c0(std::cos(a.a0)), s1(std::sin(a.a1)), c1(std::cos(a.a1)) {}
+};
+// Signed distance to an arc key with half a gap of 2.2 units taken off every side and corners rounded by 7,
+// with len giving a vector's length.
+template <class Len>
+float ngageArcWith(const NgageArcTurns& k, float x, float y, Len len) {
+    const NgageArc& a=k.a;
     if(a.mirror)x=580-x;
     constexpr float half=2.2f,round=7;
     float t[7];
     int n=0;
     if(a.a1>a.a0) {
         const float px=x-a.fx,py=y-a.fy;
-        t[n++]=px*std::sin(a.a0)-py*std::cos(a.a0);
-        t[n++]=-px*std::sin(a.a1)+py*std::cos(a.a1);
+        t[n++]=px*k.s0-py*k.c0;
+        t[n++]=-px*k.s1+py*k.c1;
     }
-    if(a.orad>0)t[n++]=std::hypot(x-a.ox,y-a.oy)-a.orad;
-    if(a.irad>0)t[n++]=a.irad-std::hypot(x-a.ix,y-a.iy);
+    if(a.orad>0)t[n++]=len(x-a.ox,y-a.oy)-a.orad;
+    if(a.irad>0)t[n++]=a.irad-len(x-a.ix,y-a.iy);
     if(a.xmin>-1000)t[n++]=a.xmin-x;
     if(a.ymin>-1000)t[n++]=a.ymin-y;
     if(a.ymax<1000)t[n++]=y-a.ymax;
@@ -7448,9 +7568,44 @@ float ngageArc(const NgageArc& a, float x, float y) {
     }
     return std::min(m,0.f)+std::sqrt(s)-round;
 }
+struct NgageHypot {
+    float operator()(float x, float y) const {return std::hypot(x,y);}
+};
+// A quicker length, within a few float steps of std::hypot.
+struct NgageRoot {
+    float operator()(float x, float y) const {return std::sqrt(x*x+y*y);}
+};
+float ngageArc(const NgageArcTurns& k, float x, float y) {return ngageArcWith(k,x,y,NgageHypot{});}
+// A quick value never more than ngageArc's: the farthest of its sides less a little for rounding.
+float ngageArcBelow(const NgageArcTurns& k, float x, float y) {
+    const NgageArc& a=k.a;
+    if(a.mirror)x=580-x;
+    float m=-1e9f;
+    if(a.a1>a.a0) {
+        const float px=x-a.fx,py=y-a.fy;
+        m=std::max(m,std::max(px*k.s0-py*k.c0,-px*k.s1+py*k.c1));
+    }
+    if(a.orad>0)m=std::max(m,std::sqrt((x-a.ox)*(x-a.ox)+(y-a.oy)*(y-a.oy))-a.orad);
+    if(a.irad>0)m=std::max(m,a.irad-std::sqrt((x-a.ix)*(x-a.ix)+(y-a.iy)*(y-a.iy)));
+    if(a.xmin>-1000)m=std::max(m,a.xmin-x);
+    if(a.ymin>-1000)m=std::max(m,a.ymin-y);
+    if(a.ymax<1000)m=std::max(m,y-a.ymax);
+    return m+2.2f-0.05f;
+}
 
-// Signed distance to an N-Gage key with half a gap of 2 units taken off every side and corners rounded by 6.
-float ngageKeyShape(const NgageKey& k, float x, float y) {
+// An NgageKey with the sines and cosines of its ellipses' turns worked out once.
+struct NgageKeyTurns {
+    const NgageKey& k;
+    float c[6], s[6];
+    explicit NgageKeyTurns(const NgageKey& k) : k(k) {
+        for(int i=0;i<6;++i) {c[i]=std::cos(k.t[i][5]);s[i]=std::sin(k.t[i][5]);}
+    }
+};
+// Signed distance to an N-Gage key with half a gap of 2 units taken off every side and corners rounded by 6,
+// with len giving a vector's length.
+template <class Len>
+float ngageKeyShape(const NgageKeyTurns& kt, float x, float y, Len len) {
+    const NgageKey& k=kt.k;
     constexpr float half=2,round=6;
     float m=-1e9f,s=0;
     for(int i=0;i<k.count;++i) {
@@ -7458,8 +7613,8 @@ float ngageKeyShape(const NgageKey& k, float x, float y) {
         float v;
         if(t[0]==0)v=t[1]*x+t[2]*y+t[3];
         else {
-            const float c=std::cos(t[5]),sn=std::sin(t[5]),u=(x-t[1])*c+(y-t[2])*sn,w=-(x-t[1])*sn+(y-t[2])*c;
-            v=(std::hypot(u/t[3],w/t[4])-1)*std::min(t[3],t[4]);
+            const float c=kt.c[i],sn=kt.s[i],u=(x-t[1])*c+(y-t[2])*sn,w=-(x-t[1])*sn+(y-t[2])*c;
+            v=(len(u/t[3],w/t[4])-1)*std::min(t[3],t[4]);
             if(t[0]==2)v=-v;
         }
         v+=half+round;
@@ -7474,6 +7629,22 @@ void paintNgagePanel(Canvas& canvas, const DeviceControlProfile& profile, Device
     const bool right=x0>0;
     auto down=[&](KeyId key) {return (pressed&deviceKeyBit(key))!=0;};
     auto fill=[&](auto cover,auto colour) {canvas.paint(x0,0,x1,h,cover,colour);};
+    // A fill kept to the panel and a box round its shape; m is how far past the shape the box reaches
+    // besides the antialias edge and a unit of slack, so every pixel it leaves out has no cover.
+    const float aa=0.5f/canvas.s+1;
+    auto fillIn=[&](float bx0,float by0,float bx1,float by1,float m,auto cover,auto colour) {
+        m+=aa;
+        canvas.paint(std::max(x0,bx0-m),std::max(0.f,by0-m),std::min(x1,bx1+m),std::min(h,by1+m),cover,colour);
+    };
+    // The box round a polygon's points.
+    auto extent=[](const float (*q)[2],int n) {
+        std::array<float,4> r{1e9f,1e9f,-1e9f,-1e9f};
+        for(int i=0;i<n;++i) {
+            r[0]=std::min(r[0],q[i][0]);r[1]=std::min(r[1],q[i][1]);
+            r[2]=std::max(r[2],q[i][0]);r[3]=std::max(r[3],q[i][1]);
+        }
+        return r;
+    };
     auto ink=[&](float cx,float cy,float reach,Rgb c,auto distance) {
         canvas.paint(cx-reach,cy-reach,cx+reach,cy+reach,[&](float x,float y) {return canvas.edge(distance(x-cx,y-cy));},
                      [&](float,float,Rgb) {return c;});
@@ -7486,14 +7657,22 @@ void paintNgagePanel(Canvas& canvas, const DeviceControlProfile& profile, Device
     fill([](float,float) {return 1.f;},solid(Rgb{0,0,0}));
     // The body, trimmed at the panel's outer edge, darkening a little into its outline.
     const NgagePoly& outline=look.qd ? (right ? qdBodyRight : qdBodyLeft) : (right ? ngageBodyRight : ngageBodyLeft);
-    auto body=[&](float x,float y) {return ngagePolygon(outline.p,outline.count,x,y);};
-    fill([&](float x,float y) {return canvas.edge(body(x,y));},[&](float x,float y,Rgb) {
-        return look.body*(1-0.16f*clamp01(1+body(x,y)/10))+Rgb{3,3,3}*speckle(x,y);
-    });
+    // Every use of the body's distance (its fill and the shapes trimmed by it) comes out the same anywhere
+    // more than 16 units inside it.
+    const NgageField& bodyField=NgageField::get(outline.p,outline.count,x0,0,x1,h,16);
+    auto body=[&](float x,float y) {return bodyField(x,y);};
+    {
+        auto last=ngageLast(body);
+        fill([&](float x,float y) {return canvas.edge(last(x,y));},[&](float x,float y,Rgb) {
+            return look.body*(1-0.16f*clamp01(1+last(x,y)/10))+Rgb{3,3,3}*speckle(x,y);
+        });
+    }
     if(!look.qd) {
         // The grey face round the screen, dimpled in a honeycomb, with a dark seam where it meets the body.
         const NgagePoly& fp=right ? ngageFaceRight : ngageFaceLeft;
-        auto face=[&](float x,float y) {return std::max(ngagePolygon(fp.p,fp.count,x,y),body(x,y)+1.5f);};
+        // Like the body's, the face's and the recess's uses come out the same past 16 units inside.
+        const NgageField& faceField=NgageField::get(fp.p,fp.count,x0,0,x1,h,16);
+        const auto fb=extent(fp.p,fp.count);
         auto dimple=[](float x,float y) {
             constexpr float s=13,rh=s*0.866f;
             float best=1e9f;
@@ -7504,11 +7683,19 @@ void paintNgagePanel(Canvas& canvas, const DeviceControlProfile& profile, Device
             }
             return clamp01(1-best/(s*0.55f));
         };
-        fill([&](float x,float y) {return canvas.edge(face(x,y));},[&](float x,float y,Rgb) {
+        // The face is never less than its outline's distance, so a pixel the outline leaves uncovered is
+        // skipped before the body is worked out.
+        fillIn(fb[0],fb[1],fb[2],fb[3],0,[&](float x,float y) {
+            const float f=faceField(x,y);
+            return canvas.edge(f)<=0 ? 0.f : canvas.edge(std::max(f,body(x,y)+1.5f));
+        },[&](float x,float y,Rgb) {
             const float t=dimple(x,y);
             return look.face*(0.86f+0.32f*t*t)+Rgb{3,3,3}*speckle(x,y);
         });
-        fill([&](float x,float y) {return canvas.edge(std::fabs(face(x,y))-0.6f)*0.7f;},solid(look.body*0.45f));
+        fillIn(fb[0],fb[1],fb[2],fb[3],0.6f,[&](float x,float y) {
+            const float f=faceField(x,y);
+            return canvas.edge(f-0.6f)<=0 ? 0.f : canvas.edge(std::fabs(std::max(f,body(x,y)+1.5f))-0.6f)*0.7f;
+        },solid(look.body*0.45f));
         if(!right) {
             // The lighter plate under the controller: a rounded square with its left side leaning in, run
             // smoothly into a round recess round the controller drawn out to a point towards the screen, with a
@@ -7527,18 +7714,31 @@ void paintNgagePanel(Canvas& canvas, const DeviceControlProfile& profile, Device
                 }
             }
             static const float square[4][2]={{63.6f,51.2f},{172.1f,53.9f},{171.f,210.f},{39.f,210.f}};
-            auto plate=[&](float x,float y) {
-                const float a=ngagePolygon(square,4,x,y)-12,b=ngagePolygon(tear,26,x,y)-6,k=8;
+            // The plate is at least the nearer of the two shapes less a quarter of k, so it reaches 14 units
+            // past the square and 8 past the recess's outline, and its seam 0.7 further.
+            const auto sb=extent(square,4),tb=extent(tear,26);
+            const std::array<float,4> pb{std::min(sb[0]-14,tb[0]-8),std::min(sb[1]-14,tb[1]-8),
+                                         std::max(sb[2]+14,tb[2]+8),std::max(sb[3]+14,tb[3]+8)};
+            const NgageField& tearField=NgageField::get(tear,26,pb[0]-2,pb[1]-2,pb[2]+2,pb[3]+2,16);
+            // The two shapes run together, then trimmed by the body; a pixel the blend leaves uncovered is
+            // skipped before the body is worked out.
+            auto blend=[&](float x,float y) {
+                const float a=ngagePolygon(square,4,x,y)-12,b=tearField(x,y)-6,k=8;
                 const float t=clamp01(0.5f+0.5f*(b-a)/k);
-                return std::max(b+(a-b)*t-k*t*(1-t),body(x,y)+3);
+                return b+(a-b)*t-k*t*(1-t);
             };
-            fill([&](float x,float y) {return canvas.edge(plate(x,y));},[&](float x,float y,Rgb) {
-                return look.plate+Rgb{2,2,2}*speckle(x,y);
-            });
-            fill([&](float x,float y) {return canvas.edge(std::fabs(plate(x,y))-0.7f)*0.8f;},solid(look.body*0.5f));
+            fillIn(pb[0],pb[1],pb[2],pb[3],0,[&](float x,float y) {
+                const float m=blend(x,y);
+                return canvas.edge(m)<=0 ? 0.f : canvas.edge(std::max(m,body(x,y)+3));
+            },[&](float x,float y,Rgb) {return look.plate+Rgb{2,2,2}*speckle(x,y);});
+            fillIn(pb[0],pb[1],pb[2],pb[3],0.7f,[&](float x,float y) {
+                const float m=blend(x,y);
+                return canvas.edge(m-0.7f)<=0 ? 0.f : canvas.edge(std::fabs(std::max(m,body(x,y)+3))-0.7f)*0.8f;
+            },solid(look.body*0.5f));
             // The recess's own edge, fainter.
-            fill([&](float x,float y) {return canvas.edge(std::fabs(ngagePolygon(tear,26,x,y)-6)-0.6f)*0.5f;},
-                 solid(look.body*0.6f));
+            fillIn(tb[0],tb[1],tb[2],tb[3],6.6f,[&](float x,float y) {
+                return canvas.edge(std::fabs(tearField(x,y)-6)-0.6f)*0.5f;
+            },solid(look.body*0.6f));
         }
     } else if(!right) {
         // The light face inside the olive rim and a black arc sweeping round the controller from the top of the
@@ -7550,9 +7750,13 @@ void paintNgagePanel(Canvas& canvas, const DeviceControlProfile& profile, Device
             const float d=std::min(std::hypot(x-250.8f,y-214.7f)-197.2f,box(x,y,250.8f,17.5f,400,411.9f));
             return std::max(meet(d,x-287,24),body(x,y)+1);
         };
-        fill([&](float x,float y) {return canvas.edge(face(x,y));},[&](float x,float y,Rgb) {
-            return look.face*(1-0.08f*clamp01(1+face(x,y)/4))+Rgb{2,2,2}*speckle(x,y);
-        });
+        // The face is no bigger than the circle and box it is cut from, and stops at x 287.
+        {
+            auto last=ngageLast(face);
+            fillIn(53.6f,17.5f,287,411.9f,0,[&](float x,float y) {return canvas.edge(last(x,y));},[&](float x,float y,Rgb) {
+                return look.face*(1-0.08f*clamp01(1+last(x,y)/4))+Rgb{2,2,2}*speckle(x,y);
+            });
+        }
         // The arc: the right keypad's middle column mirrored, its ends running in to the screen side, 4 units out
         // from the keys on it.
         const NgageArc mid{0,0,0,0,0,0,0,62.3f,207.8f,degrees(-35),degrees(35),242.2f,212.8f,219.6f,62.3f,207.8f,327.9f,
@@ -7561,28 +7765,37 @@ void paintNgagePanel(Canvas& canvas, const DeviceControlProfile& profile, Device
                            -1e4f,1e4f,true};
         NgageArc foot=top;
         foot.a0=degrees(23.5f);foot.a1=degrees(35);
-        auto band=[&](float x,float y) {
-            const float d=std::min({ngageArc(mid,x,y),ngageArc(top,x,y),ngageArc(foot,x,y)})-4.2f;
-            return std::max(d,face(x,y)+2);
-        };
-        fill([&](float x,float y) {return canvas.edge(band(x,y));},[&](float x,float y,Rgb) {
+        const NgageArcTurns tm(mid),tt(top),tf(foot);
+        // The band lies inside the face, so a pixel the arcs' quick values or the face leave uncovered is
+        // skipped before the arcs are worked out.
+        fillIn(53.6f,17.5f,287,411.9f,0,[&](float x,float y) {
+            if(canvas.edge(std::min({ngageArcBelow(tm,x,y),ngageArcBelow(tt,x,y),ngageArcBelow(tf,x,y)})-4.2f)<=0)
+                return 0.f;
+            const float f=face(x,y)+2;
+            if(canvas.edge(f)<=0)return 0.f;
+            const float d=std::min({ngageArc(tm,x,y),ngageArc(tt,x,y),ngageArc(tf,x,y)})-4.2f;
+            return canvas.edge(std::max(d,f));
+        },[&](float x,float y,Rgb) {
             return look.groove+Rgb{4,4,5}*speckle(x,y);
         });
     } else {
         // Right of the screen: a light strip in a black edge, the arc's bar along the foot into the right
         // selection key, black wells round the key columns.
-        fill([&](float x,float y) {
+        fillIn(289,27,330,393.8f,0,[&](float x,float y) {
             return canvas.edge(std::max(std::min(deviceRoundedDistance({289,27,30,347},14,x,y),
                                                  box(x,y,289,363.6f,330,393.8f)),body(x,y)+1));
         },solid(look.groove));
         // One black well round all three key columns, 4 units out from the keys.
         const NgageArc well{0,0,0,310,10,540,410,62.3f,207.8f,degrees(-36.5f),degrees(36.5f),332.5f,218.3f,202.3f,
                             0,0,0,317.3f,-1e4f,1e4f,false};
+        const NgageArcTurns tw(well);
         canvas.paint(well.x0,well.y0,well.x1,well.y1,[&](float x,float y) {
-            return canvas.edge(ngageArc(well,x,y)-4.2f);
+            if(canvas.edge(ngageArcBelow(tw,x,y)-4.2f)<=0)return 0.f;
+            return canvas.edge(ngageArc(tw,x,y)-4.2f);
         },solid(look.groove));
         const SDL_Rect strip{294,35,20,331};
-        fill([&](float x,float y) {return canvas.edge(deviceRoundedDistance(strip,10,x,y));},[&](float x,float y,Rgb) {
+        fillIn(294,35,314,366,0,[&](float x,float y) {return canvas.edge(deviceRoundedDistance(strip,10,x,y));},
+               [&](float x,float y,Rgb) {
             return look.face*(1-0.1f*clamp01(1+deviceRoundedDistance(strip,10,x,y)/5));
         });
     }
@@ -7593,24 +7806,30 @@ void paintNgagePanel(Canvas& canvas, const DeviceControlProfile& profile, Device
     if(!right && R>0) {
         if(!look.qd) {
             // A round silver disc in a black groove, brushed, four orange arrows and a dash where it presses in.
-            fill([&](float x,float y) {return canvas.edge(std::hypot(x-dcx,y-dcy)-R-4);},solid(look.groove));
-            fill([&](float x,float y) {return canvas.edge(std::hypot(x-dcx,y-dcy)-R);},[&](float x,float y,Rgb) {
+            fillIn(dcx-R,dcy-R,dcx+R,dcy+R,4,[&](float x,float y) {return canvas.edge(std::hypot(x-dcx,y-dcy)-R-4);},
+                   solid(look.groove));
+            fillIn(dcx-R,dcy-R,dcx+R,dcy+R,0,[&](float x,float y) {return canvas.edge(std::hypot(x-dcx,y-dcy)-R);},
+                   [&](float x,float y,Rgb) {
                 const float t=std::hypot(x-dcx,y-dcy)/R,a=std::atan2(y-dcy,x-dcx);
                 return look.disc*(1.04f-0.1f*t*t)+Rgb{8,8,8}*std::cos(2*a)*t;
             });
         } else {
             // A clear dome showing the face and arc through it, a clear cross on it with orange dots.
-            fill([&](float x,float y) {return canvas.edge(std::hypot(x-dcx,y-dcy)-R);},[&](float x,float y,Rgb p) {
+            fillIn(dcx-R,dcy-R,dcx+R,dcy+R,0,[&](float x,float y) {return canvas.edge(std::hypot(x-dcx,y-dcy)-R);},
+                   [&](float x,float y,Rgb p) {
                 return mix(p,Rgb{170,174,172},0.35f+0.25f*std::hypot(x-dcx,y-dcy)/R);
             });
-            fill([&](float x,float y) {return canvas.edge(std::fabs(std::hypot(x-dcx,y-dcy)-R+1)-0.7f)*0.7f;},
-                 solid(Rgb{120,124,122}));
+            fillIn(dcx-R,dcy-R,dcx+R,dcy+R,0,[&](float x,float y) {
+                return canvas.edge(std::fabs(std::hypot(x-dcx,y-dcy)-R+1)-0.7f)*0.7f;
+            },solid(Rgb{120,124,122}));
             auto cross=[&](float x,float y) {
                 const float u=x-dcx,v=y-dcy,len=R*0.9f,half=R*0.34f;
                 return std::min(box(u,v,-half+7,-len+7,half-7,len-7),box(u,v,-len+7,-half+7,len-7,half-7))-7;
             };
-            fill([&](float x,float y) {return canvas.edge(cross(x,y)-1.5f);},solid(Rgb{118,122,120}));
-            fill([&](float x,float y) {return canvas.edge(cross(x,y));},[&](float x,float y,Rgb) {
+            // The cross stays inside 0.9 of the radius.
+            fillIn(dcx-R,dcy-R,dcx+R,dcy+R,1.5f,[&](float x,float y) {return canvas.edge(cross(x,y)-1.5f);},
+                   solid(Rgb{118,122,120}));
+            fillIn(dcx-R,dcy-R,dcx+R,dcy+R,0,[&](float x,float y) {return canvas.edge(cross(x,y));},[&](float x,float y,Rgb) {
                 return look.disc*(1.04f-0.12f*clamp01((y-dcy+R)/(2*R)))*(1-0.08f*clamp01(1+cross(x,y)/4));
             });
         }
@@ -7633,7 +7852,7 @@ void paintNgagePanel(Canvas& canvas, const DeviceControlProfile& profile, Device
                     const float along=dx*ox+dy*oy,across=std::fabs(dx*oy-dy*ox);
                     return std::max({(across-along)*0.7071f,-along,dist-R,inner-dist});
                 };
-                fill([&](float x,float y) {return canvas.edge(area(x,y));},[&](float x,float y,Rgb p) {
+                fillIn(dcx-R,dcy-R,dcx+R,dcy+R,std::max(0.f,r.w*0.5f-R),[&](float x,float y) {return canvas.edge(area(x,y));},[&](float x,float y,Rgb p) {
                     return p*(1-0.2f*clamp01(0.4f-area(x,y)/8));
                 });
             }
@@ -7654,6 +7873,10 @@ void paintNgagePanel(Canvas& canvas, const DeviceControlProfile& profile, Device
     }
     // The keys in this panel, each in its traced shape.
     const float g=look.qd ? 1.3f : 1.5f;
+    // Each key's distance at each pixel round it, worked out once for all its fills: one slot per pixel,
+    // tagged with the key and the point it holds.
+    struct Slot {float x, y, v; int key;};
+    std::vector<Slot> memo;
     for(size_t i=0;i<profile.count;++i) {
         const auto& b=profile.buttons[i];
         const SDL_Rect& r=b.bounds;
@@ -7672,7 +7895,27 @@ void paintNgagePanel(Canvas& canvas, const DeviceControlProfile& profile, Device
         const bool held=down(b.key);
         const float bx0=float(ak ? ak->x0 : s->x0),by0=float(ak ? ak->y0 : s->y0);
         const float bx1=float(ak ? ak->x1 : s->x1),by1=float(ak ? ak->y1 : s->y1);
-        auto d=[&](float x,float y) {return ak ? ngageArc(*ak,x,y) : ngageKeyShape(*s,x,y);};
+        const NgageArcTurns turns(ak ? *ak : qdArcs[0]);
+        const NgageKeyTurns keyTurns(s ? *s : ngageKeys[0]);
+        // The quick distance stands in where every use below comes out the same for it as for the exact one:
+        // deep inside the key or well out in the groove past it, with 0.15 to spare for its rounding.
+        const float inner=-(std::max(2.5f,1.45f+0.5f/canvas.s)+0.15f),outer=2.2f+0.5f/canvas.s+0.15f;
+        auto shape=[&](float x,float y) {
+            const float q=ak ? ngageArcWith(turns,x,y,NgageRoot{}) : ngageKeyShape(keyTurns,x,y,NgageRoot{});
+            if(q<inner || q>outer)return q;
+            return ak ? ngageArc(turns,x,y) : ngageKeyShape(keyTurns,x,y,NgageHypot{});
+        };
+        const float mx0=bx0-6,my0=by0-6;
+        const int mcols=int(std::ceil((bx1-bx0+12)*canvas.s))+1,mrows=int(std::ceil((by1-by0+12)*canvas.s))+1;
+        if(memo.size()<size_t(mcols)*mrows)memo.resize(size_t(mcols)*mrows,Slot{0,0,0,-1});
+        auto d=[&](float x,float y) {
+            // A wrong slot just misses, as each slot is checked against its point.
+            const int ix=int((x-mx0)*canvas.s),iy=int((y-my0)*canvas.s);
+            if(ix<0 || iy<0 || ix>=mcols || iy>=mrows)return shape(x,y);
+            Slot& m=memo[size_t(iy)*mcols+ix];
+            if(m.key!=int(i) || m.x!=x || m.y!=y)m=Slot{x,y,shape(x,y),int(i)};
+            return m.v;
+        };
         const float scx=ak ? ak->cx : s->cx,scy=ak ? ak->cy : s->cy;
         // A held key darkens only near its hit rectangle, so a slanted edge's tip past it stays as it is.
         auto heldAt=[&](float x,float y) {return held && box(x,y,r.x-5,r.y-5,r.x+r.w+5,r.y+r.h+5)<0;};
@@ -7686,8 +7929,8 @@ void paintNgagePanel(Canvas& canvas, const DeviceControlProfile& profile, Device
             c=mix(c*0.8f,c,clamp01(-d(x,y)/2.5f));
             return heldAt(x,y) ? c*0.8f : c;
         });
-        // A fine highlight inside the top edge.
-        canvas.paint(bx0-2,by0-2,bx1+2,by1+2,[&](float x,float y) {
+        // A fine highlight inside the top edge, none below the legend's centre.
+        canvas.paint(bx0-2,by0-2,bx1+2,std::min(by1+2,scy),[&](float x,float y) {
             return canvas.edge(std::fabs(d(x,y)+1.1f)-0.35f)*0.5f*clamp01((scy-y)/((by1-by0)*0.5f));
         },solid(dark ? Rgb{120,122,128} : Rgb{250,250,248}));
         const Rgb c0=dark ? look.inkDark : look.ink;
