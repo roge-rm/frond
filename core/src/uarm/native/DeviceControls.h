@@ -2323,7 +2323,8 @@ inline const DeviceControlProfile& p910OpenControls() {
         for(int i=0;i<30;++i)
             k[i]={p910ThumbKey(i),{20+38*(i%10),18+54*(i/10),34,44},names[i],DeviceControlIcon::legend,6,
                   DeviceControlSection::keyboard};
-        const SDL_Rect bottom[3]={{56,180,53,30},{119,180,140,30},{269,180,53,30}};
+        // Caps from mid W to the end of E, Space from R to N, 123 from M to mid full stop.
+        const SDL_Rect bottom[3]={{68,180,60,30},{134,180,148,30},{288,180,53,30}};
         for(int i=0;i<3;++i)
             k[30+i]={p910ThumbKey(30+i),bottom[i],names[30+i],DeviceControlIcon::legend,6,DeviceControlSection::keyboard};
         for(int i=0;i<4;++i)k[p910ThumbKeyCount+i]=clieJogKey(i,p900JogTop);
