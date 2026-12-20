@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <tuple>
 #include <vector>
 
@@ -7578,35 +7579,401 @@ void paintP900Column(Canvas& canvas, const DeviceControlProfile& profile, Device
 }
 
 // Nokia N-Gage and N-Gage QD: one panel either side of the screen (ngageControls), in strip units, the right
-// panel from x 340. N-Gage: charcoal body, a silver band with a faint dimpled pattern beside the screen, a
-// darker plate under the silver controller disc, silver keys with dark print. QD: olive grey body, a pale
-// plate round the controller and strips beside the screen, a black band behind the dark keys, light and dark
-// keys and a grey controller with a pale cross and orange dots.
+// panel from x 290. Every key is drawn in a smooth shape fitted to the photo (NgageKey, NgageArc), light or dark,
+// with a black groove round it; its hit rectangle (the profile's bounds) sits over it, corners reaching up to
+// about 11 units into the groove.
+// N-Gage: silver body, a grey dimpled face round the screen, a lighter plate under the round silver
+// controller with orange arrows, silver keys with dark print. QD: olive rim, light grey face with a black arc
+// on the left and black wells round the keys, a clear cross controller with orange dots.
+// An N-Gage key cut from up to six lines and ellipses: kind 0 a line a*x+b*y+c (positive outside), 1 inside
+// and 2 outside an ellipse centred on a,b with radii c,d turned by e radians. cx, cy is the legend's centre, x0 to
+// y1 the area it covers.
+struct NgageKey {
+    int key;
+    float cx, cy;
+    int x0, y0, x1, y1;
+    int count;
+    float t[6][6];
+};
+struct NgagePoly {
+    int count;
+    float p[112][2];
+};
+// A QD key as a segment of an arc: between two lines out from a fan point (angles a0 to a1, radians), inside
+// circle o, outside circle i, between xmin and ymin and ymax, mirrored to the left panel (x to 580-x) when mirror
+// is set. A zero angle range or radius leaves that side out. cx, cy is the legend's centre, x0 to y1
+// the area it covers.
+struct NgageArc {
+    int key;
+    float cx, cy;
+    int x0, y0, x1, y1;
+    float fx, fy, a0, a1;
+    float ox, oy, orad, ix, iy, irad;
+    float xmin, ymin, ymax;
+    bool mirror;
+};
 struct NgageLook {
-    Rgb body, band, plate, ring, disc, game, call, end;
-    SilverKeyLook key, dark;
+    Rgb body, face, plate, groove, key, keyDark, ink, inkDark, game, call, end, disc;
     bool qd;
 };
-const NgageLook ngageLook{Rgb{80,82,87},Rgb{156,160,166},Rgb{66,67,72},Rgb{44,45,48},Rgb{214,215,216},
-    Rgb{168,94,42},Rgb{36,128,68},Rgb{178,56,42},
-    SilverKeyLook{Rgb{26,26,30},Rgb{230,231,230},Rgb{194,195,194},Rgb{14,14,14},Rgb{132,134,140},Rgb{40,40,44},
-                  Rgb{28,28,32},1.3f,0.8f,0.08f},
-    SilverKeyLook{Rgb{26,26,30},Rgb{230,231,230},Rgb{194,195,194},Rgb{14,14,14},Rgb{132,134,140},Rgb{40,40,44},
-                  Rgb{28,28,32},1.3f,0.8f,0.08f},false};
-const NgageLook ngageQdLook{Rgb{74,76,68},Rgb{208,209,202},Rgb{34,35,40},Rgb{26,27,30},Rgb{124,126,122},
-    Rgb{214,122,40},Rgb{84,112,64},Rgb{148,100,54},
-    SilverKeyLook{Rgb{22,22,24},Rgb{228,229,224},Rgb{194,195,190},Rgb{12,12,12},Rgb{236,237,232},Rgb{40,40,44},
-                  Rgb{28,28,32},1.2f,0.8f,0.08f},
-    SilverKeyLook{Rgb{10,10,12},Rgb{72,74,80},Rgb{36,37,42},Rgb{18,18,22},Rgb{92,94,98},Rgb{224,226,224},
-                  Rgb{176,176,178},1.2f,0.75f,0.1f},true};
+const NgageLook ngageLook{Rgb{178,176,170},Rgb{138,141,141},Rgb{189,185,178},Rgb{30,30,32},Rgb{214,209,201},
+    Rgb{214,209,201},Rgb{34,34,36},Rgb{34,34,36},Rgb{196,104,44},Rgb{40,140,70},Rgb{190,52,40},Rgb{208,203,195},
+    false};
+const NgageLook ngageQdLook{Rgb{74,77,66},Rgb{212,213,206},Rgb{212,213,206},Rgb{28,29,34},Rgb{224,225,219},
+    Rgb{48,49,55},Rgb{30,30,32},Rgb{226,228,226},Rgb{222,124,38},Rgb{80,120,60},Rgb{160,104,56},
+    Rgb{214,216,212},true};
+
+// Signed distance to a polygon of n points; negative inside.
+float ngagePolygon(const float (*p)[2], int n, float x, float y) {
+    float d=1e9f,sign=1;
+    for(int i=0,j=n-1;i<n;j=i++) {
+        const float* a=p[i];const float* b=p[j];
+        d=std::min(d,segment(x,y,a[0],a[1],b[0],b[1]));
+        const bool c0=y>=a[1],c1=y<b[1],c2=(b[0]-a[0])*(y-a[1])>(b[1]-a[1])*(x-a[0]);
+        if((c0 && c1 && c2) || (!c0 && !c1 && !c2))sign=-sign;
+    }
+    return sign*d;
+}
+
+// ngagePolygon sped up with a grid of square cells over an area: each cell keeps the edges that can be
+// nearest to some point in it, nearest its centre first, and either whether it is inside (clear of the
+// outline) or the edges that cross its rows (the only ones the inside test can count). Gives exactly
+// ngagePolygon's values, except that with deep set a point more than deep units inside may get any value
+// below -deep, for uses that come out the same for every such value. Points off the grid fall back to
+// ngagePolygon. Built once per polygon, area and depth, per thread.
+class NgageField {
+ public:
+    static const NgageField& get(const float (*p)[2], int n, float x0, float y0, float x1, float y1,
+                                 float deep=0) {
+        thread_local std::vector<std::unique_ptr<NgageField>> cache;
+        for(const auto& f:cache)
+            if(f->n==n && f->x0==x0 && f->y0==y0 && f->x1==x1 && f->y1==y1 && f->deep==deep &&
+               std::equal(f->points.begin(),f->points.end(),&p[0][0]))return *f;
+        if(cache.size()>=16)cache.erase(cache.begin());
+        cache.emplace_back(new NgageField(p,n,x0,y0,x1,y1,deep));
+        return *cache.back();
+    }
+    float operator()(float x, float y) const {
+        const float fx=(x-x0)/cell,fy=(y-y0)/cell;
+        if(!(fx>=0 && fy>=0 && fx<cols && fy<rows))return ngagePolygon(poly(),n,x,y);
+        const int c=int(fy)*cols+int(fx);
+        if(depth[c]<0)return depth[c];
+        // An edge whose distance from the centre less half a diagonal is already past the nearest so far
+        // can't be nearer, nor can any after it.
+        float d=1e9f;
+        for(int k=start[c];k<start[c+1];++k) {
+            if(near[k]>d)break;
+            const int i=edges[k],j=i ? i-1 : n-1;
+            d=std::min(d,segment(x,y,points[2*i],points[2*i+1],points[2*j],points[2*j+1]));
+        }
+        if(inside[c])return inside[c]*d;
+        float sign=1;
+        for(int k=rowStart[c];k<rowStart[c+1];++k) {
+            const int i=rowEdges[k],j=i ? i-1 : n-1;
+            const float* a=&points[2*i];const float* b=&points[2*j];
+            const bool c0=y>=a[1],c1=y<b[1],c2=(b[0]-a[0])*(y-a[1])>(b[1]-a[1])*(x-a[0]);
+            if((c0 && c1 && c2) || (!c0 && !c1 && !c2))sign=-sign;
+        }
+        return sign*d;
+    }
+
+ private:
+    // Cell size in units, and slack for rounding in the bounds below.
+    static constexpr float cell=4,slack=0.5f;
+    NgageField(const float (*p)[2], int n, float x0, float y0, float x1, float y1, float deep)
+        : n(n), x0(x0), y0(y0), x1(x1), y1(y1), deep(deep), points(&p[0][0],&p[0][0]+2*n),
+          cols(std::max(1,int(std::ceil((x1-x0)/cell)))), rows(std::max(1,int(std::ceil((y1-y0)/cell)))) {
+        // A point in a cell is at most half a diagonal from its centre, so its nearest edge is within a
+        // diagonal of the nearest edge to the centre.
+        const float half=cell*0.70711f;
+        std::vector<float> dc(n);
+        std::vector<int> order(n);
+        start.reserve(size_t(cols)*rows+1);
+        rowStart.reserve(size_t(cols)*rows+1);
+        inside.resize(size_t(cols)*rows);
+        depth.resize(size_t(cols)*rows);
+        for(int r=0;r<rows;++r)for(int q=0;q<cols;++q) {
+            const float cx=x0+(q+0.5f)*cell,cy=y0+(r+0.5f)*cell;
+            float best=1e9f;
+            for(int i=0;i<n;++i) {
+                const int j=i ? i-1 : n-1;
+                dc[i]=segment(cx,cy,p[i][0],p[i][1],p[j][0],p[j][1]);
+                best=std::min(best,dc[i]);
+                order[i]=i;
+            }
+            std::sort(order.begin(),order.end(),[&](int a,int b) {return dc[a]<dc[b];});
+            start.push_back(int(edges.size()));
+            for(int i:order)if(dc[i]<=best+2*half+slack) {edges.push_back(i);near.push_back(dc[i]-half-slack);}
+            const bool clear=best>half+slack;
+            inside[size_t(r)*cols+q]=clear ? (ngagePolygon(p,n,cx,cy)<0 ? -1 : 1) : 0;
+            // Every point in the cell is at least this far inside.
+            const float least=best-half-slack;
+            if(deep>0 && inside[size_t(r)*cols+q]<0 && least>deep)depth[size_t(r)*cols+q]=-least;
+            rowStart.push_back(int(rowEdges.size()));
+            if(!clear)for(int i=0;i<n;++i) {
+                const int j=i ? i-1 : n-1;
+                const float lo=std::min(p[i][1],p[j][1]),hi=std::max(p[i][1],p[j][1]);
+                if(lo<=cy+cell*0.5f+slack && hi>=cy-cell*0.5f-slack)rowEdges.push_back(i);
+            }
+        }
+        start.push_back(int(edges.size()));
+        rowStart.push_back(int(rowEdges.size()));
+    }
+    const float (*poly() const)[2] {return reinterpret_cast<const float (*)[2]>(points.data());}
+    int n;
+    float x0, y0, x1, y1, deep;
+    std::vector<float> points;
+    int cols, rows;
+    std::vector<int> start, edges, rowStart, rowEdges;
+    std::vector<float> near, depth;
+    std::vector<signed char> inside;
+};
+
+// The last value of a distance function, for a fill's colour asking again at the pixel its cover just did.
+template <class F>
+struct NgageLast {
+    F f;
+    float lx=std::nanf(""),ly=0,v=0;
+    float operator()(float x, float y) {
+        if(x!=lx || y!=ly) {lx=x;ly=y;v=f(x,y);}
+        return v;
+    }
+};
+template <class F>
+NgageLast<F> ngageLast(F f) {return NgageLast<F>{f};}
+
+const NgageKey ngageKeys[]={
+    {0,216.9,38.1,163,15,271,61,1,{{1,216.9,38.2,59.4,21.2,0.2182},{0,0,0,0,0,0},{0,0,0,0,0,0},{0,0,0,0,0,0},
+        {0,0,0,0,0,0},{0,0,0,0,0,0}}},
+    {1,363.1,38.1,309,15,417,61,1,{{1,363.1,38.2,59.4,21.2,-0.2182},{0,0,0,0,0,0},{0,0,0,0,0,0},{0,0,0,0,0,0},
+        {0,0,0,0,0,0},{0,0,0,0,0,0}}},
+    {2,240.3,382,207,356,279,414,3,{{0,-0.08305,-0.9965,373.5,0,0},{1,210.6,382.7,71.5,32.9,-0.08727},
+        {0,-0.9912,0.1327,156.2,0,0},{0,0,0,0,0,0},{0,0,0,0,0,0},{0,0,0,0,0,0}}},
+    {3,339.7,382,301,356,373,414,3,{{0,0.08305,-0.9965,325.3,0,0},{1,369.4,382.7,71.5,32.9,0.08727},
+        {0,0.9912,0.1327,-418.7,0,0},{0,0,0,0,0,0},{0,0,0,0,0,0},{0,0,0,0,0,0}}},
+    {4,224.7,266.9,184,242,275,300,4,{{0,-0.08854,-0.9961,260.4,0,0},{1,-18.2,-404.9,740,740,0},
+        {0,-0.9934,0.1146,152.6,0,0},{1,194.7,269.8,84.8,32.9,-0.1396},{0,0,0,0,0,0},{0,0,0,0,0,0}}},
+    {5,179.6,387.6,143,359,211,415,3,{{0,-0.08305,-0.9965,373.5,0,0},{1,210.6,382.7,71.5,32.9,-0.08727},
+        {0,0.9912,-0.1327,-156.2,0,0},{0,0,0,0,0,0},{0,0,0,0,0,0},{0,0,0,0,0,0}}},
+    {6,400.4,387.6,369,359,437,415,3,{{0,0.08305,-0.9965,325.3,0,0},{1,369.4,382.7,71.5,32.9,0.08727},
+        {0,-0.9912,-0.1327,418.7,0,0},{0,0,0,0,0,0},{0,0,0,0,0,0},{0,0,0,0,0,0}}},
+    {7,70.7,291.4,26,254,111,331,4,{{0,-0.08854,-0.9961,260.4,0,0},{1,-18.2,-404.9,740,740,0},
+        {0,-0.9688,0.248,-41.7,0,0},{0,0.9939,-0.1104,-76.8,0,0},{0,0,0,0,0,0},{0,0,0,0,0,0}}},
+    {8,146.3,282.1,107,247,187,321,4,{{0,-0.08854,-0.9961,260.4,0,0},{1,-18.2,-404.9,740,740,0},
+        {0,-0.9939,0.1104,76.8,0,0},{0,0.9934,-0.1146,-152.6,0,0},{0,0,0,0,0,0},{0,0,0,0,0,0}}},
+    {14,355.1,98.2,318,78,389,116,3,{{0,0.02,0.9998,-124.8,0,0},{1,58.1,207,345.5,345.5,0},{1,380,98.6,67.3,22.3,0},
+        {0,0,0,0,0,0},{0,0,0,0,0,0},{0,0,0,0,0,0}}},
+    {15,417.2,87.4,375,58,460,116,4,{{0,-0.05989,-0.9982,82.3,0,0},{0,0.02,0.9998,-124.8,0,0},
+        {2,58.1,207,345.5,345.5,0},{1,157.7,211.3,319.9,319.9,0},{0,0,0,0,0,0},{0,0,0,0,0,0}}},
+    {16,488.5,84.9,442,54,536,114,4,{{0,-0.05989,-0.9982,82.3,0,0},{0,0.02,0.9998,-124.8,0,0},
+        {2,157.7,211.3,319.9,319.9,0},{1,292.7,208.9,264.6,264.6,0},{0,0,0,0,0,0},{0,0,0,0,0,0}}},
+    {17,365.4,160.1,320,132,402,187,4,{{0,-0.02,-0.9998,124.8,0,0},{0,-0,1,-194,0,0},{1,58.1,207,345.5,345.5,0},
+        {1,400.2,159.5,84.8,28.6,0},{0,0,0,0,0,0},{0,0,0,0,0,0}}},
+    {18,435.6,155.4,395,117,476,193,4,{{0,-0.02,-0.9998,124.8,0,0},{0,-0,1,-194,0,0},{2,58.1,207,345.5,345.5,0},
+        {1,157.7,211.3,319.9,319.9,0},{0,0,0,0,0,0},{0,0,0,0,0,0}}},
+    {19,511.4,154.6,466,115,555,193,4,{{0,-0.02,-0.9998,124.8,0,0},{0,-0,1,-194,0,0},{2,157.7,211.3,319.9,319.9,0},
+        {1,292.7,208.9,264.6,264.6,0},{0,0,0,0,0,0},{0,0,0,0,0,0}}},
+    {20,367.4,230.8,322,201,403,261,4,{{0,0,-1,194,0,0},{0,-0,1,-268.7,0,0},{1,58.1,207,345.5,345.5,0},
+        {1,397.5,231.1,79.5,30.7,0},{0,0,0,0,0,0},{0,0,0,0,0,0}}},
+    {21,439.2,231.5,400,195,477,268,4,{{0,0,-1,194,0,0},{0,-0,1,-268.7,0,0},{2,58.1,207,345.5,345.5,0},
+        {1,157.7,211.3,319.9,319.9,0},{0,0,0,0,0,0},{0,0,0,0,0,0}}},
+    {22,515.9,231.4,475,195,556,268,4,{{0,0,-1,194,0,0},{0,-0,1,-268.7,0,0},{2,157.7,211.3,319.9,319.9,0},
+        {1,292.7,208.9,264.6,264.6,0},{0,0,0,0,0,0},{0,0,0,0,0,0}}},
+    {23,360,295.3,320,271,396,323,4,{{0,0,-1,268.7,0,0},{0,-0.2095,0.9778,-240.6,0,0},{1,58.1,207,345.5,345.5,0},
+        {1,392.2,296.3,76.9,29.2,0},{0,0,0,0,0,0},{0,0,0,0,0,0}}},
+    {24,428,302.2,385,270,470,340,4,{{0,0,-1,268.7,0,0},{0,-0.2095,0.9778,-240.6,0,0},{2,58.1,207,345.5,345.5,0},
+        {1,157.7,211.3,319.9,319.9,0},{0,0,0,0,0,0},{0,0,0,0,0,0}}},
+    {25,495.6,309.2,453,270,538,346,5,{{0,0,-1,268.7,0,0},{0,-0.2095,0.9778,-240.6,0,0},
+        {2,157.7,211.3,319.9,319.9,0},{1,292.7,208.9,264.6,264.6,0},{1,469.1,306.9,74.2,41.3,0},{0,0,0,0,0,0}}},
+};
+const NgageArc qdArcs[]={
+    {0,174.9,386.5,122,354,236,417,62.3,207.8,0.384,0.637,332.5,218.3,202.3,242.2,212.8,219.6,-10000,-10000,10000,true},
+    {1,405.1,386.5,344,354,458,417,62.3,207.8,0.384,0.637,332.5,218.3,202.3,242.2,212.8,219.6,-10000,-10000,10000,false},
+    {2,229,364,179,323,262,402,62.3,207.8,0.4102,0.6109,242.2,212.8,219.6,0,0,0,317.3,-10000,10000,true},
+    {3,351,364,318,323,401,402,62.3,207.8,0.4102,0.6109,242.2,212.8,219.6,0,0,0,317.3,-10000,10000,false},
+    {4,175.8,312.9,135,275,213,354,62.3,207.8,0.199,0.4102,242.2,212.8,219.6,62.3,207.8,327.9,-10000,-10000,10000,true},
+    {5,402.2,42.5,358,20,440,65,62.3,207.8,-0.637,-0.384,332.5,218.3,202.3,242.2,212.8,219.6,-10000,-10000,10000,false},
+    {6,347.5,54.5,318,19,394,92,62.3,207.8,-0.6109,-0.4102,242.2,212.8,219.6,0,0,0,317.3,-10000,10000,false},
+    {13,251.4,243.3,223,215,280,272,0,0,0,0,251.4,243.3,29.7,0,0,0,-10000,-10000,10000,false},
+    {14,347,119.5,318,81,381,153,62.3,207.8,-0.4102,-0.199,62.3,207.8,327.9,0,0,0,317.3,-10000,10000,false},
+    {15,401.8,104.2,367,65,441,140,62.3,207.8,-0.4102,-0.199,242.2,212.8,219.6,62.3,207.8,327.9,-10000,-10000,10000,false},
+    {16,459,96,413,56,507,134,62.3,207.8,-0.384,-0.1833,332.5,218.3,202.3,242.2,212.8,219.6,-10000,-10000,10000,false},
+    {17,354,179.1,318,146,389,207,62.3,207.8,-0.199,0,62.3,207.8,327.9,0,0,0,317.3,-10000,10000,false},
+    {18,423.3,172.7,386,133,460,207,62.3,207.8,-0.199,0,242.2,212.8,219.6,62.3,207.8,327.9,-10000,-10000,10000,false},
+    {19,492.8,169.5,452,127,533,207,62.3,207.8,-0.1833,0,332.5,218.3,202.3,242.2,212.8,219.6,-10000,-10000,10000,false},
+    {20,353.9,236.6,318,209,389,270,62.3,207.8,0,0.199,62.3,207.8,327.9,0,0,0,317.3,-10000,10000,false},
+    {21,424.2,243.5,386,209,461,283,62.3,207.8,0,0.199,242.2,212.8,219.6,62.3,207.8,327.9,-10000,-10000,10000,false},
+    {22,495.7,247.3,455,209,534,290,62.3,207.8,0,0.1833,332.5,218.3,202.3,242.2,212.8,219.6,-10000,-10000,10000,false},
+    {23,347,296,318,262,381,334,62.3,207.8,0.199,0.4102,62.3,207.8,327.9,0,0,0,317.3,-10000,10000,false},
+    {24,404.2,312.9,367,275,445,354,62.3,207.8,0.199,0.4102,242.2,212.8,219.6,62.3,207.8,327.9,-10000,-10000,10000,false},
+    {25,467.4,323.4,419,283,516,367,62.3,207.8,0.1833,0.384,332.5,218.3,202.3,242.2,212.8,219.6,-10000,-10000,10000,false},
+};
+const NgagePoly ngageBodyLeft{112,{{343.1,-14.8},{319.5,-15},{291.3,-15.2},{262.4,-15.2},{237.1,-14.8},{217.9,-14.4},
+    {202.2,-13.9},{185.9,-12.6},{165,-9.5},{135,-4.1},{99.1,3.2},{65.1,11.1},{40.4,18},{28.9,23.8},{26,29},
+    {26.6,34.1},{26.1,39.2},{23.8,44.5},{21.9,49.8},{20.3,55.1},{18.7,60.4},{17.1,65.7},{15.6,71},{14.2,76.3},
+    {12.9,81.6},{11.6,86.9},{10.4,92.2},{9.3,97.5},{8.1,102.8},{6.9,108.1},{5.7,113.4},{4.5,118.7},{3.3,124},
+    {2.2,129.3},{1.2,134.6},{0.1,139.9},{-0.9,145.2},{-2,150.5},{-3.1,155.8},{-4.1,161.1},{-5.1,166.4},{-6.1,171.7},
+    {-7.1,177},{-8,182.3},{-8.9,187.6},{-9.7,192.9},{-10.5,198.2},{-11.3,203.5},{-12,208.8},{-12.8,214.1},
+    {-13.5,219.4},{-14.1,224.7},{-14.7,230},{-15.2,235.3},{-15.7,240.6},{-16.1,245.9},{-16.3,251.2},{-16.2,256.5},
+    {-16,261.8},{-15.7,267.1},{-15.2,272.4},{-14.7,277.7},{-14.1,283},{-13.2,288.3},{-12,293.6},{-10.6,298.9},
+    {-8.8,304.2},{-6.7,309.5},{-4.1,314.8},{-0.9,320.1},{2.7,325.4},{6.8,330.7},{11.3,336},{16.1,341.3},{21.4,346.6},
+    {27,351.9},{33,357.2},{39.5,362.5},{46.4,367.8},{53.6,373.1},{61.1,378.4},{68.9,383.7},{77,389},{85.4,394.3},
+    {94,399.6},{102.6,404.9},{111.3,410.2},{120.3,415.5},{130,420.8},{140.3,426.1},{151,431.4},{162.4,436.7},
+    {174.5,442},{187.2,447.3},{200.5,452.6},{214.7,457.9},{230.2,463.2},{246.9,468.7},{264.7,474.3},{283.7,479.7},
+    {303.9,484.4},{327.8,500.6},{354.6,524.4},{379.1,531.5},{396.1,497.7},{403.8,394.5},{405.1,242.2},{402,89.6},
+    {396.1,-14.8},{387.8,-50.9},{376.2,-46.9},{361.3,-26.9}}};
+const NgagePoly ngageBodyRight{112,{{235.9,-14.8},{258.6,-15},{285.5,-15.2},{314.1,-15.3},{341.9,-14.8},
+    {368.9,-14.2},{396.2,-13.3},{422.9,-11.6},{448.4,-8.5},{473.8,-3.1},{499.1,3.8},{521.4,11.3},{538,18},
+    {546.6,23.7},{549.2,29},{549.3,34},{550.2,39.2},{552.3,44.5},{554,49.8},{555.5,55.1},{557,60.4},{558.6,65.7},
+    {560.1,71},{561.5,76.3},{562.9,81.6},{564.3,86.9},{565.6,92.2},{566.9,97.5},{568.2,102.8},{569.4,108.1},
+    {570.6,113.4},{571.8,118.7},{573,124},{574.2,129.3},{575.4,134.6},{576.6,139.9},{577.7,145.2},{578.8,150.5},
+    {579.9,155.8},{580.9,161.1},{582,166.4},{583,171.7},{584.1,177},{585.2,182.3},{586.2,187.6},{587.2,192.9},
+    {588.2,198.2},{589.1,203.5},{589.9,208.8},{590.7,214.1},{591.4,219.4},{592,224.7},{592.6,230},{593.1,235.3},
+    {593.6,240.6},{594,245.9},{594.2,251.2},{594.1,256.5},{594,261.8},{593.6,267.1},{593.1,272.4},{592.4,277.7},
+    {591.5,283},{590.4,288.3},{588.9,293.6},{587,298.9},{584.8,304.2},{582.2,309.5},{579.3,314.8},{576.1,320.1},
+    {572.5,325.4},{568.4,330.7},{563.9,336},{558.9,341.3},{553.3,346.6},{547.4,351.9},{541.1,357.2},{534.6,362.5},
+    {527.8,367.8},{520.6,373.1},{513.1,378.4},{505.2,383.7},{496.9,389},{488.4,394.3},{479.7,399.6},{470.9,404.9},
+    {462,410.2},{452.8,415.5},{443.1,420.8},{432.9,426.1},{422.2,431.4},{411,436.7},{399.1,442},{386.7,447.3},
+    {373.7,452.6},{359.8,457.9},{344.5,463.2},{327.7,468.7},{309.5,474.3},{290.3,479.7},{270.3,484.4},{247.3,500.6},
+    {222,524.4},{198.9,531.5},{182.9,497.7},{175.5,394.5},{174.1,242.2},{177.1,89.6},{182.9,-14.8},{191.2,-50.9},
+    {202.7,-46.9},{217.7,-26.9}}};
+const NgagePoly ngageFaceLeft{72,{{343.1,-56.2},{334.7,-96.6},{322.5,-93.6},{310,-72},{300.7,-56.2},{296,-49.5},
+    {294,-39.9},{292.7,-29.2},{290.1,-19.1},{285.2,-10},{279.3,-1},{273.5,8.2},{268.9,18},{265.6,28.8},{263.2,40.4},
+    {261.7,52},{260.9,63.1},{261.6,73.2},{263.4,82.8},{265.3,92.4},{266.2,102.8},{266.1,114.2},{265.4,126.2},
+    {263.8,138.4},{260.9,150.5},{256.1,162.9},{249.7,175.7},{242.9,187.8},{237.1,198.2},{232.8,206.6},{229.3,213.5},
+    {225.7,219.3},{221.2,224.7},{215,228.6},{207.9,231},{200.8,234.3},{194.7,240.6},{190,251.5},{186.2,265.5},
+    {182.7,280.2},{178.8,293.6},{174.2,305},{169.3,315.5},{164.5,325.7},{160.2,336},{155.4,346.7},{150.1,357.6},
+    {146.6,368.2},{147,378.4},{152.6,388.4},{162,398.3},{173.2,407.5},{184.1,415.5},{194.3,422.1},{204.9,427.4},
+    {215.7,432.2},{226.5,436.7},{237.1,440.2},{247.7,442.7},{258.3,446.2},{268.9,452.6},{279.7,464.5},{290.7,480.1},
+    {301.4,495.2},{311.3,505.6},{320.7,522.5},{329.8,544},{337.6,546.4},{343.1,505.6},{346.3,391.5},{347.7,224.7},
+    {346.8,57.9}}};
+const NgagePoly ngageFaceRight{56,{{235.9,-56.2},{244.1,-96.6},{256.1,-93.6},{268.5,-72},{278.3,-56.2},{284,-50.3},
+    {287.7,-41.9},{290.6,-31.5},{294.2,-19.1},{298.8,-4.1},{303.8,13.4},{308.6,31.8},{312.7,49.8},{316.1,67},
+    {318.9,84.3},{321.3,101.5},{323.3,118.7},{324.9,135.9},{326.1,153.2},{326.8,170.4},{327,187.6},{326.7,205.1},
+    {325.9,222.7},{324.7,240},{323.3,256.5},{321.8,272.5},{319.9,288},{317.8,302.4},{315.4,314.8},{312.2,324.4},
+    {308.6,331.7},{305,338.5},{302.1,346.6},{299.8,356.6},{297.8,367.5},{296.7,378.5},{296.8,389},{299.9,398.8},
+    {305.1,408.2},{309.5,417.3},{310.1,426.1},{304.9,434.1},{296,441.4},{286.2,449},{278.3,457.9},{273.4,469.8},
+    {270,483.8},{266.7,496.7},{262.4,505.6},{255.9,522.1},{248.1,543.7},{240.9,546.2},{235.9,505.6},{233,391.5},
+    {231.6,224.7},{232.3,57.9}}};
+const NgagePoly qdBodyLeft{28,{{393.4,-20.7},{308.6,-20.7},{234.4,-10.1},{121.5,11.1},{50,32.3},{20.3,53.5},{6,74.7},
+    {-1.4,95.9},{-5.1,117.1},{-8.3,138.3},{-9.9,159.5},{-10.4,180.7},{-9.4,201.9},{-7.8,223.1},{-5.7,244.3},
+    {-2,265.5},{2.8,286.7},{8.6,307.9},{16.6,329.1},{26.1,350.3},{38.8,371.5},{54.8,392.7},{76.5,413.9},
+    {105.6,435.1},{145.4,456.3},{200.5,477.5},{281.6,498.7},{393.4,509.3}}};
+const NgagePoly qdBodyRight{28,{{194.8,-20.7},{290.2,-20.7},{417.5,-10.1},{505.4,11.1},{554.2,32.3},{576.5,53.5},
+    {587.6,74.7},{593.9,95.9},{597.1,117.1},{601.4,138.3},{601.9,159.5},{598.7,180.7},{597.1,201.9},{595,223.1},
+    {592.4,244.3},{588.1,265.5},{582.8,286.7},{576.5,307.9},{568.5,329.1},{558.4,350.3},{544.7,371.5},{525.6,392.7},
+    {499.6,413.9},{463.6,435.1},{411.6,456.3},{356,477.5},{307.2,498.7},{194.8,509.3}}};
+
+// An NgageArc with the sines and cosines of its angles worked out once.
+struct NgageArcTurns {
+    const NgageArc& a;
+    float s0, c0, s1, c1;
+    explicit NgageArcTurns(const NgageArc& a)
+        : a(a), s0(std::sin(a.a0)), c0(std::cos(a.a0)), s1(std::sin(a.a1)), c1(std::cos(a.a1)) {}
+};
+// Signed distance to an arc key with half a gap of 2.2 units taken off every side and corners rounded by 7,
+// with len giving a vector's length.
+template <class Len>
+float ngageArcWith(const NgageArcTurns& k, float x, float y, Len len) {
+    const NgageArc& a=k.a;
+    if(a.mirror)x=580-x;
+    constexpr float half=2.2f,round=7;
+    float t[7];
+    int n=0;
+    if(a.a1>a.a0) {
+        const float px=x-a.fx,py=y-a.fy;
+        t[n++]=px*k.s0-py*k.c0;
+        t[n++]=-px*k.s1+py*k.c1;
+    }
+    if(a.orad>0)t[n++]=len(x-a.ox,y-a.oy)-a.orad;
+    if(a.irad>0)t[n++]=a.irad-len(x-a.ix,y-a.iy);
+    if(a.xmin>-1000)t[n++]=a.xmin-x;
+    if(a.ymin>-1000)t[n++]=a.ymin-y;
+    if(a.ymax<1000)t[n++]=y-a.ymax;
+    float m=-1e9f,s=0;
+    for(int i=0;i<n;++i) {
+        const float v=t[i]+half+round;
+        m=std::max(m,v);s+=std::max(v,0.f)*std::max(v,0.f);
+    }
+    return std::min(m,0.f)+std::sqrt(s)-round;
+}
+struct NgageHypot {
+    float operator()(float x, float y) const {return std::hypot(x,y);}
+};
+// A quicker length, within a few float steps of std::hypot.
+struct NgageRoot {
+    float operator()(float x, float y) const {return std::sqrt(x*x+y*y);}
+};
+float ngageArc(const NgageArcTurns& k, float x, float y) {return ngageArcWith(k,x,y,NgageHypot{});}
+// A quick value never more than ngageArc's: the farthest of its sides less a little for rounding.
+float ngageArcBelow(const NgageArcTurns& k, float x, float y) {
+    const NgageArc& a=k.a;
+    if(a.mirror)x=580-x;
+    float m=-1e9f;
+    if(a.a1>a.a0) {
+        const float px=x-a.fx,py=y-a.fy;
+        m=std::max(m,std::max(px*k.s0-py*k.c0,-px*k.s1+py*k.c1));
+    }
+    if(a.orad>0)m=std::max(m,std::sqrt((x-a.ox)*(x-a.ox)+(y-a.oy)*(y-a.oy))-a.orad);
+    if(a.irad>0)m=std::max(m,a.irad-std::sqrt((x-a.ix)*(x-a.ix)+(y-a.iy)*(y-a.iy)));
+    if(a.xmin>-1000)m=std::max(m,a.xmin-x);
+    if(a.ymin>-1000)m=std::max(m,a.ymin-y);
+    if(a.ymax<1000)m=std::max(m,y-a.ymax);
+    return m+2.2f-0.05f;
+}
+
+// An NgageKey with the sines and cosines of its ellipses' turns worked out once.
+struct NgageKeyTurns {
+    const NgageKey& k;
+    float c[6], s[6];
+    explicit NgageKeyTurns(const NgageKey& k) : k(k) {
+        for(int i=0;i<6;++i) {c[i]=std::cos(k.t[i][5]);s[i]=std::sin(k.t[i][5]);}
+    }
+};
+// Signed distance to an N-Gage key with half a gap of 2 units taken off every side and corners rounded by 6,
+// with len giving a vector's length.
+template <class Len>
+float ngageKeyShape(const NgageKeyTurns& kt, float x, float y, Len len) {
+    const NgageKey& k=kt.k;
+    constexpr float half=2,round=6;
+    float m=-1e9f,s=0;
+    for(int i=0;i<k.count;++i) {
+        const float* t=k.t[i];
+        float v;
+        if(t[0]==0)v=t[1]*x+t[2]*y+t[3];
+        else {
+            const float c=kt.c[i],sn=kt.s[i],u=(x-t[1])*c+(y-t[2])*sn,w=-(x-t[1])*sn+(y-t[2])*c;
+            v=(len(u/t[3],w/t[4])-1)*std::min(t[3],t[4]);
+            if(t[0]==2)v=-v;
+        }
+        v+=half+round;
+        m=std::max(m,v);s+=std::max(v,0.f)*std::max(v,0.f);
+    }
+    return std::min(m,0.f)+std::sqrt(s)-round;
+}
 
 void paintNgagePanel(Canvas& canvas, const DeviceControlProfile& profile, DeviceKeyMask pressed, float x0, float x1,
                      float h) {
     const NgageLook& look=profile.style==DeviceControlStyle::ngageQd ? ngageQdLook : ngageLook;
     const bool right=x0>0;
-    const float mid=float(ngagePanelWidth);
     auto down=[&](KeyId key) {return (pressed&deviceKeyBit(key))!=0;};
     auto fill=[&](auto cover,auto colour) {canvas.paint(x0,0,x1,h,cover,colour);};
+    // A fill kept to the panel and a box round its shape; m is how far past the shape the box reaches
+    // besides the antialias edge and a unit of slack, so every pixel it leaves out has no cover.
+    const float aa=0.5f/canvas.s+1;
+    auto fillIn=[&](float bx0,float by0,float bx1,float by1,float m,auto cover,auto colour) {
+        m+=aa;
+        canvas.paint(std::max(x0,bx0-m),std::max(0.f,by0-m),std::min(x1,bx1+m),std::min(h,by1+m),cover,colour);
+    };
+    // The box round a polygon's points.
+    auto extent=[](const float (*q)[2],int n) {
+        std::array<float,4> r{1e9f,1e9f,-1e9f,-1e9f};
+        for(int i=0;i<n;++i) {
+            r[0]=std::min(r[0],q[i][0]);r[1]=std::min(r[1],q[i][1]);
+            r[2]=std::max(r[2],q[i][0]);r[3]=std::max(r[3],q[i][1]);
+        }
+        return r;
+    };
     auto ink=[&](float cx,float cy,float reach,Rgb c,auto distance) {
         canvas.paint(cx-reach,cy-reach,cx+reach,cy+reach,[&](float x,float y) {return canvas.edge(distance(x-cx,y-cy));},
                      [&](float,float,Rgb) {return c;});
@@ -7616,78 +7983,185 @@ void paintNgagePanel(Canvas& canvas, const DeviceControlProfile& profile, Device
         ink(cx,cy,reach*k,c,[&](float u,float v) {return distance(u/k,v/k)*k;});
     };
     auto solid=[&](Rgb c) {return [c](float,float,Rgb) {return c;};};
-    // Black past the body's rounded outer end; the body is square where it meets the screen.
     fill([](float,float) {return 1.f;},solid(Rgb{0,0,0}));
-    // Glyphs are bigger on the N-Gage's keys than on the QD's.
-    const float g=look.qd ? 1.3f : 1.6f;
-    const SDL_Rect bodyRect=right ? SDL_Rect{int(x0)-80,-90,int(x1-x0)+74,int(h)+180}
-                                  : SDL_Rect{int(x0)+6,-90,int(x1-x0)+80,int(h)+180};
-    auto body=[&](float x,float y) {return deviceRoundedDistance(bodyRect,130,x,y);};
-    fill([&](float x,float y) {return canvas.edge(body(x,y));},[&](float x,float y,Rgb) {
-        return look.body*(1-0.22f*clamp01(1+body(x,y)/18))+Rgb{3,3,3}*speckle(x,y);
-    });
-    // The controller disc, from the Up key's shape.
+    // The body, trimmed at the panel's outer edge, darkening a little into its outline.
+    const NgagePoly& outline=look.qd ? (right ? qdBodyRight : qdBodyLeft) : (right ? ngageBodyRight : ngageBodyLeft);
+    // Every use of the body's distance (its fill and the shapes trimmed by it) comes out the same anywhere
+    // more than 16 units inside it.
+    const NgageField& bodyField=NgageField::get(outline.p,outline.count,x0,0,x1,h,16);
+    auto body=[&](float x,float y) {return bodyField(x,y);};
+    {
+        auto last=ngageLast(body);
+        fill([&](float x,float y) {return canvas.edge(last(x,y));},[&](float x,float y,Rgb) {
+            return look.body*(1-0.16f*clamp01(1+last(x,y)/10))+Rgb{3,3,3}*speckle(x,y);
+        });
+    }
+    if(!look.qd) {
+        // The grey face round the screen, dimpled in a honeycomb, with a dark seam where it meets the body.
+        const NgagePoly& fp=right ? ngageFaceRight : ngageFaceLeft;
+        // Like the body's, the face's and the recess's uses come out the same past 16 units inside.
+        const NgageField& faceField=NgageField::get(fp.p,fp.count,x0,0,x1,h,16);
+        const auto fb=extent(fp.p,fp.count);
+        auto dimple=[](float x,float y) {
+            constexpr float s=13,rh=s*0.866f;
+            float best=1e9f;
+            const float row=std::round(y/rh);
+            for(float r=row-1;r<=row+1;++r) {
+                const float off=(int(r)&1) ? s*0.5f : 0,cx=std::round((x-off)/s)*s+off,cy=r*rh;
+                best=std::min(best,std::hypot(x-cx+1.5f,y-cy+1.5f));
+            }
+            return clamp01(1-best/(s*0.55f));
+        };
+        // The face is never less than its outline's distance, so a pixel the outline leaves uncovered is
+        // skipped before the body is worked out.
+        fillIn(fb[0],fb[1],fb[2],fb[3],0,[&](float x,float y) {
+            const float f=faceField(x,y);
+            return canvas.edge(f)<=0 ? 0.f : canvas.edge(std::max(f,body(x,y)+1.5f));
+        },[&](float x,float y,Rgb) {
+            const float t=dimple(x,y);
+            return look.face*(0.86f+0.32f*t*t)+Rgb{3,3,3}*speckle(x,y);
+        });
+        fillIn(fb[0],fb[1],fb[2],fb[3],0.6f,[&](float x,float y) {
+            const float f=faceField(x,y);
+            return canvas.edge(f-0.6f)<=0 ? 0.f : canvas.edge(std::fabs(std::max(f,body(x,y)+1.5f))-0.6f)*0.7f;
+        },solid(look.body*0.45f));
+        if(!right) {
+            // The lighter plate under the controller: a rounded square with its left side leaning in, run
+            // smoothly into a round recess round the controller drawn out to a point towards the screen, with a
+            // fine seam round it.
+            SDL_Rect pad{0,0,0,0};
+            for(size_t i=0;i<profile.count;++i)if(profile.buttons[i].key==ngageKey(9))pad=profile.buttons[i].shape;
+            const float pr=pad.w*0.5f+15,pcx=pad.x+pad.w*0.5f,pcy=pad.y+pad.w*0.5f;
+            float tear[26][2];
+            {
+                const float tx=267.6f,ty=145.2f,th=std::atan2(ty-pcy,tx-pcx);
+                const float a=std::acos(std::min(1.f,pr/std::hypot(tx-pcx,ty-pcy)));
+                tear[0][0]=tx;tear[0][1]=ty;
+                for(int i=0;i<25;++i) {
+                    const float t=th+a+(6.2831853f-2*a)*i/24;
+                    tear[i+1][0]=pcx+pr*std::cos(t);tear[i+1][1]=pcy+pr*std::sin(t);
+                }
+            }
+            static const float square[4][2]={{63.6f,51.2f},{172.1f,53.9f},{171.f,210.f},{39.f,210.f}};
+            // The plate is at least the nearer of the two shapes less a quarter of k, so it reaches 14 units
+            // past the square and 8 past the recess's outline, and its seam 0.7 further.
+            const auto sb=extent(square,4),tb=extent(tear,26);
+            const std::array<float,4> pb{std::min(sb[0]-14,tb[0]-8),std::min(sb[1]-14,tb[1]-8),
+                                         std::max(sb[2]+14,tb[2]+8),std::max(sb[3]+14,tb[3]+8)};
+            const NgageField& tearField=NgageField::get(tear,26,pb[0]-2,pb[1]-2,pb[2]+2,pb[3]+2,16);
+            // The two shapes run together, then trimmed by the body; a pixel the blend leaves uncovered is
+            // skipped before the body is worked out.
+            auto blend=[&](float x,float y) {
+                const float a=ngagePolygon(square,4,x,y)-12,b=tearField(x,y)-6,k=8;
+                const float t=clamp01(0.5f+0.5f*(b-a)/k);
+                return b+(a-b)*t-k*t*(1-t);
+            };
+            fillIn(pb[0],pb[1],pb[2],pb[3],0,[&](float x,float y) {
+                const float m=blend(x,y);
+                return canvas.edge(m)<=0 ? 0.f : canvas.edge(std::max(m,body(x,y)+3));
+            },[&](float x,float y,Rgb) {return look.plate+Rgb{2,2,2}*speckle(x,y);});
+            fillIn(pb[0],pb[1],pb[2],pb[3],0.7f,[&](float x,float y) {
+                const float m=blend(x,y);
+                return canvas.edge(m-0.7f)<=0 ? 0.f : canvas.edge(std::fabs(std::max(m,body(x,y)+3))-0.7f)*0.8f;
+            },solid(look.body*0.5f));
+            // The recess's own edge, fainter.
+            fillIn(tb[0],tb[1],tb[2],tb[3],6.6f,[&](float x,float y) {
+                return canvas.edge(std::fabs(tearField(x,y)-6)-0.6f)*0.5f;
+            },solid(look.body*0.6f));
+        }
+    } else if(!right) {
+        // The light face inside the olive rim and a black arc sweeping round the controller from the top of the
+        // screen to its foot. Both end short of the screen, rounded: a and b meeting in a round of radius r.
+        auto meet=[](float a,float b,float r) {
+            return std::min(-r,std::max(a,b))+std::hypot(std::max(r+a,0.f),std::max(r+b,0.f));
+        };
+        auto face=[&](float x,float y) {
+            const float d=std::min(std::hypot(x-250.8f,y-214.7f)-197.2f,box(x,y,250.8f,17.5f,400,411.9f));
+            return std::max(meet(d,x-287,24),body(x,y)+1);
+        };
+        // The face is no bigger than the circle and box it is cut from, and stops at x 287.
+        {
+            auto last=ngageLast(face);
+            fillIn(53.6f,17.5f,287,411.9f,0,[&](float x,float y) {return canvas.edge(last(x,y));},[&](float x,float y,Rgb) {
+                return look.face*(1-0.08f*clamp01(1+last(x,y)/4))+Rgb{2,2,2}*speckle(x,y);
+            });
+        }
+        // The arc: the right keypad's middle column mirrored, its ends running in to the screen side, 4 units out
+        // from the keys on it.
+        const NgageArc mid{0,0,0,0,0,0,0,62.3f,207.8f,degrees(-35),degrees(35),242.2f,212.8f,219.6f,62.3f,207.8f,327.9f,
+                           -1e4f,-1e4f,1e4f,true};
+        const NgageArc top{0,0,0,0,0,0,0,62.3f,207.8f,degrees(-35),degrees(-23.5f),242.2f,212.8f,219.6f,0,0,0,317.3f,
+                           -1e4f,1e4f,true};
+        NgageArc foot=top;
+        foot.a0=degrees(23.5f);foot.a1=degrees(35);
+        const NgageArcTurns tm(mid),tt(top),tf(foot);
+        // The band lies inside the face, so a pixel the arcs' quick values or the face leave uncovered is
+        // skipped before the arcs are worked out.
+        fillIn(53.6f,17.5f,287,411.9f,0,[&](float x,float y) {
+            if(canvas.edge(std::min({ngageArcBelow(tm,x,y),ngageArcBelow(tt,x,y),ngageArcBelow(tf,x,y)})-4.2f)<=0)
+                return 0.f;
+            const float f=face(x,y)+2;
+            if(canvas.edge(f)<=0)return 0.f;
+            const float d=std::min({ngageArc(tm,x,y),ngageArc(tt,x,y),ngageArc(tf,x,y)})-4.2f;
+            return canvas.edge(std::max(d,f));
+        },[&](float x,float y,Rgb) {
+            return look.groove+Rgb{4,4,5}*speckle(x,y);
+        });
+    } else {
+        // Right of the screen: a light strip in a black edge, the arc's bar along the foot into the right
+        // selection key, black wells round the key columns.
+        fillIn(289,27,330,393.8f,0,[&](float x,float y) {
+            return canvas.edge(std::max(std::min(deviceRoundedDistance({289,27,30,347},14,x,y),
+                                                 box(x,y,289,363.6f,330,393.8f)),body(x,y)+1));
+        },solid(look.groove));
+        // One black well round all three key columns, 4 units out from the keys.
+        const NgageArc well{0,0,0,310,10,540,410,62.3f,207.8f,degrees(-36.5f),degrees(36.5f),332.5f,218.3f,202.3f,
+                            0,0,0,317.3f,-1e4f,1e4f,false};
+        const NgageArcTurns tw(well);
+        canvas.paint(well.x0,well.y0,well.x1,well.y1,[&](float x,float y) {
+            if(canvas.edge(ngageArcBelow(tw,x,y)-4.2f)<=0)return 0.f;
+            return canvas.edge(ngageArc(tw,x,y)-4.2f);
+        },solid(look.groove));
+        const SDL_Rect strip{294,35,20,331};
+        fillIn(294,35,314,366,0,[&](float x,float y) {return canvas.edge(deviceRoundedDistance(strip,10,x,y));},
+               [&](float x,float y,Rgb) {
+            return look.face*(1-0.1f*clamp01(1+deviceRoundedDistance(strip,10,x,y)/5));
+        });
+    }
+    // The controller, from the Up key's shape.
     SDL_Rect disc{0,0,0,0};
     for(size_t i=0;i<profile.count;++i)if(profile.buttons[i].key==ngageKey(9))disc=profile.buttons[i].shape;
     const float R=disc.w*0.5f,dcx=disc.x+R,dcy=disc.y+R;
-    if(!look.qd) {
-        // The silver band beside the screen, wider at the middle, with a dimpled pattern and a dark seam.
-        auto band=[&](float x,float y) {
-            const float edge=190+0.0012f*(y-208)*(y-208);
-            return right ? x-(2*mid-edge) : edge-x;
-        };
-        fill([&](float x,float y) {return canvas.edge(band(x,y));},[&](float x,float y,Rgb) {
-            const float dimple=std::cos(x*0.55f)*std::cos(y*0.55f+0.5f*std::cos(x*0.27f));
-            return look.band+Rgb{9,9,10}*dimple+Rgb{3,3,3}*speckle(x,y);
-        });
-        fill([&](float x,float y) {return canvas.edge(std::fabs(band(x,y))-0.8f)*0.8f;},solid(look.body*0.45f));
-        if(!right) {
-            // The darker plate the controller sits in, square on the left and narrowing to a rounded point
-            // towards the screen, its top edge catching the light.
-            const SDL_Rect plate{25,40,239,163};
-            auto d=[&](float x,float y) {
-                const std::array<std::array<float,2>,6> p{{{37,52},{150,52},{252,122},{252,140},{150,191},{37,191}}};
-                return polygon(x,y,p)-12;
-            };
-            fill([&](float x,float y) {return canvas.edge(d(x,y)-1.2f)*0.8f;},solid(look.body*0.5f));
-            fill([&](float x,float y) {return canvas.edge(d(x,y));},[&](float x,float y,Rgb) {
-                return look.plate*(1.06f-0.1f*clamp01((y-plate.y)/plate.h))+Rgb{2,2,2}*speckle(x,y);
-            });
-            fill([&](float x,float y) {return canvas.edge(std::fabs(d(x,y)+1.2f)-0.5f)*0.5f*clamp01((plate.y+60-y)/60);},
-                 solid(Rgb{150,152,158}));
-        }
-    } else if(!right) {
-        // A pale plate rounded on the left, a black band curving down through it behind the controller,
-        // Menu and the left selection key, and a pale raised strip by the screen. Fitted to the photo's edges.
-        auto plate=[&](float x,float y) {return std::min(std::hypot(x-260,y-215)-192,box(x,y,260,23,400,407));};
-        fill([&](float x,float y) {return canvas.edge(plate(x,y));},[&](float x,float y,Rgb) {
-            return look.band+Rgb{2,2,2}*speckle(x,y);
-        });
-        auto band=[&](float x,float y) {return std::max(std::fabs(std::hypot(x-412,y-222)-233)-34,plate(x,y));};
-        fill([&](float x,float y) {return canvas.edge(band(x,y));},solid(look.plate));
-    } else {
-        const SDL_Rect strip{359,46,35,325},well{396,2,224,412};
-        fill([&](float x,float y) {return canvas.edge(deviceRoundedDistance(well,50,x,y));},solid(look.plate));
-        fill([&](float x,float y) {return canvas.edge(deviceRoundedDistance(strip,17,x,y));},[&](float x,float y,Rgb) {
-            return look.band+Rgb{2,2,2}*speckle(x,y);
-        });
-    }
     if(!right && R>0) {
-        // The controller: a dark ring round the disc. The N-Gage's is brushed silver with four brown arrows and
-        // a mark where it presses in; the QD's is grey with a pale cross and orange dots at the arms' ends.
-        fill([&](float x,float y) {return canvas.edge(std::hypot(x-dcx,y-dcy)-R-7);},solid(look.ring));
-        fill([&](float x,float y) {return canvas.edge(std::hypot(x-dcx,y-dcy)-R);},[&](float x,float y,Rgb) {
-            const float t=std::hypot(x-dcx,y-dcy)/R,a=std::atan2(y-dcy,x-dcx);
-            return look.qd ? look.disc*(1.08f-0.16f*t)
-                           : look.disc*(1.04f-0.12f*t*t)+Rgb{7,7,7}*std::cos(2*a)*t;
-        });
-        auto arm=[&](float x,float y) {
-            const float u=x-dcx,v=y-dcy,len=R*0.86f,half=R*0.3f;
-            return std::min(box(u,v,-half,-len,half,len),box(u,v,-len,-half,len,half))-6;
-        };
-        if(look.qd)fill([&](float x,float y) {return canvas.edge(arm(x,y)+6);},[&](float x,float y,Rgb) {
-            return Rgb{190,192,188}*(1.04f-0.1f*std::hypot(x-dcx,y-dcy)/R);
-        });
+        if(!look.qd) {
+            // A round silver disc in a black groove, brushed, four orange arrows and a dash where it presses in.
+            fillIn(dcx-R,dcy-R,dcx+R,dcy+R,4,[&](float x,float y) {return canvas.edge(std::hypot(x-dcx,y-dcy)-R-4);},
+                   solid(look.groove));
+            fillIn(dcx-R,dcy-R,dcx+R,dcy+R,0,[&](float x,float y) {return canvas.edge(std::hypot(x-dcx,y-dcy)-R);},
+                   [&](float x,float y,Rgb) {
+                const float t=std::hypot(x-dcx,y-dcy)/R,a=std::atan2(y-dcy,x-dcx);
+                return look.disc*(1.04f-0.1f*t*t)+Rgb{8,8,8}*std::cos(2*a)*t;
+            });
+        } else {
+            // A clear dome showing the face and arc through it, a clear cross on it with orange dots.
+            fillIn(dcx-R,dcy-R,dcx+R,dcy+R,0,[&](float x,float y) {return canvas.edge(std::hypot(x-dcx,y-dcy)-R);},
+                   [&](float x,float y,Rgb p) {
+                return mix(p,Rgb{170,174,172},0.35f+0.25f*std::hypot(x-dcx,y-dcy)/R);
+            });
+            fillIn(dcx-R,dcy-R,dcx+R,dcy+R,0,[&](float x,float y) {
+                return canvas.edge(std::fabs(std::hypot(x-dcx,y-dcy)-R+1)-0.7f)*0.7f;
+            },solid(Rgb{120,124,122}));
+            auto cross=[&](float x,float y) {
+                const float u=x-dcx,v=y-dcy,len=R*0.9f,half=R*0.34f;
+                return std::min(box(u,v,-half+7,-len+7,half-7,len-7),box(u,v,-len+7,-half+7,len-7,half-7))-7;
+            };
+            // The cross stays inside 0.9 of the radius.
+            fillIn(dcx-R,dcy-R,dcx+R,dcy+R,1.5f,[&](float x,float y) {return canvas.edge(cross(x,y)-1.5f);},
+                   solid(Rgb{118,122,120}));
+            fillIn(dcx-R,dcy-R,dcx+R,dcy+R,0,[&](float x,float y) {return canvas.edge(cross(x,y));},[&](float x,float y,Rgb) {
+                return look.disc*(1.04f-0.12f*clamp01((y-dcy+R)/(2*R)))*(1-0.08f*clamp01(1+cross(x,y)/4));
+            });
+        }
         for(size_t i=0;i<profile.count;++i) {
             const auto& b=profile.buttons[i];
             const int n=int(b.key)-int(ngageKey(0));
@@ -7707,113 +8181,169 @@ void paintNgagePanel(Canvas& canvas, const DeviceControlProfile& profile, Device
                     const float along=dx*ox+dy*oy,across=std::fabs(dx*oy-dy*ox);
                     return std::max({(across-along)*0.7071f,-along,dist-R,inner-dist});
                 };
-                fill([&](float x,float y) {return canvas.edge(area(x,y));},[&](float x,float y,Rgb p) {
+                fillIn(dcx-R,dcy-R,dcx+R,dcy+R,std::max(0.f,r.w*0.5f-R),[&](float x,float y) {return canvas.edge(area(x,y));},[&](float x,float y,Rgb p) {
                     return p*(1-0.2f*clamp01(0.4f-area(x,y)/8));
                 });
             }
             if(n==13) {
-                ink(kx,ky,10,look.game,[&](float u,float v) {return segment(u,v,-4.5f,0,4.5f,0)-1.6f;});
+                inks(kx,ky,1.6f,10,look.game,[&](float u,float v) {return segment(u,v,-3.5f,0,3.5f,0)-1.4f;});
                 continue;
             }
-            // Each arrow sits at the outer end of its key, pointing out.
+            // Each mark sits at the outer end of its quarter: an arrow pointing out, or the QD's dot.
             const float ux=float(n==11 ? -1 : n==12 ? 1 : 0),uy=float(n==9 ? -1 : n==10 ? 1 : 0);
-            const float ax=dcx+ux*R*(look.qd ? 0.62f : 0.74f),ay=dcy+uy*R*(look.qd ? 0.62f : 0.74f);
-            if(look.qd)ink(ax,ay,8,look.game,[&](float u,float v) {return std::hypot(u,v)-R*0.1f;});
+            const float ax=dcx+ux*R*(look.qd ? 0.62f : 0.76f),ay=dcy+uy*R*(look.qd ? 0.62f : 0.76f);
+            if(look.qd)ink(ax,ay,10,look.game,[&](float u,float v) {return std::hypot(u,v)-R*0.11f;});
             else inks(ax,ay,1.5f,9,look.game,[&](float u,float v) {
-                const std::array<std::array<float,2>,3> tri{{{ux*4.2f,uy*4.2f},{-ux*2.4f+uy*4.4f,-uy*2.4f+ux*4.4f},
-                                                             {-ux*2.4f-uy*4.4f,-uy*2.4f-ux*4.4f}}};
+                const std::array<std::array<float,2>,3> tri{{{ux*3.6f,uy*3.6f},{-ux*2.2f+uy*4.6f,-uy*2.2f+ux*4.6f},
+                                                             {-ux*2.2f-uy*4.6f,-uy*2.2f-ux*4.6f}}};
                 return polygon(u,v,tri);
             });
         }
     }
-    // The keys in this panel.
+    // The keys in this panel, each in its traced shape.
+    const float g=look.qd ? 1.3f : 1.5f;
+    // Each key's distance at each pixel round it, worked out once for all its fills: one slot per pixel,
+    // tagged with the key and the point it holds.
+    struct Slot {float x, y, v; int key;};
+    std::vector<Slot> memo;
     for(size_t i=0;i<profile.count;++i) {
         const auto& b=profile.buttons[i];
         const SDL_Rect& r=b.bounds;
         if(r.x<x0 || r.x>=x1)continue;
         const int n=int(b.key)-int(ngageKey(0));
-        if(n>=9 && n<=12)continue;
-        if(n==13 && !look.qd)continue;
+        const NgageKey* s=nullptr;
+        const NgageArc* ak=nullptr;
+        if(look.qd) {
+            for(const auto& q:qdArcs)if(q.key==n)ak=&q;
+        } else {
+            for(const auto& q:ngageKeys)if(q.key==n)s=&q;
+        }
+        if(!s && !ak)continue;
         const int digit=n-14;
-        const bool dark=look.qd && (n==2 || n==3 || n==4 || n==6 || n==13 || (digit>=0 && digit%3==1));
-        const SilverKeyLook& kl=dark ? look.dark : look.key;
+        const bool dark=look.qd && (n==2 || n==3 || n==4 || n==6 || (digit>=0 && digit%3==1));
         const bool held=down(b.key);
-        paintSilverKey(canvas,r,b.corner,held,b.icon,1,kl,false);
-        const Rgb c=held ? kl.inkHeld : kl.ink;
-        const float cx=r.x+r.w*0.5f,cy=r.y+r.h*0.5f+(held ? 0.7f : 0);
+        const float bx0=float(ak ? ak->x0 : s->x0),by0=float(ak ? ak->y0 : s->y0);
+        const float bx1=float(ak ? ak->x1 : s->x1),by1=float(ak ? ak->y1 : s->y1);
+        const NgageArcTurns turns(ak ? *ak : qdArcs[0]);
+        const NgageKeyTurns keyTurns(s ? *s : ngageKeys[0]);
+        // The quick distance stands in where every use below comes out the same for it as for the exact one:
+        // deep inside the key or well out in the groove past it, with 0.15 to spare for its rounding.
+        const float inner=-(std::max(2.5f,1.45f+0.5f/canvas.s)+0.15f),outer=2.2f+0.5f/canvas.s+0.15f;
+        auto shape=[&](float x,float y) {
+            const float q=ak ? ngageArcWith(turns,x,y,NgageRoot{}) : ngageKeyShape(keyTurns,x,y,NgageRoot{});
+            if(q<inner || q>outer)return q;
+            return ak ? ngageArc(turns,x,y) : ngageKeyShape(keyTurns,x,y,NgageHypot{});
+        };
+        const float mx0=bx0-6,my0=by0-6;
+        const int mcols=int(std::ceil((bx1-bx0+12)*canvas.s))+1,mrows=int(std::ceil((by1-by0+12)*canvas.s))+1;
+        if(memo.size()<size_t(mcols)*mrows)memo.resize(size_t(mcols)*mrows,Slot{0,0,0,-1});
+        auto d=[&](float x,float y) {
+            // A wrong slot just misses, as each slot is checked against its point.
+            const int ix=int((x-mx0)*canvas.s),iy=int((y-my0)*canvas.s);
+            if(ix<0 || iy<0 || ix>=mcols || iy>=mrows)return shape(x,y);
+            Slot& m=memo[size_t(iy)*mcols+ix];
+            if(m.key!=int(i) || m.x!=x || m.y!=y)m=Slot{x,y,shape(x,y),int(i)};
+            return m.v;
+        };
+        const float scx=ak ? ak->cx : s->cx,scy=ak ? ak->cy : s->cy;
+        // A held key darkens only near its hit rectangle, so a slanted edge's tip past it stays as it is.
+        auto heldAt=[&](float x,float y) {return held && box(x,y,r.x-5,r.y-5,r.x+r.w+5,r.y+r.h+5)<0;};
+        canvas.paint(bx0-5,by0-5,bx1+5,by1+5,[&](float x,float y) {return canvas.edge(d(x,y)-2.2f);},
+                     solid(look.groove));
+        const Rgb base=dark ? look.keyDark : look.key;
+        canvas.paint(bx0-2,by0-2,bx1+2,by1+2,[&](float x,float y) {return canvas.edge(d(x,y));},
+                     [&](float x,float y,Rgb) {
+            const float t=clamp01((y-by0)/(by1-by0));
+            Rgb c=base*(1.05f-0.1f*t);
+            c=mix(c*0.8f,c,clamp01(-d(x,y)/2.5f));
+            return heldAt(x,y) ? c*0.8f : c;
+        });
+        // A fine highlight inside the top edge, none below the legend's centre.
+        canvas.paint(bx0-2,by0-2,bx1+2,std::min(by1+2,scy),[&](float x,float y) {
+            return canvas.edge(std::fabs(d(x,y)+1.1f)-0.35f)*0.5f*clamp01((scy-y)/((by1-by0)*0.5f));
+        },solid(dark ? Rgb{120,122,128} : Rgb{250,250,248}));
+        const Rgb c0=dark ? look.inkDark : look.ink;
+        const float cx=scx,cy=scy;
+        auto inkAt=[&](Rgb c) {return [&,c](float x,float y,Rgb) {return heldAt(x,y) ? c*0.8f : c;};};
+        auto mark=[&](float k,float reach,auto distance) {
+            canvas.paint(cx-reach*k,cy-reach*k,cx+reach*k,cy+reach*k,[&](float x,float y) {
+                return canvas.edge(distance((x-cx)/k,(y-cy)/k)*k);
+            },inkAt(c0));
+        };
         auto text=[&](const char* t,float x,float y,float size,float weight,Rgb colour) {
             const float w=tg50TextWidth(t,size);
             canvas.paint(x-w*0.5f-2,y-2,x+w*0.5f+2,y+8*size+2,[&](float px,float py) {
                 return canvas.edge(tg50TextDistance(t,px-x,py-y,size)-weight);
-            },solid(colour));
+            },inkAt(colour));
         };
         switch(n) {
             case 0: case 1: {
-                // A handset lying flat, ear and mouth cups down: green for Call, red for End.
-                const Rgb hc=held ? (n ? look.end : look.call)*0.8f : n ? look.end : look.call;
-                inks(cx,cy,g,13,hc,[&](float u,float v) {
+                // A handset lying flat, ear and mouth cups down: green for Call, red for End (copper on the QD).
+                const Rgb hc=n ? look.end : look.call;
+                canvas.paint(cx-13*g,cy-13*g,cx+13*g,cy+13*g,[&](float x,float y) {
+                    const float u=(x-cx)/g,v=(y-cy)/g;
                     const float a=arc(u,v,0,5,8.5f,degrees(205),degrees(335))-1.5f;
                     const float l=segment(u,v,-7.7f,1.4f,-8.6f,4.6f)-2.1f,rr=segment(u,v,7.7f,1.4f,8.6f,4.6f)-2.1f;
-                    return std::min({a,l,rr});
-                });
+                    return canvas.edge(std::min({a,l,rr})*g);
+                },inkAt(hc));
                 break;
             }
             case 2: case 3:
                 // The selection keys: a slanted wedge thickening to the right.
-                inks(cx,cy,g*0.9f,13,c,[&](float u,float v) {
+                mark(g*0.9f,13,[&](float u,float v) {
                     const std::array<std::array<float,2>,3> w{{{-10,4},{10,-4.5f},{10,0}}};
                     return polygon(u,v,w)-0.3f;
                 });
                 break;
             case 4:
                 // Menu: a small ring over a hook.
-                inks(cx,cy,g,12,c,[&](float u,float v) {
+                mark(g,12,[&](float u,float v) {
                     return std::min(ring(u,v,2.6f,-4.2f,2.4f)-1.f,arc(u,v,-0.6f,2.6f,4.8f,degrees(70),degrees(290))-1.3f);
                 });
                 break;
-            case 5: text("C",cx,cy-6.6f,2.2f,1.2f,c);break;
+            case 5: text("C",cx,cy-6.6f,2.2f,1.2f,c0);break;
             case 6:
                 // Edit: a pencil pointing down to the left.
-                inks(cx,cy,g*0.9f,13,c,[&](float u,float v) {
-                    const float k=0.866f,s=0.5f,pu=-(u*k+v*s),pv=-u*s+v*k;
+                mark(g*0.9f,13,[&](float u,float v) {
+                    const float k=0.866f,sn=0.5f,pu=-(u*k+v*sn),pv=-u*sn+v*k;
                     const std::array<std::array<float,2>,3> tip{{{5,-2.6f},{9.5f,0},{5,2.6f}}};
                     return std::min(std::fabs(box(pu,pv,-8,-2.6f,5,2.6f)),std::fabs(polygon(pu,pv,tip)))-0.75f;
                 });
                 break;
             case 7:
-                inks(cx,cy,g,12,c,[&](float u,float v) {return iconDistance(DeviceControlIcon::music,u,v)-0.7f;});
+                mark(g,12,[&](float u,float v) {return iconDistance(DeviceControlIcon::music,u,v)-0.7f;});
                 break;
             case 8:
                 // Radio: a box with a round speaker and a dial, its aerial up to the left.
-                inks(cx,cy,g*0.95f,13,c,[&](float u,float v) {
-                    const float d=std::fabs(box(u,v,-7.5f,-3,7.5f,6.5f))-0.8f;
-                    return std::min({d,ring(u,v,-3,1.8f,2.4f)-0.8f,box(u,v,1.5f,-0.2f,5,1.2f),
+                mark(g*0.95f,13,[&](float u,float v) {
+                    const float dd=std::fabs(box(u,v,-7.5f,-3,7.5f,6.5f))-0.8f;
+                    return std::min({dd,ring(u,v,-3,1.8f,2.4f)-0.8f,box(u,v,1.5f,-0.2f,5,1.2f),
                                      segment(u,v,-4,-3,1.5f,-9)-0.8f});
                 });
                 break;
             case 13:
                 // The QD's OK key: a tick.
-                inks(cx,cy,g,12,c,[&](float u,float v) {
+                mark(g*1.2f,12,[&](float u,float v) {
                     return std::min(segment(u,v,-5,0,-1.5f,4.5f),segment(u,v,-1.5f,4.5f,6,-6))-1.2f;
                 });
                 break;
             default: {
                 static const char* const letters[12]={"oo","abc","def","ghi","jkl","mno","pqrs","tuv","wxyz","+","",""};
                 const bool game=digit==4 || digit==6;
-                const Rgb dc=game ? (held ? look.game*0.8f : look.game) : c;
+                const Rgb dc=game ? look.game : c0;
                 const char* small=letters[digit];
                 if(look.qd) {
                     text(b.label,cx,cy-(*small ? 13.f : 7.5f),2.5f,1.3f,dc);
                     if(*small)text(small,cx,cy+5,1.3f,0.7f,dc);
                 } else {
-                    const float dw=tg50TextWidth(b.label,2.7f),sw=*small ? tg50TextWidth(small,1.35f)+5 : 0;
+                    const float dw=tg50TextWidth(b.label,2.6f),sw=*small ? tg50TextWidth(small,1.35f)+4 : 0;
                     const float tx=cx-(dw+sw)*0.5f;
-                    text(b.label,tx+dw*0.5f,cy-8.1f,2.7f,1.4f,dc);
-                    if(*small)text(small,tx+dw+5+(sw-5)*0.5f,cy-2.4f,1.35f,0.75f,dc);
-                    // The N-Gage's game keys have a thin ring round their print.
-                    if(game)ink(cx,cy,std::min(r.w,r.h)*0.5f,dc,[&](float u,float v) {
-                        return std::fabs(std::hypot(u*0.8f,v)-std::min(r.w,r.h)*0.4f)-0.5f;
-                    });
+                    text(b.label,tx+dw*0.5f,cy-7.8f,2.6f,1.4f,dc);
+                    if(*small)text(small,tx+dw+4+(sw-4)*0.5f,cy-2.4f,1.35f,0.75f,dc);
+                    // The N-Gage's game keys have a thin orange ring round their print.
+                    if(game)canvas.paint(cx-30,cy-30,cx+30,cy+30,[&](float x,float y) {
+                        return canvas.edge(std::fabs(std::hypot((x-cx)*0.78f,y-cy)-19)-0.5f)*clamp01(-d(x,y)/2);
+                    },inkAt(dc));
                 }
             }
         }
