@@ -49,7 +49,8 @@ add_library(frond-card-files STATIC ${FROND_PREPARED_SOURCE}/src/common/clie_hhe
   ${FROND_PREPARED_SOURCE}/src/common/x51v_image.cpp
   ${FROND_PREPARED_SOURCE}/src/common/jornada720_image.cpp
   ${FROND_PREPARED_SOURCE}/src/common/jornada820_image.cpp
-  ${FROND_PREPARED_SOURCE}/src/common/magiccap_image.cpp CardFiles.cpp
+  ${FROND_PREPARED_SOURCE}/src/common/magiccap_image.cpp
+  ${FROND_PREPARED_SOURCE}/src/common/p900_image.cpp CardFiles.cpp
   ${FROND_PREPARED_SOURCE}/src/common/zip/miniz.c ${FROND_PREPARED_SOURCE}/src/common/zip/zip.c
   ${FROND_PREPARED_SOURCE}/src/common/ZipfileWalker.cpp ${FROND_PREPARED_SOURCE}/src/common/treo650_import.cpp
   ${FROND_PREPARED_SOURCE}/src/common/tungsten_import.cpp ${FROND_PREPARED_SOURCE}/src/common/plp/PlpLink.cpp)

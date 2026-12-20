@@ -91,6 +91,7 @@ void frondGuestAttentionChanged(int ledColour, bool vibrate, bool lamp);
 #include "device_type5.h"
 #include "x51v_doc_image.h"
 #include "x51v_image.h"
+#include "p900_image.h"
 #include "jornada720_image.h"
 #include "jornada820_image.h"
 #include "jornada_usb_backend.h"
@@ -140,6 +141,7 @@ using namespace std;
 
 struct Options {
     string norOrSession;
+    optional<string> p900Rolf, p900CDrive;
     optional<string> nand;
     optional<string> sd;
     bool pcCard = false;
@@ -297,26 +299,13 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         return memorySize ? (1u << (31 - __builtin_clz(memorySize))) : 0;
     }
 
-    int windowWidth(DisplayConfiguration& displayConfiguration, Rotation rotation) {
-        switch (rotation) {
-            case Rotation::landscape_90:
-            case Rotation::landscape_270:
-                return displayConfiguration.height + displayConfiguration.graffitiHeight;
-
-            default:
-                return displayConfiguration.width;
-        }
-    }
-
-    int windowHeight(DisplayConfiguration& displayConfiguration, Rotation rotation) {
-        switch (rotation) {
-            case Rotation::landscape_90:
-            case Rotation::landscape_270:
-                return displayConfiguration.width;
-
-            default:
-                return displayConfiguration.height + displayConfiguration.graffitiHeight;
-        }
+    SDL_Point deviceWindowSize(const DisplayConfiguration& display, Rotation rotation,
+                               const DeviceControlProfile& controls, const DeviceControlView& view) {
+        const int height = deviceScreenShownHeight(controls, view, display.height) +
+                           (view.sliderClosed ? 0 : display.graffitiHeight);
+        const bool landscape = rotation == Rotation::landscape_90 || rotation == Rotation::landscape_270;
+        return deviceControlSize(controls, landscape ? height : display.width,
+                                 landscape ? display.width : height, view);
     }
 
     SDL_Window* initSdl(const char* title, DisplayConfiguration displayConfiguration, float& scale, Rotation rotation,
@@ -343,9 +332,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
 
         atexit(SDL_Quit);
 
-        if (controlView.sliderClosed) displayConfiguration.graffitiHeight = 0;
-        const auto size = deviceControlSize(controls, windowWidth(displayConfiguration, rotation),
-                                            windowHeight(displayConfiguration, rotation), controlView);
+        const auto size = deviceWindowSize(displayConfiguration, rotation, controls, controlView);
         SDL_Rect usable{};
         if (scale == 0) {
             scale = SDL_GetDisplayUsableBounds(0, &usable) == 0
@@ -362,9 +349,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
 
     void sdlResizeWindow(SDL_Window* window, DisplayConfiguration displayConfiguration, float scale,
                          Rotation rotation, const DeviceControlProfile& controls, const DeviceControlView& controlView) {
-        if (controlView.sliderClosed) displayConfiguration.graffitiHeight = 0;
-        const auto size = deviceControlSize(controls, windowWidth(displayConfiguration, rotation),
-                                            windowHeight(displayConfiguration, rotation), controlView);
+        const auto size = deviceWindowSize(displayConfiguration, rotation, controls, controlView);
         SDL_SetWindowSize(window, scale * size.x, scale * size.y);
     }
 
@@ -831,6 +816,49 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         }
         const auto* image = norOrSessionData.get();
         const auto* requestedProfile = deviceProfile5(requestedDevice);
+        const bool namedP900 = requestedDevice == deviceTypeSonyEricssonP900;
+        const bool namedP800 = requestedDevice == deviceTypeSonyEricssonP800;
+        const bool namedP910 = requestedDevice == deviceTypeSonyEricssonP910;
+        const bool p900Parts = options.p900Rolf || options.p900CDrive;
+        const std::string_view p900Core(reinterpret_cast<const char*>(image), norOrSessionLen);
+        if (namedP900 || namedP800 || namedP910 || p900Parts) {
+            if (options.nand || (requestedDevice != deviceTypeInvalid && !namedP900 && !namedP800 && !namedP910)) {
+                cerr << "Sony Ericsson firmware requires its matching core, language pack and C: drive image." << endl;
+                return false;
+            }
+            unique_ptr<uint8_t[]> rolf, cDrive;
+            size_t rolfSize{}, cDriveSize{};
+            if (options.p900Rolf && !util::ReadFile(options.p900Rolf, rolf, rolfSize)) return false;
+            if (options.p900CDrive && !util::ReadFile(options.p900CDrive, cDrive, cDriveSize)) return false;
+            const auto bytes = [](const unique_ptr<uint8_t[]>& data, size_t size) {
+                return data ? std::string_view(reinterpret_cast<const char*>(data.get()), size)
+                            : std::string_view{};
+            };
+            p900Image::Firmware firmware;
+            const auto language = bytes(rolf, rolfSize);
+            const auto disk = bytes(cDrive, cDriveSize);
+            const auto status = namedP910 ? p900Image::ImportP910(p900Core, language, disk, firmware)
+                               : namedP800 ? p900Image::ImportP800(p900Core, language, disk, firmware)
+                                           : p900Image::Import(p900Core, language, disk, options.anyFirmware, firmware);
+            if (status != p900Image::Status::accepted) {
+                cerr << (namedP910 ? p900Image::ErrorP910(status)
+                         : namedP800 ? p900Image::ErrorP800(status) : p900Image::Error(status)) << endl;
+                return false;
+            }
+            cerr << "Firmware validated. The Sony Ericsson " << (namedP910 ? "P910" : namedP800 ? "P800" : "P900")
+                 << " isn't supported yet." << endl;
+            return false;
+        }
+        const auto p900Status = p900Image::InspectCore(p900Core, options.anyFirmware);
+        if (p900Status == p900Image::Status::accepted) {
+            cerr << "Sony Ericsson P900 requires --p900-rolf (.pd2) and --p900-cdrive (.pd3)." << endl;
+            return false;
+        }
+        if (p900Status == p900Image::Status::otherFirmware || p900Status == p900Image::Status::wrongModel ||
+            p900Status == p900Image::Status::accessoryFirmware) {
+            cerr << p900Image::Error(p900Status) << endl;
+            return false;
+        }
         const auto magiccap = magiccapImage::Inspect(image, norOrSessionLen);
         using MagicCapStatus = magiccapImage::Status;
         if (magiccap.status == MagicCapStatus::accepted ||
@@ -4265,6 +4293,8 @@ int main(int argc, char** argv) {
     program.add_argument("--mde-screen").help("Device Emulator: screen size (240x320, 480x640...) for a new machine with an unrecognized image and --any-firmware");
     program.add_argument("--mde-bar").help("Device Emulator: Pocket PC button bar, phone, numbered or numbered-below");
     program.add_argument("--mde-edition").help("Device Emulator: pocketpc or smartphone keys for a new machine with an unrecognized image and --any-firmware");
+    program.add_argument("--p900-rolf").help("Sony Ericsson P900 language pack (.pd2)").metavar("<file>");
+    program.add_argument("--p900-cdrive").help("Sony Ericsson P900 factory C: drive (.pd3)").metavar("<file>");
     program.add_argument("--nand", "-n").help("NAND rom file").metavar("<nand file>");
     program.add_argument("--spitz-prom").help("8 MiB CS0 dump for SL-C3000 PROM boot or sibling font resources").metavar("<prom file>");
     program.add_argument("--zaurus-factory-reset")
@@ -4700,6 +4730,8 @@ int main(int argc, char** argv) {
         return 1;
     }
     Options options = {.norOrSession = program.get("nor_or_session"),
+                       .p900Rolf = program.present("--p900-rolf"),
+                       .p900CDrive = program.present("--p900-cdrive"),
                        .nand = program.present("--nand"),
                        .sd = pcCard ? pcCard : program.present("--sd"),
                        .pcCard = bool(pcCard),

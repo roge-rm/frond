@@ -29,6 +29,7 @@
 #include "jornada720_image.h"
 #include "jornada820_image.h"
 #include "magiccap_image.h"
+#include "p900_image.h"
 
 namespace frondFirmware {
 // The devices the desktop starts. Settings and the core get the device's fixed name from
@@ -763,6 +764,8 @@ inline QString validateFiles(Device chosen, const QString& norPicked, const QStr
                  : nandBootDevice(chosen) ? QStringLiteral("Choose a readable Palm Z22 NAND image.")
                  : isIpaq210(chosen) ? QStringLiteral("Choose HPImage.bin for the HP iPAQ 210.")
                                       : QStringLiteral("Choose a readable firmware file.");
+    if (const auto* message = p900Image::StagedImportError(norPath.toStdU16String()))
+        return QString::fromUtf8(message);
     const auto magiccap = magiccapRom(nor);
     if (magiccap.status != magiccapImage::Status::unrelated) {
         using magiccapImage::Status;

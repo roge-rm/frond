@@ -32,6 +32,8 @@ void icacheSetFcsePid(struct icache* ic, const uint32_t* pid);
 void icacheArm920SetLeanWord(struct icache* ic, bool (*word)(void*, uint32_t, unsigned, bool, uint32_t*), void* ctx);
 // Drops every line of the decode cache.
 void icacheArm920DropDecoded(struct icache* ic);
+// CP15 prefetch may fill a cacheable instruction line without a fault or MMIO access.
+void icacheArm926PrefetchLine(struct icache*, uint32_t mva);
 // icacheArm920Fetch, kept for the next fetch of the same VA, size and mode to answer at once. Only for a caller
 // that runs that fetch next (runStep); icacheArm920DropPrefetch forgets it.
 bool icacheArm920Prefetch(struct icache*, uint32_t va, unsigned size, bool privileged, uint_fast8_t* fsr, uint32_t* word);

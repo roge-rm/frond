@@ -29,7 +29,7 @@ class IrLapUser {
     // The information field of an I frame in sequence.
     virtual void Data(const uint8_t* data, size_t size, uint64_t now) = 0;
     // Called before each response so the layers above can queue what they have.
-    virtual void Pump(uint64_t now) {}
+    virtual void Pump(uint64_t) {}
 };
 
 class IrLap {

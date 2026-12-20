@@ -111,6 +111,13 @@ SOURCE_CXX =		 					\
 	uarm/sh7707_soc.cpp \
 	uarm/sh7707_timers.cpp \
 	uarm/soc_Revo.cpp				\
+	uarm/p900_flash.cpp \
+	uarm/p900_baseband.cpp \
+	uarm/rita_intc.cpp \
+	uarm/rita_timer.cpp \
+	uarm/rita_uart.cpp \
+	uarm/rita_board.cpp \
+	uarm/p900_machine.cpp \
 	uarm/windermere_machine.cpp			\
 	uarm/soc_SA11x0.cpp		\
 	uarm/sa1110_dma.cpp		\

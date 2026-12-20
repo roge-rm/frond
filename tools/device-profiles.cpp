@@ -30,6 +30,9 @@ static const char* cohortName(DeviceCohort5 cohort) {
         case DeviceCohort5::nokiaN8x0OneNand: return "nokia-n8x0-onenand";
         case DeviceCohort5::nokiaN900OneNand: return "nokia-n900-onenand";
         case DeviceCohort5::magiccapRom: return "magic-cap-rom";
+        case DeviceCohort5::p900Flash: return "p900-flash";
+        case DeviceCohort5::p800Flash: return "p800-flash";
+        case DeviceCohort5::p910Flash: return "p910-flash";
         case DeviceCohort5::spitzNand: return "spitz-nand";
         case DeviceCohort5::epoc: return "epoc-rom";
         case DeviceCohort5::treoDiskOnChip: return "treo-diskonchip";
@@ -134,6 +137,7 @@ int main() {
                   << ",\"os\":\"" << (deviceProfileOs5(p) == DeviceOs5::linuxOs ? "linux" :
                                       deviceProfileOs5(p) == DeviceOs5::windowsCe ? "windows-ce" :
                                       deviceProfileOs5(p) == DeviceOs5::epoc ? "epoc" :
+                                      deviceProfileOs5(p) == DeviceOs5::symbian ? "symbian" :
                                       deviceProfileOs5(p) == DeviceOs5::magiccap ? "magic-cap" : "palm-os") << "\""
                   << ",\"cpu_hz\":" << p.cpuHz
                   << ",\"original_hz\":" << (p.deviceType == deviceTypeInvalid && p.cpuHz ? p.cpuHz : deviceProfileOriginalHz5(p.deviceType))

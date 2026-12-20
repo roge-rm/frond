@@ -287,6 +287,24 @@ static FORCE_INLINE bool icachePrvArm920Fetch(struct icache* ic, uint32_t va, un
     return true;
 }
 
+void icacheArm926PrefetchLine(struct icache* ic, uint32_t mva) {
+    if (!ic->arm920Enabled || ic->arm920LeanWord) return;
+    mva = maskLine(mva);
+    uint_fast8_t fsr = 0;
+    uint32_t pa;
+    bool cacheable;
+    if (!icachePrvTranslateV4T<true>(ic, mva, true, &fsr, pa, cacheable) ||
+        !cacheable || !memIsBufferRange(ic->mem, pa, 32, false))
+        return;
+    const unsigned set = armCacheSet<true>(mva);
+    const auto* tags = ic->arm920Tags[set & 7] + armCacheWayBase<true>(set);
+    if (arm926FindTag(tags, mva) != 4) return;
+    uint32_t words[8];
+    for (unsigned i = 0; i < 8; ++i)
+        if (!memInstructionFetch<4>(ic->mem, pa + i * 4, words + i)) return;
+    icachePrvInstallV4Line<true>(ic, mva, words);
+}
+
 // The JIT only refills from a live, cacheable RAM mapping at the instruction it has reached.
 const uint32_t* icacheArm926JitFetchLine(struct icache* ic, uint32_t va, bool privileged, bool& filled) {
     filled = false;

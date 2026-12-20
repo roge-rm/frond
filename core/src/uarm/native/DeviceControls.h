@@ -207,6 +207,8 @@ struct DeviceControlView {
     // Treo 180, 180g, 270 and 300: the flip lid is closed over the keyboard (the 180g's Graffiti
     // area, drawn by the runner with createTreoLid). Same size either way; the lid hits keyIdLid.
     bool lidClosed{false};
+    // The P910 thumb keyboard sits on the inside of the open flip.
+    bool p910FlipOpen{false};
     std::optional<SiboVariant> sibo;
     // Set for the Device Emulator: picks its bar in place of the device's art.
     std::optional<DeviceEmulatorSkin> deviceEmulator;
@@ -4345,7 +4347,8 @@ inline const DeviceControlProfile& treo700Controls(Treo700Model model) {
 inline const DeviceControlProfile& deviceControls(DeviceType5 device) {return deviceControls(deviceArt(device));}
 // The profile a view shows: with the game controller when it is attached.
 inline const DeviceControlProfile& deviceControls(DeviceType5 device, const DeviceControlView& view) {
-    const auto art = device == deviceTypeTreo650 && view.treoSprint ? DeviceArt::treo650Sprint : deviceArt(device);
+    auto art = device == deviceTypeTreo650 && view.treoSprint ? DeviceArt::treo650Sprint : deviceArt(device);
+    if (art == DeviceArt::p910 && view.p910FlipOpen) art = DeviceArt::p910Open;
     const auto& profile=view.deviceEmulator
         ? deviceEmulatorControls(view.deviceEmulator->kind,view.deviceEmulator->screenWidth,view.deviceEmulator->screenHeight,
                                  view.deviceEmulator->bar)
