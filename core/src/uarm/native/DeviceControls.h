@@ -2374,22 +2374,22 @@ inline const DeviceControlProfile& ngageControls(DeviceControlStyle style) {
     static const auto ngageKeys=[] {
         std::array<DeviceButton,ngageKeyCount> k{};
         const DeviceButton keys[]={
-            {ngageKey(0),{161,14,115,46},"Call",DeviceControlIcon::phone,4,a},
-            {ngageKey(1),{300,12,116,45},"End",DeviceControlIcon::phoneEnd,4,a},
-            {ngageKey(2),{216,356,60,52},"Left selection",legend,4,a},
-            {ngageKey(3),{304,353,60,52},"Right selection",legend,4,a},
-            {ngageKey(4),{184,241,77,57},"Menu",legend,4,a},
-            {ngageKey(5),{142,357,73,57},"Clear",legend,4,a},
-            {ngageKey(6),{365,354,73,57},"Edit",legend,4,a},
-            {ngageKey(7),{24,249,86,80},"Music",DeviceControlIcon::music,4,a},
-            {ngageKey(8),{111,241,72,78},"Radio",legend,4,a},
+            {ngageKey(0),{178,21,77,34},"Call",DeviceControlIcon::phone,4,a},
+            {ngageKey(1),{325,21,77,34},"End",DeviceControlIcon::phoneEnd,4,a},
+            {ngageKey(2),{210,354,63,51},"Left selection",legend,4,a},
+            {ngageKey(3),{307,354,63,51},"Right selection",legend,4,a},
+            {ngageKey(4),{183,241,82,41},"Menu",legend,4,a},
+            {ngageKey(5),{143,365,67,46},"Clear",legend,4,a},
+            {ngageKey(6),{370,365,67,46},"Edit",legend,4,a},
+            {ngageKey(7),{35,252,74,77},"Music",DeviceControlIcon::music,4,a},
+            {ngageKey(8),{109,246,74,68},"Radio",legend,4,a},
         };
         int n=0;
         for(const auto& b:keys)k[n++]=b;
         n+=ngagePad(&k[n],92,73,124,true);
-        const SDL_Rect digits[12]={{313,72,66,42},{380,58,74,56},{455,47,72,59},{318,134,78,49},{400,126,72,58},
-                                   {473,122,72,62},{318,204,77,56},{401,203,74,60},{475,205,79,65},{318,273,72,49},
-                                   {391,275,69,67},{461,285,75,63}};
+        const SDL_Rect digits[12]={{315,80,68,36},{386,57,57,58},{457,55,58,59},{326,135,73,49},{400,116,68,75},
+                                   {474,117,73,74},{329,205,74,52},{403,191,74,77},{477,191,78,77},{320,274,70,41},
+                                   {394,269,62,67},{468,271,55,69}};
         for(int i=0;i<12;++i)k[n++]={ngageKey(14+i),digits[i],names[i],legend,4,a};
         return k;
     }();
