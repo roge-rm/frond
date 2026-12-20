@@ -449,9 +449,10 @@ class WindermereMachine {
     uint64_t lateOwed = 0;
     static constexpr uint64_t lateTail = 2048, lateFirstPart = 4096, lateSettleIssue = 1u << 16;
     uint64_t lateSettles = 0;  // strongArmLateSettle calls, to tell a step that settled at a register access
-    // OSCR reads (a wait loop) keep spans local until lateLocalHold clocks after the last, as each read settles.
-    uint64_t lateLocalUntil = 0;
-    static constexpr uint64_t lateLocalHold = 1u << 16;
+    // OSCR reads under lateOscrGap clocks apart (a wait loop) keep spans local until lateLocalHold clocks after
+    // the last, as each read settles.
+    uint64_t lateLocalUntil = 0, lateOscrAt = 0;
+    static constexpr uint64_t lateLocalHold = 1u << 16, lateOscrGap = 1024;
     uint64_t strongArmOstMark = 0;
     uint32_t strongArmOstLink = 0, strongArmOstLimit = 0, strongArmOstClocks = 0;
     bool strongArmOstRead = false;

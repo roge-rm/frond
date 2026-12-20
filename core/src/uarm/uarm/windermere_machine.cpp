@@ -2187,10 +2187,13 @@ void WindermereMachine::notePollRead() {
 }
 
 bool WindermereMachine::strongArmMmio(uint32_t offset, unsigned size, bool write, uint32_t& value) {
-    // Reading the OS timer counter moves no event: delay loops poll it, and the span goes on, local, as each read
-    // settles (lateLocalUntil).
+    // Reading the OS timer counter moves no event: delay loops poll it, and the span goes on. Reads close together
+    // (a wait loop) make it local, as each read settles (lateLocalUntil).
     if (write || offset != 0x10000010) mmioSeen = true;
-    else if (cpuSa1100Late(cpuCore)) lateLocalUntil = cycleCount + lateLocalHold;
+    else if (cpuSa1100Late(cpuCore)) {
+        if (cycleCount - lateOscrAt < lateOscrGap) lateLocalUntil = cycleCount + lateLocalHold;
+        lateOscrAt = cycleCount;
+    }
     catchUp();
     const uint64_t beforeHz = write ? runHz() : 0;
     const uint32_t address = Sa11x0::base + offset;

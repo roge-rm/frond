@@ -43,6 +43,9 @@ struct SaLateModel {
     uint32_t ctl = 0;   // and its control bits: 1 D-cache, 2 write buffer, 4 I-cache
     unsigned scaleShift = 0;  // its ticks to clocks: 1 at half rate issue (ArmCpu::saLateScale 2)
     bool busRead = false;  // a read or fill went to the bus: a waiting clock switch takes effect (cpuSa1100BusCharge)
+    // The way a line with bits 15:5 of its address was last found or filled at, checked against the tag before the
+    // segment is searched. A segment never holds a line twice, so this finds what the search would.
+    uint8_t dHint[2048] = {}, iHint[2048] = {};
 
     void reset() {
         for (auto &s : dTag) for (auto &t : s) t = 1;
@@ -58,13 +61,18 @@ struct SaLateModel {
         const unsigned set = (mva >> 5) & 7;
         const uint32_t base = mva & ~31u;
         uint32_t *tag = dTag[set];
-        unsigned found = 34;
-        for (unsigned i = 0; i < 34; ++i)
-            if (tag[i] == base) {
-                found = i;
-                break;
-            }
+        uint8_t &hint = dHint[(mva >> 5) & 2047];
+        unsigned found = hint;
+        if (tag[found] != base) {
+            found = 34;
+            for (unsigned i = 0; i < 34; ++i)
+                if (tag[i] == base) {
+                    found = i;
+                    break;
+                }
+        }
         if (found != 34) {
+            hint = uint8_t(found);
             if (found >= 32) dMini[set] = uint8_t((found & 1) ^ 1);
             if (write) dDirty[set][found] |= uint8_t(1u << ((mva & 31) / 16));
             return 0;
@@ -78,6 +86,7 @@ struct SaLateModel {
             for (unsigned half = 0; half < 2; ++half)
                 if (dDirty[set][index] & (1u << half)) charge += wb.charge(Sa1100Bus::writeback, now + charge);
         tag[index] = base;
+        hint = uint8_t(index);
         dDirty[set][index] = 0;
         if (b) ++dVictim[set];
         else dMini[set] ^= 1;
@@ -89,12 +98,19 @@ struct SaLateModel {
         const unsigned set = (mva >> 5) & 7;
         const uint32_t base = mva & ~31u;
         uint32_t *tag = iTag[set];
+        uint8_t &hint = iHint[(mva >> 5) & 2047];
+        if (tag[hint] == base) return 0;
         for (unsigned i = 0; i < 64; ++i)
-            if (tag[i] == base) return 0;
+            if (tag[i] == base) {
+                hint = uint8_t(i);
+                return 0;
+            }
         busRead = true;
         if (!cached) return wb.charge(Sa1100Bus::read, now);
         const unsigned half = (mva >> 5) & 15;
-        tag[(iVictim[half]++ & 31) | ((half & 8) << 2)] = base;
+        const unsigned way = (iVictim[half]++ & 31) | ((half & 8) << 2);
+        tag[way] = base;
+        hint = uint8_t(way);
         return wb.charge(Sa1100Bus::fill, now);
     }
 
