@@ -5669,8 +5669,8 @@ void paintClamKeys(Canvas& canvas, const DeviceControlProfile& profile, int ox, 
             text(legend.face,left+nw*0.5f,ky-3*size,size,0.12f*size+0.35f,face);
             if(lw>0)text(legend.upper,left+nw+3+lw*0.5f,ky-0.6f*size,small,0.08f*size+0.3f,face);
         } else if(legend.mark==CM::label) {
-            // Small print: no bigger than the shift key's, smaller where the word is long.
-            const float size=std::min({r.h/13.f,1.f,(r.w-6)/std::max(1.f,tg50TextWidth(legend.face,1))});
+            // Small print: about the shift key's on a key 30 units high, smaller where the word is long.
+            const float size=std::min({r.h/13.f,std::max(1.f,r.h/30.f),(r.w-6)/std::max(1.f,tg50TextWidth(legend.face,1))});
             text(legend.face,kx,ky-3*size,size,0.12f*size+0.38f,face);
         } else if(legend.mark==CM::enter) {
             text(legend.face,kx,ky-(r.h>40 ? 18 : 11),0.95f*s,0.55f,face);
@@ -5879,6 +5879,8 @@ void paintCommunicatorRockers(Canvas& canvas, const DeviceControlProfile& profil
             // An arrow pointing away from the rocker's middle.
             const float kx=r.x+r.w*0.5f,ky=r.y+r.h*0.5f+(held ? 0.7f : 0);
             float dx=kx-(s.x+s.w*0.5f),dy=ky-(s.y+s.h*0.5f);
+            // The middle part (a five-way's select) has no arrow.
+            if(std::fabs(dx)<2 && std::fabs(dy)<2)continue;
             if(std::fabs(dx)*s.h>std::fabs(dy)*s.w)dx=dx>0 ? 1.f : -1.f,dy=0;else dy=dy>0 ? 1.f : -1.f,dx=0;
             const float a=std::min(r.w,r.h)*0.22f;
             const std::array<std::array<float,2>,3> tri{{{dx*a,dy*a},{-dx*a*0.6f-dy*a,-dy*a*0.6f+dx*a},
@@ -6534,9 +6536,134 @@ const CommunicatorLook nokia9500ClosedLook{
     SilverKeyLook{Rgb{8,10,16},Rgb{44,50,66},Rgb{22,26,36},Rgb{4,4,8},Rgb{60,68,88},Rgb{220,224,232},Rgb{180,184,194},
                   0.9f,0.72f,0.3f},
     Rgb{40,46,62},77,417,446,30};
+// Nokia E90: a dark brown body, dark grey-brown keys with white print and blue Chr print, green
+// Call and red End, blue soft key bars. Closed: the brown body round a grey-brown inner panel, dark
+// grey keys with white print and a silver ring round the five-way.
+const ClamLegend nokiaE90Legends[74]={
+    {"Desk","",CM::label},
+    {"Contacts","",CM::label},
+    {"Messaging","",CM::label},
+    {"Web","",CM::label},
+    {"Notes","",CM::label},
+    {"Calendar","",CM::label},
+    {"My own","",CM::label},
+    {"","",CM::icon,CI::plain,DeviceControlIcon::menu},
+    {"","",CM::sunUp},
+    {"1","!"},
+    {"2","\""},
+    {"3","#"},
+    {"4","$"},
+    {"5","%"},
+    {"6","^"},
+    {"7","&"},
+    {"8","*"},
+    {"9","("},
+    {"0",")"},
+    {"","",CM::icon,CI::plain,DeviceControlIcon::home},
+    {"Q",""},
+    {"W",""},
+    {"E",""},
+    {"R",""},
+    {"T",""},
+    {"Y",""},
+    {"U",""},
+    {"I",""},
+    {"O",""},
+    {"P",""},
+    {"Tab","",CM::label},
+    {"A",""},
+    {"S",""},
+    {"D",""},
+    {"F",""},
+    {"G",""},
+    {"H",""},
+    {"J",""},
+    {"K",""},
+    {"L",""},
+    {";",":"},
+    {"'","@"},
+    {"","",CM::backspace},
+    {"","",CM::shift},
+    {"Z",""},
+    {"X",""},
+    {"C",""},
+    {"V",""},
+    {"B",""},
+    {"N",""},
+    {"M",""},
+    {",","<"},
+    {".",">"},
+    {"/","?"},
+    {"","",CM::shift},
+    {"","",CM::enter},
+    {"Ctrl","",CM::label},
+    {"Chr","",CM::label,CI::fn},
+    {"\\","|"},
+    {"[","]"},
+    {"",""},
+    {"-","_"},
+    {"+","="},
+    {"#","~"},
+    {"Chr","",CM::label,CI::fn},
+    {"",""},
+    {"",""},
+    {"",""},
+    {"",""},
+    {"",""},
+    {"","",CM::icon,CI::lock,DeviceControlIcon::phone},
+    {"","",CM::icon,CI::alt,DeviceControlIcon::phoneEnd},
+    {"","",CM::bar,CI::fn},
+    {"","",CM::bar,CI::fn}
+};
+const ClamLegend nokiaE90PhoneLegends[23]={
+    {"","",CM::bar,CI::fn},
+    {"","",CM::icon,CI::plain,DeviceControlIcon::menu},
+    {"","",CM::icon,CI::lock,DeviceControlIcon::phone},
+    {"","",CM::bar,CI::fn},
+    {"C","",CM::label},
+    {"","",CM::icon,CI::alt,DeviceControlIcon::phoneEnd},
+    {"",""},
+    {"",""},
+    {"",""},
+    {"",""},
+    {"",""},
+    {"1","",CM::digit},
+    {"2","abc",CM::digit},
+    {"3","def",CM::digit},
+    {"4","ghi",CM::digit},
+    {"5","jkl",CM::digit},
+    {"6","mno",CM::digit},
+    {"7","pqrs",CM::digit},
+    {"8","tuv",CM::digit},
+    {"9","wxyz",CM::digit},
+    {"*","+",CM::digit},
+    {"0","",CM::digit},
+    {"#","",CM::digit}
+};
+const SilverKeyLook nokiaE90Key{Rgb{18,14,14},Rgb{70,64,64},Rgb{52,47,47},Rgb{4,4,4},Rgb{86,78,76},
+                                Rgb{232,230,230},Rgb{190,188,188},0.8f,0.72f,0.04f};
+const CommunicatorLook nokiaE90Look{
+    ClamKeyboardLook{Rgb{74,64,62},Rgb{70,61,59},Rgb{70,61,59},nokiaE90Key,
+                     Rgb{80,150,226},Rgb{70,190,90},Rgb{220,60,50}},
+    nokiaE90Key,nokiaE90Key,Rgb{66,58,56},8,22};
+const CommunicatorLook nokiaE90ClosedLook{
+    ClamKeyboardLook{Rgb{62,48,56},Rgb{62,48,56},Rgb{62,48,56},nokiaE90Key,
+                     Rgb{80,150,226},Rgb{70,190,90},Rgb{220,60,50}},
+    nokiaE90Key,SilverKeyLook{},Rgb{0,0,0},0,0,SilverKeyLook{},SilverKeyLook{},
+    Rgb{70,66,68},24,366,428,24};
 // Each Communicator's look and legends go above here.
 const CommunicatorArt* communicatorArt(DeviceControlStyle style) {
     switch(style) {
+        case DeviceControlStyle::nokiaE90: {
+            static const CommunicatorArt art{&nokiaE90Look,nokiaE90Legends,std::size(nokiaE90Legends),
+                                             [](size_t) {return false;},false};
+            return &art;
+        }
+        case DeviceControlStyle::nokiaE90Closed: {
+            static const CommunicatorArt art{&nokiaE90ClosedLook,nokiaE90PhoneLegends,std::size(nokiaE90PhoneLegends),
+                                             [](size_t) {return false;},true};
+            return &art;
+        }
         case DeviceControlStyle::nokia9500: {
             static const CommunicatorArt art{&nokia9500Look,nokia9500Legends,std::size(nokia9500Legends),
                                              [](size_t) {return false;},false};
