@@ -2397,20 +2397,20 @@ inline const DeviceControlProfile& ngageControls(DeviceControlStyle style) {
         std::array<DeviceButton,ngageKeyCount-2> k{};
         const DeviceButton keys[]={
             {ngageKey(0),{135,373,105,33},"Call",DeviceControlIcon::phone,4,a},
-            {ngageKey(1),{367,376,106,30},"End",DeviceControlIcon::phoneEnd,4,a},
+            {ngageKey(1),{350,376,106,30},"End",DeviceControlIcon::phoneEnd,4,a},
             {ngageKey(2),{198,353,73,19},"Left selection",legend,4,a},
-            {ngageKey(3),{338,352,80,23},"Right selection",legend,4,a},
+            {ngageKey(3),{321,352,80,23},"Right selection",legend,4,a},
             {ngageKey(4),{140,276,94,72},"Menu",legend,4,a},
-            {ngageKey(5),{360,14,106,33},"Clear",legend,4,a},
-            {ngageKey(6),{335,48,75,26},"Edit",legend,4,a},
+            {ngageKey(5),{343,14,106,33},"Clear",legend,4,a},
+            {ngageKey(6),{318,48,75,26},"Edit",legend,4,a},
             {ngageKey(13),{224,216,55,55},"OK",legend,27.5f,a},
         };
         int n=0;
         for(const auto& b:keys)k[n++]=b;
         n+=ngagePad(&k[n],116,83,136,false);
-        const SDL_Rect digits[12]={{333,83,50,62},{384,75,60,61},{445,59,82,72},{336,146,66,60},{403,139,70,70},
-                                   {474,132,75,76},{335,211,68,57},{403,211,70,65},{474,211,75,75},{335,273,45,60},
-                                   {381,280,66,64},{448,287,83,74}};
+        const SDL_Rect digits[12]={{316,83,50,62},{367,75,60,61},{428,59,82,72},{319,146,66,60},{386,139,70,70},
+                                   {457,132,75,76},{318,211,68,57},{386,211,70,65},{457,211,75,75},{318,273,45,60},
+                                   {364,280,66,64},{431,287,83,74}};
         for(int i=0;i<12;++i)k[n++]={ngageKey(14+i),digits[i],names[i],legend,4,a};
         return k;
     }();
