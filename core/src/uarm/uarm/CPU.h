@@ -380,6 +380,43 @@ bool cpuLateStats(struct ArmCpu *cpu, struct CpuLateStats *out);
 enum class Sa1100Bus;
 void cpuSa1100BusCharge(ArmCpu* cpu, Sa1100Bus op);
 uint32_t cpuSa1100FetchClocks(const ArmCpu* cpu);
+// An uncached read's charge with the late model's write buffer drained.
+uint32_t cpuSa1100LateReadClocks();
+// StrongARM Fast with late charges: the lean data path and translated data accesses, logged for the SA-1100 cache
+// and write buffer model on the late charge thread. Turning it on takes the caches' tags and the write buffer from
+// Exact's models and cleans them; turning it off gives the write buffer back, with both caches empty.
+void cpuSa1100SetLate(ArmCpu* cpu, bool on);
+// The model takes Exact's cache tags and write buffer as they are now (cpuArm920LeanReset, before it cleans them).
+void cpuSa1100LateTake(ArmCpu* cpu);
+// Settles and gives the write buffer back to Exact's state, for a snapshot.
+void cpuSa1100LateSync(ArmCpu* cpu);
+bool cpuSa1100Late(const ArmCpu* cpu);
+// Settles so far: one happens at each register access (the board's catchUp).
+uint64_t cpuSa1100LateSettles(const ArmCpu* cpu);
+// Settles the log and returns the charges since the last settle, which are added to costClock. Outside a run.
+uint64_t cpuSa1100LateSettle(ArmCpu* cpu);
+// Turns local mode on or off (on settles first) and returns the charges handed over; on again takes the charges
+// since the last call. In local mode settles are the guest thread's own.
+uint64_t cpuSa1100LateLocal(ArmCpu* cpu, bool on);
+// In local mode, ends the next interpreter steps after the instruction whose issue clocks plus charges reach cap,
+// as a lean run's budget does. 0 turns it off.
+void cpuSa1100LateStepCap(ArmCpu* cpu, uint32_t cap);
+// A clock switch change that takes effect at the next bus read or fill.
+bool cpuSa1100ClockSwitchWaiting(const ArmCpu* cpu);
+// The model's way for the line of mva (D-cache 0-33, 32 and 33 the mini cache; I-cache 0-63), or -1 when it isn't
+// there, -2 when the log isn't settled.
+int cpuSa1100LateFindLine(const ArmCpu* cpu, uint32_t mva, bool data);
+// A JIT run's start: its base clock (costClock + budget) and the PID and control bits for its records.
+void cpuSa1100LateRun(ArmCpu* cpu, uint32_t budget);
+// Data access, fetch and cache operation records from the guest thread. mva is the access's MVA.
+void cpuSa1100LateAccess(ArmCpu* cpu, uint32_t mva, bool write, bool c, bool b, uint64_t now);
+void cpuSa1100LateFetch(ArmCpu* cpu, uint32_t mva, bool cached, uint64_t now);
+// The interpreter's fetch by MVA (icache.cpp), once per cached line in a row.
+void cpuSa1100LateStepFetch(ArmCpu* cpu, uint32_t mva, bool cached);
+enum class Sa1100LateOp : uint32_t { flushData = 1, flushInstruction, flushDataEntry, cleanDataEntry, drain };
+void cpuSa1100LateOp(ArmCpu* cpu, Sa1100LateOp op, uint32_t mva);
+// The guest clock now, as a record's: costClock and the clocks of the run, lean run or batch so far.
+uint64_t cpuSa1100LateNow(const ArmCpu* cpu);
 uint32_t cpuSa1100JitIssueScale(const ArmCpu* cpu);
 void cpuSa1100SetClockSwitch(ArmCpu* cpu, bool enabled);
 void cpuSa1100SetReadBufferActive(ArmCpu* cpu, bool active);
@@ -569,6 +606,8 @@ bool cpuArm920CaptureState(const ArmCpu*, Arm920SavedState&);
 bool cpuArm920StateFits(const ArmCpu*, const Arm920SavedState&);
 struct Sa1100SavedState;
 bool cpuSa1100CaptureState(const ArmCpu*, Sa1100SavedState&);
+// Late charges: the model's cache tags as saved lines, with words from memory, after the CPU's own (settled first).
+void cpuSa1100LateCapture(const ArmCpu*, Sa1100SavedState&);
 void cpuSa1100ApplyState(ArmCpu*, const Sa1100SavedState&);
 void cpuArm920ApplyState(ArmCpu*, const Arm920SavedState&);
 // The ARM920T Fast engine: the interpreter without cache contents, over host pages. page(context, pa, write,

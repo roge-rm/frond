@@ -367,6 +367,10 @@ class WindermereMachine {
     void step(uint64_t clocks);
     void runFast(uint64_t clocks);
     void runStrongArmFast(uint32_t clocks);
+    void runStrongArmLate(uint64_t clocks);
+    void strongArmLateSettle();
+    uint64_t strongArmLateOwed() const;
+    void lateIssueShareSample(uint64_t issue, uint64_t charges);
     __attribute__((noinline)) void advanceStrongArm(uint64_t ns);
     void strongArmOstPass(uint64_t target);
     void chargeFast(uint64_t instructions);
@@ -419,6 +423,19 @@ class WindermereMachine {
     bool undefinedPending = false;
     bool fastOn = false;
     uint64_t strongArmJitRetry = 0;
+    // StrongARM late charges: the issue clocks' share of recent busy clocks, 16.16 (runStrongArmLate).
+    uint32_t lateIssueShare = 1u << 15;
+    // The last share sample was within lateShareSteadyBy of the estimate: budget parts stop settling each time.
+    bool lateShareSteady = false;
+    static constexpr uint32_t lateShareSteadyBy = 1u << 12;
+    // Issue clocks since the last late settle (runStrongArmLate). A part that used up its budget settles while the
+    // share isn't steady or once lateSettleIssue clocks are owed; the tail starts lateTail clocks before the end,
+    // the first part of a span is at most lateFirstPart issue clocks.
+    uint64_t lateOwed = 0;
+    static constexpr uint64_t lateTail = 2048, lateFirstPart = 4096, lateSettleIssue = 1u << 16;
+    // Most issue clocks a lean tail run takes before its charges are counted (CF interpreter steps take 32).
+    static constexpr uint64_t lateTailStep = 256;
+    uint64_t lateSettles = 0;  // strongArmLateSettle calls, to tell a step that settled at a register access
     uint64_t strongArmOstMark = 0;
     uint32_t strongArmOstLink = 0, strongArmOstLimit = 0, strongArmOstClocks = 0;
     bool strongArmOstRead = false;

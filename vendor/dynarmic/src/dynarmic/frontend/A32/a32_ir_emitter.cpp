@@ -138,6 +138,10 @@ void IREmitter::FrondCheckCycles() {
     Inst(Opcode::A32FrondCheckCycles, ImmCurrentLocationDescriptor());
 }
 
+void IREmitter::FrondFetchLine() {
+    Inst(Opcode::A32FrondFetchLine, ImmCurrentLocationDescriptor());
+}
+
 void IREmitter::FrondCheckPair(u64 first_half_ticks) {
     Inst(Opcode::A32FrondCheckPair, ImmCurrentLocationDescriptor(), Imm64(first_half_ticks));
 }

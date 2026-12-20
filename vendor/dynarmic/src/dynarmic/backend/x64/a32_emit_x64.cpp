@@ -1074,6 +1074,27 @@ void A32EmitX64::EmitA32FrondCheckCycles(A32EmitContext& ctx, IR::Inst* inst) {
     });
 }
 
+// Frond: the late charge log record of the code line the instruction is fetched from (A32::UserConfig::
+// frond_late_fetch_lines), as the arm64 backend writes it.
+void A32EmitX64::EmitA32FrondFetchLine(A32EmitContext& ctx, IR::Inst* inst) {
+    if (!conf.frond_late_log || !conf.frond_late_fetch_lines || !conf.frond_cost_hint || !conf.frond_cost_hint_on ||
+        !*conf.frond_cost_hint_on || !conf.enable_cycle_counting)
+        return;
+    const A32::LocationDescriptor current_location{IR::LocationDescriptor{inst->GetArg(0).GetU64()}};
+    const u32 pc = current_location.PC();
+    u64 before = ctx.block.FrondCyclesBefore(pc);
+    if (conf.frond_late_high_ticks) before >>= 32;
+    const Xbyak::Reg64 t = ctx.reg_alloc.ScratchGpr(), p = ctx.reg_alloc.ScratchGpr();
+    code.mov(t.cvt32(), dword[rsp + ABI_SHADOW_SPACE + offsetof(StackLayout, cycles_remaining) + (conf.frond_late_high_ticks ? 4 : 0)]);
+    code.add(t.cvt32(), (7u << 21) - static_cast<u32>(before));
+    code.shl(t, 32);
+    code.mov(p.cvt32(), pc);
+    code.or_(t, p);
+    code.mov(p, qword[r15 + offsetof(A32JitState, frond_late_log)]);
+    code.mov(qword[p], t);
+    code.add(qword[r15 + offsetof(A32JitState, frond_late_log)], 8);
+}
+
 // Frond: before a Thumb BL or BLX pair, when the cycles left end within its first half, the interpreter runs
 // from the pair, as for a block's tail (frond_deadline_halt). The block's instructions before it are charged.
 void A32EmitX64::EmitA32FrondCheckPair(A32EmitContext& ctx, IR::Inst* inst) {

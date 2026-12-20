@@ -72,7 +72,7 @@ bool cpuJitCacheClears(const struct ArmCpu *, uint64_t *) { return false; }
 // The JIT's accesses, for the XScale's Fast engine and the ARM920T's Fast blocks.
 template <int size, bool write>
 static FORCE_INLINE bool cpuPrvJitMemOp(ArmCpu *cpu, void *buf, uint32_t va, uint_fast8_t *fsr) {
-    if (cpu->model == ArmCpuModel::arm920t)
+    if (cpu->model == ArmCpuModel::arm920t || cpu->saLate)
         return cpuPrvMemOpEx<ARM_MEMORY_SYSTEM_ARM920T, size, write>(cpu, buf, va, cpu->privileged, fsr);
     if (cpu->model == ArmCpuModel::arm710t)
         return cpuPrvMemOpEx<ARM_MEMORY_SYSTEM_ARM710T, size, write>(cpu, buf, va, cpu->privileged, fsr);
@@ -194,6 +194,8 @@ bool cpuJitCodePageWrite(ArmCpu *cpu, uint32_t va, unsigned size, uint32_t value
         cpuPrvArm920Stored(cpu, pa, size, &value);
     memcpy(e.host + (va & 0xfffu), &value, size);
     cpu->leanBus += e.counted;
+    if (unlikely(cpu->saLate)) cpuSa1100LateAccess(cpu, cpuPrvMva(cpu, va), true, e.info & 1, e.info & 2,
+                                                   cpuSa1100LateNow(cpu));
     return true;
 }
 
@@ -372,12 +374,17 @@ static uint8_t *cpuPrvJitHostCodePage(ArmCpu *cpu, uint32_t va) {
 static bool cpuPrvJitFetchMva(ArmCpu *cpu, uint32_t mva, uint32_t *word) {
     ArmMmu* mmu = cpu->memorySystem.mmu;
     const bool liveOnly = cpu->model == ArmCpuModel::arm7100 ||
-                          (cpu->model == ArmCpuModel::sa1100 && cpu->ic->arm920Enabled);
+                          (cpu->model == ArmCpuModel::sa1100 && cpu->ic->arm920Enabled && !cpu->saLate);
     // An interpreted fetch installs each new mapping on cache-backed CPUs.
     if (liveOnly && mmuIsOn(mmu) && !mmuTlbLive(mmu, mva)) return false;
+    // StrongARM late charges: an install's code check and an ahead snapshot come at times the host picks
+    // (background compiles), so they walk without filling the TLB, which the guest would see after a table edit.
     const MMUTranslateResult r = liveOnly ? mmuTranslateInspectAccess(mmu, mva, cpu->privileged, false)
-                                         : mmuTranslate(mmu, mva, cpu->privileged, false);
+                               : cpu->jitFetchNoFill && cpu->saLate ? mmuTranslateWithoutFill(mmu, mva, cpu->privileged, false)
+                                                     : mmuTranslate(mmu, mva, cpu->privileged, false);
     if (!MMU_TRANSLATE_RESULT_OK(r) || !cpu->leanPage) return false;
+    // StrongARM late charges: generated code logs a fetch per line, so it runs only cached code.
+    if (cpu->saLate && (!cpu->ic->arm920Enabled || (mmuIsOn(mmu) && !MMU_TRANSLATE_RESULT_CACHEABLE(r)))) return false;
     bool counted;
     const uint32_t pa = MMU_TRANSLATE_RESULT_PA(r);
     const uint8_t *page = cpu->leanPage(cpu->leanContext, pa & ~0xfffu, false, &counted);
@@ -441,6 +448,8 @@ void cpuJitMemoryOnly(ArmCpu *cpu, bool on) {
 }
 
 bool cpuJitRefused(const ArmCpu *cpu) { return cpu->jitRefused; }
+
+void cpuJitFetchNoFill(ArmCpu *cpu, bool on) { cpu->jitFetchNoFill = on; }
 
 bool cpuJitCodePa(ArmCpu *cpu, uint32_t va, uint32_t *pa, uint32_t *access) {
     ArmMmu* mmu = cpu->memorySystem.mmu;
@@ -1986,7 +1995,15 @@ bool cpuJitPlain(ArmCpu *cpu, uint32_t pc, uint32_t word, bool thumb) {
     if (unlikely(twgfxhle::Armed()) && !thumb && twgfxhle::EntryAt(pc) >= 0) return false;
     // A WinCE slot routine's head: the JIT's interpreter fallback runs the routine natively (Env::Hle).
     if (unlikely(cpu->jitFcseMva) && !thumb && cpuJitWinceHleHead(cpu, pc, word)) return false;
-    if (cpuPrvArmOnly<ARM_KIND_ANY>(cpu)) return !thumb && !(pc & 3) && cpuPrvArm7100JitPlain(word);
+    if (cpuPrvArmOnly<ARM_KIND_ANY>(cpu) && !cpu->saLate) return !thumb && !(pc & 3) && cpuPrvArm7100JitPlain(word);
+    // StrongARM late charges: coprocessor instructions and the unconditional space go to the step, which has the
+    // SA-1100's own.
+    if (cpu->saLate && (thumb || (pc & 3) || (word >> 28) == 15 ||
+                        ((word & 0x0c000000) == 0x0c000000 && (word & 0x0f000000) != 0x0f000000)))
+        return false;
+    // ARMv5TE and v6 doubleword and exclusive forms (LDRD, STRD, LDREX...) are undefined on the SA-1100, and the
+    // late log has no 64-bit record (a 64-bit write would read as a fetch line).
+    if (cpu->saLate && ((word & 0x0e1000d0) == 0x000000d0 || (word & 0x0f8000f0) == 0x01800090)) return false;
     // A delay loop's head ends a run, for cpuPrvDelaySkip.
     if (cpuPrvDelayFirst(cpu, pc, word, thumb) && cpuPrvDelayLoopAt(cpu, pc, thumb)) {
         if (!cpuPrvDelayHead(cpu, pc)) {
@@ -2035,9 +2052,9 @@ bool cpuJitPlain(ArmCpu *cpu, uint32_t pc, uint32_t word, bool thumb) {
                 (word & 0x0c50f000) == 0x0400f000) return false;
             // ARM710T: a register-specified shift reads PC as Rm or Rn at PC+12 (the JIT has PC+8).
             if ((cpu->model == ArmCpuModel::arm710t || arm925) && cpuPrvArm710PcShift(word)) return false;
-            // ARM710T: an unconditional SWI runs in blocks, through cpuJitSwi.
-            const bool swi710 = cpu->model == ArmCpuModel::arm710t && (word & 0x0f000000) == 0x0f000000 &&
-                                (word >> 28) == 14;
+            // ARM710T and StrongARM late charges: an unconditional SWI runs in blocks, through cpuJitSwi.
+            const bool swi710 = (cpu->model == ArmCpuModel::arm710t || cpu->saLate) &&
+                                (word & 0x0f000000) == 0x0f000000 && (word >> 28) == 14;
             // PLD, which never executes on the ARM920T (execFn_noop), is a no-op in the JIT too.
             if (((word >> 28) == 15 && (arm925 || (word & 0x0D70F000UL) != 0x0550F000UL)) ||
                 (word & 0x0ffffff0) == 0x012fff30 ||
@@ -2077,7 +2094,10 @@ bool cpuJitPlain(ArmCpu *cpu, uint32_t pc, uint32_t word, bool thumb) {
                 const bool exceptionReturn = (word & 0x0fffffff) == 0x01b0f00e || (word & 0x0fffffff) == 0x025ef004;
                 const bool swi = (word & 0x0f000000) == 0x0f000000 && (word >> 28) != 15;
                 const bool pld = (word >> 28) == 15 && (word & 0x0D70F000UL) == 0x0550F000UL;
-                if (!msrCpsr && !exceptionReturn && !dacr && !swi && !pld && cpuPrvLeanClassArm(word) == LeanClass::exit)
+                // StrongARM late charges: LDR PC, [PC, #imm], as at the exception vectors.
+                const bool ldrPcLiteral = cpu->saLate && (word & 0x0f7ff000) == 0x051ff000;
+                if (!msrCpsr && !exceptionReturn && !dacr && !swi && !pld && !ldrPcLiteral &&
+                    cpuPrvLeanClassArm(word) == LeanClass::exit)
                     return false;
             } else {
                 const uint16_t h = (pc & 2) ? word >> 16 : word & 0xffff;
@@ -2117,8 +2137,10 @@ bool cpuJitPlain(ArmCpu *cpu, uint32_t pc, uint32_t word, bool thumb) {
         if (xscaleLdm) return true;
         if (pxa310 && (word & 0x0f000010) == 0x0e000000 && ((word >> 8) & 14) == 0)
             return pxa3xxWmmxJitValid(word);
-        // The ARM710T runs EPOC, which has no Palm OS syscall dispatch: those loads are plain there.
-        if (cpu->model == ArmCpuModel::arm710t && (cpuPrvJitLdrWord(word, 9, 12) || cpuPrvJitLdrWord(word, 12, 15)))
+        // The ARM710T and the StrongARM Psions run EPOC, which has no Palm OS syscall dispatch: those loads are
+        // plain there.
+        if ((cpu->model == ArmCpuModel::arm710t || cpu->saLate) &&
+            (cpuPrvJitLdrWord(word, 9, 12) || cpuPrvJitLdrWord(word, 12, 15)))
             return cpuPrvJitPlainArm(word, false, false);
         const int syscall = cpuPrvJitSyscallPlain(cpu, pc, word);
         return syscall >= 0 ? syscall : cpuPrvJitPlainArmMemo(word, false);
@@ -2750,7 +2772,12 @@ static constexpr uint32_t arm920JitClearedSlowPath = SLOW_PATH_REASON_INSTRUCTIO
                                                      SLOW_PATH_REASON_INJECTED_CALL_DONE;
 
 bool cpuArm920JitCanRun(const ArmCpu *cpu) {
-    if (cpu->model == ArmCpuModel::sa1100 &&
+    // Late: generated code issues at one rate a run, so a clock switch waiting for its bus read is the lean path's.
+    // Loads from an armed read buffer (CP15 c9) take its words, which only the interpreter's loads look at.
+    if (cpu->model == ArmCpuModel::sa1100 && cpu->saLate &&
+        (!cpu->ic->arm920Enabled || cpu->sa1100FullClock != cpu->sa1100ClockSwitch || cpu->sa1100ReadBufferActive))
+        return false;
+    if (cpu->model == ArmCpuModel::sa1100 && !cpu->saLate &&
         (cpu->ic->arm920Prefetched ||
          (!cpu->ic->arm920Enabled && (cpu->ic->sa1100HasLines ||
           cpu->sa1100WriteBuffer.drainedAt(cpu->costClock) != cpu->costClock))))
@@ -2945,7 +2972,7 @@ uint32_t cpuArm920RunJit(ArmCpu *cpu, uint32_t budget, int *stop, uint32_t span,
     if (!cpu->jitBlocks || !budget) return 0;
     cpuPrvClearSlowPath(cpu, arm920JitClearedSlowPath);
     if (!cpuArm920JitCanRun(cpu)) return 0;
-    const bool strongArm = cpu->model == ArmCpuModel::sa1100;
+    const bool strongArm = cpu->model == ArmCpuModel::sa1100 && !cpu->saLate;
     const bool strongArmCached = strongArm && cpu->ic->arm920Enabled;
     if (strongArmCached) {
         if (!cpuPrvSa1100JitRomHit(cpu)) return 0;
@@ -2953,22 +2980,35 @@ uint32_t cpuArm920RunJit(ArmCpu *cpu, uint32_t budget, int *stop, uint32_t span,
         budget = 1;
     }
     // ARM710A and StrongARM translate only instructions without data accesses.
-    cpu->leanRun = !cpuPrvArmOnly<ARM_KIND_ANY>(cpu);
+    cpu->leanRun = !cpuPrvArmOnly<ARM_KIND_ANY>(cpu) || cpu->saLate;
     cpu->leanJit = cpu->leanRun;
+    // StrongARM late charges: the run's base for its records' clocks. Its fetches start a line afresh after it.
+    // Its code counts full rate ticks, so the budget is in ticks and what it ran is scaled to issue clocks.
+    if (cpu->saLate) {
+        cpu->saLateScale = cpuSa1100JitIssueScale(cpu);
+        budget = std::max<uint32_t>(std::min(budget, cpuLateMaxBudget) / cpu->saLateScale, 1);
+        cpuSa1100LateRun(cpu, budget);
+        cpu->saLateLine = ~0u;
+    }
     cpu->leanExit = false;
     cpu->leanDone = 0;
     // In a JIT run leanBudget only gives the access hooks their left.
     cpu->leanBudget = span ? span : budget;
-    // ARM710T: a run that ends at a privilege change goes on at the other level here, as the board's next run would,
-    // with the budget and span less what it ran. Each part starts afresh for the access hooks (jitCharged, leanBudget).
-    const bool goOn = cpu->model == ArmCpuModel::arm710t && !cpu->jitSwiHalt;
+    // ARM710T and StrongARM late charges: a run that ends at a privilege change goes on at the other level here, as
+    // the board's next run would, with the budget and span less what it ran. Each part starts afresh for the access
+    // hooks (jitCharged, leanBudget). StrongARM also goes on past an instruction the JIT refuses (the uncached
+    // exception vector) with a lean run of one, as the board would, and stops at a settle (a register access).
+    const bool goOn = (cpu->model == ArmCpuModel::arm710t || cpu->saLate) && !cpu->jitSwiHalt;
+    const uint64_t settles = cpu->saLate ? cpuSa1100LateSettles(cpu) : 0;
     uint32_t ran = 0, done = 0;
+    uint64_t lateRan = 0;  // StrongARM late charges: issue clocks put on costClock so far
     int jitStop;
     for (;;) {
         cpu->jitAccessPc = 0;
         cpu->jitCharged = 0;
         uint32_t cpsr = cpuPrvMaterializeCPSR(cpu);
-        ran += jitRun(cpu->jit, cpu->regs, cpsr, budget, jitStop);
+        const uint32_t partRan = jitRun(cpu->jit, cpu->regs, cpsr, budget, jitStop);
+        ran += partRan;
         // A marked access that faulted, or ended the run, leaves its pc behind.
         cpu->jitAccessPc = 0;
         const uint32_t part = jitLastInstructions(cpu->jit);
@@ -2976,6 +3016,46 @@ uint32_t cpuArm920RunJit(ArmCpu *cpu, uint32_t budget, int *stop, uint32_t span,
         cpu->flags = cpsr & 0xf0000000UL;
         cpu->Q = !!(cpsr & ARM_SR_Q);
         cpu->T = !!(cpsr & ARM_SR_T);
+        if (cpu->saLate) {
+            // Generated code issues by the switch (cpuSa1100JitIssueScale), and some fill marks it.
+            if (part) cpu->sa1100FullClock = cpu->sa1100ClockSwitch;
+            const uint64_t clocks = uint64_t(partRan) * cpu->saLateScale;
+            cpu->costClock += clocks;
+            lateRan += clocks;
+            if (!goOn || (!part && jitStop != FROND_JIT_INTERPRET) || partRan >= budget ||
+                cpuSa1100LateSettles(cpu) != settles || cpuSa1100JitIssueScale(cpu) != cpu->saLateScale)
+                break;
+            budget -= partRan;
+            bool leanOne = jitStop == FROND_JIT_INTERPRET && !cpuPrvJitKernelOps(cpu);
+            if (leanOne && !part) cpu->saLateRefused = cpu->regs[REG_NO_PC];
+            else if (!leanOne && jitStop == FROND_JIT_BUDGET && jitLastSwitched(cpu->jit) &&
+                     cpu->regs[REG_NO_PC] == cpu->saLateRefused)
+                leanOne = true;
+            if (leanOne) {
+                uint32_t blNext, leanClocks = 0;
+                uint64_t bus;
+                cpu->leanJit = false;
+                const uint32_t one = cpuArm920RunLeanFor(cpu, budget * cpu->saLateScale, 1, &blNext, &bus, &leanClocks);
+                cpu->leanRun = cpu->leanJit = true;
+                if (!one) break;
+                done += one;
+                lateRan += leanClocks;
+                const uint32_t ticks = (leanClocks + cpu->saLateScale - 1) / cpu->saLateScale;
+                jitStop = FROND_JIT_BUDGET;
+                if (ticks >= budget || cpuSa1100LateSettles(cpu) != settles) break;
+                budget -= ticks;
+            } else if (jitStop != FROND_JIT_BUDGET || !jitLastSwitched(cpu->jit)) {
+                break;
+            }
+            cpuPrvClearSlowPath(cpu, arm920JitClearedSlowPath);
+            if (!cpuArm920JitCanRun(cpu)) break;
+            cpuSa1100LateRun(cpu, budget);
+            cpu->saLateLine = ~0u;
+            cpu->leanExit = false;
+            cpu->leanDone = 0;
+            cpu->leanBudget = budget;
+            continue;
+        }
         if (!goOn || jitStop != FROND_JIT_BUDGET || !part || part >= budget || !jitLastSwitched(cpu->jit)) break;
         budget -= part;
         if (span) span -= std::min(span, part);
@@ -2985,6 +3065,7 @@ uint32_t cpuArm920RunJit(ArmCpu *cpu, uint32_t budget, int *stop, uint32_t span,
         cpu->leanDone = 0;
         cpu->leanBudget = span ? span : budget;
     }
+    if (cpu->saLate) ran = uint32_t(lateRan);
     if (strongArm) {
         if (strongArmCached) ran = done * cpuPrvSlotCharge(cpu, 1);
         else if (done && cpuSa1100FetchClocks(cpu)) cpu->sa1100FullClock = cpu->sa1100ClockSwitch;

@@ -17,6 +17,8 @@
 
 #include "CPU_internal.h"
 #include "guest_memory.h"
+#include "arm920_state.h"
+#include "MMU.h"
 
 // Late charges (cpuSetLateCharges). The log is one mapping the guest thread fills from its base; slots ahead of
 // it are zero and no record's second word is. Generated code writes 8-byte records (A32::UserConfig::
@@ -29,6 +31,124 @@
 // Memory order: the guest thread changes the model's state only right after a settle (cpuPrvLateQuiet). Records
 // written in C++ are release stores; before a JIT run's plain stores, a release fence publishes such a change
 // (publish), and the model thread takes an acquire fence once it sees a record outside a settle.
+// StrongARM late charges (cpuSa1100SetLate): the SA-1100 caches as tags only, with Exact's victims and charges
+// (Arm920DataCache::accessImpl, icachePrvArm920Fetch): a D-cache of 8 segments of 32 main ways and 2 mini ways, an
+// I-cache of 8 segments of 64 ways filled round robin in 16 halves, and the write buffer. Model thread.
+struct SaLateModel {
+    uint32_t dTag[8][34];  // line MVA, 1 when empty
+    uint8_t dDirty[8][34];
+    uint8_t dVictim[8], dMini[8];
+    uint32_t iTag[8][64];
+    uint8_t iVictim[16];
+    Sa1100WriteBuffer wb;
+    uint32_t pid = 0;   // the running JIT run's FCSE PID
+    uint32_t ctl = 0;   // and its control bits: 1 D-cache, 2 write buffer, 4 I-cache
+    unsigned scaleShift = 0;  // its ticks to clocks: 1 at half rate issue (ArmCpu::saLateScale 2)
+    bool busRead = false;  // a read or fill went to the bus: a waiting clock switch takes effect (cpuSa1100BusCharge)
+    // The way a line with bits 15:5 of its address was last found or filled at, checked against the tag before the
+    // segment is searched. A segment never holds a line twice, so this finds what the search would.
+    uint8_t dHint[2048] = {}, iHint[2048] = {};
+
+    void reset() {
+        for (auto &s : dTag) for (auto &t : s) t = 1;
+        for (auto &s : iTag) for (auto &t : s) t = 1;
+        std::memset(dDirty, 0, sizeof dDirty);
+        std::memset(dVictim, 0, sizeof dVictim);
+        std::memset(dMini, 0, sizeof dMini);
+        std::memset(iVictim, 0, sizeof iVictim);
+    }
+
+    // A load or store: its charge at now. c and b are the page's, dc and w the control register's.
+    uint32_t access(uint32_t mva, bool write, bool c, bool b, bool dc, bool w, uint64_t now) {
+        const unsigned set = (mva >> 5) & 7;
+        const uint32_t base = mva & ~31u;
+        uint32_t *tag = dTag[set];
+        uint8_t &hint = dHint[(mva >> 5) & 2047];
+        unsigned found = hint;
+        if (tag[found] != base) {
+            found = 34;
+            for (unsigned i = 0; i < 34; ++i)
+                if (tag[i] == base) {
+                    found = i;
+                    break;
+                }
+        }
+        if (found != 34) {
+            hint = uint8_t(found);
+            if (found >= 32) dMini[set] = uint8_t((found & 1) ^ 1);
+            if (write) dDirty[set][found] |= uint8_t(1u << ((mva & 31) / 16));
+            return 0;
+        }
+        if (write) return wb.charge(w && b ? Sa1100Bus::bufferedWrite : Sa1100Bus::write, now);
+        busRead = true;
+        if (!(dc && c)) return wb.charge(Sa1100Bus::read, now);
+        const unsigned index = b ? (dVictim[set] & 31) : 32 + dMini[set];
+        uint32_t charge = 0;
+        if (tag[index] != 1)
+            for (unsigned half = 0; half < 2; ++half)
+                if (dDirty[set][index] & (1u << half)) charge += wb.charge(Sa1100Bus::writeback, now + charge);
+        tag[index] = base;
+        hint = uint8_t(index);
+        dDirty[set][index] = 0;
+        if (b) ++dVictim[set];
+        else dMini[set] ^= 1;
+        return charge + wb.charge(Sa1100Bus::fill, now + charge);
+    }
+
+    // An instruction fetch from a line not fetched just before: a hit anywhere in its segment, cached or not.
+    uint32_t fetch(uint32_t mva, bool cached, uint64_t now) {
+        const unsigned set = (mva >> 5) & 7;
+        const uint32_t base = mva & ~31u;
+        uint32_t *tag = iTag[set];
+        uint8_t &hint = iHint[(mva >> 5) & 2047];
+        if (tag[hint] == base) return 0;
+        for (unsigned i = 0; i < 64; ++i)
+            if (tag[i] == base) {
+                hint = uint8_t(i);
+                return 0;
+            }
+        busRead = true;
+        if (!cached) return wb.charge(Sa1100Bus::read, now);
+        const unsigned half = (mva >> 5) & 15;
+        const unsigned way = (iVictim[half]++ & 31) | ((half & 8) << 2);
+        tag[way] = base;
+        hint = uint8_t(way);
+        return wb.charge(Sa1100Bus::fill, now);
+    }
+
+    uint32_t op(Sa1100LateOp o, uint32_t mva, uint64_t now) {
+        const unsigned set = (mva >> 5) & 7;
+        uint32_t charge = 0;
+        switch (o) {
+            case Sa1100LateOp::flushData:
+                for (auto &s : dTag) for (auto &t : s) t = 1;
+                std::memset(dDirty, 0, sizeof dDirty);
+                break;
+            case Sa1100LateOp::flushInstruction:
+                for (auto &s : iTag) for (auto &t : s) t = 1;
+                break;
+            case Sa1100LateOp::flushDataEntry:
+            case Sa1100LateOp::cleanDataEntry:
+                for (unsigned i = 0; i < 34; ++i) {
+                    if (dTag[set][i] != (mva & ~31u)) continue;
+                    if (o == Sa1100LateOp::cleanDataEntry) {
+                        for (unsigned half = 0; half < 2; ++half)
+                            if (dDirty[set][i] & (1u << half)) charge += wb.charge(Sa1100Bus::writeback, now + charge);
+                        dDirty[set][i] = 0;
+                    } else {
+                        dTag[set][i] = 1;
+                        dDirty[set][i] = 0;
+                    }
+                }
+                break;
+            case Sa1100LateOp::drain:
+                charge = wb.charge(Sa1100Bus::drain, now);
+                break;
+        }
+        return charge;
+    }
+};
+
 struct LateCost {
     static constexpr size_t kBytes = size_t(1) << 30;     // reserved; only what the ring uses is touched
     static constexpr size_t kRunAt = size_t(1) << 28;     // a JIT run starting past this settles first
@@ -38,9 +158,10 @@ struct LateCost {
 #if defined(_WIN32)
     static constexpr size_t kCommitStep = size_t(1) << 20;  // Windows commits the log in steps as it's written
 #endif
+    static constexpr size_t kLocalAt = size_t(1) << 28;   // the guest thread's own records (cpuSa1100LateLocal)
     static constexpr unsigned kSpins = 200000;           // idle polls before the model thread sleeps
     static constexpr unsigned kAhead = 4;                 // lines the writer is ahead before the model reads
-    enum : uint32_t { kAccess = 1, kRun = 2, kEnd = 3, kSync = 4 };
+    enum : uint32_t { kAccess = 1, kRun = 2, kEnd = 3, kSync = 4, kFetch = 5, kOp = 6 };
     ArmCpu *cpu = nullptr;
     // Guest thread.
     uint8_t *base = nullptr, *cursor = nullptr;
@@ -63,6 +184,12 @@ struct LateCost {
     bool runCharged = false;
     uint64_t sliceCharges = 0;  // charges made since the last end record: the model's clock runs ahead by them
     uint8_t *page = nullptr;    // per MVA page: 0x80 | cache costs index << 3 | policy, from the guest's records
+    // StrongARM (sa): the model, and page holds 0x80 | B << 1 | C by VA page, from the guest's records.
+    bool sa = false;
+    uint8_t *settledAt = nullptr;  // the write pointer after the last StrongARM settle
+    uint8_t *localFrom = nullptr;  // in local mode, the log's write pointer to go back to
+    uint64_t localCharges = 0;     // in local mode, the charges since cpuSa1100LateLocal last handed them over
+    SaLateModel *saModel = nullptr;
     uint64_t inlineRecords = 0, guestRecords = 0, wide = 0, charges = 0, unknownPages = 0, skipped = 0;
     // FROND_EXIT_STATS: where the model thread has read to, after each pass.
     std::atomic<const uint8_t *> readAt{nullptr};
@@ -621,7 +748,10 @@ static FORCE_INLINE void cpuPrvLateClear(const uint8_t *p) {
 
 // Runs the model over the records from p to end (a record that starts before end is taken whole) and zeroes
 // them. Returns where it stopped. Model thread.
+static const uint8_t *cpuPrvLateProcessSa(LateCost *L, const uint8_t *p, const uint8_t *end);
+
 static const uint8_t *cpuPrvLateProcess(LateCost *L, const uint8_t *p, const uint8_t *end) {
+    if (L->sa) return cpuPrvLateProcessSa(L, p, end);
     struct ArmCpu *cpu = L->cpu;
     const cost::Core core = cost::Core(cpu->costCore);
     uint64_t charges = L->sliceCharges, base = L->runBase, inl = 0, wide = 0;
@@ -699,6 +829,89 @@ static const uint8_t *cpuPrvLateProcess(LateCost *L, const uint8_t *p, const uin
     L->runCharged = charged;
     L->inlineRecords += inl;
     L->wide += wide;
+    return p;
+}
+
+// The StrongARM's records (cpuSa1100SetLate). Generated code's: a data access as the XScale's, or with bits 22
+// and 23 both set the first fetch from a line (A32::UserConfig::frond_late_fetch_lines), both by VA, which the
+// run's PID makes an MVA. The guest thread's, by MVA with the clock: kAccess (bit 0 store, 1 C, 2 B, 3 D-cache on,
+// 4 write buffer on), kFetch (bit 0 cached), kOp (the Sa1100LateOp), and kRun (the base, PID >> 25 << 8 and the
+// control bits of SaLateModel::ctl).
+static const uint8_t *cpuPrvLateProcessSa(LateCost *L, const uint8_t *p, const uint8_t *end) {
+    SaLateModel &m = *L->saModel;
+    uint64_t charges = L->sliceCharges, base = L->runBase, inl = 0;
+    uint8_t *const page = L->page;
+    while (p < end) {
+        uint64_t rec = cpuPrvLateLoad(p);
+        while (unlikely(!(rec >> 32))) {
+            cpuPrvLateRelax();
+            rec = cpuPrvLateLoad(p);
+        }
+        const uint32_t va = uint32_t(rec), t = uint32_t(rec >> 32);
+        if (likely(!(t >> 24))) {
+            cpuPrvLateClear(p);
+            p += 8;
+            const uint64_t now = base - (uint64_t(t & 0x3fffffu) << m.scaleShift) + charges;
+            const uint32_t mva = va < 0x02000000u ? va | m.pid : va;
+            // Generated code runs only code its translation found cacheable (cpuPrvJitFetchMva).
+            if ((t & (3u << 22)) == (3u << 22)) {
+                // The record's clock is the instruction's start; the fetch sees its first clock (cpuCycleArm).
+                charges += m.fetch(mva, m.ctl & 4, now + 1);
+            } else {
+                uint8_t info = page[mva >> 12];
+                if (unlikely(!info)) {
+                    // Not seen through the guest thread yet: RAM's usual cacheable, bufferable mapping.
+                    L->unknownPages++;
+                    info = 3;
+                }
+                charges += m.access(mva, t & (1u << 22), info & 1, info & 2, m.ctl & 1, m.ctl & 2, now);
+            }
+            ++inl;
+            continue;
+        }
+        (void)__atomic_load_n(reinterpret_cast<const uint64_t *>(p), __ATOMIC_ACQUIRE);
+        cpuPrvLateClear(p);
+        switch (t >> 24) {
+            case LateCost::kAccess:
+            case LateCost::kFetch:
+            case LateCost::kOp: {
+                const uint64_t now = cpuPrvLateLoad(p + 8) + charges;
+                cpuPrvLateClear(p + 8);
+                p += 16;
+                L->guestRecords++;
+                if (t >> 24 == LateCost::kAccess) {
+                    page[va >> 12] = uint8_t(0x80 | (t >> 1 & 3));
+                    charges += m.access(va, t & 1, t & 2, t & 4, t & 8, t & 16, now);
+                } else if (t >> 24 == LateCost::kFetch) {
+                    charges += m.fetch(va, t & 1, now);
+                } else {
+                    charges += m.op(Sa1100LateOp(t & 0xff), va, now);
+                }
+                break;
+            }
+            case LateCost::kRun:
+                base = cpuPrvLateLoad(p + 8);
+                cpuPrvLateClear(p + 8);
+                p += 16;
+                m.pid = (t >> 8 & 0x3f) << 25;
+                m.ctl = t & 7;
+                m.scaleShift = (t >> 3) & 1;
+                break;
+            case LateCost::kEnd: {
+                p += 8;
+                L->handed = charges;
+                L->charges += charges;
+                charges = 0;
+                break;
+            }
+            default:
+                p += 8;
+                break;
+        }
+    }
+    L->sliceCharges = charges;
+    L->runBase = base;
+    L->inlineRecords += inl;
     return p;
 }
 
@@ -867,14 +1080,21 @@ static void cpuPrvLateSync(struct ArmCpu *cpu, uint32_t kind) {
     }
 }
 
+// A StrongARM log left local between spans (runStrongArmLate) goes back to the model thread before a sync.
+static void cpuPrvSaLocalOff(struct ArmCpu *cpu) {
+    if (cpu->late && cpu->late->localFrom) cpuSa1100LateLocal(cpu, false);
+}
+
 static void cpuPrvLateQuiet(const struct ArmCpu *cpu) {
     if (!cpu->lateOn) return;
+    cpuPrvSaLocalOff(const_cast<struct ArmCpu *>(cpu));
     cpuPrvLateSync(const_cast<struct ArmCpu *>(cpu));
     cpu->late->publish = true;
 }
 
 // Settles and moves the charges so far into the debt the next batches pay. Guest thread, outside a JIT run.
 static void cpuPrvLateToDebt(struct ArmCpu *cpu) {
+    cpuPrvSaLocalOff(cpu);
     LateCost *L = cpu->late;
     cpuPrvLateSync(cpu, LateCost::kEnd);
     cpu->lateDebt += L->handed;
@@ -885,11 +1105,13 @@ static void cpuPrvLateToDebt(struct ArmCpu *cpu) {
 static void cpuPrvLateStop(struct ArmCpu *cpu) {
     LateCost *L = cpu->late;
     if (!L) return;
+    cpuPrvSaLocalOff(cpu);
     L->stop = true;
     cpuPrvLateSync(cpu);
     L->thread.join();
     cpuPrvLateUnmap(L->base);
     free(L->page);
+    delete L->saModel;
     delete L;
     cpu->late = nullptr;
     cpu->lateOn = false;
@@ -932,7 +1154,7 @@ void cpuLateRunExit(struct ArmCpu *cpu, unsigned cause) {
     const bool settle = cause != 0;
     // Interpret exits and the kernel entries behind the others are where device.exe's mixer reads the clock
     // closely enough that a lagging one moves the guest; budget ends are most exits and don't.
-    if (!settle || !cpu->lateOn || !cpu->cyclesInProgress || !cpu->costInJitRun) return;
+    if (!settle || !cpu->lateOn || cpu->saLate || !cpu->cyclesInProgress || !cpu->costInJitRun) return;
     LateCost *L = cpu->late;
     if (unlikely(cpuExitStatsOn)) cpuPrvLateWaits().reason = cause < 12 ? cause : 13;
     cpuPrvLateSync(cpu, LateCost::kEnd);
@@ -949,6 +1171,7 @@ void cpuLateSliceEnd(struct ArmCpu *cpu) {
 
 bool cpuLateStats(struct ArmCpu *cpu, struct CpuLateStats *out) {
     if (!cpu->lateOn) return false;
+    cpuPrvSaLocalOff(cpu);
     LateCost *L = cpu->late;
     cpuPrvLateSync(cpu);
     *out = {L->inlineRecords + L->wide + L->guestRecords, L->inlineRecords, L->guestRecords,
@@ -1001,16 +1224,269 @@ __attribute__((noinline)) void cpuPrvArm710CostAccess(struct ArmCpu *cpu, uint32
 }
 
 void cpuSa1100BusCharge(ArmCpu* cpu, Sa1100Bus op) {
-    if (!cpu->ic->costOn || !cpu->costMemoryAsked || !cpu->cyclesInProgress) return;
+    if (cpu->saLate || !cpu->ic->costOn || !cpu->costMemoryAsked || !cpu->cyclesInProgress) return;
     const uint64_t now = cpu->costClock + *cpu->cyclesInProgress + cpu->jitHint.pending;
     cpu->jitHint.pending += cpu->sa1100WriteBuffer.charge(op, now);
     if (op == Sa1100Bus::read || op == Sa1100Bus::fill) cpu->sa1100FullClock = cpu->sa1100ClockSwitch;
 }
 
+// ---- StrongARM late charges ----
+
+
+bool cpuSa1100Late(const ArmCpu* cpu) { return cpu->saLate; }
+
+uint64_t cpuSa1100LateSettles(const ArmCpu* cpu) { return cpu->late ? cpu->late->settles : 0; }
+
+bool cpuSa1100ClockSwitchWaiting(const ArmCpu* cpu) { return cpu->sa1100FullClock != cpu->sa1100ClockSwitch; }
+
+int cpuSa1100LateFindLine(const ArmCpu* cpu, uint32_t mva, bool data) {
+    const LateCost* L = cpu->late;
+    if (!cpu->saLate || *L->where != (L->localFrom ? L->base + LateCost::kLocalAt : L->settledAt)) return -2;
+    const SaLateModel& m = *L->saModel;
+    const unsigned set = (mva >> 5) & 7, ways = data ? 34 : 64;
+    const uint32_t* tag = data ? m.dTag[set] : m.iTag[set];
+    for (unsigned i = 0; i < ways; ++i)
+        if (tag[i] == (mva & ~31u)) return int(i);
+    return -1;
+}
+
+uint64_t cpuSa1100LateNow(const ArmCpu* cpu) {
+    const uint64_t clock = cpu->costClock;
+#ifdef FROND_DYNARMIC
+    if (cpu->leanJit) return clock + uint64_t(jitRanThroughNow(cpu->jit)) * cpu->saLateScale;
+#endif
+    if (cpu->leanRun) return clock + cpu->leanDone;
+    return cpu->cyclesInProgress ? clock + *cpu->cyclesInProgress : clock;
+}
+
+static void cpuPrvSaLateLocalTake(ArmCpu* cpu);
+
+static FORCE_INLINE void cpuPrvSaLateRecord(ArmCpu* cpu, uint32_t va, uint32_t word, uint64_t payload) {
+    LateCost* L = cpu->late;
+    if (unlikely(size_t(*L->where - L->base) > LateCost::kSyncAt)) cpuPrvLateSync(cpu);
+    uint8_t*& c = *L->where;
+    std::memcpy(c + 8, &payload, 8);
+    cpuPrvLateRecord(c, va, word);
+    c += 16;
+    if (unlikely(L->localFrom != nullptr)) cpuPrvSaLateLocalTake(cpu);
+}
+
+void cpuSa1100LateAccess(ArmCpu* cpu, uint32_t mva, bool write, bool c, bool b, uint64_t now) {
+    const uint32_t ctl = *cpu->cp15ControlWord;
+    const uint32_t word = LateCost::kAccess << 24 | (ctl & 8 ? 16u : 0u) | (ctl & 4 ? 8u : 0u) | (b ? 4u : 0u) |
+                          (c ? 2u : 0u) | (write ? 1u : 0u);
+    // A read on the bus takes up the clock switch setting, as cpuSa1100BusCharge's (fills only the model sees).
+    if (!write && !((ctl & 4) && c)) cpu->sa1100FullClock = cpu->sa1100ClockSwitch;
+    cpuPrvSaLateRecord(cpu, mva, word, now);
+}
+
+void cpuSa1100LateFetch(ArmCpu* cpu, uint32_t mva, bool cached, uint64_t now) {
+    if (!cached) cpu->sa1100FullClock = cpu->sa1100ClockSwitch;
+    cpuPrvSaLateRecord(cpu, mva, LateCost::kFetch << 24 | (cached ? 1u : 0u), now);
+}
+
+void cpuSa1100LateStepFetch(ArmCpu* cpu, uint32_t mva, bool cached) {
+    if (cached && (mva | 31) == cpu->saLateLine) return;
+    cpu->saLateLine = cached ? mva | 31 : ~0u;
+    cpuSa1100LateFetch(cpu, mva, cached, cpuSa1100LateNow(cpu));
+}
+
+void cpuSa1100LateOp(ArmCpu* cpu, Sa1100LateOp op, uint32_t mva) {
+    if (!cpu->saLate) return;
+    if (op == Sa1100LateOp::flushInstruction || op == Sa1100LateOp::flushData) cpu->saLateLine = ~0u;
+    cpuPrvSaLateRecord(cpu, mva, LateCost::kOp << 24 | uint32_t(op), cpuSa1100LateNow(cpu));
+}
+
+void cpuSa1100LateRun(ArmCpu* cpu, uint32_t budget) {
+    const uint32_t ctl = *cpu->cp15ControlWord;
+    const uint32_t word = LateCost::kRun << 24 | (cpuGetPid(cpu) >> 25) << 8 | (cpu->saLateScale == 2 ? 8u : 0u) |
+                          (ctl & 0x1000 ? 4u : 0u) | (ctl & 8 ? 2u : 0u) | (ctl & 4 ? 1u : 0u);
+    cpuPrvSaLateRecord(cpu, 1, word, cpu->costClock + (budget + (uint64_t(1) << 21)) * cpu->saLateScale);
+}
+
+// Local mode: the guest thread works out its own records' charges, so a span can end on the clock an instruction
+// reaches with its charges, as Exact's. The model thread is idle after the settle and the records go to a part of
+// the log it never reads.
+// Each record is taken as it's written: its charge goes on the clock at once, and off a lean run's budget, so the
+// run ends where its clock with charges reaches the budget.
+static void cpuPrvSaLateLocalTake(ArmCpu* cpu) {
+    LateCost* L = cpu->late;
+    uint8_t* const from = L->base + LateCost::kLocalAt;
+    uint8_t*& c = *L->where;
+    if (c == from) return;
+    cpuPrvLateProcessSa(L, from, c);
+    c = from;
+    SaLateModel& m = *L->saModel;
+    if (m.busRead) {
+        m.busRead = false;
+        cpu->sa1100FullClock = cpu->sa1100ClockSwitch;
+    }
+    const uint64_t charges = L->sliceCharges;
+    if (!charges) return;
+    L->sliceCharges = 0;
+    L->charges += charges;
+    L->localCharges += charges;
+    cpu->costClock += charges;
+    if (cpu->leanRun && !cpu->leanJit) {
+        cpu->leanBudget = cpu->leanBudget > charges ? cpu->leanBudget - uint32_t(charges) : 0;
+    } else if (cpu->saStepCap && cpu->cyclesInProgress) {
+        // The interpreter stops after this instruction once its clock with charges reaches the cap.
+        cpu->saStepCharges += uint32_t(std::min<uint64_t>(charges, UINT32_MAX / 2));
+        if (uint64_t(*cpu->cyclesInProgress) + cpu->saStepCharges >= cpu->saStepCap)
+            cpuPrvSetSlowPath(cpu, SLOW_PATH_REASON_RESCHEDULE);
+    }
+}
+
+void cpuSa1100LateStepCap(ArmCpu* cpu, uint32_t cap) {
+    cpu->saStepCap = cap;
+    cpu->saStepCharges = 0;
+}
+
+static uint64_t cpuPrvSaLateLocalHand(ArmCpu* cpu) {
+    LateCost* L = cpu->late;
+    cpuPrvSaLateLocalTake(cpu);
+    const uint64_t charges = L->localCharges;
+    L->localCharges = 0;
+    return charges;
+}
+
+uint64_t cpuSa1100LateLocal(ArmCpu* cpu, bool on) {
+    LateCost* L = cpu->late;
+    if (on == (L->localFrom != nullptr)) return on ? cpuPrvSaLateLocalHand(cpu) : 0;
+    if (on) {
+        const uint64_t charges = cpuSa1100LateSettle(cpu);
+        L->localFrom = *L->where;
+        *L->where = L->base + LateCost::kLocalAt;
+        L->saModel->busRead = false;
+        L->localCharges = 0;
+        return charges;
+    }
+    const uint64_t charges = cpuPrvSaLateLocalHand(cpu);
+    *L->where = L->localFrom;
+    L->localFrom = nullptr;
+    // The next JIT run's plain records come after the guest thread's changes to the model.
+    L->publish = true;
+    return charges;
+}
+
+uint64_t cpuSa1100LateSettle(ArmCpu* cpu) {
+    LateCost* L = cpu->late;
+    if (L->localFrom) return cpuPrvSaLateLocalHand(cpu);
+    if (*L->where == L->settledAt) return 0;
+    cpuPrvLateSync(cpu, LateCost::kEnd);
+    L->settledAt = *L->where;
+    L->exitSettles++;
+    const uint64_t handed = L->handed;
+    cpu->costClock += handed;
+    return handed;
+}
+
+void cpuSa1100LateTake(ArmCpu* cpu) {
+    if (!cpu->saLate) return;
+    if (cpu->late->localFrom) cpuSa1100LateLocal(cpu, false);
+    cpuSa1100LateSettle(cpu);
+    SaLateModel& m = *cpu->late->saModel;
+    m.reset();
+    const auto* dc = cpu->arm920DataCache;
+    for (unsigned set = 0; set < 8; ++set) {
+        for (unsigned way = 0; way < 34; ++way) {
+            const auto& line = dc->lines[set][way];
+            if (!line.valid) continue;
+            m.dTag[set][way] = line.va;
+            m.dDirty[set][way] = line.dirty;
+        }
+        m.dVictim[set] = dc->victim[set];
+        m.dMini[set] = dc->saMiniVictim[set];
+    }
+    const auto* ic = cpu->ic;
+    for (unsigned set = 0; set < 8; ++set)
+        for (unsigned way = 0; way < 64; ++way)
+            if (ic->arm920Lines[set][way].valid) m.iTag[set][way] = ic->arm920Tags[set][way];
+    std::memcpy(m.iVictim, ic->sa1100Victim, sizeof m.iVictim);
+    m.wb = cpu->sa1100WriteBuffer;
+    cpu->late->publish = true;
+    cpu->saLateLine = ~0u;
+}
+
+// The model's line at mva as a saved line: its physical address and words from memory, which Fast keeps current.
+// False when the page no longer maps to plain memory; the line is then left out.
+static bool cpuPrvSaLateLine(const ArmCpu* cpu, uint32_t mva, uint32_t& pa, uint32_t* words, bool* bufferable) {
+    const MMUTranslateResult r = mmuTranslateWithoutFill(cpu->memorySystem.mmu, mva, true, false);
+    if (!MMU_TRANSLATE_RESULT_OK(r) || !cpu->leanPage) return false;
+    pa = uint32_t(MMU_TRANSLATE_RESULT_PA(r));
+    bool counted;
+    const uint8_t* page = cpu->leanPage(cpu->leanContext, pa & ~0xfffu, false, &counted);
+    if (!page) return false;
+    std::memcpy(words, page + (pa & 0xfe0u), 32);
+    if (bufferable) *bufferable = (r >> 61) & 1;
+    return true;
+}
+
+void cpuSa1100LateCapture(const ArmCpu* cpu, Sa1100SavedState& s) {
+    if (!cpu->saLate || !cpu->late || !cpu->late->saModel) return;
+    const SaLateModel& m = *cpu->late->saModel;
+    for (unsigned set = 0; set < 8; ++set) {
+        for (unsigned way = 0; way < 64; ++way) {
+            auto& line = s.dataLines[set][way];
+            line = {};
+            if (way >= 34 || m.dTag[set][way] == 1) continue;
+            line.va = m.dTag[set][way];
+            line.valid = cpuPrvSaLateLine(cpu, line.va, line.pa, line.words, &line.bufferable);
+            line.dirty = line.valid ? m.dDirty[set][way] : 0;
+        }
+        s.dcacheVictim[set] = m.dVictim[set];
+        s.miniVictims[set] = m.dMini[set];
+        for (unsigned way = 0; way < 64; ++way) {
+            auto& line = s.instructionLines[set][way];
+            line = {};
+            if (m.iTag[set][way] == 1) continue;
+            line.base = m.iTag[set][way];
+            uint32_t pa;
+            line.valid = cpuPrvSaLateLine(cpu, line.base, pa, line.words, nullptr);
+        }
+    }
+    std::memcpy(s.instructionVictims, m.iVictim, sizeof s.instructionVictims);
+}
+
+void cpuSa1100LateSync(ArmCpu* cpu) {
+    if (!cpu->saLate) return;
+    if (cpu->late->localFrom) cpuSa1100LateLocal(cpu, false);
+    cpuSa1100LateSettle(cpu);
+    cpu->sa1100WriteBuffer = cpu->late->saModel->wb;
+}
+
+void cpuSa1100SetLate(ArmCpu* cpu, bool on) {
+    if (on == cpu->saLate) return;
+    if (on) {
+        if (cpu->lateOn) return;  // the XScale's late charges never meet a StrongARM
+        if (!cpu->late) cpuPrvLateStart(cpu);
+        LateCost* L = cpu->late;
+        L->sa = true;
+        if (!L->saModel) L->saModel = new SaLateModel;
+        L->saModel->reset();
+        L->saModel->wb = cpu->sa1100WriteBuffer;
+        L->publish = true;
+        L->settledAt = *L->where;
+        cpu->lateOn = true;
+        cpu->saLate = true;
+        cpu->ic->sa1100Late = true;
+        cpu->saLateLine = ~0u;
+        cpu->saLateScale = 1;
+        cpu->sa1100FullClock = cpu->sa1100ClockSwitch;
+        return;
+    }
+    cpuSa1100LateSync(cpu);
+    cpu->saLate = false;
+    cpu->ic->sa1100Late = false;
+    cpuPrvLateStop(cpu);
+}
+
 uint32_t cpuSa1100FetchClocks(const ArmCpu* cpu) {
-    return cpu->model == ArmCpuModel::sa1100 && cpu->ic->costOn && cpu->costMemoryAsked
+    return cpu->model == ArmCpuModel::sa1100 && cpu->ic->costOn && cpu->costMemoryAsked && !cpu->saLate
         ? Sa1100WriteBuffer::firstWord : 0;
 }
+
+uint32_t cpuSa1100LateReadClocks() { return Sa1100WriteBuffer::firstWord; }
 
 uint32_t cpuSa1100JitIssueScale(const ArmCpu* cpu) {
     if (cpu->model != ArmCpuModel::sa1100 || !cpu->ic->costOn) return 1;
@@ -1019,7 +1495,8 @@ uint32_t cpuSa1100JitIssueScale(const ArmCpu* cpu) {
 
 void cpuSa1100SetClockSwitch(ArmCpu* cpu, bool enabled) {
 #ifdef FROND_DYNARMIC
-    if (cpu->jit && cpu->sa1100ClockSwitch != enabled) jitClear(cpu->jit);
+    // Late charges' code counts full rate ticks, which each run scales (cpuArm920RunJit), so it stays.
+    if (cpu->jit && !cpu->saLate && cpu->sa1100ClockSwitch != enabled) jitClear(cpu->jit);
 #endif
     cpu->sa1100ClockSwitch = enabled;
     if (enabled) cpu->sa1100FullClock = true;
@@ -1046,9 +1523,11 @@ bool cpuSa1100ChargeReadOnlyPoll(ArmCpu* cpu, uint64_t clocks) {
     if (cpu->model != ArmCpuModel::sa1100 || !cpuArm920StepSkipAllowed(cpu) || cpu->T ||
         (cpu->waitingIrqs && !cpu->I) || (cpu->waitingFiqs && !cpu->F) ||
         patchDispatchTailpatchPending(cpu->patchDispatch) || cpu->sa1100ReadBufferActive ||
-        cpu->sa1100FullClock != cpu->sa1100ClockSwitch ||
-        cpu->sa1100WriteBuffer.drainedAt(cpu->costClock) != cpu->costClock)
+        cpu->sa1100FullClock != cpu->sa1100ClockSwitch)
         return false;
+    // With late charges the write buffer is the model's, settled by now (runStrongArmLate ends settled).
+    const Sa1100WriteBuffer &wb = cpu->saLate ? cpu->late->saModel->wb : cpu->sa1100WriteBuffer;
+    if (wb.drainedAt(cpu->costClock) != cpu->costClock) return false;
     cpu->costClock += clocks;
     return true;
 }
@@ -1167,8 +1646,8 @@ static void cpuPrvSetCostMemory(struct ArmCpu *cpu) {
                       (core == cost::Core::pxa25x || core == cost::Core::pxa27x);
     // Late charges (cpuSetLateCharges): Fast with the full XScale model only, on the model thread; generated code
     // logs and keeps no hint. Turning them off hands the charges so far to the debt.
-    const bool late = cpuLateAsked(cpu) && cpu->costMemory && fast;
-    if (late != cpu->lateOn) {
+    const bool late = cpu->saLate || (cpuLateAsked(cpu) && cpu->costMemory && fast);
+    if (!cpu->saLate && late != cpu->lateOn) {
         if (cpu->lateOn) cpuPrvLateToDebt(cpu);
         if (late && !cpu->late) cpuPrvLateStart(cpu);
         // The model thread takes over a model the guest thread kept while late charges were off.
