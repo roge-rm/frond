@@ -2366,6 +2366,9 @@ class RunningModel(
         private set
     var magicCapStatus by mutableStateOf<String?>(null)
         private set
+    // True while the separately supplied Frond Link package is mounted in slot 1.
+    var magicCapPackage by mutableStateOf(false)
+        private set
 
     fun magicCapCommand(command: String, argument: String = "", uri: Uri? = null) {
         if (!hasMagicCapLink) return
@@ -2403,6 +2406,12 @@ class RunningModel(
                 }
                 if (!reply.ok) return@device reply.message
                 activity.runOnUiThread {
+                    if (command == "magiccap-package") {
+                        magicCapPackage = reply.code == "present"
+                        return@runOnUiThread
+                    }
+                    if (command == "magiccap-helper") magicCapPackage = true
+                    if (command == "magiccap-eject" && argument.startsWith("1")) magicCapPackage = false
                     fun packages() = reply.message.lineSequence().filter { it.isNotEmpty() }.map { ControlLink.decode(it) }.toList()
                     when (command) {
                         "magiccap-apps" -> magicCapInstalled = packages()

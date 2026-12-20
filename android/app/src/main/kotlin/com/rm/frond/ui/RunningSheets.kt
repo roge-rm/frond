@@ -590,17 +590,20 @@ private fun MagicCapApplications(model: RunningModel) {
     }
     var delete by remember { mutableStateOf<Pair<Int, String>?>(null) }
     val enabled = model.busy == null
+    val linked = enabled && model.magicCapPackage
+    LaunchedEffect(Unit) { model.magicCapCommand("magiccap-package") }
     SheetAction("Insert Frond Link package…", enabled = enabled) { helper.launch(arrayOf("*/*")) }
-    SheetAction("Connect Frond Link", enabled = enabled) { model.magicCapCommand("magiccap-connect") }
-    SheetAction("Disconnect Frond Link", enabled = enabled) { model.magicCapCommand("magiccap-disconnect") }
-    SheetAction("List installed packages", enabled = enabled) { model.magicCapCommand("magiccap-apps") }
+    if (!model.magicCapPackage) Text("The rest needs the Frond Link package.", Modifier.padding(horizontal = 16.dp))
+    SheetAction("Connect Frond Link", enabled = linked) { model.magicCapCommand("magiccap-connect") }
+    SheetAction("Disconnect Frond Link", enabled = linked) { model.magicCapCommand("magiccap-disconnect") }
+    SheetAction("List installed packages", enabled = linked) { model.magicCapCommand("magiccap-apps") }
     if (model.hasMagicCapPackageRemoval) model.magicCapInstalled.forEachIndexed { index, name ->
-        SheetAction("Delete $name…", enabled = enabled) { delete = index + 1 to name }
+        SheetAction("Delete $name…", enabled = linked) { delete = index + 1 to name }
     }
     SheetAction("Insert package card…", enabled = enabled) { stage.launch(arrayOf("*/*")) }
-    SheetAction("List card packages", enabled = enabled) { model.magicCapCommand("magiccap-card-apps") }
+    SheetAction("List card packages", enabled = linked) { model.magicCapCommand("magiccap-card-apps") }
     model.magicCapCardApps.forEachIndexed { index, name ->
-        SheetAction("Install $name", enabled = enabled) { model.magicCapCommand("magiccap-install", (index + 1).toString()) }
+        SheetAction("Install $name", enabled = linked) { model.magicCapCommand("magiccap-install", (index + 1).toString()) }
     }
     model.magicCapStatus?.let { Text(it, Modifier.padding(horizontal = 16.dp)) }
     delete?.let { (index, name) ->
@@ -635,7 +638,8 @@ private fun MagicCapStorage(model: RunningModel) {
         }
         SheetAction("Eject card $slot…", enabled = enabled) { ejectSlot = slot }
     }
-    SheetAction("Back up…", enabled = enabled) { backup.launch("Magic-Cap-backup.img") }
+    SheetAction("Back up…", enabled = enabled && model.magicCapPackage) { backup.launch("Magic-Cap-backup.img") }
+    if (!model.magicCapPackage) Text("Back up needs the Frond Link package.", Modifier.padding(horizontal = 16.dp))
     model.magicCapStatus?.let { Text(it, Modifier.padding(horizontal = 16.dp)) }
     if (ejectSlot != 0) {
         AlertDialog(onDismissRequest = { ejectSlot = 0 }, title = { Text("Eject card $ejectSlot?") },

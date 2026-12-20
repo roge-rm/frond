@@ -2288,10 +2288,12 @@ inline uint64_t deviceProfilePendingHardware5(const DeviceProfile5& p) {
     if (p.cohort == DeviceCohort5::magiccapRom) {
         pending |= uint64_t(DeviceHardware5::display) | uint64_t(DeviceHardware5::touch) |
                    uint64_t(DeviceHardware5::buttons) | uint64_t(DeviceHardware5::serialKeyboard) |
-                   uint64_t(DeviceHardware5::serial) | uint64_t(DeviceHardware5::modem) |
+                   uint64_t(DeviceHardware5::serial) |
                    uint64_t(DeviceHardware5::infrared) | uint64_t(DeviceHardware5::speaker) |
                    uint64_t(DeviceHardware5::microphone) | uint64_t(DeviceHardware5::pcCard) |
                    uint64_t(DeviceHardware5::battery) | uint64_t(DeviceHardware5::rtc);
+        if (p.deviceType != deviceTypeMagicLinkPic2000)
+            pending |= uint64_t(DeviceHardware5::modem);
         if (p.deviceType == deviceTypeMagicLinkPic1000 || p.deviceType == deviceTypeMagicLinkPic2000)
             pending |= uint64_t(DeviceHardware5::holdSwitch) | uint64_t(DeviceHardware5::infraredRemote);
         if (p.deviceType == deviceTypeMotorolaEnvoy)
@@ -2354,7 +2356,7 @@ inline uint64_t deviceProfilePendingHardware5(const DeviceProfile5& p) {
                    uint64_t(DeviceHardware5::infraredKeyboard) | uint64_t(DeviceHardware5::microphone);
     // Infrared Frond doesn't run yet counts too.
     if ((p.capabilities.infrared || (pending & uint64_t(DeviceHardware5::infrared))) &&
-        !deviceProfileFullKeyboard5(p.deviceType))
+        p.cohort != DeviceCohort5::magiccapRom && !deviceProfileFullKeyboard5(p.deviceType))
         pending |= uint64_t(DeviceHardware5::infraredKeyboard);
     if (deviceProfileRuns68k5(p.deviceType) && p.capabilities.serial && !deviceTypeIsPilot5(p.deviceType) &&
         (p.group == DeviceGroup5::palmClassic || p.group == DeviceGroup5::handspring || p.group == DeviceGroup5::ibm))

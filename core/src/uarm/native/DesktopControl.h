@@ -1107,6 +1107,10 @@ class DesktopControl {
 
     Reply dispatchMagicCap(MagicCapSoc& board, const std::string& command, const std::string& arg) {
         using Operation = MagicCap::Link::Operation;
+        if (command == "magiccap-package") {
+            std::vector<uint8_t> card;
+            return {true, board.machine.copyCard(0, card) ? "present" : "absent", ""};
+        }
         if (command == "magiccap-restore")
             return {false, "unsupported", "Restore using the Magic Cap Storeroom."};
         if (board.GetDeviceType() == deviceTypeMotorolaEnvoy && command == "magiccap-delete")
@@ -1258,7 +1262,7 @@ class DesktopControl {
         if (command.rfind("magiccap-", 0) == 0) {
             auto* board = dynamic_cast<MagicCapSoc*>(ctx.soc);
             return board ? dispatchMagicCap(*board, command, path)
-                         : Reply{false, "unsupported", "Frond Link requires a PIC-2000."};
+                         : Reply{false, "unsupported", "Frond Link requires a Magic Cap machine."};
         }
         if (command.rfind("maemo-", 0) == 0) return dispatchMaemo(*ctx.soc, command, path);
         if (command == "scan-barcode") {

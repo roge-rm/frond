@@ -139,7 +139,6 @@ struct Options {
     optional<string> nand;
     optional<string> sd;
     bool pcCard = false;
-    bool magicCapStaged = false;
     optional<unsigned int> gdbPort;
     optional<unsigned int> mips; // MHz of the core clock; unset follows the device's own clock (Original).
     optional<string> speed;      // --speed: original, a Faster multiplier (2x) or uncapped
@@ -1480,10 +1479,6 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                                       : treo650Firmware::Variant::Unknown;
         const bool revo = deviceTypeIsPsionEpoc5(deviceType);
         const bool magicCap = deviceType == deviceTypeMagicLinkPic2000 || deviceType == deviceTypeMotorolaEnvoy;
-        if (options.magicCapStaged && deviceType != deviceTypeMagicLinkPic2000) {
-            cerr << "--magiccap-staged requires stock PIC-2000 firmware" << endl;
-            return false;
-        }
         const bool hplx = deviceType == deviceTypeHp360lx;
         const bool ipaq210 = deviceType == deviceTypeIpaq210;
         const bool clieHhe = clieRom.has_value();
@@ -4185,10 +4180,6 @@ int main(int argc, char** argv) {
     program.add_argument("--mmc").help("Use a legacy MMC for the Zaurus --sd image on cold boot")
         .default_value(false).implicit_value(true);
 
-    program.add_argument("--magiccap-staged")
-        .help("Run the staged PIC-2000 board in Exact mode")
-        .default_value(false).implicit_value(true);
-
     program.add_argument("--device")
         .help("device profile name for raw firmware; detected from firmware when omitted")
         .metavar("<name>");
@@ -4605,7 +4596,6 @@ int main(int argc, char** argv) {
                        .nand = program.present("--nand"),
                        .sd = pcCard ? pcCard : program.present("--sd"),
                        .pcCard = bool(pcCard),
-                       .magicCapStaged = program.get<bool>("--magiccap-staged"),
                        .gdbPort = program.present<unsigned int>("--gdb"),
                        .mips = program.present<unsigned int>("--mips"),
                        .speed = program.present("--speed"),

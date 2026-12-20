@@ -66,7 +66,7 @@ internal val deviceInventory = listOf(
         colourLcd = false,
         os = "magic-cap",
         vibrate = false,
-        hardwarePresent = setOf("infrared-keyboard", "serial", "infrared", "microphone", "serial-keyboard", "display", "touch", "buttons", "hold-switch", "speaker", "battery", "infrared-remote", "modem", "pc-card", "rtc"),
+        hardwarePresent = setOf("serial", "infrared", "microphone", "serial-keyboard", "display", "touch", "buttons", "hold-switch", "speaker", "battery", "infrared-remote", "pc-card", "rtc"),
         hardwareSupported = setOf("serial", "infrared", "microphone", "serial-keyboard", "display", "touch", "buttons", "speaker", "pc-card"),
     ),
     Device(
@@ -133,7 +133,7 @@ internal val deviceInventory = listOf(
         colourLcd = false,
         os = "magic-cap",
         vibrate = false,
-        hardwarePresent = setOf("infrared-keyboard", "serial", "infrared", "microphone", "serial-keyboard", "display", "touch", "backlight", "buttons", "speaker", "battery", "indicators", "modem", "pc-card", "ardis-radio", "eeprom", "rtc"),
+        hardwarePresent = setOf("serial", "infrared", "microphone", "serial-keyboard", "display", "touch", "backlight", "buttons", "speaker", "battery", "indicators", "modem", "pc-card", "ardis-radio", "eeprom", "rtc"),
         hardwareSupported = setOf("serial", "display", "touch", "buttons", "pc-card", "ardis-radio", "eeprom"),
     ),
     Device(
@@ -8330,7 +8330,7 @@ internal val stagedFirmwareDevices = listOf(
         colourLcd = false,
         os = "magic-cap",
         vibrate = false,
-        hardwarePresent = setOf("infrared-keyboard", "serial", "infrared", "microphone", "serial-keyboard", "display", "touch", "buttons", "hold-switch", "speaker", "battery", "infrared-remote", "modem", "pc-card", "rtc"),
+        hardwarePresent = setOf("serial", "infrared", "microphone", "serial-keyboard", "display", "touch", "buttons", "hold-switch", "speaker", "battery", "infrared-remote", "modem", "pc-card", "rtc"),
         hardwareSupported = setOf(),
     ),
     Device(
@@ -8397,7 +8397,7 @@ internal val stagedFirmwareDevices = listOf(
         colourLcd = false,
         os = "magic-cap",
         vibrate = false,
-        hardwarePresent = setOf("infrared-keyboard", "serial", "infrared", "microphone", "serial-keyboard", "display", "touch", "buttons", "speaker", "battery", "modem", "pc-card", "rtc"),
+        hardwarePresent = setOf("serial", "infrared", "microphone", "serial-keyboard", "display", "touch", "buttons", "speaker", "battery", "modem", "pc-card", "rtc"),
         hardwareSupported = setOf(),
     ),
 )

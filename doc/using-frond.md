@@ -88,6 +88,9 @@ How to run machines in Frond on Linux and Android. This guide covers both and sa
 | Nokia N800 | Maemo 4.1 | 800×480 colour | two SD slots | yes | | yes | Wi-Fi, FM | USB |
 | Nokia N810 | Maemo 4.1 | 800×480 colour | miniSD, 2 GB internal | yes | | yes | Wi-Fi, serial GPS | USB |
 | Nokia N900 | Maemo 5 | 800×480 colour | microSD, 32 GB internal | yes | | yes | Wi-Fi, FM | USB |
+| **Magic Cap, 68k** | | | | | | | | |
+| Sony Magic Link PIC-2000 | Magic Cap | 480×320 grey | PC Card | yes | yes | | built-in modem | Magic Bus serial |
+| Motorola Envoy | Magic Cap | 480×320 grey | PC Card | | | | | Magic Bus serial |
 
 - The ARM devices have two engines. Exact runs the device exactly and Fast is a JIT that runs quicker on a slow computer or phone. New machines start on Fast. Pick one in each machine's [Settings](#settings). The HP 360LX always runs Exact.
 - The 68k devices, from the Pilot 1000 to the m520, the Handsprings, the Danas and the CLIÉ T415, run in their own runner, `frond-68k`, with the Exact engine only. Models with networking use PPP over serial or the dial-up modem, see [68k Palm serial and PPP](#68k-palm-serial-and-ppp).
@@ -99,6 +102,7 @@ How to run machines in Frond on Linux and Android. This guide covers both and sa
 - The SIBO machines use RAM and flash SSD packs and connect to a PC over serial. They have an Exact interpreter and a Fast engine that reuses decoded ROM blocks. See [Psion SIBO](#psion-sibo).
 - The ARM Psions install `.sis` files, back up and restore C: and sync Agenda over PLP. The Revo and Series 5mx families also sync Contacts. The Series 5 and 5mx families and the Osaris take CompactFlash. The Geofox One takes an ATA PC Card or a PC Card modem. See [Psion Revo](#psion-revo), [Series 5mx family](#psion-series-5mx-family) and [Series 5, Osaris and Geofox One](#psion-series-5-oregon-osaris-and-geofox-one).
 - The Series 7, netBook and netPad run EPOC R5. They have colour screens, cards and a serial or infrared PLP link. See [Psion Series 7, netBook and netPad](#psion-series-7-netbook-and-netpad).
+- The PIC-2000 and Envoy run Magic Cap on a 68349 in the Exact engine only. See [Magic Cap](#magic-cap).
 - The Zaurus clamshells run Sharp's Qtopia on Linux. Each takes its own NAND backup. The SL-C3000, SL-C3100 and SL-C3200 also need an internal CF image, which Frond can build. See [Sharp Zaurus setup](#sharp-zaurus-sl-c3000).
 
 What each device has, and what isn't done yet, is in [Availability and limits](#availability-and-limits) and its [Device notes](#device-notes).
@@ -259,6 +263,8 @@ Which file each device takes. The sections below cover the ones that need more.
 | Psion Series 7 | English EPOC 1.05 (254), build 754 or 756, 12 or 16 MiB | none |
 | Psion netBook | 2 MiB v11 boot flash, `nb_bl_v011.bin` or `netbook.zip` | OS image: UK EPOC 1.05 (450), `OS.IMG` or `nb_450uk.zip`; optional raw CompactFlash image |
 | Psion netPad | 16 MiB German EPOC 1.40 (174) dump, or the English EPOC 1.75 (247) updater or matching flash | none |
+| Sony Magic Link PIC-2000 | 4 MiB ROM, see [Magic Cap](#magic-cap) | none |
+| Motorola Envoy | 4 MiB Envoy 1.0 ROM, see [Magic Cap](#magic-cap) | none |
 | Nokia 770 | | `nand.bin` from the [Maemo 2.2 firmware import](#nokia-770) |
 | Nokia N800 | | `onenand.bin` from the [Diablo firmware import](#nokia-n800-and-n810) |
 | Nokia N810 | | `onenand.bin` from the [Diablo firmware import](#nokia-n800-and-n810) |
@@ -1253,6 +1259,16 @@ The Psion Revo family is the Revo, Revo Plus and 618c. The Psion 5mx family is t
 | Workabout | two SSD slots | buzzer | | LIF dock and expansion connectors |
 | Workabout MX | two SSD slots | buzzer | beaming and printing | LIF dock and expansion connectors, modem with PPP |
 
+| | PIC-2000 | Envoy |
+|---|---|---|
+| Sound and microphone | yes | |
+| Infrared beaming | yes | |
+| Dial-up modem | yes, PPP | |
+| Radio modem | | not offered |
+| Serial | Magic Bus, Frond Link | Magic Bus, Frond Link |
+| Card | PC Card, SRAM | PC Card, SRAM |
+| Sync Manager | Sync, needs the Frond Link package | Sync, needs the Frond Link package |
+
 ### Device notes
 
 #### Handspring Visor and Treo
@@ -1406,6 +1422,12 @@ Choose the model and its firmware under **Add machine → Psion**. The Series 7 
 - To send a barcode to a netPad scanner app, turn off Cable Remote Link in EPOC and choose **Scan barcode** in Frond.
 - netPad WaveLAN was tested on German 174. In EPOC, use **Ethernet → New → Settings from file** and choose the `Lucent.ETH` preset to get the radio settings. The Fast IR dock stays greyed out. The normal infrared link uses SIR.
 
+### Magic Cap
+
+Import the 4 MiB PIC-2000 or Envoy 1.0 ROM as one firmware file. Envoy pt4 is a comparison build and needs Allow unsupported ROMs. Frond rejects the known damaged PIC-1000, HIX-300 and Envoy mc31-b10 dumps.
+
+Frond Link requires an SDK-built Frond Link guest package, supplied separately. In Applications, insert the package, open Frond Link from the guest Hallway, then connect. Insert a package card to list and install its packages. The PIC-2000 also supports package deletion. Insert an SRAM image in Storage to make a backup. Use the guest Storeroom to restore a backup. Inserted images are mounted copies. Export the card to save its current contents, then suspend the machine before ejecting it. Disconnect Frond Link before routing the Magic Bus serial port to another host program. Sync in the running bar syncs with the assigned Sync Manager profile, and like the other Frond Link controls it needs the package.
+
 ## Troubleshooting
 
 - Gaps in sound on a PipeWire desktop: check that PipeWire's real-time threads get priority. `systemctl status rtkit-daemon` and `ps -eLo pid,tid,cls,rtprio,comm | grep -E 'pipewire|data-loop|frond'` show it.
@@ -1416,8 +1438,3 @@ Choose the model and its firmware under **Add machine → Psion**. The Series 7 
 - "This machine is open in another Frond": close the other window, or it's still running.
 - Diagnostics and logs for bug reports: the Emulator log (Ctrl+L, or Emulator log in the running menu) has the core's messages.
 
-## Magic Cap
-
-Import the 4 MiB PIC-2000 or Envoy 1.0 ROM as one firmware file. Envoy pt4 is a comparison build and needs Allow unsupported ROMs. Frond rejects the known damaged PIC-1000, HIX-300 and Envoy mc31-b10 dumps.
-
-Frond Link requires an SDK-built Frond Link guest package, supplied separately. In Applications, insert the package, open Frond Link from the guest Hallway, then connect. Insert a package card to list and install its packages. The PIC-2000 also supports package deletion. Insert an SRAM image in Storage to make a backup. Use the guest Storeroom to restore a backup. Inserted images are mounted copies. Export the card to save its current contents, then suspend the machine before ejecting it. Disconnect Frond Link before routing the Magic Bus serial port to another host program. Magic Cap profiles sync through the Sync Manager.

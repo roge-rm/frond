@@ -292,6 +292,8 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     };
     magicAction(magicApps, tr("Insert Frond Link package…"), "magiccap-helper",
                 choose(tr("Choose your Frond Link package"), tr("All files (*)")));
+    magicCapNote = new QLabel(tr("The rest needs the Frond Link package."), root);
+    magicApps->addWidget(magicCapNote);
     magicAction(magicApps, tr("Connect Frond Link"), "magiccap-connect");
     magicAction(magicApps, tr("Disconnect Frond Link"), "magiccap-disconnect");
     magicAction(magicApps, tr("List installed packages"), "magiccap-apps");
@@ -1978,6 +1980,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         appsStale = false; deleteApp = {}; knownDatabases.clear(); appsPanel->setDatabases({});
         magicCapInstalled->clear();
         magicCapCardApps->clear();
+        magicCapPackage = magicCapPackageAsked = false;
         if (internalFiles) internalFiles->close();
         internalJob = {}; internalListWanted = false;
         microphoneArmed = false; microphoneState->clear();
@@ -2284,7 +2287,9 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         }
         if (command == "db-list") { databasesReply(ok, code, message); return; }
         if (command.startsWith("magiccap-")) {
-            if (!ok) {
+            if (command == "magiccap-package") {
+                magicCapPackage = ok && code == "present";
+            } else if (!ok) {
                 failure(message);
             } else if (command == "magiccap-sync") {
                 notify(tr("Sync complete: %1").arg(message), 10000);
@@ -2296,6 +2301,8 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
                     list->addItem(QString::fromUtf8(QByteArray::fromHex(row.toLatin1())));
                 notify(list->count() == 0 ? tr("No packages.") : QString());
             } else {
+                if (command == "magiccap-helper") magicCapPackage = true;
+                if (command == "magiccap-eject") magicCapPackageAsked = false;
                 if (command == "magiccap-delete" || command == "magiccap-install" ||
                     command == "magiccap-helper" || command == "magiccap-eject")
                     magicCapInstalled->clear();
@@ -3315,6 +3322,14 @@ void MainWindow::refresh() {
     magicCapStorage->setVisible(magicCap);
     magicCapApps->setEnabled(enabled);
     magicCapStorage->setEnabled(enabled);
+    if (magicCap && enabled && !magicCapPackageAsked) { magicCapPackageAsked = true; send("magiccap-package"); }
+    // Everything that talks to Frond Link needs its package, which Frond doesn't ship.
+    for (const char* name : {"magiccap-connect", "magiccap-disconnect", "magiccap-apps", "magiccap-delete",
+                             "magiccap-card-apps", "magiccap-install"})
+        magicCapApps->findChild<QPushButton*>(name)->setEnabled(magicCapPackage);
+    magicCapStorage->findChild<QPushButton*>("magiccap-backup")->setEnabled(magicCapPackage);
+    magicCapStorage->findChild<QPushButton*>("magiccap-card-apps")->setEnabled(magicCapPackage);
+    magicCapNote->setVisible(!magicCapPackage);
     appsPanel->setEnabled(enabled && (guest || traits.cardInstall || zaurus || sisInstall || folderInstall || x51v));
     appsPanel->setInstallOnly(!guest, x51v || (!guest && traits.cardInstall && !h4350));
     appsPanel->setPackageQueue(zaurus);
@@ -3606,9 +3621,10 @@ void MainWindow::refresh() {
     const bool syncButton = frondDesktopSync::startsFromBar(currentDevice());
     const auto syncLabel = !syncButton ? QString() : protocol == frondDesktopSync::Protocol::hotSync ? tr("HotSync") :
                            protocol == frondDesktopSync::Protocol::activeSync ? tr("ActiveSync") :
-                           tr("Sync");
+                           protocol == frondDesktopSync::Protocol::psion || protocol == frondDesktopSync::Protocol::magicCap ? tr("Sync") : QString();
     runningBar->setSyncButton(syncLabel, protocol == frondDesktopSync::Protocol::activeSync ? "activesync" : "hotsync",
-                              syncAvailable && !syncRunning && enabled && !outOfCradle());
+                              syncAvailable && !syncRunning && enabled && !outOfCradle() &&
+                              (protocol != frondDesktopSync::Protocol::magicCap || magicCapPackage));
     if (barFloats()) showOverlayBar(overlayBarShown && (fullScreenOn || runningBar->barShown()));
     else runningBar->setVisible(running && runningBar->barShown());
 }

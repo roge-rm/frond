@@ -140,7 +140,7 @@ bool LinkSession::waitForReply(bool mutating, const Link& previousLink,
                 return true;
             }
             error = "Magic Cap rejected the command.";
-            break;
+            return false;
         }
         if (!step.cycles || step.result == M68k32::StepResult::halted ||
             step.result == M68k32::StepResult::debugStop) {
