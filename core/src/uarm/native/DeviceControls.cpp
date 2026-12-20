@@ -5826,6 +5826,10 @@ struct CommunicatorLook {
     SilverKeyLook third{};
     // A round five-way stick (a rocker shape round all over) in its own colour where it is set.
     SilverKeyLook stick{};
+    // Closed: a panel of another colour round the cover screen and keys (the 9500's navy one), from
+    // panelLeft to panelRight across the window and down to panelBottom, in strip units.
+    Rgb panel{};
+    float panelLeft{0}, panelRight{0}, panelBottom{0}, panelCorner{0};
 };
 struct CommunicatorArt {
     const CommunicatorLook* look;
@@ -5899,6 +5903,13 @@ void paintCommunicatorControls(Canvas& canvas, const DeviceControlProfile& profi
         const SDL_Rect face{0,-top,profile.width,profile.height+top};
         canvas.paint(0,0,W,H,[&](float x,float y) {return canvas.edge(deviceRoundedDistance(face,W*0.09f,x,y));},
                      [&](float x,float y,Rgb) {return look.board.body+grain(x,y);});
+        if(look.panelRight>look.panelLeft) {
+            const float r=look.panelCorner;
+            const SDL_Rect panel{int(look.panelLeft),-int(2*r),int(look.panelRight-look.panelLeft),int(look.panelBottom+2*r)};
+            canvas.paint(look.panelLeft,0,look.panelRight,look.panelBottom,[&](float x,float y) {
+                return canvas.edge(deviceRoundedDistance(panel,r,x,y));
+            },[&](float x,float y,Rgb) {return look.panel+grain(x,y);});
+        }
     } else {
         canvas.paint(0,0,W,look.lidFoot,[](float,float) {return 1.f;},
                      [&](float x,float y,Rgb) {return look.board.body+grain(x,y);});
@@ -5930,6 +5941,9 @@ void paintCommunicatorLid(Canvas& canvas, const DeviceControlProfile& profile, D
     const auto& look=*art.look;
     canvas.paint(x0,0,x1,rows,[](float,float) {return 1.f;},
                  [&](float x,float y,Rgb) {return look.board.body+Rgb{2,2,2}*speckle(x,y);});
+    const float p0=std::max(x0,look.panelLeft),p1=std::min(x1,look.panelRight);
+    if(p1>p0)canvas.paint(p0,0,p1,rows,[](float,float) {return 1.f;},
+                          [&](float x,float y,Rgb) {return look.panel+Rgb{2,2,2}*speckle(x,y);});
     ClamKeyboardLook lid=look.board;
     lid.key=look.lidKey;
     paintClamKeys(canvas,profile,0,pressed,art.legends,art.count,lid,nullptr,nullptr,DeviceControlSection::lid);
@@ -6396,9 +6410,143 @@ const CommunicatorLook nokia9300ClosedLook{
     SilverKeyLook{Rgb{30,30,32},Rgb{92,92,94},Rgb{68,68,70},Rgb{6,6,8},Rgb{140,138,134},Rgb{232,232,234},Rgb{190,190,194},
                   1.0f,0.72f,0.06f},
     SilverKeyLook{},Rgb{0,0,0},0,0,SilverKeyLook{},nokia9300Knob};
+// Nokia 9500: a warm grey lid and base, black keys with white print and yellow-green Chr print, a
+// black joystick, grey command keys. Closed: silver sides round a navy panel with navy keys, white
+// print and a dark ring.
+const ClamLegend nokia9500Legends[76]={
+    {"Desk","",CM::label},
+    {"Telephone","",CM::label},
+    {"Messaging","",CM::label},
+    {"Web","",CM::label},
+    {"Contacts","",CM::label},
+    {"Documents","",CM::label},
+    {"Calendar","",CM::label},
+    {"My own","",CM::label},
+    {"Esc","",CM::label},
+    {"1","!"},
+    {"2","\""},
+    {"3","#"},
+    {"4","$"},
+    {"5","%"},
+    {"6","&"},
+    {"7","/"},
+    {"8","("},
+    {"9",")"},
+    {"0","="},
+    {"+","*"},
+    {"","",CM::backspace},
+    {"Tab","",CM::label},
+    {"Q",""},
+    {"W",""},
+    {"E",""},
+    {"R",""},
+    {"T",""},
+    {"Y",""},
+    {"U",""},
+    {"I",""},
+    {"O",""},
+    {"P",""},
+    {"#","~"},
+    {"","",CM::enter},
+    {"Caps","",CM::label},
+    {"A",""},
+    {"S",""},
+    {"D",""},
+    {"F",""},
+    {"G",""},
+    {"H",""},
+    {"J",""},
+    {"K",""},
+    {"L",""},
+    {";",":"},
+    {"@","'"},
+    {"Shift","",CM::shift},
+    {"Z",""},
+    {"X",""},
+    {"C",""},
+    {"V",""},
+    {"B",""},
+    {"N",""},
+    {"M",""},
+    {"","",CM::up},
+    {"/","?"},
+    {"","",CM::shift},
+    {"Ctrl","",CM::label},
+    {"Chr","",CM::label,CI::fn},
+    {",","<"},
+    {".",">"},
+    {"-","_"},
+    {"",""},
+    {"","",CM::left},
+    {"","",CM::down},
+    {"","",CM::right},
+    {"Menu","",CM::label},
+    {"",""},
+    {"",""},
+    {"",""},
+    {"",""},
+    {"",""},
+    {"",""},
+    {"",""},
+    {"",""},
+    {"",""}
+};
+const ClamLegend nokia9500PhoneLegends[21]={
+    {"","",CM::bar,CI::fn},
+    {"","",CM::bar,CI::fn},
+    {"","",CM::icon,CI::lock,DeviceControlIcon::phone},
+    {"","",CM::icon,CI::alt,DeviceControlIcon::phoneEnd},
+    {"",""},
+    {"",""},
+    {"",""},
+    {"",""},
+    {"",""},
+    {"1","",CM::digit},
+    {"2","abc",CM::digit},
+    {"3","def",CM::digit},
+    {"4","ghi",CM::digit},
+    {"5","jkl",CM::digit},
+    {"6","mno",CM::digit},
+    {"7","pqrs",CM::digit},
+    {"8","tuv",CM::digit},
+    {"9","wxyz",CM::digit},
+    {"*","+",CM::digit},
+    {"0","",CM::digit},
+    {"#","",CM::digit}
+};
+const CommunicatorLook nokia9500Look{
+    ClamKeyboardLook{Rgb{156,154,152},Rgb{150,148,146},Rgb{150,148,146},nokia9300Black,
+                     Rgb{180,204,70},Rgb{180,204,70},Rgb{180,204,70}},
+    nokia9300Black,
+    SilverKeyLook{Rgb{70,70,72},Rgb{166,164,162},Rgb{146,144,142},Rgb{24,24,26},Rgb{170,168,166},Rgb{40,40,44},Rgb{30,30,34},
+                  0.8f,0.72f,0.04f},
+    Rgb{140,138,136},8,22,SilverKeyLook{},
+    SilverKeyLook{Rgb{8,8,10},Rgb{70,70,72},Rgb{30,30,32},Rgb{4,4,6},Rgb{60,60,62},Rgb{200,200,204},Rgb{170,170,174},
+                  0.9f,0.72f,0.3f}};
+const CommunicatorLook nokia9500ClosedLook{
+    ClamKeyboardLook{Rgb{170,172,176},Rgb{170,172,176},Rgb{170,172,176},
+        SilverKeyLook{Rgb{12,14,22},Rgb{50,58,78},Rgb{36,42,60},Rgb{4,4,8},Rgb{60,68,88},Rgb{232,234,240},Rgb{190,194,204},
+                      0.8f,0.72f,0.04f},
+        Rgb{70,170,230},Rgb{60,180,90},Rgb{214,56,48}},
+    SilverKeyLook{Rgb{12,14,22},Rgb{50,58,78},Rgb{36,42,60},Rgb{4,4,8},Rgb{60,68,88},Rgb{232,234,240},Rgb{190,194,204},
+                  0.8f,0.72f,0.04f},
+    SilverKeyLook{},Rgb{0,0,0},0,0,SilverKeyLook{},
+    SilverKeyLook{Rgb{8,10,16},Rgb{44,50,66},Rgb{22,26,36},Rgb{4,4,8},Rgb{60,68,88},Rgb{220,224,232},Rgb{180,184,194},
+                  0.9f,0.72f,0.3f},
+    Rgb{40,46,62},77,417,446,30};
 // Each Communicator's look and legends go above here.
 const CommunicatorArt* communicatorArt(DeviceControlStyle style) {
     switch(style) {
+        case DeviceControlStyle::nokia9500: {
+            static const CommunicatorArt art{&nokia9500Look,nokia9500Legends,std::size(nokia9500Legends),
+                                             [](size_t) {return false;},false};
+            return &art;
+        }
+        case DeviceControlStyle::nokia9500Closed: {
+            static const CommunicatorArt art{&nokia9500ClosedLook,nokia9500PhoneLegends,std::size(nokia9500PhoneLegends),
+                                             [](size_t) {return false;},true};
+            return &art;
+        }
         case DeviceControlStyle::nokia9300: case DeviceControlStyle::nokia9300i: {
             static const CommunicatorArt silver{&nokia9300Look,nokia9300Legends,std::size(nokia9300Legends),
                                                 [](size_t) {return false;},false};
