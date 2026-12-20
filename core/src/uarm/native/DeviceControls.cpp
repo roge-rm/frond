@@ -7198,6 +7198,8 @@ void paintP900Controls(Canvas& canvas, const DeviceControlProfile& profile, int 
 }
 // The P910's thumb keyboard with the flip open: the flip plate as on the face, light boxed keys with
 // the letter low and its number or symbol small above it in maroon, the arrow keys drawn, and 123 in maroon.
+float revoTextWidth(const char* text, float size);
+float revoTextDistance(const char* text, float x, float y, float size);
 void paintP910Keyboard(Canvas& canvas, const DeviceControlProfile& profile, int width, DeviceKeyMask pressed) {
     const P900Look& look=p910Look;
     const int ox=(width-profile.width)/2;
@@ -7217,7 +7219,7 @@ void paintP910Keyboard(Canvas& canvas, const DeviceControlProfile& profile, int 
     canvas.paint(plate.x,plate.y,plate.x+plate.w,plate.y+plate.h,[&](float x,float y) {return canvas.edge(d(x,y));},
                  [&](float x,float y,Rgb) {return look.flip*(1.03f-0.06f*clamp01(y/fh))+Rgb{2,2,2}*speckle(x,y);});
     static const char* const small[30]={"1","2","3","4","5","6","7","8","9","0",
-                                        "!","\"","\xa3","$","","_",":",";","'","",
+                                        "!","\"","\xa3","$","\xe2\x82\xac","_",":",";","'","",
                                         "@","/","*","(",")","-","+","?","#",""};
     const SilverKeyLook maroon{Rgb{70,40,46},Rgb{150,82,96},Rgb{124,62,76},Rgb{14,8,10},Rgb{196,198,204},
                                Rgb{240,232,234},Rgb{220,210,212},1.3f,0.8f,0.08f};
@@ -7234,9 +7236,11 @@ void paintP910Keyboard(Canvas& canvas, const DeviceControlProfile& profile, int 
         const Rgb c=held ? kl.inkHeld : kl.ink;
         const float cx=r.x+r.w*0.5f,sink=held ? 0.7f : 0;
         auto text=[&](const char* t,float x,float y,float size,float weight,Rgb colour) {
-            const float w=tg50TextWidth(t,size);
+            // The euro sign is only in the Psion legend font, which takes UTF-8.
+            const bool utf8=static_cast<unsigned char>(*t)>=0xc0;
+            const float w=utf8 ? revoTextWidth(t,size) : tg50TextWidth(t,size);
             ink(x-w*0.5f-2,y-2,x+w*0.5f+2,y+6*size+2,colour,[&](float px,float py) {
-                return tg50TextDistance(t,px-x,py-y,size)-weight;
+                return (utf8 ? revoTextDistance(t,px-x,py-y,size) : tg50TextDistance(t,px-x,py-y,size))-weight;
             });
         };
         if(n==19 || n==29) {

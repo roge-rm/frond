@@ -107,6 +107,11 @@ struct DeviceControlProfile {
     // edge, y from 0 at the screen's top. The strip under the screen spans both columns.
     int lidLeft{0};
     int lidRight{0};
+    // LCD rows at the screen's foot the keyboard covers while it's shown (a Sony Ericsson P800, P900
+    // or P910 flip closed over the screen): the host shows only the rows above
+    // (deviceScreenShownHeight) and the keyboard sits right under them. Side tab rows are placed for
+    // that shorter screen.
+    int screenCoveredRows{0};
 };
 // The CLIÉ Jog Dial and Back, the same on every Sony device: a side tab clieJogWidth units wide
 // with the jog up, press and down keys and Back at fixed places from its top, then a slot for an
@@ -221,6 +226,10 @@ inline DeviceControlView deviceControlView(bool keyboard, JogPlacement jog) {
     view.sideTab=jog!=JogPlacement::hidden;
     view.sideTabBesideKeyboard=jog==JogPlacement::keyboard;
     return view;
+}
+// LCD rows shown above the controls: all of them, less the rows a shown keyboard covers.
+inline int deviceScreenShownHeight(const DeviceControlProfile& profile, const DeviceControlView& view, int lcdHeight) {
+    return view.keyboard && !view.bare ? lcdHeight-profile.screenCoveredRows : lcdHeight;
 }
 // Pressed keys, one bit per KeyId.
 class DeviceKeyMask {
@@ -2222,8 +2231,10 @@ inline const DeviceControlProfile& envoyControls() {
     return profile;
 }
 // Sony Ericsson P800, P900 and P910 under their 208x320 screens, 2 units per pixel. The flip closed
-// over the screen's foot is drawn under the screen as a keyboard (hiding it is the flip open or
-// off): OK, Back, C and Menu, then twelve keys in four rows. The P900's come from a straight-on
+// over the screen's foot covers its lower rows (screenCoveredRows): the P800's from row 144, as its
+// closed-flip screen shot shows, the shorter P900 and P910 flips from row 208, as their photos
+// show. Only the rows above show, with the flip drawn right under them as a keyboard (hiding it is
+// the flip open or off, the whole screen): OK, Back, C and Menu, then twelve keys in four rows. The P900's come from a straight-on
 // photo. The P800's flip is clear with sixteen pill studs over the keypad the LCD draws under them,
 // placed from a closed-flip screen shot (the flip covers rows 144 to 319,
 // drawn a little shorter here to leave the plate's foot). The Jog Dial is on the
@@ -2234,7 +2245,11 @@ inline const DeviceControlProfile& envoyControls() {
 constexpr int p900FlipHeight=340;
 // The P910's boxed keypad, measured from a closed-flip photo, ends higher.
 constexpr int p910FlipHeight=314;
-constexpr int p900JogTop=clieJogTopGap-6-320*2;
+constexpr int p800CoveredRows=176, p900CoveredRows=112;
+constexpr int p800JogTop=clieJogTopGap-6-(320-p800CoveredRows)*2;
+constexpr int p900JogTop=clieJogTopGap-6-(320-p900CoveredRows)*2;
+// The P910 with its flip open shows the whole screen.
+constexpr int p910OpenJogTop=clieJogTopGap-6-320*2;
 inline const DeviceControlProfile& p900Controls(DeviceControlStyle style) {
     constexpr auto kb=DeviceControlSection::keyboard;
     static const DeviceButton p900Keys[] = {
@@ -2273,7 +2288,7 @@ inline const DeviceControlProfile& p900Controls(DeviceControlStyle style) {
         {p900Key(13), {34,277,79,36}, "*", DeviceControlIcon::legend, 18, kb},
         {p900Key(14), {170,277,79,36}, "0", DeviceControlIcon::legend, 18, kb},
         {p900Key(15), {303,277,79,36}, "#", DeviceControlIcon::legend, 18, kb},
-        clieJogKey(0,p900JogTop),clieJogKey(1,p900JogTop),clieJogKey(2,p900JogTop),clieJogKey(3,p900JogTop),
+        clieJogKey(0,p800JogTop),clieJogKey(1,p800JogTop),clieJogKey(2,p800JogTop),clieJogKey(3,p800JogTop),
     };
     static const DeviceButton p910Keys[] = {
         {p900Key(0), {11,16,121,44}, "OK", DeviceControlIcon::legend, 6, kb},
@@ -2294,16 +2309,18 @@ inline const DeviceControlProfile& p900Controls(DeviceControlStyle style) {
         {p900Key(15), {285,243,121,48}, "#", DeviceControlIcon::legend, 6, kb},
         clieJogKey(0,p900JogTop),clieJogKey(1,p900JogTop),clieJogKey(2,p900JogTop),clieJogKey(3,p900JogTop),
     };
-    auto body=[](DeviceControlStyle s,const DeviceButton* keys,size_t count,int height=p900FlipHeight) {
+    auto body=[](DeviceControlStyle s,const DeviceButton* keys,size_t count,int height=p900FlipHeight,
+                 int covered=p900CoveredRows) {
         DeviceControlProfile p{416,height,keys,count,{0,0,0,0},0,{0,0,0,0},s,0.3f,2};
         p.keyboardHeight=height;
         p.keyboardTop=0;
-        p.sideTab=clieJogTab(p900JogTop,208);
+        p.sideTab=clieJogTab(clieJogTopGap-6-(320-covered)*2,208);
         p.sideTabWidth=clieJogWidth;
+        p.screenCoveredRows=covered;
         return p;
     };
     static const DeviceControlProfile profiles[]={body(DeviceControlStyle::p900,p900Keys,std::size(p900Keys)),
-                                                   body(DeviceControlStyle::p800,p800Keys,std::size(p800Keys)),
+                                                   body(DeviceControlStyle::p800,p800Keys,std::size(p800Keys),p900FlipHeight,p800CoveredRows),
                                                    body(DeviceControlStyle::p910,p910Keys,std::size(p910Keys),p910FlipHeight)};
     return profiles[style==DeviceControlStyle::p800 ? 1 : style==DeviceControlStyle::p910 ? 2 : 0];
 }
@@ -2327,7 +2344,7 @@ inline const DeviceControlProfile& p910OpenControls() {
         const SDL_Rect bottom[3]={{68,180,60,30},{134,180,148,30},{288,180,53,30}};
         for(int i=0;i<3;++i)
             k[30+i]={p910ThumbKey(30+i),bottom[i],names[30+i],DeviceControlIcon::legend,6,DeviceControlSection::keyboard};
-        for(int i=0;i<4;++i)k[p910ThumbKeyCount+i]=clieJogKey(i,p900JogTop);
+        for(int i=0;i<4;++i)k[p910ThumbKeyCount+i]=clieJogKey(i,p910OpenJogTop);
         return k;
     }();
     static const DeviceControlProfile profile=[] {
@@ -2335,7 +2352,7 @@ inline const DeviceControlProfile& p910OpenControls() {
                                DeviceControlStyle::p910Open,0.3f,2};
         p.keyboardHeight=p910OpenHeight;
         p.keyboardTop=0;
-        p.sideTab=clieJogTab(p900JogTop,208);
+        p.sideTab=clieJogTab(p910OpenJogTop,208);
         p.sideTabWidth=clieJogWidth;
         return p;
     }();
@@ -4418,7 +4435,9 @@ struct DeviceControlTransform {
                     ? int(std::lround((deviceControlsUnits(profile,view)*scale+top-profile.silkscreenHeight/profile.unit*
                                            float(deviceSideTabBesideButtons(profile,view))-
                                        float(deviceSideTabKeys(profile).second+deviceSideTabKeys(profile).first)/profile.unit)*0.5f))
-                    : 0) {}
+                    // Keyboard hidden over a partly covered screen: the screen is that much taller, the
+                    // tab stays the same distance under its top.
+                    : view.keyboard ? 0 : -profile.screenCoveredRows) {}
 };
 // Window rows the controls add below screenHeight, less beside the buttons, where the silkscreen
 // shrinks. Rounded up once in device pixels; drawing and input share the unrounded uniform scale.
@@ -4530,8 +4549,10 @@ inline SDL_Rect deviceButtonRect(const DeviceControlProfile& profile,
         const int u=profile.unit;
         auto r=button.bounds;
         r.x=(r.x+(screenWidth*u-profile.width)/2)/u+deviceScreenLeft(profile,view);
-        if(button.section!=DeviceControlSection::sideTab)r.y=deviceShownRow(profile,view,r.y);
-        r.y=r.y/u+screenHeight;r.w/=u;r.h/=u;
+        const bool sidebar=button.section==DeviceControlSection::sideTab;
+        if(!sidebar)r.y=deviceShownRow(profile,view,r.y);
+        // The side tab moves up with a keyboard hidden over a partly covered screen (DeviceControlTransform).
+        r.y=r.y/u+screenHeight+(sidebar ? DeviceControlTransform(profile,screenWidth,view).sidebarTop : 0);r.w/=u;r.h/=u;
         return r;
     }
     const DeviceControlTransform transform(profile,screenWidth,view);
