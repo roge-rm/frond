@@ -109,6 +109,7 @@ void GsmModem::RestoreLinks() {
         EndCall(false);
         Text(statusChannel, "\r\nNO CARRIER\r\n");
     }
+    ClearEscape();
     voiceReceive.clear();
     voiceTransmit.clear();
     nextPeerPoll = nextMessagePoll = 0;
@@ -126,7 +127,8 @@ void GsmModem::Receive(uint8_t byte, uint64_t now) {
         ReceiveWavecom(byte, now);
     } else if (protocol == Protocol::tiPmux && multiplexed) {
         ReceivePmux(byte, now);
-    } else if (RawData()) {
+    } else if (RawData() && !onlineCommand) {
+        EscapeByte(byte, now);
         ppp->FromModem(&byte, 1, now);
     } else if (multiplexed) {
         if (auto frame = mux.Receive(byte)) Frame(*frame, now);
@@ -194,6 +196,14 @@ void GsmModem::Service(uint64_t now) {
         WavecomCarrier(true);
         ppp->Answer(now);
         nextNetworkPoll = now;
+        ClearEscape();
+        lastDataByteAt = now;
+    }
+    if (escapeAt && now >= escapeAt) {
+        escapeAt = 0;
+        escapePluses = 0;
+        onlineCommand = true;
+        Text(0, "\r\nOK\r\n");
     }
     if (!dataChannel) return;
     if (now >= nextNetworkPoll) {
@@ -207,6 +217,7 @@ void GsmModem::Service(uint64_t now) {
         Text(0, "\r\nNO CARRIER\r\n");
         return;
     }
+    if (onlineCommand) return;
     uint8_t bytes[pmuxPayload];
     // Backpressure the modem's PPP output until the UART has drained.
     if (out.size() < 1024 && (protocol != Protocol::tiPmux || pmuxReady[dataChannel])) {
@@ -497,11 +508,10 @@ void GsmModem::Control(const CmuxFrame& frame) {
 void GsmModem::AtByte(unsigned channel, uint8_t byte, uint64_t now) {
     auto& line = lines[channel];
     if (circuitConnectAt) {
-        // Any character while the data call is being set up abandons it.
+        // Any character while the data call is being set up abandons it, and starts the next line.
         circuitConnectAt = 0;
         line.clear();
         Text(circuitChannel, "\r\nNO CARRIER\r\n");
-        return;
     }
     if (smsLength[channel]) {
         SmsByte(channel, byte, now);
@@ -1000,6 +1010,11 @@ void GsmModem::AtCommand(unsigned channel, std::string_view command, uint64_t no
         if (trace) std::fprintf(stderr, "Treo GSM circuit data call\n");
     } else if (CallCommand(channel, command, now)) {
         return;
+    } else if ((command == "O" || command == "O0") && onlineCommand) {
+        onlineCommand = false;
+        lastDataByteAt = now;
+        Text(channel, "\r\nCONNECT 9600\r\n");
+        return;
     } else if (command == "H" || command == "H0") {
         HangUp();
         Result(channel);
@@ -1337,7 +1352,19 @@ bool GsmModem::CallCommand(unsigned channel, std::string_view command, uint64_t 
     return true;
 }
 
+void GsmModem::EscapeByte(uint8_t byte, uint64_t now) {
+    // Each '+' follows the one before within the guard time, the first after a guard time of quiet.
+    const uint64_t quiet = now - lastDataByteAt;
+    if (byte == '+' && escapePluses < 3 && (escapePluses ? quiet < escapeGuard : quiet >= escapeGuard))
+        escapePluses++;
+    else
+        escapePluses = 0;
+    lastDataByteAt = now;
+    escapeAt = escapePluses == 3 ? now + escapeGuard : 0;
+}
+
 void GsmModem::HangUp() {
+    ClearEscape();
     if (!dataChannel) return;
     WavecomCarrier(false);
     ppp->HangUp();

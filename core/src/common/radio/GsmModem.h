@@ -238,6 +238,18 @@ private:
     static constexpr uint64_t circuitCallSetup = 3'000'000'000;
     uint64_t circuitConnectAt = 0;
     unsigned circuitChannel = 0;
+    // "+++" with a second of quiet on each side leaves a circuit data call for commands, the call
+    // still up (ATO goes back, ATH ends it). Not saved: a session load ends the call.
+    static constexpr uint64_t escapeGuard = 1'000'000'000;
+    bool onlineCommand = false;
+    unsigned escapePluses = 0;
+    uint64_t lastDataByteAt = 0, escapeAt = 0;
+    void EscapeByte(uint8_t byte, uint64_t now);
+    void ClearEscape() {
+        onlineCommand = false;
+        escapePluses = 0;
+        lastDataByteAt = escapeAt = 0;
+    }
     unsigned pcmMode = 0;
     // +CMUT, not saved: a call doesn't outlive a session load.
     bool muted = false;

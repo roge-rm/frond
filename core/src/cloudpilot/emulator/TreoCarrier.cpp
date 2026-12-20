@@ -5,6 +5,7 @@
 #include <string_view>
 
 #include "EmCommon.h"
+#include "EmMemory.h"
 #include "EmSession.h"
 #include "EmSystemState.h"
 #include "ROMStubs.h"
@@ -85,12 +86,39 @@ LocalID RamDatabase(const char* name, UInt16& romVersion) {
     return ram;
 }
 
+// What a RAM carrier database holds.
+enum class Carrier { missing, ours, theirs };
+
+// The text of a RAM database's first record, up to its NUL. A database with no records counts as
+// missing, so a half-made one from a stopped install is made again.
+Carrier RamCarrier(const char* name, const std::string& ours, LocalID& id, UInt16& romVersion) {
+    id = RamDatabase(name, romVersion);
+    if (!id) return Carrier::missing;
+    const emuptr db = DmOpenDatabase(0, id, dmModeReadOnly);
+    if (!db) return Carrier::theirs;
+    std::string text;
+    LocalID chunk = 0;
+    const bool any = DmNumRecords(db) > 0 && DmRecordInfo(db, 0, nullptr, nullptr, &chunk) == errNone && chunk;
+    if (any) {
+        const emuptr data = MemLocalIDToLockedPtr(chunk, 0);
+        const UInt32 size = data ? MemPtrSize(data) : 0;
+        for (UInt32 i = 0; i < size && i <= ours.size(); i++) {
+            const char c = EmMemGet8(data + i);
+            if (!c) break;
+            text.push_back(c);
+        }
+        if (data) MemPtrUnlock(data);
+    }
+    DmCloseDatabase(db);
+    if (!any) return Carrier::missing;
+    return text == ours ? Carrier::ours : Carrier::theirs;
+}
+
 // Makes the RAM database with one record, a version above the ROM one so the GSM Library and
-// MdmPatch open it (by type and creator, newest version).
-// True when it made the database.
-bool Install(const char* name, UInt32 type, const std::string& record) {
-    UInt16 romVersion = 0;
-    if (RamDatabase(name, romVersion)) return false;
+// MdmPatch open it (by type and creator, newest version). An empty one left by a stopped install
+// goes first. On failure nothing is left behind. True when it made the database.
+bool Install(const char* name, UInt32 type, const std::string& record, LocalID empty, UInt16 romVersion) {
+    if (empty && DmDeleteDatabase(0, empty) != errNone) return false;
     if (DmCreateDatabase(0, name, gsmCreator, type, false) != errNone) return false;
     const LocalID id = DmFindDatabase(0, name);
     if (!(id & 1)) return false;
@@ -98,40 +126,68 @@ bool Install(const char* name, UInt32 type, const std::string& record) {
     UInt16 attributes = dmHdrAttrBackup;
     DmSetDatabaseInfo(0, id, nullptr, &attributes, &version, nullptr, nullptr, nullptr, nullptr, nullptr,
                       nullptr, nullptr, nullptr);
-    const emuptr db = DmOpenDatabase(0, id, dmModeReadWrite);
-    if (!db) return true;
-    UInt16 index = 0;
-    const emuptr handle = DmNewRecord(db, &index, record.size() + 1);
-    if (handle) {
-        const emuptr data = MemHandleLock(handle);
-        DmWrite(data, 0, record.c_str(), record.size() + 1);
-        MemHandleUnlock(handle);
-        DmReleaseRecord(db, index, true);
+    bool made = false;
+    if (const emuptr db = DmOpenDatabase(0, id, dmModeReadWrite)) {
+        UInt16 index = 0;
+        if (const emuptr handle = DmNewRecord(db, &index, record.size() + 1)) {
+            const emuptr data = MemHandleLock(handle);
+            made = data && DmWrite(data, 0, record.c_str(), record.size() + 1) == errNone;
+            if (data) MemHandleUnlock(handle);
+            DmReleaseRecord(db, index, true);
+        }
+        DmCloseDatabase(db);
     }
-    DmCloseDatabase(db);
-    return true;
+    if (!made) DmDeleteDatabase(0, id);
+    return made;
 }
 
 // Set when the records were just made: the Network panel still has to set up NetLib.
 bool notifyNetworkPanel = false;
 
+bool Treo180() {
+    const auto id = gSession->GetDevice().GetIDString();
+    return id == "Treo180" || id == "Treo180g";
+}
+
 }  // namespace
 
 void InstallTreoCarrierRecords() {
+    notifyNetworkPanel = false;
     // CarrierList: MCC, MNC, long and short name, data flag ('0' for none), unknown, then the
     // CarrierSettings names for home and roaming, each a first and a fallback.
     // CarrierSettings: name, label, then encrypted number, modem init, PPP user and password.
     // "Configure your Treo" installed these on a real 180; the ROM ships no settings at all.
-    const bool list = Install("CarrierList", 'CLIS', "001,01,Frond,Frond,-1,0,FROND,0,FROND,0,0,-1");
-    const bool settings =
-        Install("CarrierSettings", 'CSET',
-                "FROND,Frond," + Encrypted(dataNumber) + "," + Encrypted(modemInit) + "," + Encrypted("frond") + "," + Encrypted("frond"));
-    if (list || settings) notifyNetworkPanel = true;
+    const std::string list = "001,01,Frond,Frond,-1,0,FROND,0,FROND,0,0,-1";
+    const std::string settings = "FROND,Frond," + Encrypted(dataNumber) + "," + Encrypted(modemInit) + "," +
+                                 Encrypted("frond") + "," + Encrypted("frond");
+    LocalID listId = 0, settingsId = 0;
+    UInt16 listRom = 0, settingsRom = 0;
+    const auto haveList = RamCarrier("CarrierList", list, listId, listRom);
+    const auto haveSettings = RamCarrier("CarrierSettings", settings, settingsId, settingsRom);
+    // Only a matching pair: a list or settings of the user's own stay as they are, alone.
+    if (haveList == Carrier::theirs || haveSettings == Carrier::theirs) return;
+    bool madeList = false;
+    if (haveList == Carrier::missing) {
+        madeList = Install("CarrierList", 'CLIS', list, listId, listRom);
+        if (!madeList) return;
+    }
+    bool madeSettings = false;
+    if (haveSettings == Carrier::missing) {
+        madeSettings = Install("CarrierSettings", 'CSET', settings, settingsId, settingsRom);
+        if (!madeSettings) {
+            if (madeList) DmDeleteDatabase(0, DmFindDatabase(0, "CarrierList"));
+            return;
+        }
+    }
+    notifyNetworkPanel = madeList || madeSettings;
 }
+
+void ResetTreoCarrierNotify() { notifyNetworkPanel = false; }
 
 void NotifyTreoNetworkPanel() {
     if (!notifyNetworkPanel || gSession->IsNested() || !gSystemState.IsUIInitialized()) return;
     notifyNetworkPanel = false;
+    if (!Treo180()) return;
 
     // The Network panel sets NetLib up for its current service only after a HotSync or a change
     // of service, so a fresh 180 has no interface until then. "Configure your Treo" ended in a
