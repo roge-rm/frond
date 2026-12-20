@@ -5668,8 +5668,9 @@ void paintClamKeys(Canvas& canvas, const DeviceControlProfile& profile, int ox, 
             text(legend.face,left+nw*0.5f,ky-3*size,size,0.12f*size+0.35f,face);
             if(lw>0)text(legend.upper,left+nw+3+lw*0.5f,ky-0.6f*size,small,0.08f*size+0.3f,face);
         } else if(legend.mark==CM::label) {
-            const float size=std::min(r.h/13.f,(r.w-6)/std::max(1.f,tg50TextWidth(legend.face,1)));
-            text(legend.face,kx,ky-3*size,size,0.08f*size+0.3f,face);
+            // Small print: no bigger than the shift key's, smaller where the word is long.
+            const float size=std::min({r.h/13.f,1.f,(r.w-6)/std::max(1.f,tg50TextWidth(legend.face,1))});
+            text(legend.face,kx,ky-3*size,size,0.12f*size+0.38f,face);
         } else if(legend.mark==CM::enter) {
             text(legend.face,kx,ky-(r.h>40 ? 18 : 11),0.95f*s,0.55f,face);
         } else if(legend.mark==CM::backspace) {
@@ -5877,7 +5878,8 @@ void paintCommunicatorControls(Canvas& canvas, const DeviceControlProfile& profi
     canvas.paint(0,0,W,H,[](float,float) {return 1.f;},[](float,float,Rgb) {return Rgb{14,14,16};});
     if(art.closed) {
         // The front carries on from beside the cover screen, its lower corners rounded off.
-        const SDL_Rect face{0,-40,profile.width,profile.height+40};
+        const int top=int(W*0.2f);
+        const SDL_Rect face{0,-top,profile.width,profile.height+top};
         canvas.paint(0,0,W,H,[&](float x,float y) {return canvas.edge(deviceRoundedDistance(face,W*0.09f,x,y));},
                      [&](float x,float y,Rgb) {return look.board.body+grain(x,y);});
     } else {
@@ -5919,9 +5921,133 @@ void paintLidColumn(Canvas& canvas, const DeviceControlProfile& profile, DeviceK
                     float x0, float x1, float rows) {
     if(communicatorArt(profile.style))paintCommunicatorLid(canvas,profile,pressed,x0,x1,rows);
 }
+// Nokia 9210: warm silver lid, hinge and deck, dark grey keys with white print and green Chr
+// print, small slate application keys, dark grey command keys. Closed: a silver front, light
+// silver keypad keys with dark print, darker grey cluster keys with white print.
+const ClamLegend nokia9210Legends[68]={
+    {"Desk","",CM::label},
+    {"Tel","",CM::label},
+    {"Messaging","",CM::label},
+    {"Internet","",CM::label},
+    {"Contacts","",CM::label},
+    {"Calendar","",CM::label},
+    {"Office","",CM::label},
+    {"Extras","",CM::label},
+    {"Esc","",CM::label},
+    {"1","!"},
+    {"2","\""},
+    {"3","#"},
+    {"4","$"},
+    {"5","%"},
+    {"6","&"},
+    {"7","/"},
+    {"8","("},
+    {"9",")"},
+    {"0","?"},
+    {"","",CM::backspace},
+    {"Tab","",CM::label},
+    {"Q",""},
+    {"W",""},
+    {"E",""},
+    {"R",""},
+    {"T",""},
+    {"Y",""},
+    {"U",""},
+    {"I",""},
+    {"O",""},
+    {"P",""},
+    {"","",CM::enter},
+    {"Caps","",CM::label},
+    {"A",""},
+    {"S",""},
+    {"D",""},
+    {"F",""},
+    {"G",""},
+    {"H",""},
+    {"J",""},
+    {"K",""},
+    {"L",""},
+    {"'","@"},
+    {"Shift","",CM::shift},
+    {"Z",""},
+    {"X",""},
+    {"C",""},
+    {"V",""},
+    {"B",""},
+    {"N",""},
+    {"M",""},
+    {",",";"},
+    {".",":"},
+    {"Ctrl","",CM::label},
+    {"Chr","",CM::label,CI::fn},
+    {"-","_"},
+    {"/","\\"},
+    {"+","*"},
+    {"",""},
+    {"Menu","",CM::label},
+    {"",""},
+    {"",""},
+    {"",""},
+    {"",""},
+    {"",""},
+    {"",""},
+    {"",""},
+    {"",""}
+};
+const ClamLegend nokia9210PhoneLegends[20]={
+    {"","",CM::bar,CI::fn},
+    {"","",CM::up},
+    {"","",CM::bar,CI::fn},
+    {"","",CM::icon,CI::lock,DeviceControlIcon::phone},
+    {"","",CM::down},
+    {"","",CM::icon,CI::alt,DeviceControlIcon::phoneEnd},
+    {"",""},
+    {"","",CM::record},
+    {"1","",CM::digit},
+    {"2","abc",CM::digit},
+    {"3","def",CM::digit},
+    {"4","ghi",CM::digit},
+    {"5","jkl",CM::digit},
+    {"6","mno",CM::digit},
+    {"7","pqrs",CM::digit},
+    {"8","tuv",CM::digit},
+    {"9","wxyz",CM::digit},
+    {"*","+",CM::digit},
+    {"0","",CM::digit},
+    {"#","",CM::digit}
+};
+const CommunicatorLook nokia9210Look{
+    ClamKeyboardLook{Rgb{186,182,170},Rgb{178,174,162},Rgb{178,174,162},
+        SilverKeyLook{Rgb{40,40,42},Rgb{92,95,98},Rgb{70,72,76},Rgb{8,8,10},Rgb{150,146,136},Rgb{238,238,240},Rgb{196,196,200},
+                      0.9f,0.72f,0.08f},
+        Rgb{120,196,70},Rgb{120,196,70},Rgb{120,196,70}},
+    SilverKeyLook{Rgb{40,40,44},Rgb{76,80,96},Rgb{58,62,78},Rgb{8,8,10},Rgb{150,146,136},Rgb{230,232,238},Rgb{190,192,198},
+                  0.9f,0.72f,0.08f},
+    SilverKeyLook{Rgb{36,36,38},Rgb{88,90,94},Rgb{64,66,70},Rgb{8,8,10},Rgb{150,146,136},Rgb{230,230,232},Rgb{190,190,192},
+                  0.9f,0.72f,0.08f},
+    Rgb{170,166,154},8,22};
+const CommunicatorLook nokia9210ClosedLook{
+    ClamKeyboardLook{Rgb{168,166,160},Rgb{168,166,160},Rgb{168,166,160},
+        SilverKeyLook{Rgb{70,70,72},Rgb{214,214,212},Rgb{188,188,186},Rgb{8,8,10},Rgb{196,194,188},Rgb{40,42,46},Rgb{36,38,42},
+                      1.2f,0.72f,0.08f},
+        Rgb{70,190,226},Rgb{60,180,80},Rgb{214,56,48}},
+    SilverKeyLook{Rgb{60,62,66},Rgb{128,132,140},Rgb{104,108,116},Rgb{8,8,10},Rgb{196,194,188},Rgb{236,238,240},Rgb{200,200,204},
+                  1.2f,0.72f,0.08f},
+    SilverKeyLook{},Rgb{0,0,0},0,0};
+bool nokia9210Cluster(size_t i) {return i<8;}
 // Each Communicator's look and legends go above here.
 const CommunicatorArt* communicatorArt(DeviceControlStyle style) {
     switch(style) {
+        case DeviceControlStyle::nokia9210: {
+            static const CommunicatorArt art{&nokia9210Look,nokia9210Legends,std::size(nokia9210Legends),
+                                             [](size_t i) {return i<8;},false};
+            return &art;
+        }
+        case DeviceControlStyle::nokia9210Closed: {
+            static const CommunicatorArt art{&nokia9210ClosedLook,nokia9210PhoneLegends,std::size(nokia9210PhoneLegends),
+                                             nokia9210Cluster,true};
+            return &art;
+        }
         default: return nullptr;
     }
 }
