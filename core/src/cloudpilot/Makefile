@@ -182,6 +182,7 @@ SOURCE_CXX = \
 	emulator/DbExporter.cpp \
 	emulator/CallbackManager.cpp \
 	emulator/DbInstaller.cpp \
+	emulator/TreoCarrier.cpp \
 	emulator/Feature.cpp \
 	emulator/ScreenDimensions.cpp \
 	emulator/NetworkProxy.cpp \

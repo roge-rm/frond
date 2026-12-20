@@ -227,12 +227,16 @@ SpinTarget SpinSession::Parse(std::string_view path) {
     return target;
 }
 
-std::string SpinSession::Registration() {
-    // Four items, each a 32-bit big-endian length and the bytes. Blazer stores them as strings,
+std::string SpinSession::Registration(std::string_view agent) {
+    // Items, each a 32-bit big-endian length and the bytes. Blazer stores them as strings,
     // so each ends in a 0 that the length counts. Items: user token t, plain key, secure key,
-    // and a fourth one Blazer keeps without using.
+    // and on Blazer 2.1 and later a fourth one it keeps without using. Blazer waits for its
+    // Sess database to hold exactly 4 records plus the items, so 2.0 (Treo 180) needs three.
+    static constexpr std::string_view items[] = {"frond", "frond-plain", "frond-secure", "frond"};
+    const size_t count = agent.substr(0, 11) == "Blazer/2.0." ? 3 : 4;
     std::string out;
-    for (std::string_view item : {"frond", "frond-plain", "frond-secure", "frond"}) {
+    for (size_t i = 0; i < count; i++) {
+        const auto item = items[i];
         const uint32_t length = uint32_t(item.size() + 1);
         for (int shift = 24; shift >= 0; shift -= 8) out.push_back(char(length >> shift));
         out += item;
@@ -461,8 +465,12 @@ SpinAnswer SpinSession::Answer(const SpinRequest& request) {
     SpinAnswer answer;
     switch (target.kind) {
         case SpinTarget::Kind::registration:
-            answer.reply = Response("application/x-certificate", Registration());
+        {
+            const auto agent = request.headers.find("user-agent");
+            answer.reply = Response("application/x-certificate",
+                                    Registration(agent == request.headers.end() ? std::string_view{} : agent->second));
             return answer;
+        }
         case SpinTarget::Kind::sessionStart:
             answer.reply = Response("text/vnd.wap.wmlc", SessionDeck("frond" + std::to_string(++sessions), sessionMinutes));
             return answer;

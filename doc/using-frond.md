@@ -193,7 +193,7 @@ ROM choices for the 68k devices, Zodiac and Psion models
 - The m505, m515 and m520 take their own OS 4.1 ROMs (4 MiB), and none of these four takes another's.
 - The CLIÉ T415 takes the retail T415 ROM, including the 8 MiB dump with two identical copies of its 4 MiB flash. The Sony T400 ROM from POSE also works.
 - The original Visor and Visor Deluxe share the 3.1H ROM. Detection picks Deluxe, so choose Visor yourself for the 2 MiB model. The image sometimes labelled Visor 3.52 belongs to the Platinum. The Neo and Pro share a ROM too. Choose Pro yourself for the 16 MiB model.
-- For the Treo 90, use the raw ROM from the 1.1 updater (4.1H3) if you have it. The 1.0 updater ROM and the POSE ROM also work. Choose the Treo 180g when using a shared 180 ROM with that model. Use the raw ROM image from the updater for the Treo 300.
+- For the Treo 90, use the raw ROM from the 1.1 updater (4.1H3) if you have it. The 1.0 updater ROM and the POSE ROM also work. For the Treo 180 and 180g, use the raw ROM from the Treo 180 Series Updater 1.0, which is for both models, and choose the Treo 180g when using it on that model. The 180g image in the Handspring 3.3H1 POSE ROM pack is damaged and Blazer crashes at launch. Use the raw ROM image from the updater for the Treo 300.
 - Both Danas use the same ROM, so choose AlphaSmart Dana Wireless when you add one, as the ROM itself says Dana.
 - Zodiac 1 (32 MiB) and Zodiac 2 (128 MiB) use the same 1.1 ROM. Choose **Tapwave Zodiac 1** when adding that model. Automatic detection picks the Zodiac 2. For either model, pick Tapwave's `Zodiac_1.1_ROM_Update.zip` (or the `.prc` in it) as the NOR image and Frond takes the ROM out of it. `tools/zodiac-rom.py UPDATE OUT.rom` does the same on its own.
 - The Psion Revo and Revo Plus take an 8 MiB EPOC ROM file and the 618c a 16 MiB one. Frond picks the Revo for an 8 MiB ROM, so choose Psion Revo Plus yourself for that one. A ROM for another Psion is refused with the name of the right device.
@@ -239,7 +239,7 @@ Which file each device takes. The sections below cover the ones that need more.
 | Handspring Visor Platinum, Edge and Prism | one stock ROM dump for the chosen model | none |
 | Handspring Visor Neo and Pro | shared 3.5.2H3.0 ROM dump | none |
 | Handspring Treo 90 | one raw 4.1H ROM, preferably the 1.1 updater ROM | none |
-| Handspring Treo 180 and 180g | stock 3.5.2H4.0 ROM for the chosen model | none |
+| Handspring Treo 180 and 180g | Treo 180 Series Updater 1.0 raw ROM, for both models (3.5.2H4.0) | none |
 | Handspring Treo 270 | stock 3.5.2H5.7 ROM | none |
 | Handspring Treo 300 | raw 4 MiB 3.5.2H6.2 ROM from the updater | none |
 | AlphaSmart Dana and Dana Wireless | one ROM file, 6 MiB | none |
@@ -950,7 +950,7 @@ Privacy: pages are fetched by your computer or phone, from its own connection, a
 | | Treo 180 and 180g | Treo 270 | Treo 300 |
 |---|---|---|---|
 | Blazer | 2.0.1 | 2.1.3 | 2.1.4 |
-| Web pages | set up, not tested: no wireless data in Frond yet | GPRS, tested | 1x, tested |
+| Web pages | GSM circuit data, tested, the 180g with the updater ROM | GPRS, tested | 1x, tested |
 
 ### Serial port
 
@@ -1238,8 +1238,8 @@ What each device has, beyond the [Devices](#devices) table. The additional CLIÉ
 | Infrared | yes | yes | yes | yes |
 | Mobile phone (infrared) | Platinum, Edge, Prism, Neo and Pro | yes | yes | yes |
 | Card | Springboard | SD or MMC | | |
-| Network | PPP and supported Springboard modules | PPP | PPP, GPRS tested on 270 | PPP, virtual CDMA 1xRTT |
-| Web pages in Blazer | | | 270 | yes |
+| Network | PPP and supported Springboard modules | PPP | PPP, GSM circuit data on 180 and 180g, GPRS on 270 | PPP, virtual CDMA 1xRTT |
+| Web pages in Blazer | | | yes | yes |
 | Input | Graffiti | QWERTY | QWERTY, Graffiti on 180g | QWERTY |
 
 | | X51v | h4350 | rx1950 | iPAQ 210 | Microsoft Device Emulator | Zaurus | HP 360LX | Psion Revo family | Psion 5mx family | Series 5 | Osaris | Geofox One | Nokia 770 | Nokia N800 | Nokia N810 | Nokia N900 |
@@ -1293,7 +1293,7 @@ The Psion Revo family is the Revo, Revo Plus and 618c. The Psion 5mx family is t
 
 #### Handspring Visor and Treo
 
-The Handsprings use the Exact engine. The Treo 90 takes [SD or MMC](#zodiac-and-68k-palm-cards). The Treo 180g has a Graffiti area, and the other Treos have a keyboard strip. On the GSM Treos, call or text **202-555-0102** from the stock apps. Frond’s simulated test line answers the call or sends back a confirmation text. The CDMA Treo 300 can make a simulated outgoing call and run virtual IOTA activation. On the 180, 180g, 270 and 300, **Display → Open lid** or **Close lid** moves the flip lid, and the 270's keyboard lights up with its backlight. Call audio isn't emulated yet. For the Visor's Springboard slot see [Visor Springboard modules](#visor-springboard-modules).
+The Handsprings use the Exact engine. The Treo 90 takes [SD or MMC](#zodiac-and-68k-palm-cards). The Treo 180g has a Graffiti area, and the other Treos have a keyboard strip. On the GSM Treos, call or text **202-555-0102** from the stock apps. Frond’s simulated test line answers the call or sends back a confirmation text. The 180 and 180g make data calls the way a real one did after "Configure your Treo": Frond puts in carrier settings for its network at each reset if they are missing, so the stock **Wireless Internet** service in Prefs > Network and Blazer work as they come. A machine saved before this gets them at its next reset. A service with any phone number you type, for example 555-0100, and Connection **Wireless Modem** works too. On the 180g, use the updater ROM: Blazer crashes on the 3.3H1 pack's 180g image. The CDMA Treo 300 can make a simulated outgoing call and run virtual IOTA activation. On the 180, 180g, 270 and 300, **Display → Open lid** or **Close lid** moves the flip lid, and the 270's keyboard lights up with its backlight. Call audio isn't emulated yet. For the Visor's Springboard slot see [Visor Springboard modules](#visor-springboard-modules).
 
 For 1x data on the Treo 300, hold **Power** for about three seconds to turn wireless on. The phone comes already activated on Frond's virtual Sprint network, so it goes straight back to the Launcher. Open **Prefs → Network**, keep the **Sprint PCS** service and tap **Connect**. It dials `#777` and signs on, and **Disconnect** ends the call. Network apps then reach the internet, and services listening on the host loopback address as `10.0.2.2`. Blazer loads pages through Frond, see [Web pages](#web-pages).
 
