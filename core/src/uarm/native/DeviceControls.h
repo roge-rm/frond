@@ -39,7 +39,7 @@ enum class DeviceControlStyle { tx, e2, zire72, m515, iiix, tg50, zodiac, ipaq21
                                 ipaqH3600, ipaqH3700, ipaqH3800, jornada545, jornada548, jornada720, jornada728,
                                 mobilePro900, mobilePro790, workPadZ50, velo1, mobilePro450, casioA11, casioA51, mobilePro750, mobilePro700, mobilePro880, casioE55, casioEm500, casioE700, casioBe300, philipsNino,
                                 newtonOmp, newtonPi7000, newtonNotePhone, newtonLindy, newtonMarco, emate300,
-                                magicLink, envoy, p900, p800, p910 };
+                                magicLink, envoy, p900, p800, p910, p910Open };
 // Parts of a strip that can be hidden: the TG50's and h4350's keyboards and the TG50's side tab. A device with two
 // arrangements, like the Zodiac, puts its keys under the screen (below) or in panels either side of
 // it (around), and only the current arrangement's keys are shown.
@@ -301,6 +301,10 @@ constexpr int emateKeyCount=77;
 // *, 0 and #), in the keyboard id range until a board maps them.
 constexpr KeyId p900Key(int n) { return KeyId(keyIdKeyboard + n); }
 constexpr int p900KeyCount=16;
+// P910 thumb keyboard key n, in rows: Q to P, A to L and Backspace, the comma key, Z to M, the full
+// stop key and Enter, then Caps, Space and 123. After the flip's keys in the keyboard id range.
+constexpr KeyId p910ThumbKey(int n) { return KeyId(keyIdKeyboard + p900KeyCount + n); }
+constexpr int p910ThumbKeyCount=33;
 // The PEGA-GC10 game controller's keys.
 constexpr bool clieGamepadKey(KeyId key) { return key>=keyIdPadUp && key<=keyIdPadHold; }
 constexpr int deviceEmulatorKeypadTop=220;
@@ -1510,8 +1514,11 @@ inline const DeviceControlProfile& envoyControls() {
 // drawn a little shorter here to leave the plate's foot). The Jog Dial is on the
 // left side beside the upper screen, drawn as the CLIE side tab with jog up clieJogTopGap units
 // under the window's top; its Back key stands for pushing the jog backwards, which all three
-// phones do. The P910's thumb keyboard on the flip's inside is p910OpenControls.
+// phones do. The P910's face keys are boxed and measured from a closed-flip photo; the thumb
+// keyboard on the flip's inside is p910OpenControls.
 constexpr int p900FlipHeight=340;
+// The P910's boxed keypad, measured from a closed-flip photo, ends higher.
+constexpr int p910FlipHeight=314;
 constexpr int p900JogTop=clieJogTopGap-6-320*2;
 inline const DeviceControlProfile& p900Controls(DeviceControlStyle style) {
     constexpr auto kb=DeviceControlSection::keyboard;
@@ -1553,9 +1560,28 @@ inline const DeviceControlProfile& p900Controls(DeviceControlStyle style) {
         {p900Key(15), {303,277,79,36}, "#", DeviceControlIcon::legend, 18, kb},
         clieJogKey(0,p900JogTop),clieJogKey(1,p900JogTop),clieJogKey(2,p900JogTop),clieJogKey(3,p900JogTop),
     };
-    auto body=[](DeviceControlStyle s,const DeviceButton* keys,size_t count) {
-        DeviceControlProfile p{416,p900FlipHeight,keys,count,{0,0,0,0},0,{0,0,0,0},s,0.3f,2};
-        p.keyboardHeight=p900FlipHeight;
+    static const DeviceButton p910Keys[] = {
+        {p900Key(0), {11,16,121,44}, "OK", DeviceControlIcon::legend, 6, kb},
+        {p900Key(1), {150,16,58,44}, "Back", DeviceControlIcon::back, 6, kb},
+        {p900Key(2), {215,16,57,44}, "C", DeviceControlIcon::legend, 6, kb},
+        {p900Key(3), {285,16,121,44}, "Menu", DeviceControlIcon::menu, 6, kb},
+        {p900Key(4), {11,84,121,48}, "1", DeviceControlIcon::legend, 6, kb},
+        {p900Key(5), {148,84,121,48}, "2", DeviceControlIcon::legend, 6, kb},
+        {p900Key(6), {285,84,121,48}, "3", DeviceControlIcon::legend, 6, kb},
+        {p900Key(7), {11,137,121,48}, "4", DeviceControlIcon::legend, 6, kb},
+        {p900Key(8), {148,137,121,48}, "5", DeviceControlIcon::legend, 6, kb},
+        {p900Key(9), {285,137,121,48}, "6", DeviceControlIcon::legend, 6, kb},
+        {p900Key(10), {11,190,121,48}, "7", DeviceControlIcon::legend, 6, kb},
+        {p900Key(11), {148,190,121,48}, "8", DeviceControlIcon::legend, 6, kb},
+        {p900Key(12), {285,190,121,48}, "9", DeviceControlIcon::legend, 6, kb},
+        {p900Key(13), {11,243,121,48}, "*", DeviceControlIcon::legend, 6, kb},
+        {p900Key(14), {148,243,121,48}, "0", DeviceControlIcon::legend, 6, kb},
+        {p900Key(15), {285,243,121,48}, "#", DeviceControlIcon::legend, 6, kb},
+        clieJogKey(0,p900JogTop),clieJogKey(1,p900JogTop),clieJogKey(2,p900JogTop),clieJogKey(3,p900JogTop),
+    };
+    auto body=[](DeviceControlStyle s,const DeviceButton* keys,size_t count,int height=p900FlipHeight) {
+        DeviceControlProfile p{416,height,keys,count,{0,0,0,0},0,{0,0,0,0},s,0.3f,2};
+        p.keyboardHeight=height;
         p.keyboardTop=0;
         p.sideTab=clieJogTab(p900JogTop,208);
         p.sideTabWidth=clieJogWidth;
@@ -1563,8 +1589,41 @@ inline const DeviceControlProfile& p900Controls(DeviceControlStyle style) {
     };
     static const DeviceControlProfile profiles[]={body(DeviceControlStyle::p900,p900Keys,std::size(p900Keys)),
                                                    body(DeviceControlStyle::p800,p800Keys,std::size(p800Keys)),
-                                                   body(DeviceControlStyle::p910,p900Keys,std::size(p900Keys))};
+                                                   body(DeviceControlStyle::p910,p910Keys,std::size(p910Keys),p910FlipHeight)};
     return profiles[style==DeviceControlStyle::p800 ? 1 : style==DeviceControlStyle::p910 ? 2 : 0];
+}
+// The P910 with its flip open: the thumb keyboard on the flip's inside hangs under the screen in
+// place of the keypad face (hiding it is the flip off). Ten columns of tall boxed keys in three
+// rows, then Caps, Space and 123 under the middle, from an open-flip photo scaled to the screen's
+// width. The jog tab is the same as with the flip closed.
+constexpr int p910OpenHeight=232;
+inline const DeviceControlProfile& p910OpenControls() {
+    static const auto keys=[] {
+        static const char* const names[p910ThumbKeyCount]={
+            "Q","W","E","R","T","Y","U","I","O","P",
+            "A","S","D","F","G","H","J","K","L","Backspace",
+            ",","Z","X","C","V","B","N","M",".","Enter",
+            "Caps","Space","123"};
+        std::array<DeviceButton,p910ThumbKeyCount+4> k{};
+        for(int i=0;i<30;++i)
+            k[i]={p910ThumbKey(i),{20+38*(i%10),18+54*(i/10),34,44},names[i],DeviceControlIcon::legend,6,
+                  DeviceControlSection::keyboard};
+        const SDL_Rect bottom[3]={{56,180,53,30},{119,180,140,30},{269,180,53,30}};
+        for(int i=0;i<3;++i)
+            k[30+i]={p910ThumbKey(30+i),bottom[i],names[30+i],DeviceControlIcon::legend,6,DeviceControlSection::keyboard};
+        for(int i=0;i<4;++i)k[p910ThumbKeyCount+i]=clieJogKey(i,p900JogTop);
+        return k;
+    }();
+    static const DeviceControlProfile profile=[] {
+        DeviceControlProfile p{416,p910OpenHeight,keys.data(),keys.size(),{0,0,0,0},0,{0,0,0,0},
+                               DeviceControlStyle::p910Open,0.3f,2};
+        p.keyboardHeight=p910OpenHeight;
+        p.keyboardTop=0;
+        p.sideTab=clieJogTab(p900JogTop,208);
+        p.sideTabWidth=clieJogWidth;
+        return p;
+    }();
+    return profile;
 }
 // Philips Nino 300 under its 240x320 screen, 2 units per pixel, from a straight-on photo: the top
 // of the chin down to just under its one small oval key at the right, under the screen's right
@@ -3176,6 +3235,7 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         case DeviceArt::p900: return p900Controls(DeviceControlStyle::p900);
         case DeviceArt::p800: return p900Controls(DeviceControlStyle::p800);
         case DeviceArt::p910: return p900Controls(DeviceControlStyle::p910);
+        case DeviceArt::p910Open: return p910OpenControls();
         case DeviceArt::workPadZ50: return workPadZ50Controls();
         case DeviceArt::casioA11: return casioA11Controls();
         case DeviceArt::casioA51: return casioA11Controls(DeviceControlStyle::casioA51);

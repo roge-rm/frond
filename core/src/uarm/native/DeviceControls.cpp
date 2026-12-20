@@ -6161,10 +6161,12 @@ const P900Look p910Look{Rgb{108,110,118},Rgb{168,170,176},Rgb{40,40,46},
                   Rgb{28,28,32},1.3f,0.78f,0.08f},P900Keys::boxes};
 
 const P900Look& p900LookFor(DeviceControlStyle style) {
-    return style==DeviceControlStyle::p800 ? p800Look : style==DeviceControlStyle::p910 ? p910Look : p900Look;
+    return style==DeviceControlStyle::p800 ? p800Look
+         : style==DeviceControlStyle::p910 || style==DeviceControlStyle::p910Open ? p910Look : p900Look;
 }
 bool p900Style(DeviceControlStyle style) {
-    return style==DeviceControlStyle::p900 || style==DeviceControlStyle::p800 || style==DeviceControlStyle::p910;
+    return style==DeviceControlStyle::p900 || style==DeviceControlStyle::p800 || style==DeviceControlStyle::p910 ||
+           style==DeviceControlStyle::p910Open;
 }
 // The body round the flip, painted over the whole canvas so the jog column beside it meets it
 // with no seam.
@@ -6183,7 +6185,7 @@ void paintP900Controls(Canvas& canvas, const DeviceControlProfile& profile, int 
     canvas.paint(left,top,right,bottom,[](float,float) {return 1.f;},[&](float x,float y,Rgb) {
         return p900BodyAt(look,x,y);
     });
-    const float fh=float(p900FlipHeight);
+    const float fh=float(profile.keyboardHeight);
     {
         // The flip plate, its top corners rounded, a dark seam round it. The P800's clear plate has
         // a light rim where its edge catches the light.
@@ -6222,10 +6224,9 @@ void paintP900Controls(Canvas& canvas, const DeviceControlProfile& profile, int 
             const char* small=(studs ? p800Letters : letters)[n-4];
             SDL_Rect key=r;
             float ty=r.y+8.f;
-            if(boxes) {key.x+=3;key.w-=6;key.y+=4;key.h-=8;ty=key.y+key.h*0.5f-6.f+sink;}
-            else if(studs)ty=r.y+r.h*0.5f-6.f+sink;
+            if(boxes || studs)ty=r.y+r.h*0.5f-6.f+sink;
             else {key.y=r.y+r.h-20;key.h=17;key.x+=4;key.w-=8;}
-            paintSilverKey(canvas,key,boxes ? 8.f : studs ? deviceButtonCorner(profile,b) : 8.5f,held,b.icon,1,look.key,false);
+            paintSilverKey(canvas,key,boxes || studs ? deviceButtonCorner(profile,b) : 8.5f,held,b.icon,1,look.key,false);
             const Rgb c=look.keys!=P900Keys::bars && held ? look.key.inkHeld : look.ink;
             const float dw=tg50TextWidth(digit,2.2f),sw=tg50TextWidth(small,1.15f);
             const float x0=cx-(dw+6+sw)*0.5f;
@@ -6235,6 +6236,71 @@ void paintP900Controls(Canvas& canvas, const DeviceControlProfile& profile, int 
                 ink(sx-2,sy-2,sx+sw+2,sy+9,c,[&](float x,float y) {return tg50TextDistance(small,x-sx-sw*0.5f,y-sy,1.15f)-0.7f;});
             }
         }
+    }
+}
+// The P910's thumb keyboard with the flip open: the flip plate as on the face, light boxed keys with
+// the letter low and its number or symbol small above it, the arrow keys drawn, and 123 in maroon.
+void paintP910Keyboard(Canvas& canvas, const DeviceControlProfile& profile, int width, DeviceKeyMask pressed) {
+    const P900Look& look=p910Look;
+    const int ox=(width-profile.width)/2;
+    const float left=-canvas.originX,right=canvas.w/canvas.s-canvas.originX;
+    const float top=-canvas.originY,bottom=canvas.h/canvas.s-canvas.originY;
+    auto ink=[&](float x0,float y0,float x1,float y1,Rgb colour,auto distance) {
+        canvas.paint(x0,y0,x1,y1,[&](float x,float y) {return canvas.edge(distance(x,y));},[&](float,float,Rgb) {return colour;});
+    };
+    canvas.paint(left,top,right,bottom,[](float,float) {return 1.f;},[&](float x,float y,Rgb) {
+        return p900BodyAt(look,x,y);
+    });
+    const float fh=float(profile.keyboardHeight);
+    const SDL_Rect plate{ox+2,2,profile.width-4,int(fh)-8};
+    auto d=[&](float x,float y) {return deviceRoundedDistance(plate,16,x,y);};
+    canvas.paint(plate.x-3,0,plate.x+plate.w+3,fh,[&](float x,float y) {return canvas.edge(d(x,y)-1.6f)*0.8f;},
+                 [&](float,float,Rgb) {return look.body*0.5f;});
+    canvas.paint(plate.x,plate.y,plate.x+plate.w,plate.y+plate.h,[&](float x,float y) {return canvas.edge(d(x,y));},
+                 [&](float x,float y,Rgb) {return look.flip*(1.03f-0.06f*clamp01(y/fh))+Rgb{2,2,2}*speckle(x,y);});
+    static const char* const small[30]={"1","2","3","4","5","6","7","8","9","0",
+                                        "!","\"","","$","","_",":",";","'","",
+                                        "@","/","*","(",")","-","+","?","#",""};
+    const SilverKeyLook maroon{Rgb{70,40,46},Rgb{150,82,96},Rgb{124,62,76},Rgb{14,8,10},Rgb{196,198,204},
+                               Rgb{240,232,234},Rgb{220,210,212},1.3f,0.8f,0.08f};
+    for(size_t i=0;i<profile.count;++i) {
+        const auto& b=profile.buttons[i];
+        if(b.section!=DeviceControlSection::keyboard)continue;
+        SDL_Rect r=b.bounds;r.x+=ox;
+        const bool held=(pressed&deviceKeyBit(b.key))!=0;
+        const int n=int(b.key)-int(p910ThumbKey(0));
+        const SilverKeyLook& kl=n==32 ? maroon : look.key;
+        paintSilverKey(canvas,r,deviceButtonCorner(profile,b),held,b.icon,1,kl,false);
+        const Rgb c=held ? kl.inkHeld : kl.ink;
+        const float cx=r.x+r.w*0.5f,sink=held ? 0.7f : 0;
+        auto text=[&](const char* t,float x,float y,float size,float weight) {
+            const float w=tg50TextWidth(t,size);
+            ink(x-w*0.5f-2,y-2,x+w*0.5f+2,y+6*size+2,c,[&](float px,float py) {
+                return tg50TextDistance(t,px-x,py-y,size)-weight;
+            });
+        };
+        if(n==19 || n==29) {
+            // Backspace: a left arrow. Enter: an arrow turning left from a stem on the right.
+            const float cy=r.y+r.h*0.5f+sink;
+            ink(cx-12,cy-12,cx+12,cy+12,c,[&](float u,float v) {
+                u-=cx;v-=cy;
+                const std::array<std::array<float,2>,3> head{{{-8,n==19 ? 0.f : 3.f},{-3,n==19 ? -4.f : -1.f},
+                                                              {-3,n==19 ? 4.f : 7.f}}};
+                return n==19 ? std::min(polygon(u,v,head),segment(u,v,-4,0,7,0)-1.1f)
+                             : std::min({polygon(u,v,head),segment(u,v,-4,3,6,3)-1.1f,segment(u,v,6,3,6,-6)-1.1f});
+            });
+        } else if(n<30) {
+            text(b.label,cx,r.y+r.h*0.52f+sink,1.7f,1.f);
+            if(*small[n])text(small[n],cx,r.y+r.h*0.16f+sink,1.1f,0.65f);
+        } else if(n==30) {
+            // Caps: an up arrow before the word.
+            const float cy=r.y+r.h*0.5f+sink,ax=r.x+11.f;
+            ink(ax-7,cy-8,ax+7,cy+8,c,[&](float u,float v) {
+                const std::array<std::array<float,2>,7> p{{{0,-6},{5,-1},{2,-1},{2,5},{-2,5},{-2,-1},{-5,-1}}};
+                return polygon(u-ax,v-cy,p);
+            });
+            text("CAPS",cx+6,cy-3.6f+sink*0,1.2f,0.6f);
+        } else if(n==32)text("123",cx,r.y+r.h*0.5f-4.2f+sink,1.4f,0.75f);
     }
 }
 // The jog column beside the screen or the flip, in side tab units: the body all over, then the
@@ -11696,6 +11762,9 @@ void drawDeviceControls(SDL_Renderer* renderer, const DeviceControlProfile& prof
         case DeviceControlStyle::p800:
         case DeviceControlStyle::p910:
             paintP900Controls(canvas,profile,beside || scaled ? profile.width : width*u,pressed,p900LookFor(profile.style));
+            break;
+        case DeviceControlStyle::p910Open:
+            paintP910Keyboard(canvas,profile,beside || scaled ? profile.width : width*u,pressed);
             break;
         case DeviceControlStyle::newtonOmp: paintNewtonSilkControls(canvas,profile,width*u,pressed,newtonOmpLook);break;
         case DeviceControlStyle::newtonPi7000: paintNewtonSilkControls(canvas,profile,width*u,pressed,newtonPi7000Look);break;
