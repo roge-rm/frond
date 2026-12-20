@@ -2396,21 +2396,21 @@ inline const DeviceControlProfile& ngageControls(DeviceControlStyle style) {
     static const auto qdKeys=[] {
         std::array<DeviceButton,ngageKeyCount-2> k{};
         const DeviceButton keys[]={
-            {ngageKey(0),{135,373,105,33},"Call",DeviceControlIcon::phone,4,a},
-            {ngageKey(1),{350,376,106,30},"End",DeviceControlIcon::phoneEnd,4,a},
-            {ngageKey(2),{198,353,73,19},"Left selection",legend,4,a},
-            {ngageKey(3),{321,352,80,23},"Right selection",legend,4,a},
-            {ngageKey(4),{140,276,94,72},"Menu",legend,4,a},
-            {ngageKey(5),{343,14,106,33},"Clear",legend,4,a},
-            {ngageKey(6),{318,48,75,26},"Edit",legend,4,a},
+            {ngageKey(0),{131,359,75,49},"Call",DeviceControlIcon::phone,4,a},
+            {ngageKey(1),{399,357,42,42},"End",DeviceControlIcon::phoneEnd,4,a},
+            {ngageKey(2),{213,339,55,37},"Left selection",legend,4,a},
+            {ngageKey(3),{319,332,50,64},"Right selection",legend,4,a},
+            {ngageKey(4),{165,264,45,69},"Menu",legend,4,a},
+            {ngageKey(5),{392,30,35,34},"Clear",legend,4,a},
+            {ngageKey(6),{314,29,55,54},"Edit",legend,4,a},
             {ngageKey(13),{224,216,55,55},"OK",legend,27.5f,a},
         };
         int n=0;
         for(const auto& b:keys)k[n++]=b;
         n+=ngagePad(&k[n],116,83,136,false);
-        const SDL_Rect digits[12]={{316,83,50,62},{367,75,60,61},{428,59,82,72},{319,146,66,60},{386,139,70,70},
-                                   {457,132,75,76},{318,211,68,57},{386,211,70,65},{457,211,75,75},{318,273,45,60},
-                                   {364,280,66,64},{431,287,83,74}};
+        const SDL_Rect digits[12]={{316,92,57,56},{379,66,37,74},{439,74,47,59},{317,151,72,54},{389,140,65,71},
+                                   {458,133,67,77},{316,205,73,59},{389,211,68,66},{459,210,74,73},{314,267,60,54},
+                                   {379,277,43,72},{443,284,49,72}};
         for(int i=0;i<12;++i)k[n++]={ngageKey(14+i),digits[i],names[i],legend,4,a};
         return k;
     }();
