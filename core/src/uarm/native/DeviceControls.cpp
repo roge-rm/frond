@@ -6140,24 +6140,25 @@ void paintMagicCapControls(Canvas& canvas, const DeviceControlProfile& profile, 
     }
 }
 
-// Sony Ericsson P800, P900 and P910: the body colour round a silver flip plate with a dark seam.
-// The P800 and P900 have slim bar keys with their print above them on the flip, the P910 boxed keys
-// with the print on them. The Jog Dial and Back are on the CLIE side tab in the body colour
-// (paintP900Column).
+// Sony Ericsson P800, P900 and P910: the body colour round the flip plate with a dark seam. The
+// P900 has slim bar keys with their print above them on a silver flip, the P910 boxed keys with the
+// print on them, the P800 a clear pale blue flip with pill studs showing the LCD's keypad through
+// them. The Jog Dial and Back are on the CLIE side tab in the body colour (paintP900Column).
+enum class P900Keys { bars, boxes, studs };
 struct P900Look {
     Rgb body, flip, ink;
     SilverKeyLook key;
-    bool boxKeys;
+    P900Keys keys;
 };
 const P900Look p900Look{Rgb{50,54,80},Rgb{184,186,190},Rgb{44,44,50},
     SilverKeyLook{Rgb{96,98,104},Rgb{218,220,224},Rgb{180,182,188},Rgb{20,20,24},Rgb{226,228,232},Rgb{44,44,50},
-                  Rgb{30,30,34},1.3f,0.78f,0.1f},false};
-const P900Look p800Look{Rgb{104,136,164},Rgb{120,152,178},Rgb{28,40,56},
-    SilverKeyLook{Rgb{56,74,94},Rgb{168,192,212},Rgb{138,164,186},Rgb{16,20,26},Rgb{150,178,200},Rgb{28,40,56},
-                  Rgb{20,28,40},1.3f,0.78f,0.1f},false};
+                  Rgb{30,30,34},1.3f,0.78f,0.1f},P900Keys::bars};
+const P900Look p800Look{Rgb{104,136,164},Rgb{166,198,218},Rgb{38,48,60},
+    SilverKeyLook{Rgb{118,150,172},Rgb{232,240,245},Rgb{200,218,230},Rgb{12,14,16},Rgb{200,222,236},Rgb{38,48,60},
+                  Rgb{28,36,46},1.1f,0.84f,0.12f},P900Keys::studs};
 const P900Look p910Look{Rgb{108,110,118},Rgb{168,170,176},Rgb{40,40,46},
     SilverKeyLook{Rgb{90,92,98},Rgb{206,208,212},Rgb{178,180,186},Rgb{20,20,24},Rgb{200,202,206},Rgb{40,40,46},
-                  Rgb{28,28,32},1.3f,0.78f,0.08f},true};
+                  Rgb{28,28,32},1.3f,0.78f,0.08f},P900Keys::boxes};
 
 const P900Look& p900LookFor(DeviceControlStyle style) {
     return style==DeviceControlStyle::p800 ? p800Look : style==DeviceControlStyle::p910 ? p910Look : p900Look;
@@ -6174,6 +6175,7 @@ void paintP900Controls(Canvas& canvas, const DeviceControlProfile& profile, int 
     const int ox=(width-profile.width)/2;
     const float left=-canvas.originX,right=canvas.w/canvas.s-canvas.originX;
     const float top=-canvas.originY,bottom=canvas.h/canvas.s-canvas.originY;
+    const bool studs=look.keys==P900Keys::studs,boxes=look.keys==P900Keys::boxes;
     auto down=[&](KeyId key) {return (pressed&deviceKeyBit(key))!=0;};
     auto ink=[&](float x0,float y0,float x1,float y1,Rgb colour,auto distance) {
         canvas.paint(x0,y0,x1,y1,[&](float x,float y) {return canvas.edge(distance(x,y));},[&](float,float,Rgb) {return colour;});
@@ -6183,13 +6185,17 @@ void paintP900Controls(Canvas& canvas, const DeviceControlProfile& profile, int 
     });
     const float fh=float(p900FlipHeight);
     {
-        // The flip plate, its top corners rounded, a dark seam round it.
+        // The flip plate, its top corners rounded, a dark seam round it. The P800's clear plate has
+        // a light rim where its edge catches the light.
         const SDL_Rect plate{ox+2,2,profile.width-4,int(fh)-8};
         auto d=[&](float x,float y) {return deviceRoundedDistance(plate,22,x,y);};
         canvas.paint(plate.x-3,0,plate.x+plate.w+3,fh,[&](float x,float y) {return canvas.edge(d(x,y)-1.6f)*0.8f;},
                      [&](float,float,Rgb) {return look.body*0.5f;});
         canvas.paint(plate.x,plate.y,plate.x+plate.w,plate.y+plate.h,[&](float x,float y) {return canvas.edge(d(x,y));},
                      [&](float x,float y,Rgb) {return look.flip*(1.03f-0.06f*clamp01(y/fh))+Rgb{2,2,2}*speckle(x,y);});
+        if(studs)canvas.paint(plate.x,plate.y,plate.x+plate.w,plate.y+plate.h,
+                              [&](float x,float y) {return canvas.edge(std::fabs(d(x,y)+2.4f)-1.2f)*0.7f;},
+                              [&](float,float,Rgb) {return Rgb{222,236,244};});
         for(size_t i=0;i<profile.count;++i) {
             const auto& b=profile.buttons[i];
             if(b.section!=DeviceControlSection::keyboard)continue;
@@ -6211,14 +6217,16 @@ void paintP900Controls(Canvas& canvas, const DeviceControlProfile& profile, int 
             }
             // 1 to 9, *, 0, #: the digit big, the letters small beside it.
             static const char* const letters[12]={"","ABC","DEF","GHI","JKL","MNO","PQRS","TUV","WXYZ","a/A","+","_"};
+            static const char* const p800Letters[12]={"","ABC","DEF","GHI","JKL","MNO","PQRS","TUV","WXYZ","a/A","+","@"};
             const char* digit=b.label;
-            const char* small=letters[n-4];
+            const char* small=(studs ? p800Letters : letters)[n-4];
             SDL_Rect key=r;
             float ty=r.y+8.f;
-            if(look.boxKeys) {key.x+=3;key.w-=6;key.y+=4;key.h-=8;ty=key.y+key.h*0.5f-6.f+sink;}
+            if(boxes) {key.x+=3;key.w-=6;key.y+=4;key.h-=8;ty=key.y+key.h*0.5f-6.f+sink;}
+            else if(studs)ty=r.y+r.h*0.5f-6.f+sink;
             else {key.y=r.y+r.h-20;key.h=17;key.x+=4;key.w-=8;}
-            paintSilverKey(canvas,key,look.boxKeys ? 8.f : 8.5f,held,b.icon,1,look.key,false);
-            const Rgb c=look.boxKeys && held ? look.key.inkHeld : look.ink;
+            paintSilverKey(canvas,key,boxes ? 8.f : studs ? deviceButtonCorner(profile,b) : 8.5f,held,b.icon,1,look.key,false);
+            const Rgb c=look.keys!=P900Keys::bars && held ? look.key.inkHeld : look.ink;
             const float dw=tg50TextWidth(digit,2.2f),sw=tg50TextWidth(small,1.15f);
             const float x0=cx-(dw+6+sw)*0.5f;
             ink(x0-2,ty-2,x0+dw+2,ty+15,c,[&](float x,float y) {return tg50TextDistance(digit,x-x0-dw*0.5f,y-ty,2.2f)-1.2f;});

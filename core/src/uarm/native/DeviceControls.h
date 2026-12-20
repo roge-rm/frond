@@ -1502,17 +1502,20 @@ inline const DeviceControlProfile& envoyControls() {
                                               DeviceControlStyle::envoy,0.5f,1,0};
     return profile;
 }
-// Sony Ericsson P800, P900 and P910 under their 208x320 screens, 2 units per pixel, from a
-// straight-on P900 photo. The flip closed over the screen's foot is drawn under the screen as a
-// keyboard (hiding it is the flip open or off): OK, Back, C and Menu, then twelve keys in four
-// rows. The Jog Dial and Back are on the left side beside the upper screen, drawn as the CLIE side
-// tab with jog up clieJogTopGap units under the window's top. The P910's thumb keyboard on the
-// flip's inside isn't drawn.
+// Sony Ericsson P800, P900 and P910 under their 208x320 screens, 2 units per pixel. The flip closed
+// over the screen's foot is drawn under the screen as a keyboard (hiding it is the flip open or
+// off): OK, Back, C and Menu, then twelve keys in four rows. The P900's come from a straight-on
+// photo. The P800's flip is clear with sixteen pill studs over the keypad the LCD draws under them,
+// placed from a closed-flip screen shot (the flip covers rows 144 to 319,
+// drawn a little shorter here to leave the plate's foot). The Jog Dial is on the
+// left side beside the upper screen, drawn as the CLIE side tab with jog up clieJogTopGap units
+// under the window's top; its Back key stands for pushing the jog backwards, which all three
+// phones do. The P910's thumb keyboard on the flip's inside is p910OpenControls.
 constexpr int p900FlipHeight=340;
 constexpr int p900JogTop=clieJogTopGap-6-320*2;
 inline const DeviceControlProfile& p900Controls(DeviceControlStyle style) {
     constexpr auto kb=DeviceControlSection::keyboard;
-    static const DeviceButton keys[] = {
+    static const DeviceButton p900Keys[] = {
         {p900Key(0), {10,18,114,38}, "OK", DeviceControlIcon::legend, 19, kb},
         {p900Key(1), {146,24,47,38}, "Back", DeviceControlIcon::back, 9, kb},
         {p900Key(2), {215,24,47,38}, "C", DeviceControlIcon::legend, 9, kb},
@@ -1531,16 +1534,36 @@ inline const DeviceControlProfile& p900Controls(DeviceControlStyle style) {
         {p900Key(15), {288,244,115,52}, "#", DeviceControlIcon::legend, 0, kb},
         clieJogKey(0,p900JogTop),clieJogKey(1,p900JogTop),clieJogKey(2,p900JogTop),clieJogKey(3,p900JogTop),
     };
-    auto body=[](DeviceControlStyle s) {
-        DeviceControlProfile p{416,p900FlipHeight,keys,std::size(keys),{0,0,0,0},0,{0,0,0,0},s,0.3f,2};
+    static const DeviceButton p800Keys[] = {
+        {p900Key(0), {37,30,75,34}, "OK", DeviceControlIcon::legend, 17, kb},
+        {p900Key(1), {137,49,60,30}, "Back", DeviceControlIcon::back, 15, kb},
+        {p900Key(2), {223,49,61,30}, "C", DeviceControlIcon::legend, 15, kb},
+        {p900Key(3), {306,30,75,34}, "Menu", DeviceControlIcon::menu, 17, kb},
+        {p900Key(4), {34,97,79,36}, "1", DeviceControlIcon::legend, 18, kb},
+        {p900Key(5), {170,97,79,36}, "2", DeviceControlIcon::legend, 18, kb},
+        {p900Key(6), {303,97,79,36}, "3", DeviceControlIcon::legend, 18, kb},
+        {p900Key(7), {34,157,79,36}, "4", DeviceControlIcon::legend, 18, kb},
+        {p900Key(8), {170,157,79,36}, "5", DeviceControlIcon::legend, 18, kb},
+        {p900Key(9), {303,157,79,36}, "6", DeviceControlIcon::legend, 18, kb},
+        {p900Key(10), {34,217,79,36}, "7", DeviceControlIcon::legend, 18, kb},
+        {p900Key(11), {170,217,79,36}, "8", DeviceControlIcon::legend, 18, kb},
+        {p900Key(12), {303,217,79,36}, "9", DeviceControlIcon::legend, 18, kb},
+        {p900Key(13), {34,277,79,36}, "*", DeviceControlIcon::legend, 18, kb},
+        {p900Key(14), {170,277,79,36}, "0", DeviceControlIcon::legend, 18, kb},
+        {p900Key(15), {303,277,79,36}, "#", DeviceControlIcon::legend, 18, kb},
+        clieJogKey(0,p900JogTop),clieJogKey(1,p900JogTop),clieJogKey(2,p900JogTop),clieJogKey(3,p900JogTop),
+    };
+    auto body=[](DeviceControlStyle s,const DeviceButton* keys,size_t count) {
+        DeviceControlProfile p{416,p900FlipHeight,keys,count,{0,0,0,0},0,{0,0,0,0},s,0.3f,2};
         p.keyboardHeight=p900FlipHeight;
         p.keyboardTop=0;
         p.sideTab=clieJogTab(p900JogTop,208);
         p.sideTabWidth=clieJogWidth;
         return p;
     };
-    static const DeviceControlProfile profiles[]={body(DeviceControlStyle::p900),body(DeviceControlStyle::p800),
-                                                   body(DeviceControlStyle::p910)};
+    static const DeviceControlProfile profiles[]={body(DeviceControlStyle::p900,p900Keys,std::size(p900Keys)),
+                                                   body(DeviceControlStyle::p800,p800Keys,std::size(p800Keys)),
+                                                   body(DeviceControlStyle::p910,p900Keys,std::size(p900Keys))};
     return profiles[style==DeviceControlStyle::p800 ? 1 : style==DeviceControlStyle::p910 ? 2 : 0];
 }
 // Philips Nino 300 under its 240x320 screen, 2 units per pixel, from a straight-on photo: the top
