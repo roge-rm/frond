@@ -250,6 +250,7 @@ namespace {
 constexpr uint32_t sessionRevision = 1;
 constexpr uint32_t audioSection = stateFourcc("DAC0");
 constexpr uint32_t cameraSection = stateFourcc("CAM0");
+constexpr uint32_t memoryStickSection = stateFourcc("MSC0");
 constexpr uint32_t machineSection = stateFourcc("P900");
 constexpr uint64_t sessionLayout = machineSection;
 constexpr uint32_t clockSleepFlag = 1;
@@ -305,7 +306,10 @@ bool P900Machine::saveState(std::vector<uint8_t>& out, std::string& why) {
     a.DoVector(cpuBytes, 16u << 20);
     a.DoBuffer(sram.buffer, sram.size).DoBuffer(dram.buffer, dram.size);
     board.archive(a, clocks);
-    if (ram == RamSize::mib32) board.archiveEmptyStick(a);
+    file.end();
+    // The Memory Stick controller registers XMSDriver programs at boot, for every model.
+    auto stick = file.begin(memoryStickSection, 1);
+    board.archiveEmptyStick(stick);
     file.end();
     auto audio = file.begin(audioSection, 1);
     board.archiveAudio(audio, clocks);
@@ -353,7 +357,14 @@ std::unique_ptr<P900Machine> P900Machine::reopen(std::vector<uint8_t> nor, std::
     a.DoBuffer(machine->sram.buffer, machine->sram.size)
         .DoBuffer(machine->dram.buffer, machine->dram.size);
     machine->board.archive(a, machine->clocks);
-    if (ram == RamSize::mib32) machine->board.archiveEmptyStick(a);
+    if (const auto* section = file.find(memoryStickSection)) {
+        auto stick = file.reader(*section);
+        machine->board.archiveEmptyStick(stick);
+        a.Require(section->version == 1 && stick.complete(), "Rita Memory Stick state");
+    } else if (ram == RamSize::mib32) {
+        // Older P910 sessions keep these registers at the end of the machine section.
+        machine->board.archiveEmptyStick(a);
+    }
     if (const auto* section = file.find(audioSection)) {
         auto audio = file.reader(*section);
         machine->board.archiveAudio(audio, machine->clocks);

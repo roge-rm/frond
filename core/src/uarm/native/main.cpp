@@ -845,8 +845,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                          : namedP800 ? p900Image::ErrorP800(status) : p900Image::Error(status)) << endl;
                 return false;
             }
-            cerr << "Sony Ericsson " << (namedP910 ? "P910" : namedP800 ? "P800" : "P900")
-                 << " firmware validated. Support is in development." << endl;
+            cerr << "Firmware validated. The Sony Ericsson " << (namedP910 ? "P910" : namedP800 ? "P800" : "P900")
+                 << " isn't supported yet." << endl;
             return false;
         }
         const auto p900Status = p900Image::InspectCore(p900Core, options.anyFirmware);

@@ -159,9 +159,11 @@ Status InspectCore(std::string_view input, bool allowOther) {
     const auto system = findEntry(rom, root, "system", true);
     const auto libs = findEntry(rom, system, "libs", true);
     if (findEntry(rom, libs, "ekern.exe").empty()) return Status::invalidCore;
+    // Another UIQ phone (P800, other P910 builds) has the UIQ controls library; Series 60 and 80
+    // phones (N-Gage, Nokia 9210) don't, and are left for their own checks.
     if (findEntry(rom, libs, "udiskonchip.dll").empty() ||
         findEntry(rom, libs, "critakeypad.dll").empty())
-        return Status::wrongModel;
+        return findEntry(rom, libs, "qikctl.dll").empty() ? Status::unrelated : Status::wrongModel;
 
     const auto data = findEntry(rom, system, "data", true);
     const auto version = findEntry(rom, data, "version.txt");
@@ -257,7 +259,7 @@ const char* Error(Status status) {
     switch (status) {
         case Status::unrelated:
         case Status::invalidCore: return "Choose the Sony Ericsson P900 R5A09 core or P900.rom (R3A06).";
-        case Status::wrongModel: return "This core image is for a different Sony Ericsson model.";
+        case Status::wrongModel: return "This core image is for a different UIQ phone.";
         case Status::otherFirmware: return "P900.rom (R3A06) needs Allow other firmware (--any-firmware).";
         case Status::missingRolf:
         case Status::invalidRolf: return "Choose the P900 R5A07 Nordic language pack (.pd2).";
@@ -290,25 +292,25 @@ const char* StagedImportError(const std::filesystem::path& path) {
     std::string bytes(size, '\0');
     if (!file.seekg(0).read(bytes.data(), length)) return nullptr;
     if (validP910Core(bytes))
-        return "This is a Sony Ericsson P910i core image. P910 support is in development.";
+        return "This is a Sony Ericsson P910i core image. The P910 isn't supported yet.";
     if (validP910Rolf(bytes))
-        return "This is the P910i East EMEA ROLF image. P910 support is in development.";
+        return "This is the P910i East EMEA ROLF image. The P910 isn't supported yet.";
     if (validP910CDrive(bytes))
-        return "This is the P910i East EMEA factory C: image. P910 support is in development.";
+        return "This is the P910i East EMEA factory C: image. The P910 isn't supported yet.";
     if (validP800Core(bytes))
-        return "This is a Sony Ericsson P800 core image. P800 support is in development.";
+        return "This is a Sony Ericsson P800 core image. The P800 isn't supported yet.";
     if (validP800Rolf(bytes))
-        return "This is the P800 language pack (.pd2). P800 support is in development.";
+        return "This is the P800 language pack (.pd2). The P800 isn't supported yet.";
     if (validP800CDrive(bytes))
-        return "This is the P800 C: drive image (.pd3). P800 support is in development.";
+        return "This is the P800 C: drive image (.pd3). The P800 isn't supported yet.";
     const auto status = InspectCore(bytes, true);
     if (status == Status::accepted)
-        return "This is a Sony Ericsson P900 core image. P900 support is in development.";
+        return "This is a Sony Ericsson P900 core image. The P900 isn't supported yet.";
     if (status == Status::accessoryFirmware) return Error(status);
     if (validRolf(bytes))
-        return "This is the P900 language pack (.pd2). P900 support is in development.";
+        return "This is the P900 language pack (.pd2). The P900 isn't supported yet.";
     if (validCDrive(bytes))
-        return "This is the P900 C: drive image (.pd3). P900 support is in development.";
+        return "This is the P900 C: drive image (.pd3). The P900 isn't supported yet.";
     return nullptr;
 }
 

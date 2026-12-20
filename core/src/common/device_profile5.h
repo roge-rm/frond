@@ -2270,7 +2270,8 @@ inline bool deviceProfileFullKeyboard5(int32_t deviceType) {
     return deviceTypeIsZaurus5(deviceType) || deviceTypeIsPsionEpoc5(deviceType) || deviceTypeIsSibo5(deviceType) ||
            deviceType == deviceTypeHp360lx || deviceTypeIsDana5(deviceType) || deviceType == deviceTypeTreo90 ||
            deviceTypeIsTreoPhone5(deviceType) || deviceTypeIsClieUx5(deviceType) ||
-           deviceTypeIsClieRedwood5(deviceType) || deviceType == deviceTypePalmTungstenW;
+           deviceTypeIsClieRedwood5(deviceType) || deviceType == deviceTypePalmTungstenW ||
+           deviceType == deviceTypeSonyEricssonP910;
 }
 // The Cloudpilot device ID for a 68k device type, null for the others.
 inline const char* deviceProfileCloudpilotId5(int32_t deviceType) {

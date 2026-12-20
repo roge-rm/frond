@@ -13280,7 +13280,6 @@
       "pending_usb": "",
       "hardware_present": [
         "network",
-        "infrared-keyboard",
         "serial",
         "infrared",
         "bluetooth",

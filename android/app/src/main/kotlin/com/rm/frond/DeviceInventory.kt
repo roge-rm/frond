@@ -8799,7 +8799,7 @@ internal val stagedFirmwareDevices = listOf(
         colourLcd = false,
         os = "symbian",
         vibrate = false,
-        hardwarePresent = setOf("network", "infrared-keyboard", "serial", "infrared", "bluetooth", "microphone", "camera", "display", "touch", "backlight", "buttons", "jog-dial", "memory-stick", "internal-media", "speaker", "headphones", "battery", "indicators", "lid", "call-audio", "modem", "rtc", "vibrator"),
+        hardwarePresent = setOf("network", "serial", "infrared", "bluetooth", "microphone", "camera", "display", "touch", "backlight", "buttons", "jog-dial", "memory-stick", "internal-media", "speaker", "headphones", "battery", "indicators", "lid", "call-audio", "modem", "rtc", "vibrator"),
         hardwareSupported = setOf(),
     ),
 )
