@@ -5488,8 +5488,14 @@ void paintJornada540Controls(Canvas& canvas, const DeviceControlProfile& profile
 // the word under an arrow); a mark is drawn instead of or beside the text.
 // digit is a phone key's number with its letters small beside it, label a word shrunk to fit the
 // key, bar a soft key's line in the fn colour.
+// The Nokia 9210/9110 front: handset (Call, in the lock colour) and handsetDown (End, alt), thin
+// chevronUp and chevronDown, nokiaMenu (a blue disc in quarters) and powerRing (red), all centred
+// on the key's face. phoneDigit is a bold digit with bold letters beside it on one baseline,
+// phoneDigitRaised a bold digit with small thin letters level with its top; in their upper text
+// \x01 is the voicemail mark, \x02 the space mark and \x03 the shift mark.
 enum class ClamMark { none, icon, sheet, backspace, enter, shift, up, down, left, right, window, record, sunDown,
-                      sunUp, slides, digit, label, bar, tab, corner };
+                      sunUp, slides, digit, label, bar, tab, corner, handset, handsetDown, chevronUp, chevronDown,
+                      nokiaMenu, powerRing, phoneDigit, phoneDigitRaised };
 enum class ClamInk { plain, fn, lock, alt };
 struct ClamLegend {
     const char* face; const char* upper; ClamMark mark{ClamMark::none}; ClamInk ink{ClamInk::plain};
@@ -5612,8 +5618,135 @@ void paintClamKeys(Canvas& canvas, const DeviceControlProfile& profile, int ox, 
         Rgb face=legend.ink==CI::fn ? look.fn : legend.ink==CI::lock ? look.lock : legend.ink==CI::alt ? look.alt : ink;
         if(held)face=face*0.8f+kl.faceBottom*0.2f;
         const size_t faceLen=std::strlen(legend.face);
+        // The middle of the key's face, for marks that follow a curved or wedge-shaped key.
+        auto faceCentre=[&] {
+            float sx=0,sy=0,n=0;
+            for(float y=r.y-6;y<=r.y+r.h+6;y+=1)for(float x=r.x-6;x<=r.x+r.w+6;x+=1)
+                if(kd(x,y)<-2)sx+=x,sy+=y,n+=1;
+            return n>0 ? std::array<float,2>{sx/n,sy/n+sink} : std::array<float,2>{kx,ky};
+        };
+        auto fill=[&](float x0,float y0,float x1,float y1,Rgb colour,auto distance) {
+            canvas.paint(x0,y0,x1,y1,[&](float x,float y) {return canvas.edge(distance(x,y));},
+                         [&](float,float,Rgb) {return colour;});
+        };
         // The mark.
         switch(legend.mark) {
+            case CM::handset: case CM::handsetDown: {
+                // A handset about 0.3 of the key wide: a straight handle with an ear and mouth piece on
+                // one side of each end. Call's is lifted and turned clockwise with the pieces down and to
+                // the left; End's hangs on a cradle, tipped up to the right.
+                const auto c=faceCentre();
+                const bool call=legend.mark==CM::handset;
+                const float a=call ? 0.6f : -0.26f,ca=std::cos(a),sa=std::sin(a),z=r.w/62.f;
+                const float cx=c[0],cy=c[1]+(call ? 0.5f : -0.5f)*z;
+                fill(cx-16*z,cy-16*z,cx+16*z,cy+16*z,face,[&](float x,float y) {
+                    const float u0=(x-cx)/z,v0=(y-cy)/z,u=u0*ca+v0*sa,v=-u0*sa+v0*ca+(call ? 0.f : 1.8f);
+                    float d=segment(u,v,-6,-1.4f,6,-1.4f)-1.1f;
+                    // The pieces: rounded pads a fifth of the length wide, their outer corners pulled out.
+                    for(float sx:{-1.f,1.f}) {
+                        const std::array<std::array<float,2>,4> pad{{{sx*5.6f,-1.8f},{sx*8.2f,-1.8f},{sx*8.9f,2.2f},{sx*5.9f,2.2f}}};
+                        d=std::min(d,polygon(u,v,pad)-0.7f);
+                    }
+                    // The cradle: a block between the pieces, under the handle.
+                    if(!call)d=std::min(d,box(u,v,-3,1.4f,3,3.8f)-0.7f);
+                    return d*z;
+                });
+                break;
+            }
+            case CM::chevronUp: case CM::chevronDown: {
+                // A thin chevron in a colour between the print and the key, like a mark printed on silver.
+                const auto c=faceCentre();
+                const float sy=legend.mark==CM::chevronUp ? 1.f : -1.f;
+                // Light print on dark keys stands out more than dark print on silver.
+                const bool light=ink.r+ink.g+ink.b>kl.faceTop.r+kl.faceTop.g+kl.faceTop.b;
+                const Rgb col=mix(kl.faceTop,ink,light ? 0.8f : 0.45f);
+                fill(c[0]-8,c[1]-6,c[0]+8,c[1]+6,col,[&](float x,float y) {
+                    const float u=x-c[0],v=(y-c[1])*sy;
+                    return std::min(segment(u,v,-3.6f,1.6f,0,-1.8f),segment(u,v,3.6f,1.6f,0,-1.8f))-0.55f;
+                });
+                break;
+            }
+            case CM::nokiaMenu: {
+                // Nokia's menu mark: a blue disc cut into quarters by a white cross, the top left quarter white.
+                const auto c=faceCentre();
+                const float R=std::min(r.w,r.h)*0.2f,w=R*0.13f;
+                const Rgb blue=Rgb{40,128,196}*(held ? 0.75f : 1.f),white=Rgb{226,230,236}*(held ? 0.75f : 1.f);
+                fill(c[0]-R-2,c[1]-R-2,c[0]+R+2,c[1]+R+2,white,[&](float x,float y) {return std::hypot(x-c[0],y-c[1])-R;});
+                fill(c[0]-R-2,c[1]-R-2,c[0]+R+2,c[1]+R+2,blue,[&](float x,float y) {
+                    const float u=x-c[0],v=y-c[1];
+                    float d=std::max({std::hypot(u,v)-R+w,w-std::fabs(u),w-std::fabs(v)});
+                    return std::max(d,-std::max(u,v));
+                });
+                break;
+            }
+            case CM::powerRing: {
+                // A power symbol: a ring open at the top with a bar down into it.
+                const auto c=faceCentre();
+                const float R=std::min(r.w,r.h)*0.17f,w=R*0.17f;
+                const Rgb red=Rgb{214,56,48}*(held ? 0.75f : 1.f);
+                fill(c[0]-R-3,c[1]-R-3,c[0]+R+3,c[1]+R+3,red,[&](float x,float y) {
+                    const float u=x-c[0],v=y-c[1];
+                    float ring=std::fabs(std::hypot(u,v)-R)-w;
+                    // Open in a cone across the top, where the bar comes in.
+                    ring=std::max(ring,-v*0.75f-std::fabs(u)+w*1.5f);
+                    return std::min(ring,segment(u,v,0,-R*1.15f,0,-R*0.15f)-w);
+                });
+                break;
+            }
+            case CM::phoneDigit: case CM::phoneDigitRaised: {
+                // The digit, then the run beside it: letters and marks on the digit's baseline, or for the
+                // raised kind small thin ones level with the digit's top. Centred on the key's face as a pair.
+                const bool raised=legend.mark==CM::phoneDigitRaised;
+                const auto c=faceCentre();
+                const float D=r.h*0.065f,L=raised ? D*0.6f : D*0.78f;
+                const float dw=0.6f*D,lw=raised ? 0.32f*L+0.1f : 0.55f*L;
+                auto itemWidth=[&](char ch) {
+                    if(ch=='\x01')return 6.6f*L;
+                    if(ch=='\x02')return 4.4f*L;
+                    if(ch=='\x03')return 4.8f*L;
+                    const char t[2]={ch,0};
+                    return tg50TextWidth(t,L);
+                };
+                const float nw=tg50TextWidth(legend.face,D),gap=raised ? 1.2f*D : 1.4f*D;
+                float runW=0;
+                for(const char* p=legend.upper;*p;++p)runW+=itemWidth(*p)+(p[1] ? 1.8f*L : 0);
+                const float total=nw+(runW>0 ? gap+runW : 0),left=c[0]-total*0.5f;
+                const float top=c[1]-3*D,base=top+6*D,runBase=raised ? top+6*L : base;
+                text(legend.face,left+nw*0.5f,top,D,dw,face);
+                float pen=left+nw+gap;
+                for(const char* p=legend.upper;*p;++p) {
+                    const char ch=*p;
+                    const float w=itemWidth(ch),x0=pen;
+                    if(ch=='\x01') {
+                        // Voicemail: two rings joined along their feet.
+                        const float R=1.3f*L,y=runBase-R-lw;
+                        fill(x0-2,y-R-3,x0+w+2,runBase+2,look.fn*(held ? 0.8f : 1.f),[&](float x,float yy) {
+                            float d=std::fabs(std::hypot(x-x0-R-lw,yy-y)-R)-lw;
+                            d=std::min(d,std::fabs(std::hypot(x-x0-w+R+lw,yy-y)-R)-lw);
+                            return std::min(d,segment(x,yy,x0+R+lw,y+R,x0+w-R-lw,y+R)-lw);
+                        });
+                    } else if(ch=='\x02') {
+                        // Space: a line along the baseline turned up at both ends.
+                        const float h=2.2f*L;
+                        fill(x0-2,runBase-h-2,x0+w+2,runBase+2,face,[&](float x,float y) {
+                            float d=segment(x,y,x0+lw,runBase-lw,x0+w-lw,runBase-lw);
+                            d=std::min(d,segment(x,y,x0+lw,runBase-h,x0+lw,runBase-lw));
+                            return std::min(d,segment(x,y,x0+w-lw,runBase-h,x0+w-lw,runBase-lw))-lw;
+                        });
+                    } else if(ch=='\x03') {
+                        // Shift: an outlined arrow pointing up.
+                        const float h=5.4f*L,b=runBase-lw*0.5f;
+                        const std::array<std::array<float,2>,7> a{{{x0+w*0.5f,b-h},{x0+w,b-h*0.48f},{x0+w*0.73f,b-h*0.48f},
+                            {x0+w*0.73f,b},{x0+w*0.27f,b},{x0+w*0.27f,b-h*0.48f},{x0,b-h*0.48f}}};
+                        fill(x0-2,b-h-2,x0+w+2,b+2,face,[&](float x,float y) {return std::fabs(polygon(x,y,a))-lw*0.8f;});
+                    } else {
+                        const char t[2]={ch,0};
+                        text(t,x0+w*0.5f,runBase-6*L,L,lw,face);
+                    }
+                    pen+=w+1.8f*L;
+                }
+                break;
+            }
             case CM::icon:
                 mark(kx,ky,11*k,legend.ink==CI::plain ? ink : face,
                      [&](float u,float v) {return iconDistance(legend.icon,u/k,v/k)*k-0.45f;});
@@ -5711,7 +5844,7 @@ void paintClamKeys(Canvas& canvas, const DeviceControlProfile& profile, int ox, 
             default: break;
         }
         // The text.
-        if(legend.mark==CM::corner)continue;
+        if(legend.mark==CM::corner || legend.mark>=CM::handset)continue;
         const bool arrowKey=legend.mark==CM::up || legend.mark==CM::down || legend.mark==CM::left || legend.mark==CM::right;
         if(arrowKey) {
             text(legend.face,kx,ky+2.5f*s,0.9f*s,0.5f,face);
@@ -6544,25 +6677,48 @@ const ClamLegend nokia9210Legends[68]={
 };
 const ClamLegend nokia9210PhoneLegends[20]={
     {"","",CM::bar,CI::fn},
-    {"","",CM::up},
+    {"","",CM::chevronUp},
     {"","",CM::bar,CI::fn},
-    {"","",CM::icon,CI::lock,DeviceControlIcon::phone},
-    {"","",CM::down},
-    {"","",CM::icon,CI::alt,DeviceControlIcon::phoneEnd},
-    {"","",CM::icon,CI::fn,DeviceControlIcon::menu},
-    {"","",CM::record},
-    {"1","",CM::digit},
-    {"2","abc",CM::digit},
-    {"3","def",CM::digit},
-    {"4","ghi",CM::digit},
-    {"5","jkl",CM::digit},
-    {"6","mno",CM::digit},
-    {"7","pqrs",CM::digit},
-    {"8","tuv",CM::digit},
-    {"9","wxyz",CM::digit},
-    {"*","+",CM::digit},
-    {"0","",CM::digit},
-    {"#","",CM::digit}
+    {"","",CM::handset,CI::lock},
+    {"","",CM::chevronDown},
+    {"","",CM::handsetDown,CI::alt},
+    {"","",CM::nokiaMenu},
+    {"","",CM::powerRing},
+    {"1","\x01",CM::phoneDigit},
+    {"2","abc",CM::phoneDigit},
+    {"3","def",CM::phoneDigit},
+    {"4","ghi",CM::phoneDigit},
+    {"5","jkl",CM::phoneDigit},
+    {"6","mno",CM::phoneDigit},
+    {"7","pqrs",CM::phoneDigit},
+    {"8","tuv",CM::phoneDigit},
+    {"9","wxyz",CM::phoneDigit},
+    {"*","+",CM::phoneDigit},
+    {"0","\x02",CM::phoneDigit},
+    {"#","\x03",CM::phoneDigit}
+};
+// The 9110's: the letters small and raised, no marks on 0 and #.
+const ClamLegend nokia9110PhoneLegends[20]={
+    {"","",CM::bar,CI::fn},
+    {"","",CM::chevronUp},
+    {"","",CM::bar,CI::fn},
+    {"","",CM::handset,CI::lock},
+    {"","",CM::chevronDown},
+    {"","",CM::handsetDown,CI::alt},
+    {"","",CM::nokiaMenu},
+    {"","",CM::powerRing},
+    {"1","\x01",CM::phoneDigitRaised},
+    {"2","abc",CM::phoneDigitRaised},
+    {"3","def",CM::phoneDigitRaised},
+    {"4","ghi",CM::phoneDigitRaised},
+    {"5","jkl",CM::phoneDigitRaised},
+    {"6","mno",CM::phoneDigitRaised},
+    {"7","pqrs",CM::phoneDigitRaised},
+    {"8","tuv",CM::phoneDigitRaised},
+    {"9","wxyz",CM::phoneDigitRaised},
+    {"*","+",CM::phoneDigitRaised},
+    {"0","",CM::phoneDigitRaised},
+    {"#","",CM::phoneDigitRaised}
 };
 const CommunicatorLook nokia9210Look{
     ClamKeyboardLook{Rgb{186,182,170},Rgb{178,174,162},Rgb{178,174,162},
@@ -6587,7 +6743,8 @@ const CommunicatorLook nokia9210ClosedLook{
 // The oval face round the cover screen and the soft keys, scroll keys, Call and End.
 const SDL_Rect nokia9210Oval{1,-188,250,302};
 const CommunicatorWell nokia9210Shield[]={{nokia9210Oval,-1,-1,Rgb{196,198,200}}};
-const CommunicatorWell nokia9110Shield[]={{nokia9210Oval,-1,-1,Rgb{30,30,32}}};
+// The 9110's black oval has a taupe face under the screen, round its dark keys.
+const CommunicatorWell nokia9110Shield[]={{nokia9210Oval,-1,-1,Rgb{30,30,32}},{{9,-40,234,148},-1,-1,Rgb{106,100,96}}};
 bool nokia9210Front(size_t i) {return i<8;}
 // The 9210's and 9110's front keys: the cluster's keys follow the oval 3 units in from its edge, Up
 // bows down, Down is a V with Call and End as wedges either side of it, the two small keys round,
@@ -6716,8 +6873,8 @@ const CommunicatorLook nokia9110ClosedLook{
         SilverKeyLook{Rgb{16,16,18},Rgb{52,52,54},Rgb{40,40,42},Rgb{4,4,6},Rgb{90,92,94},Rgb{226,228,230},Rgb{180,182,186},
                       1.2f,0.72f,0.08f},
         Rgb{70,170,226},Rgb{60,180,80},Rgb{214,56,48}},
-    SilverKeyLook{Rgb{40,40,42},Rgb{150,146,140},Rgb{128,124,118},Rgb{4,4,6},Rgb{110,108,104},Rgb{36,36,40},Rgb{30,30,34},
-                  1.0f,0.72f,0.06f},
+    SilverKeyLook{Rgb{4,4,6},Rgb{60,60,62},Rgb{42,42,44},Rgb{4,4,6},Rgb{118,112,106},Rgb{230,232,234},Rgb{186,188,192},
+                  1.0f,0.72f,0.08f},
     SilverKeyLook{},Rgb{0,0,0},0,0};
 // Each Communicator's look and legends go above here.
 const CommunicatorArt* communicatorArt(DeviceControlStyle style) {
@@ -6728,8 +6885,8 @@ const CommunicatorArt* communicatorArt(DeviceControlStyle style) {
             return &art;
         }
         case DeviceControlStyle::nokia9110Closed: {
-            static const CommunicatorArt art{&nokia9110ClosedLook,nokia9210PhoneLegends,std::size(nokia9210PhoneLegends),
-                                             nokia9210Front,true,nullptr,nokia9110Shield,1,nullptr,nokia9210FrontOutline};
+            static const CommunicatorArt art{&nokia9110ClosedLook,nokia9110PhoneLegends,std::size(nokia9110PhoneLegends),
+                                             nokia9210Front,true,nullptr,nokia9110Shield,2,nullptr,nokia9210FrontOutline};
             return &art;
         }
         case DeviceControlStyle::nokia9210: {
