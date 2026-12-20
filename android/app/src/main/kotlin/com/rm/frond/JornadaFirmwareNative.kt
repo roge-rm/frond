@@ -24,6 +24,7 @@ internal object JornadaFirmwareNative {
         INVALID_820(error = "The file doesn't match the stock English HP Jornada 820 ROM."),
         WRONG_SIZE_820(error = "The HP Jornada 820 ROM dump needs to be 15,680,824 bytes."),
         ACCEPTED_820(J820),
+        ZIP_820(error = "ZIPs aren't accepted for the HP Jornada 820. Choose the raw ROM dump."),
     }
 
     fun inspect(file: File): Status = Status.entries[imageStatus(file.path)]

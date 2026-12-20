@@ -26,7 +26,7 @@ constexpr uint32_t zeroBase = 0xe0000000, zeroEnd = 0xe8000000;
 constexpr uint64_t billion = 1'000'000'000, stateLayout = 0x5341313131304345;
 constexpr uint32_t identitySection = 0x4e454449, cpuSection = 0x20555043, ramSection = 0x204d4152;
 constexpr uint32_t socSection = 0x20434f53, boardSection = 0x44524142;
-constexpr uint32_t mcpAudioSection = 0x4150434d;
+constexpr uint32_t mcpAudioSection = 0x4150434d, serialHostSection = 0x4c524553;
 constexpr uint32_t stateVersion = 1;
 
 constexpr uint32_t ostCounter = 0x90000010;
@@ -173,11 +173,7 @@ std::unique_ptr<Sa1110WinCeMachine> Sa1110WinCeMachine::create(const Config& con
     m->systemState = createSystemState();
     m->cpuCore = cpuInit(0, m->bus, ARM_MEMORY_SYSTEM_MMU, false, false, -1, config.cpuid, 0, m->patches,
                          m->pace, m->systemState, ArmCpuModel::sa1100, false, CpuDelayProfile::common, false);
-    static const bool exactBlocks = [] {
-        const char* value = std::getenv("FROND_SA_EXACT_BLOCKS");
-        return !value || std::strcmp(value, "0");
-    }();
-    if (exactBlocks) cpuSa1100EnableExactBlocks(m->cpuCore);
+    cpuSa1100EnableExactBlocks(m->cpuCore);
     patchDispatchSetCpu(m->patches, m->cpuCore);
     cpuSetUndefinedHook(m->cpuCore, undefined, m.get());
     cpuArm920SetMemoryCheck(m->cpuCore, [](void* context, uint32_t address, unsigned width, bool write) {
@@ -758,6 +754,7 @@ bool Sa1110WinCeMachine::saveState(std::vector<uint8_t>& out, std::string& error
     });
     section(boardSection, [&](auto& a) { hardware->save(a); });
     if (soc.mcpAudioTransfer) section(mcpAudioSection, [&](auto& a) { soc.stateMcpAudio(a); });
+    if (soc.serialHostSeparate()) section(serialHostSection, [&](auto& a) { soc.stateSerialHost(a); });
     file.finish();
     return true;
 }
@@ -816,6 +813,15 @@ bool Sa1110WinCeMachine::loadState(const uint8_t* data, size_t size, std::string
         !section(mcpAudioSection, [&](auto& a) { next.stateMcpAudio(a); return a.ok(); })) {
         error = "invalid SA-1100 MCP audio state";
         return false;
+    }
+    if (soc.serialHostSeparate()) {
+        // Sessions saved before the section existed start each serial host byte afresh.
+        for (unsigned port = 1; port <= 3; ++port) next.clearSerialHostPhase(port);
+        if (file.find(serialHostSection) &&
+            !section(serialHostSection, [&](auto& a) { next.stateSerialHost(a); return a.ok(); })) {
+            error = "invalid SA-1100 serial state";
+            return false;
+        }
     }
     const auto* savedRam = file.find(ramSection);
     size_t ramBytes = 0;

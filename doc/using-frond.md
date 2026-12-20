@@ -60,8 +60,8 @@ How to run machines in Frond on Linux and Android. This guide covers both and sa
 | [HP iPAQ 210](#hp-ipaq-210) | Windows Mobile 6 | 480×640 colour | SD, SDHC and CompactFlash | yes | | yes | virtual Wi-Fi, CF Ethernet | USB ActiveSync |
 | [Microsoft Device Emulator](#microsoft-device-emulator) | Pocket PC 2003 SE, Windows Mobile 5 to 6.5.3 | colour, by SDK image | shared folder | yes | yes | | Ethernet, GSM on supported images | ActiveSync over DMA or COM1 |
 | **Windows CE, ARM** | | | | | | | | |
-| [HP Jornada 720 and 728](#hp-jornada) | Windows CE 3.0 | 640×240 colour | | | yes | | | |
-| [HP Jornada 820](#hp-jornada) | Windows CE 2.11 | 640×480 colour | | | | | | |
+| [HP Jornada 720 and 728](#hp-jornada) | Windows CE 3.0 | 640×240 colour | CompactFlash | yes | | | serial or PC Card modem, PC Card Ethernet | USB serial, serial |
+| [HP Jornada 820](#hp-jornada) | Windows CE 2.11 | 640×480 colour | CompactFlash | yes | | | serial or PC Card modem, PC Card Ethernet | serial |
 | **Windows CE, SH-3** | | | | | | | | |
 | HP 360LX | Windows CE 2.0 | 640×240 grey | CompactFlash, PC Card | yes | yes | | serial or PC Card modem | PC Link transport |
 | **Psion SIBO, V30** | | | | | | | | |

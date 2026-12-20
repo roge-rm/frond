@@ -1018,8 +1018,9 @@ object Firmware {
     // Returns a message to show, or null when the files are fine. nand is null when none was chosen.
     fun check(device: Device, nor: File, nand: File?, anyFirmware: Boolean = false,
               unsupported: Unsupported? = null, stored: Boolean = false): String? {
-        val jornada = JornadaFirmwareNative.inspect(nor)
-        if (device.jornada720 || device.jornada820 || jornada != JornadaFirmwareNative.Status.UNRELATED) {
+        // Reading a whole image is only worth it for a Jornada or at import: readiness checks pass stored = true.
+        val jornada = if (device.jornada || !stored) JornadaFirmwareNative.inspect(nor) else JornadaFirmwareNative.Status.UNRELATED
+        if (device.jornada || jornada != JornadaFirmwareNative.Status.UNRELATED) {
             jornada.error?.let { return it }
             val id = jornada.deviceId ?: return if (device.jornada820) {
                 JornadaFirmwareNative.CHOOSE_820

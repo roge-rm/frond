@@ -1281,7 +1281,7 @@ private fun ConnectionsSheet(model: RunningModel, state: RunningBarState, action
                     }
                     ConnItem(if (device.maemo) "USB cable" else "USB", device.usb, state) { choosing = LinkKind.USB }
                 }
-                else ConnItem(if (device.jornada720) "USB serial" else "USB HotSync", device.usb,
+                else ConnItem(if (device.jornada720) "USB serial" else if (device.jornada820) "USB" else "USB HotSync", device.usb,
                     if (device.usb) (if (model.usbSync) "Sync Manager" else relayText(model.usb)) else device.reasonFor(Device.USB)) { choosing = LinkKind.USB }
             ConnRow.ZAURUS_USB -> {
                 val cable = model.zaurusUsbCable

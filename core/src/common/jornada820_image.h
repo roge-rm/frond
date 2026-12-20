@@ -13,6 +13,8 @@ inline constexpr size_t headerBytes = 0x44;
 
 enum class Status { unrelated, wrongSize, invalid, accepted };
 
+inline constexpr const char* zipError = "ZIPs aren't accepted for the HP Jornada 820. Choose the raw ROM dump.";
+
 // The header contains the first min(size, headerBytes) bytes.
 bool IsCandidate(const uint8_t* header, size_t size);
 

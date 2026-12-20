@@ -75,7 +75,7 @@ class Sa11x0 {
             udc.state(a);
             for (auto& channel : dma)
                 a.Require(channel[3] <= 0xff && channel[5] <= 0x1fff && channel[7] <= 0x1fff, "SA-1110 DMA");
-            for (auto& left : serialHostLeft) a.Do64(left).Require(left <= 1'000'000'000, "SA-1110 serial clock");
+            stateSerialHost(a);
         }
         a.Do32(interruptMask).Do32(interruptLevel).Do32(interruptControl);
         a.Do32(gpioIn).Do32(gpioOut).Do32(gpioDir).Do32(gpioAlt).Do32(gpioRise).Do32(gpioFall).Do32(gpioEdge);
@@ -106,6 +106,11 @@ class Sa11x0 {
         a.Require(sspTx.empty() == !sspLeft, "StrongARM SSP transmit phase");
         a.DoBuffer32(lcd.control, 4).DoBuffer32(lcd.dbar, 2).DoBuffer32(lcd.current, 2)
             .Do32(lcd.status).Do64(lcd.frameLeft);
+    }
+    // The 820's serial host phase is saved in its own section, so sessions without it still load.
+    bool serialHostSeparate() const { return jornadaSerial && !liveDmaUsb; }
+    template <class A> void stateSerialHost(A& a) {
+        for (auto& left : serialHostLeft) a.Do64(left).Require(left <= 1'000'000'000, "StrongARM serial clock");
     }
     bool sspReceiveEnabled() const { return sspControl[1] & 1; }
     bool lcdEnabled() const { return !sleep && lcd.on(); }

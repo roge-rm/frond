@@ -4,6 +4,7 @@ import java.io.File
 import java.io.RandomAccessFile
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
@@ -28,6 +29,9 @@ class JornadaFirmwareTest {
         assertEquals("The HP Jornada 720/728 needs the full 32 MiB flash image.",
             Firmware.check(device("hp-jornada-728"), path, null, unsupported = Firmware.Unsupported(true)))
         assertNull(Firmware.detect(path))
+        // Readiness checks for other machines don't read the image as a Jornada one.
+        assertNotEquals("The HP Jornada 720/728 needs the full 32 MiB flash image.",
+            Firmware.check(device("palm-tx"), path, null, stored = true))
 
         RandomAccessFile(path, "rw").use {
             it.seek(0x40)

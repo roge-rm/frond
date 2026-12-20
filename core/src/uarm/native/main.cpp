@@ -888,7 +888,9 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 return true;
             }
             if (namedJornada820 || status != jornada820Image::Status::unrelated) {
-                cerr << jornada820Image::Error(status) << endl;
+                const bool zip = status == jornada820Image::Status::unrelated &&
+                                 jornada720Image::Inspect(image, norOrSessionLen) == jornada720Image::Status::jornada820Zip;
+                cerr << (zip ? jornada820Image::zipError : jornada820Image::Error(status)) << endl;
                 return false;
             }
         }

@@ -797,6 +797,8 @@ inline QString validateFiles(Device chosen, const QString& norPicked, const QStr
     }
     const auto jornada820 = jornada820Firmware(nor);
     if (chosen == jornada820Device || jornada820 != jornada820Image::Status::unrelated) {
+        if (jornada820 == jornada820Image::Status::unrelated && jornadaImage(nor) == jornada720Image::Status::jornada820Zip)
+            return QString::fromUtf8(jornada820Image::zipError);
         if (jornada820 != jornada820Image::Status::accepted)
             return QString::fromUtf8(jornada820Image::Error(jornada820));
         if (chosen != Device::automatic && chosen != jornada820Device)

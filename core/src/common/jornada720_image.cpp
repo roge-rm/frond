@@ -5,6 +5,7 @@
 #include <string_view>
 
 #include "ZipfileWalker.h"
+#include "jornada820_image.h"
 
 namespace jornada720Image {
 namespace {
@@ -102,7 +103,7 @@ Status inspectZip(const uint8_t* data, size_t size, bool allowOther, std::vector
             if (flash) flash->clear();
             return Status::invalid;
         }
-        status = result;
+        status = result == Status::jornada820 ? Status::jornada820Zip : result;
         if (status == Status::accepted && flash) flash->assign(entry, entry + memberBytes);
     }
     return status;
@@ -112,9 +113,8 @@ Status inspectZip(const uint8_t* data, size_t size, bool allowOther, std::vector
 
 bool IsCandidate(const uint8_t* header, size_t size) {
     if (!header || size > maxInputBytes) return false;
-    // The 680 and 820 images predate the ECEC marker. Their first words are the SH-3 NOPs or ARM reset branch.
-    return isZip(header, size) || hasCeHeader(header, size) ||
-           (size >= headerBytes && (std::memcmp(header, "\x09\x00\x09\x00", 4) == 0 || header[3] == 0xea));
+    // The 820 image predates the ECEC marker, so it is told by its own header words.
+    return isZip(header, size) || hasCeHeader(header, size) || jornada820Image::IsCandidate(header, size);
 }
 
 Status Inspect(const uint8_t* data, size_t size, bool allowOther, std::vector<uint8_t>* flash) {
@@ -131,6 +131,7 @@ const char* Error(Status status) {
         case Status::jornada820: return "This firmware is for the HP Jornada 820.";
         case Status::otherFirmware: return "This HP Jornada 720/728 image needs Allow other firmware.";
         case Status::unrelated: return "Choose an HP Jornada 720/728 flash image (.bin or ZIP).";
+        case Status::jornada820Zip: return jornada820Image::zipError;
         case Status::accepted: return "";
     }
     return "";

@@ -11,7 +11,7 @@ namespace {
 // Matches JornadaFirmwareNative.Status.
 enum class Status : jint {
     unrelated, invalid720, wrongSize720, jornada680, other720, accepted720,
-    invalid820, wrongSize820, accepted820
+    invalid820, wrongSize820, accepted820, zip820
 };
 
 Status inspect(std::ifstream& input) {
@@ -40,6 +40,7 @@ Status inspect(std::ifstream& input) {
         case jornada720Image::Status::jornada820: return Status::invalid820;
         case jornada720Image::Status::otherFirmware: return Status::other720;
         case jornada720Image::Status::accepted: return Status::accepted720;
+        case jornada720Image::Status::jornada820Zip: return Status::zip820;
     }
     return Status::unrelated;
 }

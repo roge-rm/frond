@@ -3289,8 +3289,9 @@ void MainWindow::refresh() {
     h4350BatteryDoor->setVisible(h4350);
     h4350BatteryDoor->setEnabled(enabled && !h4350BatteryDoorState.isEmpty());
     h4350BatteryDoor->setChecked(h4350BatteryDoorState == "open");
-    usbLabel->setText(deviceTypeIsJornada5(int(currentDevice())) ? tr("USB serial")
-                          : h4350 ? tr("USB ActiveSync") : frondFirmware::isMaemo(currentDevice()) ? tr("USB cable")
+    const bool usbJornada820 = int(currentDevice()) == deviceTypeHpJornada820;
+    usbLabel->setText(deviceTypeIsJornada5(int(currentDevice())) && !usbJornada820 ? tr("USB serial")
+                          : usbJornada820 ? tr("USB") : h4350 ? tr("USB ActiveSync") : frondFirmware::isMaemo(currentDevice()) ? tr("USB cable")
                           : usbNetwork ? tr("USB") : tr("USB HotSync"));
     part(usbLabel, DeviceHardware5::usb, {});
     usb->setItemText(usb->findData("on"), ipaq210 ? tr("ActiveSync cable") : tr("On"));
