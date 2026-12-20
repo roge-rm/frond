@@ -398,6 +398,9 @@ uint64_t cpuSa1100LateSettle(ArmCpu* cpu);
 // Turns local mode on or off (on settles first) and returns the charges handed over; on again takes the charges
 // since the last call. In local mode settles are the guest thread's own.
 uint64_t cpuSa1100LateLocal(ArmCpu* cpu, bool on);
+// In local mode, ends the next interpreter steps after the instruction whose issue clocks plus charges reach cap,
+// as a lean run's budget does. 0 turns it off.
+void cpuSa1100LateStepCap(ArmCpu* cpu, uint32_t cap);
 // A clock switch change that takes effect at the next bus read or fill.
 bool cpuSa1100ClockSwitchWaiting(const ArmCpu* cpu);
 // The model's way for the line of mva (D-cache 0-33, 32 and 33 the mini cache; I-cache 0-63), or -1 when it isn't

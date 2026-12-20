@@ -539,6 +539,9 @@ struct ArmCpu {
     uint32_t saLateScale;
     // The pc a late JIT part last refused at its start (the uncached SWI vector): a part that ends there runs it lean.
     uint32_t saLateRefused;
+    // Local mode interpreter step (cpuSa1100LateStepCap): the clocks it may take, issue and charges together, and
+    // the charges taken in it so far. Cap 0 is off.
+    uint32_t saStepCap, saStepCharges;
     Sa1100ReadCf sa1100ReadCf;
     void* sa1100CfContext;
     const uint32_t *jitAccessPcs;

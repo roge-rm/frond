@@ -1327,8 +1327,19 @@ static void cpuPrvSaLateLocalTake(ArmCpu* cpu) {
     L->charges += charges;
     L->localCharges += charges;
     cpu->costClock += charges;
-    if (cpu->leanRun && !cpu->leanJit)
+    if (cpu->leanRun && !cpu->leanJit) {
         cpu->leanBudget = cpu->leanBudget > charges ? cpu->leanBudget - uint32_t(charges) : 0;
+    } else if (cpu->saStepCap && cpu->cyclesInProgress) {
+        // The interpreter stops after this instruction once its clock with charges reaches the cap.
+        cpu->saStepCharges += uint32_t(std::min<uint64_t>(charges, UINT32_MAX / 2));
+        if (uint64_t(*cpu->cyclesInProgress) + cpu->saStepCharges >= cpu->saStepCap)
+            cpuPrvSetSlowPath(cpu, SLOW_PATH_REASON_RESCHEDULE);
+    }
+}
+
+void cpuSa1100LateStepCap(ArmCpu* cpu, uint32_t cap) {
+    cpu->saStepCap = cap;
+    cpu->saStepCharges = 0;
 }
 
 static uint64_t cpuPrvSaLateLocalHand(ArmCpu* cpu) {

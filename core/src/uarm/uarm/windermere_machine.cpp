@@ -2763,9 +2763,13 @@ void WindermereMachine::runStrongArmLate(uint64_t clocks) {
             uint64_t issue = 0;
             if (options.netBook && series7Cards[series7CompactFlash].reading()) {
                 // CF PIO and its per-sector idle and clock switches: the interpreter, as runStrongArmFast, in short
-                // steps. Its charges come in only after each step, and a step far past end would take the card's
-                // and the Thera's interrupts together (one GPIO 10 edge, which the netBook loader loses).
-                step(std::min<uint64_t>(left, 32));
+                // steps that end once issue and charges reach the cap, so the clock jumps no further past end than
+                // one instruction's charges, as Exact's. A longer jump would take the card's and the Thera's
+                // interrupts together (one GPIO 10 edge, which the netBook loader loses).
+                const uint32_t cap = uint32_t(std::min<uint64_t>(left, 32));
+                cpuSa1100LateStepCap(cpuCore, cap);
+                step(cap);
+                cpuSa1100LateStepCap(cpuCore, 0);
             } else {
                 uint32_t blNext = ~0u, leanClocks = 0;
                 uint64_t bus = 0;
