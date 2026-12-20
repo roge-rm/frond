@@ -2342,14 +2342,17 @@ inline const DeviceControlProfile& p910OpenControls() {
 }
 // Nokia N-Gage and N-Gage QD, held sideways for games with the 176x208 screen upright between the hands, so the
 // keys are always in panels either side of it (around, nothing under it): the controller on the left and the
-// keypad on the right, 5 and 7 being the game keys. 2 units per pixel, each panel 340 wide and as tall as the
-// screen (416), the right one authored from x 340. Measured from straight-on photos and scaled down
-// uniformly (0.525 units per photo pixel on both) so the keys above and below the real screen fit its height.
-// N-Gage: Call over the controller, Music, Radio and Menu in a row under it, Clear and the left selection key
-// at the foot; End over the keypad, the right selection key and Edit under it. QD: the controller with OK
-// beside it, Menu, the left selection key and Call down the left; Edit and Clear over the keypad, the right
-// selection key and End under it.
-constexpr int ngagePanelWidth=340;
+// keypad on the right, 5 and 7 being the game keys. 2 units per pixel, each panel 290 wide and as tall as the
+// screen (416), the right one authored from x 290. Traced from straight-on photos at 0.53 units per photo
+// pixel, so the keys above and below the real screen fit its height, and packed up to the screen with the
+// body past the keys trimmed. The keys' real shapes (lenses, wedges and arcs) are drawn by paintNgagePanel;
+// the bounds here are the hit rectangles, each inside its drawn key.
+// N-Gage: Call over the controller, Music, Radio and Menu in a lens under it, Clear and the left selection key
+// in a lens at the foot; End over four rows of three keys tilted with the right edge, the right selection key
+// and Edit under them. QD: the controller with OK below it, Menu and the left selection key on a black arc,
+// Call at its end; three curved key columns (1 4 7 *, Edit 2 5 8 0, Clear 3 6 9 #), the right selection key
+// and End at the arcs' foot.
+constexpr int ngagePanelWidth=290;
 // The controller disc's left, top and width: select in its middle on the N-Gage, then the four directions,
 // each taking its quarter of the disc (deviceClusterKeyAt). Returns the keys written.
 inline int ngagePad(DeviceButton* k, int x, int y, int d, bool select) {
@@ -2371,45 +2374,44 @@ inline const DeviceControlProfile& ngageControls(DeviceControlStyle style) {
     static const auto ngageKeys=[] {
         std::array<DeviceButton,ngageKeyCount> k{};
         const DeviceButton keys[]={
-            {ngageKey(0),{159,12,114,46},"Call",DeviceControlIcon::phone,23,a},
-            {ngageKey(1),{409,10,114,42},"End",DeviceControlIcon::phoneEnd,21,a},
-            {ngageKey(2),{216,347,57,55},"Left selection",legend,20,a},
-            {ngageKey(3),{412,345,58,55},"Right selection",legend,20,a},
-            {ngageKey(4),{184,236,74,57},"Menu",legend,22,a},
-            {ngageKey(5),{140,352,72,55},"Clear",legend,22,a},
-            {ngageKey(6),{474,349,71,56},"Edit",legend,20,a},
-            {ngageKey(7),{23,245,84,79},"Music",DeviceControlIcon::music,20,a},
-            {ngageKey(8),{111,237,68,76},"Radio",legend,12,a},
+            {ngageKey(0),{161,14,115,46},"Call",DeviceControlIcon::phone,4,a},
+            {ngageKey(1),{300,12,116,45},"End",DeviceControlIcon::phoneEnd,4,a},
+            {ngageKey(2),{216,356,60,52},"Left selection",legend,4,a},
+            {ngageKey(3),{304,353,60,52},"Right selection",legend,4,a},
+            {ngageKey(4),{184,241,77,57},"Menu",legend,4,a},
+            {ngageKey(5),{142,357,73,57},"Clear",legend,4,a},
+            {ngageKey(6),{365,354,73,57},"Edit",legend,4,a},
+            {ngageKey(7),{24,249,86,80},"Music",DeviceControlIcon::music,4,a},
+            {ngageKey(8),{111,241,72,78},"Radio",legend,4,a},
         };
         int n=0;
         for(const auto& b:keys)k[n++]=b;
-        n+=ngagePad(&k[n],89,69,126,true);
-        const SDL_Rect digits[12]={{422,69,63,43},{489,53,70,58},{565,45,68,58},{426,131,77,49},{508,124,66,56},
-                                   {579,120,72,61},{425,200,76,47},{506,199,73,60},{585,201,76,64},{426,267,69,50},
-                                   {500,270,66,67},{570,280,72,62}};
-        // The left column's keys are rounder, standing in for their pointed ends towards the screen.
-        for(int i=0;i<12;++i)k[n++]={ngageKey(14+i),digits[i],names[i],legend,i%3==0 ? 20.f : 12.f,a};
+        n+=ngagePad(&k[n],92,73,124,true);
+        const SDL_Rect digits[12]={{313,72,66,42},{380,58,74,56},{455,47,72,59},{318,134,78,49},{400,126,72,58},
+                                   {473,122,72,62},{318,204,77,56},{401,203,74,60},{475,205,79,65},{318,273,72,49},
+                                   {391,275,69,67},{461,285,75,63}};
+        for(int i=0;i<12;++i)k[n++]={ngageKey(14+i),digits[i],names[i],legend,4,a};
         return k;
     }();
     static const auto qdKeys=[] {
         std::array<DeviceButton,ngageKeyCount-2> k{};
         const DeviceButton keys[]={
-            {ngageKey(0),{140,369,53,37},"Call",DeviceControlIcon::phone,16,a},
-            {ngageKey(1),{460,362,76,44},"End",DeviceControlIcon::phoneEnd,18,a},
-            {ngageKey(2),{197,346,78,43},"Left selection",legend,14,a},
-            {ngageKey(3),{402,339,52,48},"Right selection",legend,14,a},
-            {ngageKey(4),{152,279,78,66},"Menu",legend,16,a},
-            {ngageKey(5),{450,10,80,49},"Clear",legend,18,a},
-            {ngageKey(6),{398,31,48,40},"Edit",legend,14,a},
-            {ngageKey(13),{243,222,47,47},"OK",legend,23.5f,a},
+            {ngageKey(0),{135,373,105,33},"Call",DeviceControlIcon::phone,4,a},
+            {ngageKey(1),{367,376,106,30},"End",DeviceControlIcon::phoneEnd,4,a},
+            {ngageKey(2),{198,353,73,19},"Left selection",legend,4,a},
+            {ngageKey(3),{338,352,80,23},"Right selection",legend,4,a},
+            {ngageKey(4),{140,276,94,72},"Menu",legend,4,a},
+            {ngageKey(5),{360,14,106,33},"Clear",legend,4,a},
+            {ngageKey(6),{335,48,75,26},"Edit",legend,4,a},
+            {ngageKey(13),{224,216,55,55},"OK",legend,27.5f,a},
         };
         int n=0;
         for(const auto& b:keys)k[n++]=b;
-        n+=ngagePad(&k[n],124,86,136,false);
-        const SDL_Rect digits[12]={{398,90,58,57},{460,68,49,68},{513,61,77,70},{399,153,68,53},{471,141,57,66},
-                                   {532,132,79,76},{400,211,66,59},{471,214,59,67},{535,212,76,76},{399,274,56,58},
-                                   {460,287,49,57},{514,292,79,68}};
-        for(int i=0;i<12;++i)k[n++]={ngageKey(14+i),digits[i],names[i],legend,i%3==1 ? 8.f : 14.f,a};
+        n+=ngagePad(&k[n],116,83,136,false);
+        const SDL_Rect digits[12]={{333,83,50,62},{384,75,60,61},{445,59,82,72},{336,146,66,60},{403,139,70,70},
+                                   {474,132,75,76},{335,211,68,57},{403,211,70,65},{474,211,75,75},{335,273,45,60},
+                                   {381,280,66,64},{448,287,83,74}};
+        for(int i=0;i<12;++i)k[n++]={ngageKey(14+i),digits[i],names[i],legend,4,a};
         return k;
     }();
     auto make=[](const DeviceButton* keys,size_t count,DeviceControlStyle s) {

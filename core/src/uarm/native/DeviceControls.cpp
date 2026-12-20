@@ -7249,33 +7249,152 @@ void paintP900Column(Canvas& canvas, const DeviceControlProfile& profile, Device
 }
 
 // Nokia N-Gage and N-Gage QD: one panel either side of the screen (ngageControls), in strip units, the right
-// panel from x 340. N-Gage: charcoal body, a silver band with a faint dimpled pattern beside the screen, a
-// darker plate under the silver controller disc, silver keys with dark print. QD: olive grey body, a pale
-// plate round the controller and strips beside the screen, a black band behind the dark keys, light and dark
-// keys and a grey controller with a pale cross and orange dots.
+// panel from x 290. Every key is drawn in its traced shape (NgageShape, photo pixels at 0.53 units each),
+// light or dark, with a black groove round it; its hit rectangle (the profile's bounds) sits inside it.
+// N-Gage: silver body, a grey dimpled face round the screen, a lighter plate under the round silver
+// controller with orange arrows, silver keys with dark print. QD: olive rim, light grey face with a black arc
+// on the left and black wells round the keys, a clear cross controller with orange dots.
+struct NgageShape {
+    int key;
+    // Where the legend goes: the shape's centroid.
+    float cx, cy;
+    int count;
+    float p[16][2];
+};
+struct NgagePoly {
+    int count;
+    float p[28][2];
+};
 struct NgageLook {
-    Rgb body, band, plate, ring, disc, game, call, end;
-    SilverKeyLook key, dark;
+    Rgb body, face, plate, groove, key, keyDark, ink, inkDark, game, call, end, disc;
     bool qd;
 };
-const NgageLook ngageLook{Rgb{80,82,87},Rgb{156,160,166},Rgb{66,67,72},Rgb{44,45,48},Rgb{214,215,216},
-    Rgb{168,94,42},Rgb{36,128,68},Rgb{178,56,42},
-    SilverKeyLook{Rgb{26,26,30},Rgb{230,231,230},Rgb{194,195,194},Rgb{14,14,14},Rgb{132,134,140},Rgb{40,40,44},
-                  Rgb{28,28,32},1.3f,0.8f,0.08f},
-    SilverKeyLook{Rgb{26,26,30},Rgb{230,231,230},Rgb{194,195,194},Rgb{14,14,14},Rgb{132,134,140},Rgb{40,40,44},
-                  Rgb{28,28,32},1.3f,0.8f,0.08f},false};
-const NgageLook ngageQdLook{Rgb{74,76,68},Rgb{208,209,202},Rgb{34,35,40},Rgb{26,27,30},Rgb{124,126,122},
-    Rgb{214,122,40},Rgb{84,112,64},Rgb{148,100,54},
-    SilverKeyLook{Rgb{22,22,24},Rgb{228,229,224},Rgb{194,195,190},Rgb{12,12,12},Rgb{236,237,232},Rgb{40,40,44},
-                  Rgb{28,28,32},1.2f,0.8f,0.08f},
-    SilverKeyLook{Rgb{10,10,12},Rgb{72,74,80},Rgb{36,37,42},Rgb{18,18,22},Rgb{92,94,98},Rgb{224,226,224},
-                  Rgb{176,176,178},1.2f,0.75f,0.1f},true};
+const NgageLook ngageLook{Rgb{178,176,170},Rgb{138,141,141},Rgb{189,185,178},Rgb{30,30,32},Rgb{214,209,201},
+    Rgb{214,209,201},Rgb{34,34,36},Rgb{34,34,36},Rgb{196,104,44},Rgb{40,140,70},Rgb{190,52,40},Rgb{208,203,195},
+    false};
+const NgageLook ngageQdLook{Rgb{74,77,66},Rgb{212,213,206},Rgb{212,213,206},Rgb{28,29,34},Rgb{224,225,219},
+    Rgb{48,49,55},Rgb{30,30,32},Rgb{226,228,226},Rgb{222,124,38},Rgb{80,120,60},Rgb{160,104,56},
+    Rgb{214,216,212},true};
+
+// Signed distance to a polygon of n points; negative inside.
+float ngagePolygon(const float (*p)[2], int n, float x, float y) {
+    float d=1e9f,sign=1;
+    for(int i=0,j=n-1;i<n;j=i++) {
+        const float* a=p[i];const float* b=p[j];
+        d=std::min(d,segment(x,y,a[0],a[1],b[0],b[1]));
+        const bool c0=y>=a[1],c1=y<b[1],c2=(b[0]-a[0])*(y-a[1])>(b[1]-a[1])*(x-a[0]);
+        if((c0 && c1 && c2) || (!c0 && !c1 && !c2))sign=-sign;
+    }
+    return sign*d;
+}
+
+const NgageShape ngageShapes[]={
+    {0,219.9,34.1,13,{{160.2,26},{161.8,21.2},{165.5,18},{169.2,17},{223.8,13.2},{230.2,14.8},{271,41.9},
+        {275.2,48.8},{275.8,53},{272.6,57.8},{263,59.9},{163.9,33.4},{161.3,30.7}}},
+    {1,355.3,32.5,13,{{415,24.4},{413.4,19.6},{409.7,16.4},{406,15.4},{351.4,11.7},{345.1,13.2},{304.2,40.3},
+        {300,47.2},{299.5,51.4},{302.6,56.2},{312.2,58.3},{411.3,31.8},{413.9,29.2}}},
+    {2,240.6,374,10,{{206.9,357.2},{208.4,355.1},{268.3,355.1},{271.5,356.7},{274.7,359.9},{275.8,362},{275.8,367.8},
+        {274.7,371},{231.8,407.6},{228.6,406}}},
+    {3,338.6,372,11,{{307.9,354.6},{311.1,353},{370.5,352.5},{372.1,354},{372.1,356.2},{351.4,403.3},{347.7,404.9},
+        {309,375.2},{304.2,366.8},{303.7,360.4},{304.8,357.8}}},
+    {4,214.2,262.3,9,{{181.9,241.7},{183.5,240.1},{250.8,244.3},{256.7,247.5},{259.9,251.8},{260.4,254.9},
+        {259.9,257.6},{190.4,297.9},{188.8,296.3}}},
+    {5,185.5,382.8,12,{{224.3,409.2},{222.8,411.8},{220.1,412.9},{215.3,413.4},{144.8,383.7},{142.2,380.5},
+        {141.7,374.2},{142.7,371.5},{146.4,367.8},{196.8,356.7},{200,356.7},{201.6,358.3}}},
+    {6,393.4,380,11,{{355.1,406},{377.4,355.1},{380.6,353.5},{431.4,364.1},{435.7,367.8},{437.3,372.6},{436.7,376.3},
+        {433.6,380.5},{367.3,410.2},{360.9,410.2},{356.7,409.2}}},
+    {7,72.7,288.3,11,{{99.8,250.2},{114.6,318},{112.5,320.7},{79.7,328.6},{66.9,328.1},{54.2,322.2},{23.5,270.3},
+        {23.5,268.2},{25.6,263.4},{28.8,260.8},{96.1,248.6}}},
+    {8,145.4,276.7,8,{{176.6,242.2},{184.6,298.4},{183,300.5},{121,318.5},{118.9,316.4},{105.6,249.1},{107.2,247.5},
+        {175.1,240.6}}},
+    {14,351.2,96.8,9,{{371,73.1},{383.2,111.3},{380.6,114},{318.6,109.7},{314.3,107.1},{312.2,103.9},{312.7,100.2},
+        {318,93.8},{367.8,71.5}}},
+    {15,418.2,85.9,9,{{377.9,68.9},{439.4,55.1},{442,55.1},{444.2,57.2},{460.6,104.9},{457.4,107.1},{390.6,113.4},
+        {388,110.2},{375.8,72.1}}},
+    {16,488.6,75.7,13,{{466.4,105.5},{464.8,103.9},{448.9,56.7},{450.5,53.5},{500.9,46.6},{505.6,47.7},{510.9,50.4},
+        {516.2,55.7},{518.4,59.9},{526.8,89},{526.8,92.8},{523.1,97.5},{519.4,99.1}}},
+    {17,361.4,160,10,{{317.5,163.8},{317.5,159.5},{319.1,156.3},{323.3,152.1},{385.3,133.6},{388.5,135.2},
+        {395.4,181.3},{393.8,182.9},{329.7,173.3},{321.7,169.1}}},
+    {18,435.8,156.3,7,{{400.2,130.4},{463.8,125.1},{467,127.2},{474.4,181.3},{472.2,183.9},{401.8,183.9},
+        {399.1,181.3}}},
+    {19,507.6,153.5,11,{{480.2,183.9},{478.1,181.8},{470.7,126.7},{472.2,125.1},{526.8,121.9},{532.1,123.5},
+        {535.9,127.7},{544.9,171.2},{544.9,176.5},{540.6,181.8},{537.4,182.9}}},
+    {20,361,231,12,{{317.5,233.2},{318.6,225.8},{326,216.8},{339.2,208.8},{352.5,205.1},{390.6,203.5},{393.8,205.6},
+        {394.3,256.5},{391.7,259.2},{357.8,257.6},{336.6,251.2},{323.3,242.2}}},
+    {21,437.4,231.1,8,{{403.4,202.5},{472.8,203.5},{474.4,205.1},{470.7,261.3},{469.1,262.9},{403.4,256},
+        {400.2,253.9},{401.8,204.1}}},
+    {22,515.1,236.6,10,{{474.9,261.8},{479.7,205.6},{481.3,204.1},{543.8,206.7},{548.6,208.8},{551.8,214.1},
+        {553.9,262.9},{550.7,267.7},{547,269.2},{478.6,263.9}}},
+    {23,360.4,291.8,8,{{383.2,320.1},{381.6,321.7},{320.1,289.9},{317.5,285.1},{318,280.9},{321.7,277.2},
+        {390.6,272.9},{392.2,274.5}}},
+    {24,426.4,305.7,9,{{387.4,321.2},{397.5,275.6},{399.1,274},{462.7,282.5},{465.9,284.6},{465.9,286.7},
+        {450.5,339.7},{446.8,341.3},{390.1,324.9}}},
+    {25,491.4,314.9,12,{{455.3,340.3},{471.2,285.7},{473.8,284.1},{530.5,294.7},{533.7,297.9},{535.3,301},
+        {535.3,305.3},{532.7,310.1},{490.8,345},{483.4,347.2},{472.2,347.2},{456.9,343.4}}},
+};
+const NgageShape qdShapes[]={
+    {0,188.4,378.4,8,{{181.4,355.6},{237.6,393.8},{239.7,395.9},{228.6,406},{138,371},{134.8,367.8},{134.8,365.7},
+        {136.9,363.6}}},
+    {1,416.9,377.9,10,{{366.1,393.8},{368.2,391.7},{425.4,354},{470.5,362},{472.1,363.6},{472.1,366.8},{470,368.9},
+        {380.9,406},{377.7,406},{366.1,395.9}}},
+    {2,239.7,368.1,5,{{197.3,353},{253,357.2},{270.5,367.3},{263.6,379.5},{246.1,388.5}}},
+    {3,369.5,371.9,6,{{339.1,362},{413.2,351.4},{417.5,354.6},{370.9,390.6},{345.4,395.9},{338,385.3}}},
+    {4,188.9,310,6,{{139,282.5},{209,275.1},{223.8,302.6},{233.4,339.7},{178.8,347.2},{154.9,318.5}}},
+    {5,410.1,40.5,10,{{417.5,63.6},{360.8,26},{359.2,24.4},{362.9,18},{367.7,13.8},{373.5,13.8},{455.1,45.1},
+        {465.7,53.5},{464.1,55.1},{421.7,63.6}}},
+    {6,362.4,57.8,6,{{334.8,44},{345.4,33.4},{354.9,31.3},{409,66.2},{367.7,76.9},{334.8,76.9}}},
+    {13,251.4,243.3,16,{{278.9,243.3},{276.8,253.8},{270.9,262.8},{261.9,268.7},{251.4,270.8},{240.8,268.7},
+        {231.9,262.8},{225.9,253.8},{223.8,243.3},{225.9,232.7},{231.9,223.8},{240.8,217.8},{251.4,215.7},
+        {261.9,217.8},{270.9,223.8},{276.8,232.7}}},
+    {14,358.2,115.2,7,{{333.8,84.3},{362.9,82.2},{381.4,103.9},{392.1,135.7},{388.3,139.9},{335.9,144.2},
+        {332.7,122.4}}},
+    {15,416,105.8,6,{{374,84.3},{421.7,71.5},{444,99.1},{462,128.8},{397.4,135.7},{387.8,111.8}}},
+    {16,474.2,96.8,10,{{425.4,71},{425.4,68.4},{427,66.8},{472.1,58.8},{475.3,58.8},{526.7,123},{526.7,125.1},
+        {525.1,126.7},{466.2,132},{464.7,130.4}}},
+    {17,367.5,176.1,8,{{335.3,150},{339.1,147.3},{393.6,145.2},{399.5,175.4},{401.1,201.9},{397.4,205.1},
+        {341.7,205.1},{336.9,203.5}}},
+    {18,440,174.1,6,{{402.6,144.7},{466.2,138.3},{474.2,170.1},{477.9,204.1},{410.1,208.3},{405.8,175.4}}},
+    {19,508.2,170.5,8,{{483.2,206.2},{481.6,204.6},{469.4,140.5},{471.6,136.7},{529.3,130.4},{530.9,132},
+        {548.4,205.1},{546.3,207.2}}},
+    {20,367.1,239,8,{{336.9,211.5},{398.4,210.9},{402.1,223.1},{400,249.6},{394.2,267.7},{338,267.7},{334.3,264.5},
+        {334.3,214.1}}},
+    {21,440.3,242.5,6,{{409,212.5},{473.7,210.9},{474.7,239},{468.4,275.1},{402.6,270.8},{407.9,241.7}}},
+    {22,509.3,247.5,8,{{471,277.2},{481.1,213.6},{483.7,210.4},{545.8,210.4},{548.4,212.5},{534.6,286.2},{532,288.3},
+        {474.2,282}}},
+    {23,357.7,300.4,9,{{335.9,276.7},{338.5,272.9},{389.4,278.8},{391,281.4},{384.6,297.9},{362.9,330.2},
+        {360.8,332.3},{336.4,329.7},{334.3,327.5}}},
+    {24,417.2,311.1,6,{{398.4,279.3},{464.1,285.7},{454.6,309},{429.1,344},{369.8,336.6},{385.7,307.9}}},
+    {25,479.1,321,8,{{430.7,348.7},{468.4,286.2},{470,284.6},{528.3,290.4},{530.4,294.2},{482.1,359.9},{480,360.4},
+        {432.9,351.4}}},
+};
+const NgagePoly ngageBodyLeft{28,{{343.1,-14.8},{237.1,-14.8},{165,-9.5},{40.4,18},{26.1,39.2},{18.7,60.4},
+    {12.9,81.6},{8.1,102.8},{3.3,124},{-0.9,145.2},{-5.1,166.4},{-8.9,187.6},{-12,208.8},{-14.7,230},{-16.3,251.2},
+    {-15.2,272.4},{-12,293.6},{-4.1,314.8},{11.3,336},{33,357.2},{61.1,378.4},{94,399.6},{130,420.8},{174.5,442},
+    {230.2,463.2},{303.9,484.4},{396.1,497.7},{396.1,-14.8}}};
+const NgagePoly ngageBodyRight{28,{{235.9,-14.8},{341.9,-14.8},{448.4,-8.5},{538,18},{550.2,39.2},{557,60.4},
+    {562.9,81.6},{568.2,102.8},{573,124},{577.7,145.2},{582,166.4},{586.2,187.6},{589.9,208.8},{592.6,230},
+    {594.2,251.2},{593.1,272.4},{588.9,293.6},{579.3,314.8},{563.9,336},{541.1,357.2},{513.1,378.4},{479.7,399.6},
+    {443.1,420.8},{399.1,442},{344.5,463.2},{270.3,484.4},{182.9,497.7},{182.9,-14.8}}};
+const NgagePoly ngageFaceLeft{18,{{343.1,-56.2},{300.7,-56.2},{290.1,-19.1},{268.9,18},{260.9,63.1},{266.2,102.8},
+    {260.9,150.5},{237.1,198.2},{221.2,224.7},{194.7,240.6},{178.8,293.6},{160.2,336},{147,378.4},{184.1,415.5},
+    {226.5,436.7},{268.9,452.6},{311.3,505.6},{343.1,505.6}}};
+const NgagePoly ngageFaceRight{14,{{235.9,-56.2},{278.3,-56.2},{294.2,-19.1},{312.7,49.8},{323.3,118.7},{327,187.6},
+    {323.3,256.5},{315.4,314.8},{302.1,346.6},{296.8,389},{310.1,426.1},{278.3,457.9},{262.4,505.6},{235.9,505.6}}};
+const NgagePoly ngagePlate{13,{{25.1,39.8},{120.5,39.8},{189.4,56.2},{221.2,76.3},{253,105.5},{267.8,134.6},
+    {268.9,155.8},{258.3,187.6},{231.8,211.5},{205.3,217.3},{25.1,217.3},{19.8,208.8},{18.7,49.8}}};
+const NgagePoly qdBodyLeft{28,{{393.4,-20.7},{308.6,-20.7},{234.4,-10.1},{121.5,11.1},{50,32.3},{20.3,53.5},{6,74.7},
+    {-1.4,95.9},{-5.1,117.1},{-8.3,138.3},{-9.9,159.5},{-10.4,180.7},{-9.4,201.9},{-7.8,223.1},{-5.7,244.3},
+    {-2,265.5},{2.8,286.7},{8.6,307.9},{16.6,329.1},{26.1,350.3},{38.8,371.5},{54.8,392.7},{76.5,413.9},
+    {105.6,435.1},{145.4,456.3},{200.5,477.5},{281.6,498.7},{393.4,509.3}}};
+const NgagePoly qdBodyRight{28,{{211.8,-20.7},{307.2,-20.7},{434.5,-10.1},{522.4,11.1},{571.2,32.3},{593.5,53.5},
+    {604.6,74.7},{610.9,95.9},{614.1,117.1},{618.4,138.3},{618.9,159.5},{615.7,180.7},{614.1,201.9},{612,223.1},
+    {609.4,244.3},{605.1,265.5},{599.8,286.7},{593.5,307.9},{585.5,329.1},{575.4,350.3},{561.7,371.5},{542.6,392.7},
+    {516.6,413.9},{480.6,435.1},{428.6,456.3},{373,477.5},{324.2,498.7},{211.8,509.3}}};
 
 void paintNgagePanel(Canvas& canvas, const DeviceControlProfile& profile, DeviceKeyMask pressed, float x0, float x1,
                      float h) {
     const NgageLook& look=profile.style==DeviceControlStyle::ngageQd ? ngageQdLook : ngageLook;
     const bool right=x0>0;
-    const float mid=float(ngagePanelWidth);
     auto down=[&](KeyId key) {return (pressed&deviceKeyBit(key))!=0;};
     auto fill=[&](auto cover,auto colour) {canvas.paint(x0,0,x1,h,cover,colour);};
     auto ink=[&](float cx,float cy,float reach,Rgb c,auto distance) {
@@ -7287,78 +7406,112 @@ void paintNgagePanel(Canvas& canvas, const DeviceControlProfile& profile, Device
         ink(cx,cy,reach*k,c,[&](float u,float v) {return distance(u/k,v/k)*k;});
     };
     auto solid=[&](Rgb c) {return [c](float,float,Rgb) {return c;};};
-    // Black past the body's rounded outer end; the body is square where it meets the screen.
     fill([](float,float) {return 1.f;},solid(Rgb{0,0,0}));
-    // Glyphs are bigger on the N-Gage's keys than on the QD's.
-    const float g=look.qd ? 1.3f : 1.6f;
-    const SDL_Rect bodyRect=right ? SDL_Rect{int(x0)-80,-90,int(x1-x0)+74,int(h)+180}
-                                  : SDL_Rect{int(x0)+6,-90,int(x1-x0)+80,int(h)+180};
-    auto body=[&](float x,float y) {return deviceRoundedDistance(bodyRect,130,x,y);};
+    // The body, trimmed at the panel's outer edge, darkening a little into its outline.
+    const NgagePoly& outline=look.qd ? (right ? qdBodyRight : qdBodyLeft) : (right ? ngageBodyRight : ngageBodyLeft);
+    auto body=[&](float x,float y) {return ngagePolygon(outline.p,outline.count,x,y);};
     fill([&](float x,float y) {return canvas.edge(body(x,y));},[&](float x,float y,Rgb) {
-        return look.body*(1-0.22f*clamp01(1+body(x,y)/18))+Rgb{3,3,3}*speckle(x,y);
+        return look.body*(1-0.16f*clamp01(1+body(x,y)/10))+Rgb{3,3,3}*speckle(x,y);
     });
-    // The controller disc, from the Up key's shape.
+    if(!look.qd) {
+        // The grey face round the screen, dimpled in a honeycomb, with a dark seam where it meets the body.
+        const NgagePoly& fp=right ? ngageFaceRight : ngageFaceLeft;
+        auto face=[&](float x,float y) {return std::max(ngagePolygon(fp.p,fp.count,x,y),body(x,y)+1.5f);};
+        auto dimple=[](float x,float y) {
+            constexpr float s=13,rh=s*0.866f;
+            float best=1e9f;
+            const float row=std::round(y/rh);
+            for(float r=row-1;r<=row+1;++r) {
+                const float off=(int(r)&1) ? s*0.5f : 0,cx=std::round((x-off)/s)*s+off,cy=r*rh;
+                best=std::min(best,std::hypot(x-cx+1.5f,y-cy+1.5f));
+            }
+            return clamp01(1-best/(s*0.55f));
+        };
+        fill([&](float x,float y) {return canvas.edge(face(x,y));},[&](float x,float y,Rgb) {
+            const float t=dimple(x,y);
+            return look.face*(0.86f+0.32f*t*t)+Rgb{3,3,3}*speckle(x,y);
+        });
+        fill([&](float x,float y) {return canvas.edge(std::fabs(face(x,y))-0.6f)*0.7f;},solid(look.body*0.45f));
+        if(!right) {
+            // The lighter plate under the controller, with a fine seam round it.
+            auto plate=[&](float x,float y) {
+                return std::max(ngagePolygon(ngagePlate.p,ngagePlate.count,x,y),body(x,y)+3);
+            };
+            fill([&](float x,float y) {return canvas.edge(plate(x,y));},[&](float x,float y,Rgb) {
+                return look.plate+Rgb{2,2,2}*speckle(x,y);
+            });
+            fill([&](float x,float y) {return canvas.edge(std::fabs(plate(x,y))-0.5f)*0.6f;},solid(look.body*0.55f));
+        }
+    } else if(!right) {
+        // The light face inside the olive rim, a black arc sweeping round the controller's left down to a bar
+        // along the foot, and a black strip along the top by the screen.
+        auto face=[&](float x,float y) {
+            return std::max(std::min(std::hypot(x-250.8f,y-214.7f)-197.2f,box(x,y,250.8f,17.5f,400,411.9f)),body(x,y)+1);
+        };
+        fill([&](float x,float y) {return canvas.edge(face(x,y));},[&](float x,float y,Rgb) {
+            return look.face*(1-0.08f*clamp01(1+face(x,y)/4))+Rgb{2,2,2}*speckle(x,y);
+        });
+        auto band=[&](float x,float y) {
+            const float arc=std::max(std::hypot(x-337.8f,y-216.8f)-209.9f,205.1f-std::hypot(x-405.1f,y-210.9f));
+            return std::max(std::min({arc,box(x,y,224,363.6f,400,393.8f),box(x,y,266,8,400,35)}),face(x,y)+3.5f);
+        };
+        fill([&](float x,float y) {return canvas.edge(band(x,y));},[&](float x,float y,Rgb) {
+            return look.groove+Rgb{4,4,5}*speckle(x,y);
+        });
+    } else {
+        // Right of the screen: black by the screen with a light strip down it and a light bar along the foot,
+        // black wells round the key columns.
+        auto lit=[&](float x,float y) {return std::max(deviceRoundedDistance({290,393,92,19},6,x,y),body(x,y)+1);};
+        fill([&](float x,float y) {return canvas.edge(lit(x,y));},solid(look.face));
+        fill([&](float x,float y) {
+            return canvas.edge(std::max(std::min({box(x,y,289,8,346,50),box(x,y,289,363.6f,346,393.8f),
+                                                  box(x,y,289,8,295,393.8f)}),body(x,y)+1));
+        },solid(look.groove));
+        for(size_t i=0;i<std::size(qdShapes);++i) {
+            const auto& s=qdShapes[i];
+            if(s.p[0][0]<x0)continue;
+            float bx0=1e9f,by0=1e9f,bx1=-1e9f,by1=-1e9f;
+            for(int j=0;j<s.count;++j) {
+                bx0=std::min(bx0,s.p[j][0]);bx1=std::max(bx1,s.p[j][0]);
+                by0=std::min(by0,s.p[j][1]);by1=std::max(by1,s.p[j][1]);
+            }
+            canvas.paint(bx0-8,by0-8,bx1+8,by1+8,[&](float x,float y) {
+                return canvas.edge(ngagePolygon(s.p,s.count,x,y)-5.5f);
+            },solid(look.groove));
+        }
+        const SDL_Rect strip{294,35,37,331};
+        fill([&](float x,float y) {return canvas.edge(deviceRoundedDistance(strip,16,x,y));},[&](float x,float y,Rgb) {
+            return look.face*(1-0.1f*clamp01(1+deviceRoundedDistance(strip,16,x,y)/5));
+        });
+    }
+    // The controller, from the Up key's shape.
     SDL_Rect disc{0,0,0,0};
     for(size_t i=0;i<profile.count;++i)if(profile.buttons[i].key==ngageKey(9))disc=profile.buttons[i].shape;
     const float R=disc.w*0.5f,dcx=disc.x+R,dcy=disc.y+R;
-    if(!look.qd) {
-        // The silver band beside the screen, wider at the middle, with a dimpled pattern and a dark seam.
-        auto band=[&](float x,float y) {
-            const float edge=190+0.0012f*(y-208)*(y-208);
-            return right ? x-(2*mid-edge) : edge-x;
-        };
-        fill([&](float x,float y) {return canvas.edge(band(x,y));},[&](float x,float y,Rgb) {
-            const float dimple=std::cos(x*0.55f)*std::cos(y*0.55f+0.5f*std::cos(x*0.27f));
-            return look.band+Rgb{9,9,10}*dimple+Rgb{3,3,3}*speckle(x,y);
-        });
-        fill([&](float x,float y) {return canvas.edge(std::fabs(band(x,y))-0.8f)*0.8f;},solid(look.body*0.45f));
-        if(!right) {
-            // The darker plate the controller sits in, square on the left and narrowing to a rounded point
-            // towards the screen, its top edge catching the light.
-            const SDL_Rect plate{25,40,239,163};
-            auto d=[&](float x,float y) {
-                const std::array<std::array<float,2>,6> p{{{37,52},{150,52},{252,122},{252,140},{150,191},{37,191}}};
-                return polygon(x,y,p)-12;
-            };
-            fill([&](float x,float y) {return canvas.edge(d(x,y)-1.2f)*0.8f;},solid(look.body*0.5f));
-            fill([&](float x,float y) {return canvas.edge(d(x,y));},[&](float x,float y,Rgb) {
-                return look.plate*(1.06f-0.1f*clamp01((y-plate.y)/plate.h))+Rgb{2,2,2}*speckle(x,y);
-            });
-            fill([&](float x,float y) {return canvas.edge(std::fabs(d(x,y)+1.2f)-0.5f)*0.5f*clamp01((plate.y+60-y)/60);},
-                 solid(Rgb{150,152,158}));
-        }
-    } else if(!right) {
-        // A pale plate rounded on the left, a black band curving down through it behind the controller,
-        // Menu and the left selection key, and a pale raised strip by the screen. Fitted to the photo's edges.
-        auto plate=[&](float x,float y) {return std::min(std::hypot(x-260,y-215)-192,box(x,y,260,23,400,407));};
-        fill([&](float x,float y) {return canvas.edge(plate(x,y));},[&](float x,float y,Rgb) {
-            return look.band+Rgb{2,2,2}*speckle(x,y);
-        });
-        auto band=[&](float x,float y) {return std::max(std::fabs(std::hypot(x-412,y-222)-233)-34,plate(x,y));};
-        fill([&](float x,float y) {return canvas.edge(band(x,y));},solid(look.plate));
-    } else {
-        const SDL_Rect strip{359,46,35,325},well{396,2,224,412};
-        fill([&](float x,float y) {return canvas.edge(deviceRoundedDistance(well,50,x,y));},solid(look.plate));
-        fill([&](float x,float y) {return canvas.edge(deviceRoundedDistance(strip,17,x,y));},[&](float x,float y,Rgb) {
-            return look.band+Rgb{2,2,2}*speckle(x,y);
-        });
-    }
     if(!right && R>0) {
-        // The controller: a dark ring round the disc. The N-Gage's is brushed silver with four brown arrows and
-        // a mark where it presses in; the QD's is grey with a pale cross and orange dots at the arms' ends.
-        fill([&](float x,float y) {return canvas.edge(std::hypot(x-dcx,y-dcy)-R-7);},solid(look.ring));
-        fill([&](float x,float y) {return canvas.edge(std::hypot(x-dcx,y-dcy)-R);},[&](float x,float y,Rgb) {
-            const float t=std::hypot(x-dcx,y-dcy)/R,a=std::atan2(y-dcy,x-dcx);
-            return look.qd ? look.disc*(1.08f-0.16f*t)
-                           : look.disc*(1.04f-0.12f*t*t)+Rgb{7,7,7}*std::cos(2*a)*t;
-        });
-        auto arm=[&](float x,float y) {
-            const float u=x-dcx,v=y-dcy,len=R*0.86f,half=R*0.3f;
-            return std::min(box(u,v,-half,-len,half,len),box(u,v,-len,-half,len,half))-6;
-        };
-        if(look.qd)fill([&](float x,float y) {return canvas.edge(arm(x,y)+6);},[&](float x,float y,Rgb) {
-            return Rgb{190,192,188}*(1.04f-0.1f*std::hypot(x-dcx,y-dcy)/R);
-        });
+        if(!look.qd) {
+            // A round silver disc in a black groove, brushed, four orange arrows and a dash where it presses in.
+            fill([&](float x,float y) {return canvas.edge(std::hypot(x-dcx,y-dcy)-R-4);},solid(look.groove));
+            fill([&](float x,float y) {return canvas.edge(std::hypot(x-dcx,y-dcy)-R);},[&](float x,float y,Rgb) {
+                const float t=std::hypot(x-dcx,y-dcy)/R,a=std::atan2(y-dcy,x-dcx);
+                return look.disc*(1.04f-0.1f*t*t)+Rgb{8,8,8}*std::cos(2*a)*t;
+            });
+        } else {
+            // A clear dome showing the face and arc through it, a clear cross on it with orange dots.
+            fill([&](float x,float y) {return canvas.edge(std::hypot(x-dcx,y-dcy)-R);},[&](float x,float y,Rgb p) {
+                return mix(p,Rgb{170,174,172},0.35f+0.25f*std::hypot(x-dcx,y-dcy)/R);
+            });
+            fill([&](float x,float y) {return canvas.edge(std::fabs(std::hypot(x-dcx,y-dcy)-R+1)-0.7f)*0.7f;},
+                 solid(Rgb{120,124,122}));
+            auto cross=[&](float x,float y) {
+                const float u=x-dcx,v=y-dcy,len=R*0.9f,half=R*0.34f;
+                return std::min(box(u,v,-half+7,-len+7,half-7,len-7),box(u,v,-len+7,-half+7,len-7,half-7))-7;
+            };
+            fill([&](float x,float y) {return canvas.edge(cross(x,y)-1.5f);},solid(Rgb{118,122,120}));
+            fill([&](float x,float y) {return canvas.edge(cross(x,y));},[&](float x,float y,Rgb) {
+                return look.disc*(1.04f-0.12f*clamp01((y-dcy+R)/(2*R)))*(1-0.08f*clamp01(1+cross(x,y)/4));
+            });
+        }
         for(size_t i=0;i<profile.count;++i) {
             const auto& b=profile.buttons[i];
             const int n=int(b.key)-int(ngageKey(0));
@@ -7383,108 +7536,139 @@ void paintNgagePanel(Canvas& canvas, const DeviceControlProfile& profile, Device
                 });
             }
             if(n==13) {
-                ink(kx,ky,10,look.game,[&](float u,float v) {return segment(u,v,-4.5f,0,4.5f,0)-1.6f;});
+                inks(kx,ky,1.6f,10,look.game,[&](float u,float v) {return segment(u,v,-3.5f,0,3.5f,0)-1.4f;});
                 continue;
             }
-            // Each arrow sits at the outer end of its key, pointing out.
+            // Each mark sits at the outer end of its quarter: an arrow pointing out, or the QD's dot.
             const float ux=float(n==11 ? -1 : n==12 ? 1 : 0),uy=float(n==9 ? -1 : n==10 ? 1 : 0);
-            const float ax=dcx+ux*R*(look.qd ? 0.62f : 0.74f),ay=dcy+uy*R*(look.qd ? 0.62f : 0.74f);
-            if(look.qd)ink(ax,ay,8,look.game,[&](float u,float v) {return std::hypot(u,v)-R*0.1f;});
+            const float ax=dcx+ux*R*(look.qd ? 0.62f : 0.76f),ay=dcy+uy*R*(look.qd ? 0.62f : 0.76f);
+            if(look.qd)ink(ax,ay,10,look.game,[&](float u,float v) {return std::hypot(u,v)-R*0.11f;});
             else inks(ax,ay,1.5f,9,look.game,[&](float u,float v) {
-                const std::array<std::array<float,2>,3> tri{{{ux*4.2f,uy*4.2f},{-ux*2.4f+uy*4.4f,-uy*2.4f+ux*4.4f},
-                                                             {-ux*2.4f-uy*4.4f,-uy*2.4f-ux*4.4f}}};
+                const std::array<std::array<float,2>,3> tri{{{ux*3.6f,uy*3.6f},{-ux*2.2f+uy*4.6f,-uy*2.2f+ux*4.6f},
+                                                             {-ux*2.2f-uy*4.6f,-uy*2.2f-ux*4.6f}}};
                 return polygon(u,v,tri);
             });
         }
     }
-    // The keys in this panel.
+    // The keys in this panel, each in its traced shape.
+    const NgageShape* shapes=look.qd ? qdShapes : ngageShapes;
+    const size_t shapeCount=look.qd ? std::size(qdShapes) : std::size(ngageShapes);
+    const float g=look.qd ? 1.3f : 1.5f;
     for(size_t i=0;i<profile.count;++i) {
         const auto& b=profile.buttons[i];
         const SDL_Rect& r=b.bounds;
         if(r.x<x0 || r.x>=x1)continue;
         const int n=int(b.key)-int(ngageKey(0));
-        if(n>=9 && n<=12)continue;
-        if(n==13 && !look.qd)continue;
+        const NgageShape* s=nullptr;
+        for(size_t j=0;j<shapeCount;++j)if(shapes[j].key==n)s=&shapes[j];
+        if(!s)continue;
         const int digit=n-14;
-        const bool dark=look.qd && (n==2 || n==3 || n==4 || n==6 || n==13 || (digit>=0 && digit%3==1));
-        const SilverKeyLook& kl=dark ? look.dark : look.key;
+        const bool dark=look.qd && (n==2 || n==3 || n==4 || n==6 || (digit>=0 && digit%3==1));
         const bool held=down(b.key);
-        paintSilverKey(canvas,r,b.corner,held,b.icon,1,kl,false);
-        const Rgb c=held ? kl.inkHeld : kl.ink;
-        const float cx=r.x+r.w*0.5f,cy=r.y+r.h*0.5f+(held ? 0.7f : 0);
+        float bx0=1e9f,by0=1e9f,bx1=-1e9f,by1=-1e9f;
+        for(int j=0;j<s->count;++j) {
+            bx0=std::min(bx0,s->p[j][0]);bx1=std::max(bx1,s->p[j][0]);
+            by0=std::min(by0,s->p[j][1]);by1=std::max(by1,s->p[j][1]);
+        }
+        auto d=[&](float x,float y) {return ngagePolygon(s->p,s->count,x,y);};
+        // A held key darkens only near its hit rectangle, so a slanted edge's tip past it stays as it is.
+        auto heldAt=[&](float x,float y) {return held && box(x,y,r.x-5,r.y-5,r.x+r.w+5,r.y+r.h+5)<0;};
+        canvas.paint(bx0-5,by0-5,bx1+5,by1+5,[&](float x,float y) {return canvas.edge(d(x,y)-2.2f);},
+                     solid(look.groove));
+        const Rgb base=dark ? look.keyDark : look.key;
+        canvas.paint(bx0-2,by0-2,bx1+2,by1+2,[&](float x,float y) {return canvas.edge(d(x,y));},
+                     [&](float x,float y,Rgb) {
+            const float t=clamp01((y-by0)/(by1-by0));
+            Rgb c=base*(1.05f-0.1f*t);
+            c=mix(c*0.8f,c,clamp01(-d(x,y)/2.5f));
+            return heldAt(x,y) ? c*0.8f : c;
+        });
+        // A fine highlight inside the top edge.
+        canvas.paint(bx0-2,by0-2,bx1+2,by1+2,[&](float x,float y) {
+            return canvas.edge(std::fabs(d(x,y)+1.1f)-0.35f)*0.5f*clamp01((s->cy-y)/((by1-by0)*0.5f));
+        },solid(dark ? Rgb{120,122,128} : Rgb{250,250,248}));
+        const Rgb c0=dark ? look.inkDark : look.ink;
+        const float cx=s->cx,cy=s->cy;
+        auto inkAt=[&](Rgb c) {return [&,c](float x,float y,Rgb) {return heldAt(x,y) ? c*0.8f : c;};};
+        auto mark=[&](float k,float reach,auto distance) {
+            canvas.paint(cx-reach*k,cy-reach*k,cx+reach*k,cy+reach*k,[&](float x,float y) {
+                return canvas.edge(distance((x-cx)/k,(y-cy)/k)*k);
+            },inkAt(c0));
+        };
         auto text=[&](const char* t,float x,float y,float size,float weight,Rgb colour) {
             const float w=tg50TextWidth(t,size);
             canvas.paint(x-w*0.5f-2,y-2,x+w*0.5f+2,y+8*size+2,[&](float px,float py) {
                 return canvas.edge(tg50TextDistance(t,px-x,py-y,size)-weight);
-            },solid(colour));
+            },inkAt(colour));
         };
         switch(n) {
             case 0: case 1: {
-                // A handset lying flat, ear and mouth cups down: green for Call, red for End.
-                const Rgb hc=held ? (n ? look.end : look.call)*0.8f : n ? look.end : look.call;
-                inks(cx,cy,g,13,hc,[&](float u,float v) {
+                // A handset lying flat, ear and mouth cups down: green for Call, red for End (copper on the QD).
+                const Rgb hc=n ? look.end : look.call;
+                canvas.paint(cx-13*g,cy-13*g,cx+13*g,cy+13*g,[&](float x,float y) {
+                    const float u=(x-cx)/g,v=(y-cy)/g;
                     const float a=arc(u,v,0,5,8.5f,degrees(205),degrees(335))-1.5f;
                     const float l=segment(u,v,-7.7f,1.4f,-8.6f,4.6f)-2.1f,rr=segment(u,v,7.7f,1.4f,8.6f,4.6f)-2.1f;
-                    return std::min({a,l,rr});
-                });
+                    return canvas.edge(std::min({a,l,rr})*g);
+                },inkAt(hc));
                 break;
             }
             case 2: case 3:
                 // The selection keys: a slanted wedge thickening to the right.
-                inks(cx,cy,g*0.9f,13,c,[&](float u,float v) {
+                mark(g*0.9f,13,[&](float u,float v) {
                     const std::array<std::array<float,2>,3> w{{{-10,4},{10,-4.5f},{10,0}}};
                     return polygon(u,v,w)-0.3f;
                 });
                 break;
             case 4:
                 // Menu: a small ring over a hook.
-                inks(cx,cy,g,12,c,[&](float u,float v) {
+                mark(g,12,[&](float u,float v) {
                     return std::min(ring(u,v,2.6f,-4.2f,2.4f)-1.f,arc(u,v,-0.6f,2.6f,4.8f,degrees(70),degrees(290))-1.3f);
                 });
                 break;
-            case 5: text("C",cx,cy-6.6f,2.2f,1.2f,c);break;
+            case 5: text("C",cx,cy-6.6f,2.2f,1.2f,c0);break;
             case 6:
                 // Edit: a pencil pointing down to the left.
-                inks(cx,cy,g*0.9f,13,c,[&](float u,float v) {
-                    const float k=0.866f,s=0.5f,pu=-(u*k+v*s),pv=-u*s+v*k;
+                mark(g*0.9f,13,[&](float u,float v) {
+                    const float k=0.866f,sn=0.5f,pu=-(u*k+v*sn),pv=-u*sn+v*k;
                     const std::array<std::array<float,2>,3> tip{{{5,-2.6f},{9.5f,0},{5,2.6f}}};
                     return std::min(std::fabs(box(pu,pv,-8,-2.6f,5,2.6f)),std::fabs(polygon(pu,pv,tip)))-0.75f;
                 });
                 break;
             case 7:
-                inks(cx,cy,g,12,c,[&](float u,float v) {return iconDistance(DeviceControlIcon::music,u,v)-0.7f;});
+                mark(g,12,[&](float u,float v) {return iconDistance(DeviceControlIcon::music,u,v)-0.7f;});
                 break;
             case 8:
                 // Radio: a box with a round speaker and a dial, its aerial up to the left.
-                inks(cx,cy,g*0.95f,13,c,[&](float u,float v) {
-                    const float d=std::fabs(box(u,v,-7.5f,-3,7.5f,6.5f))-0.8f;
-                    return std::min({d,ring(u,v,-3,1.8f,2.4f)-0.8f,box(u,v,1.5f,-0.2f,5,1.2f),
+                mark(g*0.95f,13,[&](float u,float v) {
+                    const float dd=std::fabs(box(u,v,-7.5f,-3,7.5f,6.5f))-0.8f;
+                    return std::min({dd,ring(u,v,-3,1.8f,2.4f)-0.8f,box(u,v,1.5f,-0.2f,5,1.2f),
                                      segment(u,v,-4,-3,1.5f,-9)-0.8f});
                 });
                 break;
             case 13:
                 // The QD's OK key: a tick.
-                inks(cx,cy,g,12,c,[&](float u,float v) {
+                mark(g*1.2f,12,[&](float u,float v) {
                     return std::min(segment(u,v,-5,0,-1.5f,4.5f),segment(u,v,-1.5f,4.5f,6,-6))-1.2f;
                 });
                 break;
             default: {
                 static const char* const letters[12]={"oo","abc","def","ghi","jkl","mno","pqrs","tuv","wxyz","+","",""};
                 const bool game=digit==4 || digit==6;
-                const Rgb dc=game ? (held ? look.game*0.8f : look.game) : c;
+                const Rgb dc=game ? look.game : c0;
                 const char* small=letters[digit];
                 if(look.qd) {
                     text(b.label,cx,cy-(*small ? 13.f : 7.5f),2.5f,1.3f,dc);
                     if(*small)text(small,cx,cy+5,1.3f,0.7f,dc);
                 } else {
-                    const float dw=tg50TextWidth(b.label,2.7f),sw=*small ? tg50TextWidth(small,1.35f)+5 : 0;
+                    const float dw=tg50TextWidth(b.label,2.6f),sw=*small ? tg50TextWidth(small,1.35f)+4 : 0;
                     const float tx=cx-(dw+sw)*0.5f;
-                    text(b.label,tx+dw*0.5f,cy-8.1f,2.7f,1.4f,dc);
-                    if(*small)text(small,tx+dw+5+(sw-5)*0.5f,cy-2.4f,1.35f,0.75f,dc);
-                    // The N-Gage's game keys have a thin ring round their print.
-                    if(game)ink(cx,cy,std::min(r.w,r.h)*0.5f,dc,[&](float u,float v) {
-                        return std::fabs(std::hypot(u*0.8f,v)-std::min(r.w,r.h)*0.4f)-0.5f;
-                    });
+                    text(b.label,tx+dw*0.5f,cy-7.8f,2.6f,1.4f,dc);
+                    if(*small)text(small,tx+dw+4+(sw-4)*0.5f,cy-2.4f,1.35f,0.75f,dc);
+                    // The N-Gage's game keys have a thin orange ring round their print.
+                    if(game)canvas.paint(cx-30,cy-30,cx+30,cy+30,[&](float x,float y) {
+                        return canvas.edge(std::fabs(std::hypot((x-cx)*0.78f,y-cy)-19)-0.5f)*clamp01(-d(x,y)/2);
+                    },inkAt(dc));
                 }
             }
         }
