@@ -4393,6 +4393,13 @@ struct Env final : public A32::UserCallbacks {
             s->runnable = true;
             return s;
         }
+        // A snapshot comes when the block isn't compiled yet, which hangs on background compiles: the fetches walk
+        // without filling the TLB (late StrongARM only), as installs and ahead snapshots do.
+        struct NoFill {
+            ArmCpu *c;
+            explicit NoFill(ArmCpu *c) : c(c) { cpuJitFetchNoFill(c, true); }
+            ~NoFill() { cpuJitFetchNoFill(c, false); }
+        } noFill(cpu);
         auto s = std::make_unique<Snapshot>();
         s->arm920 = arm920;
         s->sharedHigh = sharedHigh;
