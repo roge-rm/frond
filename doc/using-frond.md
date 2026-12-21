@@ -1369,9 +1369,12 @@ The Psion Revo family is the Revo, Revo Plus and 618c. The Psion 5mx family is t
 | Organiser | Flight mode | Flight mode | Flight mode |
 | Input | touch, jog dial, flip keypad | touch, jog dial, flip keypad | touch, jog dial, flip keypad, thumb keyboard |
 | Card | Memory Stick | Memory Stick | Memory Stick and Pro |
-| Infrared beaming and Bluetooth | greyed out | greyed out | greyed out |
+| Infrared beaming | greyed out | greyed out | greyed out |
+| Bluetooth | greyed out | greyed out | greyed out, device discovery is unavailable |
 | Printer, PC Link, phone and mobile data | unavailable | unavailable | unavailable |
 | Camera capture and Java | unavailable | unavailable | unavailable |
+
+Turning on Infrared in the phone’s Control panel fails on all three models in Frond.
 
 ### Device notes
 

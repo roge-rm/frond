@@ -79,7 +79,7 @@ Let me know what works, what doesn't, and what you'd like in #frond [on my disco
 - **Nokia Maemo:** Nokia 770, N800 and N810 Internet Tablets and Nokia N900.
 - **Magic Cap:** Sony Magic Link PIC-2000 and Motorola Envoy.
 
-On the Sony Ericsson phones, infrared beaming and Bluetooth are greyed out. Printing, PC Link, calls, mobile data, camera capture and Java are unavailable. See [Sony Ericsson P-series](doc/using-frond.md#sony-ericsson-p-series).
+Infrared beaming and Bluetooth stay greyed out on the Sony Ericsson phones pending stock contact transfers. Printing, PC Link, calls, mobile data, camera capture and Java are unavailable. See [Sony Ericsson P-series](doc/using-frond.md#sony-ericsson-p-series).
 
 Frond also runs the Apple Newton MessagePad, MessagePad 100 through 2100, eMate 300, Sharp ExpertPad PI-7000, Siemens NotePhone and Motorola Marco.
 
