@@ -84,6 +84,7 @@ class MRouterForward {
         const auto source = Get16(tcp);
         const auto flags = tcp[13];
         packetSource = source;
+        // Track one control stream per PC link.
         if ((flags & 0x12) == 2) {
             const auto sequence = Get32(tcp + 4);
             if (source != peer || sequence != peerSequence) {

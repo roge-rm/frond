@@ -236,7 +236,10 @@ class RitaSoc final : public SoC, private HostInfraredPort, private MemoryStickS
         SoC::Reset();
         if (machine) next->hardware().moveBluetoothFrom(machine->hardware());
         machine = std::move(next);
-        if (pcLink && !machine->connectMRouter(*pcLink, true)) pcLink.reset();
+        if (pcLink) {
+            pcLink->Reset();
+            if (!pcLink->Valid() || !machine->connectMRouter(*pcLink, true)) pcLink.reset();
+        }
         if (infraredHooks.read) Infrared().SetHooks(&infraredHooks);
         penHeld = false;
         jamEnd = keyRelease = 0;
