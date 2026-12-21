@@ -25,14 +25,14 @@ class MachineSettingsTest {
 
     private fun settings(file: File) = MachineSettings.from(SessionMetadata.read(file) { legacy }.optJSONObject("settings"))
 
-    @Test fun pSeriesSettingsLoadWithBeamingOff() {
+    @Test fun pSeriesSettingsKeepSupportedBeaming() {
         val phone = checkNotNull(Device.byId("sonyericsson-p900"))
         val beaming = MachineSettings(infrared = "listen-local:5030", bluetooth = "link:peer")
-        assertEquals(InfraredChoice.OFF, beaming.forDevice(phone).infrared)
+        assertEquals("listen-local:5030", beaming.forDevice(phone).infrared)
         assertEquals(BluetoothChoice.OFF, beaming.forDevice(phone).bluetooth)
         for (mode in listOf(InfraredChoice.PTY, "unix:/data/local/tmp/frond-peer")) {
             assertEquals(mode, InfraredChoice.normaliseInfrared(mode))
-            assertEquals(InfraredChoice.OFF, beaming.copy(infrared = mode).forDevice(phone).infrared)
+            assertEquals(mode, beaming.copy(infrared = mode).forDevice(phone).infrared)
         }
         val legacy = beaming.copy(infrared = InfraredChoice.PRINTER, bluetooth = BluetoothChoice.PHONE).forDevice(phone)
         assertEquals(InfraredChoice.OFF, legacy.infrared)

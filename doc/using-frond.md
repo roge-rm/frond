@@ -393,7 +393,7 @@ Complete the phone's first-run setup and choose **Flight mode** from its Power m
 
 Use **Open flip** or **Close flip** in Frond to change the visible screen and keypad. On the P910i you can use the thumb keyboard with the flip open. Create a Memory Stick in the card panel and use the phone's apps to copy files between C: and external storage.
 
-Infrared is greyed out on the P910i because contact transfers can time out. The P800 and P900 have no infrared or Bluetooth beaming support in Frond.
+For infrared, select an infrared connection in Frond for each phone. Choose **Phone on** from the Power menu, then set **Control panel → Connections → Infrared** to **On**. On the sending phone, open a contact and choose **Contacts → Send as → Infrared**. Bluetooth is greyed out on the P800 and P900.
 
 For Bluetooth on the P910i, choose **Phone on** in the Power menu. In Frond, use **This Frond** for two machines on the same install or use a paired connection between installs. In the phone's **Control panel → Connections → Bluetooth**, turn Bluetooth on and select **Visible to other devices**. Open **Devices** and tap **Add** to look for devices on the same virtual radio. To beam a contact, open it and choose **Contacts → Send as → Bluetooth**, then accept the connection on the receiving phone. After changing the virtual radio, turn Bluetooth off and on again in the phone. See [Connections between Fronds](#connections-between-fronds).
 

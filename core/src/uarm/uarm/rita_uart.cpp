@@ -110,7 +110,10 @@ uint8_t RitaUart::read(unsigned reg) {
 void RitaUart::write(unsigned reg, uint8_t value) {
     if ((lcr & 0x80) && reg < 2) {
         const unsigned shift = 8 * reg;
-        divisor = (divisor & ~(0xffu << shift)) | (uint16_t(value) << shift);
+        const uint16_t updated = (divisor & ~(0xffu << shift)) | (uint16_t(value) << shift);
+        // Restart the character timeout when the receive clock changes.
+        if (restartRxTimeout && updated != divisor && !rx.empty()) lastRx = clocks;
+        divisor = updated;
         return;
     }
     switch (reg) {

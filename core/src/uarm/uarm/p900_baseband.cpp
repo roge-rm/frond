@@ -91,9 +91,10 @@ P900Baseband::Reply P900Baseband::receiveFrameByte(uint8_t value, Protocol proto
     }
     // The stock Power menu sends mode 0, 3 or 4 for Phone on, Power off or Flight mode.
     if (signal == 0x4397 && payloadBytes == 3 && (value == 0 || value == 3 || value == 4)) {
-        if (protocol == Protocol::p910R5b01 && phoneOn != (value == 0)) {
+        if (phoneOn != (value == 0)) {
             phoneOn = value == 0;
-            const uint8_t indication = phoneOn ? 0xdc : 0xdd;
+            const uint8_t phoneOnSignal = protocol == Protocol::p800R1c02 ? 0x14 : 0xdc;
+            const uint8_t indication = phoneOnSignal + !phoneOn;
             if (value != 3)
                 return {{guest, 3, 0, service, 0x4d, 0x4f, 0, 0, 0x82, 2, 0, 0x3a, indication, 0x50, 0}, 15};
         }

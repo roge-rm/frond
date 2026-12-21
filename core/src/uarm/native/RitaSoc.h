@@ -209,8 +209,7 @@ class RitaSoc final : public SoC, private HostInfraredPort, private MemoryStickS
     }
     void Replace(std::unique_ptr<P900Machine> next) {
         SoC::Reset();
-        if (machine && device == deviceTypeSonyEricssonP910)
-            next->hardware().moveBluetoothFrom(machine->hardware());
+        if (machine) next->hardware().moveBluetoothFrom(machine->hardware());
         machine = std::move(next);
         if (infraredHooks.read) Infrared().SetHooks(&infraredHooks);
         penHeld = false;
@@ -220,7 +219,7 @@ class RitaSoc final : public SoC, private HostInfraredPort, private MemoryStickS
         UpdateAudio();
     }
     // Host endpoints keep this port across resets and session loads.
-    HostInfraredPort& Infrared() { return *machine->hardware().infraredPort(); }
+    HostInfraredPort& Infrared() const { return *machine->hardware().infraredPort(); }
     uint64_t Time() override { return Infrared().Time(); }
     bool SetHooks(const SerialHostHooks* hooks) override {
         if (!Infrared().SetHooks(hooks)) return false;
@@ -230,6 +229,7 @@ class RitaSoc final : public SoC, private HostInfraredPort, private MemoryStickS
     bool PowerEnabled() override { return Infrared().PowerEnabled(); }
     bool ReceiveEnabled() override { return Infrared().ReceiveEnabled(); }
     HostUartMode Mode() override { return Infrared().Mode(); }
+    bool PreserveStreamOnModeChange() const override { return Infrared().PreserveStreamOnModeChange(); }
     void Kick() override { Infrared().Kick(); }
     bool HostIoPaused() override { return Infrared().HostIoPaused(); }
     bool Sleeping() override { return Infrared().Sleeping(); }

@@ -125,7 +125,11 @@ struct HostInfrared::Impl {
     static void ModeChanged(void* context) {
         auto& s=*static_cast<Impl*>(context);if (!s.soc || s.Linked() || s.printer) return;
         const auto state=s.soc->Mode();
-        const uint64_t tag=(uint64_t(state.baud)<<16)|state.format;
+        const auto kind=s.soc->PreserveStreamOnModeChange()
+            ? s.link.GetConfig().kind : HostSerial::Kind::off;
+        // Socket bytes carry no baud or format. The receiver clocks queued bytes at its own rate.
+        const bool stream=(kind==HostSerial::Kind::tcp || kind==HostSerial::Kind::unixSocket);
+        const uint64_t tag=stream ? 0 : (uint64_t(state.baud)<<16)|state.format;
         s.link.SetReceiveWindow(s.soc->PowerEnabled() && state.receive,tag);
     }
     static void Replaced(void* context) {

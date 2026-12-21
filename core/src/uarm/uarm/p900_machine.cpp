@@ -307,12 +307,10 @@ bool P900Machine::saveState(std::vector<uint8_t>& out, std::string& why, bool ex
     auto camera = file.begin(cameraSection, 1);
     board.archiveCamera(camera);
     file.end();
-    if (ram == RamSize::mib32) {
-        board.bluetoothAddress();
-        auto bluetoothState = file.begin(bluetoothSection, 2);
-        board.archiveBluetooth(bluetoothState, 2);
-        file.end();
-    }
+    board.bluetoothAddress();
+    auto bluetoothState = file.begin(bluetoothSection, 2);
+    board.archiveBluetooth(bluetoothState, 2);
+    file.end();
     bool cable = board.connectorAttached(), radio = board.bluetoothAttached();
     if (cable || radio) {
         auto links = file.begin(linksSection, 1);
@@ -389,8 +387,8 @@ std::unique_ptr<P900Machine> P900Machine::reopen(std::vector<uint8_t> nor, std::
     if (localController) {
         auto bluetoothState = file.reader(*localController);
         machine->board.archiveBluetooth(bluetoothState, bluetoothVersion);
-        a.Require(ram == RamSize::mib32 && (bluetoothVersion == 1 || bluetoothVersion == 2) && bluetoothState.complete(),
-                  "Rita Bluetooth state");
+        a.Require((bluetoothVersion == 2 || (bluetoothVersion == 1 && ram == RamSize::mib32)) &&
+                      bluetoothState.complete(), "Rita Bluetooth state");
     }
     bool cable = false, radio = false;
     if (const auto* section = file.find(linksSection)) {
@@ -443,7 +441,7 @@ std::unique_ptr<P900Machine> P900Machine::reset(const std::vector<uint8_t>* fact
     machine->originalNor = originalNor;
     machine->originalDisk = originalDisk;
     machine->board.setBattery(board.batterySetting());
-    if (ram == RamSize::mib32) machine->board.setBluetoothAddress(board.bluetoothAddress());
+    machine->board.setBluetoothAddress(board.bluetoothAddress());
     machine->setOfflineSim(offlineSimPresent());
     if (moveStick) {
         const bool inserted = board.memoryStickInserted();

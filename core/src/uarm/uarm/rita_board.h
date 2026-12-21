@@ -113,16 +113,15 @@ class RitaBoard : private HostInfraredPort {
     bool PowerEnabled() override;
     bool ReceiveEnabled() override;
     HostUartMode Mode() override;
+    bool PreserveStreamOnModeChange() const override { return true; }
     void Kick() override;
     bool HostIoPaused() override { return false; }
     bool Sleeping() override { return hostSleeping && *hostSleeping; }
     bool KeyboardAttached() override { return false; }
-    unsigned infraredUart() const { return p910Model ? 5 : 4; }
-    uint32_t infraredClock() const { return 1u << (17 + infraredUart()); }
+    static constexpr unsigned infraredUart() { return 5; }
+    static constexpr uint32_t infraredClock() { return 1u << 22; }
     void infraredModeChanged();
     void fillInfraredInput();
-    unsigned bluetoothUart() const;
-    uint32_t bluetoothPowerPin() const;
     bool bluetoothPowered() const;
     bool completeBluetoothCommand();
     void bluetoothHostLost();

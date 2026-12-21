@@ -71,6 +71,7 @@ class HostInfraredPort {
     virtual bool PowerEnabled() = 0;
     virtual bool ReceiveEnabled() = 0;
     virtual HostUartMode Mode() = 0;
+    virtual bool PreserveStreamOnModeChange() const { return false; }
     virtual void Kick() = 0;
     // Host I/O held off (a USB host replacing the board, for one).
     virtual bool HostIoPaused() = 0;
