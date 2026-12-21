@@ -426,7 +426,8 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
                 const bool sibo = deviceTypeIsSibo5(soc->GetDeviceType());
                 const bool h4350 = soc->GetDeviceType() == deviceTypeH4350;
                 const auto* profile = deviceProfile5(soc->GetDeviceType());
-                if (profile && profile->board == DeviceBoard5::rita && event.key.keysym.scancode == SDL_SCANCODE_F11) {
+                if (!shortcutSink && profile && profile->board == DeviceBoard5::rita &&
+                    event.key.keysym.scancode == SDL_SCANCODE_F11) {
                     if (!event.key.repeat) {
                         ReleasePointer();
                         soc->KeyDown(keyIdLid);

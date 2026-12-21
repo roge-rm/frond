@@ -150,7 +150,7 @@ inline QString lowLatencyOption(frondFirmware::Device device, const QString& ses
 // Whether the machine's firmware takes the Power button: the de-NVFS E2 image doesn't, and the core
 // drops the key. A saved machine is told by the NOR it holds, a new one by the NOR file's layout.
 inline bool powerButtonSupported(frondFirmware::Device device, const QString& session, const QString& nor) {
-    if (int(device) == deviceTypeNewtonMp2000 || int(device) == deviceTypeNewtonMp2100) return false;
+    if (frondFirmware::isRita(device) || int(device) == deviceTypeNewtonMp2000 || int(device) == deviceTypeNewtonMp2100) return false;
     bool hasVariant = false;
     for (const auto& variant : deviceFirmwareVariants5) hasVariant = hasVariant || (int(variant.deviceType) == int(device) && variant.disableSleep);
     if (!hasVariant) return true;

@@ -135,7 +135,7 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
     connect(device, &QComboBox::currentIndexChanged, this, showChoice);
     showChoice();
     form->addRow(tr("Device"), deviceButton);
-    const auto images = tr("Firmware images (*.bin *.rom *.img *.zip *.exe *.prc *.nbf *.nb0 *.DBK *.dbk *.raw);;All files (*)");
+    const auto images = tr("Firmware images (*.bin *.rom *.img *.zip *.exe *.prc *.nbf *.nb0 *.DBK *.dbk *.raw *.pd1 *.pd2 *.pd3);;All files (*)");
     auto field = [&](const QString& label, const QString& key, QLabel** labelWidget, const QString& filter) {
         auto* row = new QHBoxLayout;
         auto* edit = new QLineEdit(this);
@@ -157,6 +157,8 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
     connect(nor, &QLineEdit::textChanged, this, showChoice);
     showChoice();
     nand = field(tr("NAND image (optional)"), "nand", &nandLabel, images);
+    ritaLanguage = field(tr("Language pack"), "ritaLanguage", &ritaLanguageLabel, images);
+    ritaDrive = field(tr("C: drive image"), "ritaDrive", &ritaDriveLabel, images);
     treoChoice = new QComboBox(this);
     treoChoice->setObjectName("treoFirmwareChoice");
     form->addRow(tr("Firmware variant"), treoChoice);
@@ -236,6 +238,9 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
         const auto value = selectedVariant.isEmpty() ? frondFirmware::treoSelected(this->root) : selectedVariant;
         treoChoice->setCurrentIndex(std::max(0, treoChoice->findData(value)));
         form->setRowVisible(treoChoice, !variants.isEmpty());
+        const bool rita = frondFirmware::isRita(selected);
+        form->setRowVisible(ritaLanguageLabel, rita);
+        form->setRowVisible(ritaDriveLabel, rita);
         const bool zaurus = frondFirmware::isZaurus(selected);
         const bool psionPro = frondFirmware::isPsionPro(selected);
         const bool netBook = frondFirmware::isNetBook(selected);
@@ -265,6 +270,7 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
         norLabel->setText(zaurus ? (c3000 && create ? tr("CS0 font source (optional)")
                                     : c3000 ? tr("CS0 boot PROM (optional)") : tr("CS0 dump (optional)"))
                                  : mde ? tr("Image file")
+                                 : rita ? tr("Core image")
                                  : ipaq210 ? tr("Firmware image (HPImage.bin)")
                                  : x51v ? tr("Firmware image (.nb0 or ZIP)")
                                  : clieHhe ? tr("Split ROM ZIP")
@@ -304,8 +310,8 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
             psionBootLabel->setText(netBook ? tr("OS image (OS.IMG or ZIP)") :
                                    psionBootUsesCard() ? tr("CompactFlash boot card image") : tr("OS image (SYS$ROM.BIN)"));
             QString storedImage;
-            if ((psionPro || netBook || ipaq210 || clieHhe) && frondFirmware::ready(this->root, selected))
-                storedImage = clieHhe ? tr("Use imported split ROM") : ipaq210 ? tr("Use imported HPImage.bin") : tr("Use imported bootloader");
+            if ((psionPro || netBook || ipaq210 || clieHhe || rita) && frondFirmware::ready(this->root, selected))
+                storedImage = rita ? tr("Use imported firmware") : clieHhe ? tr("Use imported split ROM") : ipaq210 ? tr("Use imported HPImage.bin") : tr("Use imported bootloader");
             nor->setPlaceholderText(storedImage);
         }
         if (cfMode) {
@@ -506,6 +512,20 @@ QString FirmwareDialog::importImages() {
         return error;
     }
     const auto detected = chosen == Device::automatic ? frondFirmware::detectPicked(nor->text()) : chosen;
+    const bool rita = frondFirmware::isRita(detected);
+    const QStringList ritaFiles{nor->text(), ritaLanguage->text(), ritaDrive->text()};
+    if (rita) {
+        const bool installed = frondFirmware::ready(root, detected);
+        if (installed && ritaFiles == QStringList{QString(), QString(), QString()}) {
+            stored = detected;
+            return {};
+        }
+        if (installed && !confirmVerb(this, tr("Replace firmware"),
+                                      tr("Replace the stored %1 firmware set?").arg(frondFirmware::deviceName(detected)),
+                                      tr("Replace")))
+            return frondSessions::cancelledText();
+        chosen = detected;
+    }
     if (frondFirmware::isMde(detected) && nor->text().isEmpty() && mdeChoice->currentIndex() >= 0) {
         stored = detected;
         return {};
@@ -538,7 +558,7 @@ QString FirmwareDialog::importImages() {
     // Zodiac's update is compared by the ROM it holds.
     QTemporaryDir compareScratch;
     const auto compareNor = (!nor->text().isEmpty() && (frondFirmware::isZodiac(detected) || frondFirmware::isTungstenSlider(detected))) ? frondFirmware::norFile(nor->text(), detected, compareScratch) : nor->text();
-    if (!nor->text().isEmpty() && !compareNor.isEmpty() && !frondFirmware::isZaurus(chosen) && detected != Device::automatic &&
+    if (!rita && !nor->text().isEmpty() && !compareNor.isEmpty() && !frondFirmware::isZaurus(chosen) && detected != Device::automatic &&
         !frondFirmware::isMde(detected) && !frondFirmware::isTreo(detected) &&
         frondFirmware::ready(root, detected) && !sameContents(compareNor, frondFirmware::storedPrimaryFirmware(root, detected))) {
         // A file that isn't for the chosen device gets its error before the replace question.
@@ -562,7 +582,8 @@ QString FirmwareDialog::importImages() {
         importing = true;
         setEnabled(false);
         std::unique_ptr<QThread> worker(QThread::create([&] {
-            error = frondFirmware::importImages(root, chosen, norPath, nandPath, &chosen, any, &unsupported);
+            if (rita) error = frondFirmware::importRitaSet(root, chosen, ritaFiles, any, unsupported);
+            else error = frondFirmware::importImages(root, chosen, norPath, nandPath, &chosen, any, &unsupported);
         }));
         QProgressDialog progress(tr("Copying the firmware…"), QString(), 0, 0, this);
         progress.setWindowModality(Qt::WindowModal);
@@ -1888,8 +1909,7 @@ void MachineSettings::setDevice(Device device) {
                 ? -1 : infrared->findData(mode);
             infrared->setCurrentIndex(at >= 0 ? at : infrared->findData("off"));
         }
-        frondLink::setInfraredPrinterChoice(infrared, !deviceTypeIsNewton5(int(device)) ||
-            deviceProfileInfraredPrinter5(frondFirmware::profile(device)));
+        frondLink::setInfraredPrinterChoice(infrared, frondFirmware::infraredPrinter(device));
     }
     {
         const QSignalBlocker blocked(serial);

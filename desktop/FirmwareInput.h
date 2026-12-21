@@ -214,7 +214,13 @@ inline bool isPsionPro(Device device) { return int(device) == deviceTypePsion5mx
 inline bool isNetBook(Device device) { return int(device) == deviceTypePsionNetBook; }
 inline bool isNetPad(Device device) { return int(device) == deviceTypePsionNetPad; }
 inline bool psionBootSetup(Device device) { return isPsionPro(device) || isNetBook(device); }
-inline bool pickerOffers(int type) { return deviceProfileSupportsDesktop5(type); }
+inline bool isRita(Device device) {
+    const auto* profile = deviceProfile5(int(device));
+    return profile && profile->board == DeviceBoard5::rita;
+}
+inline bool pickerOffers(int type) {
+    return deviceProfileSupportsDesktop5(type) || isRita(Device(type));
+}
 inline const auto devices = [] {
     std::vector<Device> result;
     for (const auto& p : deviceProfiles5)
@@ -277,11 +283,19 @@ inline bool gdbServer(Device device) {
 
 // Which settings a device supports, from the device table.
 using Capabilities = DeviceCapabilities5;
-inline Capabilities capabilities(Device device) { return profile(device).capabilities; }
+inline Capabilities capabilities(Device device) {
+    auto caps = profile(device).capabilities;
+    if (isRita(device)) caps.infrared = caps.bluetooth = caps.sound = true;
+    return caps;
+}
 // The peripheral rows: a part the device has (shown) and one Frond runs (usable). A part it has that Frond
 // doesn't run yet is greyed with hardwareReason().
 inline bool has(Device device, DeviceHardware5 part) { return deviceProfileHas5(profile(device), part); }
-inline bool runs(Device device, DeviceHardware5 part) { return deviceProfileRuns5(profile(device), part); }
+inline bool runs(Device device, DeviceHardware5 part) {
+    if (isRita(device) && (part == DeviceHardware5::infrared || part == DeviceHardware5::bluetooth ||
+                           part == DeviceHardware5::speaker || part == DeviceHardware5::battery)) return true;
+    return deviceProfileRuns5(profile(device), part);
+}
 // The Network modes a device offers, as the core's network-mode names: none when it has no emulated network,
 // Disabled and Virtual Wi-Fi when it is Wi-Fi only (the Palm modes do nothing there), else all of them.
 inline QStringList networkModes(Device device) {
@@ -350,6 +364,9 @@ inline bool psionCaseSwitch(Device device) { return deviceTypeIsPsionEpoc5(int(d
 inline bool caseFitsWindow(Device device) { return isSibo(device) || (isPsion(device) && hasCompactFlash(device)); }
 inline bool psionLink(Device device) { return deviceTypeIsPsionEpoc5(int(device)) && capabilities(device).serial; }
 // Frond Printer on the serial port: the Psions and the HP 360LX's COM1.
+inline bool infraredPrinter(Device device) {
+    return !isRita(device) && (!deviceTypeIsNewton5(int(device)) || deviceProfileInfraredPrinter5(profile(device)));
+}
 inline bool serialPrinter(Device device) { return psionLink(device) || ((isSibo(device) || isHp360lx(device)) && capabilities(device).serial); }
 inline bool headphonesSupported(Device device) {
     return int(device) == deviceTypeEmate300 || isH4350(device) || isIpaq210(device) || isZaurus(device) || isClieHhe(device) || isMaemo(device) ||
@@ -376,7 +393,7 @@ inline bool usbNetwork(Device device) {
 }
 // These cores start on Fast and need an explicit Exact override.
 inline bool coreDefaultsFast(Device device) {
-    return isZaurus(device) || device == Device::zire31 || nandBootDevice(device) || deviceTypeIsPsionEpoc5(int(device)) ||
+    return isRita(device) || isZaurus(device) || device == Device::zire31 || nandBootDevice(device) || deviceTypeIsPsionEpoc5(int(device)) ||
            deviceTypeIsPsion5mxFamily5(int(device)) || int(device) == deviceTypeTreo650 || isMde(device) || isH4350(device) || isIpaq210(device) || device == aximX51vDevice || isTungstenSlider(device) || isClieHhe(device) || isNokiaN8x0(device);
 }
 // A 68k device has no JIT to pick and the HP 360LX and Jornadas always run Exact.
@@ -710,6 +727,12 @@ inline Device detectDevice(const QString& norPath) {
             magiccap.status == magiccapImage::Status::otherFirmware)
             return static_cast<Device>(magiccap.device);
         return Device::automatic;
+    }
+    switch (p900Image::DetectCore(norPath.toStdU16String())) {
+        case p900Image::Model::p800: return Device(deviceTypeSonyEricssonP800);
+        case p900Image::Model::p900: return Device(deviceTypeSonyEricssonP900);
+        case p900Image::Model::p910: return Device(deviceTypeSonyEricssonP910);
+        case p900Image::Model::unknown: break;
     }
     if (nokiaN900Nand(nor)) return static_cast<Device>(deviceTypeNokiaN900);
     if (const auto n8x0 = nokiaN8x0Nand(nor); n8x0 != Device::automatic) return n8x0;

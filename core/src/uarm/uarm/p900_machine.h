@@ -42,7 +42,8 @@ class P900Machine {
                                              size_t size, std::string& why,
                                              RamSize ram = RamSize::mib16);
     // A soft reboot retains C: and NOR changes. Master reset supplies the original C: image.
-    std::unique_ptr<P900Machine> reset(const std::vector<uint8_t>* factoryDisk = nullptr) const;
+    std::unique_ptr<P900Machine> reset(const std::vector<uint8_t>* factoryDisk = nullptr,
+                                       std::string* error = nullptr) const;
     uint32_t run(uint32_t limit, uint32_t stopPc);
     std::string ramDigest() const;
     // The caller owns the network and keeps it alive until the cable is disconnected.

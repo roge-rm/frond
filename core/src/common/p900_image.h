@@ -15,6 +15,10 @@ inline constexpr size_t p800CoreNorBytes = 16u << 20;
 inline constexpr size_t p800DriveNorBytes = 32u << 20;
 inline constexpr size_t p800RolfOffset = 12u << 20;
 
+enum class Model { unknown, p800, p900, p910 };
+
+Model DetectCore(const std::filesystem::path& path);
+
 enum class Status {
     unrelated, invalidCore, wrongModel, otherFirmware, missingRolf, invalidRolf,
     missingCDrive, invalidCDrive, accessoryFirmware, accepted

@@ -271,6 +271,24 @@ const char* Error(Status status) {
     return "";
 }
 
+Model DetectCore(const std::filesystem::path& path) {
+    std::ifstream file(path, std::ios::binary | std::ios::ate);
+    const auto length = static_cast<std::streamoff>(file.tellg());
+    if (length != coreBytes && length != legacyBytes && length != p800CoreBytes && length != p910CoreBytes)
+        return Model::unknown;
+    char bytes[0xa4];
+    if (!file.seekg(0).read(bytes, sizeof(bytes))) return Model::unknown;
+    const auto header = length == p910CoreBytes ? std::string_view(bytes + 8, sizeof(bytes) - 8)
+                                               : corePayload({bytes, sizeof(bytes)});
+    if (read32(header, 0x80) != 0x100 || read32(header, 0x8c) != romBase) return Model::unknown;
+    std::string input(length, '\0');
+    if (!file.seekg(0).read(input.data(), length)) return Model::unknown;
+    if (validP800Core(input)) return Model::p800;
+    if (validP910Core(input)) return Model::p910;
+    if (InspectCore(input, true) == Status::accepted) return Model::p900;
+    return Model::unknown;
+}
+
 const char* StagedImportError(const std::filesystem::path& path) {
     std::ifstream file(path, std::ios::binary | std::ios::ate);
     const auto length = static_cast<std::streamoff>(file.tellg());

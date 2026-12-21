@@ -181,7 +181,7 @@ class DesktopControl {
     }
 
     void bluetoothChanged(commands::Context& ctx) {
-        if(!capabilities(ctx).bluetooth)return;
+        if (!capabilities(ctx).bluetooth && !dynamic_cast<RitaSoc*>(ctx.soc)) return;
         const auto state=ctx.soc->BluetoothState();
         if(state==lastBluetooth || (state=="off" && lastBluetooth.empty()))return;
         lastBluetooth=state;event("bluetooth",state);
@@ -2676,6 +2676,13 @@ class DesktopControl {
             const auto state = SoundState(ctx);
             std::cout << "sound: " << state << std::endl;
             return {true, "sound", state};
+        }
+        if (command == "reset" || command == "hard-reset") {
+            if (auto* rita = dynamic_cast<RitaSoc*>(ctx.soc)) {
+                std::string error;
+                if (!rita->Restart(command == "hard-reset", error)) return {false, "reset", error};
+                return {true, "done", "Done."};
+            }
         }
         if (command == "reset") {
             GuestDatabaseOps::SettleBeforeReset(*ctx.soc);

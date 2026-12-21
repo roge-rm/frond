@@ -167,7 +167,75 @@ inline QString mdeImageLabel(const QString& root, const QString& id) {
     return deviceEmulator::IsOtherImageId(id.toStdString()) ? mdeOtherImageInfo(root, id).label : QString();
 }
 
+inline QString ritaSetFolder(const QString& root, Device device) {
+    QFile selection(folder(root, device) + "/active-set");
+    if (!selection.open(QIODevice::ReadOnly)) return {};
+    const auto name = QString::fromLatin1(selection.read(32));
+    if (!name.startsWith("set-") || name.size() != 10 || QFileInfo(name).fileName() != name) return {};
+    return folder(root, device) + '/' + name;
+}
+
+inline QStringList ritaSet(const QString& root, Device device) {
+    const auto path = ritaSetFolder(root, device);
+    if (path.isEmpty()) return {};
+    const QStringList files{path + "/core.bin", path + "/language.bin", path + "/c-drive.bin"};
+    for (const auto& file : files)
+        if (!QFileInfo(file).isFile()) return {};
+    return files;
+}
+
+inline QString importRitaSet(const QString& root, Device device, const QStringList& files, bool any,
+                             bool& unsupported) {
+    QList<QByteArray> images;
+    for (const auto& path : files) {
+        QFile file(path);
+        if (path.isEmpty()) {
+            images.append(QByteArray{});
+            continue;
+        }
+        if (!file.open(QIODevice::ReadOnly) || file.size() <= 0 || file.size() > qint64(p900Image::norBytes))
+            return QStringLiteral("Couldn't read %1.").arg(path);
+        images.append(file.readAll());
+        if (images.last().size() != file.size()) return QStringLiteral("Couldn't read %1.").arg(path);
+    }
+    if (images.size() != 3) return QStringLiteral("Choose the core, language pack and C: drive image.");
+    p900Image::Firmware firmware;
+    const bool p800 = int(device) == deviceTypeSonyEricssonP800;
+    const bool p910 = int(device) == deviceTypeSonyEricssonP910;
+    const auto bytes = [&](int i) { return std::string_view(images[i].constData(), images[i].size()); };
+    const auto status = p800 ? p900Image::ImportP800(bytes(0), bytes(1), bytes(2), firmware)
+                      : p910 ? p900Image::ImportP910(bytes(0), bytes(1), bytes(2), firmware)
+                             : p900Image::Import(bytes(0), bytes(1), bytes(2), any, firmware);
+    if (status != p900Image::Status::accepted)
+        return QString::fromUtf8(p800 ? p900Image::ErrorP800(status)
+                                : p910 ? p900Image::ErrorP910(status) : p900Image::Error(status));
+
+    unsupported = !p800 && !p910 && p900Image::InspectCore(bytes(0)) == p900Image::Status::otherFirmware;
+    const auto target = folder(root, device);
+    const auto error = QStringLiteral("Couldn't save the firmware set.");
+    if (!QDir().mkpath(target)) return error;
+    QTemporaryDir set(target + "/set-XXXXXX");
+    if (!set.isValid()) return error;
+    const QStringList names{"core.bin", "language.bin", "c-drive.bin"};
+    for (int i = 0; i < names.size(); ++i) {
+        QFile output(set.filePath(names[i]));
+        if (!output.open(QIODevice::WriteOnly) || output.write(images[i]) != images[i].size() || !output.flush())
+            return error;
+    }
+    if (unsupported) {
+        QFile marker(set.filePath("any-firmware"));
+        if (!marker.open(QIODevice::WriteOnly)) return error;
+    }
+    QSaveFile selection(target + "/active-set");
+    const auto name = QFileInfo(set.path()).fileName().toLatin1();
+    if (!selection.open(QIODevice::WriteOnly) || selection.write(name) != name.size() || !selection.commit())
+        return error;
+    set.setAutoRemove(false);
+    return {};
+}
+
 inline QString storedPrimaryFirmware(const QString& root, Device device) {
+    if (isRita(device)) return ritaSet(root, device).value(0);
     if (isTreo(device)) return storedTreoPair(root).first;
     if (isMde(device)) return mdeImagePath(root, mdeImages(root).value(0));
     if (isIpaq210(device)) return folder(root, device) + '/' + QLatin1String(ipaq210Update.name);
@@ -178,6 +246,10 @@ inline QString storedPrimaryFirmware(const QString& root, Device device) {
 // launches then pass --any-firmware, and it keeps opening with the setting off.
 inline QString anyFirmwareMarker(const QString& root, Device device) { return folder(root, device) + "/any-firmware"; }
 inline bool storedAnyFirmware(const QString& root, Device device) {
+    if (isRita(device)) {
+        const auto set = ritaSetFolder(root, device);
+        return !set.isEmpty() && QFileInfo(set + "/any-firmware").isFile();
+    }
     if (isTreo(device)) return treoSelected(root) == "other";
     return QFileInfo(anyFirmwareMarker(root, device)).isFile();
 }
@@ -268,6 +340,7 @@ inline Device detectPicked(const QString& path) {
 // The stored images pass the same checks as an import.
 inline bool ready(const QString& root, Device device) {
     if (device == Device::automatic) return false;
+    if (isRita(device)) return !ritaSet(root, device).isEmpty();
     if (isTreo(device)) return treoVariantInstalled(root, treoSelected(root));
     if (isMde(device)) return !mdeImages(root).isEmpty();
     const bool any = storedAnyFirmware(root, device);

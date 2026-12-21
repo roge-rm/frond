@@ -769,6 +769,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         if (command == "zaurus-hardware" && ok) showZaurusHardware(message);
         if (command == "psion-case" && ok) showPsionCase(message);
         if (command == "treo-lid" && ok) showTreoLid(message);
+        if (command == "rita-flip" && ok) showRitaFlip(message);
         if (command == "ipaq-battery-door" && ok) {
             h4350BatteryDoorState = message;
             if (batteryKnown) batteryTimer->start(60000);
@@ -1674,6 +1675,11 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     displayGrid->addWidget(psionCaseButton, 15, 0, 1, 3);
     treoLidButton = button(tr("Open lid"), "treoLid");
     displayGrid->addWidget(treoLidButton, 16, 0, 1, 3);
+    ritaFlipButton = button(tr("Flip"), "ritaFlip");
+    displayGrid->addWidget(ritaFlipButton, 18, 0, 1, 3);
+    connect(ritaFlipButton, &QPushButton::clicked, this, [this] {
+        send("rita-flip", ritaFlip == "open" ? "closed" : "open");
+    });
     swivelButton = button(tr("Swivel screen"), "redwoodSwivel");
     displayGrid->addWidget(swivelButton, 17, 0, 1, 3);
     connect(swivelButton, &QPushButton::clicked, this, [this] { send("swivel", "toggle"); });
@@ -1886,6 +1892,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         if (const auto what = runningRules::shortcutFor(name); what && !QApplication::activeModalWidget()) runShortcut(*what);
     });
     connect(&client, &DesktopClient::treoLidState, this, &MainWindow::showTreoLid);
+    connect(&client, &DesktopClient::ritaFlipState, this, &MainWindow::showRitaFlip);
     connect(&client, &DesktopClient::newtonCardState, this, &MainWindow::showNewtonCards);
     connect(&client, &DesktopClient::sliderState, this, [this](bool open) {
         if (!frondFirmware::isTungstenSlider(currentDevice()) || runningPreferences.showKeyboard == open) return;
@@ -2305,6 +2312,12 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         if (command == "psion-case") {
             if (ok) showPsionCase(message);
             else failure(message);
+            return;
+        }
+        if (command == "rita-flip") {
+            if (ok) showRitaFlip(message);
+            else if (!stopping) failure(message);
+            if (stopping) save();
             return;
         }
         if (command == "treo-lid") {
@@ -3213,8 +3226,7 @@ void MainWindow::refresh() {
         frondLink::setPhoneChoice(irda, caps.irPhone, frondFirmware::irPhoneUnchecked(currentDevice()),
                                  frondFirmware::irPcLink(currentDevice()));
         if (const int at = irda->findData(mode); at >= 0) irda->setCurrentIndex(at);
-        frondLink::setInfraredPrinterChoice(irda, !deviceTypeIsNewton5(int(currentDevice())) ||
-            deviceProfileInfraredPrinter5(frondFirmware::profile(currentDevice())));
+        frondLink::setInfraredPrinterChoice(irda, frondFirmware::infraredPrinter(currentDevice()));
     }
     {
         const QSignalBlocker blocked(serial);
@@ -3301,7 +3313,10 @@ void MainWindow::refresh() {
     hotSyncButton->setEnabled(enabled && !(cradleSetting == "detached"));
     controllerGroup->setVisible(runningRules::traitsFor(currentDevice()).controls);
     shown(frondFirmware::psionCaseSwitch(currentDevice()), {psionCaseButton});
-    shown(frondFirmware::has(currentDevice(), DeviceHardware5::lid), {treoLidButton});
+    const bool rita = frondFirmware::isRita(currentDevice());
+    shown(rita, {ritaFlipButton});
+    ritaFlipButton->setEnabled(enabled && !ritaFlip.isEmpty());
+    shown(!rita && frondFirmware::has(currentDevice(), DeviceHardware5::lid), {treoLidButton});
     treoLidButton->setEnabled(enabled && !treoLid.isEmpty());
     shown(deviceTypeIsClieRedwood5(int(currentDevice())), {swivelButton});
     swivelButton->setEnabled(enabled);
@@ -3617,25 +3632,27 @@ void MainWindow::refresh() {
     hardResetButton->setEnabled(runningRules::hardResetEnabled(enabled, traits));
     hardResetButton->setToolTip(traits.hardReset ? QString() : frondFirmware::hardwareReason());
     const bool cfOnly = frondFirmware::hasCompactFlash(currentDevice()) && !supported;
-    const bool pendingSd = frondFirmware::isTungstenSlider(currentDevice()) && !supported;
-    storageHeading->setVisible((!cfOnly && supported) || pendingSd);
+    const bool pendingStorage = (rita || frondFirmware::isTungstenSlider(currentDevice())) && !supported;
+    storageHeading->setVisible((!cfOnly && supported) || pendingStorage);
     storageHeading->setEnabled(supported);
     sdStatus->setEnabled(supported);
     const bool known = sdKnown && running && supported;
     palmWifiCard->setVisible(known && (palmWifiAvailable || palmWifiInserted));
     palmWifiCard->setEnabled(enabled && !cardInserted);
     palmWifiCard->setText(palmWifiInserted ? tr("Eject Palm Wi-Fi Card") : tr("Insert Palm Wi-Fi Card"));
-    sdStatus->setToolTip(pendingSd ? frondFirmware::hardwareReason() : QString());
-    sdStatus->setText(pendingSd ? tr("SD card") : !known ? tr("Not known") : !cardPresent ? tr("No card") : cardInserted ? tr("Inserted") : tr("Ejected"));
+    const auto storageReason = rita ? tr("Memory Stick attachment is unavailable.") : frondFirmware::hardwareReason();
+    storageHeading->setToolTip(pendingStorage ? storageReason : QString());
+    sdStatus->setToolTip(pendingStorage ? storageReason : QString());
+    sdStatus->setText(pendingStorage ? (memoryStick ? tr("Memory Stick") : tr("SD card")) : !known ? tr("Not known") : !cardPresent ? tr("No card") : cardInserted ? tr("Inserted") : tr("Ejected"));
     // The picker button already says "No card" or the card's name, and Eject shows it's in.
-    sdStatus->setVisible(pendingSd || (!cfOnly && supported && (!known || (cardPresent && !cardInserted))));
+    sdStatus->setVisible(pendingStorage || (!cfOnly && supported && (!known || (cardPresent && !cardInserted))));
     sdReinsert->setVisible(known && cardPresent && !cardInserted);
     sdExchange->setVisible(known && cardPresent && (!zaurus || !cardInserted));
     sdEject->setVisible(known && cardInserted);
     sdExport->setVisible(known && cardPresent && !cardInserted);
     const bool zodiac = frondFirmware::isZodiac(runningDevice);
     const bool sdWriteProtection = deviceProfileSdWriteProtection5(int(runningDevice));
-    sdRetry->setVisible(!pendingSd && (!known || ((memoryStick || sdWriteProtection) && cardPresent && !protectionKnown)));
+    sdRetry->setVisible(!pendingStorage && (!known || ((memoryStick || sdWriteProtection) && cardPresent && !protectionKnown)));
     cardPick->setVisible(known && (!pcCard || (!cardInserted && pcSlotFree)));
     const auto pickedName = known ? runningCardName() : QString();
     cardPick->setText(pickedName.isEmpty() || pickedName == tr("No card") ? tr("Insert card…") : pickedName);
@@ -4142,6 +4159,7 @@ void MainWindow::applyBattery() {
 }
 void MainWindow::batteryTick() {
     if (!client.running() || stopping) return;
+    if (frondFirmware::isRita(runningDevice) && ritaFlip.isEmpty() && client.requestBackground("rita-flip")) return;
     if (frondFirmware::isH4350(runningDevice) && h4350BatteryDoorState.isEmpty())
         client.requestBackground("ipaq-battery-door");
     else if (!batteryKnown) client.requestBackground("battery-state");
@@ -5259,11 +5277,15 @@ void MainWindow::startSession(const frondSessions::Info& info) {
         if (!frondFirmware::isTreo(device) && frondFirmware::storedAnyFirmware(firmwareRoot(), device)) arguments << "--any-firmware";
     } else if (!frondFirmware::isZaurus(device)) {
         if (!ensureFirmware(device)) return;
+        const auto ritaFiles = frondFirmware::isRita(device) ? frondFirmware::ritaSet(firmwareRoot(), device) : QStringList{};
         const auto [primary, nand] = frondFirmware::isTreo(device) ? frondFirmware::storedTreoPair(firmwareRoot()) :
             qMakePair(frondFirmware::storedPrimaryFirmware(firmwareRoot(), device), frondFirmware::storedNand(firmwareRoot(), device));
-        arguments << "--device" << frondFirmware::deviceId(device) << primary;
+        arguments << "--device" << frondFirmware::deviceId(device) << (ritaFiles.isEmpty() ? primary : ritaFiles[0]);
+        if (!ritaFiles.isEmpty()) arguments << "--p900-rolf" << ritaFiles[1] << "--p900-cdrive" << ritaFiles[2];
         if (!nand.isEmpty()) arguments << "--nand" << nand;
-        if (frondFirmware::storedAnyFirmware(firmwareRoot(), device)) arguments << "--any-firmware";
+        const bool anyFirmware = ritaFiles.isEmpty() ? frondFirmware::storedAnyFirmware(firmwareRoot(), device)
+            : QFileInfo(QFileInfo(ritaFiles[0]).absolutePath() + "/any-firmware").isFile();
+        if (anyFirmware) arguments << "--any-firmware";
         if (frondFirmware::isSibo(device)) {
             frondSessions::Preferences prefs;
             frondSessions::readPreferences(info.path, &prefs);
@@ -5347,6 +5369,8 @@ void MainWindow::launch(const QString& target, QStringList arguments, frondFirmw
     zaurusLid->setCurrentIndex(-1);
     psionCase.clear();
     treoLid.clear();
+    ritaFlip.clear();
+    ritaFlipButton->setText(tr("Flip"));
     zaurusRemoteRelease->stop();
     zaurusRemoteState.clear();
     zaurusUpdateState.clear();
@@ -5421,8 +5445,7 @@ void MainWindow::launch(const QString& target, QStringList arguments, frondFirmw
     // Calls to the HotSync number go to the machine's Sync Manager profile, or to a PTY without one.
     if (caps.modem && frondFirmware::runs68k(startDevice)) arguments << "--modem-sync" << modemSyncArgument();
     if (frondFirmware::runs(startDevice, DeviceHardware5::usb) && usbArgument() != "off") arguments << "--usb" << usbArgument();
-    frondLink::setInfraredPrinterChoice(irda, !deviceTypeIsNewton5(int(startDevice)) ||
-        deviceProfileInfraredPrinter5(frondFirmware::profile(startDevice)));
+    frondLink::setInfraredPrinterChoice(irda, frondFirmware::infraredPrinter(startDevice));
     if (caps.infrared && irdaArgument() != "off") arguments << "--irda" << irdaArgument();
     // This Frond and connections start off: the hub listens first, then bluetooth-mode points the core at it.
     bluetoothCore = caps.bluetooth && !bluetoothViaHub() ? bluetoothArgument() : QStringLiteral("off");
@@ -5472,7 +5495,7 @@ void MainWindow::launch(const QString& target, QStringList arguments, frondFirmw
     resolvedScale = sizeQuartersFor(runningPreferences, startDevice);
     arguments << "--window-scale" << QString::number(std::min(8.0, resolvedScale / (lowRes ? 2.0 : 4.0) * ratio));
     // The Palm's window follows Frond's window when it is embedded.
-    embedWanted = runningRules::embedPossible(QGuiApplication::platformName(), qEnvironmentVariableIsSet("FROND_TRY_EMBED"));
+    embedWanted = !frondFirmware::isRita(startDevice) && runningRules::embedPossible(QGuiApplication::platformName(), qEnvironmentVariableIsSet("FROND_TRY_EMBED"));
     embedTried = embedded = false;
     // fit, so the Palm takes the window's size at the quarter steps too; whole would floor 1.25x to 1x.
     const bool caseFits = frondFirmware::caseFitsWindow(startDevice);
@@ -7266,6 +7289,13 @@ bool MainWindow::event(QEvent* event) {
     if (event->type() == QEvent::ScreenChangeInternal) danaView.setDensity(devicePixelRatioF());
     return QMainWindow::event(event);
 }
+void MainWindow::showRitaFlip(const QString& state) {
+    if (state != "open" && state != "closed") return;
+    ritaFlip = state;
+    ritaFlipButton->setText(state == "open" ? tr("Close flip") : tr("Open flip"));
+    refresh();
+}
+
 void MainWindow::showTreoLid(const QString& state) {
     if (state != "open" && state != "closed") return;
     treoLid = state;
@@ -7325,7 +7355,8 @@ void MainWindow::closeEvent(QCloseEvent* event) {
 }
 
 bool MainWindow::memoryStick() const {
-    return deviceProfileStorageSlot5(frondFirmware::profile(currentDevice())) == DeviceStorageSlot5::memoryStick;
+    return frondFirmware::isRita(currentDevice()) ||
+           deviceProfileStorageSlot5(frondFirmware::profile(currentDevice())) == DeviceStorageSlot5::memoryStick;
 }
 bool MainWindow::storageSupported() const {
     if (frondFirmware::linkedCards(currentDevice())) return true;
