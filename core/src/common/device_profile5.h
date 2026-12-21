@@ -2213,7 +2213,7 @@ inline uint64_t deviceProfileSupportedHardware5(const DeviceProfile5& p) {
         if (!p.frontend.available) return 0;
         const bool touchscreen = p.deviceType != deviceTypeHpJornada820;
         return uint64_t(DeviceHardware5::display) | uint64_t(DeviceHardware5::buttons) | uint64_t(DeviceHardware5::builtInKeyboard) |
-               uint64_t(DeviceHardware5::battery) | uint64_t(DeviceHardware5::compactFlash) |
+               uint64_t(DeviceHardware5::battery) | uint64_t(DeviceHardware5::compactFlash) | uint64_t(DeviceHardware5::backlight) |
                uint64_t(DeviceHardware5::pcCard) | bit(caps.sound, DeviceHardware5::speaker) | bit(caps.microphone, DeviceHardware5::microphone) |
                bit(caps.serial, DeviceHardware5::serial) | bit(caps.usb, DeviceHardware5::usb) |
                bit(caps.infrared, DeviceHardware5::infrared) |

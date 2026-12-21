@@ -8261,7 +8261,7 @@ internal val deviceInventory = listOf(
         os = "windows-ce",
         vibrate = false,
         hardwarePresent = setOf("infrared-keyboard", "serial", "usb", "infrared", "microphone", "compact-flash", "display", "touch", "backlight", "buttons", "built-in-keyboard", "speaker", "headphones", "battery", "modem", "pc-card", "smart-card"),
-        hardwareSupported = setOf("serial", "usb", "infrared", "microphone", "compact-flash", "display", "touch", "buttons", "built-in-keyboard", "speaker", "headphones", "battery", "pc-card"),
+        hardwareSupported = setOf("serial", "usb", "infrared", "microphone", "compact-flash", "display", "touch", "backlight", "buttons", "built-in-keyboard", "speaker", "headphones", "battery", "pc-card"),
     ),
     Device(
         id = "hp-jornada-728",
@@ -8328,7 +8328,7 @@ internal val deviceInventory = listOf(
         os = "windows-ce",
         vibrate = false,
         hardwarePresent = setOf("infrared-keyboard", "serial", "usb", "infrared", "microphone", "compact-flash", "display", "touch", "backlight", "buttons", "built-in-keyboard", "speaker", "headphones", "battery", "modem", "pc-card", "smart-card"),
-        hardwareSupported = setOf("serial", "usb", "infrared", "microphone", "compact-flash", "display", "touch", "buttons", "built-in-keyboard", "speaker", "headphones", "battery", "pc-card"),
+        hardwareSupported = setOf("serial", "usb", "infrared", "microphone", "compact-flash", "display", "touch", "backlight", "buttons", "built-in-keyboard", "speaker", "headphones", "battery", "pc-card"),
     ),
     Device(
         id = "hp-jornada-820",
@@ -8395,7 +8395,7 @@ internal val deviceInventory = listOf(
         os = "windows-ce",
         vibrate = false,
         hardwarePresent = setOf("infrared-keyboard", "serial", "infrared", "microphone", "compact-flash", "usb-host", "display", "backlight", "buttons", "built-in-keyboard", "speaker", "battery", "modem", "pc-card", "touchpad", "external-display"),
-        hardwareSupported = setOf("serial", "infrared", "microphone", "compact-flash", "usb-host", "display", "buttons", "built-in-keyboard", "speaker", "battery", "pc-card", "touchpad"),
+        hardwareSupported = setOf("serial", "infrared", "microphone", "compact-flash", "usb-host", "display", "backlight", "buttons", "built-in-keyboard", "speaker", "battery", "pc-card", "touchpad"),
     ),
     Device(
         id = "microsoft-device-emulator",

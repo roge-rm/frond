@@ -119,6 +119,8 @@ class JornadaSoc final : public SoC {
     std::vector<uint16_t> scan, screen;
     std::vector<uint32_t> pixels;
     uint64_t nextFrame = 0;
+    unsigned lastBacklight = 0;
+    int lastContrast = 0;
     uint32_t dirtyFirst = UINT32_MAX, dirtyLast = 0;
     bool redraw = true, panelWasOn = false;
 

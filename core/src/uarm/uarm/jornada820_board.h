@@ -41,6 +41,8 @@ class Jornada820Board final : public Sa1110WinCeMachine::Board {
     void advance(uint64_t ns, Sa11x0& soc) override;
     uint64_t nsToEvent() const override;
     bool lcdPowered() const override;
+    unsigned backlightLevel() const;
+    int panelContrast() const;
     bool vgaFrame(Sa11x0::Frame& frame) const;
     AudioInputDemand audioInputDemand() const override;
     bool supportsState() const override { return true; }

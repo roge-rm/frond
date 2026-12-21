@@ -165,7 +165,16 @@ bool Jornada720Board::lcdPowered() const {
 }
 
 bool Jornada720Board::backlightEnabled() const {
-    return lcdPowered() && backlightOn && (soc->peripheralOutputs() & backlightPower);
+    return lcdPowered() && backlightOn && brightness != 0xff && (soc->peripheralOutputs() & backlightPower);
+}
+
+unsigned Jornada720Board::backlightLevel() const {
+    // HP settings sends 0x69 for full brightness and 0xff for off.
+    return backlightEnabled() ? (255 - std::max(0x69, int(brightness))) * 255 / (255 - 0x69) : 0;
+}
+
+int Jornada720Board::panelContrast() const {
+    return contrastOn ? 0x78 - int(contrast) : 0;
 }
 
 void Jornada720Board::frame(std::vector<uint16_t>& rgb565) const {

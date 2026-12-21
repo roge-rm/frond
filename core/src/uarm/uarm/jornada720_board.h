@@ -46,6 +46,8 @@ class Jornada720Board final : public Sa1110WinCeMachine::Board {
     AlarmLed alarmLedMode() const { return alarmLed; }
     bool lcdPowered() const override;
     bool backlightEnabled() const;
+    unsigned backlightLevel() const;
+    int panelContrast() const;
     void setHeadphones(bool inserted);
     AudioInputDemand audioInputDemand() const override;
     void frame(std::vector<uint16_t>& rgb565) const;

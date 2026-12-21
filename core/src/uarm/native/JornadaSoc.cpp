@@ -15,10 +15,16 @@
 
 namespace {
 
-uint32_t abgr565(uint16_t rgb) {
+uint32_t panelPixel(uint16_t rgb, unsigned backlight, int contrast) {
     const unsigned red = rgb >> 11, green = (rgb >> 5) & 63, blue = rgb & 31;
-    return 0xff000000u | ((red << 3) | (red >> 2)) |
-           (((green << 2) | (green >> 4)) << 8) | (((blue << 3) | (blue >> 2)) << 16);
+    // Approximate the LCD under room light with the backlight off.
+    const int light = 48 + backlight * 207 / 255;
+    const int slope = 256 + 2 * std::clamp(contrast, -64, 64);
+    const auto channel = [light, slope](int value) {
+        return unsigned(std::clamp(128 + (value - 128) * slope / 256, 0, 255) * light / 255);
+    };
+    return 0xff000000u | channel((red << 3) | (red >> 2)) |
+           (channel((green << 2) | (green >> 4)) << 8) | (channel((blue << 3) | (blue >> 2)) << 16);
 }
 
 }  // namespace
@@ -333,7 +339,10 @@ bool JornadaSoc::LcdEnabled() {
 uint32_t* JornadaSoc::GetPendingFrame(uint32_t& first, uint32_t& last) {
     const uint64_t now = GetTime();
     const bool panelOn = LcdEnabled();
-    if (redraw || panelOn != panelWasOn || now >= nextFrame) {
+    const unsigned backlight = Is820() ? Board820().backlightLevel() : Board720().backlightLevel();
+    const int contrast = Is820() ? Board820().panelContrast() : Board720().panelContrast();
+    const bool panelChanged = panelOn != panelWasOn || backlight != lastBacklight || contrast != lastContrast;
+    if (redraw || panelChanged || now >= nextFrame) {
         nextFrame = now + 16'666'667;
         const unsigned width = displayConfiguration.width, height = displayConfiguration.height;
         const size_t size = size_t(width) * height;
@@ -350,13 +359,17 @@ uint32_t* JornadaSoc::GetPendingFrame(uint32_t& first, uint32_t& last) {
         for (unsigned y = 0; y < height; ++y) {
             const size_t offset = size_t(y) * width;
             const auto* row = scan.data() + offset;
-            if (!redraw && std::equal(row, row + width, screen.data() + offset)) continue;
-            std::transform(row, row + width, pixels.data() + offset, abgr565);
+            if (!redraw && !panelChanged && std::equal(row, row + width, screen.data() + offset)) continue;
+            std::transform(row, row + width, pixels.data() + offset, [=](uint16_t pixel) {
+                return panelOn ? panelPixel(pixel, backlight, contrast) : 0xff000000u;
+            });
             dirtyFirst = std::min(dirtyFirst, y);
             dirtyLast = std::max(dirtyLast, y);
         }
         screen.swap(scan);
         panelWasOn = panelOn;
+        lastBacklight = backlight;
+        lastContrast = contrast;
         redraw = false;
         ClearFramebufferDirty();
     }

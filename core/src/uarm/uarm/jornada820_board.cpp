@@ -345,6 +345,17 @@ bool Jornada820Board::lcdPowered() const {
     return soc && soc->gpioLevel(lcdPowerPin);
 }
 
+unsigned Jornada820Board::backlightLevel() const {
+    // HP settings uses DAC2, from 0x5f for full brightness to 0xeb for off.
+    if (!lcdPowered() || soc->sleeping()) return 0;
+    return (0xeb - std::clamp(int(dac2 & 0xff), 0x5f, 0xeb)) * 255 / (0xeb - 0x5f);
+}
+
+int Jornada820Board::panelContrast() const {
+    // DAC1 has the stock driver's contrast range. Zero is the reset value.
+    return dac1 ? 0x90 - std::clamp(int(dac1 & 0xff), 0x4c, 0xd4) : 0;
+}
+
 bool Jornada820Board::vgaFrame(Sa11x0::Frame& frame) const {
     if (!machine || !(gpioOut[1] & vgaPower)) return false;
     return vga.frame(vgaClock(), {}, [this](uint32_t offset, void* pixels, size_t bytes) {

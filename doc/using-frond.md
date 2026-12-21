@@ -405,6 +405,8 @@ From the command line, use `frond --device hp-jornada-720 IMAGE`, `frond --devic
 
 Follow Windows CE Welcome. The 720 and 728 use a touchscreen for the calibration targets. The 820 uses the touchpad and its two buttons. A mouse moves the 820's pointer and left and right click work as they do on the deck.
 
+Use **HP settings** in Windows CE to change brightness and contrast. Set the battery dimming delay under **Power Properties** → **Power Saving**.
+
 The soft reset restarts Windows CE and keeps its files and settings. The hard reset clears RAM and returns to Welcome. A saved machine keeps its ROM, RAM and device state when reopened.
 
 Under **Storage**, create or insert a CompactFlash image. Eject it to change write protection. The PC Card slot can take a modem or an Ethernet card while a CompactFlash image is still inserted. All three have a serial port, speaker and microphone. Use USB serial on the 720 and 728 or attach a USB mouse to the 820's USB host port.
