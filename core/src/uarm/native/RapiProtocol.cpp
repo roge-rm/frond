@@ -4,7 +4,6 @@
 #include <array>
 #include <codecvt>
 #include <locale>
-#include <sstream>
 #include <vector>
 
 #include "sync/vendor/arduinojson/ArduinoJson.h"
@@ -40,18 +39,21 @@ std::string Encode(const Bytes& data) {
     return out;
 }
 
-bool Decode(std::string_view text, Bytes& data) {
-    if (text.size() % 4) return false;
+const char* Decode(std::string_view text, Bytes& data) {
+    constexpr auto invalid = "Invalid base64 data.";
+    if (text.size() % 4) return invalid;
     const auto end = text.find('=');
     const auto count = end == text.npos ? text.size() : end;
     const size_t padding = text.size() - count;
-    if (padding > 2 || text.find_first_not_of('=', count) != text.npos) return false;
-    data.reserve(count / 4 * 3 + 2);
+    if (padding > 2 || text.find_first_not_of('=', count) != text.npos) return invalid;
+    const auto size = text.size() / 4 * 3 - padding;
+    if (size > rapiPayloadLimit) return tooLarge;
+    data.reserve(size);
     uint32_t bits = 0;
     unsigned available = 0;
     for (char c : text.substr(0, count)) {
         const auto value = digits.find(c);
-        if (value == digits.npos) return false;
+        if (value == digits.npos) return invalid;
         bits = bits << 6 | uint32_t(value);
         available += 6;
         if (available >= 8) {
@@ -59,27 +61,64 @@ bool Decode(std::string_view text, Bytes& data) {
             data.push_back(uint8_t(bits >> available));
         }
     }
-    return (bits & ((1u << available) - 1)) == 0;
+    return (bits & ((1u << available) - 1)) ? invalid : nullptr;
 }
 
-bool JsonSyntax(std::string_view line) {
+bool JsonSpace(char c) { return c == ' ' || c == '\t' || c == '\r'; }
+
+bool JsonDigit(char c) { return c >= '0' && c <= '9'; }
+
+bool JsonNumber(std::string_view line, size_t& i) {
+    const auto is = [&](char c) { return i < line.size() && line[i] == c; };
+    const auto digits = [&] {
+        const auto first = i;
+        while (i < line.size() && JsonDigit(line[i])) ++i;
+        return i != first;
+    };
+    if (is('-')) ++i;
+    if (is('0')) ++i;
+    else if (!digits()) return false;
+    if (is('.')) {
+        ++i;
+        if (!digits()) return false;
+    }
+    if (is('e') || is('E')) {
+        ++i;
+        if (is('+') || is('-')) ++i;
+        if (!digits()) return false;
+    }
+    return i == line.size() || JsonSpace(line[i]) || line[i] == ',' || line[i] == ']' || line[i] == '}';
+}
+
+bool JsonSyntax(std::string_view line, size_t& slots) {
     // ArduinoJson also accepts single quotes and bare keys.
+    if (line.empty() || line.front() != '{') return false;
+    unsigned depth = 0;
     bool quoted = false, escaped = false;
     char previous = 0;
-    for (const char c : line) {
+    for (size_t i = 0; i < line.size(); ++i) {
+        const char c = line[i];
         if (quoted) {
             if (uint8_t(c) < 0x20) return false;
             if (escaped) escaped = false;
             else if (c == '\\') escaped = true;
             else if (c == '"') quoted = false;
         } else {
-            if (c == ' ' || c == '\t' || c == '\r') continue;
-            if (c == '\'' || uint8_t(c) < 0x20 || (c == ':' && previous != '"')) return false;
+            if (JsonSpace(c)) continue;
+            if (!depth && previous) return false;
+            if (c == ':' || c == ',' || c == '[') ++slots;
+            if (c == '{' || c == '[') ++depth;
+            else if (c == '}' || c == ']') --depth;
+            if (c == '\'' || c == '+' || c == '.' || uint8_t(c) < 0x20 || (c == ':' && previous != '"')) return false;
             if (c == '"') quoted = true;
+            if (c == '-' || JsonDigit(c)) {
+                if (!JsonNumber(line, i)) return false;
+                --i;
+            }
         }
         previous = c;
     }
-    return !quoted;
+    return !depth && !quoted;
 }
 
 bool ReadWide(JsonVariantConst value, Wide& out, bool allowEmpty) {
@@ -105,6 +144,7 @@ struct Result {
     const char* kind = nullptr;
     const char* message = nullptr;
     uint32_t code = 0;
+    bool keepConnection = false;
 };
 
 Result GuestError(FrondRapi* client, uint32_t code) {
@@ -132,7 +172,7 @@ Result Transfer(FrondRapi* client, Operation operation, const Wide& path, Bytes&
             }
             if (!count) break;
             if (bytes.size() + count > rapiPayloadLimit) {
-                result = {"protocol", tooLarge};
+                result = {"protocol", tooLarge, 0, true};
                 break;
             }
             bytes.insert(bytes.end(), buffer.begin(), buffer.begin() + count);
@@ -185,9 +225,7 @@ Result Dispatch(JsonDocument& request, std::string& data, bool& launched, RapiAc
     if (operation == Operation::put) {
         const auto data = request["data"].as<JsonString>();
         if (data.isNull()) return {"protocol", "Expected base64 data."};
-        if (data.size() > (rapiPayloadLimit + 2) / 3 * 4) return {"protocol", tooLarge};
-        if (!Decode({data.c_str(), data.size()}, bytes)) return {"protocol", "Invalid base64 data."};
-        if (bytes.size() > rapiPayloadLimit) return {"protocol", tooLarge};
+        if (const auto error = Decode({data.c_str(), data.size()}, bytes)) return {"protocol", error};
     }
     const auto result = access.WithClient([&](RapiAccess::State state, FrondRapi* client) -> Result {
         if (state == RapiAccess::State::disconnected) return {"disconnected", "ActiveSync is disconnected."};
@@ -201,30 +239,26 @@ Result Dispatch(JsonDocument& request, std::string& data, bool& launched, RapiAc
 
 }  // namespace
 
-std::string RapiReply(std::string_view line, RapiAccess& access) {
-    const bool oversized = line.size() > rapiLineLimit;
-    DynamicJsonDocument request(oversized ? 0 : line.size() + 8192);
-    JsonVariantConst id;
+RapiResponse RapiReply(std::string& line, RapiAccess& access) {
+    if (line.size() > rapiLineLimit) return {rapiOversizedReply, true};
+    size_t slots = 0;
+    if (!JsonSyntax(line, slots)) return {rapiMalformedReply, true};
+
+    // The request owns its string storage. The pool only holds the JSON structure.
+    DynamicJsonDocument request(std::min(line.size() + 8192, JSON_ARRAY_SIZE(slots) + 128));
+    if (deserializeJson(request, line.data(), line.size()) || !request.is<JsonObject>())
+        return {rapiMalformedReply, true};
+
     std::string data;
     bool launched = false;
-    Result result;
-    if (oversized) {
-        result = {"protocol", "Request line exceeds the limit for a 16 MiB payload."};
-    } else {
-        std::istringstream input{std::string(line)};
-        if (!JsonSyntax(line) || deserializeJson(request, input) || !request.is<JsonObject>() ||
-            (input >> std::ws).peek() != std::char_traits<char>::eof()) {
-            result = {"protocol", "Expected one JSON object."};
-        } else if (!request.containsKey("id")) {
-            result = {"protocol", "Request needs an id."};
-        } else {
-            id = request["id"].as<JsonVariantConst>();
-            result = Dispatch(request, data, launched, access);
-        }
-    }
-    DynamicJsonDocument reply((id.isNull() ? 0 : request.memoryUsage()) + 1024);
-    reply["id"].set(id);
-    if (!data.empty() || (!result.kind && request["op"] == "get")) reply["data"] = data.c_str();
+    const bool hasId = request.containsKey("id");
+    const auto result = hasId ? Dispatch(request, data, launched, access)
+                              : Result{"protocol", "Request needs an id."};
+    // Write the id directly from the request pool and append the small reply object.
+    std::string output = "{\"id\":";
+    serializeJson(request["id"].as<JsonVariantConst>(), output);
+    ArduinoJson::StaticJsonDocument<1024> reply;
+    if (!result.kind && request["op"] == "get") reply["data"] = data.c_str();
     if (launched) reply["launched"] = true;
     reply["ok"] = !result.kind;
     if (result.kind) {
@@ -232,10 +266,12 @@ std::string RapiReply(std::string_view line, RapiAccess& access) {
         reply["message"] = result.message;
         if (result.code) reply["code"] = result.code;
     }
-    std::string output;
+    const auto fields = output.size();
+    output.reserve(fields + data.size() + 192);
     serializeJson(reply, output);
+    output[fields] = ',';
     output += '\n';
-    return output;
+    return {std::move(output), !result.keepConnection && result.kind && std::string_view(result.kind) == "protocol"};
 }
 
 }  // namespace frondSync

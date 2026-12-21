@@ -6,6 +6,7 @@
 
 #include "PosixCompat.h"
 #include <fcntl.h>
+#include <pwd.h>
 #include <sys/file.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -53,15 +54,32 @@ inline int Listen(const std::string& path, std::string& error, ino_t& inode, mod
         error = "the socket folder " + folder + " must be a folder owned by you with mode 0700";
         return -1;
     }
-    // Two RAPI listeners must not see each other's bound socket before listen starts.
-    struct DirectoryLock {
+    // Serialise the stale check and bind with a lock other users cannot open.
+    struct StartupLock {
         int fd = -1;
-        ~DirectoryLock() { if (fd >= 0) close(fd); }
+        ~StartupLock() { if (fd >= 0) close(fd); }
     } lock;
     if (mode) {
-        lock.fd = open(folder.c_str(), O_DIRECTORY | O_RDONLY | O_CLOEXEC);
-        if (lock.fd < 0 || flock(lock.fd, LOCK_EX | LOCK_NB) != 0) {
-            error = "could not lock the socket folder " + folder + ": " + strerror(errno);
+        const auto uid = geteuid();
+        passwd account{}, *found = nullptr;
+        char buffer[16384];
+        if (getpwuid_r(uid, &account, buffer, sizeof(buffer), &found) != 0 || !found) {
+            error = "could not find the home folder for the socket lock";
+            return -1;
+        }
+        const int home = open(account.pw_dir, O_DIRECTORY | O_RDONLY | O_CLOEXEC);
+        struct stat owned{};
+        if (home >= 0 && fstat(home, &owned) == 0 && owned.st_uid == uid && !(owned.st_mode & 0022))
+            lock.fd = openat(home, ".frond-rapi-listener.lock",
+                             O_CREAT | O_NOFOLLOW | O_NONBLOCK | O_RDWR | O_CLOEXEC, 0600);
+        if (home >= 0) close(home);
+        if (lock.fd < 0 || fstat(lock.fd, &owned) != 0 || !S_ISREG(owned.st_mode) ||
+            owned.st_uid != uid || (owned.st_mode & 0777) != 0600) {
+            error = "could not open the private RAPI socket lock in " + std::string(account.pw_dir);
+            return -1;
+        }
+        if (flock(lock.fd, LOCK_EX | LOCK_NB) != 0) {
+            error = "could not lock the RAPI socket startup file: " + std::string(strerror(errno));
             return -1;
         }
     }

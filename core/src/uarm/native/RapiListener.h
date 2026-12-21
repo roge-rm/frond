@@ -12,7 +12,18 @@ namespace frondSync {
 inline constexpr size_t rapiPayloadLimit = 16 * 1024 * 1024;
 inline constexpr size_t rapiLineLimit = (rapiPayloadLimit + 2) / 3 * 4 + 8192;
 
-std::string RapiReply(std::string_view line, RapiAccess& access);
+struct RapiResponse {
+    std::string line;
+    bool close = false;
+};
+
+inline constexpr auto rapiOversizedReply =
+    "{\"id\":null,\"ok\":false,\"kind\":\"protocol\",\"message\":\"Request line exceeds the limit for a 16 MiB payload.\"}\n";
+inline constexpr auto rapiMalformedReply =
+    "{\"id\":null,\"ok\":false,\"kind\":\"protocol\",\"message\":\"Expected one JSON object.\"}\n";
+
+// ArduinoJson parses strings in place.
+RapiResponse RapiReply(std::string& line, RapiAccess& access);
 
 class RapiListener {
    public:

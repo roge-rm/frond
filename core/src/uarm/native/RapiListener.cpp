@@ -38,19 +38,22 @@ struct Client {
     void Consume(std::string_view input, RapiAccess& access) {
         const auto newline = input.find('\n');
         const auto size = std::min(input.size(), newline);
-        if (line.size() + size > rapiLineLimit) {
-            line.resize(rapiLineLimit + 1);
-            reply = RapiReply(line, access);
-            line.clear();
+        if (line.empty() && (size == 0 || input.front() != '{')) {
+            reply = rapiMalformedReply;
+            closeAfterReply = true;
+        } else if (line.size() + size > rapiLineLimit) {
+            reply = rapiOversizedReply;
             closeAfterReply = true;
         } else {
             line.append(input.substr(0, size));
-            if (newline != input.npos) {
-                reply = RapiReply(line, access);
-                line.clear();
-                pending.assign(input.substr(newline + 1));
-            }
+            if (newline == input.npos) return;
+            auto response = RapiReply(line, access);
+            reply = std::move(response.line);
+            closeAfterReply = response.close;
+            if (!closeAfterReply) pending.assign(input.substr(newline + 1));
         }
+        if (line.capacity() > 8192) std::string{}.swap(line);
+        else line.clear();
     }
 
     void Read(RapiAccess& access) {
@@ -118,7 +121,9 @@ struct RapiListener::Impl {
             loopback.sin_family = AF_INET;
             loopback.sin_port = htons(port);
             loopback.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-            if (fd < 0 || bind(fd, reinterpret_cast<sockaddr*>(&loopback), sizeof(loopback)) < 0 ||
+            const int reuse = 1;
+            if (fd < 0 || setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse)) < 0 ||
+                bind(fd, reinterpret_cast<sockaddr*>(&loopback), sizeof(loopback)) < 0 ||
                 listen(fd, clientLimit) < 0)
                 throw std::runtime_error(std::string("Could not listen on loopback: ") + strerror(errno));
         } else {

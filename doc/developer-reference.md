@@ -1168,7 +1168,8 @@ You can also use `--rapi-listen tcp:PORT`, which listens on 127.0.0.1. Any local
 process that can connect to the TCP port can issue guest calls.
 
 Send one UTF-8 JSON object per line. Each request has an `id`, an `op` and a
-guest `path`. Frond returns one JSON object per line with the same `id`.
+guest `path`. Start the line with `{`. Frond returns one JSON object per line with
+the same `id`. A malformed request closes the client connection.
 Guest paths use Windows backslashes, escaped as required by JSON.
 
 | Operation | Other fields and result |
@@ -1195,7 +1196,9 @@ protocol error with a null `id` and the client connection closes.
 Open ActiveSync in Windows Mobile if the guest has not started it. Calls return
 `busy` during the sync once RAPI opens.
 Frond keeps the RAPI connection open after the sync until the guest or cradle
-disconnects. Requests during a disconnect return `disconnected`.
+disconnects. Requests during a disconnect return `disconnected`. To sync again,
+reconnect the cradle with the running bar or the `activesync-start` control
+command. Reconnect after a failed sync to restore RAPI access.
 
 ## Make targets
 
