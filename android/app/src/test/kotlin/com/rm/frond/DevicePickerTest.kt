@@ -50,12 +50,15 @@ class DevicePickerTest {
             val p910 = phone.id == "sonyericsson-p910"
             assertTrue(phone.hardResetWorks)
             assertTrue(phone.memoryStick)
-            assertEquals(p910, phone.infrared)
+            assertFalse(phone.infrared)
             assertEquals(p910, phone.bluetooth)
-            assertEquals(if (p910) null else "Infrared contact beaming is unavailable.", phone.reasonFor(Device.INFRARED))
+            assertEquals(
+                if (p910) "Infrared contact transfers can time out." else "Infrared contact beaming is unavailable.",
+                phone.reasonFor(Device.INFRARED)
+            )
             assertEquals(if (p910) null else "Bluetooth contact beaming is unavailable.", phone.reasonFor(Device.BLUETOOTH))
             val settings = MachineSettings(infrared = "link:peer", bluetooth = "link:peer").forDevice(phone)
-            assertEquals(if (p910) "link:peer" else InfraredChoice.OFF, settings.infrared)
+            assertEquals(InfraredChoice.OFF, settings.infrared)
             assertEquals(if (p910) "link:peer" else BluetoothChoice.OFF, settings.bluetooth)
         }
     }

@@ -89,7 +89,7 @@ Newton machines use Exact. The NotePhone telephone, Marco radio, MessagePad 130 
 | **Sony Ericsson, ARM** | | | | | | | | |
 | Sony Ericsson P800 | Symbian UIQ | 208×320 colour | Memory Stick | speaker control | greyed out | greyed out | | |
 | Sony Ericsson P900 | Symbian UIQ | 208×320 colour | Memory Stick | speaker control | greyed out | greyed out | | |
-| Sony Ericsson P910i | Symbian UIQ | 208×320 colour | Memory Stick, Pro | speaker control | greyed out | greyed out | | |
+| Sony Ericsson P910i | Symbian UIQ | 208×320 colour | Memory Stick, Pro | speaker control | greyed out | yes | | |
 | **Psion SIBO, V30** | | | | | | | | |
 | Psion Series 3, Acorn Pocket Book | SIBO | 240×80 monochrome | two SSD slots | buzzer and dial tones | | | | 3-Link |
 | Psion Series 3a, Acorn Pocket Book II | SIBO | 480×160 grey | two SSD slots | yes | | | | 3-Link |
@@ -393,7 +393,7 @@ Complete the phone's first-run setup and choose **Flight mode** from its Power m
 
 Use **Open flip** or **Close flip** in Frond to change the visible screen and keypad. On the P910i you can use the thumb keyboard with the flip open. Create a Memory Stick in the card panel and use the phone's apps to copy files between C: and external storage.
 
-To beam a P910i contact over infrared, link the two Frond infrared ports. In each phone's **Control panel → Connections → Infrared**, select **PC connect** and **On**. Open the contact and choose **Contacts → Send as → Infrared**. On the receiving phone, tap **View** to open the item, or **Done** to put it in the **Beamed** inbox. See [Connections between Fronds](#connections-between-fronds) and [Endpoints](#endpoints).
+Infrared is greyed out on the P910i because contact transfers can time out. The P800 and P900 have no infrared or Bluetooth beaming support in Frond.
 
 For Bluetooth on the P910i, choose **Phone on** in the Power menu. In Frond, use **This Frond** for two machines on the same install or use a paired connection between installs. In the phone's **Control panel → Connections → Bluetooth**, turn Bluetooth on and select **Visible to other devices**. Open **Devices** and tap **Add** to look for devices on the same virtual radio. To beam a contact, open it and choose **Contacts → Send as → Bluetooth**, then accept the connection on the receiving phone. After changing the virtual radio, turn Bluetooth off and on again in the phone. See [Connections between Fronds](#connections-between-fronds).
 

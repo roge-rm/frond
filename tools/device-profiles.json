@@ -14699,7 +14699,6 @@
         "vibrator"
       ],
       "hardware_supported": [
-        "infrared",
         "bluetooth",
         "memory-stick"
       ],
@@ -14765,7 +14764,7 @@
       "serial": false,
       "keyboard": false,
       "usb": false,
-      "infrared": true,
+      "infrared": false,
       "bluetooth": true,
       "modem": false,
       "ir_phone": false,

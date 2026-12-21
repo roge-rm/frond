@@ -327,6 +327,8 @@ inline QString imageReason() { return QString::fromLatin1(deviceImageReason5); }
 inline QString hardwareTip(Device device, DeviceHardware5 part, const QString& tip = {}) {
     if (isH4350(device) && part == DeviceHardware5::usb) return QString::fromLatin1(h4350UsbReason5);
     if (!has(device, part) || runs(device, part)) return tip;
+    if (int(device) == deviceTypeSonyEricssonP910 && part == DeviceHardware5::infrared)
+        return QCoreApplication::translate("MachineSettings", "Infrared contact transfers can time out.");
     if (isRita(device) && part == DeviceHardware5::infrared)
         return QCoreApplication::translate("MachineSettings", "Infrared contact beaming is unavailable.");
     if (isRita(device) && part == DeviceHardware5::bluetooth)
