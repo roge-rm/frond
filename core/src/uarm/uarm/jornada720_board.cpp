@@ -169,9 +169,10 @@ bool Jornada720Board::backlightEnabled() const {
 }
 
 unsigned Jornada720Board::backlightLevel() const {
-    // HP settings sends 0x69 for full brightness and 0xff for Dim.
     if (!backlightEnabled()) return 0;
-    return std::max(1, (255 - std::max(0x69, int(brightness))) * 255 / (255 - 0x69));
+    // Approximate Dim (0xff) as a quarter of full brightness (0x69).
+    constexpr int dim = 64;
+    return dim + (0xff - std::max(0x69, int(brightness))) * (255 - dim) / (0xff - 0x69);
 }
 
 int Jornada720Board::panelContrast() const {
