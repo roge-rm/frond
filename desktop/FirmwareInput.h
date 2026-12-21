@@ -363,7 +363,11 @@ inline bool ceHardReset(Device device) {
 // The infrared phone links on Windows CE but its infrared dial-up isn't checked there, so the choice is greyed.
 inline bool irPhoneUnchecked(Device device) {
     const int type = int(device);
-    return isHp360lx(device) || type == deviceTypeAximX51v || type == deviceTypeH4350 || type == deviceTypeRx1950;
+    return isHp360lx(device) || type == deviceTypeAximX51v || type == deviceTypeH4350 ||
+           type == deviceTypeRx1950 || type == deviceTypeHpJornada820;
+}
+inline bool irPcLink(Device device) {
+    return deviceTypeIsJornada5(int(device)) && irPhoneUnchecked(device);
 }
 // The device's USB is a network link (RNDIS) with no host endpoint: on or off.
 inline bool usbNetwork(Device device) {

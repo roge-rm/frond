@@ -1873,8 +1873,9 @@ void MachineSettings::setDevice(Device device) {
         // Hidden peripherals keep the saved choice; a phone the device lacks or hasn't checked becomes Off.
         if (hasInfrared && frondFirmware::runs(device, DeviceHardware5::infrared)) {
             frondLink::setPhoneChoice(infrared, frondFirmware::capabilities(device).irPhone,
-                                     frondFirmware::irPhoneUnchecked(device));
-            const int at = mode == "phone" && frondFirmware::irPhoneUnchecked(device) ? -1 : infrared->findData(mode);
+                                     frondFirmware::irPhoneUnchecked(device), frondFirmware::irPcLink(device));
+            const int at = mode == "phone" && frondFirmware::irPhoneUnchecked(device) && !frondFirmware::irPcLink(device)
+                ? -1 : infrared->findData(mode);
             infrared->setCurrentIndex(at >= 0 ? at : infrared->findData("off"));
         }
     }

@@ -157,8 +157,9 @@ data class Device internal constructor(
     val rotates: Boolean get() = !runs68k && !epoc && !sibo
     val hardResetWorks: Boolean get() = palmOs || installsToCard || epoc || sibo || hp360lx || deviceEmulator || aximX51v || maemo || jornada
     // Windows CE links to the infrared phone but its infrared dial-up isn't checked there: the choice is greyed with this.
-    val irPhoneGreyed: String? get() = if (irPhone && (hp360lx || aximX51v || h4350 || rx1950)) HARDWARE_REASON else null
+    val irPhoneGreyed: String? get() = if (irPhone && (hp360lx || aximX51v || h4350 || rx1950 || jornada820)) HARDWARE_REASON else null
     val irPhoneUsable: Boolean get() = irPhone && irPhoneGreyed == null
+    val irPcLink: Boolean get() = jornada && irPhoneGreyed != null
     // The USB link is a network (RNDIS): on or off, with no endpoint.
     val usbNetwork: Boolean get() = !palmOs && !zaurus && !epoc && !sibo && !jornada
     // EPOC Release 5: its own keyboard and C: over the PLP link.

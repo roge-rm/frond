@@ -1237,7 +1237,14 @@ private fun ConnectionsSheet(model: RunningModel, state: RunningBarState, action
                     headlineContent = { Text("Infrared beaming", color = if (usable) Color.Unspecified else Faded) },
                     supportingContent = {
                         val jobs = model.irPrinter
-                        Text(reason ?: if (model.beam.choice == InfraredChoice.PRINTER && jobs != null) "Printer, ${jobs.bytes} bytes received" else portText(model.beam, model.beamRelay),
+                        val beam = model.beam
+                        val status = when {
+                            beam.choice == InfraredChoice.PRINTER && jobs != null -> "Printer, ${jobs.bytes} bytes received"
+                            device.irPcLink && beam.choice == InfraredChoice.PHONE && beam.error == null ->
+                                if (beam.native.startsWith("phone direct")) "PC Link: linked" else "PC Link: ready"
+                            else -> portText(beam, model.beamRelay)
+                        }
+                        Text(reason ?: status,
                             color = if (usable) Color.Unspecified else Faded)
                     },
                     colors = androidx.compose.material3.ListItemDefaults.colors(containerColor = Color.Transparent),

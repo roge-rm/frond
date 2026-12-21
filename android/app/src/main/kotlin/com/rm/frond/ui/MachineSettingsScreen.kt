@@ -482,13 +482,14 @@ fun MachineSettingsScreen(model: HomeModel) {
                 if (draft.device.infrared) {
                     val choices = remember(draft.device, draft.settings.infrared, draft.settings.irSync) {
                         InfraredChoice.infraredChoices(draft.settings.infrared, LinkStore.choices(InfraredChoice.folder(context)), draft.device.irPhone,
-                            sync = InfraredChoice.offerIrSync(draft.device, draft.settings), listenPort = com.rm.frond.IrRelay.defaultPort)
+                            sync = InfraredChoice.offerIrSync(draft.device, draft.settings), listenPort = com.rm.frond.IrRelay.defaultPort,
+                            pcLink = draft.device.irPcLink)
                     }
-                    val phoneGreyed = draft.device.irPhoneGreyed
-                    val current = draft.settings.infrared.takeIf { value -> choices.any { it.first == value } &&
-                        !(value == InfraredChoice.PHONE && phoneGreyed != null) } ?: InfraredChoice.OFF
+                    val greyed = InfraredChoice.greyedPhone(draft.device)
+                    val current = draft.settings.infrared.takeIf { value -> choices.any { it.first == value } && value !in greyed }
+                        ?: InfraredChoice.OFF
                     Choice("Infrared beaming", current, choices.map { it.first }, { v -> choices.first { it.first == v }.second },
-                        { v -> phoneGreyed.takeIf { v == InfraredChoice.PHONE } }) {
+                        { v -> greyed[v] }) {
                         model.changeMachineSettings(draft.settings.copy(infrared = it))
                     }
                     MachineListenFields(current) { model.changeMachineSettings(draft.settings.copy(infrared = it)) }
