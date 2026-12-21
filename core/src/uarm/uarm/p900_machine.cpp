@@ -301,7 +301,7 @@ bool P900Machine::saveState(std::vector<uint8_t>& out, std::string& why, bool ex
     if (board.memoryStickAttached()) board.archiveStick(stick, externalStick);
     else board.archiveEmptyStick(stick);
     file.end();
-    auto audio = file.begin(audioSection, 3);
+    auto audio = file.begin(audioSection, 4);
     board.archiveAudio(audio, clocks);
     file.end();
     auto camera = file.begin(cameraSection, 1);
@@ -375,7 +375,7 @@ std::unique_ptr<P900Machine> P900Machine::reopen(std::vector<uint8_t> nor, std::
     if (const auto* section = file.find(audioSection)) {
         auto audio = file.reader(*section);
         machine->board.archiveAudio(audio, machine->clocks, section->version);
-        a.Require(section->version >= 1 && section->version <= 3 && audio.complete(), "Rita audio state");
+        a.Require(section->version >= 1 && section->version <= 4 && audio.complete(), "Rita audio state");
     }
     if (const auto* section = file.find(cameraSection)) {
         auto camera = file.reader(*section);

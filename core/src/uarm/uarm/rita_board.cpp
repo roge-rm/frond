@@ -58,6 +58,8 @@ constexpr uint32_t dacEnable(unsigned output) { return 0x200u << output; }
 constexpr uint32_t dacStereoEnable = 0x40;
 constexpr uint32_t speakerAmplifierPin = 1u << 7;
 constexpr uint32_t pwmTickClocks = 3072; // The PWM driver divides the 13 MHz clock by 256.
+constexpr uint32_t audioClockHz = 156'000'000;
+constexpr uint32_t hostAudioRate = 44'100;
 // WM8731 codes 0x30 through 0x7f, 1 dB per step, rounded to Q16. Code 0x79 is unity.
 constexpr uint32_t codecGains[] = {
     15, 16, 18, 21, 23, 26, 29, 33, 37, 41,
@@ -802,8 +804,20 @@ template <typename A> void RitaBoard::archiveAudio(A& a, uint64_t machineClock, 
     } else if constexpr (A::loading) {
         pwmStart = pwmPeriod = pwmDuty = 0;
     }
-    a.Require((!nextDac || (nextDac > machineClock && nextDac - machineClock <= 9750)) &&
-                  dacResamplePhase < 32'000 && (!nextDac || audioRate()), "Rita audio clock");
+    if (version >= 4) {
+        a.Do16(codecSampling).Do32(dacClockPhase);
+        a.Require(codecSampling <= 0x1ff, "Rita codec sampling control");
+    } else if constexpr (A::loading) {
+        codecSampling = 0;
+        dacClockPhase = 0;
+        a.Require(dacResamplePhase < 32'000, "Rita legacy audio phase");
+        if (a.ok()) dacResamplePhase = dacResamplePhase * audioRate() / 32'000;
+    }
+    const uint32_t rate = audioRate();
+    a.Require(nextDac ? (rate && nextDac > machineClock &&
+                             nextDac - machineClock <= (audioClockHz + rate - 1) / rate &&
+                             dacResamplePhase < rate && dacClockPhase < rate)
+                      : (!dacResamplePhase && !dacClockPhase), "Rita audio clock");
     if constexpr (A::loading) {
         if (!a.ok()) return;
         for (unsigned output = 0; output < codecVolume.size(); ++output) updateCodecGain(output);
@@ -982,11 +996,7 @@ bool RitaBoard::mmio(uint32_t pa, unsigned size, bool write, void* data) {
             const uint32_t old = reg;
             if (!registerAccess(reg, offset, size, write, data, offset < 4 ? 4 : 0, offset < 4 ? 4 : 0))
                 return false;
-            if (write && offset / 4 == 12 && old != reg) {
-                nextDac = 0;
-                dacResamplePhase = 0;
-                scheduleDac();
-            }
+            if (write && offset / 4 == 12 && old != reg) restartDac();
             if (write && offset / 4 == 4 && ((old ^ reg) & infraredClock())) {
                 infraredModeChanged();
                 scheduleUarts();
@@ -1414,7 +1424,12 @@ bool RitaBoard::dacAccess(uint32_t offset, unsigned size, bool write, void* data
         return true;
     }
     if (offset < 0x44 || offset >= 0x48) return false;
-    if (!write) return registerAccess(dacControl[1], offset, size, false, data);
+    if (!write) {
+        if (traceAudio)
+            std::fprintf(stderr, "Rita audio %llu DAC status %08x pc=%08x\n",
+                         static_cast<unsigned long long>(accessClock()), dacControl[1], activeRun ? activeRun->pc : 0);
+        return registerAccess(dacControl[1], offset, size, false, data);
+    }
     uint32_t clear = 0;
     if (!registerAccess(clear, offset, size, true, data)) return false;
     dacControl[1] &= ~(clear & dacStatusMask);
@@ -1431,6 +1446,9 @@ void RitaBoard::writeCodec(uint8_t address, uint8_t value) {
     if (reg == 0x0f && !value && !(address & 1)) {
         codecVolume.fill(0x79);
         codecGain.fill(65536);
+        const uint32_t oldRate = audioRate();
+        codecSampling = 0;
+        if (audioRate() != oldRate) restartDac();
     } else if (reg == 2 || reg == 3) {
         // WM8731 output volume registers address left first. Bit 8 updates both channels.
         const unsigned output = 3 - reg;
@@ -1440,6 +1458,10 @@ void RitaBoard::writeCodec(uint8_t address, uint8_t value) {
             codecVolume[1 - output] = codecVolume[output];
             codecGain[1 - output] = codecGain[output];
         }
+    } else if (reg == 8) {
+        const uint32_t oldRate = audioRate();
+        codecSampling = uint16_t(address & 1) << 8 | value;
+        if (audioRate() != oldRate) restartDac();
     }
 }
 
@@ -1483,10 +1505,19 @@ void RitaBoard::fillDacFifo(unsigned output) {
 }
 
 uint32_t RitaBoard::dacRate() const {
-    // Esdrv programs these two DAC clock dividers.
-    switch (clockRegs[12]) {
-        case 0x1000d: return 32'000;
-        case 0x1001a: return 16'000;
+    // Esdrv selects the rate in codec register 8. The SoC divider distinguishes 16 and 32 kHz.
+    if (clockRegs[12] == 0x1000d) return 32'000;
+    if (clockRegs[12] != 0x1001a) return 0;
+    switch (codecSampling) {
+        case 0:      return 16'000; // Sessions without saved codec sampling control.
+        case 0x19:   return 16'000;
+        case 0x1d:   return 48'000;
+        case 0x3f:   return 44'100;
+        case 0x41:   return 12'000;
+        case 0x59:   return 8'000;
+        case 0x5d:   return 24'000;
+        case 0x63:   return 11'025;
+        case 0x7f:   return 22'050;
         default: return 0;
     }
 }
@@ -1494,6 +1525,18 @@ uint32_t RitaBoard::dacRate() const {
 uint32_t RitaBoard::audioRate() const {
     const uint32_t rate = dacRate();
     return rate ? rate : pwmPeriod ? 32'000 : 0;
+}
+
+uint32_t RitaBoard::dacSampleClocks(uint32_t rate) {
+    const uint32_t phase = audioClockHz + dacClockPhase;
+    dacClockPhase = phase % rate;
+    return phase / rate;
+}
+
+void RitaBoard::restartDac() {
+    nextDac = 0;
+    dacClockPhase = dacResamplePhase = 0;
+    scheduleDac();
 }
 
 void RitaBoard::scheduleDac() {
@@ -1508,9 +1551,9 @@ void RitaBoard::scheduleDac() {
     }
     if (!pending || !rate) {
         nextDac = 0;
-        dacResamplePhase = 0;
+        dacClockPhase = dacResamplePhase = 0;
     } else if (!nextDac) {
-        nextDac = accessClock() + 156'000'000 / rate;
+        nextDac = accessClock() + dacSampleClocks(rate);
     }
 }
 
@@ -1538,11 +1581,11 @@ void RitaBoard::playDacSample() {
                 fifo.head = (fifo.head + 1) % dacFifoSamples;
                 --fifo.count;
             } else if (fifo.played) {
-                if (traceAudio)
-                    std::fprintf(stderr, "Rita audio %llu DAC lane %u underrun\n",
-                                 static_cast<unsigned long long>(nextDac), output);
                 dacControl[1] |= dacUnderrun(output);
                 intc.set(dacIrq, true);
+                if (traceAudio)
+                    std::fprintf(stderr, "Rita audio %llu DAC lane %u underrun, PIC enable=%08x pending=%08x\n",
+                                 static_cast<unsigned long long>(nextDac), output, intc.read(0), intc.read(8));
                 fifo.played = false;
             }
         }
@@ -1551,13 +1594,13 @@ void RitaBoard::playDacSample() {
     }
     if (played) {
         // The host queue takes 44,100-Hz stereo frames. Hold each guest sample for its frame.
-        dacResamplePhase += rate == 32'000 ? 44'100 : 88'200;
-        while (dacResamplePhase >= 32'000) {
+        dacResamplePhase += hostAudioRate;
+        while (dacResamplePhase >= rate) {
             if (audioQueue) audioQueuePush(audioQueue, stereo);
-            dacResamplePhase -= 32'000;
+            dacResamplePhase -= rate;
         }
     }
-    nextDac += 156'000'000 / rate;
+    nextDac += dacSampleClocks(rate);
     scheduleDac();
 }
 
@@ -1614,6 +1657,9 @@ bool RitaBoard::displayDmaAccess(uint32_t offset, unsigned size, bool write, voi
         return true;
     }
     uint32_t value = offset == 0 ? dmaGlobal[1] | dmaGlobal[3] : dmaGlobal[offset / 4];
+    if (traceAudio && offset <= 4 && (value & 0x18))
+        std::fprintf(stderr, "Rita audio %llu DMA status %08x pc=%08x\n",
+                     static_cast<unsigned long long>(accessClock()), value, activeRun ? activeRun->pc : 0);
     std::memcpy(data, &value, sizeof(value));
     return true;
 }

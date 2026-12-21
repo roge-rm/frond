@@ -65,7 +65,7 @@ class RitaBoard : private HostInfraredPort {
     const BatteryPower& batterySetting() const { return baseband.batterySetting(); }
     void setAudioQueue(AudioQueue* queue) { audioQueue = queue; }
     template <typename A> void archiveEmptyStick(A& a);
-    template <typename A> void archiveAudio(A& a, uint64_t machineClock, unsigned version = 3);
+    template <typename A> void archiveAudio(A& a, uint64_t machineClock, unsigned version = 4);
     template <typename A> void archiveCamera(A& a);
     void setFrameRam(ArmRam* ram) { frameRam = ram; }
     const auto& panelFrame() const { return frame; }
@@ -152,6 +152,8 @@ class RitaBoard : private HostInfraredPort {
     bool dacAccess(uint32_t offset, unsigned size, bool write, void* data);
     uint32_t dacRate() const;
     uint32_t audioRate() const;
+    uint32_t dacSampleClocks(uint32_t rate);
+    void restartDac();
     void scheduleDac();
     void playDacSample();
     bool dacEnabled(unsigned output) const;
@@ -193,6 +195,7 @@ class RitaBoard : private HostInfraredPort {
     uint64_t nextI2c = 0;
     uint8_t i2cBytes = 0, i2cAddress = 0;
     uint8_t codecAddress = 0;
+    uint16_t codecSampling = 0;
     std::array<uint8_t, 2> codecVolume{0x79, 0x79};
     std::array<uint32_t, 2> codecGain{65536, 65536};
     uint64_t pwmStart = 0;
@@ -261,6 +264,7 @@ class RitaBoard : private HostInfraredPort {
     };
     std::array<DacOutput, 2> dacOutput{};
     uint64_t nextDac = 0;
+    uint32_t dacClockPhase = 0;
     uint32_t dacResamplePhase = 0;
     AudioQueue* audioQueue = nullptr;
     uint64_t clocks = 0;
