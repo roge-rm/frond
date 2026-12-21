@@ -11,6 +11,7 @@ class RitaUart {
     using Transmit = void (*)(void*, unsigned, uint8_t);
 
     void connect(Transmit callback, void* context, unsigned channel);
+    void setBaudBase(uint32_t rate) { baudBase = rate; }
     void setRxLevel1(unsigned count) { rxLevel1 = count; }
     bool receive(uint8_t value);
     size_t receiveSpace() const { return wireCapacity - rxWire.size(); }
@@ -48,7 +49,7 @@ class RitaUart {
         if (A::loading && a.ok()) queue.assign(values.begin(), values.end());
     }
 
-    static constexpr uint32_t baudBase = 921600;
+    uint32_t baudBase = 921600;
     static constexpr size_t wireCapacity = 4096;
     unsigned capacity() const { return fifoControl & 1 ? 64 : 1; }
     unsigned threshold() const;

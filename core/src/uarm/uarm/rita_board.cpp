@@ -30,8 +30,6 @@ constexpr uint8_t bluetoothCommandCreditReserve = 2;
 constexpr unsigned connectorUart = 1;
 constexpr uint32_t connectorCtsPin = 1u << 3, connectorDsrPin = 1u << 5;
 constexpr unsigned oseUart = 2;
-constexpr unsigned infraredUart = 4;
-constexpr uint32_t infraredClock = 1u << (17 + infraredUart);
 constexpr uint32_t infraredEnable = 0x40;
 constexpr uint32_t flashBase = 0x90000000;
 constexpr uint32_t docBase = 0xb0000000;
@@ -108,7 +106,7 @@ void RitaBoard::uartTransmit(void* context, unsigned channel, uint8_t value) {
         board.bluetoothTransmit(value);
     if (channel == connectorUart && board.connectorTransmit)
         board.connectorTransmit(board.connectorContext, value, board.clocks);
-    if (channel == infraredUart && board.infraredHooks.write && board.PowerEnabled())
+    if (channel == board.infraredUart() && board.infraredHooks.write && board.PowerEnabled())
         board.infraredHooks.write(value, board.infraredHooks.context);
     if (channel != oseUart) return;
     using Protocol = P900Baseband::Protocol;
@@ -191,9 +189,11 @@ template <typename A> void RitaBoard::archiveBluetooth(A& a) {
             a.DoVector(replies, bluetoothReplyCapacity);
             bluetoothReplies.assign(replies.begin(), replies.end());
         }
+        if (!a.complete()) baseband.archivePhoneMode(a);
     } else {
         std::vector<uint8_t> replies(bluetoothReplies.begin(), bluetoothReplies.end());
         a.DoVector(replies, bluetoothReplyCapacity);
+        baseband.archivePhoneMode(a);
     }
 }
 template void RitaBoard::archiveBluetooth(StateReader&);
@@ -381,7 +381,7 @@ size_t RitaBoard::connectorReceiveSpace() const {
 }
 
 uint64_t RitaBoard::Time() {
-    const uint64_t tick = uart[infraredUart].currentClock();
+    const uint64_t tick = uart[infraredUart()].currentClock();
     return tick / 156 * 1000 + tick % 156 * 1000 / 156;
 }
 
@@ -389,7 +389,7 @@ bool RitaBoard::SetHooks(const SerialHostHooks* hooks) {
     if (hooks && (infraredAttached() || !hooks->read || !hooks->write || !hooks->pending))
         return false;
     if (!hooks && infraredAttached()) {
-        uart[infraredUart].discardExternalInput();
+        uart[infraredUart()].discardExternalInput();
         scheduleUarts();
     }
     infraredHooks = hooks ? *hooks : SerialHostHooks{};
@@ -397,21 +397,21 @@ bool RitaBoard::SetHooks(const SerialHostHooks* hooks) {
 }
 
 bool RitaBoard::PowerEnabled() {
-    return (clockRegs[4] & infraredClock) && (uartPower[0] & infraredEnable);
+    return (clockRegs[4] & infraredClock()) && (uartPower[0] & infraredEnable);
 }
 
 bool RitaBoard::ReceiveEnabled() {
-    return PowerEnabled() && !uart[infraredUart].internalLoopback();
+    return PowerEnabled() && !uart[infraredUart()].internalLoopback();
 }
 
 HostUartMode RitaBoard::Mode() {
-    const auto& port = uart[infraredUart];
+    const auto& port = uart[infraredUart()];
     const bool optical = ReceiveEnabled();
     return {port.baud(), port.format(), optical, optical};
 }
 
 void RitaBoard::fillInfraredInput() {
-    auto& port = uart[infraredUart];
+    auto& port = uart[infraredUart()];
     if (!infraredHooks.read || !ReceiveEnabled() || port.externalInputPending() ||
         !infraredHooks.pending(infraredHooks.context)) return;
     const auto value = infraredHooks.read(infraredHooks.context);
@@ -425,7 +425,7 @@ void RitaBoard::Kick() {
 
 void RitaBoard::infraredModeChanged() {
     if (!infraredAttached()) return;
-    if (!ReceiveEnabled()) uart[infraredUart].discardExternalInput();
+    if (!ReceiveEnabled()) uart[infraredUart()].discardExternalInput();
     if (infraredHooks.modeChanged) infraredHooks.modeChanged(infraredHooks.context);
 }
 
@@ -720,8 +720,11 @@ bool RitaBoard::map(ArmMem* mem, uint32_t dramBytes) {
     // The P910 board configuration has 32 MiB SDRAM.
     p910Model = dramBytes == (32u << 20);
     if (p910Model) {
-        // R5B01's Euart1 drains 32 bytes on the UART2 receive trigger at FCR 0x41.
+        // R5B01's Euart1 drains 32 bytes on the receive trigger at FCR 0x41.
         uart[bluetoothUart()].setRxLevel1(32);
+        uart[infraredUart()].setRxLevel1(32);
+        // UART6 uses divisor 48 at 9600 baud and divisor 4 at 115200 baud.
+        uart[infraredUart()].setBaudBase(460800);
         bluetoothModeChanged();
     }
     if (nor.size() != (driveNor ? p900Image::p800CoreNorBytes : p900Image::norBytes)) return false;
@@ -859,7 +862,7 @@ bool RitaBoard::mmio(uint32_t pa, unsigned size, bool write, void* data) {
                 dacResamplePhase = 0;
                 scheduleDac();
             }
-            if (write && offset / 4 == 4 && ((old ^ reg) & infraredClock)) {
+            if (write && offset / 4 == 4 && ((old ^ reg) & infraredClock())) {
                 infraredModeChanged();
                 scheduleUarts();
             }
@@ -966,7 +969,7 @@ bool RitaBoard::mmio(uint32_t pa, unsigned size, bool write, void* data) {
         if (write) {
             if (traceUart && reg) std::fprintf(stderr, "UART%u W%u %02x\n", index + 1, reg, unsigned(byte));
             auto& port = uart[index];
-            if (index == infraredUart && infraredAttached() && reg == 4 &&
+            if (index == infraredUart() && infraredAttached() && reg == 4 &&
                 (byte & 0x10) && !port.internalLoopback())
                 port.discardExternalInput();
             if (index == bluetoothUart() && bluetoothAttached() && reg == 4 &&
@@ -977,7 +980,7 @@ bool RitaBoard::mmio(uint32_t pa, unsigned size, bool write, void* data) {
                 bluetoothExpected = 0;
             }
             port.write(reg, byte);
-            if (index == infraredUart && reg <= 4) infraredModeChanged();
+            if (index == infraredUart() && reg <= 4) infraredModeChanged();
         } else byte = uart[index].read(reg);
         intc.set(5 + index, uart[index].irq());
         scheduleUarts();

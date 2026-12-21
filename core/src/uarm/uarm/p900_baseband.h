@@ -21,6 +21,7 @@ class P900Baseband {
     void setBattery(const BatteryPower& setting) { battery = setting; }
     const BatteryPower& batterySetting() const { return battery; }
     uint32_t clocksToEvent(uint64_t clocks) const;
+    template <typename A> void archivePhoneMode(A& a) { a.DoBool(phoneOn); }
     template <typename A> void archive(A& a, uint64_t clocks) {
         // The upper byte was zero in earlier states and now holds the first argument.
         uint32_t frameProgress = frameBytes | (uint32_t(firstArgument) << 24);
@@ -46,6 +47,7 @@ class P900Baseband {
     bool sawPrefix = false;
     bool linked = false;
     bool offlineSim = false;
+    bool phoneOn = false;
 };
 
 #endif
