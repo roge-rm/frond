@@ -120,10 +120,7 @@ void RitaBoard::uartTransmit(void* context, unsigned channel, uint8_t value) {
 
 bool RitaBoard::connectBluetooth(const std::string& path, std::string& why) {
     if (bluetoothPath == path && bluetooth.Connected()) return true;
-    if (p910Model) {
-        bluetooth.SetAddress(bluetoothAddress());
-        bluetooth.SetCommandCreditReserve(bluetoothCommandCreditReserve);
-    }
+    if (p910Model) bluetooth.SetAddress(bluetoothAddress());
     if (!bluetooth.Open(path, why)) return false;
     bluetoothPath = path;
     bluetoothPacket.clear();
@@ -136,6 +133,14 @@ bool RitaBoard::connectBluetooth(const std::string& path, std::string& why) {
 void RitaBoard::disconnectBluetooth() {
     bluetoothPath.clear();
     bluetoothModeChanged();
+}
+
+void RitaBoard::moveBluetoothFrom(RitaBoard& source) {
+    if (!source.bluetoothAttached()) return;
+    bluetoothPath = source.bluetoothPath;
+    source.disconnectBluetooth();
+    bluetooth.SetAddress(bluetoothAddress());
+    bluetoothModeChanged(true);
 }
 
 unsigned RitaBoard::bluetoothUart() const { return p910Model ? connectorUart : 0; }
@@ -725,6 +730,7 @@ bool RitaBoard::map(ArmMem* mem, uint32_t dramBytes) {
         uart[infraredUart()].setRxLevel1(32);
         // UART6 uses divisor 48 at 9600 baud and divisor 4 at 115200 baud.
         uart[infraredUart()].setBaudBase(460800);
+        bluetooth.SetCommandCreditReserve(bluetoothCommandCreditReserve);
         bluetoothModeChanged();
     }
     if (nor.size() != (driveNor ? p900Image::p800CoreNorBytes : p900Image::norBytes)) return false;

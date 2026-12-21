@@ -209,6 +209,8 @@ class RitaSoc final : public SoC, private HostInfraredPort, private MemoryStickS
     }
     void Replace(std::unique_ptr<P900Machine> next) {
         SoC::Reset();
+        if (machine && device == deviceTypeSonyEricssonP910)
+            next->hardware().moveBluetoothFrom(machine->hardware());
         machine = std::move(next);
         if (infraredHooks.read) Infrared().SetHooks(&infraredHooks);
         penHeld = false;

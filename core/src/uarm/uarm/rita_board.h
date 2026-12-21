@@ -93,6 +93,7 @@ class RitaBoard : private HostInfraredPort {
     template <typename A> void archiveBluetooth(A& a);
     bool connectBluetooth(const std::string& path, std::string& why);
     void disconnectBluetooth();
+    void moveBluetoothFrom(RitaBoard& source);
     bool bluetoothAttached() const { return !bluetoothPath.empty(); }
     void observe(ArmExactRun* run) { activeRun = run; }
     bool irq() const { return intc.irq(); }
