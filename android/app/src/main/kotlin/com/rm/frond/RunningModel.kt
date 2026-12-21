@@ -907,7 +907,7 @@ class RunningModel(
     fun makeCard(cardName: String, kind: String, size: Int) {
         pickerMaking = false
         cardJob("Making the card", "Couldn't make the card") { cancelled, progress, made ->
-            Cards.makeCard(sessions, cardName, kind, size, cancelled, progress, made)
+            Cards.makeCard(sessions, cardName, kind, size, cancelled, progress, made, formatUiqStick = device.rita)
         }
     }
 

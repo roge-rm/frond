@@ -757,8 +757,9 @@ bool RitaBoard::mmio(uint32_t pa, unsigned size, bool write, void* data) {
                     // Exyin switches the flip input to the opposite level after each transition.
                     if (index == 0x10c) {
                         intc.set(43, (flip == Flip::closed) == bool(next & (1u << (43 - 32))));
-                        if (memoryStickAttached() || (portRegs[0] & memoryStickSensePin))
-                            updateMemoryStickSense();
+                        if (stickInserted) updateMemoryStickSense();
+                        // For an empty slot, only a physical removal can raise the interrupt.
+                        else if (!(next & memoryStickSensePolarity)) intc.set(memoryStickSenseIrq, false);
                     }
                     // The stock FIFO handler masks the interrupt to consume its notification.
                     if (index == 0 && ((previous & ~next) & (1u << 11))) intc.set(11, false);

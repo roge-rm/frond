@@ -400,7 +400,8 @@ std::unique_ptr<P900Machine> P900Machine::reopen(std::vector<uint8_t> nor, std::
             why = "Invalid Rita Memory Stick state or missing card image";
             return {};
         }
-    } else if (swapStick && mediaSource) {
+    } else if (mediaSource && mediaSource->memoryStickAttached()) {
+        // A sidecar found beside an empty-slot state stays available for insertion.
         machine->board.moveMemoryStickFrom(*mediaSource);
     }
     why.clear();

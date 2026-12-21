@@ -168,18 +168,17 @@ inline std::vector<uint8_t> fromLogical(const uint8_t* image,uint64_t bytes,cons
 // stick wiped on a PC. The TG50 driver then finds every L in its first mount scan; on an erased stick
 // it reads every page of each free block before it claims one for an L, about 50 s at 128 MB.
 inline std::vector<uint8_t> blank(const Geometry& g) {
-    auto image = fromLogical(nullptr, 0, g);
+    return fromLogical(nullptr, 0, g);
+}
+// A partitioned classic stick with the disabled-block list the UIQ driver expects.
+inline std::vector<uint8_t> formatted(const Geometry& g) {
+    auto image = blank(g);
     // UIQ checks the first disabled block against the physical block count.
     for (unsigned copy = 0; copy < 2; ++copy) {
         auto* list = image.data() + (size_t(copy) * g.pagesPerBlock + 1) * MemoryStickMedia::recordBytes;
         be16(list, g.blocks - 1);
         be16(list + 2, 0xffff);
     }
-    return image;
-}
-// A partitioned classic stick with the disabled-block list the UIQ driver expects.
-inline std::vector<uint8_t> formatted(const Geometry& g) {
-    auto image = blank(g);
     const auto& layout = *layoutOf(g);
     std::array<uint8_t, 8> made{};
     std::copy_n(image.data() + 0x1ac, made.size(), made.data());

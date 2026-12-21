@@ -39,6 +39,15 @@ class MachineSettingsTest {
         assertEquals(BluetoothChoice.OFF, legacy.bluetooth)
     }
 
+    @Test fun pSeriesDirectInfraredSettingsLoadOffOnPalm() {
+        val phone = checkNotNull(Device.byId("sonyericsson-p900"))
+        for (mode in listOf(InfraredChoice.PTY, "unix:/data/local/tmp/frond-peer")) {
+            val saved = MachineSettings(infrared = mode)
+            assertEquals(InfraredChoice.OFF, saved.forDevice(phone, Device.TX).infrared)
+            assertEquals(InfraredChoice.OFF, saved.forDevice(Device.TX).infrared)
+        }
+    }
+
     // A saved port or microphone the device doesn't have loads off; what it has stays.
     @Test fun absentPeripheralsLoadOff() {
         val saved = MachineSettings(infrared = "tcp:5030", serial = "pty", bluetooth = "socket:/x", microphone = true)

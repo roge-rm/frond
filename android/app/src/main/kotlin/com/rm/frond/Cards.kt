@@ -1105,7 +1105,8 @@ object Cards {
     // A new formatted card in the drawer: `size` in MiB for SD and Pro, MB for a classic stick.
     // Returns an error or null; `made` gets the new id.
     fun makeCard(sessions: File, name: String, kind: String, size: Int, cancelled: () -> Boolean = { false },
-                 progress: ((Long, Long) -> Unit)? = null, made: ((String) -> Unit)? = null): String? {
+                 progress: ((Long, Long) -> Unit)? = null, made: ((String) -> Unit)? = null,
+                 formatUiqStick: Boolean = false): String? {
         val library = libraryFor(sessions)
         val wanted = name.trim()
         if (wanted.isEmpty()) return "Give the card a name."
@@ -1114,7 +1115,8 @@ object Cards {
         NewCopy(library).use { copy ->
             if (!copy.ok) return "Couldn't add the card."
             val file = File(copy.dir, fileOfKind(fileKind))
-            val r = runTool(arrayOf("make", toolKind(fileKind), size.toString(), file.path), cancelled, progress)
+            val toolKind = if (formatUiqStick && fileKind == "ms") "ms-uiq" else toolKind(fileKind)
+            val r = runTool(arrayOf("make", toolKind, size.toString(), file.path), cancelled, progress)
             if (!r.ok) return toolError(r)
             val logical = cardHeader(file)?.second ?: return "Couldn't add the card."
             adoptNew(library, copy, Card(copy.id, wanted, fileKind, now(), null, logical, newIdentity(), false,

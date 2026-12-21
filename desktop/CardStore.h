@@ -1427,7 +1427,7 @@ inline QString toolError(const ToolResult& r) { return r.code == "cancelled" ? Q
 
 // A new formatted card in the drawer. `size` as in sizesFor().
 inline QString makeCard(const QString& sessions, const QString& name, const QString& kind, int size,
-                        const frondSessions::CopyProgress& progress = {}, QString* id = nullptr) {
+                        const frondSessions::CopyProgress& progress = {}, QString* id = nullptr, bool formatUiqStick = false) {
     const auto library = libraryFor(sessions);
     if (name.trimmed().isEmpty()) return QStringLiteral("Give the card a name.");
     if (freeCardName(library, name.trimmed()) != name.trimmed()) return QStringLiteral("There's already a card called %1.").arg(name.trimmed());
@@ -1436,7 +1436,8 @@ inline QString makeCard(const QString& sessions, const QString& name, const QStr
     const bool sdContainer = kind == "mmc" || kind == "pc-card";
     const auto fileKind = sdContainer ? QStringLiteral("sd") : kind;
     const auto file = copy.dir + '/' + fileOfKind(fileKind);
-    const auto r = runCardTool(cardTool(), {QStringLiteral("make"), toolKind(fileKind), QString::number(size), file}, progress);
+    const auto toolType = formatUiqStick && fileKind == "ms" ? QStringLiteral("ms-uiq") : toolKind(fileKind);
+    const auto r = runCardTool(cardTool(), {QStringLiteral("make"), toolType, QString::number(size), file}, progress);
     if (!r.ok) return toolError(r);
     qint64 logical = 0;
     if (!cardHeader(file, nullptr, &logical)) return QStringLiteral("Couldn't add the card.");

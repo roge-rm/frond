@@ -187,13 +187,14 @@ inline unsigned parseNumber(const std::string& text) {
 }
 
 // A new formatted card of `size`: MiB for SD and Pro, MB for a classic stick.
-inline Result make(Kind kind, unsigned size, const std::filesystem::path& dest, const Progress& progress = {}) {
+inline Result make(Kind kind, unsigned size, const std::filesystem::path& dest, const Progress& progress = {},
+                   bool formatUiqStick = false) {
     Run run{progress};
     if (kind == Kind::ms) {
         if (!msMegabytesTaken(size)) return fail("size", "Choose a classic Memory Stick of " + sizeList(kind) + ".");
         const auto* geometry = frondMsGeometry::byMegabytes(size);
         if (auto space = checkSpace(dest, msFileBytes(*geometry)); !space.ok) return space;
-        return writeMs(dest, frondMs::blank(*geometry), run);
+        return writeMs(dest, formatUiqStick ? frondMs::formatted(*geometry) : frondMs::blank(*geometry), run);
     }
     const bool sdhc = kind == Kind::sd && frondSd::validSdhcMib(size);
     const bool taken = kind == Kind::sd ? (frondSd::validCardMib(size) || sdhc) && sdBytesTaken(uint64_t(size) << 20)
@@ -761,8 +762,10 @@ inline Result run(const std::vector<std::string>& args, const Progress& progress
     Kind kind;
     Result result;
     if (args.size() == 4 && args[0] == "make") {
-        if (!parseKind(args[1], kind)) return fail("usage", "The card kind is sd, ms or mspro.");
-        result = make(kind, parseNumber(args[2]), args[3], progress);
+        const bool formatUiqStick = args[1] == "ms-uiq";
+        if (formatUiqStick) kind = Kind::ms;
+        else if (!parseKind(args[1], kind)) return fail("usage", "The card kind is sd, ms, ms-uiq or mspro.");
+        result = make(kind, parseNumber(args[2]), args[3], progress, formatUiqStick);
         if (result.ok) result.message = std::string(kindName(kind)) + " " + std::to_string(sizeOf(args[3]));
     } else if (args.size() == 4 && args[0] == "import") {
         if (!parseKind(args[2], kind)) return fail("usage", "The card kind is sd, ms or mspro.");

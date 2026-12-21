@@ -314,7 +314,7 @@ CardPickerDialog::CardPickerDialog(const QString& sessions, const QString& machi
         const auto name = dialog.name->text(), kind = dialog.kind();
         const int size = dialog.size();
         const auto error = runCardJob(this, tr("Making the card…"), [&](const frondSessions::CopyProgress& progress) {
-            return frondCards::makeCard(this->sessions, name, kind, size, progress, &id);
+            return frondCards::makeCard(this->sessions, name, kind, size, progress, &id, frondFirmware::isRita(this->device));
         });
         if (!error.isEmpty() && error != "Cancelled.") QMessageBox::warning(this, tr("New card"), error);
         fill(id.isEmpty() ? chosen() : id);

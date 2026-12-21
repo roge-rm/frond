@@ -269,6 +269,7 @@ data class MachineSettings(
         speed = if (device.jornada) CpuSpeed.ORIGINAL else speed,
         infrared = if (device.has(Device.INFRARED) &&
             (!device.rita || device.infrared && infrared != InfraredChoice.PHONE && infrared != InfraredChoice.SYNC_MANAGER) &&
+            (device.rita || InfraredChoice.direct(infrared) == null) &&
             (!infrared.startsWith(InfraredChoice.UNIX) || InfraredChoice.direct(infrared) != null) &&
             (infrared != InfraredChoice.PRINTER || device.infraredPrinterGreyed == null)) infrared else InfraredChoice.OFF,
         serial = when {
@@ -364,8 +365,11 @@ data class MachineSettings(
                 serial == InfraredChoice.PRINTER && !to.serialPrinter -> InfraredChoice.OFF
                 else -> serial
             },
-            infrared = if (infrared == InfraredChoice.SYNC_MANAGER && !(to.infrared && SyncProtocol.forDevice(to) == SyncProtocol.HOT_SYNC))
-                InfraredChoice.OFF else infrared,
+            infrared = when {
+                InfraredChoice.direct(infrared) != null && !(to.rita && to.infrared) -> InfraredChoice.OFF
+                infrared == InfraredChoice.SYNC_MANAGER && !(to.infrared && SyncProtocol.forDevice(to) == SyncProtocol.HOT_SYNC) -> InfraredChoice.OFF
+                else -> infrared
+            },
             irSync = if (from == to) irSync else null,
         )
 
