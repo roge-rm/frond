@@ -414,8 +414,12 @@ void cpuSa1100LateRun(ArmCpu* cpu, uint32_t budget);
 // Data access, fetch and cache operation records from the guest thread. mva is the access's MVA.
 void cpuSa1100LateAccess(ArmCpu* cpu, uint32_t mva, bool write, bool c, bool b, uint64_t now);
 void cpuSa1100LateFetch(ArmCpu* cpu, uint32_t mva, bool cached, uint64_t now);
-// The interpreter's fetch by MVA (icache.cpp), once per cached line in a row.
-void cpuSa1100LateStepFetch(ArmCpu* cpu, uint32_t mva, bool cached);
+// The interpreter's fetch by MVA from pa (icache.cpp), once per cached line in a row.
+void cpuSa1100LateStepFetch(ArmCpu* cpu, uint32_t mva, uint32_t pa, bool cached);
+// The PA an MVA translated to, for the model's line fills (once per page until the next map change), and a change
+// of the MMU's TLB, tables, domains, S or R (the I-cache's permission hook). A no-op without late charges.
+void cpuSa1100LateMap(ArmCpu* cpu, uint32_t mva, uint32_t pa);
+void cpuSa1100LateMapChanged(ArmCpu* cpu);
 enum class Sa1100LateOp : uint32_t { flushData = 1, flushInstruction, flushDataEntry, cleanDataEntry, drain };
 void cpuSa1100LateOp(ArmCpu* cpu, Sa1100LateOp op, uint32_t mva);
 // The guest clock now, as a record's: costClock and the clocks of the run, lean run or batch so far.
@@ -620,6 +624,10 @@ void cpuArm920ApplyState(ArmCpu*, const Arm920SavedState&);
 // any of these. In Fast the guarded step's instruction fetches also go through the lean decode cache, so
 // the ARM920T I-cache model keeps no lines.
 using Arm920LeanPage = uint8_t* (*)(void* context, uint32_t pa, bool write, bool* counted);
+// StrongARM late charges: a flash page's array as it reads in array mode, for saved cache lines filled before
+// the flash left it (cpuSa1100LateCapture). Null for anything else. Called with the lean context.
+using Sa1100ArrayPage = const uint8_t* (*)(void* context, uint32_t pa);
+void cpuSa1100SetArrayPage(ArmCpu*, Sa1100ArrayPage page);
 using Arm920LeanGuard = bool (*)(uint32_t instruction, const uint32_t* registers, uint32_t cpsr, uint32_t spsr);
 void cpuArm920SetLean(ArmCpu*, Arm920LeanPage page, Arm920LeanGuard guard, void* context);
 // Fast: RAM at base repeats every size bytes (a power of two) up to end, so the code maps and the JIT treat each

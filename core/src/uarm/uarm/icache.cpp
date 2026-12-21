@@ -226,7 +226,7 @@ static FORCE_INLINE bool icachePrvArm920Fetch(struct icache* ic, uint32_t va, un
     bool cacheable;
     if (!icachePrvTranslateV4T<true>(ic, va, privileged, fsr, pa, cacheable)) return false;
     const bool cached = ic->arm920Enabled && !ic->arm920LeanWord && cacheable;
-    if (__builtin_expect(ic->sa1100Late, 0)) cpuSa1100LateStepFetch(ic->sa1100Cpu, va, ic->arm920Enabled && cacheable);
+    if (__builtin_expect(ic->sa1100Late, 0)) cpuSa1100LateStepFetch(ic->sa1100Cpu, va, pa, ic->arm920Enabled && cacheable);
     const auto fetchUncached = [&] {
         if (ic->sa1100Cpu) cpuSa1100BusCharge(ic->sa1100Cpu, Sa1100Bus::read);
         if (size == 2) {
@@ -705,6 +705,7 @@ static void icachePrvPermChanged(void* ctx) {
         for (auto& buffer : ic->fetchBuffers) buffer.fetchKey = 0;
     }
     ic->epoch++;
+    if (__builtin_expect(ic->sa1100Late, 0)) cpuSa1100LateMapChanged(ic->sa1100Cpu);
 }
 
 struct icache* icacheInit(struct ArmMem* mem, struct ArmMmu* mmu) {
