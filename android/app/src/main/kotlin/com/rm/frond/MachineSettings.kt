@@ -257,9 +257,11 @@ data class MachineSettings(
     // starts off, so an older session that had one on loads without it.
     fun forDevice(device: Device): MachineSettings = copy(
         engine = if (device.engineChoice) engine else Engine.EXACT,
-        infrared = if (device.has(Device.INFRARED)) infrared else InfraredChoice.OFF,
+        infrared = if (device.has(Device.INFRARED) &&
+            (infrared != InfraredChoice.PRINTER || device.infraredPrinterGreyed == null)) infrared else InfraredChoice.OFF,
         serial = when {
             !device.has(Device.SERIAL) -> InfraredChoice.OFF
+            serial == InfraredChoice.LOCAL_TALK && !device.runs(Device.LOCAL_TALK) -> InfraredChoice.OFF
             serial == InfraredChoice.KEYBOARD && !device.runs(Device.SERIAL_KEYBOARD) -> InfraredChoice.OFF
             else -> serial
         },
@@ -330,6 +332,7 @@ data class MachineSettings(
             strongArmRamMib = strongArmRamMib.takeIf { it in to.psionRamSizes } ?: 0,
             workaboutSerial = workaboutSerialFor(to),
             serial = when {
+                serial == InfraredChoice.LOCAL_TALK && !to.runs(Device.LOCAL_TALK) -> InfraredChoice.OFF
                 serial == InfraredChoice.PPP && !(to.directPpp && to.serialPort) -> InfraredChoice.OFF
                 serial == InfraredChoice.SYNC_MANAGER && !SyncProtocol.serialHotSync(to) -> InfraredChoice.OFF
                 serial == InfraredChoice.KEYBOARD && !to.serialKeyboard -> InfraredChoice.OFF

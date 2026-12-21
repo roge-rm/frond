@@ -194,6 +194,13 @@ object Sessions {
         }
     }
 
+    internal fun emateDiagnostics(file: File, device: Device): Boolean {
+        val metadata = java.io.ByteArrayOutputStream()
+        return withNor(file, device, setOf(device.norSize), metadata) { _, _ ->
+            "any-firmware" in metadata.toString(Charsets.US_ASCII.name()).lineSequence()
+        } == true
+    }
+
     fun norMd5(file: File, supportedSizes: Set<Long>? = null): String? = withNor(file, supportedSizes = supportedSizes) { input, size ->
         val digest = java.security.MessageDigest.getInstance("MD5")
         val buffer = ByteArray(1 shl 16)

@@ -309,6 +309,7 @@ Protocol protocol(frondFirmware::Device device) {
     if (int(device) == deviceTypeRx1950 || int(device) == deviceTypeIpaq210 ||
         int(device) == deviceTypeAximX51v || frondFirmware::isMde(device))
         return Protocol::activeSync;
+    if (deviceTypeIsNewton5(int(device)) && frondFirmware::capabilities(device).serial) return Protocol::newton;
     if (frondFirmware::psionLink(device)) return Protocol::psion;
     const auto caps = frondFirmware::capabilities(device);
     const bool irHotSync = frondFirmware::palmOs(device) && caps.infrared;
@@ -333,7 +334,7 @@ bool usbHotSync(frondFirmware::Device device) {
 
 bool startsFromBar(frondFirmware::Device device) {
     const auto kind = protocol(device);
-    return kind == Protocol::activeSync || kind == Protocol::psion || cradleHotSync(device);
+    return kind == Protocol::activeSync || kind == Protocol::psion || kind == Protocol::newton || cradleHotSync(device);
 }
 
 bool available(Protocol protocol) {
@@ -399,8 +400,9 @@ bool editMachine(QWidget* parent, const QString& id, Protocol protocol, bool net
     load(assignment ? assignment->profileId : 0);
     // A Psion syncs Agenda through Calendar and Tasks. Its connection is set in the guest.
     const bool psion = protocol == Protocol::psion;
+    const bool newton = protocol == Protocol::newton;
     const bool palm = protocol != Protocol::activeSync;
-    auto* transport = !palm || (networkHotSync && !psion) ? new QComboBox(&dialog) : nullptr;
+    auto* transport = !palm || (networkHotSync && !psion && !newton) ? new QComboBox(&dialog) : nullptr;
     if (transport) {
         transport->setObjectName("syncConnection");
         if (palm) transport->addItems({QObject::tr("USB or serial"), QObject::tr("Network")});
@@ -556,7 +558,7 @@ bool editMachine(QWidget* parent, const QString& id, Protocol protocol, bool net
                     return;
                 }
             }
-            if (!library.Assign(device, id, problem, psion ? "psion" : palm ? "palm" : "winmo")) { showError(&dialog, text(problem)); return; }
+            if (!library.Assign(device, id, problem, newton ? "newton" : psion ? "psion" : palm ? "palm" : "winmo")) { showError(&dialog, text(problem)); return; }
         } else if (!library.Unassign(device, problem)) { showError(&dialog, text(problem)); return; }
         dialog.accept();
     });
@@ -581,6 +583,8 @@ SyncWindow::SyncWindow(QWidget* parent) : QDialog(parent) {
     rename = addButton(this, profileRow, tr("Rename…"), "profileRename", [this] { nameProfile(true); });
     remove = addButton(this, profileRow, tr("Delete…"), "profileDelete", [this] { deleteProfile(); });
     addButton(this, profileRow, tr("Refresh"), "syncRefresh", [this] { refresh(); });
+    startSync = addButton(this, profileRow, tr("Sync"), "syncStart", [this] { emit startSyncRequested(); });
+    startSync->hide();
     tabs = new QTabWidget(this);
     layout->addWidget(tabs, 1);
 
@@ -684,9 +688,10 @@ SyncWindow::SyncWindow(QWidget* parent) : QDialog(parent) {
 
 void SyncWindow::setDeviceKind(const std::string& newKind) {
     deviceKind = newKind;
+    startSync->setVisible(deviceKind == "newton");
     // Backups and the install queue are HotSync's; the queue also holds ActiveSync's cabs.
-    tabs->setTabVisible(1, deviceKind != "winmo" && deviceKind != "psion");
-    tabs->setTabVisible(2, deviceKind != "psion");
+    tabs->setTabVisible(1, deviceKind != "winmo" && deviceKind != "psion" && deviceKind != "newton");
+    tabs->setTabVisible(2, deviceKind != "psion" && deviceKind != "newton");
     if (!tabs->isTabVisible(tabs->currentIndex())) tabs->setCurrentIndex(0);
     if (library.Root().empty()) return;
     showPalmConduits();
@@ -1023,7 +1028,7 @@ void SyncWindow::queueFiles() {
 void SyncWindow::showPalmConduits() {
     const QSignalBlocker blocked(palmConduits);
     const auto info = profile.IsOpen() ? library.FindProfile(profileId) : std::nullopt;
-    if (!info || deviceKind == "winmo" || deviceKind == "psion") {
+    if (!info || deviceKind == "winmo" || deviceKind == "psion" || deviceKind == "newton") {
         palmConduits->hide();
         return;
     }

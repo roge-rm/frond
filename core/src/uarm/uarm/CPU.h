@@ -13,9 +13,15 @@
 #include "pace_patch.h"
 
 struct ArmCpu;
-enum class ArmCpuModel { armv5te, arm920t, arm710t, arm7100, sa1100, pxa310, arm925t, arm926ejs, arm1136jfs, cortexA8 };
+enum class ArmCpuModel { armv5te, arm920t, arm710t, arm7100, sa1100, pxa310, arm925t, arm926ejs, arm1136jfs, cortexA8, arm610, sa110 };
 
+constexpr bool cpuModelIsStrongArm(ArmCpuModel model) {
+    return model == ArmCpuModel::sa1100 || model == ArmCpuModel::sa110;
+}
+
+constexpr uint32_t arm610CpuId = 0x41560610;
 constexpr uint32_t arm7100CpuId = 0x41047100;
+constexpr uint32_t sa110CpuId = 0x4401a100;
 constexpr uint32_t sa1100CpuId = 0x4401a11b;
 constexpr uint32_t sa1110CpuId = 0x6901b118;
 ArmCpuModel cpuGetModel(const ArmCpu* cpu);

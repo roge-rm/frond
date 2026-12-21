@@ -700,6 +700,10 @@ void cpuReset(struct ArmCpu *cpu, uint32_t pc) {
     cpu->F = true;
     cpu->M = ARM_SR_MODE_SVC;
     cpu->privileged = true;
+    if (cpu->model == ArmCpuModel::arm610) {
+        cpu->T = false;
+        cpu->arm710Cache.reset();
+    }
 
     cpuPrvSetPC(cpu, pc);
     cpuPrvIdleForget(cpu);
@@ -711,7 +715,8 @@ void cpuReset(struct ArmCpu *cpu, uint32_t pc) {
             mmuReset(cpu->memorySystem.mmu);
             if (cpu->model == ArmCpuModel::arm920t) cp15MMUConfigureArm920Bootstrap(cpu->cp15.cp15mmu);
             if (cpuModelIsArm710(cpu->model)) cp15MMUConfigureArm710(cpu->cp15.cp15mmu);
-            if (cpu->model == ArmCpuModel::sa1100) cp15MMUConfigureSa1100(cpu->cp15.cp15mmu);
+            if (cpuModelIsStrongArm(cpu->model)) cp15MMUConfigureSa1100(cpu->cp15.cp15mmu);
+            if (cpu->model == ArmCpuModel::sa110) cpu->T = false;
             if (cpu->model == ArmCpuModel::pxa310) {
                 cpu->T = false;
                 cp15MMUResetPxa310(cpu->cp15.cp15mmu);
@@ -791,7 +796,9 @@ struct ArmCpu *cpuInit(uint32_t pc, struct ArmMem *mem, uint8_t memorySystemKind
             model == ArmCpuModel::arm1136jfs)
             icacheSetFcsePid(cpu->ic, &cpu->pid);
         cpu->cp15.cp15mmu =
-            cp15MMUInit(cpu, cpu->memorySystem.mmu, cpu->ic, cpuid, cacheId, xscale, omap);
+            cp15MMUInit(cpu, cpu->memorySystem.mmu, cpu->ic,
+                        model == ArmCpuModel::arm610 ? arm610CpuId :
+                        model == ArmCpuModel::sa110 && !cpuid ? sa110CpuId : cpuid, cacheId, xscale, omap);
         cpu->arm920DataCache = cp15MMUArm920DataCache(cpu->cp15.cp15mmu);
         cpu->cp15ControlWord = cp15MMUControlWord(cpu->cp15.cp15mmu);
         if (cpuModelIsArmV6OrA8(model)) cpu->ic->arm1136Control = cpu->cp15ControlWord;
@@ -817,10 +824,11 @@ struct ArmCpu *cpuInit(uint32_t pc, struct ArmMem *mem, uint8_t memorySystemKind
     if (!xscale) cpu->CPAR = 0xffff;
 
     cpuReset(cpu, pc);
-    if (model == ArmCpuModel::sa1100) cpuSetCostModel(cpu, true, uint8_t(cost::Core::sa1100), true);
+    if (cpuModelIsStrongArm(model)) cpuSetCostModel(cpu, true, uint8_t(cost::Core::sa1100), true);
 
 #ifdef FROND_DYNARMIC
-    if (memorySystemKind == ARM_MEMORY_SYSTEM_MMU && cpuPrvJitWanted(model, allowJitEnv)) {
+    if (memorySystemKind == ARM_MEMORY_SYSTEM_MMU && model != ArmCpuModel::sa110 &&
+        cpuPrvJitWanted(model, allowJitEnv)) {
         if (model == ArmCpuModel::cortexA8) {
             cpuCortexA8SetJit(cpu, true);
         } else if (model == ArmCpuModel::arm1136jfs) {
@@ -2221,7 +2229,8 @@ void cpuArm920SetIcacheIndexCompatibility(ArmCpu* cpu, bool enabled) {
 }
 
 void cpuArm920SetMemoryCheck(ArmCpu* cpu, Arm920MemoryCheck check, void* context, bool coherent, bool ramSupported) {
-    if (cpu->model != ArmCpuModel::arm920t && cpu->model != ArmCpuModel::arm926ejs) return;
+    if (cpu->model != ArmCpuModel::arm920t && cpu->model != ArmCpuModel::arm926ejs &&
+        cpu->model != ArmCpuModel::sa110) return;
     auto* dc = cp15MMUArm920DataCache(cpu->cp15.cp15mmu);
     dc->mem = cpu->mem;
     dc->check = check;
@@ -2330,7 +2339,7 @@ void cpuArm920ApplyState(ArmCpu* cpu, const Arm920SavedState& s) {
 }
 
 bool cpuSa1100CaptureState(const ArmCpu* cpu, Sa1100SavedState& s) {
-    if (cpu->model != ArmCpuModel::sa1100 || cpu->jitHint.pending || !cpuArm920CaptureState(cpu, s)) return false;
+    if (!cpuModelIsStrongArm(cpu->model) || cpu->jitHint.pending || !cpuArm920CaptureState(cpu, s)) return false;
     s.costClock = cpu->costClock;
     s.writeBuffer = cpu->sa1100WriteBuffer;
     s.clockSwitch = cpu->sa1100ClockSwitch;

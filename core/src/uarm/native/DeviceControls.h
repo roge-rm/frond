@@ -39,7 +39,7 @@ enum class DeviceControlStyle { tx, e2, zire72, m515, iiix, tg50, zodiac, ipaq21
                                 ipaqH3600, ipaqH3700, ipaqH3800, jornada545, jornada548, jornada720, jornada728,
                                 mobilePro900, mobilePro790, workPadZ50, velo1, mobilePro450, casioA11, casioA51, mobilePro750, mobilePro700, mobilePro880, casioE55, casioEm500, casioE700, casioBe300, philipsNino,
                                 newtonOmp, newtonPi7000, newtonNotePhone, newtonLindy, newtonMarco, emate300,
-                                magicLink, envoy, p900, p800, p910 };
+                                magicLink, envoy, p900, p800, p910, newtonMp2x00 };
 // Parts of a strip that can be hidden: the TG50's and h4350's keyboards and the TG50's side tab. A device with two
 // arrangements, like the Zodiac, puts its keys under the screen (below) or in panels either side of
 // it (around), and only the current arrangement's keys are shown.
@@ -1353,12 +1353,13 @@ inline const DeviceControlProfile& casioBe300Controls() {
 // flat-bottomed window.
 // glassBottom is where the glass ends at the sides; the original's dips by glassDip in the middle.
 struct NewtonSilkGeometry { int height, glassBottom, glassDip; };
+constexpr int sharpExpertPadHingeWidth = 12;
 constexpr NewtonSilkGeometry newtonSilkGeometry(DeviceControlStyle style) {
     return style==DeviceControlStyle::newtonOmp ? NewtonSilkGeometry{148,100,26}
          : style==DeviceControlStyle::newtonMarco ? NewtonSilkGeometry{120,100,0} : NewtonSilkGeometry{124,100,6};
 }
 inline const DeviceControlProfile& newtonSilkControls(DeviceControlStyle style) {
-    static const DeviceButton keys[] = {
+    static constexpr DeviceButton keys[] = {
         {keyIdHard1, {8,6,60,88}, "Names", DeviceControlIcon::contacts},
         {keyIdHard2, {84,6,60,88}, "Dates", DeviceControlIcon::calendar},
         {keyIdHome, {154,6,60,88}, "Extras", DeviceControlIcon::home},
@@ -1369,12 +1370,22 @@ inline const DeviceControlProfile& newtonSilkControls(DeviceControlStyle style) 
         {keyIdHard3, {331,6,60,88}, "Find", DeviceControlIcon::legend},
         {keyIdHard4, {404,6,60,88}, "Assist", DeviceControlIcon::legend},
     };
-    auto make=[](DeviceControlStyle s) {
-        return DeviceControlProfile{480,newtonSilkGeometry(s).height,keys,std::size(keys),{0,0,0,0},0,{0,0,0,0},s,0.15f,2,0};
+    static const auto german = [] {
+        std::array<DeviceButton, std::size(keys)> result{};
+        std::copy(std::begin(keys), std::end(keys), result.begin());
+        constexpr const char* labels[] = {"Kartei", "Termine", "Extras", "Nach oben",
+                                          "Übersicht", "Nach unten", "Storno", "Suchen", "Assist."};
+        for (size_t i = 0; i < result.size(); ++i) result[i].label = labels[i];
+        return result;
+    }();
+    auto make = [](DeviceControlStyle style, const DeviceButton* buttons) {
+        return DeviceControlProfile{480,newtonSilkGeometry(style).height,buttons,std::size(keys),
+                                    {0,0,0,0},0,{0,0,0,0},style,0.15f,2,0};
     };
-    static const DeviceControlProfile omp=make(DeviceControlStyle::newtonOmp),pi7000=make(DeviceControlStyle::newtonPi7000);
-    static const DeviceControlProfile notePhone=make(DeviceControlStyle::newtonNotePhone),lindy=make(DeviceControlStyle::newtonLindy);
-    static const DeviceControlProfile marco=make(DeviceControlStyle::newtonMarco);
+    static const DeviceControlProfile omp=make(DeviceControlStyle::newtonOmp,keys),pi7000=make(DeviceControlStyle::newtonPi7000,keys);
+    static const DeviceControlProfile notePhone=make(DeviceControlStyle::newtonNotePhone,german.data());
+    static const DeviceControlProfile lindy=make(DeviceControlStyle::newtonLindy,keys);
+    static const DeviceControlProfile marco=make(DeviceControlStyle::newtonMarco,keys);
     switch(style) {
         case DeviceControlStyle::newtonPi7000: return pi7000;
         case DeviceControlStyle::newtonNotePhone: return notePhone;
@@ -1383,6 +1394,16 @@ inline const DeviceControlProfile& newtonSilkControls(DeviceControlStyle style) 
         default: return omp;
     }
 }
+// The MessagePad 2000 and 2100 put the power slider on the left edge. Their icon row is on the LCD.
+inline const DeviceControlProfile& newtonMp2x00Controls() {
+    static const DeviceControlProfile profile{
+        .width = 320, .height = 0, .buttons = nullptr, .count = 0,
+        .navigator = {}, .navigatorCorner = 0, .select = {}, .style = DeviceControlStyle::newtonMp2x00,
+        .sideTab = {-40,-480,40,480}, .sideTabWidth = 40,
+    };
+    return profile;
+}
+
 // Apple eMate 300 under the 480x320 screen, 1 unit per pixel: the lid's edge and hinge, then the
 // keyboard from a three-quarter photo with the perspective taken out, the real base scaled to the
 // screen's width. A short row of Newton keys on top (Close, Extras; Dock, Send, Receive; the scroll
@@ -3147,6 +3168,7 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         case DeviceArt::newtonMp130: return newtonSilkControls(DeviceControlStyle::newtonLindy);
         case DeviceArt::motorolaMarco: return newtonSilkControls(DeviceControlStyle::newtonMarco);
         case DeviceArt::emate300: return emate300Controls();
+        case DeviceArt::newtonMp2x00: return newtonMp2x00Controls();
         case DeviceArt::magicLink: return magicLinkControls();
         case DeviceArt::envoy: return envoyControls();
         case DeviceArt::p900: return p900Controls(DeviceControlStyle::p900);
@@ -3405,7 +3427,8 @@ inline int deviceScreenLeft(const DeviceControlProfile& profile, const DeviceCon
                ? profile.sideTabWidth/profile.unit : 0;
 }
 inline int deviceControlsWidth(const DeviceControlProfile& profile, int screenWidth, const DeviceControlView& view={}) {
-    return screenWidth+deviceScreenLeft(profile,view)+
+    const int hinge = profile.style == DeviceControlStyle::newtonPi7000 && !view.bare ? sharpExpertPadHingeWidth : 0;
+    return screenWidth+deviceScreenLeft(profile,view)+hinge+
            (deviceControlsAround(profile,view) ? profile.panelWidth/profile.unit : 0);
 }
 // Top and bottom of the side tab's keys, in side tab units.

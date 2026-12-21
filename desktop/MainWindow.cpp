@@ -273,6 +273,57 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     };
     appsPanel = new AppsPanel(root);
     appsLayout->addWidget(appsPanel, 1);
+    newtonApps = new QWidget(this);
+    newtonStorage = new QWidget(this);
+    const auto addNewtonRows = [&](QWidget* widget, QVBoxLayout* page,
+                                  std::initializer_list<std::pair<QString, QString>> entries) {
+        auto* layout = new QVBoxLayout(widget);
+        layout->setContentsMargins(0, 0, 0, 0);
+        for (const auto& [label, action] : entries) {
+            auto* row = new QPushButton(label, widget);
+            row->setObjectName("newton-" + action);
+            row->setProperty("newtonAction", action);
+            layout->addWidget(row);
+            if (action == "files") {
+                auto* files = new QMenu(row);
+                files->addAction(tr("Export Notes…"), this, [this] { newtonDock("notes"); });
+                files->addAction(tr("Export Names…"), this, [this] { newtonDock("names"); });
+                files->addAction(tr("Export Dates…"), this, [this] { newtonDock("dates"); });
+                row->setMenu(files);
+            } else if (action != "launch" && action != "remove") {
+                connect(row, &QPushButton::clicked, this, [this, action] { newtonDock(action); });
+            }
+        }
+        page->addWidget(widget);
+        widget->hide();
+    };
+    addNewtonRows(newtonApps, appsLayout, {{tr("Install…"), "install"},
+                                          {tr("List installed packages"), "applications"},
+                                          {tr("Launch"), "launch"},
+                                          {tr("Delete"), "remove"}});
+    addNewtonRows(newtonStorage, cardLayout, {{tr("Files…"), "files"},
+                                             {tr("Back up…"), "backup"},
+                                             {tr("Restore…"), "restore"}});
+    for (unsigned index = 0; index < 2; ++index) {
+        auto* card = new QPushButton(tr("PC Card"), root);
+        auto* menu = new QMenu(card);
+        menu->setToolTipsVisible(true);
+        card->setMenu(menu);
+        cardLayout->addWidget(card);
+        newtonCards[index] = card;
+        connect(menu, &QMenu::aboutToShow, this, [this, menu, index] { newtonCardMenu(menu, index + 1); });
+    }
+    const auto pendingNewton = [&](const QString& title, const QString& reason) {
+        auto* row = new QPushButton(title, root);
+        row->setEnabled(false);
+        row->setToolTip(reason);
+        connectionsLayout->addWidget(row);
+        return row;
+    };
+    newtonRadio = pendingNewton(tr("ARDIS radio"), tr("The ARDIS radio is unavailable on this Newton."));
+    newtonTelephone = pendingNewton(tr("Telephone"), tr("The telephone is unavailable on this Newton."));
+    newtonTvRemote = pendingNewton(tr("TV remote"), tr("TV remote infrared is unavailable on this Newton."));
+
     connect(appsPanel, &AppsPanel::installRequested, this, [this] {
         if (frondFirmware::isZaurus(currentDevice())) {
             installFiles(QFileDialog::getOpenFileNames(this, tr("Queue IPK packages"), {}, tr("Qtopia packages (*.ipk)")));
@@ -1774,6 +1825,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         if (const auto what = runningRules::shortcutFor(name); what && !QApplication::activeModalWidget()) runShortcut(*what);
     });
     connect(&client, &DesktopClient::treoLidState, this, &MainWindow::showTreoLid);
+    connect(&client, &DesktopClient::newtonCardState, this, &MainWindow::showNewtonCards);
     connect(&client, &DesktopClient::sliderState, this, [this](bool open) {
         if (!frondFirmware::isTungstenSlider(currentDevice()) || runningPreferences.showKeyboard == open) return;
         const auto before = runningPreferences;
@@ -2222,6 +2274,24 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             if (stopping) save();
             return;
         }
+        if (command.startsWith("newton-card-")) {
+            if (stopping) { save(); return; }
+            if (ok) showNewtonCards(message);
+            else failure(message);
+            if (command == "newton-card-state" && !networkApplied) send("network-state");
+            return;
+        }
+        if (command.startsWith("newton-dock-")) {
+            if (stopping) { save(); return; }
+            if (!ok) failure(message);
+            else if (command == "newton-dock-applications")
+                QMessageBox::information(this, tr("Installed packages"), message.isEmpty() ? tr("No installed packages") : message.trimmed());
+            else if (command == "newton-dock-sync") {
+                notify(tr("Sync complete: %1").arg(message), 10000);
+                if (syncWindow && !QApplication::activeModalWidget()) syncWindow->refresh();
+            } else notify(tr("Newton Dock complete."));
+            return;
+        }
         if (command == "db-list") { databasesReply(ok, code, message); return; }
         if (command == "psion-files") { psionFilesReply(ok, message); return; }
         // The reply carries the sync's result.
@@ -2438,9 +2508,16 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             }
             if (command == "microphone-mode") { microphoneArmed = false; microphoneState->setText(message); }
             if (command == "camera-mode") { showCamera(message.startsWith("pattern") ? message : "pattern " + message); refresh(); }
-            // A failed switch leaves the core off (serial, infrared) or as it was (Bluetooth); the
-            // picker and the hub's attach follow it.
-            if (command == "serial-mode") { showSerial("off " + message); attachSerial(); }
+            if (command == "serial-mode") {
+                const auto board = frondFirmware::profile(runningDevice).board;
+                if (board == DeviceBoard5::newtonA || board == DeviceBoard5::newtonB) {
+                    loadSerialSettings();
+                    client.requestBackground("serial-state");
+                } else {
+                    showSerial("off " + message);
+                }
+                attachSerial();
+            }
             if (command == "usb-mode") {
                 if (frondFirmware::isZaurus(runningDevice) && !stopping) send("usb-state");
                 else showUsb("off " + message);
@@ -3043,6 +3120,8 @@ void MainWindow::refresh() {
         const auto mode = irda->currentData();
         frondLink::setPhoneChoice(irda, caps.irPhone, frondFirmware::irPhoneUnchecked(currentDevice()));
         if (const int at = irda->findData(mode); at >= 0) irda->setCurrentIndex(at);
+        frondLink::setInfraredPrinterChoice(irda, !deviceTypeIsNewton5(int(currentDevice())) ||
+            deviceProfileInfraredPrinter5(frondFirmware::profile(currentDevice())));
     }
     {
         const QSignalBlocker blocked(serial);
@@ -3052,10 +3131,21 @@ void MainWindow::refresh() {
         frondLink::setKeyboardChoice(serial, has(DeviceHardware5::serialKeyboard), frondFirmware::runs(currentDevice(), DeviceHardware5::serialKeyboard),
                                      frondFirmware::hardwareReason());
         if (const int at = serial->findData(mode); at >= 0) serial->setCurrentIndex(at);
+        frondLink::setLocalTalkChoice(serial, frondFirmware::profile(currentDevice()));
     }
     // Hardware the device doesn't have is hidden.
     shown(has(DeviceHardware5::serial), {serialLabel, serial, serialPort});
-    if (!has(DeviceHardware5::serial)) serialState->setVisible(false);
+    if (!caps.serial && has(DeviceHardware5::localTalk)) {
+        const auto reason = frondLink::localTalkReason(frondFirmware::profile(currentDevice()));
+        serialState->setText(frondLink::localTalkTitle());
+        serialState->setToolTip(reason);
+        serialState->setEnabled(false);
+        serialState->setVisible(true);
+    } else {
+        serialState->setEnabled(true);
+        serialState->setToolTip({});
+        serialState->setVisible(has(DeviceHardware5::serial));
+    }
     shown(int(currentDevice()) != deviceTypePalmTungstenW && has(DeviceHardware5::network), {networkLabel, network});
     shown(has(DeviceHardware5::infraredKeyboard), {keyboardLabel, keyboard});
     shown(has(DeviceHardware5::infrared), {irdaLabel, irda, irdaPort});
@@ -3156,9 +3246,13 @@ void MainWindow::refresh() {
     keyboard->setEnabled(enabled && infraredKeyboard && irda->currentData()=="off");
     const bool editable = !busy && !stopping && (!running || enabled);
     const auto protocol = frondDesktopSync::protocol(currentDevice());
-    const bool syncAvailable = frondDesktopSync::available(protocol);
-    syncSettingsButton->setVisible(syncAvailable);
-    syncSettingsButton->setEnabled(enabled && !syncRunning);
+    const bool newton = deviceTypeIsNewton5(int(currentDevice()));
+    const bool diagnostics = currentDevice() == runningDevice && running && emateDiagnostics;
+    const auto dockReason = newton ? runningRules::newtonGuestReason(currentDevice(), diagnostics, u"sync") : QString();
+    const bool syncAvailable = frondDesktopSync::available(protocol) && dockReason.isEmpty();
+    syncSettingsButton->setVisible(syncAvailable || newton);
+    syncSettingsButton->setEnabled(enabled && !syncRunning && syncAvailable);
+    syncSettingsButton->setToolTip(dockReason);
     const auto offerMode = [](QComboBox* combo, const char* data, bool on) {
         const int row = combo->findData(data);
         if (auto* model = qobject_cast<QStandardItemModel*>(combo->model()))
@@ -3234,6 +3328,29 @@ void MainWindow::refresh() {
     const bool sisInstall = frondFirmware::psionLink(currentDevice());
     const bool folderInstall = frondFirmware::isMde(currentDevice());
     const bool x51v = int(currentDevice()) == deviceTypeAximX51v;
+    appsPanel->setVisible(!newton);
+    newtonApps->setVisible(newton);
+    newtonStorage->setVisible(newton);
+    const auto newtonType = static_cast<DeviceType5>(currentDevice());
+    const auto newtonSlots = newtonCard::slotCount(newtonType);
+    for (unsigned index = 0; index < 2; ++index) {
+        newtonCards[index]->setVisible(index < newtonSlots);
+        newtonCards[index]->setEnabled(enabled);
+        newtonCards[index]->setText(newtonSlots > 1 ? tr("PC Card %1").arg(index + 1) : tr("PC Card"));
+    }
+    newtonRadio->setVisible(newtonType == deviceTypeMotorolaMarco);
+    newtonTelephone->setVisible(newtonType == deviceTypeSiemensNotePhone);
+    newtonTvRemote->setVisible(newtonType == deviceTypeNewtonMp130);
+    if (newton) {
+        for (auto* section : {newtonApps, newtonStorage}) {
+            for (auto* button : section->findChildren<QPushButton*>()) {
+                const auto reason = runningRules::newtonGuestReason(currentDevice(), diagnostics,
+                    button->property("newtonAction").toString());
+                button->setEnabled(enabled && reason.isEmpty());
+                button->setToolTip(reason);
+            }
+        }
+    }
     appsPanel->setEnabled(enabled && (guest || traits.cardInstall || zaurus || sisInstall || folderInstall || x51v));
     appsPanel->setInstallOnly(!guest, x51v || (!guest && traits.cardInstall && !h4350));
     appsPanel->setPackageQueue(zaurus);
@@ -3246,10 +3363,10 @@ void MainWindow::refresh() {
     internalHeading->setText(zaurus ? tr("Internal CF") : psion ? tr("C: drive") : tr("Internal"));
     placeInternalGroup(psion);
     const bool hp = frondFirmware::isHp360lx(currentDevice());
-    internalHeading->setVisible(!hp && !ipaq210 &&
+    internalHeading->setVisible(!newton && !hp && !ipaq210 &&
                                (!zaurus || frondFirmware::hasZaurusMicrodrive(currentDevice())) && (!psion || sisInstall));
     const bool diablo = n800 || n810;
-    internalButton->setVisible(diablo || runningRules::internalFiles(currentDevice()));
+    internalButton->setVisible(!newton && (diablo || runningRules::internalFiles(currentDevice())));
     internalButton->setEnabled(!diablo && enabled && !internalFiles);
     internalButton->setToolTip(diablo ? tr("Use Diablo’s File Manager.") : QString());
     psionBackupButton->setVisible(sisInstall);
@@ -3523,11 +3640,12 @@ void MainWindow::refresh() {
                                                                          cardInserted || palmWifiInserted),
                       caps.sound && runningPreferences.audio, modes);
     const bool syncButton = frondDesktopSync::startsFromBar(currentDevice());
-    const auto syncLabel = !syncButton ? QString() : protocol == frondDesktopSync::Protocol::hotSync ? tr("HotSync") :
+    const auto syncLabel = newton ? tr("Sync") : !syncButton ? QString() :
+                           protocol == frondDesktopSync::Protocol::hotSync ? tr("HotSync") :
                            protocol == frondDesktopSync::Protocol::activeSync ? tr("ActiveSync") :
-                           protocol == frondDesktopSync::Protocol::psion ? tr("Sync") : QString();
+                           (protocol == frondDesktopSync::Protocol::psion || protocol == frondDesktopSync::Protocol::newton) ? tr("Sync") : QString();
     runningBar->setSyncButton(syncLabel, protocol == frondDesktopSync::Protocol::activeSync ? "activesync" : "hotsync",
-                              syncAvailable && !syncRunning && enabled && !outOfCradle());
+                              syncAvailable && !syncRunning && enabled && !outOfCradle(), dockReason);
     if (barFloats()) showOverlayBar(overlayBarShown && (fullScreenOn || runningBar->barShown()));
     else runningBar->setVisible(running && runningBar->barShown());
 }
@@ -4018,6 +4136,7 @@ void MainWindow::afterIrSync() {
     afterCradle();
 }
 void MainWindow::afterCradle() {
+    if (deviceTypeIsNewton5(int(runningDevice)) && send("newton-card-state")) return;
     if (frondFirmware::isSibo(runningDevice) && send("sibo-ssd-state")) return;
     if (frondFirmware::isHp360lx(runningDevice) && send("hp-cf-socket")) return;
     if (frondFirmware::isGeofox(runningDevice) && send("geofox-modem-state")) return;
@@ -4466,7 +4585,11 @@ void MainWindow::editSession(const QString& path) {
         dialog.controls->offerSync(frondDesktopSync::serialHotSync(device), hotSync && !irSyncRefused.contains(canonicalSession(path)));
     }
     if (frondDesktopSync::available(frondDesktopSync::protocol(device))) {
+        const bool diagnostics = frondAudio::emateDiagnostics(device, info.saved ? info.path : QString(),
+            frondFirmware::storedPrimaryFirmware(firmwareRoot(), device));
         auto* sync = new QPushButton(tr("Sync settings…"), &dialog);
+        sync->setEnabled(!diagnostics);
+        if (diagnostics) sync->setToolTip(tr("Newton Dock is unavailable in eMate factory diagnostics."));
         sync->setObjectName("machineSyncSettings");
         dialog.controls->addToConnections(sync);
         connect(sync, &QPushButton::clicked, &dialog, [this, path, &dialog] { editSyncSettings(path, &dialog); });
@@ -5096,6 +5219,7 @@ void MainWindow::startSession(const frondSessions::Info& info) {
 // Starts the core on 'arguments' (the session file or the firmware) and saves to 'target'.
 void MainWindow::launch(const QString& target, QStringList arguments, frondFirmware::Device startDevice) {
     sessionPath = target;
+    for (auto& state : newtonCardStates) state.clear();
     holdKnown = holdOn = false;
     gamepadState.clear();
     cradleSetting.clear();
@@ -5141,6 +5265,9 @@ void MainWindow::launch(const QString& target, QStringList arguments, frondFirmw
         sessionLock.reset(); return failure(error);
     }
     runningDevice = startDevice == frondFirmware::Device::automatic ? frondFirmware::Device::tx : startDevice;
+    const auto sourceSession = !arguments.isEmpty() && !arguments.first().startsWith("--") ? arguments.first() : QString();
+    emateDiagnostics = frondAudio::emateDiagnostics(runningDevice, sourceSession,
+        frondFirmware::storedPrimaryFirmware(firmwareRoot(), runningDevice));
     if (deviceTypeIsWorkabout5(int(runningDevice))) {
         const auto& connector = runningPreferences.workaboutSerial;
         if (!connector.isEmpty() && (connector != "laser" || int(runningDevice) == deviceTypePsionWorkabout))
@@ -5153,7 +5280,7 @@ void MainWindow::launch(const QString& target, QStringList arguments, frondFirmw
     if (dana) arguments << "--dana-view" << frondDana::argument(runningPreferences.danaView, devicePixelRatioF());
     loadSerialSettings(); loadUsbSettings(); loadIrdaSettings(); loadBluetoothSettings();
     syncMachineId.clear(); syncMachineError.clear(); syncRunning = false;
-    if (frondDesktopSync::available(frondDesktopSync::protocol(startDevice))) {
+    if (!emateDiagnostics && frondDesktopSync::available(frondDesktopSync::protocol(startDevice))) {
         syncMachineId = frondDesktopSync::machineId(target, syncMachineError);
         if (!syncMachineId.isEmpty()) arguments << "--sync-machine" << syncMachineId;
     }
@@ -5172,7 +5299,9 @@ void MainWindow::launch(const QString& target, QStringList arguments, frondFirmw
     // Calls to the HotSync number go to the machine's Sync Manager profile, or to a PTY without one.
     if (caps.modem && frondFirmware::runs68k(startDevice)) arguments << "--modem-sync" << modemSyncArgument();
     if (frondFirmware::runs(startDevice, DeviceHardware5::usb) && usbArgument() != "off") arguments << "--usb" << usbArgument();
-    if(caps.infrared && irdaArgument()!="off")arguments << "--irda" << irdaArgument();
+    frondLink::setInfraredPrinterChoice(irda, !deviceTypeIsNewton5(int(startDevice)) ||
+        deviceProfileInfraredPrinter5(frondFirmware::profile(startDevice)));
+    if (caps.infrared && irdaArgument() != "off") arguments << "--irda" << irdaArgument();
     // This Frond and connections start off: the hub listens first, then bluetooth-mode points the core at it.
     bluetoothCore = caps.bluetooth && !bluetoothViaHub() ? bluetoothArgument() : QStringLiteral("off");
     bluetoothCoreChoice = bluetoothCore == "off" ? QStringLiteral("off") : bluetoothChoice();
@@ -5205,7 +5334,6 @@ void MainWindow::launch(const QString& target, QStringList arguments, frondFirmw
     arguments << "--battery" << batterySent;
     if (runningPreferences.headphonesIn && frondFirmware::headphonesSupported(runningDevice))
         arguments << "--headphones-in";
-    const auto sourceSession = !arguments.isEmpty() && !arguments.first().startsWith("--") ? arguments.first() : QString();
     powerSupported = frondAudio::powerButtonSupported(startDevice, sourceSession, frondFirmware::storedPrimaryFirmware(firmwareRoot(), startDevice));
     if (!m68k && runningPreferences.fastAudio) {
         const auto option = frondAudio::lowLatencyOption(startDevice, sourceSession,
@@ -5662,7 +5790,13 @@ void MainWindow::showControls() {
     dialog.exec();
 }
 void MainWindow::showSyncManager() {
-    if (!syncWindow) syncWindow = new SyncWindow(this);
+    if (!syncWindow) {
+        syncWindow = new SyncWindow(this);
+        connect(syncWindow, &SyncWindow::startSyncRequested, this, [this] {
+            syncWindow->hide();
+            startSync();
+        });
+    }
     syncWindow->machineNames.clear();
     for (int i = 0; i < sessionList->count(); ++i) {
         const auto path = sessionList->item(i)->data(Qt::UserRole).toString();
@@ -5672,10 +5806,12 @@ void MainWindow::showSyncManager() {
                                             QFileInfo(path).completeBaseName());
     }
     // Opened during a session: only what applies to that device's kind.
-    const auto protocol = client.running() ? frondDesktopSync::protocol(runningDevice) : frondDesktopSync::Protocol::none;
+    const auto protocol = client.running() && !emateDiagnostics ?
+        frondDesktopSync::protocol(runningDevice) : frondDesktopSync::Protocol::none;
     syncWindow->setDeviceKind(protocol == frondDesktopSync::Protocol::hotSync      ? "palm"
                               : protocol == frondDesktopSync::Protocol::activeSync ? "winmo"
                               : protocol == frondDesktopSync::Protocol::psion      ? "psion"
+                              : protocol == frondDesktopSync::Protocol::newton     ? "newton"
                                                                                    : "");
     syncWindow->show();
     syncWindow->refresh();
@@ -5703,6 +5839,9 @@ bool MainWindow::editSyncSettings(const QString& session, QWidget* parent) {
         const auto info = infoFor(session);
         device = frondFirmware::deviceFromId(info.device);
     }
+    const auto info = infoFor(session);
+    if (client.running() ? emateDiagnostics : frondAudio::emateDiagnostics(device, info.saved ? info.path : QString(),
+            frondFirmware::storedPrimaryFirmware(firmwareRoot(), device))) return false;
     if (!frondDesktopSync::editMachine(parent, id, frondDesktopSync::protocol(device),
                                        frondDesktopSync::cradleHotSync(device) &&
                                            deviceProfileNetworkHotSync5(frondFirmware::profile(device)),
@@ -5716,7 +5855,7 @@ bool MainWindow::editSyncSettings(const QString& session, QWidget* parent) {
 
 void MainWindow::startSync() {
     if (!client.available() || busy || stopping || syncRunning || exchangeStage != ExchangeStage::None ||
-        !frondDesktopSync::startsFromBar(runningDevice)) return;
+        emateDiagnostics || !frondDesktopSync::startsFromBar(runningDevice)) return;
     if (syncMachineId.isEmpty()) return failure(syncMachineError);
     frondSync::SyncLibrary library;
     QString error;
@@ -5732,6 +5871,10 @@ void MainWindow::startSync() {
     }
     if (frondDesktopSync::protocol(runningDevice) == frondDesktopSync::Protocol::activeSync) {
         send("activesync-start", "ask");
+        return;
+    }
+    if (frondDesktopSync::protocol(runningDevice) == frondDesktopSync::Protocol::newton) {
+        send("newton-dock-sync");
         return;
     }
     if (frondDesktopSync::protocol(runningDevice) == frondDesktopSync::Protocol::psion) {
@@ -5870,6 +6013,7 @@ void MainWindow::showSerial(const QString& state) {
     if (state.isEmpty()) serialState->clear();
     else if (parts[0] == "off") serialState->setText(parts.size() > 1 ? tr("Serial: off, %1").arg(state.mid(4)) : QString());
     else if (parts[0] == "sync") serialState->setText(tr("Serial: Sync Manager"));
+    else if (parts[0] == "localtalk") serialState->setText(frondLink::localTalkTitle());
     else if (parts[0] == "keyboard") {
         // "keyboard ready|low-power|pulsing|asleep|idle" from the core's Palm Portable Keyboard.
         const auto phase = parts.value(1);
@@ -5902,7 +6046,10 @@ void MainWindow::loadSerialSettings() {
     frondLink::setKeyboardChoice(serial, frondFirmware::runs68k(runningDevice) && frondFirmware::capabilities(runningDevice).serial,
                                  frondFirmware::serialKeyboard(runningDevice));
     frondLink::addConnectionChoices(serial, value);
+    frondLink::setLocalTalkChoice(serial, frondFirmware::profile(runningDevice));
     serial->setCurrentIndex(std::max(0, serial->findData(value.startsWith("tcp:") ? QString("tcp") : value)));
+    if (value == "localtalk" && !frondLink::localTalkReason(frondFirmware::profile(runningDevice)).isEmpty())
+        serial->setCurrentIndex(serial->findData("off"));
     serialPort->setValue(value.startsWith("tcp:") ? value.mid(4).toInt() : 5023);
 }
 QString MainWindow::usbArgument() const {
@@ -5965,7 +6112,8 @@ void MainWindow::printerPoll() {
     if (caps.builtInWifi && moduleStartSent) wanted << Poll::Module;
     if (port == "wifi" && caps.usbWifi) wanted << Poll::UsbWifi;
     if (port == "printer" && caps.usbPrinter) wanted << Poll::UsbPrinter;
-    if (runningPreferences.infrared == "printer" && caps.infrared) wanted << Poll::IrPrinter;
+    if (runningPreferences.infrared == "printer" &&
+        deviceProfileInfraredPrinter5(frondFirmware::profile(runningDevice))) wanted << Poll::IrPrinter;
     if (frondFirmware::psionLink(runningDevice)) wanted << Poll::PcPrinter;
     if (frondFirmware::serialPrinter(runningDevice)) wanted << Poll::SerialPrinter;
     if ((int(runningDevice) == deviceTypePsionNetBook || int(runningDevice) == deviceTypePsionNetPad) &&
@@ -6341,6 +6489,131 @@ void MainWindow::psionFilesReply(bool ok, const QString& message) {
         if (!e.name.isEmpty()) entries.push_back(e);
     }
     internalFiles->setDriveFiles(psionListPath, entries, used, total);
+}
+QString MainWindow::newtonCardName(newtonCard::Media media) const {
+    using newtonCard::Media;
+    switch (media) {
+        case Media::sram: return tr("SRAM card");
+        case Media::flash: return tr("Linear flash card");
+        case Media::flash5v: return tr("5 V linear flash card");
+        case Media::modem: return tr("PC Card modem");
+        case Media::ethernet: return tr("Ethernet card");
+        case Media::none: return {};
+    }
+    return {};
+}
+
+void MainWindow::showNewtonCards(const QString& states) {
+    for (const auto& line : states.split('\n')) {
+        const auto fields = line.split(' ');
+        bool valid = false;
+        const auto slot = fields.value(0).toUInt(&valid);
+        if (fields.size() == 4 && valid && slot >= 1 && slot <= 2)
+            newtonCardStates[slot - 1] = fields;
+    }
+    refresh();
+}
+
+void MainWindow::newtonCardMenu(QMenu* menu, unsigned slot) {
+    using newtonCard::Media;
+    menu->clear();
+    const auto state = newtonCardStates[slot - 1];
+    if (state.isEmpty()) {
+        menu->addAction(tr("Read PC Card"), this, [this] { send("newton-card-state"); });
+        return;
+    }
+    const auto media = newtonCard::fromKey(state[1].toStdString());
+    const bool inserted = state[2] == "inserted";
+    const bool locked = state[3] == "locked";
+    const QString prefix = QString::number(slot);
+    menu->addSection(media == Media::none ? tr("Empty") :
+                     inserted ? tr("Inserted: %1").arg(newtonCardName(media)) : tr("Ejected: %1").arg(newtonCardName(media)));
+    const auto add = [&](const QString& title, const QString& reason, auto action) {
+        auto* row = menu->addAction(title, this, std::move(action));
+        row->setEnabled(reason.isEmpty());
+        row->setToolTip(reason);
+    };
+    const auto gate = [&](Media kind) { return runningRules::newtonCardReason(runningDevice, emateDiagnostics, slot, kind); };
+    if (inserted)
+        add(tr("Eject"), {}, [this, prefix] { send("newton-card-eject", prefix); });
+    else if (media != Media::none)
+        add(tr("Reinsert"), gate(media), [this, prefix] { send("newton-card-reinsert", prefix); });
+    if (newtonCard::storage(media)) {
+        add(tr("Export image…"), {}, [this, prefix] {
+            const auto path = outputFile(tr("Export PC Card image"), tr("Raw images (*.img)"), "Newton card.img");
+            if (!path.isEmpty()) send("newton-card-export", prefix + " " + path);
+        });
+        if (!inserted)
+            add(locked ? tr("Remove write protection") : tr("Write protect"), {}, [this, prefix, locked] {
+                send("newton-card-protect", prefix + (locked ? " unlocked" : " locked"));
+            });
+    }
+    if (inserted) return;
+    const auto confirm = [this, media] {
+        return !newtonCard::storage(media) || QMessageBox::question(this, tr("Replace the saved PC Card?"),
+            tr("Export the current image first to keep a copy."), QMessageBox::Yes | QMessageBox::No, QMessageBox::No)
+            == QMessageBox::Yes;
+    };
+    const QString mode = newtonCard::storage(media) ? " replace-unlocked" : " unlocked";
+    for (const auto kind : newtonCard::types) {
+        const auto key = newtonCard::key(kind);
+        const QString argument = prefix + " " + QString::fromLatin1(key.data(), qsizetype(key.size())) + mode;
+        const auto reason = gate(kind);
+        if (newtonCard::storage(kind)) {
+            const auto newTitle = kind == Media::sram ? tr("New SRAM card…") :
+                                  kind == Media::flash ? tr("New linear flash card…") : tr("New 5 V linear flash card…");
+            const auto importTitle = kind == Media::sram ? tr("Import SRAM card…") :
+                                     kind == Media::flash ? tr("Import linear flash card…") : tr("Import 5 V linear flash card…");
+            add(newTitle, reason, [this, argument, kind, confirm] {
+                if (!confirm()) return;
+                unsigned size = 1u << 20;
+                if (kind == Media::flash) {
+                    bool accepted = false;
+                    const auto selection = QInputDialog::getItem(this, tr("New linear flash card"), tr("Size"),
+                        {tr("2 MiB"), tr("4 MiB")}, 0, false, &accepted);
+                    if (!accepted) return;
+                    size = (selection == tr("2 MiB") ? 2u : 4u) << 20;
+                }
+                send("newton-card-create", argument + " " + QString::number(size));
+            });
+            add(importTitle, reason, [this, argument, confirm] {
+                if (!confirm()) return;
+                const auto path = QFileDialog::getOpenFileName(this, tr("Import PC Card image"), {}, tr("All files (*)"));
+                if (!path.isEmpty()) send("newton-card-insert", argument + " " + path);
+            });
+        } else {
+            const auto title = kind == Media::modem ? tr("Insert PC Card modem") : tr("Insert Ethernet card");
+            add(title, reason, [this, argument, confirm] {
+                if (confirm()) send("newton-card-insert", argument);
+            });
+        }
+    }
+}
+
+void MainWindow::newtonDock(const QString& action) {
+    if (!deviceTypeIsNewton5(int(runningDevice)) ||
+        !runningRules::newtonGuestReason(runningDevice, emateDiagnostics, action).isEmpty() ||
+        !client.available() || busy || stopping) return;
+    QString path;
+    if (action == "install") {
+        path = QFileDialog::getOpenFileName(this, tr("Install Newton package"), {}, tr("Newton packages (*.pkg)"));
+    } else if (action == "restore") {
+        path = QFileDialog::getOpenFileName(this, tr("Restore Newton backup"), {}, tr("Newton backups (*.newtonbackup)"));
+        if (!path.isEmpty() && QMessageBox::question(this, tr("Restore"),
+                tr("Replace the backed-up soups on the Newton?"), QMessageBox::Yes | QMessageBox::No,
+                QMessageBox::No) != QMessageBox::Yes) return;
+    } else if (action == "backup") {
+        path = outputFile(tr("Back up Newton"), tr("Newton backups (*.newtonbackup)"), "Newton.newtonbackup");
+    } else if (action == "notes") {
+        path = outputFile(tr("Export Notes"), tr("Text files (*.txt)"), "Notes.txt");
+    } else if (action == "names") {
+        path = outputFile(tr("Export Names"), tr("vCard files (*.vcf)"), "Names.vcf");
+    } else if (action == "dates") {
+        path = outputFile(tr("Export Dates"), tr("Calendar files (*.ics)"), "Dates.ics");
+    }
+    if (action != "applications" && path.isEmpty()) return;
+    panels->open(-1);
+    send("newton-dock-" + action, path);
 }
 void MainWindow::psionBackup(bool restore) {
     if (!client.available() || busy || stopping || internalJob.active || !frondFirmware::psionLink(runningDevice)) return;
@@ -6798,6 +7071,17 @@ bool MainWindow::send(const QString& command, const QString& argument) {
         cardProgress->setMinimumDuration(500);
         cardProgress->setValue(0);
         connect(cardProgress, &QProgressDialog::canceled, this, [this] { client.cancelFiles(); });
+    } else if (command.startsWith("newton-dock-")) {
+        delete cardProgress;
+        cardProgress = new QProgressDialog(tr("Tap Connect in Connection on the Newton."), tr("Cancel"), 0, 0, this);
+        cardProgress->setObjectName("cardProgress");
+        cardProgress->setWindowTitle(tr("Newton Dock"));
+        cardProgress->setWindowModality(Qt::NonModal);
+        cardProgress->setAutoClose(false);
+        cardProgress->setAutoReset(false);
+        cardProgress->setMinimumDuration(0);
+        connect(cardProgress, &QProgressDialog::canceled, this, [this] { client.cancelFiles(); });
+        cardProgress->show();
     } else if (QStringList{"psion-sync", "psion-backup", "psion-restore", "psion-put", "psion-get"}.contains(command)) {
         // The core stops these between slices; no percent is reported, so the bar just runs.
         delete cardProgress;

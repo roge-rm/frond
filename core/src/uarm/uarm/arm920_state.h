@@ -56,7 +56,8 @@ struct Arm920SavedState {
     uint32_t guardAddress = 0, guardSize = 0;
     bool guardWrite = false, guardActive = false;
 
-    template <class A> void stateCpu(A& a) {
+    template <class A> void stateCpu(A& a) { stateCpuForModel(a, false); }
+    template <class A> void stateCpuForModel(A& a, bool arm610) {
         a.Do64(exceptionSequence).DoBuffer32(regs, 16).DoBuffer32(extraRegs, 5);
         for (auto& bank : banks) a.DoBuffer32(bank, 3);
         a.Do32(spsr).Do32(flags).Do32(curInstrPC).Do32(vectorBase).Do32(pid).Do32(slowPath);
@@ -67,8 +68,8 @@ struct Arm920SavedState {
         a.Do32(transTablPA).Do32(domainCfg).Do8(mmuS).Do8(mmuR);
         a.Require(!(flags & 0x0fffffff) && mmuS <= 1 && mmuR <= 1 && waitingIrqs <= 1 && waitingFiqs <= 1, "cpu flags");
         a.Require(mode == 0x10 || mode == 0x11 || mode == 0x12 || mode == 0x13 || mode == 0x17 ||
-                  mode == 0x1b || mode == 0x1f, "cpu mode");
-        a.Require(privileged == (mode != 0x10), "cpu privilege");
+                  mode == 0x1b || mode == 0x1f || (arm610 && mode < 4), "cpu mode");
+        a.Require(privileged == (mode != 0x10 && mode != 0), "cpu privilege");
     }
     template <class A> void stateTlb(A& a) {
         a.Do16(tlbRevision).Do32(tlbFlushes).DoVector(tlb, uint64_t(2) << 20);
@@ -101,10 +102,10 @@ struct Sa1100SavedState : Arm920SavedState {
     } readBuffers[4]{};
     Sa1100WriteBuffer writeBuffer{};
     uint64_t costClock = 0;
-    uint8_t instructionVictims[16]{}, miniVictims[8]{};
+    uint8_t instructionVictims[16]{}, miniVictims[8]{}, sa110HighVictims[8]{};
     bool clockSwitch = false, fullClock = false, userReadBuffer = false;
 
-    template <class A> void state(A& a) {
+    template <class A> void state(A& a, bool sa110 = false) {
         a.Do64(costClock).DoBool(clockSwitch).DoBool(fullClock).DoBool(userReadBuffer);
         a.DoBuffer(instructionVictims, 16).DoBuffer(miniVictims, 8);
         a.Do32(writeBuffer.next);
@@ -119,6 +120,7 @@ struct Sa1100SavedState : Arm920SavedState {
         for (auto ready : writeBuffer.ready)
             a.Require(ready <= costClock || ready - costClock <= 128, "StrongARM write deadline");
         for (auto victim : miniVictims) a.Require(victim < 2, "StrongARM mini-cache replacement");
+        if (sa110) a.DoBuffer(sa110HighVictims, sizeof(sa110HighVictims));
     }
 };
 

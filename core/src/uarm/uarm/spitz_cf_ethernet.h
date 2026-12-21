@@ -22,6 +22,7 @@ class SpitzCfEthernet {
     bool MemoryAccess(uint32_t address, bool write, uint8_t* data, unsigned size);
     bool Receive(const uint8_t* data, size_t size);
     bool Irq() const { return interruptStatus & interruptMask; }
+    bool WordAccess() const { return dataConfig & 1; }
 
     template <typename T>
     void SaveLoad(T& chunk) {

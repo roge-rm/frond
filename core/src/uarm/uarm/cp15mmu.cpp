@@ -273,7 +273,8 @@ static bool sa1100RegXfer(ArmCP15MMU* cp15, bool read, uint8_t reg, uint8_t crn,
                          uint8_t crm, uint8_t op2, uint32_t value) {
     ArmCpu* cpu = cp15->cpu;
     const bool privileged = (cpuGetRegExternal(cpu, ARM_REG_NUM_CPSR) & ARM_SR_M) != ARM_SR_MODE_USR;
-    if (reg == 15) return false;
+    const bool sa110 = cpuGetModel(cpu) == ArmCpuModel::sa110;
+    if (reg == 15 || (sa110 && crn >= 9 && crn <= 14)) return false;
     if (!read && crn == 9 && (privileged || cp15->sa1100UserReadBuffer)) {
         if (!sa1100ReadBufferOp(cp15, crm, op2, value, privileged)) return false;
         bool active = false;
@@ -282,7 +283,8 @@ static bool sa1100RegXfer(ArmCP15MMU* cp15, bool read, uint8_t reg, uint8_t crn,
         return true;
     }
     if (!privileged) return false;
-    if (crm == 0 && op2 == 0) {
+    // Newton uses CRm = CRn for the control and fault registers.
+    if (op2 == 0 && (crm == 0 || (sa110 && ((crn >= 1 && crn <= 3) || crn == 5 || crn == 6) && crm == crn))) {
         switch (crn) {
             case 0:
                 if (!read) return false;
@@ -293,8 +295,8 @@ static bool sa1100RegXfer(ArmCP15MMU* cp15, bool read, uint8_t reg, uint8_t crn,
                     cpuSetReg(cpu, reg, cp15->control);
                     return true;
                 }
-                if (value & 0x80) return false;
-                const uint32_t control = (value & 0x330f) | 0x70;
+                if (!sa110 && (value & 0x80)) return false;
+                const uint32_t control = (value & (sa110 ? 0x138f : 0x330f)) | 0x70;
                 if ((cp15->control ^ control) & 1) {
                     icacheArm920PrepareMmuSwitch(cp15->ic, cpuGetRegisters(cpu)[15], true);
                 }
@@ -324,7 +326,7 @@ static bool sa1100RegXfer(ArmCP15MMU* cp15, bool read, uint8_t reg, uint8_t crn,
                 return true;
             case 5:
                 if (read) cpuSetReg(cpu, reg, cp15->FSR);
-                else cp15->FSR = value & 0x2ff;
+                else cp15->FSR = value & (sa110 ? 0xff : 0x2ff);
                 return true;
             case 6:
                 if (read) cpuSetReg(cpu, reg, cp15->FAR);
@@ -594,7 +596,9 @@ static bool cp15prvCoprocRegXferFunc(struct ArmCpu* cpu, void* userData, bool tw
         // ARM710 registers 0-3, 5-8 (ARM710T datasheet, chapter 8). Every other form raises undefined, so a
         // machine that stops on those shows what the guest tried.
         if (Rx == 15) return false;
-        const bool arm710a = cpuGetModel(cpu) == ArmCpuModel::arm7100;
+        const auto model = cpuGetModel(cpu);
+        const bool arm610 = model == ArmCpuModel::arm610;
+        const bool arm710a = model == ArmCpuModel::arm7100;
         if (!read && cpuArm920JitOn(cpu)) {
             if (CRn == 1 || CRn == 2 || CRn == 3) cpuArm920LeanFlush(cpu);
             // The ARM710A only keeps decoded ROM words by physical address.
@@ -605,7 +609,9 @@ static bool cp15prvCoprocRegXferFunc(struct ArmCpu* cpu, void* userData, bool tw
             cpuSetReg(cpu, Rx, cp15->cpuid);  // no cache type register: every form reads the main ID
             return true;
         }
-        if (arm710a && !read && CRm == 0 && op2 == 0) {
+        // Newton ROMs also repeat CRn in CRm on the ARM710A.
+        const bool oldRegisterForm = arm610 || CRm == 0 || (arm710a && CRm == CRn);
+        if (!read && op2 == 0 && oldRegisterForm && (arm610 || arm710a)) {
             // ARM710a DDI 0033D, sections 5.2.6 to 5.2.8.
             if (CRn == 5 || CRn == 6) {
                 // The emulator's TLB drops every translation for a single-entry purge too.
@@ -618,24 +624,29 @@ static bool cp15prvCoprocRegXferFunc(struct ArmCpu* cpu, void* userData, bool tw
             }
         }
         if (CRn == 7 || CRn == 8) {
-            if (arm710a || read || CRm != 7 || op2 > (CRn == 8 ? 1 : 0)) return false;
+            if (arm610 || arm710a || read || CRm != 7 || op2 > (CRn == 8 ? 1 : 0)) return false;
             // The unified cache's tags for the cost model; fetches always read memory, so code needs nothing.
             if (CRn == 7) cpuArm710CacheInvalidate(cpu);
             // The model's TLB holds every page, so a single entry purge (op2 1) drops it all too.
             else mmuTlbInvalidate(cp15->mmu);
             return true;
         }
-        if (CRm != 0 || op2 != 0) return false;
+        // ARM610 uses CRn alone to select the register.
+        if (!oldRegisterForm || op2 != 0) return false;
+        if (arm610 && read && CRn < 4) return false;
         switch (CRn) {
             case 1:
                 if (read) {
                     cpuSetReg(cpu, Rx, cp15->control);
                     return true;
                 }
-                // M, A, C, W, B, S and R are written; P, D and L read as one; the rest is ignored. Big
-                // endian isn't supported.
-                if (val & 0x80) return false;
-                val = (val & 0x30f) | 0x70;
+                // The ARM710T's P, D and L read as one. Only the Exact ARM710A supports BE-32.
+                if (arm610)
+                    val &= 0x1ff;
+                else {
+                    if ((val & 0x80) && (!arm710a || cpuArm920JitOn(cpu))) return false;
+                    val = (val & 0x38f) | 0x70;
+                }
                 if ((val ^ cp15->control) & 1)
                     // The two instructions after the write were fetched with the old mapping.
                     icacheArm710PrepareMmuSwitch(cp15->ic, cpuGetRegisters(cpu)[15],
@@ -1207,11 +1218,13 @@ void cp15MMUConfigureSa1100(ArmCP15MMU* cp15) {
     cp15->arm920Bootstrap = false;
     cp15->control = 0x70;
     cp15->dataCache.sa1100 = true;
+    cp15->dataCache.sa110 = cpuGetModel(cp15->cpu) == ArmCpuModel::sa110;
     cp15->sa1100UserReadBuffer = false;
     for (auto& entry : cp15->sa1100ReadBuffer) entry.count = 0;
     cpuSa1100SetReadBufferActive(cp15->cpu, false);
     icacheConfigureSa1100(cp15->ic, cp15->cpu);
-    mmuSetArm710(cp15->mmu);  // StrongARM also has no fine page tables.
+    // StrongARM has no fine page tables. Newton's SA-110 pager reads the domain on a section fault.
+    mmuSetArm710(cp15->mmu, cp15->dataCache.sa110);
     cpuArm920EnableWait(cp15->cpu);
 }
 
@@ -1286,13 +1299,15 @@ uint32_t cp15MMUArm1136MainId(const ArmCP15MMU* cp15) {
 
 void cp15MMUConfigureArm710(struct ArmCP15MMU* cp15) {
     cp15->arm710 = true;
-    cp15->control = 0x70;  // MMU, cache and write buffer off, little endian
+    // ARM610 additionally resets with 26-bit program and data space.
+    cp15->control = cpuGetModel(cp15->cpu) == ArmCpuModel::arm610 ? 0 : 0x70;
     cp15->mmuSwitchCy = 0;
     cp15->ttb = 0;
     cp15->FSR = cp15->FAR = cp15->IFSR = 0;
     cpuClearSlowPath(cp15->cpu, SLOW_PATH_REASON_CP15);
     icacheConfigureArm710(cp15->ic);
-    mmuSetArm710(cp15->mmu);
+    const auto model = cpuGetModel(cp15->cpu);
+    mmuSetArm710(cp15->mmu, model == ArmCpuModel::arm610 || model == ArmCpuModel::arm7100);
     cpuSetVectorAddr(cp15->cpu, 0);
     cpuSetPid(cp15->cpu, 0);
     mmuSetS(cp15->mmu, false);
@@ -1609,6 +1624,8 @@ void cp15MmuSa1100Capture(const ArmCP15MMU* cp, Sa1100SavedState& s) {
         memcpy(s.readBuffers[i].words, buffer.words, sizeof(buffer.words));
     }
     memcpy(s.miniVictims, cp->dataCache.saMiniVictim, sizeof(s.miniVictims));
+    if (cp->dataCache.sa110)
+        memcpy(s.sa110HighVictims, cp->dataCache.victim + 8, sizeof(s.sa110HighVictims));
 }
 
 void cp15MmuSa1100Apply(ArmCP15MMU* cp, const Sa1100SavedState& s) {
@@ -1621,6 +1638,8 @@ void cp15MmuSa1100Apply(ArmCP15MMU* cp, const Sa1100SavedState& s) {
         memcpy(cp->sa1100ReadBuffer[i].words, buffer.words, sizeof(buffer.words));
     }
     memcpy(cp->dataCache.saMiniVictim, s.miniVictims, sizeof(s.miniVictims));
+    if (cp->dataCache.sa110)
+        memcpy(cp->dataCache.victim + 8, s.sa110HighVictims, sizeof(s.sa110HighVictims));
 }
 
 void cp15MMUEmitArm920Diagnostic(const ArmCP15MMU* cp, const ArmDiagnosticSink& sink) {

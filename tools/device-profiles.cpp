@@ -30,6 +30,7 @@ static const char* cohortName(DeviceCohort5 cohort) {
         case DeviceCohort5::nokiaN8x0OneNand: return "nokia-n8x0-onenand";
         case DeviceCohort5::nokiaN900OneNand: return "nokia-n900-onenand";
         case DeviceCohort5::spitzNand: return "spitz-nand";
+        case DeviceCohort5::newtonRom: return "newton-rom";
         case DeviceCohort5::epoc: return "epoc-rom";
         case DeviceCohort5::treoDiskOnChip: return "treo-diskonchip";
         case DeviceCohort5::h4350DiskOnChip: return "h4350-diskonchip";
@@ -130,6 +131,7 @@ int main() {
                   << ",\"colour_lcd\":" << (deviceProfileColourLcd5(p.deviceType) ? "true" : "false")
                   << ",\"os\":\"" << (deviceProfileOs5(p) == DeviceOs5::linuxOs ? "linux" :
                                       deviceProfileOs5(p) == DeviceOs5::windowsCe ? "windows-ce" :
+                                      deviceProfileOs5(p) == DeviceOs5::newtonOs ? "newton-os" :
                                       deviceProfileOs5(p) == DeviceOs5::epoc ? "epoc" : "palm-os") << "\""
                   << ",\"cpu_hz\":" << p.cpuHz
                   << ",\"original_hz\":" << (p.deviceType == deviceTypeInvalid && p.cpuHz ? p.cpuHz : deviceProfileOriginalHz5(p.deviceType))
@@ -140,6 +142,23 @@ int main() {
         if (deviceTypeHasCompactFlash5(p.deviceType)) std::cout << "\"compact-flash\"";
         if (deviceTypeHasPcCard5(p.deviceType) && deviceProfileStorageSlot5(p) != DeviceStorageSlot5::pcCard) std::cout << (deviceTypeHasCompactFlash5(p.deviceType) ? "," : "") << "\"pc-card\"";
         std::cout << ']';
+        const auto device = static_cast<DeviceType5>(p.deviceType);
+        if (const auto count = newtonCard::slotCount(device)) {
+            std::cout << ",\"newton_card_slots\":[";
+            for (unsigned number = 1; number <= count; ++number) {
+                if (number > 1) std::cout << ',';
+                std::cout << '[';
+                bool firstMedia = true;
+                for (const auto media : newtonCard::types) {
+                    if (!newtonCard::supported(device, number, media)) continue;
+                    if (!firstMedia) std::cout << ',';
+                    firstMedia = false;
+                    std::cout << std::quoted(newtonCard::key(media));
+                }
+                std::cout << ']';
+            }
+            std::cout << ']';
+        }
         std::cout << ",\"storage_slots\":[";
         DeviceCardSlotInfo5 slot{};
         for (unsigned n=0; deviceProfileCardSlot5(p,n,slot); ++n) {

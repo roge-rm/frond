@@ -230,10 +230,10 @@ void RunningBar::setOpenPanel(int index) {
     cardAction->setChecked(index == 1);
 }
 
-void RunningBar::setSyncButton(const QString& label, const QString& icon, bool enabled) {
+void RunningBar::setSyncButton(const QString& label, const QString& icon, bool enabled, const QString& reason) {
     if (syncIcon != icon) { syncIcon = icon; syncAction->setIcon(frondIcons::icon(icon)); }
     syncAction->setText(label);
-    syncAction->setToolTip(label);
+    syncAction->setToolTip(reason.isEmpty() ? label : reason);
     syncAction->setVisible(!label.isEmpty());
     syncAction->setEnabled(enabled);
 }

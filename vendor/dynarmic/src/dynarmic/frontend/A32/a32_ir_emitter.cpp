@@ -252,44 +252,53 @@ IR::UAny IREmitter::ReadMemory(size_t bitsize, const IR::U32& vaddr, IR::AccType
     ASSERT_FALSE("Invalid bitsize");
 }
 
+IR::U32 IREmitter::DataAddress(const IR::U32& vaddr, u32 lane_mask) {
+    if (be32_word_invariant) return Eor(vaddr, Imm32(lane_mask));
+    return vaddr;
+}
+
+bool IREmitter::ReverseDataBytes() const {
+    return !be32_word_invariant && current_location.EFlag();
+}
+
 IR::U8 IREmitter::ReadMemory8(const IR::U32& vaddr, IR::AccType acc_type) {
-    return Inst<IR::U8>(Opcode::A32ReadMemory8, ImmCurrentLocationDescriptor(), vaddr, IR::Value{acc_type});
+    return Inst<IR::U8>(Opcode::A32ReadMemory8, ImmCurrentLocationDescriptor(), DataAddress(vaddr, 3), IR::Value{acc_type});
 }
 
 IR::U16 IREmitter::ReadMemory16(const IR::U32& vaddr, IR::AccType acc_type) {
-    const auto value = Inst<IR::U16>(Opcode::A32ReadMemory16, ImmCurrentLocationDescriptor(), vaddr, IR::Value{acc_type});
-    return current_location.EFlag() ? ByteReverseHalf(value) : value;
+    const auto value = Inst<IR::U16>(Opcode::A32ReadMemory16, ImmCurrentLocationDescriptor(), DataAddress(vaddr, 2), IR::Value{acc_type});
+    return ReverseDataBytes() ? ByteReverseHalf(value) : value;
 }
 
 IR::U32 IREmitter::ReadMemory32(const IR::U32& vaddr, IR::AccType acc_type) {
     const auto value = Inst<IR::U32>(Opcode::A32ReadMemory32, ImmCurrentLocationDescriptor(), vaddr, IR::Value{acc_type});
-    return current_location.EFlag() ? ByteReverseWord(value) : value;
+    return ReverseDataBytes() ? ByteReverseWord(value) : value;
 }
 
 IR::U64 IREmitter::ReadMemory64(const IR::U32& vaddr, IR::AccType acc_type) {
     const auto value = Inst<IR::U64>(Opcode::A32ReadMemory64, ImmCurrentLocationDescriptor(), vaddr, IR::Value{acc_type});
-    return current_location.EFlag() ? ByteReverseDual(value) : value;
+    return ReverseDataBytes() ? ByteReverseDual(value) : value;
 }
 
 IR::U8 IREmitter::ExclusiveReadMemory8(const IR::U32& vaddr, IR::AccType acc_type) {
-    return Inst<IR::U8>(Opcode::A32ExclusiveReadMemory8, ImmCurrentLocationDescriptor(), vaddr, IR::Value{acc_type});
+    return Inst<IR::U8>(Opcode::A32ExclusiveReadMemory8, ImmCurrentLocationDescriptor(), DataAddress(vaddr, 3), IR::Value{acc_type});
 }
 
 IR::U16 IREmitter::ExclusiveReadMemory16(const IR::U32& vaddr, IR::AccType acc_type) {
-    const auto value = Inst<IR::U16>(Opcode::A32ExclusiveReadMemory16, ImmCurrentLocationDescriptor(), vaddr, IR::Value{acc_type});
-    return current_location.EFlag() ? ByteReverseHalf(value) : value;
+    const auto value = Inst<IR::U16>(Opcode::A32ExclusiveReadMemory16, ImmCurrentLocationDescriptor(), DataAddress(vaddr, 2), IR::Value{acc_type});
+    return ReverseDataBytes() ? ByteReverseHalf(value) : value;
 }
 
 IR::U32 IREmitter::ExclusiveReadMemory32(const IR::U32& vaddr, IR::AccType acc_type) {
     const auto value = Inst<IR::U32>(Opcode::A32ExclusiveReadMemory32, ImmCurrentLocationDescriptor(), vaddr, IR::Value{acc_type});
-    return current_location.EFlag() ? ByteReverseWord(value) : value;
+    return ReverseDataBytes() ? ByteReverseWord(value) : value;
 }
 
 std::pair<IR::U32, IR::U32> IREmitter::ExclusiveReadMemory64(const IR::U32& vaddr, IR::AccType acc_type) {
     const auto value = Inst<IR::U64>(Opcode::A32ExclusiveReadMemory64, ImmCurrentLocationDescriptor(), vaddr, IR::Value{acc_type});
     const auto lo = LeastSignificantWord(value);
     const auto hi = MostSignificantWord(value).result;
-    if (current_location.EFlag()) {
+    if (ReverseDataBytes()) {
         // DO NOT SWAP hi AND lo IN BIG ENDIAN MODE, THIS IS CORRECT BEHAVIOUR
         return std::make_pair(ByteReverseWord(lo), ByteReverseWord(hi));
     }
@@ -311,20 +320,20 @@ void IREmitter::WriteMemory(size_t bitsize, const IR::U32& vaddr, const IR::UAny
 }
 
 void IREmitter::WriteMemory8(const IR::U32& vaddr, const IR::U8& value, IR::AccType acc_type) {
-    Inst(Opcode::A32WriteMemory8, ImmCurrentLocationDescriptor(), vaddr, value, IR::Value{acc_type});
+    Inst(Opcode::A32WriteMemory8, ImmCurrentLocationDescriptor(), DataAddress(vaddr, 3), value, IR::Value{acc_type});
 }
 
 void IREmitter::WriteMemory16(const IR::U32& vaddr, const IR::U16& value, IR::AccType acc_type) {
-    if (current_location.EFlag()) {
+    if (ReverseDataBytes()) {
         const auto v = ByteReverseHalf(value);
-        Inst(Opcode::A32WriteMemory16, ImmCurrentLocationDescriptor(), vaddr, v, IR::Value{acc_type});
+        Inst(Opcode::A32WriteMemory16, ImmCurrentLocationDescriptor(), DataAddress(vaddr, 2), v, IR::Value{acc_type});
     } else {
-        Inst(Opcode::A32WriteMemory16, ImmCurrentLocationDescriptor(), vaddr, value, IR::Value{acc_type});
+        Inst(Opcode::A32WriteMemory16, ImmCurrentLocationDescriptor(), DataAddress(vaddr, 2), value, IR::Value{acc_type});
     }
 }
 
 void IREmitter::WriteMemory32(const IR::U32& vaddr, const IR::U32& value, IR::AccType acc_type) {
-    if (current_location.EFlag()) {
+    if (ReverseDataBytes()) {
         const auto v = ByteReverseWord(value);
         Inst(Opcode::A32WriteMemory32, ImmCurrentLocationDescriptor(), vaddr, v, IR::Value{acc_type});
     } else {
@@ -338,16 +347,16 @@ IR::U64 IREmitter::FrondMemoryRun(const IR::U32& vaddr, u32 bytes, bool write) {
 
 IR::U32 IREmitter::FrondReadRun32(const IR::U32& vaddr, const IR::U64& bias, IR::AccType acc_type) {
     const auto value = Inst<IR::U32>(Opcode::A32FrondReadRun32, ImmCurrentLocationDescriptor(), vaddr, bias, IR::Value{acc_type});
-    return current_location.EFlag() ? ByteReverseWord(value) : value;
+    return ReverseDataBytes() ? ByteReverseWord(value) : value;
 }
 
 void IREmitter::FrondWriteRun32(const IR::U32& vaddr, const IR::U32& value, const IR::U64& bias) {
-    const auto v = current_location.EFlag() ? ByteReverseWord(value) : value;
+    const auto v = ReverseDataBytes() ? ByteReverseWord(value) : value;
     Inst(Opcode::A32FrondWriteRun32, ImmCurrentLocationDescriptor(), vaddr, v, bias);
 }
 
 void IREmitter::WriteMemory64(const IR::U32& vaddr, const IR::U64& value, IR::AccType acc_type) {
-    if (current_location.EFlag()) {
+    if (ReverseDataBytes()) {
         const auto v = ByteReverseDual(value);
         Inst(Opcode::A32WriteMemory64, ImmCurrentLocationDescriptor(), vaddr, v, IR::Value{acc_type});
     } else {
@@ -356,20 +365,20 @@ void IREmitter::WriteMemory64(const IR::U32& vaddr, const IR::U64& value, IR::Ac
 }
 
 IR::U32 IREmitter::ExclusiveWriteMemory8(const IR::U32& vaddr, const IR::U8& value, IR::AccType acc_type) {
-    return Inst<IR::U32>(Opcode::A32ExclusiveWriteMemory8, ImmCurrentLocationDescriptor(), vaddr, value, IR::Value{acc_type});
+    return Inst<IR::U32>(Opcode::A32ExclusiveWriteMemory8, ImmCurrentLocationDescriptor(), DataAddress(vaddr, 3), value, IR::Value{acc_type});
 }
 
 IR::U32 IREmitter::ExclusiveWriteMemory16(const IR::U32& vaddr, const IR::U16& value, IR::AccType acc_type) {
-    if (current_location.EFlag()) {
+    if (ReverseDataBytes()) {
         const auto v = ByteReverseHalf(value);
-        return Inst<IR::U32>(Opcode::A32ExclusiveWriteMemory16, ImmCurrentLocationDescriptor(), vaddr, v, IR::Value{acc_type});
+        return Inst<IR::U32>(Opcode::A32ExclusiveWriteMemory16, ImmCurrentLocationDescriptor(), DataAddress(vaddr, 2), v, IR::Value{acc_type});
     } else {
-        return Inst<IR::U32>(Opcode::A32ExclusiveWriteMemory16, ImmCurrentLocationDescriptor(), vaddr, value, IR::Value{acc_type});
+        return Inst<IR::U32>(Opcode::A32ExclusiveWriteMemory16, ImmCurrentLocationDescriptor(), DataAddress(vaddr, 2), value, IR::Value{acc_type});
     }
 }
 
 IR::U32 IREmitter::ExclusiveWriteMemory32(const IR::U32& vaddr, const IR::U32& value, IR::AccType acc_type) {
-    if (current_location.EFlag()) {
+    if (ReverseDataBytes()) {
         const auto v = ByteReverseWord(value);
         return Inst<IR::U32>(Opcode::A32ExclusiveWriteMemory32, ImmCurrentLocationDescriptor(), vaddr, v, IR::Value{acc_type});
     } else {
@@ -378,7 +387,7 @@ IR::U32 IREmitter::ExclusiveWriteMemory32(const IR::U32& vaddr, const IR::U32& v
 }
 
 IR::U32 IREmitter::ExclusiveWriteMemory64(const IR::U32& vaddr, const IR::U32& value_lo, const IR::U32& value_hi, IR::AccType acc_type) {
-    if (current_location.EFlag()) {
+    if (ReverseDataBytes()) {
         const auto vlo = ByteReverseWord(value_lo);
         const auto vhi = ByteReverseWord(value_hi);
         return Inst<IR::U32>(Opcode::A32ExclusiveWriteMemory64, ImmCurrentLocationDescriptor(), vaddr, Pack2x32To1x64(vlo, vhi), IR::Value{acc_type});

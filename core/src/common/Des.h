@@ -1,10 +1,10 @@
-#ifndef HHE_DES_H
-#define HHE_DES_H
+#ifndef FROND_DES_H
+#define FROND_DES_H
 
 #include <array>
 #include <cstdint>
 
-namespace hheDes {
+namespace frondDes {
 namespace detail {
 // Bit positions and substitution boxes from FIPS 46-3.
 inline constexpr uint8_t initial[] = {
@@ -124,6 +124,6 @@ constexpr uint64_t block(uint64_t input, uint64_t key, bool encrypt) {
     }
     return permute<64>((uint64_t(right) << 32) | left, final);
 }
-}  // namespace hheDes
+}  // namespace frondDes
 
 #endif

@@ -119,8 +119,25 @@ enum DeviceType5 {
     deviceTypeNokiaN810 = 115,
     deviceTypeNokia770 = 116,
     deviceTypeNokiaN900 = 117,
+    deviceTypeNewtonNotepad = 118,
+    deviceTypeNewtonOmp = 119,
+    deviceTypeSharpPi7000 = 120,
+    deviceTypeSiemensNotePhone = 121,
+    deviceTypeNewtonMp110 = 122,
+    deviceTypeNewtonMp120 = 123,
+    deviceTypeMotorolaMarco = 124,
+    deviceTypeNewtonLindy = 125,
+    deviceTypeNewtonMp130 = 126,
+    deviceTypeNewtonJ1 = 127,
+    deviceTypeEmate300 = 128,
+    deviceTypeNewtonMp2000 = 129,
+    deviceTypeNewtonMp2100 = 130,
     deviceTypeInvalid = -1
 };
+
+inline constexpr bool deviceTypeIsNewton5(int deviceType) {
+    return deviceType >= deviceTypeNewtonNotepad && deviceType <= deviceTypeNewtonMp2100;
+}
 
 inline constexpr bool deviceTypeIsN8x05(int deviceType) {
     return deviceType == deviceTypeNokiaN800 || deviceType == deviceTypeNokiaN810;

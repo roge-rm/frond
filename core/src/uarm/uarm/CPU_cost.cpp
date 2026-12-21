@@ -995,9 +995,19 @@ __attribute__((noinline)) void cpuPrvCostAccess(struct ArmCpu *cpu, uint32_t va,
 __attribute__((noinline)) void cpuPrvArm710CostAccess(struct ArmCpu *cpu, uint32_t va, uint8_t info, bool write) {
     if (!cpu->cyclesInProgress) return;
     const uint32_t ctl = *cpu->cp15ControlWord;
-    const uint64_t now = cpu->costClock + *cpu->cyclesInProgress + cpu->jitHint.pending;
-    cpu->jitHint.pending += write ? cpu->arm710Cache.write((ctl & 8) && (info & 2), now, cost::kArm710Charges)
-                                  : cpu->arm710Cache.read(va, (ctl & 4) && (info & 1), now, cost::kArm710Charges);
+    const uint64_t issue = cpu->costClock + *cpu->cyclesInProgress;
+    const uint64_t now = issue + cpu->jitHint.pending;
+    const bool arm610 = cpu->model == ArmCpuModel::arm610;
+    const auto& charges = cost::kArm710Charges;
+    if (write) {
+        const bool bufferable = (ctl & 8) && (info & 2);
+        cpu->jitHint.pending += arm610 ? cpu->arm710Cache.arm610.write(va, bufferable, issue, now, charges.store)
+                                      : cpu->arm710Cache.write(bufferable, now, charges);
+    } else {
+        const bool cacheable = (ctl & 4) && (info & 1);
+        cpu->jitHint.pending += arm610 ? cpu->arm710Cache.readArm610(va, cacheable, now, charges)
+                                      : cpu->arm710Cache.read(va, cacheable, now, charges);
+    }
 }
 
 void cpuSa1100BusCharge(ArmCpu* cpu, Sa1100Bus op) {
@@ -1008,7 +1018,7 @@ void cpuSa1100BusCharge(ArmCpu* cpu, Sa1100Bus op) {
 }
 
 uint32_t cpuSa1100FetchClocks(const ArmCpu* cpu) {
-    return cpu->model == ArmCpuModel::sa1100 && cpu->ic->costOn && cpu->costMemoryAsked
+    return cpuModelIsStrongArm(cpu->model) && cpu->ic->costOn && cpu->costMemoryAsked
         ? Sa1100WriteBuffer::firstWord : 0;
 }
 

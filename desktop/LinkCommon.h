@@ -157,6 +157,48 @@ inline void setKeyboardChoice(QComboBox* combo, bool shown, bool enabled, const 
             item->setText(enabled || reason.isEmpty() ? name : name + QStringLiteral(" (%1)").arg(reason));
         }
 }
+inline QString localTalkTitle() {
+    return QCoreApplication::translate("frondLink", "LocalTalk over UDP");
+}
+inline QString localTalkReason(const DeviceProfile5& profile) {
+    if (!deviceProfileRuns5(profile, DeviceHardware5::localTalk))
+        return QCoreApplication::translate("frondLink", "LocalTalk over UDP is unavailable on this Newton.");
+#ifdef Q_OS_WIN
+    return QCoreApplication::translate("frondLink", "LocalTalk over UDP is unavailable on Windows.");
+#else
+    return {};
+#endif
+}
+inline void setLocalTalkChoice(QComboBox* combo, const DeviceProfile5& profile) {
+    int at = combo->findData("localtalk");
+    if (!deviceProfileHas5(profile, DeviceHardware5::localTalk)) {
+        if (at >= 0) combo->removeItem(at);
+        return;
+    }
+    if (at < 0) {
+        at = std::max(0, combo->findData("tcp")) + 1;
+        combo->insertItem(at, localTalkTitle(), "localtalk");
+    }
+    const auto reason = localTalkReason(profile);
+    if (auto* model = qobject_cast<QStandardItemModel*>(combo->model()))
+        if (auto* item = model->item(at)) {
+            item->setEnabled(reason.isEmpty());
+            item->setToolTip(reason);
+            item->setText(reason.isEmpty() ? localTalkTitle() : localTalkTitle() + QStringLiteral(" (%1)").arg(reason));
+        }
+    if (!reason.isEmpty() && combo->currentIndex() == at)
+        combo->setCurrentIndex(combo->findData("off"));
+}
+inline void setInfraredPrinterChoice(QComboBox* combo, bool enabled) {
+    const int at = combo->findData("printer");
+    if (auto* model = qobject_cast<QStandardItemModel*>(combo->model()))
+        if (auto* item = model->item(at)) {
+            const auto reason = QCoreApplication::translate("frondLink", "Infrared printing is unavailable on this Newton.");
+            item->setEnabled(enabled);
+            item->setToolTip(enabled ? QString() : reason);
+            if (!enabled && combo->currentIndex() == at) combo->setCurrentIndex(combo->findData("off"));
+        }
+}
 // The same for Mobile phone (data "phone") on an infrared picker, for devices with an infrared phone.
 // unchecked greys it with the reason as its tooltip, for a device whose infrared dial-up isn't checked.
 inline void setPhoneChoice(QComboBox* combo, bool present, bool unchecked = false) {

@@ -122,6 +122,22 @@ fun BoxScope.SheetLayer(sheet: Sheet, state: RunningBarState, actions: RunningBa
 
 @Composable
 private fun ApplicationsSheet(model: RunningModel, actions: RunningBarActions) {
+    if (model.device.os == "newton-os") {
+        val install = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri != null) { actions.closeSheet(); model.newtonDock("install", uri) }
+        }
+        if (model.newtonDockBusy) SheetAction("Cancel Newton Dock") { model.cancelFiles() }
+        else {
+            NewtonGuestRow(model, "Install…", "install") { install.launch(arrayOf("*/*")) }
+            NewtonGuestRow(model, "List installed packages", "applications") {
+                actions.closeSheet()
+                model.newtonDock("applications")
+            }
+            NewtonGuestRow(model, "Launch", "launch") {}
+            NewtonGuestRow(model, "Delete", "remove") {}
+        }
+        return
+    }
     if (model.device.zaurus) { ZaurusApplications(model); return }
     model.psion?.let { PsionApplications(it); return }
     if (model.device.epoc) return
@@ -447,6 +463,11 @@ private fun CardSheet(model: RunningModel, state: RunningBarState, actions: Runn
 
 @Composable
 private fun StorageRows(model: RunningModel, actions: RunningBarActions) {
+    if (model.device.newtonCardSlots.isNotEmpty()) {
+        LaunchedEffect(model) { model.readNewtonCards() }
+        for (slot in 1..model.device.newtonCardSlots.size) key(slot) { NewtonCardRow(model, slot) }
+        return
+    }
     if (model.device.springboard) {
         LaunchedEffect(model) { model.readSpringboard() }
         var replaceImage by rememberSaveable { mutableStateOf<Uri?>(null) }
@@ -580,6 +601,11 @@ private fun StorageRows(model: RunningModel, actions: RunningBarActions) {
 // Storage's Internal group: Files… and, on a Palm, Back up… and Restore… once the database list is there.
 @Composable
 private fun InternalRows(model: RunningModel, state: RunningBarState, actions: RunningBarActions) {
+    if (model.device.os == "newton-os") {
+        NewtonStorageRows(model, actions)
+        return
+    }
+
     // The X51v's Files… opens its sync settings; it has no guest backup.
     if (model.device.aximX51v) {
         Header("Internal", Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp))
@@ -596,6 +622,181 @@ private fun InternalRows(model: RunningModel, state: RunningBarState, actions: R
     Header("Internal", Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp))
     if (InternalRow.FILES in rows) SheetAction("Files…", R.drawable.ic_folder) { model.openInternal() }
     if (InternalRow.BACK_UP in rows && model.canBackUp) PalmBackupRows(model)
+}
+
+@Composable
+private fun NewtonCardRow(model: RunningModel, slot: Int) {
+    val title = if (model.device.newtonCardSlots.size > 1) "PC Card $slot" else "PC Card"
+    val card = model.newtonCards[slot]
+    var open by rememberSaveable { mutableStateOf(false) }
+    var confirming by rememberSaveable { mutableStateOf<String?>(null) }
+    var flashSize by rememberSaveable { mutableStateOf(false) }
+    var importing by rememberSaveable { mutableStateOf<String?>(null) }
+    var replace by rememberSaveable { mutableStateOf(false) }
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val media = importing
+        importing = null
+        if (uri != null && media != null) model.importNewtonCard(slot, media, replace, uri)
+    }
+    val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        if (uri != null) model.exportNewtonCard(slot, uri)
+    }
+    fun insert(action: String) {
+        open = false
+        val media = action.substringAfter(' ')
+        when {
+            action.startsWith("import ") -> {
+                importing = media
+                pick.launch(arrayOf("*/*"))
+            }
+            action == "new flash" -> flashSize = true
+            action.startsWith("new ") -> model.insertNewtonCard(slot, media, replace, 1 shl 20)
+            else -> model.insertNewtonCard(slot, media, replace)
+        }
+    }
+    fun choose(action: String) {
+        replace = card?.storage == true
+        if (replace) confirming = action else insert(action)
+    }
+    val description = when {
+        card == null -> null
+        card.media == "none" -> "Empty"
+        card.inserted -> "Inserted: ${card.name}"
+        else -> "Ejected: ${card.name}"
+    }
+    ConnItem(title, model.busy == null, description) {
+        if (card == null) model.readNewtonCards()
+        open = true
+    }
+    if (open) AlertDialog(
+        onDismissRequest = { open = false },
+        title = { Text(title) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                if (card == null) {
+                    SheetAction("Read PC Card") { model.readNewtonCards() }
+                } else {
+                    val ready = model.busy == null
+                    if (card.inserted) {
+                        SheetAction("Eject", enabled = ready) {
+                            open = false
+                            model.newtonCardAction(slot, "eject")
+                        }
+                    } else if (card.media != "none") {
+                        val reason = model.device.newtonCardReason(slot, card.media)
+                        SheetAction("Reinsert", enabled = ready && reason == null, reason = reason) {
+                            open = false
+                            model.newtonCardAction(slot, "reinsert")
+                        }
+                    }
+                    if (card.storage) {
+                        SheetAction("Export image…", enabled = ready) {
+                            open = false
+                            save.launch("Newton card.img")
+                        }
+                        if (!card.inserted) {
+                            SheetAction(if (card.locked) "Remove write protection" else "Write protect", enabled = ready) {
+                                open = false
+                                model.newtonCardAction(slot, "protect", if (card.locked) "unlocked" else "locked")
+                            }
+                        }
+                    }
+                    if (!card.inserted) {
+                        for ((media, newTitle, importTitle) in listOf(
+                            Triple("sram", "New SRAM card…", "Import SRAM card…"),
+                            Triple("flash", "New linear flash card…", "Import linear flash card…"),
+                            Triple("flash5v", "New 5 V linear flash card…", "Import 5 V linear flash card…"),
+                        )) {
+                            val reason = model.device.newtonCardReason(slot, media)
+                            SheetAction(newTitle, enabled = ready && reason == null, reason = reason) { choose("new $media") }
+                            SheetAction(importTitle, enabled = ready && reason == null, reason = reason) { choose("import $media") }
+                        }
+                        for ((media, label) in listOf("modem" to "Insert PC Card modem", "ethernet" to "Insert Ethernet card")) {
+                            val reason = model.device.newtonCardReason(slot, media)
+                            SheetAction(label, enabled = ready && reason == null, reason = reason) { choose("insert $media") }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { open = false }) { Text("Done") } },
+    )
+    confirming?.let { action ->
+        DestructiveConfirm("Replace the saved PC Card?", "Export the current image first to keep a copy.", "Replace",
+            { confirming = null }) {
+            confirming = null
+            insert(action)
+        }
+    }
+    if (flashSize) AlertDialog(
+        onDismissRequest = { flashSize = false },
+        title = { Text("New linear flash card") },
+        text = {
+            Column {
+                for (size in listOf(2, 4)) SheetAction("$size MiB") {
+                    flashSize = false
+                    model.insertNewtonCard(slot, "flash", replace, size shl 20)
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { flashSize = false }) { Text("Cancel") } },
+    )
+}
+
+@Composable
+private fun NewtonGuestRow(model: RunningModel, title: String, action: String, onClick: () -> Unit) {
+    val reason = model.device.newtonGuestReason(action)
+    if (reason != null) UnavailableRow(title, reason)
+    else SheetAction(title, enabled = model.busy == null, onClick = onClick)
+}
+
+@Composable
+private fun NewtonStorageRows(model: RunningModel, actions: RunningBarActions) {
+    Header("Internal", Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp))
+    var action by rememberSaveable { mutableStateOf("backup") }
+    var files by rememberSaveable { mutableStateOf(false) }
+    var restoreFile by rememberSaveable { mutableStateOf<android.net.Uri?>(null) }
+    val write = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        if (uri != null) { actions.closeSheet(); model.newtonDock(action, uri) }
+    }
+    val restore = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> restoreFile = uri }
+    if (model.newtonDockBusy) {
+        SheetAction("Cancel Newton Dock") { model.cancelFiles() }
+        return
+    }
+    fun export(operation: String, name: String) {
+        files = false
+        action = operation
+        write.launch(name)
+    }
+    NewtonGuestRow(model, "Files…", "files") { files = true }
+    NewtonGuestRow(model, "Back up…", "backup") { export("backup", "Newton.newtonbackup") }
+    NewtonGuestRow(model, "Restore…", "restore") { restore.launch(arrayOf("*/*")) }
+    if (files) AlertDialog(
+        onDismissRequest = { files = false },
+        title = { Text("Files") },
+        text = {
+            Column {
+                NewtonGuestRow(model, "Export Notes…", "notes") { export("notes", "Notes.txt") }
+                NewtonGuestRow(model, "Export Names…", "names") { export("names", "Names.vcf") }
+                NewtonGuestRow(model, "Export Dates…", "dates") { export("dates", "Dates.ics") }
+            }
+        },
+        confirmButton = { TextButton(onClick = { files = false }) { Text("Close") } },
+    )
+    restoreFile?.let { uri ->
+        AlertDialog(
+            onDismissRequest = { restoreFile = null },
+            title = { Text("Restore") },
+            text = { Text("Replace the backed-up soups on the Newton?") },
+            confirmButton = { TextButton(onClick = {
+                restoreFile = null
+                actions.closeSheet()
+                model.newtonDock("restore", uri)
+            }) { Text("Restore") } },
+            dismissButton = { TextButton(onClick = { restoreFile = null }) { Text("Cancel") } },
+        )
+    }
 }
 
 // Palm Internal: Back up… into a new folder of a picked folder, Restore… from one. Restore asks before it
@@ -1135,7 +1336,19 @@ private fun ConnectionsSheet(model: RunningModel, state: RunningBarState, action
     var choosing by remember { mutableStateOf<LinkKind?>(null) }
     val device = model.device
     if (device.phoneRadio) PhoneControls(model)
-    if (state.syncProtocol != null) SheetAction("Sync settings") { actions.closeSheet(); state.syncSettings = true }
+    if (state.syncProtocol != null) {
+        SheetAction(if (device.os == "newton-os") "Sync settings…" else "Sync settings") {
+            actions.closeSheet()
+            state.syncSettings = true
+        }
+    }
+    else if (device.os == "newton-os" && !device.newtonDock) UnavailableRow("Sync settings…", device.newtonDockReason)
+    if (device.id == "motorola-marco")
+        UnavailableRow("ARDIS radio", "The ARDIS radio is unavailable on this Newton.")
+    if (device.id == "siemens-notephone")
+        UnavailableRow("Telephone", "The telephone is unavailable on this Newton.")
+    if (device.id == "newton-mp130")
+        UnavailableRow("TV remote", "TV remote infrared is unavailable on this Newton.")
     val messagingSession = remember(device.id) { com.rm.frond.FrondActivity.running?.messagingSession() }
     if (messagingSession != null) SheetAction("Messages") {
         actions.closeSheet()
@@ -1194,6 +1407,8 @@ private fun ConnectionsSheet(model: RunningModel, state: RunningBarState, action
                 }
                 ConnItem("Serial port", device.serialPort && !model.faxFitted,
                     if (model.faxFitted) "3Fax is fitted" else text) { choosing = LinkKind.SERIAL }
+                if (!device.serialPort)
+                    device.localTalkReason?.let { UnavailableRow("LocalTalk over UDP", it) }
             }
             ConnRow.USB -> if (device.h4350) H4350UsbRow(device)
                 else if (device.clieHhe && !device.usb) UnavailableRow("USB HotSync")

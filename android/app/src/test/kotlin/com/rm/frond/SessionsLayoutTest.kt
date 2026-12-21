@@ -789,6 +789,32 @@ class SessionsLayoutTest {
         assertEquals(want, Sessions.norMd5(frond))
     }
 
+    @Test fun emateSavedFirmwareControlsDockEligibility() {
+        val emate = checkNotNull(Device.byId("apple-emate300"))
+        val nor = File(tmp.root, "installed.rom")
+        val frond = File(tmp.newFolder("emate"), "session.frond")
+        fun save(vararg records: String) {
+            val metadata = records.joinToString("\n").toByteArray()
+            val packed = ByteArrayOutputStream().also { output ->
+                java.util.zip.DeflaterOutputStream(output).use { it.write(metadata + ByteArray(4096)) }
+            }.toByteArray()
+            val bytes = v8WithSd(1, packed, metadata.size.toLong(), emate.norSize)
+            emate.id.toByteArray(Charsets.US_ASCII).copyOf(32).copyInto(bytes, 8)
+            frond.writeBytes(bytes)
+        }
+        save()
+        val stock = Firmware.runningDevice(emate, frond.parentFile, nor)
+        assertTrue(stock.infraredPrinter && stock.runs(Device.LID) && stock.newtonDock)
+        assertEquals(SyncProtocol.NEWTON, SyncProtocol.forDevice(stock))
+
+        save("any-firmware")
+        val diagnostics = Firmware.runningDevice(emate, frond.parentFile, nor)
+        assertTrue(diagnostics.emateDiagnostics && diagnostics.runs(Device.LID))
+        assertFalse(diagnostics.newtonDock)
+        assertNull(SyncProtocol.forDevice(diagnostics))
+        assertFalse(SyncProtocol.startsFromBar(diagnostics))
+    }
+
     @Test fun copyCancelAndLeftovers() {
         val from = tmp.newFolder("cfrom")
         File(from, "session.frond").writeText("session")

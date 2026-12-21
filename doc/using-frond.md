@@ -2,6 +2,28 @@
 
 How to run machines in Frond on Linux and Android. This guide covers both and says where they differ. The 68k Palms (see [Devices](#devices)) have their own notes under Settings, Buttons and Connections. Install steps are in the [README](../README.md#install), and the firmware each device takes is in [Firmware files](#firmware-files). For command line options, console commands and the control socket see [developer-reference.md](developer-reference.md).
 
+## Apple Newton and compatible machines
+
+Choose a stock Newton ROM for your model in **Add machine**. Frond also accepts the stock MessagePad, ExpertPad and Marco MAME ZIPs. Tap the calibration targets in order. On the eMate you can also type on the drawn keyboard.
+
+To run the J1 Armistice debug image or eMate K Diags 1.4.3, turn on **Allow unsupported ROMs** in Settings before adding the image. Choose Apple Newton J1 Armistice for the debug image or Apple eMate 300 for K Diags.
+
+On a Newton with serial Dock available, choose **Install…** or **List installed packages** under **Applications**, then open **Connection** or **Dock** on the Newton and connect over serial. Open installed packages in the Newton's **Extras**. Remove them using **Preferences** → **Memory** on Newton OS 1.x or from **Extras** on Newton OS 2.x.
+
+In **Storage**, open **Files…** to export Notes as text, Names as vCards or Dates as a calendar. **Back up…** and **Restore…** use the same serial connection. **Sync Manager** syncs Contacts, Calendar, Tasks and Memos.
+
+Under **Storage**, open **PC Card** to create a blank card, import a raw image or insert a modem on supported models. Format a blank card in Newton OS. Frond keeps each card's bytes and inserted or ejected state with the session. Export image saves a separate raw copy. Eject a storage card before changing its write protection or replacing it.
+
+On the MessagePad 2000, insert the Ethernet card in **PC Card 1**. Install Apple System Update 717260, Newton Internet Enabler 2.0 and a compatible NE2K driver in the Newton to use it. Newton Dock over TCP also requires a guest Dock extension. The second socket and the MessagePad 2100 Ethernet choice stay greyed out.
+
+On the original MessagePad and MessagePad 100, choose **LocalTalk over UDP** under **Serial port** in machine settings or while the Newton runs. Frond then joins the local network's LToUDP group. The stock Connection app can find a peer and open directed AppleTalk traffic. Select **Off** before using Frond's serial Dock. Full Dock sessions over LocalTalk remain unverified.
+
+On a stock eMate 300, choose **Printer** under infrared connections and print to an IrLPT printer from Newton OS. Frond receives jobs at 9600 baud. Save or print the job from Frond. Use **Open lid** or **Close lid** in the display controls to wake or sleep the eMate.
+
+K Diags supports reset. Newton Dock and Sync are unavailable while it runs.
+
+Newton machines use Exact. The NotePhone telephone, Marco radio, MessagePad 130 external keyboard and TV remote, eMate charging, and MessagePad 2000 and 2100 sleep and wake are still pending.
+
 ## Devices
 
 | Device | OS | Screen | Card | [Sound](#settings) | [IR](#infrared) | [Bluetooth](#bluetooth) | [Net](#network) | [Host link](#serial-port) |
@@ -79,6 +101,14 @@ How to run machines in Frond on Linux and Android. This guide covers both and sa
 | Psion Series 7 | EPOC R5 | 640×480 colour | CompactFlash, PC Card | yes | yes | | PC Card modem | PLP link |
 | Psion netBook | EPOC R5 | 640×480 colour | CompactFlash, PC Card | yes | yes | | PC Card Ethernet, WaveLAN or modem | PLP link |
 | Psion netPad | EPOC R5 | 640×240 or 240×640 colour | MMC | yes | yes | | WaveLAN or GSM/GPRS (see below) | PLP link |
+| **Newton OS, ARM** | | | | | | | | |
+| Apple MessagePad and MessagePad 100 | 1.0 or 1.3 | 240×336 grey | SRAM and flash PC Card | yes | Sharp ASK | | | Newton Dock |
+| Sharp ExpertPad PI-7000 and Siemens NotePhone | 1.x | 240×336 grey | | | | | | |
+| Apple MessagePad 110 | 1.2 | 240×320 grey | SRAM PC Card | | | | | |
+| Apple MessagePad 120 and Motorola Marco | 1.3 | 240×320 grey | internal flash | | | | | Newton Dock on MessagePad 120 |
+| Apple MessagePad 130 | 2.0 | 240×320 grey | SRAM and flash PC Card | | | | | Newton Dock |
+| Apple eMate 300 | 2.2 | 480×320 grey | SRAM and 5 V flash PC Card | yes | Sharp ASK and IrDA | | | Newton Dock |
+| Apple MessagePad 2000 and 2100 | 2.1 | 320×480 grey | internal flash | | | | | Newton Dock on MessagePad 2000 |
 | **Linux, ARM** | | | | | | | | |
 | Sharp Zaurus SL-C3000 | Sharp Qtopia (Linux) | 640×480 colour | CF and SD | yes | yes | | CF network card, IR phone | USB |
 | Sharp Zaurus SL-C1000 | Sharp Qtopia (Linux) | 640×480 colour | CF and SD | yes | yes | | CF network card, IR phone | USB |
@@ -89,7 +119,8 @@ How to run machines in Frond on Linux and Android. This guide covers both and sa
 | Nokia N810 | Maemo 4.1 | 800×480 colour | miniSD, 2 GB internal | yes | | yes | Wi-Fi, serial GPS | USB |
 | Nokia N900 | Maemo 5 | 800×480 colour | microSD, 32 GB internal | yes | | yes | Wi-Fi, FM | USB |
 
-- The ARM devices have two engines. Exact runs the device exactly and Fast is a JIT that runs quicker on a slow computer or phone. New machines start on Fast. Pick one in each machine's [Settings](#settings). The HP 360LX always runs Exact.
+- Newton machines use Exact. For setup and limitations see [Apple Newton and compatible machines](#apple-newton-and-compatible-machines).
+- Most ARM devices have two engines. Exact runs the device exactly and Fast is a JIT that runs quicker on a slow computer or phone. New machines start on Fast. Pick one in each machine's [Settings](#settings). The HP 360LX always runs Exact.
 - The 68k devices, from the Pilot 1000 to the m520, the Handsprings, the Danas and the CLIÉ T415, run in their own runner, `frond-68k`, with the Exact engine only. Models with networking use PPP over serial or the dial-up modem, see [68k Palm serial and PPP](#68k-palm-serial-and-ppp).
 - The iPAQ h4350 runs Windows Mobile 2003 from a DiskOnChip image built from HP's updater. It installs CABs from its SD card. See [HP iPAQ h4350](#hp-ipaq-h4350).
 - The iPAQ rx1950 runs Windows Mobile 5. It installs CABs from its SD card and syncs over [ActiveSync](#activesync).

@@ -412,6 +412,7 @@ object Firmware {
     }
 
     fun detect(nor: File): Device? {
+        NewtonFirmwareNative.device(nor)?.let { return it }
         nokiaModel(nor)?.let { return Device.byId(it) }
         if (x51vStatus(nor) in setOf(X51vFirmwareNative.Status.ACCEPTED, X51vFirmwareNative.Status.OTHER_FIRMWARE))
             return Device.byId("dell-axim-x51v")
@@ -921,6 +922,15 @@ object Firmware {
                     }
                 }
             }
+            NewtonFirmwareNative.error(to, device?.os == "newton-os", anyFirmware)?.let {
+                to.delete()
+                return it
+            }
+            NewtonFirmwareNative.device(to)?.let {
+                if (device == null || device.id == it.id) return null
+                to.delete()
+                return "This Newton firmware is for a different model."
+            }
             when (x51vStatus(to)) {
                 X51vFirmwareNative.Status.ACCEPTED -> return null
                 X51vFirmwareNative.Status.OTHER_FIRMWARE -> {
@@ -979,6 +989,14 @@ object Firmware {
     // Returns a message to show, or null when the files are fine. nand is null when none was chosen.
     fun check(device: Device, nor: File, nand: File?, anyFirmware: Boolean = false,
               unsupported: Unsupported? = null, stored: Boolean = false): String? {
+        if (device.os == "newton-os") {
+            val allowOther = anyFirmware || unsupported?.allowed == true
+            NewtonFirmwareNative.error(nor, true, allowOther)?.let { return it }
+            if (NewtonFirmwareNative.device(nor)?.id != device.id || nand != null)
+                return "Choose a single Newton firmware image for this model."
+            if (allowOther && NewtonFirmwareNative.otherFirmware(nor)) unsupported?.tolerate()
+            return null
+        }
         val axim = if (stored) X51vFirmwareNative.Status.UNRELATED else x51vStatus(nor)
         val aximDisk = axim == X51vFirmwareNative.Status.ACCEPTED || axim == X51vFirmwareNative.Status.OTHER_FIRMWARE
         if (device.aximX51v || aximDisk || axim == X51vFirmwareNative.Status.UPDATER) return when {
@@ -1265,6 +1283,14 @@ object Firmware {
 
     // Resolve once at machine start. Saved machines use their embedded NOR, including older named sessions.
     fun runningDevice(device: Device, session: File?, nor: File): Device {
+        if (device.id == "apple-emate300") {
+            val diagnostics = if (session != null && (session.isFile || session.isDirectory)) {
+                Sessions.emateDiagnostics(session, device)
+            } else {
+                nor.isFile && NewtonFirmwareNative.otherFirmware(nor)
+            }
+            return device.copy(emateDiagnostics = diagnostics)
+        }
         if (device.firmwareVariants.none { !it.powerSupported }) return device
         val info = try {
             if (session != null && (session.isFile || session.isDirectory)) Sessions.firmwareInfo(session, device)

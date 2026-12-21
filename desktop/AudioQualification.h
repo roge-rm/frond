@@ -89,6 +89,17 @@ inline QByteArray sessionNor(const QString& path) {
     return nor;
 }
 
+inline bool emateDiagnostics(frondFirmware::Device device, const QString& session, const QString& nor) {
+    if (int(device) != deviceTypeEmate300) return false;
+    if (session.isEmpty()) {
+        QFile file(nor);
+        return file.open(QIODevice::ReadOnly) && frondFirmware::detectNewton(file).otherFirmware();
+    }
+    QByteArray metadata;
+    return sessionNorStream(session, [](const char*, qsizetype) {}, &metadata) &&
+           metadata.split('\n').contains("any-firmware");
+}
+
 // The Treo firmware a saved session runs: Unknown for a machine made on other firmware (its "any-firmware" record,
 // core MachineSession.h), even with a stock IPL; old sessions without the record go by the IPL.
 inline treo650Firmware::Variant sessionTreoVariant(const QString& path) {
@@ -139,6 +150,7 @@ inline QString lowLatencyOption(frondFirmware::Device device, const QString& ses
 // Whether the machine's firmware takes the Power button: the de-NVFS E2 image doesn't, and the core
 // drops the key. A saved machine is told by the NOR it holds, a new one by the NOR file's layout.
 inline bool powerButtonSupported(frondFirmware::Device device, const QString& session, const QString& nor) {
+    if (int(device) == deviceTypeNewtonMp2000 || int(device) == deviceTypeNewtonMp2100) return false;
     bool hasVariant = false;
     for (const auto& variant : deviceFirmwareVariants5) hasVariant = hasVariant || (int(variant.deviceType) == int(device) && variant.disableSleep);
     if (!hasVariant) return true;

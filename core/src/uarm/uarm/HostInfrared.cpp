@@ -216,7 +216,7 @@ bool HostInfrared::StartPhone(HostInfraredPort* soc,std::string& error) {
     impl->phone=std::move(phone);
     return true;
 }
-bool HostInfrared::StartPrinter(HostInfraredPort* soc,std::string& error) {
+bool HostInfrared::StartPrinter(HostInfraredPort* soc,std::string& error,uint8_t baudMask) {
     error.clear();
     if (!soc) {error="This device has no infrared port.";return false;}
     if (impl->printer && impl->soc==soc) return true;
@@ -234,7 +234,9 @@ bool HostInfrared::StartPrinter(HostInfraredPort* soc,std::string& error) {
     }
     impl->clockMark=soc->Time();
     impl->phoneHeard=false;
-    impl->printer=std::make_unique<frondIr::IrPrinter>();
+    frondIr::IrPrinter::Options options;
+    options.lap.baudMask=baudMask;
+    impl->printer=std::make_unique<frondIr::IrPrinter>(options);
     impl->printerControl.Reset();
     return true;
 }

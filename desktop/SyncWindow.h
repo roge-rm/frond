@@ -15,7 +15,7 @@ class QTableWidget;
 class QTabWidget;
 
 namespace frondDesktopSync {
-enum class Protocol { none, hotSync, activeSync, psion };
+enum class Protocol { none, hotSync, activeSync, psion, newton };
 // HotSync on a Palm OS device over USB, serial or infrared, ActiveSync on supported iPAQs, the
 // Psion's Contacts and Agenda over its PLP link (psion-sync) on a Revo.
 Protocol protocol(frondFirmware::Device device);
@@ -39,9 +39,12 @@ class SyncWindow : public QDialog {
  public:
     explicit SyncWindow(QWidget* parent = nullptr);
     void refresh();
-    // The device the window is for: palm, winmo or psion. Empty shows the whole profile.
+    // The device the window is for: palm, winmo, psion or newton. Empty shows the whole profile.
     void setDeviceKind(const std::string& kind);
     QHash<QString, QString> machineNames;
+
+ signals:
+    void startSyncRequested();
 
  private:
     void changeProfile();
@@ -75,5 +78,5 @@ class SyncWindow : public QDialog {
     QTabWidget* tabs;
     QCheckBox *showPrivate, *showArchived, *palmConduits;
     QTableWidget *records, *backups, *queue, *log;
-    QPushButton *rename, *remove, *edit, *deleteRecord, *exportFile, *exportDb, *restore, *removeFiles;
+    QPushButton *startSync, *rename, *remove, *edit, *deleteRecord, *exportFile, *exportDb, *restore, *removeFiles;
 };

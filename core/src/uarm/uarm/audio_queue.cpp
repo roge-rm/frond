@@ -75,6 +75,8 @@ struct AudioQueue* audioQueueCreate(size_t capacity) {
     return audioQueue;
 }
 
+void audioQueueDestroy(AudioQueue* audioQueue) { delete audioQueue; }
+
 void audioQueueEnsureCapacity(struct AudioQueue* audioQueue, size_t capacity) {
     size_t existing;
     {

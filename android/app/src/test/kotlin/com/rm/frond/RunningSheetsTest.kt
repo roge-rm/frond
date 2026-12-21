@@ -30,6 +30,75 @@ class RunningSheetsTest {
         assertEquals("Printer via PC: receiving", RunningSheets.pcPrinterText("receiving"))
     }
 
+    @Test fun newtonLocalTalkUsesTheQualifiedSerialPort() {
+        val omp = checkNotNull(Device.byId("newton-omp"))
+        val mp130 = checkNotNull(Device.byId("newton-mp130"))
+        val emate = checkNotNull(Device.byId("apple-emate300"))
+        val mode = InfraredChoice.LOCAL_TALK
+        assertEquals(mode, InfraredChoice.normaliseSerial(mode))
+        val settings = MachineSettings(serial = mode)
+        assertNull(omp.localTalkReason)
+        assertEquals(mode, settings.forDevice(omp).serial)
+        assertEquals("LocalTalk over UDP is unavailable on this Newton.", mp130.localTalkReason)
+        assertEquals(InfraredChoice.OFF, settings.forDevice(mp130).serial)
+        assertEquals(InfraredChoice.OFF, settings.forDevice(omp, emate).serial)
+        for (device in listOf(omp, mp130, emate)) {
+            val choices = InfraredChoice.serialChoices(mode, emptyList(), false,
+                localTalk = device.has(Device.LOCAL_TALK))
+            assertEquals(device.has(Device.LOCAL_TALK), choices.any { it == (mode to "LocalTalk over UDP") })
+        }
+    }
+
+    @Test fun newtonPrinterIsOnlyEnabledOnEmate() {
+        val emate = checkNotNull(Device.byId("apple-emate300"))
+        val settings = MachineSettings(infrared = InfraredChoice.PRINTER)
+        assertTrue(emate.infraredPrinter)
+        assertEquals(InfraredChoice.PRINTER, settings.forDevice(emate).infrared)
+        for (id in listOf("newton-omp", "newton-mp2000")) {
+            val device = checkNotNull(Device.byId(id))
+            assertFalse(device.infraredPrinter)
+            assertEquals("Infrared printing is unavailable on this Newton.", device.infraredPrinterGreyed)
+            assertEquals(InfraredChoice.OFF, settings.forDevice(device).infrared)
+        }
+    }
+
+    @Test fun newtonPcCardChoicesFollowQualifiedSlots() {
+        fun device(id: String) = checkNotNull(Device.byId(id))
+        assertEquals(listOf(setOf("sram", "flash", "modem")), device("newton-omp").newtonCardSlots)
+        assertEquals(listOf(setOf("sram")), device("newton-mp110").newtonCardSlots)
+        assertEquals(listOf(setOf("sram", "flash")), device("newton-mp130").newtonCardSlots)
+        assertEquals(listOf(setOf("sram", "flash5v", "modem")), device("apple-emate300").newtonCardSlots)
+        val mp2000 = device("newton-mp2000")
+        assertEquals(listOf(setOf("ethernet"), emptySet()), mp2000.newtonCardSlots)
+        assertNull(mp2000.newtonCardReason(1, "ethernet"))
+        assertEquals("This PC Card has not been verified for this slot.", mp2000.newtonCardReason(2, "ethernet"))
+        assertEquals(listOf(emptySet<String>(), emptySet()), device("newton-mp2100").newtonCardSlots)
+        assertEquals(listOf(emptySet<String>()), device("siemens-notephone").newtonCardSlots)
+        assertEquals("PC Cards are unavailable in eMate factory diagnostics.",
+            device("apple-emate300").copy(emateDiagnostics = true).newtonCardReason(1, "sram"))
+    }
+
+    @Test fun newtonGuestServicesShowTheGuestPathsAndDockGates() {
+        val omp = checkNotNull(Device.byId("newton-omp"))
+        val emate = checkNotNull(Device.byId("apple-emate300"))
+        val diagnostics = emate.copy(emateDiagnostics = true)
+        val dockActions = listOf("install", "applications", "files", "backup", "restore", "notes", "names", "dates", "sync")
+        for (action in dockActions) {
+            assertNull(omp.newtonGuestReason(action))
+            assertNull(emate.newtonGuestReason(action))
+            assertEquals("Newton Dock is unavailable in eMate factory diagnostics.", diagnostics.newtonGuestReason(action))
+            for (id in listOf("sharp-pi7000", "siemens-notephone", "newton-mp110", "motorola-marco")) {
+                assertEquals("Serial Dock is unavailable on this Newton.", checkNotNull(Device.byId(id)).newtonGuestReason(action))
+            }
+        }
+        assertEquals("Open the package in Extras on the Newton.", omp.newtonGuestReason("launch"))
+        assertEquals("Remove the package in Preferences → Memory on the Newton.", omp.newtonGuestReason("remove"))
+        assertEquals("Remove the package in Extras on the Newton.", emate.newtonGuestReason("remove"))
+        for (action in listOf("launch", "remove")) {
+            assertEquals("Newton Dock is unavailable in eMate factory diagnostics.", diagnostics.newtonGuestReason(action))
+        }
+    }
+
     @Test fun everyMachineHasStorage() {
         for (device in Device.entries) {
             val expected = if (device.sibo || device.epoc && !device.serialPort)

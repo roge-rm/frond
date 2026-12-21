@@ -1168,3 +1168,33 @@ settings. `out/frond-sync --folder SYNC files Default` prints the folder for fil
 ## Palm Portable Keyboard
 
 `serial-mode keyboard` (or `--serial keyboard`) on frond-68k puts the Palm Portable Keyboard on the cradle serial port of a device with `serial_keyboard` (the PalmPilot Personal and Professional, the 2 MB Upgrade machines and the Palm III, IIIx, IIIe, IIIxe and IIIc); other devices answer `unsupported`. The model (`core/src/common/serial/PortableKeyboard.h`) follows Think Outside's Hardware and Electronics Reference 1.1: 9600 8N1, HotSync line pulses on power up or a key in low power (3, 1 s apart, then asleep), ID `FA FD` plus the held keys on an RTS rising edge, make code `Y<<3|X`, break `|0x80` sent twice for the last key, 6 buffered key downs, low power with RTS low or 10 minutes idle. The keyboard sees RTS through the line driver, so opening the port with RTS on can generate a rising edge. On Palm OS 2.0 the driver also pulses PM1 as GPIO, then returns the pin to the UART to get the ID after flushing the receive buffer. `serial-state` is `keyboard ready|low-power|pulsing|asleep|idle`. The window's keys go to it by physical US position (`PortableKeyboardKeys.h`). Control: `keyboard-state` is `attached` while it is plugged in, `keyboard-key HEX d|u` presses or lets go of a matrix code (`busy` when the 6-key buffer is full). Console: `keyboard-down NAME` and `keyboard-up NAME` take SDL scancode names, `keyboard-type TEXT` types US characters 10 keys a second (`\n` is Enter), `keyboard-state` prints the phase.
+
+
+### Newton standalone options
+
+| Option | What it does |
+|---|---|
+| `--newton-save PATH` | Save the machine as a `.frond` file or into an existing session folder. |
+| `--newton-reset soft\|hard` | Reboot the guest or erase its store and return to setup. |
+| `--newton-backup-battery N` | Set the original board's backup battery level from 0 to 100. |
+| `--newton-card KIND[:PATH]` | Insert SRAM, flash, eMate-compatible 5 V flash, a simulated modem or Voyager Ethernet. |
+| `--newton-card-slot N` | Choose the PC Card slot, starting at 1. |
+| `--newton-card-export PATH` | Export the card's storage to a raw file. |
+| `--newton-card-protected` | Write-protect the card. |
+| `--newton-card-eject`, `--newton-card-reinsert` | Remove or put back a card in the saved session. |
+| `--newton-dock-action ACTION` | Start install, applications, remove, backup, restore, notes, names, dates or sync over serial Dock. |
+| `--newton-dock-file PATH`, `--newton-dock-package NAME` | Give the Dock action its file or the installed 2.x package to remove. |
+
+The launcher sends `newton-dock-install`, `newton-dock-applications`, `newton-dock-remove`, `newton-dock-backup`, `newton-dock-restore`, `newton-dock-notes`, `newton-dock-names`, `newton-dock-dates` and `newton-dock-sync`.
+For PC Card controls, slot numbers start at 1. The model and slot determine which card types the live controls insert.
+
+| Command and arguments | What it does |
+|---|---|
+| `newton-card-state [SLOT]` | List the card state for a slot, or for all slots. Each line gives the slot, media, position and write protection. |
+| `newton-card-insert SLOT MEDIA MODE [PATH]` | Insert a raw `sram`, `flash` or `flash5v` image, or insert `modem` or `ethernet` without an image. |
+| `newton-card-create SLOT MEDIA MODE BYTES` | Insert blank storage of a supported size for that media. |
+| `newton-card-export SLOT PATH` | Save the card's current raw bytes, even if ejected. |
+| `newton-card-eject [SLOT]`, `newton-card-reinsert [SLOT]` | Change the socket state, retaining the card in the session. Without a slot, these commands use the standalone card selection. |
+| `newton-card-protect SLOT MODE` | Set an ejected storage card to `locked` or `unlocked`. |
+
+For insert and create, prefix `locked` or `unlocked` with `replace-` to replace an ejected storage image after confirming. File paths are absolute.

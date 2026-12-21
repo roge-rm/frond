@@ -11694,6 +11694,7 @@ void drawDeviceControls(SDL_Renderer* renderer, const DeviceControlProfile& prof
         case DeviceControlStyle::newtonNotePhone: paintNewtonSilkControls(canvas,profile,width*u,pressed,newtonNotePhoneLook);break;
         case DeviceControlStyle::newtonLindy: paintNewtonSilkControls(canvas,profile,width*u,pressed,newtonLindyLook);break;
         case DeviceControlStyle::newtonMarco: paintNewtonSilkControls(canvas,profile,width*u,pressed,newtonMarcoLook);break;
+        case DeviceControlStyle::newtonMp2x00: break;
         case DeviceControlStyle::emate300: paintEmate300Controls(canvas,profile,width*u,pressed,view);break;
         case DeviceControlStyle::workPadZ50: paintWorkPadZ50Controls(canvas,profile,width*u,pressed,view);break;
         case DeviceControlStyle::casioA11:
@@ -11785,9 +11786,71 @@ void drawDeviceControls(SDL_Renderer* renderer, const DeviceControlProfile& prof
     }
 }
 
+static void paintMessagePadEdge(Canvas& canvas, const DeviceControlProfile& profile) {
+    const SDL_Rect r{-34,-448,28,56};
+    const float right = profile.sideTab.x + profile.sideTab.w;
+    canvas.paint(profile.sideTab.x,profile.sideTab.y,right,profile.sideTab.y+profile.sideTab.h,
+                 [](float,float) {return 1.f;},
+                 [&](float x,float y,Rgb) {
+                     const float highlight = std::clamp((right-x)/profile.sideTab.w,0.f,1.f);
+                     return Rgb{32,35,38} + Rgb{15,15,16}*highlight +
+                            Rgb{2,2,2}*speckle(x,y);
+                 });
+    const float x = r.x + r.w*0.5f;
+    const float y = r.y + r.h*0.5f;
+    canvas.paint(r.x,r.y,r.x+r.w,r.y+r.h,
+                 [&](float px,float py) {return canvas.edge(deviceRoundedDistance(r,5,px,py));},
+                 [](float,float,Rgb) {return Rgb{14,16,18};});
+    const float sliderY = y - 13.f;
+    canvas.paint(r.x+3,sliderY-12,r.x+r.w-3,sliderY+12,
+                 [&](float px,float py) {return canvas.edge(deviceRoundedDistance({r.x+3,int(sliderY)-12,r.w-6,24},3,px,py));},
+                 [&](float,float py,Rgb) {
+                     return Rgb{59,62,64}*(1.13f-0.24f*clamp01((py-sliderY+12)/24));
+                 });
+    canvas.paint(x-7,sliderY-7,x+7,sliderY+7,
+                 [&](float px,float py) {
+                     return canvas.edge(std::min({box(px-x,py-sliderY-4,-6,-1,6,1),
+                                                 box(px-x,py-sliderY,-6,-1,6,1),
+                                                 box(px-x,py-sliderY+4,-6,-1,6,1)}));
+                 },
+                 [](float,float,Rgb) {return Rgb{92,95,96};});
+}
+
 void drawDeviceSidebar(SDL_Renderer* renderer, const DeviceControlProfile& profile,
                        int screenWidth, int screenHeight, float scale, DeviceKeyMask pressed,
                        const DeviceControlView& view, DeviceStick stick) {
+    if(profile.style==DeviceControlStyle::newtonPi7000 && !view.bare) {
+        const int rows = screenHeight + deviceControlsHeight(profile,screenWidth,view);
+        Canvas hinge(sharpExpertPadHingeWidth,rows,scale);
+        hinge.paint(0,0,sharpExpertPadHingeWidth,rows,[](float,float) {return 1.f;},
+                    [](float x,float y,Rgb) {return Rgb{54,57,61}+Rgb{8,9,10}*clamp01(x/5)
+                                                    +Rgb{2,2,2}*speckle(x,y);});
+        for (int top : {18,rows-84}) {
+            const SDL_Rect joint{2,top,8,64};
+            hinge.paint(joint.x,joint.y,joint.x+joint.w,joint.y+joint.h,
+                        [&](float x,float y) {return hinge.edge(deviceRoundedDistance(joint,3,x,y));},
+                        [](float x,float,Rgb) {return Rgb{29,32,35}+Rgb{8,9,10}*clamp01((x-2)/6);});
+        }
+        if(auto* texture=canvasTexture(renderer,hinge)) {
+            const SDL_Rect dest{int(std::lround(screenWidth*scale)),0,hinge.w,hinge.h};
+            SDL_RenderCopy(renderer,texture,nullptr,&dest);
+            SDL_DestroyTexture(texture);
+        }
+        return;
+    }
+    if(profile.style==DeviceControlStyle::newtonMp2x00) {
+        if(!view.sideTab || view.bare)return;
+        Canvas tab(profile.sideTabWidth,screenHeight,scale);
+        tab.originX=-profile.sideTab.x;
+        tab.originY=screenHeight;
+        paintMessagePadEdge(tab,profile);
+        if(auto* texture=canvasTexture(renderer,tab)) {
+            const SDL_Rect dest{0,0,tab.w,tab.h};
+            SDL_RenderCopy(renderer,texture,nullptr,&dest);
+            SDL_DestroyTexture(texture);
+        }
+        return;
+    }
     const bool besideButtons=deviceSideTabBesideButtons(profile,view);
     if(besideButtons || deviceJogColumnBesideScreen(profile,view)) {
         // A CLIE's jog column, in side tab units: from the LCD's bottom beside the buttons, or from

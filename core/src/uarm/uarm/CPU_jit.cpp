@@ -2695,7 +2695,7 @@ bool cpuArm920SetJit(ArmCpu *cpu, bool on) {
         cpu->jitBlocks = false;
         return true;
     }
-    if (!cpu->leanPage) return false;
+    if (!cpu->leanPage || (*cpu->cp15ControlWord & 0x80)) return false;
     if (!cpu->jit) {
         cpu->jitCode = new Arm920CodeMap;
         cpu->jitLoopOnly = true;

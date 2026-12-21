@@ -66,6 +66,10 @@ def outputs(profiles):
                         kotlin += f'                {card_family(family)},\n'
                     kotlin += '            )),\n'
                 kotlin += '        ),\n'
+            newton_slots = profile.get('newton_card_slots', [])
+            if newton_slots:
+                cards = ['setOf(' + ', '.join(json.dumps(card) for card in slot) + ')' for slot in newton_slots]
+                kotlin += '        newtonCardSlots = listOf(' + ', '.join(cards) + '),\n'
             variants = profile.get('firmware_variants', [])
             if variants:
                 kotlin += '        firmwareVariants = listOf(\n'

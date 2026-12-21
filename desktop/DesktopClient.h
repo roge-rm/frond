@@ -40,6 +40,7 @@ class DesktopClient : public QObject {
     void pointerPressed(quint32 time);
     void shortcut(const QString& name);  // a key pressed over the Palm that the app owns
     void sliderState(bool open);
+    void newtonCardState(const QString& state);
     void treoLidState(const QString& state);  // the Treo lid moved, pushed by the core
     void microphoneState(const QString& state);
     void cameraState(const QString& state);

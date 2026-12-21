@@ -531,8 +531,10 @@ static void execFn_mult(struct ArmCpu *cpu, uint32_t instr) {
 template <int memorySystemKind, bool addBefore, bool addAfter>
 static FORCE_INLINE void cpuPrvArm710AbortBase(struct ArmCpu *cpu, uint_fast8_t reg, uint32_t ea,
                                                [[maybe_unused]] const uint32_t &increment) {
-    if constexpr (armKindIsArm710(memorySystemKind) && addAfter)
+    if constexpr (armKindIsArm710(memorySystemKind) && addAfter) {
+        if (cpu->model == ArmCpuModel::arm610 && !(*cpu->cp15ControlWord & 0x40)) return;
         cpuPrvSetRegNotPC(cpu, reg, addBefore ? ea : ea + increment);
+    }
 }
 
 template <int memorySystemKind, bool wasT, int mode, bool pc, bool addBefore, bool addAfter,
@@ -1006,8 +1008,15 @@ static void execFn_dproc(struct ArmCpu *cpu, uint32_t instr) {
             else cpu->regs[REG_NO_PC] = res & (wasT ? ~1u : ~3u);
         } else
             cpuPrvSetReg<destPc, memorySystemKind>(cpu, (instr >> 12) & 0x0F, res);
-    } else if (destPc) {  // copy SPSR to CPSR. we allow in user
-                        // mode too - allowed and faster
+    } else if (destPc) {
+        if constexpr (armKindIsArm710(memorySystemKind) || armKindIsArm920(memorySystemKind)) {
+            // Voyager's floating-point stubs use MOVS PC,LR in User mode, which has no SPSR.
+            if ((cpu->model == ArmCpuModel::arm7100 || cpu->model == ArmCpuModel::sa110) &&
+                cpu->M == ARM_SR_MODE_USR) {
+                cpuPrvSetReg<destPc, memorySystemKind>(cpu, (instr >> 12) & 0x0f, res);
+                return;
+            }
+        }
 
         if (armKindIsArm920(memorySystemKind) || armKindIsArm926(memorySystemKind)) icacheArm920BranchInline(cpu->ic);
         sr = cpu->SPSR;
@@ -1605,7 +1614,13 @@ static void execFn_bl(struct ArmCpu *cpu, uint32_t instr) {
     if (!wasT) ea <<= 1;
     ea += cpu->curInstrPC;
 
-    if (instr & 0x01000000UL) cpu->regs[REG_NO_LR] = cpu->curInstrPC + (wasT ? 2 : 4);
+    if (instr & 0x01000000UL) {
+        uint32_t returnAddress = cpu->curInstrPC + (wasT ? 2 : 4);
+        if constexpr (!wasT && armKindIsArm710(memorySystemKind)) {
+            if (unlikely(cpuPrvArm610LegacyMode(cpu))) returnAddress = cpuPrvArm610PcStatus(cpu, returnAddress);
+        }
+        cpu->regs[REG_NO_LR] = returnAddress;
+    }
     if (cpu->T) ea |= 1UL;  // keep T flag as needed
 
     cpuPrvSetPC<memorySystemKind>(cpu, ea);
@@ -3592,6 +3607,17 @@ static bool cpuPrvSa1100SectorCopy(ArmCpu* cpu, uint32_t cycles, uint32_t& acc, 
     return true;
 }
 
+// Before the switch to 32-bit space, the Newton reset stub uses only these forms.
+static FORCE_INLINE void cpuPrvArm610Bootstrap(ArmCpu* cpu, uint32_t instr) {
+    if (likely((*cpu->cp15ControlWord & 0x30) == 0x30) || cpu->model != ArmCpuModel::arm610) return;
+    const bool branch = (instr & 0xff000000) == 0xea000000;
+    const bool mov = (instr & 0xffff0000) == 0xe3a00000 && (instr >> 12 & 15) != 15;
+    const bool control = (instr & 0xffff0ff0) == 0xee010f10 && (instr >> 12 & 15) != 15 &&
+                         (cpu->regs[instr >> 12 & 15] & 0x30) == 0x30;
+    if (!branch && !mov && !control)
+        ERR("ARM610: unsupported 26-bit instruction %#010x at %#010x\n", instr, cpu->curInstrPC);
+}
+
 // cpuCycleArm and cpuCycleThumb without a debugger, injected call or native PC break.
 // After a fetch from a valid icache line it runs on through that line for as long as
 // each instruction leaves the PC at the next one, the epoch holds and the next slot is
@@ -3712,6 +3738,8 @@ ATTR_EMCC_NOINLINE static uint32_t cpuCycleLine(struct ArmCpu *cpu, uint32_t cyc
             }
             acc += cpuPrvSlotCharge<strongArm>(cpu, ic->lastCost) - 1;
             cycleAcc = acc;
+            if constexpr (armKindIsArm710(memorySystemKind) && size == 4)
+                cpuPrvArm610Bootstrap(cpu, instr);
             cpu->regs[REG_NO_PC] = pc + size;
             if (!glesHleInterpret(cpu, acc, cycleAcc)) cpuPrvDecompressExecFn(decoded)(cpu, instr);
             cpuPrvTakeCharge(cpu, acc, cycleAcc);
@@ -3745,6 +3773,8 @@ ATTR_EMCC_NOINLINE static uint32_t cpuCycleLine(struct ArmCpu *cpu, uint32_t cyc
             if constexpr (oneClock) ++acc;
             else acc += cpuPrvSlotCharge<strongArm>(cpu, line->cost[offset >> 1]);
             cycleAcc = acc;
+            if constexpr (armKindIsArm710(memorySystemKind) && size == 4)
+                cpuPrvArm610Bootstrap(cpu, instr);
             cpu->regs[REG_NO_PC] = pc + size;
             if (!glesHleInterpret(cpu, acc, cycleAcc)) cpuPrvDecompressExecFn(int32_t(cached) >> DECODED_BITS_SHIFT)(cpu, instr);
             cpuPrvTakeCharge(cpu, acc, cycleAcc);
@@ -3915,6 +3945,7 @@ ATTR_EMCC_NOINLINE static uint32_t cpuCycleArm(struct ArmCpu *cpu, uint32_t cycl
         acc += cpuPrvSlotCharge(cpu, cost) - 1;
         cycleAcc = acc;
 
+        if constexpr (armKindIsArm710(memorySystemKind)) cpuPrvArm610Bootstrap(cpu, instr);
         cpu->regs[REG_NO_PC] += 4;
 
         if (!glesHleInterpret(cpu, acc, cycleAcc)) cpuPrvDecompressExecFn(decoded)(cpu, instr);
@@ -3980,8 +4011,9 @@ static FORCE_INLINE uint32_t cpuPrvCycleBody(struct ArmCpu *cpu, uint32_t cycles
                 return cpuCycleLine<memorySystemKind, 4, true>(cpu, cycles);
         }
         if constexpr (armKindIsArm920(memorySystemKind)) {
-            if (cpu->model == ArmCpuModel::sa1100) {
-                if (cpuPrvJitBlocks(cpu)) return cpuCycleLine<memorySystemKind, 4, false, true, true>(cpu, cycles);
+            if (cpuModelIsStrongArm(cpu->model)) {
+                if (cpu->model == ArmCpuModel::sa1100 && cpuPrvJitBlocks(cpu))
+                    return cpuCycleLine<memorySystemKind, 4, false, true, true>(cpu, cycles);
                 return cpuCycleLine<memorySystemKind, 4, false, true>(cpu, cycles);
             }
         }

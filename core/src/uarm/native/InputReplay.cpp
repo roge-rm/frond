@@ -1,4 +1,9 @@
+#include "EmateKeys.h"
+#include "newton_voyager.h"
+
 #include "InputReplay.h"
+
+#include "newton_machine.h"
 #include "IrKeyboardMapping.h"
 #include "WorkaboutKeys.h"
 
@@ -69,7 +74,7 @@ bool InputReplay::LoadWorkaboutText(const std::string& text, DeviceType5 type, b
 }
 
 bool InputReplay::Load(const std::string& path, int width, int height, std::string& error, int left, int top,
-                       bool revoKeys) {
+                       bool revoKeys, bool emateKeys) {
     Reset();
     std::ifstream file(path);
     if (!file) { error = "cannot open input replay: " + path; return false; }
@@ -129,8 +134,9 @@ bool InputReplay::Load(const std::string& path, int width, int height, std::stri
         } else if (command == "keyboard-down" || command == "keyboard-up") {
             std::string name;
             if (!(tokens >> std::quoted(name))) return fail();
-            event.x=irKeyboardCode(SDL_GetScancodeFromName(name.c_str()));
-            if (!event.x) return fail();
+            const auto scan = SDL_GetScancodeFromName(name.c_str());
+            event.x = emateKeys ? emateKeyCode(scan) : irKeyboardCode(scan);
+            if (emateKeys ? event.x < 0 : event.x == 0) return fail();
             event.kind=command=="keyboard-down"?Kind::keyboardDown:Kind::keyboardUp;
         } else if (command == "keyboard-attach" || command == "keyboard-detach") {
             event.kind = Kind::keyboardAttach;
@@ -143,6 +149,12 @@ bool InputReplay::Load(const std::string& path, int width, int height, std::stri
             event.kind = Kind::stick;
             if (!(tokens >> event.x >> event.y) || event.x < -100 || event.x > 100 || event.y < -100 || event.y > 100)
                 return fail();
+        } else if (emateKeys && (command == "lid-close" || command == "lid-open")) {
+            event.kind = Kind::lid;
+            event.x = command == "lid-close";
+        } else if (emateKeys && command == "contrast") {
+            event.kind = Kind::contrast;
+            if (!(tokens >> event.x) || event.x < -100 || event.x > 100) return fail();
         } else if (command == "pause") {
             event.kind = Kind::pause;
         } else if (command == "snapshot") {
@@ -169,6 +181,8 @@ void InputReplay::Dispatch(uint64_t elapsedMs, SoC& soc, const std::function<boo
             case Kind::penUp: soc.PenUp(); break;
             case Kind::keyDown: if (!key || !key(event.key, true)) soc.KeyDown(event.key); break;
             case Kind::keyUp: if (!key || !key(event.key, false)) soc.KeyUp(event.key); break;
+            case Kind::lid:
+            case Kind::contrast: break;
             case Kind::keyboardDown: soc.KeyboardKey(event.x,true); break;
             case Kind::keyboardUp: soc.KeyboardKey(event.x,false); break;
             case Kind::keyboardAttach: soc.AttachKeyboard(event.x); break;
@@ -191,5 +205,55 @@ void InputReplay::Dispatch(uint64_t elapsedMs, SoC& soc, const std::function<boo
             }
         }
         std::cout << "replay event " << next << " at " << elapsedMs << " ms" << std::endl;
+    }
+}
+
+bool InputReplay::IsNewtonReplay() const {
+    return std::all_of(events.begin(), events.end(), [](const Event& e) {
+        return e.kind == Kind::penDown || e.kind == Kind::penUp || e.kind == Kind::snapshot ||
+               ((e.kind == Kind::keyDown || e.kind == Kind::keyUp) && e.key == keyIdPower);
+    });
+}
+
+void InputReplay::DispatchNewton(uint64_t elapsedMs, NewtonMachine& machine,
+                                 const std::function<bool(const char*)>& save) {
+    while (next < events.size() && events[next].at <= elapsedMs) {
+        const auto& e = events[next++];
+        switch (e.kind) {
+            case Kind::penDown: machine.setPen(e.x, e.y, true); break;
+            case Kind::penUp: machine.setPen(0, 0, false); break;
+            case Kind::keyDown: machine.pressPower(); break;
+            case Kind::snapshot:
+                snapshots.push_back(save(e.path.c_str()) ? "ok" : "failed");
+                break;
+            default: break;
+        }
+    }
+}
+
+bool InputReplay::IsEmateReplay() const {
+    return std::all_of(events.begin(), events.end(), [](const Event& e) {
+        return e.kind == Kind::penDown || e.kind == Kind::penUp || e.kind == Kind::snapshot ||
+               e.kind == Kind::keyboardDown || e.kind == Kind::keyboardUp || e.kind == Kind::lid ||
+               e.kind == Kind::contrast;
+    });
+}
+
+void InputReplay::DispatchEmate(uint64_t elapsedMs, NewtonVoyagerMachine& machine,
+                               const std::function<bool(const char*)>& save) {
+    while (next < events.size() && events[next].at <= elapsedMs) {
+        const auto& e = events[next++];
+        switch (e.kind) {
+            case Kind::penDown: machine.setPen(e.x, e.y, true); break;
+            case Kind::penUp: machine.setPen(0, 0, false); break;
+            case Kind::keyboardDown:
+            case Kind::keyboardUp:
+                machine.setKey(uint8_t(e.x), e.kind == Kind::keyboardDown);
+                break;
+            case Kind::lid: machine.setLid(e.x != 0); break;
+            case Kind::contrast: machine.setContrast(e.x); break;
+            case Kind::snapshot: snapshots.push_back(save(e.path.c_str()) ? "ok" : "failed"); break;
+            default: break;
+        }
     }
 }

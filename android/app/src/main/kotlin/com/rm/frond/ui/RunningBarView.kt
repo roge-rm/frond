@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
@@ -213,7 +214,14 @@ private fun Bar(state: RunningBarState, actions: RunningBarActions) {
                     })
                     else -> Unit
                 }
-                if (syncProtocol != null) add(BarOption(syncProtocol.label, 2, syncEnabled, actions.startSync) {
+                val dock = state.model?.takeIf { it.newtonDockBusy }
+                if (dock != null) add(BarOption("Cancel Newton Dock", 7, !dock.cancellingFiles, dock::cancelFiles) {
+                    Icon(Icons.Filled.Close, contentDescription = "Cancel Newton Dock")
+                })
+                else if (device?.os == "newton-os" && !device.newtonDock) add(BarOption("Sync", 2, false, {}) {
+                    Icon(painterResource(R.drawable.ic_hotsync), contentDescription = device.newtonDockReason)
+                })
+                else if (syncProtocol != null) add(BarOption(syncProtocol.label, 2, syncEnabled, actions.startSync) {
                     Icon(painterResource(if (syncProtocol == SyncProtocol.ACTIVE_SYNC) R.drawable.ic_activesync else R.drawable.ic_hotsync), contentDescription = syncProtocol.label)
                 })
                 if (state.soundKey) add(BarOption(if (state.sound) "Mute" else "Unmute", 1, true, actions.toggleSound) {
@@ -311,7 +319,18 @@ private fun MenuDialogs(state: RunningBarState, actions: RunningBarActions) {
     if (state.syncManager) {
         val machines = remember { actions.syncMachines() }
         Dialog({ state.syncManager = false }, DialogProperties(usePlatformDefaultWidth = false)) {
-            Surface(Modifier.fillMaxSize()) { SyncManagerScreen(machines, refresh = state.syncRefresh, protocol = state.syncProtocol) { state.syncManager = false } }
+            Surface(Modifier.fillMaxSize()) {
+                val start: (() -> Unit)? = if (state.syncProtocol == SyncProtocol.NEWTON && state.syncButton &&
+                    !state.syncStarting && !state.syncRunning && model.busy == null) {
+                    {
+                        state.syncManager = false
+                        actions.startSync()
+                    }
+                } else null
+                SyncManagerScreen(machines, refresh = state.syncRefresh, protocol = state.syncProtocol, onSync = start) {
+                    state.syncManager = false
+                }
+            }
         }
     }
     state.syncMachine?.let { machine ->
@@ -329,7 +348,7 @@ private fun MenuDialogs(state: RunningBarState, actions: RunningBarActions) {
         confirmButton = { TextButton(onClick = { actions.answerPartnership(true) }) { Text("Set up") } },
         dismissButton = { TextButton(onClick = { actions.answerPartnership(false) }) { Text("Connect as guest") } },
     )
-    BusyDialog(model)
+    if (!model.newtonDockBusy) BusyDialog(model)
     AlertBox(model)
     CardPickerDialogs(model)
     if (model.path != null) {

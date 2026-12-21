@@ -11,6 +11,7 @@
 #ifdef __linux__
 #include <sys/eventfd.h>
 #endif
+#include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <termios.h>
 #endif
@@ -54,6 +55,11 @@ struct Shared {
     bool receiveEnabled{false}; // mutex-protected, for scoped links only
     uint64_t receiveTag{0}, receiveGeneration{0};
     std::atomic<uint64_t> peerGeneration{0};
+#ifndef _WIN32
+    termios savedTty{};
+    std::atomic<uint32_t> ttySettings{38400};
+    std::atomic<int> ttyInputs{-1};
+#endif
     int wake{-1};       // read end (the eventfd on Linux)
     int wakeWrite{-1};  // pipe write end; -1 where wake is an eventfd
 
@@ -195,6 +201,63 @@ void ptyWorker(std::shared_ptr<Shared> s, int master) {
     }
 }
 
+speed_t ttySpeed(uint32_t baud) {
+    switch (baud) {
+        case 1200: return B1200;
+        case 2400: return B2400;
+        case 4800: return B4800;
+        case 9600: return B9600;
+        case 19200: return B19200;
+        case 38400: return B38400;
+        case 57600: return B57600;
+        case 115200: return B115200;
+        default: return 0;
+    }
+}
+
+void ttyWorker(std::shared_ptr<Shared> s, int fd) {
+    constexpr uint32_t rtsOut = 1u << 31, dtrOut = 1u << 30;
+    uint32_t previous = UINT32_MAX;
+    while (!s->stop) {
+        const uint32_t settings = s->ttySettings;
+        if (settings != previous) {
+            const auto speed = ttySpeed(settings & ~(rtsOut | dtrOut));
+            termios raw = s->savedTty;
+            cfmakeraw(&raw);
+            raw.c_cflag |= CLOCAL | CREAD;
+#ifdef CRTSCTS
+            raw.c_cflag &= ~CRTSCTS;
+#endif
+            if (speed) {
+                cfsetispeed(&raw, speed);
+                cfsetospeed(&raw, speed);
+            }
+            tcsetattr(fd, TCSANOW, &raw);
+            int set = (settings & rtsOut ? TIOCM_RTS : 0) | (settings & dtrOut ? TIOCM_DTR : 0);
+            int clear = (TIOCM_RTS | TIOCM_DTR) & ~set;
+            ioctl(fd, TIOCMBIS, &set);
+            ioctl(fd, TIOCMBIC, &clear);
+            previous = settings;
+        }
+        int lines = 0;
+        if (!ioctl(fd, TIOCMGET, &lines)) {
+            s->ttyInputs = (lines & TIOCM_CTS ? hostUartCts : 0) | (lines & TIOCM_DSR ? hostUartDsr : 0) |
+                           (lines & TIOCM_RI ? hostUartRi : 0) | (lines & TIOCM_CAR ? hostUartDcd : 0);
+        }
+        pollfd fds[2] = {{s->wake, POLLIN, 0}, {fd, 0, 0}};
+        if (s->rxSize < HostSerial::queueBytes) fds[1].events |= POLLIN;
+        if (s->txSize) fds[1].events |= POLLOUT;
+        if (poll(fds, 2, 20) < 0 && errno != EINTR) break;
+        if (fds[0].revents & POLLIN) {
+            uint64_t value;
+            while (read(s->wake, &value, sizeof(value)) == ssize_t(sizeof(value))) {}
+        }
+        if (fds[1].revents && !pump(*s, fd, fds[1].revents, false)) break;
+    }
+    s->Disconnect();
+    tcsetattr(fd, TCSANOW, &s->savedTty);
+}
+
 // TCP or Unix socket listener. One client at a time; a second client is accepted and closed at once.
 void tcpWorker(std::shared_ptr<Shared> s, int listener) {
     int client = -1;
@@ -303,6 +366,7 @@ std::thread startWorker(std::shared_ptr<Shared> shared, HostSerial::Kind kind, i
         return std::thread(syncWorker, shared, usb ? frondSync::Transport::usb : frondSync::Transport::serial);
 #ifndef _WIN32
     if (kind == HostSerial::Kind::pty) return std::thread(ptyWorker, shared, fd);
+    if (kind == HostSerial::Kind::hostTty) return std::thread(ttyWorker, shared, fd);
     return std::thread(tcpWorker, shared, fd);
 #else
     return {};
@@ -457,7 +521,12 @@ struct HostSerial::Impl {
 
 #endif
 
-bool HostSerial::Parse(const std::string& text, Config& config) {
+bool HostSerial::Parse(const std::string& text, Config& config, bool allowHostTty) {
+    if (allowHostTty && text.rfind("host:", 0) == 0) {
+        if (text.size() < 7 || text[5] != '/' || text.find('\0') != std::string::npos) return false;
+        config = {Kind::hostTty, 0, text.substr(5)};
+        return true;
+    }
     if (text == "off") {
         config = {};
         return true;
@@ -496,6 +565,8 @@ std::string HostSerial::Format(const Config& config) {
             return "unix:" + config.path;
         case Kind::syncManager:
             return "sync";
+        case Kind::hostTty:
+            return "host:" + config.path;
         default:
             return "off";
     }
@@ -529,7 +600,17 @@ bool openHostEndpoint(const HostSerial::Config& config, Shared& shared, int& fd,
     fd = -1;
     port = config.port;
     inode = 0;
-    if (config.kind == HostSerial::Kind::unixSocket) {
+    if (config.kind == HostSerial::Kind::hostTty) {
+        fd = open(config.path.c_str(), O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC);
+        if (fd < 0 || tcgetattr(fd, &shared.savedTty) != 0) {
+            error = std::string("Could not open serial tty: ") + strerror(errno);
+            closeFd(fd);
+            closeFd(shared.wake); closeFd(shared.wakeWrite);
+            return false;
+        }
+        endpoint = config.path;
+        shared.connected = true;
+    } else if (config.kind == HostSerial::Kind::unixSocket) {
         fd = frondUnix::Listen(config.path, error, inode);
         if (fd < 0) {
             closeFd(shared.wake);closeFd(shared.wakeWrite);
@@ -686,7 +767,18 @@ void HostSerial::Service() {
     const size_t pending = s->txSize;
     if (pending >= queueBytes / 2) impl->ctsOpen = false;
     if (pending <= queueBytes / 4) impl->ctsOpen = true;
-    const int inputs = s->connected ? hostUartDsr | hostUartDcd | (impl->ctsOpen ? hostUartCts : 0) : 0;
+    int lines = hostUartDsr | hostUartDcd | hostUartCts;
+#ifndef _WIN32
+    if (impl->config.kind == Kind::hostTty) {
+        const auto mode = impl->uart->Mode();
+        const uint32_t baud = ttySpeed(mode.baud) ? mode.baud : 38400;
+        const uint32_t settings = baud | (impl->uart->Rts() ? 1u << 31 : 0) | (impl->uart->Dtr() ? 1u << 30 : 0);
+        if (s->ttySettings.exchange(settings) != settings) s->Wake();
+        if (const auto physical = s->ttyInputs.load(); physical >= 0) lines = physical;
+    }
+#endif
+    if (!impl->ctsOpen) lines &= ~hostUartCts;
+    const int inputs = s->connected ? lines : 0;
     if (inputs != impl->lastInputs && impl->uart->SetInputs(uint8_t(inputs)))
         impl->lastInputs = inputs;
     if (s->rxSize) impl->uart->Kick();
@@ -701,7 +793,9 @@ std::string HostSerial::Describe() const {
     if (!impl->shared) return impl->restart ? Format(impl->config)+" suspended" :
         impl->error.empty()?"off":"off error: "+impl->error;
     if (impl->config.kind == Kind::syncManager) return "sync " + frondSync::SyncManager::Get().Status().Describe();
-    return std::string(impl->config.kind == Kind::pty ? "pty " : impl->config.kind == Kind::unixSocket ? "unix " : "tcp ") +
+    const auto kind = impl->config.kind;
+    const char* name = kind == Kind::pty ? "pty " : kind == Kind::unixSocket ? "unix " : kind == Kind::hostTty ? "host " : "tcp ";
+    return std::string(name) +
            impl->endpoint +
            (Connected() ? " connected" : " waiting");
 }

@@ -28,6 +28,13 @@ SOURCE_CXX = 						\
 	rom_info5.cpp					\
 	treo650_import.cpp \
 	clie_hhe_import.cpp \
+	newton/MnpLink.cpp \
+	newton/DockProtocol.cpp \
+	newton/Nsof.cpp \
+	newton/DockServices.cpp \
+	newton/PimRecords.cpp \
+	sync/NewtonSync.cpp \
+	newton_image.cpp \
 	x51v_image.cpp \
 	tungsten_import.cpp \
 	device_emulator_firmware.cpp \

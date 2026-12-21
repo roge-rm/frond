@@ -8,7 +8,10 @@
 #include <csignal>
 #include <unistd.h>
 
+#include <algorithm>
+#include <array>
 #include <charconv>
+#include <chrono>
 #include <cstring>
 #include <iomanip>
 #include <iostream>
@@ -105,6 +108,12 @@ void frondGuestAttentionChanged(int ledColour, bool vibrate, bool lamp);
 #include "Nokia770Soc.h"
 #include "NokiaN8x0Soc.h"
 #include "NokiaN900Soc.h"
+#include "newton_image.h"
+#include "newton_machine.h"
+#include "newton_voyager.h"
+#include "EmateKeys.h"
+#include "NewtonDockJob.h"
+#include "newton_localtalk_udp.h"
 #include "storage/NoReplace.h"
 #include "timeutil.h"
 #include "soc_PalmZ22.h"
@@ -172,6 +181,11 @@ struct Options {
     optional<unsigned int> runFor;
     optional<string> framebufferOutput;
     optional<string> inputReplay;
+    optional<string> newtonSave, newtonReset, newtonDockAction, newtonDockFile, newtonDockPackage;
+    optional<string> newtonCard, newtonCardExport;
+    std::optional<unsigned> newtonCardSlot;
+    optional<unsigned> newtonBackupBattery;
+    bool newtonCardProtected, newtonCardEject, newtonCardReinsert;
     bool emulatedTime;  // --emulated-time
     optional<string> desktopSocket;
     bool testPalmWifi;
@@ -425,6 +439,10 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         const auto* profile = deviceProfileNamed5(contents.deviceName.c_str());
         if (!profile || profile->deviceType == deviceTypeInvalid) {
             cerr << "this session is for " << contents.deviceName << ", which Frond can't run" << endl;
+            return false;
+        }
+        if (deviceTypeIsNewton5(profile->deviceType)) {
+            cerr << newtonImage::Error(newtonImage::Status::accepted) << endl;
             return false;
         }
         if (deviceProfileRuns68k5(profile->deviceType)) {
@@ -724,7 +742,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                      Buffer& savestate, uint32_t& ramSize, RomInfo5& romInfo,
                      optional<DisplayMode>& displayMode, DeviceType5& requestedDevice,
                      DeviceType5& sessionDevice, bool& embeddedCard, std::string& sessionFolder,
-                     std::optional<clieHheFirmware::RomImage>& clieRom) {
+                     std::optional<clieHheFirmware::RomImage>& clieRom, std::vector<uint8_t>& newtonRom,
+                     std::vector<uint8_t>& newtonState, bool& newtonOtherFirmware) {
         const std::filesystem::path path(options.norOrSession);
         frondSession::Contents contents;
         std::filesystem::path folder;
@@ -746,6 +765,34 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         if (frondSession::loadPath(path, contents, folder, frondSession::msPhysicalBytes, work,
                                    options.cardSwap ? &swap : nullptr)) {
             sessionFolder = folder.string();
+            for (const auto device : {deviceTypeNewtonJ1, deviceTypeNewtonOmp, deviceTypeSharpPi7000, deviceTypeSiemensNotePhone,
+                                      deviceTypeNewtonMp110, deviceTypeNewtonMp120, deviceTypeMotorolaMarco,
+                                      deviceTypeNewtonMp130, deviceTypeEmate300, deviceTypeNewtonMp2000,
+                                      deviceTypeNewtonMp2100}) {
+                if (contents.deviceName != deviceName5(device)) continue;
+                if (requestedDevice != deviceTypeInvalid && requestedDevice != device) {
+                    cerr << "--device doesn't match the MessagePad session" << endl;
+                    return false;
+                }
+                const auto image = newtonImage::Inspect(contents.nor.data(), contents.nor.size());
+                const bool allowOther = options.anyFirmware || frondNative::parseSessionMetadata(contents.metadata).anyFirmware;
+                if (!image.bootable(allowOther) || image.device != device ||
+                    contents.savestate.empty() || !contents.memory.empty() || !contents.nand.empty() ||
+                    !contents.media.empty()) {
+                    cerr << "invalid MessagePad session" << endl;
+                    return false;
+                }
+                if (!deviceProfileSupportsRam5(device, contents.ramSize)) {
+                    cerr << "invalid MessagePad memory size" << endl;
+                    return false;
+                }
+                sessionDevice = device;
+                ramSize = contents.ramSize;
+                newtonRom = std::move(contents.nor);
+                newtonState = std::move(contents.savestate);
+                newtonOtherFirmware = image.otherFirmware();
+                return true;
+            }
             return applySession(contents, folder, nor, nand, ram, savestate, ramSize, romInfo,
                                 displayMode, requestedDevice, sessionDevice, embeddedCard, options, clieRom);
         }
@@ -780,6 +827,24 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             }
             cerr << "invalid session image" << endl;
             return false;
+        }
+        if (requestedDevice == deviceTypeInvalid || deviceTypeIsNewton5(requestedDevice)) {
+            const auto newton = newtonImage::Inspect(norOrSessionData.get(), norOrSessionLen, &newtonRom);
+            const bool runsNewton = newtonImage::RunsRunt(newton.device) || newtonImage::RunsVoyager(newton.device);
+            if (newton.bootable(options.anyFirmware) && runsNewton &&
+                (requestedDevice == deviceTypeInvalid || requestedDevice == newton.device)) {
+                sessionDevice = newton.device;
+                newtonOtherFirmware = newton.otherFirmware();
+                return true;
+            }
+            if (newton.bootable(options.anyFirmware) && runsNewton) {
+                cerr << "--device doesn't match the Newton firmware" << endl;
+                return false;
+            }
+            if (newton.status != newtonImage::Status::unrelated || deviceTypeIsNewton5(requestedDevice)) {
+                cerr << newtonImage::Error(newton.status) << endl;
+                return false;
+            }
         }
         if (requestedDevice == deviceTypeInvalid || requestedDevice == deviceTypePsionNetBook) {
             if (auto flash = frondNative::psionNetBookZipMember(norOrSessionData.get(), norOrSessionLen, psionNetBookBootFlash5)) {
@@ -1255,6 +1320,1376 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         return true;
     }
 
+    static bool isLocalTalkRoute(const std::optional<std::string>& serial) {
+        return serial && (*serial == "localtalk" || serial->rfind("localtalk:", 0) == 0);
+    }
+
+    template <class Machine>
+    bool startNewtonDock(frondNative::NewtonDockJob<Machine>& dock, const Options& options, bool serialBusy) {
+        if (!options.newtonDockAction) {
+            if (!options.newtonDockFile && !options.newtonDockPackage) return true;
+            cerr << "Newton Dock paths and package names need --newton-dock-action." << endl;
+            return false;
+        }
+        const auto action = frondNative::NewtonAction(*options.newtonDockAction);
+        const bool named = action && *action == frondNewton::DockAction::remove;
+        const bool noArgument = action && (*action == frondNewton::DockAction::applications ||
+                                           *action == frondNewton::DockAction::sync);
+        if (!action || (named ? !options.newtonDockPackage : !noArgument && !options.newtonDockFile)) {
+            cerr << "Newton Dock needs a supported action and file path." << endl;
+            return false;
+        }
+        if (serialBusy) {
+            cerr << "Newton Dock needs the serial port. Turn off serial forwarding before starting." << endl;
+            return false;
+        }
+        std::string why;
+        if (!dock.Start({*action, options.newtonDockFile.value_or(""), options.newtonDockPackage.value_or("")}, why)) {
+            cerr << why << endl;
+            return false;
+        }
+        cout << "Tap Connect in Connection on the Newton." << endl;
+        return true;
+    }
+
+    static bool readNewtonCardImage(NewtonPcCard::Type media, const std::filesystem::path& path,
+                                    std::vector<uint8_t>& bytes) {
+        std::error_code error;
+        const auto size = std::filesystem::file_size(path, error);
+        if (error || !NewtonPcCard::validSize(media, size)) return false;
+        bytes.resize(static_cast<size_t>(size));
+        std::ifstream input(path, std::ios::binary);
+        return bool(input.read(reinterpret_cast<char*>(bytes.data()), bytes.size())) &&
+               input.peek() == std::char_traits<char>::eof();
+    }
+
+    static std::string newtonCardState(const NewtonPcCard& card, unsigned slot) {
+        const auto position = card.present() ? " inserted " :
+                              card.media() != newtonCard::Media::none ? " ejected " : " empty ";
+        return std::to_string(slot) + " " + std::string(newtonCard::key(card.media())) +
+               position + (card.locked() ? "locked" : "unlocked");
+    }
+
+    template <class Machine, class Reply>
+    bool newtonCardControl(Machine& machine, DeviceType5 device, bool otherFirmware, bool dockBusy,
+                           const std::string& command, const std::string& arg, Reply reply) {
+        using newtonCard::Media;
+        if (command.compare(0, 12, "newton-card-") != 0) return false;
+        const auto action = std::string_view(command).substr(12);
+        if (action == "state" && arg.empty()) {
+            std::string states;
+            for (unsigned slot = 1; slot <= newtonCard::slotCount(device); ++slot) {
+                if (!states.empty()) states += '\n';
+                states += newtonCardState(machine.pcCard(slot), slot);
+            }
+            reply(true, "card", states);
+            return true;
+        }
+        const bool legacy = arg.empty() && (action == "eject" || action == "reinsert");
+        unsigned slot = 0;
+        std::istringstream args(arg);
+        if (!legacy && (!(args >> slot) || slot < 1 || slot > newtonCard::slotCount(device))) {
+            reply(false, "argument", "Choose a Newton PC Card slot.");
+            return true;
+        }
+        const auto state = [&] { return newtonCardState(machine.pcCard(slot), slot); };
+        const auto available = [&](Media media) {
+            return !otherFirmware && newtonCard::supported(device, slot, media);
+        };
+        if (action == "state") {
+            reply(true, "card", state());
+        } else if (dockBusy) {
+            reply(false, "busy", "Finish the Newton Dock operation first.");
+        } else if (action == "export") {
+            std::string path;
+            std::getline(args >> std::ws, path);
+            const auto& image = machine.pcCard(slot).image();
+            if (image.empty() || !frondPosix::IsAbsolutePath(path) ||
+                !frondSession::writeAtomicFrond(path, image.data(), image.size()))
+                reply(false, "card", "Could not export the Newton card.");
+            else reply(true, "card", state());
+        } else if (action == "eject") {
+            if (!machine.ejectCard(slot)) reply(false, "card", "There is no PC Card to eject.");
+            else if (legacy) reply(true, "ejected");
+            else reply(true, "card", state());
+        } else if (action == "reinsert") {
+            const auto media = machine.pcCard(slot).media();
+            if (!legacy && media != Media::none && !available(media))
+                reply(false, "unsupported", "This PC Card is unavailable in this slot.");
+            else if (!machine.reinsertCard(slot)) reply(false, "card", "There is no saved PC Card to reinsert.");
+            else if (legacy) reply(true, "inserted");
+            else reply(true, "card", state());
+        } else if (action == "protect") {
+            std::string mode;
+            args >> mode;
+            if ((mode != "locked" && mode != "unlocked") || !machine.protectCard(mode == "locked", slot))
+                reply(false, "card", "Eject the storage card before changing write protection.");
+            else reply(true, "card", state());
+        } else if (action == "insert" || action == "create") {
+            std::string type, mode, path;
+            args >> type >> mode;
+            const auto media = newtonCard::fromKey(type);
+            if (!available(media)) {
+                reply(false, "unsupported", "This PC Card is unavailable in this slot.");
+                return true;
+            }
+            const auto& card = machine.pcCard(slot);
+            if (card.present()) {
+                reply(false, "card", "Eject the inserted PC Card first.");
+                return true;
+            }
+            const bool replace = mode.compare(0, 8, "replace-") == 0;
+            if (replace) mode.erase(0, 8);
+            if (newtonCard::storage(card.media()) && !replace) {
+                reply(false, "card", "Confirm replacing the saved PC Card first.");
+                return true;
+            }
+            std::vector<uint8_t> bytes;
+            const bool storage = newtonCard::storage(media);
+            if (action == "create") {
+                unsigned size;
+                if (!storage || !(args >> size) || size > NewtonPcCard::maxBytes ||
+                    !NewtonPcCard::validSize(media, size)) {
+                    reply(false, "card", "Choose a supported blank PC Card size.");
+                    return true;
+                }
+                bytes.assign(size, media == Media::sram ? 0 : 0xff);
+            } else if (storage) {
+                std::getline(args >> std::ws, path);
+                if (!frondPosix::IsAbsolutePath(path) || !readNewtonCardImage(media, path, bytes)) {
+                    reply(false, "card", "Choose a raw PC Card image of the correct size.");
+                    return true;
+                }
+            }
+            if ((mode != "unlocked" && (mode != "locked" || !storage)) ||
+                !machine.insertCard(media, std::move(bytes), mode == "locked", slot))
+                reply(false, "card", "Could not insert the Newton card.");
+            else reply(true, "card", state());
+        } else {
+            reply(false, "argument", "Choose a Newton PC Card action.");
+        }
+        return true;
+    }
+
+    template <class Machine>
+    bool setupNewtonCard(Machine& machine, const Options& options, bool flash5v = false, bool ethernet = false) {
+        if (options.newtonCardEject && (options.newtonCard || options.newtonCardReinsert || !machine.ejectCard())) {
+            cerr << "--newton-card-eject needs an inserted card in the saved session." << endl;
+            return false;
+        }
+        if (options.newtonCardReinsert && (options.newtonCard || !machine.reinsertCard())) {
+            cerr << "--newton-card-reinsert needs an ejected card saved in the session." << endl;
+            return false;
+        }
+        if (options.newtonCard == "ethernet") {
+            if (!ethernet || options.newtonCardProtected || options.newtonCardExport ||
+                !machine.insertCard(NewtonPcCard::Type::ethernet, {}, false)) {
+                cerr << "Could not insert the Newton Ethernet card." << endl;
+                return false;
+            }
+        } else if (options.newtonCard == "modem") {
+            if (options.newtonCardProtected || !machine.insertCard(NewtonPcCard::Type::modem, {}, false)) {
+                cerr << "Could not insert the Newton modem." << endl;
+                return false;
+            }
+        } else if (options.newtonCard) {
+            const auto& spec = *options.newtonCard;
+            const auto colon = spec.find(':');
+            const auto kind = spec.substr(0, colon);
+            const auto type = kind == "sram" ? NewtonPcCard::Type::sram :
+                              kind == "flash" ? NewtonPcCard::Type::flash :
+                              kind == "flash5v" && flash5v ? NewtonPcCard::Type::flash5v : NewtonPcCard::Type::none;
+            if (type == NewtonPcCard::Type::none || colon == std::string::npos || colon + 1 == spec.size()) {
+                cerr << "Use --newton-card sram:PATH, flash:PATH, "
+                     << (flash5v ? "flash5v:PATH or modem." : "or modem.") << endl;
+                return false;
+            }
+            const std::filesystem::path path(spec.substr(colon + 1));
+            std::vector<uint8_t> bytes;
+            if (!readNewtonCardImage(type, path, bytes) ||
+                !machine.insertCard(type, std::move(bytes), options.newtonCardProtected)) {
+                cerr << "Could not insert the Newton card image." << endl;
+                return false;
+            }
+        } else if (options.newtonCardProtected) {
+            cerr << "--newton-card-protected needs --newton-card." << endl;
+            return false;
+        }
+
+        return true;
+    }
+
+    class NewtonControlTexture {
+       public:
+        void draw(SDL_Renderer* renderer, const DeviceControlProfile& controls,
+                  int width, int height, DeviceKeyMask pressed) {
+            if (!controls.count && !controls.sideTabWidth) return;
+            const auto size = deviceControlSize(controls, width, height, {});
+            if (!texture) texture.reset(SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA8888,
+                                                          SDL_TEXTUREACCESS_TARGET, size.x, size.y));
+            const auto paint = [&] {
+                drawDeviceControls(renderer, controls, width, height, 1.f, pressed);
+                drawDeviceSidebar(renderer, controls, width, height, 1.f, pressed, {}, {});
+            };
+            if (texture && (!painted || *painted != pressed) &&
+                SDL_SetRenderTarget(renderer, texture.get()) == 0) {
+                SDL_RenderClear(renderer);
+                paint();
+                SDL_SetRenderTarget(renderer, nullptr);
+                painted = pressed;
+            }
+            if (painted && *painted == pressed) {
+                const SDL_Rect dst{0, 0, size.x, size.y};
+                SDL_RenderCopy(renderer, texture.get(), nullptr, &dst);
+            } else paint();
+        }
+        void invalidate() { painted.reset(); }
+
+       private:
+        std::unique_ptr<SDL_Texture, decltype(&SDL_DestroyTexture)> texture{nullptr, SDL_DestroyTexture};
+        std::optional<DeviceKeyMask> painted;
+    };
+
+    class NewtonDisplay {
+       public:
+        NewtonDisplay(DeviceType5 device, int width, int height, const Options& options)
+            : device(device), width(width), height(height), background(options.windowBackground),
+              scale(options.windowScale.value_or(options.smallWindow ? 1.f : 0.f)) {
+            settings.fit = options.windowFit == WindowFit::none ? WindowFit::fit : options.windowFit;
+            settings.smooth = options.smoothLcd;
+            settings.buttons = !options.hideButtons;
+            fixedWindowScale() = options.windowFixedScale;
+            panel.width = width;
+            panel.height = height;
+        }
+
+        bool open(bool hidden) {
+            displayWindow.reset(initSdl(deviceProfile5(device)->displayName, panel, scale, Rotation::portrait_0,
+                                        controls(), {}, settings.fit != WindowFit::none, hidden));
+            if (displayWindow) renderer.reset(SDL_CreateRenderer(displayWindow.get(), -1, 0));
+            if (!renderer) return false;
+            texture.reset(SDL_CreateTexture(renderer.get(), SDL_PIXELFORMAT_ARGB8888,
+                                            SDL_TEXTUREACCESS_STREAMING, width, height));
+            applySmoothing();
+            return bool(texture);
+        }
+
+        SDL_Window* window() const { return displayWindow.get(); }
+        const DeviceControlProfile& controls() const {
+            return settings.buttons ? deviceControls(device) : deviceControls(DeviceArt::none, false);
+        }
+        int screenLeft() const { return deviceScreenLeft(controls()); }
+        void invalidate() { art.invalidate(); }
+
+        void apply(const DisplayChange& change) {
+            settings.Apply(change);
+            art.invalidate();
+            SDL_SetWindowResizable(window(), settings.fit == WindowFit::none ? SDL_FALSE : SDL_TRUE);
+            if (settings.fit == WindowFit::none)
+                sdlResizeWindow(window(), panel, scale, Rotation::portrait_0, controls(), {});
+            applySmoothing();
+        }
+
+        SDL_Point point(int x, int y) const {
+            const auto place = placement();
+            return {int(std::floor((x * place.inputX - place.rect.x) / place.scaleX)),
+                    int(std::floor((y * place.inputY - place.rect.y) / place.scaleY))};
+        }
+
+        void draw(const uint32_t* pixels, DeviceKeyMask pressed) {
+            if (!texture) return;
+            const auto place = placement();
+            SDL_RenderSetScale(renderer.get(), 1.f, 1.f);
+            SDL_RenderSetViewport(renderer.get(), nullptr);
+            SDL_SetRenderDrawColor(renderer.get(), (background >> 16) & 0xff, (background >> 8) & 0xff,
+                                   background & 0xff, 0xff);
+            SDL_RenderClear(renderer.get());
+            SDL_RenderSetViewport(renderer.get(), &place.rect);
+            SDL_RenderSetScale(renderer.get(), place.scaleX, place.scaleY);
+            SDL_UpdateTexture(texture.get(), nullptr, pixels, width * sizeof(*pixels));
+            art.draw(renderer.get(), controls(), width, height, pressed);
+            const SDL_Rect lcd{screenLeft(), 0, width, height};
+            SDL_RenderCopy(renderer.get(), texture.get(), nullptr, &lcd);
+            SDL_RenderPresent(renderer.get());
+        }
+
+       private:
+        struct Placement {
+            SDL_Rect rect;
+            float scaleX, scaleY;
+            float inputX, inputY;
+        };
+
+        Placement placement() const {
+            int windowWidth = 0, windowHeight = 0;
+            SDL_GetWindowSize(window(), &windowWidth, &windowHeight);
+            int outputWidth = windowWidth, outputHeight = windowHeight;
+            SDL_GetRendererOutputSize(renderer.get(), &outputWidth, &outputHeight);
+            const auto metrics = consistentWindowMetrics(windowWidth, windowHeight, outputWidth, outputHeight);
+            const auto size = deviceControlSize(controls(), width, height, {});
+            const auto layout = settings.fit == WindowFit::none
+                ? WindowLayout{scale, scale, 0, 0, int(std::lround(size.x * scale)), int(std::lround(size.y * scale))}
+                : fitWindowLayout(settings.fit, size.x, size.y, metrics.width, metrics.height);
+            return {{int(std::lround(layout.x * metrics.pixelsX)), int(std::lround(layout.y * metrics.pixelsY)),
+                     int(std::lround(layout.width * metrics.pixelsX)), int(std::lround(layout.height * metrics.pixelsY))},
+                    layout.scaleX * metrics.pixelsX, layout.scaleY * metrics.pixelsY,
+                    windowWidth > 0 ? float(outputWidth) / windowWidth : 1.f,
+                    windowHeight > 0 ? float(outputHeight) / windowHeight : 1.f};
+        }
+
+        void applySmoothing() {
+            if (texture) SDL_SetTextureScaleMode(texture.get(), settings.smooth ? SDL_ScaleModeLinear : SDL_ScaleModeNearest);
+        }
+
+        DeviceType5 device;
+        int width, height;
+        uint32_t background;
+        float scale;
+        DisplaySettings settings;
+        DisplayConfiguration panel{};
+        std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)> displayWindow{nullptr, SDL_DestroyWindow};
+        std::unique_ptr<SDL_Renderer, decltype(&SDL_DestroyRenderer)> renderer{nullptr, SDL_DestroyRenderer};
+        std::unique_ptr<SDL_Texture, decltype(&SDL_DestroyTexture)> texture{nullptr, SDL_DestroyTexture};
+        NewtonControlTexture art;
+    };
+
+    class NewtonAudio {
+       public:
+        NewtonAudio(unsigned rate, unsigned period) : rate(rate), period(period) {}
+        ~NewtonAudio() { setEnabled(false); }
+
+        bool setEnabled(bool enabled) {
+            if (enabled == bool(id)) return true;
+            if (!enabled) {
+                SDL_CloseAudioDevice(id);
+                id = 0;
+                queue.reset();
+                phase = 0;
+                return true;
+            }
+            SDL_AudioSpec wanted{};
+            wanted.freq = rate;
+            wanted.format = AUDIO_S16SYS;
+            wanted.channels = 2;
+            wanted.samples = period;
+            id = SDL_OpenAudioDevice(nullptr, 0, &wanted, nullptr, 0);
+            if (!id) return false;
+            queue.reset(audioQueueCreate(rate / 10));
+            SDL_PauseAudioDevice(id, 0);
+            return true;
+        }
+
+        bool enabled() const { return id != 0; }
+
+        void push(uint32_t sample, unsigned sourceRate) {
+            if (!queue) return;
+            phase += rate;
+            while (phase >= sourceRate) {
+                audioQueuePush(queue.get(), sample);
+                phase -= sourceRate;
+            }
+        }
+
+        void service() {
+            if (!queue) return;
+            std::array<uint32_t, 512> samples;
+            const auto count = audioQueuePopChunk(queue.get(), samples.data(), samples.size());
+            if (count && SDL_GetQueuedAudioSize(id) < (rate / 10) * sizeof(samples[0]))
+                SDL_QueueAudio(id, samples.data(), count * sizeof(samples[0]));
+        }
+
+       private:
+        unsigned rate, period;
+        SDL_AudioDeviceID id = 0;
+        unsigned phase = 0;
+        std::unique_ptr<AudioQueue, decltype(&audioQueueDestroy)> queue{nullptr, audioQueueDestroy};
+    };
+
+    struct NewtonPacing {
+        SpeedSetting5 speed;
+        uint64_t startClock;
+        std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now();
+
+        void setSpeed(SpeedSetting5 setting, uint64_t currentClock) {
+            speed = setting;
+            startClock = currentClock;
+            started = std::chrono::steady_clock::now();
+        }
+
+        uint64_t due(uint64_t clockHz) const {
+            if (speed.kind == SpeedSetting5::Kind::uncapped) return UINT64_MAX;
+            const std::chrono::duration<double> elapsed = std::chrono::steady_clock::now() - started;
+            return startClock + uint64_t(elapsed.count() * clockHz * speed.Multiplier());
+        }
+    };
+
+    template <class Release, class Reply>
+    bool newtonHostControl(const std::string& command, const std::string& arg, NewtonDisplay& display, NewtonAudio& audio,
+                           NewtonPacing& pacing, uint64_t clocks, uint64_t& drawAt, Release releasePointer, Reply reply) {
+        if (command == "display") {
+            DisplayChange change;
+            std::string error;
+            if (!display.window()) reply(false, "unsupported", "There is no window to change.");
+            else if (!parseDisplayChange(arg, false, false, change, error)) reply(false, "argument", error);
+            else {
+                releasePointer();
+                display.apply(change);
+                drawAt = 0;
+                reply(true, "display", "applied");
+            }
+        } else if (command == "speed") {
+            SpeedSetting5 setting;
+            if (!arg.empty() && !SpeedSetting5::Parse(arg, setting))
+                reply(false, "argument", "Use original, 1.5x, 2x, 3x, 4x, 8x or uncapped.");
+            else {
+                if (!arg.empty()) pacing.setSpeed(setting, clocks);
+                reply(true, "speed", pacing.speed.Name());
+            }
+        } else if (command == "sound-state") {
+            reply(true, "sound", audio.enabled() ? "on" : "off");
+        } else if (command == "sound-mode" || command == "audio-on" || command == "audio-off") {
+            const bool enabled = command == "audio-on" || (command == "sound-mode" && arg == "on");
+            if (command == "sound-mode" && arg != "on" && arg != "off")
+                reply(false, "argument", "Use on or off.");
+            else if (command != "sound-mode" && !arg.empty())
+                reply(false, "argument", "This command takes no argument.");
+            else if (enabled && !display.window()) reply(false, "unsupported", "There is no window for audio playback.");
+            else if (!audio.setEnabled(enabled)) reply(false, "sound", SDL_GetError());
+            else reply(true, "sound", audio.enabled() ? "on" : "off");
+        } else return false;
+        return true;
+    }
+
+    bool runVoyager(DeviceType5 device, std::vector<uint8_t> rom, const std::vector<uint8_t>& saved, const Options& options,
+                  const SpeedSetting5& speed, bool otherFirmware) {
+        if (otherFirmware && options.newtonDockAction) {
+            cerr << "Newton Dock is unavailable in eMate factory diagnostics." << endl;
+            return false;
+        }
+        if (options.script ||
+            options.newtonBackupBattery ||
+            (options.engine && *options.engine == "fast")) {
+            cerr << "This Newton currently requires the standalone Exact runner." << endl;
+            return false;
+        }
+        auto machine = NewtonVoyagerMachine::create(std::move(rom), device);
+        if (!machine) return false;
+        const int width = machine->width(), height = machine->height();
+        const uint64_t clocksPerMs = machine->clockHz() / 1000;
+        std::string why;
+        if (!saved.empty() && !machine->loadState(saved.data(), saved.size(), why)) {
+            cerr << why << endl;
+            return false;
+        }
+        if (options.newtonReset) {
+            if (*options.newtonReset != "soft" && *options.newtonReset != "hard") {
+                cerr << "--newton-reset takes soft or hard" << endl;
+                return false;
+            }
+            machine->reset(*options.newtonReset == "hard", otherFirmware);
+        }
+        auto battery = options.battery;
+        machine->setBattery(battery);
+        machine->setHeadphones(options.headphonesIn);
+        if (options.newtonCardSlot && !machine->selectCardSlot(*options.newtonCardSlot)) {
+            cerr << "Invalid card slot for this Newton." << endl;
+            return false;
+        }
+        if (!setupNewtonCard(*machine, options, true, true)) return false;
+        HostSerial serial;
+        HostSerial::Config serialConfig;
+        if (options.serial && (!HostSerial::Parse(*options.serial, serialConfig, true) ||
+                               serialConfig.kind == HostSerial::Kind::syncManager)) {
+            cerr << "Voyager serial takes off, pty, tcp:PORT, unix:PATH or host:PATH" << endl;
+            return false;
+        }
+        if (!serial.Start(&machine->serialPort(), serialConfig, why)) {
+            cerr << "serial: " << why << endl;
+            return false;
+        }
+        if (serialConfig.kind != HostSerial::Kind::off) cout << "serial: " << serial.Describe() << endl;
+        HostInfrared infrared;
+        HostSerial::Config infraredConfig;
+        const bool infraredPrinter = options.infrared && *options.infrared == "printer";
+        const bool infraredPrinterAvailable = deviceProfileInfraredPrinter5(*deviceProfile5(device));
+        const auto startPrinter = [&] {
+            // Hermes is qualified for IrLPT at 9600 baud.
+            return infrared.StartPrinter(&machine->infraredPort(), why, 1);
+        };
+        if (options.infrared && !infraredPrinter &&
+            (!HostSerial::Parse(*options.infrared, infraredConfig) ||
+             infraredConfig.kind == HostSerial::Kind::syncManager)) {
+            cerr << "Voyager infrared takes off, pty, tcp:PORT or unix:PATH" << endl;
+            return false;
+        }
+        const bool infraredStarted = infraredPrinter && infraredPrinterAvailable ? startPrinter() :
+            infrared.Start(&machine->infraredPort(), infraredConfig, why);
+        if (!infraredStarted) {
+            cerr << "infrared: " << why << endl;
+            return false;
+        }
+        if (infraredConfig.kind != HostSerial::Kind::off)
+            cout << "infrared: " << infrared.Describe() << endl;
+
+        frondNative::NewtonDockJob dock(*machine);
+        std::optional<frondNewton::DockJobResult> dockResult;
+        if (!startNewtonDock(dock, options, serialConfig.kind != HostSerial::Kind::off)) return false;
+        InputReplay replay;
+        if (options.inputReplay &&
+            (!replay.Load(*options.inputReplay, width, height, why, 0, 0, false, true) || !replay.IsEmateReplay())) {
+            cerr << (why.empty() ? "Voyager replay accepts pen, supported controls, contrast and snapshot events" : why) << endl;
+            return false;
+        }
+        if (options.runFor && !replay.Finished() && replay.LastEventMs() >= uint64_t(*options.runFor) * 1000) {
+            cerr << "Input replay extends beyond --run-for duration." << endl;
+            return false;
+        }
+
+        const bool headless = options.runFor && options.windowHidden;
+        NewtonDisplay display(device, width, height, options);
+        if (!headless && !display.open(options.windowHidden)) {
+            cerr << "Could not open the Newton display: " << SDL_GetError() << endl;
+            return false;
+        }
+        NewtonAudio audio(21600, options.audioPeriod);
+        if (!headless) {
+            if (!options.disableAudio && !audio.setEnabled(true))
+                cerr << "Could not open Newton audio: " << SDL_GetError() << endl;
+            machine->setPcmOutput([](void* context, uint32_t sample, uint32_t rate) {
+                static_cast<NewtonAudio*>(context)->push(sample, rate);
+            }, &audio);
+        }
+        std::vector<uint32_t> frame(width * height);
+        const auto capture = [&](const char* path) {
+            machine->render(frame.data());
+            std::unique_ptr<SDL_Surface, decltype(&SDL_FreeSurface)> screenshot(
+                SDL_CreateRGBSurfaceWithFormatFrom(frame.data(), width, height, 32, width * sizeof(uint32_t),
+                                                  SDL_PIXELFORMAT_ARGB8888), SDL_FreeSurface);
+            return screenshot && IMG_SavePNG(screenshot.get(), path) == 0;
+        };
+        const auto save = [&](const std::string& path) {
+            frondSession::Contents contents;
+            contents.deviceName = deviceName5(device);
+            contents.displayMode = int32_t(deviceProfile5(device)->defaultDisplay);
+            contents.ramSize = machine->ramBytes();
+            contents.nor = machine->firmware();
+            if (otherFirmware) {
+                frondNative::SessionRecords records;
+                records.anyFirmware = true;
+                contents.metadata = frondNative::sessionMetadata(records);
+            }
+            if (!machine->saveState(contents.savestate, why)) return false;
+            std::error_code ec;
+            const std::filesystem::path dest(path);
+            const bool folder = std::filesystem::is_directory(dest, ec);
+            if (folder ? frondSession::saveFolder(dest, contents) : frondSession::saveV7(dest, contents)) return true;
+            why = "Could not save the MessagePad session.";
+            return false;
+        };
+        std::unique_ptr<DesktopChannel> desktop;
+        if (options.desktopSocket) desktop = std::make_unique<DesktopChannel>(*options.desktopSocket);
+        std::string desktopDock;
+        uint64_t lastDockProgress = 0;
+        bool closedByLauncher = false;
+        uint64_t replayStart = machine->clocks();
+        const auto startClock = machine->clocks();
+        const uint64_t end = options.runFor ? startClock + uint64_t(*options.runFor) * machine->clockHz() : UINT64_MAX;
+        NewtonPacing pacing{speed, startClock};
+        const auto sliceClocks = [&] { return machine->clockHz() / (infrared.Active() ? 1'000 : 120); };
+        uint64_t drawAt = 0;
+        uint64_t releasePowerAt = 0;
+        bool running = true, pressed = false;
+        bool reportedLidClosed = machine->isLidClosed();
+        std::array<bool, 128> keysHeld{};
+        KeyId pointerKey = keyInvalid;
+        int pointerCode = -1;
+        auto setKey = [&](int code, bool down) {
+            if (code >= 0 && keysHeld[code] != down) {
+                keysHeld[code] = down;
+                if (code != pointerCode) machine->setKey(uint8_t(code), down);
+            }
+        };
+        const auto releasePointer = [&] {
+            if (pointerCode >= 0 && !keysHeld[pointerCode]) machine->setKey(uint8_t(pointerCode), false);
+            pointerKey = keyInvalid;
+            pointerCode = -1;
+            if (pressed) machine->setPen(0, 0, false);
+            pressed = false;
+        };
+        const auto movePen = [&](int x, int y) {
+            const int penX = x - display.screenLeft();
+            machine->setPen(penX, y, penX >= 0 && penX < width && y >= 0 && y < height);
+        };
+        const auto control = [&] {
+            if (!desktop) return;
+            if (!desktopDock.empty()) {
+                const auto cancel = desktop->CheckCancel(desktopDock);
+                if (cancel != DesktopChannel::Cancel::none) dock.Cancel();
+                if (cancel == DesktopChannel::Cancel::gone) {
+                    closedByLauncher = true;
+                    if (!dock.Busy()) running = false;
+                }
+                return;
+            }
+            DesktopChannel::Request request;
+            const auto poll = desktop->Receive(request);
+            if (poll == DesktopChannel::Poll::closed) {
+                closedByLauncher = true;
+                running = false;
+                return;
+            }
+            if (poll != DesktopChannel::Poll::request) return;
+            const auto& command = request.command;
+            const auto& arg = request.argument;
+            const auto reply = [&](bool ok, const std::string& code, const std::string& detail = {}) {
+                desktop->Reply(request.id, ok, code, detail);
+            };
+            if (newtonHostControl(command, arg, display, audio, pacing, machine->clocks(), drawAt, releasePointer, reply)) {
+                desktop->Flush();
+                return;
+            }
+            if (command.rfind("newton-dock-", 0) == 0) {
+                if (otherFirmware) {
+                    reply(false, "unsupported", "Newton Dock is unavailable with this firmware.");
+                    return;
+                }
+                const auto action = frondNative::NewtonAction(std::string_view(command).substr(12));
+                const bool named = action && *action == frondNewton::DockAction::remove;
+                const bool noArgument = action && (*action == frondNewton::DockAction::applications ||
+                                                   *action == frondNewton::DockAction::sync);
+                const bool valid = named ? !arg.empty() : noArgument ? arg.empty() : frondPosix::IsAbsolutePath(arg);
+                if (!action || !valid) {
+                    reply(false, "argument", "Choose a Newton Dock action and file.");
+                } else if (serialConfig.kind != HostSerial::Kind::off) {
+                    reply(false, "serial", "Turn off serial forwarding before starting Newton Dock.");
+                } else if (dock.Start({*action, named ? "" : arg, named ? arg : ""}, why)) {
+                    desktopDock = request.id;
+                    lastDockProgress = 0;
+                } else {
+                    reply(false, "dock", why);
+                }
+            } else if (newtonCardControl(*machine, device, otherFirmware, dock.Busy(), command, arg, reply)) {
+            } else if (command == "serial-state") {
+                reply(true, "serial", serial.Describe());
+            } else if (command == "irda-state") {
+                reply(true, "irda", infrared.Describe());
+            } else if (command == "serial-mode") {
+                HostSerial::Config next;
+                if (dock.Busy() || !HostSerial::Parse(arg, next, true) ||
+                    next.kind == HostSerial::Kind::syncManager) {
+                    reply(false, "serial", "Choose an available Newton serial route.");
+                } else if (serial.Start(&machine->serialPort(), next, why)) {
+                    serialConfig = next;
+                    reply(true, "serial", serial.Describe());
+                } else {
+                    serialConfig = {};
+                    reply(false, "serial", why);
+                }
+            } else if (command == "irprinter") {
+                const auto split = arg.find(' ');
+                std::string result;
+                const bool ok = infrared.PrinterCommand(arg.substr(0, split),
+                    split == std::string::npos ? "" : arg.substr(split + 1), result);
+                reply(ok, "irprinter", result);
+            } else if (command == "irda-mode") {
+                HostSerial::Config next;
+                if (arg == "printer") {
+                    if (!infraredPrinterAvailable) {
+                        reply(false, "unsupported", "Infrared printing is unavailable on this Newton.");
+                    } else {
+                        const bool ok = startPrinter();
+                        reply(ok, "irda", ok ? infrared.Describe() : why);
+                    }
+                } else if (!HostSerial::Parse(arg, next) || next.kind == HostSerial::Kind::syncManager) {
+                    reply(false, "irda", "Choose an available Newton infrared route.");
+                } else {
+                    const bool ok = infrared.Start(&machine->infraredPort(), next, why);
+                    reply(ok, "irda", ok ? infrared.Describe() : why);
+                }
+            } else if (command == "treo-lid") {
+                if (!machine->hasKeyboard()) {
+                    reply(false, "unsupported", "This Newton has no lid switch.");
+                } else if (!arg.empty() && arg != "open" && arg != "closed") {
+                    reply(false, "argument", "Use open or closed.");
+                } else {
+                    if (!arg.empty()) machine->setLid(arg == "closed");
+                    reply(true, "treo-lid", machine->isLidClosed() ? "closed" : "open");
+                }
+            } else if (command == "modem-state") {
+                reply(true, "modem", machine->pcCard().modemStatus());
+            } else if (command == "save") {
+                if (!frondPosix::IsAbsolutePath(arg)) reply(false, "argument", "Choose a session file.");
+                else if (save(arg)) reply(true, "saved");
+                else reply(false, "save", why);
+            } else if (command == "input-replay") {
+                if (replay.Load(arg, width, height, why, 0, 0, false, true) && replay.IsEmateReplay()) {
+                    replayStart = machine->clocks();
+                    reply(true, "replaying");
+                } else {
+                    reply(false, "input", why.empty() ? "Unsupported MessagePad replay." : why);
+                }
+            } else if (command == "reset" || command == "hard-reset") {
+                machine->reset(command == "hard-reset", otherFirmware);
+                releasePointer();
+                reply(true, "reset");
+            } else if (command == "battery-state") {
+                reply(true, "battery", battery.Describe() + " no-charging");
+            } else if (command == "battery") {
+                BatteryPower setting;
+                if (!BatteryPower::Parse(arg, setting)) reply(false, "argument", "Use max, level N or host N (0–100).");
+                else {
+                    battery = setting;
+                    machine->setBattery(battery);
+                    reply(true, "battery", battery.Describe() + " no-charging");
+                }
+            } else if (command == "power") {
+                if (machine->hasKeyboard()) {
+                    machine->setKey(0x7f, true);
+                    releasePowerAt = machine->clocks() + machine->clockHz() / 8;
+                    reply(true, "power");
+                } else reply(false, "unsupported", "This Newton does not support sleep and wake yet.");
+            } else if (command == "sync-state") {
+                reply(true, "sync", frondSync::SyncManager::Get().Status().Describe());
+            } else if (command == "headphones") {
+                if (!machine->hasKeyboard() || (arg != "in" && arg != "out"))
+                    reply(false, "unsupported", "Choose in or out for the eMate headphones.");
+                else {
+                    machine->setHeadphones(arg == "in");
+                    reply(true, "headphones", arg);
+                }
+            } else if (command == "network-state" || command == "keyboard-state") {
+                reply(true, command, "off");
+            } else if (command == "device-state") {
+                reply(true, "device", deviceName5(device));
+            } else if (command == "window-id") {
+                const auto id = nativeWindowId(display.window());
+                if (!id.empty()) reply(true, "window", id);
+                else reply(false, "unsupported", "The window is not an X11 window.");
+            } else if (command == "window-show") {
+                SDL_ShowWindow(display.window());
+                reply(true, "window", "shown");
+            } else if (command == "quit") {
+                reply(true, "quit");
+                running = false;
+            } else {
+                reply(false, "unsupported", "This command is unavailable on the MessagePad.");
+            }
+            desktop->Flush();
+        };
+        while (running && !machine->stopped() && machine->clocks() < end) {
+            serial.Service();
+            infrared.Service();
+            if (dock.Busy()) {
+                const auto progress = dock.Progress();
+                if (desktop && !desktopDock.empty() && progress != lastDockProgress) {
+                    lastDockProgress = progress;
+                    desktop->Event("sd-progress", std::to_string(progress >> 32) + " " +
+                                                  std::to_string(uint32_t(progress)));
+                    desktop->Flush();
+                }
+                if (auto result = dock.Service()) {
+                    if (desktop && !desktopDock.empty()) {
+                        if (!closedByLauncher) desktop->Reply(desktopDock, result->ok, result->ok ? "done" : "dock", result->message);
+                        desktopDock.clear();
+                    } else {
+                        dockResult = std::move(result);
+                        if (!dockResult->message.empty()) (dockResult->ok ? cout : cerr) << dockResult->message << endl;
+                    }
+                }
+            }
+            control();
+            if (closedByLauncher && !dock.Busy()) break;
+            if (!headless) {
+                SDL_Event event;
+                while (SDL_PollEvent(&event)) {
+                    switch (event.type) {
+                        case SDL_QUIT:
+                            if (desktop) desktop->Event("close");
+                            else running = false;
+                            break;
+                        case SDL_RENDER_TARGETS_RESET: display.invalidate(); break;
+                        case SDL_WINDOWEVENT:
+                            if (event.window.event == SDL_WINDOWEVENT_CLOSE) {
+                                if (desktop) desktop->Event("close");
+                                else running = false;
+                            }
+                            if (event.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
+                                releasePointer();
+                                for (unsigned i = 0; i < keysHeld.size(); ++i) setKey(i, false);
+                            }
+                            break;
+                        case SDL_KEYDOWN:
+                        case SDL_KEYUP: {
+                            const bool down = event.type == SDL_KEYDOWN;
+                            const auto scan = event.key.keysym.scancode;
+                            if (machine->hasKeyboard() && down && !event.key.repeat && scan == SDL_SCANCODE_PAUSE) {
+                                machine->setLid(!machine->isLidClosed());
+                            } else if (down && (scan == SDL_SCANCODE_KP_PLUS || scan == SDL_SCANCODE_KP_MINUS)) {
+                                const int direction = scan == SDL_SCANCODE_KP_PLUS ? 1 : -1;
+                                if (event.key.keysym.mod & KMOD_SHIFT) machine->adjustVolume(direction * 10);
+                                else machine->adjustContrast(direction * 10);
+                            } else if (machine->hasKeyboard()) setKey(emateKeyCode(scan), down);
+                            break;
+                        }
+                        case SDL_MOUSEBUTTONDOWN:
+                        case SDL_MOUSEBUTTONUP:
+                            if (event.button.button == SDL_BUTTON_LEFT) {
+                                releasePointer();
+                                if (event.type == SDL_MOUSEBUTTONDOWN) {
+                                    if (desktop) focusEmbeddedWindow(display.window());
+                                    const auto [x, y] = display.point(event.button.x, event.button.y);
+                                    pointerKey = deviceControlAt(display.controls(), width, height, x, y);
+                                    if (pointerKey != keyInvalid) {
+                                        pointerCode = pointerKey == keyIdPower ? 0x7f :
+                                                      emateArtKeyCode(int(pointerKey) - int(emateKey(0)));
+                                        if (pointerCode >= 0 && !keysHeld[pointerCode])
+                                            machine->setKey(uint8_t(pointerCode), true);
+                                    } else if (x >= display.screenLeft() && x < display.screenLeft() + width && y >= 0 && y < height) {
+                                        pressed = true;
+                                        movePen(x, y);
+                                    }
+                                }
+                            }
+                            break;
+                        case SDL_MOUSEMOTION:
+                            if (pressed) {
+                                const auto [x, y] = display.point(event.motion.x, event.motion.y);
+                                movePen(x, y);
+                            }
+                            break;
+                    }
+                }
+            }
+            if (releasePowerAt && releasePowerAt <= machine->clocks()) {
+                machine->setKey(0x7f, false);
+                releasePowerAt = 0;
+            }
+            replay.DispatchEmate((machine->clocks() - replayStart) / clocksPerMs, *machine, capture);
+            if (desktop && machine->isLidClosed() != reportedLidClosed) {
+                reportedLidClosed = machine->isLidClosed();
+                desktop->Event("treo-lid", reportedLidClosed ? "closed" : "open");
+            }
+            auto until = std::min(end, machine->clocks() + sliceClocks());
+            if (releasePowerAt) until = std::min(until, releasePowerAt);
+            if (replay.NextEventMs() < UINT64_MAX / clocksPerMs)
+                until = std::min(until, replayStart + replay.NextEventMs() * clocksPerMs);
+            if (!headless || dock.Busy() || infrared.Active() ||
+                serialConfig.kind != HostSerial::Kind::off)
+                until = std::min(until, pacing.due(machine->clockHz()));
+            if (machine->clocks() >= until) SDL_Delay(1);
+            if (!machine->runTo(until) && !machine->stopped()) {
+                cerr << "Newton stopped advancing before the next event." << endl;
+                return false;
+            }
+            audio.service();
+            if (display.window() && machine->clocks() >= drawAt) {
+                drawAt = machine->clocks() + machine->clockHz() / 30;
+                machine->render(frame.data());
+                DeviceKeyMask shown = deviceKeyBit(pointerKey);
+                if (machine->hasKeyboard()) {
+                    const auto& controls = display.controls();
+                    for (size_t i = 0; i < controls.count; ++i)
+                        if (keysHeld[emateArtKeyCode(int(i))]) shown |= deviceKeyBit(controls.buttons[i].key);
+                }
+                display.draw(frame.data(), shown);
+            }
+        }
+        if (dock.Busy()) {
+            dock.Cancel();
+            while (dock.Busy()) {
+                if (auto result = dock.Service()) dockResult = std::move(result);
+                else SDL_Delay(1);
+            }
+        }
+        if (options.newtonDockAction && (!dockResult || !dockResult->ok)) {
+            if (dockResult && !dockResult->message.empty()) cerr << dockResult->message << endl;
+            return false;
+        }
+        if (machine->stopped()) {
+            const auto access = machine->stopAccess();
+            cerr << "Unmodelled Voyager bus " << (access.write ? "write" : "read") << " at 0x" << std::hex
+                 << access.address << " (PC 0x" << access.pc << ')' << std::dec << endl;
+            return false;
+        }
+        for (const auto& result : replay.SnapshotResults())
+            if (result == "failed") {
+                cerr << "Could not save a Newton replay snapshot." << endl;
+                return false;
+            }
+        if (closedByLauncher && options.saveOnDisconnect && !save(*options.saveOnDisconnect)) {
+            cerr << why << endl;
+            return false;
+        }
+        if (options.newtonSave && !save(*options.newtonSave)) {
+            cerr << why << endl;
+            return false;
+        }
+        if (options.newtonCardExport) {
+            const auto& image = machine->pcCard().image();
+            if (image.empty() || !frondSession::writeAtomicFrond(*options.newtonCardExport, image.data(), image.size())) {
+                cerr << "Could not export the Newton card." << endl;
+                return false;
+            }
+        }
+        return !options.framebufferOutput || capture(options.framebufferOutput->c_str());
+    }
+
+    bool runNewton(DeviceType5 device, std::vector<uint8_t> rom, const std::vector<uint8_t>& saved, const Options& options,
+                   const SpeedSetting5& speed, uint32_t memorySize, bool otherFirmware) {
+        if (otherFirmware && options.newtonDockAction) {
+            cerr << "Newton Dock is unavailable with this debug firmware." << endl;
+            return false;
+        }
+        if (options.script) {
+            cerr << "This MessagePad build uses --input-replay for recorded input." << endl;
+            return false;
+        }
+        if (options.engine == "fast") {
+            cerr << "This Newton currently uses Exact." << endl;
+            return false;
+        }
+        const auto* profile = deviceProfile5(device);
+        if (!memorySize) memorySize = profile->maxRam;
+        if (device == deviceTypeNewtonMp120 && options.ramSize) {
+            const auto mib = *options.ramSize;
+            if (mib != 1 && mib != 2) {
+                cerr << "MessagePad 120 takes --ram-size 1 or 2." << endl;
+                return false;
+            }
+            if (!saved.empty() && (mib << 20) != memorySize) {
+                cerr << "--ram-size doesn't match the saved MessagePad 120 memory size." << endl;
+                return false;
+            }
+            memorySize = mib << 20;
+        }
+        auto machine = NewtonMachine::create(std::move(rom), device, memorySize);
+        if (!machine) {
+            cerr << "Could not start the Newton." << endl;
+            return false;
+        }
+
+        std::string why;
+        if (!saved.empty() && !machine->loadState(saved.data(), saved.size(), why)) {
+            cerr << why << endl;
+            return false;
+        }
+        machine->setBattery(options.battery);
+        if (options.newtonBackupBattery) {
+            if (*options.newtonBackupBattery > 100) {
+                cerr << "--newton-backup-battery takes a level from 0 to 100." << endl;
+                return false;
+            }
+            machine->setBackupBattery(*options.newtonBackupBattery);
+        }
+        if (options.newtonReset) {
+            if (*options.newtonReset != "soft" && *options.newtonReset != "hard") {
+                cerr << "--newton-reset takes soft or hard" << endl;
+                return false;
+            }
+            machine->reset(*options.newtonReset == "hard");
+        }
+        if (options.newtonCardSlot && *options.newtonCardSlot != 1) {
+            cerr << "This Newton has one card slot." << endl;
+            return false;
+        }
+        if (!setupNewtonCard(*machine, options)) return false;
+
+        auto serial = std::make_unique<HostSerial>();
+        HostSerial::Config serialConfig;
+        NewtonLocalTalkUdp localTalk;
+        const auto serialState = [&] { return localTalk.active() ? "localtalk" : serial->Describe(); };
+        const auto setSerial = [&](const std::string& route, bool legacyLaunch) {
+            if (isLocalTalkRoute(route)) {
+                if (!legacyLaunch && !deviceProfileRuns5(*deviceProfile5(device), DeviceHardware5::localTalk)) {
+                    why = "LocalTalk over UDP is unavailable on this Newton.";
+                    return false;
+                }
+                const auto separator = route.find(':');
+                const auto address = separator == std::string::npos ? std::string{} : route.substr(separator + 1);
+                if (separator != std::string::npos && address.empty()) {
+                    why = "LocalTalk: missing interface address";
+                    return false;
+                }
+                if (!localTalk.start(machine->localTalk(), machine->clocks(), address, why)) return false;
+                serial->Stop();
+                serialConfig = {};
+                return true;
+            }
+            HostSerial::Config next;
+            if (!HostSerial::Parse(route, next, true) || next.kind == HostSerial::Kind::syncManager) {
+                why = "Choose an available Newton serial route.";
+                return false;
+            }
+            if (!localTalk.active() && HostSerial::Format(next) == HostSerial::Format(serialConfig)) return true;
+            // Open the new endpoint before dropping the one the Newton is using.
+            auto replacement = std::make_unique<HostSerial>();
+            if (!replacement->Start(&machine->serialPort(), next, why)) return false;
+            localTalk.stop();
+            serial = std::move(replacement);
+            serialConfig = next;
+            return true;
+        };
+        if (options.serial && !setSerial(*options.serial, true)) {
+            cerr << "serial: " << why << endl;
+            return false;
+        }
+        if (localTalk.active() || serialConfig.kind != HostSerial::Kind::off) cout << "serial: " << serialState() << endl;
+        HostSerial infrared;
+        HostSerial::Config infraredConfig;
+        if (options.infrared && *options.infrared != "printer" &&
+            (!HostSerial::Parse(*options.infrared, infraredConfig) ||
+             infraredConfig.kind == HostSerial::Kind::syncManager)) {
+            cerr << "MessagePad infrared takes off, pty, tcp:PORT or unix:PATH" << endl;
+            return false;
+        }
+        if (!infrared.Start(&machine->infraredPort(), infraredConfig, why)) {
+            cerr << "infrared: " << why << endl;
+            return false;
+        }
+        if (infraredConfig.kind != HostSerial::Kind::off)
+            cout << "infrared: Sharp ASK bytes, " << infrared.Describe() << endl;
+
+        frondNative::NewtonDockJob dock(*machine);
+        std::optional<frondNewton::DockJobResult> dockResult;
+        if (!startNewtonDock(dock, options, localTalk.active() || serialConfig.kind != HostSerial::Kind::off)) return false;
+        constexpr int width = NewtonLcdA::width;
+        const int height = machine->display().screenHeight();
+        const int touchHeight = machine->display().touchHeight();
+        InputReplay replay;
+        if (options.inputReplay &&
+            (!replay.Load(*options.inputReplay, width, touchHeight, why) || !replay.IsNewtonReplay())) {
+            cerr << (why.empty() ? "MessagePad replay accepts pen, power and snapshot events" : why) << endl;
+            return false;
+        }
+        if (options.runFor && !replay.Finished() && replay.LastEventMs() >= uint64_t(*options.runFor) * 1000) {
+            cerr << "input replay extends beyond --run-for duration" << endl;
+            return false;
+        }
+        const bool headless = options.runFor && options.windowHidden;
+        NewtonDisplay display(device, width, height, options);
+        if (!headless && !display.open(options.windowHidden)) {
+            cerr << "Could not open the Newton display: " << SDL_GetError() << endl;
+            return false;
+        }
+        NewtonAudio audio(44100, options.audioPeriod);
+        if (!headless) {
+            if (!options.disableAudio && !audio.setEnabled(true))
+                cerr << "Could not open Newton audio: " << SDL_GetError() << endl;
+            machine->setPcmOutput([](void* context, uint32_t sample) {
+                static_cast<NewtonAudio*>(context)->push(sample, 44100);
+            }, &audio);
+        }
+        std::vector<uint32_t> frame(width * height);
+        const auto readPixels = [&] {
+            const auto& display = machine->display();
+            if (!machine->displayPowered()) {
+                std::fill(frame.begin(), frame.end(), 0xff000000);
+                return;
+            }
+            // The ROM's working contrast range is centred at 0x8a.
+            const auto ink = uint32_t(std::clamp(0x8a - int(display.contrast()), 0, 0x80));
+            const uint32_t paper = machine->backlightOn() ? 0xffc3e7d3 : 0xffffffff;
+            for (int y = 0; y < height; ++y)
+                for (int x = 0; x < width; ++x)
+                    frame[y * width + x] = display.pixel(x, y) ? 0xff000000u | (ink * 0x010101u) : paper;
+        };
+        const auto capture = [&](const char* path) {
+            readPixels();
+            std::unique_ptr<SDL_Surface, decltype(&SDL_FreeSurface)> screenshot(
+                SDL_CreateRGBSurfaceWithFormatFrom(frame.data(), width, height, 32, width * sizeof(uint32_t),
+                                                  SDL_PIXELFORMAT_ARGB8888), SDL_FreeSurface);
+            return screenshot && IMG_SavePNG(screenshot.get(), path) == 0;
+        };
+        const auto save = [&](const std::string& path) {
+            frondSession::Contents contents;
+            contents.deviceName = deviceName5(device);
+            contents.displayMode = int32_t(profile->defaultDisplay);
+            contents.ramSize = memorySize;
+            contents.nor = machine->firmware();
+            if (otherFirmware) {
+                frondNative::SessionRecords records;
+                records.anyFirmware = true;
+                contents.metadata = frondNative::sessionMetadata(records);
+            }
+            if (!machine->saveState(contents.savestate, why)) return false;
+            std::error_code ec;
+            const std::filesystem::path dest(path);
+            const bool folder = std::filesystem::is_directory(dest, ec);
+            if (folder ? frondSession::saveFolder(dest, contents) : frondSession::saveV7(dest, contents)) return true;
+            why = "Could not save the MessagePad session.";
+            return false;
+        };
+        std::unique_ptr<DesktopChannel> desktop;
+        if (options.desktopSocket) desktop = std::make_unique<DesktopChannel>(*options.desktopSocket);
+        std::string desktopDock;
+        uint64_t lastDockProgress = 0;
+        bool closedByLauncher = false;
+        uint64_t replayStart = machine->clocks();
+        const uint64_t startClock = machine->clocks();
+        const uint64_t end = options.runFor ? startClock + uint64_t(*options.runFor) * NewtonRunt::cpuHz : UINT64_MAX;
+        const auto sliceClocks = [&] { return NewtonRunt::cpuHz / (localTalk.active() ? 40'000 : infraredConfig.kind != HostSerial::Kind::off ? 1'000 : 120); };
+        NewtonPacing pacing{speed, startClock};
+        uint64_t drawAt = 0;
+        bool running = true, penDown = false;
+        int penX = 0, penY = 0;
+        const auto movePen = [&](int x, int y, bool down) {
+            penX = x;
+            penY = y;
+            const bool onGlass = x >= 0 && x < width && y >= 0 && y < int(touchHeight);
+            penDown = down && onGlass;
+            machine->setPen(x, y, penDown);
+        };
+        const auto control = [&] {
+            if (!desktop) return;
+            if (!desktopDock.empty()) {
+                const auto cancel = desktop->CheckCancel(desktopDock);
+                if (cancel != DesktopChannel::Cancel::none) dock.Cancel();
+                if (cancel == DesktopChannel::Cancel::gone) {
+                    closedByLauncher = true;
+                    if (!dock.Busy()) running = false;
+                }
+                return;
+            }
+            DesktopChannel::Request request;
+            const auto poll = desktop->Receive(request);
+            if (poll == DesktopChannel::Poll::closed) {
+                closedByLauncher = true;
+                running = false;
+                return;
+            }
+            if (poll != DesktopChannel::Poll::request) return;
+            const auto& command = request.command;
+            const auto& arg = request.argument;
+            const auto reply = [&](bool ok, const std::string& code, const std::string& detail = {}) {
+                desktop->Reply(request.id, ok, code, detail);
+            };
+            if (newtonHostControl(command, arg, display, audio, pacing, machine->clocks(), drawAt, [&] { movePen(0, 0, false); }, reply)) {
+                desktop->Flush();
+                return;
+            }
+            if (command.rfind("newton-dock-", 0) == 0) {
+                if (otherFirmware) {
+                    reply(false, "unsupported", "Newton Dock is unavailable with this firmware.");
+                    return;
+                }
+                const auto action = frondNative::NewtonAction(std::string_view(command).substr(12));
+                const bool named = action && *action == frondNewton::DockAction::remove;
+                const bool noArgument = action && (*action == frondNewton::DockAction::applications ||
+                                                   *action == frondNewton::DockAction::sync);
+                const bool valid = named ? !arg.empty() : noArgument ? arg.empty() : frondPosix::IsAbsolutePath(arg);
+                if (!action || !valid) {
+                    reply(false, "argument", "Choose a Newton Dock action and file.");
+                } else if (localTalk.active() || serialConfig.kind != HostSerial::Kind::off) {
+                    reply(false, "serial", "Turn off serial forwarding before starting Newton Dock.");
+                } else if (dock.Start({*action, named ? "" : arg, named ? arg : ""}, why)) {
+                    desktopDock = request.id;
+                    lastDockProgress = 0;
+                } else {
+                    reply(false, "dock", why);
+                }
+            } else if (newtonCardControl(*machine, device, otherFirmware, dock.Busy(), command, arg, reply)) {
+            } else if (command == "serial-state") {
+                reply(true, "serial", serialState());
+            } else if (command == "irda-state") {
+                reply(true, "irda", infrared.Describe());
+            } else if (command == "serial-mode") {
+                if (dock.Busy()) {
+                    reply(false, "serial", "Finish the Newton Dock operation first.");
+                } else if (setSerial(arg, false)) {
+                    reply(true, "serial", serialState());
+                } else {
+                    reply(false, "serial", why);
+                }
+            } else if (command == "irda-mode") {
+                HostSerial::Config next;
+                if (arg == "printer") {
+                    reply(false, "unsupported", "Infrared printing is unavailable on this Newton.");
+                } else if (!HostSerial::Parse(arg, next) || next.kind == HostSerial::Kind::syncManager) {
+                    reply(false, "irda", "Choose an available Newton infrared route.");
+                } else if (infrared.Start(&machine->infraredPort(), next, why)) {
+                    infraredConfig = next;
+                    reply(true, "irda", infrared.Describe());
+                } else {
+                    infraredConfig = {};
+                    reply(false, "irda", why);
+                }
+            } else if (command == "modem-state") {
+                reply(true, "modem", machine->pcCard().modemStatus());
+            } else if (command == "save") {
+                if (!frondPosix::IsAbsolutePath(arg)) reply(false, "argument", "Choose a session file.");
+                else if (save(arg)) reply(true, "saved");
+                else reply(false, "save", why);
+            } else if (command == "input-replay") {
+                if (replay.Load(arg, width, touchHeight, why) && replay.IsNewtonReplay()) {
+                    replayStart = machine->clocks();
+                    reply(true, "replaying");
+                } else {
+                    reply(false, "input", why.empty() ? "Unsupported MessagePad replay." : why);
+                }
+            } else if (command == "reset" || command == "hard-reset") {
+                machine->reset(command == "hard-reset");
+                penDown = false;
+                reply(true, "reset");
+            } else if (command == "battery-state") {
+                reply(true, "battery", machine->batterySetting().Describe() + " no-charging");
+            } else if (command == "battery") {
+                BatteryPower setting;
+                if (!BatteryPower::Parse(arg, setting)) reply(false, "argument", "Use max, level N or host N (0–100).");
+                else {
+                    machine->setBattery(setting);
+                    reply(true, "battery", machine->batterySetting().Describe() + " no-charging");
+                }
+            } else if (command == "power") {
+                machine->pressPower();
+                reply(true, "power");
+            } else if (command == "sync-state") {
+                reply(true, "sync", frondSync::SyncManager::Get().Status().Describe());
+            } else if (command == "network-state" || command == "keyboard-state") {
+                reply(true, command, "off");
+            } else if (command == "device-state") {
+                reply(true, "device", deviceName5(device));
+            } else if (command == "window-id") {
+                const auto id = nativeWindowId(display.window());
+                if (!id.empty()) reply(true, "window", id);
+                else reply(false, "unsupported", "The window is not an X11 window.");
+            } else if (command == "window-show") {
+                SDL_ShowWindow(display.window());
+                reply(true, "window", "shown");
+            } else if (command == "quit") {
+                reply(true, "quit");
+                running = false;
+            } else {
+                reply(false, "unsupported", "This command is unavailable on the MessagePad.");
+            }
+            desktop->Flush();
+        };
+        while (running && machine->clocks() < end && !machine->stopped()) {
+            serial->Service();
+            localTalk.service(machine->clocks());
+            infrared.Service();
+            if (dock.Busy()) {
+                const auto progress = dock.Progress();
+                if (desktop && !desktopDock.empty() && progress != lastDockProgress) {
+                    lastDockProgress = progress;
+                    desktop->Event("sd-progress", std::to_string(progress >> 32) + " " +
+                                                  std::to_string(uint32_t(progress)));
+                    desktop->Flush();
+                }
+                if (auto result = dock.Service()) {
+                    if (desktop && !desktopDock.empty()) {
+                        if (!closedByLauncher) desktop->Reply(desktopDock, result->ok, result->ok ? "done" : "dock", result->message);
+                        desktopDock.clear();
+                    } else {
+                        dockResult = std::move(result);
+                        if (!dockResult->message.empty()) (dockResult->ok ? cout : cerr) << dockResult->message << endl;
+                    }
+                }
+            }
+            control();
+            if (closedByLauncher && !dock.Busy()) break;
+            if (!headless) {
+                SDL_Event event;
+                while (SDL_PollEvent(&event)) {
+                    switch (event.type) {
+                        case SDL_RENDER_TARGETS_RESET: display.invalidate(); break;
+                        case SDL_QUIT:
+                            if (desktop) desktop->Event("close");
+                            else running = false;
+                            break;
+                        case SDL_WINDOWEVENT:
+                            if (event.window.event == SDL_WINDOWEVENT_FOCUS_LOST) movePen(0, 0, false);
+                            if (event.window.event == SDL_WINDOWEVENT_CLOSE) {
+                                if (desktop) desktop->Event("close");
+                                else running = false;
+                            }
+                            break;
+                        case SDL_KEYDOWN:
+                            if (!event.key.repeat && event.key.keysym.sym == SDLK_F10) machine->pressPower();
+                            if (!dock.Busy() && !event.key.repeat && event.key.keysym.sym == SDLK_F8) {
+                                if (machine->pcCard().present()) machine->ejectCard();
+                                else if (!desktop || (!otherFirmware &&
+                                             newtonCard::supported(device, 1, machine->pcCard().media())))
+                                    machine->reinsertCard();
+                                if (desktop) desktop->Event("newton-card", newtonCardState(machine->pcCard(), 1));
+                            }
+                            if (!dock.Busy() && !event.key.repeat && event.key.keysym.sym == SDLK_F11) {
+                                machine->reset(false);
+                                penDown = false;
+                            }
+                            break;
+                        case SDL_MOUSEBUTTONDOWN:
+                        case SDL_MOUSEBUTTONUP:
+                            if (event.button.button == SDL_BUTTON_LEFT) {
+                                if (desktop && event.type == SDL_MOUSEBUTTONDOWN) focusEmbeddedWindow(display.window());
+                                const auto [x, y] = display.point(event.button.x, event.button.y);
+                                movePen(x, y, event.type == SDL_MOUSEBUTTONDOWN);
+                            }
+                            break;
+                        case SDL_MOUSEMOTION:
+                            if (penDown) {
+                                const auto [x, y] = display.point(event.motion.x, event.motion.y);
+                                movePen(x, y, true);
+                            }
+                            break;
+                    }
+                }
+            }
+            if (!running) break;
+            constexpr auto clocksPerMs = NewtonRunt::cpuHz / 1000;
+            if (machine->clocks() >= replayStart)
+                replay.DispatchNewton((machine->clocks() - replayStart) / clocksPerMs, *machine, capture);
+            uint64_t until = std::min(end, machine->clocks() + sliceClocks());
+            if (replay.NextEventMs() <= (UINT64_MAX - replayStart) / clocksPerMs)
+                until = std::min(until, replayStart + replay.NextEventMs() * clocksPerMs);
+            if (!options.runFor) until = std::min(until, pacing.due(NewtonRunt::cpuHz));
+            if (until <= machine->clocks()) SDL_Delay(1);
+            if (!machine->runTo(until)) {
+                if (machine->stopped()) break;
+                cerr << "MessagePad stopped advancing before the next event" << endl;
+                return false;
+            }
+            audio.service();
+            if (display.window() && machine->clocks() >= drawAt) {
+                drawAt = machine->clocks() + NewtonRunt::cpuHz / 30;
+                readPixels();
+                const auto held = penDown ? deviceControlAt(display.controls(), width, height, penX, penY) : keyInvalid;
+                display.draw(frame.data(), deviceKeyBit(held));
+            }
+        }
+        if (machine->stopped()) {
+            const auto access = machine->stopAccess();
+            cerr << "Unmodelled MessagePad bus " << (access.write ? "write" : "read")
+                 << " at 0x" << std::hex << access.address << " (PC 0x" << access.pc << ')' << std::dec << endl;
+            return false;
+        }
+        for (const auto& result : replay.SnapshotResults()) {
+            if (result == "failed") {
+                cerr << "could not save a MessagePad replay snapshot" << endl;
+                return false;
+            }
+        }
+        if (options.newtonDockAction && (!dockResult || !dockResult->ok)) {
+            if (!dockResult) cerr << "Newton Dock did not complete before exit." << endl;
+            return false;
+        }
+        if (closedByLauncher && options.saveOnDisconnect && !save(*options.saveOnDisconnect)) {
+            cerr << why << endl;
+            return false;
+        }
+        if (options.newtonSave && !save(*options.newtonSave)) {
+            cerr << why << endl;
+            return false;
+        }
+        if (options.newtonCardExport) {
+            const auto& image = machine->pcCard().image();
+            if (image.empty() || !frondSession::writeAtomicFrond(*options.newtonCardExport, image.data(), image.size())) {
+                cerr << "Could not export the MessagePad card." << endl;
+                return false;
+            }
+        }
+        return !options.framebufferOutput || capture(options.framebufferOutput->c_str());
+    }
+
     bool run(const Options& requested) {
         frondNative::managedMicrodriveFolder().clear();
         frondNative::microdriveGeneration().clear();
@@ -1312,8 +2747,10 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         // printer: Frond Printer on the serial port, on boards whose port gives guest time (HostUartPort::ModemSide).
         const bool wprtPrinter = options.serial && *options.serial == "plp-printer";
         const bool serialPrinter = options.serial && (*options.serial == "printer" || wprtPrinter);
-        if (options.serial && !serialModem && !serialPrinter && !HostSerial::Parse(*options.serial, serialConfig)) {
-            cerr << "--serial must be off, pty, tcp:PORT (PORT 0..65535), unix:PATH, sync, modem, printer or plp-printer" << endl;
+        const bool localTalkRoute = isLocalTalkRoute(options.serial);
+        if (options.serial && !serialModem && !serialPrinter && !localTalkRoute &&
+            !HostSerial::Parse(*options.serial, serialConfig, true)) {
+            cerr << "--serial must be off, pty, tcp:PORT (PORT 0..65535), unix:PATH, host:PATH, sync, modem, printer or plp-printer" << endl;
             return false;
         }
         HostSerial::Config infraredConfig;
@@ -1412,9 +2849,27 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         DeviceType5 sessionDevice = DeviceType5::deviceTypeInvalid;
         string sessionFolder;
         std::optional<clieHheFirmware::RomImage> clieRom;
+        std::vector<uint8_t> newtonRom, newtonState;
+        bool newtonOtherFirmware = false;
         if (!readSession(options, nor, nand, memory, savestate, ramSize, romInfo, displayMode,
-                         requestedDevice, sessionDevice, embeddedCard, sessionFolder, clieRom))
+                         requestedDevice, sessionDevice, embeddedCard, sessionFolder, clieRom, newtonRom,
+                         newtonState, newtonOtherFirmware))
             return false;
+        if (!newtonRom.empty()) {
+            if (newtonImage::RunsVoyager(sessionDevice))
+                return runVoyager(sessionDevice, std::move(newtonRom), newtonState, options, speed, newtonOtherFirmware);
+            return runNewton(sessionDevice, std::move(newtonRom), newtonState, options, speed, ramSize, newtonOtherFirmware);
+        }
+        if (serialConfig.kind == HostSerial::Kind::hostTty || localTalkRoute) {
+            cerr << "--serial " << *options.serial << " currently requires an Original MessagePad" << endl;
+            return false;
+        }
+        if (options.newtonSave || options.newtonReset || options.newtonDockAction || options.newtonDockFile ||
+            options.newtonDockPackage || options.newtonCard || options.newtonCardExport || options.newtonCardSlot ||
+            options.newtonCardProtected || options.newtonCardEject || options.newtonCardReinsert || options.newtonBackupBattery) {
+            cerr << "Newton options require an Original MessagePad" << endl;
+            return false;
+        }
         const string sessionPath = sessionFolder.empty() ? string() : string(options.norOrSession);
         const DeviceType5 deviceType = sessionDevice != DeviceType5::deviceTypeInvalid
             ? sessionDevice : requestedDevice != deviceTypeInvalid ? requestedDevice
@@ -4188,6 +5643,29 @@ int main(int argc, char** argv) {
         .help("use the low-latency audio queue limits without the preview, on any device")
         .default_value(false).implicit_value(true);
 
+    program.add_argument("--newton-dock-action")
+        .help("Run one Newton Dock action: install, applications, remove, backup, restore, notes, names, dates or sync");
+    program.add_argument("--newton-dock-file")
+        .help("Input or output path for the Newton Dock action");
+    program.add_argument("--newton-dock-package")
+        .help("Installed package name for a Newton 2.x Dock removal");
+    program.add_argument("--newton-card")
+        .help("insert a Newton card: sram:PATH, flash:PATH, flash5v:PATH (eMate) or modem");
+    program.add_argument("--newton-card-slot").scan<'u', unsigned>()
+        .help("Select the Newton card slot for insert, eject, reinsert or export (default 1)");
+    program.add_argument("--newton-card-export").help("Save the MessagePad card to a raw image");
+    program.add_argument("--newton-card-protected").help("Write protect the inserted MessagePad card")
+        .default_value(false).implicit_value(true);
+    program.add_argument("--newton-card-eject").help("Eject the MessagePad card saved in the session")
+        .default_value(false).implicit_value(true);
+    program.add_argument("--newton-card-reinsert").help("Reinsert the previously ejected card saved in the session")
+        .default_value(false).implicit_value(true);
+    program.add_argument("--newton-backup-battery").scan<'u', unsigned>()
+        .help("Set the MessagePad backup battery level (0–100, full by default)");
+    program.add_argument("--newton-save")
+        .help("save the Original MessagePad as a .frond session when the run ends");
+    program.add_argument("--newton-reset")
+        .help("reset the Original MessagePad at startup (soft, or hard to erase)");
     program.add_argument("--input-replay")
         .help("replay timestamped pen/key events and snapshots from a text file");
 
@@ -4199,7 +5677,7 @@ int main(int argc, char** argv) {
     program.add_argument("--pc-card").help("Raw ATA image for the Series 7 PC Card slot").metavar("<disk image>");
 
     program.add_argument("--ram-size")
-        .help("RAM size in MB (16 or 32)")
+        .help("Memory size in MiB (1 or 2 for MessagePad 120)")
         .metavar("<size>")
         .scan<'u', unsigned int>();
     ;
@@ -4352,6 +5830,7 @@ int main(int argc, char** argv) {
         .action([](const string& value) {
             if (value == "640x320") return DisplayMode::mode_640x320;
             if (value == "640x480") return DisplayMode::mode_640x480;
+            if (value == "336x240") return DisplayMode::mode_336x240;
             if (value == "160x160") return DisplayMode::mode_160x160;
             if (value == "160x220") return DisplayMode::mode_160x220;
             if (value == "240x240") return DisplayMode::mode_240x240;
@@ -4403,8 +5882,9 @@ int main(int argc, char** argv) {
         .help("connect the serial port to a host PTY (pty), a TCP listener on 127.0.0.1 "
               "(tcp:PORT), a Unix socket (unix:PATH, in a 0700 folder you own), one client at a time, or the "
               "built-in sync manager (sync), the Hayes modem (modem), or a printer on a Psion "
-              "(printer for raw serial, plp-printer for Printer via PC). Default off")
-        .metavar("<off|pty|tcp:PORT|unix:PATH|sync|modem|printer|plp-printer>");
+              "(printer for raw serial, plp-printer for Printer via PC). "
+              "The Original MessagePad also accepts a POSIX tty (host:PATH) or LocalTalk over UDP (localtalk[:IPv4]). Default off")
+        .metavar("<off|pty|tcp:PORT|unix:PATH|host:PATH|localtalk[:IPv4]|sync|modem|printer|plp-printer>");
 
     program.add_argument("--ipaq-uart")
         .help("select an internal iPAQ 210 UART for a developer --serial endpoint")
@@ -4453,7 +5933,10 @@ int main(int argc, char** argv) {
         .implicit_value(true);
 
     program.add_argument("--irda")
-        .help("connect infrared SIR bytes to a host PTY, loopback TCP listener or Unix socket, phone for the core's mobile phone, printer for its IrDA printer or sync for a PC running the Sync Manager (IR HotSync); exclusive with keyboard; default off")
+        .help("connect infrared SIR bytes to a host PTY, loopback TCP listener or Unix socket, phone for the core's "
+              "mobile phone, printer for its IrDA printer or sync for a PC running the Sync Manager (IR HotSync); "
+              "exclusive with keyboard; default off. Original MessagePad routes Sharp ASK bytes to a PTY, local "
+              "TCP listener or Unix socket.")
         .metavar("<off|pty|tcp:PORT|unix:PATH|phone|printer|sync>");
 
     program.add_argument("--usb")
@@ -4566,6 +6049,18 @@ int main(int argc, char** argv) {
                        .runFor = program.present<unsigned int>("--run-for"),
                        .framebufferOutput = program.present("--framebuffer-output"),
                        .inputReplay = program.present("--input-replay"),
+                       .newtonSave = program.present("--newton-save"),
+                       .newtonReset = program.present("--newton-reset"),
+                       .newtonDockAction = program.present("--newton-dock-action"),
+                       .newtonDockFile = program.present("--newton-dock-file"),
+                       .newtonDockPackage = program.present("--newton-dock-package"),
+                       .newtonCard = program.present("--newton-card"),
+                       .newtonCardExport = program.present("--newton-card-export"),
+                       .newtonCardSlot = program.present<unsigned>("--newton-card-slot"),
+                       .newtonBackupBattery = program.present<unsigned>("--newton-backup-battery"),
+                       .newtonCardProtected = program.get<bool>("--newton-card-protected"),
+                       .newtonCardEject = program.get<bool>("--newton-card-eject"),
+                       .newtonCardReinsert = program.get<bool>("--newton-card-reinsert"),
                        .emulatedTime = program.get<bool>("--emulated-time"),
                        .desktopSocket = program.present("--desktop-socket"),
                        .testPalmWifi = program.get<bool>("--test-palm-wifi"),

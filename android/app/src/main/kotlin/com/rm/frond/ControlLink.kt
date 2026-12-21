@@ -104,13 +104,13 @@ class ControlLink(val path: File, private val onEvent: (String, String) -> Unit)
             if (finished) drain()
             synchronized(this) {
                 out.write("$id\t$command\t${encode(argument)}\n".toByteArray(Charsets.US_ASCII))
-                if (command in FILE_COMMANDS) {
+                if (fileCommand(command)) {
                     fileJobs.add(id)
                     if (cancelRequested?.invoke() == true) out.write(cancelLine(id))
                 }
                 out.flush()
             }
-            if (command in FILE_COMMANDS) {
+            if (fileCommand(command)) {
                 awaitReply(reply, TimeUnit.SECONDS.toNanos(timeoutSeconds), { lastProgressNanos })
             } else {
                 reply.get(timeoutSeconds, TimeUnit.SECONDS)
@@ -209,6 +209,7 @@ class ControlLink(val path: File, private val onEvent: (String, String) -> Unit)
         const val TAG = "Frond"
         val FILE_COMMANDS = setOf("sd-create", "sd-insert", "sd-export", "sd2-create", "sd2-insert", "sd2-export", "ms-create", "ms-insert", "ms-export",
             "psion-sync", "psion-backup", "psion-restore", "psion-put", "psion-get")
+        private fun fileCommand(command: String) = command in FILE_COMMANDS || command.startsWith("newton-dock-")
         fun cancelLine(id: String) = "0\tcancel-files\t${encode(id)}\n".toByteArray(Charsets.US_ASCII)
         val CLOSED = Reply(false, "closed", "The emulator stopped.")
 

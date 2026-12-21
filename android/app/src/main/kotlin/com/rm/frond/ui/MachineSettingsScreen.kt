@@ -51,6 +51,8 @@ import com.rm.frond.supportsNetworkHotSync
 import com.rm.frond.LinkStore
 import com.rm.frond.MachineRows
 import com.rm.frond.PsionProImages
+import com.rm.frond.Sessions
+import com.rm.frond.sessionFile
 import com.rm.frond.ZaurusCf
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -60,9 +62,17 @@ fun MachineSettingsScreen(model: HomeModel) {
     val context = LocalContext.current
     val editing = draft.sessionId != null
     var syncOpen by rememberSaveable { mutableStateOf(false) }
-    val syncId = draft.sessionId?.takeIf { SyncProtocol.forDevice(draft.device) != null }
+    val syncDevice by produceState(draft.device.copy(emateDiagnostics = editing && draft.device.id == "apple-emate300"),
+        draft.sessionId, draft.device) {
+        val id = draft.sessionId
+        value = if (id != null && draft.device.id == "apple-emate300") withContext(Dispatchers.IO) {
+            Firmware.runningDevice(draft.device, sessionFile(Sessions.machine(context, id)),
+                Firmware.primaryFirmware(context, draft.device))
+        } else draft.device
+    }
+    val syncId = draft.sessionId?.takeIf { SyncProtocol.forDevice(syncDevice) != null }
     if (syncOpen && syncId != null) SyncDeviceDialog(syncId, onClose = { syncOpen = false },
-        protocol = SyncProtocol.forDevice(draft.device), networkHotSync = draft.device.supportsNetworkHotSync(),
+        protocol = SyncProtocol.forDevice(syncDevice), networkHotSync = draft.device.supportsNetworkHotSync(),
         hasContacts = draft.device.psionContacts, machineTransport = draft.device.deviceEmulator)
     val form = rememberFirmwareForm(model)
     // Adding: the settings follow once the device is chosen or found from the firmware.
@@ -473,16 +483,20 @@ fun MachineSettingsScreen(model: HomeModel) {
                     draft.device.networkModes.isNotEmpty())
                     Header("Connections", Modifier.padding(top = 16.dp))
                 if (syncId != null) TextButton(onClick = { syncOpen = true }) { Text("Sync settings") }
+                else if (editing && syncDevice.emateDiagnostics) UnavailableRow("Sync settings", syncDevice.newtonDockReason)
                 if (draft.device.infrared) {
                     val choices = remember(draft.device, draft.settings.infrared, draft.settings.irSync) {
                         InfraredChoice.infraredChoices(draft.settings.infrared, LinkStore.choices(InfraredChoice.folder(context)), draft.device.irPhone,
                             sync = InfraredChoice.offerIrSync(draft.device, draft.settings), listenPort = com.rm.frond.IrRelay.defaultPort)
                     }
-                    val phoneGreyed = draft.device.irPhoneGreyed
+                    val greyed = buildMap {
+                        draft.device.irPhoneGreyed?.let { put(InfraredChoice.PHONE, it) }
+                        draft.device.infraredPrinterGreyed?.let { put(InfraredChoice.PRINTER, it) }
+                    }
                     val current = draft.settings.infrared.takeIf { value -> choices.any { it.first == value } &&
-                        !(value == InfraredChoice.PHONE && phoneGreyed != null) } ?: InfraredChoice.OFF
+                        value !in greyed } ?: InfraredChoice.OFF
                     Choice("Infrared beaming", current, choices.map { it.first }, { v -> choices.first { it.first == v }.second },
-                        { v -> phoneGreyed.takeIf { v == InfraredChoice.PHONE } }) {
+                        { v -> greyed[v] }) {
                         model.changeMachineSettings(draft.settings.copy(infrared = it))
                     }
                     MachineListenFields(current) { model.changeMachineSettings(draft.settings.copy(infrared = it)) }
@@ -503,14 +517,20 @@ fun MachineSettingsScreen(model: HomeModel) {
                         InfraredChoice.serialChoices(draft.settings.serial, LinkStore.choices(InfraredChoice.folder(context)),
                             draft.device.modem, SyncProtocol.serialHotSync(draft.device), ppp = draft.device.directPpp,
                             keyboard = draft.device.has(Device.SERIAL_KEYBOARD), listenPort = com.rm.frond.SerialRelay.defaultPort,
-                            plpPrinter = draft.device.epoc, printer = draft.device.serialPrinter)
+                            plpPrinter = draft.device.epoc, printer = draft.device.serialPrinter,
+                            localTalk = draft.device.has(Device.LOCAL_TALK))
                             .map { (choice, label) -> choice to SyncProtocol.serialChoiceLabel(draft.device, choice, label) }
                     }
                     val keyboardGreyed = draft.device.reasonFor(Device.SERIAL_KEYBOARD)
-                    val current = draft.settings.serial.takeIf { value -> choices.any { it.first == value } &&
-                        !(value == InfraredChoice.KEYBOARD && keyboardGreyed != null) } ?: InfraredChoice.OFF
+                    val localTalkGreyed = draft.device.localTalkReason
+                    val current = draft.settings.forDevice(draft.device).serial
+                        .takeIf { value -> choices.any { it.first == value } } ?: InfraredChoice.OFF
                     Choice("Serial port", current, choices.map { it.first }, { v -> choices.first { it.first == v }.second },
-                        { v -> keyboardGreyed.takeIf { v == InfraredChoice.KEYBOARD } }) {
+                        { v -> when (v) {
+                            InfraredChoice.KEYBOARD -> keyboardGreyed
+                            InfraredChoice.LOCAL_TALK -> localTalkGreyed
+                            else -> null
+                        } }) {
                         model.changeMachineSettings(draft.settings.copy(serial = it))
                     }
                     MachineListenFields(current) { model.changeMachineSettings(draft.settings.copy(serial = it)) }
@@ -524,6 +544,7 @@ fun MachineSettingsScreen(model: HomeModel) {
                 if (draft.device.clieHhe) {
                     draft.device.reasonFor(Device.INFRARED)?.let { UnavailableRow("Infrared beaming", it) }
                     draft.device.reasonFor(Device.SERIAL)?.let { UnavailableRow("Serial port", it) }
+                    draft.device.localTalkReason?.let { UnavailableRow("LocalTalk over UDP", it) }
                     draft.device.reasonFor(Device.USB)?.let { UnavailableRow("USB HotSync", it) }
                     draft.device.reasonFor(Device.BLUETOOTH)?.let { UnavailableRow("Bluetooth", it) }
                     UnavailableRow("USB Data Import", Device.HARDWARE_REASON)

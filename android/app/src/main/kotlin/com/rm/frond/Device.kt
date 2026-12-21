@@ -139,6 +139,8 @@ data class Device internal constructor(
     // A row is hidden without the part, greyed with HARDWARE_REASON when it's present but not supported.
     val hardwarePresent: Set<String> = emptySet(),
     val hardwareSupported: Set<String> = emptySet(),
+    val emateDiagnostics: Boolean = false,
+    val newtonCardSlots: List<Set<String>> = emptyList(),
 ) {
     fun has(part: String) = part in hardwarePresent
     fun runs(part: String) = part in hardwareSupported
@@ -154,8 +156,8 @@ data class Device internal constructor(
     // Windows CE installs through the SD card.
     val installsToCard: Boolean get() = rx1950 || h4350 || ipaq210
     // The core refuses rotate on the Revo; the 68k Palms have no rotate either.
-    val rotates: Boolean get() = !runs68k && !epoc && !sibo
-    val hardResetWorks: Boolean get() = palmOs || installsToCard || epoc || sibo || hp360lx || deviceEmulator || aximX51v || maemo
+    val rotates: Boolean get() = !runs68k && !epoc && !sibo && os != "newton-os"
+    val hardResetWorks: Boolean get() = palmOs || installsToCard || epoc || sibo || hp360lx || deviceEmulator || aximX51v || maemo || os == "newton-os"
     // Windows CE links to the infrared phone but its infrared dial-up isn't checked there: the choice is greyed with this.
     val irPhoneGreyed: String? get() = if (irPhone && (hp360lx || aximX51v || h4350 || rx1950)) HARDWARE_REASON else null
     val irPhoneUsable: Boolean get() = irPhone && irPhoneGreyed == null
@@ -163,6 +165,31 @@ data class Device internal constructor(
     val usbNetwork: Boolean get() = !palmOs && !zaurus && !epoc && !sibo
     // EPOC Release 5: its own keyboard and C: over the PLP link.
     val sibo: Boolean get() = cohort == "sibo-rom"
+    val infraredPrinter: Boolean get() = infrared && infraredPrinterGreyed == null
+    val infraredPrinterGreyed: String? get() =
+        if (os == "newton-os" && id != "apple-emate300") "Infrared printing is unavailable on this Newton." else null
+    fun newtonCardReason(slot: Int, media: String): String? = when {
+        emateDiagnostics -> "PC Cards are unavailable in eMate factory diagnostics."
+        media in newtonCardSlots.getOrNull(slot - 1).orEmpty() -> null
+        else -> "This PC Card has not been verified for this slot."
+    }
+    val localTalkReason: String? get() =
+        if (has(LOCAL_TALK) && !runs(LOCAL_TALK)) "LocalTalk over UDP is unavailable on this Newton." else null
+    val newtonDock: Boolean get() = os == "newton-os" && serialPort && !emateDiagnostics
+    val newtonDockReason: String get() =
+        if (emateDiagnostics) "Newton Dock is unavailable in eMate factory diagnostics."
+        else "Serial Dock is unavailable on this Newton."
+    fun newtonGuestReason(action: String): String? = when {
+        emateDiagnostics -> newtonDockReason
+        action == "launch" -> "Open the package in Extras on the Newton."
+        action == "remove" -> when (id) {
+            "newton-mp130", "apple-emate300", "newton-mp2000", "newton-mp2100" ->
+                "Remove the package in Extras on the Newton."
+            else -> "Remove the package in Preferences → Memory on the Newton."
+        }
+        !newtonDock -> newtonDockReason
+        else -> null
+    }
     val threeLinkRom: Boolean get() = asic1Sibo || id == "psion-3a" || id == "acorn-pocket-book-2"
     val threeFax: Boolean get() = id == "psion-3a"
     val acornSpell: Boolean get() = id == "acorn-pocket-book"
@@ -209,7 +236,7 @@ data class Device internal constructor(
     val networkWifiOnly: Boolean get() = wifiOnlyNetwork || (palmWifiCard && !network)
     private val zire31: Boolean get() = id == "palm-zire-31"
     val headphonesSupported: Boolean get() = pxaPalm || zaurus || zire31 || treo650 || h4350 || ipaq210 ||
-        ((clieHhe || aximX51v || maemo) && runs(HEADPHONES))
+        ((clieHhe || aximX51v || maemo || id == "apple-emate300") && runs(HEADPHONES))
     val sdWriteProtection: Boolean get() = pxaPalm || zaurus || zodiac || zire31 || treo650 || h4350 || ipaq210 || tungstenSlider || aximX51v || maemo
     // A 68k device's slots take linked card files through frond-68k's sd-, sd2- and ms- commands (SdCard, Cards).
     val linkedCards: Boolean get() = runs68k && storageSlots.isNotEmpty()
@@ -254,6 +281,7 @@ data class Device internal constructor(
     val clieHhe: Boolean get() = cohort == "clie-hhe"
     val hasSecondaryNand: Boolean get() = hasNand && !singleNand && !treo650 && !ipaq210 && !clieHhe
     val firmwareLabel: String get() = when {
+        os == "newton-os" -> "Newton ROM or MAME ZIP"
         clieHhe -> "Split ROM ZIP"
         ipaq210 -> "Firmware image (HPImage.bin)"
         aximX51v -> "Firmware image (.nb0 or ZIP)"
@@ -311,7 +339,7 @@ data class Device internal constructor(
     val defaultEngine: Engine get() =
         if (coreDefaultsFast || zodiac || rx1950 || id in setOf("palm-tx", "palm-zire-72", "palm-e2", "palm-e2-franken", "sony-clie-tg50")) Engine.FAST else Engine.EXACT
     // A 68k device has no JIT to pick and the HP 360LX always runs Exact.
-    val engineChoice: Boolean get() = !runs68k && !hp360lx
+    val engineChoice: Boolean get() = !runs68k && !hp360lx && os != "newton-os"
     // These cores need an explicit Exact override.
     val coreDefaultsFast: Boolean get() = zaurus || epoc || zire31 || nandBoot || h4350 || deviceEmulator || ipaq210 || treo650 || tungstenSlider || clieHhe || aximX51v || nokiaN8x0
     val buttons: List<String> get() = buttonsText.split('|')
@@ -329,6 +357,7 @@ data class Device internal constructor(
         const val NETWORK = "network"
         const val INFRARED_KEYBOARD = "infrared-keyboard"
         const val SERIAL = "serial"
+        const val LOCAL_TALK = "localtalk"
         const val USB = "usb"
         const val INFRARED = "infrared"
         const val BLUETOOTH = "bluetooth"

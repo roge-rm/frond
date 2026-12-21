@@ -204,18 +204,20 @@ class RunningModel(
     // Cancel runs cancel.
     @Volatile private var linkCancel: (() -> Unit)? = null
 
-    fun beginLinkJob(label: String, cancel: () -> Unit): Boolean {
+    fun beginLinkJob(label: String, newtonDock: Boolean = false, cancel: () -> Unit): Boolean {
         if (busy != null) return false
         busy = label
         progress = null
         canCancelFiles = true
         cancellingFiles = false
         linkCancel = cancel
+        newtonDockBusy = newtonDock
         return true
     }
 
     fun endLinkJob() {
         linkCancel = null
+        newtonDockBusy = false
         busy = null
         canCancelFiles = false
         cancellingFiles = false
@@ -728,6 +730,94 @@ class RunningModel(
         } catch (_: SecurityException) {
             error
         }
+    }
+
+    data class NewtonCardState(val media: String, val inserted: Boolean, val locked: Boolean) {
+        val storage: Boolean get() = media in setOf("sram", "flash", "flash5v")
+        val name: String get() = when (media) {
+            "sram" -> "SRAM card"
+            "flash" -> "Linear flash card"
+            "flash5v" -> "5 V linear flash card"
+            "modem" -> "PC Card modem"
+            "ethernet" -> "Ethernet card"
+            else -> ""
+        }
+    }
+
+    var newtonCards by mutableStateOf<Map<Int, NewtonCardState>>(emptyMap())
+        private set
+
+    internal fun acceptNewtonCards(message: String) {
+        val updates = message.lineSequence().mapNotNull { line ->
+            val fields = line.split(' ')
+            val slot = fields.firstOrNull()?.toIntOrNull() ?: return@mapNotNull null
+            if (fields.size != 4 || slot !in 1..device.newtonCardSlots.size) return@mapNotNull null
+            slot to NewtonCardState(fields[1], fields[2] == "inserted", fields[3] == "locked")
+        }
+        newtonCards = newtonCards + updates
+    }
+
+    fun readNewtonCards() {
+        val channel = link ?: return
+        if (device.newtonCardSlots.isEmpty() || waiting()) return
+        activity.lifecycleScope.launch {
+            val reply = withContext(Dispatchers.IO) { channel.request("newton-card-state", timeoutSeconds = 10) }
+            if (reply.ok) acceptNewtonCards(reply.message)
+        }
+    }
+
+    private fun newtonCardRequest(channel: ControlLink, action: String, argument: String): String? {
+        val reply = channel.request("newton-card-$action", argument, timeoutSeconds = 30)
+        if (!reply.ok) return reply.message
+        activity.runOnUiThread { acceptNewtonCards(reply.message) }
+        return null
+    }
+
+    fun newtonCardAction(slot: Int, action: String, argument: String = "") =
+        device("Changing PC Card", "Couldn't change the PC Card", false) { channel ->
+            newtonCardRequest(channel, action, if (argument.isEmpty()) "$slot" else "$slot $argument")
+        }
+
+    fun insertNewtonCard(slot: Int, media: String, replace: Boolean, size: Int? = null) {
+        val mode = if (replace) "replace-unlocked" else "unlocked"
+        if (size == null) newtonCardAction(slot, "insert", "$media $mode")
+        else newtonCardAction(slot, "create", "$media $mode $size")
+    }
+
+    fun importNewtonCard(slot: Int, media: String, replace: Boolean, uri: Uri) =
+        device("Importing image", "Couldn't import the PC Card image", false) { channel ->
+            newtonCardImage("Couldn't read the image.") { image ->
+                val copied = activity.contentResolver.openInputStream(uri)?.use {
+                    BoundedCardImage.copy(it, image, 4L shl 20)
+                } == true
+                if (!copied) return@newtonCardImage "Choose a raw PC Card image up to 4 MiB."
+                val mode = if (replace) "replace-unlocked" else "unlocked"
+                newtonCardRequest(channel, "insert", "$slot $media $mode ${image.path}")
+            }
+        }
+
+    fun exportNewtonCard(slot: Int, uri: Uri) =
+        device("Exporting image", "Couldn't export the PC Card image", false) { channel ->
+            newtonCardImage("Couldn't write the image.") { image ->
+                newtonCardRequest(channel, "export", "$slot ${image.path}")?.let { return@newtonCardImage it }
+                val output = activity.contentResolver.openOutputStream(uri, "wt")
+                    ?: return@newtonCardImage "Couldn't open the chosen file."
+                output.use { out -> image.inputStream().use { it.copyTo(out) } }
+                null
+            }
+        }
+
+    private fun newtonCardImage(error: String, work: (File) -> String?): String? = try {
+        val image = File.createTempFile("newton-card-", ".img", activity.cacheDir)
+        try {
+            work(image)
+        } finally {
+            image.delete()
+        }
+    } catch (_: java.io.IOException) {
+        error
+    } catch (_: SecurityException) {
+        error
     }
 
     fun createCompactFlash(mib: Int) {
@@ -1297,7 +1387,7 @@ class RunningModel(
     else null
 
     // The infrared printer's jobs, on every device with infrared; polled while the infrared choice is Printer.
-    val irPrinter: PrintJobs? = if (device.infrared && link != null)
+    val irPrinter: PrintJobs? = if (device.infraredPrinter && link != null)
         PrintJobs(activity, device, link, "irprinter", "print-ir", "infrared printer", printNotices, { FrondActivity.running?.inBackground == true },
             { if (printer?.plugged == true || settings.serial == InfraredChoice.PLP_PRINTER || settings.serial == InfraredChoice.PRINTER) "infrared printer" else null }) { alert = "Infrared printer" to it }
             .also { it.startPolling { settings.infrared == InfraredChoice.PRINTER } }
@@ -1615,6 +1705,13 @@ class RunningModel(
 
     // The machine's serial setting, applied to the core and any external link.
     fun changeSerial(choice: String) {
+        if (choice == InfraredChoice.LOCAL_TALK) {
+            if (!device.runs(Device.LOCAL_TALK)) return
+            if (Links.needsPermission(activity.applicationContext)) {
+                FrondActivity.running?.askLocalNetwork { changeSerial(choice) }
+                return
+            }
+        }
         val attachedSync = serialSync
         device("Changing the serial port", "Couldn't change the serial port", false) { l ->
             val before = settings.serial
@@ -1624,10 +1721,11 @@ class RunningModel(
                 activity.runOnUiThread { settings = settings.copy(serial = choice) }
             }
             val printerChange = before in setOf(InfraredChoice.PLP_PRINTER, InfraredChoice.PRINTER) || choice in setOf(InfraredChoice.PLP_PRINTER, InfraredChoice.PRINTER)
-            if (!printerChange) remember()
+            val localTalkChange = before == InfraredChoice.LOCAL_TALK || choice == InfraredChoice.LOCAL_TALK
+            if (!printerChange && !localTalkChange) remember()
             val error = SerialLink.apply(activity.applicationContext, l, choice, name, device.label,
                 attachedSync = attachedSync, modemSync = sessionId != null && device.runs68k)
-            if (printerChange && error == null) remember()
+            if ((printerChange || localTalkChange) && error == null) remember()
             if (device.serialKeyboard) activity.runOnUiThread { FrondActivity.running?.readKeyboard() }
             error
         }
@@ -2383,9 +2481,61 @@ class RunningModel(
     var internal by mutableStateOf<InternalFiles?>(null)
         private set
 
+    var newtonDockBusy by mutableStateOf(false)
+        private set
+
+    fun newtonDock(action: String, uri: Uri? = null) {
+        val channel = link ?: return
+        if (device.newtonGuestReason(action) != null || waiting() ||
+            !beginLinkJob("Newton Dock", newtonDock = true) { channel.cancelFiles() }) return
+        note = "Tap Connect in Connection on the Newton."
+        activity.lifecycleScope.launch {
+            try {
+                val reply = withContext(Dispatchers.IO) {
+                    val staging = uri?.let { File.createTempFile("newton-dock-", ".tmp", activity.cacheDir) }
+                    try {
+                        if (uri != null && staging != null && (action == "install" || action == "restore")) {
+                            val source = activity.contentResolver.openInputStream(uri) ?: error("Couldn't open the file.")
+                            source.use { from ->
+                                staging.outputStream().use { to ->
+                                    val buffer = ByteArray(32768)
+                                    var total = 0
+                                    while (true) {
+                                        val count = from.read(buffer)
+                                        if (count < 0) break
+                                        total += count
+                                        if (total > 32 * 1024 * 1024) error("The file is too large.")
+                                        to.write(buffer, 0, count)
+                                    }
+                                }
+                            }
+                        }
+                        val result = channel.request("newton-dock-$action", staging?.absolutePath.orEmpty(), timeoutSeconds = 180,
+                            cancelRequested = { cancellingFiles })
+                        if (result.ok && uri != null && staging != null && action != "install" && action != "restore") {
+                            val output = activity.contentResolver.openOutputStream(uri, "wt") ?: error("Couldn't write the file.")
+                            output.use { to -> staging.inputStream().use { from -> from.copyTo(to) } }
+                        }
+                        result
+                    } finally {
+                        staging?.delete()
+                    }
+                }
+                if (!reply.ok) alert = "Newton Dock" to reply.message
+                else if (action == "applications") alert = "Installed packages" to reply.message.trim().ifEmpty { "No installed packages" }
+                else note = "Newton Dock complete."
+            } catch (problem: Exception) {
+                if (problem is kotlinx.coroutines.CancellationException) throw problem
+                alert = "Newton Dock" to (problem.message ?: "Couldn't read or write the file.")
+            } finally {
+                endLinkJob()
+            }
+        }
+    }
+
     // A Psion's C: drive over the serial PLP link: Files…, Install, Back up and Restore.
     val psion: PsionFiles? = if (device.epoc && device.serialPort && link != null) PsionFiles(activity, link, object : PsionFiles.Jobs {
-        override fun beginLinkJob(label: String, cancel: () -> Unit) = this@RunningModel.beginLinkJob(label, cancel)
+        override fun beginLinkJob(label: String, cancel: () -> Unit) = this@RunningModel.beginLinkJob(label, cancel = cancel)
         override fun relabelLinkJob(label: String) { if (linkCancel != null) busy = label }
         override fun endLinkJob() = this@RunningModel.endLinkJob()
     }) {} else null

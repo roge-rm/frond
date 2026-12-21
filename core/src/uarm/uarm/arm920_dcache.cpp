@@ -37,7 +37,7 @@ bool Arm920DataCache::reject(uint32_t pa, uint32_t size, bool write) {
 bool Arm920DataCache::supported(uint32_t pa, uint32_t size, bool write) {
     if (guard.active) return false;
     // The StrongARM memory controller supplies a burstable zero bank for cache replacement.
-    if (sa1100 && pa >= 0xe0000000 && uint64_t(pa) + size <= 0xe8000000) return true;
+    if (sa1100 && !sa110 && pa >= 0xe0000000 && uint64_t(pa) + size <= 0xe8000000) return true;
     // check's answer for a range in RAM, without the call.
     if (ramSupported) {
         const ArmMemRegion& ram = mem->regions[REGION_RAM];
@@ -155,9 +155,10 @@ Arm920DataResult Arm920DataCache::accessImpl(uint32_t va, uint64_t translation, 
     const uint32_t pa = MMU_TRANSLATE_RESULT_PA(translation);
     const bool cacheable = enabled && MMU_TRANSLATE_RESULT_CACHEABLE(translation);
     const bool bufferable = MMU_TRANSLATE_RESULT_BUFFERABLE(translation);
-    constexpr unsigned ways = arm926 ? 4 : 64;
-    const unsigned set = armCacheSet<arm926>(va);
-    const unsigned wayBase = armCacheWayBase<arm926>(set);
+    // SA-110 keeps two 32-way sets in each row of the shared cache storage.
+    const unsigned ways = arm926 ? 4 : sa110 ? 32 : 64;
+    const unsigned set = sa110 ? (va >> 5) & 15 : armCacheSet<arm926>(va);
+    const unsigned wayBase = sa110 ? (set & 8) * 4 : armCacheWayBase<arm926>(set);
     auto* segment = lines[set & 7] + wayBase;
     auto* tag = tags[set & 7] + wayBase;
     auto& last = recent[set];
@@ -168,20 +169,21 @@ Arm920DataResult Arm920DataCache::accessImpl(uint32_t va, uint64_t translation, 
         if constexpr (arm926) {
             if (cacheable) found = arm926FindTag(tag, base);
         } else {
-            found = last[0] & 63;
+            const unsigned wayMask = ways - 1;
+            found = last[0] & wayMask;
             if (tag[found] != base) {
                 uint8_t& h = hint[(va >> 5) & 2047];
-                if (isSa1100 && tag[h & 63] == base) {
-                    found = h & 63;
+                if (isSa1100 && tag[h & wayMask] == base) {
+                    found = h & wayMask;
                 } else {
                     found = 64;
                     for (unsigned r = 1; r < 4; ++r)
-                        if (tag[last[r] & 63] == base) { found = last[r] & 63; break; }
+                        if (tag[last[r] & wayMask] == base) { found = last[r] & wayMask; break; }
                     if (found == 64) {
-                        if (tag[h & 63] == base) found = h & 63;
+                        if (tag[h & wayMask] == base) found = h & wayMask;
                         else {
                             found = isSa1100 ? arm920FindTag<32>(tag, base) : arm920FindTag(tag, base);
-                            if (isSa1100 && found == 64) {
+                            if (isSa1100 && !sa110 && found == 64) {
                                 if (tag[32] == base) found = 32;
                                 else if (tag[33] == base) found = 33;
                             }
@@ -191,11 +193,11 @@ Arm920DataResult Arm920DataCache::accessImpl(uint32_t va, uint64_t translation, 
                 }
             }
         }
-        if (found != ways) {
+        if (found < ways) {
             hit = &segment[found];
             if constexpr (arm926) last[0] = uint8_t(found);
             else {
-                if (isSa1100 && found >= 32) saMiniVictim[(va >> 5) & 7] = (found & 1) ^ 1;
+                if (isSa1100 && !sa110 && found >= 32) saMiniVictim[(va >> 5) & 7] = (found & 1) ^ 1;
                 remember(last, uint8_t(found));
             }
         }
@@ -270,7 +272,7 @@ Arm920DataResult Arm920DataCache::accessImpl(uint32_t va, uint64_t translation, 
             return Arm920DataResult::ok;
         }
         uint32_t nextRandom = random * 1664525u + 1013904223u;
-        const unsigned index = isSa1100 ? (bufferable ? victim[set] & 31 : 32 + saMiniVictim[set & 7])
+        const unsigned index = isSa1100 ? (sa110 || bufferable ? victim[set] & 31 : 32 + saMiniVictim[set & 7])
                                       : (roundRobin ? victim[set] : nextRandom >> 24) & (ways - 1);
         auto& line = segment[index];
         if (!clean(line)) return Arm920DataResult::unsupported;
@@ -308,7 +310,7 @@ Arm920DataResult Arm920DataCache::accessImpl(uint32_t va, uint64_t translation, 
             hint[(va >> 5) & 2047] = uint8_t(index);
         }
         if (isSa1100) {
-            if (bufferable) ++victim[set]; else saMiniVictim[set & 7] ^= 1;
+            if (sa110 || bufferable) ++victim[set]; else saMiniVictim[set & 7] ^= 1;
             cpuSa1100BusCharge(cpu, Sa1100Bus::fill);
         } else if (roundRobin) ++victim[set]; else random = nextRandom;
         hit = &line;

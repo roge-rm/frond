@@ -26,6 +26,7 @@
 #include "sibo_firmware.h"
 #include "storage/Container.h"
 #include "x51v_image.h"
+#include "newton_image.h"
 
 namespace frondFirmware {
 // The devices the desktop starts. Settings and the core get the device's fixed name from
@@ -313,7 +314,7 @@ inline bool psionLink(Device device) { return deviceTypeIsPsionEpoc5(int(device)
 // Frond Printer on the serial port: the Psions and the HP 360LX's COM1.
 inline bool serialPrinter(Device device) { return psionLink(device) || ((isSibo(device) || isHp360lx(device)) && capabilities(device).serial); }
 inline bool headphonesSupported(Device device) {
-    return isH4350(device) || isIpaq210(device) || isZaurus(device) || isClieHhe(device) || isMaemo(device) ||
+    return int(device) == deviceTypeEmate300 || isH4350(device) || isIpaq210(device) || isZaurus(device) || isClieHhe(device) || isMaemo(device) ||
            int(device) == deviceTypeAximX51v || deviceProfileHasPalmBoardInputs5(int(device));
 }
 // Windows CE hard reset clears RAM or starts the stock clean boot.
@@ -331,7 +332,7 @@ inline bool coreDefaultsFast(Device device) {
            deviceTypeIsPsion5mxFamily5(int(device)) || int(device) == deviceTypeTreo650 || isMde(device) || isH4350(device) || isIpaq210(device) || device == aximX51vDevice || isTungstenSlider(device) || isClieHhe(device) || isNokiaN8x0(device);
 }
 // A 68k device has no JIT to pick and the HP 360LX always runs Exact.
-inline bool engineChoice(Device device) { return !runs68k(device) && !isHp360lx(device); }
+inline bool engineChoice(Device device) { return !runs68k(device) && !isHp360lx(device) && !deviceTypeIsNewton5(int(device)); }
 
 // These devices start on the Fast engine, as they can fall behind Original speed on Exact.
 inline bool fastByDefault(Device device) {
@@ -630,9 +631,17 @@ inline bool siboLayout(Device device, QFile& rom) {
     return sibo::romLayout(DeviceType5(int(device)), reinterpret_cast<const uint8_t*>(data.constData()), size_t(data.size()));
 }
 
+inline newtonImage::Result detectNewton(QFile& rom) {
+    if (rom.size() < 4 || rom.size() > qint64(newtonImage::maxInputBytes) || !rom.seek(0)) return {};
+    auto bytes = rom.readAll();
+    return newtonImage::Inspect(reinterpret_cast<uint8_t*>(bytes.data()), size_t(bytes.size()));
+}
+
 inline Device detectDevice(const QString& norPath) {
     QFile nor(norPath);
     if (!QFileInfo(norPath).isFile() || !nor.open(QIODevice::ReadOnly)) return Device::automatic;
+    if (const auto newton = detectNewton(nor); newton.bootable(true))
+        return static_cast<Device>(newton.device);
     if (nokiaN900Nand(nor)) return static_cast<Device>(deviceTypeNokiaN900);
     if (const auto n8x0 = nokiaN8x0Nand(nor); n8x0 != Device::automatic) return n8x0;
     if (nokia770Nand(nor)) return nokia770Device;
@@ -695,6 +704,16 @@ inline QString validateFiles(Device chosen, const QString& norPicked, const QStr
                  : nandBootDevice(chosen) ? QStringLiteral("Choose a readable Palm Z22 NAND image.")
                  : isIpaq210(chosen) ? QStringLiteral("Choose HPImage.bin for the HP iPAQ 210.")
                                       : QStringLiteral("Choose a readable firmware file.");
+    const auto newton = detectNewton(nor);
+    if (newton.bootable(anyFirmware || (unsupported && unsupported->allowed))) {
+        if (chosen != Device::automatic && int(chosen) != newton.device)
+            return QStringLiteral("This Newton firmware is for a different model.");
+        if (newton.otherFirmware() && unsupported) unsupported->tolerate();
+        if (resolved) *resolved = static_cast<Device>(newton.device);
+        return {};
+    }
+    if (newton.status != newtonImage::Status::unrelated || deviceTypeIsNewton5(int(chosen)))
+        return QString::fromUtf8(newtonImage::Error(newton.status));
     const auto axim = aximX51vImage(nor);
     if (chosen == aximX51vDevice || axim == x51vImage::Status::accepted ||
         axim == x51vImage::Status::otherFirmware || axim == x51vImage::Status::updater) {

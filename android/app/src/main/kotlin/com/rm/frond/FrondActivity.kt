@@ -310,6 +310,8 @@ open class FrondActivity : SDLActivity() {
             if (name == "serial") SerialLink.acceptNativeState(state)
             if (name == "infrared") IrLink.acceptNativeState(state)
             if (name == "psion-keyboard") psionKeyboardLayout = state
+            if (name == "newton-card") runOnUiThread { menuModel?.acceptNewtonCards(state) }
+            if (name == "treo-lid" && state in listOf("open", "closed")) onTreoLid(state == "open")
             if (name == "microphone") {
                 Log.i(TAG, "microphone: $state")
                 // The core turns capture off and on by itself too, around a TG50 sleep.
@@ -378,7 +380,7 @@ open class FrondActivity : SDLActivity() {
             link.whenConnected { Thread { checkIrSync() }.apply { isDaemon = true }.start() }
         // Infrared, serial and Bluetooth over a connection are set from the machine's settings at every start.
         val infraredPhone = machineSettings.infrared == InfraredChoice.PHONE && launchDevice().irPhoneUsable
-        val infraredPrinter = machineSettings.infrared == InfraredChoice.PRINTER && launchDevice().infrared
+        val infraredPrinter = machineSettings.infrared == InfraredChoice.PRINTER && launchDevice().infraredPrinter
         val infraredSync = machineSettings.infrared == InfraredChoice.SYNC_MANAGER && launchDevice().infrared &&
             SyncProtocol.forDevice(launchDevice()) == SyncProtocol.HOT_SYNC
         val infraredListen = InfraredChoice.listen(machineSettings.infrared) != null && launchDevice().infrared
@@ -392,6 +394,18 @@ open class FrondActivity : SDLActivity() {
         val serialListen = InfraredChoice.listen(machineSettings.serial) != null && launchDevice().serialPort
         val serialPrinter = (machineSettings.serial == InfraredChoice.PLP_PRINTER && launchDevice().epoc && launchDevice().serialPort) ||
             (machineSettings.serial == InfraredChoice.PRINTER && launchDevice().serialPrinter)
+        if (machineSettings.serial == InfraredChoice.LOCAL_TALK && launchDevice().runs(Device.LOCAL_TALK)) {
+            askLocalNetwork {
+                if (!leaving) link.whenConnected {
+                    Thread({
+                        val device = launchDevice()
+                        val name = Sessions.forPath(applicationContext, sessionPath)?.name ?: device.label
+                        SerialLink.apply(applicationContext, link, InfraredChoice.LOCAL_TALK, name, device.label)
+                            ?.let { Log.w(TAG, "serial: $it") }
+                    }, "FrondLocalTalk").apply { isDaemon = true }.start()
+                }
+            }
+        }
         val serialLink = serialWired || serialModem || serialPpp || serialSync || serialKeyboard || serialListen || serialPrinter
         val bluetoothLink = machineSettings.bluetooth != BluetoothChoice.OFF && launchDevice().bluetooth
         if (infraredLink || serialLink || bluetoothLink) {
@@ -1624,10 +1638,12 @@ open class FrondActivity : SDLActivity() {
         val protocol = bar.syncProtocol?.takeIf { bar.syncButton } ?: return
         val machine = bar.syncMachine ?: return
         val scope = barOwner?.lifecycleScope ?: return
-        if (bar.syncStarting || bar.syncRunning || menuModel?.busy != null || leaving) return
+        val model = menuModel
+        if (bar.syncStarting || bar.syncRunning || model?.busy != null || leaving) return
         bar.syncStarting = true
         var linkJob = false
         val networkHotSync = protocol == SyncProtocol.HOT_SYNC && (menuModel?.device ?: launchDevice()).supportsNetworkHotSync()
+        val dock = protocol == SyncProtocol.NEWTON
         scope.launch {
             try {
                 val reply = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -1640,23 +1656,26 @@ open class FrondActivity : SDLActivity() {
                         link.request(protocol.startCommand, connection, timeoutSeconds = 10)
                     } else if (protocol == SyncProtocol.ACTIVE_SYNC) {
                         link.request(protocol.startCommand, PartnershipQuestion.START_ARGUMENT, timeoutSeconds = 10)
-                    } else if (protocol == SyncProtocol.PSION) {
-                        // The reply comes when the sync is over; Cancel in the busy dialog stops it.
+                    } else if (protocol == SyncProtocol.PSION || dock) {
                         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                            bar.syncStatus = "Syncing Contacts"
-                            linkJob = menuModel?.beginLinkJob("Syncing Contacts") { link.cancelFiles() } == true
+                            val status = if (dock) "Tap Connect in Connection on the Newton." else "Syncing Contacts"
+                            bar.syncStatus = status
+                            linkJob = model?.beginLinkJob(status, newtonDock = dock) { link.cancelFiles() } == true
                         }
-                        link.request(protocol.startCommand, timeoutSeconds = 3600)
+                        if (model == null || linkJob)
+                            link.request(protocol.startCommand, timeoutSeconds = 3600,
+                                cancelRequested = { model?.cancellingFiles == true })
+                        else ControlLink.Reply(false, "busy", "Finish the current job first.")
                     } else link.request(protocol.startCommand, timeoutSeconds = 10)
                 }
                 if (reply == null) bar.syncAssignment = true
-                else if (protocol == SyncProtocol.PSION) {
+                else if (protocol == SyncProtocol.PSION || dock) {
                     bar.syncStatus = null
                     // No answer yet isn't a failure: the core may still finish, and its sync state says how it went.
                     menuModel?.note = when {
                         reply.ok -> "Sync complete. ${reply.message}"
                         reply.code == "timeout" -> "The sync is still running. Its result shows when it ends."
-                        reply.code == "cancelled" -> "Sync cancelled. The Psion and the profile are as they were."
+                        reply.code == "cancelled" -> "Sync cancelled."
                         else -> "Sync failed. ${reply.message}"
                     }
                     bar.syncRefresh++
@@ -1670,7 +1689,8 @@ open class FrondActivity : SDLActivity() {
             } catch (e: Exception) {
                 menuModel?.note = e.message ?: "Couldn't start ${protocol.label}."
             } finally {
-                if (linkJob) menuModel?.endLinkJob()
+                if (linkJob) model?.endLinkJob()
+                if (dock) bar.syncStatus = null
                 bar.syncStarting = false
             }
         }
@@ -1721,15 +1741,33 @@ open class FrondActivity : SDLActivity() {
     }
 
     // Android 17 asks before Frond reaches the local network; Connections need it.
-    fun askLocalNetwork() {
+    private var localNetworkPermissionPending = false
+    private var localNetworkAction: (() -> Unit)? = null
+
+    fun askLocalNetwork(onAllowed: (() -> Unit)? = null) {
         runOnUiThread {
-            if (Links.needsPermission(this)) requestPermissions(arrayOf(Links.LOCAL_NETWORK), REQUEST_LOCAL_NETWORK)
+            if (!Links.needsPermission(this)) {
+                onAllowed?.invoke()
+                return@runOnUiThread
+            }
+            if (onAllowed != null) localNetworkAction = onAllowed
+            if (!localNetworkPermissionPending) {
+                localNetworkPermissionPending = true
+                requestPermissions(arrayOf(Links.LOCAL_NETWORK), REQUEST_LOCAL_NETWORK)
+            }
         }
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (barResults?.dispatchPermissions(requestCode, permissions, grantResults) == true) return
+        if (requestCode == REQUEST_LOCAL_NETWORK) {
+            localNetworkPermissionPending = false
+            val action = localNetworkAction
+            localNetworkAction = null
+            if (!leaving && !Links.needsPermission(this)) action?.invoke()
+            return
+        }
         if (requestCode == REQUEST_CAMERA) {
             if (pendingCameraPermission != null) {
                 cameraPermissionGranted = grantResults.firstOrNull() == android.content.pm.PackageManager.PERMISSION_GRANTED

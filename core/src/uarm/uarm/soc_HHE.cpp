@@ -15,7 +15,7 @@
 #include "RAM.h"
 #include "audio_queue.h"
 #include "h4350_doc.h"
-#include "hhe_des.h"
+#include "Des.h"
 #include "hhe_dsp_capture.h"
 #include "hhe_dsp_aac.h"
 #include "hhe_ifx_radio.h"
@@ -2677,9 +2677,9 @@ bool HheSoc::desRegisters(uint32_t offset, bool write, uint32_t& value) {
             const bool encrypt = value & 1;
             const bool chained = value & 0x10;
             if (encrypt) {
-                store(output, hheDes::block(data ^ (chained ? load(output) : 0), load(key), true));
+                store(output, frondDes::block(data ^ (chained ? load(output) : 0), load(key), true));
             } else {
-                store(output, hheDes::block(data, load(key), false) ^ (chained ? load(iv) : 0));
+                store(output, frondDes::block(data, load(key), false) ^ (chained ? load(iv) : 0));
                 if (chained) store(iv, data);
             }
             return true;

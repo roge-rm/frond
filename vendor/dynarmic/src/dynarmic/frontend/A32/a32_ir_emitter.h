@@ -28,8 +28,10 @@ enum class Reg;
  */
 class IREmitter : public IR::IREmitter {
 public:
-    IREmitter(IR::Block& block, LocationDescriptor descriptor, ArchVersion arch_version)
-            : IR::IREmitter(block), current_location(descriptor), arch_version(arch_version) {}
+    IREmitter(IR::Block& block, LocationDescriptor descriptor, ArchVersion arch_version,
+              bool be32_word_invariant = false)
+            : IR::IREmitter(block), current_location(descriptor), arch_version(arch_version),
+              be32_word_invariant(be32_word_invariant) {}
 
     LocationDescriptor current_location;
 
@@ -125,6 +127,9 @@ public:
 
 private:
     enum ArchVersion arch_version;
+    bool be32_word_invariant;
+    IR::U32 DataAddress(const IR::U32& vaddr, u32 lane_mask);
+    bool ReverseDataBytes() const;
     IR::U64 ImmCurrentLocationDescriptor();
 };
 

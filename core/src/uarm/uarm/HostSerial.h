@@ -17,11 +17,11 @@ struct PxaUart;
 // is idle.
 class HostSerial {
    public:
-    enum class Kind { off, pty, tcp, unixSocket, syncManager };
+    enum class Kind { off, pty, tcp, unixSocket, syncManager, hostTty };
     struct Config {
         Kind kind{Kind::off};
         uint16_t port{0};  // TCP only; 0 picks a free port
-        std::string path;   // Unix socket only: absolute, in an existing 0700 folder you own
+        std::string path;   // Absolute Unix socket or host tty path.
     };
     struct Counters {
         uint64_t received{}, sent{}, rxDiscarded{}, txDropped{};
@@ -30,7 +30,7 @@ class HostSerial {
     // the receive queue is full; CTS drops while the send queue is half full.
     static constexpr size_t queueBytes = 4096;
 
-    static bool Parse(const std::string& text, Config& config);  // off, pty, tcp:PORT, unix:PATH, sync
+    static bool Parse(const std::string& text, Config& config, bool allowHostTty = false);
     static std::string Format(const Config& config);
 
     HostSerial();

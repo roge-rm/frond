@@ -33,6 +33,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -43,7 +44,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.rm.frond.Firmware
 import com.rm.frond.Session
+import com.rm.frond.Sessions
+import com.rm.frond.sessionFile
 import com.rm.frond.SyncFiles
 import com.rm.frond.SyncKind
 import com.rm.frond.SyncNative
@@ -133,9 +137,10 @@ internal fun SyncDeviceDialog(
     val context = LocalContext.current.applicationContext
     val key = SyncNative.deviceKey(machine)
     val psion = protocol == SyncProtocol.PSION
+    val newton = protocol == SyncProtocol.NEWTON
     val palm = protocol == SyncProtocol.HOT_SYNC
     val winmo = protocol == SyncProtocol.ACTIVE_SYNC
-    val deviceKind = if (palm) "palm" else if (psion) "psion" else "winmo"
+    val deviceKind = SyncProtocol.deviceKind(protocol)
     val scope = rememberCoroutineScope()
     val work = remember(scope) { SyncWork(scope) }
     var profiles by remember { mutableStateOf(emptyList<ProfileChoice>()) }
@@ -267,7 +272,7 @@ internal fun SyncDeviceDialog(
                     }
                 }
                 // A Psion syncs Agenda through Calendar and Tasks.
-                if ((palm || psion) && assigned != 0L && start == null) SyncKind.entries.filter { palm || it != SyncKind.MEMOS }.forEach { kind ->
+                if ((palm || psion || newton) && assigned != 0L && start == null) SyncKind.entries.filter { !psion || it != SyncKind.MEMOS }.forEach { kind ->
                     if (kind == SyncKind.CONTACTS && !hasContacts) {
                         Text("Contacts · ${com.rm.frond.Device.ABSENT_REASON}")
                         return@forEach
@@ -307,13 +312,16 @@ private enum class SyncSection(val label: String, val kind: SyncKind? = null) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun SyncManagerScreen(machines: List<Session>, refresh: Int = 0, protocol: SyncProtocol? = null, onClose: () -> Unit) {
+internal fun SyncManagerScreen(
+    machines: List<Session>, refresh: Int = 0, protocol: SyncProtocol? = null,
+    onSync: (() -> Unit)? = null, onClose: () -> Unit,
+) {
     // Opened for one device: only what applies to its kind. Without one, everything in the profile.
     val deviceKind = SyncProtocol.deviceKind(protocol)
     // Backups are HotSync's; a Psion has no install queue either.
     val sections = SyncSection.entries.filter {
-        (protocol != SyncProtocol.ACTIVE_SYNC && protocol != SyncProtocol.PSION || it != SyncSection.BACKUPS) &&
-            (protocol != SyncProtocol.PSION || it != SyncSection.INSTALLS)
+        (protocol !in listOf(SyncProtocol.ACTIVE_SYNC, SyncProtocol.PSION, SyncProtocol.NEWTON) || it != SyncSection.BACKUPS) &&
+            (protocol !in listOf(SyncProtocol.PSION, SyncProtocol.NEWTON) || it != SyncSection.INSTALLS)
     }
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
@@ -448,7 +456,19 @@ internal fun SyncManagerScreen(machines: List<Session>, refresh: Int = 0, protoc
     }
 
     val selected = profiles.firstOrNull { it.id == profileId }
-    val syncMachines = machines.filter { it.device?.let { device -> SyncProtocol.forDevice(device) } != null }
+    val diagnostics by produceState(emptySet<String>(), machines) {
+        value = withContext(Dispatchers.IO) {
+            machines.filter { it.device?.id == "apple-emate300" }.mapNotNull { machine ->
+                val device = checkNotNull(machine.device)
+                val resolved = Firmware.runningDevice(device, sessionFile(Sessions.machine(context, machine.id)),
+                    Firmware.primaryFirmware(context, device))
+                machine.id.takeIf { resolved.emateDiagnostics }
+            }.toSet()
+        }
+    }
+    val syncMachines = machines.filter {
+        it.id !in diagnostics && it.device?.let { device -> SyncProtocol.forDevice(device) } != null
+    }
     val assignedMachines = syncMachines.filter { assignments.optLong(SyncNative.deviceKey(it.id)) == profileId }
     val byKey = machines.associateBy { SyncNative.deviceKey(it.id) }
     fun machineName(key: String) = byKey[key]?.name ?: key.ifBlank { "Any device" }
@@ -475,6 +495,8 @@ internal fun SyncManagerScreen(machines: List<Session>, refresh: Int = 0, protoc
             androidx.compose.material3.IconButton(onClick = onClose) {
                 androidx.compose.material3.Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
             }
+        }, actions = {
+            if (onSync != null) TextButton(enabled = !work.busy, onClick = onSync) { Text("Sync") }
         })
     }) { padding ->
         LazyColumn(Modifier.padding(padding).fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {

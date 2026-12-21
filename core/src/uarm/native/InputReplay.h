@@ -10,6 +10,8 @@
 
 class SoC;
 class SdlRenderer;
+class NewtonMachine;
+class NewtonVoyagerMachine;
 
 class InputReplay {
    public:
@@ -17,7 +19,7 @@ class InputReplay {
     // revoKeys: the Revo, where the Palm key names other than power would land on keyboard matrix spots
     // and are refused; its keys go by number (revoKey).
     bool Load(const std::string& path, int width, int height, std::string& error, int left = 0, int top = 0,
-              bool revoKeys = false);
+              bool revoKeys = false, bool emateKeys = false);
     // With the SoC's pen reach: its panel where it has one (SoC::PenPanel), else width x height.
     bool Load(const std::string& path, const SoC* soc, int width, int height, std::string& error);
     void LoadKeyPress(KeyId key, KeyId modifier = keyInvalid);
@@ -31,6 +33,13 @@ class InputReplay {
     // key, where given, takes key presses first and returns false for those it leaves to the SoC.
     void Dispatch(uint64_t elapsedMs, SoC& soc, const std::function<bool(const char*, bool&)>& save,
                   const std::function<bool(KeyId, bool)>& key = {});
+    bool IsNewtonReplay() const;
+    void DispatchNewton(uint64_t elapsedMs, NewtonMachine& machine,
+                        const std::function<bool(const char*)>& save);
+    bool IsEmateReplay() const;
+    void DispatchEmate(uint64_t elapsedMs, NewtonVoyagerMachine& machine,
+                       const std::function<bool(const char*)>& save);
+    uint64_t NextEventMs() const { return next < events.size() ? events[next].at : UINT64_MAX; }
     uint64_t LastEventMs() const { return events.empty() ? 0 : events.back().at; }
     bool Finished() const { return next == events.size() && !paused; }
     // A pause event holds the main loop's guest time from the slice it lands in until Continue,
@@ -47,7 +56,7 @@ class InputReplay {
    private:
     void Reset();
     uint64_t id{0};
-    enum class Kind { penDown, penUp, keyDown, keyUp, keyboardDown, keyboardUp, keyboardAttach, gamepadAttach, snapshot, stick, pause };
+    enum class Kind { penDown, penUp, keyDown, keyUp, keyboardDown, keyboardUp, keyboardAttach, gamepadAttach, snapshot, stick, pause, lid, contrast };
     struct Event {
         uint64_t at;
         Kind kind;

@@ -417,6 +417,7 @@ object InfraredChoice {
 
     const val PRINTER = "printer"
     const val PLP_PRINTER = "plp-printer"
+    const val LOCAL_TALK = "localtalk"
 
     fun linkId(value: String): String? = value.removePrefix("link:").takeIf { value.startsWith("link:") && it.isNotEmpty() && it != "local" }
 
@@ -444,6 +445,7 @@ object InfraredChoice {
         SYNC_MANAGER -> SYNC_MANAGER
         KEYBOARD -> KEYBOARD
         PLP_PRINTER -> PLP_PRINTER
+        LOCAL_TALK -> LOCAL_TALK
         PRINTER -> PRINTER
         else -> normalise(value)
     }
@@ -460,8 +462,9 @@ object InfraredChoice {
     fun serialChoices(current: String, paired: List<Pair<String, String>>, modem: Boolean,
                       sync: Boolean = false, ppp: Boolean = false, keyboard: Boolean = false,
                       listenPort: Int? = null, plpPrinter: Boolean = false,
-                      printer: Boolean = false): List<Pair<String, String>> =
+                      printer: Boolean = false, localTalk: Boolean = false): List<Pair<String, String>> =
         choices(current, paired).toMutableList().also {
+            if (localTalk) it.add(1, LOCAL_TALK to "LocalTalk over UDP")
             if (plpPrinter) it.add(1, PLP_PRINTER to "Printer via PC")
             if (printer) it.add(1, PRINTER to "Printer")
             if (keyboard) it.add(1, KEYBOARD to "Palm Portable Keyboard")

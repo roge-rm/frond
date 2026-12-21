@@ -112,6 +112,11 @@ SOURCE_CXX =		 					\
 	uarm/sh7707_timers.cpp \
 	uarm/soc_Revo.cpp				\
 	uarm/windermere_machine.cpp			\
+	uarm/newton_machine.cpp \
+	uarm/newton_voyager.cpp \
+	uarm/newton_runt.cpp \
+	uarm/newton_scc85c30.cpp \
+	uarm/newton_lcd_a.cpp \
 	uarm/soc_SA11x0.cpp		\
 	uarm/sa11x0_lcd.cpp		\
 	uarm/netpad_ac97.cpp		\

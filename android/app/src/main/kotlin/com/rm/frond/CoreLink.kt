@@ -1,6 +1,7 @@
 package com.rm.frond
 
 import android.content.Context
+import android.net.wifi.WifiManager
 import android.system.Os
 import android.util.Log
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -34,6 +35,7 @@ open class CoreLink(
             choice == InfraredChoice.MODEM -> callText("Modem")
             choice == InfraredChoice.PPP -> if (native.startsWith("ppp ")) "Direct PPP: ${native.substringAfter(' ')}" else "Direct PPP"
             choice == InfraredChoice.SYNC_MANAGER -> "Sync Manager"
+            choice == InfraredChoice.LOCAL_TALK -> "LocalTalk over UDP"
             choice == InfraredChoice.KEYBOARD -> when (native.substringAfter(' ', "")) {
                 "ready" -> "Keyboard: ready"
                 "pulsing" -> "Keyboard: waking the driver"
@@ -78,6 +80,7 @@ open class CoreLink(
     private var connection: LinkConnection? = null
     private var paused = false
     private var attach: JSONObject? = null
+    private var localTalkMulticast: WifiManager.MulticastLock? = null
 
     fun socketPath(context: Context): String? = linkRunSocket(context, socketName)
 
@@ -87,7 +90,33 @@ open class CoreLink(
               attachedSync: Boolean = false, modemSync: Boolean = false): String? {
         synchronized(lock) {
             val before = state.value
+            if (choice == InfraredChoice.LOCAL_TALK && modeCommand == "serial-mode") {
+                if (Links.needsPermission(context)) return "Allow local network access to use LocalTalk over UDP."
+                if (before.choice == choice) return null
+                val multicast = try {
+                    context.getSystemService(WifiManager::class.java)?.createMulticastLock("frond-localtalk")
+                        ?.apply { setReferenceCounted(false); acquire() }
+                } catch (e: SecurityException) {
+                    return "Couldn't receive LocalTalk multicast traffic."
+                }
+                val reply = control.request(modeCommand, choice, timeoutSeconds = 30)
+                if (!reply.ok) {
+                    multicast?.release()
+                    return reply.message
+                }
+                relay?.stop()
+                detach()
+                localTalkMulticast = multicast
+                state.value = Status(choice, title = title, native = reply.message)
+                return null
+            }
             fun modeFailure(error: String): Status {
+                if (before.choice == InfraredChoice.LOCAL_TALK) {
+                    val serial = control.request("serial-state", timeoutSeconds = 5)
+                    if ((serial.ok && serial.message == InfraredChoice.LOCAL_TALK) ||
+                        control.request(modeCommand, InfraredChoice.LOCAL_TALK, timeoutSeconds = 5).ok) return before
+                    stopLocalTalkMulticast()
+                }
                 if (before.choice == InfraredChoice.PLP_PRINTER || before.choice == serialPrinter) {
                     val serial = control.request("serial-state", timeoutSeconds = 5)
                     if (serial.ok && serial.message.startsWith("${before.choice} ")) return before
@@ -120,6 +149,7 @@ open class CoreLink(
             if (listen != null && relay != null) {
                 detach()
                 val error = relay.set(context, control, listen)
+                if (error == null) stopLocalTalkMulticast()
                 state.value = if (error == null) Status(choice, title = title) else modeFailure(error)
                 return error
             }
@@ -128,6 +158,7 @@ open class CoreLink(
                 val reply = control.request(modeCommand, own, timeoutSeconds = 30)
                 if (!reply.ok && own == "modem" && modemSync)
                     control.request("modem-sync", "off", timeoutSeconds = 30)
+                if (reply.ok) stopLocalTalkMulticast()
                 state.value = if (reply.ok) Status(choice, title = title, native = reply.message)
                     else modeFailure(reply.message)
                 return if (reply.ok) null else reply.message
@@ -137,15 +168,17 @@ open class CoreLink(
                 detach()
                 val wasOn = attachedSync || wasListening || state.value.active || state.value.choice in
                     listOf(InfraredChoice.MODEM, InfraredChoice.PPP, InfraredChoice.PHONE, InfraredChoice.PRINTER, InfraredChoice.SYNC_MANAGER,
-                        InfraredChoice.KEYBOARD, InfraredChoice.PLP_PRINTER)
+                        InfraredChoice.KEYBOARD, InfraredChoice.PLP_PRINTER, InfraredChoice.LOCAL_TALK)
                 state.value = Status(choice, title = title)
                 if (wasOn) {
                     val reply = control.request(modeCommand, "off", timeoutSeconds = 30)
                     if (!reply.ok) {
-                        if (before.choice == InfraredChoice.PLP_PRINTER || before.choice == serialPrinter) state.value = modeFailure(reply.message)
+                        if (before.choice == InfraredChoice.PLP_PRINTER || before.choice == serialPrinter ||
+                            before.choice == InfraredChoice.LOCAL_TALK) state.value = modeFailure(reply.message)
                         return reply.message
                     }
                 }
+                stopLocalTalkMulticast()
                 return null
             }
             val path = socketPath(context)
@@ -156,6 +189,7 @@ open class CoreLink(
                 state.value = modeFailure(reply.message)
                 return reply.message
             }
+            stopLocalTalkMulticast()
             state.value = Status(choice, active = true, title = title)
             val op = JSONObject().put("op", "$key-attach").put("machine", machine).put("device", device)
                 .put("link", id).put("socket", path).put("paused", paused)
@@ -199,11 +233,17 @@ open class CoreLink(
         connection = null
     }
 
+    private fun stopLocalTalkMulticast() {
+        localTalkMulticast?.release()
+        localTalkMulticast = null
+    }
+
     // The emulator is ending: the link closes, the core goes with the process.
     fun stop() {
         synchronized(lock) {
             relay?.stop()
             detach()
+            stopLocalTalkMulticast()
             state.value = Status(title = title)
         }
     }

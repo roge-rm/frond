@@ -7,6 +7,7 @@
 struct AudioQueue;
 
 struct AudioQueue* audioQueueCreate(size_t capacity);
+void audioQueueDestroy(struct AudioQueue* audioQueue);
 void audioQueueEnsureCapacity(struct AudioQueue* audioQueue, size_t capacity);
 
 // A full queue drops its oldest frame. One emulator-thread producer.

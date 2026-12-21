@@ -23,7 +23,7 @@ object RunningBar {
     const val HEIGHT_DP = 48
 
     // Power shows on every machine, except on firmware that ignores the key.
-    fun powerKey(device: Device) = !device.powerKeyOff
+    fun powerKey(device: Device) = !device.powerKeyOff && device.id !in setOf("newton-mp2000", "newton-mp2100")
 
     // Record shows only where the device has a voice or record key.
     fun recordKey(device: Device) = device.voiceKey

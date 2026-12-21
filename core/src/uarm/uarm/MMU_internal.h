@@ -65,6 +65,7 @@ struct ArmMmu {
     uint8_t R;
     uint8_t xscale;
     uint8_t arm710;  // ARM7 MMU: no fine tables or tiny pages
+    uint8_t sectionFaultDomain;
     uint32_t domainCfg;
 
     struct TlbEntry tlb[TLB_SIZE];

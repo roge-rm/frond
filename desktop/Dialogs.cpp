@@ -277,6 +277,7 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
                                  : psionPro ? tr("Bootloader image (v1.09)")
                                  : netBook ? tr("Boot flash (v011)")
                                  : frondFirmware::isNetPad(selected) ? tr("ROM image or updater")
+                                 : deviceTypeIsNewton5(int(selected)) ? tr("Newton ROM or MAME ZIP")
                                  : frondFirmware::runs68k(selected) || frondFirmware::isPsion(selected) ||
                                    frondFirmware::isHp360lx(selected) ? tr("ROM image")
                                  : selected == Device::automatic ? tr("Firmware image") : tr("NOR image"));
@@ -1343,6 +1344,10 @@ MachineSettings::MachineSettings(const frondSessions::Preferences& prefs, bool a
     if (prefs.serial == "plp-printer") { frondLink::setPcPrinterChoice(serial, true); serial->setCurrentIndex(serial->findData("plp-printer")); }
     if (prefs.serial == "ppp") { frondLink::setPppChoice(serial, true); serial->setCurrentIndex(serial->findData("ppp")); }
     if (prefs.serial == "keyboard") { frondLink::setKeyboardChoice(serial, true, true); serial->setCurrentIndex(serial->findData("keyboard")); }
+    if (prefs.serial == "localtalk") {
+        serial->addItem(frondLink::localTalkTitle(), "localtalk");
+        serial->setCurrentIndex(serial->findData("localtalk"));
+    }
     bluetoothLabel = new QLabel(tr("Bluetooth"), peripherals);
     bluetooth = new QComboBox(peripherals);
     bluetooth->setObjectName("machineBluetooth");
@@ -1370,6 +1375,11 @@ MachineSettings::MachineSettings(const frondSessions::Preferences& prefs, bool a
     networkLabel->setVisible(false);
     network->setVisible(false);
     peripheralsLayout->addWidget(cliePendingRow(peripherals, "cliePendingConnections"), 5, 0, 1, 3);
+    auto* localTalk = new QLabel(frondLink::localTalkTitle(), peripherals);
+    localTalk->setObjectName("machineLocalTalkUnavailable");
+    localTalk->setEnabled(false);
+    localTalk->hide();
+    peripheralsLayout->addWidget(localTalk, 6, 0, 1, 3);
     peripheralsLayout->setColumnStretch(1, 1);
     layout->addWidget(peripherals);
     peripherals->setVisible(false);
@@ -1846,6 +1856,8 @@ void MachineSettings::setDevice(Device device) {
             const int at = mode == "phone" && frondFirmware::irPhoneUnchecked(device) ? -1 : infrared->findData(mode);
             infrared->setCurrentIndex(at >= 0 ? at : infrared->findData("off"));
         }
+        frondLink::setInfraredPrinterChoice(infrared, !deviceTypeIsNewton5(int(device)) ||
+            deviceProfileInfraredPrinter5(frondFirmware::profile(device)));
     }
     {
         const QSignalBlocker blocked(serial);
@@ -1858,6 +1870,12 @@ void MachineSettings::setDevice(Device device) {
                                      known && frondFirmware::runs(device, DeviceHardware5::serialKeyboard), frondFirmware::hardwareReason());
         const int at = serial->findData(mode);
         serial->setCurrentIndex(at >= 0 ? at : std::max(0, serial->findData("off")));
+        frondLink::setLocalTalkChoice(serial, frondFirmware::profile(device));
+    }
+    if (auto* localTalk = peripherals->findChild<QLabel*>("machineLocalTalkUnavailable")) {
+        localTalk->setToolTip(frondLink::localTalkReason(frondFirmware::profile(device)));
+        localTalk->setVisible(known && frondFirmware::has(device, DeviceHardware5::localTalk) &&
+                              !frondFirmware::runs(device, DeviceHardware5::serial));
     }
     showPeripheral(DeviceHardware5::serial, hasSerial, {serialLabel, serial});
     showPeripheral(DeviceHardware5::serial, hasSerial && serial->currentData() == "tcp", {serialPort});

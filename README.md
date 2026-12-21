@@ -75,6 +75,8 @@ Let me know what works, what doesn't, and what you'd like in #frond [on my disco
 - **Sharp Zaurus:** SL-C1000, SL-C3000, SL-C3100 and SL-C3200.
 - **Nokia Maemo:** Nokia 770, N800 and N810 Internet Tablets and Nokia N900.
 
+Frond also runs the Apple Newton MessagePad, MessagePad 100 through 2100, eMate 300, Sharp ExpertPad PI-7000, Siemens NotePhone and Motorola Marco.
+
 What each device supports is in [Devices](doc/using-frond.md#devices) and [Availability and limits](doc/using-frond.md#availability-and-limits).
 
 ## Features

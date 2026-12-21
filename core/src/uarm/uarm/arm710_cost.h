@@ -1,6 +1,7 @@
 #ifndef _ARM710_COST_H_
 #define _ARM710_COST_H_
 
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 
@@ -24,6 +25,45 @@ struct Arm710Charges {
 
 constexpr Arm710Charges kArm710Charges = {10, 4, 4};
 
+// ARM610 can queue eight words from two addresses. Sequential words of one instruction share an address.
+struct Arm610WriteBuffer {
+    static constexpr unsigned kWords = 8, kAddresses = 2;
+    uint64_t words[kWords], addresses[kAddresses], lastIssue;
+    uint32_t nextAddress;
+    unsigned wordSlot, addressSlot;
+
+    uint64_t lastDrain() const { return words[(wordSlot + kWords - 1) % kWords]; }
+
+    uint32_t emptyWait(uint64_t now) const {
+        const uint64_t last = lastDrain();
+        return last > now ? uint32_t(last - now) : 0;
+    }
+
+    uint32_t write(uint32_t va, bool bufferable, uint64_t issue, uint64_t now, uint32_t clocks) {
+        if (!bufferable) return emptyWait(now) + clocks;
+        const bool sequential = lastIssue == issue && nextAddress == va && (va & 0xfff);
+        const unsigned slot = sequential ? addressSlot ^ 1 : addressSlot;
+        const uint64_t ready = std::max(now, std::max(words[wordSlot], sequential ? 0 : addresses[slot]));
+        const uint64_t done = std::max(ready, lastDrain()) + clocks;
+        words[wordSlot] = addresses[slot] = done;
+        wordSlot = (wordSlot + 1) % kWords;
+        addressSlot = slot ^ 1;
+        lastIssue = issue;
+        nextAddress = va + 4;
+        return uint32_t(ready - now);
+    }
+
+    template <class A> void state(A& a) {
+        for (auto& word : words) a.Do64(word);
+        for (auto& address : addresses) a.Do64(address);
+        a.Do64(lastIssue).Do32(nextAddress);
+        uint32_t word = wordSlot, address = addressSlot;
+        a.Do32(word).Do32(address).Require(word < kWords && address < kAddresses, "ARM610 write buffer");
+        wordSlot = word;
+        addressSlot = address;
+    }
+};
+
 struct Arm710Cache {
     static constexpr unsigned kSets = 128, kWays = 4, kBuffer = 4;
     static constexpr uint32_t kValid = 1u << 31;
@@ -32,12 +72,14 @@ struct Arm710Cache {
     uint32_t random;
     uint64_t drain[kBuffer];  // when each buffer slot's write is done
     unsigned next;            // the slot the next buffered store takes
+    Arm610WriteBuffer arm610;
 
     void reset() {
         std::memset(tag, 0, sizeof(tag));
         random = 1;
         std::memset(drain, 0, sizeof(drain));
         next = 0;
+        arm610 = {};
     }
 
     void invalidate() { std::memset(tag, 0, sizeof(tag)); }
@@ -59,6 +101,18 @@ struct Arm710Cache {
         random = random * 1664525u + 1013904223u;
         set[(random >> 30) & (kWays - 1)] = want;
         return emptyWait(now) + k.fill;
+    }
+
+    // ARM610 has four sets of 64 ways. Use the same tag storage with transposed sets.
+    uint32_t readArm610(uint32_t va, bool cacheable, uint64_t now, const Arm710Charges& k) {
+        if (!cacheable) return arm610.emptyWait(now) + k.uncachedLoad;
+        const uint32_t line = va >> 4, want = line | kValid;
+        const unsigned set = line & 3;
+        for (unsigned way = 0; way < 64; ++way)
+            if (tag[way][set] == want) return 0;
+        random = random * 1664525u + 1013904223u;
+        tag[random >> 26][set] = want;
+        return arm610.emptyWait(now) + k.fill;
     }
 
     // A store: never allocates; a bufferable one waits only for a free slot, the rest for the whole buffer.
@@ -83,7 +137,7 @@ struct Arm710CostState {
     static constexpr uint32_t stateVersion = 1;
     cost::Arm710Cache cache{};
     uint64_t clock = 0;
-    template <class A> void state(A& a) {
+    template <class A> void state(A& a, bool arm610 = false) {
         for (auto& set : cache.tag) a.DoBuffer32(set, cost::Arm710Cache::kWays);
         a.Do32(cache.random);
         for (auto& d : cache.drain) a.Do64(d);
@@ -91,6 +145,7 @@ struct Arm710CostState {
         a.Do32(next);
         cache.next = next;
         a.Do64(clock).Require(cache.next < cost::Arm710Cache::kBuffer, "write buffer");
+        if (arm610) cache.arm610.state(a);
     }
 };
 

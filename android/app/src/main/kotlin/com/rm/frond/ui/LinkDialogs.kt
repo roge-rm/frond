@@ -292,7 +292,9 @@ fun LinkChoiceDialog(kind: LinkKind, model: RunningModel, onDismiss: () -> Unit)
     val context = LocalContext.current
     when (kind) {
         LinkKind.BEAM -> {
-            val current = model.beam.choice
+            val current = model.beam.choice.takeUnless {
+                it == InfraredChoice.PRINTER && model.device.infraredPrinterGreyed != null
+            } ?: InfraredChoice.OFF
             val choices = remember {
                 InfraredChoice.infraredChoices(current, LinkStore.choices(InfraredChoice.folder(context)), model.device.irPhone,
                     sync = SyncProtocol.forDevice(model.device) == SyncProtocol.HOT_SYNC && IrLink.syncWorks, listenPort = IrRelay.defaultPort)
@@ -301,7 +303,10 @@ fun LinkChoiceDialog(kind: LinkKind, model: RunningModel, onDismiss: () -> Unit)
             var leaving by remember { mutableStateOf<String?>(null) }
             // The notification for a print that arrives in the background needs this on Android 13 and later.
             val ask = rememberPrintPermissionRequest()
-            val greyed = model.device.irPhoneGreyed?.let { mapOf(InfraredChoice.PHONE to it) } ?: emptyMap()
+            val greyed = buildMap {
+                model.device.irPhoneGreyed?.let { put(InfraredChoice.PHONE, it) }
+                model.device.infraredPrinterGreyed?.let { put(InfraredChoice.PRINTER, it) }
+            }
             ConnectionChoiceDialog("Infrared beaming", current, onDismiss, choices, greyed) {
                 if (current == InfraredChoice.PRINTER && it != current && model.irPrinter?.unsaved == true) leaving = it
                 else {
@@ -325,7 +330,8 @@ fun LinkChoiceDialog(kind: LinkKind, model: RunningModel, onDismiss: () -> Unit)
             val choices = remember(current, sync, model.device) {
                 InfraredChoice.serialChoices(current, LinkStore.choices(InfraredChoice.folder(context)), model.device.modem, sync,
                     ppp = model.device.directPpp, keyboard = model.device.has(com.rm.frond.Device.SERIAL_KEYBOARD), listenPort = SerialRelay.defaultPort,
-                    plpPrinter = model.plpPrinter != null, printer = model.serialPrinterJobs != null)
+                    plpPrinter = model.plpPrinter != null, printer = model.serialPrinterJobs != null,
+                    localTalk = model.device.has(com.rm.frond.Device.LOCAL_TALK))
                     .map { (choice, label) -> choice to SyncProtocol.serialChoiceLabel(model.device, choice, label) }
             }
             val ask = rememberPrintPermissionRequest()
@@ -341,7 +347,10 @@ fun LinkChoiceDialog(kind: LinkKind, model: RunningModel, onDismiss: () -> Unit)
                 else -> null
             }
             var leaving by remember { mutableStateOf<String?>(null) }
-            val greyed = model.device.reasonFor(com.rm.frond.Device.SERIAL_KEYBOARD)?.let { mapOf(InfraredChoice.KEYBOARD to it) } ?: emptyMap()
+            val greyed = buildMap {
+                model.device.reasonFor(com.rm.frond.Device.SERIAL_KEYBOARD)?.let { put(InfraredChoice.KEYBOARD, it) }
+                model.device.localTalkReason?.let { put(InfraredChoice.LOCAL_TALK, it) }
+            }
             ConnectionChoiceDialog("Serial port", current, onDismiss, choices, greyed) {
                 if (it != current && arriving?.receiving == true) leaving = it else change(it)
             }

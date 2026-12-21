@@ -163,7 +163,8 @@ static FORCE_INLINE MMUTranslateResult translateAndCache(struct ArmMmu *mmu, uin
     dom = (t >> 5) & 0x0F;
     switch (t & 3) {
         case 0:  // fault
-            return TRANSLATE_RESULT_FAULT(0x05);
+            // ARM610 Table 10 and ARM710a Table 9-4, note 2: an invalid entry still supplies the domain.
+            return TRANSLATE_RESULT_FAULT(0x05 | (mmu->sectionFaultDomain ? dom << 4 : 0));
 
         case 1:  // coarse pagetable
 
@@ -186,7 +187,7 @@ static FORCE_INLINE MMUTranslateResult translateAndCache(struct ArmMmu *mmu, uin
         case 3:  // fine page table
 
             // Reserved on the ARM710T: a section translation fault.
-            if (mmu->arm710) return TRANSLATE_RESULT_FAULT(0x05);
+            if (mmu->arm710) return TRANSLATE_RESULT_FAULT(0x05 | (mmu->sectionFaultDomain ? dom << 4 : 0));
             coarse = false;
             t &= 0xFFFFF000UL;
             t += (adr & 0x000FFC00UL) >> 8;
@@ -870,7 +871,10 @@ uint32_t mmuStaleTranslate(struct ArmMmu *mmu, uint32_t va) {
     }
 }
 
-void mmuSetArm710(struct ArmMmu *mmu) { mmu->arm710 = 1; }
+void mmuSetArm710(struct ArmMmu *mmu, bool sectionFaultDomain) {
+    mmu->arm710 = 1;
+    mmu->sectionFaultDomain = sectionFaultDomain;
+}
 
 void mmuSetTTPArm920(struct ArmMmu *mmu, uint32_t ttp) {
     if (mmu->transTablPA == ttp) return;

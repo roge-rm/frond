@@ -249,6 +249,7 @@ class MainWindow : public QMainWindow {
     void psionFilesReply(bool ok, const QString& message);
     // Backs C: up to, or restores it from, a folder the user picks.
     void psionBackup(bool restore);
+    void newtonDock(const QString& action);
     void internalNext();
     void internalReply(bool ok, const QString& message, bool cancelled = false);
     void internalDone();
@@ -277,6 +278,16 @@ class MainWindow : public QMainWindow {
     RunningBar* runningBar{nullptr};
     PanelHost* panels{nullptr};
     AppsPanel* appsPanel{nullptr};
+    QWidget* newtonApps{nullptr};
+    QWidget* newtonStorage{nullptr};
+    QPushButton* newtonCards[2]{};
+    QStringList newtonCardStates[2];
+    QPushButton* newtonRadio{};
+    QPushButton* newtonTelephone{};
+    QPushButton* newtonTvRemote{};
+    void showNewtonCards(const QString& states);
+    void newtonCardMenu(QMenu* menu, unsigned slot);
+    QString newtonCardName(newtonCard::Media media) const;
     QWidget* drivers{nullptr};  // hidden home of the controls the bar and the menu use
     QWidget* runArea{nullptr};  // the handle strip, the Palm and the panels
     PalmHolder* palmHolder{nullptr};
@@ -447,6 +458,7 @@ class MainWindow : public QMainWindow {
     QString psionCase;
     QPushButton* treoLidButton{nullptr};
     QPushButton* swivelButton{nullptr};
+    bool emateDiagnostics{false};
     QString treoLid;  // open or closed; empty until the core answers
     void showTreoLid(const QString& state);
     void showPsionCase(const QString& state);

@@ -260,6 +260,13 @@ inline bool dropAbsentPeripherals(frondFirmware::Device device, Preferences* pre
     drop(DeviceHardware5::serial, prefs->serial);
     drop(DeviceHardware5::usb, prefs->usb);
     drop(DeviceHardware5::bluetooth, prefs->bluetooth);
+#ifdef Q_OS_WIN
+    const bool localTalk = false;
+#else
+    const bool localTalk = frondFirmware::runs(device, DeviceHardware5::localTalk);
+#endif
+    if (prefs->serial == QLatin1String("localtalk") && !localTalk)
+        prefs->serial = off, changed = true;
     if (prefs->serial == QLatin1String("keyboard") && !frondFirmware::runs(device, DeviceHardware5::serialKeyboard))
         prefs->serial = off, changed = true;
     if (prefs->microphone && !frondFirmware::has(device, DeviceHardware5::microphone)) prefs->microphone = false, changed = true;

@@ -15,6 +15,29 @@
 // alone. The same rows as the Android bar's menu.
 namespace runningRules {
 
+inline QString newtonGuestReason(frondFirmware::Device device, bool diagnostics, QStringView action) {
+    if (diagnostics)
+        return QObject::tr("Newton Dock is unavailable in eMate factory diagnostics.");
+    if (action == u"launch")
+        return QObject::tr("Open the package in Extras on the Newton.");
+    if (action == u"remove") {
+        const auto& profile = frondFirmware::profile(device);
+        if (profile.deviceType == deviceTypeNewtonMp130 || profile.board == DeviceBoard5::voyager)
+            return QObject::tr("Remove the package in Extras on the Newton.");
+        return QObject::tr("Remove the package in Preferences → Memory on the Newton.");
+    }
+    return frondFirmware::capabilities(device).serial ? QString() :
+        QObject::tr("Serial Dock is unavailable on this Newton.");
+}
+
+inline QString newtonCardReason(frondFirmware::Device device, bool diagnostics, unsigned slot,
+                                newtonCard::Media media) {
+    if (diagnostics)
+        return QObject::tr("PC Cards are unavailable in eMate factory diagnostics.");
+    return newtonCard::supported(static_cast<DeviceType5>(device), slot, media) ? QString() :
+        QObject::tr("This PC Card has not been verified for this slot.");
+}
+
 // What a device has. Hardware it doesn't have isn't listed; a part it has that Frond doesn't run yet is
 // greyed with its reason.
 struct Traits {
@@ -74,7 +97,7 @@ inline Traits traitsFor(frondFirmware::Device device, bool powerSupported = true
     t.palmOs = frondFirmware::palmOs(device);
     t.guestServices = t.palmOs && frondFirmware::guestServices(device);
     t.cardInstall = frondFirmware::installsToCard(device);
-    t.hardReset = t.palmOs || frondFirmware::ceHardReset(device) || frondFirmware::isPsion(device) || frondFirmware::isMaemo(device);
+    t.hardReset = t.palmOs || frondFirmware::ceHardReset(device) || frondFirmware::isPsion(device) || frondFirmware::isMaemo(device) || deviceTypeIsNewton5(int(device));
     t.saveCopy = !frondFirmware::isZaurus(device);
     t.cardSlot = profile.frontend.sdSlot || profile.frontend.memoryStick ||
                  frondFirmware::isMaemo(device);
@@ -82,7 +105,7 @@ inline Traits traitsFor(frondFirmware::Device device, bool powerSupported = true
     t.gamepad = profile.frontend.clieGamepad;
     t.controls = !controllerPalmKeys(profile).empty();
     t.voiceKey = frondFirmware::hasVoiceKey(device);
-    t.rotate = !t.runs68k && !frondFirmware::isPsion(device);
+    t.rotate = !t.runs68k && !frondFirmware::isPsion(device) && !deviceTypeIsNewton5(int(device));
 #ifndef Q_OS_WIN
     t.pcLink = frondFirmware::isZaurus(device);
 #endif

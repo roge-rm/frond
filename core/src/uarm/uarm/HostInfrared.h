@@ -33,7 +33,7 @@ class HostInfrared {
     bool PhoneMode() const;
     // The printer in place of a host endpoint or the phone; Start, StartPhone or Stop ends it, and
     // any held output that wasn't saved goes with it.
-    bool StartPrinter(HostInfraredPort* port,std::string& error);
+    bool StartPrinter(HostInfraredPort* port,std::string& error,uint8_t baudMask = 0x3f);
     bool StartPrinter(SocPXA* soc,std::string& error);
     bool StartPrinter(std::nullptr_t,std::string& error) {return StartPrinter(static_cast<HostInfraredPort*>(nullptr),error);}
     // The HotSync PC in place of a host endpoint, the phone or the printer; Start, StartPhone,

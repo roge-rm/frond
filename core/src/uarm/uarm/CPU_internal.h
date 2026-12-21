@@ -662,7 +662,7 @@ static FORCE_INLINE uint32_t cpuPrvSlotCharge(const struct ArmCpu *cpu, uint32_t
     const uint32_t cond = slot >> 8;
     const uint32_t charge = likely(cond == 14) || !table_conditions[((cpu->flags & 0xf0000000UL) >> 24) | cond]
         ? slot & 0xff : 1;
-    return (strongArm || cpu->model == ArmCpuModel::sa1100) && cpu->ic->costOn && !cpu->sa1100FullClock
+    return (strongArm || cpuModelIsStrongArm(cpu->model)) && cpu->ic->costOn && !cpu->sa1100FullClock
                ? 2 * charge : charge;
 }
 
@@ -737,17 +737,18 @@ static FORCE_INLINE bool cpuPrvArm1136(const ArmCpu* cpu) {
 }
 
 static FORCE_INLINE bool cpuModelHasSplitCache(ArmCpuModel model) {
-    return model == ArmCpuModel::arm920t || model == ArmCpuModel::sa1100;
+    return model == ArmCpuModel::arm920t || cpuModelIsStrongArm(model);
 }
 
 static FORCE_INLINE bool cpuModelIsArm710(ArmCpuModel model) {
-    return model == ArmCpuModel::arm710t || model == ArmCpuModel::arm7100;
+    return model == ArmCpuModel::arm710t || model == ArmCpuModel::arm7100 || model == ArmCpuModel::arm610;
 }
 
 template <int kind>
 static FORCE_INLINE bool cpuPrvArmOnly(const ArmCpu* cpu) {
     if constexpr (kind == ARM_KIND_ANY || armKindIsArm710(kind) || armKindIsArm920(kind))
-        return cpu->model == ArmCpuModel::arm7100 || cpu->model == ArmCpuModel::sa1100;
+        return cpu->model == ArmCpuModel::arm7100 || cpu->model == ArmCpuModel::arm610 ||
+               cpuModelIsStrongArm(cpu->model);
     return false;
 }
 
@@ -781,7 +782,17 @@ static FORCE_INLINE bool cpuPrvJitBlocks(const struct ArmCpu *cpu) {
 }
 
 static FORCE_INLINE bool cpuPrvFastBlocksModel(const struct ArmCpu *cpu) {
-    return cpuModelHasSplitCache(cpu->model) || cpuModelIsArm710(cpu->model);
+    return cpu->model == ArmCpuModel::arm920t || cpu->model == ArmCpuModel::sa1100 ||
+           cpu->model == ArmCpuModel::arm710t || cpu->model == ArmCpuModel::arm7100;
+}
+
+static FORCE_INLINE bool cpuPrvArm610LegacyMode(const ArmCpu* cpu) {
+    return cpu->M < 4 && cpu->model == ArmCpuModel::arm610;
+}
+
+static FORCE_INLINE uint32_t cpuPrvArm610PcStatus(const ArmCpu* cpu, uint32_t address) {
+    return (address & 0x03fffffcu) | cpu->flags | (uint32_t(cpu->I) << 27) |
+           (uint32_t(cpu->F) << 26) | cpu->M;
 }
 
 template <int kind = ARM_KIND_ANY>
@@ -791,6 +802,9 @@ static FORCE_INLINE void cpuPrvSetPC(struct ArmCpu *cpu, uint32_t pc)  // with i
     const bool wasT = cpu->T;
 
     const bool armOnly = cpuPrvArmOnly<kind>(cpu);
+    if constexpr (kind == ARM_KIND_ANY || armKindIsArm710(kind)) {
+        if (unlikely(cpuPrvArm610LegacyMode(cpu))) pc &= 0x03fffffcu;
+    }
     cpu->regs[REG_NO_PC] = pc & ((armOnly || (cpuPrvArm1136<kind>(cpu) && !(pc & 1))) ? ~3u : ~1u);
     cpu->T = !armOnly && (pc & 1);
 
@@ -901,8 +915,10 @@ static FORCE_INLINE void cpuPrvSwitchToMode(struct ArmCpu *cpu, uint_fast8_t new
 
     curMode = cpu->M;
     if (curMode == newMode) return;
+    const auto currentBank = curMode < 4 && cpu->model == ArmCpuModel::arm610 ? curMode | 0x10 : curMode;
+    const auto targetBank = newMode < 4 && cpu->model == ArmCpuModel::arm610 ? newMode | 0x10 : newMode;
 
-    if (curMode == ARM_SR_MODE_FIQ || newMode == ARM_SR_MODE_FIQ) {  // bank/unbank the fiq regs
+    if ((currentBank == ARM_SR_MODE_FIQ) != (targetBank == ARM_SR_MODE_FIQ)) {  // bank/unbank the fiq regs
 
         for (i = 0; i < 5; i++) {
             tmp = cpu->extra_regs[i];
@@ -911,8 +927,8 @@ static FORCE_INLINE void cpuPrvSwitchToMode(struct ArmCpu *cpu, uint_fast8_t new
         }
     }
 
-    saveTo = cpuPrvModeToBankedRegsPtr(cpu, curMode);
-    getFrom = cpuPrvModeToBankedRegsPtr(cpu, newMode);
+    saveTo = cpuPrvModeToBankedRegsPtr(cpu, currentBank);
+    getFrom = cpuPrvModeToBankedRegsPtr(cpu, targetBank);
 
     if (saveTo != getFrom) {
         saveTo->R13 = cpu->regs[REG_NO_SP];
@@ -926,7 +942,7 @@ static FORCE_INLINE void cpuPrvSwitchToMode(struct ArmCpu *cpu, uint_fast8_t new
     // User and system share a bank, but still change mode and privilege.
 
     cpu->M = newMode;
-    const bool privileged = cpu->M != ARM_SR_MODE_USR;
+    const bool privileged = targetBank != ARM_SR_MODE_USR;
     // Fetches are checked for the mode: the I-cache fast paths check their line again.
     if (privileged != cpu->privileged && cpu->ic) cpu->ic->epoch++;
     cpu->privileged = privileged;
@@ -948,7 +964,7 @@ static FORCE_INLINE void cpuPrvSetPSRlo8(struct ArmCpu *cpu, uint_fast8_t val) {
 static FORCE_INLINE void cpuPrvSetPSRhi8(struct ArmCpu *cpu, uint32_t val) {
     cpu->flags = val & 0xf0000000UL;
     // ARMv4T has no Q flag; only the ARM710T leaves it out, so the ARM920T stays as it was.
-    cpu->Q = !!(val & ARM_SR_Q) && !cpuModelIsArm710(cpu->model) && cpu->model != ArmCpuModel::sa1100 &&
+    cpu->Q = !!(val & ARM_SR_Q) && !cpuModelIsArm710(cpu->model) && !cpuModelIsStrongArm(cpu->model) &&
              cpu->model != ArmCpuModel::arm925t;
 }
 
@@ -1070,7 +1086,7 @@ static void cpuPrvHandleMemErr(struct ArmCpu *cpu, uint32_t addr, bool write, bo
     if (cpu->memorySystemKind == ARM_MEMORY_SYSTEM_MMU &&
         !(instrFetch && (cpuPrvV4T<kind>(cpu) || cpuPrvArm926<kind>(cpu) || cpuPrvArm1136<kind>(cpu)))) {
         cp15MMUSetFaultStatus(cpu->cp15.cp15mmu, addr, fsr, write);
-    } else if (instrFetch && ((cpuPrvArm920<kind>(cpu) && cpu->model != ArmCpuModel::sa1100) ||
+    } else if (instrFetch && ((cpuPrvArm920<kind>(cpu) && !cpuModelIsStrongArm(cpu->model)) ||
                               cpuPrvArm926<kind>(cpu) || cpuPrvArm1136<kind>(cpu))) {
         // The ARM920T keeps a prefetch abort's status in its own FSR and leaves FSR and FAR as they were.
         cp15MMUSetInstructionFaultStatus(cpu->cp15.cp15mmu, addr, fsr);
@@ -1102,6 +1118,10 @@ static FORCE_INLINE uint32_t cpuPrvArmAdrMode_1(struct ArmCpu *cpu, uint32_t ins
         if (v) co = !!(ret & 0x80000000UL);
     } else if ((instr & 0x00000FF0UL) == 0) {  // Rm, LSL #0: Rm as it is, carry unchanged
         ret = cpuPrvGetReg<wasT>(cpu, instr & 0x0F);
+        if constexpr (!wasT) {
+            if ((instr & 15) == REG_NO_PC && unlikely(cpuPrvArm610LegacyMode(cpu)))
+                ret = cpuPrvArm610PcStatus(cpu, ret);
+        }
     } else {
         v = (instr >> 5) & 3;                         // get shift type
         ret = cpuPrvGetReg<wasT>(cpu, instr & 0x0F);  // get Rm
@@ -1114,6 +1134,11 @@ static FORCE_INLINE uint32_t cpuPrvArmAdrMode_1(struct ArmCpu *cpu, uint32_t ins
         } else {
             a = (instr >> 7) & 0x1F;
             shift = table_immShiftImm + ((v << 5) | a);
+        }
+
+        if constexpr (!wasT) {
+            if ((instr & 15) == REG_NO_PC && unlikely(cpuPrvArm610LegacyMode(cpu)))
+                ret = cpuPrvArm610PcStatus(cpu, ret);
         }
 
         switch (shift->type) {  // perform shifts
@@ -1822,6 +1847,10 @@ static FORCE_INLINE bool cpuPrvMemOpExModel(struct ArmCpu *cpu, void *buf, uint3
             }
         }
     }
+
+    // BE-32 changes subword lanes within a word, before either RAM or MMIO sees the access.
+    if constexpr ((arm710 || arm920) && size < 4)
+        if (unlikely(*cpu->cp15ControlWord & 0x80)) vaddr ^= 4 - size;
 
     // The host TLB stays keyed by VA. The guest TLB and cache model see the MVA.
     uint32_t mva = vaddr;

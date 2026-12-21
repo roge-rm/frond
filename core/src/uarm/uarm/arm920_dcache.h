@@ -106,6 +106,7 @@ struct Arm920DataCache {
     // Fast and boards with coherent data memory both keep cacheable data in backing memory.
     bool lean, coherent;
     bool sa1100;
+    bool sa110;
     bool sa1100BurstZeroBank;
     uint8_t saMiniVictim[8];
     // check accepts every range inside the RAM region (reads and writes): supported answers those itself, and
@@ -130,9 +131,10 @@ struct Arm920DataCache {
     bool readRecent(uint32_t va, uint64_t translation, void* data) const {
         static_assert(size == 1 || size == 2 || size == 4);
         if (guard.active || !usesLines() || !MMU_TRANSLATE_RESULT_CACHEABLE(translation)) return false;
-        const unsigned set = armCacheSet<arm926>(va);
-        const unsigned way = recent[set][0] & (arm926 ? 3 : 63);
-        const auto& line = lines[set & 7][armCacheWayBase<arm926>(set) + way];
+        const unsigned set = sa110 ? (va >> 5) & 15 : armCacheSet<arm926>(va);
+        const unsigned way = recent[set][0] & (arm926 ? 3 : sa110 ? 31 : 63);
+        const unsigned wayBase = sa110 ? (set & 8) * 4 : armCacheWayBase<arm926>(set);
+        const auto& line = lines[set & 7][wayBase + way];
         if (!line.valid || line.va != (va & ~31u) || line.bufferable != bool(MMU_TRANSLATE_RESULT_BUFFERABLE(translation)))
             return false;
         readResidentWord<size>(line, va, data);
