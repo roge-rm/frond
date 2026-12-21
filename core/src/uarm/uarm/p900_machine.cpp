@@ -397,15 +397,23 @@ std::unique_ptr<P900Machine> P900Machine::reopen(std::vector<uint8_t> nor, std::
     return machine;
 }
 
-std::unique_ptr<P900Machine> P900Machine::reset(const std::vector<uint8_t>* factoryDisk) const {
+std::unique_ptr<P900Machine> P900Machine::reset(const std::vector<uint8_t>* factoryDisk,
+                                               std::string* error) const {
+    if (error) error->clear();
     if (factoryDisk && (factoryDisk->empty() ||
-                       crc::CRC32(factoryDisk->data(), factoryDisk->size()) != originalDisk)) return {};
+                       crc::CRC32(factoryDisk->data(), factoryDisk->size()) != originalDisk)) {
+        if (error) *error = "The factory C: drive image is missing or doesn't match.";
+        return {};
+    }
     auto machine = std::make_unique<P900Machine>(board.norImage(), model, engine, ram);
     const auto* driveNor = board.norDrive();
     auto disk = factoryDisk ? *factoryDisk : (driveNor ? driveNor->image() : board.docImage());
     const bool mounted = driveNor ? machine->mountNorDrive(std::move(disk))
                                   : (disk.empty() || machine->mountDoc(std::move(disk)));
-    if (!mounted || !machine->init()) return {};
+    if (!mounted || !machine->init()) {
+        if (error) *error = "Couldn't mount the C: drive or initialise the phone.";
+        return {};
+    }
     machine->originalNor = originalNor;
     machine->originalDisk = originalDisk;
     machine->board.setBattery(board.batterySetting());
@@ -414,7 +422,10 @@ std::unique_ptr<P900Machine> P900Machine::reset(const std::vector<uint8_t>* fact
         std::vector<uint8_t> card;
         bool writeProtected = false;
         if (!board.exportMemoryStick(card, writeProtected) ||
-            !machine->board.attachMemoryStick(std::move(card), writeProtected)) return {};
+            !machine->board.attachMemoryStick(std::move(card), writeProtected)) {
+            if (error) *error = "Couldn't carry the Memory Stick over to the reset phone.";
+            return {};
+        }
     }
     board.infraredReplaced();
     return machine;

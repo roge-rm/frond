@@ -127,7 +127,7 @@ void DesktopClient::receive() {
             // An event name from a newer core is skipped; a known one that is malformed or out of order fails.
             static const QList<QByteArray> knownEvents{"ready", "close", "shortcut", "pointer-press", "slider", "microphone", "camera", "serial", "usb",
                                                        "infrared", "bluetooth", "dana-view", "card", "rumble", "sd-progress", "attention", "sync",
-                                                       "winmo-apps", "winmo-apps-error", "controller", "treo-lid", "newton-card", "palm-net-fetch", "palm-net-mail"};
+                                                       "winmo-apps", "winmo-apps-error", "controller", "treo-lid", "rita-flip", "newton-card", "palm-net-fetch", "palm-net-mail"};
             if (!knownEvents.contains(fields[2])) continue;
             if (fields[2] == "ready" && !ready) { ready = true; deadline.stop(); emit started(); }
             else if (fields[2] == "close" && ready) emit closeRequested();
@@ -188,11 +188,12 @@ void DesktopClient::receive() {
                 emit controllerState(QString::fromUtf8(QByteArray::fromHex(fields[3])) == "on");
             else if (fields[2] == "newton-card" && ready && QByteArray::fromHex(fields[3]).toHex() == fields[3])
                 emit newtonCardState(QString::fromUtf8(QByteArray::fromHex(fields[3])));
-            else if (fields[2] == "treo-lid" && ready) {
+            else if ((fields[2] == "treo-lid" || fields[2] == "rita-flip") && ready) {
                 const auto state = QByteArray::fromHex(fields[3]);
                 if ((state != "open" && state != "closed") || state.toHex() != fields[3])
                     return fail(tr("The emulator sent an invalid control event."));
-                emit treoLidState(QString::fromUtf8(state));
+                if (fields[2] == "rita-flip") emit ritaFlipState(QString::fromUtf8(state));
+                else emit treoLidState(QString::fromUtf8(state));
             }
             else if (fields[2] == "rumble" && ready && fields[3].size() % 2 == 0 &&
                      QByteArray::fromHex(fields[3]).toHex() == fields[3])

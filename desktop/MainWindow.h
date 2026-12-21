@@ -461,9 +461,12 @@ class MainWindow : public QMainWindow {
     QPushButton* psionCaseButton{nullptr};
     QString psionCase;
     QPushButton* treoLidButton{nullptr};
+    QPushButton* ritaFlipButton{nullptr};
+    QString ritaFlip;
     QPushButton* swivelButton{nullptr};
     bool emateDiagnostics{false};
     QString treoLid;  // open or closed; empty until the core answers
+    void showRitaFlip(const QString& state);
     void showTreoLid(const QString& state);
     void showPsionCase(const QString& state);
     QLabel* zaurusLidLabel{nullptr};

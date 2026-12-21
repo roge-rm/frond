@@ -84,8 +84,18 @@ class RitaSoc final : public SoC, private HostInfraredPort {
         Replace(std::move(next));
         return true;
     }
-    void Reset() override { Restart(false); }
-    void HardReset() override { Restart(true); }
+    void Reset() override { RestartFromInput(false); }
+    void HardReset() override { RestartFromInput(true); }
+
+    bool Restart(bool factory, std::string& error) {
+        const auto flip = Flip();
+        const auto disk = factory ? FactoryDisk() : std::vector<uint8_t>{};
+        auto next = machine->reset(factory ? &disk : nullptr, &error);
+        if (!next) return false;
+        Replace(std::move(next));
+        SetFlip(flip);
+        return true;
+    }
 
     bool KeyboardAttached() override { return false; }
     bool PowerButtonSupported() const override { return false; }
@@ -190,13 +200,9 @@ class RitaSoc final : public SoC, private HostInfraredPort {
     }
     std::vector<uint8_t> Nor() const { return {firmware.begin(), firmware.begin() + NorSize(device)}; }
     std::vector<uint8_t> FactoryDisk() const { return {firmware.begin() + NorSize(device), firmware.end()}; }
-    void Restart(bool factory) {
-        const auto flip = Flip();
-        const auto disk = factory ? FactoryDisk() : std::vector<uint8_t>{};
-        if (auto next = machine->reset(factory ? &disk : nullptr)) {
-            Replace(std::move(next));
-            SetFlip(flip);
-        }
+    void RestartFromInput(bool factory) {
+        std::string error;
+        if (!Restart(factory, error)) std::cerr << error << '\n';
     }
     void Replace(std::unique_ptr<P900Machine> next) {
         SoC::Reset();

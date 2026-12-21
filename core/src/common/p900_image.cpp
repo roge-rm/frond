@@ -271,7 +271,25 @@ const char* Error(Status status) {
     return "";
 }
 
-const char* StagedImportError(const std::filesystem::path& path) {
+Model DetectCore(const std::filesystem::path& path) {
+    std::ifstream file(path, std::ios::binary | std::ios::ate);
+    const auto length = static_cast<std::streamoff>(file.tellg());
+    if (length != coreBytes && length != legacyBytes && length != p800CoreBytes && length != p910CoreBytes)
+        return Model::unknown;
+    char bytes[0xa4];
+    if (!file.seekg(0).read(bytes, sizeof(bytes))) return Model::unknown;
+    const auto header = length == p910CoreBytes ? std::string_view(bytes + 8, sizeof(bytes) - 8)
+                                               : corePayload({bytes, sizeof(bytes)});
+    if (read32(header, 0x80) != 0x100 || read32(header, 0x8c) != romBase) return Model::unknown;
+    std::string input(length, '\0');
+    if (!file.seekg(0).read(input.data(), length)) return Model::unknown;
+    if (validP800Core(input)) return Model::p800;
+    if (validP910Core(input)) return Model::p910;
+    if (InspectCore(input, true) == Status::accepted) return Model::p900;
+    return Model::unknown;
+}
+
+const char* StagedImportError(const std::filesystem::path& path, bool staged) {
     std::ifstream file(path, std::ios::binary | std::ios::ate);
     const auto length = static_cast<std::streamoff>(file.tellg());
     if (length < 0) return nullptr;
@@ -291,26 +309,38 @@ const char* StagedImportError(const std::filesystem::path& path) {
 
     std::string bytes(size, '\0');
     if (!file.seekg(0).read(bytes.data(), length)) return nullptr;
+    if (!staged && size == p910CoreBytes && read32(bytes, 0) == coreLoad &&
+        read32(bytes, 8 + 0x80) == 0x100 && read32(bytes, 8 + 0x8c) == romBase && !validP910Core(bytes))
+        return ErrorP910(Status::wrongModel);
     if (validP910Core(bytes))
-        return "This is a Sony Ericsson P910i core image. The P910 isn't supported yet.";
+        return staged ? "This is a Sony Ericsson P910i core image. The P910 isn't supported yet."
+                      : "This is a P910i core image. Choose the P910i and its matching language pack and C: drive image.";
     if (validP910Rolf(bytes))
-        return "This is the P910i East EMEA ROLF image. The P910 isn't supported yet.";
+        return staged ? "This is the P910i East EMEA ROLF image. The P910 isn't supported yet."
+                      : "This is the P910i East EMEA language pack. Put it in Language pack and choose the matching core image.";
     if (validP910CDrive(bytes))
-        return "This is the P910i East EMEA factory C: image. The P910 isn't supported yet.";
+        return staged ? "This is the P910i East EMEA factory C: image. The P910 isn't supported yet."
+                      : "This is the P910i East EMEA C: drive image. Put it in C: drive image and choose the matching core image.";
     if (validP800Core(bytes))
-        return "This is a Sony Ericsson P800 core image. The P800 isn't supported yet.";
+        return staged ? "This is a Sony Ericsson P800 core image. The P800 isn't supported yet."
+                      : "This is a P800 core image. Choose the P800 and its matching language pack and C: drive image.";
     if (validP800Rolf(bytes))
-        return "This is the P800 language pack (.pd2). The P800 isn't supported yet.";
+        return staged ? "This is the P800 language pack (.pd2). The P800 isn't supported yet."
+                      : "This is the P800 language pack. Put it in Language pack and choose the matching core image.";
     if (validP800CDrive(bytes))
-        return "This is the P800 C: drive image (.pd3). The P800 isn't supported yet.";
+        return staged ? "This is the P800 C: drive image (.pd3). The P800 isn't supported yet."
+                      : "This is the P800 C: drive image. Put it in C: drive image and choose the matching core image.";
     const auto status = InspectCore(bytes, true);
     if (status == Status::accepted)
-        return "This is a Sony Ericsson P900 core image. The P900 isn't supported yet.";
+        return staged ? "This is a Sony Ericsson P900 core image. The P900 isn't supported yet."
+                      : "This is a P900 core image. Choose the P900 and its matching language pack and C: drive image.";
     if (status == Status::accessoryFirmware) return Error(status);
     if (validRolf(bytes))
-        return "This is the P900 language pack (.pd2). The P900 isn't supported yet.";
+        return staged ? "This is the P900 language pack (.pd2). The P900 isn't supported yet."
+                      : "This is the P900 language pack. Put it in Language pack and choose the matching core image.";
     if (validCDrive(bytes))
-        return "This is the P900 C: drive image (.pd3). The P900 isn't supported yet.";
+        return staged ? "This is the P900 C: drive image (.pd3). The P900 isn't supported yet."
+                      : "This is the P900 C: drive image. Put it in C: drive image and choose the matching core image.";
     return nullptr;
 }
 

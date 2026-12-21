@@ -15,6 +15,10 @@ inline constexpr size_t p800CoreNorBytes = 16u << 20;
 inline constexpr size_t p800DriveNorBytes = 32u << 20;
 inline constexpr size_t p800RolfOffset = 12u << 20;
 
+enum class Model { unknown, p800, p900, p910 };
+
+Model DetectCore(const std::filesystem::path& path);
+
 enum class Status {
     unrelated, invalidCore, wrongModel, otherFirmware, missingRolf, invalidRolf,
     missingCDrive, invalidCDrive, accessoryFirmware, accepted
@@ -35,7 +39,7 @@ const char* ErrorP800(Status status);
 Status ImportP910(std::string_view core, std::string_view rolf, std::string_view cDrive,
                   Firmware& firmware);
 const char* ErrorP910(Status status);
-const char* StagedImportError(const std::filesystem::path& path);
+const char* StagedImportError(const std::filesystem::path& path, bool staged = true);
 
 }  // namespace p900Image
 

@@ -19,9 +19,13 @@
 #include "SoC.h"
 
 bool InputReplay::Load(const std::string& path, const SoC* soc, int width, int height, std::string& error) {
-    int left, top, right, bottom;
     // GetDeviceType only reads the board's type.
-    const bool revo = soc && deviceTypeIsPsionEpoc5(const_cast<SoC*>(soc)->GetDeviceType());
+    const auto device = soc ? const_cast<SoC*>(soc)->GetDeviceType() : deviceTypeInvalid;
+    const auto* profile = deviceProfile5(device);
+    if (profile && profile->board == DeviceBoard5::rita)
+        return Load(path, profile->frontend.width, profile->frontend.height, error);
+    int left, top, right, bottom;
+    const bool revo = deviceTypeIsPsionEpoc5(device);
     if (soc && soc->PenPanel(left, top, right, bottom)) return Load(path, right + 1, bottom + 1, error, left, top, revo);
     return Load(path, width, height, error);
 }
@@ -85,7 +89,7 @@ bool InputReplay::Load(const std::string& path, int width, int height, std::stri
         {"home", keyIdHard1}, {"home-key", keyIdHome}, {"calendar", keyIdHard2}, {"contacts", keyIdHard3},
         {"web", keyIdHard4}, {"up", keyIdUp}, {"down", keyIdDown},
         {"left", keyIdLeft}, {"right", keyIdRight}, {"center", keyIdSelect},
-        {"power", keyIdPower}, {"voice", keyIdVoice}, {"wireless", keyIdWireless},
+        {"power", keyIdPower}, {"lid", keyIdLid}, {"voice", keyIdVoice}, {"wireless", keyIdWireless},
         {"graffiti", keyIdGraffiti}, {"back", keyIdBack}, {"hold", keyIdHold}, {"hotsync", keyIdHotSync},
         {"jog-up", keyIdJogUp}, {"jog-down", keyIdJogDown}, {"jog-press", keyIdJogPress},
         {"pad-up", keyIdPadUp}, {"pad-down", keyIdPadDown}, {"pad-left", keyIdPadLeft}, {"pad-right", keyIdPadRight},

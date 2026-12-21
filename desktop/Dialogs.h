@@ -213,7 +213,8 @@ class FirmwareDialog : public QDialog {
     QFormLayout* form{nullptr};
     QComboBox* cards[2]{};
     QComboBox* device;
-    QLineEdit *nor, *nand;
+    QLineEdit *nor, *nand, *ritaLanguage, *ritaDrive;
+    QLabel *ritaLanguageLabel, *ritaDriveLabel;
     QLineEdit *threeLinkRom{nullptr}, *threeFaxRom{nullptr}, *acornSpell{nullptr};
     QLabel *threeLinkRomLabel{nullptr}, *threeFaxRomLabel{nullptr}, *acornSpellLabel{nullptr};
     QComboBox* cfMode{nullptr};
