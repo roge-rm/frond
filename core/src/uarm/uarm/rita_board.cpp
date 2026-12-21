@@ -3,7 +3,6 @@
 #include <type_traits>
 
 #include <algorithm>
-#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -59,6 +58,17 @@ constexpr uint32_t dacEnable(unsigned output) { return 0x200u << output; }
 constexpr uint32_t dacStereoEnable = 0x40;
 constexpr uint32_t speakerAmplifierPin = 1u << 7;
 constexpr uint32_t pwmTickClocks = 3072; // The PWM driver divides the 13 MHz clock by 256.
+// WM8731 codes 0x30 through 0x7f, 1 dB per step, rounded to Q16. Code 0x79 is unity.
+constexpr uint32_t codecGains[] = {
+    15, 16, 18, 21, 23, 26, 29, 33, 37, 41,
+    46, 52, 58, 66, 74, 83, 93, 104, 117, 131,
+    147, 165, 185, 207, 233, 261, 293, 328, 369, 414,
+    464, 521, 584, 655, 735, 825, 926, 1039, 1165, 1308,
+    1467, 1646, 1847, 2072, 2325, 2609, 2927, 3285, 3685, 4135,
+    4640, 5206, 5841, 6554, 7353, 8250, 9257, 10387, 11654, 13076,
+    14672, 16462, 18471, 20724, 23253, 26090, 29274, 32846, 36854, 41350,
+    46396, 52057, 58409, 65536, 73533, 82505, 92572, 103868, 116541, 130762,
+};
 constexpr uint32_t dacUnderrun(unsigned output) { return 4u << output; }
 constexpr uint32_t dacStatusMask = 0x0c;
 constexpr uint32_t dmaLengthMask = 0x0fff;
@@ -780,18 +790,25 @@ template <typename A> void RitaBoard::archiveAudio(A& a, uint64_t machineClock, 
             a.Do8(volume);
             a.Require(volume <= 0x7f, "Rita codec volume");
         }
+    } else if constexpr (A::loading) {
+        // Version 1 stored the I²C controller state, without the codec's write-only volume.
+        codecAddress = 0;
+        codecVolume.fill(0x79);
     }
     if (version >= 3) {
         a.Do64(pwmStart).Do16(pwmPeriod).Do8(pwmDuty);
         a.Require(pwmPeriod ? (pwmStart <= machineClock && pwmDuty && pwmDuty < pwmPeriod && nextDac)
                             : (!pwmStart && !pwmDuty), "Rita PWM state");
+    } else if constexpr (A::loading) {
+        pwmStart = pwmPeriod = pwmDuty = 0;
     }
     a.Require((!nextDac || (nextDac > machineClock && nextDac - machineClock <= 9750)) &&
                   dacResamplePhase < 32'000 && (!nextDac || audioRate()), "Rita audio clock");
     if constexpr (A::loading) {
+        if (!a.ok()) return;
         for (unsigned output = 0; output < codecVolume.size(); ++output) updateCodecGain(output);
         // Older sessions could save armed audio DMA without a deadline.
-        if (a.ok() && !nextDac) {
+        if (!nextDac) {
             for (unsigned output = 0; output < dacOutput.size(); ++output)
                 if ((dacControl[0] & dacStereoEnable) && audioDmaReady(output)) {
                     scheduleDac();
@@ -1427,8 +1444,8 @@ void RitaBoard::writeCodec(uint8_t address, uint8_t value) {
 }
 
 void RitaBoard::updateCodecGain(unsigned output) {
-    const int volume = codecVolume[output];
-    codecGain[output] = volume < 0x30 ? 0 : std::lround(65536 * std::pow(10., (volume - 0x79) / 20.));
+    const uint8_t volume = codecVolume[output];
+    codecGain[output] = volume < 0x30 ? 0 : codecGains[volume - 0x30];
 }
 
 bool RitaBoard::audioDmaReady(unsigned output) const {
@@ -1440,26 +1457,33 @@ bool RitaBoard::audioDmaReady(unsigned output) const {
            (regs[0] & 3) == 0 && ramResolveAddress(frameRam, regs[0], words * 4);
 }
 
-bool RitaBoard::fillDacFifo(unsigned output) {
-    if (!audioDmaReady(output)) return false;
-    uint32_t* regs = &dmaRegs[dacChannel(output) * 8];
-    const void* bytes = ramResolveAddress(frameRam, regs[0], 4);
-    uint32_t pcm;
-    std::memcpy(&pcm, bytes, sizeof(pcm));
+void RitaBoard::fillDacFifo(unsigned output) {
     auto& fifo = dacOutput[output];
-    fifo.fifo[fifo.head] = uint16_t(pcm);
-    fifo.fifo[(fifo.head + 1) % dacFifoSamples] = uint16_t(pcm >> 16);
-    fifo.count = 2;
-    regs[0] += sizeof(pcm);
-    if (!(--regs[3] & dmaLengthMask)) {
+    const unsigned freeWords = (dacFifoSamples - fifo.count) / 2;
+    if (!freeWords || !audioDmaReady(output)) return;
+    uint32_t* regs = &dmaRegs[dacChannel(output) * 8];
+    const unsigned words = std::min(freeWords, regs[3] & dmaLengthMask);
+    const auto* bytes = static_cast<const uint8_t*>(ramResolveAddress(frameRam, regs[0], words * 4));
+    for (unsigned word = 0; word < words; ++word) {
+        uint32_t pcm;
+        std::memcpy(&pcm, bytes + word * sizeof(pcm), sizeof(pcm));
+        fifo.fifo[(fifo.head + fifo.count++) % dacFifoSamples] = uint16_t(pcm);
+        fifo.fifo[(fifo.head + fifo.count++) % dacFifoSamples] = uint16_t(pcm >> 16);
+    }
+    regs[0] += words * 4;
+    regs[3] -= words;
+    // DMA completes when the last word reaches the FIFO, while queued samples still play.
+    if (!(regs[3] & dmaLengthMask)) {
+        if (traceAudio)
+            std::fprintf(stderr, "Rita audio %llu DMA %u complete, %u samples queued\n",
+                         static_cast<unsigned long long>(nextDac), dacChannel(output), unsigned(fifo.count));
         dmaGlobal[1] |= 1u << dacChannel(output);
         intc.set(0, true);
     }
-    return true;
 }
 
 uint32_t RitaBoard::dacRate() const {
-    // Esdrv programs these two dividers after resampling its input to 16 or 32 kHz.
+    // Esdrv programs these two DAC clock dividers.
     switch (clockRegs[12]) {
         case 0x1000d: return 32'000;
         case 0x1001a: return 16'000;
@@ -1506,13 +1530,17 @@ void RitaBoard::playDacSample() {
         auto& fifo = dacOutput[output];
         int sample = pwm;
         if (dac && dacEnabled(output)) {
-            if (fifo.count || fillDacFifo(output)) {
+            fillDacFifo(output);
+            if (fifo.count) {
                 if (portRegs[1] & speakerAmplifierPin)
                     sample += int64_t(int16_t(fifo.fifo[fifo.head])) * codecGain[output] / 65536;
                 fifo.played = played = true;
                 fifo.head = (fifo.head + 1) % dacFifoSamples;
                 --fifo.count;
             } else if (fifo.played) {
+                if (traceAudio)
+                    std::fprintf(stderr, "Rita audio %llu DAC lane %u underrun\n",
+                                 static_cast<unsigned long long>(nextDac), output);
                 dacControl[1] |= dacUnderrun(output);
                 intc.set(dacIrq, true);
                 fifo.played = false;

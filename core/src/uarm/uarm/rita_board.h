@@ -158,7 +158,7 @@ class RitaBoard : private HostInfraredPort {
     void writeCodec(uint8_t address, uint8_t value);
     void updateCodecGain(unsigned output);
     bool audioDmaReady(unsigned output) const;
-    bool fillDacFifo(unsigned output);
+    void fillDacFifo(unsigned output);
     bool displayDmaAccess(uint32_t offset, unsigned size, bool write, void* data);
     void startDisplayTransfer();
     void finishDisplayTransfer();
