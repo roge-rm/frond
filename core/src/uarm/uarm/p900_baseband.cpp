@@ -42,6 +42,10 @@ P900Baseband::Reply P900Baseband::receiveFrameByte(uint8_t value, Protocol proto
     }
     // Supplementary service queries start with an item byte after the signal.
     if (service == 0x49 && signal == 0x0533) {
+        if (protocol == Protocol::p800R1c02 && payloadBytes == 0x16 && argument == 0xa6) {
+            // R1C02 expects a list of three-byte entries. The offline list is empty.
+            return {{guest, 0x16, 0, service, 0xd3, 0x16, 0xa6, 1}, 0x1b};
+        }
         if (payloadBytes == 8 && argument == 0x18)
             return {{guest, 8, 0, service, 0x81, 0x16, 0x18, 1, 0, 0, 0, 0, 0}, 13};
         if (payloadBytes == 0x1c && argument == 0x73)
