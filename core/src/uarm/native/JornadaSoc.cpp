@@ -18,7 +18,7 @@ namespace {
 uint32_t panelPixel(uint16_t rgb, unsigned backlight, int contrast) {
     const unsigned red = rgb >> 11, green = (rgb >> 5) & 63, blue = rgb & 31;
     // Approximate the LCD under room light with the backlight off.
-    const int light = 48 + backlight * 207 / 255;
+    const int light = 48 + (backlight ? std::max(1u, backlight * 207 / 255) : 0);
     const int slope = 256 + 2 * std::clamp(contrast, -64, 64);
     const auto channel = [light, slope](int value) {
         return unsigned(std::clamp(128 + (value - 128) * slope / 256, 0, 255) * light / 255);
