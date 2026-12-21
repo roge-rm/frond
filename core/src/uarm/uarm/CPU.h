@@ -418,7 +418,8 @@ void cpuSa1100LateFetch(ArmCpu* cpu, uint32_t mva, bool cached, uint64_t now);
 void cpuSa1100LateStepFetch(ArmCpu* cpu, uint32_t mva, uint32_t pa, bool cached);
 // The PA an MVA translated to, for late cache fills. Call only with late charges on.
 void cpuSa1100LateMap(ArmCpu* cpu, uint32_t mva, uint32_t pa, bool instruction = false);
-void cpuSa1100LateJitMap(ArmCpu* cpu, uint32_t mva, uint32_t pa, bool privileged);
+void cpuSa1100LateJitFetchMap(ArmCpu* cpu, uint32_t mva, uint32_t pa, bool privileged);
+void cpuSa1100LateJitDataMap(ArmCpu* cpu, uint32_t mva, uint32_t pa, bool privileged);
 enum class Sa1100LateOp : uint32_t { flushData = 1, flushInstruction, flushDataEntry, cleanDataEntry, drain };
 void cpuSa1100LateOp(ArmCpu* cpu, Sa1100LateOp op, uint32_t mva);
 // The guest clock now, as a record's: costClock and the clocks of the run, lean run or batch so far.

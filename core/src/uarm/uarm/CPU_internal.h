@@ -365,6 +365,7 @@ struct ArmCpu {
     uint8_t costLastPolicy;
     // Per host TLB entry, written with it: the page's C (bit 0), B (1) and X (2) bits and its region (4-6).
     uint8_t hostTlbInfo[2][HOST_TLB_SIZE];
+    uint32_t saHostTlbPa[2][HOST_TLB_SIZE];  // raw PA of each StrongARM lean entry
 
     struct ArmBankedRegs bank_usr;  // usr regs when in another mode
     struct ArmBankedRegs bank_svc;  // svc regs when in another mode
@@ -1721,7 +1722,11 @@ static __attribute__((noinline)) bool cpuPrvLeanMemOpSlow(struct ArmCpu *cpu, vo
             struct HostTlbEntry &e = (write ? t.write : t.read)[(va >> 12) & (HOST_TLB_SIZE - 1)];
             e.key = hostTlbKey(t.gen, va, privileged);
             e.addend = (uintptr_t(page) - (va & ~0xfffu)) | uintptr_t(counted);
-            if (cpu->saLate) cpu->hostTlbInfo[write][(va >> 12) & (HOST_TLB_SIZE - 1)] = cpuPrvSaLateInfo(r);
+            if (cpu->saLate) {
+                const auto slot = (va >> 12) & (HOST_TLB_SIZE - 1);
+                cpu->hostTlbInfo[write][slot] = cpuPrvSaLateInfo(r);
+                cpu->saHostTlbPa[write][slot] = MMU_TRANSLATE_RESULT_PA(r) & ~0xfffu;
+            }
         }
 #ifdef FROND_DYNARMIC
         else if (write && cpu->leanJit) {

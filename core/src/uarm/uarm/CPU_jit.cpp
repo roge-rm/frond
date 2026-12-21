@@ -275,6 +275,11 @@ uint8_t *cpuJitWritePage(ArmCpu *cpu, uint32_t va) {
     return ramDirectWritePage(t.ram, va + uint32_t(e.addend));
 }
 
+void cpuJitNoteSaDataPage(ArmCpu *cpu, uint32_t va, bool write) {
+    const uint32_t pa = cpu->saHostTlbPa[write][(va >> 12) & (HOST_TLB_SIZE - 1)];
+    cpuSa1100LateJitDataMap(cpu, cpuPrvMva(cpu, va), pa, cpu->privileged);
+}
+
 uint8_t *cpuJitSubpagedPage(ArmCpu *cpu, uint32_t va, bool write) {
     if (!cpu->xscale || cpu->nativeCallDepth) return nullptr;
     ArmMmu *mmu = cpu->memorySystem.mmu;
