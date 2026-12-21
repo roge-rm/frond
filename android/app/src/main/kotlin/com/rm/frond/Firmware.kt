@@ -13,6 +13,7 @@ object Firmware {
     fun folder(context: Context, device: Device) = File(File(context.filesDir, "firmware"), device.id)
     fun primaryFirmware(context: Context, device: Device) =
         when {
+            device.rita -> RitaFirmware.active(folder(context, device))?.core ?: File(folder(context, device), "core.bin")
             device.treo650 -> TreoFirmware.pair(context).first
             device.ipaq210 -> File(folder(context, device), IPAQ210_IMAGE.name)
             device.clieHhe -> File(folder(context, device), "firmware.zip")
@@ -27,9 +28,11 @@ object Firmware {
     // Present when the machine was added with "Allow unsupported ROMs" on and the ROM needed it (an rx1950 gets it whenever
     // the setting is on); launches then pass --any-firmware, and it keeps opening with the setting off.
     fun anyFirmwareMarker(context: Context, device: Device) = File(folder(context, device), "any-firmware")
-    // The Treo's mark is its "other" firmware variant.
-    fun storedAnyFirmware(context: Context, device: Device) =
-        if (device.treo650) TreoFirmware.current(context) == TreoFirmware.other else anyFirmwareMarker(context, device).isFile
+    fun storedAnyFirmware(context: Context, device: Device): Boolean = when {
+        device.treo650 -> TreoFirmware.current(context) == TreoFirmware.other
+        device.rita -> RitaFirmware.active(folder(context, device))?.any == true
+        else -> anyFirmwareMarker(context, device).isFile
+    }
 
     // With allowed on, a ROM that fails the identity checks is taken once a device is chosen; used says one was.
     class Unsupported(val allowed: Boolean) {
@@ -45,6 +48,7 @@ object Firmware {
     // here by size, and the core checks their CRC-32 at start.
     fun ready(context: Context, device: Device): Boolean =
         if (device.treo650) TreoFirmware.ready(context)
+        else if (device.rita) RitaFirmware.active(folder(context, device))?.complete == true
         else if (device.deviceEmulator) DeviceEmulator.installed(folder(context, device)).isNotEmpty()
         else ready(device, primaryFirmware(context, device), nand(context, device), storedAnyFirmware(context, device))
 
@@ -425,6 +429,7 @@ object Firmware {
     }
 
     fun detect(nor: File): Device? {
+        P900FirmwareNative.detect(nor.path)?.let { return Device.byId(it) }
         NewtonFirmwareNative.device(nor)?.let { return it }
         magicCapDevice(nor)?.let { return it }
         nokiaModel(nor)?.let { return Device.byId(it) }
@@ -888,6 +893,7 @@ object Firmware {
     // A Z22 NAND of another size is taken with the unsupported setting on, up to twice the chip.
     internal fun pickLimit(device: Device?, anyFirmware: Boolean = false) =
         when {
+            device?.rita == true -> RitaFirmware.LIMIT
             device?.nokiaN8x0 == true -> NOKIA_N8X0_NAND_BYTES
             device?.nokia770 == true -> NOKIA_770_NAND_BYTES
             device?.ipaq210 == true -> IPAQ210_IMAGE.bytes
@@ -901,7 +907,8 @@ object Firmware {
         }
     // The message for a picked file over pickLimit: the rx1950's NOR is CEBL.nbf, other devices can't be told.
     internal fun tooBig(device: Device?, anyFirmware: Boolean = false) =
-        if (device?.nokiaN900 == true) NOKIA_N900_CHOOSE
+        if (device?.rita == true) "Couldn't read the core firmware image."
+        else if (device?.nokiaN900 == true) NOKIA_N900_CHOOSE
         else if (device?.nokiaN8x0 == true) NOKIA_N8X0_CHOOSE
         else if (device?.nokia770 == true) NOKIA_770_CHOOSE
         else if (device?.ipaq210 == true) IPAQ210_CHOOSE
@@ -940,6 +947,8 @@ object Firmware {
                     }
                 }
             }
+            if (device?.rita == true) return null
+            if (device == null && P900FirmwareNative.detect(to.path) != null) return null
             NewtonFirmwareNative.error(to, device?.os == "newton-os", anyFirmware)?.let {
                 to.delete()
                 return it
@@ -961,7 +970,7 @@ object Firmware {
                 if (error != null) to.delete()
                 return error
             }
-            P900FirmwareNative.rejection(to.path)?.let {
+            P900FirmwareNative.rejection(to.path, false)?.let {
                 to.delete()
                 return it
             }
@@ -1055,7 +1064,7 @@ object Firmware {
                 return JornadaFirmwareNative.OTHER_720
             return null
         }
-        if (!stored) P900FirmwareNative.rejection(nor.path)?.let { return it }
+        if (!stored) P900FirmwareNative.rejection(nor.path, false)?.let { return it }
         val magicCap = magicCapDevice(nor)
         if (magicCap != null || device.cohort == "magic-cap-rom") {
             MagicCapFirmwareNative.rejection(nor.path, anyFirmware || unsupported?.allowed == true)?.let { return it }

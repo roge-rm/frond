@@ -33,6 +33,8 @@ import com.rm.frond.DeviceEmulator
 import com.rm.frond.Firmware
 import com.rm.frond.HomeModel
 import com.rm.frond.TreoFirmware
+import com.rm.frond.RitaFirmware
+import kotlinx.coroutines.CompletableDeferred
 import com.rm.frond.stagedFirmwareDevices
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -47,6 +49,8 @@ internal class FirmwareForm(
     private val scope: CoroutineScope,
     private val norState: MutableState<Uri?>,
     private val norUriState: MutableState<Uri?>,
+    private val languageState: MutableState<Uri?>,
+    private val driveState: MutableState<Uri?>,
     private val nandState: MutableState<Uri?>,
     private val chosenIdState: MutableState<String?>,
     private val detectedIdState: MutableState<String?>,
@@ -59,6 +63,12 @@ internal class FirmwareForm(
     var norUri by norUriState
         private set
     var nand by nandState
+        private set
+    var language by languageState
+        private set
+    var drive by driveState
+        private set
+    var replacing by mutableStateOf<CompletableDeferred<Boolean>?>(null)
         private set
     private var chosenId by chosenIdState
     private var detectedId by detectedIdState
@@ -92,9 +102,11 @@ internal class FirmwareForm(
     }
     val installed: List<TreoFirmware.Variant> get() { refresh(); return cachedInstalled }
     // Something is picked that still has to be copied in.
-    val hasPicks: Boolean get() = norUri != null || nand != null || (device?.treo650 == true && installed.isNotEmpty())
+    val hasPicks: Boolean get() = if (device?.rita == true) norUri != null || language != null || drive != null
+        else norUri != null || nand != null || (device?.treo650 == true && installed.isNotEmpty())
     val canImport: Boolean get() {
         val d = device ?: return false
+        if (d.rita) return !busy && hasPicks
         return !busy && (nor != null || (d.treo650 && norUri == null && variant in installed) ||
             (anyFirmware && d.rx1950 && run { refresh(); cachedStoredNor })) &&
             (nand != null || !d.hasSecondaryNand || !d.nandRequired)
@@ -137,6 +149,8 @@ internal class FirmwareForm(
     }
 
     fun pickedNor(uri: Uri) { norUri = uri; loadNor(uri, chosen) }
+    fun pickedLanguage(uri: Uri) { language = uri; error = null }
+    fun pickedDrive(uri: Uri) { drive = uri; error = null }
     fun pickedNand(uri: Uri) { nand = uri; error = null }
 
     // null detects the device from the firmware again.
@@ -154,6 +168,20 @@ internal class FirmwareForm(
         busy = true
         error = null
         scope.launch {
+            if (d.rita) {
+                val result = RitaFirmware.import(context, d, listOf(norUri, language, drive), anyFirmware, ::name) {
+                    val decision = CompletableDeferred<Boolean>()
+                    replacing = decision
+                    try { decision.await() } finally { replacing = null }
+                }
+                busy = false
+                model.reload()
+                if (result == null) {
+                    if (Firmware.storedAnyFirmware(context, d)) model.notice = Firmware.UNSUPPORTED_WARNING
+                    done(d, null)
+                } else error = result.ifEmpty { null }
+                return@launch
+            }
             var image: String? = null
             val (result, warning) = withContext(Dispatchers.IO) {
                 if (d.deviceEmulator && norUri != null) image = DeviceEmulator.identify(Firmware.picked(context), other = true)?.id
@@ -182,13 +210,15 @@ internal fun rememberFirmwareForm(model: HomeModel, initial: Device? = null): Fi
     val scope = rememberCoroutineScope()
     val nor = rememberSaveable { mutableStateOf<Uri?>(null) }
     val norUri = rememberSaveable { mutableStateOf<Uri?>(null) }
+    val language = rememberSaveable { mutableStateOf<Uri?>(null) }
+    val drive = rememberSaveable { mutableStateOf<Uri?>(null) }
     val nand = rememberSaveable { mutableStateOf<Uri?>(null) }
     // Kept as device ids so a rotation doesn't lose them.
     val chosen = rememberSaveable { mutableStateOf(initial?.id) }
     val detected = rememberSaveable { mutableStateOf<String?>(null) }
     val error = rememberSaveable { mutableStateOf<String?>(null) }
     val suggestion = rememberSaveable { mutableStateOf<String?>(null) }
-    val form = remember { FirmwareForm(model, context, scope, nor, norUri, nand, chosen, detected, error, suggestion) }
+    val form = remember { FirmwareForm(model, context, scope, nor, norUri, language, drive, nand, chosen, detected, error, suggestion) }
     // The copy stays across a rotation or other configuration change.
     DisposableEffect(Unit) { onDispose { if ((context as? android.app.Activity)?.isChangingConfigurations != true) Firmware.picked(context).delete() } }
     // A rotation can arrive while the copy runs; the file is read again.
@@ -203,9 +233,21 @@ internal fun FirmwareRows(form: FirmwareForm, zaurus: Boolean, stored: Boolean) 
     var choosingVariant by remember { mutableStateOf(false) }
     val pickNor = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) form.pickedNor(uri) }
     val pickNand = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) form.pickedNand(uri) }
+    val pickLanguage = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) form.pickedLanguage(uri) }
+    val pickDrive = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) form.pickedDrive(uri) }
     val chosen = form.chosen
     val detected = form.detected
     val device = form.device
+    val showStored = stored && (device?.rita != true || !form.hasPicks)
+    form.replacing?.let { decision ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { decision.complete(false) },
+            title = { Text("Replace firmware") },
+            text = { Text("Replace the stored ${device?.label} firmware set?") },
+            confirmButton = { TextButton(onClick = { decision.complete(true) }) { Text("Replace") } },
+            dismissButton = { TextButton(onClick = { decision.complete(false) }) { Text("Cancel") } },
+        )
+    }
     Column {
         val shown = when {
             chosen != null -> chosen.label
@@ -227,7 +269,7 @@ internal fun FirmwareRows(form: FirmwareForm, zaurus: Boolean, stored: Boolean) 
         ListItem(
             headlineContent = { Text(device?.firmwareLabel ?: "Firmware image") },
             supportingContent = {
-                Text(form.name(form.nor) ?: if (stored && form.device != null) "Already imported" else "Not chosen",
+                Text(form.name(form.nor) ?: if (showStored && form.device != null) "Already imported" else "Not chosen",
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             },
             trailingContent = { TextButton(onClick = { pickNor.launch(arrayOf("*/*")) }, enabled = !form.busy) { Text("Choose") } },
@@ -250,7 +292,16 @@ internal fun FirmwareRows(form: FirmwareForm, zaurus: Boolean, stored: Boolean) 
                 }
             },
         )
-        if (device?.hasSecondaryNand != false) ListItem(
+        if (device?.rita == true) {
+            for ((label, pick, launch) in listOf(
+                Triple("Language pack", form.language, { pickLanguage.launch(arrayOf("*/*")) }),
+                Triple("C: drive image", form.drive, { pickDrive.launch(arrayOf("*/*")) }),
+            )) ListItem(
+                headlineContent = { Text(label) },
+                supportingContent = { Text(form.name(pick) ?: if (showStored) "Already imported" else "Not chosen", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                trailingContent = { TextButton(onClick = launch, enabled = !form.busy) { Text("Choose") } },
+            )
+        } else if (device?.hasSecondaryNand != false) ListItem(
             headlineContent = { Text(if (device?.rx1950 == true) "OS image (CEOS.nbf)" else if (device?.nandRequired == false) "NAND image (optional)" else "NAND image") },
             supportingContent = { Text(form.name(form.nand) ?: "Not chosen", maxLines = 1, overflow = TextOverflow.Ellipsis) },
             trailingContent = { TextButton(onClick = { pickNand.launch(arrayOf("*/*")) }, enabled = !form.busy) { Text("Choose") } },

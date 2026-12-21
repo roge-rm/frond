@@ -1219,6 +1219,7 @@ private fun DisplaySheet(model: RunningModel, state: RunningBarState, actions: R
         model.readH4350BatteryDoor()
         model.readPsionCase()
         model.readTreoLid()
+        model.readRitaFlip()
         model.readZaurusRemote()
     }
     val groups = RunningSheets.groups(device)
@@ -1271,7 +1272,11 @@ private fun DisplaySheet(model: RunningModel, state: RunningBarState, actions: R
                 if (model.cameraAvailable) CameraRow(model)
                 else if (!device.springboard) UnavailableRow("Camera")
             }
-            if (device.has(Device.LID)) {
+            if (device.rita) {
+                val open = model.ritaFlip == "open"
+                SheetAction(if (open) "Close flip" else "Open flip",
+                    enabled = model.ritaFlip != null && model.busy == null) { model.changeRitaFlip(!open) }
+            } else if (device.has(Device.LID)) {
                 val open = model.treoLid == "open"
                 SheetAction(if (open) "Close lid" else "Open lid",
                     enabled = model.treoLid != null && model.busy == null) { model.changeTreoLid(!open) }

@@ -2199,6 +2199,28 @@ class RunningModel(
         }
     }
 
+    var ritaFlip by mutableStateOf<String?>(null)
+        private set
+
+    fun ritaFlipChanged(position: String) {
+        if (position == "open" || position == "closed") ritaFlip = position
+    }
+
+    fun readRitaFlip() {
+        if (!device.rita) return
+        val l = link ?: return
+        activity.lifecycleScope.launch {
+            val reply = withContext(Dispatchers.IO) { l.request("rita-flip", timeoutSeconds = 5) }
+            if (reply.ok && link === l) ritaFlipChanged(reply.message)
+        }
+    }
+
+    fun changeRitaFlip(open: Boolean) = device("Moving flip", "Couldn't move the flip", false) { l ->
+        val reply = l.request("rita-flip", if (open) "open" else "closed", timeoutSeconds = 5)
+        if (reply.ok) activity.runOnUiThread { ritaFlipChanged(reply.message) }
+        if (reply.ok) null else reply.message
+    }
+
     var treoLid by mutableStateOf<String?>(null)
         private set
 

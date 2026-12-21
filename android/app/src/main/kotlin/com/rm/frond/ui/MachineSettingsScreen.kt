@@ -485,7 +485,7 @@ fun MachineSettingsScreen(model: HomeModel) {
                 if (rows.engine) MachineEngineRow(draft.settings, false) { model.changeMachineSettings(it) }
                 if (rows.engine && draft.device.zodiac) MachineDirectStickRow(draft.settings, false) { model.changeMachineSettings(it) }
                 if (rows.engine && draft.device.aximX51v) MachineHostGpu3dRow(draft.settings, false) { model.changeMachineSettings(it) }
-                if (draft.device.infrared || draft.device.serialPort || draft.device.bluetooth || draft.device.clieHhe ||
+                if (draft.device.infrared || draft.device.serialPort || draft.device.bluetooth || draft.device.clieHhe || draft.device.rita ||
                     draft.device.networkModes.isNotEmpty() || draft.device.webPages)
                     Header("Connections", Modifier.padding(top = 16.dp))
                 if (syncId != null) TextButton(onClick = { syncOpen = true }) { Text("Sync settings") }
@@ -557,6 +557,10 @@ fun MachineSettingsScreen(model: HomeModel) {
                     draft.device.reasonFor(Device.BLUETOOTH)?.let { UnavailableRow("Bluetooth", it) }
                     UnavailableRow("USB Data Import", Device.HARDWARE_REASON)
                     draft.device.reasonFor(Device.PHS)?.let { UnavailableRow("PHS card", it) }
+                }
+                if (draft.device.rita) {
+                    draft.device.reasonFor(Device.INFRARED)?.let { UnavailableRow("Infrared beaming", it) }
+                    draft.device.reasonFor(Device.BLUETOOTH)?.let { UnavailableRow("Bluetooth", it) }
                 }
                 PendingPalmConnections(draft.device)
             }

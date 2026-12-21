@@ -20,6 +20,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import com.rm.frond.Device
 import com.rm.frond.Firmware
+import com.rm.frond.RitaFirmware
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -56,7 +57,9 @@ fun FirmwareScreen(model: HomeModel) {
         DestructiveConfirm("Remove the ${d.label} firmware?", text, "Remove", { removing = null }) {
             // Only the images go; the any-firmware mark and the Treo's variant choice stay for the machines added with them.
             val folder = Firmware.folder(context, d)
-            folder.walkTopDown().maxDepth(2).filter { it.isFile && it.name.endsWith(".bin") }.forEach { it.delete() }
+            if (d.rita) {
+                form.error = RitaFirmware.remove(folder)
+            } else folder.walkTopDown().maxDepth(2).filter { it.isFile && it.name.endsWith(".bin") }.forEach { it.delete() }
             changes++
             model.reload()
         }
@@ -96,7 +99,7 @@ fun FirmwareScreen(model: HomeModel) {
 // True when the picked file would replace different stored firmware. A Treo adds a variant and a Device Emulator
 // image is stored by its own id, so neither asks.
 private fun replacesStored(context: android.content.Context, device: Device): Boolean {
-    if (device.treo650 || device.deviceEmulator || !Firmware.ready(context, device)) return false
+    if (device.rita || device.treo650 || device.deviceEmulator || !Firmware.ready(context, device)) return false
     val picked = Firmware.picked(context)
     val stored = Firmware.primaryFirmware(context, device)
     if (!picked.isFile || !stored.isFile || picked.length() != stored.length()) return picked.isFile

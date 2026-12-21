@@ -312,7 +312,7 @@ class HomeModel(private val activity: HomeActivity) {
                         val (ipl, flash) = TreoFirmware.pair(activity)
                         putExtra(FrondActivity.EXTRA_NOR, ipl.path)
                         putExtra(FrondActivity.EXTRA_NAND, flash.path)
-                    } else if (!device.zaurus && !device.deviceEmulator) {
+                    } else if (!device.zaurus && !device.deviceEmulator && !device.rita) {
                         putExtra(FrondActivity.EXTRA_NOR, Firmware.primaryFirmware(activity, device).path)
                         if (!device.ipaq210 && !device.clieHhe) putExtra(FrondActivity.EXTRA_NAND, Firmware.nand(activity, device).path)
                     }

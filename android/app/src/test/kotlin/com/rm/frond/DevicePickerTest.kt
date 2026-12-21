@@ -8,7 +8,7 @@ class DevicePickerTest {
     private fun ids(group: String) = DevicePicker.groups().first { it.first == group }.second.map { it.id }
 
     @Test fun groupsInOrder() {
-        assertEquals(listOf("Palm OS 5", "Palm classic", "Handspring", "Sony CLIÉ", "Tapwave", "Dell", "HP", "AlphaSmart", "IBM", "Sharp", "Psion", "Microsoft", "Nokia", "Magic Cap", "Newton"), DevicePicker.groups().map { it.first })
+        assertEquals(listOf("Palm OS 5", "Palm classic", "Handspring", "Sony CLIÉ", "Tapwave", "Dell", "HP", "AlphaSmart", "IBM", "Sharp", "Psion", "Microsoft", "Nokia", "Magic Cap", "Sony Ericsson", "Newton"), DevicePicker.groups().map { it.first })
     }
 
     @Test fun everyDeviceHasAGroupAndADate() {
@@ -40,6 +40,20 @@ class DevicePickerTest {
             "psion-netpad")
         assertEquals(expected, ids("Psion"))
         for (id in expected) assertEquals(id, Device.byId(id)?.id)
+    }
+
+    @Test fun sonyEricssonOffersAllThreePhones() {
+        val phones = DevicePicker.groups().single { it.first == "Sony Ericsson" }.second
+        assertEquals(listOf("sonyericsson-p800", "sonyericsson-p900", "sonyericsson-p910"), phones.map { it.id })
+        for (phone in phones) {
+            assertTrue(phone.hardResetWorks)
+            assertTrue(!phone.infrared && !phone.bluetooth && !phone.memoryStick)
+            assertTrue(phone.reasonFor(Device.INFRARED) != null)
+            assertTrue(phone.reasonFor(Device.BLUETOOTH) != null)
+            val settings = MachineSettings(infrared = "link:peer", bluetooth = "link:peer").forDevice(phone)
+            assertEquals(InfraredChoice.OFF, settings.infrared)
+            assertEquals(BluetoothChoice.OFF, settings.bluetooth)
+        }
     }
 
     @Test fun oldestFirst() {

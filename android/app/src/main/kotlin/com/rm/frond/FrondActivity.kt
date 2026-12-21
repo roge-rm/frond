@@ -311,6 +311,7 @@ open class FrondActivity : SDLActivity() {
             if (name == "infrared") IrLink.acceptNativeState(state)
             if (name == "psion-keyboard") psionKeyboardLayout = state
             if (name == "newton-card") runOnUiThread { menuModel?.acceptNewtonCards(state) }
+            if (name == "rita-flip") runOnUiThread { menuModel?.ritaFlipChanged(state) }
             if (name == "treo-lid" && state in listOf("open", "closed")) onTreoLid(state == "open")
             if (name == "microphone") {
                 Log.i(TAG, "microphone: $state")
@@ -465,7 +466,7 @@ open class FrondActivity : SDLActivity() {
             arguments += saved.path
             arguments += launchCards
             // A Treo session records the flag itself; the selected firmware variant may not be the session's.
-            if (!device.treo650 && Firmware.storedAnyFirmware(this, device)) arguments += "--any-firmware"
+            if (!device.treo650 && !device.rita && Firmware.storedAnyFirmware(this, device)) arguments += "--any-firmware"
         } else if (device.zaurus && machineFolder != null) {
             arguments += device.coreFlags
             arguments += File(machineFolder, ZaurusImages.NAND).path
@@ -476,16 +477,32 @@ open class FrondActivity : SDLActivity() {
             val nor = mdeRom?.path ?: extras?.getString(EXTRA_NOR) ?: treoPair?.first?.path ?: Firmware.primaryFirmware(this, device).path
             val nand = extras?.getString(EXTRA_NAND) ?: treoPair?.second?.path ?: Firmware.nand(this, device).path
             arguments += device.coreFlags
-            arguments += nor
+            if (device.rita) {
+                val target = Firmware.folder(this, device)
+                val held = try { RitaFirmware.tryLock(target) } catch (_: java.io.IOException) { null }
+                if (held == null) {
+                    startRefused = RitaFirmware.IN_USE
+                    return device.coreFlags.toTypedArray()
+                }
+                val set = RitaFirmware.active(target)?.takeIf { it.complete }
+                if (set == null) {
+                    held.close()
+                    startRefused = "Import the ${device.label} firmware first."
+                    return device.coreFlags.toTypedArray()
+                }
+                // The core has read all three files by the time it connects.
+                link.whenConnected { held.close() }
+                arguments += set.arguments
+            } else arguments += nor
             if (device.sibo && machineSettings.siboRamKib != 0 && machineSettings.siboRamKib in device.siboRamSizes) arguments += listOf("--ram-kib", machineSettings.siboRamKib.toString())
             if (device.psionSeries5) arguments += listOf("--ram-size", machineSettings.series5RamMib.toString())
             arguments += machineSettings.strongArmArguments(device)
             if (device.osaris) arguments += listOf("--ram-size", machineSettings.osarisRamMib.toString())
             if (device.geofox) arguments += listOf("--ram-size", machineSettings.geofoxRamMib.toString())
-            if (!device.singleNand && !device.ipaq210 && !device.clieHhe && File(nand).isFile) arguments += listOf("--nand", nand)
+            if (!device.rita && !device.singleNand && !device.ipaq210 && !device.clieHhe && File(nand).isFile) arguments += listOf("--nand", nand)
             if (device.psionBootFiles && machineFolder != null) arguments += PsionProImages.arguments(machineFolder, device.netBook)
             // The stored firmware, which Home passes as EXTRA_NOR too, takes the machine's any-firmware mark.
-            if (File(nor).absoluteFile == Firmware.primaryFirmware(this, device).absoluteFile && Firmware.storedAnyFirmware(this, device))
+            if (!device.rita && File(nor).absoluteFile == Firmware.primaryFirmware(this, device).absoluteFile && Firmware.storedAnyFirmware(this, device))
                 arguments += "--any-firmware"
             // A new machine runs in its own folder, where cards above 128 MB live until the first save.
             if (!device.runs68k) session?.let { File(it).parentFile }?.takeIf { (it.isDirectory || it.mkdirs()) && it.canonicalFile != Sessions.folder(this).canonicalFile }?.let {

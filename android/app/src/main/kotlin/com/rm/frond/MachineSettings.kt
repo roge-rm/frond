@@ -267,7 +267,7 @@ data class MachineSettings(
     fun forDevice(device: Device): MachineSettings = copy(
         engine = if (device.engineChoice) engine else Engine.EXACT,
         speed = if (device.jornada) CpuSpeed.ORIGINAL else speed,
-        infrared = if (device.has(Device.INFRARED) &&
+        infrared = if (!device.rita && device.has(Device.INFRARED) &&
             (infrared != InfraredChoice.PRINTER || device.infraredPrinterGreyed == null)) infrared else InfraredChoice.OFF,
         serial = when {
             !device.has(Device.SERIAL) -> InfraredChoice.OFF
@@ -275,7 +275,7 @@ data class MachineSettings(
             serial == InfraredChoice.KEYBOARD && !device.runs(Device.SERIAL_KEYBOARD) -> InfraredChoice.OFF
             else -> serial
         },
-        bluetooth = if (device.has(Device.BLUETOOTH)) bluetooth else BluetoothChoice.OFF,
+        bluetooth = if (!device.rita && device.has(Device.BLUETOOTH)) bluetooth else BluetoothChoice.OFF,
         microphone = microphone && device.has(Device.MICROPHONE),
         network = if (network in device.networkModes) network else NetworkMode.DISABLED,
     )

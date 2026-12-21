@@ -146,6 +146,7 @@ data class Device internal constructor(
     fun runs(part: String) = part in hardwareSupported
     // The note on a greyed row for a part the device has, or null when it works or isn't there.
     fun reasonFor(part: String): String? = when {
+        rita && (part == INFRARED || part == BLUETOOTH) -> "Saving with this connection attached is unavailable."
         h4350 && part == USB -> HARDWARE_REASON
         has(part) && !runs(part) -> HARDWARE_REASON
         else -> null
@@ -157,7 +158,7 @@ data class Device internal constructor(
     val installsToCard: Boolean get() = rx1950 || h4350 || ipaq210
     // The core refuses rotate on the Revo; the 68k Palms have no rotate either.
     val rotates: Boolean get() = !runs68k && !epoc && !sibo && os != "newton-os"
-    val hardResetWorks: Boolean get() = palmOs || installsToCard || epoc || sibo || hp360lx || deviceEmulator || aximX51v || maemo || jornada || os == "newton-os"
+    val hardResetWorks: Boolean get() = rita || palmOs || installsToCard || epoc || sibo || hp360lx || deviceEmulator || aximX51v || maemo || jornada || os == "newton-os"
     // Windows CE links to the infrared phone but its infrared dial-up isn't checked there: the choice is greyed with this.
     val irPhoneGreyed: String? get() = if (irPhone && (hp360lx || aximX51v || h4350 || rx1950 || jornada820)) HARDWARE_REASON else null
     val irPhoneUsable: Boolean get() = irPhone && irPhoneGreyed == null
@@ -287,6 +288,7 @@ data class Device internal constructor(
     val jornada: Boolean get() = jornada720 || jornada820
     val hasSecondaryNand: Boolean get() = hasNand && !singleNand && !treo650 && !ipaq210 && !clieHhe
     val firmwareLabel: String get() = when {
+        rita -> "Core firmware image"
         os == "newton-os" -> "Newton ROM or MAME ZIP"
         clieHhe -> "Split ROM ZIP"
         ipaq210 -> "Firmware image (HPImage.bin)"
@@ -311,6 +313,8 @@ data class Device internal constructor(
     // ARM devices use the preview on qualified firmware, otherwise the queue limits only. The Zodiac's
     // sound has neither.
     val lowLatencyAudio: Boolean get() = sound && !runs68k && !zodiac && !epoc && !sibo && !nandBoot && !hp360lx && !deviceEmulator
+    val rita: Boolean get() = cohort == "p800-flash" || cohort == "p900-flash" || cohort == "p910-flash"
+
     val coreFlags: List<String> get() = listOf("--device", id)
     internal fun sdhcFamily(n: Int = 0): CardFamily? =
         storageSlots.getOrNull(n)?.families?.firstOrNull { it.family == "sdhc" }
@@ -349,7 +353,7 @@ data class Device internal constructor(
     // A 68k device has no JIT to pick and the HP 360LX and Jornadas always run Exact.
     val engineChoice: Boolean get() = !runs68k && !hp360lx && !jornada && os != "newton-os" && cohort != "magic-cap-rom"
     // These cores need an explicit Exact override.
-    val coreDefaultsFast: Boolean get() = zaurus || epoc || zire31 || nandBoot || h4350 || deviceEmulator || ipaq210 || treo650 || tungstenSlider || clieHhe || aximX51v || nokiaN8x0
+    val coreDefaultsFast: Boolean get() = rita || zaurus || epoc || zire31 || nandBoot || h4350 || deviceEmulator || ipaq210 || treo650 || tungstenSlider || clieHhe || aximX51v || nokiaN8x0
     val buttons: List<String> get() = buttonsText.split('|')
 
     internal fun unresolvedFirmware(): Device = withFirmware(firmwareVariants.firstOrNull { !it.powerSupported })
