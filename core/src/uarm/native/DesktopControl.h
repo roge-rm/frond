@@ -187,6 +187,15 @@ class DesktopControl {
         lastBluetooth=state;event("bluetooth",state);
     }
 
+    void pcLinkChanged(commands::Context& ctx) {
+        auto* rita = dynamic_cast<RitaSoc*>(ctx.soc);
+        if (!rita) return;
+        const std::string_view state = rita->PcLinkState();
+        if (state == lastPcLink) return;
+        lastPcLink = state;
+        event("pc-link", lastPcLink);
+    }
+
     bool PanelVisible() const { return channel.PanelVisible(); }
 
     // The save when the launcher went away failed; the core exits non-zero.
@@ -313,6 +322,7 @@ class DesktopControl {
     AttentionState lastAttention{};
     bool attentionSent{false};
     std::string lastMicrophone, lastCamera, lastSerial, lastUsb, lastInfrared, lastBluetooth, lastSync;
+    std::string lastPcLink = "off";
     std::string lastPsionKeyboard;
     const UsbHostBridge* syncPressBridge{nullptr};
     uint64_t syncPressRoute{0};
@@ -1571,7 +1581,7 @@ class DesktopControl {
             command == "ms-mkdir" || command == "ms-delete" || command == "ms-rename";
         const bool fileCommand = command == "save" || (command == "install" || command == "install-copy") || (command == "export" || command == "export-db") || command == "sd-insert" || command == "sd-export" || command == "sd2-insert" || command == "sd2-export" || command == "ms-insert" || command == "ms-export" || command == "input-replay";
         if (fileCommand && !frondPosix::IsAbsolutePath(path)) return {false, "argument", "An absolute file path is required."};
-        if (!fileCommand && !msFilesCommand && command != "sd-create" && command != "ms-create" && command != "sd-put-in" && command != "ms-put-in" && command != "sd2-create" && command != "sd2-put-in" && command != "ms-read-only" && command != "launch-app" && command != "delete-db" && command != "db-list" && command != "network-mode" && command != "keyboard-attach" && command != "keyboard-key" && command != "gamepad" && command != "gamepad-key" && command != "controller-map" && command != "rumble" && command != "app-active" && command != "serial-mode" && command != "usb-mode" && command != "irda-mode" && command != "irprinter" && command != "serialprinter" && command != "wprt-printer" && command != "printer" && command != "bluetooth-mode" && command != "sound-mode" && command != "display" && command != "microphone-mode" && command != "camera-mode" && command != "hold" && command != "phone-power" && command != "phone-sim" && command != "phone-signal" && command != "battery" && command != "rita-flip" && command != "zaurus-lid" && command != "zaurus-battery-door" && command != "ipaq-battery-door" && command != "headphones" && command != "headphones-preference" && command != "zaurus-remote" && command != "zaurus-remote-key" && command != "cradle-button" && command != "voice-key" && command != "cradle" && command != "speed" && command != "sync-profile" && command != "sync-start" && command != "activesync-start" && command != "activesync-answer" && !path.empty()) return {false, "argument", "This command takes no argument."};
+        if (!fileCommand && !msFilesCommand && command != "sd-create" && command != "ms-create" && command != "sd-put-in" && command != "ms-put-in" && command != "sd2-create" && command != "sd2-put-in" && command != "ms-read-only" && command != "launch-app" && command != "delete-db" && command != "db-list" && command != "network-mode" && command != "keyboard-attach" && command != "keyboard-key" && command != "gamepad" && command != "gamepad-key" && command != "controller-map" && command != "rumble" && command != "app-active" && command != "serial-mode" && command != "usb-mode" && command != "irda-mode" && command != "irprinter" && command != "serialprinter" && command != "wprt-printer" && command != "printer" && command != "bluetooth-mode" && command != "pc-link-mode" && command != "sound-mode" && command != "display" && command != "microphone-mode" && command != "camera-mode" && command != "hold" && command != "phone-power" && command != "phone-sim" && command != "phone-signal" && command != "battery" && command != "rita-flip" && command != "zaurus-lid" && command != "zaurus-battery-door" && command != "ipaq-battery-door" && command != "headphones" && command != "headphones-preference" && command != "zaurus-remote" && command != "zaurus-remote-key" && command != "cradle-button" && command != "voice-key" && command != "cradle" && command != "speed" && command != "sync-profile" && command != "sync-start" && command != "activesync-start" && command != "activesync-answer" && !path.empty()) return {false, "argument", "This command takes no argument."};
         if (command == "install") {
             if (X51v(ctx.soc)) {
                 const auto file = std::filesystem::u8path(path);
@@ -1738,6 +1748,17 @@ class DesktopControl {
             !(path == "wireless" && (palmWifi || ctx.testPalmWifi)))
             return {false, "unsupported", "This device has no emulated network."};
         const bool ritaLinks = deviceProfile5(ctx.soc->GetDeviceType())->board == DeviceBoard5::rita;
+        if (command == "pc-link-mode" || command == "pc-link-state") {
+            auto* rita = dynamic_cast<RitaSoc*>(ctx.soc);
+            if (!rita) return {false, "unsupported", "This device has no mRouter PC link."};
+            if (command == "pc-link-mode") {
+                if (path != "off" && path != "cable")
+                    return {false, "argument", "Choose off or cable."};
+                std::string why;
+                if (!rita->SetPcLink(path == "cable", why)) return {false, "pc-link", why};
+            }
+            return {true, "pc-link", rita->PcLinkState()};
+        }
         // Keep the Rita endpoints available for stock beaming tests.
         if(command=="bluetooth-state" || command=="bluetooth-mode") {
             if(!caps.bluetooth && !ritaLinks)

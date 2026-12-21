@@ -25,9 +25,12 @@ namespace frondNet {
 
 class SlirpIp : public IpNetwork {
    public:
-    explicit SlirpIp(std::shared_ptr<frondSync::ActiveSyncSession> activeSync = {}, size_t mtu = 1500);
+    enum class Mode { internet, mRouter };
+    explicit SlirpIp(std::shared_ptr<frondSync::ActiveSyncSession> activeSync = {}, size_t mtu = 1500,
+                     Mode mode = Mode::internet);
     ~SlirpIp() override;
     bool Valid() const;
+    bool MRouterRegistered() const;
     int AddLoopbackTcpForward(uint16_t hostPort, uint16_t guestPort);
     void EnableZodiacNetSyncWakeup();
     void SetPalmNetGateway(frondRadio::palmNet::Gateway* gateway);
@@ -47,6 +50,7 @@ class SlirpIp : public IpNetwork {
     struct Impl;
     std::shared_ptr<frondSync::ActiveSyncSession> activeSync;
     const size_t mtu;
+    const Mode mode;
     std::unique_ptr<Impl> impl;
     std::shared_ptr<frondRadio::MmsService> mmsService;
     std::string mmsLine;

@@ -13,6 +13,7 @@
 #include "p900_machine.h"
 #include "mmiodev_MemoryStickController.h"
 #include "MemoryStickCard.h"
+#include "net/SlirpIp.h"
 
 class RitaSoc final : public SoC, private HostInfraredPort, private MemoryStickSlot {
    public:
@@ -118,6 +119,30 @@ class RitaSoc final : public SoC, private HostInfraredPort, private MemoryStickS
     }
     std::string BluetoothState() override { return machine->hardware().bluetoothAttached() ? "on" : "off"; }
 
+    bool SetPcLink(bool enabled, std::string& why) {
+        if (enabled == bool(pcLink)) return true;
+        if (!enabled) {
+            machine->disconnectMRouter();
+            pcLink.reset();
+            return true;
+        }
+        auto network = std::make_unique<frondNet::SlirpIp>(nullptr, 1500, frondNet::SlirpIp::Mode::mRouter);
+        if (!network->Valid()) {
+            why = "Could not start the PC link network.";
+            return false;
+        }
+        if (!machine->connectMRouter(*network, true)) {
+            why = "The connector is in use.";
+            return false;
+        }
+        pcLink = std::move(network);
+        return true;
+    }
+    const char* PcLinkState() const {
+        if (!pcLink) return "off";
+        return pcLink->MRouterRegistered() ? "connected" : "waiting";
+    }
+
     RitaBoard::Flip Flip() const { return machine->hardware().flipState(); }
     void SetFlip(RitaBoard::Flip flip) {
         if (flip == Flip()) return;
@@ -211,6 +236,7 @@ class RitaSoc final : public SoC, private HostInfraredPort, private MemoryStickS
         SoC::Reset();
         if (machine) next->hardware().moveBluetoothFrom(machine->hardware());
         machine = std::move(next);
+        if (pcLink && !machine->connectMRouter(*pcLink, true)) pcLink.reset();
         if (infraredHooks.read) Infrared().SetHooks(&infraredHooks);
         penHeld = false;
         jamEnd = keyRelease = 0;
@@ -306,6 +332,7 @@ class RitaSoc final : public SoC, private HostInfraredPort, private MemoryStickS
     P900Machine::Engine engine;
     // The session's firmware field holds the merged core followed by the factory C: image.
     std::vector<uint8_t> firmware, saved;
+    std::unique_ptr<frondNet::SlirpIp> pcLink;
     std::unique_ptr<P900Machine> machine;
     MemoryStickController* stick = msCtrlrInitForSlot(*this);
     bool swapStick = false;

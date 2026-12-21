@@ -28,8 +28,13 @@ constexpr size_t bluetoothReplyCapacity = 4096;
 // hci and erihci reserve two controller credits before passing the rest to the Bluetooth stack.
 constexpr uint8_t bluetoothCommandCreditReserve = 2;
 constexpr unsigned connectorUart = 1;
+constexpr unsigned pcConnectorUart = 4;
+constexpr unsigned pcConnectorDsrIrq = 36;
+constexpr uint32_t pcConnectorDsrPin = 1u << 21;
 constexpr uint32_t bluetoothPowerPin = 1u << 11;
 constexpr uint32_t connectorCtsPin = 1u << 3, connectorDsrPin = 1u << 5;
+constexpr unsigned connectorCtsIrq = 55;
+constexpr uint32_t connectorCtsPolarity = 1u << (connectorCtsIrq - 32);
 constexpr unsigned oseUart = 2;
 constexpr uint32_t infraredEnable = 1u << 4;
 constexpr uint32_t flashBase = 0x90000000;
@@ -120,7 +125,7 @@ void RitaBoard::uartTransmit(void* context, unsigned channel, uint8_t value) {
     if (board.traceUart) std::fprintf(stderr, "UART%u TX %02x\n", channel + 1, unsigned(value));
     if (channel == connectorUart && board.bluetoothPowered() && !board.bluetoothClockPaused())
         board.bluetoothTransmit(value);
-    if (channel == connectorUart && board.connectorTransmit)
+    if (channel == (board.pcConnector ? pcConnectorUart : connectorUart) && board.connectorTransmit)
         board.connectorTransmit(board.connectorContext, value, board.clocks);
     if (channel == board.infraredUart() && board.infraredHooks.write && board.PowerEnabled())
         board.infraredHooks.write(value, board.infraredHooks.context);
@@ -159,7 +164,7 @@ void RitaBoard::moveBluetoothFrom(RitaBoard& source) {
 
 bool RitaBoard::bluetoothPowered() const {
     // The connector and controller share UART2. Attaching a cable selects the connector.
-    return !connectorAttached() && !(portRegs[1] & bluetoothPowerPin);
+    return (!connectorAttached() || pcConnector) && !(portRegs[1] & bluetoothPowerPin);
 }
 
 bool RitaBoard::bluetoothClockPaused() const {
@@ -247,7 +252,7 @@ void RitaBoard::bluetoothModeChanged(bool powerSwitch) {
         bluetoothHostFrame.clear();
         bluetoothHostActive = bluetoothFaultPending = false;
     }
-    if (connectorAttached()) return;
+    if (connectorAttached() && !pcConnector) return;
     port.setInputs(powered ? hostUartCts : 0);
     if (!powered)
         port.discardExternalInput();
@@ -429,10 +434,12 @@ void RitaBoard::pollBluetooth() {
     scheduleUarts();
 }
 
-void RitaBoard::setConnector(ConnectorTransmit transmit, void* context, uint8_t inputs) {
+void RitaBoard::setConnector(ConnectorTransmit transmit, void* context, uint8_t inputs, bool pcConnect) {
     const bool routeChanged = bool(connectorTransmit) != bool(transmit);
-    if (routeChanged) uart[connectorUart].discardExternalInput();
-    if (connectorTransmit && !transmit) {
+    const bool dock = transmit ? pcConnect : pcConnector;
+    const unsigned channel = dock ? pcConnectorUart : connectorUart;
+    if (routeChanged) uart[channel].discardExternalInput();
+    if (connectorTransmit && !transmit && !dock) {
         portRegs[0] |= connectorCtsPin | connectorDsrPin;
     }
     const uint8_t nextInputs = transmit ? inputs : 0;
@@ -440,24 +447,31 @@ void RitaBoard::setConnector(ConnectorTransmit transmit, void* context, uint8_t 
     connectorTransmit = transmit;
     connectorContext = context;
     connectorInputs = nextInputs;
-    if (routeChanged) bluetoothModeChanged(true);
-    if (transmit) {
-        uart[connectorUart].setInputs(connectorInputs);
-        intc.set(5 + connectorUart, uart[connectorUart].irq());
+    pcConnector = transmit && pcConnect;
+    if (routeChanged && !dock) bluetoothModeChanged(true);
+    if (transmit || dock) {
+        uart[channel].setInputs(connectorInputs);
+        if (dock && !transmit && routeChanged) uart[channel].signalBreak();
+        intc.set(5 + channel, uart[channel].irq());
     }
-    if (ctsChanged) intc.set(55, true);
+    if (dock && routeChanged) intc.set(pcConnectorDsrIrq, transmit != nullptr);
+    if (!dock && ctsChanged)
+        intc.set(connectorCtsIrq, bool(connectorInputs & hostUartCts) !=
+                                     bool(intc.read(0x10c) & connectorCtsPolarity));
     scheduleUarts();
 }
 
 bool RitaBoard::connectorReceive(uint8_t value) {
-    if (!connectorTransmit || !uart[connectorUart].receive(value)) return false;
+    if (!connectorTransmit || !uart[pcConnector ? pcConnectorUart : connectorUart].receive(value)) return false;
     scheduleUarts();
     return true;
 }
 
 size_t RitaBoard::connectorReceiveSpace() const {
-    return connectorAttached() ? uart[connectorUart].receiveSpace() : 0;
+    return connectorAttached() ? uart[pcConnector ? pcConnectorUart : connectorUart].receiveSpace() : 0;
 }
+
+bool RitaBoard::pcConnectorBreakPending() const { return uart[pcConnectorUart].breakPending(); }
 
 uint64_t RitaBoard::Time() {
     const uint64_t tick = uart[infraredUart()].currentClock();
@@ -749,12 +763,23 @@ bool RitaBoard::archiveStick(StateReader& a, RitaBoard* source, bool swap) {
     return true;
 }
 
-void RitaBoard::restoreDisconnectedLinks(bool cable, bool radio, unsigned bluetoothVersion) {
+void RitaBoard::restoreDisconnectedLinks(bool cable, bool radio, unsigned bluetoothVersion, bool pcCable,
+                                          bool pcBreak) {
     if (cable) {
         uart[connectorUart].discardExternalInput();
         uart[connectorUart].setInputs(0);
         intc.set(5 + connectorUart, uart[connectorUart].irq());
         portRegs[0] |= connectorCtsPin | connectorDsrPin;
+    }
+    if (pcCable || pcBreak) {
+        auto& port = uart[pcConnectorUart];
+        if (pcCable) {
+            port.discardExternalInput();
+            port.setInputs(0);
+            intc.set(pcConnectorDsrIrq, false);
+        }
+        port.signalBreak();
+        intc.set(5 + pcConnectorUart, port.irq());
     }
     if (radio && bluetoothVersion < 2) {
         // Legacy sessions lack the remaining bytes of a host frame already on the UART.
@@ -847,8 +872,9 @@ bool RitaBoard::map(ArmMem* mem, uint32_t dramBytes) {
     const uint32_t dramEnd = 0xd0000000 + dramBytes;
     // The P910 board configuration has 32 MiB SDRAM.
     p910Model = dramBytes == (32u << 20);
-    // Euart1 drains 32 bytes on the UART2 receive trigger at FCR 0x41.
+    // Euart1 drains 32 bytes on the receive trigger at FCR 0x41.
     uart[connectorUart].setRxLevel1(32);
+    uart[pcConnectorUart].setRxLevel1(32);
     uart[infraredUart()].setRxLevel1(32);
     // UART6 uses divisor 48 at 9600 baud and divisor 4 at 115200 baud.
     uart[infraredUart()].setBaudBase(460800);
@@ -1014,15 +1040,18 @@ bool RitaBoard::mmio(uint32_t pa, unsigned size, bool write, void* data) {
         if (offset >= 0x900 && offset < 0x934)
             return inputAccess(keypadRegs, offset - 0x900, size, write, data, keypadResult, 26);
         if (offset >= 0x100 && offset < 0x10c) {
+            const bool uart2Connector = connectorAttached() && !pcConnector;
             const uint32_t inputMask = (memoryStickAttached() ? memoryStickSensePin : 0) | (1u << 18) | 5u |
-                                       connectorCtsPin | (connectorAttached() ? connectorDsrPin : 0);
+                                       connectorCtsPin | (uart2Connector ? connectorDsrPin : 0) |
+                                       (pcConnector ? pcConnectorDsrPin : 0);
             uint32_t inputs = ((flip == Flip::closed) ? (1u << 18) : 0) |
                                     (jogPressed ? 0 : 4u) | uint32_t(jogPhase);
             if (memoryStickAttached() && !stickInserted) inputs |= memoryStickSensePin;
             // Euart1 reads the connector's CTS and DSR as active-low GPIO inputs.
-            if (connectorAttached() && !(connectorInputs & hostUartCts)) inputs |= connectorCtsPin;
-            if (connectorAttached() && !(connectorInputs & hostUartDsr)) inputs |= connectorDsrPin;
-            if (!connectorAttached() && !bluetoothPowered()) inputs |= connectorCtsPin;
+            if (uart2Connector && !(connectorInputs & hostUartCts)) inputs |= connectorCtsPin;
+            if (uart2Connector && !(connectorInputs & hostUartDsr)) inputs |= connectorDsrPin;
+            if (!uart2Connector && !bluetoothPowered()) inputs |= connectorCtsPin;
+            if (pcConnector && (connectorInputs & hostUartDsr)) inputs |= pcConnectorDsrPin;
             auto& reg = portRegs[(offset - 0x100) / 4];
             const uint32_t old = reg;
             if (!registerAccess(reg, offset, size, write, data,
@@ -1071,12 +1100,19 @@ bool RitaBoard::mmio(uint32_t pa, unsigned size, bool write, void* data) {
                     // Exyin switches the flip input to the opposite level after each transition.
                     if (index == 0x10c) {
                         intc.set(43, (flip == Flip::closed) == bool(next & (1u << (43 - 32))));
+                        // Euart1 switches the CTS interrupt to the opposite level.
+                        if ((connectorAttached() && !pcConnector) || ((previous ^ next) & connectorCtsPolarity))
+                            intc.set(connectorCtsIrq, bool(connectorInputs & hostUartCts) !=
+                                                         bool(next & connectorCtsPolarity) &&
+                                                         connectorAttached() && !pcConnector);
                         if (stickInserted) updateMemoryStickSense();
                         // For an empty slot, only a physical removal can raise the interrupt.
                         else if (!(next & memoryStickSensePolarity)) intc.set(memoryStickSenseIrq, false);
                     }
                     // The stock FIFO handler masks the interrupt to consume its notification.
                     if (index == 0 && ((previous & ~next) & (1u << 11))) intc.set(11, false);
+                    if (index == 0x100 && pcConnector && ((previous & ~next) & (1u << 4)))
+                        intc.set(pcConnectorDsrIrq, false);
                 } else value = intc.read(index);
             } else if ((aligned >= 0x400 && aligned <= 0x420) ||
                        (aligned == 0x500 || aligned == 0x504 || aligned == 0x514 ||

@@ -109,11 +109,11 @@ uint64_t ritaNanoseconds(uint64_t clocks) {
 }
 }
 
-bool P900Machine::connectMRouter(frondNet::IpNetwork& network) {
+bool P900Machine::connectMRouter(frondNet::IpNetwork& network, bool pcConnect) {
     if (board.connectorAttached() || serial) return false;
     mRouter = std::make_unique<frondModem::MRouterCable>(network);
     nextCablePoll = clocks + cablePollClocks;
-    board.setConnector(mRouterTransmit, this, hostUartCts | hostUartDsr | hostUartDcd);
+    board.setConnector(mRouterTransmit, this, hostUartCts | hostUartDsr | hostUartDcd, pcConnect);
     return true;
 }
 
@@ -311,10 +311,12 @@ bool P900Machine::saveState(std::vector<uint8_t>& out, std::string& why, bool ex
     auto bluetoothState = file.begin(bluetoothSection, 2);
     board.archiveBluetooth(bluetoothState, 2);
     file.end();
-    bool cable = board.connectorAttached(), radio = board.bluetoothAttached();
-    if (cable || radio) {
-        auto links = file.begin(linksSection, 1);
+    bool pcCable = board.pcConnectorAttached(), pcBreak = board.pcConnectorBreakPending();
+    bool cable = board.connectorAttached() && !pcCable, radio = board.bluetoothAttached();
+    if (cable || radio || pcCable || pcBreak) {
+        auto links = file.begin(linksSection, pcCable || pcBreak ? 2 : 1);
         links.DoBool(cable).DoBool(radio);
+        if (pcCable || pcBreak) links.DoBool(pcCable).DoBool(pcBreak);
         file.end();
     }
     file.finish();
@@ -390,13 +392,15 @@ std::unique_ptr<P900Machine> P900Machine::reopen(std::vector<uint8_t> nor, std::
         a.Require((bluetoothVersion == 2 || (bluetoothVersion == 1 && ram == RamSize::mib32)) &&
                       bluetoothState.complete(), "Rita Bluetooth state");
     }
-    bool cable = false, radio = false;
+    bool cable = false, radio = false, pcCable = false, pcBreak = false;
     if (const auto* section = file.find(linksSection)) {
         auto links = file.reader(*section);
         links.DoBool(cable).DoBool(radio);
-        a.Require(section->version == 1 && links.complete(), "Rita host links");
+        if (section->version == 2) links.DoBool(pcCable).DoBool(pcBreak);
+        a.Require((section->version == 1 || section->version == 2) &&
+                      !(cable && pcCable) && links.complete(), "Rita host links");
     }
-    if (a.ok()) machine->board.restoreDisconnectedLinks(cable, radio, bluetoothVersion);
+    if (a.ok()) machine->board.restoreDisconnectedLinks(cable, radio, bluetoothVersion, pcCable, pcBreak);
     machine->powerWaiting = file.flags & clockSleepFlag;
     a.Require(!machine->powerWaiting || machine->board.clockSleepRequested(), "P900 power state");
     CpuSession target{machine->processor};

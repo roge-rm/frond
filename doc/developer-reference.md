@@ -109,6 +109,7 @@ The core is in `core/` (based on CloudpilotEmu) and Dynarmic is in `vendor/dynar
 | `--sync-machine KEY`, `--sync-profile NAME` | Use the key to remember the handheld's assigned profile, or name a profile for this run. |
 | `--sync-user NAME`, `--sync-network` | Set the name given to a new Palm on its first HotSync, or route Network HotSync to the built-in Sync Manager, respectively. |
 | `--desktop-socket PATH` | Connect to the desktop launcher's control socket, see [Control socket](#control-socket). Not with `--run-for` or `--script`. |
+| `--pc-link-cable` | Attach the virtual PC Suite cable for a Sony Ericsson P-series phone. |
 | `--test-palm-wifi` | Refuse session saves, for Palm Wi-Fi Card test runs. Needs `--desktop-socket`, not with `--save-on-disconnect`. |
 | `--save-on-disconnect FILE` | Save the session to this absolute path if the control socket closes without a `quit`, then exit, 1 if that save failed. Holds `FILE.core` locked for the run. Needs `--desktop-socket`. |
 | `--script FILE` | Run console commands from a file at start. One per line, `#` starts a comment. |
@@ -476,6 +477,17 @@ The Zire 72 camera starts on the test pattern each run and goes back to it on a 
 | `ipaq-cf-network` | None to read, `ne2000`, `ethernet` or `off` | Adapter state. Eject the card in the CompactFlash slot before changing its type. |
 | `ipaq-usb-host` | None to read, an absolute read-only flash drive image path, `keyboard`, `mouse`, `printer` or `off` | USB dock state. |
 | `ipaq-usb-print` | An absolute output path | Save the printer's raw output and return the USB dock state. |
+
+### Sony Ericsson PC link
+
+Start the native core with `--pc-link-cable`, or attach the cable through the control socket. On the phone, select **Control panel → Connections → Cable → PC connect** and tap **Done**. The local PC peer handles mRouter registration. Choose Modem and then PC connect if the phone needs to restart its cable listener. On the P910i, use a session that has completed radio startup and attach with `pc-link-mode cable` after selecting PC connect. Older P910i organiser saves can stall before the cable listener starts.
+
+| Command | Argument | Reply |
+| --- | --- | --- |
+| `pc-link-mode` | `cable` or `off` | `pc-link`: `waiting`, `connected` or `off`. |
+| `pc-link-state` | None | Current PC link state. |
+
+When reopening a connected save, pass `--pc-link-cable` to attach the cable and let the phone register again. The `pc-link` event reports changes to the link state.
 
 ### Psion PLP
 

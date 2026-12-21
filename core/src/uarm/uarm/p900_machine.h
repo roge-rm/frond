@@ -48,7 +48,7 @@ class P900Machine {
     uint32_t run(uint32_t limit, uint32_t stopPc);
     std::string ramDigest() const;
     // The caller owns the network and keeps it alive until the cable is disconnected.
-    bool connectMRouter(frondNet::IpNetwork& network);
+    bool connectMRouter(frondNet::IpNetwork& network, bool pcConnect = false);
     void disconnectMRouter();
     bool mRouterIpOpen() const;
     bool connectSerial(const std::string& spec, std::string& endpoint, std::string& why);

@@ -57,7 +57,8 @@ class RitaBoard : private HostInfraredPort {
     void finishMemoryStickSwap();
     bool archiveStick(StateReader& a, RitaBoard* source, bool swap);
     void archiveStick(StateWriter& a, bool external);
-    void restoreDisconnectedLinks(bool cable, bool radio, unsigned bluetoothVersion);
+    void restoreDisconnectedLinks(bool cable, bool radio, unsigned bluetoothVersion, bool pcCable = false,
+                                  bool pcBreak = false);
     bool exportMemoryStick(std::vector<uint8_t>& image, bool& writeProtected) const;
     void setOfflineSim(bool present) { baseband.setOfflineSim(present); }
     bool offlineSimPresent() const { return baseband.offlineSimPresent(); }
@@ -79,10 +80,12 @@ class RitaBoard : private HostInfraredPort {
     bool jogStep(bool down);
     void setJogPressed(bool pressed);
     using ConnectorTransmit = void (*)(void*, uint8_t, uint64_t);
-    void setConnector(ConnectorTransmit transmit, void* context, uint8_t inputs);
+    void setConnector(ConnectorTransmit transmit, void* context, uint8_t inputs, bool pcConnect = false);
     bool connectorReceive(uint8_t value);
     size_t connectorReceiveSpace() const;
     bool connectorAttached() const { return connectorTransmit != nullptr; }
+    bool pcConnectorAttached() const { return pcConnector; }
+    bool pcConnectorBreakPending() const;
     // The endpoint must detach before the board is destroyed or replaced.
     HostInfraredPort* infraredPort() { return this; }
     bool infraredAttached() const { return infraredHooks.read || infraredHooks.write; }
@@ -226,6 +229,7 @@ class RitaBoard : private HostInfraredPort {
     ConnectorTransmit connectorTransmit = nullptr;
     void* connectorContext = nullptr;
     uint8_t connectorInputs = 0;
+    bool pcConnector = false;
     bool traceLcd = false;
     bool traceAudio = false;
     uint64_t nextDisplay = 0, nextDisplayScan = 0;

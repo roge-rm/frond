@@ -2,6 +2,7 @@
 
 #include "ActiveSyncForward.h"
 #include "MmsForward.h"
+#include "MRouterForward.h"
 #include "NetSyncForward.h"
 #include "NetSyncWakeup.h"
 #include "PalmNetTcpForward.h"
@@ -107,6 +108,7 @@ struct SlirpIp::Impl {
     std::unique_ptr<frondRadio::MmsWap> mmsWap;
     bool zodiacWakeup{false};
     ActiveSyncForward activeSync;
+    std::unique_ptr<MRouterForward> mRouter;
     bool announced{false};
     std::deque<std::vector<uint8_t>> incoming;
     // ARP replies for slirp, fed in from Poll rather than from inside slirp's callback.
@@ -114,7 +116,7 @@ struct SlirpIp::Impl {
     std::vector<pollfd> descriptors;
     std::set<Timer*> timers;
 
-    Impl(const std::shared_ptr<frondSync::ActiveSyncSession>& active, size_t mtu) {
+    Impl(const std::shared_ptr<frondSync::ActiveSyncSession>& active, size_t mtu, Mode mode) {
         callbacks.send_packet = [](const void* bytes, size_t size, void* context) -> slirp_ssize_t {
             auto& self = *static_cast<Impl*>(context);
             const auto* frame = static_cast<const uint8_t*>(bytes);
@@ -154,6 +156,7 @@ struct SlirpIp::Impl {
         ConfigureSlirpPoll(config, callbacks);
         config.in_enabled = true;
         config.in6_enabled = false;
+        config.restricted = mode == Mode::mRouter;
         config.vhostname = "frond";
         config.vnetwork.s_addr = htonl(0x0a000200);
         config.vnetmask.s_addr = htonl(0xffffff00);
@@ -163,7 +166,13 @@ struct SlirpIp::Impl {
         config.if_mtu = mtu;
         config.if_mru = mtu;
         slirp = slirp_new(&config, &callbacks, this);
-        if (active) activeSync.Configure(slirp, hostAddress, 0x0a000200, 0xffffff00, guestAddress, dnsAddress, active);
+        if (mode == Mode::mRouter) {
+            mRouter = std::make_unique<MRouterForward>();
+            if (!mRouter->Configure(slirp) && slirp) {
+                slirp_cleanup(slirp);
+                slirp = nullptr;
+            }
+        } else if (active) activeSync.Configure(slirp, hostAddress, 0x0a000200, 0xffffff00, guestAddress, dnsAddress, active);
         else netSync.Configure(slirp, hostAddress, 0x0a000200);
     }
     ~Impl() {
@@ -200,11 +209,12 @@ struct SlirpIp::Impl {
     }
 };
 
-SlirpIp::SlirpIp(std::shared_ptr<frondSync::ActiveSyncSession> active, size_t mtu)
-    : activeSync(std::move(active)), mtu(mtu), impl(std::make_unique<Impl>(activeSync, mtu)) {}
+SlirpIp::SlirpIp(std::shared_ptr<frondSync::ActiveSyncSession> active, size_t mtu, Mode mode)
+    : activeSync(std::move(active)), mtu(mtu), mode(mode), impl(std::make_unique<Impl>(activeSync, mtu, mode)) {}
 SlirpIp::~SlirpIp() = default;
 
 bool SlirpIp::Valid() const { return impl->slirp; }
+bool SlirpIp::MRouterRegistered() const { return impl->mRouter && impl->mRouter->Registered(); }
 
 int SlirpIp::AddLoopbackTcpForward(uint16_t hostPort, uint16_t guestPort) {
     if (!Valid()) return EINVAL;
@@ -241,6 +251,13 @@ void SlirpIp::EnableZodiacNetSyncWakeup() { impl->zodiacWakeup = true; }
 void SlirpIp::Input(const uint8_t* packet, size_t size, uint64_t now) {
     if (!Valid() || size < 20 || size > 1500 || (packet[0] >> 4) != 4) return;
     impl->now = now;
+    if (impl->mRouter) {
+        if (auto answer = impl->mRouter->DnsReply(packet, size); !answer.empty()) {
+            if (impl->incoming.size() < queueLimit) impl->incoming.push_back(std::move(answer));
+            return;
+        }
+        if (!impl->mRouter->Accept(packet, size)) return;
+    }
     if (impl->mmsWap && IsMmsWapPacket(packet, size)) {
         const auto header = std::size_t(packet[0] & 15) * 4;
         const auto source = Get16(packet + header);
@@ -272,6 +289,10 @@ void SlirpIp::Input(const uint8_t* packet, size_t size, uint64_t now) {
     std::copy(guestMac, guestMac + 6, frame.begin() + 6);
     Put16(&frame[12], 0x0800);
     std::copy(packet, packet + size, frame.begin() + 14);
+    if (impl->mRouter) {
+        impl->Feed(frame);
+        return;
+    }
     if (!impl->mms.Input(packet, size)) return;
     if (activeSync ? !impl->activeSync.Input(frame) : !impl->netSync.Input(frame)) return;
     if (!impl->palmNet.Input(frame, now)) return;
@@ -295,6 +316,10 @@ void SlirpIp::Poll(uint64_t now) {
             timer->callback(timer->context);
         }
     PollSlirp(impl->slirp, impl->descriptors, Impl::Add, Impl::Events, impl.get());
+    if (impl->mRouter) {
+        impl->mRouter->Poll();
+        return;
+    }
     impl->netSync.Poll();
     impl->mms.Poll();
     impl->spin.Poll();
@@ -306,7 +331,7 @@ void SlirpIp::Reset() {
     const uint64_t now = impl->now;
     const bool zodiacWakeup = impl->zodiacWakeup;
     impl.reset();
-    impl = std::make_unique<Impl>(activeSync, mtu);
+    impl = std::make_unique<Impl>(activeSync, mtu, mode);
     impl->palmNet.Configure(impl->slirp, palmNetGateway);
     if (mmsService) {
         impl->mms.Configure(impl->slirp, mmsService, mmsLine);

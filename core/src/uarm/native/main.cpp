@@ -198,6 +198,7 @@ struct Options {
     bool newtonCardProtected, newtonCardEject, newtonCardReinsert;
     bool emulatedTime;  // --emulated-time
     optional<string> desktopSocket;
+    bool pcLinkCable;
     bool testPalmWifi;
     optional<string> saveOnDisconnect;
     optional<string> workFolder;
@@ -3032,6 +3033,10 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         const bool x51v = deviceType == deviceTypeAximX51v;
         const bool jornada = deviceTypeIsJornada5(deviceType);
         const bool rita = deviceProfile5(deviceType) && deviceProfile5(deviceType)->board == DeviceBoard5::rita;
+        if (options.pcLinkCable && !rita) {
+            cerr << "--pc-link-cable requires a Sony Ericsson P-series phone." << endl;
+            return false;
+        }
         const auto releaseX51vDisk = [fromSession = sessionDevice != deviceTypeInvalid](uint8_t* bytes) {
             if (fromSession) free(bytes);
             else delete[] bytes;
@@ -4816,6 +4821,13 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         }
 
         unique_ptr<DesktopControl> desktop;
+        if (options.pcLinkCable) {
+            std::string why;
+            if (!ritaSoc->SetPcLink(true, why)) {
+                cerr << "PC link: " << why << endl;
+                return false;
+            }
+        }
         if (options.desktopSocket) {
             desktop = make_unique<DesktopControl>(*options.desktopSocket, !options.disableAudio,
                                                   options.saveOnDisconnect.value_or(string()));
@@ -5453,7 +5465,10 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 if (desktop) { desktop->microphoneChanged(commandContext); desktop->cameraChanged(commandContext); desktop->serialChanged(commandContext); desktop->syncChanged(commandContext); }
                 if (desktop) desktop->usbChanged(commandContext);
                 if (desktop) desktop->infraredChanged(commandContext);
-                if (desktop) desktop->bluetoothChanged(commandContext);
+                if (desktop) {
+                    desktop->bluetoothChanged(commandContext);
+                    desktop->pcLinkChanged(commandContext);
+                }
                 if (desktop) desktop->controllerChanged(hostControllers.Connected());
                 if (desktop && (psionPro || deviceType == deviceTypePsionSeries5 ||
                                 deviceType == deviceTypeOregonOsaris || deviceType == deviceTypeGeofoxOne))
@@ -6122,6 +6137,8 @@ int main(int argc, char** argv) {
         });
 
     program.add_argument("--desktop-socket").help("private desktop control socket");
+    program.add_argument("--pc-link-cable").help("attach the P-series PC link cable")
+        .default_value(false).implicit_value(true);
 
     program.add_argument("--test-palm-wifi")
         .help("enable test-only Palm Wi-Fi Card commands on the desktop socket")
@@ -6347,6 +6364,7 @@ int main(int argc, char** argv) {
                        .newtonCardReinsert = program.get<bool>("--newton-card-reinsert"),
                        .emulatedTime = program.get<bool>("--emulated-time"),
                        .desktopSocket = program.present("--desktop-socket"),
+                       .pcLinkCable = program.get<bool>("--pc-link-cable"),
                        .testPalmWifi = program.get<bool>("--test-palm-wifi"),
                        .saveOnDisconnect = program.present("--save-on-disconnect"),
                        .workFolder = program.present("--work-folder"),

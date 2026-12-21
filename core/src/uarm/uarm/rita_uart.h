@@ -17,6 +17,8 @@ class RitaUart {
     bool receive(uint8_t value);
     size_t receiveSpace() const { return wireCapacity - rxWire.size(); }
     void setInputs(uint8_t inputs);
+    void signalBreak() { lineBreak = true; }
+    bool breakPending() const { return lineBreak; }
     void discardExternalInput();
     bool irq() const { return interrupt() != 1; }
     bool externalInputPending() const { return !rxWire.empty(); }
@@ -71,6 +73,7 @@ class RitaUart {
     unsigned rxLevel1 = 16;
     bool txIrq = true, overrun = false;
     bool restartRxTimeout = false;
+    bool lineBreak = false;
     Transmit transmit = nullptr;
     void* context = nullptr;
     unsigned channel = 0;

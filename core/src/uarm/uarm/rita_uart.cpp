@@ -28,7 +28,7 @@ uint64_t RitaUart::byteClocks() const {
 }
 
 uint8_t RitaUart::interrupt() const {
-    if ((ier & 4) && overrun) return 6;
+    if ((ier & 4) && (overrun || lineBreak)) return 6;
     if (ier & 1) {
         if (rx.size() >= threshold()) return 4;
         if (!rx.empty() && clocks - lastRx >= 4 * byteClocks()) return 12;
@@ -94,8 +94,9 @@ uint8_t RitaUart::read(unsigned reg) {
         case 3: return lcr;
         case 4: return mcr;
         case 5: {
-            const uint8_t status = (tx.empty() ? 0x60 : 0) | (rx.empty() ? 0 : 1) | (overrun ? 2 : 0);
-            overrun = false;
+            const uint8_t status = (tx.empty() ? 0x60 : 0) | (rx.empty() ? 0 : 1) |
+                                   (overrun ? 2 : 0) | (lineBreak ? 0x18 : 0);
+            overrun = lineBreak = false;
             return status;
         }
         case 6: {
