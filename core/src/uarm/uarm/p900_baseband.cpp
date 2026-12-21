@@ -47,15 +47,24 @@ P900Baseband::Reply P900Baseband::receiveFrameByte(uint8_t value, Protocol proto
         if (payloadBytes == 0x1c && argument == 0x73)
             return {{guest, 8, 0, service, 0xa3, 0x16, 0x73, 1, 0, 0, 0, 0, 0}, 13};
     }
+    if (offlineSim && service == 0x49 && signal == 0x0533 &&
+        payloadBytes == 0x31 && argument == 0x5e) {
+        // The SIM operator parameters contain two empty names.
+        return {{guest, 49, 0, service, 0xb8, 0x16, 0x5e, 1}, 54};
+    }
+    if (offlineSim && service == 0x69 && signal == 0x12fa && payloadBytes == 8) {
+        // The offline card supplies no phonebook state beyond the three zero entries.
+        return {{guest, 8, 0, service, 0x81, 0x12, 0, 1}, 13};
+    }
     if (service != 0x62) return {};
     // The dial number list has room for 13 entries. Only the default 112 is available without a SIM.
     if (signal == 0x413f && payloadBytes == 5 && argument == 0)
         return {{guest, 56, 0, service, 0xc9, 0x22, 0, 1, 0x11, 0xf2, 0xff}, 61};
-    // The offline phone has no enabled service flags or SIM card.
+    // The offline phone has no enabled network service flags.
     if (signal == 0x4331 && payloadBytes == 2)
         return {{guest, 9, 0, service, 0x3d, 0x17}, 14};
     if (signal == 0x4339 && payloadBytes == 2)
-        return {{guest, 3, 0, service, 0x3e, 0x17}, 8};
+        return {{guest, 3, 0, service, 0x3e, 0x17, uint8_t(offlineSim)}, 8};
     if (signal == 0x4398 && payloadBytes == 2) {
         const uint16_t reply = protocol == Protocol::p800R1c02 ? 0x4e86 : 0x4f4e;
         return {{guest, 4, 0, service, uint8_t(reply), uint8_t(reply >> 8), 0, 0, 0}, 9};
