@@ -103,7 +103,10 @@ void RitaBoard::uartTransmit(void* context, unsigned channel, uint8_t value) {
     if (channel == infraredUart && board.infraredHooks.write && board.PowerEnabled())
         board.infraredHooks.write(value, board.infraredHooks.context);
     if (channel != oseUart) return;
-    const auto protocol = board.driveNor ? P900Baseband::Protocol::p800R1c02 : P900Baseband::Protocol::p900;
+    using Protocol = P900Baseband::Protocol;
+    auto protocol = Protocol::p900;
+    if (board.driveNor) protocol = Protocol::p800R1c02;
+    else if (board.p910Model) protocol = Protocol::p910R5b01;
     const auto reply = board.baseband.oseByte(value, board.clocks, protocol);
     for (unsigned i = 0; i < reply.size; ++i) board.uart[channel].receive(reply.data[i]);
 }

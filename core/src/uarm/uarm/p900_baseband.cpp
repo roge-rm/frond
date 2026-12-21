@@ -46,6 +46,10 @@ P900Baseband::Reply P900Baseband::receiveFrameByte(uint8_t value, Protocol proto
             // R1C02 expects a list of three-byte entries. The offline list is empty.
             return {{guest, 0x16, 0, service, 0xd3, 0x16, 0xa6, 1}, 0x1b};
         }
+        if (protocol == Protocol::p910R5b01 && offlineSim && payloadBytes == 0x10 && argument == 0x0c) {
+            // R5B01 reads ten supplementary service bytes. The offline card enables none.
+            return {{guest, 0x10, 0, service, 0x9e, 0x16, 0x0c, 1}, 0x15};
+        }
         if (payloadBytes == 8 && argument == 0x18)
             return {{guest, 8, 0, service, 0x81, 0x16, 0x18, 1, 0, 0, 0, 0, 0}, 13};
         if (payloadBytes == 0x1c && argument == 0x73)

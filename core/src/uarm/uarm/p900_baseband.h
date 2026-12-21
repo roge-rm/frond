@@ -12,7 +12,7 @@ class P900Baseband {
         std::array<uint8_t, 61> data{};
         unsigned size = 0;
     };
-    enum class Protocol { p900, p800R1c02 };
+    enum class Protocol { p900, p800R1c02, p910R5b01 };
     Reply oseByte(uint8_t value, uint64_t clocks, Protocol protocol = Protocol::p900);
     Reply advance(uint64_t clocks);
     void setOfflineSim(bool present) { offlineSim = present; }
