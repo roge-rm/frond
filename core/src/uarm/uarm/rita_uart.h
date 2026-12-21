@@ -20,6 +20,10 @@ class RitaUart {
     void discardExternalInput();
     bool irq() const { return interrupt() != 1; }
     bool externalInputPending() const { return !rxWire.empty(); }
+    bool idleInMode(uint32_t rate, uint8_t line, uint8_t fifo, uint8_t interrupts, uint8_t modem) const {
+        return baud() == rate && lcr == line && fifoControl == fifo && ier == interrupts && mcr == modem &&
+               rx.empty() && rxWire.empty() && tx.empty();
+    }
     bool internalLoopback() const { return mcr & 0x10; }
     uint64_t currentClock() const { return clocks; }
     uint32_t baud() const { return baudBase / (divisor ? divisor : 1); }

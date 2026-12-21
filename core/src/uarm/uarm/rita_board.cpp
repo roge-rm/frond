@@ -752,6 +752,14 @@ void RitaBoard::restoreDisconnectedLinks(bool cable, bool radio, unsigned blueto
         bluetoothHostLost();
         bluetoothModeChanged();
     }
+    const auto& port = uart[connectorUart];
+    if (!bluetoothVersion && !p910Model && !cable && bluetoothPowered() && !bluetoothClockPaused() &&
+        port.idleInMode(115200, 3, 0x41, 0x0f, 0)) {
+        // The older drivers leave UART2 in this mode while waiting for the dropped Reset.
+        constexpr uint8_t resetComplete[]{4, 0x0e, 4, 1 + bluetoothCommandCreditReserve, 3, 0x0c, 0};
+        bluetoothReplies.assign(std::begin(resetComplete), std::end(resetComplete));
+        fillBluetoothInput(false);
+    }
     scheduleUarts();
 }
 
