@@ -285,15 +285,17 @@ inline bool gdbServer(Device device) {
 using Capabilities = DeviceCapabilities5;
 inline Capabilities capabilities(Device device) {
     auto caps = profile(device).capabilities;
-    if (isRita(device)) caps.infrared = caps.bluetooth = caps.sound = true;
+    if (isRita(device)) caps.sound = true;
     return caps;
 }
 // The peripheral rows: a part the device has (shown) and one Frond runs (usable). A part it has that Frond
 // doesn't run yet is greyed with hardwareReason().
 inline bool has(Device device, DeviceHardware5 part) { return deviceProfileHas5(profile(device), part); }
 inline bool runs(Device device, DeviceHardware5 part) {
-    if (isRita(device) && (part == DeviceHardware5::infrared || part == DeviceHardware5::bluetooth ||
-                           part == DeviceHardware5::speaker || part == DeviceHardware5::battery)) return true;
+    if (isRita(device)) {
+        if (part == DeviceHardware5::infrared || part == DeviceHardware5::bluetooth) return false;
+        if (part == DeviceHardware5::speaker || part == DeviceHardware5::battery) return true;
+    }
     return deviceProfileRuns5(profile(device), part);
 }
 // The Network modes a device offers, as the core's network-mode names: none when it has no emulated network,
@@ -324,6 +326,8 @@ inline QString hardwareReason() { return QString::fromLatin1(deviceHardwareReaso
 inline QString imageReason() { return QString::fromLatin1(deviceImageReason5); }
 // The tooltip of a part's row: the reason when it's greyed, else tip.
 inline QString hardwareTip(Device device, DeviceHardware5 part, const QString& tip = {}) {
+    if (isRita(device) && (part == DeviceHardware5::infrared || part == DeviceHardware5::bluetooth))
+        return QCoreApplication::translate("Firmware", "Saving with this connection attached is unavailable.");
     if (isH4350(device) && part == DeviceHardware5::usb) return QString::fromLatin1(h4350UsbReason5);
     return has(device, part) && !runs(device, part) ? hardwareReason() : tip;
 }
@@ -811,7 +815,7 @@ inline QString validateFiles(Device chosen, const QString& norPicked, const QStr
     }
     if (newton.status != newtonImage::Status::unrelated || deviceTypeIsNewton5(int(chosen)))
         return QString::fromUtf8(newtonImage::Error(newton.status));
-    if (const auto* message = p900Image::StagedImportError(norPath.toStdU16String()))
+    if (const auto* message = p900Image::StagedImportError(norPath.toStdU16String(), false))
         return QString::fromUtf8(message);
     const auto magiccap = magiccapRom(nor);
     if (magiccap.status != magiccapImage::Status::unrelated) {

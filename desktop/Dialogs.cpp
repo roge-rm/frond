@@ -466,6 +466,11 @@ void showStoredFirmware(QWidget* parent, const QString& root, const QString& ses
                         if (frondFirmware::treoSelected(root) == variant || frondFirmware::treoSelected(root).isEmpty())
                             if (const auto left = frondFirmware::treoInstalled(root); !left.isEmpty()) frondFirmware::selectTreo(root, left.first());
                     }});
+            } else if (frondFirmware::isRita(d) && QFileInfo::exists(frondFirmware::folder(root, d) + "/active-set")) {
+                entries.push_back({frondFirmware::deviceName(d), [root, d, &dialog] {
+                    const auto error = frondFirmware::removeRitaSet(root, d);
+                    if (!error.isEmpty()) QMessageBox::warning(&dialog, QObject::tr("Frond"), error);
+                }});
             } else if (frondFirmware::ready(root, d)) {
                 entries.push_back({frondFirmware::deviceName(d), [root, d] {
                     // Only the images go; the any-firmware mark stays for the machines added with it.
@@ -513,13 +518,16 @@ QString FirmwareDialog::importImages() {
     }
     const auto detected = chosen == Device::automatic ? frondFirmware::detectPicked(nor->text()) : chosen;
     const bool rita = frondFirmware::isRita(detected);
-    const QStringList ritaFiles{nor->text(), ritaLanguage->text(), ritaDrive->text()};
+    frondFirmware::RitaFirmwareSet ritaSet;
     if (rita) {
+        const QStringList ritaFiles{nor->text(), ritaLanguage->text(), ritaDrive->text()};
         const bool installed = frondFirmware::ready(root, detected);
         if (installed && ritaFiles == QStringList{QString(), QString(), QString()}) {
             stored = detected;
             return {};
         }
+        if (const auto error = frondFirmware::readRitaSet(detected, ritaFiles, allowUnsupportedRoms(), ritaSet);
+            !error.isEmpty()) return error;
         if (installed && !confirmVerb(this, tr("Replace firmware"),
                                       tr("Replace the stored %1 firmware set?").arg(frondFirmware::deviceName(detected)),
                                       tr("Replace")))
@@ -582,8 +590,10 @@ QString FirmwareDialog::importImages() {
         importing = true;
         setEnabled(false);
         std::unique_ptr<QThread> worker(QThread::create([&] {
-            if (rita) error = frondFirmware::importRitaSet(root, chosen, ritaFiles, any, unsupported);
-            else error = frondFirmware::importImages(root, chosen, norPath, nandPath, &chosen, any, &unsupported);
+            if (rita) {
+                error = frondFirmware::storeRitaSet(root, chosen, ritaSet);
+                unsupported = ritaSet.unsupported;
+            } else error = frondFirmware::importImages(root, chosen, norPath, nandPath, &chosen, any, &unsupported);
         }));
         QProgressDialog progress(tr("Copying the firmware…"), QString(), 0, 0, this);
         progress.setWindowModality(Qt::WindowModal);

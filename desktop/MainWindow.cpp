@@ -5715,7 +5715,8 @@ void MainWindow::attachBluetooth() {
 }
 // Points the core at the hub's socket once the hub listens there and the core is free.
 void MainWindow::applyBluetoothLink() {
-    if (!client.running() || stopping || bluetoothImageMissing || !bluetoothViaHub() || !bluetoothListening || !bluetoothSent.isEmpty()) return;
+    if (!client.running() || stopping || !frondFirmware::capabilities(runningDevice).bluetooth ||
+        bluetoothImageMissing || !bluetoothViaHub() || !bluetoothListening || !bluetoothSent.isEmpty()) return;
     const auto argument = bluetoothArgument();
     if (argument == bluetoothCore || !client.available()) return;
     if (send("bluetooth-mode", argument)) bluetoothSent = argument;

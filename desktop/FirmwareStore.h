@@ -184,8 +184,13 @@ inline QStringList ritaSet(const QString& root, Device device) {
     return files;
 }
 
-inline QString importRitaSet(const QString& root, Device device, const QStringList& files, bool any,
-                             bool& unsupported) {
+struct RitaFirmwareSet {
+    QList<QByteArray> images;
+    bool unsupported = false;
+};
+
+inline QString readRitaSet(Device device, const QStringList& files, bool any, RitaFirmwareSet& result) {
+    if (files.size() != 3) return QStringLiteral("Choose the core, language pack and C: drive image.");
     QList<QByteArray> images;
     for (const auto& path : files) {
         QFile file(path);
@@ -198,7 +203,6 @@ inline QString importRitaSet(const QString& root, Device device, const QStringLi
         images.append(file.readAll());
         if (images.last().size() != file.size()) return QStringLiteral("Couldn't read %1.").arg(path);
     }
-    if (images.size() != 3) return QStringLiteral("Choose the core, language pack and C: drive image.");
     p900Image::Firmware firmware;
     const bool p800 = int(device) == deviceTypeSonyEricssonP800;
     const bool p910 = int(device) == deviceTypeSonyEricssonP910;
@@ -206,23 +210,36 @@ inline QString importRitaSet(const QString& root, Device device, const QStringLi
     const auto status = p800 ? p900Image::ImportP800(bytes(0), bytes(1), bytes(2), firmware)
                       : p910 ? p900Image::ImportP910(bytes(0), bytes(1), bytes(2), firmware)
                              : p900Image::Import(bytes(0), bytes(1), bytes(2), any, firmware);
-    if (status != p900Image::Status::accepted)
+    if (status != p900Image::Status::accepted) {
+        if (status == p900Image::Status::unrelated || status == p900Image::Status::wrongModel ||
+            status == p900Image::Status::invalidCore || status == p900Image::Status::accessoryFirmware)
+            if (const auto* message = p900Image::StagedImportError(files[0].toStdU16String(), false))
+                return QString::fromUtf8(message);
         return QString::fromUtf8(p800 ? p900Image::ErrorP800(status)
                                 : p910 ? p900Image::ErrorP910(status) : p900Image::Error(status));
+    }
+    const bool unsupported = !p800 && !p910 && p900Image::InspectCore(bytes(0)) == p900Image::Status::otherFirmware;
+    result = {std::move(images), unsupported};
+    return {};
+}
 
-    unsupported = !p800 && !p910 && p900Image::InspectCore(bytes(0)) == p900Image::Status::otherFirmware;
+inline QString storeRitaSet(const QString& root, Device device, const RitaFirmwareSet& firmware) {
     const auto target = folder(root, device);
     const auto error = QStringLiteral("Couldn't save the firmware set.");
     if (!QDir().mkpath(target)) return error;
+    QLockFile lock(target + "/active-set.lock");
+    if (!lock.tryLock()) return QStringLiteral("The firmware set is in use. Try again.");
+    const auto previous = ritaSetFolder(root, device);
     QTemporaryDir set(target + "/set-XXXXXX");
     if (!set.isValid()) return error;
     const QStringList names{"core.bin", "language.bin", "c-drive.bin"};
     for (int i = 0; i < names.size(); ++i) {
         QFile output(set.filePath(names[i]));
-        if (!output.open(QIODevice::WriteOnly) || output.write(images[i]) != images[i].size() || !output.flush())
+        const auto& image = firmware.images[i];
+        if (!output.open(QIODevice::WriteOnly) || output.write(image) != image.size() || !output.flush())
             return error;
     }
-    if (unsupported) {
+    if (firmware.unsupported) {
         QFile marker(set.filePath("any-firmware"));
         if (!marker.open(QIODevice::WriteOnly)) return error;
     }
@@ -231,6 +248,19 @@ inline QString importRitaSet(const QString& root, Device device, const QStringLi
     if (!selection.open(QIODevice::WriteOnly) || selection.write(name) != name.size() || !selection.commit())
         return error;
     set.setAutoRemove(false);
+    if (!previous.isEmpty() && !QDir(previous).removeRecursively())
+        return QStringLiteral("The new set is active, but the previous set couldn't be removed.");
+    return {};
+}
+
+inline QString removeRitaSet(const QString& root, Device device) {
+    const auto target = folder(root, device);
+    QLockFile lock(target + "/active-set.lock");
+    if (!lock.tryLock()) return QStringLiteral("The firmware set is in use. Try again.");
+    QFile active(target + "/active-set");
+    const auto set = ritaSetFolder(root, device);
+    if ((active.exists() && !active.remove()) || (!set.isEmpty() && !QDir(set).removeRecursively()))
+        return QStringLiteral("Couldn't remove the firmware set.");
     return {};
 }
 
