@@ -284,17 +284,13 @@ inline bool gdbServer(Device device) {
 // Which settings a device supports, from the device table.
 using Capabilities = DeviceCapabilities5;
 inline Capabilities capabilities(Device device) {
-    auto caps = profile(device).capabilities;
-    if (isRita(device)) caps.sound = true;
-    return caps;
+    return profile(device).capabilities;
 }
 // The peripheral rows: a part the device has (shown) and one Frond runs (usable). A part it has that Frond
 // doesn't run yet is greyed with hardwareReason().
 inline bool has(Device device, DeviceHardware5 part) { return deviceProfileHas5(profile(device), part); }
 inline bool runs(Device device, DeviceHardware5 part) {
-    if (isRita(device)) {
-        if (part == DeviceHardware5::speaker || part == DeviceHardware5::battery) return true;
-    }
+    if (isRita(device) && part == DeviceHardware5::battery) return true;
     return deviceProfileRuns5(profile(device), part);
 }
 // The Network modes a device offers, as the core's network-mode names: none when it has no emulated network,

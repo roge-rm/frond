@@ -87,9 +87,9 @@ Newton machines use Exact. The NotePhone telephone, Marco radio, MessagePad 130 
 | **Windows CE, SH-3** | | | | | | | | |
 | HP 360LX | Windows CE 2.0 | 640×240 grey | CompactFlash, PC Card | yes | yes | | serial or PC Card modem | PC Link transport |
 | **Sony Ericsson, ARM** | | | | | | | | |
-| Sony Ericsson P800 | Symbian UIQ | 208×320 colour | Memory Stick | speaker control | greyed out | greyed out | | |
-| Sony Ericsson P900 | Symbian UIQ | 208×320 colour | Memory Stick | speaker control | greyed out | greyed out | | |
-| Sony Ericsson P910i | Symbian UIQ | 208×320 colour | Memory Stick, Pro | speaker control | greyed out | yes | | |
+| Sony Ericsson P800 | Symbian UIQ | 208×320 colour | Memory Stick | app audio | greyed out | greyed out | | |
+| Sony Ericsson P900 | Symbian UIQ | 208×320 colour | Memory Stick | app audio | greyed out | greyed out | | |
+| Sony Ericsson P910i | Symbian UIQ | 208×320 colour | Memory Stick, Pro | app audio | greyed out | yes | | |
 | **Psion SIBO, V30** | | | | | | | | |
 | Psion Series 3, Acorn Pocket Book | SIBO | 240×80 monochrome | two SSD slots | buzzer and dial tones | | | | 3-Link |
 | Psion Series 3a, Acorn Pocket Book II | SIBO | 480×160 grey | two SSD slots | yes | | | | 3-Link |
@@ -1373,6 +1373,7 @@ The Psion Revo family is the Revo, Revo Plus and 618c. The Psion 5mx family is t
 | Organiser | Flight mode | Flight mode | Flight mode |
 | Input | touch, jog dial, flip keypad | touch, jog dial, flip keypad | touch, jog dial, flip keypad, thumb keyboard |
 | Card | Memory Stick | Memory Stick | Memory Stick and Pro |
+| App audio | MP3, MIDI and ring tones | MP3, MIDI and ring tones | MP3, MIDI and ring tones |
 | Infrared beaming | greyed out | greyed out | contacts |
 | Bluetooth | greyed out | greyed out | discovery and contact beaming |
 | Printer, PC Link, phone and mobile data | unavailable | unavailable | unavailable |

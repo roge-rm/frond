@@ -65,7 +65,7 @@ class RitaBoard : private HostInfraredPort {
     const BatteryPower& batterySetting() const { return baseband.batterySetting(); }
     void setAudioQueue(AudioQueue* queue) { audioQueue = queue; }
     template <typename A> void archiveEmptyStick(A& a);
-    template <typename A> void archiveAudio(A& a, uint64_t machineClock);
+    template <typename A> void archiveAudio(A& a, uint64_t machineClock, unsigned version = 3);
     template <typename A> void archiveCamera(A& a);
     void setFrameRam(ArmRam* ram) { frameRam = ram; }
     const auto& panelFrame() const { return frame; }
@@ -151,9 +151,12 @@ class RitaBoard : private HostInfraredPort {
     bool memoryStickAccess(uint32_t offset, unsigned size, bool write, void* data);
     bool dacAccess(uint32_t offset, unsigned size, bool write, void* data);
     uint32_t dacRate() const;
+    uint32_t audioRate() const;
     void scheduleDac();
     void playDacSample();
-    bool dacPrefill(unsigned output) const;
+    bool dacEnabled(unsigned output) const;
+    void writeCodec(uint8_t address, uint8_t value);
+    void updateCodecGain(unsigned output);
     bool audioDmaReady(unsigned output) const;
     bool fillDacFifo(unsigned output);
     bool displayDmaAccess(uint32_t offset, unsigned size, bool write, void* data);
@@ -189,6 +192,12 @@ class RitaBoard : private HostInfraredPort {
     std::array<uint32_t, 5> i2cRegs{};
     uint64_t nextI2c = 0;
     uint8_t i2cBytes = 0, i2cAddress = 0;
+    uint8_t codecAddress = 0;
+    std::array<uint8_t, 2> codecVolume{0x79, 0x79};
+    std::array<uint32_t, 2> codecGain{65536, 65536};
+    uint64_t pwmStart = 0;
+    uint16_t pwmPeriod = 0;
+    uint8_t pwmDuty = 0;
     uint32_t i2cResult = 0;
     std::array<uint32_t, 76> cameraPort{};
     std::array<uint8_t, 46> cameraSensor{};
@@ -215,6 +224,7 @@ class RitaBoard : private HostInfraredPort {
     void* connectorContext = nullptr;
     uint8_t connectorInputs = 0;
     bool traceLcd = false;
+    bool traceAudio = false;
     uint64_t nextDisplay = 0, nextDisplayScan = 0;
     ArmRam* frameRam = nullptr;
     std::array<uint8_t, displayBytes> frame{}, dirtySnapshot{};

@@ -51,6 +51,9 @@ class DevicePickerTest {
             val p910 = phone.id == "sonyericsson-p910"
             assertTrue(phone.hardResetWorks)
             assertTrue(phone.memoryStick)
+            assertTrue(phone.runs("speaker"))
+            assertTrue(RunningBar.soundKey(phone))
+            assertFalse(phone.lowLatencyAudio)
             assertTrue(phone.infrared)
             assertEquals(p910, phone.bluetooth)
             assertNull(phone.reasonFor(Device.INFRARED))

@@ -14454,13 +14454,14 @@
       ],
       "hardware_supported": [
         "infrared",
-        "memory-stick"
+        "memory-stick",
+        "speaker"
       ],
       "colour_lcd": false,
       "os": "symbian",
       "cpu_hz": 156000000,
       "original_hz": 156000000,
-      "sound": false,
+      "sound": true,
       "storage_slot": "memory-stick",
       "card_sockets": [],
       "storage_slots": [
@@ -14578,13 +14579,14 @@
       ],
       "hardware_supported": [
         "infrared",
-        "memory-stick"
+        "memory-stick",
+        "speaker"
       ],
       "colour_lcd": false,
       "os": "symbian",
       "cpu_hz": 156000000,
       "original_hz": 156000000,
-      "sound": false,
+      "sound": true,
       "storage_slot": "memory-stick",
       "card_sockets": [],
       "storage_slots": [
@@ -14703,13 +14705,14 @@
       "hardware_supported": [
         "infrared",
         "bluetooth",
-        "memory-stick"
+        "memory-stick",
+        "speaker"
       ],
       "colour_lcd": false,
       "os": "symbian",
       "cpu_hz": 156000000,
       "original_hz": 156000000,
-      "sound": false,
+      "sound": true,
       "storage_slot": "memory-stick",
       "card_sockets": [],
       "storage_slots": [

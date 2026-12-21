@@ -1,9 +1,9 @@
 #include "rita_board.h"
-
 #include "MemoryStickCard.h"
 #include <type_traits>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -56,6 +56,9 @@ constexpr uint32_t memoryStickIrqEnable = 0x20;
 constexpr unsigned dacChannel(unsigned output) { return 4 - output; }
 constexpr uint32_t dacPort(unsigned output) { return dacBase + output * 0x20; }
 constexpr uint32_t dacEnable(unsigned output) { return 0x200u << output; }
+constexpr uint32_t dacStereoEnable = 0x40;
+constexpr uint32_t speakerAmplifierPin = 1u << 7;
+constexpr uint32_t pwmTickClocks = 3072; // The PWM driver divides the 13 MHz clock by 256.
 constexpr uint32_t dacUnderrun(unsigned output) { return 4u << output; }
 constexpr uint32_t dacStatusMask = 0x0c;
 constexpr uint32_t dmaLengthMask = 0x0fff;
@@ -93,6 +96,7 @@ bool registerAccess(uint32_t& reg, uint32_t offset, unsigned size, bool write, v
 RitaBoard::RitaBoard(std::vector<uint8_t> bytes, const bool* powerWaiting)
     : nor(std::move(bytes)), hostSleeping(powerWaiting) {
     traceLcd = std::getenv("FROND_P900_TRACE_LCD");
+    traceAudio = std::getenv("FROND_P900_TRACE_AUDIO");
     traceUart = std::getenv("FROND_P900_TRACE_UART");
     traceMemoryStick = std::getenv("FROND_P900_TRACE_STICK");
     for (unsigned i = 0; i < uart.size(); ++i) uart[i].connect(uartTransmit, this, i);
@@ -763,28 +767,41 @@ void RitaBoard::restoreDisconnectedLinks(bool cable, bool radio, unsigned blueto
     scheduleUarts();
 }
 
-template <typename A> void RitaBoard::archiveAudio(A& a, uint64_t machineClock) {
+template <typename A> void RitaBoard::archiveAudio(A& a, uint64_t machineClock, unsigned version) {
     a.Do64(nextDac).Do32(dacResamplePhase);
     for (auto& output : dacOutput) {
         a.Do8(output.head).Do8(output.count).DoBool(output.played);
         for (auto& sample : output.fifo) a.Do16(sample);
         a.Require(output.head < dacFifoSamples && output.count <= dacFifoSamples, "Rita DAC FIFO");
     }
+    if (version >= 2) {
+        a.Do8(codecAddress);
+        for (auto& volume : codecVolume) {
+            a.Do8(volume);
+            a.Require(volume <= 0x7f, "Rita codec volume");
+        }
+    }
+    if (version >= 3) {
+        a.Do64(pwmStart).Do16(pwmPeriod).Do8(pwmDuty);
+        a.Require(pwmPeriod ? (pwmStart <= machineClock && pwmDuty && pwmDuty < pwmPeriod && nextDac)
+                            : (!pwmStart && !pwmDuty), "Rita PWM state");
+    }
     a.Require((!nextDac || (nextDac > machineClock && nextDac - machineClock <= 9750)) &&
-                  dacResamplePhase < 32'000 && (!nextDac || dacRate()), "Rita DAC clock");
+                  dacResamplePhase < 32'000 && (!nextDac || audioRate()), "Rita audio clock");
     if constexpr (A::loading) {
-        // Older P800 sessions could save armed prefill descriptors without a deadline.
+        for (unsigned output = 0; output < codecVolume.size(); ++output) updateCodecGain(output);
+        // Older sessions could save armed audio DMA without a deadline.
         if (a.ok() && !nextDac) {
             for (unsigned output = 0; output < dacOutput.size(); ++output)
-                if (dacPrefill(output) && audioDmaReady(output)) {
+                if ((dacControl[0] & dacStereoEnable) && audioDmaReady(output)) {
                     scheduleDac();
                     break;
                 }
         }
     }
 }
-template void RitaBoard::archiveAudio(StateWriter&, uint64_t);
-template void RitaBoard::archiveAudio(StateReader&, uint64_t);
+template void RitaBoard::archiveAudio(StateWriter&, uint64_t, unsigned);
+template void RitaBoard::archiveAudio(StateReader&, uint64_t, unsigned);
 
 template <typename A> void RitaBoard::archiveCamera(A& a) {
     a.DoBuffer32(cameraPort.data(), cameraPort.size())
@@ -904,6 +921,15 @@ bool RitaBoard::writeNor(void* context, uint32_t pa, uint_fast8_t size, const vo
 }
 
 bool RitaBoard::mmio(uint32_t pa, unsigned size, bool write, void* data) {
+    if (traceAudio && write && size <= 4 &&
+        (pa == 0x50000030 || (pa >= 0x50000100 && pa < 0x5000010c) ||
+         pa == 0x50000604 || (pa >= 0x58000800 && pa <= 0x58000900) ||
+         (pa >= dacBase + 0x40 && pa < dacBase + 0x48))) {
+        uint32_t value = 0;
+        std::memcpy(&value, data, size);
+        std::fprintf(stderr, "Rita audio %llu W%u %08x %08x\n",
+                     static_cast<unsigned long long>(accessClock()), size, pa, value);
+    }
     if (traceLcd &&
         ((pa >= 0x580005fc && pa < 0x58000760 && (write || pa < 0x58000720)) || (pa > 0x70000000 && pa < 0x70000200) ||
          (write && pa >= 0x50000200 && pa < 0x50000314) ||
@@ -987,8 +1013,17 @@ bool RitaBoard::mmio(uint32_t pa, unsigned size, bool write, void* data) {
         // The P800 video driver writes its display power latch as a halfword.
         if (driveNor && offset == 0x600 && size == 2)
             return registerAccess(p800DisplayPower, pa, size, write, data);
-        // The PWM driver writes the tone control here. Audio output is not connected yet.
-        if (offset == 0x604 && write && size == 4) return true;
+        if (offset == 0x604 && write && size == 4) {
+            uint32_t value;
+            std::memcpy(&value, data, sizeof(value));
+            const auto period = uint16_t(value >> 8);
+            const auto duty = uint8_t(value);
+            pwmPeriod = (value >> 31) && duty && duty < period ? period : 0;
+            pwmDuty = pwmPeriod ? duty : 0;
+            pwmStart = pwmPeriod ? accessClock() : 0;
+            scheduleDac();
+            return true;
+        }
         if ((size == 1 || size == 2 || size == 4) && (offset & 3) + size <= 4) {
             const uint32_t aligned = offset & ~3u;
             const unsigned shift = (offset & 3) * 8;
@@ -1130,12 +1165,18 @@ bool RitaBoard::i2cAccess(uint32_t offset, unsigned size, bool write, void* data
             i2cBytes = 1;
             i2cAddress = uint8_t(value);
         } else if (i2cBytes && i2cBytes < 4) {
-            if (i2cBytes == 1 && i2cAddress == cameraSensorWrite) cameraI2cRegister = uint8_t(value);
+            if (i2cBytes == 1) {
+                if (i2cAddress == cameraSensorWrite) cameraI2cRegister = uint8_t(value);
+                if (i2cAddress == audioCodecWrite) codecAddress = uint8_t(value);
+            }
             ++i2cBytes;
         }
         if (value & i2cStop) {
             i2cResult = i2cNack;
-            if (i2cBytes == 3 && i2cAddress == audioCodecWrite) i2cResult = i2cDone;
+            if (i2cBytes == 3 && i2cAddress == audioCodecWrite) {
+                writeCodec(codecAddress, uint8_t(value));
+                i2cResult = i2cDone;
+            }
             if (i2cBytes == 3 && i2cAddress == cameraSensorWrite && (clockRegs[4] & cameraClock) &&
                 cameraI2cRegister < cameraSensor.size()) {
                 cameraSensor[cameraI2cRegister] = uint8_t(value);
@@ -1364,18 +1405,36 @@ bool RitaBoard::dacAccess(uint32_t offset, unsigned size, bool write, void* data
     return true;
 }
 
-bool RitaBoard::dacPrefill(unsigned output) const {
-    if (!driveNor || dacControl[0] != 0x47) return false;
-    const uint32_t* regs = &dmaRegs[dacChannel(output) * 8];
-    // R1C02 primes both lanes before setting the output enable bits.
-    return regs[4] == (output == 0 ? 0xc901 : 0xc8c1) &&
-           (regs[3] & ~dmaLengthMask) == 0x8729a000 && (regs[3] & dmaLengthMask) <= 0x20;
+bool RitaBoard::dacEnabled(unsigned output) const {
+    return dacControl[0] & (dacStereoEnable | dacEnable(output));
+}
+
+void RitaBoard::writeCodec(uint8_t address, uint8_t value) {
+    const unsigned reg = address >> 1;
+    if (reg == 0x0f && !value && !(address & 1)) {
+        codecVolume.fill(0x79);
+        codecGain.fill(65536);
+    } else if (reg == 2 || reg == 3) {
+        // WM8731 output volume registers address left first. Bit 8 updates both channels.
+        const unsigned output = 3 - reg;
+        codecVolume[output] = value & 0x7f;
+        updateCodecGain(output);
+        if (address & 1) {
+            codecVolume[1 - output] = codecVolume[output];
+            codecGain[1 - output] = codecGain[output];
+        }
+    }
+}
+
+void RitaBoard::updateCodecGain(unsigned output) {
+    const int volume = codecVolume[output];
+    codecGain[output] = volume < 0x30 ? 0 : std::lround(65536 * std::pow(10., (volume - 0x79) / 20.));
 }
 
 bool RitaBoard::audioDmaReady(unsigned output) const {
     const uint32_t* regs = &dmaRegs[dacChannel(output) * 8];
     const uint32_t words = regs[3] & dmaLengthMask;
-    return frameRam && dacRate() && ((dacControl[0] & dacEnable(output)) || dacPrefill(output)) &&
+    return frameRam && dacRate() && dacEnabled(output) &&
            (dmaControl & 1) && (regs[4] & 1) && words &&
            (regs[3] & 0x1c0000) == 0x80000 && regs[1] == dacPort(output) &&
            (regs[0] & 3) == 0 && ramResolveAddress(frameRam, regs[0], words * 4);
@@ -1408,14 +1467,19 @@ uint32_t RitaBoard::dacRate() const {
     }
 }
 
-void RitaBoard::scheduleDac() {
+uint32_t RitaBoard::audioRate() const {
     const uint32_t rate = dacRate();
-    bool pending = false;
+    return rate ? rate : pwmPeriod ? 32'000 : 0;
+}
+
+void RitaBoard::scheduleDac() {
+    const uint32_t rate = audioRate();
+    bool pending = pwmPeriod != 0;
     for (unsigned output = 0; output < dacOutput.size(); ++output) {
         auto& fifo = dacOutput[output];
-        const bool enabled = (dacControl[0] & dacEnable(output)) != 0;
+        const bool enabled = dacEnabled(output);
         if (!enabled) fifo.played = false;
-        if (enabled || dacPrefill(output))
+        if (enabled)
             pending |= fifo.count || fifo.played || audioDmaReady(output);
     }
     if (!pending || !rate) {
@@ -1427,25 +1491,35 @@ void RitaBoard::scheduleDac() {
 }
 
 void RitaBoard::playDacSample() {
-    const uint32_t rate = dacRate();
+    const uint32_t dac = dacRate();
+    const uint32_t rate = dac ? dac : 32'000;
     uint32_t stereo = 0;
-    bool played = false;
+    const bool pulse = pwmPeriod && nextDac >= pwmStart;
+    bool played = pulse;
+    int pwm = 0;
+    if (pulse) {
+        const auto phase = ((nextDac - pwmStart) / pwmTickClocks) % pwmPeriod;
+        // Remove the DC offset. The PWM output level is provisional.
+        pwm = (int(phase < pwmDuty) * 4096) - 4096 * pwmDuty / pwmPeriod;
+    }
     for (unsigned output = 0; output < dacOutput.size(); ++output) {
         auto& fifo = dacOutput[output];
-        const bool enabled = (dacControl[0] & dacEnable(output)) != 0;
-        if (!enabled && !dacPrefill(output)) continue;
-        if (fifo.count || fillDacFifo(output)) {
-            if (enabled) {
-                stereo |= uint32_t(fifo.fifo[fifo.head]) << (16 * output);
+        int sample = pwm;
+        if (dac && dacEnabled(output)) {
+            if (fifo.count || fillDacFifo(output)) {
+                if (portRegs[1] & speakerAmplifierPin)
+                    sample += int64_t(int16_t(fifo.fifo[fifo.head])) * codecGain[output] / 65536;
                 fifo.played = played = true;
+                fifo.head = (fifo.head + 1) % dacFifoSamples;
+                --fifo.count;
+            } else if (fifo.played) {
+                dacControl[1] |= dacUnderrun(output);
+                intc.set(dacIrq, true);
+                fifo.played = false;
             }
-            fifo.head = (fifo.head + 1) % dacFifoSamples;
-            --fifo.count;
-        } else if (fifo.played) {
-            dacControl[1] |= dacUnderrun(output);
-            intc.set(dacIrq, true);
-            fifo.played = false;
         }
+        // DAC +0x00 is right and +0x20 is left. The host packs left first.
+        stereo |= uint32_t(uint16_t(std::clamp(sample, -32768, 32767))) << (16 * (1 - output));
     }
     if (played) {
         // The host queue takes 44,100-Hz stereo frames. Hold each guest sample for its frame.
