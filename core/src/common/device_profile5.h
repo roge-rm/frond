@@ -1315,22 +1315,28 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      0, 0, 624000000, true},
     {deviceTypeSonyEricssonP900, "sonyericsson-p900", "Sony Ericsson P900", DeviceGroup5::sonyEricsson, 200310,
      DeviceCohort5::p900Flash, DeviceSupport5::staged, DeviceDetect5::p900Flash, 0, 0,
-     DeviceBoard5::rita, DeviceArt::p900, {},
+     DeviceBoard5::rita, DeviceArt::p900,
+     {.network = false, .keyboard = false, .serial = false, .usb = false, .fastAudio = false, .infrared = true, .bluetooth = true},
      32u << 20, 0, 16u << 20, 16u << 20, DisplayMode::mode_208x320, 1u << int(DisplayMode::mode_208x320), false,
      DeviceNorLayout5::any, 0, 0, false, 0, 0,
-     {.available = true, .width = 208, .height = 320}, 0, 0, 156000000},
+     {.available = true, .width = 208, .height = 320, .storageSlot = DeviceStorageSlot5::memoryStick, .memoryStick = true},
+     16 | 32 | 64 | 128, 0, 156000000},
     {deviceTypeSonyEricssonP800, "sonyericsson-p800", "Sony Ericsson P800", DeviceGroup5::sonyEricsson, 200212,
      DeviceCohort5::p800Flash, DeviceSupport5::staged, DeviceDetect5::p800Flash, 0, 0,
-     DeviceBoard5::rita, DeviceArt::p800, {},
+     DeviceBoard5::rita, DeviceArt::p800,
+     {.network = false, .keyboard = false, .serial = false, .usb = false, .fastAudio = false, .infrared = true, .bluetooth = true},
      16u << 20, 0, 16u << 20, 16u << 20, DisplayMode::mode_208x320, 1u << int(DisplayMode::mode_208x320), false,
      DeviceNorLayout5::any, 0, 0, false, 0, 0,
-     {.available = true, .width = 208, .height = 320}, 0, 0, 156000000},
+     {.available = true, .width = 208, .height = 320, .storageSlot = DeviceStorageSlot5::memoryStick, .memoryStick = true},
+     16 | 32 | 64 | 128, 0, 156000000},
     {deviceTypeSonyEricssonP910, "sonyericsson-p910", "Sony Ericsson P910", DeviceGroup5::sonyEricsson, 200409,
      DeviceCohort5::p910Flash, DeviceSupport5::staged, DeviceDetect5::p910Flash, 0, 0,
-     DeviceBoard5::rita, DeviceArt::p910, {},
+     DeviceBoard5::rita, DeviceArt::p910,
+     {.network = false, .keyboard = false, .serial = false, .usb = false, .fastAudio = false, .infrared = true, .bluetooth = true},
      32u << 20, 0, 32u << 20, 32u << 20, DisplayMode::mode_208x320, 1u << int(DisplayMode::mode_208x320), false,
      DeviceNorLayout5::any, 0, 0, false, 0, 0,
-     {.available = true, .width = 208, .height = 320}, 0, 0, 156000000},
+     {.available = true, .width = 208, .height = 320, .storageSlot = DeviceStorageSlot5::memoryStick, .memoryStick = true},
+     16 | 32 | 64 | 128, 1024, 156000000},
     // Spitfire with Windows CE 2.0, keyboard, touch, speaker, serial, IrDA, PC Card and CF.
     {deviceTypeHp360lx, "hp-360lx", "HP 360LX", DeviceGroup5::hp, 199711,
      DeviceCohort5::hplxRom, DeviceSupport5::experimentalDesktop, DeviceDetect5::hplxRom, 0, 0,
@@ -2340,7 +2346,7 @@ inline uint64_t deviceProfileSupportedHardware5(const DeviceProfile5& p) {
                caps.keyboard,
                DeviceHardware5::builtInKeyboard) |
            bit(p.frontend.holdSupported, DeviceHardware5::holdSwitch) |
-           bit(hhe && p.frontend.memoryStick, DeviceHardware5::memoryStick) |
+           bit((hhe || p.board == DeviceBoard5::rita) && p.frontend.memoryStick, DeviceHardware5::memoryStick) |
            bit(hheMedia || maemo, DeviceHardware5::internalMedia) |
            bit((hhe || x51v || maemo || magiccap || p.deviceType == deviceTypeLegendP168) && caps.sound, DeviceHardware5::speaker) | bit(hhe || x51v || maemo, DeviceHardware5::headphones) |
            bit(hhe || x51v || maemo, DeviceHardware5::battery) | bit((hhe || x51v) && caps.ledColours, DeviceHardware5::indicators) |
@@ -2586,7 +2592,7 @@ inline uint64_t deviceProfilePendingHardware5(const DeviceProfile5& p) {
                    uint64_t(DeviceHardware5::infraredKeyboard) | uint64_t(DeviceHardware5::microphone);
     // Infrared Frond doesn't run yet counts too.
     if ((p.capabilities.infrared || (pending & uint64_t(DeviceHardware5::infrared))) &&
-        p.cohort != DeviceCohort5::magiccapRom && !deviceProfileFullKeyboard5(p.deviceType))
+        p.board != DeviceBoard5::rita && p.cohort != DeviceCohort5::magiccapRom && !deviceProfileFullKeyboard5(p.deviceType))
         pending |= uint64_t(DeviceHardware5::infraredKeyboard);
     if (deviceProfileRuns68k5(p.deviceType) && p.capabilities.serial && !deviceTypeIsPilot5(p.deviceType) &&
         (p.group == DeviceGroup5::palmClassic || p.group == DeviceGroup5::handspring || p.group == DeviceGroup5::ibm))
@@ -2595,7 +2601,7 @@ inline uint64_t deviceProfilePendingHardware5(const DeviceProfile5& p) {
 }
 
 inline bool deviceProfileInfraredPrinter5(const DeviceProfile5& p) {
-    return p.capabilities.infrared &&
+    return p.capabilities.infrared && p.board != DeviceBoard5::rita &&
            (!deviceTypeIsNewton5(p.deviceType) || p.deviceType == deviceTypeEmate300);
 }
 

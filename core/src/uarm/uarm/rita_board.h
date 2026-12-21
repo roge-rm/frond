@@ -10,6 +10,7 @@
 #include "HostUartPort.h"
 #include "h4350_doc.h"
 #include "rita_uart.h"
+#include "MemoryStickProCard.h"
 #include "memory_buffer.h"
 #include "p900_baseband.h"
 #include "p900_flash.h"
@@ -17,6 +18,8 @@
 #include "rita_timer.h"
 
 class MemoryStickCard;
+class StateReader;
+class StateWriter;
 struct AudioQueue;
 struct ArmExactRun;
 struct ArmMem;
@@ -42,7 +45,18 @@ class RitaBoard : private HostInfraredPort {
     static constexpr unsigned displayBytes = displayWidth * displayHeight * 2;
     bool attachMemoryStick(std::vector<uint8_t> image, bool writeProtected = false);
     void detachMemoryStick();
-    bool memoryStickAttached() const { return memoryStick != nullptr; }
+    bool memoryStickAttached() const { return memoryStick != nullptr || memoryStickPro != nullptr; }
+    bool memoryStickInserted() const { return stickInserted; }
+    bool setMemoryStickInserted(bool inserted);
+    MemoryStickCard* classicMemoryStick() { return memoryStick.get(); }
+    MemoryStickProCard* memoryStickProCard() { return memoryStickPro.get(); }
+    bool attachMemoryStick(std::unique_ptr<MemoryStickCard>&& card, bool inserted);
+    bool attachMemoryStickPro(MsProStore&& store, bool inserted, bool protect);
+    void moveMemoryStickFrom(RitaBoard& source);
+    void finishMemoryStickSwap();
+    bool archiveStick(StateReader& a, RitaBoard* source, bool swap);
+    void archiveStick(StateWriter& a, bool external);
+    void restoreDisconnectedLinks(bool cable, bool radio);
     bool exportMemoryStick(std::vector<uint8_t>& image, bool& writeProtected) const;
     void setOfflineSim(bool present) { baseband.setOfflineSim(present); }
     bool offlineSimPresent() const { return baseband.offlineSimPresent(); }
@@ -112,6 +126,12 @@ class RitaBoard : private HostInfraredPort {
     bool i2cAccess(uint32_t offset, unsigned size, bool write, void* data);
     bool displayAccess(uint32_t offset, unsigned size, bool write, void* data);
     bool memoryStickDmaEnabled() const;
+    void resetMemoryStickTransfer();
+    void updateMemoryStickSense();
+    template <typename A> void archiveStickTransfer(A& a);
+    bool readStick(uint8_t tpc, unsigned count);
+    bool writeStick(uint8_t tpc, unsigned count);
+    void finishStickRead(uint8_t tpc);
     void startMemoryStickDma();
     void finishMemoryStickDma();
     void finishMemoryStickTransfer();
@@ -192,6 +212,8 @@ class RitaBoard : private HostInfraredPort {
     std::array<uint32_t, 3> portRegs{};
     uint32_t memoryStickConfig = 0, memoryStickStatus = 0;
     std::unique_ptr<MemoryStickCard> memoryStick;
+    std::unique_ptr<MemoryStickProCard> memoryStickPro;
+    bool stickInserted = false;
     std::array<uint8_t, 0x3ff> memoryStickBuffer{};
     uint16_t memoryStickCommand = 0, memoryStickOffset = 0;
     uint32_t memoryStickControl = 0, memoryStickDmaAddress = 0;

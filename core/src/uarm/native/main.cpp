@@ -467,8 +467,10 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         // A session made with --any-firmware, or opened with it, keeps only the size and layout checks.
         const bool anySession = options.anyFirmware || records.anyFirmware;
         const bool rita = profile->board == DeviceBoard5::rita;
+        const bool ritaOtherMedia = rita && std::any_of(contents.media.begin(), contents.media.end(),
+            [](const auto& media) { return media.kind != frondMachine::kindMs && media.kind != frondMachine::kindMsPro; });
         if (rita && (!RitaSoc::MatchesFirmwareSize(sessionDevice, contents.nor.size()) ||
-                     !contents.nand.empty() || !contents.memory.empty() || !contents.media.empty() ||
+                     !contents.nand.empty() || !contents.memory.empty() || ritaOtherMedia ||
                      contents.savestate.empty() || contents.ramSize != profile->minRam ||
                      contents.displayMode != int(profile->defaultDisplay))) {
             cerr << "Sony Ericsson session requires its firmware and saved machine state" << endl;
@@ -3552,7 +3554,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             const auto* bytes = static_cast<const uint8_t*>(nor.data);
             const bool restoring = sessionDevice != deviceTypeInvalid;
             ritaSoc = RitaSoc::Create(deviceType, {bytes, bytes + nor.size},
-                                     fastEngine ? P900Machine::Engine::fast : P900Machine::Engine::exact, restoring);
+                                     fastEngine ? P900Machine::Engine::fast : P900Machine::Engine::exact);
             if (restoring) free(nor.data);
             else delete[] bytes;
             nor = {};
@@ -4723,8 +4725,9 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             }
             cout << "infrared: " << infrared.Describe() << endl;
         } else if (infraredPrinter) {
-            if (!capabilities.infrared) commandContext.infraredError = "This device has no infrared port.";
-            if (!capabilities.infrared || !(infraredPort ? infrared.StartPrinter(infraredPort,commandContext.infraredError)
+            const bool supported = capabilities.infrared && !rita;
+            if (!supported) commandContext.infraredError = "Infrared printing is unavailable on this device.";
+            if (!supported || !(infraredPort ? infrared.StartPrinter(infraredPort,commandContext.infraredError)
                                                        : infrared.StartPrinter(infraredPxa,commandContext.infraredError))) {
                 cerr << "infrared: " << commandContext.infraredError << endl; return false;
             }
@@ -4738,7 +4741,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             if (!infrared.SyncMode()) { cerr << "infrared: " << commandContext.infraredError << endl; return false; }
             cout << "infrared: " << infrared.Describe() << endl;
         } else if (infraredConfig.kind != HostSerial::Kind::off) {
-            if ((!capabilities.infrared && !rita) ||
+            if (!capabilities.infrared ||
                 !(infraredPort ? infrared.Start(infraredPort,infraredConfig,commandContext.infraredError)
                                : infrared.Start(infraredPxa,infraredConfig,commandContext.infraredError))) {
                 cerr << "infrared: " << commandContext.infraredError << endl; return false;
@@ -4750,7 +4753,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             if (clieMachine && !clieMachine->HasBluetooth()) {
                 cout << "bluetooth: unavailable" << endl;
             } else {
-                if ((!capabilities.bluetooth && !rita) ||
+                if (!capabilities.bluetooth ||
                     (path!="off" && (!frondPosix::IsAbsolutePath(path) || path.find(char(0))!=string::npos))) {
                     cerr << "--bluetooth needs off or an absolute virtual controller Unix socket path on a device with Bluetooth" << endl;return false;
                 }

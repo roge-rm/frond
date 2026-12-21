@@ -11,6 +11,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QListView>
 #include <QStandardItemModel>
 #include <QStandardPaths>
 #include <QString>
@@ -189,16 +190,25 @@ inline void setLocalTalkChoice(QComboBox* combo, const DeviceProfile5& profile) 
     if (!reason.isEmpty() && combo->currentIndex() == at)
         combo->setCurrentIndex(combo->findData("off"));
 }
-inline void setInfraredPrinterChoice(QComboBox* combo, bool enabled) {
+inline void setInfraredPrinterChoice(QComboBox* combo, bool enabled, const QString& unavailable = {}) {
     const int at = combo->findData("printer");
     if (auto* model = qobject_cast<QStandardItemModel*>(combo->model()))
         if (auto* item = model->item(at)) {
             const auto reason = QCoreApplication::translate("frondLink", "Infrared printing is unavailable on this Newton.");
             item->setEnabled(enabled);
-            item->setToolTip(enabled ? QString() : reason);
+            item->setToolTip(enabled ? QString() : (unavailable.isEmpty() ? reason : unavailable));
             if (!enabled && combo->currentIndex() == at) combo->setCurrentIndex(combo->findData("off"));
         }
 }
+inline void showEndpointChoice(QComboBox* combo, const char* mode, bool enabled) {
+    const int row = combo->findData(mode);
+    if (row < 0) return;
+    if (!enabled && combo->currentIndex() == row) combo->setCurrentIndex(combo->findData("off"));
+    if (auto* view = qobject_cast<QListView*>(combo->view())) view->setRowHidden(row, !enabled);
+    if (auto* model = qobject_cast<QStandardItemModel*>(combo->model()))
+        if (auto* item = model->item(row)) item->setEnabled(enabled);
+}
+
 // The same for Mobile phone (data "phone") on an infrared picker, for devices with an infrared phone.
 // unchecked greys it with the reason as its tooltip, for a device whose infrared dial-up isn't checked.
 inline void setPhoneChoice(QComboBox* combo, bool present, bool unchecked = false, bool pcLink = false) {

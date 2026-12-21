@@ -293,7 +293,6 @@ inline Capabilities capabilities(Device device) {
 inline bool has(Device device, DeviceHardware5 part) { return deviceProfileHas5(profile(device), part); }
 inline bool runs(Device device, DeviceHardware5 part) {
     if (isRita(device)) {
-        if (part == DeviceHardware5::infrared || part == DeviceHardware5::bluetooth) return false;
         if (part == DeviceHardware5::speaker || part == DeviceHardware5::battery) return true;
     }
     return deviceProfileRuns5(profile(device), part);
@@ -326,8 +325,6 @@ inline QString hardwareReason() { return QString::fromLatin1(deviceHardwareReaso
 inline QString imageReason() { return QString::fromLatin1(deviceImageReason5); }
 // The tooltip of a part's row: the reason when it's greyed, else tip.
 inline QString hardwareTip(Device device, DeviceHardware5 part, const QString& tip = {}) {
-    if (isRita(device) && (part == DeviceHardware5::infrared || part == DeviceHardware5::bluetooth))
-        return QCoreApplication::translate("Firmware", "Saving with this connection attached is unavailable.");
     if (isH4350(device) && part == DeviceHardware5::usb) return QString::fromLatin1(h4350UsbReason5);
     return has(device, part) && !runs(device, part) ? hardwareReason() : tip;
 }

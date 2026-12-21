@@ -494,7 +494,7 @@ fun MachineSettingsScreen(model: HomeModel) {
                     val choices = remember(draft.device, draft.settings.infrared, draft.settings.irSync) {
                         InfraredChoice.infraredChoices(draft.settings.infrared, LinkStore.choices(InfraredChoice.folder(context)), draft.device.irPhone,
                             sync = InfraredChoice.offerIrSync(draft.device, draft.settings), listenPort = com.rm.frond.IrRelay.defaultPort,
-                            pcLink = draft.device.irPcLink)
+                            pcLink = draft.device.irPcLink, hostPorts = draft.device.rita)
                     }
                     val greyed = buildMap {
                         putAll(InfraredChoice.greyedPhone(draft.device))
@@ -507,13 +507,21 @@ fun MachineSettingsScreen(model: HomeModel) {
                         model.changeMachineSettings(draft.settings.copy(infrared = it))
                     }
                     MachineListenFields(current) { model.changeMachineSettings(draft.settings.copy(infrared = it)) }
+                    if (current.startsWith(InfraredChoice.UNIX)) {
+                        var path by remember(current) { mutableStateOf(current.removePrefix(InfraredChoice.UNIX)) }
+                        OutlinedTextField(path, { text ->
+                            path = text
+                            InfraredChoice.unix(text)?.let { model.changeMachineSettings(draft.settings.copy(infrared = it)) }
+                        }, label = { Text("Absolute socket path") }, singleLine = true,
+                            isError = path.isNotEmpty() && InfraredChoice.unix(path) == null, modifier = Modifier.fillMaxWidth())
+                    }
                 }
                 if (draft.device.bluetooth && th55Bluetooth == false) UnavailableRow("Bluetooth", Device.IMAGE_REASON)
                 if (draft.device.bluetooth && th55Bluetooth != false) {
                     val choices = remember(draft.device, draft.settings.bluetooth) {
-                        BluetoothChoice.choices(draft.settings.bluetooth, LinkStore.choices(InfraredChoice.folder(context)))
+                        BluetoothChoice.choices(draft.settings.bluetooth, LinkStore.choices(InfraredChoice.folder(context)), phone = !draft.device.rita)
                     }
-                    Choice("Bluetooth", draft.settings.bluetooth, choices.map { it.first }, { v -> choices.first { it.first == v }.second }) {
+                    Choice("Bluetooth", draft.settings.forDevice(draft.device).bluetooth, choices.map { it.first }, { v -> choices.first { it.first == v }.second }) {
                         model.changeMachineSettings(draft.settings.copy(bluetooth = it))
                     }
                 }

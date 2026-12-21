@@ -4,6 +4,7 @@
 #include "CardBacking.h"
 #include "MemoryStickGeometry.h"
 #include "MemoryStickImage.h"
+#include "MsProImage.h"
 #include "SdCandidate.h"
 #include "SdImage.h"
 #include "SdhcImage.h"
@@ -202,7 +203,8 @@ inline Result make(Kind kind, unsigned size, const std::filesystem::path& dest, 
                                 sizeList(kind) + ".");
     const uint64_t bytes = uint64_t(size) << 20;
     if (auto space = checkSpace(dest, sdFileBytes(bytes)); !space.ok) return space;
-    const auto layout = sdhc ? frondSd::sdhcLayout(size) : frondSd::layout(size);
+    const auto layout = kind == Kind::msPro ? frondMsPro::layout(size)
+                       : sdhc ? frondSd::sdhcLayout(size) : frondSd::layout(size);
     size_t next = 0;
     return writeSd(dest, bytes, run, [&](uint64_t off, uint64_t n, uint8_t* out) {
         std::memset(out, 0, size_t(n));

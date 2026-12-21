@@ -1,6 +1,7 @@
 #include "rita_board.h"
 
 #include "MemoryStickCard.h"
+#include <type_traits>
 
 #include <algorithm>
 #include <cstdio>
@@ -24,6 +25,7 @@ constexpr unsigned bluetoothUart = 0;
 constexpr uint32_t bluetoothClock = 1u << (17 + bluetoothUart);
 constexpr uint32_t bluetoothPower = 1u << 7;
 constexpr uint32_t bluetoothPollClocks = 156'000;
+constexpr uint32_t bluetoothRetryClocks = 15'600'000;
 constexpr unsigned connectorUart = 1;
 constexpr uint32_t connectorCtsPin = 1u << 3, connectorDsrPin = 1u << 5;
 constexpr unsigned oseUart = 2;
@@ -46,6 +48,8 @@ constexpr uint32_t memoryStickFifo = 0x10000328;
 constexpr unsigned memoryStickDma = 6, memoryStickDmaReg = memoryStickDma * 8;
 constexpr unsigned memoryStickPageBytes = 512;
 constexpr unsigned memoryStickSenseIrq = 48;
+constexpr uint32_t memoryStickSensePin = 1u << 31;
+constexpr uint32_t memoryStickSensePolarity = 1u << (memoryStickSenseIrq - 32);
 constexpr unsigned p910MemoryStickIrq = 31;
 constexpr uint32_t memoryStickIrqEnable = 0x20;
 constexpr unsigned dacChannel(unsigned output) { return 4 - output; }
@@ -97,7 +101,7 @@ RitaBoard::RitaBoard(std::vector<uint8_t> bytes, const bool* powerWaiting)
 void RitaBoard::uartTransmit(void* context, unsigned channel, uint8_t value) {
     auto& board = *static_cast<RitaBoard*>(context);
     if (board.traceUart) std::fprintf(stderr, "UART%u TX %02x\n", channel + 1, unsigned(value));
-    if (channel == bluetoothUart && board.nextBluetoothPoll) board.bluetoothTransmit(value);
+    if (channel == bluetoothUart && board.bluetooth.Connected() && board.nextBluetoothPoll) board.bluetoothTransmit(value);
     if (channel == connectorUart && board.connectorTransmit)
         board.connectorTransmit(board.connectorContext, value, board.clocks);
     if (channel == infraredUart && board.infraredHooks.write && board.PowerEnabled())
@@ -112,12 +116,12 @@ void RitaBoard::uartTransmit(void* context, unsigned channel, uint8_t value) {
 }
 
 bool RitaBoard::connectBluetooth(const std::string& path, std::string& why) {
-    if (bluetoothAttached()) {
-        why = "The P900 Bluetooth controller is already attached";
-        return false;
-    }
+    if (bluetoothPath == path && bluetooth.Connected()) return true;
     if (!bluetooth.Open(path, why)) return false;
     bluetoothPath = path;
+    bluetoothPacket.clear();
+    bluetoothExpected = 0;
+    uart[bluetoothUart].discardExternalInput();
     bluetoothModeChanged();
     return true;
 }
@@ -141,7 +145,8 @@ void RitaBoard::bluetoothModeChanged(bool powerSwitch) {
     }
     const bool linked = powered && bluetooth.Connected();
     port.setInputs(linked ? hostUartCts : 0);
-    nextBluetoothPoll = linked && !bluetoothClockPaused() ? clocks + bluetoothPollClocks : 0;
+    nextBluetoothPoll = powered && !bluetoothClockPaused()
+                         ? clocks + (linked ? bluetoothPollClocks : bluetoothRetryClocks) : 0;
     if (!linked) {
         bluetoothPacket.clear();
         bluetoothExpected = 0;
@@ -171,9 +176,13 @@ void RitaBoard::pollBluetooth() {
     // Leave room for one partial frame and the backend's bounded read batch.
     constexpr size_t reserve = BluetoothBackend::maxFrame + 4 * 4096;
     auto& port = uart[bluetoothUart];
+    if (!bluetooth.Connected()) {
+        bluetoothModeChanged(true);
+        return;
+    }
     bluetooth.Poll(!port.internalLoopback() && bluetooth.Pending() <= BluetoothBackend::capacity - reserve);
     if (!bluetooth.Connected()) {
-        nextBluetoothPoll = 0;
+        nextBluetoothPoll = clocks + bluetoothRetryClocks;
         bluetoothPacket.clear();
         bluetoothExpected = 0;
         port.setInputs(0);
@@ -294,6 +303,7 @@ uint32_t RitaBoard::clocksToEvent() const {
 }
 
 RitaBoard::~RitaBoard() {
+    detachMemoryStick();
     doc.reset();
     if (docNand) nandDestroy(docNand);
     memoryBufferRelease(&docPage);
@@ -353,10 +363,7 @@ template <typename A> void RitaBoard::archive(A& a, uint64_t machineClock) {
     words(uartPower);
     for (auto& port : uart) port.archive(a, clocks);
     if constexpr (A::loading) {
-        if (a.ok()) {
-            if (!connectorAttached()) uart[connectorUart].discardExternalInput();
-            scheduleUarts();
-        }
+        if (a.ok()) scheduleUarts();
     }
     baseband.archive(a, clocks);
     a.Do64(nextDisplay).Do64(nextDisplayScan);
@@ -410,6 +417,116 @@ template <typename A> void RitaBoard::archiveEmptyStick(A& a) {
 }
 template void RitaBoard::archiveEmptyStick(StateWriter&);
 template void RitaBoard::archiveEmptyStick(StateReader&);
+
+
+namespace {
+template <typename A, typename S> void archiveStickCard(A& a, S& state) {
+    a.DoBuffer(state.reg.data(), state.reg.size()).DoBuffer(state.page.data(), state.page.size())
+        .Do32(state.readStart).Do32(state.readSize).Do32(state.writeStart).Do32(state.writeSize)
+        .Do32(state.operation);
+    if constexpr (std::is_same_v<S, MemoryStickCard::State>) a.Do32(state.bufferFlags);
+    else a.Do32(state.address).Do32(state.remaining).Do32(state.open).Do32(state.loaded);
+}
+}
+
+template <typename A> void RitaBoard::archiveStickTransfer(A& a) {
+    archiveEmptyStick(a);
+    a.DoBool(stickInserted).DoBuffer(memoryStickBuffer.data(), memoryStickBuffer.size())
+        .Do64(nextMemoryStickDma).Do32(memoryStickDmaAddress);
+    if (nextMemoryStickDma) {
+        const bool read = memoryStickCommand == 0x2200;
+        a.Require(stickInserted && (read || memoryStickCommand == 0xd200) &&
+                      nextMemoryStickDma > clocks && nextMemoryStickDma - clocks <= (read ? 256 : 128) &&
+                      !(memoryStickDmaAddress & (read ? 1 : 3)) && frameRam &&
+                      ramResolveAddress(frameRam, memoryStickDmaAddress, memoryStickPageBytes),
+                  "Rita Memory Stick DMA");
+    }
+}
+
+void RitaBoard::archiveStick(StateWriter& a, bool external) {
+    archiveStickTransfer(a);
+    uint8_t kind = memoryStickPro ? 3 : external ? 2 : 1;
+    a.Do8(kind);
+    if (memoryStickPro) {
+        auto sectors = memoryStickPro->Sectors();
+        a.Do32(sectors).DoBool(memoryStickPro->writeProtected);
+        archiveStickCard(a, memoryStickPro->state);
+    } else {
+        auto megabytes = uint32_t(memoryStick->media.Shape().megabytes);
+        bool protect = memoryStick->media.WriteProtected();
+        a.Do32(megabytes).DoBool(protect);
+        archiveStickCard(a, memoryStick->state);
+        if (!external) {
+            std::vector<uint8_t> image;
+            memoryStick->media.CopyImage(image);
+            a.DoVector(image, MemoryStickMedia::maxImageBytes);
+        }
+    }
+}
+
+bool RitaBoard::archiveStick(StateReader& a, RitaBoard* source, bool swap) {
+    archiveStickTransfer(a);
+    uint8_t kind = 0;
+    uint32_t size = 0;
+    bool protect = false;
+    a.Do8(kind).Do32(size).DoBool(protect);
+    if (kind == 3) {
+        MemoryStickProCard::State state;
+        archiveStickCard(a, state);
+        auto* card = source ? source->memoryStickPro.get() : nullptr;
+        if (!a.complete() || !p910Model ||
+            (!swap && (!card || card->Sectors() != size ||
+                       !MemoryStickProCard::Valid(state, size, card->AttributeSectors())))) return false;
+        if (!swap) {
+            card->state = state;
+            card->writeProtected = protect;
+        }
+    } else if (kind == 1 || kind == 2) {
+        MemoryStickCard::State state;
+        archiveStickCard(a, state);
+        const auto* geometry = frondMsGeometry::byMegabytes(size);
+        if (!geometry || (!swap && !MemoryStickCard::Valid(state, *geometry))) return false;
+        if (kind == 1) {
+            std::vector<uint8_t> image;
+            a.DoVector(image, geometry->PhysicalBytes());
+            if (!a.complete() || image.size() != geometry->PhysicalBytes()) return false;
+            if (!swap) {
+                memoryStick = std::make_unique<MemoryStickCard>();
+                if (memoryStick->media.Attach(std::move(image), protect) != MemoryStickMedia::Result::ok)
+                    return false;
+                memoryStick->state = state;
+                return true;
+            }
+        } else if (!swap) {
+            auto* card = source ? source->memoryStick.get() : nullptr;
+            if (!a.complete() || !card || card->media.Shape().megabytes != size) return false;
+            card->state = state;
+            card->media.SetWriteProtected(protect);
+        }
+    } else return false;
+    if (!a.complete()) return false;
+    if (source) moveMemoryStickFrom(*source);
+    if (swap) {
+        stickInserted = false;
+        nextMemoryStickDma = 0;
+    }
+    return true;
+}
+
+void RitaBoard::restoreDisconnectedLinks(bool cable, bool radio) {
+    if (cable) {
+        uart[connectorUart].discardExternalInput();
+        uart[connectorUart].setInputs(0);
+        intc.set(5 + connectorUart, uart[connectorUart].irq());
+        portRegs[0] |= connectorCtsPin | connectorDsrPin;
+    }
+    if (radio) {
+        uart[bluetoothUart].discardExternalInput();
+        uart[bluetoothUart].setInputs(0);
+        intc.set(5 + bluetoothUart, uart[bluetoothUart].irq());
+    }
+    scheduleUarts();
+}
 
 template <typename A> void RitaBoard::archiveAudio(A& a, uint64_t machineClock) {
     a.Do64(nextDac).Do32(dacResamplePhase);
@@ -598,10 +715,11 @@ bool RitaBoard::mmio(uint32_t pa, unsigned size, bool write, void* data) {
         if (offset >= 0x900 && offset < 0x934)
             return inputAccess(keypadRegs, offset - 0x900, size, write, data, keypadResult, 26);
         if (offset >= 0x100 && offset < 0x10c) {
-            const uint32_t inputMask = (1u << 18) | 5u |
+            const uint32_t inputMask = (memoryStickAttached() ? memoryStickSensePin : 0) | (1u << 18) | 5u |
                                        (connectorAttached() ? connectorCtsPin | connectorDsrPin : 0);
             uint32_t inputs = ((flip == Flip::closed) ? (1u << 18) : 0) |
                                     (jogPressed ? 0 : 4u) | uint32_t(jogPhase);
+            if (memoryStickAttached() && !stickInserted) inputs |= memoryStickSensePin;
             // Euart1 reads the connector's CTS and DSR as active-low GPIO inputs.
             if (connectorAttached() && !(connectorInputs & hostUartCts)) inputs |= connectorCtsPin;
             if (connectorAttached() && !(connectorInputs & hostUartDsr)) inputs |= connectorDsrPin;
@@ -637,8 +755,11 @@ bool RitaBoard::mmio(uint32_t pa, unsigned size, bool write, void* data) {
                     intc.write(index, next);
                     if (index == 4 && (next & 0x7e0)) uartIrqsCleared = true;
                     // Exyin switches the flip input to the opposite level after each transition.
-                    if (index == 0x10c)
+                    if (index == 0x10c) {
                         intc.set(43, (flip == Flip::closed) == bool(next & (1u << (43 - 32))));
+                        if (memoryStickAttached() || (portRegs[0] & memoryStickSensePin))
+                            updateMemoryStickSense();
+                    }
                     // The stock FIFO handler masks the interrupt to consume its notification.
                     if (index == 0 && ((previous & ~next) & (1u << 11))) intc.set(11, false);
                 } else value = intc.read(index);
@@ -784,24 +905,86 @@ bool RitaBoard::i2cAccess(uint32_t offset, unsigned size, bool write, void* data
 bool RitaBoard::attachMemoryStick(std::vector<uint8_t> image, bool writeProtected) {
     auto card = std::make_unique<MemoryStickCard>();
     if (card->media.Attach(std::move(image), writeProtected) != MemoryStickMedia::Result::ok) return false;
+    return attachMemoryStick(std::move(card), true);
+}
+
+bool RitaBoard::attachMemoryStick(std::unique_ptr<MemoryStickCard>&& card, bool inserted) {
+    detachMemoryStick();
     card->Reset();
     memoryStick = std::move(card);
+    if (inserted) setMemoryStickInserted(true);
+    return true;
+}
+
+bool RitaBoard::attachMemoryStickPro(MsProStore&& store, bool inserted, bool protect) {
+    if (!p910Model) return false;
+    detachMemoryStick();
+    memoryStickPro = std::make_unique<MemoryStickProCard>();
+    memoryStickPro->Attach(std::move(store), protect);
+    if (inserted) setMemoryStickInserted(true);
+    return true;
+}
+
+void RitaBoard::resetMemoryStickTransfer() {
     memoryStickCommand = memoryStickOffset = 0;
     memoryStickDone = memoryStickError = false;
     nextMemoryStickDma = 0;
     if (p910Model) intc.set(p910MemoryStickIrq, false);
-    if (clocks) intc.set(memoryStickSenseIrq, true);
+}
+
+bool RitaBoard::setMemoryStickInserted(bool inserted) {
+    if (!memoryStickAttached() || stickInserted == inserted) return false;
+    stickInserted = inserted;
+    resetMemoryStickTransfer();
+    if (memoryStick) memoryStick->Reset();
+    if (memoryStickPro) memoryStickPro->Reset();
+    if (inserted) portRegs[0] &= ~memoryStickSensePin;
+    else portRegs[0] |= memoryStickSensePin;
+    if (clocks) updateMemoryStickSense();
     return true;
 }
 
 void RitaBoard::detachMemoryStick() {
-    if (!memoryStick) return;
+    if (stickInserted) setMemoryStickInserted(false);
     memoryStick.reset();
-    memoryStickCommand = memoryStickOffset = 0;
-    memoryStickDone = memoryStickError = false;
-    nextMemoryStickDma = 0;
-    if (p910Model) intc.set(p910MemoryStickIrq, false);
-    intc.set(memoryStickSenseIrq, true);
+    if (memoryStickPro) {
+        if (memoryStickPro->store.release) memoryStickPro->store.release();
+        memoryStickPro.reset();
+    }
+}
+
+void RitaBoard::moveMemoryStickFrom(RitaBoard& source) {
+    memoryStick = std::move(source.memoryStick);
+    memoryStickPro = std::move(source.memoryStickPro);
+    source.stickInserted = false;
+    source.nextMemoryStickDma = 0;
+}
+
+void RitaBoard::finishMemoryStickSwap() {
+    stickInserted = false;
+    portRegs[0] |= memoryStickSensePin;
+    resetMemoryStickTransfer();
+    updateMemoryStickSense();
+}
+
+void RitaBoard::updateMemoryStickSense() {
+    // The stock driver arms the PIC for the opposite level of GPIO bit 31.
+    intc.set(memoryStickSenseIrq, stickInserted != bool(intc.read(0x10c) & memoryStickSensePolarity));
+}
+
+bool RitaBoard::readStick(uint8_t tpc, unsigned count) {
+    return memoryStickPro ? memoryStickPro->TpcRead(tpc, memoryStickBuffer.data(), count)
+                          : memoryStick->TpcRead(tpc, memoryStickBuffer.data(), count);
+}
+
+bool RitaBoard::writeStick(uint8_t tpc, unsigned count) {
+    return memoryStickPro ? memoryStickPro->TpcWrite(tpc, memoryStickBuffer.data(), count)
+                          : memoryStick->TpcWrite(tpc, memoryStickBuffer.data(), count);
+}
+
+void RitaBoard::finishStickRead(uint8_t tpc) {
+    if (memoryStickPro) memoryStickPro->FinishRead(tpc);
+    else memoryStick->FinishRead(tpc);
 }
 
 bool RitaBoard::exportMemoryStick(std::vector<uint8_t>& image, bool& writeProtected) const {
@@ -821,15 +1004,15 @@ bool RitaBoard::memoryStickAccess(uint32_t offset, unsigned size, bool write, vo
     const uint8_t tpc = memoryStickCommand >> 12;
     const bool fromCard = (tpc & 8) == 0;
     // The P910 polls this bit before each host-to-card write as well as reads.
-    const bool fifoReady = memoryStick && (fromCard || p910Model) && !memoryStickError &&
+    const bool fifoReady = stickInserted && (fromCard || p910Model) && !memoryStickError &&
                            memoryStickOffset < length;
     if (offset >= 4 && offset < 8) {
-        const uint32_t readOnly = memoryStick ? 0x4180 : 0x80;
+        const uint32_t readOnly = stickInserted ? 0x4180 : 0x80;
         if (!registerAccess(memoryStickConfig, offset, size, write, data, readOnly, fifoReady ? 0x4000 : 0))
             return false;
         uint32_t value = 0;
         if (write && offset == 4) std::memcpy(&value, data, size);
-        if (memoryStick && write && !memoryStickDmaEnabled())
+        if (stickInserted && write && !memoryStickDmaEnabled())
             nextMemoryStickDma = 0;
         if (p910Model && write && (!(memoryStickConfig & memoryStickIrqEnable) || (value & 0x80)))
             intc.set(p910MemoryStickIrq, false);
@@ -841,11 +1024,11 @@ bool RitaBoard::memoryStickAccess(uint32_t offset, unsigned size, bool write, vo
         return true;
     }
     if (offset >= 0x0c && offset < 0x10) {
-        if (!memoryStick && !memoryStickDone)
+        if (!stickInserted && !memoryStickDone)
             return registerAccess(memoryStickStatus, offset, size, write, data, 0x400);
         constexpr uint32_t statusMask = 0xc700;
-        uint32_t status = (memoryStick ? 0x400 : 0) | (memoryStickDone ? 0x8000 : 0) |
-                          (memoryStick && memoryStick->Interrupt() ? 0x4000 : 0);
+        uint32_t status = (stickInserted ? 0x400 : 0) | (memoryStickDone ? 0x8000 : 0) |
+                          (stickInserted && (memoryStickPro ? memoryStickPro->Interrupt() : memoryStick->Interrupt()) ? 0x4000 : 0);
         if (memoryStickError) status |= fromCard ? 0x200 : 0x100;
         if (!registerAccess(memoryStickStatus, offset, size, write, data, statusMask, status))
             return false;
@@ -868,15 +1051,15 @@ bool RitaBoard::memoryStickAccess(uint32_t offset, unsigned size, bool write, vo
         const uint8_t command = memoryStickCommand >> 12;
         memoryStickDone = false;
         if (p910Model) intc.set(p910MemoryStickIrq, false);
-        memoryStickError = !memoryStick || !count || ((command & 8) == 0 &&
-            !memoryStick->TpcRead(command, memoryStickBuffer.data(), count));
+        memoryStickError = !stickInserted || !count || ((command & 8) == 0 &&
+            !readStick(command, count));
         memoryStickDone = memoryStickError;
         nextMemoryStickDma = 0;
         startMemoryStickDma();
         return true;
     }
     if ((offset != 8 && offset != 0x28) || (size != 1 && size != 2)) return false;
-    if (!memoryStick) {
+    if (!stickInserted) {
         if (!write) std::memset(data, 0xff, size);
         return true;
     }
@@ -892,12 +1075,12 @@ bool RitaBoard::memoryStickAccess(uint32_t offset, unsigned size, bool write, vo
             else value |= uint16_t(byte) << (8 * i);
         }
         if (memoryStickOffset == length) {
-            if (write) memoryStickError = !memoryStick->TpcWrite(tpc, memoryStickBuffer.data(), length);
-            else memoryStick->FinishRead(tpc);
+            if (write) memoryStickError = !writeStick(tpc, length);
+            else finishStickRead(tpc);
             finishMemoryStickTransfer();
             if (traceMemoryStick)
                 std::fprintf(stderr, "MS TPC %x size %u int %02x ok %u\n", unsigned(tpc), length,
-                             unsigned(memoryStick->Interrupt()), unsigned(!memoryStickError));
+                             unsigned((memoryStickPro ? memoryStickPro->Interrupt() : memoryStick->Interrupt())), unsigned(!memoryStickError));
         }
     }
     if (!write) std::memcpy(data, &value, size);
@@ -1026,7 +1209,7 @@ void RitaBoard::playDacSample() {
 }
 
 bool RitaBoard::displayDmaAccess(uint32_t offset, unsigned size, bool write, void* data) {
-    if (traceMemoryStick && memoryStick && write && size <= 4) {
+    if (traceMemoryStick && stickInserted && write && size <= 4) {
         uint32_t value = 0;
         std::memcpy(&value, data, size);
         std::fprintf(stderr, "MS %llu DMA +%03x/%u %08x\n",
@@ -1083,9 +1266,10 @@ bool RitaBoard::displayDmaAccess(uint32_t offset, unsigned size, bool write, voi
 }
 
 bool RitaBoard::memoryStickDmaEnabled() const {
-    // P910 MEDMS issues its read DMA with slot config 0x25.
+    // P910 MEDMS leaves the slot at config 0x25 for long data transfers.
     return (memoryStickConfig & 0x10) ||
-           (p910Model && memoryStickCommand == 0x2200 && memoryStickConfig == 0x25);
+           (p910Model && memoryStickConfig == 0x25 &&
+            (memoryStickCommand == 0x2200 || memoryStickCommand == 0xd200));
 }
 
 void RitaBoard::startMemoryStickDma() {
@@ -1102,7 +1286,7 @@ void RitaBoard::startMemoryStickDma() {
         return;
     }
     const uint32_t address = regs[read ? 1 : 0];
-    if (nextMemoryStickDma || !memoryStick || !(dmaControl & 1) || !memoryStickDmaEnabled() ||
+    if (nextMemoryStickDma || !stickInserted || !(dmaControl & 1) || !memoryStickDmaEnabled() ||
         memoryStickDone || memoryStickOffset || !frameRam || (address & (read ? 1 : 3)) ||
         !ramResolveAddress(frameRam, address, memoryStickPageBytes))
         return;
@@ -1125,7 +1309,7 @@ void RitaBoard::finishMemoryStickDma() {
             uint16_t word = memoryStickBuffer[offset] | (uint16_t(memoryStickBuffer[offset + 1]) << 8);
             ramAccessF<2, true>(frameRam, memoryStickDmaAddress + offset, &word);
         }
-        memoryStick->FinishRead(2);
+        finishStickRead(2);
     } else {
         for (unsigned offset = 0; offset < memoryStickPageBytes; offset += 4) {
             uint32_t word = 0;
@@ -1133,7 +1317,7 @@ void RitaBoard::finishMemoryStickDma() {
             for (unsigned byte = 0; byte < 4; ++byte)
                 memoryStickBuffer[offset + byte] = word >> (8 * byte);
         }
-        memoryStickError = !memoryStick->TpcWrite(0xd, memoryStickBuffer.data(), memoryStickPageBytes);
+        memoryStickError = !writeStick(0xd, memoryStickPageBytes);
     }
     memoryStickOffset = memoryStickPageBytes;
     finishMemoryStickTransfer();

@@ -1,6 +1,7 @@
 package com.rm.frond
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -47,12 +48,12 @@ class DevicePickerTest {
         assertEquals(listOf("sonyericsson-p800", "sonyericsson-p900", "sonyericsson-p910"), phones.map { it.id })
         for (phone in phones) {
             assertTrue(phone.hardResetWorks)
-            assertTrue(!phone.infrared && !phone.bluetooth && !phone.memoryStick)
-            assertTrue(phone.reasonFor(Device.INFRARED) != null)
-            assertTrue(phone.reasonFor(Device.BLUETOOTH) != null)
+            assertTrue(phone.infrared && phone.bluetooth && phone.memoryStick)
+            assertNull(phone.reasonFor(Device.INFRARED))
+            assertNull(phone.reasonFor(Device.BLUETOOTH))
             val settings = MachineSettings(infrared = "link:peer", bluetooth = "link:peer").forDevice(phone)
-            assertEquals(InfraredChoice.OFF, settings.infrared)
-            assertEquals(BluetoothChoice.OFF, settings.bluetooth)
+            assertEquals("link:peer", settings.infrared)
+            assertEquals("link:peer", settings.bluetooth)
         }
     }
 

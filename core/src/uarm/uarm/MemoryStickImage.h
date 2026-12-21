@@ -1,6 +1,7 @@
 #ifndef FROND_MEMORY_STICK_IMAGE_H
 #define FROND_MEMORY_STICK_IMAGE_H
 #include "MemoryStickMedia.h"
+#include "storage/ClassicStick.h"
 #include "storage/Container.h"
 #include "storage/MsLayout.h"
 #include <algorithm>
@@ -166,7 +167,35 @@ inline std::vector<uint8_t> fromLogical(const uint8_t* image,uint64_t bytes,cons
 // A new stick as Frond makes one: boot blocks, and every L at its home block with zero data, like a
 // stick wiped on a PC. The TG50 driver then finds every L in its first mount scan; on an erased stick
 // it reads every page of each free block before it claims one for an L, about 50 s at 128 MB.
-inline std::vector<uint8_t> blank(const Geometry& g){return fromLogical(nullptr,0,g);}
+inline std::vector<uint8_t> blank(const Geometry& g) {
+    auto image = fromLogical(nullptr, 0, g);
+    // UIQ checks the first disabled block against the physical block count.
+    for (unsigned copy = 0; copy < 2; ++copy) {
+        auto* list = image.data() + (size_t(copy) * g.pagesPerBlock + 1) * MemoryStickMedia::recordBytes;
+        be16(list, g.blocks - 1);
+        be16(list + 2, 0xffff);
+    }
+    return image;
+}
+// A partitioned classic stick with the disabled-block list the UIQ driver expects.
+inline std::vector<uint8_t> formatted(const Geometry& g) {
+    auto image = blank(g);
+    const auto& layout = *layoutOf(g);
+    std::array<uint8_t, 8> made{};
+    std::copy_n(image.data() + 0x1ac, made.size(), made.data());
+    for (const auto& [offset, sector] : frondStorage::classicStick::formatSectors(layout, made)) {
+        const auto block = layout.Home(uint32_t(offset / layout.BlockBytes()));
+        const auto page = (offset % layout.BlockBytes()) / 512;
+        auto* record = image.data() + (size_t(block) * g.pagesPerBlock + page) * MemoryStickMedia::recordBytes;
+        std::copy(sector.begin(), sector.end(), record);
+    }
+    for (unsigned block = 0; block < 2; ++block) {
+        auto* first = image.data() + size_t(block) * g.pagesPerBlock * MemoryStickMedia::recordBytes;
+        for (unsigned page = 0; page < g.pagesPerBlock; ++page)
+            first[page * MemoryStickMedia::recordBytes + 512] = 0xc0;
+    }
+    return image;
+}
 // A v1 or v2 .frondms as a flat physical image. v2 is read whole; its CRCs are checked.
 inline bool readPhysical(const std::filesystem::path& path,std::vector<uint8_t>& physical) {
     std::ifstream in(path,std::ios::binary);

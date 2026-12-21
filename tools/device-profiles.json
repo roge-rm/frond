@@ -14430,7 +14430,6 @@
       "pending_usb": "",
       "hardware_present": [
         "network",
-        "infrared-keyboard",
         "serial",
         "infrared",
         "bluetooth",
@@ -14453,15 +14452,29 @@
         "rtc",
         "vibrator"
       ],
-      "hardware_supported": [],
+      "hardware_supported": [
+        "infrared",
+        "bluetooth",
+        "memory-stick"
+      ],
       "colour_lcd": false,
       "os": "symbian",
       "cpu_hz": 156000000,
       "original_hz": 156000000,
       "sound": false,
-      "storage_slot": "none",
+      "storage_slot": "memory-stick",
       "card_sockets": [],
-      "storage_slots": [],
+      "storage_slots": [
+        {
+          "id": 1,
+          "label": 1,
+          "kind": "memory-stick",
+          "legacy_size_fields": [
+            "ms_sizes_mb",
+            "ms_pro_max_mb"
+          ]
+        }
+      ],
       "device_type": 122,
       "detect": 20,
       "company_id": 0,
@@ -14471,7 +14484,12 @@
       "big_card_offset": 0,
       "sd_min_bytes": 0,
       "sd_max_bytes": 0,
-      "ms_sizes_mb": [],
+      "ms_sizes_mb": [
+        16,
+        32,
+        64,
+        128
+      ],
       "ms_pro_max_mb": 0,
       "available": true,
       "setup": "",
@@ -14482,7 +14500,7 @@
       "strip_height": 0,
       "app_names": "",
       "buttons": "",
-      "memory_stick_supported": false,
+      "memory_stick_supported": true,
       "hold_present": false,
       "hold_supported": false,
       "side_tab_width": 0,
@@ -14501,8 +14519,8 @@
       "serial": false,
       "keyboard": false,
       "usb": false,
-      "infrared": false,
-      "bluetooth": false,
+      "infrared": true,
+      "bluetooth": true,
       "modem": false,
       "ir_phone": false,
       "usb_printer": false,
@@ -14537,7 +14555,6 @@
       "pending_usb": "",
       "hardware_present": [
         "network",
-        "infrared-keyboard",
         "serial",
         "infrared",
         "bluetooth",
@@ -14560,15 +14577,29 @@
         "rtc",
         "vibrator"
       ],
-      "hardware_supported": [],
+      "hardware_supported": [
+        "infrared",
+        "bluetooth",
+        "memory-stick"
+      ],
       "colour_lcd": false,
       "os": "symbian",
       "cpu_hz": 156000000,
       "original_hz": 156000000,
       "sound": false,
-      "storage_slot": "none",
+      "storage_slot": "memory-stick",
       "card_sockets": [],
-      "storage_slots": [],
+      "storage_slots": [
+        {
+          "id": 1,
+          "label": 1,
+          "kind": "memory-stick",
+          "legacy_size_fields": [
+            "ms_sizes_mb",
+            "ms_pro_max_mb"
+          ]
+        }
+      ],
       "device_type": 123,
       "detect": 21,
       "company_id": 0,
@@ -14578,7 +14609,12 @@
       "big_card_offset": 0,
       "sd_min_bytes": 0,
       "sd_max_bytes": 0,
-      "ms_sizes_mb": [],
+      "ms_sizes_mb": [
+        16,
+        32,
+        64,
+        128
+      ],
       "ms_pro_max_mb": 0,
       "available": true,
       "setup": "",
@@ -14589,7 +14625,7 @@
       "strip_height": 0,
       "app_names": "",
       "buttons": "",
-      "memory_stick_supported": false,
+      "memory_stick_supported": true,
       "hold_present": false,
       "hold_supported": false,
       "side_tab_width": 0,
@@ -14608,8 +14644,8 @@
       "serial": false,
       "keyboard": false,
       "usb": false,
-      "infrared": false,
-      "bluetooth": false,
+      "infrared": true,
+      "bluetooth": true,
       "modem": false,
       "ir_phone": false,
       "usb_printer": false,
@@ -14666,15 +14702,29 @@
         "rtc",
         "vibrator"
       ],
-      "hardware_supported": [],
+      "hardware_supported": [
+        "infrared",
+        "bluetooth",
+        "memory-stick"
+      ],
       "colour_lcd": false,
       "os": "symbian",
       "cpu_hz": 156000000,
       "original_hz": 156000000,
       "sound": false,
-      "storage_slot": "none",
+      "storage_slot": "memory-stick",
       "card_sockets": [],
-      "storage_slots": [],
+      "storage_slots": [
+        {
+          "id": 1,
+          "label": 1,
+          "kind": "memory-stick",
+          "legacy_size_fields": [
+            "ms_sizes_mb",
+            "ms_pro_max_mb"
+          ]
+        }
+      ],
       "device_type": 124,
       "detect": 22,
       "company_id": 0,
@@ -14684,8 +14734,13 @@
       "big_card_offset": 0,
       "sd_min_bytes": 0,
       "sd_max_bytes": 0,
-      "ms_sizes_mb": [],
-      "ms_pro_max_mb": 0,
+      "ms_sizes_mb": [
+        16,
+        32,
+        64,
+        128
+      ],
+      "ms_pro_max_mb": 1024,
       "available": true,
       "setup": "",
       "launcher": "",
@@ -14695,7 +14750,7 @@
       "strip_height": 0,
       "app_names": "",
       "buttons": "",
-      "memory_stick_supported": false,
+      "memory_stick_supported": true,
       "hold_present": false,
       "hold_supported": false,
       "side_tab_width": 0,
@@ -14714,8 +14769,8 @@
       "serial": false,
       "keyboard": false,
       "usb": false,
-      "infrared": false,
-      "bluetooth": false,
+      "infrared": true,
+      "bluetooth": true,
       "modem": false,
       "ir_phone": false,
       "usb_printer": false,

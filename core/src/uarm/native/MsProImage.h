@@ -11,10 +11,17 @@
 #include <vector>
 
 // The Memory Stick Pro attribute area the TG50 driver reads with READ_ATRB. New sticks get the
-// SD FAT16 layouts of the same size (SdImage.h).
+// SD FAT16 layouts of the same size, with an active partition for UIQ.
 namespace frondMsPro {
 inline void be16(uint8_t* p, uint16_t v) { p[0] = uint8_t(v >> 8); p[1] = uint8_t(v); }
 inline void be32(uint8_t* p, uint32_t v) { be16(p, uint16_t(v >> 16)); be16(p + 2, uint16_t(v)); }
+
+inline std::vector<frondSd::LayoutSector> layout(unsigned mib) {
+    auto sectors = frondSd::layout(mib);
+    // R5B01 rejects sector zero unless the partition is marked active.
+    sectors.front().bytes[446] = 0x80;
+    return sectors;
+}
 
 // The serial number in system information, from the card's identity.
 inline uint32_t serialOf(const std::string& identity) {
@@ -30,7 +37,7 @@ inline uint32_t serialOf(const std::string& identity) {
 // the card's factory values; a guest format doesn't change them.
 constexpr uint32_t blockSectors = 512;  // 256 KB blocks
 inline std::vector<uint8_t> attribute(unsigned mib, const std::string& identity) {
-    const auto layout = frondSd::layout(mib);
+    const auto layout = frondMsPro::layout(mib);
     const uint32_t userBlocks = sectorsOf(mib) / blockSectors;
     std::vector<uint8_t> out(1024);
     auto* p = out.data();
@@ -70,7 +77,7 @@ inline std::vector<uint8_t> attribute(unsigned mib, const std::string& identity)
 // the end of the root directory are zeroed, then the layout's sectors written. The Sony update's
 // FATFS 5.01 relies on this and only reads the MBR afterwards; the stock driver writes its own.
 inline bool format(unsigned mib, const std::function<bool(uint32_t, const uint8_t*)>& write) {
-    const auto layout = frondSd::layout(mib);
+    const auto layout = frondMsPro::layout(mib);
     const uint32_t end = layout.back().index + 32;  // root directory: 512 entries
     const std::array<uint8_t, 512> zero{};
     size_t next = 0;

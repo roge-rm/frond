@@ -61,6 +61,16 @@ class CardChoicesTest {
         assertEquals(emptyList<String>(), CardChoices.kindsFor(Device.byId("palm-iiix")))
     }
 
+    @Test fun pSeriesCardChoices() {
+        for (model in listOf("p800", "p900", "p910")) {
+            val phone = checkNotNull(Device.byId("sonyericsson-$model"))
+            assertEquals(listOf(16, 32, 64, 128), phone.msSizes)
+            assertEquals(if (model == "p910") listOf("ms", "ms-pro") else listOf("ms"), CardChoices.kindsFor(phone))
+            assertEquals(model == "p910", CardChoices.fits(phone, "ms-pro", 1024))
+            assertFalse(CardChoices.fits(phone, "ms-pro", 1886))
+        }
+    }
+
     @Test fun sizesGoSmallestToLargest() {
         val labels = { kind: String, device: Device? -> CardChoices.sizeOptions(kind, device).map { it.label } }
         assertEquals(listOf("32 MB", "64 MB", "128 MB", "256 MB", "512 MB", "1 GB", "2 GB", "4 GB", "8 GB", "16 GB", "32 GB"), labels("sd", null))

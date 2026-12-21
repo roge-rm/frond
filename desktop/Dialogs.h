@@ -135,6 +135,7 @@ class MachineSettings : public QWidget {
     // Infrared, Serial and Bluetooth: the local choices and the connections. Shown once showPeripherals() is called.
     QComboBox* infrared;
     QSpinBox* infraredPort;
+    QLineEdit* infraredUnix;
     QComboBox* serial;
     QSpinBox* serialPort;
     // Bluetooth: Off, This Frond, a controller socket, the connections.

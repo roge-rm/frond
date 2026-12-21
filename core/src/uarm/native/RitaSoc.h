@@ -11,8 +11,10 @@
 #include "h4350_doc.h"
 #include "p900_image.h"
 #include "p900_machine.h"
+#include "mmiodev_MemoryStickController.h"
+#include "MemoryStickCard.h"
 
-class RitaSoc final : public SoC, private HostInfraredPort {
+class RitaSoc final : public SoC, private HostInfraredPort, private MemoryStickSlot {
    public:
     static std::vector<uint8_t> PackFirmware(DeviceType5 device, p900Image::Firmware parts) {
         auto disk = device == deviceTypeSonyEricssonP800 ? std::move(parts.cDrive)
@@ -29,20 +31,21 @@ class RitaSoc final : public SoC, private HostInfraredPort {
     }
 
     static std::unique_ptr<RitaSoc> Create(DeviceType5 device, std::vector<uint8_t> firmware,
-                                           P900Machine::Engine engine, bool restoring) {
+                                           P900Machine::Engine engine) {
         if (!MatchesFirmwareSize(device, firmware.size())) return {};
         auto soc = std::unique_ptr<RitaSoc>(new RitaSoc(device, std::move(firmware), engine));
-        if (!restoring) {
-            auto machine = std::make_unique<P900Machine>(soc->Nor(), core, engine, soc->Ram());
-            auto disk = soc->FactoryDisk();
-            const bool mounted = device == deviceTypeSonyEricssonP800
-                                     ? machine->mountNorDrive(std::move(disk))
-                                     : machine->mountDoc(std::move(disk));
-            if (!mounted || !machine->init()) return {};
-            soc->Replace(std::move(machine));
-        }
+        auto machine = std::make_unique<P900Machine>(soc->Nor(), core, engine, soc->Ram());
+        auto disk = soc->FactoryDisk();
+        const bool mounted = device == deviceTypeSonyEricssonP800
+                                 ? machine->mountNorDrive(std::move(disk))
+                                 : machine->mountDoc(std::move(disk));
+        if (!mounted || !machine->init()) return {};
+        soc->Replace(std::move(machine));
         return soc;
     }
+
+    ~RitaSoc() override { msCtrlrDestroy(stick); }
+    MemoryStickController* GetMemoryStick() override { return stick; }
 
     DeviceType5 GetDeviceType() override { return device; }
     DisplayMode GetDisplayMode() override { return DisplayMode::mode_208x320; }
@@ -67,7 +70,7 @@ class RitaSoc final : public SoC, private HostInfraredPort {
     Buffer GetSavestate() override { return {saved.size(), saved.data()}; }
     bool Save() override {
         std::string why;
-        if (machine->saveState(saved, why)) return true;
+        if (machine->saveState(saved, why, true)) return true;
         std::cerr << why << '\n';
         return false;
     }
@@ -75,7 +78,7 @@ class RitaSoc final : public SoC, private HostInfraredPort {
         if (!size) return bool(machine);
         std::string why;
         auto next = P900Machine::reopen(Nor(), FactoryDisk(), core, engine,
-                                      static_cast<const uint8_t*>(bytes), size, why, Ram());
+                                      static_cast<const uint8_t*>(bytes), size, why, Ram(), &machine->hardware(), swapStick);
         if (!next) {
             std::cerr << why << '\n';
             return false;
@@ -90,7 +93,7 @@ class RitaSoc final : public SoC, private HostInfraredPort {
     bool Restart(bool factory, std::string& error) {
         const auto flip = Flip();
         const auto disk = factory ? FactoryDisk() : std::vector<uint8_t>{};
-        auto next = machine->reset(factory ? &disk : nullptr, &error);
+        auto next = machine->reset(factory ? &disk : nullptr, &error, true);
         if (!next) return false;
         Replace(std::move(next));
         SetFlip(flip);
@@ -207,6 +210,7 @@ class RitaSoc final : public SoC, private HostInfraredPort {
     void Replace(std::unique_ptr<P900Machine> next) {
         SoC::Reset();
         machine = std::move(next);
+        if (infraredHooks.read) Infrared().SetHooks(&infraredHooks);
         penHeld = false;
         jamEnd = keyRelease = 0;
         redraw = true;
@@ -216,13 +220,36 @@ class RitaSoc final : public SoC, private HostInfraredPort {
     // Host endpoints keep this port across resets and session loads.
     HostInfraredPort& Infrared() { return *machine->hardware().infraredPort(); }
     uint64_t Time() override { return Infrared().Time(); }
-    bool SetHooks(const SerialHostHooks* hooks) override { return Infrared().SetHooks(hooks); }
+    bool SetHooks(const SerialHostHooks* hooks) override {
+        if (!Infrared().SetHooks(hooks)) return false;
+        infraredHooks = hooks ? *hooks : SerialHostHooks{};
+        return true;
+    }
     bool PowerEnabled() override { return Infrared().PowerEnabled(); }
     bool ReceiveEnabled() override { return Infrared().ReceiveEnabled(); }
     HostUartMode Mode() override { return Infrared().Mode(); }
     void Kick() override { Infrared().Kick(); }
     bool HostIoPaused() override { return Infrared().HostIoPaused(); }
     bool Sleeping() override { return Infrared().Sleeping(); }
+
+    MemoryStickCard* classicMemoryStick() override { return machine->hardware().classicMemoryStick(); }
+    MemoryStickProCard* memoryStickProCard() override { return machine->hardware().memoryStickProCard(); }
+    bool memoryStickInserted() const override { return machine->hardware().memoryStickInserted(); }
+    bool attachMemoryStick(std::unique_ptr<MemoryStickCard>&& card, bool inserted) override {
+        return machine->hardware().attachMemoryStick(std::move(card), inserted);
+    }
+    bool attachMemoryStickPro(MsProStore&& store, bool inserted, bool protect) override {
+        return machine->hardware().attachMemoryStickPro(std::move(store), inserted, protect);
+    }
+    bool setMemoryStickInserted(bool inserted) override {
+        return machine->hardware().setMemoryStickInserted(inserted);
+    }
+    void detachMemoryStick() override { machine->hardware().detachMemoryStick(); }
+    void swapMemoryStickOnLoad(bool swap) override { swapStick = swap; }
+    void finishMemoryStickSwap() override {
+        machine->hardware().finishMemoryStickSwap();
+        swapStick = false;
+    }
 
     void UpdateAudio() {
         if (machine) machine->hardware().setAudioQueue(pcmEnabled && !pcmSuspended && !audioFenced ? audioQueue : nullptr);
@@ -278,6 +305,9 @@ class RitaSoc final : public SoC, private HostInfraredPort {
     // The session's firmware field holds the merged core followed by the factory C: image.
     std::vector<uint8_t> firmware, saved;
     std::unique_ptr<P900Machine> machine;
+    MemoryStickController* stick = msCtrlrInitForSlot(*this);
+    bool swapStick = false;
+    SerialHostHooks infraredHooks{};
     std::array<uint32_t, RitaBoard::displayWidth * RitaBoard::displayHeight> pixels{};
     KeyId jamKey = keyInvalid;
     uint64_t jamEnd = 0, penRelease = 0, keyRelease = 0;

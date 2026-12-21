@@ -36,14 +36,15 @@ class P900Machine {
     bool init();
     bool mountDoc(std::vector<uint8_t> image);
     bool mountNorDrive(std::vector<uint8_t> image);
-    bool saveState(std::vector<uint8_t>& out, std::string& why);
+    bool saveState(std::vector<uint8_t>& out, std::string& why, bool externalStick = false);
     static std::unique_ptr<P900Machine> reopen(std::vector<uint8_t> nor, std::vector<uint8_t> disk,
                                              Core core, Engine engine, const uint8_t* data,
                                              size_t size, std::string& why,
-                                             RamSize ram = RamSize::mib16);
+                                             RamSize ram = RamSize::mib16, RitaBoard* mediaSource = nullptr,
+                                             bool swapStick = false);
     // A soft reboot retains C: and NOR changes. Master reset supplies the original C: image.
     std::unique_ptr<P900Machine> reset(const std::vector<uint8_t>* factoryDisk = nullptr,
-                                       std::string* error = nullptr) const;
+                                       std::string* error = nullptr, bool moveStick = false);
     uint32_t run(uint32_t limit, uint32_t stopPc);
     std::string ramDigest() const;
     // The caller owns the network and keeps it alive until the cable is disconnected.

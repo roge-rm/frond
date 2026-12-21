@@ -393,6 +393,7 @@ class MainWindow : public QMainWindow {
     QSpinBox* serialPort;
     QSpinBox* usbPort;
     QSpinBox* irdaPort;
+    QLineEdit* irdaUnix;
     QLabel* irdaState;
     QLabel* serialState;
     QLabel* usbState;

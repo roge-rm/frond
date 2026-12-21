@@ -1415,12 +1415,19 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     irda->addItem(tr("Off"),"off");
     irda->addItem(tr("Terminal (PTY)"),"pty");
     irda->addItem(tr("Wait for a peer"),"tcp");
+    irda->addItem(tr("Unix socket"),"unix");
     irda->addItem(tr("Printer"),"printer");
     irda->addItem(tr("Sync Manager"),"sync");
     irda->setToolTip(tr("Pick a connection to beam to another Frond. Pair them in File > Connections."));
     irdaPort=new QSpinBox(root);irdaPort->setObjectName("irdaPort");
-    irdaPort->setRange(1,65535);irdaPort->setPrefix(tr("Port "));loadIrdaSettings();
-    irdaLabel = label(tr("Infrared beaming"), 5, grid); grid->addLayout(stack(irda, irdaPort), 5, 1, 1, 2);
+    irdaPort->setRange(1,65535);irdaPort->setPrefix(tr("Port "));
+    irdaUnix = new QLineEdit(root);
+    irdaUnix->setObjectName("irdaUnix");
+    irdaUnix->setPlaceholderText(tr("Absolute socket path"));
+    loadIrdaSettings();
+    irdaLabel = label(tr("Infrared beaming"), 5, grid); auto* irdaFields = stack(irda, irdaPort);
+    irdaFields->addWidget(irdaUnix);
+    grid->addLayout(irdaFields, 5, 1, 1, 2);
     irdaState=new QLabel(root);irdaState->setObjectName("irdaState");
     irdaState->setTextInteractionFlags(Qt::TextSelectableByMouse);grid->addWidget(irdaState, 6, 1, 1, 2);
     auto irdaChanged=[this] {
@@ -1434,6 +1441,9 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     };
     connect(irda,qOverload<int>(&QComboBox::activated),this,irdaChanged);
     connect(irdaPort,&QSpinBox::editingFinished,this,[this,irdaChanged]{if(irda->currentData()=="tcp")irdaChanged();});
+    connect(irdaUnix, &QLineEdit::editingFinished, this, [this, irdaChanged] {
+        if (irda->currentData() == "unix") irdaChanged();
+    });
 
     bluetooth = new QComboBox(root);
     bluetooth->setObjectName("bluetoothMode");
@@ -3226,7 +3236,8 @@ void MainWindow::refresh() {
         frondLink::setPhoneChoice(irda, caps.irPhone, frondFirmware::irPhoneUnchecked(currentDevice()),
                                  frondFirmware::irPcLink(currentDevice()));
         if (const int at = irda->findData(mode); at >= 0) irda->setCurrentIndex(at);
-        frondLink::setInfraredPrinterChoice(irda, frondFirmware::infraredPrinter(currentDevice()));
+        frondLink::setInfraredPrinterChoice(irda, frondFirmware::infraredPrinter(currentDevice()),
+            frondFirmware::isRita(currentDevice()) ? frondFirmware::hardwareReason() : QString());
     }
     {
         const QSignalBlocker blocked(serial);
@@ -3413,10 +3424,20 @@ void MainWindow::refresh() {
     // IR HotSync: the HotSync app's IR to a PC/Handheld, on a HotSync device with infrared.
     const bool irSyncAvailable = syncAvailable && protocol == frondDesktopSync::Protocol::hotSync && caps.infrared && irSyncWorks;
     offerMode(irda, "sync", irSyncAvailable);
+    {
+        const QSignalBlocker blocked(irda);
+        frondLink::showEndpointChoice(irda, "unix", rita);
+    }
+    irdaUnix->setVisible(rita && irda->currentData() == "unix");
+    irdaUnix->setReadOnly(!editable);
     if (!irSyncAvailable && irda->currentData() == "sync") irda->setCurrentIndex(irda->findData("off"));
     irda->setEnabled(editable && caps.infrared && !keyboard->isChecked());
     irdaPort->setEnabled(caps.infrared && !keyboard->isChecked() && irda->currentData()=="tcp"); irdaPort->setReadOnly(!editable);
     if (has(DeviceHardware5::infrared)) irdaPort->setVisible(irda->currentData() == "tcp");
+    {
+        const QSignalBlocker blocked(bluetooth);
+        frondLink::showEndpointChoice(bluetooth, "phone", !rita);
+    }
     const bool bluetoothSupported = frondFirmware::runs(currentDevice(), DeviceHardware5::bluetooth) && !bluetoothImageMissing;
     bluetooth->setEnabled(editable && bluetoothSupported);
     bluetoothSocket->setEnabled(bluetoothSupported && bluetooth->currentData() == "socket"); bluetoothSocket->setReadOnly(!editable);
@@ -3632,7 +3653,7 @@ void MainWindow::refresh() {
     hardResetButton->setEnabled(runningRules::hardResetEnabled(enabled, traits));
     hardResetButton->setToolTip(traits.hardReset ? QString() : frondFirmware::hardwareReason());
     const bool cfOnly = frondFirmware::hasCompactFlash(currentDevice()) && !supported;
-    const bool pendingStorage = (rita || frondFirmware::isTungstenSlider(currentDevice())) && !supported;
+    const bool pendingStorage = frondFirmware::isTungstenSlider(currentDevice()) && !supported;
     storageHeading->setVisible((!cfOnly && supported) || pendingStorage);
     storageHeading->setEnabled(supported);
     sdStatus->setEnabled(supported);
@@ -3640,7 +3661,7 @@ void MainWindow::refresh() {
     palmWifiCard->setVisible(known && (palmWifiAvailable || palmWifiInserted));
     palmWifiCard->setEnabled(enabled && !cardInserted);
     palmWifiCard->setText(palmWifiInserted ? tr("Eject Palm Wi-Fi Card") : tr("Insert Palm Wi-Fi Card"));
-    const auto storageReason = rita ? tr("Memory Stick attachment is unavailable.") : frondFirmware::hardwareReason();
+    const auto storageReason = frondFirmware::hardwareReason();
     storageHeading->setToolTip(pendingStorage ? storageReason : QString());
     sdStatus->setToolTip(pendingStorage ? storageReason : QString());
     sdStatus->setText(pendingStorage ? (memoryStick ? tr("Memory Stick") : tr("SD card")) : !known ? tr("Not known") : !cardPresent ? tr("No card") : cardInserted ? tr("Inserted") : tr("Ejected"));
@@ -5445,7 +5466,8 @@ void MainWindow::launch(const QString& target, QStringList arguments, frondFirmw
     // Calls to the HotSync number go to the machine's Sync Manager profile, or to a PTY without one.
     if (caps.modem && frondFirmware::runs68k(startDevice)) arguments << "--modem-sync" << modemSyncArgument();
     if (frondFirmware::runs(startDevice, DeviceHardware5::usb) && usbArgument() != "off") arguments << "--usb" << usbArgument();
-    frondLink::setInfraredPrinterChoice(irda, frondFirmware::infraredPrinter(startDevice));
+    frondLink::setInfraredPrinterChoice(irda, frondFirmware::infraredPrinter(startDevice),
+            frondFirmware::isRita(startDevice) ? frondFirmware::hardwareReason() : QString());
     if (caps.infrared && irdaArgument() != "off") arguments << "--irda" << irdaArgument();
     // This Frond and connections start off: the hub listens first, then bluetooth-mode points the core at it.
     bluetoothCore = caps.bluetooth && !bluetoothViaHub() ? bluetoothArgument() : QStringLiteral("off");
@@ -5657,7 +5679,8 @@ QString MainWindow::bluetoothArgument() const {
     return path.isEmpty() ? QStringLiteral("off") : path;
 }
 void MainWindow::loadBluetoothSettings() {
-    const auto& value = runningPreferences.bluetooth;
+    const auto value = frondFirmware::isRita(runningDevice) && runningPreferences.bluetooth == "phone"
+        ? QStringLiteral("off") : runningPreferences.bluetooth;
     const QSignalBlocker blocked(bluetooth);
     frondLink::addConnectionChoices(bluetooth, value, false);
     bluetooth->setCurrentIndex(std::max(0, bluetooth->findData(value.startsWith("socket:") ? QString("socket") : value)));
@@ -5754,11 +5777,14 @@ void MainWindow::showBluetoothLink(const QJsonObject& s) {
     if (client.running() && bluetoothViaHub()) { bluetoothState->setText(text); refresh(); }
 }
 QString MainWindow::irdaChoice() const {
-    return irda->currentData()=="tcp" ? "tcp:"+QString::number(irdaPort->value()) : irda->currentData().toString();
+    const auto choice = irda->currentData().toString();
+    if (choice == "unix") return "unix:" + irdaUnix->text().trimmed();
+    return choice == "tcp" ? "tcp:" + QString::number(irdaPort->value()) : choice;
 }
 // A connection runs the core's IR on a Unix socket the hub joins to the link; one per window.
 QString MainWindow::irdaArgument() const {
     const auto choice = irdaChoice();
+    if (choice.startsWith("unix:") && !QDir::isAbsolutePath(choice.mid(5))) return QStringLiteral("off");
     if (!choice.startsWith("link:")) return choice;
     if (!frondLink::knownLink(choice)) return QStringLiteral("off");
     const auto path = frondLink::coreSocketPath("ir", QString::number(QCoreApplication::applicationPid()));
@@ -5795,7 +5821,9 @@ void MainWindow::loadIrdaSettings() {
     frondLink::setPhoneChoice(irda, frondFirmware::capabilities(runningDevice).irPhone,
                              frondFirmware::irPhoneUnchecked(runningDevice), frondFirmware::irPcLink(runningDevice));
     frondLink::addConnectionChoices(irda, value);
-    irda->setCurrentIndex(std::max(0, irda->findData(value.startsWith("tcp:") ? QString("tcp") : value)));
+    irda->setCurrentIndex(std::max(0, irda->findData(
+        value.startsWith("tcp:") || value.startsWith("unix:") ? value.section(':', 0, 0) : value)));
+    irdaUnix->setText(value.startsWith("unix:") ? value.mid(5) : QString());
     irdaPort->setValue(value.startsWith("tcp:") ? value.mid(4).toInt() : 5030);
 }
 void MainWindow::refreshIrdaChoices() {
@@ -5812,7 +5840,9 @@ void MainWindow::showIrda(const QString& state) {
     const auto mode=parts.value(0).section(':',0,0);
     // On a connection the hub's status shows instead of the socket.
     if (mode == "unix" && irda->currentData().toString().startsWith("link:")) { irdaState->setText(irdaLinkText); refresh(); return; }
-    irda->setCurrentIndex(std::max(0,irda->findData(mode)));
+    // Off can be the reply while the Unix socket path is still being entered.
+    if (mode != "off" || irda->currentData() != "unix" || QDir::isAbsolutePath(irdaUnix->text()))
+        irda->setCurrentIndex(std::max(0,irda->findData(mode)));
     if(mode=="tcp"){
         const auto port=parts.value(1).section(':',-1).toInt();if(port>0)irdaPort->setValue(port);
     }
@@ -7356,8 +7386,7 @@ void MainWindow::closeEvent(QCloseEvent* event) {
 }
 
 bool MainWindow::memoryStick() const {
-    return frondFirmware::isRita(currentDevice()) ||
-           deviceProfileStorageSlot5(frondFirmware::profile(currentDevice())) == DeviceStorageSlot5::memoryStick;
+    return deviceProfileStorageSlot5(frondFirmware::profile(currentDevice())) == DeviceStorageSlot5::memoryStick;
 }
 bool MainWindow::storageSupported() const {
     if (frondFirmware::linkedCards(currentDevice())) return true;

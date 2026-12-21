@@ -48,6 +48,7 @@ open class CoreLink(
             choice == InfraredChoice.PLP_PRINTER -> "Printer via PC"
             choice == InfraredChoice.PRINTER && title == "Serial" -> "Printer"
             InfraredChoice.listen(choice) != null -> "$title: Wait for a peer"
+            InfraredChoice.direct(choice) != null -> "$title: $native"
             !active && InfraredChoice.linkId(choice) != null -> "$title: Unknown connection"
             !active -> "Off"
             ir != null -> LinkWire.channelText(title, ir)
@@ -144,6 +145,7 @@ open class CoreLink(
                 choice == serialPrinter && modeCommand == "serial-mode" -> InfraredChoice.PRINTER
                 choice == InfraredChoice.PHONE && modeCommand == "irda-mode" -> "phone"
                 choice == InfraredChoice.PRINTER && modeCommand == "irda-mode" -> "printer"
+                modeCommand == "irda-mode" -> InfraredChoice.direct(choice)
                 else -> null
             }
             if (listen != null && relay != null) {
@@ -166,7 +168,8 @@ open class CoreLink(
             val id = InfraredChoice.active(choice, LinkStore.choices(InfraredChoice.folder(context)))
             if (id == null) {
                 detach()
-                val wasOn = attachedSync || wasListening || state.value.active || state.value.choice in
+                val wasOn = attachedSync || wasListening || state.value.active || InfraredChoice.direct(before.choice) != null ||
+                    state.value.choice in
                     listOf(InfraredChoice.MODEM, InfraredChoice.PPP, InfraredChoice.PHONE, InfraredChoice.PRINTER, InfraredChoice.SYNC_MANAGER,
                         InfraredChoice.KEYBOARD, InfraredChoice.PLP_PRINTER, InfraredChoice.LOCAL_TALK)
                 state.value = Status(choice, title = title)

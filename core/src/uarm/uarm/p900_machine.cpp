@@ -252,6 +252,7 @@ constexpr uint32_t sessionRevision = 2;
 constexpr uint32_t audioSection = stateFourcc("DAC0");
 constexpr uint32_t cameraSection = stateFourcc("CAM0");
 constexpr uint32_t memoryStickSection = stateFourcc("MSC0");
+constexpr uint32_t linksSection = stateFourcc("LNK0");
 constexpr uint32_t machineSection = stateFourcc("P900");
 constexpr uint64_t sessionLayout = machineSection;
 constexpr uint32_t clockSleepFlag = 1;
@@ -262,25 +263,9 @@ struct CpuSession {
 };
 }
 
-bool P900Machine::saveState(std::vector<uint8_t>& out, std::string& why) {
+bool P900Machine::saveState(std::vector<uint8_t>& out, std::string& why, bool externalStick) {
     if (model != Core::arm926ejs) {
         why = "P900 live sessions require ARM926EJ-S";
-        return false;
-    }
-    if (board.connectorAttached() || serial) {
-        why = "Disconnect the P900 cable before saving";
-        return false;
-    }
-    if (board.infraredAttached()) {
-        why = "Disconnect the P900 infrared peer before saving";
-        return false;
-    }
-    if (board.bluetoothAttached()) {
-        why = "Disconnect the P900 Bluetooth controller before saving";
-        return false;
-    }
-    if (board.memoryStickAttached()) {
-        why = "Remove the P900 Memory Stick before saving";
         return false;
     }
     if (!processor || board.fault()) {
@@ -311,8 +296,9 @@ bool P900Machine::saveState(std::vector<uint8_t>& out, std::string& why) {
     a.DoBool(offlineSim);
     file.end();
     // The Memory Stick controller registers XMSDriver programs at boot, for every model.
-    auto stick = file.begin(memoryStickSection, 1);
-    board.archiveEmptyStick(stick);
+    auto stick = file.begin(memoryStickSection, board.memoryStickAttached() ? 2 : 1);
+    if (board.memoryStickAttached()) board.archiveStick(stick, externalStick);
+    else board.archiveEmptyStick(stick);
     file.end();
     auto audio = file.begin(audioSection, 1);
     board.archiveAudio(audio, clocks);
@@ -320,13 +306,20 @@ bool P900Machine::saveState(std::vector<uint8_t>& out, std::string& why) {
     auto camera = file.begin(cameraSection, 1);
     board.archiveCamera(camera);
     file.end();
+    bool cable = board.connectorAttached(), radio = board.bluetoothAttached();
+    if (cable || radio) {
+        auto links = file.begin(linksSection, 1);
+        links.DoBool(cable).DoBool(radio);
+        file.end();
+    }
     file.finish();
     return true;
 }
 
 std::unique_ptr<P900Machine> P900Machine::reopen(std::vector<uint8_t> nor, std::vector<uint8_t> disk,
                                                  Core core, Engine engine, const uint8_t* data,
-                                                 size_t size, std::string& why, RamSize ram) {
+                                                 size_t size, std::string& why, RamSize ram,
+                                                 RitaBoard* mediaSource, bool swapStick) {
     if (core != Core::arm926ejs) {
         why = "P900 live sessions require ARM926EJ-S";
         return {};
@@ -361,11 +354,12 @@ std::unique_ptr<P900Machine> P900Machine::reopen(std::vector<uint8_t> nor, std::
     a.DoBuffer(machine->sram.buffer, machine->sram.size)
         .DoBuffer(machine->dram.buffer, machine->dram.size);
     machine->board.archive(a, machine->clocks);
-    if (const auto* section = file.find(memoryStickSection)) {
-        auto stick = file.reader(*section);
+    const auto* stickSection = file.find(memoryStickSection);
+    if (stickSection && stickSection->version == 1) {
+        auto stick = file.reader(*stickSection);
         machine->board.archiveEmptyStick(stick);
-        a.Require(section->version == 1 && stick.complete(), "Rita Memory Stick state");
-    } else if (ram == RamSize::mib32) {
+        a.Require(stick.complete(), "Rita Memory Stick state");
+    } else if (!stickSection && ram == RamSize::mib32) {
         // Older P910 sessions keep these registers at the end of the machine section.
         machine->board.archiveEmptyStick(a);
     }
@@ -383,6 +377,13 @@ std::unique_ptr<P900Machine> P900Machine::reopen(std::vector<uint8_t> nor, std::
         machine->board.archiveCamera(camera);
         a.Require(section->version == 1 && camera.complete(), "Rita camera state");
     }
+    if (const auto* section = file.find(linksSection)) {
+        auto links = file.reader(*section);
+        bool cable = false, radio = false;
+        links.DoBool(cable).DoBool(radio);
+        a.Require(section->version == 1 && links.complete(), "Rita host links");
+        machine->board.restoreDisconnectedLinks(cable, radio);
+    }
     machine->powerWaiting = file.flags & clockSleepFlag;
     a.Require(!machine->powerWaiting || machine->board.clockSleepRequested(), "P900 power state");
     CpuSession target{machine->processor};
@@ -393,12 +394,21 @@ std::unique_ptr<P900Machine> P900Machine::reopen(std::vector<uint8_t> nor, std::
         if (a.detail()) why += std::string(": ") + a.detail();
         return {};
     }
+    if (stickSection && stickSection->version != 1) {
+        auto stick = file.reader(*stickSection);
+        if (stickSection->version != 2 || !machine->board.archiveStick(stick, mediaSource, swapStick)) {
+            why = "Invalid Rita Memory Stick state or missing card image";
+            return {};
+        }
+    } else if (swapStick && mediaSource) {
+        machine->board.moveMemoryStickFrom(*mediaSource);
+    }
     why.clear();
     return machine;
 }
 
 std::unique_ptr<P900Machine> P900Machine::reset(const std::vector<uint8_t>* factoryDisk,
-                                               std::string* error) const {
+                                               std::string* error, bool moveStick) {
     if (error) error->clear();
     if (factoryDisk && (factoryDisk->empty() ||
                        crc::CRC32(factoryDisk->data(), factoryDisk->size()) != originalDisk)) {
@@ -418,7 +428,11 @@ std::unique_ptr<P900Machine> P900Machine::reset(const std::vector<uint8_t>* fact
     machine->originalDisk = originalDisk;
     machine->board.setBattery(board.batterySetting());
     machine->setOfflineSim(offlineSimPresent());
-    if (board.memoryStickAttached()) {
+    if (moveStick) {
+        const bool inserted = board.memoryStickInserted();
+        machine->board.moveMemoryStickFrom(board);
+        if (inserted) machine->board.setMemoryStickInserted(true);
+    } else if (board.memoryStickAttached()) {
         std::vector<uint8_t> card;
         bool writeProtected = false;
         if (!board.exportMemoryStick(card, writeProtected) ||

@@ -73,7 +73,7 @@ inline SdResult createMsProCard(MemoryStickController* ms, const std::filesystem
         return frondSdCandidate::fail("size", "Choose a Memory Stick Pro of " + msProSizes(deviceType) + ".");
     if (folder.empty()) return frondSdCandidate::fail("folder", msProNeedsFolder);
     const uint64_t bytes = uint64_t(mib) << 20;
-    const auto layout = frondSd::layout(mib);
+    const auto layout = frondMsPro::layout(mib);
     std::vector<frondSdCandidate::LayoutSector> sectors;
     for (const auto& sector : layout) sectors.push_back({sector.index, sector.bytes.data()});
     frondSdCandidate::Candidate candidate;

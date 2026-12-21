@@ -1377,9 +1377,16 @@ MachineSettings::MachineSettings(const frondSessions::Preferences& prefs, bool a
         spin->setVisible(combo->currentData() == "tcp");
     };
     row(0, tr("Infrared"), "machineInfrared", prefs.infrared, 5030, infraredLabel, infrared, infraredPort);
+    infrared->addItem(tr("Unix socket"), "unix");
+    infraredUnix = new QLineEdit(prefs.infrared.startsWith("unix:") ? prefs.infrared.mid(5) : QString(), peripherals);
+    infraredUnix->setObjectName("machineInfraredUnix");
+    infraredUnix->setPlaceholderText(tr("Absolute socket path"));
+    peripheralsLayout->addWidget(infraredUnix, 0, 2);
+    connect(infrared, &QComboBox::currentIndexChanged, this, [this] { infraredUnix->setVisible(infrared->currentData() == "unix"); });
     row(1, tr("Serial port"), "machineSerial", prefs.serial, 5023, serialLabel, serial, serialPort);
     infrared->insertItem(infrared->findData("tcp") + 1, tr("Printer"), "printer");
-    infrared->setCurrentIndex(std::max(0, infrared->findData(prefs.infrared.startsWith("tcp:") ? QString("tcp") : prefs.infrared)));
+    infrared->setCurrentIndex(std::max(0, infrared->findData(prefs.infrared.startsWith("tcp:") || prefs.infrared.startsWith("unix:")
+        ? prefs.infrared.section(':', 0, 0) : prefs.infrared)));
     if (prefs.infrared == "phone") { frondLink::setPhoneChoice(infrared, true); infrared->setCurrentIndex(infrared->findData("phone")); }
     if (prefs.serial == "modem") { frondLink::setModemChoice(serial, true); serial->setCurrentIndex(serial->findData("modem")); }
     if (prefs.serial == "printer") { frondLink::setPrinterChoice(serial, true); serial->setCurrentIndex(serial->findData("printer")); }
@@ -1731,7 +1738,10 @@ frondSessions::Preferences MachineSettings::values() const {
         return mode == "tcp" ? "tcp:" + QString::number(port->value()) : mode;
     };
     if (peripheralsShown && device != Device::automatic && frondFirmware::capabilities(device).infrared) {
-        prefs.infrared = choice(infrared, infraredPort);
+        const auto path = infraredUnix->text().trimmed();
+        prefs.infrared = infrared->currentData() == "unix"
+            ? (QDir::isAbsolutePath(path) ? "unix:" + path : QStringLiteral("off"))
+            : choice(infrared, infraredPort);
         prefs.peripheralsSet = true;
     }
     if (peripheralsShown && device != Device::automatic && frondFirmware::capabilities(device).serial &&
@@ -1904,10 +1914,19 @@ void MachineSettings::setDevice(Device device) {
     webBlockLocal->setVisible(hasWebPages);
     peripherals->setVisible(hasInfrared || hasSerial || hasBluetooth || hasNetwork || hasWebPages || peripherals->findChild<QPushButton*>("machineSyncSettings") ||
                             (known && frondFirmware::isClieHhe(device)));
+    {
+        const QSignalBlocker blocked(bluetooth);
+        frondLink::showEndpointChoice(bluetooth, "phone", !frondFirmware::isRita(device));
+    }
     showPeripheral(DeviceHardware5::bluetooth, hasBluetooth, {bluetoothLabel, bluetooth});
     showPeripheral(DeviceHardware5::bluetooth, hasBluetooth && bluetooth->currentData() == "socket", {bluetoothSocket});
     showPeripheral(DeviceHardware5::infrared, hasInfrared, {infraredLabel, infrared});
     showPeripheral(DeviceHardware5::infrared, hasInfrared && infrared->currentData() == "tcp", {infraredPort});
+    {
+        const QSignalBlocker blocked(infrared);
+        frondLink::showEndpointChoice(infrared, "unix", frondFirmware::isRita(device));
+    }
+    showPeripheral(DeviceHardware5::infrared, hasInfrared && infrared->currentData() == "unix", {infraredUnix});
     {
         const QSignalBlocker blocked(infrared);
         const auto mode = infrared->currentData();
@@ -1919,7 +1938,8 @@ void MachineSettings::setDevice(Device device) {
                 ? -1 : infrared->findData(mode);
             infrared->setCurrentIndex(at >= 0 ? at : infrared->findData("off"));
         }
-        frondLink::setInfraredPrinterChoice(infrared, frondFirmware::infraredPrinter(device));
+        frondLink::setInfraredPrinterChoice(infrared, frondFirmware::infraredPrinter(device),
+            frondFirmware::isRita(device) ? frondFirmware::hardwareReason() : QString());
     }
     {
         const QSignalBlocker blocked(serial);

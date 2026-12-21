@@ -146,7 +146,6 @@ data class Device internal constructor(
     fun runs(part: String) = part in hardwareSupported
     // The note on a greyed row for a part the device has, or null when it works or isn't there.
     fun reasonFor(part: String): String? = when {
-        rita && (part == INFRARED || part == BLUETOOTH) -> "Saving with this connection attached is unavailable."
         h4350 && part == USB -> HARDWARE_REASON
         has(part) && !runs(part) -> HARDWARE_REASON
         else -> null
@@ -169,7 +168,11 @@ data class Device internal constructor(
     val sibo: Boolean get() = cohort == "sibo-rom"
     val infraredPrinter: Boolean get() = infrared && infraredPrinterGreyed == null
     val infraredPrinterGreyed: String? get() =
-        if (os == "newton-os" && id != "apple-emate300") "Infrared printing is unavailable on this Newton." else null
+        when {
+            rita -> HARDWARE_REASON
+            os == "newton-os" && id != "apple-emate300" -> "Infrared printing is unavailable on this Newton."
+            else -> null
+        }
     fun newtonCardReason(slot: Int, media: String): String? = when {
         emateDiagnostics -> "PC Cards are unavailable in eMate factory diagnostics."
         media in newtonCardSlots.getOrNull(slot - 1).orEmpty() -> null

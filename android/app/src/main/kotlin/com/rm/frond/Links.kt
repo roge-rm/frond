@@ -408,6 +408,16 @@ object LinkAttach {
 object InfraredChoice {
     const val OFF = "off"
 
+    const val PTY = "pty"
+    const val UNIX = "unix:"
+
+    fun unix(path: String): String? = path.trim().takeIf { it.startsWith('/') && '\u0000' !in it }?.let { UNIX + it }
+    fun direct(value: String): String? = when {
+        value == PTY -> PTY
+        value.startsWith(UNIX) -> unix(value.removePrefix(UNIX))
+        else -> null
+    }
+
     const val MODEM = "modem"
     const val PPP = "ppp"
     const val SYNC_MANAGER = "sync"
@@ -437,7 +447,7 @@ object InfraredChoice {
 
     // The infrared port's saved value: the same, phone, printer or Sync Manager (IR HotSync).
     fun normaliseInfrared(value: String?): String =
-        if (value == PHONE || value == PRINTER || value == SYNC_MANAGER) value else normalise(value)
+        if (value == PHONE || value == PRINTER || value == SYNC_MANAGER) value else value?.let(::direct) ?: normalise(value)
 
     // The serial port can also go to the modem, Sync Manager or the Palm Portable Keyboard.
     fun normaliseSerial(value: String?): String = when (value) {
@@ -478,7 +488,7 @@ object InfraredChoice {
     // The infrared rows: the same, with Mobile phone after Off on a device that has an infrared phone, then Printer,
     // then Sync Manager on a HotSync device (IR HotSync).
     fun infraredChoices(current: String, paired: List<Pair<String, String>>, phone: Boolean, printer: Boolean = true,
-                        sync: Boolean = false, listenPort: Int? = null, pcLink: Boolean = false): List<Pair<String, String>> =
+                        sync: Boolean = false, listenPort: Int? = null, pcLink: Boolean = false, hostPorts: Boolean = false): List<Pair<String, String>> =
         choices(current, paired).toMutableList().also {
             if (sync) it.add(1, SYNC_MANAGER to "Sync Manager")
             if (printer) it.add(1, PRINTER to "Printer")
@@ -488,6 +498,10 @@ object InfraredChoice {
                 it.add(1, PHONE to "PC Link")
             } else if (phone) it.add(1, PHONE to "Mobile phone")
             if (listenPort != null) it.add(1, listenChoice(current, listenPort))
+            if (hostPorts) {
+                it.add(1, (current.takeIf { value -> value.startsWith(UNIX) } ?: UNIX) to "Unix socket")
+                it.add(1, PTY to "Terminal (PTY)")
+            }
         }
 
     fun greyedPhone(device: Device): Map<String, String> = device.irPhoneGreyed?.let {
@@ -520,10 +534,10 @@ object BluetoothChoice {
 
     // Off, This Frond, Mobile phone, the paired connections by name, then the current value as Unknown connection if it names
     // one that's gone.
-    fun choices(current: String, paired: List<Pair<String, String>>): List<Pair<String, String>> = buildList {
+    fun choices(current: String, paired: List<Pair<String, String>>, phone: Boolean = true): List<Pair<String, String>> = buildList {
         add(OFF to "Off")
         add(RADIO to "This Frond")
-        add(PHONE to "Mobile phone")
+        if (phone) add(PHONE to "Mobile phone")
         for ((id, name) in paired) add("link:$id" to name)
         if (InfraredChoice.linkId(current) != null && none { it.first == current }) add(current to "Unknown connection")
     }

@@ -298,7 +298,7 @@ fun LinkChoiceDialog(kind: LinkKind, model: RunningModel, onDismiss: () -> Unit)
             val choices = remember {
                 InfraredChoice.infraredChoices(current, LinkStore.choices(InfraredChoice.folder(context)), model.device.irPhone,
                     sync = SyncProtocol.forDevice(model.device) == SyncProtocol.HOT_SYNC && IrLink.syncWorks,
-                    listenPort = IrRelay.defaultPort, pcLink = model.device.irPcLink)
+                    listenPort = IrRelay.defaultPort, pcLink = model.device.irPcLink, hostPorts = model.device.rita)
             }
             // Leaving Printer with output that isn't saved asks first.
             var leaving by remember { mutableStateOf<String?>(null) }
@@ -404,7 +404,7 @@ fun LinkChoiceDialog(kind: LinkKind, model: RunningModel, onDismiss: () -> Unit)
         }
         LinkKind.BLUETOOTH -> {
             val current = model.bluetooth.choice
-            val choices = remember { BluetoothChoice.choices(current, LinkStore.choices(InfraredChoice.folder(context))) }
+            val choices = remember { BluetoothChoice.choices(current, LinkStore.choices(InfraredChoice.folder(context)), phone = !model.device.rita) }
             ConnectionChoiceDialog("Bluetooth", current, onDismiss, choices) { onDismiss(); model.changeBluetooth(it) }
         }
     }
@@ -427,7 +427,14 @@ fun ConnectionChoiceDialog(
     var portText by remember { mutableStateOf(listenStart?.port?.toString() ?: "") }
     var network by remember { mutableStateOf(listenStart?.allowNetwork == true) }
     val listening = InfraredChoice.listen(picked) != null
-    val chosen = if (listening) NetRelay.port(portText)?.let { BeamMode.Listen(it, network).encode() } else picked
+    val unix = picked.startsWith(InfraredChoice.UNIX)
+    var socketPath by remember { mutableStateOf(current.takeIf { it.startsWith(InfraredChoice.UNIX) }
+        ?.removePrefix(InfraredChoice.UNIX).orEmpty()) }
+    val chosen = when {
+        listening -> NetRelay.port(portText)?.let { BeamMode.Listen(it, network).encode() }
+        unix -> InfraredChoice.unix(socketPath)
+        else -> picked
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
@@ -444,6 +451,8 @@ fun ConnectionChoiceDialog(
                 }
                 if (given == null && choices.size == 1) EmptyNote("Pair with another Frond in Connections first.")
                 if (listening) ListenFields(portText, { portText = it }, chosen == null, network, { network = it })
+                if (unix) OutlinedTextField(socketPath, { socketPath = it }, label = { Text("Absolute socket path") },
+                    singleLine = true, isError = socketPath.isNotEmpty() && chosen == null, modifier = Modifier.fillMaxWidth())
             }
         },
         confirmButton = { TextButton(enabled = chosen != null, onClick = { chosen?.let(onChoose) }) { Text("OK") } },

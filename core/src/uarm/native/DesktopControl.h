@@ -1739,7 +1739,7 @@ class DesktopControl {
             return {false, "unsupported", "This device has no emulated network."};
         const bool ritaLinks = deviceProfile5(ctx.soc->GetDeviceType())->board == DeviceBoard5::rita;
         if(command=="bluetooth-state" || command=="bluetooth-mode") {
-            if(!caps.bluetooth && !ritaLinks)
+            if(!caps.bluetooth)
                 return {false,"unsupported","This device has no Bluetooth radio."};
             auto* machine=ctx.soc;
             if(command=="bluetooth-mode") {
@@ -1751,7 +1751,7 @@ class DesktopControl {
             return {true,"bluetooth",machine->BluetoothState()};
         }
         if (command == "irda-stats") {
-            if (!ctx.infrared || (!caps.infrared && !ritaLinks))
+            if (!ctx.infrared || !caps.infrared)
                 return {false,"unsupported","This device has no infrared endpoint."};
             if (ctx.infrared->PhoneMode() || ctx.infrared->PrinterMode() || ctx.infrared->SyncMode()) return {true,"infrared",ctx.infrared->PhoneStats()};
             auto* port=ctx.infrared->Port();
@@ -1794,8 +1794,10 @@ class DesktopControl {
             return {ok,"irprinter",result};
         }
         if (command == "irda-mode") {
-            if (!caps.infrared && (!ritaLinks || path == "printer"))
+            if (!caps.infrared)
                 return {false,"unsupported","This device has no infrared port."};
+            if (path == "printer" && ritaLinks)
+                return {false,"unsupported","Infrared printing is unavailable on this phone."};
             if (ctx.infrared && (path == "phone" || path == "printer")) psionIrLink.reset();
             if (ctx.infrared && path == "phone") {
                 if (!caps.irPhone) return {false,"unsupported","This device has no infrared phone."};
@@ -2317,7 +2319,7 @@ class DesktopControl {
                     const auto* geometry=frondMsGeometry::byMegabytes(megabytes);
                     if(!geometry||!deviceProfileMsSizeValid5(device,megabytes))
                         return {false,"size","Choose a classic Memory Stick from 4 to 128 MB."};
-                    image=frondMs::blank(*geometry);
+                    image = ritaLinks ? frondMs::formatted(*geometry) : frondMs::blank(*geometry);
                 }else {
                     // The header names the geometry, so the size check comes before reading the image.
                     std::ifstream input(path,std::ios::binary|std::ios::ate);
