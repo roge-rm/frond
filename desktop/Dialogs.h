@@ -78,6 +78,8 @@ class MachineSettings : public QWidget {
     QWidget* workaboutSettings;
     QComboBox* workaboutSerial;
     QComboBox* workaboutBattery;
+    QWidget* sienaSettings;
+    QComboBox* sienaLanguage;
     QComboBox* series5Ram;
     QLabel* series5RamLabel;
     QComboBox* osarisRam;
@@ -140,6 +142,8 @@ class MachineSettings : public QWidget {
     QLineEdit* bluetoothSocket;
     // Network: the emulated network's mode, for a device that has one.
     QComboBox* network;
+    // Treo 180, 180g, 270 and 300: Blazer's web pages, and local sites blocked.
+    QCheckBox *webPages, *webBlockLocal;
     void showPeripherals(bool shown);
     // Sync Manager (data "sync") on the serial and infrared pickers, where the main window offers it.
     void offerSync(bool serialSync, bool infraredSync);

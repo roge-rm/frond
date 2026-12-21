@@ -406,6 +406,12 @@ fun MachineSettingsScreen(model: HomeModel) {
                         if (it) "NiCd pack" else "AA alkaline cells"
                     }) { model.changeMachineSettings(draft.settings.copy(workaboutNicd = it)) }
                 }
+                if (!editing && draft.device.siena) {
+                    val languages = mapOf("" to "English (UK)", "us" to "English (US)", "swedish" to "Swedish", "spanish" to "Spanish")
+                    Choice("Language", draft.settings.sienaLanguage, languages.keys.toList(), languages::getValue) {
+                        model.changeMachineSettings(draft.settings.copy(sienaLanguage = it))
+                    }
+                }
                 if (!editing && draft.device.psionSeries5) {
                     Choice("RAM", draft.settings.series5RamMib, listOf(4, 8), { "$it MiB" }) {
                         model.changeMachineSettings(draft.settings.copy(series5RamMib = it))
@@ -480,21 +486,22 @@ fun MachineSettingsScreen(model: HomeModel) {
                 if (rows.engine && draft.device.zodiac) MachineDirectStickRow(draft.settings, false) { model.changeMachineSettings(it) }
                 if (rows.engine && draft.device.aximX51v) MachineHostGpu3dRow(draft.settings, false) { model.changeMachineSettings(it) }
                 if (draft.device.infrared || draft.device.serialPort || draft.device.bluetooth || draft.device.clieHhe ||
-                    draft.device.networkModes.isNotEmpty())
+                    draft.device.networkModes.isNotEmpty() || draft.device.webPages)
                     Header("Connections", Modifier.padding(top = 16.dp))
                 if (syncId != null) TextButton(onClick = { syncOpen = true }) { Text("Sync settings") }
                 else if (editing && syncDevice.emateDiagnostics) UnavailableRow("Sync settings", syncDevice.newtonDockReason)
                 if (draft.device.infrared) {
                     val choices = remember(draft.device, draft.settings.infrared, draft.settings.irSync) {
                         InfraredChoice.infraredChoices(draft.settings.infrared, LinkStore.choices(InfraredChoice.folder(context)), draft.device.irPhone,
-                            sync = InfraredChoice.offerIrSync(draft.device, draft.settings), listenPort = com.rm.frond.IrRelay.defaultPort)
+                            sync = InfraredChoice.offerIrSync(draft.device, draft.settings), listenPort = com.rm.frond.IrRelay.defaultPort,
+                            pcLink = draft.device.irPcLink)
                     }
                     val greyed = buildMap {
-                        draft.device.irPhoneGreyed?.let { put(InfraredChoice.PHONE, it) }
+                        putAll(InfraredChoice.greyedPhone(draft.device))
                         draft.device.infraredPrinterGreyed?.let { put(InfraredChoice.PRINTER, it) }
                     }
-                    val current = draft.settings.infrared.takeIf { value -> choices.any { it.first == value } &&
-                        value !in greyed } ?: InfraredChoice.OFF
+                    val current = draft.settings.infrared.takeIf { value -> choices.any { it.first == value } && value !in greyed }
+                        ?: InfraredChoice.OFF
                     Choice("Infrared beaming", current, choices.map { it.first }, { v -> choices.first { it.first == v }.second },
                         { v -> greyed[v] }) {
                         model.changeMachineSettings(draft.settings.copy(infrared = it))
@@ -541,6 +548,7 @@ fun MachineSettingsScreen(model: HomeModel) {
                         model.changeMachineSettings(draft.settings.copy(network = it))
                     }
                 }
+                if (draft.device.webPages) MachineWebPagesRows(draft.settings, false) { model.changeMachineSettings(it) }
                 if (draft.device.clieHhe) {
                     draft.device.reasonFor(Device.INFRARED)?.let { UnavailableRow("Infrared beaming", it) }
                     draft.device.reasonFor(Device.SERIAL)?.let { UnavailableRow("Serial port", it) }

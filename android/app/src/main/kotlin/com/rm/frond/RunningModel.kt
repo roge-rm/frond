@@ -369,14 +369,15 @@ class RunningModel(
     }
 
     fun readHpCards() {
-        if (!device.hp360lx || busy != null || waitingForGdb) return
+        if ((!device.hp360lx && !device.jornada) || busy != null || waitingForGdb) return
         val l = link ?: return
         activity.lifecycleScope.launch {
             val (socket, card) = withContext(Dispatchers.IO) {
-                l.request("hp-cf-socket", timeoutSeconds = 10) to l.request("hp-pc-card", timeoutSeconds = 10)
+                val socket = if (device.hp360lx) l.request("hp-cf-socket", timeoutSeconds = 10) else null
+                socket to l.request("hp-pc-card", timeoutSeconds = 10)
             }
             if (busy != null) return@launch
-            if (socket.ok) hpCfSocket = socket.message
+            if (socket?.ok == true) hpCfSocket = socket.message
             if (card.ok) hpPcCard = card.message.substringBefore(' ')
         }
     }
@@ -1989,7 +1990,7 @@ class RunningModel(
     var ipaqUsbDock by mutableStateOf<String?>(null)
         private set
     private val usbHostCommand get() = when {
-        device.ipaq210 -> "ipaq-usb-host"
+        device.ipaq210 || device.jornada820 -> "ipaq-usb-host"
         device.nokiaN8x0 -> "maemo-usb-host"
         else -> "zaurus-usb-host"
     }
@@ -2000,7 +2001,7 @@ class RunningModel(
     @Volatile private var usbCopyInput: java.io.InputStream? = null
 
     private fun showUsbHost(reply: ControlLink.Reply) {
-        if (device.ipaq210 || device.nokiaN8x0) {
+        if (device.ipaq210 || device.nokiaN8x0 || device.jornada820) {
             if (reply.ok) ipaqUsbDock = reply.message
             else if (reply.code == "timeout" || reply.code == "closed") ipaqUsbDock = null
             return
@@ -2015,14 +2016,14 @@ class RunningModel(
 
     fun readUsbHost() {
         val l = link ?: return
-        if ((!device.zaurus && !device.ipaq210 && !device.nokiaN8x0) || waitingForGdb) return
+        if ((!device.zaurus && !device.ipaq210 && !device.nokiaN8x0 && !device.jornada820) || waitingForGdb) return
         activity.lifecycleScope.launch {
             showUsbHost(withContext(Dispatchers.IO) { l.request(usbHostCommand, timeoutSeconds = 5) })
         }
     }
 
     fun changeIpaqUsbDock(choice: String) {
-        val port = if (device.nokiaN8x0) "USB host" else "USB dock"
+        val port = if (device.nokiaN8x0 || device.jornada820) "USB host" else "USB dock"
         device("Changing $port", "Couldn't change the $port", false) { l ->
             val reply = l.request(usbHostCommand, choice, timeoutSeconds = 5)
             activity.runOnUiThread { showUsbHost(reply) }
@@ -2529,6 +2530,83 @@ class RunningModel(
                 alert = "Newton Dock" to (problem.message ?: "Couldn't read or write the file.")
             } finally {
                 endLinkJob()
+            }
+        }
+    }
+
+    val hasMagicCapLink: Boolean get() = device.cohort == "magic-cap-rom" && link != null
+    val hasMagicCapPackageRemoval: Boolean get() = device.id == "sony-magic-link-pic2000"
+    var magicCapInstalled by mutableStateOf(emptyList<String>())
+        private set
+    var magicCapCardApps by mutableStateOf(emptyList<String>())
+        private set
+    var magicCapStatus by mutableStateOf<String?>(null)
+        private set
+    // True while the separately supplied Frond Link package is mounted in slot 1.
+    var magicCapPackage by mutableStateOf(false)
+        private set
+
+    fun magicCapCommand(command: String, argument: String = "", uri: Uri? = null) {
+        if (!hasMagicCapLink) return
+        val label = when (command) {
+            "magiccap-backup" -> "Backing up"
+            "magiccap-export-card1", "magiccap-export-card2" -> "Exporting"
+            else -> "Working"
+        }
+        device(label, "Frond Link", false) { l ->
+            try {
+                val reply = if (uri == null) {
+                    l.request(command, argument)
+                } else {
+                    val temp = java.nio.file.Files.createTempDirectory(activity.cacheDir.toPath(), "magiccap-").toFile()
+                    try {
+                        val file = File(temp, "card.img")
+                        if (command == "magiccap-backup" || command.startsWith("magiccap-export-card")) {
+                            val result = l.request(command, file.path)
+                            if (result.ok) {
+                                val output = activity.contentResolver.openOutputStream(uri, "wt")
+                                    ?: return@device "Couldn't write the chosen file."
+                                output.use { out -> file.inputStream().use { it.copyTo(out) } }
+                            }
+                            result
+                        } else {
+                            val copied = activity.contentResolver.openInputStream(uri)?.use {
+                                BoundedCardImage.copy(it, file, 64L * 1024 * 1024)
+                            } == true
+                            if (!copied) return@device "Couldn't read the selected card or package."
+                            l.request(command, file.path)
+                        }
+                    } finally {
+                        temp.deleteRecursively()
+                    }
+                }
+                if (!reply.ok) return@device reply.message
+                activity.runOnUiThread {
+                    if (command == "magiccap-package") {
+                        magicCapPackage = reply.code == "present"
+                        return@runOnUiThread
+                    }
+                    if (command == "magiccap-helper") magicCapPackage = true
+                    if (command == "magiccap-eject" && argument.startsWith("1")) magicCapPackage = false
+                    fun packages() = reply.message.lineSequence().filter { it.isNotEmpty() }.map { ControlLink.decode(it) }.toList()
+                    when (command) {
+                        "magiccap-apps" -> magicCapInstalled = packages()
+                        "magiccap-card-apps" -> magicCapCardApps = packages()
+                        "magiccap-install", "magiccap-delete" -> magicCapInstalled = emptyList()
+                        "magiccap-stage", "magiccap-backup-card", "magiccap-backup" ->
+                            magicCapCardApps = emptyList()
+                        "magiccap-helper", "magiccap-eject" -> {
+                            magicCapInstalled = emptyList()
+                            magicCapCardApps = emptyList()
+                        }
+                    }
+                    magicCapStatus = if (reply.code == "packages") {
+                        if (reply.message.isEmpty()) "No packages." else null
+                    } else reply.message
+                }
+                null
+            } catch (e: java.io.IOException) {
+                e.localizedMessage ?: "Couldn't read or write the selected file."
             }
         }
     }

@@ -9,6 +9,8 @@ namespace {
 constexpr size_t headerEnd = 0x1e;     // UIDs, checksum and header
 constexpr size_t anchorSpan = 0x4002;  // an anchor descriptor every 0x4000 bytes of frames
 constexpr int frameFree = 0, frameData = 1, frameToc = 2, frameMore = 3;
+constexpr uint32_t deltaTocFlag = 0x80000000;
+constexpr uint32_t streamIndexMask = 0x00ffffff;
 
 uint16_t Crc(const uint8_t* data, size_t size, uint16_t crc = 0) {
     for (size_t i = 0; i < size; ++i) {
@@ -72,6 +74,50 @@ bool ReadFrames(const Bytes& file, uint32_t logical, int type, Bytes& out) {
         first = false;
     }
     return !first;
+}
+
+// Symbian can append a TOC that replaces selected slots from an earlier full table.
+bool ExpandDeltaToc(const Bytes& file, Bytes& table) {
+    constexpr size_t headerBytes = 12, baseEntryBytes = 5, deltaHeaderBytes = 19, deltaEntryBytes = 8;
+    if (table.size() < deltaHeaderBytes) return false;
+
+    const uint32_t root = Get32(table, 0) & ~deltaTocFlag;
+    const uint32_t count = Get32(table, 8);
+    const int32_t baseReference = int32_t(Get32(table, 12));
+    const unsigned replacements = table[18];
+    if (table.size() != deltaHeaderBytes + replacements * deltaEntryBytes || count > streamIndexMask ||
+        root > count || Get32(table, 4) != 0 || baseReference < int32_t(headerBytes) ||
+        baseReference >= int32_t(Get32(file, 24)))
+        return false;
+
+    Bytes base;
+    if (!ReadFrames(file, uint32_t(baseReference - headerBytes), frameToc, base) || base.size() < headerBytes)
+        return false;
+    const uint32_t oldCount = Get32(base, 8);
+    if (Get32(base, 0) & deltaTocFlag || oldCount > count || count - oldCount > replacements ||
+        base.size() != headerBytes + oldCount * baseEntryBytes)
+        return false;
+
+    for (size_t pos = headerBytes; pos < base.size(); pos += baseEntryBytes)
+        if (base[pos] != 0) return false;  // Reused or deleted stream handles need generation-aware callers.
+
+    base.resize(headerBytes + count * baseEntryBytes);
+    Set32(base, 0, root);
+    Set32(base, 4, 0);
+    Set32(base, 8, count);
+    uint32_t last = 0, appended = oldCount;
+    for (size_t pos = deltaHeaderBytes; pos < table.size(); pos += deltaEntryBytes) {
+        const uint32_t id = Get32(table, pos);
+        const uint32_t offset = Get32(table, pos + 4);
+        if (id <= last || id > count || offset >= Get32(file, 24) - headerBytes ||
+            (id > oldCount && id != ++appended))
+            return false;
+        Set32(base, headerBytes + (id - 1) * baseEntryBytes + 1, offset);
+        last = id;
+    }
+    if (appended != count) return false;
+    table = std::move(base);
+    return true;
 }
 
 // Appends a stream's frames; returns where its data starts. The file must not end one or two bytes before an
@@ -159,6 +205,8 @@ bool EpocStore::Load(const Bytes& data, std::string& error) {
     Bytes table;
     error = "The file's table of contents is damaged.";
     if (!ReadFrames(data, uint32_t(reference - 12), frameToc, table) || table.size() < 12) return false;
+    const bool delta = (Get32(table, 0) & deltaTocFlag) != 0;
+    if (delta && !ExpandDeltaToc(data, table)) return false;
     root = Get32(table, 0);
     avail = int32_t(Get32(table, 4));
     const uint32_t count = Get32(table, 8);
@@ -174,8 +222,12 @@ bool EpocStore::Load(const Bytes& data, std::string& error) {
         if (e.position >= 0) {
             if (ReadFrames(data, uint32_t(e.position), frameData, stream))
                 streams[i + 1] = std::move(stream);
+            else if (delta)
+                return false;
             else
                 canCompact = false;
+        } else if (delta) {
+            return false;
         }
     }
     file = data;

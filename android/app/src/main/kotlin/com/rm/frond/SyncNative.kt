@@ -30,7 +30,8 @@ internal enum class SyncProtocol(val label: String, val startCommand: String) {
     HOT_SYNC("HotSync", "sync-start"),
     ACTIVE_SYNC("ActiveSync", "activesync-start"),
     PSION("Sync", "psion-sync"),
-    NEWTON("Sync", "newton-dock-sync");
+    NEWTON("Sync", "newton-dock-sync"),
+    MAGIC_CAP("Sync", "magiccap-sync");
 
     companion object {
         // HotSync on a Palm OS device over USB, serial or infrared, ActiveSync on Windows Mobile. A Psion syncs its
@@ -40,6 +41,7 @@ internal enum class SyncProtocol(val label: String, val startCommand: String) {
             device.deviceEmulator || (device.rx1950 || device.ipaq210 || device.aximX51v) && device.usb -> ACTIVE_SYNC
             device.epoc && device.serialPort -> PSION
             device.newtonDock -> NEWTON
+            device.cohort == "magic-cap-rom" -> MAGIC_CAP
             else -> null
         }
 
@@ -55,7 +57,7 @@ internal enum class SyncProtocol(val label: String, val startCommand: String) {
         fun usbHotSync(device: Device): Boolean = device.usb && (cradleHotSync(device) || device.nandBoot || device.clieHhe)
 
         // Whether the device can start a sync from the bar.
-        fun startsFromBar(device: Device): Boolean = cradleHotSync(device) || forDevice(device).let { it == ACTIVE_SYNC || it == PSION || it == NEWTON }
+        fun startsFromBar(device: Device): Boolean = cradleHotSync(device) || forDevice(device).let { it == ACTIVE_SYNC || it == PSION || it == MAGIC_CAP || it == NEWTON }
 
         // The kind an assignment records for the device.
         fun deviceKind(protocol: SyncProtocol?): String = when (protocol) {
@@ -63,6 +65,7 @@ internal enum class SyncProtocol(val label: String, val startCommand: String) {
             ACTIVE_SYNC -> "winmo"
             PSION -> "psion"
             NEWTON -> "newton"
+            MAGIC_CAP -> "magiccap"
             null -> ""
         }
     }

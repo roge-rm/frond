@@ -111,6 +111,8 @@ class SdlEventHandler {
     // the background or quitting lets go of them too.
     void ReleaseInputs(bool keepTimedHolds = false);
     bool RouteIpaqUsbInput(const SDL_Event& event);
+    bool RouteJornada820Button(const SDL_MouseButtonEvent& event, bool down);
+    bool jornada820Left = false, jornada820Right = false;
     void ReleaseTimedPower();
     bool OnScreen(int x, int y) const;
     SDL_Rect ScreenRect() const;

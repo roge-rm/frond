@@ -41,6 +41,17 @@ class MachineSettingsTest {
         assertFalse(tx.microphone)
     }
 
+    @Test fun jornadaAlwaysUsesOriginalSpeed() {
+        for (model in listOf("hp-jornada-720", "hp-jornada-728", "hp-jornada-820")) {
+            val device = checkNotNull(Device.byId(model))
+            for (speed in listOf(CpuSpeed.X2, CpuSpeed.UNCAPPED)) {
+                val saved = MachineSettings.from(MachineSettings(speed = speed).json())
+                assertEquals(CpuSpeed.ORIGINAL, saved.forDevice(device).speed)
+            }
+        }
+        assertEquals(CpuSpeed.X2, MachineSettings(speed = CpuSpeed.X2).forDevice(Device.TX).speed)
+    }
+
     // The network mode saves and loads, and only a mode the device offers is kept.
     @Test fun networkModeRoundTripsAndFollowsTheDevice() {
         val tx = Device.TX

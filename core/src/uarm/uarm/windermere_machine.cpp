@@ -1908,6 +1908,7 @@ bool WindermereMachine::access(void* context, uint32_t address, uint_fast8_t siz
     auto& m = *static_cast<WindermereMachine*>(context);
     if (m.thera && address >= PsionThera::base && address < 2 * csSize) {
         m.catchUp();
+        m.mmioSeen = true;
         uint32_t value = 0;
         if (write && size <= 4) std::memcpy(&value, data, size);
         const auto divisor = m.thera->buzzerDivisor();
@@ -1926,6 +1927,7 @@ bool WindermereMachine::access(void* context, uint32_t address, uint_fast8_t siz
     }
     if (m.netPad && address >= NetPadFpga::base && address < NetPadFpga::base + NetPadFpga::span) {
         m.catchUp();
+        m.mmioSeen = true;
         uint32_t value = 0;
         if (write && size <= 4) std::memcpy(&value, data, size);
         const unsigned offset = address - NetPadFpga::base;
@@ -2001,6 +2003,7 @@ bool WindermereMachine::access(void* context, uint32_t address, uint_fast8_t siz
             return true;
         }
         m.catchUp();
+        m.mmioSeen = true;
         if (write) std::memcpy(&value, data, size);
         if (!m.sa11x0->accessCard(address, size, write, value))
             return m.refuse(address, size, write, value, "unmodelled StrongARM card window");
@@ -2184,6 +2187,8 @@ void WindermereMachine::notePollRead() {
 }
 
 bool WindermereMachine::strongArmMmio(uint32_t offset, unsigned size, bool write, uint32_t& value) {
+    // Reading the OS timer counter moves no event: delay loops poll it, and the span goes on.
+    if (write || offset != 0x10000010) mmioSeen = true;
     catchUp();
     const uint64_t beforeHz = write ? runHz() : 0;
     const uint32_t address = Sa11x0::base + offset;
@@ -2346,6 +2351,8 @@ void WindermereMachine::updateTheraPins() {
 }
 
 void WindermereMachine::catchUp() {
+    // A register access in a late span: the charges owed come first.
+    if (lateOwed || cpuSa1100Late(cpuCore)) strongArmLateSettle();
     const uint64_t done = cpuCyclesInProgress(cpuCore);
     if (done > batchAdvanced) {
         settle(done - batchAdvanced);
@@ -2591,10 +2598,11 @@ WinStop WindermereMachine::run(uint64_t clocks) {
             continue;
         }
         const bool fast = fastOn && history.empty();
-        const uint64_t window = !fast ? batch : sa11x0 ? 32 * batch : fastSpan;
+        const uint64_t window = !fast ? batch : sa11x0 && !cpuSa1100Late(cpuCore) ? 32 * batch : fastSpan;
         const uint64_t n = history.empty() ? std::min<uint64_t>({window, cyclesToEvent(), target - cycleCount}) : 1;
         if (fast && sa11x0) {
-            runStrongArmFast(n);
+            if (cpuSa1100Late(cpuCore)) runStrongArmLate(n);
+            else runStrongArmFast(n);
         } else if (fast && eiger) {
             uint32_t instructions = 0;
             const uint32_t clocks = cpuArm7100RunJit(cpuCore, uint32_t(n), &instructions);
@@ -2659,6 +2667,154 @@ void WindermereMachine::runStrongArmFast(uint32_t clocks) {
     }
 }
 
+// Fast with late charges (cpuSa1100SetLate): translated blocks first, then the lean path, then the interpreter for
+// an instruction both refuse, as runFast. Blocks and the lean path take issue clocks; the cache and write buffer
+// charges come at the settle after each part, before the time goes on. Each part's budget is what's left of the
+// span at the recent issue share, so its charges about fill the rest. The span ends after a register access, as
+// it may have moved the next event or hit a poll.
+void WindermereMachine::runStrongArmLate(uint64_t clocks) {
+    const uint64_t end = cycleCount + clocks;
+    // A run passes its budget by a block at most, at two issue clocks an instruction.
+    const uint64_t slack = uint64_t(cpuArm920JitMaxUnchecked(cpuCore)) * 2;
+    uint32_t leanCount = UINT32_MAX;
+    mmioSeen = false;
+    const auto broken = [&] { return mmioSeen || pollHit || copyHit || strongArmOstRead; };
+    bool firstPart = true;
+    lateShareSteady = false;
+    for (;;) {
+        // Parts with the charges owed, until the estimated clock is near the end or a clock switch waits for its
+        // bus read or fill, which only the model sees.
+        for (;;) {
+            if (stopped.stop != WinStop::running || halt || cpuSa1100ClockSwitchWaiting(cpuCore)) break;
+            uint64_t owedCharges = strongArmLateOwed();
+            // Near the end the estimate is put right first, as the share can be far out (a cache clean loop).
+            if (lateOwed && cycleCount + 2 * owedCharges + 4 * lateTail >= end) {
+                strongArmLateSettle();
+                owedCharges = 0;
+            }
+            if (cycleCount + owedCharges + lateTail >= end) break;
+            if (options.netBook && series7Cards[series7CompactFlash].reading()) break;
+            const uint64_t left = end - cycleCount - owedCharges - lateTail;
+            // Half the estimate, each run a share sample, the first of a span short: a share far out (a cold
+            // cache after idle) mustn't take a run past the end.
+            const uint64_t budget = std::min<uint64_t>(std::max<uint64_t>((left * lateIssueShare) >> 17, 16),
+                                                       firstPart ? lateFirstPart : cpuLateMaxBudget);
+            firstPart = false;
+            uint64_t issue = 0;
+            bool settle = false;
+            if (leanCount == UINT32_MAX && budget > 2 * slack && cpuArm920JitCanRun(cpuCore)) {
+                int stop = arm920JitExit;
+                uint32_t instructions = 0;
+                issue = cpuArm920RunJit(cpuCore, uint32_t(budget - slack), &stop, 0, &instructions);
+                jitRetiredCount += instructions;
+                if (!instructions || (stop != arm920JitBudget && stop != arm920JitHalt))
+                    leanCount = stop == arm920JitExit ? 0 : stop == arm920JitCold || instructions < 4 ? 512 : 1;
+                else
+                    settle = true;
+            } else if (leanCount) {
+                uint32_t blNext = ~0u, leanClocks = 0;
+                uint64_t bus = 0;
+                const uint32_t count = leanCount == UINT32_MAX ? UINT32_MAX / 2 : leanCount;
+                const uint32_t ran = cpuArm920RunLeanFor(cpuCore, uint32_t(budget), count, &blNext, &bus, &leanClocks);
+                leanRetiredCount += ran;
+                issue = leanClocks;
+                leanCount = ran && ran == count ? UINT32_MAX : 0;
+                if (ran && leanClocks >= budget) {
+                    leanCount = UINT32_MAX;
+                    settle = true;
+                }
+            } else {
+                leanCount = UINT32_MAX;
+                const uint64_t before = cycleCount, settles = lateSettles;
+                step(1);
+                if (settles == lateSettles) lateOwed += cycleCount - before;  // else settled at the access
+                ++stepRetiredCount;
+            }
+            if (issue) {
+                lateOwed += issue;
+                advance(issue);
+            }
+            if (broken()) break;
+            // A run that used its budget settles, so the next budget starts from the real clock; short parts (exits,
+            // steps) leave their charges owed, as nothing reads the clock until a register access or the tail.
+            if (settle && (!lateShareSteady || lateOwed >= lateSettleIssue)) strongArmLateSettle();
+        }
+        if (broken()) {
+            strongArmLateSettle();
+            return;
+        }
+        // Local: the guest thread works out each charge as it comes (cpuSa1100LateLocal), so the span ends at the
+        // first instruction whose clock with its charges reaches the end, as Exact's batch does, and a waiting clock
+        // switch is taken at its read or fill. A lean run to the clocks left, its charges taken off its budget,
+        // then the instruction that reaches the end; while a switch waits, short runs.
+        {
+            const uint64_t charges = cpuSa1100LateLocal(cpuCore, true);
+            advance(charges);
+            lateIssueShareSample(lateOwed, charges);
+            lateOwed = 0;
+        }
+        bool one = false;
+        while (cycleCount < end && stopped.stop == WinStop::running && !halt) {
+            const bool waiting = cpuSa1100ClockSwitchWaiting(cpuCore);
+            if (!waiting && !one && end - cycleCount > 2 * lateTail &&
+                !(options.netBook && series7Cards[series7CompactFlash].reading()))
+                break;
+            const uint64_t left = end - cycleCount;
+            uint64_t issue = 0;
+            if (options.netBook && series7Cards[series7CompactFlash].reading()) {
+                // CF PIO and its per-sector idle and clock switches: the interpreter, as runStrongArmFast, in short
+                // steps that end once issue and charges reach the cap, so the clock jumps no further past end than
+                // one instruction's charges, as Exact's. A longer jump would take the card's and the Thera's
+                // interrupts together (one GPIO 10 edge, which the netBook loader loses).
+                const uint32_t cap = uint32_t(std::min<uint64_t>(left, 32));
+                cpuSa1100LateStepCap(cpuCore, cap);
+                step(cap);
+                cpuSa1100LateStepCap(cpuCore, 0);
+            } else {
+                uint32_t blNext = ~0u, leanClocks = 0;
+                uint64_t bus = 0;
+                const uint32_t budget = one ? UINT32_MAX / 2 : uint32_t(std::min<uint64_t>(left, waiting ? 64 : lateTailStep));
+                const uint32_t ran = cpuArm920RunLeanFor(cpuCore, budget, one ? 1 : UINT32_MAX / 2, &blNext, &bus, &leanClocks);
+                if (ran) {
+                    leanRetiredCount += ran;
+                    issue = leanClocks;
+                    one = !one;
+                } else {
+                    step(1);
+                    ++stepRetiredCount;
+                    one = false;
+                }
+            }
+            if (issue) advance(issue);
+            advance(cpuSa1100LateLocal(cpuCore, true));
+            if (broken()) break;
+        }
+        advance(cpuSa1100LateLocal(cpuCore, false));
+        if (cycleCount >= end || broken() || stopped.stop != WinStop::running || halt) break;
+    }
+}
+
+// Hands the late charges owed so far to the clock, and takes the recent issue share from them.
+void WindermereMachine::strongArmLateSettle() {
+    ++lateSettles;
+    const uint64_t charges = cpuSa1100LateSettle(cpuCore);
+    advance(charges);
+    lateIssueShareSample(lateOwed, charges);
+    lateOwed = 0;
+}
+
+void WindermereMachine::lateIssueShareSample(uint64_t issue, uint64_t charges) {
+    if (issue + charges < 64) return;
+    const uint32_t share = uint32_t((issue << 16) / (issue + charges));
+    lateShareSteady = (share > lateIssueShare ? share - lateIssueShare : lateIssueShare - share) < lateShareSteadyBy;
+    lateIssueShare = (3 * lateIssueShare + share) / 4;
+}
+
+// The charges owed for the issue clocks since the last settle, at the recent share.
+uint64_t WindermereMachine::strongArmLateOwed() const {
+    return lateIssueShare ? (lateOwed * ((1u << 16) - lateIssueShare)) / lateIssueShare : 0;
+}
+
 // The stock waits return here after reading OSCR, just before MOV PC,LR.
 void WindermereMachine::strongArmOstPass(uint64_t target) {
     uint32_t* regs = cpuGetRegisters(cpuCore);
@@ -2705,7 +2861,9 @@ void WindermereMachine::strongArmOstPass(uint64_t target) {
         return;
     uint32_t issueClocks = 0;
     for (uint32_t instruction : words) issueClocks += cost::armCost(instruction, cost::Core::sa1100);
-    if (pass != issueClocks * cpuSa1100JitIssueScale(cpuCore) + cpuSa1100FetchClocks(cpuCore) ||
+    // The pass's uncached read: Exact's bus charge, or the late model's for the same drained write buffer.
+    if (pass != issueClocks * cpuSa1100JitIssueScale(cpuCore) +
+                    (cpuSa1100Late(cpuCore) ? cpuSa1100LateReadClocks() : cpuSa1100FetchClocks(cpuCore)) ||
         sa11x0->osCounterAfter(0) != counter)
         return;
 
@@ -2807,9 +2965,17 @@ void WindermereMachine::chargeFast(uint64_t instructions) {
 bool WindermereMachine::setFastEngine(bool fast) {
     if (fast == fastOn) return true;
     if (eiger && options.cpuModel != ArmCpuModel::arm7100) return false;
+    // The netBook and netPad's Fast translates data accesses with late charges, the Series 7's runs register-only
+    // blocks, which are faster there.
+    const bool saLate = !thera || options.netBook;
+    if (sa11x0 && fast && saLate) {
+        cpuSa1100SetLate(cpuCore, true);
+        cpuSa1100SetArrayPage(cpuCore, arrayPage);
+    }
     cpuArm920SetLean(cpuCore, fast ? leanPage : nullptr, fast ? leanGuard : nullptr, this);
     if (fast && !cpuArm920SetJit(cpuCore, true)) {
         cpuArm920SetLean(cpuCore, nullptr, nullptr, this);
+        if (sa11x0) cpuSa1100SetLate(cpuCore, false);
         return false;
     }
     if (!fast) cpuArm920SetJit(cpuCore, false);
@@ -2817,6 +2983,8 @@ bool WindermereMachine::setFastEngine(bool fast) {
         cpuArm920LeanReset(cpuCore);
         cpuSetCostModel(cpuCore, !fast, uint8_t(cost::Core::arm710t), !fast);
     }
+    if (sa11x0 && fast && cpuSa1100Late(cpuCore)) cpuArm920LeanReset(cpuCore);
+    if (sa11x0 && !fast) cpuSa1100SetLate(cpuCore, false);
     fastOn = fast;
     strongArmJitRetry = strongArmOstMark = 0;
     strongArmOstRead = false;
@@ -2827,7 +2995,17 @@ bool WindermereMachine::setFastEngine(bool fast) {
 // memory with no time and no side effect, which Fast reads and writes from host memory. counted marks DRAM,
 // whose pages can hold code that stores drop.
 uint8_t* WindermereMachine::leanPage(void* context, uint32_t pa, bool write, bool* counted) {
-    auto& m = *static_cast<WindermereMachine*>(context);
+    return static_cast<WindermereMachine*>(context)->plainPage(pa, write, counted, false);
+}
+
+// StrongARM late charges: the flash's array whatever mode it's in (cpuSa1100SetArrayPage).
+const uint8_t* WindermereMachine::arrayPage(void* context, uint32_t pa) {
+    bool counted;
+    return static_cast<WindermereMachine*>(context)->plainPage(pa, false, &counted, true);
+}
+
+uint8_t* WindermereMachine::plainPage(uint32_t pa, bool write, bool* counted, bool array) {
+    auto& m = *this;
     *counted = false;
     const int bank = m.dramBank(pa);
     if (bank >= 0) {
@@ -2835,17 +3013,22 @@ uint8_t* WindermereMachine::leanPage(void* context, uint32_t pa, bool write, boo
         const uint32_t bytes = m.ramBankBytes();
         return m.ramBuffer + bank * bytes + (pa & (bytes - 1) & ~0xfffu);
     }
+    // The StrongARM's zero bank (cache cleaning reads it): a page of zeros, so translated loads run there.
+    if (m.sa11x0 && !write && pa >= 0xe0000000 && pa < 0xe8000000) {
+        alignas(4096) static uint8_t zeros[4096];
+        return zeros;
+    }
     if (write || pa >= 2 * csSize) return nullptr;
     if (m.options.bootFlash) return pa < m.options.romChipBytes ? m.romImage.data() + (pa & ~0xfffu) : nullptr;
     const bool second = pa >= cs1Base;
     const uint32_t chip = second ? m.options.cs1Bytes() : m.options.romChipBytes;
     if (!chip) return nullptr;
     const uint32_t offset = pa & (chip - 1) & ~0xfffu;
-    if (m.options.netBook && !m.netBookFlash.arrayMode()) return nullptr;
-    if (m.netPadFlashIdentifier && !second && offset == 0) return nullptr;
+    if (m.options.netBook && !m.netBookFlash.arrayMode() && !array) return nullptr;
+    if (m.netPadFlashIdentifier && !second && offset == 0 && !array) return nullptr;
     if (m.thera && !second && Psion7Flash::contains(offset)) {
         auto& flash = m.series7Flash;
-        if (!flash.arrayMode()) return nullptr;
+        if (!flash.arrayMode() && !array) return nullptr;
         return flash.data(m.romImage.data() + Psion7Flash::base) + (offset - Psion7Flash::base);
     }
     return m.romImage.data() + (second ? m.options.romChipBytes : 0) + offset;
@@ -3198,6 +3381,7 @@ std::optional<WindermereMachine::NetPadDisplay> WindermereMachine::savedNetPadDi
 
 bool WindermereMachine::saveStrongArmState(std::vector<uint8_t>& out, std::string& why) {
     auto cpu = std::make_unique<Sa1100SavedState>();
+    cpuSa1100LateSync(cpuCore);
     if ((!thera && !netPad) || (stopped.stop != WinStop::running && stopped.stop != WinStop::budget) ||
         !cpuSa1100CaptureState(cpuCore, *cpu)) {
         why = "the StrongARM machine isn't between instructions";
@@ -3457,6 +3641,8 @@ bool WindermereMachine::loadStrongArmState(const uint8_t* data, size_t size, std
     stopped = {};
     undefinedPending = false;
     cpuDropTranslatedCode(cpuCore);
+    // Late charges: the model goes on from the loaded caches, which the lean path can't read.
+    if (fastOn && cpuSa1100Late(cpuCore)) cpuArm920LeanReset(cpuCore);
     serialReplaced();
     infraredReplaced();
     sa11x0->clearSerialHostPhase(2);

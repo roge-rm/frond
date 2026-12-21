@@ -93,7 +93,8 @@ set_source_files_properties(${vo_aac_c} PROPERTIES
 core_sources("${UARM}" SOURCE_CXX_NATIVE uarm_cxx)
 core_sources("${UARM}" SOURCE_CXX_SH3 sh3_cxx)
 core_sources("${UARM}" SOURCE_CXX_V30 v30_cxx)
-list(APPEND uarm_cxx ${sh3_cxx} ${v30_cxx})
+core_sources("${UARM}" M68K32_SOURCES m68k32_cxx)
+list(APPEND uarm_cxx ${sh3_cxx} ${v30_cxx} ${m68k32_cxx})
 core_sources("${COMMON}" SOURCE_C common_c)
 core_sources("${COMMON}" SOURCE_CXX common_cxx)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
@@ -117,7 +118,7 @@ add_library(frondcore STATIC ${uarm_c} ${uarm_cxx} ${maemo_board} "${UARM}/uarm/
     "${UARM}/uarm/soc_OMAP3430.cpp" "${UARM}/maemo-gpu/host.cpp")
 target_link_libraries(frondcore PRIVATE EGL GLESv2)
 target_include_directories(frondcore PUBLIC
-    "${UARM}/uarm" "${UARM}" "${FROND_CORE}/src/argparse" "${FROND_CORE}/src/sh3" "${FROND_CORE}/src/v30")
+    "${UARM}/uarm" "${UARM}" "${FROND_CORE}/src/argparse" "${FROND_CORE}/src/sh3" "${FROND_CORE}/src/v30" "${FROND_CORE}/src/m68k32")
 target_link_libraries(frondcore PUBLIC frondcommon)
 # Audio decoders and the iLBC encoder for the Nokia 770 DSP.
 set(maemo_codecs "${FROND_MAEMO_CODECS_ROOT}/${ANDROID_ABI}/install")
@@ -141,7 +142,11 @@ target_link_libraries(frondcore PUBLIC slirp
 # common/net (slirp behind PPP and Wi-Fi) for frond-68k's snap-on modem, both cores' infrared
 # phone and the Wi-Fi router, as libcommon-net.a on the desktop. The phone's IrDA stack
 # (common/ir) is in frondcommon.
-add_library(frondnet STATIC "${COMMON}/net/SlirpIp.cpp" "${COMMON}/net/WifiRouter.cpp" "${COMMON}/net/DesktopLink.cpp")
+add_library(frondnet STATIC "${COMMON}/net/SlirpIp.cpp" "${COMMON}/net/WifiRouter.cpp" "${COMMON}/net/DesktopLink.cpp"
+    "${COMMON}/web/K163.cpp" "${COMMON}/web/SpinCrypto.cpp" "${COMMON}/web/SpinPki.cpp"
+    "${COMMON}/web/SpinSession.cpp" "${COMMON}/web/SpinTls.cpp" "${COMMON}/web/WebService.cpp"
+    "${COMMON}/web/HtmlToWmlc.cpp" "${COMMON}/web/WebText.cpp" "${COMMON}/web/ImageToPbmp.cpp"
+    "${COMMON}/web/StbImage.cpp")
 target_compile_options(frondnet PRIVATE -O2 -g -Wno-unused-parameter)
 target_link_libraries(frondnet PUBLIC frondcommon slirp
     "${network}/lib/libglib-2.0.a" "${network}/lib/libpcre2-8.a" "${network}/lib/libiconv.a" "${network}/lib/libintl.a" m)
@@ -276,6 +281,15 @@ if(FROND_JIT_DIFFERENTIAL AND TARGET dynarmic)
     add_executable(nokia-n900-boot-probe "${FROND_DEV}/tools/nokia-n900-boot-probe.cpp")
     target_compile_options(nokia-n900-boot-probe PRIVATE -O2 -g)
     target_link_libraries(nokia-n900-boot-probe PRIVATE frondcore log z EGL GLESv2)
+    add_executable(p900-boot-probe "${FROND_DEV}/tools/p900-boot-probe.cpp")
+    target_compile_options(p900-boot-probe PRIVATE -O2 -g)
+    target_link_libraries(p900-boot-probe PRIVATE frondcore log z)
+    foreach(probe sa1110-boot-probe jornada820-boot-probe)
+        add_executable(${probe} "${FROND_DEV}/tools/${probe}.cpp")
+        target_include_directories(${probe} PRIVATE "${UARM}/native")
+        target_compile_definitions(${probe} PRIVATE SDL_MAIN_HANDLED)
+        target_link_libraries(${probe} PRIVATE frondcore SDL2 log z)
+    endforeach()
     add_executable(cortex-a8-exact "${FROND_DEV}/tests/cortex-a8-exact.cpp")
     target_compile_features(cortex-a8-exact PRIVATE cxx_std_20)
     target_compile_definitions(cortex-a8-exact PRIVATE FROND_VFP_TEST_DYNARMIC)
@@ -313,7 +327,7 @@ target_compile_options(frond68kcore PRIVATE -O2 -g
 # as libmain.so. frond/ goes first for its keys.h.
 core_sources("${CLOUDPILOT}" SOURCE_CXX_FROND cloudpilot_frond)
 list(REMOVE_ITEM cloudpilot_frond ${cloudpilot_cxx})
-add_library(main68k SHARED android_main.cpp ${cloudpilot_frond})
+add_library(main68k SHARED android_main.cpp WebFetcherJni.cpp ${cloudpilot_frond})
 target_include_directories(main68k BEFORE PRIVATE "${CLOUDPILOT}/frond")
 target_include_directories(main68k PRIVATE "${CLOUDPILOT}/native")
 set_source_files_properties("${CLOUDPILOT}/frond/main.cpp" PROPERTIES
@@ -341,7 +355,7 @@ endif()
 # ZodiacRomJni.cpp and firmware/ZodiacRom.cpp make the Zodiac ROM from Tapwave's update (zlib from the NDK).
 # ZaurusCfJni.cpp builds the Zaurus internal CF from a Sharp HDD1 archive.
 set(ZODIAC_ROM "${FROND_REPO}/zodiac-rom")
-add_library(frondcard SHARED CardToolJni.cpp HandspringRomJni.cpp ClieHheFirmwareJni.cpp H4350FirmwareJni.cpp X51vFirmwareJni.cpp NewtonFirmwareJni.cpp CardStorageJni.cpp ZaurusCfJni.cpp ZodiacRomJni.cpp TungstenRomJni.cpp TreoMessagingJni.cpp DeviceEmulatorJni.cpp "${ZODIAC_ROM}/ZodiacRom.cpp")
+add_library(frondcard SHARED CardToolJni.cpp HandspringRomJni.cpp ClieHheFirmwareJni.cpp H4350FirmwareJni.cpp X51vFirmwareJni.cpp NewtonFirmwareJni.cpp MagicCapFirmwareJni.cpp JornadaFirmwareJni.cpp P900FirmwareJni.cpp CardStorageJni.cpp ZaurusCfJni.cpp ZodiacRomJni.cpp TungstenRomJni.cpp TreoMessagingJni.cpp DeviceEmulatorJni.cpp "${ZODIAC_ROM}/ZodiacRom.cpp")
 target_include_directories(frondcard PRIVATE "${COMMON}/sync/vendor/arduinojson" "${UARM}/native" "${ZODIAC_ROM}")
 target_compile_options(frondcard PRIVATE -O2 -g -Wno-unused-parameter)
 target_link_libraries(frondcard PRIVATE frondcore log z)

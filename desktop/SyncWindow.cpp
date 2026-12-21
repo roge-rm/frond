@@ -311,6 +311,7 @@ Protocol protocol(frondFirmware::Device device) {
         return Protocol::activeSync;
     if (deviceTypeIsNewton5(int(device)) && frondFirmware::capabilities(device).serial) return Protocol::newton;
     if (frondFirmware::psionLink(device)) return Protocol::psion;
+    if (int(device) == deviceTypeMagicLinkPic2000 || int(device) == deviceTypeMotorolaEnvoy) return Protocol::magicCap;
     const auto caps = frondFirmware::capabilities(device);
     const bool irHotSync = frondFirmware::palmOs(device) && caps.infrared;
     return serialHotSync(device) || usbHotSync(device) || irHotSync ? Protocol::hotSync : Protocol::none;
@@ -334,7 +335,7 @@ bool usbHotSync(frondFirmware::Device device) {
 
 bool startsFromBar(frondFirmware::Device device) {
     const auto kind = protocol(device);
-    return kind == Protocol::activeSync || kind == Protocol::psion || kind == Protocol::newton || cradleHotSync(device);
+    return kind == Protocol::activeSync || kind == Protocol::psion || kind == Protocol::magicCap || kind == Protocol::newton || cradleHotSync(device);
 }
 
 bool available(Protocol protocol) {
@@ -558,7 +559,7 @@ bool editMachine(QWidget* parent, const QString& id, Protocol protocol, bool net
                     return;
                 }
             }
-            if (!library.Assign(device, id, problem, newton ? "newton" : psion ? "psion" : palm ? "palm" : "winmo")) { showError(&dialog, text(problem)); return; }
+            if (!library.Assign(device, id, problem, protocol == Protocol::magicCap ? "magiccap" : newton ? "newton" : psion ? "psion" : palm ? "palm" : "winmo")) { showError(&dialog, text(problem)); return; }
         } else if (!library.Unassign(device, problem)) { showError(&dialog, text(problem)); return; }
         dialog.accept();
     });
@@ -690,8 +691,8 @@ void SyncWindow::setDeviceKind(const std::string& newKind) {
     deviceKind = newKind;
     startSync->setVisible(deviceKind == "newton");
     // Backups and the install queue are HotSync's; the queue also holds ActiveSync's cabs.
-    tabs->setTabVisible(1, deviceKind != "winmo" && deviceKind != "psion" && deviceKind != "newton");
-    tabs->setTabVisible(2, deviceKind != "psion" && deviceKind != "newton");
+    tabs->setTabVisible(1, deviceKind != "winmo" && deviceKind != "psion" && deviceKind != "magiccap" && deviceKind != "newton");
+    tabs->setTabVisible(2, deviceKind != "psion" && deviceKind != "magiccap" && deviceKind != "newton");
     if (!tabs->isTabVisible(tabs->currentIndex())) tabs->setCurrentIndex(0);
     if (library.Root().empty()) return;
     showPalmConduits();

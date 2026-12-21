@@ -182,6 +182,7 @@ SOURCE_CXX = \
 	emulator/DbExporter.cpp \
 	emulator/CallbackManager.cpp \
 	emulator/DbInstaller.cpp \
+	emulator/TreoCarrier.cpp \
 	emulator/Feature.cpp \
 	emulator/ScreenDimensions.cpp \
 	emulator/NetworkProxy.cpp \
@@ -218,7 +219,7 @@ DEPDIR_NATIVE = $(FROND_CORE_OBJ_DIR).deps-frond
 INCLUDE := -Ifrond $(INCLUDE) -Inative
 # ENABLE_DEBUGGER: breakpoints and watchpoints for the GDB stub; idle checks while none is connected.
 CFLAGS_NATIVE = -O2 -g -DENABLE_DEBUGGER $(shell sdl2-config --cflags)
-LDFLAGS_NATIVE = $(shell sdl2-config --libs) -lSDL2_image -lpthread $(shell pkg-config --libs slirp) $(PLATFORM_LIBS)
+LDFLAGS_NATIVE = $(shell sdl2-config --libs) -lSDL2_image -lpthread $(shell pkg-config --libs slirp) $(CURL_LIBS) $(PLATFORM_LIBS)
 # The snap-on modem's slirp side (common/net), ahead of libcommon.a.
 OBJECTS_EXTRA_NATIVE = $(COMMON_LIB_DIR)libcommon-net.a $(COMMON_LIB_DIR)libcommon.a
 endif

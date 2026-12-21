@@ -359,6 +359,13 @@ struct UserConfig {
     /// access. Accesses the table refuses go to the callbacks unlogged. Read when a block is compiled.
     /// x64 and arm64 without fastmem.
     bool frond_late_log = false;
+    /// Frond: with frond_late_log, the ticks are clocks << 32 | instructions (the ARM920T family's tick model), so a
+    /// record's time field is taken from the cycles left's high word and the block's cycles' high word.
+    bool frond_late_high_ticks = false;
+    /// Frond: with frond_late_log, each block also logs the 32-byte code lines it runs from: a record at its start
+    /// and at each instruction that starts a line, with the instruction's address and the cycles left less the
+    /// block's cycles before it, plus 1 << 21, bits 22 and 23 both set (an instruction cache line). ARM code only.
+    bool frond_late_fetch_lines = false;
 
     /// Frond: with the cost hint on and these set, a run stops where an interpreter that checks
     /// the cycles left before each instruction would. A block whose cycles up to its last

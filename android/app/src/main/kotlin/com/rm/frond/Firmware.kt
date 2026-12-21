@@ -56,6 +56,15 @@ object Firmware {
         if (device.ipaq210) return ipaq210Update(primary)
         if (device.clieHhe) return clieHheZip(primary)
         if (device.aximX51v) return x51vStoredImage(primary)
+        if (device.jornada) {
+            if (secondary.isFile) return false
+            return when (JornadaFirmwareNative.inspectStored(device, primary)) {
+                JornadaFirmwareNative.Status.ACCEPTED_720 -> device.jornada720
+                JornadaFirmwareNative.Status.OTHER_720 -> device.jornada720 && anyFirmware
+                JornadaFirmwareNative.Status.ACCEPTED_820 -> device.jornada820
+                else -> false
+            }
+        }
         val nand = secondary.takeIf { !device.singleNand && it.isFile }
         return primary.isFile && (!device.hasSecondaryNand || !device.nandRequired || nand != null) &&
             check(device, primary, nand, unsupported = Unsupported(anyFirmware), stored = true) == null
@@ -111,6 +120,10 @@ object Firmware {
             X51vFirmwareNative.inspect(file)
         else -> X51vFirmwareNative.Status.UNRELATED
     }
+
+    private fun jornadaUnavailable(id: String): String =
+        if (id == JornadaFirmwareNative.J820) "The HP Jornada 820 isn't available yet."
+        else "The HP Jornada 720/728 isn't available yet."
 
     private fun ipaq210Update(file: File): Boolean =
         file.length() == IPAQ210_IMAGE.bytes && startsWith(file, IPAQ210_TIM)
@@ -413,7 +426,10 @@ object Firmware {
 
     fun detect(nor: File): Device? {
         NewtonFirmwareNative.device(nor)?.let { return it }
+        magicCapDevice(nor)?.let { return it }
         nokiaModel(nor)?.let { return Device.byId(it) }
+        val jornada = JornadaFirmwareNative.inspect(nor)
+        if (jornada != JornadaFirmwareNative.Status.UNRELATED) return jornada.deviceId?.let { Device.byId(it) }
         if (x51vStatus(nor) in setOf(X51vFirmwareNative.Status.ACCEPTED, X51vFirmwareNative.Status.OTHER_FIRMWARE))
             return Device.byId("dell-axim-x51v")
         if (ipaq210Update(nor)) return Device.byId("hp-ipaq-210")
@@ -890,6 +906,8 @@ object Firmware {
         else if (device?.nokia770 == true) NOKIA_770_CHOOSE
         else if (device?.ipaq210 == true) IPAQ210_CHOOSE
         else if (device?.aximX51v == true) X51V_CHOOSE
+        else if (device?.jornada720 == true) JornadaFirmwareNative.CHOOSE_720
+        else if (device?.jornada820 == true) JornadaFirmwareNative.CHOOSE_820
         else if (device?.clieHhe == true) CLIE_HHE_CHOOSE
         else if (device?.rx1950 == true && anyFirmware) RX1950_ANY_SIZE
         else if (device?.rx1950 == true) "The NOR image must be CEBL.nbf from HP's WM5 ROM 1.01.00 ENG."
@@ -931,6 +949,27 @@ object Firmware {
                 to.delete()
                 return "This Newton firmware is for a different model."
             }
+            val jornada = JornadaFirmwareNative.inspect(to)
+            if (jornada != JornadaFirmwareNative.Status.UNRELATED) {
+                val error = jornada.error ?: jornada.deviceId?.let {
+                    when {
+                        Device.byId(it) == null -> jornadaUnavailable(it)
+                        jornada == JornadaFirmwareNative.Status.OTHER_720 && !anyFirmware -> JornadaFirmwareNative.OTHER_720
+                        else -> null
+                    }
+                }
+                if (error != null) to.delete()
+                return error
+            }
+            P900FirmwareNative.rejection(to.path)?.let {
+                to.delete()
+                return it
+            }
+            MagicCapFirmwareNative.rejection(to.path, anyFirmware)?.let {
+                to.delete()
+                return it
+            }
+            if (magicCapDevice(to) != null) return null
             when (x51vStatus(to)) {
                 X51vFirmwareNative.Status.ACCEPTED -> return null
                 X51vFirmwareNative.Status.OTHER_FIRMWARE -> {
@@ -985,6 +1024,10 @@ object Firmware {
 
     private fun mib(bytes: Long) = if (bytes % (1L shl 20) == 0L) "${bytes shr 20} MiB" else "%,d bytes".format(bytes)
 
+    private fun magicCapDevice(file: File): Device? =
+        if (file.length() == (4L shl 20)) MagicCapFirmwareNative.deviceId(file.path)?.let(Device::byId)
+        else null
+
     // The same checks as desktop/FirmwareInput.h: the header names this device and the sizes fit.
     // Returns a message to show, or null when the files are fine. nand is null when none was chosen.
     fun check(device: Device, nor: File, nand: File?, anyFirmware: Boolean = false,
@@ -996,6 +1039,34 @@ object Firmware {
                 return "Choose a single Newton firmware image for this model."
             if (allowOther && NewtonFirmwareNative.otherFirmware(nor)) unsupported?.tolerate()
             return null
+        }
+        // Reading a whole image is only worth it for a Jornada or at import: readiness checks pass stored = true.
+        val jornada = if (device.jornada || !stored) JornadaFirmwareNative.inspect(nor) else JornadaFirmwareNative.Status.UNRELATED
+        if (device.jornada || jornada != JornadaFirmwareNative.Status.UNRELATED) {
+            jornada.error?.let { return it }
+            val id = jornada.deviceId ?: return if (device.jornada820) {
+                JornadaFirmwareNative.CHOOSE_820
+            } else JornadaFirmwareNative.CHOOSE_720
+            if (id == JornadaFirmwareNative.J820 && !device.jornada820) return "This firmware is for the HP Jornada 820."
+            if (id == JornadaFirmwareNative.J720 && !device.jornada720) return "This firmware is for the HP Jornada 720/728."
+            if (Device.byId(device.id) == null) return jornadaUnavailable(id)
+            if (nand != null) return "This machine takes one firmware image."
+            if (jornada == JornadaFirmwareNative.Status.OTHER_720 && unsupported?.tolerate() != true)
+                return JornadaFirmwareNative.OTHER_720
+            return null
+        }
+        if (!stored) P900FirmwareNative.rejection(nor.path)?.let { return it }
+        val magicCap = magicCapDevice(nor)
+        if (magicCap != null || device.cohort == "magic-cap-rom") {
+            MagicCapFirmwareNative.rejection(nor.path, anyFirmware || unsupported?.allowed == true)?.let { return it }
+            return when {
+                magicCap == null -> "Choose a known Magic Cap ROM."
+                device != magicCap -> "This firmware is for the ${magicCap.label}."
+                nand != null -> "Magic Cap takes one firmware image."
+                !stored && MagicCapFirmwareNative.rejection(nor.path, false) != null &&
+                    unsupported?.tolerate() != true -> MagicCapFirmwareNative.rejection(nor.path, false)
+                else -> null
+            }
         }
         val axim = if (stored) X51vFirmwareNative.Status.UNRELATED else x51vStatus(nor)
         val aximDisk = axim == X51vFirmwareNative.Status.ACCEPTED || axim == X51vFirmwareNative.Status.OTHER_FIRMWARE

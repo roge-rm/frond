@@ -885,6 +885,17 @@ MachineSettings::MachineSettings(const frondSessions::Preferences& prefs, bool a
     workaboutForm->addRow(tr("Serial connector"), workaboutSerial);
     workaboutForm->addRow(tr("Main battery"), workaboutBattery);
     layout->addWidget(workaboutSettings);
+    sienaSettings = new QWidget(this);
+    auto* sienaForm = new QFormLayout(sienaSettings);
+    sienaForm->setContentsMargins(0, 0, 0, 0);
+    sienaLanguage = new QComboBox(sienaSettings);
+    sienaLanguage->addItem(tr("English (UK)"), QString());
+    sienaLanguage->addItem(tr("English (US)"), "us");
+    sienaLanguage->addItem(tr("Swedish"), "swedish");
+    sienaLanguage->addItem(tr("Spanish"), "spanish");
+    sienaLanguage->setCurrentIndex(std::max(0, sienaLanguage->findData(prefs.sienaLanguage)));
+    sienaForm->addRow(tr("Language"), sienaLanguage);
+    layout->addWidget(sienaSettings);
     auto* display = new QGroupBox(tr("Display"), this);
     auto* displayLayout = new QVBoxLayout(display);
     displayLayout->addLayout(modelRow);
@@ -1374,12 +1385,24 @@ MachineSettings::MachineSettings(const frondSessions::Preferences& prefs, bool a
     peripheralsLayout->addWidget(network, 4, 1);
     networkLabel->setVisible(false);
     network->setVisible(false);
-    peripheralsLayout->addWidget(cliePendingRow(peripherals, "cliePendingConnections"), 5, 0, 1, 3);
+    webPages = new QCheckBox(tr("Web pages"), peripherals);
+    webPages->setObjectName("machineWebPages");
+    webPages->setChecked(prefs.webPages);
+    webBlockLocal = new QCheckBox(tr("Block sites on this computer and home network"), peripherals);
+    webBlockLocal->setObjectName("machineWebBlockLocal");
+    webBlockLocal->setChecked(prefs.webBlockLocal);
+    webBlockLocal->setEnabled(prefs.webPages);
+    connect(webPages, &QCheckBox::toggled, webBlockLocal, &QWidget::setEnabled);
+    peripheralsLayout->addWidget(webPages, 5, 0, 1, 3);
+    peripheralsLayout->addWidget(webBlockLocal, 6, 0, 1, 3);
+    webPages->setVisible(false);
+    webBlockLocal->setVisible(false);
+    peripheralsLayout->addWidget(cliePendingRow(peripherals, "cliePendingConnections"), 7, 0, 1, 3);
     auto* localTalk = new QLabel(frondLink::localTalkTitle(), peripherals);
     localTalk->setObjectName("machineLocalTalkUnavailable");
     localTalk->setEnabled(false);
     localTalk->hide();
-    peripheralsLayout->addWidget(localTalk, 6, 0, 1, 3);
+    peripheralsLayout->addWidget(localTalk, 8, 0, 1, 3);
     peripheralsLayout->setColumnStretch(1, 1);
     layout->addWidget(peripherals);
     peripherals->setVisible(false);
@@ -1650,6 +1673,7 @@ frondSessions::Preferences MachineSettings::values() const {
         prefs.workaboutSerial = workaboutSerial->currentData().toString();
         prefs.workaboutNicd = workaboutBattery->currentData().toBool();
     }
+    if (int(device) == deviceTypePsionSiena) prefs.sienaLanguage = sienaLanguage->currentData().toString();
     if (newMachine && deviceTypeIsPsionStrongArm5(int(device))) {
         prefs.strongArmRamMib = strongArmRam->currentData().toInt();
         if (frondFirmware::isNetPad(device)) {
@@ -1692,6 +1716,10 @@ frondSessions::Preferences MachineSettings::values() const {
     }
     if (peripheralsShown && device != Device::automatic) {
         prefs.network = network->count() ? network->currentData().toString() : QStringLiteral("disabled");
+    }
+    if (peripheralsShown && frondFirmware::webPages(device)) {
+        prefs.webPages = webPages->isChecked();
+        prefs.webBlockLocal = webBlockLocal->isChecked();
     }
     return prefs;
 }
@@ -1840,7 +1868,10 @@ void MachineSettings::setDevice(Device device) {
             widget->setToolTip(frondFirmware::hardwareTip(device, part));
         }
     };
-    peripherals->setVisible(hasInfrared || hasSerial || hasBluetooth || hasNetwork || peripherals->findChild<QPushButton*>("machineSyncSettings") ||
+    const bool hasWebPages = known && frondFirmware::webPages(device);
+    webPages->setVisible(hasWebPages);
+    webBlockLocal->setVisible(hasWebPages);
+    peripherals->setVisible(hasInfrared || hasSerial || hasBluetooth || hasNetwork || hasWebPages || peripherals->findChild<QPushButton*>("machineSyncSettings") ||
                             (known && frondFirmware::isClieHhe(device)));
     showPeripheral(DeviceHardware5::bluetooth, hasBluetooth, {bluetoothLabel, bluetooth});
     showPeripheral(DeviceHardware5::bluetooth, hasBluetooth && bluetooth->currentData() == "socket", {bluetoothSocket});
@@ -1852,8 +1883,9 @@ void MachineSettings::setDevice(Device device) {
         // Hidden peripherals keep the saved choice; a phone the device lacks or hasn't checked becomes Off.
         if (hasInfrared && frondFirmware::runs(device, DeviceHardware5::infrared)) {
             frondLink::setPhoneChoice(infrared, frondFirmware::capabilities(device).irPhone,
-                                     frondFirmware::irPhoneUnchecked(device));
-            const int at = mode == "phone" && frondFirmware::irPhoneUnchecked(device) ? -1 : infrared->findData(mode);
+                                     frondFirmware::irPhoneUnchecked(device), frondFirmware::irPcLink(device));
+            const int at = mode == "phone" && frondFirmware::irPhoneUnchecked(device) && !frondFirmware::irPcLink(device)
+                ? -1 : infrared->findData(mode);
             infrared->setCurrentIndex(at >= 0 ? at : infrared->findData("off"));
         }
         frondLink::setInfraredPrinterChoice(infrared, !deviceTypeIsNewton5(int(device)) ||
@@ -1901,6 +1933,7 @@ void MachineSettings::setDevice(Device device) {
     updateMdeStorage();
     const bool osarisSetup = newMachine && int(device) == deviceTypeOregonOsaris;
     workaboutSettings->setVisible(deviceTypeIsWorkabout5(int(device)));
+    sienaSettings->setVisible(newMachine && int(device) == deviceTypePsionSiena);
     const int laser = workaboutSerial->findData("laser");
     const bool originalWorkabout = int(device) == deviceTypePsionWorkabout;
     const bool lockedLaser = originalWorkabout && !newMachine && originalPreferences.workaboutSerial == "laser";
@@ -1966,11 +1999,12 @@ void MachineSettings::setDevice(Device device) {
     showMips->setVisible(!m68k);
     contrastLabel->setVisible(frondFirmware::lcdContrast(device));
     contrast->setVisible(frondFirmware::lcdContrast(device));
-    // Speed for every device, without 8x on a 68k; the Engine choice has no JIT to pick on a 68k.
+    const bool originalSpeed = deviceTypeIsJornada5(int(device));
     const bool engineShown = frondFirmware::engineChoice(device);
-    fillSpeedBox(speed, m68k, chosenSpeed);
+    fillSpeedBox(speed, m68k, originalSpeed ? QStringLiteral("original") : chosenSpeed);
     speedLabel->setVisible(true);
     speed->setVisible(true);
+    speed->setEnabled(!originalSpeed);
     engineLabel->setVisible(engineShown);
     engine->setVisible(engineShown);
     if (automaticEngine && device != Device::automatic) {

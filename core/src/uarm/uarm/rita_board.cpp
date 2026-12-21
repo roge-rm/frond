@@ -1,0 +1,1341 @@
+#include "rita_board.h"
+
+#include "MemoryStickCard.h"
+
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <utility>
+
+#include "CPU.h"
+#include "audio_queue.h"
+#include "HostUartPort.h"
+#include "mem.h"
+#include "machine_state_archive.h"
+#include "nand.h"
+#include "p900_image.h"
+#include "ROM.h"
+#include "RAM.h"
+#include "rom_read_hook.h"
+
+namespace {
+constexpr unsigned bluetoothUart = 0;
+constexpr uint32_t bluetoothClock = 1u << (17 + bluetoothUart);
+constexpr uint32_t bluetoothPower = 1u << 7;
+constexpr uint32_t bluetoothPollClocks = 156'000;
+constexpr unsigned connectorUart = 1;
+constexpr uint32_t connectorCtsPin = 1u << 3, connectorDsrPin = 1u << 5;
+constexpr unsigned oseUart = 2;
+constexpr unsigned infraredUart = 4;
+constexpr uint32_t infraredClock = 1u << (17 + infraredUart);
+constexpr uint32_t infraredEnable = 0x40;
+constexpr uint32_t flashBase = 0x90000000;
+constexpr uint32_t docBase = 0xb0000000;
+constexpr uint32_t docSelectBytes = 32u << 20;
+constexpr unsigned driveNorReadyIrq = 45;
+// Medint uses the ready edge for completion. The media latency is provisional.
+constexpr uint32_t driveNorOperationClocks = 32'768;
+constexpr uint32_t panelData = 0x18200000;
+constexpr unsigned lcdDma = 2;
+constexpr uint32_t lcdDmaBit = 1u << lcdDma;
+constexpr unsigned lcdDmaReg = lcdDma * 8;
+constexpr uint32_t dacBase = 0x28000000;
+constexpr unsigned dacIrq = 21;
+constexpr uint32_t memoryStickFifo = 0x10000328;
+constexpr unsigned memoryStickDma = 6, memoryStickDmaReg = memoryStickDma * 8;
+constexpr unsigned memoryStickPageBytes = 512;
+constexpr unsigned memoryStickSenseIrq = 48;
+constexpr unsigned p910MemoryStickIrq = 31;
+constexpr uint32_t memoryStickIrqEnable = 0x20;
+constexpr unsigned dacChannel(unsigned output) { return 4 - output; }
+constexpr uint32_t dacPort(unsigned output) { return dacBase + output * 0x20; }
+constexpr uint32_t dacEnable(unsigned output) { return 0x200u << output; }
+constexpr uint32_t dacUnderrun(unsigned output) { return 4u << output; }
+constexpr uint32_t dacStatusMask = 0x0c;
+constexpr uint32_t dmaLengthMask = 0x0fff;
+constexpr unsigned dirtyBlockBytes = 512;
+constexpr unsigned i2cIrq = 17;
+constexpr uint32_t i2cDone = 1, i2cNack = 4;
+constexpr uint32_t i2cInterrupts = i2cDone | i2cNack;
+constexpr uint32_t i2cStart = 0x100, i2cStop = 0x200;
+constexpr uint8_t audioCodecWrite = 0x34;
+constexpr uint8_t cameraSensorWrite = 0x66;
+constexpr uint32_t cameraClock = 1u << 13;
+constexpr uint32_t cameraPortBase = 0x58000300;
+// One address and two data bytes at a provisional 100 kHz bus clock.
+constexpr uint32_t i2cTransferClocks = 27 * (156'000'000 / 100'000);
+constexpr uint32_t touchSampleClocks = 156'000;  // Provisional 1 ms ADC sample period.
+constexpr uint32_t displayScanClocks = 156'000'000 / 60;
+
+bool registerAccess(uint32_t& reg, uint32_t offset, unsigned size, bool write, void* data,
+                    uint32_t readOnly = 0, uint32_t readBits = 0) {
+    if ((size != 1 && size != 2 && size != 4) || (offset & 3) + size > 4) return false;
+    const unsigned shift = (offset & 3) * 8;
+    if (write) {
+        uint32_t value = 0;
+        std::memcpy(&value, data, size);
+        const uint32_t mask = (0xffffffffu >> (32 - size * 8) << shift) & ~readOnly;
+        reg = (reg & ~mask) | ((value << shift) & mask);
+    } else {
+        const uint32_t value = ((reg & ~readOnly) | readBits) >> shift;
+        std::memcpy(data, &value, size);
+    }
+    return true;
+}
+}
+
+RitaBoard::RitaBoard(std::vector<uint8_t> bytes, const bool* powerWaiting)
+    : nor(std::move(bytes)), hostSleeping(powerWaiting) {
+    traceLcd = std::getenv("FROND_P900_TRACE_LCD");
+    traceUart = std::getenv("FROND_P900_TRACE_UART");
+    traceMemoryStick = std::getenv("FROND_P900_TRACE_STICK");
+    for (unsigned i = 0; i < uart.size(); ++i) uart[i].connect(uartTransmit, this, i);
+    uart[oseUart].setInputs(0xb0);
+}
+
+void RitaBoard::uartTransmit(void* context, unsigned channel, uint8_t value) {
+    auto& board = *static_cast<RitaBoard*>(context);
+    if (board.traceUart) std::fprintf(stderr, "UART%u TX %02x\n", channel + 1, unsigned(value));
+    if (channel == bluetoothUart && board.nextBluetoothPoll) board.bluetoothTransmit(value);
+    if (channel == connectorUart && board.connectorTransmit)
+        board.connectorTransmit(board.connectorContext, value, board.clocks);
+    if (channel == infraredUart && board.infraredHooks.write && board.PowerEnabled())
+        board.infraredHooks.write(value, board.infraredHooks.context);
+    if (channel != oseUart) return;
+    const auto protocol = board.driveNor ? P900Baseband::Protocol::p800R1c02 : P900Baseband::Protocol::p900;
+    const auto reply = board.baseband.oseByte(value, board.clocks, protocol);
+    for (unsigned i = 0; i < reply.size; ++i) board.uart[channel].receive(reply.data[i]);
+}
+
+bool RitaBoard::connectBluetooth(const std::string& path, std::string& why) {
+    if (bluetoothAttached()) {
+        why = "The P900 Bluetooth controller is already attached";
+        return false;
+    }
+    if (!bluetooth.Open(path, why)) return false;
+    bluetoothPath = path;
+    bluetoothModeChanged();
+    return true;
+}
+
+void RitaBoard::disconnectBluetooth() {
+    bluetoothPath.clear();
+    bluetoothModeChanged();
+}
+
+bool RitaBoard::bluetoothClockPaused() const {
+    return bluetoothAttached() && (portRegs[1] & bluetoothPower) && !(clockRegs[4] & bluetoothClock);
+}
+
+void RitaBoard::bluetoothModeChanged(bool powerSwitch) {
+    auto& port = uart[bluetoothUart];
+    const bool powered = bluetoothAttached() && (portRegs[1] & bluetoothPower);
+    if (!bluetoothAttached() || (powerSwitch && !powered)) bluetooth.Close();
+    if (powerSwitch && powered && !bluetooth.Connected()) {
+        std::string error;
+        bluetooth.Open(bluetoothPath, error);
+    }
+    const bool linked = powered && bluetooth.Connected();
+    port.setInputs(linked ? hostUartCts : 0);
+    nextBluetoothPoll = linked && !bluetoothClockPaused() ? clocks + bluetoothPollClocks : 0;
+    if (!linked) {
+        bluetoothPacket.clear();
+        bluetoothExpected = 0;
+        port.discardExternalInput();
+    }
+    intc.set(5 + bluetoothUart, port.irq());
+    scheduleUarts();
+}
+
+void RitaBoard::bluetoothTransmit(uint8_t value) {
+    if (bluetoothPacket.empty() && (value < 1 || value > 3)) return;
+    bluetoothPacket.push_back(value);
+    if (bluetoothPacket[0] == 2) {
+        if (bluetoothPacket.size() == 5)
+            bluetoothExpected = 5u + bluetoothPacket[3] + (size_t(bluetoothPacket[4]) << 8);
+    } else if (bluetoothPacket.size() == 4) {
+        bluetoothExpected = 4u + bluetoothPacket[3];
+    }
+    if (bluetoothExpected && bluetoothPacket.size() == bluetoothExpected) {
+        bluetooth.Write(bluetoothPacket.data(), bluetoothPacket.size());
+        bluetoothPacket.clear();
+        bluetoothExpected = 0;
+    }
+}
+
+void RitaBoard::pollBluetooth() {
+    // Leave room for one partial frame and the backend's bounded read batch.
+    constexpr size_t reserve = BluetoothBackend::maxFrame + 4 * 4096;
+    auto& port = uart[bluetoothUart];
+    bluetooth.Poll(!port.internalLoopback() && bluetooth.Pending() <= BluetoothBackend::capacity - reserve);
+    if (!bluetooth.Connected()) {
+        nextBluetoothPoll = 0;
+        bluetoothPacket.clear();
+        bluetoothExpected = 0;
+        port.setInputs(0);
+        port.discardExternalInput();
+        intc.set(5 + bluetoothUart, port.irq());
+    } else {
+        if (!port.internalLoopback()) {
+            size_t count = std::min(port.receiveSpace(), bluetooth.Pending());
+            while (count--) port.receive(uint8_t(bluetooth.Read()));
+        }
+        nextBluetoothPoll = clocks + bluetoothPollClocks;
+    }
+    scheduleUarts();
+}
+
+void RitaBoard::setConnector(ConnectorTransmit transmit, void* context, uint8_t inputs) {
+    if (connectorTransmit && !transmit) {
+        uart[connectorUart].discardExternalInput();
+        portRegs[0] |= connectorCtsPin | connectorDsrPin;
+    }
+    const uint8_t nextInputs = transmit ? inputs : 0;
+    const bool ctsChanged = (connectorInputs ^ nextInputs) & hostUartCts;
+    connectorTransmit = transmit;
+    connectorContext = context;
+    connectorInputs = nextInputs;
+    uart[connectorUart].setInputs(connectorInputs);
+    intc.set(5 + connectorUart, uart[connectorUart].irq());
+    if (ctsChanged) intc.set(55, true);
+    scheduleUarts();
+}
+
+bool RitaBoard::connectorReceive(uint8_t value) {
+    if (!connectorTransmit || !uart[connectorUart].receive(value)) return false;
+    scheduleUarts();
+    return true;
+}
+
+size_t RitaBoard::connectorReceiveSpace() const {
+    return connectorAttached() ? uart[connectorUart].receiveSpace() : 0;
+}
+
+uint64_t RitaBoard::Time() {
+    const uint64_t tick = uart[infraredUart].currentClock();
+    return tick / 156 * 1000 + tick % 156 * 1000 / 156;
+}
+
+bool RitaBoard::SetHooks(const SerialHostHooks* hooks) {
+    if (hooks && (infraredAttached() || !hooks->read || !hooks->write || !hooks->pending))
+        return false;
+    if (!hooks && infraredAttached()) {
+        uart[infraredUart].discardExternalInput();
+        scheduleUarts();
+    }
+    infraredHooks = hooks ? *hooks : SerialHostHooks{};
+    return true;
+}
+
+bool RitaBoard::PowerEnabled() {
+    return (clockRegs[4] & infraredClock) && (uartPower[0] & infraredEnable);
+}
+
+bool RitaBoard::ReceiveEnabled() {
+    return PowerEnabled() && !uart[infraredUart].internalLoopback();
+}
+
+HostUartMode RitaBoard::Mode() {
+    const auto& port = uart[infraredUart];
+    const bool optical = ReceiveEnabled();
+    return {port.baud(), port.format(), optical, optical};
+}
+
+void RitaBoard::fillInfraredInput() {
+    auto& port = uart[infraredUart];
+    if (!infraredHooks.read || !ReceiveEnabled() || port.externalInputPending() ||
+        !infraredHooks.pending(infraredHooks.context)) return;
+    const auto value = infraredHooks.read(infraredHooks.context);
+    if (value <= UINT8_MAX) port.receive(uint8_t(value));
+}
+
+void RitaBoard::Kick() {
+    fillInfraredInput();
+    scheduleUarts();
+}
+
+void RitaBoard::infraredModeChanged() {
+    if (!infraredAttached()) return;
+    if (!ReceiveEnabled()) uart[infraredUart].discardExternalInput();
+    if (infraredHooks.modeChanged) infraredHooks.modeChanged(infraredHooks.context);
+}
+
+void RitaBoard::infraredReplaced() const {
+    if (infraredHooks.replaced) infraredHooks.replaced(infraredHooks.context);
+}
+
+void RitaBoard::scheduleUarts() {
+    uint32_t until = UINT32_MAX;
+    for (unsigned i = 0; i < uart.size(); ++i) {
+        if (i == bluetoothUart && bluetoothClockPaused()) continue;
+        until = std::min(until, uart[i].clocksToEvent());
+    }
+    nextUartEvent = until == UINT32_MAX ? UINT64_MAX : clocks + until;
+}
+
+uint32_t RitaBoard::clocksToEvent() const {
+    uint32_t clocksUntil = baseband.clocksToEvent(clocks);
+    if (nextDriveNor) clocksUntil = std::min<uint64_t>(clocksUntil, nextDriveNor - clocks);
+    if (nextUartEvent != UINT64_MAX)
+        clocksUntil = std::min(clocksUntil, uint32_t(nextUartEvent - clocks));
+    if (nextBluetoothPoll) clocksUntil = std::min(clocksUntil, uint32_t(nextBluetoothPoll - clocks));
+    if (nextI2c) clocksUntil = std::min(clocksUntil, uint32_t(nextI2c - clocks));
+    if (nextTouch) clocksUntil = std::min(clocksUntil, uint32_t(nextTouch - clocks));
+    if (jogNext) clocksUntil = std::min(clocksUntil, uint32_t(jogNext - clocks));
+    if (nextDisplayScan) clocksUntil = std::min(clocksUntil, uint32_t(nextDisplayScan - clocks));
+    if (nextDisplay) clocksUntil = std::min(clocksUntil, uint32_t(nextDisplay - clocks));
+    if (nextDac) clocksUntil = std::min(clocksUntil, uint32_t(nextDac - clocks));
+    if (nextMemoryStickDma) clocksUntil = std::min(clocksUntil, uint32_t(nextMemoryStickDma - clocks));
+    return clocksUntil;
+}
+
+RitaBoard::~RitaBoard() {
+    doc.reset();
+    if (docNand) nandDestroy(docNand);
+    memoryBufferRelease(&docPage);
+    romRelease(flash);
+}
+
+bool RitaBoard::mountNorDrive(std::vector<uint8_t> image) {
+    if (nor.size() != p900Image::p800CoreNorBytes || driveNor ||
+        image.size() != p900Image::p800DriveNorBytes || doc || flash) return false;
+    driveNor = std::make_unique<P900Flash>(std::move(image), P900Flash::Geometry::uniformDrive);
+    return true;
+}
+
+bool RitaBoard::mountDoc(std::vector<uint8_t> image) {
+    if (driveNor || nor.size() != p900Image::norBytes) return false;
+    const auto geometry = image.size() == H4350Doc::clieRawBytes
+                              ? H4350Doc::Geometry::p910 : H4350Doc::Geometry::h4350;
+    if (doc || (image.size() != H4350Doc::rawBytes && image.size() != H4350Doc::clieRawBytes) ||
+        !memoryBufferAllocate(&docPage, MEMORY_BUFFER_GRANULARITY)) return false;
+    docNand = H4350Doc::InitNand(nullptr, image.size(), &docPage, {[](void*, uint32_t) {}, nullptr}, geometry);
+    if (!docNand || !nandReplaceData(docNand, std::move(image))) {
+        if (docNand) nandDestroy(docNand);
+        docNand = nullptr;
+        memoryBufferRelease(&docPage);
+        return false;
+    }
+    // This controller completes raw NAND operations in its register callbacks.
+    nandPeriodic(docNand);
+    doc = std::make_unique<H4350Doc::Controller>(docNand, geometry);
+    return true;
+}
+
+std::vector<uint8_t> RitaBoard::docImage() const {
+    if (!docNand) return {};
+    const auto data = nandGetData(docNand);
+    const auto* bytes = static_cast<const uint8_t*>(data.data);
+    return bytes ? std::vector<uint8_t>(bytes, bytes + data.size) : std::vector<uint8_t>{};
+}
+
+template <typename A> void RitaBoard::archive(A& a, uint64_t machineClock) {
+    a.Do64(clocks).Require(clocks == machineClock, "Rita clock");
+    intc.archive(a);
+    timer.archive(a);
+    nor.archive(a);
+    auto words = [&](auto& values) { a.DoBuffer32(std::data(values), std::size(values)); };
+    auto bytes = [&](auto& values) { a.DoBuffer(std::data(values), std::size(values)); };
+    words(clockRegs);
+    words(clockScratch);
+    words(touchRegs);
+    a.Do64(nextTouch).Do32(touchResult).Do32(keypadResult).Do8(heldScan).DoEnum(flip, 3)
+        .DoBool(jogPhase).DoBool(jogPressed).Do64(jogNext);
+    words(keypadRegs);
+    words(i2cRegs);
+    a.Do64(nextI2c).Do8(i2cBytes).Do8(i2cAddress).Do32(i2cResult);
+    words(dramRegs);
+    words(staticRegs);
+    words(uartPower);
+    for (auto& port : uart) port.archive(a, clocks);
+    if constexpr (A::loading) {
+        if (a.ok()) {
+            if (!connectorAttached()) uart[connectorUart].discardExternalInput();
+            scheduleUarts();
+        }
+    }
+    baseband.archive(a, clocks);
+    a.Do64(nextDisplay).Do64(nextDisplayScan);
+    bytes(frame);
+    bytes(dirtySnapshot);
+    a.Do32(displaySource).Do32(displayOffset).Do32(displayTransferBytes).Do8(panelCommand);
+    bytes(panelValues);
+    words(displayTiming);
+    words(displayFifo);
+    words(extRegs);
+    words(portRegs);
+    a.Do32(memoryStickConfig).Do32(memoryStickStatus);
+    words(panelRegs);
+    words(panelControl);
+    words(dmaRegs);
+    words(dmaGlobal);
+    a.Do32(dmaControl);
+    words(dacControl);
+    a.Do32(audioRoute);
+    auto deadline = [&](uint64_t when) {
+        return !when || (when > clocks && when - clocks <= UINT32_MAX);
+    };
+    a.Require(deadline(nextTouch) && deadline(jogNext) && deadline(nextI2c) && deadline(nextDisplay) &&
+                  deadline(nextDisplayScan) && clocks <= UINT64_MAX - UINT32_MAX, "Rita deadline");
+    a.Require(!nextDisplay || (displaySource >= 0xd0000000 && displayOffset <= displayBytes &&
+                 displayTransferBytes <= displayBytes - displayOffset &&
+                 frameRam && ramResolveAddress(frameRam, displaySource, displayTransferBytes)), "Rita display transfer");
+    if (driveNor) {
+        driveNor->archive(a);
+        a.Do64(nextDriveNor).Do32(p800DisplayPower)
+            .Require(deadline(nextDriveNor) && driveNor->busy() == bool(nextDriveNor),
+                     "Rita NOR ready deadline");
+    }
+    bool hasDoc = doc != nullptr;
+    a.FixedBool(hasDoc);
+    if (doc) {
+        doc->State(a);
+        a.Require(doc->StateValid(), "DiskOnChip controller");
+        const auto data = nandGetData(docNand);
+        a.DoBuffer(data.data, data.size);
+    }
+}
+
+template void RitaBoard::archive(StateWriter&, uint64_t);
+template void RitaBoard::archive(StateReader&, uint64_t);
+
+template <typename A> void RitaBoard::archiveEmptyStick(A& a) {
+    a.Do32(memoryStickControl).Do16(memoryStickCommand).Do16(memoryStickOffset)
+        .DoBool(memoryStickDone).DoBool(memoryStickError);
+    a.Require(memoryStickOffset <= (memoryStickCommand & 0x3ff), "Rita Memory Stick cursor");
+}
+template void RitaBoard::archiveEmptyStick(StateWriter&);
+template void RitaBoard::archiveEmptyStick(StateReader&);
+
+template <typename A> void RitaBoard::archiveAudio(A& a, uint64_t machineClock) {
+    a.Do64(nextDac).Do32(dacResamplePhase);
+    for (auto& output : dacOutput) {
+        a.Do8(output.head).Do8(output.count).DoBool(output.played);
+        for (auto& sample : output.fifo) a.Do16(sample);
+        a.Require(output.head < dacFifoSamples && output.count <= dacFifoSamples, "Rita DAC FIFO");
+    }
+    a.Require((!nextDac || (nextDac > machineClock && nextDac - machineClock <= 9750)) &&
+                  dacResamplePhase < 32'000 && (!nextDac || dacRate()), "Rita DAC clock");
+    if constexpr (A::loading) {
+        // Older P800 sessions could save armed prefill descriptors without a deadline.
+        if (a.ok() && !nextDac) {
+            for (unsigned output = 0; output < dacOutput.size(); ++output)
+                if (dacPrefill(output) && audioDmaReady(output)) {
+                    scheduleDac();
+                    break;
+                }
+        }
+    }
+}
+template void RitaBoard::archiveAudio(StateWriter&, uint64_t);
+template void RitaBoard::archiveAudio(StateReader&, uint64_t);
+
+template <typename A> void RitaBoard::archiveCamera(A& a) {
+    a.DoBuffer32(cameraPort.data(), cameraPort.size())
+        .DoBuffer(cameraSensor.data(), cameraSensor.size())
+        .Do32(cameraControl).Do8(cameraI2cRegister);
+}
+template void RitaBoard::archiveCamera(StateWriter&);
+template void RitaBoard::archiveCamera(StateReader&);
+
+bool RitaBoard::map(ArmMem* mem, uint32_t dramBytes) {
+    if (dramBytes != 16u << 20 && dramBytes != 32u << 20) return false;
+    const uint32_t dramEnd = 0xd0000000 + dramBytes;
+    // The P910 board configuration has 32 MiB SDRAM.
+    p910Model = dramBytes == (32u << 20);
+    if (nor.size() != (driveNor ? p900Image::p800CoreNorBytes : p900Image::norBytes)) return false;
+    const auto norBytes = static_cast<uint32_t>(nor.size());
+    flash = romInit(mem, flashBase, nor.data(), norBytes);
+    if (!flash) return false;
+    romSetReadHook(flash, flashBase, flashBase + norBytes, readNor, this);
+    romSetWriteHook(flash, writeNor, this);
+    // Keep all holes observable. The callback stops the probe on the first unknown access.
+    return memRegionAdd(mem, 0, 0x68000000, access, this) &&
+           memRegionAdd(mem, 0x68010000, flashBase - 0x68010000, access, this) &&
+           memRegionAdd(mem, flashBase + norBytes, 0xd0000000 - flashBase - norBytes, access, this) &&
+           memRegionAdd(mem, dramEnd, UINT32_MAX - dramEnd, access, this);
+}
+
+void RitaBoard::advance(uint64_t now) {
+    clocks = now;
+    if (nextDriveNor && now >= nextDriveNor) {
+        nextDriveNor = 0;
+        driveNor->setBusy(false);
+        intc.set(driveNorReadyIrq, true);
+    }
+    if (nextI2c && now >= nextI2c) {
+        nextI2c = 0;
+        i2cRegs[1] |= i2cResult;
+        intc.set(i2cIrq, (i2cRegs[1] & i2cRegs[2] & i2cInterrupts) != 0);
+    }
+    if (nextDisplay && now >= nextDisplay) finishDisplayTransfer();
+    if (nextMemoryStickDma && now >= nextMemoryStickDma) finishMemoryStickDma();
+    while (nextDac && now >= nextDac) playDacSample();
+    if (nextDisplayScan && now >= nextDisplayScan) {
+        nextDisplayScan += displayScanClocks;
+        bool dirty = false;
+        for (unsigned index = 8; index < displayFifo.size(); ++index) {
+            sampleDirty(index);
+            dirty |= displayFifo[index] != 0;
+        }
+        if (!nextDisplay && dirty) intc.set(11, true);
+    }
+    if (nextTouch && now >= nextTouch) {
+        nextTouch = 0;
+        intc.set(23, true);
+    }
+    if (jogNext && now >= jogNext) {
+        jogNext = 0;
+        jogPhase = !jogPhase;
+        intc.set(42, true);
+    }
+    timer.advance(now, intc);
+    if (now >= nextUartEvent || uartIrqsCleared) {
+        for (unsigned i = 0; i < uart.size(); ++i) {
+            if (i == bluetoothUart && bluetoothClockPaused()) uart[i].pauseClock(now);
+            else uart[i].advance(now);
+            intc.set(5 + i, uart[i].irq());
+        }
+        uartIrqsCleared = false;
+        fillInfraredInput();
+        scheduleUarts();
+    } else {
+        // No UART edge is due. Keep register accesses at the board's current clock.
+        for (unsigned i = 0; i < uart.size(); ++i) {
+            if (i == bluetoothUart && bluetoothClockPaused()) uart[i].pauseClock(now);
+            else uart[i].stampClock(now);
+        }
+    }
+    if (nextBluetoothPoll && now >= nextBluetoothPoll) pollBluetooth();
+    const auto reply = baseband.advance(now);
+    if (reply.size) {
+        for (unsigned i = 0; i < reply.size; ++i) uart[oseUart].receive(reply.data[i]);
+        scheduleUarts();
+    }
+}
+
+bool RitaBoard::access(void* context, uint32_t pa, uint_fast8_t size, bool write, void* data) {
+    auto& board = *static_cast<RitaBoard*>(context);
+    if (board.activeRun) board.activeRun->stopAfter = true;
+    if (board.mmio(pa, size, write, data)) return true;
+    if (!board.firstFault.size) board.firstFault = {pa, size, write};
+    return false;
+}
+
+void RitaBoard::readNor(void* context, uint32_t pa, uint_fast8_t size, uint8_t* data) {
+    auto& board = *static_cast<RitaBoard*>(context);
+    if (board.nor.access(pa - flashBase, size, false, data)) return;
+    if (board.activeRun) board.activeRun->stopAfter = true;
+    std::memset(data, 0xff, size);
+    if (!board.firstFault.size) board.firstFault = {pa, size, false};
+}
+
+bool RitaBoard::writeNor(void* context, uint32_t pa, uint_fast8_t size, const void* data) {
+    uint16_t value = 0;
+    if (size == sizeof(value)) std::memcpy(&value, data, sizeof(value));
+    return access(context, pa, size, true, &value);
+}
+
+bool RitaBoard::mmio(uint32_t pa, unsigned size, bool write, void* data) {
+    if (traceLcd &&
+        ((pa >= 0x580005fc && pa < 0x58000760 && (write || pa < 0x58000720)) || (pa > 0x70000000 && pa < 0x70000200) ||
+         (write && pa >= 0x50000200 && pa < 0x50000314) ||
+         pa == 0x18000000 || pa == 0x18200000 || pa == 0x20000000 || (pa >= 0x28000040 && pa < 0x28000048))) {
+        uint32_t value = 0;
+        if (write && size <= 4) std::memcpy(&value, data, size);
+        std::fprintf(stderr, "LCD %llu %c%u %08x %08x\n", (unsigned long long)accessClock(),
+                     write ? 'W' : 'R', size, pa, value);
+    }
+    if (pa >= docBase && pa - docBase < docSelectBytes) {
+        if (doc) return H4350Doc::Controller::Access(doc.get(), pa - docBase, size, write, data);
+        if (driveNor) {
+            P900Flash::Event event;
+            if (!driveNor->access(pa - docBase, size, write, data, &event)) return false;
+            if (event == P900Flash::Event::finishedWrite) {
+                driveNor->setBusy(true);
+                intc.set(driveNorReadyIrq, false);
+                nextDriveNor = accessClock() + driveNorOperationClocks;
+            } else if (event == P900Flash::Event::clearedStatus) {
+                if (nextDriveNor) driveNor->setBusy(true);
+                intc.set(driveNorReadyIrq, false);
+            }
+            return true;
+        }
+    }
+    if (pa < nor.size()) return nor.access(pa, size, write, data);
+    if (pa >= flashBase && pa - flashBase < nor.size())
+        return nor.access(pa - flashBase, size, write, data);
+    if (pa >= 0x50000000 && pa < 0x50001000) {
+        const uint32_t offset = pa - 0x50000000;
+        if (offset < clockRegs.size() * 4) {
+            auto& reg = clockRegs[offset / 4];
+            const uint32_t old = reg;
+            if (!registerAccess(reg, offset, size, write, data, offset < 4 ? 4 : 0, offset < 4 ? 4 : 0))
+                return false;
+            if (write && offset / 4 == 12 && old != reg) {
+                nextDac = 0;
+                dacResamplePhase = 0;
+                scheduleDac();
+            }
+            if (write && offset / 4 == 4 && ((old ^ reg) & infraredClock)) {
+                infraredModeChanged();
+                scheduleUarts();
+            }
+            if (write && offset / 4 == 4 && ((old ^ reg) & bluetoothClock) && bluetoothAttached())
+                bluetoothModeChanged();
+            return true;
+        }
+        if (offset >= 0x700 && offset < 0x714)
+            return registerAccess(clockScratch[(offset - 0x700) / 4], offset, size, write, data,
+                                  offset >= 0x710 ? 0x400 : 0,
+                                  offset >= 0x710 && (timer.read(8, clocks) & 1) ? 0x400 : 0);
+        if (offset >= 0x800 && offset < 0x834)
+            return inputAccess(touchRegs, offset - 0x800, size, write, data, touchResult, 23);
+        if (offset >= 0x900 && offset < 0x934)
+            return inputAccess(keypadRegs, offset - 0x900, size, write, data, keypadResult, 26);
+        if (offset >= 0x100 && offset < 0x10c) {
+            const uint32_t inputMask = (1u << 18) | 5u |
+                                       (connectorAttached() ? connectorCtsPin | connectorDsrPin : 0);
+            uint32_t inputs = ((flip == Flip::closed) ? (1u << 18) : 0) |
+                                    (jogPressed ? 0 : 4u) | uint32_t(jogPhase);
+            // Euart1 reads the connector's CTS and DSR as active-low GPIO inputs.
+            if (connectorAttached() && !(connectorInputs & hostUartCts)) inputs |= connectorCtsPin;
+            if (connectorAttached() && !(connectorInputs & hostUartDsr)) inputs |= connectorDsrPin;
+            auto& reg = portRegs[(offset - 0x100) / 4];
+            const uint32_t old = reg;
+            if (!registerAccess(reg, offset, size, write, data,
+                                offset < 0x104 ? inputMask : 0, offset < 0x104 ? inputs : 0))
+                return false;
+            if (write && offset / 4 == 0x104 / 4 && ((old ^ reg) & bluetoothPower) && bluetoothAttached())
+                bluetoothModeChanged(true);
+            return true;
+        }
+        // The P800 video driver writes its display power latch as a halfword.
+        if (driveNor && offset == 0x600 && size == 2)
+            return registerAccess(p800DisplayPower, pa, size, write, data);
+        // The PWM driver writes the tone control here. Audio output is not connected yet.
+        if (offset == 0x604 && write && size == 4) return true;
+        if ((size == 1 || size == 2 || size == 4) && (offset & 3) + size <= 4) {
+            const uint32_t aligned = offset & ~3u;
+            const unsigned shift = (offset & 3) * 8;
+            const uint32_t mask = (0xffffffffu >> (32 - size * 8)) << shift;
+            uint32_t value = 0;
+            if (write) {
+                std::memcpy(&value, data, size);
+                value <<= shift;
+            }
+            if ((aligned >= 0x200 && aligned <= 0x214) ||
+                (aligned >= 0x300 && aligned <= 0x314)) {
+                const unsigned index = aligned - 0x200;
+                if (write) {
+                    const uint32_t previous = intc.read(index);
+                    const uint32_t next = value | (previous & ~mask);
+                    intc.write(index, next);
+                    if (index == 4 && (next & 0x7e0)) uartIrqsCleared = true;
+                    // Exyin switches the flip input to the opposite level after each transition.
+                    if (index == 0x10c)
+                        intc.set(43, (flip == Flip::closed) == bool(next & (1u << (43 - 32))));
+                    // The stock FIFO handler masks the interrupt to consume its notification.
+                    if (index == 0 && ((previous & ~next) & (1u << 11))) intc.set(11, false);
+                } else value = intc.read(index);
+            } else if ((aligned >= 0x400 && aligned <= 0x420) ||
+                       (aligned == 0x500 || aligned == 0x504 || aligned == 0x514 ||
+                        aligned == 0x518 || aligned == 0x53c)) {
+                const unsigned index = aligned - 0x400;
+                if (write) timer.write(index, value, mask, intc);
+                else value = timer.read(index, clocks);
+            } else {
+                return false;
+            }
+            if (!write) {
+                value >>= shift;
+                std::memcpy(data, &value, size);
+            }
+            return true;
+        }
+        return false;
+    }
+    if (pa >= dacBase && pa < dacBase + 0x48)
+        return dacAccess(pa - dacBase, size, write, data);
+    if (pa >= 0x70000000 && pa < 0x70000200)
+        return displayDmaAccess(pa - 0x70000000, size, write, data);
+    if (pa >= 0x78000000 && pa < 0x78000034)
+        return registerAccess(dramRegs[(pa - 0x78000000) / 4], pa, size, write, data);
+    if (pa >= 0x80000000 && pa < 0x80000020)
+        return registerAccess(staticRegs[(pa - 0x80000000) / 4], pa, size, write, data);
+    if (pa >= 0x58000900 && pa < 0x58000904)
+        return registerAccess(audioRoute, pa, size, write, data);
+    if (pa >= 0x58000800 && pa < 0x58000814)
+        return i2cAccess(pa - 0x58000800, size, write, data);
+    if (pa >= 0x58000000 && pa < 0x580000c0) {
+        const uint32_t offset = pa - 0x58000000;
+        if (size != 1 || (offset & 3)) return false;
+        const unsigned index = offset >> 5;
+        const unsigned reg = (offset >> 2) & 7;
+        auto& byte = *static_cast<uint8_t*>(data);
+        if (write) {
+            if (traceUart && reg) std::fprintf(stderr, "UART%u W%u %02x\n", index + 1, reg, unsigned(byte));
+            auto& port = uart[index];
+            if (index == infraredUart && infraredAttached() && reg == 4 &&
+                (byte & 0x10) && !port.internalLoopback())
+                port.discardExternalInput();
+            if (index == bluetoothUart && bluetoothAttached() && reg == 4 &&
+                (byte & 0x10) && !port.internalLoopback()) {
+                port.discardExternalInput();
+                while (bluetooth.FrameInProgress()) bluetooth.Read();
+                bluetoothPacket.clear();
+                bluetoothExpected = 0;
+            }
+            port.write(reg, byte);
+            if (index == infraredUart && reg <= 4) infraredModeChanged();
+        } else byte = uart[index].read(reg);
+        intc.set(5 + index, uart[index].irq());
+        scheduleUarts();
+        return true;
+    }
+    if (pa >= 0x580000cc && pa < 0x580000d4) {
+        auto& reg = uartPower[(pa - 0x580000cc) / 4];
+        const uint32_t old = reg;
+        if (!registerAccess(reg, pa, size, write, data)) return false;
+        if (write && pa < 0x580000d0 && ((old ^ reg) & infraredEnable)) {
+            infraredModeChanged();
+            scheduleUarts();
+        }
+        return true;
+    }
+    if (pa >= cameraPortBase && pa - cameraPortBase < cameraPort.size() * 4)
+        return registerAccess(cameraPort[(pa - cameraPortBase) / 4], pa, size, write, data);
+    if (pa >= 0x5800047c && pa < 0x58000480)
+        return registerAccess(cameraControl, pa, size, write, data);
+    if (pa >= 0x580005fc && pa < 0x58000620)
+        return registerAccess(displayTiming[(pa - 0x580005fc) / 4], pa, size, write, data);
+    if (pa >= 0x58000700 && pa < 0x58000760)
+        return displayAccess(pa - 0x58000700, size, write, data);
+    if (pa >= 0x10000300 && pa < 0x1000032c)
+        return memoryStickAccess(pa - 0x10000300, size, write, data);
+    if (pa >= 0x10000100 && pa < 0x10000184)
+        return registerAccess(extRegs[(pa - 0x10000000) / 4], pa, size, write, data);
+    if (pa >= 0x180000e0 && pa < 0x18000100)
+        return registerAccess(panelRegs[(pa - 0x180000e0) / 4], pa, size, write, data);
+    if (pa == 0x18000000 && size == 1 && write) {
+        panelCommand = *static_cast<uint8_t*>(data);
+        return true;
+    }
+    if (pa == panelData && size == 1) {
+        auto& byte = *static_cast<uint8_t*>(data);
+        // The high bits of the bootstrap's status read identify the panel.
+        if (!write) byte = panelCommand == 0x28 ? 0 : panelValues[panelCommand];
+        else {
+            panelValues[panelCommand] = byte;
+            if (panelCommand == 0) {
+                // The stock driver enables pixels with bit 6 of panel register 0.
+                if ((byte & 0x40) && !nextDisplayScan) nextDisplayScan = accessClock() + displayScanClocks;
+                else if (!(byte & 0x40)) nextDisplayScan = 0;
+            }
+        }
+        return true;
+    }
+    if (pa == 0x20000000 && write) return size <= 4;
+    if (pa >= 0x30000000 && pa < 0x3000000c)
+        return registerAccess(panelControl[(pa - 0x30000000) / 4], pa, size, write, data);
+    return false;
+}
+
+
+bool RitaBoard::i2cAccess(uint32_t offset, unsigned size, bool write, void* data) {
+    const unsigned index = offset / 4;
+    auto& reg = i2cRegs[index];
+    if (!write || index >= 3) return registerAccess(reg, offset, size, write, data);
+    uint32_t value = 0;
+    if (!registerAccess(value, offset, size, true, data)) return false;
+    if (index == 0) {
+        if ((offset & 3) || size < 2 || nextI2c) return true;
+        if (value & i2cStart) {
+            i2cBytes = 1;
+            i2cAddress = uint8_t(value);
+        } else if (i2cBytes && i2cBytes < 4) {
+            if (i2cBytes == 1 && i2cAddress == cameraSensorWrite) cameraI2cRegister = uint8_t(value);
+            ++i2cBytes;
+        }
+        if (value & i2cStop) {
+            i2cResult = i2cNack;
+            if (i2cBytes == 3 && i2cAddress == audioCodecWrite) i2cResult = i2cDone;
+            if (i2cBytes == 3 && i2cAddress == cameraSensorWrite && (clockRegs[4] & cameraClock) &&
+                cameraI2cRegister < cameraSensor.size()) {
+                cameraSensor[cameraI2cRegister] = uint8_t(value);
+                i2cResult = i2cDone;
+            }
+            i2cBytes = 0;
+            nextI2c = accessClock() + i2cTransferClocks;
+        }
+        return true;
+    }
+    // Status is write-one-to-clear. Control bits 0 and 2 enable the corresponding IRQ.
+    if (index == 1) reg &= ~value;
+    else registerAccess(reg, offset, size, true, data);
+    intc.set(i2cIrq, (i2cRegs[1] & i2cRegs[2] & i2cInterrupts) != 0);
+    return true;
+}
+
+bool RitaBoard::attachMemoryStick(std::vector<uint8_t> image, bool writeProtected) {
+    auto card = std::make_unique<MemoryStickCard>();
+    if (card->media.Attach(std::move(image), writeProtected) != MemoryStickMedia::Result::ok) return false;
+    card->Reset();
+    memoryStick = std::move(card);
+    memoryStickCommand = memoryStickOffset = 0;
+    memoryStickDone = memoryStickError = false;
+    nextMemoryStickDma = 0;
+    if (p910Model) intc.set(p910MemoryStickIrq, false);
+    if (clocks) intc.set(memoryStickSenseIrq, true);
+    return true;
+}
+
+void RitaBoard::detachMemoryStick() {
+    if (!memoryStick) return;
+    memoryStick.reset();
+    memoryStickCommand = memoryStickOffset = 0;
+    memoryStickDone = memoryStickError = false;
+    nextMemoryStickDma = 0;
+    if (p910Model) intc.set(p910MemoryStickIrq, false);
+    intc.set(memoryStickSenseIrq, true);
+}
+
+bool RitaBoard::exportMemoryStick(std::vector<uint8_t>& image, bool& writeProtected) const {
+    if (!memoryStick || memoryStick->media.CopyImage(image) != MemoryStickMedia::Result::ok) return false;
+    writeProtected = memoryStick->media.WriteProtected();
+    return true;
+}
+
+bool RitaBoard::memoryStickAccess(uint32_t offset, unsigned size, bool write, void* data) {
+    if (traceMemoryStick && write && size <= 4) {
+        uint32_t value = 0;
+        std::memcpy(&value, data, size);
+        std::fprintf(stderr, "MS %llu W +%02x/%u %08x\n",
+                     static_cast<unsigned long long>(accessClock()), offset, size, value);
+    }
+    const unsigned length = memoryStickCommand & 0x3ff;
+    const uint8_t tpc = memoryStickCommand >> 12;
+    const bool fromCard = (tpc & 8) == 0;
+    // The P910 polls this bit before each host-to-card write as well as reads.
+    const bool fifoReady = memoryStick && (fromCard || p910Model) && !memoryStickError &&
+                           memoryStickOffset < length;
+    if (offset >= 4 && offset < 8) {
+        const uint32_t readOnly = memoryStick ? 0x4180 : 0x80;
+        if (!registerAccess(memoryStickConfig, offset, size, write, data, readOnly, fifoReady ? 0x4000 : 0))
+            return false;
+        uint32_t value = 0;
+        if (write && offset == 4) std::memcpy(&value, data, size);
+        if (memoryStick && write && !memoryStickDmaEnabled())
+            nextMemoryStickDma = 0;
+        if (p910Model && write && (!(memoryStickConfig & memoryStickIrqEnable) || (value & 0x80)))
+            intc.set(p910MemoryStickIrq, false);
+        if (value & 0x80) {
+            memoryStickCommand = memoryStickOffset = 0;
+            memoryStickDone = memoryStickError = false;
+            nextMemoryStickDma = 0;
+        }
+        return true;
+    }
+    if (offset >= 0x0c && offset < 0x10) {
+        if (!memoryStick && !memoryStickDone)
+            return registerAccess(memoryStickStatus, offset, size, write, data, 0x400);
+        constexpr uint32_t statusMask = 0xc700;
+        uint32_t status = (memoryStick ? 0x400 : 0) | (memoryStickDone ? 0x8000 : 0) |
+                          (memoryStick && memoryStick->Interrupt() ? 0x4000 : 0);
+        if (memoryStickError) status |= fromCard ? 0x200 : 0x100;
+        if (!registerAccess(memoryStickStatus, offset, size, write, data, statusMask, status))
+            return false;
+        // MEDMS reads the completion byte to acknowledge the controller interrupt.
+        const unsigned byte = offset & 3;
+        if (p910Model && !write && byte <= 1 && byte + size > 1)
+            intc.set(p910MemoryStickIrq, false);
+        return true;
+    }
+    if (offset >= 0x10 && offset < 0x14)
+        return registerAccess(memoryStickControl, offset, size, write, data);
+    if (offset == 0 && size == 2) {
+        if (!write) {
+            std::memcpy(data, &memoryStickCommand, size);
+            return true;
+        }
+        std::memcpy(&memoryStickCommand, data, size);
+        memoryStickOffset = 0;
+        const unsigned count = memoryStickCommand & 0x3ff;
+        const uint8_t command = memoryStickCommand >> 12;
+        memoryStickDone = false;
+        if (p910Model) intc.set(p910MemoryStickIrq, false);
+        memoryStickError = !memoryStick || !count || ((command & 8) == 0 &&
+            !memoryStick->TpcRead(command, memoryStickBuffer.data(), count));
+        memoryStickDone = memoryStickError;
+        nextMemoryStickDma = 0;
+        startMemoryStickDma();
+        return true;
+    }
+    if ((offset != 8 && offset != 0x28) || (size != 1 && size != 2)) return false;
+    if (!memoryStick) {
+        if (!write) std::memset(data, 0xff, size);
+        return true;
+    }
+    uint16_t value = 0;
+    if (write) std::memcpy(&value, data, size);
+    if (write == fromCard || memoryStickOffset >= length || memoryStickError) {
+        memoryStickDone = memoryStickError = true;
+    } else {
+        const unsigned bytes = std::min(size, length - memoryStickOffset);
+        for (unsigned i = 0; i < bytes; ++i) {
+            auto& byte = memoryStickBuffer[memoryStickOffset++];
+            if (write) byte = value >> (8 * i);
+            else value |= uint16_t(byte) << (8 * i);
+        }
+        if (memoryStickOffset == length) {
+            if (write) memoryStickError = !memoryStick->TpcWrite(tpc, memoryStickBuffer.data(), length);
+            else memoryStick->FinishRead(tpc);
+            finishMemoryStickTransfer();
+            if (traceMemoryStick)
+                std::fprintf(stderr, "MS TPC %x size %u int %02x ok %u\n", unsigned(tpc), length,
+                             unsigned(memoryStick->Interrupt()), unsigned(!memoryStickError));
+        }
+    }
+    if (!write) std::memcpy(data, &value, size);
+    return true;
+}
+
+bool RitaBoard::dacAccess(uint32_t offset, unsigned size, bool write, void* data) {
+    if (offset == 0 || offset == 0x20) {
+        if (!write || (size != 2 && size != 4)) return false;
+        auto& output = dacOutput[offset / 0x20];
+        uint32_t pcm = 0;
+        std::memcpy(&pcm, data, size);
+        for (unsigned sample = 0; sample < size / 2 && output.count < dacFifoSamples; ++sample) {
+            output.fifo[(output.head + output.count++) % dacFifoSamples] = uint16_t(pcm >> (16 * sample));
+        }
+        scheduleDac();
+        return true;
+    }
+    if (offset >= 0x40 && offset < 0x44) {
+        if (!registerAccess(dacControl[0], offset, size, write, data)) return false;
+        if (write) scheduleDac();
+        return true;
+    }
+    if (offset < 0x44 || offset >= 0x48) return false;
+    if (!write) return registerAccess(dacControl[1], offset, size, false, data);
+    uint32_t clear = 0;
+    if (!registerAccess(clear, offset, size, true, data)) return false;
+    dacControl[1] &= ~(clear & dacStatusMask);
+    intc.set(dacIrq, dacControl[1] & dacStatusMask);
+    return true;
+}
+
+bool RitaBoard::dacPrefill(unsigned output) const {
+    if (!driveNor || dacControl[0] != 0x47) return false;
+    const uint32_t* regs = &dmaRegs[dacChannel(output) * 8];
+    // R1C02 primes both lanes before setting the output enable bits.
+    return regs[4] == (output == 0 ? 0xc901 : 0xc8c1) &&
+           (regs[3] & ~dmaLengthMask) == 0x8729a000 && (regs[3] & dmaLengthMask) <= 0x20;
+}
+
+bool RitaBoard::audioDmaReady(unsigned output) const {
+    const uint32_t* regs = &dmaRegs[dacChannel(output) * 8];
+    const uint32_t words = regs[3] & dmaLengthMask;
+    return frameRam && dacRate() && ((dacControl[0] & dacEnable(output)) || dacPrefill(output)) &&
+           (dmaControl & 1) && (regs[4] & 1) && words &&
+           (regs[3] & 0x1c0000) == 0x80000 && regs[1] == dacPort(output) &&
+           (regs[0] & 3) == 0 && ramResolveAddress(frameRam, regs[0], words * 4);
+}
+
+bool RitaBoard::fillDacFifo(unsigned output) {
+    if (!audioDmaReady(output)) return false;
+    uint32_t* regs = &dmaRegs[dacChannel(output) * 8];
+    const void* bytes = ramResolveAddress(frameRam, regs[0], 4);
+    uint32_t pcm;
+    std::memcpy(&pcm, bytes, sizeof(pcm));
+    auto& fifo = dacOutput[output];
+    fifo.fifo[fifo.head] = uint16_t(pcm);
+    fifo.fifo[(fifo.head + 1) % dacFifoSamples] = uint16_t(pcm >> 16);
+    fifo.count = 2;
+    regs[0] += sizeof(pcm);
+    if (!(--regs[3] & dmaLengthMask)) {
+        dmaGlobal[1] |= 1u << dacChannel(output);
+        intc.set(0, true);
+    }
+    return true;
+}
+
+uint32_t RitaBoard::dacRate() const {
+    // Esdrv programs these two dividers after resampling its input to 16 or 32 kHz.
+    switch (clockRegs[12]) {
+        case 0x1000d: return 32'000;
+        case 0x1001a: return 16'000;
+        default: return 0;
+    }
+}
+
+void RitaBoard::scheduleDac() {
+    const uint32_t rate = dacRate();
+    bool pending = false;
+    for (unsigned output = 0; output < dacOutput.size(); ++output) {
+        auto& fifo = dacOutput[output];
+        const bool enabled = (dacControl[0] & dacEnable(output)) != 0;
+        if (!enabled) fifo.played = false;
+        if (enabled || dacPrefill(output))
+            pending |= fifo.count || fifo.played || audioDmaReady(output);
+    }
+    if (!pending || !rate) {
+        nextDac = 0;
+        dacResamplePhase = 0;
+    } else if (!nextDac) {
+        nextDac = accessClock() + 156'000'000 / rate;
+    }
+}
+
+void RitaBoard::playDacSample() {
+    const uint32_t rate = dacRate();
+    uint32_t stereo = 0;
+    bool played = false;
+    for (unsigned output = 0; output < dacOutput.size(); ++output) {
+        auto& fifo = dacOutput[output];
+        const bool enabled = (dacControl[0] & dacEnable(output)) != 0;
+        if (!enabled && !dacPrefill(output)) continue;
+        if (fifo.count || fillDacFifo(output)) {
+            if (enabled) {
+                stereo |= uint32_t(fifo.fifo[fifo.head]) << (16 * output);
+                fifo.played = played = true;
+            }
+            fifo.head = (fifo.head + 1) % dacFifoSamples;
+            --fifo.count;
+        } else if (fifo.played) {
+            dacControl[1] |= dacUnderrun(output);
+            intc.set(dacIrq, true);
+            fifo.played = false;
+        }
+    }
+    if (played) {
+        // The host queue takes 44,100-Hz stereo frames. Hold each guest sample for its frame.
+        dacResamplePhase += rate == 32'000 ? 44'100 : 88'200;
+        while (dacResamplePhase >= 32'000) {
+            if (audioQueue) audioQueuePush(audioQueue, stereo);
+            dacResamplePhase -= 32'000;
+        }
+    }
+    nextDac += 156'000'000 / rate;
+    scheduleDac();
+}
+
+bool RitaBoard::displayDmaAccess(uint32_t offset, unsigned size, bool write, void* data) {
+    if (traceMemoryStick && memoryStick && write && size <= 4) {
+        uint32_t value = 0;
+        std::memcpy(&value, data, size);
+        std::fprintf(stderr, "MS %llu DMA +%03x/%u %08x\n",
+                     static_cast<unsigned long long>(accessClock()), offset, size, value);
+    }
+    if (offset >= 0x100 && offset < 0x200) {
+        const unsigned index = (offset - 0x100) / 4;
+        // The display channel's busy bit belongs to the engine.
+        const unsigned channel = index / 8;
+        const bool control = index % 8 == 4;
+        const bool audio = channel == dacChannel(0) || channel == dacChannel(1);
+        const uint32_t busyMask = control && (channel == lcdDma || channel == memoryStickDma || audio) ? 0x20000 : 0;
+        const bool busy = (channel == lcdDma && nextDisplay) ||
+            (channel == memoryStickDma && nextMemoryStickDma) || (audio && audioDmaReady(4 - channel));
+        if (!registerAccess(dmaRegs[index], offset, size, write, data, busyMask,
+                            busy ? busyMask : 0)) return false;
+        if (write && index == lcdDmaReg + 4) startDisplayTransfer();
+        if (write && channel == memoryStickDma) {
+            if (control) startMemoryStickDma();
+            else if (index % 8 < 4) nextMemoryStickDma = 0;
+        }
+        if (write && audio) scheduleDac();
+        return true;
+    }
+    if (offset == 0x30) {
+        if (!registerAccess(dmaControl, offset, size, write, data)) return false;
+        if (write) {
+            scheduleDac();
+            if (!(dmaControl & 1)) nextMemoryStickDma = 0;
+        }
+        return true;
+    }
+    if (offset == 0x1c && !write) {
+        uint32_t busy = nextDisplay ? lcdDmaBit : 0;
+        if (nextMemoryStickDma) busy |= 1u << memoryStickDma;
+        for (unsigned output = 0; output < dacOutput.size(); ++output) {
+            if (audioDmaReady(output)) busy |= 1u << dacChannel(output);
+        }
+        return registerAccess(busy, offset, size, false, data);
+    }
+    if (offset > 0x18 || size != 4 || (offset & 3)) return false;
+    if (write) {
+        uint32_t bits;
+        std::memcpy(&bits, data, sizeof(bits));
+        if (offset == 8) dmaGlobal[1] &= ~bits;
+        else if (offset == 0x10) dmaGlobal[3] &= ~bits;
+        else return false;
+        intc.set(0, (dmaGlobal[1] | dmaGlobal[3]) != 0);
+        return true;
+    }
+    uint32_t value = offset == 0 ? dmaGlobal[1] | dmaGlobal[3] : dmaGlobal[offset / 4];
+    std::memcpy(data, &value, sizeof(value));
+    return true;
+}
+
+bool RitaBoard::memoryStickDmaEnabled() const {
+    // P910 MEDMS issues its read DMA with slot config 0x25.
+    return (memoryStickConfig & 0x10) ||
+           (p910Model && memoryStickCommand == 0x2200 && memoryStickConfig == 0x25);
+}
+
+void RitaBoard::startMemoryStickDma() {
+    const auto* const regs = dmaRegs.data() + memoryStickDmaReg;
+    constexpr unsigned readBeats = memoryStickPageBytes / 2;
+    constexpr unsigned writeBeats = memoryStickPageBytes / 4;
+    // MEDMS uses halfwords from the FIFO and words to the FIFO.
+    const bool read = regs[4] == 0xd011 && memoryStickCommand == 0x2200 &&
+        regs[0] == memoryStickFifo && regs[3] == (0x8b448000 | readBeats);
+    const bool write = regs[4] == 0xca01 && memoryStickCommand == 0xd200 &&
+        regs[1] == memoryStickFifo && regs[3] == (0x87281000 | writeBeats);
+    if (!read && !write) {
+        nextMemoryStickDma = 0;
+        return;
+    }
+    const uint32_t address = regs[read ? 1 : 0];
+    if (nextMemoryStickDma || !memoryStick || !(dmaControl & 1) || !memoryStickDmaEnabled() ||
+        memoryStickDone || memoryStickOffset || !frameRam || (address & (read ? 1 : 3)) ||
+        !ramResolveAddress(frameRam, address, memoryStickPageBytes))
+        return;
+    memoryStickDmaAddress = address;
+    // One clock per DMA beat until we can measure the physical controller.
+    nextMemoryStickDma = accessClock() + (read ? readBeats : writeBeats);
+}
+
+void RitaBoard::finishMemoryStickTransfer() {
+    memoryStickDone = true;
+    if (p910Model && (memoryStickConfig & memoryStickIrqEnable)) intc.set(p910MemoryStickIrq, true);
+}
+
+void RitaBoard::finishMemoryStickDma() {
+    nextMemoryStickDma = 0;
+    if (memoryStickOffset || memoryStickDone) return;
+    const bool read = memoryStickCommand == 0x2200;
+    if (read) {
+        for (unsigned offset = 0; offset < memoryStickPageBytes; offset += 2) {
+            uint16_t word = memoryStickBuffer[offset] | (uint16_t(memoryStickBuffer[offset + 1]) << 8);
+            ramAccessF<2, true>(frameRam, memoryStickDmaAddress + offset, &word);
+        }
+        memoryStick->FinishRead(2);
+    } else {
+        for (unsigned offset = 0; offset < memoryStickPageBytes; offset += 4) {
+            uint32_t word = 0;
+            ramAccessF<4, false>(frameRam, memoryStickDmaAddress + offset, &word);
+            for (unsigned byte = 0; byte < 4; ++byte)
+                memoryStickBuffer[offset + byte] = word >> (8 * byte);
+        }
+        memoryStickError = !memoryStick->TpcWrite(0xd, memoryStickBuffer.data(), memoryStickPageBytes);
+    }
+    memoryStickOffset = memoryStickPageBytes;
+    finishMemoryStickTransfer();
+    auto* const regs = dmaRegs.data() + memoryStickDmaReg;
+    regs[read ? 1 : 0] = memoryStickDmaAddress + memoryStickPageBytes;
+    regs[3] &= ~dmaLengthMask;
+    dmaGlobal[1] |= 1u << memoryStickDma;
+    intc.set(0, true);
+    if (traceMemoryStick)
+        std::fprintf(stderr, "MS DMA %s %u bytes at %llu\n", read ? "read" : "write", memoryStickPageBytes,
+                     static_cast<unsigned long long>(clocks));
+}
+
+void RitaBoard::startDisplayTransfer() {
+    if (nextDisplay || !(dmaControl & 1) || !(dmaRegs[lcdDmaReg + 4] & 1) ||
+        !(displayFifo[4] & 1) || dmaRegs[lcdDmaReg + 1] != panelData ||
+        panelCommand != 0x0b || !displayFifo[2]) return;
+
+    const uint32_t start = displayFifo[5];
+    const uint32_t end = displayFifo[6];
+    const uint32_t source = dmaRegs[lcdDmaReg];
+    const uint32_t words = displayFifo[2];
+    if (!frameRam || source < start || source >= end || words > (end - source) / 4 ||
+        source - start >= displayBytes || words > (displayBytes - (source - start)) / 4 ||
+        !ramResolveAddress(frameRam, source, words * 4)) return;
+
+    displaySource = source;
+    displayOffset = source - start;
+    displayTransferBytes = words * 4;
+    // One clock per word is provisional until we can measure the physical controller.
+    nextDisplay = accessClock() + words;
+}
+
+std::array<uint8_t, 3> RitaBoard::panelPixelRgb(uint16_t pixel) const {
+    if (driveNor)
+        return {uint8_t(((pixel >> 8) & 15) * 17), uint8_t(((pixel >> 4) & 15) * 17),
+                uint8_t((pixel & 15) * 17)};
+    return {uint8_t((pixel >> 11) * 255 / 31), uint8_t(((pixel >> 5) & 63) * 255 / 63),
+            uint8_t((pixel & 31) * 255 / 31)};
+}
+
+void RitaBoard::finishDisplayTransfer() {
+    const void* bytes = ramResolveAddress(frameRam, displaySource, displayTransferBytes);
+    if (bytes) std::memcpy(frame.data() + displayOffset, bytes, displayTransferBytes);
+    nextDisplay = 0;
+    displayFifo[4] &= ~1u;
+    dmaGlobal[1] |= lcdDmaBit;
+    intc.set(0, true);
+    intc.set(11, true);
+    if (traceLcd) std::fprintf(stderr, "LCD completed %u bytes at %llu\n",
+                               displayTransferBytes, (unsigned long long)clocks);
+}
+
+bool RitaBoard::displayAccess(uint32_t offset, unsigned size, bool write, void* data) {
+    const unsigned index = offset / 4;
+    if (index >= 8) {
+        auto& dirty = displayFifo[index];
+        if (write) {
+            uint32_t clear = 0;
+            if (!registerAccess(clear, offset, size, true, data)) return false;
+            dirty &= ~clear;
+            return true;
+        }
+        sampleDirty(index);
+        return registerAccess(dirty, offset, size, false, data);
+    }
+    const uint32_t ready = index == 0 ? 0x10 : 0;
+    if (!registerAccess(displayFifo[index], offset, size, write, data, ready, ready)) return false;
+    if (write && index == 4) startDisplayTransfer();
+    return true;
+}
+
+void RitaBoard::sampleDirty(unsigned index) {
+    auto& dirty = displayFifo[index];
+    const unsigned firstBlock = (index - 8) * 32;
+    const uint32_t start = displayFifo[5];
+    if (frameRam && displayFifo[6] >= start && displayFifo[6] - start == displayBytes) {
+        const auto* pixels = static_cast<const uint8_t*>(ramResolveAddress(frameRam, start, displayBytes));
+        if (pixels) {
+            for (unsigned bit = 0; bit < 32 && firstBlock + bit < displayBytes / dirtyBlockBytes; ++bit) {
+                const unsigned off = (firstBlock + bit) * dirtyBlockBytes;
+                if (std::memcmp(pixels + off, dirtySnapshot.data() + off, dirtyBlockBytes)) {
+                    std::memcpy(dirtySnapshot.data() + off, pixels + off, dirtyBlockBytes);
+                    dirty |= 1u << bit;
+                }
+            }
+        }
+    }
+}
+
+
+uint64_t RitaBoard::accessClock() const {
+    return clocks + (activeRun ? activeRun->accBefore : 0);
+}
+
+bool RitaBoard::inputAccess(std::array<uint32_t, 13>& regs, uint32_t offset, unsigned size,
+                            bool write, void* data, uint32_t sample, unsigned irq) {
+    const unsigned index = offset / 4;
+    const uint32_t old = regs[index];
+    const uint32_t readOnly = index == 4 ? 0xffffffffu : 0;
+    if (!registerAccess(regs[index], offset, size, write, data, readOnly, index == 4 ? sample : 0))
+        return false;
+    if (!write && index == 4) {
+        const bool newTouchSample = irq == 23 && !(sample >> 31) && (regs[2] & 1);
+        intc.set(irq, false);
+        if (newTouchSample && !nextTouch) nextTouch = accessClock() + touchSampleClocks;
+    }
+    if (write && index == 2 && ((old ^ regs[index]) & 1)) {
+        intc.set(irq, regs[index] & 1);
+        if (irq == 23 && !(regs[index] & 1)) nextTouch = 0;
+    }
+    return true;
+}
+
+void RitaBoard::setTouch(int x, int y, bool down) {
+    x = std::clamp(x, 0, int(displayWidth) - 1);
+    y = std::clamp(y, 0, int(displayHeight) - 1);
+    // Invert the stock Exyin default calibration to supply 10-bit ADC values.
+    const uint32_t rawX = (x * 65536 + 2'176'426 + 17'450) / 17'451;
+    const uint32_t rawY = (22'867'567 - y * 65536) / 24'899;
+    const bool changed = ((touchResult >> 31) == 0) != down;
+    touchResult = (down ? 0 : 0x80000000) | (rawX << 16) | rawY;
+    if (changed) intc.set(22, true);
+    if (!down) nextTouch = 0;
+    if (touchRegs[2] & 1) intc.set(23, true);
+}
+
+bool RitaBoard::setFlipKey(uint8_t scan, bool down) {
+    struct Key { uint8_t scan; uint16_t high, low; };
+    // Scan code and ADC ladder pairs from the stock keypad driver's table.
+    static constexpr Key keys[] = {
+        {0xb3, 0xab, 600}, {0xa7, 341, 806}, {0xae, 512, 806}, {0xad, 683, 806},
+        {'1', 341, 600}, {'2', 341, 400}, {'3', 341, 202},
+        {'4', 512, 600}, {'5', 512, 400}, {'6', 512, 202},
+        {'7', 683, 600}, {'8', 683, 400}, {'9', 683, 202},
+        {0x85, 853, 600}, {'0', 853, 400}, {0x7f, 853, 202},
+        {0xb1, 0, 1023}, {0xac, 1023, 1023}, {0xb2, 0, 0},
+    };
+    // P910i R5B01 ekeypad.dll selects a different ADC table for each flip position.
+    static constexpr Key p910FaceKeys[] = {
+        {0xb3, 772, 238}, {0xa7, 594, 238}, {0xae, 238, 238}, {0xad, 416, 238},
+        {'1', 238, 416}, {'2', 238, 594}, {'3', 238, 772},
+        {'4', 772, 416}, {'5', 416, 594}, {'6', 594, 772},
+        {'7', 416, 416}, {'8', 594, 594}, {'9', 416, 772},
+        {0x85, 594, 416}, {'0', 772, 594}, {0x7f, 772, 772},
+        {0xb1, 0, 1023}, {0xac, 1023, 1023}, {0xb2, 0, 0},
+    };
+    static constexpr Key p910ThumbKeys[] = {
+        {'Q', 839, 177}, {'W', 177, 309}, {'E', 177, 441}, {'R', 309, 441},
+        {'T', 177, 574}, {'Y', 309, 574}, {'U', 707, 574}, {'I', 839, 707},
+        {'O', 839, 839}, {'P', 707, 839},
+        {'A', 707, 177}, {'S', 309, 309}, {'D', 839, 309}, {'F', 441, 441},
+        {'G', 839, 441}, {'H', 441, 574}, {'J', 839, 574}, {'K', 707, 707},
+        {'L', 574, 839}, {0x01, 441, 839},
+        {0x79, 574, 177}, {'Z', 441, 309}, {'X', 707, 309}, {'C', 574, 441},
+        {'V', 707, 441}, {'B', 574, 574}, {'N', 177, 707}, {'M', 574, 707},
+        {0x7a, 309, 839}, {0x03, 177, 839},
+        {0x12, 574, 309}, {0x05, 309, 707}, {0x19, 441, 707},
+        {0xb1, 0, 1023}, {0xac, 1023, 1023}, {0xb2, 0, 0},
+    };
+    const auto find = [scan](const auto& table) -> const Key* {
+        const auto key = std::find_if(std::begin(table), std::end(table), [scan](const Key& k) {
+            return k.scan == scan;
+        });
+        return key == std::end(table) ? nullptr : key;
+    };
+    if (down && flip == Flip::removed) return false;
+    const auto* key = p910Model ? (flip == Flip::closed ? find(p910FaceKeys) : find(p910ThumbKeys))
+                                : find(keys);
+    if (!key) return false;
+    if (!down && heldScan != scan) return true;
+    const uint32_t result = (down ? 0 : 0x80000000) | (uint32_t(key->high) << 16) | key->low;
+    latchKeypad(result, down ? scan : 0);
+    return true;
+}
+
+void RitaBoard::latchKeypad(uint32_t result, uint8_t scan) {
+    keypadResult = result;
+    heldScan = scan;
+    intc.set(25, true);
+    if (keypadRegs[2] & 1) intc.set(26, true);
+}
+
+void RitaBoard::setFlip(Flip state) {
+    if (flip == state) return;
+    if (heldScan) {
+        if (p910Model) latchKeypad(keypadResult | 0x80000000, 0);
+        else if (state != Flip::closed) setFlipKey(heldScan, false);
+    }
+    const bool edge = (flip == Flip::closed) != (state == Flip::closed);
+    flip = state;
+    if (edge) intc.set(43, true);
+}
+
+bool RitaBoard::jogStep(bool down) {
+    if (jogNext) return false;
+    jogPhase = down;
+    intc.set(42, true);
+    // The driver reads both phases for one step. Leave 1 ms between edges.
+    jogNext = clocks + 156'000;
+    return true;
+}
+
+void RitaBoard::setJogPressed(bool pressed) {
+    if (jogPressed == pressed) return;
+    jogPressed = pressed;
+    intc.set(54, true);
+}

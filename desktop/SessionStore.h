@@ -197,6 +197,7 @@ struct Preferences {
     int siboRamKib{0};
     QString workaboutSerial;
     bool workaboutNicd{false};
+    QString sienaLanguage;
     int osarisRamMib{8};
     int geofoxRamMib{16};
     QString geofoxKeyboard;
@@ -237,6 +238,9 @@ struct Preferences {
     bool headphonesIn{false};
     // Network mode of an emulated network (the core's network-mode names), applied at every start.
     QString network{"disabled"};
+    // Treo 180, 180g, 270 and 300: Blazer's web pages through Frond (SPIN), and whether sites on this
+    // computer and the home network are refused. Applied at start.
+    bool webPages{true}, webBlockLocal{false};
     // Speed multiplier of Original (1.5x, 2x, 3x, 4x, 8x) when uncapped is false; empty is Original.
     QString multiplier;
     // Zodiac: the games' music as the guest's own FM ("fm"), through the SoundFont file soundFont ("soundfont"), or
@@ -288,6 +292,14 @@ inline QStringList directStickArguments(const Preferences& prefs) {
 // Host GPU 3D off for the core: only with the Fast engine, where the core uses it. The caller checks for an X51v.
 inline QStringList hostGpu3dArguments(const Preferences& prefs) {
     return prefs.fastEngine && !prefs.hostGpu3d ? QStringList{QStringLiteral("--no-host-gpu-3d")} : QStringList{};
+}
+// The Web pages settings for the core, with the cookie jar in the machine's folder. The caller
+// checks the device has Blazer's web pages (frondFirmware::webPages).
+inline QStringList webPagesArguments(const Preferences& prefs, const QString& machineDir) {
+    if (!prefs.webPages) return {QStringLiteral("--no-web-pages")};
+    QStringList out{QStringLiteral("--web-cookies"), machineDir + QStringLiteral("/web-cookies.txt")};
+    if (prefs.webBlockLocal) out << QStringLiteral("--web-block-local");
+    return out;
 }
 // The speed setting as the core names it: original, 1.5x..8x or uncapped.
 inline QString speedName(const Preferences& prefs) {
@@ -349,6 +361,8 @@ inline bool readPreferences(const QString& path, Preferences* result, bool defau
     result->rumble = object.value("rumble").toBool(true);
     result->directStick = object.value("directStick").toBool(true);
     result->hostGpu3d = object.value("hostGpu3d").toBool(true);
+    result->webPages = object.value("webPages").toBool(true);
+    result->webBlockLocal = object.value("webBlockLocal").toBool(false);
     if (const auto music = object.value("musicOutput").toString(); music == "soundfont" || music == "midi") result->musicOutput = music;
     result->soundFont = object.value("soundFont").toString();
     result->midiOutPort = object.value("midiOutPort").toString();
@@ -364,6 +378,8 @@ inline bool readPreferences(const QString& path, Preferences* result, bool defau
     const auto connector = object.value("workaboutSerial").toString();
     if (connector == "dock" || connector == "a" || connector == "b" || connector == "laser") result->workaboutSerial = connector;
     result->workaboutNicd = object.value("workaboutNicd").toBool();
+    const auto sienaLanguage = object.value("sienaLanguage").toString();
+    if (sienaLanguage == "us" || sienaLanguage == "swedish" || sienaLanguage == "spanish") result->sienaLanguage = sienaLanguage;
     const int siboRam = object.value("siboRamKib").toInt();
     result->siboRamKib = siboRam == 128 || siboRam == 256 || siboRam == 512 || siboRam == 1024 || siboRam == 2048 ? siboRam : 0;
     result->series5RamMib = object.value("series5RamMib").toInt() == 4 ? 4 : 8;
@@ -431,6 +447,8 @@ inline QString writePreferences(const QString& path, const Preferences& prefs) {
     if (!prefs.rumble) object.insert("rumble", false);
     if (!prefs.directStick) object.insert("directStick", false);
     if (!prefs.hostGpu3d) object.insert("hostGpu3d", false);
+    if (!prefs.webPages) object.insert("webPages", false);
+    if (prefs.webBlockLocal) object.insert("webBlockLocal", true);
     if (prefs.musicOutput != "fm") object.insert("musicOutput", prefs.musicOutput);
     if (!prefs.soundFont.isEmpty()) object.insert("soundFont", prefs.soundFont);
     if (!prefs.midiOutPort.isEmpty()) object.insert("midiOutPort", prefs.midiOutPort);
@@ -462,6 +480,7 @@ inline QString writePreferences(const QString& path, const Preferences& prefs) {
     if (prefs.siboRamKib) object.insert("siboRamKib", prefs.siboRamKib);
     if (!prefs.workaboutSerial.isEmpty()) object.insert("workaboutSerial", prefs.workaboutSerial);
     if (prefs.workaboutNicd) object.insert("workaboutNicd", true);
+    if (!prefs.sienaLanguage.isEmpty()) object.insert("sienaLanguage", prefs.sienaLanguage);
     if (prefs.series5RamMib == 4) object.insert("series5RamMib", 4);
     if (prefs.osarisRamMib != 8) object.insert("osarisRamMib", prefs.osarisRamMib);
     if (prefs.contrastSet) object.insert("contrast", std::clamp(prefs.contrast, 0, 100));
@@ -978,10 +997,15 @@ inline bool tempName(const QString& name) {
            name.contains(".frondnand.tmp-") || name.contains(".frondcf.tmp-") ||
            (name.startsWith(".gen-") && name.contains("-tmp-"));
 }
+// The Treo web cookie jar the core keeps in the machine folder, and its temporary file while it's written.
+inline constexpr auto webCookiesName = "web-cookies.txt";
+inline bool webCookiesFile(const QString& name) {
+    return name == webCookiesName || name == QLatin1String(webCookiesName) + ".new";
+}
 // Files Frond keeps in a machine folder, saved or working.
 inline bool machineFileName(const QString& name) {
     return zaurusFileName(name) || packableName(name) || ignoredName(name) || name.endsWith(".frond.lock") || name.endsWith(".frond.new") ||
-           name.endsWith(".frond.work") || name.endsWith(".frond.core") || psionProBootInput(name);
+           name.endsWith(".frond.work") || name.endsWith(".frond.core") || psionProBootInput(name) || webCookiesFile(name);
 }
 inline QString packableDestName(const QString& name, const QString& sessionName) {
     if (name.endsWith(".frond.settings.json")) return sessionName + ".frond.settings.json";
@@ -1125,7 +1149,7 @@ inline bool removeStaleWork(const QString& frond) {
                               QFileInfo(preferencesPath(frond)).fileName(), QFileInfo(frond).fileName() + ".lock",
                               QFileInfo(corePath(frond)).fileName(), QFileInfo(syncIdPath(frond)).fileName()};
     for (const auto& entry : folder.entryInfoList(QDir::Files | QDir::Hidden | QDir::System))
-        if (!markers.contains(entry.fileName()) && entry.lastModified() > work.lastModified()) return false;
+        if (!markers.contains(entry.fileName()) && !webCookiesFile(entry.fileName()) && entry.lastModified() > work.lastModified()) return false;
     QFile::remove(markerPath(frond));
     QFile::remove(preferencesPath(frond));
     QFile::remove(syncIdPath(frond));
@@ -2312,7 +2336,7 @@ inline bool isMachineFolder(const QString& dir) {
             continue;
         }
         if (zaurusFileName(name) && !zaurus && !(hasCf && compactFlashFileName(name))) return false;
-        if (zaurusFileName(name) || ignoredName(name) || name == "sd.frondsd" || name == "sd2.frondsd" || name == "ms.frondms" || name == "ms.frondmsp" || name == "nand.frondnand" ||
+        if (zaurusFileName(name) || ignoredName(name) || webCookiesFile(name) || name == "sd.frondsd" || name == "sd2.frondsd" || name == "ms.frondms" || name == "ms.frondmsp" || name == "nand.frondnand" ||
             name == "nand.frondnand.gz" ||
             name == "slot.json" || name == "slot2.json")
             continue;

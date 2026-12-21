@@ -61,7 +61,7 @@ SdlRenderer::SdlRenderer(SDL_Window* window, SoC* soc, float scale,
 
     if (fit != WindowFit::none) {
         const bool landscape = rotation == Rotation::landscape_90 || rotation == Rotation::landscape_270;
-        const int screenHeight = displayConfiguration.height + displayConfiguration.graffitiHeight;
+        const int screenHeight = ShownLcdHeight() + displayConfiguration.graffitiHeight;
         const auto size = deviceControlSize(deviceControls(deviceType, controlView),
             landscape ? screenHeight : displayConfiguration.width,
             landscape ? displayConfiguration.width : screenHeight, controlView);
@@ -243,10 +243,13 @@ void SdlRenderer::Render(const uint32_t* frame, uint32_t firstDirtyLine, uint32_
     if (frameTextureValid && lcdEnabled) {
         // The jog tab turned over the screen moves it down; that only comes with the upright frame.
         const auto screen = ScreenRect();
+        const int shownHeight = ShownLcdHeight();
+        const SDL_Rect shownRows{0, 0, displayConfiguration.width, shownHeight};
+        const SDL_Rect* source = shownHeight == displayConfiguration.height ? nullptr : &shownRows;
         SDL_Rect dest = {.x = screen.x,
                          .y = screen.y,
                          .w = int(scale * displayConfiguration.width),
-                         .h = int(scale * displayConfiguration.height)};
+                         .h = int(scale * shownHeight)};
         if ((controlView.revo || controlView.sibo) && !controlView.bare) dest = screen;
 
         if (controlView.zaurus && rotation != Rotation::portrait_0) {
@@ -269,7 +272,7 @@ void SdlRenderer::Render(const uint32_t* frame, uint32_t firstDirtyLine, uint32_
                 case Rotation::landscape_90:
                     dest.y = int(scale * displayConfiguration.width);
                     origin = {0, 0};
-                    SDL_RenderCopyEx(renderer, frameTexture, nullptr, &dest, 270, &origin,
+                    SDL_RenderCopyEx(renderer, frameTexture, source, &dest, 270, &origin,
                                      SDL_FLIP_NONE);
 
                     break;
@@ -277,26 +280,26 @@ void SdlRenderer::Render(const uint32_t* frame, uint32_t firstDirtyLine, uint32_
                 case Rotation::portrait_180:
                     dest.y = int(scale * displayConfiguration.graffitiHeight);
 
-                    SDL_RenderCopyEx(renderer, frameTexture, nullptr, &dest, 180, nullptr,
+                    SDL_RenderCopyEx(renderer, frameTexture, source, &dest, 180, nullptr,
                                      SDL_FLIP_NONE);
 
                     break;
 
                 case Rotation::landscape_270:
-                    dest.x += int(scale * (displayConfiguration.height +
+                    dest.x += int(scale * (shownHeight +
                                       displayConfiguration.graffitiHeight - displayConfiguration.width));
                     dest.y = int(scale * displayConfiguration.width);
 
                     origin = {int(scale * displayConfiguration.width), 0};
 
-                    SDL_RenderCopyEx(renderer, frameTexture, nullptr, &dest, 90, &origin,
+                    SDL_RenderCopyEx(renderer, frameTexture, source, &dest, 90, &origin,
                                      SDL_FLIP_NONE);
 
                     break;
 
                 default:
 
-                    SDL_RenderCopy(renderer, frameTexture, nullptr, &dest);
+                    SDL_RenderCopy(renderer, frameTexture, source, &dest);
 
                     break;
             }
@@ -304,8 +307,9 @@ void SdlRenderer::Render(const uint32_t* frame, uint32_t firstDirtyLine, uint32_
     }
 
     const bool landscape=rotation==Rotation::landscape_90 || rotation==Rotation::landscape_270;
-    const int screenWidth=landscape ? displayConfiguration.height+displayConfiguration.graffitiHeight : displayConfiguration.width;
-    const int screenHeight=landscape ? displayConfiguration.width : displayConfiguration.height+displayConfiguration.graffitiHeight;
+    const int panelHeight = ShownLcdHeight() + displayConfiguration.graffitiHeight;
+    const int screenWidth=landscape ? panelHeight : displayConfiguration.width;
+    const int screenHeight=landscape ? displayConfiguration.width : panelHeight;
     if (controlView.zaurus && !controlView.bare) {
         DrawZaurus(buttons, buttonsChanged);
         const auto layout = zaurusDeviceLayout(screenWidth, screenHeight, *controlView.zaurus, scale);
@@ -357,11 +361,15 @@ void SdlRenderer::Render(const uint32_t* frame, uint32_t firstDirtyLine, uint32_
     Present();
 }
 
+int SdlRenderer::ShownLcdHeight() const {
+    return deviceScreenShownHeight(deviceControls(deviceType, controlView), controlView, displayConfiguration.height);
+}
+
 SDL_Rect SdlRenderer::ScreenRect() const {
     if (controlView.sibo && !controlView.bare)
         return siboDeviceLayout(controlView.keyboard, scale, *controlView.sibo).screen;
     const bool landscape = rotation == Rotation::landscape_90 || rotation == Rotation::landscape_270;
-    const int height = displayConfiguration.height + displayConfiguration.graffitiHeight;
+    const int height = ShownLcdHeight() + displayConfiguration.graffitiHeight;
     const int width = displayConfiguration.width;
     const auto& controls = deviceControls(deviceType, controlView);
     if (controlView.zaurus && !controlView.bare)

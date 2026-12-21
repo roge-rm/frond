@@ -60,6 +60,9 @@ public:
     /// Frond: in a checked block (LocationDescriptor::FrondChecked), the run ends before the current
     /// instruction when the cycles left don't reach it.
     void FrondCheckCycles();
+    /// Frond: a late charge log record for the code line the current instruction is fetched from
+    /// (TranslationOptions::frond_fetch_lines).
+    void FrondFetchLine();
     /// Frond: before a Thumb BL or BLX pair, which runs as one instruction here: when the cycles left end
     /// within its first half, the interpreter runs from the pair (it stops between the halves).
     void FrondCheckPair(u64 first_half_ticks);

@@ -166,6 +166,10 @@ data class MachineSettings(
     val directStick: Boolean = true,
     // Dell Axim X51v in Fast: OpenGL ES drawn on the phone's GPU; off passes the core --no-host-gpu-3d.
     val hostGpu3d: Boolean = true,
+    // Treo 180, 180g, 270 and 300: Blazer's web pages through Frond, and sites on this phone or the home network
+    // refused. Applied at start.
+    val webPages: Boolean = true,
+    val webBlockLocal: Boolean = false,
     // CLIE TG50: the game controller on the connector. null leaves what the session has (nothing was chosen yet).
     val gamepad: Boolean? = null,
     // The battery the Palm reads: Maximum, a set level (0 to 100), or this phone's. Charging is the Palm on its charger,
@@ -190,6 +194,8 @@ data class MachineSettings(
     val siboRamKib: Int = 0,
     val workaboutSerial: String = "",
     val workaboutNicd: Boolean = false,
+    // Siena locale held in the ROM, read at boot: "" is UK, else us, swedish or spanish.
+    val sienaLanguage: String = "",
     val osarisRamMib: Int = 8,
     val geofoxRamMib: Int = 16,
     val geofoxKeyboard: String = "",
@@ -213,6 +219,8 @@ data class MachineSettings(
         if (network != NetworkMode.DISABLED) it.put("network", network.id)
         if (!directStick) it.put("directStick", false)
         if (!hostGpu3d) it.put("hostGpu3d", false)
+        if (!webPages) it.put("webPages", false)
+        if (webBlockLocal) it.put("webBlockLocal", true)
         if (musicOutput != MusicOutput.FM) it.put("musicOutput", musicOutput.arg)
         if (soundFont.isNotEmpty()) it.put("soundFont", soundFont)
         if (midiDevice.isNotEmpty()) it.put("midiDevice", midiDevice)
@@ -226,6 +234,7 @@ data class MachineSettings(
         if (siboRamKib != 0) it.put("siboRamKib", siboRamKib)
         if (workaboutSerial.isNotEmpty()) it.put("workaboutSerial", workaboutSerial)
         if (workaboutNicd) it.put("workaboutNicd", true)
+        if (sienaLanguage.isNotEmpty()) it.put("sienaLanguage", sienaLanguage)
         if (series5RamMib == 4) it.put("series5RamMib", 4)
         if (osarisRamMib != 8) it.put("osarisRamMib", osarisRamMib)
         if (deviceEmulatorSettings != DeviceEmulatorSettings()) it.put("deviceEmulator", deviceEmulatorSettings.json())
@@ -257,6 +266,7 @@ data class MachineSettings(
     // starts off, so an older session that had one on loads without it.
     fun forDevice(device: Device): MachineSettings = copy(
         engine = if (device.engineChoice) engine else Engine.EXACT,
+        speed = if (device.jornada) CpuSpeed.ORIGINAL else speed,
         infrared = if (device.has(Device.INFRARED) &&
             (infrared != InfraredChoice.PRINTER || device.infraredPrinterGreyed == null)) infrared else InfraredChoice.OFF,
         serial = when {
@@ -286,6 +296,16 @@ data class MachineSettings(
     // The X51v's Host GPU 3D for the core, Fast only (the core turns it on there by default).
     fun hostGpu3dArguments(): List<String> =
         if (engine == Engine.FAST && !hostGpu3d) listOf("--no-host-gpu-3d") else emptyList()
+
+    // The Web pages settings for the core, with the cookie jar in the machine's folder (in memory only without one).
+    // The caller checks the device has them (Device.webPages).
+    fun webPagesArguments(machineFolder: java.io.File?): List<String> = when {
+        !webPages -> listOf("--no-web-pages")
+        else -> buildList {
+            machineFolder?.let { addAll(listOf("--web-cookies", java.io.File(it, WEB_COOKIES).path)) }
+            if (webBlockLocal) add("--web-block-local")
+        }
+    }
 
     // The Zodiac's Music output for the core: a SoundFont that is there, or a MIDI device the activity found
     // (midiDeviceId, its MidiManager id). Nothing for the game's own sound or a choice with nothing to use.
@@ -331,6 +351,7 @@ data class MachineSettings(
             engine = if (engine == from.defaultEngine) to.defaultEngine else engine,
             strongArmRamMib = strongArmRamMib.takeIf { it in to.psionRamSizes } ?: 0,
             workaboutSerial = workaboutSerialFor(to),
+            sienaLanguage = if (to.siena) sienaLanguage else "",
             serial = when {
                 serial == InfraredChoice.LOCAL_TALK && !to.runs(Device.LOCAL_TALK) -> InfraredChoice.OFF
                 serial == InfraredChoice.PPP && !(to.directPpp && to.serialPort) -> InfraredChoice.OFF
@@ -349,6 +370,8 @@ data class MachineSettings(
         const val DEFAULT_CONTRAST = 50
         const val DEFAULT_BATTERY_LEVEL = 100
         const val PSION_REVO_PLUS = "psion-revo-plus"
+        // The cookie jar's file in a machine's folder, the same name as the desktop's.
+        const val WEB_COOKIES = "web-cookies.txt"
 
         // A new machine's settings for a device.
         fun defaults(device: Device) = MachineSettings(engine = device.defaultEngine)
@@ -388,6 +411,8 @@ data class MachineSettings(
                 rumble = json.optBoolean("rumble", fallback.rumble),
                 directStick = json.optBoolean("directStick", fallback.directStick),
                 hostGpu3d = json.optBoolean("hostGpu3d", fallback.hostGpu3d),
+                webPages = json.optBoolean("webPages", fallback.webPages),
+                webBlockLocal = json.optBoolean("webBlockLocal", fallback.webBlockLocal),
                 gamepad = if (json.has("gamepad")) json.optBoolean("gamepad") else fallback.gamepad,
                 batteryMode = BatteryMode.entries.firstOrNull { it.arg == json.optString("batteryMode") } ?: BatteryMode.MAX,
                 batteryLevel = json.optInt("batteryLevel", DEFAULT_BATTERY_LEVEL).coerceIn(0, 100),
@@ -412,6 +437,7 @@ data class MachineSettings(
                 workaboutSerial = json.optString("workaboutSerial", fallback.workaboutSerial)
                     .takeIf { it in listOf("dock", "a", "b", "laser") }.orEmpty(),
                 workaboutNicd = json.optBoolean("workaboutNicd", fallback.workaboutNicd),
+                sienaLanguage = json.optString("sienaLanguage", fallback.sienaLanguage).takeIf { it in listOf("us", "swedish", "spanish") }.orEmpty(),
                 series5RamMib = if (json.optInt("series5RamMib", fallback.series5RamMib) == 4) 4 else 8,
                 osarisRamMib = json.optInt("osarisRamMib", fallback.osarisRamMib).takeIf { it in listOf(4, 8, 16) } ?: 8,
                 psionModel = PsionModel.entries.firstOrNull { it.arg == json.optString("psionModel") } ?: fallback.psionModel,

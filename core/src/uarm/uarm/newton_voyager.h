@@ -251,13 +251,14 @@ class NewtonVoyagerMachine {
     void setPen(int x, int y, bool down) {
         if (hasKeyboard()) voyager.setPen(x, y, down);
         else voyager.setPen(y, width() - 1 - x, down);
+        updateIrq();
     }
-    void setPowerKey(bool down) { voyager.setPowerKey(down); }
+    void setPowerKey(bool down) { voyager.setPowerKey(down); updateIrq(); }
     void setPcmOutput(NewtonVoyager::PcmOutput output, void* context) { voyager.setPcmOutput(output, context); }
     void setAudioInput(const AudioInputSource* source) { voyager.setAudioInput(source); }
-    void setKey(uint8_t scan, bool down) { voyager.setKey(scan, down); }
-    void setLid(bool closed) { voyager.setLid(closed); }
-    void setBattery(BatteryPower setting) { voyager.setBattery(setting); }
+    void setKey(uint8_t scan, bool down) { voyager.setKey(scan, down); updateIrq(); }
+    void setLid(bool closed) { voyager.setLid(closed); updateIrq(); }
+    void setBattery(BatteryPower setting) { voyager.setBattery(setting); updateIrq(); }
     void setHeadphones(bool inserted) { voyager.setHeadphones(inserted); }
     void adjustVolume(int delta) { voyager.adjustVolume(delta); }
     bool insertCard(NewtonPcCard::Type type, std::vector<uint8_t> bytes, bool locked, unsigned slot = 0) {

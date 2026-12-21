@@ -36,6 +36,8 @@
 #include <charconv>
 #include "HostInfrared.h"
 #include "UsbHostBridge.h"
+#include "JornadaSoc.h"
+#include "jornada_usb_backend.h"
 #include "Nokia770Soc.h"
 #include "NokiaN8x0Soc.h"
 #include "NokiaN900Soc.h"
@@ -64,6 +66,8 @@
 #include "db_installer.h"
 #include "session/session_file5.h"
 #include "MachineSession.h"
+#include "MagicCapSoc.h"
+#include "magiccap/CardPackage.h"
 #include "MsProCards.h"
 #include "CardSwap.h"
 #include "CardReinsert.h"
@@ -221,7 +225,7 @@ class DesktopControl {
                 break;
             case DesktopChannel::Poll::request: {
                 const auto& command = request.command;
-                const bool work = command == "guest-ready" || command == "save" || (command == "install" || command == "install-copy") || (command == "export" || command == "export-db") || command == "db-list" || command == "reset" || command == "hard-reset" || command == "zaurus-update-mode" || command == "launch-app" || (command == "sync-start" && request.argument == "network") || command == "delete-db" || command == "input-replay" || command == "zaurus-install" || (command.rfind("psion-", 0) == 0 && command != "psion-keyboard-state") ||
+                const bool work = command.rfind("magiccap-", 0) == 0 || command == "guest-ready" || command == "save" || (command == "install" || command == "install-copy") || (command == "export" || command == "export-db") || command == "db-list" || command == "reset" || command == "hard-reset" || command == "zaurus-update-mode" || command == "launch-app" || (command == "sync-start" && request.argument == "network") || command == "delete-db" || command == "input-replay" || command == "zaurus-install" || (command.rfind("psion-", 0) == 0 && command != "psion-keyboard-state") ||
                                   (command.rfind("cf-", 0) == 0 && command != "cf-state" &&
                                    command != "cf-identity" && command != "cf-protection") || (command.rfind("sd-", 0) == 0 && command != "sd-state") || (command.rfind("sd2-", 0) == 0 && command != "sd2-state") || (command.rfind("ms-",0)==0&&command!="ms-state"&&command!="ms-type"&&command!="ms-protection");
                 // Installs sent one after another finish together once they stop coming; any other
@@ -1101,7 +1105,167 @@ class DesktopControl {
         return {true, "switch", *get() ? "on" : "off"};
     }
 
+    std::vector<std::string> magicCapInstalledPackages, magicCapCardPackages;
+
+    Reply dispatchMagicCap(MagicCapSoc& board, const std::string& command, const std::string& arg) {
+        using Operation = MagicCap::Link::Operation;
+        if (command == "magiccap-package") {
+            std::vector<uint8_t> card;
+            return {true, board.machine.copyCard(0, card) ? "present" : "absent", ""};
+        }
+        if (command == "magiccap-restore")
+            return {false, "unsupported", "Restore using the Magic Cap Storeroom."};
+        if (board.GetDeviceType() == deviceTypeMotorolaEnvoy && command == "magiccap-delete")
+            return {false, "unsupported", "This operation is unavailable on the Envoy."};
+        if (command == "magiccap-connect" || command == "magiccap-disconnect") {
+            if (!arg.empty()) return {false, "argument", "This command takes no argument."};
+            if (command == "magiccap-disconnect") {
+                board.link.detach();
+                return {true, "done", "Frond Link disconnected."};
+            }
+            std::string error;
+            if (!board.link.attach(error)) return {false, "serial", error};
+            return {true, "done", "Open Frond Link on the device."};
+        }
+        if (command == "magiccap-sync") {
+            if (!arg.empty()) return {false, "argument", "This command takes no argument."};
+            frondSync::PimSyncCounts counts;
+            std::string error;
+            if (!board.link.syncProfile(frondSync::SyncManager::Get().Options(), counts, error))
+                return {false, "sync", error};
+            return {true, "done", std::to_string(counts.downloaded) + " downloaded, " +
+                    std::to_string(counts.uploaded) + " uploaded, " + std::to_string(counts.deleted) +
+                    " deleted, " + std::to_string(counts.conflicts) + " conflicts."};
+        }
+        if (command == "magiccap-eject") {
+            if (arg != "1 discard" && arg != "2 discard")
+                return {false, "argument", "Export the card first to keep changes to the mounted copy."};
+            if (!board.machine.isSleeping())
+                return {false, "awake", "Put the device to sleep before ejecting the card."};
+            const unsigned slot = arg.front() - '1';
+            if (!board.machine.removeCard(slot)) return {false, "card", "That slot is empty."};
+            if (slot == 0) {
+                board.link.detach();
+                magicCapInstalledPackages.clear();
+            }
+            magicCapCardPackages.clear();
+            return {true, "done", "Card ejected."};
+        }
+        if (command == "magiccap-export-card1" || command == "magiccap-export-card2") {
+            if (!frondPosix::IsAbsolutePath(arg))
+                return {false, "argument", "An absolute file path is required."};
+            std::error_code error;
+            if (std::filesystem::exists(arg, error) || error)
+                return {false, "file", "Choose a new card image path."};
+            const unsigned slot = command.back() - '1';
+            std::vector<uint8_t> card;
+            if (!board.machine.copyCard(slot, card)) return {false, "card", "That slot is empty."};
+            if (!frondSession::writeAtomicFrond(arg, card.data(), card.size()))
+                return {false, "file", "The card image could not be exported."};
+            return {true, "done", "Card image saved."};
+        }
+        if (command == "magiccap-helper" || command == "magiccap-stage" || command == "magiccap-backup-card") {
+            if (!frondPosix::IsAbsolutePath(arg))
+                return {false, "argument", "An absolute file path is required."};
+            std::error_code error;
+            const auto size = std::filesystem::file_size(arg, error);
+            if (error || !size || size > MagicCap::MemoryCard::maxBytes)
+                return {false, "file", "The card or package could not be read."};
+            std::unique_ptr<uint8_t[]> input;
+            size_t length{};
+            if (!util::ReadFile(arg, input, length) || length != size)
+                return {false, "file", "The card or package could not be read."};
+            std::vector<uint8_t> bytes(input.get(), input.get() + length);
+            if (command != "magiccap-backup-card") {
+                std::vector<uint8_t> card;
+                if (!MagicCap::WrapPackage(bytes, card))
+                    return {false, "format", "This file is not a supported Magic Cap package."};
+                bytes = std::move(card);
+            }
+            const auto slot = command == "magiccap-helper" ? 0u : 1u;
+            if (!board.machine.insertCard(slot, std::make_shared<RamCardBacking>(std::move(bytes)),
+                                          MagicCap::MemoryCard::Kind::sram))
+                return {false, "card", "The slot is occupied or the SRAM image has an invalid size."};
+            magicCapCardPackages.clear();
+            if (slot == 0) {
+                board.link.detach();
+                magicCapInstalledPackages.clear();
+            }
+            return {true, "done", slot == 0 ? "Connect, then open Frond Link on the device." : "Card inserted."};
+        }
+
+        Operation operation;
+        if (command == "magiccap-apps" || command == "magiccap-card-apps") operation = Operation::list;
+        else if (command == "magiccap-install") operation = Operation::install;
+        else if (command == "magiccap-delete") operation = Operation::remove;
+        else if (command == "magiccap-backup") operation = Operation::backup;
+        else return {false, "command", "Unknown Magic Cap command."};
+
+        unsigned index = 0;
+        if (operation == Operation::list) {
+            if (!arg.empty()) return {false, "argument", "This command takes no argument."};
+            index = command == "magiccap-card-apps" ? 2 : 0;
+        } else if (operation == Operation::backup) {
+            if (!frondPosix::IsAbsolutePath(arg))
+                return {false, "argument", "An absolute file path is required."};
+            std::error_code error;
+            if (std::filesystem::exists(arg, error) || error)
+                return {false, "file", "Choose a new backup image path."};
+            std::vector<uint8_t> card;
+            if (!board.machine.copyCard(1, card))
+                return {false, "card", "Insert a writable SRAM card in slot 2."};
+        } else {
+            const auto result = std::from_chars(arg.data(), arg.data() + arg.size(), index);
+            const bool valid = index >= 1 && index <= 254;
+            if (result.ec != std::errc{} || result.ptr != arg.data() + arg.size() || !valid)
+                return {false, "argument", "Invalid package index or location."};
+        }
+
+        MagicCap::Link::Reply reply;
+        std::string error;
+        if (operation == Operation::install || operation == Operation::remove) {
+            const auto location = operation == Operation::remove ? 0 : 2;
+            auto& listed = location == 0 ? magicCapInstalledPackages : magicCapCardPackages;
+            if (index > listed.size())
+                return {false, "packages", "List the packages and select one first."};
+            if (!board.link.request(Operation::list, location, reply, error)) return {false, "link", error};
+            if (reply.names != listed) {
+                listed.clear();
+                return {false, "packages", "The packages changed. List them again."};
+            }
+        }
+        if (!board.link.request(operation, uint8_t(index), reply, error)) return {false, "link", error};
+        board.SetFramebufferDirty();
+        if (operation == Operation::list) {
+            (index == 0 ? magicCapInstalledPackages : magicCapCardPackages) = reply.names;
+            constexpr char digits[] = "0123456789abcdef";
+            std::string rows;
+            for (const auto& name : reply.names) {
+                for (const unsigned char byte : name) {
+                    rows += digits[byte >> 4];
+                    rows += digits[byte & 15];
+                }
+                rows += '\n';
+            }
+            return {true, "packages", rows};
+        }
+        if (operation == Operation::backup) {
+            magicCapCardPackages.clear();
+            std::vector<uint8_t> card;
+            if (!board.machine.copyCard(1, card) || !frondSession::writeAtomicFrond(arg, card.data(), card.size()))
+                return {false, "file", "The backup is on the card, but could not be exported."};
+            return {true, "done", "Backup saved."};
+        }
+        magicCapInstalledPackages.clear();
+        return {true, "done", operation == Operation::install ? "Package installed." : "Package deleted."};
+    }
+
     Reply dispatch(commands::Context& ctx, const std::string& command, const std::string& path, const std::string& job) {
+        if (command.rfind("magiccap-", 0) == 0) {
+            auto* board = dynamic_cast<MagicCapSoc*>(ctx.soc);
+            return board ? dispatchMagicCap(*board, command, path)
+                         : Reply{false, "unsupported", "Frond Link requires a Magic Cap machine."};
+        }
         if (command.rfind("maemo-", 0) == 0) return dispatchMaemo(*ctx.soc, command, path);
         if (command == "scan-barcode") {
             if (ctx.soc->GetDeviceType() == deviceTypePsionNetPad) {
@@ -1198,6 +1362,14 @@ class DesktopControl {
             return {true, "zaurus-usb-host", spitz.SpitzUsbHostState()};
         }
         if (command == "ipaq-usb-host" || command == "ipaq-usb-print") {
+            if (ctx.soc->GetDeviceType() == deviceTypeHpJornada820 && command == "ipaq-usb-host") {
+                auto& jornada = static_cast<JornadaSoc&>(*ctx.soc);
+                if (!path.empty() && path != "off" && path != "mouse")
+                    return {false, "argument", "Choose Mouse or Off."};
+                if (!path.empty() && !jornada.SetUsbMouse(path == "mouse"))
+                    return {false, command, "Could not change the USB mouse connection."};
+                return {true, command, jornada.UsbMouseState()};
+            }
             auto* ipaq = dynamic_cast<SocIpaq210*>(ctx.soc);
             if (!ipaq) return {false, "unsupported", "This command requires an HP iPAQ 210."};
             if (command == "ipaq-usb-print") {
@@ -1296,6 +1468,11 @@ class DesktopControl {
             return {true, name, machine.pcCardModemState()};
         }
         if (command == "hp-pc-card") {
+            if (auto* jornada = dynamic_cast<JornadaSoc*>(ctx.soc)) {
+                if (!path.empty() && !jornada->SetPcCard(path))
+                    return {false, "card", "Eject the current card first. Use modem, ethernet or off."};
+                return {true, "hp-pc-card", jornada->PcCardState()};
+            }
             if (ctx.soc->GetDeviceType() != deviceTypeHp360lx)
                 return {false, "unsupported", "This command requires an HP 360LX."};
             auto& hp = static_cast<SocHpLx&>(*ctx.soc);
@@ -2016,6 +2193,15 @@ class DesktopControl {
             if (auto* nokia = dynamic_cast<NokiaN900Soc*>(ctx.soc)) return maemoUsb(nokia);
             if (auto* nokia = dynamic_cast<NokiaN8x0Soc*>(ctx.soc)) return maemoUsb(nokia);
             if (auto* nokia = dynamic_cast<Nokia770Soc*>(ctx.soc)) return maemoUsb(nokia);
+            if (auto* jornada = dynamic_cast<JornadaSoc*>(ctx.soc)) {
+                HostSerial::Config config;
+                if (!ctx.usb || !HostSerial::Parse(path, config) || config.kind == HostSerial::Kind::syncManager)
+                    return {false, "argument", "Use off, pty, tcp:PORT or unix:PATH."};
+                ctx.usbError.clear();
+                if (!ctx.usb->Start(jornadaUsbBackend(jornada->Machine()), config, ctx.usbError))
+                    return {false, "usb", ctx.usbError};
+                return {true, "usb", UsbState(ctx)};
+            }
             HostSerial::Config config;
             const bool network = UsbHostBridge::NetworkLink(ctx.soc);
             const bool serialUsb = ctx.soc->GetDeviceType() == deviceTypeIpaq210 || X51v(ctx.soc);
@@ -2386,6 +2572,8 @@ class DesktopControl {
             SpeedSetting5 speed;
             if (!SpeedSetting5::Parse(path, speed))
                 return {false, "argument", "Use original, 1.5x, 2x, 3x, 4x, 8x or uncapped."};
+            if (deviceTypeIsJornada5(ctx.soc->GetDeviceType()) && speed.kind != SpeedSetting5::Kind::original)
+                return {false, "unsupported", "The HP Jornada 720, 728 and 820 use Original speed."};
             ctx.mainLoop.SetSpeed(speed, deviceProfileOriginalHz5(ctx.soc->GetDeviceType()));
             return {true, "speed", speed.Name()};
         }

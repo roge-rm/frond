@@ -98,7 +98,7 @@ bool DesktopClient::request(const QString& command, const QString& argument) {
     if (line.size() > 32768 || socket->write(line) != line.size()) {
         pending.clear(); emit error(tr("Could not send the emulator command.")); return false;
     }
-    deadline.start(120000);
+    deadline.start(command == "magiccap-sync" ? 3600000 : 120000);
     return true;
 }
 bool DesktopClient::requestBackground(const QString& command, const QString& argument) {

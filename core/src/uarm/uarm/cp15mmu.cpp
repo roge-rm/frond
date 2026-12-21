@@ -168,6 +168,11 @@ static bool arm926Transfer(ArmCP15MMU* cp15, bool read, uint8_t rd, uint8_t crn,
         }
         if ((crm == 6 || crm == 10 || crm == 14) && (op2 == 1 || op2 == 2))
             return cp15->dataCache.arm926Maintain(value, op2 == 2, crm != 6, crm != 10);
+        if (crm == 13 && op2 == 1) {
+            if (cp15->dataCache.guard.active) return false;
+            icacheArm926PrefetchLine(cp15->ic, value);
+            return true;
+        }
         if (crm == 10 && op2 == 4) return !cp15->dataCache.guard.active;
         if (crm == 0 && op2 == 4) return !cp15->dataCache.guard.active && cpuArm920BeginWait(cpu);
     }
@@ -283,8 +288,9 @@ static bool sa1100RegXfer(ArmCP15MMU* cp15, bool read, uint8_t reg, uint8_t crn,
         return true;
     }
     if (!privileged) return false;
-    // Newton uses CRm = CRn for the control and fault registers.
-    if (op2 == 0 && (crm == 0 || (sa110 && ((crn >= 1 && crn <= 3) || crn == 5 || crn == 6) && crm == crn))) {
+    // StrongARM firmware can use the register number in CRm for these transfers.
+    const bool registerAlias = crm == crn && (crn == 1 || crn == 2 || crn == 3 || crn == 5 || crn == 6);
+    if (op2 == 0 && (crm == 0 || registerAlias)) {
         switch (crn) {
             case 0:
                 if (!read) return false;
@@ -338,16 +344,28 @@ static bool sa1100RegXfer(ArmCP15MMU* cp15, bool read, uint8_t reg, uint8_t crn,
                 return true;
         }
     }
+    // The stock resume routine restores the breakpoint registers. No debugger is attached.
+    if (crn == 14 && op2 == 0 && (crm <= 3 || crm == 8)) {
+        if (read) cpuSetReg(cpu, reg, 0);
+        return true;
+    }
     if (read) return false;
     if (crn == 7) {
+        // The SA-1100 Jornada resume code uses c15 for the combined flush.
+        if (crm == 15 && (cp15->cpuid & 0xfff0) == 0xa110) crm = 7;
         if (op2 == 0 && (crm == 5 || crm == 6 || crm == 7)) {
             if (crm != 5) cp15->dataCache.invalidate();
             if (crm != 6) icacheInvalGuest(cp15->ic);
+            if (crm != 5) cpuSa1100LateOp(cpu, Sa1100LateOp::flushData, 0);
+            if (crm != 6) cpuSa1100LateOp(cpu, Sa1100LateOp::flushInstruction, 0);
             return true;
         }
-        if (op2 == 1 && (crm == 6 || crm == 10))
+        if (op2 == 1 && (crm == 6 || crm == 10)) {
+            cpuSa1100LateOp(cpu, crm == 10 ? Sa1100LateOp::cleanDataEntry : Sa1100LateOp::flushDataEntry, value);
             return cp15->dataCache.maintain(value, false, crm == 10, crm == 6);
+        }
         if (op2 == 4 && crm == 10) {
+            cpuSa1100LateOp(cpu, Sa1100LateOp::drain, 0);
             cpuSa1100BusCharge(cpu, Sa1100Bus::drain);
             return !cp15->dataCache.guard.active;
         }
@@ -365,6 +383,7 @@ static bool sa1100RegXfer(ArmCP15MMU* cp15, bool read, uint8_t reg, uint8_t crn,
             return true;
         }
         if (crm == 8) {
+            cpuSa1100LateOp(cpu, Sa1100LateOp::drain, 0);
             cpuSa1100BusCharge(cpu, Sa1100Bus::drain);
             return !cp15->dataCache.guard.active && cpuArm920BeginWait(cpu);
         }

@@ -137,7 +137,10 @@ LinkTarget ExclusiveWriteMemoryLinkTarget(size_t bitsize) {
 u32 FrondNoteThrough(EmitContext& ctx, IR::Inst* inst) {
     ctx.frond_through = 0;
     if (!ctx.conf.frond_cost_hint || !ctx.conf.enable_cycle_counting) return 0;
-    ctx.frond_through = static_cast<u32>(ctx.block.FrondCyclesThrough(static_cast<u32>(inst->GetArg(0).GetU64())));
+    const u64 through = ctx.block.FrondCyclesThrough(static_cast<u32>(inst->GetArg(0).GetU64()));
+    // Late charges on clocks << 32 | instructions ticks: the clocks.
+    const A32::UserConfig* a32 = ctx.conf.frond_page_guard_config;
+    ctx.frond_through = static_cast<u32>(ctx.conf.frond_late_log_offset && a32 && a32->frond_late_high_ticks ? through >> 32 : through);
     return ctx.frond_through;
 }
 
@@ -321,6 +324,19 @@ void EmitFrondLateLog(oaknut::CodeGenerator& code, EmitContext& ctx, oaknut::XRe
     if (!FrondLateOn(ctx)) return;
     const u32 flags = (1u << 21) | (write ? 1u << 22 : 0) | (bitsize == 64 ? 1u << 23 : 0);
     const size_t slot = *ctx.conf.frond_late_log_offset;
+    const A32::UserConfig* a32 = ctx.conf.frond_page_guard_config;
+    if (a32 && a32->frond_late_high_ticks) {
+        // Ticks are clocks << 32 | instructions: the clocks left, less the clocks through.
+        code.LSR(Xscratch0, Xticks, 32);
+        if (through >= 4096) {
+            code.MOV(Wscratch2, through);
+            code.SUB(Wscratch0, Wscratch0, Wscratch2);
+        } else if (through) {
+            code.SUB(Wscratch0, Wscratch0, through);
+        }
+        code.ADD(Wscratch0, Wscratch0, flags);
+        code.LDR(Xscratch2, Xstate, slot);
+    } else {
     code.LDR(Xscratch2, Xstate, slot);
     if (through < 4096) {
         if (through) {
@@ -332,6 +348,7 @@ void EmitFrondLateLog(oaknut::CodeGenerator& code, EmitContext& ctx, oaknut::XRe
     } else {
         code.MOV(Wscratch0, flags - through);
         code.ADD(Wscratch0, Wscratch0, Xticks.toW());
+    }
     }
     // One 64-bit store, single-copy atomic: the model thread never sees half a record.
     code.LSL(Xscratch0, Xscratch0, 32);

@@ -288,6 +288,10 @@ class MainWindow : public QMainWindow {
     void showNewtonCards(const QString& states);
     void newtonCardMenu(QMenu* menu, unsigned slot);
     QString newtonCardName(newtonCard::Media media) const;
+    QWidget *magicCapApps{}, *magicCapStorage{};
+    QLabel* magicCapNote{};
+    bool magicCapPackage{false}, magicCapPackageAsked{false};
+    QListWidget *magicCapInstalled{}, *magicCapCardApps{};
     QWidget* drivers{nullptr};  // hidden home of the controls the bar and the menu use
     QWidget* runArea{nullptr};  // the handle strip, the Palm and the panels
     PalmHolder* palmHolder{nullptr};

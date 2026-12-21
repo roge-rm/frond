@@ -297,14 +297,15 @@ fun LinkChoiceDialog(kind: LinkKind, model: RunningModel, onDismiss: () -> Unit)
             } ?: InfraredChoice.OFF
             val choices = remember {
                 InfraredChoice.infraredChoices(current, LinkStore.choices(InfraredChoice.folder(context)), model.device.irPhone,
-                    sync = SyncProtocol.forDevice(model.device) == SyncProtocol.HOT_SYNC && IrLink.syncWorks, listenPort = IrRelay.defaultPort)
+                    sync = SyncProtocol.forDevice(model.device) == SyncProtocol.HOT_SYNC && IrLink.syncWorks,
+                    listenPort = IrRelay.defaultPort, pcLink = model.device.irPcLink)
             }
             // Leaving Printer with output that isn't saved asks first.
             var leaving by remember { mutableStateOf<String?>(null) }
             // The notification for a print that arrives in the background needs this on Android 13 and later.
             val ask = rememberPrintPermissionRequest()
             val greyed = buildMap {
-                model.device.irPhoneGreyed?.let { put(InfraredChoice.PHONE, it) }
+                putAll(InfraredChoice.greyedPhone(model.device))
                 model.device.infraredPrinterGreyed?.let { put(InfraredChoice.PRINTER, it) }
             }
             ConnectionChoiceDialog("Infrared beaming", current, onDismiss, choices, greyed) {
@@ -395,7 +396,8 @@ fun LinkChoiceDialog(kind: LinkKind, model: RunningModel, onDismiss: () -> Unit)
             }
         else {
             val sync = SyncProtocol.usbHotSync(model.device)
-            RelayDialog("USB HotSync", listOf("Off", "Wait for a peer", "Connect to an address"), UsbLink,
+            RelayDialog(if (model.device.jornada720) "USB serial" else "USB HotSync",
+                listOf("Off", "Wait for a peer", "Connect to an address"), UsbLink,
                 model.usb.mode, onDismiss, syncAttached = model.usbSync,
                 useSync = if (sync) ({ onDismiss(); model.changeUsbSync() }) else null,
             ) { onDismiss(); model.changeUsb(it) }

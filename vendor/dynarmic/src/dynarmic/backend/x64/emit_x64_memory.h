@@ -318,7 +318,8 @@ template<>
             added += static_cast<size_t>(code.getCurr<const u8*>() - at);
         };
         measure([&] { code.mov(late_ptr.cvt32(), key); });
-        code.mov(time, dword[rsp + ABI_SHADOW_SPACE + offsetof(StackLayout, cycles_remaining)]);
+        // With clocks << 32 | instructions ticks, the clocks left are the high word.
+        code.mov(time, dword[rsp + ABI_SHADOW_SPACE + offsetof(StackLayout, cycles_remaining) + (ctx.conf.frond_late_high_ticks ? 4 : 0)]);
         code.add(time, late_word);
         measure([&] {
             code.shl(time.cvt64(), 32);

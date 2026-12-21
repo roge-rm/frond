@@ -272,9 +272,16 @@ bool HostInfrared::Active() const {return impl->phone || impl->printer || impl->
 std::string HostInfrared::PhoneStats() const {
     if (!impl->Linked() && !impl->printer) return "off";
     const auto& lap=impl->Linked() ? impl->Linked()->Lap() : impl->printer->Lap();const auto& s=lap.GetStats();
-    return "frames_in="+std::to_string(s.framesIn)+" frames_out="+std::to_string(s.framesOut)+
+    std::string stats="frames_in="+std::to_string(s.framesIn)+" frames_out="+std::to_string(s.framesOut)+
         " bad="+std::to_string(lap.BadFrames())+" connects="+std::to_string(s.connects)+
         " resent="+std::to_string(s.resent)+" timeouts="+std::to_string(s.timeouts);
+    if (impl->phone) {
+        const auto& ppp=impl->phone->direct;
+        stats+=" direct_lcp="+std::to_string(ppp.LcpOpen())+" direct_ipcp="+std::to_string(ppp.IpcpOpen());
+        const auto& modem=impl->phone->ppp;
+        stats+=" modem_lcp="+std::to_string(modem.LcpOpen())+" modem_ipcp="+std::to_string(modem.IpcpOpen());
+    }
+    return stats;
 }
 void HostInfrared::Stop() {
     if (impl->soc) impl->soc->SetHooks(nullptr);

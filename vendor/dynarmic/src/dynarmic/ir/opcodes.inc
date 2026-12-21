@@ -36,6 +36,7 @@ A32OPC(ExceptionRaised,                                     Void,           U32,
 A32OPC(FrondCheckDeadline,                                  Void,           U64                                                             )
 A32OPC(FrondCheckCycles,                                    Void,           U64                                                             )
 A32OPC(FrondCheckPair,                                      Void,           U64,            U64                                             )
+A32OPC(FrondFetchLine,                                      Void,           U64                                                             )
 A32OPC(DataSynchronizationBarrier,                          Void,                                                                           )
 A32OPC(DataMemoryBarrier,                                   Void,                                                                           )
 A32OPC(InstructionSynchronizationBarrier,                   Void,                                                                           )

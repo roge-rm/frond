@@ -46,8 +46,11 @@
                 "speed": "2x",
                 "touchControls": "app",
                 "usbPort": "off",
+                "webBlockLocal": false,
+                "webPages": true,
                 "wifiModule": true,
                 "workaboutNicd": false,
+                "sienaLanguage": "",
                 "workaboutSerial": ""
             }
         }

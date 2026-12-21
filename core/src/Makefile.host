@@ -32,6 +32,9 @@ ifeq ($(HOST_OS),windows)
 PLATFORM_LIBS = -lws2_32 -liphlpapi -lbcrypt -Wl,--wrap=rename
 endif
 
+# libcurl for the desktop's page fetcher (common/web/CurlFetcher). macOS's own has no pkg-config file.
+CURL_LIBS = $(or $(shell pkg-config --libs libcurl 2>/dev/null),-lcurl)
+
 # Boost headers for Dynarmic's interface (jit_dynarmic.cpp). On the default path on Linux and in
 # MSYS2; Homebrew's prefix is not on clang's.
 BOOST_INCLUDE = $(if $(filter macos,$(HOST_OS)),-I$(shell brew --prefix 2>/dev/null || echo /usr/local)/include)

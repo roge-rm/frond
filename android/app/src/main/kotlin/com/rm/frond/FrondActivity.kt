@@ -379,7 +379,7 @@ open class FrondActivity : SDLActivity() {
             machineSettings.infrared != InfraredChoice.SYNC_MANAGER)
             link.whenConnected { Thread { checkIrSync() }.apply { isDaemon = true }.start() }
         // Infrared, serial and Bluetooth over a connection are set from the machine's settings at every start.
-        val infraredPhone = machineSettings.infrared == InfraredChoice.PHONE && launchDevice().irPhoneUsable
+        val infraredPhone = machineSettings.infrared == InfraredChoice.PHONE && (launchDevice().irPhoneUsable || launchDevice().irPcLink)
         val infraredPrinter = machineSettings.infrared == InfraredChoice.PRINTER && launchDevice().infraredPrinter
         val infraredSync = machineSettings.infrared == InfraredChoice.SYNC_MANAGER && launchDevice().infrared &&
             SyncProtocol.forDevice(launchDevice()) == SyncProtocol.HOT_SYNC
@@ -507,6 +507,8 @@ open class FrondActivity : SDLActivity() {
             if (connector.isNotEmpty()) arguments += listOf("--workabout-serial", connector)
             if (machineSettings.workaboutNicd) arguments += "--workabout-nicd"
         }
+        if (device.siena && machineSettings.sienaLanguage.isNotEmpty())
+            arguments += listOf("--siena-language", machineSettings.sienaLanguage)
         if (device.zaurusHasInternalCf && machineFolder != null) {
             arguments += listOf("--microdrive", File(machineFolder, ZaurusImages.CF).path, "--microdrive-writable")
         }
@@ -540,6 +542,7 @@ open class FrondActivity : SDLActivity() {
             arguments += machineSettings.directStickArguments()
         }
         if (launchDevice().aximX51v) arguments += machineSettings.hostGpu3dArguments()
+        if (launchDevice().webPages) arguments += machineSettings.webPagesArguments(machineFolder())
         arguments += listOf("--window-background", BACKGROUND_HEX)
         // The core turns the Zodiac's view with its OS only when the app turns with it too.
         if (launchDevice().zodiac && !followsProgram()) arguments += listOf("--view-turn", "window")
@@ -1361,7 +1364,9 @@ open class FrondActivity : SDLActivity() {
 
     // Sends the machine's saved Speed to the core, which changes it at once.
     fun applySpeed() {
-        val wanted = CpuSpeed.forCore((Sessions.forPath(this, sessionPath)?.settings ?: return).speed, launchDevice().runs68k).arg
+        val device = launchDevice()
+        val saved = Sessions.forPath(this, sessionPath)?.settings ?: return
+        val wanted = CpuSpeed.forCore(saved.forDevice(device).speed, device.runs68k).arg
         Thread({
             val reply = link.request("speed", wanted, timeoutSeconds = 10)
             if (!reply.ok) Log.w(TAG, "speed: ${reply.code} ${reply.message}")
@@ -1656,7 +1661,13 @@ open class FrondActivity : SDLActivity() {
                         link.request(protocol.startCommand, connection, timeoutSeconds = 10)
                     } else if (protocol == SyncProtocol.ACTIVE_SYNC) {
                         link.request(protocol.startCommand, PartnershipQuestion.START_ARGUMENT, timeoutSeconds = 10)
+                    } else if (protocol == SyncProtocol.MAGIC_CAP) {
+                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                            bar.syncStatus = "Syncing Magic Cap"
+                        }
+                        link.request(protocol.startCommand, timeoutSeconds = 3600)
                     } else if (protocol == SyncProtocol.PSION || dock) {
+                        // The reply comes when the sync is over; Cancel in the busy dialog stops it.
                         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
                             val status = if (dock) "Tap Connect in Connection on the Newton." else "Syncing Contacts"
                             bar.syncStatus = status
@@ -1669,7 +1680,7 @@ open class FrondActivity : SDLActivity() {
                     } else link.request(protocol.startCommand, timeoutSeconds = 10)
                 }
                 if (reply == null) bar.syncAssignment = true
-                else if (protocol == SyncProtocol.PSION || dock) {
+                else if (protocol == SyncProtocol.PSION || protocol == SyncProtocol.MAGIC_CAP || dock) {
                     bar.syncStatus = null
                     // No answer yet isn't a failure: the core may still finish, and its sync state says how it went.
                     menuModel?.note = when {
@@ -1690,7 +1701,7 @@ open class FrondActivity : SDLActivity() {
                 menuModel?.note = e.message ?: "Couldn't start ${protocol.label}."
             } finally {
                 if (linkJob) model?.endLinkJob()
-                if (dock) bar.syncStatus = null
+                if (protocol == SyncProtocol.MAGIC_CAP || dock) bar.syncStatus = null
                 bar.syncStarting = false
             }
         }

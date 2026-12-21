@@ -8,17 +8,30 @@ class DevicePickerTest {
     private fun ids(group: String) = DevicePicker.groups().first { it.first == group }.second.map { it.id }
 
     @Test fun groupsInOrder() {
-        assertEquals(listOf("Palm OS 5", "Palm classic", "Handspring", "Sony CLIÉ", "Tapwave", "Dell", "HP", "AlphaSmart", "IBM", "Sharp", "Psion", "Microsoft", "Nokia"), DevicePicker.groups().map { it.first })
+        assertEquals(listOf("Palm OS 5", "Palm classic", "Handspring", "Sony CLIÉ", "Tapwave", "Dell", "HP", "AlphaSmart", "IBM", "Sharp", "Psion", "Microsoft", "Nokia", "Magic Cap", "Newton"), DevicePicker.groups().map { it.first })
     }
 
     @Test fun everyDeviceHasAGroupAndADate() {
         for (d in Device.shown) {
             assertTrue("${d.id} has no group", d.group in deviceGroups)
             // Month 00 when only the year is known.
-            if (!d.deviceEmulator)
+            if (!d.deviceEmulator && d.id != "newton-j1")
                 assertTrue("${d.id} has no release date", d.released / 100 in 1991..2010 && d.released % 100 in 0..12)
         }
         assertEquals(Device.shown.size, DevicePicker.groups().sumOf { it.second.size })
+    }
+
+    @Test fun magicCapGroupOffersQualifiedDevices() {
+        val expected = setOf(
+            "sony-magic-link-pic1000", "sony-magic-link-pic2000", "motorola-envoy", "magiccap-hix300",
+        )
+        val groups = DevicePicker.groups(Device.shown + stagedFirmwareDevices)
+        val magicCap = groups.single { it.first == "Magic Cap" }.second
+        assertEquals(expected, magicCap.map { it.id }.toSet())
+        assertEquals(setOf("sony-magic-link-pic2000", "motorola-envoy"),
+            magicCap.filter { Device.byId(it.id) != null }.map { it.id }.toSet())
+        assertTrue(magicCap.filter { it.id in setOf("sony-magic-link-pic1000", "magiccap-hix300") }
+            .all { it in stagedFirmwareDevices })
     }
 
     @Test fun psionsUseThePsionGroupAndSavedMachinesResolve() {

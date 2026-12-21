@@ -20,6 +20,7 @@
 void icacheConfigureSa1100(struct icache* ic, ArmCpu* cpu) {
     ic->sa1100Cpu = cpu;
     ic->sa1100HasLines = false;
+    ic->sa1100Late = false;
     std::memset(ic->sa1100Victim, 0, sizeof(ic->sa1100Victim));
 }
 
@@ -225,6 +226,7 @@ static FORCE_INLINE bool icachePrvArm920Fetch(struct icache* ic, uint32_t va, un
     bool cacheable;
     if (!icachePrvTranslateV4T<true>(ic, va, privileged, fsr, pa, cacheable)) return false;
     const bool cached = ic->arm920Enabled && !ic->arm920LeanWord && cacheable;
+    if (__builtin_expect(ic->sa1100Late, 0)) cpuSa1100LateStepFetch(ic->sa1100Cpu, va, pa, ic->arm920Enabled && cacheable);
     const auto fetchUncached = [&] {
         if (ic->sa1100Cpu) cpuSa1100BusCharge(ic->sa1100Cpu, Sa1100Bus::read);
         if (size == 2) {
@@ -283,6 +285,24 @@ static FORCE_INLINE bool icachePrvArm920Fetch(struct icache* ic, uint32_t va, un
     *from = icachePrvInstallV4Line<arm926>(ic, va, words);
     *word = extract(words[(va & 31) / 4]);
     return true;
+}
+
+void icacheArm926PrefetchLine(struct icache* ic, uint32_t mva) {
+    if (!ic->arm920Enabled || ic->arm920LeanWord) return;
+    mva = maskLine(mva);
+    uint_fast8_t fsr = 0;
+    uint32_t pa;
+    bool cacheable;
+    if (!icachePrvTranslateV4T<true>(ic, mva, true, &fsr, pa, cacheable) ||
+        !cacheable || !memIsBufferRange(ic->mem, pa, 32, false))
+        return;
+    const unsigned set = armCacheSet<true>(mva);
+    const auto* tags = ic->arm920Tags[set & 7] + armCacheWayBase<true>(set);
+    if (arm926FindTag(tags, mva) != 4) return;
+    uint32_t words[8];
+    for (unsigned i = 0; i < 8; ++i)
+        if (!memInstructionFetch<4>(ic->mem, pa + i * 4, words + i)) return;
+    icachePrvInstallV4Line<true>(ic, mva, words);
 }
 
 // The JIT only refills from a live, cacheable RAM mapping at the instruction it has reached.

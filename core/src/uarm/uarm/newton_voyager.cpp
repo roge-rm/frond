@@ -1186,6 +1186,7 @@ std::vector<uint8_t> NewtonVoyagerMachine::firmware() const {
 }
 
 bool NewtonVoyagerMachine::saveState(std::vector<uint8_t>& out, std::string& why) {
+    updateIrq();
     const bool strongArm = voyager.device != deviceTypeEmate300;
     auto registers = std::make_unique<Sa1100SavedState>();
     Arm710CostState cost;

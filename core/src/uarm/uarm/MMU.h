@@ -55,6 +55,8 @@ bool mmuTlbLive(const struct ArmMmu *mmu, uint32_t va);
 void mmuSetFillWatch(struct ArmMmu *mmu, const uint8_t *pages);
 uint32_t mmuWatchedFills(const struct ArmMmu *mmu, const uint32_t **pages);
 MMUTranslateResult mmuTranslateInspectAccess(ArmMmu*, uint32_t, bool privileged, bool write);
+// The guest's translation with the TLB left as it is: a missing entry is walked and not filled.
+MMUTranslateResult mmuTranslateWithoutFill(ArmMmu*, uint32_t, bool privileged, bool write);
 // Inspect a read that would leave the TLB unchanged, including a nonuniform small page.
 bool mmuInspectReadWithoutFill(ArmMmu*, uint32_t, bool privileged, MMUTranslateResult& result);
 // A 4 KB page the TLB doesn't hold (a small page with a different AP for each 1 KB subpage): whether every

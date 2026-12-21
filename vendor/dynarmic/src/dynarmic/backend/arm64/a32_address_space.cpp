@@ -300,6 +300,7 @@ IR::Block A32AddressSpace::GenerateIR(IR::LocationDescriptor descriptor, A32::Tr
     options.psr_immediate_callback = conf.psr_immediate_callback;
     options.be32_word_invariant = conf.be32_word_invariant;
     options.frond_memory_runs = conf.frond_memory_runs;
+    options.frond_fetch_lines = conf.frond_late_log && conf.frond_late_fetch_lines;
     IR::Block ir_block = A32::Translate(A32::LocationDescriptor{descriptor}, tcb, options);
 
     Optimization::PolyfillPass(ir_block, {});

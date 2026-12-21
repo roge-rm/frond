@@ -48,6 +48,8 @@ IR::Block TranslateArm(LocationDescriptor descriptor, TranslateCallbacks* tcb, c
 
         if (const auto arm_instruction = tcb->MemoryReadCode(arm_pc)) {
             visitor.current_instruction_size = 4;
+            // Frond: a fetch that went to memory (a refused one is interpreted, and logs its own).
+            if (options.frond_fetch_lines && (instructions == 0 || (arm_pc & 31) == 0)) visitor.ir.FrondFetchLine();
 
             tcb->PreCodeTranslationHook(false, arm_pc, visitor.ir);
             ticks_for_instruction = tcb->GetTicksForCode(false, arm_pc, *arm_instruction);

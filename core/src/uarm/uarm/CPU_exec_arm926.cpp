@@ -46,6 +46,15 @@ uint32_t cpuArm926RunFast(ArmCpu* cpu, uint32_t budget, uint32_t count, const ui
                                              context, run);
 }
 
+uint32_t cpuArm926RunTimedFast(ArmCpu* cpu, uint32_t budget, uint32_t stop, ArmExactCheck check,
+                               void* context, ArmExactRun* run) {
+    if (cpu->T)
+        return cpuPrvRunExact<true, true, true, true, false, false, true>(cpu, budget, budget, &stop, 1, 0, 0,
+                                                                         check, context, run);
+    return cpuPrvRunExact<true, false, true, true, false, false, true>(cpu, budget, budget, &stop, 1, 0, 0,
+                                                                      check, context, run);
+}
+
 uint32_t cpuArm926RunDmaCacheLoop(ArmCpu* cpu, uint32_t budget, bool clean) {
     constexpr uint32_t cleared = SLOW_PATH_REASON_INSTRUCTION_SET_CHANGE | SLOW_PATH_REASON_RESCHEDULE |
                                  SLOW_PATH_REASON_PACE_SYSCALL_BREAK | SLOW_PATH_REASON_INJECTED_CALL_DONE;

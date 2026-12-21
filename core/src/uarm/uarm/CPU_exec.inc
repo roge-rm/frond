@@ -249,6 +249,9 @@ static void execFn_peephole_ADC_memcpy(struct ArmCpu *cpu, uint32_t instr) {
 
 template <int memorySystemKind, bool wasT>
 static void execFn_invalid(struct ArmCpu *cpu, uint32_t instr) {
+    // StrongARM falls through unallocated NV words, including CE's abort handler literals.
+    if constexpr (!wasT)
+        if (cpu->model == ArmCpuModel::sa1100 && (instr >> 28) == 15) return;
     ++cpu->undefinedCount;
     cpu->undefinedPc = cpu->curInstrPC;
     cpu->undefinedInstr = instr;
@@ -264,6 +267,14 @@ static void execFn_invalid(struct ArmCpu *cpu, uint32_t instr) {
 
     cpuPrvException<memorySystemKind>(cpu, cpu->vectorBase + ARM_VECTOR_OFFT_UND, cpu->curInstrPC + (wasT ? 2 : 4),
                     ARM_SR_MODE_UND | ARM_SR_I);
+}
+
+template <int memorySystemKind, bool wasT>
+static void execFn_invalidMedia(struct ArmCpu* cpu, uint32_t instr) {
+    // StrongARM treats this space as undefined only when the ARM condition passes.
+    if (cpu->model == ArmCpuModel::sa1100 && (instr >> 28) != 15 && cpuPrvConditionFails(cpu, instr))
+        return;
+    execFn_invalid<memorySystemKind, wasT>(cpu, instr);
 }
 
 template <int memorySystemKind, bool wasT, bool align2>
@@ -1003,7 +1014,11 @@ static void execFn_dproc(struct ArmCpu *cpu, uint32_t instr) {
     }
 
     if (!setFlags) {
-        if constexpr (destPc && armKindIsArm1136(memorySystemKind)) {
+        if constexpr (destPc && armKindIsArm926(memorySystemKind)) {
+            // ARM926 ALU writes to PC stay in the current instruction set.
+            icacheArm920BranchInline(cpu->ic);
+            cpu->regs[REG_NO_PC] = res & (wasT ? ~1u : ~3u);
+        } else if constexpr (destPc && armKindIsArm1136(memorySystemKind)) {
             if (!wasT && cpu->model == ArmCpuModel::cortexA8) cpuPrvSetPC<memorySystemKind>(cpu, res);
             else cpu->regs[REG_NO_PC] = res & (wasT ? ~1u : ~3u);
         } else
@@ -1205,7 +1220,7 @@ static Arm920DataCache::Line* cpuPrvSa1100MultipleLine(ArmCpu* cpu, uint32_t add
     auto& line = cache->lines[segment][cache->recent[segment][0] & 63];
     if (!line.valid || line.va != (mva & ~31u)) return nullptr;
     if constexpr (!load) {
-        if (cache->check || !cpuPrvSa1100DirectRamLine(cpu, line.pa)) return nullptr;
+        if (!cpuPrvSa1100WritableLine(cpu, cache, line.pa)) return nullptr;
         // Code and page-table watches use the live translation, not the retained cache tag.
         const auto translation = mmuTranslateCached<true, true>(cpu->memorySystem.mmu, mva, cpu->privileged);
         const uint32_t pa = MMU_TRANSLATE_RESULT_PA(translation);
@@ -1499,8 +1514,8 @@ static void execFn_memop_load_store_multi(struct ArmCpu *cpu, uint32_t instr) {
     }
 
     if constexpr (armKindIsArm920(memorySystemKind) && !wasT && !sBit) {
-        if (cpu->model == ArmCpuModel::sa1100 && cpuPrvJitBlocks(cpu) && !cpu->nativeCallDepth && !(ea & 3) &&
-            (regsList & (regsList - 1))) {
+        if (cpu->model == ArmCpuModel::sa1100 && (cpuPrvJitBlocks(cpu) || cpu->sa1100ExactBlocks) && !cpu->saLate &&
+            !cpu->nativeCallDepth && !(ea & 3) && (regsList & (regsList - 1))) {
             const uint32_t finalBase = up ? origBaseRegVal + 4 * uint32_t(__builtin_popcount(regsList)) : bottom;
             cpuPrvSa1100Multiple<isLoad>(cpu, regsList, ea + (before ? 4 : 0), reg, origBaseRegVal, finalBase,
                                         mode & ARM_MODE_4_WBK);
@@ -2108,7 +2123,7 @@ static ExecFn ATTR_EMCC_NOINLINE cpuPrvDecoderArm(uint32_t instr) {
         case 6:
         case 7:                        // load/store reg offset
             if (instr & 0x00000010UL)  // media and undefined instrs
-                return PREFIX_EXEC_FN(execFn_invalid<memorySystemKind, wasT>);
+                return PREFIX_EXEC_FN(execFn_invalidMedia<memorySystemKind, wasT>);
 
         load_store_mode_2: {
             const uint_fast8_t mode = cpuPrvArmAdrModeDecode_2(instr);
@@ -3098,7 +3113,7 @@ static uint32_t cpuPrvArm926BlankBlock(ArmCpu* cpu, uint32_t pc, uint32_t instr,
 #include "arm926_mixed.h"
 
 template <bool arm926, bool thumb = false, bool fast = false, bool observe = true, bool unitCost = false,
-          bool mixed = false>
+          bool mixed = false, bool timedStop = false>
 static uint32_t cpuPrvRunExact(ArmCpu *cpu, uint32_t budget, uint32_t count, const uint32_t *stops, uint32_t stopCount,
                                uint32_t rangeStart, uint32_t rangeEnd, ArmExactCheck check, void *context,
                                ArmExactRun *run, uint32_t delayPc = UINT32_MAX, uint32_t blankCheckPc = UINT32_MAX,
@@ -3106,6 +3121,7 @@ static uint32_t cpuPrvRunExact(ArmCpu *cpu, uint32_t budget, uint32_t count, con
     static_assert(!mixed || (arm926 && !thumb && !fast && !observe && unitCost));
     static_assert(observe || !fast || unitCost);
     static_assert(!unitCost || (arm926 && !observe));
+    static_assert(!timedStop || (arm926 && fast && observe && !unitCost));
     run->count = 0;
     if constexpr (observe) run->stopAfter = false;
     struct icache *const ic = cpu->ic;
@@ -3130,7 +3146,8 @@ static uint32_t cpuPrvRunExact(ArmCpu *cpu, uint32_t budget, uint32_t count, con
     Arm926LoopCodeProof blankProof{};
     icache::Arm920Line* recentLine = nullptr;
     const auto* mmu = ic->memorySystem.mmu;
-    if constexpr (arm926 && observe) {
+    const uint32_t stopPc = timedStop ? stops[0] : 0;
+    if constexpr (arm926 && observe && !timedStop) {
         for (uint32_t i = 0; i < stopCount; ++i) stopMask |= uint64_t(1) << ((stops[i] >> 2) & 63);
     }
     constexpr uint32_t jitMinLength = 6;
@@ -3141,7 +3158,9 @@ static uint32_t cpuPrvRunExact(ArmCpu *cpu, uint32_t budget, uint32_t count, con
 #endif
     while (acc < budget && (unitCost || done < count)) {
         const uint32_t pc = cpu->regs[REG_NO_PC];
-        if constexpr (observe) {
+        if constexpr (timedStop) {
+            if (pc == stopPc) break;
+        } else if constexpr (observe) {
             if constexpr (arm926) {
                 if (pc >= rangeStart && pc < rangeEnd) break;
             }
@@ -3232,8 +3251,13 @@ static uint32_t cpuPrvRunExact(ArmCpu *cpu, uint32_t budget, uint32_t count, con
                 // complete straight-line runs that fit before every boundary.
                 if (length >= jitMinLength && length <= left) {
                     const auto end = uint64_t(pc) + length * size;
-                    bool blocked = rangeStart < rangeEnd && pc < rangeEnd && rangeStart < end;
-                    for (uint32_t i = 0; i < stopCount; ++i) blocked |= pc <= stops[i] && stops[i] < end;
+                    bool blocked;
+                    if constexpr (timedStop) {
+                        blocked = pc <= stopPc && stopPc < end;
+                    } else {
+                        blocked = rangeStart < rangeEnd && pc < rangeEnd && rangeStart < end;
+                        for (uint32_t i = 0; i < stopCount; ++i) blocked |= pc <= stops[i] && stops[i] < end;
+                    }
                     if (!blocked && !thumb) {
                         for (uint64_t at = pc; at < end && !blocked; at += size) {
                             const unsigned slot = (at & 31) / size;
@@ -3253,15 +3277,17 @@ static uint32_t cpuPrvRunExact(ArmCpu *cpu, uint32_t budget, uint32_t count, con
                             cpu->Q = (cpsr & ARM_SR_Q) != 0;
                             cpu->curInstrPC = pc + (clocks - 1) * size;
                             if constexpr (observe) {
-                                run->pc = cpu->curInstrPC;
-                                const uint32_t word = line->words[(run->pc & 31) / 4];
-                                run->instr = thumb ? uint16_t(word >> ((run->pc & 2) * 8)) : word;
-                                run->flags = before;
+                                if constexpr (!timedStop) {
+                                    run->pc = cpu->curInstrPC;
+                                    const uint32_t word = line->words[(run->pc & 31) / 4];
+                                    run->instr = thumb ? uint16_t(word >> ((run->pc & 2) * 8)) : word;
+                                    run->flags = before;
+                                }
                                 run->accBefore = acc + clocks - 1;
                             }
                             cycleAcc = acc += clocks;
                             done += clocks;
-                            if constexpr (observe) run->count = done;
+                            if constexpr (observe && !timedStop) run->count = done;
                             continue;
                         }
                     }
@@ -3302,7 +3328,7 @@ static uint32_t cpuPrvRunExact(ArmCpu *cpu, uint32_t budget, uint32_t count, con
             const uint8_t bit = uint8_t(1u << ((pc & 31) / 4));
             if (!(line->armNote[2] & bit)) {
                 if (!check(context, instr, line->armNote, bit)) break;
-                if constexpr (arm926 && (!observe || fast)) {
+                if constexpr (arm926 && (!observe || fast) && !timedStop) {
                     const bool delay = pc == delayPc;
                     const bool blank = pc == blankCheckPc;
                     const bool canFold = loopFolds && !cpu->costMemory && !cpu->codeHookCount &&
@@ -3360,13 +3386,15 @@ static uint32_t cpuPrvRunExact(ArmCpu *cpu, uint32_t budget, uint32_t count, con
             cpuPrvClearSlowPath(cpu, SLOW_PATH_REASON_INSTRUCTION_SET_CHANGE | SLOW_PATH_REASON_RESCHEDULE |
                                       SLOW_PATH_REASON_PACE_SYSCALL_BREAK | SLOW_PATH_REASON_INJECTED_CALL_DONE);
         if constexpr (observe) {
-            run->pc = pc;
-            run->instr = instr;
-            if constexpr (arm926)
-                run->flags = cpu->flags | (cpu->Q ? ARM_SR_Q : 0) | (cpu->I ? ARM_SR_I : 0) |
-                             (cpu->F ? ARM_SR_F : 0) | (thumb ? ARM_SR_T : 0) | cpu->M;
-            else
-                run->flags = cpu->flags;
+            if constexpr (!timedStop) {
+                run->pc = pc;
+                run->instr = instr;
+                if constexpr (arm926)
+                    run->flags = cpu->flags | (cpu->Q ? ARM_SR_Q : 0) | (cpu->I ? ARM_SR_I : 0) |
+                                 (cpu->F ? ARM_SR_F : 0) | (thumb ? ARM_SR_T : 0) | cpu->M;
+                else
+                    run->flags = cpu->flags;
+            }
             run->accBefore = acc;
         }
         cpu->curInstrPC = pc;
@@ -3377,10 +3405,10 @@ static uint32_t cpuPrvRunExact(ArmCpu *cpu, uint32_t budget, uint32_t count, con
         cpuPrvDecompressExecFn(decoded)(cpu, instr);
         cpuPrvTakeCharge(cpu, acc, cycleAcc);
         ++done;
-        if constexpr (observe) run->count = done;
+        if constexpr (observe && !timedStop) run->count = done;
         if (cpu->slowPath || (observe && run->stopAfter) || cpu->T != thumb || cpu->exceptionSequence != sequence) break;
     }
-    if constexpr (!observe) run->count = done;
+    if constexpr (!observe || timedStop) run->count = done;
     // As cpuPrvEndBatch.
     acc += cpu->jitHint.pending;
     cpu->jitHint.pending = 0;
@@ -3608,14 +3636,13 @@ static bool cpuPrvSa1100SectorCopy(ArmCpu* cpu, uint32_t cycles, uint32_t& acc, 
 }
 
 // Before the switch to 32-bit space, the Newton reset stub uses only these forms.
-static FORCE_INLINE void cpuPrvArm610Bootstrap(ArmCpu* cpu, uint32_t instr) {
-    if (likely((*cpu->cp15ControlWord & 0x30) == 0x30) || cpu->model != ArmCpuModel::arm610) return;
+static FORCE_INLINE bool cpuPrvArm610Bootstrap(const ArmCpu* cpu, uint32_t instr) {
+    if (likely((*cpu->cp15ControlWord & 0x30) == 0x30) || cpu->model != ArmCpuModel::arm610) return true;
     const bool branch = (instr & 0xff000000) == 0xea000000;
     const bool mov = (instr & 0xffff0000) == 0xe3a00000 && (instr >> 12 & 15) != 15;
     const bool control = (instr & 0xffff0ff0) == 0xee010f10 && (instr >> 12 & 15) != 15 &&
                          (cpu->regs[instr >> 12 & 15] & 0x30) == 0x30;
-    if (!branch && !mov && !control)
-        ERR("ARM610: unsupported 26-bit instruction %#010x at %#010x\n", instr, cpu->curInstrPC);
+    return branch || mov || control;
 }
 
 // cpuCycleArm and cpuCycleThumb without a debugger, injected call or native PC break.
@@ -3659,8 +3686,10 @@ ATTR_EMCC_NOINLINE static uint32_t cpuCycleLine(struct ArmCpu *cpu, uint32_t cyc
         const uint32_t mva = cpuPrvXscaleMva(cpu, pc);
         const struct icacheline *line = ic->cache + calculateIndex(mva);
         uint32_t offset = calculateLineIndex(mva);
-        uint32_t cached = line->decoded[offset >> 1];
-        if (unlikely(alwaysFetch || (pc & (size - 1)) || line->revision != ic->revision ||
+        // StrongARM Exact keeps decoded instructions on the live hardware cache line.
+        const bool hardwareCacheOnly = strongArm && cpu->sa1100ExactBlocks;
+        uint32_t cached = hardwareCacheOnly ? 0 : line->decoded[offset >> 1];
+        if (unlikely(alwaysFetch || hardwareCacheOnly || (pc & (size - 1)) || line->revision != ic->revision ||
                      line->tag != calculateTag(mva) || (cached & DECODED_BITS) != kind ||
                      line->fetchKey != icacheFetchKey(ic, cpu->privileged))) {
             uint32_t instr = 0, decoded = 0;
@@ -3738,10 +3767,11 @@ ATTR_EMCC_NOINLINE static uint32_t cpuCycleLine(struct ArmCpu *cpu, uint32_t cyc
             }
             acc += cpuPrvSlotCharge<strongArm>(cpu, ic->lastCost) - 1;
             cycleAcc = acc;
-            if constexpr (armKindIsArm710(memorySystemKind) && size == 4)
-                cpuPrvArm610Bootstrap(cpu, instr);
             cpu->regs[REG_NO_PC] = pc + size;
-            if (!glesHleInterpret(cpu, acc, cycleAcc)) cpuPrvDecompressExecFn(decoded)(cpu, instr);
+            if (armKindIsArm710(memorySystemKind) && size == 4 && !cpuPrvArm610Bootstrap(cpu, instr))
+                execFn_invalid<memorySystemKind, false>(cpu, instr);
+            else if (!glesHleInterpret(cpu, acc, cycleAcc))
+                cpuPrvDecompressExecFn(decoded)(cpu, instr);
             cpuPrvTakeCharge(cpu, acc, cycleAcc);
             if (cpu->slowPath) break;
             continue;
@@ -3773,10 +3803,11 @@ ATTR_EMCC_NOINLINE static uint32_t cpuCycleLine(struct ArmCpu *cpu, uint32_t cyc
             if constexpr (oneClock) ++acc;
             else acc += cpuPrvSlotCharge<strongArm>(cpu, line->cost[offset >> 1]);
             cycleAcc = acc;
-            if constexpr (armKindIsArm710(memorySystemKind) && size == 4)
-                cpuPrvArm610Bootstrap(cpu, instr);
             cpu->regs[REG_NO_PC] = pc + size;
-            if (!glesHleInterpret(cpu, acc, cycleAcc)) cpuPrvDecompressExecFn(int32_t(cached) >> DECODED_BITS_SHIFT)(cpu, instr);
+            if (armKindIsArm710(memorySystemKind) && size == 4 && !cpuPrvArm610Bootstrap(cpu, instr))
+                execFn_invalid<memorySystemKind, false>(cpu, instr);
+            else if (!glesHleInterpret(cpu, acc, cycleAcc))
+                cpuPrvDecompressExecFn(int32_t(cached) >> DECODED_BITS_SHIFT)(cpu, instr);
             cpuPrvTakeCharge(cpu, acc, cycleAcc);
             if (cpu->slowPath) return acc;
 
@@ -3945,10 +3976,11 @@ ATTR_EMCC_NOINLINE static uint32_t cpuCycleArm(struct ArmCpu *cpu, uint32_t cycl
         acc += cpuPrvSlotCharge(cpu, cost) - 1;
         cycleAcc = acc;
 
-        if constexpr (armKindIsArm710(memorySystemKind)) cpuPrvArm610Bootstrap(cpu, instr);
         cpu->regs[REG_NO_PC] += 4;
-
-        if (!glesHleInterpret(cpu, acc, cycleAcc)) cpuPrvDecompressExecFn(decoded)(cpu, instr);
+        if (armKindIsArm710(memorySystemKind) && !cpuPrvArm610Bootstrap(cpu, instr))
+            execFn_invalid<memorySystemKind, false>(cpu, instr);
+        else if (!glesHleInterpret(cpu, acc, cycleAcc))
+            cpuPrvDecompressExecFn(decoded)(cpu, instr);
 
         cpuPrvTakeCharge(cpu, acc, cycleAcc);
         if constexpr (debug) {
@@ -4012,7 +4044,7 @@ static FORCE_INLINE uint32_t cpuPrvCycleBody(struct ArmCpu *cpu, uint32_t cycles
         }
         if constexpr (armKindIsArm920(memorySystemKind)) {
             if (cpuModelIsStrongArm(cpu->model)) {
-                if (cpu->model == ArmCpuModel::sa1100 && cpuPrvJitBlocks(cpu))
+                if (cpu->model == ArmCpuModel::sa1100 && (cpuPrvJitBlocks(cpu) || cpu->sa1100ExactBlocks))
                     return cpuCycleLine<memorySystemKind, 4, false, true, true>(cpu, cycles);
                 return cpuCycleLine<memorySystemKind, 4, false, true>(cpu, cycles);
             }

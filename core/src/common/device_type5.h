@@ -119,19 +119,29 @@ enum DeviceType5 {
     deviceTypeNokiaN810 = 115,
     deviceTypeNokia770 = 116,
     deviceTypeNokiaN900 = 117,
-    deviceTypeNewtonNotepad = 118,
-    deviceTypeNewtonOmp = 119,
-    deviceTypeSharpPi7000 = 120,
-    deviceTypeSiemensNotePhone = 121,
-    deviceTypeNewtonMp110 = 122,
-    deviceTypeNewtonMp120 = 123,
-    deviceTypeMotorolaMarco = 124,
-    deviceTypeNewtonLindy = 125,
-    deviceTypeNewtonMp130 = 126,
-    deviceTypeNewtonJ1 = 127,
-    deviceTypeEmate300 = 128,
-    deviceTypeNewtonMp2000 = 129,
-    deviceTypeNewtonMp2100 = 130,
+    deviceTypeMagicLinkPic1000 = 118,
+    deviceTypeMagicLinkPic2000 = 119,
+    deviceTypeMotorolaEnvoy = 120,
+    deviceTypeHix300 = 121,
+    deviceTypeSonyEricssonP900 = 122,
+    deviceTypeSonyEricssonP800 = 123,
+    deviceTypeSonyEricssonP910 = 124,
+    deviceTypeHpJornada720 = 129,
+    deviceTypeHpJornada728 = 130,
+    deviceTypeHpJornada820 = 131,
+    deviceTypeNewtonNotepad = 132,
+    deviceTypeNewtonOmp = 133,
+    deviceTypeSharpPi7000 = 134,
+    deviceTypeSiemensNotePhone = 135,
+    deviceTypeNewtonMp110 = 136,
+    deviceTypeNewtonMp120 = 137,
+    deviceTypeMotorolaMarco = 138,
+    deviceTypeNewtonLindy = 139,
+    deviceTypeNewtonMp130 = 140,
+    deviceTypeNewtonJ1 = 141,
+    deviceTypeEmate300 = 142,
+    deviceTypeNewtonMp2000 = 143,
+    deviceTypeNewtonMp2100 = 144,
     deviceTypeInvalid = -1
 };
 
@@ -255,12 +265,16 @@ constexpr bool deviceTypeIsPsionStrongArm5(int deviceType) {
     return deviceTypeIsPsionThera5(deviceType) || deviceType == deviceTypePsionNetPad;
 }
 
+constexpr bool deviceTypeIsJornada5(int type) {
+    return type == deviceTypeHpJornada720 || type == deviceTypeHpJornada728 || type == deviceTypeHpJornada820;
+}
+
 constexpr bool deviceTypeHasCompactFlash5(int deviceType) {
     return deviceTypeIsZaurus5(deviceType) || deviceTypeIsPsion5mxFamily5(deviceType) ||
            deviceType == deviceTypeHp360lx || deviceType == deviceTypePsionSeries5 ||
            deviceType == deviceTypeOregonOsaris || deviceType == deviceTypeGeofoxOne ||
            deviceType == deviceTypeIpaq210 || deviceType == deviceTypeClieVZ90 ||
-           deviceType == deviceTypeAximX51v ||
+           deviceType == deviceTypeAximX51v || deviceTypeIsJornada5(deviceType) ||
            deviceTypeIsPsionThera5(deviceType);
 }
 

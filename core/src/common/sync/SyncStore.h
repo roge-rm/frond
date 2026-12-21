@@ -210,6 +210,8 @@ class SyncProfile {
     std::vector<PimPending> PendingPimWrites(const std::string& scope, std::string& error);
     bool SetPendingPimWrite(const std::string& scope, const PimPending& pending, std::string& error);
     bool ClearPendingPimWrite(const std::string& scope, int64_t recordId, std::string& error);
+    bool AdvanceMagicCapCheckpoint(const std::string& scope, const std::string& previous,
+                                   std::string& next, std::string& error);
     bool BeginPimChange(std::string& error);
     bool CommitPimChange(std::string& error);
     void RollBackPimChange();

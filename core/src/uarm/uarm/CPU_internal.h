@@ -365,6 +365,7 @@ struct ArmCpu {
     uint8_t costLastPolicy;
     // Per host TLB entry, written with it: the page's C (bit 0), B (1) and X (2) bits and its region (4-6).
     uint8_t hostTlbInfo[2][HOST_TLB_SIZE];
+    uint32_t saHostTlbPa[2][HOST_TLB_SIZE];  // raw PA of each StrongARM lean entry
 
     struct ArmBankedRegs bank_usr;  // usr regs when in another mode
     struct ArmBankedRegs bank_svc;  // svc regs when in another mode
@@ -502,6 +503,7 @@ struct ArmCpu {
     Arm920LeanPage leanPage;
     Arm920LeanGuard leanGuard;
     void* leanContext;
+    Sa1100ArrayPage saArrayPage;
     // The RAM pages and lines the decode cache holds code from, and the data accesses this lean run made
     // that the step would count as bus accesses.
     Arm920CodeMap* leanCode;
@@ -529,7 +531,19 @@ struct ArmCpu {
     // hot fields above.
     cost::Arm710Cache arm710Cache;
     Sa1100WriteBuffer sa1100WriteBuffer;
-    bool sa1100ClockSwitch, sa1100FullClock, sa1100ReadBufferActive;
+    bool sa1100ClockSwitch, sa1100FullClock, sa1100ReadBufferActive, sa1100ExactBlocks;
+    // StrongARM Fast with late charges (cpuSa1100SetLate): data accesses and I-cache line fetches go to the late
+    // charge log, the SA-1100 cache and write buffer model runs on the model thread. saLateLine is the MVA line the
+    // last logged lean or interpreted fetch was in (~0 after a JIT run, an I-cache flush or an uncached fetch).
+    bool saLate;
+    uint32_t saLateLine;
+    // Issue clocks per tick of the running JIT run (cpuSa1100JitIssueScale): its code counts full rate clocks.
+    uint32_t saLateScale;
+    // The pc a late JIT part last refused at its start (the uncached SWI vector): a part that ends there runs it lean.
+    uint32_t saLateRefused;
+    // Local mode interpreter step (cpuSa1100LateStepCap): the clocks it may take, issue and charges together, and
+    // the charges taken in it so far. Cap 0 is off.
+    uint32_t saStepCap, saStepCharges;
     Sa1100ReadCf sa1100ReadCf;
     void* sa1100CfContext;
     const uint32_t *jitAccessPcs;
@@ -558,6 +572,7 @@ struct ArmCpu {
     struct FrondJit *jit;
     // cpuJitMemoryOnly: code fetches outside RAM and ROM fail, and are noted.
     bool jitMemoryOnly, jitRefused;
+    bool jitFetchNoFill;  // cpuJitFetchNoFill
     // ARM920T Fast blocks (cpuArm920SetJit): the JIT is run only by cpuArm920RunJit, never by cpuCycle
     // (jitLoopOnly), and while jitBlocks is on it reads code and data from the lean pages. jitCode has the
     // RAM pages and lines it has translated code from, as leanCode.
@@ -566,7 +581,8 @@ struct ArmCpu {
     // Fast blocks: RAM pages holding code whose stores came through the lean slow path, keyed as the host TLB
     // is, with their host page and physical page (cpuJitCodePageWrite). A store there that meets no code goes
     // straight to the page. The epoch too, as a wrapped generation empties the host TLB but not these.
-    struct { uint64_t key; uint8_t *host; uint32_t pa, epoch; bool counted; } jitCodeWrite[16];
+    // info is the page's C | B << 1 for StrongARM late charges.
+    struct { uint64_t key; uint8_t *host; uint32_t pa, epoch; bool counted; uint8_t info; } jitCodeWrite[16];
     // Fast blocks: RAM pages whose 1 KB subpages don't all take stores in this mode (WinCE's KData page), keyed
     // as jitCodeWrite, with the subpages that do (bit q for subpage q). cpuJitStoreWords gives these a mask too.
     struct { uint64_t key; uint8_t *host; uint32_t pa, epoch, allowed; } jitSubpageWrite[16];
@@ -1613,6 +1629,24 @@ static uint32_t cpuPrvJitRanUncharged(const ArmCpu *cpu) {
 }
 #endif
 
+// StrongARM late charges: a data access for the model (cpuSa1100SetLate), info the page's C | B << 1.
+static __attribute__((noinline)) void cpuPrvSaLateData(struct ArmCpu *cpu, uint32_t va, uint8_t info, bool write) {
+    // In a lean run the access is inside the instruction, after its issue clocks, as the step's.
+    const uint64_t now = cpuSa1100LateNow(cpu) + (cpu->leanRun && !cpu->leanJit ? cpu->leanCharge : 0);
+    cpuSa1100LateAccess(cpu, cpuPrvMva(cpu, va), write, info & 1, info & 2, now);
+}
+
+static FORCE_INLINE uint8_t cpuPrvSaLateInfo(MMUTranslateResult r) {
+    return (MMU_TRANSLATE_RESULT_CACHEABLE(r) ? 1 : 0) | (MMU_TRANSLATE_RESULT_BUFFERABLE(r) ? 2 : 0);
+}
+
+// The same after a translation, which goes to the model first (cpuSa1100LateMap).
+static __attribute__((noinline)) void cpuPrvSaLateDataAt(struct ArmCpu *cpu, uint32_t va, MMUTranslateResult r,
+                                                         bool write) {
+    cpuSa1100LateMap(cpu, cpuPrvMva(cpu, va), MMU_TRANSLATE_RESULT_PA(r));
+    cpuPrvSaLateData(cpu, va, cpuPrvSaLateInfo(r), write);
+}
+
 static bool cpuPrvLeanWholePage(struct ArmCpu *cpu, uint32_t va, uint32_t mva, bool privileged, bool write) {
     const uint64_t key = (va & ~0xfffu) | (privileged ? 2u : 0u) | (write ? 1u : 0u) |
                          (uint64_t(cpu->mem->hostTlb.gen) << 32);
@@ -1658,6 +1692,7 @@ static __attribute__((noinline)) bool cpuPrvLeanMemOpSlow(struct ArmCpu *cpu, vo
                 memcpy(buf, &value, size);
                 cpu->leanBudget -= cost;
                 ++cpu->leanBus;
+                if (unlikely(cpu->saLate)) cpuPrvSaLateDataAt(cpu, va, r, false);
                 return true;
             }
         } else if (size <= 4 && MMU_TRANSLATE_RESULT_OK(r) && !cached && cpu->leanWrite &&
@@ -1674,6 +1709,7 @@ static __attribute__((noinline)) bool cpuPrvLeanMemOpSlow(struct ArmCpu *cpu, vo
             if (cpu->leanWrite(cpu->leanContext, MMU_TRANSLATE_RESULT_PA(r), size, value, ran, left, &cost)) {
                 cpu->leanBudget -= cost;
                 ++cpu->leanBus;
+                if (unlikely(cpu->saLate)) cpuPrvSaLateDataAt(cpu, va, r, true);
 #ifdef FROND_DYNARMIC
                 // The next stores to this page from generated code skip the translation (cpuJitLeanDeviceWrite),
                 // while the MMU TLB entry it came from holds.
@@ -1699,6 +1735,7 @@ static __attribute__((noinline)) bool cpuPrvLeanMemOpSlow(struct ArmCpu *cpu, vo
     uint8_t *host = page + (MMU_TRANSLATE_RESULT_PA(r) & 0xfffu);
     if constexpr (write) memcpy(host, buf, size); else memcpy(buf, host, size);
     cpu->leanBus += counted;
+    if (unlikely(cpu->saLate)) cpuPrvSaLateDataAt(cpu, va, r, write);
     // Bit 0 of the addend marks a counted page; host pages are at least 2-byte aligned. A page the TLB
     // doesn't hold, as its 1 KB subpages have different APs (WinCE's KData page), is filled too when the
     // access is allowed on all of it; the host TLB is flushed with every TLB flush, TTB and domain change.
@@ -1710,6 +1747,11 @@ static __attribute__((noinline)) bool cpuPrvLeanMemOpSlow(struct ArmCpu *cpu, vo
             struct HostTlbEntry &e = (write ? t.write : t.read)[(va >> 12) & (HOST_TLB_SIZE - 1)];
             e.key = hostTlbKey(t.gen, va, privileged);
             e.addend = (uintptr_t(page) - (va & ~0xfffu)) | uintptr_t(counted);
+            if (cpu->saLate) {
+                const auto slot = (va >> 12) & (HOST_TLB_SIZE - 1);
+                cpu->hostTlbInfo[write][slot] = cpuPrvSaLateInfo(r);
+                cpu->saHostTlbPa[write][slot] = MMU_TRANSLATE_RESULT_PA(r) & ~0xfffu;
+            }
         }
 #ifdef FROND_DYNARMIC
         else if (write && cpu->leanJit) {
@@ -1719,6 +1761,7 @@ static __attribute__((noinline)) bool cpuPrvLeanMemOpSlow(struct ArmCpu *cpu, vo
             e.pa = MMU_TRANSLATE_RESULT_PA(r) & ~0xfffu;
             e.epoch = t.epoch;
             e.counted = counted;
+            e.info = cpuPrvSaLateInfo(r);
         }
 #endif
     }
@@ -1750,6 +1793,7 @@ static FORCE_INLINE bool cpuPrvLeanMemOp(struct ArmCpu *cpu, void *buf, uint32_t
         uint8_t *host = (uint8_t *)((e.addend & ~uintptr_t(1)) + va);
         if constexpr (write) memcpy(host, buf, size); else memcpy(buf, host, size);
         cpu->leanBus += e.addend & 1;
+        if (unlikely(cpu->saLate)) cpuPrvSaLateData(cpu, va, cpu->hostTlbInfo[write][(va >> 12) & (HOST_TLB_SIZE - 1)], write);
         return true;
     }
     return cpuPrvLeanMemOpSlow<size, write>(cpu, buf, va, privileged);
@@ -1796,15 +1840,20 @@ static FORCE_INLINE bool cpuPrvArm926WriteRecent(Arm920DataCache* cache, uint32_
     return true;
 }
 
+static FORCE_INLINE bool cpuPrvSa1100WritableLine(const ArmCpu* cpu, const Arm920DataCache* cache, uint32_t pa) {
+    if (!cache->check) return cpuPrvSa1100DirectRamLine(cpu, pa);
+    return cpu->sa1100ExactBlocks && cache->check(cache->context, pa, 32, true);
+}
+
 template <int size>
 static FORCE_INLINE bool cpuPrvSa1100WriteRecent(ArmCpu* cpu, Arm920DataCache* cache, uint32_t va,
                                                 uint32_t pa, const void* data) {
-    if (cache->guard.active || cache->check || !cache->usesLines()) return false;
+    if (cache->guard.active || !cache->usesLines()) return false;
     const unsigned segment = (va >> 5) & 7, offset = va & 31;
     const unsigned way = cache->recent[segment][0] & 63;
     auto& line = cache->lines[segment][way];
     if (!line.valid || line.va != (va & ~31u) || pa != line.pa + offset ||
-        !cpuPrvSa1100DirectRamLine(cpu, line.pa))
+        !cpuPrvSa1100WritableLine(cpu, cache, line.pa))
         return false;
     cpuPrvWriteCachedWord<size>(line, offset, data);
     if (way >= 32) cache->saMiniVictim[segment] = uint8_t((way & 1) ^ 1);
@@ -1927,6 +1976,13 @@ static FORCE_INLINE bool cpuPrvMemOpExModel(struct ArmCpu *cpu, void *buf, uint3
             if (fsrP) *fsrP = MMU_TRANSLATE_RESULT_FSR(translateResult);
             return false;
         }
+        // StrongARM late charges: the step's accesses go to the model, as the lean path's do.
+        if constexpr (arm920 && !jit)
+            if (unlikely(cpu->saLate)) {
+                cpuSa1100LateMap(cpu, mva, MMU_TRANSLATE_RESULT_PA(translateResult));
+                cpuSa1100LateAccess(cpu, mva, write, MMU_TRANSLATE_RESULT_CACHEABLE(translateResult),
+                                    MMU_TRANSLATE_RESULT_BUFFERABLE(translateResult), cpuSa1100LateNow(cpu));
+            }
 
         pa = MMU_TRANSLATE_RESULT_PA(translateResult);
         if constexpr (arm926 && jit) {
@@ -1960,7 +2016,7 @@ static FORCE_INLINE bool cpuPrvMemOpExModel(struct ArmCpu *cpu, void *buf, uint3
             // line) and read or write RAM, which memAccessRamInline below does the same way.
             const auto& ram = cpu->mem->regions[REGION_RAM];
             if constexpr (write && size <= 4) {
-                if (cpu->model == ArmCpuModel::sa1100 && cpuPrvJitBlocks(cpu) &&
+                if (cpu->model == ArmCpuModel::sa1100 && (cpuPrvJitBlocks(cpu) || cpu->sa1100ExactBlocks) &&
                     cpuPrvSa1100WriteRecent<size>(cpu, dc, mva, pa, buf))
                     return true;
             }

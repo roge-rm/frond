@@ -107,7 +107,7 @@ void SoC::PointerMove(int x, int y) {
 }
 
 void SoC::PointerMenu(bool down) {
-    if (GetDeviceType() != deviceTypeGeofoxOne) return;
+    if (GetDeviceType() != deviceTypeGeofoxOne && GetDeviceType() != deviceTypeHpJornada820) return;
     auto event = PenEvent::PenUp();
     event.pointer = PenEvent::Pointer::menu;
     event.penDown = down;
@@ -115,7 +115,7 @@ void SoC::PointerMenu(bool down) {
 }
 
 void SoC::PointerMoveBy(int dx, int dy) {
-    if (GetDeviceType() != deviceTypeGeofoxOne || (!dx && !dy)) return;
+    if ((GetDeviceType() != deviceTypeGeofoxOne && GetDeviceType() != deviceTypeHpJornada820) || (!dx && !dy)) return;
     // Strokes not yet applied add up in one event, so a long drag can't push out a Touch edge.
     auto& queue = *penEventQueue;
     if (queue.GetSize() && queue.Newest().pointer == PenEvent::Pointer::moveBy) {
@@ -156,7 +156,7 @@ void SoC::PushPointer(const PenEvent& event) {
 }
 
 void SoC::PointerTouch(bool down) {
-    if (GetDeviceType() != deviceTypeGeofoxOne) return;
+    if (GetDeviceType() != deviceTypeGeofoxOne && GetDeviceType() != deviceTypeHpJornada820) return;
     auto event = down ? PenEvent::PenDown(0, 0) : PenEvent::PenUp();
     event.pointer = PenEvent::Pointer::touch;
     PushPointer(event);

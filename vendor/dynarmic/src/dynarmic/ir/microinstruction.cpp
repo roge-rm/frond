@@ -562,7 +562,8 @@ bool Inst::MayHaveSideEffects() const {
         || IsCoprocessorInstruction()
         || op == Opcode::A32FrondCheckDeadline
         || op == Opcode::A32FrondCheckCycles
-        || op == Opcode::A32FrondCheckPair;
+        || op == Opcode::A32FrondCheckPair
+        || op == Opcode::A32FrondFetchLine;
 }
 
 bool Inst::IsAPseudoOperation() const {

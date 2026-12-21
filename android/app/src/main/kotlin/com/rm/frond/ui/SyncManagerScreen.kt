@@ -140,6 +140,7 @@ internal fun SyncDeviceDialog(
     val newton = protocol == SyncProtocol.NEWTON
     val palm = protocol == SyncProtocol.HOT_SYNC
     val winmo = protocol == SyncProtocol.ACTIVE_SYNC
+    val magicCap = protocol == SyncProtocol.MAGIC_CAP
     val deviceKind = SyncProtocol.deviceKind(protocol)
     val scope = rememberCoroutineScope()
     val work = remember(scope) { SyncWork(scope) }
@@ -272,7 +273,7 @@ internal fun SyncDeviceDialog(
                     }
                 }
                 // A Psion syncs Agenda through Calendar and Tasks.
-                if ((palm || psion || newton) && assigned != 0L && start == null) SyncKind.entries.filter { !psion || it != SyncKind.MEMOS }.forEach { kind ->
+                if ((palm || psion || magicCap || newton) && assigned != 0L && start == null) SyncKind.entries.filter { !psion || it != SyncKind.MEMOS }.forEach { kind ->
                     if (kind == SyncKind.CONTACTS && !hasContacts) {
                         Text("Contacts · ${com.rm.frond.Device.ABSENT_REASON}")
                         return@forEach
@@ -320,8 +321,8 @@ internal fun SyncManagerScreen(
     val deviceKind = SyncProtocol.deviceKind(protocol)
     // Backups are HotSync's; a Psion has no install queue either.
     val sections = SyncSection.entries.filter {
-        (protocol !in listOf(SyncProtocol.ACTIVE_SYNC, SyncProtocol.PSION, SyncProtocol.NEWTON) || it != SyncSection.BACKUPS) &&
-            (protocol !in listOf(SyncProtocol.PSION, SyncProtocol.NEWTON) || it != SyncSection.INSTALLS)
+        (protocol !in listOf(SyncProtocol.ACTIVE_SYNC, SyncProtocol.PSION, SyncProtocol.NEWTON, SyncProtocol.MAGIC_CAP) || it != SyncSection.BACKUPS) &&
+            (protocol !in listOf(SyncProtocol.PSION, SyncProtocol.NEWTON, SyncProtocol.MAGIC_CAP) || it != SyncSection.INSTALLS)
     }
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()

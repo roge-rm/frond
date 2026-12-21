@@ -201,7 +201,9 @@ inline void setInfraredPrinterChoice(QComboBox* combo, bool enabled) {
 }
 // The same for Mobile phone (data "phone") on an infrared picker, for devices with an infrared phone.
 // unchecked greys it with the reason as its tooltip, for a device whose infrared dial-up isn't checked.
-inline void setPhoneChoice(QComboBox* combo, bool present, bool unchecked = false) {
+inline void setPhoneChoice(QComboBox* combo, bool present, bool unchecked = false, bool pcLink = false) {
+    const int oldUnavailable = combo->findData("phone-unavailable");
+    if (!pcLink && oldUnavailable >= 0) combo->removeItem(oldUnavailable);
     int at = combo->findData("phone");
     if (!present && at >= 0) combo->removeItem(at);
     if (present && at < 0) {
@@ -211,10 +213,17 @@ inline void setPhoneChoice(QComboBox* combo, bool present, bool unchecked = fals
     if (!present) return;
     if (auto* items = qobject_cast<QStandardItemModel*>(combo->model())) {
         auto* item = items->item(at);
-        const QString name = QCoreApplication::translate("frondLink", "Mobile phone");
-        item->setEnabled(!unchecked);
-        item->setToolTip(unchecked ? QString::fromLatin1(deviceHardwareReason5) : QString());
-        item->setText(unchecked ? name + QStringLiteral(" (%1)").arg(QString::fromLatin1(deviceHardwareReason5)) : name);
+        const QString phone = QCoreApplication::translate("frondLink", "Mobile phone");
+        const QString reason = QString::fromLatin1(deviceHardwareReason5);
+        if (pcLink && oldUnavailable < 0) {
+            combo->insertItem(at + 1, phone + QStringLiteral(" (%1)").arg(reason), "phone-unavailable");
+            items->item(at + 1)->setEnabled(false);
+            items->item(at + 1)->setToolTip(reason);
+        }
+        item->setEnabled(!unchecked || pcLink);
+        item->setToolTip(unchecked && !pcLink ? reason : QString());
+        item->setText(pcLink ? QCoreApplication::translate("frondLink", "PC Link") :
+                      unchecked ? phone + QStringLiteral(" (%1)").arg(reason) : phone);
     }
 }
 // A link: setting whose connection is gone acts as Off.

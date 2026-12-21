@@ -414,6 +414,7 @@ object InfraredChoice {
     const val KEYBOARD = "keyboard"
 
     const val PHONE = "phone"
+    const val PHONE_UNAVAILABLE = "phone-unavailable"
 
     const val PRINTER = "printer"
     const val PLP_PRINTER = "plp-printer"
@@ -477,13 +478,21 @@ object InfraredChoice {
     // The infrared rows: the same, with Mobile phone after Off on a device that has an infrared phone, then Printer,
     // then Sync Manager on a HotSync device (IR HotSync).
     fun infraredChoices(current: String, paired: List<Pair<String, String>>, phone: Boolean, printer: Boolean = true,
-                        sync: Boolean = false, listenPort: Int? = null): List<Pair<String, String>> =
+                        sync: Boolean = false, listenPort: Int? = null, pcLink: Boolean = false): List<Pair<String, String>> =
         choices(current, paired).toMutableList().also {
             if (sync) it.add(1, SYNC_MANAGER to "Sync Manager")
             if (printer) it.add(1, PRINTER to "Printer")
-            if (phone) it.add(1, PHONE to "Mobile phone")
+            // PC Link uses the same peer and saved setting as Mobile phone.
+            if (pcLink) {
+                it.add(1, PHONE_UNAVAILABLE to "Mobile phone")
+                it.add(1, PHONE to "PC Link")
+            } else if (phone) it.add(1, PHONE to "Mobile phone")
             if (listenPort != null) it.add(1, listenChoice(current, listenPort))
         }
+
+    fun greyedPhone(device: Device): Map<String, String> = device.irPhoneGreyed?.let {
+        mapOf((if (device.irPcLink) PHONE_UNAVAILABLE else PHONE) to it)
+    } ?: emptyMap()
 
     // Infrared Sync Manager in a machine's settings: a HotSync device with infrared, unless frond-68k said the ROM
     // can't (before Palm OS 3.3) when the machine last ran.

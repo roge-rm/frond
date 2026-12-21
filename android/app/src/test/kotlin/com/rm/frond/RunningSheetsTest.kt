@@ -372,7 +372,7 @@ class RunningSheetsTest {
         val armPalms = setOf("palm-tx", "palm-e2", "palm-e2-franken", "palm-zire-31", "palm-zire-72", "palm-treo650")
         for (device in Device.entries) {
             val supported = device.id in armPalms || device.h4350 || device.ipaq210
-            assertEquals(device.id, supported || device.zaurus ||
+            assertEquals(device.id, supported || device.zaurus || device.jornada720 ||
                 ((device.clieHhe || device.aximX51v || device.maemo) && device.runs(Device.HEADPHONES)),
                 AudioRow.HEADPHONES in RunningSheets.audioRows(device))
             assertEquals(device.id, supported || device.zodiac || device.zaurus || device.tungstenSlider || device.aximX51v || device.maemo,

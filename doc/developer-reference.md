@@ -37,6 +37,7 @@ The core is in `core/` (based on CloudpilotEmu) and Dynarmic is in `vendor/dynar
 | `--acorn-spell FILE` | Put the original Pocket Book's Acorn Spell image in SSD slot A. |
 | `--workabout-serial dock\|a\|b\|laser` | The Workabout's serial device: `dock` (guest C), `a` (guest A), `b` (the second expansion UART, guest D on the MX) or `laser` (the original Workabout's built-in scanner, with dock serial). Default `dock` on the Workabout and `a` on the MX. |
 | `--workabout-nicd` | Fit a rechargeable NiCd pack in the Workabout. |
+| `--siena-language` | Siena locale read at boot: `uk` (default), `us`, `swedish` or `spanish`. |
 | `--geofox-keyboard uk\|us` | The Geofox One's keyboard, taken at the next reset. |
 | `--battery SETTING` | Start with `max` (default), `level N` or `host N`, with N from 0 to 100. Quote settings with spaces. Add `charging` or `battery` for the charging state. |
 | `--headphones-in` | Start with headphones plugged in on the T\|X, Tungsten E2/E3, Zire 72, CLIÉ Handheld Engine models or Zaurus. |
@@ -325,6 +326,12 @@ The core reads these from the terminal and from `--script`. A command with no ar
 
 The commands you start wake a sleeping Palm first with a power button press, here and on the control socket: `install`, `launch`, `set-auto-off`, the `db-export` commands, `launch-app`, `delete-db`, `export`, `export-db`, `db-list wake` and the Memory Stick file commands. No press is added while one from the host is held or queued. The guest runs until it's awake and takes host calls, 5 guest seconds at most. `db-list` and `os-version` leave it asleep. A Palm still asleep refuses the command, saying so (`asleep` on the control socket).
 
+### Magic Cap
+
+Start a PIC-2000 or Envoy 1.0 with its ROM file or a saved session. Envoy pt4 takes `--any-firmware` at raw import. Both devices use Exact.
+
+Use `magiccap-card` with `insert`, `package`, `export` or `eject` to manage the two SRAM slots. Use `magiccap-link` to connect the serial helper, list or install packages, make a full backup or sync the assigned profile. The PIC-2000 also supports deleting packages and restoring backups. Suspend before swapping the staging card. Disconnect Frond Link before using raw serial.
+
 ## Control socket
 
 The desktop app listens on a Unix socket and the core connects to it with `--desktop-socket`. Only the emulation thread serves requests, one at a time.
@@ -568,6 +575,12 @@ The SSD commands and `sibo-ssd-state` need a machine folder. They reply `ssd`, o
 | `hp-pc-card` | None to read, `modem`, `ethernet` or `off` to set | HP 360LX: the PC Card. Eject the card first. Replies `hp-pc-card`: `off`, `storage`, the modem's state, or `ethernet` with its packet counts, lease and address. |
 | `geofox-modem-state`, `geofox-modem` | None for `geofox-modem-state`, `modem` or `off` for `geofox-modem` | Geofox One: the PC Card modem. Replies `geofox-modem`: `off` or the modem's state. |
 
+### Magic Cap
+
+On PIC-2000 and Envoy, `magiccap-helper` mounts the guest helper in slot 1. `magiccap-stage` wraps a package for slot 2, and `magiccap-backup-card` mounts an SRAM image there. All three take an absolute file path. `magiccap-export-card1` and `magiccap-export-card2` write a mounted copy to a new absolute file path. `magiccap-eject` takes `1 discard` or `2 discard` while the machine sleeps. Ejecting slot 1 also disconnects Frond Link.
+
+`magiccap-package` replies `present` or `absent` for the Frond Link package in slot 1. Frond Link commands need it. `magiccap-connect` reserves Magic Bus serial for the helper. `magiccap-disconnect` releases it. `magiccap-apps` and `magiccap-card-apps` list internal and slot 2 packages. `magiccap-install` takes a one-based index from the latest card list. `magiccap-backup` takes the absolute path to a new export file and needs writable SRAM in slot 2. `magiccap-sync` uses the assigned profile. PIC-2000 alone offers `magiccap-delete` with an index from the internal list. `magiccap-restore` is refused; restore in the guest Storeroom. The diagnostic console restore request acknowledges submission before Magic Cap reports the outcome.
+
 ### Card commands
 
 On the T|X, Tungsten T/T2 and E2/E3, Zire 72 and Zodiac, `sd-protection` reads the SD card's write-protect setting. Eject the card before changing it with `sd-read-only on` or `sd-read-only off`. For the Zodiac's second slot, use `sd2-protection` and `sd2-read-only`. The reply code is `protection` with `read-only` or `writable`.
@@ -789,6 +802,9 @@ out/frond-68k iiix.frond --serial pty
 | `--gdb PORT` | Start the GDB stub on 127.0.0.1:PORT, see below. |
 | `--desktop-socket PATH` | Connect to the desktop's control socket, see [Control socket](#control-socket). The console is off then. |
 | `--save-on-disconnect FILE` | As on the ARM core. |
+| `--no-web-pages` | Treo 180, 180g, 270 and 300: the Web pages setting off. Blazer gets no SPIN proxy and the ROM's trust anchor isn't swapped. |
+| `--web-cookies FILE` | The web pages' cookie jar (the desktop and Android pass `web-cookies.txt` in the machine's folder). Loaded before the first page, written again after a page changes it, removed when it's empty. Cookies with no expiry stay in memory. Without it, cookies are kept in memory only. |
+| `--web-block-local` | Refuse web pages on loopback, private, link-local, CGNAT and other non-public addresses: literal addresses and `localhost` before fetching, every address a name resolves to in the fetcher, on every redirect. |
 
 `--work-folder`, `--nand`, `--engine`, `--jog-controls`, `--bluetooth`, `--fast-audio`, `--hide-keyboard` and `--hide-jog-controls` are taken and ignored, as the desktop passes them to every core. `--card-swap`, `--card-identity` and `--card-protected` are refused with a one-line message and exit 2 on every 68k device; cards go in with `--sd-attach` and `--sd2-attach`.
 
@@ -1177,7 +1193,7 @@ settings. `out/frond-sync --folder SYNC files Default` prints the folder for fil
 | `--newton-save PATH` | Save the machine as a `.frond` file or into an existing session folder. |
 | `--newton-reset soft\|hard` | Reboot the guest or erase its store and return to setup. |
 | `--newton-backup-battery N` | Set the original board's backup battery level from 0 to 100. |
-| `--newton-card KIND[:PATH]` | Insert SRAM, flash, eMate-compatible 5 V flash, a simulated modem or Voyager Ethernet. |
+| `--newton-card KIND[:PATH]` | Insert SRAM, flash, eMate-compatible 5 V flash, a simulated modem or Voyager Ethernet. A saved ejected card is kept. |
 | `--newton-card-slot N` | Choose the PC Card slot, starting at 1. |
 | `--newton-card-export PATH` | Export the card's storage to a raw file. |
 | `--newton-card-protected` | Write-protect the card. |

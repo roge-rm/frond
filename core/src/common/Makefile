@@ -36,6 +36,12 @@ SOURCE_CXX = 						\
 	sync/NewtonSync.cpp \
 	newton_image.cpp \
 	x51v_image.cpp \
+	p900_image.cpp \
+	jornada720_image.cpp \
+	jornada820_image.cpp \
+	magiccap_image.cpp \
+	magiccap/CardPackage.cpp \
+	magiccap/Link.cpp \
 	tungsten_import.cpp \
 	device_emulator_firmware.cpp \
 	session/rle.cpp					\
@@ -43,6 +49,7 @@ SOURCE_CXX = 						\
 	savestate/Chunk.cpp				\
 	savestate/ChunkProbe.cpp		\
 	modem/HayesModem.cpp			\
+	modem/MRouterCable.cpp \
 	modem/PppServer.cpp				\
 	radio/CellularLink.cpp \
 	radio/Cmux.cpp \
@@ -76,6 +83,7 @@ SOURCE_CXX = 						\
 	sync/EpocPim.cpp \
 	sync/EpocAgenda.cpp \
 	sync/PsionSync.cpp \
+	sync/MagicCapSync.cpp \
 	sync/PimRecord.cpp			\
 	sync/PimSync.cpp				\
 	sync/PalmDb.cpp				\
@@ -106,7 +114,11 @@ SOURCE_CXX_NATIVE = 				\
 LIBRARY_NATIVE = $(FROND_CORE_OBJ_DIR)libcommon.a
 # libslirp behind PPP and Wi-Fi, a library of its own so only the cores link libslirp.
 LIBRARY_NET = $(FROND_CORE_OBJ_DIR)libcommon-net.a
-OBJECTS_NET = $(BUILDDIR_NATIVE)/net/SlirpIp.o $(BUILDDIR_NATIVE)/net/WifiRouter.o $(BUILDDIR_NATIVE)/net/DesktopLink.o
+OBJECTS_NET = $(BUILDDIR_NATIVE)/net/SlirpIp.o $(BUILDDIR_NATIVE)/net/WifiRouter.o $(BUILDDIR_NATIVE)/net/DesktopLink.o \
+	$(BUILDDIR_NATIVE)/web/K163.o $(BUILDDIR_NATIVE)/web/SpinCrypto.o $(BUILDDIR_NATIVE)/web/SpinPki.o \
+	$(BUILDDIR_NATIVE)/web/SpinSession.o $(BUILDDIR_NATIVE)/web/SpinTls.o $(BUILDDIR_NATIVE)/web/WebService.o \
+	$(BUILDDIR_NATIVE)/web/CurlFetcher.o $(BUILDDIR_NATIVE)/web/HtmlToWmlc.o $(BUILDDIR_NATIVE)/web/WebText.o \
+	$(BUILDDIR_NATIVE)/web/ImageToPbmp.o $(BUILDDIR_NATIVE)/web/StbImage.o
 GARBAGE_EXTRA = $(LIBRARY_NET)
 
 include ../Makefile.common
@@ -116,6 +128,8 @@ bin: $(LIBRARY_NATIVE)
 net: $(LIBRARY_NET)
 
 $(OBJECTS_NET): CXXFLAGS_NATIVE_EXTRA += $(shell pkg-config --cflags slirp)
+# The desktop's page fetcher. Only binaries that install it (frond-68k) link libcurl.
+$(BUILDDIR_NATIVE)/web/CurlFetcher.o: CXXFLAGS_NATIVE_EXTRA += $(shell pkg-config --cflags libcurl 2>/dev/null)
 
 $(LIBRARY_NET): $(OBJECTS_NET)
 	$(AR_NATIVE) cru $@ $^

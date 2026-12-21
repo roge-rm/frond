@@ -50,6 +50,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.draw.alpha
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -138,6 +139,7 @@ private fun ApplicationsSheet(model: RunningModel, actions: RunningBarActions) {
         }
         return
     }
+    if (model.hasMagicCapLink) { MagicCapApplications(model); return }
     if (model.device.zaurus) { ZaurusApplications(model); return }
     model.psion?.let { PsionApplications(it); return }
     if (model.device.epoc) return
@@ -600,12 +602,85 @@ private fun StorageRows(model: RunningModel, actions: RunningBarActions) {
 
 // Storage's Internal group: Files… and, on a Palm, Back up… and Restore… once the database list is there.
 @Composable
+private fun MagicCapApplications(model: RunningModel) {
+    val helper = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) model.magicCapCommand("magiccap-helper", uri = uri)
+    }
+    val stage = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) model.magicCapCommand("magiccap-stage", uri = uri)
+    }
+    var delete by remember { mutableStateOf<Pair<Int, String>?>(null) }
+    val enabled = model.busy == null
+    val linked = enabled && model.magicCapPackage
+    LaunchedEffect(Unit) { model.magicCapCommand("magiccap-package") }
+    SheetAction("Insert Frond Link package…", enabled = enabled) { helper.launch(arrayOf("*/*")) }
+    if (!model.magicCapPackage) Text("The rest needs the Frond Link package.", Modifier.padding(horizontal = 16.dp))
+    SheetAction("Connect Frond Link", enabled = linked) { model.magicCapCommand("magiccap-connect") }
+    SheetAction("Disconnect Frond Link", enabled = linked) { model.magicCapCommand("magiccap-disconnect") }
+    SheetAction("List installed packages", enabled = linked) { model.magicCapCommand("magiccap-apps") }
+    if (model.hasMagicCapPackageRemoval) model.magicCapInstalled.forEachIndexed { index, name ->
+        SheetAction("Delete $name…", enabled = linked) { delete = index + 1 to name }
+    }
+    SheetAction("Insert package card…", enabled = enabled) { stage.launch(arrayOf("*/*")) }
+    SheetAction("List card packages", enabled = linked) { model.magicCapCommand("magiccap-card-apps") }
+    model.magicCapCardApps.forEachIndexed { index, name ->
+        SheetAction("Install $name", enabled = linked) { model.magicCapCommand("magiccap-install", (index + 1).toString()) }
+    }
+    model.magicCapStatus?.let { Text(it, Modifier.padding(horizontal = 16.dp)) }
+    delete?.let { (index, name) ->
+        AlertDialog(onDismissRequest = { delete = null }, title = { Text("Delete $name?") },
+            confirmButton = { TextButton(onClick = {
+                delete = null
+                model.magicCapCommand("magiccap-delete", index.toString())
+            }) { Text("Delete") } },
+            dismissButton = { TextButton(onClick = { delete = null }) { Text("Cancel") } })
+    }
+}
+
+@Composable
+private fun MagicCapStorage(model: RunningModel) {
+    val card = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) model.magicCapCommand("magiccap-backup-card", uri = uri)
+    }
+    val backup = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        if (uri != null) model.magicCapCommand("magiccap-backup", uri = uri)
+    }
+    var exportSlot by remember { mutableIntStateOf(1) }
+    val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        if (uri != null) model.magicCapCommand("magiccap-export-card$exportSlot", uri = uri)
+    }
+    var ejectSlot by remember { mutableIntStateOf(0) }
+    val enabled = model.busy == null
+    SheetAction("Insert SRAM image…", enabled = enabled) { card.launch(arrayOf("*/*")) }
+    for (slot in 1..2) {
+        SheetAction("Export card $slot…", enabled = enabled) {
+            exportSlot = slot
+            export.launch("Magic-Cap-card-$slot.img")
+        }
+        SheetAction("Eject card $slot…", enabled = enabled) { ejectSlot = slot }
+    }
+    SheetAction("Back up…", enabled = enabled && model.magicCapPackage) { backup.launch("Magic-Cap-backup.img") }
+    if (!model.magicCapPackage) Text("Back up needs the Frond Link package.", Modifier.padding(horizontal = 16.dp))
+    model.magicCapStatus?.let { Text(it, Modifier.padding(horizontal = 16.dp)) }
+    if (ejectSlot != 0) {
+        AlertDialog(onDismissRequest = { ejectSlot = 0 }, title = { Text("Eject card $ejectSlot?") },
+            text = { Text("This discards the mounted copy. Export it first to keep it.") },
+            confirmButton = { TextButton(onClick = {
+                model.magicCapCommand("magiccap-eject", "$ejectSlot discard")
+                ejectSlot = 0
+            }) { Text("Eject") } },
+            dismissButton = { TextButton(onClick = { ejectSlot = 0 }) { Text("Cancel") } })
+    }
+}
+
+@Composable
 private fun InternalRows(model: RunningModel, state: RunningBarState, actions: RunningBarActions) {
     if (model.device.os == "newton-os") {
         NewtonStorageRows(model, actions)
         return
     }
 
+    if (model.hasMagicCapLink) { MagicCapStorage(model); return }
     // The X51v's Files… opens its sync settings; it has no guest backup.
     if (model.device.aximX51v) {
         Header("Internal", Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp))
@@ -1375,7 +1450,14 @@ private fun ConnectionsSheet(model: RunningModel, state: RunningBarState, action
                     headlineContent = { Text("Infrared beaming", color = if (usable) Color.Unspecified else Faded) },
                     supportingContent = {
                         val jobs = model.irPrinter
-                        Text(reason ?: if (model.beam.choice == InfraredChoice.PRINTER && jobs != null) "Printer, ${jobs.bytes} bytes received" else portText(model.beam, model.beamRelay),
+                        val beam = model.beam
+                        val status = when {
+                            beam.choice == InfraredChoice.PRINTER && jobs != null -> "Printer, ${jobs.bytes} bytes received"
+                            device.irPcLink && beam.choice == InfraredChoice.PHONE && beam.error == null ->
+                                if (beam.native.startsWith("phone direct")) "PC Link: linked" else "PC Link: ready"
+                            else -> portText(beam, model.beamRelay)
+                        }
+                        Text(reason ?: status,
                             color = if (usable) Color.Unspecified else Faded)
                     },
                     colors = androidx.compose.material3.ListItemDefaults.colors(containerColor = Color.Transparent),
@@ -1421,7 +1503,8 @@ private fun ConnectionsSheet(model: RunningModel, state: RunningBarState, action
                     }
                     ConnItem(if (device.maemo) "USB cable" else "USB", device.usb, state) { choosing = LinkKind.USB }
                 }
-                else ConnItem("USB HotSync", device.usb, if (device.usb) (if (model.usbSync) "Sync Manager" else relayText(model.usb)) else device.reasonFor(Device.USB)) { choosing = LinkKind.USB }
+                else ConnItem(if (device.jornada720) "USB serial" else if (device.jornada820) "USB" else "USB HotSync", device.usb,
+                    if (device.usb) (if (model.usbSync) "Sync Manager" else relayText(model.usb)) else device.reasonFor(Device.USB)) { choosing = LinkKind.USB }
             ConnRow.ZAURUS_USB -> {
                 val cable = model.zaurusUsbCable
                 val drive = model.zaurusUsbDriveAttached
@@ -1446,9 +1529,9 @@ private fun ConnectionsSheet(model: RunningModel, state: RunningBarState, action
             ConnRow.HOTSYNC -> SheetAction("HotSync", enabled = !model.outOfCradle) { actions.closeSheet(); model.hotSync() }
         }
     }
-    if (device.hp360lx) {
-        val adapter = model.hpCfSocket == "pc-card"
-        val ready = model.busy == null && !model.waitingForGdb && model.hpCfSocket != null
+    if (device.hp360lx || device.jornada) {
+        val adapter = device.hp360lx && model.hpCfSocket == "pc-card"
+        val ready = model.busy == null && !model.waitingForGdb && (device.jornada || model.hpCfSocket != null)
         MachineSwitchRow("PC Card modem", model.hpPcCard == "modem", true,
             enabled = ready && !adapter && model.hpPcCard in listOf("off", "modem"),
             onChange = model::changeHpPcCard)
@@ -1568,7 +1651,9 @@ private fun IpaqUsbDockRow(model: RunningModel) {
     val kind = model.ipaqUsbDock?.substringBefore(' ')
     val busy = model.busy != null || model.waitingForGdb
     val options = listOf("off" to "Off", "drive" to "USB flash drive", "keyboard" to "Keyboard",
-        "mouse" to "Mouse", "printer" to "Printer").filterNot { device.nokiaN8x0 && it.first == "printer" }
+        "mouse" to "Mouse", "printer" to "Printer").filterNot {
+        (device.nokiaN8x0 && it.first == "printer") || (device.jornada820 && it.first !in setOf("off", "mouse"))
+    }
     var picking by remember { mutableStateOf(false) }
     val image = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) model.insertUsbDrive(uri)
@@ -1582,11 +1667,11 @@ private fun IpaqUsbDockRow(model: RunningModel) {
             if (model.busy == null) model.readUsbHost()
         }
     }
-    val title = if (device.nokiaN8x0) "USB host" else "USB dock"
+    val title = if (device.nokiaN8x0 || device.jornada820) "USB host" else "USB dock"
     ConnItem(title, device.runs(Device.USB_HOST) && !busy && kind != null,
         device.reasonFor(Device.USB_HOST) ?: options.firstOrNull { it.first == kind }?.second) { picking = true }
     if (kind == null && device.runs(Device.USB_HOST))
-        SheetAction(if (device.nokiaN8x0) "Refresh USB host" else "Refresh USB dock", icon = Icons.Default.Refresh, enabled = !busy) { model.readUsbHost() }
+        SheetAction("Refresh $title", icon = Icons.Default.Refresh, enabled = !busy) { model.readUsbHost() }
     if (device.nokiaN8x0) ConnItem("USB printer", false, "The stock Diablo kernel has no USB printer driver.") {}
     if (model.ipaqPrintReady)
         SheetAction("Save print output…", enabled = !busy) { print.launch("print.prn") }
