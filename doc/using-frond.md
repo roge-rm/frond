@@ -393,7 +393,9 @@ Complete the phone's first-run setup and choose **Flight mode** from its Power m
 
 Use **Open flip** or **Close flip** in Frond to change the visible screen and keypad. On the P910i you can use the thumb keyboard with the flip open. Create a Memory Stick in the card panel and use the phone's apps to copy files between C: and external storage.
 
-For Bluetooth discovery on the P910i, choose **Phone on** in the Power menu and set Bluetooth to **This Frond** in Frond. In the phone's **Control panel → Connections → Bluetooth**, turn Bluetooth on and select **Visible to other devices**. Open **Devices** and tap **Add** to look for devices on the same virtual radio. After changing the virtual radio, turn Bluetooth off and on again in the phone. Bluetooth contact transfers are unverified.
+To beam a P910i contact over infrared, link the two Frond infrared ports. In each phone's **Control panel → Connections → Infrared**, select **PC connect** and **On**. Open the contact and choose **Contacts → Send as → Infrared**. On the receiving phone, tap **View** to open the item, or **Done** to put it in the **Beamed** inbox. See [Connections between Fronds](#connections-between-fronds) and [Endpoints](#endpoints).
+
+For Bluetooth on the P910i, choose **Phone on** in the Power menu. In Frond, use **This Frond** for two machines on the same install or use a paired connection between installs. In the phone's **Control panel → Connections → Bluetooth**, turn Bluetooth on and select **Visible to other devices**. Open **Devices** and tap **Add** to look for devices on the same virtual radio. To beam a contact, open it and choose **Contacts → Send as → Bluetooth**, then accept the connection on the receiving phone. After changing the virtual radio, turn Bluetooth off and on again in the phone. See [Connections between Fronds](#connections-between-fronds).
 
 ### Dell Axim X51v
 
@@ -1236,7 +1238,7 @@ Infrared beaming links two Frond machines through a connection, see Connections 
 
 <img src="images/desktop-dana-print.png" width="400" alt="A PrintBoy test page received from the Dana over infrared">
 
-Every device with infrared can print to Frond as an IrDA printer. Pick Printer in the Infrared list (Linux: the Infrared beaming row, and Edit settings…; Android: Infrared beaming in Connections, and Edit settings). The choice is kept for the machine and applied at every start. Detach the infrared keyboard first, as they share the port.
+Where the Infrared list offers Printer, pick it to print to Frond as an IrDA printer (Linux: the Infrared beaming row, and Edit settings…; Android: Infrared beaming in Connections, and Edit settings). The choice is kept for the machine and applied at every start. Detach the infrared keyboard first, as they share the port.
 
 A print app that finds IrDA printers sees "Frond Printer". On the Dana, PrintBoy does: in its setup choose the IrDA port for your printer, then print as usual. Other IrDA print apps work the same way, and so do apps that print to the infrared serial port (IrCOMM).
 
@@ -1371,12 +1373,12 @@ The Psion Revo family is the Revo, Revo Plus and 618c. The Psion 5mx family is t
 | Organiser | Flight mode | Flight mode | Flight mode |
 | Input | touch, jog dial, flip keypad | touch, jog dial, flip keypad | touch, jog dial, flip keypad, thumb keyboard |
 | Card | Memory Stick | Memory Stick | Memory Stick and Pro |
-| Infrared beaming | greyed out | greyed out | greyed out |
-| Bluetooth | greyed out | greyed out | device discovery |
+| Infrared beaming | greyed out | greyed out | contacts |
+| Bluetooth | greyed out | greyed out | discovery and contact beaming |
 | Printer, PC Link, phone and mobile data | unavailable | unavailable | unavailable |
 | Camera capture and Java | unavailable | unavailable | unavailable |
 
-Infrared stays On in the P910i Control panel. On the P800 and P900 the setting still returns to Off.
+On the P800 and P900, Infrared returns to Off in the Control panel.
 
 ### Device notes
 
