@@ -45,6 +45,7 @@ class RitaBoard : private HostInfraredPort {
     bool memoryStickAttached() const { return memoryStick != nullptr; }
     bool exportMemoryStick(std::vector<uint8_t>& image, bool& writeProtected) const;
     void setOfflineSim(bool present) { baseband.setOfflineSim(present); }
+    bool offlineSimPresent() const { return baseband.offlineSimPresent(); }
     void setBattery(const BatteryPower& battery) { baseband.setBattery(battery); }
     const BatteryPower& batterySetting() const { return baseband.batterySetting(); }
     void setAudioQueue(AudioQueue* queue) { audioQueue = queue; }

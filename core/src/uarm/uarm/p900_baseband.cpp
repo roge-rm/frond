@@ -60,7 +60,7 @@ P900Baseband::Reply P900Baseband::receiveFrameByte(uint8_t value, Protocol proto
         // The SIM operator parameters contain two empty names.
         return {{guest, 49, 0, service, 0xb8, 0x16, 0x5e, 1}, 54};
     }
-    if (offlineSim && service == 0x69 && signal == 0x12fa && payloadBytes == 8) {
+    if (offlineSim && service == 0x69 && signal == 0x12fa && payloadBytes == 8 && argument == 0) {
         // The offline card supplies no phonebook state beyond the three zero entries.
         return {{guest, 8, 0, service, 0x81, 0x12, 0, 1}, 13};
     }

@@ -16,6 +16,7 @@ class P900Baseband {
     Reply oseByte(uint8_t value, uint64_t clocks, Protocol protocol = Protocol::p900);
     Reply advance(uint64_t clocks);
     void setOfflineSim(bool present) { offlineSim = present; }
+    bool offlineSimPresent() const { return offlineSim; }
     void setBattery(const BatteryPower& setting) { battery = setting; }
     const BatteryPower& batterySetting() const { return battery; }
     uint32_t clocksToEvent(uint64_t clocks) const;

@@ -31,6 +31,8 @@ class P900Machine {
     ~P900Machine();
     P900Machine(const P900Machine&) = delete;
     P900Machine& operator=(const P900Machine&) = delete;
+    void setOfflineSim(bool present) { board.setOfflineSim(present); }
+    bool offlineSimPresent() const { return board.offlineSimPresent(); }
     bool init();
     bool mountDoc(std::vector<uint8_t> image);
     bool mountNorDrive(std::vector<uint8_t> image);

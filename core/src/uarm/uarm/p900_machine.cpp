@@ -36,6 +36,7 @@ bool checkArmWord(void*, uint32_t word, uint8_t* note, uint8_t bit) {
 
 P900Machine::P900Machine(std::vector<uint8_t> nor, Core core, Engine requested, RamSize ram)
     : board(std::move(nor), &powerWaiting), model(core), engine(requested), ram(ram) {
+    setOfflineSim(true);
     const auto& image = board.norImage();
     if (!image.empty()) originalNor = crc::CRC32(image.data(), image.size());
 }
@@ -247,7 +248,7 @@ uint32_t P900Machine::run(uint32_t limit, uint32_t stopPc) {
 }
 
 namespace {
-constexpr uint32_t sessionRevision = 1;
+constexpr uint32_t sessionRevision = 2;
 constexpr uint32_t audioSection = stateFourcc("DAC0");
 constexpr uint32_t cameraSection = stateFourcc("CAM0");
 constexpr uint32_t memoryStickSection = stateFourcc("MSC0");
@@ -306,6 +307,8 @@ bool P900Machine::saveState(std::vector<uint8_t>& out, std::string& why) {
     a.DoVector(cpuBytes, 16u << 20);
     a.DoBuffer(sram.buffer, sram.size).DoBuffer(dram.buffer, dram.size);
     board.archive(a, clocks);
+    auto offlineSim = offlineSimPresent();
+    a.DoBool(offlineSim);
     file.end();
     // The Memory Stick controller registers XMSDriver programs at boot, for every model.
     auto stick = file.begin(memoryStickSection, 1);
@@ -330,12 +333,13 @@ std::unique_ptr<P900Machine> P900Machine::reopen(std::vector<uint8_t> nor, std::
     }
     StateContainerReader file;
     if (!data || file.open(data, size) != StateContainerError::ok ||
-        file.coreRevision != sessionRevision || file.layoutFingerprint != sessionLayout || (file.flags & ~clockSleepFlag)) {
+        (file.coreRevision != 1 && file.coreRevision != sessionRevision) ||
+        file.layoutFingerprint != sessionLayout || (file.flags & ~clockSleepFlag)) {
         why = "not a supported P900 session, or a damaged one";
         return {};
     }
     const auto* section = file.find(machineSection);
-    if (!section || section->version != sessionRevision) {
+    if (!section || section->version != file.coreRevision) {
         why = "P900 session has no supported machine state";
         return {};
     }
@@ -365,6 +369,10 @@ std::unique_ptr<P900Machine> P900Machine::reopen(std::vector<uint8_t> nor, std::
         // Older P910 sessions keep these registers at the end of the machine section.
         machine->board.archiveEmptyStick(a);
     }
+    // Revision 1 had no saved card and reopened with it absent.
+    bool offlineSim = false;
+    if (file.coreRevision >= 2) a.DoBool(offlineSim);
+    machine->setOfflineSim(offlineSim);
     if (const auto* section = file.find(audioSection)) {
         auto audio = file.reader(*section);
         machine->board.archiveAudio(audio, machine->clocks);
@@ -401,6 +409,7 @@ std::unique_ptr<P900Machine> P900Machine::reset(const std::vector<uint8_t>* fact
     machine->originalNor = originalNor;
     machine->originalDisk = originalDisk;
     machine->board.setBattery(board.batterySetting());
+    machine->setOfflineSim(offlineSimPresent());
     if (board.memoryStickAttached()) {
         std::vector<uint8_t> card;
         bool writeProtected = false;
