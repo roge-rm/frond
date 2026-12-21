@@ -435,7 +435,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         }
         if (deviceTypeIsNewton5(profile->deviceType)) {
             cerr << newtonImage::Error(newtonImage::Status::accepted) << endl;
-            return 1;
+            return false;
         }
         if (profile->cohort == DeviceCohort5::magiccapRom &&
             !profile->frontend.available) {
