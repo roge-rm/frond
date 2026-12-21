@@ -34,12 +34,12 @@ static void mmuPrvArm926Access(ArmMmu* mmu) {
     }
 }
 
-static void mmuPrvPermChanged(struct ArmMmu *mmu, bool mapChanged = false) {
+static void mmuPrvPermChanged(struct ArmMmu *mmu) {
     hostTlbFlush(&mmu->mem->hostTlb);
-    if (mmu->permChanged) mmu->permChanged(mmu->permChangedCtx, mapChanged);
+    if (mmu->permChanged) mmu->permChanged(mmu->permChangedCtx);
 }
 
-void mmuSetPermHook(struct ArmMmu *mmu, void (*hook)(void *, bool), void *ctx) {
+void mmuSetPermHook(struct ArmMmu *mmu, void (*hook)(void *), void *ctx) {
     mmu->permChanged = hook;
     mmu->permChangedCtx = ctx;
 }
@@ -54,7 +54,7 @@ static void mmuPrvNextGen(struct ArmMmu *mmu) {
 
 void mmuTlbFlush(struct ArmMmu *mmu) {
     mmu->tlbWrites++;
-    mmuPrvPermChanged(mmu, true);
+    mmuPrvPermChanged(mmu);
     mmu->flushes++;
     mmu->revision = mmu->revision % 15 + 1;
     mmuPrvNextGen(mmu);
@@ -67,7 +67,7 @@ void mmuTlbFlush(struct ArmMmu *mmu) {
 void mmuTlbInvalidate(struct ArmMmu *mmu) {
     mmu->tlbWrites++;
     hostTlbFlushGuestTlb(&mmu->mem->hostTlb);
-    if (mmu->permChanged) mmu->permChanged(mmu->permChangedCtx, true);
+    if (mmu->permChanged) mmu->permChanged(mmu->permChangedCtx);
     mmu->flushes++;
     mmu->revision = mmu->revision % 15 + 1;
     mmuPrvNextGen(mmu);
@@ -594,7 +594,7 @@ void mmuArm1136Invalidate(ArmMmu* mmu, unsigned operation, uint32_t mvaAsid) {
     }
     // ARM1136 data accesses use the decoded TLB or a live JIT slot.
     // Instruction fetch keeps its permission epoch.
-    if (mmu->permChanged) mmu->permChanged(mmu->permChangedCtx, false);
+    if (mmu->permChanged) mmu->permChanged(mmu->permChangedCtx);
 }
 
 MMUTranslateResult mmuTranslateFetch(ArmMmu* mmu, uint32_t mva, bool privileged) {
@@ -891,7 +891,7 @@ void mmuSetTTPArm920(struct ArmMmu *mmu, uint32_t ttp) {
     if (mmu->transTablPA == ttp) return;
     mmu->transTablPA = ttp;
     mmu->flushes++;
-    mmuPrvPermChanged(mmu, true);
+    mmuPrvPermChanged(mmu);
 }
 
 void mmuSetS(struct ArmMmu *mmu, bool on) {
@@ -926,7 +926,7 @@ void mmuSetDomainCfg(struct ArmMmu *mmu, uint32_t val) {
         hostTlbFlushDomains(&mmu->mem->hostTlb);
     else
         mmu->mem->hostTlb.gains++;
-    if (mmu->permChanged) mmu->permChanged(mmu->permChangedCtx, false);
+    if (mmu->permChanged) mmu->permChanged(mmu->permChangedCtx);
 }
 
 int mmuPageClientAccess(struct ArmMmu *mmu, uint32_t va, bool privileged) {

@@ -1547,7 +1547,7 @@ struct Env final : public A32::UserCallbacks {
     std::unordered_map<uint32_t, CodePage>::iterator NotePage(uint32_t page) {
         uint32_t access;
         const uint32_t pa = CodePa(PageOf(page), access);
-        if (saLate && pa != ~0u) cpuSa1100LateMap(cpu, PageOf(page) << 12, pa << 12, true);
+        if (saLate && pa != ~0u) cpuSa1100LateJitMap(cpu, PageOf(page) << 12, pa << 12, privileged);
         return NotePage(page, pa, access);
     }
 
@@ -1875,7 +1875,7 @@ struct Env final : public A32::UserCallbacks {
 
     // After a TLB flush, or a change to the table words code pages' walks read (TablesMoved), drop the code
     // of every page whose mapping moved (CheckPage).
-    void CheckMappings(bool mapChanged = false) {
+    void CheckMappings() {
         stats.mapChecks++;
         const uint64_t oldPages = stats.mapPagesChecked;
         auto &profile = stats.mapping[privileged];
@@ -1917,10 +1917,6 @@ struct Env final : public A32::UserCallbacks {
             stats.mapChanged++;
             Drop(page);
         }
-        // Retained blocks may run directly after a flush, including pages the watched check skipped.
-        if (saLate && mapChanged)
-            for (const auto &[page, c] : code)
-                if (!c.suspended && c.pa != ~0u) cpuSa1100LateMap(cpu, PageOf(page) << 12, c.pa << 12, true);
     }
 
     // ARM920T Fast blocks: whether a store hit a table word a code page's walk read since the last mapping
@@ -2122,7 +2118,7 @@ struct Env final : public A32::UserCallbacks {
     void Resume(uint32_t page, CodePage &c) {
         c.suspended = c.stale = c.gated = false;
         PageGuard(page) = 0;
-        if (saLate) cpuSa1100LateMap(cpu, PageOf(page) << 12, c.pa << 12, true);
+        if (saLate) cpuSa1100LateJitMap(cpu, PageOf(page) << 12, c.pa << 12, privileged);
         stats.resumes++;
     }
 
@@ -2462,7 +2458,7 @@ struct Env final : public A32::UserCallbacks {
             c.parked = false;
             c.warm = kWarmVisits;
             GuardByte(tag, vaPage) = 0;
-            if (saLate) cpuSa1100LateMap(cpu, PageOf(page) << 12, pa << 12, true);
+            if (saLate) cpuSa1100LateJitMap(cpu, PageOf(page) << 12, pa << 12, privileged);
             stats.resumes++;
         } else {
             stats.mapChanged++;
@@ -5821,7 +5817,7 @@ struct Env final : public A32::UserCallbacks {
         AfterFill();
         if (const uint32_t g = cpuJitMapGen(cpu); g != mapGen) {
             mapGen = g;
-            if (!code.empty()) CheckMappings(true);
+            if (!code.empty()) CheckMappings();
         } else if (watchTables && TablesMoved()) {
             stats.tableMoves++;
             CheckMappings();
@@ -5844,16 +5840,14 @@ struct Env final : public A32::UserCallbacks {
         AfterFill();
         // The mapping checks jitPrvRun starts a run with: a table edit since the last check can move a code page.
         bool check = CheckHidden(slot, true);
-        const uint32_t g = cpuJitMapGen(cpu);
-        const bool mapChanged = g != mapGen;
-        if (mapChanged) {
+        if (const uint32_t g = cpuJitMapGen(cpu); g != mapGen) {
             mapGen = g;
             check = check || !code.empty();
         } else if (watchTables && TablesMoved()) {
             stats.tableMoves++;
             check = true;
         }
-        if (check) CheckMappings(mapChanged);
+        if (check) CheckMappings();
         if (slot != lastSlot) {
             lastSlot = slot;
             if (!parkedSlot[slot].empty()) ResumeSlot(slot);
@@ -5885,7 +5879,7 @@ struct Env final : public A32::UserCallbacks {
 #if defined(__ANDROID__) && defined(__aarch64__)
             if (!contextHeat.empty()) heatTtb = cpuJitTtb(cpu);
 #endif
-            if (!code.empty()) CheckMappings(true);
+            if (!code.empty()) CheckMappings();
         } else if (watchTables && TablesMoved()) {
             stats.tableMoves++;
             CheckMappings();
@@ -7292,8 +7286,7 @@ static uint32_t jitPrvRun(FrondJit *j, uint32_t *regs, uint32_t &cpsr, uint32_t 
             if (!e.codeHiddenAt[slot & 127].empty()) e.CheckHidden(slot, true);  // sets TablesMoved
         }
         const uint32_t g = cpuJitMapGen(e.cpu);
-        const bool mapChanged = g != e.mapGen;
-        bool check = mapChanged;
+        bool check = g != e.mapGen;
         if (check) {
             e.mapGen = g;
 #if defined(__ANDROID__) && defined(__aarch64__)
@@ -7309,7 +7302,7 @@ static uint32_t jitPrvRun(FrondJit *j, uint32_t *regs, uint32_t &cpsr, uint32_t 
             if (check) stats.ttbChecks++;
         }
         if (check) {
-            if (!e.code.empty()) e.CheckMappings(mapChanged);
+            if (!e.code.empty()) e.CheckMappings();
         } else if (e.watchTables && e.TablesMoved()) {
             stats.tableMoves++;
             e.CheckMappings();

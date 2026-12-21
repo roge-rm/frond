@@ -694,7 +694,7 @@ void icacheFree(struct icache* ic) {
     if (ic) ::operator delete(ic, std::align_val_t(alignof(struct icache)));
 }
 
-static void icachePrvPermChanged(void* ctx, bool mapChanged) {
+static void icachePrvPermChanged(void* ctx) {
     struct icache* ic = (struct icache*)ctx;
     if (++ic->permGen >= 0x7fffffff) {
         // Keys would come round again: forget every line's.
@@ -705,7 +705,6 @@ static void icachePrvPermChanged(void* ctx, bool mapChanged) {
         for (auto& buffer : ic->fetchBuffers) buffer.fetchKey = 0;
     }
     ic->epoch++;
-    if (mapChanged && __builtin_expect(ic->sa1100Late, 0)) cpuSa1100LateMapChanged(ic->sa1100Cpu);
 }
 
 struct icache* icacheInit(struct ArmMem* mem, struct ArmMmu* mmu) {

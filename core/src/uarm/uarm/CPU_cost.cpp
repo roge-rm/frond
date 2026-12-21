@@ -31,6 +31,8 @@
 // Memory order: the guest thread changes the model's state only right after a settle (cpuPrvLateQuiet). Records
 // written in C++ are release stores; before a JIT run's plain stores, a release fence publishes such a change
 // (publish), and the model thread takes an acquire fence once it sees a record outside a settle.
+enum class SaMap : unsigned { data, fetch, userJit, privilegedJit, count };
+
 // StrongARM late charges (cpuSa1100SetLate): the SA-1100 caches as tags only, with Exact's victims and charges
 // (Arm920DataCache::accessImpl, icachePrvArm920Fetch): a D-cache of 8 segments of 32 main ways and 2 mini ways, an
 // I-cache of 8 segments of 64 ways filled round robin in 16 halves, and the write buffer. Model thread.
@@ -41,7 +43,7 @@ struct SaLateModel {
     uint32_t iTag[8][64];
     uint8_t iVictim[16];
     // What a save needs of each line (cpuSa1100LateCapture), kept as the line is filled: its PA (1 when the fill's
-    // page had no map record since the last map change), and the D-cache's bufferable bit. I-cache lines taken
+    // page had no map record), and the D-cache's bufferable bit. I-cache lines taken
     // from Exact's (cpuSa1100LateTake) keep Exact's words instead, until the way is filled again.
     uint32_t dPa[8][34];
     uint8_t dBufferable[8][34];
@@ -49,11 +51,9 @@ struct SaLateModel {
     bool iTaken[8][64];
     uint32_t iTakenWords[8][64][8];
     static constexpr size_t kPages = size_t(1) << 20;
-    // Fetch mappings expire at a map change. Data mappings stay with the direct TLB entries
-    // the JIT can retain across a flush. A fresh data translation records its PA before use.
-    uint64_t *iPage = static_cast<uint64_t *>(calloc(kPages, sizeof(uint64_t)));  // epoch << 32 | PA
-    uint32_t *dPage = static_cast<uint32_t *>(calloc(kPages, sizeof(uint32_t)));  // PA | 1
-    uint32_t mapEpoch = 1;
+    // Each JIT level can retain code while the other level or the lean path sees another mapping.
+    uint32_t *paPages = static_cast<uint32_t *>(calloc(kPages * unsigned(SaMap::count), sizeof(uint32_t)));
+    const uint32_t *jitPages = nullptr;  // the running JIT level's map
     Sa1100WriteBuffer wb;
     uint32_t pid = 0;   // the running JIT run's FCSE PID
     uint32_t ctl = 0;   // and its control bits: 1 D-cache, 2 write buffer, 4 I-cache
@@ -64,16 +64,19 @@ struct SaLateModel {
     uint8_t dHint[2048] = {}, iHint[2048] = {};
 
     SaLateModel() {
-        if (!iPage || !dPage) ERR("cannot alloc the late model's page maps");
+        if (!paPages) ERR("cannot alloc the late model's page maps");
+        jitPages = pages(SaMap::privilegedJit);
     }
-    ~SaLateModel() { free(iPage); free(dPage); }
+    ~SaLateModel() { free(paPages); }
     SaLateModel(const SaLateModel &) = delete;
     SaLateModel &operator=(const SaLateModel &) = delete;
 
-    // The PA of the line at mva as its page maps now, or 1 when unknown.
-    uint32_t fetchPa(uint32_t mva) const {
-        const uint64_t e = iPage[mva >> 12];
-        return uint32_t(e >> 32) == mapEpoch ? (uint32_t(e) & ~0xfffu) | (mva & 0xfe0u) : 1;
+    uint32_t *pages(SaMap map) { return paPages + unsigned(map) * kPages; }
+
+    // The PA of the line, or 1 before the page's first map record.
+    static uint32_t linePa(const uint32_t *pages, uint32_t mva) {
+        const uint32_t page = pages[mva >> 12];
+        return page ? (page & ~1u) | (mva & 0xfe0u) : 1;
     }
 
     void reset() {
@@ -118,8 +121,7 @@ struct SaLateModel {
         tag[index] = base;
         hint = uint8_t(index);
         dDirty[set][index] = 0;
-        const uint32_t page = dPage[mva >> 12];
-        dPa[set][index] = page ? (page & ~1u) | (mva & 0xfe0u) : 1;
+        dPa[set][index] = linePa(pages(SaMap::data), mva);
         dBufferable[set][index] = b;
         if (b) ++dVictim[set];
         else dMini[set] ^= 1;
@@ -127,7 +129,7 @@ struct SaLateModel {
     }
 
     // An instruction fetch from a line not fetched just before: a hit anywhere in its segment, cached or not.
-    uint32_t fetch(uint32_t mva, bool cached, uint64_t now) {
+    uint32_t fetch(uint32_t mva, bool cached, uint64_t now, const uint32_t *map) {
         const unsigned set = (mva >> 5) & 7;
         const uint32_t base = mva & ~31u;
         uint32_t *tag = iTag[set];
@@ -144,7 +146,7 @@ struct SaLateModel {
         const unsigned way = (iVictim[half]++ & 31) | ((half & 8) << 2);
         tag[way] = base;
         hint = uint8_t(way);
-        iPa[set][way] = fetchPa(mva);
+        iPa[set][way] = linePa(map, mva);
         iTaken[set][way] = false;
         return wb.charge(Sa1100Bus::fill, now);
     }
@@ -194,7 +196,7 @@ struct LateCost {
     static constexpr size_t kLocalAt = size_t(1) << 28;   // the guest thread's own records (cpuSa1100LateLocal)
     static constexpr unsigned kSpins = 200000;           // idle polls before the model thread sleeps
     static constexpr unsigned kAhead = 4;                 // lines the writer is ahead before the model reads
-    enum : uint32_t { kAccess = 1, kRun = 2, kEnd = 3, kSync = 4, kFetch = 5, kOp = 6, kMap = 7, kMapChange = 8 };
+    enum : uint32_t { kAccess = 1, kRun = 2, kEnd = 3, kSync = 4, kFetch = 5, kOp = 6, kMap = 7 };
     ArmCpu *cpu = nullptr;
     // Guest thread.
     uint8_t *base = nullptr, *cursor = nullptr;
@@ -224,8 +226,7 @@ struct LateCost {
     uint64_t localCharges = 0;     // in local mode, the charges since cpuSa1100LateLocal last handed them over
     SaLateModel *saModel = nullptr;
     // Recent data and fetch map records from the guest thread, indexed by MVA page.
-    struct { uint32_t page, pa, epoch; } saMaps[2][64] = {};
-    uint32_t saMapEpoch = 1;
+    uint64_t saMaps[unsigned(SaMap::count)][64] = {};  // MVA page << 32 | PA page | 1
     uint64_t inlineRecords = 0, guestRecords = 0, wide = 0, charges = 0, unknownPages = 0, skipped = 0;
     // FROND_EXIT_STATS: where the model thread has read to, after each pass.
     std::atomic<const uint8_t *> readAt{nullptr};
@@ -872,8 +873,8 @@ static const uint8_t *cpuPrvLateProcess(LateCost *L, const uint8_t *p, const uin
 // and 23 both set the first fetch from a line (A32::UserConfig::frond_late_fetch_lines), both by VA, which the
 // run's PID makes an MVA. The guest thread's, by MVA with the clock: kAccess (bit 0 store, 1 C, 2 B, 3 D-cache on,
 // 4 write buffer on), kFetch (bit 0 cached), kOp (the Sa1100LateOp), and kRun (the base, PID >> 25 << 8 and the
-// control bits of SaLateModel::ctl). kMap gives an MVA page's PA page in place of the clock, kMapChange starts the
-// next fetch map epoch.
+// control bits of SaLateModel::ctl, with privilege in bit 4). kMap gives an MVA page's PA page in place of
+// the clock, with the map in bits 1:0.
 static const uint8_t *cpuPrvLateProcessSa(LateCost *L, const uint8_t *p, const uint8_t *end) {
     SaLateModel &m = *L->saModel;
     uint64_t charges = L->sliceCharges, base = L->runBase, inl = 0;
@@ -893,7 +894,7 @@ static const uint8_t *cpuPrvLateProcessSa(LateCost *L, const uint8_t *p, const u
             // Generated code runs only code its translation found cacheable (cpuPrvJitFetchMva).
             if ((t & (3u << 22)) == (3u << 22)) {
                 // The record's clock is the instruction's start; the fetch sees its first clock (cpuCycleArm).
-                charges += m.fetch(mva, m.ctl & 4, now + 1);
+                charges += m.fetch(mva, m.ctl & 4, now + 1, m.jitPages);
             } else {
                 uint8_t info = page[mva >> 12];
                 if (unlikely(!info)) {
@@ -920,7 +921,7 @@ static const uint8_t *cpuPrvLateProcessSa(LateCost *L, const uint8_t *p, const u
                     page[va >> 12] = uint8_t(0x80 | (t >> 1 & 3));
                     charges += m.access(va, t & 1, t & 2, t & 4, t & 8, t & 16, now);
                 } else if (t >> 24 == LateCost::kFetch) {
-                    charges += m.fetch(va, t & 1, now);
+                    charges += m.fetch(va, t & 1, now, m.pages(SaMap::fetch));
                 } else {
                     charges += m.op(Sa1100LateOp(t & 0xff), va, now);
                 }
@@ -930,18 +931,9 @@ static const uint8_t *cpuPrvLateProcessSa(LateCost *L, const uint8_t *p, const u
                 const uint64_t pa = cpuPrvLateLoad(p + 8);
                 cpuPrvLateClear(p + 8);
                 p += 16;
-                if (t & 1) m.iPage[va >> 12] = uint64_t(m.mapEpoch) << 32 | pa;
-                else m.dPage[va >> 12] = uint32_t(pa) | 1;
+                m.pages(SaMap(t & 3))[va >> 12] = uint32_t(pa) | 1;
                 break;
             }
-            case LateCost::kMapChange:
-                cpuPrvLateClear(p + 8);
-                p += 16;
-                if (++m.mapEpoch == 0) {
-                    std::memset(m.iPage, 0, SaLateModel::kPages * sizeof(*m.iPage));
-                    m.mapEpoch = 1;
-                }
-                break;
             case LateCost::kRun:
                 base = cpuPrvLateLoad(p + 8);
                 cpuPrvLateClear(p + 8);
@@ -949,6 +941,7 @@ static const uint8_t *cpuPrvLateProcessSa(LateCost *L, const uint8_t *p, const u
                 m.pid = (t >> 8 & 0x3f) << 25;
                 m.ctl = t & 7;
                 m.scaleShift = (t >> 3) & 1;
+                m.jitPages = m.pages(t & 16 ? SaMap::privilegedJit : SaMap::userJit);
                 break;
             case LateCost::kEnd: {
                 p += 8;
@@ -1345,28 +1338,26 @@ void cpuSa1100LateStepFetch(ArmCpu* cpu, uint32_t mva, uint32_t pa, bool cached)
     cpuSa1100LateFetch(cpu, mva, cached, cpuSa1100LateNow(cpu));
 }
 
-// Record the mapping for line fills. Slow paths record it when they translate, and the JIT
-// records it when it notes a code page or keeps one after a map change.
-void cpuSa1100LateMap(ArmCpu* cpu, uint32_t mva, uint32_t pa, bool instruction) {
+// Slow paths record the PA when they translate. The JIT records it when it notes or resumes a code page.
+static void cpuPrvSaLateMap(ArmCpu* cpu, uint32_t mva, uint32_t pa, SaMap map) {
     LateCost* L = cpu->late;
-    const uint32_t epoch = instruction ? L->saMapEpoch : 1;
-    auto& memo = L->saMaps[instruction][(mva >> 12) & 63];
-    if (memo.page == mva >> 12 && memo.pa == (pa >> 12) && memo.epoch == epoch) return;
-    memo = {mva >> 12, pa >> 12, epoch};
-    cpuPrvSaLateRecord(cpu, mva & ~0xfffu, LateCost::kMap << 24 | uint32_t(instruction), pa & ~0xfffu);
+    const uint32_t vaPage = mva & ~0xfffu, paPage = pa & ~0xfffu;
+    const uint64_t entry = uint64_t(vaPage) << 32 | paPage | 1;
+    auto& memo = L->saMaps[unsigned(map)][(mva >> 12) & 63];
+    if (memo == entry) return;
+    memo = entry;
+    cpuPrvSaLateRecord(cpu, vaPage, LateCost::kMap << 24 | unsigned(map), paPage);
+}
+
+void cpuSa1100LateMap(ArmCpu* cpu, uint32_t mva, uint32_t pa, bool instruction) {
+    cpuPrvSaLateMap(cpu, mva, pa, instruction ? SaMap::fetch : SaMap::data);
+}
+
+void cpuSa1100LateJitMap(ArmCpu* cpu, uint32_t mva, uint32_t pa, bool privileged) {
+    cpuPrvSaLateMap(cpu, mva, pa, privileged ? SaMap::privilegedJit : SaMap::userJit);
 }
 
 void cpuSa1100SetArrayPage(ArmCpu* cpu, Sa1100ArrayPage page) { cpu->saArrayPage = page; }
-
-void cpuSa1100LateMapChanged(ArmCpu* cpu) {
-    if (!cpu->saLate) return;
-    LateCost* L = cpu->late;
-    if (++L->saMapEpoch == 0) {
-        std::memset(L->saMaps[1], 0, sizeof L->saMaps[1]);
-        L->saMapEpoch = 1;
-    }
-    cpuPrvSaLateRecord(cpu, 0, LateCost::kMapChange << 24, 0);
-}
 
 void cpuSa1100LateOp(ArmCpu* cpu, Sa1100LateOp op, uint32_t mva) {
     if (!cpu->saLate) return;
@@ -1377,7 +1368,8 @@ void cpuSa1100LateOp(ArmCpu* cpu, Sa1100LateOp op, uint32_t mva) {
 void cpuSa1100LateRun(ArmCpu* cpu, uint32_t budget) {
     const uint32_t ctl = *cpu->cp15ControlWord;
     const uint32_t word = LateCost::kRun << 24 | (cpuGetPid(cpu) >> 25) << 8 | (cpu->saLateScale == 2 ? 8u : 0u) |
-                          (ctl & 0x1000 ? 4u : 0u) | (ctl & 8 ? 2u : 0u) | (ctl & 4 ? 1u : 0u);
+                          (cpu->privileged ? 16u : 0u) | (ctl & 0x1000 ? 4u : 0u) |
+                          (ctl & 8 ? 2u : 0u) | (ctl & 4 ? 1u : 0u);
     cpuPrvSaLateRecord(cpu, 1, word, cpu->costClock + (budget + (uint64_t(1) << 21)) * cpu->saLateScale);
 }
 
