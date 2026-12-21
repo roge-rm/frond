@@ -1332,7 +1332,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
     {deviceTypeSonyEricssonP910, "sonyericsson-p910", "Sony Ericsson P910", DeviceGroup5::sonyEricsson, 200409,
      DeviceCohort5::p910Flash, DeviceSupport5::staged, DeviceDetect5::p910Flash, 0, 0,
      DeviceBoard5::rita, DeviceArt::p910,
-     {.network = false, .keyboard = false, .serial = false, .usb = false, .fastAudio = false, .infrared = false, .bluetooth = false},
+     {.network = false, .keyboard = false, .serial = false, .usb = false, .fastAudio = false, .infrared = false, .bluetooth = true},
      32u << 20, 0, 32u << 20, 32u << 20, DisplayMode::mode_208x320, 1u << int(DisplayMode::mode_208x320), false,
      DeviceNorLayout5::any, 0, 0, false, 0, 0,
      {.available = true, .width = 208, .height = 320, .storageSlot = DeviceStorageSlot5::memoryStick, .memoryStick = true},

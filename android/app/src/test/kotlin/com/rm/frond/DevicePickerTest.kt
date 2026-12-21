@@ -47,15 +47,16 @@ class DevicePickerTest {
         val phones = DevicePicker.groups().single { it.first == "Sony Ericsson" }.second
         assertEquals(listOf("sonyericsson-p800", "sonyericsson-p900", "sonyericsson-p910"), phones.map { it.id })
         for (phone in phones) {
+            val p910 = phone.id == "sonyericsson-p910"
             assertTrue(phone.hardResetWorks)
             assertTrue(phone.memoryStick)
             assertFalse(phone.infrared)
-            assertFalse(phone.bluetooth)
+            assertEquals(p910, phone.bluetooth)
             assertEquals("Infrared contact beaming is unavailable.", phone.reasonFor(Device.INFRARED))
-            assertEquals("Bluetooth contact beaming is unavailable.", phone.reasonFor(Device.BLUETOOTH))
+            assertEquals(if (p910) null else "Bluetooth contact beaming is unavailable.", phone.reasonFor(Device.BLUETOOTH))
             val settings = MachineSettings(infrared = "link:peer", bluetooth = "link:peer").forDevice(phone)
             assertEquals(InfraredChoice.OFF, settings.infrared)
-            assertEquals(BluetoothChoice.OFF, settings.bluetooth)
+            assertEquals(if (p910) "link:peer" else BluetoothChoice.OFF, settings.bluetooth)
         }
     }
 

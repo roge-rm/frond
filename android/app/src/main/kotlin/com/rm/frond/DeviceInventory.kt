@@ -9040,7 +9040,7 @@ internal val deviceInventory = listOf(
         keyboard = false,
         usb = false,
         infrared = false,
-        bluetooth = false,
+        bluetooth = true,
         modem = false,
         irPhone = false,
         usbPrinter = false,
@@ -9084,7 +9084,7 @@ internal val deviceInventory = listOf(
         os = "symbian",
         vibrate = false,
         hardwarePresent = setOf("network", "serial", "infrared", "bluetooth", "microphone", "camera", "display", "touch", "backlight", "buttons", "jog-dial", "memory-stick", "internal-media", "speaker", "headphones", "battery", "indicators", "lid", "call-audio", "modem", "rtc", "vibrator"),
-        hardwareSupported = setOf("memory-stick"),
+        hardwareSupported = setOf("bluetooth", "memory-stick"),
         storageSlots = listOf(
             StorageSlot(1, 1, "memory-stick", listOf(
             )),

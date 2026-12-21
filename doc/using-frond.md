@@ -393,6 +393,8 @@ Complete the phone's first-run setup and choose **Flight mode** from its Power m
 
 Use **Open flip** or **Close flip** in Frond to change the visible screen and keypad. On the P910i you can use the thumb keyboard with the flip open. Create a Memory Stick in the card panel and use the phone's apps to copy files between C: and external storage.
 
+For Bluetooth discovery on the P910i, choose **Phone on** in the Power menu and set Bluetooth to **This Frond** in Frond. In the phone's **Control panel → Connections → Bluetooth**, turn Bluetooth on and select **Visible to other devices**. Open **Devices** and tap **Add** to look for devices on the same virtual radio. After changing the virtual radio, turn Bluetooth off and on again in the phone. Bluetooth contact transfers are unverified.
+
 ### Dell Axim X51v
 
 Choose **Add machine → Dell Axim X51v** and pick the Dell A12 English SD flash image as a `.nb0` or a ZIP, or a full Dell A04 Spanish disk dump made with FrondCeDump. The Windows updater EXE and IMG are for flashing the handheld. Other X51v firmware needs **Allow unsupported ROMs**.
@@ -1370,11 +1372,11 @@ The Psion Revo family is the Revo, Revo Plus and 618c. The Psion 5mx family is t
 | Input | touch, jog dial, flip keypad | touch, jog dial, flip keypad | touch, jog dial, flip keypad, thumb keyboard |
 | Card | Memory Stick | Memory Stick | Memory Stick and Pro |
 | Infrared beaming | greyed out | greyed out | greyed out |
-| Bluetooth | greyed out | greyed out | greyed out, device discovery is unavailable |
+| Bluetooth | greyed out | greyed out | device discovery |
 | Printer, PC Link, phone and mobile data | unavailable | unavailable | unavailable |
 | Camera capture and Java | unavailable | unavailable | unavailable |
 
-Turning on Infrared in the phone’s Control panel fails on all three models in Frond.
+Infrared stays On in the P910i Control panel. On the P800 and P900 the setting still returns to Off.
 
 ### Device notes
 
