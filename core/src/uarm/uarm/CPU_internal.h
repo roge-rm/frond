@@ -365,6 +365,7 @@ struct ArmCpu {
     uint8_t costLastPolicy;
     // Per host TLB entry, written with it: the page's C (bit 0), B (1) and X (2) bits and its region (4-6).
     uint8_t hostTlbInfo[2][HOST_TLB_SIZE];
+    uint32_t saHostTlbPa[2][HOST_TLB_SIZE];  // raw PA of each StrongARM lean entry
 
     struct ArmBankedRegs bank_usr;  // usr regs when in another mode
     struct ArmBankedRegs bank_svc;  // svc regs when in another mode
@@ -502,6 +503,7 @@ struct ArmCpu {
     Arm920LeanPage leanPage;
     Arm920LeanGuard leanGuard;
     void* leanContext;
+    Sa1100ArrayPage saArrayPage;
     // The RAM pages and lines the decode cache holds code from, and the data accesses this lean run made
     // that the step would count as bus accesses.
     Arm920CodeMap* leanCode;
@@ -1613,6 +1615,13 @@ static FORCE_INLINE uint8_t cpuPrvSaLateInfo(MMUTranslateResult r) {
     return (MMU_TRANSLATE_RESULT_CACHEABLE(r) ? 1 : 0) | (MMU_TRANSLATE_RESULT_BUFFERABLE(r) ? 2 : 0);
 }
 
+// The same after a translation, which goes to the model first (cpuSa1100LateMap).
+static __attribute__((noinline)) void cpuPrvSaLateDataAt(struct ArmCpu *cpu, uint32_t va, MMUTranslateResult r,
+                                                         bool write) {
+    cpuSa1100LateMap(cpu, cpuPrvMva(cpu, va), MMU_TRANSLATE_RESULT_PA(r));
+    cpuPrvSaLateData(cpu, va, cpuPrvSaLateInfo(r), write);
+}
+
 static bool cpuPrvLeanWholePage(struct ArmCpu *cpu, uint32_t va, uint32_t mva, bool privileged, bool write) {
     const uint64_t key = (va & ~0xfffu) | (privileged ? 2u : 0u) | (write ? 1u : 0u) |
                          (uint64_t(cpu->mem->hostTlb.gen) << 32);
@@ -1658,7 +1667,7 @@ static __attribute__((noinline)) bool cpuPrvLeanMemOpSlow(struct ArmCpu *cpu, vo
                 memcpy(buf, &value, size);
                 cpu->leanBudget -= cost;
                 ++cpu->leanBus;
-                if (unlikely(cpu->saLate)) cpuPrvSaLateData(cpu, va, cpuPrvSaLateInfo(r), false);
+                if (unlikely(cpu->saLate)) cpuPrvSaLateDataAt(cpu, va, r, false);
                 return true;
             }
         } else if (size <= 4 && MMU_TRANSLATE_RESULT_OK(r) && !cached && cpu->leanWrite &&
@@ -1675,7 +1684,7 @@ static __attribute__((noinline)) bool cpuPrvLeanMemOpSlow(struct ArmCpu *cpu, vo
             if (cpu->leanWrite(cpu->leanContext, MMU_TRANSLATE_RESULT_PA(r), size, value, ran, left, &cost)) {
                 cpu->leanBudget -= cost;
                 ++cpu->leanBus;
-                if (unlikely(cpu->saLate)) cpuPrvSaLateData(cpu, va, cpuPrvSaLateInfo(r), true);
+                if (unlikely(cpu->saLate)) cpuPrvSaLateDataAt(cpu, va, r, true);
 #ifdef FROND_DYNARMIC
                 // The next stores to this page from generated code skip the translation (cpuJitLeanDeviceWrite),
                 // while the MMU TLB entry it came from holds.
@@ -1701,7 +1710,7 @@ static __attribute__((noinline)) bool cpuPrvLeanMemOpSlow(struct ArmCpu *cpu, vo
     uint8_t *host = page + (MMU_TRANSLATE_RESULT_PA(r) & 0xfffu);
     if constexpr (write) memcpy(host, buf, size); else memcpy(buf, host, size);
     cpu->leanBus += counted;
-    if (unlikely(cpu->saLate)) cpuPrvSaLateData(cpu, va, cpuPrvSaLateInfo(r), write);
+    if (unlikely(cpu->saLate)) cpuPrvSaLateDataAt(cpu, va, r, write);
     // Bit 0 of the addend marks a counted page; host pages are at least 2-byte aligned. A page the TLB
     // doesn't hold, as its 1 KB subpages have different APs (WinCE's KData page), is filled too when the
     // access is allowed on all of it; the host TLB is flushed with every TLB flush, TTB and domain change.
@@ -1713,7 +1722,11 @@ static __attribute__((noinline)) bool cpuPrvLeanMemOpSlow(struct ArmCpu *cpu, vo
             struct HostTlbEntry &e = (write ? t.write : t.read)[(va >> 12) & (HOST_TLB_SIZE - 1)];
             e.key = hostTlbKey(t.gen, va, privileged);
             e.addend = (uintptr_t(page) - (va & ~0xfffu)) | uintptr_t(counted);
-            if (cpu->saLate) cpu->hostTlbInfo[write][(va >> 12) & (HOST_TLB_SIZE - 1)] = cpuPrvSaLateInfo(r);
+            if (cpu->saLate) {
+                const auto slot = (va >> 12) & (HOST_TLB_SIZE - 1);
+                cpu->hostTlbInfo[write][slot] = cpuPrvSaLateInfo(r);
+                cpu->saHostTlbPa[write][slot] = MMU_TRANSLATE_RESULT_PA(r) & ~0xfffu;
+            }
         }
 #ifdef FROND_DYNARMIC
         else if (write && cpu->leanJit) {
@@ -1936,9 +1949,11 @@ static FORCE_INLINE bool cpuPrvMemOpExModel(struct ArmCpu *cpu, void *buf, uint3
         }
         // StrongARM late charges: the step's accesses go to the model, as the lean path's do.
         if constexpr (arm920 && !jit)
-            if (unlikely(cpu->saLate)) cpuSa1100LateAccess(cpu, mva, write, MMU_TRANSLATE_RESULT_CACHEABLE(translateResult),
-                                                           MMU_TRANSLATE_RESULT_BUFFERABLE(translateResult),
-                                                           cpuSa1100LateNow(cpu));
+            if (unlikely(cpu->saLate)) {
+                cpuSa1100LateMap(cpu, mva, MMU_TRANSLATE_RESULT_PA(translateResult));
+                cpuSa1100LateAccess(cpu, mva, write, MMU_TRANSLATE_RESULT_CACHEABLE(translateResult),
+                                    MMU_TRANSLATE_RESULT_BUFFERABLE(translateResult), cpuSa1100LateNow(cpu));
+            }
 
         pa = MMU_TRANSLATE_RESULT_PA(translateResult);
         if constexpr (arm926 && jit) {

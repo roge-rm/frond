@@ -381,6 +381,8 @@ class WindermereMachine {
     bool pollCodeHere(unsigned loop) const;
     void copyPass(uint64_t target);
     static uint8_t* leanPage(void* context, uint32_t pa, bool write, bool* counted);
+    static const uint8_t* arrayPage(void* context, uint32_t pa);
+    uint8_t* plainPage(uint32_t pa, bool write, bool* counted, bool array);
     static bool leanGuard(uint32_t instruction, const uint32_t* registers, uint32_t cpsr, uint32_t spsr);
 
     WindermereOptions options;

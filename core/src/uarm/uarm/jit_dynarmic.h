@@ -274,6 +274,8 @@ uint8_t *cpuJitReadPage(ArmCpu *cpu, uint32_t va);
 // Host address of the RAM page holding va if the guest may store there now, marked dirty
 // (and the frame buffer, where it overlaps) as if all of it was written, or null.
 uint8_t *cpuJitWritePage(ArmCpu *cpu, uint32_t va);
+// StrongARM only, after a successful read or write page lookup to install a direct entry.
+void cpuJitNoteSaDataPage(ArmCpu *cpu, uint32_t va, bool write);
 // XScale: host address of the RAM page holding va when its 4 KB small page has a different AP for each 1 KB
 // subpage (the TLB doesn't hold it, so every access walks), each subpage allows the access in this mode and they
 // map one physical page. Marked dirty for write as cpuJitWritePage does. Null otherwise. The JIT keeps such an

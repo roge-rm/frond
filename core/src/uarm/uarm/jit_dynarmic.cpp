@@ -1547,6 +1547,7 @@ struct Env final : public A32::UserCallbacks {
     std::unordered_map<uint32_t, CodePage>::iterator NotePage(uint32_t page) {
         uint32_t access;
         const uint32_t pa = CodePa(PageOf(page), access);
+        if (saLate && pa != ~0u) cpuSa1100LateJitFetchMap(cpu, PageOf(page) << 12, pa << 12, privileged);
         return NotePage(page, pa, access);
     }
 
@@ -2117,6 +2118,7 @@ struct Env final : public A32::UserCallbacks {
     void Resume(uint32_t page, CodePage &c) {
         c.suspended = c.stale = c.gated = false;
         PageGuard(page) = 0;
+        if (saLate && c.pa != ~0u) cpuSa1100LateJitFetchMap(cpu, PageOf(page) << 12, c.pa << 12, privileged);
         stats.resumes++;
     }
 
@@ -2456,6 +2458,7 @@ struct Env final : public A32::UserCallbacks {
             c.parked = false;
             c.warm = kWarmVisits;
             GuardByte(tag, vaPage) = 0;
+            if (saLate) cpuSa1100LateJitFetchMap(cpu, PageOf(page) << 12, pa << 12, privileged);
             stats.resumes++;
         } else {
             stats.mapChanged++;
@@ -4084,6 +4087,7 @@ struct Env final : public A32::UserCallbacks {
             const bool subpaged = !host && SubpagedFills() && (host = cpuJitSubpagedPage(cpu, va, false));
             if (host && !(uintptr_t(host) & 1)) {
                 stats.pageFills++;
+                if (saLate) cpuJitNoteSaDataPage(cpu, va, false);
                 SetPage(page, ReadOnly(host));
                 NoteFilled(page, host, false);
                 if (subpaged) KeepSubpaged(page);
@@ -4171,6 +4175,7 @@ struct Env final : public A32::UserCallbacks {
             const bool subpaged = !host && SubpagedFills() && (host = cpuJitSubpagedPage(cpu, va, true));
             if (host && !(uintptr_t(host) & 1)) {
                 stats.writeMaps++;
+                if (saLate) cpuJitNoteSaDataPage(cpu, va, true);
                 SetPage(page, host);
                 writable[host].push_back(page);
                 if (!entry) NoteFilled(page, host, true);

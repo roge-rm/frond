@@ -2968,7 +2968,10 @@ bool WindermereMachine::setFastEngine(bool fast) {
     // The netBook and netPad's Fast translates data accesses with late charges, the Series 7's runs register-only
     // blocks, which are faster there.
     const bool saLate = !thera || options.netBook;
-    if (sa11x0 && fast && saLate) cpuSa1100SetLate(cpuCore, true);
+    if (sa11x0 && fast && saLate) {
+        cpuSa1100SetLate(cpuCore, true);
+        cpuSa1100SetArrayPage(cpuCore, arrayPage);
+    }
     cpuArm920SetLean(cpuCore, fast ? leanPage : nullptr, fast ? leanGuard : nullptr, this);
     if (fast && !cpuArm920SetJit(cpuCore, true)) {
         cpuArm920SetLean(cpuCore, nullptr, nullptr, this);
@@ -2992,7 +2995,17 @@ bool WindermereMachine::setFastEngine(bool fast) {
 // memory with no time and no side effect, which Fast reads and writes from host memory. counted marks DRAM,
 // whose pages can hold code that stores drop.
 uint8_t* WindermereMachine::leanPage(void* context, uint32_t pa, bool write, bool* counted) {
-    auto& m = *static_cast<WindermereMachine*>(context);
+    return static_cast<WindermereMachine*>(context)->plainPage(pa, write, counted, false);
+}
+
+// StrongARM late charges: the flash's array whatever mode it's in (cpuSa1100SetArrayPage).
+const uint8_t* WindermereMachine::arrayPage(void* context, uint32_t pa) {
+    bool counted;
+    return static_cast<WindermereMachine*>(context)->plainPage(pa, false, &counted, true);
+}
+
+uint8_t* WindermereMachine::plainPage(uint32_t pa, bool write, bool* counted, bool array) {
+    auto& m = *this;
     *counted = false;
     const int bank = m.dramBank(pa);
     if (bank >= 0) {
@@ -3011,11 +3024,11 @@ uint8_t* WindermereMachine::leanPage(void* context, uint32_t pa, bool write, boo
     const uint32_t chip = second ? m.options.cs1Bytes() : m.options.romChipBytes;
     if (!chip) return nullptr;
     const uint32_t offset = pa & (chip - 1) & ~0xfffu;
-    if (m.options.netBook && !m.netBookFlash.arrayMode()) return nullptr;
-    if (m.netPadFlashIdentifier && !second && offset == 0) return nullptr;
+    if (m.options.netBook && !m.netBookFlash.arrayMode() && !array) return nullptr;
+    if (m.netPadFlashIdentifier && !second && offset == 0 && !array) return nullptr;
     if (m.thera && !second && Psion7Flash::contains(offset)) {
         auto& flash = m.series7Flash;
-        if (!flash.arrayMode()) return nullptr;
+        if (!flash.arrayMode() && !array) return nullptr;
         return flash.data(m.romImage.data() + Psion7Flash::base) + (offset - Psion7Flash::base);
     }
     return m.romImage.data() + (second ? m.options.romChipBytes : 0) + offset;
