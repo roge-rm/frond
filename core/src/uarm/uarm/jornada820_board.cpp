@@ -150,7 +150,7 @@ void Jornada820Board::updateCompanionIrq(bool acknowledge) {
 }
 
 bool Jornada820Board::companionAccess(uint32_t offset, unsigned width, bool write, uint32_t& value) {
-    // Unconnected parallel port. The boot ROM reads its data pins to choose board timings.
+    // The boot ROM checks the parallel data pins for board timings and HPIrDA uses them to select the SIR route.
     if (offset == 0x083800 && !write && (width == 1 || width == 4)) {
         value = 0;
         return true;

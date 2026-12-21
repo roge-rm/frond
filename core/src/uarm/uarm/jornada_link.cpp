@@ -171,7 +171,7 @@ struct JornadaLink::Ports {
         // The UART's electrical raw mode and the HSSP are separate from the SIR transceiver.
         bool PowerEnabled() override {
             const auto& soc = ports.soc();
-            if (soc.sleeping()) return false;
+            if (soc.sleeping() || !soc.ser2UartSelected()) return false;
             const bool externalMode = soc.peripheralOutputs() & infraredModePin;
             if (!externalMode) return soc.uartSir();
             if (!ports.jornada820 || soc.uartSir()) return false;
@@ -179,8 +179,8 @@ struct JornadaLink::Ports {
             const uint32_t baud = soc.uartBaud(infraredUart);
             const bool sirRate = baud == 9600 || baud == 19200 || baud == 38400 ||
                                  baud == 57600 || baud == 115200;
-            return sirRate && soc.uartFormat(infraredUart) == 8 &&
-                   (soc.uartRxEnabled(infraredUart) || soc.uartTxEnabled(infraredUart));
+            // Changing direction can leave both UART enables off while the transceiver stays on.
+            return sirRate && soc.uartFormat(infraredUart) == 8;
         }
         bool ReceiveEnabled() override {
             return PowerEnabled() && ports.soc().uartRxEnabled(infraredUart);

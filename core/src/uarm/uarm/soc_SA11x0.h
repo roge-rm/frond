@@ -53,6 +53,7 @@ class Sa11x0 {
     uint32_t uartBaud(unsigned port) const;
     uint32_t uartFormat(unsigned port) const;
     bool uartSir() const { return uartSelected(1) && (uarts[1].control[4] & 1); }
+    bool ser2UartSelected() const { return uartSelected(1); }
     void clearSerialHostPhase(unsigned port) { serialHostLeft[port - 1] = 0; }
     template <class A> void stateInternalSerialHost(A& a, unsigned port) {
         auto& left = serialHostLeft[port - 1];

@@ -199,7 +199,8 @@ constexpr DeviceProfile5 jornada720Profile5(DeviceType5 type, const char* name, 
     return {type, name, label, DeviceGroup5::hp, released, DeviceCohort5::jornada720Rom, DeviceSupport5::desktop,
             DeviceDetect5::jornada720Rom, 0, 0, DeviceBoard5::sa1110Jornada720,
             type == deviceTypeHpJornada728 ? DeviceArt::jornada728 : DeviceArt::jornada720,
-            {false, true, true, true, false, false, false, true, true, false, true},
+            {.network = false, .keyboard = true, .serial = true, .usb = true, .fastAudio = false,
+             .infrared = true, .bluetooth = false, .sound = true, .microphone = true, .modem = true, .irPhone = true},
             jornada720Image::flashBytes, 0, ram, ram, DisplayMode::mode_640x240,
             1u << int(DisplayMode::mode_640x240), false, DeviceNorLayout5::any, 0, 0, false, 0, 0,
             {.available = true, .width = 640, .height = 240, .stripHeight = 264, .buttons = "power"}, 0, 0, 206400000};
@@ -1263,7 +1264,8 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
     {deviceTypeHpJornada820, "hp-jornada-820", "HP Jornada 820", DeviceGroup5::hp, 199800,
      DeviceCohort5::jornada820Rom, DeviceSupport5::desktop, DeviceDetect5::jornada820Rom, 0, 0,
      DeviceBoard5::sa1100Jornada820, DeviceArt::jornada820,
-     {false, true, true, false, false, false, false, true, true, false, true},
+     {.network = false, .keyboard = true, .serial = true, .usb = false, .fastAudio = false,
+      .infrared = true, .bluetooth = false, .sound = true, .microphone = true, .modem = true, .irPhone = true},
      jornada820Image::romBytes, 0, 16u << 20, 16u << 20,
      DisplayMode::mode_640x480, 1u << int(DisplayMode::mode_640x480), false, DeviceNorLayout5::any, 0, 0,
      false, 0, 0, {.available = true, .width = 640, .height = 480, .stripHeight = 426, .buttons = "power"}, 0, 0, 191692800},
@@ -2214,6 +2216,7 @@ inline uint64_t deviceProfileSupportedHardware5(const DeviceProfile5& p) {
                uint64_t(DeviceHardware5::battery) | uint64_t(DeviceHardware5::compactFlash) |
                uint64_t(DeviceHardware5::pcCard) | bit(caps.sound, DeviceHardware5::speaker) | bit(caps.microphone, DeviceHardware5::microphone) |
                bit(caps.serial, DeviceHardware5::serial) | bit(caps.usb, DeviceHardware5::usb) |
+               bit(caps.infrared, DeviceHardware5::infrared) |
                bit(touchscreen, DeviceHardware5::touch) | bit(touchscreen, DeviceHardware5::headphones) |
                bit(!touchscreen, DeviceHardware5::touchpad) | bit(!touchscreen, DeviceHardware5::usbHost);
     }
