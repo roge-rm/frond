@@ -86,6 +86,10 @@ Newton machines use Exact. The NotePhone telephone, Marco radio, MessagePad 130 
 | [HP Jornada 820](#hp-jornada) | Windows CE 2.11 | 640×480 colour | CompactFlash | yes | | | serial or PC Card modem, PC Card Ethernet | serial |
 | **Windows CE, SH-3** | | | | | | | | |
 | HP 360LX | Windows CE 2.0 | 640×240 grey | CompactFlash, PC Card | yes | yes | | serial or PC Card modem | PC Link transport |
+| **Sony Ericsson, ARM** | | | | | | | | |
+| Sony Ericsson P800 | Symbian UIQ | 208×320 colour | Memory Stick | speaker control | greyed out | greyed out | | |
+| Sony Ericsson P900 | Symbian UIQ | 208×320 colour | Memory Stick | speaker control | greyed out | greyed out | | |
+| Sony Ericsson P910i | Symbian UIQ | 208×320 colour | Memory Stick, Pro | speaker control | greyed out | greyed out | | |
 | **Psion SIBO, V30** | | | | | | | | |
 | Psion Series 3, Acorn Pocket Book | SIBO | 240×80 monochrome | two SSD slots | buzzer and dial tones | | | | 3-Link |
 | Psion Series 3a, Acorn Pocket Book II | SIBO | 480×160 grey | two SSD slots | yes | | | | 3-Link |
@@ -203,6 +207,8 @@ Each device you run is a machine on the Devices list (Home on Android). For devi
 
 On Linux each machine is a folder, `~/.local/share/frond/sessions/<name>/`, with the session (`<name>.frond`), its settings (`<name>.frond.settings.json`), a lock file, the card files (`sd.frondsd`, `ms.frondms` or `ms.frondmsp`) and, on a device with NAND, its internal NAND (`nand.frondnand`). A machine that was never saved has a `<name>.frond.new` marker instead of the session. Export writes the same folder with the NAND packed as `nand.frondnand.gz`, so keep the settings with it when you move it. A T|X exports at about 43 MB though its folder is about 160 MB, and an E2 at about 9 MB against 40 MB. Android exports the folder as a zip, and both apps import either. Android keeps the same folders in the app's storage. A machine is locked while it's open, so two windows can't overwrite it. SIBO machines keep their SSD packs, the slot assignments and accessory images under `cards/`. Keep that folder with the session when moving it by hand.
 
+Sony Ericsson P800, P900 and P910i sessions keep the matched firmware, the live C: drive and the flip position. **Reset** keeps C:. **Hard reset** restores the C: drive from the imported factory image. Export the machine with its Memory Stick, or keep `ms.frondms` or `ms.frondmsp` beside the session when moving it by hand.
+
 A Dell Axim X51v session keeps the source OS disk in the session and the live DiskOnChip in `nand.frondnand`. Keep the NAND, SD and CompactFlash files with the session when moving it by hand.
 
 Additional 68k Palm sessions keep the guest’s RAM, ROM and linked card files. When moving a HandEra 330 machine by hand, keep both its SD and CompactFlash files with it. The NR70 and NR70V also keep the swivel position. Export the machine from the app to carry the card files with it.
@@ -246,7 +252,7 @@ A session has your firmware, installed apps and personal data in it. Keep it to 
 
 Which file each device takes. The sections below cover the ones that need more.
 
-| Device | NOR | NAND |
+| Device | ROM or core | Extra files |
 |---|---|---|
 | Palm T\|X | 16 MiB | 132 MiB raw dump, with spare bytes |
 | Palm Treo 650 | [Palm updater EXE or ZIP](#palm-treo-650) | built from the updater |
@@ -285,6 +291,9 @@ Which file each device takes. The sections below cover the ones that need more.
 | HP 360LX | 9,471,656-byte Windows CE 2.0 ROM, or 32 MiB flash dump with erased padding | none |
 | HP Jornada 720 and 728 | 32 MiB flash image, raw or MAME ZIP | none |
 | HP Jornada 820 | 15,680,824-byte stock English ROM dump | none |
+| Sony Ericsson P800 | Stock R1C02 core and language pack | matched R1B02 factory C: image |
+| Sony Ericsson P900 | Stock R5A09 core and R5A07 language pack | matched R5A07 factory C: image |
+| Sony Ericsson P910i | Stock R5B01 core and East EMEA language pack | matched East EMEA factory C: image |
 | Psion Series 3, Acorn Pocket Book | 512 KiB stock SIBO ROM for the chosen model | none |
 | Psion Siena | 1 MiB stock SIBO ROM | none |
 | Psion Series 3a, Pocket Book II, Series 3c, Series 3mx, Workabout and Workabout MX | 2 MiB stock SIBO ROM for the chosen model | none |
@@ -375,6 +384,14 @@ For USB HotSync, choose Sync Manager in the USB connection settings, then start 
 The UX50 and UX40 have a keyboard below the screen. **Show keyboard** folds away its keys. The TH55's jog controls go to the left of the screen or can be hidden. Turn the VZ90's disc dial by dragging around its centre. Each click sends one jog step.
 
 The UX50, UX40 and VZ90 have built-in Internal Media. These four models take classic Memory Stick and Memory Stick PRO. The VZ90 also takes CompactFlash storage. The Audio Player supports MP3. ATRAC/OpenMG and SMF/SMAF are unavailable, as are the VZ90’s PHS card and wired remote.
+
+### Sony Ericsson P-series
+
+In the firmware picker, choose **Sony Ericsson P800**, **Sony Ericsson P900** or **Sony Ericsson P910**, or use **Detect** with the stock core. Add the other two files under **Language pack** and **C: drive image** from the same set. The language pack is also called ROLF. On the P800 and P900 the three files are usually named with `.pd1`, `.pd2` and `.pd3` extensions in that order.
+
+Complete the phone's first-run setup and choose **Flight mode** from its Power menu. If it warns that drive D: is missing, dismiss the warning. Open **Applications** to use Contacts, Calendar and the other organiser apps.
+
+Use **Open flip** or **Close flip** in Frond to change the visible screen and keypad. On the P910i you can use the thumb keyboard with the flip open. Create a Memory Stick in the card panel and use the phone's apps to copy files between C: and external storage.
 
 ### Dell Axim X51v
 
@@ -1346,6 +1363,15 @@ The Psion Revo family is the Revo, Revo Plus and 618c. The Psion 5mx family is t
 | Serial | Magic Bus, Frond Link | Magic Bus, Frond Link |
 | Card | PC Card, SRAM | PC Card, SRAM |
 | Sync Manager | Sync, needs the Frond Link package | Sync, needs the Frond Link package |
+
+| | Sony Ericsson P800 | Sony Ericsson P900 | Sony Ericsson P910i |
+|---|---|---|---|
+| Organiser | Flight mode | Flight mode | Flight mode |
+| Input | touch, jog dial, flip keypad | touch, jog dial, flip keypad | touch, jog dial, flip keypad, thumb keyboard |
+| Card | Memory Stick | Memory Stick | Memory Stick and Pro |
+| Infrared beaming and Bluetooth | greyed out | greyed out | greyed out |
+| Printer, PC Link, phone and mobile data | unavailable | unavailable | unavailable |
+| Camera capture and Java | unavailable | unavailable | unavailable |
 
 ### Device notes
 

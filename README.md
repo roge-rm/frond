@@ -72,9 +72,14 @@ Let me know what works, what doesn't, and what you'd like in #frond [on my disco
 - **Windows CE and Windows Mobile:** Dell Axim X51v, HP iPAQ 210, h4350 and rx1950, Microsoft Device Emulator (Pocket PC 2003 SE to Windows Mobile 6.5.3), HP 360LX and HP Jornada 720, 728 and 820.
 - **Psion SIBO:** Series 3, 3a, 3c and 3mx, Siena, Workabout and Workabout MX, Acorn Pocket Book and Pocket Book II.
 - **Psion EPOC:** Revo, Revo Plus (Diamond Mako) and Revo 618c, Series 5, Series 5mx and 5mx Pro, Ericsson MC218, Oregon Osaris, Geofox One, Series 7, netBook and netPad.
+- **Sony Ericsson P800:** Flight mode organiser, flip keypad and Memory Stick.
+- **Sony Ericsson P900:** Flight mode organiser, flip keypad and Memory Stick.
+- **Sony Ericsson P910i:** Flight mode organiser, flip keypad, thumb keyboard and Memory Stick or Memory Stick Pro.
 - **Sharp Zaurus:** SL-C1000, SL-C3000, SL-C3100 and SL-C3200.
 - **Nokia Maemo:** Nokia 770, N800 and N810 Internet Tablets and Nokia N900.
 - **Magic Cap:** Sony Magic Link PIC-2000 and Motorola Envoy.
+
+On the Sony Ericsson phones, infrared beaming and Bluetooth are greyed out. Printing, PC Link, calls, mobile data, camera capture and Java are unavailable. See [Sony Ericsson P-series](doc/using-frond.md#sony-ericsson-p-series).
 
 Frond also runs the Apple Newton MessagePad, MessagePad 100 through 2100, eMate 300, Sharp ExpertPad PI-7000, Siemens NotePhone and Motorola Marco.
 

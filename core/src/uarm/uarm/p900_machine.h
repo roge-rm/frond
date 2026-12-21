@@ -57,6 +57,7 @@ class P900Machine {
     RitaBoard& hardware() { return board; }
     const RitaBoard& hardware() const { return board; }
     uint64_t elapsed() const { return clocks; }
+    bool clockSleeping() const { return powerWaiting; }
 
    private:
     static void mRouterTransmit(void* context, uint8_t value, uint64_t clocks);
