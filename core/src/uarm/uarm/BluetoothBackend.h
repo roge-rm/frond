@@ -21,6 +21,9 @@ class BluetoothBackend {
     // that command's completion, so peers see the same address on every connection.
     // A Write_BD_ADDR from the guest (the T|X's factory address, the Zire's own) becomes it.
     void SetAddress(const std::array<uint8_t,6>& value){localAddress=value;hasAddress=true;}
+    // Extra credits supplied by the local controller, separate from the host's credit window.
+    void SetCommandCreditReserve(uint8_t count) { commandCreditReserve = count; }
+    uint8_t CommandCredits() const;
     bool Address(std::array<uint8_t,6>& value) const {value=localAddress;return hasAddress;}
     void ClearAddress() {localAddress={};hasAddress=false;}
     void Close();
@@ -37,6 +40,7 @@ class BluetoothBackend {
     std::vector<uint8_t> incoming,outgoing,received;
     size_t expected{},sentAt{},readAt{},frameRemaining{};
     uint16_t frameCompletionOpcode{};
+    uint8_t commandCreditReserve{}, hostCommandCredits{1};
     std::array<uint8_t,6> localAddress{};
     bool hasAddress{},addressReplyDue{};
     bool AddressReply() const;

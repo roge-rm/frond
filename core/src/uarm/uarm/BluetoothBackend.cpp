@@ -130,6 +130,10 @@ void BluetoothBackend::Close() {
     if (Connected()) closeSocket(static_cast<HostSocket>(fd));
     fd=-1;incoming.clear();outgoing.clear();received.clear();expected=sentAt=readAt=frameRemaining=0;addressReplyDue=false;
     frameCompletionOpcode = 0;
+    hostCommandCredits = 1;
+}
+uint8_t BluetoothBackend::CommandCredits() const {
+    return std::min(255, hostCommandCredits + commandCreditReserve);
 }
 // Command Complete or Command Status for Write_BD_ADDR. A controller without it answers
 // Unknown Command and keeps its own address.
@@ -145,6 +149,7 @@ bool BluetoothBackend::Write(const uint8_t* bytes,size_t size) {
         std::copy(bytes+4,bytes+10,localAddress.begin());hasAddress=true;
     }
     if(sentAt){outgoing.erase(outgoing.begin(),outgoing.begin()+sentAt);sentAt=0;}
+    if (commandCreditReserve && bytes[0] == 1 && hostCommandCredits) --hostCommandCredits;
     outgoing.insert(outgoing.end(),bytes,bytes+size);return true;
 }
 bool BluetoothBackend::Consume(const uint8_t* bytes,size_t size) {
@@ -158,6 +163,14 @@ bool BluetoothBackend::Consume(const uint8_t* bytes,size_t size) {
         if(expected>maxFrame)return false;
         if(expected && incoming.size()==expected) {
             if(addressReplyDue && AddressReply()){addressReplyDue=false;incoming.clear();expected=0;continue;}
+            if (commandCreditReserve && incoming[0] == 4) {
+                const size_t credit = incoming[1] == 0x0e && expected >= 6 ? 3 :
+                                      incoming[1] == 0x0f && expected >= 7 ? 4 : 0;
+                if (credit) {
+                    hostCommandCredits = incoming[credit];
+                    if (hostCommandCredits) incoming[credit] = CommandCredits();
+                }
+            }
             if(expected>capacity-Pending())return false;
             if(readAt){received.erase(received.begin(),received.begin()+readAt);readAt=0;}
             received.insert(received.end(),incoming.begin(),incoming.end());

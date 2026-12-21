@@ -25,6 +25,8 @@ namespace {
 constexpr uint32_t bluetoothPollClocks = 156'000;
 constexpr uint32_t bluetoothRetryClocks = 15'600'000;
 constexpr size_t bluetoothReplyCapacity = 4096;
+// erihci reserves two controller credits before passing the rest to the Bluetooth stack.
+constexpr uint8_t bluetoothCommandCreditReserve = 2;
 constexpr unsigned connectorUart = 1;
 constexpr uint32_t connectorCtsPin = 1u << 3, connectorDsrPin = 1u << 5;
 constexpr unsigned oseUart = 2;
@@ -120,7 +122,10 @@ void RitaBoard::uartTransmit(void* context, unsigned channel, uint8_t value) {
 
 bool RitaBoard::connectBluetooth(const std::string& path, std::string& why) {
     if (bluetoothPath == path && bluetooth.Connected()) return true;
-    if (p910Model) bluetooth.SetAddress(bluetoothAddress());
+    if (p910Model) {
+        bluetooth.SetAddress(bluetoothAddress());
+        bluetooth.SetCommandCreditReserve(bluetoothCommandCreditReserve);
+    }
     if (!bluetooth.Open(path, why)) return false;
     bluetoothPath = path;
     bluetoothPacket.clear();
@@ -277,8 +282,19 @@ bool RitaBoard::completeBluetoothCommand() {
                 case 0x0c03: // Reset
                 case 0x0c1a: // Write Scan Enable
                 case 0x0c05: // Set Event Filter
+                case 0x0c16: // Write Connection Accept Timeout
+                case 0x0c18: // Write Page Timeout
                 case 0x0c24: // Write Class of Device
                 case 0x0c26: // Write Voice Setting
+                case 0x0c31: // Set Controller To Host Flow Control
+                case 0x0c33: // Host Buffer Size
+                    break;
+                case 0x1003: // Read Local Supported Features. No optional link features offline.
+                    size = 9;
+                    break;
+                case 0x1005: // Read Buffer Size. Four 1021-byte ACL packets and no SCO.
+                    parameters = {0, 0xfd, 0x03, 0, 4, 0, 0, 0};
+                    size = 8;
                     break;
                 default:
                     parameters[0] = 1; // Unknown HCI Command
@@ -286,7 +302,9 @@ bool RitaBoard::completeBluetoothCommand() {
             }
     }
     if (bluetoothReplies.size() + size + 6 <= bluetoothReplyCapacity) {
-        const std::array<uint8_t, 6> header{4, 0x0e, uint8_t(size + 3), 1, bluetoothPacket[1], bluetoothPacket[2]};
+        const uint8_t credits = bluetooth.Connected() ? bluetooth.CommandCredits() : 1 + bluetoothCommandCreditReserve;
+        const std::array<uint8_t, 6> header{4, 0x0e, uint8_t(size + 3), credits,
+                                           bluetoothPacket[1], bluetoothPacket[2]};
         bluetoothReplies.insert(bluetoothReplies.end(), header.begin(), header.end());
         bluetoothReplies.insert(bluetoothReplies.end(), parameters.begin(), parameters.begin() + size);
         fillBluetoothInput(false);
