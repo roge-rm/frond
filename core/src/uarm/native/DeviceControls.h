@@ -209,6 +209,7 @@ struct DeviceControlView {
     bool lidClosed{false};
     // The P910 thumb keyboard sits on the inside of the open flip.
     bool p910FlipOpen{false};
+    int flipCoveredRows{0};
     std::optional<SiboVariant> sibo;
     // Set for the Device Emulator: picks its bar in place of the device's art.
     std::optional<DeviceEmulatorSkin> deviceEmulator;
@@ -232,6 +233,7 @@ inline DeviceControlView deviceControlView(bool keyboard, JogPlacement jog) {
 }
 // LCD rows shown above the controls: all of them, less the rows a shown keyboard covers.
 inline int deviceScreenShownHeight(const DeviceControlProfile& profile, const DeviceControlView& view, int lcdHeight) {
+    if (view.flipCoveredRows) return lcdHeight - view.flipCoveredRows;
     return view.keyboard && !view.bare ? lcdHeight-profile.screenCoveredRows : lcdHeight;
 }
 // Pressed keys, one bit per KeyId.

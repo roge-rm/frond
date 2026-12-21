@@ -37,6 +37,7 @@
 #include "HostInfrared.h"
 #include "UsbHostBridge.h"
 #include "JornadaSoc.h"
+#include "RitaSoc.h"
 #include "jornada_usb_backend.h"
 #include "Nokia770Soc.h"
 #include "NokiaN8x0Soc.h"
@@ -1570,7 +1571,7 @@ class DesktopControl {
             command == "ms-mkdir" || command == "ms-delete" || command == "ms-rename";
         const bool fileCommand = command == "save" || (command == "install" || command == "install-copy") || (command == "export" || command == "export-db") || command == "sd-insert" || command == "sd-export" || command == "sd2-insert" || command == "sd2-export" || command == "ms-insert" || command == "ms-export" || command == "input-replay";
         if (fileCommand && !frondPosix::IsAbsolutePath(path)) return {false, "argument", "An absolute file path is required."};
-        if (!fileCommand && !msFilesCommand && command != "sd-create" && command != "ms-create" && command != "sd-put-in" && command != "ms-put-in" && command != "sd2-create" && command != "sd2-put-in" && command != "ms-read-only" && command != "launch-app" && command != "delete-db" && command != "db-list" && command != "network-mode" && command != "keyboard-attach" && command != "keyboard-key" && command != "gamepad" && command != "gamepad-key" && command != "controller-map" && command != "rumble" && command != "app-active" && command != "serial-mode" && command != "usb-mode" && command != "irda-mode" && command != "irprinter" && command != "serialprinter" && command != "wprt-printer" && command != "printer" && command != "bluetooth-mode" && command != "sound-mode" && command != "display" && command != "microphone-mode" && command != "camera-mode" && command != "hold" && command != "phone-power" && command != "phone-sim" && command != "phone-signal" && command != "battery" && command != "zaurus-lid" && command != "zaurus-battery-door" && command != "ipaq-battery-door" && command != "headphones" && command != "headphones-preference" && command != "zaurus-remote" && command != "zaurus-remote-key" && command != "cradle-button" && command != "voice-key" && command != "cradle" && command != "speed" && command != "sync-profile" && command != "sync-start" && command != "activesync-start" && command != "activesync-answer" && !path.empty()) return {false, "argument", "This command takes no argument."};
+        if (!fileCommand && !msFilesCommand && command != "sd-create" && command != "ms-create" && command != "sd-put-in" && command != "ms-put-in" && command != "sd2-create" && command != "sd2-put-in" && command != "ms-read-only" && command != "launch-app" && command != "delete-db" && command != "db-list" && command != "network-mode" && command != "keyboard-attach" && command != "keyboard-key" && command != "gamepad" && command != "gamepad-key" && command != "controller-map" && command != "rumble" && command != "app-active" && command != "serial-mode" && command != "usb-mode" && command != "irda-mode" && command != "irprinter" && command != "serialprinter" && command != "wprt-printer" && command != "printer" && command != "bluetooth-mode" && command != "sound-mode" && command != "display" && command != "microphone-mode" && command != "camera-mode" && command != "hold" && command != "phone-power" && command != "phone-sim" && command != "phone-signal" && command != "battery" && command != "rita-flip" && command != "zaurus-lid" && command != "zaurus-battery-door" && command != "ipaq-battery-door" && command != "headphones" && command != "headphones-preference" && command != "zaurus-remote" && command != "zaurus-remote-key" && command != "cradle-button" && command != "voice-key" && command != "cradle" && command != "speed" && command != "sync-profile" && command != "sync-start" && command != "activesync-start" && command != "activesync-answer" && !path.empty()) return {false, "argument", "This command takes no argument."};
         if (command == "install") {
             if (X51v(ctx.soc)) {
                 const auto file = std::filesystem::u8path(path);
@@ -1673,6 +1674,14 @@ class DesktopControl {
             }
         }
         if (command == "device-state") return {true, "device", deviceProfile5(ctx.soc->GetDeviceType())->name};
+        if (command == "rita-flip") {
+            auto* rita = dynamic_cast<RitaSoc*>(ctx.soc);
+            if (!rita) return {false, "unsupported", "This device has no Sony Ericsson flip."};
+            if (path == "open") rita->SetFlip(RitaBoard::Flip::open);
+            else if (path == "closed") rita->SetFlip(RitaBoard::Flip::closed);
+            else if (!path.empty()) return {false, "argument", "Use open or closed."};
+            return {true, "rita-flip", rita->Flip() == RitaBoard::Flip::closed ? "closed" : "open"};
+        }
         if (command == "zaurus-update-state" || command == "zaurus-update-mode") {
             if (!deviceTypeIsZaurus5(ctx.soc->GetDeviceType()))
                 return {false, "unsupported", "This device has no update mode."};
@@ -1728,8 +1737,9 @@ class DesktopControl {
         if (!caps.network && command == "network-mode" && path != "disabled" &&
             !(path == "wireless" && (palmWifi || ctx.testPalmWifi)))
             return {false, "unsupported", "This device has no emulated network."};
+        const bool ritaLinks = deviceProfile5(ctx.soc->GetDeviceType())->board == DeviceBoard5::rita;
         if(command=="bluetooth-state" || command=="bluetooth-mode") {
-            if(!caps.bluetooth)
+            if(!caps.bluetooth && !ritaLinks)
                 return {false,"unsupported","This device has no Bluetooth radio."};
             auto* machine=ctx.soc;
             if(command=="bluetooth-mode") {
@@ -1741,7 +1751,7 @@ class DesktopControl {
             return {true,"bluetooth",machine->BluetoothState()};
         }
         if (command == "irda-stats") {
-            if (!ctx.infrared || !caps.infrared)
+            if (!ctx.infrared || (!caps.infrared && !ritaLinks))
                 return {false,"unsupported","This device has no infrared endpoint."};
             if (ctx.infrared->PhoneMode() || ctx.infrared->PrinterMode() || ctx.infrared->SyncMode()) return {true,"infrared",ctx.infrared->PhoneStats()};
             auto* port=ctx.infrared->Port();
@@ -1784,7 +1794,7 @@ class DesktopControl {
             return {ok,"irprinter",result};
         }
         if (command == "irda-mode") {
-            if (!caps.infrared)
+            if (!caps.infrared && (!ritaLinks || path == "printer"))
                 return {false,"unsupported","This device has no infrared port."};
             if (ctx.infrared && (path == "phone" || path == "printer")) psionIrLink.reset();
             if (ctx.infrared && path == "phone") {

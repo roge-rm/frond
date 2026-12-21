@@ -1,0 +1,280 @@
+#pragma once
+
+#include <algorithm>
+#include <array>
+#include <iostream>
+#include <memory>
+#include <vector>
+
+#include "DeviceControls.h"
+#include "SoC.h"
+#include "h4350_doc.h"
+#include "p900_image.h"
+#include "p900_machine.h"
+
+class RitaSoc final : public SoC, private HostInfraredPort {
+   public:
+    static std::vector<uint8_t> PackFirmware(DeviceType5 device, p900Image::Firmware parts) {
+        auto disk = device == deviceTypeSonyEricssonP800 ? std::move(parts.cDrive)
+                  : device == deviceTypeSonyEricssonP910 ? H4350Doc::MakeP910Image(parts.cDrive)
+                                                        : H4350Doc::MakeP900Image(parts.cDrive);
+        parts.nor.insert(parts.nor.end(), disk.begin(), disk.end());
+        return std::move(parts.nor);
+    }
+
+    static bool MatchesFirmwareSize(DeviceType5 device, size_t size) {
+        return size == NorSize(device) + (device == deviceTypeSonyEricssonP800
+                   ? p900Image::p800DriveNorBytes
+                   : device == deviceTypeSonyEricssonP910 ? H4350Doc::clieRawBytes : H4350Doc::rawBytes);
+    }
+
+    static std::unique_ptr<RitaSoc> Create(DeviceType5 device, std::vector<uint8_t> firmware,
+                                           P900Machine::Engine engine, bool restoring) {
+        if (!MatchesFirmwareSize(device, firmware.size())) return {};
+        auto soc = std::unique_ptr<RitaSoc>(new RitaSoc(device, std::move(firmware), engine));
+        if (!restoring) {
+            auto machine = std::make_unique<P900Machine>(soc->Nor(), core, engine, soc->Ram());
+            auto disk = soc->FactoryDisk();
+            const bool mounted = device == deviceTypeSonyEricssonP800
+                                     ? machine->mountNorDrive(std::move(disk))
+                                     : machine->mountDoc(std::move(disk));
+            if (!mounted || !machine->init()) return {};
+            soc->Replace(std::move(machine));
+        }
+        return soc;
+    }
+
+    DeviceType5 GetDeviceType() override { return device; }
+    DisplayMode GetDisplayMode() override { return DisplayMode::mode_208x320; }
+    uint64_t CoreHz() const override { return deviceProfile5(device)->cpuHz; }
+    uint64_t GetTime() override {
+        const auto ticks = machine->elapsed(), hz = CoreHz();
+        return ticks / hz * 1'000'000'000 + ticks % hz * 1'000'000'000 / hz;
+    }
+    uint64_t Run(uint64_t cycles, uint64_t) override {
+        uint64_t spent = 0;
+        while (spent < cycles) {
+            PumpInput();
+            const auto start = machine->elapsed();
+            if (!machine->run(std::min<uint64_t>(cycles - spent, 65536), UINT32_MAX)) return cycles;
+            spent += machine->elapsed() - start;
+            if (HostInputPending() && spent >= CoreHz() / 1000) break;
+        }
+        return spent;
+    }
+
+    Buffer GetRomData() override { return {firmware.size(), firmware.data()}; }
+    Buffer GetSavestate() override { return {saved.size(), saved.data()}; }
+    bool Save() override {
+        std::string why;
+        if (machine->saveState(saved, why)) return true;
+        std::cerr << why << '\n';
+        return false;
+    }
+    bool Load(size_t size, void* bytes) override {
+        if (!size) return bool(machine);
+        std::string why;
+        auto next = P900Machine::reopen(Nor(), FactoryDisk(), core, engine,
+                                      static_cast<const uint8_t*>(bytes), size, why, Ram());
+        if (!next) {
+            std::cerr << why << '\n';
+            return false;
+        }
+        if (machine) machine->hardware().infraredReplaced();
+        Replace(std::move(next));
+        return true;
+    }
+    void Reset() override { Restart(false); }
+    void HardReset() override { Restart(true); }
+
+    bool KeyboardAttached() override { return false; }
+    bool PowerButtonSupported() const override { return false; }
+    bool BatterySupported() const override { return true; }
+    bool SetBattery(const BatteryPower& value) override {
+        battery = value;
+        if (machine) machine->hardware().setBattery(battery);
+        return true;
+    }
+    HostInfraredPort* InfraredHostPort() override { return this; }
+    bool SetBluetooth(const std::string& path, std::string& why) override {
+        if (path.empty()) {
+            machine->hardware().disconnectBluetooth();
+            return true;
+        }
+        return machine->hardware().connectBluetooth(path, why);
+    }
+    std::string BluetoothState() override { return machine->hardware().bluetoothAttached() ? "on" : "off"; }
+
+    RitaBoard::Flip Flip() const { return machine->hardware().flipState(); }
+    void SetFlip(RitaBoard::Flip flip) {
+        if (flip == Flip()) return;
+        if (penHeld) machine->hardware().setTouch(penX, penY, false);
+        penHeld = false;
+        machine->hardware().setFlip(flip);
+        redraw = true;
+    }
+    unsigned ShownHeight() const {
+        return Flip() == RitaBoard::Flip::closed
+               ? (device == deviceTypeSonyEricssonP800 ? 144 : 208) : RitaBoard::displayHeight;
+    }
+    bool PenPanel(int& left, int& top, int& right, int& bottom) const override {
+        left = top = 0;
+        right = RitaBoard::displayWidth - 1;
+        bottom = ShownHeight() - 1;
+        return true;
+    }
+    bool LcdEnabled() override { return true; }
+    const P900Machine& Machine() const { return *machine; }
+    uint32_t* GetPendingFrame(uint32_t& first, uint32_t& last) override {
+        const auto& panel = machine->hardware().panelFrame();
+        first = RitaBoard::displayHeight;
+        last = 0;
+        for (unsigned y = 0; y < RitaBoard::displayHeight; ++y) {
+            bool changed = redraw;
+            for (unsigned x = 0; x < RitaBoard::displayWidth; ++x) {
+                const auto i = y * RitaBoard::displayWidth + x;
+                const auto raw = uint16_t(panel[2 * i]) | uint16_t(panel[2 * i + 1]) << 8;
+                const auto rgb = machine->hardware().panelPixelRgb(raw);
+                const uint32_t rgba = 0xff000000u | uint32_t(rgb[2]) << 16 | uint32_t(rgb[1]) << 8 | rgb[0];
+                changed |= rgba != pixels[i];
+                pixels[i] = rgba;
+            }
+            if (changed) {
+                first = std::min(first, y);
+                last = y;
+            }
+        }
+        ClearFramebufferDirty();
+        return first <= last ? pixels.data() : nullptr;
+    }
+    void ResetPendingFrame() override { redraw = false; }
+    void JamKey(KeyId key, uint32_t ms) override {
+        Key(key, true);
+        jamKey = key;
+        jamEnd = GetTime() + uint64_t(std::max(ms, 16u)) * 1'000'000;
+    }
+    void SetAudioOutputFenced(bool fenced) override {
+        audioFenced = fenced;
+        UpdateAudio();
+    }
+
+    bool GuestServicesSupported() const override { return false; }
+    bool PrepareM68kSupport() override { return false; }
+    bool RunToPaceSyscall(uint16_t, uint64_t, uint64_t) override { return false; }
+    bool ExecuteInjected(uint64_t, uint64_t) override { return false; }
+    void DumpMMU() override {}
+    void SuspendTimerInterrupts(bool) override {}
+
+   protected:
+    void OnSetFramebufferDirty() override { redraw = true; }
+    bool OnSleep() override { return false; }
+    void OnWakeup() override {}
+    void OnSetAudioQueue(AudioQueue*) override { UpdateAudio(); }
+    void OnSetPcmOutputEnabled() override { UpdateAudio(); }
+    void OnSetPcmSuspended() override { UpdateAudio(); }
+    void OnSdInsert() override {}
+    void OnSdRemount() override {}
+    void OnSdEject() override {}
+
+   private:
+    RitaSoc(DeviceType5 device, std::vector<uint8_t> firmware, P900Machine::Engine engine)
+        : device(device), engine(engine), firmware(std::move(firmware)) {
+        ramSize = deviceProfile5(device)->minRam;
+        displayConfiguration = deviceConfigurationDisplayConfigForDevice(device, GetDisplayMode());
+    }
+
+    static constexpr auto core = P900Machine::Core::arm926ejs;
+    static size_t NorSize(DeviceType5 device) { return deviceProfile5(device)->norSize; }
+    P900Machine::RamSize Ram() const {
+        return device == deviceTypeSonyEricssonP910 ? P900Machine::RamSize::mib32 : P900Machine::RamSize::mib16;
+    }
+    std::vector<uint8_t> Nor() const { return {firmware.begin(), firmware.begin() + NorSize(device)}; }
+    std::vector<uint8_t> FactoryDisk() const { return {firmware.begin() + NorSize(device), firmware.end()}; }
+    void Restart(bool factory) {
+        const auto flip = Flip();
+        const auto disk = factory ? FactoryDisk() : std::vector<uint8_t>{};
+        if (auto next = machine->reset(factory ? &disk : nullptr)) {
+            Replace(std::move(next));
+            SetFlip(flip);
+        }
+    }
+    void Replace(std::unique_ptr<P900Machine> next) {
+        SoC::Reset();
+        machine = std::move(next);
+        penHeld = false;
+        jamEnd = keyRelease = 0;
+        redraw = true;
+        SetBattery(battery);
+        UpdateAudio();
+    }
+    // Host endpoints keep this port across resets and session loads.
+    HostInfraredPort& Infrared() { return *machine->hardware().infraredPort(); }
+    uint64_t Time() override { return Infrared().Time(); }
+    bool SetHooks(const SerialHostHooks* hooks) override { return Infrared().SetHooks(hooks); }
+    bool PowerEnabled() override { return Infrared().PowerEnabled(); }
+    bool ReceiveEnabled() override { return Infrared().ReceiveEnabled(); }
+    HostUartMode Mode() override { return Infrared().Mode(); }
+    void Kick() override { Infrared().Kick(); }
+    bool HostIoPaused() override { return Infrared().HostIoPaused(); }
+    bool Sleeping() override { return Infrared().Sleeping(); }
+
+    void UpdateAudio() {
+        if (machine) machine->hardware().setAudioQueue(pcmEnabled && !pcmSuspended && !audioFenced ? audioQueue : nullptr);
+    }
+    void Key(KeyId key, bool down) {
+        static constexpr uint8_t face[] = {0xb3, 0xa7, 0xae, 0xad, '1','2','3','4','5','6','7','8','9',0x85,'0',0x7f};
+        static constexpr uint8_t thumb[] = {
+            'Q','W','E','R','T','Y','U','I','O','P', 'A','S','D','F','G','H','J','K','L',0x01,
+            0x79,'Z','X','C','V','B','N','M',0x7a,0x03,0x12,0x05,0x19};
+        auto& board = machine->hardware();
+        if (key == keyIdLid) {
+            if (down) SetFlip(Flip() == RitaBoard::Flip::closed ? RitaBoard::Flip::open : RitaBoard::Flip::closed);
+        } else if (key == keyIdJogUp || key == keyIdJogDown) {
+            if (down) board.jogStep(key == keyIdJogDown);
+        } else if (key == keyIdJogPress) board.setJogPressed(down);
+        else if (key == keyIdBack && Flip() == RitaBoard::Flip::closed) board.setFlipKey(0xa7, down);
+        else if (key >= p900Key(0) && key < p900Key(p900KeyCount) && Flip() == RitaBoard::Flip::closed)
+            board.setFlipKey(face[key - p900Key(0)], down);
+        else if (device == deviceTypeSonyEricssonP910 && key >= p910ThumbKey(0) && key < p910ThumbKey(p910ThumbKeyCount))
+            board.setFlipKey(thumb[key - p910ThumbKey(0)], down);
+    }
+    void PumpInput() {
+        const auto now = GetTime();
+        if (jamEnd && now >= jamEnd) {
+            Key(jamKey, false);
+            jamEnd = 0;
+        }
+        while (keyEventQueue->GetSize()) {
+            const auto event = keyEventQueue->Peek();
+            if (!event.keyDown && event.key != keyIdLid && now < keyRelease) break;
+            keyEventQueue->Pop();
+            if (event.keyDown && event.key != keyIdLid) keyRelease = now + 16'000'000;
+            Key(event.key, event.keyDown);
+        }
+        while (penEventQueue->GetSize()) {
+            const auto event = penEventQueue->Peek();
+            if (penHeld && !event.penDown && now < penRelease) break;
+            penEventQueue->Pop();
+            if (event.penDown && (event.x < 0 || event.x >= int(RitaBoard::displayWidth) ||
+                                  event.y < 0 || event.y >= int(ShownHeight()))) continue;
+            if (event.penDown) {
+                if (!penHeld) penRelease = now + 16'000'000;
+                penX = event.x;
+                penY = event.y;
+            }
+            machine->hardware().setTouch(penX, penY, event.penDown);
+            penHeld = event.penDown;
+        }
+    }
+
+    DeviceType5 device;
+    P900Machine::Engine engine;
+    // The session's firmware field holds the merged core followed by the factory C: image.
+    std::vector<uint8_t> firmware, saved;
+    std::unique_ptr<P900Machine> machine;
+    std::array<uint32_t, RitaBoard::displayWidth * RitaBoard::displayHeight> pixels{};
+    KeyId jamKey = keyInvalid;
+    uint64_t jamEnd = 0, penRelease = 0, keyRelease = 0;
+    int penX = 0, penY = 0;
+    bool redraw = true, penHeld = false, audioFenced = false;
+};
