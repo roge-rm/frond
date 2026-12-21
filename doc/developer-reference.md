@@ -65,6 +65,7 @@ The core is in `core/` (based on CloudpilotEmu) and Dynarmic is in `vendor/dynar
 | `--mde-com1 ENDPOINT`, `--mde-com2 ENDPOINT`, `--mde-com3 ENDPOINT` | Device Emulator: the serial ports, each `off`, `pty`, `tcp:PORT` or `unix:PATH`. |
 | `--mde-infrared ENDPOINT` | Device Emulator: the infrared port, with the same choices. |
 | `--mde-sync off\|dma\|serial` | Device Emulator: ActiveSync over DMA or COM1. |
+| `--rapi-listen unix:PATH\|tcp:PORT` | Device Emulator: let local programs use the built-in ActiveSync connection. Off by default. |
 | `--mde-storage 32\|64\|128` | Device Emulator: WM5 and WM 6.x Storage in MiB for a new machine, patched into its NOR (WM 6.x) or its SDRAM image (WM5). On WM 6.x 64 needs 128 MiB of RAM and 128 needs 192; WM5 keeps 128 MiB for programs, so 192 and 256. |
 | `--mde-screen WxH`, `--mde-edition pocketpc\|smartphone` | Device Emulator: screen size and keys for a new machine on an image Frond doesn't recognise, with `--any-firmware`. Sizes: 176x220, 240x240, 240x320 (default), 240x400, 320x240, 320x320, 480x480, 480x640, 480x800, 480x854, 800x480. The session records them. |
 | `--mde-bar phone\|numbered\|numbered-below` | Device Emulator: the Pocket PC button bar. `phone` (default) is the SDK skin's, the other two (Four buttons in the apps) have Buttons 1-4. Smartphone images keep their keypad. |
@@ -1158,6 +1159,43 @@ Create a profile called Default with `out/frond-sync --folder SYNC create Defaul
 start with `--sync-folder SYNC` and `--mde-sync dma` for the cradle or `--mde-sync serial`
 for COM1. With serial, pick the 115200 Default connection in the guest's ActiveSync
 settings. `out/frond-sync --folder SYNC files Default` prints the folder for file copies.
+
+On Linux and macOS, add `--sync-profile Default --rapi-listen unix:PATH` to expose RAPI
+to local programs. The socket has mode 0600. Use a directory where other users cannot replace
+your socket, such as your own directory or `/tmp`. Frond replaces a stale socket
+at that path.
+You can also use `--rapi-listen tcp:PORT`, which listens on 127.0.0.1. Any local
+process that can connect to the TCP port can issue guest calls.
+
+Send one UTF-8 JSON object per line. Each request has an `id`, an `op` and a
+guest `path`. Frond returns one JSON object per line with the same `id`.
+Guest paths use Windows backslashes, escaped as required by JSON.
+
+| Operation | Other fields and result |
+| --- | --- |
+| `put` | `data` contains standard padded base64. Creates or replaces the file. An interrupted write can leave a partial file. |
+| `get` | The reply has the file as base64 in `data`. |
+| `exec` | Optional `args` is a Windows command line string. `launched:true` confirms the process started. |
+| `remove` | Deletes a file. |
+| `rename` | `destination` is the new guest path. |
+| `mkdir` | Creates a directory. |
+
+For example, to write the two bytes `hi`:
+
+```json
+{"id":1,"op":"put","path":"\\rapi-test.txt","data":"aGk="}
+{"id":1,"ok":true}
+```
+
+File payloads can be up to 16 MiB. Errors have `ok:false`, a `message` and a
+`kind` of `protocol`, `disconnected`, `busy` or `guest`. Guest errors also have
+a Win32 `code`, such as 2 for a missing file. A line too long to read gets a
+protocol error with a null `id` and the client connection closes.
+
+Open ActiveSync in Windows Mobile if the guest has not started it. Calls return
+`busy` during the sync once RAPI opens.
+Frond keeps the RAPI connection open after the sync until the guest or cradle
+disconnects. Requests during a disconnect return `disconnected`.
 
 ## Make targets
 

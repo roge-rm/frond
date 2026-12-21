@@ -324,6 +324,7 @@ void ActiveSyncSession::Run() {
     }
     std::string message;
     bool ok = false;
+    std::unique_ptr<FrondRapi, decltype(&FrondRapiClose)> client(nullptr, FrondRapiClose);
     const auto progress = [&](const std::string& stage, int done, int total, const std::string& name) {
         manager.Update([&](SyncStatus& status) {
             status.stage = stage;
@@ -354,7 +355,8 @@ void ActiveSyncSession::Run() {
         const auto info = Connect(control, rapi);
         const auto key = machine.empty() ? "winmo:" + info.guid : machine;
 
-        auto client = OpenRapi(rapi);
+        client = OpenRapi(rapi);
+        if (rapiAccess) rapiAccess->Set(RapiAccess::State::busy);
 
         const auto current = library.FindAssignment(key);
         if (assigned && (!current || current->profileId != assigned->profileId))
@@ -474,13 +476,25 @@ void ActiveSyncSession::Run() {
     } catch (const std::exception& error) {
         message = error.what();
     }
-    control.Abort();
-    rapi.Abort();
+    const bool keepRapi = ok && rapiAccess && FrondRapiConnected(client.get());
+    if (!keepRapi) {
+        client.reset();
+        control.Abort();
+        rapi.Abort();
+    }
     manager.Update([&](SyncStatus& status) {
         status.state = ok ? SyncStatus::State::done : SyncStatus::State::failed;
         status.message = message;
         ++status.syncs;
     });
+    if (keepRapi) {
+        rapiAccess->Set(RapiAccess::State::ready, client.get(), pipes[0].get(), pipes[1].get());
+        while (!pipes[0]->Ended() && !pipes[1]->Ended())
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        control.Abort();
+        rapi.Abort();
+    }
+    if (rapiAccess) rapiAccess->Set(RapiAccess::State::disconnected);
     running = false;
 }
 

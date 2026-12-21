@@ -42,6 +42,7 @@ bool FrondRapiMakeDirectory(FrondRapi* client, const uint16_t* path);
 bool FrondRapiMove(FrondRapi* client, const uint16_t* source, const uint16_t* destination);
 typedef bool (*FrondRapiEntry)(void* context, const uint16_t* name, size_t length, uint32_t attributes, uint64_t size);
 bool FrondRapiList(FrondRapi* client, const uint16_t* pattern, FrondRapiEntry entry, void* context);
+uint32_t FrondRapiReplace(FrondRapi* client, const uint16_t* path);
 uint32_t FrondRapiCreate(FrondRapi* client, const uint16_t* path);
 bool FrondRapiWrite(FrondRapi* client, uint32_t handle, const void* data, uint32_t size);
 bool FrondRapiCloseFile(FrondRapi* client, uint32_t handle);

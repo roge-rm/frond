@@ -17,6 +17,8 @@
 
 namespace frondRadio { class GsmModem; class MessagingRouter; }
 
+namespace frondSync { class RapiAccess; }
+
 namespace deviceEmulator {
 
 class Board final : private S3c2410BoardBus {
@@ -44,6 +46,7 @@ class Board final : private S3c2410BoardBus {
     bool setNetworkAdapter(NetworkAdapter adapter, std::string& why);
     NetworkAdapter networkAdapter() const;
     enum class SyncPort { off, dma, serial };
+    void setRapiAccess(std::shared_ptr<frondSync::RapiAccess> access);
     bool setActiveSync(SyncPort port, std::string& why);
     bool setCellularRadio(std::string_view peer, bool trace, std::string& why);
     bool setCellularMessaging(std::shared_ptr<frondRadio::MessagingRouter> router, std::string_view number);
@@ -135,6 +138,7 @@ class Board final : private S3c2410BoardBus {
     uint64_t networkPollAt = UINT64_MAX;
     uint32_t networkIrqLevels = 0;
     std::array<uint64_t, 3> serialReceiveAt{};
+    std::shared_ptr<frondSync::RapiAccess> rapiAccess;
     struct SerialSync;
     std::unique_ptr<SerialSync> sync;
     std::unique_ptr<frondRadio::GsmModem> radio;

@@ -267,6 +267,10 @@ bool FrondRapiList(FrondRapi* client, const uint16_t* pattern, FrondRapiEntry en
     return true;
 }
 
+uint32_t FrondRapiReplace(FrondRapi* client, const uint16_t* path) {
+    return _CeCreateFile2(&client->rapi, path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
+}
+
 uint32_t FrondRapiCreate(FrondRapi* client, const uint16_t* path) {
     return _CeCreateFile2(&client->rapi, path, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, 0);
 }
