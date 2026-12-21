@@ -416,9 +416,9 @@ void cpuSa1100LateAccess(ArmCpu* cpu, uint32_t mva, bool write, bool c, bool b, 
 void cpuSa1100LateFetch(ArmCpu* cpu, uint32_t mva, bool cached, uint64_t now);
 // The interpreter's fetch by MVA from pa (icache.cpp), once per cached line in a row.
 void cpuSa1100LateStepFetch(ArmCpu* cpu, uint32_t mva, uint32_t pa, bool cached);
-// The PA an MVA translated to, for the model's line fills (once per page until the next map change), and a change
-// of the MMU's TLB, tables, domains, S or R (the I-cache's permission hook). A no-op without late charges.
-void cpuSa1100LateMap(ArmCpu* cpu, uint32_t mva, uint32_t pa);
+// The PA an MVA translated to, for late cache fills. Call only with late charges on.
+void cpuSa1100LateMap(ArmCpu* cpu, uint32_t mva, uint32_t pa, bool instruction = false);
+// A TLB or table change expires the recorded fetch mappings.
 void cpuSa1100LateMapChanged(ArmCpu* cpu);
 enum class Sa1100LateOp : uint32_t { flushData = 1, flushInstruction, flushDataEntry, cleanDataEntry, drain };
 void cpuSa1100LateOp(ArmCpu* cpu, Sa1100LateOp op, uint32_t mva);

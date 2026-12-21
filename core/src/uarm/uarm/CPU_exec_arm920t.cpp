@@ -211,11 +211,11 @@ bool cpuPrvLeanStepWord(void *ctx, uint32_t va, unsigned size, bool privileged, 
             } else {
                 memcpy(word, page + (pa & 0xfffu), 4);
             }
-            if (unlikely(cpu->saLate)) cpuSa1100LateMap(cpu, va, pa);
+            if (unlikely(cpu->saLate)) cpuSa1100LateMap(cpu, va, pa, true);
             cpuPrvSaLateFetch(cpu, va, false, 0);
             return true;
         }
-        if (unlikely(cpu->saLate)) cpuSa1100LateMap(cpu, va, pa);
+        if (unlikely(cpu->saLate)) cpuSa1100LateMap(cpu, va, pa, true);
         line = cpuPrvLeanFillLine(cpu, va, privileged, pa, page, ram);
     }
     cpuPrvSaLateFetch(cpu, va, true, 0);
@@ -257,11 +257,11 @@ static __attribute__((noinline)) bool cpuPrvLeanFetchSlow(struct ArmCpu *cpu, ui
             decoded = cpuPrvLeanDecodeThumb(raw, instr);
             cost = icacheCostOf(ic, raw, true);
         }
-        if (unlikely(cpu->saLate)) cpuSa1100LateMap(cpu, pc, pa);
+        if (unlikely(cpu->saLate)) cpuSa1100LateMap(cpu, pc, pa, true);
         cpuPrvSaLateFetch(cpu, pc, false);
         return true;
     }
-    if (unlikely(cpu->saLate)) cpuSa1100LateMap(cpu, pc, pa);
+    if (unlikely(cpu->saLate)) cpuSa1100LateMap(cpu, pc, pa, true);
     cpuPrvSaLateFetch(cpu, pc, true);
     struct icacheline *line = cpuPrvLeanFillLine(cpu, pc, cpu->privileged, pa, page, ram);
     cpuPrvLeanDecodeSlot<size>(ic, line, calculateLineIndex(pc), instr, decoded, cost);

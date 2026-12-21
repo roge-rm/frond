@@ -101,8 +101,8 @@ MMUTranslateResult mmuWalkPageMemo(ArmMmu*, uint32_t va, uint32_t* access, MmuCo
 bool mmuTlbEntryAccess(struct ArmMmu *mmu, uint32_t va, uint32_t *access, uint32_t *pa);
 // Whether every subpage of a page with that access is mapped and allows the access now in this mode.
 bool mmuAccessWhollyAllows(struct ArmMmu *mmu, uint32_t access, bool privileged, bool write);
-// hook(ctx) runs when the TLB, domains, S or R change.
-void mmuSetPermHook(struct ArmMmu *mmu, void (*hook)(void *), void *ctx);
+// hook(ctx, mapChanged) runs on mapping or permission changes.
+void mmuSetPermHook(struct ArmMmu *mmu, void (*hook)(void *, bool), void *ctx);
 uint32_t mmuGetTTP(struct ArmMmu *mmu);
 void mmuSetTTP(struct ArmMmu *mmu, uint32_t ttp);
 // XScale stale D-cache window (no-ops on other cores). The D-cache is tagged by VA and

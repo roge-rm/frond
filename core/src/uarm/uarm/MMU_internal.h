@@ -89,7 +89,7 @@ struct ArmMmu {
     uint32_t watchedFillPage[8];
     // Called when the TLB, domains, S or R change, so anything that checked a permission
     // before checks it again (the I-cache's fetch key). Not saved.
-    void (*permChanged)(void *ctx);
+    void (*permChanged)(void *ctx, bool mapChanged);
     void *permChangedCtx;
     SubpageWriteMemo subpageWrites[4];
     bool arm920Z22BootCompatibility;
