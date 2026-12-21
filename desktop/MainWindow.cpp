@@ -3133,7 +3133,8 @@ void MainWindow::refresh() {
     {
         const QSignalBlocker blocked(irda);
         const auto mode = irda->currentData();
-        frondLink::setPhoneChoice(irda, caps.irPhone, frondFirmware::irPhoneUnchecked(currentDevice()));
+        frondLink::setPhoneChoice(irda, caps.irPhone, frondFirmware::irPhoneUnchecked(currentDevice()),
+                                 frondFirmware::irPcLink(currentDevice()));
         if (const int at = irda->findData(mode); at >= 0) irda->setCurrentIndex(at);
     }
     {
@@ -5635,11 +5636,12 @@ bool MainWindow::leaveSerialPrinterOk() {
 }
 void MainWindow::loadIrdaSettings() {
     // A saved Mobile phone on a device whose phone link isn't checked starts off, as on Android.
-    const auto value = runningPreferences.infrared == "phone" && frondFirmware::irPhoneUnchecked(runningDevice)
+    const auto value = runningPreferences.infrared == "phone" && frondFirmware::irPhoneUnchecked(runningDevice) &&
+        !frondFirmware::irPcLink(runningDevice)
         ? QStringLiteral("off") : runningPreferences.infrared;
     const QSignalBlocker blocked(irda);
     frondLink::setPhoneChoice(irda, frondFirmware::capabilities(runningDevice).irPhone,
-                             frondFirmware::irPhoneUnchecked(runningDevice));
+                             frondFirmware::irPhoneUnchecked(runningDevice), frondFirmware::irPcLink(runningDevice));
     frondLink::addConnectionChoices(irda, value);
     irda->setCurrentIndex(std::max(0, irda->findData(value.startsWith("tcp:") ? QString("tcp") : value)));
     irdaPort->setValue(value.startsWith("tcp:") ? value.mid(4).toInt() : 5030);
@@ -5671,6 +5673,11 @@ void MainWindow::showIrda(const QString& state) {
     }
     if (mode == "phone") {
         const auto phase = parts.value(1);
+        if (frondFirmware::irPcLink(runningDevice)) {
+            irdaState->setText(phase == "direct" ? tr("PC Link: linked") : tr("PC Link: ready"));
+            refresh();
+            return;
+        }
         irdaState->setText(phase == "online" && parts.size() > 2 ? tr("Mobile phone: online at %1").arg(parts[2])
                            : phase == "dialling" ? tr("Mobile phone: dialling")
                            : phase == "linked" ? tr("Mobile phone: linked") : tr("Mobile phone: idle"));

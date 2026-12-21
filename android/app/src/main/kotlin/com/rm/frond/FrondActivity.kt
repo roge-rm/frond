@@ -377,7 +377,7 @@ open class FrondActivity : SDLActivity() {
             machineSettings.infrared != InfraredChoice.SYNC_MANAGER)
             link.whenConnected { Thread { checkIrSync() }.apply { isDaemon = true }.start() }
         // Infrared, serial and Bluetooth over a connection are set from the machine's settings at every start.
-        val infraredPhone = machineSettings.infrared == InfraredChoice.PHONE && launchDevice().irPhoneUsable
+        val infraredPhone = machineSettings.infrared == InfraredChoice.PHONE && (launchDevice().irPhoneUsable || launchDevice().irPcLink)
         val infraredPrinter = machineSettings.infrared == InfraredChoice.PRINTER && launchDevice().infrared
         val infraredSync = machineSettings.infrared == InfraredChoice.SYNC_MANAGER && launchDevice().infrared &&
             SyncProtocol.forDevice(launchDevice()) == SyncProtocol.HOT_SYNC

@@ -38,6 +38,17 @@ class InfraredChoiceTest {
         }
     }
 
+    @Test fun jornada820KeepsPcLinkWithMobilePhoneGreyed() {
+        val device = requireNotNull(Device.byId("hp-jornada-820"))
+        assertTrue(device.irPcLink)
+        assertFalse(device.irPhoneUsable)
+        val choices = InfraredChoice.infraredChoices("phone", emptyList(), device.irPhone, pcLink = device.irPcLink)
+        assertEquals("phone" to "PC Link", choices[1])
+        assertEquals(InfraredChoice.PHONE_UNAVAILABLE to "Mobile phone", choices[2])
+        assertEquals(mapOf(InfraredChoice.PHONE_UNAVAILABLE to Device.HARDWARE_REASON), InfraredChoice.greyedPhone(device))
+        assertEquals("phone", InfraredChoice.normaliseInfrared("phone"))
+    }
+
     @Test fun aGoneConnectionActsAsOff() {
         assertEquals("aa11", InfraredChoice.active("link:aa11", paired))
         assertNull(InfraredChoice.active("link:cc33", paired))

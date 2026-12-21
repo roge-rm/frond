@@ -276,6 +276,8 @@ std::string HostInfrared::PhoneStats() const {
     if (impl->phone) {
         const auto& ppp=impl->phone->direct;
         stats+=" direct_lcp="+std::to_string(ppp.LcpOpen())+" direct_ipcp="+std::to_string(ppp.IpcpOpen());
+        const auto& modem=impl->phone->ppp;
+        stats+=" modem_lcp="+std::to_string(modem.LcpOpen())+" modem_ipcp="+std::to_string(modem.IpcpOpen());
     }
     return stats;
 }
