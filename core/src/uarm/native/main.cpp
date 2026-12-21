@@ -51,6 +51,7 @@
 #include "Logging.h"
 #include "MainLoop.h"
 #include "InputReplay.h"
+#include "RapiListener.h"
 #include "RenderThread.h"
 #include "Rotation.h"
 #include "ZodiacSpeed.h"
@@ -215,6 +216,7 @@ struct Options {
     optional<string> syncFolder, syncProfile, syncMachine, syncUser;  // --sync-*
     optional<string> bluetooth;
     optional<string> messagingFolder, messagingMachine;
+    optional<string> rapiListen;
     optional<string> mdeNetwork, mdeFolder, mdeCom1, mdeCom2, mdeCom3, mdeInfrared, mdeSync, mdeCellular;
     optional<unsigned> mdeAudioRoute, mdeStorage;
     optional<string> mdeScreen, mdeEdition;  // a new machine's profile for an image Frond doesn't recognise
@@ -3527,6 +3529,19 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         std::unique_ptr<NokiaN900Soc> n900Machine;
         unique_ptr<SocSibo> sibo;
         unique_ptr<SocTungstenT> tungstenSoc;
+        unique_ptr<frondSync::RapiListener> rapiListener;
+        if (options.rapiListen) {
+            if (!mde) {
+                cerr << "--rapi-listen is for the Microsoft Device Emulator" << endl;
+                return false;
+            }
+            try {
+                rapiListener = make_unique<frondSync::RapiListener>(*options.rapiListen);
+            } catch (const std::exception& error) {
+                cerr << "--rapi-listen: " << error.what() << endl;
+                return false;
+            }
+        }
         unique_ptr<deviceEmulator::Soc> mdeSoc;
         std::unique_ptr<RitaSoc> ritaSoc;
         if (rita) {
@@ -4176,6 +4191,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         if (mde) {
             using Board = deviceEmulator::Board;
             auto& hardware = mdeSoc->Hardware();
+            if (rapiListener) hardware.setRapiAccess(rapiListener->Access());
             string why;
             const auto settings = [&]() {
                 if (options.mdeCellular == "off" && !hardware.setCellularRadio("off", false, why)) return false;
@@ -5805,6 +5821,7 @@ int main(int argc, char** argv) {
     program.add_argument("--mde-com2").help("Device Emulator: COM2 endpoint");
     program.add_argument("--mde-com3").help("Device Emulator: COM3 endpoint");
     program.add_argument("--mde-infrared").help("Device Emulator: Infrared endpoint");
+    program.add_argument("--rapi-listen").help("Device Emulator: local RAPI endpoint (unix:PATH or tcp:PORT)");
     program.add_argument("--mde-sync").help("Device Emulator: ActiveSync on DMA or COM1");
     program.add_argument("--mde-cellular").help("Device Emulator: Cellular radio off, local or PORT:PEER");
     program.add_argument("--mde-audio-route").scan<'u', unsigned>().help("Device Emulator: audio route bits (0–7)");
@@ -6354,6 +6371,7 @@ int main(int argc, char** argv) {
                        .bluetooth = program.present("--bluetooth"),
                        .messagingFolder = program.present("--messaging-folder"),
                        .messagingMachine = program.present("--messaging-machine"),
+                       .rapiListen = program.present("--rapi-listen"),
                        .mdeNetwork = program.present("--mde-network"),
                        .mdeFolder = program.present("--mde-folder"),
                        .mdeCom1 = program.present("--mde-com1"),

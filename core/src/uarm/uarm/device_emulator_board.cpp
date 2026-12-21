@@ -112,9 +112,9 @@ S3cAccess openBus(unsigned size, bool write, uint32_t& value) {
 }
 
 struct Board::SerialSync {
-    explicit SerialSync(SyncPort port)
+    SerialSync(SyncPort port, const std::shared_ptr<frondSync::RapiAccess>& access)
         : session(std::make_shared<frondSync::ActiveSyncSession>(
-              port == SyncPort::dma ? Transport::dma : Transport::serial)) {}
+              port == SyncPort::dma ? Transport::dma : Transport::serial)) { session->SetRapiAccess(access); }
 
     void write(const uint8_t* bytes, size_t size, uint64_t now) {
         while (size && matched != request.size()) {
@@ -836,6 +836,12 @@ AudioInputDemand Board::microphoneDemand() const {
     return soc->microphoneDemand();
 }
 
+void Board::setRapiAccess(std::shared_ptr<frondSync::RapiAccess> access) {
+    rapiAccess = std::move(access);
+    // The restored link can exist before the command-line listener is configured.
+    if (sync && !sync->started) sync->session->SetRapiAccess(rapiAccess);
+}
+
 bool Board::setActiveSync(SyncPort port, std::string& why) {
     why.clear();
     if (port == SyncPort::serial && (radio || serialLinks[activeSyncUart].IsOpen())) {
@@ -844,7 +850,7 @@ bool Board::setActiveSync(SyncPort port, std::string& why) {
     }
     std::unique_ptr<SerialSync> link;
     if (port != SyncPort::off) {
-        link = std::make_unique<SerialSync>(port);
+        link = std::make_unique<SerialSync>(port, rapiAccess);
         if (!link->network.Valid()) {
             why = "Could not start the ActiveSync network";
             return false;
@@ -1124,7 +1130,7 @@ void Board::serviceHost() {
         if (syncAttached) {
             sync->ppp.Service(now);
             if (sync->matched == sync->request.size() && !sync->ppp.Carrier(now)) {
-                auto replacement = std::make_unique<SerialSync>(syncPort);
+                auto replacement = std::make_unique<SerialSync>(syncPort, rapiAccess);
                 if (replacement->network.Valid()) sync = std::move(replacement);
             }
             syncPollAt = now + syncPollNs;

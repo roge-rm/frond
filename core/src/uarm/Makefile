@@ -275,6 +275,8 @@ SOURCE_CXX_NATIVE =						\
 	native/ZodiacRtMidi.cpp				\
 	native/MagicCapLinkSession.cpp \
 	native/Commands.cpp					\
+	native/RapiListener.cpp \
+	native/RapiProtocol.cpp \
 	native/InputReplay.cpp				\
 	native/WindowId.cpp				\
 	native/ZaurusPcLink.cpp			\

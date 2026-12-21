@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "AirSync.h"
+#include "RapiAccess.h"
 #include "SynceRapi.h"
 #include "SyncManager.h"
 
@@ -29,6 +30,7 @@ class ActiveSyncSession {
     ActiveSyncSession(const ActiveSyncSession&) = delete;
     ActiveSyncSession& operator=(const ActiveSyncSession&) = delete;
 
+    void SetRapiAccess(std::shared_ptr<RapiAccess> access) { rapiAccess = std::move(access); }
     void Start();
     void Stop();
     bool Running() const { return running; }
@@ -54,6 +56,7 @@ class ActiveSyncSession {
     const Transport transport;
     const bool listApplications;
     std::string applications, applicationError;
+    std::shared_ptr<RapiAccess> rapiAccess;
     std::thread worker;
     std::atomic<bool> running{false};
 };
