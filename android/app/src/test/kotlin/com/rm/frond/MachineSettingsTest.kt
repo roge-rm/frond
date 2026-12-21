@@ -25,21 +25,21 @@ class MachineSettingsTest {
 
     private fun settings(file: File) = MachineSettings.from(SessionMetadata.read(file) { legacy }.optJSONObject("settings"))
 
-    // A saved port or microphone the device doesn't have loads off; what it has stays.
-    @Test fun pSeriesSettingsKeepBeamingWithoutPhoneOrPrinter() {
+    @Test fun pSeriesSettingsLoadWithBeamingOff() {
         val phone = checkNotNull(Device.byId("sonyericsson-p900"))
         val beaming = MachineSettings(infrared = "listen-local:5030", bluetooth = "link:peer")
-        assertEquals(beaming.infrared, beaming.forDevice(phone).infrared)
-        assertEquals(beaming.bluetooth, beaming.forDevice(phone).bluetooth)
+        assertEquals(InfraredChoice.OFF, beaming.forDevice(phone).infrared)
+        assertEquals(BluetoothChoice.OFF, beaming.forDevice(phone).bluetooth)
         for (mode in listOf(InfraredChoice.PTY, "unix:/data/local/tmp/frond-peer")) {
             assertEquals(mode, InfraredChoice.normaliseInfrared(mode))
-            assertEquals(mode, beaming.copy(infrared = mode).forDevice(phone).infrared)
+            assertEquals(InfraredChoice.OFF, beaming.copy(infrared = mode).forDevice(phone).infrared)
         }
         val legacy = beaming.copy(infrared = InfraredChoice.PRINTER, bluetooth = BluetoothChoice.PHONE).forDevice(phone)
         assertEquals(InfraredChoice.OFF, legacy.infrared)
         assertEquals(BluetoothChoice.OFF, legacy.bluetooth)
     }
 
+    // A saved port or microphone the device doesn't have loads off; what it has stays.
     @Test fun absentPeripheralsLoadOff() {
         val saved = MachineSettings(infrared = "tcp:5030", serial = "pty", bluetooth = "socket:/x", microphone = true)
         val pilot = saved.forDevice(Device.byId("pilot-1000")!!)

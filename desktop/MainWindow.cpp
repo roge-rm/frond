@@ -3429,7 +3429,9 @@ void MainWindow::refresh() {
         frondLink::showEndpointChoice(irda, "unix", rita);
     }
     irdaUnix->setVisible(rita && irda->currentData() == "unix");
+    irdaUnix->setEnabled(caps.infrared && !keyboard->isChecked());
     irdaUnix->setReadOnly(!editable);
+    part(irdaUnix, DeviceHardware5::infrared, {});
     if (!irSyncAvailable && irda->currentData() == "sync") irda->setCurrentIndex(irda->findData("off"));
     irda->setEnabled(editable && caps.infrared && !keyboard->isChecked());
     irdaPort->setEnabled(caps.infrared && !keyboard->isChecked() && irda->currentData()=="tcp"); irdaPort->setReadOnly(!editable);

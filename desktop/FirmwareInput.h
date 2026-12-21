@@ -326,7 +326,12 @@ inline QString imageReason() { return QString::fromLatin1(deviceImageReason5); }
 // The tooltip of a part's row: the reason when it's greyed, else tip.
 inline QString hardwareTip(Device device, DeviceHardware5 part, const QString& tip = {}) {
     if (isH4350(device) && part == DeviceHardware5::usb) return QString::fromLatin1(h4350UsbReason5);
-    return has(device, part) && !runs(device, part) ? hardwareReason() : tip;
+    if (!has(device, part) || runs(device, part)) return tip;
+    if (isRita(device) && part == DeviceHardware5::infrared)
+        return QCoreApplication::translate("MachineSettings", "Infrared contact beaming is unavailable.");
+    if (isRita(device) && part == DeviceHardware5::bluetooth)
+        return QCoreApplication::translate("MachineSettings", "Bluetooth contact beaming is unavailable.");
+    return hardwareReason();
 }
 // Palm's infrared keyboard. The Dana, Treo, Psion, HP 360LX and Zaurus use their built-in keyboards.
 inline bool infraredKeyboard(Device device) { return runs(device, DeviceHardware5::infraredKeyboard); }

@@ -1738,8 +1738,9 @@ class DesktopControl {
             !(path == "wireless" && (palmWifi || ctx.testPalmWifi)))
             return {false, "unsupported", "This device has no emulated network."};
         const bool ritaLinks = deviceProfile5(ctx.soc->GetDeviceType())->board == DeviceBoard5::rita;
+        // Keep the Rita endpoints available for stock beaming tests.
         if(command=="bluetooth-state" || command=="bluetooth-mode") {
-            if(!caps.bluetooth)
+            if(!caps.bluetooth && !ritaLinks)
                 return {false,"unsupported","This device has no Bluetooth radio."};
             auto* machine=ctx.soc;
             if(command=="bluetooth-mode") {
@@ -1751,7 +1752,7 @@ class DesktopControl {
             return {true,"bluetooth",machine->BluetoothState()};
         }
         if (command == "irda-stats") {
-            if (!ctx.infrared || !caps.infrared)
+            if (!ctx.infrared || (!caps.infrared && !ritaLinks))
                 return {false,"unsupported","This device has no infrared endpoint."};
             if (ctx.infrared->PhoneMode() || ctx.infrared->PrinterMode() || ctx.infrared->SyncMode()) return {true,"infrared",ctx.infrared->PhoneStats()};
             auto* port=ctx.infrared->Port();
@@ -1794,7 +1795,7 @@ class DesktopControl {
             return {ok,"irprinter",result};
         }
         if (command == "irda-mode") {
-            if (!caps.infrared)
+            if (!caps.infrared && !ritaLinks)
                 return {false,"unsupported","This device has no infrared port."};
             if (path == "printer" && ritaLinks)
                 return {false,"unsupported","Infrared printing is unavailable on this phone."};

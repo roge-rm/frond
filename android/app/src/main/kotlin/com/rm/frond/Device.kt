@@ -147,6 +147,8 @@ data class Device internal constructor(
     // The note on a greyed row for a part the device has, or null when it works or isn't there.
     fun reasonFor(part: String): String? = when {
         h4350 && part == USB -> HARDWARE_REASON
+        rita && part == INFRARED && has(part) && !runs(part) -> "Infrared contact beaming is unavailable."
+        rita && part == BLUETOOTH && has(part) && !runs(part) -> "Bluetooth contact beaming is unavailable."
         has(part) && !runs(part) -> HARDWARE_REASON
         else -> null
     }

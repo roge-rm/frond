@@ -4741,7 +4741,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             if (!infrared.SyncMode()) { cerr << "infrared: " << commandContext.infraredError << endl; return false; }
             cout << "infrared: " << infrared.Describe() << endl;
         } else if (infraredConfig.kind != HostSerial::Kind::off) {
-            if (!capabilities.infrared ||
+            if ((!capabilities.infrared && !rita) ||
                 !(infraredPort ? infrared.Start(infraredPort,infraredConfig,commandContext.infraredError)
                                : infrared.Start(infraredPxa,infraredConfig,commandContext.infraredError))) {
                 cerr << "infrared: " << commandContext.infraredError << endl; return false;
@@ -4753,7 +4753,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             if (clieMachine && !clieMachine->HasBluetooth()) {
                 cout << "bluetooth: unavailable" << endl;
             } else {
-                if (!capabilities.bluetooth ||
+                if ((!capabilities.bluetooth && !rita) ||
                     (path!="off" && (!frondPosix::IsAbsolutePath(path) || path.find(char(0))!=string::npos))) {
                     cerr << "--bluetooth needs off or an absolute virtual controller Unix socket path on a device with Bluetooth" << endl;return false;
                 }
