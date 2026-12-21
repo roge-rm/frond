@@ -3,6 +3,7 @@
 
 #include <array>
 #include <cstdint>
+#include <deque>
 #include <memory>
 #include <vector>
 
@@ -56,7 +57,7 @@ class RitaBoard : private HostInfraredPort {
     void finishMemoryStickSwap();
     bool archiveStick(StateReader& a, RitaBoard* source, bool swap);
     void archiveStick(StateWriter& a, bool external);
-    void restoreDisconnectedLinks(bool cable, bool radio);
+    void restoreDisconnectedLinks(bool cable, bool radio, bool localController);
     bool exportMemoryStick(std::vector<uint8_t>& image, bool& writeProtected) const;
     void setOfflineSim(bool present) { baseband.setOfflineSim(present); }
     bool offlineSimPresent() const { return baseband.offlineSimPresent(); }
@@ -86,6 +87,10 @@ class RitaBoard : private HostInfraredPort {
     HostInfraredPort* infraredPort() { return this; }
     bool infraredAttached() const { return infraredHooks.read || infraredHooks.write; }
     void infraredReplaced() const;
+    bool hasBluetoothAddress() const { return radioAddress[5] != 0; }
+    const std::array<uint8_t, 6>& bluetoothAddress();
+    void setBluetoothAddress(const std::array<uint8_t, 6>& address);
+    template <typename A> void archiveBluetooth(A& a);
     bool connectBluetooth(const std::string& path, std::string& why);
     void disconnectBluetooth();
     bool bluetoothAttached() const { return !bluetoothPath.empty(); }
@@ -113,6 +118,11 @@ class RitaBoard : private HostInfraredPort {
     bool KeyboardAttached() override { return false; }
     void infraredModeChanged();
     void fillInfraredInput();
+    unsigned bluetoothUart() const;
+    uint32_t bluetoothPowerPin() const;
+    bool bluetoothPowered() const;
+    bool completeBluetoothCommand();
+    void fillBluetoothInput(bool fromHost);
     bool bluetoothClockPaused() const;
     void bluetoothModeChanged(bool powerSwitch = false);
     void bluetoothTransmit(uint8_t value);
@@ -187,8 +197,10 @@ class RitaBoard : private HostInfraredPort {
     std::array<RitaUart, 6> uart;
     SerialHostHooks infraredHooks{};
     BluetoothBackend bluetooth;
+    std::array<uint8_t, 6> radioAddress{};
     std::string bluetoothPath;
     std::vector<uint8_t> bluetoothPacket;
+    std::deque<uint8_t> bluetoothReplies;
     size_t bluetoothExpected = 0;
     uint64_t nextBluetoothPoll = 0;
     const bool* hostSleeping;

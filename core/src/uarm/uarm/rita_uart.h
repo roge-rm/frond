@@ -11,6 +11,7 @@ class RitaUart {
     using Transmit = void (*)(void*, unsigned, uint8_t);
 
     void connect(Transmit callback, void* context, unsigned channel);
+    void setRxLevel1(unsigned count) { rxLevel1 = count; }
     bool receive(uint8_t value);
     size_t receiveSpace() const { return wireCapacity - rxWire.size(); }
     void setInputs(uint8_t inputs);
@@ -61,6 +62,7 @@ class RitaUart {
     uint16_t divisor = 1;
     uint8_t ier = 0, lcr = 0, mcr = 0, fifoControl = 0, scratch = 0;
     uint8_t inputs = 0, modemStatus = 0;
+    unsigned rxLevel1 = 16;
     bool txIrq = true, overrun = false;
     Transmit transmit = nullptr;
     void* context = nullptr;

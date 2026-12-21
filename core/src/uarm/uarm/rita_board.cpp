@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <random>
 #include <utility>
 
 #include "CPU.h"
@@ -21,11 +22,9 @@
 #include "rom_read_hook.h"
 
 namespace {
-constexpr unsigned bluetoothUart = 0;
-constexpr uint32_t bluetoothClock = 1u << (17 + bluetoothUart);
-constexpr uint32_t bluetoothPower = 1u << 7;
 constexpr uint32_t bluetoothPollClocks = 156'000;
 constexpr uint32_t bluetoothRetryClocks = 15'600'000;
+constexpr size_t bluetoothReplyCapacity = 4096;
 constexpr unsigned connectorUart = 1;
 constexpr uint32_t connectorCtsPin = 1u << 3, connectorDsrPin = 1u << 5;
 constexpr unsigned oseUart = 2;
@@ -101,7 +100,10 @@ RitaBoard::RitaBoard(std::vector<uint8_t> bytes, const bool* powerWaiting)
 void RitaBoard::uartTransmit(void* context, unsigned channel, uint8_t value) {
     auto& board = *static_cast<RitaBoard*>(context);
     if (board.traceUart) std::fprintf(stderr, "UART%u TX %02x\n", channel + 1, unsigned(value));
-    if (channel == bluetoothUart && board.bluetooth.Connected() && board.nextBluetoothPoll) board.bluetoothTransmit(value);
+    if (channel == board.bluetoothUart() &&
+        (board.p910Model ? board.bluetoothPowered() && !board.bluetoothClockPaused()
+                         : board.bluetooth.Connected() && board.nextBluetoothPoll))
+        board.bluetoothTransmit(value);
     if (channel == connectorUart && board.connectorTransmit)
         board.connectorTransmit(board.connectorContext, value, board.clocks);
     if (channel == infraredUart && board.infraredHooks.write && board.PowerEnabled())
@@ -111,17 +113,19 @@ void RitaBoard::uartTransmit(void* context, unsigned channel, uint8_t value) {
     auto protocol = Protocol::p900;
     if (board.driveNor) protocol = Protocol::p800R1c02;
     else if (board.p910Model) protocol = Protocol::p910R5b01;
+    if (board.p910Model) board.bluetoothAddress();
     const auto reply = board.baseband.oseByte(value, board.clocks, protocol);
     for (unsigned i = 0; i < reply.size; ++i) board.uart[channel].receive(reply.data[i]);
 }
 
 bool RitaBoard::connectBluetooth(const std::string& path, std::string& why) {
     if (bluetoothPath == path && bluetooth.Connected()) return true;
+    if (p910Model) bluetooth.SetAddress(bluetoothAddress());
     if (!bluetooth.Open(path, why)) return false;
     bluetoothPath = path;
     bluetoothPacket.clear();
     bluetoothExpected = 0;
-    uart[bluetoothUart].discardExternalInput();
+    if (!p910Model || !connectorAttached()) uart[bluetoothUart()].discardExternalInput();
     bluetoothModeChanged();
     return true;
 }
@@ -131,28 +135,86 @@ void RitaBoard::disconnectBluetooth() {
     bluetoothModeChanged();
 }
 
-bool RitaBoard::bluetoothClockPaused() const {
-    return bluetoothAttached() && (portRegs[1] & bluetoothPower) && !(clockRegs[4] & bluetoothClock);
+unsigned RitaBoard::bluetoothUart() const { return p910Model ? connectorUart : 0; }
+
+uint32_t RitaBoard::bluetoothPowerPin() const { return 1u << (p910Model ? 11 : 7); }
+
+bool RitaBoard::bluetoothPowered() const {
+    if (p910Model) return !connectorAttached() && !(portRegs[1] & bluetoothPowerPin());
+    return bluetoothAttached() && (portRegs[1] & bluetoothPowerPin());
 }
 
+bool RitaBoard::bluetoothClockPaused() const {
+    return bluetoothPowered() && !(clockRegs[4] & (1u << (17 + bluetoothUart())));
+}
+
+const std::array<uint8_t, 6>& RitaBoard::bluetoothAddress() {
+    if (!hasBluetoothAddress()) {
+        std::random_device random;
+        for (unsigned i = 0; i < 5; ++i) radioAddress[i] = uint8_t(random());
+        radioAddress[5] = 0x02;
+        baseband.setBluetoothAddress(radioAddress);
+    }
+    return radioAddress;
+}
+
+void RitaBoard::setBluetoothAddress(const std::array<uint8_t, 6>& address) {
+    radioAddress = address;
+    baseband.setBluetoothAddress(address);
+}
+
+template <typename A> void RitaBoard::archiveBluetooth(A& a) {
+    a.DoBuffer(radioAddress.data(), radioAddress.size()).DoVector(bluetoothPacket, BluetoothBackend::maxFrame);
+    uint32_t expected = bluetoothExpected;
+    a.Do32(expected);
+    const size_t size = bluetoothPacket.size();
+    bool validPacket = !expected && !size;
+    if (size && bluetoothPacket[0] >= 1 && bluetoothPacket[0] <= 3) {
+        const bool acl = bluetoothPacket[0] == 2;
+        const size_t header = acl ? 5 : 4;
+        validPacket = size < header ? !expected
+            : expected > size && expected == header + bluetoothPacket[3] +
+                (acl ? size_t(bluetoothPacket[4]) << 8 : 0);
+    }
+    a.Require(validPacket &&
+        (radioAddress[5] == 0x02 || radioAddress == std::array<uint8_t, 6>{}), "Rita Bluetooth state");
+    if constexpr (A::loading) {
+        bluetoothExpected = expected;
+        baseband.setBluetoothAddress(radioAddress);
+        if (!a.complete()) {
+            std::vector<uint8_t> replies;
+            a.DoVector(replies, bluetoothReplyCapacity);
+            bluetoothReplies.assign(replies.begin(), replies.end());
+        }
+    } else {
+        std::vector<uint8_t> replies(bluetoothReplies.begin(), bluetoothReplies.end());
+        a.DoVector(replies, bluetoothReplyCapacity);
+    }
+}
+template void RitaBoard::archiveBluetooth(StateReader&);
+template void RitaBoard::archiveBluetooth(StateWriter&);
+
 void RitaBoard::bluetoothModeChanged(bool powerSwitch) {
-    auto& port = uart[bluetoothUart];
-    const bool powered = bluetoothAttached() && (portRegs[1] & bluetoothPower);
+    auto& port = uart[bluetoothUart()];
+    const bool powered = bluetoothPowered();
     if (!bluetoothAttached() || (powerSwitch && !powered)) bluetooth.Close();
-    if (powerSwitch && powered && !bluetooth.Connected()) {
+    if (powerSwitch && powered && bluetoothAttached() && !bluetooth.Connected()) {
         std::string error;
         bluetooth.Open(bluetoothPath, error);
     }
     const bool linked = powered && bluetooth.Connected();
-    port.setInputs(linked ? hostUartCts : 0);
-    nextBluetoothPoll = powered && !bluetoothClockPaused()
+    nextBluetoothPoll = powered && bluetoothAttached() && !bluetoothClockPaused()
                          ? clocks + (linked ? bluetoothPollClocks : bluetoothRetryClocks) : 0;
-    if (!linked) {
+    if (!powered || (!p910Model && !linked)) {
         bluetoothPacket.clear();
         bluetoothExpected = 0;
-        port.discardExternalInput();
+        bluetoothReplies.clear();
     }
-    intc.set(5 + bluetoothUart, port.irq());
+    if (p910Model && connectorAttached()) return;
+    port.setInputs(powered && (p910Model || linked) ? hostUartCts : 0);
+    if (!powered || (!p910Model && !linked))
+        port.discardExternalInput();
+    intc.set(5 + bluetoothUart(), port.irq());
     scheduleUarts();
 }
 
@@ -166,16 +228,91 @@ void RitaBoard::bluetoothTransmit(uint8_t value) {
         bluetoothExpected = 4u + bluetoothPacket[3];
     }
     if (bluetoothExpected && bluetoothPacket.size() == bluetoothExpected) {
-        bluetooth.Write(bluetoothPacket.data(), bluetoothPacket.size());
+        if ((!p910Model || bluetoothPacket[0] != 1 || !completeBluetoothCommand()) && bluetooth.Connected())
+            bluetooth.Write(bluetoothPacket.data(), bluetoothPacket.size());
         bluetoothPacket.clear();
         bluetoothExpected = 0;
+    }
+}
+
+bool RitaBoard::completeBluetoothCommand() {
+    const unsigned opcode = bluetoothPacket[1] | (unsigned(bluetoothPacket[2]) << 8);
+    std::array<uint8_t, 12> parameters{};
+    unsigned size = 1;
+    switch (opcode) {
+        case 0xfd0c: // Set UART baud.
+        case 0xfc22: // Controller configuration writes.
+        case 0xfd03:
+        case 0xfd06:
+        case 0xfd13:
+            break;
+        case 0xfd14: // Patch upload. The driver checks for the final record marker.
+            if (bluetoothPacket[3]) {
+                parameters[1] = bluetoothPacket[4];
+                size = 2;
+            } else {
+                parameters[0] = 0x12; // Invalid HCI Command Parameters
+            }
+            break;
+        case 0xfd04: // The stock memory probe distinguishes two controller revisions.
+            parameters = {0, 0, 0x20, 0x11, 0x01};
+            size = 5;
+            break;
+        case 0xfc0f: // The driver parses the major after '.' and the revision index after 'sp'.
+            parameters = {0, '2', 'L', 'L', 'P', '.', '2', 's', 'p', '5'};
+            size = 11;
+            break;
+        case 0x1009: {
+            const auto& address = bluetoothAddress();
+            std::copy(address.begin(), address.end(), parameters.begin() + 1);
+            size = 7;
+            break;
+        }
+        case 0xfc01: // The baseband supplies the board's fixed address.
+            parameters[0] = 0x0c; // Command Disallowed
+            break;
+        default:
+            if (bluetooth.Connected()) return false;
+            switch (opcode) {
+                case 0x0c03: // Reset
+                case 0x0c1a: // Write Scan Enable
+                case 0x0c05: // Set Event Filter
+                case 0x0c24: // Write Class of Device
+                case 0x0c26: // Write Voice Setting
+                    break;
+                default:
+                    parameters[0] = 1; // Unknown HCI Command
+                    break;
+            }
+    }
+    if (bluetoothReplies.size() + size + 6 <= bluetoothReplyCapacity) {
+        const std::array<uint8_t, 6> header{4, 0x0e, uint8_t(size + 3), 1, bluetoothPacket[1], bluetoothPacket[2]};
+        bluetoothReplies.insert(bluetoothReplies.end(), header.begin(), header.end());
+        bluetoothReplies.insert(bluetoothReplies.end(), parameters.begin(), parameters.begin() + size);
+        fillBluetoothInput(false);
+    }
+    return true;
+}
+
+void RitaBoard::fillBluetoothInput(bool fromHost) {
+    auto& port = uart[bluetoothUart()];
+    if (port.internalLoopback()) return;
+    while (port.receiveSpace()) {
+        // Finish a partially queued host frame before starting a local completion.
+        if (!bluetooth.FrameInProgress() && !bluetoothReplies.empty()) {
+            port.receive(bluetoothReplies.front());
+            bluetoothReplies.pop_front();
+        } else {
+            if (!fromHost || !bluetooth.Pending()) break;
+            port.receive(uint8_t(bluetooth.Read()));
+        }
     }
 }
 
 void RitaBoard::pollBluetooth() {
     // Leave room for one partial frame and the backend's bounded read batch.
     constexpr size_t reserve = BluetoothBackend::maxFrame + 4 * 4096;
-    auto& port = uart[bluetoothUart];
+    auto& port = uart[bluetoothUart()];
     if (!bluetooth.Connected()) {
         bluetoothModeChanged(true);
         return;
@@ -185,22 +322,20 @@ void RitaBoard::pollBluetooth() {
         nextBluetoothPoll = clocks + bluetoothRetryClocks;
         bluetoothPacket.clear();
         bluetoothExpected = 0;
-        port.setInputs(0);
+        if (!p910Model) port.setInputs(0);
         port.discardExternalInput();
-        intc.set(5 + bluetoothUart, port.irq());
+        intc.set(5 + bluetoothUart(), port.irq());
     } else {
-        if (!port.internalLoopback()) {
-            size_t count = std::min(port.receiveSpace(), bluetooth.Pending());
-            while (count--) port.receive(uint8_t(bluetooth.Read()));
-        }
+        fillBluetoothInput(true);
         nextBluetoothPoll = clocks + bluetoothPollClocks;
     }
     scheduleUarts();
 }
 
 void RitaBoard::setConnector(ConnectorTransmit transmit, void* context, uint8_t inputs) {
+    const bool routeChanged = p910Model && bool(connectorTransmit) != bool(transmit);
+    if (routeChanged || (connectorTransmit && !transmit)) uart[connectorUart].discardExternalInput();
     if (connectorTransmit && !transmit) {
-        uart[connectorUart].discardExternalInput();
         portRegs[0] |= connectorCtsPin | connectorDsrPin;
     }
     const uint8_t nextInputs = transmit ? inputs : 0;
@@ -208,8 +343,11 @@ void RitaBoard::setConnector(ConnectorTransmit transmit, void* context, uint8_t 
     connectorTransmit = transmit;
     connectorContext = context;
     connectorInputs = nextInputs;
-    uart[connectorUart].setInputs(connectorInputs);
-    intc.set(5 + connectorUart, uart[connectorUart].irq());
+    if (routeChanged) bluetoothModeChanged(true);
+    if (!p910Model || transmit) {
+        uart[connectorUart].setInputs(connectorInputs);
+        intc.set(5 + connectorUart, uart[connectorUart].irq());
+    }
     if (ctsChanged) intc.set(55, true);
     scheduleUarts();
 }
@@ -280,7 +418,7 @@ void RitaBoard::infraredReplaced() const {
 void RitaBoard::scheduleUarts() {
     uint32_t until = UINT32_MAX;
     for (unsigned i = 0; i < uart.size(); ++i) {
-        if (i == bluetoothUart && bluetoothClockPaused()) continue;
+        if (i == bluetoothUart() && bluetoothClockPaused()) continue;
         until = std::min(until, uart[i].clocksToEvent());
     }
     nextUartEvent = until == UINT32_MAX ? UINT64_MAX : clocks + until;
@@ -362,9 +500,6 @@ template <typename A> void RitaBoard::archive(A& a, uint64_t machineClock) {
     words(staticRegs);
     words(uartPower);
     for (auto& port : uart) port.archive(a, clocks);
-    if constexpr (A::loading) {
-        if (a.ok()) scheduleUarts();
-    }
     baseband.archive(a, clocks);
     a.Do64(nextDisplay).Do64(nextDisplayScan);
     bytes(frame);
@@ -513,7 +648,7 @@ bool RitaBoard::archiveStick(StateReader& a, RitaBoard* source, bool swap) {
     return true;
 }
 
-void RitaBoard::restoreDisconnectedLinks(bool cable, bool radio) {
+void RitaBoard::restoreDisconnectedLinks(bool cable, bool radio, bool localController) {
     if (cable) {
         uart[connectorUart].discardExternalInput();
         uart[connectorUart].setInputs(0);
@@ -521,10 +656,12 @@ void RitaBoard::restoreDisconnectedLinks(bool cable, bool radio) {
         portRegs[0] |= connectorCtsPin | connectorDsrPin;
     }
     if (radio) {
-        uart[bluetoothUart].discardExternalInput();
-        uart[bluetoothUart].setInputs(0);
-        intc.set(5 + bluetoothUart, uart[bluetoothUart].irq());
+        const unsigned channel = localController ? bluetoothUart() : 0;
+        uart[channel].discardExternalInput();
+        uart[channel].setInputs(0);
+        intc.set(5 + channel, uart[channel].irq());
     }
+    if (p910Model && (cable || radio || !localController)) bluetoothModeChanged();
     scheduleUarts();
 }
 
@@ -564,6 +701,11 @@ bool RitaBoard::map(ArmMem* mem, uint32_t dramBytes) {
     const uint32_t dramEnd = 0xd0000000 + dramBytes;
     // The P910 board configuration has 32 MiB SDRAM.
     p910Model = dramBytes == (32u << 20);
+    if (p910Model) {
+        // R5B01's Euart1 drains 32 bytes on the UART2 receive trigger at FCR 0x41.
+        uart[bluetoothUart()].setRxLevel1(32);
+        bluetoothModeChanged();
+    }
     if (nor.size() != (driveNor ? p900Image::p800CoreNorBytes : p900Image::norBytes)) return false;
     const auto norBytes = static_cast<uint32_t>(nor.size());
     flash = romInit(mem, flashBase, nor.data(), norBytes);
@@ -613,17 +755,18 @@ void RitaBoard::advance(uint64_t now) {
     timer.advance(now, intc);
     if (now >= nextUartEvent || uartIrqsCleared) {
         for (unsigned i = 0; i < uart.size(); ++i) {
-            if (i == bluetoothUart && bluetoothClockPaused()) uart[i].pauseClock(now);
+            if (i == bluetoothUart() && bluetoothClockPaused()) uart[i].pauseClock(now);
             else uart[i].advance(now);
             intc.set(5 + i, uart[i].irq());
         }
         uartIrqsCleared = false;
         fillInfraredInput();
+        if (!bluetoothReplies.empty() && bluetoothPowered() && !bluetoothClockPaused()) fillBluetoothInput(false);
         scheduleUarts();
     } else {
         // No UART edge is due. Keep register accesses at the board's current clock.
         for (unsigned i = 0; i < uart.size(); ++i) {
-            if (i == bluetoothUart && bluetoothClockPaused()) uart[i].pauseClock(now);
+            if (i == bluetoothUart() && bluetoothClockPaused()) uart[i].pauseClock(now);
             else uart[i].stampClock(now);
         }
     }
@@ -702,7 +845,8 @@ bool RitaBoard::mmio(uint32_t pa, unsigned size, bool write, void* data) {
                 infraredModeChanged();
                 scheduleUarts();
             }
-            if (write && offset / 4 == 4 && ((old ^ reg) & bluetoothClock) && bluetoothAttached())
+            if (write && offset / 4 == 4 && ((old ^ reg) & (1u << (17 + bluetoothUart()))) &&
+                (p910Model || bluetoothAttached()))
                 bluetoothModeChanged();
             return true;
         }
@@ -716,19 +860,21 @@ bool RitaBoard::mmio(uint32_t pa, unsigned size, bool write, void* data) {
             return inputAccess(keypadRegs, offset - 0x900, size, write, data, keypadResult, 26);
         if (offset >= 0x100 && offset < 0x10c) {
             const uint32_t inputMask = (memoryStickAttached() ? memoryStickSensePin : 0) | (1u << 18) | 5u |
-                                       (connectorAttached() ? connectorCtsPin | connectorDsrPin : 0);
+                                       (connectorAttached() ? connectorCtsPin | connectorDsrPin : 0) |
+                                       (p910Model ? connectorCtsPin : 0);
             uint32_t inputs = ((flip == Flip::closed) ? (1u << 18) : 0) |
                                     (jogPressed ? 0 : 4u) | uint32_t(jogPhase);
             if (memoryStickAttached() && !stickInserted) inputs |= memoryStickSensePin;
             // Euart1 reads the connector's CTS and DSR as active-low GPIO inputs.
             if (connectorAttached() && !(connectorInputs & hostUartCts)) inputs |= connectorCtsPin;
             if (connectorAttached() && !(connectorInputs & hostUartDsr)) inputs |= connectorDsrPin;
+            if (p910Model && !connectorAttached() && !bluetoothPowered()) inputs |= connectorCtsPin;
             auto& reg = portRegs[(offset - 0x100) / 4];
             const uint32_t old = reg;
             if (!registerAccess(reg, offset, size, write, data,
                                 offset < 0x104 ? inputMask : 0, offset < 0x104 ? inputs : 0))
                 return false;
-            if (write && offset / 4 == 0x104 / 4 && ((old ^ reg) & bluetoothPower) && bluetoothAttached())
+            if (write && offset / 4 == 0x104 / 4 && ((old ^ reg) & bluetoothPowerPin()) && (p910Model || bluetoothAttached()))
                 bluetoothModeChanged(true);
             return true;
         }
@@ -805,7 +951,7 @@ bool RitaBoard::mmio(uint32_t pa, unsigned size, bool write, void* data) {
             if (index == infraredUart && infraredAttached() && reg == 4 &&
                 (byte & 0x10) && !port.internalLoopback())
                 port.discardExternalInput();
-            if (index == bluetoothUart && bluetoothAttached() && reg == 4 &&
+            if (index == bluetoothUart() && bluetoothAttached() && reg == 4 &&
                 (byte & 0x10) && !port.internalLoopback()) {
                 port.discardExternalInput();
                 while (bluetooth.FrameInProgress()) bluetooth.Read();

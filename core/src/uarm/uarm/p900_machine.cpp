@@ -252,6 +252,7 @@ constexpr uint32_t sessionRevision = 2;
 constexpr uint32_t audioSection = stateFourcc("DAC0");
 constexpr uint32_t cameraSection = stateFourcc("CAM0");
 constexpr uint32_t memoryStickSection = stateFourcc("MSC0");
+constexpr uint32_t bluetoothSection = stateFourcc("RBT0");
 constexpr uint32_t linksSection = stateFourcc("LNK0");
 constexpr uint32_t machineSection = stateFourcc("P900");
 constexpr uint64_t sessionLayout = machineSection;
@@ -306,6 +307,12 @@ bool P900Machine::saveState(std::vector<uint8_t>& out, std::string& why, bool ex
     auto camera = file.begin(cameraSection, 1);
     board.archiveCamera(camera);
     file.end();
+    if (ram == RamSize::mib32) {
+        board.bluetoothAddress();
+        auto bluetoothState = file.begin(bluetoothSection, 1);
+        board.archiveBluetooth(bluetoothState);
+        file.end();
+    }
     bool cable = board.connectorAttached(), radio = board.bluetoothAttached();
     if (cable || radio) {
         auto links = file.begin(linksSection, 1);
@@ -377,13 +384,20 @@ std::unique_ptr<P900Machine> P900Machine::reopen(std::vector<uint8_t> nor, std::
         machine->board.archiveCamera(camera);
         a.Require(section->version == 1 && camera.complete(), "Rita camera state");
     }
+    const auto* localController = file.find(bluetoothSection);
+    if (localController) {
+        auto bluetoothState = file.reader(*localController);
+        machine->board.archiveBluetooth(bluetoothState);
+        a.Require(ram == RamSize::mib32 && localController->version == 1 && bluetoothState.complete(),
+                  "Rita Bluetooth state");
+    }
+    bool cable = false, radio = false;
     if (const auto* section = file.find(linksSection)) {
         auto links = file.reader(*section);
-        bool cable = false, radio = false;
         links.DoBool(cable).DoBool(radio);
         a.Require(section->version == 1 && links.complete(), "Rita host links");
-        machine->board.restoreDisconnectedLinks(cable, radio);
     }
+    if (a.ok()) machine->board.restoreDisconnectedLinks(cable, radio, localController != nullptr);
     machine->powerWaiting = file.flags & clockSleepFlag;
     a.Require(!machine->powerWaiting || machine->board.clockSleepRequested(), "P900 power state");
     CpuSession target{machine->processor};
@@ -428,6 +442,7 @@ std::unique_ptr<P900Machine> P900Machine::reset(const std::vector<uint8_t>* fact
     machine->originalNor = originalNor;
     machine->originalDisk = originalDisk;
     machine->board.setBattery(board.batterySetting());
+    if (ram == RamSize::mib32) machine->board.setBluetoothAddress(board.bluetoothAddress());
     machine->setOfflineSim(offlineSimPresent());
     if (moveStick) {
         const bool inserted = board.memoryStickInserted();

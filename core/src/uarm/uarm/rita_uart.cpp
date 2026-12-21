@@ -17,7 +17,7 @@ bool RitaUart::receive(uint8_t value) {
 }
 
 unsigned RitaUart::threshold() const {
-    constexpr unsigned levels[] = {1, 16, 32, 60};
+    const unsigned levels[] = {1, rxLevel1, 32, 60};
     return fifoControl & 1 ? levels[fifoControl >> 6] : 1;
 }
 

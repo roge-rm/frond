@@ -1,5 +1,6 @@
 #include "p900_baseband.h"
 
+#include <algorithm>
 #include <limits>
 
 namespace {
@@ -63,6 +64,17 @@ P900Baseband::Reply P900Baseband::receiveFrameByte(uint8_t value, Protocol proto
     if (offlineSim && service == 0x69 && signal == 0x12fa && payloadBytes == 8 && argument == 0) {
         // The offline card supplies no phonebook state beyond the three zero entries.
         return {{guest, 8, 0, service, 0x81, 0x12, 0, 1}, 13};
+    }
+    if (protocol == Protocol::p910R5b01 && service == 0x3a) {
+        if (signal == 0x4fb4 && payloadBytes == 10) {
+            Reply reply{{guest, 10, 0, service, 0x18, 0x50, 6, 0}, 15};
+            // PortHandler uses display order. HCI carries the same address least significant byte first.
+            std::reverse_copy(bluetoothAddress.begin(), bluetoothAddress.end(), reply.data.begin() + 8);
+            return reply;
+        }
+        // The PCF87852 path requires a descriptor and reads only the second byte.
+        if (signal == 0x4fb5 && payloadBytes == 104)
+            return {{guest, 6, 0, service, 0x19, 0x50, 2, 0, 0, 0, 0}, 11};
     }
     if (service != 0x62) return {};
     // The dial number list has room for 13 entries. Only the default 112 is available without a SIM.

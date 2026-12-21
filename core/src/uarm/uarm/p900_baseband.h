@@ -15,6 +15,7 @@ class P900Baseband {
     enum class Protocol { p900, p800R1c02, p910R5b01 };
     Reply oseByte(uint8_t value, uint64_t clocks, Protocol protocol = Protocol::p900);
     Reply advance(uint64_t clocks);
+    void setBluetoothAddress(const std::array<uint8_t, 6>& address) { bluetoothAddress = address; }
     void setOfflineSim(bool present) { offlineSim = present; }
     bool offlineSimPresent() const { return offlineSim; }
     void setBattery(const BatteryPower& setting) { battery = setting; }
@@ -40,6 +41,7 @@ class P900Baseband {
     std::array<uint8_t, 6> frame{};
     unsigned frameBytes = 0;
     uint8_t firstArgument = 0;
+    std::array<uint8_t, 6> bluetoothAddress{};
     uint64_t startAt = 0;
     bool sawPrefix = false;
     bool linked = false;
