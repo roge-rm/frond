@@ -15,6 +15,7 @@ class P900Baseband {
     enum class Protocol { p900, p800R1c02 };
     Reply oseByte(uint8_t value, uint64_t clocks, Protocol protocol = Protocol::p900);
     Reply advance(uint64_t clocks);
+    void setOfflineSim(bool present) { offlineSim = present; }
     void setBattery(const BatteryPower& setting) { battery = setting; }
     const BatteryPower& batterySetting() const { return battery; }
     uint32_t clocksToEvent(uint64_t clocks) const;
@@ -41,6 +42,7 @@ class P900Baseband {
     uint64_t startAt = 0;
     bool sawPrefix = false;
     bool linked = false;
+    bool offlineSim = false;
 };
 
 #endif
