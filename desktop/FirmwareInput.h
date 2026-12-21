@@ -815,7 +815,7 @@ inline QString validateFiles(Device chosen, const QString& norPicked, const QStr
     }
     if (newton.status != newtonImage::Status::unrelated || deviceTypeIsNewton5(int(chosen)))
         return QString::fromUtf8(newtonImage::Error(newton.status));
-    if (const auto* message = p900Image::StagedImportError(norPath.toStdU16String(), false))
+    if (const auto* message = p900Image::StagedImportError(norPath.toStdU16String(), false, isRita(chosen)))
         return QString::fromUtf8(message);
     const auto magiccap = magiccapRom(nor);
     if (magiccap.status != magiccapImage::Status::unrelated) {

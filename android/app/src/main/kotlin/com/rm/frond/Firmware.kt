@@ -970,7 +970,7 @@ object Firmware {
                 if (error != null) to.delete()
                 return error
             }
-            P900FirmwareNative.rejection(to.path, false)?.let {
+            P900FirmwareNative.rejection(to.path, false, device?.rita == true)?.let {
                 to.delete()
                 return it
             }
@@ -1064,7 +1064,7 @@ object Firmware {
                 return JornadaFirmwareNative.OTHER_720
             return null
         }
-        if (!stored) P900FirmwareNative.rejection(nor.path, false)?.let { return it }
+        if (!stored) P900FirmwareNative.rejection(nor.path, false, device.rita)?.let { return it }
         val magicCap = magicCapDevice(nor)
         if (magicCap != null || device.cohort == "magic-cap-rom") {
             MagicCapFirmwareNative.rejection(nor.path, anyFirmware || unsupported?.allowed == true)?.let { return it }

@@ -6,10 +6,10 @@
 #include "p900_image.h"
 
 extern "C" JNIEXPORT jstring JNICALL Java_com_rm_frond_P900FirmwareNative_rejection(
-    JNIEnv* env, jclass, jstring path, jboolean staged) {
+    JNIEnv* env, jclass, jstring path, jboolean staged, jboolean ritaChosen) {
     const char* name = env->GetStringUTFChars(path, nullptr);
     if (!name) return nullptr;
-    const auto* message = p900Image::StagedImportError(name, staged);
+    const auto* message = p900Image::StagedImportError(name, staged, ritaChosen);
     env->ReleaseStringUTFChars(path, name);
     return message ? env->NewStringUTF(message) : nullptr;
 }

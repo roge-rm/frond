@@ -7,7 +7,11 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
+import java.io.RandomAccessFile
+import java.nio.channels.FileChannel
 import java.nio.file.Files
+import java.nio.file.StandardOpenOption
 
 internal object RitaFirmware {
     const val LIMIT = 32L shl 20
@@ -35,8 +39,25 @@ internal object RitaFirmware {
 
     fun tryLock(target: File) = FileLocks.tryLock(File(target, "active-set.lock"))
 
-    private fun copy(context: Context, uri: Uri, file: File): Boolean = try {
-        val input = context.contentResolver.openInputStream(uri) ?: throw IOException()
+    private fun syncFolder(folder: File) = try {
+        FileChannel.open(folder.toPath(), StandardOpenOption.READ).use { it.force(true) }
+        true
+    } catch (_: IOException) {
+        false
+    }
+
+    private fun prune(target: File, keep: File?): Boolean {
+        val folders = target.listFiles() ?: return false
+        var removed = true
+        for (folder in folders) {
+            if (folder != keep && setName.matches(folder.name) && folder.isDirectory &&
+                !Files.isSymbolicLink(folder.toPath()) && !folder.deleteRecursively()) removed = false
+        }
+        return removed
+    }
+
+    private fun copy(open: () -> InputStream?, file: File): Boolean = try {
+        val input = open() ?: throw IOException()
         input.use {
             file.outputStream().use { output ->
                 val buffer = ByteArray(64 * 1024)
@@ -48,6 +69,7 @@ internal object RitaFirmware {
                     if (size > LIMIT) throw IOException()
                     output.write(buffer, 0, count)
                 }
+                output.fd.sync()
                 size > 0
             }
         }
@@ -61,41 +83,58 @@ internal object RitaFirmware {
     suspend fun import(
         context: Context, device: Device, picks: List<Uri?>, any: Boolean,
         name: (Uri) -> String?, confirm: suspend () -> Boolean,
+    ): String? = import(Firmware.folder(context, device), device, picks, any, name,
+        context.contentResolver::openInputStream, confirm)
+
+    suspend fun <T : Any> import(
+        target: File, device: Device, picks: List<T?>, any: Boolean,
+        name: (T) -> String?, open: (T) -> InputStream?, confirm: suspend () -> Boolean,
     ): String? {
-        val target = Firmware.folder(context, device)
         var pending: File? = null
         try {
+            val previous = withContext(Dispatchers.IO) { active(target) }
             val prepared = withContext(Dispatchers.IO) {
                 target.mkdirs()
-                val directory = File(target, "set-" + java.util.UUID.randomUUID().toString().take(6))
-                if (!directory.mkdir()) return@withContext SAVE_ERROR
+                // A writer cleaning up old sets must leave other imports' copies alone.
+                val directory = Files.createTempDirectory(target.toPath(), ".pending-set-").toFile()
                 pending = directory
                 for ((index, uri) in picks.withIndex()) {
-                    if (uri != null && !copy(context, uri, File(directory, names[index])))
+                    if (uri != null && !copy({ open(uri) }, File(directory, names[index])))
                         return@withContext "Couldn't read ${name(uri) ?: uri}."
                 }
-                P900FirmwareNative.validate(device.id, directory.path, any)
+                val error = P900FirmwareNative.validate(device.id, directory.path, any)
+                val marker = File(directory, "any-firmware")
+                if (error == null && marker.isFile) RandomAccessFile(marker, "rw").use { it.fd.sync() }
+                error
             }
             if (prepared != null) return prepared
-            val previous = withContext(Dispatchers.IO) { active(target) }
             if (previous?.complete == true && !confirm()) return ""
             return withContext(Dispatchers.IO) {
                 val directory = checkNotNull(pending)
                 val held = tryLock(target) ?: return@withContext IN_USE
                 held.use {
                     if (active(target)?.directory != previous?.directory) return@withContext IN_USE
+                    val published = File(target, "set-" + java.util.UUID.randomUUID().toString().take(6))
+                    if (!syncFolder(directory) || published.exists()) return@withContext SAVE_ERROR
                     val selection = File(target, "active-set")
                     val next = Files.createTempFile(target.toPath(), ".active-set-", null).toFile()
+                    var selected = false
                     try {
-                        next.writeText(directory.name)
-                        if (!next.renameTo(selection)) return@withContext SAVE_ERROR
+                        next.outputStream().use {
+                            it.write(published.name.toByteArray(Charsets.US_ASCII))
+                            it.fd.sync()
+                        }
+                        if (!directory.renameTo(published)) return@withContext SAVE_ERROR
                         pending = null
+                        if (!syncFolder(target) || !next.renameTo(selection)) return@withContext SAVE_ERROR
+                        selected = true
                     } finally {
                         next.delete()
+                        if (!selected && pending == null) published.deleteRecursively()
                     }
-                    if (previous != null && !previous.directory.deleteRecursively())
-                        "The new set is active, but the previous set couldn't be removed."
-                    else null
+                    // Keep the old set until the selection rename is durable.
+                    if (syncFolder(target)) prune(target, published)
+                    null
                 }
             }
         } catch (_: IOException) {
@@ -110,10 +149,9 @@ internal object RitaFirmware {
         return try {
             val held = tryLock(target) ?: return IN_USE
             held.use {
-                val previous = active(target)
                 val selection = File(target, "active-set")
-                if ((selection.exists() && !selection.delete()) ||
-                    (previous != null && !previous.directory.deleteRecursively())) error else null
+                if ((selection.exists() && !selection.delete()) || !syncFolder(target) ||
+                    !prune(target, null)) error else null
             }
         } catch (_: IOException) {
             error

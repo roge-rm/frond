@@ -1,5 +1,6 @@
 package com.rm.frond
 
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -38,10 +39,53 @@ class RitaFirmwareTest {
         }
     }
 
+    @Test fun importValidatesReplacesAndChecksTheActiveSetAgain() = runBlocking {
+        val folder = System.getenv("FROND_P900_IMAGES")
+        assumeTrue(folder != null)
+        val source = File(checkNotNull(folder))
+        val picks = listOf("P900_R5A09_CXC162024.pd1", "P900_R5A07_CDA162003_1_img.pd2",
+            "P900_R5A07_CDA162003_1_bin.pd3").map { File(source, it) }
+        val device = checkNotNull(Device.byId("sonyericsson-p900"))
+        val language = picks[1]
+        val drive = picks[2]
+        val choosePhone = "Choose the P-series phone first, then add its core, language pack and C: drive image."
+        assertEquals(choosePhone, P900FirmwareNative.rejection(language.path, false, false))
+        assertEquals(choosePhone, P900FirmwareNative.rejection(drive.path, false, false))
+        suspend fun install(files: List<File> = picks, confirm: suspend () -> Boolean = { error("Unexpected confirmation") }) =
+            RitaFirmware.import(tmp.root, device, files, false, { it.name }, File::inputStream, confirm)
+
+        val invalid = install(listOf(language, language, drive))
+        assertTrue(checkNotNull(invalid).contains("language pack"))
+        assertTrue(tmp.root.listFiles().orEmpty().isEmpty())
+
+        assertNull(install())
+        val first = checkNotNull(RitaFirmware.active(tmp.root))
+        assertTrue(first.complete)
+        val orphan = tmp.newFolder("set-orphan")
+        val other = tmp.newFolder("set-abcdef-extra")
+        assertNull(install { true })
+        assertFalse(first.directory.exists())
+        assertFalse(orphan.exists())
+        assertTrue(other.isDirectory)
+
+        val replacement = checkNotNull(RitaFirmware.active(tmp.root))
+        assertTrue(replacement.complete)
+        val result = install {
+            assertNull(install { true })
+            true
+        }
+        assertEquals(RitaFirmware.IN_USE, result)
+        val active = checkNotNull(RitaFirmware.active(tmp.root))
+        assertTrue(active.complete)
+        assertFalse(replacement.directory.exists())
+        assertEquals(setOf(active.directory, other), tmp.root.listFiles().orEmpty().filter { it.isDirectory }.toSet())
+    }
+
     @Test fun removalHonoursTheWriterLockAndRemovesTheActiveDirectory() {
         val root = tmp.root
         val set = RitaFirmware.Set(tmp.newFolder("set-abcdef"))
         for (image in listOf(set.core, set.language, set.drive)) image.writeText(image.name)
+        val orphan = tmp.newFolder("set-orphan")
         val selection = File(root, "active-set").apply { writeText(set.directory.name) }
         checkNotNull(FileLocks.tryLock(File(root, "active-set.lock"))).use {
             assertEquals("The firmware set is in use. Try again.", RitaFirmware.remove(root))
@@ -50,6 +94,7 @@ class RitaFirmwareTest {
         assertNull(RitaFirmware.remove(root))
         assertFalse(selection.exists())
         assertFalse(set.directory.exists())
+        assertFalse(orphan.exists())
         assertNull(RitaFirmware.active(root))
     }
 }

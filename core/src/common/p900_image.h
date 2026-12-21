@@ -39,7 +39,7 @@ const char* ErrorP800(Status status);
 Status ImportP910(std::string_view core, std::string_view rolf, std::string_view cDrive,
                   Firmware& firmware);
 const char* ErrorP910(Status status);
-const char* StagedImportError(const std::filesystem::path& path, bool staged = true);
+const char* StagedImportError(const std::filesystem::path& path, bool staged = true, bool ritaChosen = true);
 
 }  // namespace p900Image
 

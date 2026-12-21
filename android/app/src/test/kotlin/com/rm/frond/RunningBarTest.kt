@@ -16,9 +16,9 @@ class RunningBarTest {
         assertEquals(hidden.copy(barShown = true), MachineSettings.from(hidden.copy(barShown = true).json()))
     }
 
-    @Test fun powerShowsOnEveryMachine() {
-        for (device in Device.entries) assertTrue(device.id, RunningBar.powerKey(device))
-        for (id in listOf("palm-m515", "treo-300", "sony-clie-t415", "alphasmart-dana", "psion-series7")) assertTrue(id, RunningBar.powerKey(Device.entries.first { it.id == id }))
+    @Test fun powerShowsExceptOnMessagePad2000And2100() {
+        val withoutPower = setOf("newton-mp2000", "newton-mp2100")
+        assertEquals(withoutPower, Device.entries.filterNot(RunningBar::powerKey).map { it.id }.toSet())
         val tx = Device.TX
         assertFalse(RunningBar.powerKey(tx.copy(powerKeyOff = true)))
     }

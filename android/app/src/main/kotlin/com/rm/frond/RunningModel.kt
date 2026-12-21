@@ -2207,7 +2207,7 @@ class RunningModel(
     }
 
     fun readRitaFlip() {
-        if (!device.rita) return
+        if (!device.rita || waitingForGdb) return
         val l = link ?: return
         activity.lifecycleScope.launch {
             val reply = withContext(Dispatchers.IO) { l.request("rita-flip", timeoutSeconds = 5) }

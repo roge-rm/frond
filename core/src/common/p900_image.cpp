@@ -289,7 +289,7 @@ Model DetectCore(const std::filesystem::path& path) {
     return Model::unknown;
 }
 
-const char* StagedImportError(const std::filesystem::path& path, bool staged) {
+const char* StagedImportError(const std::filesystem::path& path, bool staged, bool ritaChosen) {
     std::ifstream file(path, std::ios::binary | std::ios::ate);
     const auto length = static_cast<std::streamoff>(file.tellg());
     if (length < 0) return nullptr;
@@ -309,6 +309,9 @@ const char* StagedImportError(const std::filesystem::path& path, bool staged) {
 
     std::string bytes(size, '\0');
     if (!file.seekg(0).read(bytes.data(), length)) return nullptr;
+    if (!staged && !ritaChosen && (validP910Rolf(bytes) || validP910CDrive(bytes) ||
+        validP800Rolf(bytes) || validP800CDrive(bytes) || validRolf(bytes) || validCDrive(bytes)))
+        return "Choose the P-series phone first, then add its core, language pack and C: drive image.";
     if (!staged && size == p910CoreBytes && read32(bytes, 0) == coreLoad &&
         read32(bytes, 8 + 0x80) == 0x100 && read32(bytes, 8 + 0x8c) == romBase && !validP910Core(bytes))
         return ErrorP910(Status::wrongModel);

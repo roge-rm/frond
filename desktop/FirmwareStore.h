@@ -7,6 +7,13 @@
 #include <QHash>
 #include <QLockFile>
 #include <QSaveFile>
+#include <QRegularExpression>
+#ifdef Q_OS_WIN
+#include <io.h>
+#else
+#include <fcntl.h>
+#include <unistd.h>
+#endif
 #include <QString>
 #include <QTemporaryDir>
 #include "FirmwareInput.h"
@@ -167,11 +174,48 @@ inline QString mdeImageLabel(const QString& root, const QString& id) {
     return deviceEmulator::IsOtherImageId(id.toStdString()) ? mdeOtherImageInfo(root, id).label : QString();
 }
 
+inline bool ritaSetName(const QString& name) {
+    static const QRegularExpression pattern(QStringLiteral("\\Aset-[A-Za-z0-9]{6}\\z"));
+    return pattern.match(name).hasMatch();
+}
+
+inline bool syncRitaFile(QFileDevice& file) {
+    if (!file.flush()) return false;
+#ifdef Q_OS_WIN
+    return ::_commit(file.handle()) == 0;
+#else
+    return ::fsync(file.handle()) == 0;
+#endif
+}
+
+inline bool syncRitaFolder(const QString& path) {
+#ifdef Q_OS_WIN
+    Q_UNUSED(path);
+    return true;
+#else
+    const int fd = ::open(QFile::encodeName(path).constData(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (fd < 0) return false;
+    const bool synced = ::fsync(fd) == 0;
+    ::close(fd);
+    return synced;
+#endif
+}
+
+inline bool pruneRitaSets(const QString& target, const QString& keep = {}) {
+    bool removed = true;
+    const auto folders = QDir(target).entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks);
+    for (const auto& folder : folders) {
+        if (folder.fileName() != keep && ritaSetName(folder.fileName()) &&
+            !QDir(folder.filePath()).removeRecursively()) removed = false;
+    }
+    return removed;
+}
+
 inline QString ritaSetFolder(const QString& root, Device device) {
     QFile selection(folder(root, device) + "/active-set");
     if (!selection.open(QIODevice::ReadOnly)) return {};
     const auto name = QString::fromLatin1(selection.read(32));
-    if (!name.startsWith("set-") || name.size() != 10 || QFileInfo(name).fileName() != name) return {};
+    if (!ritaSetName(name)) return {};
     return folder(root, device) + '/' + name;
 }
 
@@ -229,27 +273,28 @@ inline QString storeRitaSet(const QString& root, Device device, const RitaFirmwa
     if (!QDir().mkpath(target)) return error;
     QLockFile lock(target + "/active-set.lock");
     if (!lock.tryLock()) return QStringLiteral("The firmware set is in use. Try again.");
-    const auto previous = ritaSetFolder(root, device);
     QTemporaryDir set(target + "/set-XXXXXX");
     if (!set.isValid()) return error;
     const QStringList names{"core.bin", "language.bin", "c-drive.bin"};
     for (int i = 0; i < names.size(); ++i) {
         QFile output(set.filePath(names[i]));
         const auto& image = firmware.images[i];
-        if (!output.open(QIODevice::WriteOnly) || output.write(image) != image.size() || !output.flush())
+        if (!output.open(QIODevice::WriteOnly) || output.write(image) != image.size() || !syncRitaFile(output))
             return error;
     }
     if (firmware.unsupported) {
         QFile marker(set.filePath("any-firmware"));
-        if (!marker.open(QIODevice::WriteOnly)) return error;
+        if (!marker.open(QIODevice::WriteOnly) || !syncRitaFile(marker)) return error;
     }
+    if (!syncRitaFolder(set.path()) || !syncRitaFolder(target)) return error;
     QSaveFile selection(target + "/active-set");
     const auto name = QFileInfo(set.path()).fileName().toLatin1();
-    if (!selection.open(QIODevice::WriteOnly) || selection.write(name) != name.size() || !selection.commit())
+    if (!selection.open(QIODevice::WriteOnly) || selection.write(name) != name.size() ||
+        !syncRitaFile(selection) || !selection.commit())
         return error;
     set.setAutoRemove(false);
-    if (!previous.isEmpty() && !QDir(previous).removeRecursively())
-        return QStringLiteral("The new set is active, but the previous set couldn't be removed.");
+    // Keep the old set until the selection rename is durable.
+    if (syncRitaFolder(target)) pruneRitaSets(target, QFileInfo(set.path()).fileName());
     return {};
 }
 
@@ -258,8 +303,7 @@ inline QString removeRitaSet(const QString& root, Device device) {
     QLockFile lock(target + "/active-set.lock");
     if (!lock.tryLock()) return QStringLiteral("The firmware set is in use. Try again.");
     QFile active(target + "/active-set");
-    const auto set = ritaSetFolder(root, device);
-    if ((active.exists() && !active.remove()) || (!set.isEmpty() && !QDir(set).removeRecursively()))
+    if ((active.exists() && !active.remove()) || !syncRitaFolder(target) || !pruneRitaSets(target))
         return QStringLiteral("Couldn't remove the firmware set.");
     return {};
 }
