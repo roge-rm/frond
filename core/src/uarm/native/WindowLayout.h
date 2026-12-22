@@ -6,7 +6,7 @@
 #include <cstdlib>
 #include <string>
 
-#include "../../common/WindowScale.h"
+#include "../../common/ClampedWindowScale.h"
 
 // How a resizable window holds the device. none keeps the fixed window scale in the
 // top left; fit keeps the device's shape at the largest size that fits; whole uses the
