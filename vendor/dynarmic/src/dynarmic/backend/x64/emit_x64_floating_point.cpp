@@ -1099,7 +1099,8 @@ static void EmitFPRound(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst, siz
         mp::lift_value<FP::RoundingMode::ToNearest_TieAwayFromZero>>;
     using exact_list = mp::list<std::true_type, std::false_type>;
 
-    static const auto lut = Common::GenerateLookupTableFromList(
+    // Never freed: compile workers can still be using it while exit runs static destructors.
+    static const auto& lut = *new auto(Common::GenerateLookupTableFromList(
         []<typename I>(I) {
             return std::pair{
                 mp::lower_to_tuple_v<I>,
@@ -1113,7 +1114,7 @@ static void EmitFPRound(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst, siz
                         return FP::FPRoundInt<InputSize>(static_cast<InputSize>(input), fpcr, rounding_mode, exact, fpsr);
                     })};
         },
-        mp::cartesian_product<fsize_list, rounding_list, exact_list>{});
+        mp::cartesian_product<fsize_list, rounding_list, exact_list>{}));
 
     auto args = ctx.reg_alloc.GetArgumentInfo(inst);
     ctx.reg_alloc.HostCall(inst, args[0]);
@@ -1739,7 +1740,8 @@ static void EmitFPToFixed(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst) {
         mp::lift_value<FP::RoundingMode::TowardsZero>,
         mp::lift_value<FP::RoundingMode::ToNearest_TieAwayFromZero>>;
 
-    static const auto lut = Common::GenerateLookupTableFromList(
+    // Never freed: compile workers can still be using it while exit runs static destructors.
+    static const auto& lut = *new auto(Common::GenerateLookupTableFromList(
         []<typename I>(I) {
             return std::pair{
                 mp::lower_to_tuple_v<I>,
@@ -1752,7 +1754,7 @@ static void EmitFPToFixed(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst) {
                         return FP::FPToFixed<FPT>(isize, static_cast<FPT>(input), fbits, unsigned_, fpcr, rounding_mode, fpsr);
                     })};
         },
-        mp::cartesian_product<fbits_list, rounding_list>{});
+        mp::cartesian_product<fbits_list, rounding_list>{}));
 
     ctx.reg_alloc.HostCall(inst, args[0]);
     code.lea(code.ABI_PARAM2, code.ptr[code.r15 + code.GetJitStateInfo().offsetof_fpsr_exc]);

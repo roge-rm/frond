@@ -24,10 +24,12 @@ template<typename V>
 std::optional<std::reference_wrapper<const VFPMatcher<V>>> DecodeVFP(u32 instruction) {
     using Table = std::vector<VFPMatcher<V>>;
 
-    static const struct Tables {
+    struct Tables {
         Table unconditional;
         Table conditional;
-    } tables = [] {
+    };
+    // Never freed: compile workers can still be using it while exit runs static destructors.
+    static const Tables& tables = *new Tables([] {
         Table list = {
 
 #define INST(fn, name, bitstring) DYNARMIC_DECODER_GET_MATCHER(VFPMatcher, fn, name, Decoder::detail::StringToArray<32>(bitstring)),
@@ -44,7 +46,7 @@ std::optional<std::reference_wrapper<const VFPMatcher<V>>> DecodeVFP(u32 instruc
             Table{list.begin(), division},
             Table{division, list.end()},
         };
-    }();
+    }());
 
     const bool is_unconditional = (instruction & 0xF0000000) == 0xF0000000;
     const Table& table = is_unconditional ? tables.unconditional : tables.conditional;

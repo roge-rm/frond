@@ -686,7 +686,8 @@ void EmitX64::EmitFPVectorFromHalf32(EmitContext& ctx, IR::Inst* inst) {
         mp::lift_value<FP::RoundingMode::TowardsZero>,
         mp::lift_value<FP::RoundingMode::ToNearest_TieAwayFromZero>>;
 
-    static const auto lut = Common::GenerateLookupTableFromList(
+    // Never freed: compile workers can still be using it while exit runs static destructors.
+    static const auto& lut = *new auto(Common::GenerateLookupTableFromList(
         []<typename I>(I) {
             return std::pair{
                 mp::lower_to_tuple_v<I>,
@@ -699,7 +700,7 @@ void EmitX64::EmitFPVectorFromHalf32(EmitContext& ctx, IR::Inst* inst) {
                         }
                     })};
         },
-        mp::cartesian_product<rounding_list>{});
+        mp::cartesian_product<rounding_list>{}));
 
     EmitTwoOpFallback<2>(code, ctx, inst, lut.at(std::make_tuple(rounding_mode)));
 }
@@ -1716,7 +1717,8 @@ void EmitFPVectorRoundInt(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst) {
         mp::lift_value<FP::RoundingMode::ToNearest_TieAwayFromZero>>;
     using exact_list = mp::list<std::true_type, std::false_type>;
 
-    static const auto lut = Common::GenerateLookupTableFromList(
+    // Never freed: compile workers can still be using it while exit runs static destructors.
+    static const auto& lut = *new auto(Common::GenerateLookupTableFromList(
         []<typename I>(I) {
             using FPT = mcl::unsigned_integer_of_size<fsize>;  // WORKAROUND: For issue 678 on MSVC
             return std::pair{
@@ -1731,7 +1733,7 @@ void EmitFPVectorRoundInt(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst) {
                         }
                     })};
         },
-        mp::cartesian_product<rounding_list, exact_list>{});
+        mp::cartesian_product<rounding_list, exact_list>{}));
 
     EmitTwoOpFallback<3>(code, ctx, inst, lut.at(std::make_tuple(rounding, exact)));
 }
@@ -1986,7 +1988,8 @@ void EmitX64::EmitFPVectorToHalf32(EmitContext& ctx, IR::Inst* inst) {
         mp::lift_value<FP::RoundingMode::TowardsZero>,
         mp::lift_value<FP::RoundingMode::ToNearest_TieAwayFromZero>>;
 
-    static const auto lut = Common::GenerateLookupTableFromList(
+    // Never freed: compile workers can still be using it while exit runs static destructors.
+    static const auto& lut = *new auto(Common::GenerateLookupTableFromList(
         []<typename I>(I) {
             return std::pair{
                 mp::lower_to_tuple_v<I>,
@@ -2003,7 +2006,7 @@ void EmitX64::EmitFPVectorToHalf32(EmitContext& ctx, IR::Inst* inst) {
                         }
                     })};
         },
-        mp::cartesian_product<rounding_list>{});
+        mp::cartesian_product<rounding_list>{}));
 
     EmitTwoOpFallback<2>(code, ctx, inst, lut.at(std::make_tuple(rounding_mode)));
 }
@@ -2135,7 +2138,8 @@ void EmitFPVectorToFixed(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst) {
         mp::lift_value<FP::RoundingMode::TowardsZero>,
         mp::lift_value<FP::RoundingMode::ToNearest_TieAwayFromZero>>;
 
-    static const auto lut = Common::GenerateLookupTableFromList(
+    // Never freed: compile workers can still be using it while exit runs static destructors.
+    static const auto& lut = *new auto(Common::GenerateLookupTableFromList(
         []<typename I>(I) {
             using FPT = mcl::unsigned_integer_of_size<fsize>;  // WORKAROUND: For issue 678 on MSVC
             return std::pair{
@@ -2150,7 +2154,7 @@ void EmitFPVectorToFixed(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst) {
                         }
                     })};
         },
-        mp::cartesian_product<fbits_list, rounding_list>{});
+        mp::cartesian_product<fbits_list, rounding_list>{}));
 
     EmitTwoOpFallback<3>(code, ctx, inst, lut.at(std::make_tuple(fbits, rounding)));
 }

@@ -450,7 +450,8 @@ void RegAlloc::HostCall(IR::Inst* result_def,
     constexpr std::array<HostLoc, args_count> args_hostloc = {ABI_PARAM1, ABI_PARAM2, ABI_PARAM3, ABI_PARAM4};
     const std::array<std::optional<Argument::copyable_reference>, args_count> args = {arg0, arg1, arg2, arg3};
 
-    static const std::vector<HostLoc> other_caller_save = [args_hostloc]() {
+    // Never freed: compile workers can still be using it while exit runs static destructors.
+    static const std::vector<HostLoc>& other_caller_save = *new std::vector<HostLoc>([args_hostloc]() {
         std::vector<HostLoc> ret(ABI_ALL_CALLER_SAVE.begin(), ABI_ALL_CALLER_SAVE.end());
 
         ret.erase(std::find(ret.begin(), ret.end(), ABI_RETURN));
@@ -459,7 +460,7 @@ void RegAlloc::HostCall(IR::Inst* result_def,
         }
 
         return ret;
-    }();
+    }());
 
     ScratchGpr(ABI_RETURN);
     if (result_def) {

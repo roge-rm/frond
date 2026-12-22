@@ -580,7 +580,8 @@ void EmitIR<IR::Opcode::FPVectorRoundInt16>(oaknut::CodeGenerator& code, EmitCon
         mp::lift_value<FP::RoundingMode::ToNearest_TieAwayFromZero>>;
     using exact_list = mp::list<std::true_type, std::false_type>;
 
-    static const auto lut = Common::GenerateLookupTableFromList(
+    // Never freed: compile workers can still be using it while exit runs static destructors.
+    static const auto& lut = *new auto(Common::GenerateLookupTableFromList(
         []<typename I>(I) {
             using FPT = u16;
             return std::pair{
@@ -595,7 +596,7 @@ void EmitIR<IR::Opcode::FPVectorRoundInt16>(oaknut::CodeGenerator& code, EmitCon
                         }
                     })};
         },
-        mp::cartesian_product<rounding_list, exact_list>{});
+        mp::cartesian_product<rounding_list, exact_list>{}));
 
     EmitTwoOpFallback<3>(code, ctx, inst, lut.at(std::make_tuple(rounding, exact)));
 }

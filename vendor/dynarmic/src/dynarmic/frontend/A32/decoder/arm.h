@@ -62,7 +62,8 @@ ArmDecodeTable<V> GetArmDecodeTable() {
 
 template<typename V>
 std::optional<std::reference_wrapper<const ArmMatcher<V>>> DecodeArm(u32 instruction) {
-    static const auto table = GetArmDecodeTable<V>();
+    // Never freed: compile workers can still be using it while exit runs static destructors.
+    static const auto& table = *new auto(GetArmDecodeTable<V>());
 
     const auto matches_instruction = [instruction](const auto& matcher) { return matcher.Matches(instruction); };
 

@@ -202,8 +202,9 @@ EmittedBlockInfo EmitArm64(oaknut::CodeGenerator& code, IR::Block block, const E
     EmittedBlockInfo ebi;
 
     FpsrManager fpsr_manager{code, conf.state_fpsr_offset};
-    static const std::vector<int> gpr_order{GPR_ORDER};
-    static const std::vector<int> fpr_order{FPR_ORDER};
+    // Never freed: compile workers can still be using it while exit runs static destructors.
+    static const std::vector<int>& gpr_order = *new std::vector<int>{GPR_ORDER};
+    static const std::vector<int>& fpr_order = *new std::vector<int>{FPR_ORDER};
     RegAlloc reg_alloc{code, fpsr_manager, gpr_order, fpr_order};
     EmitContext ctx{block, reg_alloc, conf, ebi, fpsr_manager, fastmem_manager, {}};
 

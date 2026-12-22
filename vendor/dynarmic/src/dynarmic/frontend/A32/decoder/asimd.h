@@ -67,7 +67,8 @@ std::vector<ASIMDMatcher<V>> GetASIMDDecodeTable() {
 
 template<typename V>
 std::optional<std::reference_wrapper<const ASIMDMatcher<V>>> DecodeASIMD(u32 instruction) {
-    static const auto table = GetASIMDDecodeTable<V>();
+    // Never freed: compile workers can still be using it while exit runs static destructors.
+    static const auto& table = *new auto(GetASIMDDecodeTable<V>());
 
     const auto matches_instruction = [instruction](const auto& matcher) { return matcher.Matches(instruction); };
 

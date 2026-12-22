@@ -58,6 +58,8 @@ namespace Dynarmic::Common {
 // newest first, and compiling builds statics lazily, so registering the handler once at the
 // start isn't enough: it is registered again after compiles, counted over the whole process
 // (the first 64, then each power of two), at most about 100 times in all.
+// A static built between two registrations is still destroyed before the stop, so the lookup
+// tables and decoders the compile path builds are never freed.
 class FrondCompileThreadBase {
 public:
     virtual ~FrondCompileThreadBase() = default;
