@@ -29,6 +29,10 @@ CXXFLAGS_COMMON ?= $(CFLAGS_COMMON)
 ifdef CORE_NDEBUG
 CFLAGS_COMMON += -DNDEBUG
 endif
+# make COST_SPLIT=1 builds in the cost split sampler (cost_split.h); in a separate build folder only.
+ifdef COST_SPLIT
+CFLAGS_COMMON += -DFROND_COST_SPLIT
+endif
 
 STD_C ?= -std=c99
 STD_CXX ?= -std=c++17

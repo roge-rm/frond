@@ -3,6 +3,7 @@
 #include "mem.h"
 #include "mem_internal.h"
 #include "mem_open_bus.h"
+#include "cost_split.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -194,6 +195,7 @@ bool memAccess(struct ArmMem *mem, uint32_t addr, void *buf) {
 
     for (i = REGION_BASE; i < NUM_MEM_REGIONS; i++) {
         if (mem->regions[i].pa <= addr && mem->regions[i].ub >= ub) {
+            FROND_COST_CALL(kCostDevice, kCountDevice);
             ret = mem->regions[i].aF(mem->regions[i].uD, addr, size, write, buf);
             break;
         }
@@ -230,6 +232,7 @@ bool memAccess(struct ArmMem *mem, uint32_t addr, uint_fast8_t size, bool write,
 
     for (i = REGION_BASE; i < NUM_MEM_REGIONS; i++) {
         if (mem->regions[i].pa <= addr && mem->regions[i].ub >= ub) {
+            FROND_COST_CALL(kCostDevice, kCountDevice);
             ret = mem->regions[i].aF(mem->regions[i].uD, addr, size, write, buf);
             break;
         }

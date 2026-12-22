@@ -9,6 +9,7 @@
 #include <type_traits>
 #include <utility>
 #include "CPU.h"
+#include "cost_split.h"
 #include "arm920_state.h"
 #include "cpu_diagnostics.h"
 #ifdef FROND_DYNARMIC
