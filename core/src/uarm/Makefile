@@ -33,6 +33,7 @@ SOURCE_CXX =		 					\
 	uarm/h4350_doc_image.cpp \
 	uarm/vz90_doc_image.cpp \
 	uarm/x51v_doc_image.cpp \
+	uarm/mdoc_h1.cpp \
 	uarm/mbx2700g_2d.cpp \
 	uarm/mbx2700g_3d.cpp \
 	uarm/mbx2700g_pvrtc.cpp \
