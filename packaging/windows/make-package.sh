@@ -12,6 +12,10 @@ rm -rf "$DIR"
 mkdir -p "$DIR"
 cp build/out/desktop/frond-desktop.exe "$DIR/frond-desktop.exe"
 cp out/frond.exe out/frond-68k.exe "$DIR/"
+# Each program has to be its own file: one copied over another would still make a package.
+for f in build/out/desktop/frond-desktop.exe out/frond.exe out/frond-68k.exe; do
+    cmp "$f" "$DIR/$(basename "$f")" || { echo "make-package: $(basename "$f") was overwritten"; exit 1; }
+done
 if [ -d build/out/desktop/installer-shims ]; then
     cp -R build/out/desktop/installer-shims "$DIR/"
 fi

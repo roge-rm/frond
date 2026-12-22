@@ -119,6 +119,9 @@ jobs:
           pid=$!
           sleep 5
           kill -0 "$pid" || { echo "desktop exited early"; exit 1; }
+          # Only the desktop has Qt's window library loaded.
+          MSYS2_ARG_CONV_EXCL="*" tasklist /m Qt6Widgets.dll | tee desktop.out
+          grep -qi '^frond-desktop.exe' desktop.out || { echo "that isn't the desktop"; exit 1; }
           kill "$pid"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

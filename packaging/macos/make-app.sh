@@ -10,6 +10,10 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 # A Mac disk usually ignores case, so the desktop can't be called Frond beside the frond core.
 cp build/out/desktop/frond-desktop "$APP/Contents/MacOS/"
 cp out/frond out/frond-68k "$APP/Contents/MacOS/"
+# Each program has to be its own file: one copied over another would still make a package.
+for f in build/out/desktop/frond-desktop out/frond out/frond-68k; do
+    cmp "$f" "$APP/Contents/MacOS/$(basename "$f")" || { echo "make-app: $(basename "$f") was overwritten"; exit 1; }
+done
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -51,6 +55,7 @@ done
 macdeployqt "$APP" -always-overwrite -no-codesign $LIBPATHS
 # The cores' libraries (SDL2, libslirp and what they pull in) go into Frameworks.
 python3 packaging/macos/bundle-libs.py "$APP" "$LIB_PREFIX" "$APP/Contents/MacOS/frond" "$APP/Contents/MacOS/frond-68k"
+[ "$(ls "$APP/Contents/MacOS" | wc -l)" -eq 3 ] || { echo "make-app: MacOS should hold the desktop, frond and frond-68k"; ls -l "$APP/Contents/MacOS"; exit 1; }
 codesign --force --deep --sign - "$APP"
 DMG="out/Frond-$VERSION-$ARCH.dmg"
 rm -f "$DMG"
