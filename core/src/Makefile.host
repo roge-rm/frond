@@ -30,6 +30,9 @@ PLATFORM_LIBS =
 ifeq ($(HOST_OS),windows)
 # rename wraps to a version that replaces an existing file (winshim/stdio.h).
 PLATFORM_LIBS = -lws2_32 -liphlpapi -lbcrypt -Wl,--wrap=rename
+else ifeq ($(HOST_OS),macos)
+# Room for the longer library paths the app bundle uses (packaging/macos/bundle-libs.py).
+PLATFORM_LIBS = -Wl,-headerpad_max_install_names
 endif
 
 # libcurl for the desktop's page fetcher (common/web/CurlFetcher). macOS's own has no pkg-config file.
