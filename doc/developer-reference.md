@@ -864,6 +864,7 @@ Read from standard input, one per line, unless `--desktop-socket` is used. Paths
 | `launch NAME` | Launch an app by its database name. |
 | `hidden [on\|off]` | Test only: set or show the state SDL's background event sets on Android, in which the guest stands still unless a host call is waiting. |
 | `cycles` | Test only: `cycles: N`, the guest's system cycle count. |
+| `guest-seconds` | Test only: `guest-seconds: S`, the guest time the core has run since it started. |
 | `install FILE` | Install a PRC or PDB. |
 | `db-list` | List the RAM databases. |
 | `db-export FILE`, `db-export-all FILE` | Export the RAM databases, or all of them, to a ZIP. |
