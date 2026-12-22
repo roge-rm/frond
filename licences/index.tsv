@@ -12,11 +12,11 @@ zycore-LICENSE	zycore	MIT	da
 zydis-LICENSE	Zydis	MIT	da
 ymfm-LICENSE	ymfm (Yamaha FM sound cores, OPL3 for the Zodiac YMF768)	BSD-3-Clause	da
 SDL2-LICENSE	SDL2	zlib	a
-SDL2_image-LICENSE,sdl2_image-stb-miniz-LICENSE	SDL2_image, with stb_image and miniz	zlib, MIT or public domain	a
-libslirp-COPYRIGHT	libslirp	BSD-3-Clause	a
-glib-COPYING	GLib	LGPL-2.1-or-later	a
+SDL2_image-LICENSE,sdl2_image-stb-miniz-LICENSE	SDL2_image, with stb_image and miniz	zlib, MIT or public domain	amw	sdl2_image
+libslirp-COPYRIGHT	libslirp	BSD-3-Clause	amw	slirp
+glib-COPYING	GLib	LGPL-2.1-or-later	amw	glib,gio,gmodule,gobject,gthread
 pcre2-LICENCE	PCRE2	BSD-3-Clause	a
-libiconv-COPYING.LIB	libiconv	LGPL-2.1-or-later	a
+libiconv-COPYING.LIB	libiconv	LGPL-2.1-or-later	amw	iconv
 libintl-COPYING	proxy-libintl	LGPL-2.0-or-later	a
 bluez-COPYING,bluez-COPYING.LIB,bluez-ecc-BSD-2-Clause	BlueZ (virtual Bluetooth controller)	GPL-2.0-or-later, LGPL-2.1-or-later, BSD-2-Clause	da
 Apache-2.0	AndroidX, Jetpack Compose, Compose Multiplatform, Material icons, Kotlin and kotlinx.coroutines	Apache-2.0	a
@@ -36,3 +36,56 @@ ffmpeg-COPYING.LGPLv3	FFmpeg (Maemo media decoding)	LGPL-3.0-or-later	da
 faad2-COPYING	FAAD2 (Maemo AAC decoding)	GPL-2.0-or-later	da
 libilbc-COPYING,libilbc-PATENTS,Apache-2.0	libilbc, with Abseil (Maemo iLBC recording)	BSD-3-Clause, Apache-2.0	da
 shine-COPYING	Shine (Acer s11 MP3 recording)	GNU Library General Public License v2	da
+sdl2_image-nanosvg-qoi-LICENSE	NanoSVG and QOI (in SDL2_image)	zlib, MIT	mw
+sdl2-compat-LICENSE	SDL2 (sdl2-compat)	zlib	mw	sdl2
+SDL3-LICENSE	SDL3	zlib	mw	sdl3
+LGPL-3.0,GPL-3.0,Qt-third-party-LICENSES	Qt 6, with the third-party code in it	LGPL-3.0-only (or GPL-2.0-only or GPL-3.0-only), others listed in the text	mw	qtconcurrent,qtcore,qtdbus,qtgui,qtnetwork,qtopengl,qtprintsupport,qtqml,qtqmlmeta,qtqmlmodels,qtqmlworkerscript,qtquick,qtsvg,qtwidgets,qapplenetworkinformation,qcertonlybackend,qcocoa,qgif,qglib,qicns,qico,qjpeg,qmacheif,qmacjp2,qmacstyle,qmodernwindowsstyle,qnetworklistmanager,qopensslbackend,qschannelbackend,qsecuretransportbackend,qsvg,qsvgicon,qtga,qtiff,qtuiotouchplugin,qwbmp,qwebp,qwindows
+openssl-LICENSE	OpenSSL	Apache-2.0	mw	crypto,ssl
+icu-LICENSE	ICU	ICU (Unicode-3.0), others listed in the text	mw	icudata,icui18n,icuuc,icudt*,icuin*,icuuc*
+pcre2-LICENCE.md	PCRE2	BSD-3-Clause, BSD-2-Clause	mw	pcre2
+libiconv-COPYING.LIB	GNU gettext (libintl)	LGPL-2.1-or-later	mw	intl
+GPL-3.0	GNU Readline	GPL-3.0-or-later	mw	readline*
+brotli-LICENSE	Brotli	MIT	mw	brotlicommon,brotlidec,brotlienc
+double-conversion-LICENSE	double-conversion	BSD-3-Clause	mw	double-conversion
+freetype-FTL	FreeType	FTL (or GPL-2.0-only)	mw	freetype
+harfbuzz-COPYING	HarfBuzz	MIT	mw	harfbuzz
+graphite2-COPYING,graphite2-LICENSE	Graphite2	LGPL-2.1-or-later (or MPL-2.0, GPL-2.0-or-later or MIT)	mw	graphite2
+libpng-LICENSE	libpng	libpng-2.0	mw	png16
+libjpeg-turbo-LICENSE,libjpeg-turbo-README.ijg	libjpeg-turbo (based in part on the work of the Independent JPEG Group)	IJG, BSD-3-Clause	mw	jpeg
+libtiff-LICENSE	libtiff	libtiff	mw	tiff
+libwebp-COPYING	libwebp	BSD-3-Clause	mw	webp,webpdemux,webpmux,sharpyuv
+libavif-LICENSE	libavif	BSD-2-Clause, others listed in the text	mw	avif
+aom-LICENSE,aom-PATENTS	libaom	BSD-2-Clause	mw	aom
+dav1d-COPYING,aom-PATENTS	dav1d	BSD-2-Clause	mw	dav1d
+libjxl-LICENSE,libjxl-PATENTS	libjxl	BSD-3-Clause	mw	jxl,jxl_cms
+highway-LICENSE	Highway	Apache-2.0 or BSD-3-Clause	mw	hwy
+lcms2-LICENSE	Little CMS	MIT	mw	lcms2
+libb2-LICENSE	libb2	CC0-1.0	mw	b2
+md4c-LICENSE	MD4C	MIT	mw	md4c
+xz-COPYING.0BSD	liblzma (XZ Utils)	0BSD	mw	lzma
+zstd-LICENSE	Zstandard	BSD-3-Clause	mw	zstd
+zlib-LICENSE	zlib	zlib	mw	z,zlib1
+libdeflate-COPYING	libdeflate	MIT	mw	deflate
+libffi-LICENSE	libffi	MIT	mw	ffi
+lerc-LICENSE	LERC	Apache-2.0	mw	lerc
+dbus-COPYING,dbus-AFL-2.1,GPL-2.0	D-Bus	AFL-2.1 or GPL-2.0-or-later	m	dbus
+libvmaf-LICENSE	libvmaf	BSD-2-Clause-Patent	m	vmaf
+libcxx-LICENSE	libc++	Apache-2.0 WITH LLVM-exception	m	c++
+ncurses-COPYING	ncurses	X11	m	ncurses,tinfo
+gcc-COPYING.RUNTIME,GPL-3.0	GCC runtime libraries (libgcc, libstdc++)	GPL-3.0-or-later WITH GCC-exception-3.1	w	gcc_s_seh,stdc++
+winpthreads-COPYING	winpthreads	MIT, BSD-3-Clause	w	winpthread
+mingw-w64-COPYING.MinGW-w64-runtime	MinGW-w64 runtime (in the programs)	ZPL-2.1, others listed in the text	w
+svt-av1-LICENSE,aom-PATENTS	SVT-AV1	BSD-3-Clause-Clear	w	svtav1enc
+rav1e-LICENSE,aom-PATENTS,rav1e-crates-LICENSES	rav1e, with the Rust crates in it	BSD-2-Clause, others listed in the text	w	rav1e
+libyuv-LICENSE	libyuv	BSD-3-Clause	w	yuv
+bzip2-LICENSE	bzip2	bzip2-1.0.6	w	bz2
+jbigkit-NOTICE,GPL-2.0	JBIG-KIT	GPL-2.0-or-later	w	jbig
+termcap-NOTICE,GPL-2.0	GNU termcap	GPL-2.0-or-later	w	termcap
+curl-COPYING	curl	curl	w	curl
+libssh2-COPYING	libssh2	BSD-3-Clause	w	ssh2
+nghttp2-COPYING	nghttp2	MIT	w	nghttp2
+nghttp3-COPYING	nghttp3	MIT	w	nghttp3
+ngtcp2-COPYING	ngtcp2	MIT	w	ngtcp2,ngtcp2_crypto_ossl
+libpsl-COPYING,MPL-2.0	libpsl, with the Public Suffix List	MIT, MPL-2.0	w	psl
+LGPL-3.0,GPL-3.0,libidn2-COPYING.unicode	Libidn2	LGPL-3.0-or-later (or GPL-2.0-or-later), Unicode	w	idn2
+LGPL-3.0,GPL-3.0	GNU libunistring	LGPL-3.0-or-later (or GPL-2.0-or-later)	w	unistring

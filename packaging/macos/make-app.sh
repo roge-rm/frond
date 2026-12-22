@@ -58,11 +58,14 @@ rm -rf "$APP/Contents/PlugIns/platforminputcontexts" "$APP/Contents/PlugIns/imag
 python3 packaging/macos/bundle-libs.py "$APP" "$LIB_PREFIX" "$APP/Contents/MacOS/frond" "$APP/Contents/MacOS/frond-68k"
 [ "$(ls "$APP/Contents/MacOS" | wc -l)" -eq 3 ] || { echo "make-app: MacOS should hold the desktop, frond and frond-68k"; ls -l "$APP/Contents/MacOS"; exit 1; }
 python3 packaging/macos/minimum-macos.py "$APP"
+cp LICENSE "$APP/Contents/Resources/"
+cp -R licences "$APP/Contents/Resources/licences"
+python3 packaging/check-licences.py mac "$APP" "$APP/Contents/Resources/licences"
 codesign --force --deep --sign - "$APP"
 DMG="out/Frond-$VERSION-$ARCH.dmg"
 rm -f "$DMG"
 STAGE=$(mktemp -d)
-cp -R "$APP" "$STAGE/"
+cp -R "$APP" LICENSE licences "$STAGE/"
 ln -s /Applications "$STAGE/Applications"
 hdiutil create -volname "Frond $VERSION" -srcfolder "$STAGE" -ov -format UDZO "$DMG"
 echo "$DMG"

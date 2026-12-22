@@ -20,12 +20,13 @@ if [ -d build/out/desktop/installer-shims ]; then
     cp -R build/out/desktop/installer-shims "$DIR/"
 fi
 strip "$DIR/frond.exe" "$DIR/frond-68k.exe" "$DIR/frond-desktop.exe" || true
-cp LICENSE README.md "$DIR/" 2>/dev/null || true
-[ -d licences ] && cp -R licences "$DIR/licences"
+cp LICENSE README.md "$DIR/"
+cp -R licences "$DIR/licences"
 # Qt's DLLs and plugins.
 windeployqt6 --no-translations "$DIR/frond-desktop.exe"
 # The libraries the cores and the desktop pull in from UCRT64 (SDL2, libslirp, zlib, the C++ runtime...).
 python3 packaging/windows/bundle-dlls.py "$DIR"
+python3 packaging/check-licences.py windows "$DIR" "$DIR/licences"
 ZIP="out/Frond-$VERSION-windows-x64.zip"
 rm -f "$ZIP"
 python3 - "$DIR" "$ZIP" <<'PY'
