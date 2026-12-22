@@ -6,6 +6,8 @@
 #include <cstdlib>
 #include <string>
 
+#include "../../common/ClampedWindowScale.h"
+
 // How a resizable window holds the device. none keeps the fixed window scale in the
 // top left; fit keeps the device's shape at the largest size that fits; whole uses the
 // largest whole multiple that fits; fill stretches the device to the whole window; fixed draws it at
@@ -61,8 +63,11 @@ inline WindowLayout fitWindowLayout(WindowFit fit, int deviceWidth, int deviceHe
         windowHeight <= 0) {
         layout.width = deviceWidth;
         layout.height = deviceHeight;
+        clampedWindowScale() = 0;
         return layout;
     }
+    // Stored once at the end, as another thread reads it.
+    float clamped = 0;
     const float scaleX = float(windowWidth) / deviceWidth, scaleY = float(windowHeight) / deviceHeight;
     if (fit == WindowFit::fill) {
         layout.scaleX = scaleX;
@@ -71,9 +76,13 @@ inline WindowLayout fitWindowLayout(WindowFit fit, int deviceWidth, int deviceHe
         float scale = std::min(scaleX, scaleY);
         // A window smaller than the device falls back to fitting; a fixed scale too big for the window is clamped to fit.
         if (fit == WindowFit::whole && scale >= 1) scale = std::floor(scale);
-        if (fit == WindowFit::fixed) scale = std::min(scale, fixedWindowScale());
+        if (fit == WindowFit::fixed) {
+            if (scale < fixedWindowScale()) clamped = scale;
+            else scale = fixedWindowScale();
+        }
         layout.scaleX = layout.scaleY = scale;
     }
+    clampedWindowScale() = clamped;
     layout.width = std::min(windowWidth, int(std::lround(deviceWidth * layout.scaleX)));
     layout.height = std::min(windowHeight, int(std::lround(deviceHeight * layout.scaleY)));
     layout.x = (windowWidth - layout.width) / 2;

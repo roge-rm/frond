@@ -285,7 +285,9 @@ open class FrondActivity : SDLActivity() {
         requestedOrientation = orientationRequest()
         midiOutId = midiOutDevice()
         File(filesDir, START_ERROR).delete()
+        shownWindowScale.value = 0f
         link = ControlLink(File(filesDir, controlSocket)) { name, state ->
+            if (name == "window-scale") shownWindowScale.value = state.toFloatOrNull() ?: 0f
             if (name == "close") leave()
             if (name == "palm-net-fetch") palmNetRequests.launch {
                 PalmNetWeb.fetch(state, cacheDir, link)

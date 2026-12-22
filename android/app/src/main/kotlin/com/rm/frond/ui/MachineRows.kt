@@ -77,7 +77,7 @@ fun MachineSwitchRow(
 @Composable
 fun <T> MachineChoiceRow(
     label: String, value: T, options: List<T>, name: (T) -> String, listStyle: Boolean,
-    describe: (T) -> String? = { null }, onChange: (T) -> Unit,
+    describe: (T) -> String? = { null }, note: String? = null, onChange: (T) -> Unit,
 ) {
     if (!listStyle) {
         Choice(label, value, options, name, describe = describe, onChange = onChange)
@@ -87,7 +87,7 @@ fun <T> MachineChoiceRow(
     Column(Modifier.fillMaxWidth()) {
         ListItem(
             headlineContent = { Text(label) },
-            supportingContent = { Text(name(value)) },
+            supportingContent = { Text(if (note == null) name(value) else "${name(value)}\n$note") },
             modifier = Modifier.clickableRow { open = true },
         )
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
@@ -129,7 +129,9 @@ internal fun PendingAudioRows(device: Device) {
 
 // Display settings shared by the running sheet and the machine editor.
 @Composable
-fun MachineDisplayRows(device: Device, settings: MachineSettings, listStyle: Boolean, onChange: (MachineSettings) -> Unit) {
+fun MachineDisplayRows(
+    device: Device, settings: MachineSettings, listStyle: Boolean, sizeNote: String? = null, onChange: (MachineSettings) -> Unit,
+) {
     if (device.id == MachineSettings.PSION_REVO_PLUS) {
         MachineChoiceRow("Model", settings.psionModel, PsionModel.entries, { it.label }, listStyle) { onChange(settings.copy(psionModel = it)) }
     }
@@ -144,7 +146,7 @@ fun MachineDisplayRows(device: Device, settings: MachineSettings, listStyle: Boo
             onChange(settings.copy(danaView = settings.danaView.copy(pointer = it)))
         }
     } else {
-        MachineChoiceRow("Size", settings.size, ScreenSize.entries, { it.label }, listStyle) { onChange(settings.copy(size = it)) }
+        MachineChoiceRow("Size", settings.size, ScreenSize.entries, { it.label }, listStyle, note = sizeNote) { onChange(settings.copy(size = it)) }
     }
     MachineSwitchRow("Smooth pixels", settings.smoothing, listStyle) { onChange(settings.copy(smoothing = it)) }
     if (!device.runs68k) MachineSwitchRow("Show CPU speed", settings.showMips, listStyle) { onChange(settings.copy(showMips = it)) }
