@@ -393,7 +393,7 @@ Complete the phone's first-run setup and choose **Flight mode** from its Power m
 
 Use **Open flip** or **Close flip** in Frond to change the visible screen and keypad. On the P910i you can use the thumb keyboard with the flip open. Create a Memory Stick in the card panel and use the phone's apps to copy files between C: and external storage.
 
-For PC Link files, choose **Phone on** and set **Control panel → Connections → Cable** to **PC connect**. Assign the machine a profile in **Sync settings**, then open **Sync Manager → Files → Browse phone** for that profile. Open C: for phone memory, D: for an inserted Memory Stick or Z: for ROM. Use **Send file**, **Save file**, **New folder** and **Delete**. Close the browser to disconnect the cable.
+For PC Link files, choose **Phone on** and set **Control panel → Connections → Cable** to **PC connect**. Assign the machine a profile in **Sync settings**, then open **Sync Manager → Files → Browse phone** for that profile. Open C: for phone memory, D: for an inserted Memory Stick or Z: for ROM. Use **Send file**, **Save file**, **New folder** and **Delete**. If a name is already in use, choose **Replace**, **Keep both** or **Cancel**. Closing Files disconnects a cable that Files attached.
 
 For infrared, select an infrared connection in Frond for each phone. Choose **Phone on** from the Power menu, then set **Control panel → Connections → Infrared** to **On**. On the sending phone, open a contact and choose **Contacts → Send as → Infrared**. Bluetooth is greyed out on the P800 and P900.
 

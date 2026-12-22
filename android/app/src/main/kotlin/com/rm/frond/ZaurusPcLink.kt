@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -41,6 +42,9 @@ internal class ZaurusPcLink(
     var error by mutableStateOf<String?>(null)
         private set
     private var download by mutableStateOf<Download?>(null)
+    var uploadClash by mutableStateOf<String?>(null)
+        private set
+    private var clashAnswer: CompletableDeferred<CardFiles.Clash>? = null
     val saveName get() = download?.takeUnless { it.picking }?.name
     val idle get() = operation == null && download == null && !closing
     private var removable by mutableStateOf(false)
@@ -66,6 +70,7 @@ internal class ZaurusPcLink(
 
     private var task: Job? = null
     private var attached = false
+    private var ownsCable = false
     private var pausedSound: String? = null
     private var saving = false
     var closing by mutableStateOf(false)
@@ -93,17 +98,56 @@ internal class ZaurusPcLink(
                 input.use { source -> file.outputStream().use { copy(source, it) } }
             }
             connect()
-            transfer("send", name, file)
+            val sentName = if (phone) upload(name, file) ?: return@withCacheFile else {
+                zaurusTransfer("send", name, file)
+                name
+            }
+            notify("$sentName sent")
+            list(folder)
         }
-        notify("$name sent")
-        list(folder)
+    }
+
+    fun answerUpload(clash: CardFiles.Clash) {
+        clashAnswer?.complete(clash)
+    }
+
+    private suspend fun upload(name: String, file: File): String? {
+        var target = name
+        val taken = entries.orEmpty().map { it.name }.toMutableList()
+        while (true) {
+            val argument = phoneTransferArgument(target, file)
+            val reply = requestPhoneJob("put", argument)
+            if (reply.ok) return target
+            if (reply.code != "exists") throw IOException(reply.message)
+            val answer = CompletableDeferred<CardFiles.Clash>()
+            clashAnswer = answer
+            uploadClash = target
+            val clash = try { answer.await() } finally {
+                uploadClash = null
+                clashAnswer = null
+            }
+            when (clash) {
+                CardFiles.Clash.REPLACE -> {
+                    phoneJob("put-replace", argument)
+                    return target
+                }
+                CardFiles.Clash.KEEP_BOTH -> {
+                    taken.add(target)
+                    target = CardFiles.keepBothName(name) { candidate ->
+                        taken.any { it.equals(candidate, ignoreCase = true) }
+                    }
+                }
+                CardFiles.Clash.SKIP, CardFiles.Clash.CANCEL -> return null
+            }
+        }
     }
 
     fun receive(name: String) = work("Receiving file") {
         val file = cacheFile()
         try {
             connect()
-            transfer("receive", name, file)
+            if (phone) phoneJob("get", phoneTransferArgument(name, file))
+            else zaurusTransfer("receive", name, file)
             download = Download(file, name)
         } finally {
             // The picker owns the staged file after a successful transfer.
@@ -202,14 +246,21 @@ internal class ZaurusPcLink(
         // Recheck the cable after a guest reset. The reply can race with cancellation.
         try {
             if (!attached && pauseAudio) holdSound()
-            attached = true
-            val reply = withContext(Dispatchers.IO) {
-                if (phone) link.request("pc-link-mode", "cable", timeoutSeconds = 10)
-                else link.request("zaurus-pc-link-open", timeoutSeconds = 10)
+            val reply = if (phone) withContext(NonCancellable + Dispatchers.IO) {
+                link.request("pc-link-mode", "cable-if-off", timeoutSeconds = 10).also {
+                    if (it.ok) {
+                        attached = true
+                        ownsCable = ownsCable || it.code == "attached"
+                    }
+                }
+            } else withContext(Dispatchers.IO) {
+                attached = true
+                link.request("zaurus-pc-link-open", timeoutSeconds = 10)
             }
+            currentCoroutineContext().ensureActive()
             if (!reply.ok) {
                 // A refused connection leaves other uses of the USB port alone.
-                attached = reply.code == "timeout"
+                if (!phone) attached = reply.code == "timeout"
                 throw IOException(reply.message)
             }
             removable = reply.message == "removable"
@@ -220,6 +271,7 @@ internal class ZaurusPcLink(
                     delay(250)
                     val state = withContext(Dispatchers.IO) { link.request("pc-link-state", timeoutSeconds = 5) }
                     if (!state.ok) throw IOException(state.message)
+                    if (state.message == "off") ownsCable = false
                     if (state.message == "connected") break
                     if (System.nanoTime() >= deadline || state.message == "off")
                         throw IOException("Connect the phone in PC connect mode.")
@@ -245,16 +297,15 @@ internal class ZaurusPcLink(
         val sound = pausedSound
         if (!attached && sound == null) return
         withContext(NonCancellable + Dispatchers.IO) {
-            if (attached) {
-                if (phone) link.request("pc-link-mode", "off", timeoutSeconds = 20)
-                else link.request("zaurus-pc-link-close", timeoutSeconds = 10)
-            }
+            if (ownsCable) link.request("pc-link-mode", "off", timeoutSeconds = 20)
+            if (attached && !phone) link.request("zaurus-pc-link-close", timeoutSeconds = 10)
             if (sound != null) {
                 link.request("audio-on", timeoutSeconds = 5)
                 if (sound == "muted" || !soundEnabled()) link.request("sound-mode", "off", timeoutSeconds = 5)
             }
         }
         attached = false
+        ownsCable = false
         pausedSound = null
     }
 
@@ -278,22 +329,24 @@ internal class ZaurusPcLink(
             .sortedWith(compareByDescending<Entry> { it.directory }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.name })
     }
 
-    private suspend fun transfer(direction: String, name: String, file: File) {
+    private suspend fun zaurusTransfer(direction: String, name: String, file: File) {
         val remote = if (folder.isEmpty()) name else "$folder/$name"
-        if (phone) {
-            val argument = ControlLink.encode(remote) + "\n" + ControlLink.encode(file.absolutePath)
-            phoneJob(if (direction == "send") "put" else "get", argument)
-        } else {
-            val argument = JSONObject().put("remote", remote).put("local", file.absolutePath)
-            runJob(direction, argument.toString())
+        val argument = JSONObject().put("remote", remote).put("local", file.absolutePath)
+        runJob(direction, argument.toString())
+    }
+
+    private fun phoneTransferArgument(name: String, file: File) =
+        ControlLink.encode("$folder/$name") + "\n" + ControlLink.encode(file.absolutePath)
+
+    private suspend fun requestPhoneJob(command: String, argument: String): ControlLink.Reply {
+        val job = currentCoroutineContext()[Job]
+        return withContext(Dispatchers.IO) {
+            link.request("pc-files-$command", argument, cancelRequested = { job?.isCancelled == true })
         }
     }
 
     private suspend fun phoneJob(command: String, argument: String): String {
-        val job = currentCoroutineContext()[Job]
-        val reply = withContext(Dispatchers.IO) {
-            link.request("pc-files-$command", argument, cancelRequested = { job?.isCancelled == true })
-        }
+        val reply = requestPhoneJob(command, argument)
         if (!reply.ok) throw IOException(reply.message)
         return reply.message
     }

@@ -533,7 +533,8 @@ class DesktopControl {
         auto* network = rita->PcLink();
         if (!network) return {false, "pc-link", "Connect the phone in PC connect mode."};
         const bool download = command == "pc-files-get";
-        const bool upload = command == "pc-files-put";
+        const bool replace = command == "pc-files-put-replace";
+        const bool upload = command == "pc-files-put" || replace;
         const bool list = command == "pc-files-list";
         const bool mkdir = command == "pc-files-mkdir";
         const bool remove = command == "pc-files-delete";
@@ -564,6 +565,13 @@ class DesktopControl {
             start = slash + 1;
         }
         std::replace(path.begin(), path.end(), '/', '\\');
+        const auto stagingFolder = [](char drive) { return std::string(1, drive) + ":\\System\\Temp"; };
+        if (upload) {
+            const auto leaf = path.find_last_of('\\');
+            if (frondStorage::fat::sameName(path.substr(0, leaf), stagingFolder(path[0])) &&
+                frondNet::mRouterFiles::IsUploadStageName(path.substr(leaf + 1)))
+                return {false, "argument", "This phone filename is reserved for temporary uploads."};
+        }
         const GuestFiles::Cancel cancel = [this, job] { return cancelFiles(job); };
         GuestFiles::CheckCancel(cancel);
         std::ifstream input;
@@ -577,20 +585,25 @@ class DesktopControl {
             rita->Run(rita->CoreHz() / 200, 0);
         });
         frondNet::mRouterFiles::Client phone(transport);
-        auto* pendingUpload = path.empty() ? nullptr : &rita->PendingPcUpload(path[0]);
-        if (pendingUpload && !pendingUpload->empty()) {
+        const auto cleanup = [&](char drive) {
+            auto& checked = rita->PcUploadsChecked(drive);
+            if (checked) return;
             try {
-                phone.RemoveUpload(*pendingUpload);
-                pendingUpload->clear();
+                phone.RemoveStaleUploads(stagingFolder(drive));
+                checked = true;
             } catch (const frondNet::mRouterFiles::GuestError&) {
                 if (upload) throw;
             }
+        };
+        if (!path.empty() && (upload || path[0] == 'C' || path[0] == 'D')) {
+            cleanup(path[0]);
         }
         if (list) {
             const auto entries = path.empty() ? phone.Drives() : phone.List(path);
             std::string result;
             for (const auto& entry : entries) {
                 if (path.empty() && entry.name == "D:" && !msCtrlrInserted(rita->GetMemoryStick())) continue;
+                if (path.empty() && (entry.name == "C:" || entry.name == "D:")) cleanup(entry.name[0]);
                 result += std::string(entry.folder ? "d\t" : "f\t") + std::to_string(entry.size) +
                           '\t' + encode(entry.name) + '\n';
                 if (result.size() > 500000)
@@ -616,25 +629,31 @@ class DesktopControl {
             return {true, "exported", "Phone file exported."};
         }
         if (upload) {
-            const auto stagingFolder = path.substr(0, 3) + "System\\Temp";
-            try { phone.Mkdir(stagingFolder); }
+            const auto temporaryFolder = stagingFolder(path[0]);
+            try { phone.Mkdir(temporaryFolder); }
             catch (const frondNet::mRouterFiles::GuestError& error) {
-                if (error.code != -11) throw;
+                if (error.code != frondNet::mRouterFiles::alreadyExists) throw;
             }
-            *pendingUpload = stagingFolder + "\\Frond-" + std::to_string(timestampUsec()) + ".part";
+            const auto temporary = temporaryFolder + "\\Frond-" + std::to_string(timestampUsec()) + ".part";
+            auto& checked = rita->PcUploadsChecked(path[0]);
+            checked = false;
             try {
-                phone.Upload(path, *pendingUpload, [&](uint8_t* bytes, size_t count) {
+                phone.Upload(path, temporary, [&](uint8_t* bytes, size_t count) {
                     GuestFiles::CheckCancel(cancel);
                     input.read(reinterpret_cast<char*>(bytes), count);
                     if (input.bad() || (input.fail() && !input.eof()))
                         throw std::runtime_error("Could not read the host file.");
                     if (input.gcount()) progress();
                     return size_t(input.gcount());
-                });
-                pendingUpload->clear();
+                }, replace);
+                checked = true;
             } catch (const frondNet::mRouterFiles::GuestError& error) {
-                if (error.code == -11 && error.operation == frondNet::mRouterFiles::createFile)
-                    pendingUpload->clear();
+                if (error.code == frondNet::mRouterFiles::alreadyExists &&
+                    error.operation == frondNet::mRouterFiles::renameFile) {
+                    phone.RemoveUpload(temporary);
+                    checked = true;
+                    return {false, "exists", error.what()};
+                }
                 throw;
             }
         } else if (mkdir) {
@@ -1884,10 +1903,12 @@ class DesktopControl {
             auto* rita = dynamic_cast<RitaSoc*>(ctx.soc);
             if (!rita) return {false, "unsupported", "This device has no mRouter PC link."};
             if (command == "pc-link-mode") {
-                if (path != "off" && path != "cable")
-                    return {false, "argument", "Choose off or cable."};
+                if (path != "off" && path != "cable" && path != "cable-if-off")
+                    return {false, "argument", "Choose off, cable or cable-if-off."};
+                const bool attach = path == "cable-if-off" && !rita->PcLink();
                 std::string why;
-                if (!rita->SetPcLink(path == "cable", why)) return {false, "pc-link", why};
+                if (!rita->SetPcLink(path != "off", why)) return {false, "pc-link", why};
+                if (attach) return {true, "attached", rita->PcLinkState()};
             }
             return {true, "pc-link", rita->PcLinkState()};
         }

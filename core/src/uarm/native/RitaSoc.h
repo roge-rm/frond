@@ -136,6 +136,7 @@ class RitaSoc final : public SoC, private HostInfraredPort, private MemoryStickS
             return false;
         }
         pcLink = std::move(network);
+        pcUploadsChecked.fill(false);
         return true;
     }
     const char* PcLinkState() const {
@@ -143,7 +144,7 @@ class RitaSoc final : public SoC, private HostInfraredPort, private MemoryStickS
         return pcLink->MRouterRegistered() ? "connected" : "waiting";
     }
     frondNet::SlirpIp* PcLink() { return pcLink.get(); }
-    std::string& PendingPcUpload(char drive) { return pendingPcUploads[drive - 'A']; }
+    bool& PcUploadsChecked(char drive) { return pcUploadsChecked[drive - 'A']; }
 
     RitaBoard::Flip Flip() const { return machine->hardware().flipState(); }
     void SetFlip(RitaBoard::Flip flip) {
@@ -238,6 +239,7 @@ class RitaSoc final : public SoC, private HostInfraredPort, private MemoryStickS
         SoC::Reset();
         if (machine) next->hardware().moveBluetoothFrom(machine->hardware());
         machine = std::move(next);
+        pcUploadsChecked.fill(false);
         if (pcLink) {
             pcLink->Reset();
             if (!pcLink->Valid() || !machine->connectMRouter(*pcLink, true)) pcLink.reset();
@@ -270,19 +272,20 @@ class RitaSoc final : public SoC, private HostInfraredPort, private MemoryStickS
     bool memoryStickInserted() const override { return machine->hardware().memoryStickInserted(); }
     bool attachMemoryStick(std::unique_ptr<MemoryStickCard>&& card, bool inserted) override {
         if (!machine->hardware().attachMemoryStick(std::move(card), inserted)) return false;
-        PendingPcUpload('D').clear();
+        PcUploadsChecked('D') = false;
         return true;
     }
     bool attachMemoryStickPro(MsProStore&& store, bool inserted, bool protect) override {
         if (!machine->hardware().attachMemoryStickPro(std::move(store), inserted, protect)) return false;
-        PendingPcUpload('D').clear();
+        PcUploadsChecked('D') = false;
         return true;
     }
     bool setMemoryStickInserted(bool inserted) override {
+        PcUploadsChecked('D') = false;
         return machine->hardware().setMemoryStickInserted(inserted);
     }
     void detachMemoryStick() override {
-        PendingPcUpload('D').clear();
+        PcUploadsChecked('D') = false;
         machine->hardware().detachMemoryStick();
     }
     void swapMemoryStickOnLoad(bool swap) override { swapStick = swap; }
@@ -345,7 +348,7 @@ class RitaSoc final : public SoC, private HostInfraredPort, private MemoryStickS
     // The session's firmware field holds the merged core followed by the factory C: image.
     std::vector<uint8_t> firmware, saved;
     std::unique_ptr<frondNet::SlirpIp> pcLink;
-    std::array<std::string, 26> pendingPcUploads;
+    std::array<bool, 26> pcUploadsChecked{};
     std::unique_ptr<P900Machine> machine;
     MemoryStickController* stick = msCtrlrInitForSlot(*this);
     bool swapStick = false;

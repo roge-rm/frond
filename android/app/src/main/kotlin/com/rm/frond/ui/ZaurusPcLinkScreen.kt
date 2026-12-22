@@ -38,6 +38,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.rm.frond.CardFiles
 import com.rm.frond.R
 import com.rm.frond.RunningModel
 import com.rm.frond.ZaurusPcLink
@@ -70,6 +71,20 @@ internal fun ZaurusPcLinkScreen(model: RunningModel) {
                 pcLink.delete(entry)
             }) { Text("Delete") } },
             dismissButton = { TextButton({ deleteEntry = null }) { Text("Cancel") } })
+    }
+    pcLink.uploadClash?.let { name ->
+        fun cancel() = pcLink.answerUpload(CardFiles.Clash.CANCEL)
+        AlertDialog(
+            onDismissRequest = ::cancel,
+            title = { Text("$name is already here") },
+            confirmButton = {
+                Row {
+                    TextButton(onClick = { pcLink.answerUpload(CardFiles.Clash.REPLACE) }) { Text("Replace") }
+                    TextButton(onClick = { pcLink.answerUpload(CardFiles.Clash.KEEP_BOTH) }) { Text("Keep both") }
+                }
+            },
+            dismissButton = { TextButton(onClick = ::cancel) { Text("Cancel") } },
+        )
     }
     LaunchedEffect(pcLink.saveName) { pcLink.startSave()?.let { save.launch(it) } }
     Scaffold(

@@ -110,7 +110,7 @@ struct SlirpIp::Impl {
     bool zodiacWakeup{false};
     ActiveSyncForward activeSync;
     std::unique_ptr<MRouterForward> mRouter;
-    std::unique_ptr<MRouterFileStream> mRouterFiles;
+    std::shared_ptr<MRouterFileStream> mRouterFiles;
     bool announced{false};
     std::deque<std::vector<uint8_t>> incoming;
     // ARP replies for slirp, fed in from Poll rather than from inside slirp's callback.
@@ -170,7 +170,7 @@ struct SlirpIp::Impl {
         slirp = slirp_new(&config, &callbacks, this);
         if (mode == Mode::mRouter) {
             mRouter = std::make_unique<MRouterForward>();
-            mRouterFiles = std::make_unique<MRouterFileStream>();
+            mRouterFiles = std::make_shared<MRouterFileStream>();
             if (!mRouter->Configure(slirp) && slirp) {
                 slirp_cleanup(slirp);
                 slirp = nullptr;
@@ -218,7 +218,7 @@ SlirpIp::~SlirpIp() = default;
 
 bool SlirpIp::Valid() const { return impl->slirp; }
 bool SlirpIp::MRouterRegistered() const { return impl->mRouter && impl->mRouter->Registered(); }
-MRouterFileStream* SlirpIp::MRouterFiles() { return impl->mRouterFiles.get(); }
+std::weak_ptr<MRouterFileStream> SlirpIp::MRouterFiles() { return impl->mRouterFiles; }
 
 int SlirpIp::AddLoopbackTcpForward(uint16_t hostPort, uint16_t guestPort) {
     if (!Valid()) return EINVAL;

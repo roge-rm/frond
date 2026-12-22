@@ -1,4 +1,5 @@
 #include "ZaurusPcLinkDialog.h"
+#include "CardFiles.h"
 #include "DesktopClient.h"
 
 #include <QDialogButtonBox>
@@ -109,8 +110,10 @@ void ZaurusPcLinkDialog::browse(const QString& profileFiles) {
 }
 
 void ZaurusPcLinkDialog::connectCable() {
-    if (phoneFiles.isEmpty() ? client.request("zaurus-pc-link-open") : client.request("pc-link-mode", "cable")) {
+    if (phoneFiles.isEmpty() ? client.request("zaurus-pc-link-open")
+                             : client.request("pc-link-mode", "cable-if-off")) {
         connection = Connection::opening;
+        attaching = !phoneFiles.isEmpty();
         status->setText(tr("Connecting…"));
     } else {
         status->setText(tr("The emulator is busy. Try again."));
@@ -121,25 +124,42 @@ void ZaurusPcLinkDialog::connectCable() {
 void ZaurusPcLinkDialog::done(int result) {
     if (connection == Connection::opening || connection == Connection::ready) {
         if (!phoneFiles.isEmpty() && job != Job::none) client.cancelFiles();
-        connection = Connection::closing;
         job = Job::none;
-        timer.start();
-        pump();
+        closeCable();
     }
     QDialog::done(result);
+}
+
+void ZaurusPcLinkDialog::closeCable() {
+    if (!phoneFiles.isEmpty() && !attaching && !ownsCable) {
+        connection = Connection::disconnected;
+        timer.stop();
+        updateButtons();
+        return;
+    }
+    connection = Connection::closing;
+    timer.start();
+    pump();
 }
 
 void ZaurusPcLinkDialog::machineStopped() {
     timer.stop();
     connection = Connection::disconnected;
     job = Job::none;
+    attaching = ownsCable = false;
     reject();
 }
 
 void ZaurusPcLinkDialog::pump() {
+    if (attaching) return;
     if (connection == Connection::closing) {
         if (phoneFiles.isEmpty() ? client.request("zaurus-pc-link-close") : client.request("pc-link-mode", "off")) timer.stop();
     } else if (!phoneFiles.isEmpty() && connection == Connection::opening) {
+        if (phoneWait.hasExpired(60000)) {
+            status->setText(tr("Connect the phone in PC connect mode."));
+            closeCable();
+            return;
+        }
         client.request("pc-link-state");
     } else if (phoneFiles.isEmpty() && job != Job::none) {
         client.request("zaurus-pc-link-result");
@@ -183,8 +203,39 @@ void ZaurusPcLinkDialog::sendFile() {
     const auto remote = pathFor(info.fileName());
     if (phoneFiles.isEmpty()) start(Job::send, "zaurus-pc-link-send",
                                    transferArgument(remote, info.absoluteFilePath()), tr("Sending file…"));
-    else start(Job::send, "pc-files-put", hexPath(remote) + '\n' + hexPath(info.absoluteFilePath()),
-               tr("Sending file…"));
+    else {
+        uploadName = info.fileName();
+        uploadPath = info.absoluteFilePath();
+        sendPhoneFile();
+    }
+}
+
+void ZaurusPcLinkDialog::sendPhoneFile(bool replace) {
+    start(Job::send, replace ? "pc-files-put-replace" : "pc-files-put",
+          hexPath(pathFor(uploadName)) + '\n' + hexPath(uploadPath), tr("Sending file…"));
+}
+
+void ZaurusPcLinkDialog::askAboutUpload() {
+    QMessageBox box(QMessageBox::Question, tr("Name in use"), tr("%1 is already here.").arg(uploadName),
+                    QMessageBox::NoButton, this);
+    auto* replace = box.addButton(tr("Replace"), QMessageBox::AcceptRole);
+    auto* both = box.addButton(tr("Keep both"), QMessageBox::AcceptRole);
+    box.addButton(QMessageBox::Cancel);
+    box.setDefaultButton(both);
+    box.exec();
+    if (box.clickedButton() == replace) {
+        sendPhoneFile(true);
+    } else if (box.clickedButton() == both) {
+        uploadName = frondCardFiles::keepBothName(uploadName, [this](const QString& candidate) {
+            for (int row = 0; row < entries->count(); ++row)
+                if (entries->item(row)->data(Qt::UserRole + 1).toString().compare(candidate, Qt::CaseInsensitive) == 0)
+                    return true;
+            return false;
+        });
+        sendPhoneFile();
+    } else {
+        status->clear();
+    }
 }
 
 void ZaurusPcLinkDialog::receiveFile() {
@@ -259,10 +310,21 @@ void ZaurusPcLinkDialog::showListing(const QString& listing) {
 
 void ZaurusPcLinkDialog::reply(const QString& command, bool ok, const QString& code, const QString& message) {
     if ((command == "pc-link-mode" || command == "pc-link-state") && !phoneFiles.isEmpty()) {
+        if (command == "pc-link-mode" && attaching) {
+            attaching = false;
+            ownsCable = ok && code == "attached";
+            phoneWait.start();
+            if (connection == Connection::closing) {
+                closeCable();
+                return;
+            }
+        }
         if (connection == Connection::closing) {
             if (message == "off" || !ok) {
+                ownsCable = false;
                 connection = Connection::disconnected;
                 timer.stop();
+                updateButtons();
             } else pump();
         } else if (connection == Connection::opening) {
             if (ok && message == "waiting") {
@@ -272,7 +334,11 @@ void ZaurusPcLinkDialog::reply(const QString& command, bool ok, const QString& c
                 timer.stop();
                 connection = ok && message == "connected" ? Connection::ready : Connection::disconnected;
                 if (connection == Connection::ready) list({});
-                else status->setText(ok ? tr("Phone disconnected.") : message);
+                else {
+                    status->setText(ok ? tr("Phone disconnected.") : message);
+                    if (ok && message == "off") ownsCable = false;
+                    if (ownsCable) closeCable();
+                }
                 updateButtons();
             }
         }
@@ -307,7 +373,12 @@ void ZaurusPcLinkDialog::reply(const QString& command, bool ok, const QString& c
     const auto completed = job;
     job = Job::none;
     timer.stop();
-    if (!ok) status->setText(message);
+    if (!ok && completed == Job::send && code == "exists" && !phoneFiles.isEmpty()) {
+        QTimer::singleShot(0, this, [this] {
+            if (isVisible() && connection == Connection::ready && job == Job::none) askAboutUpload();
+        });
+    }
+    else if (!ok) status->setText(message);
     else if (phoneFiles.isEmpty() && code != "done") status->setText(tr("Couldn't read the transfer result."));
     else if (completed == Job::list) showListing(message);
     else if ((completed == Job::send || completed == Job::change)) list(folder);

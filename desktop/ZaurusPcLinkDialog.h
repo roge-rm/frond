@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QDialog>
+#include <QElapsedTimer>
 #include <QTimer>
 
 class DesktopClient;
@@ -22,8 +23,11 @@ class ZaurusPcLinkDialog : public QDialog {
     enum class Connection { disconnected, opening, ready, closing };
     enum class Job { none, list, send, receive, change };
     void connectCable();
+    void closeCable();
     void list(const QString& folder);
     void sendFile();
+    void sendPhoneFile(bool replace = false);
+    void askAboutUpload();
     void receiveFile();
     void makeFolder();
     void removeEntry();
@@ -35,10 +39,13 @@ class ZaurusPcLinkDialog : public QDialog {
 
     DesktopClient& client;
     QTimer timer;
+    QElapsedTimer phoneWait;
     Connection connection{Connection::disconnected};
     Job job{Job::none};
     bool haveListing{false}, removable{false};
+    bool attaching{false}, ownsCable{false};
     QString folder, requestedFolder, phoneFiles;
+    QString uploadName, uploadPath;
     QLabel *path, *status;
     QListWidget* entries;
     QPushButton *up, *refresh, *send, *receive, *mkdir, *remove;

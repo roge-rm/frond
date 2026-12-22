@@ -14,6 +14,8 @@ namespace frondNet::mRouterFiles {
 
 using Bytes = std::vector<uint8_t>;
 constexpr uint16_t createFile = 0x29;
+constexpr uint16_t renameFile = 0x1f;
+constexpr int32_t alreadyExists = -11;
 
 class Stream {
    public:
@@ -27,6 +29,13 @@ struct Entry {
     uint32_t size;
     bool folder;
 };
+
+inline bool IsUploadStageName(const std::string& name) {
+    const auto upper = frondStorage::fat::asciiUpper(name);
+    return upper.size() > 11 && upper.compare(0, 6, "FROND-") == 0 &&
+           upper.compare(upper.size() - 5, 5, ".PART") == 0 &&
+           upper.find_first_not_of("0123456789", 6) == upper.size() - 5;
+}
 
 inline void Require(bool condition) {
     if (!condition) throw std::runtime_error("The phone returned an invalid file service reply.");
@@ -151,7 +160,7 @@ class Client {
     }
 
     void Upload(const std::string& path, const std::string& temporary,
-                const std::function<size_t(uint8_t*, size_t)>& read) {
+                const std::function<size_t(uint8_t*, size_t)>& read, bool replace = false) {
         const auto handle = Open(createFile, 0x200, temporary, "Create upload file");
         std::array<uint8_t, chunkBytes> buffer;
         for (;;) {
@@ -167,13 +176,26 @@ class Client {
         Bytes rename;
         AppendPath(rename, temporary);
         AppendPath(rename, path);
-        Empty(0x1f, rename, "Rename upload file");
+        Empty(replace ? 0x31 : renameFile, rename, replace ? "Replace file" : "Rename upload file");
     }
 
     void RemoveUpload(const std::string& path) {
         try { Delete(path, false); }
         catch (const GuestError& error) {
             if (error.code != -1 && error.code != -12) throw;
+        }
+    }
+
+    void RemoveStaleUploads(const std::string& folder) {
+        std::vector<Entry> entries;
+        try { entries = List(folder); }
+        catch (const GuestError& error) {
+            if (error.code == -1 || error.code == -12) return;
+            throw;
+        }
+        for (const auto& entry : entries) {
+            if (!entry.folder && IsUploadStageName(entry.name))
+                RemoveUpload(DirectoryPath(folder) + entry.name);
         }
     }
 

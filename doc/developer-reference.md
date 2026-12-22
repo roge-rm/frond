@@ -484,11 +484,12 @@ Start the native core with `--pc-link-cable`, or attach the cable through the co
 
 | Command | Argument | Reply |
 | --- | --- | --- |
-| `pc-link-mode` | `cable` or `off` | `pc-link`: `waiting`, `connected` or `off`. |
+| `pc-link-mode` | `cable`, `cable-if-off` or `off` | `pc-link` with the state `waiting`, `connected` or `off`. `cable-if-off` returns `attached` with the state when it attaches a cable. |
 | `pc-link-state` | None | Current PC link state. |
 | `pc-files-list` | Hex phone path or empty | List a folder or the drives. Each line is type (`d` or `f`), byte count and hex UTF-8 name, separated by tabs. |
 | `pc-files-get` | Hex phone path, newline, hex absolute host path | Save a file from the phone. |
-| `pc-files-put` | Hex phone path, newline, hex absolute host path | Send a file to the phone. An existing final filename is refused. |
+| `pc-files-put` | Hex phone path, newline, hex absolute host path | Send a file to the phone. Returns `exists` if the final name is already in use. |
+| `pc-files-put-replace` | Hex phone path, newline, hex absolute host path | Send a file to the phone and replace the destination after the new file is complete. |
 | `pc-files-mkdir` | Hex phone path | Make a folder. |
 | `pc-files-delete` | Hex phone path with a trailing slash for a folder | Delete a file or empty folder. |
 

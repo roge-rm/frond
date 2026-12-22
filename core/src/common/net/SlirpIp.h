@@ -33,7 +33,7 @@ class SlirpIp : public IpNetwork {
     ~SlirpIp() override;
     bool Valid() const;
     bool MRouterRegistered() const;
-    MRouterFileStream* MRouterFiles();
+    std::weak_ptr<MRouterFileStream> MRouterFiles();
     int AddLoopbackTcpForward(uint16_t hostPort, uint16_t guestPort);
     void EnableZodiacNetSyncWakeup();
     void SetPalmNetGateway(frondRadio::palmNet::Gateway* gateway);
