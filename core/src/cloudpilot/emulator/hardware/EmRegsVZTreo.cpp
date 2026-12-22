@@ -663,8 +663,8 @@ uint8 EmRegsVZTreo::KeyColumns() {
         if (fKeyBits & keyBitHard4) columns &= ~0x10;
     }
     if (rows & 2) {
-        if (fKeyBits & keyBitPageDown) columns &= model == Model::treo90 ? ~0x40 : ~0x80;
-        if (fKeyBits & keyBitPageUp) columns &= model == Model::treo90 ? ~0x80 : ~0x40;
+        if (fKeyBits & keyBitPageDown) columns &= ~0x40;
+        if (fKeyBits & keyBitPageUp) columns &= ~0x80;
     }
     return columns;
 }
