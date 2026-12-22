@@ -52,6 +52,12 @@ bool isNbf(const uint8_t* head, size_t headSize, uint64_t size) {
            std::memcmp(head + nbfHeader + nbfSector, "MSFLSH50", 8) == 0;
 }
 
+// Sector 1 is in the next page, after sector 0's 16 spare bytes.
+bool isRx1950Store(const uint8_t* data, size_t size) {
+    return size == rx1950StoreBytes && bootSignature(data + rx1950StoreMbr) &&
+           std::memcmp(data + rx1950StoreMbr + 528, "MSFLSH50", 8) == 0;
+}
+
 struct Partition {
     size_t offset{0}, bytes{0};
 };
@@ -188,7 +194,7 @@ Status Inspect(const uint8_t* data, size_t size, Info* info) {
     if (info) *info = {};
     if (!data || size > maxInputBytes) return Status::unrelated;
     if (isNbf(data, size, size)) return Status::rx1950Image;
-    if (size == rx1950StoreBytes && hasMsflsh(data + rx1950StoreMbr, 2 * sectorBytes)) return Status::rx1950Image;
+    if (isRx1950Store(data, size)) return Status::rx1950Image;
     if (isUserStore(data, size)) return Status::userStore;
     if (!hasMsflsh(data, size)) return Status::unrelated;
 
