@@ -7,7 +7,8 @@ ARCH=$(uname -m)
 APP=out/Frond.app
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp build/out/desktop/frond-desktop "$APP/Contents/MacOS/Frond"
+# A Mac disk usually ignores case, so the desktop can't be called Frond beside the frond core.
+cp build/out/desktop/frond-desktop "$APP/Contents/MacOS/"
 cp out/frond out/frond-68k "$APP/Contents/MacOS/"
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -16,7 +17,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <key>CFBundleName</key><string>Frond</string>
 <key>CFBundleDisplayName</key><string>Frond</string>
 <key>CFBundleIdentifier</key><string>org.frond.Frond</string>
-<key>CFBundleExecutable</key><string>Frond</string>
+<key>CFBundleExecutable</key><string>frond-desktop</string>
 <key>CFBundleIconFile</key><string>frond</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>$VERSION</string>

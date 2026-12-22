@@ -52,7 +52,7 @@ def fix(path):
                 retarget(path, lib, REF + lib[len("@rpath/"):])
             continue
         name = os.path.basename(lib)
-        if lib.startswith("@rpath/") and os.path.exists(os.path.join(frameworks, name)):
+        if os.path.exists(os.path.join(frameworks, name)):
             real = os.path.join(frameworks, name)
         else:
             real = lib if lib.startswith("/") and os.path.exists(lib) else find_lib(name)
@@ -83,3 +83,20 @@ if sdl3:
 queue = [os.path.abspath(p) if not os.path.isabs(p) else p for p in queue]
 while queue:
     fix(queue.pop())
+
+# Everything in the app may only use the system's libraries and the ones in Frameworks.
+missing = []
+for root, _, names in os.walk(os.path.join(app, "Contents")):
+    for n in names:
+        p = os.path.join(root, n)
+        if not is_macho(p):
+            continue
+        own = subprocess.run(["otool", "-D", p], capture_output=True, text=True).stdout.splitlines()[1:]
+        for lib in deps(p):
+            if lib in own or lib.startswith("@loader_path/"):
+                continue
+            inside = lib.startswith(REF) and os.path.exists(os.path.join(frameworks, lib[len(REF):]))
+            if not inside and not lib.startswith(("/usr/lib/", "/System/")):
+                missing.append(p + " needs " + lib)
+if missing:
+    sys.exit("\n".join(missing))

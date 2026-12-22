@@ -80,7 +80,7 @@ jobs:
         run: |
           APP=out/Frond.app/Contents/MacOS
           # Each program runs for up to 8 seconds and is stopped if still running; a library that fails
-          # to load exits at once with 126 or more.
+          # to load exits at once with 126 or more. With MUST_STAY=1 exiting early is a failure too.
           run_a_while() {
             echo "--- $*"
             "$@" > run.out 2>&1 < /dev/null &
@@ -97,14 +97,13 @@ jobs:
             fi
             wait "$pid"; code=$?
             cat run.out; echo "exited with $code"
-            [ "$code" -lt 126 ]
+            [ "$code" -lt 126 ] && [ "${MUST_STAY:-0}" = 0 ]
           }
-          export QT_QPA_PLATFORM=offscreen
           failed=0
           STILL_RUNNING_RESULT=1 run_a_while "$APP/frond-68k" --version || failed=1
           run_a_while "$APP/frond" || failed=1
-          STILL_RUNNING_RESULT=1 run_a_while "$APP/Frond" --version || failed=1
-          run_a_while "$APP/Frond" || failed=1
+          STILL_RUNNING_RESULT=1 run_a_while "$APP/frond-desktop" --version || failed=1
+          MUST_STAY=1 run_a_while "$APP/frond-desktop" || failed=1
           exit $failed
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
