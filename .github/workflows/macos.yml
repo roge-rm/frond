@@ -42,10 +42,9 @@ jobs:
         uses: mamba-org/setup-micromamba@f457c30a868e4760d3a6fcea5f25dc655b8edf39 # v3.2.1
         with:
           environment-name: frond
+          environment-file: packaging/macos/conda-osx-64.lock
           condarc: |
             channels: [conda-forge]
-          create-args: >-
-            sdl2 sdl2_image libslirp glib pcre2 zlib libboost-headers readline pkg-config make qt6-main librsvg
 
       - name: Use the conda-forge libraries
         if: matrix.arch == 'x86_64'
