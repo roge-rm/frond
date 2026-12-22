@@ -40,12 +40,16 @@ command -v iconutil >/dev/null 2>&1 || { echo "iconutil is needed for the icon";
 }
 [ -s "$APP/Contents/Resources/frond.icns" ] || { echo "the icon was not made"; exit 1; }
 # Qt frameworks and plugins next to the desktop; the cores only use SDL2 and libslirp.
-LIBPATHS="-libpath=$(brew --prefix qt)/lib -libpath=$(brew --prefix)/lib"
-for d in "$(brew --prefix)"/opt/*/lib; do LIBPATHS="$LIBPATHS -libpath=$d"; done
+# LIB_PREFIX is where the libraries are, Homebrew's prefix unless set.
+LIB_PREFIX=${LIB_PREFIX:-$(brew --prefix)}
+LIBPATHS="-libpath=$LIB_PREFIX/lib"
+for d in "$LIB_PREFIX"/opt/*/lib; do
+    if [ -d "$d" ]; then LIBPATHS="$LIBPATHS -libpath=$d"; fi
+done
 # shellcheck disable=SC2086
 macdeployqt "$APP" -always-overwrite -no-codesign $LIBPATHS
-# The cores' Homebrew libraries (SDL2, libslirp and what they pull in) go into Frameworks.
-python3 packaging/macos/bundle-libs.py "$APP" "$(brew --prefix)" "$APP/Contents/MacOS/frond" "$APP/Contents/MacOS/frond-68k"
+# The cores' libraries (SDL2, libslirp and what they pull in) go into Frameworks.
+python3 packaging/macos/bundle-libs.py "$APP" "$LIB_PREFIX" "$APP/Contents/MacOS/frond" "$APP/Contents/MacOS/frond-68k"
 codesign --force --deep --sign - "$APP"
 DMG="out/Frond-$VERSION-$ARCH.dmg"
 rm -f "$DMG"

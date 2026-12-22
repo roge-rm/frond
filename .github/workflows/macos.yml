@@ -27,26 +27,52 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install dependencies
-        run: brew install sdl2 sdl2_image libslirp boost ninja cmake pkg-config readline make qt librsvg
+      - name: Install dependencies (Homebrew)
+        if: matrix.arch == 'arm64'
+        run: |
+          brew install sdl2 sdl2_image libslirp boost ninja cmake pkg-config readline make qt librsvg
+          echo "LIB_PREFIX=$(brew --prefix)" >> "$GITHUB_ENV"
+          echo "PKG_CONFIG_PATH=$(brew --prefix readline)/lib/pkgconfig" >> "$GITHUB_ENV"
+          echo "$(brew --prefix qt)/bin" >> "$GITHUB_PATH"
+
+      # Homebrew has no built packages for Intel Macs any more and compiling them takes over an hour,
+      # so these come from conda-forge. cmake and ninja are on the runner, the compiler is Xcode's.
+      - name: Install dependencies (conda-forge)
+        if: matrix.arch == 'x86_64'
+        uses: mamba-org/setup-micromamba@f457c30a868e4760d3a6fcea5f25dc655b8edf39 # v3.2.1
+        with:
+          environment-name: frond
+          condarc: |
+            channels: [conda-forge]
+          create-args: >-
+            sdl2 sdl2_image libslirp glib pcre2 zlib libboost-headers readline pkg-config make qt6-main librsvg
+
+      - name: Use the conda-forge libraries
+        if: matrix.arch == 'x86_64'
+        run: |
+          P="$HOME/micromamba/envs/frond"
+          ln -sf make "$P/bin/gmake"
+          echo "LIB_PREFIX=$P" >> "$GITHUB_ENV"
+          echo "PKG_CONFIG_PATH=$P/lib/pkgconfig" >> "$GITHUB_ENV"
+          echo "$P/lib/qt6/bin" >> "$GITHUB_PATH"
+          echo "$P/bin" >> "$GITHUB_PATH"
+          ls "$P/bin" "$P/lib/qt6/bin" | grep -E 'gmake|sdl2-config|macdeployqt|rsvg|pkg-config'
 
       - name: Build the cores
         run: |
-          export PKG_CONFIG_PATH="$(brew --prefix readline)/lib/pkgconfig:$PKG_CONFIG_PATH"
           set -o pipefail
-          gmake -k -j"$(sysctl -n hw.ncpu)" BUILD_JOBS="$(sysctl -n hw.ncpu)" out/frond out/frond-68k 2>&1 | tee build.log
+          gmake -k -j"$(sysctl -n hw.ncpu)" BUILD_JOBS="$(sysctl -n hw.ncpu)" MACOS_LIB_PREFIX="$LIB_PREFIX" out/frond out/frond-68k 2>&1 | tee build.log
 
       - name: Build the desktop
         run: |
           set -o pipefail
           cmake -S desktop -B build/out/desktop -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
-            -DFROND_PREPARED_SOURCE="$PWD/core" -DCMAKE_PREFIX_PATH="$(brew --prefix)" 2>&1 | tee -a build.log
+            -DFROND_PREPARED_SOURCE="$PWD/core" -DCMAKE_PREFIX_PATH="$LIB_PREFIX" 2>&1 | tee -a build.log
           cmake --build build/out/desktop --target frond-desktop -- -k 0 2>&1 | tee -a build.log
 
       - name: Make the app and the dmg
         run: |
           set -o pipefail
-          export PATH="$(brew --prefix qt)/bin:$PATH"
           sh packaging/macos/make-app.sh 2>&1 | tee -a build.log
 
       - name: Start the built app

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Makes the app self-contained: copies the Homebrew libraries the cores and everything in the app
+"""Makes the app self-contained: copies the libraries the cores and everything in the app
 need into Contents/Frameworks, and points every reference at them.
 
-usage: bundle-libs.py APP BREW_PREFIX CORE...
+usage: bundle-libs.py APP LIB_PREFIX CORE...
 """
 import glob, os, re, shutil, subprocess, sys
 
@@ -25,7 +25,7 @@ def is_macho(path):
     with open(path, "rb") as f:
         return f.read(4) in (b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe", b"\xfe\xed\xfa\xcf")
 
-def find_brew(name):
+def find_lib(name):
     for pattern in (prefix + "/opt/*/lib/" + name, prefix + "/lib/" + name):
         hits = glob.glob(pattern)
         if hits:
@@ -55,7 +55,7 @@ def fix(path):
         if lib.startswith("@rpath/") and os.path.exists(os.path.join(frameworks, name)):
             real = os.path.join(frameworks, name)
         else:
-            real = lib if lib.startswith("/") and os.path.exists(lib) else find_brew(name)
+            real = lib if lib.startswith("/") and os.path.exists(lib) else find_lib(name)
         if real is None:
             print("not found:", lib, "for", path)
             continue
@@ -73,8 +73,8 @@ for root, _, names in os.walk(os.path.join(app, "Contents")):
         p = os.path.join(root, n)
         if is_macho(p) and p not in cores:
             queue.append(p)
-# Homebrew's SDL2 is sdl2-compat, which loads SDL3 with dlopen when it starts, so it isn't in the link list.
-sdl3 = find_brew("libSDL3.0.dylib")
+# SDL2 there is sdl2-compat, which loads SDL3 with dlopen when it starts, so it isn't in the link list.
+sdl3 = find_lib("libSDL3.0.dylib")
 if sdl3:
     queue.append(copy_in(sdl3))
     link = os.path.join(frameworks, "libSDL3.dylib")  # the name sdl2-compat looks for next to libSDL2

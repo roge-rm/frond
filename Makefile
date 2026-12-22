@@ -39,9 +39,9 @@ CPU_TEST_LDLIBS ?= $(COMMON_NET_LIB) $(COMMON_LIB) -lpthread $(shell pkg-config 
 # Its source is in vendor/dynarmic and it's built in build/out/dynarmic.
 FROND_FAST ?= $(if $(filter x86_64 aarch64 arm64,$(HOST_ARCH)),1,0)
 DYNARMIC_SRC ?= vendor/dynarmic
-# Boost headers for Dynarmic: found on the default paths on Linux and in MSYS2; Homebrew's prefix is
+# Boost headers for Dynarmic: found on the default paths on Linux and in MSYS2; the library prefix is
 # passed to cmake on macOS.
-DYNARMIC_CMAKE_ARGS ?= $(if $(filter macos,$(HOST_OS)),-DCMAKE_PREFIX_PATH=$(shell brew --prefix 2>/dev/null || echo /usr/local))
+DYNARMIC_CMAKE_ARGS ?= $(if $(filter macos,$(HOST_OS)),-DCMAKE_PREFIX_PATH=$(MACOS_LIB_PREFIX))
 JIT_LIBS = $(DYNARMIC_OBJ)/src/dynarmic/libdynarmic.a $(DYNARMIC_OBJ)/externals/mcl/src/libmcl.a \
 	$(DYNARMIC_OBJ)/externals/fmt/libfmt.a \
 	$(if $(filter x86_64,$(HOST_ARCH)),$(DYNARMIC_OBJ)/externals/zydis/libZydis.a \
