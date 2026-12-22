@@ -1,0 +1,87 @@
+#include "rx5915_boot.h"
+
+#include <cstring>
+#include <iterator>
+
+#include "rx5915_image.h"
+#include "s3c2442_machine.h"
+
+namespace {
+    // The region's first word branches to the entry point.
+    constexpr uint32_t branchMask = 0xff000000, branchAlways = 0xea000000;
+
+    struct Setting { uint32_t offset, value; };
+    // The values nk's entry code writes, 406.4 MHz at 1:3:6 from the 16.9344 MHz crystal and 48 MHz for USB.
+    // It writes them to virtual addresses with the MMU off, so they only count if the loader set them too.
+    constexpr Setting clockSettings[] = {
+        {0x00, 0x00ffffff}, {0x14, 0x7}, {0x18, 0}, {0x08, 0x1a041}, {0x04, 0x40040},
+    };
+    // The memory controller table nk carries at 0x80201198.
+    constexpr Setting memorySettings[] = {
+        {0x00, 0x22111110}, {0x04, 0x640}, {0x08, 0x700}, {0x0c, 0x700}, {0x10, 0x700}, {0x14, 0x700}, {0x18, 0x700},
+        {0x1c, 0x18005}, {0x20, 0x18005}, {0x24, 0x9a03e4}, {0x28, 0xb1}, {0x2c, 0x20}, {0x30, 0x20},
+    };
+
+    // LCIDs by the OAL's language bit, 0 where it stands for more than one.
+    constexpr uint16_t languages[] = {
+        0x804, 0x404, 0x405, 0x406, 0x413, 0x809, 0x409, 0x40b, 0x40c, 0x407, 0x408, 0x40e, 0x410,
+        0x411, 0x412, 0x414, 0x415, 0x416, 0x816, 0x418, 0x419, 0x41b, 0xc0a, 0x41d, 0x41f, 0x401,
+    };
+    constexpr unsigned allLanguages = 26;
+
+    bool store(S3c2442Machine& machine, uint32_t address, uint32_t value) {
+        uint8_t bytes[4];
+        std::memcpy(bytes, &value, sizeof bytes);
+        return machine.loadRam(address, bytes, sizeof bytes);
+    }
+}
+
+unsigned rx5915LanguageBit(uint16_t lcid) {
+    for (unsigned i = 0; i < std::size(languages); ++i)
+        if (languages[i] == lcid) return i;
+    return allLanguages;
+}
+
+bool rx5915ReadLoader(const uint8_t* dump, size_t size, Rx5915Loader& loader, std::string& why) {
+    rx5915Image::Info info;
+    if (rx5915Image::Inspect(dump, size, &info) != rx5915Image::Status::accepted) {
+        why = "not the rx5915's OS disk (DSK1)";
+        return false;
+    }
+    Rx5915Loader read;
+    read.language = info.language;
+    if (!rx5915Image::ReadXip(dump, size, read.xip) || read.xip.size() < 0x2000) {
+        why = "the kernel region of DSK1 can't be unpacked";
+        return false;
+    }
+    loader = std::move(read);
+    return true;
+}
+
+bool rx5915StartKernel(S3c2442Machine& machine, const Rx5915Loader& loader, Rx5915Boot boot,
+                       const std::array<uint8_t, 16>& deviceId, std::string& why) {
+    uint32_t first = 0;
+    if (loader.xip.size() >= sizeof first) std::memcpy(&first, loader.xip.data(), sizeof first);
+    if ((first & branchMask) != branchAlways) {
+        why = "the kernel region doesn't start with a branch to its entry";
+        return false;
+    }
+    for (const auto& s : clockSettings) machine.clock.write(s.offset, s.value);
+    for (const auto& s : memorySettings) machine.memory.write(s.offset, s.value);
+
+    // The OAL clears the page, boot type included, unless it starts with the BSP arguments' signature and version.
+    // ASSUMPTION "rx5915 device ID": the 16 bytes the OAL takes as the device ID are the flash chip's unique ID.
+    std::vector<uint8_t> page(0x4500);
+    const uint8_t header[8] = {'A', 'R', 'G', 'S', 1, 0, 1, 0};
+    std::memcpy(page.data(), header, sizeof header);
+    std::memcpy(page.data() + 8, deviceId.data(), deviceId.size());
+    std::memcpy(page.data() + rx5915BootTypeOffset, &boot, 4);
+    if (!machine.loadRam(rx5915SharedPage, page.data(), page.size()) ||
+        !store(machine, rx5915IdentityPage + rx5915LanguageOffset, 1u << rx5915LanguageBit(loader.language)) ||
+        !machine.loadRam(rx5915XipPhysical, loader.xip.data(), loader.xip.size())) {
+        why = "the kernel doesn't fit in SDRAM";
+        return false;
+    }
+    machine.start(rx5915XipPhysical);
+    return true;
+}
