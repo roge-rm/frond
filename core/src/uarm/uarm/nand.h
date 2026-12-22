@@ -56,6 +56,10 @@ void nandPeriodic(struct NAND *nand);
 bool nandTaskRequired(struct NAND *nand);
 
 struct Buffer nandGetData(struct NAND *nand);
+// Refuses the raw image to nandGetData and to exports, with a message for the user. message is kept as given.
+void nandRefuseRawImage(struct NAND *nand, const char *message);
+// The message, or null when the raw image can be had.
+const char *nandRawImageRefusal(struct NAND *nand);
 struct Buffer nandGetDirtyPages(struct NAND *nand);
 bool nandIsDirty(struct NAND *nand);
 void nandSetDirty(struct NAND *nand, bool isDirty);

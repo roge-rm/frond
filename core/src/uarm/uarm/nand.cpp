@@ -74,6 +74,7 @@ struct NAND {
     uint64_t sideOffset;
     std::vector<uint8_t> rawView;  // nandGetData's copy of a backed NAND, made when asked for
     bool rawViewValid;
+    const char *rawImageRefusal{};
 
     // Pages written while a background save writes (nandTrackWrites).
     bool trackWrites{};
@@ -519,7 +520,12 @@ void nandPeriodic(struct NAND *nand) {
 
 bool nandTaskRequired(struct NAND *nand) { return nand->busyCt > 0; }
 
+void nandRefuseRawImage(struct NAND *nand, const char *message) { nand->rawImageRefusal = message; }
+
+const char *nandRawImageRefusal(struct NAND *nand) { return nand->rawImageRefusal; }
+
 struct Buffer nandGetData(struct NAND *nand) {
+    if (nand->rawImageRefusal) return Buffer{0, nullptr};
     if (nand->backing) {
         // A copy for readers of the whole raw image (save-nand, tests); writes to it are lost.
         if (!nand->rawViewValid) {
