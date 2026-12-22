@@ -663,6 +663,7 @@ Key names:
 | `up`, `down` | Navigator up and down | all |
 | `left`, `right`, `center` | Navigator left, right and select | TX, E2, Zire 72 |
 | `power` | Power; ignored on E2 de-NVFS | supported firmware |
+| `lid` | Open or close the flip on each `key-down` | P800, P900, P910, Treo 180, 270, 300 |
 | `voice` | Side voice button | Zire 72, TG50 |
 | `home-key` | Separate physical Home key | TG50 |
 | `graffiti` | Graffiti button | TG50 |
