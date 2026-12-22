@@ -106,6 +106,9 @@ jobs:
         run: |
           set -o pipefail
           cd out/package/Frond
+          # Only Windows and MSYS2's own tools, so a DLL missing from the package isn't found in UCRT64.
+          export PATH="/usr/bin:$(cygpath -u -S):$(cygpath -u -W)"
+          if command -v Qt6Core.dll SDL2.dll libstdc++-6.dll; then echo "UCRT64 is still on PATH"; exit 1; fi
           ./frond-68k.exe --version
           # The ARM core has no version flag; it must start and print its usage, not fail to load.
           set +e

@@ -77,6 +77,16 @@ jobs:
       - name: Start the built app
         timeout-minutes: 5
         run: |
+          # Homebrew's and conda-forge's libraries are moved away while the app runs, so one missing from
+          # the app can't be found there. macOS also looks in /usr/local/lib by itself.
+          moved=()
+          put_back() { for d in "${moved[@]}"; do sudo mv "$d.away" "$d"; done; }
+          trap put_back EXIT
+          for d in "$LIB_PREFIX" /opt/homebrew /usr/local/lib /usr/local/opt /usr/local/Cellar; do
+            if [ -e "$d" ]; then sudo mv "$d" "$d.away"; moved+=("$d"); echo "moved $d away"; fi
+          done
+          hash -r
+          [ ! -e "$LIB_PREFIX" ] || { echo "$LIB_PREFIX is still there"; exit 1; }
           APP=out/Frond.app/Contents/MacOS
           # Each program runs for up to 8 seconds and is stopped if still running; a library that fails
           # to load exits at once with 126 or more.
