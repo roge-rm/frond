@@ -25,7 +25,7 @@ cp LICENSE README.md "$DIR/" 2>/dev/null || true
 # Qt's DLLs and plugins.
 windeployqt6 --no-translations "$DIR/frond-desktop.exe"
 # The libraries the cores and the desktop pull in from UCRT64 (SDL2, libslirp, zlib, the C++ runtime...).
-python3 packaging/windows/bundle-dlls.py "$DIR" "$DIR/frond-desktop.exe" "$DIR/frond.exe" "$DIR/frond-68k.exe"
+python3 packaging/windows/bundle-dlls.py "$DIR"
 ZIP="out/Frond-$VERSION-windows-x64.zip"
 rm -f "$ZIP"
 python3 - "$DIR" "$ZIP" <<'PY'
