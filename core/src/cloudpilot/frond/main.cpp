@@ -2766,6 +2766,9 @@ class Runner {
             cout << "hidden: " << (hidden ? "on" : "off") << endl;
         } else if (command == "cycles") {
             cout << "cycles: " << gSession->GetSystemCycles() << endl;
+        } else if (command == "guest-seconds") {
+            // Guest time run since this process started, for tests that wait in guest time.
+            cout << "guest-seconds: " << std::fixed << std::setprecision(6) << guestSeconds << std::defaultfloat << endl;
         } else if (command == "audio-on" || command == "audio-off") {
             SetSound(command == "audio-on");
             cout << "sound: " << SoundState() << endl;
