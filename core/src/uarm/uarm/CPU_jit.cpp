@@ -3173,6 +3173,9 @@ unsigned cpuArm920JitPidTags(const ArmCpu *, uint64_t *restarts) {
 }
 bool cpuArm920JitCanRun(const ArmCpu *) { return false; }
 bool cpuArm920StepSkipAllowed(const ArmCpu *) { return false; }
+// The GLES HLE finds Dell's exports through these; without them it matches none and the guest runs its own code.
+bool cpuJitCodePa(ArmCpu *, uint32_t, uint32_t *, uint32_t *) { return false; }
+bool cpuJitFetch(ArmCpu *, uint32_t, uint32_t *) { return false; }
 uint32_t cpuArm920RunJit(ArmCpu *, uint32_t, int *stop, uint32_t, uint32_t *instructions) {
     *stop = arm920JitExit;
     if (instructions) *instructions = 0;
