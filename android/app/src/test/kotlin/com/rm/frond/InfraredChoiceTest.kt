@@ -15,10 +15,12 @@ class InfraredChoiceTest {
         val s = MachineSettings(infrared = "link:aa11")
         assertEquals("link:aa11", s.json().getString("infrared"))
         assertEquals(s, MachineSettings.from(s.json()))
-        // Settings saved before the key, and values Android can't use, are off.
+        // Settings saved before the key, and values Android can't use, are off. A PTY loads as saved for the
+        // P-series and goes off on any other device (MachineSettingsTest).
         assertEquals("off", MachineSettings.from(JSONObject()).infrared)
-        for (v in listOf("tcp:5030", "link:", "link:local", "pty", ""))
+        for (v in listOf("tcp:5030", "link:", "link:local", ""))
             assertEquals(v, "off", MachineSettings.from(JSONObject().put("infrared", v)).infrared)
+        assertEquals("off", MachineSettings.from(JSONObject().put("infrared", "pty")).forDevice(Device.TX).infrared)
     }
 
     @Test fun choicesListConnectionsAndKeepAGoneOne() {
