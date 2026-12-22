@@ -9,7 +9,7 @@
 // Not thread safe: only the emulation thread uses it.
 
 #include "PosixCompat.h"
-#include "WindowScale.h"
+#include "ClampedWindowScale.h"
 #include <cerrno>
 #include <cstring>
 #include <fcntl.h>
