@@ -59,13 +59,15 @@ inline bool parseWindowColour(const std::string& value, uint32_t& colour) {
 inline WindowLayout fitWindowLayout(WindowFit fit, int deviceWidth, int deviceHeight, int windowWidth,
                                     int windowHeight) {
     WindowLayout layout;
-    clampedWindowScale() = 0;
     if (fit == WindowFit::none || deviceWidth <= 0 || deviceHeight <= 0 || windowWidth <= 0 ||
         windowHeight <= 0) {
         layout.width = deviceWidth;
         layout.height = deviceHeight;
+        clampedWindowScale() = 0;
         return layout;
     }
+    // Stored once at the end, as another thread reads it.
+    float clamped = 0;
     const float scaleX = float(windowWidth) / deviceWidth, scaleY = float(windowHeight) / deviceHeight;
     if (fit == WindowFit::fill) {
         layout.scaleX = scaleX;
@@ -75,11 +77,12 @@ inline WindowLayout fitWindowLayout(WindowFit fit, int deviceWidth, int deviceHe
         // A window smaller than the device falls back to fitting; a fixed scale too big for the window is clamped to fit.
         if (fit == WindowFit::whole && scale >= 1) scale = std::floor(scale);
         if (fit == WindowFit::fixed) {
-            if (scale < fixedWindowScale()) clampedWindowScale() = scale;
+            if (scale < fixedWindowScale()) clamped = scale;
             else scale = fixedWindowScale();
         }
         layout.scaleX = layout.scaleY = scale;
     }
+    clampedWindowScale() = clamped;
     layout.width = std::min(windowWidth, int(std::lround(deviceWidth * layout.scaleX)));
     layout.height = std::min(windowHeight, int(std::lround(deviceHeight * layout.scaleY)));
     layout.x = (windowWidth - layout.width) / 2;
