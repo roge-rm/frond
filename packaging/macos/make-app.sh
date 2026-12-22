@@ -12,7 +12,7 @@ cp build/out/desktop/frond-desktop "$APP/Contents/MacOS/"
 cp out/frond out/frond-68k "$APP/Contents/MacOS/"
 # Each program has to be its own file: one copied over another would still make a package.
 for f in build/out/desktop/frond-desktop out/frond out/frond-68k; do
-    cmp "$f" "$APP/Contents/MacOS/$(basename "$f")" || { echo "make-app: $(basename "$f") was overwritten"; exit 1; }
+    [ "$(cksum < "$f")" = "$(cksum < "$APP/Contents/MacOS/$(basename "$f")")" ] || { echo "make-app: $(basename "$f") was overwritten"; exit 1; }
 done
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
