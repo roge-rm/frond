@@ -1,0 +1,153 @@
+#include "rx5915_doc_image.h"
+
+#include <algorithm>
+#include <cstring>
+#include <vector>
+
+#include "cnand_image.h"
+#include "mdoc_h1.h"
+#include "rx5915_image.h"
+
+namespace Rx5915Doc {
+namespace {
+using CnandImage::put32;
+using CnandImage::Sector;
+using CnandImage::Volume;
+using Units = MdocH1::Units;
+
+constexpr unsigned unitPages = Units::unitBytes / MdocH1::pageBytes;
+constexpr unsigned unitsPerFloor = MdocH1::pagesPerFloor / unitPages;
+constexpr unsigned mediaUnit = 5;  // on each floor, after the reserved units
+constexpr unsigned headerCopySector = 16;
+constexpr uint32_t translated = 0x14000000, lastVolume = 0x08000000;
+
+struct Disk {
+    unsigned checkpoint, first, last, logicalUnits;
+};
+// Two checkpoint units, which can stay erased, then the data units. Wear levelling moves data within them.
+constexpr unsigned checkpointUnits = 2;
+constexpr std::array<Disk, 3> disks{{
+    {6, 8, 111, diskSectors / Units::sectorsPerUnit},
+    {112, 114, 3925, 3560},
+    {3926, 3928, unitsPerFloor * MdocH1::floors - 1, 160},
+}};
+
+// How many of a disk's units from first on are on a floor and hold data or checkpoints.
+constexpr unsigned UnitsOnFloor(const Disk& disk, unsigned first, unsigned floor) {
+    const unsigned begin = std::max(first, floor * unitsPerFloor + mediaUnit + 1);
+    const unsigned end = std::min(disk.last + 1, (floor + 1) * unitsPerFloor);
+    return end > begin ? end - begin : 0;
+}
+
+// The driver adds up each count over the floors and ORs the unit numbers and flags, so a disk's own
+// numbers go on the floor it starts on.
+Sector MediaHeader(unsigned floor) {
+    Sector header{};
+    std::memcpy(header.data(), "CNAND", 6);
+    put32(header.data() + 0x10, disks.size());
+    std::memcpy(header.data() + 0x1c, "7120", 4);
+    put32(header.data() + 0x20, 75);
+    put32(header.data() + 0x24, 1);  // media units a floor
+    put32(header.data() + 0x28, floor);
+    std::memcpy(header.data() + 0x2c, "6100CORE0000", 12);
+    for (size_t i = 0; i < disks.size(); ++i) {
+        const auto& disk = disks[i];
+        auto* entry = header.data() + 0x3c + i * CnandImage::descriptorSize;
+        Volume volume;
+        volume.physicalUnits = UnitsOnFloor(disk, disk.checkpoint, floor);
+        if (disk.checkpoint / unitsPerFloor == floor) {
+            unsigned dataUnits = 0;
+            for (unsigned at = 0; at < MdocH1::floors; ++at) dataUnits += UnitsOnFloor(disk, disk.first, at);
+            volume.logicalUnits = disk.logicalUnits;
+            volume.spareUnits = dataUnits - disk.logicalUnits;
+            volume.checkpointUnits = checkpointUnits;
+            volume.first = disk.first;
+            volume.last = disk.last;
+            volume.firstWithCheckpoint = disk.checkpoint;
+            volume.flags = translated | (i + 1 == disks.size() ? lastVolume : 0);
+            put32(entry + 0x24, 0xff);  // no protection area
+        }
+        putDescriptor(entry, volume);
+    }
+    return header;
+}
+
+// The chip reads a sector as erased until something in it is programmed. The model takes any parity.
+void SetParity(uint8_t* sector) {
+    std::fill_n(sector + MdocH1::hammingOffset, 1 + MdocH1::bchBytes, 0);
+}
+
+class Writer {
+   public:
+    explicit Writer(NAND* nand) : nand(nand), unit(Units::unitBytes) { Clear(); }
+
+    void Put(unsigned sector, const uint8_t* bytes) {
+        CnandImage::putSector<Units>(unit, 0, sector, bytes);
+        SetParity(CnandImage::page<Units>(unit, 0, sector));
+    }
+    void Map(unsigned logical, unsigned last) { CnandImage::mapUnit<Units>(unit, 0, logical, last); }
+
+    bool Write(unsigned number) {
+        // The driver's unit r of a die is block r and block r + 1024, one on each plane.
+        const unsigned blocks = MdocH1::blocksPerPlane;
+        const unsigned firstPage = number / blocks * MdocH1::pagesPerDie + number % blocks * MdocH1::pagesPerBlock;
+        bool ok = true;
+        for (unsigned page = 0; page < unitPages; ++page) {
+            const auto* bytes = unit.data() + size_t{page} * MdocH1::pageBytes;
+            if (bytes[0] == 0xff && !std::memcmp(bytes, bytes + 1, MdocH1::pageBytes - 1)) continue;
+            const unsigned plane = page / MdocH1::pagesPerBlock;
+            ok = ok && MdocH1::WritePage(nand, firstPage + plane * blocks * MdocH1::pagesPerBlock +
+                                                   page % MdocH1::pagesPerBlock, bytes);
+        }
+        Clear();
+        return ok;
+    }
+
+   private:
+    void Clear() { std::fill(unit.begin(), unit.end(), 0xff); }
+
+    NAND* nand;
+    std::vector<uint8_t> unit;
+};
+
+// One sector of block 0, which the chip's own data is in.
+bool WriteFactoryPage(NAND* nand, unsigned floor, unsigned page, const UniqueId* id) {
+    std::array<uint8_t, MdocH1::pageBytes> bytes;
+    bytes.fill(0xff);
+    if (id) std::copy(id->begin(), id->end(), bytes.begin());
+    SetParity(bytes.data());
+    return MdocH1::WritePage(nand, floor * MdocH1::pagesPerFloor + page, bytes.data());
+}
+}
+
+bool WriteDisk(NAND* nand, const uint8_t* disk, size_t size, const UniqueId& uniqueId) {
+    constexpr size_t dataSize = Units::dataSize;
+    if (!disk || !size || size % dataSize || size / dataSize > diskSectors || !MdocH1::ClearFlash(nand)) return false;
+
+    bool ok = WriteFactoryPage(nand, 0, MdocH1::uniqueIdPage, &uniqueId);
+    Writer writer(nand);
+    for (unsigned floor = 0; floor < MdocH1::floors; ++floor) {
+        // A 1 for each good block, so all of them are.
+        ok = ok && WriteFactoryPage(nand, floor, MdocH1::factoryBadBlockPage, nullptr);
+        const auto header = MediaHeader(floor);
+        writer.Put(0, header.data());
+        writer.Put(headerCopySector, header.data());
+        ok = ok && writer.Write(floor * unitsPerFloor + mediaUnit);
+    }
+
+    const unsigned sectors = unsigned(size / dataSize);
+    for (unsigned start = 0; ok && start < sectors; start += Units::sectorsPerUnit) {
+        const unsigned logical = start / Units::sectorsPerUnit;
+        const unsigned count = std::min(sectors - start, Units::sectorsPerUnit);
+        for (unsigned sector = 0; sector < count; ++sector)
+            writer.Put(sector, disk + (size_t{start} + sector) * dataSize);
+        writer.Map(logical, count - 1);
+        ok = writer.Write(disks[0].first + logical);
+    }
+    return ok;
+}
+
+bool WriteImage(NAND* nand, const uint8_t* dump, size_t size, const UniqueId& uniqueId) {
+    return rx5915Image::Inspect(dump, size) == rx5915Image::Status::accepted && WriteDisk(nand, dump, size, uniqueId);
+}
+}
