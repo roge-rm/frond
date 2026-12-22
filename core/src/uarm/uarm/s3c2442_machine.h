@@ -33,6 +33,11 @@ class S3c2410BoardBus {
     virtual bool flashAccess(uint32_t address, unsigned size, bool write, void* data) = 0;
     virtual uint8_t* flashReadPage(uint32_t address) = 0;
     virtual S3cAccess ioAccess(uint32_t address, unsigned size, bool write, uint32_t& value) = 0;
+    // Whether guest accesses to bank 0 through cacheable mappings run. Off, they stop the machine.
+    virtual bool flashCacheable() const { return true; }
+    // The refusal when flashAccess is false and when ioAccess gives unsupported.
+    virtual const char* flashRefusal() const { return "NOR flash access outside the mapped chip"; }
+    virtual const char* ioRefusal() const { return "Device Emulator board register access"; }
 };
 
 struct S3c2442Options {
@@ -41,6 +46,9 @@ struct S3c2442Options {
     bool deviceEmulator = false;
     bool deviceEmulatorRecord = false;
     static S3c2442Options forDeviceEmulator();
+    // The rx1950's parts and their pins: the Wi-Fi chip on nGCS4, the UDA1380 codec and the SD card's supply.
+    // Off, their pins do nothing, the codec isn't on the IIC bus and a card always has power.
+    bool rx1950Board = true;
     uint32_t crystal = 16934400;
     uint32_t ramBytes = 32u << 20;
     // ASSUMPTION "rx1950 chip ID": GSTATUS1 reads the S3C2442's 0x32440aaa.

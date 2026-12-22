@@ -208,7 +208,7 @@ S3c2442Machine::S3c2442Machine(const S3c2442Options& options)
     lcd.reset();
     nand.reset();
     std::memset(steppingstone, 0, sizeof steppingstone);
-    iic.device = &codec;
+    if (options.rx1950Board) iic.device = &codec;
     wifi.airSend = [this](const uint8_t* f, size_t n, unsigned ch, uint64_t now) {
         if (accessPointOn) accessPoint.stationFrame(f, n, ch, now);
     };
@@ -341,7 +341,7 @@ bool S3c2442Machine::cacheCheck(void* context, uint32_t address, uint32_t size, 
     if (address < 0x08000000) {
         // The Device Emulator keeps data accesses coherent. Even cached mappings use
         // the NOR bus for writes and for reads in flash command modes.
-        if (m.boardBus) return size <= 0x08000000 - address;
+        if (m.boardBus) return m.boardBus->flashCacheable() && size <= 0x08000000 - address;
         return (address & (sizeof m.steppingstone - 1)) + size <= sizeof m.steppingstone;
     }
     // The Pocket PC 2003 SE display driver maps the LCD registers cacheable.
@@ -361,7 +361,7 @@ bool S3c2442Machine::access(void* context, uint32_t address, uint_fast8_t size, 
     if (address < 0x08000000) {
         if (m.boardBus) {
             if (m.boardBus->flashAccess(address, size, write, data)) return true;
-            return m.refuse(address, size, write, 0, "NOR flash access outside the mapped chip");
+            return m.refuse(address, size, write, 0, m.boardBus->flashRefusal());
         }
         const uint32_t at = address & (sizeof m.steppingstone - 1);
         if (at + size > sizeof m.steppingstone) return m.refuse(address, size, write, 0, "steppingstone overrun");
@@ -419,7 +419,7 @@ bool S3c2442Machine::mmio(uint32_t address, unsigned size, bool write, uint32_t&
             return true;
         }
         if (access == S3cAccess::unsupported)
-            return refuse(address, size, write, value, "Device Emulator board register access");
+            return refuse(address, size, write, value, boardBus->ioRefusal());
     }
     if (!options.deviceEmulator && (address & 0xf8000000) == 0x28000000) {
         // nGCS5, the debug board on a development unit (LEDs at 0x28000000, a chip eboot probes at
@@ -999,11 +999,13 @@ void S3c2442Machine::audioRate(uint64_t& numerator, uint64_t& denominator) const
 // ASSUMPTION "UDA1380 power on GPJ0": the codec is off only while GPJ0 is an output driven low (wavedev.dll
 // writes GPJDAT bit 0 and nothing seen sets GPJCON).
 bool S3c2442Machine::codecPowered() const {
+    if (!options.rx1950Board) return false;
     const bool output = (gpio.con[S3cGpio::j] & 3) == 1;
     return !output || (gpio.dat[S3cGpio::j] & 1);
 }
 
 void S3c2442Machine::codecPins() {
+    if (!options.rx1950Board) return;
     const bool high = (gpio.con[S3cGpio::d] & 3) == 1 && (gpio.dat[S3cGpio::d] & 1);
     if (high && !codecResetHigh) codec.reset();
     codecResetHigh = high;
@@ -1047,6 +1049,7 @@ void S3c2442Machine::setSdCard(VSD* card) {
 }
 
 bool S3c2442Machine::wifiPowered() const {
+    if (!options.rx1950Board) return false;
     auto drivenHigh = [&](S3cGpio::Port port, unsigned bit) {
         return ((gpio.con[port] >> (2 * bit)) & 3) == 1 && (gpio.dat[port] >> bit & 1);
     };
@@ -1060,7 +1063,7 @@ bool S3c2442Machine::wifiLive() const {
 }
 
 void S3c2442Machine::wifiPins() {
-    if (options.deviceEmulator) return;
+    if (options.deviceEmulator || !options.rx1950Board) return;
     const bool live = wifiLive();
     if (live != wifiLiveWas) {
         if (wifi.trace) {
@@ -1078,6 +1081,7 @@ void S3c2442Machine::wifiPins() {
 }
 
 void S3c2442Machine::wifiService() {
+    if (!options.rx1950Board) return;
     if (wifiLiveWas) {
         wifi.advance(elapsedNs);
         const bool listening = accessPointOn && wifi.listening() == WifiAccessPoint::apChannel;
@@ -1113,6 +1117,7 @@ void S3c2442Machine::wifiEthernetIn(const uint8_t* frame, size_t size) {
 }
 
 bool S3c2442Machine::sdPowered() const {
+    if (!options.rx1950Board) return true;
     const bool output = ((gpio.con[S3cGpio::j] >> 2) & 3) == 1;
     return !output || (gpio.dat[S3cGpio::j] & 2);
 }
