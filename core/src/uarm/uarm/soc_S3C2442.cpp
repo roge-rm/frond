@@ -18,6 +18,7 @@
 #include "rx1950_board.h"
 #include "rx1950_nand_image.h"
 #include "rx1950_power.h"
+#include "rx5915_board.h"
 #include "sdcard.h"
 #include "s3c_nand_store.h"
 #include "vSD.h"
@@ -210,18 +211,20 @@ struct SocS3C2442::InfraredPort final : HostInfraredPort {
 };
 
 HostUartPort* SocS3C2442::SerialHostPort() {
+    if (rx5915) return nullptr;
     if (!serialPort) serialPort = std::make_unique<SerialPort>(*this);
     return serialPort.get();
 }
 
 HostInfraredPort* SocS3C2442::InfraredHostPort() {
+    if (rx5915) return nullptr;
     if (!infraredPort) infraredPort = std::make_unique<InfraredPort>(*this);
     return infraredPort.get();
 }
 
 // The cable sense follows the serial host; the host's CTS is let go with no host.
 void SocS3C2442::ApplyUartLines() {
-    if (halted) return;
+    if (halted || rx5915) return;
     const bool cable = serialPort && serialPort->context;
     machine->setPin(rx1950CablePort, rx1950CableBit, cable);
     if (!cable) machine->uarts[rx1950SerialUart].setCts(true);
@@ -385,6 +388,7 @@ void SocS3C2442::StopActiveSync() {
 }
 
 bool SocS3C2442::StartSerialActiveSync() {
+    if (rx5915) return false;
     StopSerialActiveSync();
     auto next = std::make_unique<SerialSync>(*this);
     if (!next->network.Valid() || halted) return false;
@@ -405,7 +409,7 @@ bool SocS3C2442::StopSerialActiveSync() {
 }
 
 bool SocS3C2442::SetUsbCable(bool attached) {
-    if (halted) return false;
+    if (halted || rx5915) return false;
     if (!attached) StopActiveSync();
     machine->setUsbVbus(attached);
     // USB power is AC to the battery driver.
@@ -469,7 +473,18 @@ SocS3C2442* SocS3C2442::Create(const uint8_t* cebl, size_t size, uint8_t* flash,
     soc->machine->nand.setStore(soc->pages.get());
 
     soc->machine->resetLoader = [s = soc.get()] { s->BootLoader(); };
-    soc->machine->pcmSink = [s = soc.get()](int16_t left, int16_t right, uint32_t gain) {
+    soc->ConnectMachine();
+    soc->BootLoader();
+    soc->ApplyHostInputs();
+    soc->displayConfiguration = deviceConfigurationDisplayConfigForDevice(deviceTypeRx1950, DisplayMode::mode_240x320);
+    soc->ramSize = options.ramBytes;
+    soc->StateChanged();
+    // The owner keeps it for the life of the process, like the machine inside.
+    return soc.release();
+}
+
+void SocS3C2442::ConnectMachine() {
+    machine->pcmSink = [s = this](int16_t left, int16_t right, uint32_t gain) {
         uint64_t numerator = 0, denominator = 1;
         s->machine->audioRate(numerator, denominator);
         s->sound.setRate(numerator, denominator);
@@ -481,28 +496,28 @@ SocS3C2442* SocS3C2442::Create(const uint8_t* cebl, size_t size, uint8_t* flash,
         s->sound.word(uint16_t(left), 0, PushFrame, s);
         s->sound.word(uint16_t(right), 1, PushFrame, s);
     };
-    soc->machine->wifiEthernetOut = [s = soc.get()](const uint8_t* frame, size_t size) {
+    machine->wifiEthernetOut = [s = this](const uint8_t* frame, size_t size) {
         if (s->networkSimulation.Frozen()) return;
         if (!s->router) s->router = std::make_unique<frondNet::WifiRouter>();
         s->router->Input(frame, size, s->machine->nanoseconds());
         // A new router is polled from the next poll step.
         s->ScheduleHost(nextPoll(s->machine->nanoseconds()));
     };
-    soc->machine->uartSink = [s = soc.get()](unsigned channel, uint8_t byte) { s->UartSent(channel, byte); };
+    machine->uartSink = [s = this](unsigned channel, uint8_t byte) { s->UartSent(channel, byte); };
     // A guest access to the USB controller can bring the host's next tick forward: due now, after this instruction.
-    soc->machine->usbNotify = [s = soc.get()] {
+    machine->usbNotify = [s = this] {
         s->ScheduleHost(s->machine->nanoseconds());
     };
-    soc->machine->hostService = [s = soc.get()] { s->HostService(); };
+    machine->hostService = [s = this] { s->HostService(); };
     // A watchdog reset: the board's inputs, host keys and pen, sound and the host side start again at the
     // instruction it happened.
-    soc->machine->watchdogResetHook = [s = soc.get()] {
+    machine->watchdogResetHook = [s = this] {
         s->ApplyHostInputs();
         s->StateChanged();
     };
     // FROND_RX1950_USB_TRACE: every guest access to the USB device controller and every host packet, to stderr.
     if (std::getenv("FROND_RX1950_USB_TRACE")) {
-        soc->machine->mmioTrace = [s = soc.get()](uint32_t pc, uint32_t address, unsigned size, bool write, uint32_t value) {
+        machine->mmioTrace = [s = this](uint32_t pc, uint32_t address, unsigned size, bool write, uint32_t value) {
             const bool gpio = (address >= 0x560000d0 && address <= 0x560000d8) || address == 0x56000080 ||
                               (address >= 0x56000060 && address <= 0x56000068) || address == 0x5600008c;
             if ((address & 0xff000000) != 0x52000000 && !(gpio && write)) return;
@@ -512,12 +527,34 @@ SocS3C2442* SocS3C2442::Create(const uint8_t* cebl, size_t size, uint8_t* flash,
                                    s->machine->gpio.dat[S3cGpio::j], s->machine->clock.clkcon, s->machine->gpio.misccr, s->machine->usbVbus());
         };
     }
-    soc->BootLoader();
-    soc->ApplyHostInputs();
-    soc->displayConfiguration = deviceConfigurationDisplayConfigForDevice(deviceTypeRx1950, DisplayMode::mode_240x320);
+}
+
+SocS3C2442* SocS3C2442::CreateRx5915(Rx5915Loader loader, const uint8_t* dump, size_t size,
+                                     const std::array<uint8_t, 16>* id, std::string& error) {
+    std::unique_ptr<SocS3C2442> soc(new SocS3C2442());
+    soc->rom = loader.xip;
+    const auto options = Rx5915Board::options();
+    soc->machine = S3c2442Machine::create(options, error);
+    if (!soc->machine) return nullptr;
+    const Reschedule noReschedule{.rescheduleCb = [](void*, uint32_t) {}, .ctx = nullptr};
+    if (!memoryBufferAllocate(&soc->nandPageBuffer, MEMORY_BUFFER_GRANULARITY) ||
+        !(soc->nand = MdocH1::InitNand(&soc->nandPageBuffer, noReschedule))) {
+        error = "the flash could not be allocated";
+        return nullptr;
+    }
+    if (dump && !Rx5915Doc::WriteImage(soc->nand, dump, size, id ? *id : Rx5915Board::newUniqueId())) {
+        error = "not an OS disk dump of the rx5915 that Frond runs";
+        return nullptr;
+    }
+    soc->rx5915 = std::make_unique<Rx5915Board>(*soc->machine, soc->nand, std::move(loader));
+    soc->ConnectMachine();
+    // The first boot formats the root store.
+    if (dump && !soc->rx5915->start(Rx5915Boot::formatStore, error)) return nullptr;
+    soc->displayConfiguration = deviceConfigurationDisplayConfigForDevice(deviceTypeRx5915, DisplayMode::mode_240x320);
     soc->ramSize = options.ramBytes;
     soc->StateChanged();
-    // The owner keeps it for the life of the process, like the machine inside.
+    // Nothing to run until a session is loaded.
+    if (!dump) soc->halted = true;
     return soc.release();
 }
 
@@ -559,6 +596,7 @@ std::string SocS3C2442::PcmCaptureSummary() const {
 }
 
 void SocS3C2442::ApplyHostInputs() {
+    if (rx5915) return;
     ApplyUartLines();
     // VBUS isn't saved: the bridge's cable decides GPG5 after a load or reset.
     machine->setUsbVbus(machine->usbVbus());
@@ -568,6 +606,7 @@ void SocS3C2442::ApplyHostInputs() {
 }
 
 void SocS3C2442::ApplyCardPins() {
+    if (rx5915) return;
     const bool in = cardInserted && machine->sdCard();
     machine->setPin(rx1950CardDetectPort, rx1950CardDetectBit, !in);
     machine->setPin(rx1950WriteProtectPort, rx1950WriteProtectBit, in && sdProtect);
@@ -579,6 +618,11 @@ void SocS3C2442::SetSdWriteProtect(bool on) {
 }
 
 void SocS3C2442::OnSdInsert() {
+    if (rx5915) {
+        std::cerr << "rx5915: the card slot isn't emulated yet; left out" << std::endl;
+        cardInserted = false;
+        return;
+    }
     const size_t sectors = sdCardSectorCount();
     if (sectors > rx1950MaxCardSectors) {
         std::cerr << "rx1950: the card is over 2 GB, which Windows Mobile 5 can't use; left out" << std::endl;
@@ -627,6 +671,7 @@ void SocS3C2442::LoadCard() {
 }
 
 bool SocS3C2442::SetHeadphones(bool in) {
+    if (rx5915) return false;
     headphones = in;
     machine->setHeadphones(in);
     return true;
@@ -640,7 +685,8 @@ void SocS3C2442::StateChanged() {
     jams.clear();
     keys.clear();
     // The host's keys and pen are up now.
-    for (const auto& k : rx1950Keys) machine->setPin(k.port, k.bit, true);
+    if (!rx5915)
+        for (const auto& k : rx1950Keys) machine->setPin(k.port, k.bit, true);
     pen.clear(*machine);
     // The sound starts again from the new state's next frame.
     sound.restart();
@@ -747,7 +793,8 @@ void SocS3C2442::Reset() {
         activeSync.reset();
     }
     DisarmMicrophone();
-    machine->reset();
+    if (rx5915) rx5915->reset();
+    else machine->reset();
     ApplyHostInputs();
     StateChanged();
 }
@@ -760,6 +807,11 @@ void SocS3C2442::HardReset() {
         activeSync.reset();
     }
     DisarmMicrophone();
+    if (rx5915) {
+        rx5915->hardReset();
+        StateChanged();
+        return;
+    }
     // The partition table's own start, so another ROM's store isn't cut into.
     uint8_t mbr[S3cNand::pageSize];
     const uint32_t storeBlock = pages && pages->readPage(21 * S3cNand::pagesPerBlock, mbr)
@@ -774,7 +826,7 @@ void SocS3C2442::HardReset() {
 bool SocS3C2442::Save() {
     std::string why;
     if (halted || !machine->saveState(saved, why)) {
-        std::cerr << "rx1950: not saved, " << (halted ? std::string("the machine has stopped") : why) << std::endl;
+        std::cerr << Name() << ": not saved, " << (halted ? std::string("the machine has stopped") : why) << std::endl;
         return false;
     }
     return true;
@@ -784,8 +836,9 @@ bool SocS3C2442::Load(size_t savestateSize, void* savestateData) {
     // A machine started from the firmware has no state to load.
     if (!savestateSize || !savestateData) return true;
     std::string why;
-    if (!machine->loadState(static_cast<const uint8_t*>(savestateData), savestateSize, why)) {
-        std::cerr << "rx1950: saved state refused: " << why << std::endl;
+    const auto* data = static_cast<const uint8_t*>(savestateData);
+    if (rx5915 ? !rx5915->loadState(data, savestateSize, why) : !machine->loadState(data, savestateSize, why)) {
+        std::cerr << Name() << ": saved state refused: " << why << std::endl;
         return false;
     }
     machine->nand.dropCache();
@@ -796,6 +849,10 @@ bool SocS3C2442::Load(size_t savestateSize, void* savestateData) {
     }
     LoadCard();
     if (!RestoringCheckpoint()) DisarmMicrophone();
+    if (rx5915) {
+        StateChanged();
+        return true;
+    }
     // A session saved before sound worked has GPA1 as an address line, as the loader pins left it then; the
     // speaker amplifier needs it as an output (rx1950LoaderPins).
     if (!machine->stateHadSound) machine->gpio.con[S3cGpio::a] &= ~2u;
@@ -848,6 +905,7 @@ std::function<void()> SocS3C2442::CapturePeripheralInput() {
 }
 
 bool SocS3C2442::SetBattery(const BatteryPower& value) {
+    if (rx5915) return false;
     battery = value;
     if (machine) rx1950ApplyBattery(*machine, battery);
     return true;
@@ -856,12 +914,13 @@ bool SocS3C2442::SetBattery(const BatteryPower& value) {
 void SocS3C2442::ForwardClock(uint64_t seconds) {
     if (!seconds || halted) return;
     if (!rx1950RtcForward(machine->rtc, machine->intc, seconds))
-        std::cerr << "rx1950: the clock was left as saved, its registers don't hold a time" << std::endl;
+        std::cerr << Name() << ": the clock was left as saved, its registers don't hold a time" << std::endl;
 }
 
 // The charge and notification LED, stepped by the board's blinker in guest time. No vibrate motor.
 SoC::Attention SocS3C2442::GuestAttention() {
     Attention attention;
+    if (rx5915) return attention;
     attention.ledColour = rx1950LedColour(*machine, machine->nanoseconds());
     return attention;
 }
@@ -895,7 +954,7 @@ uint32_t* SocS3C2442::GetPendingFrame(uint32_t& firstDirtyLine, uint32_t& lastDi
 
 void SocS3C2442::JamKey(enum KeyId key, uint32_t durationMsec) {
     const auto* k = keyFor(key);
-    if (!k || halted) return;
+    if (!k || halted || rx5915) return;
     keys.jam(*machine, k->port, k->bit, true);
     jams.push_back({key, machine->nanoseconds() + uint64_t(durationMsec) * 1000000});
 }
@@ -904,6 +963,11 @@ void SocS3C2442::JamKey(enum KeyId key, uint32_t durationMsec) {
 // key pacer, the pen goes to the touch panel through the pen pacer, at most one down or up each call.
 // Events are stamped as they're taken here, which is within a frame of when the host made them.
 void SocS3C2442::PumpInput() {
+    if (rx5915) {
+        keyEventQueue->Clear();
+        penEventQueue->Clear();
+        return;
+    }
     const uint64_t now = machine->nanoseconds();
     for (auto it = jams.begin(); it != jams.end();) {
         if (it->untilNs > now) { ++it; continue; }
@@ -953,7 +1017,7 @@ uint64_t SocS3C2442::Run(uint64_t maxCycles, uint64_t cyclesPerSecond) {
         const auto stop = machine->run(std::max<uint64_t>(1, uint64_t(__uint128_t(ns) * hz / 1000000000)));
         if (stop != S3c2442Stop::budget) {
             halted = true;
-            std::cerr << "rx1950: the machine stopped: " << machine->stopText() << ", after " << machine->retired()
+            std::cerr << Name() << ": the machine stopped: " << machine->stopText() << ", after " << machine->retired()
                       << " instructions" << std::endl;
             break;
         }

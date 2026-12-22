@@ -1,6 +1,7 @@
 #ifndef FROND_SOC_S3C2442_H
 #define FROND_SOC_S3C2442_H
 
+#include <array>
 #include <cstdio>
 #include <memory>
 #include <string>
@@ -15,6 +16,9 @@
 #include "s3c2442_pen.h"
 #include "s3c_nand_store.h"
 #include "zodiac_audio.h"
+
+class Rx5915Board;
+struct Rx5915Loader;
 
 // The HP iPAQ rx1950 in the normal runtime: the S3C2442 machine (s3c2442_machine.h) with the rx1950's
 // board (rx1950_board.h, rx1950_power.h). Windows Mobile, so no PACE or guest calls. The bootloader
@@ -35,6 +39,14 @@ class SocS3C2442 : public SoC {
     // nullptr with the reason in error when it can't run.
     static SocS3C2442* Create(const uint8_t* cebl, size_t size, uint8_t* flash, size_t flashSize, std::string& error,
                               const BatteryPower& battery = {}, bool anyFirmware = false);
+    // The HP iPAQ rx5915 (rx5915_board.h) on the same machine. dump is its OS disk, for a new machine's flash; id is
+    // the flash's 16-byte unique ID, a new random one when null. With no dump the machine has an empty flash and waits
+    // for a session's flash and state. ROM data is the kernel region, which the loader stand-in starts.
+    // Its keys, touch, card, battery, sound and host ports aren't connected yet.
+    static SocS3C2442* CreateRx5915(Rx5915Loader loader, const uint8_t* dump, size_t size,
+                                    const std::array<uint8_t, 16>* id, std::string& error);
+    // The rx5915's board, null on the rx1950.
+    Rx5915Board* Rx5915() const { return rx5915.get(); }
     bool AnyFirmware() const override { return anyFirmware; }
 
     void Reset() override;
@@ -55,22 +67,22 @@ class SocS3C2442 : public SoC {
     // SDRAM cleared. WM5 formats the empty store and starts as from a new import (welcome, alignment, setup).
     void HardReset() override;
     bool HardResetSupported() const override { return true; }
-    bool InstallsToCard() const override { return true; }
+    bool InstallsToCard() const override { return !rx5915; }
     uint64_t GetTime() override { return machine->nanoseconds(); }
     uint32_t* GetPendingFrame(uint32_t& firstDirtyLine, uint32_t& lastDirtyLine) override;
     void ResetPendingFrame() override { lcdView.reset(); }
     Attention GuestAttention() override;
-    DeviceType5 GetDeviceType() override { return deviceTypeRx1950; }
+    DeviceType5 GetDeviceType() override { return rx5915 ? deviceTypeRx5915 : deviceTypeRx1950; }
     DisplayMode GetDisplayMode() override { return DisplayMode::mode_240x320; }
     void SuspendTimerInterrupts(bool) override {}
     bool LcdEnabled() override;
     // The battery reaches the guest through AIN0 and the AC and charge pins, set again after every load and reset.
-    bool BatterySupported() const override { return true; }
+    bool BatterySupported() const override { return !rx5915; }
     bool SetBattery(const BatteryPower& value) override;
     // The RTC on by the time a session was closed (rx1950RtcForward).
     void ForwardClock(uint64_t seconds) override;
     // Headphones on GPG12 (EINT20), low while they're in; put back after every load and reset like the battery.
-    bool HeadphonesSupported() const override { return true; }
+    bool HeadphonesSupported() const override { return !rx5915; }
     bool HeadphonesIn() const override { return headphones; }
     bool SetHeadphones(bool in) override;
     bool SetPcmCapture(const std::string& path) override;
@@ -140,6 +152,9 @@ class SocS3C2442 : public SoC {
     SocS3C2442() = default;
     // The loader's work at power on and at a wake: eboot into SDRAM, the clocks and the pins it sets.
     void BootLoader();
+    // Sound, serial, USB and Wi-Fi between the machine and the host.
+    void ConnectMachine();
+    const char* Name() const { return rx5915 ? "rx5915" : "rx1950"; }
     void PumpInput();
     // After a load or reset (a watchdog reset too, from its hook): host input up, sound and frames again, and the
     // host side (RestartHost).
@@ -148,6 +163,7 @@ class SocS3C2442 : public SoC {
     std::vector<uint8_t> rom, saved;
     bool anyFirmware = false;
     std::unique_ptr<S3c2442Machine> machine;
+    std::unique_ptr<Rx5915Board> rx5915;
     std::unique_ptr<S3cNandFileStore> pages;
     MemoryBuffer nandPageBuffer{};
     // Disarms now, or when the last checkpoint fence ends.
