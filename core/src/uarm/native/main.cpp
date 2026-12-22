@@ -138,6 +138,7 @@ void frondGuestAttentionChanged(int ledColour, bool vibrate, bool lamp);
 #include "h4350_doc.h"
 #include "sync/Sha256.h"
 #include "rx1950_nand_image.h"
+#include "rx5915_image.h"
 #include "ipaq210_nand_image.h"
 #include "spitz_nand.h"
 #include "spitz_font_rom.h"
@@ -443,6 +444,10 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         }
         if (profile->cohort == DeviceCohort5::magiccapRom &&
             !profile->frontend.available) {
+            cerr << "The " << profile->displayName << " isn't available yet." << endl;
+            return false;
+        }
+        if (profile->board == DeviceBoard5::s3c2442Rx5915) {
             cerr << "The " << profile->displayName << " isn't available yet." << endl;
             return false;
         }
@@ -895,6 +900,14 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         }
         const auto* image = norOrSessionData.get();
         const auto* requestedProfile = deviceProfile5(requestedDevice);
+        // The rx5915 can't start yet: its ROM and its file store are named and refused.
+        rx5915Image::Info rx5915;
+        const auto rx5915Status = rx5915Image::Inspect(image, norOrSessionLen, &rx5915);
+        if (requestedDevice == deviceTypeRx5915 || rx5915Status == rx5915Image::Status::accepted ||
+            (rx5915Status == rx5915Image::Status::userStore && requestedDevice == deviceTypeInvalid)) {
+            cerr << rx5915Image::Message(rx5915Status, rx5915) << endl;
+            return false;
+        }
         const bool namedP900 = requestedDevice == deviceTypeSonyEricssonP900;
         const bool namedP800 = requestedDevice == deviceTypeSonyEricssonP800;
         const bool namedP910 = requestedDevice == deviceTypeSonyEricssonP910;

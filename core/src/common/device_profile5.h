@@ -24,18 +24,18 @@ enum class DisplayMode {
     mode_240x400 = 21, mode_480x800 = 22, mode_800x480 = 23, mode_480x854 = 24, mode_640x480 = 25, mode_208x320 = 26, mode_336x240 = 27
 };
 
-enum class DeviceCohort5 { txNand, e2Nand, patchedE2, paravirtual, zire72Nor, tg50Nor, reserved, ez68k, vz68k, zodiacNor, rx1950Nand, spitzNand, epoc, zire31Nor, z22Nand, hplxRom, treoDiskOnChip, siboRom, deviceEmulator, h4350DiskOnChip, ipaq210Nand, tungstenTNor, clieHhe, sz68k, aximX51vDiskOnChip, nokia770Nand, nokiaN8x0OneNand, nokiaN900OneNand, magiccapRom, jornada720Rom, jornada820Rom, p900Flash, p800Flash, p910Flash, newtonRom };
+enum class DeviceCohort5 { txNand, e2Nand, patchedE2, paravirtual, zire72Nor, tg50Nor, reserved, ez68k, vz68k, zodiacNor, rx1950Nand, spitzNand, epoc, zire31Nor, z22Nand, hplxRom, treoDiskOnChip, siboRom, deviceEmulator, h4350DiskOnChip, ipaq210Nand, tungstenTNor, clieHhe, sz68k, aximX51vDiskOnChip, nokia770Nand, nokiaN8x0OneNand, nokiaN900OneNand, magiccapRom, jornada720Rom, jornada820Rom, p900Flash, p800Flash, p910Flash, newtonRom, rx5915Mdoc };
 enum class DeviceSupport5 { txDesktop, e2Desktop, zire72Desktop, inheritedUnverified, staged, reserved, experimentalDesktop, deviceEmulatorDesktop, desktop };
 // How a device is told from its firmware: the card header's company and HAL IDs, the NOR size, or a
 // big-endian 68k card header, an EPOC ROM image, a NAND boot header or an HP LX Windows CE ROM.
-enum class DeviceDetect5 { cardHeader, norSize, none, romHeader68k, epocRom, nandBoot, hplxRom, treoUpdater, siboRom, deviceEmulator, h4350Updater, ipaq210Update, clieHheSplit, aximX51vDisk, nokia770Nand, nokiaN8x0OneNand, nokiaN900OneNand, magiccapRom, jornada720Rom, jornada820Rom, p900Flash, p800Flash, p910Flash, newtonRom };
+enum class DeviceDetect5 { cardHeader, norSize, none, romHeader68k, epocRom, nandBoot, hplxRom, treoUpdater, siboRom, deviceEmulator, h4350Updater, ipaq210Update, clieHheSplit, aximX51vDisk, nokia770Nand, nokiaN8x0OneNand, nokiaN900OneNand, magiccapRom, jornada720Rom, jornada820Rom, p900Flash, p800Flash, p910Flash, newtonRom, rx5915Disk };
 // Which board model runs it. ez328, vz328 and sz328 run in frond-68k, the others in frond. imx1Zodiac is the
 // guarded i.MX1 machine behind SocIMX1, s3c2442Rx1950 the S3C2442 machine behind SocS3C2442, windermereRevo
 // the Windermere machine behind SocRevo.
 enum class DeviceBoard5 { pxa255E2, pxa270Tx, pxa270Zire72, paravirtual, none, pxa250SonyTG50, ez328, vz328, imx1Zodiac,
                           s3c2442Rx1950, pxa270Spitz, windermereRevo, pxa255Zire31, s3c2410Z22, sh7707HpLx, eigerSeries5, eigerOsaris, eigerGeofox,
                           pxa270Treo650, siboAsic9, s3c2410DeviceEmulator, pxa255H4350, pxa310Ipaq210, sa1100Series7,
-                          sa1110NetPad, omap1510TungstenT, sonyHhe, sz328, pxa270AximX51v, omap1710Nokia770, omap2420NokiaN8x0, omap3430NokiaN900, magiccapSony, magiccapEnvoy, sa1110Jornada720, sa1100Jornada820, rita, newtonA, newtonB, voyager };
+                          sa1110NetPad, omap1510TungstenT, sonyHhe, sz328, pxa270AximX51v, omap1710Nokia770, omap2420NokiaN8x0, omap3430NokiaN900, magiccapSony, magiccapEnvoy, sa1110Jornada720, sa1100Jornada820, rita, newtonA, newtonB, voyager, s3c2442Rx5915 };
 // Which button bar and silkscreen art a device gets (native/DeviceControls.h draws them).
 enum class DeviceArt { none, tx, e2, zire72, m515, iiix, tg50, zodiac, hpIpaq210, hpIpaqRx1950, hpIpaqH4350,
                        m125, iiie, iiixe, v, vx, m100, m105, m500, c500, iiic, m505, m130, m520, t415, iii,
@@ -1009,6 +1009,16 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {true, "", 240, 320, 0, 106, "Calendar|Contacts|Inbox|Wireless",
       "app1|app2|app3|app4|up|down|left|right|centre|power", -1, -1, -1, -1, false, true},
      0, 0, 296352000},
+    // HP iPAQ rx5915 (Windows Mobile 5): a Samsung S3C2442A at 400 MHz, 64 MB of SDRAM and an M-Systems mDOC, a
+    // 240x320 panel, an SD slot, Wi-Fi, Bluetooth, GPS, USB (device) and sound. No infrared and no camera. Not
+    // startable: the frontends list it greyed. The ROM is the DSK1 dump (rx5915_image.h).
+    {deviceTypeRx5915, "hp-ipaq-rx5915", "HP iPAQ rx5915", DeviceGroup5::hp, 200609, DeviceCohort5::rx5915Mdoc,
+     DeviceSupport5::staged, DeviceDetect5::rx5915Disk, 0, 0, DeviceBoard5::s3c2442Rx5915, DeviceArt::hpIpaqRx5915,
+     {false, false, false, false, false, false, false},
+     0, 0, 64u << 20, 64u << 20, DisplayMode::mode_240x320, 1u << 4, false,
+     DeviceNorLayout5::any, 0, 0, false, 32u << 20, 2048ull << 20,
+     {.width = 240, .height = 320, .sdSlot = true, .storageSlot = DeviceStorageSlot5::sd},
+     0, 0, 400000000},
     {deviceTypeNokia770, "nokia-770", "Nokia 770", DeviceGroup5::nokia, 200511,
      DeviceCohort5::nokia770Nand, DeviceSupport5::experimentalDesktop,
      DeviceDetect5::nokia770Nand, 0, 0, DeviceBoard5::omap1710Nokia770, DeviceArt::nokia770,
@@ -1573,7 +1583,7 @@ inline bool deviceProfileHasHotSyncButton5(int32_t deviceType) {
 inline bool deviceProfileHasVoiceKey5(int32_t deviceType) {
     return deviceType == deviceTypeZire72 || deviceType == deviceTypeTG50 || deviceTypeIsTungstenSlider5(deviceType) ||
            deviceType == deviceTypeRx1950 || deviceType == deviceTypeH4350 || deviceType == deviceTypeIpaq210 ||
-           deviceType == deviceTypeAximX51v || deviceTypeIsClieUx5(deviceType) || deviceType == deviceTypeClieTH55;
+           deviceType == deviceTypeRx5915 || deviceType == deviceTypeAximX51v || deviceTypeIsClieUx5(deviceType) || deviceType == deviceTypeClieTH55;
 }
 
 // The disabled USB entry in Connections. The Dana computer port and the remaining
@@ -2159,7 +2169,8 @@ inline DeviceOs5 deviceProfileOs5(const DeviceProfile5& profile) {
     if (profile.board == DeviceBoard5::pxa310Ipaq210 || profile.board == DeviceBoard5::s3c2442Rx1950 ||
         profile.board == DeviceBoard5::sh7707HpLx || profile.board == DeviceBoard5::s3c2410DeviceEmulator ||
         profile.board == DeviceBoard5::pxa255H4350 || profile.board == DeviceBoard5::pxa270AximX51v ||
-        profile.board == DeviceBoard5::sa1110Jornada720 || profile.board == DeviceBoard5::sa1100Jornada820)
+        profile.board == DeviceBoard5::sa1110Jornada720 || profile.board == DeviceBoard5::sa1100Jornada820 ||
+        profile.board == DeviceBoard5::s3c2442Rx5915)
         return DeviceOs5::windowsCe;
     return DeviceOs5::palmOs;
 }
@@ -2224,6 +2235,7 @@ enum class DeviceHardware5 : uint64_t {
     externalDisplay = uint64_t{1} << 40,
     vibrator = uint64_t{1} << 41,
     localTalk = uint64_t{1} << 42,
+    gps = uint64_t{1} << 43,
 };
 inline constexpr DeviceHardware5 deviceHardwareAll5[] = {
     DeviceHardware5::network, DeviceHardware5::infraredKeyboard, DeviceHardware5::serial, DeviceHardware5::usb,
@@ -2237,7 +2249,8 @@ inline constexpr DeviceHardware5 deviceHardwareAll5[] = {
     DeviceHardware5::mobitex, DeviceHardware5::infraredRemote, DeviceHardware5::compactFlashModem,
     DeviceHardware5::modem, DeviceHardware5::pcCard, DeviceHardware5::ardisRadio, DeviceHardware5::eeprom,
     DeviceHardware5::rtc, DeviceHardware5::smartCard, DeviceHardware5::touchpad, DeviceHardware5::externalDisplay,
-    DeviceHardware5::vibrator, DeviceHardware5::localTalk};
+    DeviceHardware5::vibrator, DeviceHardware5::localTalk,
+    DeviceHardware5::gps};
 inline constexpr const char* deviceHardwareName5(DeviceHardware5 part) {
     switch (part) {
         case DeviceHardware5::network: return "network";
@@ -2281,6 +2294,7 @@ inline constexpr const char* deviceHardwareName5(DeviceHardware5 part) {
         case DeviceHardware5::externalDisplay: return "external-display";
         case DeviceHardware5::vibrator: return "vibrator";
         case DeviceHardware5::localTalk: return "localtalk";
+        case DeviceHardware5::gps: return "gps";
         case DeviceHardware5::lid: return "lid";
         case DeviceHardware5::callAudio: return "call-audio";
     }
@@ -2297,6 +2311,8 @@ inline constexpr const char* h4350UsbReason5 = deviceHardwareReason5;
 // What Frond runs, from the capabilities.
 inline uint64_t deviceProfileSupportedHardware5(const DeviceProfile5& p) {
     const auto& caps = p.capabilities;
+    // Nothing runs on a board that isn't built.
+    if (p.board == DeviceBoard5::s3c2442Rx5915) return 0;
     const bool palmOs = deviceProfileOs5(p) == DeviceOs5::palmOs;
     auto bit = [](bool on, DeviceHardware5 part) { return on ? uint64_t(part) : 0u; };
     if (deviceTypeIsJornada5(p.deviceType)) {
@@ -2527,6 +2543,14 @@ inline uint64_t deviceProfilePendingHardware5(const DeviceProfile5& p) {
             pending |= uint64_t(DeviceHardware5::backlight) | uint64_t(DeviceHardware5::indicators) |
                        uint64_t(DeviceHardware5::ardisRadio) | uint64_t(DeviceHardware5::eeprom);
     }
+    if (p.board == DeviceBoard5::s3c2442Rx5915)
+        pending |= uint64_t(DeviceHardware5::display) | uint64_t(DeviceHardware5::touch) |
+                   uint64_t(DeviceHardware5::backlight) | uint64_t(DeviceHardware5::buttons) |
+                   uint64_t(DeviceHardware5::battery) | uint64_t(DeviceHardware5::indicators) |
+                   uint64_t(DeviceHardware5::speaker) | uint64_t(DeviceHardware5::headphones) |
+                   uint64_t(DeviceHardware5::microphone) | uint64_t(DeviceHardware5::usb) |
+                   uint64_t(DeviceHardware5::bluetooth) | uint64_t(DeviceHardware5::network) |
+                   uint64_t(DeviceHardware5::gps) | uint64_t(DeviceHardware5::internalMedia);
     if (p.board == DeviceBoard5::rita)
         pending |= uint64_t(DeviceHardware5::display) | uint64_t(DeviceHardware5::touch) |
                    uint64_t(DeviceHardware5::backlight) | uint64_t(DeviceHardware5::buttons) |

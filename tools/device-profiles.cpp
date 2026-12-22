@@ -25,6 +25,7 @@ static const char* cohortName(DeviceCohort5 cohort) {
         case DeviceCohort5::vz68k: return "vz68k-rom";
         case DeviceCohort5::sz68k: return "sz68k-rom";
         case DeviceCohort5::rx1950Nand: return "rx1950-nand";
+        case DeviceCohort5::rx5915Mdoc: return "rx5915-mdoc";
         case DeviceCohort5::ipaq210Nand: return "ipaq210-nand";
         case DeviceCohort5::nokia770Nand: return "nokia-770-nand";
         case DeviceCohort5::nokiaN8x0OneNand: return "nokia-n8x0-onenand";

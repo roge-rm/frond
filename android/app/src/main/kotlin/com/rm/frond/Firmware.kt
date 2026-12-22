@@ -947,6 +947,10 @@ object Firmware {
                     }
                 }
             }
+            Rx5915FirmwareNative.rejection(to.path, device?.id == "hp-ipaq-rx5915", device == null)?.let {
+                to.delete()
+                return it
+            }
             if (device?.rita == true) return null
             if (device == null && P900FirmwareNative.detect(to.path) != null) return null
             NewtonFirmwareNative.error(to, device?.os == "newton-os", anyFirmware)?.let {
@@ -1064,6 +1068,7 @@ object Firmware {
                 return JornadaFirmwareNative.OTHER_720
             return null
         }
+        if (!stored) Rx5915FirmwareNative.rejection(nor.path, false, false)?.let { return it }
         if (!stored) P900FirmwareNative.rejection(nor.path, false, device.rita)?.let { return it }
         val magicCap = magicCapDevice(nor)
         if (magicCap != null || device.cohort == "magic-cap-rom") {

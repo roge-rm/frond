@@ -93,6 +93,7 @@ SOURCE_CXX =		 					\
 	uarm/acx100.cpp					\
 	uarm/wifi_access_point.cpp			\
 	uarm/rx1950_nand_image.cpp			\
+	uarm/rx5915_image.cpp				\
 	uarm/soc_PXA3xx.cpp \
 	uarm/pxa3xx_Registers.cpp \
 	uarm/pxa3xx_DFC.cpp \

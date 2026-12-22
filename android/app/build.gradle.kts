@@ -350,6 +350,7 @@ val buildHostStorage = tasks.register<Exec>("buildHostStorage") {
     val magiccapJni = File(projectDir, "src/main/cpp/MagicCapFirmwareJni.cpp")
     val p900Jni = File(projectDir, "src/main/cpp/P900FirmwareJni.cpp")
     val clieJni = File(projectDir, "src/main/cpp/ClieHheFirmwareJni.cpp")
+    val rx5915Jni = File(projectDir, "src/main/cpp/Rx5915FirmwareJni.cpp")
     val common = File(coreSource, "src/common")
     val uarm = File(coreSource, "src/uarm/uarm")
     val zaurusNand = File(uarm, "spitz_nand_image.cpp")
@@ -374,6 +375,8 @@ val buildHostStorage = tasks.register<Exec>("buildHostStorage") {
     inputs.files(magiccapJni, File(common, "magiccap_image.h"), File(common, "magiccap_image.cpp"))
     inputs.files(p900Jni, File(common, "p900_image.h"), File(common, "p900_image.cpp"))
     inputs.file(clieJni)
+    inputs.files(rx5915Jni, File(uarm, "rx5915_image.h"), File(uarm, "rx5915_image.cpp"))
+    inputs.file(File(common, "device_emulator_files.h"))
     inputs.files(clieSources)
     inputs.files(listOf("clie_hhe_import.h", "ZipfileWalker.h", "sync/PalmDb.h", "sync/Sha256.h").map { File(common, it) })
     inputs.file(File(common, "h4350_firmware.h"))
@@ -402,7 +405,7 @@ val buildHostStorage = tasks.register<Exec>("buildHostStorage") {
         "-I\"$common/sync/vendor/arduinojson\" \"$treoMessagingJni\" \"$tungstenRomJni\" " +
         "\"$clieJni\" \"$x51vJni\" \"$common/x51v_image.cpp\" \"$jornadaJni\" " +
         "\"$magiccapJni\" \"$common/magiccap_image.cpp\" \"$p900Jni\" \"$common/p900_image.cpp\" " +
-        "\"$newtonJni\" \"$common/newton_image.cpp\" " +
+        "\"$newtonJni\" \"$common/newton_image.cpp\" \"$rx5915Jni\" \"$uarm/rx5915_image.cpp\" " +
         (messagingSources + clieSources + jornadaSources).joinToString(" ") { "\"$it\"" } + " " +
         "\"$hostStorage/miniz.o\" \"$hostStorage/zip.o\" \"$hostStorage/sqlite.o\" -lz -ldl -pthread " +
         "-o \"$hostStorage/libfrondcard.so\"")

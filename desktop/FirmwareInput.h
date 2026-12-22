@@ -31,6 +31,7 @@
 #include "jornada820_image.h"
 #include "magiccap_image.h"
 #include "p900_image.h"
+#include "rx5915_image.h"
 
 namespace frondFirmware {
 // The devices the desktop starts. Settings and the core get the device's fixed name from
@@ -207,6 +208,18 @@ inline ClieArchive clieArchive(QFile& file) {
     }
     last = {info.absoluteFilePath(), info.lastModified(), file.size(), archive};
     return archive;
+}
+
+// What rx5915Image makes of a file. Only files that start like one of its cases are read whole.
+inline rx5915Image::Status rx5915Firmware(QFile& file, rx5915Image::Info* info = nullptr) {
+    const auto size = file.size();
+    if (size < 512 || size > qint64(rx5915Image::maxInputBytes) || !file.seek(0)) return rx5915Image::Status::unrelated;
+    const auto head = file.read(rx5915Image::headBytes);
+    if (!rx5915Image::IsCandidate(reinterpret_cast<const uint8_t*>(head.constData()), size_t(head.size()), uint64_t(size)) ||
+        !file.seek(0))
+        return rx5915Image::Status::unrelated;
+    const auto bytes = file.readAll();
+    return rx5915Image::Inspect(reinterpret_cast<const uint8_t*>(bytes.constData()), size_t(bytes.size()), info);
 }
 
 inline bool isHp360lx(Device device) { return int(device) == deviceTypeHp360lx; }
@@ -721,6 +734,8 @@ inline magiccapImage::Result magiccapRom(QFile& rom) {
 inline Device detectDevice(const QString& norPath) {
     QFile nor(norPath);
     if (!QFileInfo(norPath).isFile() || !nor.open(QIODevice::ReadOnly)) return Device::automatic;
+    // Named though not offered, so the picker can say what the file is.
+    if (rx5915Firmware(nor) == rx5915Image::Status::accepted) return static_cast<Device>(deviceTypeRx5915);
     if (const auto newton = detectNewton(nor); newton.bootable(true))
         return static_cast<Device>(newton.device);
     const auto magiccap = magiccapRom(nor);
@@ -802,6 +817,12 @@ inline QString validateFiles(Device chosen, const QString& norPicked, const QStr
                  : nandBootDevice(chosen) ? QStringLiteral("Choose a readable Palm Z22 NAND image.")
                  : isIpaq210(chosen) ? QStringLiteral("Choose HPImage.bin for the HP iPAQ 210.")
                                       : QStringLiteral("Choose a readable firmware file.");
+    rx5915Image::Info rx5915;
+    const auto rx5915Status = rx5915Firmware(nor, &rx5915);
+    const bool chosenRx5915 = int(chosen) == deviceTypeRx5915;
+    if (chosenRx5915 || rx5915Status == rx5915Image::Status::accepted ||
+        (rx5915Status == rx5915Image::Status::userStore && chosen == Device::automatic))
+        return QString::fromStdString(rx5915Image::Message(rx5915Status, rx5915));
     const auto newton = detectNewton(nor);
     if (newton.bootable(anyFirmware || (unsupported && unsupported->allowed))) {
         if (chosen != Device::automatic && int(chosen) != newton.device)
