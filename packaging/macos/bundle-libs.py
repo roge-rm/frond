@@ -40,16 +40,35 @@ def copy_in(real):
         subprocess.run(["install_name_tool", "-id", REF + os.path.basename(real), dest], check=True)
     return dest
 
+# macdeployqt misses the Qt modules Homebrew keeps in their own folders (QtSvg).
+def copy_framework(name):
+    for pattern in (prefix + "/opt/*/lib/" + name, prefix + "/lib/" + name):
+        for hit in glob.glob(pattern):
+            shutil.copytree(os.path.realpath(hit), os.path.join(frameworks, name), symlinks=True,
+                            ignore=shutil.ignore_patterns("Headers", "*.prl"))
+            return True
+    return False
+
 def retarget(path, old, new):
     subprocess.run(["install_name_tool", "-change", old, new, path], check=True)
 
 def fix(path):
     for lib in deps(path):
-        if system(lib):
+        absent = lib.startswith(REF) and not os.path.exists(os.path.join(frameworks, lib[len(REF):]))
+        if system(lib) and not absent:
             continue
         if ".framework/" in lib:
-            if lib.startswith("@rpath/"):
-                retarget(path, lib, REF + lib[len("@rpath/"):])
+            # NAME.framework/Versions/A/NAME, whatever comes before it.
+            inner = re.search(r"[^/]+\.framework/.*", lib).group(0)
+            dest = os.path.join(frameworks, inner)
+            if not os.path.exists(dest) and not copy_framework(inner.split("/")[0]):
+                print("not found:", lib, "for", path)
+                continue
+            os.chmod(dest, 0o755)
+            retarget(path, lib, REF + inner)
+            if dest not in seen:
+                seen.add(dest)
+                queue.append(dest)
             continue
         name = os.path.basename(lib)
         if os.path.exists(os.path.join(frameworks, name)):

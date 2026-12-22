@@ -53,6 +53,8 @@ for d in "$LIB_PREFIX"/opt/*/lib; do
 done
 # shellcheck disable=SC2086
 macdeployqt "$APP" -always-overwrite -no-codesign $LIBPATHS
+# Plugins Frond has no use for, which need Qt modules of their own (QtPdf and the virtual keyboard).
+rm -rf "$APP/Contents/PlugIns/platforminputcontexts" "$APP/Contents/PlugIns/imageformats/libqpdf.dylib"
 # The cores' libraries (SDL2, libslirp and what they pull in) go into Frameworks.
 python3 packaging/macos/bundle-libs.py "$APP" "$LIB_PREFIX" "$APP/Contents/MacOS/frond" "$APP/Contents/MacOS/frond-68k"
 [ "$(ls "$APP/Contents/MacOS" | wc -l)" -eq 3 ] || { echo "make-app: MacOS should hold the desktop, frond and frond-68k"; ls -l "$APP/Contents/MacOS"; exit 1; }
