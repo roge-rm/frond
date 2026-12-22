@@ -1284,7 +1284,7 @@ Tested: discovery, sending a Memo or file by Bluetooth (OPP), PIN and Trusted De
 
 ## Windows and macOS
 
-The Windows installer (`Frond-*-setup.exe`) and zip are for 64-bit Windows, and the dmg is for Apple silicon and Intel Macs. They're made as is and I haven't tried them. They aren't signed, so Windows asks before running the installer, and on a Mac you right-click Frond and pick Open the first time. Host serial ports, the NetLib redirect, Bluetooth between machines on one computer, 68k HostLink and the debugger aren't in these builds yet.
+The Windows installer (`Frond-*-setup.exe`) and zip are for 64-bit Windows, and the dmg is for Apple silicon and Intel Macs with macOS 15 or newer. They're made as is and I haven't tried them. They aren't signed, so Windows asks before running the installer, and on a Mac you right-click Frond and pick Open the first time. Host serial ports, the NetLib redirect, Bluetooth between machines on one computer, 68k HostLink and the debugger aren't in these builds yet.
 
 ## Availability and limits
 

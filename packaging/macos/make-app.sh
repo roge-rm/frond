@@ -26,7 +26,6 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>$VERSION</string>
 <key>CFBundleVersion</key><string>$VERSION</string>
-<key>LSMinimumSystemVersion</key><string>12.0</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSMicrophoneUsageDescription</key><string>Frond passes the microphone to the emulated device.</string>
 </dict></plist>
@@ -58,6 +57,7 @@ rm -rf "$APP/Contents/PlugIns/platforminputcontexts" "$APP/Contents/PlugIns/imag
 # The cores' libraries (SDL2, libslirp and what they pull in) go into Frameworks.
 python3 packaging/macos/bundle-libs.py "$APP" "$LIB_PREFIX" "$APP/Contents/MacOS/frond" "$APP/Contents/MacOS/frond-68k"
 [ "$(ls "$APP/Contents/MacOS" | wc -l)" -eq 3 ] || { echo "make-app: MacOS should hold the desktop, frond and frond-68k"; ls -l "$APP/Contents/MacOS"; exit 1; }
+python3 packaging/macos/minimum-macos.py "$APP"
 codesign --force --deep --sign - "$APP"
 DMG="out/Frond-$VERSION-$ARCH.dmg"
 rm -f "$DMG"

@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Makes the app self-contained: copies the libraries the cores and everything in the app
-need into Contents/Frameworks, and points every reference at them.
+need into Contents/Frameworks, points every reference at them and removes the rpaths that lead out of the app.
 
 usage: bundle-libs.py APP LIB_PREFIX CORE...
 """
 import glob, os, re, shutil, subprocess, sys
+
+import macho
 
 app, prefix = sys.argv[1], sys.argv[2]
 cores = sys.argv[3:]
@@ -13,17 +15,10 @@ os.makedirs(frameworks, exist_ok=True)
 REF = "@executable_path/../Frameworks/"
 
 def deps(path):
-    out = subprocess.run(["otool", "-L", path], capture_output=True, text=True).stdout.splitlines()[1:]
-    return [m.group(1) for m in (re.match(r"\s+(\S+) \(", l) for l in out) if m]
+    return list(dict.fromkeys(lib for part in macho.read(path) for lib in part.libs))
 
 def system(lib):
     return lib.startswith(("/usr/lib/", "/System/", "@executable_path/", "@loader_path/"))
-
-def is_macho(path):
-    if os.path.islink(path) or not os.path.isfile(path):
-        return False
-    with open(path, "rb") as f:
-        return f.read(4) in (b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe", b"\xfe\xed\xfa\xcf")
 
 def find_lib(name):
     for pattern in (prefix + "/opt/*/lib/" + name, prefix + "/lib/" + name):
@@ -54,7 +49,7 @@ def retarget(path, old, new):
 
 def fix(path):
     for lib in deps(path):
-        absent = lib.startswith(REF) and not os.path.exists(os.path.join(frameworks, lib[len(REF):]))
+        absent = lib.startswith("@") and not macho.inside(app, path, lib)
         if system(lib) and not absent:
             continue
         if ".framework/" in lib:
@@ -86,12 +81,7 @@ def fix(path):
             queue.append(dest)
 
 seen = set()
-queue = [c for c in cores]
-for root, _, names in os.walk(os.path.join(app, "Contents")):
-    for n in names:
-        p = os.path.join(root, n)
-        if is_macho(p) and p not in cores:
-            queue.append(p)
+queue = cores + [p for p, _ in macho.files(app) if p not in cores]
 # SDL2 there is sdl2-compat, which loads SDL3 with dlopen when it starts, so it isn't in the link list.
 sdl3 = find_lib("libSDL3.0.dylib")
 if sdl3:
@@ -103,19 +93,14 @@ queue = [os.path.abspath(p) if not os.path.isabs(p) else p for p in queue]
 while queue:
     fix(queue.pop())
 
-# Everything in the app may only use the system's libraries and the ones in Frameworks.
-missing = []
-for root, _, names in os.walk(os.path.join(app, "Contents")):
-    for n in names:
-        p = os.path.join(root, n)
-        if not is_macho(p):
-            continue
-        own = subprocess.run(["otool", "-D", p], capture_output=True, text=True).stdout.splitlines()[1:]
-        for lib in deps(p):
-            if lib in own or lib.startswith("@loader_path/"):
-                continue
-            inside = lib.startswith(REF) and os.path.exists(os.path.join(frameworks, lib[len(REF):]))
-            if not inside and not lib.startswith(("/usr/lib/", "/System/")):
-                missing.append(p + " needs " + lib)
-if missing:
-    sys.exit("\n".join(missing))
+# An rpath may only lead to a folder in the app, not to where the library was built or installed.
+for p, parts in list(macho.files(app)):
+    for rpath in dict.fromkeys(r for part in parts for r in part.rpaths):
+        if not macho.inside(app, p, rpath):
+            os.chmod(p, 0o755)
+            subprocess.run(["install_name_tool", "-delete_rpath", rpath, p], check=True)
+
+# Everything in the app may only use the system's libraries and the ones in the app.
+problems = macho.problems(app)
+if problems:
+    sys.exit("\n".join(problems))
