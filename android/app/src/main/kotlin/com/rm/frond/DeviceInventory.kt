@@ -66,8 +66,8 @@ internal val deviceInventory = listOf(
         colourLcd = false,
         os = "magic-cap",
         vibrate = false,
-        hardwarePresent = setOf("serial", "infrared", "microphone", "serial-keyboard", "display", "touch", "buttons", "hold-switch", "speaker", "battery", "infrared-remote", "pc-card", "rtc"),
-        hardwareSupported = setOf("serial", "infrared", "microphone", "serial-keyboard", "display", "touch", "buttons", "speaker", "pc-card"),
+        hardwarePresent = setOf("serial", "infrared", "microphone", "serial-keyboard", "display", "touch", "buttons", "hold-switch", "speaker", "battery", "infrared-remote", "modem", "pc-card", "rtc"),
+        hardwareSupported = setOf("serial", "infrared", "microphone", "serial-keyboard", "display", "touch", "buttons", "speaker", "modem", "pc-card"),
     ),
     Device(
         id = "motorola-envoy",

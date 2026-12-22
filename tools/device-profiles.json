@@ -257,6 +257,7 @@
         "speaker",
         "battery",
         "infrared-remote",
+        "modem",
         "pc-card",
         "rtc"
       ],
@@ -269,6 +270,7 @@
         "touch",
         "buttons",
         "speaker",
+        "modem",
         "pc-card"
       ],
       "colour_lcd": false,

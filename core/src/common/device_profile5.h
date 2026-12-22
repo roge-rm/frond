@@ -2336,6 +2336,8 @@ inline uint64_t deviceProfileSupportedHardware5(const DeviceProfile5& p) {
     return bit(hhe || x51v || maemo || magiccap, DeviceHardware5::display) |
            bit(hhe || x51v || maemo || magiccap, DeviceHardware5::touch) |
            bit(magiccap, DeviceHardware5::pcCard) |
+           // The PIC-2000's built-in modem runs as a Hayes modem on the host; the Envoy's is pending.
+           bit(magiccap && p.deviceType == deviceTypeMagicLinkPic2000, DeviceHardware5::modem) |
            bit(magiccap && p.deviceType == deviceTypeMotorolaEnvoy,
                DeviceHardware5::ardisRadio) |
            bit(magiccap && p.deviceType == deviceTypeMotorolaEnvoy, DeviceHardware5::eeprom) |
