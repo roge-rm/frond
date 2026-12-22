@@ -1971,14 +1971,15 @@ class RunningModel(
     internal var pcLink by mutableStateOf<ZaurusPcLink?>(null)
         private set
 
-    fun openPcLink(pauseAudio: Boolean, soundEnabled: () -> Boolean, onVisibilityChanged: () -> Unit) {
+    fun openPcLink(pauseAudio: Boolean, soundEnabled: () -> Boolean, profileFiles: File? = null,
+                   onVisibilityChanged: () -> Unit) {
         val l = link ?: return
-        if (!device.zaurus || pcLink != null || busy != null || waiting() ||
-            !ZaurusUsbMode.portFree(zaurusUsbCable, zaurusUsbDriveAttached)) return
+        if (!(device.zaurus || device.rita && profileFiles != null) || pcLink != null || busy != null || waiting() ||
+            device.zaurus && !ZaurusUsbMode.portFree(zaurusUsbCable, zaurusUsbDriveAttached)) return
         val browser = ZaurusPcLink(activity, l, pauseAudio, soundEnabled, onClose = {
             pcLink = null
             onVisibilityChanged()
-        }, notify = { note = it })
+        }, notify = { note = it }, profileFiles = profileFiles)
         pcLink = browser
         onVisibilityChanged()
         browser.refresh()

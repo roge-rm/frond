@@ -1,0 +1,252 @@
+#pragma once
+
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <functional>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include "storage/FatNames.h"
+
+namespace frondNet::mRouterFiles {
+
+using Bytes = std::vector<uint8_t>;
+constexpr uint16_t createFile = 0x29;
+
+class Stream {
+   public:
+    virtual ~Stream() = default;
+    virtual void Send(const uint8_t* data, size_t count) = 0;
+    virtual void Receive(uint8_t* data, size_t count) = 0;
+};
+
+struct Entry {
+    std::string name;
+    uint32_t size;
+    bool folder;
+};
+
+inline void Require(bool condition) {
+    if (!condition) throw std::runtime_error("The phone returned an invalid file service reply.");
+}
+
+inline uint16_t Read16(const uint8_t* at) {
+    return uint16_t(at[0]) | uint16_t(at[1]) << 8;
+}
+
+inline uint32_t Read32(const uint8_t* at) {
+    return uint32_t(Read16(at)) | uint32_t(Read16(at + 2)) << 16;
+}
+
+inline void Append16(Bytes& into, uint16_t value) {
+    into.push_back(uint8_t(value));
+    into.push_back(uint8_t(value >> 8));
+}
+
+inline void Append32(Bytes& into, uint32_t value) {
+    Append16(into, uint16_t(value));
+    Append16(into, uint16_t(value >> 16));
+}
+
+inline Bytes Word(uint32_t value) {
+    Bytes bytes;
+    Append32(bytes, value);
+    return bytes;
+}
+
+inline void AppendPath(Bytes& into, const std::string& path) {
+    const auto wide = frondStorage::fat::utf16(path);
+    if (wide.size() > 255 || path.find('\0') != std::string::npos ||
+        frondStorage::fat::utf8(wide) != path)
+        throw std::runtime_error("Use a valid phone path of up to 255 UTF-16 code units.");
+    Append16(into, uint16_t(wide.size() * 2));
+    for (auto unit : wide) Append16(into, unit);
+}
+
+// Each directory entry includes two UTF-16 names and optional MIME data.
+inline void AppendDirectory(const Bytes& bytes, std::vector<Entry>& entries) {
+    constexpr size_t metadata = 40;
+    const auto aligned = [](size_t bytes) { return (bytes + 3) & ~size_t(3); };
+    for (size_t offset = 0; offset < bytes.size();) {
+        Require(bytes.size() - offset >= metadata);
+        const auto* record = bytes.data() + offset;
+        const auto aliasLength = Read32(record);
+        const auto extraBytes = Read32(record + 4);
+        const auto nameLength = Read32(record + 36);
+        Require(nameLength > 0 && nameLength <= 255 && aliasLength <= 255);
+        Require(extraBytes <= bytes.size() - offset);
+        const size_t size = aligned(aligned(metadata + 2 * nameLength) + 2 * aliasLength + extraBytes);
+        Require(bytes.size() - offset >= size && entries.size() < 4096);
+        std::u16string name;
+        for (size_t i = 0; i < nameLength; ++i) name.push_back(Read16(record + metadata + 2 * i));
+        const auto utf8 = frondStorage::fat::utf8(name);
+        Require(frondStorage::fat::utf16(utf8) == name &&
+                utf8.find_first_of("/\\:\t\r\n") == std::string::npos && utf8.find('\0') == std::string::npos);
+        if (utf8 != "." && utf8 != "..")
+            entries.push_back({utf8, Read32(record + 12), (Read32(record + 8) & 0x10) != 0});
+        offset += size;
+    }
+}
+
+class GuestError : public std::runtime_error {
+   public:
+    GuestError(const char* action, int32_t status, uint16_t operation = 0)
+        : std::runtime_error(std::string(action) + " failed (Symbian error " + std::to_string(status) + ")."),
+          code(status), operation(operation) {}
+    const int32_t code;
+    const uint16_t operation;
+};
+
+class Client {
+   public:
+    explicit Client(Stream& stream) : stream(stream) {
+        constexpr std::array<uint8_t, 40> request{
+            0, 0, 0, 0, 'S', 'C', 'R', 'F', 'S',
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            6, 0, 0, 0};
+        stream.Send(request.data(), request.size());
+        const auto status = ReadWord();
+        if (status) throw GuestError("Open file service", static_cast<int32_t>(status));
+    }
+
+    std::vector<Entry> Drives() {
+        auto drives = Checked(0x13, {}, "List drives");
+        Require(drives.size() == 26);
+        std::vector<Entry> entries;
+        for (size_t i = 0; i < drives.size(); ++i)
+            if (drives[i]) entries.push_back({std::string(1, char('A' + i)) + ':', 0, true});
+        return entries;
+    }
+
+    std::vector<Entry> List(const std::string& folder) {
+        const auto handle = Open(0x10, 0x10, DirectoryPath(folder), "Open folder");
+        std::vector<Entry> entries;
+        for (size_t replies = 0;; ++replies) {
+            Require(replies < 4096);
+            auto reply = Exchange(0x12, handle);
+            if (reply.status == endOfFile) break;
+            if (reply.status) throw GuestError("Read folder", reply.status);
+            if (reply.data.empty()) break;
+            AppendDirectory(reply.data, entries);
+        }
+        Close(handle);
+        return entries;
+    }
+
+    void Download(const std::string& path, const std::function<void(const Bytes&)>& write) {
+        const auto handle = Open(0x16, 1, path, "Open file");
+        auto request = handle;
+        Append32(request, chunkBytes);
+        for (;;) {
+            auto reply = Exchange(0x18, request);
+            if (reply.status == endOfFile) break;
+            if (reply.status) throw GuestError("Read file", reply.status);
+            Require(reply.data.size() <= chunkBytes);
+            if (reply.data.empty()) break;
+            write(reply.data);
+        }
+        Close(handle);
+    }
+
+    void Upload(const std::string& path, const std::string& temporary,
+                const std::function<size_t(uint8_t*, size_t)>& read) {
+        const auto handle = Open(createFile, 0x200, temporary, "Create upload file");
+        std::array<uint8_t, chunkBytes> buffer;
+        for (;;) {
+            const auto count = read(buffer.data(), buffer.size());
+            if (!count) break;
+            Require(count <= buffer.size());
+            auto request = handle;
+            request.insert(request.end(), buffer.begin(), buffer.begin() + count);
+            Empty(0x19, request, "Write file");
+        }
+        Empty(0x1d, handle, "Flush file");
+        Close(handle);
+        Bytes rename;
+        AppendPath(rename, temporary);
+        AppendPath(rename, path);
+        Empty(0x1f, rename, "Rename upload file");
+    }
+
+    void RemoveUpload(const std::string& path) {
+        try { Delete(path, false); }
+        catch (const GuestError& error) {
+            if (error.code != -1 && error.code != -12) throw;
+        }
+    }
+
+    void Mkdir(const std::string& path) {
+        Bytes request;
+        AppendPath(request, DirectoryPath(path));
+        Empty(0x20, request, "Make folder");
+    }
+
+    void Delete(const std::string& path, bool folder) {
+        Bytes request;
+        AppendPath(request, folder ? DirectoryPath(path) : path);
+        Empty(folder ? 0x21 : 0x1b, request, folder ? "Remove folder" : "Delete file");
+    }
+
+   private:
+    static constexpr size_t chunkBytes = 512;
+    static constexpr int32_t endOfFile = -25;
+
+    struct Reply {
+        int32_t status;
+        Bytes data;
+    };
+
+    static std::string DirectoryPath(const std::string& path) {
+        return !path.empty() && path.back() == '\\' ? path : path + '\\';
+    }
+
+    uint32_t ReadWord() {
+        std::array<uint8_t, 4> word{};
+        stream.Receive(word.data(), word.size());
+        return Read32(word.data());
+    }
+
+    Reply Exchange(uint16_t operation, const Bytes& data) {
+        Bytes request = Word(uint32_t(data.size() + 4));
+        Append16(request, operation);
+        Append16(request, ++sequence);
+        request.insert(request.end(), data.begin(), data.end());
+        stream.Send(request.data(), request.size());
+
+        const uint32_t length = ReadWord();
+        Require(length >= 8 && length <= 65534);
+        std::array<uint8_t, 8> header{};
+        stream.Receive(header.data(), header.size());
+        Require(Read16(header.data()) == 0x11 && Read16(header.data() + 2) == sequence);
+        Reply reply{static_cast<int32_t>(Read32(header.data() + 4)), Bytes(length - header.size())};
+        if (!reply.data.empty()) stream.Receive(reply.data.data(), reply.data.size());
+        return reply;
+    }
+
+    Bytes Checked(uint16_t operation, const Bytes& data, const char* action) {
+        auto reply = Exchange(operation, data);
+        if (reply.status) throw GuestError(action, reply.status, operation);
+        return std::move(reply.data);
+    }
+
+    void Empty(uint16_t operation, const Bytes& data, const char* action) {
+        Require(Checked(operation, data, action).empty());
+    }
+
+    Bytes Open(uint16_t operation, uint32_t mode, const std::string& path, const char* action) {
+        auto request = Word(mode);
+        AppendPath(request, path);
+        auto handle = Checked(operation, request, action);
+        Require(handle.size() == 4);
+        return handle;
+    }
+
+    void Close(const Bytes& handle) { Empty(1, handle, "Close file"); }
+
+    Stream& stream;
+    uint16_t sequence{};
+};
+
+}  // namespace frondNet::mRouterFiles

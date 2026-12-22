@@ -87,9 +87,9 @@ Newton machines use Exact. The NotePhone telephone, Marco radio, MessagePad 130 
 | **Windows CE, SH-3** | | | | | | | | |
 | HP 360LX | Windows CE 2.0 | 640×240 grey | CompactFlash, PC Card | yes | yes | | serial or PC Card modem | PC Link transport |
 | **Sony Ericsson, ARM** | | | | | | | | |
-| Sony Ericsson P800 | Symbian UIQ | 208×320 colour | Memory Stick | app audio | greyed out | greyed out | | |
-| Sony Ericsson P900 | Symbian UIQ | 208×320 colour | Memory Stick | app audio | greyed out | greyed out | | |
-| Sony Ericsson P910i | Symbian UIQ | 208×320 colour | Memory Stick, Pro | app audio | greyed out | yes | | |
+| Sony Ericsson P800 | Symbian UIQ | 208×320 colour | Memory Stick | app audio | greyed out | greyed out | | PC Link files over cable |
+| Sony Ericsson P900 | Symbian UIQ | 208×320 colour | Memory Stick | app audio | greyed out | greyed out | | PC Link files over cable |
+| Sony Ericsson P910i | Symbian UIQ | 208×320 colour | Memory Stick, Pro | app audio | greyed out | yes | | PC Link files over cable |
 | **Psion SIBO, V30** | | | | | | | | |
 | Psion Series 3, Acorn Pocket Book | SIBO | 240×80 monochrome | two SSD slots | buzzer and dial tones | | | | 3-Link |
 | Psion Series 3a, Acorn Pocket Book II | SIBO | 480×160 grey | two SSD slots | yes | | | | 3-Link |
@@ -392,6 +392,8 @@ In the firmware picker, choose **Sony Ericsson P800**, **Sony Ericsson P900** or
 Complete the phone's first-run setup and choose **Flight mode** from its Power menu. If it warns that drive D: is missing, dismiss the warning. Open **Applications** to use Contacts, Calendar and the other organiser apps.
 
 Use **Open flip** or **Close flip** in Frond to change the visible screen and keypad. On the P910i you can use the thumb keyboard with the flip open. Create a Memory Stick in the card panel and use the phone's apps to copy files between C: and external storage.
+
+For PC Link files, choose **Phone on** and set **Control panel → Connections → Cable** to **PC connect**. Assign the machine a profile in **Sync settings**, then open **Sync Manager → Files → Browse phone** for that profile. Open C: for phone memory, D: for an inserted Memory Stick or Z: for ROM. Use **Send file**, **Save file**, **New folder** and **Delete**. Close the browser to disconnect the cable.
 
 For infrared, select an infrared connection in Frond for each phone. Choose **Phone on** from the Power menu, then set **Control panel → Connections → Infrared** to **On**. On the sending phone, open a contact and choose **Contacts → Send as → Infrared**. Bluetooth is greyed out on the P800 and P900.
 
@@ -1376,7 +1378,8 @@ The Psion Revo family is the Revo, Revo Plus and 618c. The Psion 5mx family is t
 | App audio | MP3, MIDI and ring tones | MP3, MIDI and ring tones | MP3, MIDI and ring tones |
 | Infrared beaming | greyed out | greyed out | contacts |
 | Bluetooth | greyed out | greyed out | discovery and contact beaming |
-| Printer, PC Link, phone and mobile data | unavailable | unavailable | unavailable |
+| PC Link files | cable | cable | cable |
+| Printer, calls and mobile data | unavailable | unavailable | unavailable |
 | Camera capture and Java | unavailable | unavailable | unavailable |
 
 On the P800 and P900, Infrared returns to Off in the Control panel.

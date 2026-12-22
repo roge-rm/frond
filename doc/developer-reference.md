@@ -486,8 +486,13 @@ Start the native core with `--pc-link-cable`, or attach the cable through the co
 | --- | --- | --- |
 | `pc-link-mode` | `cable` or `off` | `pc-link`: `waiting`, `connected` or `off`. |
 | `pc-link-state` | None | Current PC link state. |
+| `pc-files-list` | Hex phone path or empty | List a folder or the drives. Each line is type (`d` or `f`), byte count and hex UTF-8 name, separated by tabs. |
+| `pc-files-get` | Hex phone path, newline, hex absolute host path | Save a file from the phone. |
+| `pc-files-put` | Hex phone path, newline, hex absolute host path | Send a file to the phone. An existing final filename is refused. |
+| `pc-files-mkdir` | Hex phone path | Make a folder. |
+| `pc-files-delete` | Hex phone path with a trailing slash for a folder | Delete a file or empty folder. |
 
-When reopening a connected save, pass `--pc-link-cable` to attach the cable and let the phone register again. The `pc-link` event reports changes to the link state.
+When reopening a connected save, pass `--pc-link-cable` to attach the cable and let the phone register again. The `pc-link` event reports changes to the link state. File commands take paths such as `C:/Documents/example.jpg`. The `file-progress` event keeps the control request open during a transfer.
 
 ### Psion PLP
 

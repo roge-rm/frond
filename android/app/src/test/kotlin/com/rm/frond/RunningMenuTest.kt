@@ -80,6 +80,17 @@ class RunningMenuTest {
         assertTrue(RunningMenu.Id.SYNC_MANAGER in ids(revo))
     }
 
+    @Test fun pSeriesOffersCableFilesInSyncManager() {
+        for (model in listOf("p800", "p900", "p910")) {
+            val phone = Device.byId("sonyericsson-$model")!!
+            assertEquals(SyncProtocol.PC_LINK, SyncProtocol.forDevice(phone))
+            assertEquals("symbian", SyncProtocol.deviceKind(SyncProtocol.forDevice(phone)))
+            assertTrue(RunningMenu.Id.SYNC_MANAGER in ids(phone))
+            assertFalse(SyncProtocol.startsFromBar(phone))
+            assertFalse(RunningMenu.Id.PC_LINK in ids(phone))
+        }
+    }
+
     @Test fun windowsCeHardReset() {
         val rx1950 = Device.entries.first { it.rx1950 }
         assertFalse(rx1950.palmOs)

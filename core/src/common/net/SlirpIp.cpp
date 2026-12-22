@@ -3,6 +3,7 @@
 #include "ActiveSyncForward.h"
 #include "MmsForward.h"
 #include "MRouterForward.h"
+#include "MRouterFileStream.h"
 #include "NetSyncForward.h"
 #include "NetSyncWakeup.h"
 #include "PalmNetTcpForward.h"
@@ -109,6 +110,7 @@ struct SlirpIp::Impl {
     bool zodiacWakeup{false};
     ActiveSyncForward activeSync;
     std::unique_ptr<MRouterForward> mRouter;
+    std::unique_ptr<MRouterFileStream> mRouterFiles;
     bool announced{false};
     std::deque<std::vector<uint8_t>> incoming;
     // ARP replies for slirp, fed in from Poll rather than from inside slirp's callback.
@@ -168,6 +170,7 @@ struct SlirpIp::Impl {
         slirp = slirp_new(&config, &callbacks, this);
         if (mode == Mode::mRouter) {
             mRouter = std::make_unique<MRouterForward>();
+            mRouterFiles = std::make_unique<MRouterFileStream>();
             if (!mRouter->Configure(slirp) && slirp) {
                 slirp_cleanup(slirp);
                 slirp = nullptr;
@@ -215,6 +218,7 @@ SlirpIp::~SlirpIp() = default;
 
 bool SlirpIp::Valid() const { return impl->slirp; }
 bool SlirpIp::MRouterRegistered() const { return impl->mRouter && impl->mRouter->Registered(); }
+MRouterFileStream* SlirpIp::MRouterFiles() { return impl->mRouterFiles.get(); }
 
 int SlirpIp::AddLoopbackTcpForward(uint16_t hostPort, uint16_t guestPort) {
     if (!Valid()) return EINVAL;
@@ -256,7 +260,7 @@ void SlirpIp::Input(const uint8_t* packet, size_t size, uint64_t now) {
             if (impl->incoming.size() < queueLimit) impl->incoming.push_back(std::move(answer));
             return;
         }
-        if (!impl->mRouter->Accept(packet, size)) return;
+        if (impl->mRouterFiles->Input(packet, size) || !impl->mRouter->Accept(packet, size)) return;
     }
     if (impl->mmsWap && IsMmsWapPacket(packet, size)) {
         const auto header = std::size_t(packet[0] & 15) * 4;
@@ -318,6 +322,10 @@ void SlirpIp::Poll(uint64_t now) {
     PollSlirp(impl->slirp, impl->descriptors, Impl::Add, Impl::Events, impl.get());
     if (impl->mRouter) {
         impl->mRouter->Poll();
+        if (impl->incoming.size() < queueLimit) {
+            auto packet = impl->mRouterFiles->Poll(now);
+            if (!packet.empty()) impl->incoming.push_back(std::move(packet));
+        }
         return;
     }
     impl->netSync.Poll();

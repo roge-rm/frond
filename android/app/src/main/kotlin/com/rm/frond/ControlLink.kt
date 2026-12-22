@@ -77,6 +77,8 @@ class ControlLink(val path: File, private val onEvent: (String, String) -> Unit)
                 val numbers = decode(parts[3]).split(' ').mapNotNull { it.toLongOrNull() }
                 lastProgressNanos = System.nanoTime()
                 if (numbers.size == 2 && numbers[1] > 0) sdProgress?.invoke(numbers[0], numbers[1])
+            } else if (parts.size == 4 && parts[0] == "0" && parts[1] == "event" && parts[2] == "file-progress") {
+                lastProgressNanos = System.nanoTime()
             } else if (parts.size == 4 && parts[0] == "0" && parts[1] == "event") {
                 onEvent(parts[2], decode(parts[3]))
             } else if (parts.size == 4) {
@@ -209,7 +211,7 @@ class ControlLink(val path: File, private val onEvent: (String, String) -> Unit)
         const val TAG = "Frond"
         val FILE_COMMANDS = setOf("sd-create", "sd-insert", "sd-export", "sd2-create", "sd2-insert", "sd2-export", "ms-create", "ms-insert", "ms-export",
             "psion-sync", "psion-backup", "psion-restore", "psion-put", "psion-get")
-        private fun fileCommand(command: String) = command in FILE_COMMANDS || command.startsWith("newton-dock-")
+        private fun fileCommand(command: String) = command in FILE_COMMANDS || command.startsWith("newton-dock-") || command.startsWith("pc-files-")
         fun cancelLine(id: String) = "0\tcancel-files\t${encode(id)}\n".toByteArray(Charsets.US_ASCII)
         val CLOSED = Reply(false, "closed", "The emulator stopped.")
 

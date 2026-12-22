@@ -31,7 +31,8 @@ internal enum class SyncProtocol(val label: String, val startCommand: String) {
     ACTIVE_SYNC("ActiveSync", "activesync-start"),
     PSION("Sync", "psion-sync"),
     NEWTON("Sync", "newton-dock-sync"),
-    MAGIC_CAP("Sync", "magiccap-sync");
+    MAGIC_CAP("Sync", "magiccap-sync"),
+    PC_LINK("PC Link", "");
 
     companion object {
         // HotSync on a Palm OS device over USB, serial or infrared, ActiveSync on Windows Mobile. A Psion syncs its
@@ -39,6 +40,7 @@ internal enum class SyncProtocol(val label: String, val startCommand: String) {
         fun forDevice(device: Device): SyncProtocol? = when {
             serialHotSync(device) || usbHotSync(device) || device.palmOs && device.infrared -> HOT_SYNC
             device.deviceEmulator || (device.rx1950 || device.ipaq210 || device.aximX51v) && device.usb -> ACTIVE_SYNC
+            device.rita -> PC_LINK
             device.epoc && device.serialPort -> PSION
             device.newtonDock -> NEWTON
             device.cohort == "magic-cap-rom" -> MAGIC_CAP
@@ -66,6 +68,7 @@ internal enum class SyncProtocol(val label: String, val startCommand: String) {
             PSION -> "psion"
             NEWTON -> "newton"
             MAGIC_CAP -> "magiccap"
+            PC_LINK -> "symbian"
             null -> ""
         }
     }

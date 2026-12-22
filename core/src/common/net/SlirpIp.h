@@ -23,6 +23,8 @@ namespace palmNet { class Gateway; }
 
 namespace frondNet {
 
+class MRouterFileStream;
+
 class SlirpIp : public IpNetwork {
    public:
     enum class Mode { internet, mRouter };
@@ -31,6 +33,7 @@ class SlirpIp : public IpNetwork {
     ~SlirpIp() override;
     bool Valid() const;
     bool MRouterRegistered() const;
+    MRouterFileStream* MRouterFiles();
     int AddLoopbackTcpForward(uint16_t hostPort, uint16_t guestPort);
     void EnableZodiacNetSyncWakeup();
     void SetPalmNetGateway(frondRadio::palmNet::Gateway* gateway);

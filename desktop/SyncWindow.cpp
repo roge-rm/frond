@@ -311,6 +311,7 @@ Protocol protocol(frondFirmware::Device device) {
         return Protocol::activeSync;
     if (deviceTypeIsNewton5(int(device)) && frondFirmware::capabilities(device).serial) return Protocol::newton;
     if (frondFirmware::psionLink(device)) return Protocol::psion;
+    if (frondFirmware::isRita(device)) return Protocol::pcLink;
     if (int(device) == deviceTypeMagicLinkPic2000 || int(device) == deviceTypeMotorolaEnvoy) return Protocol::magicCap;
     const auto caps = frondFirmware::capabilities(device);
     const bool irHotSync = frondFirmware::palmOs(device) && caps.infrared;
@@ -402,6 +403,7 @@ bool editMachine(QWidget* parent, const QString& id, Protocol protocol, bool net
     // A Psion syncs Agenda through Calendar and Tasks. Its connection is set in the guest.
     const bool psion = protocol == Protocol::psion;
     const bool newton = protocol == Protocol::newton;
+    const bool phone = protocol == Protocol::pcLink;
     const bool palm = protocol != Protocol::activeSync;
     auto* transport = !palm || (networkHotSync && !psion && !newton) ? new QComboBox(&dialog) : nullptr;
     if (transport) {
@@ -413,7 +415,7 @@ bool editMachine(QWidget* parent, const QString& id, Protocol protocol, bool net
     }
     std::array<QComboBox*, 4> actions{};
     for (int i = 0; i < (psion ? 3 : int(actions.size())); ++i) {
-        if (!palm) break;
+        if (!palm || phone) break;
         if (i == int(PimKind::contacts) && !hasContacts) {
             auto* unavailable = new QLabel(QString::fromLatin1(deviceAbsentReason5), &dialog);
             unavailable->setEnabled(false);
@@ -559,7 +561,7 @@ bool editMachine(QWidget* parent, const QString& id, Protocol protocol, bool net
                     return;
                 }
             }
-            if (!library.Assign(device, id, problem, protocol == Protocol::magicCap ? "magiccap" : newton ? "newton" : psion ? "psion" : palm ? "palm" : "winmo")) { showError(&dialog, text(problem)); return; }
+            if (!library.Assign(device, id, problem, phone ? "symbian" : protocol == Protocol::magicCap ? "magiccap" : newton ? "newton" : psion ? "psion" : palm ? "palm" : "winmo")) { showError(&dialog, text(problem)); return; }
         } else if (!library.Unassign(device, problem)) { showError(&dialog, text(problem)); return; }
         dialog.accept();
     });
@@ -666,6 +668,25 @@ SyncWindow::SyncWindow(QWidget* parent) : QDialog(parent) {
     log->setObjectName("syncLog");
     tabs->addTab(log, tr("Log"));
 
+    filesPage = new QWidget(tabs);
+    auto* filesLayout = new QVBoxLayout(filesPage);
+    browsePhone = new QPushButton(tr("Browse phone…"), filesPage);
+    browsePhone->setObjectName("syncBrowsePhone");
+    filesLayout->addWidget(browsePhone, 0, Qt::AlignLeft);
+    filesLayout->addStretch();
+    tabs->addTab(filesPage, tr("Files"));
+    tabs->setTabVisible(tabs->indexOf(filesPage), false);
+    connect(browsePhone, &QPushButton::clicked, this, [this] {
+        const auto assignment = library.FindAssignment(phoneMachine);
+        const auto selected = library.FindProfile(profileId);
+        if (!selected || !assignment || assignment->profileId != profileId) return;
+        try {
+            emit phoneFilesRequested(text(ActiveSyncFilesFolder(library.ProfilePath(*selected), true)));
+        } catch (const std::exception& error) {
+            showError(this, text(error.what()));
+        }
+    });
+
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
     layout->addWidget(buttons);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::close);
@@ -693,10 +714,20 @@ void SyncWindow::setDeviceKind(const std::string& newKind) {
     // Backups and the install queue are HotSync's; the queue also holds ActiveSync's cabs.
     tabs->setTabVisible(1, deviceKind != "winmo" && deviceKind != "psion" && deviceKind != "magiccap" && deviceKind != "newton");
     tabs->setTabVisible(2, deviceKind != "psion" && deviceKind != "magiccap" && deviceKind != "newton");
-    if (!tabs->isTabVisible(tabs->currentIndex())) tabs->setCurrentIndex(0);
+    const bool phone = deviceKind == "symbian";
+    tabs->setTabVisible(0, !phone);
+    tabs->setTabVisible(1, !phone && tabs->isTabVisible(1));
+    tabs->setTabVisible(2, !phone && tabs->isTabVisible(2));
+    tabs->setTabVisible(tabs->indexOf(filesPage), phone);
+    if (phone) tabs->setCurrentWidget(filesPage);
+    else if (!tabs->isTabVisible(tabs->currentIndex())) tabs->setCurrentIndex(0);
     if (library.Root().empty()) return;
     showPalmConduits();
     showQueue();
+}
+
+void SyncWindow::setPhoneMachine(const QString& id) {
+    phoneMachine = id.isEmpty() ? std::string() : MachineDeviceKey(id.toStdString());
 }
 
 PimKind SyncWindow::kind() const { return PimKind(recordKind->currentIndex()); }
@@ -712,7 +743,8 @@ void SyncWindow::refresh() {
         const QSignalBlocker blocked(profiles);
         profiles->clear();
         for (const auto& p : library.Profiles()) profiles->addItem(text(p.name), QVariant::fromValue<qlonglong>(p.id));
-        const auto previous = profiles->findData(QVariant::fromValue<qlonglong>(profileId));
+        const auto assignment = phoneMachine.empty() ? std::nullopt : library.FindAssignment(phoneMachine);
+        const auto previous = profiles->findData(QVariant::fromValue<qlonglong>(assignment ? assignment->profileId : profileId));
         if (previous >= 0) profiles->setCurrentIndex(previous);
     }
     changeProfile();
@@ -728,6 +760,8 @@ void SyncWindow::changeProfile() {
         if (!openProfile(library, profile, profileId, problem)) showError(this, problem);
     }
     tabs->setEnabled(profile.IsOpen());
+    const auto assignment = phoneMachine.empty() ? std::nullopt : library.FindAssignment(phoneMachine);
+    browsePhone->setEnabled(assignment && assignment->profileId == profileId);
     showPalmConduits();
     {
         const QSignalBlocker blocked(backupDevice);

@@ -1593,6 +1593,13 @@ open class FrondActivity : SDLActivity() {
                         openSheet = { openSheet(it) }, closeSheet = { openSheet(null) }, filesOpen = { filesOpen(it) },
                         startSync = ::startSync, syncMachines = { Sessions.list(this@FrondActivity) },
                         answerPartnership = ::answerPartnership,
+                        browsePhoneFiles = { folder ->
+                            menuModel?.openPcLink(false, { sound }, File(folder)) {
+                                if (!leaving) barView?.visibility =
+                                    if (menuModel?.pcLink != null || !touchHidden || barPeek) View.VISIBLE else View.GONE
+                                layoutBar()
+                            }
+                        },
                     ))
                 }
             }

@@ -12,7 +12,7 @@ class ZaurusPcLinkDialog : public QDialog {
     Q_OBJECT
  public:
     ZaurusPcLinkDialog(DesktopClient& client, QWidget* parent);
-    void browse();
+    void browse(const QString& profileFiles = {});
     void machineStopped();
     void pump();
     void reply(const QString& command, bool ok, const QString& code, const QString& message);
@@ -20,11 +20,13 @@ class ZaurusPcLinkDialog : public QDialog {
     void done(int result) override;
  private:
     enum class Connection { disconnected, opening, ready, closing };
-    enum class Job { none, list, send, receive };
+    enum class Job { none, list, send, receive, change };
     void connectCable();
     void list(const QString& folder);
     void sendFile();
     void receiveFile();
+    void makeFolder();
+    void removeEntry();
     void start(Job job, const QString& command, const QString& argument, const QString& status);
     void showListing(const QString& listing);
     void updateButtons();
@@ -36,8 +38,8 @@ class ZaurusPcLinkDialog : public QDialog {
     Connection connection{Connection::disconnected};
     Job job{Job::none};
     bool haveListing{false}, removable{false};
-    QString folder, requestedFolder;
+    QString folder, requestedFolder, phoneFiles;
     QLabel *path, *status;
     QListWidget* entries;
-    QPushButton *up, *refresh, *send, *receive;
+    QPushButton *up, *refresh, *send, *receive, *mkdir, *remove;
 };

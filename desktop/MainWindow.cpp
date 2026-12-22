@@ -2157,7 +2157,8 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
                 exchangeStage == ExchangeStage::None && cardMove.stage == CardMove::None)
                 save();
         });
-        if (command.startsWith("zaurus-pc-link-")) {
+        if (command.startsWith("zaurus-pc-link-") || command.startsWith("pc-files-") ||
+            command == "pc-link-mode" || command == "pc-link-state") {
             zaurusPcLink->reply(command, ok, code, message);
             forceButton->hide();
             runningBar->setForceStop(false);
@@ -5982,6 +5983,11 @@ void MainWindow::showSyncManager() {
             syncWindow->hide();
             startSync();
         });
+        connect(syncWindow, &SyncWindow::phoneFilesRequested, this, [this](const QString& folder) {
+            if (!client.available() || stopping || !frondFirmware::isRita(runningDevice)) return;
+            syncWindow->hide();
+            zaurusPcLink->browse(folder);
+        });
     }
     syncWindow->machineNames.clear();
     for (int i = 0; i < sessionList->count(); ++i) {
@@ -5994,11 +6000,13 @@ void MainWindow::showSyncManager() {
     // Opened during a session: only what applies to that device's kind.
     const auto protocol = client.running() && !emateDiagnostics ?
         frondDesktopSync::protocol(runningDevice) : frondDesktopSync::Protocol::none;
+    syncWindow->setPhoneMachine(protocol == frondDesktopSync::Protocol::pcLink ? syncMachineId : QString());
     syncWindow->setDeviceKind(protocol == frondDesktopSync::Protocol::hotSync      ? "palm"
                               : protocol == frondDesktopSync::Protocol::activeSync ? "winmo"
                               : protocol == frondDesktopSync::Protocol::psion      ? "psion"
                               : protocol == frondDesktopSync::Protocol::newton     ? "newton"
                               : protocol == frondDesktopSync::Protocol::magicCap   ? "magiccap"
+                              : protocol == frondDesktopSync::Protocol::pcLink     ? "symbian"
                                                                                    : "");
     syncWindow->show();
     syncWindow->refresh();

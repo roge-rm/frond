@@ -62,6 +62,7 @@
 #include "GuestExport.h"
 #include "GuestDatabaseOps.h"
 #include "GuestFiles.h"
+#include "net/MRouterFileSession.h"
 #include "FileUtil.h"
 #include "db_backup.h"
 #include "db_installer.h"
@@ -236,6 +237,7 @@ class DesktopControl {
             case DesktopChannel::Poll::request: {
                 const auto& command = request.command;
                 const bool work = command.rfind("magiccap-", 0) == 0 || command == "guest-ready" || command == "save" || (command == "install" || command == "install-copy") || (command == "export" || command == "export-db") || command == "db-list" || command == "reset" || command == "hard-reset" || command == "zaurus-update-mode" || command == "launch-app" || (command == "sync-start" && request.argument == "network") || command == "delete-db" || command == "input-replay" || command == "zaurus-install" || (command.rfind("psion-", 0) == 0 && command != "psion-keyboard-state") ||
+                                  command.rfind("pc-files-", 0) == 0 ||
                                   (command.rfind("cf-", 0) == 0 && command != "cf-state" &&
                                    command != "cf-identity" && command != "cf-protection") || (command.rfind("sd-", 0) == 0 && command != "sd-state") || (command.rfind("sd2-", 0) == 0 && command != "sd2-state") || (command.rfind("ms-",0)==0&&command!="ms-state"&&command!="ms-type"&&command!="ms-protection");
                 // Installs sent one after another finish together once they stop coming; any other
@@ -524,19 +526,142 @@ class DesktopControl {
         if (state == DesktopChannel::Cancel::gone) throw GuestFiles::Cancelled();
         return state == DesktopChannel::Cancel::cancelled;
     }
-    static void writeAtomic(const std::string& path, const void* bytes, size_t size, const GuestFiles::Cancel& cancel = {}) {
-        std::string temporary = path + ".tmp-XXXXXX";
+    Reply pcFiles(commands::Context& ctx, const std::string& command, const std::string& argument,
+                  const std::string& job) {
+        auto* rita = dynamic_cast<RitaSoc*>(ctx.soc);
+        if (!rita) return {false, "unsupported", "This device has no mRouter PC link."};
+        auto* network = rita->PcLink();
+        if (!network) return {false, "pc-link", "Connect the phone in PC connect mode."};
+        const bool download = command == "pc-files-get";
+        const bool upload = command == "pc-files-put";
+        const bool list = command == "pc-files-list";
+        const bool mkdir = command == "pc-files-mkdir";
+        const bool remove = command == "pc-files-delete";
+        if (!download && !upload && !list && !mkdir && !remove)
+            return {false, "argument", "Unknown phone file command."};
+
+        std::string path, host;
+        const auto split = argument.find('\n');
+        if ((download || upload) != (split != std::string::npos) ||
+            !decode(argument.substr(0, split), path) ||
+            ((download || upload) && (!decode(argument.substr(split + 1), host) ||
+                                      host.find(char(0)) != std::string::npos ||
+                                      !frondPosix::IsAbsolutePath(host))))
+            return {false, "argument", "Invalid file paths."};
+        const bool folder = !path.empty() && path.back() == '/';
+        if ((!list || !path.empty()) &&
+            (path.size() < 3 || path[0] < 'A' || path[0] > 'Z' || path[1] != ':' || path[2] != '/' ||
+             path.size() > 1024 || path.find_first_of("\\*?\"<>|\r\n\t", 3) != std::string::npos ||
+             path.find(':', 2) != std::string::npos || path.find(char(0)) != std::string::npos ||
+             path.find("//") != std::string::npos || (!list && path.size() == 3) ||
+             ((upload || download) && folder)))
+            return {false, "argument", "Choose an absolute phone path."};
+        for (size_t start = 3; start < path.size();) {
+            const auto slash = path.find('/', start);
+            const auto name = path.substr(start, slash == std::string::npos ? slash : slash - start);
+            if (name == "." || name == "..") return {false, "argument", "Choose an absolute phone path."};
+            if (slash == std::string::npos) break;
+            start = slash + 1;
+        }
+        std::replace(path.begin(), path.end(), '/', '\\');
+        const GuestFiles::Cancel cancel = [this, job] { return cancelFiles(job); };
+        GuestFiles::CheckCancel(cancel);
+        std::ifstream input;
+        if (upload) {
+            input.open(std::filesystem::u8path(host), std::ios::binary);
+            if (!input) return {false, "read", "Could not open the host file."};
+        }
+
+        frondNet::mRouterFiles::Session transport(*network, [&] {
+            GuestFiles::CheckCancel(cancel);
+            rita->Run(rita->CoreHz() / 200, 0);
+        });
+        frondNet::mRouterFiles::Client phone(transport);
+        auto* pendingUpload = path.empty() ? nullptr : &rita->PendingPcUpload(path[0]);
+        if (pendingUpload && !pendingUpload->empty()) {
+            try {
+                phone.RemoveUpload(*pendingUpload);
+                pendingUpload->clear();
+            } catch (const frondNet::mRouterFiles::GuestError&) {
+                if (upload) throw;
+            }
+        }
+        if (list) {
+            const auto entries = path.empty() ? phone.Drives() : phone.List(path);
+            std::string result;
+            for (const auto& entry : entries) {
+                if (path.empty() && entry.name == "D:" && !msCtrlrInserted(rita->GetMemoryStick())) continue;
+                result += std::string(entry.folder ? "d\t" : "f\t") + std::to_string(entry.size) +
+                          '\t' + encode(entry.name) + '\n';
+                if (result.size() > 500000)
+                    return {false, "size", "This folder listing is too large."};
+            }
+            return {true, "files", result};
+        }
+        auto nextProgress = std::chrono::steady_clock::time_point{};
+        const auto progress = [&] {
+            const auto now = std::chrono::steady_clock::now();
+            if (now < nextProgress) return;
+            nextProgress = now + std::chrono::seconds(1);
+            event("file-progress", "");
+            flush();
+        };
+        if (download) {
+            writeAtomicFile(host, cancel, [&](const auto& writeBytes) {
+                phone.Download(path, [&](const auto& bytes) {
+                    writeBytes(bytes.data(), bytes.size());
+                    progress();
+                });
+            });
+            return {true, "exported", "Phone file exported."};
+        }
+        if (upload) {
+            const auto stagingFolder = path.substr(0, 3) + "System\\Temp";
+            try { phone.Mkdir(stagingFolder); }
+            catch (const frondNet::mRouterFiles::GuestError& error) {
+                if (error.code != -11) throw;
+            }
+            *pendingUpload = stagingFolder + "\\Frond-" + std::to_string(timestampUsec()) + ".part";
+            try {
+                phone.Upload(path, *pendingUpload, [&](uint8_t* bytes, size_t count) {
+                    GuestFiles::CheckCancel(cancel);
+                    input.read(reinterpret_cast<char*>(bytes), count);
+                    if (input.bad() || (input.fail() && !input.eof()))
+                        throw std::runtime_error("Could not read the host file.");
+                    if (input.gcount()) progress();
+                    return size_t(input.gcount());
+                });
+                pendingUpload->clear();
+            } catch (const frondNet::mRouterFiles::GuestError& error) {
+                if (error.code == -11 && error.operation == frondNet::mRouterFiles::createFile)
+                    pendingUpload->clear();
+                throw;
+            }
+        } else if (mkdir) {
+            phone.Mkdir(path);
+        } else {
+            phone.Delete(path, folder);
+        }
+        return {true, "changed", "Phone files updated."};
+    }
+    template <class Writer>
+    static void writeAtomicFile(const std::string& path, const GuestFiles::Cancel& cancel, Writer writer) {
+        const auto target = std::filesystem::u8path(path);
+        const auto temporaryName = '.' + target.filename().u8string() + ".tmp-XXXXXX";
+        std::string temporary = (target.parent_path() / std::filesystem::u8path(temporaryName)).u8string();
         const int file = mkstemp(temporary.data());
         if (file < 0) throw std::runtime_error("cannot create output file: " + std::string(strerror(errno)));
         bool open = true;
         try {
-            const auto* data = static_cast<const uint8_t*>(bytes);
-            while (size) {
-                const auto n = write(file, data, size);
-                if (n < 0 && errno == EINTR) continue;
-                if (n <= 0) throw std::runtime_error("cannot write output file");
-                data += n; size -= n;
-            }
+            writer([file](const uint8_t* data, size_t size) {
+                while (size) {
+                    const auto n = write(file, data, size);
+                    if (n < 0 && errno == EINTR) continue;
+                    if (n <= 0) throw std::runtime_error("cannot write output file");
+                    data += n;
+                    size -= n;
+                }
+            });
             if (fsync(file) < 0) throw std::runtime_error("cannot flush output file");
             const auto closed = close(file); open = false;
             if (closed < 0) throw std::runtime_error("cannot close output file");
@@ -552,6 +677,12 @@ class DesktopControl {
             unlink(temporary.c_str());
             throw;
         }
+    }
+    static void writeAtomic(const std::string& path, const void* bytes, size_t size,
+                            const GuestFiles::Cancel& cancel = {}) {
+        writeAtomicFile(path, cancel, [&](const auto& writeBytes) {
+            writeBytes(static_cast<const uint8_t*>(bytes), size);
+        });
     }
     // Progress for SD create/import/export: an sd-progress event ("done total" in bytes) at each
     // whole percent, and a cancel-files for this job stops it.
@@ -1577,6 +1708,7 @@ class DesktopControl {
             } else if (!path.empty()) return {false, "argument", "This command takes no argument."};
             return {true, "protection", protectedSlot ? "read-only" : "writable"};
         }
+        if (command.rfind("pc-files-", 0) == 0) return pcFiles(ctx, command, path, job);
         const bool msFilesCommand = command == "ms-files" || command == "ms-get" || command == "ms-put" ||
             command == "ms-mkdir" || command == "ms-delete" || command == "ms-rename";
         const bool fileCommand = command == "save" || (command == "install" || command == "install-copy") || (command == "export" || command == "export-db") || command == "sd-insert" || command == "sd-export" || command == "sd2-insert" || command == "sd2-export" || command == "ms-insert" || command == "ms-export" || command == "input-replay";

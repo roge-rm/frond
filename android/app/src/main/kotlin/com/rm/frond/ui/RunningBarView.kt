@@ -135,6 +135,7 @@ class RunningBarActions(
     val filesOpen: (Boolean) -> Unit,
     val startSync: () -> Unit,
     val syncMachines: () -> List<Session>,
+    val browsePhoneFiles: (String) -> Unit,
     // true sets up an ActiveSync partnership, false connects as a guest.
     val answerPartnership: (Boolean) -> Unit,
 )
@@ -329,7 +330,11 @@ private fun MenuDialogs(state: RunningBarState, actions: RunningBarActions) {
                         actions.startSync()
                     }
                 } else null
-                SyncManagerScreen(machines, refresh = state.syncRefresh, protocol = state.syncProtocol, onSync = start) {
+                SyncManagerScreen(machines, refresh = state.syncRefresh, protocol = state.syncProtocol, onSync = start,
+                    phoneMachine = state.syncMachine, onBrowsePhone = { folder ->
+                        state.syncManager = false
+                        actions.browsePhoneFiles(folder)
+                    }) {
                     state.syncManager = false
                 }
             }

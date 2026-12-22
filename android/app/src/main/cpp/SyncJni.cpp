@@ -130,6 +130,14 @@ bool run(const std::string& root, JsonObjectConst in, JsonObject out, std::strin
         const auto assignment = library.FindAssignment(key);
         return assignment && assignment->profileId == id && assignment->kind == kind;
     };
+    if (op == "phone-files-folder") {
+        if (!assignedToProfile(device, "symbian")) {
+            error = "Assign the phone to this profile first.";
+            return false;
+        }
+        out["path"] = ActiveSyncFilesFolder(library.ProfilePath(*info), true);
+        return true;
+    }
     ProfileSyncLock lock;
     if ((op == "restore" || op == "install" || op == "install-member" || op == "unqueue") && !lock.Acquire(root, id, error)) return false;
     if (op == "actions") {

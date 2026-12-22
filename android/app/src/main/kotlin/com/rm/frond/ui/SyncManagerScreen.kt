@@ -308,19 +308,22 @@ private data class InstallerChoice(
 private enum class SyncSection(val label: String, val kind: SyncKind? = null) {
     CONTACTS("Contacts", SyncKind.CONTACTS), CALENDAR("Calendar", SyncKind.CALENDAR),
     TASKS("Tasks", SyncKind.TASKS), MEMOS("Memos", SyncKind.MEMOS),
-    BACKUPS("Backups"), INSTALLS("Install queue"), LOG("Sync log")
+    BACKUPS("Backups"), INSTALLS("Install queue"), LOG("Sync log"), FILES("Files")
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun SyncManagerScreen(
     machines: List<Session>, refresh: Int = 0, protocol: SyncProtocol? = null,
-    onSync: (() -> Unit)? = null, onClose: () -> Unit,
+    onSync: (() -> Unit)? = null, phoneMachine: String? = null, onBrowsePhone: ((String) -> Unit)? = null,
+    onClose: () -> Unit,
 ) {
     // Opened for one device: only what applies to its kind. Without one, everything in the profile.
     val deviceKind = SyncProtocol.deviceKind(protocol)
     // Backups are HotSync's; a Psion has no install queue either.
-    val sections = SyncSection.entries.filter {
+    val phone = protocol == SyncProtocol.PC_LINK
+    val sections = if (phone) listOf(SyncSection.FILES, SyncSection.LOG) else SyncSection.entries.filter {
+        it != SyncSection.FILES &&
         (protocol !in listOf(SyncProtocol.ACTIVE_SYNC, SyncProtocol.PSION, SyncProtocol.NEWTON, SyncProtocol.MAGIC_CAP) || it != SyncSection.BACKUPS) &&
             (protocol !in listOf(SyncProtocol.PSION, SyncProtocol.NEWTON, SyncProtocol.MAGIC_CAP) || it != SyncSection.INSTALLS)
     }
@@ -329,7 +332,7 @@ internal fun SyncManagerScreen(
     val work = remember(scope) { SyncWork(scope) }
     var profiles by remember { mutableStateOf(emptyList<ProfileChoice>()) }
     var profileId by rememberSaveable { mutableStateOf(0L) }
-    var section by rememberSaveable { mutableStateOf(SyncSection.CONTACTS) }
+    var section by rememberSaveable(protocol) { mutableStateOf(if (phone) SyncSection.FILES else SyncSection.CONTACTS) }
     var rows by remember { mutableStateOf(emptyList<JSONObject>()) }
     var assignments by remember { mutableStateOf(JSONObject()) }
     var assignment by rememberSaveable { mutableStateOf<String?>(null) }
@@ -355,11 +358,15 @@ internal fun SyncManagerScreen(
         work.run(change = false, task = {
             val library = call("profiles")
             val choices = library.profiles()
-            val id = choices.firstOrNull { it.id == selected }?.id ?: choices.firstOrNull()?.id ?: 0L
+            val assigned = if (phone && phoneMachine != null)
+                library.getJSONObject("assignments").optLong(SyncNative.deviceKey(phoneMachine)) else 0
+            val id = choices.firstOrNull { it.id == selected }?.id
+                ?: choices.firstOrNull { it.id == assigned }?.id ?: choices.firstOrNull()?.id ?: 0L
             val values = if (id == 0L) emptyList() else when (page) {
                 SyncSection.BACKUPS -> call("backups", "profile" to id).rows()
                 SyncSection.INSTALLS -> call("queue", "profile" to id, "kind" to deviceKind).rows()
                 SyncSection.LOG -> call("log", "profile" to id).rows()
+                SyncSection.FILES -> emptyList()
                 else -> call("records", "profile" to id, "kind" to page.kind!!.wire).rows()
             }
             Triple(library, id, values)
@@ -508,6 +515,14 @@ internal fun SyncManagerScreen(
                     profileControls()
                     if (selected != null) {
                         Choice("Show", section, sections, { it.label }) { if (!work.busy) { section = it; notice = null } }
+                        if (section == SyncSection.FILES && phoneMachine != null && onBrowsePhone != null) {
+                            val key = SyncNative.deviceKey(phoneMachine)
+                            TextButton(enabled = !work.busy && assignments.optLong(key) == selected.id, onClick = {
+                                work.run(change = false, task = {
+                                    call("phone-files-folder", "profile" to selected.id, "device" to key).getString("path")
+                                }, then = onBrowsePhone)
+                            }) { Text("Browse phone…") }
+                        }
                         val kind = section.kind
                         if (kind != null) {
                             androidx.compose.foundation.layout.FlowRow {
