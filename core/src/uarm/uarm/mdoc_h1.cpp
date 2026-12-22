@@ -22,7 +22,7 @@ constexpr uint32_t chipId = 0x1000, nop = 0x1002, marker = 0x1004, endian = 0x10
 constexpr uint16_t configured = 0x89;
 constexpr uint8_t modeWriteEnable = 4, bootDetect = 8, resetLatch = 0x10;
 constexpr uint8_t stickyLock = 0x10;
-constexpr uint8_t sequenceErrorBit = 0x10;
+constexpr uint8_t flashReady = 0x01, sequenceErrorBit = 0x10;
 constexpr uint8_t downloaded = 2;
 constexpr uint16_t eccRead = 0x8000, eccBch = 0x0800;
 constexpr uint8_t bchError = 0x80, pageWritten = 0x20, eccSettings = 0x1f;
@@ -62,7 +62,9 @@ bool Erased(const uint8_t* bytes, size_t size) {
 }
 
 NAND* MdocH1::InitNand(const MemoryBuffer* pageBuffer, Reschedule reschedule) {
-    return nandInit(nullptr, pageBuffer, reschedule, imageBytes, &specs, nullptr, nullptr);
+    NAND* nand = nandInit(nullptr, pageBuffer, reschedule, imageBytes, &specs, nullptr, nullptr);
+    if (nand) nandRefuseRawImage(nand, "this device's 2 GB flash can't be saved as a raw NAND image; save a session to keep it");
+    return nand;
 }
 
 bool MdocH1::ClearFlash(NAND* nand) {
@@ -327,7 +329,8 @@ uint16_t MdocH1::ReadRegister(uint32_t offset) {
         case control: return (Register(control) & (bootDetect | resetLatch)) | mode;
         case configuration: return configured;
         case downloadStatus: return downloaded;
-        case flashStatus: return sequenceError ? sequenceErrorBit : 0;
+        // Every flash operation is done by the next access. The driver polls for ready up to 400,000 times.
+        case flashStatus: return flashReady | (sequenceError ? sequenceErrorBit : 0);
         case byteData: return ReadData();
         case eccStatus: case hamming: return EccRegister(offset);
         case badBlockPage: return factoryBadBlockPage;
