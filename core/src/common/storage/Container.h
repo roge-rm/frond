@@ -32,7 +32,7 @@ constexpr uint32_t chunkBytes = 1u << 20;
 constexpr uint64_t maxPayloadBytes = 32ull << 30;  // largest card file, an SDHC card's 32 GiB
 constexpr uint64_t classicMaxBytes = 2048ull << 20;  // largest card for slots without SDHC
 constexpr uint64_t maxSideBytes = 1ull << 32;
-constexpr uint64_t maxNandRawBytes = 264ull << 20;  // 256 MiB of main bytes and 8 MiB of spare
+constexpr uint64_t maxNandRawBytes = 2112ull << 20;  // 2 GiB of main bytes and 64 MiB of spare
 
 inline uint32_t get32(const uint8_t* p) {
     return uint32_t(p[0]) | (uint32_t(p[1]) << 8) | (uint32_t(p[2]) << 16) | (uint32_t(p[3]) << 24);

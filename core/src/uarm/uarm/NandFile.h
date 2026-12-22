@@ -5,6 +5,7 @@
 #include "FileCardBacking.h"
 #include "MachineFolder.h"
 #include "SessionIo.h"
+#include "SparseCardBacking.h"
 #include "nand.h"
 
 #include <cstdio>
@@ -89,7 +90,11 @@ inline bool beginSave(const std::filesystem::path& folder, NAND* nand, frondMach
         save.kind = frondMachine::kindNand;
     }
     const uint64_t side = sideOffset(raw);
+    save.sparse = true;
     std::shared_ptr<const CardSnapshot> pin = file ? file->Snapshot() : nullptr;
+    // A new machine's large flash is pinned too, since a copy of it would take all its size in RAM.
+    if (auto* sparse = dynamic_cast<SparseCardBacking*>(nandBacking(nand)); sparse && sparse->Size() == storedBytes(raw))
+        pin = sparse->Snapshot();
     return frondNative::publishStore(folder, media, save, storedBytes(raw), frondSession::nandShape(raw),
                                      [&](uint64_t off, uint64_t n, void* dest) {
                                          return pin ? pin->Read(off, n, dest)
