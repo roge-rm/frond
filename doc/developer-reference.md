@@ -373,6 +373,7 @@ Error codes seen across commands: `argument`, `unsupported` (the device lacks it
 | `pointer-press` | The time in ms of a mouse button 1 to 3 press in the Palm's X11 window, so the app can focus the embedded window with it. Both cores send it, on X11 only. |
 | `winmo-apps`, `winmo-apps-error` | The reply to `winmo-apps`: the programs Windows Mobile has installed as the XML its Remove Programs query returns, or the error text. |
 | `serial`, `usb`, `infrared`, `bluetooth`, `microphone`, `camera` | The new state, sent when it changes, for example a peer connecting or the camera going back to the pattern. |
+| `window-scale` | The scale a `fixed:SCALE` window fit was brought down to so the device fits, in window units per device pixel. `0.000000` once it no longer is. |
 | `controller` | `on` or `off`, sent when the first host game controller is connected or the last one goes, so the app can hide the touch controls. |
 
 ### State and guest commands
@@ -663,6 +664,7 @@ Key names:
 | `up`, `down` | Navigator up and down | all |
 | `left`, `right`, `center` | Navigator left, right and select | TX, E2, Zire 72 |
 | `power` | Power; ignored on E2 de-NVFS | supported firmware |
+| `lid` | Open or close the flip on each `key-down` | P800, P900, P910 |
 | `voice` | Side voice button | Zire 72, TG50 |
 | `home-key` | Separate physical Home key | TG50 |
 | `graffiti` | Graffiti button | TG50 |
