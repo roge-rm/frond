@@ -9713,7 +9713,7 @@ internal val stagedFirmwareDevices = listOf(
         network = false,
         serialPort = true,
         microphone = false,
-        camera = false,
+        camera = true,
         keyboard = false,
         usb = true,
         infrared = true,
@@ -9761,7 +9761,7 @@ internal val stagedFirmwareDevices = listOf(
         os = "palm-os",
         vibrate = false,
         hardwarePresent = setOf("infrared-keyboard", "serial", "usb", "infrared", "microphone", "camera", "headphones"),
-        hardwareSupported = setOf("serial", "usb", "infrared"),
+        hardwareSupported = setOf("serial", "usb", "infrared", "camera"),
     ),
     Device(
         id = "palm-treo-600",

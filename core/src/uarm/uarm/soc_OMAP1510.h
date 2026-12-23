@@ -8,6 +8,7 @@
 #include <memory>
 
 #include "audio_input.h"
+#include "camera_input.h"
 #include "HostUartPort.h"
 #include "UsbDevicePort.h"
 
@@ -58,6 +59,8 @@ struct Omap1510Board {
     Omap1510Mmc mmc = Omap1510Mmc::none;
     // A buzzer on the tone generator and no codec.
     bool buzzer = false;
+    // The Zire 71's camera.
+    bool camera = false;
 };
 
 inline constexpr Omap1510Board tungstenTBoard{144000000, 16u << 20, 0x1b47002f, 0x0060, 0x1000, true, true, false, 0x40000000, {1, 5, 0x265d0c70}, Omap1510Slider::openLow};
@@ -70,7 +73,7 @@ inline constexpr Omap1510Board zire21Board{126000000, 8u << 20, 0x3b57402f, 0x00
                                            Omap1510Slider::none, 160, false, false, Omap1510Mmc::none, true};
 // OMAP310. Pen up on GPIO6, slider closed on MPUIO3, no AC power on MPUIO2 and no card on MPUIO4.
 inline constexpr Omap1510Board zire71Board{144000000, 16u << 20, 0x1b47002f, 0x0040, 0x0014, false, false, false, 0x30000000, {0, 6, 0x3a6df0e8},
-                                           Omap1510Slider::openHigh, 320, true, false, Omap1510Mmc::onLow};
+                                           Omap1510Slider::openHigh, 320, true, false, Omap1510Mmc::onLow, false, true};
 // OMAP1510. Runs its own boot card from 0. The charger, cable, headset and radio inputs rest high.
 inline constexpr Omap1510Board treo600Board{144000000, 32u << 20, 0x1b47002f, 0xffff, 0xffff, false, false, false, 0x40000000, {},
                                             Omap1510Slider::none, 160, false, true};
@@ -129,6 +132,7 @@ class Omap1510 {
     bool enableFast();
     void step();
     void setAudioQueue(AudioQueue* queue);
+    void setCameraSource(const CameraSource* source, bool fenced);
     void setMicrophoneSource(const AudioInputSource* source);
     void setMicrophoneFenced(bool fenced);
     void setSerialHooks(bool infrared, const SerialHostHooks* hooks);

@@ -17,6 +17,7 @@
 #include "MMU.h"
 #include "RAM.h"
 #include "ROM.h"
+#include "omap1510_camera.h"
 #include "omap1710_mmc.h"
 #include "omap1_peripherals.h"
 #include "patch_dispatch.h"
@@ -58,11 +59,12 @@ constexpr uint32_t nibbleMode = 1u << 22;
 constexpr uint32_t lcdDmaBase = 0xfffedb00;
 constexpr uint32_t osTimerBase = 0xfffb9000;
 constexpr unsigned osTimerIrq = 22;
-constexpr uint16_t bluetoothPower = 1 << 5;
+constexpr uint16_t bluetoothPower = 1 << 5, cameraPower = 1 << 6;
 constexpr unsigned sdSelect = 6, sdLock = 7, sdPower = 9, sdDetect = 12;
 constexpr unsigned mmcDetect = 4, mmcLock = 8;   // An MPUIO pin and a GPIO pin
 constexpr unsigned mmcIrq = 23, mmcTransmit = 21, mmcReceive = 22;
 constexpr uint32_t mmcClock = 48000000;
+constexpr unsigned cameraIrq = 1, connectorPin = 5;
 constexpr std::array<unsigned, 3> mpuTimerIrq{26, 30, 16};
 
 struct InputPins {
@@ -184,14 +186,21 @@ struct I2c {
     std::array<uint8_t, 16> rtcRegisters{};
     std::array<uint8_t, 256> codecRegisters{};
     uint8_t rtcPointer = 0, codecPointer = 0;
+    Omap1510Camera* camera = nullptr;   // On the Zire 71.
+
+    bool onCamera() const { return camera && camera->powered && registers[0x2c / 4] == Omap1510Camera::slave; }
 
     uint8_t transfer(uint8_t data, bool write, Rtc& rtc) {
         const bool isRtc = registers[0x2c / 4] == 0x51;
-        auto& pointer = isRtc ? rtcPointer : codecPointer;
+        auto& pointer = isRtc ? rtcPointer : onCamera() ? camera->pointer : codecPointer;
         if (write && addressByte) {
             pointer = data;
             addressByte = false;
             return 0;
+        }
+        if (onCamera()) {
+            if (write) camera->sensor[pointer] = data;
+            return camera->readSensor();
         }
         if (!isRtc) {
             // AIC23B sends the register address and the top data bit first.
@@ -261,7 +270,7 @@ struct I2c {
                 if ((value & 0x8401) == 0x8401) {
                     const unsigned slave = registers[0x2c / 4];
                     addressByte = (value & 0x200) != 0;
-                    if (slave != 0x1a && slave != 0x51) status = 2;
+                    if (slave != 0x1a && slave != 0x51 && !onCamera()) status = 2;
                     else if (!remaining) status = 4;
                     else status = addressByte ? 0x10 : 8;
                 }
@@ -542,10 +551,9 @@ struct Omap1510::Impl {
         McBsp mcbsp1;
         Omap1710Mmc mmc;
         Treo600 treo;
+        Omap1510Camera camera;
         // The first is the reset status, where bit 0 is a power-on reset.
-        std::array<Register, 15> registers{{{resetStatus, 1}, {pwtBase}, {pwtBase + 4}, {pwtBase + 8},
-            {cameraBase}, {cameraBase + 4}, {cameraBase + 8}, {cameraBase + 0xc}, {cameraBase + 0x10},
-            {cameraBase + 0x14}, {cameraBase + 0x18},
+        std::array<Register, 8> registers{{{resetStatus, 1}, {pwtBase}, {pwtBase + 4}, {pwtBase + 8},
             {led1Base}, {led1Base + 4}, {led2Base}, {led2Base + 4}}};
         uint64_t nextSound = UINT64_MAX, copyDone = UINT64_MAX, nextMmc = UINT64_MAX;
         // The buzzer's next burst, when its tone began, the frames since and the place in the wave (32 bits a cycle).
@@ -556,6 +564,7 @@ struct Omap1510::Impl {
     } extras{board.cpuHz};
 
     Impl(uint8_t* flash, uint32_t bootOffset, const Omap1510Board& board) : board(board), sdram(board.dramSize) {
+        if (board.camera) i2c.camera = &extras.camera;
         rom = romInit(mem, 0, flash, flashSize);
         mainRam = ramInit(mem, nullptr, sdramBase, board.dramSize, &sdram.data, true);
         internalRam = ramInit(mem, nullptr, sramBase, sramSize, &sram.data, false);
@@ -836,7 +845,8 @@ struct Omap1510::Impl {
     void updateUsb() {
         const unsigned mux = registerValue(funcMux);
         const bool vbus = usbCable && (!(mux & (1u << 18)) || (mux & (1u << 19)));
-        usb.setConnection(registerValue(ulpdSoftRequest) & (1u << 4), vbus);
+        // The other ROMs never ask for the clock by hand: the controller asks for its own.
+        usb.setConnection(!board.tungstenT || (registerValue(ulpdSoftRequest) & (1u << 4)), vbus);
     }
 
     void updateUsbInterrupts() {
@@ -920,6 +930,47 @@ struct Omap1510::Impl {
             break;
         }
         updateMmc(cycle);
+    }
+
+    void updateCamera(uint64_t now) {
+        extras.camera.schedule(now, board.cpuHz);
+        setPending(level1, cameraIrq, extras.camera.irq());
+    }
+
+    // One line of the picture, or of the gap between pictures. A channel that starts part way down waits for
+    // the next picture.
+    void tickCamera() {
+        auto& camera = extras.camera;
+        const auto channel = std::find_if(dma.begin(), dma.end(), [](const auto& ch) {
+            return ch.enabled() && ch.request() == Omap1510Camera::request;
+        });
+        const bool wanted = channel != dma.end() && (camera.mode & 0x100);
+        if (!camera.line) {
+            camera.taken = wanted;
+            if (wanted) camera.takePicture();
+        }
+        if (camera.line < camera.height()) {
+            if (camera.taken && wanted) {
+                for (unsigned pair = 0; pair < camera.width() / 2 && channel->enabled(); ++pair) {
+                    const uint32_t word = camera.word(camera.line, pair);
+                    if ((channel->regs[0] & 3) != 2 || !inMemory(channel->destination, 4) ||
+                        !memAccess(mem, channel->destination, 4, true, const_cast<uint32_t*>(&word))) {
+                        channel->regs[3] |= 1;
+                        channel->regs[1] &= ~0x80;
+                        break;
+                    }
+                    nextLinkElement(*channel, false);
+                }
+                updateDmaIrq(unsigned(channel - dma.begin()));
+            } else camera.taken = false;
+        }
+        if (++camera.line == camera.height()) {
+            camera.status |= Omap1510Camera::frameUp;
+            ++camera.frameNumber;
+        } else if (camera.line == camera.height() + camera.porch() / 2) camera.status |= Omap1510Camera::frameDown;
+        if (camera.line >= camera.height() + camera.porch()) camera.line = 0;
+        camera.nextLine = cycle + camera.lineClocks(board.cpuHz);
+        updateCamera(cycle);
     }
 
     void startDma(DmaChannel& ch) {
@@ -1212,7 +1263,7 @@ struct Omap1510::Impl {
     uint64_t nextDeadline() const {
         uint64_t next = std::min({lcd.nextFrame, rtc.nextSecond, dsp.deadline(), uart1.deadline(), uart3.deadline(), nextDma});
         if (!hostIoPaused) next = std::min(next, bluetooth.nextPoll);
-        next = std::min({next, extras.nextSound, extras.copyDone, extras.nextMmc, extras.nextBuzz});
+        next = std::min({next, extras.nextSound, extras.copyDone, extras.camera.nextLine, extras.nextMmc, extras.nextBuzz});
         for (const auto& timer : mpuTimers)
             if (timer.deadline) next = std::min(next, timer.deadline);
         if (osTimer.deadline) next = std::min(next, (osTimer.deadline - 1) / 32768 + 1);
@@ -1224,6 +1275,7 @@ struct Omap1510::Impl {
         if (cycle >= extras.nextSound) tickSound();
         if (cycle >= extras.copyDone) finishCopies();
         if (cycle >= extras.nextMmc) tickMmc();
+        if (cycle >= extras.camera.nextLine) tickCamera();
         if (cycle >= extras.nextBuzz) {
             playBuzzer(cycle);
             updateBuzzer(cycle);
@@ -1340,6 +1392,7 @@ struct Omap1510::Impl {
             return mcbsp3.access(address - 0xe1017000, size, write, value, nullptr);
         if (address >= i2cBase && address < i2cBase + 0x40) {
             const bool ok = i2c.access(address - i2cBase, size, write, value, rtc);
+            if (board.camera) updateCamera(now);
             if (write) scheduleSound(now);
             return ok;
         }
@@ -1498,6 +1551,11 @@ struct Omap1510::Impl {
                 updateMmc(now);
                 return ok;
             }
+            if (address >= cameraBase && address < cameraBase + 0x1c) {
+                const bool ok = size == 4 && extras.camera.access(address - cameraBase, write, value);
+                updateCamera(now);
+                return ok;
+            }
             const bool buzzer = write && address >= pwtBase && address <= pwtBase + 8;
             if (buzzer) playBuzzer(now);
             if (accessRegisters(extras.registers, address, write, value)) {
@@ -1528,7 +1586,8 @@ struct Omap1510::Impl {
             case 4: return penDown ? 2047 : 4095;
             case 5: return penX;
             // AUX: open on the Tungsten T. The later boards pull it up, and an accessory pulls it down.
-            case 6: return board.tungstenT ? 0 : 4095;
+            // The Zire 71 tells its USB cable by the lowest of the levels in its ROM's table.
+            case 6: return board.tungstenT ? 0 : board.camera && usbCable ? 0x0f0 : 4095;
             case 7: return 675 * 4095 / 2500;
         }
         return 0;
@@ -1561,6 +1620,10 @@ struct Omap1510::Impl {
                 readWrite(keypad.columns, write, value);
                 if (write) {
                     if (keypad.update()) level2.pending |= 1u << 1;
+                    if (board.camera) {
+                        extras.camera.setPower(keypad.columns & cameraPower);
+                        updateCamera(now);
+                    }
                     const bool powered = board.tungstenT && (keypad.columns & bluetoothPower);
                     if (powered != bluetooth.powered) {
                         bluetooth.setPower(powered, hostIoPaused);
@@ -1774,6 +1837,12 @@ void Omap1510::setAudioQueue(AudioQueue* queue) {
     impl->dsp.queue = queue;
 }
 
+void Omap1510::setCameraSource(const CameraSource* source, bool fenced) {
+    auto& camera = impl->extras.camera;
+    camera.source = source ? *source : CameraSource{};
+    camera.fenced = fenced;
+}
+
 void Omap1510::setMicrophoneSource(const AudioInputSource* source) {
     if (impl->dsp.input.disarm) impl->dsp.input.disarm(impl->dsp.input.context);
     impl->dsp.input = source ? *source : AudioInputSource{};
@@ -1833,6 +1902,11 @@ UsbDevicePort Omap1510::usbPort() { return impl->usb.port(); }
 void Omap1510::setUsbCable(bool attached) {
     impl->usbCable = attached;
     impl->gpio.setInput(0, attached);
+    if (impl->board.camera) {
+        // The connector's own pin. The ROM takes either edge.
+        impl->mpuio.setInput(connectorPin, attached);
+        impl->setPending(impl->level2, 5, impl->mpuio.status & ~impl->mpuio.mask);
+    }
     impl->setPending(impl->level1, 14, impl->gpio.status & ~impl->gpio.mask);
     impl->updateUsb();
     updateUsbIrqs();

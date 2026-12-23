@@ -64,6 +64,7 @@ class SocTungstenT final : public SoC, public RomPace {
     bool PowerSleeping() const override { return machine->powerSleeping(); }
     AudioInputDemand MicrophoneDemand() override { return machine->microphoneDemand(); }
     void SetMicrophoneSource(const AudioInputSource* source) override;
+    void SetCameraSource(const CameraSource* source);
     void SetAudioOutputFenced(bool fenced) override {
         outputFenced = fenced;
         OnSetAudioQueue(audioQueue);
@@ -123,6 +124,7 @@ class SocTungstenT final : public SoC, public RomPace {
     Omap1510::Access fault{};
     AudioInputSource microphone{};
     unsigned microphoneFences = 0;
+    CameraSource camera{};
     AudioQueue* captureQueue = nullptr;
     std::FILE* capture = nullptr;
     uint64_t captureFrames = 0, captureLoud = 0;

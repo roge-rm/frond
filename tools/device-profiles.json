@@ -1094,7 +1094,8 @@
       "hardware_supported": [
         "serial",
         "usb",
-        "infrared"
+        "infrared",
+        "camera"
       ],
       "colour_lcd": false,
       "os": "palm-os",
@@ -1135,7 +1136,7 @@
       "menu_y": 412,
       "rotating_status_bar": false,
       "sd_slot": false,
-      "camera": false,
+      "camera": true,
       "fast_audio_md5": "",
       "network": false,
       "microphone": false,

@@ -201,12 +201,20 @@ void SocTungstenT::AttachMachine(bool checkpoint) {
     OnSetAudioQueue(audioQueue);
     machine->setMicrophoneSource(&microphone);
     machine->setMicrophoneFenced(microphoneFences != 0);
+    machine->setCameraSource(&camera, microphoneFences != 0);
 }
 
 void SocTungstenT::SetMicrophoneSource(const AudioInputSource* source) {
     machine->setMicrophoneSource(source);
     microphone = source ? *source : AudioInputSource{};
     if (microphoneFences && microphone.fence) microphone.fence(microphone.context, true);
+}
+
+void SocTungstenT::SetCameraSource(const CameraSource* source) {
+    if (camera.disarm) camera.disarm(camera.context);
+    camera = source ? *source : CameraSource{};
+    if (microphoneFences && camera.fence) camera.fence(camera.context, true);
+    machine->setCameraSource(&camera, microphoneFences != 0);
 }
 
 void SocTungstenT::DisarmMicrophone() {
@@ -221,6 +229,8 @@ void SocTungstenT::FenceMicrophone(bool on) {
     const bool fenced = microphoneFences != 0;
     machine->setMicrophoneFenced(fenced);
     if (wasFenced != fenced && microphone.fence) microphone.fence(microphone.context, fenced);
+    machine->setCameraSource(&camera, fenced);
+    if (wasFenced != fenced && camera.fence) camera.fence(camera.context, fenced);
     if (!fenced && microphoneDisarmPending) DisarmMicrophone();
 }
 

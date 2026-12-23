@@ -385,7 +385,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      DeviceNorLayout5::smallAndBigCards, 0, 0x20000, false, 32u << 20, 1024ull << 20,
      {false, "zire-71", 320, 320, 120, 100, "Date Book|Address|To Do List|Note Pad",
       "app1|app2|app3|app4|up|down|left|right|centre|power", 26, 356, 26, 412,
-      false, false, false, "", "zire-71"},
+      false, false, true, "", "zire-71"},
      0, 0, 144000000},
     // The GSM model, from its updater's flash image. The radio, card slot, camera and battery gauge come later.
     {deviceTypePalmTreo600, "palm-treo-600", "Palm Treo 600", DeviceGroup5::palmOs5, 200310,
@@ -2658,7 +2658,7 @@ inline uint64_t deviceProfilePendingHardware5(const DeviceProfile5& p) {
                    uint64_t(DeviceHardware5::infrared) | uint64_t(DeviceHardware5::bluetooth) |
                    uint64_t(DeviceHardware5::infraredKeyboard) | uint64_t(DeviceHardware5::microphone);
     if (p.deviceType == deviceTypePalmZire71)
-        pending |= uint64_t(DeviceHardware5::camera) | uint64_t(DeviceHardware5::microphone);
+        pending |= uint64_t(DeviceHardware5::microphone);
     if (p.deviceType == deviceTypePalmTreo600)
         pending |= uint64_t(DeviceHardware5::usb) | uint64_t(DeviceHardware5::serial) |
                    uint64_t(DeviceHardware5::infrared) | uint64_t(DeviceHardware5::speaker) |
