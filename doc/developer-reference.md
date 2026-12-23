@@ -15,6 +15,8 @@ For full Nokia 770 audio in a native build, install `libavcodec-dev`, `libavutil
 decoders and builds a pinned static iLBC encoder. It can reuse the Android source archive
 cache or download the encoder archive on the first build. `make deb` sets the flag itself.
 
+The packages build the core without asserts (`CORE_NDEBUG=1`, set in `packaging/core-build.mk`), and packaging stops if a core still has them. `make package-cores` builds just the two cores that way. An ordinary build keeps its asserts.
+
 The Android app is in `android/` and builds with Gradle (`./gradlew assembleDebug`). On top of the desktop packages it needs `meson` and a JDK, 17 or newer (`sudo apt install meson openjdk-21-jdk`), and the Android SDK with its location in `ANDROID_HOME` or `android/local.properties`. Install NDK 28.2.13676358 and CMake 4.1.2 into the SDK first (`sdkmanager "ndk;28.2.13676358" "cmake;4.1.2"`). The first build downloads the native dependencies, including the Nokia 770 audio codecs, so it needs internet access.
 
 The core is in `core/` (based on CloudpilotEmu) and Dynarmic is in `vendor/dynarmic`.

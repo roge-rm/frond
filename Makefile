@@ -15,15 +15,29 @@ export FROND_PKG_ROOT = $(abspath $(PKG_ROOT))
 # A link left pointing at a wiped folder stops the build here.
 $(foreach l,$(OBJ_ROOT) out,$(if $(shell test -L '$(l)' && test ! -e '$(l)' && echo x),$(error $(l) is a link to a missing folder ($(shell readlink '$(l)')): recreate that folder, or remove the link)))
 $(shell mkdir -p $(OBJ_ROOT))
+# Packages build the core with packaging/core-build.mk, so without asserts, and keep its objects apart from an
+# ordinary build's.
+CORE_OBJ = $(OBJ_ROOT)/core
+ifneq ($(filter deb package-cores,$(MAKECMDGOALS)),)
+include packaging/core-build.mk
+CORE_OBJ = $(OBJ_ROOT)/core-package
+# The runners are linked there too, so neither kind of build picks up the other's.
+UARM_BIN = $(abspath $(CORE_OBJ))/cp-uarm$(EXE_SUFFIX)
+CLOUDPILOT_BIN = $(abspath $(CORE_OBJ))/frond-68k$(EXE_SUFFIX)
+UARM_BIN_FLAGS = BINARY_NATIVE=$(UARM_BIN)
+CLOUDPILOT_BIN_FLAGS = BINARY_NATIVE=$(CLOUDPILOT_BIN)
+endif
+UARM_BIN ?= core/src/uarm/cp-uarm$(EXE_SUFFIX)
+CLOUDPILOT_BIN ?= core/src/cloudpilot/frond-68k$(EXE_SUFFIX)
 # The core sub-makes put each folder's objects in FROND_CORE_OBJ/<folder>/.
-CORE_OBJ_FLAGS = FROND_CORE_OBJ=$(abspath $(OBJ_ROOT))/core
-UARM_OBJ = $(OBJ_ROOT)/core/uarm/.build
+CORE_OBJ_FLAGS = FROND_CORE_OBJ=$(abspath $(CORE_OBJ))
+UARM_OBJ = $(CORE_OBJ)/uarm/.build
 # The link lists below take every object in UARM_OBJ, so drop the ones whose source was removed.
 $(shell rm -f $(UARM_OBJ)/uarm/jit_sh3_dynarmic.o)
-COMMON_OBJ = $(OBJ_ROOT)/core/common/.build
-COMMON_LIB = $(OBJ_ROOT)/core/common/libcommon.a
-COMMON_NET_LIB = $(OBJ_ROOT)/core/common/libcommon-net.a
-CLOUDPILOT_OBJ = $(OBJ_ROOT)/core/cloudpilot/.build-frond
+COMMON_OBJ = $(CORE_OBJ)/common/.build
+COMMON_LIB = $(CORE_OBJ)/common/libcommon.a
+COMMON_NET_LIB = $(CORE_OBJ)/common/libcommon-net.a
+CLOUDPILOT_OBJ = $(CORE_OBJ)/cloudpilot/.build-frond
 # The desktop's CMake build, on the resolved path: moc writes includes relative to it, and those
 # go wrong through a link.
 DESKTOP_BUILD = $(realpath $(OBJ_ROOT))/desktop
@@ -68,16 +82,16 @@ export MAEMO_CODEC_ROOT ?= $(abspath $(OBJ_ROOT))/maemo-codecs
 include core/src/uarm/maemo-codecs.mk
 
 out/frond: $(COMMON_LIB) $(COMMON_NET_LIB) $(CORE_JIT_DEPS) $(MAEMO_CODEC_DEP)
-	$(MAKE) -C core/src/uarm $(CORE_OBJ_FLAGS) bin $(CORE_JIT_FLAGS)
+	$(MAKE) -C core/src/uarm $(CORE_OBJ_FLAGS) $(UARM_BIN_FLAGS) bin $(CORE_JIT_FLAGS)
 	mkdir -p out
-	cp core/src/uarm/cp-uarm$(EXE_SUFFIX) out/frond$(EXE_SUFFIX).new
+	cp $(UARM_BIN) out/frond$(EXE_SUFFIX).new
 	mv -f out/frond$(EXE_SUFFIX).new out/frond$(EXE_SUFFIX)
 
 # The 68k runner for DragonBall devices, from Cloudpilot's core in src/cloudpilot.
 out/frond-68k: $(COMMON_LIB) $(COMMON_NET_LIB)
-	$(MAKE) -C core/src/cloudpilot $(CORE_OBJ_FLAGS) FROND_68K=1 frond-68k$(EXE_SUFFIX)
+	$(MAKE) -C core/src/cloudpilot $(CORE_OBJ_FLAGS) $(CLOUDPILOT_BIN_FLAGS) FROND_68K=1 bin
 	mkdir -p out
-	cp core/src/cloudpilot/frond-68k$(EXE_SUFFIX) out/frond-68k$(EXE_SUFFIX).new
+	cp $(CLOUDPILOT_BIN) out/frond-68k$(EXE_SUFFIX).new
 	mv -f out/frond-68k$(EXE_SUFFIX).new out/frond-68k$(EXE_SUFFIX)
 
 # Build the PE shims for a Linux desktop that runs installers through Wine.
@@ -165,6 +179,10 @@ desktop: out/frond
 deb: DESKTOP_DEV_PATHS := OFF
 deb: installer-shims desktop out/frond-68k build/bluetooth-provider/emulator/btvirt bluetooth-opp-peer
 	python3 tools/package-deb.py
+
+# The cores as every package builds them, for the Windows and macOS workflows.
+.PHONY: package-cores
+package-cores: out/frond out/frond-68k
 
 # This Frond's Bluetooth radio. The pinned BlueZ source is fetched once with
 # python3 tools/build-bluetooth-provider.py --fetch.
@@ -266,7 +284,7 @@ $(DYNARMIC_OBJ)/.built: FORCE
 # The checkout tools/build-bluetooth-provider.py --fetch made and built.
 BLUETOOTH_PROVIDER ?= build/bluetooth-provider
 bluetooth-opp-peer: prepare $(COMMON_LIB) $(COMMON_NET_LIB) $(BLUETOOTH_PROVIDER)/emulator/btvirt
-	python3 tools/build-bluetooth-opp-peer.py --source $(BLUETOOTH_PROVIDER)
+	python3 tools/build-bluetooth-opp-peer.py --source $(BLUETOOTH_PROVIDER) --common $(CORE_OBJ)/common
 
 # Link protocol library (link/): pairing, Noise KK, records and the channel mux. Monocypher is
 # vendored unchanged in link/monocypher/ and built as C.

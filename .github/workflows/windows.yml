@@ -57,7 +57,7 @@ jobs:
         if: inputs.build_run == ''
         run: |
           set -o pipefail
-          make -k -j4 BUILD_JOBS=4 out/frond out/frond-68k 2>&1 | tee build.log
+          make -k -j4 BUILD_JOBS=4 package-cores 2>&1 | tee build.log
           ls -l out
 
       - name: Build the desktop
