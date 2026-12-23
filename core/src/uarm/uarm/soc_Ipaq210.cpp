@@ -106,6 +106,14 @@ SocIpaq210* SocIpaq210::Create(uint8_t* flash, size_t size, std::string& error) 
         }, [](void* context) {
             cpuSetSlowPath(static_cast<SocIpaq210*>(context)->cpu, SLOW_PATH_REASON_RESCHEDULE);
         }, &self);
+    // FROND_DELAY_SKIP=0 runs the drivers' waits on OSCR in full.
+    const char* delay = std::getenv("FROND_DELAY_SKIP");
+    if (self.batching && (!delay || std::strcmp(delay, "0") != 0))
+        cpuSetDelayCounter(self.cpu, 0x40a00010, [](void* context, uint32_t ticks) {
+            const auto& soc = *static_cast<SocIpaq210*>(context);
+            const uint64_t phase = uint32_t(soc.timerPhase + cpuCyclesInProgress(soc.cpu) * soc.batchPhase);
+            return ((uint64_t(std::min(ticks, 1u << 24)) << 32) - phase + soc.batchPhase - 1) / soc.batchPhase;
+        }, &self);
     // FROND_SPIN_SKIP=0 runs programs' idle loops in full.
     const char* spin = std::getenv("FROND_SPIN_SKIP");
     if (self.batching && (!spin || std::strcmp(spin, "0") != 0)) cpuSetSpinSkip(self.cpu, true);

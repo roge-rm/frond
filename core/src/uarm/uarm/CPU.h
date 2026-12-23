@@ -475,6 +475,24 @@ bool cpuJitCostHintDropPage(struct ArmCpu *cpu, uint32_t page, int policy);
 // can't tell. afterAccess: called straight after the charged access that maps the page (a fill), whose policy it
 // takes when that was the last access; otherwise, and for anything else, a table walk.
 int cpuJitCostPagePolicy(struct ArmCpu *cpu, uint32_t mva, bool afterAccess);
+// With the full cost model: charges an aligned load of up to 4 bytes from a page the JIT has an entry for, as the
+// general path does. False, with nothing charged, when the hint has no entry for the page (loadPage).
+bool cpuJitPlainLoad(struct ArmCpu *cpu, uint32_t mva);
+// A word store to an uncached RAM page the guest may write, host being the word's place: charged and made as the
+// general path does, translated code and table words there included. False, with nothing done, when the hint has no
+// entry for it.
+bool cpuJitPlainStore(struct ArmCpu *cpu, uint32_t mva, uint8_t *host, uint32_t value);
+// Whether all the hint holds for a page was noted under the policy of its loadPage entry, so the same mapping can
+// go on with it.
+bool cpuJitCostHintKept(struct ArmCpu *cpu, uint32_t page);
+// A free-running counter register at physical address pa that delay loops wait on, or 0. clocks gives the core clocks
+// from now to its next ticks steps, rounded up. Fast skips the passes of such a loop (Env::DelayLoop).
+void cpuSetDelayCounter(ArmCpu *cpu, uint32_t pa, uint64_t (*clocks)(void *, uint32_t ticks), void *context);
+// The clocks until the counter at va has moved by ticks, 0 when va isn't the counter. And its value now, uncharged.
+uint64_t cpuJitDelayClocks(ArmCpu *cpu, uint32_t va, uint32_t ticks);
+bool cpuJitDelayRead(ArmCpu *cpu, uint32_t va, uint32_t *value);
+// Passes the delay loop skip left out, in every CPU (tests).
+uint64_t cpuJitDelaySkips();
 // Stores Fast's write buffer store thunk took (CostJitHint::thunkHits).
 uint64_t cpuJitStoreThunkHits(const struct ArmCpu *cpu);
 // The clocks the region and data cache charges are worked out from, in kHz.
