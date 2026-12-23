@@ -187,16 +187,20 @@ constexpr DeviceProfile5 zodiacProfile5(DeviceType5 type, const char* name, cons
 
 inline constexpr size_t clieNxNorBytes5 = 0xb90000;  // the small card and the NX70V's 0xb70000 byte big card
 
-constexpr DeviceProfile5 clieNxProfile5(DeviceType5 type, const char* name, const char* label, DeviceArt art) {
-    return {type, name, label, DeviceGroup5::sonyClie, 200211, DeviceCohort5::tg50Nor, DeviceSupport5::staged,
-            DeviceDetect5::cardHeader, 0x736f6e79 /* sony */, 0x63726462 /* crdb */,
+constexpr DeviceProfile5 clieNxProfile5(DeviceType5 type, const char* name, const char* label, DeviceArt art,
+                                        uint32_t released = 200211, uint32_t halId = 0x63726462 /* crdb */,
+                                        size_t norSize = clieNxNorBytes5, size_t bigCard = 0x20000,
+                                        uint32_t ram = 16u << 20, uint16_t stripHeight = 330,
+                                        const char* buttons = "up|down|app1|app2|app3|app4|power") {
+    return {type, name, label, DeviceGroup5::sonyClie, released, DeviceCohort5::tg50Nor, DeviceSupport5::staged,
+            DeviceDetect5::cardHeader, 0x736f6e79 /* sony */, halId,
             DeviceBoard5::pxa250SonyTG50, art,
             {.network = false, .keyboard = true, .serial = false, .usb = false, .fastAudio = false,
              .infrared = false, .bluetooth = false, .sound = true},
-            clieNxNorBytes5, 0, 16u << 20, 16u << 20, DisplayMode::mode_320x480, 1u << 6, false,
-            DeviceNorLayout5::smallAndBigCards, 0, 0x20000, false, 0, 0,
-            {.available = false, .width = 320, .height = 480, .stripHeight = 330,
-             .appNames = "Date Book|Address|To Do|Memo Pad", .buttons = "up|down|app1|app2|app3|app4|power",
+            norSize, 0, ram, ram, DisplayMode::mode_320x480, 1u << 6, false,
+            DeviceNorLayout5::smallAndBigCards, 0, bigCard, false, 0, 0,
+            {.available = false, .width = 320, .height = 480, .stripHeight = stripHeight,
+             .appNames = "Date Book|Address|To Do|Memo Pad", .buttons = buttons,
              .storageSlot = DeviceStorageSlot5::memoryStick, .holdPresent = true, .holdSupported = true,
              .sideTabWidth = 38, .memoryStick = true},
             4 | 8 | 16 | 32 | 64 | 128, 0, 200000000};
@@ -500,6 +504,8 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
     // The same ROM code and card IDs. A flat ROM is taken as an NX70V unless the NX60 is picked.
     clieNxProfile5(deviceTypeClieNX70V, "sony-clie-nx70v", "Sony CLIÉ NX70V", DeviceArt::nx70v),
     clieNxProfile5(deviceTypeClieNX60, "sony-clie-nx60", "Sony CLIÉ NX60", DeviceArt::nx60),
+    clieNxProfile5(deviceTypeClieNX73V, "sony-clie-nx73v", "Sony CLIÉ NX73V", DeviceArt::nx73v,
+                   200306, 0x746c646f /* tldo */, 32u << 20, 0xc0000),
     {deviceTypePilotProfessional, "pilot-professional", "PalmPilot Professional", DeviceGroup5::palmClassic, 199703,
      DeviceCohort5::ez68k, DeviceSupport5::experimentalDesktop,
      DeviceDetect5::none, 0, 0, DeviceBoard5::ez328, DeviceArt::pilotProfessional,
@@ -1523,7 +1529,7 @@ inline bool palmZ22NandImage5(size_t size, Reader read) {
 // A shared ROM can identify the family. Sessions still check the exact device type.
 inline bool deviceProfileTakesArmRom5(int32_t device, int32_t detected) {
     return detected >= 0 && (device == detected || (deviceTypeIsZodiac5(device) && deviceTypeIsZodiac5(detected)) ||
-                             (deviceTypeIsClieNx5(device) && deviceTypeIsClieNx5(detected)));
+                             (deviceTypeIsClieNx70Rom5(device) && deviceTypeIsClieNx70Rom5(detected)));
 }
 
 // Built devices only; reserved names have no internal type.
@@ -2599,7 +2605,10 @@ inline uint64_t deviceProfilePendingHardware5(const DeviceProfile5& p) {
                    uint64_t(DeviceHardware5::serial) | uint64_t(DeviceHardware5::usb) |
                    uint64_t(DeviceHardware5::infrared) | uint64_t(DeviceHardware5::atrac) |
                    uint64_t(DeviceHardware5::wiredRemote);
-    if (p.deviceType == deviceTypeClieNX70V) pending |= uint64_t(DeviceHardware5::camera);
+    if (deviceTypeIsClieNx5(p.deviceType) && p.deviceType != deviceTypeClieNX60)
+        pending |= uint64_t(DeviceHardware5::camera);
+    if (p.deviceType == deviceTypeClieNX73V || p.deviceType == deviceTypeClieNZ90)
+        pending |= uint64_t(DeviceHardware5::bluetooth);
     if (deviceTypeIsClieUx5(p.deviceType) || p.deviceType == deviceTypeClieTH55)
         pending |= uint64_t(DeviceHardware5::serial) |
                    uint64_t(DeviceHardware5::usb) | uint64_t(DeviceHardware5::infrared) |

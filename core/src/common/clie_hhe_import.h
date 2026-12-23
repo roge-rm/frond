@@ -10,10 +10,13 @@ namespace clieHheFirmware {
 
 inline constexpr size_t maxArchiveSize = 32u << 20;
 
-enum class Model { ux40, ux50, th55, vz90, nx60, nx70v };
+enum class Model { ux40, ux50, th55, vz90, nx60, nx70v, nx73v, nx80v, nz90 };
 
-// The NX models run from NOR flash with a small and a big card. The others load a ROM image into RAM.
-inline constexpr bool RunsFromFlash(Model model) { return model == Model::nx60 || model == Model::nx70v; }
+// The NX and NZ models run from NOR flash with a small and a big card. The others load a ROM image into RAM.
+inline constexpr bool RunsFromFlash(Model model) {
+    return model == Model::nx60 || model == Model::nx70v || model == Model::nx73v || model == Model::nx80v ||
+           model == Model::nz90;
+}
 
 
 struct SplitRomInfo {

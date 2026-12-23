@@ -15,7 +15,6 @@ namespace {
     constexpr uint32_t HAL_ID_TUNGSTEN_E2 = 'hspr';
     constexpr uint32_t HAL_ID_PV = 'PvPv';
     constexpr uint32_t HAL_ID_ZIRE_72 = 'aZ72';
-    constexpr size_t BIG_CARD_OFFSET = 0x20000;
 
     constexpr uint32_t SIGNATURE = 0xfeedbeef;
 
@@ -77,7 +76,7 @@ size_t RomInfo5::GetHeaderOffset() const { return headerOffset; }
 uint32_t RomInfo5::GetRecommendedRamSize() const {
     const auto device = GetDeviceType();
     if (deviceTypeIsTungstenSlider5(device)) return deviceProfile5(device)->minRam;
-    if (deviceTypeIsClieTg5(device)) return 16u << 20;
+    if (deviceTypeIsClieTg5(device)) return deviceProfile5(device)->minRam;
     return IsDmitryPatched() || IsZire72() ? (32ul << 20) : (16ul << 20);
 }
 
@@ -106,7 +105,8 @@ bool RomInfo5::HasSmallAndBigCards() const {
     if (!isValid || headerOffset != 0) return false;
 
     bool error = false;
-    const size_t big = BIG_CARD_OFFSET;
+    const auto* profile = deviceProfile5(GetDeviceType());
+    const size_t big = profile && profile->bigCardOffset ? profile->bigCardOffset : 0x20000;
     if (Read32(big + 8, error) != SIGNATURE) return false;
 
     const std::string bigName = ReadString(big + 0x10, 32, error);

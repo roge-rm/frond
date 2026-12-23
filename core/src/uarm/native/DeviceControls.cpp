@@ -4963,7 +4963,22 @@ const NxLook& nxLook(DeviceControlStyle style) {
     return style==DeviceControlStyle::nz90 ? nz90Look : style==DeviceControlStyle::nx80v ? nx80vLook : nx73vLook;
 }
 
-// An NX keyboard key from nx70vLegends: a round silver cap (pills for the wide ones) or a square
+// The legend of an NX keyboard key. The NZ90 has the NX70V's characters, the NX73V and NX80V the TG50's.
+Tg50Legend nxLegend(DeviceControlStyle style, int index) {
+    Tg50Legend legend=nx70vLegends[index];
+    if(style==DeviceControlStyle::nz90)return legend;
+    for(int drive=2;drive<8;++drive)for(int column=1;column<7;++column) {
+        if(nxMatrixKey(drive,column)!=nx70vKey(index))continue;
+        const auto& tg50=tg50Legends[(drive-2)*7+column];
+        // Tab, Space and the like keep the NX's words.
+        const bool character=std::strlen(tg50.face)==1;
+        if(character)return tg50;
+    }
+    legend.blue="";
+    return legend;
+}
+
+// An NX keyboard key: a round silver cap (pills for the wide ones) or a square
 // dark one, the legend on it and the symbols printed under it.
 void paintNxKey(Canvas& canvas, const SDL_Rect& r, float corner, bool held, const Tg50Legend& legend, int index,
                 const NxLook& look) {
@@ -5104,7 +5119,7 @@ void paintNxControls(Canvas& canvas, const DeviceControlProfile& profile, Device
         if(b.section!=DeviceControlSection::keyboard)continue;
         const int index=b.key-keyIdKeyboard;
         if(index<0 || index>=nx70vKeyCount)continue;
-        paintNxKey(canvas,b.bounds,look.square ? b.corner : b.bounds.h*0.5f,down(b.key),nx70vLegends[index],index,look);
+        paintNxKey(canvas,b.bounds,look.square ? b.corner : b.bounds.h*0.5f,down(b.key),nxLegend(profile.style,index),index,look);
     }
 }
 

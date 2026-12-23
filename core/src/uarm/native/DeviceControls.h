@@ -4284,6 +4284,15 @@ inline const DeviceControlProfile& nxControls(DeviceArt art) {
         }
         return k;
     };
+    // The NX73V and NX80V have the TG50's characters on the three keys after Alt, in its order.
+    auto tg50Characters=[](std::vector<DeviceButton> k) {
+        for(auto& b:k) {
+            if(b.key==nxMatrixKey(7,2))b.label="Minus";
+            else if(b.key==nxMatrixKey(6,4)) {b.key=nxMatrixKey(6,3);b.label="Comma";}
+            else if(b.key==nxMatrixKey(6,3)) {b.key=nxMatrixKey(6,4);b.label="Full stop";}
+        }
+        return k;
+    };
     auto profile=[&](const std::vector<DeviceButton>& k,DeviceControlStyle style) {
         DeviceControlProfile p=base;
         p.buttons=k.data();p.count=k.size();p.style=style;
@@ -4292,7 +4301,7 @@ inline const DeviceControlProfile& nxControls(DeviceArt art) {
     static const std::vector<DeviceButton> nx73vKeys=[&] {
         std::vector<DeviceButton> top;
         for(size_t i=0;i<base.count;++i)if(base.buttons[i].section==DeviceControlSection::main)top.push_back(base.buttons[i]);
-        return keys(top,0);
+        return tg50Characters(keys(top,0));
     }();
     static const std::vector<DeviceButton> nx80vKeys=[&] {
         auto k=keys({
@@ -4302,7 +4311,7 @@ inline const DeviceControlProfile& nxControls(DeviceArt art) {
             {keyIdHard4, {240,12,28,28}, "Memo Pad", DeviceControlIcon::memo, 14},
         },0);
         for(auto& b:k)if(b.section==DeviceControlSection::keyboard)b.bounds.y-=base.height-base.keyboardHeight-nx80vMainHeight;
-        return k;
+        return tg50Characters(k);
     }();
     static const std::vector<DeviceButton> nz90Keys=keys({
         {keyIdHard1, {46,44,32,32}, "Date Book", DeviceControlIcon::calendar, 16},

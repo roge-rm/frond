@@ -174,17 +174,24 @@ void pacePatchInit(struct PacePatch* patch, uint32_t romBase, void* rom, size_t 
 }
 
 namespace {
-// Where the PACE database sits in each ROM that has the TG50's PACE code, told apart by size.
+// Where the PACE database sits in each ROM that has the TG50's PACE. The database is the same in all
+// of them. The NX73V and NX80V ROMs have the same size, so the name at the place is checked too.
 struct Tg50Layout {
-    size_t romSize, database, codeStart, codeEnd, initResource, refnumSite;
+    size_t romSize, database;
+    size_t codeStart = database + 0x80, codeEnd = database + 0x38170, initResource = database + 0x381c4,
+           refnumSite = database + 0x199e0;
 };
 constexpr Tg50Layout tg50Layouts[] = {
-    {0xc70000, 0x0d2f68, 0x0d2fe8, 0x10b0d8, 0x10b12c, 0x0ec948},  // TG50
-    {0xb90000, 0x0d2518, 0x0d2598, 0x10a688, 0x10a6dc, 0x0ebef8},  // NX70V and NX60
+    {0xc70000, 0x0d2f68},   // TG50
+    {0xb90000, 0x0d2518},   // NX70V and NX60
+    {32u << 20, 0x173108},  // NX73V
+    {32u << 20, 0x172dd0},  // NX80V
+    {16u << 20, 0x0d2b64},  // NZ90
 };
-const Tg50Layout* tg50Layout(size_t romSize) {
+const Tg50Layout* tg50Layout(const void* rom, size_t romSize) {
+    if (!rom) return nullptr;
     for (const auto& layout : tg50Layouts)
-        if (layout.romSize == romSize) return &layout;
+        if (layout.romSize == romSize && !memcmp(static_cast<const uint8_t*>(rom) + layout.database, "PACE", 5)) return &layout;
     return nullptr;
 }
 constexpr uint32_t tg50VirtualBase = 0x20000000;
@@ -247,7 +254,7 @@ bool tg50RefnumHookable(const Tg50Layout& rom, const uint8_t* data) {
 bool pacePatchDiscoverTg50(PacePatch* patch, uint32_t romBase, const void* original, size_t size) {
     if (!patch) return false;
     *patch = {};
-    const auto* layout = tg50Layout(size);
+    const auto* layout = tg50Layout(original, size);
     if (!original || !layout || uint64_t(romBase) + size > uint64_t(UINT32_MAX) + 1)
         return false;
     const auto* data = static_cast<const uint8_t*>(original);
@@ -314,7 +321,7 @@ bool pacePatchInitTg50(PacePatch* patch, uint32_t romBase, const void* original,
     PacePatch candidate{};
     if (!shadow || shadow == original ||
         !pacePatchDiscoverTg50(&candidate, romBase, original, size)) return false;
-    const auto* layout = tg50Layout(size);
+    const auto* layout = tg50Layout(original, size);
     const size_t entry = candidate.enterPace - romBase;
     const auto* data = static_cast<const uint8_t*>(original);
     auto* code = static_cast<uint8_t*>(shadow);
@@ -411,7 +418,7 @@ bool pacePatchOriginalTg50EntryForDiagnostic(PacePatch* patch, uint32_t romBase,
     auto* code = static_cast<uint8_t*>(shadow);
     if (memcmp(code + offset, replacement, sizeof(replacement))) return false;
     memcpy(code + offset, static_cast<const uint8_t*>(original) + offset, sizeof(replacement));
-    paceHookDispatch(code, offset, tg50Layout(size)->codeEnd, INSTR_PACE_DISPATCH, paceDispatchInstr);
+    paceHookDispatch(code, offset, tg50Layout(original, size)->codeEnd, INSTR_PACE_DISPATCH, paceDispatchInstr);
     patch->romDispatchHooked = false;
     diagnosticOriginalShadow = shadow;
     return true;

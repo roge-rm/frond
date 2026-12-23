@@ -543,11 +543,13 @@ inline KeyId tg50HostKey(SDL_Scancode scan) {
 inline KeyId builtInKeyboardKey(const DeviceControlProfile& profile, SDL_Scancode scan) {
     if (profile.style == DeviceControlStyle::ux50 || profile.style == DeviceControlStyle::ux40) return uxHostKey(scan);
     if (profile.style == DeviceControlStyle::tg50) return tg50HostKey(scan);
-    if (profile.style != DeviceControlStyle::nx70v) return keyInvalid;
-    // The same matrix, with ; and comma where the TG50 has comma and minus.
-    if (scan == SDL_SCANCODE_MINUS) return keyInvalid;
-    if (scan == SDL_SCANCODE_SEMICOLON) return nxMatrixKey(6, 3);
-    if (scan == SDL_SCANCODE_COMMA) return nxMatrixKey(7, 2);
+    if (!deviceNxStyle(profile.style)) return keyInvalid;
+    // The same matrix. The NX70V and NZ90 have ; and comma where the others have comma and minus.
+    if (profile.style == DeviceControlStyle::nx70v || profile.style == DeviceControlStyle::nz90) {
+        if (scan == SDL_SCANCODE_MINUS) return keyInvalid;
+        if (scan == SDL_SCANCODE_SEMICOLON) return nxMatrixKey(6, 3);
+        if (scan == SDL_SCANCODE_COMMA) return nxMatrixKey(7, 2);
+    }
     const KeyId key = tg50HostKey(scan);
     if (key == keyInvalid) return key;
     return nxMatrixKey(2 + (key - keyIdKeyboard) / 7, (key - keyIdKeyboard) % 7);

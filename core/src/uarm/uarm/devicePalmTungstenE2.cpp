@@ -223,7 +223,7 @@ static void deviceApplyBattery(Device *dev) {
         return;
     }
     if (dev->tg50) {
-        tg50BoardSetBatteryCount(dev->tg50, pxaBatteryCount(PxaBatteryBoard::tg50, percent, charging));
+        tg50BoardSetBattery(dev->tg50, pxaBatteryCount(PxaBatteryBoard::tg50, percent, charging), percent);
         tg50BoardSetCharging(dev->tg50, charging, dev->battery.ChargeInProgress());
         return;
     }
@@ -544,7 +544,7 @@ struct Device *deviceSetup(enum DeviceType5 type, struct SocPeriphs *sp,
     }
 
     if (deviceTypeIsClieTg5(type)) {
-        dev->tg50 = tg50BoardSetup(sp, kp,reschedule,getTime,deviceTypeIsClieNx5(type));
+        dev->tg50 = tg50BoardSetup(sp, kp,reschedule,getTime,type);
         return dev;
     }
 

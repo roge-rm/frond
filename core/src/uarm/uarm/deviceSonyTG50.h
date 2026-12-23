@@ -3,6 +3,7 @@
 #define FROND_DEVICE_SONY_TG50_H
 #include <functional>
 #include "device.h"
+#include "device_type5.h"
 
 #include "i2sdev_AK4534.h"
 struct Tg50Board;
@@ -10,12 +11,15 @@ AudioInputDemand tg50BoardInputDemand(Tg50Board *);
 void tg50BoardSetInputSource(Tg50Board *, const AudioInputSource *);
 void tg50BoardFenceInput(Tg50Board *, bool);
 void tg50BoardDisarmInput(Tg50Board *);
-constexpr uint32_t tg50PhysicalRamSize = 16u << 20;
+constexpr uint32_t tg50PhysicalRamSize(int deviceType) {
+    return deviceType == deviceTypeClieNX80V ? 32u << 20 : 16u << 20;
+}
 // The extra MiB and the mirror reproduce uARM's RAM-probe workaround.
-constexpr uint32_t tg50RamBackingSize = 17u << 20;
+constexpr uint32_t tg50RamBackingSize(int deviceType) { return tg50PhysicalRamSize(deviceType) + (1u << 20); }
 
-// nx is the CLIE NX70V and NX60's version of the board: a swivel lid, other hard keys and a CF slot.
-Tg50Board *tg50BoardSetup(SocPeriphs *, Keypad *,Reschedule,GetEmuTime,bool nx);
+// The type picks the board's version. The NX models and the NZ90 add a swivel lid, other hard keys and
+// a CF slot. The NX73V, NX80V and NZ90 have a second set of app keys, and the NZ90 a USB host chip.
+Tg50Board *tg50BoardSetup(SocPeriphs *, Keypad *,Reschedule,GetEmuTime,DeviceType5 type);
 // The NX lid: closed, and the screen turned round on its hinge. No effect on the TG50.
 void tg50BoardSetLid(Tg50Board *, bool closed, bool turned);
 bool tg50BoardLidClosed(const Tg50Board *);
@@ -45,7 +49,7 @@ void tg50BoardSetAccessoryAux(Tg50Board *, uint16_t mV);
 // Nothing on the connector: AUX at full scale.
 void tg50BoardSetConnectorEmpty(Tg50Board *);
 // The AD7873 VBAT count (pxa_battery.h), 1720 (4200 mV) when full.
-void tg50BoardSetBatteryCount(Tg50Board *, uint16_t count);
+void tg50BoardSetBattery(Tg50Board *, uint16_t count, unsigned percent);
 // The charger: uc A13 low is charging, A14 low with A2 low external power (DAL 0x24f88 and 0x22abc). A2 always
 // reads low here, so external power pulls A14 low and a charge in progress A13; a full battery on the charger
 // leaves A13 high (charge done).

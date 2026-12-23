@@ -31,6 +31,9 @@ extern "C" JNIEXPORT jstring JNICALL Java_com_rm_frond_ClieHheFirmwareNative_ide
         case clieHheFirmware::Model::vz90: id = "sony-clie-vz90"; break;
         case clieHheFirmware::Model::nx60: id = "sony-clie-nx60"; break;
         case clieHheFirmware::Model::nx70v: id = "sony-clie-nx70v"; break;
+        case clieHheFirmware::Model::nx73v: id = "sony-clie-nx73v"; break;
+        case clieHheFirmware::Model::nx80v: id = "sony-clie-nx80v"; break;
+        case clieHheFirmware::Model::nz90: id = "sony-clie-nz90"; break;
     }
     const auto identity = std::string(id) + (info.supported ? "\t1" : "\t0") + (info.bluetooth ? "\t1" : "\t0");
     return env->NewStringUTF(identity.c_str());

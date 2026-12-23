@@ -202,6 +202,9 @@ inline ClieArchive clieArchive(QFile& file) {
             case clieHheFirmware::Model::vz90: archive.device = Device(deviceTypeClieVZ90); break;
             case clieHheFirmware::Model::nx60: archive.device = Device(deviceTypeClieNX60); break;
             case clieHheFirmware::Model::nx70v: archive.device = Device(deviceTypeClieNX70V); break;
+            case clieHheFirmware::Model::nx73v: archive.device = Device(deviceTypeClieNX73V); break;
+            case clieHheFirmware::Model::nx80v: archive.device = Device(deviceTypeClieNX80V); break;
+            case clieHheFirmware::Model::nz90: archive.device = Device(deviceTypeClieNZ90); break;
         }
         archive.supported = rom.supported;
     } else {

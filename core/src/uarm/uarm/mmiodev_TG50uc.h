@@ -19,6 +19,13 @@ void tg50ucSetKeyPressed(struct TG50uc* uc, uint32_t sdlKey, bool pressed);
 
 
 
+// The NX73V, NX80V and NZ90's second row of app keys on the lid, strobed by A3. It takes the app keys
+// while the lid is closed with the screen turned out (A10 and A11 low).
+void tg50ucEnableTabletKeys(TG50uc *);
+// The NZ90's registers at 0x1a0 to 0x1ff: 0x1a0 to 0x1b8 only keep their values, 0x1c0 and 0x1e0 are two battery
+// gauge channels (clie_gauge.h), the second one empty.
+void tg50ucEnableChargerRegisters(TG50uc *);
+void tg50ucSetGaugeBattery(TG50uc *, unsigned percent, unsigned millivolts);
 void tg50ucReset(TG50uc *);
 void tg50ucSetSoundAccess(TG50uc*, void (*)(void*, uint32_t, bool, uint32_t&), void*);
 void tg50ucRestoreSoundIrq(TG50uc*, bool high);

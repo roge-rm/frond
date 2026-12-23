@@ -35,7 +35,8 @@ constexpr uint32_t tg50SramSize = 1024;
 constexpr uint32_t nxCfBase = 0x10000000;
 constexpr uint32_t nxCfSize = 0x48;
 
-// NX uc port A inputs. Lid closed and screen turned read low, the Hold switch reads high when on.
+// NX uc port A inputs. Lid closed and screen turned read low, the Hold switch reads high when on. On the
+// NX73V and NX80V it reads low when on, as on the TG50 (SonyDAL, straps of 2 and up).
 constexpr unsigned nxHoldPin = 4, nxTurnedPin = 10, nxLidPin = 11, nxPanelReversePin = 12;
 // GPIO5 is the NX's CF controller interrupt, idle high.
 constexpr unsigned nxCfIrqPin = 5;
@@ -60,8 +61,61 @@ struct NxCfController {
     }
 };
 
+// The NZ90's ISP1362 USB host and device chip on CS3, only as far as the DAL's start code needs it:
+// its registers keep what is written and nothing raises an interrupt.
+constexpr uint32_t isp1362Base = 0x0c000000;
+constexpr uint32_t isp1362Size = 0x10;
+// Its two interrupt lines, idle high.
+constexpr unsigned isp1362IrqPins[] = {6, 8};
+
+struct Isp1362Registers {
+    enum : uint32_t { hostData = 0x0, hostCommand = 0x4, deviceData = 0x8, deviceCommand = 0xc };
+    static constexpr uint16_t chipId = 0x3630;
+    uint16_t command{}, half{}, deviceCode{};
+    std::array<uint16_t, 256> host{};    // two halves per register, the low one first
+    std::array<uint16_t, 128> device{};  // a device command's write code is even, its read code is one more
+
+    static bool Access(void *context, uint32_t pa, uint_fast8_t size, bool write, void *buf) {
+        auto &usb = *static_cast<Isp1362Registers *>(context);
+        const uint32_t offset = pa - isp1362Base;
+        if (offset >= isp1362Size || (offset & 3) || size == 1) return false;
+        uint16_t value = 0;
+        if (write) memcpy(&value, buf, 2);
+        switch (offset) {
+            case hostCommand:
+                if (write) { usb.command = value & 0xff; usb.half = 0; }
+                break;
+            case hostData: {
+                const unsigned index = usb.command & 0x7f;
+                auto &reg = usb.host[index * 2 + usb.half];
+                if (write) { if (usb.command & 0x80) reg = value; }
+                else value = index == 0x27 ? chipId : reg;
+                usb.half ^= 1;
+                break;
+            }
+            case deviceCommand:
+                if (write) usb.deviceCode = value & 0xff;
+                break;
+            case deviceData:
+                if (write) usb.device[usb.deviceCode / 2] = value;
+                else value = usb.deviceCode == 0xb5 ? chipId : usb.device[usb.deviceCode / 2];
+                break;
+        }
+        if (!write) { memset(buf, 0, size); memcpy(buf, &value, 2); }
+        return true;
+    }
+    template <typename H> void State(H &h) {
+        h.Do16(command).Do16(half).Do16(deviceCode).DoBuffer16(host.data(), host.size())
+            .DoBuffer16(device.data(), device.size());
+        half &= 1;
+        deviceCode &= 0xff;
+    }
+};
+
 struct Tg50Board {
-    bool nx{};
+    DeviceType5 type{};
+    bool nx{}, holdHigh{};
+    Isp1362Registers usbChip{};
     NxCfController cf{};
     CsrBcspRadio* radio{};
     Tg50Audio audio{};
@@ -161,7 +215,8 @@ template <typename H> static void tg50AudioFields(H &h, Tg50Audio::State &s) {
     for (auto &frame : s.dac) h.Do32(frame);
 }
 
-static std::array<uint32_t, 64> tg50KeyMap(bool nx) {
+static std::array<uint32_t, 64> tg50KeyMap(DeviceType5 type) {
+    const bool nx = deviceTypeIsClieNx5(type);
     std::array<uint32_t, 64> keys{};
     const KeyId hard[16] = {
         keyIdPower, keyIdHard1, keyIdHard2, keyInvalid,
@@ -174,6 +229,8 @@ static std::array<uint32_t, 64> tg50KeyMap(bool nx) {
         keys[3] = keyIdVoice;
         keys[7] = keyIdCapture;
         keys[10] = keys[14] = keyInvalid;
+        // Half and full press of the NZ90's shutter.
+        if (type == deviceTypeClieNZ90) keys[15] = keyIdCapture;
     }
     // The UI's first column contains modifiers, the UC's first sense bit contains letters.
     for (unsigned row = 2; row < 8; ++row)
@@ -184,9 +241,12 @@ static std::array<uint32_t, 64> tg50KeyMap(bool nx) {
     return keys;
 }
 
-Tg50Board *tg50BoardSetup(SocPeriphs *sp, Keypad *kp,Reschedule reschedule,GetEmuTime time,bool nx) {
+Tg50Board *tg50BoardSetup(SocPeriphs *sp, Keypad *kp,Reschedule reschedule,GetEmuTime time,DeviceType5 type) {
     auto *board = new Tg50Board{};
+    const bool nx = deviceTypeIsClieNx5(type);
+    board->type = type;
     board->nx = nx;
+    board->holdHigh = nx && !deviceTypeIsClieNx73Board5(type);
     board->emulationTime = time;
     board->mem = sp->mem;
     board->gpio = sp->gpio;
@@ -201,14 +261,20 @@ Tg50Board *tg50BoardSetup(SocPeriphs *sp, Keypad *kp,Reschedule reschedule,GetEm
     pxaPwmSetObserver(board->pwm, board, tg50AudioRegisters);
     pxaPwrClkSetClockObserver(board->pwrClk, board, tg50AudioRegisters);
     board->pmic = an32502aInit(board->i2c);
-    const auto keys = tg50KeyMap(nx);
+    const auto keys = tg50KeyMap(type);
     board->uc = tg50ucInit(board->mem, board->gpio, 14, keys.data(), 13);
     if (nx) {
-        tg50ucGpioSetInState(board->uc, 0, nxHoldPin, false);
+        tg50ucGpioSetInState(board->uc, 0, nxHoldPin, !board->holdHigh);
         tg50ucGpioSetInState(board->uc, 0, 1, true);
         tg50BoardSetLid(board, false, false);
         if (!memRegionAdd(board->mem, nxCfBase, nxCfSize, NxCfController::Access, &board->cf))
             ERR("cannot map the NX CF controller");
+        if (!deviceTypeIsClieNx70Rom5(type)) tg50ucEnableTabletKeys(board->uc);
+    }
+    if (type == deviceTypeClieNZ90) {
+        tg50ucEnableChargerRegisters(board->uc);
+        if (!memRegionAdd(board->mem, isp1362Base, isp1362Size, Isp1362Registers::Access, &board->usbChip))
+            ERR("cannot map the NZ90 USB chip");
     }
     tg50ucSetSoundAccess(board->uc, tg50SoundAccess, board);
     board->enhancedAudio.onInterrupt = [board](bool asserted, bool restoring) {
@@ -256,6 +322,10 @@ void tg50BoardReset(Tg50Board *board, bool clearSram) {
         board->cf = {};
         pxaGpioSetState(board->gpio, nxCfIrqPin, true);
     }
+    if (board->type == deviceTypeClieNZ90) {
+        board->usbChip = {};
+        for (unsigned pin : isp1362IrqPins) pxaGpioSetState(board->gpio, pin, true);
+    }
     msCtrlrRefresh(board->ms);
     if (clearSram) {
         memset(board->sramBuffer.buffer, 0, tg50SramSize);
@@ -274,7 +344,7 @@ void tg50BoardTouch(Tg50Board *board, int x, int y) {
 }
 void tg50BoardKey(Tg50Board *board, uint32_t key, bool down) {
     if (key == keyIdHold) {
-        tg50ucGpioSetInState(board->uc, 0, nxHoldPin, board->nx ? down : !down);
+        tg50ucGpioSetInState(board->uc, 0, nxHoldPin, down == board->holdHigh);
         return;
     }
     if (board->nx && (key == keyIdRedwoodSwivel || key == keyIdLid)) {
@@ -298,7 +368,7 @@ void tg50BoardKey(Tg50Board *board, uint32_t key, bool down) {
     tg50ucSetKeyPressed(board->uc, key, down);
 }
 bool tg50BoardHoldSwitchOn(const Tg50Board *board) {
-    return tg50ucGpioInState(board->uc, 0, nxHoldPin) == board->nx;
+    return tg50ucGpioInState(board->uc, 0, nxHoldPin) == board->holdHigh;
 }
 void tg50BoardSetLid(Tg50Board *board, bool closed, bool turned) {
     if (!board->nx) return;
@@ -336,9 +406,10 @@ template <typename T> void tg50BoardSave(Tg50Board *board, T &savestate) {
     auto *chunk = savestate.GetChunk(tg50BoardChunk, 0);
     if (!chunk) ERR("cannot allocate TG50 board state");
     SaveChunkHelper h(*chunk);
-    h.Do32(tg50PhysicalRamSize).Do32(tg50RamBackingSize).Do32(tg50SramSize)
+    h.Do32(tg50PhysicalRamSize(board->type)).Do32(tg50RamBackingSize(board->type)).Do32(tg50SramSize)
         .DoBuffer(board->sramBuffer.buffer, tg50SramSize);
     if (board->nx) h.DoBuffer(board->cf.regs.data(), board->cf.regs.size());
+    if (board->type == deviceTypeClieNZ90) board->usbChip.State(h);
     tg50ucSave(board->uc, savestate);
     ad7873Save(board->touch, savestate);
     ak4534Save(board->codec, savestate);
@@ -373,8 +444,10 @@ template <typename T> bool tg50BoardLoad(Tg50Board *board, T &loader, bool prese
     LoadChunkHelper h(*chunk);
     h.Do32(physical).Do32(backing).Do32(sramSize).DoBuffer(sram.data(), sram.size());
     if (board->nx) h.DoBuffer(cf.regs.data(), cf.regs.size());
-    if (chunk->HasError() || physical != tg50PhysicalRamSize ||
-        backing != tg50RamBackingSize || sramSize != tg50SramSize) {
+    Isp1362Registers usbChip;
+    if (board->type == deviceTypeClieNZ90) usbChip.State(h);
+    if (chunk->HasError() || physical != tg50PhysicalRamSize(board->type) ||
+        backing != tg50RamBackingSize(board->type) || sramSize != tg50SramSize) {
         loader.NotifyError();
         return false;
     }
@@ -453,7 +526,7 @@ template <typename T> bool tg50BoardLoad(Tg50Board *board, T &loader, bool prese
     if (!preserveInput) board->jogHeld[0] = board->jogHeld[1] = false;
     if (board->restoringReset) board->configuration.ResetPins();
     else board->configuration = configuration;
-    if (!board->restoringReset) board->cf = cf;
+    if (!board->restoringReset) { board->cf = cf; board->usbChip = usbChip; }
     if (!board->nx && !board->restoringReset && !hasConfiguration) tg50ConfigurationPins(board);
     else tg50ConfigurationOutput(board);
     // GPIO and interrupt-controller state must be loaded before these outputs.
@@ -473,7 +546,8 @@ void tg50BoardDestroy(Tg50Board *board) {
         !memRegionRemove(board->mem, tg50UcBase, tg50UcSize, board->uc) ||
         !memRegionRemove(board->mem, tg50MsBase, tg50MsSize, board->ms) ||
         !memRegionRemove(board->mem, tg50SramBase, tg50SramSize, board->sram) ||
-        (board->nx && !memRegionRemove(board->mem, nxCfBase, nxCfSize, &board->cf)))
+        (board->nx && !memRegionRemove(board->mem, nxCfBase, nxCfSize, &board->cf)) ||
+        (board->type == deviceTypeClieNZ90 && !memRegionRemove(board->mem, isp1362Base, isp1362Size, &board->usbChip)))
         ERR("cannot detach TG50 bus callbacks");
     pxaGpioSetPeripheralObserver(board->gpio, nullptr, nullptr);
     pxaPwmSetObserver(board->pwm, nullptr, nullptr);
@@ -527,7 +601,10 @@ void tg50BoardSetAccessoryAux(Tg50Board *board, uint16_t mV) { ad7873setVaux(boa
 // Nothing plugged in: AUX reads full scale, which SonySys takes as no accessory (code >> 4 at
 // 0xF3 or more). 0 V would be its serial-ID accessory class 0x200.
 void tg50BoardSetConnectorEmpty(Tg50Board *board) { ad7873setVaux(board->touch, 2500); }
-void tg50BoardSetBatteryCount(Tg50Board *board, uint16_t count) { ad7873setVbattCount(board->touch, count); }
+void tg50BoardSetBattery(Tg50Board *board, uint16_t count, unsigned percent) {
+    ad7873setVbattCount(board->touch, count);
+    tg50ucSetGaugeBattery(board->uc, percent, count * 4200u / 1720u);
+}
 void tg50BoardSetCharging(Tg50Board *board, bool externalPower, bool charging) {
     tg50ucGpioSetInState(board->uc, 0, 13, !charging);
     tg50ucGpioSetInState(board->uc, 0, 14, !externalPower);

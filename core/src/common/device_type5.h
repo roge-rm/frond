@@ -144,6 +144,9 @@ enum DeviceType5 {
     deviceTypeNewtonMp2100 = 144,
     deviceTypeClieNX60 = 156,
     deviceTypeClieNX70V = 157,
+    deviceTypeClieNX73V = 158,
+    deviceTypeClieNX80V = 159,
+    deviceTypeClieNZ90 = 160,
     deviceTypeInvalid = -1
 };
 
@@ -216,9 +219,19 @@ inline constexpr bool deviceTypeHasSpringboard5(int deviceType) {
     return deviceTypeIsLego5(deviceType) || deviceTypeIsVzVisor5(deviceType);
 }
 
-// The NX70V and NX60 share a board and ROM code. Only the NX70V has a camera.
-inline constexpr bool deviceTypeIsClieNx5(int deviceType) {
+// The NX70V and NX60 share a board and one ROM. Only the NX70V has a camera.
+inline constexpr bool deviceTypeIsClieNx70Rom5(int deviceType) {
     return deviceType == deviceTypeClieNX60 || deviceType == deviceTypeClieNX70V;
+}
+
+// The NX73V and NX80V, the NX board with a PXA263.
+inline constexpr bool deviceTypeIsClieNx73Board5(int deviceType) {
+    return deviceType == deviceTypeClieNX73V || deviceType == deviceTypeClieNX80V;
+}
+
+// The swivel screen NX models and the NZ90.
+inline constexpr bool deviceTypeIsClieNx5(int deviceType) {
+    return deviceTypeIsClieNx70Rom5(deviceType) || deviceTypeIsClieNx73Board5(deviceType) || deviceType == deviceTypeClieNZ90;
 }
 
 // The TG50's PXA250 board, which the NX models extend.

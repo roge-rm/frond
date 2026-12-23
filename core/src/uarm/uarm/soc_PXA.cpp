@@ -350,6 +350,8 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
     const bool treo = deviceType == deviceTypeTreo650;
     const bool h4350 = deviceType == deviceTypeH4350;
     if (h4350) socRev = 0;
+    // PXA263. The other CLIEs on this board have a PXA250.
+    if (deviceTypeIsClieNx73Board5(deviceType)) socRev = 1;
     const bool x51v = deviceType == deviceTypeAximX51v;
     const bool winCe = h4350 || x51v;
     if (spitz || treo || x51v) socRev = 2;
@@ -360,8 +362,8 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
         ERR("unsupported RAM size %u\n", ramSize);
 
     this->ramSize = ramSize;
-    // TG50 has 16 MiB fitted; uARM uses 17 MiB of backing for its RAM probe.
-    ramBackingSize = deviceTypeIsClieTg5(deviceType) ? tg50RamBackingSize : ramSize;
+    // The TG50 has 16 MiB fitted; uARM uses 17 MiB of backing for its RAM probe.
+    ramBackingSize = deviceTypeIsClieTg5(deviceType) ? tg50RamBackingSize(deviceType) : ramSize;
     const auto* profile = deviceProfile5(deviceType);
     checkpointFence = profile && profile->capabilities.microphone;
     backgroundPanel = profile && profile->capabilities.backgroundPanel;
@@ -379,7 +381,7 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
                               : h4350  ? CpuDelayProfile::h4350
                               : x51v   ? CpuDelayProfile::x51v : CpuDelayProfile::common;
     cpu = cpuInit(ROM_BASE, mem, ARM_MEMORY_SYSTEM_MMU, true /* xscale */, false /* omap */,
-                  gdbPort, deviceTypeIsClieTg5(deviceType) ? CPUID_PXA250
+                  gdbPort, deviceTypeIsClieTg5(deviceType) && socRev == 0 ? CPUID_PXA250
                       : socRev ? ((socRev == 1) ? CPUID_PXA260 : CPUID_PXA270) : CPUID_PXA255,
                   socRev == 2 ? 0x0B1AA1AAUL : 0x0B16A16AUL, patchDispatch, pacePatch, systemState,
                   ArmCpuModel::armv5te, false, delayProfile, !winCe);

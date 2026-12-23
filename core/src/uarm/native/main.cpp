@@ -425,6 +425,9 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             case clieHheFirmware::Model::vz90: return deviceTypeClieVZ90;
             case clieHheFirmware::Model::nx60: return deviceTypeClieNX60;
             case clieHheFirmware::Model::nx70v: return deviceTypeClieNX70V;
+            case clieHheFirmware::Model::nx73v: return deviceTypeClieNX73V;
+            case clieHheFirmware::Model::nx80v: return deviceTypeClieNX80V;
+            case clieHheFirmware::Model::nz90: return deviceTypeClieNZ90;
         }
         return deviceTypeInvalid;
     }
@@ -3534,7 +3537,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         const auto board = deviceProfile5(deviceType)->board;
         const bool pxa270 = board == DeviceBoard5::pxa270Tx || board == DeviceBoard5::pxa270Zire72 || spitz;
         if (deviceTypeIsClieTg5(sessionDevice) &&
-            (memory.size != tg50RamBackingSize + 2 * MEMORY_BUFFER_GRANULARITY || !savestate.size)) {
+            (memory.size != tg50RamBackingSize(sessionDevice) + 2 * MEMORY_BUFFER_GRANULARITY || !savestate.size)) {
             cerr << deviceProfile5(sessionDevice)->displayName << " session requires complete RAM and CPU/peripheral state" << endl;
             return false;
         }
