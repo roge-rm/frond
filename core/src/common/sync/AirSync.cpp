@@ -1501,7 +1501,7 @@ class CollectionSync {
             Must(profile.SetDeviceValue(scope, "airsync-tracked", "1", &error), error);
             for (auto it = owed.begin(); it != owed.end();) {
                 const auto id = (it++)->first;
-                if (!Owed(id, links)) ForgetOwed(id);
+                if (!Owed(id, links, resend)) ForgetOwed(id);
             }
         } else {
             outcome = Outcome::lost;
@@ -1592,7 +1592,7 @@ class CollectionSync {
         const bool again = outcome == Outcome::lost;
         int count = 0;
         if (action == PimAction::handheldOverwrites) {
-            for (const auto& [id, link] : owed) count += Owed(id, again && before.count(id) ? before : links);
+            for (const auto& [id, link] : owed) count += Owed(id, again && before.count(id) ? before : links, again ? beforeResend : resend);
             return restart ? std::max(count, 1) : count;
         }
         for (const auto& record : profile.PimRecords(folder.kind, true)) {
@@ -1654,11 +1654,16 @@ class CollectionSync {
         lostClients.erase(id);
     }
 
-    // True while the device has an older version of a record than the one it uploaded.
-    bool Owed(int64_t id, const std::map<int64_t, PimLink>& from) const {
+    // True while the device has an older version of a record than the one it uploaded, or lacks
+    // the note or picture kept here.
+    bool Owed(int64_t id, const std::map<int64_t, PimLink>& from, const std::set<int64_t>& queued) const {
         const auto version = owed.find(id);
         const auto link = from.find(id);
-        return version != owed.end() && link != from.end() && link->second.revision < version->second.revision;
+        return version != owed.end() && link != from.end() && link->second.revision < version->second.revision + int(queued.count(id));
+    }
+    void SendBack(const PimRecord& record) {
+        resend.insert(record.id);
+        SetOwed(LinkTo(record));
     }
     void SetOwed(const PimLink& link) {
         SaveLink("/owed", link);
@@ -2104,7 +2109,7 @@ class CollectionSync {
             return droppedId;
         }
         Remember(*match);
-        if (more) resend.insert(id);
+        if (more) SendBack(*match);
         Commanded(id, clientId);
         Found(id);
         return ItemId(folder, id);
@@ -2202,7 +2207,7 @@ class CollectionSync {
                         return Reply(replies, as::Add, clientId, droppedId, "1");
                     }
                     Remember(*local);
-                    if (more) resend.insert(*id);
+                    if (more) SendBack(*local);
                     Commanded(*id, clientId);
                     ++counts.fromDevice;
                     return Reply(replies, as::Add, clientId, ItemId(folder, *id), "1");
@@ -2340,7 +2345,7 @@ class CollectionSync {
                     ++counts.deleted;
                     continue;
                 }
-                if (Owed(record.id, links)) {
+                if (Owed(record.id, links, resend)) {
                     // The device has this edit only in the copy it dropped, so it gets it back.
                     const auto version = owed.at(record.id);
                     if (record.revision != version.revision && PutBack(record, version, error)) {
