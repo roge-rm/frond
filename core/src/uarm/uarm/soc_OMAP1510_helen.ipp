@@ -1,6 +1,9 @@
 // Parts on Nokia's Series 80 board (9300, 9300i, 9500) behind the I2C and uWire ports.
 constexpr unsigned helenKeyboardReset = 14;  // GPIO, low
+constexpr unsigned helenPhoneRequest = 8;    // GPIO, high to ask for the phone
+constexpr uint32_t helenDiskBytes = 0x04000000;  // Chip select 0.
 constexpr unsigned helenKeyboardPin = 2;     // MPUIO, low while a byte waits
+constexpr unsigned helenPhoneWake = 3;       // MPUIO, high when the phone wants to send and RTS is off
 
 // The inner keyboard's microcontroller. Each read gives one byte: a key number in bits 7-1 with bit 0
 // set on release, or a lid code.

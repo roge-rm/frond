@@ -12,6 +12,8 @@
 #include "UsbDevicePort.h"
 
 struct AudioQueue;
+class DiskOnChip;
+class NokiaCmt;
 
 template <typename Type> class Savestate;
 template <typename Type> class SavestateProbe;
@@ -111,6 +113,10 @@ class Omap1510 {
     void preserveBluetoothFrom(Omap1510& previous, bool checkpoint);
     void preserveSerialPeerFrom(Omap1510& previous);
     UsbDevicePort usbPort();
+    // The flash on chip select 0 of the Series 80 board. The board keeps it.
+    void setDiskOnChip(DiskOnChip* chip);
+    // The phone processor on UART2 of the Helen board. The caller owns it.
+    void setPhone(NokiaCmt* phone);
     void setUsbCable(bool attached);
     void updateUsbIrqs();
     bool powerSleeping() const;

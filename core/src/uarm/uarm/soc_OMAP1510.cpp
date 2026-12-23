@@ -16,6 +16,8 @@
 #include "MMU.h"
 #include "RAM.h"
 #include "ROM.h"
+#include "mmiodev_DiskOnChip.h"
+#include "nokia_cmt.h"
 #include "omap1_peripherals.h"
 #include "patch_dispatch.h"
 #include "system_state.h"
@@ -531,6 +533,8 @@ struct Omap1510::Impl {
         HelenKeyboard keyboard;
         HelenPanels panels;
         HelenMmc mmc;
+        DiskOnChip* disk = nullptr;
+        NokiaCmt* phone = nullptr;
         // Bit 0 of the reset status is a power-on reset.
         // The ID word at 0xfffed400 is the OMAP1510's. The kernel sorts out its interrupt lines by it.
         // What each MPU timer had left when it was stopped. The kernel reads it back then.
@@ -781,6 +785,29 @@ struct Omap1510::Impl {
 
     bool phoneUartClock() const { return registerValue(modConf) & (1u << 30); }
 
+    SerialHostHooks phonePeer{this,
+        [](void* context) -> uint_fast16_t {
+            auto& self = *static_cast<Impl*>(context);
+            return self.extras.phone->link().read(self.cycle);
+        },
+        [](uint_fast16_t byte, void* context) {
+            auto& self = *static_cast<Impl*>(context);
+            self.extras.phone->link().write(uint8_t(byte), self.cycle);
+        },
+        [](void* context) { return static_cast<Impl*>(context)->phoneSending(); }, {}, {}};
+
+    // The driver turns RTS off when it has no transfer set up.
+    bool phoneSending() const { return extras.phone && extras.phone->link().pending() && extras.uart2.rts(); }
+
+    void updatePhoneLines() {
+        if (!extras.phone) return;
+        const auto& link = extras.phone->link();
+        extras.uart2.setModem(link.ready() ? hostUartCts : 0);
+        setPending(level2, 15, extras.uart2.irq());
+        mpuio.setInput(helenPhoneWake, link.pending() && !link.midFrame() && !extras.uart2.rts());
+        setPending(level2, 5, mpuio.status & ~mpuio.mask);
+    }
+
     const SerialHostHooks* cradlePeer() const {
         if (hostIoPaused) return nullptr;
         if (infraredSelected()) return infraredPowered() ? &infrared : nullptr;
@@ -906,7 +933,7 @@ struct Omap1510::Impl {
                 advanceDma(n, transmit, 1, ok);
             }
         }
-        uart.arm(cycle, phoneUartClock(), false);
+        uart.arm(cycle, phoneUartClock(), phoneSending());
         setPending(level2, 15, uart.irq());
     }
 
@@ -945,6 +972,7 @@ struct Omap1510::Impl {
     uint64_t nextDeadline() const {
         uint64_t next = std::min({lcd.nextFrame, rtc.nextSecond, dsp.deadline(), uart1.deadline(), uart3.deadline(), nextDma});
         if (board.helen) next = std::min({next, extras.uart2.deadline(), extras.mmc.finish});
+        if (extras.phone) next = std::min(next, extras.phone->link().deadline());
         if (!hostIoPaused) next = std::min(next, bluetooth.nextPoll);
         for (const auto& timer : mpuTimers)
             if (timer.deadline) next = std::min(next, timer.deadline);
@@ -967,9 +995,16 @@ struct Omap1510::Impl {
             uart3.tick(cycle, highUartClock(true), cradlePeer());
             setPending(level1, 15, uart3.irq());
         }
-        if (board.helen && cycle >= extras.uart2.deadline()) {
-            extras.uart2.tick(cycle, phoneUartClock(), nullptr);
+        const bool phoneDue = extras.phone && cycle >= extras.phone->link().deadline();
+        if (phoneDue) {
+            // Lower the line first, so a computer that missed the last wake-up gets another.
+            mpuio.setInput(helenPhoneWake, false);
+            extras.phone->link().tick(cycle);
+        }
+        if (board.helen && (phoneDue || cycle >= extras.uart2.deadline())) {
+            extras.uart2.tick(cycle, phoneUartClock(), extras.phone ? &phonePeer : nullptr);
             movePhoneDma();
+            updatePhoneLines();
         }
         if (board.helen && cycle >= extras.mmc.finish) {
             extras.mmc.tick();
@@ -1085,7 +1120,7 @@ struct Omap1510::Impl {
         if (address >= mpuioBase && address < mpuioBase + 0x38)
             return accessMpuio(address - mpuioBase, size, write, value, now);
         if (address >= gpioBase && address < gpioBase + 0x1c)
-            return accessGpio(address - gpioBase, size, write, value);
+            return accessGpio(address - gpioBase, size, write, value, now);
         if (address >= dmaBase && address < dmaBase + dma.size() * 0x40)
             return accessDma(address, size, write, value, now);
         if (address >= 0xfffcf000 && address <= 0xfffcf02c && size == 2) {
@@ -1212,10 +1247,24 @@ struct Omap1510::Impl {
             return true;
         }
         if (board.helen) {
+            // The chip decodes 8 KB, so it repeats over the whole select.
+            if (address < helenDiskBytes && extras.disk) {
+                // The driver reads the loader area to pass time and ignores the value.
+                if (!write && (address & 0x1fff) < 0x800) {
+                    value = 0xffffffff;
+                    return true;
+                }
+                uint8_t bytes[4]{};
+                if (write) std::memcpy(bytes, &value, sizeof(bytes));
+                if (!extras.disk->Access(address & 0x1fff, size, write, bytes)) return false;
+                if (!write) std::memcpy(&value, bytes, sizeof(bytes));
+                return true;
+            }
             if (address >= uart2Base && address < uart2Base + 0x60) {
                 const bool mapped = extras.uart2.access(address - uart2Base, size, write, value, now, phoneUartClock());
-                extras.uart2.arm(now, phoneUartClock(), false);
+                extras.uart2.arm(now, phoneUartClock(), phoneSending());
                 setPending(level2, 15, extras.uart2.irq());
+                if (write) updatePhoneLines();
                 return mapped;
             }
             if (address >= mmcBase && address < mmcBase + 0x60) {
@@ -1320,7 +1369,7 @@ struct Omap1510::Impl {
         }
     }
 
-    bool accessGpio(unsigned offset, unsigned size, bool write, uint32_t& value) {
+    bool accessGpio(unsigned offset, unsigned size, bool write, uint32_t& value, uint64_t now) {
         if ((offset & 3) || (size != 2 && size != 4)) return false;
         switch (offset) {
             case 0x00:
@@ -1337,6 +1386,8 @@ struct Omap1510::Impl {
                     extras.keyboard.setReset(!(gpio.direction & (1u << helenKeyboardReset)) &&
                                              !(gpio.output & (1u << helenKeyboardReset)));
                     updateKeyboardPin();
+                    if (extras.phone)
+                        extras.phone->link().setRequest(gpio.output & ~gpio.direction & (1u << helenPhoneRequest), now);
                 }
                 return true;
             }
@@ -1412,6 +1463,13 @@ void Omap1510::skippedCycles(uint64_t& idle, uint64_t& poll) const {
 
 bool Omap1510::readFrame(uint16_t* rgb565) const {
     return impl->lcd.readFrame(impl->sdram, impl->sram, rgb565);
+}
+
+void Omap1510::setDiskOnChip(DiskOnChip* chip) { impl->extras.disk = chip; }
+
+void Omap1510::setPhone(NokiaCmt* phone) {
+    impl->extras.phone = phone;
+    impl->extras.uart2.setModem(phone ? hostUartCts : 0);
 }
 
 uint8_t Omap1510::backlight() const { return impl->pwl[1] & 1 ? impl->pwl[0] : 0; }
