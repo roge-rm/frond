@@ -299,6 +299,10 @@ uint32_t FrondRapiCreate(FrondRapi* client, const uint16_t* path) {
     return _CeCreateFile2(&client->rapi, path, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, 0);
 }
 
+uint32_t FrondRapiCreateHidden(FrondRapi* client, const uint16_t* path) {
+    return _CeCreateFile2(&client->rapi, path, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_HIDDEN, 0);
+}
+
 bool FrondRapiWrite(FrondRapi* client, uint32_t handle, const void* data, uint32_t size) {
     uint32_t written = 0;
     return _CeWriteFile2(&client->rapi, handle, data, size, &written, NULL) && written == size;
