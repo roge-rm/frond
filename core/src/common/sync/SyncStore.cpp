@@ -734,6 +734,20 @@ std::string SyncProfile::DeviceValue(const std::string& deviceKey, const std::st
     return q.Row() ? q.Text(0) : std::string();
 }
 
+bool SyncProfile::HasDeviceValue(const std::string& deviceKey, const std::string& key) {
+    Query q(db, "SELECT 1 FROM device_value WHERE device_key=? AND key=?");
+    q.Bind(1, deviceKey).Bind(2, key);
+    return q.Row();
+}
+
+std::optional<std::string> SyncProfile::LatestDeviceValue(const std::string& prefix, const std::string& key) {
+    // Every save gives the row a new, higher rowid.
+    Query q(db, "SELECT value FROM device_value WHERE key=? AND substr(device_key,1,length(?))=? ORDER BY rowid DESC LIMIT 1");
+    q.Bind(1, key).Bind(2, prefix).Bind(3, prefix);
+    if (!q.Row()) return std::nullopt;
+    return q.Text(0);
+}
+
 bool SyncProfile::SetDeviceValue(const std::string& deviceKey, const std::string& key, const std::string& value,
                                  std::string* error) {
     Query q(db, "INSERT OR REPLACE INTO device_value(device_key,key,value) VALUES(?,?,?)");
