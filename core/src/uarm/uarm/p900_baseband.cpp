@@ -67,7 +67,7 @@ P900Baseband::Reply P900Baseband::request(uint8_t value, uint64_t clocks, Protoc
             // R1C02 expects a list of three-byte entries. The offline list is empty.
             return {{guest, 0x16, 0, service, 0xd3, 0x16, 0xa6, 1}, 0x1b};
         }
-        if (payloadBytes == 8 && argument == 0x18)
+        if (payloadBytes == 8 && argument == 0x18 && !(phoneOn && offlineSim))
             return {{guest, 8, 0, service, 0x81, 0x16, 0x18, 1, 0, 0, 0, 0, 0}, 13};
         if (payloadBytes == 0x1c && argument == 0x73)
             return {{guest, 8, 0, service, 0xa3, 0x16, 0x73, 1, 0, 0, 0, 0, 0}, 13};
@@ -92,11 +92,22 @@ P900Baseband::Reply P900Baseband::request(uint8_t value, uint64_t clocks, Protoc
         if (signal == 0x4fb5 && payloadBytes == 104)
             return {{guest, 6, 0, service, 0x19, 0x50, 2, 0, 0, 0, 0}, 11};
     }
-    if (service != 0x62 || (signal >= 0x4141 && signal <= 0x414c)) {
-        const bool registered = phoneOn && offlineSim && !pending(0xc442);
+    if (service != 0x62 || (signal >= 0x4141 && signal <= 0x414c) || (signal >= 0x433a && signal <= 0x433d)) {
+        const uint8_t cardState = phone.cardState();
+        const bool registered = phoneOn && offlineSim && phone.cardReady() && !pending(0xc442);
         const auto model = protocol == Protocol::p800R1c02 ? "P800" : protocol == Protocol::p910R5b01 ? "P910i" : "P900";
         const auto message = phone.request({service, signal, payload.data() + 2, payloadBytes - 2, model}, offlineSim, registered);
         tellCalls(clocks);
+        if (phoneOn && offlineSim && phone.cardState() != cardState) {
+            if (phone.cardReady()) announceNetwork(true, clocks);
+            // The phone reads an unlocked card at once, before it finds the network.
+            cancel(0xc3bb);
+            indicate(0xc3bb, {phone.cardState()}, clocks);
+            if (phone.cardReady()) {
+                cancel(0xc38a);
+                indicate(0xc38a, {}, clocks);
+            }
+        }
         if (message.signal == P900Phone::noReply) return {};
         Reply reply;
         const unsigned size = unsigned(message.data.size()) + 2;
@@ -132,7 +143,8 @@ P900Baseband::Reply P900Baseband::request(uint8_t value, uint64_t clocks, Protoc
         if (phoneOn != (value == 0)) {
             phoneOn = value == 0;
             if (!phoneOn) phone.endCall();
-            if (offlineSim) announceNetwork(phoneOn, clocks);
+            if (phoneOn) phone.turnedOn();
+            if (offlineSim && (!phoneOn || phone.cardReady())) announceNetwork(phoneOn, clocks);
             const uint8_t phoneOnSignal = protocol == Protocol::p800R1c02 ? 0x14 : 0xdc;
             const uint8_t indication = phoneOnSignal + !phoneOn;
             if (value != 3)

@@ -458,6 +458,7 @@ std::unique_ptr<P900Machine> P900Machine::reset(const std::vector<uint8_t>* fact
     machine->board.setBattery(board.batterySetting());
     machine->board.setBluetoothAddress(board.bluetoothAddress());
     machine->setOfflineSim(offlineSimPresent());
+    machine->board.phoneBaseband().keepPhone(board.phoneBaseband(), factoryDisk != nullptr);
     if (moveStick) {
         const bool inserted = board.memoryStickInserted();
         machine->board.moveMemoryStickFrom(board);

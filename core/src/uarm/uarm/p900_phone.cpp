@@ -39,8 +39,12 @@ P900Phone::Message cardFile(uint16_t signal, uint8_t item, const Bytes& file) {
 }
 }
 
-P900Phone::Message P900Phone::request(const Request& request, bool card, bool registered) {
-    if (request.service == 0x68) return messageRequest(request, card, registered);
+P900Phone::Message P900Phone::request(const Request& request, bool hasCard, bool registered) {
+    if (request.service == 0x62 && request.signal >= 0x433a && request.signal <= 0x433d) return phoneLockRequest(request);
+    if (hasCard && request.service == 0x49 && (request.signal == 0x0532 ||
+                                               (request.signal == 0x0533 && request[0] == 0x18)))
+        return cardLockRequest(request);
+    if (request.service == 0x68) return messageRequest(request, hasCard, registered);
     if ((request.service == 0x60 || request.service == 0x62) && request.signal >= 0x4141 && request.signal <= 0x414c)
         return callRequest(request, registered);
     if (request.service == 0x6d) {
@@ -73,7 +77,7 @@ P900Phone::Message P900Phone::request(const Request& request, bool card, bool re
         }
         }
     }
-    if (card && request.service == 0x49 && request.signal == 0x0533) {
+    if (hasCard && request.service == 0x49 && request.signal == 0x0533) {
         // The card's serial number, then its subscriber number: a length, 9 for an odd number of
         // digits and the digits.
         if (request[0] == 0x0c) return cardFile(0x169e, 0x0c, cardDigits(VirtualSim::iccid, 10));
@@ -84,9 +88,9 @@ P900Phone::Message P900Phone::request(const Request& request, bool card, bool re
         }
     }
     // Whether the card says calls on the given line are forwarded. They aren't.
-    if (card && request.service == 0x49 && request.signal == 0x0533 && request[0] == 0x50)
+    if (hasCard && request.service == 0x49 && request.signal == 0x0533 && request[0] == 0x50)
         return cardFile(0x16a8, 0x50, {request[4], 0});
-    if (card && request.service == 0x49 && request.signal == 0x0533 && request[0] == 0x1e) {
+    if (hasCard && request.service == 0x49 && request.signal == 0x0533 && request[0] == 0x1e) {
         // The card's service table, two bits for each service with 3 for present and on: PIN can be
         // turned off, contacts, messages, own numbers and message settings.
         Bytes table(17);
@@ -94,35 +98,35 @@ P900Phone::Message P900Phone::request(const Request& request, bool card, bool re
         return cardFile(0x1682, 0x1e, table);
     }
     // The provider name, 60 letters and a length. The card has none, so the network's name shows.
-    if (card && request.service == 0x49 && request.signal == 0x0533 && request[0] == 0x52)
+    if (hasCard && request.service == 0x49 && request.signal == 0x0533 && request[0] == 0x52)
         return cardFile(0x16aa, 0x52, Bytes(62));
     // Optional card files, none on this card. b1 and b2 are names of 30 wide letters after a length and
     // coding, 9a is 17 bytes after a flag.
-    if (card && request.service == 0x49 && request.signal == 0x0533 && (request[0] == 0xb1 || request[0] == 0xb2))
+    if (hasCard && request.service == 0x49 && request.signal == 0x0533 && (request[0] == 0xb1 || request[0] == 0xb2))
         return cardFile(request[0] == 0xb1 ? 0x16de : 0x16df, request[0], Bytes(0x7f - 4));
     // The price of a call. The card has none.
-    if (card && request.service == 0x49 && request.signal == 0x0533 && request[0] == 0x3b)
+    if (hasCard && request.service == 0x49 && request.signal == 0x0533 && request[0] == 0x3b)
         return {0x1697, {0x3b, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}};
-    if (card && request.service == 0x49 && request.signal == 0x0533 && request[0] == 0x9a)
+    if (hasCard && request.service == 0x49 && request.signal == 0x0533 && request[0] == 0x9a)
         return cardFile(0x16cd, 0x9a, Bytes(0x16 - 4));
     // The card's own name for a network and location area, by record number. 0 is none.
-    if (card && request.service == 0x49 && request.signal == 0x0533 && request[0] == 0xb3) {
+    if (hasCard && request.service == 0x49 && request.signal == 0x0533 && request[0] == 0xb3) {
         Bytes out(request.data + 4, request.data + 10);
         out[5] = 0;
         return cardFile(0x16e0, 0xb3, out);
     }
     // One flag for each line, kept on the card. The phone writes it with 4f.
-    if (card && request.service == 0x49 && request.signal == 0x0533 && request.size == 6 &&
+    if (hasCard && request.service == 0x49 && request.signal == 0x0533 && request.size == 6 &&
         (request[0] == 0x4e || request[0] == 0x4f) && request[4] < lineFlags.size()) {
         auto& flag = lineFlags[request[4]];
         if (request[0] == 0x4f) flag = request[5];
         return cardFile(request[0] == 0x4e ? 0x16a6 : 0x16a7, request[0], {request[4], flag});
     }
     // The channels of the network's news messages the card asks for. It has none.
-    if (card && request.service == 0x49 && request.signal == 0x0533 && (request[0] == 0x75 || request[0] == 0x76))
+    if (hasCard && request.service == 0x49 && request.signal == 0x0533 && (request[0] == 0x75 || request[0] == 0x76))
         return cardFile(request[0] == 0x75 ? 0x16a1 : 0x16a2, request[0], Bytes(0x2d - 4));
     // The operator's list of services for each line. The card has no such file, so the read fails.
-    if (card && request.service == 0x49 && request.signal == 0x0533 && (request[0] == 0x57 || request[0] == 0x58)) {
+    if (hasCard && request.service == 0x49 && request.signal == 0x0533 && (request[0] == 0x57 || request[0] == 0x58)) {
         Bytes out(0x24);
         out[0] = request[0];
         return {0x16ab, out};
@@ -207,6 +211,107 @@ P900Phone::Message P900Phone::request(const Request& request, bool card, bool re
     return {};
 }
 
+void P900Phone::keepFrom(const P900Phone& old, bool master) {
+    card = old.card;
+    stores = old.stores;
+    messageSettings = old.messageSettings;
+    lineFlags = old.lineFlags;
+    if (!master) {
+        attachMode = old.attachMode;
+        messageBearer = old.messageBearer;
+        messageReference = old.messageReference;
+        phoneLock = old.phoneLock;
+        phoneCode = old.phoneCode;
+    }
+    turnedOn();
+}
+
+uint8_t P900Phone::cardState() const {
+    using State = frondRadio::SimLock::State;
+    switch (card.CardState()) {
+    case State::PukNeeded: return 1;
+    case State::Blocked: return 2;
+    case State::PinNeeded: return 3;
+    default: return 4;
+    }
+}
+
+P900Phone::Message P900Phone::cardLockRequest(const Request& request) {
+    using Result = frondRadio::SimLock::Result;
+    // The card's state, and whether it is without a PIN.
+    if (request.signal == 0x0533) return {0x1681, {0x18, 1, 0, cardState(), 0, !card.Enabled()}};
+    const auto code = [&](unsigned at) {
+        std::string text;
+        for (unsigned i = 0; i < codeBytes && request[at + i]; ++i) text += char(request[at + i]);
+        return text;
+    };
+    // The item says what to do. Two codes follow each other.
+    const std::string first = code(4), second = code(4 + codeBytes);
+    const bool one = request.size == 4 + codeBytes, two = request.size == 4 + 2 * codeBytes;
+    Result result;
+    unsigned pin = 0;
+    switch (request[0]) {
+    case 0x10: case 0x12:
+        if (!one) return {};
+        result = card.Enable(request[0] == 0x12, first);
+        break;
+    case 0x13: case 0x15:
+        if (!one) return {};
+        pin = request[0] == 0x15;
+        result = card.Enter(pin, first);
+        break;
+    case 0x11: case 0x17:
+        if (!two) return {};
+        pin = request[0] == 0x17;
+        result = card.Change(pin, first, second);
+        break;
+    case 0x14: case 0x16:
+        if (!two) return {};
+        pin = request[0] == 0x16;
+        result = card.Unblock(pin, first, second);
+        break;
+    case 0x72:
+        // The tries left for a PIN and its PUK, each after a flag that the card has it.
+        if (request.size != 9 || request[4] < 1 || request[4] > 2) return {};
+        pin = request[4] - 1;
+        return {0x1652, {0x72, 1, 0, cardState(), request[4], 1, card.PinTries(pin), 1, card.PukTries(pin)}};
+    default: return {};
+    }
+    // The card's error: 12 for a wrong code and 11 when the PUK is needed.
+    const bool done = result == Result::Ok;
+    return {0x1652, {request[0], done, uint8_t(done ? 0 : result == Result::Wrong ? 12 : 11), cardState()}};
+}
+
+P900Phone::Message P900Phone::phoneLockRequest(const Request& request) {
+    constexpr uint8_t done = 5, wrong = 6;
+    const auto matches = [&](unsigned at) {
+        for (unsigned i = 0; i < codeBytes; ++i) {
+            if (request[at + i] != uint8_t(phoneCode[i])) return false;
+            if (!phoneCode[i]) break;
+        }
+        return true;
+    };
+    switch (request.signal) {
+    case 0x433a: {
+        // The new code, then the old one.
+        const bool good = request.size == 2 * codeBytes && matches(codeBytes);
+        if (good) {
+            std::copy_n(request.data, codeBytes, phoneCode.begin());
+            phoneCode.back() = 0;
+        }
+        return {0x1741, {good ? done : wrong}};
+    }
+    case 0x433b: return {0x1742, {phoneLock, !phoneLocked}};
+    case 0x433c:
+        if (matches(0)) phoneLocked = false;
+        return {0x1743, {matches(0) ? done : wrong}};
+    default:
+        if (!matches(1) || request[0] > 3) return {0x1744, {wrong}};
+        phoneLock = request[0];
+        return {0x1744, {done}};
+    }
+}
+
 std::array<uint8_t, 0x32> P900Phone::defaultMessageSettings() {
     // The bits of the first byte are clear for the values that are there: service centre, protocol,
     // coding and how long a message is kept, 24 hours. An address is text, its type and its plan.
@@ -219,7 +324,7 @@ std::array<uint8_t, 0x32> P900Phone::defaultMessageSettings() {
     return out;
 }
 
-P900Phone::Message P900Phone::messageRequest(const Request& request, bool card, bool registered) {
+P900Phone::Message P900Phone::messageRequest(const Request& request, bool hasCard, bool registered) {
     // Whether the phone's own message store is full. A message it just got is then kept and sent again
     // when there is room.
     if (request.signal == 0x15eb) {
@@ -227,7 +332,7 @@ P900Phone::Message P900Phone::messageRequest(const Request& request, bool card, 
         if (!messageRoom) smsDeadline = 0;
         return {noReply, {}};
     }
-    if (request.signal == 0x0460) return card ? storeRequest(request) : Message{};
+    if (request.signal == 0x0460) return hasCard ? storeRequest(request) : Message{};
     if (request.signal != 0x2087) return {};
     Message reply{0x1720, {request.data, request.data + request.size}};
     auto& data = reply.data;
@@ -253,7 +358,7 @@ P900Phone::Message P900Phone::messageRequest(const Request& request, bool card, 
     }
     if ((request[0] == 7 || request[0] == 8) && request.size == 0x35) {
         // The card holds one set of message settings.
-        data[1] = card && request[2] == 1;
+        data[1] = hasCard && request[2] == 1;
         if (data[1] && request[0] == 7) std::copy(messageSettings.begin(), messageSettings.end(), data.begin() + 3);
         if (data[1] && request[0] == 8) std::copy_n(data.begin() + 3, messageSettings.size(), messageSettings.begin());
         return reply;
@@ -432,6 +537,6 @@ std::vector<P900Phone::Message> P900Phone::networkStatus(bool registered) const 
     Bytes home{0};
     for (auto byte : homeNetwork()) home.push_back(byte);
     home.push_back(1);  // The home network.
-    // The card is unlocked, then the network, five signal bars and the card's files being ready.
-    return {{0xc3bb, {4}}, {0xc442, home}, {0xc38f, {5, 0}}, {0xc38a, {}}};
+    // The card is ready, then the network, five signal bars and the card's files being ready.
+    return {{0xc3bb, {cardState()}}, {0xc442, home}, {0xc38f, {5, 0}}, {0xc38a, {}}};
 }

@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "radio/PhoneLine.h"
+#include "radio/SimLock.h"
 
 // The Ereq phone services of the Sony Ericsson P800, P900 and P910.
 class P900Phone {
@@ -26,7 +27,7 @@ class P900Phone {
     // A reply signal for requests that only tell the phone something.
     static constexpr uint16_t noReply = 0xffff;
     // The reply has signal 0 when the service doesn't know this request.
-    Message request(const Request& request, bool card, bool registered);
+    Message request(const Request& request, bool hasCard, bool registered);
     // A signal for a message waiting on the line, if the phone isn't still busy with one.
     Message incomingSms(uint64_t clocks);
     // What the line and the phone's own call requests have to tell the phone since the last time.
@@ -35,7 +36,15 @@ class P900Phone {
     // The phone's software starts and says itself when it can take messages.
     // A call from a loaded session still has to be ended after its line is gone.
     bool lineReady() const { return line.Connected() || guestCall; }
-    void restarted() { messageRoom = false; smsDeadline = 0; endCall(); guestCall = false; calls.clear(); }
+    void restarted() { turnedOn(); messageRoom = false; smsDeadline = 0; endCall(); guestCall = false; calls.clear(); }
+    // The radio goes on, so the card and the phone want their codes again.
+    void turnedOn() { card.Reset(); phoneLocked = phoneLock == lockAtPowerOn; }
+    // What a reset leaves: the card and, unless it is a master reset, the phone's own settings.
+    void keepFrom(const P900Phone& old, bool master);
+    // The card gives the network its details once its PIN has been entered.
+    bool cardReady() const { return card.CardState() == frondRadio::SimLock::State::Ready; }
+    // The card's state as the phone knows it, 4 for ready.
+    uint8_t cardState() const;
     frondRadio::PhoneLine& phoneLine() { return line; }
     const frondRadio::PhoneLine& phoneLine() const { return line; }
     static uint64_t nanoseconds(uint64_t clocks) { return clocks / 156 * 1000; }
@@ -51,14 +60,28 @@ class P900Phone {
         a.DoBool(guestCall);
         a.Require(line.State(a), "P-series phone line");
     }
+    template <typename A> void archiveLocks(A& a) {
+        a.Require(card.Archive(a), "P-series card codes");
+        a.Do8(phoneLock).DoBool(phoneLocked).DoBuffer(phoneCode.data(), phoneCode.size());
+        a.Require(phoneLock <= 3, "P-series phone lock");
+    }
     // What the network tells the phone when its radio goes on or off.
     std::vector<Message> networkStatus(bool registered) const;
 
    private:
-    Message messageRequest(const Request& request, bool card, bool registered);
+    Message messageRequest(const Request& request, bool hasCard, bool registered);
     Message callRequest(const Request& request, bool registered);
     void callEnded(uint8_t cause);
     Message storeRequest(const Request& request);
+    Message cardLockRequest(const Request& request);
+    Message phoneLockRequest(const Request& request);
+    frondRadio::SimLock card;
+    // The phone's own lock: 0 off, 1 at power on, 2 when the card changes.
+    static constexpr uint8_t lockAtPowerOn = 1;
+    static constexpr unsigned codeBytes = 9;  // Digits as text, ended by 0.
+    uint8_t phoneLock = 0;
+    bool phoneLocked = false;
+    std::array<char, codeBytes> phoneCode{'0', '0', '0', '0'};
     // A message as the phone and the card keep it: status, service centre and TPDU.
     static constexpr unsigned recordBytes = 0xb2;
     static constexpr uint64_t smsTimeout = 2 * 156'000'000ull;

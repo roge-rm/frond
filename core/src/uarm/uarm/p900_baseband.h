@@ -25,6 +25,7 @@ class P900Baseband {
                   uint32_t delay = indicationClocks);
     frondRadio::PhoneLine& phoneLine() { return phone.phoneLine(); }
     const frondRadio::PhoneLine& phoneLine() const { return phone.phoneLine(); }
+    void keepPhone(const P900Baseband& old, bool master) { phone.keepFrom(old.phone, master); }
     void setTrace(bool on) { trace = on; }
     void setOfflineSim(bool present) { offlineSim = present; }
     bool offlineSimPresent() const { return offlineSim; }
@@ -46,9 +47,12 @@ class P900Baseband {
             a.Require(entry.packet.size() >= 7 && entry.at <= clocks + registrationClocks, "P-series phone signal");
             if (!a.ok()) return;
         }
+        // Sessions from before the locks end here.
+        if constexpr (A::loading) if (a.complete()) return;
+        phone.archiveLocks(a);
     }
     // Sessions from before the phone services register again when their phone was on.
-    void restorePhone(uint64_t clocks) { if (phoneOn && offlineSim) announceNetwork(true, clocks); }
+    void restorePhone(uint64_t clocks) { if (phoneOn && offlineSim && phone.cardReady()) announceNetwork(true, clocks); }
     template <typename A> void archive(A& a, uint64_t clocks) {
         // The upper byte was zero in earlier states and now holds the first argument.
         uint32_t frameProgress = frameBytes | (uint32_t(firstArgument) << 24);
@@ -72,7 +76,7 @@ class P900Baseband {
         std::vector<uint8_t> packet;
     };
     static constexpr uint32_t lineClocks = uint32_t(frondRadio::PhoneLine::pollInterval / 1000 * 156);
-    bool lineReady() const { return phoneOn && offlineSim && phone.lineReady(); }
+    bool lineReady() const { return phoneOn && offlineSim && phone.cardReady() && phone.lineReady(); }
     void pollLine(uint64_t clocks);
     void tellCalls(uint64_t clocks);
     bool pending(uint16_t signal) const;
