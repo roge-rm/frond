@@ -11,7 +11,7 @@
 // and loops while the kernel's wake word is 0. Only an IRQ taken in the window ends it.
 // Matched by these words at the loop head and at the window, wherever they sit.
 
-enum class IdleLoopKind : uint8_t { zire72, tx, tungstenT5 };
+enum class IdleLoopKind : uint8_t { zire72, tx, tungstenT5, lifeDrive };
 
 struct IdleLoop {
     IdleLoopKind kind;
@@ -59,17 +59,34 @@ constexpr uint32_t kIdleLoopTungstenT5[] = {
     0xe59001c0, 0xe3500000, 0x0affffdc,
 };
 
+// LifeDrive at 200b209c (RAM copy of the ROM on the drive), window at 200b99c4. The same loop built to
+// reload everything: the globals' offset, the counter's offset (both from r9) and the timer base are
+// literals at +0x344. r5 set once past the threshold.
+constexpr uint32_t kIdleLoopLifeDrive[] = {
+    0xe59f033c, 0xe0800009, 0xe5900014, 0xe2800d80, 0xe59001c0, 0xe3500000, 0x1a000034, 0xe59f0324,
+    0xe0800009, 0xe5900000, 0xe250cb9e, 0x225ccfb1, 0x2a000004, 0xe59f030c, 0xe0800009, 0xe5900000,
+    0xe3700001, 0x1a00000b, 0xe3550000, 0x1a000009, 0xe59f02f0, 0xe0800009, 0xe5900000, 0xe3700001,
+    0x1a000003, 0xe3a00000, 0xe59f12d8, 0xe0811009, 0xe5810000, 0xe3a05001, 0xe59f02cc, 0xe5906010,
+    0xe59f12bc, 0xe0811009, 0xe5911014, 0xe2810d80, 0xe2800f74, 0xe5d01000, 0xe3811001, 0xe5c01000,
+    0xeb001e20, 0xe59f1298, 0xe0811009, 0xe5911014, 0xe2810d80, 0xe2800f74, 0xe5d01000, 0xe3c11001,
+    0xe5c01000, 0xe59f0280, 0xe5907010, 0xe0470006, 0xe59f1270, 0xe0811009, 0xe5911000, 0xe0800001,
+    0xe59f1260, 0xe0811009, 0xe5810000, 0xeaffffc3,
+};
+constexpr uint32_t kIdleLifeDriveLiterals = 0x344;
+
 constexpr IdleLoop kIdleLoops[] = {
     {IdleLoopKind::zire72, kIdleLoopZire72, sizeof(kIdleLoopZire72) / 4, -0x570, 0x50, 13},
     {IdleLoopKind::tx, kIdleLoopTx, sizeof(kIdleLoopTx) / 4, 0x66c0, 0x4c, 11},
     {IdleLoopKind::tungstenT5, kIdleLoopTungstenT5, sizeof(kIdleLoopTungstenT5) / 4, 0x2de3c, 0x4c, 11},
+    {IdleLoopKind::lifeDrive, kIdleLoopLifeDrive, sizeof(kIdleLoopLifeDrive) / 4, 0x7928, 0xa4, 30},
 };
 
 // A pass that goes straight to the body runs its head instructions (each with whether its condition
 // passes), then every word from body to the end and the window's, all passing. The head depends on
 // registers a skipped pass doesn't change. Zire 72: r7 (the threshold) and r6 against the counter c,
-// then r10. T|X and T5: c against 0x27800 and 162500, then r4. Each loop's head has three such forms; this
-// gives which one (0 to 2) the registers and counter take, or -1 for a head that doesn't go to the body.
+// then r10. T|X and T5: c against 0x27800 and 162500, then r4. LifeDrive: the same with r5. Each loop's head
+// has three such forms; this gives which one (0 to 2) the registers and counter take, or -1 for a head that
+// doesn't go to the body.
 constexpr unsigned kIdleHeadVariants = 3;
 
 inline int idleHeadVariant(const IdleLoop &l, uint32_t c, const uint32_t *r) {
@@ -81,7 +98,7 @@ inline int idleHeadVariant(const IdleLoop &l, uint32_t c, const uint32_t *r) {
     }
     // ldr r0, [r5]; subs r12, r0, #0x27800; subscs r12, r12, #0x2c4; cmpcs r4, #0; bne body
     const bool cs = c >= 0x27800, past = c >= 162500;
-    if (past) return r[4] ? 2 : -1;
+    if (past) return r[l.kind == IdleLoopKind::lifeDrive ? 5 : 4] ? 2 : -1;
     return cs ? 1 : 0;
 }
 
@@ -103,9 +120,26 @@ inline uint32_t idleVariantCost(const IdleLoop &l, int v, bool on, cost::Core co
         {{0, true}, {1, true}, {2, true}, {3, false}, {4, true}},
         {{0, true}, {1, true}, {2, true}, {3, true}, {4, true}},
     };
-    const bool zire = l.kind == IdleLoopKind::zire72;
-    const Step *head = zire ? kZire[v] : kTx[v];
-    const unsigned n = zire ? kZireCount[v] : 5;
+    // ldr r0, [pc]; add; ldr; add; ldr; cmp; bne; ldr; add; ldr; subs; subshs; bhs 18; 13: ldr; add; ldr;
+    // cmn r0, #1; bne body; 18: cmp r5, #0; bne body
+    static constexpr Step kLifeDrive[3][18] = {
+        {{0, true}, {1, true}, {2, true}, {3, true}, {4, true}, {5, true}, {6, false}, {7, true}, {8, true},
+         {9, true}, {10, true}, {11, false}, {12, false}, {13, true}, {14, true}, {15, true}, {16, true}, {17, true}},
+        {{0, true}, {1, true}, {2, true}, {3, true}, {4, true}, {5, true}, {6, false}, {7, true}, {8, true},
+         {9, true}, {10, true}, {11, true}, {12, false}, {13, true}, {14, true}, {15, true}, {16, true}, {17, true}},
+        {{0, true}, {1, true}, {2, true}, {3, true}, {4, true}, {5, true}, {6, false}, {7, true}, {8, true},
+         {9, true}, {10, true}, {11, true}, {12, true}, {18, true}, {19, true}},
+    };
+    static constexpr unsigned kLifeDriveCount[3] = {18, 18, 15};
+    const Step *head = kTx[v];
+    unsigned n = 5;
+    if (l.kind == IdleLoopKind::zire72) {
+        head = kZire[v];
+        n = kZireCount[v];
+    } else if (l.kind == IdleLoopKind::lifeDrive) {
+        head = kLifeDrive[v];
+        n = kLifeDriveCount[v];
+    }
     auto charge = [&](uint32_t w, bool passes) -> uint32_t {
         if (!on) return 1;
         return passes ? cost::armCost(w, core) : cost::conditionFailedCost(core);

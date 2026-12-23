@@ -3259,7 +3259,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         }
         const bool tungstenT = deviceTypeIsTungstenSlider5(deviceType);
         if (options.sliderOpen && !tungstenT) throw runtime_error("--slider requires a Tungsten T or T2");
-        const bool fastByDefault = rita || tungstenT || spitz || revo || deviceType == deviceTypeZire31 || z22 || treo || t5 || mde || h4350 || x51v || ipaq210 || clieHhe || n8x0;
+        const bool fastByDefault = rita || tungstenT || spitz || revo || deviceType == deviceTypeZire31 || z22 || treo || t5 || lifeDrive || mde || h4350 || x51v || ipaq210 || clieHhe || n8x0;
         const bool fastEngine = options.engine.value_or(fastByDefault ? "fast" : "exact") == "fast";
         if (jornada && (fastEngine || options.gdbPort)) {
             cerr << "The HP Jornada 720, 728 and 820 run Exact and have no GDB server." << endl;

@@ -33,6 +33,9 @@ class Hp360lxEngineTest {
         val t5 = stagedFirmwareDevices.single { it.id == "palm-tungsten-t5" }
         assertTrue(t5.coreDefaultsFast)
         assertEquals(Engine.FAST, t5.defaultEngine)
+        val lifeDrive = stagedFirmwareDevices.single { it.id == "palm-lifedrive" }
+        assertTrue(lifeDrive.coreDefaultsFast)
+        assertEquals(Engine.FAST, lifeDrive.defaultEngine)
         assertEquals(Engine.EXACT, MachineSettings.from(org.json.JSONObject("{}"), MachineSettings.defaults(hp)).engine)
     }
 }

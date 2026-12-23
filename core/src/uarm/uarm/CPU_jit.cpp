@@ -1453,13 +1453,20 @@ static uint32_t cpuPrvIdleSkip(ArmCpu *cpu, uint32_t left) {
     if (!l || r[REG_NO_LR] != pc + l->windowReturn) return 0;
     uint_fast8_t fsr;
     auto read = [&](uint32_t va, uint32_t &v) { return cpuJitRead(cpu, va, 4, &v, &fsr); };
-    const bool zire = l->kind == IdleLoopKind::zire72;
+    const bool zire = l->kind == IdleLoopKind::zire72, lifeDrive = l->kind == IdleLoopKind::lifeDrive;
     // Globals pointer, idle counter address and value, timer base.
     uint32_t globals, counterVa, counter, timer;
     if (zire) {
         counterVa = r[8];
         timer = r[4];
         if (!read(r[5], globals)) return 0;
+    } else if (lifeDrive) {
+        uint32_t block;
+        const uint32_t literals = pc + kIdleLifeDriveLiterals;
+        if (!read(literals, block) || !read(literals + 4, counterVa) || !read(literals + 8, timer) ||
+            !read(r[9] + block + 20, globals))
+            return 0;
+        counterVa += r[9];
     } else {
         counterVa = r[5];
         timer = r[7];
@@ -1506,6 +1513,12 @@ static uint32_t cpuPrvIdleSkip(ArmCpu *cpu, uint32_t left) {
         r[1] = wake;
         r[2] = globals;
         r[11] = oscr;
+    } else if (lifeDrive) {
+        r[0] = counter;
+        r[1] = counterVa;
+        r[2] = spsr;
+        r[6] = r[7] = oscr;
+        r[12] = counter - 0x27800 - (counter >= 0x27800 ? 0x2c4 : 0);
     } else {
         r[0] = wake;
         r[1] = counter;
@@ -1513,8 +1526,10 @@ static uint32_t cpuPrvIdleSkip(ArmCpu *cpu, uint32_t left) {
         r[6] = oscr;
         r[12] = counter - 0x27800 - (counter >= 0x27800 ? 0x2c4 : 0);
     }
-    // The pass ends with a compare with 0: Z and C set.
-    cpu->flags = ARM_SR_Z | ARM_SR_C;
+    // The pass ends with a compare with 0: Z and C set. On the LifeDrive the last compare is the head's,
+    // the counter with -1 or r5 with 0.
+    if (!lifeDrive) cpu->flags = ARM_SR_Z | ARM_SR_C;
+    else cpu->flags = variant == 2 ? ARM_SR_C | (r[5] & ARM_SR_N) : 0;
     cpuPrvIdleSkips++;
     cpuPrvIdleSkipCycles += uint64_t(passes) * p;
     return passes * p;
@@ -2027,7 +2042,7 @@ bool cpuJitPlain(ArmCpu *cpu, uint32_t pc, uint32_t word, bool thumb) {
         return false;
     }
     // An idle loop's head ends a run, for cpuPrvIdleSkip.
-    if (!thumb && (word == kIdleLoopZire72[0] || word == kIdleLoopTx[0]) && cpuPrvIdleLoopAt(cpu, pc, word)) {
+    if (!thumb && (word == kIdleLoopZire72[0] || word == kIdleLoopTx[0] || word == kIdleLoopLifeDrive[0]) && cpuPrvIdleLoopAt(cpu, pc, word)) {
         if (pc != cpu->idleHeads[0] && pc != cpu->idleHeads[1]) {
             cpu->idleHeads[1] = cpu->idleHeads[0];
             cpu->idleHeads[0] = pc;
