@@ -1236,6 +1236,12 @@ std::optional<std::string> ItemHash(const PimRecord& r, const Zone& zone) {
     return Sha256Hex(view->data(), view->size());
 }
 
+// The same without the event UID made from the record's id, to compare with an item that has none.
+std::optional<std::string> UnlinkedHash(PimRecord r, const Zone& zone) {
+    r.id = 0;
+    return ItemHash(r, zone);
+}
+
 std::string ItemId(const FolderInfo& folder, int64_t recordId) { return std::string(folder.id) + ":" + std::to_string(recordId); }
 int64_t RecordIdOf(const FolderInfo& folder, const std::string& serverId) {
     const std::string prefix = std::string(folder.id) + ":";
@@ -1281,6 +1287,13 @@ void Must(bool ok, const std::string& error) {
 // - airsync-unconfirmed: "<key>:<ids>", records sent as Adds the device hasn't named since, and
 //   the SyncKey of the answer that last sent one. After a new partnership the device uploads
 //   its own copies of them; a copy matching one is dropped again, as both sides have it.
+// - airsync-before: "<key>|...", the SyncKey the last answer was sent for and the state as it
+//   was before that answer, with the links it changed under "<scope>/before" (revision -1: no
+//   link) and the ones the device's own commands made under "<scope>/commanded". The device has the answer once it posts the new key. If it posts the old key again
+//   the answer was lost: the state goes back and the request is answered afresh.
+// - airsync-lost: the SyncKey of the answer that replaced a lost one. "<scope>/lost" has the
+//   links those commands made in the lost one, so a command sent again finds the
+//   same record (revision -1: a Delete the profile's record won over).
 class CollectionSync {
    public:
     CollectionSync(SyncProfile& profile, const std::string& deviceKey, const FolderInfo& folder, AirSyncCounts& counts,
@@ -1289,16 +1302,24 @@ class CollectionSync {
           zoneKey("airsync:" + deviceKey), counts(counts), timeZone(timeZone), zone(timeZone), action(action),
           overwriteQueued(overwriteQueued) {}
 
+    enum class Outcome { none, confirmed, lost, stale };
+
     // Fills the response collection. Returns false when there is more to send.
     bool Run(const WbxmlNode& request, WbxmlNode& response, bool durableReply) {
         const auto key = request.Text(pageAirSync, as::SyncKey, "0");
         const auto stored = profile.DeviceValue(scope, "airsync-synckey");
         response.Add(pageAirSync, as::Class, folder.className);
         std::string error;
+        LoadState();
         if (key == "0") {
-            // A new start: the device keeps no items from earlier syncs in this folder.
-            for (const auto& link : profile.PimLinks(scope, error)) Must(profile.RemovePimLink(scope, link.guestId, error), error);
-            Must(error.empty(), error);
+            // A new start: the device keeps no links from earlier syncs in this folder.
+            if (!base.empty()) RollBack();
+            ClearLinks("/lost", lost);
+            for (const auto& [id, link] : links) Must(profile.RemovePimLink(scope, link.guestId, error), error);
+            links.clear();
+            resend.clear();
+            unconfirmed.clear();
+            unconfirmedKey = lostKey = 0;
             Must(profile.SetDeviceValue(scope, "airsync-synckey", "1", &error), error);
             std::string fields;
             // A prefix distinguishes an explicitly empty Supported list from omission.
@@ -1314,20 +1335,29 @@ class CollectionSync {
             response.Add(pageAirSync, as::Status, "1");
             return false;
         }
-        if (!Digits(key) || key != stored) {
+        if (!Current(key, stored)) {
             // An empty, garbled or stale key, or none stored: the device starts again from 0.
+            outcome = Outcome::stale;
             response.Add(pageAirSync, as::SyncKey, "0");
             response.Add(pageAirSync, as::CollectionId, folder.id);
             response.Add(pageAirSync, as::Status, "3");
             return false;
         }
-        const int64_t current = std::stoll(stored);
-        next = current + 1;
+        const int64_t current = std::stoll(key);
+        // Always a new key, so a late copy of a lost answer can't pass for this one.
+        next = std::stoll(stored) + 1;
+        if (key == stored) {
+            if (!base.empty()) outcome = Outcome::confirmed;
+        } else {
+            outcome = Outcome::lost;
+            RollBack();
+            lostKey = next;
+        }
+        Snapshot(key);
         response.Add(pageAirSync, as::SyncKey, std::to_string(next));
         response.Add(pageAirSync, as::CollectionId, folder.id);
         response.Add(pageAirSync, as::Status, "1");
 
-        LoadState();
         const auto fields = profile.DeviceValue(scope, "airsync-supported");
         if (!fields.empty()) {
             supported.emplace();
@@ -1342,7 +1372,9 @@ class CollectionSync {
             for (const auto& command : commands->children) adds |= command.tag == as::Add;
         // A request with no adds after the one that followed the last server Adds: the device's
         // first upload is over.
-        if (!adds && current > unconfirmedKey) unconfirmed.clear();
+        if (!adds && current > std::max(unconfirmedKey, lostKey)) unconfirmed.clear();
+        // The same for commands the device could still send again.
+        if (!commands && current > lostKey) ClearLinks("/lost", lost);
 
         WbxmlNode replies(pageAirSync, as::Responses);
         if (commands)
@@ -1352,13 +1384,15 @@ class CollectionSync {
         WbxmlNode out(pageAirSync, as::Commands);
         for (const auto& serverId : dropped) {
             out.Add(pageAirSync, as::Delete).Add(pageAirSync, as::ServerId, serverId);
-            ++counts.deleted;
+            ++sent.deleted;
         }
         const bool getChanges = request.Find(pageAirSync, as::GetChanges) != nullptr;
         if (getChanges) {
             const int window = std::clamp(Number(request.Text(pageAirSync, as::WindowSize), 100), 1, 512);
             more = Server(out, window, BodyLimit(request), durableReply);
         }
+        // The device gets everything here before it sends its own commands again.
+        if (more && !lost.empty()) lostKey = next;
         Must(profile.SetDeviceValue(scope, "airsync-synckey", std::to_string(next), &error), error);
         SaveState();
         if (!replies.children.empty()) response.children.push_back(std::move(replies));
@@ -1368,47 +1402,172 @@ class CollectionSync {
         return !more && getChanges;
     }
 
-    // Server changes waiting for the device.
-    int Pending() {
+    // What became of the answer before this request, and what this one sends the device.
+    Outcome Before() const { return outcome; }
+    const AirSyncCounts& Sent() const { return sent; }
+
+    // Server changes waiting for a device with this SyncKey.
+    int Pending(const std::string& key) {
         LoadState();
         QueueOverwrite();
         SaveState();
-        if (action == PimAction::handheldOverwrites) return 0;
+        const auto stored = profile.DeviceValue(scope, "airsync-synckey");
+        // Without anything to get, WM5 wouldn't send the Sync that tells it to start again.
+        const bool restart = Digits(key) && key != "0" && !Current(key, stored);
+        outcome = restart ? Outcome::stale : key == stored ? Outcome::confirmed : key == base ? Outcome::lost : Outcome::none;
+        if (action == PimAction::handheldOverwrites) return restart;
+        const bool again = outcome == Outcome::lost;
         int count = 0;
         for (const auto& record : profile.PimRecords(folder.kind, true)) {
-            auto link = links.find(record.id);
+            int64_t revision = -1;
+            if (const auto link = links.find(record.id); link != links.end()) revision = link->second.revision;
+            if (const auto link = before.find(record.id); again && link != before.end()) revision = link->second.revision;
             const bool gone = record.deleted || record.archived;
-            if (link == links.end()) count += !gone && ItemView(record, zone).has_value();
-            else count += record.revision != link->second.revision || resend.count(record.id);
+            if (revision < 0) count += !gone && ItemView(record, zone).has_value();
+            else count += record.revision != revision || (again ? beforeResend : resend).count(record.id);
         }
-        return count;
+        return restart ? std::max(count, 1) : count;
     }
 
    private:
-    void LoadState() {
-        std::string error;
-        for (auto& link : profile.PimLinks(scope, error)) links.emplace(link.recordId, link);
-        Must(error.empty(), error);
-        resend = ParseIds(profile.DeviceValue(scope, "airsync-resend"));
-        const auto text = profile.DeviceValue(scope, "airsync-unconfirmed");
+    // The device has this folder's state as of the last answer, or of the one before if that was lost.
+    bool Current(const std::string& key, const std::string& stored) const {
+        return Digits(key) && Digits(stored) && (key == stored || key == base);
+    }
+
+    static std::pair<int64_t, std::set<int64_t>> ParseKeyed(const std::string& text) {
         const auto colon = text.find(':');
-        if (colon != std::string::npos && Digits(text.substr(0, colon))) {
-            unconfirmedKey = std::stoll(text.substr(0, colon));
-            unconfirmed = ParseIds(text.substr(colon + 1));
+        if (colon == std::string::npos || !Digits(text.substr(0, colon))) return {};
+        return {std::stoll(text.substr(0, colon)), ParseIds(text.substr(colon + 1))};
+    }
+    static std::string FormatKeyed(int64_t key, const std::set<int64_t>& ids) {
+        return ids.empty() ? std::string() : std::to_string(key) + ":" + FormatIds(ids);
+    }
+
+    std::map<int64_t, PimLink> ReadLinks(const std::string& part) {
+        std::string error;
+        std::map<int64_t, PimLink> out;
+        for (auto& link : profile.PimLinks(scope + part, error)) out.emplace(link.recordId, link);
+        Must(error.empty(), error);
+        return out;
+    }
+    void SaveLink(const std::string& part, const PimLink& link) {
+        std::string error;
+        Must(profile.SavePimLink(scope + part, link, error), error);
+    }
+    void ClearLinks(const std::string& part, std::map<int64_t, PimLink>& from) {
+        std::string error;
+        for (const auto& [id, link] : from) Must(profile.RemovePimLink(scope + part, link.guestId, error), error);
+        from.clear();
+    }
+
+    void LoadState() {
+        links = ReadLinks("");
+        before = ReadLinks("/before");
+        lost = ReadLinks("/lost");
+        commanded = ReadLinks("/commanded");
+        resend = ParseIds(profile.DeviceValue(scope, "airsync-resend"));
+        std::tie(unconfirmedKey, unconfirmed) = ParseKeyed(profile.DeviceValue(scope, "airsync-unconfirmed"));
+        const auto key = profile.DeviceValue(scope, "airsync-lost");
+        lostKey = Digits(key) ? std::stoll(key) : 0;
+        std::vector<std::string> parts;
+        const auto text = profile.DeviceValue(scope, "airsync-before");
+        for (size_t from = 0; from <= text.size();) {
+            const auto bar = std::min(text.find('|', from), text.size());
+            parts.push_back(text.substr(from, bar - from));
+            from = bar + 1;
+        }
+        if (parts.size() == 3 && Digits(parts[0])) {
+            base = parts[0];
+            beforeResend = ParseIds(parts[1]);
+            std::tie(beforeUnconfirmedKey, beforeUnconfirmed) = ParseKeyed(parts[2]);
         }
     }
 
     void SaveState() {
         std::string error;
-        Must(profile.SetDeviceValue(scope, "airsync-resend", FormatIds(resend), &error), error);
-        const auto text = unconfirmed.empty() ? std::string() : std::to_string(unconfirmedKey) + ":" + FormatIds(unconfirmed);
-        Must(profile.SetDeviceValue(scope, "airsync-unconfirmed", text, &error), error);
+        const auto set = [&](const char* name, const std::string& value) {
+            Must(profile.SetDeviceValue(scope, name, value, &error), error);
+        };
+        set("airsync-resend", FormatIds(resend));
+        set("airsync-unconfirmed", FormatKeyed(unconfirmedKey, unconfirmed));
+        set("airsync-lost", lostKey ? std::to_string(lostKey) : std::string());
+        set("airsync-before", base.empty() ? std::string()
+                                           : base + "|" + FormatIds(beforeResend) + "|" +
+                                                 FormatKeyed(beforeUnconfirmedKey, beforeUnconfirmed));
+    }
+
+    // Starts the record of what this answer changes.
+    void Snapshot(const std::string& key) {
+        ClearLinks("/before", before);
+        base = key;
+        beforeResend = resend;
+        beforeUnconfirmed = unconfirmed;
+        beforeUnconfirmedKey = unconfirmedKey;
+        ClearLinks("/commanded", commanded);
+    }
+
+    // Puts the state back to before the last answer.
+    void RollBack() {
+        std::string error;
+        for (const auto& [id, link] : commanded) {
+            SaveLink("/lost", link);
+            lost[id] = link;
+        }
+        ClearLinks("/commanded", commanded);
+        for (const auto& [id, link] : before) {
+            if (link.revision < 0) {
+                Must(profile.RemovePimLink(scope, uint32_t(id), error), error);
+                links.erase(id);
+            } else {
+                SaveLink("", link);
+                links[id] = link;
+            }
+        }
+        resend = beforeResend;
+        unconfirmed = beforeUnconfirmed;
+        unconfirmedKey = beforeUnconfirmedKey;
+        ClearLinks("/before", before);
+        beforeResend.clear();
+        beforeUnconfirmed.clear();
+        base.clear();
+    }
+
+    // Keeps a link as it was before this answer.
+    void Keep(int64_t id) {
+        if (before.count(id)) return;
+        const auto link = links.find(id);
+        const auto entry = link != links.end() ? link->second : PimLink{uint32_t(id), id, -1, {}};
+        SaveLink("/before", entry);
+        before[id] = entry;
+    }
+
+    void SetLink(const PimLink& link) {
+        Keep(link.recordId);
+        SaveLink("", link);
+        links[link.recordId] = link;
+        resend.erase(link.recordId);
+    }
+
+    void Resend(int64_t id) {
+        resend.insert(id);
+        beforeResend.insert(id);
+    }
+
+    // A record one of the device's commands settled, with its link right after it.
+    void Commanded(int64_t id) {
+        const auto link = links.find(id);
+        const auto entry = link != links.end() ? link->second : PimLink{uint32_t(id), id, -1, {}};
+        SaveLink("/commanded", entry);
+        commanded[id] = entry;
+        std::string error;
+        if (lost.erase(id)) Must(profile.RemovePimLink(scope + "/lost", uint32_t(id), error), error);
     }
 
     // Desktop overwrites: every linked record goes to the device again, once per connection.
     void QueueOverwrite() {
         if (action != PimAction::desktopOverwrites || overwriteQueued) return;
-        for (const auto& [id, link] : links) resend.insert(id);
+        for (const auto& [id, link] : links) Resend(id);
         overwriteQueued = true;
     }
 
@@ -1422,7 +1581,7 @@ class CollectionSync {
         Must(profile.SetDeviceValue(zoneKey, "airsync-timezone", text, &error), error);
         // Items sent with the earlier zone go again with the right times. This is only needed
         // when the zone couldn't be read from the device's registry at connect.
-        for (const auto& [id, link] : links) resend.insert(id);
+        for (const auto& [id, link] : links) Resend(id);
         return zone;
     }
 
@@ -1436,15 +1595,13 @@ class CollectionSync {
 
     // The link keeps the device's view of the record (its ApplicationData as WBXML in base64),
     // so a device overwrite can put it back after profile edits.
-    void Remember(const PimRecord& record, std::string& error) {
+    void Remember(const PimRecord& record) {
         const auto view = ItemView(record, zone);
-        PimLink link{uint32_t(record.id), record.id, record.revision, view ? Base64(*view) : std::string()};
-        Must(profile.SavePimLink(scope, link, error), error);
-        links[record.id] = link;
-        resend.erase(record.id);
+        SetLink({uint32_t(record.id), record.id, record.revision, view ? Base64(*view) : std::string()});
     }
 
     void Forget(int64_t recordId, std::string& error) {
+        Keep(recordId);
         Must(profile.RemovePimLink(scope, uint32_t(recordId), error), error);
         links.erase(recordId);
         resend.erase(recordId);
@@ -1486,6 +1643,45 @@ class CollectionSync {
         }
     }
 
+    // The record a view describes, for comparing with what the device sends.
+    std::optional<PimRecord> ViewRecord(const PimLink& link) {
+        WbxmlNode view;
+        if (link.revision < 0 || !ReadView(link, view)) return std::nullopt;
+        PimRecord record;
+        record.id = link.recordId;
+        record.kind = folder.kind;
+        try {
+            ApplyItem(view, record, zone, true);
+        } catch (const std::exception&) {
+            return std::nullopt;
+        }
+        return record;
+    }
+
+    // True when a Change says only what the device already had at this link.
+    bool Repeats(const WbxmlNode& data, const PimLink& link) {
+        const auto had = ViewRecord(link);
+        if (!had) return false;
+        PimRecord now = *had;
+        try {
+            ApplyChange(data, now, zone, supported);
+        } catch (const std::exception&) {
+            return false;
+        }
+        const auto hash = ItemHash(now, zone);
+        return hash && hash == ItemHash(*had, zone);
+    }
+
+    // The record an Add in a lost answer made.
+    std::optional<int64_t> LostAdd(const std::string& hash) {
+        for (const auto& [id, link] : lost) {
+            if (links.count(id)) continue;
+            auto had = ViewRecord(link);
+            if (had && UnlinkedHash(*had, zone) == hash) return id;
+        }
+        return std::nullopt;
+    }
+
     // Puts the device's last view back over a profile record. False when the link has none.
     bool Restore(const PimRecord& record, const PimLink& link, std::string& error) {
         WbxmlNode view;
@@ -1499,7 +1695,7 @@ class CollectionSync {
         restored.deleted = false;
         restored.archived = false;
         Must(profile.SavePimRecord(restored, error), error);
-        Remember(restored, error);
+        Remember(restored);
         ++counts.fromDevice;
         return true;
     }
@@ -1510,13 +1706,13 @@ class CollectionSync {
         if (sent) {
             for (const auto id : unconfirmed) {
                 const auto local = profile.FindPimRecord(id);
-                if (local && !local->deleted && !local->archived && links.count(id) && ItemHash(*local, zone) == hash)
+                if (local && !local->deleted && !local->archived && links.count(id) && UnlinkedHash(*local, zone) == hash)
                     return local;
             }
             return std::nullopt;
         }
         for (const auto& local : profile.PimRecords(folder.kind))
-            if (!local.archived && !links.count(local.id) && ItemHash(local, zone) == hash) return local;
+            if (!local.archived && !links.count(local.id) && UnlinkedHash(local, zone) == hash) return local;
         return std::nullopt;
     }
 
@@ -1544,11 +1740,18 @@ class CollectionSync {
             } catch (const std::exception&) {
                 return Reply(replies, as::Add, clientId, {}, "6");
             }
-            const auto hash = ItemHash(record, zone);
+            const auto hash = UnlinkedHash(record, zone);
             if (!hash) return Reply(replies, as::Add, clientId, {}, "6");
+            // Sent again after a lost answer: the record it made then, edited here since or not.
+            if (const auto id = LostAdd(*hash)) {
+                SetLink(lost.at(*id));
+                Commanded(*id);
+                return Reply(replies, as::Add, clientId, ItemId(folder, *id), "1");
+            }
             // An item both sides already have is linked, not copied.
             if (const auto same = Same(*hash, false)) {
-                Remember(*same, error);
+                Remember(*same);
+                Commanded(same->id);
                 return Reply(replies, as::Add, clientId, ItemId(folder, same->id), "1");
             }
             // The device's own copy of an item it was just sent: the sent one stays.
@@ -1558,7 +1761,8 @@ class CollectionSync {
                 return Reply(replies, as::Add, clientId, droppedId, "1");
             }
             Must(profile.SavePimRecord(record, error), error);
-            Remember(record, error);
+            Remember(record);
+            Commanded(record.id);
             ++counts.fromDevice;
             return Reply(replies, as::Add, clientId, ItemId(folder, record.id), "1");
         }
@@ -1579,13 +1783,16 @@ class CollectionSync {
             // With DeletesAsMoves the device moves the item to its Deleted Items; here it's a delete.
             if (!local) return;
             const bool live = !local->deleted && !local->archived;
-            if (live && (action == PimAction::handheldOverwrites ||
+            const auto again = lost.find(id);
+            const bool kept = again != lost.end() && again->second.revision < 0;
+            if (live && !kept && (action == PimAction::handheldOverwrites ||
                          (action == PimAction::synchronize && local->revision == link->second.revision))) {
                 Must(profile.DeletePimRecord(local->id, local->revision, error), error);
                 ++counts.deleted;
             }
             // Otherwise the profile's record wins and goes back as an add.
             Forget(id, error);
+            if (!profile.FindPimRecord(id)->deleted) Commanded(id);
             return;
         }
         if (command.tag != as::Change) return;
@@ -1593,13 +1800,22 @@ class CollectionSync {
         if (action == PimAction::desktopOverwrites) {
             // The profile's version goes back over the device's change.
             Learn(*data);
-            resend.insert(id);
+            Resend(id);
             return;
         }
         RecoverPhones(*local, link->second);
         PimRecord applied = *local;
         try {
-            ApplyChange(*data, applied, Learn(*data), supported);
+            Learn(*data);
+            if (action == PimAction::synchronize) {
+                // Sent again after a lost answer, or nothing new: the profile's edits since stay.
+                if (const auto again = lost.find(id); again != lost.end() && Repeats(*data, again->second)) {
+                    SetLink(again->second);
+                    return Commanded(id);
+                }
+                if (Repeats(*data, link->second)) return;
+            }
+            ApplyChange(*data, applied, zone, supported);
         } catch (const std::exception&) {
             return Reply(replies, as::Change, {}, serverId, "6");
         }
@@ -1614,14 +1830,18 @@ class CollectionSync {
                 copy.revision = 0;
                 Must(profile.SavePimRecord(copy, error), error);
                 ++counts.conflicts;
+                const auto view = ItemView(applied, zone);
+                SetLink({uint32_t(id), id, link->second.revision, view ? Base64(*view) : std::string()});
             } else {
-                Remember(*local, error);
+                Remember(*local);
             }
+            Commanded(id);
         } else {
             applied.deleted = false;
             applied.archived = false;
             Must(profile.SavePimRecord(applied, error), error);
-            Remember(applied, error);
+            Remember(applied);
+            Commanded(id);
             ++counts.fromDevice;
         }
     }
@@ -1629,7 +1849,7 @@ class CollectionSync {
     // Returns true when the window is full and more is waiting.
     bool Server(WbxmlNode& out, int window, size_t bodyLimit, bool durableReply) {
         std::string error;
-        int sent = 0;
+        int items = 0;
         // Leave room for the collection and Sync envelope.
         size_t remaining = maxReplayResponse - 256;
         auto records = profile.PimRecords(folder.kind, true);
@@ -1637,6 +1857,10 @@ class CollectionSync {
             auto link = links.find(record.id);
             const bool gone = record.deleted || record.archived;
             if (link == links.end() ? gone : record.revision == link->second.revision && !resend.count(record.id))
+                continue;
+            // The device's own Add or Change from a lost answer: it is about to send it again.
+            if (const auto again = lost.find(record.id); again != lost.end() && again->second.revision >= 0 &&
+                                                         (link == links.end() || again->second.revision == record.revision))
                 continue;
             if (action == PimAction::handheldOverwrites) {
                 if (link == links.end()) {
@@ -1648,7 +1872,7 @@ class CollectionSync {
                 if (Restore(record, link->second, error)) continue;
                 // A link from before views were kept: send the profile's version as a sync would.
             }
-            if (sent == window) return true;
+            if (items == window) return true;
             const bool added = link == links.end();
             const bool recovered = !gone && !added && RecoverPhones(record, link->second);
             WbxmlNode item(pageAirSync, added ? as::Add : gone ? as::Delete : as::Change);
@@ -1666,25 +1890,25 @@ class CollectionSync {
             if (durableReply) {
                 const auto size = EncodeWbxml(item).size();
                 if (size > remaining) {
-                    if (sent) return true;
+                    if (items) return true;
                     throw std::runtime_error("AirSync item exceeds the durable reply limit");
                 }
                 remaining -= size;
             }
-            ++sent;
+            ++items;
             out.children.push_back(std::move(item));
             if (added) {
-                Remember(record, error);
+                Remember(record);
                 unconfirmed.insert(record.id);
                 unconfirmedKey = next;
-                ++counts.toDevice;
+                ++sent.toDevice;
             } else if (gone) {
                 Forget(record.id, error);
-                ++counts.deleted;
+                ++sent.deleted;
             } else {
                 if (recovered) Must(profile.SavePimRecord(record, error), error);
-                Remember(record, error);
-                ++counts.toDevice;
+                Remember(record);
+                ++sent.toDevice;
             }
         }
         return false;
@@ -1699,8 +1923,13 @@ class CollectionSync {
     const PimAction action;
     bool& overwriteQueued;  // per folder for the connection
     SupportedFields supported;
-    std::map<int64_t, PimLink> links;
-    std::set<int64_t> resend, unconfirmed;
+    std::map<int64_t, PimLink> links, before, lost;  // by record
+    std::set<int64_t> resend, unconfirmed, beforeResend, beforeUnconfirmed;
+    std::map<int64_t, PimLink> commanded;  // links as the device's commands in this answer left them
+    std::string base;             // the key the last answer was sent for
+    int64_t beforeUnconfirmedKey{0}, lostKey{0};
+    Outcome outcome{Outcome::none};
+    AirSyncCounts sent;  // in this answer
     int64_t unconfirmedKey{0}, next{0};  // next: the SyncKey of this answer
     std::vector<std::string> dropped;  // device adds deleted again in the same answer
 };
@@ -1868,7 +2097,11 @@ Bytes AirSyncServer::FolderSync(const Bytes& body, int& status) {
 
 Bytes AirSyncServer::Sync(const AirSyncRequest& frame, int& status) {
     const auto& body = frame.body;
-    if (!lastSyncRequest.empty() && body == lastSyncRequest && frame.target == lastSyncTarget) return lastSyncResponse;
+    if (!lastSyncRequest.empty() && body == lastSyncRequest && frame.target == lastSyncTarget) {
+        // The guest never took the answer.
+        for (const auto kind : lastSyncKinds) taken.erase(kind);
+        return lastSyncResponse;
+    }
     WbxmlNode request;
     std::string error;
     if (!DecodeWbxml(body.data(), body.size(), request, error) || request.page != pageAirSync || request.tag != as::Sync) {
@@ -1891,11 +2124,14 @@ Bytes AirSyncServer::Sync(const AirSyncRequest& frame, int& status) {
     auto& collections = out.Add(pageAirSync, as::Collections);
     // All or nothing: a request that fails leaves the profile and the keys as they were, so
     // the device's retry is applied once.
-    const auto saved = std::make_tuple(timeZone, settled, overwriteQueued, counts, actions);
+    const auto saved = std::make_tuple(timeZone, settled, overwriteQueued, counts, actions, sent, taken);
     Bytes response;
+    std::set<PimKind> asked;
     try {
         Change change(profile);
         std::string replayScope, replayPrefix;
+        // The guest goes on to another folder once it has taken an answer.
+        for (const auto& [kind, unused] : sent) taken.insert(kind);
         if (list) {
             for (const auto& collection : list->children) {
                 if (collection.tag != as::Collection) continue;
@@ -1917,6 +2153,7 @@ Bytes AirSyncServer::Sync(const AirSyncRequest& frame, int& status) {
                 if (replayable && Digits(key) && key != "0" && prior.compare(0, identity.size(), identity) == 0 &&
                     prior.size() > identity.size() + 3 && prior.size() <= identity.size() + 3 + maxReplayResponse &&
                     profile.DeviceValue(scope, "airsync-synckey") == std::to_string(std::stoll(key) + 1)) {
+                    taken.erase(folder->kind);
                     const auto offset = identity.size();
                     response.assign(prior.begin() + offset + 3, prior.end());
                     estimatedEmpty.erase(folder->kind);
@@ -1925,15 +2162,20 @@ Bytes AirSyncServer::Sync(const AirSyncRequest& frame, int& status) {
                         overwriteQueued[folder->kind] = prior[offset + 2] == '1';
                     }
                     change.Commit();
+                    lastSyncKinds = {folder->kind};
                     lastSyncTarget = frame.target;
                     lastSyncRequest = body;
                     lastSyncResponse = response;
                     return response;
                 }
+                asked.insert(folder->kind);
                 CollectionSync sync(profile, deviceKey, *folder, counts, timeZone, action,
                                     overwriteQueued[folder->kind]);
                 estimatedEmpty.erase(folder->kind);
                 settled[folder->kind] = sync.Run(collection, result, replayable);
+                if (sync.Before() == CollectionSync::Outcome::confirmed) Count(sent[folder->kind]);
+                sent[folder->kind] = sync.Sent();
+                taken.erase(folder->kind);
                 if (result.Text(pageAirSync, as::Status) != "1") continue;
                 if (!prior.empty()) Must(profile.SetDeviceValue(scope, replayKey, "", &error), error);
                 if (replayable && key != "0") {
@@ -1951,9 +2193,10 @@ Bytes AirSyncServer::Sync(const AirSyncRequest& frame, int& status) {
         }
         change.Commit();
     } catch (...) {
-        std::tie(timeZone, settled, overwriteQueued, counts, actions) = saved;
+        std::tie(timeZone, settled, overwriteQueued, counts, actions, sent, taken) = saved;
         throw;
     }
+    lastSyncKinds = std::move(asked);
     lastSyncTarget = frame.target;
     lastSyncRequest = body;
     lastSyncResponse = std::move(response);
@@ -1988,7 +2231,9 @@ Bytes AirSyncServer::Estimate(const Bytes& body, int& status) {
                 item.Add(pageEstimate, ge::CollectionId, folder->id);
                 CollectionSync sync(profile, deviceKey, *folder, counts, timeZone, Action(folder->kind),
                                     overwriteQueued[folder->kind]);
-                const auto pending = sync.Pending();
+                const auto pending = sync.Pending(collection.Text(pageAirSync, as::SyncKey));
+                if (sync.Before() == CollectionSync::Outcome::confirmed) taken.insert(folder->kind);
+                else taken.erase(folder->kind);
                 item.Add(pageEstimate, ge::Estimate, std::to_string(pending));
                 // With nothing to send and no changes of its own, WM5 sends no Sync for the folder
                 // after this, so the estimate is its last word on it.
@@ -2008,6 +2253,7 @@ Bytes AirSyncServer::Estimate(const Bytes& body, int& status) {
 void AirSyncServer::Serve(SyncStream& stream) {
     Bytes buffer;
     uint8_t chunk[4096];
+    bool answered = false;
     for (;;) {
         {
             std::lock_guard lock(mutex);
@@ -2018,7 +2264,13 @@ void AirSyncServer::Serve(SyncStream& stream) {
         if (headerEnd == buffer.end()) {
             if (buffer.size() > 65536) return;
             const long count = stream.Read(chunk, sizeof(chunk), 500);
-            if (count < 0) return;
+            if (count < 0) {
+                // The guest closes the connection itself after the last answer.
+                std::lock_guard lock(mutex);
+                if (!stopping && answered && stream.Drained())
+                    for (const auto& [kind, unused] : sent) taken.insert(kind);
+                return;
+            }
             buffer.insert(buffer.end(), chunk, chunk + count);
             continue;
         }
@@ -2066,6 +2318,7 @@ void AirSyncServer::Serve(SyncStream& stream) {
         Bytes bytes = Text(out);
         bytes.insert(bytes.end(), response.body.begin(), response.body.end());
         if (!stream.Write(bytes.data(), bytes.size())) return;
+        answered = true;
     }
 }
 
@@ -2097,9 +2350,24 @@ unsigned AirSyncServer::Requests() const {
     return requests;
 }
 
+void AirSyncServer::Count(const AirSyncCounts& more) {
+    counts.toDevice += more.toDevice;
+    counts.deleted += more.deleted;
+}
+
 AirSyncCounts AirSyncServer::Counts() const {
     std::lock_guard lock(mutex);
-    return counts;
+    auto total = counts;
+    for (const auto& [kind, more] : sent) total.toDevice += more.toDevice, total.deleted += more.deleted;
+    return total;
+}
+
+AirSyncCounts AirSyncServer::Unconfirmed() const {
+    std::lock_guard lock(mutex);
+    AirSyncCounts total;
+    for (const auto& [kind, more] : sent)
+        if (!taken.count(kind)) total.toDevice += more.toDevice, total.deleted += more.deleted;
+    return total;
 }
 
 std::string AirSyncServer::LastError() const {

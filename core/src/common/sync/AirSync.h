@@ -64,7 +64,11 @@ class AirSyncServer {
     // Time since the last request; the time since construction before the first one.
     std::chrono::steady_clock::duration Idle() const;
     unsigned Requests() const;
+    // Counts has everything done and sent. Unconfirmed is the part of it in answers the guest
+    // may not have: it posts the new key, goes on to another folder or closes the connection
+    // itself once it has one.
     AirSyncCounts Counts() const;
+    AirSyncCounts Unconfirmed() const;
     std::string LastError() const;
 
    private:
@@ -72,6 +76,7 @@ class AirSyncServer {
     Bytes FolderSync(const Bytes& body, int& status);
     Bytes Sync(const AirSyncRequest& frame, int& status);
     Bytes Estimate(const Bytes& body, int& status);
+    void Count(const AirSyncCounts& more);
     void Trace(const std::string& text);
     // The folder's PIM action, read once per connection.
     PimAction Action(PimKind kind);
@@ -88,6 +93,9 @@ class AirSyncServer {
     std::chrono::milliseconds emptyEstimateQuiet{10000};
     std::map<PimKind, PimAction> actions;
     AirSyncCounts counts;
+    std::map<PimKind, AirSyncCounts> sent;  // in each folder's last answer
+    std::set<PimKind> lastSyncKinds;
+    std::set<PimKind> taken;                // folders whose last answer the guest has
     std::string lastError, timeZone;
     // The last Sync request and its answer, to repeat when the guest retries a lost answer.
     std::string lastSyncTarget;

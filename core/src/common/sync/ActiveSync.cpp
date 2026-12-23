@@ -241,7 +241,9 @@ std::string ActiveSyncSession::SyncPocketOutlook(FrondRapi* client, SyncProfile&
                 failure = "Pocket Outlook didn't start syncing.";
                 break;
             }
-            if (server.Finished() && idle > std::chrono::seconds(3)) break;
+            const auto waiting = server.Unconfirmed();
+            const bool confirmed = !waiting.toDevice && !waiting.deleted;
+            if (server.Finished() && idle > std::chrono::seconds(confirmed ? 3 : 10)) break;
             if (server.Requests() && idle > std::chrono::seconds(30)) {
                 failure = "Pocket Outlook stopped before every folder synced.";
                 break;
@@ -269,10 +271,16 @@ std::string ActiveSyncSession::SyncPocketOutlook(FrondRapi* client, SyncProfile&
     if (!failure.empty()) throw std::runtime_error(failure);
     std::string error;
     if (!server.FinishActions(error)) throw std::runtime_error(error);
-    const auto counts = server.Counts();
+    auto counts = server.Counts();
+    const auto waiting = server.Unconfirmed();
+    counts.toDevice -= waiting.toDevice;
+    counts.deleted -= waiting.deleted;
     auto summary = "Pocket Outlook synced: " + std::to_string(counts.toDevice) + " to the device, " +
                    std::to_string(counts.fromDevice) + " from it, " + std::to_string(counts.deleted) + " deleted";
     if (counts.conflicts) summary += ", " + std::to_string(counts.conflicts) + " conflicts kept as copies";
+    if (const auto left = waiting.toDevice + waiting.deleted)
+        summary += ". The device didn't confirm " + std::to_string(left) + (left == 1 ? " change" : " changes") +
+                   ", sync again to finish";
     return summary + ".";
 }
 
