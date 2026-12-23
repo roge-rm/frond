@@ -142,6 +142,7 @@ enum DeviceType5 {
     deviceTypeEmate300 = 142,
     deviceTypeNewtonMp2000 = 143,
     deviceTypeNewtonMp2100 = 144,
+    deviceTypePalmTungstenE = 150,
     deviceTypeInvalid = -1
 };
 
@@ -220,6 +221,11 @@ inline constexpr bool deviceTypeIsClieUx5(int deviceType) {
 
 constexpr bool deviceTypeIsTungstenSlider5(int deviceType) {
     return deviceType == deviceTypeTungstenT || deviceType == deviceTypeTungstenT2;
+}
+
+// The Palms with an OMAP1510 or OMAP31x, which share SocTungstenT.
+constexpr bool deviceTypeIsPalmOmap15xx5(int deviceType) {
+    return deviceTypeIsTungstenSlider5(deviceType) || deviceType == deviceTypePalmTungstenE;
 }
 
 inline constexpr bool deviceTypeIsZaurus5(int deviceType) {

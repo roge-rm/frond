@@ -20,6 +20,26 @@ template <typename Type> class SavestateLoader;
 struct ArmCpu;
 struct ArmMem;
 
+// What differs between the Palms built round this SoC.
+struct Omap1510Board {
+    uint32_t cpuHz, dramSize;
+    uint32_t dieId;
+    // Input pins at rest.
+    uint16_t gpioInputs, mpuioInputs;
+    // Starts in the big card with the flash shown at its later virtual address, in place of Palm's
+    // boot loader. Otherwise the CPU starts in the small card at 0.
+    bool loader;
+    // The Tungsten T and T2's DSP audio, slider, Bluetooth and SPI card slot.
+    bool tungstenT;
+    // TSC2102 touch and audio codec on uWire. Otherwise an ADS7846.
+    bool tsc2102;
+};
+
+inline constexpr Omap1510Board tungstenTBoard{144000000, 16u << 20, 0x1b47002f, 0x0060, 0x1000, true, true, false};
+inline constexpr Omap1510Board tungstenT2Board{144000000, 32u << 20, 0x1b47002f, 0x0060, 0x1000, true, true, false};
+// OMAP311. Pen up on GPIO6, no AC power on MPUIO2 and no card on MPUIO4.
+inline constexpr Omap1510Board tungstenEBoard{126000000, 32u << 20, 0x3b57402f, 0x0040, 0x0014, false, false, true};
+
 class Omap1510 {
    public:
     static constexpr uint32_t flashSize = 8 * 1024 * 1024;
@@ -37,6 +57,7 @@ class Omap1510 {
 
     // The board keeps the flash image for the life of the SoC.
     explicit Omap1510(uint8_t* flash, uint32_t bootOffset = 0, uint32_t dramSize = sdramSize);
+    Omap1510(uint8_t* flash, const Omap1510Board& board);
     ~Omap1510();
 
     static constexpr unsigned screenWidth = 320;
@@ -56,6 +77,8 @@ class Omap1510 {
     // A reset leaves the internal SRAM alone. The boot code checks a signature at its top and
     // clears the storage heap without it.
     void preserveSramFrom(const Omap1510& previous);
+    // A reset that keeps RAM reports itself as warm.
+    void setWarmReset();
     void setSdCard(bool inserted);
     void setSdWriteProtect(bool on);
     bool sdInserted() const;

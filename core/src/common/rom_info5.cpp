@@ -55,13 +55,13 @@ bool RomInfo5::IsZire72() const { return GetHalId() == HAL_ID_ZIRE_72; }
 
 bool RomInfo5::IsDmitryPatched() const {
     const auto device = GetDeviceType();
-    return device != deviceTypeTG50 && device != deviceTypeZire31 && !deviceTypeIsTungstenSlider5(device) && !IsZire72() && (GetCardName() != string("PalmCard") || GetHalId() != HAL_ID_TUNGSTEN_E2 ||
+    return device != deviceTypeTG50 && device != deviceTypeZire31 && !deviceTypeIsPalmOmap15xx5(device) && !IsZire72() && (GetCardName() != string("PalmCard") || GetHalId() != HAL_ID_TUNGSTEN_E2 ||
             GetHalId() == HAL_ID_PV);
 }
 
 bool RomInfo5::NeedsNand() const {
     const auto device = GetDeviceType();
-    return device != deviceTypeTG50 && device != deviceTypeZire31 && !deviceTypeIsTungstenSlider5(device) && !IsZire72() && !IsDmitryPatched();
+    return device != deviceTypeTG50 && device != deviceTypeZire31 && !deviceTypeIsPalmOmap15xx5(device) && !IsZire72() && !IsDmitryPatched();
 }
 
 bool RomInfo5::NeedsNandPatch() const { return IsDmitryPatched(); }
@@ -76,7 +76,7 @@ size_t RomInfo5::GetHeaderOffset() const { return headerOffset; }
 
 uint32_t RomInfo5::GetRecommendedRamSize() const {
     const auto device = GetDeviceType();
-    if (deviceTypeIsTungstenSlider5(device)) return deviceProfile5(device)->minRam;
+    if (deviceTypeIsPalmOmap15xx5(device)) return deviceProfile5(device)->minRam;
     if (device == deviceTypeTG50) return 16u << 20;
     return IsDmitryPatched() || IsZire72() ? (32ul << 20) : (16ul << 20);
 }

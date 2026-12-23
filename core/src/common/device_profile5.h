@@ -24,7 +24,7 @@ enum class DisplayMode {
     mode_240x400 = 21, mode_480x800 = 22, mode_800x480 = 23, mode_480x854 = 24, mode_640x480 = 25, mode_208x320 = 26, mode_336x240 = 27
 };
 
-enum class DeviceCohort5 { txNand, e2Nand, patchedE2, paravirtual, zire72Nor, tg50Nor, reserved, ez68k, vz68k, zodiacNor, rx1950Nand, spitzNand, epoc, zire31Nor, z22Nand, hplxRom, treoDiskOnChip, siboRom, deviceEmulator, h4350DiskOnChip, ipaq210Nand, tungstenTNor, clieHhe, sz68k, aximX51vDiskOnChip, nokia770Nand, nokiaN8x0OneNand, nokiaN900OneNand, magiccapRom, jornada720Rom, jornada820Rom, p900Flash, p800Flash, p910Flash, newtonRom };
+enum class DeviceCohort5 { txNand, e2Nand, patchedE2, paravirtual, zire72Nor, tg50Nor, reserved, ez68k, vz68k, zodiacNor, rx1950Nand, spitzNand, epoc, zire31Nor, z22Nand, hplxRom, treoDiskOnChip, siboRom, deviceEmulator, h4350DiskOnChip, ipaq210Nand, tungstenTNor, clieHhe, sz68k, aximX51vDiskOnChip, nokia770Nand, nokiaN8x0OneNand, nokiaN900OneNand, magiccapRom, jornada720Rom, jornada820Rom, p900Flash, p800Flash, p910Flash, newtonRom, palmOmap31xNor };
 enum class DeviceSupport5 { txDesktop, e2Desktop, zire72Desktop, inheritedUnverified, staged, reserved, experimentalDesktop, deviceEmulatorDesktop, desktop };
 // How a device is told from its firmware: the card header's company and HAL IDs, the NOR size, or a
 // big-endian 68k card header, an EPOC ROM image, a NAND boot header or an HP LX Windows CE ROM.
@@ -355,6 +355,17 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
       "app1|app2|app3|app4|up|down|left|right|centre|power|voice", 26, 356, 26, 412,
       false, true, false, "", "tungsten-t"},
      0, 0, 144000000},
+    // SD, sound and USB come later, so the frontends can't pick it yet.
+    {deviceTypePalmTungstenE, "palm-tungsten-e", "Palm Tungsten E", DeviceGroup5::palmOs5, 200310,
+     DeviceCohort5::palmOmap31xNor, DeviceSupport5::staged, DeviceDetect5::cardHeader,
+     deviceCompanyPalm5, 0x45637431 /* Ect1 */, DeviceBoard5::omap1510TungstenT, DeviceArt::tungstenE,
+     {},
+     0x3d0000, 0, 32u << 20, 32u << 20, DisplayMode::mode_320x320, 1u << 5, false,
+     DeviceNorLayout5::smallAndBigCards, 0, 0x20000, false, 32u << 20, 1024ull << 20,
+     {false, "tungsten-e", 320, 320, 120, 100, "Calendar|Contacts|Tasks|Note Pad",
+      "app1|app2|app3|app4|up|down|left|right|centre|power", 26, 356, 26, 412,
+      false, false, false, "", "tungsten-e"},
+     0, 0, 126000000},
     {deviceTypeE2, "palm-e2", "Tungsten E2", DeviceGroup5::palmOs5, 200504, DeviceCohort5::e2Nand, DeviceSupport5::e2Desktop,
      DeviceDetect5::cardHeader, deviceCompanyPalm5, 0x68737072 /* hspr */, DeviceBoard5::pxa255E2,
      DeviceArt::e2, {false, true, true, true, true, true, true, true, false, false, false, true},
@@ -2131,7 +2142,8 @@ inline DeviceArt deviceArtFor5(int32_t deviceType) {
 // profiles have no board and cannot enter a runner. HHE uses its own split-ROM boot harness.
 inline bool deviceProfileRunnerEligible5(int32_t deviceType) {
     const auto* profile = deviceProfile5(deviceType);
-    return profile && profile->support != DeviceSupport5::staged && !deviceTypeIsJornada5(deviceType) && !deviceTypeIsNewton5(deviceType) &&
+    return profile && (profile->support != DeviceSupport5::staged || deviceTypeIsPalmOmap15xx5(deviceType)) &&
+           !deviceTypeIsJornada5(deviceType) && !deviceTypeIsNewton5(deviceType) &&
            profile->board != DeviceBoard5::none && profile->board != DeviceBoard5::pxa255H4350 &&
            profile->board != DeviceBoard5::ez328 &&
            profile->board != DeviceBoard5::vz328 && profile->board != DeviceBoard5::sz328 &&
@@ -2593,6 +2605,9 @@ inline uint64_t deviceProfilePendingHardware5(const DeviceProfile5& p) {
         pending |= uint64_t(DeviceHardware5::serial) | uint64_t(DeviceHardware5::usb) |
                    uint64_t(DeviceHardware5::infrared) | uint64_t(DeviceHardware5::bluetooth) |
                    uint64_t(DeviceHardware5::infraredKeyboard) | uint64_t(DeviceHardware5::microphone);
+    if (p.deviceType == deviceTypePalmTungstenE)
+        pending |= uint64_t(DeviceHardware5::usb) | uint64_t(DeviceHardware5::infrared) |
+                   uint64_t(DeviceHardware5::speaker) | uint64_t(DeviceHardware5::headphones);
     // Infrared Frond doesn't run yet counts too.
     if ((p.capabilities.infrared || (pending & uint64_t(DeviceHardware5::infrared))) &&
         p.board != DeviceBoard5::rita && p.cohort != DeviceCohort5::magiccapRom && !deviceProfileFullKeyboard5(p.deviceType))

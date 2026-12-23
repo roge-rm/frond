@@ -18,7 +18,7 @@ class SocTungstenT final : public SoC, public RomPace {
 
     DeviceType5 GetDeviceType() override { return device; }
     DisplayMode GetDisplayMode() override { return DisplayMode::mode_320x320; }
-    uint64_t CoreHz() const override { return Omap1510::cpuHz; }
+    uint64_t CoreHz() const override { return board.cpuHz; }
     uint64_t GetTime() override;
     uint64_t Run(uint64_t maxCycles, uint64_t cyclesPerSecond) override;
     void Reset() override;
@@ -27,7 +27,7 @@ class SocTungstenT final : public SoC, public RomPace {
     void SetSliderOpen(bool open);
     bool Save() override;
     bool Load(size_t size, void* data) override;
-    Buffer GetRomData() override { return {firmware.size(), firmware.data()}; }
+    Buffer GetRomData() override { return {norBytes, firmware.data()}; }
     Buffer GetMemoryData() override { return {ramSize, machine->sdram()}; }
     // Guest calls go through the ROM's own PACE (paceDiscoverZodiac), which isn't patched.
     bool GuestServicesSupported() const override { return paceSites.entry != 0; }
@@ -89,6 +89,7 @@ class SocTungstenT final : public SoC, public RomPace {
     struct InfraredPort;
     void AttachMachine(bool checkpoint = false);
     void RestorePeripheralLinks(bool checkpoint);
+    std::unique_ptr<Omap1510> NewMachine();
     uint64_t ServiceUsb(uint64_t cycle);
     void DisarmMicrophone();
     void FenceMicrophone(bool on);
@@ -100,6 +101,9 @@ class SocTungstenT final : public SoC, public RomPace {
 
     static constexpr unsigned width = Omap1510::screenWidth, height = Omap1510::screenHeight;
     const DeviceType5 device;
+    const Omap1510Board& board;
+    const uint32_t flashVirtualBase;
+    const size_t norBytes;
     std::vector<uint8_t> firmware;
     std::unique_ptr<Omap1510> machine;
     std::unique_ptr<SerialPort> serialPort;

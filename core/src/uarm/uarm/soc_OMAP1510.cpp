@@ -44,6 +44,9 @@ constexpr unsigned sliderPin = 3;
 constexpr uint32_t gpioBase = 0xfffce000;
 constexpr uint32_t lcdBase = 0xfffec000;
 constexpr uint32_t dmaBase = 0xfffed800, mcbsp2Base = 0xfffb1000;
+constexpr uint32_t uart2Base = 0xfffb0800, mcbsp1Base = 0xe1011800, mmcBase = 0xfffb7800;
+constexpr uint32_t resetStatus = 0xfffe0824;
+constexpr uint32_t emptySelectBase = 0x08000000;
 constexpr uint32_t lcdDmaBase = 0xfffedb00;
 constexpr uint32_t osTimerBase = 0xfffb9000;
 constexpr unsigned osTimerIrq = 22;
@@ -93,7 +96,10 @@ struct Rtc {
     std::array<uint8_t, 6> alarm{};
     uint8_t control = 0, status = 0, interrupts = 0;
     uint16_t compensation = 0;
-    uint64_t nextSecond = Omap1510::cpuHz;
+    uint32_t cpuHz;
+    uint64_t nextSecond = cpuHz;
+
+    explicit Rtc(uint32_t frequency) : cpuHz(frequency) {}
 
     static unsigned fromBcd(uint8_t x) { return (x >> 4) * 10 + (x & 15); }
     static uint8_t toBcd(unsigned x) { return (x / 10 << 4) | (x % 10); }
@@ -119,7 +125,7 @@ struct Rtc {
     }
 
     unsigned tick(bool externalStopped) {
-        nextSecond += Omap1510::cpuHz;
+        nextSecond += cpuHz;
         if (!externalStopped) advance(external, false);
         if (!(control & 1)) return 0;
         advance(now, control & 8);
@@ -139,7 +145,7 @@ struct Rtc {
         if (offset >= 0x20 && offset <= 0x34) return readWrite(alarm[(offset - 0x20) / 4], write, value);
         switch (offset) {
             case 0x40:
-                if (write && ((control ^ value) & 1)) nextSecond = cycle + Omap1510::cpuHz;
+                if (write && ((control ^ value) & 1)) nextSecond = cycle + cpuHz;
                 return readWrite(control, write, value);
             case 0x44:
                 if (write) status &= ~(value & 0xc0);
@@ -261,7 +267,9 @@ struct Lcd {
     uint64_t nextFrame = UINT64_MAX;
     unsigned frame = 0;
 
-    static constexpr uint64_t frameCycles = Omap1510::cpuHz / 60;
+    uint64_t frameCycles;
+
+    explicit Lcd(uint32_t cpuHz) : frameCycles(cpuHz / 60) {}
 
     bool access(unsigned offset, unsigned size, bool write, uint32_t& value, uint64_t cycle) {
         if (size != 4 || (offset & 3)) return false;
@@ -394,9 +402,11 @@ bool accessRegisters(std::array<Register, N>& registers, uint32_t address, bool 
 #include "soc_OMAP1510_uart.ipp"
 #include "soc_OMAP1510_bluetooth.ipp"
 #include "soc_OMAP1510_usb.ipp"
+#include "soc_OMAP1510_tsc2102.ipp"
 }  // namespace
 
 struct Omap1510::Impl {
+    const Omap1510Board board;
     BoardMemory sdram, sram{sramSize}, dspRam{dspRamSize};
     ArmMem* mem = memInit();
     ArmRam *mainRam, *internalRam, *dspMemory;
@@ -427,11 +437,11 @@ struct Omap1510::Impl {
     Interrupts level1, level2;
     std::array<Timer, 3> mpuTimers{};
     Timer osTimer;
-    Rtc rtc;
+    Rtc rtc{board.cpuHz};
     I2c i2c;
     McBsp mcbsp2, mcbsp3;
     OmapSdSpi sd;
-    OmapUart uart1{cpuHz}, uart3{cpuHz};
+    OmapUart uart1{board.cpuHz}, uart3{board.cpuHz};
     OmapBluetooth bluetooth;
     SerialHostHooks bluetoothPeer{this,
         [](void* p) { return static_cast<Impl*>(p)->bluetooth.read(); },
@@ -446,9 +456,9 @@ struct Omap1510::Impl {
     SerialHostHooks serial{}, infrared{};
     OmapUsbDevice usb;
     bool usbCable = false, hostIoPaused = false;
-    Lcd lcd;
+    Lcd lcd{board.cpuHz};
     Keypad keypad;
-    InputPins gpio{0x0060}, mpuio{0x1000};
+    InputPins gpio{board.gpioInputs}, mpuio{board.mpuioInputs};
     std::array<uint8_t, 2> pwl{};
     bool penDown = false;
     uint16_t penX = 0, penY = 0;
@@ -495,10 +505,21 @@ struct Omap1510::Impl {
         {0xfffb4018}, {0xfffb401c}, {0xfffb400c}, {0xfffb4028}, {0xfffb4030},
         {0xfffedc00},
     }};
+    // Peripherals the Tungsten T's ROM never touches, saved in a chunk of their own.
+    struct Extras {
+        explicit Extras(uint32_t cpuHz) : uart2(cpuHz) {}
+        Tsc2102 tsc2102;
+        OmapUart uart2;
+        McBsp mcbsp1;
+        EmptyMmc mmc;
+        // Bit 0 of the reset status is a power-on reset.
+        std::array<Register, 1> registers{{{resetStatus, 1}}};
+        uint64_t nextSound = UINT64_MAX, copyDone = UINT64_MAX;
+    } extras{board.cpuHz};
 
-    Impl(uint8_t* flash, uint32_t bootOffset, uint32_t dramSize) : sdram(dramSize) {
+    Impl(uint8_t* flash, uint32_t bootOffset, const Omap1510Board& board) : board(board), sdram(board.dramSize) {
         rom = romInit(mem, 0, flash, flashSize);
-        mainRam = ramInit(mem, nullptr, sdramBase, dramSize, &sdram.data, true);
+        mainRam = ramInit(mem, nullptr, sdramBase, board.dramSize, &sdram.data, true);
         internalRam = ramInit(mem, nullptr, sramBase, sramSize, &sram.data, false);
         // Bridge can upload to DSP RAM while the DSP is held in reset.
         dspMemory = ramInit(mem, nullptr, dspRamBase, dspRamSize, &dspRam.data, false);
@@ -507,15 +528,19 @@ struct Omap1510::Impl {
         ramSetNoFramebuffer(internalRam);
         if (!memRegionAdd(mem, dspRamBase + dspRamSize, 0x1fffffff - dspRamSize, accessIo, this)) std::abort();
 
-        // Present the eventual flash virtual address during the loader handoff.
-        // The DAL keeps its position when it enables the MMU with its own tables.
-        if (!memRegionAdd(mem, loaderFlashBase, flashSize, accessBootFlash, rom)) std::abort();
-        uint32_t config = 0;
-        if (!memAccess(mem, 0x2002fefc, 4, true, &config)) std::abort();
-        core = cpuInit(loaderFlashBase + bootOffset, mem, ARM_MEMORY_SYSTEM_MMU, false, true, -1,
+        if (!board.tungstenT && !memRegionAdd(mem, emptySelectBase, 0x1000, accessEmptySelect, nullptr)) std::abort();
+        bootWindow = board.loader;
+        if (board.loader) {
+            // Present the eventual flash virtual address during the loader handoff.
+            // The DAL keeps its position when it enables the MMU with its own tables.
+            if (!memRegionAdd(mem, loaderFlashBase, flashSize, accessBootFlash, rom)) std::abort();
+            uint32_t config = 0;
+            if (!memAccess(mem, 0x2002fefc, 4, true, &config)) std::abort();
+        }
+        core = cpuInit((board.loader ? loaderFlashBase : 0) + bootOffset, mem, ARM_MEMORY_SYSTEM_MMU, false, true, -1,
                        0x54029252, 0x0514a1da, patches, nullptr, state, ArmCpuModel::arm925t);
         patchDispatchSetCpu(patches, core);
-        cpuSetEarlyAudioHook(core, observeLegacyTone, this, 0x400561bc, 0x400561f8);
+        if (board.tungstenT) cpuSetEarlyAudioHook(core, observeLegacyTone, this, 0x400561bc, 0x400561f8);
     }
 
     ~Impl() {
@@ -604,7 +629,7 @@ struct Omap1510::Impl {
         const uint32_t idleEntry = t2 ? 0x1a3f0 : 0x1a570;
         const uint32_t caller = t2 ? 0x9034 : 0x9008;
         const uint32_t base = r[15] - (idleEntry + 0x14);
-        if (!enabled || *view.t || *view.m != ARM_SR_MODE_SVC || !*view.i || irq || fiq || r[14] != base + caller + 13 ||
+        if (!enabled || !board.tungstenT || *view.t || *view.m != ARM_SR_MODE_SVC || !*view.i || irq || fiq || r[14] != base + caller + 13 ||
             r[0] != 0xfffece04 || r[1] != 0x800 || budget <= pass)
             return 0;
 
@@ -703,6 +728,7 @@ struct Omap1510::Impl {
     OmapSdSpi* sdPeer() { return sd.sectors && sdPowered() && sdSelected() ? &sd : nullptr; }
 
     void setSdDetect() {
+        if (!board.tungstenT) return;
         mpuio.setInput(sdDetect, !sd.sectors);
         mpuio.setInput(sdLock, sd.sectors && sd.writeProtected);
         setPending(level2, 5, mpuio.status & ~mpuio.mask);
@@ -747,15 +773,105 @@ struct Omap1510::Impl {
 
     void scheduleDma(uint64_t now) {
         const bool running = std::any_of(dma.begin(), dma.end(), [](const auto& channel) {
-            return channel.enabled();
+            return channel.enabled() && (channel.request() == 16 || channel.request() == 17);
         });
         if (!running) nextDma = UINT64_MAX;
         else if (nextDma == UINT64_MAX) {
             // McBSP2 clocks bytes from the 48 MHz peripheral clock.
             const unsigned divider = (mcbsp2.registers[0x16 / 2] & 0xff) + 1;
             const unsigned bits = ((mcbsp2.registers[9] >> 5) & 7) == 2 ? 16 : 8;
-            nextDma = now + uint64_t(divider) * bits * (cpuHz / 48000000);
+            nextDma = now + uint64_t(divider) * bits * board.cpuHz / 48000000;
         }
+    }
+
+    static constexpr unsigned soundRequest = 8, soundRate = 44100, soundBurst = 64;
+
+    // The codec takes one stereo word a sample. Move them in bursts to keep the event count low.
+    void scheduleSound(uint64_t now) {
+        const bool running = !board.tungstenT && (extras.mcbsp1.registers[5] & 1) &&
+            std::any_of(dma.begin(), dma.end(), [](const auto& channel) {
+                return channel.enabled() && channel.request() == soundRequest;
+            });
+        if (!running) extras.nextSound = UINT64_MAX;
+        else if (extras.nextSound == UINT64_MAX)
+            extras.nextSound = now + uint64_t(soundBurst) * board.cpuHz / soundRate;
+    }
+
+    void startDma(DmaChannel& ch) {
+        ch.source = ch.regs[4] | (uint32_t(ch.regs[5]) << 16);
+        ch.destination = ch.regs[6] | (uint32_t(ch.regs[7]) << 16);
+        ch.elements = ch.regs[8];
+        ch.frames = ch.regs[9];
+    }
+
+    static int dmaStride(const DmaChannel& ch, unsigned mode, bool lastInFrame) {
+        const int size = 1 << (ch.regs[0] & 3);
+        if (mode == 0) return 0;
+        if (mode == 1) return size;
+        return size + int16_t(ch.regs[mode == 3 && lastInFrame ? 10 : 11]) - 1;
+    }
+
+    // A channel with no request source copies between memories, which the DAL uses to fill and move
+    // screen rectangles. The data moves at once and the channel stays busy for the time it takes.
+    void copyMemory(DmaChannel& ch, uint64_t now) {
+        const unsigned size = 1u << (ch.regs[0] & 3);
+        const unsigned from = (ch.regs[1] >> 12) & 3, to = (ch.regs[1] >> 14) & 3;
+        uint64_t bytes = 0;
+        for (; ch.frames; --ch.frames) {
+            for (ch.elements = ch.regs[8]; ch.elements; --ch.elements) {
+                uint32_t data = 0;
+                if (size > 4 || !inMemory(ch.source, size) || !inMemory(ch.destination, size) ||
+                    !memAccess(mem, ch.source, size, false, &data) ||
+                    !memAccess(mem, ch.destination, size, true, &data)) {
+                    ch.regs[3] |= 1;
+                    extras.copyDone = now + 1;
+                    return;
+                }
+                ch.source += dmaStride(ch, from, ch.elements == 1);
+                ch.destination += dmaStride(ch, to, ch.elements == 1);
+                bytes += from ? 2 * size : size;
+            }
+        }
+        ch.regs[3] |= 0x28;
+        // The 16-bit SDRAM bus moves about a byte a CPU cycle.
+        extras.copyDone = now + std::max<uint64_t>(bytes, 1);
+    }
+
+    bool inMemory(uint32_t address, unsigned size) const {
+        return (address >= sdramBase && address - sdramBase <= sdram.data.size - size) ||
+               (address >= sramBase && address - sramBase <= sramSize - size);
+    }
+
+    void finishCopies() {
+        extras.copyDone = UINT64_MAX;
+        for (unsigned n = 0; n < dma.size(); ++n) {
+            if (!dma[n].enabled() || dma[n].request()) continue;
+            dma[n].regs[1] &= ~0x80;
+            updateDmaIrq(n);
+        }
+    }
+
+    void tickSound() {
+        extras.nextSound = UINT64_MAX;
+        for (unsigned n = 0; n < dma.size(); ++n) {
+            auto& ch = dma[n];
+            if (!ch.enabled() || ch.request() != soundRequest) continue;
+            const unsigned count = std::min<unsigned>(soundBurst, ch.elements);
+            ch.source += count << (ch.regs[0] & 3);
+            ch.elements -= count;
+            if (ch.elements) continue;
+            ch.regs[3] |= 0x08;
+            if (--ch.frames) {
+                ch.elements = ch.regs[8];
+            } else {
+                ch.regs[3] |= 0x20;
+                // Auto-initialise reads the address registers again for the next block.
+                if (ch.regs[1] & 0x100) startDma(ch);
+                else ch.regs[1] &= ~0x80;
+            }
+            updateDmaIrq(n);
+        }
+        scheduleSound(cycle);
     }
 
     bool accessDma(uint32_t address, unsigned size, bool write, uint32_t& value, uint64_t now) {
@@ -764,7 +880,7 @@ struct Omap1510::Impl {
         auto& ch = dma[n];
         if (size != 2 || (address & 1) || index > ch.regs.size()) return false;
         if (index == ch.regs.size()) {
-            if (!write) value = uint16_t(ch.request() == 16 ? ch.source : ch.destination);
+            if (!write) value = uint16_t(ch.request() == 16 || ch.request() == soundRequest ? ch.source : ch.destination);
             return true;
         }
         if (index == 3) {
@@ -782,18 +898,19 @@ struct Omap1510::Impl {
             const bool transmit = request == 16;
             const uint32_t source = ch.regs[4] | (uint32_t(ch.regs[5]) << 16);
             const uint32_t destination = ch.regs[6] | (uint32_t(ch.regs[7]) << 16);
-            if ((request != 16 && request != 17) || !ch.regs[8] || !ch.regs[9] ||
-                (ch.regs[0] & 3) > 1 || ((value >> 12) & 3) == 3 || ((value >> 14) & 3) == 3 ||
-                (transmit ? destination != mcbsp2Base + 6 || (value & 0xc000)
-                          : source != mcbsp2Base + 2 || (value & 0x3000)))
-                return false;
-            ch.source = source;
-            ch.destination = destination;
-            ch.elements = ch.regs[8];
-            ch.frames = ch.regs[9];
+            const bool cardTransfer = (request == 16 || request == 17) &&
+                (ch.regs[0] & 3) <= 1 && ((value >> 12) & 3) != 3 && ((value >> 14) & 3) != 3 &&
+                (transmit ? destination == mcbsp2Base + 6 && !(value & 0xc000)
+                          : source == mcbsp2Base + 2 && !(value & 0x3000));
+            if (!ch.regs[8] || !ch.regs[9] || (board.tungstenT && !cardTransfer)) return false;
+            startDma(ch);
         }
         readWrite(ch.regs[index], write, value);
-        if (write && index == 1) scheduleDma(now);
+        if (write && index == 1) {
+            if (!board.tungstenT && ch.enabled() && !ch.request()) copyMemory(ch, now);
+            scheduleDma(now);
+            scheduleSound(now);
+        }
         if (write && index == 2) updateDmaIrq(n);
         return true;
     }
@@ -843,6 +960,7 @@ struct Omap1510::Impl {
     uint64_t nextDeadline() const {
         uint64_t next = std::min({lcd.nextFrame, rtc.nextSecond, dsp.deadline(), uart1.deadline(), uart3.deadline(), nextDma});
         if (!hostIoPaused) next = std::min(next, bluetooth.nextPoll);
+        next = std::min({next, extras.nextSound, extras.copyDone});
         for (const auto& timer : mpuTimers)
             if (timer.deadline) next = std::min(next, timer.deadline);
         if (osTimer.deadline) next = std::min(next, (osTimer.deadline - 1) / 32768 + 1);
@@ -851,6 +969,8 @@ struct Omap1510::Impl {
 
     void tick() {
         if (cycle >= nextDma) tickDma();
+        if (cycle >= extras.nextSound) tickSound();
+        if (cycle >= extras.copyDone) finishCopies();
         if (!hostIoPaused && cycle >= bluetooth.nextPoll) {
             bluetooth.poll(cycle);
             scheduleBluetooth(cycle);
@@ -877,7 +997,7 @@ struct Omap1510::Impl {
             if (events & 2) level2.pending |= 1u << 26;
         }
         // Convert ARM cycles to the 32,768 Hz clock without truncating the ratio.
-        if (osTimer.expire(cycle * 32768, 8, cpuHz)) {
+        if (osTimer.expire(cycle * 32768, 8, board.cpuHz)) {
             ++osExpirations;
             if (osTimer.control & 4) level2.pending |= 1u << osTimerIrq;
         }
@@ -897,9 +1017,18 @@ struct Omap1510::Impl {
                 value = uWire[index];
                 if (index == 0) uWire[1] &= ~0x8000u;
             } else if (index == 1) {
+                if (board.tsc2102 && !(value & 0x1000)) extras.tsc2102.deselect();
                 uWire[1] = (uWire[1] & 0x8000) | (value & 0x1fff);
                 if (value & 0x2000) {
                     const unsigned txBits = (value >> 5) & 31;
+                    if (board.tsc2102) {
+                        const uint16_t sent = uWire[0];
+                        uWire[0] = 0;
+                        if (txBits == 16) extras.tsc2102.send(sent);
+                        if ((value & 31) == 16) uWire[0] = extras.tsc2102.receive(penDown, penX, penY);
+                        uWire[1] |= 0x8000;
+                        return true;
+                    }
                     const unsigned rxBits = value & 31;
                     const uint16_t tx = uWire[0];
                     uWire[0] = 0;
@@ -1020,7 +1149,7 @@ struct Omap1510::Impl {
             return true;
         }
         if (address == 0xfffed404 && size == 4 && !write) {
-            value = 0x1b47002f;
+            value = board.dieId;
             return true;
         }
         if (address == 0xfffecf00) {
@@ -1038,9 +1167,9 @@ struct Omap1510::Impl {
                 else value = osTimer.load;
             } else if (address == osTimerBase + 4) {
                 if (write) return false;
-                value = osTimer.read(now * 32768, cpuHz);
+                value = osTimer.read(now * 32768, board.cpuHz);
             } else {
-                if (write) osTimer.setControl(value & 13, 1, cpuHz, now * 32768);
+                if (write) osTimer.setControl(value & 13, 1, board.cpuHz, now * 32768);
                 else value = osTimer.control;
             }
             return true;
@@ -1078,6 +1207,18 @@ struct Omap1510::Impl {
             }
             return true;
         }
+        if (!board.tungstenT) {
+            if (address >= uart2Base && address < uart2Base + 0x60)
+                return extras.uart2.access(address - uart2Base, size, write, value, now, false);
+            if (address >= mcbsp1Base && address <= mcbsp1Base + 0x24) {
+                const bool ok = extras.mcbsp1.access(address - mcbsp1Base, size, write, value, nullptr);
+                if (write) scheduleSound(now);
+                return ok;
+            }
+            if (address >= mmcBase && address < mmcBase + 0x60)
+                return extras.mmc.access(address - mmcBase, size, write, value);
+            if (accessRegisters(extras.registers, address, write, value)) return true;
+        }
         const bool mapped = accessRegisters(registers, address, write, value);
         if (write && (address == funcMux || address == ulpdSoftRequest)) {
             updateUsb();
@@ -1104,11 +1245,14 @@ struct Omap1510::Impl {
         return 0;
     }
 
+    // The Tungsten T never writes these, so a write there is a model error.
+    bool readOnlyWrite() const { return !board.tungstenT; }
+
     bool accessMpuio(unsigned offset, unsigned size, bool write, uint32_t& value, uint64_t now) {
         if ((offset & 3) || (size != 2 && size != 4)) return false;
         switch (offset) {
             case 0x00:
-                if (write) return false;
+                if (write) return readOnlyWrite();
                 value = mpuio.inputs;
                 return true;
             case 0x04:
@@ -1121,14 +1265,14 @@ struct Omap1510::Impl {
             }
             case 0x0c: return readWrite(mpuio.extra, write, value);
             case 0x10:
-                if (write) return false;
+                if (write) return readOnlyWrite();
                 value = keypad.rows();
                 return true;
             case 0x14:
                 readWrite(keypad.columns, write, value);
                 if (write) {
                     if (keypad.update()) level2.pending |= 1u << 1;
-                    const bool powered = keypad.columns & bluetoothPower;
+                    const bool powered = board.tungstenT && (keypad.columns & bluetoothPower);
                     if (powered != bluetooth.powered) {
                         bluetooth.setPower(powered, hostIoPaused);
                         uart1.setModem(powered ? hostUartCts : 0);
@@ -1140,12 +1284,12 @@ struct Omap1510::Impl {
             case 0x18: return readWrite(mpuio.event, write, value);
             case 0x1c: return readWrite(mpuio.edge, write, value);
             case 0x20:
-                if (write) return false;
+                if (write) return readOnlyWrite();
                 value = keypad.status;
                 keypad.status = 0;
                 return true;
             case 0x24:
-                if (write) return false;
+                if (write) return readOnlyWrite();
                 value = mpuio.status;
                 mpuio.status = 0;
                 setPending(level2, 5, false);
@@ -1160,7 +1304,7 @@ struct Omap1510::Impl {
                 return true;
             case 0x30: return readWrite(mpuio.debounce, write, value);
             case 0x34:
-                if (write) return false;
+                if (write) return readOnlyWrite();
                 value = mpuio.latch;
                 return true;
             default: return false;
@@ -1171,7 +1315,7 @@ struct Omap1510::Impl {
         if ((offset & 3) || (size != 2 && size != 4)) return false;
         switch (offset) {
             case 0x00:
-                if (write) return false;
+                if (write) return readOnlyWrite();
                 value = gpio.inputs;
                 return true;
             case 0x04:
@@ -1195,6 +1339,12 @@ struct Omap1510::Impl {
             case 0x18: return readWrite(gpio.extra, write, value);
             default: return false;
         }
+    }
+
+    // The Tungsten E's card driver pokes chip select 2, where nothing is fitted.
+    static bool accessEmptySelect(void*, uint32_t, uint_fast8_t size, bool write, void* data) {
+        if (!write) std::memset(data, 0xff, size);
+        return true;
     }
 
     static bool accessIo(void* context, uint32_t address, uint_fast8_t size, bool write, void* data) {
@@ -1231,7 +1381,9 @@ struct Omap1510::Impl {
 };
 
 Omap1510::Omap1510(uint8_t* flash, uint32_t bootOffset, uint32_t dramSize)
-    : impl(std::make_unique<Impl>(flash, bootOffset, dramSize)) {}
+    : impl(std::make_unique<Impl>(flash, bootOffset, dramSize > sdramSize ? tungstenT2Board : tungstenTBoard)) {}
+Omap1510::Omap1510(uint8_t* flash, const Omap1510Board& board)
+    : impl(std::make_unique<Impl>(flash, board.loader ? tungstenBootOffset : 0, board)) {}
 Omap1510::~Omap1510() = default;
 ArmCpu* Omap1510::cpu() const { return impl->core; }
 ArmMem* Omap1510::bus() const { return impl->mem; }
@@ -1239,6 +1391,10 @@ uint8_t* Omap1510::sdram() { return impl->sdram.data.buffer; }
 const uint8_t* Omap1510::sdram() const { return impl->sdram.data.buffer; }
 void Omap1510::preserveSramFrom(const Omap1510& previous) {
     std::memcpy(impl->sram.data.buffer, previous.impl->sram.data.buffer, sramSize);
+}
+void Omap1510::setWarmReset() {
+    uint32_t warm = 2;
+    accessRegisters(impl->extras.registers, resetStatus, true, warm);
 }
 uint64_t Omap1510::cycles() const { return impl->cycle; }
 bool Omap1510::stopped() const { return impl->fault; }
@@ -1260,8 +1416,15 @@ void Omap1510::setPen(int x, int y, bool down) {
     impl->penDown = down;
     if (down) {
         // The panel extends 120 pixels below the LCD into the silkscreen.
-        impl->penX = 3570 - std::clamp(x, 0, 319) * 175 / 20;
-        impl->penY = 3750 - std::clamp(y, 0, 439) * 158 / 20;
+        const int column = std::clamp(x, 0, 319), row = std::clamp(y, 0, 439);
+        if (impl->board.tsc2102) {
+            // Ten bits, with the X plate reversed.
+            impl->penX = 960 - column * 28 / 10;
+            impl->penY = 64 + row * 2;
+        } else {
+            impl->penX = 3570 - column * 175 / 20;
+            impl->penY = 3750 - row * 158 / 20;
+        }
     }
     impl->gpio.setInput(6, !down);
     impl->setPending(impl->level1, 14, impl->gpio.status & ~impl->gpio.mask);

@@ -4,6 +4,18 @@
 
 namespace {
 constexpr uint32_t omapStateVersion = 10;
+constexpr uint32_t extrasStateVersion = 1;
+
+template <class Helper, class Extras>
+void saveLoadExtras(Helper& h, Extras& extras) {
+    extras.tsc2102.state(h);
+    extras.uart2.state(h, omapStateVersion);
+    for (auto& reg : extras.mcbsp1.registers) h.Do16(reg);
+    h.DoBool(extras.mcbsp1.receiveReady).Do16(extras.mcbsp1.received);
+    extras.mmc.state(h);
+    for (auto& reg : extras.registers) h.Do32(reg.value);
+    h.Do64(extras.nextSound).Do64(extras.copyDone);
+}
 }
 
 void Omap1510::preserveRtcFrom(const Omap1510& previous) {
@@ -113,6 +125,14 @@ void Omap1510::SaveTo(State& state) {
     impl->bluetooth.backend->Address(impl->bluetooth.address);
     SaveChunkHelper helper(*chunk);
     DoSaveLoad(helper, omapStateVersion);
+    if (impl->board.tungstenT) return;
+    auto* extras = state.GetChunk(ChunkType::palmOmap15xxExtras, extrasStateVersion);
+    if (!extras) {
+        state.NotifyError();
+        return;
+    }
+    SaveChunkHelper extrasHelper(*extras);
+    saveLoadExtras(extrasHelper, impl->extras);
 }
 
 void Omap1510::Save(Savestate<ChunkType>& state) { SaveTo(state); }
@@ -125,7 +145,7 @@ void Omap1510::Load(SavestateLoader<ChunkType>& state) {
     const bool hadBootWindow = impl->bootWindow;
     LoadChunkHelper helper(*chunk);
     DoSaveLoad(helper, version);
-    const bool bluetoothPowered = impl->keypad.columns & bluetoothPower;
+    const bool bluetoothPowered = impl->board.tungstenT && (impl->keypad.columns & bluetoothPower);
     if (version >= 6) impl->bluetooth.powered = bluetoothPowered;
     else impl->bluetooth.setPower(bluetoothPowered, false);
     impl->uart1.modem = bluetoothPowered ? hostUartCts : 0;
@@ -137,11 +157,12 @@ void Omap1510::Load(SavestateLoader<ChunkType>& state) {
     bool activeDma = false;
     for (const auto& ch : impl->dma) {
         if (!ch.enabled()) continue;
-        if ((ch.request() != 16 && ch.request() != 17) || !ch.elements || !ch.frames) {
+        const bool card = ch.request() == 16 || ch.request() == 17;
+        if ((!card && impl->board.tungstenT) || ((card || ch.request() == Impl::soundRequest) && (!ch.elements || !ch.frames))) {
             state.NotifyError();
             return;
         }
-        activeDma = true;
+        activeDma |= card;
     }
     if (activeDma != (impl->nextDma != UINT64_MAX) || (activeDma && impl->nextDma <= impl->cycle)) {
         state.NotifyError();
@@ -156,6 +177,18 @@ void Omap1510::Load(SavestateLoader<ChunkType>& state) {
         !impl->bluetooth.valid() || !impl->sd.valid() || impl->uart1.modemDelta > 0x0f) {
         state.NotifyError();
         return;
+    }
+    if (!impl->board.tungstenT) {
+        auto* extras = state.GetChunkOrFail(ChunkType::palmOmap15xxExtras, extrasStateVersion, "OMAP311 board", version);
+        if (!extras) return;
+        LoadChunkHelper extrasHelper(*extras);
+        saveLoadExtras(extrasHelper, impl->extras);
+        if (!extras->IsAtEnd() || !impl->extras.uart2.valid() || impl->bootWindow ||
+            impl->extras.nextSound <= impl->cycle || impl->extras.copyDone <= impl->cycle) {
+            state.NotifyError();
+            return;
+        }
+        version = omapStateVersion;
     }
     if (!impl->bootWindow && hadBootWindow)
         memRegionRemove(bus(), loaderFlashBase, flashSize, impl->rom);

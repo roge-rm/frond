@@ -3159,8 +3159,9 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             cerr << "--serial plp-printer needs a Psion with a serial port" << endl;
             return false;
         }
-        const bool tungstenT = deviceTypeIsTungstenSlider5(deviceType);
-        if (options.sliderOpen && !tungstenT) throw runtime_error("--slider requires a Tungsten T or T2");
+        const bool tungstenT = deviceTypeIsPalmOmap15xx5(deviceType);
+        const bool tungstenSlider = deviceTypeIsTungstenSlider5(deviceType);
+        if (options.sliderOpen && !tungstenSlider) throw runtime_error("--slider requires a Tungsten T or T2");
         const bool fastByDefault = rita || tungstenT || spitz || revo || deviceType == deviceTypeZire31 || z22 || treo || mde || h4350 || x51v || ipaq210 || clieHhe || n8x0;
         const bool fastEngine = options.engine.value_or(fastByDefault ? "fast" : "exact") == "fast";
         if (jornada && (fastEngine || options.gdbPort)) {
@@ -3653,7 +3654,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             if (sessionDevice == deviceTypeInvalid) delete[] static_cast<uint8_t*>(nor.data);
             else free(nor.data);
             if (fastEngine && !tungstenSoc->EnableFast())
-                cerr << "Palm Tungsten T: Fast is unavailable, running Exact" << endl;
+                cerr << deviceProfile5(deviceType)->displayName << ": Fast is unavailable, running Exact" << endl;
         } else if (n900) {
             if (options.gdbPort || options.experimentalFastAudio) {
                 cerr << "--gdb and --fast-audio are not available on Nokia N900" << endl;
@@ -4068,7 +4069,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             return false;
         }
         if ((sessionDevice == deviceTypeTX || sessionDevice == deviceTypeH4350 ||
-             sessionDevice == deviceTypeAximX51v || deviceTypeIsTungstenSlider5(sessionDevice) ||
+             sessionDevice == deviceTypeAximX51v || deviceTypeIsPalmOmap15xx5(sessionDevice) ||
              deviceTypeIsZaurus5(sessionDevice)) &&
             (memory.size != soc->GetMemoryData().size || !savestate.size)) {
             cerr << deviceProfile5(sessionDevice)->displayName
@@ -4424,7 +4425,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             controlView.keyboard = display.keyboard;
             n8x0Machine->SetSlideOpen(display.keyboard);
         }
-        if (tungstenSoc) {
+        if (tungstenSlider) {
             display.keyboard = options.sliderOpen.value_or(!options.hideKeyboard && tungstenSoc->SliderOpen());
             controlView.sliderClosed = !display.keyboard;
             tungstenSoc->SetSliderOpen(display.keyboard);
@@ -4918,7 +4919,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         mutex displayMutex;
         optional<DisplayChange> displayRequest;
         commandContext.changeDisplay = [&](const DisplayChange& change) {
-            if (tungstenSoc && change.keyboard) tungstenSoc->SetSliderOpen(*change.keyboard);
+            if (tungstenSlider && change.keyboard) tungstenSoc->SetSliderOpen(*change.keyboard);
             if (n8x0Machine && change.keyboard) n8x0Machine->SetSlideOpen(*change.keyboard);
             if (n900Machine && change.keyboard) n900Machine->SetSlideOpen(*change.keyboard);
             {
@@ -4928,7 +4929,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             }
             link.Wake();
         };
-        if (tungstenSoc) sdlEventHandler.SetSliderSink([&](bool open) {
+        if (tungstenSlider) sdlEventHandler.SetSliderSink([&](bool open) {
             if (open == tungstenSoc->SliderOpen()) return;
             DisplayChange change;
             change.keyboard = open;
@@ -5573,7 +5574,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                     }
                     if (revo || treo || h4350 || siboDevice || mde || deviceType == deviceTypeHp360lx) controlView.keyboard = display.keyboard;
                     if (deviceType == deviceTypeNokiaN810 || n900) controlView.keyboard = display.keyboard;
-                    if (tungstenSoc) controlView.sliderClosed = !display.keyboard;
+                    if (tungstenSlider) controlView.sliderClosed = !display.keyboard;
                     controlView.bare = !display.buttons;
                     arrangeForRotation(shownRotation);
                     const bool wasFitted = fitted;
