@@ -187,6 +187,7 @@ void DesktopLink::Poll(uint64_t now) {
     if (state == State::bound) {
         if (activeSync && activeSync->Running() && !router->ActiveSyncControlConnected() && now >= knockAt) {
             ActiveSyncWakeup();
+            ++activeSync->wakeups;
             knockAt = now + 1000000000;
         }
         router->Poll(now);

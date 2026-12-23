@@ -54,6 +54,8 @@ class ActiveSyncSession {
     // A pipe for a new guest connection to desktop port 26675, or nullptr while Pocket Outlook
     // sync isn't running. Called from the emulation thread.
     std::shared_ptr<SyncPipe> AcceptAirSync();
+    // What the guest network did, for the log when the guest doesn't connect.
+    std::atomic<unsigned> wakeups{0}, connections{0}, refused{0};
 
    private:
     void Run();

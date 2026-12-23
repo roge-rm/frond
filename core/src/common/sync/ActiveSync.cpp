@@ -391,7 +391,14 @@ void ActiveSyncSession::Run() {
             throw std::runtime_error("The sync profile changed.");
         SyncProfile profile;
         if (!profile.Open(library.ProfilePath(*confirmed), error)) throw std::runtime_error(error);
-        const auto info = Connect(control, rapi);
+        DeviceInfo info;
+        try {
+            info = Connect(control, rapi);
+        } catch (const std::exception& failure) {
+            profile.Log(machine, "ActiveSync: " + std::string(failure.what()) + " Wake-ups sent: " + std::to_string(wakeups) +
+                                     ", connections taken: " + std::to_string(connections) + ", refused: " + std::to_string(refused) + ".");
+            throw;
+        }
         const auto key = machine.empty() ? "winmo:" + info.guid : machine;
 
         client = OpenRapi(rapi);
