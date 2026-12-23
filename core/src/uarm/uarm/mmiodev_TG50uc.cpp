@@ -227,12 +227,12 @@ static bool tg50ucPrvMemAccessF(void* userData, uint32_t pa, uint_fast8_t size, 
                 } else val = uc->port[(pa >> 2) & 3].direction;
 				break;
 
-			case 0x40:	//GPIOA set (WO)
-			case 0x44:	//GPIOB set (WO)
-			case 0x48:	//GPIOC set (WO)
-			case 0x4c:	//GPIOD set (WO)
+			case 0x40:	//GPIOA set (reads give the latches)
+			case 0x44:	//GPIOB set (reads give the latches)
+			case 0x48:	//GPIOC set (reads give the latches)
+			case 0x4c:	//GPIOD set (reads give the latches)
 				if (!write)
-					handled = false;
+					val = uc->port[(pa >> 2) & 3].latches;  // the NX60 and NX70V USB driver reads port B's
 				else {
 					uc->port[(pa >> 2) & 3].latches |= val;
 					tg50ucPrvRecalcKeypadMatrix(uc);

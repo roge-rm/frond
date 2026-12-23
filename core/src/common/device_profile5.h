@@ -195,7 +195,7 @@ constexpr DeviceProfile5 clieNxProfile5(DeviceType5 type, const char* name, cons
     return {type, name, label, DeviceGroup5::sonyClie, released, DeviceCohort5::tg50Nor, DeviceSupport5::staged,
             DeviceDetect5::cardHeader, 0x736f6e79 /* sony */, halId,
             DeviceBoard5::pxa250SonyTG50, art,
-            {.network = false, .keyboard = true, .serial = false, .usb = false, .fastAudio = false,
+            {.network = false, .keyboard = true, .serial = false, .usb = true, .fastAudio = false,
              .infrared = false, .bluetooth = false, .sound = true},
             norSize, 0, ram, ram, DisplayMode::mode_320x480, 1u << 6, false,
             DeviceNorLayout5::smallAndBigCards, 0, bigCard, false, 0, 0,
@@ -2607,11 +2607,9 @@ inline uint64_t deviceProfilePendingHardware5(const DeviceProfile5& p) {
                    uint64_t(DeviceHardware5::compactFlash) | uint64_t(DeviceHardware5::speaker) |
                    uint64_t(DeviceHardware5::headphones) | uint64_t(DeviceHardware5::microphone) |
                    uint64_t(DeviceHardware5::battery) | uint64_t(DeviceHardware5::indicators) |
-                   uint64_t(DeviceHardware5::serial) | uint64_t(DeviceHardware5::usb) |
+                   uint64_t(DeviceHardware5::serial) |
                    uint64_t(DeviceHardware5::infrared) | uint64_t(DeviceHardware5::atrac) |
                    uint64_t(DeviceHardware5::wiredRemote);
-    if (p.deviceType == deviceTypeClieNZ90)
-        pending |= uint64_t(DeviceHardware5::camera);
     if (p.deviceType == deviceTypeClieNX73V || p.deviceType == deviceTypeClieNZ90)
         pending |= uint64_t(DeviceHardware5::bluetooth);
     if (deviceTypeIsClieUx5(p.deviceType) || p.deviceType == deviceTypeClieTH55)

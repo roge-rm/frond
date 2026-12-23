@@ -62,13 +62,14 @@ class Isp1362 {
                       interruptDisable = 0x05, frameRemaining = 0x0e, frameNumber = 0x0f, rootHubA = 0x12,
                       rootHubStatus = 0x14, port1 = 0x15, port2Register = 0x16, intlDone = 0x17, intlSkip = 0x18,
                       intlLast = 0x19, intlCurrent = 0x1a, atlDone = 0x1b, atlSkip = 0x1c, atlLast = 0x1d,
-                      atlCurrent = 0x1e, pinInterrupt = 0x24, pinEnable = 0x25, chip = 0x27, softReset = 0x29,
+                      atlCurrent = 0x1e, hardware = 0x20, pinInterrupt = 0x24, pinEnable = 0x25, chip = 0x27, softReset = 0x29,
                       bufferStatus = 0x2c, directAddress = 0x32, directData = 0x45, intlBlock = 0x53,
                       atlBlock = 0x54, intlSize = 0x33, istlSize = 0x30, otgStatus = 0x67, otgInterrupt = 0x68,
                       otgEnable = 0x69, otgTimer = 0x6a };
     enum : uint32_t { opr = 0x10, intl = 0x80, atl = 0x100, otg = 0x200, rootHubChange = 0x40, master = 1u << 31 };
     enum : uint32_t { connected = 1, enabled = 2, resetting = 0x10, powered = 0x100, connectChange = 0x10000,
                       enableChange = 0x20000, resetChange = 0x100000 };
+    enum : uint16_t { oneInterrupt = 0x200 };  // in the hardware register
     static constexpr uint64_t frameNs = 1000000;
 
     static bool Wide(unsigned index);
@@ -92,9 +93,9 @@ class Isp1362 {
 
     GetEmuTime time;
     Reschedule reschedule;
-    std::function<void(bool)> line;
+    std::function<void(bool)> line, devicePin;
+    bool deviceLow = false;
     Isp1362Device* port2 = nullptr;
-    Isp1362DeviceHalf deviceHalf;
 
     uint16_t command{}, half{}, latch{};
     std::array<uint16_t, 128> plain{};   // the 16 bit registers
@@ -103,5 +104,6 @@ class Isp1362 {
     uint32_t portStatus[2]{};
     uint64_t resetEnd{}, timerEnd{}, busyUntil{}, frameBase{};
     uint32_t pointer{}, left{}, next{};
+    Isp1362DeviceHalf deviceHalf;  // after the registers its interrupt pin depends on
     bool trace;
 };

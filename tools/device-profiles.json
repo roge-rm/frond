@@ -2367,6 +2367,7 @@
         "lid"
       ],
       "hardware_supported": [
+        "usb",
         "camera",
         "hold-switch"
       ],
@@ -2433,7 +2434,7 @@
       "vibrate": false,
       "serial": false,
       "keyboard": true,
-      "usb": false,
+      "usb": true,
       "infrared": false,
       "bluetooth": false,
       "modem": false,
@@ -2492,6 +2493,7 @@
         "lid"
       ],
       "hardware_supported": [
+        "usb",
         "hold-switch"
       ],
       "colour_lcd": false,
@@ -2557,7 +2559,7 @@
       "vibrate": false,
       "serial": false,
       "keyboard": true,
-      "usb": false,
+      "usb": true,
       "infrared": false,
       "bluetooth": false,
       "modem": false,
@@ -2618,6 +2620,7 @@
         "lid"
       ],
       "hardware_supported": [
+        "usb",
         "camera",
         "compact-flash",
         "hold-switch"
@@ -2687,7 +2690,7 @@
       "vibrate": false,
       "serial": false,
       "keyboard": true,
-      "usb": false,
+      "usb": true,
       "infrared": false,
       "bluetooth": false,
       "modem": false,
@@ -2747,6 +2750,7 @@
         "lid"
       ],
       "hardware_supported": [
+        "usb",
         "camera",
         "compact-flash",
         "hold-switch"
@@ -2816,7 +2820,7 @@
       "vibrate": false,
       "serial": false,
       "keyboard": true,
-      "usb": false,
+      "usb": true,
       "infrared": false,
       "bluetooth": false,
       "modem": false,
@@ -2877,6 +2881,7 @@
         "lid"
       ],
       "hardware_supported": [
+        "usb",
         "camera",
         "hold-switch"
       ],
@@ -2943,7 +2948,7 @@
       "vibrate": false,
       "serial": false,
       "keyboard": true,
-      "usb": false,
+      "usb": true,
       "infrared": false,
       "bluetooth": false,
       "modem": false,

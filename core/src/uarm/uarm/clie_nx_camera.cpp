@@ -95,11 +95,6 @@ void ClieNxCamera::Render() {
         for (size_t y = 0; y < height / 2; ++y)
             std::swap_ranges(&rgb[y * line], &rgb[y * line] + line, &rgb[(height - 1 - y) * line]);
     }
-    if (mirrored && mirrored()) {
-        for (size_t y = 0; y < height; ++y)
-            for (size_t a = y * width, b = a + width - 1; a < b; ++a, --b)
-                std::swap_ranges(&rgb[a * 3], &rgb[a * 3] + 3, &rgb[b * 3]);
-    }
     pixels.resize(size_t(width) * height * 2);
     for (size_t i = 0; i < size_t(width) * height; i += 2) {
         int y0, cb0, cr0, y1, cb1, cr1;

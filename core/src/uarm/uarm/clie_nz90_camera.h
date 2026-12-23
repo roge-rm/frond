@@ -25,9 +25,6 @@ class ClieNz90Camera final : public Isp1362Device {
     int In(unsigned address, unsigned endpoint, uint8_t* data, unsigned size) override;
     int Out(unsigned address, unsigned endpoint, const uint8_t* data, unsigned size) override;
     bool InReady(unsigned address, unsigned endpoint) const override;
-    // The viewfinder's lines come right to left unless register 0x33 is set, and the ROM turns them back round. The
-    // app takes its thumbnail from the lines after a capture as they are, so those come left to right.
-    bool Mirrored() const { return !(registers[0x33 * 8] & 1) && file.empty(); }
     // Whether the viewfinder is running: from half a second after register 0x0f is set.
     bool Viewing() const { return viewfinderAt && Now() >= viewfinderAt; }
     // A report is on its way.

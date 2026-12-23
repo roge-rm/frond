@@ -41,11 +41,8 @@ class ClieNxCamera : public MsCtrlrCameraPort {
     // What the camera sees now, from the source or the test pattern, as RGB24.
     void Picture(uint32_t w, uint32_t h, std::vector<uint8_t>& out);
 
-    // The NZ90's camera says whether it is sending a viewfinder picture and whether its lines run right to left.
-    void SetUsbCamera(std::function<bool()> isSending, std::function<bool()> isMirrored) {
-        sending = std::move(isSending);
-        mirrored = std::move(isMirrored);
-    }
+    // The NZ90's camera says whether it is sending a viewfinder picture.
+    void SetUsbCamera(std::function<bool()> isSending) { sending = std::move(isSending); }
 
     void SetSource(const CameraSource* source);
     void FenceSource(bool fence);
@@ -99,7 +96,7 @@ class ClieNxCamera : public MsCtrlrCameraPort {
 
     std::vector<uint8_t> rgb, pixels;
     CameraSource source{};
-    std::function<bool()> sending, mirrored;
+    std::function<bool()> sending;
     unsigned fences{};
 };
 

@@ -75,6 +75,9 @@ struct Tg50Board {
     // The NZ90's camera takes its orders over USB.
     std::unique_ptr<ClieNz90Camera> usbCamera{};
     std::unique_ptr<Isp1362> usb{};
+    bool usbLine{true};
+    void (*transportObserver)(void *){};
+    void *transportContext{};
     MemoryBuffer sramBuffer{};
     ArmRam *sram{};
 };
@@ -177,6 +180,12 @@ static std::array<uint32_t, 64> tg50KeyMap(DeviceType5 type) {
     return keys;
 }
 
+// uc B4 high holds back the NZ90's USB interrupt. The ROM uses it to keep its driver's register accesses together.
+static void tg50UsbInterrupt(Tg50Board *board) {
+    const bool held = tg50ucGpioIsOutput(board->uc, 1, 4) && tg50ucGpioState(board->uc, 1, 4);
+    pxaGpioSetState(board->gpio, isp1362HostPin, held || board->usbLine);
+}
+
 Tg50Board *tg50BoardSetup(SocPeriphs *sp, Keypad *kp,Reschedule reschedule,GetEmuTime time,DeviceType5 type) {
     auto *board = new Tg50Board{};
     const bool nx = deviceTypeIsClieNx5(type);
@@ -201,8 +210,8 @@ Tg50Board *tg50BoardSetup(SocPeriphs *sp, Keypad *kp,Reschedule reschedule,GetEm
     board->uc = tg50ucInit(board->mem, board->gpio, 14, keys.data(), 13);
     if (nx) {
         tg50ucGpioSetInState(board->uc, 0, nxHoldPin, !board->holdHigh);
-        // Low on the NX80V is its camera turned away from the user.
-        tg50ucGpioSetInState(board->uc, 0, 1, type != deviceTypeClieNX80V);
+        // Low is the camera turned away from the user. The NZ90 goes by the screen's direction, on A10.
+        tg50ucGpioSetInState(board->uc, 0, 1, !deviceTypeIsClieNxCamera5(type) || type == deviceTypeClieNZ90);
         tg50BoardSetLid(board, false, false);
         board->cf = std::make_unique<ClieNxCf>(board->mem, board->gpio, *sp->soc, reschedule);
         if (!deviceTypeIsClieNx70Rom5(type)) tg50ucEnableTabletKeys(board->uc);
@@ -228,10 +237,9 @@ Tg50Board *tg50BoardSetup(SocPeriphs *sp, Keypad *kp,Reschedule reschedule,GetEm
             board->usbCamera = std::make_unique<ClieNz90Camera>(
                 time, [board] { return board->camera->Powered(); },
                 [board](uint32_t w, uint32_t h, std::vector<uint8_t>& rgb) { board->camera->Picture(w, h, rgb); });
-            board->camera->SetUsbCamera([board] { return board->usbCamera->Viewing(); },
-                                      [board] { return board->usbCamera->Mirrored(); });
+            board->camera->SetUsbCamera([board] { return board->usbCamera->Viewing(); });
             board->usb = std::make_unique<Isp1362>(
-                time, reschedule, [board](bool high) { pxaGpioSetState(board->gpio, isp1362HostPin, high); },
+                time, reschedule, [board](bool high) { board->usbLine = high; tg50UsbInterrupt(board); },
                 [board](bool high) { pxaGpioSetState(board->gpio, isp1362DevicePin, high); });
             board->usb->Attach(board->usbCamera.get());
             if (!memRegionAdd(board->mem, isp1362Base, Isp1362::size, Isp1362::Access, board->usb.get()))
@@ -572,7 +580,13 @@ bool tg50BoardIrPowerEnabled(Tg50Board *board) {
 }
 void tg50BoardSetTransportObserver(Tg50Board *board, void (*observer)(void *), void *context) {
     const uint16_t masks[4] = {0x0441, 0x0018, 0, 0};
-    tg50ucSetOutputObserver(board->uc, masks, observer, context);
+    board->transportObserver = observer;
+    board->transportContext = context;
+    tg50ucSetOutputObserver(board->uc, masks, [](void *p) {
+        auto *b = static_cast<Tg50Board *>(p);
+        if (b->usb) tg50UsbInterrupt(b);
+        if (b->transportObserver) b->transportObserver(b->transportContext);
+    }, board);
 }
 
 void tg50BoardSetUsbCable(Tg50Board *board, bool connected) {

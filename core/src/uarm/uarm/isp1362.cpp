@@ -7,13 +7,17 @@
 
 namespace {
 constexpr uint16_t chipId = 0x3630;
-// The connector's pins: the ID pin high, then power and a session with a cable in, or the session over without.
-constexpr uint16_t cableIn = 0x0b, cableOut = 0x05;
+// The connector's pins: the ID pin high, then power and a session for either side with a cable in, or the session over.
+constexpr uint16_t cableIn = 0x1b, cableOut = 0x05;
 }
 
 Isp1362::Isp1362(GetEmuTime time, Reschedule reschedule, std::function<void(bool)> line,
                  std::function<void(bool)> deviceLine)
-    : time(time), reschedule(reschedule), line(std::move(line)), deviceHalf(std::move(deviceLine)),
+    : time(time), reschedule(reschedule), line(std::move(line)),
+      devicePin(std::move(deviceLine)), deviceHalf([this](bool level) {
+          deviceLow = !level;
+          UpdateLine();
+      }),
       trace(std::getenv("FROND_ISP1362_TRACE") != nullptr) {
     Reset();
 }
@@ -54,7 +58,12 @@ void Isp1362::SetCable(bool attached) {
     if (plain[otgEnable] & plain[otgInterrupt]) Raise(otg);
 }
 
-void Isp1362::UpdateLine() { line(!(plain[pinInterrupt] & plain[pinEnable])); }
+void Isp1362::UpdateLine() {
+    // One pin can carry both halves' interrupts.
+    const bool shared = plain[hardware] & oneInterrupt;
+    line(!((plain[pinInterrupt] & plain[pinEnable]) || (shared && deviceLow)));
+    devicePin(shared || !deviceLow);
+}
 
 void Isp1362::Raise(uint32_t bits) {
     plain[pinInterrupt] |= uint16_t(bits);
@@ -166,6 +175,10 @@ void Isp1362::Write(unsigned index, uint32_t value) {
             plain[index] = uint16_t(value);
             UpdateLine();
             break;
+        case hardware:
+            plain[index] = uint16_t(value);
+            UpdateLine();
+            break;
         case directAddress:
             wide[index] = value;
             pointer = value & (memory.size() - 1);
@@ -191,7 +204,11 @@ uint16_t Isp1362::DataRead() {
         pointer = (pointer + 2) % memory.size();
         return value;
     }
-    if (!Wide(index)) return uint16_t(Read(index));
+    if (!Wide(index)) {
+        const uint16_t value = uint16_t(Read(index));
+        if (trace) std::fprintf(stderr, "USB R %02x %04x\n", index, value);
+        return value;
+    }
     // The high half comes from the same read as the low one.
     half ^= 1;
     if (!half) return latch;
