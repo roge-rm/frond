@@ -269,11 +269,21 @@ object Firmware {
             val wanted = (expected + "\u0000").toByteArray(Charsets.US_ASCII)
             return wanted.size <= bytes.size && bytes.copyOfRange(0, wanted.size).contentEquals(wanted)
         }
-        var at = 0L
-        while (at + 12 <= size) {
+        var offset = 0L
+        // Palm's shared small card, 'palm' and 'arm0', says nothing about the device. The big card after it does.
+        var sharedSmallCard = false
+        while (offset + 12 <= size) {
+            var at = offset
             if (read32(at + 8) == 0xfeedbeefL) {
                 val company = read32(at + 0x80) ?: return NorInfo()
                 val hal = read32(at + 0x84) ?: return NorInfo()
+                if (at == 0L && company == 0x70616c6dL && hal == 0x61726d30L) {
+                    sharedSmallCard = true
+                    offset += 32768
+                    continue
+                }
+                val idCard = at
+                if (sharedSmallCard) at = 0L
                 val device = devices.firstOrNull {
                     it.detectKind == 0 && (it.companyId == 0L || it.companyId == company) && it.halId == hal
                 } ?: return NorInfo(hasHeader = true)
@@ -281,7 +291,7 @@ object Firmware {
                 if (device.norLayout == 2) {
                     val big = device.bigCardOffset
                     val length = read32(big + 0x6c)
-                    valid = valid && palmCard(at) && palmCard(big) && read32(big + 8) == 0xfeedbeefL &&
+                    valid = valid && (!sharedSmallCard || idCard == big) && palmCard(at) && palmCard(big) && read32(big + 8) == 0xfeedbeefL &&
                         read32(big + 0x80) == company && read32(big + 0x84) == hal &&
                         length != null && big + length == size
                 }
@@ -293,9 +303,9 @@ object Firmware {
                 }
                 return NorInfo(device, true, valid, variant)
             }
-            at += 32768
+            offset += 32768
         }
-        return NorInfo()
+        return NorInfo(hasHeader = sharedSmallCard)
     }
 
     // Compatibility diagnostics for the original devices; detection uses the profile inventory.

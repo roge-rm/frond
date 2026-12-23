@@ -37,7 +37,8 @@ class RomInfo5 {
 
     const DeviceFirmwareVariant5* GetFirmwareVariant() const;
 
-    // True for a card at 0x0 plus a big card at 0x20000 with the same name and IDs,
+    // True for a card at 0x0 plus a big card at 0x20000 with the same name and IDs, or Palm's shared small card
+    // and a big card at 0x40000,
     // whose size runs to the end of the image (the Zire 72 layout).
     bool HasSmallAndBigCards() const;
 
@@ -64,6 +65,7 @@ class RomInfo5 {
     uint32_t companyId{0};
     uint32_t halId{0};
     size_t headerOffset{0};
+    bool sharedSmallCard{false};
 };
 
 std::ostream& operator<<(std::ostream& stream, RomInfo5& romInfo);

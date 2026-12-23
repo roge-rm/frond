@@ -3368,7 +3368,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 cerr << ": invalid NOR size; expected " << deviceProfile5(deviceType)->norSize << " bytes";
             if (firmwareError == DeviceFirmwareError5::norLayout) {
                 if (deviceProfile5(deviceType)->norLayout == DeviceNorLayout5::smallAndBigCards)
-                    cerr << ": invalid NOR layout; expected a small card at 0x0 and a big card at 0x20000";
+                    cerr << ": invalid NOR layout; expected a small card at 0x0 and a big card at 0x" << hex
+                         << deviceProfile5(deviceType)->bigCardOffset << dec;
                 else
                     cerr << ": invalid NOR layout; expected the card header at 0x" << hex
                          << e2NorHeaderOffset5 << dec;
