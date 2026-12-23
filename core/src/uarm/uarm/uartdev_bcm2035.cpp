@@ -52,6 +52,9 @@ struct Bcm2035 {
     PxaGpio* gpio{};
     PxaUart* uart{};
     bool (*asicPowered)(const void*){};
+    // Tells whether the board has the radio on, instead of the TX and E2 pins.
+    bool (*boardPowered)(const void*){};
+    const void* boardContext{};
     const void* asicContext{};
     bool txBoard{},enabled{},blocked{},lastPowered{},powerKnown{};
     unsigned checkpoints{};
@@ -83,6 +86,7 @@ struct Bcm2035 {
     uint64_t Now(){return getTime.getTimeF(getTime.userdata);}
     bool Powered() const {
         if (asicPowered) return asicPowered(asicContext);
+        if (boardPowered) return boardPowered(boardContext);
         if(!gpio)return true;
         return pxaGpioGetState(gpio,txBoard?17:32)==PxaGpioStateHigh &&
             pxaGpioGetState(gpio,txBoard?83:80)==PxaGpioStateHigh;
@@ -182,7 +186,7 @@ struct Bcm2035 {
         TickHost();if(checkpoints || blocked || !Powered())return UART_CHAR_NONE;
         // The controller owns queued bytes while the guest closes RTS, including
         // hardware automatic RTS at the UART FIFO threshold.
-        if(uart && (txBoard?!(pxaUartGetModemOutputs(uart)&PXA_UART_RTS):!pxaUartHwReceiveReady(uart)))return UART_CHAR_NONE;
+        if(uart && (txBoard || boardPowered?!(pxaUartGetModemOutputs(uart)&PXA_UART_RTS):!pxaUartHwReceiveReady(uart)))return UART_CHAR_NONE;
         // The UART clocks individual bytes. A local completion must wait for
         // the current controller packet, even across callbacks/checkpoints.
         if(backend.FrameInProgress())return ReadController();
@@ -375,6 +379,11 @@ void bcm2035RegisterWithUart(struct Bcm2035* bcm2035, PxaUart* uart) {
 void bcm2035ConnectAsicUart(Bcm2035* controller, bool (*powered)(const void*), const void* context) {
     controller->asicPowered = powered;
     controller->asicContext = context;
+}
+
+void bcm2035SetPowerCheck(Bcm2035* controller, bool (*powered)(const void*), const void* context) {
+    controller->boardPowered = powered;
+    controller->boardContext = context;
 }
 
 uint_fast16_t bcm2035AsicRead(Bcm2035* controller, bool& wake) {

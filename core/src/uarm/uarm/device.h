@@ -69,6 +69,7 @@ enum RamTermination {  // what's after ram in phys map? (some devices probe)
 };
 
 struct Device;
+class TungstenT3Board;
 struct MemoryBuffer;
 
 // simple queries
@@ -142,6 +143,9 @@ uint16_t deviceTg50AccessoryAuxCode(Device *);
 bool deviceTg50UsbCableAttached(Device *);
 bool deviceTg50UsbListening(Device *);
 void deviceSetTransportObserver(Device *, void (*)(void *), void *);
+
+// Null on every other device.
+TungstenT3Board* deviceTungstenT3(Device*);
 
 void deviceSetSdCardInserted(struct Device *dev, bool inserted);
 

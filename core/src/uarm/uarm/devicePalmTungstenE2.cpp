@@ -34,6 +34,7 @@
 #include "pxa_MemCtrl.h"
 #include "spitz_pcmcia.h"
 #include "treo650_board.h"
+#include "tungsten_t3_board.h"
 
 // clang-format off
 /*
@@ -152,6 +153,7 @@ struct Device {
     uint8_t spitzPanelWritten;
     struct WM9712L *wm9712L;
     Ucb1400 *ucb1400;
+    TungstenT3Board* tungstenT3;
     struct DirectNAND *nand;
     struct Bcm2035 *bcm2035;
     TiH4Bluetooth* tiBluetooth;
@@ -232,6 +234,10 @@ static void deviceApplyBattery(Device *dev) {
         tg50BoardSetCharging(dev->tg50, charging, dev->battery.ChargeInProgress());
         return;
     }
+    if (dev->tungstenT3) {
+        dev->tungstenT3->SetBattery(dev->battery);
+        return;
+    }
     if (dev->ucb1400) {
         ucb1400SetAux(dev->ucb1400, Ucb1400Aux::ad0, pxaBatteryCount(PxaBatteryBoard::tungstenC, percent, charging));
         ucb1400SetIo(dev->ucb1400, tungstenCExternalPowerIo, charging);
@@ -256,7 +262,7 @@ void deviceSetZire31UsbCable(Device* dev, bool attached) {
 
 bool deviceZire31UsbCableAttached(const Device* dev) { return dev->zire31UsbAttached; }
 
-bool deviceBatterySupported(Device *dev) { return dev->spitzPcmcia || dev->tg50 || dev->wm9712L || dev->ucb1400; }
+bool deviceBatterySupported(Device *dev) { return dev->spitzPcmcia || dev->tg50 || dev->wm9712L || dev->ucb1400 || dev->tungstenT3; }
 
 bool deviceSetBattery(Device *dev, const BatteryPower &battery) {
     if (!deviceBatterySupported(dev)) return false;
@@ -289,6 +295,10 @@ bool deviceGetSpitzPower(const Device* dev, SpitzPowerState& state) {
 void deviceSetCodecHeadphones(Device* dev, bool in) {
     if (dev->treoBoot) {
         wm9712LSetTreoHeadset(dev->wm9712L, in);
+        return;
+    }
+    if (dev->tungstenT3) {
+        dev->tungstenT3->SetHeadphones(in);
         return;
     }
     if (dev->ucb1400) {
@@ -707,6 +717,19 @@ struct Device *deviceSetup(enum DeviceType5 type, struct SocPeriphs *sp,
         return dev;
     }
 
+    if (type == deviceTypePalmTungstenT3) {
+        dev->tungstenT3 = new TungstenT3Board;
+        dev->tungstenT3->Attach(*sp, kp);
+        sp->btUart = sp->uarts[3];
+        dev->bcm2035 = bcm2035Init(getTime);
+        bcm2035SetPowerCheck(dev->bcm2035,
+            [](const void* board) { return static_cast<const TungstenT3Board*>(board)->BluetoothOn(); }, dev->tungstenT3);
+        bcm2035RegisterWithUart(dev->bcm2035, sp->btUart);
+        dev->tungstenT3->SetPowerObserver([dev] { bcm2035PowerChanged(dev->bcm2035); });
+        sp->nand = nullptr;
+        return dev;
+    }
+
     dev->wm9712L = wm9712LInit(sp->ac97, sp->gpio, 50);
     if (!dev->wm9712L) ERR("Cannot init WM9712L");
 
@@ -804,6 +827,7 @@ void devicePcmPeriodic(struct Device *dev) {
 
 void deviceTouch(struct Device *dev, int x, int y) {
     if (dev->tg50) { tg50BoardTouch(dev->tg50, x, y); return; }
+    if (dev->tungstenT3) { dev->tungstenT3->Touch(x, y); return; }
     if (dev->spitzNand) {
         dev->spitzPenDown = x >= 0 && y >= 0;
         if (dev->spitzPenDown) {
@@ -899,6 +923,7 @@ void deviceKey(struct Device *dev, uint32_t key, bool down) {
         return;
     }
     if (dev->tg50) { tg50BoardKey(dev->tg50, key, down); return; }
+    if (dev->tungstenT3) { dev->tungstenT3->Key(key, down); return; }
     if (dev->type != DeviceType5::deviceTypeTX && dev->type != DeviceType5::deviceTypeZire72) return;
     // [MKOUT column][MKIN row]
     static const KeyId txMatrix[3][4] = {
@@ -939,6 +964,7 @@ bool deviceTaskRequired(struct Device *dev, uint32_t tier) {
 
 void deviceSetAudioQueue(struct Device *dev, struct AudioQueue *audioQueue) {
     if (dev->tg50) { tg50BoardSetAudioQueue(dev->tg50, audioQueue); return; }
+    if (dev->tungstenT3) dev->tungstenT3->SetAudioQueue(audioQueue);
     if (dev->spitzCodec) dev->spitzCodec->SetQueue(audioQueue);
     if (dev->wm9712L) wm9712LsetAudioQueue(dev->wm9712L, audioQueue);
     if (dev->ucb1400) ucb1400SetAudioQueue(dev->ucb1400, audioQueue);
@@ -947,7 +973,7 @@ void deviceSetAudioQueue(struct Device *dev, struct AudioQueue *audioQueue) {
 bool deviceI2sConnected() { return false; }
 
 void deviceSetSdCardInserted(struct Device *dev, bool inserted) {
-    if (dev->tg50 || dev->type == deviceTypeH4350 || dev->type == deviceTypeAximX51v) return;
+    if (dev->tg50 || dev->type == deviceTypeH4350 || dev->type == deviceTypeAximX51v || dev->tungstenT3) return;
     // The Treo bootloader tests GPLR3 bit 17 for an empty slot.
     const unsigned pin = dev->treoBoot ? 113 : dev->spitzNand ? 9 :
                          (dev->type == deviceTypeTX || dev->type == deviceTypeZire72 ? 14 :
@@ -1097,6 +1123,7 @@ void deviceSave(struct Device *dev, T &savestate) {
     if(dev->wifi)dev->wifi->Save(savestate);
     if (dev->wm9712L) wm9712Lsave(dev->wm9712L, savestate);
     if (dev->ucb1400) ucb1400Save(dev->ucb1400, savestate);
+    if (dev->tungstenT3) dev->tungstenT3->Save(savestate);
     if (dev->ov9640) ov9640Save(dev->ov9640, savestate);
     if (dev->mt9v111) mt9v111Save(dev->mt9v111, savestate);
     if (dev->qci) pxaQciSave(dev->qci, savestate);
@@ -1126,7 +1153,7 @@ std::function<void()> deviceCaptureInput(struct Device *dev) {
         };
     }
     auto touch = dev->wm9712L ? wm9712CaptureInput(dev->wm9712L)
-                 : dev->ucb1400 ? ucb1400CaptureInput(dev->ucb1400) : std::function<void()>{};
+                 : dev->tungstenT3 ? dev->tungstenT3->CaptureInput() : dev->ucb1400 ? ucb1400CaptureInput(dev->ucb1400) : std::function<void()>{};
     auto radio = bcm2035CaptureInput(dev->bcm2035);
     return [touch, radio] { if (touch) touch(); if (radio) radio(); };
 }
@@ -1209,8 +1236,8 @@ void deviceLoad(struct Device *dev, T &loader, bool preserveInput) {
         LoadChunkHelper helper(*chunk);
         helper.Do32(dev->noRamMarker);
     }
-    // The Zires and the Tungsten C share PXA chunks with the TX and E2, which also save their NAND board state.
-    if ((dev->type == deviceTypeZire31 || dev->type == deviceTypeZire72 || dev->type == deviceTypePalmTungstenC) &&
+    // The Zires and the Tungstens share PXA chunks with the TX and E2, which also save their NAND board state.
+    if ((dev->type == deviceTypeZire31 || dev->type == deviceTypeZire72 || deviceTypeIsPxaTungsten5(dev->type)) &&
         (loader.HasChunk(ChunkType::palmTx) || loader.HasChunk(ChunkType::nand))) {
         loader.NotifyError();
         return;
@@ -1218,6 +1245,7 @@ void deviceLoad(struct Device *dev, T &loader, bool preserveInput) {
     if(dev->wifi)dev->wifi->Load(loader);
     if (dev->wm9712L) wm9712Load(dev->wm9712L, loader, preserveInput);
     if (dev->ucb1400) ucb1400Load(dev->ucb1400, loader, preserveInput);
+    if (dev->tungstenT3) dev->tungstenT3->Load(loader, preserveInput);
     if (dev->ov9640 && !ov9640Load(dev->ov9640, loader)) return;
     if (dev->mt9v111 && !mt9v111Load(dev->mt9v111, loader)) return;
     if (dev->qci && !pxaQciLoad(dev->qci, loader)) return;
@@ -1297,7 +1325,8 @@ void deviceStopBluetooth(Device* dev){
     dev->tiBluetooth = nullptr;
     if(dev->tg50){tg50BoardBluetooth(dev->tg50)->Reset();return;}
     if(!dev->bcm2035)return;
-    if (!dev->treoBoot) {
+    if (dev->tungstenT3) dev->tungstenT3->SetPowerObserver(nullptr);
+    else if (!dev->treoBoot) {
         const bool tx = dev->type == deviceTypeTX || dev->type == deviceTypeZire72;
         for (unsigned pin : {tx ? 17u : 32u, tx ? 83u : 80u}) pxaGpioSetNotif(dev->gpio, pin, nullptr, nullptr);
     }
@@ -1324,6 +1353,9 @@ void deviceDestroy(Device *dev) {
         tg50BoardDestroy(dev->tg50);
     } else if (dev->ucb1400) {
         ucb1400Destroy(dev->ucb1400);
+    } else if (dev->tungstenT3) {
+        dev->tungstenT3->Detach();
+        delete dev->tungstenT3;
     } else if (dev->type != deviceTypeH4350 && dev->type != deviceTypeAximX51v) {
         return;
     }
@@ -1376,6 +1408,8 @@ bool deviceTg50UsbCableAttached(Device *dev) {
 bool deviceTg50UsbListening(Device *dev) {
     return dev && dev->tg50 && tg50BoardUsbListening(dev->tg50);
 }
+
+TungstenT3Board* deviceTungstenT3(Device* dev) { return dev->tungstenT3; }
 
 MemoryStickController* deviceMemoryStick(Device* d){return d&&d->tg50?tg50BoardMemoryStick(d->tg50):nullptr;}
 

@@ -10,7 +10,7 @@
 // and compares it or its elapsed ticks with a target. The TG50's also checks a low bound (r4).
 // Matched by these instructions, from the head (the load) to the branch back.
 
-enum class DelayLoopKind : uint8_t { e2, tg50, zire72, zire31, treoIpl, treoTpl, treoDal, h4350Oem, h4350Driver, x51vOem, x51vOal, tungstenC };
+enum class DelayLoopKind : uint8_t { e2, tg50, zire72, zire31, treoIpl, treoTpl, treoDal, h4350Oem, h4350Driver, x51vOem, x51vOal, tungstenC, t3Sync, t3Delay, t3Driver, t3Long };
 constexpr uint8_t kNoLow = 0xff;
 
 struct DelayLoop {
@@ -54,6 +54,13 @@ constexpr uint32_t kDelayLoopH4350Driver[] = {0xe5940000, 0xe0401002, 0xe1510003
 constexpr uint32_t kDelayLoopX51vOem[] = {0xe5913000, 0xe0433002, 0xe3530b5a, 0x3afffffb};
 constexpr uint32_t kDelayLoopX51vOal[] = {0xe5923000, 0xe0433000, 0xe1530001, 0x3afffffb};
 
+// Tungsten T3 DAL: elapsed ticks against a target at 200ac8b4, 200acaf4 and 200b6694 (the SD driver's
+// at 20340dfc is the last one's code), and against 0x9000 at 200b7bac.
+constexpr uint32_t kDelayLoopT3Sync[] = {0xe5930010, 0xe0400002, 0xe1500001, 0x9afffffb};
+constexpr uint32_t kDelayLoopT3Delay[] = {0xe5951010, 0xe0411004, 0xe1510000, 0x9afffffb};
+constexpr uint32_t kDelayLoopT3Driver[] = {0xe5932010, 0xe0422001, 0xe1520000, 0x9afffffb};
+constexpr uint32_t kDelayLoopT3Long[] = {0xe5921010, 0xe0411000, 0xe3510c90, 0x3afffffb};
+
 constexpr DelayLoop kDelayLoops[] = {
     {DelayLoopKind::e2, true, kDelayLoopE2, 3, 1, 2, 0, kNoLow, kNoLow, kNoLow, false, CpuDelayProfile::e2},
     {DelayLoopKind::tg50, false, kDelayLoopTg50, 5, 1, 6, 0, 4, 2},
@@ -67,6 +74,10 @@ constexpr DelayLoop kDelayLoops[] = {
     {DelayLoopKind::x51vOem, false, kDelayLoopX51vOem, 4, 3, 1, kNoLow, kNoLow, kNoLow, 2, true, CpuDelayProfile::x51v, 0, kNoLow, 0x16800},
     {DelayLoopKind::x51vOal, false, kDelayLoopX51vOal, 4, 3, 2, 1, kNoLow, kNoLow, 0, true, CpuDelayProfile::x51v, 0},
     {DelayLoopKind::tungstenC, true, kDelayLoopE2, 3, 1, 2, 0, kNoLow, kNoLow, kNoLow, false, CpuDelayProfile::tungstenC},
+    {DelayLoopKind::t3Sync, false, kDelayLoopT3Sync, 4, 0, 3, 1, kNoLow, kNoLow, 2, false, CpuDelayProfile::tungstenT3},
+    {DelayLoopKind::t3Delay, false, kDelayLoopT3Delay, 4, 1, 5, 0, kNoLow, kNoLow, 4, false, CpuDelayProfile::tungstenT3},
+    {DelayLoopKind::t3Driver, false, kDelayLoopT3Driver, 4, 2, 3, 0, kNoLow, kNoLow, 1, false, CpuDelayProfile::tungstenT3},
+    {DelayLoopKind::t3Long, false, kDelayLoopT3Long, 4, 1, 2, kNoLow, kNoLow, kNoLow, 0, true, CpuDelayProfile::tungstenT3, 16, kNoLow, 0x9000},
 };
 
 // What a pass that stays in the loop costs, and in *load what its load costs. on: the cost model's

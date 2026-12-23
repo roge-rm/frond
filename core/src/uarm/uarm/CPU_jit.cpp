@@ -1572,6 +1572,9 @@ static FORCE_INLINE bool cpuPrvDelayFirst(const ArmCpu *cpu, uint32_t pc, uint32
             (word == kDelayLoopH4350Oem[0] || word == kDelayLoopH4350Driver[0])) ||
            (cpu->delayProfile == CpuDelayProfile::x51v &&
             (word == kDelayLoopX51vOem[0] || word == kDelayLoopX51vOal[0])) ||
+           (cpu->delayProfile == CpuDelayProfile::tungstenT3 &&
+            (word == kDelayLoopT3Sync[0] || word == kDelayLoopT3Delay[0] || word == kDelayLoopT3Driver[0] ||
+             word == kDelayLoopT3Long[0])) ||
            (treo && (word == kDelayLoopTreoIpl[0] || word == kDelayLoopTreoTpl[0]));
 }
 
@@ -1609,7 +1612,7 @@ static const DelayLoop *cpuPrvDelayLoopAt(ArmCpu *cpu, uint32_t pc, bool thumb, 
     for (const DelayLoop &l : kDelayLoops) {
         if (l.thumb != thumb) continue;
         if (l.only != CpuDelayProfile::common && l.only != cpu->delayProfile) continue;
-        if (!delayProfileIsWinCe(l.only) && l.start != kNoLow &&
+        if (!delayProfileIsWinCe(l.only) && l.only != CpuDelayProfile::tungstenT3 && l.start != kNoLow &&
             (cpu->delayProfile != CpuDelayProfile::treo650 || !cpuPrvPollSkipOn))
             continue;
         if (!cpuPrvDelayCodeAt(cpu, pc, l)) continue;

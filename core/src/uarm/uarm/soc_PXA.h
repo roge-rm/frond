@@ -202,6 +202,8 @@ class SocPXA : public SocGeneric<SocPXA> {
     bool SetSpitzLid(bool closed, bool swivelled) override;
     bool SpitzLidClosed() const override;
     bool SpitzSwivelled() const override;
+    bool SliderOpen() const override;
+    void SetSliderOpen(bool open) override;
     bool PowerButtonSupported() const override { return !disableSleep; }
     bool PowerSleeping() const override;
     // Wakes from PXA sleep since the process started, for tests. Not saved.
@@ -337,6 +339,9 @@ class SocPXA : public SocGeneric<SocPXA> {
     void OnSave(T &savestate);
 
     // When the power key last went down; time of the first held-back power press, or 0 (Zire only).
+    bool resetSliderOpen{true};
+    // The I2S task sleeps while its clock is off.
+    bool I2sTaskFollowsClock() const;
     bool resetSpitzLidClosed{false}, resetSpitzSwivelled{false};
     std::optional<bool> resetSpitzMmcCard;
     uint64_t powerKeyDownAt{0};

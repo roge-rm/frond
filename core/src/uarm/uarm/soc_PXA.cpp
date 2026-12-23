@@ -56,6 +56,7 @@
 #include "pxa_PWM.h"
 #include "pxa_PwrClk.h"
 #include "spitz_nand.h"
+#include "tungsten_t3_board.h"
 #include "spitz_pcmcia.h"
 #include "pxa_RTC.h"
 #include "pxa_SSP.h"
@@ -348,12 +349,14 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
     const bool spitz = deviceTypeIsZaurus5(deviceType);
     const bool zire31 = deviceType == deviceTypeZire31;
     const bool tungstenC = deviceType == deviceTypePalmTungstenC;
+    const bool tungstenT3 = deviceType == deviceTypePalmTungstenT3;
     const bool treo = deviceType == deviceTypeTreo650;
     const bool h4350 = deviceType == deviceTypeH4350;
     if (h4350) socRev = 0;
     const bool x51v = deviceType == deviceTypeAximX51v;
     const bool winCe = h4350 || x51v;
     if (spitz || treo || x51v) socRev = 2;
+    if (tungstenT3) socRev = 1;
     this->socRev = socRev;
 
     if (ramSize == 0) ramSize = spitz || winCe ? 64 << 20 : treo ? 32 << 20 : 16 << 20;
@@ -376,6 +379,7 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
                               : zire31 ? CpuDelayProfile::zire31
                               : e2Dal  ? CpuDelayProfile::e2
                               : tungstenC ? CpuDelayProfile::tungstenC
+                              : tungstenT3 ? CpuDelayProfile::tungstenT3
                               : deviceType == deviceTypeTX ? CpuDelayProfile::tx
                               : spitz  ? CpuDelayProfile::zaurus
                               : h4350  ? CpuDelayProfile::h4350
@@ -417,8 +421,8 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
     // TX boots through IPL/NAND. E2 ROM patches are not validated for this layout.
     // Retail E2 keeps SysSleep and auto-off. Firmware with Power disabled uses
     // the inherited no-sleep patch, as does the patched FrankenE2 ROM.
-    // Both Zire ROMs and the Tungsten C's boot directly from NOR.
-    const bool patchPalmRom = !treo && !spitz && !zire31 && !tungstenC && !winCe && deviceType != deviceTypeTG50 &&
+    // The Zire, Tungsten C and T3 ROMs boot directly from NOR.
+    const bool patchPalmRom = !treo && !spitz && !zire31 && !tungstenC && !tungstenT3 && !winCe && deviceType != deviceTypeTG50 &&
                               deviceType != deviceTypeTX && deviceType != deviceTypeZire72;
     if (patchPalmRom)
         patchContext = registerPatches(patchDispatch, syscallDispatch, cpu, systemState,
@@ -499,7 +503,7 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
         peepholeOptimize((uint32_t *)peepholeBuffer, romSize);
     }
     // The Zires' 5.2.8 PACE uses the standard entry. The NOR mirror carries the native bridge.
-    if (zire31 || tungstenC || deviceType == deviceTypeZire72) pacePatchInit(pacePatch, ROM_BASE, peepholeBuffer, romSize);
+    if (zire31 || tungstenC || tungstenT3 || deviceType == deviceTypeZire72) pacePatchInit(pacePatch, ROM_BASE, peepholeBuffer, romSize);
     if (deviceType == deviceTypeTG50)
         pacePatchInitTg50(pacePatch, ROM_BASE, romGetData(rom), peepholeBuffer, romSize);
     patch68kInit(!treo && !spitz && !winCe && deviceType != deviceTypeTG50 && deviceType != DeviceType5::deviceTypeTX && romInfo.NeedsNandPatch()
@@ -509,7 +513,7 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
     // The stock h4350 sends only five ACMD41 polls after selecting a voltage.
     if (h4350) vsdSetInitializationPolls(vSD, 0);
 
-    switch ((spitz || treo || winCe || tungstenC) ? RamTerminationNone : deviceGetRamTerminationStyle()) {
+    switch ((spitz || treo || winCe || tungstenC || tungstenT3) ? RamTerminationNone : deviceGetRamTerminationStyle()) {
         case RamTerminationMirror:
 
             // ram mirror for ram probe code
@@ -759,6 +763,9 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
         deviceAttachX51vBluetooth(dev, *x51vBoard, btUart, getEmuTime);
         pxaPwrClkSetClockObserver(pwrClk, this, RefreshIrConfiguration);
         if (!x51vBoard->AttachAudio(i2c, i2s)) ERR("cannot connect the X51v audio codec");
+        sp.nand = x51vBoard->Nand();
+    }
+    if (I2sTaskFollowsClock()) {
         pxaI2sSetClockChangeHandler(i2s, this, [](void* context, bool clocking) {
             auto& soc = *static_cast<SocPXA*>(context);
             if (clocking && !soc.PowerSleeping()) {
@@ -768,7 +775,6 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
             } else soc.scheduler->UnscheduleTask(SCHEDULER_TASK_I2S);
             cpuSetSlowPath(soc.cpu, SLOW_PATH_REASON_RESCHEDULE);
         });
-        sp.nand = x51vBoard->Nand();
     }
     if (treo) {
         static constexpr NandSpecs specs{DiskOnChip::rowSize,
@@ -845,7 +851,7 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
     }
     // The default battery, full on the charger, on the board's pins before the power-on state is taken.
     deviceSetBattery(dev, battery);
-    if (pxaI2sHasCodec(i2s)) scheduler->ScheduleTask(SCHEDULER_TASK_I2S, 20_usec, !x51vBoard || pxaI2sClocking(i2s) ? 1 : 0);
+    if (pxaI2sHasCodec(i2s)) scheduler->ScheduleTask(SCHEDULER_TASK_I2S, 20_usec, !I2sTaskFollowsClock() || pxaI2sClocking(i2s) ? 1 : 0);
 
     nand = sp.nand;
 
@@ -1439,7 +1445,7 @@ void SocPXA::ApplyHeadphones() {
         pxaGpioSetState(gpio, pin, !headphones);
         deviceSetCodecHeadphones(dev, headphones);
     } else if (pin >= 0) pxaGpioSetState(gpio, pin, HeadphonesIn());
-    else if (deviceGetType(dev) == deviceTypeZire72 || deviceGetType(dev) == deviceTypePalmTungstenC) deviceSetCodecHeadphones(dev, headphones);
+    else if (deviceGetType(dev) == deviceTypeZire72 || deviceTypeIsPxaTungsten5(deviceGetType(dev))) deviceSetCodecHeadphones(dev, headphones);
 }
 
 bool SocPXA::SetHeadphones(bool in) {
@@ -1514,6 +1520,13 @@ uint32_t SocPXA::DispatchTicks(uint32_t clientType, uint32_t batchedTicks) {
                     const auto regs = pxaPwmRegisters(pwm[1]);
                     const uint32_t level = !regs.period ? 255 : pxaGpioGetState(gpio, 16) != PxaGpioStateHigh ? 0
                                            : std::min<uint32_t>(255, 255 * regs.duty / regs.period);
+                    pxaLcdSetBrightness(lcd, 64 + 191 * level / 255);
+                } else if (type == deviceTypePalmTungstenT3) {
+                    // PWM1 dims the backlight and GPIO80 switches it.
+                    const auto regs = pxaPwmRegisters(pwm[1]);
+                    const uint32_t level = !regs.period ? 255
+                        : pxaGpioGetState(gpio, TungstenT3Board::backlightPin) != PxaGpioStateHigh ? 0
+                        : std::min<uint32_t>(255, 255 * regs.duty / regs.period);
                     pxaLcdSetBrightness(lcd, 64 + 191 * level / 255);
                 }
                 pxaLcdTick(lcd);
@@ -1687,11 +1700,11 @@ void SocPXA::ResumePowerSleep() {
             cpuSetReg(cpu, 15, resumeAddress);
         }
     }
-    // The Zires and the Tungsten C keep their NOR PACE patch. The TX finds it again in RAM.
+    // The Zires and the Tungstens keep their NOR PACE patch. The TX finds it again in RAM.
     if (GetDeviceType() == deviceTypeTG50) {
         pacePatchInitTg50(pacePatch, ROM_BASE, romGetData(rom), romGetPeepholeBuffer(rom), romGetSize(rom));
     } else if (GetDeviceType() != deviceTypeZire31 && GetDeviceType() != deviceTypeZire72 &&
-               GetDeviceType() != deviceTypePalmTungstenC) {
+               !deviceTypeIsPxaTungsten5(GetDeviceType())) {
         *pacePatch = {};
     }
     if (audioQueue) audioQueueClear(audioQueue);
@@ -1705,7 +1718,7 @@ void SocPXA::ResumePowerSleep() {
     if (pxaI2sHasCodec(i2s)) {
         pxaI2sSetClockEnabled(i2s, pxaPwrClkI2sClock(pwrClk), false);
         pxaI2sRefresh(i2s);
-        scheduler->ScheduleTask(SCHEDULER_TASK_I2S, 20_usec, !x51vBoard || pxaI2sClocking(i2s) ? 1 : 0);
+        scheduler->ScheduleTask(SCHEDULER_TASK_I2S, 20_usec, !I2sTaskFollowsClock() || pxaI2sClocking(i2s) ? 1 : 0);
     } else if (deviceI2sConnected()) scheduler->ScheduleTask(SCHEDULER_TASK_I2S, 1_sec / 44100, 1);
     SchedulePcmTask();
     SoC::Wakeup(0);
@@ -1775,7 +1788,7 @@ void SocPXA::ResumePowerSleep25x() {
     if (pxaI2sHasCodec(i2s)) {
         pxaI2sSetClockEnabled(i2s, pxaPwrClkI2sClock(pwrClk), false);
         pxaI2sRefresh(i2s);
-        scheduler->ScheduleTask(SCHEDULER_TASK_I2S, 20_usec, !x51vBoard || pxaI2sClocking(i2s) ? 1 : 0);
+        scheduler->ScheduleTask(SCHEDULER_TASK_I2S, 20_usec, !I2sTaskFollowsClock() || pxaI2sClocking(i2s) ? 1 : 0);
     } else if (deviceI2sConnected()) scheduler->ScheduleTask(SCHEDULER_TASK_I2S, 1_sec / 44100, 1);
     SchedulePcmTask();
     SoC::Wakeup(0);
@@ -1872,6 +1885,10 @@ void SocPXA::ApplySdWriteProtect(bool inserted) {
         return;
     }
     if (type == deviceTypeZire31) return;
+    if (auto* board = deviceTungstenT3(dev)) {
+        board->SetSdCard(inserted ? vSD : nullptr, locked);
+        return;
+    }
     // Sharp's stock pxa_sd_write_protected reads an active-high switch on GPIO81.
     // The Treo bootloader checks write protect in GPLR0 bit 22.
     const unsigned pin = treoBoard ? 22 : deviceTypeIsZaurus5(type) ? 81 :
@@ -1896,6 +1913,7 @@ void SocPXA::OnSdInsert() {
         h4350Board->SetSdCard(vSD, true);
         return;
     }
+    if (deviceTungstenT3(dev)) return;
     if (!deviceTypeIsZaurus5(GetDeviceType()) || deviceSpitzSdPowered(dev)) pxaMmcInsert(mmc, vSD);
     deviceSetSdCardInserted(dev, true);
 }
@@ -1905,6 +1923,8 @@ void SocPXA::OnSdRemount() {
         x51vBoard->SetSdCard(vSD, true);
     } else if (h4350Board) {
         h4350Board->SetSdCard(vSD, false);
+    } else if (deviceTungstenT3(dev)) {
+        ApplySdWriteProtect(true);
     } else if (deviceTypeIsZaurus5(GetDeviceType())) {
         pxaMmcRestoreMemoryCard(mmc, deviceSpitzSdPowered(dev) ? vSD : nullptr);
         deviceSetSdCardInserted(dev, true);
@@ -1923,7 +1943,7 @@ void SocPXA::OnSpitzSdPowerChanged() {
 
 std::optional<bool> SocPXA::SdRemovalHandled() {
     if (h4350Board) return h4350Board->SdRemovalHandled();
-    if (GetDeviceType() == deviceTypeTG50) return std::nullopt;
+    if (GetDeviceType() == deviceTypeTG50 || deviceTungstenT3(dev)) return std::nullopt;
     return !cardInserted && pxaMmcClockStoppedSinceRemoval(mmc);
 }
 
@@ -2055,6 +2075,17 @@ bool SocPXA::SpitzLidClosed() const {
     return deviceTypeIsZaurus5(deviceGetType(dev)) && deviceSpitzLidClosed(dev);
 }
 
+bool SocPXA::SliderOpen() const {
+    const auto* board = deviceTungstenT3(dev);
+    return board && board->SliderOpen();
+}
+
+void SocPXA::SetSliderOpen(bool open) {
+    if (auto* board = deviceTungstenT3(dev)) board->SetSliderOpen(open);
+}
+
+bool SocPXA::I2sTaskFollowsClock() const { return x51vBoard || deviceTungstenT3(dev); }
+
 bool SocPXA::SpitzSwivelled() const {
     return deviceTypeIsZaurus5(deviceGetType(dev)) && deviceSpitzSwivelled(dev);
 }
@@ -2159,6 +2190,7 @@ void SocPXA::OnBeforeReset() {
         resetRtc.counterOffset += uint32_t(GetTime() / 1_sec);
     resetHold = HoldSwitchOn();
     if (h4350Board) resetH4350BatteryDoorOpen = h4350Board->BatteryDoorOpen();
+    resetSliderOpen = SliderOpen();
     resetSpitzLidClosed = SpitzLidClosed();
     resetSpitzSwivelled = SpitzSwivelled();
     if (deviceTypeIsZaurus5(GetDeviceType())) resetSpitzMmcCard = SpitzMmcCard();
@@ -2184,6 +2216,7 @@ void SocPXA::OnReset() {
         treoBoard->SetBattery(battery);
         ApplyHeadphones();
     }
+    SetSliderOpen(resetSliderOpen);
     if (treoPace) treoPace->Forget();
     resetSpitzMmcCard.reset();
     if (std::exchange(reinsertPalmWifi, false)) InsertPalmWifi();
@@ -2194,7 +2227,7 @@ void SocPXA::OnReset() {
     // RAM-backed stores retain their reset-pin cause and running RTC. A power-on
     // cause lets the small ROM invalidate the store on boards that request it.
     if (GetDeviceType() == deviceTypeZire31 || GetDeviceType() == deviceTypeZire72 ||
-        GetDeviceType() == deviceTypePalmTungstenC || GetDeviceType() == deviceTypeTG50 || treoBoard || h4350Board || deviceTypeIsZaurus5(GetDeviceType())) {
+        deviceTypeIsPxaTungsten5(GetDeviceType()) || GetDeviceType() == deviceTypeTG50 || treoBoard || h4350Board || deviceTypeIsZaurus5(GetDeviceType())) {
         pxaPwrClkSetResetCause(pwrClk, powerOnReset ? 1 : 8);
         pxaRtcRestoreRetained(rtc, resetRtc);
     }
@@ -2207,7 +2240,7 @@ void SocPXA::OnReset() {
     const bool updateMode = deviceTypeIsZaurus5(GetDeviceType()) && TakeSpitzUpdateMode();
     if (spitzDirectBoot && !(updateMode && BootSpitzLoader())) BootSpitzKernel(powerOnReset);
     if (h4350DirectBoot) BootH4350Kernel();
-    if (GetDeviceType() == deviceTypePalmTungstenC && powerOnReset) {
+    if (deviceTypeIsPxaTungsten5(GetDeviceType()) && powerOnReset) {
         // The ROM keeps a RAM store it finds intact, so a hard reset loses the RAM as a flat battery does.
         std::memset(bufferMemory.buffer, 0, ramBackingSize);
         memoryBufferMarkRangeDirty(&bufferMemory, 0, ramBackingSize);
@@ -2372,7 +2405,7 @@ void SocPXA::OnLoad(SavestateLoader<ChunkType> &loader) {
         if (pxaI2sLegacyState(i2s) || (h4350Board && h4350Board->LegacyAudioState()) ||
             (x51vBoard && !loader.HasChunk(ChunkType::wm8750)))
             scheduler->ScheduleTask(SCHEDULER_TASK_I2S, 20_usec,
-                                    !PowerSleeping() && (!x51vBoard || pxaI2sClocking(i2s)) ? 1 : 0);
+                                    !PowerSleeping() && (!I2sTaskFollowsClock() || pxaI2sClocking(i2s)) ? 1 : 0);
         else if (!scheduler->TaskPeriodIs(SCHEDULER_TASK_I2S, 20_usec)) loader.NotifyError();
     }
     if (PowerSleeping() && !sleeping) { loader.NotifyError(); return; }
@@ -2523,7 +2556,7 @@ void SocPXA::SetupScheduler() {
     // avoid underruns)
     scheduler->ScheduleTask(SCHEDULER_TASK_PCM, 1_sec / PCM_HZ_DISABLED, 1);
 
-    if (pxaI2sHasCodec(i2s)) scheduler->ScheduleTask(SCHEDULER_TASK_I2S, 20_usec, !x51vBoard || pxaI2sClocking(i2s) ? 1 : 0);
+    if (pxaI2sHasCodec(i2s)) scheduler->ScheduleTask(SCHEDULER_TASK_I2S, 20_usec, !I2sTaskFollowsClock() || pxaI2sClocking(i2s) ? 1 : 0);
     else if (deviceI2sConnected()) {
         // I2S -> run at 44.1 kHz
         scheduler->ScheduleTask(SCHEDULER_TASK_I2S, 1_sec / 44100, 1);
