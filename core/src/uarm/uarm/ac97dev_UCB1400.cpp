@@ -190,14 +190,12 @@ struct Ucb1400 {
 
     void Periodic() {
         // The controller's FIFO drains at the DAC rate and each frame is held to fill the 44.1 kHz queue.
-        bool playing = false;
         for (dacPhase += Rate(regDacRate); dacPhase >= periodHz; dacPhase -= periodHz) {
             uint32_t frame = 0;
-            playing |= pxaAC97clientClientWantData(ac97, Ac97PrimaryAudio, &frame);
+            pxaAC97clientClientWantData(ac97, Ac97PrimaryAudio, &frame);
             dacFrame = frame;
         }
-        playing |= dacFrame != 0;
-        if (playing && queue) audioQueuePush(queue, OutputFrame(dacFrame));
+        if (queue) audioQueuePush(queue, OutputFrame(dacFrame));
 
         for (adcPhase += Rate(regAdcRate); adcPhase >= periodHz; adcPhase -= periodHz)
             pxaAC97clientClientHaveData(ac97, Ac97PrimaryAudio, RecordFrame());
