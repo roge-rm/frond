@@ -795,16 +795,8 @@ static void pxaLcdPrvScreenDataDma(struct PxaLcd *lcd, uint32_t addr /*PA*/, uin
     // The base plane finished a frame: the overlays go on top of it.
     if (overlays && lcd->front_buffer != frameBefore) pxaLcdPrvDrawOverlays(lcd, lcd->front_buffer);
 
-    if (lcd->brightness != 255 && lcd->front_buffer != frameBefore) {
-        const unsigned brightness = lcd->brightness;
-        for (uint32_t i = 0; i < uint32_t(lcd->width) * lcd->height; ++i) {
-            const uint32_t colour = lcd->front_buffer[i];
-            const unsigned r = (colour & 255) * brightness / 255;
-            const unsigned g = ((colour >> 8) & 255) * brightness / 255;
-            const unsigned b = ((colour >> 16) & 255) * brightness / 255;
-            lcd->front_buffer[i] = (colour & 0xff000000) | (b << 16) | (g << 8) | r;
-        }
-    }
+    if (lcd->brightness != 255 && lcd->front_buffer != frameBefore)
+        pxaLcdDim(lcd->front_buffer, uint32_t(lcd->width) * lcd->height, lcd->brightness);
 
     lcd->framebufferDirty = false;
     if (lcd->soc) lcd->soc->ClearFramebufferDirty();
@@ -919,6 +911,23 @@ bool pxaLcdSpitzHsync(const PxaLcd* lcd, uint64_t now, uint32_t clockHz) {
                            (line.total * pixel / 1000);
     const bool pulse = phase < line.sync * pixel / 1000;
     return pulse != ((lcd->lccr3 & (1u << 21)) != 0);
+}
+
+// Each of a pixel's three colour bytes times brightness over 255, rounded down. For x up to 255 * 255, x / 255 is
+// (x + 1 + (x >> 8)) >> 8, which fits 16 bits, so the compiler does 16 bytes at once. The top byte is kept, as
+// 255 / 255 of itself.
+void pxaLcdDim(uint32_t* pixels, uint32_t count, uint8_t brightness) {
+    uint8_t scale[16];
+    for (unsigned j = 0; j < 16; ++j) scale[j] = j % 4 == 3 ? 255 : brightness;
+    const auto dim = [&scale](uint8_t* bytes, unsigned size) {
+        for (unsigned j = 0; j < size; ++j) {
+            const uint16_t x = uint16_t(bytes[j] * scale[j]);
+            bytes[j] = uint8_t(uint16_t(x + 1 + (x >> 8)) >> 8);
+        }
+    };
+    auto* bytes = reinterpret_cast<uint8_t*>(pixels);
+    for (; count >= 4; count -= 4, bytes += 16) dim(bytes, 16);
+    dim(bytes, count * 4);
 }
 
 void pxaLcdSetBrightness(PxaLcd* lcd, uint8_t brightness) {

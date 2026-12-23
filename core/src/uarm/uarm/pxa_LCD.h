@@ -30,6 +30,8 @@ void pxaLcdResetPendingFrame(struct PxaLcd *lcd);
 
 void pxaLcdSetFramebufferDirty(struct PxaLcd *lcd);
 void pxaLcdSetBrightness(PxaLcd* lcd, uint8_t brightness);
+// Dims pixels to brightness out of 255, as the panel draws them.
+void pxaLcdDim(uint32_t* pixels, uint32_t count, uint8_t brightness);
 
 bool pxaLcdIsEnabled(struct PxaLcd *lcd);
 
