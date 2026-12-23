@@ -371,6 +371,8 @@ uint32_t cpuJitTakePendingCharge(struct ArmCpu *cpu);
 uint32_t *cpuJitPendingChargeSlot(struct ArmCpu *cpu);
 // Fast's data cache hint (A32::UserConfig::frond_cost_hint), at a fixed address for the CPU's life.
 const uint32_t *cpuJitCostHint(struct ArmCpu *cpu);
+// The set index bits of the data cache model the hint's thunks search: 5 (32 x 32 lines) or 8 (256 x 4).
+unsigned cpuJitCostSetBits(const struct ArmCpu *cpu);
 // Before a JIT run with memory charges: the run's budget, for the hint's write buffer check (joins: the
 // run counts whole clocks).
 void cpuJitCostRunStart(struct ArmCpu *cpu, uint32_t budget, bool joins);

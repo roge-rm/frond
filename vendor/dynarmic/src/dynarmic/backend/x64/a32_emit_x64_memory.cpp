@@ -251,7 +251,7 @@ static void FrondLiteCharge(BlockOfCode& code, size_t remaining, Xbyak::Label& f
 
 // Looks the address's line up through the way index (32 x 32 lines): to found with the line's address in r9 + rax * 4,
 // to missing when it isn't cached, to fail without a state or index.
-static void FrondLiteFind(BlockOfCode& code, Xbyak::Label& found, Xbyak::Label& missing, Xbyak::Label& fail) {
+static void FrondLiteFind(BlockOfCode& code, int set_bits, Xbyak::Label& found, Xbyak::Label& missing, Xbyak::Label& fail) {
     Xbyak::Label scan;
     code.mov(r9, qword[r8 + 40992]);
     code.test(r9, r9);
@@ -260,24 +260,24 @@ static void FrondLiteFind(BlockOfCode& code, Xbyak::Label& found, Xbyak::Label& 
     code.test(r11, r11);
     code.jz(fail, code.T_NEAR);
     code.mov(eax, edi);
-    code.shr(eax, 10);
+    code.shr(eax, 5 + set_bits);
     code.mov(ecx, edi);
-    code.shr(ecx, 15);
+    code.shr(ecx, 10 + set_bits);
     code.xor_(eax, ecx);
     code.mov(ecx, edi);
-    code.shr(ecx, 21);
+    code.shr(ecx, 16 + set_bits);
     code.xor_(eax, ecx);
-    code.and_(eax, 31);
-    code.shl(eax, 5);
+    code.and_(eax, (1 << (10 - set_bits)) - 1);
+    code.shl(eax, set_bits);
     code.mov(ecx, edi);
     code.shr(ecx, 5);
-    code.and_(ecx, 31);
+    code.and_(ecx, (1 << set_bits) - 1);
     code.or_(eax, ecx);
     code.mov(r11, qword[r11 + rax * 8]);
     code.mov(ebx, edi);
     code.shr(ebx, 5);
     code.or_(ebx, 0x80000000);
-    code.shl(ecx, 5);
+    code.shl(ecx, 10 - set_bits);
     code.L(scan);
     code.test(r11, r11);
     code.jz(missing, code.T_NEAR);
@@ -373,29 +373,30 @@ void A32EmitX64::GenFrondStoreThunk() {
     code.jz(uncached, code.T_NEAR);
     code.cmp(eax, 1);
     code.je(buffered, code.T_NEAR);
-    // Write-through or write-back: the line mustn't be in the cache (the way index's candidates, 32 ways).
+    // Write-through or write-back: the line mustn't be in the cache (the way index's candidates).
+    const int set_bits = conf.frond_cost_set_bits;
     code.mov(r11, qword[r8 + 41000]);
     code.test(r11, r11);
     code.jz(fail, code.T_NEAR);
     code.mov(eax, edi);
-    code.shr(eax, 10);
+    code.shr(eax, 5 + set_bits);
     code.mov(ecx, edi);
-    code.shr(ecx, 15);
+    code.shr(ecx, 10 + set_bits);
     code.xor_(eax, ecx);
     code.mov(ecx, edi);
-    code.shr(ecx, 21);
+    code.shr(ecx, 16 + set_bits);
     code.xor_(eax, ecx);
-    code.and_(eax, 31);
-    code.shl(eax, 5);
+    code.and_(eax, (1 << (10 - set_bits)) - 1);
+    code.shl(eax, set_bits);
     code.mov(ecx, edi);
     code.shr(ecx, 5);
-    code.and_(ecx, 31);
+    code.and_(ecx, (1 << set_bits) - 1);
     code.or_(eax, ecx);
     code.mov(r11, qword[r11 + rax * 8]);
     code.mov(ebx, edi);
     code.shr(ebx, 5);
     code.or_(ebx, 0x80000000);
-    code.shl(ecx, 5);
+    code.shl(ecx, 10 - set_bits);
     code.L(scan);
     code.test(r11, r11);
     code.jz(buffered, code.T_NEAR);
@@ -529,7 +530,7 @@ void A32EmitX64::GenFrondStoreThunk() {
         code.and_(eax, 3);
         code.cmp(eax, 3);
         code.jne(done, code.T_NEAR);
-        FrondLiteFind(code, found, done, fail);
+        FrondLiteFind(code, conf.frond_cost_set_bits, found, done, fail);
         code.L(found);
         code.mov(ecx, edi);
         code.shr(ecx, 4);
@@ -595,7 +596,7 @@ void A32EmitX64::GenFrondLoadThunk() {
     code.mov(rcx, u64(INT64_MAX / 4));
     code.cmp(r10, rcx);
     code.jge(fail, code.T_NEAR);
-    FrondLiteFind(code, found, fail, fail);
+    FrondLiteFind(code, conf.frond_cost_set_bits, found, fail, fail);
     code.L(found);
     code.mov(ecx, edi);
     code.shr(ecx, 5);

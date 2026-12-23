@@ -516,6 +516,11 @@ int cpuJitCostPagePolicy(struct ArmCpu *cpu, uint32_t mva, bool afterAccess) {
 
 const uint32_t *cpuJitCostHint(struct ArmCpu *cpu) { return cpu->jitHint.load; }
 
+unsigned cpuJitCostSetBits(const struct ArmCpu *cpu) {
+    const unsigned bits = cost::cacheGeometry(cost::Core(cpu->costCore)).setBits;
+    return bits > 5 ? bits : 5;
+}
+
 bool cpuJitEveryBoundary(const ArmCpu *cpu) { return cpu->delayProfile == CpuDelayProfile::treo650; }
 
 void cpuJitCostRunStart(struct ArmCpu *cpu, uint32_t budget, bool joins) {
@@ -1858,7 +1863,12 @@ uint32_t cpuJitTakePendingCharge(struct ArmCpu *cpu) { return std::exchange(cpu-
 uint32_t *cpuJitPendingChargeSlot(struct ArmCpu *cpu) { return &cpu->jitHint.pending; }
 
 void cpuSetCostModel(struct ArmCpu *cpu, bool on, uint8_t core, bool memory) {
+    const unsigned setBits = cpuJitCostSetBits(cpu);
     cpu->costCore = core;
+#ifdef FROND_DYNARMIC
+    // The store thunk looks lines up in the cache's own shape.
+    if (cpu->jit && cpuJitCostSetBits(cpu) != setBits) jitRemakeLevels(cpu->jit);
+#endif
     cpu->costMemoryAsked = memory;
     cpu->paceCost = on ? cost::paceOpCost(cost::Core(core)) : 20;
     icacheSetCost(cpu->ic, on, core);
@@ -1886,12 +1896,17 @@ void cpuCostCacheOp(struct ArmCpu *cpu, uint32_t crm, uint32_t op2, uint32_t va)
     else if (crm == 14 && op2 == 1) e = cost::dataCacheLineOp(cpu->dcache, core, va, true, true, index);
     else if (crm == 2 && op2 == 5) e = cost::dataCacheAllocateLine(cpu->dcache, core, va, index);
     else if (crm == 10 && op2 == 4) cost::dataCacheDrain(cpu->dcache);
+    // By set and way, which the older XScales don't have.
+    else if (core == cost::Core::pxa310 && op2 == 2 && (crm == 6 || crm == 10 || crm == 14))
+        e = cost::dataCacheIndexOp(cpu->dcache, core, va, crm != 6, crm != 10, index);
     else return;
     // The hint drops what the model lost: every line, the line, its dirty halves or the replaced line.
     // Join entries go with a drain (every slot emptied) and with the line an allocate takes.
     if (cpu->costJitHint) {
         if (op2 == 0) cpuPrvHintClear(cpu);
-        else if (crm == 6 || crm == 14) cpuPrvHintDrop(cpu, va & ~31u, true);
+        else if (op2 == 2) {
+            if (e.evicted) cpuPrvHintDrop(cpu, cpuPrvEvictedLine(e.evicted), crm != 10);
+        } else if (crm == 6 || crm == 14) cpuPrvHintDrop(cpu, va & ~31u, true);
         else if (crm == 10 && op2 == 1) cpuPrvHintDrop(cpu, va & ~31u, false);
         else if (crm == 10 && op2 == 4) cpuPrvJoinClear(cpu);
         else if (crm == 2 && op2 == 5) {
@@ -1917,8 +1932,10 @@ void cpuCostSave(const struct ArmCpu *cpu, T &savestate) {
     // The model thread finishes the log first; its charges not yet handed over stay with it, so a save
     // doesn't move the run.
     cpuPrvLateQuiet(cpu);
-    // Version 2 adds the write buffer slots, version 3 (late charges on only) the late charge debt.
-    auto chunk = savestate.GetChunk(ChunkType::costDataCache, cpu->lateOn ? 3 : 2);
+    // Version 2 adds the write buffer slots, version 3 (late charges on only) the late charge debt. Versions 4 and 5
+    // are 2 and 3 with the XScale3's cache shape and its round-robin pointers.
+    const bool sets = cost::cacheGeometry(cost::Core(cpu->costCore)).setBits > 5;
+    auto chunk = savestate.GetChunk(ChunkType::costDataCache, (cpu->lateOn ? 3 : 2) + (sets ? 2 : 0));
     if (!chunk) ERR("unable to allocate chunk");
     uint8_t bytes[cost::kDataCacheSaveBytes];
     cost::dataCacheSaveBytes(cpu->dcache, bytes);
@@ -1927,6 +1944,11 @@ void cpuCostSave(const struct ArmCpu *cpu, T &savestate) {
     if (cpu->lateOn) {
         uint64_t debt = cpu->lateDebt;
         helper.Do64(debt);
+    }
+    if (sets) {
+        uint8_t victims[sizeof(cpu->dcache.setVictim)];
+        std::memcpy(victims, cpu->dcache.setVictim, sizeof(victims));
+        helper.DoBuffer(victims, sizeof(victims));
     }
 }
 
@@ -1947,18 +1969,25 @@ void cpuCostLoad(struct ArmCpu *cpu, T &loader) {
     }
     if (!cpu->costMemory || !loader.HasChunk(ChunkType::costDataCache)) return;
     uint32_t version = 0;
-    auto chunk = loader.GetChunkOrFail(ChunkType::costDataCache, 3, "data cache cost model", version);
+    auto chunk = loader.GetChunkOrFail(ChunkType::costDataCache, 5, "data cache cost model", version);
     if (!chunk) return;
     uint8_t bytes[cost::kDataCacheSaveBytes];
     uint64_t clock = 0, debt = 0;
     LoadChunkHelper helper(*chunk);
     helper.Do64(clock).DoBuffer(bytes, version >= 2 ? cost::kDataCacheSaveBytes : cost::kDataCacheSaveBytesV1);
-    if (version >= 3) helper.Do64(debt);
+    if (version == 3 || version == 5) helper.Do64(debt);
+    uint8_t victims[sizeof(cpu->dcache.setVictim)] = {};
+    if (version >= 4) helper.DoBuffer(victims, sizeof(victims));
     if (chunk->HasError()) {
         loader.NotifyError();
         return;
     }
     cost::dataCacheLoadBytes(cpu->dcache, bytes, version);
+    if (cost::cacheGeometry(cost::Core(cpu->costCore)).setBits > 5) {
+        // Older sessions kept the PXA310's lines in the XScale's shape: the cache starts empty.
+        if (version >= 4) std::memcpy(cpu->dcache.setVictim, victims, sizeof(victims));
+        else for (uint32_t &l : cpu->dcache.line) l = 0;
+    }
     if (auto* index = cpuPrvCacheIndex(cpu)) index->rebuild(cpu->dcache, cost::Core(cpu->costCore));
     cpu->costClock = clock;
     if (cpu->lateOn) cpu->lateDebt = debt;
