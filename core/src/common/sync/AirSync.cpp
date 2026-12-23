@@ -1226,6 +1226,12 @@ void ApplyChange(const WbxmlNode& data, PimRecord& record, const Zone& zone, con
     ApplyBody(data, record, supported, false);
 }
 
+// A whole item from the device over a record it had: what the item leaves out was cleared there.
+void ApplyWhole(const WbxmlNode& data, PimRecord& record, const Zone& zone, const SupportedFields& supported) {
+    ApplyItemFields(data, record, zone, supported);
+    ApplyBody(data, record, supported, true);
+}
+
 size_t BodyLimit(const WbxmlNode& request) {
     const auto* options = request.Find(pageAirSync, as::Options);
     const int truncation = options ? Number(options->Text(pageAirSync, as::Truncation), -1) : -1;
@@ -1313,7 +1319,10 @@ void Must(bool ok, const std::string& error) {
 //   the answer was lost: the state goes back and the request is answered afresh.
 // - airsync-lost: the SyncKey of the answer that replaced a lost one. "<scope>/lost" has the
 //   links those commands made in the lost one, so a command sent again finds the
-//   same record (revision -1: a Delete the profile's record won over).
+//   same record (revision -1: a Delete the profile's record won over). The item can have
+//   changed on the device since, so a Change or Delete is compared with that link too.
+// - airsync-commanded-clients, airsync-lost-clients: "<id>:<ClientId>,..." of the Adds in those.
+//   WM5 keeps an item's ClientId until it has the answer.
 // - airsync-former: "<trusted>|<ids>", while the device starts again from SyncKey 0 and uploads
 //   its items. "<scope>/former" has the links from before, so an item that is only old on one
 //   side finds its record instead of making a second one; ids are the ones already found.
@@ -1350,7 +1359,7 @@ class CollectionSync {
                 if (const auto it = links.find(id); link.revision < 0 && it != links.end()) added.push_back(it->second);
             if (!sure) RollBack();
             for (const auto& link : added) links.emplace(link.recordId, link);
-            ClearLinks("/lost", lost);
+            ClearLost();
             // An item not found yet keeps the link from the first start: the device has that version.
             const bool tracked = sure && profile.DeviceValue(scope, "airsync-tracked") == "1";
             trusted = former.empty() ? tracked : trusted && tracked;
@@ -1416,7 +1425,11 @@ class CollectionSync {
         const auto* commands = request.Find(pageAirSync, as::Commands);
         bool adds = false;
         if (commands)
-            for (const auto& command : commands->children) adds |= command.tag == as::Add;
+            for (const auto& command : commands->children)
+                if (command.tag == as::Add) {
+                    adds = true;
+                    clientIds.insert(command.Text(pageAirSync, as::ClientId));
+                }
         // A request with no adds after the one that followed the last server Adds: the device's
         // first upload is over.
         if (!adds && current > std::max(unconfirmedKey, lostKey)) {
@@ -1428,7 +1441,7 @@ class CollectionSync {
             }
         }
         // The same for commands the device could still send again.
-        if (!commands && current > lostKey) ClearLinks("/lost", lost);
+        if (!commands && current > lostKey) ClearLost();
 
         WbxmlNode replies(pageAirSync, as::Responses);
         if (commands && !former.empty()) CountNames(*commands);
@@ -1521,6 +1534,33 @@ class CollectionSync {
         from.clear();
     }
 
+    void ClearLost() {
+        ClearLinks("/lost", lost);
+        lostClients.clear();
+    }
+    void ForgetLost(int64_t id) {
+        std::string error;
+        if (lost.erase(id)) Must(profile.RemovePimLink(scope + "/lost", uint32_t(id), error), error);
+        lostClients.erase(id);
+    }
+
+    static std::map<int64_t, std::string> ParseClients(const std::string& text) {
+        std::map<int64_t, std::string> out;
+        for (size_t from = 0; from < text.size();) {
+            const auto end = std::min(text.find(',', from), text.size());
+            const auto colon = text.find(':', from);
+            if (colon < end && Digits(text.substr(from, colon - from)))
+                out[std::stoll(text.substr(from, colon - from))] = text.substr(colon + 1, end - colon - 1);
+            from = end + 1;
+        }
+        return out;
+    }
+    static std::string FormatClients(const std::map<int64_t, std::string>& clients) {
+        std::string out;
+        for (const auto& [id, client] : clients) out += (out.empty() ? "" : ",") + std::to_string(id) + ":" + client;
+        return out;
+    }
+
     void LoadState() {
         links = ReadLinks("");
         before = ReadLinks("/before");
@@ -1530,6 +1570,8 @@ class CollectionSync {
         trusted = start.compare(0, 2, "1|") == 0;
         found = start.size() > 2 ? ParseIds(start.substr(2)) : std::set<int64_t>();
         commanded = ReadLinks("/commanded");
+        commandedClients = ParseClients(profile.DeviceValue(scope, "airsync-commanded-clients"));
+        lostClients = ParseClients(profile.DeviceValue(scope, "airsync-lost-clients"));
         resend = ParseIds(profile.DeviceValue(scope, "airsync-resend"));
         std::tie(unconfirmedKey, unconfirmed) = ParseKeyed(profile.DeviceValue(scope, "airsync-unconfirmed"));
         const auto key = profile.DeviceValue(scope, "airsync-lost");
@@ -1556,6 +1598,8 @@ class CollectionSync {
         };
         set("airsync-resend", FormatIds(resend));
         set("airsync-unconfirmed", FormatKeyed(unconfirmedKey, unconfirmed));
+        set("airsync-commanded-clients", FormatClients(commandedClients));
+        set("airsync-lost-clients", FormatClients(lostClients));
         set("airsync-lost", lostKey ? std::to_string(lostKey) : std::string());
         set("airsync-before", base.empty() ? std::string()
                                            : base + "|" + FormatIds(beforeResend) + "|" +
@@ -1572,6 +1616,7 @@ class CollectionSync {
         beforeUnconfirmed = unconfirmed;
         beforeUnconfirmedKey = unconfirmedKey;
         ClearLinks("/commanded", commanded);
+        commandedClients.clear();
     }
 
     // Puts the state back to before the last answer.
@@ -1580,8 +1625,11 @@ class CollectionSync {
         for (const auto& [id, link] : commanded) {
             SaveLink("/lost", link);
             lost[id] = link;
+            lostClients.erase(id);
         }
+        for (const auto& [id, client] : commandedClients) lostClients[id] = client;
         ClearLinks("/commanded", commanded);
+        commandedClients.clear();
         for (const auto& [id, link] : before) {
             if (link.revision < 0) {
                 Must(profile.RemovePimLink(scope, uint32_t(id), error), error);
@@ -1624,13 +1672,13 @@ class CollectionSync {
     }
 
     // A record one of the device's commands settled, with its link right after it.
-    void Commanded(int64_t id) {
+    void Commanded(int64_t id, const std::string& clientId = {}) {
         const auto link = links.find(id);
         const auto entry = link != links.end() ? link->second : PimLink{uint32_t(id), id, -1, {}};
         SaveLink("/commanded", entry);
         commanded[id] = entry;
-        std::string error;
-        if (lost.erase(id)) Must(profile.RemovePimLink(scope + "/lost", uint32_t(id), error), error);
+        if (Digits(clientId)) commandedClients[id] = clientId;
+        ForgetLost(id);
     }
 
     // Desktop overwrites: every linked record goes to the device again, once per connection.
@@ -1741,14 +1789,37 @@ class CollectionSync {
         return hash && hash == ItemHash(*had, zone);
     }
 
-    // The record an Add in a lost answer made.
-    std::optional<int64_t> LostAdd(const std::string& hash) {
+    // The record an Add in a lost answer made from this item.
+    std::optional<int64_t> LostAdd(const std::string& clientId, const std::string& hash) {
+        std::optional<int64_t> same;
         for (const auto& [id, link] : lost) {
-            if (links.count(id)) continue;
-            auto had = ViewRecord(link);
-            if (had && UnlinkedHash(*had, zone) == hash) return id;
+            const auto client = lostClients.find(id);
+            const bool own = client != lostClients.end() && client->second == clientId;
+            if (links.count(id) || (same && !own)) continue;
+            // Another item in this request is the one that made it.
+            if (!own && client != lostClients.end() && clientIds.count(client->second)) continue;
+            const auto had = ViewRecord(link);
+            if (had && UnlinkedHash(*had, zone) == hash) same = id;
+        }
+        return same;
+    }
+
+    // The same for an item that has changed on the device since. An older session put back can
+    // use the ClientId for something else, so the item has to look like the one it was.
+    std::optional<int64_t> EditedLostAdd(const std::string& clientId, const PimRecord& item) {
+        for (const auto& [id, client] : lostClients) {
+            const auto link = lost.find(id);
+            if (client != clientId || link == lost.end() || links.count(id)) continue;
+            const auto had = ViewRecord(link->second);
+            if (had && ((!Name(item).empty() && Name(*had) == Name(item)) || Alike(*had, item))) return id;
         }
         return std::nullopt;
+    }
+
+    // The device's own command for this record in a lost answer is what it last had.
+    PimLink Base(int64_t id) const {
+        const auto again = lost.find(id);
+        return again != lost.end() && again->second.revision >= 0 ? again->second : links.at(id);
     }
 
     void Found(int64_t id) {
@@ -1929,15 +2000,31 @@ class CollectionSync {
             const auto hash = UnlinkedHash(record, zone);
             if (!hash) return Reply(replies, as::Add, clientId, {}, "6");
             // Sent again after a lost answer: the record it made then, edited here since or not.
-            if (const auto id = LostAdd(*hash)) {
+            if (const auto id = LostAdd(clientId, *hash)) {
                 SetLink(lost.at(*id));
-                Commanded(*id);
+                Commanded(*id, clientId);
                 return Reply(replies, as::Add, clientId, ItemId(folder, *id), "1");
+            }
+            bool conflict = false;
+            if (const auto id = EditedLostAdd(clientId, record)) {
+                auto local = profile.FindPimRecord(*id);
+                const bool live = local && !local->deleted && !local->archived;
+                if (live && (action == PimAction::handheldOverwrites || local->revision == lost.at(*id).revision)) {
+                    ApplyWhole(*data, *local, zone, supported);
+                    Must(profile.SavePimRecord(*local, error), error);
+                    Remember(*local);
+                    Commanded(*id, clientId);
+                    ++counts.fromDevice;
+                    return Reply(replies, as::Add, clientId, ItemId(folder, *id), "1");
+                }
+                // Changed here too: each version becomes an item of its own.
+                conflict = live;
+                ForgetLost(*id);
             }
             // An item both sides already have is linked, not copied.
             if (const auto same = Same(*hash, false)) {
                 Remember(*same);
-                Commanded(same->id);
+                Commanded(same->id, clientId);
                 Found(same->id);
                 return Reply(replies, as::Add, clientId, ItemId(folder, same->id), "1");
             }
@@ -1953,8 +2040,8 @@ class CollectionSync {
                     return Reply(replies, as::Add, clientId, *reply, "1");
             Must(profile.SavePimRecord(record, error), error);
             Remember(record);
-            Commanded(record.id);
-            ++counts.fromDevice;
+            Commanded(record.id, clientId);
+            ++(conflict ? counts.conflicts : counts.fromDevice);
             return Reply(replies, as::Add, clientId, ItemId(folder, record.id), "1");
         }
         const auto id = RecordIdOf(folder, serverId);
@@ -1977,7 +2064,7 @@ class CollectionSync {
             const auto again = lost.find(id);
             const bool kept = again != lost.end() && again->second.revision < 0;
             if (live && !kept && (action == PimAction::handheldOverwrites ||
-                         (action == PimAction::synchronize && local->revision == link->second.revision))) {
+                         (action == PimAction::synchronize && local->revision == Base(id).revision))) {
                 Must(profile.DeletePimRecord(local->id, local->revision, error), error);
                 ++counts.deleted;
             }
@@ -1994,23 +2081,24 @@ class CollectionSync {
             Resend(id);
             return;
         }
-        RecoverPhones(*local, link->second);
+        const auto base = Base(id);
+        RecoverPhones(*local, base);
         PimRecord applied = *local;
         try {
             Learn(*data);
             if (action == PimAction::synchronize) {
                 // Sent again after a lost answer, or nothing new: the profile's edits since stay.
-                if (const auto again = lost.find(id); again != lost.end() && Repeats(*data, again->second)) {
-                    SetLink(again->second);
+                if (Repeats(*data, base)) {
+                    if (!lost.count(id)) return;
+                    SetLink(base);
                     return Commanded(id);
                 }
-                if (Repeats(*data, link->second)) return;
             }
             ApplyChange(*data, applied, zone, supported);
         } catch (const std::exception&) {
             return Reply(replies, as::Change, {}, serverId, "6");
         }
-        const bool localChanged = local->revision != link->second.revision;
+        const bool localChanged = local->revision != base.revision;
         if (action == PimAction::synchronize && localChanged && !local->deleted && !local->archived) {
             const auto mine = ItemHash(*local, zone);
             if (!mine || ItemHash(applied, zone) != mine) {
@@ -2022,7 +2110,7 @@ class CollectionSync {
                 Must(profile.SavePimRecord(copy, error), error);
                 ++counts.conflicts;
                 const auto view = ItemView(applied, zone);
-                SetLink({uint32_t(id), id, link->second.revision, view ? Base64(*view) : std::string()});
+                SetLink({uint32_t(id), id, base.revision, view ? Base64(*view) : std::string()});
             } else {
                 Remember(*local);
             }
@@ -2116,6 +2204,8 @@ class CollectionSync {
     SupportedFields supported;
     std::map<int64_t, PimLink> links, before, lost, former;  // by record
     std::set<int64_t> resend, unconfirmed, beforeResend, beforeUnconfirmed, found, beforeFound;
+    std::map<int64_t, std::string> commandedClients, lostClients;  // ClientIds of the device's Adds
+    std::set<std::string> clientIds;                               // in this request
     std::map<int64_t, PimLink> commanded;  // links as the device's commands in this answer left them
     std::string base;             // the key the last answer was sent for
     int64_t beforeUnconfirmedKey{0}, lostKey{0};
