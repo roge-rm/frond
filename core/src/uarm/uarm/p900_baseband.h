@@ -71,6 +71,12 @@ class P900Baseband {
     // Sessions from before the phone services register again when their phone was on.
     void restorePhone(uint64_t clocks) {
         if (phoneOn && offlineSim && phone.cardReady()) announceNetwork(true, clocks);
+        // The part of a request already received wasn't saved, only its signal and first argument.
+        if (frameBytes > 4) {
+            payload.assign(frameBytes - 4, 0);
+            for (unsigned i = 0; i < 2 && i < payload.size(); ++i) payload[i] = frame[4 + i];
+            if (payload.size() > 2) payload[2] = firstArgument;
+        }
         tellPhoneBook(clocks);
     }
     template <typename A> void archive(A& a, uint64_t clocks) {

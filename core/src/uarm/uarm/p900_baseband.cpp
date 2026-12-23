@@ -46,8 +46,6 @@ P900Baseband::Reply P900Baseband::request(uint8_t value, uint64_t clocks, Protoc
     const unsigned payloadBytes = frame[1] | (unsigned(frame[2]) << 8);
     if (frameBytes < headerBytes + payloadBytes) return {};
     frameBytes = 0;
-    // A session saved before the phone services can hold a part of a request without these bytes.
-    if (payload.size() < payloadBytes) payload.insert(payload.begin(), payloadBytes - payload.size(), 0);
     const uint8_t argument = firstArgument;
     firstArgument = 0;
 
