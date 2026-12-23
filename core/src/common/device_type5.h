@@ -142,6 +142,8 @@ enum DeviceType5 {
     deviceTypeEmate300 = 142,
     deviceTypeNewtonMp2000 = 143,
     deviceTypeNewtonMp2100 = 144,
+    deviceTypeClieNX60 = 156,
+    deviceTypeClieNX70V = 157,
     deviceTypeInvalid = -1
 };
 
@@ -212,6 +214,16 @@ inline constexpr bool deviceTypeIsLego5(int deviceType) {
 // Visors have no motor of their own; a vibrating Springboard card (InnoPak2V) drives the vibrate output.
 inline constexpr bool deviceTypeHasSpringboard5(int deviceType) {
     return deviceTypeIsLego5(deviceType) || deviceTypeIsVzVisor5(deviceType);
+}
+
+// The NX70V and NX60 share a board and ROM code. Only the NX70V has a camera.
+inline constexpr bool deviceTypeIsClieNx5(int deviceType) {
+    return deviceType == deviceTypeClieNX60 || deviceType == deviceTypeClieNX70V;
+}
+
+// The TG50's PXA250 board, which the NX models extend.
+inline constexpr bool deviceTypeIsClieTg5(int deviceType) {
+    return deviceType == deviceTypeTG50 || deviceTypeIsClieNx5(deviceType);
 }
 
 inline constexpr bool deviceTypeIsClieUx5(int deviceType) {

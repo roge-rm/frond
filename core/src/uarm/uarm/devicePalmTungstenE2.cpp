@@ -543,8 +543,8 @@ struct Device *deviceSetup(enum DeviceType5 type, struct SocPeriphs *sp,
         return dev;
     }
 
-    if (type == deviceTypeTG50) {
-        dev->tg50 = tg50BoardSetup(sp, kp,reschedule,getTime);
+    if (deviceTypeIsClieTg5(type)) {
+        dev->tg50 = tg50BoardSetup(sp, kp,reschedule,getTime,deviceTypeIsClieNx5(type));
         return dev;
     }
 
@@ -905,16 +905,23 @@ bool deviceHoldSwitchOn(Device *dev) {
 }
 
 void deviceSetSpitzLid(Device* dev, bool closed, bool swivelled) {
+    if (dev->tg50) { tg50BoardSetLid(dev->tg50, closed, swivelled); return; }
     pxaGpioSetState(dev->gpio, spitzHingeA, closed);
     pxaGpioSetState(dev->gpio, spitzHingeB, closed || swivelled);
 }
 
 bool deviceSpitzLidClosed(const Device* dev) {
+    if (dev->tg50) return tg50BoardLidClosed(dev->tg50);
     return pxaGpioInputLevel(dev->gpio, spitzHingeA);
 }
 
 bool deviceSpitzSwivelled(const Device* dev) {
+    if (dev->tg50) return tg50BoardScreenTurned(dev->tg50);
     return !deviceSpitzLidClosed(dev) && pxaGpioInputLevel(dev->gpio, spitzHingeB);
+}
+
+bool devicePanelUpsideDown(const Device* dev) {
+    return dev->tg50 && tg50BoardPanelReversed(dev->tg50) != tg50BoardScreenTurned(dev->tg50);
 }
 
 enum DeviceType5 deviceGetType(struct Device *dev) { return dev->type; }

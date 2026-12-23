@@ -174,8 +174,19 @@ void pacePatchInit(struct PacePatch* patch, uint32_t romBase, void* rom, size_t 
 }
 
 namespace {
-constexpr size_t tg50Database = 0x0d2f68;
-constexpr size_t tg50CodeStart = 0x0d2fe8, tg50CodeEnd = 0x10b0d8;
+// Where the PACE database sits in each ROM that has the TG50's PACE code, told apart by size.
+struct Tg50Layout {
+    size_t romSize, database, codeStart, codeEnd, initResource, refnumSite;
+};
+constexpr Tg50Layout tg50Layouts[] = {
+    {0xc70000, 0x0d2f68, 0x0d2fe8, 0x10b0d8, 0x10b12c, 0x0ec948},  // TG50
+    {0xb90000, 0x0d2518, 0x0d2598, 0x10a688, 0x10a6dc, 0x0ebef8},  // NX70V and NX60
+};
+const Tg50Layout* tg50Layout(size_t romSize) {
+    for (const auto& layout : tg50Layouts)
+        if (layout.romSize == romSize) return &layout;
+    return nullptr;
+}
 constexpr uint32_t tg50VirtualBase = 0x20000000;
 
 uint32_t readLe32(const uint8_t* data, size_t offset) {
@@ -205,8 +216,8 @@ constexpr uint32_t tg50SyscallFrame[] = {
     0xe59d0000,0xe1a0100c,0xeb0000a6,0xe59d0000,0xe590a044,0xe5904048,
     0xe2805004,0xe2806024,0xe0da70b2,0xeaffe925
 };
-bool tg50Words(const uint8_t* data, size_t offset, const uint32_t* words, size_t count) {
-    if (offset < tg50CodeStart || offset > tg50CodeEnd || count > (tg50CodeEnd - offset) / 4)
+bool tg50Words(const Tg50Layout& rom, const uint8_t* data, size_t offset, const uint32_t* words, size_t count) {
+    if (offset < rom.codeStart || offset > rom.codeEnd || count > (rom.codeEnd - offset) / 4)
         return false;
     for (size_t i = 0; i < count; ++i)
         if (readLe32(data, offset + 4 * i) != words[i]) return false;
@@ -217,7 +228,6 @@ bool tg50Words(const uint8_t* data, size_t offset, const uint32_t* words, size_t
 // 200ec798 with no stack arguments, so the library reads its refnum from whatever word sits
 // at the caller's A7. The hook replaces "mov r3, #0" with INSTR_TG50_LIBRARY_REFNUM, which
 // writes the table index (r1) below the 68k A7 and passes argBytes 2 in r3.
-constexpr size_t tg50RefnumSite = 0x0ec948;
 constexpr uint32_t tg50RefnumCode[] = {
     0xe1a01804,  // 200ec940 mov r1, r4, lsl #16
     0xe1a01821,  //          mov r1, r1, lsr #16
@@ -226,11 +236,10 @@ constexpr uint32_t tg50RefnumCode[] = {
     0xe1a00007,  //          mov r0, r7 (state)
     0xebffff8f   // 200ec954 bl 200ec798
 };
-constexpr size_t tg50RefnumStart = tg50RefnumSite - 8;
-constexpr size_t tg50RefnumEnd = tg50RefnumStart + sizeof(tg50RefnumCode);
+constexpr size_t tg50RefnumLead = 8;
 
-bool tg50RefnumHookable(const uint8_t* data) {
-    return tg50Words(data, tg50RefnumStart, tg50RefnumCode,
+bool tg50RefnumHookable(const Tg50Layout& rom, const uint8_t* data) {
+    return tg50Words(rom, data, rom.refnumSite - tg50RefnumLead, tg50RefnumCode,
                      sizeof(tg50RefnumCode) / sizeof(tg50RefnumCode[0]));
 }
 }
@@ -238,46 +247,47 @@ bool tg50RefnumHookable(const uint8_t* data) {
 bool pacePatchDiscoverTg50(PacePatch* patch, uint32_t romBase, const void* original, size_t size) {
     if (!patch) return false;
     *patch = {};
-    if (!original || size != 0xc70000 || uint64_t(romBase) + size > uint64_t(UINT32_MAX) + 1)
+    const auto* layout = tg50Layout(size);
+    if (!original || !layout || uint64_t(romBase) + size > uint64_t(UINT32_MAX) + 1)
         return false;
     const auto* data = static_cast<const uint8_t*>(original);
     // Native little-endian database and resource directory, before reading executable bytes.
     const uint8_t name[32] = {'P','A','C','E'};
-    if (memcmp(data + tg50Database, name, sizeof(name)) ||
-        readLe32(data, tg50Database + 0x20) != 0x00010003 ||
-        readLe32(data, tg50Database + 0x3c) != 0x6c696272 ||
-        readLe32(data, tg50Database + 0x40) != 0x6136386b ||
-        readLe32(data, tg50Database + 0x48) != 0 ||
-        (readLe32(data, tg50Database + 0x4c) & 0xffff) != 3) return false;
+    if (memcmp(data + layout->database, name, sizeof(name)) ||
+        readLe32(data, layout->database + 0x20) != 0x00010003 ||
+        readLe32(data, layout->database + 0x3c) != 0x6c696272 ||
+        readLe32(data, layout->database + 0x40) != 0x6136386b ||
+        readLe32(data, layout->database + 0x48) != 0 ||
+        (readLe32(data, layout->database + 0x4c) & 0xffff) != 3) return false;
     const uint32_t types[] = {0x616d6463,0x616d6464,0x616d6469};
-    const uint32_t pointers[] = {tg50VirtualBase + tg50CodeStart, tg50VirtualBase + tg50CodeEnd,
-                                 tg50VirtualBase + 0x10b12c};
+    const uint32_t pointers[] = {tg50VirtualBase + uint32_t(layout->codeStart), tg50VirtualBase + uint32_t(layout->codeEnd),
+                                 tg50VirtualBase + uint32_t(layout->initResource)};
     for (size_t i = 0; i < 3; ++i) {
-        const size_t entry = tg50Database + 0x50 + i * 12;
+        const size_t entry = layout->database + 0x50 + i * 12;
         if (readLe32(data, entry) != types[i] || readLe32(data, entry + 4) != 0 ||
             readLe32(data, entry + 8) != pointers[i]) return false;
     }
     size_t entry = SIZE_MAX;
-    for (size_t offset = tg50CodeStart; offset <= tg50CodeEnd - sizeof(paceStartPattern); offset += 4) {
+    for (size_t offset = layout->codeStart; offset <= layout->codeEnd - sizeof(paceStartPattern); offset += 4) {
         if (memcmp(data + offset, paceStartPattern, sizeof(paceStartPattern))) continue;
         if (entry != SIZE_MAX) return false;
         entry = offset;
     }
-    if (entry == SIZE_MAX || entry > tg50CodeEnd - 0x63d0) return false;
+    if (entry == SIZE_MAX || entry > layout->codeEnd - 0x63d0) return false;
     PacePatch candidate{};
     candidate.enterPace = romBase + entry;
     candidate.resumePace = candidate.enterPace + 4;
     candidate.returnFromCallout = candidate.enterPace + 8;
     for (const auto& callout : tg50Callouts) {
-        if (!tg50Words(data, entry + callout.site, &callout.branch, 1) ||
-            !tg50Words(data, entry + callout.target, callout.prologue, 4)) return false;
+        if (!tg50Words(*layout, data, entry + callout.site, &callout.branch, 1) ||
+            !tg50Words(*layout, data, entry + callout.target, callout.prologue, 4)) return false;
         const uint32_t instruction = readLe32(data, entry + callout.site);
         int32_t displacement = int32_t((instruction & 0xffffff) << 8) >> 6;
         const int64_t target = int64_t(entry + callout.site) + 8 + displacement;
         if (target != int64_t(entry + callout.target)) return false;
         candidate.*(callout.field) = romBase + uint32_t(target);
     }
-    if (!tg50Words(data, entry + 0x5b4c, tg50SyscallFrame,
+    if (!tg50Words(*layout, data, entry + 0x5b4c, tg50SyscallFrame,
                    sizeof(tg50SyscallFrame) / sizeof(tg50SyscallFrame[0]))) return false;
     *patch = candidate;
     return true;
@@ -286,8 +296,8 @@ bool pacePatchDiscoverTg50(PacePatch* patch, uint32_t romBase, const void* origi
 namespace {
 // The shadow from offset to the end of the PACE code equals NOR, apart from dispatch sites
 // that may already be hooked.
-bool tg50PaceShadowMatches(const uint8_t* code, const uint8_t* data, size_t offset) {
-    for (; offset < tg50CodeEnd; offset += 4) {
+bool tg50PaceShadowMatches(const Tg50Layout& rom, const uint8_t* code, const uint8_t* data, size_t offset) {
+    for (; offset < rom.codeEnd; offset += 4) {
         const uint32_t word = readLe32(code, offset), original = readLe32(data, offset);
         if (word != original && !(original == paceDispatchInstr && word == INSTR_PACE_DISPATCH))
             return false;
@@ -304,6 +314,7 @@ bool pacePatchInitTg50(PacePatch* patch, uint32_t romBase, const void* original,
     PacePatch candidate{};
     if (!shadow || shadow == original ||
         !pacePatchDiscoverTg50(&candidate, romBase, original, size)) return false;
+    const auto* layout = tg50Layout(size);
     const size_t entry = candidate.enterPace - romBase;
     const auto* data = static_cast<const uint8_t*>(original);
     auto* code = static_cast<uint8_t*>(shadow);
@@ -313,25 +324,25 @@ bool pacePatchInitTg50(PacePatch* patch, uint32_t romBase, const void* original,
                          readLe32(code, entry + 8) == replacement[2];
     const size_t prefix = patched ? 12 : 0;
     // The refnum hook word may already be in the shadow; everything else must be original.
-    const bool hookable = tg50RefnumHookable(data) && tg50RefnumEnd <= entry;
-    const bool hooked = hookable && readLe32(code, tg50RefnumSite) == INSTR_TG50_LIBRARY_REFNUM;
+    const bool hookable = tg50RefnumHookable(*layout, data) && layout->refnumSite - tg50RefnumLead + sizeof(tg50RefnumCode) <= entry;
+    const bool hooked = hookable && readLe32(code, layout->refnumSite) == INSTR_TG50_LIBRARY_REFNUM;
     const size_t skip = hooked ? 4 : 0;
-    if (memcmp(code + tg50Database, data + tg50Database, tg50CodeStart - tg50Database) ||
+    if (memcmp(code + layout->database, data + layout->database, layout->codeStart - layout->database) ||
         (hookable
-             ? memcmp(code + tg50CodeStart, data + tg50CodeStart, tg50RefnumSite - tg50CodeStart) ||
-                   memcmp(code + tg50RefnumSite + skip, data + tg50RefnumSite + skip,
-                          entry - tg50RefnumSite - skip)
-             : memcmp(code + tg50CodeStart, data + tg50CodeStart, entry - tg50CodeStart)) ||
-        !tg50PaceShadowMatches(code, data, entry + prefix))
+             ? memcmp(code + layout->codeStart, data + layout->codeStart, layout->refnumSite - layout->codeStart) ||
+                   memcmp(code + layout->refnumSite + skip, data + layout->refnumSite + skip,
+                          entry - layout->refnumSite - skip)
+             : memcmp(code + layout->codeStart, data + layout->codeStart, entry - layout->codeStart)) ||
+        !tg50PaceShadowMatches(*layout, code, data, entry + prefix))
         return false;
     memcpy(code + entry, replacement, sizeof(replacement));
-    if (paceCountDispatch(data, entry, tg50CodeEnd) == paceDispatchSites) {
-        paceHookDispatch(code, entry, tg50CodeEnd, paceDispatchInstr, INSTR_PACE_DISPATCH);
+    if (paceCountDispatch(data, entry, layout->codeEnd) == paceDispatchSites) {
+        paceHookDispatch(code, entry, layout->codeEnd, paceDispatchInstr, INSTR_PACE_DISPATCH);
         candidate.romDispatchHooked = true;
     }
     if (hookable) {
         const uint32_t hook = INSTR_TG50_LIBRARY_REFNUM;
-        memcpy(code + tg50RefnumSite, &hook, sizeof(hook));
+        memcpy(code + layout->refnumSite, &hook, sizeof(hook));
     }
     *patch = candidate;
     return true;
@@ -400,7 +411,7 @@ bool pacePatchOriginalTg50EntryForDiagnostic(PacePatch* patch, uint32_t romBase,
     auto* code = static_cast<uint8_t*>(shadow);
     if (memcmp(code + offset, replacement, sizeof(replacement))) return false;
     memcpy(code + offset, static_cast<const uint8_t*>(original) + offset, sizeof(replacement));
-    paceHookDispatch(code, offset, tg50CodeEnd, INSTR_PACE_DISPATCH, paceDispatchInstr);
+    paceHookDispatch(code, offset, tg50Layout(size)->codeEnd, INSTR_PACE_DISPATCH, paceDispatchInstr);
     patch->romDispatchHooked = false;
     diagnosticOriginalShadow = shadow;
     return true;

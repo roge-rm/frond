@@ -2837,7 +2837,7 @@ class DesktopControl {
             DisplayChange change;
             std::string error;
             const auto device = ctx.soc->GetDeviceType();
-            const bool jogControls = device == deviceTypeTG50 || deviceTypeIsPsionEpoc5(device);
+            const bool jogControls = deviceTypeIsClieTg5(device) || deviceTypeIsPsionEpoc5(device);
             const bool keyboard = deviceKeyboardChoice5(device);
             if (!parseDisplayChange(path, keyboard, jogControls, change, error))
                 return {false, "argument", error};

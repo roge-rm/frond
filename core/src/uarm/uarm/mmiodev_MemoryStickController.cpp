@@ -53,6 +53,7 @@ struct MemoryStickController : LegacyMsRegisters {
     std::vector<uint8_t> savedImage;
     uint32_t imageCrc{};
     FILE* trace{};
+    bool idleCamera{};  // the NX models have a camera port
     uint32_t traceLines{},lastStatus{~0u};
     bool swapLoad{};  // the next load keeps the stick attached now, ejected
     // After such a load the detect line stays as saved until msCtrlrSwapEject, so the eject is an
@@ -290,6 +291,15 @@ static bool msCtrlrPrvMemAccessF(void* userData, uint32_t pa, uint_fast8_t size,
 				val = msc->reg_2f0;
 			break;
 
+		case 0x58:
+		case 0x190:
+		case 0x1c0:
+		case 0x1c8:
+		case 0x1d0:
+		case 0x1d8:	//camera port on the NX models, reads as idle
+			ret = msc->idleCamera;
+			break;
+
 		default:
 			TG50_TRACE( "unknown reg 0x%08lx\n", (unsigned long)pa);
 			ret = false;
@@ -314,6 +324,7 @@ static uint_fast8_t msDmaValid(void* context){
     const auto left=((m->state.length+7)&~7u)-std::min(m->state.offset,((m->state.length+7)&~7u));
     return std::min(m->state.credit,left);
 }
+void msCtrlrSetIdleCamera(MemoryStickController* m) { m->idleCamera = true; }
 struct MemoryStickController* msCtrlrInit(ArmMem *physMem,uint32_t baseAddr,PxaGpio* gpio,PxaDma* dma,Reschedule reschedule) {
     auto* m=new MemoryStickController{};m->gpio=gpio;m->dma=dma;m->reschedule=reschedule;
     if(const char* path=std::getenv("FROND_MS_TRACE"))m->trace=std::fopen(path,"w");

@@ -91,6 +91,20 @@ constexpr int treoKeyCount = 36;
 // reads sense bit (c == 0 ? 1 : c == 1 ? 0 : c). Column 0 holds the modifiers and Tab.
 constexpr KeyId tg50Key(int drive, int column) { return KeyId(keyIdKeyboard + (drive - 2) * 7 + column); }
 
+// The CLIE NX70V keyboard shares the TG50's matrix. Its keys are numbered in art order from the top
+// left (nx70vKey in DeviceControls.h); this gives the key at a TG50 matrix position.
+constexpr KeyId nxMatrixKey(int drive, int column) {
+    constexpr uint8_t keys[6][7] = {
+        {41, 0, 1, 2, 3, 4, 15},        // Caps lock, Q W E R T, H
+        {19, 5, 6, 7, 8, 9, 16},        // Tab, Y U I O P, J
+        {36, 10, 11, 12, 13, 14, 17},   // Shift, A S D F G, K
+        {28, 20, 21, 22, 23, 24, 18},   // Ctrl, Z X C V B, L
+        {29, 25, 26, 33, 32, 34, 39},   // Fn, N M ; . page up, page down
+        {30, 37, 31, 38, 40, 35, 27},   // Alt, space, comma, left, right, Enter, Backspace
+    };
+    return KeyId(keyIdKeyboard + keys[drive - 2][column]);
+}
+
 // AtlantiC keyboard matrix in the order the stock ROM strobes it.
 constexpr int tungstenWKeyCount = 48;
 constexpr KeyId tungstenWKey(int position) { return KeyId(keyIdTungstenWKeyboard + position); }

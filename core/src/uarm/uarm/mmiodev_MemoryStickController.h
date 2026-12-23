@@ -40,6 +40,8 @@ struct MemoryStickController* msCtrlrInit(struct ArmMem *physMem, uint32_t baseA
 MemoryStickController* msCtrlrInitHhe(HheSoc& soc);
 MemoryStickController* msCtrlrInitForSlot(MemoryStickSlot& slot);
 
+// Makes the camera port registers read 0 and take writes, as with no camera running.
+void msCtrlrSetIdleCamera(MemoryStickController *);
 void msCtrlrReset(MemoryStickController *);
 void msCtrlrDiscardSaveImage(MemoryStickController *);
 // Destroy only after the owning SoC can no longer dispatch its bus callbacks.

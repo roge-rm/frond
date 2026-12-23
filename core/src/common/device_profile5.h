@@ -185,6 +185,23 @@ constexpr DeviceProfile5 zodiacProfile5(DeviceType5 type, const char* name, cons
             {true, "", 480, 320, 0, 200, "", "app1|app2|app3|app4|home|power", -1, -1, -1, -1, false, true}};
 }
 
+inline constexpr size_t clieNxNorBytes5 = 0xb90000;  // the small card and the NX70V's 0xb70000 byte big card
+
+constexpr DeviceProfile5 clieNxProfile5(DeviceType5 type, const char* name, const char* label, DeviceArt art) {
+    return {type, name, label, DeviceGroup5::sonyClie, 200211, DeviceCohort5::tg50Nor, DeviceSupport5::staged,
+            DeviceDetect5::cardHeader, 0x736f6e79 /* sony */, 0x63726462 /* crdb */,
+            DeviceBoard5::pxa250SonyTG50, art,
+            {.network = false, .keyboard = true, .serial = false, .usb = false, .fastAudio = false,
+             .infrared = false, .bluetooth = false, .sound = true},
+            clieNxNorBytes5, 0, 16u << 20, 16u << 20, DisplayMode::mode_320x480, 1u << 6, false,
+            DeviceNorLayout5::smallAndBigCards, 0, 0x20000, false, 0, 0,
+            {.available = false, .width = 320, .height = 480, .stripHeight = 330,
+             .appNames = "Date Book|Address|To Do|Memo Pad", .buttons = "up|down|app1|app2|app3|app4|power",
+             .storageSlot = DeviceStorageSlot5::memoryStick, .holdPresent = true, .holdSupported = true,
+             .sideTabWidth = 38, .memoryStick = true},
+            4 | 8 | 16 | 32 | 64 | 128, 0, 200000000};
+}
+
 // Inventory of native models and reserved names, not a list of verified Palm devices.
 inline constexpr size_t treo650IplBytes5 = 2048;
 inline constexpr size_t treo650DiskOnChipBytes5 = 528u * 131072;
@@ -480,6 +497,9 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
       "up|down|app1|app2|app3|app4|home|power", -1, -1, -1, -1, false, false, false, "", "tg50-clie",
       DeviceStorageSlot5::memoryStick, 1073741887, true, true, 38, true, true},
      4 | 8 | 16 | 32 | 64 | 128, 1886, 200000000},
+    // The same ROM code and card IDs. A flat ROM is taken as an NX70V unless the NX60 is picked.
+    clieNxProfile5(deviceTypeClieNX70V, "sony-clie-nx70v", "Sony CLIÉ NX70V", DeviceArt::nx70v),
+    clieNxProfile5(deviceTypeClieNX60, "sony-clie-nx60", "Sony CLIÉ NX60", DeviceArt::nx60),
     {deviceTypePilotProfessional, "pilot-professional", "PalmPilot Professional", DeviceGroup5::palmClassic, 199703,
      DeviceCohort5::ez68k, DeviceSupport5::experimentalDesktop,
      DeviceDetect5::none, 0, 0, DeviceBoard5::ez328, DeviceArt::pilotProfessional,
@@ -1472,7 +1492,7 @@ inline bool deviceTypeIsPsionEpoc5(int32_t deviceType) {
 
 // A drawn keyboard, keypad or slider that can be closed in the display settings.
 inline bool deviceKeyboardChoice5(int32_t deviceType) {
-    return deviceTypeIsTungstenSlider5(deviceType) || deviceType == deviceTypeTG50 || deviceTypeIsClieUx5(deviceType) ||
+    return deviceTypeIsTungstenSlider5(deviceType) || deviceTypeIsClieTg5(deviceType) || deviceTypeIsClieUx5(deviceType) ||
            deviceType == deviceTypeTreo650 || deviceType == deviceTypeH4350 || deviceType == deviceTypeNokiaN810 ||
            deviceType == deviceTypeNokiaN900 ||
            deviceType == deviceTypeHp360lx || deviceTypeIsJornada5(deviceType) || deviceType == deviceTypeMicrosoftDeviceEmulator ||
@@ -1502,7 +1522,8 @@ inline bool palmZ22NandImage5(size_t size, Reader read) {
 
 // A shared ROM can identify the family. Sessions still check the exact device type.
 inline bool deviceProfileTakesArmRom5(int32_t device, int32_t detected) {
-    return detected >= 0 && (device == detected || (deviceTypeIsZodiac5(device) && deviceTypeIsZodiac5(detected)));
+    return detected >= 0 && (device == detected || (deviceTypeIsZodiac5(device) && deviceTypeIsZodiac5(detected)) ||
+                             (deviceTypeIsClieNx5(device) && deviceTypeIsClieNx5(detected)));
 }
 
 // Built devices only; reserved names have no internal type.
@@ -1571,7 +1592,7 @@ inline bool deviceProfileHasHotSyncButton5(int32_t deviceType) {
 
 // Boards with a button wired to keyIdVoice.
 inline bool deviceProfileHasVoiceKey5(int32_t deviceType) {
-    return deviceType == deviceTypeZire72 || deviceType == deviceTypeTG50 || deviceTypeIsTungstenSlider5(deviceType) ||
+    return deviceType == deviceTypeZire72 || deviceTypeIsClieTg5(deviceType) || deviceTypeIsTungstenSlider5(deviceType) ||
            deviceType == deviceTypeRx1950 || deviceType == deviceTypeH4350 || deviceType == deviceTypeIpaq210 ||
            deviceType == deviceTypeAximX51v || deviceTypeIsClieUx5(deviceType) || deviceType == deviceTypeClieTH55;
 }
@@ -2567,6 +2588,18 @@ inline uint64_t deviceProfilePendingHardware5(const DeviceProfile5& p) {
     if (p.deviceType == deviceTypeClieUX50 || p.deviceType == deviceTypeClieTH55 ||
         p.deviceType == deviceTypeClieVZ90)
         pending |= uint64_t(DeviceHardware5::network);
+    if (deviceTypeIsClieNx5(p.deviceType))
+        pending |= uint64_t(DeviceHardware5::display) | uint64_t(DeviceHardware5::touch) |
+                   uint64_t(DeviceHardware5::backlight) | uint64_t(DeviceHardware5::buttons) |
+                   uint64_t(DeviceHardware5::builtInKeyboard) | uint64_t(DeviceHardware5::jogDial) |
+                   uint64_t(DeviceHardware5::lid) | uint64_t(DeviceHardware5::memoryStick) |
+                   uint64_t(DeviceHardware5::compactFlash) | uint64_t(DeviceHardware5::speaker) |
+                   uint64_t(DeviceHardware5::headphones) | uint64_t(DeviceHardware5::microphone) |
+                   uint64_t(DeviceHardware5::battery) | uint64_t(DeviceHardware5::indicators) |
+                   uint64_t(DeviceHardware5::serial) | uint64_t(DeviceHardware5::usb) |
+                   uint64_t(DeviceHardware5::infrared) | uint64_t(DeviceHardware5::atrac) |
+                   uint64_t(DeviceHardware5::wiredRemote);
+    if (p.deviceType == deviceTypeClieNX70V) pending |= uint64_t(DeviceHardware5::camera);
     if (deviceTypeIsClieUx5(p.deviceType) || p.deviceType == deviceTypeClieTH55)
         pending |= uint64_t(DeviceHardware5::serial) |
                    uint64_t(DeviceHardware5::usb) | uint64_t(DeviceHardware5::infrared) |

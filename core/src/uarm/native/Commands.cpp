@@ -802,7 +802,7 @@ namespace {
                 throw std::runtime_error("could not read OS version");
             version[sizeof(version) - 1] = '\0';
             // The read-only checkpoint reclaims the version string on TG50.
-            if (ctx->soc->GetDeviceType() != deviceTypeTG50 &&
+            if (!deviceTypeIsClieTg5(ctx->soc->GetDeviceType()) &&
                 syscall68k_MemPtrFree(sd, SC_EXECUTE_PURE, ptr) != 0)
                 throw std::runtime_error("could not free OS version string");
             guest.Finish();
@@ -822,8 +822,8 @@ namespace {
         }
 
         auto ctx = reinterpret_cast<commands::Context*>(context);
-        if (ctx->soc->GetDeviceType() == deviceTypeTG50) {
-            cout << "set-auto-off is not supported on TG50" << endl;
+        if (deviceTypeIsClieTg5(ctx->soc->GetDeviceType())) {
+            cout << "set-auto-off is not supported on this device" << endl;
             return;
         }
         SyscallDispatch* sd = ctx->soc->GetSyscallDispatch();

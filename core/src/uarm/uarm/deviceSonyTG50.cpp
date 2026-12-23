@@ -32,8 +32,37 @@ constexpr uint32_t tg50MsBase = 0x14000000;
 constexpr uint32_t tg50MsSize = 0x400;
 constexpr uint32_t tg50SramBase = 0xac000000;
 constexpr uint32_t tg50SramSize = 1024;
+constexpr uint32_t nxCfBase = 0x10000000;
+constexpr uint32_t nxCfSize = 0x48;
+
+// NX uc port A inputs. Lid closed and screen turned read low, the Hold switch reads high when on.
+constexpr unsigned nxHoldPin = 4, nxTurnedPin = 10, nxLidPin = 11, nxPanelReversePin = 12;
+// GPIO5 is the NX's CF controller interrupt, idle high.
+constexpr unsigned nxCfIrqPin = 5;
+
+// The NX's CF slot controller on CS4, byte registers four bytes apart, with no card in the slot.
+struct NxCfController {
+    enum : uint32_t { status = 0x10, cause = 0x14, clear = 0x38, noCard = 0xc0 };
+    std::array<uint8_t, nxCfSize / 4> regs{};
+
+    static bool Access(void *context, uint32_t pa, uint_fast8_t size, bool write, void *buf) {
+        auto &cf = *static_cast<NxCfController *>(context);
+        const uint32_t offset = pa - nxCfBase;
+        if (offset >= nxCfSize || (offset & 3)) return false;
+        if (write) {
+            if (offset != status && offset != cause && offset != clear)
+                cf.regs[offset / 4] = *static_cast<uint8_t *>(buf);
+            return true;
+        }
+        memset(buf, 0, size);
+        *static_cast<uint8_t *>(buf) = offset == status ? uint8_t(noCard) : cf.regs[offset / 4];
+        return true;
+    }
+};
 
 struct Tg50Board {
+    bool nx{};
+    NxCfController cf{};
     CsrBcspRadio* radio{};
     Tg50Audio audio{};
     // ARM Pa1Lib reads status again inside its FIFO refill loop.
@@ -61,6 +90,7 @@ struct Tg50Board {
 };
 
 static void tg50ConfigurationOutput(Tg50Board *b) {
+    if (b->nx) return;
     const auto output = b->configuration.DataOut();
     // The undriven board input keeps its existing low idle level.
     pxaGpioSetState(b->gpio, 5, output.driven && output.high);
@@ -131,7 +161,7 @@ template <typename H> static void tg50AudioFields(H &h, Tg50Audio::State &s) {
     for (auto &frame : s.dac) h.Do32(frame);
 }
 
-static std::array<uint32_t, 64> tg50KeyMap() {
+static std::array<uint32_t, 64> tg50KeyMap(bool nx) {
     std::array<uint32_t, 64> keys{};
     const KeyId hard[16] = {
         keyIdPower, keyIdHard1, keyIdHard2, keyInvalid,
@@ -140,15 +170,23 @@ static std::array<uint32_t, 64> tg50KeyMap() {
         keyInvalid, keyIdJogPress, keyIdGraffiti, keyInvalid,
     };
     for (unsigned i = 0; i < 16; ++i) keys[i] = hard[i];
+    if (nx) {
+        keys[3] = keyIdVoice;
+        keys[7] = keyIdCapture;
+        keys[10] = keys[14] = keyInvalid;
+    }
     // The UI's first column contains modifiers, the UC's first sense bit contains letters.
     for (unsigned row = 2; row < 8; ++row)
-        for (unsigned sense = 0; sense < 7; ++sense)
-            keys[row * 8 + sense] = tg50Key(row, sense == 0 ? 1 : sense == 1 ? 0 : sense);
+        for (unsigned sense = 0; sense < 7; ++sense) {
+            const int column = sense == 0 ? 1 : sense == 1 ? 0 : sense;
+            keys[row * 8 + sense] = nx ? nxMatrixKey(row, column) : tg50Key(row, column);
+        }
     return keys;
 }
 
-Tg50Board *tg50BoardSetup(SocPeriphs *sp, Keypad *kp,Reschedule reschedule,GetEmuTime time) {
+Tg50Board *tg50BoardSetup(SocPeriphs *sp, Keypad *kp,Reschedule reschedule,GetEmuTime time,bool nx) {
     auto *board = new Tg50Board{};
+    board->nx = nx;
     board->emulationTime = time;
     board->mem = sp->mem;
     board->gpio = sp->gpio;
@@ -163,8 +201,15 @@ Tg50Board *tg50BoardSetup(SocPeriphs *sp, Keypad *kp,Reschedule reschedule,GetEm
     pxaPwmSetObserver(board->pwm, board, tg50AudioRegisters);
     pxaPwrClkSetClockObserver(board->pwrClk, board, tg50AudioRegisters);
     board->pmic = an32502aInit(board->i2c);
-    const auto keys = tg50KeyMap();
+    const auto keys = tg50KeyMap(nx);
     board->uc = tg50ucInit(board->mem, board->gpio, 14, keys.data(), 13);
+    if (nx) {
+        tg50ucGpioSetInState(board->uc, 0, nxHoldPin, false);
+        tg50ucGpioSetInState(board->uc, 0, 1, true);
+        tg50BoardSetLid(board, false, false);
+        if (!memRegionAdd(board->mem, nxCfBase, nxCfSize, NxCfController::Access, &board->cf))
+            ERR("cannot map the NX CF controller");
+    }
     tg50ucSetSoundAccess(board->uc, tg50SoundAccess, board);
     board->enhancedAudio.onInterrupt = [board](bool asserted, bool restoring) {
         // The MA-2 drives UC A8 low. The UC forwards port A and B interrupts to GPIO13.
@@ -173,13 +218,14 @@ Tg50Board *tg50BoardSetup(SocPeriphs *sp, Keypad *kp,Reschedule reschedule,GetEm
     };
     tg50ucRestoreSoundIrq(board->uc, true);
     board->ms = msCtrlrInit(board->mem, tg50MsBase,board->gpio,sp->dma,reschedule);
+    if (nx) msCtrlrSetIdleCamera(board->ms);
     // MemoryBuffer owns whole pages, only the physical 1 KiB is mapped and saved.
     if (!memoryBufferAllocate(&board->sramBuffer, MEMORY_BUFFER_GRANULARITY))
         ERR("cannot allocate TG50 SRAM");
     board->sram = ramInit(board->mem, sp->soc, tg50SramBase, tg50SramSize,
                          &board->sramBuffer, false);
     ramSetNoFramebuffer(board->sram);
-    pxaGpioSetPeripheralObserver(board->gpio, tg50ConfigurationPins, board);
+    if (!nx) pxaGpioSetPeripheralObserver(board->gpio, tg50ConfigurationPins, board);
     tg50BoardReset(board, true);
     sp->nand = nullptr;
     sp->btUart = sp->uarts[3];
@@ -206,6 +252,10 @@ void tg50BoardReset(Tg50Board *board, bool clearSram) {
     pxaGpioSetState(board->gpio, 21, true);
     pxaGpioSetState(board->gpio, 22, true);
     for (unsigned pin : {0u, 1u, 3u, 7u, 10u, 13u}) pxaGpioSetState(board->gpio, pin, true);
+    if (board->nx) {
+        board->cf = {};
+        pxaGpioSetState(board->gpio, nxCfIrqPin, true);
+    }
     msCtrlrRefresh(board->ms);
     if (clearSram) {
         memset(board->sramBuffer.buffer, 0, tg50SramSize);
@@ -215,12 +265,21 @@ void tg50BoardReset(Tg50Board *board, bool clearSram) {
 
 void tg50BoardTouch(Tg50Board *board, int x, int y) {
     const bool down = x >= 0 && y >= 0;
-    ad7873PenInput(board->touch, down ? 3200 - 10 * x : -1, down ? 3200 - 10 * y : -1);
+    // The digitiser turns round with the NX's screen.
+    if (down && tg50BoardScreenTurned(board)) { x = 319 - x; y = 479 - y; }
+    // Keeps all 480 lines of the NX's taller digitiser in the converter's range.
+    const int rawY = board->nx ? 3800 - 7 * y : 3200 - 10 * y;
+    ad7873PenInput(board->touch, down ? 3200 - 10 * x : -1, down ? rawY : -1);
     ad7873Periodic(board->touch);
 }
 void tg50BoardKey(Tg50Board *board, uint32_t key, bool down) {
     if (key == keyIdHold) {
-        tg50ucGpioSetInState(board->uc, 0, 4, !down);
+        tg50ucGpioSetInState(board->uc, 0, nxHoldPin, board->nx ? down : !down);
+        return;
+    }
+    if (board->nx && (key == keyIdRedwoodSwivel || key == keyIdLid)) {
+        const bool closed = tg50BoardLidClosed(board), turned = tg50BoardScreenTurned(board);
+        if (down) tg50BoardSetLid(board, closed != (key == keyIdLid), turned != (key == keyIdRedwoodSwivel));
         return;
     }
     if (key == keyIdJogUp || key == keyIdJogDown) {
@@ -239,7 +298,22 @@ void tg50BoardKey(Tg50Board *board, uint32_t key, bool down) {
     tg50ucSetKeyPressed(board->uc, key, down);
 }
 bool tg50BoardHoldSwitchOn(const Tg50Board *board) {
-    return !tg50ucGpioInState(board->uc, 0, 4);
+    return tg50ucGpioInState(board->uc, 0, nxHoldPin) == board->nx;
+}
+void tg50BoardSetLid(Tg50Board *board, bool closed, bool turned) {
+    if (!board->nx) return;
+    tg50ucGpioSetInState(board->uc, 0, nxLidPin, !closed);
+    tg50ucGpioSetInState(board->uc, 0, nxTurnedPin, !turned);
+}
+bool tg50BoardLidClosed(const Tg50Board *board) {
+    return board->nx && !tg50ucGpioInState(board->uc, 0, nxLidPin);
+}
+bool tg50BoardScreenTurned(const Tg50Board *board) {
+    return board->nx && !tg50ucGpioInState(board->uc, 0, nxTurnedPin);
+}
+bool tg50BoardPanelReversed(const Tg50Board *board) {
+    return board->nx && tg50ucGpioIsOutput(board->uc, 0, nxPanelReversePin) &&
+           tg50ucGpioState(board->uc, 0, nxPanelReversePin);
 }
 bool tg50BoardPanelEnabled(const Tg50Board *board) {
     return tg50ucGpioState(board->uc, 1, 9);
@@ -264,6 +338,7 @@ template <typename T> void tg50BoardSave(Tg50Board *board, T &savestate) {
     SaveChunkHelper h(*chunk);
     h.Do32(tg50PhysicalRamSize).Do32(tg50RamBackingSize).Do32(tg50SramSize)
         .DoBuffer(board->sramBuffer.buffer, tg50SramSize);
+    if (board->nx) h.DoBuffer(board->cf.regs.data(), board->cf.regs.size());
     tg50ucSave(board->uc, savestate);
     ad7873Save(board->touch, savestate);
     ak4534Save(board->codec, savestate);
@@ -294,8 +369,10 @@ template <typename T> bool tg50BoardLoad(Tg50Board *board, T &loader, bool prese
     if (!chunk) return false;
     uint32_t physical{}, backing{}, sramSize{};
     std::array<uint8_t, tg50SramSize> sram{};
+    NxCfController cf;
     LoadChunkHelper h(*chunk);
     h.Do32(physical).Do32(backing).Do32(sramSize).DoBuffer(sram.data(), sram.size());
+    if (board->nx) h.DoBuffer(cf.regs.data(), cf.regs.size());
     if (chunk->HasError() || physical != tg50PhysicalRamSize ||
         backing != tg50RamBackingSize || sramSize != tg50SramSize) {
         loader.NotifyError();
@@ -310,9 +387,9 @@ template <typename T> bool tg50BoardLoad(Tg50Board *board, T &loader, bool prese
         auto candidate = configuration.Save();
         LoadChunkHelper configurationHelper(*configurationChunk);
         tg50ConfigurationFields(configurationHelper, candidate);
-        if (!configurationChunk->IsAtEnd() || !configuration.Load(candidate) ||
+        if (!configurationChunk->IsAtEnd() || !configuration.Load(candidate) || (!board->nx && (
             bool(candidate.selected) != (pxaGpioGetState(board->gpio, 4) == PxaGpioStateHigh) ||
-            bool(candidate.clock) != (pxaGpioGetState(board->gpio, 12) == PxaGpioStateHigh)) {
+            bool(candidate.clock) != (pxaGpioGetState(board->gpio, 12) == PxaGpioStateHigh)))) {
             loader.NotifyError(); return false;
         }
     }
@@ -376,7 +453,8 @@ template <typename T> bool tg50BoardLoad(Tg50Board *board, T &loader, bool prese
     if (!preserveInput) board->jogHeld[0] = board->jogHeld[1] = false;
     if (board->restoringReset) board->configuration.ResetPins();
     else board->configuration = configuration;
-    if (!board->restoringReset && !hasConfiguration) tg50ConfigurationPins(board);
+    if (!board->restoringReset) board->cf = cf;
+    if (!board->nx && !board->restoringReset && !hasConfiguration) tg50ConfigurationPins(board);
     else tg50ConfigurationOutput(board);
     // GPIO and interrupt-controller state must be loaded before these outputs.
     tg50ucRefreshIrq(board->uc);
@@ -394,7 +472,8 @@ void tg50BoardDestroy(Tg50Board *board) {
         !pxaI2cDeviceRemove(board->i2c, board->pmic) ||
         !memRegionRemove(board->mem, tg50UcBase, tg50UcSize, board->uc) ||
         !memRegionRemove(board->mem, tg50MsBase, tg50MsSize, board->ms) ||
-        !memRegionRemove(board->mem, tg50SramBase, tg50SramSize, board->sram))
+        !memRegionRemove(board->mem, tg50SramBase, tg50SramSize, board->sram) ||
+        (board->nx && !memRegionRemove(board->mem, nxCfBase, nxCfSize, &board->cf)))
         ERR("cannot detach TG50 bus callbacks");
     pxaGpioSetPeripheralObserver(board->gpio, nullptr, nullptr);
     pxaPwmSetObserver(board->pwm, nullptr, nullptr);
@@ -431,7 +510,7 @@ void tg50BoardAudioSleepReset(Tg50Board *board) {
 }
 
 bool tg50BoardIrPowerEnabled(Tg50Board *board) {
-    return tg50ucGpioIsOutput(board->uc, 0, 10) && tg50ucGpioState(board->uc, 0, 10) &&
+    return !board->nx && tg50ucGpioIsOutput(board->uc, 0, 10) && tg50ucGpioState(board->uc, 0, 10) &&
            pxaGpioGetState(board->gpio, 27) == PxaGpioStateLow;
 }
 void tg50BoardSetTransportObserver(Tg50Board *board, void (*observer)(void *), void *context) {

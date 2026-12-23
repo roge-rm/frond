@@ -14,7 +14,14 @@ constexpr uint32_t tg50PhysicalRamSize = 16u << 20;
 // The extra MiB and the mirror reproduce uARM's RAM-probe workaround.
 constexpr uint32_t tg50RamBackingSize = 17u << 20;
 
-Tg50Board *tg50BoardSetup(SocPeriphs *, Keypad *,Reschedule,GetEmuTime);
+// nx is the CLIE NX70V and NX60's version of the board: a swivel lid, other hard keys and a CF slot.
+Tg50Board *tg50BoardSetup(SocPeriphs *, Keypad *,Reschedule,GetEmuTime,bool nx);
+// The NX lid: closed, and the screen turned round on its hinge. No effect on the TG50.
+void tg50BoardSetLid(Tg50Board *, bool closed, bool turned);
+bool tg50BoardLidClosed(const Tg50Board *);
+bool tg50BoardScreenTurned(const Tg50Board *);
+// The guest scans the NX panel from the other end (uc A12 high).
+bool tg50BoardPanelReversed(const Tg50Board *);
 class CsrBcspRadio;
 CsrBcspRadio* tg50BoardBluetooth(Tg50Board *);
 void tg50BoardTouch(Tg50Board *, int x, int y);

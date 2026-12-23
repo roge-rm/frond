@@ -200,6 +200,8 @@ inline ClieArchive clieArchive(QFile& file) {
             case clieHheFirmware::Model::ux50: archive.device = Device(deviceTypeClieUX50); break;
             case clieHheFirmware::Model::th55: archive.device = Device(deviceTypeClieTH55); break;
             case clieHheFirmware::Model::vz90: archive.device = Device(deviceTypeClieVZ90); break;
+            case clieHheFirmware::Model::nx60: archive.device = Device(deviceTypeClieNX60); break;
+            case clieHheFirmware::Model::nx70v: archive.device = Device(deviceTypeClieNX70V); break;
         }
         archive.supported = rom.supported;
     } else {
@@ -407,7 +409,7 @@ inline bool engineChoice(Device device) {
 // These devices start on the Fast engine, as they can fall behind Original speed on Exact.
 inline bool fastByDefault(Device device) {
     return coreDefaultsFast(device) || device == Device::tx || device == Device::zire72 ||
-           device == Device::e2 || int(device) == deviceTypeFrankenE2 || int(device) == deviceTypeTG50 ||
+           device == Device::e2 || int(device) == deviceTypeFrankenE2 || deviceTypeIsClieTg5(int(device)) ||
            (device != Device::automatic && (profile(device).board == DeviceBoard5::imx1Zodiac ||
                                             profile(device).board == DeviceBoard5::s3c2442Rx1950 ||
                                             profile(device).board == DeviceBoard5::windermereRevo));
