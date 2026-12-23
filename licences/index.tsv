@@ -11,13 +11,13 @@ xbyak-COPYRIGHT	xbyak	BSD-3-Clause	da
 zycore-LICENSE	zycore	MIT	da
 zydis-LICENSE	Zydis	MIT	da
 ymfm-LICENSE	ymfm (Yamaha FM sound cores, OPL3 for the Zodiac YMF768)	BSD-3-Clause	da
-SDL2-LICENSE	SDL2	zlib	a
+SDL2-LICENSE	SDL2	zlib	a	sdl2
 SDL2_image-LICENSE,sdl2_image-stb-miniz-LICENSE	SDL2_image, with stb_image and miniz	zlib, MIT or public domain	amw	sdl2_image
 libslirp-COPYRIGHT	libslirp	BSD-3-Clause	amw	slirp
 glib-COPYING	GLib	LGPL-2.1-or-later	amw	glib,gio,gmodule,gobject,gthread
-pcre2-LICENCE	PCRE2	BSD-3-Clause	a
+pcre2-LICENCE	PCRE2	BSD-3-Clause	a	pcre2
 libiconv-COPYING.LIB	libiconv	LGPL-2.1-or-later	amw	iconv
-libintl-COPYING	proxy-libintl	LGPL-2.0-or-later	a
+libintl-COPYING	proxy-libintl	LGPL-2.0-or-later	a	proxy-libintl
 bluez-COPYING,bluez-COPYING.LIB,bluez-ecc-BSD-2-Clause	BlueZ (virtual Bluetooth controller)	GPL-2.0-or-later, LGPL-2.1-or-later, BSD-2-Clause	da	bluez
 Apache-2.0	AndroidX, Jetpack Compose, Compose Multiplatform, Material icons, Kotlin and kotlinx.coroutines	Apache-2.0	a
 ecliptic-LICENSE	Ecliptic (TwGlue slot names)	MIT	da
@@ -81,7 +81,7 @@ libyuv-LICENSE	libyuv	BSD-3-Clause	w	yuv
 bzip2-LICENSE	bzip2	bzip2-1.0.6	w	bz2
 jbigkit-NOTICE,GPL-2.0	JBIG-KIT	GPL-2.0-or-later	w	jbig
 termcap-NOTICE,GPL-2.0	GNU termcap	GPL-2.0-or-later	w	termcap
-curl-COPYING	curl	curl	w	curl
+curl-COPYING	curl	curl	wi	curl
 libssh2-COPYING	libssh2	BSD-3-Clause	w	ssh2
 nghttp2-COPYING	nghttp2	MIT	w	nghttp2
 nghttp3-COPYING	nghttp3	MIT	w	nghttp3

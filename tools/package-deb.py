@@ -102,6 +102,7 @@ def package(root=ROOT, core='out/frond', desktop='out/frond-desktop',
         libraries = stage / 'usr/share/doc/frond' / library_list.NAME
         library_list.write(libraries, library_list.upstream('deb'))
         libraries.chmod(0o644)
+        subprocess.run([sys.executable, '-I', str(ROOT / 'packaging/check-licences.py'), 'deb', str(stage), str(ROOT / 'licences')], check=True)
         (work / 'debian/control').write_text('Source: frond\n\nPackage: frond\nArchitecture: any\nDescription: Palm OS emulator\n')
         deps = subprocess.check_output(['dpkg-shlibdeps', '--warnings=1', '-O', '-e' + str(core),
                                         '-e' + str(core68k), '-e' + str(gui), '-e' + str(radio), '-e' + str(phone)], cwd=work, text=True,

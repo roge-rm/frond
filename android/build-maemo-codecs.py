@@ -129,7 +129,7 @@ def main():
     decoders = args.decoders or bool(args.abi)
     root = args.root.resolve()
     ndk = args.ndk.resolve() if args.ndk else None
-    build = root / (args.abi or 'native')
+    build = root / (args.abi or ('native-decoders' if decoders else 'native'))
     install = build / 'install'
     stamp = build / '.built'
     options, ffmpeg_options = [], []
@@ -145,7 +145,6 @@ def main():
                                    f'--cross-prefix={target}-']
             toolchain += '\0'.join((target, args.native_cc, args.native_cxx)).encode()
         outputs = OUTPUTS if decoders else ('include/ilbc.h', 'include/ilbc_export.h', 'lib/libilbc.a')
-        toolchain += b'\0decoders' if decoders else b''
     else:
         toolchain = str(ndk).encode() + (ndk / 'source.properties').read_bytes()
         options = [f'-DCMAKE_TOOLCHAIN_FILE={ndk / "build/cmake/android.toolchain.cmake"}',

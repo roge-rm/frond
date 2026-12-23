@@ -4,13 +4,15 @@
 usage: library_list.py windows PACKAGE LICENCES       in MSYS2, after the DLLs are copied in
        library_list.py mac APP LIB_PREFIX LICENCES    Homebrew's prefix or a conda-forge environment
        library_list.py android|deb FILE               the libraries Frond builds itself, from the build scripts
+       library_list.py commit                         the commit libraries.tsv will name
 
 tools/appimage/stage.py uses it for the AppImages. packaging/library-sources.py reads the lists to fetch the
 matching source. A library that isn't from any known package is an error.
 
-libraries.tsv has a tab between its columns: the file in the package ("-" for one linked into Frond's programs), its
-identity (see identity()), where it came from (msys2, homebrew, conda-forge, debian or upstream), the package and
-version, the source package and version, and for conda-forge and upstream the download with its sha256 (tar: for that of the tar inside it).
+libraries.tsv starts with the commit the package was built from and has a tab between its columns: the file in the
+package ("-" for one linked into Frond's programs), its identity (see identity()), where it came from (msys2, homebrew,
+conda-forge, debian or upstream), the package and version, the source package and version, and for conda-forge and
+upstream the download with its sha256 (tar: for that of the tar inside it).
 """
 import collections
 import hashlib
@@ -57,6 +59,11 @@ def build_id(path):
     return None
 
 
+def is_elf(path):
+    with open(path, "rb") as f:
+        return f.read(4) == b"\x7fELF"
+
+
 def identity(path):
     """What ties a library in a package to the distributor's file: the build ID of an ELF file, the UUIDs of a
     Mach-O file (packaging changes the rest of it) or the sha256 of a DLL. None for any other file."""
@@ -83,7 +90,7 @@ def bundled(kind, package):
             elif kind == "mac":
                 wanted = macho.read(path) and not (relative.startswith("Contents/MacOS/") and name in OURS["mac"])
             else:
-                wanted = (".so" in name or name == "mtools") and not os.path.islink(path) and identity(path)
+                wanted = (".so" in name or name == "mtools") and not os.path.islink(path) and is_elf(path)
             if wanted:
                 found[relative] = path
     return found
@@ -215,11 +222,33 @@ def upstream(kind):
     if kind == "appimage":
         for name, version, url, digest in script("tools/appimage/make-appimage.py").RUNTIME_SOURCES:
             add(name, version, url, digest)
+        add(*script("tools/appimage/build-curl.py").CURL, "usr/lib/libcurl.so.4")
     return libraries
+
+
+def commit():
+    """The commit being packaged, with "-changed" after it if the tree has changes. FROND_COMMIT is for a container without
+    git, and CI sets GITHUB_SHA."""
+    given = os.environ.get("FROND_COMMIT") or os.environ.get("GITHUB_SHA")
+    if given:
+        return given
+    git = ["git", "-C", ROOT]
+    try:
+        head = subprocess.check_output([*git, "rev-parse", "HEAD"], text=True, stderr=subprocess.DEVNULL).strip()
+        changed = subprocess.check_output([*git, "status", "--porcelain", "--untracked-files=no"], text=True, stderr=subprocess.DEVNULL)
+    except (OSError, subprocess.CalledProcessError):
+        return "unknown"
+    return head + ("-changed" if changed else "")
+
+
+def commit_of(path):
+    with open(path, encoding="utf-8") as f:
+        return next((line.split()[-1] for line in f if line.startswith("# commit ")), None)
 
 
 def write(path, libraries):
     with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(f"# commit {commit()}\n")
         f.write("# " + "\t".join(Library._fields) + "\n")
         f.writelines("\t".join(library) + "\n" for library in libraries)
     print(f"{path}: {len(libraries)} libraries from {len({library.source for library in libraries})} source packages")
@@ -240,6 +269,8 @@ def main(kind, *args):
         write(os.path.join(licences, NAME), mac(app, prefix))
     elif kind in ("android", "deb"):
         write(args[0], upstream(kind))
+    elif kind == "commit":
+        print(commit())
     else:
         sys.exit(__doc__)
 

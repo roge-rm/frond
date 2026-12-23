@@ -1,8 +1,8 @@
 # Which libraries' source goes in Frond-VERSION-library-sources.tar (packaging/library-sources.py), one line for each:
 # the names of its source packages in MSYS2 (without mingw-w64-), Homebrew, conda-forge, Debian and Frond's own build
 # scripts, its licence, and yes, no or stop. Yes is for the GPL, LGPL and MPL, and for the libraries Frond's own programs
-# link to, as GPL-3.0 counts those as part of Frond's source. A library without a line stops the release, and so does
-# one marked stop, whose licence can't be combined with GPL-3.0.
+# use directly, as GPL-3.0 counts those as part of Frond's source. A library without a line stops the release, and so does
+# one marked stop, which Frond's packages mustn't have.
 qt6-base,qt6-svg,qt6-imageformats,qt6-wayland,qtbase,qtsvg,qtimageformats,qtdeclarative,qt6-main	LGPL-3.0-only (or GPL-2.0-only or GPL-3.0-only)	yes
 glib,glib2,glib2.0,libglib	LGPL-2.1-or-later	yes
 gettext,libintl	LGPL-2.1-or-later	yes
@@ -31,7 +31,6 @@ squashfuse	BSD-2-Clause, linked with libfuse	yes
 bluez	GPL-2.0-or-later, LGPL-2.1-or-later, BSD-2-Clause	yes
 faad2	GPL-2.0-or-later	yes
 ffmpeg	LGPL-3.0-or-later	yes
-rtmpdump	LGPL-2.1-or-later (librtmp)	yes
 util-linux	LGPL-2.1-or-later (libblkid, libmount), BSD-3-Clause (libuuid)	yes
 zvbi	GPL-2.0-only (src/pdc.c and src/packet-830.c)	stop
 sdl2,sdl2-compat,sdl3,libsdl2	zlib	yes
@@ -53,8 +52,7 @@ harfbuzz	MIT	no
 highway	Apache-2.0 or BSD-3-Clause	no
 icu,icu4c@*	Unicode-3.0	no
 jpeg-xl,libjxl	BSD-3-Clause	no
-cyrus-sasl2	BSD-4-Clause (Carnegie Mellon's, asks to keep an acknowledgement)	no
-openldap	OLDAP-2.8	no
+cyrus-sasl2	BSD-4-Clause (Carnegie Mellon's, asks to keep an acknowledgement)	stop
 krb5	MIT	no
 lcms2,little-cms2	MIT	no
 lerc	Apache-2.0	no

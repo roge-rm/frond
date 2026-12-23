@@ -14,7 +14,8 @@ endif
 
 ifeq ($(FROND_MAEMO_CODECS),1)
 MAEMO_CODEC_SCRIPT := $(MAEMO_REPO_ROOT)/android/build-maemo-codecs.py
-MAEMO_ILBC_INSTALL := $(MAEMO_CODEC_ROOT)/native/install
+# Each choice of decoders has its own folder, so switching doesn't mix their headers.
+MAEMO_ILBC_INSTALL := $(MAEMO_CODEC_ROOT)/native$(if $(filter 1,$(FROND_MAEMO_DECODERS)),-decoders)/install
 MAEMO_CODEC_DEP := $(MAEMO_ILBC_INSTALL)/lib/libilbc.a
 MAEMO_CODEC_FLAGS += -I$(MAEMO_ILBC_INSTALL)/include -DFROND_MAEMO_ILBC
 ifeq ($(FROND_MAEMO_DECODERS),1)

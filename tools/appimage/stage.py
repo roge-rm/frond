@@ -49,7 +49,7 @@ def glibc_versions(path):
     return {tuple(int(n) for n in v.split('.')) for v in re.findall(r'\bGLIBC_([0-9]+(?:\.[0-9]+)+)\b', out)}
 
 
-def stage(arch, binaries, appdir, strip):
+def stage(arch, binaries, appdir, strip, curl):
     triple = f'{arch}-linux-gnu'
     search = [Path(f'/usr/lib/{triple}'), Path(f'/lib/{triple}')]
     qt_plugins = Path(f'/usr/lib/{triple}/qt6/plugins')
@@ -114,11 +114,15 @@ def stage(arch, binaries, appdir, strip):
         for name in needed(pending.pop()):
             if name in bundled or EXCLUDE.match(name):
                 continue
-            source = next((d / name for d in search if (d / name).exists()), None)
+            source = curl if name == curl.name else next((d / name for d in search if (d / name).exists()), None)
             if source is None:
                 raise SystemExit(f'Library not found: {name}')
-            bundled[name] = originals[f'usr/lib/{name}'] = source
+            bundled[name] = source
             pending.append(copy(source.resolve(), f'usr/lib/{name}'))
+            if source == curl:
+                subprocess.run([strip, '--strip-unneeded', str(pending[-1])], check=True)
+            else:
+                originals[f'usr/lib/{name}'] = source
     # Each ELF looks for its libraries in usr/lib, relative to where it is.
     for path in sorted(p for p in appdir.rglob('*') if p.is_file() and is_elf(p)):
         rpath = '$ORIGIN/' + os.path.relpath(lib, path.parent) if path.parent != lib else '$ORIGIN'
@@ -126,6 +130,8 @@ def stage(arch, binaries, appdir, strip):
 
     # Which Debian packages they came from, and those packages' copyright files.
     libraries = library_list.debian(originals)
+    own = [library._replace(identity=library_list.identity(appdir / library.file) or '-') if '.so' in library.file else library
+           for library in library_list.upstream('appimage')]
     packages = {library.package.split(':')[0] for library in libraries}
     for package in sorted(packages):
         notice = Path('/usr/share/doc') / package / 'copyright'
@@ -138,7 +144,7 @@ def stage(arch, binaries, appdir, strip):
             notice = appdir / 'usr/share/doc/bundled' / fields[4] / 'copyright'
             notice.parent.mkdir(parents=True)
             notice.write_text('\n\n'.join((ROOT / 'licences' / name).read_text(encoding='utf-8').strip() for name in fields[0].split(',')) + '\n', encoding='utf-8')
-    library_list.write(appdir / 'usr/share/doc/bundled' / library_list.NAME, libraries + library_list.upstream('appimage'))
+    library_list.write(appdir / 'usr/share/doc/bundled' / library_list.NAME, libraries + own)
     subprocess.run([sys.executable, '-I', str(ROOT / 'packaging/check-licences.py'), 'appimage', str(appdir), str(ROOT / 'licences')], check=True)
 
     highest = max(v for p in appdir.rglob('*') if p.is_file() and is_elf(p) for v in glibc_versions(p))
@@ -156,5 +162,6 @@ if __name__ == '__main__':
     parser.add_argument('--binaries', required=True, type=Path)
     parser.add_argument('--appdir', required=True, type=Path)
     parser.add_argument('--strip', default='strip')
+    parser.add_argument('--curl', required=True, type=Path, help='the libcurl.so.4 from build-curl.py')
     args = parser.parse_args()
-    stage(args.arch, args.binaries, args.appdir, args.strip)
+    stage(args.arch, args.binaries, args.appdir, args.strip, args.curl)

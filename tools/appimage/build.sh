@@ -48,11 +48,15 @@ cmake -S vendor/dynarmic -B $DYN -G Ninja -DCMAKE_BUILD_TYPE=Release $TOOLCHAIN 
 cmake --build $DYN --target dynarmic --parallel "$JOBS"
 JIT="FROND_DYNARMIC_SRC=/src/vendor/dynarmic"
 JIT_LIBS="FROND_DYNARMIC_LIBS=$DYN/src/dynarmic/libdynarmic.a $DYN/externals/mcl/src/libmcl.a $DYN/externals/fmt/libfmt.a $JIT_EXTRA"
+# libcurl for the 68k core's web pages.
+CURL=$WORK/curl
+python3 tools/appimage/build-curl.py --root "$CURL" --triple "$TRIPLE" --jobs "$JOBS"
+export PKG_CONFIG_PATH="$CURL/install/lib/pkgconfig"
 mk -C $SRC/common bin "CFLAGS_NATIVE=-O2 -g $SDL_CFLAGS"
 # The modem and phones' slirp side, linked into both cores and the Bluetooth phone.
 mk -C $SRC/common net
 mk -C $SRC/uarm bin "LD_NATIVE=$CXX $STATIC" "CFLAGS_NATIVE=-O2 -g $SDL_CFLAGS" \
-    "LDFLAGS_NATIVE=$SDL_LIBS -lSDL2_image -lreadline -lcurl -lpthread -lresolv" "$JIT" "$JIT_LIBS"
+    "LDFLAGS_NATIVE=$SDL_LIBS -lSDL2_image -lreadline -lpthread -lresolv" "$JIT" "$JIT_LIBS"
 OUT=$WORK/out
 mkdir -p $OUT
 cp $SRC/uarm/cp-uarm $OUT/frond
@@ -90,7 +94,7 @@ $CXX $STATIC -pthread $PHONE/peer.o $PHONE/dun.o $PHONE/hotsync.o $PHONE/bthost.
     -e emulator_server -e emulator_vhci -e emulator_btdev -e emulator_phy -e emulator_le) \
     $SRC/common/libcommon-net.a $SRC/common/libcommon.a $SLIRP -o $OUT/bluetooth-phone
 for binary in frond frond-68k frond-desktop; do
-    reported=$(QT_QPA_PLATFORM=offscreen $RUNNER $OUT/$binary --version)
+    reported=$(LD_LIBRARY_PATH=$CURL/install/lib QT_QPA_PLATFORM=offscreen $RUNNER $OUT/$binary --version)
     [ "${reported##* }" = "$(cat VERSION)" ] || { echo "$binary reports '$reported', expected $(cat VERSION)" >&2; exit 1; }
 done
-python3 -I tools/appimage/stage.py --arch "$ARCH" --binaries "$OUT" --appdir "$WORK/Frond.AppDir" --strip "${CROSS}strip"
+python3 -I tools/appimage/stage.py --arch "$ARCH" --binaries "$OUT" --appdir "$WORK/Frond.AppDir" --strip "${CROSS}strip" --curl "$CURL/install/lib/libcurl.so.4"

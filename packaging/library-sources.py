@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Makes Frond-VERSION-library-sources.tar: the source of the libraries in the release packages whose licences need it.
 
-usage: library-sources.py [--out DIR] [--cache DIR] PACKAGE[=LIST]...
+usage: library-sources.py [--out DIR] [--cache DIR] [--commit HASH] PACKAGE[=LIST]...
 
 Give it every finished package (.dmg, -windows-x64.zip, .AppImage, .apk and .deb). It reads the libraries.tsv in each
 (packaging/library_list.py), or LIST for a package without one, and fetches what the distributor built each library
@@ -14,10 +14,12 @@ distributor's package of that version, or has no source, or a download doesn't m
 Needs python3-yaml, zstd, 7z, unsquashfs and dpkg-deb. Nothing downloaded is run.
 """
 import argparse
+import bz2
 import collections
 import fnmatch
 import gzip
 import hashlib
+import http.client
 import io
 import json
 import lzma
@@ -54,7 +56,8 @@ QT_MODULES = {
     "qtimageformats": "qicns qmacheif qmacjp2 qtga qtiff qwbmp qwebp",
     "qtdeclarative": "qtqml qtqmlmeta qtqmlmodels qtqmlworkerscript qtquick",
 }
-short_name = library_list.script("packaging/check-licences.py").short_name
+check_licences = library_list.script("packaging/check-licences.py")
+short_name = check_licences.short_name
 
 
 class Problem(Exception):
@@ -68,6 +71,29 @@ def safe(name):
     return name
 
 
+def archive_error(path):
+    """What's wrong with a compressed archive that doesn't unpack to its end, "" for a good one, None if it isn't one."""
+    with path.open("rb") as f:
+        start = f.read(6)
+    opener = next((module for magic, module in ((b"\x1f\x8b", gzip), (b"\xfd7zXZ\0", lzma), (b"BZh", bz2)) if start.startswith(magic)), None)
+    try:
+        if opener:
+            with opener.open(path) as f:
+                while f.read(1 << 20):
+                    pass
+        elif start.startswith(b"\x28\xb5\x2f\xfd"):
+            subprocess.run(["zstd", "-tq", str(path)], check=True, stderr=subprocess.DEVNULL)
+        elif start.startswith(b"PK"):
+            with zipfile.ZipFile(path) as archive:
+                if archive.testzip():
+                    return "it's damaged"
+        else:
+            return None
+    except (OSError, EOFError, lzma.LZMAError, zlib.error, zipfile.BadZipFile, subprocess.CalledProcessError):
+        return "it's cut off or damaged"
+    return ""
+
+
 class Downloads:
     """Fetches files into a cache folder and checks them, from there too."""
 
@@ -77,9 +103,10 @@ class Downloads:
 
     def get(self, urls, digest=None, headers=None):
         """The path of the file at the first of urls that works. digest is "sha256:...", "sha1:...", "md5:..." or
-        "tar:...", the sha256 of what a .gz file unpacks to."""
+        "tar:...", the sha256 of what a .gz file unpacks to. A file without one has to be as long as the server said, or an
+        archive that unpacks to its end."""
         urls = [urls] if isinstance(urls, str) else list(urls)
-        path = self.folder / (digest or "url:" + hashlib.sha256(urls[0].encode()).hexdigest()).replace(":", "-")
+        path = self.folder / (digest or "whole:" + hashlib.sha256(urls[0].encode()).hexdigest()).replace(":", "-")
         errors = []
         if path.is_file() and self.matches(path, digest):
             return path
@@ -92,13 +119,21 @@ class Downloads:
                     partial = path.with_name(path.name + ".part")
                     with urllib.request.urlopen(request, timeout=120) as response, partial.open("wb") as output:
                         shutil.copyfileobj(response, output)
+                        length, chunked = response.headers.get("Content-Length"), response.chunked
+                    if length is not None and partial.stat().st_size != int(length):
+                        raise OSError(f"got {partial.stat().st_size} of {length} bytes")
+                    if digest is None:
+                        # http.client fails if a chunked body lacks its last chunk, so only other bodies need to be archives.
+                        wrong = archive_error(partial)
+                        if wrong or (wrong is None and length is None and not chunked):
+                            raise OSError(wrong or "it has no length or checksum, so it may be cut off")
                     if not self.matches(partial, digest):
                         errors.append(f"{url} isn't {digest}")
                         partial.unlink()
                         break
                     partial.replace(path)
                     return path
-                except (OSError, urllib.error.URLError) as error:
+                except (OSError, http.client.HTTPException) as error:
                     errors.append(f"{url}: {error}")
                     if isinstance(error, urllib.error.HTTPError) and error.code in (400, 401, 403, 404, 410):
                         break
@@ -434,12 +469,14 @@ def unpack(package, work):
     raise Problem(f"don't know what {name} is")
 
 
-def read_package(package, given, work):
-    """A package's libraries, checked against the files in it."""
+def read_package(package, given, work, commit=None):
+    """A package's libraries, checked against the files in it, its notices and the commit it should be built from."""
     kind, top, path = unpack(package, work)
     path = given or path
     if not path.is_file():
         raise Problem(f"{package.name} has no {library_list.NAME}")
+    if commit and library_list.commit_of(path) != commit:
+        raise Problem(f"{package.name} was built from {library_list.commit_of(path) or 'an unknown commit'}, want {commit}")
     libraries = library_list.read(path)
     listed = {library.file: library.identity for library in libraries}
     found = library_list.bundled(kind, top)
@@ -449,9 +486,13 @@ def read_package(package, given, work):
         extra = set(found)  # it uses the system's libraries
     else:
         files = {library.file for library in libraries if library.origin != "upstream"}
-        extra = {file for file, path in found.items() if listed.get(file) != library_list.identity(path)} | (files - set(found))
+        extra = {file for file, path in found.items() if listed.get(file, "-") != (library_list.identity(path) or "")} | (files - set(found))
     if extra or not libraries:
         raise Problem(f"{package.name}'s list doesn't match it: {', '.join(sorted(extra)) or 'empty'}")
+    if kind in ("apk", "deb", "appimage"):
+        problems = check_licences.missing_notices(kind, top, libraries, ROOT / "licences/index.tsv")
+        if problems:
+            raise Problem(f"{package.name}: {'; '.join(problems)}")
     return libraries
 
 
@@ -520,6 +561,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("packages", nargs="+", metavar="PACKAGE[=LIST]")
     parser.add_argument("--out", type=Path, default=ROOT / "out")
+    parser.add_argument("--commit", help="fail if a package wasn't built from this commit, or was with changes to it")
     parser.add_argument("--cache", type=Path, default=ROOT / "build/library-sources", help="where downloads are kept for the next run")
     args = parser.parse_args()
     version = (ROOT / "VERSION").read_text().strip()
@@ -537,7 +579,7 @@ def main():
             try:
                 if version not in package.name:
                     raise Problem(f"{package.name} isn't {version}")
-                libraries = read_package(package, Path(given) if given else None, work)
+                libraries = read_package(package, Path(given) if given else None, work, args.commit)
                 print(f"{package.name}: {len(libraries)} libraries", flush=True)
             except (Problem, OSError, ValueError, subprocess.CalledProcessError) as problem:
                 problems.append(str(problem))
@@ -561,7 +603,7 @@ def main():
             try:
                 licence, needed = rule(rules, source)
                 if needed is None:
-                    raise Problem(f"{licence} can't be combined with Frond's GPL-3.0")
+                    raise Problem(f"{licence} isn't allowed in Frond's packages")
                 if not needed:
                     others.append(f"{label}, {licence}")
                     continue

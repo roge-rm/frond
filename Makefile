@@ -202,7 +202,7 @@ deb-arm64: installer-shims
 	rm -rf $(PKG_ROOT)/arm64/source
 	python3 tools/copy-core.py $(abspath $(PKG_ROOT))/arm64/source
 	docker build -t frond-arm64-cross tools/arm64
-	docker run --rm --user $$(id -u):$$(id -g) -e JOBS=$(ARM64_JOBS) \
+	docker run --rm --user $$(id -u):$$(id -g) -e FROND_COMMIT="$$(python3 packaging/library_list.py commit)" -e JOBS=$(ARM64_JOBS) \
 		-e SOURCE_DATE_EPOCH=$${SOURCE_DATE_EPOCH:-$$(git log -1 --format=%ct)} \
 		-v $(CURDIR):/src -v $(abspath $(PKG_ROOT))/arm64:/src/build/arm64 -v $(abspath $(PKG_ROOT))/arm64/source:/src/core \
 		-v "$$(realpath out):/frond-package-out" -v "$$(realpath $(WINDOWS_SHIM_OUT)):/installer-shims:ro" -e FROND_SHIMS=/installer-shims -w /src frond-arm64-cross tools/arm64/build.sh
@@ -218,7 +218,7 @@ define build-appimage
 	rm -rf $(PKG_ROOT)/appimage/$(1)/source
 	python3 tools/copy-core.py $(abspath $(PKG_ROOT))/appimage/$(1)/source
 	docker build -t frond-appimage-$(2) --build-arg ARCH=$(2) tools/appimage
-	docker run --rm --user $$(id -u):$$(id -g) -e JOBS=$(APPIMAGE_JOBS) -e ARCH=$(1) \
+	docker run --rm --user $$(id -u):$$(id -g) -e FROND_COMMIT="$$(python3 packaging/library_list.py commit)" -e JOBS=$(APPIMAGE_JOBS) -e ARCH=$(1) \
 		-e SOURCE_DATE_EPOCH=$${SOURCE_DATE_EPOCH:-$$(git log -1 --format=%ct)} \
 		-v $(CURDIR):/src -v $(abspath $(PKG_ROOT))/appimage:/src/build/appimage \
 		-v $(abspath $(PKG_ROOT))/appimage/$(1)/source:/src/core \
