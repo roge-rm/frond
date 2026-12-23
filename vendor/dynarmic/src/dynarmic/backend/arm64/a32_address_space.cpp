@@ -666,7 +666,7 @@ static void FrondLiteCharge(oaknut::CodeGenerator& code, oaknut::Label& fail, oa
     code.B(done);
 }
 
-// Looks the address's line up through the way index (32 x 32 lines): to found with the line's address in
+// Looks the address's line up through the way index (set_bits of set, 1024 lines): to found with the line's address in
 // X5 + X0 * 4, to missing when it isn't cached, to fail without a state or index. Uses X0-X2, X5-X7 and X9.
 static void FrondLiteFind(oaknut::CodeGenerator& code, int set_bits, oaknut::Label& found, oaknut::Label& missing, oaknut::Label& fail) {
     using namespace oaknut::util;

@@ -249,7 +249,7 @@ static void FrondLiteCharge(BlockOfCode& code, size_t remaining, Xbyak::Label& f
     code.jmp(done, code.T_NEAR);
 }
 
-// Looks the address's line up through the way index (32 x 32 lines): to found with the line's address in r9 + rax * 4,
+// Looks the address's line up through the way index (set_bits of set, 1024 lines): to found with the line's address in r9 + rax * 4,
 // to missing when it isn't cached, to fail without a state or index.
 static void FrondLiteFind(BlockOfCode& code, int set_bits, Xbyak::Label& found, Xbyak::Label& missing, Xbyak::Label& fail) {
     Xbyak::Label scan;
