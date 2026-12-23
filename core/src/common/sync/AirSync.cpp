@@ -1417,6 +1417,8 @@ void Must(bool ok, const std::string& error) {
 // - airsync-older: "1" while the device's items may be older than its links or typed in again:
 //   it posted an earlier key, as an older session does, or got a new partnership after a reset.
 // - airsync-tracked: "1" once the device has confirmed an answer of this kind.
+// - "<scope>/owed": records with an edit from an uploaded copy the device was told to drop. The
+//   item it keeps is older until it has been sent that edit.
 // - airsync-held: the last key an estimate request showed the device has.
 class CollectionSync {
    public:
@@ -1451,6 +1453,7 @@ class CollectionSync {
             if (!sure) RollBack();
             for (const auto& link : added) links.emplace(link.recordId, link);
             ClearLost();
+            ClearLinks("/owed", owed);
             // An item not found yet keeps the link from the first start: the device has that version.
             const bool tracked = sure && profile.DeviceValue(scope, "airsync-tracked") == "1";
             trusted = former.empty() ? tracked : trusted && tracked;
@@ -1496,6 +1499,10 @@ class CollectionSync {
         if (key == stored) {
             if (!base.empty()) outcome = Outcome::confirmed;
             Must(profile.SetDeviceValue(scope, "airsync-tracked", "1", &error), error);
+            for (auto it = owed.begin(); it != owed.end();) {
+                const auto id = (it++)->first;
+                if (!Owed(id, links)) ForgetOwed(id);
+            }
         } else {
             outcome = Outcome::lost;
             RollBack();
@@ -1582,9 +1589,12 @@ class CollectionSync {
             Must(profile.SetDeviceValue(scope, "airsync-tracked", "1", &error), error);
             Must(profile.SetDeviceValue(scope, "airsync-held", key, &error), error);
         }
-        if (action == PimAction::handheldOverwrites) return restart;
         const bool again = outcome == Outcome::lost;
         int count = 0;
+        if (action == PimAction::handheldOverwrites) {
+            for (const auto& [id, link] : owed) count += Owed(id, again && before.count(id) ? before : links);
+            return restart ? std::max(count, 1) : count;
+        }
         for (const auto& record : profile.PimRecords(folder.kind, true)) {
             int64_t revision = -1;
             if (const auto link = links.find(record.id); link != links.end()) revision = link->second.revision;
@@ -1644,6 +1654,21 @@ class CollectionSync {
         lostClients.erase(id);
     }
 
+    // True while the device has an older version of a record than the one it uploaded.
+    bool Owed(int64_t id, const std::map<int64_t, PimLink>& from) const {
+        const auto version = owed.find(id);
+        const auto link = from.find(id);
+        return version != owed.end() && link != from.end() && link->second.revision < version->second.revision;
+    }
+    void SetOwed(const PimLink& link) {
+        SaveLink("/owed", link);
+        owed[link.recordId] = link;
+    }
+    void ForgetOwed(int64_t id) {
+        std::string error;
+        if (owed.erase(id)) Must(profile.RemovePimLink(scope + "/owed", uint32_t(id), error), error);
+    }
+
     static std::map<int64_t, std::string> ParseClients(const std::string& text) {
         std::map<int64_t, std::string> out;
         for (size_t from = 0; from < text.size();) {
@@ -1666,6 +1691,7 @@ class CollectionSync {
         before = ReadLinks("/before");
         lost = ReadLinks("/lost");
         former = ReadLinks("/former");
+        owed = ReadLinks("/owed");
         const auto start = profile.DeviceValue(scope, "airsync-former");
         trusted = start.compare(0, 2, "1|") == 0;
         found = start.size() > 2 ? ParseIds(start.substr(2)) : std::set<int64_t>();
@@ -1689,6 +1715,7 @@ class CollectionSync {
             ClearLinks("/commanded", commanded);
             commandedClients.clear();
             ClearLost();
+            ClearLinks("/owed", owed);
             lostKey = 0;
             trusted = false;
             std::string error;
@@ -1950,6 +1977,7 @@ class CollectionSync {
         SaveLink("/commanded", link);
         commanded[id] = link;
         if (Digits(clientId)) commandedClients[id] = clientId;
+        SetOwed(link);
     }
 
     // Puts a whole uploaded item over its record. What the item leaves out was removed on the
@@ -2082,8 +2110,8 @@ class CollectionSync {
         return ItemId(folder, id);
     }
 
-    // Puts the device's last view back over a profile record. False when the link has none.
-    bool Restore(const PimRecord& record, const PimLink& link, std::string& error) {
+    // Puts a view back over a profile record. False when the link has none.
+    bool PutBack(PimRecord& record, const PimLink& link, std::string& error) {
         WbxmlNode view;
         if (!ReadView(link, view)) return false;
         PimRecord restored = record;
@@ -2095,8 +2123,15 @@ class CollectionSync {
         restored.deleted = false;
         restored.archived = false;
         Must(profile.SavePimRecord(restored, error), error);
-        Remember(restored);
+        record = restored;
         ++counts.fromDevice;
+        return true;
+    }
+
+    // Puts the device's last view back over a profile record.
+    bool Restore(PimRecord& record, const PimLink& link, std::string& error) {
+        if (!PutBack(record, link, error)) return false;
+        Remember(record);
         return true;
     }
 
@@ -2201,6 +2236,8 @@ class CollectionSync {
         }
         const auto id = RecordIdOf(folder, serverId);
         unconfirmed.erase(id);
+        // What the device does to its own item since takes the place of the copy it uploaded.
+        if (command.tag != as::Fetch && action != PimAction::desktopOverwrites) ForgetOwed(id);
         auto link = links.find(id);
         auto local = link == links.end() ? std::nullopt : profile.FindPimRecord(id);
         if (command.tag == as::Fetch) {
@@ -2289,7 +2326,7 @@ class CollectionSync {
         auto records = profile.PimRecords(folder.kind, true);
         for (auto& record : records) {
             auto link = links.find(record.id);
-            const bool gone = record.deleted || record.archived;
+            bool gone = record.deleted || record.archived;
             if (link == links.end() ? gone : record.revision == link->second.revision && !resend.count(record.id))
                 continue;
             // The device's own Add or Change from a lost answer: it is about to send it again.
@@ -2303,7 +2340,16 @@ class CollectionSync {
                     ++counts.deleted;
                     continue;
                 }
-                if (Restore(record, link->second, error)) continue;
+                if (Owed(record.id, links)) {
+                    // The device has this edit only in the copy it dropped, so it gets it back.
+                    const auto version = owed.at(record.id);
+                    if (record.revision != version.revision && PutBack(record, version, error)) {
+                        SetOwed(LinkTo(record));
+                        gone = false;
+                    }
+                } else if (Restore(record, link->second, error)) {
+                    continue;
+                }
                 // A link from before views were kept: send the profile's version as a sync would.
             }
             if (items == window) return true;
@@ -2357,7 +2403,7 @@ class CollectionSync {
     const PimAction action;
     bool& overwriteQueued;  // per folder for the connection
     SupportedFields supported;
-    std::map<int64_t, PimLink> links, before, lost, former;  // by record
+    std::map<int64_t, PimLink> links, before, lost, former, owed;  // by record
     std::set<int64_t> resend, unconfirmed, beforeResend, beforeUnconfirmed, found, beforeFound;
     std::map<int64_t, std::string> commandedClients, lostClients;  // ClientIds of the device's Adds
     std::set<std::string> clientIds;                               // in this request
