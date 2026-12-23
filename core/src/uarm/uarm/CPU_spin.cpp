@@ -24,6 +24,7 @@ constexpr uint32_t kHeads = 16, kProofs = 4, kMostHints = 32, kMostLoose = 256, 
 // Everything a pass can read that isn't memory.
 struct State {
     uint32_t regs[16], psr, spsr, banks[6][3], extra[5], cpar, pid, domains, cp15[6];
+    uint32_t clocks[3];  // the cost model's: a pass takes another number of clocks at others
 };
 
 struct Word {
@@ -133,6 +134,9 @@ void capture(const ArmCpu *cpu, State &s) {
     s.pid = cpu->pid;
     s.domains = mmuGetDomainCfg(cpu->memorySystem.mmu);
     cp15MMUSpinState(cpu->cp15.cp15mmu, s.cp15);
+    s.clocks[0] = cpu->costClocks.core;
+    s.clocks[1] = cpu->costClocks.bus;
+    s.clocks[2] = cpu->costClocks.memory;
 }
 
 bool same(const State &a, const State &b) { return !std::memcmp(&a, &b, sizeof a); }

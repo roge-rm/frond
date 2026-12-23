@@ -442,7 +442,7 @@ static FORCE_INLINE void cpuPrvNoteAccessPolicy(struct ArmCpu *cpu, uint32_t va,
 static FORCE_INLINE auto cpuPrvCacheIndex(struct ArmCpu* cpu) {
 #ifdef FROND_CACHE_WAY_INDEX
     const cost::Core core = cost::Core(cpu->costCore);
-    return core == cost::Core::pxa25x || core == cost::Core::pxa27x ? &cpu->dcacheIndex : nullptr;
+    return cost::coreIsXscale(core) ? &cpu->dcacheIndex : nullptr;
 #else
     return static_cast<cost::CacheWayIndex*>(nullptr);
 #endif
@@ -562,7 +562,7 @@ static FORCE_INLINE uint32_t cpuPrvBufferedStore(struct ArmCpu *cpu, cost::Core 
                                                  uint32_t drain, Now &&now) {
     cost::DataCacheState &s = cpu->dcache;
     // The store thunk's page entry (CostJitHint::page), XScale only (its write buffer is 8 deep).
-    if (cpu->costJitHint && (core == cost::Core::pxa25x || core == cost::Core::pxa27x) && drain < 1024) {
+    if (cpu->costJitHint && cost::coreIsXscale(core) && drain < 1024) {
         const uint32_t entry = (va & ~0xfffu) | drain << 2 | uint32_t(p);
         uint32_t &slot = cpu->jitHint.page[(va >> 12) & 1023];
         if (slot != entry) {
@@ -615,7 +615,7 @@ static FORCE_INLINE uint32_t cpuPrvBufferedStore(struct ArmCpu *cpu, cost::Core 
 // An XScale store on an uncached page: notes the page for the store thunk (CostJitHint::page, policy 0) with the
 // store's bus time, which the thunk charges as fillStall does.
 static FORCE_INLINE void cpuPrvUncachedStorePage(struct ArmCpu *cpu, cost::Core core, uint32_t va, uint32_t fill) {
-    if (!cpu->costJitHint || (core != cost::Core::pxa25x && core != cost::Core::pxa27x) || fill >= 1024) return;
+    if (!cpu->costJitHint || !cost::coreIsXscale(core) || fill >= 1024) return;
     const uint32_t entry = (va & ~0xfffu) | fill << 2;
     uint32_t &slot = cpu->jitHint.page[(va >> 12) & 1023];
     if (slot != entry) {
@@ -1720,6 +1720,17 @@ void cpuSetCostClocks(struct ArmCpu *cpu, uint32_t coreKHz, uint32_t busKHz, uin
     if (cpu->costJitHint) cpuPrvHintPagesClear(cpu);
 }
 
+void cpuGetCostClocks(const struct ArmCpu *cpu, uint32_t *coreKHz, uint32_t *busKHz, uint32_t *memoryKHz) {
+    *coreKHz = cpu->costClocks.core;
+    *busKHz = cpu->costClocks.bus;
+    *memoryKHz = cpu->costClocks.memory;
+}
+
+void cpuGetCostCharges(const struct ArmCpu *cpu, uint32_t *fill, uint32_t *deviceLoad) {
+    *fill = cpu->cacheCosts[0].fill;
+    *deviceLoad = cpu->regionCharge[cost::device][0];
+}
+
 void cpuSetCostSdramWidth(struct ArmCpu *cpu, bool sdram16) {
     if (cpu->costSdram16 == sdram16) return;
     cpu->costSdram16 = sdram16;
@@ -1753,7 +1764,7 @@ static void cpuPrvSetCostMemory(struct ArmCpu *cpu) {
 #endif
     const cost::Core core = cost::Core(cpu->costCore);
     const bool lite = cpu->costMemory && cpu->costLiteAsked && (fast || cpu->costLiteExact) &&
-                      (core == cost::Core::pxa25x || core == cost::Core::pxa27x);
+                      cost::coreIsXscale(core);
     // Late charges (cpuSetLateCharges): Fast with the full XScale model only, on the model thread; generated code
     // logs and keeps no hint. Turning them off hands the charges so far to the debt.
     const bool late = cpu->saLate || (cpuLateAsked(cpu) && cpu->costMemory && fast);
@@ -1801,7 +1812,7 @@ bool cpuLateAsked(const struct ArmCpu *cpu) {
 #if defined(FROND_GUEST_MEMORY_PLATFORM) && defined(__aarch64__) && defined(FROND_DYNARMIC)
     if (GuestMemory::fastmemEnabled()) return false;
 #endif
-    return cpu->lateAsked && !cpu->costLiteAsked && (core == cost::Core::pxa25x || core == cost::Core::pxa27x);
+    return cpu->lateAsked && !cpu->costLiteAsked && cost::coreIsXscale(core);
 }
 
 void cpuLateStop(struct ArmCpu *cpu) {

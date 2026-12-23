@@ -469,6 +469,9 @@ int cpuJitCostPagePolicy(struct ArmCpu *cpu, uint32_t mva, bool afterAccess);
 uint64_t cpuJitStoreThunkHits(const struct ArmCpu *cpu);
 // The clocks the region and data cache charges are worked out from, in kHz.
 void cpuSetCostClocks(struct ArmCpu *cpu, uint32_t coreKHz, uint32_t busKHz, uint32_t memoryKHz);
+void cpuGetCostClocks(const struct ArmCpu *cpu, uint32_t *coreKHz, uint32_t *busKHz, uint32_t *memoryKHz);
+// The core clocks a cache line fill from SDRAM and a device load cost at those clocks.
+void cpuGetCostCharges(const struct ArmCpu *cpu, uint32_t *fill, uint32_t *deviceLoad);
 // The SDRAM bus width the data cache charges use: 16 bits (MDCNFG DWID0 set) or 32.
 void cpuSetCostSdramWidth(struct ArmCpu *cpu, bool sdram16);
 // A CP15 c7 write (crm, op2, the register's value) for the data cache model.

@@ -70,8 +70,8 @@ ArmCpu* SocPxa3xx::CreateCpu(ArmMem* memory, uint32_t resetPc, PatchDispatch* pa
     auto* cpu = cpuInit(resetPc, memory, ARM_MEMORY_SYSTEM_MMU, true, false, -1, pxa310CpuId,
                         0x0b1aa1aa, patch, pace, system, ArmCpuModel::pxa310);
     patchDispatchSetCpu(patch, cpu);
-    // Start with the shared XScale cycle costs until the PXA310 timing pass.
-    cpuSetCostModel(cpu, true, uint8_t(cost::Core::pxa27x), true);
+    // The XScale's cycle costs with the PXA310's memory. Pxa3xxRegisters sets the clocks.
+    cpuSetCostModel(cpu, true, uint8_t(cost::Core::pxa310), true);
     cpuSetJitMemoryCost(cpu, true);
     // The iPAQ 210's WinCE runs its processes under FCSE PIDs.
     cpuArm920SetJitFcseMva(cpu, true);

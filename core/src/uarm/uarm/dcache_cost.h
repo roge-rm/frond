@@ -558,6 +558,11 @@ constexpr CacheCharge kXscaleCacheCharges[3] = {
     /* sram */ {128, 64, 32, 64, 32},
     /* flash */ {448, 304, 136, 160, 96},
 };
+// PXA310: 16-bit DDR in bursts of 8, a word a clock, at what the 210's boot loader sets: tRP 4 and tRCD 4 (MDCNFG DTC 2),
+// CAS 3 (MDMRS), and the controller's tWR 2. In DDR clocks: fill 13 (tRCD, CAS, 6 for the controller, an estimate) + 8,
+// dirty half 11 (tRP, tRCD, write latency, tWR) + 4, entry 1 + 4, uncached load 13 + 4 and store 11 + 4. The 64-bit
+// system bus is never the slower side.
+constexpr SdramCharge kPxa310SdramCharge = {208, 176, 16, 0, 0, 0, 272, 240};
 // ARM920T (Zodiac, against HCLK): the XScale's figures, untuned until a Zodiac Speedy run.
 constexpr CacheCharge kArm920CacheCharges[3] = {
     /* sdram */ {448, 304, 96, 160, 96},
@@ -605,6 +610,12 @@ constexpr uint32_t liteFlashLoadWait(Clocks c) { return toCoreClocks(kLiteFlashL
 
 // sdram16 is a 16-bit SDRAM bus (MDCNFG DWID0 set), else 32-bit.
 constexpr CacheCosts cacheCosts(Core core, Region r, Clocks c, bool sdram16 = false) {
+    if (core == Core::pxa310) {
+        // The internal SRAM keeps to the system bus; its clock has no tie to the DDR's.
+        const Clocks own = r == sram ? Clocks{c.core, c.bus, c.bus} : Clocks{c.core, c.memory, c.memory};
+        if (r == sdram) return sdramCosts(kPxa310SdramCharge, own, false);
+        c = own;
+    }
     if (core != Core::arm920t && r == sdram) return sdramCosts(kXscaleSdramCharge, c, sdram16);
     const unsigned i = r == sram ? 1 : r == flash ? 2 : 0;
     const CacheCharge& g = (core == Core::arm920t ? kArm920CacheCharges : kXscaleCacheCharges)[i];
