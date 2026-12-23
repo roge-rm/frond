@@ -888,6 +888,17 @@ uint32_t RtfWord(const Bytes& bytes, size_t offset) {
            uint32_t(bytes[offset + 2]) << 16 | uint32_t(bytes[offset + 3]) << 24;
 }
 
+// The checksum of the compressed text after the 16-byte header.
+uint32_t RtfCrc(const Bytes& bytes) {
+    uint32_t crc = 0;
+    for (size_t i = 16; i < bytes.size(); ++i) {
+        crc ^= bytes[i];
+        for (int bit = 0; bit < 8; ++bit)
+            crc = (crc >> 1) ^ (crc & 1 ? 0xedb88320u : 0);
+    }
+    return crc;
+}
+
 bool ValidPayload(const std::string& text, size_t limit, bool rtf) {
     if (text.size() > (rtf ? (limit + 2) / 3 * 4 : limit)) return false;
     Bytes bytes;
@@ -898,16 +909,15 @@ bool ValidPayload(const std::string& text, size_t limit, bool rtf) {
     const auto type = RtfWord(bytes, 8);
     if (type == 0x414c454d) return RtfWord(bytes, 4) == bytes.size() - 16;
     if (type != 0x75465a4c || bytes.size() < 19) return false;
-    uint32_t crc = 0;
-    for (size_t i = 16; i < bytes.size(); ++i) {
-        crc ^= bytes[i];
-        for (int bit = 0; bit < 8; ++bit)
-            crc = (crc >> 1) ^ (crc & 1 ? 0xedb88320u : 0);
-    }
-    return crc == RtfWord(bytes, 12);
+    return RtfCrc(bytes) == RtfWord(bytes, 12);
 }
 
-std::optional<std::string> ExpandRtf(const std::string& encoded) {
+// Where one group of eight tokens starts in compressed RTF, and what comes before it in the text.
+struct RtfGroup {
+    size_t at, written;
+};
+
+std::optional<std::string> ExpandRtf(const std::string& encoded, std::vector<RtfGroup>* groups = nullptr) {
     Bytes bytes;
     if (!Unbase64(encoded, bytes)) return {};
     if (RtfWord(bytes, 8) == 0x414c454d) return std::string(bytes.begin() + 16, bytes.end());
@@ -922,6 +932,7 @@ std::optional<std::string> ExpandRtf(const std::string& encoded) {
     std::string text;
     text.reserve(length);
     for (size_t pos = 16; pos < bytes.size();) {
+        if (groups) groups->push_back({pos, text.size()});
         const auto flags = bytes[pos++];
         for (unsigned bit = 1; bit < 256 && pos < bytes.size(); bit <<= 1) {
             if (!(flags & bit)) {
@@ -946,6 +957,57 @@ std::optional<std::string> ExpandRtf(const std::string& encoded) {
         }
     }
     return {};
+}
+
+// WM5 ends a note with one more \par each time it takes a rich one, so the last one is left out
+// for it to put back. The compressed form is kept up to there, and the rest goes in as it is.
+std::string RtfToSend(const std::string& encoded) {
+    Bytes bytes;
+    std::vector<RtfGroup> groups;
+    auto text = ExpandRtf(encoded, &groups);
+    if (!text || !Unbase64(encoded, bytes)) return encoded;
+    const auto before = [&](size_t end) {
+        const auto last = end ? text->find_last_not_of(std::string_view(" \r\n\0", 4), end - 1) : std::string::npos;
+        return last == std::string::npos ? 0 : last + 1;
+    };
+    const auto close = before(text->size());
+    if (!close || (*text)[close - 1] != '}') return encoded;
+    const auto end = before(close - 1);
+    if (end < 5 || text->compare(end - 4, 4, "\\par") != 0 || (*text)[end - 5] == '\\') return encoded;
+    text->resize(end - 4);
+    *text += '}';
+    if (RtfWord(bytes, 8) == 0x414c454d) {
+        bytes.resize(16);
+        bytes.insert(bytes.end(), text->begin(), text->end());
+    } else {
+        while (groups.size() > 1 && groups.back().written >= end - 4) groups.pop_back();
+        size_t written = groups.back().written;
+        bytes.resize(groups.back().at);
+        constexpr size_t seed = 207;  // the dictionary is filled this far before the text
+        for (bool ended = false; !ended;) {
+            const auto flags = bytes.size();
+            bytes.push_back(0);
+            for (int bit = 0; bit < 8 && !ended; ++bit) {
+                if (written < text->size()) {
+                    bytes.push_back(uint8_t((*text)[written++]));
+                    continue;
+                }
+                const auto at = (seed + written) & 4095;
+                bytes[flags] |= uint8_t(1 << bit);
+                bytes.push_back(uint8_t(at >> 4));
+                bytes.push_back(uint8_t(at << 4));
+                ended = true;
+            }
+        }
+    }
+    const auto set = [&](size_t at, size_t value) {
+        for (int i = 0; i < 4; ++i) bytes[at + size_t(i)] = uint8_t(value >> (8 * i));
+    };
+    set(0, bytes.size() - 4);
+    set(4, text->size());
+    if (RtfWord(bytes, 8) != 0x414c454d) set(12, RtfCrc(bytes));
+    const auto out = Base64(bytes);
+    return ExpandRtf(out) == text && ValidPayload(out, maxRtf, true) ? out : encoded;
 }
 
 bool AppendRtfAnsi(std::string& text, unsigned byte) {
@@ -1193,6 +1255,10 @@ WbxmlNode ItemData(const PimRecord& r, const Zone& zone, bool wire = true, size_
         default: throw std::runtime_error("Unsupported AirSync item");
     }
     WriteBody(data, r, wire ? bodyLimit : std::string::npos);
+    const auto tags = LegacyBody(r.kind);
+    if (wire)
+        for (auto& node : data.children)
+            if (node.page == tags.page && node.tag == tags.rtf) node.text = RtfToSend(node.text);
     return data;
 }
 
