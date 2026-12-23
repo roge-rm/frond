@@ -347,7 +347,7 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
 
     const bool spitz = deviceTypeIsZaurus5(deviceType);
     const bool zire31 = deviceType == deviceTypeZire31;
-    const bool treo = deviceType == deviceTypeTreo650;
+    const bool treo = deviceTypeIsPxaTreo5(deviceType), treo700 = deviceTypeIsTreo700p5(deviceType);
     const bool h4350 = deviceType == deviceTypeH4350;
     if (h4350) socRev = 0;
     const bool x51v = deviceType == deviceTypeAximX51v;
@@ -448,6 +448,14 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
         h4350DirectBoot = h4350Image.directKernel;
     } else if (!x51v) {
         rom = romInit(mem, ROM_BASE, romData, romSize, true);
+    }
+    if (treo700) {
+        // The image ends with the ROM. The rest of chip select 0 reads erased.
+        if (!memRegionAdd(mem, romSize, 0x04000000 - romSize,
+                [](void*, uint32_t, uint_fast8_t size, bool write, void* data) {
+                    if (!write) std::memset(data, 0xff, size);
+                    return !write;
+                }, nullptr)) ERR("cannot map the Treo NOR");
     }
     if (spitz) {
         // Sharp writes to CS0 before entering power sleep. The boot flash is read-only.
@@ -759,14 +767,18 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
         sp.nand = x51vBoard->Nand();
     }
     if (treo) {
-        static constexpr NandSpecs specs{DiskOnChip::rowSize,
-            DiskOnChip::rowCount / DiskOnChip::rowsPerBlockPair, 7, 0, 0, {}};
-        sp.nand = nandInit(nandContent, &bufferNand, rescheduleCb, nandSize, &specs, nullptr, nullptr);
-        if (!sp.nand) ERR("cannot initialize Treo DiskOnChip");
-        treoBoard = std::make_unique<Treo650BootBoard>(sp.nand);
+        if (!treo700) {
+            static constexpr NandSpecs specs{DiskOnChip::rowSize,
+                DiskOnChip::rowCount / DiskOnChip::rowsPerBlockPair, 7, 0, 0, {}};
+            sp.nand = nandInit(nandContent, &bufferNand, rescheduleCb, nandSize, &specs, nullptr, nullptr);
+            if (!sp.nand) ERR("cannot initialize Treo DiskOnChip");
+        }
+        treoBoard = std::make_unique<Treo650BootBoard>(treo700 ? nullptr : sp.nand, treoPins(deviceType));
         if (!treoBoard->Attach(mem, gpio, getEmuTime, rescheduleCb)) ERR("cannot map Treo boot board");
         treoPace = std::make_unique<TreoPace>(*this);
         syscallDispatchSetRomPace(syscallDispatch, treoPace.get());
+    }
+    if (treo && !treo700) {
         deviceAttachTreoBluetooth(dev, *treoBoard, getEmuTime);
         auto network = std::make_unique<TreoCellularNetwork>();
         treoNetwork = network.get();
@@ -1405,7 +1417,7 @@ int SocPXA::HeadphoneDetectPin() const {
     const auto type = deviceGetType(dev);
     // The T|X DAL at 0x200960c8 and the E2 DAL at 0x200a3df6 read these pins.
     if (deviceTypeIsZaurus5(type)) return 116;
-    if (type == deviceTypeTreo650) return 38;
+    if (deviceTypeIsPxaTreo5(type)) return 38;
     if (type == deviceTypeTX) return 107;
     if (type == deviceTypeZire31 || deviceProfileIsE2Board5(type)) return 12;
     return -1;
@@ -3010,7 +3022,7 @@ bool SocPXA::IrPowerEnabled() {
     // An input/alternate-function pin has not explicitly powered this link on.
     const auto type=GetDeviceType();
     if (type == deviceTypeTG50) return deviceTg50IrPowerEnabled(dev);
-    if (type == deviceTypeTreo650 || type == deviceTypeH4350 || type == deviceTypeAximX51v) {
+    if (deviceTypeIsPxaTreo5(type) || type == deviceTypeH4350 || type == deviceTypeAximX51v) {
         constexpr uint32_t stUartClock = 1u << 5;
         return !PowerSleeping() && (pxaPwrClkClockMask(pwrClk) & stUartClock);
     }

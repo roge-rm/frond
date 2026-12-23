@@ -267,12 +267,12 @@ class SocPXA : public SocGeneric<SocPXA> {
     // thread. The cable method drives the board's detector input.
     Pxa270Udc* GetUsbController() {
         const auto type = GetDeviceType();
-        return type == deviceTypeTX || type == deviceTypeZire72 || type == deviceTypeTreo650 ||
+        return type == deviceTypeTX || type == deviceTypeZire72 || deviceTypeIsPxaTreo5(type) ||
                (x51vBoard || deviceTypeIsZaurus5(type)) ? udc2 : nullptr;
     }
     UsbDevicePort GetUsbPort() {
         if (GetDeviceType() == deviceTypeTX || GetDeviceType() == deviceTypeZire72 ||
-            GetDeviceType() == deviceTypeTreo650) return UsbDevicePort(udc2);
+            deviceTypeIsPxaTreo5(GetDeviceType())) return UsbDevicePort(udc2);
         if (x51vBoard) return UsbDevicePort(udc2,
             [](void* context) { return static_cast<SocPXA*>(context)->UsbBoardListening(); }, this);
         if (GetDeviceType() == deviceTypeH4350) return UsbDevicePort(udc1,

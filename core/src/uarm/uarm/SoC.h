@@ -172,7 +172,7 @@ class SoC {
     // False on a board with no PACE or guest calls: installs, exports, launches and the database list.
     virtual bool GuestServicesSupported() const { return true; }
     virtual bool HardResetSupported() const { return true; }
-    bool TreoHardResetPowerHeld() { return jammedKey == keyIdPower && GetDeviceType() == deviceTypeTreo650; }
+    bool TreoHardResetPowerHeld() { return jammedKey == keyIdPower && deviceTypeIsPxaTreo5(GetDeviceType()); }
     // The rx1950 was made with a CEBL of any firmware; its session records that (MachineSession.h).
     // --any-firmware with a named device: the ROM's identity wasn't checked; the session records it.
     virtual bool AnyFirmware() const { return anyFirmwareRun; }

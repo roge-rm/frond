@@ -1,9 +1,11 @@
 #pragma once
 
+#include <optional>
 #include <utility>
 
 #include "AttentionState.h"
 #include "cputil.h"
+#include "device_type5.h"
 #include "get_emu_time.h"
 #include "mem.h"
 #include "mmiodev_DiskOnChip.h"
@@ -16,9 +18,25 @@
 
 #include "savestate/savestateAll.h"
 
+// The GPIO lines that differ between the Treos. The names follow the HAL I/O descriptors in the stock DALs.
+struct TreoPins {
+    uint8_t radioIrq;       // radio wakes the CPU
+    uint8_t ringerSwitch;   // high while the switch is in its sound position
+    bool hotSyncStrap;      // SPL reads a diagnostic strap on GPIO93
+};
+inline constexpr TreoPins treo650Pins{11, 33, true};
+// The 700p drives its speaker amplifier with GPIO93.
+inline constexpr TreoPins treo700pPins{94, 4, false};
+inline constexpr const TreoPins& treoPins(int deviceType) {
+    return deviceTypeIsTreo700p5(deviceType) ? treo700pPins : treo650Pins;
+}
+
 class Treo650BootBoard {
 public:
-    explicit Treo650BootBoard(NAND* storage) : flash(storage) {}
+    // storage is the 650's DiskOnChip, nullptr on the Treos that boot from NOR.
+    Treo650BootBoard(NAND* storage, const TreoPins& pins) : pins(pins) {
+        if (storage) flash.emplace(storage);
+    }
 
     bool Attach(ArmMem* mem, PxaGpio* gpioPins, GetEmuTime guestTime, Reschedule schedule) {
         gpio = gpioPins;
@@ -26,12 +44,12 @@ public:
         reschedule = schedule;
         // SPL reads an unasserted diagnostic strap on GPIO93. AF1 uses the same pad for the
         // HotSync direct key, whose wake level comes from the keypad instead.
-        pxaGpioSetPolledInput(gpio, 93, [](void* context) {
+        if (pins.hotSyncStrap) pxaGpioSetPolledInput(gpio, 93, [](void* context) {
             return pxaGpioAlternateFunction(static_cast<PxaGpio*>(context), 93) != 1;
         }, gpio);
         // The NOR fetch region at zero holds the DiskOnChip's IPL window.
-        return memRegionAdd(mem, 0x00000800, 0x1800, FlashAccess, this) &&
-               memRegionAdd(mem, 0x00200000, 0x2000, FlashAccess, this) &&
+        return (!flash || (memRegionAdd(mem, 0x00000800, 0x1800, FlashAccess, this) &&
+                           memRegionAdd(mem, 0x00200000, 0x2000, FlashAccess, this))) &&
                memRegionAdd(mem, 0x08000000, 0x1000, AsicAccess, this);
     }
 
@@ -132,7 +150,7 @@ public:
         }
     }
 
-    void SetRadioIrq(bool asserted) { pxaGpioSetState(gpio, radioIrqPin, asserted); }
+    void SetRadioIrq(bool asserted) { pxaGpioSetState(gpio, pins.radioIrq, asserted); }
 
     AttentionState Attention() const {
         const auto now = clock.getTimeF(clock.userdata);
@@ -142,7 +160,7 @@ public:
     }
 
     void SetTrace(bool value) {
-        flash.SetTrace(value);
+        if (flash) flash->SetTrace(value);
         asic.SetTrace(value);
     }
 
@@ -152,13 +170,13 @@ public:
 
     void Reset() {
         if (HasRadio() && !RadioIoPaused()) SetRadioPower(false);
-        flash.Reset();
+        if (flash) flash->Reset();
         asic.Reset();
         pxaGpioSetState(gpio, bluetoothWakePin, false);
         RefreshBluetoothIrq();
         RefreshCpldIrq();
         failedAddress = 0;
-        pxaGpioSetState(gpio, 93, false);
+        if (pins.hotSyncStrap) pxaGpioSetState(gpio, 93, false);
     }
 
     template <typename T>
@@ -166,7 +184,7 @@ public:
         auto chunk = state.GetChunk(ChunkType::treo650Board, 7);
         if (!chunk) ERR("cannot allocate Treo 650 board state");
         SaveChunkHelper helper(*chunk);
-        flash.State(helper);
+        if (flash) flash->State(helper);
         asic.State(helper);
         asic.LedState(helper);
         asic.UartState(helper);
@@ -183,7 +201,7 @@ public:
         auto chunk = loader.GetChunkOrFail(ChunkType::treo650Board, 7, "Treo 650 board", version);
         if (!chunk) return;
         LoadChunkHelper helper(*chunk);
-        flash.State(helper);
+        if (flash) flash->State(helper);
         asic.State(helper);
         if (version >= 1) asic.LedState(helper);
         else asic.ClearLedTimers();
@@ -199,7 +217,7 @@ public:
             helper.DoBool(savedGsm);
             if (savedGsm && !cdma) savedRadio = 1;
         }
-        if (!flash.StateValid() || !asic.StateValid() ||
+        if ((flash && !flash->StateValid()) || !asic.StateValid() ||
             (savedRadio && (savedRadio != RadioKind() ||
                 !WithRadio([&](auto& baseband) { return baseband.State(helper); }))) || chunk->HasError()) {
             loader.NotifyError();
@@ -214,8 +232,8 @@ public:
         loadedRadioState = savedRadio;
         RefreshBluetoothIrq();
         RefreshCpldIrq();
-        flash.InvalidateReads();
-        pxaGpioSetState(gpio, 93, false);
+        if (flash) flash->InvalidateReads();
+        if (pins.hotSyncStrap) pxaGpioSetState(gpio, 93, false);
         failedAddress = 0;
     }
 
@@ -236,7 +254,7 @@ public:
 private:
     // HAL I/O descriptors 0x9b, 0xbd and 0x9f in the stock DAL.
     static constexpr unsigned radioPowerPin = 87;
-    static constexpr unsigned externalPowerPin = 0, chargerEnablePin = 27, radioIrqPin = 11;
+    static constexpr unsigned externalPowerPin = 0, chargerEnablePin = 27;
     // BtTransport uses HAL descriptor 0xad to arm the controller's wake signal.
     static constexpr unsigned bluetoothWakePin = 14, bluetoothIrqPin = 21, cpldIrqPin = 15;
 
@@ -309,7 +327,7 @@ private:
     static bool FlashAccess(void* context, uint32_t address, uint_fast8_t size, bool write,
                             void* data) {
         auto& board = *static_cast<Treo650BootBoard*>(context);
-        if (board.flash.Access(address & 0x1fff, size, write, data)) return true;
+        if (board.flash->Access(address & 0x1fff, size, write, data)) return true;
         if (!board.failedAddress) board.failedAddress = address;
         return false;
     }
@@ -336,7 +354,8 @@ private:
         return false;
     }
 
-    DiskOnChip flash;
+    const TreoPins& pins;
+    std::optional<DiskOnChip> flash;
     Treo650Asic6 asic;
     PxaGpio* gpio = nullptr;
     PxaUart* radioUart = nullptr;

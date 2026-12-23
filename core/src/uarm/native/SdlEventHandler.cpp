@@ -473,7 +473,7 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
                     break;
                 }
                 KeyId builtIn = soc->GamepadAttached() ? clieGamepadHostKey(scan) : keyInvalid;
-                const auto treo = soc->GetDeviceType() == deviceTypeTreo650
+                const auto treo = deviceTypeIsPxaTreo5(soc->GetDeviceType())
                     ? treoHostKey(event.key.keysym) : TreoHostKey{};
                 KeyId modifier = keyInvalid;
                 if (!builtIn) {

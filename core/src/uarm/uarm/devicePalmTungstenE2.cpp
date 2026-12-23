@@ -126,9 +126,6 @@
 */
 // clang-format on
 
-// The bootloader keypad test exits when GPLR1 bit 1 goes low.
-static constexpr unsigned treoRingerSwitchPin = 33;
-
 struct Device {
     bool treoBoot{};
     Tg50Board *tg50;
@@ -478,7 +475,18 @@ struct Device *deviceSetup(enum DeviceType5 type, struct SocPeriphs *sp,
         wm9712LEnableTreoAudio(dev->wm9712L, getTime);
         dev->mt9v111 = mt9v111Init(sp->i2c, sp->gpio, 82, 83);
         dev->qci = pxaQciInit(sp->mem, sp->ic, sp->dma, dev->mt9v111, getTime, reschedule);
-        pxaGpioSetState(dev->gpio, treoRingerSwitchPin, true);
+        pxaGpioSetState(dev->gpio, treoPins(type).ringerSwitch, true);
+        if (deviceTypeIsTreo700p5(type)) {
+            // Low keeps the SPL in its boot loader.
+            pxaGpioSetState(dev->gpio, 3, true);
+            // A 1.8 V Samsung K9F1208. The SPL reads all four ID bytes and checks the first two.
+            static constexpr NandSpecs specs{528, 4096, 5, NAND_FLAG_SAMSUNG_ADDRESSED_VIA_AREAS, 4,
+                                             {0xec, 0x36, 0xa5, 0xc0}};
+            dev->nand = directNandInit(sp->mem, deviceReschedule, 0x15000000, 0x14800000, 0x14600000, 0,
+                                       sp->gpio, 36, &specs, nandContent, nandSize, pageBuffer);
+            if (!directNandMapBurstWindow(dev->nand, sp->mem, 0x14000000, 0x600000)) ERR("cannot map the Treo NAND");
+            sp->nand = directNandGetNand(dev->nand);
+        }
         return dev;
     }
 
@@ -782,9 +790,10 @@ void deviceTouch(struct Device *dev, int x, int y) {
                   (x >= 0 && y >= 0) ? 210 + 7 * y : -1, 1000);
 }
 
-static void treo650Key(PxaKpc* kpc, uint32_t key, bool down) {
+static void treoMatrixKey(PxaKpc* kpc, DeviceType5 type, uint32_t key, bool down) {
+    using Matrix = KeyId[7][8];
     // DAL matrix in MKOUT order, with one bit per MKIN line.
-    static constexpr KeyId matrix[7][8] = {
+    static constexpr Matrix treo650 = {
         {treoKey(8), treoKey(9), keyIdHard1, keyIdHard2, keyIdHard3, keyIdPower,
          treoKey(35), treoKey(33)},
         {keyIdLeft, keyIdRight, keyIdUp, keyIdDown, keyIdSelect, keyIdVolumeUp,
@@ -800,6 +809,25 @@ static void treo650Key(PxaKpc* kpc, uint32_t key, bool down) {
         {treoKey(34), keyInvalid, keyInvalid, keyInvalid, keyInvalid, keyInvalid,
          keyInvalid, keyInvalid},
     };
+    // The 700p from board revision 4 and the 755p from revision 3.
+    static constexpr Matrix treo700p = {
+        // keyIdHard4 is the green Send key and keyIdPower the red End key.
+        {keyIdPower, treoKey(34), keyIdHard1, keyIdHard2, keyIdHard3, keyIdHome,
+         keyIdVoice, keyIdHard4},
+        {keyIdLeft, keyIdRight, keyIdUp, keyIdDown, keyIdSelect, keyIdVolumeUp,
+         keyIdVolumeDown, treoKey(8)},
+        {treoKey(30), treoKey(20), treoKey(31), treoKey(32), treoKey(35), treoKey(28),
+         treoKey(29), treoKey(19)},
+        {treoKey(18), treoKey(21), treoKey(22), treoKey(23), treoKey(24), treoKey(25),
+         treoKey(26), treoKey(27)},
+        {treoKey(10), treoKey(11), treoKey(12), treoKey(13), treoKey(14), treoKey(15),
+         treoKey(16), treoKey(17)},
+        {treoKey(0), treoKey(1), treoKey(2), treoKey(3), treoKey(4), treoKey(5),
+         treoKey(6), treoKey(7)},
+        {treoKey(9), keyInvalid, keyInvalid, keyInvalid, keyInvalid, keyInvalid,
+         keyInvalid, keyInvalid},
+    };
+    const Matrix& matrix = deviceTypeIsTreo700p5(type) ? treo700p : treo650;
     if (key == keyIdHotSync) {
         pxaKpcDirectKeyChange(kpc, 0, down);
         return;
@@ -812,8 +840,8 @@ static void treo650Key(PxaKpc* kpc, uint32_t key, bool down) {
 
 void deviceKey(struct Device *dev, uint32_t key, bool down) {
     if (dev->treoBoot) {
-        if (key == keyIdHold) pxaGpioSetState(dev->gpio, treoRingerSwitchPin, !down);
-        else treo650Key(dev->kpc, key, down);
+        if (key == keyIdHold) pxaGpioSetState(dev->gpio, treoPins(dev->type).ringerSwitch, !down);
+        else treoMatrixKey(dev->kpc, dev->type, key, down);
         return;
     }
     if (dev->tg50) { tg50BoardKey(dev->tg50, key, down); return; }
@@ -900,7 +928,7 @@ bool deviceSpitzPanelQvga(const Device* dev) {
 }
 
 bool deviceHoldSwitchOn(Device *dev) {
-    if (dev->treoBoot) return !pxaGpioInputLevel(dev->gpio, treoRingerSwitchPin);
+    if (dev->treoBoot) return !pxaGpioInputLevel(dev->gpio, treoPins(dev->type).ringerSwitch);
     return dev->tg50 && tg50BoardHoldSwitchOn(dev->tg50);
 }
 
