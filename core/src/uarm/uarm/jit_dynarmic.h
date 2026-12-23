@@ -172,12 +172,6 @@ void jitGuestInvalidateAll(FrondJit *jit, uint32_t pc);
 void jitClear(FrondJit *jit);
 // Whether the XScale JIT is in its FCSE mode (PID-tagged blocks, from the guest's first nonzero PID).
 bool jitXscaleFcse(const FrondJit *jit);
-struct Pxa310JitSlicePolicy {
-    uint8_t shortBudget;
-    uint8_t coldSlices;
-    uint8_t interpreterSlices;
-};
-Pxa310JitSlicePolicy jitPxa310SlicePolicy();
 // Count CPAR writes and changes to iWMMXt permissions.
 void jitCparWritten(bool changed);
 // For tests: whether the iWMMXt slot gives a callback for the ARM word (CDP, MCR, MRC, MCRR,

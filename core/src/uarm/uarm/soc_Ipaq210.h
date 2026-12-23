@@ -108,7 +108,9 @@ private:
     void ApplyInputs(bool reportEdges);
     static void Alarm(void* context);
     static void Resume(void* context, bool deep);
-    void Advance(uint64_t cycles, uint64_t phasePerCycle);
+    // clocks: how much NAND and DMA work to do, one step a clock. wasAsleep: at the start of these cycles.
+    void Advance(uint64_t cycles, uint64_t phasePerCycle, uint32_t clocks, bool wasAsleep);
+    uint32_t TicksToEvent(bool asleep);
     void RestoreCard(bool wasInserted, const char* id);
     CfAta::Bus CompactFlashBus();
     bool RestoreCompactFlash();
@@ -144,6 +146,10 @@ private:
     std::array<uint64_t, 12> matrixReleaseAt{};
     bool dmaPending = false, sspPending = false;
     uint64_t ticks = 0, timerPhase = 0;
+    // Fast runs the CPU to the next board event; Exact stops at every OS timer tick. batchPhase is timerPhase's
+    // step for each clock of the run under way, for timer accesses inside it. Neither is saved.
+    bool batching = false;
+    uint64_t batchPhase = 0;
     uint32_t uartPhase = 0, framePhase = 0;
     uint64_t nextInput = 0;
     uint64_t wifiPollAt = 0;
