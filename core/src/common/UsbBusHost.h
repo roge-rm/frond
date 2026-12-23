@@ -157,6 +157,7 @@ class UsbBusHost {
     Token inFlight{Token::none};
     uint8_t inFlightEndpoint{0};
     unsigned attempts{0};
+    bool failedMasked{false};  // gave up on a device that wasn't listening: connect again once it does
     uint8_t address{0}, pendingAddress{0};
     uint64_t addressAt{0};
     Control control;

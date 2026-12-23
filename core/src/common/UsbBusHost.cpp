@@ -107,6 +107,7 @@ void UsbBusHost::Detach() {
     sofRunning = false;
     address = pendingAddress = 0;
     attempts = 0;
+    failedMasked = false;
     outPending = clearHalt = false;
     outSize = 0;
     zaurusSend.clear();
@@ -126,8 +127,9 @@ void UsbBusHost::Detach() {
 }
 
 uint64_t UsbBusHost::NextWake() const {
-    if (phase == Phase::detached || phase == Phase::failed) return UINT64_MAX;
+    if (phase == Phase::detached || (phase == Phase::failed && !failedMasked)) return UINT64_MAX;
     if (poked) return 0;
+    if (phase == Phase::failed) return UINT64_MAX;
     if (phase == Phase::waitEnable) return UINT64_MAX;  // the UDE and UDCICR writes poke
     if (phase == Phase::connect || phase == Phase::reset) return phaseAt;
     uint64_t wake = inFlight != Token::none ? busyUntil : retryAt;
@@ -178,6 +180,8 @@ void UsbBusHost::Restart(const char* why) {
     StopRndis();
     if (++attempts >= maxAttempts) {
         phase = Phase::failed;
+        auto u = udc();
+        failedMasked = u.OnBus() && !u.Listening();
         Message("usb: gave up; unplug and plug in again to retry");
         return;
     }
@@ -1192,11 +1196,12 @@ void UsbBusHost::Tick(uint64_t nowNs) {
         poked = false;
         if (retryAt > now) retryAt = std::max(now, nakAt + nakRetryNs);
     }
+    if (phase == Phase::failed && failedMasked && udc().Listening()) Attach();
     if (phase == Phase::detached || phase == Phase::failed) return;
     auto u = udc();
     if (!u) return;
-    // A connection starts once the device listens for a reset and EP0 (see pxa270UdcHostListening).
-    const bool present = phase == Phase::waitEnable ? u.Listening() : u.OnBus();
+    // The device has to listen for the reset and EP0 until the reset is sent (see pxa270UdcHostListening).
+    const bool present = phase == Phase::waitEnable || phase == Phase::connect ? u.Listening() : u.OnBus();
     const bool reconnected = phase != Phase::waitEnable && u.EnableCount() != enableCount;
     if (!present || reconnected) {
         if (phase != Phase::waitEnable) {
