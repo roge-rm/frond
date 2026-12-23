@@ -11,6 +11,7 @@
 #include "device_configuration.h"
 #include "device_profile5.h"
 #include "imx1_clie_frame.h"
+#include "imx1_infrared_port.h"
 #include "pace.h"
 #include "pace_patch.h"
 #include "syscall_dispatch.h"
@@ -126,6 +127,36 @@ struct SocClieTj::InputPort final : ZodiacInputPort {
     SocClieTj& soc;
 };
 
+struct SocClieTj::InfraredPort final : Imx1InfraredPort {
+    explicit InfraredPort(SocClieTj& soc) : soc(soc) {}
+    uint64_t Time() override { return soc.GetTime(); }
+
+   protected:
+    Imx1Machine* Machine() const override { return soc.machine; }
+    bool Halted() const override { return soc.halted; }
+    bool Paused() const override { return soc.serialCheckpoints; }
+
+   private:
+    SocClieTj& soc;
+};
+
+HostInfraredPort* SocClieTj::InfraredHostPort() {
+    if (!infraredPort) infraredPort = std::make_unique<InfraredPort>(*this);
+    return infraredPort.get();
+}
+
+// With nothing on the serial ports their request to send inputs idle high.
+void SocClieTj::ApplyUartLines() {
+    if (halted) return;
+    if (RestoringCheckpoint()) {
+        if (infraredPort) infraredPort->Rewire();
+        return;
+    }
+    imx1MachineSetUartRts(machine, 1, false);
+    imx1MachineSetUartRts(machine, 2, false);
+    if (infraredPort) infraredPort->Replaced();
+}
+
 SocClieTj::~SocClieTj() {
     msCtrlrDestroy(stickSlot);
     paceReleaseExternalMemory(static_cast<RomPace*>(this));
@@ -165,9 +196,7 @@ SocClieTj* SocClieTj::Create(DeviceType5 device, const uint8_t* archiveData, siz
     if (soc->wiring.codec) {
         imx1MachineSetPcmOutput(soc->machine, ClieTjPcmSink::word, &soc->pcm);
     }
-    // Nothing is on the serial ports, so their request to send inputs idle high.
-    imx1MachineSetUartRts(soc->machine, 1, false);
-    imx1MachineSetUartRts(soc->machine, 2, false);
+    soc->ApplyUartLines();
     // The state before the first instruction, which Reset loads again.
     if (imx1MachineSaveState(soc->machine, soc->powerOn, "power-on") != Imx1StateStatus::ok) {
         error = "the i.MX1 machine's power-on state could not be kept";
@@ -201,6 +230,7 @@ void SocClieTj::StateChanged() {
     wasStopped = imx1MachineSystemStopped(machine);
     // A checkpoint restore has put the host side back already (CapturePeripheralInput).
     ApplyUsbCable();
+    ApplyUartLines();
     if (RestoringCheckpoint()) return;
     // A USB host on the bus starts again with the new machine.
     if (usbHostHooks.replaced) usbHostHooks.replaced(usbHostHooks.context);

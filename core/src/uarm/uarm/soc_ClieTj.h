@@ -122,6 +122,11 @@ class SocClieTj : public SoC, public RomPace, private MemoryStickSlot {
     bool PowerSleeping() const override { return imx1MachineSystemStopped(machine); }
     uint64_t PowerWakes() const override { return wakes; }
 
+    // UART2 with the transceiver.
+    HostInfraredPort* InfraredHostPort() override;
+    void BeginSerialCheckpoint() override { ++serialCheckpoints; }
+    void EndSerialCheckpoint() override { if (serialCheckpoints) --serialCheckpoints; }
+
     // The host picture source of the TJ27's and TJ37's camera, nullptr for the test pattern.
     void SetCameraSource(const CameraSource* source) { camera.setSource(source); }
     // Pictures the camera has sent (tools).
@@ -157,6 +162,8 @@ class SocClieTj : public SoC, public RomPace, private MemoryStickSlot {
    private:
     explicit SocClieTj(DeviceType5 type);
     struct InputPort;
+    struct InfraredPort;
+    void ApplyUartLines();
     void PumpInput();
     void PumpJog();
     void StateChanged();
@@ -205,6 +212,8 @@ class SocClieTj : public SoC, public RomPace, private MemoryStickSlot {
     bool framePending{false}, redraw{true};
 
     ClieTjPcmSink pcm;
+    std::unique_ptr<InfraredPort> infraredPort;
+    unsigned serialCheckpoints{0};
     bool usbCable{false};
     UsbHostHooks usbHostHooks{};
 

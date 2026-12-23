@@ -2105,7 +2105,9 @@ struct Probe {
         if (base == 15 || t == 15 || base == t || ((w[1] >> 16) & 15) != t) return 0;
         const uint32_t cpsr = cpuGetRegExternal(cpu, ARM_REG_NUM_CPSR);
         const uint32_t va = r[base] + (w[0] & 0xfff);
-        if ((va & 3) || (cpsr & 31) == ARM_SR_MODE_USR || !cpuArm920PeekWord(cpu, va, nullptr, &pa)) return 0;
+        // The CLIÉ TJ's infrared driver polls in user mode. The peek checks the page's permissions.
+        if ((va & 3) || ((cpsr & 31) == ARM_SR_MODE_USR && !peripherals.clieBoard()) ||
+            !cpuArm920PeekWord(cpu, va, nullptr, &pa)) return 0;
         if (!pollStatusAddress(pa)) return 0;
         flushSubmitBoard();
         uint32_t value;
