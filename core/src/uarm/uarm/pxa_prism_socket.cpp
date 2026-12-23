@@ -160,9 +160,7 @@ void PxaPrismSocket::Save(S& state) {
 
 template <typename S>
 void PxaPrismSocket::Load(S& loader) {
-    router.reset();
-    pollAt = UINT64_MAX;
-    hostDropPending = false;
+    // The host connections stay for a checkpoint or a refused load. SocPXA::StateReplaced drops them for a new session.
     // Sessions from before the card had an empty socket.
     if (!loader.HasChunk(ChunkType::pxaPrismSocket)) {
         levels = 0;
