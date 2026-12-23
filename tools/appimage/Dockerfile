@@ -8,5 +8,5 @@ RUN if [ "$ARCH" != amd64 ]; then dpkg --add-architecture $ARCH; CROSS="crossbui
     qt6-base-dev-tools qt6-base-dev:$ARCH qt6-qpa-plugins:$ARCH qt6-wayland:$ARCH libqt6svg6:$ARCH \
     libsdl2-dev:$ARCH libsdl2-image-dev:$ARCH libreadline-dev:$ARCH libcurl4-openssl-dev:$ARCH \
     libslirp-dev:$ARCH libasound2-dev:$ARCH zlib1g-dev:$ARCH mtools:$ARCH \
-    libavcodec-dev:$ARCH libavutil-dev:$ARCH libfaad-dev:$ARCH libegl-dev:$ARCH libgles-dev:$ARCH \
+    libegl-dev:$ARCH libgles-dev:$ARCH \
     && rm -rf /var/lib/apt/lists/*

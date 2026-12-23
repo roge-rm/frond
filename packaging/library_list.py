@@ -199,8 +199,6 @@ def upstream(kind):
             add(*re.fullmatch(r"(.+?)-v?([0-9a-f][0-9a-f.]*)", name).groups(), url, digest)
         with open(network.__file__, encoding="utf-8") as f:
             add("pcre2", re.search(r"subprojects/pcre2-([\d.]+)/", f.read()).group(1), None, None)  # from GLib's own wrap file
-        for spec in (codecs.FFMPEG, codecs.FAAD):
-            add(*spec[0].split("-"), *spec[1:])
         with open(os.path.join(ROOT, "android/app/build.gradle.kts"), encoding="utf-8") as f:
             gradle = f.read()
         for name, key in (("SDL2", "sdl"), ("SDL2_image", "sdlImage")):
@@ -212,7 +210,8 @@ def upstream(kind):
         files = ("usr/lib/frond/btvirt", "usr/lib/frond/bluetooth-phone")
     for file in files:
         add("bluez", bluetooth.REVISION, bluetooth.URL, bluetooth.SHA256, file)
-    add(*codecs.ILBC[0].split("-"), *codecs.ILBC[1:])
+    for spec in (codecs.ILBC,) if kind == "deb" else (codecs.ILBC, codecs.FFMPEG, codecs.FAAD):
+        add(*spec[0].split("-"), *spec[1:])
     if kind == "appimage":
         for name, version, url, digest in script("tools/appimage/make-appimage.py").RUNTIME_SOURCES:
             add(name, version, url, digest)

@@ -30,22 +30,9 @@ type2-runtime	MIT, linked with libfuse	yes
 squashfuse	BSD-2-Clause, linked with libfuse	yes
 bluez	GPL-2.0-or-later, LGPL-2.1-or-later, BSD-2-Clause	yes
 faad2	GPL-2.0-or-later	yes
-ffmpeg	LGPL-3.0-or-later on Android, GPL-2.0-or-later as Debian builds it	yes
-cairo	LGPL-2.1-only (or MPL-1.1)	yes
-codec2	LGPL-2.1-only	yes
-fribidi	LGPL-2.1-or-later	yes
-gdk-pixbuf	LGPL-2.1-or-later	yes
-lame	LGPL-2.0-or-later	yes
-libdatrie,libthai	LGPL-2.1-or-later	yes
-librsvg	LGPL-2.0-or-later	yes
-libsoxr	LGPL-2.1-or-later	yes
-numactl	LGPL-2.1-only (libnuma)	yes
-pango1.0	LGPL-2.0-or-later	yes
+ffmpeg	LGPL-3.0-or-later	yes
 rtmpdump	LGPL-2.1-or-later (librtmp)	yes
-shine	LGPL-2.0-only	yes
-twolame	LGPL-2.0-or-later	yes
 util-linux	LGPL-2.1-or-later (libblkid, libmount), BSD-3-Clause (libuuid)	yes
-x264,x265,xvidcore	GPL-2.0-or-later	yes
 zvbi	GPL-2.0-only (src/pdc.c and src/packet-830.c)	stop
 sdl2,sdl2-compat,sdl3,libsdl2	zlib	yes
 sdl2_image,sdl2-image,libsdl2-image	zlib	yes
@@ -73,19 +60,7 @@ lcms2,little-cms2	MIT	no
 lerc	Apache-2.0	no
 libavif	BSD-2-Clause	no
 libb2	CC0-1.0	no
-expat	MIT	no
-fontconfig	MIT	no
-intel-mediasdk	MIT	no
 libbsd	BSD-3-Clause and others	no
-libdrm,libva,libvdpau,libx11,libxau,libxdmcp,pixman	MIT	no
-libgsm	TU-Berlin-2.0	no
-libogg,libtheora,libvorbis,opus,speex	BSD-3-Clause	no
-libselinux	Public domain	no
-libvpx	BSD-3-Clause	no
-libxml2	MIT	no
-ocl-icd	BSD-2-Clause	no
-openjpeg2	BSD-2-Clause	no
-snappy	BSD-3-Clause	no
 libcxx	Apache-2.0 WITH LLVM-exception	no
 libdecor-0	MIT	no
 libdeflate	MIT	no
@@ -108,6 +83,6 @@ nghttp2,nghttp3,ngtcp2	MIT	no
 openssl,openssl@*	Apache-2.0	no
 p11-kit	BSD-3-Clause	no
 pcre2	BSD-3-Clause	no
-rav1e,rust-rav1e	BSD-2-Clause, with Rust crates under MIT, Apache-2.0 and others	no
+rav1e	BSD-2-Clause, with Rust crates under MIT, Apache-2.0 and others	no
 svt-av1	BSD-3-Clause-Clear	no
 xz,xz-utils,liblzma	0BSD	no

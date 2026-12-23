@@ -27,7 +27,7 @@ else
 fi
 CC="${CROSS}gcc"
 CXX="${CROSS}g++"
-export FROND_MAEMO_CODECS=1 MAEMO_CODEC_ROOT="$WORK/maemo-codecs"
+export FROND_MAEMO_CODECS=1 FROND_MAEMO_DECODERS=1 MAEMO_CODEC_ROOT="$WORK/maemo-codecs"
 if [ -n "$CROSS" ]; then
     export MAEMO_CODEC_CC="$CC" MAEMO_CODEC_CXX="$CXX"
 fi

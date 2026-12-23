@@ -14,6 +14,8 @@ For full Nokia 770 audio in a native build, install `libavcodec-dev`, `libavutil
 `libfaad-dev`, then run `make -j4 FROND_MAEMO_CODECS=1`. The build uses those system
 decoders and builds a pinned static iLBC encoder. It can reuse the Android source archive
 cache or download the encoder archive on the first build. `make deb` sets the flag itself.
+Add `FROND_MAEMO_DECODERS=1` to build the decoders too, with the FFmpeg and FAAD2 versions and options the Android
+app has. The AppImages do that, so they don't need those three packages.
 
 The packages build the core without asserts (`CORE_NDEBUG=1`, set in `packaging/core-build.mk`), and packaging stops if a core still has them. `make package-cores` builds just the two cores that way. An ordinary build keeps its asserts.
 

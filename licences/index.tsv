@@ -32,8 +32,8 @@ mplus-bitmap-fonts-LICENSE	M+ BITMAP FONTS (Zaurus LC Font, 10 px)	M+ BITMAP FON
 shinonome-PUBLIC-DOMAIN	Shinonome fonts (Zaurus LC Font, 12 px)	Public domain	da
 vo-aacenc-COPYING,vo-aacenc-NOTICE,vo-aacenc-NOTICE-Android	VisualOn AAC encoder (CLIÉ Handheld Engine recording)	Apache-2.0	da
 minimp3-LICENSE	minimp3 (CLIÉ and Acer MP3 playback)	CC0-1.0	da
-ffmpeg-COPYING.LGPLv3	FFmpeg (Maemo media decoding)	LGPL-3.0-or-later	da
-faad2-COPYING	FAAD2 (Maemo AAC decoding)	GPL-2.0-or-later	da
+ffmpeg-COPYING.LGPLv3	FFmpeg (Maemo media decoding)	LGPL-3.0-or-later	da	ffmpeg
+faad2-COPYING	FAAD2 (Maemo AAC decoding)	GPL-2.0-or-later	da	faad2
 libilbc-COPYING,libilbc-PATENTS,Apache-2.0	libilbc, with Abseil (Maemo iLBC recording)	BSD-3-Clause, Apache-2.0	da	libilbc
 shine-COPYING	Shine (Acer s11 MP3 recording)	GNU Library General Public License v2	da
 sdl2_image-nanosvg-qoi-LICENSE	NanoSVG and QOI (in SDL2_image)	zlib, MIT	mw
