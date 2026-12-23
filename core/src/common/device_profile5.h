@@ -2642,9 +2642,8 @@ inline uint64_t deviceProfilePendingHardware5(const DeviceProfile5& p) {
                    uint64_t(DeviceHardware5::microphone);
     if (p.deviceType == deviceTypePalmTungstenT3)
         pending |= uint64_t(DeviceHardware5::serial) | uint64_t(DeviceHardware5::usb) |
-                   uint64_t(DeviceHardware5::infrared) | uint64_t(DeviceHardware5::bluetooth) |
-                   uint64_t(DeviceHardware5::microphone) | uint64_t(DeviceHardware5::indicators) |
-                   uint64_t(DeviceHardware5::vibrator);
+                   uint64_t(DeviceHardware5::infrared) | uint64_t(DeviceHardware5::microphone) |
+                   uint64_t(DeviceHardware5::indicators) | uint64_t(DeviceHardware5::vibrator);
     if (deviceTypeIsTungstenSlider5(p.deviceType))
         pending |= uint64_t(DeviceHardware5::serial) | uint64_t(DeviceHardware5::usb) |
                    uint64_t(DeviceHardware5::infrared) | uint64_t(DeviceHardware5::bluetooth) |
