@@ -93,7 +93,9 @@ P900Baseband::Reply P900Baseband::request(uint8_t value, uint64_t clocks, Protoc
             return {{guest, 6, 0, service, 0x19, 0x50, 2, 0, 0, 0, 0}, 11};
     }
     if (service != 0x62) {
-        const auto message = phone.request({service, signal, payload.data() + 2, payloadBytes - 2}, offlineSim);
+        const bool registered = phoneOn && offlineSim && !pending(0xc442);
+        const auto model = protocol == Protocol::p800R1c02 ? "P800" : protocol == Protocol::p910R5b01 ? "P910i" : "P900";
+        const auto message = phone.request({service, signal, payload.data() + 2, payloadBytes - 2, model}, offlineSim, registered);
         if (message.signal == P900Phone::noReply) return {};
         Reply reply;
         const unsigned size = unsigned(message.data.size()) + 2;
@@ -158,6 +160,21 @@ void P900Baseband::announceNetwork(bool registered, uint64_t clocks) {
         indicate(message.signal, message.data, clocks, registered ? registrationClocks : indicationClocks);
 }
 
+bool P900Baseband::pending(uint16_t signal) const {
+    return std::any_of(indications.begin(), indications.end(), [signal](const Indication& entry) {
+        return entry.packet[4] == uint8_t(signal) && entry.packet[5] == uint8_t(signal >> 8);
+    });
+}
+
+void P900Baseband::pollLine(uint64_t clocks) {
+    if (!lineReady() || clocks < nextLinePoll) return;
+    nextLinePoll = clocks + lineClocks;
+    if (pending(0xc442)) return;
+    phone.phoneLine().Poll(P900Phone::nanoseconds(clocks));
+    const auto sms = phone.incomingSms(clocks);
+    if (sms.signal) indicate(sms.signal, sms.data, clocks);
+}
+
 void P900Baseband::cancel(uint16_t signal) {
     indications.erase(std::remove_if(indications.begin(), indications.end(), [signal](const Indication& entry) {
         return entry.packet[4] == uint8_t(signal) && entry.packet[5] == uint8_t(signal >> 8);
@@ -178,9 +195,11 @@ void P900Baseband::indicate(uint16_t signal, const std::vector<uint8_t>& data, u
 P900Baseband::Reply P900Baseband::advance(uint64_t clocks) {
     if (startAt && clocks >= startAt) {
         startAt = 0;
+        phone.restarted();
         // OSE notification header, little-endian Ereq StartSignal and UART link pad.
         return {{0x81, 2, 0, 0, 0x84, 0xc3, 0}, 7};
     }
+    pollLine(clocks);
     if (indications.empty() || clocks < indications.front().at) return {};
     Reply reply;
     const auto packet = std::move(indications.front().packet);
@@ -200,6 +219,7 @@ P900Baseband::Reply P900Baseband::advance(uint64_t clocks) {
 uint32_t P900Baseband::clocksToEvent(uint64_t clocks) const {
     uint64_t next = startAt;
     if (!indications.empty() && (!next || indications.front().at < next)) next = indications.front().at;
+    if (lineReady() && (!next || nextLinePoll < next)) next = std::max<uint64_t>(nextLinePoll, 1);
     if (!next) return std::numeric_limits<uint32_t>::max();
     return next > clocks ? static_cast<uint32_t>(next - clocks) : 1;
 }

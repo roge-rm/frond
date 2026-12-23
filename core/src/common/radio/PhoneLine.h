@@ -1,0 +1,99 @@
+#pragma once
+
+#include <cstdint>
+#include <deque>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "CellularLink.h"
+#include "MessagingRouter.h"
+
+namespace frondRadio {
+
+// A telephone line for basebands that don't talk AT: messages, one call and its voice.
+// It knows nothing of the guest's protocol. Times are guest nanoseconds.
+class PhoneLine {
+public:
+    enum class Call : uint8_t { Idle, Outgoing, Incoming, Active };
+    enum class Event : uint8_t { Ringing, Answered, Ended };
+
+    explicit PhoneLine(std::unique_ptr<CellularLink> link = {}) : link(std::move(link)) {}
+    ~PhoneLine() { HangUp(); }
+    PhoneLine(const PhoneLine&) = delete;
+    PhoneLine& operator=(const PhoneLine&) = delete;
+
+    void SetLink(std::unique_ptr<CellularLink> value) {
+        HangUp();
+        link = std::move(value);
+    }
+    bool SetMessaging(std::shared_ptr<MessagingRouter> router, std::string_view number,
+                      MessagingCapabilities capabilities);
+    bool Connected() const { return link || messaging; }
+    std::string_view Number() const;
+    std::string_view PeerNumber() const { return link ? link->PeerLine() : std::string_view{}; }
+
+    // An SMS-SUBMIT with its service centre in front, as SmsPdu has it.
+    MessagingRouter::Result SendSms(const std::vector<uint8_t>& submit);
+    // The next SMS-DELIVER. It stays first until the guest has taken it.
+    std::optional<std::vector<uint8_t>> PendingSms(uint64_t now);
+    void AcceptSms();
+
+    Call State() const { return call; }
+    bool Incoming() const { return incoming; }
+    bool Dial(std::string_view number, uint64_t now);
+    bool Answer();
+    void HangUp();
+    std::optional<Event> Poll(uint64_t now);
+    static constexpr uint64_t pollInterval = 10'000'000;
+
+    static constexpr uint32_t voiceRate = 8000;
+    void SetMuted(bool value) { muted = value; }
+    void SendVoice(int16_t sample);
+    int16_t ReceiveVoice();
+
+    // Messages from the peer that the guest hasn't taken. Other router messages stay in the router,
+    // and a call ends when its session closes.
+    template <typename Helper>
+    bool State(Helper& helper) {
+        uint32_t count = inbox.size();
+        helper.Do32(count);
+        if (count > maxInbox) return false;
+        inbox.resize(count);
+        for (auto& pdu : inbox) {
+            uint32_t size = pdu.size();
+            helper.Do32(size);
+            if (size > maxPdu) return false;
+            pdu.resize(size);
+            if (size) helper.DoBuffer(pdu.data(), size);
+        }
+        // A message the guest was given and hasn't answered.
+        bool fromRouter = routed.has_value();
+        uint64_t id = routed.value_or(0);
+        helper.DoBool(offered).DoBool(fromRouter).Do64(id);
+        routed = fromRouter ? std::optional<uint64_t>(id) : std::nullopt;
+        return true;
+    }
+
+private:
+    void End();
+    static constexpr size_t maxInbox = 32, maxPdu = 176;
+    static constexpr uint64_t ringTime = 30'000'000'000;
+    std::unique_ptr<CellularLink> link;
+    std::shared_ptr<MessagingRouter> messaging;
+    std::string number;
+    MessagingCapabilities capabilities;
+    std::deque<std::vector<uint8_t>> inbox;
+    std::optional<uint64_t> routed;  // The router message the guest was last given.
+    bool offered = false;
+    uint64_t nextMessagePoll = 0;
+    Call call = Call::Idle;
+    bool incoming = false, muted = false;
+    uint64_t deadline = 0;
+    std::vector<uint8_t> transmit;
+    std::deque<int16_t> receive;
+};
+
+}

@@ -119,6 +119,14 @@ class RitaSoc final : public SoC, private HostInfraredPort, private MemoryStickS
     }
     std::string BluetoothState() override { return machine->hardware().bluetoothAttached() ? "on" : "off"; }
 
+    bool SetMessaging(std::shared_ptr<frondRadio::MessagingRouter> router, std::string number,
+                      frondRadio::MessagingCapabilities capabilities) {
+        messaging = std::move(router);
+        messagingNumber = std::move(number);
+        messagingCapabilities = capabilities;
+        return ConnectPhoneLine();
+    }
+
     bool SetPcLink(bool enabled, std::string& why) {
         if (enabled == bool(pcLink)) return true;
         if (!enabled) {
@@ -239,6 +247,7 @@ class RitaSoc final : public SoC, private HostInfraredPort, private MemoryStickS
         SoC::Reset();
         if (machine) next->hardware().moveBluetoothFrom(machine->hardware());
         machine = std::move(next);
+        ConnectPhoneLine();
         pcUploadsChecked.fill(false);
         if (pcLink) {
             pcLink->Reset();
@@ -250,6 +259,10 @@ class RitaSoc final : public SoC, private HostInfraredPort, private MemoryStickS
         redraw = true;
         SetBattery(battery);
         UpdateAudio();
+    }
+    bool ConnectPhoneLine() {
+        return machine && messaging &&
+               machine->hardware().phoneBaseband().phoneLine().SetMessaging(messaging, messagingNumber, messagingCapabilities);
     }
     // Host endpoints keep this port across resets and session loads.
     HostInfraredPort& Infrared() const { return *machine->hardware().infraredPort(); }
@@ -348,6 +361,9 @@ class RitaSoc final : public SoC, private HostInfraredPort, private MemoryStickS
     // The session's firmware field holds the merged core followed by the factory C: image.
     std::vector<uint8_t> firmware, saved;
     std::unique_ptr<frondNet::SlirpIp> pcLink;
+    std::shared_ptr<frondRadio::MessagingRouter> messaging;
+    std::string messagingNumber;
+    frondRadio::MessagingCapabilities messagingCapabilities;
     std::array<bool, 26> pcUploadsChecked{};
     std::unique_ptr<P900Machine> machine;
     MemoryStickController* stick = msCtrlrInitForSlot(*this);

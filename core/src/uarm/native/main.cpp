@@ -3997,6 +3997,14 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 cerr << "Messaging Centre is unavailable for this session" << endl;
         }
 
+        if (rita && options.messagingFolder && options.messagingMachine) {
+            auto store = frondRadio::MessagingStore::Open(*options.messagingFolder);
+            constexpr frondRadio::MessagingCapabilities capabilities{true, false};
+            const auto number = store ? store->Register(*options.messagingMachine, capabilities) : std::string{};
+            if (number.empty() || !store->Acquire(number) || !ritaSoc->SetMessaging(store, number, capabilities))
+                cerr << "Messaging Centre is unavailable for this session" << endl;
+        }
+
         if (board != DeviceBoard5::imx1Zodiac && (options.musicHooks || options.musicSoundFont || options.musicMidiOut))
             cerr << "--music-hooks, --music-soundfont and --music-midi-out are for the Tapwave Zodiac only; ignored" << endl;
 

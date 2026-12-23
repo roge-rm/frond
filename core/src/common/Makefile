@@ -52,6 +52,7 @@ SOURCE_CXX = 						\
 	modem/MRouterCable.cpp \
 	modem/PppServer.cpp				\
 	radio/CellularLink.cpp \
+	radio/PhoneLine.cpp \
 	radio/Cmux.cpp \
 	radio/MessagingStore.cpp \
 	radio/MessagingRouter.cpp \
