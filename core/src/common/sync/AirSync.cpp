@@ -1740,8 +1740,7 @@ class CollectionSync {
     // The link keeps the device's view of the record (its ApplicationData as WBXML in base64),
     // so a device overwrite can put it back after profile edits.
     void Remember(const PimRecord& record) {
-        const auto view = ItemView(record, zone);
-        SetLink({uint32_t(record.id), record.id, record.revision, view ? Base64(*view) : std::string()});
+        SetLink(LinkTo(record));
     }
 
     void Forget(int64_t recordId, std::string& error) {
@@ -1822,7 +1821,8 @@ class CollectionSync {
         for (const auto& [id, link] : lost) {
             const auto client = lostClients.find(id);
             const bool own = client != lostClients.end() && client->second == clientId;
-            if (links.count(id) || (same && !own)) continue;
+            // Its own can be linked: the item it was dropped for.
+            if (!own && (links.count(id) || same)) continue;
             // Another item in this request is the one that made it.
             if (!own && client != lostClients.end() && clientIds.count(client->second)) continue;
             const auto had = ViewRecord(link);
@@ -1836,17 +1836,47 @@ class CollectionSync {
     std::optional<int64_t> EditedLostAdd(const std::string& clientId, const PimRecord& item) {
         for (const auto& [id, client] : lostClients) {
             const auto link = lost.find(id);
-            if (client != clientId || link == lost.end() || links.count(id)) continue;
+            if (client != clientId || link == lost.end()) continue;
             const auto had = ViewRecord(link->second);
             if (had && ((!Name(item).empty() && Name(*had) == Name(item)) || Alike(*had, item))) return id;
         }
         return std::nullopt;
     }
 
-    // The device's own command for this record in a lost answer is what it last had.
+    // The device's own command for this record in a lost answer is what it last had. An Add dropped
+    // for the record was another item there.
     PimLink Base(int64_t id) const {
         const auto again = lost.find(id);
-        return again != lost.end() && again->second.revision >= 0 ? again->second : links.at(id);
+        return again != lost.end() && again->second.revision >= 0 && !lostClients.count(id) ? again->second : links.at(id);
+    }
+
+    PimLink LinkTo(const PimRecord& record) const {
+        const auto view = ItemView(record, zone);
+        return {uint32_t(record.id), record.id, record.revision, view ? Base64(*view) : std::string()};
+    }
+
+    // Drops an uploaded copy of a record the device was already sent, once the record has what
+    // the copy had. The link to that record version finds it if the copy comes again.
+    void DropCopy(const PimLink& link, const std::string& clientId, const std::string& droppedId) {
+        const auto id = link.recordId;
+        unconfirmed.erase(id);
+        Found(id);
+        dropped.push_back(droppedId);
+        ForgetLost(id);
+        SaveLink("/commanded", link);
+        commanded[id] = link;
+        if (Digits(clientId)) commandedClients[id] = clientId;
+    }
+
+    // Puts a whole uploaded item over its record. What the item leaves out was removed on the
+    // device, unless it is an older copy or was typed in again. Then a note or picture stays here,
+    // and the result is true: it has to go back.
+    bool ApplyUpload(const WbxmlNode& data, PimRecord& record) {
+        auto whole = record;
+        ApplyWhole(data, whole, zone, supported);
+        if (profile.DeviceValue(scope, "airsync-older").empty()) record = whole;
+        else ApplyChange(data, record, zone, supported);
+        return ItemHash(record, zone) != ItemHash(whole, zone);
     }
 
     void Found(int64_t id) {
@@ -1918,7 +1948,7 @@ class CollectionSync {
     // Joins an uploaded item to the record it was linked to before the device started again.
     // Returns the ServerId to answer with, or nothing for an item that is new.
     std::optional<std::string> Rejoin(const WbxmlNode& data, const PimRecord& item, const std::string& hash,
-                                      const std::string& droppedId) {
+                                      const std::string& clientId, const std::string& droppedId) {
         std::string error;
         // The device was already sent the record, or it's gone here: the device's own copy goes.
         const auto drop = [&](int64_t id) {
@@ -1934,7 +1964,7 @@ class CollectionSync {
             const auto local = profile.FindPimRecord(id);
             if (!local || local->deleted || local->archived || links.count(id)) return drop(id);
             SetLink(link);
-            Commanded(id);
+            Commanded(id, clientId);
             Found(id);
             return ItemId(folder, id);
         }
@@ -1953,20 +1983,17 @@ class CollectionSync {
         const auto was = former.find(id);
         if (was == former.end() || found.count(id) || was->second.revision != match->revision || !Alike(*match, item))
             return std::nullopt;
-        // What a whole item leaves out was removed on the device, unless it is an older copy or was
-        // typed in again. Then a note or picture stays here and goes back.
-        auto whole = *match;
-        ApplyWhole(data, whole, zone, supported);
-        if (profile.DeviceValue(scope, "airsync-older").empty()) *match = whole;
-        else ApplyChange(data, *match, zone, supported);
-        const bool more = ItemHash(*match, zone) != ItemHash(whole, zone);
+        const bool more = ApplyUpload(data, *match);
         Must(profile.SavePimRecord(*match, error), error);
         ++counts.fromDevice;
         // When it was already sent, the older version there gets this one as a Change.
-        if (links.count(id)) return drop(id);
+        if (links.count(id)) {
+            DropCopy(LinkTo(*match), clientId, droppedId);
+            return droppedId;
+        }
         Remember(*match);
         if (more) resend.insert(id);
-        Commanded(id);
+        Commanded(id, clientId);
         Found(id);
         return ItemId(folder, id);
     }
@@ -2035,6 +2062,10 @@ class CollectionSync {
             if (!hash) return Reply(replies, as::Add, clientId, {}, "6");
             // Sent again after a lost answer: the record it made then, edited here since or not.
             if (const auto id = LostAdd(clientId, *hash)) {
+                if (links.count(*id)) {
+                    DropCopy(PimLink(lost.at(*id)), clientId, droppedId);
+                    return Reply(replies, as::Add, clientId, droppedId, "1");
+                }
                 SetLink(lost.at(*id));
                 Commanded(*id, clientId);
                 return Reply(replies, as::Add, clientId, ItemId(folder, *id), "1");
@@ -2044,9 +2075,15 @@ class CollectionSync {
                 auto local = profile.FindPimRecord(*id);
                 const bool live = local && !local->deleted && !local->archived;
                 if (live && (action == PimAction::handheldOverwrites || local->revision == lost.at(*id).revision)) {
-                    ApplyWhole(*data, *local, zone, supported);
+                    const bool more = ApplyUpload(*data, *local);
                     Must(profile.SavePimRecord(*local, error), error);
+                    if (links.count(*id)) {
+                        ++counts.fromDevice;
+                        DropCopy(LinkTo(*local), clientId, droppedId);
+                        return Reply(replies, as::Add, clientId, droppedId, "1");
+                    }
                     Remember(*local);
+                    if (more) resend.insert(*id);
                     Commanded(*id, clientId);
                     ++counts.fromDevice;
                     return Reply(replies, as::Add, clientId, ItemId(folder, *id), "1");
@@ -2070,7 +2107,7 @@ class CollectionSync {
                 return Reply(replies, as::Add, clientId, droppedId, "1");
             }
             if (action == PimAction::synchronize && !former.empty())
-                if (const auto reply = Rejoin(*data, record, *hash, droppedId))
+                if (const auto reply = Rejoin(*data, record, *hash, clientId, droppedId))
                     return Reply(replies, as::Add, clientId, *reply, "1");
             Must(profile.SavePimRecord(record, error), error);
             Remember(record);
@@ -2123,7 +2160,7 @@ class CollectionSync {
             if (action == PimAction::synchronize) {
                 // Sent again after a lost answer, or nothing new: the profile's edits since stay.
                 if (Repeats(*data, base)) {
-                    if (!lost.count(id)) return;
+                    if (!lost.count(id) || lostClients.count(id)) return;
                     SetLink(base);
                     return Commanded(id);
                 }
