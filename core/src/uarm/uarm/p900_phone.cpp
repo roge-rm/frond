@@ -238,6 +238,7 @@ void P900Phone::keepFrom(const P900Phone& old, bool master) {
     signal = old.signal;
     channels = old.channels;
     phoneBook = old.phoneBook;
+    line.KeepMessages(old.line);
     if (!master) {
         attachMode = old.attachMode;
         messageBearer = old.messageBearer;
