@@ -1239,8 +1239,15 @@ std::optional<std::string> ItemHash(const PimRecord& r, const Zone& zone) {
 }
 
 // The same without the event UID made from the record's id, to compare with an item that has none.
+// WM5 also turns a plain note it was sent into a rich one, at times with one more line end, so
+// only the text counts.
 std::optional<std::string> UnlinkedHash(PimRecord r, const Zone& zone) {
     r.id = 0;
+    if (auto note = Field(r, "note"); !note.empty()) {
+        r.fields.erase("airsyncRtf");
+        note.erase(note.find_last_not_of("\r\n") + 1);
+        StoreField(r, "note", note);
+    }
     return ItemHash(r, zone);
 }
 
@@ -1325,10 +1332,16 @@ class CollectionSync {
                 ClearLinks("/before", before);
                 base.clear();
             }
-            if (!base.empty()) RollBack();
+            // Without word of the last answer, the device may have the items it added or not.
+            const bool sure = base.empty();
+            std::vector<PimLink> added;
+            for (const auto& [id, link] : before)
+                if (const auto it = links.find(id); link.revision < 0 && it != links.end()) added.push_back(it->second);
+            if (!sure) RollBack();
+            for (const auto& link : added) links.emplace(link.recordId, link);
             ClearLinks("/lost", lost);
             // An item not found yet keeps the link from the first start: the device has that version.
-            const bool tracked = profile.DeviceValue(scope, "airsync-tracked") == "1";
+            const bool tracked = sure && profile.DeviceValue(scope, "airsync-tracked") == "1";
             trusted = former.empty() ? tracked : trusted && tracked;
             for (const auto& [id, link] : links) {
                 if (!former.count(id) || found.count(id)) {
