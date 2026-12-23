@@ -66,7 +66,8 @@ class ActiveSyncForward {
         auto match = std::find_if(channels.begin(), channels.end(), [source](const Channel& c) { return c.peer == source; });
         if (match == channels.end() && session->Running() && (tcp[13] & 0x12) == 0x02) {
             match = std::find_if(channels.begin(), channels.end(), [](const Channel& c) { return !c.peer; });
-            if (match != channels.end()) match->peer = source;
+            if (match != channels.end()) match->peer = source, ++session->connections;
+            else ++session->refused;
         }
         // Unmatched sync traffic must not connect to external dccm.
         if (match == channels.end()) return false;
