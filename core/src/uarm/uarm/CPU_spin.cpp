@@ -17,7 +17,9 @@ namespace {
 // A pass longer than this isn't looked at: 1/4 ms at 624 MHz.
 constexpr uint64_t kMostClocks = 160000;
 constexpr uint32_t kMostWords = 8192, kSlots = 4 * kMostWords;
-constexpr uint32_t kHeads = 8, kProofs = 4, kMostHints = 32, kMostLoose = 256, kMostUpdates = 512;
+// Refused passes cost interpreted clocks: at most these at once, and one in kRefusedShare over time.
+constexpr uint64_t kMostRefused = 4 * kMostClocks, kRefusedShare = 64;
+constexpr uint32_t kHeads = 16, kProofs = 4, kMostHints = 32, kMostLoose = 256, kMostUpdates = 512;
 
 // Everything a pass can read that isn't memory.
 struct State {
@@ -59,7 +61,7 @@ struct Proof {
 struct Head {
     uint32_t pc = 0, wait = 0, failures = 0;
     State state;
-    uint64_t clock = 0;
+    uint64_t clock = 0, used = 0;
 };
 
 enum class Use : uint8_t { read, store, table, code };
@@ -107,6 +109,7 @@ struct SpinSkip {
     // Words a proof failed on with the CPU as it was: tried as loose in the next one.
     std::vector<const uint32_t *> hints;
     uint64_t phase = 0;  // clocks into the pass a skip has got to
+    uint64_t refused = 0, refusedAt = 0;  // clocks of refused passes not yet paid off, as of refusedAt
 
     uint64_t tick = 0;
     SpinSkipStats stats;
@@ -672,8 +675,34 @@ void pass(ArmCpu *cpu, const Proof &proof, uint32_t clocks) {
         if (values[i] != *proof.loose[i].host) memAccess<4, true>(cpu->mem, proof.loose[i].pa, &values[i]);
 }
 
+// The head for a call at pc: its own, or the one longest unused. A head keeps its waits while others come and go.
+Head &headFor(SpinSkip &spin, uint32_t pc) {
+    Head *oldest = spin.heads;
+    for (Head &head : spin.heads) {
+        if (head.pc == pc) {
+            head.used = ++spin.tick;
+            return head;
+        }
+        if (head.used < oldest->used) oldest = &head;
+    }
+    *oldest = {};
+    oldest->pc = pc;
+    oldest->used = ++spin.tick;
+    return *oldest;
+}
+
+// Whether refused passes have been paid off enough to note another.
+bool affordable(SpinSkip &spin, uint64_t clock) {
+    const uint64_t paid = (clock - spin.refusedAt) / kRefusedShare;
+    spin.refused -= std::min(spin.refused, paid);
+    spin.refusedAt += paid * kRefusedShare;
+    return spin.refused < kMostRefused;
+}
+
 void giveUp(ArmCpu *cpu) {
     SpinSkip &spin = *cpu->spin;
+    spin.refused += spin.nextClock - spin.began;
+    spin.stats.refusedClocks += spin.nextClock - spin.began;
     spin.recording = false;
     ++spin.stats.refused;
     // Each failure in a row doubles the calls let by before the next try, to 1024.
@@ -713,7 +742,7 @@ void spinForget(SpinSkip *spin) {
     spin->held = nullptr;
     spin->recording = false;
     spin->hints.clear();
-    spin->phase = 0;
+    spin->phase = spin->refused = spin->refusedAt = 0;
 }
 
 bool spinRecording(const SpinSkip *spin) { return spin->recording; }
@@ -722,13 +751,11 @@ SpinNext spinAtTrap(ArmCpu *cpu, uint64_t clock, uint32_t left) {
     SpinSkip &spin = *cpu->spin;
     if (!plain(cpu)) return SpinNext::run;
     const uint32_t pc = cpu->regs[REG_NO_PC];
-    Head &head = spin.heads[(pc >> 2) & (kHeads - 1)];
     State now;
     capture(cpu, now);
     if (Proof *proof = findProof(spin, now)) return hold(cpu, *proof, clock, left);
-    const bool again = head.pc == pc && clock - head.clock <= kMostClocks && same(head.state, now);
-    if (head.pc != pc) head.failures = head.wait = 0;
-    head.pc = pc;
+    Head &head = headFor(spin, pc);
+    const bool again = head.clock && clock - head.clock <= kMostClocks && same(head.state, now);
     head.clock = clock;
     if (!again) {
         head.state = now;
@@ -738,6 +765,7 @@ SpinNext spinAtTrap(ArmCpu *cpu, uint64_t clock, uint32_t left) {
         --head.wait;
         return SpinNext::run;
     }
+    if (!affordable(spin, clock)) return SpinNext::run;
     spin.recording = true;
     spin.head = &head;
     spin.start = now;

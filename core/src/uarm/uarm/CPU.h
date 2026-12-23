@@ -313,6 +313,7 @@ void cpuSpinRecheck(ArmCpu *cpu);
 // Passes noted, how many of those were refused or proved idle, skips started and the clocks and passes they left out.
 struct SpinSkipStats {
     uint64_t records = 0, refused = 0, proofs = 0, skips = 0, clocks = 0, passes = 0;
+    uint64_t refusedClocks = 0;  // run in the interpreter for passes that were refused
 };
 SpinSkipStats cpuSpinSkipStats(const ArmCpu *cpu);
 // The Fast engine's hot count for this board (jitSetHot), when it has one.
