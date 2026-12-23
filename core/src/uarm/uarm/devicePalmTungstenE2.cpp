@@ -585,6 +585,7 @@ struct Device *deviceSetup(enum DeviceType5 type, struct SocPeriphs *sp,
             return dev;
         }
         if (lifeDrive) {
+            wm9712LEnableAdc(dev->wm9712L, getTime);  // built-in microphone, recorded by Voice Memo
             // SocPXA attaches the flash and the Microdrive (lifedrive_board.h).
             // The board ID is 0. The updater's DVT2 boot code and USB driver take 0 or 1.
             for (unsigned pin : {82u, 107u}) pxaGpioSetState(sp->gpio, pin, false);
