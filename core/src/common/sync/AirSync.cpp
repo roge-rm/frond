@@ -1136,9 +1136,18 @@ std::string WithoutLastLineEnds(std::string text) {
     return text;
 }
 
+// Notes here have a line feed alone at each line end.
+std::string PlainLineEnds(const std::string& text) {
+    std::string out;
+    for (size_t i = 0; i < text.size(); ++i)
+        if (text[i] != '\r' || i + 1 == text.size() || text[i + 1] != '\n') out += text[i];
+    return out;
+}
+
 // WM5 adds a line end to a note each time it makes it a rich one, so those alone don't count.
-void StoreNote(PimRecord& record, const std::string& note) {
-    if (note.empty() || WithoutLastLineEnds(note) != WithoutLastLineEnds(Field(record, "note")))
+void StoreNote(PimRecord& record, const std::string& text) {
+    const auto note = PlainLineEnds(text);
+    if (note.empty() || WithoutLastLineEnds(note) != WithoutLastLineEnds(PlainLineEnds(Field(record, "note"))))
         StoreField(record, "note", note);
 }
 
@@ -1153,11 +1162,19 @@ size_t BodyCharacters(const std::string& body) {
     return std::count_if(body.begin(), body.end(), [](char byte) { return !Utf8Continuation(byte); });
 }
 
+// WM5 leaves out a line feed that has no carriage return.
+std::string CrLf(const std::string& body) {
+    std::string out;
+    for (size_t i = 0; i < body.size(); ++i) {
+        if (body[i] == '\n' && (!i || body[i - 1] != '\r')) out += '\r';
+        out += body[i];
+    }
+    return out;
+}
+
 std::string BodyHash(const std::string& body) {
     // Host editors can change CRLF to LF during an unrelated edit.
-    std::string normalized;
-    for (size_t i = 0; i < body.size(); ++i)
-        if (body[i] != '\r' || i + 1 == body.size() || body[i + 1] != '\n') normalized += body[i];
+    const auto normalized = PlainLineEnds(body);
     return Sha256Hex(reinterpret_cast<const uint8_t*>(normalized.data()), normalized.size());
 }
 
@@ -1214,12 +1231,13 @@ void WriteRtf(WbxmlNode& data, const BodyTags& tags, const std::string& value) {
     data.children.emplace(at, tags.page, tags.rtf, value);
 }
 
-void WriteBody(WbxmlNode& data, const PimRecord& record, size_t bodyLimit) {
+void WriteBody(WbxmlNode& data, const PimRecord& record, bool wire, size_t bodyLimit) {
     const auto tags = LegacyBody(record.kind);
-    const auto body = Field(record, "note");
+    auto body = Field(record, "note");
     const auto rtf = Field(record, "airsyncRtf");
     const auto hash = Field(record, "airsyncRtfBodyHash");
     const bool hasRtf = !rtf.empty() && hash == BodyHash(body) && ValidPayload(rtf, maxRtf, true);
+    body = wire ? CrLf(body) : PlainLineEnds(body);
     const auto firstBody = data.children.size();
     const auto characters = body.size() > bodyLimit ? BodyCharacters(body) : body.size();
     if (characters > bodyLimit) {
@@ -1254,7 +1272,7 @@ WbxmlNode ItemData(const PimRecord& r, const Zone& zone, bool wire = true, size_
         case PimKind::tasks: data = TaskData(r, zone); break;
         default: throw std::runtime_error("Unsupported AirSync item");
     }
-    WriteBody(data, r, wire ? bodyLimit : std::string::npos);
+    WriteBody(data, r, wire, wire ? bodyLimit : std::string::npos);
     const auto tags = LegacyBody(r.kind);
     if (wire)
         for (auto& node : data.children)
