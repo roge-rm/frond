@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdlib>
 #include <cstring>
 #include <optional>
 #include <utility>
@@ -11,6 +12,7 @@
 #include "mem.h"
 #include "mmiodev_DiskOnChip.h"
 #include "mmiodev_DiskOnChipG4.h"
+#include "mmiodev_MdocH3.h"
 #include "pxa_GPIO.h"
 #include "pxa_UART.h"
 #include "radio/CdmaModem.h"
@@ -43,7 +45,14 @@ inline constexpr TreoPins treo680Pins{.radioIrq = 14, .ringerSwitch = 15, .asic 
                                       .bluetoothWake = TreoPins::none, .bluetoothIrq = TreoPins::none,
                                       .cpldIrq = TreoPins::none, .vibrator = 44, .batteryWire = 94, .sdLock = 33,
                                       .headset = 116};
-inline constexpr const TreoPins& treoPins(int deviceType) {
+// The Centro starts with the 680's loader, then keeps its data on an mDOC H3 in the same window.
+inline constexpr TreoPins centroPins{.radioIrq = 14, .ringerSwitch = 15, .asic = false,
+                                     .bluetoothWake = TreoPins::none, .bluetoothIrq = TreoPins::none,
+                                     .cpldIrq = TreoPins::none, .vibrator = 22, .batteryWire = 23,
+                                     .sdLock = TreoPins::none, .headset = 116};
+inline const TreoPins& treoPins(int deviceType) {
+    // Centro bring-up, see treo680_import.cpp. It has no type of its own yet.
+    if (deviceType == deviceTypePalmTreo680 && std::getenv("CENTRO_OS")) return centroPins;
     return deviceTypeIsTreo700p5(deviceType) ? treo700pPins : deviceType == deviceTypePalmTreo680 ? treo680Pins
                                                                                                   : treo650Pins;
 }
@@ -55,6 +64,7 @@ public:
         if (!storage) return;
         if (pins.asic) flash.emplace(storage);
         else flashG4.emplace(storage);
+        if (&pins == &centroPins) disk.emplace(storage, 256u * DiskOnChipG4::rowsPerBlock, 256u * DiskOnChipG4::rowsPerBlock);
     }
 
     bool Attach(ArmMem* mem, PxaGpio* gpioPins, GetEmuTime guestTime, Reschedule schedule) {
@@ -86,7 +96,11 @@ public:
     }
 
     void SetBootBlock(const uint8_t* value) {
-        if (flashG4) flashG4->SetBootBlock(value);
+        if (!flashG4) return;
+        std::array<uint8_t, DiskOnChipG4::bootBytes> block;
+        std::copy_n(value, block.size(), block.begin());
+        if (disk) std::memcpy(&block[0x58], "GAND\0\0\0\7", 8);
+        flashG4->SetBootBlock(block.data());
     }
 
     void SetBattery(const BatteryPower& value) {
@@ -198,6 +212,7 @@ public:
     void SetTrace(bool value) {
         if (flash) flash->SetTrace(value);
         if (flashG4) flashG4->SetTrace(value);
+        if (disk) disk->SetTrace(value);
         asic.SetTrace(value);
     }
 
@@ -209,6 +224,8 @@ public:
         if (HasRadio() && !RadioIoPaused()) SetRadioPower(false);
         if (flash) flash->Reset();
         if (flashG4) flashG4->Reset();
+        if (disk) disk->Reset();
+        diskShown = false;
         wire = {};
         gpioBattery.BusReset();
         asic.Reset();
@@ -391,6 +408,10 @@ private:
     static bool FlashAccess(void* context, uint32_t address, uint_fast8_t size, bool write,
                             void* data) {
         auto& board = *static_cast<Treo650BootBoard*>(context);
+        const uint32_t offset = address & 0x1fff;
+        // The Centro's driver starts by writing here, past the G4's registers.
+        if (board.disk && write && offset == MdocH3::idComplement) board.diskShown = true;
+        if (board.diskShown && offset >= DiskOnChipG4::bootBytes) return board.disk->Access(offset, size, write, data);
         if (board.flash ? board.flash->Access(address & 0x1fff, size, write, data)
                         : board.flashG4->Access(address & 0x1fff, size, write, data)) return true;
         if (!board.failedAddress) board.failedAddress = address;
@@ -428,6 +449,8 @@ private:
     const TreoPins& pins;
     std::optional<DiskOnChip> flash;
     std::optional<DiskOnChipG4> flashG4;
+    std::optional<MdocH3> disk;  // not in saved states yet
+    bool diskShown = false;  // the window shows the H3 in place of the G4
     // The 680's 1200 mAh pack.
     Ds2761 gpioBattery{1200};
     Ds2761Wire wire;

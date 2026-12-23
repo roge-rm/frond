@@ -2,10 +2,14 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdlib>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 
 #include "sync/Sha256.h"
 #include "treo_updater.h"
+#include "../uarm/uarm/mmiodev_MdocH3.h"
 
 namespace treo680Firmware {
 namespace {
@@ -150,10 +154,29 @@ Bytes MediaHeader() {
     return header;
 }
 
+// The Centro's mDOC H3, kept in the second half of the G4 image: its attributes and an empty user partition.
+void WriteCentroDisk(Bytes& flash) {
+    const size_t first = 256 * blockPages * pageRows, user = first + MdocH3::userSector;
+    Bytes disk(sectorBytes), partitionInfo(sectorBytes);
+    Copy(disk, 0x56, "Migration1");
+    Put(partitionInfo, 0x42, 32, 2);
+    Put(partitionInfo, 0x44, 64, 2);
+    WriteSector(flash, first + MdocH3::diskAttributes, AsView(disk), {});
+    WriteSector(flash, first + MdocH3::partitionAttributes + 1, AsView(partitionInfo), {});
+    auto volume = UserDisk(first - MdocH3::userSector);
+    volume.resize(0x140 * sectorBytes);  // both FATs and the root directory
+    for (size_t i = 0; i * sectorBytes < volume.size(); ++i)
+        WriteSector(flash, user + i, AsView(volume).substr(i * sectorBytes, sectorBytes), {});
+}
+
 }  // namespace
 
 bool IsIpl(const uint8_t* bytes, size_t size) {
-    return bytes && size == iplBytes && frondSync::Sha256Hex(bytes, size) == cvtIpl;
+    if (!bytes || size != iplBytes) return false;
+    Bytes copy(bytes, bytes + size);
+    // The Centro bring-up changes the board's tag.
+    if (AsView(copy).substr(0x58, 4) == "GAND") Copy(copy, 0x58, View("LOW \0\0\0\x0c", 8));
+    return frondSync::Sha256Hex(copy.data(), size) == cvtIpl;
 }
 
 bool IsFlash(const uint8_t* bytes, size_t size) {
@@ -184,7 +207,18 @@ std::string MakeFlash(const uint8_t* bytes, size_t size, Bytes& ipl, Bytes& flas
         Require(ipl.size() == iplBytes);
         const auto spl = piece("low-spl.pdb");
         Require(spl.size() == splBytes);
-        const auto os = RomArchive(files, "low-palmos.zip.");
+        auto os = RomArchive(files, "low-palmos.zip.");
+        // Centro bring-up: CENTRO_OS names its low-palmos.zip, which the 680's loader then starts. The loader reads
+        // the board's tag from the IPL and compares it with its own.
+        const char* centro = getenv("CENTRO_OS");
+        auto loader = spl;
+        if (centro) {
+            std::ifstream file(centro, std::ios::binary);
+            os.assign(std::istreambuf_iterator<char>(file), {});
+            Require(!os.empty());
+            Copy(ipl, 0x58, View("GAND\0\0\0\7", 8));
+            for (size_t at = 0; (at = AsView(loader).find(" WOL", at)) != View::npos; at += 4) Copy(loader, at, "DNAG");
+        }
 
         flash.assign(flashBytes, 0xff);
         // The factory's record on the first page. The driver takes 0xff in the third byte as the full size chip.
@@ -192,13 +226,17 @@ std::string MakeFlash(const uint8_t* bytes, size_t size, Bytes& ipl, Bytes& flas
         // The SPL has each 512 bytes twice, as it goes on the flash, in every other page.
         for (size_t sector = 0; sector < splBytes / sectorBytes; ++sector) {
             const size_t row = splBlock * blockPages * pageRows + sector / pageRows * 2 * pageRows + sector % pageRows;
-            WriteSector(flash, row, AsView(spl).substr(sector * sectorBytes, sectorBytes), "BIPO");
+            WriteSector(flash, row, AsView(loader).substr(sector * sectorBytes, sectorBytes), "BIPO");
         }
         const auto header = MediaHeader();
         for (const size_t row : {size_t(0), 2 * pageRows})
             WriteSector(flash, headerBlock * blockPages * pageRows + row, AsView(header), View("\0\0\0\0\0\0\0\0", 8));
         WriteVolume(flash, romVolume, RomDisk(piece("low-palmos-tpl.zip.pdb"), piece("low-htc-tpl.zip.pdb"), os));
-        WriteVolume(flash, userVolume, UserDisk(userVolume.Sectors()));
+        if (centro) {
+            WriteCentroDisk(flash);
+        } else {
+            WriteVolume(flash, userVolume, UserDisk(userVolume.Sectors()));
+        }
 
         const auto rom = frondSync::Sha256Hex(os.data(), os.size());
         stock = IsIpl(ipl.data(), ipl.size()) && std::find(std::begin(knownRoms), std::end(knownRoms), rom) != std::end(knownRoms);

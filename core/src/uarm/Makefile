@@ -219,6 +219,7 @@ SOURCE_CXX =		 					\
 	uarm/nand.cpp 						\
 	uarm/mmiodev_DiskOnChip.cpp \
 	uarm/mmiodev_DiskOnChipG4.cpp \
+	uarm/mmiodev_MdocH3.cpp \
 	uarm/treo650_asic6.cpp \
 	uarm/ds2761.cpp \
 	uarm/mmiodev_DirectNAND.cpp			\
