@@ -29,6 +29,7 @@ SOURCE_CXX = 						\
 	palm_updater.cpp \
 	treo650_import.cpp \
 	tungsten_t5_import.cpp \
+	lifedrive_import.cpp \
 	clie_hhe_import.cpp \
 	newton/MnpLink.cpp \
 	newton/DockProtocol.cpp \

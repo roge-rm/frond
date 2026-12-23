@@ -13,6 +13,7 @@
 #include "jornada720_image.h"
 #include "jornada820_image.h"
 #include "LegacyCardGeometry.h"
+#include "lifedrive_import.h"
 #include "tungsten_t5_import.h"
 #include "upstream_68k_rom.h"
 
@@ -25,18 +26,18 @@ enum class DisplayMode {
     mode_240x400 = 21, mode_480x800 = 22, mode_800x480 = 23, mode_480x854 = 24, mode_640x480 = 25, mode_208x320 = 26, mode_336x240 = 27
 };
 
-enum class DeviceCohort5 { txNand, e2Nand, patchedE2, paravirtual, zire72Nor, tg50Nor, reserved, ez68k, vz68k, zodiacNor, rx1950Nand, spitzNand, epoc, zire31Nor, z22Nand, hplxRom, treoDiskOnChip, siboRom, deviceEmulator, h4350DiskOnChip, ipaq210Nand, tungstenTNor, clieHhe, sz68k, aximX51vDiskOnChip, nokia770Nand, nokiaN8x0OneNand, nokiaN900OneNand, magiccapRom, jornada720Rom, jornada820Rom, p900Flash, p800Flash, p910Flash, newtonRom, tungstenT5DiskOnChip };
+enum class DeviceCohort5 { txNand, e2Nand, patchedE2, paravirtual, zire72Nor, tg50Nor, reserved, ez68k, vz68k, zodiacNor, rx1950Nand, spitzNand, epoc, zire31Nor, z22Nand, hplxRom, treoDiskOnChip, siboRom, deviceEmulator, h4350DiskOnChip, ipaq210Nand, tungstenTNor, clieHhe, sz68k, aximX51vDiskOnChip, nokia770Nand, nokiaN8x0OneNand, nokiaN900OneNand, magiccapRom, jornada720Rom, jornada820Rom, p900Flash, p800Flash, p910Flash, newtonRom, tungstenT5DiskOnChip, lifeDriveNor };
 enum class DeviceSupport5 { txDesktop, e2Desktop, zire72Desktop, inheritedUnverified, staged, reserved, experimentalDesktop, deviceEmulatorDesktop, desktop };
 // How a device is told from its firmware: the card header's company and HAL IDs, the NOR size, or a
 // big-endian 68k card header, an EPOC ROM image, a NAND boot header or an HP LX Windows CE ROM.
-enum class DeviceDetect5 { cardHeader, norSize, none, romHeader68k, epocRom, nandBoot, hplxRom, treoUpdater, siboRom, deviceEmulator, h4350Updater, ipaq210Update, clieHheSplit, aximX51vDisk, nokia770Nand, nokiaN8x0OneNand, nokiaN900OneNand, magiccapRom, jornada720Rom, jornada820Rom, p900Flash, p800Flash, p910Flash, newtonRom, tungstenT5Updater };
+enum class DeviceDetect5 { cardHeader, norSize, none, romHeader68k, epocRom, nandBoot, hplxRom, treoUpdater, siboRom, deviceEmulator, h4350Updater, ipaq210Update, clieHheSplit, aximX51vDisk, nokia770Nand, nokiaN8x0OneNand, nokiaN900OneNand, magiccapRom, jornada720Rom, jornada820Rom, p900Flash, p800Flash, p910Flash, newtonRom, tungstenT5Updater, lifeDriveUpdater };
 // Which board model runs it. ez328, vz328 and sz328 run in frond-68k, the others in frond. imx1Zodiac is the
 // guarded i.MX1 machine behind SocIMX1, s3c2442Rx1950 the S3C2442 machine behind SocS3C2442, windermereRevo
 // the Windermere machine behind SocRevo.
 enum class DeviceBoard5 { pxa255E2, pxa270Tx, pxa270Zire72, paravirtual, none, pxa250SonyTG50, ez328, vz328, imx1Zodiac,
                           s3c2442Rx1950, pxa270Spitz, windermereRevo, pxa255Zire31, s3c2410Z22, sh7707HpLx, eigerSeries5, eigerOsaris, eigerGeofox,
                           pxa270Treo650, siboAsic9, s3c2410DeviceEmulator, pxa255H4350, pxa310Ipaq210, sa1100Series7,
-                          sa1110NetPad, omap1510TungstenT, sonyHhe, sz328, pxa270AximX51v, omap1710Nokia770, omap2420NokiaN8x0, omap3430NokiaN900, magiccapSony, magiccapEnvoy, sa1110Jornada720, sa1100Jornada820, rita, newtonA, newtonB, voyager, pxa270PalmDoc };
+                          sa1110NetPad, omap1510TungstenT, sonyHhe, sz328, pxa270AximX51v, omap1710Nokia770, omap2420NokiaN8x0, omap3430NokiaN900, magiccapSony, magiccapEnvoy, sa1110Jornada720, sa1100Jornada820, rita, newtonA, newtonB, voyager, pxa270PalmDoc, pxa270LifeDrive };
 // Which button bar and silkscreen art a device gets (native/DeviceControls.h draws them).
 enum class DeviceArt { none, tx, e2, zire72, m515, iiix, tg50, zodiac, hpIpaq210, hpIpaqRx1950, hpIpaqH4350,
                        m125, iiie, iiixe, v, vx, m100, m105, m500, c500, iiic, m505, m130, m520, t415, iii,
@@ -346,6 +347,18 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      DeviceNorLayout5::any, 0, 0, false, 32u << 20, 2048u << 20,
      {false, "tungsten-t5", 320, 480, 0, 112, "Home|Calendar|Contacts|Files",
       "up|down|left|right|centre|app1|app2|app3|app4|power", -1, -1, -1, -1, true, true, false,
+      "", "wallpaper"},
+     0, 0, 416000000},
+    {deviceTypePalmLifeDrive, "palm-lifedrive", "Palm LifeDrive", DeviceGroup5::palmOs5, 200505,
+     DeviceCohort5::lifeDriveNor, DeviceSupport5::staged, DeviceDetect5::lifeDriveUpdater,
+     deviceCompanyPalm5, 0x61547558 /* aTuX */, DeviceBoard5::pxa270LifeDrive, DeviceArt::lifeDrive,
+     {.network = false, .keyboard = false, .serial = false, .usb = false, .fastAudio = false,
+      .infrared = false, .bluetooth = false, .sound = true},
+     lifeDriveFirmware::norBytes, 0, 64u << 20, 64u << 20,
+     DisplayMode::mode_320x480, 1u << 6, false,
+     DeviceNorLayout5::any, 0, 0, false, 32u << 20, 2048u << 20,
+     {false, "lifedrive", 320, 480, 0, 148, "Home|Media|Files|Favorites",
+      "up|down|left|right|centre|app1|app2|app3|app4|power|voice", -1, -1, -1, -1, true, true, false,
       "", "wallpaper"},
      0, 0, 416000000},
     {deviceTypeTungstenT, "palm-tungsten-t", "Palm Tungsten T", DeviceGroup5::palmOs5, 200210,
@@ -1578,6 +1591,7 @@ inline bool deviceProfileHasHotSyncButton5(int32_t deviceType) {
     const auto* profile = deviceProfile5(deviceType);
     return profile && (profile->board == DeviceBoard5::pxa255E2 || profile->board == DeviceBoard5::imx1Zodiac ||
                        profile->board == DeviceBoard5::pxa270Tx || profile->board == DeviceBoard5::pxa270PalmDoc ||
+                       profile->board == DeviceBoard5::pxa270LifeDrive ||
                        profile->board == DeviceBoard5::pxa270Treo650 ||
                        (profile->board == DeviceBoard5::ez328) ||
                        (profile->board == DeviceBoard5::vz328 && !deviceTypeIsDana5(deviceType)));
@@ -1585,7 +1599,7 @@ inline bool deviceProfileHasHotSyncButton5(int32_t deviceType) {
 
 // Boards with a button wired to keyIdVoice.
 inline bool deviceProfileHasVoiceKey5(int32_t deviceType) {
-    return deviceType == deviceTypeZire72 || deviceType == deviceTypeTG50 || deviceTypeIsTungstenSlider5(deviceType) ||
+    return deviceType == deviceTypeZire72 || deviceType == deviceTypePalmLifeDrive || deviceType == deviceTypeTG50 || deviceTypeIsTungstenSlider5(deviceType) ||
            deviceType == deviceTypeRx1950 || deviceType == deviceTypeH4350 || deviceType == deviceTypeIpaq210 ||
            deviceType == deviceTypeAximX51v || deviceTypeIsClieUx5(deviceType) || deviceType == deviceTypeClieTH55;
 }
@@ -2603,7 +2617,7 @@ inline uint64_t deviceProfilePendingHardware5(const DeviceProfile5& p) {
                    uint64_t(DeviceHardware5::internalMedia);
     if (deviceTypeIsClieUx5(p.deviceType))
         pending |= uint64_t(DeviceHardware5::builtInKeyboard) | uint64_t(DeviceHardware5::internalMedia);
-    if (p.deviceType == deviceTypePalmTungstenT5)
+    if (p.deviceType == deviceTypePalmTungstenT5 || p.deviceType == deviceTypePalmLifeDrive)
         pending |= uint64_t(DeviceHardware5::network) | uint64_t(DeviceHardware5::serial) |
                    uint64_t(DeviceHardware5::usb) | uint64_t(DeviceHardware5::infrared) |
                    uint64_t(DeviceHardware5::bluetooth);

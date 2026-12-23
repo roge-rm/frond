@@ -2,6 +2,7 @@
 #define FROND_ZAURUS_MICRODRIVE_H
 
 #include "MachineFolder.h"
+#include "lifedrive_import.h"
 #include "SdCandidate.h"
 #include "storage/Io.h"
 #ifdef __ANDROID__
@@ -86,6 +87,47 @@ inline bool publishMicrodriveId(const std::filesystem::path& folder) {
     if (std::filesystem::is_regular_file(folder / frondMachine::microdriveId, ec)) return true;
     std::filesystem::rename(folder / microdrivePendingId, folder / frondMachine::microdriveId, ec);
     return !ec && frondStorage::syncDir(folder);
+}
+
+// A LifeDrive's drive with no machine folder, removed when the caller is done opening it.
+struct TemporaryDisk {
+    std::filesystem::path path;
+    ~TemporaryDisk() {
+        if (!path.empty()) frondStorage::removePath(path);
+    }
+};
+
+// Writes a new LifeDrive drive as a sparse file, in the machine folder or a temporary file. An existing drive of
+// the right size in the folder is kept.
+inline bool prepareLifeDriveDisk(const std::filesystem::path& folder,
+                                 const std::vector<lifeDriveFirmware::DrivePiece>& pieces,
+                                 std::filesystem::path& temporary) {
+    std::error_code ec;
+    const auto live = folder / frondMachine::microdriveSibling;
+    if (!folder.empty() && std::filesystem::exists(live, ec))
+        return std::filesystem::file_size(live, ec) == lifeDriveFirmware::driveBytes && !ec;
+    std::filesystem::path temp;
+    const auto place = folder.empty() ? std::filesystem::temp_directory_path(ec) : folder;
+    if (ec || !frondStorage::createTemp(place, ".frond.tmp-microdrive-image-", temp)) return false;
+    const auto fail = [&] {
+        frondStorage::removePath(temp);
+        return false;
+    };
+    std::filesystem::resize_file(temp, lifeDriveFirmware::driveBytes, ec);
+    if (ec) return fail();
+    {
+        const frondStorage::Fd fd(::open(temp.c_str(), O_WRONLY | O_CLOEXEC));
+        if (fd.fd < 0) return fail();
+        for (const auto& piece : pieces)
+            if (!frondStorage::writeAllAt(fd.fd, piece.bytes.data(), piece.bytes.size(), piece.offset)) return fail();
+        if (!folder.empty() && fsync(fd.fd) < 0) return fail();
+    }
+    if (folder.empty()) {
+        temporary = temp;
+        return true;
+    }
+    std::filesystem::rename(temp, live, ec);
+    return ec ? fail() : frondStorage::syncDir(folder);
 }
 
 }  // namespace frondNative

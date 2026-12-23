@@ -144,6 +144,7 @@ enum DeviceType5 {
     deviceTypeNewtonMp2100 = 144,
     // 150 to 170 are kept for the group D boards.
     deviceTypePalmTungstenT5 = 161,
+    deviceTypePalmLifeDrive = 162,
     deviceTypeInvalid = -1
 };
 
@@ -233,6 +234,11 @@ inline constexpr bool deviceTypeHasZaurusMicrodrive5(int deviceType) {
     return deviceTypeIsZaurus5(deviceType) && deviceType != deviceTypeAkita;
 }
 
+// A built-in Microdrive kept as an image in the machine's folder.
+inline constexpr bool deviceTypeHasMicrodrive5(int deviceType) {
+    return deviceTypeHasZaurusMicrodrive5(deviceType) || deviceType == deviceTypePalmLifeDrive;
+}
+
 constexpr bool deviceTypeIsPsion5mxFamily5(int deviceType) {
     return deviceType == deviceTypePsion5mx || deviceType == deviceTypePsionMc218 || deviceType == deviceTypePsion5mxPro;
 }
@@ -245,9 +251,9 @@ constexpr bool deviceTypeIsWorkabout5(int type) {
     return type == deviceTypePsionWorkabout || type == deviceTypePsionWorkaboutMx;
 }
 
-// The Palm TX and the Tungsten T5 share the PXA270 board's pins, codec, keypad and Bluetooth module.
+// The Palm TX, Tungsten T5 and LifeDrive share the PXA270 board's codec, keypad and Bluetooth module, and most pins.
 constexpr bool deviceTypeIsPalmTxBoard5(int type) {
-    return type == deviceTypeTX || type == deviceTypePalmTungstenT5;
+    return type == deviceTypeTX || type == deviceTypePalmTungstenT5 || type == deviceTypePalmLifeDrive;
 }
 
 constexpr bool deviceTypeIsAsic9Mx5(int type) {

@@ -43,6 +43,7 @@ SOURCE_CXX =		 					\
 	uarm/x51v_board.cpp \
 	uarm/x51v_boot.cpp \
 	uarm/spitz_pcmcia.cpp \
+	uarm/microdrive_disk.cpp \
 	uarm/spitz_cf_ethernet.cpp \
 	uarm/Dcf660w.cpp \
 	uarm/soc_OMAP1510.cpp                \

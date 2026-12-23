@@ -103,6 +103,7 @@ void frondGuestAttentionChanged(int ledColour, bool vibrate, bool lamp);
 #include "magiccap_image.h"
 #include "MagicCapSoc.h"
 #include "gles_hle.h"
+#include "lifedrive_import.h"
 #include "treo650_firmware.h"
 #include "radio/MessagingStore.h"
 #include "radio/MmsService.h"
@@ -296,6 +297,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
     // The session's second SD card (the Zodiac's slot 2) was saved in its slot.
     bool secondCardIn = false;
     bool cfIn = false, cfSwapped = false;
+    // The drive of a new LifeDrive, between reading its updater and mounting it.
+    std::vector<lifeDriveFirmware::DrivePiece> lifeDriveDisk;
     // A v9 session's NAND, attached from nand.frondnand once the SoC is made. A NAND in RAM came
     // from malloc (a session) or new[] (--nand or a blank one), freed that way once a save moves
     // it onto a file.
@@ -618,8 +621,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         sessionAnyFirmware = records.anyFirmware;
         sessionMdeProfile = records.mdeProfile;
         sessionSavedAt = records.savedAt;
-        if (!records.microdrive.empty() && deviceTypeIsZaurus5(sessionDevice)) {
-            if (!deviceTypeHasZaurusMicrodrive5(sessionDevice)) return false;
+        if (!records.microdrive.empty() && (deviceTypeIsZaurus5(sessionDevice) || deviceTypeHasMicrodrive5(sessionDevice))) {
+            if (!deviceTypeHasMicrodrive5(sessionDevice)) return false;
             if (!frondNative::validMicrodriveToken(records.microdrive)) return false;
             frondNative::microdriveGeneration() = records.microdrive;
         }
@@ -753,6 +756,14 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             if (!tungstenT5Firmware::IsIplSize(nor.size) || nand.size != tungstenT5Firmware::flashBytes || !ram.size ||
                 !savestate.size) {
                 cerr << "Palm Tungsten T5 session requires its boot block, DiskOnChip and saved machine state" << endl;
+                return false;
+            }
+            return true;
+        }
+        if (profile->detect == DeviceDetect5::lifeDriveUpdater) {
+            if (!lifeDriveFirmware::IsNor(static_cast<const uint8_t*>(nor.data), nor.size) || nand.size || !ram.size ||
+                !savestate.size) {
+                cerr << "Palm LifeDrive session requires its boot flash and saved machine state" << endl;
                 return false;
             }
             return true;
@@ -1132,6 +1143,41 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             }
             requestedDevice = deviceTypeH4350;
             nand = {norOrSessionLen, norOrSessionData.release()};
+            return true;
+        }
+        // The LifeDrive takes its updater, or a boot flash made from one with --microdrive for the drive.
+        const bool stockLifeDrive = lifeDriveFirmware::IsStockUpdater(image, norOrSessionLen);
+        if (stockLifeDrive || requestedDevice == deviceTypePalmLifeDrive) {
+            if (requestedDevice != deviceTypeInvalid && requestedDevice != deviceTypePalmLifeDrive) {
+                cerr << "This updater is for the Palm LifeDrive" << endl;
+                return false;
+            }
+            if (options.nand) {
+                cerr << "Palm LifeDrive has no NAND" << endl;
+                return false;
+            }
+            if (lifeDriveFirmware::IsNor(image, norOrSessionLen)) {
+                if (!options.microdrive) {
+                    cerr << "Palm LifeDrive: a boot flash image needs its drive with --microdrive" << endl;
+                    return false;
+                }
+                nor = {norOrSessionLen, norOrSessionData.release()};
+                return true;
+            }
+            if (!stockLifeDrive && !(options.anyFirmware && lifeDriveFirmware::IsUpdater(image, norOrSessionLen))) {
+                cerr << "Palm LifeDrive requires its 2.0 updater" << endl;
+                return false;
+            }
+            vector<uint8_t> flash;
+            const auto why = lifeDriveFirmware::MakeMachine(image, norOrSessionLen, flash, lifeDriveDisk);
+            if (!why.empty()) {
+                cerr << "Palm LifeDrive: " << why << endl;
+                return false;
+            }
+            auto copy = make_unique<uint8_t[]>(flash.size());
+            memcpy(copy.get(), flash.data(), flash.size());
+            nor = {flash.size(), copy.release()};
+            requestedDevice = deviceTypePalmLifeDrive;
             return true;
         }
         // The T5 takes its updater, or a boot block with a DiskOnChip image made from one. --any-firmware takes
@@ -2890,6 +2936,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         frondNative::managedMicrodriveFolder().clear();
         frondNative::microdriveGeneration().clear();
         cfIn = cfSwapped = false;
+        lifeDriveDisk.clear();
         sdInsertOnSwap = true;
         frondNative::slotCards().cfProtected = false;
         Options options = requested;
@@ -3075,10 +3122,11 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         const bool n900 = deviceType == deviceTypeNokiaN900;
         const bool maemo = deviceTypeIsMaemo5(deviceType);
         const bool spitz = deviceTypeIsZaurus5(deviceType);
-        const bool hasMicrodrive = deviceTypeHasZaurusMicrodrive5(deviceType);
+        const bool hasMicrodrive = deviceTypeHasMicrodrive5(deviceType);
         const bool z22 = deviceType == deviceTypePalmZ22;
         const bool treo = deviceType == deviceTypeTreo650;
         const bool t5 = deviceType == deviceTypePalmTungstenT5;
+        const bool lifeDrive = deviceType == deviceTypePalmLifeDrive;
         const bool h4350 = deviceType == deviceTypeH4350;
         const bool x51v = deviceType == deviceTypeAximX51v;
         const bool jornada = deviceTypeIsJornada5(deviceType);
@@ -3226,7 +3274,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             cerr << deviceProfile5(deviceType)->displayName << " requires its own NOR, with no NAND or debugger" << endl;
             return false;
         }
-        if ((!spitz && (options.spitzProm || options.microdrive)) ||
+        if ((!spitz && options.spitzProm) ||
             (startWithCf && !deviceTypeHasCompactFlash5(deviceType)) ||
             (options.compactFlashProtected && !startWithCf) ||
             (startWithCf && cfSwapped) ||
@@ -3248,7 +3296,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         const bool identityFailed = !rita && !magicCap && !maemo && !spitz && !ipaq210 && !clieHhe && !jornada && (
             (romInfo.IsValid() && deviceProfile5(romInfo.GetDeviceType()) && !deviceProfileTakesArmRom5(deviceType, romInfo.GetDeviceType())) ||
             unknownIdentity ||
-            (!revo && !z22 && !treo && !t5 && !hplx && !siboDevice && !(deviceProfile5(deviceType) && deviceProfile5(deviceType)->detect == DeviceDetect5::norSize) && (!romInfo.IsValid() || deviceType == DeviceType5::deviceTypeInvalid)) ||
+            (!revo && !z22 && !treo && !t5 && !lifeDrive && !hplx && !siboDevice && !(deviceProfile5(deviceType) && deviceProfile5(deviceType)->detect == DeviceDetect5::norSize) && (!romInfo.IsValid() || deviceType == DeviceType5::deviceTypeInvalid)) ||
             (revo && !deviceProfileTakesEpocRom5(deviceType, deviceProfileEpocRom5(static_cast<const uint8_t*>(nor.data), nor.size))) ||
             (treo && treoVariant == treo650Firmware::Variant::Unknown) ||
             (hplx && !HpLx::firmwareSize(static_cast<const uint8_t*>(nor.data), nor.size)) ||
@@ -3302,6 +3350,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             cerr << "device: " << deviceName5(deviceType) << " (SIBO ROM, " << nor.size << " bytes)" << endl;
         } else if (treo || t5 || h4350) {
             cerr << "device: " << deviceName5(deviceType) << " (DiskOnChip, " << nand.size << " bytes)" << endl;
+        } else if (lifeDrive) {
+            cerr << "device: palm-lifedrive (NOR, " << nor.size << " bytes, and Microdrive)" << endl;
         } else if (x51v) {
             cerr << "device: dell-axim-x51v (OS disk, " << nor.size << " bytes)" << endl;
         } else if (magicCap) {
@@ -3320,7 +3370,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             romInfo.Print(cerr, deviceType);
         }
 
-        if (!rita && !magicCap && !anyRom && !spitz && !revo && !z22 && !treo && !t5 && !h4350 && !x51v && !hplx && !jornada && !siboDevice && !mde && !ipaq210 && !clieHhe && !maemo && !sizeDetected && (!romInfo.IsValid() || deviceType == DeviceType5::deviceTypeInvalid))
+        if (!rita && !magicCap && !anyRom && !spitz && !revo && !z22 && !treo && !t5 && !lifeDrive && !h4350 && !x51v && !hplx && !jornada && !siboDevice && !mde && !ipaq210 && !clieHhe && !maemo && !sizeDetected && (!romInfo.IsValid() || deviceType == DeviceType5::deviceTypeInvalid))
             return false;
 
         // A new rx1950 takes HP's CEBL.nbf as its NOR and an OS .nbf (HP's CEOS.nbf, or one that lays out the same) as --nand, made into the 64 MB flash here.
@@ -3385,7 +3435,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                                                                                            : romInfo.GetRecommendedRamSize();
         // The ROM header doesn't distinguish the Zodiac models or report their RAM sizes.
         if (!options.ramSize && sessionDevice == deviceTypeInvalid &&
-            (deviceProfile5(deviceType)->board == DeviceBoard5::imx1Zodiac || rx1950 || ipaq210 || spitz || revo || z22 || treo || t5 || h4350 || x51v || hplx || jornada || clieHhe || maemo || magicCap || rita))
+            (deviceProfile5(deviceType)->board == DeviceBoard5::imx1Zodiac || rx1950 || ipaq210 || spitz || revo || z22 || treo || t5 || lifeDrive || h4350 || x51v || hplx || jornada || clieHhe || maemo || magicCap || rita))
             ramSize = deviceType == deviceTypeGeofoxOne ? 16u << 20 :
                       deviceType == deviceTypePsionSeries5 || deviceType == deviceTypeOregonOsaris ? 8u << 20 :
                       deviceProfile5(deviceType)->minRam;
@@ -3430,7 +3480,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         }
 
         // Windows CE, EPOC and Linux boards also run here.
-        if (!rita && !t5 && !deviceProfileRunnerEligible5(deviceType) && !magicCap && !rx1950 && !spitz && !revo && !h4350 && !x51v && !hplx &&
+        if (!rita && !t5 && !lifeDrive && !deviceProfileRunnerEligible5(deviceType) && !magicCap && !rx1950 && !spitz && !revo && !h4350 && !x51v && !hplx &&
             !jornada && !siboDevice && !mde && !ipaq210 && !clieHhe && !maemo) {
             cerr << deviceName5(deviceType) << ": native board is not implemented" << endl;
             return false;
@@ -3572,7 +3622,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         }
 
         const auto board = deviceProfile5(deviceType)->board;
-        const bool pxa270 = board == DeviceBoard5::pxa270Tx || board == DeviceBoard5::pxa270Zire72 || t5 || spitz;
+        const bool pxa270 = board == DeviceBoard5::pxa270Tx || board == DeviceBoard5::pxa270Zire72 || t5 || lifeDrive || spitz;
         if (sessionDevice == deviceTypeTG50 &&
             (memory.size != tg50RamBackingSize + 2 * MEMORY_BUFFER_GRANULARITY || !savestate.size)) {
             cerr << "TG50 session requires complete RAM and CPU/peripheral state" << endl;
@@ -4026,8 +4076,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             }
         }
 
-        // The DiskOnChip Palms' RTC follows the host's clock as the other PXA Palms do, and guest time where runs must repeat.
-        if ((treo || t5) && !(options.emulatedTime || options.runFor || options.script))
+        // The later Palms' RTC follows the host's clock as the other PXA Palms do, and guest time where runs must repeat.
+        if ((treo || t5 || lifeDrive) && !(options.emulatedTime || options.runFor || options.script))
             static_cast<SocPXA*>(soc)->SetRtcHostTimed(true);
 
         // A Treo made with --any-firmware (the apps' "Other" firmware) records the flag even with a stock IPL, and has
@@ -4144,8 +4194,25 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             std::filesystem::path disk;
             std::error_code ec;
             bool writable = options.microdriveWritable;
+            frondNative::TemporaryDisk temporaryDisk;
+            if (!lifeDriveDisk.empty()) {
+                if (options.microdrive) {
+                    cerr << "The updater makes its own drive; --microdrive goes with a boot flash image" << endl;
+                    return false;
+                }
+                if (!frondNative::prepareLifeDriveDisk(folder, lifeDriveDisk, temporaryDisk.path)) {
+                    cerr << "Could not make the Palm LifeDrive's drive" << endl;
+                    return false;
+                }
+                lifeDriveDisk = {};
+                if (!temporaryDisk.path.empty()) {
+                    cerr << "The drive is temporary. Start with --work-folder to save this machine." << endl;
+                    disk = temporaryDisk.path;
+                    writable = true;
+                }
+            }
             if (options.microdrive) disk = *options.microdrive;
-            else if (!folder.empty() && std::filesystem::is_regular_file(ownDisk, ec)) {
+            else if (disk.empty() && !folder.empty() && std::filesystem::is_regular_file(ownDisk, ec)) {
                 disk = ownDisk;
                 writable = true;
             }
@@ -4153,19 +4220,23 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             const bool managed = !disk.empty() && !folder.empty() && std::filesystem::equivalent(disk, ownDisk, ec);
             std::filesystem::path previous;
             if (managed && sessionDevice == deviceTypeInvalid && frondMachine::sessionFile(folder, previous)) {
-                cerr << "Reopen the saved Zaurus session to use its Microdrive" << endl;
+                cerr << "Reopen the saved session to use its Microdrive" << endl;
                 return false;
             }
             if (managed && !frondNative::microdriveIdFor(folder, identity)) {
-                cerr << "Could not read or establish the Zaurus Microdrive identity" << endl;
+                cerr << "Could not read or establish the Microdrive identity" << endl;
                 return false;
             }
             if (!disk.empty() && !socPxa->MountMicrodrive(disk.string().c_str(), writable,
                                                          managed ? identity.c_str() : nullptr)) {
-                cerr << "Could not open the Zaurus Microdrive image" << endl;
+                cerr << "Could not open the Microdrive image" << endl;
                 return false;
             }
             if (managed) frondNative::managedMicrodriveFolder() = folder;
+            if (lifeDrive && disk.empty()) {
+                cerr << "Palm LifeDrive session has no " << frondMachine::microdriveSibling << endl;
+                return false;
+            }
         }
         if (options.spitzMmc && !socPxa->SetSpitzMmcCard(true)) return false;
         auto* memoryStick = soc->GetMemoryStick();
@@ -4317,12 +4388,12 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             }
             static_cast<SocRevo*>(soc)->SetLocale(*options.geofoxKeyboard == "us" ? 2 : 0);
         }
-        if (spitz) {
+        if (hasMicrodrive || spitz) {
             const auto& managed = frondNative::managedMicrodriveFolder();
             const auto& generation = frondNative::microdriveGeneration();
             if ((!managed.empty() && !frondNative::settleMicrodrive(managed, *socPxa, generation, true)) ||
                 (managed.empty() && !generation.empty())) {
-                cerr << "Could not recover the matching Zaurus Microdrive generation" << endl;
+                cerr << "Could not recover the matching Microdrive generation" << endl;
                 return false;
             }
         }
@@ -5907,8 +5978,8 @@ int main(int argc, char** argv) {
     program.add_argument("--zaurus-update-mode")
         .help("Start a Zaurus with OK held, into Sharp's Maintenance Menu")
         .default_value(false).implicit_value(true);
-    program.add_argument("--microdrive").help("Zaurus internal Microdrive disk image").metavar("<disk image>");
-    program.add_argument("--microdrive-writable").help("Let the Zaurus write to the Microdrive image").default_value(false).implicit_value(true);
+    program.add_argument("--microdrive").help("Internal Microdrive disk image (Zaurus or LifeDrive)").metavar("<disk image>");
+    program.add_argument("--microdrive-writable").help("Let the device write to the Microdrive image").default_value(false).implicit_value(true);
 
     program.add_argument("--cf").help("Raw image for the CompactFlash slot").metavar("<disk image>");
     program.add_argument("--psion-os").help("Series 5mx Pro OS file or netBook OS.IMG/nb_450uk.zip to copy onto CompactFlash")

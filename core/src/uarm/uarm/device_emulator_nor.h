@@ -16,6 +16,14 @@ class DeviceEmulatorNor {
     bool arrayMode() const;
     void reset();
 
+    // The command sequence alone, for a board that keeps the flash's bytes elsewhere.
+    template <class T> void commandState(T& helper) {
+        auto value = uint8_t(state);
+        helper.Do8(value).Do32(failedOffset).Do8(failedStatus);
+        state = State(value);
+    }
+    bool commandStateValid() const { return state <= State::programFailed && failedOffset < size(); }
+
     template <class A> void stateFields(A& a) {
         uint32_t capacity = size(), uniformSector = largeSector;
         a.Fixed32(capacity).Fixed32(uniformSector);

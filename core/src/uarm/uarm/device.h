@@ -78,6 +78,7 @@ uint_fast8_t deviceGetSocRev(void);
 // device handling
 // Stop execution and finish all bus dispatch before destroying a board.
 void deviceDestroy(struct Device *dev);
+bool deviceResetting(const Device* dev);
 void deviceBeginReset(struct Device *dev);
 void deviceEndReset(struct Device *dev);
 struct Device *deviceSetup(enum DeviceType5 type, struct SocPeriphs *sp,
@@ -147,10 +148,7 @@ void deviceSetSdCardInserted(struct Device *dev, bool inserted);
 
 enum DeviceType5 deviceGetType(struct Device *dev);
 bool deviceMountMicrodrive(Device* dev, const char* path, bool writable, const char* mediaId);
-bool deviceFlushMicrodrive(const Device* dev);
-bool deviceForEachMicrodriveChange(const Device* dev, const CardBacking::OverlayFn& fn);
-bool deviceWriteMicrodriveBase(Device* dev, uint64_t offset, const void* data, size_t count);
-bool deviceResetMicrodriveOverlay(Device* dev);
+struct MicrodriveDisk* deviceMicrodrive(Device* dev);
 struct SpitzPcmcia;
 SpitzPcmcia* deviceSpitzPcmcia(Device* dev);
 bool deviceInsertCompactFlash(Device* dev, bool writeProtected);

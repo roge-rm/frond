@@ -26,7 +26,9 @@ using IrHostHooks = SerialHostHooks;
 
 struct PxaSsp;
 struct PxaGpio;
+class LifeDriveBoard;
 class PalmDocBoard;
+struct MicrodriveDisk;
 class Treo650BootBoard;
 class H4350Board;
 class X51vBoard;
@@ -127,6 +129,7 @@ class SocPXA : public SocGeneric<SocPXA> {
     bool ExecuteInjected(uint64_t maxCycles, uint64_t cyclesPerSecond) override;
     Treo650BootBoard* TreoBoard() { return treoBoard.get(); }
     PalmDocBoard* DocBoard() { return palmDocBoard.get(); }
+    LifeDriveBoard* DriveBoard() { return lifeDriveBoard.get(); }
     H4350Board* IpaqH4350Board() { return h4350Board.get(); }
     X51vBoard* AximX51vBoard() { return x51vBoard.get(); }
     const X51vBoard* AximX51vBoard() const { return x51vBoard.get(); }
@@ -141,6 +144,7 @@ class SocPXA : public SocGeneric<SocPXA> {
     bool ForEachMicrodriveChange(const CardBacking::OverlayFn& fn) const;
     bool WriteMicrodriveBase(uint64_t offset, const void* data, size_t count);
     bool ResetMicrodriveOverlay();
+    const MicrodriveDisk* Microdrive() const;
     // The external CF socket uses the card in sdCardStore(1).
     bool HasCompactFlashSlot() const override;
     bool InsertCompactFlash(bool writeProtected) override;
@@ -384,6 +388,9 @@ class SocPXA : public SocGeneric<SocPXA> {
     void FenceInput(bool on);
     std::unique_ptr<Treo650BootBoard> treoBoard;
     std::unique_ptr<PalmDocBoard> palmDocBoard;
+    std::unique_ptr<LifeDriveBoard> lifeDriveBoard;
+    // The Tungsten T5 and LifeDrive.
+    bool LatePalmBoard() const { return palmDocBoard || lifeDriveBoard; }
     class PcmciaAcxWifi* PcmciaWifi();
     std::unique_ptr<H4350Board> h4350Board;
     std::unique_ptr<X51vBoard> x51vBoard;

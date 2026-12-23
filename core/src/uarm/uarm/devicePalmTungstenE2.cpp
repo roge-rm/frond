@@ -234,6 +234,7 @@ static void deviceApplyBattery(Device *dev) {
                                                                               : PxaBatteryBoard::e2;
     wm9712LsetAuxCount(dev->wm9712L, WM9712LauxPinBmon, pxaBatteryCount(board, percent, charging));
     if (dev->type == DeviceType5::deviceTypeZire72) pxaGpioSetState(dev->gpio, 99, !charging);
+    else if (dev->type == deviceTypePalmLifeDrive) pxaGpioSetState(dev->gpio, 4, charging);
     else if (deviceTypeIsPalmTxBoard5(dev->type)) pxaGpioSetState(dev->gpio, 90, charging);
     else if (dev->type == deviceTypeZire31) pxaGpioSetState(dev->gpio, 7, charging || dev->zire31UsbAttached);
     else if (deviceProfileIsE2Board5(dev->type)) pxaGpioSetState(dev->gpio, 9, charging);
@@ -549,7 +550,7 @@ struct Device *deviceSetup(enum DeviceType5 type, struct SocPeriphs *sp,
     }
 
     if (deviceTypeIsPalmTxBoard5(type)) {
-        const bool t5 = type == deviceTypePalmTungstenT5;
+        const bool t5 = type == deviceTypePalmTungstenT5, lifeDrive = type == deviceTypePalmLifeDrive;
         dev->bcm2035 = bcm2035Init(getTime,sp->gpio,true);
         sp->btUart=sp->uarts[3];
         bcm2035RegisterWithUart(dev->bcm2035,sp->btUart);
@@ -560,9 +561,9 @@ struct Device *deviceSetup(enum DeviceType5 type, struct SocPeriphs *sp,
         // TX connects codec GPIO2/IRQ to PXA GPIO27; E2 uses GPIO3/PENDOWN directly.
         dev->wm9712L = wm9712LInit(sp->ac97, sp->gpio, -1, 27);
         if (!dev->wm9712L || !dev->kpc) ERR("cannot initialize TX board");
-        if (!keypadAddGpioKey(kp, keyIdPower, 0, false)) ERR("cannot initialize TX power key");
+        if (!keypadAddGpioKey(kp, keyIdPower, lifeDrive ? 12 : 0, lifeDrive)) ERR("cannot initialize TX power key");
         wm9712LsetAuxVoltage(dev->wm9712L, WM9712LauxPinBmon, 4200 / 3);
-        pxaGpioSetState(sp->gpio, 0, true);
+        if (!lifeDrive) pxaGpioSetState(sp->gpio, 0, true);
         pxaGpioSetState(sp->gpio, 1, true);
         if (!keypadAddGpioKey(kp, keyIdHotSync, 10, false)) ERR("cannot initialize TX HotSync line");  // palmtx.h HOTSYNC_BUTTON_N
         pxaGpioSetState(sp->gpio, 14, true);  // SD absent
@@ -579,6 +580,15 @@ struct Device *deviceSetup(enum DeviceType5 type, struct SocPeriphs *sp,
             pxaGpioSetState(sp->gpio, 13, false);
             for (unsigned pin : {80u, 86u}) pxaGpioSetState(sp->gpio, pin, true);  // board ID 3
             pxaGpioSetState(sp->gpio, 15, true);   // no USB cable
+            pxaGpioSetState(sp->gpio, 34, false);  // no sound accessory
+            pxaGpioSetState(sp->gpio, 39, true);
+            return dev;
+        }
+        if (lifeDrive) {
+            // SocPXA attaches the flash and the Microdrive (lifedrive_board.h).
+            // The board ID is 0. The updater's DVT2 boot code and USB driver take 0 or 1.
+            for (unsigned pin : {82u, 107u}) pxaGpioSetState(sp->gpio, pin, false);
+            pxaGpioSetState(sp->gpio, 3, true);    // no USB cable
             pxaGpioSetState(sp->gpio, 34, false);  // no sound accessory
             pxaGpioSetState(sp->gpio, 39, true);
             return dev;
@@ -841,6 +851,13 @@ void deviceKey(struct Device *dev, uint32_t key, bool down) {
         {keyIdHard1, keyIdHard3, keyInvalid, keyInvalid},
         {keyIdSelect, keyIdHard4, keyIdDown, keyIdLeft},
     };
+    // The LifeDrive's DAL table at BigDAL 0x48c00. The side buttons are voice (0x214) and rotate (0x215).
+    // Keys 3 and 4 are Files and Favorites. The DAL calls them hard 4 and hard 3.
+    static const KeyId lifeDriveMatrix[3][4] = {
+        {keyInvalid, keyIdHard2, keyIdHard1, keyIdCameraRotate},
+        {keyIdHard3, keyIdHard4, keyIdVoice, keyIdSelect},
+        {keyIdUp, keyIdRight, keyIdDown, keyIdLeft},
+    };
     // Zire 72 keyBits table at NOR 0x6028.
     static const KeyId zireMatrix[3][4] = {
         {keyIdPower, keyIdHard1, keyIdUp, keyIdRight},
@@ -851,7 +868,7 @@ void deviceKey(struct Device *dev, uint32_t key, bool down) {
         pxaKpcDirectKeyChange(dev->kpc, 7, down);
         return;
     }
-    const auto& matrix = deviceTypeIsPalmTxBoard5(dev->type) ? txMatrix : zireMatrix;
+    const auto& matrix = dev->type == deviceTypePalmLifeDrive ? lifeDriveMatrix : deviceTypeIsPalmTxBoard5(dev->type) ? txMatrix : zireMatrix;
     for (uint8_t col = 0; col < 3; col++)
         for (uint8_t row = 0; row < 4; row++)
             if (matrix[col][row] != keyInvalid && matrix[col][row] == key)
@@ -940,20 +957,8 @@ bool deviceMountMicrodrive(Device* dev, const char* path, bool writable, const c
     return dev->spitzPcmcia && spitzPcmciaMount(dev->spitzPcmcia, path, writable, mediaId);
 }
 
-bool deviceFlushMicrodrive(const Device* dev) {
-    return !dev->spitzPcmcia || spitzPcmciaFlushMicrodrive(dev->spitzPcmcia);
-}
-
-bool deviceForEachMicrodriveChange(const Device* dev, const CardBacking::OverlayFn& fn) {
-    return !dev->spitzPcmcia || spitzPcmciaForEachMicrodriveChange(dev->spitzPcmcia, fn);
-}
-
-bool deviceWriteMicrodriveBase(Device* dev, uint64_t offset, const void* data, size_t count) {
-    return dev->spitzPcmcia && spitzPcmciaWriteMicrodriveBase(dev->spitzPcmcia, offset, data, count);
-}
-
-bool deviceResetMicrodriveOverlay(Device* dev) {
-    return !dev->spitzPcmcia || spitzPcmciaResetMicrodriveOverlay(dev->spitzPcmcia);
+MicrodriveDisk* deviceMicrodrive(Device* dev) {
+    return dev->spitzPcmcia ? spitzPcmciaMicrodrive(dev->spitzPcmcia) : nullptr;
 }
 
 SpitzPcmcia* deviceSpitzPcmcia(Device* dev) { return dev->spitzPcmcia; }
@@ -1259,6 +1264,7 @@ void deviceDestroy(Device *dev) {
 }
 
 void deviceBeginReset(Device *dev) { dev->resetting = true; if (dev->tg50) tg50BoardBeginReset(dev->tg50); }
+bool deviceResetting(const Device* dev) { return dev->resetting; }
 void deviceEndReset(Device *dev) {
     dev->resetting = false;
     if (dev->tg50) tg50BoardEndReset(dev->tg50);
