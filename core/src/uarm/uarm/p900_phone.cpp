@@ -51,7 +51,7 @@ P900Phone::Message P900Phone::request(const Request& request, bool hasCard, bool
     if (request.service == 0x6d) {
         // The network name list.
         const auto home = homeNetwork();
-        const bool known = std::equal(home.begin(), home.end(), request.data) && request.size >= 3;
+        const bool known = request.size >= 3 && std::equal(home.begin(), home.end(), request.data);
         switch (request.signal) {
         case 0x251c: return {0x2580, {1, 0}};
         case 0x251d: {
@@ -114,7 +114,8 @@ P900Phone::Message P900Phone::request(const Request& request, bool hasCard, bool
     if (hasCard && request.service == 0x49 && request.signal == 0x0533 && request[0] == 0x9a)
         return cardFile(0x16cd, 0x9a, Bytes(0x16 - 4));
     // The card's own name for a network and location area, by record number. 0 is none.
-    if (hasCard && request.service == 0x49 && request.signal == 0x0533 && request[0] == 0xb3) {
+    if (hasCard && request.service == 0x49 && request.signal == 0x0533 && request[0] == 0xb3 &&
+        request.size >= 10) {
         Bytes out(request.data + 4, request.data + 10);
         out[5] = 0;
         return cardFile(0x16e0, 0xb3, out);
