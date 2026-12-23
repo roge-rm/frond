@@ -30,6 +30,13 @@ class NokiaIsi {
 
     void receive(const uint8_t* message, size_t size, uint64_t now);
 
+    // Clocks count from 0 again. The memory, the settings and the time stay.
+    void restart(uint64_t now) {
+        if (clockSet) *clockSet += uint32_t(now / clockHz);
+    }
+    // What the phone remembers, for StateWriter and StateReader.
+    template <class A> void archive(A& a);
+
    private:
     struct Request;
     void reply(const Request& request, uint8_t id, std::vector<uint8_t> data);
@@ -52,5 +59,40 @@ class NokiaIsi {
     std::map<uint8_t, uint8_t> settings;
     bool sim = false;
 };
+
+template <class A> void NokiaIsi::archive(A& a) {
+    bool set = clockSet.has_value();
+    uint32_t time = clockSet.value_or(0), count = uint32_t(records.size()), pairs = uint32_t(settings.size());
+    a.DoBool(sim).DoBool(set).Do32(time).Do32(count).Require(count <= 0x10000, "phone memory");
+    if (!a.ok()) return;
+    if (set) clockSet = time;
+    else clockSet.reset();
+    decltype(records) keptRecords;
+    auto record = records.begin();
+    for (uint32_t i = 0; i < count && a.ok(); ++i) {
+        uint16_t number = 0;
+        std::vector<uint8_t> bytes;
+        if (!A::loading) {
+            number = record->first;
+            bytes = (record++)->second;
+        }
+        a.Do16(number).DoVector(bytes, 256);
+        keptRecords[number] = std::move(bytes);
+    }
+    a.Do32(pairs).Require(pairs <= 256, "phone settings");
+    decltype(settings) keptSettings;
+    auto pair = settings.begin();
+    for (uint32_t i = 0; i < pairs && a.ok(); ++i) {
+        uint8_t setting = 0, value = 0;
+        if (!A::loading) {
+            setting = pair->first;
+            value = (pair++)->second;
+        }
+        a.Do8(setting).Do8(value);
+        keptSettings[setting] = value;
+    }
+    records = std::move(keptRecords);
+    settings = std::move(keptSettings);
+}
 
 #endif

@@ -30,6 +30,7 @@
 #include "DesktopControl.h"
 #include "JornadaSoc.h"
 #include "RitaSoc.h"
+#include "HelenSoc.h"
 #include "WindowId.h"
 #include "CardSwap.h"
 #include "CardTool.h"
@@ -479,6 +480,13 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             cerr << "Sony Ericsson session requires its firmware and saved machine state" << endl;
             return false;
         }
+        const bool helen = profile->board == DeviceBoard5::omap1510Helen;
+        if (helen && (!HelenSoc::MatchesFirmware(contents.nor) || !contents.nand.empty() || !contents.memory.empty() ||
+                      !contents.media.empty() || contents.savestate.empty() || contents.ramSize != profile->minRam ||
+                      contents.displayMode != int(profile->defaultDisplay))) {
+            cerr << "Nokia session requires its firmware and saved machine state" << endl;
+            return false;
+        }
         const bool jornada = deviceTypeIsJornada5(sessionDevice);
         if (jornada) {
             const uint8_t* flash = contents.nor.data();
@@ -733,7 +741,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         sdSwapped = contents.sdSwapped;
         sd2Swapped = contents.sd2Swapped;
         msSwapped = contents.msSwapped;
-        if (rita || x51v || hplx || jornada || siboSession || ipaq210 || clieRom || sessionDevice == deviceTypeMicrosoftDeviceEmulator ||
+        if (rita || helen || x51v || hplx || jornada || siboSession || ipaq210 || clieRom || sessionDevice == deviceTypeMicrosoftDeviceEmulator ||
             sessionDevice == deviceTypeNokia770 || profile->cohort == DeviceCohort5::magiccapRom) return true;
         if (profile->detect == DeviceDetect5::h4350Updater) {
             if (nor.size || nand.size != H4350Doc::rawBytes || !ram.size || !savestate.size) {
@@ -914,9 +922,20 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 coreFile, std::string_view(reinterpret_cast<const char*>(language.get()), languageSize),
                 std::string_view(reinterpret_cast<const char*>(user.get()), userSize),
                 nokiaS80Image::Model::nokia9300, firmware);
-            if (status != nokiaS80Image::Status::accepted) cerr << nokiaS80Image::Error(status) << endl;
-            else cerr << "Nokia 9300 firmware " << firmware.version << " validated. Support is in development." << endl;
-            return false;
+            if (status != nokiaS80Image::Status::accepted) {
+                cerr << nokiaS80Image::Error(status) << endl;
+                return false;
+            }
+            const auto packed = HelenSoc::PackFirmware(firmware);
+            if (packed.empty()) {
+                cerr << "The Nokia firmware doesn't fit its disk." << endl;
+                return false;
+            }
+            requestedDevice = deviceTypeNokia9300;
+            auto firmwareBytes = std::make_unique<uint8_t[]>(packed.size());
+            std::copy(packed.begin(), packed.end(), firmwareBytes.get());
+            nor = {packed.size(), firmwareBytes.release()};
+            return true;
         }
         const bool namedP900 = requestedDevice == deviceTypeSonyEricssonP900;
         const bool namedP800 = requestedDevice == deviceTypeSonyEricssonP800;
@@ -3056,6 +3075,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         const bool x51v = deviceType == deviceTypeAximX51v;
         const bool jornada = deviceTypeIsJornada5(deviceType);
         const bool rita = deviceProfile5(deviceType) && deviceProfile5(deviceType)->board == DeviceBoard5::rita;
+        const bool helen = deviceProfile5(deviceType) && deviceProfile5(deviceType)->board == DeviceBoard5::omap1510Helen;
         if (options.pcLinkCable && !rita) {
             cerr << "--pc-link-cable requires a Sony Ericsson P-series phone." << endl;
             return false;
@@ -3218,7 +3238,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         const bool unknownIdentity = romInfo.IsValid() && romInfo.GetDeviceType() == deviceTypeInvalid &&
             (romInfo.GetCompanyId() == 0x736f6e79 /* sony */ || !deviceProfile5(deviceType) ||
              deviceProfile5(deviceType)->detect != DeviceDetect5::norSize);
-        const bool identityFailed = !rita && !magicCap && !maemo && !spitz && !ipaq210 && !clieHhe && !jornada && (
+        const bool identityFailed = !rita && !helen && !magicCap && !maemo && !spitz && !ipaq210 && !clieHhe && !jornada && (
             (romInfo.IsValid() && deviceProfile5(romInfo.GetDeviceType()) && !deviceProfileTakesArmRom5(deviceType, romInfo.GetDeviceType())) ||
             unknownIdentity ||
             (!revo && !z22 && !treo && !hplx && !siboDevice && !(deviceProfile5(deviceType) && deviceProfile5(deviceType)->detect == DeviceDetect5::norSize) && (!romInfo.IsValid() || deviceType == DeviceType5::deviceTypeInvalid)) ||
@@ -3283,6 +3303,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             cerr << "device: hp-360lx (Windows CE ROM, " << nor.size << " bytes)" << endl;
         } else if (rita) {
             cerr << "device: " << deviceName5(deviceType) << " (Sony Ericsson flash set)" << endl;
+        } else if (helen) {
+            cerr << "device: " << deviceName5(deviceType) << " (Nokia flash set)" << endl;
         } else if (jornada) {
             cerr << "device: " << deviceName5(deviceType) << " (Windows CE ROM, " << nor.size << " bytes)" << endl;
         } else if (ipaq210 || maemo) {
@@ -3293,7 +3315,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             romInfo.Print(cerr, deviceType);
         }
 
-        if (!rita && !magicCap && !anyRom && !spitz && !revo && !z22 && !treo && !h4350 && !x51v && !hplx && !jornada && !siboDevice && !mde && !ipaq210 && !clieHhe && !maemo && !sizeDetected && (!romInfo.IsValid() || deviceType == DeviceType5::deviceTypeInvalid))
+        if (!rita && !helen && !magicCap && !anyRom && !spitz && !revo && !z22 && !treo && !h4350 && !x51v && !hplx && !jornada && !siboDevice && !mde && !ipaq210 && !clieHhe && !maemo && !sizeDetected && (!romInfo.IsValid() || deviceType == DeviceType5::deviceTypeInvalid))
             return false;
 
         // A new rx1950 takes HP's CEBL.nbf as its NOR and an OS .nbf (HP's CEOS.nbf, or one that lays out the same) as --nand, made into the 64 MB flash here.
@@ -3358,7 +3380,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                                                                                            : romInfo.GetRecommendedRamSize();
         // The ROM header doesn't distinguish the Zodiac models or report their RAM sizes.
         if (!options.ramSize && sessionDevice == deviceTypeInvalid &&
-            (deviceProfile5(deviceType)->board == DeviceBoard5::imx1Zodiac || rx1950 || ipaq210 || spitz || revo || z22 || treo || h4350 || x51v || hplx || jornada || clieHhe || maemo || magicCap || rita))
+            (deviceProfile5(deviceType)->board == DeviceBoard5::imx1Zodiac || rx1950 || ipaq210 || spitz || revo || z22 || treo || h4350 || x51v || hplx || jornada || clieHhe || maemo || magicCap || rita || helen))
             ramSize = deviceType == deviceTypeGeofoxOne ? 16u << 20 :
                       deviceType == deviceTypePsionSeries5 || deviceType == deviceTypeOregonOsaris ? 8u << 20 :
                       deviceProfile5(deviceType)->minRam;
@@ -3379,7 +3401,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             return false;
         }
 
-        auto firmwareError = clieHhe || x51v || jornada || rita ? DeviceFirmwareError5::none : deviceProfileValidateFirmware5(deviceType, nor.size, nand.size,
+        auto firmwareError = clieHhe || x51v || jornada || rita || helen ? DeviceFirmwareError5::none : deviceProfileValidateFirmware5(deviceType, nor.size, nand.size,
             sessionDevice != deviceTypeInvalid, options.nand.has_value() || spitz || z22 || ipaq210 || maemo, romInfo.GetFirmwareVariant());
         if (firmwareError == DeviceFirmwareError5::none && romInfo.IsValid())
             firmwareError = deviceProfileValidateNorLayout5(deviceType, romInfo.GetHeaderOffset(),
@@ -3403,7 +3425,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         }
 
         // Windows CE, EPOC and Linux boards also run here.
-        if (!rita && !deviceProfileRunnerEligible5(deviceType) && !magicCap && !rx1950 && !spitz && !revo && !h4350 && !x51v && !hplx &&
+        if (!rita && !helen && !deviceProfileRunnerEligible5(deviceType) && !magicCap && !rx1950 && !spitz && !revo && !h4350 && !x51v && !hplx &&
             !jornada && !siboDevice && !mde && !ipaq210 && !clieHhe && !maemo) {
             cerr << deviceName5(deviceType) << ": native board is not implemented" << endl;
             return false;
@@ -3497,7 +3519,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         }
         const int gdbPort = options.gdbPort ? static_cast<int>(*options.gdbPort) : -1;
 
-        if (options.desktopSocket && !rita && !magicCap && !revo && !x51v && !jornada && !deviceProfileSupportsDesktop5(deviceType)) {
+        if (options.desktopSocket && !rita && !helen && !magicCap && !revo && !x51v && !jornada && !deviceProfileSupportsDesktop5(deviceType)) {
             cerr << deviceProfile5(deviceType)->displayName << " doesn't run in the desktop app yet" << endl;
             return false;
         }
@@ -3574,6 +3596,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         }
         unique_ptr<deviceEmulator::Soc> mdeSoc;
         std::unique_ptr<RitaSoc> ritaSoc;
+        std::unique_ptr<HelenSoc> helenSoc;
         if (rita) {
             if (options.gdbPort || options.lowLatencyQueue) {
                 cerr << "GDB and low-latency audio are unavailable on Sony Ericsson phones" << endl;
@@ -3591,6 +3614,22 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 return false;
             }
             soc = ritaSoc.get();
+        } else if (helen) {
+            if (options.gdbPort || options.lowLatencyQueue) {
+                cerr << "GDB and low-latency audio are unavailable on Nokia Series 80 phones" << endl;
+                return false;
+            }
+            const auto* bytes = static_cast<const uint8_t*>(nor.data);
+            helenSoc = HelenSoc::Create(deviceType, {bytes, bytes + nor.size},
+                                        fastEngine ? HelenMachine::Engine::fast : HelenMachine::Engine::exact);
+            if (sessionDevice != deviceTypeInvalid) free(nor.data);
+            else delete[] bytes;
+            nor = {};
+            if (!helenSoc) {
+                cerr << "Could not initialise the Nokia phone" << endl;
+                return false;
+            }
+            soc = helenSoc.get();
         } else if (jornada) {
             string why;
             const auto* bytes = static_cast<const uint8_t*>(nor.data);
@@ -5212,6 +5251,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                     throw runtime_error("Palm Z22: the machine stopped: " + z22Soc->StopText());
                 if (rita && ritaSoc->Machine().hardware().fault())
                     throw runtime_error("Sony Ericsson phone stopped at an unmapped access");
+                if (helenSoc && helenSoc->Halted())
+                    throw runtime_error("The Nokia phone stopped at an unmapped access");
                 if (magicCapSoc && magicCapSoc->Halted())
                     throw runtime_error("Magic Cap stopped at " + magicCapSoc->StopText());
                 if (hplxSoc && hplxSoc->Halted())

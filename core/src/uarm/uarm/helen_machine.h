@@ -4,6 +4,7 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <string>
 #include <vector>
 
 #include "mmiodev_DiskOnChip.h"
@@ -25,36 +26,59 @@ class HelenMachine {
     ~HelenMachine();
     // disk is the DiskOnChip's raw image (HelenDoc::MakeImage or one diskImage gave). Without one the
     // socket is empty. Null if the core or the disk doesn't fit or the engine can't start.
-    static std::unique_ptr<HelenMachine> create(Model model, const std::vector<uint8_t>& core, Engine engine,
+    static std::unique_ptr<HelenMachine> create(Model model, std::vector<uint8_t> core, Engine engine,
                                                 std::vector<uint8_t> disk = {});
+
+    // The whole machine, with the disk as its changed pages only. False with a reason if it has stopped.
+    bool saveState(std::vector<uint8_t>& out, std::string& why) const;
+    // A machine from saveState and the core and disk that one was created with, in either engine.
+    static std::unique_ptr<HelenMachine> reopen(Model model, std::vector<uint8_t> core, Engine engine,
+                                                std::vector<uint8_t> disk, const uint8_t* data, size_t size,
+                                                std::string& why);
+    // Starts again from the boot loader, as when the guest asks for it. The disk, the clocks and what the
+    // phone remembers stay.
+    void restart();
+    unsigned restarts() const { return restartCount; }
 
     // The DiskOnChip with everything the guest wrote. The firmware files never change.
     std::vector<uint8_t> diskImage() const;
     // Prints each page read to stderr.
     void traceDisk() { if (disk) disk->SetTrace(true); }
 
-    Omap1510& hardware() { return soc; }
+    // hardware() is replaced at a restart, and its clock starts from 0 again. elapsed() carries on.
+    Omap1510& hardware() { return *soc; }
+    const Omap1510& hardware() const { return *soc; }
+    uint64_t elapsed() const { return past + soc->cycles(); }
     NokiaCmt& phone() { return cmt; }
-    ArmCpu* cpu() const { return soc.cpu(); }
+    ArmCpu* cpu() const { return soc->cpu(); }
     void setTrace(Omap1510::Trace trace, void* context);
-    // Runs to a clock, or until the hardware stops at an address nothing answers.
+    // Runs to an elapsed clock, or until the hardware stops at an address nothing answers.
     bool run(uint64_t until);
-    // One instruction, or a whole wait for interrupt up to the clock.
+    // One instruction, or a whole wait for interrupt up to the elapsed clock.
     bool step(uint64_t until);
     const Omap1510::Access& fault() const { return lastFault; }
 
    private:
-    explicit HelenMachine(const Omap1510Board& board);
+    HelenMachine(const Omap1510Board& board, std::vector<uint8_t> core, Engine engine);
     static void observe(void* context, const Omap1510::Access& access);
+    template <class A> void archive(A& a);
 
+    bool start();
     bool insertDisk(std::vector<uint8_t> image);
 
+    const Omap1510Board& board;
+    const std::vector<uint8_t> core;
+    const Engine engine;
+    uint32_t coreCheck = 0, diskCheck = 0;
     std::array<uint8_t, 4096> diskPage{};
     uint32_t diskPageDirty = 0;
     NAND* nand = nullptr;
     std::unique_ptr<DiskOnChip> disk;
     NokiaCmt cmt;
-    Omap1510 soc;
+    std::unique_ptr<Omap1510> soc;
+    // Clocks before the last restart.
+    uint64_t past = 0;
+    uint32_t restartCount = 0;
     Omap1510::Trace trace = nullptr;
     void* traceContext = nullptr;
     Omap1510::Access lastFault{};

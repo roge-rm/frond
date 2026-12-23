@@ -2,9 +2,15 @@
 
 #include <utility>
 
-NokiaCmt::NokiaCmt(uint64_t clockHz) : xbus(clockHz), isi(clockHz) {
+NokiaCmt::NokiaCmt(uint64_t clockHz) : clockHz(clockHz), xbus(clockHz), isi(clockHz) {
     xbus.setReceiver(received, this);
     isi.setSender(answered, this);
+}
+
+void NokiaCmt::restart(uint64_t now) {
+    xbus = NokiaXbus(clockHz);
+    xbus.setReceiver(received, this);
+    isi.restart(now);
 }
 
 void NokiaCmt::setTrace(Trace callback, void* context) {

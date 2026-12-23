@@ -129,6 +129,17 @@ constexpr KeyId spitzKey(int sense, int strobe) {
     }
 }
 
+// Nokia Series 80 key by its number (helen_keys.h), 8 to 95 and 0x70 to 0x73.
+constexpr KeyId nokiaS80Key(int number) {
+    if (number >= 0x70 && number < 0x74) return KeyId(keyIdKeyboard + 88 + number - 0x70);
+    return number >= 8 && number < 96 ? KeyId(keyIdKeyboard + number - 8) : keyInvalid;
+}
+constexpr int nokiaS80KeyNumber(KeyId key) {
+    const int index = int(key) - keyIdKeyboard;
+    if (index < 0 || index >= 92) return -1;
+    return index < 88 ? index + 8 : index - 88 + 0x70;
+}
+
 // The HP 360LX keyboard, numbered from the top left as shown on its key art.
 constexpr int hp360lxKeyCount = 64;
 constexpr KeyId hp360lxKey(int index) {

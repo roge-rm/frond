@@ -41,6 +41,9 @@ class NokiaXbus {
     uint64_t deadline() const { return timer < readyAt ? timer : readyAt; }
     void tick(uint64_t now);
 
+    // The link's place in its conversation, for StateWriter and StateReader.
+    template <class A> void archive(A& a);
+
     static uint8_t crc(const uint8_t* bytes, size_t size);
 
    private:
@@ -69,5 +72,34 @@ class NokiaXbus {
     size_t sent = 0;
     std::deque<std::vector<uint8_t>> queue;
 };
+
+template <class A> void NokiaXbus::archive(A& a) {
+    constexpr uint32_t queueLimit = 4096, messageLimit = 70000;
+    const auto size = [&](size_t& value) {
+        uint64_t n = value;
+        a.Do64(n);
+        value = size_t(n);
+    };
+    const auto list = [&](std::deque<std::vector<uint8_t>>& all) {
+        uint32_t count = uint32_t(all.size());
+        a.Do32(count).Require(count <= queueLimit, "phone link queue");
+        if (!a.ok()) return;
+        all.resize(count);
+        for (auto& bytes : all) a.DoVector(bytes, messageLimit).Require(!bytes.empty(), "phone link message");
+    };
+    a.DoEnum(state, 3).Do8(txSequence).Do8(rxSequence).Do8(frameSequence).DoBool(waitingForAck).DoBool(request)
+        .Do32(tries).Do64(timer).Do64(readyAt).DoBuffer(head.data(), head.size());
+    size(headSize);
+    size(messageSize);
+    size(payloadLeft);
+    std::vector<uint8_t> waiting(in.begin(), in.end());
+    a.DoVector(waiting, messageLimit).DoVector(message, messageLimit);
+    in.assign(waiting.begin(), waiting.end());
+    list(out);
+    size(sent);
+    list(queue);
+    a.Require(headSize <= head.size() && payloadLeft <= messageLimit && (!sent || (!out.empty() && sent < out.front().size())) &&
+                  (!waitingForAck || !queue.empty()), "phone link");
+}
 
 #endif

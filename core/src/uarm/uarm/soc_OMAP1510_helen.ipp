@@ -2,7 +2,7 @@
 constexpr unsigned helenKeyboardReset = 14;  // GPIO, low
 constexpr unsigned helenPhoneRequest = 8;    // GPIO, high to ask for the phone
 constexpr uint32_t helenDiskBytes = 0x04000000;  // Chip select 0.
-constexpr unsigned helenKeyboardPin = 2;     // MPUIO, low while a byte waits
+constexpr unsigned helenKeyboardPin = 2;     // MPUIO, high while a byte waits
 constexpr unsigned helenPhoneWake = 3;       // MPUIO, high when the phone wants to send and RTS is off
 
 // The inner keyboard's microcontroller. Each read gives one byte: a key number in bits 7-1 with bit 0
@@ -36,6 +36,12 @@ struct HelenKeyboard {
         head = count = 0;
         if (!on) push(open ? lidOpen : lidClosed);
     }
+
+    template <typename Helper> void state(Helper& h) {
+        h.DoBuffer(bytes.data(), bytes.size());
+        h.Do8(head).Do8(count).DoBool(inReset).DoBool(open);
+    }
+    bool valid() const { return head < bytes.size() && count <= bytes.size(); }
 };
 
 // A panel on uWire: 9-bit words, a command with the top bit clear or a parameter with it set.
@@ -80,6 +86,10 @@ struct HelenPanel {
         unsigned curve = 0;
         while (curve < 3 && gamma != (1u << curve)) ++curve;
         return (awake ? 1u << 31 | 1u << 17 : 0) | (on ? 1u << 10 : 0) | curve << 6;
+    }
+
+    template <typename Helper> void state(Helper& h) {
+        h.Do8(command).Do8(gamma).Do8(parameters).DoBool(awake).DoBool(on).Do64(reply).Do32(replyBits);
     }
 
     uint16_t receive(unsigned bits) {
@@ -128,6 +138,11 @@ struct HelenMmc {
             finish = now + uint64_t(clocks) * divider * cpuHz / 48000000;
         }
         return true;
+    }
+
+    template <typename Helper> void state(Helper& h) {
+        for (auto& reg : registers) h.Do16(reg);
+        h.Do64(finish);
     }
 
     void tick() {

@@ -20,12 +20,19 @@ class NokiaCmt {
 
     NokiaXbus& link() { return xbus; }
     NokiaIsi& services() { return isi; }
+    // The computer starts again at clock 0. The link drops and what the phone remembers stays.
+    void restart(uint64_t now);
+    template <class A> void archive(A& a) {
+        xbus.archive(a);
+        isi.archive(a);
+    }
     void setTrace(Trace callback, void* context);
 
    private:
     static void received(void* context, const uint8_t* message, size_t size, uint64_t now);
     static void answered(void* context, std::vector<uint8_t> message, uint64_t now);
 
+    uint64_t clockHz;
     NokiaXbus xbus;
     NokiaIsi isi;
     Trace trace = nullptr;

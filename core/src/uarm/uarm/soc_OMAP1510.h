@@ -42,9 +42,9 @@ struct Omap1510Board {
 
 inline constexpr Omap1510Board tungstenTBoard{144000000, 16u << 20, 0x1b47002f, 0x0060, 0x1000, true, true};
 inline constexpr Omap1510Board tungstenT2Board{144000000, 32u << 20, 0x1b47002f, 0x0060, 0x1000, true, true};
-// The keyboard controller's interrupt is idle high on MPUIO2. The phone is awake on MPUIO3, the
+// The keyboard controller's interrupt is idle low on MPUIO2. The phone is awake on MPUIO3, the
 // battery cover is closed on MPUIO7 and no card is in the slot on GPIO4.
-inline constexpr Omap1510Board helenBoard{150000000, 64u << 20, 0x1b47002f, 0x0010, 0x0004, false, false,
+inline constexpr Omap1510Board helenBoard{150000000, 64u << 20, 0x1b47002f, 0x0010, 0x0000, false, false,
                                           true, 0x10600000, 640, 200};
 
 class Omap1510 {
@@ -117,6 +117,14 @@ class Omap1510 {
     void setDiskOnChip(DiskOnChip* chip);
     // The phone processor on UART2 of the Helen board. The caller owns it.
     void setPhone(NokiaCmt* phone);
+    // A key of the Helen board's keyboard by its controller number. It takes 16 changes at most until the
+    // guest reads them.
+    void pressHelenKey(unsigned number, bool down);
+    unsigned helenKeysWaiting() const;
+    // The Helen board asked to start again. Nothing runs after that. Its owner makes a new one.
+    bool restarting() const;
+    uint64_t restartClock() const;
+    uint64_t frameCycles() const;
     void setUsbCable(bool attached);
     void updateUsbIrqs();
     bool powerSleeping() const;

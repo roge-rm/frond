@@ -99,15 +99,25 @@ void Omap1510::DoSaveLoad(Helper& h, uint32_t version) {
         state.inputChanged = false;
         state.idle = {};
     }
+    if (!state.board.helen) return;
+    // The CPU's own record has no place for a wait on this core.
+    h.DoBool(state.savedWait).Do32(state.keypad.cover);
+    auto& parts = state.extras;
+    parts.uart2.state(h, version);
+    h.Do8(parts.uart2.modem).Do8(parts.uart2.modemDelta).Do64(state.nextPanelWord);
+    parts.keyboard.state(h);
+    for (auto& panel : parts.panels.panels) panel.state(h);
+    parts.mmc.state(h);
+    for (auto& count : parts.stoppedCount) h.Do32(count);
+    for (auto& reg : parts.registers) h.Do32(reg.value);
+    bool disk = parts.disk != nullptr;
+    h.DoBool(disk);
+    // Whether a chip is in the socket is the machine's business, checked before this.
+    if (disk && parts.disk) parts.disk->State(h, true);
 }
 
 template <typename State>
 void Omap1510::SaveTo(State& state) {
-    // The Helen board's parts have no saved form yet.
-    if (impl->board.helen) {
-        state.NotifyError();
-        return;
-    }
     cpuSave(cpu(), state);
     systemStateSave(impl->state, state);
     auto* chunk = state.GetChunk(ChunkType::omap1510, omapStateVersion);
@@ -116,6 +126,7 @@ void Omap1510::SaveTo(State& state) {
         return;
     }
     impl->bluetooth.backend->Address(impl->bluetooth.address);
+    impl->savedWait = waiting();
     SaveChunkHelper helper(*chunk);
     DoSaveLoad(helper, omapStateVersion);
 }
@@ -124,17 +135,13 @@ void Omap1510::Save(Savestate<ChunkType>& state) { SaveTo(state); }
 void Omap1510::Save(SavestateProbe<ChunkType>& state) { SaveTo(state); }
 
 void Omap1510::Load(SavestateLoader<ChunkType>& state) {
-    if (impl->board.helen) {
-        state.NotifyError();
-        return;
-    }
     uint32_t version;
     auto* chunk = state.GetChunkOrFail(ChunkType::omap1510, omapStateVersion, "OMAP1510", version);
     if (!chunk) return;
     const bool hadBootWindow = impl->bootWindow;
     LoadChunkHelper helper(*chunk);
     DoSaveLoad(helper, version);
-    const bool bluetoothPowered = impl->keypad.columns & bluetoothPower;
+    const bool bluetoothPowered = impl->board.tungstenT && impl->keypad.columns & bluetoothPower;
     if (version >= 6) impl->bluetooth.powered = bluetoothPowered;
     else impl->bluetooth.setPower(bluetoothPowered, false);
     impl->uart1.modem = bluetoothPowered ? hostUartCts : 0;
@@ -146,13 +153,23 @@ void Omap1510::Load(SavestateLoader<ChunkType>& state) {
     bool activeDma = false;
     for (const auto& ch : impl->dma) {
         if (!ch.enabled()) continue;
-        if ((ch.request() != 16 && ch.request() != 17) || !ch.elements || !ch.frames) {
+        const unsigned request = ch.request();
+        const bool boardRequest = impl->board.helen && (request == Impl::panelRequest || request == 14 || request == 15);
+        if ((request != 16 && request != 17 && !boardRequest) || !ch.elements || !ch.frames) {
             state.NotifyError();
             return;
         }
-        activeDma = true;
+        activeDma = activeDma || !boardRequest;
     }
-    if (activeDma != (impl->nextDma != UINT64_MAX) || (activeDma && impl->nextDma <= impl->cycle)) {
+    if (impl->board.helen) {
+        const auto& parts = impl->extras;
+        if ((activeDma && impl->nextDma == UINT64_MAX) || !parts.uart2.valid() || !parts.keyboard.valid() ||
+            (parts.disk && !parts.disk->StateValid()) || version != omapStateVersion) {
+            state.NotifyError();
+            return;
+        }
+        if (parts.disk) impl->extras.disk->InvalidateReads();
+    } else if (activeDma != (impl->nextDma != UINT64_MAX) || (activeDma && impl->nextDma <= impl->cycle)) {
         state.NotifyError();
         return;
     }
@@ -182,6 +199,7 @@ void Omap1510::Load(SavestateLoader<ChunkType>& state) {
     impl->dsp.updateRequestDeadline();
     cpuLoad(cpu(), state);
     systemStateLoad(impl->state, state);
+    if (impl->board.helen && impl->savedWait) cpuArm920BeginWait(cpu());
     // Older sessions always used the high level for an open slider.
     if (version < 8) setSliderOpen(true);
     impl->fault = false;

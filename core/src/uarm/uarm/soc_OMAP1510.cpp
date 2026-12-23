@@ -1,4 +1,5 @@
 #include "soc_OMAP1510.h"
+#include "helen_keys.h"
 
 #include <algorithm>
 #include <array>
@@ -72,12 +73,15 @@ struct InputPins {
 
 struct Keypad {
     uint16_t pressed = 0, columns = 0x1f, mask = 1, status = 0;
+    uint32_t cover = 0;  // Nokia's cover matrix, five rows a column on columns 1 to 5.
     bool irq = false;
 
     uint16_t rows() const {
         uint16_t low = 0;
         for (unsigned col = 0; col < 3; ++col)
             if (!(columns & (1u << col))) low |= (pressed >> (5 * col)) & 31;
+        for (unsigned col = 0; cover && col < 5; ++col)
+            if (!(columns & (2u << col))) low |= (cover >> (5 * col)) & 31;
         return 0xffff & ~low;
     }
 
@@ -290,6 +294,14 @@ struct Lcd {
     uint64_t frameCycles;
     unsigned width, height;
 
+    // From the panel timing, with the controller's clock given in CPU clocks.
+    uint64_t scanCycles(unsigned clockDivider) const {
+        const auto field = [&](unsigned index, unsigned shift, unsigned mask) { return (timing[index] >> shift & mask) + 1; };
+        const uint64_t line = field(0, 0, 0x3ff) + field(0, 10, 0x3f) + field(0, 16, 0xff) + field(0, 24, 0xff);
+        const uint64_t lines = field(1, 0, 0x3ff) + field(1, 10, 0x3f) + (timing[1] >> 16 & 0xff) + (timing[1] >> 24);
+        return line * lines * std::max(timing[2] & 0xffu, 2u) * clockDivider;
+    }
+
     explicit Lcd(const Omap1510Board& board)
         : frameCycles(board.cpuHz / 60), width(board.screenWidth), height(board.screenHeight) {}
 
@@ -481,6 +493,9 @@ struct Omap1510::Impl {
     Lcd lcd{board};
     Keypad keypad;
     InputPins gpio{board.gpioInputs}, mpuio{board.mpuioInputs};
+    // The Helen board starts again from its boot loader, at this clock.
+    bool restarting = false, savedWait = false;
+    uint64_t restartAt = 0;
     std::array<uint8_t, 2> pwl{};
     bool penDown = false;
     uint16_t penX = 0, penY = 0;
@@ -594,6 +609,18 @@ struct Omap1510::Impl {
     static bool accessBootFlash(void* context, uint32_t address, uint_fast8_t size, bool write,
                                 void* data) {
         return romAccessF(context, address - loaderFlashBase, size, write, data);
+    }
+
+    void requestRestart(uint64_t now) {
+        if (restarting) return;
+        restarting = true;
+        restartAt = now;
+        cpuSetSlowPath(core, SLOW_PATH_REASON_RESCHEDULE);
+    }
+
+    // The Tungsten boards keep a plain 60 Hz.
+    void updateFrameRate() {
+        if (board.helen) lcd.frameCycles = lcd.scanCycles(1u << (registerValue(0xfffece00) >> 2 & 3));
     }
 
     void updateInterrupts() {
@@ -1056,6 +1083,7 @@ struct Omap1510::Impl {
         if (board.tungstenT) dsp.tick(dspShared(), cycle, i2c.dacOn(), i2c.adcOn());
         if (dsp.irq) level1.pending |= 1u << 10;
         if (cycle >= lcd.nextFrame) {
+            updateFrameRate();
             lcd.refresh(cycle);
             if ((lcd.dmaControl & 2) && (lcd.dmaControl & 0x18))
                 level1.pending |= 1u << 25;
@@ -1149,17 +1177,22 @@ struct Omap1510::Impl {
             return mcbsp3.access(address - 0xe1017000, size, write, value, nullptr);
         if (address >= i2cBase && address < i2cBase + 0x40)
         {
+            const unsigned waiting = extras.keyboard.count;
             const bool mapped = i2c.access(address - i2cBase, size, write, value, rtc);
             if (board.helen) {
                 setPending(level2, 4, i2c.status & i2c.registers[1]);
+                // The line drops after each byte and rises again for the next.
+                if (extras.keyboard.count < waiting) mpuio.setInput(helenKeyboardPin, false);
                 updateKeyboardPin();
             }
             return mapped;
         }
         if (address >= rtcBase && address < rtcBase + 0x54)
             return rtc.access(address - rtcBase, size, write, value, now);
-        if (address >= lcdBase && address <= lcdBase + 0x14)
+        if (address >= lcdBase && address <= lcdBase + 0x14) {
+            updateFrameRate();
             return lcd.access(address - lcdBase, size, write, value, now);
+        }
         if (address >= lcdDmaBase && address <= lcdDmaBase + 0x10)
             return lcd.accessDma(address - lcdDmaBase, size, write, value);
         if (address == 0xfffb5800 || address == 0xfffb5804) {
@@ -1216,6 +1249,8 @@ struct Omap1510::Impl {
             }
         }
         if (address == 0xfffece10 && write) {
+            // Bit 0 resets the CPU and bit 3 the whole chip.
+            if (board.helen && (value & 9)) requestRestart(now);
             uint32_t previous = 0;
             accessRegisters(registers, address, false, previous);
             if ((board.tungstenT || board.helen) && ((previous ^ value) & 2)) dsp.reset(dspShared(), value & 2);
@@ -1300,6 +1335,12 @@ struct Omap1510::Impl {
         if (board.helen) {
             // The chip decodes 8 KB, so it repeats over the whole select.
             if (address < helenDiskBytes && extras.disk) {
+                // The kernel restarts by jumping to the boot loader's select.
+                if (memIsInstructionFetch(mem)) {
+                    requestRestart(now);
+                    value = 0;
+                    return true;
+                }
                 // The driver reads the loader area to pass time and ignores the value.
                 if (!write && (address & 0x1fff) < 0x800) {
                     value = 0xffffffff;
@@ -1353,7 +1394,7 @@ struct Omap1510::Impl {
 
     // The controller holds MPUIO2 low while it has a byte.
     void updateKeyboardPin() {
-        mpuio.setInput(helenKeyboardPin, !extras.keyboard.ready());
+        mpuio.setInput(helenKeyboardPin, extras.keyboard.ready());
         setPending(level2, 5, mpuio.status & ~mpuio.mask);
     }
 
@@ -1518,6 +1559,29 @@ bool Omap1510::readFrame(uint16_t* rgb565) const {
 
 void Omap1510::setDiskOnChip(DiskOnChip* chip) { impl->extras.disk = chip; }
 
+void Omap1510::pressHelenKey(unsigned number, bool down) {
+    if (!impl->board.helen) return;
+    if (HelenKeys::inLid(number)) {
+        // The first pair is on row 0 and the second on row 1, both on the last two columns.
+        const unsigned index = number - HelenKeys::command[0];
+        const uint32_t bit = 1u << (5 * (3 + (index & 1)) + (index >> 1));
+        auto& keys = impl->keypad;
+        keys.cover = down ? keys.cover | bit : keys.cover & ~bit;
+        impl->inputChanged = true;
+        if (keys.update()) impl->level2.pending |= 1u << 1;
+        return;
+    }
+    if (number >= 0x70) return;
+    impl->inputChanged = true;
+    impl->extras.keyboard.push(number << 1 | (down ? 0 : 1));
+    impl->updateKeyboardPin();
+}
+
+unsigned Omap1510::helenKeysWaiting() const { return impl->extras.keyboard.count; }
+bool Omap1510::restarting() const { return impl->restarting; }
+uint64_t Omap1510::restartClock() const { return impl->restartAt; }
+uint64_t Omap1510::frameCycles() const { return impl->lcd.frameCycles; }
+
 void Omap1510::setPhone(NokiaCmt* phone) {
     impl->extras.phone = phone;
     impl->extras.uart2.setModem(phone ? hostUartCts : 0);
@@ -1655,7 +1719,7 @@ bool Omap1510::passWait(uint64_t end) {
 }
 
 void Omap1510::runUntil(uint64_t end) {
-    while (impl->cycle < end && !stopped()) {
+    while (impl->cycle < end && !stopped() && !impl->restarting) {
         if (impl->board.helen && passWait(end)) continue;
         if (!impl->fast || impl->bootWindow || impl->inputChanged) {
             step();
@@ -1673,7 +1737,7 @@ void Omap1510::runUntil(uint64_t end) {
 }
 
 void Omap1510::step() {
-    if (stopped()) return;
+    if (stopped() || impl->restarting) return;
     impl->inputChanged = false;
     const auto clocks = cpuCycle<ARM_MEMORY_SYSTEM_ARM925T, false>(cpu(), 1);
     impl->cycle += clocks ? clocks : 1;

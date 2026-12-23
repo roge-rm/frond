@@ -1,29 +1,50 @@
 #include "helen_machine.h"
 
 #include <algorithm>
+#include <cstring>
+#include <utility>
 
+#include "CPCrc.h"
 #include "helen_doc_image.h"
+#include "machine_state_archive.h"
 #include "memory_buffer.h"
+#include "savestate/savestateAll.h"
 
-HelenMachine::HelenMachine(const Omap1510Board& board) : cmt(board.cpuHz), soc(board) {
-    soc.setTrace(observe, this);
-    soc.setPhone(&cmt);
+namespace {
+constexpr uint32_t sessionRevision = 1;
+constexpr uint32_t machineSection = stateFourcc("HELN"), socSection = stateFourcc("OMAP"), ramSection = stateFourcc("RAM0"),
+                   diskSection = stateFourcc("DISK");
+constexpr uint32_t sdramBase = 0x10000000;
+
+const Omap1510Board* boardFor(HelenMachine::Model model) {
+    switch (model) {
+        case HelenMachine::Model::nokia9300: return &helenBoard;
+    }
+    return nullptr;
 }
+}  // namespace
+
+HelenMachine::HelenMachine(const Omap1510Board& board, std::vector<uint8_t> image, Engine engine)
+    : board(board), core(std::move(image)), engine(engine), coreCheck(crc::CRC32(core.data(), core.size())),
+      cmt(board.cpuHz) {}
 
 HelenMachine::~HelenMachine() {
+    soc.reset();
     if (nand) nandDestroy(nand);
 }
 
 bool HelenMachine::insertDisk(std::vector<uint8_t> image) {
     if (image.size() != HelenDoc::imageSize) return false;
+    diskCheck = crc::CRC32(image.data(), image.size());
     constexpr NandSpecs specs{DiskOnChip::rowSize,
                               HelenDoc::floorCount * DiskOnChip::rowCount / DiskOnChip::rowsPerBlockPair,
                               7, 0, 0, {}};
     const MemoryBuffer page{diskPage.size(), sizeof(diskPageDirty), diskPage.data(), &diskPageDirty, true};
     nand = nandInit(nullptr, &page, {[](void*, uint32_t) {}, nullptr}, image.size(), &specs, nullptr, nullptr);
     if (!nand || !nandReplaceData(nand, std::move(image))) return false;
+    // A saved machine keeps the pages written from here on.
+    nandTrackWrites(nand, true);
     disk = std::make_unique<DiskOnChip>(nand, HelenDoc::floorCount);
-    soc.setDiskOnChip(disk.get());
     return true;
 }
 
@@ -34,19 +55,35 @@ std::vector<uint8_t> HelenMachine::diskImage() const {
     return {bytes, bytes + data.size};
 }
 
-std::unique_ptr<HelenMachine> HelenMachine::create(Model model, const std::vector<uint8_t>& core, Engine engine,
+bool HelenMachine::start() {
+    auto next = std::make_unique<Omap1510>(board);
+    std::copy(core.begin(), core.end(), next->sdram() + (coreAddress - sdramBase));
+    if (engine == Engine::fast && !next->enableFast()) return false;
+    next->setTrace(observe, this);
+    next->setPhone(&cmt);
+    if (disk) next->setDiskOnChip(disk.get());
+    if (soc) next->preserveRtcFrom(*soc);
+    soc = std::move(next);
+    return true;
+}
+
+std::unique_ptr<HelenMachine> HelenMachine::create(Model model, std::vector<uint8_t> core, Engine engine,
                                                    std::vector<uint8_t> disk) {
-    const Omap1510Board* board = nullptr;
-    switch (model) {
-        case Model::nokia9300: board = &helenBoard; break;
-    }
-    constexpr uint32_t offset = coreAddress - 0x10000000, end = loaderRecord - 0x10000000;
-    if (!board || core.empty() || core.size() > end - offset) return nullptr;
-    std::unique_ptr<HelenMachine> machine(new HelenMachine(*board));
-    std::copy(core.begin(), core.end(), machine->soc.sdram() + offset);
+    const auto* board = boardFor(model);
+    if (!board || core.empty() || core.size() > loaderRecord - coreAddress) return nullptr;
+    std::unique_ptr<HelenMachine> machine(new HelenMachine(*board, std::move(core), engine));
     if (!disk.empty() && !machine->insertDisk(std::move(disk))) return nullptr;
-    if (engine == Engine::fast && !machine->soc.enableFast()) return nullptr;
-    return machine;
+    return machine->start() ? std::move(machine) : nullptr;
+}
+
+void HelenMachine::restart() {
+    const uint64_t clocks = soc->restarting() ? soc->restartClock() : soc->cycles();
+    cmt.restart(clocks);
+    if (disk) disk->Reset();
+    // The engine has already started once, so this doesn't fail.
+    if (!start()) return;
+    past += clocks;
+    ++restartCount;
 }
 
 void HelenMachine::setTrace(Omap1510::Trace callback, void* context) {
@@ -61,11 +98,93 @@ void HelenMachine::observe(void* context, const Omap1510::Access& access) {
 }
 
 bool HelenMachine::step(uint64_t until) {
-    if (!soc.passWait(until)) soc.step();
-    return !soc.stopped();
+    if (!soc->passWait(until - past)) soc->step();
+    if (soc->restarting()) restart();
+    return !soc->stopped();
 }
 
 bool HelenMachine::run(uint64_t until) {
-    soc.runUntil(until);
-    return !soc.stopped();
+    while (elapsed() < until && !soc->stopped()) {
+        soc->runUntil(until - past);
+        if (soc->restarting()) restart();
+    }
+    return !soc->stopped();
+}
+
+template <class A> void HelenMachine::archive(A& a) {
+    a.Fixed32(coreCheck).Fixed32(diskCheck).Do64(past).Do32(restartCount);
+    cmt.archive(a);
+}
+
+bool HelenMachine::saveState(std::vector<uint8_t>& out, std::string& why) const {
+    auto& self = const_cast<HelenMachine&>(*this);
+    if (soc->stopped()) {
+        why = "The Nokia has stopped and can't be saved.";
+        return false;
+    }
+    Savestate<ChunkType> hardware;
+    NandPages pages;
+    if (!hardware.Save(*soc) || (nand && !nandTakeTracked(nand, pages))) {
+        why = "Couldn't save the Nokia's hardware.";
+        return false;
+    }
+    StateContainerWriter file(out, sessionRevision, machineSection, 0);
+    auto machine = file.begin(machineSection, sessionRevision);
+    self.archive(machine);
+    file.end();
+    file.begin(socSection, sessionRevision).DoBuffer(hardware.GetBuffer(), hardware.GetSize());
+    file.end();
+    file.begin(ramSection, sessionRevision).DoBuffer(soc->sdram(), board.dramSize);
+    file.end();
+    auto rows = file.begin(diskSection, sessionRevision);
+    for (auto& [page, bytes] : pages) rows.Do32(page).DoBuffer(bytes.data(), bytes.size());
+    file.end();
+    file.finish();
+    why.clear();
+    return true;
+}
+
+std::unique_ptr<HelenMachine> HelenMachine::reopen(Model model, std::vector<uint8_t> core, Engine engine,
+                                                   std::vector<uint8_t> disk, const uint8_t* data, size_t size,
+                                                   std::string& why) {
+    StateContainerReader file;
+    if (!data || file.open(data, size) != StateContainerError::ok || file.coreRevision != sessionRevision ||
+        file.layoutFingerprint != machineSection) {
+        why = "Not a Nokia Series 80 session, or a damaged one.";
+        return {};
+    }
+    const auto *machineAt = file.find(machineSection), *socAt = file.find(socSection), *ramAt = file.find(ramSection),
+               *diskAt = file.find(diskSection);
+    auto machine = create(model, std::move(core), engine, std::move(disk));
+    constexpr size_t rowBytes = sizeof(uint32_t) + DiskOnChip::rowSize;
+    if (!machine || !machineAt || !socAt || !ramAt || !diskAt || ramAt->size != machine->board.dramSize ||
+        diskAt->size % rowBytes || (diskAt->size && !machine->nand)) {
+        why = "The Nokia Series 80 session is incomplete.";
+        return {};
+    }
+    auto a = file.reader(*machineAt);
+    machine->archive(a);
+    if (!a.complete()) {
+        why = a.fixedMismatch() ? "The session belongs to different Nokia firmware." : "The Nokia Series 80 session is damaged.";
+        return {};
+    }
+    auto rows = file.reader(*diskAt);
+    std::array<uint8_t, DiskOnChip::rowSize> row;
+    for (size_t left = diskAt->size / rowBytes; left; --left) {
+        uint32_t page = 0;
+        rows.Do32(page).DoBuffer(row.data(), row.size());
+        if (!nandWriteRawPage(machine->nand, page, row.data())) {
+            why = "The Nokia Series 80 session's disk is damaged.";
+            return {};
+        }
+    }
+    std::memcpy(machine->soc->sdram(), data + ramAt->offset, ramAt->size);
+    std::vector<uint8_t> hardware(data + socAt->offset, data + socAt->offset + socAt->size);
+    SavestateLoader<ChunkType> loader;
+    if (!loader.Load(hardware.data(), hardware.size(), *machine->soc)) {
+        why = "Couldn't restore the Nokia's hardware.";
+        return {};
+    }
+    why.clear();
+    return machine;
 }
