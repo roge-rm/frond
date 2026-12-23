@@ -81,6 +81,13 @@ void SetParity(uint8_t* sector) {
     std::fill_n(sector + MdocH1::hammingOffset, 1 + MdocH1::bchBytes, 0);
 }
 
+// The driver's unit r of a die is block r and block r + 1024, one on each plane: the flash page of a unit's page.
+unsigned FlashPage(unsigned unit, unsigned page) {
+    const unsigned blocks = MdocH1::blocksPerPlane;
+    const unsigned firstPage = unit / blocks * MdocH1::pagesPerDie + unit % blocks * MdocH1::pagesPerBlock;
+    return firstPage + page / MdocH1::pagesPerBlock * blocks * MdocH1::pagesPerBlock + page % MdocH1::pagesPerBlock;
+}
+
 class Writer {
    public:
     explicit Writer(NAND* nand) : nand(nand), unit(Units::unitBytes) { Clear(); }
@@ -92,16 +99,11 @@ class Writer {
     void Map(unsigned logical, unsigned last) { CnandImage::mapUnit<Units>(unit, 0, logical, last); }
 
     bool Write(unsigned number) {
-        // The driver's unit r of a die is block r and block r + 1024, one on each plane.
-        const unsigned blocks = MdocH1::blocksPerPlane;
-        const unsigned firstPage = number / blocks * MdocH1::pagesPerDie + number % blocks * MdocH1::pagesPerBlock;
         bool ok = true;
         for (unsigned page = 0; page < unitPages; ++page) {
             const auto* bytes = unit.data() + size_t{page} * MdocH1::pageBytes;
             if (bytes[0] == 0xff && !std::memcmp(bytes, bytes + 1, MdocH1::pageBytes - 1)) continue;
-            const unsigned plane = page / MdocH1::pagesPerBlock;
-            ok = ok && MdocH1::WritePage(nand, firstPage + plane * blocks * MdocH1::pagesPerBlock +
-                                                   page % MdocH1::pagesPerBlock, bytes);
+            ok = ok && MdocH1::WritePage(nand, FlashPage(number, page), bytes);
         }
         Clear();
         return ok;
@@ -113,6 +115,23 @@ class Writer {
     NAND* nand;
     std::vector<uint8_t> unit;
 };
+
+// Each page that DSK1's sectors from first are in, with where they are in it.
+template <class Visit>
+bool ForSectors(unsigned first, unsigned count, Visit visit) {
+    if (first > diskSectors || count > diskSectors - first) return false;
+    for (unsigned n = 0; n < count;) {
+        const unsigned sector = first + n;
+        const size_t offset = Units::offset(0, sector % Units::sectorsPerUnit);
+        const unsigned page = FlashPage(disks[0].first + sector / Units::sectorsPerUnit,
+                                        unsigned(offset / MdocH1::pageBytes));
+        const unsigned at = sector % MdocH1::sectorsPerPage;
+        const unsigned here = std::min(count - n, MdocH1::sectorsPerPage - at);
+        if (!visit(page, at, n, here)) return false;
+        n += here;
+    }
+    return true;
+}
 
 // One sector of block 0, which the chip's own data is in.
 bool WriteFactoryPage(NAND* nand, unsigned floor, unsigned page, const UniqueId* id) {
@@ -239,6 +258,28 @@ bool WriteDisk(NAND* nand, const uint8_t* disk, size_t size, const UniqueId& uni
         ok = writer.Write(disks[0].first + logical);
     }
     return ok;
+}
+
+bool ReadSectors(NAND* nand, unsigned first, unsigned count, uint8_t* out) {
+    std::array<uint8_t, MdocH1::pageBytes> bytes;
+    return ForSectors(first, count, [&](unsigned page, unsigned at, unsigned n, unsigned here) {
+        if (!MdocH1::ReadPage(nand, page, bytes.data())) return false;
+        for (unsigned i = 0; i < here; ++i)
+            std::memcpy(out + size_t{n + i} * Units::dataSize, bytes.data() + (at + i) * MdocH1::sectorBytes,
+                        Units::dataSize);
+        return true;
+    });
+}
+
+bool WriteSectors(NAND* nand, unsigned first, unsigned count, const uint8_t* bytes) {
+    std::array<uint8_t, MdocH1::pageBytes> page;
+    return ForSectors(first, count, [&](unsigned number, unsigned at, unsigned n, unsigned here) {
+        if (!MdocH1::ReadPage(nand, number, page.data())) return false;
+        for (unsigned i = 0; i < here; ++i)
+            std::memcpy(page.data() + (at + i) * MdocH1::sectorBytes, bytes + size_t{n + i} * Units::dataSize,
+                        Units::dataSize);
+        return MdocH1::WritePage(nand, number, page.data());
+    });
 }
 
 bool WriteImage(NAND* nand, const uint8_t* dump, size_t size, const UniqueId& uniqueId) {

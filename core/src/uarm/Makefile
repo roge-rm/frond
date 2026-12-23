@@ -35,6 +35,8 @@ SOURCE_CXX =		 					\
 	uarm/x51v_doc_image.cpp \
 	uarm/mdoc_h1.cpp \
 	uarm/rx5915_doc_image.cpp \
+	uarm/rx5915_english.cpp \
+	uarm/ce_lzx.cpp \
 	uarm/mbx2700g_2d.cpp \
 	uarm/mbx2700g_3d.cpp \
 	uarm/mbx2700g_pvrtc.cpp \

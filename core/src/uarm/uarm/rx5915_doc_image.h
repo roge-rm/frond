@@ -20,4 +20,7 @@ constexpr unsigned diskSectors = 98304;
 bool WriteImage(NAND* nand, const uint8_t* dump, size_t size, const UniqueId& uniqueId);
 // DSK1 alone from whole sectors of any contents, up to diskSectors, the other two disks with nothing written.
 bool WriteDisk(NAND* nand, const uint8_t* disk, size_t size, const UniqueId& uniqueId);
+// DSK1's sectors as written, and changes to them in place: the data only, where the driver has each sector.
+bool ReadSectors(NAND* nand, unsigned first, unsigned count, uint8_t* out);
+bool WriteSectors(NAND* nand, unsigned first, unsigned count, const uint8_t* bytes);
 }
