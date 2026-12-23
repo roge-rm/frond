@@ -116,6 +116,28 @@ static FORCE_INLINE int cpuPrvJitIo(ArmCpu *cpu, uint32_t va, unsigned size, voi
     return cpuPrvJitPageGen(cpu) == gen ? 1 : 2;
 }
 
+void cpuSetDelayCounter(ArmCpu *cpu, uint32_t pa, uint64_t (*clocks)(void *, uint32_t), void *context) {
+    cpu->delayCounter = pa;
+    cpu->delayClocks = clocks;
+    cpu->delayContext = context;
+}
+
+static const struct HostTlbIoEntry *cpuPrvDelayEntry(ArmCpu *cpu, uint32_t va) {
+    const struct HostTlb &t = cpu->mem->hostTlb;
+    const struct HostTlbIoEntry &e = t.ioRead[hostTlbIoIndex(va)];
+    return cpu->delayCounter && e.key == hostTlbKey(t.gen, va, cpu->privileged) && va + e.delta == cpu->delayCounter
+               ? &e : nullptr;
+}
+
+uint64_t cpuJitDelayClocks(ArmCpu *cpu, uint32_t va, uint32_t ticks) {
+    return cpuPrvDelayEntry(cpu, va) ? cpu->delayClocks(cpu->delayContext, ticks) : 0;
+}
+
+bool cpuJitDelayRead(ArmCpu *cpu, uint32_t va, uint32_t *value) {
+    const struct HostTlbIoEntry *const e = cpuPrvDelayEntry(cpu, va);
+    return e && e->aF(e->uD, cpu->delayCounter, 4, false, value);
+}
+
 int cpuJitIoRead(ArmCpu *cpu, uint32_t va, unsigned size, void *buf, bool *ok, uint64_t gen) {
     return cpuPrvJitIo<false>(cpu, va, size, buf, ok, gen);
 }
@@ -564,6 +586,18 @@ uint64_t cpuJitPermContext(ArmCpu *cpu) {
 static void cpuPrvJitCodeWritten(void *ctx, uint8_t *page, uint8_t *flags, uint32_t offset, uint32_t size,
                                  const void *data) {
     ArmCpu *cpu = (ArmCpu *)ctx;
+    if (cpu->jit && cpu->xscale) {
+        // Lines flagged only for table words hold no code, fetch buffer or match, and a word stored over itself
+        // moves no mapping.
+        uint8_t code = 0;
+        for (uint32_t line = offset >> 6; line <= (offset + size - 1) >> 6; line++) code |= flags[line];
+        const auto *ram = (const ArmRam *)cpu->mem->regions[REGION_RAM].uD;
+        if (!(code & ~RAM_LINE_TABLE) && ram && uintptr_t(page) - uintptr_t(ram->buf.buffer) < ram->sz) {
+            if (data && size == 4 && !(offset & 3) && !std::memcmp(page + offset, data, 4)) return;
+            jitTableWordsWritten(cpu->jit, ram->adr + uint32_t(page - ram->buf.buffer) + offset, size, data);
+            return;
+        }
+    }
     cpuPrvIdleForget(cpu, page);
     icacheDropFetchedHost(cpu->ic, page + offset, size);
     if (cpu->jit && cpu->xscale) {

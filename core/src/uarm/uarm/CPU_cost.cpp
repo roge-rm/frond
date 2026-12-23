@@ -721,6 +721,17 @@ static void cpuPrvLiteAccess(struct ArmCpu *cpu, uint32_t va, uint8_t info, bool
     if (!cpu->modePace) cpu->jitHint.pending += charge;
 }
 
+// The full model: a loaded page's policy (write-allocate as write-back, which only stores tell apart) and which of the
+// cache costs it takes, for cpuJitPlainLoad.
+static FORCE_INLINE void cpuPrvFullLoadPage(struct ArmCpu *cpu, uint32_t va, cost::Policy p, unsigned costs) {
+    if (!cpu->costJitHint) return;
+    const uint32_t entry = (va & ~0xfffu) | costs << 2 | uint32_t(std::min(p, cost::Policy::writeBack));
+    uint32_t &slot = cpu->jitHint.loadPage[(va >> 12) & 1023];
+    if (slot == entry) return;
+    cpu->hintClean = false;
+    slot = entry;
+}
+
 // The full model's charge for a load or store at va on a cached region's page under policy p, with costs k
 // and the model's clock from now(). The guest thread's accesses and the late charge model thread's alike.
 template <class Now>
@@ -1262,9 +1273,43 @@ __attribute__((noinline)) void cpuPrvCostAccess(struct ArmCpu *cpu, uint32_t va,
             return;
         }
         if (cpu->costJitHint) cpuPrvNoteAccessPolicy(cpu, va, p);
+        if (!write) cpuPrvFullLoadPage(cpu, va, p, costs);
         charge = cpuPrvFullAccess(cpu, core, va, p, cpu->cacheCosts[costs], write, [cpu] { return cpuPrvCostNow(cpu); });
     }
     if (!cpu->modePace) cpu->jitHint.pending += charge;
+}
+
+static FORCE_INLINE bool cpuPrvPlainAccess(const struct ArmCpu *cpu) {
+    return cpu->costJitHint && cpu->cyclesInProgress && !cpu->modePace && !cpu->costLite && !cpu->lateOn &&
+           !cpu->nativeCallDepth;
+}
+
+bool cpuJitPlainLoad(struct ArmCpu *cpu, uint32_t mva) {
+    const uint32_t slot = cpu->jitHint.loadPage[(mva >> 12) & 1023];
+    if ((slot ^ mva) >> 12 || !cpuPrvPlainAccess(cpu)) return false;
+    const cost::Policy p = cost::Policy(slot & 3);
+    cpuPrvNoteAccessPolicy(cpu, mva, p);
+    cpu->jitHint.pending += cpuPrvFullAccess(cpu, cost::Core(cpu->costCore), mva, p, cpu->cacheCosts[(slot >> 2) & 3],
+                                             false, [cpu] { return cpuPrvCostNow(cpu); });
+    return true;
+}
+
+bool cpuJitPlainStore(struct ArmCpu *cpu, uint32_t mva, uint8_t *host, uint32_t value) {
+    const uint32_t slot = cpu->jitHint.page[(mva >> 12) & 1023];
+    if ((slot ^ mva) >> 12 || (slot & 3) != uint32_t(cost::Policy::uncached) || !cpuPrvPlainAccess(cpu)) return false;
+    struct ArmRam *ram = (struct ArmRam *)cpu->mem->regions[REGION_RAM].uD;
+    const uintptr_t offset = uintptr_t(host) - uintptr_t(ram ? ram->buf.buffer : nullptr);
+    if (!ram || offset >= ram->sz) return false;
+    cpuPrvNoteAccessPolicy(cpu, mva, cost::Policy::uncached);
+    cpu->jitHint.pending += cost::fillStall(cpu->dcache.busFreeAt, cpuPrvCostNow(cpu), (slot >> 2) & 1023);
+    return ramAccessInline<4, true>(ram, ram->adr + uint32_t(offset), &value);
+}
+
+bool cpuJitCostHintKept(struct ArmCpu *cpu, uint32_t page) {
+    if (!cpu->costJitHint) return true;
+    const uint32_t slot = cpu->jitHint.loadPage[(page >> 12) & 1023];
+    return !((slot ^ page) >> 12) &&
+           cpu->hintPolicies[page >> 12] == uint16_t(cpu->hintEpoch << 5 | 1u << (slot & 3));
 }
 
 // The ARM710T's charge for a fetch, load or store at va: cacheable with the page's C (info bit 0) and the

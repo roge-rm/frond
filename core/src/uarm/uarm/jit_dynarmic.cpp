@@ -68,6 +68,7 @@ static_assert(JitFastmemArena::pageCount == A32::UserConfig::NUM_PAGE_TABLE_ENTR
 
 // MRC and MCR p15 c3 run in privileged mode from generated code, for jitDomainCalls.
 std::atomic<uint64_t> domainCalls{0};
+std::atomic<uint64_t> delaySkips{0};
 std::atomic<uint64_t> psrInterprets{0};
 
 // Lookup caches in front of the code page map and the store callback's page maps (Env::FindCode, Env::PageCount).
@@ -1035,6 +1036,7 @@ struct Env final : public A32::UserCallbacks {
     uint32_t *lowTag = nullptr;
     // A32::UserConfig::frond_access_pc: the pc of the instruction whose access is in the callback (AbortInRun).
     const uint32_t *accessPc = nullptr;
+    const uint32_t *delayPc = nullptr;  // the same, for DelayLoop on the machines that have a delay counter
     // AbortInRun ended the run with the abort taken: it goes on at rewindPc, as after a run that used its budget.
     bool abortEnded = false;
     // Ticks of the current block not yet taken from *live.ticks while HLE runs inside a memory callback.
@@ -1120,6 +1122,7 @@ struct Env final : public A32::UserCallbacks {
     std::vector<uint8_t> hintRefused;
     std::vector<uint32_t> refusedPages;  // pages hintRefused was set on, some since cleared
     std::unordered_map<uintptr_t, std::unique_ptr<uint64_t[]>> hintMasks;
+    static constexpr unsigned kMaskAllowed = 16;  // a mask's subpages that take stores, after its words
     std::unordered_map<const uint8_t *, std::vector<uint32_t>> hintPages;  // pages given a mask, by host page
     // A word newly watched on a line already flagged (cpuJitWatchTableWord): the host page's masks take it.
     void HintWordWatched(const uint8_t *host, uint32_t offset) {
@@ -3060,7 +3063,7 @@ struct Env final : public A32::UserCallbacks {
             if (it == writable.end() || std::find(it->second.begin(), it->second.end(), page) == it->second.end())
                 entry = ReadOnly(entry);
         }
-        if (memoryCost && mva) HintDropPage(page, false);
+        if (memoryCost && mva && !cpuJitCostHintKept(cpu, page << 12)) HintDropPage(page, false);
         f.hidden = nullptr;
         SetPage(page, entry);
         domainChecked[d] = false;
@@ -4023,6 +4026,55 @@ struct Env final : public A32::UserCallbacks {
         }
     }
 
+    // A read of the delay counter (cpuSetDelayCounter), done and charged, by a loop that waits for it:
+    //     L: LDR Rd,[Rn,#imm]; SUB Rd,Rd,Rs; CMP Rd,Rl; BCC L
+    // A pass changes only Rd and the flags and always takes the same clocks, so once two reads give those, the passes
+    // that would only go round again are taken off the run at once and this read is the last of them. It stays a few
+    // passes short of the run's end, so the run stops where it would have.
+    struct {
+        uint32_t pc = 0, start = 0, limit = 0;
+        int64_t left = 0;
+        uint64_t calls = 0;
+        bool again = false;  // the last read's pass went back to pc, in this run
+    } delay;
+    void DelayLoop(uint32_t va, uint32_t &v) {
+        const uint32_t pc = *delayPc;
+        const uint64_t calls = stats.reads + stats.writes;
+        const bool again = std::exchange(delay.again, false);
+        const bool same = delay.pc == pc && delay.calls + 1 == calls;
+        delay.pc = pc;
+        delay.calls = calls;
+        if (!same || *slowPath) return;
+        // Rs and Rl are the state's only while the load is its block's first instruction.
+        uint32_t w[4];
+        const uint32_t at = pc < 0x02000000u ? pc | cpuGetPid(cpu) : pc;
+        Live();
+        if (!live.ticks || !cpuInspectRead(cpu, at, w, sizeof w) || (w[0] & 0xfff00000u) != 0xe5900000u ||
+            CyclesInBlock() != model.Ticks(false, w[0]))
+            return;
+        const uint32_t rd = (w[0] >> 12) & 15, rn = (w[0] >> 16) & 15, rs = w[1] & 15, rl = w[2] & 15;
+        if ((w[1] & ~15u) != (0xe0400000u | rd << 16 | rd << 12) || (w[2] & ~15u) != (0xe1500000u | rd << 16) ||
+            w[3] != 0x3afffffbu || rd == 15 || rn == 15 || rs == 15 || rl == 15 || rd == rn || rd == rs || rd == rl)
+            return;
+        const auto &r = jit->Regs();
+        const uint32_t start = r[rs], limit = r[rl];
+        const int64_t pass = delay.left - *live.ticks;
+        if (again && delay.start == start && delay.limit == limit && v - start < limit && pass > 0) {
+            const uint64_t clocks = cpuJitDelayClocks(cpu, va, limit - (v - start));
+            const int64_t room = (*live.ticks - int64_t(*live.block_guard)) / pass - 3;
+            const int64_t passes = std::min<int64_t>((clocks + pass - 1) / pass, room);
+            if (clocks && passes > 0) {
+                *live.ticks -= passes * pass;
+                cpuJitDelayRead(cpu, va, &v);
+                delaySkips.fetch_add(uint64_t(passes), std::memory_order_relaxed);
+            }
+        }
+        delay.start = start;
+        delay.limit = limit;
+        delay.left = *live.ticks;
+        delay.again = v - start < limit;
+    }
+
     template <typename T, bool fromCode = false>
     T Read(A32::VAddr va) {
         T v{};
@@ -4040,6 +4092,20 @@ struct Env final : public A32::UserCallbacks {
             return v;
         }
         if (stats.on && memoryCost) NoteHintHeld(va, false);
+        // A load the hint sent here from a page with an entry: only its charge is left to do.
+        if constexpr (fromCode && sizeof(T) <= 4) {
+            if (memoryCost && hinted && !arm920 && !(va & (sizeof(T) - 1))) {
+                const uint32_t at = Mva(va), page = at >> 12;
+                const uint8_t *entry = (*pages)[page];
+                if (!entry && !wordHides.empty() && ShowEntry(page)) entry = (*pages)[page];
+                if (entry && cpuJitPlainLoad(cpu, at)) {
+                    std::memcpy(&v, reinterpret_cast<const uint8_t *>(uintptr_t(entry) & ~uintptr_t(1)) + (va & 0xfffu),
+                                sizeof(T));
+                    AfterIo();
+                    return v;
+                }
+            }
+        }
         // ARM920T device accesses go through the lean path.
         if (!arm920) {
             bool ok;
@@ -4050,6 +4116,8 @@ struct Env final : public A32::UserCallbacks {
                 }
                 if (io == 2) GenChanged(cpuJitPageGen(cpu));
                 AfterIo();
+                if constexpr (fromCode && sizeof(T) == 4)
+                    if (delayPc) DelayLoop(va, v);
                 return v;
             }
         }
@@ -4114,6 +4182,21 @@ struct Env final : public A32::UserCallbacks {
             return;
         }
         if (stats.on && memoryCost) NoteHintHeld(va, true);
+        // A word of a page the guest may write whole that has flagged lines: a first-level table word, mostly.
+        if constexpr (fromCode && sizeof(T) == 4) {
+            if (memoryCost && hinted && hintWords && !(va & 3)) {
+                const uint32_t at = Mva(va), page = at >> 12;
+                const uint64_t *const mask = (*hintWords)[page];
+                if (mask && mask[kMaskAllowed] == 15 &&
+                    cpuJitPlainStore(cpu, at, reinterpret_cast<uint8_t *>(uintptr_t((*pages)[page]) & ~uintptr_t(1)) +
+                                                  (va & 0xfffu), v)) {
+                    CheckGen();
+                    AfterFill();
+                    AfterIo();
+                    return;
+                }
+            }
+        }
         if constexpr (sizeof(T) <= 4) {
             if (arm920) {
                 // Device pages and RAM code pages never share a page, so the order of the two tables doesn't
@@ -4239,7 +4322,8 @@ struct Env final : public A32::UserCallbacks {
                 hintMasks.erase(uintptr_t(host) | allowed);
                 return;
             }
-            m = std::make_unique<uint64_t[]>(16);
+            m = std::make_unique<uint64_t[]>(kMaskAllowed + 1);
+            m[kMaskAllowed] = allowed;
         }
         std::memcpy(m.get(), mask, sizeof mask);
         (*hintWords)[page] = m.get();
@@ -6696,7 +6780,8 @@ static Level *jitPrvMakeLevel(FrondJit *j, bool privileged) {
     conf.frond_memory_runs = memoryRuns && (e.arm1136 || conf.frond_arm926_write_lines ||
         (e.mva && e.arm920 && cpuGetModel(j->cpu) == ArmCpuModel::arm920t));
     // ARM920T WinCE: data aborts taken in the run need the accessing instruction's pc (Env::AbortInRun).
-    conf.frond_access_pc = Env::AbortInRunOn() && cpuWinceHleOn() && e.mva && e.arm920 && cpuGetModel(j->cpu) == ArmCpuModel::arm920t;
+    const bool abortPc = Env::AbortInRunOn() && cpuWinceHleOn() && e.mva && e.arm920 && cpuGetModel(j->cpu) == ArmCpuModel::arm920t;
+    conf.frond_access_pc = abortPc || cpuGetModel(j->cpu) == ArmCpuModel::pxa310;
     // WinCE on the ARM920T: code from 32 MB up (kernel, shared DLLs, the process slots' own MVAs) reads the same
     // under every PID, so its blocks are kept once under the tag no PID gets (kAbsentTag) and linked from every
     // PID's code. FROND_JIT_SHARED_HIGH=0 or FROND_WINCE_HLE=0 keep a copy per tag, for measuring.
@@ -6740,7 +6825,8 @@ static Level *jitPrvMakeLevel(FrondJit *j, bool privileged) {
     e.jit = l->jit.get();
     if (e.mva) e.mvaPid = e.jit->FrondFcsePidSlot();
     if (e.sharedHigh) e.lowTag = e.jit->FrondLowTagSlot();
-    if (conf.frond_access_pc) e.accessPc = e.jit->FrondAccessPcSlot();
+    if (abortPc) e.accessPc = e.jit->FrondAccessPcSlot();
+    else if (conf.frond_access_pc) e.delayPc = e.jit->FrondAccessPcSlot();
     e.maxInstructions = j->maxUnchecked;
     e.model = jitPrvTickModel(j->cpu);
 #if defined(__x86_64__) && defined(__linux__)
@@ -6808,6 +6894,8 @@ void jitDestroy(FrondJit *j) {
 }
 
 uint32_t jitMaxUnchecked(const FrondJit *j) { return j->maxUnchecked; }
+
+uint64_t cpuJitDelaySkips() { return delaySkips.load(std::memory_order_relaxed); }
 
 uint64_t jitDomainCalls() { return domainCalls.load(std::memory_order_relaxed); }
 
@@ -7340,6 +7428,7 @@ static uint32_t jitPrvRun(FrondJit *j, uint32_t *regs, uint32_t &cpsr, uint32_t 
     j->running = &e;
     e.queuedExit = false;
     e.inRun = true;
+    e.delay.again = false;
     e.live.ticks = nullptr;
     if (e.mvaPid) *e.mvaPid = cpuGetPid(j->cpu);
     // Late charges: the run's log records go through the JIT state's pointer.
