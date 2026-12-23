@@ -1759,6 +1759,7 @@ void cpuSetJitHot(ArmCpu *cpu, uint32_t hot) {
 }
 
 void cpuSetJitTtbTags(ArmCpu *cpu, bool on) {
+    cpu->jitTtbTags = on;
     if (cpu->jit) jitSetTtbTags(cpu->jit, on);
 }
 
@@ -2183,9 +2184,10 @@ bool cpuJitPlain(ArmCpu *cpu, uint32_t pc, uint32_t word, bool thumb) {
         if (xscaleLdm) return true;
         if (pxa310 && (word & 0x0f000010) == 0x0e000000 && ((word >> 8) & 14) == 0)
             return pxa3xxWmmxJitValid(word);
-        // The ARM710T and the StrongARM Psions run EPOC, which has no Palm OS syscall dispatch: those loads are
-        // plain there.
-        if ((cpu->model == ArmCpuModel::arm710t || cpu->saLate) &&
+        // Without Palm OS syscall patches those loads are plain (patchDispatchAddPatch drops translated code). The
+        // ARM710T and the StrongARM Psions run EPOC and the Zaurus Linux, which have no such dispatch.
+        if ((cpu->model == ArmCpuModel::arm710t || cpu->saLate ||
+             (cpu->jitTtbTags && patchDispatchEmpty(cpu->patchDispatch))) &&
             (cpuPrvJitLdrWord(word, 9, 12) || cpuPrvJitLdrWord(word, 12, 15)))
             return cpuPrvJitPlainArm(word, false, false);
         const int syscall = cpuPrvJitSyscallPlain(cpu, pc, word);
