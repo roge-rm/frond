@@ -2073,6 +2073,13 @@ struct Probe {
         scanPollRounds += n;
         return 3 * n;
     }
+    // The status registers skipUartPoll and skipUartPollStepped pass polls of: USR1, USR2 and UTS of either UART, and
+    // on the CLIÉ the timers' TSTAT, which its DAL's delay waits on (0x122a8). A compare match ends the quiet span.
+    bool pollStatusAddress(uint32_t pa) const {
+        const uint32_t unit = pa & ~0xfffu, offset = pa & 0xfffu;
+        if (unit == 0x00206000 || unit == 0x00207000) return offset == 0x94 || offset == 0x98 || offset == 0xb4;
+        return peripherals.clieBoard() && (unit == 0x00202000 || unit == 0x00203000) && offset == 0x14;
+    }
     // Fast blocks: a UART status poll, ldr rT, [rN, #imm]; tst rT, #mask; beq or bne back to the load, like the ROM
     // serial driver's wait for TRDY after each character (204d0f24). A status register (USR1, USR2, UTS) changes only
     // at a UART event or a guest access, so inside the quiet span every round reads what the last one did. At the
@@ -2098,8 +2105,7 @@ struct Probe {
         const uint32_t cpsr = cpuGetRegExternal(cpu, ARM_REG_NUM_CPSR);
         const uint32_t va = r[base] + (w[0] & 0xfff);
         if ((va & 3) || (cpsr & 31) == ARM_SR_MODE_USR || !cpuArm920PeekWord(cpu, va, nullptr, &pa)) return 0;
-        const uint32_t unit = pa & ~0xfffu, offset = pa & 0xfffu;
-        if ((unit != 0x00206000 && unit != 0x00207000) || (offset != 0x94 && offset != 0x98 && offset != 0xb4)) return 0;
+        if (!pollStatusAddress(pa)) return 0;
         flushSubmitBoard();
         uint32_t value;
         if (peripherals.access(pa, 4, false, value, cpuArm920ClockMode(cpu)) != Imx1BootstrapAccess::ok) return 0;
@@ -2167,9 +2173,7 @@ struct Probe {
             return 0;
         const unsigned base = (w0 >> 16) & 15, t = (w0 >> 12) & 15;
         if (base == 15 || t == 15 || base == t || ((w1 >> 16) & 15) != t) return 0;
-        // The load read a UART status register (USR1, USR2, UTS of either UART).
-        const uint32_t unit = load.address & ~0xfffu, offset = load.address & 0xfffu;
-        if ((unit != 0x00206000 && unit != 0x00207000) || (offset != 0x94 && offset != 0x98 && offset != 0xb4)) return 0;
+        if (!pollStatusAddress(load.address)) return 0;
         // A charge after the load (the span ended at the tst or the branch) can have changed the status: the board
         // as charged has to still read what rT holds. A status read changes nothing.
         uint32_t value;
