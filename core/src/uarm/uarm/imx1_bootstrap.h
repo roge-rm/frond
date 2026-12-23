@@ -543,21 +543,19 @@ class Imx1Bootstrap {
     // What the last hardware reset was, as RSR reports it. A machine is made by power-on.
     void setResetSource(Imx1ResetSource source) { reset.set(source); }
     // Makes this board, in its power-on state, the other one after a reset through RESET_IN. That
-    // reset leaves the clock controller alone (MC9328MX1RM table 6-1), the SDRAM controller and
+    // reset leaves the clock controller's registers alone (MC9328MX1RM table 6-1), the SDRAM controller and
     // the memory it holds in self-refresh (24.6.3.1) and the RTC's time (23.2.1 to 23.2.3), and RSR
     // reads EXR after it (table 6-3).
     // ASSUMPTION "SDRAM kept in powerdown": with refresh never enabled (SREFR 0) the controller uses
     // powerdown instead (24.6.3.3), which keeps the power on and promises nothing for the data. The
     // memory is kept in that case too.
-    // ASSUMPTION "Reset restarts stopped clocks": the manual is silent on RESET_IN in stop mode. Taken
-    // here: a reset during the shutdown count, stopped or locking again turns both PLLs on (SPEN and
-    // MPEN set) and they are locked by the time the boot runs, as after a wake that has finished.
-    // Without it the boot's first clock write is refused and the machine cannot start.
+    // The clock registers stay but both PLLs come back on and locked (Imx1Cgm::externalReset), whether the CPU
+    // was running, waiting with the MCU PLL off, or in any part of stop mode.
     void takeExternalReset(Imx1Bootstrap& other) {
         SourceChange change(*this);
         takeMemory(other);
         cgm = other.cgm;
-        if (other.systemStop != stopRunning) cgm.restartAfterStop();
+        cgm.externalReset();
         for (unsigned bank = 0; bank < 2; ++bank) {
             auto& to = sdram[bank];
             const auto& from = other.sdram[bank];
