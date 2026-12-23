@@ -14,6 +14,21 @@ enum class Imx1ClieAccess { ok, unmapped, width, reservedBits, sideEffect };
 // The parts of the CLIÉ TJ series board the Zodiac doesn't use: the LCD controller with its palette, SPI1 with an
 // ADS7846-type converter, the AIPI registers, the key matrix, and the register bits Imx1Cgm and Imx1Sysctrl leave
 // out. Imx1Bootstrap gives it its accesses and time only when the board is a CLIÉ. Chapters are MC9328MX1RM's.
+// The Memory Stick controller's registers and FIFO as the board reaches them. Imx1MemoryStick is the one there is.
+class Imx1MemoryStickPort {
+   public:
+    static constexpr uint32_t fifoAddress = 0x0021a004;
+    static constexpr unsigned dmaRequest = 8;
+    // A halfword register, offset 0 to 0x12.
+    virtual void access(uint32_t offset, bool write, uint32_t& value) = 0;
+    // Bytes the DMA can move now, in the direction it asks for.
+    virtual uint32_t dmaBytes(bool toStick) const = 0;
+    virtual uint16_t pop() = 0;
+    virtual void push(uint16_t value) = 0;
+
+   protected:
+    ~Imx1MemoryStickPort() = default;
+};
 class Imx1MemoryStick;
 
 class Imx1ClieBoard {
@@ -102,7 +117,7 @@ class Imx1ClieBoard {
     uint32_t clockOutput = 0;
     uint32_t accessControl = 3;
     // The Memory Stick controller, which the machine's owner keeps. Without one its registers are absent. Not saved here.
-    Imx1MemoryStick* stick = nullptr;
+    Imx1MemoryStickPort* stick = nullptr;
     // The camera interface's control register, whose clock output on PA3 runs the codec. The rest of it is absent.
     uint32_t cameraControl = 0;
     // The DMA channel playing sound, 10 while there is none.

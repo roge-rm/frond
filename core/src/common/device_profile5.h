@@ -473,7 +473,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
     {deviceTypeClieTJ25, "sony-clie-tj25", "Sony CLIÉ TJ25", DeviceGroup5::sonyClie, 200310,
      DeviceCohort5::clieTj, DeviceSupport5::staged, DeviceDetect5::clieHheSplit, 0x736f6e79 /* sony */, 0x676f6861 /* goha */,
      DeviceBoard5::imx1ClieTj, DeviceArt::tj25,
-     {.network = false, .keyboard = false, .serial = false, .usb = false, .fastAudio = false, .infrared = false, .bluetooth = false, .sound = false},
+     {.network = false, .keyboard = false, .serial = false, .usb = false, .fastAudio = false, .infrared = false, .bluetooth = false, .sound = true},
      16u << 20, 0, 16u << 20, 16u << 20, DisplayMode::mode_320x320, 1u << 5, false,
      DeviceNorLayout5::any, 0, 0, false, 0, 0,
      {.available = false, .width = 320, .height = 320, .silkscreenHeight = 120, .stripHeight = 96,
@@ -483,7 +483,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
     {deviceTypeClieTJ35, "sony-clie-tj35", "Sony CLIÉ TJ35", DeviceGroup5::sonyClie, 200310,
      DeviceCohort5::clieTj, DeviceSupport5::staged, DeviceDetect5::clieHheSplit, 0x736f6e79 /* sony */, 0x676f6b75 /* goku */,
      DeviceBoard5::imx1ClieTj, DeviceArt::tj35,
-     {.network = false, .keyboard = false, .serial = false, .usb = false, .fastAudio = false, .infrared = false, .bluetooth = false, .sound = false},
+     {.network = false, .keyboard = false, .serial = false, .usb = false, .fastAudio = false, .infrared = false, .bluetooth = false, .sound = true},
      16u << 20, 0, 32u << 20, 32u << 20, DisplayMode::mode_320x320, 1u << 5, false,
      DeviceNorLayout5::any, 0, 0, false, 0, 0,
      {.available = false, .width = 320, .height = 320, .silkscreenHeight = 120, .stripHeight = 96,
@@ -493,7 +493,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
     {deviceTypeClieTJ27, "sony-clie-tj27", "Sony CLIÉ TJ27", DeviceGroup5::sonyClie, 200402,
      DeviceCohort5::clieTj, DeviceSupport5::staged, DeviceDetect5::clieHheSplit, 0x736f6e79 /* sony */, 0x6c656961 /* leia */,
      DeviceBoard5::imx1ClieTj, DeviceArt::tj27,
-     {.network = false, .keyboard = false, .serial = false, .usb = false, .fastAudio = false, .infrared = false, .bluetooth = false, .sound = false},
+     {.network = false, .keyboard = false, .serial = false, .usb = false, .fastAudio = false, .infrared = false, .bluetooth = false, .sound = true},
      16u << 20, 0, 32u << 20, 32u << 20, DisplayMode::mode_320x320, 1u << 5, false,
      DeviceNorLayout5::any, 0, 0, false, 0, 0,
      {.available = false, .width = 320, .height = 320, .silkscreenHeight = 120, .stripHeight = 110,
@@ -503,7 +503,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
     {deviceTypeClieTJ37, "sony-clie-tj37", "Sony CLIÉ TJ37", DeviceGroup5::sonyClie, 200402,
      DeviceCohort5::clieTj, DeviceSupport5::staged, DeviceDetect5::clieHheSplit, 0x736f6e79 /* sony */, 0x6c756b65 /* luke */,
      DeviceBoard5::imx1ClieTj, DeviceArt::tj37,
-     {.network = false, .keyboard = false, .serial = false, .usb = false, .fastAudio = false, .infrared = false, .bluetooth = false, .sound = false},
+     {.network = false, .keyboard = false, .serial = false, .usb = false, .fastAudio = false, .infrared = false, .bluetooth = false, .sound = true},
      16u << 20, 0, 32u << 20, 32u << 20, DisplayMode::mode_320x320, 1u << 5, false,
      DeviceNorLayout5::any, 0, 0, false, 0, 0,
      {.available = false, .width = 320, .height = 320, .silkscreenHeight = 120, .stripHeight = 110,
@@ -2353,6 +2353,7 @@ inline uint64_t deviceProfileSupportedHardware5(const DeviceProfile5& p) {
     }
     const bool hhe = p.board == DeviceBoard5::sonyHhe;
     const bool x51v = p.board == DeviceBoard5::pxa270AximX51v;
+    const bool tj = p.board == DeviceBoard5::imx1ClieTj;
     const bool hheMedia = hhe && p.deviceType != deviceTypeClieTH55;
     const bool maemo = deviceTypeIsMaemo5(p.deviceType);
     if (deviceTypeIsNewton5(p.deviceType) && p.frontend.available) {
@@ -2374,26 +2375,26 @@ inline uint64_t deviceProfileSupportedHardware5(const DeviceProfile5& p) {
                    DeviceHardware5::internalMedia);
     }
     const bool magiccap = p.cohort == DeviceCohort5::magiccapRom && p.frontend.available;
-    return bit(hhe || x51v || maemo || magiccap, DeviceHardware5::display) |
-           bit(hhe || x51v || maemo || magiccap, DeviceHardware5::touch) |
+    return bit(hhe || tj || x51v || maemo || magiccap, DeviceHardware5::display) |
+           bit(hhe || tj || x51v || maemo || magiccap, DeviceHardware5::touch) |
            bit(magiccap, DeviceHardware5::pcCard) |
            // The PIC-2000's built-in modem runs as a Hayes modem on the host; the Envoy's is pending.
            bit(magiccap && p.deviceType == deviceTypeMagicLinkPic2000, DeviceHardware5::modem) |
            bit(magiccap && p.deviceType == deviceTypeMotorolaEnvoy,
                DeviceHardware5::ardisRadio) |
            bit(magiccap && p.deviceType == deviceTypeMotorolaEnvoy, DeviceHardware5::eeprom) |
-           bit((hhe && p.deviceType != deviceTypeClieVZ90) || x51v || maemo, DeviceHardware5::backlight) |
-           bit(hhe || x51v || maemo || magiccap, DeviceHardware5::buttons) | bit(hhe, DeviceHardware5::jogDial) |
+           bit((hhe && p.deviceType != deviceTypeClieVZ90) || tj || x51v || maemo, DeviceHardware5::backlight) |
+           bit(hhe || tj || x51v || maemo || magiccap, DeviceHardware5::buttons) | bit(hhe || tj, DeviceHardware5::jogDial) |
            bit((hhe || deviceTypeIsClieRedwood5(p.deviceType) || p.deviceType == deviceTypePalmTungstenW ||
                 (p.deviceType == deviceTypeNokiaN810 || p.deviceType == deviceTypeNokiaN900)) &&
                caps.keyboard,
                DeviceHardware5::builtInKeyboard) |
            bit(p.frontend.holdSupported, DeviceHardware5::holdSwitch) |
-           bit((hhe || p.board == DeviceBoard5::rita || p.board == DeviceBoard5::imx1ClieTj) && p.frontend.memoryStick, DeviceHardware5::memoryStick) |
+           bit((hhe || p.board == DeviceBoard5::rita || tj) && p.frontend.memoryStick, DeviceHardware5::memoryStick) |
            bit(hheMedia || maemo, DeviceHardware5::internalMedia) |
-           bit((hhe || x51v || maemo || magiccap || p.board == DeviceBoard5::rita || p.deviceType == deviceTypeLegendP168) &&
+           bit((hhe || tj || x51v || maemo || magiccap || p.board == DeviceBoard5::rita || p.deviceType == deviceTypeLegendP168) &&
                caps.sound, DeviceHardware5::speaker) | bit(hhe || x51v || maemo, DeviceHardware5::headphones) |
-           bit(hhe || x51v || maemo, DeviceHardware5::battery) | bit((hhe || x51v) && caps.ledColours, DeviceHardware5::indicators) |
+           bit(hhe || tj || x51v || maemo, DeviceHardware5::battery) | bit((hhe || x51v) && caps.ledColours, DeviceHardware5::indicators) |
            bit((caps.network || deviceProfileHasPalmSdioWifi5(p.deviceType)) && !deviceTypeIsZaurus5(p.deviceType),
                DeviceHardware5::network) |
            // The Dana and the Treos have their own keyboards.

@@ -2241,13 +2241,20 @@
         "indicators"
       ],
       "hardware_supported": [
-        "memory-stick"
+        "display",
+        "touch",
+        "backlight",
+        "buttons",
+        "jog-dial",
+        "memory-stick",
+        "speaker",
+        "battery"
       ],
       "colour_lcd": false,
       "os": "palm-os",
       "cpu_hz": 196608000,
       "original_hz": 196608000,
-      "sound": false,
+      "sound": true,
       "storage_slot": "memory-stick",
       "card_sockets": [],
       "storage_slots": [
@@ -2357,13 +2364,20 @@
         "indicators"
       ],
       "hardware_supported": [
-        "memory-stick"
+        "display",
+        "touch",
+        "backlight",
+        "buttons",
+        "jog-dial",
+        "memory-stick",
+        "speaker",
+        "battery"
       ],
       "colour_lcd": false,
       "os": "palm-os",
       "cpu_hz": 196608000,
       "original_hz": 196608000,
-      "sound": false,
+      "sound": true,
       "storage_slot": "memory-stick",
       "card_sockets": [],
       "storage_slots": [
@@ -2473,13 +2487,20 @@
         "indicators"
       ],
       "hardware_supported": [
-        "memory-stick"
+        "display",
+        "touch",
+        "backlight",
+        "buttons",
+        "jog-dial",
+        "memory-stick",
+        "speaker",
+        "battery"
       ],
       "colour_lcd": false,
       "os": "palm-os",
       "cpu_hz": 196608000,
       "original_hz": 196608000,
-      "sound": false,
+      "sound": true,
       "storage_slot": "memory-stick",
       "card_sockets": [],
       "storage_slots": [
@@ -2591,13 +2612,20 @@
         "indicators"
       ],
       "hardware_supported": [
-        "memory-stick"
+        "display",
+        "touch",
+        "backlight",
+        "buttons",
+        "jog-dial",
+        "memory-stick",
+        "speaker",
+        "battery"
       ],
       "colour_lcd": false,
       "os": "palm-os",
       "cpu_hz": 196608000,
       "original_hz": 196608000,
-      "sound": false,
+      "sound": true,
       "storage_slot": "memory-stick",
       "card_sockets": [],
       "storage_slots": [

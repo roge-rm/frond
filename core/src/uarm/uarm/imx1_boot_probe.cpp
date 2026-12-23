@@ -4378,6 +4378,16 @@ void imx1MachineEnableYmf768(Imx1Machine* machine) { machine->probe->peripherals
 void imx1MachineSetPcmOutput(Imx1Machine* machine, void (*hook)(void*, uint16_t, unsigned), void* context) {
     machine->probe->peripherals.setPcmOutput(hook, context);
 }
+Imx1MachineTone imx1MachineTone(const Imx1Machine* machine) {
+    Imx1MachineTone t;
+    const auto tone = machine->probe->peripherals.pwmTone(t.rateNumerator, t.rateDenominator);
+    t.period = tone.period;
+    t.high = tone.high;
+    return t;
+}
+void imx1MachineSetToneHook(Imx1Machine* machine, void (*hook)(void*), void* context) {
+    machine->probe->peripherals.setToneHook(hook, context);
+}
 void imx1MachineSetFmOutputMuted(Imx1Machine* machine, bool muted) { machine->probe->peripherals.setFmOutputMuted(muted); }
 
 extern uint64_t imx1PcmUnderrunWords;
@@ -5407,7 +5417,7 @@ Imx1StateInfo decodeState(const Probe& p, const uint8_t* data, size_t size, uint
         staged.board->stateClie(a);
         if (!finish(a)) return info;
         // The Memory Stick. The reset button starts the controller again and leaves the stick where it is.
-        auto* const stick = p.peripherals.clieState().stick;
+        auto* const stick = static_cast<Imx1MemoryStick*>(p.peripherals.clieState().stick);
         if (stick && !(flags & imx1StateExternalReset)) {
             if (!open("TJMS", Imx1MemoryStick::stateVersion, true, a)) return info;
             if (!stick->loadState(a, false)) return fail(S::invalidValue, stateFourcc("TJMS"), "another Memory Stick");
@@ -5599,7 +5609,7 @@ Imx1StateStatus imx1MachineSaveState(Imx1Machine* machine, std::vector<uint8_t>&
         auto a = file.begin(stateFourcc("TJBD"), Imx1Bootstrap::clieStateVersion);
         p->peripherals.stateClie(a);
         file.end();
-        if (const auto* stick = p->peripherals.clieState().stick) {
+        if (const auto* stick = static_cast<const Imx1MemoryStick*>(p->peripherals.clieState().stick)) {
             auto s = file.begin(stateFourcc("TJMS"), Imx1MemoryStick::stateVersion);
             stick->saveState(s);
             file.end();
@@ -5703,7 +5713,7 @@ Imx1StateInfo imx1MachineLoadState(Imx1Machine* machine, const uint8_t* data, si
     if (p->peripherals.ymf768Enabled()) staged.board->enableYmf768(false);
     // The Faster multiplier belongs to the run, not the state.
     staged.board->setCpuClockMultiplier(p->peripherals.cpuClockMultiplierNum(), p->peripherals.cpuClockMultiplierDen());
-    auto* const stick = p->peripherals.clieState().stick;
+    auto* const stick = static_cast<Imx1MemoryStick*>(p->peripherals.clieState().stick);
     p->peripherals = std::move(*staged.board);
     if (stick) {
         // Checked in decodeState, so this takes it.

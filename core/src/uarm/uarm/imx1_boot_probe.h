@@ -351,6 +351,11 @@ uint16_t imx1MachinePcmLastTransmitted(const Imx1Machine*);
 // Sends each 16-bit word SSI1 finishes and its slot (0 the frame sync slot) to hook, on the thread that runs
 // the machine, in guest time order. Kept through state loads; null stops it.
 void imx1MachineSetPcmOutput(Imx1Machine*, void (*hook)(void*, uint16_t word, unsigned slot), void* context);
+// The PWM's square wave: its clock in Hz, and the clocks in a period (0 for no tone) and in its high part. The hook is
+// called before each write to the PWM.
+struct Imx1MachineTone { uint64_t rateNumerator = 0, rateDenominator = 0; uint32_t period = 0, high = 0; };
+Imx1MachineTone imx1MachineTone(const Imx1Machine*);
+void imx1MachineSetToneHook(Imx1Machine*, void (*hook)(void*), void* context);
 // Leaves the YMF768's FM out of the PCM output's words (the chip still runs and mixes as before, so nothing the
 // guest sees or saves changes). Kept through state loads; off at first.
 void imx1MachineSetFmOutputMuted(Imx1Machine*, bool muted);

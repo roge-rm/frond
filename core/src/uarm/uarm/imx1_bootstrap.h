@@ -124,6 +124,8 @@ class Imx1Bootstrap {
         pcmHook = old.pcmHook;
         pcmContext = old.pcmContext;
         fmOutputMuted = old.fmOutputMuted;
+        toneHook = old.toneHook;
+        toneContext = old.toneContext;
     }
     // Leaves the YMF768's FM out of the PCM output's words, for music played on the host instead. The chip still
     // mixes each word, so its state and everything the guest sees stay the same. Not saved.
@@ -158,6 +160,10 @@ class Imx1Bootstrap {
     template <class A> void stateYmf768Ready(A& a) { ymf.stateReady(a); }
     const Imx1Ymf768& ymf768() const { return ymf; }
     bool pwmDriving() const { return pwm.driving(); }
+    // The PWM's square wave and PERCLK1 in Hz, for a speaker on its output. The hook is called before each write to the
+    // PWM, with the machine at the time of the write. Not saved.
+    Imx1Pwm::Tone pwmTone(uint64_t& numerator, uint64_t& denominator) const;
+    void setToneHook(void (*hook)(void*), void* context) { toneHook = hook; toneContext = context; }
     // The SSI1 frame rate in frames a second as numerator / denominator, 0 when the serial side isn't
     // running in the qualified two-slot internal-clock set-up: the System PLL over PERCLK3 and 128.
     void pcmFrameRate(uint64_t& numerator, uint64_t& denominator) const;
@@ -186,7 +192,7 @@ class Imx1Bootstrap {
             a.Require(!(cardDma.active & (1u << n)) || ((dmaChannels[n][3] & 1) && cardDma.moved[n] <= dmaChannels[n][2]),
                       "stick dma count");
     }
-    void setClieStick(Imx1MemoryStick* stick) { SourceChange change(*this); clie.stick = stick; }
+    void setClieStick(Imx1MemoryStickPort* stick) { SourceChange change(*this); clie.stick = stick; }
     void setLcdcContrastOnly(bool enabled) { lcdcContrastOnly = enabled; }
     uint32_t lcdcContrastPhase() const { return contrastPhase; }
     // LCDC PWMR (0x0020502c) as last written: on the Zodiac its contrast output sets the speaker volume.
@@ -814,6 +820,8 @@ class Imx1Bootstrap {
     } cardDma;
     void (*pcmHook)(void*, uint16_t, unsigned) = nullptr;
     void* pcmContext = nullptr;
+    void (*toneHook)(void*) = nullptr;
+    void* toneContext = nullptr;
     // In the YMF768 section (stateYmf768). ymfEnabled is set by the machine, not saved. ymfLineRefused is set
     // when B15 can't follow the chip's line; clockStatus then stops the run, so it isn't saved either.
     Imx1Ymf768 ymf;
@@ -865,7 +873,7 @@ class Imx1Bootstrap {
 
    public:
     struct ClieLayout { uint64_t before; Imx1ClieBoard clie; Imx1Board board; };
-    static constexpr size_t unsavedBytes = sizeof(RunCache) + sizeof(CardDma) + sizeof(MemoryDma) + 5 * sizeof(void*) +
+    static constexpr size_t unsavedBytes = sizeof(RunCache) + sizeof(CardDma) + sizeof(MemoryDma) + 7 * sizeof(void*) +
                                            Imx1Mmcsd::unsavedBytes + sizeof(Imx1Ymf768) + sizeof(uint64_t) +
                                            sizeof(LazyReference) + 2 * sizeof(uint32_t) + Imx1Cgm::unsavedBytes +
                                            2 * Imx1Uart::unsavedBytes + sizeof(cacheWindows) +

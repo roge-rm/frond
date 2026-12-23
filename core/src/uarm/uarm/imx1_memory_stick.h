@@ -8,6 +8,7 @@
 #include <type_traits>
 #include <utility>
 
+#include "imx1_clie_board.h"
 #include "MemoryStickCard.h"
 #include "MemoryStickProCard.h"
 #include "machine_state_archive.h"
@@ -15,10 +16,9 @@
 // The i.MX1's Memory Stick host controller at 0x0021a000 (chapter 23), with its stick. A command takes no time: a
 // read's bytes are there at once, and a write is done with its last word. The controller's own interrupt isn't raised,
 // as Sony's driver polls. The machine has a pointer to it, the board owns it.
-class Imx1MemoryStick {
+class Imx1MemoryStick final : public Imx1MemoryStickPort {
    public:
-    static constexpr uint32_t fifoAddress = 0x0021a004, stateVersion = 1;
-    static constexpr unsigned dmaRequest = 8;
+    static constexpr uint32_t stateVersion = 1;
 
     MemoryStickCard* classic() const { return card.get(); }
     MemoryStickProCard* pro() const { return proCard.get(); }
@@ -62,8 +62,7 @@ class Imx1MemoryStick {
         resetCard();
     }
 
-    // A halfword register, offset 0 to 0x12.
-    void access(uint32_t offset, bool write, uint32_t& value) {
+    void access(uint32_t offset, bool write, uint32_t& value) override {
         const unsigned index = offset / 2;
         if (!write) {
             value = index == fifo ? pop() : index == control ? registers[control] | status() :
@@ -83,11 +82,10 @@ class Imx1MemoryStick {
         }
     }
 
-    // Bytes the DMA can move now, in the direction it asks for.
-    uint32_t dmaBytes(bool toStick) const {
+    uint32_t dmaBytes(bool toStick) const override {
         return (registers[dma] & 0x8000) && toStick == sending() ? length - at : 0;
     }
-    uint16_t pop() {
+    uint16_t pop() override {
         if (sending() || at >= length) return 0;
         uint16_t value = buffer[at];
         if (at + 1 < length) value |= uint16_t(buffer[at + 1] << 8);
@@ -99,7 +97,7 @@ class Imx1MemoryStick {
         }
         return value;
     }
-    void push(uint16_t value) {
+    void push(uint16_t value) override {
         if (!sending() || at >= length) return;
         buffer[at] = uint8_t(value);
         if (at + 1 < length) buffer[at + 1] = uint8_t(value >> 8);

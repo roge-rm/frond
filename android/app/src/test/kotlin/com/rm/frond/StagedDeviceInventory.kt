@@ -12,7 +12,7 @@ internal val stagedDeviceInventory = listOf(
         nandSize = 0L,
         nandRequired = false,
         fastAudioNorMd5 = null,
-        sound = false,
+        sound = true,
         storageSlot = "memory-stick",
         sdSlot = false,
         memoryStick = true,
@@ -67,7 +67,7 @@ internal val stagedDeviceInventory = listOf(
         os = "palm-os",
         vibrate = false,
         hardwarePresent = setOf("infrared-keyboard", "usb", "infrared", "display", "touch", "backlight", "buttons", "jog-dial", "memory-stick", "speaker", "battery", "indicators"),
-        hardwareSupported = setOf("memory-stick"),
+        hardwareSupported = setOf("display", "touch", "backlight", "buttons", "jog-dial", "memory-stick", "speaker", "battery"),
         storageSlots = listOf(
             StorageSlot(1, 1, "memory-stick", listOf(
             )),
@@ -83,7 +83,7 @@ internal val stagedDeviceInventory = listOf(
         nandSize = 0L,
         nandRequired = false,
         fastAudioNorMd5 = null,
-        sound = false,
+        sound = true,
         storageSlot = "memory-stick",
         sdSlot = false,
         memoryStick = true,
@@ -138,7 +138,7 @@ internal val stagedDeviceInventory = listOf(
         os = "palm-os",
         vibrate = false,
         hardwarePresent = setOf("infrared-keyboard", "usb", "infrared", "display", "touch", "backlight", "buttons", "jog-dial", "memory-stick", "speaker", "headphones", "battery", "indicators"),
-        hardwareSupported = setOf("memory-stick"),
+        hardwareSupported = setOf("display", "touch", "backlight", "buttons", "jog-dial", "memory-stick", "speaker", "battery"),
         storageSlots = listOf(
             StorageSlot(1, 1, "memory-stick", listOf(
             )),
@@ -154,7 +154,7 @@ internal val stagedDeviceInventory = listOf(
         nandSize = 0L,
         nandRequired = false,
         fastAudioNorMd5 = null,
-        sound = false,
+        sound = true,
         storageSlot = "memory-stick",
         sdSlot = false,
         memoryStick = true,
@@ -209,7 +209,7 @@ internal val stagedDeviceInventory = listOf(
         os = "palm-os",
         vibrate = false,
         hardwarePresent = setOf("infrared-keyboard", "usb", "infrared", "camera", "display", "touch", "backlight", "buttons", "jog-dial", "memory-stick", "speaker", "battery", "indicators"),
-        hardwareSupported = setOf("memory-stick"),
+        hardwareSupported = setOf("display", "touch", "backlight", "buttons", "jog-dial", "memory-stick", "speaker", "battery"),
         storageSlots = listOf(
             StorageSlot(1, 1, "memory-stick", listOf(
             )),
@@ -225,7 +225,7 @@ internal val stagedDeviceInventory = listOf(
         nandSize = 0L,
         nandRequired = false,
         fastAudioNorMd5 = null,
-        sound = false,
+        sound = true,
         storageSlot = "memory-stick",
         sdSlot = false,
         memoryStick = true,
@@ -280,7 +280,7 @@ internal val stagedDeviceInventory = listOf(
         os = "palm-os",
         vibrate = false,
         hardwarePresent = setOf("network", "infrared-keyboard", "usb", "infrared", "camera", "display", "touch", "backlight", "buttons", "jog-dial", "memory-stick", "speaker", "headphones", "battery", "indicators"),
-        hardwareSupported = setOf("memory-stick"),
+        hardwareSupported = setOf("display", "touch", "backlight", "buttons", "jog-dial", "memory-stick", "speaker", "battery"),
         storageSlots = listOf(
             StorageSlot(1, 1, "memory-stick", listOf(
             )),

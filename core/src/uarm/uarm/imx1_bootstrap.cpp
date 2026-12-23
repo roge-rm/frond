@@ -1,5 +1,4 @@
 #include "imx1_bootstrap.h"
-#include "imx1_memory_stick.h"
 #include "input_trace.h"
 #include "zodiac_ymf768_core.h"
 
@@ -471,7 +470,7 @@ bool Imx1Bootstrap::cardDmaConfigurationValid(unsigned number, const uint32_t* c
     if (number == pcmDma() || !channel[2]) return false;
     // A CLIÉ's Memory Stick controller asks with request 8 and has its FIFO at 0x21a004.
     const uint32_t fifo = channel[4] == 13 && mmcsd.card() ? 0x00214038 :
-                          channel[4] == Imx1MemoryStick::dmaRequest && clieBoard() && clie.stick ? Imx1MemoryStick::fifoAddress : 0;
+                          channel[4] == Imx1MemoryStickPort::dmaRequest && clieBoard() && clie.stick ? Imx1MemoryStickPort::fifoAddress : 0;
     if (!fifo) return false;
     const uint32_t control = channel[3];
     if ((control & 0xe) != 8) return false;
@@ -517,8 +516,8 @@ void Imx1Bootstrap::stickDmaService() {
     SourceChange change(*this);
     for (unsigned number = 0; number < 10; ++number) {
         auto& channel = dmaChannels[number];
-        if (!(cardDma.active & (1u << number)) || channel[4] != Imx1MemoryStick::dmaRequest) continue;
-        const bool toStick = channel[1] == Imx1MemoryStick::fifoAddress;
+        if (!(cardDma.active & (1u << number)) || channel[4] != Imx1MemoryStickPort::dmaRequest) continue;
+        const bool toStick = channel[1] == Imx1MemoryStickPort::fifoAddress;
         const uint32_t base = toStick ? channel[0] : channel[1];
         uint32_t& moved = cardDma.moved[number];
         while (moved < channel[2]) {
@@ -770,6 +769,13 @@ void Imx1Bootstrap::pcmFrameRate(uint64_t& numerator, uint64_t& denominator) con
     // System PLL = CLK32 (32768 Hz) * ratio, one frame per 128 PERCLK3 clocks.
     numerator = pll.numerator * 256;
     denominator = uint64_t(pll.denominator) * cgm.perclk3Divider();
+}
+
+Imx1Pwm::Tone Imx1Bootstrap::pwmTone(uint64_t& numerator, uint64_t& denominator) const {
+    const auto pll = cgm.systemPllActiveRatio();
+    numerator = uint64_t(pll.numerator) * 32768;
+    denominator = uint64_t(pll.denominator) * cgm.perclk1Divider();
+    return numerator && denominator ? pwm.tone() : Imx1Pwm::Tone{};
 }
 
 // The YMF768 runs on guest time; SSI1 words take its output at the clock they finish.
@@ -1267,8 +1273,8 @@ Imx1BootstrapAccess Imx1Bootstrap::access(uint32_t address, uint32_t size, bool 
                         const auto planned = memoryDmaPlan(number, next.data(), memoryClocks);
                         if (planned != Imx1BootstrapAccess::ok) return planned;
                     } else if (number == pcmDma() ? !pcmDmaConfigurationValid(next.data()) : !cardDmaConfigurationValid(number, next.data()))
-                        return number != pcmDma() && !mmcsd.card() && next[4] != Imx1MemoryStick::dmaRequest ? Imx1BootstrapAccess::sideEffect :
-                               number != pcmDma() && (next[4] == 13 || next[4] == Imx1MemoryStick::dmaRequest) ? Imx1BootstrapAccess::memoryUnavailable :
+                        return number != pcmDma() && !mmcsd.card() && next[4] != Imx1MemoryStickPort::dmaRequest ? Imx1BootstrapAccess::sideEffect :
+                               number != pcmDma() && (next[4] == 13 || next[4] == Imx1MemoryStickPort::dmaRequest) ? Imx1BootstrapAccess::memoryUnavailable :
                                Imx1BootstrapAccess::sideEffect;
                 }
                 const auto source = (value >> 10) & 3, destination = (value >> 12) & 3;
@@ -1547,6 +1553,7 @@ Imx1BootstrapAccess Imx1Bootstrap::access(uint32_t address, uint32_t size, bool 
         }
     }
     if (Imx1Pwm::registerName(address)) {
+        if (write && toneHook) toneHook(toneContext);
         auto next = pwm;
         uint32_t preview = value;
         const auto result = next.access(address, size, write, preview, clieBoard());

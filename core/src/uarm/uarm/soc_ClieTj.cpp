@@ -149,9 +149,10 @@ SocClieTj* SocClieTj::Create(DeviceType5 device, const uint8_t* archiveData, siz
     imx1MachineSetGuestExceptions(soc->machine, true);
     soc->stick->reset();
     imx1MachineSetMemoryStick(soc->machine, soc->stick.get());
+    soc->pcm.machine = soc->machine;
+    soc->pcm.codec = &soc->i2c;
+    imx1MachineSetToneHook(soc->machine, ClieTjPcmSink::toneChange, &soc->pcm);
     if (soc->wiring.codec) {
-        soc->pcm.machine = soc->machine;
-        soc->pcm.codec = &soc->i2c;
         imx1MachineSetPcmOutput(soc->machine, ClieTjPcmSink::word, &soc->pcm);
     }
     // Nothing is on the serial ports, so their request to send inputs idle high.
@@ -426,6 +427,7 @@ uint64_t SocClieTj::Run(uint64_t maxCycles, uint64_t cyclesPerSecond) {
         if (hostTimeLimit && std::chrono::steady_clock::now() - started >= runHostLimit) break;
         if (HostInputPending()) break;
     }
+    pcm.catchUp();
     const uint64_t elapsed = imx1MachineGetStatus(machine).time.ticks - before.time.ticks;
     // Nothing can wake a waiting guest but input, so host time just passes.
     input.advance(waiting ? std::max(wanted, elapsed) : elapsed);

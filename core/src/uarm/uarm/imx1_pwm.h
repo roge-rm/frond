@@ -42,6 +42,15 @@ class Imx1Pwm {
         phase = referencePhase; den = referenceDenominator; target = idleQuietCycles();
         return true;
     }
+    // The square wave on the output in PERCLK1 clocks, with the newest sample taken as playing already. A period of 0
+    // with the PWM off, without a sample or on CLK32.
+    struct Tone { uint32_t period = 0, high = 0; };
+    Tone tone() const {
+        if (!usesPerclk1() || (!count && !activeKnown)) return {};
+        const uint32_t divisor = (2u << (control & 3)) * (((control >> 8) & 127) + 1), length = periodLength();
+        const uint32_t high = count ? fifo[(head + count - 1) % fifo.size()] : activeSample;
+        return {length * divisor, (high < length ? high : length) * divisor};
+    }
     // -1 means the active sample has not been supplied.
     int output() const;
     static constexpr uint32_t stateVersion = 1;
