@@ -21,15 +21,20 @@ constexpr uint32_t endOfBuffer = 1, instruction = 2, flip = 4, badOpcode = 8, ba
                    badFormat = 0x40, stopped = 0x80, interrupts = 0xff;
 constexpr uint32_t masterAbort = 0xffffc, errorSkipped = 0xffffb, errorHeld = 0xffffa;
 constexpr uint32_t rgba16 = 0xb;
+// The top byte of a stretch, the one drawing instruction that can hang.
+constexpr uint32_t stretchWord = 0x45;
 // The LCD's branch, end of frame and real end of frame events in GC_WAIT.
 constexpr uint32_t lcdEvents = 0x7fffe;
 constexpr unsigned cpuEvent = 0, cameraEvent = 19, clearEvents = 31;
-// ASSUMPTION: the manual has no timings, so an instruction takes two steps (four core clocks) a word.
-constexpr uint32_t stepsPerWord = 2;
-// The error counter's 65536 clocks of system bus 2 at 208 MHz, in steps of two core clocks at 624 MHz.
-constexpr uint32_t errorSteps = 65536 * 3 / 2;
+// ASSUMPTION: the manual has no timings, so an instruction takes two steps (four core clocks) a word, and drawing takes
+// what pxa3xxGcu2d::Estimate gives.
+constexpr uint32_t stepsPerWord = 2, clocksPerStep = 2;
+// The error counter's clocks of system bus 2.
+constexpr uint32_t errorClocks = 65536;
+// Over the dearest instruction at 624 MHz with the memory at its slowest, and low enough for the board's 32 bit clocks.
+constexpr uint32_t maxDelay = 1u << 30;
 
-// Version 1 had no stalled flag.
+// Version 1 had no stalled flag or debt.
 constexpr uint32_t chunkVersion = 2;
 
 enum Opcode { batchStart, batchEnd, bufferInfo, loadRegister = 4, nop, bufferFlip, storeRegister, interrupt, waitEvent };
@@ -71,7 +76,7 @@ void Pxa3xxGcu::Reset() {
     scratch.fill(0);
     badAddress.fill(0);
     packet.fill(0);
-    have = delay = latches = 0;
+    have = delay = debt = latches = 0;
     running = false;
 }
 
@@ -114,8 +119,11 @@ void Pxa3xxGcu::PowerChanged() {
         // The graphics controller has no power in D3 and S3.
         Reset();
     } else if (system.Sleeping() && busy && !waiting && !stalled && system.ClockEnabled(clockLine)) {
-        // D1 and D2 let the instruction under way finish.
+        // D1 and D2 let the instruction under way finish. Its time is still owed, or a guest going in and out of sleep
+        // would draw for nothing.
+        const uint32_t left = delay;
         Execute();
+        debt = std::min(debt + left, maxDelay);
     }
     Settle();
     Update();
@@ -179,8 +187,18 @@ void Pxa3xxGcu::Fetch() {
         if (!inBatch && at == ring.base + ring.length) at = ring.base;
     } while (have <= (packet[0] & 0xf));
     busy = true;
-    delay = have * stepsPerWord;
+    delay = std::min(have * stepsPerWord + DrawingSteps() + debt, maxDelay);
+    debt = 0;
 }
+
+// Clocks of the system bus and the memory in the board's steps, at the clocks running now.
+uint32_t Pxa3xxGcu::Steps(uint64_t busClocks, uint64_t memoryClocks) const {
+    const auto clocks = system.RunningClocks();
+    const uint64_t core = busClocks * clocks.core / clocks.bus + memoryClocks * clocks.core / clocks.memory;
+    return std::min<uint64_t>(core / clocksPerStep, maxDelay);
+}
+
+uint32_t Pxa3xxGcu::ErrorSteps() const { return std::max(Steps(errorClocks, 0), 1u); }
 
 void Pxa3xxGcu::Finish() {
     if (inBatch) batch.executing = batch.next;
@@ -202,7 +220,7 @@ void Pxa3xxGcu::Execute() {
         // The error counter ran out. It counts again until software lets it skip the instruction.
         nopId = control & errorEnable ? errorSkipped : errorHeld;
         if (control & errorEnable) Finish();
-        else delay = errorSteps;
+        else delay = ErrorSteps();
         return;
     }
     const uint32_t word = packet[0], count = have - 1;
@@ -290,15 +308,23 @@ void Pxa3xxGcu::Wait(unsigned event) {
     }
 }
 
+pxa3xxGcu2d::Surface Pxa3xxGcu::SurfaceOf(unsigned index) const {
+    const Buffer& buffer = buffers[index];
+    return {buffer.base, buffer.step, buffer.stride, buffer.format};
+}
+
+unsigned Pxa3xxGcu::Destination() const { return std::min((control & currentDest) >> 2, 2u); }
+
+uint32_t Pxa3xxGcu::DrawingSteps() const {
+    if (packet[0] >> 29 != 2) return 0;
+    const auto work = pxa3xxGcu2d::Estimate(SurfaceOf(Destination()), {SurfaceOf(3), SurfaceOf(4)}, packet.data(), have);
+    return Steps(work.bus, work.memory);
+}
+
 // Draws the instruction. False if it ran out of source pixels and hangs.
 bool Pxa3xxGcu::Draw() {
-    using namespace pxa3xxGcu2d;
-    const auto surface = [this](unsigned index) {
-        const Buffer& buffer = buffers[index];
-        return Surface{buffer.base, buffer.step, buffer.stride, buffer.format};
-    };
-    const unsigned destination = std::min((control & currentDest) >> 2, 2u);
-    const auto outcome = pxa3xxGcu2d::Draw(memory, surface(destination), {surface(3), surface(4)},
+    using pxa3xxGcu2d::Result;
+    const auto outcome = pxa3xxGcu2d::Draw(memory, SurfaceOf(Destination()), {SurfaceOf(3), SurfaceOf(4)},
                                           {alphaSet, transparencySet}, packet.data(), have, scratch.data());
     memoryWrites += outcome.wrote;
     switch (outcome.result) {
@@ -306,7 +332,7 @@ bool Pxa3xxGcu::Draw() {
         case Result::badAddress: MasterAbort(outcome.address); break;
         case Result::sourceShort:
             stalled = true;
-            delay = errorSteps;
+            delay = ErrorSteps();
             return false;
         case Result::malformed: Unsupported(packet[0], "has a wrong length or a reserved field"); break;
         case Result::unknown: Unsupported(packet[0], "isn't drawn, the manual doesn't give its layout"); break;
@@ -477,7 +503,7 @@ void Pxa3xxGcu::DoSaveLoad(T& state, uint32_t version) {
     for (auto& value : badAddress) state.Do32(value);
     for (auto& value : packet) state.Do32(value);
     state.Do32(have).DoBool(busy).DoBool(waiting).Do32(delay).Do32(latches);
-    if (version >= 2) state.DoBool(stalled);
+    if (version >= 2) state.DoBool(stalled).Do32(debt);
 }
 
 template <typename T>
@@ -496,8 +522,8 @@ void Pxa3xxGcu::Load(SavestateLoader<ChunkType>& loader) {
     LoadChunkHelper helper(*chunk);
     DoSaveLoad(helper, version);
     bool valid = have <= packet.size() && (!busy || (have && (waiting || delay))) && (!waiting || busy) &&
-                 (!stalled || (busy && !waiting)) &&
-                 delay <= (stalled ? errorSteps : packet.size() * stepsPerWord) && !(ring.length & ~0x3ff00u);
+                 (!stalled || (busy && !waiting && packet[0] >> 24 == stretchWord)) && delay <= maxDelay &&
+                 debt <= maxDelay && !(ring.length & ~0x3ff00u);
     if (have && have > (packet[0] & 0xf) + (busy ? 1 : 0)) valid = false;
     for (const auto& buffer : buffers) valid &= buffer.step < 16 && buffer.format < 16 && buffer.stride < 0x4000;
     if (!valid) loader.NotifyError();

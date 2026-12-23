@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <utility>
 #include <vector>
 
 namespace pxa3xxGcu2d {
@@ -34,10 +35,14 @@ constexpr uint32_t validDefault = 0x10000;
 constexpr unsigned lineFraction = 14, stretchFraction = 10;
 constexpr uint8_t sourceCopy = 0xcc;
 
+enum Opcode { fill, chromaKey, line, smoothLine, stretch = 5, blend = 7, scale, bias, rotate, raster, pattern };
+// Words before the colour or the other optional word.
+constexpr std::array<uint8_t, 13> fixedWords{{4, 7, 5, 6, 0, 9, 0, 8, 6, 6, 6, 8, 7}};
+
 unsigned Known(unsigned format) { return std::min(format, lastFormat); }
 
 // A channel of bits bits to 16, with its lowest bit repeated below.
-uint64_t Widen(uint64_t value, unsigned bits) {
+constexpr uint64_t Widen(uint64_t value, unsigned bits) {
     if (!bits) return 0;
     const unsigned below = 16 - bits;
     value &= (1u << bits) - 1;
@@ -47,12 +52,97 @@ uint64_t Widen(uint64_t value, unsigned bits) {
 uint32_t Channel(Pixel pixel, unsigned index) { return pixel >> (16 * index) & 0xffff; }
 constexpr unsigned alphaChannel = 3;
 
+template <unsigned format>
+inline Pixel ExpandAs(uint64_t raw, const Defaults& defaults) {
+    constexpr Layout layout = layouts[format];
+    constexpr unsigned green = layout.blue, red = green + layout.green, top = red + layout.red;
+    uint64_t alpha = defaults.alpha & 0xffff;
+    if (layout.top == Top::alpha) alpha = Widen(raw >> top, layout.red);
+    else if (!(defaults.alpha & validDefault)) alpha = layout.top == Top::transparency && !(raw >> top & 1) ? 0xffff : 0;
+    return Widen(raw, layout.blue) | Widen(raw >> green, layout.green) << 16 | Widen(raw >> red, layout.red) << 32 |
+           alpha << 48;
+}
+
+template <unsigned format>
+inline uint64_t ReduceAs(Pixel pixel, const Defaults& defaults) {
+    constexpr Layout layout = layouts[format];
+    const auto cut = [&](unsigned channel, unsigned bits) { return uint64_t(Channel(pixel, channel) >> (16 - bits)); };
+    constexpr unsigned green = layout.blue, red = green + layout.green, top = red + layout.red;
+    uint64_t raw = cut(0, layout.blue) | cut(1, layout.green) << green | cut(2, layout.red) << red;
+    if (layout.top == Top::alpha) raw |= cut(alphaChannel, layout.red) << top;
+    else if (layout.top == Top::transparency)
+        raw |= uint64_t(defaults.transparency & validDefault ? defaults.transparency & 1
+                                                             : Channel(pixel, alphaChannel) < 0x8000) << top;
+    return raw;
+}
+
+// One copy of the conversion for each format, as every pixel goes through it.
+inline Pixel ExpandPixel(unsigned format, uint64_t raw, const Defaults& defaults) {
+    switch (format) {
+        case 0: return ExpandAs<0>(raw, defaults);
+        case 1: return ExpandAs<1>(raw, defaults);
+        case 2: return ExpandAs<2>(raw, defaults);
+        case 3: return ExpandAs<3>(raw, defaults);
+        case 4: return ExpandAs<4>(raw, defaults);
+        case 5: return ExpandAs<5>(raw, defaults);
+        case 6: return ExpandAs<6>(raw, defaults);
+        case 7: return ExpandAs<7>(raw, defaults);
+        case 8: return ExpandAs<8>(raw, defaults);
+        case 9: return ExpandAs<9>(raw, defaults);
+        case 10: return ExpandAs<10>(raw, defaults);
+        default: return ExpandAs<11>(raw, defaults);
+    }
+}
+inline uint64_t ReducePixel(unsigned format, Pixel pixel, const Defaults& defaults) {
+    switch (format) {
+        case 0: return ReduceAs<0>(pixel, defaults);
+        case 1: return ReduceAs<1>(pixel, defaults);
+        case 2: return ReduceAs<2>(pixel, defaults);
+        case 3: return ReduceAs<3>(pixel, defaults);
+        case 4: return ReduceAs<4>(pixel, defaults);
+        case 5: return ReduceAs<5>(pixel, defaults);
+        case 6: return ReduceAs<6>(pixel, defaults);
+        case 7: return ReduceAs<7>(pixel, defaults);
+        case 8: return ReduceAs<8>(pixel, defaults);
+        case 9: return ReduceAs<9>(pixel, defaults);
+        case 10: return ReduceAs<10>(pixel, defaults);
+        default: return ReduceAs<11>(pixel, defaults);
+    }
+}
+
 // Works out blue, green and red with f and keeps pixel's alpha.
 template <typename F>
 Pixel EachColour(Pixel pixel, F f) {
     Pixel out = pixel & (uint64_t(0xffff) << 48);
     for (unsigned i = 0; i < 3; ++i) out |= uint64_t(std::clamp<int64_t>(f(i), 0, 0xffff)) << (16 * i);
     return out;
+}
+
+// memcpy with the sizes of a pixel built in.
+inline void CopyPixel(void* to, const void* from, unsigned bytes) {
+    switch (bytes) {
+        case 1: std::memcpy(to, from, 1); break;
+        case 2: std::memcpy(to, from, 2); break;
+        case 3: std::memcpy(to, from, 3); break;
+        case 4: std::memcpy(to, from, 4); break;
+        default: std::memcpy(to, from, 8); break;
+    }
+}
+
+template <typename T>
+inline T Load(const uint8_t* from) {
+    T value;
+    std::memcpy(&value, from, sizeof(T));
+    return value;
+}
+inline uint64_t LoadPixel(const uint8_t* from, unsigned bytes) {
+    switch (bytes) {
+        case 1: return *from;
+        case 2: return Load<uint16_t>(from);
+        case 3: return Load<uint16_t>(from) | uint32_t(from[2]) << 16;
+        case 4: return Load<uint32_t>(from);
+        default: return Load<uint64_t>(from);
+    }
 }
 
 // Guest memory as the unit reaches it. The first address nothing answers at stops the drawing.
@@ -81,7 +171,7 @@ public:
     }
     bool Read(Window& window, uint32_t address, unsigned bytes, void* data) {
         if (const auto* host = Ram(window, address, bytes)) {
-            std::memcpy(data, host, bytes);
+            CopyPixel(data, host, bytes);
             return true;
         }
         return (InSram(address, bytes) || memIsMemory(memory, address, bytes)) ? Slow<false>(address, bytes, data)
@@ -89,7 +179,7 @@ public:
     }
     bool Write(Window& window, uint32_t address, unsigned bytes, const void* data) {
         if (auto* host = Ram(window, address, bytes)) {
-            std::memcpy(host, data, bytes);
+            CopyPixel(host, data, bytes);
             Written(address, bytes);
             return true;
         }
@@ -123,10 +213,21 @@ private:
     static bool InSram(uint32_t address, uint32_t bytes) {
         return bytes <= sramSize && address - sramBase <= sramSize - bytes;
     }
+    // Whole aligned words where it can.
     template <bool write>
     bool Slow(uint32_t address, unsigned bytes, void* data) {
-        for (unsigned i = 0; i < bytes; ++i)
-            if (!memAccess<1, write>(memory, address + i, static_cast<uint8_t*>(data) + i)) return Fail(address);
+        auto* at = static_cast<uint8_t*>(data);
+        while (bytes) {
+            const unsigned part = !(address & 7) && bytes >= 8 ? 8 : !(address & 3) && bytes >= 4 ? 4 : !(address & 1) && bytes >= 2 ? 2 : 1;
+            const bool done = part == 8   ? memAccess<8, write>(memory, address, at)
+                              : part == 4 ? memAccess<4, write>(memory, address, at)
+                              : part == 2 ? memAccess<2, write>(memory, address, at)
+                                          : memAccess<1, write>(memory, address, at);
+            if (!done) return Fail(address);
+            address += part;
+            at += part;
+            bytes -= part;
+        }
         return true;
     }
     bool Fail(uint32_t address) {
@@ -150,13 +251,15 @@ public:
         return surface.base + uint32_t(y) * surface.stride + uint32_t(x) * surface.step;
     }
     bool Get(int x, int y, Pixel& pixel) {
+        const uint32_t address = Address(x, y);
         uint64_t raw = 0;
-        if (!bus.Read(window, Address(x, y), bytes, &raw)) return false;
-        pixel = Expand(format, raw, defaults);
+        if (const uint8_t* const host = bus.Ram(window, address, bytes)) raw = LoadPixel(host, bytes);
+        else if (!bus.Read(window, address, bytes, &raw)) return false;
+        pixel = ExpandPixel(format, raw, defaults);
         return true;
     }
     bool Put(int x, int y, Pixel pixel) { return PutRaw(x, y, Raw(pixel)); }
-    uint64_t Raw(Pixel pixel) const { return Reduce(format, pixel, defaults); }
+    uint64_t Raw(Pixel pixel) const { return ReducePixel(format, pixel, defaults); }
     bool PutRaw(int x, int y, uint64_t raw) { return bus.Write(window, Address(x, y), bytes, &raw); }
 
     // A row of pixels with nothing between them, all in RAM. Null if it isn't so.
@@ -197,19 +300,24 @@ bool EachPixel(Size size, F f) {
     return true;
 }
 
-Pixel RasterOp(uint8_t op, Pixel dest, Pixel source0, Pixel source1) {
-    if (op == sourceCopy) return source0;
-    Pixel result = 0;
-    for (unsigned i = 0; i < 8; ++i)
-        if (op >> i & 1) result |= (i & 1 ? dest : ~dest) & (i & 2 ? source0 : ~source0) & (i & 4 ? source1 : ~source1);
-    return result;
-}
+// The eight bits of a raster code as masks.
+struct RasterCode {
+    explicit RasterCode(uint8_t op) {
+        for (unsigned i = 0; i < 8; ++i) bits[i] = op >> i & 1 ? ~Pixel(0) : 0;
+    }
+    Pixel operator()(Pixel dest, Pixel source0, Pixel source1) const {
+        const auto pick = [](Pixel by, Pixel one, Pixel zero) { return (by & one) | (~by & zero); };
+        return pick(source1, pick(source0, pick(dest, bits[7], bits[6]), pick(dest, bits[5], bits[4])),
+                    pick(source0, pick(dest, bits[3], bits[2]), pick(dest, bits[1], bits[0])));
+    }
+    std::array<Pixel, 8> bits;
+};
 
 void Fill(View& dest, Point to, Size size, Pixel colour) {
     const uint64_t raw = dest.Raw(colour);
     for (int y = 0; y < size.height; ++y) {
         if (uint8_t* const row = dest.Row(to.x, to.y + y, size.width)) {
-            for (int x = 0; x < size.width; ++x) std::memcpy(row + x * dest.bytes, &raw, dest.bytes);
+            for (int x = 0; x < size.width; ++x) CopyPixel(row + x * dest.bytes, &raw, dest.bytes);
             if (size.width) dest.bus.Written(dest.Address(to.x, to.y + y), size.width * dest.bytes);
             continue;
         }
@@ -218,10 +326,17 @@ void Fill(View& dest, Point to, Size size, Pixel colour) {
     }
 }
 
+// ASSUMPTION: only the inputs the operation depends on are read.
+struct RasterInputs {
+    explicit RasterInputs(uint8_t op)
+        : dest((op ^ op >> 1) & 0x55), source0((op ^ op >> 2) & 0x33), source1((op ^ op >> 4) & 0x0f) {}
+    const bool dest, source0, source1;
+};
+
 void Raster(uint8_t op, View& dest, View& source0, View& source1, Point to, Point from0, Point from1, Size size) {
-    // ASSUMPTION: only the inputs the operation depends on are read.
-    const bool needsDest = (op ^ op >> 1) & 0x55, needs0 = (op ^ op >> 2) & 0x33, needs1 = (op ^ op >> 4) & 0x0f;
+    const RasterInputs needs(op);
     const bool plain = op == sourceCopy && dest.SameLayout(source0);
+    const RasterCode code(op);
     for (int y = 0; y < size.height; ++y) {
         const uint32_t length = size.width * dest.bytes;
         if (plain && length) {
@@ -236,9 +351,9 @@ void Raster(uint8_t op, View& dest, View& source0, View& source1, Point to, Poin
         }
         for (int x = 0; x < size.width; ++x) {
             Pixel d = 0, s0 = 0, s1 = 0;
-            if ((needs0 && !source0.Get(from0.x + x, from0.y + y, s0)) ||
-                (needs1 && !source1.Get(from1.x + x, from1.y + y, s1)) ||
-                (needsDest && !dest.Get(to.x + x, to.y + y, d)) || !dest.Put(to.x + x, to.y + y, RasterOp(op, d, s0, s1)))
+            if ((needs.source0 && !source0.Get(from0.x + x, from0.y + y, s0)) ||
+                (needs.source1 && !source1.Get(from1.x + x, from1.y + y, s1)) ||
+                (needs.dest && !dest.Get(to.x + x, to.y + y, d)) || !dest.Put(to.x + x, to.y + y, code(d, s0, s1)))
                 return;
         }
     }
@@ -395,27 +510,8 @@ void Pattern(View& dest, View& source, const uint32_t* packet) {
 
 unsigned PackedBytes(unsigned format) { return layouts[Known(format)].bytes; }
 
-Pixel Expand(unsigned format, uint64_t raw, const Defaults& defaults) {
-    const Layout& layout = layouts[Known(format)];
-    const unsigned green = layout.blue, red = green + layout.green, top = red + layout.red;
-    uint64_t alpha = defaults.alpha & 0xffff;
-    if (layout.top == Top::alpha) alpha = Widen(raw >> top, layout.red);
-    else if (!(defaults.alpha & validDefault)) alpha = layout.top == Top::transparency && !(raw >> top & 1) ? 0xffff : 0;
-    return Widen(raw, layout.blue) | Widen(raw >> green, layout.green) << 16 | Widen(raw >> red, layout.red) << 32 |
-           alpha << 48;
-}
-
-uint64_t Reduce(unsigned format, Pixel pixel, const Defaults& defaults) {
-    const Layout& layout = layouts[Known(format)];
-    const auto cut = [&](unsigned channel, unsigned bits) { return uint64_t(Channel(pixel, channel) >> (16 - bits)); };
-    const unsigned green = layout.blue, red = green + layout.green, top = red + layout.red;
-    uint64_t raw = cut(0, layout.blue) | cut(1, layout.green) << green | cut(2, layout.red) << red;
-    if (layout.top == Top::alpha) raw |= cut(alphaChannel, layout.red) << top;
-    else if (layout.top == Top::transparency)
-        raw |= uint64_t(defaults.transparency & validDefault ? defaults.transparency & 1
-                                                             : Channel(pixel, alphaChannel) < 0x8000) << top;
-    return raw;
-}
+Pixel Expand(unsigned format, uint64_t raw, const Defaults& defaults) { return ExpandPixel(Known(format), raw, defaults); }
+uint64_t Reduce(unsigned format, Pixel pixel, const Defaults& defaults) { return ReducePixel(Known(format), pixel, defaults); }
 
 bool Access(ArmMem* memory, uint32_t address, unsigned bytes, bool write, void* data) {
     Bus bus(memory);
@@ -423,11 +519,72 @@ bool Access(ArmMem* memory, uint32_t address, unsigned bytes, bool write, void* 
     return write ? bus.Write(window, address, bytes, data) : bus.Read(window, address, bytes, data);
 }
 
+Work Estimate(const Surface& destination, const std::array<Surface, 2>& sources, const uint32_t* packet, unsigned words) {
+    const uint32_t word = packet[0];
+    const unsigned opcode = word >> 24 & 0x1f;
+    if (opcode >= fixedWords.size() || !fixedWords[opcode] || words < fixedWords[opcode]) return {0, 0};
+    // Lines of a surface, in 32 byte bursts of 12 memory clocks (8 of data on the 16 bit DDR), and one more to open each.
+    constexpr uint64_t burst = 12;
+    const auto lines = [](const Surface& surface, uint64_t width, uint64_t height) {
+        return height * (burst + (width * surface.step * burst + 31) / 32);
+    };
+    const auto area = [](uint32_t size) { return std::pair<uint64_t, uint64_t>(size & 0x7ff, size >> 16 & 0x7ff); };
+    // Bus clocks for a pixel and a line of the destination.
+    const auto unit = [](uint64_t width, uint64_t height, unsigned pixel) { return height * (8 + width * pixel); };
+    const Surface& source = sources[0];
+    switch (opcode) {
+        case fill: {
+            const auto [w, h] = area(packet[3]);
+            return {unit(w, h, 1), lines(destination, w, h)};
+        }
+        case line:
+        case smoothLine: {
+            const bool smooth = opcode == smoothLine;
+            const uint64_t length = packet[4] & 0x7ff, across = ((packet[4] >> 16 & 0xff) | 1) + (smooth ? 8 : 0);
+            // Along X each pixel across is on a line of its own.
+            const bool alongX = packet[3] >> 30 & 1;
+            return {unit(across, length, 2), (alongX ? lines(destination, 1, across * length) : lines(destination, across, length)) +
+                                                 (smooth ? 2 * burst : 0)};
+        }
+        case stretch: {
+            const auto [w, h] = area(packet[6]);
+            // Two source lines for each destination line, as wide as its steps reach.
+            const uint64_t reach = (w * (packet[7] >> 16 & 0x3ff) + (w * (packet[7] & 0x3ff) >> stretchFraction)) + 2;
+            const uint64_t read = std::min<uint64_t>(reach, (packet[5] & 0x1ff) + 1);
+            return {unit(w, h, 8), lines(destination, w, h) + 2 * lines(source, read, h)};
+        }
+        case pattern: {
+            const auto [w, h] = area(packet[6]);
+            const auto [tileW, tileH] = area(packet[5]);
+            if (!w || !h || !tileW || !tileH) return {0, 0};
+            return {unit(tileW, tileH, 2) + unit(w, h, 2), lines(source, tileW, tileH) + lines(destination, w, h)};
+        }
+        case blend: {
+            const auto [w, h] = area(packet[7]);
+            return {unit(w, h, 4), lines(destination, w, h) + lines(source, w, h) + lines(sources[1], w, h)};
+        }
+        case raster: {
+            const auto [w, h] = area(packet[7]);
+            const uint8_t op = word >> 16;
+            const RasterInputs needs(op);
+            return {unit(w, h, op == sourceCopy ? 1 : 3), lines(destination, w, h) * (needs.dest ? 2 : 1) +
+                                                              (needs.source0 ? lines(source, w, h) : 0) +
+                                                              (needs.source1 ? lines(sources[1], w, h) : 0)};
+        }
+        case rotate: {
+            const auto [w, h] = area(packet[5]);
+            const bool turned = word & 0x10;
+            return {unit(w, h, word & 0x30 ? 4 : 1), lines(source, w, h) + lines(destination, turned ? h : w, turned ? w : h)};
+        }
+        default: {  // chroma key, which reads the destination, scale and bias
+            const auto [w, h] = area(packet[5]);
+            return {unit(w, h, 3), lines(source, w, h) + lines(destination, w, h) * (opcode == chromaKey ? 2 : 1)};
+        }
+    }
+}
+
 Outcome Draw(ArmMem* memory, const Surface& destination, const std::array<Surface, 2>& sources, const Defaults& defaults,
              const uint32_t* packet, unsigned words, const uint32_t* scratch) {
-    enum Opcode { fill, chromaKey, line, smoothLine, stretch = 5, blend = 7, scale, bias, rotate, raster, pattern };
-    // Words before the colour or the other optional word.
-    constexpr std::array<uint8_t, 13> fixedWords{{4, 7, 5, 6, 0, 9, 0, 8, 6, 6, 6, 8, 7}};
     const uint32_t word = packet[0];
     const unsigned opcode = word >> 24 & 0x1f;
     if (opcode >= fixedWords.size() || !fixedWords[opcode]) return {Result::unknown, 0, false};

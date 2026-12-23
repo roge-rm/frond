@@ -45,6 +45,14 @@ struct Outcome {
     bool wrote;
 };
 
+// The work in an instruction: clocks of the unit's own, on the system bus, and of the memory.
+struct Work {
+    uint64_t bus, memory;
+};
+// ASSUMPTION: the manual has no rates, so these are estimates by instruction, size and format. Nothing for an
+// instruction Draw() leaves out. An instruction that stops early is charged for all of it.
+Work Estimate(const Surface& destination, const std::array<Surface, 2>& sources, const uint32_t* packet, unsigned words);
+
 // packet is a whole 2D instruction, words long with its first. scratch is the eight scratch registers' words.
 Outcome Draw(ArmMem* memory, const Surface& destination, const std::array<Surface, 2>& sources, const Defaults& defaults,
              const uint32_t* packet, unsigned words, const uint32_t* scratch);
