@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include "radio/VirtualSim.h"
 
@@ -40,6 +41,8 @@ P900Phone::Message cardFile(uint16_t signal, uint8_t item, const Bytes& file) {
 
 P900Phone::Message P900Phone::request(const Request& request, bool card, bool registered) {
     if (request.service == 0x68) return messageRequest(request, card, registered);
+    if ((request.service == 0x60 || request.service == 0x62) && request.signal >= 0x4141 && request.signal <= 0x414c)
+        return callRequest(request, registered);
     if (request.service == 0x6d) {
         // The network name list.
         const auto home = homeNetwork();
@@ -97,6 +100,9 @@ P900Phone::Message P900Phone::request(const Request& request, bool card, bool re
     // coding, 9a is 17 bytes after a flag.
     if (card && request.service == 0x49 && request.signal == 0x0533 && (request[0] == 0xb1 || request[0] == 0xb2))
         return cardFile(request[0] == 0xb1 ? 0x16de : 0x16df, request[0], Bytes(0x7f - 4));
+    // The price of a call. The card has none.
+    if (card && request.service == 0x49 && request.signal == 0x0533 && request[0] == 0x3b)
+        return {0x1697, {0x3b, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}};
     if (card && request.service == 0x49 && request.signal == 0x0533 && request[0] == 0x9a)
         return cardFile(0x16cd, 0x9a, Bytes(0x16 - 4));
     // The card's own name for a network and location area, by record number. 0 is none.
@@ -173,6 +179,13 @@ P900Phone::Message P900Phone::request(const Request& request, bool card, bool re
     }
     // One of two switches in the voice service. The reply carries nothing.
     if (request.service == 0x30 && (request.signal == 0x09ac || request.signal == 0x09ad)) return {0x0966, {}};
+    // Sound for ringing and calls: ringing starts and stops, and the voice path opens. 0 is done.
+    // Without the last answer the phone never lets go of a call it has answered.
+    if (request.service == 0x30 && request.signal == 0x0a3a) return {0x09e1, {0}};
+    if (request.service == 0x30 && request.signal == 0x0a3b) return {0x09e2, {0}};
+    if (request.service == 0x30 && request.signal == 0x0a80) return {0x0a22, {0}};
+    // What the phone is telling its owner about, for its own lights and the outer keys.
+    if (request.service == 0x74 && request.signal == 0xc50a) return {noReply, {}};
     // Packet service attach mode: 0 when needed, 1 whenever possible.
     if (request.service == 0x61 && request.signal == 0x4271) {
         attachMode = request[0] == 1;
@@ -288,6 +301,97 @@ P900Phone::Message P900Phone::storeRequest(const Request& request) {
         return reply;
     }
     return {};
+}
+
+void P900Phone::callEnded(uint8_t cause) {
+    // This call has ended, then there are none.
+    if (guestCall) calls.insert(calls.end(), {{0xc423, {callId, cause, 0, 0, 0, 0, 0, 0}}, {0xc3b0, {}}});
+    guestCall = false;
+}
+
+void P900Phone::endCall() {
+    line.HangUp();
+    callEnded(16);
+}
+
+P900Phone::Message P900Phone::callRequest(const Request& request, bool registered) {
+    using Call = frondRadio::PhoneLine::Call;
+    const auto hold = [this](bool held) {
+        if (!line.SetHeld(held)) return;
+        calls.push_back({uint16_t(held ? 0xc3b4 : 0xc422), {callId}});
+    };
+    switch (request.signal) {
+    case 0x4141:
+        endCall();
+        return {noReply, {}};
+    case 0x4142: case 0x4143: case 0x414a: {
+        // Dial with the number shown or hidden, or an emergency call.
+        std::string number;
+        for (unsigned i = 0; request.signal != 0x414a && i < numberBytes && request[i]; ++i) number += char(request[i]);
+        if (request.signal == 0x414a) number = "112";
+        if (request.signal != 0x414a && request[0x23] != 1) break;
+        Bytes call(0x26);
+        call[0] = guestCall ? callId + 1 : callId;
+        putText(call, 2, numberBytes, number);
+        calls.push_back({0xc3ae, call});
+        if (guestCall) {
+            // The line takes one call, so there is no channel for a second.
+            calls.push_back({0xc423, {callId + 1, 34, 0, 0, 0, 0, 0, 0}});
+            return {noReply, {}};
+        }
+        guestCall = true;
+        if (registered && line.Dial(number, dialled)) calls.push_back({0xc3b3, {}});
+        else callEnded(1);
+        return {noReply, {}};
+    }
+    case 0x4144:
+        if (line.Answer()) calls.push_back({0xc422, {callId}});
+        return {noReply, {}};
+    case 0x4148:
+        if (!line.SetKeyTone(char(request[0]))) return {0x22c4, {}};
+        return {0x22c5, {0xff}};
+    case 0x4149:
+        line.SetKeyTone(0);
+        return {0x22c6, {}};
+    case 0x414b:
+        hold(!line.Held());
+        return {noReply, {}};
+    case 0x414c: {
+        // The network's own codes for calls: 0 ends the held or waiting call, 1 the active one, 2 swaps.
+        const bool first = !request[1] || request[1] == '0' + callId;
+        if (request[0] == '0' && !request[1]) {
+            if (line.Held() || line.State() == Call::Incoming) endCall();
+        } else if (request[0] == '1' && first) {
+            if (!request[1] && line.Held()) hold(false);
+            else endCall();
+        } else if (request[0] == '2' && !request[1]) hold(!line.Held());
+        else break;
+        return {noReply, {}};
+    }
+    }
+    return {};
+}
+
+std::vector<P900Phone::Message> P900Phone::callEvents(uint64_t clocks) {
+    using Line = frondRadio::PhoneLine;
+    dialled = nanoseconds(clocks);
+    const bool outgoing = line.State() == Line::Call::Outgoing;
+    if (const auto event = line.Poll(dialled)) {
+        switch (*event) {
+        case Line::Event::Ringing: {
+            Bytes call(0x28);
+            putText(call, 0, numberBytes, line.PeerNumber());
+            call[0x25] = callId;
+            calls.push_back({0xc3b5, call});
+            guestCall = true;
+            break;
+        }
+        // Being connected, then connected.
+        case Line::Event::Answered: calls.insert(calls.end(), {{0xc3af, {callId}}, {0xc422, {callId}}}); break;
+        case Line::Event::Ended: callEnded(outgoing ? 17 : 16); break;
+        }
+    } else if (guestCall && line.State() == Line::Call::Idle) callEnded(16);
+    return std::exchange(calls, {});
 }
 
 P900Phone::Message P900Phone::incomingSms(uint64_t clocks) {

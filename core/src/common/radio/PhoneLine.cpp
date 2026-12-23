@@ -1,5 +1,7 @@
 #include "PhoneLine.h"
 
+#include <cmath>
+
 #include "SmsPdu.h"
 
 namespace frondRadio {
@@ -88,9 +90,28 @@ void PhoneLine::HangUp() {
     End();
 }
 
+bool PhoneLine::SetHeld(bool value) {
+    if (call != Call::Active) return false;
+    held = value;
+    receive.clear();
+    return true;
+}
+
+bool PhoneLine::SetKeyTone(char key) {
+    static constexpr std::string_view keys = "123A456B789C*0#D";
+    static constexpr uint16_t rows[] = {697, 770, 852, 941}, columns[] = {1209, 1336, 1477, 1633};
+    toneHertz = tonePhase = {};
+    if (!key) return true;
+    const auto at = keys.find(key);
+    if (at == keys.npos) return false;
+    toneHertz = {rows[at / 4], columns[at % 4]};
+    return true;
+}
+
 void PhoneLine::End() {
     call = Call::Idle;
-    incoming = muted = false;
+    incoming = muted = held = false;
+    SetKeyTone(0);
     transmit.clear();
     receive.clear();
 }
@@ -122,7 +143,7 @@ std::optional<PhoneLine::Event> PhoneLine::Poll(uint64_t now) {
             End();
             return Event::Ended;
         case CellularSignal::Voice:
-            if (call != Call::Active || packet.data.size() != voiceRate / 25) break;
+            if (!VoiceActive() || packet.data.size() != voiceRate / 25) break;
             // Keep at most 100 ms of voice, so a late packet doesn't hold up later ones.
             while (receive.size() > voiceRate * 8 / 100) receive.pop_front();
             for (size_t n = 0; n < packet.data.size(); n += 2)
@@ -138,8 +159,17 @@ std::optional<PhoneLine::Event> PhoneLine::Poll(uint64_t now) {
 }
 
 void PhoneLine::SendVoice(int16_t sample) {
-    if (call != Call::Active) return;
-    const auto bits = uint16_t(muted ? 0 : sample);
+    if (!VoiceActive()) return;
+    if (muted) sample = 0;
+    if (toneHertz[0]) {
+        float tone = 0;
+        for (unsigned i = 0; i < 2; ++i) {
+            tone += std::sin(float(tonePhase[i]) * float(2 * M_PI / voiceRate));
+            tonePhase[i] = uint16_t((tonePhase[i] + toneHertz[i]) % voiceRate);
+        }
+        sample = int16_t(tone * 8000);
+    }
+    const auto bits = uint16_t(sample);
     transmit.push_back(uint8_t(bits));
     transmit.push_back(uint8_t(bits >> 8));
     // 20 ms of 8 kHz mono, low byte first.

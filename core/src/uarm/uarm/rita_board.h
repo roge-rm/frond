@@ -12,6 +12,7 @@
 #include "h4350_doc.h"
 #include "rita_uart.h"
 #include "MemoryStickProCard.h"
+#include "audio_input.h"
 #include "memory_buffer.h"
 #include "p900_baseband.h"
 #include "p900_flash.h"
@@ -69,6 +70,10 @@ class RitaBoard : private HostInfraredPort {
     void setBattery(const BatteryPower& battery) { baseband.setBattery(battery); }
     const BatteryPower& batterySetting() const { return baseband.batterySetting(); }
     void setAudioQueue(AudioQueue* queue) { audioQueue = queue; }
+    // The host microphone, which only phone calls use.
+    void setMicrophone(const AudioInputSource* source);
+    void setMicrophoneFenced(bool fenced);
+    AudioInputDemand microphoneDemand() const;
     template <typename A> void archiveEmptyStick(A& a);
     template <typename A> void archiveAudio(A& a, uint64_t machineClock, unsigned version = 4);
     template <typename A> void archiveCamera(A& a);
@@ -275,6 +280,14 @@ class RitaBoard : private HostInfraredPort {
     uint32_t dacClockPhase = 0;
     uint32_t dacResamplePhase = 0;
     AudioQueue* audioQueue = nullptr;
+    // The baseband carries call voice to the speaker and microphone by itself, at 8 kHz.
+    void pollVoice(uint64_t now);
+    bool voiceActive() const { return baseband.phoneLine().VoiceActive(); }
+    const AudioInputSource* microphone = nullptr;
+    bool microphoneFenced = false;
+    int voiceSample = 0;
+    uint32_t voicePhase = 0;
+    uint64_t nextVoice = 0;
     uint64_t clocks = 0;
     ArmExactRun* activeRun = nullptr;
     Fault firstFault{};

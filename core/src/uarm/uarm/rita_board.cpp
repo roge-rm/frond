@@ -552,6 +552,7 @@ uint32_t RitaBoard::clocksToEvent() const {
     if (nextDisplayScan) clocksUntil = std::min(clocksUntil, uint32_t(nextDisplayScan - clocks));
     if (nextDisplay) clocksUntil = std::min(clocksUntil, uint32_t(nextDisplay - clocks));
     if (nextDac) clocksUntil = std::min(clocksUntil, uint32_t(nextDac - clocks));
+    if (nextVoice) clocksUntil = std::min(clocksUntil, nextVoice > clocks ? uint32_t(nextVoice - clocks) : 1u);
     if (nextMemoryStickDma) clocksUntil = std::min(clocksUntil, uint32_t(nextMemoryStickDma - clocks));
     return clocksUntil;
 }
@@ -954,6 +955,7 @@ void RitaBoard::advance(uint64_t now) {
         for (unsigned i = 0; i < reply.size; ++i) uart[oseUart].receive(reply.data[i]);
         scheduleUarts();
     }
+    if (nextVoice || voiceActive()) pollVoice(now);
 }
 
 bool RitaBoard::access(void* context, uint32_t pa, uint_fast8_t size, bool write, void* data) {
@@ -1594,6 +1596,49 @@ void RitaBoard::scheduleDac() {
     }
 }
 
+void RitaBoard::setMicrophone(const AudioInputSource* source) {
+    if (microphone && microphone->disarm) microphone->disarm(microphone->context);
+    microphone = source;
+    if (microphone && microphoneFenced && microphone->fence) microphone->fence(microphone->context, true);
+}
+
+void RitaBoard::setMicrophoneFenced(bool fenced) {
+    if (microphoneFenced == fenced) return;
+    microphoneFenced = fenced;
+    if (microphone && microphone->fence) microphone->fence(microphone->context, fenced);
+}
+
+AudioInputDemand RitaBoard::microphoneDemand() const {
+    return {voiceActive(), microphoneFenced, AudioInputRoute::internalMic, frondRadio::PhoneLine::voiceRate, 1};
+}
+
+static uint32_t addVoice(uint32_t stereo, int voice) {
+    const auto add = [voice](uint32_t sample) {
+        return uint32_t(uint16_t(std::clamp(int16_t(uint16_t(sample)) + voice, -32768, 32767)));
+    };
+    return add(stereo) | add(stereo >> 16) << 16;
+}
+
+void RitaBoard::pollVoice(uint64_t now) {
+    if (!voiceActive()) {
+        nextVoice = 0;
+        voiceSample = 0;
+        voicePhase = 0;
+        return;
+    }
+    if (now < nextVoice) return;
+    auto& line = baseband.phoneLine();
+    nextVoice = now + audioClockHz / line.voiceRate;
+    line.SendVoice(microphone && microphone->pull && !microphoneFenced
+        ? microphone->pull(microphone->context, AudioInputRoute::internalMic, line.voiceRate, 1) : 0);
+    voiceSample = line.ReceiveVoice();
+    // The phone's own sound carries the voice while it plays.
+    if (nextDac) return;
+    voicePhase += hostAudioRate;
+    for (; voicePhase >= line.voiceRate; voicePhase -= line.voiceRate)
+        if (audioQueue) audioQueuePush(audioQueue, addVoice(0, voiceSample));
+}
+
 void RitaBoard::playDacSample() {
     const uint32_t dac = dacRate();
     const uint32_t rate = dac ? dac : 32'000;
@@ -1633,7 +1678,7 @@ void RitaBoard::playDacSample() {
         // The host queue takes 44,100-Hz stereo frames. Hold each guest sample for its frame.
         dacResamplePhase += hostAudioRate;
         while (dacResamplePhase >= rate) {
-            if (audioQueue) audioQueuePush(audioQueue, stereo);
+            if (audioQueue) audioQueuePush(audioQueue, voiceSample ? addVoice(stereo, voiceSample) : stereo);
             dacResamplePhase -= rate;
         }
     }

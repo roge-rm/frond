@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdio>
+#include <cstdlib>
 #include <iostream>
 #include <memory>
 #include <vector>
@@ -204,7 +206,13 @@ class RitaSoc final : public SoC, private HostInfraredPort, private MemoryStickS
     }
     void SetAudioOutputFenced(bool fenced) override {
         audioFenced = fenced;
+        machine->hardware().setMicrophoneFenced(fenced);
         UpdateAudio();
+    }
+    AudioInputDemand MicrophoneDemand() override { return machine->hardware().microphoneDemand(); }
+    void SetMicrophoneSource(const AudioInputSource* source) override {
+        microphone = source;
+        machine->hardware().setMicrophone(source);
     }
 
     bool GuestServicesSupported() const override { return false; }
@@ -258,9 +266,18 @@ class RitaSoc final : public SoC, private HostInfraredPort, private MemoryStickS
         jamEnd = keyRelease = 0;
         redraw = true;
         SetBattery(battery);
+        machine->hardware().setMicrophoneFenced(audioFenced);
+        machine->hardware().setMicrophone(microphone);
         UpdateAudio();
     }
     bool ConnectPhoneLine() {
+        // Another Frond on this computer to call, as ports MINE:THEIRS.
+        if (const auto ports = std::getenv("FROND_P900_GSM_LINK"); ports && machine) {
+            auto& line = machine->hardware().phoneBaseband().phoneLine();
+            line.SetLink({});
+            line.SetLink(frondRadio::CellularLink::Local(ports));
+            if (!line.Linked()) std::fprintf(stderr, "The phone could not open its local link\n");
+        }
         return machine && messaging &&
                machine->hardware().phoneBaseband().phoneLine().SetMessaging(messaging, messagingNumber, messagingCapabilities);
     }
@@ -374,4 +391,5 @@ class RitaSoc final : public SoC, private HostInfraredPort, private MemoryStickS
     uint64_t jamEnd = 0, penRelease = 0, keyRelease = 0;
     int penX = 0, penY = 0;
     bool redraw = true, penHeld = false, audioFenced = false;
+    const AudioInputSource* microphone = nullptr;
 };

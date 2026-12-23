@@ -24,6 +24,7 @@ class P900Baseband {
     void indicate(uint16_t signal, const std::vector<uint8_t>& data, uint64_t clocks,
                   uint32_t delay = indicationClocks);
     frondRadio::PhoneLine& phoneLine() { return phone.phoneLine(); }
+    const frondRadio::PhoneLine& phoneLine() const { return phone.phoneLine(); }
     void setTrace(bool on) { trace = on; }
     void setOfflineSim(bool present) { offlineSim = present; }
     bool offlineSimPresent() const { return offlineSim; }
@@ -71,8 +72,9 @@ class P900Baseband {
         std::vector<uint8_t> packet;
     };
     static constexpr uint32_t lineClocks = uint32_t(frondRadio::PhoneLine::pollInterval / 1000 * 156);
-    bool lineReady() const { return phoneOn && offlineSim && phone.phoneLine().Connected(); }
+    bool lineReady() const { return phoneOn && offlineSim && phone.lineReady(); }
     void pollLine(uint64_t clocks);
+    void tellCalls(uint64_t clocks);
     bool pending(uint16_t signal) const;
     void cancel(uint16_t signal);
     void announceNetwork(bool registered, uint64_t clocks);

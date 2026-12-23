@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <deque>
 #include <memory>
@@ -31,6 +32,7 @@ public:
     }
     bool SetMessaging(std::shared_ptr<MessagingRouter> router, std::string_view number,
                       MessagingCapabilities capabilities);
+    bool Linked() const { return bool(link); }
     bool Connected() const { return link || messaging; }
     std::string_view Number() const;
     std::string_view PeerNumber() const { return link ? link->PeerLine() : std::string_view{}; }
@@ -46,11 +48,17 @@ public:
     bool Dial(std::string_view number, uint64_t now);
     bool Answer();
     void HangUp();
+    // The link has no held calls, so a call on hold only stops carrying voice.
+    bool SetHeld(bool value);
+    bool Held() const { return held; }
     std::optional<Event> Poll(uint64_t now);
     static constexpr uint64_t pollInterval = 10'000'000;
 
     static constexpr uint32_t voiceRate = 8000;
+    bool VoiceActive() const { return call == Call::Active && !held; }
     void SetMuted(bool value) { muted = value; }
+    // The tone of a key goes to the other end in place of the microphone until it is 0.
+    bool SetKeyTone(char key);
     void SendVoice(int16_t sample);
     int16_t ReceiveVoice();
 
@@ -90,7 +98,8 @@ private:
     bool offered = false;
     uint64_t nextMessagePoll = 0;
     Call call = Call::Idle;
-    bool incoming = false, muted = false;
+    bool incoming = false, muted = false, held = false;
+    std::array<uint16_t, 2> toneHertz{}, tonePhase{};
     uint64_t deadline = 0;
     std::vector<uint8_t> transmit;
     std::deque<int16_t> receive;

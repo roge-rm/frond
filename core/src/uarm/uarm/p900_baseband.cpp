@@ -92,10 +92,11 @@ P900Baseband::Reply P900Baseband::request(uint8_t value, uint64_t clocks, Protoc
         if (signal == 0x4fb5 && payloadBytes == 104)
             return {{guest, 6, 0, service, 0x19, 0x50, 2, 0, 0, 0, 0}, 11};
     }
-    if (service != 0x62) {
+    if (service != 0x62 || (signal >= 0x4141 && signal <= 0x414c)) {
         const bool registered = phoneOn && offlineSim && !pending(0xc442);
         const auto model = protocol == Protocol::p800R1c02 ? "P800" : protocol == Protocol::p910R5b01 ? "P910i" : "P900";
         const auto message = phone.request({service, signal, payload.data() + 2, payloadBytes - 2, model}, offlineSim, registered);
+        tellCalls(clocks);
         if (message.signal == P900Phone::noReply) return {};
         Reply reply;
         const unsigned size = unsigned(message.data.size()) + 2;
@@ -130,6 +131,7 @@ P900Baseband::Reply P900Baseband::request(uint8_t value, uint64_t clocks, Protoc
         if (value != 3) indicate(0xc389, {value}, clocks);
         if (phoneOn != (value == 0)) {
             phoneOn = value == 0;
+            if (!phoneOn) phone.endCall();
             if (offlineSim) announceNetwork(phoneOn, clocks);
             const uint8_t phoneOnSignal = protocol == Protocol::p800R1c02 ? 0x14 : 0xdc;
             const uint8_t indication = phoneOnSignal + !phoneOn;
@@ -170,9 +172,17 @@ void P900Baseband::pollLine(uint64_t clocks) {
     if (!lineReady() || clocks < nextLinePoll) return;
     nextLinePoll = clocks + lineClocks;
     if (pending(0xc442)) return;
-    phone.phoneLine().Poll(P900Phone::nanoseconds(clocks));
+    tellCalls(clocks);
     const auto sms = phone.incomingSms(clocks);
     if (sms.signal) indicate(sms.signal, sms.data, clocks);
+}
+
+void P900Baseband::tellCalls(uint64_t clocks) {
+    // The phone looks up a call's price when it ends and misses the end of the last call while it does.
+    // Nothing else about calls is told until it has heard that.
+    if (pending(0xc3b0)) return;
+    for (const auto& message : phone.callEvents(clocks))
+        indicate(message.signal, message.data, clocks, message.signal == 0xc3b0 ? 78'000'000 : 0);
 }
 
 void P900Baseband::cancel(uint16_t signal) {

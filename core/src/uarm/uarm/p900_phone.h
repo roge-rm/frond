@@ -29,8 +29,13 @@ class P900Phone {
     Message request(const Request& request, bool card, bool registered);
     // A signal for a message waiting on the line, if the phone isn't still busy with one.
     Message incomingSms(uint64_t clocks);
+    // What the line and the phone's own call requests have to tell the phone since the last time.
+    std::vector<Message> callEvents(uint64_t clocks);
+    void endCall();
     // The phone's software starts and says itself when it can take messages.
-    void restarted() { messageRoom = false; smsDeadline = 0; }
+    // A call from a loaded session still has to be ended after its line is gone.
+    bool lineReady() const { return line.Connected() || guestCall; }
+    void restarted() { messageRoom = false; smsDeadline = 0; endCall(); guestCall = false; calls.clear(); }
     frondRadio::PhoneLine& phoneLine() { return line; }
     const frondRadio::PhoneLine& phoneLine() const { return line; }
     static uint64_t nanoseconds(uint64_t clocks) { return clocks / 156 * 1000; }
@@ -43,6 +48,7 @@ class P900Phone {
                 a.DoVector(entry, recordBytes);
                 a.Require(entry.empty() || entry.size() == recordBytes, "P-series stored message");
             }
+        a.DoBool(guestCall);
         a.Require(line.State(a), "P-series phone line");
     }
     // What the network tells the phone when its radio goes on or off.
@@ -50,11 +56,19 @@ class P900Phone {
 
    private:
     Message messageRequest(const Request& request, bool card, bool registered);
+    Message callRequest(const Request& request, bool registered);
+    void callEnded(uint8_t cause);
     Message storeRequest(const Request& request);
     // A message as the phone and the card keep it: status, service centre and TPDU.
     static constexpr unsigned recordBytes = 0xb2;
     static constexpr uint64_t smsTimeout = 2 * 156'000'000ull;
     frondRadio::PhoneLine line;
+    // The line carries one call. A call the phone has when a session opens has ended.
+    static constexpr uint8_t callId = 1;
+    static constexpr unsigned numberBytes = 33;
+    bool guestCall = false;
+    uint64_t dialled = 0;  // The time of the last look at the line.
+    std::vector<Message> calls;
     uint8_t attachMode = 0;
     uint8_t messageBearer = 0;
     uint8_t messageReference = 0;
