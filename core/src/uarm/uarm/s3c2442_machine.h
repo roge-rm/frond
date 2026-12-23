@@ -38,6 +38,8 @@ class S3c2410BoardBus {
     // The refusal when flashAccess is false and when ioAccess gives unsupported.
     virtual const char* flashRefusal() const { return "NOR flash access outside the mapped chip"; }
     virtual const char* ioRefusal() const { return "Device Emulator board register access"; }
+    // The board's own work, called while guest time moves on once it reaches S3c2442Machine::boardNextNs. It sets that again.
+    virtual void boardTick(uint64_t) {}
 };
 
 struct S3c2442Options {
@@ -58,6 +60,8 @@ struct S3c2442Options {
     S3cRtc::Time rtcStart{6, 1, 1, 7, 12, 0, 0};
     // The year byte counts binary years from 1950 (WM5) and not two BCD digits.
     bool rtcBinaryYear = false;
+    // IISCON's FIFO ready flags read as the manual has them (S3cIis).
+    bool iisManualFlags = false;
     // Board pin levels per port, A to J. Every pin reads high unless set.
     uint32_t pinLevels[S3cGpio::ports] = {~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u};
     S3cGpio::Port usbSensePort = S3cGpio::g, usbPullupPort = S3cGpio::j;
@@ -163,6 +167,10 @@ class S3c2442Machine {
     // and calls start(). Unset, the CPU starts at 0 (the steppingstone).
     std::function<void()> resetLoader;
     S3c2410BoardBus* boardBus = nullptr;
+    // Guest time of the board bus's next boardTick, UINT64_MAX for none. Not saved: the board sets it after a load.
+    uint64_t boardNextNs = UINT64_MAX;
+    // The CPU's interrupt lines after the board changes intc outside a boardTick or a register access.
+    void boardInterruptsChanged() { updateLines(); }
     // The backlight, PWM timer 0 on TOUT0 (GPB0): its duty, 0 to 1000, from TCMPB0 against TCNTB0 and the
     // inverter bit; with GPB0 a plain output, 0 or 1000 from its level. -1 while asleep.
     // The Device Emulator has an on/off backlight in LCDCON3 and reports 0 while asleep.

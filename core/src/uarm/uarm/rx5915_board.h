@@ -1,21 +1,51 @@
 #ifndef FROND_RX5915_BOARD_H
 #define FROND_RX5915_BOARD_H
 
-// The HP iPAQ rx5915 around the S3C2442 machine: the mDOC H1 flash on nGCS0 and the loader's stand-in
-// (rx5915_boot.h). The flash belongs to the owner, which keeps it in the session; the chip's registers, the
-// next boot's type and the language go in the machine's saved state. Runs on the machine's thread.
+// The HP iPAQ rx5915 around the S3C2442 machine: the mDOC H1 flash on nGCS0, the USB host and the loader's
+// stand-in (rx5915_boot.h). The flash belongs to the owner, which keeps it in the session; the chip's registers,
+// the USB host, the panel, the next boot's type and the language go in the machine's saved state. Runs on the machine's thread.
 
+#include <algorithm>
 #include <cstdint>
 #include <functional>
 #include <string>
 #include <vector>
 
 #include "mdoc_h1.h"
+#include "pxa270_OHCI.h"
 #include "rx5915_boot.h"
 #include "rx5915_doc_image.h"
+#include "rx5915_panel.h"
 #include "s3c2442_machine.h"
 
 class StateContainerWriter;
+
+// The keys, by the pin each pulls low (high for the power key), and the scan code nk's interrupt handler works out from
+// it (nk 0x80246550, 0x80246788). The pad has four direction lines and one on GPG14 that goes low with any press, on
+// its own for the centre. The power key has no scan code.
+struct Rx5915Key {
+    const char* name;
+    S3cGpio::Port port;
+    uint8_t bit;
+    uint8_t scan;
+    bool activeHigh = false;
+};
+constexpr Rx5915Key rx5915Keys[] = {
+    {"start", S3cGpio::g, 13, 0x11}, {"ok", S3cGpio::g, 12, 0x10},    {"launch", S3cGpio::g, 1, 1},
+    {"gps", S3cGpio::g, 3, 2},       {"media", S3cGpio::g, 2, 3},     {"rotate", S3cGpio::f, 5, 4},
+    {"record", S3cGpio::g, 4, 5},    {"power", S3cGpio::f, 4, 0, true}, {"up", S3cGpio::c, 6, 6},
+    {"right", S3cGpio::c, 7, 7},     {"down", S3cGpio::b, 4, 8},      {"left", S3cGpio::h, 9, 9},
+    {"action", S3cGpio::g, 14, 0xa},
+};
+const Rx5915Key* rx5915Key(const char* name);
+
+// The panel, as the LCD controller scans it, to the touch screen's ADC readings: touch.dll (0x1441630, 0x1441570)
+// takes the column from ADCDAT1 and the row from ADCDAT0, both falling, over these ranges.
+constexpr unsigned rx5915PanelWidth = 320, rx5915PanelHeight = 240;
+constexpr uint16_t rx5915TouchColumn(unsigned x) { return uint16_t(0x3f7 - 0x69 - (2 * x + 1) * 805 / (2 * rx5915PanelWidth)); }
+constexpr uint16_t rx5915TouchRow(unsigned y) {
+    return uint16_t(0x41a - 0x46 - (2 * (rx5915PanelHeight - 1 - y) + 1) * 910 / (2 * rx5915PanelHeight));
+}
 
 class Rx5915Board final : private S3c2410BoardBus {
    public:
@@ -40,14 +70,28 @@ class Rx5915Board final : private S3c2410BoardBus {
     bool saveState(std::vector<uint8_t>& out, std::string& why) { return machine.saveState(out, why); }
     bool loadState(const uint8_t* data, size_t size, std::string& why);
 
+    // How the OS shows its screen on the 320x240 panel, as SoC::GuestOrientation numbers it: read from the display
+    // driver's own record, 0 while there is none. Changes nothing in the guest.
+    unsigned orientation();
+
     // The 16 bytes in the flash's one-time page.
     bool uniqueId(Rx5915Doc::UniqueId& id) const;
+
+    // A key's own pin, high for up. The pad's press line follows its keys, and lets go for a moment when a second
+    // direction joins or leaves, so the OAL reads the new one.
+    void setKeyPin(S3cGpio::Port port, uint8_t bit, bool up);
+    // The pen at a panel pixel, or up.
+    void setPen(bool down, unsigned x, unsigned y);
+    // Every key and the pen up, as after a start or a load.
+    void releaseInput();
 
     // Lines about accesses the board or the chip doesn't model, stderr unless set.
     std::function<void(const std::string&)> log;
     // Each access to the chip's window: offset, size, write, the value. For traces.
     std::function<void(uint32_t, unsigned, bool, uint32_t)> docTrace;
     uint64_t docAccesses() const { return accesses; }
+    // The S3C2442's USB host, wired to the Bluetooth chip only. Nothing answers on its two ports yet.
+    const Pxa270Ohci& usbHost() const { return usb; }
 
    private:
     bool flashAccess(uint32_t address, unsigned size, bool write, void* data) override;
@@ -56,17 +100,29 @@ class Rx5915Board final : private S3c2410BoardBus {
     const char* flashRefusal() const override { return "access outside the mDOC's window or of a size it doesn't take"; }
     const char* ioRefusal() const override { return "rx5915 board access"; }
     S3cAccess ioAccess(uint32_t address, unsigned size, bool write, uint32_t& value) override;
+    void boardTick(uint64_t now) override;
+    void usbClock();
+    // The machine's next board event: the USB host's or the pad's.
+    void scheduleTick() { machine.boardNextNs = std::min(usb.Wake(), padPressAt); }
     void boot();
     void say(const std::string& line) const;
 
     S3c2442Machine& machine;
     NAND* nand;
     MdocH1 doc;
+    Pxa270Ohci usb;
+    Rx5915Panel panel;
     Rx5915Loader loader;
     // What the loader passes at the next reset or power on.
-    Rx5915Boot nextBoot{Rx5915Boot::warm};
+    Rx5915Boot nextBoot{Rx5915Boot::powerOn};
     std::string bootError;
     uint64_t accesses{0};
+    // Where the display driver's object is, in SDRAM words (0 not found), and when it's looked for again.
+    size_t displayObject{0};
+    uint64_t displaySearchAt{0};
+    // The pad's keys held, as bits of rx5915Keys, when its press line goes low again and when a key last changed.
+    uint32_t padHeld{0};
+    uint64_t padPressAt{UINT64_MAX}, padChangedAt{0};
 };
 
 #endif

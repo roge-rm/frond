@@ -2,6 +2,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <iterator>
 #include <random>
 #include <utility>
 
@@ -9,10 +10,38 @@
 
 namespace {
     constexpr uint32_t secBoard = 0x35395852;  // "RX95"
-    constexpr uint32_t boardStateVersion = 1;
+    constexpr uint32_t boardStateVersion = 2;
 
     // The clock registers' virtual addresses, which nk's entry code writes before it turns the MMU on.
     constexpr uint32_t earlyClockBase = 0xb0c00000, earlyClockEnd = 0xb0c0001c;
+
+    // The USB host's registers, HcRevision to HcRhPortStatus2, and its clock in CLKCON.
+    constexpr uint32_t usbHostBase = 0x49000000, usbHostBytes = 0x5c, clkconAddress = 0x4c00000c, usbHostClock = 1u << 6;
+    constexpr unsigned usbHostPorts = 2;
+
+    // The panel's serial port: its lines are written through GPBDAT and it answers on GPJ5.
+    constexpr uint32_t gpbdatAddress = 0x56000014, panelAnswer = 1u << 5;
+
+    // The input pins a real unit reads low with nothing pressed or plugged in; the others are high. The card's own pins
+    // aren't here: that unit had a card in.
+    constexpr struct { S3cGpio::Port port; uint32_t mask; } idleLow[] = {
+        {S3cGpio::c, 1u << 0}, {S3cGpio::e, 1u << 3}, {S3cGpio::f, 1u << 6}, {S3cGpio::g, 1u << 6 | 1u << 8},
+        {S3cGpio::h, 1u << 0 | 1u << 1}, {S3cGpio::j, 1u << 1 | 1u << 6},
+    };
+
+    constexpr uint64_t padRollNs = 20000000;
+    // How often a missing display driver is looked for.
+    constexpr uint64_t displaySearchNs = 500000000;
+
+    Pxa270Ohci::ExternalDma usbHostDma(S3c2442Machine& machine) {
+        return {[&machine](uint32_t address, unsigned size) { return machine.sdramSpan(address, size) != nullptr; },
+                [&machine](uint32_t address, void* data, unsigned size, bool write) {
+                    if (write) return machine.writeDmaSdram(address, static_cast<const uint8_t*>(data), size);
+                    const uint8_t* from = machine.sdramSpan(address, size);
+                    if (from) std::memcpy(data, from, size);
+                    return from != nullptr;
+                }, usbHostPorts};
+    }
 
     // MdocH1::State's calls on a section's archive.
     template <class A>
@@ -41,16 +70,19 @@ namespace {
     };
 
     template <class A>
-    void boardState(A& a, uint32_t& nextBoot, uint16_t& language, MdocH1& doc) {
+    void boardState(A& a, uint32_t& nextBoot, uint16_t& language, Pxa270Ohci::ControllerState& usb,
+                    Rx5915Panel& panel, MdocH1& doc) {
         a.Do32(nextBoot);
         a.Do16(language);
+        a.DoBuffer32(usb.registers.data(), usbHostBytes / 4).Do64(usb.nextFrame).Do64(usb.portResetAt).Do64(usb.doneAt);
+        panel.state(a);
         ChipArchive<A> chip(a);
         doc.State(chip);
     }
 
     bool knownBoot(uint32_t value) {
         switch (Rx5915Boot(value)) {
-            case Rx5915Boot::warm: case Rx5915Boot::clean: case Rx5915Boot::formatStore: case Rx5915Boot::formatAll:
+            case Rx5915Boot::powerOn: case Rx5915Boot::watchdog: case Rx5915Boot::formatStore: case Rx5915Boot::formatAll:
                 return true;
         }
         return false;
@@ -64,6 +96,8 @@ S3c2442Options Rx5915Board::options() {
     // Only nGCS0 has a chip on it.
     options.debugBoardEmpty = false;
     options.wifiBusEmpty = false;
+    // wavedev.dll (0x1644af0) starts the sound once the transmit FIFO isn't empty.
+    options.iisManualFlags = true;
     options.rtcBinaryYear = true;
     // Sunday January 1 2006, 12:00, as the rx1950 starts.
     options.rtcStart = {uint8_t(2006 - 1950), 1, 1, 1, 12, 0, 0};
@@ -78,7 +112,9 @@ Rx5915Doc::UniqueId Rx5915Board::newUniqueId() {
 }
 
 Rx5915Board::Rx5915Board(S3c2442Machine& machine, NAND* nand, Rx5915Loader loader)
-    : machine(machine), nand(nand), doc(nand), loader(std::move(loader)) {
+    : machine(machine), nand(nand), doc(nand),
+      usb(usbHostDma(machine), [&machine](bool on) { machine.intc.level(s3cIrq::usbh, on); },
+          [this] { this->scheduleTick(); }), loader(std::move(loader)) {
     doc.SetReport([this](const char* what, uint32_t offset, uint16_t value, bool write) {
         char line[160];
         std::snprintf(line, sizeof line, "mDOC: %s, %s 0x%04x at offset 0x%04x, pc %08x", what, write ? "wrote" : "read",
@@ -90,13 +126,15 @@ Rx5915Board::Rx5915Board(S3c2442Machine& machine, NAND* nand, Rx5915Loader loade
     machine.saveOwnerSections = [this](StateContainerWriter& file) {
         auto a = file.begin(secBoard, boardStateVersion);
         uint32_t next = uint32_t(nextBoot);
-        boardState(a, next, this->loader.language, doc);
+        auto host = usb.CaptureControllerState();
+        boardState(a, next, this->loader.language, host, panel, doc);
         file.end();
     };
 }
 
 Rx5915Board::~Rx5915Board() {
     machine.boardBus = nullptr;
+    machine.boardNextNs = UINT64_MAX;
     machine.resetLoader = nullptr;
     machine.saveOwnerSections = nullptr;
 }
@@ -113,10 +151,21 @@ bool Rx5915Board::uniqueId(Rx5915Doc::UniqueId& id) const {
     return true;
 }
 
-// Later resets are warm unless hardReset asks for another.
 void Rx5915Board::boot() {
-    const auto type = std::exchange(nextBoot, Rx5915Boot::warm);
+    constexpr uint32_t watchdogReset = 4;  // in GSTATUS2
+    auto type = std::exchange(nextBoot, Rx5915Boot::powerOn);
+    if (machine.gpio.gstatus[2] & watchdogReset) {
+        uint32_t asked;
+        std::memcpy(&asked, machine.sdramSpan(rx5915SharedPage + rx5915BootTypeOffset + 4, 4), 4);
+        asked &= 0xffff0000;
+        type = asked == rx5915ResetPlain ? Rx5915Boot::powerOn : asked == rx5915ResetFormat ? Rx5915Boot::formatStore
+                                                                                           : Rx5915Boot::watchdog;
+    }
     doc.Reset();
+    panel.reset();
+    machine.gpio.setInputs(S3cGpio::j, panelAnswer, panelAnswer, machine.intc);
+    usb.ResetController();
+    usbClock();
     Rx5915Doc::UniqueId id{};
     bootError.clear();
     if (!uniqueId(id)) bootError = "the flash has no unique ID page";
@@ -126,19 +175,93 @@ void Rx5915Board::boot() {
 
 bool Rx5915Board::start(Rx5915Boot type, std::string& why) {
     nextBoot = type;
+    for (const auto& pins : idleLow) machine.gpio.setInputs(pins.port, pins.mask, 0, machine.intc);
+    releaseInput();
     boot();
     why = bootError;
     return why.empty();
 }
 
 void Rx5915Board::reset() {
-    nextBoot = Rx5915Boot::warm;
+    nextBoot = Rx5915Boot::powerOn;
     machine.reset();
 }
 
 void Rx5915Board::hardReset() {
     nextBoot = Rx5915Boot::formatStore;
     machine.powerOnReset();
+}
+
+// The display driver's object, in gwes's heap: its vtable, the size as turned, the rotation (1 as the machine starts, then
+// 2, 4 and 0, a quarter clockwise each) and the panel's size. It stays where it is until a reset, and its page isn't always
+// mapped, so it's looked for in SDRAM.
+unsigned Rx5915Board::orientation() {
+    constexpr uint32_t vtable = 0x014b1128;
+    constexpr size_t ramWords = (64u << 20) / 4, objectWords = 9;
+    const auto* ram = reinterpret_cast<const uint32_t*>(machine.sdram());
+    const auto found = [&](size_t at) {
+        const uint32_t* w = ram + at;
+        return w[0] == vtable && w[7] == rx5915PanelWidth && w[8] == rx5915PanelHeight &&
+               ((w[2] == rx5915PanelWidth && w[3] == rx5915PanelHeight) || (w[2] == rx5915PanelHeight && w[3] == rx5915PanelWidth));
+    };
+    if (!displayObject || !found(displayObject)) {
+        displayObject = 0;
+        const uint64_t now = machine.nanoseconds();
+        if (now < displaySearchAt && displaySearchAt - now <= displaySearchNs) return 0;
+        displaySearchAt = now + displaySearchNs;
+        for (size_t at = 1; at + objectWords <= ramWords && !displayObject; ++at)
+            if (ram[at] == vtable && found(at)) displayObject = at;
+        if (!displayObject) return 0;
+    }
+    switch (ram[displayObject + 6]) {
+        case 1: return 2;
+        case 2: return 1;
+        case 4: return 4;
+        case 0: return 3;
+    }
+    return 0;
+}
+
+const Rx5915Key* rx5915Key(const char* name) {
+    for (const auto& k : rx5915Keys)
+        if (!std::strcmp(k.name, name)) return &k;
+    return nullptr;
+}
+
+// ASSUMPTION "rx5915 pad roll": the press line is up for padRollNs when the direction changes under the thumb.
+void Rx5915Board::setKeyPin(S3cGpio::Port port, uint8_t bit, bool up) {
+    unsigned n = 0;
+    while (n < std::size(rx5915Keys) && (rx5915Keys[n].port != port || rx5915Keys[n].bit != bit)) ++n;
+    if (n == std::size(rx5915Keys)) return;
+    const auto& key = rx5915Keys[n];
+    if (key.scan < 6 || key.scan > 0xa) {
+        machine.setPin(port, bit, up != key.activeHigh);
+        return;
+    }
+    const uint32_t before = padHeld;
+    padHeld = up ? padHeld & ~(1u << n) : padHeld | 1u << n;
+    if (padHeld == before) return;
+    if (key.scan != 0xa) machine.setPin(port, bit, up);
+    const bool rolled = before && padHeld && machine.nanoseconds() != padChangedAt;
+    padChangedAt = machine.nanoseconds();
+    if (padPressAt != UINT64_MAX && padHeld) return;
+    padPressAt = rolled ? padChangedAt + padRollNs : UINT64_MAX;
+    machine.setPin(S3cGpio::g, 14, rolled || !padHeld);
+    scheduleTick();
+}
+
+void Rx5915Board::setPen(bool down, unsigned x, unsigned y) {
+    x = std::min(x, rx5915PanelWidth - 1);
+    y = std::min(y, rx5915PanelHeight - 1);
+    machine.setStylus(down, down ? rx5915TouchRow(y) : 0, down ? rx5915TouchColumn(x) : 0);
+}
+
+void Rx5915Board::releaseInput() {
+    padHeld = 0;
+    padPressAt = UINT64_MAX;
+    for (const auto& k : rx5915Keys) machine.setPin(k.port, k.bit, !k.activeHigh);
+    setPen(false, 0, 0);
+    scheduleTick();
 }
 
 bool Rx5915Board::flashAccess(uint32_t address, unsigned size, bool write, void* data) {
@@ -152,8 +275,35 @@ bool Rx5915Board::flashAccess(uint32_t address, unsigned size, bool write, void*
     return true;
 }
 
+void Rx5915Board::usbClock() {
+    usb.SetBus(machine.clock.clkcon & usbHostClock, true, machine.nanoseconds());
+    scheduleTick();
+}
+
+void Rx5915Board::boardTick(uint64_t now) {
+    if (padPressAt <= now) {
+        padPressAt = UINT64_MAX;
+        machine.setPin(S3cGpio::g, 14, !padHeld);
+    }
+    usbClock();
+    if (usb.Wake() <= now) usb.Tick(now);
+    scheduleTick();
+}
+
 // The early clock writes reach no chip: the loader's settings stand.
 S3cAccess Rx5915Board::ioAccess(uint32_t address, unsigned size, bool write, uint32_t& value) {
+    if (address - usbHostBase < usbHostBytes) {
+        if (size != 4 || address % 4) return S3cAccess::unsupported;
+        usbClock();
+        const bool known = usb.AccessRegister((address - usbHostBase) / 4, write, value);
+        scheduleTick();
+        return known ? S3cAccess::ok : S3cAccess::unknown;
+    }
+    if (address == gpbdatAddress && write && size == 4)
+        machine.gpio.setInputs(S3cGpio::j, panelAnswer, panel.write(value) ? panelAnswer : 0, machine.intc);
+    // The USB host's clock goes on or off: looked at just after the write.
+    if (address == clkconAddress && write && (value ^ machine.clock.clkcon) & usbHostClock)
+        machine.boardNextNs = machine.nanoseconds();
     if (address < earlyClockBase || address >= earlyClockEnd) return S3cAccess::unknown;
     if (!write || size != 4) return S3cAccess::unsupported;
     char line[96];
@@ -177,13 +327,25 @@ bool Rx5915Board::loadState(const uint8_t* data, size_t size, std::string& why) 
     uint32_t next = 0;
     uint16_t language = 0;
     MdocH1 saved(doc);
-    boardState(a, next, language, saved);
-    if (!a.complete() || !knownBoot(next) || !saved.StateValid()) {
-        why = "the saved flash chip doesn't fit";
+    Rx5915Panel screen;
+    Pxa270Ohci::ControllerState host;
+    Pxa270Ohci checked(usbHostDma(machine), nullptr, nullptr);
+    boardState(a, next, language, host, screen, saved);
+    if (!a.complete() || !knownBoot(next) || !saved.StateValid() || !screen.stateValid() ||
+        !checked.RestoreControllerState(host)) {
+        why = "the saved flash chip, panel or USB host doesn't fit";
         return false;
     }
     if (!machine.loadState(data, size, why)) return false;
     doc = saved;
+    panel = screen;
+    // Again after the clock, as a clock that comes on starts a new frame.
+    usb.RestoreControllerState(host);
+    usbClock();
+    usb.RestoreControllerState(host);
+    padHeld = 0;
+    padPressAt = UINT64_MAX;
+    scheduleTick();
     loader.language = language;
     nextBoot = Rx5915Boot(next);
     return true;

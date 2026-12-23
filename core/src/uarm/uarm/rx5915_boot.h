@@ -1,8 +1,8 @@
 #ifndef FROND_RX5915_BOOT_H
 #define FROND_RX5915_BOOT_H
 
-// What HP's bootloader has done by the time it starts the HP iPAQ rx5915's kernel, from what nk.exe reads and
-// expects (it isn't in the user's dump). The kernel runs from SDRAM, copied there from the OS disk's XIP region.
+// What HP's bootloader has done by the time it starts the HP iPAQ rx5915's kernel, as loader 1.00.03 does it (it isn't in
+// the user's OS disk). The kernel runs from SDRAM, copied there from the OS disk's XIP region.
 
 #include <array>
 #include <cstdint>
@@ -17,9 +17,12 @@ constexpr uint32_t rx5915SharedPage = 0x300f0000, rx5915BootTypeOffset = 0x4200;
 // The loader's identity page: serial numbers and the language.
 constexpr uint32_t rx5915IdentityPage = 0x30064000, rx5915LanguageOffset = 0x14c;
 
-// Boot types the OAL and trueffs.dll read. 1, 8 and 0x10 are clean boots; 8 has the driver format the root
-// store and 0x10 the iPAQ File Store as well. ASSUMPTION "rx5915 warm boot type": 0, which matches none.
-enum class Rx5915Boot : uint32_t { warm = 0, clean = 1, formatStore = 8, formatAll = 0x10 };
+// The loader's boot type, from GSTATUS2: 1 at power on and the reset button, 4 after the watchdog, 8 with the hard reset
+// keys (rotate and Quick Launch) held or when the word after it asked for it. 8 and 0x10 have the driver format the root
+// store. The loader never passes 0x10. nk says that formats the iPAQ File Store as well, but the driver doesn't.
+enum class Rx5915Boot : uint32_t { powerOn = 1, watchdog = 4, formatStore = 8, formatAll = 0x10 };
+// Set by whoever resets the machine through the watchdog, in the upper half of the word after the boot type.
+constexpr uint32_t rx5915ResetPlain = 0x10000, rx5915ResetFormat = 0x80000;
 
 struct Rx5915Loader {
     std::vector<uint8_t> xip;

@@ -125,10 +125,11 @@ void S3cIis::reset() {
 
 S3cAccess S3cIis::read(uint32_t offset, uint32_t& value) {
     switch (offset) {
-        // IISCON: left/right index, transmit FIFO ready (room in it), receive FIFO ready (data in it).
+        // IISCON: left/right index, transmit FIFO ready, receive FIFO ready. The manual's are "not empty" and "not
+        // full", the rx1950 runs with room to send and data to read.
         case 0x00: {
-            const bool txReady = s3c2410 ? txCount != 0 : txCount < depth;
-            const bool rxReady = s3c2410 ? (iisfcon & 0x1000) && rxCount < depth : rxCount != 0;
+            const bool txReady = manualFlags ? txCount != 0 : txCount < depth;
+            const bool rxReady = manualFlags ? (iisfcon & 0x1000) && rxCount < depth : rxCount != 0;
             value = iiscon | (txReady ? 0x80 : 0) | (rxReady ? 0x40 : 0);
             return S3cAccess::ok;
         }

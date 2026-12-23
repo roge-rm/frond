@@ -42,7 +42,7 @@ class SocS3C2442 : public SoC {
     // The HP iPAQ rx5915 (rx5915_board.h) on the same machine. dump is its OS disk, for a new machine's flash; id is
     // the flash's 16-byte unique ID, a new random one when null. With no dump the machine has an empty flash and waits
     // for a session's flash and state. ROM data is the kernel region, which the loader stand-in starts.
-    // Its keys, touch, card, battery, sound and host ports aren't connected yet.
+    // Its card, battery, sound and host ports aren't connected yet.
     static SocS3C2442* CreateRx5915(Rx5915Loader loader, const uint8_t* dump, size_t size,
                                     const std::array<uint8_t, 16>* id, std::string& error);
     // The rx5915's board, null on the rx1950.
@@ -73,7 +73,8 @@ class SocS3C2442 : public SoC {
     void ResetPendingFrame() override { lcdView.reset(); }
     Attention GuestAttention() override;
     DeviceType5 GetDeviceType() override { return rx5915 ? deviceTypeRx5915 : deviceTypeRx1950; }
-    DisplayMode GetDisplayMode() override { return DisplayMode::mode_240x320; }
+    DisplayMode GetDisplayMode() override { return rx5915 ? DisplayMode::mode_320x240 : DisplayMode::mode_240x320; }
+    unsigned GuestOrientation() override;
     void SuspendTimerInterrupts(bool) override {}
     bool LcdEnabled() override;
     // The battery reaches the guest through AIN0 and the AC and charge pins, set again after every load and reset.
@@ -156,6 +157,10 @@ class SocS3C2442 : public SoC {
     void ConnectMachine();
     const char* Name() const { return rx5915 ? "rx5915" : "rx1950"; }
     void PumpInput();
+    // Host input on the board's own pins and touch panel. HoldKey is false for a key the board doesn't have.
+    bool HoldKey(KeyId key, bool on);
+    void SetKeyPin(S3cGpio::Port port, uint8_t bit, bool up);
+    void SetPen(bool down, unsigned x, unsigned y);
     // After a load or reset (a watchdog reset too, from its hook): host input up, sound and frames again, and the
     // host side (RestartHost).
     void StateChanged();

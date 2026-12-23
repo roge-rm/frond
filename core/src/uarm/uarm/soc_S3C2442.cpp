@@ -31,22 +31,37 @@ namespace {
     // Host time one Run call may take, so input and frames are served while the guest is busy.
     constexpr auto runHostLimit = std::chrono::milliseconds(12);
 
-    // Host keys to the rx1950's keys (rx1950_board.h): the four app keys, the five-way, power and record.
-    const Rx1950Key* keyFor(KeyId key) {
-        switch (key) {
-            case keyIdHard1: return rx1950Key("calendar");
-            case keyIdHard2: return rx1950Key("contacts");
-            case keyIdHard3: return rx1950Key("inbox");
-            case keyIdHard4: return rx1950Key("wireless");
-            case keyIdUp: return rx1950Key("up");
-            case keyIdDown: return rx1950Key("down");
-            case keyIdLeft: return rx1950Key("left");
-            case keyIdRight: return rx1950Key("right");
-            case keyIdSelect: return rx1950Key("action");
-            case keyIdPower: return rx1950Key("power");
-            case keyIdVoice: return rx1950Key("record");
-            default: return nullptr;
-        }
+    // The pin each host key pulls low.
+    struct HostKey { KeyId key; S3cGpio::Port port; uint8_t bit; };
+    template <class BoardKey>
+    HostKey hostKey(KeyId key, const BoardKey* k) { return {key, k->port, k->bit}; }
+
+    // rx1950_board.h: the four app keys, the five-way, power and record.
+    const HostKey rx1950HostKeys[] = {
+        hostKey(keyIdHard1, rx1950Key("calendar")), hostKey(keyIdHard2, rx1950Key("contacts")),
+        hostKey(keyIdHard3, rx1950Key("inbox")),    hostKey(keyIdHard4, rx1950Key("wireless")),
+        hostKey(keyIdUp, rx1950Key("up")),          hostKey(keyIdDown, rx1950Key("down")),
+        hostKey(keyIdLeft, rx1950Key("left")),      hostKey(keyIdRight, rx1950Key("right")),
+        hostKey(keyIdSelect, rx1950Key("action")),  hostKey(keyIdPower, rx1950Key("power")),
+        hostKey(keyIdVoice, rx1950Key("record")),
+    };
+
+    // rx5915_board.h: the app keys by the APP number the guest gives them.
+    const HostKey rx5915HostKeys[] = {
+        hostKey(keyIdHome, rx5915Key("start")),    hostKey(keyIdBack, rx5915Key("ok")),
+        hostKey(keyIdHard1, rx5915Key("launch")),  hostKey(keyIdHard2, rx5915Key("gps")),
+        hostKey(keyIdHard3, rx5915Key("media")),   hostKey(keyIdHard4, rx5915Key("rotate")),
+        hostKey(keyIdVoice, rx5915Key("record")),  hostKey(keyIdPower, rx5915Key("power")),
+        hostKey(keyIdUp, rx5915Key("up")),         hostKey(keyIdDown, rx5915Key("down")),
+        hostKey(keyIdLeft, rx5915Key("left")),     hostKey(keyIdRight, rx5915Key("right")),
+        hostKey(keyIdSelect, rx5915Key("action")),
+    };
+
+    template <size_t n>
+    const HostKey* find(const HostKey (&keys)[n], KeyId key) {
+        for (const auto& k : keys)
+            if (k.key == key) return &k;
+        return nullptr;
     }
 }
 
@@ -550,7 +565,7 @@ SocS3C2442* SocS3C2442::CreateRx5915(Rx5915Loader loader, const uint8_t* dump, s
     soc->ConnectMachine();
     // The first boot formats the root store.
     if (dump && !soc->rx5915->start(Rx5915Boot::formatStore, error)) return nullptr;
-    soc->displayConfiguration = deviceConfigurationDisplayConfigForDevice(deviceTypeRx5915, DisplayMode::mode_240x320);
+    soc->displayConfiguration = deviceConfigurationDisplayConfigForDevice(deviceTypeRx5915, DisplayMode::mode_320x240);
     soc->ramSize = options.ramBytes;
     soc->StateChanged();
     // Nothing to run until a session is loaded.
@@ -685,9 +700,13 @@ void SocS3C2442::StateChanged() {
     jams.clear();
     keys.clear();
     // The host's keys and pen are up now.
-    if (!rx5915)
+    if (rx5915) {
+        rx5915->releaseInput();
+    } else {
         for (const auto& k : rx1950Keys) machine->setPin(k.port, k.bit, true);
-    pen.clear(*machine);
+        machine->setStylus(false, 0, 0);
+    }
+    pen.clear(machine->nanoseconds());
     // The sound starts again from the new state's next frame.
     sound.restart();
     RestartHost();
@@ -952,10 +971,29 @@ uint32_t* SocS3C2442::GetPendingFrame(uint32_t& firstDirtyLine, uint32_t& lastDi
     return lcdView.take(firstDirtyLine, lastDirtyLine);
 }
 
+bool SocS3C2442::HoldKey(KeyId key, bool on) {
+    const auto* k = rx5915 ? find(rx5915HostKeys, key) : find(rx1950HostKeys, key);
+    if (!k) return false;
+    keys.jam(machine->nanoseconds(), k->port, k->bit, on,
+             [&](S3cGpio::Port port, uint8_t bit, bool up) { SetKeyPin(port, bit, up); });
+    return true;
+}
+
+unsigned SocS3C2442::GuestOrientation() { return rx5915 && !halted ? rx5915->orientation() : 0; }
+
+void SocS3C2442::SetKeyPin(S3cGpio::Port port, uint8_t bit, bool up) {
+    if (rx5915) rx5915->setKeyPin(port, bit, up);
+    else machine->setPin(port, bit, up);
+}
+
+// x and y as the frame shows them.
+void SocS3C2442::SetPen(bool down, unsigned x, unsigned y) {
+    if (rx5915) rx5915->setPen(down, x, y);
+    else machine->setStylus(down, rx1950TouchRawX(x), rx1950TouchRawY(y));
+}
+
 void SocS3C2442::JamKey(enum KeyId key, uint32_t durationMsec) {
-    const auto* k = keyFor(key);
-    if (!k || halted || rx5915) return;
-    keys.jam(*machine, k->port, k->bit, true);
+    if (halted || !HoldKey(key, true)) return;
     jams.push_back({key, machine->nanoseconds() + uint64_t(durationMsec) * 1000000});
 }
 
@@ -963,15 +1001,10 @@ void SocS3C2442::JamKey(enum KeyId key, uint32_t durationMsec) {
 // key pacer, the pen goes to the touch panel through the pen pacer, at most one down or up each call.
 // Events are stamped as they're taken here, which is within a frame of when the host made them.
 void SocS3C2442::PumpInput() {
-    if (rx5915) {
-        keyEventQueue->Clear();
-        penEventQueue->Clear();
-        return;
-    }
     const uint64_t now = machine->nanoseconds();
     for (auto it = jams.begin(); it != jams.end();) {
         if (it->untilNs > now) { ++it; continue; }
-        if (const auto* k = keyFor(it->key)) keys.jam(*machine, k->port, k->bit, false);
+        HoldKey(it->key, false);
         it = jams.erase(it);
     }
     const uint64_t at = inputGuestTime ? now : uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -979,17 +1012,18 @@ void SocS3C2442::PumpInput() {
     while (keyEventQueue->GetSize()) {
         const KeyEvent event = keyEventQueue->Peek();
         keyEventQueue->Pop();
-        if (const auto* k = keyFor(event.key)) keys.push(k->port, k->bit, event.keyDown, at);
+        const auto* k = rx5915 ? find(rx5915HostKeys, event.key) : find(rx1950HostKeys, event.key);
+        if (k) keys.push(k->port, k->bit, event.keyDown, at);
     }
     while (penEventQueue->GetSize()) {
         const PenEvent event = penEventQueue->Peek();
         penEventQueue->Pop();
         const unsigned x = unsigned(std::clamp(event.x, 0, int(displayConfiguration.width) - 1));
         const unsigned y = unsigned(std::clamp(event.y, 0, int(displayConfiguration.height) - 1));
-        pen.push(event.penDown, rx1950TouchRawX(x), rx1950TouchRawY(y), at);
+        pen.push(event.penDown, uint16_t(x), uint16_t(y), at);
     }
-    keys.pump(*machine);
-    pen.pump(*machine);
+    keys.pump(now, [&](S3cGpio::Port port, uint8_t bit, bool up) { SetKeyPin(port, bit, up); });
+    pen.pump(now, [&](bool down, uint16_t x, uint16_t y) { SetPen(down, x, y); });
 }
 
 // Runs the guest for at least maxCycles / cyclesPerSecond of its own time, or for a short stretch of host

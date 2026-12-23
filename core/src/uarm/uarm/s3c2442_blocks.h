@@ -410,7 +410,9 @@ private:
 class S3cIis {
 public:
     static constexpr unsigned depth = 32;
-    explicit S3cIis(bool s3c2410 = false) : s3c2410(s3c2410) { reset(); }
+    // manualFlags: IISCON's FIFO flags as the manual has them, always so on the S3C2410.
+    explicit S3cIis(bool s3c2410 = false, bool manualFlags = false)
+        : s3c2410(s3c2410), manualFlags(s3c2410 || manualFlags) { reset(); }
     void reset();
     S3cAccess read(uint32_t offset, uint32_t& value);
     S3cAccess write(uint32_t offset, uint32_t value);
@@ -450,7 +452,7 @@ private:
     uint32_t iiscon, iismod, iispsr, iisfcon;
     uint16_t tx[depth], rx[depth];
     uint32_t txHead, txCount, rxHead, rxCount;
-    bool s3c2410;
+    bool s3c2410, manualFlags;
 };
 
 // IIC at 0x54000000 (manual chapter 20) as master. A start or a byte finishes at once with the interrupt

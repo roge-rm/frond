@@ -178,7 +178,7 @@ S3c2442Machine::S3c2442Machine(const S3c2442Options& options)
     : intc(options.deviceEmulator),
       clock(options.crystal, options.deviceEmulator ? S3cClock::Model::s3c2410 :
                              options.s3c2410 ? S3cClock::Model::z22 : S3cClock::Model::s3c2442),
-      pwm(options.deviceEmulator), usbDevice(options.s3c2410), dma(options.deviceEmulator), iis(options.deviceEmulator),
+      pwm(options.deviceEmulator), usbDevice(options.s3c2410), dma(options.deviceEmulator), iis(options.deviceEmulator, options.iisManualFlags),
       gpio(options.deviceEmulator, options.deviceEmulator ? deviceEmulatorBoardEints : 0),
       uarts{S3cUart(0, options.deviceEmulator), S3cUart(1, options.deviceEmulator),
                                         S3cUart(2, options.deviceEmulator)},
@@ -901,6 +901,7 @@ void S3c2442Machine::advance(uint64_t cpuCycles) {
         if (frames) audioFrames(frames);
     }
     if (elapsedNs >= wifiNext) wifiService();
+    if (elapsedNs >= boardNextNs) boardBus->boardTick(elapsedNs);
     // A watchdog reset (watchdog.resetRequested) waits for the run loop, as this runs inside SFR accesses.
     updateLines();
 }
@@ -956,6 +957,7 @@ uint64_t S3c2442Machine::cyclesToEvent(bool wakeOnly, bool fast) const {
     // batch ends at the first instruction that reaches it.
     if (hostNextNs != UINT64_MAX && hostService)
         consider(hostNextNs <= elapsedNs ? 0 : hostNextNs - elapsedNs, 1000000000, nsRest);
+    if (boardNextNs != UINT64_MAX) consider(boardNextNs <= elapsedNs ? 0 : boardNextNs - elapsedNs, 1000000000, nsRest);
     if (!wakeOnly) {
         const uint32_t timers = fast ? (~intc.intmsk >> s3cIrq::timer0) & 0x1f : 0x1f;
         consider(std::min({pwm.ticksToEvent(timers), watchdog.ticksToEvent(), adc.ticksToEvent()}), peripheralHz(), pclkRest);

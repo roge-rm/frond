@@ -16,11 +16,20 @@ namespace {
     constexpr Setting clockSettings[] = {
         {0x00, 0x00ffffff}, {0x14, 0x7}, {0x18, 0}, {0x08, 0x1a041}, {0x04, 0x40040},
     };
-    // The memory controller table nk carries at 0x80201198.
+    // The loader's memory controller table. BWSCON's low bits read back as the boot pins set them.
     constexpr Setting memorySettings[] = {
-        {0x00, 0x22111110}, {0x04, 0x640}, {0x08, 0x700}, {0x0c, 0x700}, {0x10, 0x700}, {0x14, 0x700}, {0x18, 0x700},
-        {0x1c, 0x18005}, {0x20, 0x18005}, {0x24, 0x9a03e4}, {0x28, 0xb1}, {0x2c, 0x20}, {0x30, 0x20},
+        {0x00, 0x22111112}, {0x04, 0x640}, {0x08, 0x700}, {0x0c, 0x700}, {0x10, 0x700}, {0x14, 0x700}, {0x18, 0x700},
+        {0x1c, 0x18005}, {0x20, 0x18005}, {0x24, 0x9a03e4}, {0x28, 0x81}, {0x2c, 0x30}, {0x30, 0x30},
     };
+
+    // The loader puts every EINT on both edges, clears GSTATUS2 and sets the drive strengths. nk leaves the power key's
+    // EINT4 as it finds it.
+    constexpr Setting pinSettings[] = {
+        {0x88, 0x77777777}, {0x8c, 0x77777777}, {0x90, 0x77777777}, {0xb4, 7}, {0xc4, 0x3fffffff}, {0xc8, 0x3fffffff},
+    };
+    // The board's revision and the first loader's version, after the boot type, as a real unit has them.
+    constexpr uint32_t boardRevision[] = {0x100002, 4};
+    constexpr unsigned boardRevisionOffset = 0x4208;
 
     // LCIDs by the OAL's language bit, 0 where it stands for more than one.
     constexpr uint16_t languages[] = {
@@ -68,6 +77,7 @@ bool rx5915StartKernel(S3c2442Machine& machine, const Rx5915Loader& loader, Rx59
     }
     for (const auto& s : clockSettings) machine.clock.write(s.offset, s.value);
     for (const auto& s : memorySettings) machine.memory.write(s.offset, s.value);
+    for (const auto& s : pinSettings) machine.gpio.write(s.offset, s.value, machine.intc);
 
     // The OAL clears the page, boot type included, unless it starts with the BSP arguments' signature and version.
     // ASSUMPTION "rx5915 device ID": the 16 bytes the OAL takes as the device ID are the flash chip's unique ID.
@@ -76,6 +86,7 @@ bool rx5915StartKernel(S3c2442Machine& machine, const Rx5915Loader& loader, Rx59
     std::memcpy(page.data(), header, sizeof header);
     std::memcpy(page.data() + 8, deviceId.data(), deviceId.size());
     std::memcpy(page.data() + rx5915BootTypeOffset, &boot, 4);
+    std::memcpy(page.data() + boardRevisionOffset, boardRevision, sizeof boardRevision);
     if (!machine.loadRam(rx5915SharedPage, page.data(), page.size()) ||
         !store(machine, rx5915IdentityPage + rx5915LanguageOffset, 1u << rx5915LanguageBit(loader.language)) ||
         !machine.loadRam(rx5915XipPhysical, loader.xip.data(), loader.xip.size())) {
