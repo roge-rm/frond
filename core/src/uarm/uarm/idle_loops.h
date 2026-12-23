@@ -11,7 +11,7 @@
 // and loops while the kernel's wake word is 0. Only an IRQ taken in the window ends it.
 // Matched by these words at the loop head and at the window, wherever they sit.
 
-enum class IdleLoopKind : uint8_t { zire72, tx };
+enum class IdleLoopKind : uint8_t { zire72, tx, tungstenT5 };
 
 struct IdleLoop {
     IdleLoopKind kind;
@@ -22,7 +22,7 @@ struct IdleLoop {
     uint32_t body;           // the body's first word: a pass runs from there to the end, the window included
 };
 
-// The IRQ window, the same in both ROMs. Its literal (the ICCR address) is at +0xe8.
+// The IRQ window, the same in each ROM. Its literal (the ICCR address) is at +0xe8.
 constexpr uint32_t kIdleWindowWords[] = {
     0xe14f2000, 0xe92d4004, 0xe59f00d8, 0xe3a01001, 0xe5801000, 0xe10f0000, 0xe3c01080, 0xe121f001,
     0xe24ff004, 0xe121f000, 0xe8bd4004, 0xe161f002, 0xe12fff1e,
@@ -50,15 +50,25 @@ constexpr uint32_t kIdleLoopTx[] = {
     0xe59001c0, 0xe3500000, 0x0affffdc,
 };
 
+// Tungsten T5 at 2009b98c (RAM copy of the DiskOnChip), window at 200c97c8. The T|X loop with its calls to other places.
+constexpr uint32_t kIdleLoopTungstenT5[] = {
+    0xe5950000, 0xe250cb9e, 0x225ccfb1, 0x23540000, 0x1a000005, 0xe3a0000c, 0xeb00b060, 0xe5950000,
+    0xe3a04001, 0xe3700001, 0x0585a000, 0xe5976010, 0xe5980014, 0xe2800d80, 0xe2800f74, 0xe5d01000,
+    0xe3811001, 0xe5c01000, 0xeb00b77b, 0xe5980014, 0xe2800d80, 0xe2800f74, 0xe5d01000, 0xe3c11001,
+    0xe5c01000, 0xe5970010, 0xe5951000, 0xe0400006, 0xe0800001, 0xe5850000, 0xe5980014, 0xe2800d80,
+    0xe59001c0, 0xe3500000, 0x0affffdc,
+};
+
 constexpr IdleLoop kIdleLoops[] = {
     {IdleLoopKind::zire72, kIdleLoopZire72, sizeof(kIdleLoopZire72) / 4, -0x570, 0x50, 13},
     {IdleLoopKind::tx, kIdleLoopTx, sizeof(kIdleLoopTx) / 4, 0x66c0, 0x4c, 11},
+    {IdleLoopKind::tungstenT5, kIdleLoopTungstenT5, sizeof(kIdleLoopTungstenT5) / 4, 0x2de3c, 0x4c, 11},
 };
 
 // A pass that goes straight to the body runs its head instructions (each with whether its condition
 // passes), then every word from body to the end and the window's, all passing. The head depends on
 // registers a skipped pass doesn't change. Zire 72: r7 (the threshold) and r6 against the counter c,
-// then r10. T|X: c against 0x27800 and 162500, then r4. Each loop's head has three such forms; this
+// then r10. T|X and T5: c against 0x27800 and 162500, then r4. Each loop's head has three such forms; this
 // gives which one (0 to 2) the registers and counter take, or -1 for a head that doesn't go to the body.
 constexpr unsigned kIdleHeadVariants = 3;
 
