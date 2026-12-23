@@ -2,7 +2,9 @@
 #define FROND_SOC_TUNGSTEN_T_H
 
 #include <array>
+#include <cstdio>
 #include <memory>
+#include <string>
 #include <vector>
 
 #include "SoC.h"
@@ -66,6 +68,9 @@ class SocTungstenT final : public SoC, public RomPace {
         outputFenced = fenced;
         OnSetAudioQueue(audioQueue);
     }
+    // A capture takes the sound in the host's place.
+    bool SetPcmCapture(const std::string& path) override;
+    std::string PcmCaptureSummary() const override;
     bool EnableFast();
     bool Halted() const { return machine->stopped(); }
     std::string StopText() const;
@@ -94,6 +99,7 @@ class SocTungstenT final : public SoC, public RomPace {
     void DisarmMicrophone();
     void FenceMicrophone(bool on);
     void PumpInput(uint64_t now);
+    void DrainCapture();
     void ReleaseInput();
     void SetKey(KeyId key, bool down);
     bool RunToStop(const uint32_t* stops, unsigned count, bool leave, uint64_t end);
@@ -117,6 +123,10 @@ class SocTungstenT final : public SoC, public RomPace {
     Omap1510::Access fault{};
     AudioInputSource microphone{};
     unsigned microphoneFences = 0;
+    AudioQueue* captureQueue = nullptr;
+    std::FILE* capture = nullptr;
+    uint64_t captureFrames = 0, captureLoud = 0;
+    unsigned capturePeak = 0;
     bool microphoneDisarmPending = false;
     uint64_t nextPen{}, nextInput{}, nextFrame{}, cycleRemainder{};
     bool redraw{true}, lcdOn{}, fast{}, outputFenced{};

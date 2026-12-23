@@ -287,7 +287,8 @@ namespace {
             return;
         }
 
-        if (args.size() != 1) return env.PrintUsage();
+        const bool protect = args.size() == 2 && args[1] == "protected";
+        if (args.size() != 1 && !protect) return env.PrintUsage();
 
         auto ctx = reinterpret_cast<commands::Context*>(context);
         const auto loaded = frondNative::loadSdImage(ctx->sessionFolder, ctx->soc->GetDeviceType(), args[0]);
@@ -295,6 +296,7 @@ namespace {
             cout << (loaded.code == "read" ? "failed to read " + args[0] : loaded.message) << endl;
             return;
         }
+        if (protect) frondNative::slotCards().sdProtected = true;
         ctx->soc->SetSdWriteProtect(frondNative::slotCards().sdProtected);
         ctx->soc->SdInsert();
     }
@@ -1120,7 +1122,7 @@ namespace {
          {.name = "audio-off", .description = "Disable audio.", .cmd = CmdDisableAudio},
          {.name = "unmount", .description = "Unmount SD card.", .cmd = CmdUnmount},
          {.name = "mount",
-          .usage = "mount <image>",
+          .usage = "mount <image> [protected]",
           .description = "Mount an SD card image.",
           .cmd = CmdMount},
          {.name = "sd-take-out",

@@ -17,6 +17,7 @@
 #include "MMU.h"
 #include "RAM.h"
 #include "ROM.h"
+#include "omap1710_mmc.h"
 #include "omap1_peripherals.h"
 #include "patch_dispatch.h"
 #include "system_state.h"
@@ -36,7 +37,7 @@ constexpr uint32_t uWireBase = 0xfffb3000;
 constexpr uint32_t uart1Base = 0xfffb0000;
 constexpr uint32_t uart3Base = 0xfffb9800;
 constexpr uint32_t usbBase = 0xfffb4000;
-constexpr uint32_t modConf = 0xfffe1080, funcMux = 0xfffe1000;
+constexpr uint32_t modConf = 0xfffe1080, funcMux = 0xfffe1000, uart3Mux = 0xfffe1018;
 constexpr uint32_t ulpdSoftRequest = 0xfffe0834, ulpdDpll = 0xfffe083c;
 constexpr uint32_t i2cBase = 0xfffb3800;
 constexpr uint32_t rtcBase = 0xfffb4800;
@@ -51,6 +52,7 @@ constexpr uint32_t resetStatus = 0xfffe0824;
 constexpr uint32_t emifsConfig = 0xfffecc0c, emifsPowerDown = 8;
 constexpr uint32_t emptySelectBase = 0x08000000, latchBase = 0x04000000, bootSelectBase = 0x0c000000;
 constexpr uint32_t oneWireBase = 0xfffbc000, led1Base = 0xfffbd000, led2Base = 0xfffbd800;
+constexpr uint32_t mpuiControl = 0xfffec900;
 constexpr uint32_t pwtBase = 0xfffb6000, cameraBase = 0xfffb6800;
 constexpr uint32_t nibbleMode = 1u << 22;
 constexpr uint32_t lcdDmaBase = 0xfffedb00;
@@ -58,6 +60,9 @@ constexpr uint32_t osTimerBase = 0xfffb9000;
 constexpr unsigned osTimerIrq = 22;
 constexpr uint16_t bluetoothPower = 1 << 5;
 constexpr unsigned sdSelect = 6, sdLock = 7, sdPower = 9, sdDetect = 12;
+constexpr unsigned mmcDetect = 4, mmcLock = 8;   // An MPUIO pin and a GPIO pin
+constexpr unsigned mmcIrq = 23, mmcTransmit = 21, mmcReceive = 22;
+constexpr uint32_t mmcClock = 48000000;
 constexpr std::array<unsigned, 3> mpuTimerIrq{26, 30, 16};
 
 struct InputPins {
@@ -512,7 +517,7 @@ struct Omap1510::Impl {
         {0xfffecc0c}, {0xfffecc10}, {0xfffecc14}, {0xfffecc18}, {0xfffecc1c},
         {0xfffecc20, 0x00618800}, {0xfffecc24, 0x0037}, {0xfffecc28},
         // MPUI and pin multiplexing.
-        {0xfffec900, 0x0003ff1f}, {0xfffec904}, {0xfffec908}, {0xfffec918, 0xffff}, {0xfffec91c},
+        {mpuiControl, 0x0003ff1f}, {0xfffec904}, {0xfffec908}, {0xfffec918, 0xffff}, {0xfffec91c},
         {0xfffe1000}, {0xfffe1004}, {0xfffe1008}, {0xfffe100c}, {0xfffe1010}, {0xfffe1014},
         {0xfffe1018}, {0xfffe101c}, {0xfffe1020}, {0xfffe1024}, {0xfffe1028},
         {0xfffe102c}, {0xfffe1030}, {0xfffe1034}, {0xfffe1038}, {0xfffe103c}, {0xfffe1040},
@@ -535,14 +540,17 @@ struct Omap1510::Impl {
         Tsc2102 tsc2102;
         OmapUart uart2;
         McBsp mcbsp1;
-        EmptyMmc mmc;
+        Omap1710Mmc mmc;
         Treo600 treo;
         // The first is the reset status, where bit 0 is a power-on reset.
         std::array<Register, 15> registers{{{resetStatus, 1}, {pwtBase}, {pwtBase + 4}, {pwtBase + 8},
             {cameraBase}, {cameraBase + 4}, {cameraBase + 8}, {cameraBase + 0xc}, {cameraBase + 0x10},
             {cameraBase + 0x14}, {cameraBase + 0x18},
             {led1Base}, {led1Base + 4}, {led2Base}, {led2Base + 4}}};
-        uint64_t nextSound = UINT64_MAX, copyDone = UINT64_MAX;
+        uint64_t nextSound = UINT64_MAX, copyDone = UINT64_MAX, nextMmc = UINT64_MAX;
+        // The buzzer's next burst, when its tone began, the frames since and the place in the wave (32 bits a cycle).
+        uint64_t nextBuzz = UINT64_MAX, buzzFrom = 0, buzzFrames = 0;
+        uint32_t buzzPhase = 0;
         // The CPU's clock is stopped until an interrupt.
         bool halted = false;
     } extras{board.cpuHz};
@@ -788,19 +796,28 @@ struct Omap1510::Impl {
 
     bool sdPowered() const { return !((gpio.direction | gpio.output) & (1u << sdPower)); }
     bool sdSelected() const { return !((mpuio.direction | mpuio.output) & (1u << sdSelect)); }
-    OmapSdSpi* sdPeer() { return sd.sectors && sdPowered() && sdSelected() ? &sd : nullptr; }
+    OmapSdSpi* sdPeer() { return board.tungstenT && sd.sectors && sdPowered() && sdSelected() ? &sd : nullptr; }
 
     void setSdDetect() {
-        if (!board.tungstenT) return;
-        mpuio.setInput(sdDetect, !sd.sectors);
-        mpuio.setInput(sdLock, sd.sectors && sd.writeProtected);
+        if (board.mmc != Omap1510Mmc::none) {
+            mpuio.setInput(mmcDetect, !sd.sectors);
+            gpio.setInput(mmcLock, sd.sectors && sd.writeProtected);
+            setPending(level1, 14, gpio.status & ~gpio.mask);
+        } else if (board.tungstenT) {
+            mpuio.setInput(sdDetect, !sd.sectors);
+            mpuio.setInput(sdLock, sd.sectors && sd.writeProtected);
+        } else return;
         setPending(level2, 5, mpuio.status & ~mpuio.mask);
         updateInterrupts();
     }
 
-    bool infraredSelected() const { return registerValue(modConf) & (1u << 15); }
+    // The other boards route UART3's pins to the transceiver and drive GPIO 2 and 7 low to run it.
+    bool infraredSelected() const {
+        return board.tungstenT ? registerValue(modConf) & (1u << 15) : ((registerValue(uart3Mux) >> 9) & 7) == 2;
+    }
     bool infraredPowered() const {
-        return infraredSelected() && !(gpio.direction & 6) && !(gpio.output & 6);
+        const unsigned off = board.tungstenT ? 6 : 0x84;
+        return infraredSelected() && !(gpio.direction & off) && !(gpio.output & off);
     }
 
     bool highUartClock(bool cradle) const { return registerValue(modConf) & (1u << (cradle ? 31 : 29)); }
@@ -864,6 +881,47 @@ struct Omap1510::Impl {
             extras.nextSound = now + uint64_t(soundBurst) * board.cpuHz / soundRate;
     }
 
+    // The card's supply and the controller's interrupt and next block, after anything that can change them.
+    void updateMmc(uint64_t now) {
+        if (board.mmc == Omap1510Mmc::none) return;
+        auto& mmc = extras.mmc;
+        const uint16_t pin = 1u << sdPower;
+        mmc.power(!(gpio.direction & pin) && bool(gpio.output & pin) == (board.mmc == Omap1510Mmc::onHigh));
+        setPending(level2, mmcIrq, mmc.irqPending());
+        const bool running = std::any_of(dma.begin(), dma.end(), [&](const auto& ch) { return mmcDma(ch); });
+        if (!running) extras.nextMmc = UINT64_MAX;
+        else if (extras.nextMmc == UINT64_MAX)
+            extras.nextMmc = now + std::max<uint64_t>(1, mmc.transferClocks(mmc.blockWords(), board.cpuHz, mmcClock));
+    }
+
+    bool mmcDma(const DmaChannel& ch) const {
+        return ch.enabled() && (ch.request() == mmcTransmit || ch.request() == mmcReceive) &&
+               extras.mmc.dmaReady(ch.request() == mmcTransmit);
+    }
+
+    // One card block.
+    void tickMmc() {
+        extras.nextMmc = UINT64_MAX;
+        for (unsigned n = 0; n < dma.size(); ++n) {
+            auto& ch = dma[n];
+            if (!mmcDma(ch)) continue;
+            const bool transmit = ch.request() == mmcTransmit;
+            for (unsigned words = extras.mmc.blockWords(); words && ch.enabled(); --words) {
+                auto* at = linkElement(ch, transmit ? ch.source : ch.destination);
+                uint32_t word = at && transmit ? at[0] | at[1] << 8 : 0;
+                if (!at || !extras.mmc.data(transmit, word)) break;
+                if (!transmit) {
+                    at[0] = word;
+                    at[1] = word >> 8;
+                }
+                nextLinkElement(ch, transmit);
+            }
+            updateDmaIrq(n);
+            break;
+        }
+        updateMmc(cycle);
+    }
+
     void startDma(DmaChannel& ch) {
         ch.source = ch.regs[4] | (uint32_t(ch.regs[5]) << 16);
         ch.destination = ch.regs[6] | (uint32_t(ch.regs[7]) << 16);
@@ -918,19 +976,56 @@ struct Omap1510::Impl {
         }
     }
 
-    // Only the I2C codec is heard so far.
     void playSound(uint32_t address, unsigned bytes) {
-        if (!dsp.queue || board.tsc2102 || !inMemory(address, bytes)) return;
+        if (!dsp.queue || !inMemory(address, bytes)) return;
         const auto* data = address >= sdramBase ? sdram.data.buffer + (address - sdramBase)
                                                 : sram.data.buffer + (address - sramBase);
-        const std::array<float, 2> gain{i2c.codecGain(false), i2c.codecGain(true)};
+        const std::array<float, 2> gain{board.tsc2102 ? extras.tsc2102.codecGain(false) : i2c.codecGain(false),
+                                        board.tsc2102 ? extras.tsc2102.codecGain(true) : i2c.codecGain(true)};
+        // The port to the DSP's bus swaps bytes with only the first of its two bits on, so the buffer is big-endian.
+        const unsigned high = (registerValue(mpuiControl) & 0x60000) == 0x20000 ? 0 : 1;
         audioQueueMark(dsp.queue, uint64_t(__uint128_t(cycle) * 1000000000 / board.cpuHz));
         for (unsigned i = 0; i + 4 <= bytes; i += 4) {
             const auto sample = [&](unsigned side) {
                 const auto* at = data + i + 2 * side;
-                return uint32_t(uint16_t(int(int16_t(at[0] | at[1] << 8) * std::min(gain[side], 1.0f))));
+                return int(int16_t(at[high] << 8 | at[1 - high]) * std::min(gain[side], 1.0f));
             };
-            audioQueuePush(dsp.queue, sample(0) | sample(1) << 16);
+            int left = sample(0), right = sample(1);
+            // The Tungsten E's DAL puts mono on the right side, for its one speaker.
+            if (board.tsc2102) left = right = std::clamp(left + right, -32768, 32767);
+            audioQueuePush(dsp.queue, uint32_t(uint16_t(left)) | uint32_t(uint16_t(right)) << 16);
+        }
+    }
+
+    // The Zire 21's buzzer hangs off the SoC's tone generator (PWT). The DAL's table gives the notes: the two low
+    // bits are octaves down and the next four are semitones down from 4868 Hz.
+    uint32_t buzzer(unsigned index) const { return extras.registers[1 + index].value; }
+
+    void updateBuzzer(uint64_t now) {
+        const bool on = board.buzzer && (buzzer(2) & 1) && (buzzer(1) & 1);
+        if (!on) {
+            extras.nextBuzz = UINT64_MAX;
+            return;
+        }
+        if (extras.nextBuzz == UINT64_MAX) {
+            extras.buzzFrom = now;
+            extras.buzzFrames = extras.buzzPhase = 0;
+        }
+        extras.nextBuzz = now + uint64_t(soundBurst) * board.cpuHz / soundRate;
+    }
+
+    // The tone up to now, before a register changes it.
+    void playBuzzer(uint64_t now) {
+        if (extras.nextBuzz == UINT64_MAX) return;
+        const uint32_t note = buzzer(0), level = (buzzer(1) >> 1) & 63;
+        const double hz = 4868.0 / (1u << (note & 3)) * std::pow(2.0, -double((note >> 2) & 15) / 12);
+        const auto step = uint32_t(hz * 4294967296.0 / soundRate);
+        const uint64_t due = uint64_t(__uint128_t(now - extras.buzzFrom) * soundRate / board.cpuHz);
+        if (dsp.queue) audioQueueMark(dsp.queue, uint64_t(__uint128_t(now) * 1000000000 / board.cpuHz));
+        for (; extras.buzzFrames < due; ++extras.buzzFrames) {
+            const int sample = int(level * 12288 / 63) * (extras.buzzPhase >> 31 ? -1 : 1);
+            extras.buzzPhase += step;
+            if (dsp.queue) audioQueuePush(dsp.queue, uint32_t(uint16_t(sample)) * 0x10001u);
         }
     }
 
@@ -1032,7 +1127,7 @@ struct Omap1510::Impl {
         auto& ch = dma[n];
         if (size != 2 || (address & 1) || index > ch.regs.size()) return false;
         if (index == ch.regs.size()) {
-            if (!write) value = uint16_t(ch.request() == 16 || ch.request() == soundRequest ? ch.source : ch.destination);
+            if (!write) value = uint16_t(ch.request() == 16 || ch.request() == soundRequest || ch.request() == mmcTransmit ? ch.source : ch.destination);
             return true;
         }
         if (index == 3) {
@@ -1066,6 +1161,7 @@ struct Omap1510::Impl {
             if (!board.tungstenT && ch.enabled() && !ch.request()) copyMemory(ch, now);
             scheduleDma(now);
             scheduleSound(now);
+            updateMmc(now);
         }
         if (write && index == 2) updateDmaIrq(n);
         return true;
@@ -1116,7 +1212,7 @@ struct Omap1510::Impl {
     uint64_t nextDeadline() const {
         uint64_t next = std::min({lcd.nextFrame, rtc.nextSecond, dsp.deadline(), uart1.deadline(), uart3.deadline(), nextDma});
         if (!hostIoPaused) next = std::min(next, bluetooth.nextPoll);
-        next = std::min({next, extras.nextSound, extras.copyDone});
+        next = std::min({next, extras.nextSound, extras.copyDone, extras.nextMmc, extras.nextBuzz});
         for (const auto& timer : mpuTimers)
             if (timer.deadline) next = std::min(next, timer.deadline);
         if (osTimer.deadline) next = std::min(next, (osTimer.deadline - 1) / 32768 + 1);
@@ -1127,6 +1223,11 @@ struct Omap1510::Impl {
         if (cycle >= nextDma) tickDma();
         if (cycle >= extras.nextSound) tickSound();
         if (cycle >= extras.copyDone) finishCopies();
+        if (cycle >= extras.nextMmc) tickMmc();
+        if (cycle >= extras.nextBuzz) {
+            playBuzzer(cycle);
+            updateBuzzer(cycle);
+        }
         if (!hostIoPaused && cycle >= bluetooth.nextPoll) {
             bluetooth.poll(cycle);
             scheduleBluetooth(cycle);
@@ -1260,8 +1361,11 @@ struct Omap1510::Impl {
         }
         if (address >= mpuioBase && address < mpuioBase + 0x38)
             return accessMpuio(address - mpuioBase, size, write, value, now);
-        if (address >= gpioBase && address < gpioBase + 0x1c)
-            return accessGpio(address - gpioBase, size, write, value);
+        if (address >= gpioBase && address < gpioBase + 0x1c) {
+            const bool ok = accessGpio(address - gpioBase, size, write, value);
+            if (write) updateMmc(now);
+            return ok;
+        }
         if (address >= dmaBase && address < dmaBase + dma.size() * 0x40)
             return accessDma(address, size, write, value, now);
         if (address >= 0xfffcf000 && address <= 0xfffcf02c && size == 2) {
@@ -1389,9 +1493,17 @@ struct Omap1510::Impl {
                 if (write) scheduleSound(now);
                 return ok;
             }
-            if (address >= mmcBase && address < mmcBase + 0x60)
-                return extras.mmc.access(address - mmcBase, size, write, value);
-            if (accessRegisters(extras.registers, address, write, value)) return true;
+            if (address >= mmcBase && address < mmcBase + 0x60) {
+                const bool ok = size != 1 && extras.mmc.access(address - mmcBase, 2, write, value);
+                updateMmc(now);
+                return ok;
+            }
+            const bool buzzer = write && address >= pwtBase && address <= pwtBase + 8;
+            if (buzzer) playBuzzer(now);
+            if (accessRegisters(extras.registers, address, write, value)) {
+                if (buzzer) updateBuzzer(now);
+                return true;
+            }
             if (board.treo600 && address >= oneWireBase && address < oneWireBase + 0x10)
                 return extras.treo.accessOneWire(address - oneWireBase, write, value);
         }
@@ -1400,7 +1512,7 @@ struct Omap1510::Impl {
             updateUsb();
             updateUsbInterrupts();
         }
-        if (write && address == modConf) scheduleCradle(now);
+        if (write && (address == modConf || address == uart3Mux)) scheduleCradle(now);
         if (!write && address == ulpdDpll && (value & 0x10) && (registerValue(ulpdSoftRequest) & 1))
             value |= 1;
         return mapped;
@@ -1790,11 +1902,19 @@ void Omap1510::setSdCard(bool inserted) {
     sd.sectors = inserted ? sdCardSectorCount() : 0;
     sd.id = {};
     if (inserted) std::strncpy(sd.id.data(), sdCardGetId(), sd.id.size() - 1);
+    if (impl->board.mmc != Omap1510Mmc::none) {
+        if (inserted) impl->extras.mmc.mountSd(sd.sectors);
+        else impl->extras.mmc.unmount();
+        impl->updateMmc(impl->cycle);
+    }
     impl->setSdDetect();
 }
 
+void Omap1510::remountSd() { impl->extras.mmc.remount(); }
+
 void Omap1510::setSdWriteProtect(bool on) {
     impl->sd.writeProtected = on;
+    impl->extras.mmc.setWriteProtect(on);
     impl->setSdDetect();
 }
 

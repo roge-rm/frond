@@ -178,6 +178,8 @@ SocTungstenT::SocTungstenT(const uint8_t* nor, DeviceType5 device)
 std::unique_ptr<Omap1510> SocTungstenT::NewMachine() { return std::make_unique<Omap1510>(firmware.data(), board); }
 
 SocTungstenT::~SocTungstenT() {
+    if (capture) std::fclose(capture);
+    if (captureQueue) audioQueueDestroy(captureQueue);
     if (syscallDispatch) destroySyscallDispatch(syscallDispatch);
     destroyPatchDispatch(patchDispatch);
     std::free(mem);
@@ -300,7 +302,39 @@ uint64_t SocTungstenT::ServiceUsb(uint64_t cycle) {
 
 void SocTungstenT::OnSetAudioQueue(AudioQueue* queue) {
     if (queue) audioQueueClear(queue);
-    machine->setAudioQueue(PcmOutputEnabled() && !pcmSuspended && !outputFenced ? queue : nullptr);
+    if (capture) queue = captureQueue;
+    else if (!PcmOutputEnabled() || pcmSuspended || outputFenced) queue = nullptr;
+    machine->setAudioQueue(queue);
+}
+
+bool SocTungstenT::SetPcmCapture(const std::string& path) {
+    DrainCapture();
+    if (capture) std::fclose(capture);
+    capture = path.empty() ? nullptr : std::fopen(path.c_str(), "wb");
+    captureFrames = captureLoud = capturePeak = 0;
+    if (capture && !captureQueue) captureQueue = audioQueueCreate(1 << 16);
+    OnSetAudioQueue(audioQueue);
+    return path.empty() || capture;
+}
+
+std::string SocTungstenT::PcmCaptureSummary() const {
+    return std::to_string(captureFrames) + " frames, " + std::to_string(captureLoud) + " not silent, peak " +
+           std::to_string(capturePeak);
+}
+
+void SocTungstenT::DrainCapture() {
+    if (!capture) return;
+    std::array<uint32_t, 1024> frames;
+    while (const size_t count = audioQueuePopChunk(captureQueue, frames.data(), frames.size())) {
+        std::fwrite(frames.data(), sizeof(uint32_t), count, capture);
+        captureFrames += count;
+        for (size_t i = 0; i < count; ++i) {
+            const int l = int16_t(frames[i]), r = int16_t(frames[i] >> 16);
+            const unsigned peak = unsigned(std::max(std::abs(l), std::abs(r)));
+            captureLoud += peak != 0;
+            capturePeak = std::max(capturePeak, peak);
+        }
+    }
 }
 
 bool SocTungstenT::EnableFast() { return fast = machine->enableFast(); }
@@ -393,6 +427,7 @@ uint64_t SocTungstenT::Run(uint64_t maxCycles, uint64_t cyclesPerSecond) {
         const uint64_t end = std::min({before + wanted, nextInput, ServiceUsb(now)});
         machine->runUntil(end);
         runInstructions += machine->cycles() - now;
+        DrainCapture();
     } while (!Halted() && machine->cycles() - before < wanted && !HostInputPending() &&
              std::chrono::steady_clock::now() - started < std::chrono::milliseconds(12));
 
@@ -439,7 +474,10 @@ void SocTungstenT::OnSdInsert() {
     machine->setSdCard(true);
 }
 
-void SocTungstenT::OnSdRemount() { machine->setSdWriteProtect(sdProtected); }
+void SocTungstenT::OnSdRemount() {
+    machine->remountSd();
+    machine->setSdWriteProtect(sdProtected);
+}
 
 void SocTungstenT::OnSdEject() {
     cardId[0] = '\0';

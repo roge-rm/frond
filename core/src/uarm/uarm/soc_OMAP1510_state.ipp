@@ -15,7 +15,8 @@ void saveLoadExtras(Helper& h, Extras& extras) {
     extras.mmc.state(h);
     extras.treo.state(h);
     for (auto& reg : extras.registers) h.Do32(reg.value);
-    h.Do64(extras.nextSound).Do64(extras.copyDone).DoBool(extras.halted);
+    h.Do64(extras.nextSound).Do64(extras.copyDone).DoBool(extras.halted).Do64(extras.nextMmc);
+    h.Do64(extras.nextBuzz).Do64(extras.buzzFrom).Do64(extras.buzzFrames).Do32(extras.buzzPhase);
 }
 }
 
@@ -138,6 +139,7 @@ void Omap1510::SaveTo(State& state) {
     impl->extras.treo.keys = impl->keypad.pressed;
     SaveChunkHelper extrasHelper(*extras);
     saveLoadExtras(extrasHelper, impl->extras);
+    if (auto* card = impl->extras.mmc.sdCard()) vsdSave(card, state);
 }
 
 void Omap1510::Save(Savestate<ChunkType>& state) { SaveTo(state); }
@@ -187,10 +189,16 @@ void Omap1510::Load(SavestateLoader<ChunkType>& state) {
         auto* extras = state.GetChunkOrFail(ChunkType::palmOmap15xxExtras, extrasStateVersion, "OMAP311 board", version);
         if (!extras) return;
         LoadChunkHelper extrasHelper(*extras);
+        if (impl->board.mmc != Omap1510Mmc::none && impl->sd.sectors) {
+            impl->extras.mmc.mountSd(impl->sd.sectors);
+            vsdLoad(impl->extras.mmc.sdCard(), state);
+        }
         saveLoadExtras(extrasHelper, impl->extras);
         impl->keypad.pressed = impl->board.treo600 ? impl->extras.treo.keys : impl->keypad.pressed;
-        if (!extras->IsAtEnd() || !impl->extras.treo.valid() || !impl->extras.uart2.valid() || impl->bootWindow ||
-            impl->extras.nextSound <= impl->cycle || impl->extras.copyDone <= impl->cycle) {
+        if (!extras->IsAtEnd() || !impl->extras.treo.valid() || !impl->extras.mmc.valid() || !impl->extras.uart2.valid() || impl->bootWindow ||
+            impl->extras.nextSound <= impl->cycle || impl->extras.copyDone <= impl->cycle ||
+            impl->extras.nextMmc <= impl->cycle || impl->extras.nextBuzz <= impl->cycle ||
+            (impl->extras.nextBuzz != UINT64_MAX && impl->extras.buzzFrom > impl->cycle)) {
             state.NotifyError();
             return;
         }

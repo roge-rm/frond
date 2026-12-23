@@ -29,6 +29,9 @@ struct Omap1510DelayLoop {
 // A case slider on MPUIO3, by the level it reads when open.
 enum class Omap1510Slider : uint8_t { none, openLow, openHigh };
 
+// A card slot on the MMC controller, by the level on GPIO9 that turns its supply on.
+enum class Omap1510Mmc : uint8_t { none, onHigh, onLow };
+
 // What differs between the Palms built round this SoC.
 struct Omap1510Board {
     uint32_t cpuHz, dramSize;
@@ -52,18 +55,22 @@ struct Omap1510Board {
     bool yPlateDown = false;
     // The Treo 600's AC'97 codec with touch on McBSP2, output latch and 6x8 keypad.
     bool treo600 = false;
+    Omap1510Mmc mmc = Omap1510Mmc::none;
+    // A buzzer on the tone generator and no codec.
+    bool buzzer = false;
 };
 
 inline constexpr Omap1510Board tungstenTBoard{144000000, 16u << 20, 0x1b47002f, 0x0060, 0x1000, true, true, false, 0x40000000, {1, 5, 0x265d0c70}, Omap1510Slider::openLow};
 inline constexpr Omap1510Board tungstenT2Board{144000000, 32u << 20, 0x1b47002f, 0x0060, 0x1000, true, true, false, 0x40000000, {1, 5, 0x265d0c70}, Omap1510Slider::openLow};
 // OMAP311. Pen up on GPIO6, no AC power on MPUIO2 and no card on MPUIO4.
-inline constexpr Omap1510Board tungstenEBoard{126000000, 32u << 20, 0x3b57402f, 0x0040, 0x0014, false, false, true, 0x30000000, {0, 6, 0x3a6df0e8}};
+inline constexpr Omap1510Board tungstenEBoard{126000000, 32u << 20, 0x3b57402f, 0x0040, 0x0014, false, false, true, 0x30000000, {0, 6, 0x3a6df0e8},
+                                              Omap1510Slider::none, 320, false, false, Omap1510Mmc::onHigh};
 // OMAP311. Pen up on GPIO6, no AC power on MPUIO2.
 inline constexpr Omap1510Board zire21Board{126000000, 8u << 20, 0x3b57402f, 0x0040, 0x0004, false, false, false, 0x30000000, {0, 6, 0x3a6df0e8},
-                                           Omap1510Slider::none, 160};
+                                           Omap1510Slider::none, 160, false, false, Omap1510Mmc::none, true};
 // OMAP310. Pen up on GPIO6, slider closed on MPUIO3, no AC power on MPUIO2 and no card on MPUIO4.
 inline constexpr Omap1510Board zire71Board{144000000, 16u << 20, 0x1b47002f, 0x0040, 0x0014, false, false, false, 0x30000000, {0, 6, 0x3a6df0e8},
-                                           Omap1510Slider::openHigh, 320, true};
+                                           Omap1510Slider::openHigh, 320, true, false, Omap1510Mmc::onLow};
 // OMAP1510. Runs its own boot card from 0. The charger, cable, headset and radio inputs rest high.
 inline constexpr Omap1510Board treo600Board{144000000, 32u << 20, 0x1b47002f, 0xffff, 0xffff, false, false, false, 0x40000000, {},
                                             Omap1510Slider::none, 160, false, true};
@@ -110,6 +117,8 @@ class Omap1510 {
     void setWarmReset();
     void setSdCard(bool inserted);
     void setSdWriteProtect(bool on);
+    // The host card a loaded session had is back.
+    void remountSd();
     bool sdInserted() const;
     const char* sdIdentity() const;
     uint64_t cycles() const;
