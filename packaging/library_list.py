@@ -117,13 +117,12 @@ def windows(package, msys, prefix="ucrt64"):
     candidates = collections.defaultdict(list)
     local = os.path.join(msys, "var/lib/pacman/local")
     for folder in sorted(os.listdir(local)):
-        try:
-            with open(os.path.join(local, folder, "desc"), encoding="utf-8") as f:
-                desc = dict(re.findall(r"^%(\w+)%\n(.+)$", f.read(), re.M))
-            with open(os.path.join(local, folder, "files"), encoding="utf-8") as f:
-                files = f.read().splitlines()
-        except NotADirectoryError:
+        if not os.path.isdir(os.path.join(local, folder)):  # ALPM_DB_VERSION
             continue
+        with open(os.path.join(local, folder, "desc"), encoding="utf-8") as f:
+            desc = dict(re.findall(r"^%(\w+)%\n(.+)$", f.read(), re.M))
+        with open(os.path.join(local, folder, "files"), encoding="utf-8") as f:
+            files = f.read().splitlines()
 
         def make(relative, mine, desc=desc):
             return Library(relative, mine, "msys2", desc["NAME"], desc["VERSION"], desc.get("BASE", desc["NAME"]), desc["VERSION"], "-")
