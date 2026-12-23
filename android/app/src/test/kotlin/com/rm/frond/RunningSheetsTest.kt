@@ -218,7 +218,7 @@ class RunningSheetsTest {
         val pending = mapOf(
             Device.WIRED_REMOTE to setOf(
                 "sony-clie-s360", "sony-clie-nr70", "sony-clie-nr70v", "sony-clie-t650c", "sony-clie-t675c", "sony-clie-sj33",
-                "sony-clie-n700c", "sony-clie-n710c", "sony-clie-n770c", "sony-clie-nx60", "sony-clie-nx70v", "sony-clie-nx73v", "sony-clie-nx80v"
+                "sony-clie-n700c", "sony-clie-n710c", "sony-clie-n770c", "sony-clie-nx60", "sony-clie-nx70v", "sony-clie-nx73v", "sony-clie-nx80v", "sony-clie-nz90"
             ),
             Device.INFRARED_REMOTE to setOf(
                 "sony-clie-t600c", "sony-clie-t615c", "sony-clie-t625c",
