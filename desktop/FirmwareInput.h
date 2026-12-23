@@ -72,6 +72,7 @@ inline constexpr Device tungstenTDevice = static_cast<Device>(deviceTypeTungsten
 inline constexpr Device tungstenT2Device = static_cast<Device>(deviceTypeTungstenT2);
 inline bool isTungstenSlider(Device device) { return deviceTypeIsTungstenSlider5(int(device)); }
 inline constexpr Device treoDevice = static_cast<Device>(deviceTypeTreo650);
+inline constexpr Device tungstenT5Device = static_cast<Device>(deviceTypePalmTungstenT5);
 inline bool isTreo(Device device) { return device == treoDevice; }
 inline treo650Firmware::Variant treoIpl(const QByteArray& bytes) {
     return treo650Firmware::identifyIpl(reinterpret_cast<const uint8_t*>(bytes.constData()), bytes.size());
@@ -396,7 +397,7 @@ inline bool usbNetwork(Device device) {
 // These cores start on Fast and need an explicit Exact override.
 inline bool coreDefaultsFast(Device device) {
     return isRita(device) || isZaurus(device) || device == Device::zire31 || nandBootDevice(device) || deviceTypeIsPsionEpoc5(int(device)) ||
-           deviceTypeIsPsion5mxFamily5(int(device)) || int(device) == deviceTypeTreo650 || isMde(device) || isH4350(device) || isIpaq210(device) || device == aximX51vDevice || isTungstenSlider(device) || isClieHhe(device) || isNokiaN8x0(device);
+           deviceTypeIsPsion5mxFamily5(int(device)) || isTreo(device) || device == tungstenT5Device || isMde(device) || isH4350(device) || isIpaq210(device) || device == aximX51vDevice || isTungstenSlider(device) || isClieHhe(device) || isNokiaN8x0(device);
 }
 // A 68k device has no JIT to pick and the HP 360LX and Jornadas always run Exact.
 inline bool engineChoice(Device device) {
