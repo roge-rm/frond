@@ -203,6 +203,10 @@ P900Phone::Message P900Phone::request(const Request& request, bool hasCard, bool
     if (request.service == 0x30 && request.signal == 0x0a80) return {0x0a22, {0}};
     // What the phone is telling its owner about, for its own lights and the outer keys.
     if (request.service == 0x74 && request.signal == 0xc50a) return {noReply, {}};
+    if (request.service == 0x74 && request.signal == 0xd6d8 && request.size == 1) return {noReply, {}};
+    // Bluetooth goes on or off. The phone asks five times without the answer.
+    if (request.service == 0x0b && (request.signal == 0x3201 || request.signal == 0x3202) && !request.size)
+        return {uint16_t(request.signal + 13), {}};
     // Packet service attach mode: 0 when needed, 1 whenever possible.
     if (request.service == 0x61 && request.signal == 0x4271) {
         attachMode = request[0] == 1;
