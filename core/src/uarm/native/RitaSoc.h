@@ -16,6 +16,7 @@
 #include "mmiodev_MemoryStickController.h"
 #include "MemoryStickCard.h"
 #include "net/SlirpIp.h"
+#include "radio/MmsService.h"
 
 class RitaSoc final : public SoC, private HostInfraredPort, private MemoryStickSlot {
    public:
@@ -121,9 +122,28 @@ class RitaSoc final : public SoC, private HostInfraredPort, private MemoryStickS
     }
     std::string BluetoothState() override { return machine->hardware().bluetoothAttached() ? "on" : "off"; }
 
-    bool SetMessaging(std::shared_ptr<frondRadio::MessagingRouter> router, std::string number,
-                      frondRadio::MessagingCapabilities capabilities) {
+    // The radio is switched with Flight mode on the phone itself.
+    std::string PhoneState() const {
+        const auto& phone = machine->hardware().phoneBaseband();
+        return std::string(phone.radioOn() ? "on " : "off ") + (machine->offlineSimPresent() ? "in " : "out ") +
+               std::to_string(phone.signalStrength());
+    }
+    // The card can only go in or out while the radio is off.
+    bool SetPhoneSim(bool in) {
+        if (machine->hardware().phoneBaseband().radioOn()) return false;
+        machine->setOfflineSim(in);
+        return true;
+    }
+    bool SetPhoneSignal(unsigned signal) {
+        if (signal > P900Phone::maxSignal) return false;
+        machine->hardware().phoneBaseband().setSignal(signal, machine->elapsed());
+        return true;
+    }
+
+    bool SetMessaging(std::shared_ptr<frondRadio::MessagingRouter> router, std::shared_ptr<frondRadio::MmsService> mms,
+                      std::string number, frondRadio::MessagingCapabilities capabilities) {
         messaging = std::move(router);
+        messagingMms = std::move(mms);
         messagingNumber = std::move(number);
         messagingCapabilities = capabilities;
         return ConnectPhoneLine();
@@ -278,6 +298,7 @@ class RitaSoc final : public SoC, private HostInfraredPort, private MemoryStickS
             line.SetLink(frondRadio::CellularLink::Local(ports));
             if (!line.Linked()) std::fprintf(stderr, "The phone could not open its local link\n");
         }
+        if (machine && messagingMms) machine->hardware().phoneBaseband().dataPort().setMms(messagingMms, messagingNumber);
         return machine && messaging &&
                machine->hardware().phoneBaseband().phoneLine().SetMessaging(messaging, messagingNumber, messagingCapabilities);
     }
@@ -379,6 +400,7 @@ class RitaSoc final : public SoC, private HostInfraredPort, private MemoryStickS
     std::vector<uint8_t> firmware, saved;
     std::unique_ptr<frondNet::SlirpIp> pcLink;
     std::shared_ptr<frondRadio::MessagingRouter> messaging;
+    std::shared_ptr<frondRadio::MmsService> messagingMms;
     std::string messagingNumber;
     frondRadio::MessagingCapabilities messagingCapabilities;
     std::array<bool, 26> pcUploadsChecked{};

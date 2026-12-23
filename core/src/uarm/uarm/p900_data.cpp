@@ -19,6 +19,14 @@ uint64_t nanoseconds(uint64_t clocks) { return clocks / 156 * 1000; }
 
 P900Data::P900Data() : call([] { return std::make_unique<frondNet::SlirpIp>(); }) {}
 
+void P900Data::setMms(std::shared_ptr<frondRadio::MmsService> service, std::string number) {
+    setNetwork([service = std::move(service), number = std::move(number)] {
+        auto network = std::make_unique<frondNet::SlirpIp>();
+        network->SetMmsService(service, number);
+        return network;
+    });
+}
+
 void P900Data::reset() {
     call.Close();
     frame.clear();

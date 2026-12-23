@@ -3999,9 +3999,10 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
 
         if (rita && options.messagingFolder && options.messagingMachine) {
             auto store = frondRadio::MessagingStore::Open(*options.messagingFolder);
-            constexpr frondRadio::MessagingCapabilities capabilities{true, false};
+            constexpr frondRadio::MessagingCapabilities capabilities{true, true};
             const auto number = store ? store->Register(*options.messagingMachine, capabilities) : std::string{};
-            if (number.empty() || !store->Acquire(number) || !ritaSoc->SetMessaging(store, number, capabilities))
+            if (number.empty() || !store->Acquire(number) ||
+                !ritaSoc->SetMessaging(store, std::make_shared<frondRadio::MmsService>(store), number, capabilities))
                 cerr << "Messaging Centre is unavailable for this session" << endl;
         }
 

@@ -2,15 +2,21 @@
 #define FROND_P900_DATA_H
 
 #include <cstdint>
+#include <memory>
+#include <string>
 #include <vector>
 
 #include "radio/PacketCall.h"
+
+namespace frondRadio { class MmsService; }
 
 // The P-series data port: the ESP frames of eesp.ldd with the channels of ecmux.csy in them. A channel carries PPP.
 class P900Data {
    public:
     P900Data();
     void setNetwork(frondRadio::PacketCall::MakeNetwork make) { call.SetNetwork(std::move(make)); }
+    // The multimedia message centre at 10.0.2.5, for the phone with that number.
+    void setMms(std::shared_ptr<frondRadio::MmsService> service, std::string number);
     void receive(uint8_t value, uint64_t clocks);
     // The bytes for the phone, no more than fit.
     std::vector<uint8_t> advance(uint64_t clocks, size_t space);

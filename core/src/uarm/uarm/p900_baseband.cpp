@@ -77,10 +77,6 @@ P900Baseband::Reply P900Baseband::request(uint8_t value, uint64_t clocks, Protoc
         // The SIM operator parameters contain two empty names.
         return {{guest, 49, 0, service, 0xb8, 0x16, 0x5e, 1}, 54};
     }
-    if (offlineSim && service == 0x69 && signal == 0x12fa && payloadBytes == 8 && argument == 0) {
-        // The offline card supplies no phonebook state beyond the three zero entries.
-        return {{guest, 8, 0, service, 0x81, 0x12, 0, 1}, 13};
-    }
     if (protocol == Protocol::p910R5b01 && service == 0x3a) {
         if (signal == 0x4fb4 && payloadBytes == 10) {
             Reply reply{{guest, 10, 0, service, 0x18, 0x50, 6, 0}, 15};
@@ -107,6 +103,7 @@ P900Baseband::Reply P900Baseband::request(uint8_t value, uint64_t clocks, Protoc
             if (phone.cardReady()) {
                 cancel(0xc38a);
                 indicate(0xc38a, {}, clocks);
+                indicate(0xc3de, phone.phoneBookState(), clocks);
             }
         }
         if (message.signal == P900Phone::noReply) return {};
@@ -178,6 +175,12 @@ void P900Baseband::announceNetwork(bool registered, uint64_t clocks) {
     // The network takes a moment to find.
     for (const auto& message : messages)
         indicate(message.signal, message.data, clocks, registered ? registrationClocks : indicationClocks);
+}
+
+void P900Baseband::setSignal(unsigned value, uint64_t clocks) {
+    if (!phone.setSignal(value) || !phoneOn || !offlineSim || !phone.cardReady() || pending(0xc442)) return;
+    cancel(0xc38f);
+    indicate(0xc38f, {phone.signalBars(), 0}, clocks);
 }
 
 bool P900Baseband::pending(uint16_t signal) const {

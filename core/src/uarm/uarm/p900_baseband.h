@@ -30,6 +30,9 @@ class P900Baseband {
     void keepPhone(const P900Baseband& old, bool master) { phone.keepFrom(old.phone, master); }
     void setTrace(bool on) { trace = on; }
     void setOfflineSim(bool present) { offlineSim = present; }
+    bool radioOn() const { return phoneOn; }
+    unsigned signalStrength() const { return phone.signalStrength(); }
+    void setSignal(unsigned value, uint64_t clocks);
     bool offlineSimPresent() const { return offlineSim; }
     void setBattery(const BatteryPower& setting) { battery = setting; }
     const BatteryPower& batterySetting() const { return battery; }
@@ -50,10 +53,10 @@ class P900Baseband {
             if (!a.ok()) return;
         }
         // Sessions from before the locks end here.
-        if constexpr (A::loading) if (a.complete()) return;
+        if constexpr (A::loading) if (a.complete()) return tellPhoneBook(clocks);
         phone.archiveLocks(a);
         // Sessions from before the data port end here.
-        if constexpr (A::loading) if (a.complete()) return;
+        if constexpr (A::loading) if (a.complete()) return tellPhoneBook(clocks);
         phone.archiveContext(a);
         data.archive(a, clocks);
         // A saved session doesn't keep the connection.
@@ -61,9 +64,15 @@ class P900Baseband {
             phone.endContext();
             tellCalls(clocks);
         }
+        // Sessions from before the signal level end here.
+        if constexpr (A::loading) if (a.complete()) return tellPhoneBook(clocks);
+        phone.archiveSettings(a);
     }
     // Sessions from before the phone services register again when their phone was on.
-    void restorePhone(uint64_t clocks) { if (phoneOn && offlineSim && phone.cardReady()) announceNetwork(true, clocks); }
+    void restorePhone(uint64_t clocks) {
+        if (phoneOn && offlineSim && phone.cardReady()) announceNetwork(true, clocks);
+        tellPhoneBook(clocks);
+    }
     template <typename A> void archive(A& a, uint64_t clocks) {
         // The upper byte was zero in earlier states and now holds the first argument.
         uint32_t frameProgress = frameBytes | (uint32_t(firstArgument) << 24);
@@ -92,6 +101,10 @@ class P900Baseband {
     void tellCalls(uint64_t clocks);
     bool pending(uint16_t signal) const;
     void cancel(uint16_t signal);
+    // The phone in an older session still waits for the card's phone book.
+    void tellPhoneBook(uint64_t clocks) {
+        if (offlineSim && phone.cardReady()) indicate(0xc3de, phone.phoneBookState(), clocks);
+    }
     void announceNetwork(bool registered, uint64_t clocks);
     void reportUnsupported(uint8_t service, uint16_t signal, uint8_t item);
     Reply receiveFrameByte(uint8_t value, uint64_t clocks, Protocol protocol);

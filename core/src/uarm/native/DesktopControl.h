@@ -2171,19 +2171,26 @@ class DesktopControl {
         }
         if (command == "phone-state" || command == "phone-power" ||
             command == "phone-sim" || command == "phone-signal") {
+            const auto answer = [&](auto& soc) -> Reply {
+                bool ok = true;
+                if (command == "phone-power") {
+                    if constexpr (std::is_same_v<std::decay_t<decltype(soc)>, SocPXA>)
+                        ok = (path == "on" || path == "off") && soc.SetPhonePower(path == "on");
+                    else ok = false;
+                }
+                if (command == "phone-sim") ok = (path == "in" || path == "out") && soc.SetPhoneSim(path == "in");
+                if (command == "phone-signal") {
+                    unsigned signal = 32;
+                    const auto parsed = std::from_chars(path.data(), path.data() + path.size(), signal);
+                    ok = parsed.ec == std::errc{} && parsed.ptr == path.data() + path.size() && soc.SetPhoneSignal(signal);
+                }
+                if (!ok) return {false, "phone", "Phone setting unavailable."};
+                return {true, "phone", soc.PhoneState()};
+            };
+            if (auto* rita = dynamic_cast<RitaSoc*>(ctx.soc)) return answer(*rita);
             if (ctx.soc->GetDeviceType() != deviceTypeTreo650)
                 return {false, "unavailable", "Phone controls are unavailable."};
-            auto* soc = static_cast<SocPXA*>(ctx.soc);
-            bool ok = true;
-            if (command == "phone-power") ok = (path == "on" || path == "off") && soc->SetPhonePower(path == "on");
-            if (command == "phone-sim") ok = (path == "in" || path == "out") && soc->SetPhoneSim(path == "in");
-            if (command == "phone-signal") {
-                unsigned signal = 32;
-                const auto parsed = std::from_chars(path.data(), path.data() + path.size(), signal);
-                ok = parsed.ec == std::errc{} && parsed.ptr == path.data() + path.size() && soc->SetPhoneSignal(signal);
-            }
-            if (!ok) return {false, "phone", "Phone setting unavailable."};
-            return {true, "phone", soc->PhoneState()};
+            return answer(*static_cast<SocPXA*>(ctx.soc));
         }
         if (command == "hold-state")
             return {true, "hold", !ctx.soc->HoldSwitchSupported() ? "unavailable" :

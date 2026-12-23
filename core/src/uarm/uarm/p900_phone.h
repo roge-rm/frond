@@ -8,6 +8,7 @@
 
 #include "radio/PhoneLine.h"
 #include "radio/SimLock.h"
+#include "radio/SimPhoneBook.h"
 
 // The Ereq phone services of the Sony Ericsson P800, P900 and P910.
 class P900Phone {
@@ -73,6 +74,19 @@ class P900Phone {
         a.Require(phoneLock <= 3, "P-series phone lock");
     }
     template <typename A> void archiveContext(A& a) { a.DoBool(contextOpen); }
+    template <typename A> void archiveSettings(A& a) {
+        a.Do8(signal).Require(signal <= maxSignal, "P-series phone signal");
+        for (auto& byte : channels) a.Do8(byte);
+        a.Require(channels[0] <= maxChannels, "P-series phone channels");
+        a.Require(phoneBook.Archive(a), "P-series card phone book");
+    }
+    // The signal as a GSM modem gives it, 0 to 31. True when the bars change.
+    bool setSignal(unsigned value);
+    unsigned signalStrength() const { return signal; }
+    uint8_t signalBars() const { return uint8_t((signal + 5) / 6 > 5 ? 5 : (signal + 5) / 6); }
+    static constexpr unsigned maxSignal = 31, maxChannels = 20;
+    // The states of the phone's, the card's and another phone book, 4 for ready.
+    std::vector<uint8_t> phoneBookState() const { return {0, uint8_t(cardReady() ? 4 : 0), 0}; }
     // What the network tells the phone when its radio goes on or off.
     std::vector<Message> networkStatus(bool registered) const;
 
@@ -84,12 +98,17 @@ class P900Phone {
     void tellContext(uint8_t status, uint32_t delay = 0);
     static constexpr uint8_t contextId = 1;
     bool contextOpen = false;
+    uint8_t signal = maxSignal;
+    // The network news channels to listen to, a count and two bytes each.
+    std::array<uint8_t, 1 + 2 * maxChannels> channels{};
     std::array<uint32_t, 2> dataCount{};  // Bytes sent and received.
     static constexpr uint32_t laterClocks = 78'000'000;
     Message storeRequest(const Request& request);
     Message cardLockRequest(const Request& request);
     Message phoneLockRequest(const Request& request);
+    Message phoneBookRequest(const Request& request, bool hasCard);
     frondRadio::SimLock card;
+    frondRadio::SimPhoneBook phoneBook;
     // The phone's own lock: 0 off, 1 at power on, 2 when the card changes.
     static constexpr uint8_t lockAtPowerOn = 1;
     static constexpr unsigned codeBytes = 9;  // Digits as text, ended by 0.

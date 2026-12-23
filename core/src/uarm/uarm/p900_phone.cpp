@@ -44,6 +44,7 @@ P900Phone::Message P900Phone::request(const Request& request, bool hasCard, bool
     if (hasCard && request.service == 0x49 && (request.signal == 0x0532 ||
                                                (request.signal == 0x0533 && request[0] == 0x18)))
         return cardLockRequest(request);
+    if (request.service == 0x69 && request.signal != 0x1301) return phoneBookRequest(request, hasCard);
     if (request.service == 0x68) return messageRequest(request, hasCard, registered);
     if ((request.service == 0x60 || request.service == 0x62) && request.signal >= 0x4141 && request.signal <= 0x414c)
         return callRequest(request, registered);
@@ -104,6 +105,9 @@ P900Phone::Message P900Phone::request(const Request& request, bool hasCard, bool
     // coding, 9a is 17 bytes after a flag.
     if (hasCard && request.service == 0x49 && request.signal == 0x0533 && (request[0] == 0xb1 || request[0] == 0xb2))
         return cardFile(request[0] == 0xb1 ? 0x16de : 0x16df, request[0], Bytes(0x7f - 4));
+    // How many emergency numbers the card adds. It has none.
+    if (hasCard && request.service == 0x49 && request.signal == 0x0533 && request[0] == 0x4d)
+        return cardFile(0x16ac, 0x4d, {0});
     // The price of a call. The card has none.
     if (hasCard && request.service == 0x49 && request.signal == 0x0533 && request[0] == 0x3b)
         return {0x1697, {0x3b, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}};
@@ -131,11 +135,19 @@ P900Phone::Message P900Phone::request(const Request& request, bool hasCard, bool
         out[0] = request[0];
         return {0x16ab, out};
     }
-    // The channels kept in the phone, a count and 20 entries.
+    // The channels kept in the phone, a count and 20 entries of 28 bytes that start with the channel.
     if (request.service == 0x3a && request.signal == 0x01f5 && request[0] == 0x0c) {
         Bytes out(0x232);
         out[0] = 0x0c;
+        out[1] = channels[0];
+        for (unsigned i = 0; i < 2 * maxChannels; i++) out[2 + i / 2 * 28 + i % 2] = channels[1 + i];
         return {0x1647, out};
+    }
+    if (request.service == 0x3a && request.signal == 0x01f4 && request[0] == 0x0c && request.size == 0x232 &&
+        request[1] <= maxChannels) {
+        channels = {request[1]};
+        for (unsigned i = 0; i < 2u * request[1]; i++) channels[1 + i] = request[2 + i / 2 * 28 + i % 2];
+        return {0x1646, {0x0c}};
     }
     // The phone's name and software revision, as text. The P910i's connectivity server needs a dash after
     // the name and keeps what is before it.
@@ -222,6 +234,9 @@ void P900Phone::keepFrom(const P900Phone& old, bool master) {
     stores = old.stores;
     messageSettings = old.messageSettings;
     lineFlags = old.lineFlags;
+    signal = old.signal;
+    channels = old.channels;
+    phoneBook = old.phoneBook;
     if (!master) {
         attachMode = old.attachMode;
         messageBearer = old.messageBearer;
@@ -286,6 +301,133 @@ P900Phone::Message P900Phone::cardLockRequest(const Request& request) {
     // The card's error: 12 for a wrong code and 11 when the PUK is needed.
     const bool done = result == Result::Ok;
     return {0x1652, {request[0], done, uint8_t(done ? 0 : result == Result::Wrong ? 12 : 11), cardState()}};
+}
+
+P900Phone::Message P900Phone::phoneBookRequest(const Request& request, bool hasCard) {
+    if (request.signal == 0x12fa) {
+        if (!hasCard || request[0]) return {};
+        Bytes out{0, 1, 0, 0, 0, 0};
+        const auto state = phoneBookState();
+        std::copy(state.begin(), state.end(), out.begin() + 3);
+        return {0x1281, out};
+    }
+    // The other requests and replies are a record after one byte. It starts with the result and an error in
+    // a reply. The card's lists are 1 for contacts and 3 for its own numbers.
+    constexpr uint8_t contacts = 1, own = 3;
+    constexpr uint8_t noSuchEntry = 0x1a, badValue = 0x1b, notAllowed = 0x14;
+    Bytes record(request.data + std::min(1u, request.size), request.data + request.size);
+    const auto need = [&](size_t size) { return record.size() == size; };
+    const auto word = [&](size_t at) { return unsigned(record[at] | record[at + 1] << 8); };
+    const auto putWord = [&](size_t at, unsigned value) {
+        record[at] = uint8_t(value);
+        record[at + 1] = uint8_t(value >> 8);
+    };
+    const auto reply = [&](uint16_t signal, uint8_t error = 0) {
+        record[0] = !error;
+        record[1] = error;
+        record.insert(record.begin(), 1);
+        return Message{signal, record};
+    };
+    // Numbers have two digits in a byte, low half first, and a type of 1 for an international one.
+    constexpr std::string_view letters = "0123456789*#p?";
+    const auto number = [&](size_t at, unsigned digits, uint8_t type) {
+        std::string text(type == 1 ? "+" : "");
+        for (unsigned i = 0; i < digits; ++i) {
+            const unsigned digit = record[at + i / 2] >> (i & 1 ? 4 : 0) & 15;
+            if (digit < letters.size()) text += letters[digit];
+        }
+        return text;
+    };
+    const auto putNumber = [&](size_t at, size_t length, size_t type, std::string_view text) {
+        const bool plus = !text.empty() && text[0] == '+';
+        if (plus) text.remove_prefix(1);
+        std::fill_n(record.begin() + at, 0x29, 0xff);
+        for (size_t i = 0; i < text.size(); ++i) {
+            auto& byte = record[at + i / 2];
+            const auto digit = uint8_t(letters.find(text[i]));
+            byte = i & 1 ? uint8_t((byte & 15) | digit << 4) : uint8_t(0xf0 | digit);
+        }
+        record[length] = uint8_t(text.size());
+        record[type] = plus;
+        record[type + 1] = 1;
+    };
+    const auto putName = [&](size_t at, const std::vector<uint16_t>& name) {
+        for (size_t i = 0; i < name.size(); ++i) putWord(at + i * 2, name[i]);
+    };
+    switch (request.signal) {
+    case 0x134f: {
+        // Read one: index at 2, number at 4, its type at 2d and length at 2f, name length at 30, name at 33,
+        // list at 125 and the kind of own number at 126.
+        if (!need(0x127)) return {};
+        const auto* entry = record[0x125] == contacts ? phoneBook.Get(word(2)) : nullptr;
+        const std::string mineText(line.Number().empty() ? std::string(VirtualSim::number) : std::string(line.Number()));
+        const frondRadio::SimPhoneBook::Entry mine{mineText, {}};
+        if (record[0x125] == own && record[0x126] == 0) entry = &mine;
+        if (!hasCard || !entry) return reply(0x12d5, noSuchEntry);
+        putNumber(4, 0x2f, 0x2d, entry->number);
+        putWord(0x30, unsigned(entry->name.size()));
+        putName(0x33, entry->name);
+        return reply(0x12d5);
+    }
+    case 0x1350: {
+        if (!need(0x127)) return {};
+        if (!hasCard || record[0x125] != contacts) return reply(0x12d6, notAllowed);
+        frondRadio::SimPhoneBook::Entry entry;
+        const unsigned digits = std::min<unsigned>(record[0x2f], 2 * 0x29), letters = std::min(word(0x30), 0x79u);
+        entry.number = number(4, digits, record[0x2d]);
+        for (unsigned i = 0; i < letters; ++i) entry.name.push_back(uint16_t(word(0x33 + i * 2)));
+        return reply(0x12d6, phoneBook.Set(word(2), std::move(entry)) ? 0 : badValue);
+    }
+    case 0x1351: {
+        if (!need(5)) return {};
+        if (!hasCard || record[4] != contacts) return reply(0x12d7, notAllowed);
+        return reply(0x12d7, phoneBook.Set(word(2), {}) ? 0 : badValue);
+    }
+    case 0x1352: {
+        // Find a number, at fe with its length at 129. The entry's index goes to fc, its name to 5.
+        if (!need(0x12b)) return {};
+        const auto wanted = number(0xfe, std::min<unsigned>(record[0x129], 2 * 0x29), record[0x127]);
+        const auto index = hasCard ? phoneBook.Find(wanted) : 0;
+        if (!index) return reply(0x12d8, noSuchEntry);
+        const auto& entry = *phoneBook.Get(index);
+        putWord(2, unsigned(entry.name.size()));
+        putName(5, entry.name);
+        putNumber(0xfe, 0x129, 0x127, entry.number);
+        putWord(0xfc, index);
+        return reply(0x12d8);
+    }
+    case 0x12e3:
+        // Empty a list.
+        if (!need(0x127)) return {};
+        if (!hasCard || record[0x125] != contacts) return reply(0x126a, notAllowed);
+        phoneBook.Clear();
+        return reply(0x126a);
+    case 0x1353:
+        // The longest name, for the list at 3.
+        if (!need(4)) return {};
+        if (!hasCard) return reply(0x12d9, noSuchEntry);
+        record[2] = frondRadio::SimPhoneBook::maxName;
+        return reply(0x12d9);
+    case 0x1355: {
+        // The first free entry from the index at 3 on, for the list at 2.
+        if (!need(5)) return {};
+        const auto index = hasCard && record[2] == contacts ? phoneBook.Free(word(3)) : 0;
+        putWord(3, index);
+        return reply(0x12db, index ? 0 : noSuchEntry);
+    }
+    case 0x4c90:
+    case 0x4d58: {
+        // The entries in use and in all, for the list at 6. The P800 has its own signals for it.
+        const uint16_t answer = request.signal + 0x64;
+        if (!need(7)) return {};
+        const bool numbers = record[6] == own;
+        if (!hasCard) return reply(answer, noSuchEntry);
+        putWord(2, record[6] == contacts ? phoneBook.Used() : numbers);
+        putWord(4, record[6] == contacts ? frondRadio::SimPhoneBook::capacity : numbers);
+        return reply(answer);
+    }
+    default: return {};
+    }
 }
 
 P900Phone::Message P900Phone::phoneLockRequest(const Request& request) {
@@ -580,6 +722,12 @@ std::vector<P900Phone::Message> P900Phone::networkStatus(bool registered) const 
     Bytes home{0};
     for (auto byte : homeNetwork()) home.push_back(byte);
     home.push_back(1);  // The home network.
-    // The card is ready, then the network, five signal bars and the card's files being ready.
-    return {{0xc3bb, {cardState()}}, {0xc442, home}, {0xc38f, {5, 0}}, {0xc38a, {}}};
+    // The card is ready, then the network, the signal bars and the card's files being ready.
+    return {{0xc3bb, {cardState()}}, {0xc442, home}, {0xc38f, {signalBars(), 0}}, {0xc38a, {}}};
+}
+
+bool P900Phone::setSignal(unsigned value) {
+    const auto bars = signalBars();
+    signal = uint8_t(std::min(value, maxSignal));
+    return signalBars() != bars;
 }
