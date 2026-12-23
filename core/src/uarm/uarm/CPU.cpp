@@ -1797,7 +1797,7 @@ bool cpuProcessPendingInterrupts(struct ArmCpu* cpu) {
         return true;
     }
     if (cpu->waitingIrqs && !cpu->I) {
-        const uint32_t fiqMask = cpu->pxa270IrqMask && cpu->F ? ARM_SR_F : 0;
+        const uint32_t fiqMask = cpu->separateIrqMask && cpu->F ? ARM_SR_F : 0;
         cpuPrvException(cpu, cpu->vectorBase + ARM_VECTOR_OFFT_IRQ, cpu->regs[REG_NO_PC] + 4,
                         ARM_SR_MODE_IRQ | ARM_SR_I | fiqMask);
         return true;
@@ -1952,7 +1952,12 @@ void cpuSetCPAR(struct ArmCpu *cpu, uint16_t cpar) {
 void cpuSetWmmx(struct ArmCpu *cpu, struct Pxa270wmmx *wmmx) {
     cpu->wmmx = wmmx;
     const char *mask = getenv("FROND_PXA270_IRQ_MASK");
-    cpu->pxa270IrqMask = wmmx && mask && !strcmp(mask, "1");
+    cpu->separateIrqMask = wmmx && mask && !strcmp(mask, "1");
+    cpuUpdateSlowPath(cpu);
+}
+
+void cpuSetSeparateIrqMask(ArmCpu* cpu, bool separate) {
+    cpu->separateIrqMask = separate;
     cpuUpdateSlowPath(cpu);
 }
 

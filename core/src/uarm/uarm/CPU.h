@@ -520,6 +520,8 @@ void cpuEnableXscaleCparReadAlias(struct ArmCpu* cpu);
 // The iWMMXt unit on coprocessors 0 and 1 (PXA27x), for the Fast engine.
 struct Pxa270wmmx;
 void cpuSetWmmx(struct ArmCpu *cpu, struct Pxa270wmmx *wmmx);
+// Takes a waiting IRQ as soon as CPSR's I bit clears, whatever F is. Set before the first cycle; cpuSetWmmx sets it again.
+void cpuSetSeparateIrqMask(ArmCpu* cpu, bool separate);
 
 void cpuSetSleeping(struct ArmCpu *cpu);
 void cpuWakeup(struct ArmCpu *cpu);

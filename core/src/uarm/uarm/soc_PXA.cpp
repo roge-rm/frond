@@ -390,6 +390,9 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
                   socRev == 2 ? 0x0B1AA1AAUL : 0x0B16A16AUL, patchDispatch, pacePatch, systemState,
                   ArmCpuModel::armv5te, false, delayProfile, !winCe);
 
+    // Their DALs wait for a DMA interrupt right after they unmask IRQs with FIQs still masked.
+    if (deviceTypeIsPxaTungsten5(deviceType)) cpuSetSeparateIrqMask(cpu, true);
+
     if (winCe) {
         // The abort handler reads CPAR with CRm=0 and restores it with CRm=1.
         cpuEnableXscaleCparReadAlias(cpu);
