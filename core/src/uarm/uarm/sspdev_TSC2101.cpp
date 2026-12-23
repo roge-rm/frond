@@ -14,9 +14,14 @@ constexpr uint16_t adcStopped = 1u << 14;
 constexpr uint16_t resetCode = 0xbb00;
 constexpr uint16_t xReady = 0x400, yReady = 0x200, batteryReady = 0x40, aux1Ready = 0x10;
 constexpr uint16_t headsetIn = 1u << 12;
+// The T3 picks its microphone in the mixer register: bit 4 sends that choice to the ADC, bits 7 to 5 are 1 for the
+// handset input and 0 for the headset.
+constexpr uint16_t mixerToAdc = 1u << 4, mixerInputMask = 7u << 5, mixerHandset = 1u << 5;
+// Host sound is already amplified, a microphone capsule is about this much quieter.
+constexpr double microphoneDb = -40;
 
 // Codec power control, set bits are powered down.
-constexpr uint16_t headphone1Down = 1u << 12, headphone2Down = 1u << 11, dacDown = 1u << 10,
+constexpr uint16_t headphone1Down = 1u << 12, headphone2Down = 1u << 11, dacDown = 1u << 10, adcDown = 1u << 9,
                    virtualGroundDown = 1u << 8, cellDown = 1u << 7, loudspeakerDown = 1u << 6;
 
 // DAC volume in 0.5 dB steps down from full.
@@ -180,7 +185,8 @@ uint16_t Tsc2101::PowerStatus() const {
 uint32_t Tsc2101::Frame(void* context, uint32_t frame, bool playing, bool msbJustified,
                         uint32_t numerator, uint32_t denominator) {
     auto& chip = *static_cast<Tsc2101*>(context);
-    if (!chip.queue || !playing || msbJustified || !numerator || !denominator) return 0;
+    const uint32_t recorded = !msbJustified && numerator && denominator ? chip.RecordFrame(numerator, denominator) : 0;
+    if (!chip.queue || !playing || msbJustified || !numerator || !denominator) return recorded;
     const uint16_t down = chip.registers[codecPower], gain = chip.registers[dacGain];
     int32_t left = 0, right = 0;
     if (!(down & dacDown)) {
@@ -198,7 +204,47 @@ uint32_t Tsc2101::Frame(void* context, uint32_t frame, bool playing, bool msbJus
         chip.resampler.SetRate(numerator, denominator);
     }
     chip.resampler.Push(chip.queue, left, right);
-    return 0;
+    return recorded;
+}
+
+void Tsc2101::SetInputSource(const AudioInputSource* source) {
+    if (input.disarm) input.disarm(input.context);
+    input = source ? *source : AudioInputSource{};
+    if (inputFences && input.fence) input.fence(input.context, true);
+}
+
+void Tsc2101::FenceInput(bool fence) {
+    const bool fenced = inputFences != 0;
+    if (fence) ++inputFences;
+    else if (inputFences) --inputFences;
+    if (fenced != bool(inputFences) && input.fence) input.fence(input.context, inputFences != 0);
+}
+
+bool Tsc2101::Recording() const {
+    return pxaI2sReceiveEnabled(i2s) && !(registers[codecPower] & adcDown);
+}
+
+AudioInputDemand Tsc2101::InputDemand() const {
+    AudioInputDemand demand;
+    demand.fenced = inputFences != 0;
+    demand.route = headset ? AudioInputRoute::externalMic : AudioInputRoute::internalMic;
+    demand.active = Recording();
+    if (demand.active) pxaI2sGetRate(i2s, demand.rateNumerator, demand.rateDenominator);
+    return demand;
+}
+
+// The one ADC feeds both channels, through the gain of the input it is switched to.
+uint32_t Tsc2101::RecordFrame(uint32_t numerator, uint32_t denominator) {
+    if (!Recording() || !input.pull || inputFences) return 0;
+    const auto route = headset ? AudioInputRoute::externalMic : AudioInputRoute::internalMic;
+    const int32_t sample = input.pull(input.context, route, numerator, denominator);
+    const uint16_t mixer = registers[mixerGain];
+    const bool handset = (mixer & mixerToAdc) && (mixer & mixerInputMask) == mixerHandset;
+    const uint16_t gain = registers[handset ? handsetGain : headsetGain];
+    if (gain & 0x8000) return 0;
+    const long level = std::lround(sample * std::pow(10.0, (microphoneDb + 0.5 * ((gain >> 8) & 127)) / 20));
+    const auto word = uint16_t(std::clamp(level, -32768l, 32767l));
+    return word | uint32_t(word) << 16;
 }
 
 std::function<void()> Tsc2101::CaptureInput() {

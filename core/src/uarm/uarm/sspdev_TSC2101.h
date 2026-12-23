@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <functional>
 
+#include "audio_input.h"
 #include "i2s_resampler.h"
 #include "pxa_GPIO.h"
 #include "pxa_I2S.h"
@@ -30,6 +31,10 @@ class Tsc2101 {
     void SetAux1(uint16_t count) { aux1 = count; }
     void SetHeadset(bool in);
     void SetQueue(AudioQueue* queue);
+    // The microphone. Its source isn't saved.
+    void SetInputSource(const AudioInputSource* source);
+    void FenceInput(bool fence);
+    AudioInputDemand InputDemand() const;
 
     std::function<void()> CaptureInput();
 
@@ -57,6 +62,8 @@ class Tsc2101 {
     void Write(uint8_t address, uint16_t value);
     void Convert(uint16_t control);
     uint16_t PowerStatus() const;
+    bool Recording() const;
+    uint32_t RecordFrame(uint32_t numerator, uint32_t denominator);
 
     template <typename T> void Serialize(T& helper) {
         helper.DoBuffer16(registers.data(), registers.size())
@@ -80,6 +87,8 @@ class Tsc2101 {
     int penX{-1}, penY{-1};
     uint16_t battery{}, aux1{0xfff};
     bool headset{};
+    AudioInputSource input{};
+    unsigned inputFences{};
 };
 
 #endif

@@ -305,6 +305,7 @@ void deviceSetCodecHeadphones(Device* dev, bool in) {
     }
     if (dev->ucb1400) {
         ucb1400SetIo(dev->ucb1400, tungstenCHeadsetIo, !in);
+        ucb1400SetInputRoute(dev->ucb1400, in ? AudioInputRoute::externalMic : AudioInputRoute::internalMic);
         return;
     }
     // The Zire 72 DAL configures WM9712 GPIO1 at 0x2009865c and reads its state at 0x20098e3c.
@@ -1419,17 +1420,23 @@ MemoryStickController* deviceMemoryStick(Device* d){return d&&d->tg50?tg50BoardM
 // The TG50's AK4534 or the WM9712L; the WM9712L ignores these unless its ADC model is on.
 void deviceSetInputSource(Device *d, const AudioInputSource *s) {
     if (d->spitzCodec) d->spitzCodec->SetInputSource(s);
+    else if (d->ucb1400) ucb1400SetInputSource(d->ucb1400, s);
+    else if (d->tungstenT3) d->tungstenT3->SetInputSource(s);
     else if (d->tg50) tg50BoardSetInputSource(d->tg50, s);
     else if (d->wm9712L) wm9712LSetInputSource(d->wm9712L, s);
 }
 void deviceFenceInput(Device *d, bool fence) {
     if (d->spitzCodec) d->spitzCodec->FenceInput(fence);
+    else if (d->ucb1400) ucb1400FenceInput(d->ucb1400, fence);
+    else if (d->tungstenT3) d->tungstenT3->FenceInput(fence);
     else if (d->tg50) tg50BoardFenceInput(d->tg50, fence);
     else if (d->wm9712L) wm9712LFenceInput(d->wm9712L, fence);
     if (d->qci) pxaQciFenceSource(d->qci, fence);
 }
 void deviceDisarmInput(Device *d) {
     if (d->spitzCodec) d->spitzCodec->SetInputSource(nullptr);
+    else if (d->ucb1400) ucb1400SetInputSource(d->ucb1400, nullptr);
+    else if (d->tungstenT3) d->tungstenT3->SetInputSource(nullptr);
     else if (d->tg50) tg50BoardDisarmInput(d->tg50);
     else if (d->wm9712L) wm9712LDisarmInput(d->wm9712L);
     if (d->qci) pxaQciDisarmSource(d->qci);
@@ -1450,5 +1457,7 @@ AudioInputDemand deviceInputDemand(Device *d) {
         return spitzMicDemand(*d, numerator, denominator);
     }
     if (d->tg50) return tg50BoardInputDemand(d->tg50);
+    if (d->ucb1400) return ucb1400InputDemand(d->ucb1400);
+    if (d->tungstenT3) return d->tungstenT3->InputDemand();
     return d->wm9712L ? wm9712LInputDemand(d->wm9712L) : AudioInputDemand{};
 }

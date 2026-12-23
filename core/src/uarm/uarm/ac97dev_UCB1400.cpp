@@ -25,6 +25,9 @@ enum Register : uint8_t {
 
 constexpr uint16_t ioPins = 0x3ff, penPins = 0x3000, interruptPins = 0xf800 | ioPins;
 constexpr uint16_t touchModeMask = 0x0300, touchPosition = 0x0200, touchXGround = 0x0030;
+constexpr uint16_t recordDown = 1u << 8, muted = 1u << 15, micBoost = 1u << 6;
+// Host sound is already amplified, a microphone capsule is about this much quieter.
+constexpr double microphoneDb = -40;
 constexpr uint16_t adcEnable = 1u << 15, adcStart = 1u << 7, adcValid = 1u << 15;
 
 // Plate and contact resistances in the units the Tungsten C DAL works out from the plate readings.
@@ -47,6 +50,9 @@ struct Ucb1400 {
     uint16_t ioInputs{ioPins};
     uint16_t aux[4]{}, auxHigh[4]{};
     int8_t auxGate[4]{-1, -1, -1, -1};
+    AudioInputSource input{};
+    unsigned inputFences{};
+    AudioInputRoute inputRoute{};
 
     uint16_t& Reg(uint8_t address) { return regs[address >> 1]; }
     uint16_t Reg(uint8_t address) const { return regs[address >> 1]; }
@@ -165,21 +171,21 @@ struct Ucb1400 {
         return Reg(regExtendedControl) & 1 ? std::clamp<uint32_t>(Reg(rate), 8000, 48000) : fixedRate;
     }
 
-    // Master volume in 1.5 dB steps down from full, left in the high byte.
-    uint32_t Attenuate(uint32_t frame) const {
+    // Speaker on the left output and the mono headset on the right, each with its own master volume
+    // in 1.5 dB steps down from full. The connected one plays on both host channels.
+    uint32_t OutputFrame(uint32_t frame) const {
+        static const auto gains = [] {
+            std::array<int32_t, 64> table{};
+            for (unsigned i = 0; i < table.size(); ++i)
+                table[i] = int32_t(std::lround(65536 * std::pow(10.0, -1.5 * i / 20)));
+            return table;
+        }();
         const uint16_t volume = Reg(regMasterVolume);
-        if (volume & 0x8000) return 0;
-        if (!(volume & 0x3f3f)) return frame;
-        const auto scale = [](uint32_t sample, unsigned steps) {
-            static const auto gains = [] {
-                std::array<int32_t, 64> table{};
-                for (unsigned i = 0; i < table.size(); ++i)
-                    table[i] = int32_t(std::lround(65536 * std::pow(10.0, -1.5 * i / 20)));
-                return table;
-            }();
-            return uint32_t(uint16_t(int64_t(int16_t(sample)) * gains[steps] / 65536));
-        };
-        return scale(frame, (volume >> 8) & 0x3f) | scale(frame >> 16, volume & 0x3f) << 16;
+        if (volume & muted) return 0;
+        const bool headset = inputRoute == AudioInputRoute::externalMic;
+        const auto sample = int16_t(headset ? frame >> 16 : frame);
+        const auto level = uint16_t(int64_t(sample) * gains[(headset ? volume : volume >> 8) & 0x3f] / 65536);
+        return level | uint32_t(level) << 16;
     }
 
     void Periodic() {
@@ -191,11 +197,24 @@ struct Ucb1400 {
             dacFrame = frame;
         }
         playing |= dacFrame != 0;
-        if (playing && queue) audioQueuePush(queue, Attenuate(dacFrame));
+        if (playing && queue) audioQueuePush(queue, OutputFrame(dacFrame));
 
-        // Nothing is connected to the microphone input yet.
         for (adcPhase += Rate(regAdcRate); adcPhase >= periodHz; adcPhase -= periodHz)
-            pxaAC97clientClientHaveData(ac97, Ac97PrimaryAudio, 0);
+            pxaAC97clientClientHaveData(ac97, Ac97PrimaryAudio, RecordFrame());
+    }
+
+    // The one ADC feeds both slots.
+    bool Recording() const { return !(Reg(regPower) & recordDown) && !(Reg(regRecordSelect) & 0x0707); }
+
+    uint32_t RecordFrame() {
+        if (!Recording() || !input.pull || inputFences) return 0;
+        const int32_t sample = input.pull(input.context, inputRoute, Rate(regAdcRate), 1);
+        const uint16_t gain = Reg(regRecordGain);
+        if (gain & muted) return 0;
+        const double decibels = microphoneDb + 1.5 * ((gain >> 8) & 15) + (Reg(regMicVolume) & micBoost ? 20 : 0);
+        const long level = std::lround(sample * std::pow(10.0, decibels / 20));
+        const auto word = uint16_t(std::clamp(level, -32768l, 32767l));
+        return word | uint32_t(word) << 16;
     }
 
     template <typename T>
@@ -232,6 +251,27 @@ Ucb1400* ucb1400Init(PxaAC97* ac97, PxaGpio* gpio, int8_t irqPin) {
 void ucb1400Destroy(Ucb1400* codec) { delete codec; }
 void ucb1400Periodic(Ucb1400* codec) { codec->Periodic(); }
 void ucb1400SetAudioQueue(Ucb1400* codec, AudioQueue* queue) { codec->queue = queue; }
+
+void ucb1400SetInputSource(Ucb1400* codec, const AudioInputSource* source) {
+    if (codec->input.disarm) codec->input.disarm(codec->input.context);
+    codec->input = source ? *source : AudioInputSource{};
+    if (codec->inputFences && codec->input.fence) codec->input.fence(codec->input.context, true);
+}
+
+void ucb1400FenceInput(Ucb1400* codec, bool fence) {
+    const bool fenced = codec->inputFences != 0;
+    if (fence) ++codec->inputFences;
+    else if (codec->inputFences) --codec->inputFences;
+    if (fenced != bool(codec->inputFences) && codec->input.fence)
+        codec->input.fence(codec->input.context, codec->inputFences != 0);
+}
+
+void ucb1400SetInputRoute(Ucb1400* codec, AudioInputRoute route) { codec->inputRoute = route; }
+
+AudioInputDemand ucb1400InputDemand(const Ucb1400* codec) {
+    if (!codec->Recording()) return {false, codec->inputFences != 0, codec->inputRoute, 0, 0};
+    return {true, codec->inputFences != 0, codec->inputRoute, codec->Rate(regAdcRate), 1};
+}
 
 void ucb1400SetPen(Ucb1400* codec, int x, int y) {
     const bool down = x >= 0 && y >= 0;

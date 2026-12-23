@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <functional>
 
+#include "audio_input.h"
 #include "pxa_AC97.h"
 #include "pxa_GPIO.h"
 
@@ -28,6 +29,12 @@ void ucb1400SetAux(Ucb1400* codec, Ucb1400Aux input, uint16_t count);
 void ucb1400SetGatedAux(Ucb1400* codec, Ucb1400Aux input, unsigned gate, uint16_t low, uint16_t high);
 void ucb1400SetIo(Ucb1400* codec, unsigned pin, bool high);
 uint16_t ucb1400IoOutputs(const Ucb1400* codec);
+
+// The microphone goes to the ADC. Its source isn't saved.
+void ucb1400SetInputSource(Ucb1400* codec, const AudioInputSource* source);
+void ucb1400FenceInput(Ucb1400* codec, bool fence);
+AudioInputDemand ucb1400InputDemand(const Ucb1400* codec);
+void ucb1400SetInputRoute(Ucb1400* codec, AudioInputRoute route);
 
 std::function<void()> ucb1400CaptureInput(Ucb1400* codec);
 

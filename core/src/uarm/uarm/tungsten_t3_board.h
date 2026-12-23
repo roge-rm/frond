@@ -24,6 +24,9 @@ class TungstenT3Board {
     void SetBattery(const BatteryPower& battery);
     void SetHeadphones(bool in) { codec.SetHeadset(in); }
     void SetAudioQueue(AudioQueue* queue) { codec.SetQueue(queue); }
+    void SetInputSource(const AudioInputSource* source) { codec.SetInputSource(source); }
+    void FenceInput(bool fence) { codec.FenceInput(fence); }
+    AudioInputDemand InputDemand() const { return codec.InputDemand(); }
     // The power chip's fourth pin turns the Bluetooth radio on while it is low.
     bool BluetoothOn() const { return power.PinDrivenLow(Tps65010::gpio4); }
     void SetPowerObserver(std::function<void()> observer) { power.SetPinObserver(std::move(observer)); }
