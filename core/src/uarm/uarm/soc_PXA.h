@@ -346,6 +346,7 @@ class SocPXA : public SocGeneric<SocPXA> {
     bool resetSpitzLidClosed{false}, resetSpitzSwivelled{false};
     std::optional<bool> resetSpitzMmcCard;
     uint64_t powerKeyDownAt{0};
+    bool powerDownAsleep{false};  // the held power key was pressed while asleep, only read while it's down
     uint64_t powerPressHeldSince{0};
 
    private:

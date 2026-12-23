@@ -2096,7 +2096,12 @@ bool SocPXA::HoldKeyEvent(const KeyEvent& event) {
     if ((!zire && !deviceTypeIsPalmTxBoard5(type)) || event.key != keyIdPower) return false;
     // The Zire's and TX's DAL stay awake only if power is still held after the wake (about
     // 130 ms on the Zire, 80 ms isn't enough on the TX), so a short press is held for 250 ms.
-    if (!event.keyDown) return powerKeyDownAt && now < powerKeyDownAt + 250_msec;
+    if (!event.keyDown) {
+        if (powerKeyDownAt && now < powerKeyDownAt + 250_msec) return true;
+        // After its own reset the T5's DAL takes the first wake for the reset's alarm and sleeps again, and a key
+        // still held then wakes it for good.
+        return type == deviceTypePalmTungstenT5 && powerDownAsleep && !LcdEnabled() && now < powerKeyDownAt + 2_sec;
+    }
     if (!zire) return false;
     // A press while the DAL goes to sleep (LCD already off) puts it in a sleep that only a held
     // key wakes, so the press waits until the Zire is asleep, for 3 s at most.
@@ -2114,7 +2119,10 @@ void SocPXA::OnEngageKey(KeyId key, bool down) {
         SyncGamepadLine();
         return;
     }
-    if (key == keyIdPower && down) powerKeyDownAt = GetTime();
+    if (key == keyIdPower && down) {
+        powerKeyDownAt = GetTime();
+        powerDownAsleep = PowerSleeping();
+    }
     if (x51vBoard) {
         x51vBoard->Key(key, down);
         return;
