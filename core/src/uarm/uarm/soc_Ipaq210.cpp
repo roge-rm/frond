@@ -206,7 +206,9 @@ uint64_t SocIpaq210::Run(uint64_t maxCycles, uint64_t cyclesPerSecond) {
                                                             : uint64_t(remainingUnits / unitsPerCycle);
         const bool asleep = PowerSleeping();
         batchPhase = phasePerCycle;
-        const uint32_t due = batching && !asleep ? board->PeripheralClocksToDue() : 0;
+        const uint32_t stepsDue = batching && !asleep ? board->PeripheralStepsToDue() : 0;
+        if (!stepsDue) stepPhase = 0;
+        const uint32_t due = stepsDue * clocksPerStep - stepPhase;
         const bool spinning = !asleep && cpuSpinSkipping(cpu);
         const uint32_t batch = batching && !due ? TicksToEvent(asleep, spinning) : 1;
         const uint64_t timerLimit = (batch * timerUnit - timerPhase + phasePerCycle - 1) / phasePerCycle;
@@ -221,7 +223,12 @@ uint64_t SocIpaq210::Run(uint64_t maxCycles, uint64_t cyclesPerSecond) {
         runInstructions += executed;
         consumed += uint64_t(elapsed) * unitsPerCycle;
         const uint64_t written = board->DmaMemoryWrites();
-        Advance(elapsed, phasePerCycle, due ? elapsed : 1, asleep);
+        uint32_t steps = 1;
+        if (due) {
+            steps = (elapsed + stepPhase) / clocksPerStep;
+            stepPhase = (elapsed + stepPhase) % clocksPerStep;
+        }
+        Advance(elapsed, phasePerCycle, steps, asleep);
         if (board->DmaMemoryWrites() != written) cpuSpinRecheck(cpu);
         if (HostInputPending()) break;
     }

@@ -147,9 +147,13 @@ private:
     bool dmaPending = false, sspPending = false;
     uint64_t ticks = 0, timerPhase = 0;
     // Fast runs the CPU to the next board event; Exact stops at every OS timer tick. batchPhase is timerPhase's
-    // step for each clock of the run under way, for timer accesses inside it. Neither is saved.
+    // step for each clock of the run under way, for timer accesses inside it. NAND, DMA and SSP work takes a step for each
+    // instruction in Exact, so about every clocksPerStep clocks in Fast; stepPhase is the clocks into the next one.
+    // None of these are saved.
+    static constexpr uint32_t clocksPerStep = 2;
     bool batching = false;
     uint64_t batchPhase = 0;
+    uint32_t stepPhase = 0;
     uint32_t uartPhase = 0, framePhase = 0;
     uint64_t nextInput = 0;
     uint64_t wifiPollAt = 0;

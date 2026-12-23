@@ -183,20 +183,20 @@ bool SocPxa3xx::PeripheralStepPending() const {
 }
 
 uint64_t SocPxa3xx::DmaMemoryWrites() const { return pxaDmaMemoryWrites(dma); }
-uint32_t SocPxa3xx::PeripheralClocksToDue() const {
+uint32_t SocPxa3xx::PeripheralStepsToDue() const {
     for (auto* port : ssp)
         if (pxaSspTaskRequired(port)) return 1;
     const uint32_t flash = nandStepsToReady(dfc->Flash()), transfer = pxaDmaStepsToEnd(dma);
     return flash && transfer ? std::min(flash, transfer) : flash + transfer;
 }
 
-void SocPxa3xx::TickNand(uint32_t clocks) {
-    while (clocks-- && nandTaskRequired(dfc->Flash())) nandPeriodic(dfc->Flash());
+void SocPxa3xx::TickNand(uint32_t steps) {
+    while (steps-- && nandTaskRequired(dfc->Flash())) nandPeriodic(dfc->Flash());
 }
 
-bool SocPxa3xx::TickDma(uint32_t clocks) {
+bool SocPxa3xx::TickDma(uint32_t steps) {
     bool more = true;
-    while (clocks-- && more) more = TickDma();
+    while (steps-- && more) more = TickDma();
     return more;
 }
 

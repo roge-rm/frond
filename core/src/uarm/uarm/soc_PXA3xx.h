@@ -39,13 +39,13 @@ public:
     bool TickDma();
     void TickNand();
     bool PeripheralStepPending() const;
-    // For batches: core clocks until the NAND, DMA or SSP work under way next finishes something, one step a
-    // clock, 0 with none; and the work of that many clocks.
-    uint32_t PeripheralClocksToDue() const;
+    // For batches: steps until the NAND, DMA or SSP work under way next finishes something, 0 with none; and the
+    // work of that many steps.
+    uint32_t PeripheralStepsToDue() const;
     uint64_t DmaMemoryWrites() const;
-    void TickNand(uint32_t clocks);
-    bool TickDma(uint32_t clocks);
-    // The clocks to idle, at most cycles. With batched, cycles already ends at PeripheralClocksToDue.
+    void TickNand(uint32_t steps);
+    bool TickDma(uint32_t steps);
+    // The clocks to idle, at most cycles. With batched, cycles already ends at PeripheralStepsToDue.
     uint32_t IdleCycles(uint32_t cycles, bool skip, bool batched = false) const;
 
     Pxa3xxRegisters& Registers() { return *registers; }
