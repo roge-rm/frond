@@ -209,6 +209,7 @@ namespace {
         {u"Calculatrice.lnk", u"Calculator.lnk"},
         {u"Explorateur de fichiers.lnk", u"File Explorer.lnk"},
         {u"Client Terminal Services.lnk", u"Terminal Services Client.lnk"},
+        {u"Aide et support HP.lnk", u"HP Help and Support.lnk"},
     };
     // shell32 runs the setup wizard's StartUp shortcut by this name, and only until setup is done.
     constexpr Rename setup = {u"Bienvenue.lnk", u"welcome.lnk"};
