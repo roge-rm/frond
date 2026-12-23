@@ -40,7 +40,7 @@ public:
     void TickNand();
     bool PeripheralStepPending() const;
     // For batches: steps until the NAND, DMA or SSP work under way next finishes something, 0 with none; and the
-    // work of that many steps.
+    // work of that many steps. DMA channels that got work since the last TickDma take one.
     uint32_t PeripheralStepsToDue() const;
     uint64_t DmaMemoryWrites() const;
     void TickNand(uint32_t steps);

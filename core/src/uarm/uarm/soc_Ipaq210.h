@@ -145,6 +145,7 @@ private:
     uint64_t powerWakes = 0, powerReleaseAt = 0;
     std::array<uint64_t, 12> matrixReleaseAt{};
     bool dmaPending = false, sspPending = false;
+    bool nandStarted = false;  // in the batch under way, so it takes one step at its end; not saved
     uint64_t ticks = 0, timerPhase = 0;
     // Fast runs the CPU to the next board event; Exact stops at every OS timer tick. batchPhase is timerPhase's
     // step for each clock of the run under way, for timer accesses inside it. NAND, DMA and SSP work takes a step for each

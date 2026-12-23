@@ -51,6 +51,7 @@ struct PxaDma {
     uint32_t runningChannels;  // rebuilt from channel status on load
     bool pxa3xx;
     uint64_t memoryWrites;  // bursts to RAM, not saved
+    uint32_t startedChannels;  // got work since pxaDmaPeriodicSteps, not saved
     uint8_t CMR[102];  // channel map registers	[  we store lower 8 bits only :-)  ]
     struct PxaDmaPeripheral peripherals[102];  // wiring by request line, never serialized
 
@@ -384,6 +385,7 @@ static void pxaDmaPrvChannelMaybeStart(struct PxaDma* dma, struct PxaDmaChannel*
     if (pxaDmaPrvChannelRunning(dma, ch) && !pxaDmaPrvChannelRunningByCsrVal(prevCsrVal)) {
         // fprintf(stderr, "channel %u started\n", (unsigned)(ch - dma->channels));
 
+        dma->startedChannels |= uint32_t{1} << (ch - dma->channels);
         dma->reschedule.rescheduleCb(dma->reschedule.ctx, RESCHEDULE_TASK_DMA);
 
         // REQPEND reflects the peripheral request level. Starting a channel must not
@@ -461,8 +463,10 @@ static bool pxaDmaPrvChannelRegWrite(struct PxaDma* dma, uint_fast8_t channel, u
         pxaDmaPrvChannelMaybeStart(dma, ch, prevCsr);
     }
 
-    if (waiting && pxaDmaPrvChannelHasWork(*ch))
+    if (waiting && pxaDmaPrvChannelHasWork(*ch)) {
+        dma->startedChannels |= uint32_t{1} << channel;
         dma->reschedule.rescheduleCb(dma->reschedule.ctx, RESCHEDULE_TASK_DMA);
+    }
     return true;
 }
 
@@ -510,8 +514,10 @@ void pxaDmaExternalReq(struct PxaDma* dma, uint_fast8_t chNum, bool requested) {
 
             dma->channels[ch].CSR |= 0x100;  // req pend
             // On PXA3xx the CPU can batch while a channel waits for this request.
-            if (dma->pxa3xx && pxaDmaPrvChannelRunning(dma, dma->channels + ch))
+            if (dma->pxa3xx && pxaDmaPrvChannelRunning(dma, dma->channels + ch)) {
+                dma->startedChannels |= uint32_t{1} << ch;
                 dma->reschedule.rescheduleCb(dma->reschedule.ctx, RESCHEDULE_TASK_DMA);
+            }
         }
     }
 }
@@ -532,14 +538,26 @@ static void pxaDmaPrvRefreshRequest(PxaDma* dma, unsigned line) {
     if (p.requested) pxaDmaExternalReq(dma, line, p.requested(p.ctx));
 }
 
-void pxaDmaPeriodic(struct PxaDma* dma) {
-    uint32_t visited = 0;
+static void pxaDmaPrvStep(PxaDma* dma, uint32_t channels) {
+    uint32_t visited = ~channels;
     // A transfer can write DMA registers. Recheck later channels in order after each transfer.
     while (const uint32_t running = dma->runningChannels & ~visited) {
         const unsigned channel = __builtin_ctz(running);
-        visited = UINT32_MAX >> (31 - channel);
+        visited |= UINT32_MAX >> (31 - channel);
         pxaDmaPrvChannelActIfNeeded(dma, channel);
     }
+}
+
+void pxaDmaPeriodic(struct PxaDma* dma) { pxaDmaPrvStep(dma, UINT32_MAX); }
+
+void pxaDmaPeriodicSteps(struct PxaDma* dma, uint32_t steps) {
+    const uint32_t started = dma->startedChannels;
+    if (!steps && started) pxaDmaPrvStep(dma, started);
+    while (steps) {
+        pxaDmaPrvStep(dma, --steps ? ~started : UINT32_MAX);
+        if (!pxaDmaTaskRequired(dma)) break;
+    }
+    dma->startedChannels = 0;
 }
 
 static bool pxaDmaPrvMemAccessF(void* userData, uint32_t pa, uint_fast8_t size, bool write,

@@ -195,9 +195,8 @@ void SocPxa3xx::TickNand(uint32_t steps) {
 }
 
 bool SocPxa3xx::TickDma(uint32_t steps) {
-    bool more = true;
-    while (steps-- && more) more = TickDma();
-    return more;
+    pxaDmaPeriodicSteps(dma, steps);
+    return pxaDmaTaskRequired(dma);
 }
 
 uint32_t SocPxa3xx::IdleCycles(uint32_t cycles, bool skip, bool batched) const {

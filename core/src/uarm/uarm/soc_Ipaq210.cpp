@@ -159,7 +159,8 @@ void SocIpaq210::Schedule(void* context, uint32_t task) {
     auto& self = *static_cast<SocIpaq210*>(context);
     if (task == RESCHEDULE_TASK_DMA) self.dmaPending = true;
     else if (task == RESCHEDULE_TASK_SSP) self.sspPending = true;
-    else if (task != RESCHEDULE_TASK_NAND) return;
+    else if (task == RESCHEDULE_TASK_NAND) self.nandStarted = true;
+    else return;
     cpuSetSlowPath(self.cpu, SLOW_PATH_REASON_RESCHEDULE);
 }
 
@@ -268,15 +269,16 @@ uint32_t SocIpaq210::TicksToEvent(bool asleep, bool spinning) {
     return pxaTimrNextBatch(board->Timer(), touch.TicksToSample(timerHz, next), true);
 }
 
-void SocIpaq210::Advance(uint64_t elapsed, uint64_t phasePerCycle, uint32_t clocks, bool wasAsleep) {
+void SocIpaq210::Advance(uint64_t elapsed, uint64_t phasePerCycle, uint32_t steps, bool wasAsleep) {
     const bool asleep = PowerSleeping();
     if (sleepingAudio != asleep) {
         sleepingAudio = asleep;
         touch.FenceInput(externalAudioFence || asleep);
         if (asleep && audioQueue) audioQueueClear(audioQueue);
     }
-    if (!asleep) board->TickNand(clocks);
-    if (!asleep && dmaPending) dmaPending = board->TickDma(clocks);
+    if (!asleep) board->TickNand(nandStarted ? 1 : steps);
+    if (!asleep && dmaPending) dmaPending = board->TickDma(steps);
+    nandStarted = false;
     if (!asleep && sspPending) {
         sspPending = false;
         for (unsigned i = 0; i < 4; ++i) {

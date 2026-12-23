@@ -134,6 +134,8 @@ void pxaDmaSetPeripheral(struct PxaDma* dma, uint_fast8_t chNum, const struct Px
 bool pxaDmaTaskRequired(struct PxaDma* dma);
 // Bursts to RAM so far, not saved.
 uint64_t pxaDmaMemoryWrites(const struct PxaDma* dma);
+// That many steps for the channels that had work at the last call, and one for those that got it since.
+void pxaDmaPeriodicSteps(struct PxaDma* dma, uint32_t steps);
 // pxaDmaPeriodic calls until the first channel with work reaches the end of its descriptor, if its request
 // stays up. 0 with no work.
 uint32_t pxaDmaStepsToEnd(const struct PxaDma* dma);
