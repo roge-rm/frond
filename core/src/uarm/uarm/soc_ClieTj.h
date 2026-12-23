@@ -10,6 +10,7 @@
 #include "imx1_boot_probe.h"
 #include "device_type5.h"
 #include "imx1_clie_i2c.h"
+#include "mmiodev_MemoryStickController.h"
 #include "clie_tj_audio.h"
 #include "syscall_dispatch.h"
 #include "zodiac_input.h"
@@ -55,7 +56,7 @@ Imx1ClieBoard::Samples clieTjSamples(int x, int y, unsigned batteryPercent);
 
 // The Sony CLIÉ TJ25, TJ27, TJ35 and TJ37 on the guarded i.MX1 machine the Zodiac runs on, with Imx1ClieBoard's parts. The flash image
 // is built from the split ROM archive (clie_hhe_import.h); a session keeps the archive.
-class SocClieTj : public SoC, public RomPace {
+class SocClieTj : public SoC, public RomPace, private MemoryStickSlot {
    public:
     static constexpr uint32_t romBase = 0x20000000;
     // nullptr with the reason in error when the ROM can't run.
@@ -106,6 +107,7 @@ class SocClieTj : public SoC, public RomPace {
     bool LcdEnabled() override;
     void ForwardClock(uint64_t seconds) override;
     bool BatterySupported() const override { return true; }
+    MemoryStickController* GetMemoryStick() override { return stickSlot; }
     bool SetBattery(const BatteryPower& value) override;
     bool PowerSleeping() const override { return imx1MachineSystemStopped(machine); }
     uint64_t PowerWakes() const override { return wakes; }
@@ -135,12 +137,24 @@ class SocClieTj : public SoC, public RomPace {
     std::function<void()> CapturePeripheralInput() override;
 
    private:
-    explicit SocClieTj(DeviceType5 type) : device(type), wiring(clieTjWiring(type)), i2c(wiring.codec) {}
+    explicit SocClieTj(DeviceType5 type);
     struct InputPort;
     void PumpInput();
     void PumpJog();
     void StateChanged();
     void ApplyBattery();
+    // The stick's switch on PB8, low with one in.
+    void ApplyStick();
+
+    MemoryStickCard* classicMemoryStick() override;
+    MemoryStickProCard* memoryStickProCard() override;
+    bool memoryStickInserted() const override;
+    bool attachMemoryStick(std::unique_ptr<MemoryStickCard>&& card, bool inserted) override;
+    bool attachMemoryStickPro(MsProStore&& store, bool inserted, bool writeProtected) override;
+    bool setMemoryStickInserted(bool inserted) override;
+    void detachMemoryStick() override;
+    void swapMemoryStickOnLoad(bool swap) override;
+    void finishMemoryStickSwap() override { ApplyStick(); }
     bool RunToStop(uint64_t ticks);
     void EndGuestCall();
     bool SetPins(unsigned port, uint32_t values, uint32_t mask);
@@ -149,6 +163,8 @@ class SocClieTj : public SoC, public RomPace {
     const ClieTjWiring& wiring;
     std::vector<uint8_t> archive, rom, saved, powerOn;
     Imx1ClieI2c i2c;
+    std::unique_ptr<Imx1MemoryStick> stick;
+    MemoryStickController* stickSlot = msCtrlrInitForSlot(*this);
     Imx1Machine* machine{nullptr};
     bool halted{false}, hostTimeLimit{true}, wasStopped{false};
     uint64_t wakes{0}, creditRemainder{0};

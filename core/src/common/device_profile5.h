@@ -479,7 +479,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {.available = false, .width = 320, .height = 320, .silkscreenHeight = 120, .stripHeight = 96,
       .appNames = "Date Book|Address|To Do|Memo Pad", .buttons = "up|down|app1|app2|app3|app4|power|jog-up|jog-down|jog-press",
       .storageSlot = DeviceStorageSlot5::memoryStick, .memoryStick = true},
-     4 | 8 | 16 | 32 | 64 | 128, 0, 196608000},
+     4 | 8 | 16 | 32 | 64 | 128, 1886, 196608000},
     {deviceTypeClieTJ35, "sony-clie-tj35", "Sony CLIÉ TJ35", DeviceGroup5::sonyClie, 200310,
      DeviceCohort5::clieTj, DeviceSupport5::staged, DeviceDetect5::clieHheSplit, 0x736f6e79 /* sony */, 0x676f6b75 /* goku */,
      DeviceBoard5::imx1ClieTj, DeviceArt::tj35,
@@ -489,7 +489,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {.available = false, .width = 320, .height = 320, .silkscreenHeight = 120, .stripHeight = 96,
       .appNames = "Date Book|Address|To Do|Memo Pad", .buttons = "up|down|app1|app2|app3|app4|power|jog-up|jog-down|jog-press",
       .storageSlot = DeviceStorageSlot5::memoryStick, .memoryStick = true},
-     4 | 8 | 16 | 32 | 64 | 128, 0, 196608000},
+     4 | 8 | 16 | 32 | 64 | 128, 1886, 196608000},
     {deviceTypeClieTJ27, "sony-clie-tj27", "Sony CLIÉ TJ27", DeviceGroup5::sonyClie, 200402,
      DeviceCohort5::clieTj, DeviceSupport5::staged, DeviceDetect5::clieHheSplit, 0x736f6e79 /* sony */, 0x6c656961 /* leia */,
      DeviceBoard5::imx1ClieTj, DeviceArt::tj27,
@@ -499,7 +499,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {.available = false, .width = 320, .height = 320, .silkscreenHeight = 120, .stripHeight = 110,
       .appNames = "Date Book|Address|To Do|Memo Pad", .buttons = "up|down|app1|app2|app3|app4|power|jog-up|jog-down|jog-press",
       .storageSlot = DeviceStorageSlot5::memoryStick, .memoryStick = true},
-     4 | 8 | 16 | 32 | 64 | 128, 0, 196608000},
+     4 | 8 | 16 | 32 | 64 | 128, 1886, 196608000},
     {deviceTypeClieTJ37, "sony-clie-tj37", "Sony CLIÉ TJ37", DeviceGroup5::sonyClie, 200402,
      DeviceCohort5::clieTj, DeviceSupport5::staged, DeviceDetect5::clieHheSplit, 0x736f6e79 /* sony */, 0x6c756b65 /* luke */,
      DeviceBoard5::imx1ClieTj, DeviceArt::tj37,
@@ -509,7 +509,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {.available = false, .width = 320, .height = 320, .silkscreenHeight = 120, .stripHeight = 110,
       .appNames = "Date Book|Address|To Do|Memo Pad", .buttons = "up|down|app1|app2|app3|app4|power|jog-up|jog-down|jog-press",
       .storageSlot = DeviceStorageSlot5::memoryStick, .memoryStick = true},
-     4 | 8 | 16 | 32 | 64 | 128, 0, 196608000},
+     4 | 8 | 16 | 32 | 64 | 128, 1886, 196608000},
     // PXA250 with a built-in keyboard; unsupported transports stay disabled.
     {deviceTypeTG50, "sony-clie-tg50", "Sony CLIÉ TG50", DeviceGroup5::sonyClie, 200303, DeviceCohort5::tg50Nor, DeviceSupport5::experimentalDesktop,
      DeviceDetect5::cardHeader, 0x736f6e79 /* sony */, 0x76726e61 /* vrna */,
@@ -2389,7 +2389,7 @@ inline uint64_t deviceProfileSupportedHardware5(const DeviceProfile5& p) {
                caps.keyboard,
                DeviceHardware5::builtInKeyboard) |
            bit(p.frontend.holdSupported, DeviceHardware5::holdSwitch) |
-           bit((hhe || p.board == DeviceBoard5::rita) && p.frontend.memoryStick, DeviceHardware5::memoryStick) |
+           bit((hhe || p.board == DeviceBoard5::rita || p.board == DeviceBoard5::imx1ClieTj) && p.frontend.memoryStick, DeviceHardware5::memoryStick) |
            bit(hheMedia || maemo, DeviceHardware5::internalMedia) |
            bit((hhe || x51v || maemo || magiccap || p.board == DeviceBoard5::rita || p.deviceType == deviceTypeLegendP168) &&
                caps.sound, DeviceHardware5::speaker) | bit(hhe || x51v || maemo, DeviceHardware5::headphones) |
@@ -2608,7 +2608,7 @@ inline uint64_t deviceProfilePendingHardware5(const DeviceProfile5& p) {
     if (p.cohort == DeviceCohort5::clieTj)
         pending |= uint64_t(DeviceHardware5::display) | uint64_t(DeviceHardware5::touch) |
                    uint64_t(DeviceHardware5::backlight) | uint64_t(DeviceHardware5::buttons) |
-                   uint64_t(DeviceHardware5::jogDial) | uint64_t(DeviceHardware5::memoryStick) |
+                   uint64_t(DeviceHardware5::jogDial) |
                    uint64_t(DeviceHardware5::speaker) | uint64_t(DeviceHardware5::battery) |
                    uint64_t(DeviceHardware5::indicators) | uint64_t(DeviceHardware5::infrared) |
                    uint64_t(DeviceHardware5::usb);

@@ -1,4 +1,5 @@
 #include "imx1_boot_probe.h"
+#include "imx1_memory_stick.h"
 #include "imx1_cs5_bus.h"
 #include "xscale_cost.h"
 
@@ -4657,6 +4658,8 @@ Imx1BootstrapAccess imx1MachineSetMmcsdCard(Imx1Machine* machine, VSD* card, boo
     p->peripherals.attachMmcsdCard(card);
     return p->peripherals.transitionGpioInputs(values, masks, true);
 }
+void imx1MachineSetMemoryStick(Imx1Machine* machine, Imx1MemoryStick* stick) { machine->probe->peripherals.setClieStick(stick); }
+
 Imx1BootstrapAccess imx1MachineSetClieKeys(Imx1Machine* machine, uint32_t pressed) {
     if (!machine) return Imx1BootstrapAccess::sequence;
     auto* p = machine->probe;
@@ -5235,6 +5238,8 @@ struct StagedState {
     // The bus section, checked against the bus and still inside the caller's bytes.
     const uint8_t* bus = nullptr;
     size_t busBytes = 0;
+    const uint8_t* stick = nullptr;
+    size_t stickBytes = 0;
     bool ring = false, jit = false;
     // An older state without a YMF section keeps B15 as it was saved.
     bool ymfSection = false;
@@ -5401,6 +5406,14 @@ Imx1StateInfo decodeState(const Probe& p, const uint8_t* data, size_t size, uint
         if (!open("TJBD", Imx1Bootstrap::clieStateVersion, true, a)) return info;
         staged.board->stateClie(a);
         if (!finish(a)) return info;
+        // The Memory Stick. The reset button starts the controller again and leaves the stick where it is.
+        auto* const stick = p.peripherals.clieState().stick;
+        if (stick && !(flags & imx1StateExternalReset)) {
+            if (!open("TJMS", Imx1MemoryStick::stateVersion, true, a)) return info;
+            if (!stick->loadState(a, false)) return fail(S::invalidValue, stateFourcc("TJMS"), "another Memory Stick");
+            staged.stick = data + section->offset;
+            staged.stickBytes = size_t(section->size);
+        }
     }
     // The YMF768 section, in states saved with the chip on. Without it the chip starts reset and GPIO B15
     // stays at the state's level, so an older session runs as it did until the ROM next touches the chip.
@@ -5586,6 +5599,11 @@ Imx1StateStatus imx1MachineSaveState(Imx1Machine* machine, std::vector<uint8_t>&
         auto a = file.begin(stateFourcc("TJBD"), Imx1Bootstrap::clieStateVersion);
         p->peripherals.stateClie(a);
         file.end();
+        if (const auto* stick = p->peripherals.clieState().stick) {
+            auto s = file.begin(stateFourcc("TJMS"), Imx1MemoryStick::stateVersion);
+            stick->saveState(s);
+            file.end();
+        }
     }
     if (p->peripherals.ymf768Enabled()) {
         auto a = file.begin(stateFourcc("YMF "), Imx1Bootstrap::ymf768StateVersion);
@@ -5685,7 +5703,15 @@ Imx1StateInfo imx1MachineLoadState(Imx1Machine* machine, const uint8_t* data, si
     if (p->peripherals.ymf768Enabled()) staged.board->enableYmf768(false);
     // The Faster multiplier belongs to the run, not the state.
     staged.board->setCpuClockMultiplier(p->peripherals.cpuClockMultiplierNum(), p->peripherals.cpuClockMultiplierDen());
+    auto* const stick = p->peripherals.clieState().stick;
     p->peripherals = std::move(*staged.board);
+    if (stick) {
+        // Checked in decodeState, so this takes it.
+        p->peripherals.setClieStick(stick);
+        StateReader a(staged.stick, staged.stickBytes);
+        if (staged.stick) stick->loadState(a, true);
+        else stick->reset();
+    }
     p->peripherals.setI2cBus(p->options.i2cBus);
     p->peripherals.setI2cObserver(Probe::i2cEvent, p);
     p->peripherals.setDmaStoreHook(Probe::dmaStored, p);

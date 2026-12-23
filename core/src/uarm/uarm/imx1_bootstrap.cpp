@@ -1,4 +1,5 @@
 #include "imx1_bootstrap.h"
+#include "imx1_memory_stick.h"
 #include "input_trace.h"
 #include "zodiac_ymf768_core.h"
 
@@ -467,14 +468,18 @@ bool Imx1Bootstrap::pcmDmaSourceValid(uint32_t address, uint32_t bytes) const {
 // MC9328MX1RM 20.5.1 and 11: a card read takes BUFFER_ACCESS (FIFO mode, 16-bit) to linear RAM, a write
 // linear RAM to BUFFER_ACCESS, with the request enabled and no repeat. Only RAM a plain access reaches.
 bool Imx1Bootstrap::cardDmaConfigurationValid(unsigned number, const uint32_t* channel) const {
-    if (number == pcmDma() || !mmcsd.card() || channel[4] != 13 || !channel[2]) return false;
+    if (number == pcmDma() || !channel[2]) return false;
+    // A CLIÉ's Memory Stick controller asks with request 8 and has its FIFO at 0x21a004.
+    const uint32_t fifo = channel[4] == 13 && mmcsd.card() ? 0x00214038 :
+                          channel[4] == Imx1MemoryStick::dmaRequest && clieBoard() && clie.stick ? Imx1MemoryStick::fifoAddress : 0;
+    if (!fifo) return false;
     const uint32_t control = channel[3];
     if ((control & 0xe) != 8) return false;
     const uint32_t sourceMode = (control >> 10) & 3, destinationMode = (control >> 12) & 3;
     const uint32_t sourceSize = (control >> 4) & 3, destinationSize = (control >> 6) & 3;
-    if (sourceMode == 2 && destinationMode == 0 && sourceSize == 2 && channel[0] == 0x00214038)
+    if (sourceMode == 2 && destinationMode == 0 && sourceSize == 2 && channel[0] == fifo)
         return cacheMemoryRange(channel[1], channel[2], true);
-    if (sourceMode == 0 && destinationMode == 2 && destinationSize == 2 && channel[1] == 0x00214038)
+    if (sourceMode == 0 && destinationMode == 2 && destinationSize == 2 && channel[1] == fifo)
         return cacheMemoryRange(channel[0], channel[2], false);
     return false;
 }
@@ -484,7 +489,7 @@ bool Imx1Bootstrap::cardDmaConfigurationValid(unsigned number, const uint32_t* c
 void Imx1Bootstrap::cardDmaService() {
     SourceChange change(*this);
     for (unsigned number = 0; number < 10 && mmcsd.dataWaiting(); ++number) {
-        if (!(cardDma.active & (1u << number))) continue;
+        if (!(cardDma.active & (1u << number)) || dmaChannels[number][4] != 13) continue;
         auto& channel = dmaChannels[number];
         const bool toCard = channel[1] == 0x00214038;
         if (toCard != mmcsd.dataWrite()) continue;
@@ -501,6 +506,39 @@ void Imx1Bootstrap::cardDmaService() {
             if (moved < size) break;
         }
         if (cardDma.moved[number] == channel[2]) {
+            dmaStatus |= 1u << number;
+            cardDma.active &= ~(1u << number);
+        }
+    }
+}
+
+// The same for the Memory Stick controller's FIFO.
+void Imx1Bootstrap::stickDmaService() {
+    SourceChange change(*this);
+    for (unsigned number = 0; number < 10; ++number) {
+        auto& channel = dmaChannels[number];
+        if (!(cardDma.active & (1u << number)) || channel[4] != Imx1MemoryStick::dmaRequest) continue;
+        const bool toStick = channel[1] == Imx1MemoryStick::fifoAddress;
+        const uint32_t base = toStick ? channel[0] : channel[1];
+        uint32_t& moved = cardDma.moved[number];
+        while (moved < channel[2]) {
+            const uint32_t address = base + moved;
+            const uint32_t bytes = std::min({channel[2] - moved, clie.stick->dmaBytes(toStick), 0x1000 - (address & 0xfff)});
+            uint8_t* page = bytes ? plainPage(address & ~0xfffu, !toStick) : nullptr;
+            if (!page) break;
+            uint8_t* at = page + (address & 0xfff);
+            for (uint32_t n = 0; n < bytes; n += 2) {
+                if (toStick) clie.stick->push(uint16_t(at[n] | (n + 1 < bytes ? at[n + 1] << 8 : 0)));
+                else {
+                    const uint16_t word = clie.stick->pop();
+                    at[n] = uint8_t(word);
+                    if (n + 1 < bytes) at[n + 1] = uint8_t(word >> 8);
+                }
+            }
+            if (!toStick && dmaStoreHook) dmaStoreHook(dmaStoreContext, address & ~0xfffu);
+            moved += bytes;
+        }
+        if (moved == channel[2]) {
             dmaStatus |= 1u << number;
             cardDma.active &= ~(1u << number);
         }
@@ -1229,8 +1267,8 @@ Imx1BootstrapAccess Imx1Bootstrap::access(uint32_t address, uint32_t size, bool 
                         const auto planned = memoryDmaPlan(number, next.data(), memoryClocks);
                         if (planned != Imx1BootstrapAccess::ok) return planned;
                     } else if (number == pcmDma() ? !pcmDmaConfigurationValid(next.data()) : !cardDmaConfigurationValid(number, next.data()))
-                        return number != pcmDma() && !mmcsd.card() ? Imx1BootstrapAccess::sideEffect :
-                               number != pcmDma() && next[4] == 13 ? Imx1BootstrapAccess::memoryUnavailable :
+                        return number != pcmDma() && !mmcsd.card() && next[4] != Imx1MemoryStick::dmaRequest ? Imx1BootstrapAccess::sideEffect :
+                               number != pcmDma() && (next[4] == 13 || next[4] == Imx1MemoryStick::dmaRequest) ? Imx1BootstrapAccess::memoryUnavailable :
                                Imx1BootstrapAccess::sideEffect;
                 }
                 const auto source = (value >> 10) & 3, destination = (value >> 12) & 3;
@@ -1270,7 +1308,8 @@ Imx1BootstrapAccess Imx1Bootstrap::access(uint32_t address, uint32_t size, bool 
                 } else if (!(cardDma.active & (1u << number))) {
                     cardDma.active |= 1u << number;
                     cardDma.moved[number] = 0;
-                    cardDmaService();
+                    if (channel[4] == 13) cardDmaService();
+                    else stickDmaService();
                 }
             }
         } else value = channel[word];
@@ -1722,7 +1761,14 @@ Imx1BootstrapAccess Imx1Bootstrap::clieAccess(uint32_t address, uint32_t size, b
         return Imx1BootstrapAccess::ok;
     }
     // The Memory Stick controller's registers are halfwords, the others words.
-    if (size != (Imx1ClieBoard::memoryStick(address) ? 2u : 4u)) return Imx1BootstrapAccess::width;
+    if (Imx1ClieBoard::memoryStick(address)) {
+        if (!clie.stick) return Imx1BootstrapAccess::unmapped;
+        if (size != 2) return Imx1BootstrapAccess::width;
+        clie.stick->access(address & 0xfff, write, value);
+        if (write && cardDma.active) stickDmaService();
+        return Imx1BootstrapAccess::ok;
+    }
+    if (size != 4) return Imx1BootstrapAccess::width;
     switch (clie.access(address, write, value)) {
         case Imx1ClieAccess::ok: return Imx1BootstrapAccess::ok;
         case Imx1ClieAccess::unmapped: return Imx1BootstrapAccess::unmapped;

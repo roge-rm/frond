@@ -2240,7 +2240,9 @@
         "battery",
         "indicators"
       ],
-      "hardware_supported": [],
+      "hardware_supported": [
+        "memory-stick"
+      ],
       "colour_lcd": false,
       "os": "palm-os",
       "cpu_hz": 196608000,
@@ -2276,7 +2278,7 @@
         64,
         128
       ],
-      "ms_pro_max_mb": 0,
+      "ms_pro_max_mb": 1886,
       "available": false,
       "setup": "",
       "launcher": "",
@@ -2354,7 +2356,9 @@
         "battery",
         "indicators"
       ],
-      "hardware_supported": [],
+      "hardware_supported": [
+        "memory-stick"
+      ],
       "colour_lcd": false,
       "os": "palm-os",
       "cpu_hz": 196608000,
@@ -2390,7 +2394,7 @@
         64,
         128
       ],
-      "ms_pro_max_mb": 0,
+      "ms_pro_max_mb": 1886,
       "available": false,
       "setup": "",
       "launcher": "",
@@ -2468,7 +2472,9 @@
         "battery",
         "indicators"
       ],
-      "hardware_supported": [],
+      "hardware_supported": [
+        "memory-stick"
+      ],
       "colour_lcd": false,
       "os": "palm-os",
       "cpu_hz": 196608000,
@@ -2504,7 +2510,7 @@
         64,
         128
       ],
-      "ms_pro_max_mb": 0,
+      "ms_pro_max_mb": 1886,
       "available": false,
       "setup": "",
       "launcher": "",
@@ -2584,7 +2590,9 @@
         "battery",
         "indicators"
       ],
-      "hardware_supported": [],
+      "hardware_supported": [
+        "memory-stick"
+      ],
       "colour_lcd": false,
       "os": "palm-os",
       "cpu_hz": 196608000,
@@ -2620,7 +2628,7 @@
         64,
         128
       ],
-      "ms_pro_max_mb": 0,
+      "ms_pro_max_mb": 1886,
       "available": false,
       "setup": "",
       "launcher": "",

@@ -176,7 +176,17 @@ class Imx1Bootstrap {
     Imx1BootstrapAccess setClieKeys(uint32_t pressed);
     // Saved in its own section, only by a CLIÉ.
     static constexpr uint32_t clieStateVersion = Imx1ClieBoard::stateVersion;
-    template <class A> void stateClie(A& a) { SourceChange change(*this); clie.state(a); }
+    template <class A> void stateClie(A& a) {
+        SourceChange change(*this);
+        clie.state(a);
+        // The stick's DMA goes through the card channels.
+        a.Do32(cardDma.active).DoBuffer32(cardDma.moved, 11);
+        a.Require(!(cardDma.active & ~0x3ffu), "stick dma channel");
+        for (unsigned n = 0; n < 10 && a.ok(); ++n)
+            a.Require(!(cardDma.active & (1u << n)) || ((dmaChannels[n][3] & 1) && cardDma.moved[n] <= dmaChannels[n][2]),
+                      "stick dma count");
+    }
+    void setClieStick(Imx1MemoryStick* stick) { SourceChange change(*this); clie.stick = stick; }
     void setLcdcContrastOnly(bool enabled) { lcdcContrastOnly = enabled; }
     uint32_t lcdcContrastPhase() const { return contrastPhase; }
     // LCDC PWMR (0x0020502c) as last written: on the Zodiac its contrast output sets the speaker volume.
@@ -696,6 +706,7 @@ class Imx1Bootstrap {
     // The MMCSD card's data DMA: a channel other than 10 on request 13 (SDHC) between BUFFER_ACCESS and RAM.
     bool cardDmaConfigurationValid(unsigned number, const uint32_t* channel) const;
     void cardDmaService();
+    void stickDmaService();
     bool pcmDmaSourceValid(uint32_t address, uint32_t bytes) const;
     bool pcmDmaConfigurationValid(const uint32_t* channel) const;
     void pcmDmaBeat();

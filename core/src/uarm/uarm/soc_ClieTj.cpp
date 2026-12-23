@@ -1,4 +1,5 @@
 #include "soc_ClieTj.h"
+#include "imx1_memory_stick.h"
 
 #include <algorithm>
 #include <chrono>
@@ -22,7 +23,7 @@ constexpr auto runHostLimit = std::chrono::milliseconds(12);
 
 // Inputs that idle high on all of them: PA1 (charging, low), PB8 (stick in, low), PB9 and PB14 (switches), PC13 (pen,
 // low) and PD9 (battery supervisor).
-constexpr uint32_t chargingPinA = 1u << 1, idlePinsB = (1u << 8) | (1u << 9) | (1u << 14), penPinC = 1u << 13,
+constexpr uint32_t chargingPinA = 1u << 1, stickPinB = 1u << 8, idlePinsB = stickPinB | (1u << 9) | (1u << 14), penPinC = 1u << 13,
                    idlePinsD = 1u << 9;
 
 // The TJ25 and TJ35 have the key columns on PA20 to PA22, the TJ27 and TJ37 on PC3 to PC6 with PC6's never pressed.
@@ -120,7 +121,13 @@ struct SocClieTj::InputPort final : ZodiacInputPort {
     SocClieTj& soc;
 };
 
-SocClieTj::~SocClieTj() { paceReleaseExternalMemory(static_cast<RomPace*>(this)); }
+SocClieTj::~SocClieTj() {
+    msCtrlrDestroy(stickSlot);
+    paceReleaseExternalMemory(static_cast<RomPace*>(this));
+}
+
+SocClieTj::SocClieTj(DeviceType5 type)
+    : device(type), wiring(clieTjWiring(type)), i2c(wiring.codec), stick(std::make_unique<Imx1MemoryStick>()) {}
 
 SocClieTj* SocClieTj::Create(DeviceType5 device, const uint8_t* archiveData, size_t archiveSize, std::vector<uint8_t> image,
                              std::string& error) {
@@ -140,6 +147,8 @@ SocClieTj* SocClieTj::Create(DeviceType5 device, const uint8_t* archiveData, siz
         return nullptr;
     }
     imx1MachineSetGuestExceptions(soc->machine, true);
+    soc->stick->reset();
+    imx1MachineSetMemoryStick(soc->machine, soc->stick.get());
     if (soc->wiring.codec) {
         soc->pcm.machine = soc->machine;
         soc->pcm.codec = &soc->i2c;
@@ -212,6 +221,7 @@ void SocClieTj::Reset() {
     i2c.setImage(image);
     StateChanged();
     ApplyBattery();
+    ApplyStick();
 }
 
 void SocClieTj::HardReset() {
@@ -242,6 +252,7 @@ bool SocClieTj::Load(size_t size, void* data) {
     SoC::Reset();
     StateChanged();
     ApplyBattery();
+    ApplyStick();
     return true;
 }
 
@@ -254,6 +265,39 @@ bool SocClieTj::SetBattery(const BatteryPower& value) {
     battery = value;
     ApplyBattery();
     return true;
+}
+
+MemoryStickCard* SocClieTj::classicMemoryStick() { return stick->classic(); }
+MemoryStickProCard* SocClieTj::memoryStickProCard() { return stick->pro(); }
+bool SocClieTj::memoryStickInserted() const { return stick->inserted(); }
+void SocClieTj::swapMemoryStickOnLoad(bool swap) { stick->swapOnLoad(swap); }
+
+void SocClieTj::ApplyStick() {
+    if (!halted && !SetPins(1, stick->inserted() ? 0 : stickPinB, stickPinB))
+        std::cerr << "CLIÉ TJ: the Memory Stick switch could not be set" << std::endl;
+}
+
+bool SocClieTj::attachMemoryStick(std::unique_ptr<MemoryStickCard>&& card, bool inserted) {
+    stick->attach(std::move(card), inserted);
+    ApplyStick();
+    return true;
+}
+
+bool SocClieTj::attachMemoryStickPro(MsProStore&& store, bool inserted, bool writeProtected) {
+    stick->attach(std::move(store), inserted, writeProtected);
+    ApplyStick();
+    return true;
+}
+
+bool SocClieTj::setMemoryStickInserted(bool inserted) {
+    if (!stick->setInserted(inserted)) return false;
+    ApplyStick();
+    return true;
+}
+
+void SocClieTj::detachMemoryStick() {
+    stick->detach();
+    ApplyStick();
 }
 
 // ASSUMPTION "CLIÉ TJ charge pin": PA1 low is charging; the DAL lights the charge light on it.

@@ -14,6 +14,8 @@ enum class Imx1ClieAccess { ok, unmapped, width, reservedBits, sideEffect };
 // The parts of the CLIÉ TJ series board the Zodiac doesn't use: the LCD controller with its palette, SPI1 with an
 // ADS7846-type converter, the AIPI registers, the key matrix, and the register bits Imx1Cgm and Imx1Sysctrl leave
 // out. Imx1Bootstrap gives it its accesses and time only when the board is a CLIÉ. Chapters are MC9328MX1RM's.
+class Imx1MemoryStick;
+
 class Imx1ClieBoard {
    public:
     // Key matrix bits: row (PA17 to PA19) times 3 plus column (PA20 to PA22), from the DAL's table at 0x280f0. With the
@@ -99,14 +101,14 @@ class Imx1ClieBoard {
     // CSCR's CLKO source and GPCR's MMA and CSI bits: kept here and read back, with no effect on this board.
     uint32_t clockOutput = 0;
     uint32_t accessControl = 3;
-    // The Memory Stick controller's halfword registers from 0x21a000. Setup only: they read back.
-    uint16_t memoryStickRegisters[10] = {};
+    // The Memory Stick controller, which the machine's owner keeps. Without one its registers are absent. Not saved here.
+    Imx1MemoryStick* stick = nullptr;
     // The camera interface's control register, whose clock output on PA3 runs the codec. The rest of it is absent.
     uint32_t cameraControl = 0;
     // The DMA channel playing sound, 10 while there is none.
     uint8_t soundChannel = 10;
 
-    static constexpr uint32_t stateVersion = 2;
+    static constexpr uint32_t stateVersion = 3;
     template <class A> void state(A& a) {
         a.Do32(clockOutput).Do32(accessControl).Do32(keys);
         a.Do16(samples.x).Do16(samples.y).Do16(samples.battery).Do16(samples.aux);
@@ -114,7 +116,7 @@ class Imx1ClieBoard {
         a.Do32(spiControl).Do32(spiInterrupts).Do32(spiPeriod).Do32(spiDma).Do32(spiRemaining);
         a.DoBuffer16(spiTx, 8).DoBuffer16(spiRx, 8).Do32(spiTxCount).Do32(spiRxCount).DoBool(spiOverrun);
         a.Do32(converterOut).Do32(converterBytes).Do64(frameClocks).Do8(frameStatus);
-        a.DoBuffer16(memoryStickRegisters, 10).Do32(cameraControl).Do8(soundChannel);
+        a.Do32(cameraControl).Do8(soundChannel);
         a.DoBuffer16(asicLatch, 4).DoBuffer16(asicDirection, 4).DoBuffer16(asicControl, 16).DoBuffer16(asicOther, 16);
         a.Require(!(keys & ~keyMask) && spiTxCount <= 8 && spiRxCount <= 8 && converterBytes <= 2 && !(frameStatus & ~3) && soundChannel <= 10, "clie board");
     }
@@ -178,8 +180,7 @@ inline constexpr uint32_t lcdcMasks[16] = {0xfffffffc, 0x03f001ff, 0x000003ff, 0
                                     0x800f000f, 0x00000003, 0x00000007, 0x00000000};
 inline constexpr const char* spiNames[8] = {"SPI1.RXDATA", "SPI1.TXDATA", "SPI1.CONTROL", "SPI1.INT",
                                      "SPI1.TEST", "SPI1.PERIOD", "SPI1.DMA", "SPI1.RESET"};
-// The command and FIFO registers move data, so they stay refused until there is a stick.
-inline constexpr const char* memoryStickNames[10] = {nullptr, "MSHC.MSCS", nullptr, "MSHC.MSICS", "MSHC.MSPPCD",
+inline constexpr const char* memoryStickNames[10] = {"MSHC.MSCMD", "MSHC.MSCS", "MSHC.MSFIFO", "MSHC.MSICS", "MSHC.MSPPCD",
                                                      "MSHC.MSC2", "MSHC.MSACD", "MSHC.MSFAECS", "MSHC.MSCLKD", "MSHC.MSDRQC"};
 inline constexpr const char* aipiNames[6] = {"AIPI1.PSR0", "AIPI1.PSR1", "AIPI1.PAR", "AIPI2.PSR0", "AIPI2.PSR1", "AIPI2.PAR"};
 }  // namespace imx1Clie
@@ -202,13 +203,6 @@ inline const char* Imx1ClieBoard::registerName(uint32_t address) {
 
 inline Imx1ClieAccess Imx1ClieBoard::access(uint32_t address, bool write, uint32_t& value) {
     if (!registerName(address)) return Imx1ClieAccess::unmapped;
-    if (memoryStick(address)) {
-        // What the slot driver sets up and puts to sleep with no stick in. MSCS bit 15 resets and clears itself.
-        uint16_t& reg = memoryStickRegisters[(address & 0xfff) / 2];
-        if (write) reg = value & ((address & 0xfff) == 2 ? 0x7fff : 0xffff);
-        else value = reg;
-        return Imx1ClieAccess::ok;
-    }
     if (address & 3) return Imx1ClieAccess::width;
     const uint32_t offset = address & 0xfff, page = address & 0xfffff000;
     if (page == 0x00205000) return lcdAccess(offset, write, value);
