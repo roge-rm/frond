@@ -2379,6 +2379,7 @@ AirSyncResponse AirSyncServer::Handle(const AirSyncRequest& request) {
         response = {};
         response.status = 500;
     }
+    response.request = requests;
     Trace("< " + std::to_string(response.status) + " " + Hex(response.body));
     return response;
 }
@@ -2627,7 +2628,7 @@ void AirSyncServer::Active() {
 void AirSyncServer::Serve(SyncStream& stream) {
     Bytes buffer;
     uint8_t chunk[4096];
-    bool answered = false;
+    unsigned answered = 0;  // the last request answered here
     struct Receiving {
         AirSyncServer& server;
         bool on{false};
@@ -2651,9 +2652,10 @@ void AirSyncServer::Serve(SyncStream& stream) {
             if (buffer.size() > 65536) return;
             const long count = stream.Read(chunk, sizeof(chunk), 500);
             if (count < 0) {
-                // The guest closes the connection itself after the last answer.
+                // The guest closes the connection itself after the last answer. An older one can
+                // close while a newer answer is still on its way.
                 std::lock_guard lock(mutex);
-                if (!stopping && answered && stream.Drained())
+                if (!stopping && answered && answered == requests && stream.Drained())
                     for (const auto& [kind, unused] : sent) taken.insert(kind);
                 return;
             }
@@ -2709,7 +2711,7 @@ void AirSyncServer::Serve(SyncStream& stream) {
         bytes.insert(bytes.end(), response.body.begin(), response.body.end());
         if (!stream.Write(bytes.data(), bytes.size())) return;
         Active();
-        answered = true;
+        answered = response.request;
     }
 }
 
