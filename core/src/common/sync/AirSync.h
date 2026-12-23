@@ -113,6 +113,8 @@ class AirSyncServer {
 
 // The folder ServerId Frond gives a kind, and its item ServerIds as "<folder>:<record id>".
 std::string AirSyncFolderId(PimKind kind);
+// Call before the device gets a new partnership, which can follow a reset that wiped it.
+bool AirSyncNewPartnership(SyncProfile& profile, const std::string& deviceKey, std::string& error);
 std::string AirSyncBase64(const Bytes& data);
 
 }  // namespace frondSync

@@ -1330,6 +1330,8 @@ void Must(bool ok, const std::string& error) {
 //   its items. "<scope>/former" has the links from before, so an item that is only old on one
 //   side finds its record instead of making a second one; ids are the ones already found.
 //   Trusted: every answer behind those links was confirmed.
+// - airsync-older: "1" while the device's items may be older than its links or typed in again:
+//   it posted an earlier key, as an older session does, or got a new partnership after a reset.
 // - airsync-tracked: "1" once the device has confirmed an answer of this kind.
 // - airsync-held: the last key an estimate request showed the device has.
 class CollectionSync {
@@ -1398,6 +1400,7 @@ class CollectionSync {
         if (!Current(key, stored)) {
             // An empty, garbled or stale key, or none stored: the device starts again from 0.
             outcome = Outcome::stale;
+            NoteOlder(key, stored);
             response.Add(pageAirSync, as::SyncKey, "0");
             response.Add(pageAirSync, as::CollectionId, folder.id);
             response.Add(pageAirSync, as::Status, "3");
@@ -1443,6 +1446,7 @@ class CollectionSync {
             if (current > 2) {
                 ClearLinks("/former", former);
                 found.clear();
+                Must(profile.SetDeviceValue(scope, "airsync-older", "", &error), error);
             }
         }
         // The same for commands the device could still send again.
@@ -1488,6 +1492,7 @@ class CollectionSync {
         // Without anything to get, WM5 wouldn't send the Sync that tells it to start again.
         const bool restart = Digits(key) && key != "0" && !Current(key, stored);
         outcome = restart ? Outcome::stale : key == stored ? Outcome::confirmed : key == base ? Outcome::lost : Outcome::none;
+        if (restart) NoteOlder(key, stored);
         std::string error;
         if (outcome == Outcome::confirmed && !base.empty()) {
             Must(profile.SetDeviceValue(scope, "airsync-tracked", "1", &error), error);
@@ -1511,6 +1516,12 @@ class CollectionSync {
     // The device has this folder's state as of the last answer, or of the one before if that was lost.
     bool Current(const std::string& key, const std::string& stored) const {
         return Digits(key) && Digits(stored) && (key == stored || key == base);
+    }
+
+    void NoteOlder(const std::string& key, const std::string& stored) {
+        std::string error;
+        if (Digits(key) && Digits(stored) && std::stoll(key) < std::stoll(stored))
+            Must(profile.SetDeviceValue(scope, "airsync-older", "1", &error), error);
     }
 
     static std::pair<int64_t, std::set<int64_t>> ParseKeyed(const std::string& text) {
@@ -1942,12 +1953,19 @@ class CollectionSync {
         const auto was = former.find(id);
         if (was == former.end() || found.count(id) || was->second.revision != match->revision || !Alike(*match, item))
             return std::nullopt;
-        ApplyChange(data, *match, zone, supported);
+        // What a whole item leaves out was removed on the device, unless it is an older copy or was
+        // typed in again. Then a note or picture stays here and goes back.
+        auto whole = *match;
+        ApplyWhole(data, whole, zone, supported);
+        if (profile.DeviceValue(scope, "airsync-older").empty()) *match = whole;
+        else ApplyChange(data, *match, zone, supported);
+        const bool more = ItemHash(*match, zone) != ItemHash(whole, zone);
         Must(profile.SavePimRecord(*match, error), error);
         ++counts.fromDevice;
         // When it was already sent, the older version there gets this one as a Change.
         if (links.count(id)) return drop(id);
         Remember(*match);
+        if (more) resend.insert(id);
         Commanded(id);
         Found(id);
         return ItemId(folder, id);
@@ -2268,6 +2286,12 @@ std::string AirSyncFolderId(PimKind kind) {
     for (const auto& folder : folderInfo)
         if (folder.kind == kind) return folder.id;
     return {};
+}
+
+bool AirSyncNewPartnership(SyncProfile& profile, const std::string& deviceKey, std::string& error) {
+    for (const auto& folder : folderInfo)
+        if (!profile.SetDeviceValue("airsync:" + deviceKey + "/" + folder.className, "airsync-older", "1", &error)) return false;
+    return true;
 }
 
 std::string AirSyncBase64(const Bytes& data) { return Base64(data); }

@@ -423,6 +423,7 @@ void ActiveSyncSession::Run() {
             const bool automatic = profile.DeviceValue(key, "activesync-pair").empty();
             progress("partnership", 0, 0, {});
             try {
+                if (!AirSyncNewPartnership(profile, key, error)) throw std::runtime_error(error);
                 connected.userId = EnsureActiveSyncPartnership(client.get(), profile.PcId(), info.guid);
                 if (!library.FinishAssignment(connected, error) || !profile.ConfirmActiveSyncPairing(key, error))
                     throw std::runtime_error(error);
