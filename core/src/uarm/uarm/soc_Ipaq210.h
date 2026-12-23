@@ -108,7 +108,7 @@ private:
     void ApplyInputs(bool reportEdges);
     static void Alarm(void* context);
     static void Resume(void* context, bool deep);
-    // clocks: how much NAND and DMA work to do, one step a clock. wasAsleep: at the start of these cycles.
+    // clocks: how much NAND, DMA and graphics work to do, one step a clock. wasAsleep: at the start of these cycles.
     void Advance(uint64_t cycles, uint64_t phasePerCycle, uint32_t clocks, bool wasAsleep);
     uint32_t TicksToEvent(bool asleep, bool spinning);
     void RestoreCard(bool wasInserted, const char* id);
@@ -145,10 +145,11 @@ private:
     uint64_t powerWakes = 0, powerReleaseAt = 0;
     std::array<uint64_t, 12> matrixReleaseAt{};
     bool dmaPending = false, sspPending = false;
-    bool nandStarted = false;  // in the batch under way, so it takes one step at its end; not saved
+    // In the batch under way, so they take one step at its end. Not saved.
+    bool nandStarted = false, graphicsStarted = false;
     uint64_t ticks = 0, timerPhase = 0;
     // Fast runs the CPU to the next board event; Exact stops at every OS timer tick. batchPhase is timerPhase's
-    // step for each clock of the run under way, for timer accesses inside it. NAND and DMA work takes a step every
+    // step for each clock of the run under way, for timer accesses inside it. NAND, DMA and graphics work takes a step every
     // clocksPerStep clocks in both engines, whatever the memory charges are; stepPhase is the clocks into the next one.
     // SSP work takes one step an Advance.
     // None of these are saved.
