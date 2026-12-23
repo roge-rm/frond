@@ -262,7 +262,9 @@ def main(kind, *args):
     if kind == "windows":
         package, licences = args
         msys = subprocess.run(["cygpath", "-m", "/"], capture_output=True, text=True, check=True).stdout.strip()
-        write(os.path.join(licences, NAME), windows(package, msys, os.environ.get("MSYSTEM_PREFIX", "/ucrt64").strip("/")))
+        # MSYS2 hands /ucrt64 to Windows programs as a full path, D:/msys64/ucrt64.
+        prefix = os.environ.get("MSYSTEM_PREFIX", "/ucrt64").rstrip("/").split("/")[-1]
+        write(os.path.join(licences, NAME), windows(package, msys, prefix))
     elif kind == "mac":
         app, prefix, licences = args
         write(os.path.join(licences, NAME), mac(app, prefix))
