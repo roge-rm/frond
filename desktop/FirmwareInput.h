@@ -71,6 +71,9 @@ inline bool isDana(Device device) { return device != Device::automatic && device
 inline constexpr Device tungstenTDevice = static_cast<Device>(deviceTypeTungstenT);
 inline constexpr Device tungstenT2Device = static_cast<Device>(deviceTypeTungstenT2);
 inline bool isTungstenSlider(Device device) { return deviceTypeIsTungstenSlider5(int(device)); }
+inline bool hasPalmSlider(Device device) { return deviceTypeHasPalmSlider5(int(device)); }
+// The Zire 71 starts with its camera covered.
+inline bool keyboardShownByDefault(Device device) { return int(device) != deviceTypePalmZire71; }
 inline constexpr Device treoDevice = static_cast<Device>(deviceTypeTreo650);
 inline bool isTreo(Device device) { return device == treoDevice; }
 inline treo650Firmware::Variant treoIpl(const QByteArray& bytes) {

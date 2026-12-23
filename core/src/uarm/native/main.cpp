@@ -4425,9 +4425,14 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             controlView.keyboard = display.keyboard;
             n8x0Machine->SetSlideOpen(display.keyboard);
         }
+        // The Tungsten T's slider covers its writing area, the Zire 71's shows the base under its face.
+        const auto setSliderView = [&] {
+            controlView.sliderClosed = deviceTypeIsTungstenSlider5(deviceType) && !display.keyboard;
+            controlView.sliderOpen = deviceType == deviceTypePalmZire71 && display.keyboard;
+        };
         if (palmSlider) {
             display.keyboard = options.sliderOpen.value_or(!options.hideKeyboard && tungstenSoc->SliderOpen());
-            controlView.sliderClosed = !display.keyboard;
+            setSliderView();
             tungstenSoc->SetSliderOpen(display.keyboard);
         }
         controlView.gamepad = display.gamepad;
@@ -5574,7 +5579,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                     }
                     if (revo || treo || h4350 || siboDevice || mde || deviceType == deviceTypeHp360lx) controlView.keyboard = display.keyboard;
                     if (deviceType == deviceTypeNokiaN810 || n900) controlView.keyboard = display.keyboard;
-                    if (palmSlider) controlView.sliderClosed = !display.keyboard;
+                    if (palmSlider) setSliderView();
                     controlView.bare = !display.buttons;
                     arrangeForRotation(shownRotation);
                     const bool wasFitted = fitted;

@@ -1504,7 +1504,7 @@ inline bool deviceTypeIsPsionEpoc5(int32_t deviceType) {
 
 // A drawn keyboard, keypad or slider that can be closed in the display settings.
 inline bool deviceKeyboardChoice5(int32_t deviceType) {
-    return deviceTypeIsTungstenSlider5(deviceType) || deviceType == deviceTypeTG50 || deviceTypeIsClieUx5(deviceType) ||
+    return deviceTypeHasPalmSlider5(deviceType) || deviceType == deviceTypeTG50 || deviceTypeIsClieUx5(deviceType) ||
            deviceType == deviceTypeTreo650 || deviceType == deviceTypeH4350 || deviceType == deviceTypeNokiaN810 ||
            deviceType == deviceTypeNokiaN900 ||
            deviceType == deviceTypeHp360lx || deviceTypeIsJornada5(deviceType) || deviceType == deviceTypeMicrosoftDeviceEmulator ||

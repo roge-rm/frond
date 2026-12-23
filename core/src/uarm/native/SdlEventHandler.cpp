@@ -963,15 +963,24 @@ bool SdlEventHandler::MovePen(int x, int y, bool hover) {
 bool SdlEventHandler::SliderGripAt(int x, int y) const {
     if (!sliderSink || controlView.bare) return false;
     const auto panel = ScreenRect();
-    const int seam = panel.y + panel.h;
+    int top = panel.y + panel.h, height = 18;
+    if (shownControls->sliderHeight) {
+        // The Zire 71's lip under the keys, and the base below it once it's out.
+        const int strip = deviceControlsHeight(*shownControls, ScreenWidth(), controlView);
+        if (controlView.sliderOpen) height += shownControls->sliderHeight;
+        top += (strip - height) * scale;
+    }
     return std::abs(x - (panel.x + panel.w / 2)) < 48 * scale &&
-           y >= seam && y < seam + 18 * scale;
+           y >= top && y < top + height * scale;
 }
 
 void SdlEventHandler::FinishSliderDrag(float dx, float dy) {
     // A tap, short slip or mostly sideways movement leaves the slider where it is.
-    const float distance = controlView.sliderClosed ? dy : -dy;
-    if (distance >= 24 * scale && distance >= 2 * std::abs(dx)) sliderSink(controlView.sliderClosed);
+    // The Tungsten T's slider opens downwards. On the Zire 71 the face goes up.
+    const bool lifts = shownControls->sliderHeight;
+    const bool closed = lifts ? !controlView.sliderOpen : controlView.sliderClosed;
+    const float distance = closed != lifts ? dy : -dy;
+    if (distance >= 24 * scale && distance >= 2 * std::abs(dx)) sliderSink(closed);
 }
 
 void SdlEventHandler::ReleasePointer() {

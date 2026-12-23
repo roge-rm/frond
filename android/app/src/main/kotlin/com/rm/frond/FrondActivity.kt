@@ -320,7 +320,7 @@ open class FrondActivity : SDLActivity() {
                 // The core turns capture off and on by itself too, around a TG50 sleep.
                 runOnUiThread { menuModel?.acceptMicrophone(state) }
             }
-            if (name == "slider" && launchDevice().tungstenSlider && state in listOf("open", "closed"))
+            if (name == "slider" && launchDevice().palmSlider && state in listOf("open", "closed"))
                 runOnUiThread { acceptSliderState(state == "open") }
             if (name == "dana-view" && launchDevice().isDana()) {
                 DanaViewState.parse(state)?.let { acceptDanaState(it) }
@@ -533,9 +533,9 @@ open class FrondActivity : SDLActivity() {
             arguments += listOf("--microdrive", File(machineFolder, ZaurusImages.CF).path, "--microdrive-writable")
         }
         if (device.coreDefaultsFast && machineSettings.engine == Engine.EXACT) arguments += listOf("--engine", "exact")
-        if (device.tungstenSlider) arguments += listOf("--slider", if (machineSettings.showKeyboard) "open" else "closed")
+        if (device.palmSlider) arguments += listOf("--slider", if (machineSettings.showKeyboard) "open" else "closed")
         arguments += machineSettings.arguments(
-            soundSupported = device.sound, tg50Controls = device.keyboardChoice && !device.tungstenSlider, jogControls = device.jogControls,
+            soundSupported = device.sound, tg50Controls = device.keyboardChoice && !device.palmSlider, jogControls = device.jogControls,
             gamepadSupported = device.clieGamepad, m68k = device.runs68k, colourLcd = device.colourLcd,
             touchHidden = launchTouchHidden(), headphonesSupported = device.headphonesSupported, lowRes = device.lowRes, density = wholeDensity(resources.displayMetrics.density),
         )
@@ -923,7 +923,7 @@ open class FrondActivity : SDLActivity() {
     private external fun cancelSliderTouch()
 
     override fun createSDLSurface(context: android.content.Context): org.libsdl.app.SDLSurface =
-        if (launchDevice().tungstenSlider) object : org.libsdl.app.SDLSurface(context) {
+        if (launchDevice().palmSlider) object : org.libsdl.app.SDLSurface(context) {
             override fun onTouch(view: android.view.View, event: android.view.MotionEvent): Boolean {
                 if (event.actionMasked == android.view.MotionEvent.ACTION_CANCEL) cancelSliderTouch()
                 return super.onTouch(view, event)
