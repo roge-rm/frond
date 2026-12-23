@@ -30,6 +30,8 @@ bool tg50BoardLidClosed(const Tg50Board *);
 bool tg50BoardScreenTurned(const Tg50Board *);
 // The guest scans the NX panel from the other end (uc A12 high).
 bool tg50BoardPanelReversed(const Tg50Board *);
+// The CF slot, null on the TG50.
+class ClieNxCf* tg50BoardCf(const Tg50Board *);
 class CsrBcspRadio;
 CsrBcspRadio* tg50BoardBluetooth(Tg50Board *);
 void tg50BoardTouch(Tg50Board *, int x, int y);

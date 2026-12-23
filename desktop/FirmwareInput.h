@@ -97,6 +97,9 @@ inline constexpr Device mdeDevice = static_cast<Device>(deviceTypeMicrosoftDevic
 inline bool isMde(Device device) { return device == mdeDevice; }
 inline constexpr Device ipaq210Device = static_cast<Device>(deviceTypeIpaq210);
 inline bool isIpaq210(Device device) { return device == ipaq210Device; }
+inline bool isClieNx73(Device device) { return deviceTypeIsClieNx73Board5(int(device)); }
+// A CF slot that also takes a network card.
+inline bool hasCfNetworkSlot(Device device) { return isZaurus(device) || isIpaq210(device) || isClieNx73(device); }
 inline constexpr Device aximX51vDevice = static_cast<Device>(deviceTypeAximX51v);
 
 inline x51vImage::Status aximX51vImage(QFile& file) {

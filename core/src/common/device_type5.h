@@ -299,12 +299,13 @@ constexpr bool deviceTypeIsJornada5(int type) {
     return type == deviceTypeHpJornada720 || type == deviceTypeHpJornada728 || type == deviceTypeHpJornada820;
 }
 
+// The NX70V, NX60 and NZ90 have a CF slot too, but nothing in their ROMs drives a card.
 constexpr bool deviceTypeHasCompactFlash5(int deviceType) {
     return deviceTypeIsZaurus5(deviceType) || deviceTypeIsPsion5mxFamily5(deviceType) ||
            deviceType == deviceTypeHp360lx || deviceType == deviceTypePsionSeries5 ||
            deviceType == deviceTypeOregonOsaris || deviceType == deviceTypeGeofoxOne ||
            deviceType == deviceTypeIpaq210 || deviceType == deviceTypeClieVZ90 ||
-           deviceType == deviceTypeAximX51v || deviceTypeIsJornada5(deviceType) ||
+           deviceType == deviceTypeAximX51v || deviceTypeIsClieNx73Board5(deviceType) || deviceTypeIsJornada5(deviceType) ||
            deviceTypeIsPsionThera5(deviceType);
 }
 

@@ -91,6 +91,10 @@ bool deviceSpitzPanelQvga(const Device*);
 bool deviceHoldSwitchOn(Device*);
 void devicePeriodic(struct Device *dev, uint32_t tier);
 void deviceNetworkPeriodic(Device* dev);
+// The CLIE NX's CF slot when the ROM drives cards in it, or null.
+class ClieNxCf* deviceClieNxCf(const Device* dev);
+// The built-in card on the PC Card socket, or null.
+class PxaSocketWifi* deviceSocketWifi(Device* dev);
 struct AudioInputSource;
 struct AudioInputDemand;
 AudioInputDemand deviceInputDemand(Device *);

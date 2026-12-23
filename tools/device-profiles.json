@@ -2619,6 +2619,7 @@
       ],
       "hardware_supported": [
         "camera",
+        "compact-flash",
         "hold-switch"
       ],
       "colour_lcd": false,
@@ -2627,7 +2628,9 @@
       "original_hz": 200000000,
       "sound": true,
       "storage_slot": "memory-stick",
-      "card_sockets": [],
+      "card_sockets": [
+        "compact-flash"
+      ],
       "storage_slots": [
         {
           "id": 1,
@@ -2745,6 +2748,7 @@
       ],
       "hardware_supported": [
         "camera",
+        "compact-flash",
         "hold-switch"
       ],
       "colour_lcd": false,
@@ -2753,7 +2757,9 @@
       "original_hz": 200000000,
       "sound": true,
       "storage_slot": "memory-stick",
-      "card_sockets": [],
+      "card_sockets": [
+        "compact-flash"
+      ],
       "storage_slots": [
         {
           "id": 1,

@@ -11,6 +11,7 @@
 #include "cputil.h"
 #include "device.h"
 #include "deviceSonyTG50.h"
+#include "clie_nx_cf.h"
 #include "CsrBcspRadio.h"
 #include "h4350_bluetooth.h"
 #include "x51v_board.h"
@@ -946,25 +947,35 @@ bool deviceResetMicrodriveOverlay(Device* dev) {
     return !dev->spitzPcmcia || spitzPcmciaResetMicrodriveOverlay(dev->spitzPcmcia);
 }
 
+ClieNxCf* deviceClieNxCf(const Device* dev) {
+    return dev->tg50 && deviceTypeIsClieNx73Board5(dev->type) ? tg50BoardCf(dev->tg50) : nullptr;
+}
+PxaSocketWifi* deviceSocketWifi(Device* dev) { return deviceClieNxCf(dev); }
+
 SpitzPcmcia* deviceSpitzPcmcia(Device* dev) { return dev->spitzPcmcia; }
 
 bool deviceInsertCompactFlash(Device* dev, bool writeProtected) {
+    if (auto* cf = deviceClieNxCf(dev)) return cf->InsertStorage(writeProtected);
     return dev->spitzPcmcia && spitzPcmciaInsertCompactFlash(dev->spitzPcmcia, writeProtected);
 }
 
 void deviceEjectCompactFlash(Device* dev) {
+    if (auto* cf = deviceClieNxCf(dev)) cf->EjectStorage();
     if (dev->spitzPcmcia) spitzPcmciaEjectCompactFlash(dev->spitzPcmcia);
 }
 
 bool deviceCompactFlashInserted(const Device* dev) {
+    if (const auto* cf = deviceClieNxCf(dev)) return cf->StorageInserted();
     return dev->spitzPcmcia && spitzPcmciaCompactFlashInserted(dev->spitzPcmcia);
 }
 
 void deviceSetCompactFlashWriteProtect(Device* dev, bool locked) {
+    if (auto* cf = deviceClieNxCf(dev)) cf->SetWriteProtect(locked);
     if (dev->spitzPcmcia) spitzPcmciaSetCompactFlashWriteProtect(dev->spitzPcmcia, locked);
 }
 
 void deviceSetCompactFlashSwapOnLoad(Device* dev, bool allow) {
+    if (auto* cf = deviceClieNxCf(dev)) cf->SetSwapOnLoad(allow);
     if (dev->spitzPcmcia) spitzPcmciaSetCompactFlashSwapOnLoad(dev->spitzPcmcia, allow);
 }
 

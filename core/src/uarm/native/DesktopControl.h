@@ -45,6 +45,7 @@
 #include "../../common/sync/ActiveSync.h"
 #include "../../common/sync/SyncManager.h"
 #include "../../common/sync/SyncStore.h"
+#include "clie_nx_cf.h"
 #include "soc_PXA.h"
 #include "x51v_board.h"
 #include "soc_HpLx.h"
@@ -817,6 +818,9 @@ class DesktopControl {
         if (device == deviceTypeIpaq210 && static_cast<SocIpaq210&>(soc).GetCfNetwork() != SocIpaq210::CfNetwork::off &&
             (command == "cf-create" || command == "cf-insert" || command == "cf-reinsert" || puttingIn))
             return {false, "busy", "Eject the CF network card first."};
+        if (auto* pxa = dynamic_cast<SocPXA*>(&soc); pxa && pxa->ClieCf() && pxa->ClieCf()->WifiInserted() &&
+            (command == "cf-create" || command == "cf-insert" || command == "cf-reinsert" || puttingIn))
+            return {false, "busy", "Eject the Wi-Fi card first."};
         if (command == "cf-create" || command == "cf-insert") {
             if (inserted) return {false, "busy", "Eject the current CF card before replacing it."};
             if (command == "cf-create" && (path.empty() || path.size() > 4 || path.find_first_not_of("0123456789") != std::string::npos))
@@ -1687,6 +1691,22 @@ class DesktopControl {
                     frondNative::noteEjected(*ipaq, true);
             }
             return {true, command, ipaq->CfNetworkState()};
+        }
+        if (command == "clie-cf-network") {
+            auto* pxa = dynamic_cast<SocPXA*>(ctx.soc);
+            auto* slot = pxa ? pxa->ClieCf() : nullptr;
+            if (!slot) return {false, "unsupported", "This command requires a CLIE NX73V or NX80V."};
+            if (path == "wifi" && !slot->WifiInserted()) {
+                if (slot->StorageInserted()) return {false, "busy", "Eject the CF storage card first."};
+                frondNative::settleEject(*pxa, true);
+                if (!slot->InsertWifi()) return {false, "network", "Could not insert the Wi-Fi card."};
+            } else if (path == "off" && slot->WifiInserted()) {
+                slot->EjectWifi();
+                frondNative::noteEjected(*pxa, true);
+            } else if (!path.empty() && path != "wifi" && path != "off") {
+                return {false, "argument", "Use wifi or off."};
+            }
+            return {true, command, slot->WifiState()};
         }
         if (command == "zaurus-sd-family") {
             if (!deviceTypeIsZaurus5(ctx.soc->GetDeviceType()))

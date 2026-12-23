@@ -11,6 +11,7 @@
 
 #include "RAM.h"
 #include "clie_nx_camera.h"
+#include "clie_nx_cf.h"
 #include "cputil.h"
 #include "i2cdev_AN32502A.h"
 #include "i2sdev_AK4534.h"
@@ -33,34 +34,10 @@ constexpr uint32_t tg50MsBase = 0x14000000;
 constexpr uint32_t tg50MsSize = 0x400;
 constexpr uint32_t tg50SramBase = 0xac000000;
 constexpr uint32_t tg50SramSize = 1024;
-constexpr uint32_t nxCfBase = 0x10000000;
-constexpr uint32_t nxCfSize = 0x48;
 
 // NX uc port A inputs. Lid closed and screen turned read low, the Hold switch reads high when on. On the
 // NX73V and NX80V it reads low when on, as on the TG50 (SonyDAL, straps of 2 and up).
 constexpr unsigned nxHoldPin = 4, nxTurnedPin = 10, nxLidPin = 11, nxPanelReversePin = 12;
-// GPIO5 is the NX's CF controller interrupt, idle high.
-constexpr unsigned nxCfIrqPin = 5;
-
-// The NX's CF slot controller on CS4, byte registers four bytes apart, with no card in the slot.
-struct NxCfController {
-    enum : uint32_t { status = 0x10, cause = 0x14, clear = 0x38, noCard = 0xc0 };
-    std::array<uint8_t, nxCfSize / 4> regs{};
-
-    static bool Access(void *context, uint32_t pa, uint_fast8_t size, bool write, void *buf) {
-        auto &cf = *static_cast<NxCfController *>(context);
-        const uint32_t offset = pa - nxCfBase;
-        if (offset >= nxCfSize || (offset & 3)) return false;
-        if (write) {
-            if (offset != status && offset != cause && offset != clear)
-                cf.regs[offset / 4] = *static_cast<uint8_t *>(buf);
-            return true;
-        }
-        memset(buf, 0, size);
-        *static_cast<uint8_t *>(buf) = offset == status ? uint8_t(noCard) : cf.regs[offset / 4];
-        return true;
-    }
-};
 
 // The NZ90's ISP1362 USB host and device chip on CS3, only as far as the DAL's start code needs it:
 // its registers keep what is written and nothing raises an interrupt.
@@ -117,7 +94,7 @@ struct Tg50Board {
     DeviceType5 type{};
     bool nx{}, holdHigh{};
     Isp1362Registers usbChip{};
-    NxCfController cf{};
+    std::unique_ptr<ClieNxCf> cf{};
     CsrBcspRadio* radio{};
     Tg50Audio audio{};
     // ARM Pa1Lib reads status again inside its FIFO refill loop.
@@ -270,8 +247,7 @@ Tg50Board *tg50BoardSetup(SocPeriphs *sp, Keypad *kp,Reschedule reschedule,GetEm
         // Low on the NX80V is its camera turned away from the user.
         tg50ucGpioSetInState(board->uc, 0, 1, type != deviceTypeClieNX80V);
         tg50BoardSetLid(board, false, false);
-        if (!memRegionAdd(board->mem, nxCfBase, nxCfSize, NxCfController::Access, &board->cf))
-            ERR("cannot map the NX CF controller");
+        board->cf = std::make_unique<ClieNxCf>(board->mem, board->gpio, *sp->soc, reschedule);
         if (!deviceTypeIsClieNx70Rom5(type)) tg50ucEnableTabletKeys(board->uc);
     }
     if (type == deviceTypeClieNZ90) {
@@ -328,10 +304,7 @@ void tg50BoardReset(Tg50Board *board, bool clearSram) {
     pxaGpioSetState(board->gpio, 21, true);
     pxaGpioSetState(board->gpio, 22, true);
     for (unsigned pin : {0u, 1u, 3u, 7u, 10u, 13u}) pxaGpioSetState(board->gpio, pin, true);
-    if (board->nx) {
-        board->cf = {};
-        pxaGpioSetState(board->gpio, nxCfIrqPin, true);
-    }
+    if (board->cf) board->cf->Reset();
     if (board->type == deviceTypeClieNZ90) {
         board->usbChip = {};
         for (unsigned pin : isp1362IrqPins) pxaGpioSetState(board->gpio, pin, true);
@@ -418,9 +391,9 @@ template <typename T> void tg50BoardSave(Tg50Board *board, T &savestate) {
     SaveChunkHelper h(*chunk);
     h.Do32(tg50PhysicalRamSize(board->type)).Do32(tg50RamBackingSize(board->type)).Do32(tg50SramSize)
         .DoBuffer(board->sramBuffer.buffer, tg50SramSize);
-    if (board->nx) h.DoBuffer(board->cf.regs.data(), board->cf.regs.size());
     if (board->type == deviceTypeClieNZ90) board->usbChip.State(h);
     if (board->camera) board->camera->State(h);
+    if (board->cf) board->cf->Save(savestate);
     tg50ucSave(board->uc, savestate);
     ad7873Save(board->touch, savestate);
     ak4534Save(board->codec, savestate);
@@ -451,10 +424,8 @@ template <typename T> bool tg50BoardLoad(Tg50Board *board, T &loader, bool prese
     if (!chunk) return false;
     uint32_t physical{}, backing{}, sramSize{};
     std::array<uint8_t, tg50SramSize> sram{};
-    NxCfController cf;
     LoadChunkHelper h(*chunk);
     h.Do32(physical).Do32(backing).Do32(sramSize).DoBuffer(sram.data(), sram.size());
-    if (board->nx) h.DoBuffer(cf.regs.data(), cf.regs.size());
     Isp1362Registers usbChip;
     if (board->type == deviceTypeClieNZ90) usbChip.State(h);
     if (board->camera) {
@@ -546,10 +517,18 @@ template <typename T> bool tg50BoardLoad(Tg50Board *board, T &loader, bool prese
     if (!preserveInput) board->jogHeld[0] = board->jogHeld[1] = false;
     if (board->restoringReset) board->configuration.ResetPins();
     else board->configuration = configuration;
-    if (!board->restoringReset) { board->cf = cf; board->usbChip = usbChip; }
+    if (!board->restoringReset) board->usbChip = usbChip;
     if (!board->nx && !board->restoringReset && !hasConfiguration) tg50ConfigurationPins(board);
     else tg50ConfigurationOutput(board);
     // GPIO and interrupt-controller state must be loaded before these outputs.
+    if (board->cf) {
+        if (board->restoringReset) {
+            board->cf->Reset();
+        } else if (!board->cf->Load(loader)) {
+            loader.NotifyError();
+            return false;
+        }
+    }
     tg50ucRefreshIrq(board->uc);
     if (board->camera) board->camera->Resume();
     msCtrlrRefresh(board->ms);
@@ -567,13 +546,13 @@ void tg50BoardDestroy(Tg50Board *board) {
         !memRegionRemove(board->mem, tg50UcBase, tg50UcSize, board->uc) ||
         !memRegionRemove(board->mem, tg50MsBase, tg50MsSize, board->ms) ||
         !memRegionRemove(board->mem, tg50SramBase, tg50SramSize, board->sram) ||
-        (board->nx && !memRegionRemove(board->mem, nxCfBase, nxCfSize, &board->cf)) ||
         (board->type == deviceTypeClieNZ90 && !memRegionRemove(board->mem, isp1362Base, isp1362Size, &board->usbChip)))
         ERR("cannot detach TG50 bus callbacks");
     pxaGpioSetPeripheralObserver(board->gpio, nullptr, nullptr);
     pxaPwmSetObserver(board->pwm, nullptr, nullptr);
     pxaPwrClkSetClockObserver(board->pwrClk, nullptr, nullptr);
     board->camera.reset();
+    board->cf.reset();
     ad7873Destroy(board->touch);
     ak4534Destroy(board->codec);
     an32502aDestroy(board->pmic);
@@ -659,5 +638,7 @@ void tg50BoardSetCameraSource(Tg50Board *b, const CameraSource *s) { if (b->came
 void tg50BoardCameraSleepReset(Tg50Board *b) { if (b->camera) b->camera->SleepReset(); }
 
 AudioInputDemand tg50BoardInputDemand(Tg50Board *b) { return ak4534InputDemand(b->codec); }
+
+ClieNxCf* tg50BoardCf(const Tg50Board* b) { return b->cf.get(); }
 
 CsrBcspRadio* tg50BoardBluetooth(Tg50Board* board){return board?board->radio:nullptr;}

@@ -2399,7 +2399,7 @@ inline uint64_t deviceProfileSupportedHardware5(const DeviceProfile5& p) {
            bit(caps.microphone, DeviceHardware5::microphone) | bit(p.frontend.camera, DeviceHardware5::camera) |
            bit((caps.serial && deviceProfileSerialKeyboard5(p.deviceType)) || (magiccap && caps.keyboard),
                DeviceHardware5::serialKeyboard) |
-           bit(x51v || p.deviceType == deviceTypeIpaq210 || p.deviceType == deviceTypeClieVZ90 ||
+           bit(x51v || deviceTypeIsClieNx73Board5(p.deviceType) || p.deviceType == deviceTypeIpaq210 || p.deviceType == deviceTypeClieVZ90 ||
                p.deviceType == deviceTypeTrgPro || p.deviceType == deviceTypeHandEra330,
                DeviceHardware5::compactFlash) |
            bit(p.deviceType == deviceTypeIpaq210 || deviceTypeIsN8x05(p.deviceType), DeviceHardware5::usbHost) |

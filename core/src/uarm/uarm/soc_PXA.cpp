@@ -5,6 +5,7 @@
 #include "soc_generic_impl.h" // IWYU pragma: keep
 // clang-format on
 
+#include "clie_nx_cf.h"
 #include "soc_PXA.h"
 #include "h4350_board.h"
 #include "x51v_board.h"
@@ -1305,7 +1306,9 @@ void SocPXA::ResetPendingFrame() {
     else pxaLcdResetPendingFrame(lcd);
 }
 
-bool SocPXA::HasCompactFlashSlot() const { return x51vBoard || deviceTypeIsZaurus5(deviceGetType(dev)); }
+ClieNxCf* SocPXA::ClieCf() const { return deviceClieNxCf(dev); }
+
+bool SocPXA::HasCompactFlashSlot() const { return deviceTypeHasCompactFlash5(deviceGetType(dev)); }
 
 DeviceType5 SocPXA::GetDeviceType() { return deviceGetType(dev); }
 
@@ -2521,9 +2524,10 @@ void SocPXA::SetupScheduler() {
     scheduler->ScheduleTask(SCHEDULER_TASK_AUX_2, 1_sec / 30, 1);
 }
 
-PcmciaAcxWifi* SocPXA::PcmciaWifi() {
+PxaSocketWifi* SocPXA::PcmciaWifi() {
     if (h4350Board) return &h4350Board->Wifi();
-    return x51vBoard ? &x51vBoard->Wifi() : nullptr;
+    if (x51vBoard) return &x51vBoard->Wifi();
+    return deviceSocketWifi(dev);
 }
 
 void SocPXA::SchedulePcmTask() { UpdateSchedulePcm(); }

@@ -23,6 +23,7 @@
 #include "RawPrintFile.h"
 #include "pxa270_OHCI.h"
 #include "soc_Sibo.h"
+#include "clie_nx_cf.h"
 #include "soc_Ipaq210.h"
 #include "app_launcher.h"
 #include "db_backup.h"
@@ -460,7 +461,19 @@ namespace {
     void CmdCfNetwork(vector<string> args, cli::CommandEnvironment& env, void* context) {
         using Network = SocIpaq210::CfNetwork;
         if (args.size() > 1) return env.PrintUsage();
-        auto* ipaq = dynamic_cast<SocIpaq210*>(static_cast<commands::Context*>(context)->soc);
+        auto* soc = static_cast<commands::Context*>(context)->soc;
+        if (auto* pxa = dynamic_cast<SocPXA*>(soc); pxa && pxa->ClieCf()) {
+            auto& slot = *pxa->ClieCf();
+            if (!args.empty() && args[0] != "wifi" && args[0] != "off") return env.PrintUsage();
+            if (!args.empty() && args[0] == "off") slot.EjectWifi();
+            if (!args.empty() && args[0] == "wifi" && !slot.InsertWifi()) {
+                cout << "cf network: the CF slot is in use" << endl;
+                return;
+            }
+            cout << "cf network: " << slot.WifiState() << endl;
+            return;
+        }
+        auto* ipaq = dynamic_cast<SocIpaq210*>(soc);
         if (!ipaq) {
             cout << "cf network: unavailable" << endl;
             return;
@@ -1089,8 +1102,8 @@ namespace {
          {.name = "battery-state", .description = "Show the machine's battery setting.", .cmd = CmdBatteryState},
          {.name = "battery", .usage = "battery <max|level N|host N> [charging|battery]", .description = "Set the machine's battery and external power.", .cmd = CmdBattery},
          {.name = "cf-network",
-          .usage = "cf-network [off|ne2000|ethernet]",
-          .description = "Show or set the network card in the iPAQ 210 CF slot.",
+          .usage = "cf-network [off|ne2000|ethernet|wifi]",
+          .description = "Show or set the network card in the iPAQ 210 or CLIE NX73V and NX80V CF slot.",
           .cmd = CmdCfNetwork},
          {.name = "ipaq-wifi",
           .usage = "ipaq-wifi [off|on]",

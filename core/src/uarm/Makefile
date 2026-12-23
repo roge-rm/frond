@@ -228,6 +228,7 @@ SOURCE_CXX =		 					\
 	uarm/deviceSonyTG50.cpp \
 	uarm/mmiodev_TG50uc.cpp \
 	uarm/clie_nx_camera.cpp \
+	uarm/clie_nx_cf.cpp \
 	uarm/sspdev_AD7873.cpp \
 	uarm/i2sdev_AK4534.cpp \
 	uarm/i2cdev_AN32502A.cpp \

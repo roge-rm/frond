@@ -9769,7 +9769,7 @@ internal val stagedFirmwareDevices = listOf(
         os = "palm-os",
         vibrate = false,
         hardwarePresent = setOf("infrared-keyboard", "serial", "usb", "infrared", "bluetooth", "microphone", "camera", "compact-flash", "display", "touch", "backlight", "buttons", "jog-dial", "built-in-keyboard", "hold-switch", "memory-stick", "speaker", "headphones", "battery", "indicators", "atrac", "wired-remote", "lid"),
-        hardwareSupported = setOf("camera", "hold-switch"),
+        hardwareSupported = setOf("camera", "compact-flash", "hold-switch"),
         storageSlots = listOf(
             StorageSlot(1, 1, "memory-stick", listOf(
             )),
@@ -9840,7 +9840,7 @@ internal val stagedFirmwareDevices = listOf(
         os = "palm-os",
         vibrate = false,
         hardwarePresent = setOf("infrared-keyboard", "serial", "usb", "infrared", "microphone", "camera", "compact-flash", "display", "touch", "backlight", "buttons", "jog-dial", "built-in-keyboard", "hold-switch", "memory-stick", "speaker", "headphones", "battery", "indicators", "atrac", "wired-remote", "lid"),
-        hardwareSupported = setOf("camera", "hold-switch"),
+        hardwareSupported = setOf("camera", "compact-flash", "hold-switch"),
         storageSlots = listOf(
             StorageSlot(1, 1, "memory-stick", listOf(
             )),

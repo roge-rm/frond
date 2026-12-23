@@ -141,6 +141,8 @@ class SocPXA : public SocGeneric<SocPXA> {
     bool ResetMicrodriveOverlay();
     // The external CF socket uses the card in sdCardStore(1).
     bool HasCompactFlashSlot() const override;
+    // The CF slot of the CLIE NX73V and NX80V, or null.
+    class ClieNxCf* ClieCf() const;
     bool InsertCompactFlash(bool writeProtected) override;
     void EjectCompactFlash() override;
     bool CompactFlashInserted() const override;
@@ -383,7 +385,7 @@ class SocPXA : public SocGeneric<SocPXA> {
     void DisarmInput();
     void FenceInput(bool on);
     std::unique_ptr<Treo650BootBoard> treoBoard;
-    class PcmciaAcxWifi* PcmciaWifi();
+    class PxaSocketWifi* PcmciaWifi();
     std::unique_ptr<H4350Board> h4350Board;
     std::unique_ptr<X51vBoard> x51vBoard;
     std::vector<uint8_t> x51vFirmware;
