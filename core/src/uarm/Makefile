@@ -403,7 +403,7 @@ endif
 
 # The CPU's objects. The interpreter copies and the JIT glue build with -g1 (line tables, no locals): full
 # debug info took a quarter of their build time. make DEBUG_CPU=1 gives them the full -g.
-CPU_OBJECTS := $(addprefix $(BUILDDIR_NATIVE)/uarm/,CPU.o CPU_cost.o CPU_jit.o CPU_exec_mmu.o CPU_exec_arm920t.o \
+CPU_OBJECTS := $(addprefix $(BUILDDIR_NATIVE)/uarm/,CPU.o CPU_cost.o CPU_jit.o CPU_spin.o CPU_exec_mmu.o CPU_exec_arm920t.o \
 	CPU_exec_arm710t.o CPU_exec_arm925t.o CPU_exec_arm926.o CPU_exec_arm1136.o)
 ifneq ($(DEBUG_CPU),1)
 $(filter %/CPU_jit.o %/CPU_exec_mmu.o %/CPU_exec_arm920t.o %/CPU_exec_arm710t.o %/CPU_exec_arm925t.o \
