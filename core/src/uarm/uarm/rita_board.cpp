@@ -1058,12 +1058,13 @@ bool RitaBoard::mmio(uint32_t pa, unsigned size, bool write, void* data) {
             return inputAccess(keypadRegs, offset - 0x900, size, write, data, keypadResult, 26);
         if (offset >= 0x100 && offset < 0x10c) {
             const bool uart2Connector = connectorAttached() && !pcConnector;
-            const uint32_t inputMask = (memoryStickAttached() ? memoryStickSensePin : 0) | (1u << 18) | 5u |
+            const uint32_t inputMask = memoryStickSensePin | (1u << 18) | 5u |
                                        connectorCtsPin | (uart2Connector ? connectorDsrPin : 0) |
                                        (pcConnector ? pcConnectorDsrPin : 0);
             uint32_t inputs = ((flip == Flip::closed) ? (1u << 18) : 0) |
                                     (jogPressed ? 0 : 4u) | uint32_t(jogPhase);
-            if (memoryStickAttached() && !stickInserted) inputs |= memoryStickSensePin;
+            // Low with a card in the slot.
+            if (!stickInserted) inputs |= memoryStickSensePin;
             // Euart1 reads the connector's CTS and DSR as active-low GPIO inputs.
             if (uart2Connector && !(connectorInputs & hostUartCts)) inputs |= connectorCtsPin;
             if (uart2Connector && !(connectorInputs & hostUartDsr)) inputs |= connectorDsrPin;
