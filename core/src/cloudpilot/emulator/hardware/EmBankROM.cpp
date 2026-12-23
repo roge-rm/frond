@@ -614,7 +614,10 @@ bool EmBankROM::LoadROM(size_t len, const uint8* buffer) {
 
     // See if the big ROM checksum looks OK.
 
-    Card::CheckChecksum(romImage.get() + bigROMOffset, gROMImage_Size - bigROMOffset);
+    // A wrong checksum is let through, except the bogus 2.0 debug ROM's.
+    if (!Card::CheckChecksum(romImage.get() + bigROMOffset, gROMImage_Size - bigROMOffset) &&
+        EmAliasCardHeaderType<LAS>(romImage.get() + bigROMOffset).hdrVersion == 1)
+        return false;
 
     // If we only had a Big ROM, dummy up the Small ROM.  All we really
     // need to do here is copy the Big ROM's card header to the Small
@@ -643,7 +646,7 @@ bool EmBankROM::LoadROM(size_t len, const uint8* buffer) {
 
         EmAliasCardHeaderType<LAS> cardHdr(romImage.get());
         uint32 smallROMSize = cardHdr.checksumBytes;
-        Card::CheckChecksum(romImage.get(), smallROMSize);
+        if (!Card::CheckChecksum(romImage.get(), smallROMSize) && cardHdr.hdrVersion == 1) return false;
     }
 
     // Check that the ROM we just loaded can be run on this device.
@@ -773,13 +776,7 @@ Bool Card::CheckChecksum(const void* p, uint32 fileLength) {
         // Special hack for 2.0 Debug ROMs.  The version with this checksum was
         // bogus, so let's make sure we never load it.
 
-        if (checksumValue == kDebug20) {
-            // Throw a special error for this one.
-
-            EmAssert(false);
-        }
-
-        return true;
+        return checksumValue != kDebug20;
     } else {
         // The checksum is the cumulative checksum of the ROM image before
         // the stored checksum value and the ROM image following the checksum
