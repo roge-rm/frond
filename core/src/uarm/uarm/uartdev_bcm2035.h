@@ -16,7 +16,8 @@ struct Bcm2035* bcm2035Init(GetEmuTime getTime,PxaGpio* gpio=nullptr,bool tx=fal
 
 void bcm2035RegisterWithUart(struct Bcm2035* bcm2035, PxaUart* uart);
 void bcm2035ConnectAsicUart(Bcm2035*, bool (*powered)(const void*), const void* context);
-// For a radio on a PXA UART whose power doesn't come from the TX or E2 pins. Its RTS goes by software.
+// For a radio on a PXA UART whose power doesn't come from the TX or E2 pins. Its driver's
+// download command has no length byte.
 void bcm2035SetPowerCheck(Bcm2035*, bool (*powered)(const void*), const void* context);
 uint_fast16_t bcm2035AsicRead(Bcm2035*, bool& wake);
 void bcm2035AsicWrite(Bcm2035*, uint8_t);
