@@ -13,6 +13,7 @@ void saveLoadExtras(Helper& h, Extras& extras) {
     for (auto& reg : extras.mcbsp1.registers) h.Do16(reg);
     h.DoBool(extras.mcbsp1.receiveReady).Do16(extras.mcbsp1.received);
     extras.mmc.state(h);
+    extras.treo.state(h);
     for (auto& reg : extras.registers) h.Do32(reg.value);
     h.Do64(extras.nextSound).Do64(extras.copyDone).DoBool(extras.halted);
 }
@@ -64,7 +65,10 @@ void Omap1510::DoSaveLoad(Helper& h, uint32_t version) {
     for (auto& reg : l.dmaAddress) h.Do16(reg);
 
     auto& keys = state.keypad;
-    h.Do16(keys.pressed).Do16(keys.columns).Do16(keys.mask).Do16(keys.status).DoBool(keys.irq);
+    uint16_t pressed = keys.pressed;
+    h.Do16(pressed);
+    keys.pressed = pressed;
+    h.Do16(keys.columns).Do16(keys.mask).Do16(keys.status).DoBool(keys.irq);
     for (auto* pins : {&state.gpio, &state.mpuio}) {
         h.Do16(pins->inputs).Do16(pins->output).Do16(pins->direction).Do16(pins->mask)
             .Do16(pins->edge).Do16(pins->status).Do16(pins->extra).Do16(pins->event)
@@ -131,6 +135,7 @@ void Omap1510::SaveTo(State& state) {
         state.NotifyError();
         return;
     }
+    impl->extras.treo.keys = impl->keypad.pressed;
     SaveChunkHelper extrasHelper(*extras);
     saveLoadExtras(extrasHelper, impl->extras);
 }
@@ -157,8 +162,8 @@ void Omap1510::Load(SavestateLoader<ChunkType>& state) {
     bool activeDma = false;
     for (const auto& ch : impl->dma) {
         if (!ch.enabled()) continue;
-        const bool card = ch.request() == 16 || ch.request() == 17;
-        if ((!card && impl->board.tungstenT) || ((card || ch.request() == Impl::soundRequest) && (!ch.elements || !ch.frames))) {
+        const bool link = ch.request() == 16 || ch.request() == 17, card = link && !impl->board.treo600;
+        if ((!card && impl->board.tungstenT) || ((link || ch.request() == Impl::soundRequest) && (!ch.elements || !ch.frames))) {
             state.NotifyError();
             return;
         }
@@ -183,7 +188,8 @@ void Omap1510::Load(SavestateLoader<ChunkType>& state) {
         if (!extras) return;
         LoadChunkHelper extrasHelper(*extras);
         saveLoadExtras(extrasHelper, impl->extras);
-        if (!extras->IsAtEnd() || !impl->extras.uart2.valid() || impl->bootWindow ||
+        impl->keypad.pressed = impl->board.treo600 ? impl->extras.treo.keys : impl->keypad.pressed;
+        if (!extras->IsAtEnd() || !impl->extras.treo.valid() || !impl->extras.uart2.valid() || impl->bootWindow ||
             impl->extras.nextSound <= impl->cycle || impl->extras.copyDone <= impl->cycle) {
             state.NotifyError();
             return;

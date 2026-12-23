@@ -1576,8 +1576,8 @@ QSize deviceWindowSize(Device device, bool keyboard, frondSessions::JogControls 
         const auto fit = tungstenTWindowFit(model, keyboard);
         return {fit.width, fit.height - (screenOnly ? display.stripHeight : 0)};
     }
-    if (int(device) == deviceTypePalmZire71 && !screenOnly) {
-        const auto fit = upstreamDWindowFit(UpstreamDModel::zire71, keyboard);
+    if ((int(device) == deviceTypePalmZire71 || device == frondFirmware::treo600Device) && !screenOnly) {
+        const auto fit = upstreamDWindowFit(device == frondFirmware::treo600Device ? UpstreamDModel::treo600 : UpstreamDModel::zire71, keyboard);
         return {fit.width, fit.height};
     }
     if (screenOnly) {

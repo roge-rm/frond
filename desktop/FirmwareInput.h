@@ -75,6 +75,7 @@ inline bool hasPalmSlider(Device device) { return deviceTypeHasPalmSlider5(int(d
 // The Zire 71 starts with its camera covered.
 inline bool keyboardShownByDefault(Device device) { return int(device) != deviceTypePalmZire71; }
 inline constexpr Device treoDevice = static_cast<Device>(deviceTypeTreo650);
+inline constexpr Device treo600Device = static_cast<Device>(deviceTypePalmTreo600);
 inline bool isTreo(Device device) { return device == treoDevice; }
 inline treo650Firmware::Variant treoIpl(const QByteArray& bytes) {
     return treo650Firmware::identifyIpl(reinterpret_cast<const uint8_t*>(bytes.constData()), bytes.size());

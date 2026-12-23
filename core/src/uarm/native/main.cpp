@@ -3173,7 +3173,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             return false;
         }
         if (tungstenT && (options.nand || options.gdbPort || options.lowLatencyQueue ||
-                          romInfo.GetDeviceType() != deviceType || !romInfo.HasSmallAndBigCards())) {
+                          romInfo.GetDeviceType() != deviceType ||
+                          (deviceProfile5(deviceType)->norLayout == DeviceNorLayout5::smallAndBigCards && !romInfo.HasSmallAndBigCards()))) {
             cerr << deviceProfile5(deviceType)->displayName << " requires its own NOR, with no NAND or debugger" << endl;
             return false;
         }
@@ -4420,7 +4421,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         auto drawnFlip = rita ? ritaSoc->Flip() : RitaBoard::Flip::open;
         std::atomic<RitaBoard::Flip> publishedFlip{drawnFlip};
         if (rita) applyFlip(drawnFlip);
-        if (revo || treo || h4350 || jornada || siboDevice || mde || deviceType == deviceTypeHp360lx) controlView.keyboard = display.keyboard;
+        if (revo || treo || deviceType == deviceTypePalmTreo600 || h4350 || jornada || siboDevice || mde || deviceType == deviceTypeHp360lx)
+            controlView.keyboard = display.keyboard;
         if (deviceType == deviceTypeNokiaN810 && n8x0Machine) {
             controlView.keyboard = display.keyboard;
             n8x0Machine->SetSlideOpen(display.keyboard);
@@ -5577,7 +5579,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                         controlView.gamepad = display.gamepad;
                         controlView.jogLandscape = display.jogLandscape;
                     }
-                    if (revo || treo || h4350 || siboDevice || mde || deviceType == deviceTypeHp360lx) controlView.keyboard = display.keyboard;
+                    if (revo || treo || deviceType == deviceTypePalmTreo600 || h4350 || siboDevice || mde || deviceType == deviceTypeHp360lx)
+                        controlView.keyboard = display.keyboard;
                     if (deviceType == deviceTypeNokiaN810 || n900) controlView.keyboard = display.keyboard;
                     if (palmSlider) setSliderView();
                     controlView.bare = !display.buttons;

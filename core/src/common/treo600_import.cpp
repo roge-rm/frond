@@ -1,0 +1,190 @@
+#include "treo600_import.h"
+
+#include <algorithm>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <stdexcept>
+#include <utility>
+#include <vector>
+
+#define ZLIB_CONST
+#include <zlib.h>
+
+#include "ZipfileWalker.h"
+#include "plp/PlpLink.h"
+#include "storage/WriteNew.h"
+
+namespace treo600Firmware {
+namespace {
+
+using Bytes = std::vector<uint8_t>;
+using View = std::string_view;
+namespace fs = std::filesystem;
+
+constexpr size_t maxUpdater = 16u << 20;
+constexpr size_t maxInner = 16u << 20;  // the unpacked updater, a little larger than the flash
+constexpr size_t romBlock = 16384;
+constexpr size_t tokens = 0x10000;
+
+void Require(bool condition, const char* message = "Could not read the Treo 600 updater.") {
+    if (!condition) throw std::runtime_error(message);
+}
+
+View AsView(const Bytes& bytes) { return {reinterpret_cast<const char*>(bytes.data()), bytes.size()}; }
+
+uint32_t Big(View input, size_t offset, size_t width) {
+    Require(offset <= input.size() && width <= input.size() - offset);
+    uint32_t value = 0;
+    for (const char byte : input.substr(offset, width)) value = (value << 8) | uint8_t(byte);
+    return value;
+}
+
+struct Resource {
+    View type;
+    uint16_t id;
+    View data;
+};
+
+std::vector<Resource> Resources(View prc) {
+    Require(prc.size() >= 78 && (Big(prc, 32, 2) & 1));
+    const size_t count = Big(prc, 76, 2);
+    const size_t data = 78 + 10 * count;
+    Require(count && data <= prc.size());
+    std::vector<Resource> result;
+    result.reserve(count);
+    for (size_t i = 0; i < count; ++i) {
+        const size_t entry = 78 + 10 * i;
+        const size_t start = Big(prc, entry + 6, 4);
+        const size_t end = i + 1 == count ? prc.size() : Big(prc, entry + 16, 4);
+        Require(start >= data && start <= end && end <= prc.size());
+        result.push_back({prc.substr(entry, 4), uint16_t(Big(prc, entry + 4, 2)), prc.substr(start, end - start)});
+    }
+    return result;
+}
+
+// One type's resources joined in id order. A gap means a damaged file.
+Bytes Join(const std::vector<Resource>& resources, View type) {
+    std::vector<const Resource*> parts;
+    for (const auto& resource : resources)
+        if (resource.type == type) parts.push_back(&resource);
+    std::sort(parts.begin(), parts.end(), [](const auto* a, const auto* b) { return a->id < b->id; });
+    Bytes joined;
+    for (size_t i = 0; i < parts.size(); ++i) {
+        Require(parts[i]->id == parts[0]->id + i);
+        joined.insert(joined.end(), parts[i]->data.begin(), parts[i]->data.end());
+    }
+    return joined;
+}
+
+Bytes Inflate(const Bytes& packed) {
+    z_stream stream{};
+    Require(inflateInit(&stream) == Z_OK);
+    Bytes output(maxInner);
+    stream.next_in = packed.data();
+    stream.avail_in = uInt(packed.size());
+    stream.next_out = output.data();
+    stream.avail_out = uInt(output.size());
+    const bool complete = inflate(&stream, Z_FINISH) == Z_STREAM_END;
+    output.resize(stream.total_out);
+    inflateEnd(&stream);
+    Require(complete);
+    return output;
+}
+
+bool IsPrc(View file) { return file.size() >= 78 && file.substr(60, 4) == "appl"; }
+
+// The updater PRC, out of its zip if need be. Empty for any other file.
+Bytes ReadPrc(const std::string& path) {
+    std::ifstream stream(fs::u8path(path), std::ios::binary | std::ios::ate);
+    const auto size = stream ? std::streamoff(stream.tellg()) : 0;
+    if (size < 78 || size > std::streamoff(maxUpdater)) return {};
+    char start[78];
+    stream.seekg(0);
+    if (!stream.read(start, sizeof(start))) return {};
+    const bool zipped = View(start, 4) == "PK\x03\x04";
+    if (!zipped && !IsPrc({start, sizeof(start)})) return {};
+    Bytes file(static_cast<size_t>(size));
+    stream.seekg(0);
+    if (!stream.read(reinterpret_cast<char*>(file.data()), size)) return {};
+    if (!zipped) return file;
+
+    ZipfileWalker zip(file.size(), file.data());
+    if (zip.GetTotalEntries() > 64) return {};
+    for (; zip.GetState() == ZipfileWalker::stateOpen; zip.Next()) {
+        std::string name(zip.GetCurrentEntryName());
+        for (char& c : name)
+            if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+        const size_t length = zip.GetCurrentEntrySize();
+        if (name.size() < 4 || name.substr(name.size() - 4) != ".prc" || length < 78 || length > maxUpdater) continue;
+        const uint8_t* data = zip.GetCurrentEntryContent();
+        if (data && IsPrc({reinterpret_cast<const char*>(data), length})) return Bytes(data, data + length);
+    }
+    return {};
+}
+
+// The resource type that carries the ROM. The updater numbers its files, so it is found by the name inside.
+View RomPart(const std::vector<Resource>& resources) {
+    for (const auto& resource : resources)
+        if (resource.id == 0 && resource.data.size() >= 78 && resource.data.substr(0, 9) == View("ROM0.prc\0", 9) &&
+            resource.data.substr(60, 8) == "Lz7CLz7C")
+            return resource.type;
+    return {};
+}
+
+Bytes Flash(const Bytes& prc) {
+    const auto outer = Resources(AsView(prc));
+    const View part = RomPart(outer);
+    Require(!part.empty(), "Choose the Treo 600 GSM ROM updater.");
+    const Bytes packed = Join(outer, part);
+    const Bytes unpacked = Inflate(Join(Resources(AsView(packed)), "CSDa"));
+    const auto inner = Resources(AsView(unpacked));
+    for (const auto& resource : inner) Require(resource.type != "RomI" || resource.data.size() == romBlock);
+    Bytes flash = Join(inner, "RomI");
+    const auto sum = std::find_if(inner.begin(), inner.end(), [](const auto& r) { return r.type == "Cr16"; });
+    Require(sum != inner.end() && !flash.empty() &&
+                std::strtoul(std::string(sum->data).c_str(), nullptr, 16) == frondPlp::Crc16(flash.data(), flash.size()),
+            "The Treo 600 updater is damaged.");
+    return flash;
+}
+
+}  // namespace
+
+std::string_view RadioModel(std::string_view flash) {
+    // Each token is a reversed four letter name, a length and its text.
+    for (size_t at = tokens; at + 8 <= flash.size() && at < tokens + 0x200;) {
+        const auto name = flash.substr(at, 4);
+        size_t length = 0;
+        for (int i = 3; i >= 0; --i) length = (length << 8) | uint8_t(flash[at + 4 + i]);
+        if (length > 0x100 || length > flash.size() - at - 8) return {};
+        if (name == "mnrc") return flash.substr(at + 8, length);
+        at += 8 + length;
+    }
+    return {};
+}
+
+bool IsUpdater(const std::string& inputPath) {
+    try {
+        const auto prc = ReadPrc(inputPath);
+        return !prc.empty() && !RomPart(Resources(AsView(prc))).empty();
+    } catch (const std::exception&) {
+        return false;
+    }
+}
+
+std::string ImportUpdater(const std::string& inputPath, const std::string& outputPath) {
+    try {
+        const auto prc = ReadPrc(inputPath);
+        Require(!prc.empty(), "Choose the Treo 600 GSM ROM updater.");
+        const auto flash = Flash(prc);
+        Require(flash.size() == flashBytes && RadioModel(AsView(flash)) == "CROW",
+                "This is a CDMA Treo 600 updater. Only the GSM model is supported.");
+        if (!frondStorage::writeNewFile(fs::u8path(outputPath), ".treo600-rom-", flash.data(), flash.size()))
+            return "Couldn't save the firmware.";
+        return {};
+    } catch (const std::exception& error) {
+        return error.what();
+    }
+}
+
+}  // namespace treo600Firmware

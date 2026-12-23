@@ -50,6 +50,8 @@ struct Omap1510Board {
     uint16_t screen = 320;
     // An ADS7846 that reads higher towards the bottom of the panel.
     bool yPlateDown = false;
+    // The Treo 600's AC'97 codec with touch on McBSP2, output latch and 6x8 keypad.
+    bool treo600 = false;
 };
 
 inline constexpr Omap1510Board tungstenTBoard{144000000, 16u << 20, 0x1b47002f, 0x0060, 0x1000, true, true, false, 0x40000000, {1, 5, 0x265d0c70}, Omap1510Slider::openLow};
@@ -62,6 +64,9 @@ inline constexpr Omap1510Board zire21Board{126000000, 8u << 20, 0x3b57402f, 0x00
 // OMAP310. Pen up on GPIO6, slider closed on MPUIO3, no AC power on MPUIO2 and no card on MPUIO4.
 inline constexpr Omap1510Board zire71Board{144000000, 16u << 20, 0x1b47002f, 0x0040, 0x0014, false, false, false, 0x30000000, {0, 6, 0x3a6df0e8},
                                            Omap1510Slider::openHigh, 320, true};
+// OMAP1510. Runs its own boot card from 0. The charger, cable, headset and radio inputs rest high.
+inline constexpr Omap1510Board treo600Board{144000000, 32u << 20, 0x1b47002f, 0xffff, 0xffff, false, false, false, 0x40000000, {},
+                                            Omap1510Slider::none, 160, false, true};
 
 class Omap1510 {
    public:

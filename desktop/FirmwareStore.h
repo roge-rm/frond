@@ -19,6 +19,7 @@
 #include "FirmwareInput.h"
 #include "treo650_import.h"
 #include "../zodiac-rom/ZodiacRom.h"
+#include "treo600_import.h"
 #include "tungsten_import.h"
 
 // Firmware copies the desktop keeps under <root>/<device name>/.
@@ -364,6 +365,19 @@ inline QString norFile(const QString& path, Device device, QTemporaryDir& scratc
         if (error) *error = QString::fromStdString(why);
         return {};
     }
+    if (treo600Firmware::IsUpdater(path.toStdString())) {
+        const auto label = deviceName(treo600Device);
+        if (device != Device::automatic && device != treo600Device) {
+            if (error) *error = QStringLiteral("This is %1 firmware. Choose %1.").arg(label);
+            return {};
+        }
+        const auto rom = scratch.filePath(deviceId(treo600Device) + ".rom");
+        const auto why = scratch.isValid() ? treo600Firmware::ImportUpdater(path.toStdString(), rom.toStdString())
+                                           : std::string("Couldn't save the firmware.");
+        if (why.empty()) return rom;
+        if (error) *error = QString::fromStdString(why);
+        return {};
+    }
     if (split == tungstenFirmware::SplitRom::earlyT) {
         if (error) *error = QStringLiteral("The early Tungsten T ROM is unsupported. Choose a later Tungsten T ROM.");
         return {};
@@ -402,6 +416,7 @@ inline Device detectPicked(const QString& path) {
     }
     const auto splitDevice = tungstenSplitDevice(tungstenFirmware::IdentifySplitRom(path.toStdString()));
     if (splitDevice != Device::automatic && profile(splitDevice).frontend.available) return splitDevice;
+    if (profile(treo600Device).frontend.available && treo600Firmware::IsUpdater(path.toStdString())) return treo600Device;
     QFile possibleBootFlash(path);
     if (possibleBootFlash.open(QIODevice::ReadOnly) && netBookBootFlash(possibleBootFlash))
         return Device(deviceTypePsionNetBook);

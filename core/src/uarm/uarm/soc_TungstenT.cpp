@@ -41,12 +41,24 @@ constexpr KeyMatrix zire71Keys{
     keyInvalid, keyInvalid, keyInvalid, keyInvalid, keyInvalid
 };
 
-const KeyMatrix& keysFor(DeviceType5 device) {
+// The Treo 600's 6x8 matrix, by column. The fourth application key isn't fitted.
+constexpr std::array<KeyId, 48> treo600Keys{
+    treoKey(8), treoKey(9), keyIdHard1, keyIdHard2, keyIdHard3, keyIdHard4, keyIdPower, keyIdHome,
+    keyIdLeft, keyIdRight, keyIdUp, keyIdDown, keyIdSelect, keyIdVolumeUp, keyIdVolumeDown, keyInvalid,
+    treoKey(20), treoKey(30), treoKey(31), treoKey(32), treoKey(35), treoKey(28), treoKey(29), treoKey(19),
+    treoKey(18), treoKey(21), treoKey(22), treoKey(23), treoKey(24), treoKey(25), treoKey(26), treoKey(27),
+    treoKey(10), treoKey(11), treoKey(12), treoKey(13), treoKey(14), treoKey(15), treoKey(16), treoKey(17),
+    treoKey(0), treoKey(1), treoKey(2), treoKey(3), treoKey(4), treoKey(5), treoKey(6), treoKey(7)
+};
+
+struct KeyTable { const KeyId* keys; unsigned rows, columns; };
+KeyTable keysFor(DeviceType5 device) {
     switch (device) {
-        case deviceTypePalmTungstenE: return tungstenEKeys;
-        case deviceTypePalmZire21: return zire21Keys;
-        case deviceTypePalmZire71: return zire71Keys;
-        default: return sliderKeys;
+        case deviceTypePalmTungstenE: return {tungstenEKeys.data(), 5, 3};
+        case deviceTypePalmZire21: return {zire21Keys.data(), 5, 3};
+        case deviceTypePalmZire71: return {zire71Keys.data(), 5, 3};
+        case deviceTypePalmTreo600: return {treo600Keys.data(), 8, 6};
+        default: return {sliderKeys.data(), 5, 3};
     }
 }
 
@@ -55,6 +67,7 @@ const Omap1510Board& boardFor(DeviceType5 device) {
         case deviceTypePalmTungstenE: return tungstenEBoard;
         case deviceTypePalmZire21: return zire21Board;
         case deviceTypePalmZire71: return zire71Board;
+        case deviceTypePalmTreo600: return treo600Board;
         case deviceTypeTungstenT2: return tungstenT2Board;
         default: return tungstenTBoard;
     }
@@ -309,11 +322,10 @@ std::string SocTungstenT::StopText() const {
 
 void SocTungstenT::SetKey(KeyId key, bool down) {
     if (key == keyInvalid) return;
-    const auto& keys = keysFor(device);
-    const auto found = std::find(keys.begin(), keys.end(), key);
-    if (found == keys.end()) return;
-    const unsigned slot = found - keys.begin();
-    machine->setKey(slot % 5, slot / 5, down);
+    const auto table = keysFor(device);
+    const unsigned count = table.rows * table.columns;
+    const unsigned slot = std::find(table.keys, table.keys + count, key) - table.keys;
+    if (slot < count) machine->setKey(slot % table.rows, slot / table.rows, down);
 }
 
 void SocTungstenT::JamKey(KeyId key, uint32_t durationMsec) {
@@ -356,7 +368,8 @@ void SocTungstenT::PumpInput(uint64_t now) {
 
 void SocTungstenT::ReleaseInput() {
     SoC::Reset();
-    for (auto key : keysFor(device)) SetKey(key, false);
+    const auto table = keysFor(device);
+    for (unsigned slot = 0; slot < table.rows * table.columns; ++slot) SetKey(table.keys[slot], false);
     machine->setPen(0, 0, false);
     keyNextEdge.fill(0);
     jammedKey = keyInvalid;

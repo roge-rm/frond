@@ -145,6 +145,7 @@ enum DeviceType5 {
     deviceTypePalmTungstenE = 150,
     deviceTypePalmZire21 = 151,
     deviceTypePalmZire71 = 152,
+    deviceTypePalmTreo600 = 153,
     deviceTypeInvalid = -1
 };
 
@@ -228,7 +229,7 @@ constexpr bool deviceTypeIsTungstenSlider5(int deviceType) {
 // The Palms with an OMAP1510 or OMAP31x, which share SocTungstenT.
 constexpr bool deviceTypeIsPalmOmap15xx5(int deviceType) {
     return deviceTypeIsTungstenSlider5(deviceType) ||
-           (deviceType >= deviceTypePalmTungstenE && deviceType <= deviceTypePalmZire71);
+           (deviceType >= deviceTypePalmTungstenE && deviceType <= deviceTypePalmTreo600);
 }
 
 // The ones that slide open: the Tungsten T and T2 over the writing area, the Zire 71 over its camera.

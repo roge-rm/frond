@@ -387,6 +387,17 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
       "app1|app2|app3|app4|up|down|left|right|centre|power", 26, 356, 26, 412,
       false, false, false, "", "zire-71"},
      0, 0, 144000000},
+    // The GSM model, from its updater's flash image. The radio, card slot, camera and battery gauge come later.
+    {deviceTypePalmTreo600, "palm-treo-600", "Palm Treo 600", DeviceGroup5::palmOs5, 200310,
+     DeviceCohort5::palmOmap31xNor, DeviceSupport5::staged, DeviceDetect5::cardHeader,
+     0x68737072 /* hspr */, 0x61726d30 /* arm0 */, DeviceBoard5::omap1510TungstenT, DeviceArt::treo600,
+     {},
+     8u << 20, 0, 32u << 20, 32u << 20, DisplayMode::mode_160x160, 1u << 1, false,
+     DeviceNorLayout5::headerOffset, 0, 0, false, 32u << 20, 1024ull << 20,
+     {false, "treo-600", 160, 160, 0, 125, "Phone|Calendar|Mail|",
+      "app1|app2|app3|up|down|left|right|centre|home|menu|power", -1, -1, -1, -1,
+      false, false, false, "", "treo-600"},
+     0, 0, 144000000},
     {deviceTypeE2, "palm-e2", "Tungsten E2", DeviceGroup5::palmOs5, 200504, DeviceCohort5::e2Nand, DeviceSupport5::e2Desktop,
      DeviceDetect5::cardHeader, deviceCompanyPalm5, 0x68737072 /* hspr */, DeviceBoard5::pxa255E2,
      DeviceArt::e2, {false, true, true, true, true, true, true, true, false, false, false, true},
@@ -1505,7 +1516,8 @@ inline bool deviceTypeIsPsionEpoc5(int32_t deviceType) {
 // A drawn keyboard, keypad or slider that can be closed in the display settings.
 inline bool deviceKeyboardChoice5(int32_t deviceType) {
     return deviceTypeHasPalmSlider5(deviceType) || deviceType == deviceTypeTG50 || deviceTypeIsClieUx5(deviceType) ||
-           deviceType == deviceTypeTreo650 || deviceType == deviceTypeH4350 || deviceType == deviceTypeNokiaN810 ||
+           deviceType == deviceTypeTreo650 || deviceType == deviceTypePalmTreo600 ||
+           deviceType == deviceTypeH4350 || deviceType == deviceTypeNokiaN810 ||
            deviceType == deviceTypeNokiaN900 ||
            deviceType == deviceTypeHp360lx || deviceTypeIsJornada5(deviceType) || deviceType == deviceTypeMicrosoftDeviceEmulator ||
            (deviceTypeIsPsionEpoc5(deviceType) && deviceType != deviceTypePsionNetPad) || deviceTypeIsSibo5(deviceType);
@@ -1665,6 +1677,16 @@ inline DeviceNorInfo5 deviceProfileInspectNor5(uint64_t size, Reader read) {
         for (unsigned i = 0; i < 9; ++i) if (b[i] != uint8_t(name[i])) return false;
         return true;
     };
+    // The boot tokens: a reversed four letter name, a length and the text. "mnrc" is the carrier.
+    auto treo600Gsm = [&](uint64_t end) {
+        for (uint64_t at = 0x10000; at + 8 <= end && at < 0x11000;) {
+            uint32_t name, length, carrier;
+            if (!word(at, name) || !word(at + 4, length) || length > 0x1000) return false;
+            if (name == 0x63726e6d) return length >= 4 && word(at + 8, carrier) && carrier == 0x574f5243;  // CROW
+            at += 8 + length;
+        }
+        return false;
+    };
     for (uint64_t at = 0; at + 12 <= size; at += 32768) {
         uint32_t signature, company, hal;
         if (!word(at + 8, signature) || signature != 0xfeedbeef) continue;
@@ -1679,6 +1701,8 @@ inline DeviceNorInfo5 deviceProfileInspectNor5(uint64_t size, Reader read) {
                     word(big + 0x80, bigCompany) && bigCompany == company && word(big + 0x84, bigHal) && bigHal == hal &&
                     word(big + 0x6c, length) && deviceProfileBigCardFits5(p, length, size);
             }
+            // The Sprint Treo 600 has the same card, 4 MiB of flash and "SPCS" for its carrier.
+            if (p.deviceType == deviceTypePalmTreo600) valid = valid && size == p.norSize && treo600Gsm(size);
             const DeviceFirmwareVariant5* variant = nullptr;
             for (const auto& v : deviceFirmwareVariants5) {
                 uint32_t length;
@@ -2637,6 +2661,12 @@ inline uint64_t deviceProfilePendingHardware5(const DeviceProfile5& p) {
                    uint64_t(DeviceHardware5::speaker);
     if (p.deviceType == deviceTypePalmZire71)
         pending |= uint64_t(DeviceHardware5::camera) | uint64_t(DeviceHardware5::microphone);
+    if (p.deviceType == deviceTypePalmTreo600)
+        pending |= uint64_t(DeviceHardware5::usb) | uint64_t(DeviceHardware5::serial) |
+                   uint64_t(DeviceHardware5::infrared) | uint64_t(DeviceHardware5::speaker) |
+                   uint64_t(DeviceHardware5::headphones) | uint64_t(DeviceHardware5::microphone) |
+                   uint64_t(DeviceHardware5::camera) | uint64_t(DeviceHardware5::battery) |
+                   uint64_t(DeviceHardware5::callAudio);
     if (p.deviceType == deviceTypePalmTungstenE || p.deviceType == deviceTypePalmZire71)
         pending |= uint64_t(DeviceHardware5::usb) | uint64_t(DeviceHardware5::infrared) |
                    uint64_t(DeviceHardware5::speaker) | uint64_t(DeviceHardware5::headphones);

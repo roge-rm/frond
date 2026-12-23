@@ -473,8 +473,9 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
                     break;
                 }
                 KeyId builtIn = soc->GamepadAttached() ? clieGamepadHostKey(scan) : keyInvalid;
-                const auto treo = soc->GetDeviceType() == deviceTypeTreo650
-                    ? treoHostKey(event.key.keysym) : TreoHostKey{};
+                const bool treo600 = soc->GetDeviceType() == deviceTypePalmTreo600;
+                const auto treo = treo600 || soc->GetDeviceType() == deviceTypeTreo650
+                    ? treoHostKey(event.key.keysym, treo600) : TreoHostKey{};
                 KeyId modifier = keyInvalid;
                 if (!builtIn) {
                     if (controlView.zaurus) builtIn = zaurusKeyboardKey(scan);

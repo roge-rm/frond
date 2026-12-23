@@ -48,7 +48,9 @@ constexpr uint32_t dmaBase = 0xfffed800, mcbsp2Base = 0xfffb1000;
 constexpr uint32_t clockIdle = 0xfffece04, setArmIdle = 0x800;
 constexpr uint32_t uart2Base = 0xfffb0800, mcbsp1Base = 0xe1011800, mmcBase = 0xfffb7800;
 constexpr uint32_t resetStatus = 0xfffe0824;
-constexpr uint32_t emptySelectBase = 0x08000000;
+constexpr uint32_t emifsConfig = 0xfffecc0c, emifsPowerDown = 8;
+constexpr uint32_t emptySelectBase = 0x08000000, latchBase = 0x04000000, bootSelectBase = 0x0c000000;
+constexpr uint32_t oneWireBase = 0xfffbc000, led1Base = 0xfffbd000, led2Base = 0xfffbd800;
 constexpr uint32_t pwtBase = 0xfffb6000, cameraBase = 0xfffb6800;
 constexpr uint32_t nibbleMode = 1u << 22;
 constexpr uint32_t lcdDmaBase = 0xfffedb00;
@@ -73,13 +75,15 @@ struct InputPins {
 };
 
 struct Keypad {
-    uint16_t pressed = 0, columns = 0x1f, mask = 1, status = 0;
+    unsigned rowCount = 5, columnCount = 3;
+    uint64_t pressed = 0;
+    uint16_t columns = 0x1f, mask = 1, status = 0;
     bool irq = false;
 
     uint16_t rows() const {
         uint16_t low = 0;
-        for (unsigned col = 0; col < 3; ++col)
-            if (!(columns & (1u << col))) low |= (pressed >> (5 * col)) & 31;
+        for (unsigned col = 0; col < columnCount; ++col)
+            if (!(columns & (1u << col))) low |= (pressed >> (rowCount * col)) & ((1u << rowCount) - 1);
         return 0xffff & ~low;
     }
 
@@ -422,6 +426,7 @@ bool accessRegisters(std::array<Register, N>& registers, uint32_t address, bool 
 #include "soc_OMAP1510_bluetooth.ipp"
 #include "soc_OMAP1510_usb.ipp"
 #include "soc_OMAP1510_tsc2102.ipp"
+#include "soc_OMAP1510_treo600.ipp"
 }  // namespace
 
 struct Omap1510::Impl {
@@ -476,7 +481,7 @@ struct Omap1510::Impl {
     OmapUsbDevice usb;
     bool usbCable = false, hostIoPaused = false;
     Lcd lcd{board.cpuHz};
-    Keypad keypad;
+    Keypad keypad{board.treo600 ? 8u : 5u, board.treo600 ? 6u : 3u};
     InputPins gpio{board.gpioInputs}, mpuio{board.mpuioInputs};
     std::array<uint8_t, 2> pwl{};
     bool penDown = false;
@@ -531,10 +536,12 @@ struct Omap1510::Impl {
         OmapUart uart2;
         McBsp mcbsp1;
         EmptyMmc mmc;
+        Treo600 treo;
         // The first is the reset status, where bit 0 is a power-on reset.
-        std::array<Register, 11> registers{{{resetStatus, 1}, {pwtBase}, {pwtBase + 4}, {pwtBase + 8},
+        std::array<Register, 15> registers{{{resetStatus, 1}, {pwtBase}, {pwtBase + 4}, {pwtBase + 8},
             {cameraBase}, {cameraBase + 4}, {cameraBase + 8}, {cameraBase + 0xc}, {cameraBase + 0x10},
-            {cameraBase + 0x14}, {cameraBase + 0x18}}};
+            {cameraBase + 0x14}, {cameraBase + 0x18},
+            {led1Base}, {led1Base + 4}, {led2Base}, {led2Base + 4}}};
         uint64_t nextSound = UINT64_MAX, copyDone = UINT64_MAX;
         // The CPU's clock is stopped until an interrupt.
         bool halted = false;
@@ -552,6 +559,9 @@ struct Omap1510::Impl {
         if (!memRegionAdd(mem, dspRamBase + dspRamSize, 0x1fffffff - dspRamSize, accessIo, this)) std::abort();
 
         if (!board.tungstenT && !memRegionAdd(mem, emptySelectBase, 0x1000, accessEmptySelect, nullptr)) std::abort();
+        if (board.treo600 && (!memRegionAdd(mem, latchBase, 0x1000, accessLatch, this) ||
+                              !memRegionAdd(mem, bootSelectBase, 0x1000, accessEmptySelect, nullptr)))
+            std::abort();
         bootWindow = board.loader;
         if (board.loader) {
             // Present the eventual flash virtual address during the loader handoff.
@@ -687,6 +697,8 @@ struct Omap1510::Impl {
     // IDLECT1's SETARM_IDLE stops the CPU until an interrupt, masked in the CPSR or not. The hardware clears the bit
     // on waking. The Tungsten T's model runs through it, with skipIdle for its idle loop.
     bool stopsCpu(uint32_t address, bool write, uint32_t value) const {
+        // The Treo 600 powers its flash interface down and then waits with CP15.
+        if (board.treo600 && write && address == emifsConfig && (value & emifsPowerDown)) return true;
         return !board.tungstenT && write && address == clockIdle && (value & setArmIdle);
     }
 
@@ -823,6 +835,7 @@ struct Omap1510::Impl {
     }
 
     void scheduleDma(uint64_t now) {
+        if (board.treo600) return;
         const bool running = std::any_of(dma.begin(), dma.end(), [](const auto& channel) {
             return channel.enabled() && (channel.request() == 16 || channel.request() == 17);
         });
@@ -840,6 +853,7 @@ struct Omap1510::Impl {
     // The codec takes a left and a right 16 bit sample at a time, in one DMA element or two. They move
     // in bursts to keep the event count low.
     void scheduleSound(uint64_t now) {
+        if (board.treo600) return scheduleLink(now);
         const bool running = !board.tungstenT && (extras.mcbsp1.registers[5] & 1) &&
             (board.tsc2102 ? extras.tsc2102.codecOn() : i2c.codecClocked()) &&
             std::any_of(dma.begin(), dma.end(), [](const auto& channel) {
@@ -922,6 +936,7 @@ struct Omap1510::Impl {
 
     void tickSound() {
         extras.nextSound = UINT64_MAX;
+        if (board.treo600) return tickLink();
         for (unsigned n = 0; n < dma.size(); ++n) {
             auto& ch = dma[n];
             if (!ch.enabled() || ch.request() != soundRequest) continue;
@@ -944,6 +959,73 @@ struct Omap1510::Impl {
         scheduleSound(cycle);
     }
 
+    static bool linkDma(const DmaChannel& ch) { return ch.enabled() && (ch.request() == 16 || ch.request() == 17); }
+
+    // The Treo 600's McBSP2 is an AC'97 link: both ways run off the codec's 48 kHz frame, in bursts.
+    void scheduleLink(uint64_t now) {
+        const bool running = (mcbsp2.registers[4] & 0x81) == 0x81 && std::any_of(dma.begin(), dma.end(), linkDma);
+        if (!running) extras.nextSound = UINT64_MAX;
+        else if (extras.nextSound == UINT64_MAX)
+            extras.nextSound = now + uint64_t(Treo600::burst) * board.cpuHz / Treo600::linkRate;
+    }
+
+    // The memory behind one element of a link channel, or null with the channel stopped.
+    uint8_t* linkElement(DmaChannel& ch, uint32_t address) {
+        if ((ch.regs[0] & 3) == 1 && inMemory(address, 2))
+            return address >= sdramBase ? sdram.data.buffer + (address - sdramBase) : sram.data.buffer + (address - sramBase);
+        ch.regs[3] |= 1;
+        ch.regs[1] &= ~0x80;
+        return nullptr;
+    }
+
+    void nextLinkElement(DmaChannel& ch, bool transmit) {
+        (transmit ? ch.source : ch.destination) += dmaStride(ch, (ch.regs[1] >> (transmit ? 12 : 14)) & 3, ch.elements == 1);
+        if (--ch.elements) return;
+        ch.regs[3] |= 0x08;
+        if (--ch.frames) {
+            ch.elements = ch.regs[8];
+            return;
+        }
+        ch.regs[3] |= 0x20;
+        if (ch.regs[1] & 0x100) startDma(ch);
+        else ch.regs[1] &= ~0x80;
+    }
+
+    void tickLink() {
+        auto& link = extras.treo;
+        if (dsp.queue) audioQueueMark(dsp.queue, uint64_t(__uint128_t(cycle) * 1000000000 / board.cpuHz));
+        for (const unsigned request : {16u, 17u}) {
+            const bool transmit = request == 16;
+            for (unsigned n = 0; n < dma.size(); ++n) {
+                auto& ch = dma[n];
+                if (!ch.enabled() || ch.request() != request) continue;
+                const unsigned words = Treo600::burst * (transmit ? Treo600::sendWords : Treo600::receiveWords);
+                const float gain = transmit ? link.gain() : 0;
+                for (unsigned i = 0; i < words && ch.enabled(); ++i) {
+                    auto* at = linkElement(ch, transmit ? ch.source : ch.destination);
+                    if (!at) break;
+                    if (transmit) {
+                        link.sent[link.sentAt] = at[0] | at[1] << 8;
+                        if (++link.sentAt == link.sent.size()) {
+                            link.sentAt = 0;
+                            link.finishSent(gain, dsp.queue);
+                        }
+                    } else {
+                        if (!link.receivedAt) link.buildReceived(penDown, penX, penY);
+                        const uint16_t word = link.received[link.receivedAt];
+                        at[0] = word;
+                        at[1] = word >> 8;
+                        if (++link.receivedAt == link.received.size()) link.receivedAt = 0;
+                    }
+                    nextLinkElement(ch, transmit);
+                }
+                updateDmaIrq(n);
+                break;
+            }
+        }
+        scheduleLink(cycle);
+    }
+
     bool accessDma(uint32_t address, unsigned size, bool write, uint32_t& value, uint64_t now) {
         const unsigned n = (address - dmaBase) / 0x40;
         const unsigned index = (address & 0x3f) / 2;
@@ -963,7 +1045,11 @@ struct Omap1510::Impl {
         if (index == 1 && write && (value & 0x80)) {
             // The TRM leaves channel parameters undefined while a channel runs, so a write that
             // keeps EN set on an enabled channel changes nothing. Writes that clear EN go through.
-            if (ch.enabled()) return true;
+            // The Treo 600's DAL does turn auto-initialise off, then waits for the last block.
+            if (ch.enabled()) {
+                if (!board.tungstenT) ch.regs[1] = (ch.regs[1] & ~0x300) | (value & 0x300);
+                return true;
+            }
             const unsigned request = value & 31;
             const bool transmit = request == 16;
             const uint32_t source = ch.regs[4] | (uint32_t(ch.regs[5]) << 16);
@@ -1138,13 +1224,17 @@ struct Omap1510::Impl {
             setPending(level1, 15, uart3.irq());
             return mapped;
         }
+        if (board.treo600 && extras.treo.accessSetup(address, write, value)) return true;
         if (address >= usbBase && address < usbBase + 0x100) {
             const bool mapped = usb.access(address - usbBase, size, write, value);
             updateUsbInterrupts();
             return mapped;
         }
-        if (address >= mcbsp2Base && address <= mcbsp2Base + 0x24)
-            return mcbsp2.access(address - mcbsp2Base, size, write, value, sdPeer());
+        if (address >= mcbsp2Base && address <= mcbsp2Base + 0x24) {
+            const bool ok = mcbsp2.access(address - mcbsp2Base, size, write, value, sdPeer());
+            if (write && board.treo600) scheduleLink(now);
+            return ok;
+        }
         if (address >= 0xe1017000 && address <= 0xe1017024)
             return mcbsp3.access(address - 0xe1017000, size, write, value, nullptr);
         if (address >= i2cBase && address < i2cBase + 0x40) {
@@ -1152,8 +1242,12 @@ struct Omap1510::Impl {
             if (write) scheduleSound(now);
             return ok;
         }
-        if (address >= rtcBase && address < rtcBase + 0x54)
-            return rtc.access(address - rtcBase, size, write, value, now);
+        if (address >= rtcBase && address < rtcBase + 0x54) {
+            const bool ok = rtc.access(address - rtcBase, size, write, value, now);
+            // Clearing the alarm status drops its interrupt. The DAL won't sleep while it's up.
+            if (write && !board.tungstenT && !(rtc.status & 0x40)) setPending(level2, 26, false);
+            return ok;
+        }
         if (address >= lcdBase && address <= lcdBase + 0x14)
             return lcd.access(address - lcdBase, size, write, value, now);
         if (address >= lcdDmaBase && address <= lcdDmaBase + 0x10)
@@ -1298,6 +1392,8 @@ struct Omap1510::Impl {
             if (address >= mmcBase && address < mmcBase + 0x60)
                 return extras.mmc.access(address - mmcBase, size, write, value);
             if (accessRegisters(extras.registers, address, write, value)) return true;
+            if (board.treo600 && address >= oneWireBase && address < oneWireBase + 0x10)
+                return extras.treo.accessOneWire(address - oneWireBase, write, value);
         }
         const bool mapped = accessRegisters(registers, address, write, value);
         if (write && (address == funcMux || address == ulpdSoftRequest)) {
@@ -1422,9 +1518,19 @@ struct Omap1510::Impl {
         }
     }
 
-    // The Tungsten E's card driver pokes chip select 2, where nothing is fitted.
+    // The Tungsten E's card driver pokes chip select 2, where nothing is fitted. The Treo 600 compares chip
+    // select 3 with its flash to tell two board versions apart.
     static bool accessEmptySelect(void*, uint32_t, uint_fast8_t size, bool write, void* data) {
         if (!write) std::memset(data, 0xff, size);
+        return true;
+    }
+
+    // The Treo 600's write-only output latch, on chip select 1.
+    static bool accessLatch(void* context, uint32_t address, uint_fast8_t size, bool write, void* data) {
+        auto& self = *static_cast<Impl*>(context);
+        if (!write) std::memset(data, 0xff, size);
+        else if (size == 2) std::memcpy(&self.extras.treo.latch, data, 2);
+        else if (size == 4) std::memcpy(&self.extras.treo.latch, data, 2);
         return true;
     }
 
@@ -1477,6 +1583,9 @@ void Omap1510::preserveSramFrom(const Omap1510& previous) {
 void Omap1510::setWarmReset() {
     uint32_t warm = 2;
     accessRegisters(impl->extras.registers, resetStatus, true, warm);
+    // The Treo 600's boot code clears the heap when ARM_SYSST shows a power-on reset. Its reset pin shows as external.
+    uint32_t external = 0x18;
+    if (impl->board.treo600) accessRegisters(impl->registers, 0xfffece18, true, external);
 }
 uint64_t Omap1510::cycles() const { return impl->cycle; }
 bool Omap1510::stopped() const { return impl->fault; }
@@ -1504,21 +1613,26 @@ void Omap1510::setPen(int x, int y, bool down) {
             // Ten bits, with the X plate reversed.
             impl->penX = 960 - column * 28 / 10;
             impl->penY = 64 + row * 2;
+        } else if (impl->board.treo600) {
+            // The ROM starts out at 16 a pixel and drops the low five bits.
+            impl->penX = 48 + column * 15 / 2;
+            impl->penY = 4095 - (48 + row * 15 / 2);
         } else {
             impl->penX = 3570 - column * 175 / 20;
             const int y = 346 + row * 158 / 20;
             impl->penY = impl->board.yPlateDown ? y : 4096 - y;
         }
     }
+    if (impl->board.treo600) return;
     impl->gpio.setInput(6, !down);
     impl->setPending(impl->level1, 14, impl->gpio.status & ~impl->gpio.mask);
 }
 
 void Omap1510::setKey(unsigned row, unsigned column, bool down) {
-    if (row >= 5 || column >= 3) return;
-    impl->inputChanged = true;
     auto& keys = impl->keypad;
-    const uint16_t bit = 1u << (column * 5 + row);
+    if (row >= keys.rowCount || column >= keys.columnCount) return;
+    impl->inputChanged = true;
+    const uint64_t bit = uint64_t(1) << (column * keys.rowCount + row);
     keys.pressed = down ? keys.pressed | bit : keys.pressed & ~bit;
     if (keys.update()) impl->level2.pending |= 1u << 1;
 }
