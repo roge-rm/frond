@@ -4,6 +4,7 @@
 #include "soc_Ipaq210.h"
 #include "soc_IMX1.h"
 #include "soc_ClieHhe.h"
+#include "soc_ClieTj.h"
 #include "soc_S3C2442.h"
 #include "soc_PalmZ22.h"
 #include "soc_TungstenT.h"
@@ -194,6 +195,22 @@ bool UsbHostBridge::Start(SoC* soc, const Config& config, std::string& error) {
             [] { return true; },
             {}, {}, {}, {}
         };
+        return Start(std::move(backend), config, error);
+    }
+    if (auto* tj = dynamic_cast<SocClieTj*>(soc)) {
+        Backend backend{
+            [tj] { return tj->GetUsbPort(); },
+            [tj](bool attached) { tj->SetUsbCable(attached); },
+            [tj] { return tj->UsbCableAttached(); },
+            [] { return false; },
+            [tj] { return tj->UsbHostIoPaused(); },
+            [tj] { return tj->GetTime(); },
+            [] {},  // The run slices end when the host is due.
+            [tj](const UsbHostHooks* hooks) { tj->SetUsbHostHooks(hooks); },
+            [] { return true; },
+            {}, {}, {}, {}
+        };
+        backend.bulkInAtOnce = true;
         return Start(std::move(backend), config, error);
     }
     if (auto* tungsten = dynamic_cast<SocTungstenT*>(soc)) {

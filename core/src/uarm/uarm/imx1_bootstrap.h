@@ -86,8 +86,8 @@ class Imx1Bootstrap {
         SourceChange change(*this);
         mmcsd.stateCard(a);
         a.Do32(cardDma.active).DoBuffer32(cardDma.moved, 11);
-        a.Require(!(cardDma.active & ~0x3ffu), "card dma channel");
-        for (unsigned n = 0; n < 10 && a.ok(); ++n)
+        a.Require(!(cardDma.active & ~otherDmaMask()), "card dma channel");
+        for (unsigned n = 0; n < otherDmaChannels() && a.ok(); ++n)
             a.Require(!(cardDma.active & (1u << n)) || ((dmaChannels[n][3] & 1) && cardDma.moved[n] <= dmaChannels[n][2]),
                       "card dma count");
     }
@@ -98,8 +98,8 @@ class Imx1Bootstrap {
     template <class A> void stateMemoryDma(A& a) {
         SourceChange change(*this);
         a.Do32(memoryDma.active).DoBuffer32(memoryDma.remaining, 11);
-        a.Require(!(memoryDma.active & ~0x3ffu) && !(memoryDma.active & cardDma.active), "memory dma channel");
-        for (unsigned n = 0; n < 10 && a.ok(); ++n)
+        a.Require(!(memoryDma.active & ~otherDmaMask()) && !(memoryDma.active & cardDma.active), "memory dma channel");
+        for (unsigned n = 0; n < otherDmaChannels() && a.ok(); ++n)
             a.Require(!(memoryDma.active & (1u << n)) ||
                       ((dmaChannels[n][3] & 9) == 1 && memoryDma.remaining[n]), "memory dma count");
     }
@@ -187,10 +187,18 @@ class Imx1Bootstrap {
         clie.state(a);
         // The stick's DMA goes through the card channels.
         a.Do32(cardDma.active).DoBuffer32(cardDma.moved, 11);
-        a.Require(!(cardDma.active & ~0x3ffu), "stick dma channel");
-        for (unsigned n = 0; n < 10 && a.ok(); ++n)
+        a.Require(!(cardDma.active & ~otherDmaMask()), "stick dma channel");
+        for (unsigned n = 0; n < otherDmaChannels() && a.ok(); ++n)
             a.Require(!(cardDma.active & (1u << n)) || ((dmaChannels[n][3] & 1) && cardDma.moved[n] <= dmaChannels[n][2]),
                       "stick dma count");
+    }
+    // The USB host's side: the cable, and a packet or bus event on the controller.
+    void setClieUsbCable(bool attached) { SourceChange change(*this); clie.usbCable = attached; clieUsbPins(); }
+    template <class Change> auto clieUsbHost(Change change) {
+        SourceChange source(*this);
+        const auto result = change(clie.usb);
+        if (cardDma.active) usbDmaService();
+        return result;
     }
     void setClieStick(Imx1MemoryStickPort* stick) { SourceChange change(*this); clie.stick = stick; }
     void setLcdcContrastOnly(bool enabled) { lcdcContrastOnly = enabled; }
@@ -713,12 +721,18 @@ class Imx1Bootstrap {
     bool cardDmaConfigurationValid(unsigned number, const uint32_t* channel) const;
     void cardDmaService();
     void stickDmaService();
+    void usbDmaService();
+    void clieUsbPins();
     bool pcmDmaSourceValid(uint32_t address, uint32_t bytes) const;
     bool pcmDmaConfigurationValid(const uint32_t* channel) const;
     void pcmDmaBeat();
     uint64_t pcmIdleQuietHclk() const;
     // The DMA channel that feeds SSI1.
     unsigned pcmDma() const { return clieBoard() ? clie.soundChannel : 10; }
+    // Channel 10 is always the Zodiac's sound. A CLIÉ's DAL gives it to anything, so there its request number tells.
+    bool pcmChannel(unsigned n) const { return n == pcmDma() && (n != 10 || !clieBoard() || dmaChannels[10][4] == 16); }
+    unsigned otherDmaChannels() const { return clieBoard() ? 11 : 10; }
+    uint32_t otherDmaMask() const { return (1u << otherDmaChannels()) - 1; }
     bool ssi1Clocked() const;
     uint32_t ssi1WordPeriod() const;
     Imx1BootstrapAccess clieSsiAccess(uint32_t offset, uint32_t size, bool write, uint32_t& value);
@@ -731,8 +745,8 @@ class Imx1Bootstrap {
     void advanceMemoryDma(uint64_t hclk);
     // A counting memory-to-memory transfer whose DISR bit will raise the DMA interrupt (source 61).
     // The card DMA's end raises no interrupt: DMA is off or DIMR masks every card channel under way.
-    bool cardDmaQuietEnd() const { return !dmaControl || !(cardDma.active & ~dmaMask & 0x3ff); }
-    bool memoryDmaEndPossible() const { return memoryDmaCounting() && (memoryDma.active & ~dmaMask & 0x3ff); }
+    bool cardDmaQuietEnd() const { return !dmaControl || !(cardDma.active & ~dmaMask & otherDmaMask()); }
+    bool memoryDmaEndPossible() const { return memoryDmaCounting() && (memoryDma.active & ~dmaMask & otherDmaMask()); }
     // Channel 10 is taking beats and the end of its buffer raises the DMA interrupt (source 61).
     bool pcmDmaEndPossible() const {
         return pcmIdleQuietHclk() != UINT64_MAX && ((dmaChannels[pcmDma()][3] & 4) || !(dmaMask & (1u << pcmDma())));

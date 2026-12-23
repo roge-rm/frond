@@ -56,6 +56,8 @@ Imx1ProbeOptions clieTjMachineOptions(DeviceType5 device, Imx1I2cBus* bus, uint3
     Imx1ProbeOptions o;
     o.board = wiring.asic ? Imx1Board::clieTjAsic : Imx1Board::clieTj;
     o.bootstrapPeripherals = o.assumeMpllSettled = o.assumeSpllSettled = o.assumeI2cSingleMaster = true;
+    // The ROM sets the same MCU PLL rate again when it restarts itself.
+    o.virtualMpllRetune = true;
     o.i2cBus = bus;
     o.ramMiB = ramBytes >> 20;
     o.gpioAInputKnown = o.gpioBInputKnown = o.gpioDInputKnown = true;
@@ -111,7 +113,9 @@ struct SocClieTj::InputPort final : ZodiacInputPort {
         if (down) {
             soc.penX = x;
             soc.penY = y;
-            if (imx1MachineSetClieSamples(soc.machine, clieTjSamples(x, y, soc.battery.Percent())) != Imx1BootstrapAccess::ok)
+            auto samples = clieTjSamples(x, y, soc.battery.Percent());
+            samples.aux = soc.DockId();
+            if (imx1MachineSetClieSamples(soc.machine, samples) != Imx1BootstrapAccess::ok)
                 return false;
         }
         return soc.SetPins(2, down ? 0 : penPinC, penPinC);
@@ -190,7 +194,10 @@ void SocClieTj::StateChanged() {
     redraw = true;
     wasStopped = imx1MachineSystemStopped(machine);
     // A checkpoint restore has put the host side back already (CapturePeripheralInput).
+    ApplyUsbCable();
     if (RestoringCheckpoint()) return;
+    // A USB host on the bus starts again with the new machine.
+    if (usbHostHooks.replaced) usbHostHooks.replaced(usbHostHooks.context);
     pcm.restart();
     input.machineChanged();
     jogNotches.clear();
@@ -306,11 +313,62 @@ void SocClieTj::ApplyBattery() {
     if (halted) return;
     auto samples = imx1MachineClieBoard(machine)->currentSamples();
     samples.battery = clieTjSamples(0, 0, battery.Percent()).battery;
-    samples.aux = 0xfff;
+    samples.aux = DockId();
     if (imx1MachineSetClieSamples(machine, samples) != Imx1BootstrapAccess::ok ||
         !SetPins(wiring.powerPort, battery.ExternalPower() ? 0 : wiring.powerPins, wiring.powerPins) ||
         !SetPins(0, battery.ChargeInProgress() ? 0 : chargingPinA, chargingPinA))
         std::cerr << "CLIÉ TJ: the battery could not be set" << std::endl;
+}
+
+UsbDevicePort SocClieTj::GetUsbPort() {
+    static const auto of = [](void* p) { return static_cast<SocClieTj*>(p)->machine; };
+    static const auto usb = [](void* p) -> const Imx1UsbDevice& { return imx1MachineClieBoard(of(p))->usb; };
+    static const UsbDevicePort::Operations ops{
+        [](void* p) { return imx1MachineClieUsbReset(of(p)); },
+        [](void* p) { imx1MachineClieUsbFrame(of(p)); return usb(p).listening(); },
+        [](void* p) { return usb(p).listening(); },
+        [](void* p) { return usb(p).listening(); },
+        // Nothing in the ROM waits for a frame.
+        [](void*) { return false; },
+        [](void* p) { return usb(p).enableCount(); },
+        [](void* p) { return usb(p).address(); },
+        [](void*, void (*)(void*), void*) {},
+        [](void* p, const uint8_t* data) { return imx1MachineClieUsbSetup(of(p), data); },
+        [](void* p, const uint8_t* data, unsigned size) { return imx1MachineClieUsbOut(of(p), 0, data, size); },
+        [](void* p, uint8_t* data, unsigned* size) { return imx1MachineClieUsbIn(of(p), 0, data, size, true); },
+        [](void* p, uint8_t ep, const uint8_t* data, unsigned size) {
+            return ep & 0x7f ? imx1MachineClieUsbOut(of(p), ep & 0x7f, data, size) : UsbPacketResult::Unsupported;
+        },
+        [](void* p, uint8_t ep, uint8_t* data, unsigned* size) {
+            return ep & 0x7f ? imx1MachineClieUsbIn(of(p), ep & 0x7f, data, size, true) : UsbPacketResult::Unsupported;
+        },
+        [](void* p, uint8_t ep, unsigned* size) {
+            return ep & 0x7f ? imx1MachineClieUsbIn(of(p), ep & 0x7f, nullptr, size, false) : UsbPacketResult::Unsupported;
+        },
+        [](void* p, uint8_t ep, unsigned size) { return !(ep & 0x7f) || usb(p).outReady(ep & 0x7f, size); }};
+    return {this, ops};
+}
+
+void SocClieTj::TickUsbHost() {
+    if (!usbHostHooks.tick || UsbHostIoPaused()) return;
+    // A packet the guest has ready goes out at the next chance, not at the next frame.
+    if (usbHostHooks.pinsChanged && imx1MachineClieBoard(machine)->usb.packetReady()) usbHostHooks.pinsChanged(usbHostHooks.context);
+    if (!usbHostHooks.wake || usbHostHooks.wake(usbHostHooks.context) <= GetTime())
+        usbHostHooks.tick(usbHostHooks.context, GetTime());
+}
+
+// A host tick due counts as an event, so a waiting guest's clock runs on to the slice end.
+bool SocClieTj::UsbHostEventPending() {
+    if (!usbHostHooks.tick || UsbHostIoPaused()) return false;
+    return !usbHostHooks.wake || usbHostHooks.wake(usbHostHooks.context) != UINT64_MAX;
+}
+
+// The reference tick a run must stop at for the host's next step.
+uint64_t SocClieTj::UsbHostDue(uint64_t ticks) {
+    if (!usbHostHooks.wake || UsbHostIoPaused()) return UINT64_MAX;
+    const uint64_t wake = usbHostHooks.wake(usbHostHooks.context);
+    if (wake == UINT64_MAX) return wake;
+    return std::max(ticks + 1, uint64_t((__uint128_t(wake) * ticksPerSecond + 999999999) / 1000000000));
 }
 
 uint64_t SocClieTj::GetTime() {
@@ -412,7 +470,8 @@ uint64_t SocClieTj::Run(uint64_t maxCycles, uint64_t cyclesPerSecond) {
     for (;;) {
         bounds.retired = uint32_t(sliceRetired - now.retired % sliceRetired);
         bounds.work = sliceWork - now.work % sliceWork;
-        bounds.deadline = {(now.time.ticks / sliceTicks + 1) * sliceTicks, 0, 1};
+        bounds.deadline = {std::min((now.time.ticks / sliceTicks + 1) * sliceTicks, UsbHostDue(now.time.ticks)), 0, 1};
+        imx1MachineSetUsbHostPending(machine, UsbHostEventPending());
         const auto run = imx1MachineRunBounded(machine, bounds);
         if (run.reason == Imx1MachineYield::terminal || run.reason == Imx1MachineYield::stopped ||
             run.reason == Imx1MachineYield::invalidBounds) {
@@ -423,6 +482,7 @@ uint64_t SocClieTj::Run(uint64_t maxCycles, uint64_t cyclesPerSecond) {
         }
         if (run.reason == Imx1MachineYield::waiting) { waiting = true; break; }
         now = run.total;
+        TickUsbHost();
         if (now.time.compare(until) >= 0) break;
         if (hostTimeLimit && std::chrono::steady_clock::now() - started >= runHostLimit) break;
         if (HostInputPending()) break;

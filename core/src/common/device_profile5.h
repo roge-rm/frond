@@ -473,7 +473,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
     {deviceTypeClieTJ25, "sony-clie-tj25", "Sony CLIÉ TJ25", DeviceGroup5::sonyClie, 200310,
      DeviceCohort5::clieTj, DeviceSupport5::staged, DeviceDetect5::clieHheSplit, 0x736f6e79 /* sony */, 0x676f6861 /* goha */,
      DeviceBoard5::imx1ClieTj, DeviceArt::tj25,
-     {.network = false, .keyboard = false, .serial = false, .usb = false, .fastAudio = false, .infrared = false, .bluetooth = false, .sound = true},
+     {.network = false, .keyboard = false, .serial = false, .usb = true, .fastAudio = false, .infrared = false, .bluetooth = false, .sound = true},
      16u << 20, 0, 16u << 20, 16u << 20, DisplayMode::mode_320x320, 1u << 5, false,
      DeviceNorLayout5::any, 0, 0, false, 0, 0,
      {.available = false, .width = 320, .height = 320, .silkscreenHeight = 120, .stripHeight = 96,
@@ -483,7 +483,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
     {deviceTypeClieTJ35, "sony-clie-tj35", "Sony CLIÉ TJ35", DeviceGroup5::sonyClie, 200310,
      DeviceCohort5::clieTj, DeviceSupport5::staged, DeviceDetect5::clieHheSplit, 0x736f6e79 /* sony */, 0x676f6b75 /* goku */,
      DeviceBoard5::imx1ClieTj, DeviceArt::tj35,
-     {.network = false, .keyboard = false, .serial = false, .usb = false, .fastAudio = false, .infrared = false, .bluetooth = false, .sound = true},
+     {.network = false, .keyboard = false, .serial = false, .usb = true, .fastAudio = false, .infrared = false, .bluetooth = false, .sound = true},
      16u << 20, 0, 32u << 20, 32u << 20, DisplayMode::mode_320x320, 1u << 5, false,
      DeviceNorLayout5::any, 0, 0, false, 0, 0,
      {.available = false, .width = 320, .height = 320, .silkscreenHeight = 120, .stripHeight = 96,
@@ -493,7 +493,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
     {deviceTypeClieTJ27, "sony-clie-tj27", "Sony CLIÉ TJ27", DeviceGroup5::sonyClie, 200402,
      DeviceCohort5::clieTj, DeviceSupport5::staged, DeviceDetect5::clieHheSplit, 0x736f6e79 /* sony */, 0x6c656961 /* leia */,
      DeviceBoard5::imx1ClieTj, DeviceArt::tj27,
-     {.network = false, .keyboard = false, .serial = false, .usb = false, .fastAudio = false, .infrared = false, .bluetooth = false, .sound = true},
+     {.network = false, .keyboard = false, .serial = false, .usb = true, .fastAudio = false, .infrared = false, .bluetooth = false, .sound = true},
      16u << 20, 0, 32u << 20, 32u << 20, DisplayMode::mode_320x320, 1u << 5, false,
      DeviceNorLayout5::any, 0, 0, false, 0, 0,
      {.available = false, .width = 320, .height = 320, .silkscreenHeight = 120, .stripHeight = 110,
@@ -503,7 +503,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
     {deviceTypeClieTJ37, "sony-clie-tj37", "Sony CLIÉ TJ37", DeviceGroup5::sonyClie, 200402,
      DeviceCohort5::clieTj, DeviceSupport5::staged, DeviceDetect5::clieHheSplit, 0x736f6e79 /* sony */, 0x6c756b65 /* luke */,
      DeviceBoard5::imx1ClieTj, DeviceArt::tj37,
-     {.network = false, .keyboard = false, .serial = false, .usb = false, .fastAudio = false, .infrared = false, .bluetooth = false, .sound = true},
+     {.network = false, .keyboard = false, .serial = false, .usb = true, .fastAudio = false, .infrared = false, .bluetooth = false, .sound = true},
      16u << 20, 0, 32u << 20, 32u << 20, DisplayMode::mode_320x320, 1u << 5, false,
      DeviceNorLayout5::any, 0, 0, false, 0, 0,
      {.available = false, .width = 320, .height = 320, .silkscreenHeight = 120, .stripHeight = 110,
@@ -1605,7 +1605,7 @@ inline bool deviceProfileHasPalmSdioWifi5(int32_t deviceType) {
 inline bool deviceProfileHasHotSyncButton5(int32_t deviceType) {
     const auto* profile = deviceProfile5(deviceType);
     return profile && (profile->board == DeviceBoard5::pxa255E2 || profile->board == DeviceBoard5::imx1Zodiac ||
-                       profile->board == DeviceBoard5::pxa270Tx || profile->board == DeviceBoard5::pxa270Treo650 ||
+                       profile->board == DeviceBoard5::imx1ClieTj || profile->board == DeviceBoard5::pxa270Tx || profile->board == DeviceBoard5::pxa270Treo650 ||
                        (profile->board == DeviceBoard5::ez328) ||
                        (profile->board == DeviceBoard5::vz328 && !deviceTypeIsDana5(deviceType)));
 }

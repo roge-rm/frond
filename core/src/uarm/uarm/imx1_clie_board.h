@@ -5,6 +5,8 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "imx1_usb_device.h"
+
 // Which board the i.MX1 sits on. The Zodiac is the default. clieTj is the TJ25 and TJ35, clieTjAsic the TJ27 and TJ37
 // with their companion chip on CS4.
 enum class Imx1Board : uint8_t { zodiac, clieTj, clieTjAsic };
@@ -54,7 +56,7 @@ class Imx1ClieBoard {
         const uint32_t page = address & 0xfffff000;
         if (page == asicBase) return asicFitted;
         return page == 0x00205000 || page == 0x00213000 || page == 0x00200000 || page == 0x00210000 ||
-               page == 0x00224000 || memoryStick(address);
+               page == 0x00224000 || memoryStick(address) || Imx1UsbDevice::owns(address);
     }
     static bool memoryStick(uint32_t address) { return (address & 0xfffff000) == 0x0021a000; }
     static bool asic(uint32_t address) { return (address & 0xfffff000) == asicBase; }
@@ -118,12 +120,22 @@ class Imx1ClieBoard {
     uint32_t accessControl = 3;
     // The Memory Stick controller, which the machine's owner keeps. Without one its registers are absent. Not saved here.
     Imx1MemoryStickPort* stick = nullptr;
+    // The USB device controller, and a host's cable plugged in. The cable isn't saved.
+    Imx1UsbDevice usb;
+    bool usbCable = false;
+    // D+'s pull-up, on while its pin is low: the companion chip's 4.13, or PB20 from port B's registers.
+    static constexpr uint32_t usbPullUpPin = 1u << 20;
+    static constexpr uint16_t asicUsbPullUpPin = 1u << 13;
+    bool usbPullUp(uint32_t data, uint32_t direction, uint32_t inUse) const {
+        if (asicFitted) return asicDirection[0] & ~asicLatch[0] & asicUsbPullUpPin;
+        return direction & inUse & ~data & usbPullUpPin;
+    }
     // The camera interface's control register, whose clock output on PA3 runs the codec. The rest of it is absent.
     uint32_t cameraControl = 0;
     // The DMA channel playing sound, 10 while there is none.
     uint8_t soundChannel = 10;
 
-    static constexpr uint32_t stateVersion = 3;
+    static constexpr uint32_t stateVersion = 4;
     template <class A> void state(A& a) {
         a.Do32(clockOutput).Do32(accessControl).Do32(keys);
         a.Do16(samples.x).Do16(samples.y).Do16(samples.battery).Do16(samples.aux);
@@ -132,6 +144,7 @@ class Imx1ClieBoard {
         a.DoBuffer16(spiTx, 8).DoBuffer16(spiRx, 8).Do32(spiTxCount).Do32(spiRxCount).DoBool(spiOverrun);
         a.Do32(converterOut).Do32(converterBytes).Do64(frameClocks).Do8(frameStatus);
         a.Do32(cameraControl).Do8(soundChannel);
+        usb.state(a);
         a.DoBuffer16(asicLatch, 4).DoBuffer16(asicDirection, 4).DoBuffer16(asicControl, 16).DoBuffer16(asicOther, 16);
         a.Require(!(keys & ~keyMask) && spiTxCount <= 8 && spiRxCount <= 8 && converterBytes <= 2 && !(frameStatus & ~3) && soundChannel <= 10, "clie board");
     }
@@ -212,6 +225,7 @@ inline const char* Imx1ClieBoard::registerName(uint32_t address) {
         return offset < 12 ? imx1Clie::aipiNames[(page == 0x00210000 ? 3 : 0) + offset / 4] : nullptr;
     if (asic(address)) return "ASIC";
     if (page == 0x00224000) return offset ? nullptr : "CSI.CSICR1";
+    if (Imx1UsbDevice::owns(address)) return (address & 0xfff) < 0x150 ? "USBD" : nullptr;
     if (memoryStick(address)) return (address & 0xfff) < 20 && !(address & 1) ? imx1Clie::memoryStickNames[(address & 0xfff) / 2] : nullptr;
     return nullptr;
 }

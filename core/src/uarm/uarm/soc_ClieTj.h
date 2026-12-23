@@ -7,6 +7,8 @@
 #include <vector>
 
 #include "SoC.h"
+#include "UsbDevicePort.h"
+#include "UsbHostHooks.h"
 #include "imx1_boot_probe.h"
 #include "device_type5.h"
 #include "imx1_clie_i2c.h"
@@ -109,6 +111,12 @@ class SocClieTj : public SoC, public RomPace, private MemoryStickSlot {
     bool BatterySupported() const override { return true; }
     MemoryStickController* GetMemoryStick() override { return stickSlot; }
     bool SetBattery(const BatteryPower& value) override;
+    // The i.MX1's USB device controller, for UsbHostBridge. The host ticks between run slices on GetTime's clock.
+    UsbDevicePort GetUsbPort();
+    void SetUsbCable(bool attached) { usbCable = attached; ApplyUsbCable(); ApplyBattery(); }
+    bool UsbCableAttached() const { return usbCable; }
+    void SetUsbHostHooks(const UsbHostHooks* hooks) { usbHostHooks = hooks ? *hooks : UsbHostHooks{}; }
+    bool UsbHostIoPaused() const { return halted || PowerSleeping(); }
     bool PowerSleeping() const override { return imx1MachineSystemStopped(machine); }
     uint64_t PowerWakes() const override { return wakes; }
 
@@ -143,6 +151,13 @@ class SocClieTj : public SoC, public RomPace, private MemoryStickSlot {
     void PumpJog();
     void StateChanged();
     void ApplyBattery();
+    // The dock connector's ID on the converter's AUX input. The DAL's dock call takes 0x5e to 0x74 in the top 8 bits as
+    // a USB cradle and 0xf3 up as no dock.
+    uint16_t DockId() const { return usbCable ? 0x690 : 0xfff; }
+    void ApplyUsbCable() { if (!halted) imx1MachineSetClieUsbCable(machine, usbCable); }
+    void TickUsbHost();
+    uint64_t UsbHostDue(uint64_t ticks);
+    bool UsbHostEventPending();
     // The stick's switch on PB8, low with one in.
     void ApplyStick();
 
@@ -177,6 +192,8 @@ class SocClieTj : public SoC, public RomPace, private MemoryStickSlot {
     bool framePending{false}, redraw{true};
 
     ClieTjPcmSink pcm;
+    bool usbCable{false};
+    UsbHostHooks usbHostHooks{};
 
     ZodiacInput input;
     int penX{0}, penY{0};

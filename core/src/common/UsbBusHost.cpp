@@ -1101,7 +1101,7 @@ void UsbBusHost::FinishTransaction() {
                 if (mode == Mode::storageProbe) StorageReply(data, size);
                 else if (size) link.send(data, size);
                 // Host software policy: retire this one-packet request and resubmit later.
-                inRequestAt = now + frameNs;
+                inRequestAt = bulkInAtOnce ? now : now + frameNs;
                 return;
             }
             if (r == R::Nak) return nak();

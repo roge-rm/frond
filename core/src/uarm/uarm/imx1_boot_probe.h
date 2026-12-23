@@ -537,6 +537,14 @@ Imx1BootstrapAccess imx1MachineSetZodiacStick(Imx1Machine*, int x, int y, bool c
 // The CLIÉ board (Imx1ProbeOptions::board clieTj), between runs: the keys held, as Imx1ClieBoard::Key bits, the
 // converter's next samples, and its LCD registers and palette. Null for a Zodiac.
 Imx1BootstrapAccess imx1MachineSetClieKeys(Imx1Machine*, uint32_t pressed);
+// A CLIÉ's USB device controller from the host side, between runs.
+void imx1MachineSetClieUsbCable(Imx1Machine*, bool attached);
+bool imx1MachineClieUsbReset(Imx1Machine*);
+void imx1MachineClieUsbFrame(Imx1Machine*);
+UsbPacketResult imx1MachineClieUsbSetup(Imx1Machine*, const uint8_t* data);
+// Endpoint 0 is the data or status stage of the request under way.
+UsbPacketResult imx1MachineClieUsbOut(Imx1Machine*, uint8_t endpoint, const uint8_t* data, unsigned size);
+UsbPacketResult imx1MachineClieUsbIn(Imx1Machine*, uint8_t endpoint, uint8_t* data, unsigned* size, bool take);
 // A CLIÉ's Memory Stick controller, kept by the caller for the machine's life. Its state goes in the machine's.
 void imx1MachineSetMemoryStick(Imx1Machine*, Imx1MemoryStick* stick);
 Imx1BootstrapAccess imx1MachineSetClieSamples(Imx1Machine*, const Imx1ClieBoard::Samples&);

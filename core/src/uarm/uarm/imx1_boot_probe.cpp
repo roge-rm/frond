@@ -4668,6 +4668,34 @@ Imx1BootstrapAccess imx1MachineSetMmcsdCard(Imx1Machine* machine, VSD* card, boo
     p->peripherals.attachMmcsdCard(card);
     return p->peripherals.transitionGpioInputs(values, masks, true);
 }
+void imx1MachineSetClieUsbCable(Imx1Machine* machine, bool attached) {
+    auto* p = machine->probe;
+    if (!p->stopped && !p->terminal && p->peripherals.clieBoard()) p->peripherals.setClieUsbCable(attached);
+}
+template <class R, class Change> static R clieUsbHost(Imx1Machine* machine, R refused, Change change) {
+    auto* p = machine->probe;
+    if (p->stopped || p->terminal || !p->peripherals.clieBoard()) return refused;
+    return p->peripherals.clieUsbHost(change);
+}
+bool imx1MachineClieUsbReset(Imx1Machine* machine) {
+    return clieUsbHost(machine, false, [](Imx1UsbDevice& usb) { return usb.busReset(); });
+}
+void imx1MachineClieUsbFrame(Imx1Machine* machine) {
+    clieUsbHost(machine, false, [](Imx1UsbDevice& usb) { usb.busFrame(); return true; });
+}
+UsbPacketResult imx1MachineClieUsbSetup(Imx1Machine* machine, const uint8_t* data) {
+    return clieUsbHost(machine, UsbPacketResult::Timeout, [&](Imx1UsbDevice& usb) { return usb.setup(data); });
+}
+UsbPacketResult imx1MachineClieUsbOut(Imx1Machine* machine, uint8_t endpoint, const uint8_t* data, unsigned size) {
+    return clieUsbHost(machine, UsbPacketResult::Timeout, [&](Imx1UsbDevice& usb) {
+        return endpoint ? usb.endpointOut(endpoint, data, size) : usb.controlOut(data, size);
+    });
+}
+UsbPacketResult imx1MachineClieUsbIn(Imx1Machine* machine, uint8_t endpoint, uint8_t* data, unsigned* size, bool take) {
+    return clieUsbHost(machine, UsbPacketResult::Timeout, [&](Imx1UsbDevice& usb) {
+        return endpoint ? usb.endpointIn(endpoint, data, size, take) : usb.controlIn(data, size, take);
+    });
+}
 void imx1MachineSetMemoryStick(Imx1Machine* machine, Imx1MemoryStick* stick) { machine->probe->peripherals.setClieStick(stick); }
 
 Imx1BootstrapAccess imx1MachineSetClieKeys(Imx1Machine* machine, uint32_t pressed) {

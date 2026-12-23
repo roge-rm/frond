@@ -46,6 +46,8 @@ class UsbHostBridge {
         std::function<uint64_t()> plugReadyAt;
         UsbBusHost::Mode mode{UsbBusHost::Mode::normal};
         std::function<void()> ethernetDown{};
+        // For a guest that spins until its packets are gone.
+        bool bulkInAtOnce{false};
     };
     bool Start(Backend backend, const Config& config, std::string& error);
     UsbHostBridge();
