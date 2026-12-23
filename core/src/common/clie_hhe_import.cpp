@@ -28,13 +28,14 @@ struct KnownArchive {
     bool supported;
 };
 
-constexpr std::array<KnownArchive, 6> knownArchives{{
+constexpr std::array<KnownArchive, 7> knownArchives{{
     {"dffb5e17b24c83f60ee3fa5454528980df80c9bc1a737c31dc423d164a4fa4d8", Model::ux40, true},
     {"8e7df3dc3ad4d231e551d05f9f91443ae4a15ef4f3c1168b8b9505428f555d35", Model::ux50, true},
     {"f876dcdcb78af9493ea09152c219979e23a8feabd9c1549df8547c05e26565e5", Model::th55, true},
     {"451e4f5daf0e1b5c9fd11679559635042c62dc13e1067fba169d4e3ede463f0b", Model::th55, true},
     {"d7d194eb017ce9256835cd73944133b29c52f41e193f65483ddaf3a10fde3694", Model::th55, false},
     {"1ade234760e8e56e338f4056e53cdfd08587f986881e411355cdc4aa58e161b0", Model::vz90, true},
+    {"351773d65dd19575666643c0fc24854099ebff4fdd47380c2c4df31018c77276", Model::tj25, true},
 }};
 
 struct ModelId {
@@ -43,11 +44,12 @@ struct ModelId {
     std::string_view dalId;
 };
 
-constexpr std::array<ModelId, 4> models{{
+constexpr std::array<ModelId, 5> models{{
     {Model::ux40, "PEG-UX40", "onma"},
     {Model::ux50, "PEG-UX50", "rmrp"},
     {Model::th55, "PEG-TH55", "mota"},
     {Model::vz90, "PEG-VZ90", "ycna"},
+    {Model::tj25, "PEG-TJ25", "ahog"},
 }};
 
 const frondSync::PalmRecord* FindResource(const frondSync::PalmDb& database, uint32_t type,
@@ -203,7 +205,8 @@ uint32_t LocalId(size_t offset) { return romAddress + uint32_t(offset); }
 size_t WindowSize(Model model) {
     switch (model) {
         case Model::ux40:
-        case Model::ux50: return 16u << 20;
+        case Model::ux50:
+        case Model::tj25: return 16u << 20;
         case Model::th55: return 32u << 20;
         case Model::vz90: return 23u << 20;
     }
@@ -341,7 +344,7 @@ struct RomStore {
         std::memcpy(image.data() + card + 16, "PalmCard", 8);
         std::memcpy(image.data() + card + 48, "Sony Corp.", 10);
         Write16(image, card + 0x50, 1);
-        const bool tokenInRam = model.model != Model::th55;
+        const bool tokenInRam = model.model != Model::th55 && model.model != Model::tj25;
         const bool vz90 = model.model == Model::vz90;
         Write16(image, card + 0x52, 1);
         if (tokenInRam) {
@@ -416,7 +419,15 @@ bool Build(const uint8_t* data, size_t size, RomImage& image, std::string& error
     const bool ux40 = result.info.model == Model::ux40;
     const bool ux = ux40 || result.info.model == Model::ux50;
     const bool th55 = result.info.model == Model::th55;
-    {
+    const bool tj25 = result.info.model == Model::tj25;
+    if (tj25) {
+        // C start already looks for the card here: add r4, r0, #0x30000.
+        constexpr size_t cardReference = 0x147b4;
+        constexpr std::array<uint8_t, 4> original{0xc0, 0x4b, 0x80, 0xe2};
+        if (card != 0x30000 || bootSize < cardReference + original.size() ||
+            std::memcmp(result.bytes.data() + cardReference, original.data(), original.size()) != 0)
+            return Fail(error, "Unsupported CLIÉ DAL card lookup.");
+    } else {
         const size_t dalShift = ux40 ? 0x2c : 0;
         // C start locates the card and publishes the range occupied by the DAL.
         // In a split image the card follows the full DAL, past the original 0x20000 gap.
@@ -440,15 +451,15 @@ bool Build(const uint8_t* data, size_t size, RomImage& image, std::string& error
             // The low byte is rotated right by 16 bits in the ARM immediate.
             Write32(result.bytes, reference.offset, reference.instruction | uint32_t(card >> 16));
         }
-
-        // The reconstructed DAL runs user-mode routines in the first 64 KiB of ROM.
-        // Give those pages the same read-only access as the next 64 KiB (AP=0, R=1).
-        const size_t bootPageAccess = vz90 ? 0x8178 : th55 ? 0x7d84 : 0x8bcc + dalShift;
-        constexpr std::array<uint8_t, 4> originalAccess{0x01, 0x30, 0xa0, 0xe3};
-        if (std::memcmp(result.bytes.data() + bootPageAccess, originalAccess.data(), originalAccess.size()) != 0)
-            return Fail(error, "Unsupported CLIÉ DAL boot page access.");
-        Write32(result.bytes, bootPageAccess, 0xe3a03000);
     }
+
+    // The reconstructed DAL runs user-mode routines in the first 64 KiB of ROM.
+    // Give those pages the same read-only access as the next 64 KiB (AP=0, R=1).
+    const size_t bootPageAccess = tj25 ? 0x13cc0 : vz90 ? 0x8178 : th55 ? 0x7d84 : ux40 ? 0x8bf8 : 0x8bcc;
+    constexpr std::array<uint8_t, 4> originalAccess{0x01, 0x30, 0xa0, 0xe3};
+    if (std::memcmp(result.bytes.data() + bootPageAccess, originalAccess.data(), originalAccess.size()) != 0)
+        return Fail(error, "Unsupported CLIÉ DAL boot page access.");
+    Write32(result.bytes, bootPageAccess, 0xe3a03000);
     result.bytes.resize(firstChunk, 0);
     result.cardOffset = card;
     RomStore store{result.bytes, card, limit};
@@ -479,17 +490,18 @@ bool Build(const uint8_t* data, size_t size, RomImage& image, std::string& error
     {
         // Native library lookup compares the registered code pointer to the boot resource.
         // Keep the dispatch table on the running DAL at the ROM base.
-        const size_t dispatchBase = vz90 ? 0x20c8 : th55 ? 0x2008 : 0x2038;
-        const size_t moduleCodeOffset = vz90 ? 0x21dc : th55 ? 0x21cc : 0x21fc;
-        const uint32_t moduleCodePc = vz90 ? 0x207c : th55 ? 0x1fbc : 0x1fec;
+        const size_t dispatchBase = tj25 ? 0x151c0 : vz90 ? 0x20c8 : th55 ? 0x2008 : 0x2038;
+        const size_t moduleCodeOffset = tj25 ? 0x15390 : vz90 ? 0x21dc : th55 ? 0x21cc : 0x21fc;
+        const uint32_t moduleCodePc = tj25 ? 0x15174 : vz90 ? 0x207c : th55 ? 0x1fbc : 0x1fec;
         constexpr std::array<uint8_t, 4> originalDispatch{0x20, 0x00, 0x9d, 0xe5};
-        const std::array<uint8_t, 4> originalCodeOffset{uint8_t(vz90 ? 0x84 : th55 ? 0x44 : 0x14),
-                                                        uint8_t(vz90 ? 0xdf : 0xe0), 0xff, 0xff};
+        const std::array<uint8_t, 4> originalCodeOffset{uint8_t(tj25 ? 0x8c : vz90 ? 0x84 : th55 ? 0x44 : 0x14),
+                                                        uint8_t(tj25 ? 0xae : vz90 ? 0xdf : 0xe0),
+                                                        uint8_t(tj25 ? 0xfe : 0xff), 0xff};
         if (!store.dalCode ||
             std::memcmp(result.bytes.data() + dispatchBase, originalDispatch.data(), originalDispatch.size()) != 0 ||
             std::memcmp(result.bytes.data() + moduleCodeOffset, originalCodeOffset.data(), originalCodeOffset.size()) != 0)
             return Fail(error, "Unsupported CLIÉ DAL module registration.");
-        if (th55 || vz90) {
+        if (th55 || vz90 || tj25) {
             // The current card is 64 KiB-aligned in the ROM alias. Mask off its offset.
             Write32(result.bytes, dispatchBase, 0xe20404ff);  // and r0, r4, #0xff000000
         } else {

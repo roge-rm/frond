@@ -200,6 +200,7 @@ inline ClieArchive clieArchive(QFile& file) {
             case clieHheFirmware::Model::ux50: archive.device = Device(deviceTypeClieUX50); break;
             case clieHheFirmware::Model::th55: archive.device = Device(deviceTypeClieTH55); break;
             case clieHheFirmware::Model::vz90: archive.device = Device(deviceTypeClieVZ90); break;
+            case clieHheFirmware::Model::tj25: archive.device = Device(deviceTypeClieTJ25); break;
         }
         archive.supported = rom.supported;
     } else {
