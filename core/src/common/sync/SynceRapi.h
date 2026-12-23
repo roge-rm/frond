@@ -47,6 +47,7 @@ typedef bool (*FrondRapiEntry)(void* context, const uint16_t* name, size_t lengt
 bool FrondRapiList(FrondRapi* client, const uint16_t* pattern, FrondRapiEntry entry, void* context);
 uint32_t FrondRapiReplace(FrondRapi* client, const uint16_t* path);
 uint32_t FrondRapiCreate(FrondRapi* client, const uint16_t* path);
+uint32_t FrondRapiCreateHidden(FrondRapi* client, const uint16_t* path);
 bool FrondRapiWrite(FrondRapi* client, uint32_t handle, const void* data, uint32_t size);
 bool FrondRapiCloseFile(FrondRapi* client, uint32_t handle);
 bool FrondRapiRemove(FrondRapi* client, const uint16_t* path);
