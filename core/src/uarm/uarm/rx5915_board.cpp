@@ -3,6 +3,7 @@
 #include "rx5915_english.h"
 
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <iterator>
 #include <random>
@@ -338,6 +339,14 @@ bool Rx5915Board::flashAccess(uint32_t address, unsigned size, bool write, void*
         docTrace(address, size, write, value);
     }
     return true;
+}
+
+bool Rx5915Board::flashLean() const {
+    static const bool on = [] {
+        const char* v = std::getenv("FROND_FLASH_LEAN");
+        return !v || std::strcmp(v, "0");
+    }();
+    return on && !docTrace;
 }
 
 void Rx5915Board::usbClock() {

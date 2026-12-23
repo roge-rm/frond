@@ -2016,7 +2016,7 @@ uint8_t* S3c2442Machine::leanPage(void* context, uint32_t pa, bool write, bool* 
 
 // SFR accesses Fast takes without ending its run, as they change nothing but the block's own state: WTCNT
 // reads, which the OS's delay loops poll, PWM timer reads (the kernel's tick count reads TCNTB4 and TCNTO4),
-// and the NAND controller, which has no timing and raises no interrupt.
+// the NAND controller, which has no timing and raises no interrupt, and a board's flash chip that says the same.
 // For the timers the machine's time is first brought up to the reading instruction, as the interpreter does
 // (mmio); with no event due in the span that changes nothing else. Translated code leaves WTCNT to the lean
 // path (skipDelay takes its delay loops at the run's exit), and PWM reads too, as its ran counts clocks, except
@@ -2025,6 +2025,13 @@ bool S3c2442Machine::leanRead(void* context, uint32_t pa, uint32_t size, uint32_
                               uint32_t* value, uint32_t* cost) {
     auto& m = *static_cast<S3c2442Machine*>(context);
     *cost = 0;
+    if (pa < 0x08000000 && m.boardBus) {
+        if (!m.boardBus->flashLean()) return false;
+        uint32_t got = 0;
+        if (!m.boardBus->flashAccess(pa, size, false, &got)) return false;
+        *value = got;
+        return true;
+    }
     if ((pa & 0xffffffc0) == 0x4e000000) {
         // As mmio: the data port at its own width, the other registers as a part of the word.
         uint32_t got = 0;
@@ -2065,6 +2072,8 @@ bool S3c2442Machine::leanWrite(void* context, uint32_t pa, uint32_t size, uint32
                                uint32_t* cost) {
     auto& m = *static_cast<S3c2442Machine*>(context);
     *cost = 0;
+    if (pa < 0x08000000 && m.boardBus)
+        return m.boardBus->flashLean() && m.boardBus->flashAccess(pa, size, true, &value);
     // The Z22's NFADDR writes go to the interpreter, which notes them for skipCountLoop.
     if ((pa & 0xffffffc0) != 0x4e000000 || (pa & 3) || (m.options.s3c2410 && (pa & 0x3c) == 8) ||
         m.nand.write(pa & 0x3c, size, value, m.intc) != S3cAccess::ok)

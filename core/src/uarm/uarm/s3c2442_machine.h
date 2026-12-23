@@ -35,6 +35,9 @@ class S3c2410BoardBus {
     virtual S3cAccess ioAccess(uint32_t address, unsigned size, bool write, uint32_t& value) = 0;
     // Whether guest accesses to bank 0 through cacheable mappings run. Off, they stop the machine.
     virtual bool flashCacheable() const { return true; }
+    // Whether flashAccess changes nothing but the chip's own state, with no time and no interrupt: Fast then takes them
+    // without ending its run.
+    virtual bool flashLean() const { return false; }
     // The refusal when flashAccess is false and when ioAccess gives unsupported.
     virtual const char* flashRefusal() const { return "NOR flash access outside the mapped chip"; }
     virtual const char* ioRefusal() const { return "Device Emulator board register access"; }
