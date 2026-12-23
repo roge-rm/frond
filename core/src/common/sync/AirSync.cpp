@@ -1069,6 +1069,17 @@ void StoreField(PimRecord& record, const char* key, const std::string& value) {
     else record.fields[key] = value;
 }
 
+std::string WithoutLastLineEnds(std::string text) {
+    text.erase(text.find_last_not_of("\r\n") + 1);
+    return text;
+}
+
+// WM5 adds a line end to a note each time it makes it a rich one, so those alone don't count.
+void StoreNote(PimRecord& record, const std::string& note) {
+    if (note.empty() || WithoutLastLineEnds(note) != WithoutLastLineEnds(Field(record, "note")))
+        StoreField(record, "note", note);
+}
+
 void ValidatePayload(const WbxmlNode* node, size_t limit, bool rtf) {
     if (node && (node->opaque || !node->children.empty() || (!node->text.empty() && !ValidPayload(node->text, limit, rtf))))
         throw std::runtime_error("Invalid AirSync binary field");
@@ -1109,10 +1120,11 @@ void ApplyBody(const WbxmlNode& data, PimRecord& record, const SupportedFields& 
     if (richOnly && !repeatedRichEdit) {
         const auto plain = PlainRtf(rtf->text);
         if (!plain) throw std::runtime_error("Unsupported AirSync rich note");
-        StoreField(record, "note", *plain);
+        StoreNote(record, *plain);
     }
-    if (!incomplete && (body || (replace && !richOnly)))
-        StoreField(record, "note", body ? body->text : std::string());
+    // An empty rich form with no plain one clears the note.
+    if (!incomplete && (body || (!richOnly && (replace || rtf))))
+        StoreNote(record, body ? body->text : std::string());
 
     // A repeated rich field cannot make a stale rendition current after a host edit.
     if (rtf && !rtf->text.empty() && !incomplete && !repeatedRichEdit) {
@@ -1243,10 +1255,9 @@ std::optional<std::string> ItemHash(const PimRecord& r, const Zone& zone) {
 // only the text counts.
 std::optional<std::string> UnlinkedHash(PimRecord r, const Zone& zone) {
     r.id = 0;
-    if (auto note = Field(r, "note"); !note.empty()) {
+    if (const auto note = Field(r, "note"); !note.empty()) {
         r.fields.erase("airsyncRtf");
-        note.erase(note.find_last_not_of("\r\n") + 1);
-        StoreField(r, "note", note);
+        StoreField(r, "note", WithoutLastLineEnds(note));
     }
     return ItemHash(r, zone);
 }
