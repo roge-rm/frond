@@ -10,7 +10,7 @@ matching source. A library that isn't from any known package is an error.
 
 libraries.tsv has a tab between its columns: the file in the package ("-" for one linked into Frond's programs), its
 identity (see identity()), where it came from (msys2, homebrew, conda-forge, debian or upstream), the package and
-version, the source package and version, and for conda-forge and upstream the download with its sha256.
+version, the source package and version, and for conda-forge and upstream the download with its sha256 (tar: for that of the tar inside it).
 """
 import collections
 import hashlib
@@ -139,7 +139,7 @@ def mac(app, prefix):
 
             def make(relative, mine, meta=meta):
                 version = f"{meta['version']}-{meta['build']}"
-                return Library(relative, mine, "conda-forge", meta["name"], version, meta["name"], version, f"{meta['url'].split('#')[0]}#sha256={meta['sha256']}")
+                return Library(relative, mine, "conda-forge", meta["name"], version, meta["name"], version, f"{meta['url'].split('#')[0]}#sha256:{meta['sha256']}")
 
             for path in meta["files"]:
                 if os.path.basename(path) in wanted:
@@ -187,7 +187,7 @@ def script(path):
 def upstream(kind):
     """The libraries Frond builds itself from pinned downloads, for the android, deb or appimage package."""
     def add(name, version, url, digest, file="-"):
-        libraries.append(Library(file, "-", "upstream", name, version, name, version, f"{url}#sha256={digest}" if url else "-"))
+        libraries.append(Library(file, "-", "upstream", name, version, name, version, f"{url}#{'' if digest.startswith('tar:') else 'sha256:'}{digest}" if url else "-"))
 
     libraries = []
     bluetooth, codecs = script("android/build-bluetooth.py"), script("android/build-maemo-codecs.py")

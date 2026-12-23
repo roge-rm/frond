@@ -46,13 +46,6 @@ LIMIT = 2 << 30  # the largest file a GitHub release takes
 AGENT = "frond-library-sources"
 # In the APK but not listed: Frond's own, the NDK's libc++ and AndroidX, both Apache-2.0.
 APK_OTHERS = {"libmain.so", "libmain68k.so", "libfrondcard.so", "libfrondlink.so", "libfrondsync.so", "libc++_shared.so", "libandroidx.graphics.path.so"}
-# Archives a server has since packed again, by the sha256 the build scripts have: where to get it now and the sha256 of
-# the tar inside, which is the same.
-REPACKED = {
-    "363dfacf2821758c52388303b691093030b43ce8fd63142a55e878cbeb9a889c": (
-        "https://gitlab.freedesktop.org/slirp/libslirp/-/archive/v4.9.7/libslirp-v4.9.7.tar.gz",
-        "52ee560f5665f281a77489b99ef76c76d724d3b3336df4b477f525727dcfacaa"),
-}
 # The Qt source module of each library and plugin, by check-licences.py's short names. conda-forge builds them as one package.
 QT_MODULES = {
     "qtbase": "qtconcurrent qtcore qtdbus qtgui qtnetwork qtopengl qtprintsupport qtwidgets qapplenetworkinformation qcertonlybackend qcocoa"
@@ -164,11 +157,11 @@ def group(libraries):
     return packages
 
 
-def fetch_named(downloads, folder, urls, digest):
-    """Puts one original archive or patch in folder, under the name in its URL. Returns the URL."""
+def fetch_named(downloads, folder, urls, digest, name=None):
+    """Puts one original archive or patch in folder, under name or the one in its URL. Returns the URL."""
     urls = [urls] if isinstance(urls, str) else urls
     path = downloads.get(urls, digest)
-    name = urllib.parse.urlsplit(urls[0]).path.rstrip("/").rsplit("/", 1)[1]
+    name = name or urllib.parse.urlsplit(urls[0]).path.rstrip("/").rsplit("/", 1)[1]
     target = folder / safe(name)
     if target.exists() and library_list.sha256(target) != library_list.sha256(path):
         raise Problem(f"two different files called {name}")
@@ -314,8 +307,8 @@ def homebrew(downloads, libraries, folder, work):
 def conda(downloads, libraries, folder, work):
     urls = set()
     for (package, version), mine in group(libraries).items():
-        url, digest = mine[0].ref.split("#sha256=")
-        with zipfile.ZipFile(downloads.get(url, "sha256:" + digest)) as outer:
+        url, digest = mine[0].ref.split("#")
+        with zipfile.ZipFile(downloads.get(url, digest)) as outer:
             parts = {}
             for name in outer.namelist():
                 if name.endswith(".tar.zst"):
@@ -406,11 +399,10 @@ def debian(downloads, libraries, folder, work):
 
 
 def upstream(downloads, libraries, folder, work):
-    url, digest = libraries[0].ref.split("#sha256=")
-    if digest in REPACKED:
-        url, inside = REPACKED[digest]
-        return fetch_named(downloads, folder, url, "tar:" + inside)
-    return fetch_named(downloads, folder, url, "sha256:" + digest)
+    url, digest = libraries[0].ref.split("#")
+    # Archives GitHub makes for a tag or commit have no name of their own.
+    name = None if re.search(r"\.(tar\.\w+|tgz|zip)$", url) and libraries[0].source in url.lower() else f"{libraries[0].source}-{libraries[0].source_version}.tar.gz"
+    return fetch_named(downloads, folder, url, digest, name)
 
 
 ORIGINS = {"msys2": msys2, "homebrew": homebrew, "conda-forge": conda, "debian": debian, "upstream": upstream}
@@ -468,7 +460,7 @@ def read_rules():
     for line in (ROOT / "packaging/library-sources.tsv").read_text().splitlines():
         if line and not line.startswith("#"):
             names, licence, needed = line.split("\t")
-            rules.append((names.split(","), licence, {"yes": True, "no": False}[needed]))
+            rules.append((names.split(","), licence, {"yes": True, "no": False, "stop": None}[needed]))
     return rules
 
 
@@ -568,6 +560,8 @@ def main():
             label = f"{source} {source_version} ({origin})"
             try:
                 licence, needed = rule(rules, source)
+                if needed is None:
+                    raise Problem(f"{licence} can't be combined with Frond's GPL-3.0")
                 if not needed:
                     others.append(f"{label}, {licence}")
                     continue
