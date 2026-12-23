@@ -839,6 +839,7 @@ void SocIpaq210::Load(SavestateLoader<ChunkType>& loader) {
     if (!chunk) return;
     LoadChunkHelper helper(*chunk);
     if (version < 6) quickLogic.usb.Reset();
+    stepPhase = 0;  // not saved: every load goes on the same way
     SaveLoadBoard(helper, version < 6);
     if (version >= 2) {
         touch.SaveLoadAudio(helper);
