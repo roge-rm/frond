@@ -41,10 +41,11 @@ endif
 .PHONY: check-maemo-codec-config
 check-maemo-codec-config:
 
-# Update the compile and link inputs when the installed codec packages change.
+# Update the compile and link inputs when the installed codec packages or the pinned build change.
 define maemo-codec-config
 	@mkdir -p $(dir $@)
 	@printf '%s\n' '$(MAEMO_CODEC_FLAGS)' '$(MAEMO_CODEC_LIBS)' > $@.new
+	@$(if $(MAEMO_CODEC_DEP),cat $(MAEMO_ILBC_INSTALL)/../.built >> $@.new)
 	@cmp -s $@.new $@ || mv -f $@.new $@
 	@rm -f $@.new
 endef

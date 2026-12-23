@@ -1007,6 +1007,7 @@ To try GSM voice on one computer, start two native cores with `FROND_TREO_GSM_LI
 | `FROND_QUEUED_BRANCHES` | `2` or `4` lets a PXA270 Fast run queue that many branches in generated code. Default 1. |
 | `FROND_DELAY_SKIP`, `FROND_POLL_SKIP` | Set to `0` to disable Fast delay-loop or GPIO polling-loop skips, respectively. |
 | `FROND_COMMIT` | The commit `libraries.tsv` in a package names, for a container without git. The package targets set it. |
+| `SSL_CERT_FILE` | The certificates the AppImages check secure web pages with, over the system's. |
 | `FROND_COPY_SKIP` | Set to `0` when a Series 5mx Pro machine is made to turn off only the skip of the bootloader's sector copy from the CF card. `FROND_POLL_SKIP=0` turns it off too. |
 | `FROND_JIT_COMPILED_TAILS` | Set to `0` so a Fast block that doesn't fit the cycles left runs in the interpreter instead of its checked compiled version. Not for the ARM920T. |
 | `FROND_JIT_LOOKUP_CACHE` | Set to `0` to turn off the Fast engine's lookup caches in front of its code page and store page maps. |

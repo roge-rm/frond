@@ -52,7 +52,8 @@ JIT_LIBS="FROND_DYNARMIC_LIBS=$DYN/src/dynarmic/libdynarmic.a $DYN/externals/mcl
 CURL=$WORK/curl
 python3 tools/appimage/build-curl.py --root "$CURL" --triple "$TRIPLE" --jobs "$JOBS"
 export PKG_CONFIG_PATH="$CURL/install/lib/pkgconfig"
-mk -C $SRC/common bin "CFLAGS_NATIVE=-O2 -g $SDL_CFLAGS"
+# FROND_BUNDLED_CURL has it look for the certificates of any distro.
+mk -C $SRC/common bin "CXX_NATIVE=$CXX $COMPAT -DFROND_BUNDLED_CURL" "CFLAGS_NATIVE=-O2 -g $SDL_CFLAGS"
 # The modem and phones' slirp side, linked into both cores and the Bluetooth phone.
 mk -C $SRC/common net
 mk -C $SRC/uarm bin "LD_NATIVE=$CXX $STATIC" "CFLAGS_NATIVE=-O2 -g $SDL_CFLAGS" \
