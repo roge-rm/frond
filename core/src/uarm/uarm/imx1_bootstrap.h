@@ -164,8 +164,12 @@ class Imx1Bootstrap {
     // A GPIO port's register by index (0 DDIR, 1 OCR1, 7 DR, 8 GIUS, 9 SSR, 14 GPR, ...).
     uint32_t gpioRegister(unsigned port, unsigned index) const { return gpio.registerValue(port, index); }
     // The board's own parts. A Zodiac has none of the CLIÉ's and never reaches them.
-    void setBoard(Imx1Board kind) { board = kind; i2c.setSplitStart(kind == Imx1Board::clieTj); }
-    bool clieBoard() const { return board == Imx1Board::clieTj; }
+    void setBoard(Imx1Board kind) {
+        board = kind;
+        i2c.setSplitStart(clieBoard());
+        clie.setAsic(kind == Imx1Board::clieTjAsic);
+    }
+    bool clieBoard() const { return board != Imx1Board::zodiac; }
     const Imx1ClieBoard& clieState() const { return clie; }
     void setClieSamples(const Imx1ClieBoard::Samples& samples) { SourceChange change(*this); clie.setSamples(samples); }
     // The keys held down, as Imx1ClieBoard::Key bits. The matrix columns on port A follow, with their interrupts.
@@ -215,19 +219,19 @@ class Imx1Bootstrap {
         return uartState(unit).bitsPerSecond(perclk1);
     }
     uint32_t dmaResetRemainingHclk() const { return dmaResetClocks; }
-    uint32_t pcmDmaRemaining() const { return dmaPcmActive ? dmaChannels[10][2] - dmaPcmCount : 0; }
+    uint32_t pcmDmaRemaining() const { return dmaPcmActive ? dmaChannels[pcmDma()][2] - dmaPcmCount : 0; }
     uint64_t pcmTransmittedWords() const { return ssi1Transmitted; }
     uint16_t pcmLastTransmittedWord() const { return ssi1LastTransmitted; }
     Imx1PcmState pcmState() const {
-        return {pcmDmaRemaining(), dmaPcmSource, dmaChannels[10][0], ssi1TxCount, dmaStatus,
+        return {pcmDmaRemaining(), dmaPcmSource, dmaChannels[pcmDma()][0], ssi1TxCount, dmaStatus,
                 ssi1Words[0], ssi1Words[1], ssi1Words[3], ssi1Transmitted, dmaPcmActive};
     }
     // True when the PCM DMA can still read these RAM bytes, so a write to them has to come at its own time.
     bool pcmDmaReads(uint32_t address, uint32_t size) const {
         if (!dmaPcmActive) return false;
-        const uint64_t end = uint64_t(address) + size, length = dmaChannels[10][2];
+        const uint64_t end = uint64_t(address) + size, length = dmaChannels[pcmDma()][2];
         return (address < dmaPcmSource + length && end > dmaPcmSource) ||
-               (address < dmaChannels[10][0] + length && end > dmaChannels[10][0]);
+               (address < dmaChannels[pcmDma()][0] + length && end > dmaChannels[pcmDma()][0]);
     }
     // Host address of the 4 KiB page at pa when every access to it is a plain memory access with no side
     // effect: SRAM, or SDRAM in normal mode. Writes also need the page clear of the PCM DMA. Null otherwise.
@@ -493,8 +497,8 @@ class Imx1Bootstrap {
         k.pcmActive = dmaPcmActive;
         if (dmaPcmActive) {
             k.pcmSource = dmaPcmSource;
-            k.pcmStart = dmaChannels[10][0];
-            k.pcmLength = dmaChannels[10][2];
+            k.pcmStart = dmaChannels[pcmDma()][0];
+            k.pcmLength = dmaChannels[pcmDma()][2];
         }
         for (unsigned bank = 0; bank < 2; ++bank) {
             k.control[bank] = sdram[bank].control;
@@ -696,6 +700,11 @@ class Imx1Bootstrap {
     bool pcmDmaConfigurationValid(const uint32_t* channel) const;
     void pcmDmaBeat();
     uint64_t pcmIdleQuietHclk() const;
+    // The DMA channel that feeds SSI1.
+    unsigned pcmDma() const { return clieBoard() ? clie.soundChannel : 10; }
+    bool ssi1Clocked() const;
+    uint32_t ssi1WordPeriod() const;
+    Imx1BootstrapAccess clieSsiAccess(uint32_t offset, uint32_t size, bool write, uint32_t& value);
     // Memory-to-memory transfers (REN clear): linear SRAM, SDRAM or graphics memory at both ends. Starting one
     // plans it (every beat checked, the HCLK periods until its DISR bit sets), then moves the data.
     Imx1BootstrapAccess memoryDmaPlan(unsigned number, const uint32_t* channel, uint32_t& clocks) const;
@@ -709,7 +718,7 @@ class Imx1Bootstrap {
     bool memoryDmaEndPossible() const { return memoryDmaCounting() && (memoryDma.active & ~dmaMask & 0x3ff); }
     // Channel 10 is taking beats and the end of its buffer raises the DMA interrupt (source 61).
     bool pcmDmaEndPossible() const {
-        return pcmIdleQuietHclk() != UINT64_MAX && ((dmaChannels[10][3] & 4) || !(dmaMask & (1u << 10)));
+        return pcmIdleQuietHclk() != UINT64_MAX && ((dmaChannels[pcmDma()][3] & 4) || !(dmaMask & (1u << pcmDma())));
     }
     void pcmWordBoundary();
     // Qualified synchronous network transport, without an attached DAC.

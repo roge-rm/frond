@@ -5,8 +5,9 @@
 #include <cstddef>
 #include <cstdint>
 
-// Which board the i.MX1 sits on. The Zodiac is the default.
-enum class Imx1Board : uint8_t { zodiac, clieTj };
+// Which board the i.MX1 sits on. The Zodiac is the default. clieTj is the TJ25 and TJ35, clieTjAsic the TJ27 and TJ37
+// with their companion chip on CS4.
+enum class Imx1Board : uint8_t { zodiac, clieTj, clieTjAsic };
 
 enum class Imx1ClieAccess { ok, unmapped, width, reservedBits, sideEffect };
 
@@ -15,7 +16,8 @@ enum class Imx1ClieAccess { ok, unmapped, width, reservedBits, sideEffect };
 // out. Imx1Bootstrap gives it its accesses and time only when the board is a CLIÉ. Chapters are MC9328MX1RM's.
 class Imx1ClieBoard {
    public:
-    // Key matrix bits: row (PA17 to PA19) times 3 plus column (PA20 to PA22), from the DAL's table at 0x280f0.
+    // Key matrix bits: row (PA17 to PA19) times 3 plus column (PA20 to PA22), from the DAL's table at 0x280f0. With the
+    // companion chip the rows are its pins 4.10 to 4.12 and the columns PC3 to PC5, in the same places.
     enum Key : uint32_t {
         app1 = 1u << 0, app2 = 1u << 1, up = 1u << 2,
         app3 = 1u << 3, jogPush = 1u << 5,
@@ -23,18 +25,26 @@ class Imx1ClieBoard {
     };
     static constexpr uint32_t keyMask = 0x1ef;
     static constexpr uint32_t rowPins = 7u << 17, columnPins = 7u << 20;
+    static constexpr uint32_t asicRowPins = 7u << 10, asicColumnPins = 7u << 3;
 
     // What the converter samples, as 12-bit answers.
     struct Samples { uint16_t x = 0, y = 0, battery = 0, aux = 0; };
 
-    static bool owns(uint32_t address) {
+    void setAsic(bool fitted) { asicFitted = fitted; }
+    bool hasAsic() const { return asicFitted; }
+
+    bool owns(uint32_t address) const {
         const uint32_t page = address & 0xfffff000;
+        if (page == asicBase) return asicFitted;
         return page == 0x00205000 || page == 0x00213000 || page == 0x00200000 || page == 0x00210000 ||
-               memoryStick(address);
+               page == 0x00224000 || memoryStick(address);
     }
     static bool memoryStick(uint32_t address) { return (address & 0xfffff000) == 0x0021a000; }
+    static bool asic(uint32_t address) { return (address & 0xfffff000) == asicBase; }
     static const char* registerName(uint32_t address);
     Imx1ClieAccess access(uint32_t address, bool write, uint32_t& value);
+    // The companion chip takes bytes and halfwords.
+    Imx1ClieAccess asicAccess(uint32_t address, uint32_t size, bool write, uint32_t& value);
 
     void setKeys(uint32_t pressed) { keys = pressed & keyMask; }
     uint32_t keysPressed() const { return keys; }
@@ -42,11 +52,14 @@ class Imx1ClieBoard {
     const Samples& currentSamples() const { return samples; }
     // The column levels for port A's data, direction and in-use registers. A row that isn't driven low reads high.
     uint32_t columns(uint32_t data, uint32_t direction, uint32_t inUse) const {
-        const uint32_t low = ((direction & inUse & ~data) & rowPins) >> 17;
-        uint32_t levels = 7;
-        for (unsigned row = 0; row < 3; ++row)
-            if (low & (1u << row)) levels &= ~(keys >> (3 * row));
-        return (levels & 7) << 20;
+        return keyLevels(((direction & inUse & ~data) & rowPins) >> 17) << 20;
+    }
+    uint32_t asicColumns() const {
+        return keyLevels(((asicDirection[0] & ~asicLatch[0]) & asicRowPins) >> 10) << 3;
+    }
+    // The companion chip's pin levels as the guest reads them: outputs as latched, inputs high.
+    uint16_t asicPort(unsigned port) const {
+        return port < 4 ? uint16_t((asicLatch[port] & asicDirection[port]) | ~asicDirection[port]) : uint16_t(0);
     }
 
     bool spiBusy() const { return spiRemaining != 0; }
@@ -88,8 +101,12 @@ class Imx1ClieBoard {
     uint32_t accessControl = 3;
     // The Memory Stick controller's halfword registers from 0x21a000. Setup only: they read back.
     uint16_t memoryStickRegisters[10] = {};
+    // The camera interface's control register, whose clock output on PA3 runs the codec. The rest of it is absent.
+    uint32_t cameraControl = 0;
+    // The DMA channel playing sound, 10 while there is none.
+    uint8_t soundChannel = 10;
 
-    static constexpr uint32_t stateVersion = 1;
+    static constexpr uint32_t stateVersion = 2;
     template <class A> void state(A& a) {
         a.Do32(clockOutput).Do32(accessControl).Do32(keys);
         a.Do16(samples.x).Do16(samples.y).Do16(samples.battery).Do16(samples.aux);
@@ -97,11 +114,26 @@ class Imx1ClieBoard {
         a.Do32(spiControl).Do32(spiInterrupts).Do32(spiPeriod).Do32(spiDma).Do32(spiRemaining);
         a.DoBuffer16(spiTx, 8).DoBuffer16(spiRx, 8).Do32(spiTxCount).Do32(spiRxCount).DoBool(spiOverrun);
         a.Do32(converterOut).Do32(converterBytes).Do64(frameClocks).Do8(frameStatus);
-        a.DoBuffer16(memoryStickRegisters, 10);
-        a.Require(!(keys & ~keyMask) && spiTxCount <= 8 && spiRxCount <= 8 && converterBytes <= 2 && !(frameStatus & ~3), "clie board");
+        a.DoBuffer16(memoryStickRegisters, 10).Do32(cameraControl).Do8(soundChannel);
+        a.DoBuffer16(asicLatch, 4).DoBuffer16(asicDirection, 4).DoBuffer16(asicControl, 16).DoBuffer16(asicOther, 16);
+        a.Require(!(keys & ~keyMask) && spiTxCount <= 8 && spiRxCount <= 8 && converterBytes <= 2 && !(frameStatus & ~3) && soundChannel <= 10, "clie board");
     }
 
    private:
+    static constexpr uint32_t asicBase = 0x15000000;
+    // Set by the machine, not saved.
+    bool asicFitted = false;
+    // Ports 4 to 7 of the companion chip's GPIO, then the socket and light registers, which read back.
+    uint16_t asicLatch[4] = {}, asicDirection[4] = {}, asicControl[16] = {}, asicOther[16] = {};
+
+    // The columns, low where a held key joins one to a low row.
+    uint32_t keyLevels(uint32_t lowRows) const {
+        uint32_t levels = 7;
+        for (unsigned row = 0; row < 3; ++row)
+            if (lowRows & (1u << row)) levels &= ~(keys >> (3 * row));
+        return levels & 7;
+    }
+
     uint32_t keys = 0;
     Samples samples;
     // PSR0, PSR1 and PAR of AIPI1, then of AIPI2 (chapter 7). Every register here takes words, so they only read back.
@@ -162,6 +194,8 @@ inline const char* Imx1ClieBoard::registerName(uint32_t address) {
     if (page == 0x00213000) return offset < 0x20 ? imx1Clie::spiNames[offset / 4] : nullptr;
     if (page == 0x00200000 || page == 0x00210000)
         return offset < 12 ? imx1Clie::aipiNames[(page == 0x00210000 ? 3 : 0) + offset / 4] : nullptr;
+    if (asic(address)) return "ASIC";
+    if (page == 0x00224000) return offset ? nullptr : "CSI.CSICR1";
     if (memoryStick(address)) return (address & 0xfff) < 20 && !(address & 1) ? imx1Clie::memoryStickNames[(address & 0xfff) / 2] : nullptr;
     return nullptr;
 }
@@ -179,10 +213,64 @@ inline Imx1ClieAccess Imx1ClieBoard::access(uint32_t address, bool write, uint32
     const uint32_t offset = address & 0xfff, page = address & 0xfffff000;
     if (page == 0x00205000) return lcdAccess(offset, write, value);
     if (page == 0x00213000) return spiAccess(offset, write, value);
+    if (page == 0x00224000) {
+        if (write) cameraControl = value;
+        else value = cameraControl;
+        return Imx1ClieAccess::ok;
+    }
     uint32_t& reg = aipi[(page == 0x00210000 ? 3 : 0) + offset / 4];
     if (write) reg = value;
     else value = reg;
     return Imx1ClieAccess::ok;
+}
+
+// Offsets 0 to 0x3f are the chip's ID and its card socket, 32 bits apart. 0x200 on is its GPIO: levels, directions,
+// bits to set and bits to clear, a halfword for each of the ports 4 to 7.
+inline Imx1ClieAccess Imx1ClieBoard::asicAccess(uint32_t address, uint32_t size, bool write, uint32_t& value) {
+    if (size > 2 || (address & (size - 1))) return Imx1ClieAccess::width;
+    const uint32_t offset = address & 0xfff;
+    if (offset < 0x40) {
+        if (offset & 3) return Imx1ClieAccess::unmapped;
+        uint16_t& reg = asicControl[offset / 4];
+        // The ID the TJ37's CFLib looks for, and a socket with no card in it.
+        static constexpr uint8_t id[4] = {2, 1, 0, 0};
+        if (offset < 0x10) { if (!write) value = id[offset / 4]; }
+        else if (offset == 0x10) { if (!write) value = 0xc0; }
+        else if (write) reg = uint16_t(value);
+        else value = size == 1 ? reg & 0xff : reg;
+        return Imx1ClieAccess::ok;
+    }
+    if (offset < 0x200 || offset >= 0x300) return Imx1ClieAccess::unmapped;
+    if (size != 2) return Imx1ClieAccess::width;
+    const uint32_t group = offset & 0xf0, port = (offset & 15) / 2;
+    if ((group <= 0x30 && port >= 4) || (offset & 1)) return Imx1ClieAccess::unmapped;
+    switch (group) {
+        case 0x00:
+            if (write) return Imx1ClieAccess::sideEffect;
+            value = asicPort(port);
+            return Imx1ClieAccess::ok;
+        case 0x10:
+            if (write) asicDirection[port] = uint16_t(value);
+            else value = asicDirection[port];
+            return Imx1ClieAccess::ok;
+        case 0x20:
+        case 0x30:
+            if (!write) value = asicLatch[port];
+            else if (group == 0x20) asicLatch[port] |= uint16_t(value);
+            else asicLatch[port] &= uint16_t(~value);
+            return Imx1ClieAccess::ok;
+        case 0x40:
+        case 0x50:
+        case 0xd0: {
+            if (group == 0xd0 && port >= 4) return Imx1ClieAccess::unmapped;
+            uint16_t& reg = asicOther[group == 0xd0 ? 8 + port : (group == 0x50 ? 4 : 0) + (port & 3)];
+            if (group != 0xd0 && port >= 4) return Imx1ClieAccess::unmapped;
+            if (write) reg = uint16_t(value);
+            else value = reg;
+            return Imx1ClieAccess::ok;
+        }
+        default: return Imx1ClieAccess::unmapped;
+    }
 }
 
 inline Imx1ClieAccess Imx1ClieBoard::lcdAccess(uint32_t offset, bool write, uint32_t& value) {

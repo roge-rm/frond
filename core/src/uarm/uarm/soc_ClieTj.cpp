@@ -20,15 +20,17 @@ constexpr uint64_t ticksPerSecond = ZodiacInput::ticksPerSecond;
 constexpr uint64_t sliceTicks = 32;
 constexpr auto runHostLimit = std::chrono::milliseconds(12);
 
-// Inputs that idle high: PA1 (charging, low) and the pulled-up columns PA20 to PA22, PB8 (stick in, low), PB9 and
-// PB14 (switches), PC4 and PC5 (jog), PC6 and PC8 (external power, low), PC9 (HotSync, low), PC13 (pen, low) and
-// PD9 (battery supervisor).
-constexpr uint32_t chargingPinA = 1u << 1, columnPinsA = Imx1ClieBoard::columnPins;
-constexpr uint32_t idlePinsB = (1u << 8) | (1u << 9) | (1u << 14);
-constexpr uint32_t jogClockC = 1u << 4, jogDirectionC = 1u << 5, powerPinsC = (1u << 6) | (1u << 8), hotSyncPinC = 1u << 9,
-                   penPinC = 1u << 13;
-constexpr uint32_t idlePinsC = jogClockC | jogDirectionC | powerPinsC | hotSyncPinC | penPinC;
-constexpr uint32_t idlePinsD = 1u << 9;
+// Inputs that idle high on all of them: PA1 (charging, low), PB8 (stick in, low), PB9 and PB14 (switches), PC13 (pen,
+// low) and PD9 (battery supervisor).
+constexpr uint32_t chargingPinA = 1u << 1, idlePinsB = (1u << 8) | (1u << 9) | (1u << 14), penPinC = 1u << 13,
+                   idlePinsD = 1u << 9;
+
+// The TJ25 and TJ35 have the key columns on PA20 to PA22, the TJ27 and TJ37 on PC3 to PC6 with PC6's never pressed.
+// ASSUMPTION "CLIÉ TJ27 switches": PA17, PA18, PB10, PB15 and PB20 idle high.
+constexpr ClieTjWiring directWiring{1u << 9, 2, 1u << 4, 1u << 5, 2, (1u << 6) | (1u << 8), false, false};
+constexpr ClieTjWiring codecWiring{1u << 9, 2, 1u << 4, 1u << 5, 2, (1u << 6) | (1u << 8), true, false};
+constexpr ClieTjWiring asicWiring{1u << 7, 0, 1u << 19, 1u << 20, 3, (1u << 8) | (1u << 10), false, true};
+constexpr ClieTjWiring asicCodecWiring{1u << 7, 0, 1u << 19, 1u << 20, 3, (1u << 8) | (1u << 10), true, true};
 
 // How long the wheel stays at each quarter of a notch, in CLK32 ticks (about 6 ms). The DAL takes an edge after
 // three equal readings, 200 delay units apart.
@@ -39,17 +41,37 @@ constexpr size_t mostJogNotches = 16;
 constexpr uint32_t hardResetHoldMs = 6000;
 }  // namespace
 
-Imx1ProbeOptions clieTjMachineOptions(Imx1I2cBus* eeprom, uint32_t ramBytes) {
+const ClieTjWiring& clieTjWiring(DeviceType5 device) {
+    switch (device) {
+        case deviceTypeClieTJ27: return asicWiring;
+        case deviceTypeClieTJ35: return codecWiring;
+        case deviceTypeClieTJ37: return asicCodecWiring;
+        default: return directWiring;
+    }
+}
+
+Imx1ProbeOptions clieTjMachineOptions(DeviceType5 device, Imx1I2cBus* bus, uint32_t ramBytes) {
+    const auto& wiring = clieTjWiring(device);
     Imx1ProbeOptions o;
-    o.board = Imx1Board::clieTj;
+    o.board = wiring.asic ? Imx1Board::clieTjAsic : Imx1Board::clieTj;
     o.bootstrapPeripherals = o.assumeMpllSettled = o.assumeSpllSettled = o.assumeI2cSingleMaster = true;
-    o.i2cBus = eeprom;
+    o.i2cBus = bus;
     o.ramMiB = ramBytes >> 20;
     o.gpioAInputKnown = o.gpioBInputKnown = o.gpioDInputKnown = true;
-    o.gpioAInput = chargingPinA | columnPinsA;
-    o.gpioBInput = idlePinsB;
-    o.gpioCInput = idlePinsC;
-    o.gpioDInput = idlePinsD;
+    uint32_t pins[4] = {chargingPinA, idlePinsB, penPinC | wiring.hotSyncPin, idlePinsD};
+    pins[wiring.jogPort] |= wiring.jogClock | wiring.jogDirection;
+    pins[wiring.powerPort] |= wiring.powerPins;
+    if (wiring.asic) {
+        pins[0] |= (1u << 17) | (1u << 18);
+        pins[1] |= (1u << 10) | (1u << 15) | (1u << 20);
+        pins[2] |= Imx1ClieBoard::asicColumnPins | (1u << 6);
+    } else pins[0] |= Imx1ClieBoard::columnPins;
+    // PB14 is high with headphones in: the ROM then leaves the speaker amplifier off (0x18c64). None are.
+    if (wiring.codec) pins[1] &= ~(1u << 14);
+    o.gpioAInput = pins[0];
+    o.gpioBInput = pins[1];
+    o.gpioCInput = pins[2];
+    o.gpioDInput = pins[3];
     // Part of a saved state's identity, so it stays fixed.
     o.rtcInitialTimeKnown = true;
     o.rtcInitialTime = {1, 12, 34, 56};
@@ -74,13 +96,15 @@ Imx1ClieBoard::Samples clieTjSamples(int x, int y, unsigned batteryPercent) {
 struct SocClieTj::InputPort final : ZodiacInputPort {
     explicit InputPort(SocClieTj& soc) : soc(soc) {}
     bool setControl(unsigned control, bool down) override {
-        if (control == clieTjHotSyncControl) return soc.SetPins(2, down ? 0 : hotSyncPinC, hotSyncPinC);
+        if (control == clieTjHotSyncControl) return soc.SetPins(2, down ? 0 : soc.wiring.hotSyncPin, soc.wiring.hotSyncPin);
         const uint32_t bit = 1u << control, held = imx1MachineClieBoard(soc.machine)->keysPressed();
         return imx1MachineSetClieKeys(soc.machine, down ? held | bit : held & ~bit) == Imx1BootstrapAccess::ok;
     }
     bool releaseControls() override {
         return imx1MachineSetClieKeys(soc.machine, 0) == Imx1BootstrapAccess::ok &&
-               soc.SetPins(2, hotSyncPinC | jogClockC | jogDirectionC, hotSyncPinC | jogClockC | jogDirectionC);
+               soc.SetPins(2, soc.wiring.hotSyncPin, soc.wiring.hotSyncPin) &&
+               soc.SetPins(soc.wiring.jogPort, soc.wiring.jogClock | soc.wiring.jogDirection,
+                           soc.wiring.jogClock | soc.wiring.jogDirection);
     }
     bool setPen(bool down, int x, int y) override {
         if (down) {
@@ -102,7 +126,7 @@ SocClieTj* SocClieTj::Create(DeviceType5 device, const uint8_t* archiveData, siz
                              std::string& error) {
     const auto* profile = deviceProfile5(device);
     if (!profile || profile->board != DeviceBoard5::imx1ClieTj || image.size() > UINT32_MAX) {
-        error = "this device is not a CLIÉ TJ25";
+        error = "this device is not a CLIÉ TJ";
         return nullptr;
     }
     std::unique_ptr<SocClieTj> soc(new SocClieTj(device));
@@ -110,12 +134,20 @@ SocClieTj* SocClieTj::Create(DeviceType5 device, const uint8_t* archiveData, siz
     soc->rom = std::move(image);
     Imx1ProbeResult failure{};
     soc->machine = imx1MachineCreate(soc->rom.data(), uint32_t(soc->rom.size()), Imx1ProbeEntry::resetAlias, false,
-                                     clieTjMachineOptions(&soc->eeprom, profile->minRam), nullptr, nullptr, &failure);
+                                     clieTjMachineOptions(device, &soc->i2c, profile->minRam), nullptr, nullptr, &failure);
     if (!soc->machine) {
         error = std::string("the i.MX1 machine could not be made: ") + imx1ProbeStopName(failure.stop);
         return nullptr;
     }
     imx1MachineSetGuestExceptions(soc->machine, true);
+    if (soc->wiring.codec) {
+        soc->pcm.machine = soc->machine;
+        soc->pcm.codec = &soc->i2c;
+        imx1MachineSetPcmOutput(soc->machine, ClieTjPcmSink::word, &soc->pcm);
+    }
+    // Nothing is on the serial ports, so their request to send inputs idle high.
+    imx1MachineSetUartRts(soc->machine, 1, false);
+    imx1MachineSetUartRts(soc->machine, 2, false);
     // The state before the first instruction, which Reset loads again.
     if (imx1MachineSaveState(soc->machine, soc->powerOn, "power-on") != Imx1StateStatus::ok) {
         error = "the i.MX1 machine's power-on state could not be kept";
@@ -149,6 +181,7 @@ void SocClieTj::StateChanged() {
     wasStopped = imx1MachineSystemStopped(machine);
     // A checkpoint restore has put the host side back already (CapturePeripheralInput).
     if (RestoringCheckpoint()) return;
+    pcm.restart();
     input.machineChanged();
     jogNotches.clear();
     jogPhase = 0;
@@ -172,11 +205,11 @@ void SocClieTj::SetClockMultiplier(uint32_t num, uint32_t den) {
 void SocClieTj::Reset() {
     SoC::Reset();
     // The EEPROM keeps its contents.
-    const auto image = eeprom.image();
+    const auto image = i2c.image();
     const auto info = imx1MachineLoadState(machine, powerOn.data(), powerOn.size(), imx1StateExternalReset, "power-on");
     if (info.status != Imx1StateStatus::ok)
         std::cerr << "CLIÉ TJ: reset failed: " << imx1StateStatusName(info.status) << std::endl;
-    eeprom.setImage(image);
+    i2c.setImage(image);
     StateChanged();
     ApplyBattery();
 }
@@ -223,7 +256,6 @@ bool SocClieTj::SetBattery(const BatteryPower& value) {
     return true;
 }
 
-// External power is PC6 and PC8 low (0x2c74).
 // ASSUMPTION "CLIÉ TJ charge pin": PA1 low is charging; the DAL lights the charge light on it.
 void SocClieTj::ApplyBattery() {
     if (halted) return;
@@ -231,7 +263,7 @@ void SocClieTj::ApplyBattery() {
     samples.battery = clieTjSamples(0, 0, battery.Percent()).battery;
     samples.aux = 0xfff;
     if (imx1MachineSetClieSamples(machine, samples) != Imx1BootstrapAccess::ok ||
-        !SetPins(2, battery.ExternalPower() ? 0 : powerPinsC, powerPinsC) ||
+        !SetPins(wiring.powerPort, battery.ExternalPower() ? 0 : wiring.powerPins, wiring.powerPins) ||
         !SetPins(0, battery.ChargeInProgress() ? 0 : chargingPinA, chargingPinA))
         std::cerr << "CLIÉ TJ: the battery could not be set" << std::endl;
 }
@@ -267,13 +299,13 @@ void SocClieTj::JamKey(enum KeyId key, uint32_t durationMsec) {
     input.jam(port, unsigned(control), durationMsec);
 }
 
-// A notch is PC5 set to the direction, PC4 low, PC5 swapped, then PC4 high again (0x12d7c).
+// A notch is the direction pin set, the clock low, the direction swapped, then the clock high again (0x12d7c).
 void SocClieTj::PumpJog() {
     if (!input.settled() || jogNotches.empty() || input.time() < jogNext) return;
-    const uint32_t direction = jogNotches.front() ? jogDirectionC : 0;
-    const uint32_t pins[4] = {jogClockC | direction, direction, direction ^ jogDirectionC,
-                              jogClockC | (direction ^ jogDirectionC)};
-    if (!SetPins(2, pins[jogPhase], jogClockC | jogDirectionC)) return;
+    const uint32_t clock = wiring.jogClock, both = clock | wiring.jogDirection;
+    const uint32_t direction = jogNotches.front() ? wiring.jogDirection : 0, swapped = direction ^ wiring.jogDirection;
+    const uint32_t pins[4] = {clock | direction, direction, swapped, clock | swapped};
+    if (!SetPins(wiring.jogPort, pins[jogPhase], both)) return;
     jogNext = input.time() + jogQuarterTicks;
     if (++jogPhase < 4) return;
     jogPhase = 0;

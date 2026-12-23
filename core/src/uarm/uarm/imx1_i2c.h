@@ -1,6 +1,7 @@
 #ifndef FROND_IMX1_I2C_H
 #define FROND_IMX1_I2C_H
 
+#include <algorithm>
 #include <cstdint>
 
 enum class Imx1I2cAccess { ok, unmapped, width, reservedBits, sideEffect, externalInput };
@@ -25,6 +26,8 @@ class Imx1I2cBus {
     virtual void signal(const Imx1I2cTransfer&) {}
     // Receive ACK means data available; transfer.acknowledge is the master's wire response.
     virtual Imx1I2cReply transfer(const Imx1I2cTransfer&) = 0;
+    // Frames a second a sound codec on the bus clocks out, 0 with none or while it is off.
+    virtual uint32_t codecRate() const { return 0; }
     // For a machine state. The identity names the device and its fixed contents, and a state only
     // loads onto a bus with the same one. 0 means the bus can't be saved.
     virtual uint32_t stateIdentity() const { return 0; }
@@ -43,6 +46,11 @@ class Imx1I2c {
     void setObserver(Imx1I2cObserver callback, void* context) { observer = callback; observerContext = context; }
     Imx1I2cAccess access(uint32_t address, uint32_t size, bool write, uint32_t& value);
     void advance(uint64_t hclkCycles);
+    uint32_t codecRate() const { return bus ? bus->codecRate() : 0; }
+    // The bus clocks a register read takes, off the byte under way. Its end is left to advance.
+    void passWaits(uint64_t hclkCycles) {
+        if (inFlight && remaining > 1) remaining -= std::min(remaining - 1, hclkCycles);
+    }
     bool interruptOutput() const { return (control & 0xc0) == 0xc0 && (status & 2); }
     bool active() const { return control & 0x20; }
     Imx1I2cAccess clockStatus() const { return failure; }

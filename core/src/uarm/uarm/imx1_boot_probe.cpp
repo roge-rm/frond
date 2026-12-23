@@ -3295,7 +3295,7 @@ Imx1Machine* imx1MachineCreate(const uint8_t* rom, uint32_t size, Imx1ProbeEntry
         return nullptr;
     }
     if (options && (options->idleHclkBudget > imx1ProbeMaximumIdleHclk ||
-        (options->board == Imx1Board::clieTj && (!options->bootstrapPeripherals || options->lcdcContrastOnly || options->ramMiB != 16 ||
+        (options->board != Imx1Board::zodiac && (!options->bootstrapPeripherals || options->lcdcContrastOnly || (options->ramMiB != 16 && options->ramMiB != 32) ||
           options->graphicsProfile != Imx1GraphicsProfile::strict || !options->gpioAInputKnown || !options->gpioBInputKnown ||
           !options->gpioDInputKnown)) ||
         !imx1ProbeGpioEventValid(*options, UINT32_MAX) || ((options->lcdcContrastOnly || options->mmcsdEmptySlot) && !options->bootstrapPeripherals) ||
@@ -3367,7 +3367,7 @@ Imx1Machine* imx1MachineCreate(const uint8_t* rom, uint32_t size, Imx1ProbeEntry
     }
     if (p->options.gpioBInputKnown) p->peripherals.setGpioInput(1, p->options.gpioBInput);
     if (p->options.gpioDInputKnown) p->peripherals.setGpioDInput(p->options.gpioDInput);
-    if (p->options.board == Imx1Board::clieTj) p->peripherals.setGpioInput(2, p->options.gpioCInput);
+    if (p->options.board != Imx1Board::zodiac) p->peripherals.setGpioInput(2, p->options.gpioCInput);
     configureBoard(p->peripherals, p->options);
     p->peripherals.setI2cBus(p->options.i2cBus);
     p->peripherals.setI2cObserver(Probe::i2cEvent, p);
@@ -4391,6 +4391,10 @@ Imx1MachineAudio imx1MachineAudio(const Imx1Machine* machine) {
     a.gpioDData = board.gpioRegister(3, 7);
     a.gpioDOutputSelect = board.gpioRegister(3, 2);
     a.lcdcPwmr = board.lcdcContrastControl();
+    if (board.clieBoard()) {
+        a.gpioBDriven = board.gpioRegister(1, 0) & board.gpioRegister(1, 8);
+        a.gpioBData = board.gpioRegister(1, 7);
+    }
     return a;
 }
 
@@ -5393,7 +5397,7 @@ Imx1StateInfo decodeState(const Probe& p, const uint8_t* data, size_t size, uint
         if (!finish(a)) return info;
     } else if (info.status != S::ok) return info;
     // The CLIÉ board's own parts, in every state of one.
-    if (p.options.board == Imx1Board::clieTj) {
+    if (p.options.board != Imx1Board::zodiac) {
         if (!open("TJBD", Imx1Bootstrap::clieStateVersion, true, a)) return info;
         staged.board->stateClie(a);
         if (!finish(a)) return info;

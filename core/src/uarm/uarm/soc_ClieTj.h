@@ -8,15 +8,29 @@
 
 #include "SoC.h"
 #include "imx1_boot_probe.h"
-#include "imx1_i2c_eeprom.h"
+#include "device_type5.h"
+#include "imx1_clie_i2c.h"
+#include "clie_tj_audio.h"
 #include "syscall_dispatch.h"
 #include "zodiac_input.h"
 
 // The machine's options, with nothing pressed, no stick in and no cable. A saved state only loads into a machine
 // made with these.
-Imx1ProbeOptions clieTjMachineOptions(Imx1I2cBus* eeprom, uint32_t ramBytes);
+Imx1ProbeOptions clieTjMachineOptions(DeviceType5 device, Imx1I2cBus* bus, uint32_t ramBytes);
 
-// The inputs of a CLIÉ TJ25: matrix keys by their Imx1ClieBoard bit, then the HotSync key on PC9.
+// How a model is wired: the port C pin of the HotSync key, the jog wheel's clock and direction pins, the pins that
+// are low on external power, and whether it has the codec and the companion chip.
+struct ClieTjWiring {
+    uint32_t hotSyncPin;
+    unsigned jogPort;
+    uint32_t jogClock, jogDirection;
+    unsigned powerPort;
+    uint32_t powerPins;
+    bool codec, asic;
+};
+const ClieTjWiring& clieTjWiring(DeviceType5 device);
+
+// The inputs of a CLIÉ TJ: matrix keys by their Imx1ClieBoard bit, then the HotSync key.
 constexpr unsigned clieTjHotSyncControl = 9;
 constexpr int clieTjControlFor(KeyId key) {
     switch (key) {
@@ -39,7 +53,7 @@ constexpr int clieTjControlFor(KeyId key) {
 // What the converter answers for the pen at screen pixel x, y, and for a battery level (DAL 0xece8 and 0xf324).
 Imx1ClieBoard::Samples clieTjSamples(int x, int y, unsigned batteryPercent);
 
-// The Sony CLIÉ TJ25 on the guarded i.MX1 machine the Zodiac runs on, with Imx1ClieBoard's parts. The flash image
+// The Sony CLIÉ TJ25, TJ27, TJ35 and TJ37 on the guarded i.MX1 machine the Zodiac runs on, with Imx1ClieBoard's parts. The flash image
 // is built from the split ROM archive (clie_hhe_import.h); a session keeps the archive.
 class SocClieTj : public SoC, public RomPace {
    public:
@@ -112,16 +126,16 @@ class SocClieTj : public SoC, public RomPace {
     void OnSetFramebufferDirty() override { redraw = true; }
     bool OnSleep() override { return false; }
     void OnWakeup() override {}
-    void OnSetAudioQueue(struct AudioQueue*) override {}
-    void OnSetPcmOutputEnabled() override {}
-    void OnSetPcmSuspended() override {}
+    void OnSetAudioQueue(struct AudioQueue* queue) override { pcm.queue = queue; }
+    void OnSetPcmOutputEnabled() override { pcm.enabled = pcmEnabled; }
+    void OnSetPcmSuspended() override { pcm.suspended = pcmSuspended; }
     void OnSdInsert() override {}
     void OnSdRemount() override {}
     void OnSdEject() override {}
     std::function<void()> CapturePeripheralInput() override;
 
    private:
-    explicit SocClieTj(DeviceType5 type) : device(type) {}
+    explicit SocClieTj(DeviceType5 type) : device(type), wiring(clieTjWiring(type)), i2c(wiring.codec) {}
     struct InputPort;
     void PumpInput();
     void PumpJog();
@@ -132,8 +146,9 @@ class SocClieTj : public SoC, public RomPace {
     bool SetPins(unsigned port, uint32_t values, uint32_t mask);
 
     const DeviceType5 device;
+    const ClieTjWiring& wiring;
     std::vector<uint8_t> archive, rom, saved, powerOn;
-    Imx1I2cEeprom eeprom;
+    Imx1ClieI2c i2c;
     Imx1Machine* machine{nullptr};
     bool halted{false}, hostTimeLimit{true}, wasStopped{false};
     uint64_t wakes{0}, creditRemainder{0};
@@ -144,6 +159,8 @@ class SocClieTj : public SoC, public RomPace {
     // The picture as last drawn. A frame is drawn when asked for and handed over when it differs.
     std::vector<uint32_t> frame, drawn;
     bool framePending{false}, redraw{true};
+
+    ClieTjPcmSink pcm;
 
     ZodiacInput input;
     int penX{0}, penY{0};

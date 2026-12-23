@@ -143,6 +143,9 @@ enum DeviceType5 {
     deviceTypeNewtonMp2000 = 143,
     deviceTypeNewtonMp2100 = 144,
     deviceTypeClieTJ25 = 167,
+    deviceTypeClieTJ27 = 168,
+    deviceTypeClieTJ35 = 169,
+    deviceTypeClieTJ37 = 170,
     deviceTypeInvalid = -1
 };
 

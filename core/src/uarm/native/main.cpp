@@ -425,6 +425,9 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             case clieHheFirmware::Model::th55: return deviceTypeClieTH55;
             case clieHheFirmware::Model::vz90: return deviceTypeClieVZ90;
             case clieHheFirmware::Model::tj25: return deviceTypeClieTJ25;
+            case clieHheFirmware::Model::tj27: return deviceTypeClieTJ27;
+            case clieHheFirmware::Model::tj35: return deviceTypeClieTJ35;
+            case clieHheFirmware::Model::tj37: return deviceTypeClieTJ37;
         }
         return deviceTypeInvalid;
     }
@@ -501,7 +504,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 cerr << "CLIÉ split ROM: " << why << endl;
                 return false;
             }
-            // The TJ25's state holds its RAM, as a Zodiac's does.
+            // A TJ's state holds its RAM, as a Zodiac's does.
             const bool tj = profile->board == DeviceBoard5::imx1ClieTj;
             const auto size = tj ? 0 : SocHhe::NandBytes(sessionDevice);
             const auto nandFile = std::find_if(contents.media.begin(), contents.media.end(),
@@ -1043,8 +1046,9 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             }
             requestedDevice = clieDevice(firmware.info.model);
             // Not offered yet; --any-firmware runs it for development.
-            if (requestedDevice == deviceTypeClieTJ25 && !options.anyFirmware) {
-                cerr << "The Sony CLIÉ TJ25 isn't available yet." << endl;
+            const auto* tjProfile = deviceProfile5(requestedDevice);
+            if (tjProfile && tjProfile->board == DeviceBoard5::imx1ClieTj && !options.anyFirmware) {
+                cerr << "The " << tjProfile->displayName << " isn't available yet." << endl;
                 return false;
             }
             nor = {norOrSessionLen, norOrSessionData.release()};
@@ -3659,7 +3663,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             if (!clieMachine->SetFastEngine(fastEngine)) cerr << "the Fast engine isn't built in here, running Exact" << endl;
         } else if (board == DeviceBoard5::imx1ClieTj) {
             if (!clieRom || options.gdbPort || options.experimentalFastAudio || options.lowLatencyQueue) {
-                cerr << "The CLIÉ TJ25 requires its split ROM. GDB and the low-latency audio options are unavailable." << endl;
+                cerr << "A CLIÉ TJ requires its split ROM. GDB and the low-latency audio options are unavailable." << endl;
                 return false;
             }
             cpuSetFastEngine(false);  // its machine has an engine of its own

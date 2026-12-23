@@ -434,7 +434,7 @@ bool Build(const uint8_t* data, size_t size, RomImage& image, std::string& error
     const size_t bootSize = result.info.dalBoot.size();
     const bool vz90 = result.info.model == Model::vz90;
     // The VZ90 DAL card offset uses the same 64 KiB immediate as the other HHE models.
-    const size_t alignment = vz90 ? 0x10000 : cardAlignment;
+    const size_t alignment = vz90 || FindTjDal(result.info.model) ? 0x10000 : cardAlignment;
     const size_t card = (bootSize + alignment - 1) & ~(alignment - 1);
     const size_t limit = WindowSize(result.info.model);
     const auto tooLarge = [&] {
@@ -544,6 +544,8 @@ bool Build(const uint8_t* data, size_t size, RomImage& image, std::string& error
     });
     const auto osVersion = limit == (16u << 20) ? 0x05203000 : 0x05213000;
     store.Finish(*model, directory, osVersion);
+    // The TJ27's ROM copies a few bytes past the end of its last resource, where the flash is erased.
+    if (tj) result.bytes.resize((result.bytes.size() + 0x1ffff) & ~size_t{0xffff}, 0xff);
     if (th55 || vz90) {
         if (!store.paceCode || !store.dspCode)
             return Fail(error, "Required CLIÉ native libraries are missing.");

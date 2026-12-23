@@ -56,12 +56,14 @@ class Imx1I2cEeprom : public Imx1I2cBus {
         return true;
     }
 
+   protected:
+    template <class A> void fields(A& a) { a.DoBuffer(bytes.data(), bytes.size()).Do8(cursor).DoEnum(state, 5); }
+
    private:
     enum class State { idle, address, offset, writing, reading };
     Image bytes;
     uint8_t cursor = 0;
     State state = State::idle;
-    template <class A> void fields(A& a) { a.DoBuffer(bytes.data(), bytes.size()).Do8(cursor).DoEnum(state, 5); }
 };
 
 #endif

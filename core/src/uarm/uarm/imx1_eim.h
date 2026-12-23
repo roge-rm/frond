@@ -10,7 +10,8 @@ enum class Imx1EimAccess { ok, unmapped, width, reservedBits, sideEffect, extern
 // Asynchronous bootstrap configuration; attached devices and bus timing are separate.
 class Imx1Eim {
    public:
-    Imx1EimAccess access(uint32_t address, uint32_t size, bool write, uint32_t& value);
+    // clie takes the burst flash and wait settings the CLIÉ TJ27 and TJ37 use on CS0 and CS4. Neither changes a read.
+    Imx1EimAccess access(uint32_t address, uint32_t size, bool write, uint32_t& value, bool clie = false);
     static const char* registerName(uint32_t address);
     bool configurationMatches(unsigned chip, uint32_t hi, uint32_t lo) const {
         return chip < 6 && upper[chip] == hi && lower[chip] == lo;
