@@ -4600,7 +4600,7 @@ struct Env final : public A32::UserCallbacks {
         }
         auto &s = static_cast<Snapshot &>(snapshot);
         // Queued under another TTB tag: its pages would be noted under this one, so its tag's mapping
-        // checks wouldn't cover it. Dropped; the block is asked for again when that tag runs.
+        // checks wouldn't cover it (FrondInstallLater keeps it for that tag).
         if (ttbTags && s.codeKey != codeKey) return false;
         // A queued block may be ready while another page is running. Keep blocks from
         // a new mapping out until the entry check has dropped the old page.
@@ -4654,6 +4654,10 @@ struct Env final : public A32::UserCallbacks {
             }
         }
         return true;
+    }
+
+    bool FrondInstallLater(const A32::CodeSnapshot &snapshot) override {
+        return ttbTags && static_cast<const Snapshot &>(snapshot).codeKey != codeKey;
     }
 
     bool queuedExit = false;

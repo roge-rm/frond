@@ -621,6 +621,10 @@ void A32AddressSpace::InstallCompiled(bool wait) {
             }
             continue;
         }
+        if (conf.callbacks->FrondInstallLater(*job->snapshot) && !Get(job->location)) {
+            compile_thread->KeepReady(std::move(job));
+            continue;
+        }
         if (!compile_thread->StillValid(*job) || Get(job->location) || !conf.callbacks->CodeUnchanged(*job->snapshot)) {
             compile_thread->NoteStale();
             continue;

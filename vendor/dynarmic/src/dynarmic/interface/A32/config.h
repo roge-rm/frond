@@ -157,6 +157,9 @@ struct UserCallbacks : public TranslateCallbacks {
     // Before a block compiled off-thread is installed, on the guest thread: false drops it
     // (the code it was translated from has changed since the snapshot).
     virtual bool CodeUnchanged(CodeSnapshot& /*snapshot*/) { return true; }
+    // Before that: true keeps the finished block, not installed, until its location is asked for again (its address
+    // space isn't the one running).
+    virtual bool FrondInstallLater(const CodeSnapshot& /*snapshot*/) { return false; }
     // The block at pc is queued for the compile thread and the run goes back to the
     // dispatcher, so the callback must halt execution, as for ShouldCompile's false.
     virtual void CompileQueued(VAddr /*pc*/, bool /*thumb*/) {}
