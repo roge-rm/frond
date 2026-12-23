@@ -366,6 +366,27 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
       "app1|app2|app3|app4|up|down|left|right|centre|power", 26, 356, 26, 412,
       false, false, false, "", "tungsten-e"},
      0, 0, 126000000},
+    // The dump leaves out the blank end of the big card.
+    {deviceTypePalmZire21, "palm-zire-21", "Palm Zire 21", DeviceGroup5::palmOs5, 200310,
+     DeviceCohort5::palmOmap31xNor, DeviceSupport5::staged, DeviceDetect5::cardHeader,
+     deviceCompanyPalm5, 0x45627432 /* Ebt2 */, DeviceBoard5::omap1510TungstenT, DeviceArt::zire21,
+     {},
+     0x310880, 0, 8u << 20, 8u << 20, DisplayMode::mode_160x160, 1u << 1, false,
+     DeviceNorLayout5::smallAndBigCards, 0, 0x20000, false, 0, 0,
+     {false, "zire-21", 160, 160, 60, 64, "Date Book|Address||",
+      "app1|app2|up|down|power", 13, 178, 13, 206,
+      false, false, false, "", "zire-21"},
+     0, 0, 126000000},
+    {deviceTypePalmZire71, "palm-zire-71", "Palm Zire 71", DeviceGroup5::palmOs5, 200304,
+     DeviceCohort5::palmOmap31xNor, DeviceSupport5::staged, DeviceDetect5::cardHeader,
+     deviceCompanyPalm5, 0x61507468 /* aPth */, DeviceBoard5::omap1510TungstenT, DeviceArt::zire71,
+     {},
+     4u << 20, 0, 16u << 20, 16u << 20, DisplayMode::mode_320x320, 1u << 5, false,
+     DeviceNorLayout5::smallAndBigCards, 0, 0x20000, false, 32u << 20, 1024ull << 20,
+     {false, "zire-71", 320, 320, 120, 100, "Date Book|Address|To Do List|Note Pad",
+      "app1|app2|app3|app4|up|down|left|right|centre|power", 26, 356, 26, 412,
+      false, false, false, "", "zire-71"},
+     0, 0, 144000000},
     {deviceTypeE2, "palm-e2", "Tungsten E2", DeviceGroup5::palmOs5, 200504, DeviceCohort5::e2Nand, DeviceSupport5::e2Desktop,
      DeviceDetect5::cardHeader, deviceCompanyPalm5, 0x68737072 /* hspr */, DeviceBoard5::pxa255E2,
      DeviceArt::e2, {false, true, true, true, true, true, true, true, false, false, false, true},
@@ -1613,6 +1634,12 @@ struct DeviceNorInfo5 {
     bool hasHeader{false}, validLayout{true};
     const DeviceFirmwareVariant5* variant{nullptr};
 };
+// Whether a dump of this size ends where its big card does. The Zire 21's stops before the card's blank end.
+inline bool deviceProfileBigCardFits5(const DeviceProfile5& p, uint32_t length, uint64_t size) {
+    const uint64_t end = p.bigCardOffset + uint64_t(length);
+    return end == size || (p.deviceType == deviceTypePalmZire21 && size == p.norSize && end == 0x320000);
+}
+
 template <typename Reader>
 inline DeviceNorInfo5 deviceProfileInspectNor5(uint64_t size, Reader read) {
     auto word = [&](uint64_t at, uint32_t& value) {
@@ -1650,7 +1677,7 @@ inline DeviceNorInfo5 deviceProfileInspectNor5(uint64_t size, Reader read) {
                 uint32_t bigSignature, bigCompany, bigHal, length;
                 valid = valid && cardName(at) && cardName(big) && word(big + 8, bigSignature) && bigSignature == signature &&
                     word(big + 0x80, bigCompany) && bigCompany == company && word(big + 0x84, bigHal) && bigHal == hal &&
-                    word(big + 0x6c, length) && big + length == size;
+                    word(big + 0x6c, length) && deviceProfileBigCardFits5(p, length, size);
             }
             const DeviceFirmwareVariant5* variant = nullptr;
             for (const auto& v : deviceFirmwareVariants5) {
@@ -2605,7 +2632,12 @@ inline uint64_t deviceProfilePendingHardware5(const DeviceProfile5& p) {
         pending |= uint64_t(DeviceHardware5::serial) | uint64_t(DeviceHardware5::usb) |
                    uint64_t(DeviceHardware5::infrared) | uint64_t(DeviceHardware5::bluetooth) |
                    uint64_t(DeviceHardware5::infraredKeyboard) | uint64_t(DeviceHardware5::microphone);
-    if (p.deviceType == deviceTypePalmTungstenE)
+    if (p.deviceType == deviceTypePalmZire21)
+        pending |= uint64_t(DeviceHardware5::usb) | uint64_t(DeviceHardware5::infrared) |
+                   uint64_t(DeviceHardware5::speaker);
+    if (p.deviceType == deviceTypePalmZire71)
+        pending |= uint64_t(DeviceHardware5::camera) | uint64_t(DeviceHardware5::microphone);
+    if (p.deviceType == deviceTypePalmTungstenE || p.deviceType == deviceTypePalmZire71)
         pending |= uint64_t(DeviceHardware5::usb) | uint64_t(DeviceHardware5::infrared) |
                    uint64_t(DeviceHardware5::speaker) | uint64_t(DeviceHardware5::headphones);
     // Infrared Frond doesn't run yet counts too.

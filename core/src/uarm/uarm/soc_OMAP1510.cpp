@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <new>
@@ -48,6 +49,8 @@ constexpr uint32_t clockIdle = 0xfffece04, setArmIdle = 0x800;
 constexpr uint32_t uart2Base = 0xfffb0800, mcbsp1Base = 0xe1011800, mmcBase = 0xfffb7800;
 constexpr uint32_t resetStatus = 0xfffe0824;
 constexpr uint32_t emptySelectBase = 0x08000000;
+constexpr uint32_t pwtBase = 0xfffb6000, cameraBase = 0xfffb6800;
+constexpr uint32_t nibbleMode = 1u << 22;
 constexpr uint32_t lcdDmaBase = 0xfffedb00;
 constexpr uint32_t osTimerBase = 0xfffb9000;
 constexpr unsigned osTimerIrq = 22;
@@ -197,6 +200,13 @@ struct I2c {
 
     bool dacOn() const { return !(codecRegisters[6] & 0x98) && !(codecRegisters[5] & 8); }
     bool adcOn() const { return !(codecRegisters[6] & 0x86); }
+    // Activated and powered, so it clocks the port as the bus master.
+    bool codecClocked() const { return (codecRegisters[9] & 1) && !(codecRegisters[6] & 0x80); }
+    // The headphone volume in 1 dB steps: 0x79 is 0 dB and anything under 0x30 is muted.
+    float codecGain(bool right) const {
+        const int volume = codecRegisters[right ? 3 : 2] & 0x7f;
+        return dacOn() && volume >= 0x30 ? std::pow(10.0f, float(volume - 0x79) / 20) : 0;
+    }
     void setDspCodecPower(bool on) { codecRegisters[6] = on ? 0 : 0xff; }
 
     bool access(unsigned offset, unsigned size, bool write, uint32_t& value, Rtc& rtc) {
@@ -311,10 +321,10 @@ struct Lcd {
         nextFrame = cycle + frameCycles;
     }
 
-    bool readFrame(const BoardMemory& dram, const BoardMemory& sram, uint16_t* out) const {
-        constexpr unsigned pixels = Omap1510::screenWidth * Omap1510::screenHeight;
-        if (!(control & 1) || (timing[0] & 0x3ff) != Omap1510::screenWidth - 1 ||
-            (timing[1] & 0x3ff) != Omap1510::screenHeight - 1) return false;
+    // Writes the screen to the top left of out, screenWidth pixels a row.
+    bool readFrame(const BoardMemory& dram, const BoardMemory& sram, unsigned side, uint16_t* out) const {
+        const unsigned pixels = side * side;
+        if (!(control & 1) || (timing[0] & 0x3ff) != side - 1 || (timing[1] & 0x3ff) != side - 1) return false;
         const unsigned n = frame * 4;
         uint32_t top = uint32_t(dmaAddress[n + 1]) << 16 | dmaAddress[n];
         uint32_t bottom = uint32_t(dmaAddress[n + 3]) << 16 | dmaAddress[n + 2];
@@ -331,18 +341,26 @@ struct Lcd {
         const auto word = [](const uint8_t* p) { return uint16_t(p[0] | (p[1] << 8)); };
         const unsigned mode = (word(source) >> 12) & 7;
         const unsigned palette = mode == 3 ? 512 : 32;
-        const bool indexed = mode == 3;
-        if (mode < 3 || bottom - top + 2 < palette + pixels * (indexed ? 1 : 2)) return false;
-        if (indexed) {
+        const unsigned bits = mode < 4 ? 1u << mode : 16;
+        const bool monochrome = control & 2;
+        // Only the monochrome panel runs under 8 bits a pixel. It is darkest at the highest level.
+        if ((mode < 3 && !monochrome) || bottom - top + 2 < palette + pixels * bits / 8) return false;
+        const auto at = [&](unsigned i) -> uint16_t& { return out[i / side * Omap1510::screenWidth + i % side]; };
+        if (mode < 4) {
             std::array<uint16_t, 256> colours{};
-            for (unsigned i = 0; i < colours.size(); ++i) {
-                unsigned rgb = word(source + 2 * i);
-                const unsigned r = (rgb >> 8) & 15, g = (rgb >> 4) & 15, b = rgb & 15;
+            for (unsigned i = 0; i < 1u << bits; ++i) {
+                const unsigned rgb = word(source + 2 * i), b = monochrome ? 15 - (rgb & 15) : rgb & 15;
+                const unsigned r = monochrome ? b : (rgb >> 8) & 15, g = monochrome ? b : (rgb >> 4) & 15;
                 colours[i] = (r * 31 / 15 << 11) | (g * 63 / 15 << 5) | (b * 31 / 15);
             }
-            for (unsigned i = 0; i < pixels; ++i) out[i] = colours[source[palette + i]];
+            // Nibble mode puts the first pixel in a byte's high bits.
+            const unsigned perByte = 8 / bits, flip = control & nibbleMode ? perByte - 1 : 0;
+            for (unsigned i = 0; i < pixels; ++i) {
+                const unsigned shift = (i % perByte ^ flip) * bits;
+                at(i) = colours[(source[palette + i / perByte] >> shift) & ((1u << bits) - 1)];
+            }
         } else {
-            for (unsigned i = 0; i < pixels; ++i) out[i] = word(source + palette + 2 * i);
+            for (unsigned i = 0; i < pixels; ++i) at(i) = word(source + palette + 2 * i);
         }
         return true;
     }
@@ -513,8 +531,10 @@ struct Omap1510::Impl {
         OmapUart uart2;
         McBsp mcbsp1;
         EmptyMmc mmc;
-        // Bit 0 of the reset status is a power-on reset.
-        std::array<Register, 1> registers{{{resetStatus, 1}}};
+        // The first is the reset status, where bit 0 is a power-on reset.
+        std::array<Register, 11> registers{{{resetStatus, 1}, {pwtBase}, {pwtBase + 4}, {pwtBase + 8},
+            {cameraBase}, {cameraBase + 4}, {cameraBase + 8}, {cameraBase + 0xc}, {cameraBase + 0x10},
+            {cameraBase + 0x14}, {cameraBase + 0x18}}};
         uint64_t nextSound = UINT64_MAX, copyDone = UINT64_MAX;
         // The CPU's clock is stopped until an interrupt.
         bool halted = false;
@@ -815,11 +835,13 @@ struct Omap1510::Impl {
         }
     }
 
-    static constexpr unsigned soundRequest = 8, soundRate = 44100, soundBurst = 64;
+    static constexpr unsigned soundRequest = 8, soundRate = 44100, soundBurst = 64, soundBurstBytes = soundBurst * 4;
 
-    // The codec takes one stereo word a sample. Move them in bursts to keep the event count low.
+    // The codec takes a left and a right 16 bit sample at a time, in one DMA element or two. They move
+    // in bursts to keep the event count low.
     void scheduleSound(uint64_t now) {
-        const bool running = !board.tungstenT && (extras.mcbsp1.registers[5] & 1) && extras.tsc2102.codecOn() &&
+        const bool running = !board.tungstenT && (extras.mcbsp1.registers[5] & 1) &&
+            (board.tsc2102 ? extras.tsc2102.codecOn() : i2c.codecClocked()) &&
             std::any_of(dma.begin(), dma.end(), [](const auto& channel) {
                 return channel.enabled() && channel.request() == soundRequest;
             });
@@ -882,12 +904,29 @@ struct Omap1510::Impl {
         }
     }
 
+    // Only the I2C codec is heard so far.
+    void playSound(uint32_t address, unsigned bytes) {
+        if (!dsp.queue || board.tsc2102 || !inMemory(address, bytes)) return;
+        const auto* data = address >= sdramBase ? sdram.data.buffer + (address - sdramBase)
+                                                : sram.data.buffer + (address - sramBase);
+        const std::array<float, 2> gain{i2c.codecGain(false), i2c.codecGain(true)};
+        audioQueueMark(dsp.queue, uint64_t(__uint128_t(cycle) * 1000000000 / board.cpuHz));
+        for (unsigned i = 0; i + 4 <= bytes; i += 4) {
+            const auto sample = [&](unsigned side) {
+                const auto* at = data + i + 2 * side;
+                return uint32_t(uint16_t(int(int16_t(at[0] | at[1] << 8) * std::min(gain[side], 1.0f))));
+            };
+            audioQueuePush(dsp.queue, sample(0) | sample(1) << 16);
+        }
+    }
+
     void tickSound() {
         extras.nextSound = UINT64_MAX;
         for (unsigned n = 0; n < dma.size(); ++n) {
             auto& ch = dma[n];
             if (!ch.enabled() || ch.request() != soundRequest) continue;
-            const unsigned count = std::min<unsigned>(soundBurst, ch.elements);
+            const unsigned count = std::min<unsigned>(soundBurstBytes >> (ch.regs[0] & 3), ch.elements);
+            playSound(ch.source, count << (ch.regs[0] & 3));
             ch.source += count << (ch.regs[0] & 3);
             ch.elements -= count;
             if (ch.elements) continue;
@@ -1071,6 +1110,10 @@ struct Omap1510::Impl {
                         const unsigned command = adcCommand | (tx >> 14);
                         uWire[0] = convertAdc(command);
                     }
+                    // The Zires send the whole command at once. A 16 bit read has four clocks more, so
+                    // the sample is up against the top.
+                    if (txBits == 8 && rxBits >= 12 && rxBits <= 16)
+                        uWire[0] = convertAdc(tx >> 8) << (rxBits - 12);
                     uWire[1] |= 0x8000;
                 }
             } else uWire[index] = value;
@@ -1104,8 +1147,11 @@ struct Omap1510::Impl {
             return mcbsp2.access(address - mcbsp2Base, size, write, value, sdPeer());
         if (address >= 0xe1017000 && address <= 0xe1017024)
             return mcbsp3.access(address - 0xe1017000, size, write, value, nullptr);
-        if (address >= i2cBase && address < i2cBase + 0x40)
-            return i2c.access(address - i2cBase, size, write, value, rtc);
+        if (address >= i2cBase && address < i2cBase + 0x40) {
+            const bool ok = i2c.access(address - i2cBase, size, write, value, rtc);
+            if (write) scheduleSound(now);
+            return ok;
+        }
         if (address >= rtcBase && address < rtcBase + 0x54)
             return rtc.access(address - rtcBase, size, write, value, now);
         if (address >= lcdBase && address <= lcdBase + 0x14)
@@ -1273,7 +1319,8 @@ struct Omap1510::Impl {
             case 3: return penDown ? 2048 : 0;
             case 4: return penDown ? 2047 : 4095;
             case 5: return penX;
-            case 6: return 0;
+            // AUX: open on the Tungsten T. The later boards pull it up, and an accessory pulls it down.
+            case 6: return board.tungstenT ? 0 : 4095;
             case 7: return 675 * 4095 / 2500;
         }
         return 0;
@@ -1441,7 +1488,7 @@ void Omap1510::skippedCycles(uint64_t& idle, uint64_t& poll) const {
 }
 
 bool Omap1510::readFrame(uint16_t* rgb565) const {
-    return impl->lcd.readFrame(impl->sdram, impl->sram, rgb565);
+    return impl->lcd.readFrame(impl->sdram, impl->sram, impl->board.screen, rgb565);
 }
 
 uint8_t Omap1510::backlight() const { return impl->pwl[1] & 1 ? impl->pwl[0] : 0; }
@@ -1450,15 +1497,17 @@ void Omap1510::setPen(int x, int y, bool down) {
     impl->inputChanged = true;
     impl->penDown = down;
     if (down) {
-        // The panel extends 120 pixels below the LCD into the silkscreen.
-        const int column = std::clamp(x, 0, 319), row = std::clamp(y, 0, 439);
+        // The panel extends 120 pixels below the LCD into the silkscreen, 60 on a 160x160 screen.
+        const int scale = screenWidth / impl->board.screen;
+        const int column = std::clamp(x * scale, 0, 319), row = std::clamp(y * scale, 0, 439);
         if (impl->board.tsc2102) {
             // Ten bits, with the X plate reversed.
             impl->penX = 960 - column * 28 / 10;
             impl->penY = 64 + row * 2;
         } else {
             impl->penX = 3570 - column * 175 / 20;
-            impl->penY = 3750 - row * 158 / 20;
+            const int y = 346 + row * 158 / 20;
+            impl->penY = impl->board.yPlateDown ? y : 4096 - y;
         }
     }
     impl->gpio.setInput(6, !down);
@@ -1474,11 +1523,15 @@ void Omap1510::setKey(unsigned row, unsigned column, bool down) {
     if (keys.update()) impl->level2.pending |= 1u << 1;
 }
 
-bool Omap1510::sliderOpen() const { return !(impl->mpuio.inputs & (1u << sliderPin)); }
+bool Omap1510::sliderOpen() const {
+    const bool high = impl->mpuio.inputs & (1u << sliderPin);
+    return impl->board.slider != Omap1510Slider::none && high == (impl->board.slider == Omap1510Slider::openHigh);
+}
 
 void Omap1510::setSliderOpen(bool open) {
+    if (impl->board.slider == Omap1510Slider::none) return;
     impl->inputChanged = true;
-    impl->mpuio.setInput(sliderPin, !open);
+    impl->mpuio.setInput(sliderPin, open == (impl->board.slider == Omap1510Slider::openHigh));
     impl->setPending(impl->level2, 5, impl->mpuio.status & ~impl->mpuio.mask);
 }
 

@@ -26,6 +26,9 @@ struct Omap1510DelayLoop {
     uint32_t sum;
 };
 
+// A case slider on MPUIO3, by the level it reads when open.
+enum class Omap1510Slider : uint8_t { none, openLow, openHigh };
+
 // What differs between the Palms built round this SoC.
 struct Omap1510Board {
     uint32_t cpuHz, dramSize;
@@ -42,12 +45,23 @@ struct Omap1510Board {
     // Where Palm OS maps the flash.
     uint32_t flashBase;
     Omap1510DelayLoop delay;
+    Omap1510Slider slider = Omap1510Slider::none;
+    // Pixels each way.
+    uint16_t screen = 320;
+    // An ADS7846 that reads higher towards the bottom of the panel.
+    bool yPlateDown = false;
 };
 
-inline constexpr Omap1510Board tungstenTBoard{144000000, 16u << 20, 0x1b47002f, 0x0060, 0x1000, true, true, false, 0x40000000, {1, 5, 0x265d0c70}};
-inline constexpr Omap1510Board tungstenT2Board{144000000, 32u << 20, 0x1b47002f, 0x0060, 0x1000, true, true, false, 0x40000000, {1, 5, 0x265d0c70}};
+inline constexpr Omap1510Board tungstenTBoard{144000000, 16u << 20, 0x1b47002f, 0x0060, 0x1000, true, true, false, 0x40000000, {1, 5, 0x265d0c70}, Omap1510Slider::openLow};
+inline constexpr Omap1510Board tungstenT2Board{144000000, 32u << 20, 0x1b47002f, 0x0060, 0x1000, true, true, false, 0x40000000, {1, 5, 0x265d0c70}, Omap1510Slider::openLow};
 // OMAP311. Pen up on GPIO6, no AC power on MPUIO2 and no card on MPUIO4.
 inline constexpr Omap1510Board tungstenEBoard{126000000, 32u << 20, 0x3b57402f, 0x0040, 0x0014, false, false, true, 0x30000000, {0, 6, 0x3a6df0e8}};
+// OMAP311. Pen up on GPIO6, no AC power on MPUIO2.
+inline constexpr Omap1510Board zire21Board{126000000, 8u << 20, 0x3b57402f, 0x0040, 0x0004, false, false, false, 0x30000000, {0, 6, 0x3a6df0e8},
+                                           Omap1510Slider::none, 160};
+// OMAP310. Pen up on GPIO6, slider closed on MPUIO3, no AC power on MPUIO2 and no card on MPUIO4.
+inline constexpr Omap1510Board zire71Board{144000000, 16u << 20, 0x1b47002f, 0x0040, 0x0014, false, false, false, 0x30000000, {0, 6, 0x3a6df0e8},
+                                           Omap1510Slider::openHigh, 320, true};
 
 class Omap1510 {
    public:
@@ -69,6 +83,7 @@ class Omap1510 {
     Omap1510(uint8_t* flash, const Omap1510Board& board);
     ~Omap1510();
 
+    // The largest screen. The board says how much of it is used.
     static constexpr unsigned screenWidth = 320;
     static constexpr unsigned screenHeight = 320;
 

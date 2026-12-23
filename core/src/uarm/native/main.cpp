@@ -3160,8 +3160,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             return false;
         }
         const bool tungstenT = deviceTypeIsPalmOmap15xx5(deviceType);
-        const bool tungstenSlider = deviceTypeIsTungstenSlider5(deviceType);
-        if (options.sliderOpen && !tungstenSlider) throw runtime_error("--slider requires a Tungsten T or T2");
+        const bool palmSlider = deviceTypeHasPalmSlider5(deviceType);
+        if (options.sliderOpen && !palmSlider) throw runtime_error("--slider requires a Tungsten T, T2 or Zire 71");
         const bool fastByDefault = rita || tungstenT || spitz || revo || deviceType == deviceTypeZire31 || z22 || treo || mde || h4350 || x51v || ipaq210 || clieHhe || n8x0;
         const bool fastEngine = options.engine.value_or(fastByDefault ? "fast" : "exact") == "fast";
         if (jornada && (fastEngine || options.gdbPort)) {
@@ -4425,7 +4425,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             controlView.keyboard = display.keyboard;
             n8x0Machine->SetSlideOpen(display.keyboard);
         }
-        if (tungstenSlider) {
+        if (palmSlider) {
             display.keyboard = options.sliderOpen.value_or(!options.hideKeyboard && tungstenSoc->SliderOpen());
             controlView.sliderClosed = !display.keyboard;
             tungstenSoc->SetSliderOpen(display.keyboard);
@@ -4919,7 +4919,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         mutex displayMutex;
         optional<DisplayChange> displayRequest;
         commandContext.changeDisplay = [&](const DisplayChange& change) {
-            if (tungstenSlider && change.keyboard) tungstenSoc->SetSliderOpen(*change.keyboard);
+            if (palmSlider && change.keyboard) tungstenSoc->SetSliderOpen(*change.keyboard);
             if (n8x0Machine && change.keyboard) n8x0Machine->SetSlideOpen(*change.keyboard);
             if (n900Machine && change.keyboard) n900Machine->SetSlideOpen(*change.keyboard);
             {
@@ -4929,7 +4929,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             }
             link.Wake();
         };
-        if (tungstenSlider) sdlEventHandler.SetSliderSink([&](bool open) {
+        if (palmSlider) sdlEventHandler.SetSliderSink([&](bool open) {
             if (open == tungstenSoc->SliderOpen()) return;
             DisplayChange change;
             change.keyboard = open;
@@ -5574,7 +5574,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                     }
                     if (revo || treo || h4350 || siboDevice || mde || deviceType == deviceTypeHp360lx) controlView.keyboard = display.keyboard;
                     if (deviceType == deviceTypeNokiaN810 || n900) controlView.keyboard = display.keyboard;
-                    if (tungstenSlider) controlView.sliderClosed = !display.keyboard;
+                    if (palmSlider) controlView.sliderClosed = !display.keyboard;
                     controlView.bare = !display.buttons;
                     arrangeForRotation(shownRotation);
                     const bool wasFitted = fitted;
@@ -6083,7 +6083,7 @@ int main(int argc, char** argv) {
         .help("hide the device keyboard panel or close the Tungsten T slider")
         .default_value(false).implicit_value(true);
     program.add_argument("--slider")
-        .help("Tungsten T slider: open or closed; default: the session's position")
+        .help("Tungsten T, T2 or Zire 71 slider: open or closed; default: the session's position")
         .action([](const string& value) {
             if (value != "open" && value != "closed") throw runtime_error("invalid --slider: " + value);
             return value == "open";

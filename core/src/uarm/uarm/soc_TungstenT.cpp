@@ -30,13 +30,34 @@ constexpr KeyMatrix tungstenEKeys{
     keyInvalid, keyInvalid, keyInvalid, keyInvalid, keyInvalid
 };
 
+constexpr KeyMatrix zire21Keys{
+    keyInvalid, keyIdHard1, keyIdHard2, keyIdPower, keyInvalid,
+    keyInvalid, keyIdDown, keyIdUp, keyInvalid, keyInvalid,
+    keyInvalid, keyInvalid, keyInvalid, keyInvalid, keyInvalid
+};
+constexpr KeyMatrix zire71Keys{
+    keyIdHard1, keyIdHard2, keyIdHard3, keyIdHard4, keyIdPower,
+    keyIdLeft, keyIdDown, keyIdUp, keyIdRight, keyIdSelect,
+    keyInvalid, keyInvalid, keyInvalid, keyInvalid, keyInvalid
+};
+
 const KeyMatrix& keysFor(DeviceType5 device) {
-    return device == deviceTypePalmTungstenE ? tungstenEKeys : sliderKeys;
+    switch (device) {
+        case deviceTypePalmTungstenE: return tungstenEKeys;
+        case deviceTypePalmZire21: return zire21Keys;
+        case deviceTypePalmZire71: return zire71Keys;
+        default: return sliderKeys;
+    }
 }
 
 const Omap1510Board& boardFor(DeviceType5 device) {
-    if (device == deviceTypePalmTungstenE) return tungstenEBoard;
-    return device == deviceTypeTungstenT2 ? tungstenT2Board : tungstenTBoard;
+    switch (device) {
+        case deviceTypePalmTungstenE: return tungstenEBoard;
+        case deviceTypePalmZire21: return zire21Board;
+        case deviceTypePalmZire71: return zire71Board;
+        case deviceTypeTungstenT2: return tungstenT2Board;
+        default: return tungstenTBoard;
+    }
 }
 
 uint32_t Abgr(uint16_t rgb565) {
@@ -375,13 +396,14 @@ uint32_t* SocTungstenT::GetPendingFrame(uint32_t& first, uint32_t& last) {
     nextFrame = now + CoreHz() / 120;
     lcdOn = machine->readFrame(rgb565.data());
     if (!lcdOn) rgb565.fill(0);
-    first = height;
+    const unsigned side = board.screen;
+    first = side;
     last = 0;
-    for (unsigned y = 0; y < height; ++y) {
+    for (unsigned y = 0; y < side; ++y) {
         bool dirty = redraw;
-        for (unsigned x = 0; x < width; ++x) {
-            const unsigned at = y * width + x;
-            const uint32_t pixel = Abgr(rgb565[at]);
+        for (unsigned x = 0; x < side; ++x) {
+            const unsigned at = y * side + x;
+            const uint32_t pixel = Abgr(rgb565[y * width + x]);
             dirty |= pixel != pixels[at];
             pixels[at] = pixel;
         }
@@ -417,7 +439,7 @@ void SocTungstenT::Reset() {
     reset->preserveSramFrom(*machine);
     reset->setWarmReset();
     reset->preserveRtcFrom(*machine);
-    if (deviceTypeIsTungstenSlider5(device) && !machine->sliderOpen()) reset->setSliderOpen(false);
+    reset->setSliderOpen(machine->sliderOpen());
     reset->preserveBluetoothFrom(*machine, false);
     if (fast) reset->enableFast();
     DisarmMicrophone();

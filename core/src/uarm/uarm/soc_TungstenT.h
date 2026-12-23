@@ -17,7 +17,7 @@ class SocTungstenT final : public SoC, public RomPace {
     ~SocTungstenT();
 
     DeviceType5 GetDeviceType() override { return device; }
-    DisplayMode GetDisplayMode() override { return DisplayMode::mode_320x320; }
+    DisplayMode GetDisplayMode() override { return deviceProfile5(device)->defaultDisplay; }
     uint64_t CoreHz() const override { return board.cpuHz; }
     uint64_t GetTime() override;
     uint64_t Run(uint64_t maxCycles, uint64_t cyclesPerSecond) override;
@@ -99,7 +99,7 @@ class SocTungstenT final : public SoC, public RomPace {
     bool RunToStop(const uint32_t* stops, unsigned count, bool leave, uint64_t end);
     bool AccessGuest(uint32_t address, void* data, uint32_t size, bool write);
 
-    static constexpr unsigned width = Omap1510::screenWidth, height = Omap1510::screenHeight;
+    static constexpr unsigned width = Omap1510::screenWidth, height = Omap1510::screenHeight;  // the largest screen
     const DeviceType5 device;
     const Omap1510Board& board;
     const uint32_t flashVirtualBase;

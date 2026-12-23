@@ -114,8 +114,11 @@ bool RomInfo5::HasSmallAndBigCards() const {
     const uint32_t bigHal = Read32(big + 0x84, error);
     const uint32_t bigLength = Read32(big + 0x6c, error);
 
+    const auto* profile = deviceProfile5(GetDeviceType());
+    const bool fits = profile && profile->bigCardOffset == big ? deviceProfileBigCardFits5(*profile, bigLength, size)
+                                                               : big + bigLength == size;
     return !error && cardName == "PalmCard" && bigName == cardName && bigCompany == companyId &&
-           bigHal == halId && big + bigLength == size;
+           bigHal == halId && fits;
 }
 
 bool RomInfo5::Parse() {
