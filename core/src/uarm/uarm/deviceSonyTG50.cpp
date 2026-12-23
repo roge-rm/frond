@@ -10,6 +10,7 @@
 #include <cstring>
 
 #include "RAM.h"
+#include "clie_nx_camera.h"
 #include "cputil.h"
 #include "i2cdev_AN32502A.h"
 #include "i2sdev_AK4534.h"
@@ -139,6 +140,7 @@ struct Tg50Board {
     An32502A *pmic{};
     TG50uc *uc{};
     MemoryStickController *ms{};
+    std::unique_ptr<ClieNxCamera> camera{};
     MemoryBuffer sramBuffer{};
     ArmRam *sram{};
 };
@@ -265,7 +267,8 @@ Tg50Board *tg50BoardSetup(SocPeriphs *sp, Keypad *kp,Reschedule reschedule,GetEm
     board->uc = tg50ucInit(board->mem, board->gpio, 14, keys.data(), 13);
     if (nx) {
         tg50ucGpioSetInState(board->uc, 0, nxHoldPin, !board->holdHigh);
-        tg50ucGpioSetInState(board->uc, 0, 1, true);
+        // Low on the NX80V is its camera turned away from the user.
+        tg50ucGpioSetInState(board->uc, 0, 1, type != deviceTypeClieNX80V);
         tg50BoardSetLid(board, false, false);
         if (!memRegionAdd(board->mem, nxCfBase, nxCfSize, NxCfController::Access, &board->cf))
             ERR("cannot map the NX CF controller");
@@ -284,7 +287,13 @@ Tg50Board *tg50BoardSetup(SocPeriphs *sp, Keypad *kp,Reschedule reschedule,GetEm
     };
     tg50ucRestoreSoundIrq(board->uc, true);
     board->ms = msCtrlrInit(board->mem, tg50MsBase,board->gpio,sp->dma,reschedule);
-    if (nx) msCtrlrSetIdleCamera(board->ms);
+    if (deviceTypeIsClieNxCamera5(type)) {
+        board->camera = std::make_unique<ClieNxCamera>(board->i2c, sp->dma, board->uc, tg50MsBase, time, reschedule,
+                                                         type == deviceTypeClieNX80V);
+        msCtrlrSetCamera(board->ms, board->camera.get());
+    } else if (nx) {
+        msCtrlrSetIdleCamera(board->ms);
+    }
     // MemoryBuffer owns whole pages, only the physical 1 KiB is mapped and saved.
     if (!memoryBufferAllocate(&board->sramBuffer, MEMORY_BUFFER_GRANULARITY))
         ERR("cannot allocate TG50 SRAM");
@@ -310,6 +319,7 @@ void tg50BoardReset(Tg50Board *board, bool clearSram) {
     board->audio.Reset();
     tg50AudioRegisters(board);
     an32502aReset(board->pmic);
+    if (board->camera) board->camera->Reset();
     msCtrlrReset(board->ms);
     tg50ucReset(board->uc);
     board->soundTime = 1;
@@ -388,8 +398,8 @@ bool tg50BoardPanelReversed(const Tg50Board *board) {
 bool tg50BoardPanelEnabled(const Tg50Board *board) {
     return tg50ucGpioState(board->uc, 1, 9);
 }
-void tg50BoardPeriodic(Tg50Board *board) { ad7873Periodic(board->touch);msCtrlrPeriodic(board->ms); }
-bool tg50BoardTaskRequired(Tg50Board* b){return msCtrlrTaskRequired(b->ms) || b->configuration.Save().remainingNs;}
+void tg50BoardPeriodic(Tg50Board *board) { ad7873Periodic(board->touch);if(board->camera)board->camera->Periodic();msCtrlrPeriodic(board->ms); }
+bool tg50BoardTaskRequired(Tg50Board* b){return msCtrlrTaskRequired(b->ms) || (b->camera && b->camera->TaskRequired()) || b->configuration.Save().remainingNs;}
 std::function<void()> tg50BoardCaptureInput(Tg50Board *board) {
     auto touch = ad7873CaptureInput(board->touch);
     auto keys = tg50ucCaptureInput(board->uc);
@@ -410,6 +420,7 @@ template <typename T> void tg50BoardSave(Tg50Board *board, T &savestate) {
         .DoBuffer(board->sramBuffer.buffer, tg50SramSize);
     if (board->nx) h.DoBuffer(board->cf.regs.data(), board->cf.regs.size());
     if (board->type == deviceTypeClieNZ90) board->usbChip.State(h);
+    if (board->camera) board->camera->State(h);
     tg50ucSave(board->uc, savestate);
     ad7873Save(board->touch, savestate);
     ak4534Save(board->codec, savestate);
@@ -446,6 +457,15 @@ template <typename T> bool tg50BoardLoad(Tg50Board *board, T &loader, bool prese
     if (board->nx) h.DoBuffer(cf.regs.data(), cf.regs.size());
     Isp1362Registers usbChip;
     if (board->type == deviceTypeClieNZ90) usbChip.State(h);
+    if (board->camera) {
+        board->camera->State(h);
+        if (board->restoringReset) {
+            board->camera->Reset();
+        } else if (!board->camera->Valid()) {
+            loader.NotifyError();
+            return false;
+        }
+    }
     if (chunk->HasError() || physical != tg50PhysicalRamSize(board->type) ||
         backing != tg50RamBackingSize(board->type) || sramSize != tg50SramSize) {
         loader.NotifyError();
@@ -531,6 +551,7 @@ template <typename T> bool tg50BoardLoad(Tg50Board *board, T &loader, bool prese
     else tg50ConfigurationOutput(board);
     // GPIO and interrupt-controller state must be loaded before these outputs.
     tg50ucRefreshIrq(board->uc);
+    if (board->camera) board->camera->Resume();
     msCtrlrRefresh(board->ms);
     ad7873Periodic(board->touch);
     return true;
@@ -552,6 +573,7 @@ void tg50BoardDestroy(Tg50Board *board) {
     pxaGpioSetPeripheralObserver(board->gpio, nullptr, nullptr);
     pxaPwmSetObserver(board->pwm, nullptr, nullptr);
     pxaPwrClkSetClockObserver(board->pwrClk, nullptr, nullptr);
+    board->camera.reset();
     ad7873Destroy(board->touch);
     ak4534Destroy(board->codec);
     an32502aDestroy(board->pmic);
@@ -623,8 +645,18 @@ bool tg50BoardUsbListening(Tg50Board *board) {
 MemoryStickController* tg50BoardMemoryStick(Tg50Board* b){return b->ms;}
 
 void tg50BoardSetInputSource(Tg50Board *b, const AudioInputSource *s) { ak4534SetInputSource(b->codec, s); }
-void tg50BoardFenceInput(Tg50Board *b, bool fence) { ak4534FenceInput(b->codec, fence); }
-void tg50BoardDisarmInput(Tg50Board *b) { ak4534DisarmInput(b->codec); }
+void tg50BoardFenceInput(Tg50Board *b, bool fence) {
+    ak4534FenceInput(b->codec, fence);
+    if (b->camera) b->camera->FenceSource(fence);
+}
+void tg50BoardDisarmInput(Tg50Board *b) {
+    ak4534DisarmInput(b->codec);
+    if (b->camera) b->camera->DisarmSource();
+}
+
+bool tg50BoardHasCamera(const Tg50Board *b) { return b->camera != nullptr; }
+void tg50BoardSetCameraSource(Tg50Board *b, const CameraSource *s) { if (b->camera) b->camera->SetSource(s); }
+void tg50BoardCameraSleepReset(Tg50Board *b) { if (b->camera) b->camera->SleepReset(); }
 
 AudioInputDemand tg50BoardInputDemand(Tg50Board *b) { return ak4534InputDemand(b->codec); }
 

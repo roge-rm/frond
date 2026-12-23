@@ -8,6 +8,10 @@
 #include "i2sdev_AK4534.h"
 struct Tg50Board;
 AudioInputDemand tg50BoardInputDemand(Tg50Board *);
+// The camera on the NX70V, NX73V and NX80V. The calls do nothing on the other models.
+bool tg50BoardHasCamera(const Tg50Board *);
+void tg50BoardSetCameraSource(Tg50Board *, const CameraSource *);
+void tg50BoardCameraSleepReset(Tg50Board *);
 void tg50BoardSetInputSource(Tg50Board *, const AudioInputSource *);
 void tg50BoardFenceInput(Tg50Board *, bool);
 void tg50BoardDisarmInput(Tg50Board *);

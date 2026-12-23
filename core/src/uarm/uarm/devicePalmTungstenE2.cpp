@@ -1320,9 +1320,13 @@ void deviceDisarmInput(Device *d) {
 // a load and leaving the app, fenced in checkpoints.
 void deviceSetCameraSource(Device *d, const CameraSource *s) {
     if (d->qci) pxaQciSetSource(d->qci, s);
+    else if (d->tg50) tg50BoardSetCameraSource(d->tg50, s);
 }
-bool deviceHasCamera(Device *d) { return d && d->qci; }
-void deviceCameraSleepReset(Device *d) { if (d->qci) pxaQciReset(d->qci); }
+bool deviceHasCamera(Device *d) { return d && (d->qci || (d->tg50 && tg50BoardHasCamera(d->tg50))); }
+void deviceCameraSleepReset(Device *d) {
+    if (d->qci) pxaQciReset(d->qci);
+    else if (d->tg50) tg50BoardCameraSleepReset(d->tg50);
+}
 
 AudioInputDemand deviceInputDemand(Device *d) {
     if (d->spitzCodec) {

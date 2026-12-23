@@ -201,6 +201,7 @@ constexpr DeviceProfile5 clieNxProfile5(DeviceType5 type, const char* name, cons
             DeviceNorLayout5::smallAndBigCards, 0, bigCard, false, 0, 0,
             {.available = false, .width = 320, .height = 480, .stripHeight = stripHeight,
              .appNames = "Date Book|Address|To Do|Memo Pad", .buttons = buttons,
+             .camera = deviceTypeIsClieNxCamera5(type),
              .storageSlot = DeviceStorageSlot5::memoryStick, .holdPresent = true, .holdSupported = true,
              .sideTabWidth = 38, .memoryStick = true},
             4 | 8 | 16 | 32 | 64 | 128, 0, 200000000};
@@ -2609,7 +2610,7 @@ inline uint64_t deviceProfilePendingHardware5(const DeviceProfile5& p) {
                    uint64_t(DeviceHardware5::serial) | uint64_t(DeviceHardware5::usb) |
                    uint64_t(DeviceHardware5::infrared) | uint64_t(DeviceHardware5::atrac) |
                    uint64_t(DeviceHardware5::wiredRemote);
-    if (deviceTypeIsClieNx5(p.deviceType) && p.deviceType != deviceTypeClieNX60)
+    if (p.deviceType == deviceTypeClieNZ90)
         pending |= uint64_t(DeviceHardware5::camera);
     if (p.deviceType == deviceTypeClieNX73V || p.deviceType == deviceTypeClieNZ90)
         pending |= uint64_t(DeviceHardware5::bluetooth);

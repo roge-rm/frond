@@ -53,6 +53,7 @@ struct MemoryStickController : LegacyMsRegisters {
     std::vector<uint8_t> savedImage;
     uint32_t imageCrc{};
     FILE* trace{};
+    MsCtrlrCameraPort* camera{};
     bool idleCamera{};  // the NX models have a camera port
     uint32_t traceLines{},lastStatus{~0u};
     bool swapLoad{};  // the next load keeps the stick attached now, ejected
@@ -92,7 +93,7 @@ void msCtrlrRefresh(MemoryStickController* m) {
     const bool inserted=m->state.inserted&&msPresent(m);
     // Ordinary TPC/card interrupts are separately latched and enabled.
     const bool irq=inserted&&((m->state.irqPending&1&&m->state.control&0x400)||(m->state.irqPending&2&&m->state.control&0x2000));
-    if(m->gpio){if(!m->swapEject)pxaGpioSetState(m->gpio,7,!inserted);pxaGpioSetState(m->gpio,10,!irq);}
+    if(m->gpio){if(!m->swapEject)pxaGpioSetState(m->gpio,7,!inserted);pxaGpioSetState(m->gpio,10,!irq&&!(m->camera&&m->camera->Interrupt()));}
     if(m->dma){
         const bool active=inserted&&(m->state.dmaCount&0x8000)&&m->state.offset<m->state.length&&m->state.credit;
         pxaDmaExternalReq(m->dma,DMA_CMR_DREQ_0,active);
@@ -169,7 +170,7 @@ static bool msOrdinary(MemoryStickController* m,uint32_t pa,unsigned size,bool w
     uint16_t value=0;if(write)std::memcpy(&value,buf,2);
     switch(pa) {
      case 0x20:if(write)s.config=value;else value=s.config;break;
-     case 0x10:if(write)return false;value=s.irqPending?1:0;break;
+     case 0x10:if(write)return false;value=(s.irqPending?1:0)|(m->camera&&m->camera->Interrupt()?0x100:0);break;
      case 0x48:
         if(write){s.dmaCount=value;if((value&0x8000)&&m->reschedule.rescheduleCb)m->reschedule.rescheduleCb(m->reschedule.ctx,RESCHEDULE_TASK_DEVICE_TIER0);}
         else value=s.dmaCount;
@@ -201,6 +202,7 @@ static bool msCtrlrPrvMemAccessF(void* userData, uint32_t pa, uint_fast8_t size,
 	bool ret = true;
 
 	pa %= MS_CONTROLLER_SIZE;
+    if(msc->camera&&(pa==0x58||pa==0x190||(pa>=0x1c0&&pa<0x1dc))){const bool ok=msc->camera->Access(pa,size,write,buf);msCtrlrRefresh(msc);return ok;}
     if(pa==0x10||pa==0x20||pa==0x48||pa==0x80||pa==0x90||pa==0xa0||pa==0xb0) return msOrdinary(msc,pa,size,write,buf);
 
 	if (size == 4 && !write && (pa == 0x2f0 || pa == 0x2f8)) {
@@ -325,6 +327,7 @@ static uint_fast8_t msDmaValid(void* context){
     return std::min(m->state.credit,left);
 }
 void msCtrlrSetIdleCamera(MemoryStickController* m) { m->idleCamera = true; }
+void msCtrlrSetCamera(MemoryStickController* m, MsCtrlrCameraPort* camera) { m->camera = camera; }
 struct MemoryStickController* msCtrlrInit(ArmMem *physMem,uint32_t baseAddr,PxaGpio* gpio,PxaDma* dma,Reschedule reschedule) {
     auto* m=new MemoryStickController{};m->gpio=gpio;m->dma=dma;m->reschedule=reschedule;
     if(const char* path=std::getenv("FROND_MS_TRACE"))m->trace=std::fopen(path,"w");
