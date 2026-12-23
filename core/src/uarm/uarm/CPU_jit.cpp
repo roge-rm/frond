@@ -1567,6 +1567,7 @@ static bool cpuPrvDelayCodeAt(ArmCpu *cpu, uint32_t va, const DelayLoop &l) {
                                    : cpuJitFetch(cpu, at, &w);
         if (!fetched) return false;
         if (l.thumb) w = (at & 2) ? w >> 16 : w & 0xffff;
+        if (i == l.literalAt) w &= ~0xfffu;
         if (w != l.code[i]) return false;
     }
     return true;
@@ -1575,6 +1576,7 @@ static bool cpuPrvDelayCodeAt(ArmCpu *cpu, uint32_t va, const DelayLoop &l) {
 // Whether the instruction at pc (in word, as cpuJitPlain has it) is a delay loop's first.
 static FORCE_INLINE bool cpuPrvDelayFirst(const ArmCpu *cpu, uint32_t pc, uint32_t word, bool thumb) {
     const bool treo = cpu->delayProfile == CpuDelayProfile::treo650;
+    const bool t5 = cpu->delayProfile == CpuDelayProfile::t5;
     if (thumb) {
         const uint32_t first = (pc & 2) ? word >> 16 : word & 0xffff;
         return (first == kDelayLoopE2[0] && cpu->delayProfile == CpuDelayProfile::e2) ||
@@ -1586,7 +1588,8 @@ static FORCE_INLINE bool cpuPrvDelayFirst(const ArmCpu *cpu, uint32_t pc, uint32
             (word == kDelayLoopH4350Oem[0] || word == kDelayLoopH4350Driver[0])) ||
            (cpu->delayProfile == CpuDelayProfile::x51v &&
             (word == kDelayLoopX51vOem[0] || word == kDelayLoopX51vOal[0])) ||
-           (treo && (word == kDelayLoopTreoIpl[0] || word == kDelayLoopTreoTpl[0]));
+           (t5 && (word == kDelayLoopT5Dal[0] || word == kDelayLoopLifeDriveDal[0])) ||
+           ((treo || t5) && (word == kDelayLoopTreoIpl[0] || word == kDelayLoopTreoTpl[0]));
 }
 
 // FROND_POLL_SKIP=0 disables GPIO polls and the Treo and X51v OSCR skips.
@@ -1624,7 +1627,8 @@ static const DelayLoop *cpuPrvDelayLoopAt(ArmCpu *cpu, uint32_t pc, bool thumb, 
         if (l.thumb != thumb) continue;
         if (l.only != CpuDelayProfile::common && l.only != cpu->delayProfile) continue;
         if (!delayProfileIsWinCe(l.only) && l.start != kNoLow &&
-            (cpu->delayProfile != CpuDelayProfile::treo650 || !cpuPrvPollSkipOn))
+            ((cpu->delayProfile != CpuDelayProfile::treo650 && cpu->delayProfile != CpuDelayProfile::t5) ||
+             !cpuPrvPollSkipOn))
             continue;
         if (!cpuPrvDelayCodeAt(cpu, pc, l)) continue;
         // Kept in the slot already at pc, else an empty one, else one not at a current head, else the last.
@@ -1667,7 +1671,21 @@ static uint32_t cpuPrvDelaySkip(ArmCpu *cpu, uint32_t left) {
     ArmCpu::IdleMatch *match;
     const DelayLoop *l = cpuPrvDelayLoopAt(cpu, pc, cpu->T, &match);
     if (!l) return 0;
-    const uint32_t va = r[l->base] + l->offset;
+    uint32_t base = r[l->base];
+    if (l->literalAt != kNoLow) {
+        // After a pass the elapsed register says so, and the literal's line is in the data cache.
+        if (r[l->elapsed] != r[l->value] - r[l->start]) return 0;
+        uint32_t w;
+        const uint32_t at = pc + 4 * l->literalAt;
+        if (!cpuJitFetch(cpu, at, &w) || !cpuJitFetch(cpu, at + 8 + (w & 0xfff), &base)) return 0;
+        if (cpu->costMemory) {
+            struct ArmMmu *mmu = cpu->memorySystem.mmu;
+            const MMUTranslateResult lit =
+                mmuTranslateCached<false, true>(mmu, cpuPrvXscaleMva(cpu, at + 8 + (w & 0xfff)), cpu->privileged);
+            if (!MMU_TRANSLATE_RESULT_OK(lit) || !MMU_TRANSLATE_RESULT_CACHEABLE(lit) || !mmu->dcOn) return 0;
+        }
+    }
+    const uint32_t va = base + l->offset;
     if (va & 3) return 0;
     const MMUTranslateResult t = mmuTranslateCached<false, true>(cpu->memorySystem.mmu, cpuPrvXscaleMva(cpu, va), cpu->privileged);
     if (!MMU_TRANSLATE_RESULT_OK(t) || MMU_TRANSLATE_RESULT_PA(t) != cpu->delayOscrPa) return 0;

@@ -382,7 +382,8 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
                               : deviceType == deviceTypeTX ? CpuDelayProfile::tx
                               : spitz  ? CpuDelayProfile::zaurus
                               : h4350  ? CpuDelayProfile::h4350
-                              : x51v   ? CpuDelayProfile::x51v : CpuDelayProfile::common;
+                              : x51v   ? CpuDelayProfile::x51v
+                              : latePalm ? CpuDelayProfile::t5 : CpuDelayProfile::common;
     cpu = cpuInit(ROM_BASE, mem, ARM_MEMORY_SYSTEM_MMU, true /* xscale */, false /* omap */,
                   gdbPort, deviceType == deviceTypeTG50 ? CPUID_PXA250
                       : socRev ? ((socRev == 1) ? CPUID_PXA260 : CPUID_PXA270) : CPUID_PXA255,
