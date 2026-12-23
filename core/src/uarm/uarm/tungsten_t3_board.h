@@ -24,6 +24,8 @@ class TungstenT3Board {
     void SetBattery(const BatteryPower& battery);
     void SetHeadphones(bool in) { codec.SetHeadset(in); }
     void SetAudioQueue(AudioQueue* queue) { codec.SetQueue(queue); }
+    // The ID the DAL's accessory table gives the USB cradle, and an open connector.
+    void SetCradle(bool attached) { codec.SetAux1(attached ? 0x1a1 : 0xfff); }
     void SetInputSource(const AudioInputSource* source) { codec.SetInputSource(source); }
     void FenceInput(bool fence) { codec.FenceInput(fence); }
     AudioInputDemand InputDemand() const { return codec.InputDemand(); }

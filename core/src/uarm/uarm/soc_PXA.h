@@ -280,7 +280,7 @@ class SocPXA : public SocGeneric<SocPXA> {
         if (GetDeviceType() == deviceTypeH4350) return UsbDevicePort(udc1,
             [](void* context) { return static_cast<SocPXA*>(context)->UsbTestCableAttached(); }, this);
         if(GetDeviceType()==deviceTypeZire31 || deviceProfileIsE2Board5(GetDeviceType()))return UsbDevicePort(udc1);
-        if(GetDeviceType()==deviceTypeTG50)return UsbDevicePort(udc1,
+        if(GetDeviceType()==deviceTypeTG50 || deviceTypeIsPxaTungsten5(GetDeviceType()))return UsbDevicePort(udc1,
             [](void* context) { return static_cast<SocPXA*>(context)->UsbBoardListening(); }, this);
         return {};
     }

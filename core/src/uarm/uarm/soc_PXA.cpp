@@ -2040,6 +2040,10 @@ bool SocPXA::SetUsbTestCable(bool connected) {
         deviceSetZire31UsbCable(dev, connected);
         return true;
     }
+    if (deviceTypeIsPxaTungsten5(GetDeviceType())) {
+        deviceSetCradle(dev, connected);
+        return true;
+    }
     const int pin=UsbDetectPin(GetDeviceType());
     if(pin<0)return false;
     pxaGpioSetState(gpio, pin, UsbDetectActiveHigh(GetDeviceType()) ? connected : !connected);
@@ -2053,6 +2057,7 @@ bool SocPXA::UsbTestCableAttached() {
     if (deviceTypeIsZaurus5(GetDeviceType())) return spitzUsbCableAttached;
     if (GetDeviceType() == deviceTypeTG50) return deviceTg50UsbCableAttached(dev);
     if (GetDeviceType() == deviceTypeZire31) return deviceZire31UsbCableAttached(dev);
+    if (deviceTypeIsPxaTungsten5(GetDeviceType())) return deviceCradleAttached(dev);
     const int pin=UsbDetectPin(GetDeviceType());
     return pin>=0 && pxaGpioInputLevel(gpio,pin)==UsbDetectActiveHigh(GetDeviceType());
 }
@@ -3265,6 +3270,8 @@ void SocPXA::RestoreFastAudioRoute() {
 
 bool SocPXA::UsbBoardListening() {
     if (x51vBoard) return x51vBoard->UsbPullupEnabled();
+    // GPIO36 drives the D+ pull-up.
+    if (deviceTypeIsPxaTungsten5(GetDeviceType())) return pxaGpioGetState(gpio, 36) == PxaGpioStateHigh;
     return GetDeviceType() != deviceTypeTG50 || deviceTg50UsbListening(dev);
 }
 

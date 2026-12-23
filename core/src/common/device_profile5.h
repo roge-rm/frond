@@ -392,7 +392,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
     {deviceTypePalmTungstenC, "palm-tungsten-c", "Palm Tungsten C", DeviceGroup5::palmOs5, 200304,
      DeviceCohort5::tungstenCNor, DeviceSupport5::staged, DeviceDetect5::cardHeader, deviceCompanyPalm5,
      0x4d543634 /* MT64 */, DeviceBoard5::pxa255TungstenC, DeviceArt::tungstenC,
-     {.network = true, .keyboard = true, .serial = false, .usb = false, .fastAudio = false,
+     {.network = true, .keyboard = true, .serial = false, .usb = true, .fastAudio = false,
       .infrared = false, .bluetooth = false, .sound = true, .microphone = true, .wifiOnlyNetwork = true},
      0x950000, 0, 64u << 20, 64u << 20, DisplayMode::mode_320x320, 1u << 5, false,
      DeviceNorLayout5::smallAndBigCards, 0, 0x40000, false, 32u << 20, 2048ull << 20,
@@ -404,7 +404,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
     {deviceTypePalmTungstenT3, "palm-tungsten-t3", "Palm Tungsten T3", DeviceGroup5::palmOs5, 200310,
      DeviceCohort5::tungstenT3Nor, DeviceSupport5::staged, DeviceDetect5::cardHeader, deviceCompanyPalm5,
      0x61417a31 /* aAz1 */, DeviceBoard5::pxa263TungstenT3, DeviceArt::tungstenT3,
-     {.network = false, .keyboard = false, .serial = false, .usb = false, .fastAudio = false,
+     {.network = false, .keyboard = false, .serial = false, .usb = true, .fastAudio = false,
       .infrared = false, .bluetooth = true, .sound = true, .microphone = true},
      16u << 20, 0, 64u << 20, 64u << 20, DisplayMode::mode_320x480, 1u << 6, false,
      DeviceNorLayout5::smallAndBigCards, 0, 0x40000, false, 32u << 20, 1024ull << 20,
@@ -2638,11 +2638,9 @@ inline uint64_t deviceProfilePendingHardware5(const DeviceProfile5& p) {
         pending |= uint64_t(DeviceHardware5::builtInKeyboard) | uint64_t(DeviceHardware5::internalMedia);
     if (p.deviceType == deviceTypePalmTungstenC)
         pending |= uint64_t(DeviceHardware5::serial) |
-                   uint64_t(DeviceHardware5::usb) |
                    uint64_t(DeviceHardware5::infrared);
     if (p.deviceType == deviceTypePalmTungstenT3)
         pending |= uint64_t(DeviceHardware5::serial) |
-                   uint64_t(DeviceHardware5::usb) |
                    uint64_t(DeviceHardware5::infrared) |
                    uint64_t(DeviceHardware5::indicators) |
                    uint64_t(DeviceHardware5::vibrator);

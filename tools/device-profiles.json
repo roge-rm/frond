@@ -1344,6 +1344,7 @@
       ],
       "hardware_supported": [
         "network",
+        "usb",
         "microphone",
         "built-in-keyboard"
       ],
@@ -1411,7 +1412,7 @@
       "vibrate": false,
       "serial": false,
       "keyboard": true,
-      "usb": false,
+      "usb": true,
       "infrared": false,
       "bluetooth": false,
       "modem": false,
@@ -1457,6 +1458,7 @@
         "vibrator"
       ],
       "hardware_supported": [
+        "usb",
         "bluetooth",
         "microphone"
       ],
@@ -1524,7 +1526,7 @@
       "vibrate": false,
       "serial": false,
       "keyboard": false,
-      "usb": false,
+      "usb": true,
       "infrared": false,
       "bluetooth": true,
       "modem": false,

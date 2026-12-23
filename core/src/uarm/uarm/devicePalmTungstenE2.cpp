@@ -190,6 +190,10 @@ namespace {
 // UCB1400 IO pins on the Tungsten C.
 constexpr unsigned tungstenCExternalPowerIo = 0, tungstenCHeadsetIo = 1, tungstenCReferenceIo = 2;
 
+constexpr unsigned cradlePin = 4;
+// An ID the DAL takes for the USB cradle.
+constexpr uint16_t tungstenCUsbCradleId = 0x19;
+
 constexpr unsigned spitzFatalBattery = 21, spitzBatteryDoor = 90, spitzChargeFull = 101, spitzAcIn = 115;
 constexpr uint16_t spitzDiskLed = 1u << 1, spitzChargeOn = 1u << 3, spitzChargeLed = 1u << 7,
                    spitzTemperatureOn = 1u << 9;
@@ -311,6 +315,14 @@ void deviceSetCodecHeadphones(Device* dev, bool in) {
     // The Zire 72 DAL configures WM9712 GPIO1 at 0x2009865c and reads its state at 0x20098e3c.
     wm9712LsetHeadphones(dev->wm9712L, in);
 }
+
+void deviceSetCradle(Device* dev, bool attached) {
+    if (dev->tungstenT3) dev->tungstenT3->SetCradle(attached);
+    else ucb1400SetAux(dev->ucb1400, Ucb1400Aux::ad1, attached ? tungstenCUsbCradleId : 0);
+    pxaGpioSetState(dev->gpio, cradlePin, !attached);
+}
+
+bool deviceCradleAttached(const Device* dev) { return !pxaGpioInputLevel(dev->gpio, cradlePin); }
 
 // A random locally administered address, as btvirt gives a controller.
 static std::array<uint8_t, 6> deviceNewBluetoothAddress() {
