@@ -15,6 +15,7 @@
 #include "mmiodev_MemoryStickController.h"
 #include "clie_tj_audio.h"
 #include "clie_tj_camera.h"
+#include "clie_tj_wifi.h"
 #include "syscall_dispatch.h"
 #include "zodiac_input.h"
 
@@ -30,7 +31,7 @@ struct ClieTjWiring {
     uint32_t jogClock, jogDirection;
     unsigned powerPort;
     uint32_t powerPins;
-    bool codec, asic;
+    bool codec, asic, wifi;
 };
 const ClieTjWiring& clieTjWiring(DeviceType5 device);
 
@@ -126,6 +127,9 @@ class SocClieTj : public SoC, public RomPace, private MemoryStickSlot {
     // Pictures the camera has sent (tools).
     uint64_t CameraPictures() const { return camera.pictures(); }
 
+    // The wireless LAN card of a TJ37, null on the others (tools).
+    const ClieTjWifi* Wifi() const { return wifi.get(); }
+
     // Exact or Fast, between Run calls only. False on a stopped machine.
     bool SetFastEngine(bool fast) { return imx1MachineSetFastEngine(machine, fast); }
     bool FastEngine() const { return imx1MachineFastEngine(machine); }
@@ -166,6 +170,7 @@ class SocClieTj : public SoC, public RomPace, private MemoryStickSlot {
     bool UsbHostEventPending();
     // The stick's switch on PB8, low with one in.
     void ApplyStick();
+    void ServiceWifi();
 
     MemoryStickCard* classicMemoryStick() override;
     MemoryStickProCard* memoryStickProCard() override;
@@ -185,6 +190,7 @@ class SocClieTj : public SoC, public RomPace, private MemoryStickSlot {
     std::vector<uint8_t> archive, rom, saved, powerOn;
     Imx1ClieI2c i2c;
     ClieTjCamera camera{i2c};
+    std::unique_ptr<ClieTjWifi> wifi;
     std::unique_ptr<Imx1MemoryStick> stick;
     MemoryStickController* stickSlot = msCtrlrInitForSlot(*this);
     Imx1Machine* machine{nullptr};

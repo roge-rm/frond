@@ -4696,6 +4696,10 @@ UsbPacketResult imx1MachineClieUsbIn(Imx1Machine* machine, uint8_t endpoint, uin
         return endpoint ? usb.endpointIn(endpoint, data, size, take) : usb.controlIn(data, size, take);
     });
 }
+void imx1MachineSetWifiCard(Imx1Machine* machine, Imx1CardPort* card) { machine->probe->peripherals.setClieCard(card); }
+void imx1MachineChangeWifiCard(Imx1Machine* machine, const std::function<void()>& change) {
+    machine->probe->peripherals.clieCard(change);
+}
 void imx1MachineSetCamera(Imx1Machine* machine, Imx1CameraPort* camera) { machine->probe->peripherals.setClieCamera(camera); }
 void imx1MachineSetMemoryStick(Imx1Machine* machine, Imx1MemoryStick* stick) { machine->probe->peripherals.setClieStick(stick); }
 
@@ -4993,7 +4997,7 @@ const char* imx1ProbeStopName(Imx1ProbeStop stop) {
 namespace {
 constexpr uint32_t stateFlagFast = 1, stateFlagRing = 2, stateFlagTerminal = 4;
 constexpr uint32_t stateIdentityVersion = 1, stateMemoryVersion = 1, stateRingVersion = 1, stateJitVersion = 1;
-constexpr uint32_t stateGraphicsMemoryVersion = 1, stateBusVersion = 1, stateCardIdVersion = 1, stateCardPulledVersion = 1;
+constexpr uint32_t stateGraphicsMemoryVersion = 1, stateBusVersion = 1, stateWifiVersion = 1, stateCardIdVersion = 1, stateCardPulledVersion = 1;
 // Slot 2's section: Imx1GraphicsSd::stateCard and the card's own bytes.
 constexpr uint32_t stateGraphicsSdVersion = Imx1GraphicsSd::cardStateVersion;
 constexpr uint32_t stateRingEntries = 4096;
@@ -5279,6 +5283,8 @@ struct StagedState {
     size_t busBytes = 0;
     const uint8_t* stick = nullptr;
     size_t stickBytes = 0;
+    const uint8_t* card = nullptr;
+    size_t cardBytes = 0;
     bool ring = false, jit = false;
     // An older state without a YMF section keeps B15 as it was saved.
     bool ymfSection = false;
@@ -5452,6 +5458,15 @@ Imx1StateInfo decodeState(const Probe& p, const uint8_t* data, size_t size, uint
             if (!stick->loadState(a, false)) return fail(S::invalidValue, stateFourcc("TJMS"), "another Memory Stick");
             staged.stick = data + section->offset;
             staged.stickBytes = size_t(section->size);
+        }
+        // The wireless LAN card. The reset button takes its power, so it starts again.
+        if (p.peripherals.clieState().card && !(flags & imx1StateExternalReset)) {
+            if (!open("TJWF", stateWifiVersion, true, a)) return info;
+            const uint8_t* const at = data + section->offset;
+            const size_t bytes = size_t(section->size);
+            if (!p.peripherals.clieState().card->load(at, bytes, false)) return fail(S::invalidValue, stateFourcc("TJWF"), "wireless LAN card");
+            staged.card = at;
+            staged.cardBytes = bytes;
         }
     }
     // The YMF768 section, in states saved with the chip on. Without it the chip starts reset and GPIO B15
@@ -5643,6 +5658,12 @@ Imx1StateStatus imx1MachineSaveState(Imx1Machine* machine, std::vector<uint8_t>&
             stick->saveState(s);
             file.end();
         }
+        if (auto* const card = p->peripherals.clieState().card) {
+            auto bytes = card->save();
+            auto s = file.begin(stateFourcc("TJWF"), stateWifiVersion);
+            s.DoBuffer(bytes.data(), bytes.size());
+            file.end();
+        }
     }
     if (p->peripherals.ymf768Enabled()) {
         auto a = file.begin(stateFourcc("YMF "), Imx1Bootstrap::ymf768StateVersion);
@@ -5744,8 +5765,15 @@ Imx1StateInfo imx1MachineLoadState(Imx1Machine* machine, const uint8_t* data, si
     staged.board->setCpuClockMultiplier(p->peripherals.cpuClockMultiplierNum(), p->peripherals.cpuClockMultiplierDen());
     auto* const stick = static_cast<Imx1MemoryStick*>(p->peripherals.clieState().stick);
     auto* const camera = p->peripherals.clieState().camera;
+    auto* const radio = p->peripherals.clieState().card;
     p->peripherals = std::move(*staged.board);
     if (camera) p->peripherals.setClieCamera(camera);
+    if (radio) {
+        // Checked in decodeState, so this takes it.
+        if (staged.card) radio->load(staged.card, staged.cardBytes, true);
+        else radio->setPowered(false);
+        p->peripherals.setClieCard(radio);
+    }
     if (stick) {
         // Checked in decodeState, so this takes it.
         p->peripherals.setClieStick(stick);

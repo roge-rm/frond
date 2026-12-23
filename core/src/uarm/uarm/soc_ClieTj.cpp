@@ -29,10 +29,10 @@ constexpr uint32_t chargingPinA = 1u << 1, stickPinB = 1u << 8, idlePinsB = stic
 // The TJ25 and TJ35 have the key columns on PA20 to PA22, the TJ27 and TJ37 on PC3 to PC6 with PC6's never pressed.
 // PA18 is low with the lens cover open, as it always is here.
 // ASSUMPTION "CLIÉ TJ27 switches": PA17, PB10, PB15 and PB20 idle high.
-constexpr ClieTjWiring directWiring{1u << 9, 2, 1u << 4, 1u << 5, 2, (1u << 6) | (1u << 8), false, false};
-constexpr ClieTjWiring codecWiring{1u << 9, 2, 1u << 4, 1u << 5, 2, (1u << 6) | (1u << 8), true, false};
-constexpr ClieTjWiring asicWiring{1u << 7, 0, 1u << 19, 1u << 20, 3, (1u << 8) | (1u << 10), false, true};
-constexpr ClieTjWiring asicCodecWiring{1u << 7, 0, 1u << 19, 1u << 20, 3, (1u << 8) | (1u << 10), true, true};
+constexpr ClieTjWiring directWiring{1u << 9, 2, 1u << 4, 1u << 5, 2, (1u << 6) | (1u << 8), false, false, false};
+constexpr ClieTjWiring codecWiring{1u << 9, 2, 1u << 4, 1u << 5, 2, (1u << 6) | (1u << 8), true, false, false};
+constexpr ClieTjWiring asicWiring{1u << 7, 0, 1u << 19, 1u << 20, 3, (1u << 8) | (1u << 10), false, true, false};
+constexpr ClieTjWiring asicCodecWiring{1u << 7, 0, 1u << 19, 1u << 20, 3, (1u << 8) | (1u << 10), true, true, true};
 
 // How long the wheel stays at each quarter of a notch, in CLK32 ticks (about 6 ms). The DAL takes an edge after
 // three equal readings, 200 delay units apart.
@@ -155,6 +155,10 @@ SocClieTj* SocClieTj::Create(DeviceType5 device, const uint8_t* archiveData, siz
     soc->stick->reset();
     imx1MachineSetMemoryStick(soc->machine, soc->stick.get());
     if (soc->wiring.asic) imx1MachineSetCamera(soc->machine, &soc->camera);
+    if (soc->wiring.wifi) {
+        soc->wifi = std::make_unique<ClieTjWifi>();
+        imx1MachineSetWifiCard(soc->machine, soc->wifi.get());
+    }
     soc->pcm.machine = soc->machine;
     soc->pcm.codec = &soc->i2c;
     imx1MachineSetToneHook(soc->machine, ClieTjPcmSink::toneChange, &soc->pcm);
@@ -253,6 +257,7 @@ bool SocClieTj::Save() {
         std::cerr << "CLIÉ TJ: not saved, the machine has stopped" << std::endl;
         return false;
     }
+    if (wifi) wifi->wireless = networkSimulation.GetMode() == NetworkSimulation::wireless;
     return imx1MachineSaveState(machine, saved, "frond") == Imx1StateStatus::ok;
 }
 
@@ -268,6 +273,7 @@ bool SocClieTj::Load(size_t size, void* data) {
         return false;
     }
     SoC::Reset();
+    if (wifi) networkSimulation.SetMode(wifi->wireless ? "wireless" : "disabled");
     StateChanged();
     ApplyBattery();
     ApplyStick();
@@ -357,6 +363,12 @@ UsbDevicePort SocClieTj::GetUsbPort() {
         },
         [](void* p, uint8_t ep, unsigned size) { return !(ep & 0x7f) || usb(p).outReady(ep & 0x7f, size); }};
     return {this, ops};
+}
+
+void SocClieTj::ServiceWifi() {
+    if (!wifi || networkSimulation.Frozen()) return;
+    wifi->wireless = networkSimulation.GetMode() == NetworkSimulation::wireless;
+    imx1MachineChangeWifiCard(machine, [this] { wifi->service(GetTime()); });
 }
 
 void SocClieTj::TickUsbHost() {
@@ -493,6 +505,7 @@ uint64_t SocClieTj::Run(uint64_t maxCycles, uint64_t cyclesPerSecond) {
         if (run.reason == Imx1MachineYield::waiting) { waiting = true; break; }
         now = run.total;
         TickUsbHost();
+        ServiceWifi();
         if (now.time.compare(until) >= 0) break;
         if (hostTimeLimit && std::chrono::steady_clock::now() - started >= runHostLimit) break;
         if (HostInputPending()) break;

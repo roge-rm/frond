@@ -503,7 +503,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
     {deviceTypeClieTJ37, "sony-clie-tj37", "Sony CLIÉ TJ37", DeviceGroup5::sonyClie, 200402,
      DeviceCohort5::clieTj, DeviceSupport5::staged, DeviceDetect5::clieHheSplit, 0x736f6e79 /* sony */, 0x6c756b65 /* luke */,
      DeviceBoard5::imx1ClieTj, DeviceArt::tj37,
-     {.network = false, .keyboard = false, .serial = false, .usb = true, .fastAudio = false, .infrared = false, .bluetooth = false, .sound = true},
+     {.network = true, .keyboard = false, .serial = false, .usb = true, .fastAudio = false, .infrared = false, .bluetooth = false, .sound = true, .wifiOnlyNetwork = true},
      16u << 20, 0, 32u << 20, 32u << 20, DisplayMode::mode_320x320, 1u << 5, false,
      DeviceNorLayout5::any, 0, 0, false, 0, 0,
      {.available = false, .width = 320, .height = 320, .silkscreenHeight = 120, .stripHeight = 110,

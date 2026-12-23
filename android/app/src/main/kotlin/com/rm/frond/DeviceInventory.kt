@@ -9789,7 +9789,7 @@ internal val stagedFirmwareDevices = listOf(
         storageSlot = "memory-stick",
         sdSlot = false,
         memoryStick = true,
-        network = false,
+        network = true,
         serialPort = false,
         microphone = false,
         camera = true,
@@ -9802,7 +9802,7 @@ internal val stagedFirmwareDevices = listOf(
         usbPrinter = false,
         usbWifi = false,
         builtInWifi = false,
-        wifiOnlyNetwork = false,
+        wifiOnlyNetwork = true,
         clieGamepad = false,
         keyboardChoice = false,
         serialKeyboard = false,
@@ -9840,7 +9840,7 @@ internal val stagedFirmwareDevices = listOf(
         os = "palm-os",
         vibrate = false,
         hardwarePresent = setOf("network", "infrared-keyboard", "usb", "infrared", "camera", "display", "touch", "backlight", "buttons", "jog-dial", "memory-stick", "speaker", "headphones", "battery", "indicators"),
-        hardwareSupported = setOf("usb", "camera", "display", "touch", "backlight", "buttons", "jog-dial", "memory-stick", "speaker", "battery"),
+        hardwareSupported = setOf("network", "usb", "camera", "display", "touch", "backlight", "buttons", "jog-dial", "memory-stick", "speaker", "battery"),
         storageSlots = listOf(
             StorageSlot(1, 1, "memory-stick", listOf(
             )),

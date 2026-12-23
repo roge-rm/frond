@@ -205,6 +205,12 @@ uint64_t Imx1Bootstrap::idleQuietHclk() const {
     quiet = std::min(quiet, i2c.idleQuietHclk());
     if (const auto cycles = clieBoard() ? clie.quietPerclk2() : 0)
         quiet = std::min(quiet, imx1StepsUntilDivided(cycles, cgm.perclk2Divider(), perclk2Phase, bus));
+    if (const uint64_t ns = clieBoard() ? clie.cardQuietNs() : 0) {
+        const auto pll = cgm.systemPllActiveRatio();
+        const __uint128_t rate = __uint128_t(32768) * pll.numerator, second = __uint128_t(1000000000) * pll.denominator;
+        const __uint128_t clocks = (ns * rate - std::min<__uint128_t>(clie.cardPhase, ns * rate) + second - 1) / second;
+        quiet = std::min(quiet, uint64_t(std::min<__uint128_t>((clocks + bus - 1) / bus, UINT64_MAX)));
+    }
     if (const auto cycles = asp.idleQuietPerclk2())
         quiet = std::min(quiet, imx1StepsUntilDivided(cycles, cgm.perclk2Divider(), perclk2Phase, bus));
     if (sysctrl.dmaClockEnabled() && dmaResetClocks) quiet = std::min<uint64_t>(quiet, dmaResetClocks);
@@ -368,6 +374,7 @@ void Imx1Bootstrap::advanceSystemOutput(uint64_t systemClocks, bool wholeWritePe
     if (clieBoard()) {
         clie.advancePerclk2(contrastClocks / cgm.perclk2Divider());
         if (clie.cameraBytes()) cameraDmaService();
+        if (clie.card) advanceClieCard(systemClocks);
     }
     perclk2Phase = contrastClocks % cgm.perclk2Divider();
     const uint64_t clocks = systemClocks + perclk1Phase;
@@ -561,6 +568,23 @@ void Imx1Bootstrap::stickDmaService() {
 }
 
 // The same for the camera's FIFO, once a frame. Bytes with no channel to take them are lost.
+// The card keeps its time in nanoseconds of the System PLL, whichever way it is charged.
+void Imx1Bootstrap::advanceClieCard(uint64_t systemClocks) {
+    const auto pll = cgm.systemPllActiveRatio();
+    const uint64_t rate = uint64_t(32768) * pll.numerator;
+    if (!rate) return;
+    const __uint128_t passed = __uint128_t(systemClocks) * 1000000000 * pll.denominator + clie.cardPhase;
+    clie.cardPhase = uint64_t(passed % rate);
+    if (clie.card->advance(uint64_t(passed / rate))) clieCardLine();
+}
+
+bool Imx1Bootstrap::clieCardLine() {
+    const uint32_t level = clie.cardInterrupt() ? 0 : Imx1ClieBoard::cardPin;
+    if ((gpio.inputSample(1) & Imx1ClieBoard::cardPin) == level) return true;
+    runCache.driveSettled = false;
+    return gpio.transitionInput(1, level, Imx1ClieBoard::cardPin) == Imx1GpioAccess::ok;
+}
+
 void Imx1Bootstrap::cameraDmaService() {
     SourceChange change(*this);
     for (unsigned number = 0; number < otherDmaChannels(); ++number) {
@@ -1857,7 +1881,14 @@ Imx1BootstrapAccess Imx1Bootstrap::clieAccess(uint32_t address, uint32_t size, b
             if (clie.camera) clie.camera->power(clie.cameraPowered());
             runCache.driveSettled = false;
         }
+        if (write && (address & 0xfff) < 0x40 && !clieCardLine()) return Imx1BootstrapAccess::sideEffect;
         return Imx1BootstrapAccess::ok;
+    }
+    if (Imx1ClieBoard::cardWindow(address)) {
+        const auto status = clie.cardAccess(address, size, write, value);
+        if (status == Imx1ClieAccess::unmapped) return Imx1BootstrapAccess::unmapped;
+        if (status == Imx1ClieAccess::width) return Imx1BootstrapAccess::width;
+        return clieCardLine() ? Imx1BootstrapAccess::ok : Imx1BootstrapAccess::sideEffect;
     }
     if (Imx1UsbDevice::owns(address)) {
         const auto status = clie.usb.access(address & 0xfff, size, write, value);

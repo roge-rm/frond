@@ -2616,6 +2616,7 @@
         "indicators"
       ],
       "hardware_supported": [
+        "network",
         "usb",
         "camera",
         "display",
@@ -2685,7 +2686,7 @@
       "sd_slot": false,
       "camera": true,
       "fast_audio_md5": "",
-      "network": false,
+      "network": true,
       "microphone": false,
       "vibrate": false,
       "serial": false,
@@ -2698,7 +2699,7 @@
       "usb_printer": false,
       "usb_wifi": false,
       "built_in_wifi": false,
-      "wifi_only_network": false,
+      "wifi_only_network": true,
       "clie_gamepad": false,
       "keyboard_choice": false,
       "serial_keyboard": false,

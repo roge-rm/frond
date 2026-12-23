@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <vector>
 
 #include "imx1_usb_device.h"
 
@@ -46,6 +47,27 @@ class Imx1CameraPort {
     ~Imx1CameraPort() = default;
 };
 
+// The wireless LAN card in the TJ37's socket, which the machine's owner keeps. Accesses return false where it has
+// nothing, and its time is in nanoseconds.
+class Imx1CardPort {
+   public:
+    virtual void setPowered(bool on) = 0;
+    virtual void reset() = 0;
+    virtual bool attribute(uint32_t offset, unsigned size, bool write, uint32_t& value) = 0;
+    virtual bool access(uint32_t offset, unsigned size, bool write, uint32_t& value) = 0;
+    virtual bool irq() const = 0;
+    // True when the interrupt changed.
+    virtual bool advance(uint64_t ns) = 0;
+    // Until the card does something by itself, UINT64_MAX when it won't.
+    virtual uint64_t quietNs() const = 0;
+    virtual std::vector<uint8_t> save() = 0;
+    // apply off only checks. A state that passed the check loads.
+    virtual bool load(const uint8_t* bytes, size_t size, bool apply) = 0;
+
+   protected:
+    ~Imx1CardPort() = default;
+};
+
 class Imx1ClieBoard {
    public:
     // Key matrix bits: row (PA17 to PA19) times 3 plus column (PA20 to PA22), from the DAL's table at 0x280f0. With the
@@ -67,12 +89,23 @@ class Imx1ClieBoard {
 
     bool owns(uint32_t address) const {
         const uint32_t page = address & 0xfffff000;
-        if (page == asicBase) return asicFitted;
+        if (page == asicBase || cardWindow(address)) return asicFitted;
         return page == 0x00205000 || page == 0x00213000 || page == 0x00200000 || page == 0x00210000 ||
                page == 0x00224000 || memoryStick(address) || Imx1UsbDevice::owns(address);
     }
     static bool memoryStick(uint32_t address) { return (address & 0xfffff000) == 0x0021a000; }
     static bool asic(uint32_t address) { return (address & 0xfffff000) == asicBase; }
+    // The card socket's I/O, attribute and common windows on CS5, 4 MB each.
+    static bool cardWindow(uint32_t address) { return address >= 0x16400000 && address < 0x17000000; }
+    Imx1ClieAccess cardAccess(uint32_t address, uint32_t size, bool write, uint32_t& value);
+    // The socket's interrupt, which PB15 carries active low.
+    static constexpr uint32_t cardPin = 1u << 15;
+    bool cardInterrupt() const { return card && card->irq(); }
+    // Nanoseconds until the card does something by itself, 0 when it won't.
+    uint64_t cardQuietNs() const {
+        const uint64_t quiet = card ? card->quietNs() : UINT64_MAX;
+        return quiet == UINT64_MAX ? 0 : std::max<uint64_t>(quiet, 1);
+    }
     static const char* registerName(uint32_t address);
     Imx1ClieAccess access(uint32_t address, bool write, uint32_t& value);
     // The companion chip takes bytes and halfwords.
@@ -156,6 +189,10 @@ class Imx1ClieBoard {
     Imx1MemoryStickPort* stick = nullptr;
     // The camera, kept the same way. None on the TJ25 and TJ35.
     Imx1CameraPort* camera = nullptr;
+    // The TJ37's wireless LAN card, kept the same way and saved in its own section.
+    Imx1CardPort* card = nullptr;
+    // What is left of a nanosecond for the card, over the System PLL's ratio.
+    uint64_t cardPhase = 0;
     // The USB device controller, and a host's cable plugged in. The cable isn't saved.
     Imx1UsbDevice usb;
     bool usbCable = false;
@@ -171,7 +208,7 @@ class Imx1ClieBoard {
     // The DMA channel playing sound, 10 while there is none.
     uint8_t soundChannel = 10;
 
-    static constexpr uint32_t stateVersion = 5;
+    static constexpr uint32_t stateVersion = 6;
     template <class A> void state(A& a) {
         a.Do32(clockOutput).Do32(accessControl).Do32(keys);
         a.Do16(samples.x).Do16(samples.y).Do16(samples.battery).Do16(samples.aux);
@@ -182,7 +219,7 @@ class Imx1ClieBoard {
         a.Do32(cameraControl).Do8(soundChannel);
         usb.state(a);
         a.DoBuffer16(asicLatch, 4).DoBuffer16(asicDirection, 4).DoBuffer16(asicControl, 16).DoBuffer16(asicOther, 16);
-        a.Do32(cameraControl2).Do32(cameraStatus).Do64(cameraClocks).Do64(cameraFrames);
+        a.Do32(cameraControl2).Do32(cameraStatus).Do64(cameraClocks).Do64(cameraFrames).Do64(cardPhase);
         a.Require(!(keys & ~keyMask) && spiTxCount <= 8 && spiRxCount <= 8 && converterBytes <= 2 && !(frameStatus & ~3) && soundChannel <= 10, "clie board");
     }
 
@@ -192,6 +229,10 @@ class Imx1ClieBoard {
     bool asicFitted = false;
     // Ports 4 to 7 of the companion chip's GPIO, then the socket and light registers, which read back.
     uint16_t asicLatch[4] = {}, asicDirection[4] = {}, asicControl[16] = {}, asicOther[16] = {};
+    // The socket's registers by index, and the bits of control CFLib uses.
+    static constexpr unsigned socketStatus = 4, socketChanges = 5, socketControl = 9, socketEnable = 10;
+    static constexpr uint16_t socketOutput = 0x80, socketReset = 0x10, socketOn = 2;
+    bool cardOn() const { return (asicControl[socketEnable] & socketOn) && (asicControl[socketControl] & socketOutput); }
 
     static constexpr uint32_t cameraStart = 1u << 16, cameraOverrun = 1u << 24;
     uint32_t cameraControl2 = 0, cameraStatus = 0;
@@ -291,6 +332,7 @@ inline const char* Imx1ClieBoard::registerName(uint32_t address) {
     if (page == 0x00200000 || page == 0x00210000)
         return offset < 12 ? imx1Clie::aipiNames[(page == 0x00210000 ? 3 : 0) + offset / 4] : nullptr;
     if (asic(address)) return "ASIC";
+    if (cardWindow(address)) return "CARD";
     if (page == 0x00224000) return offset < 20 ? imx1Clie::cameraNames[offset / 4] : nullptr;
     if (Imx1UsbDevice::owns(address)) return (address & 0xfff) < 0x150 ? "USBD" : nullptr;
     if (memoryStick(address)) return (address & 0xfff) < 20 && !(address & 1) ? imx1Clie::memoryStickNames[(address & 0xfff) / 2] : nullptr;
@@ -339,11 +381,23 @@ inline Imx1ClieAccess Imx1ClieBoard::asicAccess(uint32_t address, uint32_t size,
     if (offset < 0x40) {
         if (offset & 3) return Imx1ClieAccess::unmapped;
         uint16_t& reg = asicControl[offset / 4];
-        // The ID the TJ37's CFLib looks for, and a socket with no card in it.
+        // The ID the TJ37's CFLib looks for.
         static constexpr uint8_t id[4] = {2, 1, 0, 0};
         if (offset < 0x10) { if (!write) value = id[offset / 4]; }
-        else if (offset == 0x10) { if (!write) value = 0xc0; }
-        else if (write) reg = uint16_t(value);
+        else if (offset / 4 == socketStatus) {
+            // Bits 6 and 7 are the card detect pins, low with a card in. Bit 0 is ready.
+            if (!write) value = !card ? 0xc0 : cardOn() && !(asicControl[socketControl] & socketReset) ? 1 : 0;
+        } else if (offset / 4 == socketChanges) {
+            if (write) reg &= uint16_t(~value);
+            else value = reg;
+        } else if (write) {
+            const bool reset = offset / 4 == socketControl && !(reg & socketReset) && (value & socketReset);
+            reg = uint16_t(value);
+            if (card) {
+                card->setPowered(cardOn());
+                if (cardOn() && reset) card->reset();
+            }
+        }
         else value = size == 1 ? reg & 0xff : reg;
         return Imx1ClieAccess::ok;
     }
@@ -378,6 +432,18 @@ inline Imx1ClieAccess Imx1ClieBoard::asicAccess(uint32_t address, uint32_t size,
         }
         default: return Imx1ClieAccess::unmapped;
     }
+}
+
+inline Imx1ClieAccess Imx1ClieBoard::cardAccess(uint32_t address, uint32_t size, bool write, uint32_t& value) {
+    if (size > 4 || (address & (size - 1))) return Imx1ClieAccess::width;
+    if (!card) {
+        if (!write) value = 0xffffffff;
+        return Imx1ClieAccess::ok;
+    }
+    const uint32_t offset = address & 0x3fffff;
+    const bool attribute = (address & 0x00c00000) == 0x00800000;
+    return (attribute ? card->attribute(offset, size, write, value) : card->access(offset, size, write, value))
+               ? Imx1ClieAccess::ok : Imx1ClieAccess::unmapped;
 }
 
 inline Imx1ClieAccess Imx1ClieBoard::lcdAccess(uint32_t offset, bool write, uint32_t& value) {

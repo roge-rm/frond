@@ -5,6 +5,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 #include "imx1_bootstrap.h"
@@ -547,6 +548,10 @@ UsbPacketResult imx1MachineClieUsbOut(Imx1Machine*, uint8_t endpoint, const uint
 UsbPacketResult imx1MachineClieUsbIn(Imx1Machine*, uint8_t endpoint, uint8_t* data, unsigned* size, bool take);
 // The camera of a CLIÉ TJ27 or TJ37, kept by the caller for the machine's life.
 void imx1MachineSetCamera(Imx1Machine*, Imx1CameraPort* camera);
+// The TJ37's wireless LAN card, kept the same way, with its state in the machine's. Anything the caller does to the
+// card between runs goes in a change, so its interrupt line follows.
+void imx1MachineSetWifiCard(Imx1Machine*, Imx1CardPort* card);
+void imx1MachineChangeWifiCard(Imx1Machine*, const std::function<void()>& change);
 // A CLIÉ's Memory Stick controller, kept by the caller for the machine's life. Its state goes in the machine's.
 void imx1MachineSetMemoryStick(Imx1Machine*, Imx1MemoryStick* stick);
 Imx1BootstrapAccess imx1MachineSetClieSamples(Imx1Machine*, const Imx1ClieBoard::Samples&);

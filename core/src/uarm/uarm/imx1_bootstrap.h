@@ -201,6 +201,13 @@ class Imx1Bootstrap {
         return result;
     }
     void setClieStick(Imx1MemoryStickPort* stick) { SourceChange change(*this); clie.stick = stick; }
+    // The card in the TJ37's socket, and a change its owner makes to it between runs.
+    void setClieCard(Imx1CardPort* card) { SourceChange change(*this); clie.card = card; }
+    template <class Change> void clieCard(Change change) {
+        SourceChange source(*this);
+        change();
+        clieCardLine();
+    }
     void setClieCamera(Imx1CameraPort* camera) { SourceChange change(*this); clie.camera = camera; }
     void setLcdcContrastOnly(bool enabled) { lcdcContrastOnly = enabled; }
     uint32_t lcdcContrastPhase() const { return contrastPhase; }
@@ -860,6 +867,9 @@ class Imx1Bootstrap {
     Imx1ClieBoard clie;
     Imx1Board board = Imx1Board::zodiac;
     Imx1BootstrapAccess clieAccess(uint32_t address, uint32_t size, bool write, uint32_t& value);
+    void advanceClieCard(uint64_t systemClocks);
+    // Puts the card's interrupt on PB15.
+    bool clieCardLine();
     // The key matrix's columns on these pins, which follow the rows the guest drives.
     bool clieColumns(Imx1Gpio& pins) const;
     void (*dmaStoreHook)(void*, uint32_t) = nullptr;
