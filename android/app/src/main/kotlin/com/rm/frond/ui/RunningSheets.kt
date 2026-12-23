@@ -1384,7 +1384,7 @@ private fun PhoneControls(model: RunningModel) {
     val powerTarget = model.phonePowerTarget
     Header("Phone", Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp))
     MachineSwitchRow("Radio on", powerTarget ?: (phone?.powered == true), true,
-        enabled = enabled && powerTarget == null, onChange = model::changePhonePower)
+        enabled = enabled && model.device.phoneRadioSwitch && powerTarget == null, onChange = model::changePhonePower)
     phone?.simInserted?.let { inserted ->
         MachineSwitchRow("SIM inserted", inserted, true,
             enabled = enabled && !phone.powered && powerTarget == null, onChange = model::changePhoneSim)

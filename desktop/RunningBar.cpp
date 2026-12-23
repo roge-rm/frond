@@ -119,7 +119,7 @@ RunningBar::RunningBar(QWidget* parent) : QToolBar(parent) {
     int group = 0;
     // Every row is made here; apply() shows the ones a device has.
     runningRules::Traits all;
-    all.holdPresent = all.holdSupported = all.keyboard = all.microphone = all.network = all.hasKeyboard = all.hasMicrophone = all.hasNetwork = all.gamepad = all.syncManager = all.controls = all.pcLink = all.phone = all.updateMode = true;
+    all.holdPresent = all.holdSupported = all.keyboard = all.microphone = all.network = all.hasKeyboard = all.hasMicrophone = all.hasNetwork = all.gamepad = all.syncManager = all.controls = all.pcLink = all.phone = all.phonePower = all.updateMode = true;
     for (const auto& row : runningRules::rows(all, {})) {
         if (row.group != group) { machineMenu->addSeparator(); group = row.group; }
         QAction* action;

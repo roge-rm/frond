@@ -69,6 +69,8 @@ struct Traits {
     // The Zaurus's PC Link (not on Windows, where the host side isn't built).
     bool pcLink{false};
     bool phone{false};
+    // The phone's radio has a switch here. A P-series phone has its own, and starts with the radio off.
+    bool phonePower{false};
     // A Zaurus can start Sharp's update mode.
     bool updateMode{false};
 };
@@ -85,7 +87,8 @@ inline Traits traitsFor(frondFirmware::Device device, bool powerSupported = true
     t.listsPresentOnly = t.runs68k || frondFirmware::isPsion(device);
     t.keyboard = frondFirmware::runs(device, DeviceHardware5::infraredKeyboard);
     t.hasKeyboard = frondFirmware::has(device, DeviceHardware5::infraredKeyboard);
-    t.phone = profile.deviceType == deviceTypeTreo650;
+    t.phonePower = profile.deviceType == deviceTypeTreo650;
+    t.phone = t.phonePower || frondFirmware::isRita(device);
     t.builtInKeyboard = !t.hasKeyboard;
     t.cardNetwork = frondFirmware::isZaurus(device);
     t.microphone = frondFirmware::runs(device, DeviceHardware5::microphone);
@@ -178,7 +181,7 @@ inline std::vector<Row> rows(const Traits& t, const State& s) {
     const bool ready = s.ready;
     std::vector<Row> out;
     const auto hardware = frondFirmware::hardwareReason();
-    if (t.holdPresent) out.push_back({Id::Hold, t.phone ? QObject::tr("Silent") : QObject::tr("Hold"), s.hold.value_or(false), {},
+    if (t.holdPresent) out.push_back({Id::Hold, t.phonePower ? QObject::tr("Silent") : QObject::tr("Hold"), s.hold.value_or(false), {},
                                       ready && t.holdSupported && s.hold.has_value(), false, 0, t.holdSupported ? QString() : hardware});
     // The keyboard and beaming share the Palm's infrared port.
     if (t.hasKeyboard) out.push_back({Id::Keyboard, QObject::tr("Infrared keyboard"), s.keyboardAttached, {},

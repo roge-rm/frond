@@ -3218,7 +3218,7 @@ void MainWindow::refresh() {
     const auto has = [&](DeviceHardware5 hw) { return frondFirmware::has(currentDevice(), hw); };
     phoneGroup->setVisible(running && rowTraits.phone);
     phonePower->setChecked(phonePowerTarget.value_or(phonePowered.value_or(false)));
-    phonePower->setEnabled(enabled && phonePowered.has_value() && !phonePowerTarget.has_value());
+    phonePower->setEnabled(enabled && rowTraits.phonePower && phonePowered.has_value() && !phonePowerTarget.has_value());
     phoneSim->setVisible(phoneSimIn.has_value());
     phoneSim->setChecked(phoneSimIn.value_or(false));
     phoneSim->setEnabled(enabled && phonePowered == false && !phonePowerTarget.has_value());
@@ -5584,6 +5584,10 @@ void MainWindow::launch(const QString& target, QStringList arguments, frondFirmw
             arguments << "--messaging-folder" << messagingRoot() << "--messaging-machine" << runningMessagingId;
         }
     }
+    if (frondFirmware::isRita(startDevice) && !syncMachineId.isEmpty()) {
+        runningMessagingId = syncMachineId;
+        arguments << "--messaging-folder" << messagingRoot() << "--messaging-machine" << runningMessagingId;
+    }
     if (frondFirmware::isTreo(startDevice)) {
         const auto variant = !sourceSession.isEmpty() ? frondAudio::sessionTreoVariant(sourceSession) :
             frondFirmware::treoVariant(arguments.value(2));
@@ -5910,7 +5914,8 @@ void MainWindow::showMessages(const QString& selected, bool showFaxes) {
     for (const auto& info : frondSessions::list(sessionFolder())) {
         const auto device = frondFirmware::deviceFromId(info.device);
         const bool mde = frondFirmware::isMde(device);
-        if (info.old || (!mde && !frondFirmware::isTreo(device))) continue;
+        const bool rita = frondFirmware::isRita(device);
+        if (info.old || (!mde && !rita && !frondFirmware::isTreo(device))) continue;
         QString id = frondDesktopSync::readMachineId(info.path);
         if (id.isEmpty()) {
             QLockFile lock(info.path + ".lock");
@@ -5920,10 +5925,11 @@ void MainWindow::showMessages(const QString& selected, bool showFaxes) {
             id = frondDesktopSync::machineId(info.path, problem);
         }
         if (id.isEmpty()) continue;
-        const auto variant = info.saved ? frondAudio::sessionTreoVariant(info.path) :
+        const auto variant = rita ? treo650Firmware::Variant::Unknown :
+            info.saved ? frondAudio::sessionTreoVariant(info.path) :
             frondFirmware::storedAnyFirmware(firmwareRoot(), device) ? treo650Firmware::Variant::Unknown :
             frondFirmware::treoVariant(frondFirmware::storedPrimaryFirmware(firmwareRoot(), device));
-        bool gsm = variant == treo650Firmware::Variant::Gsm120 || id == runningMessagingId;
+        bool gsm = rita || variant == treo650Firmware::Variant::Gsm120 || id == runningMessagingId;
         if (mde) {
             frondSessions::Preferences preferences;
             frondSessions::readPreferences(info.path, &preferences);
@@ -5931,7 +5937,7 @@ void MainWindow::showMessages(const QString& selected, bool showFaxes) {
             if (!image && info.saved) image = frondAudio::sessionMdeImage(info.path);
             gsm = id == runningMessagingId || (image && deviceEmulator::HasCellular(*image) &&
                   !preferences.mdeCellular.trimmed().isEmpty() && preferences.mdeCellular.trimmed() != "off");
-        } else if (variant == treo650Firmware::Variant::Unknown && id != runningMessagingId) {
+        } else if (!rita && variant == treo650Firmware::Variant::Unknown && id != runningMessagingId) {
             continue;
         }
         const frondRadio::MessagingCapabilities caps{gsm, gsm && !mde};

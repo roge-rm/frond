@@ -393,6 +393,10 @@ Complete the phone's first-run setup and choose **Flight mode** from its Power m
 
 Use **Open flip** or **Close flip** in Frond to change the visible screen and keypad. On the P910i you can use the thumb keyboard with the flip open. Create a Memory Stick in the card panel and use the phone's apps to copy files between C: and external storage.
 
+With **Phone on** the phone joins Frond's own network, with its own virtual number. **Phone…** in the running menu has **Signal** and **SIM inserted**. The card can only go in or out while the phone's radio is off, so choose **Flight mode** or **Reset…** first. **Radio on** shows the state, as the Power menu switches the radio. The PIN is `1234`. Contacts keeps up to 100 names on the card under **SIM**. Use stock Messages to send to another machine's virtual number. See [Messaging Centre](#messaging-centre).
+
+For data, make an internet account of the GPRS type with `frond` as its address under **Control panel → Connections → Internet accounts** and make it the preferred one. Services on the host are at `10.0.2.2`. For picture messages, add a WAP account with **Use Proxy** on, `10.0.2.5` as the address and `9201` as the port. Then open **Messaging accounts → MMS**, enter `http://10.0.2.5:8080/mms/` as the service centre address and pick that WAP account.
+
 For PC Link files, choose **Phone on** and set **Control panel → Connections → Cable** to **PC connect**. Assign the machine a profile in **Sync settings**, then open **Sync Manager → Files → Browse phone** for that profile. Open C: for phone memory, D: for an inserted Memory Stick or Z: for ROM. Use **Send file**, **Save file**, **New folder** and **Delete**. If a name is already in use, choose **Replace**, **Keep both** or **Cancel**. Closing Files disconnects a cable that Files attached.
 
 For infrared, select an infrared connection in Frond for each phone. Choose **Phone on** from the Power menu, then set **Control panel → Connections → Infrared** to **On**. On the sending phone, open a contact and choose **Contacts → Send as → Infrared**. Bluetooth is greyed out on the P800 and P900.

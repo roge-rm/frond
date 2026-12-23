@@ -14456,6 +14456,7 @@
       ],
       "hardware_supported": [
         "infrared",
+        "microphone",
         "memory-stick",
         "speaker"
       ],
@@ -14516,7 +14517,7 @@
       "camera": false,
       "fast_audio_md5": "",
       "network": false,
-      "microphone": false,
+      "microphone": true,
       "vibrate": false,
       "serial": false,
       "keyboard": false,
@@ -14581,6 +14582,7 @@
       ],
       "hardware_supported": [
         "infrared",
+        "microphone",
         "memory-stick",
         "speaker"
       ],
@@ -14641,7 +14643,7 @@
       "camera": false,
       "fast_audio_md5": "",
       "network": false,
-      "microphone": false,
+      "microphone": true,
       "vibrate": false,
       "serial": false,
       "keyboard": false,
@@ -14707,6 +14709,7 @@
       "hardware_supported": [
         "infrared",
         "bluetooth",
+        "microphone",
         "memory-stick",
         "speaker"
       ],
@@ -14767,7 +14770,7 @@
       "camera": false,
       "fast_audio_md5": "",
       "network": false,
-      "microphone": false,
+      "microphone": true,
       "vibrate": false,
       "serial": false,
       "keyboard": false,

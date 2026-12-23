@@ -22,6 +22,13 @@ class RunningMenuTest {
         assertEquals(PhoneRadio(true, null, 0), PhoneRadio.parse("on - 0"))
         assertNull(PhoneRadio.parse("on in 32"))
     }
+    @Test fun pSeriesPhoneControls() {
+        for (id in listOf("sonyericsson-p800", "sonyericsson-p900", "sonyericsson-p910")) {
+            val phone = checkNotNull(Device.byId(id)) { id }
+            assertTrue(phone.phoneRadio && !phone.phoneRadioSwitch)
+            assertEquals("Off", rows(phone, RunningMenu.State(phonePowered = false)).first { it.id == RunningMenu.Id.PHONE }.value)
+        }
+    }
     private fun ids(device: Device) = rows(device).map { it.id }
 
     @Test fun everyDeviceGetsTheFixedRowsInOrder() {
