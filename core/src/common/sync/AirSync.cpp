@@ -2292,7 +2292,7 @@ Bytes AirSyncServer::Sync(const AirSyncRequest& frame, int& status) {
     auto& collections = out.Add(pageAirSync, as::Collections);
     // All or nothing: a request that fails leaves the profile and the keys as they were, so
     // the device's retry is applied once.
-    const auto saved = std::make_tuple(timeZone, settled, overwriteQueued, counts, actions, sent, taken);
+    const auto saved = std::make_tuple(timeZone, settled, overwriteQueued, counts, actions, sent, taken, stale);
     Bytes response;
     std::set<PimKind> asked;
     try {
@@ -2322,6 +2322,7 @@ Bytes AirSyncServer::Sync(const AirSyncRequest& frame, int& status) {
                     prior.size() > identity.size() + 3 && prior.size() <= identity.size() + 3 + maxReplayResponse &&
                     profile.DeviceValue(scope, "airsync-synckey") == std::to_string(std::stoll(key) + 1)) {
                     taken.erase(folder->kind);
+                    stale.erase(folder->kind);
                     const auto offset = identity.size();
                     response.assign(prior.begin() + offset + 3, prior.end());
                     estimatedEmpty.erase(folder->kind);
@@ -2347,6 +2348,8 @@ Bytes AirSyncServer::Sync(const AirSyncRequest& frame, int& status) {
                 } else if (sync.Before() == CollectionSync::Outcome::lost) {
                     Refused(folder->kind);
                 }
+                if (sync.Before() == CollectionSync::Outcome::stale) stale.insert(folder->kind);
+                else stale.erase(folder->kind);
                 sent[folder->kind] = sync.Sent();
                 taken.erase(folder->kind);
                 if (result.Text(pageAirSync, as::Status) != "1") continue;
@@ -2366,7 +2369,7 @@ Bytes AirSyncServer::Sync(const AirSyncRequest& frame, int& status) {
         }
         change.Commit();
     } catch (...) {
-        std::tie(timeZone, settled, overwriteQueued, counts, actions, sent, taken) = saved;
+        std::tie(timeZone, settled, overwriteQueued, counts, actions, sent, taken, stale) = saved;
         throw;
     }
     lastSyncKinds = std::move(asked);
@@ -2502,6 +2505,7 @@ void AirSyncServer::Stop() {
 
 bool AirSyncServer::Finished() const {
     std::lock_guard lock(mutex);
+    if (!stale.empty()) return false;
     if (syncEnd) return true;
     // A folder whose estimate was empty is done once the guest has stayed quiet a while longer,
     // in case its own changes are still on the way.
@@ -2528,6 +2532,14 @@ void AirSyncServer::Refused(PimKind kind) {
     if (++refusals[kind] < 4 || !failure.empty()) return;
     const auto* folder = FindFolder(AirSyncFolderId(kind), {});
     failure = std::string("The device keeps refusing the ") + folder->name + " answer. Nothing was lost.";
+}
+
+bool AirSyncServer::StartAgain() {
+    std::lock_guard lock(mutex);
+    bool fresh = false;
+    for (const auto kind : stale) fresh |= restarted.insert(kind).second;
+    if (fresh) syncEnd = false, last = Clock::now();
+    return fresh;
 }
 
 std::string AirSyncServer::Failure() const {

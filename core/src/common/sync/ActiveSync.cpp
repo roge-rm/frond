@@ -238,6 +238,10 @@ std::string ActiveSyncSession::SyncPocketOutlook(FrondRapi* client, SyncProfile&
                 break;
             }
             if (failure = server.Failure(); !failure.empty()) break;
+            if (idle > std::chrono::seconds(2) && server.StartAgain()) {
+                StartActiveSyncDesktopSync(client, profile.PcId(), guid, kinds);
+                continue;
+            }
             if (!server.Requests() && idle > std::chrono::seconds(60)) {
                 failure = "Pocket Outlook didn't start syncing.";
                 break;

@@ -60,6 +60,9 @@ class AirSyncServer {
     // True once every folder has synced with nothing left to send, or got an empty estimate
     // and no Sync in the quiet time after (10 s), or the guest posted SyncEnd.
     bool Finished() const;
+    // The guest ends its whole sync when a folder's key is no longer known, and starts that
+    // folder again in its next one. True, once for each folder, when it should be asked to.
+    bool StartAgain();
     void SetEmptyEstimateQuiet(std::chrono::milliseconds time) { emptyEstimateQuiet = time; }
     // Time since the last request; the time since construction before the first one.
     std::chrono::steady_clock::duration Idle() const;
@@ -98,6 +101,7 @@ class AirSyncServer {
     AirSyncCounts counts;
     std::map<PimKind, AirSyncCounts> sent;  // in each folder's last answer
     std::set<PimKind> lastSyncKinds;
+    std::set<PimKind> stale, restarted;     // folders with an unknown key, and those asked to start again
     std::set<PimKind> taken;                // folders whose last answer the guest has
     std::string lastError, failure, timeZone;
     std::map<PimKind, int> refusals;  // of each folder's answer in a row
