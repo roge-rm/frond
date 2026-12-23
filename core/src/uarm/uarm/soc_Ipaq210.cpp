@@ -106,6 +106,9 @@ SocIpaq210* SocIpaq210::Create(uint8_t* flash, size_t size, std::string& error) 
         }, [](void* context) {
             cpuSetSlowPath(static_cast<SocIpaq210*>(context)->cpu, SLOW_PATH_REASON_RESCHEDULE);
         }, &self);
+    // FROND_SPIN_SKIP=0 runs programs' idle loops in full.
+    const char* spin = std::getenv("FROND_SPIN_SKIP");
+    if (self.batching && (!spin || std::strcmp(spin, "0") != 0)) cpuSetSpinSkip(self.cpu, true);
     self.nand = self.board->FlashController().Flash();
     self.touch.Attach(*self.board);
     self.gauge.Attach(*self.board);
@@ -186,6 +189,8 @@ uint64_t SocIpaq210::Run(uint64_t maxCycles, uint64_t cyclesPerSecond) {
     __uint128_t consumed = 0;
     uint64_t previousRate = 0, phasePerCycle = 0, unitsPerCycle = 0;
     const __uint128_t limit = __uint128_t(maxCycles) << 32;
+    // The host may have written RAM since the last call.
+    cpuSpinRecheck(cpu);
     while (consumed < limit) {
         PumpInput();
         const auto rate = follow ? FollowHz() : cyclesPerSecond;
@@ -202,17 +207,22 @@ uint64_t SocIpaq210::Run(uint64_t maxCycles, uint64_t cyclesPerSecond) {
         const bool asleep = PowerSleeping();
         batchPhase = phasePerCycle;
         const uint32_t due = batching && !asleep ? board->PeripheralClocksToDue() : 0;
-        const uint32_t batch = batching && !due ? TicksToEvent(asleep) : 1;
+        const bool spinning = !asleep && cpuSpinSkipping(cpu);
+        const uint32_t batch = batching && !due ? TicksToEvent(asleep, spinning) : 1;
         const uint64_t timerLimit = (batch * timerUnit - timerPhase + phasePerCycle - 1) / phasePerCycle;
         uint32_t budget = std::min<uint64_t>({remaining, timerLimit, UINT32_MAX});
         if (due) budget = std::min(budget, due);
         const uint32_t idle = asleep ? budget : board->IdleCycles(budget, skipIdle, batching);
-        const uint32_t executed = idle ? 0 : cpuCycleAnyKind(cpu, !batching && board->PeripheralStepPending() ? 1 : budget);
+        uint32_t executed = 0;
+        if (!idle && spinning) cpuSpinPass(cpu, executed = budget);
+        else if (!idle) executed = cpuCycleAnyKind(cpu, !batching && board->PeripheralStepPending() ? 1 : budget);
         const uint32_t elapsed = idle ? idle : executed;
         if (!elapsed) break;
         runInstructions += executed;
         consumed += uint64_t(elapsed) * unitsPerCycle;
+        const uint64_t written = board->DmaMemoryWrites();
         Advance(elapsed, phasePerCycle, due ? elapsed : 1, asleep);
+        if (board->DmaMemoryWrites() != written) cpuSpinRecheck(cpu);
         if (HostInputPending()) break;
     }
     return std::min<uint64_t>(maxCycles, uint64_t((consumed + timerUnit - 1) >> 32));
@@ -220,9 +230,9 @@ uint64_t SocIpaq210::Run(uint64_t maxCycles, uint64_t cyclesPerSecond) {
 
 // OS timer ticks until the board next has something to do. Each kind of event then comes at the same tick as in
 // single ticks.
-uint32_t SocIpaq210::TicksToEvent(bool asleep) {
+uint32_t SocIpaq210::TicksToEvent(bool asleep, bool spinning) {
     // Input is read every millisecond, so nothing is further off than that.
-    uint32_t next = asleep || board->Registers().CoreIdle() ? timerHz / 1000 : runTicks;
+    uint32_t next = asleep || spinning || board->Registers().CoreIdle() ? timerHz / 1000 : runTicks;
     const auto at = [this, &next](uint64_t tick) {
         next = tick > ticks ? std::min<uint64_t>(next, tick - ticks) : 1;
     };
@@ -398,7 +408,10 @@ void SocIpaq210::TickUsbHost() {
         return;
     }
     const uint64_t now = GetTime();
-    if (usbHostHooks.wake(usbHostHooks.context) <= now) usbHostHooks.tick(usbHostHooks.context, now);
+    if (usbHostHooks.wake(usbHostHooks.context) <= now) {
+        usbHostHooks.tick(usbHostHooks.context, now);
+        cpuSpinRecheck(cpu);  // the controller writes its frame number and transfers to RAM
+    }
     const uint64_t next = usbHostHooks.wake(usbHostHooks.context);
     usbHostAt = next == UINT64_MAX ? next : uint64_t((__uint128_t(next) * timerHz + 999999999) / 1000000000);
 }
@@ -431,7 +444,10 @@ void SocIpaq210::ServiceUsbDock(bool asleep) {
     const auto now = GetTime();
     host.SetBus(!asleep && registers.ClockEnabled(usbDockClock),
                 registers.GpioOutput(usbDockEnable) && registers.GpioOutput(usbDockPower), now);
-    if (host.Wake() <= now) host.Tick(now);
+    if (host.Wake() <= now) {
+        host.Tick(now);
+        cpuSpinRecheck(cpu);
+    }
     usbDockPollAt = ticks + timerHz / 1000;
 }
 

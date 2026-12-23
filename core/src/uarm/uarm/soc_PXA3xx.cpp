@@ -182,6 +182,7 @@ bool SocPxa3xx::PeripheralStepPending() const {
     return false;
 }
 
+uint64_t SocPxa3xx::DmaMemoryWrites() const { return pxaDmaMemoryWrites(dma); }
 uint32_t SocPxa3xx::PeripheralClocksToDue() const {
     for (auto* port : ssp)
         if (pxaSspTaskRequired(port)) return 1;

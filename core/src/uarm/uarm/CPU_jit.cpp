@@ -6,6 +6,7 @@
 #include "arm926_jit_fetch.h"
 #include "arm926_jit_lines.h"
 #include "arm926_jit_resume.h"
+#include "spin_skip.h"
 
 thread_local bool (*arm1136ReadBuffer)(ArmCpu*, uint32_t, unsigned, void*) = nullptr;
 thread_local const uint8_t* (*arm1136ReadBusPage)(ArmCpu*, uint32_t) = nullptr;
@@ -2293,6 +2294,19 @@ uint32_t cpuPrvCycleJit(struct ArmCpu *cpu, uint32_t cycles) {
             if (cpu->slowPath) break;
             continue;
         }
+        // A pass of a likely idle loop, noted as it runs (spin_skip.h).
+        if (unlikely(cpu->spin && spinRecording(cpu->spin))) {
+            cpu->jitResume = false;
+            SpinNext next;
+            while ((next = spinBeforeInstruction(cpu, cpu->costClock + acc, cycles - acc)) == SpinNext::record) {
+                cpuPrvJitInterpretOne<memorySystemKind>(cpu, acc);
+                spinAfterInstruction(cpu, cpu->costClock + acc);
+                if (cpu->slowPath || acc >= cycles) break;
+            }
+            if (next == SpinNext::hold) acc = cycles;
+            if (cpu->slowPath) break;
+            continue;
+        }
         // The rest of a block a cut run left goes to the interpreter, up to its next taken branch.
         if (cpu->jitResume) {
             cpu->jitResume = false;
@@ -2357,6 +2371,13 @@ uint32_t cpuPrvCycleJit(struct ArmCpu *cpu, uint32_t cycles) {
         if (allowSkips && stop == FROND_JIT_INTERPRET && !cpu->slowPath && acc < cycles &&
             (cpu->regs[REG_NO_PC] == cpu->pollHeads[0] || cpu->regs[REG_NO_PC] == cpu->pollHeads[1]))
             acc += cpuPrvPollSkip(cpu, cycles - acc);
+        // A Windows CE API call's trap: an idle loop goes to its next interrupt (spin_skip.h).
+        if (cpu->spin && allowSkips && stop == FROND_JIT_INTERPRET && !cpu->slowPath && acc < cycles &&
+            cpu->regs[REG_NO_PC] >> 16 == 0xf000) {
+            const SpinNext next = spinAtTrap(cpu, cpu->costClock + acc, cycles - acc);
+            if (next == SpinNext::hold) acc = cycles;
+            if (next != SpinNext::run) continue;
+        }
         if (stop == FROND_JIT_FAULT && !faultReported) {
             faultReported = true;
             fprintf(stderr, "jit: data access fault near pc=0x%08x, guest state is not exact\n",
@@ -2735,6 +2756,8 @@ void cpuDropJit(ArmCpu *cpu) {
         cpu->memorySystem.mmu->arm1136DropContext = nullptr;
     }
     cpuLateStop(cpu);
+    spinDestroy(cpu->spin);
+    cpu->spin = nullptr;
     jitDestroy(cpu->jit);
     cpu->jit = nullptr;
     cpu->jitArm926Blocks = false;

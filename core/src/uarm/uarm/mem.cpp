@@ -279,6 +279,17 @@ bool memIsMemory(struct ArmMem *mem, uint32_t addr, uint32_t size) {
     return false;
 }
 
+uint8_t *memRamHost(struct ArmMem *mem, uint32_t pa) {
+    const ArmMemAccessF ramF = ramAccessF;
+    for (const struct ArmMemRegion &r : mem->regions)
+        if (r.pa <= pa && pa < r.ub) {
+            if (r.aF != ramF || !r.uD) return nullptr;
+            const struct ArmRam *ram = (const struct ArmRam *)r.uD;
+            return pa - ram->adr < ram->sz ? ram->buf.buffer + (pa - ram->adr) : nullptr;
+        }
+    return nullptr;
+}
+
 template bool memInstructionFetch<1>(struct ArmMem *mem, uint32_t addr, void *buf);
 template bool memInstructionFetch<2>(struct ArmMem *mem, uint32_t addr, void *buf);
 template bool memInstructionFetch<4>(struct ArmMem *mem, uint32_t addr, void *buf);

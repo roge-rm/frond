@@ -50,6 +50,7 @@ struct PxaDma {
     struct PxaDmaChannel channels[32];
     uint32_t runningChannels;  // rebuilt from channel status on load
     bool pxa3xx;
+    uint64_t memoryWrites;  // bursts to RAM, not saved
     uint8_t CMR[102];  // channel map registers	[  we store lower 8 bits only :-)  ]
     struct PxaDmaPeripheral peripherals[102];  // wiring by request line, never serialized
 
@@ -267,6 +268,7 @@ static bool pxaDmaPrvChannelDoBurst(
                  !memIsBufferRange(dma->mem, tailTarget, tail, true)))
         return pxaDmaPrvBusError(dma, ch);
 
+    if (memRamHost(dma->mem, ch->TAR)) ++dma->memoryWrites;
     while (num) {
         const uint32_t count = num < each ? num : each;
         // The physical memory map cannot represent a wrapping access.
@@ -697,6 +699,8 @@ bool pxaDmaTaskRequired(struct PxaDma* dma) {
         if (pxaDmaPrvChannelHasWork(dma->channels[__builtin_ctz(running)])) return true;
     return false;
 }
+
+uint64_t pxaDmaMemoryWrites(const struct PxaDma* dma) { return dma->memoryWrites; }
 
 uint32_t pxaDmaStepsToEnd(const struct PxaDma* dma) {
     uint32_t steps = 0;

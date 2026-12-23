@@ -183,6 +183,7 @@ SOURCE_CXX =		 					\
 	uarm/CPU.cpp						\
 	uarm/CPU_cost.cpp				\
 	uarm/CPU_jit.cpp				\
+	uarm/CPU_spin.cpp				\
 	uarm/CPU_exec_mmu.cpp			\
 	uarm/CPU_exec_arm920t.cpp		\
 	uarm/CPU_exec_arm710t.cpp		\

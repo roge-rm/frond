@@ -565,6 +565,7 @@ struct ArmCpu {
     bool leanJit;
 #ifdef FROND_DYNARMIC
     struct FrondJit *jit;
+    struct SpinSkip *spin;  // the idle loop skip (spin_skip.h), or null
     // cpuJitMemoryOnly: code fetches outside RAM and ROM fail, and are noted.
     bool jitMemoryOnly, jitRefused;
     bool jitFetchNoFill;  // cpuJitFetchNoFill

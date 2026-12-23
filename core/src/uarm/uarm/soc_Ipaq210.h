@@ -110,7 +110,7 @@ private:
     static void Resume(void* context, bool deep);
     // clocks: how much NAND and DMA work to do, one step a clock. wasAsleep: at the start of these cycles.
     void Advance(uint64_t cycles, uint64_t phasePerCycle, uint32_t clocks, bool wasAsleep);
-    uint32_t TicksToEvent(bool asleep);
+    uint32_t TicksToEvent(bool asleep, bool spinning);
     void RestoreCard(bool wasInserted, const char* id);
     CfAta::Bus CompactFlashBus();
     bool RestoreCompactFlash();
