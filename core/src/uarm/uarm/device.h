@@ -12,6 +12,7 @@
 #include "BatteryPower.h"
 #include "CardBacking.h"
 #include "SoC.h"
+#include "../../common/UsbDevicePort.h"
 #include "device_type5.h"
 #include "get_emu_time.h"
 #include "keys.h"
@@ -144,6 +145,7 @@ bool deviceGetSpitzPower(const Device*, SpitzPowerState&);
 void deviceSetCodecHeadphones(Device*, bool in);
 uint16_t deviceTg50AccessoryAuxCode(Device *);
 bool deviceTg50UsbCableAttached(Device *);
+UsbDevicePort deviceTg50UsbPort(Device *);
 bool deviceTg50UsbListening(Device *);
 void deviceSetTransportObserver(Device *, void (*)(void *), void *);
 

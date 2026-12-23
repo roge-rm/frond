@@ -50,6 +50,8 @@ template <typename T> void tg50BoardSave(Tg50Board *, T &);
 template <typename T> bool tg50BoardLoad(Tg50Board *, T &, bool preserveInput);
 bool tg50BoardIrPowerEnabled(Tg50Board *);
 void tg50BoardSetUsbCable(Tg50Board *, bool connected);
+// The NZ90's ISP1362 device half, or an empty port.
+UsbDevicePort tg50BoardUsbPort(Tg50Board *);
 // AD7873 AUX in mV, the connector accessory's ID resistor.
 void tg50BoardSetAccessoryAux(Tg50Board *, uint16_t mV);
 // Nothing on the connector: AUX at full scale.

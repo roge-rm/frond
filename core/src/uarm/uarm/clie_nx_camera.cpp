@@ -8,9 +8,9 @@
 #include "mmiodev_TG50uc.h"
 
 ClieNxCamera::ClieNxCamera(PxaI2c* i2c, PxaDma* dma, TG50uc* uc, uint32_t base, GetEmuTime time,
-                           Reschedule reschedule, bool megapixel)
-    : i2c(i2c), dma(dma), uc(uc), time(time), reschedule(reschedule), megapixel(megapixel) {
-    if (!pxaI2cDeviceAdd(i2c, I2c, this)) ERR("cannot add the CLIE NX camera to I2C");
+                           Reschedule reschedule, Kind kind)
+    : i2c(i2c), dma(dma), uc(uc), time(time), reschedule(reschedule), kind(kind) {
+    if (kind != Kind::usb && !pxaI2cDeviceAdd(i2c, I2c, this)) ERR("cannot add the CLIE NX camera to I2C");
     PxaDmaPeripheral port{};
     port.validBytes = ValidBytes;
     port.ctx = this;
@@ -22,7 +22,7 @@ ClieNxCamera::ClieNxCamera(PxaI2c* i2c, PxaDma* dma, TG50uc* uc, uint32_t base, 
 ClieNxCamera::~ClieNxCamera() {
     DisarmSource();
     pxaDmaSetPeripheral(dma, DMA_CMR_DREQ_1, nullptr);
-    if (!pxaI2cDeviceRemove(i2c, this)) ERR("cannot remove the CLIE NX camera from I2C");
+    if (kind != Kind::usb && !pxaI2cDeviceRemove(i2c, this)) ERR("cannot remove the CLIE NX camera from I2C");
 }
 
 // uc A9 switches the module's supply.
@@ -58,7 +58,12 @@ uint_fast8_t ClieNxCamera::I2c(void* context, ActionI2C action, uint_fast8_t val
 }
 
 void ClieNxCamera::SensorSize(uint32_t& w, uint32_t& h) const {
-    if (megapixel) {
+    if (kind == Kind::usb) {
+        w = 320;
+        h = 240;
+        return;
+    }
+    if (kind == Kind::megapixel) {
         switch (module.value(14, 13)) {
             case 1: w = 640; h = 480; break;
             case 2: w = 320; h = 240; break;
@@ -75,16 +80,25 @@ void ClieNxCamera::SensorSize(uint32_t& w, uint32_t& h) const {
     }
 }
 
+void ClieNxCamera::Picture(uint32_t w, uint32_t h, std::vector<uint8_t>& out) {
+    out.resize(size_t(w) * h * 3);
+    if (fences || !source.pull || !source.pull(source.context, w, h, frameNumber, out.data()))
+        cameraTestPattern(w, h, frameNumber, out.data());
+}
+
 // Fills the frame's pixels, YUV 4:2:2 in UYVY order.
 void ClieNxCamera::Render() {
-    rgb.resize(size_t(width) * height * 3);
-    if (fences || !source.pull || !source.pull(source.context, width, height, frameNumber, rgb.data()))
-        cameraTestPattern(width, height, frameNumber, rgb.data());
+    Picture(width, height, rgb);
     // Turned away from the user, the NX80V's sensor sends the bottom line first.
-    if (megapixel && (module.value(2, 7) & 0x40)) {
+    if (kind == Kind::megapixel && (module.value(2, 7) & 0x40)) {
         const size_t line = size_t(width) * 3;
         for (size_t y = 0; y < height / 2; ++y)
             std::swap_ranges(&rgb[y * line], &rgb[y * line] + line, &rgb[(height - 1 - y) * line]);
+    }
+    if (mirrored && mirrored()) {
+        for (size_t y = 0; y < height; ++y)
+            for (size_t a = y * width, b = a + width - 1; a < b; ++a, --b)
+                std::swap_ranges(&rgb[a * 3], &rgb[a * 3] + 3, &rgb[b * 3]);
     }
     pixels.resize(size_t(width) * height * 2);
     for (size_t i = 0; i < size_t(width) * height; i += 2) {
@@ -129,7 +143,7 @@ void ClieNxCamera::Deliver(uint64_t now) {
 void ClieNxCamera::Periodic() {
     if (!(control & captureOn)) return;
     const uint64_t now = Now();
-    if (!Powered()) {
+    if (!Powered() || (sending && !sending())) {
         Drop();
         nextFrame = now + frameNs / 8;
     } else {

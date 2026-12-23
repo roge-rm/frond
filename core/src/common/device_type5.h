@@ -234,9 +234,9 @@ inline constexpr bool deviceTypeIsClieNx5(int deviceType) {
     return deviceTypeIsClieNx70Rom5(deviceType) || deviceTypeIsClieNx73Board5(deviceType) || deviceType == deviceTypeClieNZ90;
 }
 
-// The NX models with a camera on the companion chip. The NZ90's is on USB.
+// The NX models with a camera. The NZ90's takes its orders over USB, the others' over I2C.
 inline constexpr bool deviceTypeIsClieNxCamera5(int deviceType) {
-    return deviceType == deviceTypeClieNX70V || deviceTypeIsClieNx73Board5(deviceType);
+    return deviceType == deviceTypeClieNX70V || deviceTypeIsClieNx73Board5(deviceType) || deviceType == deviceTypeClieNZ90;
 }
 
 // The TG50's PXA250 board, which the NX models extend.

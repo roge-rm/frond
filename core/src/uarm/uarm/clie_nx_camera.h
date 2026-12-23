@@ -3,6 +3,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <vector>
 
 #include "camera_input.h"
@@ -19,9 +20,11 @@ struct TG50uc;
 // 0x140001d8) and the camera module on the PXA I2C bus. Runs on the emulator thread.
 class ClieNxCamera : public MsCtrlrCameraPort {
    public:
-    // megapixel is the NX80V's module, which picks its picture size in another register.
+    // megapixel is the NX80V's module, which picks its picture size in another register. usb is the NZ90's camera,
+    // which sends its viewfinder here and takes its orders over USB.
+    enum class Kind : uint8_t { vga, megapixel, usb };
     ClieNxCamera(PxaI2c* i2c, PxaDma* dma, TG50uc* uc, uint32_t base, GetEmuTime time,
-                 Reschedule reschedule, bool megapixel);
+                 Reschedule reschedule, Kind kind);
     ~ClieNxCamera() override;
     ClieNxCamera(const ClieNxCamera&) = delete;
     ClieNxCamera& operator=(const ClieNxCamera&) = delete;
@@ -33,6 +36,16 @@ class ClieNxCamera : public MsCtrlrCameraPort {
     void SleepReset();
     void Periodic();
     bool TaskRequired() const { return (control & captureOn) != 0; }
+
+    bool Powered() const;
+    // What the camera sees now, from the source or the test pattern, as RGB24.
+    void Picture(uint32_t w, uint32_t h, std::vector<uint8_t>& out);
+
+    // The NZ90's camera says whether it is sending a viewfinder picture and whether its lines run right to left.
+    void SetUsbCamera(std::function<bool()> isSending, std::function<bool()> isMirrored) {
+        sending = std::move(isSending);
+        mirrored = std::move(isMirrored);
+    }
 
     void SetSource(const CameraSource* source);
     void FenceSource(bool fence);
@@ -63,7 +76,6 @@ class ClieNxCamera : public MsCtrlrCameraPort {
     static uint_fast8_t I2c(void* context, ActionI2C action, uint_fast8_t value);
     static uint_fast8_t ValidBytes(void* context);
     uint64_t Now() const { return time.getTimeF(time.userdata); }
-    bool Powered() const;
     void SensorSize(uint32_t& w, uint32_t& h) const;
     void Render();
     void Drop();
@@ -75,7 +87,7 @@ class ClieNxCamera : public MsCtrlrCameraPort {
     TG50uc* uc;
     GetEmuTime time;
     Reschedule reschedule;
-    bool megapixel;
+    Kind kind;
 
     uint16_t interfaceControl{}, mode{}, status{}, control{}, format{};
     std::array<uint8_t, 1024> fifo{};
@@ -87,6 +99,7 @@ class ClieNxCamera : public MsCtrlrCameraPort {
 
     std::vector<uint8_t> rgb, pixels;
     CameraSource source{};
+    std::function<bool()> sending, mirrored;
     unsigned fences{};
 };
 
