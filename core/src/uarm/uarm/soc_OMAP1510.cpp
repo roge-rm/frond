@@ -595,6 +595,7 @@ struct Omap1510::Impl {
         if (board.helen) {
             cpuArm920EnableWait(core);
             cpuDropCodeWithTlb(core);
+            cpuSetEpocKernel(core);
         }
     }
 

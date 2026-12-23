@@ -487,6 +487,8 @@ void cpuArm920EnableWait(ArmCpu*);
 // Fetched code goes with each whole instruction TLB flush. The fetch cache here holds far more than a real
 // one, so a program that reuses an unloaded one's addresses would find its old code.
 void cpuDropCodeWithTlb(ArmCpu*);
+// The guest runs EPOC, not Palm OS: LDR R12, [R9] and LDR PC, [R12] are plain loads to the JIT.
+void cpuSetEpocKernel(ArmCpu*);
 bool cpuArm920BeginWait(ArmCpu*);
 bool cpuArm920Waiting(const ArmCpu*);
 void cpuArm920EndWait(ArmCpu*);

@@ -640,9 +640,10 @@ void NoteAccessPc(bool thumb, uint32_t word, bool marked, bool startsBlock, A32:
 
 // PreCodeReadHook's work: the instruction at pc goes to the JIT if plain(pc, word) says
 // so (word gets the aligned word holding it); a p15 c3 access ends its block after it.
+// quiet925: Env::quiet925, under which jitCp15QuietWord925's words don't end their block.
 // sharedHigh: Env::sharedHigh, under which a block from 32 MB up is the same under every tag.
 template <typename Plain>
-bool CodeReadHook(bool thumb, bool arm920, bool sharedHigh, A32::VAddr pc, A32::IREmitter &ir, Plain plain) {
+bool CodeReadHook(bool thumb, bool arm920, bool sharedHigh, bool quiet925, A32::VAddr pc, A32::IREmitter &ir, Plain plain) {
     if (pc == A32::LocationDescriptor{ir.block.Location()}.PC()) {
         cp15Pc = ~0u;
     } else if (cp15Pc != ~0u && pc == cp15Pc + 4) {
@@ -658,7 +659,7 @@ bool CodeReadHook(bool thumb, bool arm920, bool sharedHigh, A32::VAddr pc, A32::
     }
     uint32_t w;
     if (plain(pc, w)) {
-        if (!thumb && Cp15Slot(w, arm920)) {
+        if (!thumb && Cp15Slot(w, arm920) && !(quiet925 && jitCp15QuietWord925(w))) {
             cp15Pc = pc;
             cp15Rd = (w >> 12) & 15;
             cp15Word = w;
@@ -713,10 +714,11 @@ struct TickModel {
     uint8_t core = 0;
     unsigned shift = 0;
     uint32_t fetchClocks = 0, issueScale = 1;
+    uint32_t pairTicks = 1;  // a Thumb BL pair with no cost model and no shift: 2 on the ARM925T, as its board counts
 
     uint64_t Ticks(bool thumb, uint32_t instruction) const {
         const uint64_t n = thumb && instruction > 0xffff ? 2 : 1;
-        if (!shift) return on ? cost::jitInstructionCost(thumb, instruction, cost::Core(core)) : 1;
+        if (!shift) return on ? cost::jitInstructionCost(thumb, instruction, cost::Core(core)) : n == 2 ? pairTicks : 1;
         const uint64_t c = on ? cost::jitInstructionCost(thumb, instruction, cost::Core(core)) : n;
         return ((c * issueScale + fetchClocks) << shift) | n;
     }
@@ -730,6 +732,7 @@ TickModel jitPrvTickModel(ArmCpu *cpu) {
     m.core = core;
     const ArmCpuModel model = cpuGetModel(cpu);
     m.shift = (jitPrvFastBlocksModel(model) || (m.on && model == ArmCpuModel::arm1136jfs)) ? 32 : 0;
+    if (model == ArmCpuModel::arm925t) m.pairTicks = 2;
     if (model == ArmCpuModel::sa1100) {
         m.fetchClocks = cpuSa1100FetchClocks(cpu);
         // Late charges scale each run's ticks instead (cpuArm920RunJit).
@@ -823,6 +826,7 @@ struct Snapshot final : public A32::CodeSnapshot {
     size_t next = 0;
     bool arm920 = false;
     bool sharedHigh = false;  // Env::sharedHigh
+    bool quiet925 = false;    // Env::quiet925
     unsigned codeBoundaryShift = 0;
     bool startBlocks = false;  // cpuJitAccessPcsStartBlocks when fetched: a marked pc only ever starts the block
     uint32_t ttb = 0, firstPc = 0;
@@ -868,7 +872,7 @@ struct Snapshot final : public A32::CodeSnapshot {
         const bool isMarked = pc == splitAt || std::find(marked.begin(), marked.end(), pc) != marked.end();
         if (!AccessPcSplit(startBlocks, isMarked && startBlocks, pc, ir)) return false;
         uint32_t word = 0;
-        const bool ok = CodeReadHook(thumb, arm920, sharedHigh, pc, ir, [&](uint32_t at, uint32_t &w) {
+        const bool ok = CodeReadHook(thumb, arm920, sharedHigh, quiet925, pc, ir, [&](uint32_t at, uint32_t &w) {
             while (next < plain.size() && plain[next].first != at) next++;
             if (next == plain.size()) {
                 overflow = true;
@@ -1032,6 +1036,9 @@ struct Env final : public A32::UserCallbacks {
     // Shared high code (A32::UserConfig::frond_shared_from): blocks from 32 MB up are kept under kAbsentTag for
     // every PID, and lowTag (the fork's Jit::FrondLowTagSlot) holds tag's FPSCR bits for the blocks below.
     bool sharedHigh = false;
+    // ARM925T: its access callbacks map on-chip RAM pages (cpuJitSramPage), and quiet925 is set for privileged code,
+    // where jitCp15QuietWord925's words do nothing.
+    bool arm925 = false, quiet925 = false;
     uint32_t *lowTag = nullptr;
     // A32::UserConfig::frond_access_pc: the pc of the instruction whose access is in the callback (AbortInRun).
     const uint32_t *accessPc = nullptr;
@@ -4023,6 +4030,20 @@ struct Env final : public A32::UserCallbacks {
         }
     }
 
+    // ARM925T: an access that went to on-chip RAM gives its page an entry, as Read and Write do for primary RAM.
+    void MapSram(uint32_t va, bool write) {
+        const uint32_t page = va >> 12;
+        uint8_t *const entry = (*pages)[page];
+        if (entry && !(write && (uintptr_t(entry) & 1))) return;
+        uint8_t *const host = cpuJitSramPage(cpu, va, write);
+        if (!host || (uintptr_t(host) & 1)) return;
+        write ? stats.writeMaps++ : stats.pageFills++;
+        SetPage(page, write ? host : ReadOnly(host));
+        if (write) writable[host].push_back(page);
+        if (entry) NoteWritable(page, host);
+        else NoteFilled(page, host, write);
+    }
+
     template <typename T, bool fromCode = false>
     T Read(A32::VAddr va) {
         T v{};
@@ -4050,6 +4071,7 @@ struct Env final : public A32::UserCallbacks {
                 }
                 if (io == 2) GenChanged(cpuJitPageGen(cpu));
                 AfterIo();
+                if (arm925) MapSram(va, false);
                 return v;
             }
         }
@@ -4144,6 +4166,7 @@ struct Env final : public A32::UserCallbacks {
                 }
                 if (io == 2) GenChanged(cpuJitPageGen(cpu));
                 AfterIo();
+                if (arm925) MapSram(va, true);
                 return;
             }
         }
@@ -4318,7 +4341,7 @@ struct Env final : public A32::UserCallbacks {
         const bool startsBlock = marked && startBlocks;
         if (!AccessPcSplit(startBlocks, startsBlock, pc, ir)) return false;
         uint32_t word = 0;
-        const bool ok = CodeReadHook(thumb, arm920, sharedHigh, pc, ir, [&](uint32_t at, uint32_t &w) {
+        const bool ok = CodeReadHook(thumb, arm920, sharedHigh, quiet925, pc, ir, [&](uint32_t at, uint32_t &w) {
             const bool plain = cpuJitFetch(cpu, at & ~3u, &w) && cpuJitPlain(cpu, at, w, thumb) &&
                                TrackableCode(CodePageOf(at) << 12);
             if (plain && pc == A32::LocationDescriptor{ir.block.Location()}.PC()) blocks++;
@@ -4408,6 +4431,7 @@ struct Env final : public A32::UserCallbacks {
         auto s = std::make_unique<Snapshot>();
         s->arm920 = arm920;
         s->sharedHigh = sharedHigh;
+        s->quiet925 = quiet925;
         s->codeBoundaryShift = codeBoundaryShift;
         s->startBlocks = arm920 && cpuJitAccessPcsStartBlocks(cpu);
         s->pid = fcse ? cpuGetPid(cpu) : 0;
@@ -4460,7 +4484,8 @@ struct Env final : public A32::UserCallbacks {
                 if (size == 4) word(at + 2);
             }
             if (!whole && EndsBlock(w, at, thumb)) break;
-            if (!thumb && Cp15Slot(w, arm920)) break;  // p15 slot instructions end their block
+            // p15 slot instructions end their block.
+            if (!thumb && Cp15Slot(w, arm920) && !(quiet925 && jitCp15QuietWord925(w))) break;
             at += size;
         }
         s->runnable = s->plain.front().second;
@@ -6155,6 +6180,7 @@ struct PsrCoprocessor final : public A32::Coprocessor {
 // invalidation have their own callbacks, as do the privileged PXA270 D-cache line operations.
 struct Cp15Coprocessor final : public A32::Coprocessor {
     Env *env;
+    std::uint32_t ignored = 0;  // the ARM925T's quiet words' operand
     explicit Cp15Coprocessor(Env *e) : env(e) {}
 
     std::optional<Callback> CompileInternalOperation(bool, unsigned, A32::CoprocReg, A32::CoprocReg,
@@ -6163,6 +6189,9 @@ struct Cp15Coprocessor final : public A32::Coprocessor {
     }
     CallbackOrAccessOneWord CompileSendOneWord(bool two, unsigned opc1, A32::CoprocReg crn, A32::CoprocReg crm,
                                                unsigned opc2) override {
+        if (!two && !opc1 && env->quiet925 && crn == A32::CoprocReg::C7 &&
+            jitCp15QuietWord925(0x0e070f10 | uint32_t(crm) | opc2 << 5))
+            return &ignored;
         if (two || cp15Pc == ~0u) return std::monostate{};
         if (cpuGetModel(env->cpu) == ArmCpuModel::pxa310 &&
             (jitCp15SlotWord310(cp15Word) ||
@@ -6580,6 +6609,8 @@ static Level *jitPrvMakeLevel(FrondJit *j, bool privileged) {
         conf.frond_write_words = l->writeWords->data();
     }
     const bool arm925 = model == ArmCpuModel::arm925t;
+    e.arm925 = arm925;
+    e.quiet925 = arm925 && privileged;
     conf.arch_version = strongArm ? A32::ArchVersion::v4
                                  : e.arm1136 ? A32::ArchVersion::v6K
                                  : e.arm920 || arm925 ? A32::ArchVersion::v4T : A32::ArchVersion::v5TE;

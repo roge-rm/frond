@@ -120,6 +120,17 @@ int cpuJitIoWrite(ArmCpu *cpu, uint32_t va, unsigned size, const void *buf, bool
     return cpuPrvJitIo<true>(cpu, va, size, const_cast<void *>(buf), ok, gen);
 }
 
+uint8_t *cpuJitSramPage(ArmCpu *cpu, uint32_t va, bool write) {
+    if (cpu->nativeCallDepth) return nullptr;
+    const struct HostTlb &t = cpu->mem->hostTlb;
+    const struct HostTlbIoEntry &e = (write ? t.ioWrite : t.ioRead)[hostTlbIoIndex(va)];
+    if (e.aF != static_cast<ArmMemAccessF>(ramAccessF) || e.key != hostTlbKey(t.gen, va, cpu->privileged)) return nullptr;
+    const uint32_t page = (va + e.delta) & ~0xfffu;
+    if (page < e.pa || uint64_t(page) + 0x1000 > e.ub) return nullptr;
+    auto *ram = static_cast<struct ArmRam *>(e.uD);
+    return write ? ramDirectWritePage(ram, page) : static_cast<uint8_t *>(ramResolveAddress(ram, page, 0x1000));
+}
+
 bool cpuJitRead(ArmCpu *cpu, uint32_t va, unsigned size, void *buf, uint_fast8_t *fsr) {
     if (va & (size - 1)) {
         *fsr = 0;
@@ -2060,6 +2071,10 @@ bool cpuJitPlain(ArmCpu *cpu, uint32_t pc, uint32_t word, bool thumb) {
             // ARM710T and StrongARM late charges: an unconditional SWI runs in blocks, through cpuJitSwi.
             const bool swi710 = (cpu->model == ArmCpuModel::arm710t || cpu->saLate) &&
                                 (word & 0x0f000000) == 0x0f000000 && (word >> 28) == 14;
+            // ARM925T: an unconditional SWI, and the p15 slot's words (jitCp15SlotWord) but the I-cache line
+            // invalidate. The checks below still see them.
+            const bool slot925 = arm925 && ((word & 0xff000000) == 0xef000000 ||
+                                            (jitCp15SlotWord(word) && (word & 0x0fff0fff) != 0x0e070f35));
             // PLD, which never executes on the ARM920T (execFn_noop), is a no-op in the JIT too.
             if (((word >> 28) == 15 && (arm925 || (word & 0x0D70F000UL) != 0x0550F000UL)) ||
                 (word & 0x0ffffff0) == 0x012fff30 ||
@@ -2070,7 +2085,7 @@ bool cpuJitPlain(ArmCpu *cpu, uint32_t pc, uint32_t word, bool thumb) {
                 (word & 0x0ff000f0) == 0x01200070 ||
                 (word & 0x0fb00ff0) == 0x01000090 || // Swap shares the backing-range preflight.
 
-                ((word & 0x0c000000) == 0x0c000000 && !dacr && !swi710)) return false;
+                ((word & 0x0c000000) == 0x0c000000 && !dacr && !swi710 && !slot925)) return false;
         } else {
             const uint16_t h = (pc & 2) ? word >> 16 : word;
             if ((h & 0xff80) == 0x4780 || (h & 0xf800) == 0xe800 ||
@@ -2080,8 +2095,8 @@ bool cpuJitPlain(ArmCpu *cpu, uint32_t pc, uint32_t word, bool thumb) {
             if ((h & 0xffc0) == 0x4500) return false;
             // The second half is interpreted separately at a line boundary (Fast blocks: at a page boundary).
             if (h >= 0xf000 && h < 0xf800) {
-                // The OMAP scheduler can stop between the two Thumb BL halfwords.
-                if (arm925 || (cpu->jit && jitMaxUnchecked(cpu->jit) == 1)) return false;
+                // A single-stepped run stops between the two Thumb BL halfwords.
+                if (cpu->jit && jitMaxUnchecked(cpu->jit) == 1) return false;
                 uint32_t next;
                 if ((pc & (cpu->jitBlocks ? 0xfff : 31)) == (cpu->jitBlocks ? 0xffe : 30) ||
                     !cpuJitFetch(cpu, (pc + 2) & ~3u, &next)) return false;
@@ -2142,9 +2157,9 @@ bool cpuJitPlain(ArmCpu *cpu, uint32_t pc, uint32_t word, bool thumb) {
         if (xscaleLdm) return true;
         if (pxa310 && (word & 0x0f000010) == 0x0e000000 && ((word >> 8) & 14) == 0)
             return pxa3xxWmmxJitValid(word);
-        // The ARM710T and the StrongARM Psions run EPOC, which has no Palm OS syscall dispatch: those loads are
-        // plain there.
-        if ((cpu->model == ArmCpuModel::arm710t || cpu->saLate) &&
+        // The ARM710T, the StrongARM Psions and the ARM925T Nokias run EPOC, which has no Palm OS syscall dispatch:
+        // those loads are plain there.
+        if ((cpu->model == ArmCpuModel::arm710t || cpu->saLate || cpu->epocKernel) &&
             (cpuPrvJitLdrWord(word, 9, 12) || cpuPrvJitLdrWord(word, 12, 15)))
             return cpuPrvJitPlainArm(word, false, false);
         const int syscall = cpuPrvJitSyscallPlain(cpu, pc, word);
