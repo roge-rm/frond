@@ -1748,6 +1748,8 @@ static FORCE_INLINE bool cpuPrvPollFirst(const ArmCpu *cpu, uint32_t word, bool 
     if (thumb) return false;
     if (cpu->delayProfile == CpuDelayProfile::e2) return word == kPollLoopE2NandReady[0] || word == kPollLoopE2NandBusy[0];
     if (cpu->delayProfile == CpuDelayProfile::zaurus) return word == kPollLoopZaurusI2sTx[0];
+    if (cpu->delayProfile == CpuDelayProfile::treo650)
+        return word == kPollLoopTreo700pNandReady[0] || word == kPollLoopTreo700pNandBusy[0];
     return cpu->delayProfile == CpuDelayProfile::tx && word == kPollLoopTxNandReady[0];
 }
 
