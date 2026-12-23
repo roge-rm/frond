@@ -11,7 +11,7 @@
 
 namespace rx5915Image {
 
-// What IsCandidate reads from the start of a file: enough for the MBR, MSFLSH50 and the file store's boot sector.
+// What IsCandidate reads from the start of a file: enough for the MBR, MSFLSH50 and the root store's boot sector.
 inline constexpr size_t headBytes = 11 * 512;
 // Larger files aren't read.
 inline constexpr size_t maxInputBytes = size_t{256} << 20;
@@ -19,7 +19,7 @@ inline constexpr size_t maxInputBytes = size_t{256} << 20;
 enum class Status {
     unrelated,
     accepted,
-    userStore,    // DSK3, the iPAQ File Store
+    userStore,    // DSK3, the root store with the user's own files
     rx1950Image,  // an HP iPAQ rx1950 .nbf or NAND store
     otherDisk,    // a Windows Mobile disk of another device
     damaged

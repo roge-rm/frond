@@ -35,7 +35,7 @@ bool hasMsflsh(const uint8_t* data, size_t size) {
     return size >= 2 * sectorBytes && bootSignature(data) && std::memcmp(data + sectorBytes, "MSFLSH50", 8) == 0;
 }
 
-// DSK3: one FAT partition at sector 10, formatted by M-Systems' driver.
+// DSK3, the root store: one FAT partition at sector 10, formatted by M-Systems' driver.
 bool isUserStore(const uint8_t* data, size_t size) {
     if (size < 11 * sectorBytes || !bootSignature(data) || data[0x1be + 4] != 0x04 ||
         le32(data + 0x1be + 8) != 10)
@@ -241,7 +241,7 @@ std::string Message(Status status, const Info& info) {
             return "This is an " + rom + ". The HP iPAQ rx5915 isn't supported yet.";
         }
         case Status::userStore:
-            return "This is the HP iPAQ rx5915's file store (DSK3), not its ROM. Choose the DSK1 dump.";
+            return "This is the HP iPAQ rx5915's root store (DSK3), not its ROM. Choose the DSK1 dump.";
         case Status::rx1950Image:
             return "This is an HP iPAQ rx1950 NAND image, not an HP iPAQ rx5915 DSK1 dump.";
         case Status::otherDisk:

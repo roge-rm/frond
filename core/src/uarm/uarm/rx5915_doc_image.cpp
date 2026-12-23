@@ -26,10 +26,11 @@ struct Disk {
 };
 // Two checkpoint units, which can stay erased, then the data units. Wear levelling moves data within them.
 constexpr unsigned checkpointUnits = 2;
+// The number at the end of a TRUEFFS_DOC registry key picks its disk here: 1 is mounted as root, 2 as the iPAQ File Store.
 constexpr std::array<Disk, 3> disks{{
     {6, 8, 111, diskSectors / Units::sectorsPerUnit},
-    {112, 114, 3925, 3560},
-    {3926, 3928, unitsPerFloor * MdocH1::floors - 1, 160},
+    {112, 114, 281, 160},
+    {282, 284, unitsPerFloor * MdocH1::floors - 1, 3560},
 }};
 
 // How many of a disk's units from first on are on a floor and hold data or checkpoints.
