@@ -348,6 +348,16 @@ bool RitaBoard::completeBluetoothCommand() {
         case 0xfc01: // The baseband supplies the board's fixed address.
             parameters[0] = 0x0c; // Command Disallowed
             break;
+        case 0x0c37: // Write Link Supervision Timeout. The link keeps the host's own timeout.
+            if (!bluetooth.Connected()) {
+                parameters[0] = 1;
+            } else if (bluetoothPacket[3] != 4) {
+                parameters[0] = 0x12;
+            } else {
+                parameters = {0, bluetoothPacket[4], bluetoothPacket[5]};
+                size = 3;
+            }
+            break;
         default:
             if (bluetooth.Connected()) return false;
             switch (opcode) {
