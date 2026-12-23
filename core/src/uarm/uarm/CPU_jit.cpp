@@ -509,6 +509,9 @@ static const uint8_t *cpuPrvTableWord(void *ctx, uint32_t pa) {
 
 uint32_t cpuJitTtb(ArmCpu *cpu) { return mmuGetTTP(cpu->memorySystem.mmu); }
 
+uint32_t cpuJitTlbOtherPages(ArmCpu *cpu, const MmuPageMapping *pages, uint32_t n, uint32_t *other) {
+    return mmuTlbOtherPages(cpu->memorySystem.mmu, pages, n, other);
+}
 bool cpuJitTlbLive(ArmCpu *cpu, uint32_t va) { return mmuTlbLive(cpu->memorySystem.mmu, va); }
 
 void cpuJitSetFillWatch(ArmCpu *cpu, const uint8_t *pages) { mmuSetFillWatch(cpu->memorySystem.mmu, pages); }
@@ -530,6 +533,12 @@ bool cpuJitCodePaMemo(ArmCpu *cpu, uint32_t va, uint32_t *pa, uint32_t *access, 
     if (!MMU_TRANSLATE_RESULT_OK(r)) return false;
     *pa = cpuPrvArm920FoldPa(cpu, MMU_TRANSLATE_RESULT_PA(r));
     return true;
+}
+
+void cpuJitWalkMemo(ArmCpu *cpu, uint32_t va, MmuCodeWalkMemo *memo) {
+    memo->result = mmuWalkPageMemo(cpu->memorySystem.mmu, va, &memo->access, memo, cpuPrvTableWord, cpu);
+    if (memo->n == 0xff) memo->n = 0;
+    for (uint8_t i = 0; i < memo->n; i++) memo->pa[i] = cpuPrvArm920FoldPa(cpu, memo->pa[i]);
 }
 
 uint32_t cpuJitMemoPage(ArmCpu *cpu, const MmuCodeWalkMemo *memo) {

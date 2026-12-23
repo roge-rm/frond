@@ -294,6 +294,9 @@ uint32_t cpuJitMemoPage(ArmCpu *cpu, const MmuCodeWalkMemo *memo);
 // The translation table base the MMU walks now (MMU_DISABLED_TTP with the MMU off).
 uint32_t cpuJitTtb(ArmCpu *cpu);
 // mmuTlbLive of the CPU's MMU.
+void cpuJitWalkMemo(ArmCpu *cpu, uint32_t va, MmuCodeWalkMemo *memo);  // va's walk into memo, whatever the TLB holds
+struct MmuPageMapping;
+uint32_t cpuJitTlbOtherPages(ArmCpu *cpu, const MmuPageMapping *pages, uint32_t n, uint32_t *other);  // mmuTlbOtherPages
 bool cpuJitTlbLive(ArmCpu *cpu, uint32_t va);
 // mmuSetFillWatch and mmuWatchedFills of the CPU's MMU.
 void cpuJitSetFillWatch(ArmCpu *cpu, const uint8_t *pages);
