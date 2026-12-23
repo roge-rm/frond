@@ -15,6 +15,8 @@
 #include "xscale_cost.h"
 
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdio>
 #include <cstdlib>
@@ -337,6 +339,17 @@ class SocPXA::TreoPace final : public RomPace {
 #define PCM_HZ_DISABLED (44100 / 3)
 
 namespace {
+// The backlight PWM sets the light, and screen values aren't linear in light. The 700p's ROM
+// starts at half duty, which is a white of about 186.
+uint8_t TreoPanelLevel(unsigned duty) {
+    static const auto levels = [] {
+        std::array<uint8_t, 256> table{};
+        for (unsigned i = 0; i < table.size(); ++i)
+            table[i] = uint8_t(std::lround(255 * std::pow(i / 255.0, 1 / 2.2)));
+        return table;
+    }();
+    return levels[duty];
+}
 
 class TreoCellularNetwork final : public frondNet::SlirpIp {
 public:
@@ -1519,7 +1532,7 @@ uint32_t SocPXA::DispatchTicks(uint32_t clientType, uint32_t batchedTicks) {
                     const auto pwm0 = pxaPwmRegisters(pwm[0]);
                     const auto duty = pwm0.duty & 0x3ff, period = (pwm0.period & 0x3ff) + 1;
                     const auto level = pwm0.duty & 0x400 ? 255u : std::min(255u, 255u * duty / period);
-                    pxaLcdSetBrightness(lcd, level);
+                    pxaLcdSetBrightness(lcd, type == deviceTypeTreo650 ? level : TreoPanelLevel(level));
                 } else if (h4350Board) {
                     // The transflective panel is still visible in ambient light with the backlight off.
                     pxaLcdSetBrightness(lcd, 64 + 191u * H4350BacklightLevel() / 255);

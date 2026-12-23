@@ -812,11 +812,11 @@ static void treoMatrixKey(PxaKpc* kpc, DeviceType5 type, uint32_t key, bool down
     // The 700p from board revision 4 and the 755p from revision 3.
     static constexpr Matrix treo700p = {
         // keyIdHard4 is the green Send key and keyIdPower the red End key.
-        {keyIdPower, treoKey(34), keyIdHard1, keyIdHard2, keyIdHard3, keyIdHome,
+        {keyIdPower, treoKey(35), keyIdHard1, keyIdHard2, keyIdHard3, keyIdHome,
          keyIdVoice, keyIdHard4},
         {keyIdLeft, keyIdRight, keyIdUp, keyIdDown, keyIdSelect, keyIdVolumeUp,
          keyIdVolumeDown, treoKey(8)},
-        {treoKey(30), treoKey(20), treoKey(31), treoKey(32), treoKey(35), treoKey(28),
+        {treoKey(20), treoKey(30), treoKey(31), treoKey(32), treoKey(33), treoKey(28),
          treoKey(29), treoKey(19)},
         {treoKey(18), treoKey(21), treoKey(22), treoKey(23), treoKey(24), treoKey(25),
          treoKey(26), treoKey(27)},
