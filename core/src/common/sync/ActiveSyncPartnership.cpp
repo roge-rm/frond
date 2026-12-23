@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <charconv>
-#include <optional>
 #include <stdexcept>
 #include <string_view>
 #include <vector>
@@ -139,6 +138,24 @@ std::string SourceConfig(const Identity& identity) {
                                                Parm("StoreType", "2") + Characteristic("Engines", engine));
 }
 
+// Turns on the providers of these kinds and turns off the others Frond serves.
+std::string ProviderConfig(const Identity& identity, const std::vector<PimKind>& kinds) {
+    struct Provider { const char* id; const char* name; PimKind kind; };
+    constexpr Provider served[] = {
+        {"{0DD8685C-E272-4FCB-9ECF-2EAD7EA2497B}", "Contacts", PimKind::contacts},
+        {"{4A5D9FE0-F139-4A63-A5A4-4F31CEEA02AD}", "Calendar", PimKind::calendar},
+        {"{783AE4F6-4C12-4423-8270-66361260D4F1}", "Tasks", PimKind::tasks},
+    };
+    std::string providers;
+    for (const auto& provider : served) {
+        const bool on = std::find(kinds.begin(), kinds.end(), provider.kind) != kinds.end();
+        providers += Characteristic(provider.id, Parm("Name", provider.name) + Parm("Enabled", on ? "1" : "0") +
+                                                     Parm("ReadOnly", "0"));
+    }
+    return SyncSource(Characteristic(identity.source, Characteristic("Engines",
+        Characteristic("{176F4FFD-F20C-4BD4-BDD7-01D0726C567B}", Characteristic("Providers", providers)))));
+}
+
 std::vector<uint16_t> Wide(const std::string& ascii) {
     std::vector<uint16_t> out(ascii.begin(), ascii.end());
     out.push_back(0);
@@ -157,20 +174,7 @@ void StartActiveSyncDesktopSync(FrondRapi* client, uint32_t profileId, const std
     }
     if (slot.empty()) throw std::runtime_error("Windows Mobile has no Frond partnership slot.");
 
-    struct Provider { const char* id; const char* name; PimKind kind; };
-    constexpr Provider served[] = {
-        {"{0DD8685C-E272-4FCB-9ECF-2EAD7EA2497B}", "Contacts", PimKind::contacts},
-        {"{4A5D9FE0-F139-4A63-A5A4-4F31CEEA02AD}", "Calendar", PimKind::calendar},
-        {"{783AE4F6-4C12-4423-8270-66361260D4F1}", "Tasks", PimKind::tasks},
-    };
-    std::string providers;
-    for (const auto& provider : served) {
-        const bool on = std::find(kinds.begin(), kinds.end(), provider.kind) != kinds.end();
-        providers += Characteristic(provider.id, Parm("Name", provider.name) + Parm("Enabled", on ? "1" : "0") +
-                                                     Parm("ReadOnly", "0"));
-    }
-    Provision(client, SyncSource(Characteristic(identity.source, Characteristic("Engines",
-        Characteristic("{176F4FFD-F20C-4BD4-BDD7-01D0726C567B}", Characteristic("Providers", providers))))));
+    Provision(client, ProviderConfig(identity, kinds));
     // The device sets the value but reports error 6 for this key.
     Provision(client, Characteristic("Registry", Characteristic(partners, Parm("PCur", slot, "integer"))));
     if (Value(ReadSlot(client, partners), "PCur") != slot)
@@ -179,10 +183,26 @@ void StartActiveSyncDesktopSync(FrondRapi* client, uint32_t profileId, const std
     uint32_t result = 0;
     if (!FrondRapiSyncResume(client, &result))
         throw std::runtime_error("Windows Mobile didn't resume desktop sync.");
-    const auto request = Wide("<sync xmlns=\"http://schemas.microsoft.com/as/2004/core\" type=\"Interactive\">"
-                              "<partner id=\"" + identity.source + "\"/></sync>");
-    if (!FrondRapiSyncStart(client, request.data(), &result) || int32_t(result) < 0)
+    if (!RepeatActiveSyncDesktopSync(client, profileId, deviceGuid))
         throw std::runtime_error("Windows Mobile didn't start Pocket Outlook sync.");
+}
+
+std::optional<bool> ActiveSyncDesktopSyncRunning(FrondRapi* client, uint32_t profileId, const std::string& deviceGuid,
+                                                 const std::vector<PimKind>& kinds) {
+    constexpr uint32_t accessDenied = 0x80070005;
+    const auto config = Wide("<wap-provisioningdoc>" + ProviderConfig(PartnershipIdentity(profileId, deviceGuid), kinds) +
+                             "</wap-provisioningdoc>");
+    std::vector<uint16_t> reply(32768);
+    if (FrondRapiProvision(client, config.data(), reply.data(), reply.size())) return false;
+    if (FrondRapiError(client) == accessDenied) return true;
+    return std::nullopt;
+}
+
+bool RepeatActiveSyncDesktopSync(FrondRapi* client, uint32_t profileId, const std::string& deviceGuid) {
+    const auto request = Wide("<sync xmlns=\"http://schemas.microsoft.com/as/2004/core\" type=\"Interactive\">"
+                              "<partner id=\"" + PartnershipIdentity(profileId, deviceGuid).source + "\"/></sync>");
+    uint32_t result = 0;
+    return FrondRapiSyncStart(client, request.data(), &result) && int32_t(result) >= 0;
 }
 
 namespace {

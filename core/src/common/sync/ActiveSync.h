@@ -30,6 +30,18 @@ class ActiveSyncSession {
     ActiveSyncSession(const ActiveSyncSession&) = delete;
     ActiveSyncSession& operator=(const ActiveSyncSession&) = delete;
 
+    // How long the Pocket Outlook sync waits. Shorter in tests.
+    struct Waits {
+        using Time = std::chrono::milliseconds;
+        Time ask{2000};           // between questions whether the device is still syncing
+        Time finish{3000};        // quiet after the last folder before the end
+        Time confirm{20000};      // for word of the last answer
+        Time stop{30000};         // quiet with folders left to sync
+        Time syncing{1200000};    // the same while it says it is syncing: 100 large items take WM5 5 minutes
+        Time silent{60000};       // quiet after an empty estimate, when the device never says that
+        Time begin{60000};        // for the first request, and for an earlier sync to end
+    };
+    void SetWaits(const Waits& times) { waits = times; }
     void SetRapiAccess(std::shared_ptr<RapiAccess> access) { rapiAccess = std::move(access); }
     void Start();
     void Stop();
@@ -57,6 +69,7 @@ class ActiveSyncSession {
     const bool listApplications;
     std::string applications, applicationError;
     std::shared_ptr<RapiAccess> rapiAccess;
+    Waits waits;
     std::thread worker;
     std::atomic<bool> running{false};
 };

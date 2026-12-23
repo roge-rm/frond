@@ -58,21 +58,34 @@ class AirSyncServer {
     void SetTrace(FILE* file) { trace = file; }
 
     // True once every folder has synced with nothing left to send, or got an empty estimate
-    // and no Sync in the quiet time after (10 s), or the guest posted SyncEnd.
+    // and no Sync in the quiet time after (10 s), or the guest posted SyncEnd. A request still
+    // on its way in holds it off.
     bool Finished() const;
+    // The guest ends its whole sync when a folder's key is no longer known, and starts that
+    // folder again in its next one. True, once for each folder, when it should be asked to.
+    bool StartAgain();
     void SetEmptyEstimateQuiet(std::chrono::milliseconds time) { emptyEstimateQuiet = time; }
-    // Time since the last request; the time since construction before the first one.
+    // Time since the guest last sent or took anything; the time since construction before the first one.
     std::chrono::steady_clock::duration Idle() const;
     unsigned Requests() const;
+    // Counts has everything done and sent. Unconfirmed is the part of it in answers the guest
+    // may not have: it posts the new key, goes on to another folder or closes the connection
+    // itself once it has one.
     AirSyncCounts Counts() const;
+    AirSyncCounts Unconfirmed() const;
     std::string LastError() const;
+    // Set when the guest asks for the same answer again and again without taking it.
+    std::string Failure() const;
 
    private:
     AirSyncResponse HandleLocked(const AirSyncRequest& request);
     Bytes FolderSync(const Bytes& body, int& status);
     Bytes Sync(const AirSyncRequest& frame, int& status);
     Bytes Estimate(const Bytes& body, int& status);
+    void Count(const AirSyncCounts& more);
+    void Refused(PimKind kind);
     void Trace(const std::string& text);
+    void Active();
     // The folder's PIM action, read once per connection.
     PimAction Action(PimKind kind);
 
@@ -82,13 +95,19 @@ class AirSyncServer {
     mutable std::mutex mutex;
     std::chrono::steady_clock::time_point last;
     unsigned requests{0};
+    unsigned receiving{0};  // requests partly here
     bool syncEnd{false}, stopping{false};
     std::map<PimKind, bool> settled, overwriteQueued;
     std::set<PimKind> estimatedEmpty;
     std::chrono::milliseconds emptyEstimateQuiet{10000};
     std::map<PimKind, PimAction> actions;
     AirSyncCounts counts;
-    std::string lastError, timeZone;
+    std::map<PimKind, AirSyncCounts> sent;  // in each folder's last answer
+    std::set<PimKind> lastSyncKinds;
+    std::set<PimKind> stale, restarted;     // folders with an unknown key, and those asked to start again
+    std::set<PimKind> taken;                // folders whose last answer the guest has
+    std::string lastError, failure, timeZone;
+    std::map<PimKind, int> refusals;  // of each folder's answer in a row
     // The last Sync request and its answer, to repeat when the guest retries a lost answer.
     std::string lastSyncTarget;
     Bytes lastSyncRequest, lastSyncResponse;
@@ -97,6 +116,8 @@ class AirSyncServer {
 
 // The folder ServerId Frond gives a kind, and its item ServerIds as "<folder>:<record id>".
 std::string AirSyncFolderId(PimKind kind);
+// Call before the device gets a new partnership, which can follow a reset that wiped it.
+bool AirSyncNewPartnership(SyncProfile& profile, const std::string& deviceKey, std::string& error);
 std::string AirSyncBase64(const Bytes& data);
 
 }  // namespace frondSync
