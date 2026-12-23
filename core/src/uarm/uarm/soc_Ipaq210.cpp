@@ -207,7 +207,7 @@ uint64_t SocIpaq210::Run(uint64_t maxCycles, uint64_t cyclesPerSecond) {
                                                             : uint64_t(remainingUnits / unitsPerCycle);
         const bool asleep = PowerSleeping();
         batchPhase = phasePerCycle;
-        const uint32_t stepsDue = batching && !asleep ? board->PeripheralStepsToDue() : 0;
+        const uint32_t stepsDue = asleep ? 0 : board->PeripheralStepsToDue();
         if (!stepsDue) stepPhase = 0;
         const uint32_t due = stepsDue * clocksPerStep - stepPhase;
         const bool spinning = !asleep && cpuSpinSkipping(cpu);
