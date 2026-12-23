@@ -76,6 +76,20 @@ void Imx1Cgm::wakeMcuPll() {
     mcuWakeDenominator = 1;
 }
 
+void Imx1Cgm::externalReset() {
+    const bool relocked = mcuTimingUnknown || !mcuEnabled();
+    cscr = (cscr | 3) & ~0x00600000u;
+    if (systemRestartUnits) activeSpctl0 = spctl0;
+    systemRestartUnits = 0;
+    systemWriteDelay = 0;
+    systemWritePhase = 0;
+    mcuRestartCycles = mcuWakeRemaining = mcuReferenceRemaining = mcuWriteDelay = 0;
+    mcuWakePhase = mcuReferencePhase = mcuWritePhase = 0;
+    mcuWakeDenominator = mcuReferenceDenominator = mcuWriteDenominator = 1;
+    // A programmed MCU PLL has locked again at its MPCTL0 rate, also when the CPU never ran from it.
+    if (relocked) mcuTimingUnknown = mcuRestartComplete = mcuOutputQualified = true;
+}
+
 void Imx1Cgm::advanceMcuReference(uint64_t numerator, uint64_t denominator) {
     if (!numerator) return;
     assert(mcuReferenceSupported(denominator));
