@@ -290,6 +290,32 @@ uint8_t *memRamHost(struct ArmMem *mem, uint32_t pa) {
     return nullptr;
 }
 
+static struct ArmRam *memRamAt(struct ArmMem *mem, uint32_t pa) {
+    const ArmMemAccessF ramF = ramAccessF;
+    for (const struct ArmMemRegion &r : mem->regions)
+        if (r.pa <= pa && pa < r.ub) return r.aF == ramF ? (struct ArmRam *)r.uD : nullptr;
+    return nullptr;
+}
+
+uint8_t *memRamRegion(struct ArmMem *mem, uint32_t pa, uint32_t *start, uint32_t *size) {
+    const struct ArmRam *ram = memRamAt(mem, pa);
+    if (!ram) return nullptr;
+    *start = ram->adr;
+    *size = ram->sz;
+    return ram->buf.buffer;
+}
+
+void memRamWritten(struct ArmMem *mem, uint32_t pa, uint32_t size) {
+    while (size) {
+        struct ArmRam *ram = memRamAt(mem, pa);
+        if (!ram) return;
+        const uint32_t part = std::min(size, ram->sz - (pa - ram->adr));
+        ramMarkDirty(ram, pa, part);
+        pa += part;
+        size -= part;
+    }
+}
+
 template bool memInstructionFetch<1>(struct ArmMem *mem, uint32_t addr, void *buf);
 template bool memInstructionFetch<2>(struct ArmMem *mem, uint32_t addr, void *buf);
 template bool memInstructionFetch<4>(struct ArmMem *mem, uint32_t addr, void *buf);

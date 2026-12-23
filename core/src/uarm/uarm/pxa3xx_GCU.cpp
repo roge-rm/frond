@@ -3,6 +3,7 @@
 #include "cputil.h"
 #include "mem.h"
 #include "pxa3xx_Registers.h"
+#include "pxa3xx_gcu_2d.h"
 #include "pxa_IC.h"
 #include "savestate/savestateAll.h"
 
@@ -12,19 +13,24 @@
 
 namespace {
 // GCCR
-constexpr uint32_t destMode = 3, currentDest = 0xc, stop = 1u << 4, abortAll = 1u << 6, syncClear = 1u << 9;
+constexpr uint32_t destMode = 3, currentDest = 0xc, stop = 1u << 4, abortAll = 1u << 6, syncClear = 1u << 9,
+                   errorEnable = 1u << 10;
 constexpr uint32_t controlBits = 0x75f;
 // GCISCR and GCIECR
 constexpr uint32_t endOfBuffer = 1, instruction = 2, flip = 4, badOpcode = 8, badType = 0x10, executedAll = 0x20,
                    badFormat = 0x40, stopped = 0x80, interrupts = 0xff;
-constexpr uint32_t masterAbort = 0xffffc;
+constexpr uint32_t masterAbort = 0xffffc, errorSkipped = 0xffffb, errorHeld = 0xffffa;
 constexpr uint32_t rgba16 = 0xb;
-constexpr uint32_t sramBase = 0x5c000000, sramSize = 0x40000;
 // The LCD's branch, end of frame and real end of frame events in GC_WAIT.
 constexpr uint32_t lcdEvents = 0x7fffe;
 constexpr unsigned cpuEvent = 0, cameraEvent = 19, clearEvents = 31;
 // ASSUMPTION: the manual has no timings, so an instruction takes two steps (four core clocks) a word.
 constexpr uint32_t stepsPerWord = 2;
+// The error counter's 65536 clocks of system bus 2 at 208 MHz, in steps of two core clocks at 624 MHz.
+constexpr uint32_t errorSteps = 65536 * 3 / 2;
+
+// Version 1 had no stalled flag.
+constexpr uint32_t chunkVersion = 2;
 
 enum Opcode { batchStart, batchEnd, bufferInfo, loadRegister = 4, nop, bufferFlip, storeRegister, interrupt, waitEvent };
 
@@ -60,7 +66,7 @@ void Pxa3xxGcu::Reset() {
     alphaSet = transparencySet = 0x10000;
     ring = {};
     batch = {};
-    inBatch = busy = waiting = false;
+    inBatch = busy = waiting = stalled = false;
     buffers.fill({});
     scratch.fill(0);
     badAddress.fill(0);
@@ -107,7 +113,7 @@ void Pxa3xxGcu::PowerChanged() {
     if (system.DeepSleeping()) {
         // The graphics controller has no power in D3 and S3.
         Reset();
-    } else if (system.Sleeping() && busy && !waiting && system.ClockEnabled(clockLine)) {
+    } else if (system.Sleeping() && busy && !waiting && !stalled && system.ClockEnabled(clockLine)) {
         // D1 and D2 let the instruction under way finish.
         Execute();
     }
@@ -145,17 +151,18 @@ void Pxa3xxGcu::Settle() {
     pxaIcInt(ic, irq, status & enable);
 }
 
-bool Pxa3xxGcu::Word(uint32_t address, bool write, uint32_t& value, Access kind) {
-    const bool reachable = memIsMemory(memory, address, 4) || (address >= sramBase && address - sramBase < sramSize);
-    if (reachable && memAccess(memory, address, 4, write, &value)) {
-        memoryWrites += write;
-        return true;
-    }
-    // Nothing answers: a master abort.
+// Nothing answers at address.
+void Pxa3xxGcu::MasterAbort(uint32_t address) {
     nopId = masterAbort;
     badAddress[2] = address;
+}
+
+// A word of a list.
+bool Pxa3xxGcu::Word(uint32_t address, uint32_t& value, Access kind) {
+    if (pxa3xxGcu2d::Access(memory, address, 4, false, &value)) return true;
+    MasterAbort(address);
     if (kind == Access::ring) ring.length = 0;
-    else if (kind == Access::batch) inBatch = false;
+    else inBatch = false;
     return false;
 }
 
@@ -163,7 +170,7 @@ void Pxa3xxGcu::Fetch() {
     do {
         if (!inBatch && ring.head == ring.tail) return;  // the rest of it isn't in the ring yet
         uint32_t& at = inBatch ? batch.next : ring.head;
-        if (!Word(at, false, packet[have], inBatch ? Access::batch : Access::ring)) {
+        if (!Word(at, packet[have], inBatch ? Access::batch : Access::ring)) {
             have = 0;
             return;
         }
@@ -178,7 +185,7 @@ void Pxa3xxGcu::Fetch() {
 void Pxa3xxGcu::Finish() {
     if (inBatch) batch.executing = batch.next;
     else ring.executing = ring.head;
-    busy = waiting = false;
+    busy = waiting = stalled = false;
     have = delay = 0;
 }
 
@@ -191,6 +198,13 @@ void Pxa3xxGcu::Unsupported(uint32_t word, const char* why) {
 }
 
 void Pxa3xxGcu::Execute() {
+    if (stalled) {
+        // The error counter ran out. It counts again until software lets it skip the instruction.
+        nopId = control & errorEnable ? errorSkipped : errorHeld;
+        if (control & errorEnable) Finish();
+        else delay = errorSteps;
+        return;
+    }
     const uint32_t word = packet[0], count = have - 1;
     const unsigned type = word >> 29, opcode = word >> 24 & 0x1f;
     if (type != 0 && type != 2) {
@@ -216,8 +230,7 @@ void Pxa3xxGcu::Execute() {
         // Only fills and lines carry a format of their own, with an immediate colour.
         const bool immediate = (opcode == 0 || opcode == 2 || opcode == 3) && (word & 0x10);
         if (immediate && (word >> 8 & 0xf) > rgba16) status |= badFormat;
-        Unsupported(word, "isn't drawn yet");
-        Finish();
+        if (Draw()) Finish();
         return;
     }
     switch (opcode) {
@@ -277,31 +290,63 @@ void Pxa3xxGcu::Wait(unsigned event) {
     }
 }
 
-// Scratch registers to and from memory. Only the unconverted format, for now.
+// Draws the instruction. False if it ran out of source pixels and hangs.
+bool Pxa3xxGcu::Draw() {
+    using namespace pxa3xxGcu2d;
+    const auto surface = [this](unsigned index) {
+        const Buffer& buffer = buffers[index];
+        return Surface{buffer.base, buffer.step, buffer.stride, buffer.format};
+    };
+    const unsigned destination = std::min((control & currentDest) >> 2, 2u);
+    const auto outcome = pxa3xxGcu2d::Draw(memory, surface(destination), {surface(3), surface(4)},
+                                          {alphaSet, transparencySet}, packet.data(), have, scratch.data());
+    memoryWrites += outcome.wrote;
+    switch (outcome.result) {
+        case Result::drawn: break;
+        case Result::badAddress: MasterAbort(outcome.address); break;
+        case Result::sourceShort:
+            stalled = true;
+            delay = errorSteps;
+            return false;
+        case Result::malformed: Unsupported(packet[0], "has a wrong length or a reserved field"); break;
+        case Result::unknown: Unsupported(packet[0], "isn't drawn, the manual doesn't give its layout"); break;
+    }
+    return true;
+}
+
+// Scratch registers to and from memory, or from the list.
 void Pxa3xxGcu::Memory(unsigned opcode) {
     const uint32_t word = packet[0];
     uint32_t format = word >> 8 & 0xf;
     CheckFormat(format);
-    if ((word >> 23 & 1) || format != rgba16) {
-        Unsupported(word, word >> 23 & 1 ? "names a reserved register" : "needs a pixel conversion that isn't done yet");
+    if (word >> 23 & 1) {
+        Unsupported(word, "names a reserved register");
         return;
     }
-    uint32_t* const pixel = &scratch[2 * (word >> 20 & 7)];
-    const uint32_t address = packet[1] & ~7u;
+    const pxa3xxGcu2d::Defaults defaults{alphaSet, transparencySet};
+    uint32_t* const pair = &scratch[2 * (word >> 20 & 7)];
+    const unsigned bytes = pxa3xxGcu2d::PackedBytes(format);
+    const uint32_t address = bytes == 8 ? packet[1] & ~7u : packet[1];
+    uint64_t raw = 0;
     if (opcode == storeRegister) {
-        if (Word(address, true, pixel[0])) Word(address + 4, true, pixel[1]);
+        raw = pxa3xxGcu2d::Reduce(format, pair[0] | uint64_t(pair[1]) << 32, defaults);
+        if (pxa3xxGcu2d::Access(memory, address, bytes, true, &raw)) ++memoryWrites;
+        else MasterAbort(address);
         return;
     }
-    uint32_t value[2]{packet[1], packet[2]};
     if (word & 0x10) {
-        if (have < 3) {
+        if (bytes == 8 && have < 3) {
             Unsupported(word, "has the wrong length");
             return;
         }
-    } else if (!Word(address, false, value[0]) || !Word(address + 4, false, value[1])) {
+        raw = packet[1] | (bytes == 8 ? uint64_t(packet[2]) << 32 : 0);
+    } else if (!pxa3xxGcu2d::Access(memory, address, bytes, false, &raw)) {
+        MasterAbort(address);
         return;
     }
-    std::copy(value, value + 2, pixel);
+    const uint64_t pixel = pxa3xxGcu2d::Expand(format, raw, defaults);
+    pair[0] = uint32_t(pixel);
+    pair[1] = uint32_t(pixel >> 32);
 }
 
 void Pxa3xxGcu::CheckFormat(uint32_t& format) {
@@ -346,7 +391,7 @@ void Pxa3xxGcu::WriteControl(uint32_t value) {
     if (control & syncClear) latches = 0;
     if (control & abortAll) {
         ring = {};
-        inBatch = busy = waiting = false;
+        inBatch = busy = waiting = stalled = false;
         have = delay = 0;
     }
 }
@@ -423,7 +468,7 @@ bool Pxa3xxGcu::Register(uint32_t offset, bool write, uint32_t& value) {
 }
 
 template <typename T>
-void Pxa3xxGcu::DoSaveLoad(T& state) {
+void Pxa3xxGcu::DoSaveLoad(T& state, uint32_t version) {
     state.Do32(control).Do32(status).Do32(interruptId).Do32(enable).Do32(nopId).Do32(alphaSet).Do32(transparencySet)
         .Do32(ring.base).Do32(ring.length).Do32(ring.head).Do32(ring.tail).Do32(ring.executing)
         .Do32(batch.base).Do32(batch.next).Do32(batch.executing).DoBool(inBatch);
@@ -432,24 +477,27 @@ void Pxa3xxGcu::DoSaveLoad(T& state) {
     for (auto& value : badAddress) state.Do32(value);
     for (auto& value : packet) state.Do32(value);
     state.Do32(have).DoBool(busy).DoBool(waiting).Do32(delay).Do32(latches);
+    if (version >= 2) state.DoBool(stalled);
 }
 
 template <typename T>
 void Pxa3xxGcu::Save(T& state) {
-    SaveChunkHelper helper(*state.GetChunk(ChunkType::pxa3xxGcu, 1));
-    DoSaveLoad(helper);
+    SaveChunkHelper helper(*state.GetChunk(ChunkType::pxa3xxGcu, chunkVersion));
+    DoSaveLoad(helper, chunkVersion);
 }
 
 void Pxa3xxGcu::Load(SavestateLoader<ChunkType>& loader) {
     Reset();
     // Sessions from before the unit was emulated load with it idle.
     if (!loader.HasChunk(ChunkType::pxa3xxGcu)) return;
-    auto* chunk = loader.GetChunkOrFail(ChunkType::pxa3xxGcu, 1, "PXA310 graphics controller");
+    uint32_t version;
+    auto* chunk = loader.GetChunkOrFail(ChunkType::pxa3xxGcu, chunkVersion, "PXA310 graphics controller", version);
     if (!chunk) return;
     LoadChunkHelper helper(*chunk);
-    DoSaveLoad(helper);
+    DoSaveLoad(helper, version);
     bool valid = have <= packet.size() && (!busy || (have && (waiting || delay))) && (!waiting || busy) &&
-                 delay <= packet.size() * stepsPerWord && !(ring.length & ~0x3ff00u);
+                 (!stalled || (busy && !waiting)) &&
+                 delay <= (stalled ? errorSteps : packet.size() * stepsPerWord) && !(ring.length & ~0x3ff00u);
     if (have && have > (packet[0] & 0xf) + (busy ? 1 : 0)) valid = false;
     for (const auto& buffer : buffers) valid &= buffer.step < 16 && buffer.format < 16 && buffer.stride < 0x4000;
     if (!valid) loader.NotifyError();
