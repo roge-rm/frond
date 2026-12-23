@@ -16,7 +16,8 @@
 #include "savestate/savestateAll.h"
 
 // The LifeDrive's boot flash on chip select 0 and its Microdrive on PC Card socket 0. The drive is wired as plain
-// ATA registers in I/O space, polled, with no interrupt line. The USB controller is on chip select 2. The Wi-Fi card in socket 1 isn't there yet.
+// ATA registers in I/O space, polled, with no interrupt line. The USB controller is on chip select 2. The Wi-Fi card
+// in socket 1 is LibertasCF.
 class LifeDriveBoard {
 public:
     static constexpr unsigned drivePowerPin = 115, driveResetPin = 98;
@@ -52,8 +53,7 @@ public:
         }, this);
         ResetUsb();
         return memRegionAdd(mem, usbBase, usbSize, UsbAccess, this) &&
-               memRegionAdd(mem, socketBase[0], socketSize, DriveAccess, this) &&
-               memRegionAdd(mem, socketBase[1], socketSize, EmptySocket, this);
+               memRegionAdd(mem, socketBase, socketSize, DriveAccess, this);
     }
 
     bool MountDrive(const char* path, bool writable, const char* mediaId) {
@@ -111,7 +111,7 @@ public:
     uint32_t FailedAddress() const { return failedAddress; }
 
 private:
-    static constexpr uint32_t socketBase[] = {0x20000000, 0x30000000}, socketSize = 0x10000000, ioSize = 0x04000000;
+    static constexpr uint32_t socketBase = 0x20000000, socketSize = 0x10000000, ioSize = 0x04000000;
     static constexpr uint32_t usbBase = 0x08000000, usbSize = 0x1000, usbCommand = 8;
     static constexpr uint32_t taskFile = 0x10, deviceControl = 0x0e;
 
@@ -143,11 +143,6 @@ private:
         return true;
     }
 
-    static bool EmptySocket(void*, uint32_t, uint_fast8_t size, bool write, void* data) {
-        if (!write) std::memset(data, 0xff, size);
-        return true;
-    }
-
     bool DriveOn() const {
         return drive.Mounted() && pxaGpioGetState(gpio, drivePowerPin) == PxaGpioStateHigh &&
                pxaGpioGetState(gpio, driveResetPin) != PxaGpioStateLow;
@@ -174,7 +169,7 @@ private:
 
     static bool DriveAccess(void* context, uint32_t pa, uint_fast8_t size, bool write, void* data) {
         auto& board = *static_cast<LifeDriveBoard*>(context);
-        const uint32_t offset = pa - socketBase[0];
+        const uint32_t offset = pa - socketBase;
         const uint32_t reg = offset - taskFile < 8 ? offset - taskFile : offset;
         const bool known = offset < ioSize && (offset - taskFile < 8 || offset == deviceControl) && size <= 2;
         if (!known) {

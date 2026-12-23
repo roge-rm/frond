@@ -591,6 +591,9 @@ struct Device *deviceSetup(enum DeviceType5 type, struct SocPeriphs *sp,
             pxaGpioSetState(sp->gpio, 3, true);    // no USB cable
             pxaGpioSetState(sp->gpio, 34, false);  // no sound accessory
             pxaGpioSetState(sp->gpio, 39, true);
+            sp->soc->wirelessDevice = std::make_unique<LibertasCF>(
+                sp->mem, sp->gpio, reschedule, getTime, &sp->soc->networkSimulation, libertasCFLifeDrive);
+            dev->wifi = sp->soc->wirelessDevice.get();
             return dev;
         }
         // Board wiring and flash geometry from upstream uARM's devicePalmTX.c.
