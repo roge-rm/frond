@@ -393,7 +393,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      DeviceCohort5::tungstenCNor, DeviceSupport5::staged, DeviceDetect5::cardHeader, deviceCompanyPalm5,
      0x4d543634 /* MT64 */, DeviceBoard5::pxa255TungstenC, DeviceArt::tungstenC,
      {.network = true, .keyboard = true, .serial = true, .usb = true, .fastAudio = false,
-      .infrared = false, .bluetooth = false, .sound = true, .microphone = true, .wifiOnlyNetwork = true},
+      .infrared = true, .bluetooth = false, .sound = true, .microphone = true, .wifiOnlyNetwork = true},
      0x950000, 0, 64u << 20, 64u << 20, DisplayMode::mode_320x320, 1u << 5, false,
      DeviceNorLayout5::smallAndBigCards, 0, 0x40000, false, 32u << 20, 2048ull << 20,
      {false, "tungsten-c", 320, 320, 0, 194, "Date Book|Contacts|VersaMail|Web",
@@ -405,7 +405,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      DeviceCohort5::tungstenT3Nor, DeviceSupport5::staged, DeviceDetect5::cardHeader, deviceCompanyPalm5,
      0x61417a31 /* aAz1 */, DeviceBoard5::pxa263TungstenT3, DeviceArt::tungstenT3,
      {.network = false, .keyboard = false, .serial = true, .usb = true, .fastAudio = false,
-      .infrared = false, .bluetooth = true, .sound = true, .microphone = true},
+      .infrared = true, .bluetooth = true, .sound = true, .microphone = true},
      16u << 20, 0, 64u << 20, 64u << 20, DisplayMode::mode_320x480, 1u << 6, false,
      DeviceNorLayout5::smallAndBigCards, 0, 0x40000, false, 32u << 20, 1024ull << 20,
      {false, "tungsten-t3", 320, 480, 0, 166, "Calendar|Contacts|Tasks|Note Pad",
@@ -2405,7 +2405,7 @@ inline uint64_t deviceProfileSupportedHardware5(const DeviceProfile5& p) {
            // The Dana and the Treos have their own keyboards.
            bit(palmOs && caps.keyboard && caps.infrared && !hhe && !deviceTypeIsDana5(p.deviceType) &&
                p.board != DeviceBoard5::pxa270Treo650 && p.deviceType != deviceTypeTreo90 &&
-               p.deviceType != deviceTypePalmTungstenW &&
+               p.deviceType != deviceTypePalmTungstenW && p.deviceType != deviceTypePalmTungstenC &&
                !deviceTypeIsTreoPhone5(p.deviceType), DeviceHardware5::infraredKeyboard) |
            bit(deviceTypeHasMobitex5(p.deviceType), DeviceHardware5::mobitex) |
            bit(caps.serial, DeviceHardware5::serial) |
@@ -2636,11 +2636,8 @@ inline uint64_t deviceProfilePendingHardware5(const DeviceProfile5& p) {
                    uint64_t(DeviceHardware5::internalMedia);
     if (deviceTypeIsClieUx5(p.deviceType))
         pending |= uint64_t(DeviceHardware5::builtInKeyboard) | uint64_t(DeviceHardware5::internalMedia);
-    if (p.deviceType == deviceTypePalmTungstenC)
-        pending |= uint64_t(DeviceHardware5::infrared);
     if (p.deviceType == deviceTypePalmTungstenT3)
-        pending |= uint64_t(DeviceHardware5::infrared) |
-                   uint64_t(DeviceHardware5::indicators) |
+        pending |= uint64_t(DeviceHardware5::indicators) |
                    uint64_t(DeviceHardware5::vibrator);
     if (deviceTypeIsTungstenSlider5(p.deviceType))
         pending |= uint64_t(DeviceHardware5::serial) | uint64_t(DeviceHardware5::usb) |

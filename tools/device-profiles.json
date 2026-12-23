@@ -1346,6 +1346,7 @@
         "network",
         "serial",
         "usb",
+        "infrared",
         "microphone",
         "built-in-keyboard"
       ],
@@ -1414,7 +1415,7 @@
       "serial": true,
       "keyboard": true,
       "usb": true,
-      "infrared": false,
+      "infrared": true,
       "bluetooth": false,
       "modem": false,
       "ir_phone": false,
@@ -1461,6 +1462,7 @@
       "hardware_supported": [
         "serial",
         "usb",
+        "infrared",
         "bluetooth",
         "microphone"
       ],
@@ -1529,7 +1531,7 @@
       "serial": true,
       "keyboard": false,
       "usb": true,
-      "infrared": false,
+      "infrared": true,
       "bluetooth": true,
       "modem": false,
       "ir_phone": false,

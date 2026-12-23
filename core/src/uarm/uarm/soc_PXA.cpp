@@ -3075,7 +3075,9 @@ bool SocPXA::IrPowerEnabled() {
     // An input/alternate-function pin has not explicitly powered this link on.
     const auto type=GetDeviceType();
     if (type == deviceTypeTG50) return deviceTg50IrPowerEnabled(dev);
-    if (type == deviceTypeTreo650 || type == deviceTypeH4350 || type == deviceTypeAximX51v) {
+    // The T3's driver only moves GPIO46 and 47 to STUART.
+    if (type == deviceTypeTreo650 || type == deviceTypeH4350 || type == deviceTypeAximX51v ||
+        type == deviceTypePalmTungstenT3) {
         constexpr uint32_t stUartClock = 1u << 5;
         return !PowerSleeping() && (pxaPwrClkClockMask(pwrClk) & stUartClock);
     }
