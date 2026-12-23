@@ -235,8 +235,14 @@ struct Row {
 
     void charge(uint32_t va, const Page &p, bool write) {
         if (!charges) return;
+        const uint32_t mva = cpuPrvXscaleMva(cpu, va);
+        // A load of a line the hint has, or a store to a half it has as dirty, is free, as in generated code.
+        if (cpu->costJitHint && !cpu->costLite && !cpu->lateOn &&
+            (write ? cpu->jitHint.store[(mva >> 4) & 2047] == (mva & ~15u)
+                   : cpu->jitHint.load[(mva >> 5) & 1023] == (mva & ~31u)))
+            return;
         const uint32_t before = cpu->jitHint.pending;
-        cpuPrvCostAccess(cpu, cpuPrvXscaleMva(cpu, va), p.info, write);
+        cpuPrvCostAccess(cpu, mva, p.info, write);
         const uint32_t paid = cpu->jitHint.pending - before;
         if (!paid) return;
         if (p.uncached && !write) again += paid;
