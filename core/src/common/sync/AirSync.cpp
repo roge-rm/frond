@@ -2267,7 +2267,7 @@ Bytes AirSyncServer::Sync(const AirSyncRequest& frame, int& status) {
     const auto& body = frame.body;
     if (!lastSyncRequest.empty() && body == lastSyncRequest && frame.target == lastSyncTarget) {
         // The guest never took the answer.
-        for (const auto kind : lastSyncKinds) taken.erase(kind);
+        for (const auto kind : lastSyncKinds) taken.erase(kind), Refused(kind);
         return lastSyncResponse;
     }
     WbxmlNode request;
@@ -2341,7 +2341,12 @@ Bytes AirSyncServer::Sync(const AirSyncRequest& frame, int& status) {
                                     overwriteQueued[folder->kind]);
                 estimatedEmpty.erase(folder->kind);
                 settled[folder->kind] = sync.Run(collection, result, replayable);
-                if (sync.Before() == CollectionSync::Outcome::confirmed) Count(sent[folder->kind]);
+                if (sync.Before() == CollectionSync::Outcome::confirmed) {
+                    Count(sent[folder->kind]);
+                    refusals.erase(folder->kind);
+                } else if (sync.Before() == CollectionSync::Outcome::lost) {
+                    Refused(folder->kind);
+                }
                 sent[folder->kind] = sync.Sent();
                 taken.erase(folder->kind);
                 if (result.Text(pageAirSync, as::Status) != "1") continue;
@@ -2516,6 +2521,18 @@ std::chrono::steady_clock::duration AirSyncServer::Idle() const {
 unsigned AirSyncServer::Requests() const {
     std::lock_guard lock(mutex);
     return requests;
+}
+
+void AirSyncServer::Refused(PimKind kind) {
+    // The first answer and four more.
+    if (++refusals[kind] < 4 || !failure.empty()) return;
+    const auto* folder = FindFolder(AirSyncFolderId(kind), {});
+    failure = std::string("The device keeps refusing the ") + folder->name + " answer. Nothing was lost.";
+}
+
+std::string AirSyncServer::Failure() const {
+    std::lock_guard lock(mutex);
+    return failure;
 }
 
 void AirSyncServer::Count(const AirSyncCounts& more) {

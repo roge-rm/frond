@@ -237,6 +237,7 @@ std::string ActiveSyncSession::SyncPocketOutlook(FrondRapi* client, SyncProfile&
                 failure = "Windows Mobile disconnected during Pocket Outlook sync.";
                 break;
             }
+            if (failure = server.Failure(); !failure.empty()) break;
             if (!server.Requests() && idle > std::chrono::seconds(60)) {
                 failure = "Pocket Outlook didn't start syncing.";
                 break;

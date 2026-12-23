@@ -70,6 +70,8 @@ class AirSyncServer {
     AirSyncCounts Counts() const;
     AirSyncCounts Unconfirmed() const;
     std::string LastError() const;
+    // Set when the guest asks for the same answer again and again without taking it.
+    std::string Failure() const;
 
    private:
     AirSyncResponse HandleLocked(const AirSyncRequest& request);
@@ -77,6 +79,7 @@ class AirSyncServer {
     Bytes Sync(const AirSyncRequest& frame, int& status);
     Bytes Estimate(const Bytes& body, int& status);
     void Count(const AirSyncCounts& more);
+    void Refused(PimKind kind);
     void Trace(const std::string& text);
     // The folder's PIM action, read once per connection.
     PimAction Action(PimKind kind);
@@ -96,7 +99,8 @@ class AirSyncServer {
     std::map<PimKind, AirSyncCounts> sent;  // in each folder's last answer
     std::set<PimKind> lastSyncKinds;
     std::set<PimKind> taken;                // folders whose last answer the guest has
-    std::string lastError, timeZone;
+    std::string lastError, failure, timeZone;
+    std::map<PimKind, int> refusals;  // of each folder's answer in a row
     // The last Sync request and its answer, to repeat when the guest retries a lost answer.
     std::string lastSyncTarget;
     Bytes lastSyncRequest, lastSyncResponse;
