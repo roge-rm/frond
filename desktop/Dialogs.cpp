@@ -47,6 +47,7 @@
 #include "Tg50WindowFit.h"
 #include "Treo650WindowFit.h"
 #include "TungstenTWindowFit.h"
+#include "UpstreamDWindowFit.h"
 #include "ZaurusWindowFit.h"
 #include <QSpinBox>
 #include "LinkCommon.h"
@@ -951,7 +952,7 @@ MachineSettings::MachineSettings(const frondSessions::Preferences& prefs, bool a
     screenOnly->setObjectName("screenOnly");
     screenOnly->setChecked(prefs.screenOnly);
     connect(screenOnly, &QCheckBox::toggled, this, [this](bool screen) {
-        showKeyboard->setDisabled(screen && !frondFirmware::isTungstenSlider(device));
+        showKeyboard->setDisabled(screen && !frondFirmware::hasSlider(device));
     });
     touchControlsLabel = new QLabel(tr("Touch controls"), display);
     touchControls = new QComboBox(display);
@@ -1575,6 +1576,10 @@ QSize deviceWindowSize(Device device, bool keyboard, frondSessions::JogControls 
         const auto fit = tungstenTWindowFit(model, keyboard);
         return {fit.width, fit.height - (screenOnly ? display.stripHeight : 0)};
     }
+    if (int(device) == deviceTypePalmTungstenT3) {
+        const auto fit = upstreamDWindowFit(UpstreamDModel::tungstenT3, keyboard);
+        return {fit.width, fit.height - (screenOnly ? display.stripHeight : 0)};
+    }
     if (screenOnly) {
         // Only the LCD and a Palm's silkscreen; the Zaurus clamshell shows its panel turned a quarter.
         width = display.width;
@@ -1975,8 +1980,8 @@ void MachineSettings::setDevice(Device device) {
         batteryCharging->setText(greyedTitle(batteryCharging->text(), frondFirmware::hardwareReason()));
     }
     batteryCharging->setEnabled(chargingEmulated);
-    showKeyboard->setText(frondFirmware::isTungstenSlider(device) ? tr("Open slider") : tr("Show keyboard"));
-    showKeyboard->setDisabled(!frondFirmware::isTungstenSlider(device) && screenOnly->isChecked());
+    showKeyboard->setText(frondFirmware::hasSlider(device) ? tr("Open slider") : tr("Show keyboard"));
+    showKeyboard->setDisabled(!frondFirmware::hasSlider(device) && screenOnly->isChecked());
     const bool revoPlus = device == frondFirmware::deviceFromId("psion-revo-plus");
     mdeScroll->setVisible(frondFirmware::isMde(device));
     mdeRam->setEnabled(newMachine);

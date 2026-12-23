@@ -54,15 +54,20 @@ const char* RomInfo5::GetRomName() const { return romName.c_str(); }
 
 bool RomInfo5::IsZire72() const { return GetHalId() == HAL_ID_ZIRE_72; }
 
+// The Tungsten C and T3 boot from their unpatched NOR and have no NAND.
+static bool IsPxaTungsten(DeviceType5 device) {
+    return device == deviceTypePalmTungstenC || device == deviceTypePalmTungstenT3;
+}
+
 bool RomInfo5::IsDmitryPatched() const {
     const auto device = GetDeviceType();
-    return device != deviceTypeTG50 && device != deviceTypeZire31 && device != deviceTypePalmTungstenC && !deviceTypeIsTungstenSlider5(device) && !IsZire72() && (GetCardName() != string("PalmCard") || GetHalId() != HAL_ID_TUNGSTEN_E2 ||
+    return device != deviceTypeTG50 && device != deviceTypeZire31 && !IsPxaTungsten(device) && !deviceTypeIsTungstenSlider5(device) && !IsZire72() && (GetCardName() != string("PalmCard") || GetHalId() != HAL_ID_TUNGSTEN_E2 ||
             GetHalId() == HAL_ID_PV);
 }
 
 bool RomInfo5::NeedsNand() const {
     const auto device = GetDeviceType();
-    return device != deviceTypeTG50 && device != deviceTypeZire31 && device != deviceTypePalmTungstenC && !deviceTypeIsTungstenSlider5(device) && !IsZire72() && !IsDmitryPatched();
+    return device != deviceTypeTG50 && device != deviceTypeZire31 && !IsPxaTungsten(device) && !deviceTypeIsTungstenSlider5(device) && !IsZire72() && !IsDmitryPatched();
 }
 
 bool RomInfo5::NeedsNandPatch() const { return IsDmitryPatched(); }
@@ -77,7 +82,7 @@ size_t RomInfo5::GetHeaderOffset() const { return headerOffset; }
 
 uint32_t RomInfo5::GetRecommendedRamSize() const {
     const auto device = GetDeviceType();
-    if (deviceTypeIsTungstenSlider5(device) || device == deviceTypePalmTungstenC) return deviceProfile5(device)->minRam;
+    if (deviceTypeIsTungstenSlider5(device) || IsPxaTungsten(device)) return deviceProfile5(device)->minRam;
     if (device == deviceTypeTG50) return 16u << 20;
     return IsDmitryPatched() || IsZire72() ? (32ul << 20) : (16ul << 20);
 }
@@ -107,7 +112,9 @@ bool RomInfo5::HasSmallAndBigCards() const {
     if (!isValid || headerOffset != 0) return false;
 
     bool error = false;
-    const size_t big = sharedSmallCard ? SHARED_BIG_CARD_OFFSET : BIG_CARD_OFFSET;
+    const auto* profile = deviceProfile5(GetDeviceType());
+    const size_t big = sharedSmallCard ? SHARED_BIG_CARD_OFFSET
+                       : profile && profile->bigCardOffset ? profile->bigCardOffset : BIG_CARD_OFFSET;
     if (Read32(big + 8, error) != SIGNATURE) return false;
 
     const std::string bigName = ReadString(big + 0x10, 32, error);
@@ -116,7 +123,7 @@ bool RomInfo5::HasSmallAndBigCards() const {
     const uint32_t bigLength = Read32(big + 0x6c, error);
 
     return !error && cardName == "PalmCard" && bigName == cardName && bigCompany == companyId &&
-           bigHal == halId && big + bigLength == size;
+           bigHal == halId && (profile ? deviceProfileBigCardFits5(*profile, big, bigLength, size) : big + bigLength == size);
 }
 
 bool RomInfo5::Parse() {

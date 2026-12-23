@@ -16,6 +16,7 @@ static const char* cohortName(DeviceCohort5 cohort) {
         case DeviceCohort5::paravirtual: return "paravirtual";
         case DeviceCohort5::zire31Nor: return "zire31-nor";
         case DeviceCohort5::tungstenCNor: return "tungsten-c-nor";
+        case DeviceCohort5::tungstenT3Nor: return "tungsten-t3-nor";
         case DeviceCohort5::z22Nand: return "z22-nand";
         case DeviceCohort5::zire72Nor: return "zire72-nor";
         case DeviceCohort5::tg50Nor: return "tg50-nor";

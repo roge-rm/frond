@@ -1905,7 +1905,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     connect(&client, &DesktopClient::ritaFlipState, this, &MainWindow::showRitaFlip);
     connect(&client, &DesktopClient::newtonCardState, this, &MainWindow::showNewtonCards);
     connect(&client, &DesktopClient::sliderState, this, [this](bool open) {
-        if (!frondFirmware::isTungstenSlider(currentDevice()) || runningPreferences.showKeyboard == open) return;
+        if (!frondFirmware::hasSlider(currentDevice()) || runningPreferences.showKeyboard == open) return;
         const auto before = runningPreferences;
         runningPreferences.showKeyboard = open;
         keyboardShow->setChecked(open);
@@ -3281,7 +3281,7 @@ void MainWindow::refresh() {
     shown(embedded, {sizeLabel, sizeSlider});
     shown(runningRules::traitsFor(currentDevice()).keyboardChoice, {keyboardShow});
     shown(true, {screenOnlyToggle});
-    const bool slider = frondFirmware::isTungstenSlider(currentDevice());
+    const bool slider = frondFirmware::hasSlider(currentDevice());
     const auto bareReason = slider ? QString()
                           : runningPreferences.screenOnly ? tr("Off while Screen only is on")
                           : touchHiddenNow ? tr("Off while the touch controls are hidden") : QString();
@@ -5543,7 +5543,7 @@ void MainWindow::launch(const QString& target, QStringList arguments, frondFirmw
         const QSignalBlocker blocked(contrast);
         contrast->setValue(runningPreferences.contrast);
     }
-    if (frondFirmware::isTungstenSlider(startDevice))
+    if (frondFirmware::hasSlider(startDevice))
         arguments << "--slider" << (runningPreferences.showKeyboard ? "open" : "closed");
     else if (runningRules::traitsFor(startDevice).keyboardChoice && !runningPreferences.showKeyboard)
         arguments << "--hide-keyboard";

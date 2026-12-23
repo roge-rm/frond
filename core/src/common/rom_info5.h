@@ -38,7 +38,7 @@ class RomInfo5 {
     const DeviceFirmwareVariant5* GetFirmwareVariant() const;
 
     // True for a card at 0x0 plus a big card at 0x20000 with the same name and IDs, or Palm's shared small card
-    // and a big card at 0x40000,
+    // or the Tungsten T3's and a big card at 0x40000,
     // whose size runs to the end of the image (the Zire 72 layout).
     bool HasSmallAndBigCards() const;
 

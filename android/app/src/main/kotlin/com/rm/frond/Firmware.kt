@@ -293,7 +293,7 @@ object Firmware {
                     val length = read32(big + 0x6c)
                     valid = valid && (!sharedSmallCard || idCard == big) && palmCard(at) && palmCard(big) && read32(big + 8) == 0xfeedbeefL &&
                         read32(big + 0x80) == company && read32(big + 0x84) == hal &&
-                        length != null && big + length == size
+                        length != null && (big + length == size || (device.flashTail && size == device.norSize && big + length < size))
                 }
                 val variant = device.firmwareVariants.firstOrNull {
                     it.norSize == size && it.headerOffset == at &&
