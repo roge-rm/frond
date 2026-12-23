@@ -2582,10 +2582,27 @@ Bytes AirSyncServer::Estimate(const Bytes& body, int& status) {
     return EncodeWbxml(out);
 }
 
+void AirSyncServer::Active() {
+    std::lock_guard lock(mutex);
+    last = Clock::now();
+}
+
 void AirSyncServer::Serve(SyncStream& stream) {
     Bytes buffer;
     uint8_t chunk[4096];
     bool answered = false;
+    struct Receiving {
+        AirSyncServer& server;
+        bool on{false};
+        void Set(bool now) {
+            if (now == on) return;
+            std::lock_guard lock(server.mutex);
+            on = now;
+            if (on) ++server.receiving;
+            else --server.receiving;
+        }
+        ~Receiving() { Set(false); }
+    } receiving{*this};
     for (;;) {
         {
             std::lock_guard lock(mutex);
@@ -2604,6 +2621,8 @@ void AirSyncServer::Serve(SyncStream& stream) {
                 return;
             }
             buffer.insert(buffer.end(), chunk, chunk + count);
+            if (count) Active();
+            receiving.Set(!buffer.empty());
             continue;
         }
         const std::string head(buffer.begin(), headerEnd);
@@ -2634,6 +2653,7 @@ void AirSyncServer::Serve(SyncStream& stream) {
             const long count = stream.Read(chunk, sizeof(chunk), 500);
             if (count < 0) return;
             buffer.insert(buffer.end(), chunk, chunk + count);
+            if (count) Active();
             std::lock_guard lock(mutex);
             if (stopping) return;
         }
@@ -2641,6 +2661,7 @@ void AirSyncServer::Serve(SyncStream& stream) {
         buffer.erase(buffer.begin(), buffer.begin() + long(bodyStart + length));
 
         const auto response = Handle(request);
+        receiving.Set(!buffer.empty());
         const char* reason = response.status == 200 ? "OK" : response.status == 404 ? "Not Found"
                              : response.status == 400 ? "Bad Request" : response.status == 501 ? "Not Implemented"
                                                                                                 : "Error";
@@ -2650,6 +2671,7 @@ void AirSyncServer::Serve(SyncStream& stream) {
         Bytes bytes = Text(out);
         bytes.insert(bytes.end(), response.body.begin(), response.body.end());
         if (!stream.Write(bytes.data(), bytes.size())) return;
+        Active();
         answered = true;
     }
 }
@@ -2661,7 +2683,7 @@ void AirSyncServer::Stop() {
 
 bool AirSyncServer::Finished() const {
     std::lock_guard lock(mutex);
-    if (!stale.empty()) return false;
+    if (!stale.empty() || receiving) return false;
     if (syncEnd) return true;
     // A folder whose estimate was empty is done once the guest has stayed quiet a while longer,
     // in case its own changes are still on the way.

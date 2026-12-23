@@ -227,37 +227,54 @@ std::string ActiveSyncSession::SyncPocketOutlook(FrondRapi* client, SyncProfile&
     }
     std::string failure;
     try {
+        // WM5 sends nothing at the end of a sync, but it can be asked whether one is running.
+        const auto running = [&] { return ActiveSyncDesktopSyncRunning(client, profile.PcId(), guid, kinds); };
+        for (const auto end = Clock::now() + waits.begin; running().value_or(false) && Clock::now() < end;)
+            std::this_thread::sleep_for(waits.ask);
         StartActiveSyncDesktopSync(client, profile.PcId(), guid, kinds);
         // The guest connects about a second after the start and syncs each folder in turn.
-        const auto start = std::chrono::steady_clock::now();
+        const auto start = Clock::now();
+        Clock::time_point asked{}, told{};
+        bool syncing = false, tells = false;
+        server.SetEmptyEstimateQuiet(waits.silent);
         bool again = false;
         int tries = 0;
         for (;;) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(250));
+            std::this_thread::sleep_for(std::min(waits.ask / 8, Waits::Time(250)));
+            // Often until it says so once, as a sync with nothing to do is over in a moment.
+            if (Clock::now() - asked > (tells ? waits.ask : waits.ask / 8)) {
+                const auto now = Clock::now();
+                asked = now;
+                if (const auto state = running()) syncing = *state, told = now;
+                // Its word is enough, so an empty estimate doesn't need the long wait.
+                if (syncing && !tells) server.SetEmptyEstimateQuiet(waits.finish), tells = true;
+            }
             const auto idle = server.Idle();
+            // Asked since the last request, and the device said nothing is running.
+            const bool ended = !syncing && Clock::now() - told < idle;
             if (pipes[1]->Closed()) {
                 failure = "Windows Mobile disconnected during Pocket Outlook sync.";
                 break;
             }
             if (failure = server.Failure(); !failure.empty()) break;
             // The device refuses while the sync it gave up is still ending.
-            if (idle > std::chrono::seconds(2) && server.StartAgain()) again = true;
-            if (again && idle > std::chrono::seconds(2 * tries + 2)) {
+            if (idle > waits.ask && server.StartAgain()) again = true;
+            if (again && idle > waits.ask * (tries + 1)) {
                 again = !RepeatActiveSyncDesktopSync(client, profile.PcId(), guid);
                 tries = again ? tries + 1 : 0;
             }
-            if (!server.Requests() && idle > std::chrono::seconds(60)) {
+            if (!server.Requests() && Clock::now() - start > waits.begin) {
                 failure = "Pocket Outlook didn't start syncing.";
                 break;
             }
             const auto waiting = server.Unconfirmed();
             const bool confirmed = !waiting.toDevice && !waiting.deleted;
-            if (server.Finished() && idle > std::chrono::seconds(confirmed ? 3 : 20)) break;
-            if (server.Requests() && idle > std::chrono::seconds(30)) {
+            if (ended && server.Finished() && idle > (confirmed ? waits.finish : waits.confirm)) break;
+            if (server.Requests() && idle > (syncing ? waits.syncing : tells ? waits.stop : waits.silent + waits.stop)) {
                 failure = "Pocket Outlook stopped before every folder synced.";
                 break;
             }
-            if (std::chrono::steady_clock::now() - start > std::chrono::minutes(20)) {
+            if (Clock::now() - start > std::chrono::minutes(20)) {
                 failure = "Pocket Outlook sync took too long.";
                 break;
             }

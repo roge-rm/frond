@@ -118,8 +118,12 @@ bool FrondRapiProvision(FrondRapi* client, const uint16_t* config, uint16_t* rep
     if (!called) return false;
     uint32_t status, bytes;
     if (!rapi_buffer_read_uint32(rapi->recv_buffer, &rapi->last_error) ||
-        !rapi_buffer_read_uint32(rapi->recv_buffer, &status) || (status & 0x80000000u) ||
-        !rapi_buffer_read_uint32(rapi->recv_buffer, &bytes) ||
+        !rapi_buffer_read_uint32(rapi->recv_buffer, &status)) return false;
+    if (status & 0x80000000u) {
+        rapi->last_error = status;
+        return false;
+    }
+    if (!rapi_buffer_read_uint32(rapi->recv_buffer, &bytes) ||
         bytes % sizeof(*reply) || bytes / sizeof(*reply) >= capacity ||
         !rapi_buffer_read_data(rapi->recv_buffer, reply, bytes)) return false;
     reply[bytes / sizeof(*reply)] = 0;

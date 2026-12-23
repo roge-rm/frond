@@ -2,6 +2,7 @@
 #define FROND_ACTIVE_SYNC_PARTNERSHIP_H
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -21,6 +22,12 @@ uint32_t EnsureActiveSyncPartnership(FrondRapi* client, uint32_t profileId, cons
 // current partnership when it disconnects, so this runs on every connect.
 void StartActiveSyncDesktopSync(FrondRapi* client, uint32_t profileId, const std::string& deviceGuid,
                                 const std::vector<PimKind>& kinds);
+
+// Whether the device is in the middle of a desktop sync: WM5 refuses a change to the sync settings
+// with "access denied" until it is done. Empty when it gave no answer. Sets the same providers as
+// StartActiveSyncDesktopSync.
+std::optional<bool> ActiveSyncDesktopSyncRunning(FrondRapi* client, uint32_t profileId, const std::string& deviceGuid,
+                                                 const std::vector<PimKind>& kinds);
 
 // Asks for one more sync with the partnership StartActiveSyncDesktopSync set up on this
 // connection. False when the device doesn't take it.
