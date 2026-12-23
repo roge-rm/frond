@@ -389,7 +389,7 @@ The UX50, UX40 and VZ90 have built-in Internal Media. These four models take cla
 
 In the firmware picker, choose **Sony Ericsson P800**, **Sony Ericsson P900** or **Sony Ericsson P910**, or use **Detect** with the stock core. Add the other two files under **Language pack** and **C: drive image** from the same set. The language pack is also called ROLF. On the P800 and P900 the three files are usually named with `.pd1`, `.pd2` and `.pd3` extensions in that order.
 
-Complete the phone's first-run setup and choose **Flight mode** from its Power menu. If it warns that drive D: is missing, dismiss the warning. Open **Applications** to use Contacts, Calendar and the other organiser apps.
+Complete the phone's first-run setup and choose **Flight mode** from its Power menu. Open **Applications** to use Contacts, Calendar and the other organiser apps.
 
 Use **Open flip** or **Close flip** in Frond to change the visible screen and keypad. On the P910i you can use the thumb keyboard with the flip open. Create a Memory Stick in the card panel and use the phone's apps to copy files between C: and external storage.
 
@@ -399,9 +399,9 @@ For data, make an internet account of the GPRS type with `frond` as its address 
 
 For PC Link files, choose **Phone on** and set **Control panel → Connections → Cable** to **PC connect**. Assign the machine a profile in **Sync settings**, then open **Sync Manager → Files → Browse phone** for that profile. Open C: for phone memory, D: for an inserted Memory Stick or Z: for ROM. Use **Send file**, **Save file**, **New folder** and **Delete**. If a name is already in use, choose **Replace**, **Keep both** or **Cancel**. Closing Files disconnects a cable that Files attached.
 
-For infrared, select an infrared connection in Frond for each phone. Choose **Phone on** from the Power menu, then set **Control panel → Connections → Infrared** to **On**. On the sending phone, open a contact and choose **Contacts → Send as → Infrared**. Bluetooth is greyed out on the P800 and P900.
+For infrared, select an infrared connection in Frond for each phone. Choose **Phone on** from the Power menu, then set **Control panel → Connections → Infrared** to **On**. On the sending phone, open a contact and choose **Contacts → Send as → Infrared**.
 
-For Bluetooth on the P910i, choose **Phone on** in the Power menu. In Frond, use **This Frond** for two machines on the same install or use a paired connection between installs. In the phone's **Control panel → Connections → Bluetooth**, turn Bluetooth on and select **Visible to other devices**. Open **Devices** and tap **Add** to look for devices on the same virtual radio. To beam a contact, open it and choose **Contacts → Send as → Bluetooth**, then accept the connection on the receiving phone. After changing the virtual radio, turn Bluetooth off and on again in the phone. See [Connections between Fronds](#connections-between-fronds).
+For Bluetooth, choose **Phone on** in the Power menu. In Frond, use **This Frond** for two machines on the same install or use a paired connection between installs. In the phone's **Control panel → Connections → Bluetooth**, turn Bluetooth on and select **Visible to other devices**. On the P800, set **Operation mode** to **Discoverable** on the **Settings** tab instead. Open **Devices** and tap **Add** to look for devices on the same virtual radio. To pair, tap one and enter the same passkey on both devices. To beam a contact on the P910i, open it and choose **Contacts → Send as → Bluetooth**, then accept the connection on the receiving phone. After changing the virtual radio, turn Bluetooth off and on again in the phone. See [Connections between Fronds](#connections-between-fronds).
 
 ### Dell Axim X51v
 
@@ -1381,7 +1381,7 @@ The Psion Revo family is the Revo, Revo Plus and 618c. The Psion 5mx family is t
 | Card | Memory Stick | Memory Stick | Memory Stick and Pro |
 | App audio | MP3, MIDI and ring tones | MP3, MIDI and ring tones | MP3, MIDI and ring tones |
 | Infrared beaming | greyed out | greyed out | contacts |
-| Bluetooth | greyed out | greyed out | discovery and contact beaming |
+| Bluetooth | discovery and pairing | discovery and pairing | discovery, pairing and contact beaming |
 | PC Link files | cable | cable | cable |
 | Printer, calls and mobile data | unavailable | unavailable | unavailable |
 | Camera capture and Java | unavailable | unavailable | unavailable |

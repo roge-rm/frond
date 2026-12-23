@@ -29,7 +29,7 @@ class MachineSettingsTest {
         val phone = checkNotNull(Device.byId("sonyericsson-p900"))
         val beaming = MachineSettings(infrared = "listen-local:5030", bluetooth = "link:peer")
         assertEquals("listen-local:5030", beaming.forDevice(phone).infrared)
-        assertEquals(BluetoothChoice.OFF, beaming.forDevice(phone).bluetooth)
+        assertEquals("link:peer", beaming.forDevice(phone).bluetooth)
         for (mode in listOf(InfraredChoice.PTY, "unix:/data/local/tmp/frond-peer")) {
             assertEquals(mode, InfraredChoice.normaliseInfrared(mode))
             assertEquals(mode, beaming.copy(infrared = mode).forDevice(phone).infrared)
