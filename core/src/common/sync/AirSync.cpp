@@ -856,7 +856,9 @@ void ApplyTask(const WbxmlNode& data, PimRecord& r, const Zone& zone, const Supp
     const auto due = data.Text(pageTasks, tk::DueDate);
     if (updates(tk::DueDate)) r.fields["dueDate"] = ParseUtc(due, when) ? FormatDate(CivilFromSeconds(when)) : "";
     const int importance = Number(data.Text(pageTasks, tk::Importance), 1);
-    if (updates(tk::Importance) && Importance(Number(Field(r, "priority"), 1)) != importance)
+    // A new record needs it stored even when it is what no priority counts as.
+    if (updates(tk::Importance) &&
+        (!r.id || Importance(Number(Field(r, "priority"), 1)) != importance))
         r.fields["priority"] = importance >= 2 ? "1" : importance == 1 ? "3" : "5";
     const auto sensitivity = data.Text(pageTasks, tk::Sensitivity);
     if (updates(tk::Sensitivity)) r.secret = sensitivity == "2" || sensitivity == "3";
