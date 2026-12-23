@@ -66,6 +66,14 @@ void Pxa3xxGcu::Reset() {
     badAddress.fill(0);
     packet.fill(0);
     have = delay = latches = 0;
+    running = false;
+}
+
+// Ends the CPU's batch when work starts. With work already under way the batch goes on, so its steps all count.
+void Pxa3xxGcu::Update() {
+    const bool started = !running;
+    running = Runnable();
+    if (started && running) reschedule.rescheduleCb(reschedule.ctx, RESCHEDULE_TASK_GRAPHICS);
 }
 
 bool Pxa3xxGcu::Runnable() const {
@@ -92,6 +100,7 @@ void Pxa3xxGcu::Step(uint32_t steps) {
         }
     }
     Settle();
+    running = Runnable();
 }
 
 void Pxa3xxGcu::PowerChanged() {
@@ -103,7 +112,7 @@ void Pxa3xxGcu::PowerChanged() {
         Execute();
     }
     Settle();
-    if (Runnable()) reschedule.rescheduleCb(reschedule.ctx, RESCHEDULE_TASK_GRAPHICS);
+    Update();
 }
 
 // The LCD's branch events come with its end of frame here, so a list waiting for either always goes on.
@@ -118,7 +127,7 @@ void Pxa3xxGcu::Latch(uint32_t events) {
     latches &= ~event;
     Finish();
     Settle();
-    if (Runnable()) reschedule.rescheduleCb(reschedule.ctx, RESCHEDULE_TASK_GRAPHICS);
+    Update();
 }
 
 // Raises the conditions that hold now, which come back after software clears them, and the interrupt line.
@@ -325,7 +334,7 @@ bool Pxa3xxGcu::Transfer(void* self, uint32_t address, uint_fast8_t size, bool w
     }
     if (gcu.waiting && (gcu.packet[0] >> 4 & 0x1f) == cpuEvent) gcu.Finish();
     gcu.Settle();
-    if (gcu.Runnable()) gcu.reschedule.rescheduleCb(gcu.reschedule.ctx, RESCHEDULE_TASK_GRAPHICS);
+    gcu.Update();
     return true;
 }
 
@@ -444,6 +453,7 @@ void Pxa3xxGcu::Load(SavestateLoader<ChunkType>& loader) {
     if (have && have > (packet[0] & 0xf) + (busy ? 1 : 0)) valid = false;
     for (const auto& buffer : buffers) valid &= buffer.step < 16 && buffer.format < 16 && buffer.stride < 0x4000;
     if (!valid) loader.NotifyError();
+    running = Runnable();
 }
 
 template void Pxa3xxGcu::Save(Savestate<ChunkType>&);

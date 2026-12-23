@@ -61,6 +61,7 @@ private:
     void CheckFormat(uint32_t& format);
     bool Word(uint32_t address, bool write, uint32_t& value, Access kind = Access::data);
     void Settle();
+    void Update();
     void Unsupported(uint32_t word, const char* why);
 
     ArmMem* memory;
@@ -84,6 +85,7 @@ private:
     std::array<uint32_t, 16> packet;
     uint32_t have;
     bool busy, waiting;
+    bool running;      // Runnable() when last looked at, not saved
     uint32_t delay;    // steps left in it
     uint32_t latches;  // LCD events seen and not yet waited for, by event number
 
