@@ -56,7 +56,8 @@ def fetch(root, name, url, expected, cache=None):
     if source.is_dir():
         shutil.rmtree(source)
     with tarfile.open(archive) as tar:
-        tar.extractall(root, filter='data')
+        # Debian 12's Python, in the AppImage image, has no filters.
+        tar.extractall(root, **({'filter': 'data'} if hasattr(tarfile, 'data_filter') else {}))
     stamp.write_text(expected + '\n')
     return source
 
