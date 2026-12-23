@@ -1073,9 +1073,9 @@ internal fun zipPackable(dir: File, output: java.io.OutputStream, linked: Boolea
     }
 }
 
-private const val NAND_RAW_MAX_BYTES = 264L shl 20 // 256 MiB of main bytes and 8 MiB of spare
+internal const val NAND_RAW_MAX_BYTES = 2112L shl 20 // 2 GiB of main bytes and 64 MiB of spare
 // A NAND file can pad the main bytes to a MiB boundary and has one CRC per MiB.
-internal const val NAND_FILE_MAX_BYTES = 64L + (265L shl 20) + 4L * 265
+internal const val NAND_FILE_MAX_BYTES = 64L + (2113L shl 20) + 4L * 2113
 
 // `nandMax` caps an unpacked NAND, so a damaged or hostile pack can't fill the disk.
 internal fun unzipPackable(input: java.io.InputStream, dest: File, nandMax: Long = NAND_FILE_MAX_BYTES): Boolean = try {
@@ -1105,18 +1105,9 @@ internal fun unzipPackable(input: java.io.InputStream, dest: File, nandMax: Long
                 if (File(dest, NAND_FILE).exists()) continue
                 val part = File(dest, ".$NAND_FILE.tmp-unzip")
                 try {
-                    part.outputStream().use { out ->
-                        val gz = java.util.zip.GZIPInputStream(zip.nonClosing(), 1 shl 16)
-                        val buffer = ByteArray(1 shl 20)
-                        var total = 0L
-                        while (true) {
-                            val n = gz.read(buffer)
-                            if (n < 0) break
-                            total += n
-                            if (total > nandMax) throw IOException("The NAND is too big.")
-                            out.write(buffer, 0, n)
-                        }
-                    }
+                    // Its runs of zeros stay holes: a large flash is mostly erased.
+                    ZaurusImages.copyImage(java.util.zip.GZIPInputStream(zip.nonClosing(), 1 shl 16), part, nandMax,
+                        sparse = true, message = "The NAND is too big.")
                 } catch (e: Exception) {
                     part.delete()
                     throw e
