@@ -2240,11 +2240,6 @@ void SocPXA::OnReset() {
     const bool updateMode = deviceTypeIsZaurus5(GetDeviceType()) && TakeSpitzUpdateMode();
     if (spitzDirectBoot && !(updateMode && BootSpitzLoader())) BootSpitzKernel(powerOnReset);
     if (h4350DirectBoot) BootH4350Kernel();
-    if (deviceTypeIsPxaTungsten5(GetDeviceType()) && powerOnReset) {
-        // The ROM keeps a RAM store it finds intact, so a hard reset loses the RAM as a flat battery does.
-        std::memset(bufferMemory.buffer, 0, ramBackingSize);
-        memoryBufferMarkRangeDirty(&bufferMemory, 0, ramBackingSize);
-    }
     if (x51vBoard) {
         if (powerOnReset) {
             std::memset(bufferMemory.buffer, 0, ramBackingSize);
