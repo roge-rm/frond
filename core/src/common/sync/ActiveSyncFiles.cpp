@@ -31,6 +31,10 @@ constexpr char plainDocuments[] = "\\My Documents";
 constexpr char guestFolderName[] = "\\Frond Sync";
 constexpr char folderKey[] = "activesync-files-folder";
 constexpr char plainBaselineKey[] = "activesync-files-v1";
+// An empty hidden file with this prefix and random digits marks the folder on the handheld. A folder
+// without the mark of the last sync is another one, after a hard reset or on another card.
+constexpr char markPrefix[] = ".frond-folder-";
+constexpr char markKey[] = "activesync-files-id";
 constexpr uint64_t maxFileSize = 16 * 1024 * 1024;
 constexpr uint64_t maxTransferSize = 128 * 1024 * 1024;
 
@@ -123,12 +127,17 @@ struct Listing {
     Files files;
     std::set<std::string> blocked;
     unsigned skipped{};
+    std::set<std::string> marks;  // handheld only
 };
 
 bool GuestEntry(void* opaque, const uint16_t* name, size_t length, uint32_t attributes, uint64_t size) {
     auto& listing = *static_cast<Listing*>(opaque);
     // Ignore temporary files from incomplete copies.
-    if (length && name[0] == '.') return true;
+    if (length && name[0] == '.') {
+        const std::string hidden(name, name + length);
+        if (hidden.rfind(markPrefix, 0) == 0) listing.marks.insert(hidden);
+        return true;
+    }
     if (std::any_of(name, name + length, [](uint16_t c) { return c < ' ' || c > '~'; })) {
         ++listing.skipped;
         return true;
@@ -282,6 +291,41 @@ std::string EncodeBaseline(const Baseline& baseline) {
     std::string result;
     for (const auto& [key, hash] : baseline) result += hash + "\t" + key + "\n";
     return result;
+}
+
+// Makes sure the baseline describes this folder. In another folder the missing files aren't deletions,
+// so the baseline is dropped: files are sent again and two different copies are both kept.
+void CheckGuestFolder(const Guest& guest, const Listing& listing, SyncProfile& profile, const std::string& device,
+                      const char* baselineKey, Baseline& baseline) {
+    const auto set = [&](const char* key, const std::string& value) {
+        std::string error;
+        if (!profile.SetDeviceValue(device, key, value, &error)) throw std::runtime_error(error);
+    };
+    const auto saved = profile.DeviceValue(device, markKey);
+    if (!saved.empty() && listing.marks.count(saved)) return;
+    // Without a saved mark, from an older Frond, a folder with any of the files counts as the same one.
+    const bool same = saved.empty() && std::any_of(baseline.begin(), baseline.end(), [&](const auto& entry) {
+        return listing.files.count(entry.first) || listing.blocked.count(entry.first);
+    });
+    // Saved before the new mark, so a sync that stops in between starts here again.
+    if (!same && !baseline.empty()) {
+        baseline.clear();
+        set(baselineKey, {});
+    }
+    std::string mark;
+    if (!listing.marks.empty()) {
+        mark = *listing.marks.begin();
+    } else {
+        char digits[17];
+        std::random_device random;
+        std::snprintf(digits, sizeof(digits), "%08x%08x", unsigned(random()), unsigned(random()));
+        mark = markPrefix + std::string(digits);
+        const auto handle = FrondRapiCreateHidden(guest.client, guest.Path(mark).data());
+        if (handle != UINT32_MAX) FrondRapiCloseFile(guest.client, handle);
+        else mark.clear();
+        if (!FrondRapiConnected(guest.client)) throw std::runtime_error("Couldn't mark the Windows Mobile Frond Sync folder.");
+    }
+    set(markKey, mark);
 }
 
 std::string RecoveryName(const std::string& name) {
@@ -585,6 +629,7 @@ std::string ExchangeActiveSyncFiles(FrondRapi* client, SyncProfile& profile, con
             throw std::runtime_error(error);
     };
     if (std::string error; !profile.SetDeviceValue(device, folderKey, target.folder, &error)) throw std::runtime_error(error);
+    CheckGuestFolder(target, guest, profile, device, baselineKey, baseline);
     std::set<std::string> keys;
     for (const auto& [key, hash] : baseline) keys.insert(key);
     for (const auto& [key, file] : host.files) keys.insert(key);
@@ -664,6 +709,8 @@ std::string ExchangeActiveSyncFiles(FrondRapi* client, SyncProfile& profile, con
         }
         const auto& agreed = send ? localHash : remoteHash;
         if (!agreed.empty()) baseline[key] = agreed;
+        // A sync that stops later keeps what was agreed so far.
+        save();
     }
     save();
     std::string error;
