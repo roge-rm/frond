@@ -188,7 +188,8 @@ struct Device {
 // the E2's GPIO9 high (DAL dock status 0x2009c66c).
 namespace {
 // UCB1400 IO pins on the Tungsten C.
-constexpr unsigned tungstenCExternalPowerIo = 0, tungstenCHeadsetIo = 1, tungstenCReferenceIo = 2;
+constexpr unsigned tungstenCExternalPowerIo = 0, tungstenCHeadsetIo = 1, tungstenCReferenceIo = 2,
+                   tungstenCVibratorIo = 5, tungstenCLedIo = 7;
 
 constexpr unsigned cradlePin = 4;
 // An ID the DAL takes for the USB cradle.
@@ -323,6 +324,13 @@ void deviceSetCradle(Device* dev, bool attached) {
 }
 
 bool deviceCradleAttached(const Device* dev) { return !pxaGpioInputLevel(dev->gpio, cradlePin); }
+
+AttentionState deviceAttention(const Device* dev) {
+    if (dev->tungstenT3) return dev->tungstenT3->Attention();
+    const unsigned outputs = ucb1400IoOutputs(dev->ucb1400);
+    return {outputs & (1u << tungstenCLedIo) ? AttentionState::green : uint8_t{0},
+            (outputs & (1u << tungstenCVibratorIo)) != 0};
+}
 
 // A random locally administered address, as btvirt gives a controller.
 static std::array<uint8_t, 6> deviceNewBluetoothAddress() {

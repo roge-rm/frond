@@ -1364,6 +1364,7 @@ void SocPXA::ForwardClock(uint64_t seconds) {
 SoC::Attention SocPXA::GuestAttention() {
     if (x51vBoard) return x51vBoard->Attention();
     if (h4350Board) return h4350Board->Attention(GetTime());
+    if (deviceTypeIsPxaTungsten5(GetDeviceType())) return deviceAttention(dev);
     return treoBoard ? treoBoard->Attention() : Attention{};
 }
 

@@ -1340,7 +1340,9 @@
         "usb",
         "infrared",
         "microphone",
-        "built-in-keyboard"
+        "built-in-keyboard",
+        "indicators",
+        "vibrator"
       ],
       "hardware_supported": [
         "network",
@@ -1348,7 +1350,9 @@
         "usb",
         "infrared",
         "microphone",
-        "built-in-keyboard"
+        "built-in-keyboard",
+        "indicators",
+        "vibrator"
       ],
       "colour_lcd": false,
       "os": "palm-os",
@@ -1411,7 +1415,7 @@
       "fast_audio_md5": "",
       "network": true,
       "microphone": true,
-      "vibrate": false,
+      "vibrate": true,
       "serial": true,
       "keyboard": true,
       "usb": true,
@@ -1464,7 +1468,9 @@
         "usb",
         "infrared",
         "bluetooth",
-        "microphone"
+        "microphone",
+        "indicators",
+        "vibrator"
       ],
       "colour_lcd": false,
       "os": "palm-os",
@@ -1527,7 +1533,7 @@
       "fast_audio_md5": "",
       "network": false,
       "microphone": true,
-      "vibrate": false,
+      "vibrate": true,
       "serial": true,
       "keyboard": false,
       "usb": true,

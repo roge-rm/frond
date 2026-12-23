@@ -3,6 +3,7 @@
 
 #include <functional>
 
+#include "AttentionState.h"
 #include "BatteryPower.h"
 #include "i2cdev_TPS65010.h"
 #include "keys.h"
@@ -31,6 +32,9 @@ class TungstenT3Board {
     AudioInputDemand InputDemand() const { return codec.InputDemand(); }
     // The power chip's fourth pin turns the Bluetooth radio on while it is low.
     bool BluetoothOn() const { return power.PinDrivenLow(Tps65010::gpio4); }
+    AttentionState Attention() const {
+        return {power.LedOn() ? AttentionState::green : uint8_t{0}, power.Vibrating()};
+    }
     void SetPowerObserver(std::function<void()> observer) { power.SetPinObserver(std::move(observer)); }
     void SetSdCard(VSD* card, bool writeProtected);
     bool SliderOpen() const { return pxaGpioInputLevel(gpio, sliderPin); }

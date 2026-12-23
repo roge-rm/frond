@@ -66,6 +66,10 @@ class Tps65010 {
         return (registers[pins] & (pin << 4)) && !(registers[pins] & pin);
     }
 
+    // Bit 7 of each LED register: both set is on. The blink timer isn't modelled, as Palm's DAL blinks it itself.
+    bool LedOn() const { return registers[led1On] & registers[led1Period] & 0x80; }
+    bool Vibrating() const { return registers[coreConverter] & 2; }
+
     // Called after each write to the pins.
     void SetPinObserver(std::function<void()> observer) { pinsChanged = std::move(observer); }
 

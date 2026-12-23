@@ -65,9 +65,9 @@ internal val stagedDeviceInventory = listOf(
         chargingEmulated = true,
         colourLcd = false,
         os = "palm-os",
-        vibrate = false,
-        hardwarePresent = setOf("network", "serial", "usb", "infrared", "microphone", "built-in-keyboard"),
-        hardwareSupported = setOf("network", "serial", "usb", "infrared", "microphone", "built-in-keyboard"),
+        vibrate = true,
+        hardwarePresent = setOf("network", "serial", "usb", "infrared", "microphone", "built-in-keyboard", "indicators", "vibrator"),
+        hardwareSupported = setOf("network", "serial", "usb", "infrared", "microphone", "built-in-keyboard", "indicators", "vibrator"),
         storageSlots = listOf(
             StorageSlot(0, 1, "sd", listOf(
                 CardFamily("sdsc", 33554432L, 2147483648L, "legacy-profile-aligned-512", listOf(), listOf()),
@@ -137,9 +137,9 @@ internal val stagedDeviceInventory = listOf(
         chargingEmulated = true,
         colourLcd = false,
         os = "palm-os",
-        vibrate = false,
+        vibrate = true,
         hardwarePresent = setOf("infrared-keyboard", "serial", "usb", "infrared", "bluetooth", "microphone", "indicators", "vibrator"),
-        hardwareSupported = setOf("serial", "usb", "infrared", "bluetooth", "microphone"),
+        hardwareSupported = setOf("serial", "usb", "infrared", "bluetooth", "microphone", "indicators", "vibrator"),
         storageSlots = listOf(
             StorageSlot(0, 1, "sd", listOf(
                 CardFamily("sdsc", 33554432L, 1073741824L, "legacy-profile-aligned-512", listOf(), listOf()),
