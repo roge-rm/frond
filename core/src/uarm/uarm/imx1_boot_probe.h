@@ -102,6 +102,7 @@ struct Imx1ProbeOptions {
     bool graphicsIrqA13 = false;
     bool graphicsVirtualA4SourceOver = false;
     bool graphicsVirtualPackedMono = false;
+    Imx1Board board = Imx1Board::zodiac;
     Imx1GraphicsMode2Route graphicsMode2Route = Imx1GraphicsMode2Route::unknown;
     bool graphicsRawAuxKnown = false;
     uint32_t graphicsRawAux = 0;
@@ -117,6 +118,8 @@ struct Imx1ProbeOptions {
     bool gpioAInputKnown = false;
     uint32_t gpioAInput = 0;
     bool gpioBInputKnown = false;
+    // Port C's levels, pins 0 to 15, for the CLIÉ board only. The Zodiac's ROM never reads the port.
+    uint16_t gpioCInput = 0;
     uint32_t gpioBInput = 0;
     bool gpioDInputKnown = false;
     uint32_t gpioDInput = 0;
@@ -524,6 +527,13 @@ Imx1BootstrapAccess imx1MachineSetZodiacControl(Imx1Machine*, Imx1ZodiacControl,
 // scale 1024) turns into its full +-32767. The raw words are first = 512 - x and second = 512 + y.
 inline constexpr int imx1ZodiacStickTravel = 511;
 Imx1BootstrapAccess imx1MachineSetZodiacStick(Imx1Machine*, int x, int y, bool commit = true);
+// The CLIÉ board (Imx1ProbeOptions::board clieTj), between runs: the keys held, as Imx1ClieBoard::Key bits, the
+// converter's next samples, and its LCD registers and palette. Null for a Zodiac.
+Imx1BootstrapAccess imx1MachineSetClieKeys(Imx1Machine*, uint32_t pressed);
+Imx1BootstrapAccess imx1MachineSetClieSamples(Imx1Machine*, const Imx1ClieBoard::Samples&);
+const Imx1ClieBoard* imx1MachineClieBoard(const Imx1Machine*);
+// SDRAM as it is in memory, without the caches: what the LCD controller reads. Null outside it or before its set-up.
+const uint8_t* imx1MachinePeekRam(const Imx1Machine*, uint32_t address, uint32_t size);
 // v2 requires counters; absolute counters/recent rows are u64, memory stays u32.
 // A configured diagnosticSnapshot retains recent entries, without automatic emission.
 struct Imx1MachineDiagnosticSink {

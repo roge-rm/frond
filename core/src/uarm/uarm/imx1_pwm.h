@@ -10,7 +10,8 @@ enum class Imx1PwmAccess { ok, unmapped, width, sideEffect, externalInput };
 // MC9328MX1RM chapter 22. Functional timing, without a board output connection.
 class Imx1Pwm {
    public:
-    Imx1PwmAccess access(uint32_t address, uint32_t size, bool write, uint32_t& value);
+    // liveChanges lets a write change the clock of a running PWM or shorten its period, which starts the period again.
+    Imx1PwmAccess access(uint32_t address, uint32_t size, bool write, uint32_t& value, bool liveChanges = false);
     static const char* registerName(uint32_t address);
     static constexpr uint64_t interruptSource = uint64_t(1) << 34;
     void advance(uint64_t hclkCycles);

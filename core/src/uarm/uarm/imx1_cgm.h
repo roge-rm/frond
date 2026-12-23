@@ -43,6 +43,8 @@ class Imx1Cgm {
     uint64_t systemRestartRemaining() const { return systemRestartUnits; }
     // Units are 1 / MCU PLL numerator CLK32 periods, independent of System PLL edges.
     bool advanceSystemRestart(uint64_t units);
+    // SPCTL0's rate from now on, with no restart time: for a CPU that runs from the System PLL itself.
+    void restartSystemPllAtOnce() { activeSpctl0 = spctl0; systemWriteDelay = 0; systemWritePhase = 0; }
     // Nominal programmed ratio to CLK32, without asserting a valid or locked output.
     Imx1PllRatio mcuPllTargetRatio() const { return mcuRatio.of(mpctl0); }
     // Reset output is known; programmed output needs restart completion and an explicit assumption.

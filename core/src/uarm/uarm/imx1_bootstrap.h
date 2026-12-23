@@ -8,6 +8,7 @@
 #include "guest_memory.h"
 #include "imx1_aitc.h"
 #include "imx1_cgm.h"
+#include "imx1_clie_board.h"
 #include "imx1_gpio.h"
 #include "imx1_eim.h"
 #include "imx1_timer.h"
@@ -162,6 +163,16 @@ class Imx1Bootstrap {
     void pcmFrameRate(uint64_t& numerator, uint64_t& denominator) const;
     // A GPIO port's register by index (0 DDIR, 1 OCR1, 7 DR, 8 GIUS, 9 SSR, 14 GPR, ...).
     uint32_t gpioRegister(unsigned port, unsigned index) const { return gpio.registerValue(port, index); }
+    // The board's own parts. A Zodiac has none of the CLIÉ's and never reaches them.
+    void setBoard(Imx1Board kind) { board = kind; i2c.setSplitStart(kind == Imx1Board::clieTj); }
+    bool clieBoard() const { return board == Imx1Board::clieTj; }
+    const Imx1ClieBoard& clieState() const { return clie; }
+    void setClieSamples(const Imx1ClieBoard::Samples& samples) { SourceChange change(*this); clie.setSamples(samples); }
+    // The keys held down, as Imx1ClieBoard::Key bits. The matrix columns on port A follow, with their interrupts.
+    Imx1BootstrapAccess setClieKeys(uint32_t pressed);
+    // Saved in its own section, only by a CLIÉ.
+    static constexpr uint32_t clieStateVersion = Imx1ClieBoard::stateVersion;
+    template <class A> void stateClie(A& a) { SourceChange change(*this); clie.state(a); }
     void setLcdcContrastOnly(bool enabled) { lcdcContrastOnly = enabled; }
     uint32_t lcdcContrastPhase() const { return contrastPhase; }
     // LCDC PWMR (0x0020502c) as last written: on the Zodiac its contrast output sets the speaker volume.
@@ -448,6 +459,12 @@ class Imx1Bootstrap {
     // Instruction reads cannot issue SDRAM commands or consume peripheral state.
     bool instructionRead(uint32_t address, uint32_t size, uint32_t& value) const;
     bool cacheMemoryRange(uint32_t address, uint32_t size, bool write) const;
+    // A range of SDRAM in normal mode as it is in memory, null for any other or a bank nothing has written.
+    const uint8_t* sdramBytes(uint32_t address, uint32_t size) const {
+        if (address < 0x08000000 || !cacheMemoryRange(address, size, false)) return nullptr;
+        const auto& s = sdram[(address - 0x08000000) >> 26];
+        return s.ram.empty() ? nullptr : s.ram.data() + (address & 0x03ffffff);
+    }
     // Each SDRAM bank's span [lo, hi) that cacheMemoryRange accepts every range inside, as lo, hi, lo, hi (0, 0 for
     // none). Kept wherever a bank's size, control or mode changes; the address holds for the board's life.
     const uint32_t* cacheRamWindows() const { return cacheWindows; }
@@ -556,8 +573,11 @@ class Imx1Bootstrap {
     void takeExternalReset(Imx1Bootstrap& other) {
         SourceChange change(*this);
         takeMemory(other);
-        cgm = other.cgm;
-        if (other.systemStop != stopRunning) cgm.restartAfterStop();
+        // The Zodiac's boot code expects its PLLs as they were. The CLIÉ's sets both up again, so they start at reset.
+        if (!clieBoard()) {
+            cgm = other.cgm;
+            if (other.systemStop != stopRunning) cgm.restartAfterStop();
+        }
         for (unsigned bank = 0; bank < 2; ++bank) {
             auto& to = sdram[bank];
             const auto& from = other.sdram[bank];
@@ -792,6 +812,12 @@ class Imx1Bootstrap {
         ymfLineRefused = true;
         return false;
     }
+    // The board is set by the machine, not saved. The CLIÉ's parts go in stateClie.
+    Imx1ClieBoard clie;
+    Imx1Board board = Imx1Board::zodiac;
+    Imx1BootstrapAccess clieAccess(uint32_t address, uint32_t size, bool write, uint32_t& value);
+    // The key matrix's columns on these pins, which follow the rows the guest drives.
+    bool clieColumns(Imx1Gpio& pins) const;
     void (*dmaStoreHook)(void*, uint32_t) = nullptr;
     void* dmaStoreContext = nullptr;
     // In the memory DMA section (stateMemoryDma): the memory-to-memory channels under way and the HCLK periods
@@ -818,10 +844,12 @@ class Imx1Bootstrap {
     };
 
    public:
+    struct ClieLayout { uint64_t before; Imx1ClieBoard clie; Imx1Board board; };
     static constexpr size_t unsavedBytes = sizeof(RunCache) + sizeof(CardDma) + sizeof(MemoryDma) + 5 * sizeof(void*) +
                                            Imx1Mmcsd::unsavedBytes + sizeof(Imx1Ymf768) + sizeof(uint64_t) +
                                            sizeof(LazyReference) + 2 * sizeof(uint32_t) + Imx1Cgm::unsavedBytes +
-                                           2 * Imx1Uart::unsavedBytes + sizeof(cacheWindows);
+                                           2 * Imx1Uart::unsavedBytes + sizeof(cacheWindows) +
+                                           sizeof(ClieLayout) - alignof(ClieLayout);
 };
 
 #if defined(__GLIBCXX__) && defined(__x86_64__)

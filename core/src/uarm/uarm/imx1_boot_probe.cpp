@@ -3257,6 +3257,7 @@ bool bootstrapThumb(uint16_t i, const uint32_t* r, bool blPrefix, bool alignment
 // Board settings that come from the options and never change afterwards. A state load builds
 // its board the same way and holds the saved copies of these to it.
 void configureBoard(Imx1Bootstrap& board, const Imx1ProbeOptions& options) {
+    board.setBoard(options.board);
     board.setLcdcContrastOnly(options.lcdcContrastOnly);
     board.setMmcsdEmptySlot(options.mmcsdEmptySlot);
     if (options.bootstrapPeripherals) board.connectCpuInterrupts();
@@ -3290,6 +3291,9 @@ Imx1Machine* imx1MachineCreate(const uint8_t* rom, uint32_t size, Imx1ProbeEntry
         return nullptr;
     }
     if (options && (options->idleHclkBudget > imx1ProbeMaximumIdleHclk ||
+        (options->board == Imx1Board::clieTj && (!options->bootstrapPeripherals || options->lcdcContrastOnly || options->ramMiB != 16 ||
+          options->graphicsProfile != Imx1GraphicsProfile::strict || !options->gpioAInputKnown || !options->gpioBInputKnown ||
+          !options->gpioDInputKnown)) ||
         !imx1ProbeGpioEventValid(*options, UINT32_MAX) || ((options->lcdcContrastOnly || options->mmcsdEmptySlot) && !options->bootstrapPeripherals) ||
         (options->virtualMpllRetune && (!options->bootstrapPeripherals || !options->assumeMpllSettled)) ||
         !imx1GraphicsProfileValid(options->graphicsProfile) ||
@@ -3359,6 +3363,7 @@ Imx1Machine* imx1MachineCreate(const uint8_t* rom, uint32_t size, Imx1ProbeEntry
     }
     if (p->options.gpioBInputKnown) p->peripherals.setGpioInput(1, p->options.gpioBInput);
     if (p->options.gpioDInputKnown) p->peripherals.setGpioDInput(p->options.gpioDInput);
+    if (p->options.board == Imx1Board::clieTj) p->peripherals.setGpioInput(2, p->options.gpioCInput);
     configureBoard(p->peripherals, p->options);
     p->peripherals.setI2cBus(p->options.i2cBus);
     p->peripherals.setI2cObserver(Probe::i2cEvent, p);
@@ -4644,6 +4649,25 @@ Imx1BootstrapAccess imx1MachineSetMmcsdCard(Imx1Machine* machine, VSD* card, boo
     p->peripherals.attachMmcsdCard(card);
     return p->peripherals.transitionGpioInputs(values, masks, true);
 }
+Imx1BootstrapAccess imx1MachineSetClieKeys(Imx1Machine* machine, uint32_t pressed) {
+    if (!machine) return Imx1BootstrapAccess::sequence;
+    auto* p = machine->probe;
+    if (p->stopped || p->terminal || !p->peripherals.clieBoard()) return Imx1BootstrapAccess::sequence;
+    return p->peripherals.setClieKeys(pressed);
+}
+Imx1BootstrapAccess imx1MachineSetClieSamples(Imx1Machine* machine, const Imx1ClieBoard::Samples& samples) {
+    if (!machine) return Imx1BootstrapAccess::sequence;
+    auto* p = machine->probe;
+    if (p->stopped || p->terminal || !p->peripherals.clieBoard()) return Imx1BootstrapAccess::sequence;
+    p->peripherals.setClieSamples(samples);
+    return Imx1BootstrapAccess::ok;
+}
+const Imx1ClieBoard* imx1MachineClieBoard(const Imx1Machine* machine) {
+    return machine && machine->probe->peripherals.clieBoard() ? &machine->probe->peripherals.clieState() : nullptr;
+}
+const uint8_t* imx1MachinePeekRam(const Imx1Machine* machine, uint32_t address, uint32_t size) {
+    return machine ? machine->probe->peripherals.sdramBytes(address, size) : nullptr;
+}
 void imx1MachineSetMmcsdCardId(Imx1Machine* machine, const char* id) {
     if (machine) machine->probe->mmcsdCardId.assign(id ? id : "", id ? strnlen(id, imx1CardIdBytes) : 0);
 }
@@ -5091,7 +5115,7 @@ std::vector<StateOptionField> stateOptionFields(const Imx1ProbeOptions& o, uint3
         for (int index = 0; index < 256; ++index)
             indexed = stateLayoutMix(indexed, uint64_t(int64_t(o.cs4IndexedInputs.sample(bank, index))));
     const auto& pen = o.aspPenInputs;
-    return {
+    std::vector<StateOptionField> fields{
         {"entry", alias},
         {"graphicsProfile", uint64_t(o.graphicsProfile)},
         {"cs5ResetStatusInputKnown", o.cs5ResetStatusInputKnown}, {"cs5ResetStatusInput", o.cs5ResetStatusInput},
@@ -5132,6 +5156,12 @@ std::vector<StateOptionField> stateOptionFields(const Imx1ProbeOptions& o, uint3
         {"gpioDInputKnown", o.gpioDInputKnown}, {"gpioDInput", o.gpioDInput},
         {"ramMiB", o.ramMiB},
     };
+    // Only a CLIÉ's states name its board, so a Zodiac's stay as they were.
+    if (o.board != Imx1Board::zodiac) {
+        fields.push_back({"board", uint64_t(o.board)});
+        fields.push_back({"gpioCInput", o.gpioCInput});
+    }
+    return fields;
 }
 
 const uint8_t* stateRomDigest(const Probe& p) {
@@ -5358,6 +5388,12 @@ Imx1StateInfo decodeState(const Probe& p, const uint8_t* data, size_t size, uint
         staged.board->stateUnalignedDma(a);
         if (!finish(a)) return info;
     } else if (info.status != S::ok) return info;
+    // The CLIÉ board's own parts, in every state of one.
+    if (p.options.board == Imx1Board::clieTj) {
+        if (!open("TJBD", Imx1Bootstrap::clieStateVersion, true, a)) return info;
+        staged.board->stateClie(a);
+        if (!finish(a)) return info;
+    }
     // The YMF768 section, in states saved with the chip on. Without it the chip starts reset and GPIO B15
     // stays at the state's level, so an older session runs as it did until the ROM next touches the chip.
     staged.ymfSection = open("YMF ", Imx1Bootstrap::ymf768StateVersion, false, a);
@@ -5536,6 +5572,11 @@ Imx1StateStatus imx1MachineSaveState(Imx1Machine* machine, std::vector<uint8_t>&
     if (p->peripherals.dmaUnalignedSet()) {
         auto a = file.begin(stateFourcc("UDMA"), Imx1Bootstrap::unalignedDmaStateVersion);
         p->peripherals.stateUnalignedDma(a);
+        file.end();
+    }
+    if (p->peripherals.clieBoard()) {
+        auto a = file.begin(stateFourcc("TJBD"), Imx1Bootstrap::clieStateVersion);
+        p->peripherals.stateClie(a);
         file.end();
     }
     if (p->peripherals.ymf768Enabled()) {

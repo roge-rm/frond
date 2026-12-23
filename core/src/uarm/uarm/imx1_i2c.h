@@ -37,6 +37,8 @@ using Imx1I2cObserver = void (*)(void*, const Imx1I2cTransfer&, Imx1I2cResponse)
 class Imx1I2c {
    public:
     void setSingleMasterScenario(bool enabled) { singleMaster = enabled; }
+    // The CLIÉ driver sets MSTA first and MTX in a second write, before the address byte.
+    void setSplitStart(bool enabled) { splitStart = enabled; }
     void setBus(Imx1I2cBus* source) { bus = source; }
     void setObserver(Imx1I2cObserver callback, void* context) { observer = callback; observerContext = context; }
     Imx1I2cAccess access(uint32_t address, uint32_t size, bool write, uint32_t& value);
@@ -69,6 +71,7 @@ class Imx1I2c {
     uint8_t ownAddress = 0, frequency = 0, control = 0, status = 0x81, data = 0;
     bool singleMaster = false, awaitingAddress = false, addressed = false, readDirection = false;
     bool inFlight = false, receivedNack = false;
+    bool splitStart = false;  // fixed by the board, so not in the state
     uint64_t remaining = 0;
     Imx1I2cTransfer pending{};
     Imx1I2cAccess failure = Imx1I2cAccess::ok;

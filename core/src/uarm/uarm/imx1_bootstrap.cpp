@@ -203,6 +203,8 @@ uint64_t Imx1Bootstrap::idleQuietHclk() const {
     if (!pwm.usesReference() && pwm.enabled())
         quiet = std::min(quiet, imx1StepsUntilDivided(pwm.idleQuietCycles(), cgm.perclk1Divider(), perclk1Phase, bus));
     quiet = std::min(quiet, i2c.idleQuietHclk());
+    if (clie.spiBusy())
+        quiet = std::min(quiet, imx1StepsUntilDivided(clie.quietPerclk2(), cgm.perclk2Divider(), perclk2Phase, bus));
     if (const auto cycles = asp.idleQuietPerclk2())
         quiet = std::min(quiet, imx1StepsUntilDivided(cycles, cgm.perclk2Divider(), perclk2Phase, bus));
     if (sysctrl.dmaClockEnabled() && dmaResetClocks) quiet = std::min<uint64_t>(quiet, dmaResetClocks);
@@ -363,6 +365,7 @@ void Imx1Bootstrap::advanceSystemOutput(uint64_t systemClocks, bool wholeWritePe
     mmcsd.advancePerclk2(contrastClocks / cgm.perclk2Divider());
     if (mmcsd.dataWaiting()) cardDmaService();
     asp.advance(contrastClocks / cgm.perclk2Divider());
+    if (clieBoard()) clie.advancePerclk2(contrastClocks / cgm.perclk2Divider());
     perclk2Phase = contrastClocks % cgm.perclk2Divider();
     const uint64_t clocks = systemClocks + perclk1Phase;
     const uint32_t divider = cgm.perclk1Divider();
@@ -904,7 +907,7 @@ Imx1AitcPending Imx1Bootstrap::interruptPending() const {
 }
 
 void Imx1Bootstrap::setRamMiB(uint32_t size) {
-    sdram[0].bytes = size == 32 ? 0x02000000 : size == 128 ? 0x04000000 : 0;
+    sdram[0].bytes = size == 16 && clieBoard() ? 0x01000000 : size == 32 ? 0x02000000 : size == 128 ? 0x04000000 : 0;
     sdram[1].bytes = size == 128 ? 0x04000000 : 0;
     updateCacheWindows();
 }
@@ -999,6 +1002,7 @@ Imx1BootstrapAccess Imx1Bootstrap::access(uint32_t address, uint32_t size, bool 
     SourceChange change(*this);
     if (Imx1Rtc::registerName(address) || Imx1Watchdog::registerName(address) || Imx1Pwm::registerName(address))
         syncReference();
+    if (clieBoard() && Imx1ClieBoard::owns(address)) return clieAccess(address, size, write, value);
     if (address >= 0x00218000 && address < 0x0021802c) {
         if (size != 4 || (address & 3)) return Imx1BootstrapAccess::width;
         if (address == 0x00218000) {
@@ -1259,6 +1263,10 @@ Imx1BootstrapAccess Imx1Bootstrap::access(uint32_t address, uint32_t size, bool 
             (address == 0x0021b004 || (address == 0x0021b000 && (value & 0x00200000))))
             return Imx1BootstrapAccess::sideEffect;
         // Holding System PLL output high requires the independent asynchronous MCU clock.
+        // The CLIÉ's DAL restarts the System PLL with the CPU still on it, before anything is timed (0x13ef8), and
+        // polls until it is through. There the new rate takes over at once.
+        const bool restartAtOnce = clieBoard() && write && address == 0x0021b000 && (value & 0x00400000) && cpuClockMode != 3;
+        if (restartAtOnce) value &= ~0x00400000u;
         if (write && address == 0x0021b000 && (value & 0x00400000) && cpuClockMode != 3)
             return Imx1BootstrapAccess::sideEffect;
         // MPEN alone is only cleared by a CPU on HCLK. With SPEN cleared too it is stop mode, which an
@@ -1267,8 +1275,18 @@ Imx1BootstrapAccess Imx1Bootstrap::access(uint32_t address, uint32_t size, bool 
             ((cpuClockMode != 0 && (value & 2)) || !cgm.mcuPowerQualified())) return Imx1BootstrapAccess::sideEffect;
         // The shutdown count is not restarted or called off by a write (table 12-5 has an interrupt only).
         if (write && systemStop != stopRunning) return Imx1BootstrapAccess::sideEffect;
+        if (write && clie.spiBusy()) return Imx1BootstrapAccess::sideEffect;
+        // Field 7 of the CLKO source is reserved in table 12-6, and the CLIÉ writes it. Only the pin would show it.
+        const bool clieClock = clieBoard() && address == 0x0021b000;
+        const uint32_t clockOutput = value & 0xe0000000;
+        if (clieClock && write) value &= 0x1fffffff;
         auto next = cgm;
         const auto result = next.access(address, size, write, value);
+        if (restartAtOnce && result == Imx1CgmAccess::ok) next.restartSystemPllAtOnce();
+        if (clieClock && result == Imx1CgmAccess::ok) {
+            if (write) { clie.clockOutput = clockOutput; value |= clockOutput; }
+            else value |= clie.clockOutput;
+        }
         if (result == Imx1CgmAccess::ok && write && !next.systemPllEnabled()) {
             // HCLK stops under whatever is still running on it. The ROM's sleep path turns these off first.
             if (timer1.enabled() || timer2.enabled() || uart1.busy() || uart2.busy() || i2c.active() ||
@@ -1308,7 +1326,7 @@ Imx1BootstrapAccess Imx1Bootstrap::access(uint32_t address, uint32_t size, bool 
             if (perclk2Changed && mmcsd.clockRunning())
                 return Imx1BootstrapAccess::sideEffect;
             const bool peripheralChanged = next.perclk1Divider() != cgm.perclk1Divider();
-            if (cpuClockMode == 3 && peripheralChanged) return Imx1BootstrapAccess::sideEffect;
+            if (cpuClockMode == 3 && peripheralChanged && !clieBoard()) return Imx1BootstrapAccess::sideEffect;
             if (peripheralChanged && (timer1.enabled() || timer2.enabled()))
                 return Imx1BootstrapAccess::sideEffect;
             // The ASP runs on PERCLK2 (table 12-6), so only that divider matters to a conversion. The ROM's
@@ -1414,7 +1432,7 @@ Imx1BootstrapAccess Imx1Bootstrap::access(uint32_t address, uint32_t size, bool 
     if (Imx1Pwm::registerName(address)) {
         auto next = pwm;
         uint32_t preview = value;
-        const auto result = next.access(address, size, write, preview);
+        const auto result = next.access(address, size, write, preview, clieBoard());
         if (result == Imx1PwmAccess::ok) {
             auto controller = aitc;
             setInterruptInputs(controller, i2c, rtc, timer1, timer2, asp, next, gpio);
@@ -1469,7 +1487,25 @@ Imx1BootstrapAccess Imx1Bootstrap::access(uint32_t address, uint32_t size, bool 
             case Imx1BtaAccess::sideEffect: return Imx1BootstrapAccess::sideEffect;
         }
     }
+    // The silicon ID register of an MC9328MXL, which the ROM picks its flash timings by (0x1d684).
+    if (clieBoard() && address == 0x0021b804) {
+        if (size != 4) return Imx1BootstrapAccess::width;
+        if (write) return Imx1BootstrapAccess::sideEffect;
+        value = 0x00d4c01d;
+        return Imx1BootstrapAccess::ok;
+    }
     if (Imx1Sysctrl::registerName(address)) {
+        // GPCR's MMA and CSI access bits: no part of the board uses either, so they only read back.
+        if (clieBoard() && address == 0x0021b80c && size == 4) {
+            constexpr uint32_t bits = 0x8003;
+            uint32_t rest = (value & ~bits) | 3;
+            const auto status = sysctrl.access(address, size, write, rest);
+            if (status == Imx1SysctrlAccess::reservedBits) return Imx1BootstrapAccess::reservedBits;
+            if (status != Imx1SysctrlAccess::ok) return Imx1BootstrapAccess::sideEffect;
+            if (write) clie.accessControl = value & bits;
+            else value = (rest & ~bits) | clie.accessControl;
+            return Imx1BootstrapAccess::ok;
+        }
         switch (sysctrl.access(address, size, write, value)) {
             case Imx1SysctrlAccess::ok: return Imx1BootstrapAccess::ok;
             case Imx1SysctrlAccess::unmapped: return Imx1BootstrapAccess::unmapped;
@@ -1482,10 +1518,15 @@ Imx1BootstrapAccess Imx1Bootstrap::access(uint32_t address, uint32_t size, bool 
     if (Imx1Gpio::registerName(address)) {
         auto next = gpio;
         uint32_t preview = value;
-        const auto status = next.access(address, size, write, preview);
+        auto status = Imx1GpioAccess::ok;
+        // A port's software reset (32.5.16) is over in three system clocks, before the guest can read it back.
+        if (clieBoard() && write && size == 4 && (address & 0xff) == 0x3c && value == 1) next.softwareReset((address >> 8) & 3);
+        else status = next.access(address, size, write, preview);
+        if (status == Imx1GpioAccess::ok && clieBoard() && write && address < 0x0021c100 && !clieColumns(next))
+            return Imx1BootstrapAccess::sideEffect;
         if (status == Imx1GpioAccess::ok) {
             if (i2c.active() && !next.i2cPinsSelected()) return Imx1BootstrapAccess::sideEffect;
-            if (timer2.outputIsolationRequired() && !next.timer2OutputIsolated())
+            if (!clieBoard() && timer2.outputIsolationRequired() && !next.timer2OutputIsolated())
                 return Imx1BootstrapAccess::sideEffect;
             auto controller = aitc;
             setInterruptInputs(controller, i2c, rtc, timer1, timer2, asp, pwm, next);
@@ -1510,8 +1551,9 @@ Imx1BootstrapAccess Imx1Bootstrap::access(uint32_t address, uint32_t size, bool 
         auto& timer = address < 0x00203000 ? timer1 : timer2;
         auto next = timer;
         uint32_t preview = value;
+        // Nothing on the CLIÉ is on the timers' output pins.
         const auto result = next.access(address & 0xfff, size, write, preview,
-                                        address >= 0x00203000 && gpio.timer2OutputIsolated());
+                                        clieBoard() || (address >= 0x00203000 && gpio.timer2OutputIsolated()));
         switch (result) {
             case Imx1TimerAccess::ok: break;
             case Imx1TimerAccess::unmapped: return Imx1BootstrapAccess::unmapped;
@@ -1562,6 +1604,41 @@ Imx1BootstrapAccess Imx1Bootstrap::access(uint32_t address, uint32_t size, bool 
     return Imx1BootstrapAccess::ok;
 }
 
+bool Imx1Bootstrap::clieColumns(Imx1Gpio& pins) const {
+    const uint32_t levels = clie.columns(pins.registerValue(0, 7), pins.registerValue(0, 0), pins.registerValue(0, 8));
+    if ((pins.inputSample(0) & Imx1ClieBoard::columnPins) == levels) return true;
+    return pins.transitionInput(0, levels, Imx1ClieBoard::columnPins) == Imx1GpioAccess::ok;
+}
+
+Imx1BootstrapAccess Imx1Bootstrap::setClieKeys(uint32_t pressed) {
+    if (!clieBoard() || (pressed & ~Imx1ClieBoard::keyMask)) return Imx1BootstrapAccess::sideEffect;
+    SourceChange change(*this);
+    const uint32_t before = clie.keysPressed();
+    clie.setKeys(pressed);
+    auto next = gpio;
+    if (!clieColumns(next)) {
+        clie.setKeys(before);
+        return Imx1BootstrapAccess::sideEffect;
+    }
+    gpio = next;
+    runCache.driveSettled = false;
+    return Imx1BootstrapAccess::ok;
+}
+
+Imx1BootstrapAccess Imx1Bootstrap::clieAccess(uint32_t address, uint32_t size, bool write, uint32_t& value) {
+    if (!Imx1ClieBoard::registerName(address)) return Imx1BootstrapAccess::unmapped;
+    // The Memory Stick controller's registers are halfwords, the others words.
+    if (size != (Imx1ClieBoard::memoryStick(address) ? 2u : 4u)) return Imx1BootstrapAccess::width;
+    switch (clie.access(address, write, value)) {
+        case Imx1ClieAccess::ok: return Imx1BootstrapAccess::ok;
+        case Imx1ClieAccess::unmapped: return Imx1BootstrapAccess::unmapped;
+        case Imx1ClieAccess::width: return Imx1BootstrapAccess::width;
+        case Imx1ClieAccess::reservedBits: return Imx1BootstrapAccess::reservedBits;
+        case Imx1ClieAccess::sideEffect: break;
+    }
+    return Imx1BootstrapAccess::sideEffect;
+}
+
 Imx1BootstrapAccess Imx1Bootstrap::sdramControl(unsigned bank, bool write, uint32_t& value) {
     auto& s = sdram[bank];
     if (!write) {
@@ -1576,13 +1653,17 @@ Imx1BootstrapAccess Imx1Bootstrap::sdramControl(unsigned bank, bool write, uint3
     const uint32_t mode = (value >> 28) & 7;
     const uint32_t geometry = value & 0x03ffffff;
     const uint32_t base = geometry & ~0x0000f000u;
-    if (!(value & 0x80000000) || (value & 0x08000000) || mode > 3 ||
+    if (clieBoard()) {
+        // 12 rows and 9 columns, 16 MiB. The ROM sets the timing bits before the commands and the refresh rate after.
+        if (!(value & 0x80000000) || (value & 0x08000000) || mode > 3 ||
+            geometry != (mode ? 0x0111c200u : 0x0111a267u)) return Imx1BootstrapAccess::sideEffect;
+    } else if (!(value & 0x80000000) || (value & 0x08000000) || mode > 3 ||
         (base != 0x01120200 && base != 0x02120200)) return Imx1BootstrapAccess::sideEffect;
     if (!s.bytes) return Imx1BootstrapAccess::memoryUnavailable;
-    if (((value >> 24) & 3) != (s.bytes == 0x02000000 ? 1u : 2u))
+    if (!clieBoard() && ((value >> 24) & 3) != (s.bytes == 0x02000000 ? 1u : 2u))
         return Imx1BootstrapAccess::sideEffect;
     const uint32_t normal = base | (s.bytes == 0x02000000 ? 0x9000 : 0xd000);
-    if ((mode && geometry != base) || (!mode && geometry != normal))
+    if (!clieBoard() && ((mode && geometry != base) || (!mode && geometry != normal)))
         return Imx1BootstrapAccess::sideEffect;
     if (mode == 0 && (!s.precharged || s.refreshes < 8 || !s.modeSet))
         return Imx1BootstrapAccess::sequence;
@@ -1604,9 +1685,11 @@ Imx1BootstrapAccess Imx1Bootstrap::sdramAccess(unsigned bank, uint32_t offset, u
     if (mode) {
         if (size != 4 || (offset & 3)) return Imx1BootstrapAccess::width;
         // Sections 24.5.3/4/5 and 24.7.3: these accesses issue commands, without RAM data.
-        if (mode == 1 && offset == 0x00200000) s.precharged = true;
+        // Precharge drives A10 and the mode read the mode word, at the row bits the geometry gives.
+        const uint32_t precharge = clieBoard() ? 0x00100000 : 0x00200000, modeWord = clieBoard() ? 0x00088c00 : 0x00111800;
+        if (mode == 1 && offset == precharge) s.precharged = true;
         else if (mode == 2 && offset == 0 && s.precharged) ++s.refreshes;
-        else if (mode == 3 && offset == 0x00111800 && s.refreshes >= 8) s.modeSet = true;
+        else if (mode == 3 && offset == modeWord && s.refreshes >= 8) s.modeSet = true;
         else return Imx1BootstrapAccess::sequence;
         updateCacheWindows();
         if (!write) value = 0;  // Command-read data is unspecified, diagnostic value only.
