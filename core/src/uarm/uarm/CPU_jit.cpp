@@ -32,6 +32,7 @@ static_assert(Dynarmic::A32::FrondArm1136InstructionCache::count == (1u << CACHE
 static_assert(Dynarmic::A32::FrondArm1136InstructionCache::lineBits == CACHE_LINE_WIDTH_BITS);
 
 #include "gles_hle.h"
+#include "wince_lzx_hle.h"
 #include "zodiac_twgfx_hle.h"
 static bool cpuPrvFastEngine;
 bool cpuSetFastEngine(bool fast) {
@@ -1960,6 +1961,27 @@ int cpuJitWinceHleHead(ArmCpu *cpu, uint32_t pc, uint32_t) {
     return 0;
 }
 
+// Fast's native LZX decoder loops (wince_lzx_hle.h). FROND_LZX_HLE=0 turns them off, for measuring.
+static bool cpuPrvLzxHleOn = [] {
+    const char *v = getenv("FROND_LZX_HLE");
+    return !(v && *v && !strcmp(v, "0"));
+}();
+
+void cpuSetLzxHle(bool on) { cpuPrvLzxHleOn = on; }
+bool cpuLzxHleOn() { return cpuPrvLzxHleOn; }
+
+// Whether pc is a head of the LZX decoder's loops with all of its code there.
+bool cpuJitLzxHead(ArmCpu *cpu, uint32_t pc) {
+    if (!cpuPrvLzxHleOn || !cpu->jitFcseMva || wincelzx::loopAt(pc) == wincelzx::none || !cpuPrvFastBlocksModel(cpu) ||
+        !cpu->jitBlocks)
+        return false;
+    for (const wincehle::Range &g : wincelzx::kRanges) {
+        const uint8_t *host = cpuJitHostWords(cpu, g.va, nullptr);
+        if (!host || wincehle::hashBytes(host, 4 * g.count) != g.hash) return false;
+    }
+    return true;
+}
+
 // Whether a word store at va in the current mode would land in plain memory with no abort (ARM920T Fast blocks).
 bool cpuJitStoreAllowed(ArmCpu *cpu, uint32_t va) {
     if (!cpuPrvFastBlocksModel(cpu) || !cpu->leanPage || (va & 3)) return false;
@@ -2000,6 +2022,8 @@ bool cpuJitPlain(ArmCpu *cpu, uint32_t pc, uint32_t word, bool thumb) {
     if (unlikely(twgfxhle::Armed()) && !thumb && twgfxhle::EntryAt(pc) >= 0) return false;
     // A WinCE slot routine's head: the JIT's interpreter fallback runs the routine natively (Env::Hle).
     if (unlikely(cpu->jitFcseMva) && !thumb && cpuJitWinceHleHead(cpu, pc, word)) return false;
+    // One of the LZX decoder's loop heads, the same way (Env::LzxHle).
+    if (unlikely(cpu->jitFcseMva) && !thumb && cpuJitLzxHead(cpu, pc)) return false;
     if (cpuPrvArmOnly<ARM_KIND_ANY>(cpu) && !cpu->saLate) return !thumb && !(pc & 3) && cpuPrvArm7100JitPlain(word);
     // StrongARM late charges: coprocessor instructions and the unconditional space go to the step, which has the
     // SA-1100's own.

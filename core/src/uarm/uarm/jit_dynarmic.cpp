@@ -38,6 +38,7 @@
 #include "pxa270_WMMX.h"
 #include "pxa3xx_WMMX.h"
 #include "wince_hle.h"
+#include "wince_lzx_hle.h"
 #include "gles_hle.h"
 #include "zodiac_twgfx_hle.h"
 #include "zodiac_twgfx_charges.h"
@@ -151,6 +152,7 @@ struct Stats {
     uint64_t xscaleMsr = 0, xscaleLdm = 0;  // XScale WinCE MSR CPSRs in place (PsrInPlace), LDM^s with PC (LdmReturn)
     uint64_t abortData = 0, abortFetch = 0;  // ARM920T aborts the CPU took right after a run (jitNoteAbortTaken)
     uint64_t hleClears = 0, hleClearsEmpty = 0, hleRestores = 0, hleFallbacks = 0;  // WinCE slot HLE (Env::Hle)
+    uint64_t lzxCalls = 0, lzxInstructions = 0, lzxFallbacks = 0;  // LZX decoder loops (Env::LzxHle)
     uint64_t hleAborts = 0;  // data aborts whose handler and slot restore ran natively (Env::HleAbort)
     struct InvalLineProfile {
         uint64_t calls = 0, samples = 0, ns = 0, sameLine = 0, clockNs = 0;
@@ -4639,13 +4641,13 @@ struct Env final : public A32::UserCallbacks {
         bool marked = false;
         uint32_t ttb = 0;
     };
-    HleCheck hleCheck[3];  // clear, restore, abort entry
+    HleCheck hleCheck[4];  // clear, restore, abort entry, LZX decoder
     // Marked words by folded physical page (pa >> 12): a bit per word, as CodeWordsPa gives them.
     std::unordered_map<uint32_t, std::array<uint64_t, 16>> hleMarks;
     PageCount hleMarkCount;
 
     void HleForget() {
-        hleCheck[0].marked = hleCheck[1].marked = hleCheck[2].marked = false;
+        for (HleCheck &k : hleCheck) k.marked = false;
         hleModelSet = false;
         hleMarks.clear();
         hleMarkCount.Clear();
@@ -4707,7 +4709,8 @@ struct Env final : public A32::UserCallbacks {
         it->second[at >> 6] |= uint64_t(1) << (at & 63);
     }
 
-    // The routine's words are where the table has them. which: 0 for the clear, 1 for the restore, 2 the abort entry.
+    // The routine's words are where the table has them. which: 0 for the clear, 1 for the restore, 2 the abort entry, 3
+    // the LZX decoder.
     bool HleCode(const wincehle::Range *ranges, uint32_t n, unsigned which) {
         HleCheck &k = hleCheck[which];
         const uint32_t ttb = cpuJitTtb(cpu);
@@ -5560,6 +5563,46 @@ struct Env final : public A32::UserCallbacks {
     // A GLES HLE export's entry (gles_hle.h, cpuJitPlain left it out of the block): the HLE runs the call and the
     // run goes on at the return address, its clocks taken from the budget (a late charge past it, then the run
     // ends). A call it passes on goes to the interpreter step, which runs the guest's instruction.
+    // The ticks of one instruction where every one costs the same (no cost model), 0 elsewhere.
+    uint64_t PlainTick() const { return model.on || memoryCost ? 0 : model.Ticks(false, 0xe1a00000u); }
+
+    // The LZX decoder's memory, a page at a time: what generated code reads and writes without a callback.
+    struct LzxHost {
+        Env *e;
+        const uint8_t *read(uint32_t va) {
+            return (const uint8_t *)(uintptr_t((*e->pages)[e->Mva(va) >> 12]) & ~uintptr_t(1));
+        }
+        uint8_t *write(uint32_t va) {
+            uint8_t *const p = (*e->pages)[e->Mva(va) >> 12];
+            return uintptr_t(p) & 1 ? nullptr : p;
+        }
+    };
+    // One of the LZX decoder's loops from its head (wince_lzx_hle.h).
+    bool LzxHle(uint32_t pc) {
+        const uint64_t tick = PlainTick();
+        const uint32_t cpsr = jit->Cpsr();
+        Live();
+        const int64_t left = live.ticks ? *live.ticks - int64_t(hleHeld) : 0;
+        if (!tick || left <= 0 || !cpuLzxHleOn() || !cpuArm920JitFcseMva(cpu) || (cpsr & 0x20) || *cpuJitWaitingWord(cpu) ||
+            cpuArm920CodeHookAt(cpu, pc) || !HleCode(wincelzx::kRanges, wincelzx::kRangeCount, 3)) {
+            stats.lzxFallbacks++;
+            return false;
+        }
+        LzxHost host{this};
+        auto &r = jit->Regs();
+        r[15] = pc;
+        wincelzx::Decoder<LzxHost> decoder(host, r.data(), uint64_t(left) / tick, cpsr & 0xf0000000u);
+        if (!decoder.run(wincelzx::loopAt(pc))) {
+            stats.lzxFallbacks++;
+            return false;
+        }
+        HleCharge(decoder.ran * tick);
+        jit->SetCpsr((cpsr & 0x0fffffffu) | decoder.nzcv);
+        stats.lzxCalls++;
+        stats.lzxInstructions += decoder.ran;
+        return true;
+    }
+
     bool GlesHle(uint32_t pc) {
         const int index = gleshle::EntryAt(cpu, pc, false);
         if (index < 0) return false;
@@ -5596,6 +5639,7 @@ struct Env final : public A32::UserCallbacks {
         if (arm920 && (pc >> 16) == 0xf000u && !psrInterpret && TrapAbort(pc)) return;
         if (arm920 && wincehle::anyHeadAt(pc) && !psrInterpret && Hle(pc))
             return;
+        if (arm920 && !psrInterpret && fcse && wincelzx::loopAt(pc) && LzxHle(pc)) return;
         if (!psrInterpret && gleshle::Armed() && GlesHle(pc)) return;
         if (arm920 && !psrInterpret && twgfxhle::Armed() && TwGfxHle(pc)) return;
         if (psrInterpret) {
@@ -7546,6 +7590,11 @@ void jitWinceSlotCache(uint64_t *stashed, uint64_t *unstashed, uint64_t *misses)
 }
 
 uint64_t jitWinceHleAborts() { return stats.hleAborts; }
+void jitLzxHleCalls(uint64_t *calls, uint64_t *instructions, uint64_t *fallbacks) {
+    *calls = stats.lzxCalls;
+    *instructions = stats.lzxInstructions;
+    *fallbacks = stats.lzxFallbacks;
+}
 uint64_t jitWinceTrapAborts() { return stats.trapAborts; }
 void jitWinceDataAbortsInRun(uint64_t *taken, uint64_t *restored, uint64_t *ended) {
     *taken = stats.dataAbortsInRun;

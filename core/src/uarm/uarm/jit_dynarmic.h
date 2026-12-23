@@ -252,6 +252,10 @@ bool cpuJitPlain(ArmCpu *cpu, uint32_t pc, uint32_t word, bool thumb);
 // the host address of an instruction word (ARM920T Fast blocks), valid to the end of its 4 KB page; the calls run
 // natively since start (clears, of those with nothing to clear, restores) and those that ran the real code.
 int cpuJitWinceHleHead(ArmCpu *cpu, uint32_t pc, uint32_t word);
+// Whether pc is the head of one of the LZX decoder's loops that Fast runs natively, how often it did, the instructions
+// those stood for and how often it left them to the guest's code.
+bool cpuJitLzxHead(ArmCpu *cpu, uint32_t pc);
+void jitLzxHleCalls(uint64_t *calls, uint64_t *instructions, uint64_t *fallbacks);
 const uint8_t *cpuJitHostWords(ArmCpu *cpu, uint32_t va, uint32_t *pa = nullptr);  // pa: its physical address
 // Whether a word store at va now would land in plain memory with no abort (ARM920T Fast blocks); the physical
 // address the code map and jitCodeWrittenPa use for pa (RAM mirrors folded to their first copy).

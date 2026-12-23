@@ -287,6 +287,10 @@ void cpuSetDelaySkip(bool on);
 // Fast's WinCE slot HLE (wince_hle.h), on unless FROND_WINCE_HLE=0. Takes effect for code compiled after.
 void cpuSetWinceHle(bool on);
 bool cpuWinceHleOn();
+// Fast's native loops of the rx5915's LZX decoder (wince_lzx_hle.h), on unless FROND_LZX_HLE=0. Takes effect for code
+// compiled after.
+void cpuSetLzxHle(bool on);
+bool cpuLzxHleOn();
 // Skips so far and the cycles they passed, in every CPU (tests).
 void cpuJitDelaySkips(uint64_t *skips, uint64_t *cycles);
 // The OS timer the delay skip reads: OSCR's physical address, and peek, which gives what a load of it
