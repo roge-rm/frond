@@ -4676,6 +4676,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         const auto& capabilities = deviceProfile5(deviceType)->capabilities;
         if (soc->GetDeviceType() == DeviceType5::deviceTypeTX || deviceProfileIsE2Board5(soc->GetDeviceType()) ||
             soc->GetDeviceType() == DeviceType5::deviceTypeTreo650 || soc->GetDeviceType() == DeviceType5::deviceTypeTG50 ||
+            deviceTypeIsPxaTungsten5(soc->GetDeviceType()) ||
             soc->GetDeviceType() == DeviceType5::deviceTypeH4350 || x51v) {
             commandContext.serialUart = static_cast<SocPXA*>(soc)->GetSerialUart();
             commandContext.serialRoute = static_cast<SocPXA*>(soc)->GetSerialRoute();

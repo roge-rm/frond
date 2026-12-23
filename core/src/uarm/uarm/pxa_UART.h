@@ -64,7 +64,7 @@ void pxaUartSetFuncs(struct PxaUart *uart, PxaUartReadF readF, PxaUartWriteF wri
 bool pxaUartAttachExternal(PxaUart* uart, PxaUartReadF readF, PxaUartWriteF writeF,
                           PxaUartClientIsActive activeF, PxaUartClientTick tickF,
                           PxaUartClientDetach detachF, void* userData);
-// Expose a board's internal BTUART or STUART to a native debug endpoint.
+// Lets a host endpoint attach to a BTUART, STUART or HWUART.
 void pxaUartEnableHostEndpoint(PxaUart* uart);
 void pxaUartDetachExternal(PxaUart* uart);
 // Around a state load: suspend takes the client off without notifying it. Resume with

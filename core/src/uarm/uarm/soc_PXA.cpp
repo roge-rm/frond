@@ -701,7 +701,11 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
     // The virtual cable queues bytes before delivery. Leave SIR on the baud clock.
     if (treo) pxaUartSetBufferedSerialReceive(stUart);
     // The E2's FFUART is its serial port (the T|X's runs paced as a PXA27x); a host endpoint needs the paced model.
-    if (deviceProfileIsE2Board5(deviceType) || h4350) pxaUartSetPacing(ffUart, true);
+    if (deviceProfileIsE2Board5(deviceType) || h4350 || deviceType == deviceTypePalmTungstenC) pxaUartSetPacing(ffUart, true);
+    if (deviceType == deviceTypePalmTungstenT3) {
+        pxaUartSetPacing(hwUart, true);
+        pxaUartEnableHostEndpoint(hwUart);
+    }
     if (profile && profile->capabilities.infrared) {
         pxaUartSetPacing(irUart,true);
         pxaUartSetModeObserver(irUart,RefreshIrConfiguration,this);

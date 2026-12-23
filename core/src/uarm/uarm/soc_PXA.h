@@ -254,8 +254,10 @@ class SocPXA : public SocGeneric<SocPXA> {
     PxaUart* GetSerialUart() {
         const auto type = GetDeviceType();
         if (type == deviceTypeTreo650) return stUart;
+        // The T3 wires its connector to the HWUART.
+        if (type == deviceTypePalmTungstenT3) return hwUart;
         return type == deviceTypeTX || deviceProfileIsE2Board5(type) ||
-               type == deviceTypeTG50 || type == deviceTypeH4350 || x51vBoard ? ffUart : nullptr;
+               type == deviceTypeTG50 || type == deviceTypeH4350 || type == deviceTypePalmTungstenC || x51vBoard ? ffUart : nullptr;
     }
     // Pulls the connector's HotSync line low for a moment; false where there is none or a key is already being held.
     bool PressHotSync() override;
