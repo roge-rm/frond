@@ -182,10 +182,27 @@ bool SocPxa3xx::PeripheralStepPending() const {
     return false;
 }
 
-uint32_t SocPxa3xx::IdleCycles(uint32_t cyclesToTimerTick, bool skip) const {
+uint32_t SocPxa3xx::PeripheralClocksToDue() const {
+    for (auto* port : ssp)
+        if (pxaSspTaskRequired(port)) return 1;
+    const uint32_t flash = nandStepsToReady(dfc->Flash()), transfer = pxaDmaStepsToEnd(dma);
+    return flash && transfer ? std::min(flash, transfer) : flash + transfer;
+}
+
+void SocPxa3xx::TickNand(uint32_t clocks) {
+    while (clocks-- && nandTaskRequired(dfc->Flash())) nandPeriodic(dfc->Flash());
+}
+
+bool SocPxa3xx::TickDma(uint32_t clocks) {
+    bool more = true;
+    while (clocks-- && more) more = TickDma();
+    return more;
+}
+
+uint32_t SocPxa3xx::IdleCycles(uint32_t cycles, bool skip, bool batched) const {
     // Keep the existing step path if the guest relies on an unsupported wake source.
     if (!registers->CoreIdle() || pxaTimrTicksToNextInterrupt(timer) == UINT32_MAX) return 0;
-    return skip && !PeripheralStepPending() ? cyclesToTimerTick : 1;
+    return skip && (batched || !PeripheralStepPending()) ? cycles : 1;
 }
 
 void SocPxa3xx::TickNand() {

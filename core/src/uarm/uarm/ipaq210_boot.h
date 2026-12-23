@@ -59,6 +59,8 @@ public:
     void SetPen(unsigned x, unsigned y, bool down);
     void SetHeadphones(bool in);
     void Advance(uint32_t timerTicks, uint32_t timerHz, AudioQueue* queue);
+    // Timer ticks until the codec next takes or gives a sample, at most maximum.
+    uint32_t TicksToSample(uint32_t timerHz, uint32_t maximum) const;
     AudioInputDemand InputDemand() const;
     void SetInput(const AudioInputSource* source);
     void FenceInput(bool fence);

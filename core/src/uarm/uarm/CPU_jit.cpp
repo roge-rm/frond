@@ -39,6 +39,7 @@ bool cpuSetFastEngine(bool fast) {
     return true;
 }
 void cpuSetJitSync(bool sync) { jitSetSync(sync); }
+bool cpuJitOn(const ArmCpu *cpu) { return cpu->jit != nullptr; }
 bool cpuJitExecutionCounts(const ArmCpu *cpu, uint64_t *blocks, uint64_t *instructions) {
     // The ARM920T Fast blocks JIT is the lean path's, outside the saved engine (stateFlagFast).
     if (!cpu || !cpu->jit || (cpu->jitLoopOnly && cpu->model != ArmCpuModel::arm926ejs)) return false;
@@ -59,6 +60,7 @@ bool cpuJitCacheClears(const struct ArmCpu *cpu, uint64_t *clears) {
 #else
 bool cpuSetFastEngine(bool fast) { return !fast; }
 void cpuSetJitSync(bool) {}
+bool cpuJitOn(const ArmCpu *) { return false; }
 bool cpuJitExecutionCounts(const ArmCpu *, uint64_t *, uint64_t *) { return false; }
 bool cpuJitCompileCounts(const struct ArmCpu *, uint64_t *, uint64_t *, uint64_t *) { return false; }
 void cpuSetJitCodeCacheSize(size_t) {}

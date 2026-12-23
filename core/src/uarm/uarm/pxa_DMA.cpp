@@ -2,6 +2,7 @@
 
 #include "pxa_DMA.h"
 
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 
@@ -695,6 +696,19 @@ bool pxaDmaTaskRequired(struct PxaDma* dma) {
     for (uint32_t running = dma->runningChannels; running; running &= running - 1)
         if (pxaDmaPrvChannelHasWork(dma->channels[__builtin_ctz(running)])) return true;
     return false;
+}
+
+uint32_t pxaDmaStepsToEnd(const struct PxaDma* dma) {
+    uint32_t steps = 0;
+    for (uint32_t running = dma->runningChannels; running; running &= running - 1) {
+        const PxaDmaChannel& ch = dma->channels[__builtin_ctz(running)];
+        if (!pxaDmaPrvChannelHasWork(ch)) continue;
+        // A memory move takes its whole descriptor in one step, a paced channel one burst.
+        const uint32_t burst = 4 << ((ch.CR >> 16) & 3);
+        const uint32_t left = (ch.CR & 0x30000000u) ? std::max(1u, ((ch.CR & 0x1fff) + burst - 1) / burst) : 1;
+        if (!steps || left < steps) steps = left;
+    }
+    return steps;
 }
 
 template <typename T>
