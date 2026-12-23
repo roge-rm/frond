@@ -177,7 +177,13 @@ void P900Baseband::announceNetwork(bool registered, uint64_t clocks) {
 }
 
 void P900Baseband::setSignal(unsigned value, uint64_t clocks) {
-    if (!phone.setSignal(value) || !phoneOn || !offlineSim || !phone.cardReady() || pending(0xc442)) return;
+    if (!phone.setSignal(value) || !phoneOn || !offlineSim || !phone.cardReady()) return;
+    if (pending(0xc442)) {
+        // The network isn't there yet. Its first signal level is the new one.
+        for (auto& entry : indications)
+            if (entry.packet[4] == 0x8f && entry.packet[5] == 0xc3) entry.packet[6] = phone.signalBars();
+        return;
+    }
     cancel(0xc38f);
     indicate(0xc38f, {phone.signalBars(), 0}, clocks);
 }
