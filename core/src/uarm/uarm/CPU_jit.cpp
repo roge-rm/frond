@@ -3209,6 +3209,7 @@ void cpuJitIdleSkips(uint64_t *skips, uint64_t *cycles) { *skips = *cycles = 0; 
 void cpuSetDelaySkip(bool) {}
 void cpuJitDelaySkips(uint64_t *skips, uint64_t *cycles) { *skips = *cycles = 0; }
 void cpuSetDelayTimer(ArmCpu *, uint32_t, bool (*)(void *, uint32_t, uint32_t *), void *, CpuDelayProfile) {}
+void cpuSetDelayCounter(ArmCpu *, uint32_t, uint64_t (*)(void *, uint32_t), void *) {}
 void cpuSetPollSkip(bool) {}
 void cpuJitPollSkips(uint64_t *skips, uint64_t *cycles) { *skips = *cycles = 0; }
 void cpuSetPollPeek(ArmCpu *, bool (*)(void *, uint32_t, uint32_t *), void *) {}
