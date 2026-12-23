@@ -19,6 +19,7 @@
 #include "rx1950_nand_image.h"
 #include "rx1950_power.h"
 #include "rx5915_board.h"
+#include "rx5915_english.h"
 #include "sdcard.h"
 #include "s3c_nand_store.h"
 #include "vSD.h"
@@ -545,11 +546,21 @@ void SocS3C2442::ConnectMachine() {
 }
 
 uint16_t SocS3C2442::LoaderLanguage() const { return rx5915 ? rx5915->language() : 0; }
+bool SocS3C2442::EnglishLanguage() const { return rx5915 && rx5915->english(); }
 
 SocS3C2442* SocS3C2442::CreateRx5915(Rx5915Loader loader, const uint8_t* dump, size_t size,
                                      const std::array<uint8_t, 16>* id, std::string& error) {
     std::unique_ptr<SocS3C2442> soc(new SocS3C2442());
     soc->rom = loader.xip;
+    // English is refused before anything is made from a ROM the change doesn't know.
+    if (dump && loader.english) {
+        std::vector<uint8_t> xip = loader.xip, disk(dump, dump + size);
+        std::string why;
+        if (!rx5915English::PatchXip(xip, why) || !rx5915English::PatchDisk(disk, why)) {
+            error = "English isn't available for this ROM: " + why;
+            return nullptr;
+        }
+    }
     const auto options = Rx5915Board::options();
     soc->machine = S3c2442Machine::create(options, error);
     if (!soc->machine) return nullptr;

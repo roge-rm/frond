@@ -1,5 +1,7 @@
 #include "rx5915_board.h"
 
+#include "rx5915_english.h"
+
 #include <cstdio>
 #include <cstring>
 #include <iterator>
@@ -154,6 +156,60 @@ bool Rx5915Board::uniqueId(Rx5915Doc::UniqueId& id) const {
     return true;
 }
 
+bool Rx5915Board::diskEnglish() const {
+    std::array<uint8_t, 512> sector;
+    if (!Rx5915Doc::ReadSectors(nand, 0, 1, sector.data())) return false;
+    const uint32_t record = rx5915English::RecordSector(sector.data());
+    return record && Rx5915Doc::ReadSectors(nand, record, 1, sector.data()) &&
+           rx5915English::IsRecord(sector.data());
+}
+
+namespace {
+    bool readOsDisk(NAND* nand, std::vector<uint8_t>& disk) {
+        disk.resize(size_t{Rx5915Doc::diskSectors} * 512);
+        return Rx5915Doc::ReadSectors(nand, 0, Rx5915Doc::diskSectors, disk.data());
+    }
+}
+
+bool Rx5915Board::applyLanguage(std::string& why) {
+    if (loader.english == diskEnglish()) return true;
+    std::vector<uint8_t> disk;
+    if (!readOsDisk(nand, disk)) {
+        why = "the OS disk in flash can't be read";
+        return false;
+    }
+    const auto old = disk;
+    if (!(loader.english ? rx5915English::PatchDisk(disk, why) : rx5915English::RestoreDisk(disk))) {
+        if (why.empty()) why = "the record of the English change is damaged";
+        return false;
+    }
+    for (unsigned sector = 0; sector < Rx5915Doc::diskSectors; ++sector) {
+        const size_t at = size_t{sector} * 512;
+        if (std::memcmp(disk.data() + at, old.data() + at, 512) &&
+            !Rx5915Doc::WriteSectors(nand, sector, 1, disk.data() + at)) {
+            why = "the flash can't be written";
+            return false;
+        }
+    }
+    return true;
+}
+
+bool Rx5915Board::setEnglish(bool on, std::string& why) {
+    why.clear();
+    if (on && !loader.english) {
+        // A dry run, so English is never chosen for a ROM it can't change.
+        std::vector<uint8_t> xip = loader.xip, disk;
+        if (!rx5915English::PatchXip(xip, why)) return false;
+        if (!readOsDisk(nand, disk)) {
+            why = "the OS disk in flash can't be read";
+            return false;
+        }
+        if (!rx5915English::PatchDisk(disk, why)) return false;
+    }
+    loader.english = on;
+    return true;
+}
+
 void Rx5915Board::boot() {
     constexpr uint32_t watchdogReset = 4;  // in GSTATUS2
     auto type = std::exchange(nextBoot, Rx5915Boot::powerOn);
@@ -164,15 +220,19 @@ void Rx5915Board::boot() {
         type = asked == rx5915ResetPlain ? Rx5915Boot::powerOn : asked == rx5915ResetFormat ? Rx5915Boot::formatStore
                                                                                            : Rx5915Boot::watchdog;
     }
+    // The language changes only as the root store is formatted.
+    bootError.clear();
+    std::string languageError;
+    if ((type == Rx5915Boot::formatStore || type == Rx5915Boot::formatAll) && !applyLanguage(languageError))
+        say("language not changed: " + languageError);
     doc.Reset();
     panel.reset();
     machine.gpio.setInputs(S3cGpio::j, panelAnswer, panelAnswer, machine.intc);
     usb.ResetController();
     usbClock();
     Rx5915Doc::UniqueId id{};
-    bootError.clear();
     if (!uniqueId(id)) bootError = "the flash has no unique ID page";
-    else rx5915StartKernel(machine, loader, type, id, bootError);
+    else rx5915StartKernel(machine, loader, type, id, diskEnglish(), bootError);
     if (!bootError.empty()) say(bootError);
 }
 

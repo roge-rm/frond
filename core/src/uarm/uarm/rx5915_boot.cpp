@@ -3,6 +3,7 @@
 #include <cstring>
 #include <iterator>
 
+#include "rx5915_english.h"
 #include "rx5915_image.h"
 #include "s3c2442_machine.h"
 
@@ -68,7 +69,13 @@ bool rx5915ReadLoader(const uint8_t* dump, size_t size, Rx5915Loader& loader, st
 }
 
 bool rx5915StartKernel(S3c2442Machine& machine, const Rx5915Loader& loader, Rx5915Boot boot,
-                       const std::array<uint8_t, 16>& deviceId, std::string& why) {
+                       const std::array<uint8_t, 16>& deviceId, bool english, std::string& why) {
+    std::vector<uint8_t> patched;
+    if (english) {
+        patched = loader.xip;
+        if (!rx5915English::PatchXip(patched, why)) return false;
+    }
+    const auto& xip = english ? patched : loader.xip;
     uint32_t first = 0;
     if (loader.xip.size() >= sizeof first) std::memcpy(&first, loader.xip.data(), sizeof first);
     if ((first & branchMask) != branchAlways) {
@@ -89,7 +96,7 @@ bool rx5915StartKernel(S3c2442Machine& machine, const Rx5915Loader& loader, Rx59
     std::memcpy(page.data() + boardRevisionOffset, boardRevision, sizeof boardRevision);
     if (!machine.loadRam(rx5915SharedPage, page.data(), page.size()) ||
         !store(machine, rx5915IdentityPage + rx5915LanguageOffset, 1u << rx5915LanguageBit(loader.language)) ||
-        !machine.loadRam(rx5915XipPhysical, loader.xip.data(), loader.xip.size())) {
+        !machine.loadRam(rx5915XipPhysical, xip.data(), xip.size())) {
         why = "the kernel doesn't fit in SDRAM";
         return false;
     }

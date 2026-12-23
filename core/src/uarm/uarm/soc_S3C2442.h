@@ -69,6 +69,7 @@ class SocS3C2442 : public SoC {
     bool HardResetSupported() const override { return true; }
     bool InstallsToCard() const override { return !rx5915; }
     uint16_t LoaderLanguage() const override;
+    bool EnglishLanguage() const override;
     uint64_t GetTime() override { return machine->nanoseconds(); }
     uint32_t* GetPendingFrame(uint32_t& firstDirtyLine, uint32_t& lastDirtyLine) override;
     void ResetPendingFrame() override { lcdView.reset(); }

@@ -77,6 +77,11 @@ class Rx5915Board final : private S3c2410BoardBus {
     // The loader's language, a Windows LCID, 0 when it isn't known.
     uint16_t language() const { return loader.language; }
 
+    // The Language setting. The machine takes it at its next hard reset, as the root store holds the other language's
+    // settings until then. False, with why and nothing changed, for English from a ROM the change doesn't know.
+    bool english() const { return loader.english; }
+    bool setEnglish(bool on, std::string& why);
+
     // The 16 bytes in the flash's one-time page.
     bool uniqueId(Rx5915Doc::UniqueId& id) const;
 
@@ -108,6 +113,9 @@ class Rx5915Board final : private S3c2410BoardBus {
     // The machine's next board event: the USB host's or the pad's.
     void scheduleTick() { machine.boardNextNs = std::min(usb.Wake(), padPressAt); }
     void boot();
+    // Whether the OS disk in flash is the English one, and making it match the setting.
+    bool diskEnglish() const;
+    bool applyLanguage(std::string& why);
     void say(const std::string& line) const;
 
     S3c2442Machine& machine;

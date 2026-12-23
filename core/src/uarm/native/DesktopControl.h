@@ -51,6 +51,7 @@
 #include "soc_Ipaq210.h"
 #include "pxa270_OHCI.h"
 #include "soc_S3C2442.h"
+#include "rx5915_board.h"
 #include "pxa_UART.h"
 #include "native_boundary.h"
 #include "CPU.h"
@@ -1488,6 +1489,19 @@ class DesktopControl {
                 psion.setCaseOpen(path == "open");
             }
             return {true, "hardware", psion.caseOpen() ? "open" : "closed"};
+        }
+        // The setting, and with an argument a new one, which the next hard reset takes.
+        if (command == "rom-language") {
+            auto* s3c = dynamic_cast<SocS3C2442*>(ctx.soc);
+            auto* board = s3c ? s3c->Rx5915() : nullptr;
+            if (!board) return {false, "unsupported", "This device has one language."};
+            if (!path.empty()) {
+                std::string why;
+                if (path != "original" && path != "english") return {false, "argument", "Use original or english."};
+                if (!board->setEnglish(path == "english", why))
+                    return {false, "language", "English isn't available for this ROM: " + why};
+            }
+            return {true, "rom-language", board->english() ? "english" : "original"};
         }
         if (command == "psion-power" || command == "netpad-display") {
             if (ctx.soc->GetDeviceType() != deviceTypePsionNetPad)

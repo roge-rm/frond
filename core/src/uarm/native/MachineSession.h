@@ -120,12 +120,16 @@ inline constexpr char mdeProfileRecord[] = "mde-profile ";
 // "loader-language N": the LCID a board's loader passes to the OS (the rx5915), which its ROM disk gave a new machine.
 inline constexpr char loaderLanguageRecord[] = "loader-language ";
 
+// "rom-language english": the rx5915's Language setting. Without it the ROM's own.
+inline constexpr char englishRecord[] = "rom-language english";
+
 struct SessionRecords {
     bool anyFirmware = false;
     std::optional<int64_t> savedAt;
     std::string microdrive;  // the Microdrive generation token, empty for none; checked by the reader
     std::string mdeProfile;  // empty for none
     uint16_t loaderLanguage = 0;
+    bool english = false;
 };
 
 inline std::vector<uint8_t> sessionMetadata(const SessionRecords& records) {
@@ -135,6 +139,7 @@ inline std::vector<uint8_t> sessionMetadata(const SessionRecords& records) {
     if (!records.microdrive.empty()) text += microdriveRecord + records.microdrive + "\n";
     if (!records.mdeProfile.empty()) text += mdeProfileRecord + records.mdeProfile + "\n";
     if (records.loaderLanguage) text += loaderLanguageRecord + std::to_string(records.loaderLanguage) + "\n";
+    if (records.english) text += std::string(englishRecord) + "\n";
     return {text.begin(), text.end()};
 }
 
@@ -150,6 +155,8 @@ inline SessionRecords parseSessionMetadata(const std::vector<uint8_t>& metadata)
         start = end + 1;
         if (line == anyFirmwareRecord) {
             records.anyFirmware = true;
+        } else if (line == englishRecord) {
+            records.english = true;
         } else if (line.rfind(savedAtRecord, 0) == 0) {
             const std::string number = line.substr(sizeof(savedAtRecord) - 1);
             char* stop = nullptr;
@@ -179,7 +186,8 @@ inline void fillState(SoC& soc, frondSession::Contents& contents) {
     contents.nor = copy(soc.GetRomData());
     // A session made with --any-firmware reopens without it; the save's time moves the clock on at a reopen.
     contents.metadata = sessionMetadata(
-        {soc.AnyFirmware(), int64_t(std::time(nullptr)), {}, soc.ProfileRecord(), soc.LoaderLanguage()});
+        {soc.AnyFirmware(), int64_t(std::time(nullptr)), {}, soc.ProfileRecord(), soc.LoaderLanguage(),
+         soc.EnglishLanguage()});
     // Internal NAND saves to nand.frondnand (frondNand), never into the .frond.
     contents.memory = copy(soc.GetMemoryData());
     contents.savestate = copy(soc.GetSavestate());

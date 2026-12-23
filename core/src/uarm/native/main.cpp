@@ -236,6 +236,7 @@ struct Options {
     optional<string> engine;
     optional<string> geofoxKeyboard;
     optional<string> psionModel;  // --psion-model: revo-plus or mako
+    optional<string> romLanguage;  // --rom-language: original or english
     optional<string> spitzProm;
     optional<string> microdrive;
     bool microdriveWritable;
@@ -309,6 +310,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
     // The custom Device Emulator profile a session recorded (MachineSession.h), empty for a known image.
     string sessionMdeProfile;
     uint16_t sessionLoaderLanguage = 0;
+    bool sessionEnglish = false;
     // The host's time when the session was saved, in Unix seconds, if its metadata has it.
     std::optional<int64_t> sessionSavedAt;
     // Guest time awake between the eject and the insert, so the card driver handles the removal
@@ -623,6 +625,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         sessionMdeProfile = records.mdeProfile;
         sessionSavedAt = records.savedAt;
         sessionLoaderLanguage = records.loaderLanguage;
+        sessionEnglish = records.english;
         if (!records.microdrive.empty() && deviceTypeIsZaurus5(sessionDevice)) {
             if (!deviceTypeHasZaurusMicrodrive5(sessionDevice)) return false;
             if (!frondNative::validMicrodriveToken(records.microdrive)) return false;
@@ -3834,8 +3837,10 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 // A session keeps the kernel region; its flash is attached below.
                 loader.xip.assign(dump, dump + nor.size);
                 loader.language = sessionLoaderLanguage;
+                loader.english = sessionEnglish;
                 soc = SocS3C2442::CreateRx5915(std::move(loader), nullptr, 0, nullptr, why);
             } else if (rx5915ReadLoader(dump, nor.size, loader, why)) {
+                loader.english = options.romLanguage == "english";
                 soc = SocS3C2442::CreateRx5915(std::move(loader), dump, nor.size, nullptr, why);
             }
             if (!soc) {
@@ -4261,6 +4266,14 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             cerr << "failed to restore savestate" << endl;
             return false;
         }
+        // A saved machine takes the setting from its next hard reset. It's checked against the flash attached above.
+        if (sessionDevice != deviceTypeInvalid && options.romLanguage && deviceType == deviceTypeRx5915) {
+            string why;
+            if (!static_cast<SocS3C2442*>(soc)->Rx5915()->setEnglish(*options.romLanguage == "english", why)) {
+                cerr << "HP iPAQ rx5915: English isn't available for this ROM: " << why << endl;
+                return false;
+            }
+        }
         if (thera) static_cast<SocRevo*>(soc)->Machine().setSeries7PcCardSwapOnLoad(false);
         if (deviceType == deviceTypePsionNetPad)
             static_cast<SocRevo*>(soc)->Machine().setNetPadMmcSwapOnLoad(false);
@@ -4320,6 +4333,10 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 cerr << "Microsoft Device Emulator: " << why << endl;
                 return false;
             }
+        }
+        if (options.romLanguage && deviceType != deviceTypeRx5915) {
+            cerr << "--rom-language is for the HP iPAQ rx5915" << endl;
+            return false;
         }
         // The Revo Plus's model setting: the Diamond Mako is a Revo Plus with the US locale in its EEPROM.
         if (options.psionModel) {
@@ -5981,6 +5998,14 @@ int main(int argc, char** argv) {
             if (value != "uk" && value != "us") throw runtime_error("--geofox-keyboard is uk or us");
             return value;
         });
+    program.add_argument("--rom-language")
+        .help("HP iPAQ rx5915 language: original (the ROM's own) or english; a saved machine takes it from its next hard reset")
+        .metavar("<original|english>")
+        .action([](const string& value) {
+            if (value != "original" && value != "english") throw runtime_error("--rom-language is original or english");
+            return value;
+        });
+
     program.add_argument("--psion-model")
         .help("Psion Revo Plus model: revo-plus (UK) or mako (the Diamond Mako, US); a saved machine takes it from its next reset")
         .metavar("<revo-plus|mako>")
@@ -6488,6 +6513,7 @@ int main(int argc, char** argv) {
                        .engine = program.present("--engine"),
                        .geofoxKeyboard = program.present("--geofox-keyboard"),
                        .psionModel = program.present("--psion-model"),
+                       .romLanguage = program.present("--rom-language"),
                        .spitzProm = program.present("--spitz-prom"),
                        .microdrive = program.present("--microdrive"),
                        .microdriveWritable = program.get<bool>("--microdrive-writable"),

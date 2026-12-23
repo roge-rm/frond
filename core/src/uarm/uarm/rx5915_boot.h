@@ -27,6 +27,8 @@ constexpr uint32_t rx5915ResetPlain = 0x10000, rx5915ResetFormat = 0x80000;
 struct Rx5915Loader {
     std::vector<uint8_t> xip;
     uint16_t language = 0;  // Windows LCID, 0 when it isn't known
+    // The Language setting: the French ROM in English (rx5915_english.h), from the next format of the root store.
+    bool english = false;
 };
 
 // The OAL's bit for a language, the one for all languages when it has none of its own.
@@ -35,8 +37,9 @@ unsigned rx5915LanguageBit(uint16_t lcid);
 // The kernel region of a DSK1 dump. False, with why, when it isn't one this board can start.
 bool rx5915ReadLoader(const uint8_t* dump, size_t size, Rx5915Loader& loader, std::string& why);
 
-// Clocks, memory controller, shared pages and the kernel in SDRAM, then the CPU at its first instruction.
+// Clocks, memory controller, shared pages and the kernel in SDRAM, then the CPU at its first instruction. english
+// starts it with the English kernel region, and leaves loader.xip as it is.
 bool rx5915StartKernel(S3c2442Machine& machine, const Rx5915Loader& loader, Rx5915Boot boot,
-                       const std::array<uint8_t, 16>& deviceId, std::string& why);
+                       const std::array<uint8_t, 16>& deviceId, bool english, std::string& why);
 
 #endif
