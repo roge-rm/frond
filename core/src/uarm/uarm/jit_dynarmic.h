@@ -395,6 +395,11 @@ void cpuJitSetDomain(ArmCpu *cpu, uint32_t value);
 // handler, as the interpreter runs it, privileged modes only. *value holds Rd for an MCR
 // and gets the result of an MRC. False where the interpreter would raise undefined.
 bool cpuJitCp15Xfer(ArmCpu *cpu, uint32_t word, uint32_t *value);
+// The ARM925T Nokias: page entries and code pages are kept over a whole TLB flush while the table words behind them
+// are as they were.
+bool cpuJitKeepsTables(const ArmCpu *cpu);
+// Records va's walk in memo from the tables alone, whatever the TLB holds.
+void cpuJitCodeWalk(ArmCpu *cpu, uint32_t va, MmuCodeWalkMemo *memo);
 // ARM925T: the host page of on-chip RAM at va, after an access cpuJitIoRead or cpuJitIoWrite took. As cpuJitReadPage
 // and cpuJitWritePage otherwise. Null for a device page.
 uint8_t *cpuJitSramPage(ArmCpu *cpu, uint32_t va, bool write);

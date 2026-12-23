@@ -1016,7 +1016,7 @@ static bool cp15prvCoprocRegXferFunc(struct ArmCpu* cpu, void* userData, bool tw
             goto success;
 
         case 8:  // TLB ops
-            if (cp15->xscale) mmuTlbInvalidate(cp15->mmu);
+            if (cp15->xscale || cp15->dropCodeWithTlb) mmuTlbInvalidate(cp15->mmu);
             else mmuTlbFlush(cp15->mmu);
             if (cp15->dropCodeWithTlb && op2 == 0 && (CRm == 5 || CRm == 7)) icacheInvalGuest(cp15->ic);
             // dcacheFlushPermInfo(cp15->dc);

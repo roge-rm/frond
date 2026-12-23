@@ -483,7 +483,7 @@ bool cpuJitCodePa(ArmCpu *cpu, uint32_t va, uint32_t *pa, uint32_t *access) {
 static const uint8_t *cpuPrvTableWord(void *ctx, uint32_t pa) {
     ArmCpu *cpu = (ArmCpu *)ctx;
     bool counted;
-    if (cpu->xscale) {
+    if (cpu->xscale || cpuJitKeepsTables(cpu)) {
         const auto *ram = (const ArmRam *)cpu->mem->regions[REGION_RAM].uD;
         if (!ram || pa < ram->adr || uint64_t(pa) + 4 > uint64_t(ram->adr) + ram->sz) return nullptr;
         return ram->buf.buffer + (pa - ram->adr);
@@ -491,6 +491,8 @@ static const uint8_t *cpuPrvTableWord(void *ctx, uint32_t pa) {
     const uint8_t *page = cpu->leanPage(cpu->leanContext, pa & ~0xfffu, false, &counted);
     return page ? page + (pa & 0xffcu) : nullptr;
 }
+
+bool cpuJitKeepsTables(const ArmCpu *cpu) { return cpu->epocKernel && cpu->model == ArmCpuModel::arm925t; }
 
 uint32_t cpuJitTtb(ArmCpu *cpu) { return mmuGetTTP(cpu->memorySystem.mmu); }
 
@@ -504,7 +506,7 @@ uint32_t cpuJitWatchedFills(ArmCpu *cpu, const uint32_t **pages) {
 
 bool cpuJitCodePaMemo(ArmCpu *cpu, uint32_t va, uint32_t *pa, uint32_t *access, MmuCodeWalkMemo *memo) {
     // The ARM710A checks live mappings and does not keep a page table walk memo.
-    if (!cpu->xscale &&
+    if (!cpu->xscale && !cpuJitKeepsTables(cpu) &&
         (cpu->model == ArmCpuModel::arm7100 || !cpuPrvFastBlocksModel(cpu) || !cpu->jitBlocks || !cpu->leanPage))
         return cpuJitCodePa(cpu, va, pa, access);
     const MMUTranslateResult r =
@@ -517,14 +519,28 @@ bool cpuJitCodePaMemo(ArmCpu *cpu, uint32_t va, uint32_t *pa, uint32_t *access, 
     return true;
 }
 
+void cpuJitCodeWalk(ArmCpu *cpu, uint32_t va, MmuCodeWalkMemo *memo) {
+    memo->result = mmuWalkPageMemo(cpu->memorySystem.mmu, va, &memo->access, memo, cpuPrvTableWord, cpu);
+    if (memo->n == 0xff) memo->n = 0;
+}
+
 uint32_t cpuJitMemoPage(ArmCpu *cpu, const MmuCodeWalkMemo *memo) {
     if (!MMU_TRANSLATE_RESULT_OK(memo->result)) return ~0u;
     return cpuPrvArm920FoldPa(cpu, MMU_TRANSLATE_RESULT_PA(memo->result)) >> 12;
 }
 
+// The host page of RAM outside primary RAM (cpuJitSramPage). Null for anything else.
+static const uint8_t *cpuPrvOtherRamPage(ArmCpu *cpu, uint32_t pa) {
+    for (const struct ArmMemRegion &r : cpu->mem->regions)
+        if (r.aF == static_cast<ArmMemAccessF>(ramAccessF) && r.uD && pa >= r.pa && uint64_t(pa) + 0x1000 <= r.ub)
+            return static_cast<const uint8_t *>(ramResolveAddress(static_cast<struct ArmRam *>(r.uD), pa, 0x1000));
+    return nullptr;
+}
+
 int cpuJitPageWords(ArmCpu *cpu, uint32_t va, const uint8_t *hostPage, bool write, const uint8_t **words,
                     uint32_t *pas) {
-    if (!cpu->xscale && (!cpuPrvFastBlocksModel(cpu) || !cpu->jitBlocks || !cpu->leanPage)) return -1;
+    const bool keeps = cpuJitKeepsTables(cpu);
+    if (!cpu->xscale && !keeps && (!cpuPrvFastBlocksModel(cpu) || !cpu->jitBlocks || !cpu->leanPage)) return -1;
     ArmMmu *mmu = cpu->memorySystem.mmu;
     if (mmuGetTTP(mmu) == MMU_DISABLED_TTP) return 0;
     MmuCodeWalkMemo memo;
@@ -540,7 +556,9 @@ int cpuJitPageWords(ArmCpu *cpu, uint32_t va, const uint8_t *hostPage, bool writ
         return -1;
     bool counted;
     const uint32_t pa = MMU_TRANSLATE_RESULT_PA(r) & ~0xfffu;
-    const uint8_t *page = cpu->xscale ? cpuPrvTableWord(cpu, pa) : cpu->leanPage(cpu->leanContext, pa, false, &counted);
+    const uint8_t *page = cpu->xscale || keeps ? cpuPrvTableWord(cpu, pa)
+                                               : cpu->leanPage(cpu->leanContext, pa, false, &counted);
+    if (!page && keeps) page = cpuPrvOtherRamPage(cpu, pa);
     if (page != hostPage) return -1;
     int n = 0;
     for (uint8_t i = 0; i < memo.n; i++) {

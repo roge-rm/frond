@@ -1007,7 +1007,7 @@ struct Env final : public A32::UserCallbacks {
     void TouchKeep(uint16_t li) {
         KeepLine &l = keepLines[li];
         l.changed = true;
-        if (l.listed || !KeepTouchedOn()) return;
+        if (l.listed || keepCompare || !KeepTouchedOn()) return;
         l.listed = true;
         keepTouched.push_back(li);
     }
@@ -1015,6 +1015,9 @@ struct Env final : public A32::UserCallbacks {
     static constexpr uint32_t kNoRecord = ~0u;
     std::vector<uint32_t> recordAt;
     std::vector<uint32_t> scratchKeepPages;
+    bool keepCompare = false;  // cpuJitKeepsTables: table words are compared at each flush, never watched
+    std::vector<uint32_t> scratchChanged;
+    std::vector<uint32_t> unkept;  // with keepCompare, the pages Unkept was told of since the last flush
     bool keepOn = false;  // ARM920T Fast blocks without the memory cost model (its hint is cleared with the table)
     // ARM920T Fast blocks and XScale ones under the FCSE (the fork's frond_fcse_mva): the page table, store word
     // masks and filled lists are kept by MVA, so a PID change leaves every entry. Generated code reads the PID at
@@ -1563,6 +1566,7 @@ struct Env final : public A32::UserCallbacks {
         bool rom = false;
         uint8_t *host = pa == ~0u ? nullptr : cpuJitWatchCode(cpu, pa << 12, &lines, rom);
         const auto it = code.emplace(page, CodePage{pa, host, lines, access, rom && arm7100}).first;
+        codeWordsSet = false;
         if (ttbTags) tagPages[page >> 20].insert(page);
         if (fillWatch) fillWatch[PageOf(page)] |= watchBit;
         accessPages[access]++;
@@ -1632,6 +1636,7 @@ struct Env final : public A32::UserCallbacks {
         if (it->second.gateGen)
             std::erase_if(gates[page >> 10].pages, [&](const GatePage &g) { return g.c == &it->second; });
         if (CodeSlot &s = CodeCacheAt(page); s.page == page) s = {};
+        codeWordsSet = false;
         code.erase(it);
     }
 
@@ -1882,6 +1887,59 @@ struct Env final : public A32::UserCallbacks {
 
     // After a TLB flush, or a change to the table words code pages' walks read (TablesMoved), drop the code
     // of every page whose mapping moved (CheckPage).
+    // keepCompare: the table words each code page's walk read, so a check only walks the pages of words that changed.
+    // Set again by a full check once the code pages change. looseCode: pages with no walk to go by.
+    struct CodeWord {
+        const uint8_t *host;
+        uint32_t value, page;
+    };
+    std::vector<CodeWord> codeWords;
+    std::vector<uint32_t> looseCode, changedCode;
+    uint32_t codeWordsTtb = 0;
+    bool codeWordsSet = false;
+
+    void NoteCodeWords(uint32_t page, CodePage &c) {
+        // A live TLB entry goes with the next flush, so the tables count here even where it answered the check.
+        if (c.walk.tlb && (!c.walk.n || c.walk.ttb != cpuJitTtb(cpu))) cpuJitCodeWalk(cpu, page << 12, &c.walk);
+        if (!c.walk.n || !MMU_TRANSLATE_RESULT_OK(c.walk.result) ||
+            MMU_TRANSLATE_RESULT_PA(c.walk.result) >> 12 != c.pa || c.walk.access != c.access)
+            looseCode.push_back(page);
+        else
+            for (uint8_t i = 0; i < c.walk.n; i++) codeWords.push_back({c.walk.word[i], c.walk.value[i], page});
+    }
+
+    void NoteCodeWords() {
+        codeWords.clear();
+        looseCode.clear();
+        for (auto &[page, c] : code) NoteCodeWords(page, c);
+        codeWordsTtb = cpuJitTtb(cpu);
+        codeWordsSet = true;
+    }
+
+    // Checks run after a whole TLB flush, so a page's words alone give its mapping. False without a list to go by.
+    bool CheckCodeWords(std::vector<uint32_t> &moved) {
+        if (!codeWordsSet || codeWordsTtb != cpuJitTtb(cpu)) return false;
+        changedCode.clear();
+        changedCode.swap(looseCode);
+        for (const CodeWord &w : codeWords) {
+            uint32_t now;
+            std::memcpy(&now, w.host, 4);
+            if (now != w.value) changedCode.push_back(w.page);
+        }
+        if (changedCode.empty()) return true;
+        std::sort(changedCode.begin(), changedCode.end());
+        changedCode.erase(std::unique(changedCode.begin(), changedCode.end()), changedCode.end());
+        std::erase_if(codeWords, [&](const CodeWord &w) {
+            return std::binary_search(changedCode.begin(), changedCode.end(), w.page);
+        });
+        for (uint32_t page : changedCode)
+            if (const auto c = code.find(page); c != code.end()) {
+                CheckPage(page, c->second, moved);
+                NoteCodeWords(page, c->second);
+            }
+        return true;
+    }
+
     void CheckMappings() {
         stats.mapChecks++;
         const uint64_t oldPages = stats.mapPagesChecked;
@@ -1898,7 +1956,7 @@ struct Env final : public A32::UserCallbacks {
         // A watched check brings the copies of changed lines up to date before walking any page; a full one
         // leaves them, so its walks mark lines that differ dirty.
         checking = true;
-        const bool watched = CheckWatched(check);
+        const bool watched = CheckWatched(check) || (keepCompare && CheckCodeWords(moved));
         checking = false;
         if (!watched) {
             stats.fullMapChecks++;
@@ -1914,6 +1972,7 @@ struct Env final : public A32::UserCallbacks {
                     if (c.suspended && !c.noted) continue;
                     check(page, c);
                 }
+                if (keepCompare) NoteCodeWords();
             }
         }
         if (stats.on) {
@@ -2595,6 +2654,7 @@ struct Env final : public A32::UserCallbacks {
                 if (c.suspended) PageGuard(page) = 0;
         for (Gate &g : gates) g.pages.clear();
         code.clear();
+        codeWordsSet = false;
         codeCache.fill({});
         // A clear or a session load starts the tags afresh, as a boot does.
         ResetTtbTags();
@@ -3456,6 +3516,12 @@ struct Env final : public A32::UserCallbacks {
         l.compactAt = std::max<size_t>(32, 2 * l.pages.size());
     }
 
+    // An entry with no table words noted, which goes at the next guest TLB invalidation.
+    void Unkept(uint32_t page) {
+        anyUnkept = true;
+        if (keepCompare) unkept.push_back(page);
+    }
+
     // Notes the table words of a filled entry for host (writable when write) at page, so it can be kept (Filled).
     void NoteWords(Filled &f, const uint8_t *host, bool write) {
         ReleaseWords(f);
@@ -3465,7 +3531,7 @@ struct Env final : public A32::UserCallbacks {
         uint32_t pas[kJitPageWords];
         const int n = cpuJitPageWords(cpu, f.page << 12, host, write, words, pas);
         if (n < 0) {
-            anyUnkept = true;
+            Unkept(f.page);
             return;
         }
         bool watched = true;  // each word is marked, so a store to it comes to KeepWordsWritten
@@ -3482,7 +3548,7 @@ struct Env final : public A32::UserCallbacks {
                         f.words = uint8_t(i);
                         ReleaseWords(f);
                         f.words = kWordsNone;
-                        anyUnkept = true;
+                        Unkept(f.page);
                         return;
                     }
                     it->second = uint16_t(keepLines.size());
@@ -3505,7 +3571,7 @@ struct Env final : public A32::UserCallbacks {
             // Marking a page new to the code map flushes the host TLB, and the next GenChanged drops every entry
             // (this one too) with no store to it missed after.
             const uint16_t bit = uint16_t(1u << (f.offset[i] >> 2));
-            if (!(l.words & bit)) {
+            if (!keepCompare && !(l.words & bit)) {
                 if (cpuJitWatchTableWord(cpu, pas[i] & ~3u))
                     l.words |= bit;
                 else
@@ -3518,7 +3584,7 @@ struct Env final : public A32::UserCallbacks {
         if (!watched) {
             ReleaseWords(f);
             f.words = kWordsNone;
-            anyUnkept = true;
+            Unkept(f.page);
             return;
         }
         for (int i = 0; i < n; i++) {
@@ -3531,6 +3597,39 @@ struct Env final : public A32::UserCallbacks {
         if (f.page >> 8 < wordHides.size()) NoteLive(f.page);
     }
 
+    // keepCompare: drops the entries whose noted words moved on, from the page lists of the changed lines, and takes
+    // the lines' copies again.
+    void DropChanged() {
+        for (size_t li = 0; li < keepLines.size(); li++) {
+            if (!keepLines[li].host || !keepLines[li].changed) continue;
+            stats.keepLinesChanged++;
+            std::vector<uint32_t> &pages = scratchChanged;
+            pages = keepLines[li].pages;
+            for (uint32_t page : pages) {
+                const uint32_t at = recordAt[page];
+                if (at == kNoRecord) continue;
+                const Filled &f = filled[at >> 24][at & 0xffffff];
+                if (f.words == kWordsNone) continue;
+                bool drop = false;
+                for (uint8_t i = 0; i < f.words && !drop; i++) {
+                    uint32_t now;
+                    std::memcpy(&now, keepLines[f.line[i]].host + f.offset[i], 4);
+                    drop = now != f.value[i];
+                }
+                if (drop) {
+                    stats.keepDrops++;
+                    RemoveFilled(at >> 24, at & 0xffffff);
+                } else {
+                    stats.keptPages++;
+                }
+            }
+            KeepLine &l = keepLines[li];
+            if (!l.host) continue;  // its last entry went
+            std::memcpy(l.copy, l.host, 64);
+            l.changed = false;
+        }
+    }
+
     // After PID changes (pid) and guest TLB invalidations (tlb) alone: entries below 32 MB go with a PID change
     // (unless kept by MVA), and with an invalidation each entry whose walk read a table word that now differs, or
     // that has none noted.
@@ -3541,7 +3640,7 @@ struct Env final : public A32::UserCallbacks {
         bool changed = false;
         std::vector<uint16_t> &touched = scratchKeepTouched;
         touched.clear();
-        const bool byTouch = KeepTouchedOn();
+        const bool byTouch = !keepCompare && KeepTouchedOn();
         if (tlb && byTouch) {
             touched.swap(keepTouched);
             for (uint16_t li : touched) {
@@ -3562,7 +3661,20 @@ struct Env final : public A32::UserCallbacks {
             }
         }
         // With no changed line and every entry noted, an invalidation leaves the entries at 32 MB and up as they are.
-        const bool all = tlb && (changed || anyUnkept);
+        // With keepCompare the entries with none noted go by their own list.
+        const bool all = tlb && !keepCompare && (changed || anyUnkept);
+        if (tlb && keepCompare) {
+            if (changed) DropChanged();
+            for (uint32_t page : unkept) {
+                const uint32_t at = recordAt[page];
+                if (at == kNoRecord || filled[at >> 24][at & 0xffffff].words != kWordsNone) continue;
+                stats.keepDrops++;
+                RemoveFilled(at >> 24, at & 0xffffff);
+            }
+            unkept.clear();
+            anyUnkept = false;
+            return;
+        }
         if (all) anyUnkept = false;
         if (!all && !pid) return;  // no list changes, and with no line changed none needs its copy taken
         for (size_t d = 0; d < filled.size(); d++) {
@@ -3713,7 +3825,7 @@ struct Env final : public A32::UserCallbacks {
         if (FilledList(access, page) != at >> 24 || (access >= 0 && f.client != (access & 3))) {
             ReleaseWords(f);
             f.words = kWordsNone;
-            anyUnkept = true;
+            Unkept(f.page);
             return;
         }
         NoteWords(f, host, write);
@@ -6595,7 +6707,8 @@ static Level *jitPrvMakeLevel(FrondJit *j, bool privileged) {
     e.saLate = strongArm && cpuSa1100Late(j->cpu);
     const bool strongArmLines = strongArm && !e.saLate;
     e.codeBoundaryShift = e.lineBound || strongArmLines ? 5 : model == ArmCpuModel::arm7100 ? 12 : 0;
-    e.keepOn = (e.arm920 || e.fcse) && !e.lineBound && !getenv("FROND_JIT_NO_KEEP");
+    e.keepCompare = !e.lineBound && cpuJitKeepsTables(j->cpu);
+    e.keepOn = (e.arm920 || e.fcse || e.keepCompare) && !e.lineBound && !getenv("FROND_JIT_NO_KEEP");
     e.watchTables = j->xscaleFcse;
     static const bool noStoreWords = [] {
         const char *v = getenv("FROND_JIT_NO_STORE_WORDS");
