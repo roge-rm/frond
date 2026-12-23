@@ -132,8 +132,9 @@ class SocPXA::TreoPace final : public RomPace {
         const uint64_t end = soc.GetTime() + 500000000;
         while (RunTo(&doze, 1, end, 100000000)) {
             const auto* r = cpuGetRegisters(soc.cpu);
-            // ARM, SVC mode, IRQs off, called from Thumb code in the OS.
-            if ((cpuGetRegExternal(soc.cpu, ARM_REG_NUM_CPSR) & 0xbf) != 0x93 || !(r[14] & 1) || !InOs(r[14] & ~1u, 2)) {
+            // ARM, SVC mode, IRQs off, called from the OS: Thumb code on the 650, ARM code on the 700p.
+            if ((cpuGetRegExternal(soc.cpu, ARM_REG_NUM_CPSR) & 0xbf) != 0x93 ||
+                (deviceTypeIsTreo700p5(soc.GetDeviceType()) ? (r[14] & 3) != 0 : !(r[14] & 1)) || !InOs(r[14] & ~1u, 2)) {
                 if (!Leave(doze, end, 100000000)) return false;
                 continue;
             }
@@ -161,7 +162,8 @@ class SocPXA::TreoPace final : public RomPace {
         doze = 0;
     }
 
-    // Whether PACE is where it was found, else looks for it again: one copy in RAM, mapped with the MMU.
+    // Whether PACE is where it was found, else looks for it again: one copy in RAM, or in the 700p's NOR, mapped
+    // with the MMU.
     bool Prepare() {
         if (soc.PowerSleeping() || !mmuIsOn(cpuGetMMU(soc.cpu))) return false;
         if (sites.entry) {
@@ -171,12 +173,14 @@ class SocPXA::TreoPace final : public RomPace {
             code.clear();
         }
         ZodiacPaceSites physical;
-        const uint8_t* ram = soc.bufferMemory.buffer;
-        if (!paceDiscoverZodiac(&physical, 0, ram, soc.ramSize)) return false;
+        const bool inNor = deviceTypeIsTreo700p5(soc.GetDeviceType());
+        const auto* image = inNor ? static_cast<const uint8_t*>(romGetData(soc.rom)) : soc.bufferMemory.buffer;
+        const uint32_t imageSize = inNor ? romGetSize(soc.rom) : soc.ramSize, imageBase = inNor ? ROM_BASE : RAM_BASE;
+        if (!paceDiscoverZodiac(&physical, 0, image, imageSize)) return false;
         // The code from the entry to the syscall callout, and an RTS inside it for the stubs.
         constexpr uint32_t span = 0x10000;
         const uint32_t entry = physical.entry;
-        if (physical.calloutSyscall < entry || physical.calloutSyscall + 4 - entry > span || entry + span > soc.ramSize)
+        if (physical.calloutSyscall < entry || physical.calloutSyscall + 4 - entry > span || entry + span > imageSize)
             return false;
         const uint32_t size = physical.calloutSyscall + 4 - entry;
         // The virtual address it runs at: the same offset in some 1 MiB section, which maps it whole.
@@ -184,14 +188,24 @@ class SocPXA::TreoPace final : public RomPace {
         for (uint32_t section = 0; section < 4096; ++section) {
             const uint32_t va = section << 20 | (entry & 0xfffff);
             const auto mapping = mmuTranslateInspect(mmu, va, false);
-            if (!MMU_TRANSLATE_RESULT_OK(mapping) || MMU_TRANSLATE_RESULT_PA(mapping) != RAM_BASE + entry) continue;
+            if (!MMU_TRANSLATE_RESULT_OK(mapping) || MMU_TRANSLATE_RESULT_PA(mapping) != imageBase + entry) continue;
             std::vector<uint8_t> mapped(span);
-            if (!cpuInspectRead(soc.cpu, va, mapped.data(), span) || std::memcmp(mapped.data(), ram + entry, span))
+            if (!cpuInspectRead(soc.cpu, va, mapped.data(), span) || std::memcmp(mapped.data(), image + entry, span))
                 continue;
             ZodiacPaceSites found;
-            if (!paceDiscoverZodiac(&found, va, mapped.data(), span) || found.entry != va) continue;
+            if (inNor) {
+                // The NOR is mapped in one piece. The nearest RTS can be far from PACE.
+                found = physical;
+                for (auto* site : {&found.entry, &found.syscallSite, &found.syscallReturn, &found.calloutSyscall,
+                                   &found.trap0Site, &found.rts68k})
+                    *site += va - entry;
+                uint8_t rts[2];
+                if (!cpuInspectRead(soc.cpu, found.rts68k, rts, 2) || rts[0] != 0x4e || rts[1] != 0x75) continue;
+            } else if (!paceDiscoverZodiac(&found, va, mapped.data(), span) || found.entry != va) {
+                continue;
+            }
             if (std::getenv("FROND_TRACE_TREO_PACE"))
-                std::fprintf(stderr, "treo pace: entry %08x (RAM %08x) syscall %08x callout %08x trap0 %08x rts %08x\n",
+                std::fprintf(stderr, "treo pace: entry %08x (offset %08x) syscall %08x callout %08x trap0 %08x rts %08x\n",
                              found.entry, entry, found.syscallSite, found.calloutSyscall, found.trap0Site, found.rts68k);
             sites = found;
             code.assign(mapped.begin(), mapped.begin() + size);
@@ -231,6 +245,10 @@ class SocPXA::TreoPace final : public RomPace {
    private:
     bool Access(uint32_t address, void* data, uint32_t size, bool write) {
         if (!size) return true;
+        // The 700p's ROM databases are in the NOR.
+        if (!write && data && guestCall && deviceTypeIsTreo700p5(soc.GetDeviceType()) &&
+            !cpuInspectRamRange(soc.cpu, address, size))
+            return cpuInspectRead(soc.cpu, address, data, size);
         if (!data || !guestCall ||
             !(write ? cpuInspectWritableRamRange(soc.cpu, address, size, true) : cpuInspectRamRange(soc.cpu, address, size)))
             return false;
