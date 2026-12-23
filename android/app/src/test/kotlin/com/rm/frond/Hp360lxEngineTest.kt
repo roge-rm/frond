@@ -22,8 +22,16 @@ class Hp360lxEngineTest {
         assertEquals(Engine.FAST, saved.forDevice(Device.TX).engine)
     }
 
+    // The Nokia 9300 isn't in the device list yet, so its cohort stands in.
+    @Test fun nokiaS80DefaultsToFastAndNeedsAnExactOverride() {
+        val nokia = Device.TX.copy(id = "nokia-9300", cohort = "nokia-s80-flash")
+        assertTrue(nokia.engineChoice)
+        assertTrue(nokia.coreDefaultsFast)
+        assertEquals(Engine.FAST, nokia.defaultEngine)
+    }
+
     @Test fun armDevicesDefaultToFastAndAnOldSettingsFileFollowsThem() {
-        for (id in listOf("palm-tx", "palm-zire-72", "palm-e2", "palm-e2-franken", "sony-clie-tg50", "tapwave-zodiac-2", "hp-ipaq-rx1950", "nokia-9300")) {
+        for (id in listOf("palm-tx", "palm-zire-72", "palm-e2", "palm-e2-franken", "sony-clie-tg50", "tapwave-zodiac-2", "hp-ipaq-rx1950")) {
             val device = Device.byId(id)!!
             assertEquals(id, Engine.FAST, device.defaultEngine)
             val old = org.json.JSONObject("{\"smoothing\":true}")
