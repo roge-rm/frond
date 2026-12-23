@@ -148,8 +148,9 @@ private:
     bool nandStarted = false;  // in the batch under way, so it takes one step at its end; not saved
     uint64_t ticks = 0, timerPhase = 0;
     // Fast runs the CPU to the next board event; Exact stops at every OS timer tick. batchPhase is timerPhase's
-    // step for each clock of the run under way, for timer accesses inside it. NAND, DMA and SSP work takes a step for each
-    // instruction in Exact, so about every clocksPerStep clocks in Fast; stepPhase is the clocks into the next one.
+    // step for each clock of the run under way, for timer accesses inside it. NAND and DMA work takes a step every
+    // clocksPerStep clocks in both engines, whatever the memory charges are; stepPhase is the clocks into the next one.
+    // SSP work takes one step an Advance.
     // None of these are saved.
     static constexpr uint32_t clocksPerStep = 2;
     bool batching = false;

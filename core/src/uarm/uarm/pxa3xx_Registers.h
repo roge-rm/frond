@@ -65,6 +65,7 @@ private:
     void OneWireIrq();
     bool PerfCounter(uint8_t crn, uint8_t crm, bool read, uint32_t& value);
     void SyncCycleCounter();
+    void SyncCost();
 
     ArmMem* memory;
     ArmCpu* cpu;

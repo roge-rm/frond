@@ -5,6 +5,7 @@
 #include "cputil.h"
 #include "mem.h"
 #include "pxa_IC.h"
+#include "xscale_cost.h"
 
 #include <algorithm>
 #include <array>
@@ -91,6 +92,7 @@ Pxa3xxRegisters::Pxa3xxRegisters(ArmMem* memory, ArmCpu* cpu, PxaIc* interrupt)
     coprocessor.regXfer = Cp14;
     coprocessor.userData = this;
     cpuCoprocessorRegister(cpu, 14, &coprocessor);
+    SyncCost();
 }
 
 Pxa3xxRegisters::~Pxa3xxRegisters() {
@@ -297,6 +299,7 @@ bool Pxa3xxRegisters::Clock(uint32_t address, bool write, uint32_t& value) {
             if (write) {
                 if (accr != value) cpuSetSlowPath(cpu, SLOW_PATH_REASON_RESCHEDULE);
                 accr = value;
+                SyncCost();
             } else {
                 value = accr;
             }
@@ -333,6 +336,12 @@ uint32_t Pxa3xxRegisters::CoreClockHz() const {
     if (accr & d0cs) return 60000000;
     const uint32_t xl = activeCoreRatios & 0x1f, xn = (activeCoreRatios >> 8) & 7;
     return 13000000 * xl * xn;
+}
+
+// The cost model's clocks follow every change of these registers. They aren't saved.
+void Pxa3xxRegisters::SyncCost() {
+    const auto clocks = cost::pxa310Clocks(activeCoreRatios, accr);
+    cpuSetCostClocks(cpu, clocks.core, clocks.bus, clocks.memory);
 }
 
 bool Pxa3xxRegisters::Power(uint32_t address, bool write, uint32_t& value) {
@@ -539,6 +548,7 @@ bool Pxa3xxRegisters::Cp14(ArmCpu* cpu, void* context, bool two, bool read, uint
                 const uint32_t ratios = (regs.activeCoreRatios & ~mask) | (regs.accr & mask);
                 if ((ratios & 0x1f) && (ratios & 0x700) && ratios != regs.activeCoreRatios) {
                     regs.activeCoreRatios = ratios;
+                    regs.SyncCost();
                     cpuSetSlowPath(cpu, SLOW_PATH_REASON_RESCHEDULE);
                 }
                 if ((value & 2) && (regs.aicsr & 1)) regs.aicsr |= 2;
@@ -550,6 +560,7 @@ bool Pxa3xxRegisters::Cp14(ArmCpu* cpu, void* context, bool two, bool read, uint
                 if (mode == 4) return false;
                 if (mode == 5) {
                     regs.accr |= d0cs;
+                    regs.SyncCost();
                     cpuSetSlowPath(cpu, SLOW_PATH_REASON_RESCHEDULE);
                     break;
                 }
@@ -634,6 +645,7 @@ void Pxa3xxRegisters::Load(SavestateLoader<ChunkType>& loader) {
         usbUlpiConfig[0] = 0x41;
     }
     if (!CoreClockHz() || cycleDividerPhase > 63) loader.NotifyError();
+    else SyncCost();
 }
 template void Pxa3xxRegisters::Save(Savestate<ChunkType>&);
 template void Pxa3xxRegisters::Save(SavestateProbe<ChunkType>&);
