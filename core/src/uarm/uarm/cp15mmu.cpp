@@ -50,6 +50,7 @@ struct ArmCP15MMU {
     uint32_t cacheId;
 
     bool xscale, omap;
+    bool dropCodeWithTlb;
     bool arm920Bootstrap;
     bool arm926;
     uint32_t arm926Tcm[2];
@@ -1017,6 +1018,7 @@ static bool cp15prvCoprocRegXferFunc(struct ArmCpu* cpu, void* userData, bool tw
         case 8:  // TLB ops
             if (cp15->xscale) mmuTlbInvalidate(cp15->mmu);
             else mmuTlbFlush(cp15->mmu);
+            if (cp15->dropCodeWithTlb && op2 == 0 && (CRm == 5 || CRm == 7)) icacheInvalGuest(cp15->ic);
             // dcacheFlushPermInfo(cp15->dc);
             goto success;
 
@@ -1232,6 +1234,8 @@ void cp15MMUConfigureArm920Bootstrap(struct ArmCP15MMU* cp15) {
     mmuSetS(cp15->mmu, false);
     mmuSetR(cp15->mmu, false);
 }
+
+void cp15MMUDropCodeWithTlb(ArmCP15MMU* cp15) { cp15->dropCodeWithTlb = true; }
 
 void cp15MMUConfigureSa1100(ArmCP15MMU* cp15) {
     cp15->sa1100 = true;

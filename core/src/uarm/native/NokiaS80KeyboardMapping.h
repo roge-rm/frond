@@ -11,7 +11,7 @@ inline KeyId nokiaS80HostKey(SDL_Scancode scan) {
     namespace K = HelenKeys;
     if (scan >= SDL_SCANCODE_A && scan <= SDL_SCANCODE_Z) return nokiaS80Key(K::letters[scan - SDL_SCANCODE_A]);
     if (scan >= SDL_SCANCODE_1 && scan <= SDL_SCANCODE_9) return nokiaS80Key(K::digits[scan - SDL_SCANCODE_1 + 1]);
-    if (scan >= SDL_SCANCODE_F1 && scan <= SDL_SCANCODE_F8) return nokiaS80Key(K::application + scan - SDL_SCANCODE_F1);
+    if (scan >= SDL_SCANCODE_F1 && scan <= SDL_SCANCODE_F8) return nokiaS80Key(K::application[scan - SDL_SCANCODE_F1]);
     switch (scan) {
         case SDL_SCANCODE_0: return nokiaS80Key(K::digits[0]);
         case SDL_SCANCODE_HOME: return nokiaS80Key(K::command[0]);

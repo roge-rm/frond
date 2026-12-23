@@ -484,6 +484,9 @@ uint64_t cpuCoreCycles(const ArmCpu* cpu);
 // Take one unmasked interrupt at this boundary, without fetching or executing an instruction.
 bool cpuProcessPendingInterrupts(struct ArmCpu* cpu);
 void cpuArm920EnableWait(ArmCpu*);
+// Fetched code goes with each whole instruction TLB flush. The fetch cache here holds far more than a real
+// one, so a program that reuses an unloaded one's addresses would find its old code.
+void cpuDropCodeWithTlb(ArmCpu*);
 bool cpuArm920BeginWait(ArmCpu*);
 bool cpuArm920Waiting(const ArmCpu*);
 void cpuArm920EndWait(ArmCpu*);

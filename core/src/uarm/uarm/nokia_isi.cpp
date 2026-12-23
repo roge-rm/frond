@@ -196,7 +196,10 @@ void NokiaIsi::card(const Request& request) {
         // The service table: numbers, messages and the SIM's own number, two bits each.
         case 0x13: answer(simOk, {0xcc, 0, 0x03, 0, 0, 0, 0, 0, 0, 0, 0}); break;
         case 0x1d: answer(simOk, subscriberNumber(frondRadio::VirtualSim::imsi)); break;
-        default: answer(simNotSupported); break;
+        // The phone side takes 16 bytes out of this answer whatever the status is.
+        case 0xbe: answer(simNotSupported, std::vector<uint8_t>(16)); break;
+        // The phone side reads a count after the status even when it's a failure.
+        default: answer(simNotSupported, {0}); break;
     }
 }
 

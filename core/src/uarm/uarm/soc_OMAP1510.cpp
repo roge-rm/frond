@@ -592,7 +592,10 @@ struct Omap1510::Impl {
                        0x54029252, 0x0514a1da, patches, nullptr, state, ArmCpuModel::arm925t);
         patchDispatchSetCpu(patches, core);
         if (board.tungstenT) cpuSetEarlyAudioHook(core, observeLegacyTone, this, 0x400561bc, 0x400561f8);
-        if (board.helen) cpuArm920EnableWait(core);
+        if (board.helen) {
+            cpuArm920EnableWait(core);
+            cpuDropCodeWithTlb(core);
+        }
     }
 
     ~Impl() {
