@@ -3187,10 +3187,10 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         }
         const bool tungstenT = deviceTypeIsTungstenSlider5(deviceType);
         if (options.sliderOpen && !tungstenT) throw runtime_error("--slider requires a Tungsten T or T2");
-        const bool fastByDefault = rita || tungstenT || spitz || revo || deviceType == deviceTypeZire31 || z22 || treo || mde || h4350 || x51v || ipaq210 || clieHhe || n8x0;
+        const bool fastByDefault = rita || tungstenT || spitz || revo || deviceType == deviceTypeZire31 || z22 || treo || mde || h4350 || x51v || rx5915 || ipaq210 || clieHhe || n8x0;
         const bool fastEngine = options.engine.value_or(fastByDefault ? "fast" : "exact") == "fast";
-        if (rx5915 && (fastEngine || options.gdbPort || options.experimentalFastAudio)) {
-            cerr << "The HP iPAQ rx5915 runs Exact and has no --gdb or --fast-audio." << endl;
+        if (rx5915 && (options.gdbPort || options.experimentalFastAudio)) {
+            cerr << "--gdb and --fast-audio are not available on the rx5915" << endl;
             return false;
         }
         if (jornada && (fastEngine || options.gdbPort)) {
@@ -3820,6 +3820,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 return false;
             }
             static_cast<SocS3C2442*>(soc)->SetInputGuestTime(options.emulatedTime);
+            if (fastEngine && !static_cast<SocS3C2442*>(soc)->SetFastEngine(true))
+                cerr << "HP iPAQ rx5915: the Fast engine is not available here, running Exact" << endl;
         } else if (board == DeviceBoard5::s3c2410Z22) {
             if (options.gdbPort || options.lowLatencyQueue) {
                 cerr << "--gdb and --low-latency-queue are not available on the Palm Z22" << endl;
