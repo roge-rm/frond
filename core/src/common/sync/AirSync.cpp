@@ -799,7 +799,8 @@ void ApplyCalendar(const WbxmlNode& data, PimRecord& r, const Zone& zone, const 
             }
         }
     }
-    if (updates(cal::Exceptions)) {
+    // Exceptions a repeating event leaves out stay too.
+    if (data.Find(pageCalendar, cal::Exceptions) || Field(r, "repeatType").empty()) {
         std::string exceptions;
         if (const auto* list = data.Find(pageCalendar, cal::Exceptions)) {
             for (const auto& item : list->children) {
@@ -1085,6 +1086,9 @@ std::string BodyHash(const std::string& body) {
     return Sha256Hex(reinterpret_cast<const uint8_t*>(normalized.data()), normalized.size());
 }
 
+// The note, its rich form and the picture. With replace, what the item leaves out is cleared.
+// Otherwise it stays: WM5 leaves them out of a Change that doesn't touch them, and sends an
+// empty element to clear one (MS-ASCMD 2.2.3.24).
 void ApplyBody(const WbxmlNode& data, PimRecord& record, const SupportedFields& supported, bool replace) {
     const auto tags = LegacyBody(record.kind);
     const auto* body = data.Find(tags.page, tags.body);
@@ -1099,15 +1103,13 @@ void ApplyBody(const WbxmlNode& data, PimRecord& record, const SupportedFields& 
     const auto* rtf = data.Find(tags.page, tags.rtf);
     ValidatePayload(rtf, maxRtf, true);
     const bool richOnly = !body && !incomplete && rtf && !rtf->text.empty();
-    // WM5 sends a rich contact note without Body or Picture and omits Supported.
-    const bool legacyRichEdit = replace && record.kind == PimKind::contacts && !supported && richOnly;
     const bool repeatedRichEdit = richOnly && rtf->text == Field(record, "airsyncRtf");
     if (richOnly && !repeatedRichEdit) {
         const auto plain = PlainRtf(rtf->text);
         if (!plain) throw std::runtime_error("Unsupported AirSync rich note");
         StoreField(record, "note", *plain);
     }
-    if (!incomplete && (body || (replace && !richOnly && Updates(data, tags.page, tags.body, supported))))
+    if (!incomplete && (body || (replace && !richOnly)))
         StoreField(record, "note", body ? body->text : std::string());
 
     // A repeated rich field cannot make a stale rendition current after a host edit.
@@ -1115,7 +1117,7 @@ void ApplyBody(const WbxmlNode& data, PimRecord& record, const SupportedFields& 
         StoreField(record, "airsyncRtf", rtf->text);
         StoreField(record, "airsyncRtfBodyHash", BodyHash(Field(record, "note")));
     } else if ((rtf && rtf->text.empty()) ||
-               (!rtf && !incomplete && replace && Updates(data, tags.page, tags.rtf, supported))) {
+               (!rtf && !incomplete && (replace || (supported && Updates(data, tags.page, tags.rtf, supported))))) {
         StoreField(record, "airsyncRtf", {});
         StoreField(record, "airsyncRtfBodyHash", {});
     }
@@ -1123,7 +1125,7 @@ void ApplyBody(const WbxmlNode& data, PimRecord& record, const SupportedFields& 
     if (record.kind == PimKind::contacts) {
         const auto* picture = data.Find(tags.page, ct::Picture);
         ValidatePayload(picture, maxPicture, false);
-        if (picture || (replace && !legacyRichEdit && Updates(data, tags.page, ct::Picture, supported)))
+        if (picture || replace)
             StoreField(record, "airsyncPicture", picture ? picture->text : std::string());
     }
 }
@@ -1207,9 +1209,7 @@ void ApplyChange(const WbxmlNode& data, PimRecord& record, const Zone& zone, con
                     node.tag == tags.truncated || node.tag == tags.rtf || (contact && node.tag == ct::Picture));
         });
     if (!attachmentOnly) ApplyItemFields(data, record, zone, supported);
-    // A picture edit may carry contact details and still omit both forms of the note.
-    const bool pictureEditWithoutNote = !supported && picture && !rich && !data.Find(tags.page, tags.body);
-    ApplyBody(data, record, supported, !attachmentOnly && !pictureEditWithoutNote);
+    ApplyBody(data, record, supported, false);
 }
 
 size_t BodyLimit(const WbxmlNode& request) {
