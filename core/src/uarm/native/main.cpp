@@ -749,6 +749,14 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             }
             return true;
         }
+        if (profile->detect == DeviceDetect5::tungstenT5Updater) {
+            if (!tungstenT5Firmware::IsIplSize(nor.size) || nand.size != tungstenT5Firmware::flashBytes || !ram.size ||
+                !savestate.size) {
+                cerr << "Palm Tungsten T5 session requires its boot block, DiskOnChip and saved machine state" << endl;
+                return false;
+            }
+            return true;
+        }
         if (profile->detect == DeviceDetect5::epocRom) {
             const auto epocKind = deviceProfileEpocRom5(static_cast<const uint8_t*>(nor.data), nor.size);
             if (!deviceProfileTakesEpocRom5(sessionDevice, epocKind) &&
@@ -1124,6 +1132,47 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             }
             requestedDevice = deviceTypeH4350;
             nand = {norOrSessionLen, norOrSessionData.release()};
+            return true;
+        }
+        // The T5 takes its updater, or a boot block with a DiskOnChip image made from one. --any-firmware takes
+        // another version of the updater.
+        const bool stockT5 = tungstenT5Firmware::IsStockUpdater(image, norOrSessionLen);
+        if (stockT5 || requestedDevice == deviceTypePalmTungstenT5) {
+            if (requestedDevice != deviceTypeInvalid && requestedDevice != deviceTypePalmTungstenT5) {
+                cerr << "This updater is for the Palm Tungsten T5" << endl;
+                return false;
+            }
+            if (options.nand) {
+                size_t flashSize{};
+                std::unique_ptr<uint8_t[]> flash;
+                if (!tungstenT5Firmware::IsIplSize(norOrSessionLen) || !util::ReadFile(options.nand, flash, flashSize) ||
+                    !tungstenT5Firmware::IsBootImage(flash.get(), flashSize)) {
+                    cerr << "Palm Tungsten T5: invalid boot block or DiskOnChip image" << endl;
+                    return false;
+                }
+                nor = {norOrSessionLen, norOrSessionData.release()};
+                nand = {flashSize, flash.release()};
+                requestedDevice = deviceTypePalmTungstenT5;
+                return true;
+            }
+            if (!stockT5 && !(options.anyFirmware && tungstenT5Firmware::IsUpdater(image, norOrSessionLen))) {
+                cerr << "Palm Tungsten T5 requires its 1.1 updater" << endl;
+                return false;
+            }
+            vector<uint8_t> ipl, flash;
+            const auto why = tungstenT5Firmware::MakeMachine(image, norOrSessionLen, ipl, flash);
+            if (!why.empty()) {
+                cerr << "Palm Tungsten T5: " << why << endl;
+                return false;
+            }
+            const auto own = [](const vector<uint8_t>& bytes) {
+                auto copy = make_unique<uint8_t[]>(bytes.size());
+                memcpy(copy.get(), bytes.data(), bytes.size());
+                return copy.release();
+            };
+            nor = {ipl.size(), own(ipl)};
+            nand = {flash.size(), own(flash)};
+            requestedDevice = deviceTypePalmTungstenT5;
             return true;
         }
         // --any-firmware takes an IPL of the right size for a named Treo; the DiskOnChip image is still checked.
@@ -3029,6 +3078,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         const bool hasMicrodrive = deviceTypeHasZaurusMicrodrive5(deviceType);
         const bool z22 = deviceType == deviceTypePalmZ22;
         const bool treo = deviceType == deviceTypeTreo650;
+        const bool t5 = deviceType == deviceTypePalmTungstenT5;
         const bool h4350 = deviceType == deviceTypeH4350;
         const bool x51v = deviceType == deviceTypeAximX51v;
         const bool jornada = deviceTypeIsJornada5(deviceType);
@@ -3198,7 +3248,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         const bool identityFailed = !rita && !magicCap && !maemo && !spitz && !ipaq210 && !clieHhe && !jornada && (
             (romInfo.IsValid() && deviceProfile5(romInfo.GetDeviceType()) && !deviceProfileTakesArmRom5(deviceType, romInfo.GetDeviceType())) ||
             unknownIdentity ||
-            (!revo && !z22 && !treo && !hplx && !siboDevice && !(deviceProfile5(deviceType) && deviceProfile5(deviceType)->detect == DeviceDetect5::norSize) && (!romInfo.IsValid() || deviceType == DeviceType5::deviceTypeInvalid)) ||
+            (!revo && !z22 && !treo && !t5 && !hplx && !siboDevice && !(deviceProfile5(deviceType) && deviceProfile5(deviceType)->detect == DeviceDetect5::norSize) && (!romInfo.IsValid() || deviceType == DeviceType5::deviceTypeInvalid)) ||
             (revo && !deviceProfileTakesEpocRom5(deviceType, deviceProfileEpocRom5(static_cast<const uint8_t*>(nor.data), nor.size))) ||
             (treo && treoVariant == treo650Firmware::Variant::Unknown) ||
             (hplx && !HpLx::firmwareSize(static_cast<const uint8_t*>(nor.data), nor.size)) ||
@@ -3250,7 +3300,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             cerr << "device: palm-z22 (raw NAND, " << nand.size << " bytes)" << endl;
         } else if (siboDevice) {
             cerr << "device: " << deviceName5(deviceType) << " (SIBO ROM, " << nor.size << " bytes)" << endl;
-        } else if (treo || h4350) {
+        } else if (treo || t5 || h4350) {
             cerr << "device: " << deviceName5(deviceType) << " (DiskOnChip, " << nand.size << " bytes)" << endl;
         } else if (x51v) {
             cerr << "device: dell-axim-x51v (OS disk, " << nor.size << " bytes)" << endl;
@@ -3270,7 +3320,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             romInfo.Print(cerr, deviceType);
         }
 
-        if (!rita && !magicCap && !anyRom && !spitz && !revo && !z22 && !treo && !h4350 && !x51v && !hplx && !jornada && !siboDevice && !mde && !ipaq210 && !clieHhe && !maemo && !sizeDetected && (!romInfo.IsValid() || deviceType == DeviceType5::deviceTypeInvalid))
+        if (!rita && !magicCap && !anyRom && !spitz && !revo && !z22 && !treo && !t5 && !h4350 && !x51v && !hplx && !jornada && !siboDevice && !mde && !ipaq210 && !clieHhe && !maemo && !sizeDetected && (!romInfo.IsValid() || deviceType == DeviceType5::deviceTypeInvalid))
             return false;
 
         // A new rx1950 takes HP's CEBL.nbf as its NOR and an OS .nbf (HP's CEOS.nbf, or one that lays out the same) as --nand, made into the 64 MB flash here.
@@ -3335,7 +3385,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                                                                                            : romInfo.GetRecommendedRamSize();
         // The ROM header doesn't distinguish the Zodiac models or report their RAM sizes.
         if (!options.ramSize && sessionDevice == deviceTypeInvalid &&
-            (deviceProfile5(deviceType)->board == DeviceBoard5::imx1Zodiac || rx1950 || ipaq210 || spitz || revo || z22 || treo || h4350 || x51v || hplx || jornada || clieHhe || maemo || magicCap || rita))
+            (deviceProfile5(deviceType)->board == DeviceBoard5::imx1Zodiac || rx1950 || ipaq210 || spitz || revo || z22 || treo || t5 || h4350 || x51v || hplx || jornada || clieHhe || maemo || magicCap || rita))
             ramSize = deviceType == deviceTypeGeofoxOne ? 16u << 20 :
                       deviceType == deviceTypePsionSeries5 || deviceType == deviceTypeOregonOsaris ? 8u << 20 :
                       deviceProfile5(deviceType)->minRam;
@@ -3357,7 +3407,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         }
 
         auto firmwareError = clieHhe || x51v || jornada || rita ? DeviceFirmwareError5::none : deviceProfileValidateFirmware5(deviceType, nor.size, nand.size,
-            sessionDevice != deviceTypeInvalid, options.nand.has_value() || spitz || z22 || ipaq210 || maemo, romInfo.GetFirmwareVariant());
+            sessionDevice != deviceTypeInvalid, options.nand.has_value() || spitz || z22 || t5 || ipaq210 || maemo, romInfo.GetFirmwareVariant());
         if (firmwareError == DeviceFirmwareError5::none && romInfo.IsValid())
             firmwareError = deviceProfileValidateNorLayout5(deviceType, romInfo.GetHeaderOffset(),
                                                             sessionDevice != deviceTypeInvalid,
@@ -3380,7 +3430,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         }
 
         // Windows CE, EPOC and Linux boards also run here.
-        if (!rita && !deviceProfileRunnerEligible5(deviceType) && !magicCap && !rx1950 && !spitz && !revo && !h4350 && !x51v && !hplx &&
+        if (!rita && !t5 && !deviceProfileRunnerEligible5(deviceType) && !magicCap && !rx1950 && !spitz && !revo && !h4350 && !x51v && !hplx &&
             !jornada && !siboDevice && !mde && !ipaq210 && !clieHhe && !maemo) {
             cerr << deviceName5(deviceType) << ": native board is not implemented" << endl;
             return false;
@@ -3522,7 +3572,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         }
 
         const auto board = deviceProfile5(deviceType)->board;
-        const bool pxa270 = board == DeviceBoard5::pxa270Tx || board == DeviceBoard5::pxa270Zire72 || spitz;
+        const bool pxa270 = board == DeviceBoard5::pxa270Tx || board == DeviceBoard5::pxa270Zire72 || t5 || spitz;
         if (sessionDevice == deviceTypeTG50 &&
             (memory.size != tg50RamBackingSize + 2 * MEMORY_BUFFER_GRANULARITY || !savestate.size)) {
             cerr << "TG50 session requires complete RAM and CPU/peripheral state" << endl;
@@ -3976,8 +4026,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             }
         }
 
-        // The Treo's RTC follows the host's clock as the other PXA Palms do, and guest time where runs must repeat.
-        if (treo && !(options.emulatedTime || options.runFor || options.script))
+        // The DiskOnChip Palms' RTC follows the host's clock as the other PXA Palms do, and guest time where runs must repeat.
+        if ((treo || t5) && !(options.emulatedTime || options.runFor || options.script))
             static_cast<SocPXA*>(soc)->SetRtcHostTimed(true);
 
         // A Treo made with --any-firmware (the apps' "Other" firmware) records the flag even with a stock IPL, and has
@@ -4067,7 +4117,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             cerr << "RAM size mismatch" << endl;
             return false;
         }
-        if ((sessionDevice == deviceTypeTX || sessionDevice == deviceTypeH4350 ||
+        if ((deviceTypeIsPalmTxBoard5(sessionDevice) || sessionDevice == deviceTypeH4350 ||
              sessionDevice == deviceTypeAximX51v || deviceTypeIsTungstenSlider5(sessionDevice) ||
              deviceTypeIsZaurus5(sessionDevice)) &&
             (memory.size != soc->GetMemoryData().size || !savestate.size)) {

@@ -26,6 +26,7 @@ using IrHostHooks = SerialHostHooks;
 
 struct PxaSsp;
 struct PxaGpio;
+class PalmDocBoard;
 class Treo650BootBoard;
 class H4350Board;
 class X51vBoard;
@@ -125,6 +126,7 @@ class SocPXA : public SocGeneric<SocPXA> {
     bool RunToPaceSyscall(uint16_t syscall, uint64_t maxCycles, uint64_t cyclesPerSecond) override;
     bool ExecuteInjected(uint64_t maxCycles, uint64_t cyclesPerSecond) override;
     Treo650BootBoard* TreoBoard() { return treoBoard.get(); }
+    PalmDocBoard* DocBoard() { return palmDocBoard.get(); }
     H4350Board* IpaqH4350Board() { return h4350Board.get(); }
     X51vBoard* AximX51vBoard() { return x51vBoard.get(); }
     const X51vBoard* AximX51vBoard() const { return x51vBoard.get(); }
@@ -252,7 +254,7 @@ class SocPXA : public SocGeneric<SocPXA> {
     PxaUart* GetSerialUart() {
         const auto type = GetDeviceType();
         if (type == deviceTypeTreo650) return stUart;
-        return type == deviceTypeTX || deviceProfileIsE2Board5(type) ||
+        return deviceTypeIsPalmTxBoard5(type) || deviceProfileIsE2Board5(type) ||
                type == deviceTypeTG50 || type == deviceTypeH4350 || x51vBoard ? ffUart : nullptr;
     }
     // Pulls the connector's HotSync line low for a moment; false where there is none or a key is already being held.
@@ -267,11 +269,11 @@ class SocPXA : public SocGeneric<SocPXA> {
     // thread. The cable method drives the board's detector input.
     Pxa270Udc* GetUsbController() {
         const auto type = GetDeviceType();
-        return type == deviceTypeTX || type == deviceTypeZire72 || type == deviceTypeTreo650 ||
+        return deviceTypeIsPalmTxBoard5(type) || type == deviceTypeZire72 || type == deviceTypeTreo650 ||
                (x51vBoard || deviceTypeIsZaurus5(type)) ? udc2 : nullptr;
     }
     UsbDevicePort GetUsbPort() {
-        if (GetDeviceType() == deviceTypeTX || GetDeviceType() == deviceTypeZire72 ||
+        if (deviceTypeIsPalmTxBoard5(GetDeviceType()) || GetDeviceType() == deviceTypeZire72 ||
             GetDeviceType() == deviceTypeTreo650) return UsbDevicePort(udc2);
         if (x51vBoard) return UsbDevicePort(udc2,
             [](void* context) { return static_cast<SocPXA*>(context)->UsbBoardListening(); }, this);
@@ -381,6 +383,7 @@ class SocPXA : public SocGeneric<SocPXA> {
     void DisarmInput();
     void FenceInput(bool on);
     std::unique_ptr<Treo650BootBoard> treoBoard;
+    std::unique_ptr<PalmDocBoard> palmDocBoard;
     class PcmciaAcxWifi* PcmciaWifi();
     std::unique_ptr<H4350Board> h4350Board;
     std::unique_ptr<X51vBoard> x51vBoard;
