@@ -1313,10 +1313,13 @@ void Must(bool ok, const std::string& error) {
 // - airsync-unconfirmed: "<key>:<ids>", records sent as Adds the device hasn't named since, and
 //   the SyncKey of the answer that last sent one. After a new partnership the device uploads
 //   its own copies of them; a copy matching one is dropped again, as both sides have it.
-// - airsync-before: "<key>|...", the SyncKey the last answer was sent for and the state as it
-//   was before that answer, with the links it changed under "<scope>/before" (revision -1: no
-//   link) and the ones the device's own commands made under "<scope>/commanded". The device has the answer once it posts the new key. If it posts the old key again
-//   the answer was lost: the state goes back and the request is answered afresh.
+// - airsync-before: "<key>|...|<answer key>", the SyncKey the last answer was sent for, the state
+//   as it was before that answer and the answer's own SyncKey. The links it changed are under
+//   "<scope>/before" (revision -1: no link) and the ones the device's own commands made under
+//   "<scope>/commanded". The device has the answer once it posts the new key. If it posts the
+//   old key again the answer was lost: the state goes back and the request is answered afresh.
+//   0.23.0 moves the SyncKey on without this, and then it is dropped with what else is known of
+//   lost and confirmed answers.
 // - airsync-lost: the SyncKey of the answer that replaced a lost one. "<scope>/lost" has the
 //   links those commands made in the lost one, so a command sent again finds the
 //   same record (revision -1: a Delete the profile's record won over). The item can have
@@ -1585,7 +1588,18 @@ class CollectionSync {
             parts.push_back(text.substr(from, bar - from));
             from = bar + 1;
         }
-        if (parts.size() == 4 && Digits(parts[0])) {
+        const auto stored = profile.DeviceValue(scope, "airsync-synckey");
+        if ((parts.size() == 5 ? parts[4] : std::string()) != stored) {
+            ClearLinks("/before", before);
+            ClearLinks("/commanded", commanded);
+            commandedClients.clear();
+            ClearLost();
+            lostKey = 0;
+            trusted = false;
+            std::string error;
+            for (const char* name : {"airsync-tracked", "airsync-held"})
+                Must(profile.SetDeviceValue(scope, name, "", &error), error);
+        } else if (parts.size() == 5 && Digits(parts[0])) {
             base = parts[0];
             beforeResend = ParseIds(parts[1]);
             std::tie(beforeUnconfirmedKey, beforeUnconfirmed) = ParseKeyed(parts[2]);
@@ -1603,9 +1617,9 @@ class CollectionSync {
         set("airsync-commanded-clients", FormatClients(commandedClients));
         set("airsync-lost-clients", FormatClients(lostClients));
         set("airsync-lost", lostKey ? std::to_string(lostKey) : std::string());
-        set("airsync-before", base.empty() ? std::string()
-                                           : base + "|" + FormatIds(beforeResend) + "|" +
-                                                 FormatKeyed(beforeUnconfirmedKey, beforeUnconfirmed) + "|" + FormatIds(beforeFound));
+        // The answer's key is stored before this.
+        set("airsync-before", base + "|" + FormatIds(beforeResend) + "|" + FormatKeyed(beforeUnconfirmedKey, beforeUnconfirmed) +
+                                  "|" + FormatIds(beforeFound) + "|" + profile.DeviceValue(scope, "airsync-synckey"));
         set("airsync-former", former.empty() ? std::string() : (trusted ? "1|" : "0|") + FormatIds(found));
     }
 
