@@ -14,7 +14,7 @@ class S3c2442Machine;
 constexpr uint32_t rx5915XipPhysical = 0x30200000;
 // The page the loader, the OAL and the drivers share, and the boot type in it.
 constexpr uint32_t rx5915SharedPage = 0x300f0000, rx5915BootTypeOffset = 0x4200;
-// The loader's identity page: serial numbers and the language.
+// The loader's identity page: model name, serial numbers and the language.
 constexpr uint32_t rx5915IdentityPage = 0x30064000, rx5915LanguageOffset = 0x14c;
 
 // The loader's boot type, from GSTATUS2: 1 at power on and the reset button, 4 after the watchdog, 8 with the hard reset

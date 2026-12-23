@@ -32,18 +32,23 @@ namespace {
     constexpr uint32_t boardRevision[] = {0x100002, 4};
     constexpr unsigned boardRevisionOffset = 0x4208;
 
+    // The identity page as the loader fills it for every rx5915. iPAQUtil.dll only loads when the model name starts with
+    // "HP iPAQ rx59", in either case. What belongs to one unit is left blank: the serial number (0x80), the product
+    // number (0x13c) and the asset fields after the language.
+    struct Text { uint32_t offset; const char* text; };
+    constexpr Text identityTexts[] = {
+        {0x20, "hp iPAQ rx5915"}, {0x78, "2.5"}, {0x94, "Hewlett-Packard Company"}, {0xb4, "POCKET PC"},
+        {0xd4, "hp iPAQ rx5915"}, {0xe8, "1.0"}, {0xf0, "Samsung SC32442"}, {0x104, "A-Step"}, {0x114, "Toppoly"},
+    };
+    // The CPU in MHz, the panel's width and height, and the RAM and flash in MB.
+    constexpr Setting identityNumbers[] = {{0x110, 400}, {0x128, 240u << 16 | 320}, {0x12c, 64}, {0x130, 2048}};
+
     // LCIDs by the OAL's language bit, 0 where it stands for more than one.
     constexpr uint16_t languages[] = {
         0x804, 0x404, 0x405, 0x406, 0x413, 0x809, 0x409, 0x40b, 0x40c, 0x407, 0x408, 0x40e, 0x410,
         0x411, 0x412, 0x414, 0x415, 0x416, 0x816, 0x418, 0x419, 0x41b, 0xc0a, 0x41d, 0x41f, 0x401,
     };
     constexpr unsigned allLanguages = 26;
-
-    bool store(S3c2442Machine& machine, uint32_t address, uint32_t value) {
-        uint8_t bytes[4];
-        std::memcpy(bytes, &value, sizeof bytes);
-        return machine.loadRam(address, bytes, sizeof bytes);
-    }
 }
 
 unsigned rx5915LanguageBit(uint16_t lcid) {
@@ -94,8 +99,13 @@ bool rx5915StartKernel(S3c2442Machine& machine, const Rx5915Loader& loader, Rx59
     std::memcpy(page.data() + 8, deviceId.data(), deviceId.size());
     std::memcpy(page.data() + rx5915BootTypeOffset, &boot, 4);
     std::memcpy(page.data() + boardRevisionOffset, boardRevision, sizeof boardRevision);
+    std::vector<uint8_t> identity(0x1c0);
+    for (const auto& t : identityTexts) std::memcpy(identity.data() + t.offset, t.text, std::strlen(t.text));
+    for (const auto& n : identityNumbers) std::memcpy(identity.data() + n.offset, &n.value, sizeof n.value);
+    const uint32_t language = 1u << rx5915LanguageBit(loader.language);
+    std::memcpy(identity.data() + rx5915LanguageOffset, &language, sizeof language);
     if (!machine.loadRam(rx5915SharedPage, page.data(), page.size()) ||
-        !store(machine, rx5915IdentityPage + rx5915LanguageOffset, 1u << rx5915LanguageBit(loader.language)) ||
+        !machine.loadRam(rx5915IdentityPage, identity.data(), identity.size()) ||
         !machine.loadRam(rx5915XipPhysical, xip.data(), xip.size())) {
         why = "the kernel doesn't fit in SDRAM";
         return false;
