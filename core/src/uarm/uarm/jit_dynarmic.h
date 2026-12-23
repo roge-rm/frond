@@ -373,6 +373,8 @@ uint32_t *cpuJitInterruptMaskWord(ArmCpu *cpu);
 // MOVS PC or SUBS PC: CPSR = SPSR in any mode and PC = target, as in the interpreter.
 uint32_t cpuJitExceptionReturn(ArmCpu *cpu, uint32_t *regs, uint32_t cpsr, uint32_t target);
 bool cpuJitPrivileged(ArmCpu *cpu);
+// Whether pc is where the software blit's host version can go on from (blit_hle.h).
+bool cpuJitAtBlit(const ArmCpu *cpu, uint32_t pc);
 // Whether the CPU's Fast blocks take the kernel words (jitCp15KernelWord920, exception returns, LDM^ with PC).
 bool cpuJitKernelOps(const ArmCpu *cpu);
 // The iWMMXt unit, or null on a CPU without one.

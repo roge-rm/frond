@@ -109,6 +109,9 @@ SocIpaq210* SocIpaq210::Create(uint8_t* flash, size_t size, std::string& error) 
     // FROND_SPIN_SKIP=0 runs programs' idle loops in full.
     const char* spin = std::getenv("FROND_SPIN_SKIP");
     if (self.batching && (!spin || std::strcmp(spin, "0") != 0)) cpuSetSpinSkip(self.cpu, true);
+    // FROND_BLIT_HLE=0 leaves the display driver's software blits to the guest's code.
+    const char* blit = std::getenv("FROND_BLIT_HLE");
+    if (self.batching && (!blit || std::strcmp(blit, "0") != 0)) cpuSetBlitHle(self.cpu, true);
     self.nand = self.board->FlashController().Flash();
     self.touch.Attach(*self.board);
     self.gauge.Attach(*self.board);

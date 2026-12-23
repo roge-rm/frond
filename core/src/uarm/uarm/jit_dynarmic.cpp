@@ -5705,6 +5705,8 @@ struct Env final : public A32::UserCallbacks {
         } else {
             CheckGen();
         }
+        // Back in a software blit's row after an interrupt: its host version takes it up from the run's end.
+        if (cpuJitAtBlit(cpu, jit->Regs()[15])) jit->HaltExecution(kPrivilege);
         ClearSetChange();
         AfterIo();
     }

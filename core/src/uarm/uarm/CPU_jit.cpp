@@ -7,6 +7,7 @@
 #include "arm926_jit_lines.h"
 #include "arm926_jit_resume.h"
 #include "spin_skip.h"
+#include "blit_hle.h"
 
 thread_local bool (*arm1136ReadBuffer)(ArmCpu*, uint32_t, unsigned, void*) = nullptr;
 thread_local const uint8_t* (*arm1136ReadBusPage)(ArmCpu*, uint32_t) = nullptr;
@@ -731,6 +732,7 @@ bool cpuJitSwiHalts(const ArmCpu *cpu, uint32_t returnPc) { return cpu->jitSwiHa
 bool cpuJitAccessPcsStartBlocks(const ArmCpu *cpu) { return cpu->jitAccessPcsStartBlocks; }
 
 bool cpuJitPrivileged(ArmCpu *cpu) { return cpu->privileged; }
+bool cpuJitAtBlit(const ArmCpu *cpu, uint32_t pc) { return cpu->blitHead && pc == cpu->blitHead; }
 
 Pxa270wmmx *cpuJitWmmx(ArmCpu *cpu) { return cpu->wmmx; }
 
@@ -2001,6 +2003,8 @@ bool cpuJitPlain(ArmCpu *cpu, uint32_t pc, uint32_t word, bool thumb) {
         return false;
     // A Zodiac TwGfx entry (zodiac_twgfx_hle.h): the JIT's interpreter fallback runs the call as host code.
     if (unlikely(twgfxhle::Armed()) && !thumb && twgfxhle::EntryAt(pc) >= 0) return false;
+    // The software blit's row start (blit_hle.h).
+    if (unlikely(cpu->blit != nullptr) && !thumb && blitRowAt(cpu, pc, word)) return false;
     // A WinCE slot routine's head: the JIT's interpreter fallback runs the routine natively (Env::Hle).
     if (unlikely(cpu->jitFcseMva) && !thumb && cpuJitWinceHleHead(cpu, pc, word)) return false;
     if (cpuPrvArmOnly<ARM_KIND_ANY>(cpu) && !cpu->saLate) return !thumb && !(pc & 3) && cpuPrvArm7100JitPlain(word);
@@ -2307,6 +2311,12 @@ uint32_t cpuPrvCycleJit(struct ArmCpu *cpu, uint32_t cycles) {
             if (cpu->slowPath) break;
             continue;
         }
+        // A row of a software blit the last call ended in, or an interrupt came in (blit_hle.h).
+        if (allowSkips && unlikely(cpu->blitHead && cpu->regs[REG_NO_PC] == cpu->blitHead) && cpu->blit &&
+            !cpu->slowPath && blitRun(cpu, acc, cycles)) {
+            cpu->jitResume = false;
+            continue;
+        }
         // The rest of a block a cut run left goes to the interpreter, up to its next taken branch.
         if (cpu->jitResume) {
             cpu->jitResume = false;
@@ -2319,7 +2329,7 @@ uint32_t cpuPrvCycleJit(struct ArmCpu *cpu, uint32_t cycles) {
                     // A skipped loop's head goes back to the JIT, which hands it to the skip.
                     const uint32_t next = cpu->regs[REG_NO_PC];
                     if (next == cpu->idleHeads[0] || next == cpu->idleHeads[1] || cpuPrvDelayHead(cpu, next) ||
-                        next == cpu->pollHeads[0] || next == cpu->pollHeads[1])
+                        next == cpu->pollHeads[0] || next == cpu->pollHeads[1] || cpuJitAtBlit(cpu, next + 8))
                         break;
                     if (acc >= cycles) {
                         cpu->jitResume = true;
@@ -2378,6 +2388,10 @@ uint32_t cpuPrvCycleJit(struct ArmCpu *cpu, uint32_t cycles) {
             if (next == SpinNext::hold) acc = cycles;
             if (next != SpinNext::run) continue;
         }
+        // A row of the software blit (blit_hle.h).
+        if (allowSkips && cpu->blit && stop == FROND_JIT_INTERPRET && !cpu->slowPath && acc < cycles &&
+            cpuJitAtBlit(cpu, cpu->regs[REG_NO_PC] + 8) && blitRun(cpu, acc, cycles))
+            continue;
         if (stop == FROND_JIT_FAULT && !faultReported) {
             faultReported = true;
             fprintf(stderr, "jit: data access fault near pc=0x%08x, guest state is not exact\n",
@@ -2411,6 +2425,7 @@ uint32_t cpuPrvCycleJit(struct ArmCpu *cpu, uint32_t cycles) {
                     break;
                 }
                 const uint32_t pc = cpu->regs[REG_NO_PC];
+                if (cpuJitAtBlit(cpu, pc + 8)) break;  // to the host's version
                 uint32_t word;
                 const bool toRun = cpuJitFetch(cpu, pc, &word) && cpuJitPlain(cpu, pc, word, cpu->T);
                 if (kernelStats) jitKernelNoteOutcome(noted, toRun ? 2 : 3);
@@ -2758,6 +2773,8 @@ void cpuDropJit(ArmCpu *cpu) {
     cpuLateStop(cpu);
     spinDestroy(cpu->spin);
     cpu->spin = nullptr;
+    blitDestroy(cpu->blit);
+    cpu->blit = nullptr;
     jitDestroy(cpu->jit);
     cpu->jit = nullptr;
     cpu->jitArm926Blocks = false;
