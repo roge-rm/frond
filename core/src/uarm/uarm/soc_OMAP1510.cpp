@@ -44,6 +44,7 @@ constexpr unsigned sliderPin = 3;
 constexpr uint32_t gpioBase = 0xfffce000;
 constexpr uint32_t lcdBase = 0xfffec000;
 constexpr uint32_t dmaBase = 0xfffed800, mcbsp2Base = 0xfffb1000;
+constexpr uint32_t clockIdle = 0xfffece04, setArmIdle = 0x800;
 constexpr uint32_t uart2Base = 0xfffb0800, mcbsp1Base = 0xe1011800, mmcBase = 0xfffb7800;
 constexpr uint32_t resetStatus = 0xfffe0824;
 constexpr uint32_t emptySelectBase = 0x08000000;
@@ -515,6 +516,8 @@ struct Omap1510::Impl {
         // Bit 0 of the reset status is a power-on reset.
         std::array<Register, 1> registers{{{resetStatus, 1}}};
         uint64_t nextSound = UINT64_MAX, copyDone = UINT64_MAX;
+        // The CPU's clock is stopped until an interrupt.
+        bool halted = false;
     } extras{board.cpuHz};
 
     Impl(uint8_t* flash, uint32_t bootOffset, const Omap1510Board& board) : board(board), sdram(board.dramSize) {
@@ -593,14 +596,14 @@ struct Omap1510::Impl {
     }
 
     bool dalCode(uint32_t address, unsigned size, uint32_t expected) {
-        if (address < loaderFlashBase || address - loaderFlashBase > flashSize - size ||
+        if (address < board.flashBase || address - board.flashBase > flashSize - size ||
             (address & 0x3ff) + size > 0x400)
             return false;
         // These routines run from the immutable NOR. Check the current executable mapping too.
         uint32_t pa = 0;
-        if (!cpuArm920PeekWord(core, address, nullptr, &pa) || pa != ((address & ~3u) - loaderFlashBase))
+        if (!cpuArm920PeekWord(core, address, nullptr, &pa) || pa != ((address & ~3u) - board.flashBase))
             return false;
-        const auto* code = static_cast<const uint8_t*>(romGetPeepholeBuffer(rom)) + address - loaderFlashBase;
+        const auto* code = static_cast<const uint8_t*>(romGetPeepholeBuffer(rom)) + address - board.flashBase;
         uint32_t hash = 2166136261;
         for (unsigned n = 0; n < size; ++n) hash = (hash ^ code[n]) * 16777619;
         return hash == expected;
@@ -661,6 +664,30 @@ struct Omap1510::Impl {
         return clocks;
     }
 
+    // IDLECT1's SETARM_IDLE stops the CPU until an interrupt, masked in the CPSR or not. The hardware clears the bit
+    // on waking. The Tungsten T's model runs through it, with skipIdle for its idle loop.
+    bool stopsCpu(uint32_t address, bool write, uint32_t value) const {
+        return !board.tungstenT && write && address == clockIdle && (value & setArmIdle);
+    }
+
+    // Moves a stopped CPU to the next event. False once it runs.
+    bool waitForInterrupt(uint64_t end) {
+        if (!extras.halted) return false;
+        // The DAL's sleep loop leaves the level 1 IRQ line up, as it only acknowledges level 2. With interrupts
+        // masked, only a source that is pending now wakes the CPU.
+        const auto view = cpuStepView(core);
+        if ((irq && !*view.i) || (fiq && !*view.f) || (level1.pending & ~level1.mask)) {
+            extras.halted = false;
+            uint32_t value = registerValue(clockIdle) & ~setArmIdle;
+            accessRegisters(registers, clockIdle, true, value);
+            return false;
+        }
+        if (!inputChanged) cycle = std::max(cycle + 1, std::min(end, nextDeadline()));
+        inputChanged = false;
+        tick();
+        return true;
+    }
+
     static bool pollSkipsEnabled() {
         static const bool enabled = [] {
             const char* value = std::getenv("FROND_POLL_SKIP");
@@ -669,17 +696,21 @@ struct Omap1510::Impl {
         return enabled;
     }
 
-    uint32_t skipMpu2Poll(uint32_t& budget) {
-        constexpr uint32_t pass = 3, timerBase = 0xfffec600;
-        const auto& timer = mpuTimers[1];
-        if (!pollSkipsEnabled() || !timer.deadline || budget <= pass || irq || fiq) return 0;
+    uint32_t skipDelayPoll(uint32_t& budget) {
+        constexpr uint32_t pass = 3;
+        const auto& loop = board.delay;
+        const uint32_t timerBase = 0xfffec500 + loop.timer * 0x100;
+        const auto& timer = mpuTimers[loop.timer];
+        if (!pollSkipsEnabled() || !timer.deadline || budget <= pass) return 0;
         const auto view = cpuStepView(core);
+        // A masked interrupt can't end the loop. The Tungsten T and T2 skip less, to keep their recorded counts.
+        if ((irq && (board.tungstenT || !*view.i)) || (fiq && (board.tungstenT || !*view.f))) return 0;
         const uint32_t pc = view.regs[15];
-        // LDR r1, [r5]; LSLS r1, #31; BMI back. Once it has run, whole passes leave r1 and NZCV as they were.
+        // Once the loop has run, whole passes leave r1 and NZCV as they were.
         constexpr uint32_t nzcv = ARM_SR_N | ARM_SR_Z | ARM_SR_C;
         const uint32_t flags = ARM_SR_N | ((timer.control & 2) ? ARM_SR_C : 0);
         uint32_t physical = 0;
-        if (!*view.t || view.regs[5] != timerBase || !dalCode(pc, 6, 0x265d0c70) ||
+        if (!*view.t || view.regs[loop.addressRegister] != timerBase || !dalCode(pc, 6, loop.sum) ||
             !cpuArm920PeekWord(core, timerBase, nullptr, &physical) || physical != timerBase)
             return 0;
         if (view.regs[1] != 0x80000000 || (*view.flags & nzcv) != flags) {
@@ -788,7 +819,7 @@ struct Omap1510::Impl {
 
     // The codec takes one stereo word a sample. Move them in bursts to keep the event count low.
     void scheduleSound(uint64_t now) {
-        const bool running = !board.tungstenT && (extras.mcbsp1.registers[5] & 1) &&
+        const bool running = !board.tungstenT && (extras.mcbsp1.registers[5] & 1) && extras.tsc2102.codecOn() &&
             std::any_of(dma.begin(), dma.end(), [](const auto& channel) {
                 return channel.enabled() && channel.request() == soundRequest;
             });
@@ -1024,7 +1055,10 @@ struct Omap1510::Impl {
                     if (board.tsc2102) {
                         const uint16_t sent = uWire[0];
                         uWire[0] = 0;
-                        if (txBits == 16) extras.tsc2102.send(sent);
+                        if (txBits == 16) {
+                            extras.tsc2102.send(sent);
+                            scheduleSound(now);
+                        }
                         if ((value & 31) == 16) uWire[0] = extras.tsc2102.receive(penDown, penX, penY);
                         uWire[1] |= 0x8000;
                         return true;
@@ -1359,6 +1393,7 @@ struct Omap1510::Impl {
         const uint32_t progress = cpuCyclesInProgress(self.core);
         const uint64_t now = self.cycle + (progress ? progress - 1 : 0);
         const bool mapped = self.access(address, size, write, value, now);
+        if (mapped && self.stopsCpu(address, write, value)) self.extras.halted = true;
         // Writes can move a deadline. Reading MPUIO's interrupt status clears a pending source.
         if (!mapped || write || address == mpuioBase + 0x24 || address == 0xfffcf00c ||
             address == uart1Base || address == uart3Base ||
@@ -1530,7 +1565,8 @@ void Omap1510::updateUsbIrqs() {
 }
 
 bool Omap1510::powerSleeping() const {
-    return impl->dsp.asleep && !(impl->lcd.control & 1);
+    // The Tungsten T's DSP sleeps too. The others have it off all the time.
+    return (impl->dsp.asleep || !impl->board.tungstenT) && !(impl->lcd.control & 1);
 }
 
 AudioInputDemand Omap1510::microphoneDemand() const {
@@ -1541,6 +1577,7 @@ AudioInputDemand Omap1510::microphoneDemand() const {
 
 void Omap1510::runUntil(uint64_t end) {
     while (impl->cycle < end && !stopped()) {
+        if (impl->waitForInterrupt(end)) continue;
         if (!impl->fast || impl->bootWindow || impl->inputChanged) {
             step();
             continue;
@@ -1548,7 +1585,7 @@ void Omap1510::runUntil(uint64_t end) {
         const uint64_t until = std::min(end, impl->nextDeadline());
         uint32_t budget = std::clamp<uint64_t>(until > impl->cycle ? until - impl->cycle : 0, 1, 65536);
         const uint32_t idle = impl->skipIdle(budget);
-        const uint32_t skipped = idle ? idle : impl->skipMpu2Poll(budget);
+        const uint32_t skipped = idle ? idle : impl->skipDelayPoll(budget);
         const uint32_t batched = skipped ? skipped : impl->skipSirTransmitPoll(budget);
         const uint32_t clocks = batched ? batched : cpuCycle<ARM_MEMORY_SYSTEM_ARM925T, false>(cpu(), budget);
         impl->cycle += clocks ? clocks : 1;
@@ -1557,7 +1594,7 @@ void Omap1510::runUntil(uint64_t end) {
 }
 
 void Omap1510::step() {
-    if (stopped()) return;
+    if (stopped() || impl->waitForInterrupt(UINT64_MAX)) return;
     impl->inputChanged = false;
     const auto clocks = cpuCycle<ARM_MEMORY_SYSTEM_ARM925T, false>(cpu(), 1);
     impl->cycle += clocks ? clocks : 1;

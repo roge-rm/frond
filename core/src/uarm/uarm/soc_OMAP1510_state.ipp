@@ -14,7 +14,7 @@ void saveLoadExtras(Helper& h, Extras& extras) {
     h.DoBool(extras.mcbsp1.receiveReady).Do16(extras.mcbsp1.received);
     extras.mmc.state(h);
     for (auto& reg : extras.registers) h.Do32(reg.value);
-    h.Do64(extras.nextSound).Do64(extras.copyDone);
+    h.Do64(extras.nextSound).Do64(extras.copyDone).DoBool(extras.halted);
 }
 }
 

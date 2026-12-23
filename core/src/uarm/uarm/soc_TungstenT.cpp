@@ -131,8 +131,7 @@ struct SocTungstenT::InfraredPort final : HostInfraredPort {
 // Palm OS runs the NOR from flashVirtualBase once the MMU is on. The NOR past the image is blank.
 SocTungstenT::SocTungstenT(const uint8_t* nor, DeviceType5 device)
     : device(device), board(boardFor(device)),
-      flashVirtualBase(device == deviceTypePalmTungstenE ? 0x30000000 : 0x40000000),
-      norBytes(deviceProfile5(device)->norSize), firmware(nor, nor + norBytes) {
+      flashVirtualBase(board.flashBase), norBytes(deviceProfile5(device)->norSize), firmware(nor, nor + norBytes) {
     firmware.resize(Omap1510::flashSize, 0xff);
     machine = NewMachine();
     ramSize = deviceProfile5(device)->minRam;

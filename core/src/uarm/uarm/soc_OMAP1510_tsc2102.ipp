@@ -72,6 +72,9 @@ struct Tsc2102 {
         return value;
     }
 
+    // Bit 15 powers the codec down, and its clocks to McBSP1 with it.
+    bool codecOn() const { return !(registers[2 * pageSize + powerControl] & 0x8000); }
+
     static bool scanning(uint16_t control) { return (control & continuous) && !(control & stopped); }
 
     template <class Helper>

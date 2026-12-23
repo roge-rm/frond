@@ -20,6 +20,12 @@ template <typename Type> class SavestateLoader;
 struct ArmCpu;
 struct ArmMem;
 
+// The DAL's delay loop: LDR r1 from an MPU timer's control register, LSLS r1, #31, BMI back.
+struct Omap1510DelayLoop {
+    uint8_t timer, addressRegister;
+    uint32_t sum;
+};
+
 // What differs between the Palms built round this SoC.
 struct Omap1510Board {
     uint32_t cpuHz, dramSize;
@@ -33,12 +39,15 @@ struct Omap1510Board {
     bool tungstenT;
     // TSC2102 touch and audio codec on uWire. Otherwise an ADS7846.
     bool tsc2102;
+    // Where Palm OS maps the flash.
+    uint32_t flashBase;
+    Omap1510DelayLoop delay;
 };
 
-inline constexpr Omap1510Board tungstenTBoard{144000000, 16u << 20, 0x1b47002f, 0x0060, 0x1000, true, true, false};
-inline constexpr Omap1510Board tungstenT2Board{144000000, 32u << 20, 0x1b47002f, 0x0060, 0x1000, true, true, false};
+inline constexpr Omap1510Board tungstenTBoard{144000000, 16u << 20, 0x1b47002f, 0x0060, 0x1000, true, true, false, 0x40000000, {1, 5, 0x265d0c70}};
+inline constexpr Omap1510Board tungstenT2Board{144000000, 32u << 20, 0x1b47002f, 0x0060, 0x1000, true, true, false, 0x40000000, {1, 5, 0x265d0c70}};
 // OMAP311. Pen up on GPIO6, no AC power on MPUIO2 and no card on MPUIO4.
-inline constexpr Omap1510Board tungstenEBoard{126000000, 32u << 20, 0x3b57402f, 0x0040, 0x0014, false, false, true};
+inline constexpr Omap1510Board tungstenEBoard{126000000, 32u << 20, 0x3b57402f, 0x0040, 0x0014, false, false, true, 0x30000000, {0, 6, 0x3a6df0e8}};
 
 class Omap1510 {
    public:
