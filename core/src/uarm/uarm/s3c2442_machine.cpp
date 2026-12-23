@@ -1963,7 +1963,9 @@ uint64_t S3c2442Machine::skipCountLoop(uint64_t left) {
 
 // PWM reads translated code answers (leanRead), as marked access pcs that start their block.
 static constexpr uint32_t tickReadPcs[] = {
-    0x8004aef4, 0x8004aef8,  // WM5 kernel tick count: its TCNTO4 and TCNTB4 loads
+    0x8004aef4, 0x8004aef8,  // rx1950 kernel tick count: its TCNTO4 and TCNTB4 loads
+    0x8023dd90, 0x8023dd94,  // rx5915 kernel tick count
+    0x8023deb4, 0x8023deb8, 0x8023df3c, 0x8023df40,  // rx5915 idle, setting the timer for its next wake
 };
 
 bool S3c2442Machine::setFastEngine(bool fast) {
