@@ -1362,8 +1362,9 @@ class CollectionSync {
         Must(profile.SetDeviceValue(scope, "airsync-synckey", std::to_string(next), &error), error);
         SaveState();
         if (!replies.children.empty()) response.children.push_back(std::move(replies));
-        if (!out.children.empty()) response.children.push_back(std::move(out));
+        // Ahead of Commands, the order MS-ASCMD lists the elements in.
         if (more) response.Add(pageAirSync, as::MoreAvailable);
+        if (!out.children.empty()) response.children.push_back(std::move(out));
         return !more && getChanges;
     }
 
