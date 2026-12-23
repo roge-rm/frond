@@ -18,6 +18,8 @@ void pxaLcdResetPaletteBuffer(struct PxaLcd *lcd);
 
 void pxaLcdDestroy(ArmMem* memory, PxaLcd* lcd);
 void pxaLcdTick(struct PxaLcd *lcd);
+// Grows with each frame shown.
+uint32_t pxaLcdFrames(const PxaLcd* lcd);
 void pxaLcdTickSpitz(PxaLcd* lcd, uint64_t now, uint32_t clockHz, uint8_t brightness, bool qvga);
 bool pxaLcdSpitzHsync(const PxaLcd* lcd, uint64_t now, uint32_t clockHz);
 bool pxaLcdSpitzVsync(const PxaLcd* lcd, uint64_t now, uint32_t clockHz);

@@ -28,6 +28,7 @@ struct AirSyncResponse {
     int status{200};
     std::vector<std::pair<std::string, std::string>> headers;
     Bytes body;
+    unsigned request{0};  // which request this answers, from 1
 };
 
 struct AirSyncCounts {

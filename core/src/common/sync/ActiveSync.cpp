@@ -229,20 +229,25 @@ std::string ActiveSyncSession::SyncPocketOutlook(FrondRapi* client, SyncProfile&
     try {
         // WM5 sends nothing at the end of a sync, but it can be asked whether one is running.
         const auto running = [&] { return ActiveSyncDesktopSyncRunning(client, profile.PcId(), guid, kinds); };
+        const auto step = std::min(waits.ask / 8, Waits::Time(250));
         for (const auto end = Clock::now() + waits.begin; running().value_or(false) && Clock::now() < end;)
-            std::this_thread::sleep_for(waits.ask);
+            for (const auto next = Clock::now() + waits.ask; !pipes[1]->Closed() && Clock::now() < next;)
+                std::this_thread::sleep_for(step);
+        if (pipes[1]->Closed()) throw std::runtime_error("Windows Mobile disconnected during Pocket Outlook sync.");
         StartActiveSyncDesktopSync(client, profile.PcId(), guid, kinds);
         // The guest connects about a second after the start and syncs each folder in turn.
         const auto start = Clock::now();
-        Clock::time_point asked{}, told{};
-        bool syncing = false, tells = false;
+        Clock::time_point asked{}, told{}, fresh = start;
+        bool syncing = false, tells = false, heard = false;
         server.SetEmptyEstimateQuiet(waits.silent);
         bool again = false;
         int tries = 0;
         for (;;) {
-            std::this_thread::sleep_for(std::min(waits.ask / 8, Waits::Time(250)));
-            // Often until it says so once, as a sync with nothing to do is over in a moment.
-            if (Clock::now() - asked > (tells ? waits.ask : waits.ask / 8)) {
+            std::this_thread::sleep_for(step);
+            if (!heard && server.Requests()) heard = true, fresh = Clock::now();
+            // Often around the start and the first request until it says so once, as a sync with
+            // nothing to do is over in a moment. Then less, as this takes much of a serial link.
+            if (Clock::now() - asked > (tells || Clock::now() - fresh > waits.often ? waits.ask : waits.ask / 8)) {
                 const auto now = Clock::now();
                 asked = now;
                 if (const auto state = running()) syncing = *state, told = now;
@@ -386,7 +391,14 @@ void ActiveSyncSession::Run() {
             throw std::runtime_error("The sync profile changed.");
         SyncProfile profile;
         if (!profile.Open(library.ProfilePath(*confirmed), error)) throw std::runtime_error(error);
-        const auto info = Connect(control, rapi);
+        DeviceInfo info;
+        try {
+            info = Connect(control, rapi);
+        } catch (const std::exception& failure) {
+            profile.Log(machine, "ActiveSync: " + std::string(failure.what()) + " Wake-ups sent: " + std::to_string(wakeups) +
+                                     ", connections taken: " + std::to_string(connections) + ", refused: " + std::to_string(refused) + ".");
+            throw;
+        }
         const auto key = machine.empty() ? "winmo:" + info.guid : machine;
 
         client = OpenRapi(rapi);

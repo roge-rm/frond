@@ -25,14 +25,76 @@ namespace frondSync {
 namespace {
 
 namespace fs = std::filesystem;
-constexpr char guestFolder[] = "\\My Documents\\Frond Sync";
+// Used when the handheld doesn't name its documents folder, and by every profile that synced
+// before Frond asked for it.
+constexpr char plainDocuments[] = "\\My Documents";
+constexpr char guestFolderName[] = "\\Frond Sync";
+constexpr char folderKey[] = "activesync-files-folder";
+constexpr char plainBaselineKey[] = "activesync-files-v1";
 constexpr uint64_t maxFileSize = 16 * 1024 * 1024;
 constexpr uint64_t maxTransferSize = 128 * 1024 * 1024;
 
-std::vector<uint16_t> WideAscii(const std::string& text) {
-    std::vector<uint16_t> result(text.begin(), text.end());
+// text is valid UTF-8: plain names, or a path from FolderText.
+std::vector<uint16_t> Wide(const std::string& text) {
+    std::vector<uint16_t> result;
+    for (size_t i = 0; i < text.size();) {
+        const auto lead = uint8_t(text[i++]);
+        uint32_t c = lead < 0x80 ? lead : lead < 0xe0 ? lead & 0x1f : lead < 0xf0 ? lead & 0x0f : lead & 0x07;
+        for (int more = lead < 0xc0 ? 0 : lead < 0xe0 ? 1 : lead < 0xf0 ? 2 : 3; more > 0 && i < text.size(); --more)
+            c = c << 6 | (uint8_t(text[i++]) & 0x3f);
+        if (c >= 0x10000) {
+            result.push_back(uint16_t(0xd800 + ((c - 0x10000) >> 10)));
+            c = 0xdc00 + ((c - 0x10000) & 0x3ff);
+        }
+        result.push_back(uint16_t(c));
+    }
     result.push_back(0);
     return result;
+}
+
+// A folder path from the handheld as UTF-8 without its last backslash, empty if it isn't usable.
+std::string FolderText(const uint16_t* path) {
+    std::string result;
+    if (*path != '\\') return result;
+    for (; *path; ++path) {
+        uint32_t c = *path;
+        if (c < ' ' || (c >= 0xdc00 && c < 0xe000)) return {};
+        if (c >= 0xd800 && c < 0xdc00) {
+            if (path[1] < 0xdc00 || path[1] >= 0xe000) return {};
+            c = 0x10000 + ((c - 0xd800) << 10) + (*++path - 0xdc00u);
+        }
+        if (c < 0x80) {
+            result += char(c);
+            continue;
+        }
+        if (c < 0x800) {
+            result += char(0xc0 | c >> 6);
+        } else {
+            if (c < 0x10000) {
+                result += char(0xe0 | c >> 12);
+            } else {
+                result += char(0xf0 | c >> 18);
+                result += char(0x80 | (c >> 12 & 0x3f));
+            }
+            result += char(0x80 | (c >> 6 & 0x3f));
+        }
+        result += char(0x80 | (c & 0x3f));
+    }
+    while (!result.empty() && result.back() == '\\') result.pop_back();
+    return result;
+}
+
+// The folder this profile uses on the handheld. It is chosen on the first exchange and kept: the
+// baseline describes that folder, and in another one every file would look deleted.
+std::string ChooseGuestFolder(FrondRapi* client, SyncProfile& profile, const std::string& device) {
+    if (const auto saved = profile.DeviceValue(device, folderKey); !saved.empty()) return saved;
+    std::string documents;
+    if (!profile.HasDeviceValue(device, plainBaselineKey)) {
+        constexpr uint32_t csidlPersonal = 5;
+        std::array<uint16_t, 260> path;
+        if (FrondRapiSpecialFolder(client, csidlPersonal, path.data(), path.size())) documents = FolderText(path.data());
+    }
+    return (documents.empty() ? plainDocuments : documents) + guestFolderName;
 }
 
 struct File {
@@ -115,12 +177,15 @@ Bytes ReadHostFile(const fs::path& folder, const File& file) {
     return data;
 }
 
-std::vector<uint16_t> GuestPath(const std::string& name) {
-    return WideAscii(std::string(guestFolder) + "\\" + name);
-}
+// The handheld and the folder in use on it.
+struct Guest {
+    FrondRapi* client;
+    std::string folder;
+    std::vector<uint16_t> Path(const std::string& name) const { return Wide(folder + "\\" + name); }
+};
 
-Bytes ReadGuestFile(FrondRapi* client, const File& file) {
-    const uint32_t handle = FrondRapiOpenFile(client, GuestPath(file.name).data());
+Bytes ReadGuestFile(const Guest& guest, const File& file) {
+    const uint32_t handle = FrondRapiOpenFile(guest.client, guest.Path(file.name).data());
     if (handle == UINT32_MAX) throw std::runtime_error("Couldn't read " + file.name + " from Windows Mobile.");
     Bytes data;
     std::array<uint8_t, 8192> buffer;
@@ -129,11 +194,11 @@ Bytes ReadGuestFile(FrondRapi* client, const File& file) {
         uint32_t size;
         const auto remaining = file.size - data.size();
         const auto request = uint32_t(std::min<uint64_t>(buffer.size(), remaining ? remaining : 1));
-        ok = FrondRapiRead(client, handle, buffer.data(), request, &size) && size <= remaining;
+        ok = FrondRapiRead(guest.client, handle, buffer.data(), request, &size) && size <= remaining;
         if (!ok || !size) break;
         data.insert(data.end(), buffer.begin(), buffer.begin() + size);
     } while (ok);
-    if (!FrondRapiCloseFile(client, handle) || !ok || data.size() != file.size)
+    if (!FrondRapiCloseFile(guest.client, handle) || !ok || data.size() != file.size)
         throw std::runtime_error("Couldn't read all of " + file.name + " from Windows Mobile.");
     return data;
 }
@@ -142,19 +207,19 @@ std::string TemporaryName() {
     return ".frond-part-" + std::to_string(std::random_device{}());
 }
 
-void WriteGuestFile(FrondRapi* client, const std::string& name, const Bytes& data) {
-    const auto temporary = GuestPath(TemporaryName());
-    const auto destination = GuestPath(name);
-    const auto handle = FrondRapiCreate(client, temporary.data());
+void WriteGuestFile(const Guest& guest, const std::string& name, const Bytes& data) {
+    const auto temporary = guest.Path(TemporaryName());
+    const auto destination = guest.Path(name);
+    const auto handle = FrondRapiCreate(guest.client, temporary.data());
     if (handle == UINT32_MAX) throw std::runtime_error("Couldn't create a Windows Mobile temporary file.");
     bool ok = true;
     for (size_t i = 0; i < data.size() && ok;) {
         const auto amount = std::min<size_t>(8192, data.size() - i);
-        ok = FrondRapiWrite(client, handle, data.data() + i, amount);
+        ok = FrondRapiWrite(guest.client, handle, data.data() + i, amount);
         i += amount;
     }
-    if (!FrondRapiCloseFile(client, handle) || !ok || !FrondRapiMove(client, temporary.data(), destination.data())) {
-        FrondRapiRemove(client, temporary.data());
+    if (!FrondRapiCloseFile(guest.client, handle) || !ok || !FrondRapiMove(guest.client, temporary.data(), destination.data())) {
+        FrondRapiRemove(guest.client, temporary.data());
         throw std::runtime_error("Couldn't copy " + name + " to Windows Mobile.");
     }
 }
@@ -262,22 +327,22 @@ void ChangeHostFile(const fs::path& folder, const File& old, const Bytes& expect
     }
 }
 
-void ChangeGuestFile(FrondRapi* client, const File& old, const Bytes& expected, const Bytes* replacement) {
-    const auto recovery = GuestPath(".frond-recovery");
-    if (!FrondRapiMakeDirectory(client, recovery.data()))
+void ChangeGuestFile(const Guest& guest, const File& old, const Bytes& expected, const Bytes* replacement) {
+    const auto recovery = guest.Path(".frond-recovery");
+    if (!FrondRapiMakeDirectory(guest.client, recovery.data()))
         throw std::runtime_error("Couldn't create the Windows Mobile file recovery folder.");
     const std::string parkedName = ".frond-recovery\\" + RecoveryName(old.name);
-    const auto parked = GuestPath(parkedName);
-    const auto original = GuestPath(old.name);
-    if (!FrondRapiMove(client, original.data(), parked.data()))
+    const auto parked = guest.Path(parkedName);
+    const auto original = guest.Path(old.name);
+    if (!FrondRapiMove(guest.client, original.data(), parked.data()))
         throw std::runtime_error("Couldn't move " + old.name + " to the Windows Mobile file recovery folder.");
     try {
-        if (ReadGuestFile(client, {parkedName, old.size}) != expected)
+        if (ReadGuestFile(guest, {parkedName, old.size}) != expected)
             throw std::runtime_error("The Windows Mobile file changed during sync.");
-        if (replacement) WriteGuestFile(client, old.name, *replacement);
+        if (replacement) WriteGuestFile(guest, old.name, *replacement);
     } catch (...) {
         // An intervening guest save can occupy the name. The parked file stays recoverable.
-        if (FrondRapiConnected(client)) FrondRapiMove(client, parked.data(), original.data());
+        if (FrondRapiConnected(guest.client)) FrondRapiMove(guest.client, parked.data(), original.data());
         throw;
     }
 }
@@ -488,20 +553,30 @@ void ExportActiveSyncFile(const std::string& profileFolder, const std::string& n
     if (!output) throw std::runtime_error("Couldn't save the profile file.");
 }
 
+std::string ActiveSyncGuestFolder(SyncProfile& profile, const std::string& deviceKey) {
+    if (const auto saved = profile.LatestDeviceValue(deviceKey + ":", folderKey)) return *saved;
+    if (profile.LatestDeviceValue(deviceKey + ":", plainBaselineKey)) return std::string(plainDocuments) + guestFolderName;
+    return {};
+}
+
 std::string ExchangeActiveSyncFiles(FrondRapi* client, SyncProfile& profile, const std::string& device,
                                     const std::string& profileFolder, bool syncNotes) {
     const auto enabled = ActiveSyncFilesFolder(profileFolder);
     if (enabled.empty()) return {};
     const auto folder = fs::u8path(enabled);
     auto notes = ExportNotes(profile, folder, syncNotes);
-    if (!FrondRapiMakeDirectory(client, WideAscii(guestFolder).data()))
+    const Guest target{client, ChooseGuestFolder(client, profile, device)};
+    if (!FrondRapiMakeDirectory(client, Wide(target.folder).data()))
         throw std::runtime_error("Couldn't create the Windows Mobile Frond Sync folder.");
     const auto host = ReadHostDirectory(folder);
     Listing guest;
-    if (!FrondRapiList(client, GuestPath("*").data(), GuestEntry, &guest))
+    if (!FrondRapiList(client, target.Path("*").data(), GuestEntry, &guest))
         throw std::runtime_error("Couldn't list the Windows Mobile Frond Sync folder.");
 
-    constexpr char baselineKey[] = "activesync-files-v1";
+    // Another folder's baseline has its own key: a Frond from before the folder was asked for only
+    // knows plainBaselineKey and would take its files as deleted.
+    const auto baselineKey = target.folder == std::string(plainDocuments) + guestFolderName ? plainBaselineKey
+                                                                                             : "activesync-files-v2";
     constexpr char cursorKey[] = "activesync-files-cursor";
     auto baseline = ReadBaseline(profile.DeviceValue(device, baselineKey));
     const auto save = [&] {
@@ -509,6 +584,7 @@ std::string ExchangeActiveSyncFiles(FrondRapi* client, SyncProfile& profile, con
         if (!profile.SetDeviceValue(device, baselineKey, EncodeBaseline(baseline), &error))
             throw std::runtime_error(error);
     };
+    if (std::string error; !profile.SetDeviceValue(device, folderKey, target.folder, &error)) throw std::runtime_error(error);
     std::set<std::string> keys;
     for (const auto& [key, hash] : baseline) keys.insert(key);
     for (const auto& [key, file] : host.files) keys.insert(key);
@@ -548,7 +624,7 @@ std::string ExchangeActiveSyncFiles(FrondRapi* client, SyncProfile& profile, con
         }
         if (hasRemote) remaining -= remote->second.size;
         const auto localData = hasLocal ? ReadHostFile(folder, local->second) : Bytes{};
-        const auto remoteData = hasRemote ? ReadGuestFile(client, remote->second) : Bytes{};
+        const auto remoteData = hasRemote ? ReadGuestFile(target, remote->second) : Bytes{};
         const auto localHash = hasLocal ? FileHash(localData) : std::string{};
         const auto remoteHash = hasRemote ? FileHash(remoteData) : std::string{};
         if (localHash == remoteHash) {
@@ -576,8 +652,8 @@ std::string ExchangeActiveSyncFiles(FrondRapi* client, SyncProfile& profile, con
             save();
         }
         if (send) {
-            if (hasRemote) ChangeGuestFile(client, remote->second, remoteData, hasLocal ? &localData : nullptr);
-            else WriteGuestFile(client, local->second.name, localData);
+            if (hasRemote) ChangeGuestFile(target, remote->second, remoteData, hasLocal ? &localData : nullptr);
+            else WriteGuestFile(target, local->second.name, localData);
             if (hasLocal) ++sent;
             else ++removed;
         } else {

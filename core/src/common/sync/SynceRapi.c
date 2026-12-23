@@ -237,6 +237,26 @@ bool FrondRapiMove(FrondRapi* client, const uint16_t* source, const uint16_t* de
     return FileCommand(client, 0x2b, source, destination);
 }
 
+bool FrondRapiSpecialFolder(FrondRapi* client, uint32_t folder, uint16_t* path, size_t capacity) {
+    RapiContext* rapi = &client->rapi;
+    // CeGetSpecialFolderPath: sends the folder and the buffer size in characters; the device answers
+    // its error, the length without the ending zero and the path.
+    uint32_t length;
+    if (!capacity || !rapi_context_begin_command(rapi, 0x4b) ||
+        !rapi_buffer_write_uint32(rapi->send_buffer, folder) ||
+        !rapi_buffer_write_uint32(rapi->send_buffer, (uint32_t)capacity) || !rapi2_context_call(rapi) ||
+        !rapi_buffer_read_uint32(rapi->recv_buffer, &rapi->last_error) ||
+        !rapi_buffer_read_uint32(rapi->recv_buffer, &length) || !length || length >= capacity)
+        return false;
+    for (uint32_t i = 0; i < length; ++i) {
+        uint8_t word[2];
+        if (!rapi_buffer_read_data(rapi->recv_buffer, word, sizeof(word))) return false;
+        path[i] = (uint16_t)(word[0] | word[1] << 8);
+    }
+    path[length] = 0;
+    return path[0] != 0;
+}
+
 bool FrondRapiList(FrondRapi* client, const uint16_t* pattern, FrondRapiEntry entry, void* context) {
     RapiContext* rapi = &client->rapi;
     // CeFindAllFiles requests the name, attributes and full size.

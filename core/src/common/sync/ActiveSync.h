@@ -34,6 +34,7 @@ class ActiveSyncSession {
     struct Waits {
         using Time = std::chrono::milliseconds;
         Time ask{2000};           // between questions whether the device is still syncing
+        Time often{5000};         // asked much more after the start and the first request
         Time finish{3000};        // quiet after the last folder before the end
         Time confirm{20000};      // for word of the last answer
         Time stop{30000};         // quiet with folders left to sync
@@ -53,6 +54,8 @@ class ActiveSyncSession {
     // A pipe for a new guest connection to desktop port 26675, or nullptr while Pocket Outlook
     // sync isn't running. Called from the emulation thread.
     std::shared_ptr<SyncPipe> AcceptAirSync();
+    // What the guest network did, for the log when the guest doesn't connect.
+    std::atomic<unsigned> wakeups{0}, connections{0}, refused{0};
 
    private:
     void Run();
