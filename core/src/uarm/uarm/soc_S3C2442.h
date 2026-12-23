@@ -67,7 +67,7 @@ class SocS3C2442 : public SoC {
     // SDRAM cleared. WM5 formats the empty store and starts as from a new import (welcome, alignment, setup).
     void HardReset() override;
     bool HardResetSupported() const override { return true; }
-    bool InstallsToCard() const override { return !rx5915; }
+    bool InstallsToCard() const override { return true; }
     uint16_t LoaderLanguage() const override;
     bool EnglishLanguage() const override;
     uint64_t GetTime() override { return machine->nanoseconds(); }

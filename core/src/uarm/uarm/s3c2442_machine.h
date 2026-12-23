@@ -49,8 +49,10 @@ struct S3c2442Options {
     bool deviceEmulatorRecord = false;
     static S3c2442Options forDeviceEmulator();
     // The rx1950's parts and their pins: the Wi-Fi chip on nGCS4, the UDA1380 codec and the SD card's supply.
-    // Off, their pins do nothing, the codec isn't on the IIC bus and a card always has power.
+    // Off, their pins do nothing and the codec isn't on the IIC bus.
     bool rx1950Board = true;
+    // The GPJ bit that powers the SD card, -1 for a card that always has power.
+    int sdPowerBit = 1;
     uint32_t crystal = 16934400;
     uint32_t ramBytes = 32u << 20;
     // ASSUMPTION "rx1950 chip ID": GSTATUS1 reads the S3C2442's 0x32440aaa.
@@ -248,9 +250,9 @@ class S3c2442Machine {
     bool headphonesIn() const { return !gpio.pin(S3cGpio::g, 12); }
 
     // The SD card in the slot (the uARM card on the card store), or nullptr for none. The board's card detect
-    // and write protect pins are the owner's (setPin). ASSUMPTION "rx1950 SD power on GPJ1": the card is
-    // powered unless GPJ1 is an output driven low (the SD driver sets GPJDAT bit 1 when a card goes in and
-    // clears it when it comes out); the change to off resets the card.
+    // and write protect pins are the owner's (setPin). The card is powered unless S3c2442Options::sdPowerBit is
+    // an output driven low (the SD drivers set it when a card goes in and clear it when it comes out); the change
+    // to off resets the card. ASSUMPTION "rx1950 SD power on GPJ1".
     void setSdCard(VSD* card);
     VSD* sdCard() const { return sdVsd; }
     bool sdPowered() const;
@@ -414,7 +416,7 @@ class S3c2442Machine {
     uint64_t iisRest = 0;
     // After an SDI or DMA access: SDI DMA requests served, INT_SDI's level.
     void sdiService();
-    // After a GPIO write: the card's supply (GPJ1).
+    // After a GPIO write: the card's supply.
     void sdPowerPins();
     // After a GPIO or clock write: whether the host sees the USB device, counting each time it shows up.
     void usbPins();

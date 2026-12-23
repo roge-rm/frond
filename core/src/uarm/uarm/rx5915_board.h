@@ -39,6 +39,11 @@ constexpr Rx5915Key rx5915Keys[] = {
 };
 const Rx5915Key* rx5915Key(const char* name);
 
+// The card slot's switches (sdhc_sc2440.dll, 0x1431680 and 0x143165c): card detect is low with a card in, and write
+// protect is high for a protected card. Both are high with the slot empty.
+constexpr S3cGpio::Port rx5915CardDetectPort = S3cGpio::g, rx5915WriteProtectPort = S3cGpio::h;
+constexpr unsigned rx5915CardDetectBit = 5, rx5915WriteProtectBit = 8;
+
 // The panel, as the LCD controller scans it, to the touch screen's ADC readings: touch.dll (0x1441630, 0x1441570)
 // takes the column from ADCDAT1 and the row from ADCDAT0, both falling, over these ranges.
 constexpr unsigned rx5915PanelWidth = 320, rx5915PanelHeight = 240;

@@ -25,7 +25,7 @@ namespace {
     constexpr uint32_t gpbdatAddress = 0x56000014, panelAnswer = 1u << 5;
 
     // The input pins a real unit reads low with nothing pressed or plugged in; the others are high. The card's own pins
-    // aren't here: that unit had a card in.
+    // aren't here: the slot sets them (rx5915_board.h).
     constexpr struct { S3cGpio::Port port; uint32_t mask; } idleLow[] = {
         {S3cGpio::c, 1u << 0}, {S3cGpio::e, 1u << 3}, {S3cGpio::f, 1u << 6}, {S3cGpio::g, 1u << 6 | 1u << 8},
         {S3cGpio::h, 1u << 0 | 1u << 1}, {S3cGpio::j, 1u << 1 | 1u << 6},
@@ -96,6 +96,8 @@ S3c2442Options Rx5915Board::options() {
     S3c2442Options options;
     options.ramBytes = 64u << 20;
     options.rx1950Board = false;
+    // sdhc_sc2440.dll powers the card with GPJ3 (on 0x14323b8, off 0x14324c4).
+    options.sdPowerBit = 3;
     // Only nGCS0 has a chip on it.
     options.debugBoardEmpty = false;
     options.wifiBusEmpty = false;

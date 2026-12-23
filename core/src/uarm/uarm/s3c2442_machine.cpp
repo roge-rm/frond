@@ -1119,9 +1119,10 @@ void S3c2442Machine::wifiEthernetIn(const uint8_t* frame, size_t size) {
 }
 
 bool S3c2442Machine::sdPowered() const {
-    if (!options.rx1950Board) return true;
-    const bool output = ((gpio.con[S3cGpio::j] >> 2) & 3) == 1;
-    return !output || (gpio.dat[S3cGpio::j] & 2);
+    const int bit = options.sdPowerBit;
+    if (bit < 0) return true;
+    const bool output = ((gpio.con[S3cGpio::j] >> (2 * bit)) & 3) == 1;
+    return !output || (gpio.dat[S3cGpio::j] >> bit & 1);
 }
 
 void S3c2442Machine::sdPowerPins() {

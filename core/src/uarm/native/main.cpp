@@ -744,7 +744,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         if (profile->board == DeviceBoard5::s3c2442Rx5915) {
             // The kernel region, the flash and, once saved, the machine state, which holds SDRAM.
             if (!nor.size || !nandMedia || nandMedia->physicalSize != MdocH1::imageBytes || contents.nand.size() ||
-                ram.size || hasSd || embeddedCard) {
+                ram.size) {
                 cerr << "HP iPAQ rx5915 session requires its kernel and flash" << endl;
                 return false;
             }

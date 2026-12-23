@@ -1540,8 +1540,8 @@ inline bool deviceProfileHasPalmBoardInputs5(int32_t deviceType) {
 
 inline bool deviceProfileSdWriteProtection5(int32_t deviceType) {
     return deviceTypeIsTungstenSlider5(deviceType) || deviceType == deviceTypeH4350 ||
-           deviceType == deviceTypeAximX51v || deviceTypeIsZodiac5(deviceType) || deviceTypeIsZaurus5(deviceType) ||
-           deviceProfileHasPalmBoardInputs5(deviceType);
+           deviceType == deviceTypeAximX51v || deviceType == deviceTypeRx5915 || deviceTypeIsZodiac5(deviceType) ||
+           deviceTypeIsZaurus5(deviceType) || deviceProfileHasPalmBoardInputs5(deviceType);
 }
 
 inline bool deviceTypeIsPilot5(int32_t deviceType) {

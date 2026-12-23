@@ -624,7 +624,10 @@ std::string SocS3C2442::PcmCaptureSummary() const {
 }
 
 void SocS3C2442::ApplyHostInputs() {
-    if (rx5915) return;
+    if (rx5915) {
+        ApplyCardPins();
+        return;
+    }
     ApplyUartLines();
     // VBUS isn't saved: the bridge's cable decides GPG5 after a load or reset.
     machine->setUsbVbus(machine->usbVbus());
@@ -634,8 +637,12 @@ void SocS3C2442::ApplyHostInputs() {
 }
 
 void SocS3C2442::ApplyCardPins() {
-    if (rx5915) return;
     const bool in = cardInserted && machine->sdCard();
+    if (rx5915) {
+        machine->setPin(rx5915CardDetectPort, rx5915CardDetectBit, !in);
+        machine->setPin(rx5915WriteProtectPort, rx5915WriteProtectBit, !in || sdProtect);
+        return;
+    }
     machine->setPin(rx1950CardDetectPort, rx1950CardDetectBit, !in);
     machine->setPin(rx1950WriteProtectPort, rx1950WriteProtectBit, in && sdProtect);
 }
@@ -646,14 +653,10 @@ void SocS3C2442::SetSdWriteProtect(bool on) {
 }
 
 void SocS3C2442::OnSdInsert() {
-    if (rx5915) {
-        std::cerr << "rx5915: the card slot isn't emulated yet; left out" << std::endl;
-        cardInserted = false;
-        return;
-    }
     const size_t sectors = sdCardSectorCount();
     if (sectors > rx1950MaxCardSectors) {
-        std::cerr << "rx1950: the card is over 2 GB, which Windows Mobile 5 can't use; left out" << std::endl;
+        std::cerr << (rx5915 ? "rx5915" : "rx1950") << ": the card is over 2 GB, which Windows Mobile 5 can't use; left out"
+                  << std::endl;
         cardInserted = false;
         return;
     }
@@ -841,6 +844,7 @@ void SocS3C2442::HardReset() {
     DisarmMicrophone();
     if (rx5915) {
         rx5915->hardReset();
+        ApplyHostInputs();
         StateChanged();
         return;
     }
@@ -891,6 +895,8 @@ bool SocS3C2442::Load(size_t savestateSize, void* savestateData) {
     LoadCard();
     if (!RestoringCheckpoint()) DisarmMicrophone();
     if (rx5915) {
+        // A card that's gone since the save leaves the slot's pins too.
+        ApplyCardPins();
         StateChanged();
         return true;
     }
