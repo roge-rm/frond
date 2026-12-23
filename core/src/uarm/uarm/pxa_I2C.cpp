@@ -12,13 +12,16 @@
 
 #define PXA_I2C_SIZE 0x00000024UL
 
-#define SAVESTATE_VERSION 0
+// Version 1 adds the busy reads after a STOP, on boards with the slow STOP only.
+#define SAVESTATE_VERSION(i2c) ((i2c)->slowStop ? 1u : 0u)
 
 #define REG_IDX_IBMR 0
 #define REG_IDX_IDBR 1
 #define REG_IDX_ICR 2
 #define REG_IDX_ISR 3
 #define REG_IDX_ISAR 4
+
+static constexpr uint8_t slowStopReads = 8;
 
 struct PxaI2c {
     struct PxaDma *dma;
@@ -44,10 +47,11 @@ struct PxaI2c {
     uint8_t stopReads;
 
     template <typename T>
-    void DoSaveLoad(T &chunkHelper) {
+    void DoSaveLoad(T &chunkHelper, uint32_t version) {
         chunkHelper.Do(typename T::Pack16() << icr << isr)
             .Do(typename T::Pack8() << db << isa)
             .Do(typename T::BoolPack() << waitForAddr << latentBusy);
+        if (version >= 1) chunkHelper.Do8(stopReads);
     }
 };
 
@@ -114,7 +118,7 @@ static uint_fast8_t pxaI2cPrvAction(struct PxaI2c *i2c, enum ActionI2C action, u
 void pxaI2cSetSlowStop(struct PxaI2c *i2c) { i2c->slowStop = true; }
 
 static void pxaI2cPrvEndTransfer(struct PxaI2c *i2c) {
-    if (i2c->slowStop) i2c->stopReads = 8;
+    if (i2c->slowStop) i2c->stopReads = slowStopReads;
     i2c->isr &= ~0x5;
 }
 
@@ -271,20 +275,23 @@ struct PxaI2c *pxaI2cInit(struct ArmMem *physMem, struct PxaIc *ic, struct PxaDm
 
 template <typename T>
 void pxaI2cSave(struct PxaI2c *i2c, T &savestate, uint32_t index) {
-    auto chunk = savestate.GetChunk(ChunkType::pxaI2c + index, SAVESTATE_VERSION);
+    auto chunk = savestate.GetChunk(ChunkType::pxaI2c + index, SAVESTATE_VERSION(i2c));
     if (!chunk) ERR("unable to allocate chunk");
 
     SaveChunkHelper helper(*chunk);
-    i2c->DoSaveLoad(helper);
+    i2c->DoSaveLoad(helper, SAVESTATE_VERSION(i2c));
 }
 
 template <typename T>
 void pxaI2cLoad(struct PxaI2c *i2c, T &loader, uint32_t index) {
-    auto chunk = loader.GetChunkOrFail(ChunkType::pxaI2c + index, SAVESTATE_VERSION, "pxa i2c");
+    uint32_t version;
+    auto chunk = loader.GetChunkOrFail(ChunkType::pxaI2c + index, SAVESTATE_VERSION(i2c), "pxa i2c", version);
     if (!chunk) return;
 
     LoadChunkHelper helper(*chunk);
-    i2c->DoSaveLoad(helper);
+    i2c->stopReads = 0;
+    i2c->DoSaveLoad(helper, version);
+    if (i2c->stopReads > slowStopReads) loader.NotifyError();
     if (i2c->latentBusy) {
         i2c->isr &= ~4;
         i2c->latentBusy = false;
