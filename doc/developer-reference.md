@@ -103,6 +103,7 @@ The core is in `core/` (based on CloudpilotEmu) and Dynarmic is in `vendor/dynar
 | `--gdb PORT` | Wait for GDB on 127.0.0.1:PORT before running, see [GDB and PACE monitor](#gdb-and-pace-monitor). |
 | `--serial off\|pty\|tcp:PORT\|unix:PATH` | Connect the serial port to a host PTY, a loopback TCP listener or a Unix socket, see [Connections](#connections) (one client at a time). The Psions also take `modem`, `printer` (raw serial) and `plp-printer` (Printer via PC). |
 | `--usb off\|pty\|tcp:PORT\|unix:PATH` | Same for the USB HotSync port, through a built-in USB host. |
+| `--usb drive:tcp:PORT\|drive:unix:PATH` | On the Tungsten T5 and LifeDrive, serves the disks of drive mode to an NBD client on `127.0.0.1:PORT` or the Unix socket. Turn on Drive Mode in the Palm first. Exports are named by LUN, `0` for the internal disk. An export goes away when Drive Mode is turned off or the disk is taken out, connect again after that. |
 | `--irda off\|pty\|tcp:PORT\|unix:PATH\|phone\|printer\|sync` | Same for infrared SIR bytes, or `phone` for the core's mobile phone (the `irPhone` capability), `printer` for its IrDA printer or `sync` for IR HotSync to the Sync Manager (Palm OS devices). Not with the infrared keyboard. |
 | `--bluetooth off\|SOCKET` | Connect the virtual radio to a local H4 controller Unix socket (such as `btvirt`). |
 | `--sync-folder DIR` | Use this directory for Sync Manager profiles. |

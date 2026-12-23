@@ -3036,8 +3036,9 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         HostSerial::Config usbConfig;
         // on plugs in the cable for a device with a USB network link.
         const bool usbCable = options.usb && *options.usb == "on";
-        if (options.usb && !usbCable && !HostSerial::Parse(*options.usb, usbConfig)) {
-            cerr << "--usb must be off, on, pty, tcp:PORT (PORT 0..65535), unix:PATH or sync" << endl;
+        const bool usbDrive = options.usb && options.usb->rfind("drive:", 0) == 0;
+        if (options.usb && !usbCable && !HostSerial::Parse(usbDrive ? options.usb->substr(6) : *options.usb, usbConfig)) {
+            cerr << "--usb must be off, on, pty, tcp:PORT (PORT 0..65535), unix:PATH, sync, drive:tcp:PORT or drive:unix:PATH" << endl;
             return false;
         }
         {
@@ -4928,7 +4929,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                                  : "This USB link takes --usb off, pty, tcp:PORT, unix:PATH or sync") << endl;
                 return false;
             }
-            const bool started = n900 ? n900Machine->AttachUsbStorage(usb, commandContext.usbError)
+            const bool started = usbDrive ? usb.StartDrive(soc, usbConfig, commandContext.usbError)
+                               : n900 ? n900Machine->AttachUsbStorage(usb, commandContext.usbError)
                                : n8x0 ? n8x0Machine->AttachUsbStorage(usb, commandContext.usbError)
                                : nokia770 ? nokiaMachine->AttachUsbStorage(usb, commandContext.usbError)
                                : jornadaMachine ? usb.Start(jornadaUsbBackend(jornadaMachine->Machine()), usbConfig, commandContext.usbError)
@@ -6362,8 +6364,9 @@ int main(int argc, char** argv) {
     program.add_argument("--usb")
         .help("connect the TX USB HotSync port to a host PTY (pty) or a TCP listener on 127.0.0.1 "
               "(tcp:PORT, one client at a time) through a built-in USB host; on plugs in an iPAQ's USB network link. "
-              "The iPAQ 210 USB serial mode also takes pty, tcp:PORT or unix:PATH. Default off.")
-        .metavar("<off|on|pty|tcp:PORT|unix:PATH|sync>");
+              "The iPAQ 210 USB serial mode also takes pty, tcp:PORT or unix:PATH. drive: serves the disks of a Tungsten T5 "
+              "or LifeDrive in drive mode to an NBD client at tcp:PORT or unix:PATH, one export per disk. Default off.")
+        .metavar("<off|on|pty|tcp:PORT|unix:PATH|sync|drive:tcp:PORT|drive:unix:PATH>");
 
     program.add_argument("--zaurus-usb-probe")
         .help("attach a virtual USB host and log standard enumeration on the Zaurus")

@@ -12,6 +12,7 @@
 #include "UsbDevicePort.h"
 
 class RndisHost;
+class UsbDrive;
 
 // Full-speed USB host for the PXA25x/PXA27x UDC, run on emulated time by whoever calls Tick:
 // connect debounce, port reset, enumeration, SET_CONFIGURATION, Palm's
@@ -33,6 +34,8 @@ class RndisHost;
 //   devices list it, 02/02/FF or E0/01/03) and a CDC data interface skips the Palm port list: the host
 //   runs RNDIS's encapsulated commands on EP0, polls the interrupt endpoint once a frame and moves
 //   whole RNDIS transfers on the bulk endpoints, many packets a frame.
+// - With a UsbDrive set (drive), a mass storage interface (08/06/50) is served by it, many packets a frame.
+//   Any other configuration is left alone until the device comes back with one.
 // Nothing here is session state. Every call runs on the emulator thread.
 class UsbBusHost {
    public:
@@ -42,7 +45,7 @@ class UsbBusHost {
         std::function<size_t(uint8_t*, size_t)> receive;         // host to guest
         std::function<size_t()> pending;                         // host to guest bytes waiting
     };
-    enum class Mode { normal, ipaqSerial, enumerationOnly, storageProbe, zaurusNetwork };
+    enum class Mode { normal, ipaqSerial, enumerationOnly, storageProbe, zaurusNetwork, drive };
     static bool ByteLink(Mode mode) { return mode == Mode::normal || mode == Mode::ipaqSerial; }
     enum class Phase { detached, waitEnable, connect, reset, enumerate, running, failed };
     static constexpr uint64_t frameNs = 1000000;
@@ -73,6 +76,8 @@ class UsbBusHost {
     void Tick(uint64_t nowNs);
     // Optional RNDIS host for RNDIS devices; owned by the caller, set before Attach.
     void SetRndis(RndisHost* host) { rndis = host; }
+    // Needed for Mode::drive; owned by the caller, set before Attach.
+    void SetDrive(UsbDrive* server) { drive = server; }
     // The RNDIS host while an RNDIS device is configured, else nullptr.
     const RndisHost* Rndis() const { return rndisMode ? rndis : nullptr; }
     // Emulated time the next Tick is needed by: 0 for at once, UINT64_MAX for none
@@ -106,7 +111,7 @@ class UsbBusHost {
    private:
     enum class Token : uint8_t { none, setup, out0, in0, bulkIn, bulkOut, intIn };
     enum class Stage : uint8_t { setup, dataIn, dataOut, statusIn, statusOut };
-    enum class Completion { enumeration, external, clearHalt, rndisCommand, rndisResponse, storageCommand };
+    enum class Completion { enumeration, external, clearHalt, maxLun, rndisCommand, rndisResponse, storageCommand };
     struct Control {
         Completion completion{Completion::enumeration};
         bool active{false};
@@ -129,6 +134,7 @@ class UsbBusHost {
     bool SelectIpaqSerial();
     bool FindRndis();
     bool SelectSingleBulkPort(const char* function);
+    bool SelectDrive();
     bool SelectStorage();
     bool SelectClieStorage();
     bool SelectZaurusNetwork();
@@ -179,6 +185,7 @@ class UsbBusHost {
     uint64_t requeryAt{0};  // the UDC's UDE count when this connection began
     // RNDIS: the control interface, its interrupt IN endpoint and when it is next polled.
     RndisHost* rndis{nullptr};
+    UsbDrive* drive{nullptr};
     bool rndisMode{false};
     uint8_t rndisInterface{0}, intEndpoint{0}, intMps{0};
     uint64_t intRequestAt{0};

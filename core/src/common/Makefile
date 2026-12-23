@@ -17,6 +17,7 @@ SOURCE_CXX = 						\
 	CardVolume.cpp 					\
 	CPCrc.cpp 						\
 	RndisHost.cpp					\
+	UsbDrive.cpp					\
 	GunzipContext.cpp 				\
 	GzipContext.cpp 				\
 	CreateZipContext.cpp 			\
