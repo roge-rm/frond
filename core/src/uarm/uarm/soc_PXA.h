@@ -276,7 +276,9 @@ class SocPXA : public SocGeneric<SocPXA> {
         return deviceTypeIsPalmTxBoard5(type) || type == deviceTypeZire72 || type == deviceTypeTreo650 ||
                (x51vBoard || deviceTypeIsZaurus5(type)) ? udc2 : nullptr;
     }
+    UsbDevicePort LifeDriveUsbPort();
     UsbDevicePort GetUsbPort() {
+        if (lifeDriveBoard) return LifeDriveUsbPort();
         if (deviceTypeIsPalmTxBoard5(GetDeviceType()) || GetDeviceType() == deviceTypeZire72 ||
             GetDeviceType() == deviceTypeTreo650) return UsbDevicePort(udc2);
         if (x51vBoard) return UsbDevicePort(udc2,

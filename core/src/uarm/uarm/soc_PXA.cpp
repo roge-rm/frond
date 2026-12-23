@@ -2043,6 +2043,7 @@ bool SocPXA::SetUsbTestCable(bool connected) {
     const int pin=UsbDetectPin(GetDeviceType());
     if(pin<0)return false;
     pxaGpioSetState(gpio, pin, UsbDetectActiveHigh(GetDeviceType()) ? connected : !connected);
+    if (lifeDriveBoard && !connected) lifeDriveBoard->UsbUnplugged();
     return true;
 }
 
@@ -3262,6 +3263,8 @@ void SocPXA::RestoreFastAudioRoute() {
     fastAudioRouted=fastAudio && fastAudio->Bypass();
     OnSetAudioQueue(audioQueue);
 }
+
+UsbDevicePort SocPXA::LifeDriveUsbPort() { return lifeDriveBoard->UsbPort(); }
 
 bool SocPXA::UsbBoardListening() {
     if (x51vBoard) return x51vBoard->UsbPullupEnabled();

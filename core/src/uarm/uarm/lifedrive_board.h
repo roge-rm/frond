@@ -12,6 +12,7 @@
 #include "microdrive_disk.h"
 #include "pxa_GPIO.h"
 #include "rom_read_hook.h"
+#include "../../common/UsbDevicePort.h"
 
 #include "savestate/savestateAll.h"
 
@@ -23,7 +24,7 @@ public:
     static constexpr unsigned drivePowerPin = 115, driveResetPin = 98;
     // The USB controller: interrupt and reset are active low. It is ready again as soon as a command is taken.
     static constexpr unsigned usbInterruptPin = 90, usbReadyPin = 86, usbResetPin = 118;
-    // Its flag pins, low for an empty receive FIFO or a full send FIFO.
+    // Its flag pins, low while endpoint 2 or 4 has nothing to read or endpoint 6 has no room.
     static constexpr unsigned usbFlagPins[] = {106, 20, 53};
 
     LifeDriveBoard(const void* romData, uint32_t romSize) : nor(romSize) {
@@ -81,6 +82,7 @@ public:
         ata.SaveLoad(helper);
         nor.commandState(helper);
         usb.SaveLoad(helper);
+        usb.SaveLoadLink(helper);
     }
 
     // The power-on state predates the drive's mount, so a reset doesn't compare the image.
@@ -94,6 +96,9 @@ public:
         ata.SaveLoad(helper);
         nor.commandState(helper);
         usb.SaveLoad(helper);
+        if (chunk->IsAtEnd()) usb.ClearLink();
+        else usb.SaveLoadLink(helper);
+        usb.Loaded();
         const bool named = saved.mediaId != MicrodriveDisk::MediaId{};
         const bool same = saved.sectors == drive.sectors && saved.writable == drive.writable &&
             (named ? saved.mediaId == drive.mediaId
@@ -107,6 +112,46 @@ public:
         failedAddress = 0;
     }
 
+    // Uses the USB controller for the host, then brings the board's pins up to date.
+    template <typename F>
+    static auto Usb(void* context, F access) {
+        auto& board = *static_cast<LifeDriveBoard*>(context);
+        const auto result = access(board.usb);
+        board.UpdateUsbPins();
+        return result;
+    }
+
+    // The USB controller as a host sees it.
+    UsbDevicePort UsbPort() {
+        using Board = LifeDriveBoard;
+        static const UsbDevicePort::Operations operations{
+            [](void* p) { return Usb(p, [](CypressSx2& usb) { return usb.HostReset(); }); },
+            [](void*) { return true; },
+            [](void* p) { return static_cast<Board*>(p)->usb.Listening(); },
+            [](void* p) { return static_cast<Board*>(p)->usb.Listening(); },
+            [](void*) { return false; },
+            [](void* p) { return static_cast<Board*>(p)->usb.Connections(); },
+            [](void* p) { return static_cast<Board*>(p)->usb.Address(); },
+            [](void* p, void (*notify)(void*), void* context) { static_cast<Board*>(p)->usb.SetNotify(notify, context); },
+            [](void* p, const uint8_t* data) { return Usb(p, [&](CypressSx2& usb) { return usb.HostSetup(data); }); },
+            [](void* p, const uint8_t* data, unsigned size) {
+                return Usb(p, [&](CypressSx2& usb) { return usb.HostOut(data, size); });
+            },
+            [](void* p, uint8_t* data, unsigned* size) {
+                return Usb(p, [&](CypressSx2& usb) { return usb.HostIn(data, size); });
+            },
+            [](void* p, uint8_t ep, const uint8_t* data, unsigned size) {
+                return Usb(p, [&](CypressSx2& usb) { return usb.HostEpOut(ep, data, size); });
+            },
+            [](void* p, uint8_t ep, uint8_t* data, unsigned* size) {
+                return Usb(p, [&](CypressSx2& usb) { return usb.HostEpIn(ep, data, size); });
+            },
+            [](void* p, uint8_t ep, unsigned* size) { return static_cast<Board*>(p)->usb.PeekIn(ep, size); },
+        };
+        return {this, operations};
+    }
+    void UsbUnplugged() { Usb(this, [](CypressSx2& usb) { return usb.Disconnected(), true; }); }
+
     // The first drive address the board refused since the reset.
     uint32_t FailedAddress() const { return failedAddress; }
 
@@ -118,13 +163,18 @@ private:
     void ResetUsb() {
         usb.Reset();
         pxaGpioSetState(gpio, usbReadyPin, true);
-        pxaGpioSetState(gpio, usbFlagPins[0], false);
-        pxaGpioSetState(gpio, usbFlagPins[1], false);
-        pxaGpioSetState(gpio, usbFlagPins[2], true);
-        SetUsbInterrupt();
+        UpdateUsbPins();
     }
 
-    void SetUsbInterrupt() { pxaGpioSetState(gpio, usbInterruptPin, !usb.InterruptPending()); }
+    void UpdateUsbPins() {
+        SetPin(usbFlagPins[0], !usb.OutEmpty(0));
+        SetPin(usbFlagPins[1], !usb.OutEmpty(1));
+        SetPin(usbFlagPins[2], !usb.InFull(2));
+        SetPin(usbInterruptPin, !usb.InterruptPending());
+    }
+    void SetPin(unsigned pin, bool high) {
+        if (pxaGpioInputLevel(gpio, pin) != high) pxaGpioSetState(gpio, pin, high);
+    }
 
     // The four FIFOs come first, then the command port. Only the low byte of the command port is used.
     static bool UsbAccess(void* context, uint32_t pa, uint_fast8_t size, bool write, void* data) {
@@ -136,10 +186,18 @@ private:
         }
         auto* bytes = static_cast<uint8_t*>(data);
         if (!write) std::memset(bytes, 0, size);
-        if (offset != usbCommand) return true;
-        if (write) board.usb.WriteCommand(*bytes);
-        else *bytes = board.usb.ReadCommand();
-        board.SetUsbInterrupt();
+        if (offset == usbCommand) {
+            if (write) board.usb.WriteCommand(*bytes);
+            else *bytes = board.usb.ReadCommand();
+        } else if (write) {
+            uint16_t value = 0;
+            std::memcpy(&value, bytes, size < 2 ? size : 2);
+            board.usb.WriteFifo(offset / 2, value);
+        } else {
+            const uint16_t value = board.usb.ReadFifo(offset / 2);
+            std::memcpy(bytes, &value, size < 2 ? size : 2);
+        }
+        board.UpdateUsbPins();
         return true;
     }
 
