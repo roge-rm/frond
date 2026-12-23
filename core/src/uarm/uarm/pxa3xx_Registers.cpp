@@ -341,9 +341,14 @@ uint32_t Pxa3xxRegisters::CoreClockHz() const {
     return 13000000 * xl * xn;
 }
 
+Pxa3xxRegisters::Clocks Pxa3xxRegisters::RunningClocks() const {
+    const auto clocks = cost::pxa310Clocks(activeCoreRatios, accr);
+    return {uint32_t(clocks.core), uint32_t(clocks.bus), uint32_t(clocks.memory)};
+}
+
 // The cost model's clocks follow every change of these registers. They aren't saved.
 void Pxa3xxRegisters::SyncCost() {
-    const auto clocks = cost::pxa310Clocks(activeCoreRatios, accr);
+    const auto clocks = RunningClocks();
     cpuSetCostClocks(cpu, clocks.core, clocks.bus, clocks.memory);
 }
 
