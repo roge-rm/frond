@@ -61,7 +61,7 @@ class P900Baseband {
         data.archive(a, clocks);
         // A saved session doesn't keep the connection.
         if constexpr (A::loading) {
-            phone.endContext();
+            endContext();
             tellCalls(clocks);
         }
         // Sessions from before the signal level end here.
@@ -101,6 +101,7 @@ class P900Baseband {
     void tellCalls(uint64_t clocks);
     bool pending(uint16_t signal) const;
     void cancel(uint16_t signal);
+    void endContext();
     // The phone in an older session still waits for the card's phone book.
     void tellPhoneBook(uint64_t clocks) {
         if (offlineSim && phone.cardReady()) indicate(0xc3de, phone.phoneBookState(), clocks);

@@ -40,6 +40,9 @@ class P900Phone {
     std::vector<Message> callEvents(uint64_t clocks);
     void endCall();
     void endContext();
+    bool contextActive() const { return contextOpen; }
+    // An asked for connection is there, and the state of the connection.
+    static constexpr uint16_t contextDone = 0x2171, contextEvent = 0xc486;
     void countData(uint32_t sent, uint32_t received) { dataCount = {sent, received}; }
     // The phone's software starts and says itself when it can take messages.
     // A call from a loaded session still has to be ended after its line is gone.

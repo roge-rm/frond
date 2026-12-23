@@ -469,7 +469,7 @@ P900Phone::Message P900Phone::packetRequest(const Request& request, bool registe
         if (registered) {
             contextOpen = true;
             tellContext(0);
-            calls.push_back({0x2171, {request[0], request[1], request[2], request[3], contextId, 0},
+            calls.push_back({contextDone, {request[0], request[1], request[2], request[3], contextId, 0},
                              laterClocks, request.channel, request.service});
             tellContext(3, laterClocks);
         }
@@ -488,13 +488,18 @@ P900Phone::Message P900Phone::packetRequest(const Request& request, bool registe
 }
 
 void P900Phone::endContext() {
-    if (contextOpen) tellContext(5);
+    if (!contextOpen) return;
+    // The phone isn't told that a connection still on its way is there.
+    calls.erase(std::remove_if(calls.begin(), calls.end(), [](const Message& message) {
+        return message.signal == contextDone || message.signal == contextEvent;
+    }), calls.end());
+    tellContext(5);
     contextOpen = false;
 }
 
 void P900Phone::tellContext(uint8_t status, uint32_t delay) {
     // Status, connection, address kind and address, two name servers and a cause.
-    calls.push_back({0xc486, {status, contextId, 0, 0, 15, 2, 0, 10, 3, 2, 0, 10, 0, 0, 0, 0, 0}, delay});
+    calls.push_back({contextEvent, {status, contextId, 0, 0, 15, 2, 0, 10, 3, 2, 0, 10, 0, 0, 0, 0, 0}, delay});
 }
 
 std::array<uint8_t, 0x32> P900Phone::defaultMessageSettings() {

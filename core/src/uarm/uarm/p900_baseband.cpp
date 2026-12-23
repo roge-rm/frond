@@ -92,6 +92,7 @@ P900Baseband::Reply P900Baseband::request(uint8_t value, uint64_t clocks, Protoc
         const uint8_t cardState = phone.cardState();
         const bool registered = phoneOn && offlineSim && phone.cardReady() && !pending(0xc442);
         const auto model = protocol == Protocol::p800R1c02 ? "P800" : protocol == Protocol::p910R5b01 ? "P910i" : "P900";
+        if (service == 0x42 && signal == 0x4301 && payloadBytes == 7) endContext();
         phone.countData(uint32_t(data.bytesSent()), uint32_t(data.bytesReceived()));
         const auto message = phone.request({service, signal, payload.data() + 2, payloadBytes - 2, model, guest}, offlineSim, registered);
         tellCalls(clocks);
@@ -142,7 +143,7 @@ P900Baseband::Reply P900Baseband::request(uint8_t value, uint64_t clocks, Protoc
             phoneOn = value == 0;
             if (!phoneOn) {
                 phone.endCall();
-                phone.endContext();
+                endContext();
                 data.disconnect();
                 tellCalls(clocks);
             }
@@ -210,6 +211,13 @@ void P900Baseband::cancel(uint16_t signal) {
     indications.erase(std::remove_if(indications.begin(), indications.end(), [signal](const Indication& entry) {
         return entry.packet[4] == uint8_t(signal) && entry.packet[5] == uint8_t(signal >> 8);
     }), indications.end());
+}
+
+void P900Baseband::endContext() {
+    if (!phone.contextActive()) return;
+    cancel(P900Phone::contextDone);
+    cancel(P900Phone::contextEvent);
+    phone.endContext();
 }
 
 void P900Baseband::indicate(uint16_t signal, const std::vector<uint8_t>& data, uint64_t clocks, uint32_t delay,
