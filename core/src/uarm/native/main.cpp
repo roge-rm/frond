@@ -3161,7 +3161,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         }
         const bool tungstenT = deviceTypeIsTungstenSlider5(deviceType);
         if (options.sliderOpen && !tungstenT) throw runtime_error("--slider requires a Tungsten T or T2");
-        const bool fastByDefault = rita || tungstenT || spitz || revo || deviceType == deviceTypeZire31 || z22 || treo || mde || h4350 || x51v || ipaq210 || clieHhe || n8x0;
+        const bool tungstenC = deviceType == deviceTypePalmTungstenC;
+        const bool fastByDefault = rita || tungstenC || tungstenT || spitz || revo || deviceType == deviceTypeZire31 || z22 || treo || mde || h4350 || x51v || ipaq210 || clieHhe || n8x0;
         const bool fastEngine = options.engine.value_or(fastByDefault ? "fast" : "exact") == "fast";
         if (jornada && (fastEngine || options.gdbPort)) {
             cerr << "The HP Jornada 720, 728 and 820 run Exact and have no GDB server." << endl;
@@ -3381,7 +3382,6 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         }
 
         // Windows CE, EPOC and Linux boards also run here.
-        const bool tungstenC = deviceType == deviceTypePalmTungstenC;
         if (!rita && !tungstenC && !deviceProfileRunnerEligible5(deviceType) && !magicCap && !rx1950 && !spitz && !revo && !h4350 && !x51v && !hplx &&
             !jornada && !siboDevice && !mde && !ipaq210 && !clieHhe && !maemo) {
             cerr << deviceName5(deviceType) << ": native board is not implemented" << endl;
