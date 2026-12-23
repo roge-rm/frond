@@ -4673,6 +4673,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 if (n8x0Machine) n8x0Machine->SetCameraSource(source);
                 if (n900Machine) n900Machine->SetCameraSource(source);
                 else if (clieMachine) clieMachine->SetCameraSource(source);
+                else if (tjSoc) tjSoc->SetCameraSource(source);
                 else socPxa->SetCameraSource(source);
                 return true;
             };
@@ -4680,6 +4681,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 if (n8x0Machine) n8x0Machine->SetCameraSource(nullptr);
                 if (n900Machine) n900Machine->SetCameraSource(nullptr);
                 else if (clieMachine) clieMachine->SetCameraSource(nullptr);
+                else if (tjSoc) tjSoc->SetCameraSource(nullptr);
                 else socPxa->SetCameraSource(nullptr);
             };
         }

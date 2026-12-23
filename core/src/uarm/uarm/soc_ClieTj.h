@@ -14,6 +14,7 @@
 #include "imx1_clie_i2c.h"
 #include "mmiodev_MemoryStickController.h"
 #include "clie_tj_audio.h"
+#include "clie_tj_camera.h"
 #include "syscall_dispatch.h"
 #include "zodiac_input.h"
 
@@ -120,6 +121,11 @@ class SocClieTj : public SoC, public RomPace, private MemoryStickSlot {
     bool PowerSleeping() const override { return imx1MachineSystemStopped(machine); }
     uint64_t PowerWakes() const override { return wakes; }
 
+    // The host picture source of the TJ27's and TJ37's camera, nullptr for the test pattern.
+    void SetCameraSource(const CameraSource* source) { camera.setSource(source); }
+    // Pictures the camera has sent (tools).
+    uint64_t CameraPictures() const { return camera.pictures(); }
+
     // Exact or Fast, between Run calls only. False on a stopped machine.
     bool SetFastEngine(bool fast) { return imx1MachineSetFastEngine(machine, fast); }
     bool FastEngine() const { return imx1MachineFastEngine(machine); }
@@ -178,6 +184,7 @@ class SocClieTj : public SoC, public RomPace, private MemoryStickSlot {
     const ClieTjWiring& wiring;
     std::vector<uint8_t> archive, rom, saved, powerOn;
     Imx1ClieI2c i2c;
+    ClieTjCamera camera{i2c};
     std::unique_ptr<Imx1MemoryStick> stick;
     MemoryStickController* stickSlot = msCtrlrInitForSlot(*this);
     Imx1Machine* machine{nullptr};
@@ -195,6 +202,8 @@ class SocClieTj : public SoC, public RomPace, private MemoryStickSlot {
     bool usbCable{false};
     UsbHostHooks usbHostHooks{};
 
+    // Expires with the machine, for a checkpoint that outlives it.
+    std::shared_ptr<int> checkpointLifetime = std::make_shared<int>(0);
     ZodiacInput input;
     int penX{0}, penY{0};
     // Jog notches still to turn (true is up), and where the wheel is in the one being turned.

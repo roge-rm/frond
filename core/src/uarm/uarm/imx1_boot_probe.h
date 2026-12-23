@@ -545,6 +545,8 @@ UsbPacketResult imx1MachineClieUsbSetup(Imx1Machine*, const uint8_t* data);
 // Endpoint 0 is the data or status stage of the request under way.
 UsbPacketResult imx1MachineClieUsbOut(Imx1Machine*, uint8_t endpoint, const uint8_t* data, unsigned size);
 UsbPacketResult imx1MachineClieUsbIn(Imx1Machine*, uint8_t endpoint, uint8_t* data, unsigned* size, bool take);
+// The camera of a CLIÉ TJ27 or TJ37, kept by the caller for the machine's life.
+void imx1MachineSetCamera(Imx1Machine*, Imx1CameraPort* camera);
 // A CLIÉ's Memory Stick controller, kept by the caller for the machine's life. Its state goes in the machine's.
 void imx1MachineSetMemoryStick(Imx1Machine*, Imx1MemoryStick* stick);
 Imx1BootstrapAccess imx1MachineSetClieSamples(Imx1Machine*, const Imx1ClieBoard::Samples&);

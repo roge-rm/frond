@@ -497,7 +497,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      16u << 20, 0, 32u << 20, 32u << 20, DisplayMode::mode_320x320, 1u << 5, false,
      DeviceNorLayout5::any, 0, 0, false, 0, 0,
      {.available = false, .width = 320, .height = 320, .silkscreenHeight = 120, .stripHeight = 110,
-      .appNames = "Date Book|Address|To Do|Memo Pad", .buttons = "up|down|app1|app2|app3|app4|power|jog-up|jog-down|jog-press",
+      .appNames = "Date Book|Address|To Do|Memo Pad", .buttons = "up|down|app1|app2|app3|app4|power|jog-up|jog-down|jog-press", .camera = true,
       .storageSlot = DeviceStorageSlot5::memoryStick, .memoryStick = true},
      4 | 8 | 16 | 32 | 64 | 128, 1886, 196608000},
     {deviceTypeClieTJ37, "sony-clie-tj37", "Sony CLIÉ TJ37", DeviceGroup5::sonyClie, 200402,
@@ -507,7 +507,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      16u << 20, 0, 32u << 20, 32u << 20, DisplayMode::mode_320x320, 1u << 5, false,
      DeviceNorLayout5::any, 0, 0, false, 0, 0,
      {.available = false, .width = 320, .height = 320, .silkscreenHeight = 120, .stripHeight = 110,
-      .appNames = "Date Book|Address|To Do|Memo Pad", .buttons = "up|down|app1|app2|app3|app4|power|jog-up|jog-down|jog-press",
+      .appNames = "Date Book|Address|To Do|Memo Pad", .buttons = "up|down|app1|app2|app3|app4|power|jog-up|jog-down|jog-press", .camera = true,
       .storageSlot = DeviceStorageSlot5::memoryStick, .memoryStick = true},
      4 | 8 | 16 | 32 | 64 | 128, 1886, 196608000},
     // PXA250 with a built-in keyboard; unsupported transports stay disabled.

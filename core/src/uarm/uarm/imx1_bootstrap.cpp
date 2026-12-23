@@ -203,8 +203,8 @@ uint64_t Imx1Bootstrap::idleQuietHclk() const {
     if (!pwm.usesReference() && pwm.enabled())
         quiet = std::min(quiet, imx1StepsUntilDivided(pwm.idleQuietCycles(), cgm.perclk1Divider(), perclk1Phase, bus));
     quiet = std::min(quiet, i2c.idleQuietHclk());
-    if (clie.spiBusy())
-        quiet = std::min(quiet, imx1StepsUntilDivided(clie.quietPerclk2(), cgm.perclk2Divider(), perclk2Phase, bus));
+    if (const auto cycles = clieBoard() ? clie.quietPerclk2() : 0)
+        quiet = std::min(quiet, imx1StepsUntilDivided(cycles, cgm.perclk2Divider(), perclk2Phase, bus));
     if (const auto cycles = asp.idleQuietPerclk2())
         quiet = std::min(quiet, imx1StepsUntilDivided(cycles, cgm.perclk2Divider(), perclk2Phase, bus));
     if (sysctrl.dmaClockEnabled() && dmaResetClocks) quiet = std::min<uint64_t>(quiet, dmaResetClocks);
@@ -365,7 +365,10 @@ void Imx1Bootstrap::advanceSystemOutput(uint64_t systemClocks, bool wholeWritePe
     mmcsd.advancePerclk2(contrastClocks / cgm.perclk2Divider());
     if (mmcsd.dataWaiting()) cardDmaService();
     asp.advance(contrastClocks / cgm.perclk2Divider());
-    if (clieBoard()) clie.advancePerclk2(contrastClocks / cgm.perclk2Divider());
+    if (clieBoard()) {
+        clie.advancePerclk2(contrastClocks / cgm.perclk2Divider());
+        if (clie.cameraBytes()) cameraDmaService();
+    }
     perclk2Phase = contrastClocks % cgm.perclk2Divider();
     const uint64_t clocks = systemClocks + perclk1Phase;
     const uint32_t divider = cgm.perclk1Divider();
@@ -411,7 +414,10 @@ void Imx1Bootstrap::sourceInputs(const Imx1I2c& state, const Imx1Rtc& clock, con
                (second.interruptOutput() ? uint64_t(1) << 58 : 0);
     if (dmaControl && (dmaStatus & ~dmaMask)) asserted |= uint64_t(1) << 61;
     if (mmcsd.interruptOutput()) asserted |= uint64_t(1) << 35;
-    if (clieBoard()) asserted |= uint64_t(clie.usb.interruptLines()) << Imx1UsbDevice::firstInterrupt;
+    if (clieBoard()) {
+        asserted |= uint64_t(clie.usb.interruptLines()) << Imx1UsbDevice::firstInterrupt;
+        if (clie.cameraInterruptOutput()) asserted |= uint64_t(1) << Imx1ClieBoard::cameraInterrupt;
+    }
     // 6.2: PFERR, RTS, DTR, UARTC, TX and RX from 19 for UART2 and from 25 for UART1, which has no DTR.
     static constexpr unsigned outputs[]{Imx1Uart::errorOutput, Imx1Uart::rtsOutput, Imx1Uart::dtrOutput,
                                         Imx1Uart::controlOutput, Imx1Uart::txOutput, Imx1Uart::rxOutput};
@@ -445,6 +451,7 @@ uint64_t Imx1Bootstrap::sourceKnown(const Imx1Asp& analog) const {
     // UART3 0 to 4 and 54: UCR1 to UCR4 reset with every interrupt enable clear (27.7.3 to 27.7.6,
     // tables 27-16, 27-17, 27-19 and 27-20, which cover UART 1, 2 and 3).
     known |= resetStateSourcesLow;
+    if (clieBoard()) known |= uint64_t(1) << Imx1ClieBoard::cameraInterrupt;
     return known;
 }
 
@@ -473,6 +480,7 @@ bool Imx1Bootstrap::cardDmaConfigurationValid(unsigned number, const uint32_t* c
     // A CLIÉ's Memory Stick controller asks with request 8 and has its FIFO at 0x21a004.
     const uint32_t fifo = channel[4] == 13 && mmcsd.card() ? 0x00214038 :
                           channel[4] == Imx1MemoryStickPort::dmaRequest && clieBoard() && clie.stick ? Imx1MemoryStickPort::fifoAddress :
+                          channel[4] == Imx1ClieBoard::cameraDmaRequest && clieBoard() && clie.camera ? Imx1ClieBoard::cameraFifo :
                           endpoint ? Imx1UsbDevice::fifoAddress(endpoint) : 0;
     if (!fifo) return false;
     const uint32_t control = channel[3];
@@ -480,10 +488,12 @@ bool Imx1Bootstrap::cardDmaConfigurationValid(unsigned number, const uint32_t* c
     const uint32_t sourceMode = (control >> 10) & 3, destinationMode = (control >> 12) & 3;
     const uint32_t sourceSize = (control >> 4) & 3, destinationSize = (control >> 6) & 3;
     // Mode 3 is a FIFO told where bursts end, which only the USB endpoints take.
-    if ((sourceMode == 2 || (sourceMode == 3 && endpoint)) && destinationMode == 0 && (sourceSize == 2 || endpoint) &&
+    const bool camera = fifo == Imx1ClieBoard::cameraFifo;
+    if ((sourceMode == 2 || (sourceMode == 3 && endpoint)) && destinationMode == 0 &&
+        (camera ? sourceSize == 0 : sourceSize == 2 || endpoint) &&
         channel[0] == fifo)
         return cacheMemoryRange(channel[1], channel[2], true);
-    if (sourceMode == 0 && (destinationMode == 2 || (destinationMode == 3 && endpoint)) &&
+    if (!camera && sourceMode == 0 && (destinationMode == 2 || (destinationMode == 3 && endpoint)) &&
         (destinationSize == 2 || endpoint) && channel[1] == fifo)
         return cacheMemoryRange(channel[0], channel[2], false);
     return false;
@@ -548,6 +558,31 @@ void Imx1Bootstrap::stickDmaService() {
             cardDma.active &= ~(1u << number);
         }
     }
+}
+
+// The same for the camera's FIFO, once a frame. Bytes with no channel to take them are lost.
+void Imx1Bootstrap::cameraDmaService() {
+    SourceChange change(*this);
+    for (unsigned number = 0; number < otherDmaChannels(); ++number) {
+        auto& channel = dmaChannels[number];
+        if (!(cardDma.active & (1u << number)) || channel[4] != Imx1ClieBoard::cameraDmaRequest) continue;
+        uint32_t& moved = cardDma.moved[number];
+        while (moved < channel[2]) {
+            const uint32_t address = channel[1] + moved;
+            const uint32_t bytes = std::min({channel[2] - moved, clie.cameraBytes(), 0x1000 - (address & 0xfff)});
+            uint8_t* page = bytes ? plainPage(address & ~0xfffu, true) : nullptr;
+            if (!page) break;
+            std::memcpy(page + (address & 0xfff), clie.cameraData(), bytes);
+            clie.cameraTake(bytes);
+            if (dmaStoreHook) dmaStoreHook(dmaStoreContext, address & ~0xfffu);
+            moved += bytes;
+        }
+        if (moved == channel[2]) {
+            dmaStatus |= 1u << number;
+            cardDma.active &= ~(1u << number);
+        }
+    }
+    clie.cameraDrop();
 }
 
 // The same for the USB controller's endpoint FIFOs.
@@ -1361,7 +1396,7 @@ Imx1BootstrapAccess Imx1Bootstrap::access(uint32_t address, uint32_t size, bool 
                     cardDma.moved[number] = 0;
                     if (channel[4] == 13) cardDmaService();
                     else if (channel[4] == Imx1MemoryStickPort::dmaRequest) stickDmaService();
-                    else usbDmaService();
+                    else if (channel[4] != Imx1ClieBoard::cameraDmaRequest) usbDmaService();
                 }
             }
         } else value = channel[word];
@@ -1819,6 +1854,7 @@ Imx1BootstrapAccess Imx1Bootstrap::clieAccess(uint32_t address, uint32_t size, b
         if (write && (address & 0xfff) >= 0x200) {
             if (!clieColumns(gpio)) return Imx1BootstrapAccess::sideEffect;
             clieUsbPins();
+            if (clie.camera) clie.camera->power(clie.cameraPowered());
             runCache.driveSettled = false;
         }
         return Imx1BootstrapAccess::ok;

@@ -2490,6 +2490,7 @@
       ],
       "hardware_supported": [
         "usb",
+        "camera",
         "display",
         "touch",
         "backlight",
@@ -2555,7 +2556,7 @@
       "menu_y": -1,
       "rotating_status_bar": false,
       "sd_slot": false,
-      "camera": false,
+      "camera": true,
       "fast_audio_md5": "",
       "network": false,
       "microphone": false,
@@ -2616,6 +2617,7 @@
       ],
       "hardware_supported": [
         "usb",
+        "camera",
         "display",
         "touch",
         "backlight",
@@ -2681,7 +2683,7 @@
       "menu_y": -1,
       "rotating_status_bar": false,
       "sd_slot": false,
-      "camera": false,
+      "camera": true,
       "fast_audio_md5": "",
       "network": false,
       "microphone": false,

@@ -27,7 +27,8 @@ constexpr uint32_t chargingPinA = 1u << 1, stickPinB = 1u << 8, idlePinsB = stic
                    idlePinsD = 1u << 9;
 
 // The TJ25 and TJ35 have the key columns on PA20 to PA22, the TJ27 and TJ37 on PC3 to PC6 with PC6's never pressed.
-// ASSUMPTION "CLIÉ TJ27 switches": PA17, PA18, PB10, PB15 and PB20 idle high.
+// PA18 is low with the lens cover open, as it always is here.
+// ASSUMPTION "CLIÉ TJ27 switches": PA17, PB10, PB15 and PB20 idle high.
 constexpr ClieTjWiring directWiring{1u << 9, 2, 1u << 4, 1u << 5, 2, (1u << 6) | (1u << 8), false, false};
 constexpr ClieTjWiring codecWiring{1u << 9, 2, 1u << 4, 1u << 5, 2, (1u << 6) | (1u << 8), true, false};
 constexpr ClieTjWiring asicWiring{1u << 7, 0, 1u << 19, 1u << 20, 3, (1u << 8) | (1u << 10), false, true};
@@ -65,7 +66,7 @@ Imx1ProbeOptions clieTjMachineOptions(DeviceType5 device, Imx1I2cBus* bus, uint3
     pins[wiring.jogPort] |= wiring.jogClock | wiring.jogDirection;
     pins[wiring.powerPort] |= wiring.powerPins;
     if (wiring.asic) {
-        pins[0] |= (1u << 17) | (1u << 18);
+        pins[0] |= 1u << 17;
         pins[1] |= (1u << 10) | (1u << 15) | (1u << 20);
         pins[2] |= Imx1ClieBoard::asicColumnPins | (1u << 6);
     } else pins[0] |= Imx1ClieBoard::columnPins;
@@ -131,7 +132,7 @@ SocClieTj::~SocClieTj() {
 }
 
 SocClieTj::SocClieTj(DeviceType5 type)
-    : device(type), wiring(clieTjWiring(type)), i2c(wiring.codec), stick(std::make_unique<Imx1MemoryStick>()) {}
+    : device(type), wiring(clieTjWiring(type)), i2c(wiring.codec, wiring.asic), stick(std::make_unique<Imx1MemoryStick>()) {}
 
 SocClieTj* SocClieTj::Create(DeviceType5 device, const uint8_t* archiveData, size_t archiveSize, std::vector<uint8_t> image,
                              std::string& error) {
@@ -153,6 +154,7 @@ SocClieTj* SocClieTj::Create(DeviceType5 device, const uint8_t* archiveData, siz
     imx1MachineSetGuestExceptions(soc->machine, true);
     soc->stick->reset();
     imx1MachineSetMemoryStick(soc->machine, soc->stick.get());
+    if (soc->wiring.asic) imx1MachineSetCamera(soc->machine, &soc->camera);
     soc->pcm.machine = soc->machine;
     soc->pcm.codec = &soc->i2c;
     imx1MachineSetToneHook(soc->machine, ClieTjPcmSink::toneChange, &soc->pcm);
@@ -205,7 +207,15 @@ void SocClieTj::StateChanged() {
 }
 
 std::function<void()> SocClieTj::CapturePeripheralInput() {
-    return [this, input = input, jogNotches = jogNotches, jogPhase = jogPhase, jogNext = jogNext] {
+    // Holds the camera's source for as long as the checkpoint can still be restored.
+    struct Fence {
+        ClieTjCamera& camera;
+        std::weak_ptr<int> lifetime;
+        ~Fence() { if (!lifetime.expired()) camera.fence(false); }
+    };
+    camera.fence(true);
+    const std::shared_ptr<Fence> fence(new Fence{camera, checkpointLifetime});
+    return [this, fence, input = input, jogNotches = jogNotches, jogPhase = jogPhase, jogNext = jogNext] {
         this->input = input;
         this->jogNotches = jogNotches;
         this->jogPhase = jogPhase;

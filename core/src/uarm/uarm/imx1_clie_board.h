@@ -33,6 +33,19 @@ class Imx1MemoryStickPort {
 };
 class Imx1MemoryStick;
 
+// The camera on the sensor interface, which the machine's owner keeps.
+class Imx1CameraPort {
+   public:
+    // The sensor's supply and reset pins. Off clears its registers.
+    virtual void power(bool on) = 0;
+    virtual bool running() const = 0;
+    // The next frame as the interface's FIFO gives it, two bytes a pixel. The bytes stay until the next call.
+    virtual const uint8_t* picture(uint64_t frame, uint32_t& bytes) = 0;
+
+   protected:
+    ~Imx1CameraPort() = default;
+};
+
 class Imx1ClieBoard {
    public:
     // Key matrix bits: row (PA17 to PA19) times 3 plus column (PA20 to PA22), from the DAL's table at 0x280f0. With the
@@ -84,6 +97,7 @@ class Imx1ClieBoard {
     bool spiBusy() const { return spiRemaining != 0; }
     void advancePerclk2(uint64_t clocks) {
         advanceFrame(clocks);
+        if (cameraRunning()) advanceCamera(clocks);
         while (clocks && spiRemaining) {
             const uint64_t step = std::min<uint64_t>(clocks, spiRemaining);
             spiRemaining -= uint32_t(step);
@@ -91,8 +105,28 @@ class Imx1ClieBoard {
             if (!spiRemaining) spiExchanged();
         }
     }
-    // PERCLK2 clocks until the word on the wire is through, 0 with none.
-    uint64_t quietPerclk2() const { return spiRemaining; }
+    // PERCLK2 clocks until the word on the wire is through or the camera's next event, 0 with neither.
+    uint64_t quietPerclk2() const {
+        const uint64_t camera = cameraRunning() ? cameraEvent() - cameraClocks : 0;
+        return spiRemaining && camera ? std::min<uint64_t>(spiRemaining, camera) : spiRemaining + camera;
+    }
+
+    // The CMOS sensor interface. Its registers here follow the ROM's CamLib. A frame starts with SOF, and its
+    // picture comes through the receive FIFO in one piece once the sensor would have sent the last line.
+    static constexpr uint32_t cameraFifo = 0x00224010;
+    static constexpr unsigned cameraDmaRequest = 7, cameraInterrupt = 6;
+    // The sensor's supply is the companion chip's pin 5.7, and it leaves reset with 5.5 high.
+    bool cameraPowered() const { return (asicLatch[1] & asicDirection[1] & 0xa0) == 0xa0; }
+    bool cameraRunning() const { return camera && (cameraControl & 0x201) == 0x201 && camera->running(); }
+    bool cameraInterruptOutput() const { return cameraStatus & cameraControl & (cameraStart | cameraOverrun); }
+    // Picture bytes waiting for the DMA. What is left after it has run is lost, which sets the overrun bit.
+    uint32_t cameraBytes() const { return cameraWaiting; }
+    const uint8_t* cameraData() const { return cameraPicture; }
+    void cameraTake(uint32_t bytes) { cameraPicture += bytes; cameraWaiting -= bytes; }
+    void cameraDrop() {
+        if (cameraWaiting) cameraStatus |= cameraOverrun;
+        cameraWaiting = 0;
+    }
 
     // The picture the LCD controller shows.
     // PERCLK2 clocks in a frame (19.4.7 to 19.4.9): the pixel clock divider times the whole lines, blanking included.
@@ -120,6 +154,8 @@ class Imx1ClieBoard {
     uint32_t accessControl = 3;
     // The Memory Stick controller, which the machine's owner keeps. Without one its registers are absent. Not saved here.
     Imx1MemoryStickPort* stick = nullptr;
+    // The camera, kept the same way. None on the TJ25 and TJ35.
+    Imx1CameraPort* camera = nullptr;
     // The USB device controller, and a host's cable plugged in. The cable isn't saved.
     Imx1UsbDevice usb;
     bool usbCable = false;
@@ -130,12 +166,12 @@ class Imx1ClieBoard {
         if (asicFitted) return asicDirection[0] & ~asicLatch[0] & asicUsbPullUpPin;
         return direction & inUse & ~data & usbPullUpPin;
     }
-    // The camera interface's control register, whose clock output on PA3 runs the codec. The rest of it is absent.
+    // The camera interface's control register, whose clock output on PA3 runs the codec and the sensor.
     uint32_t cameraControl = 0;
     // The DMA channel playing sound, 10 while there is none.
     uint8_t soundChannel = 10;
 
-    static constexpr uint32_t stateVersion = 4;
+    static constexpr uint32_t stateVersion = 5;
     template <class A> void state(A& a) {
         a.Do32(clockOutput).Do32(accessControl).Do32(keys);
         a.Do16(samples.x).Do16(samples.y).Do16(samples.battery).Do16(samples.aux);
@@ -146,6 +182,7 @@ class Imx1ClieBoard {
         a.Do32(cameraControl).Do8(soundChannel);
         usb.state(a);
         a.DoBuffer16(asicLatch, 4).DoBuffer16(asicDirection, 4).DoBuffer16(asicControl, 16).DoBuffer16(asicOther, 16);
+        a.Do32(cameraControl2).Do32(cameraStatus).Do64(cameraClocks).Do64(cameraFrames);
         a.Require(!(keys & ~keyMask) && spiTxCount <= 8 && spiRxCount <= 8 && converterBytes <= 2 && !(frameStatus & ~3) && soundChannel <= 10, "clie board");
     }
 
@@ -155,6 +192,35 @@ class Imx1ClieBoard {
     bool asicFitted = false;
     // Ports 4 to 7 of the companion chip's GPIO, then the socket and light registers, which read back.
     uint16_t asicLatch[4] = {}, asicDirection[4] = {}, asicControl[16] = {}, asicOther[16] = {};
+
+    static constexpr uint32_t cameraStart = 1u << 16, cameraOverrun = 1u << 24;
+    uint32_t cameraControl2 = 0, cameraStatus = 0;
+    // The place in the frame in PERCLK2 clocks, and the frames started. The waiting bytes are gone when a charge ends.
+    uint64_t cameraClocks = 0, cameraFrames = 0;
+    const uint8_t* cameraPicture = nullptr;
+    uint32_t cameraWaiting = 0;
+    // ASSUMPTION "CLIÉ TJ camera frame rate": 800000 clocks of the sensor's, 15 frames a second at the ROM's 12 MHz,
+    // with the last line out at 85%.
+    uint64_t cameraPeriod() const { return uint64_t(800000) * 2 * ((cameraControl >> 12 & 15) + 1); }
+    uint64_t cameraEvent() const {
+        const uint64_t sent = cameraPeriod() / 20 * 17;
+        return cameraClocks < sent ? sent : std::max(cameraPeriod(), cameraClocks + 1);
+    }
+    void advanceCamera(uint64_t clocks) {
+        while (clocks) {
+            const uint64_t event = cameraEvent(), step = std::min(clocks, event - cameraClocks);
+            cameraClocks += step;
+            clocks -= step;
+            if (cameraClocks != event) return;
+            if (event < cameraPeriod()) cameraPicture = camera->picture(cameraFrames, cameraWaiting);
+            else startCameraFrame();
+        }
+    }
+    void startCameraFrame() {
+        cameraClocks = 0;
+        ++cameraFrames;
+        cameraStatus |= cameraStart;
+    }
 
     // The columns, low where a held key joins one to a low row.
     uint32_t keyLevels(uint32_t lowRows) const {
@@ -210,6 +276,7 @@ inline constexpr const char* spiNames[8] = {"SPI1.RXDATA", "SPI1.TXDATA", "SPI1.
                                      "SPI1.TEST", "SPI1.PERIOD", "SPI1.DMA", "SPI1.RESET"};
 inline constexpr const char* memoryStickNames[10] = {"MSHC.MSCMD", "MSHC.MSCS", "MSHC.MSFIFO", "MSHC.MSICS", "MSHC.MSPPCD",
                                                      "MSHC.MSC2", "MSHC.MSACD", "MSHC.MSFAECS", "MSHC.MSCLKD", "MSHC.MSDRQC"};
+inline constexpr const char* cameraNames[5] = {"CSI.CSICR1", "CSI.CSICR2", "CSI.CSISR", "CSI.CSISTATR", "CSI.CSIRXR"};
 inline constexpr const char* aipiNames[6] = {"AIPI1.PSR0", "AIPI1.PSR1", "AIPI1.PAR", "AIPI2.PSR0", "AIPI2.PSR1", "AIPI2.PAR"};
 }  // namespace imx1Clie
 
@@ -224,7 +291,7 @@ inline const char* Imx1ClieBoard::registerName(uint32_t address) {
     if (page == 0x00200000 || page == 0x00210000)
         return offset < 12 ? imx1Clie::aipiNames[(page == 0x00210000 ? 3 : 0) + offset / 4] : nullptr;
     if (asic(address)) return "ASIC";
-    if (page == 0x00224000) return offset ? nullptr : "CSI.CSICR1";
+    if (page == 0x00224000) return offset < 20 ? imx1Clie::cameraNames[offset / 4] : nullptr;
     if (Imx1UsbDevice::owns(address)) return (address & 0xfff) < 0x150 ? "USBD" : nullptr;
     if (memoryStick(address)) return (address & 0xfff) < 20 && !(address & 1) ? imx1Clie::memoryStickNames[(address & 0xfff) / 2] : nullptr;
     return nullptr;
@@ -237,8 +304,25 @@ inline Imx1ClieAccess Imx1ClieBoard::access(uint32_t address, bool write, uint32
     if (page == 0x00205000) return lcdAccess(offset, write, value);
     if (page == 0x00213000) return spiAccess(offset, write, value);
     if (page == 0x00224000) {
-        if (write) cameraControl = value;
-        else value = cameraControl;
+        if (offset == 0) {
+            if (!write) value = cameraControl;
+            else {
+                const bool before = cameraRunning();
+                cameraControl = value;
+                // The first frame starts a whole period on.
+                if (!before) cameraClocks = 0;
+            }
+        } else if (offset == 4) {
+            if (write) cameraControl2 = value;
+            else value = cameraControl2;
+        } else if (offset == 8) {
+            if (write) cameraStatus &= ~value;
+            else value = cameraStatus;
+        } else {
+            // The picture only goes to the DMA, so the FIFOs read empty.
+            if (write) return Imx1ClieAccess::sideEffect;
+            value = 0;
+        }
         return Imx1ClieAccess::ok;
     }
     uint32_t& reg = aipi[(page == 0x00210000 ? 3 : 0) + offset / 4];

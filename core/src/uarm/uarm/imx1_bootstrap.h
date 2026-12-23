@@ -201,6 +201,7 @@ class Imx1Bootstrap {
         return result;
     }
     void setClieStick(Imx1MemoryStickPort* stick) { SourceChange change(*this); clie.stick = stick; }
+    void setClieCamera(Imx1CameraPort* camera) { SourceChange change(*this); clie.camera = camera; }
     void setLcdcContrastOnly(bool enabled) { lcdcContrastOnly = enabled; }
     uint32_t lcdcContrastPhase() const { return contrastPhase; }
     // LCDC PWMR (0x0020502c) as last written: on the Zodiac its contrast output sets the speaker volume.
@@ -721,6 +722,7 @@ class Imx1Bootstrap {
     bool cardDmaConfigurationValid(unsigned number, const uint32_t* channel) const;
     void cardDmaService();
     void stickDmaService();
+    void cameraDmaService();
     void usbDmaService();
     void clieUsbPins();
     bool pcmDmaSourceValid(uint32_t address, uint32_t bytes) const;

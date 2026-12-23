@@ -4696,6 +4696,7 @@ UsbPacketResult imx1MachineClieUsbIn(Imx1Machine* machine, uint8_t endpoint, uin
         return endpoint ? usb.endpointIn(endpoint, data, size, take) : usb.controlIn(data, size, take);
     });
 }
+void imx1MachineSetCamera(Imx1Machine* machine, Imx1CameraPort* camera) { machine->probe->peripherals.setClieCamera(camera); }
 void imx1MachineSetMemoryStick(Imx1Machine* machine, Imx1MemoryStick* stick) { machine->probe->peripherals.setClieStick(stick); }
 
 Imx1BootstrapAccess imx1MachineSetClieKeys(Imx1Machine* machine, uint32_t pressed) {
@@ -5742,7 +5743,9 @@ Imx1StateInfo imx1MachineLoadState(Imx1Machine* machine, const uint8_t* data, si
     // The Faster multiplier belongs to the run, not the state.
     staged.board->setCpuClockMultiplier(p->peripherals.cpuClockMultiplierNum(), p->peripherals.cpuClockMultiplierDen());
     auto* const stick = static_cast<Imx1MemoryStick*>(p->peripherals.clieState().stick);
+    auto* const camera = p->peripherals.clieState().camera;
     p->peripherals = std::move(*staged.board);
+    if (camera) p->peripherals.setClieCamera(camera);
     if (stick) {
         // Checked in decodeState, so this takes it.
         p->peripherals.setClieStick(stick);
