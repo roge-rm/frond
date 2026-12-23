@@ -318,6 +318,7 @@ data class Device internal constructor(
     // ARM devices use the preview on qualified firmware, otherwise the queue limits only. The Zodiac's
     // sound has neither.
     val lowLatencyAudio: Boolean get() = sound && !runs68k && !zodiac && !epoc && !sibo && !nandBoot && !hp360lx && !deviceEmulator && !rita
+    val nokiaS80: Boolean get() = cohort == "nokia-s80-flash"
     val rita: Boolean get() = cohort == "p800-flash" || cohort == "p900-flash" || cohort == "p910-flash"
 
     val coreFlags: List<String> get() = listOf("--device", id)
@@ -358,7 +359,7 @@ data class Device internal constructor(
     // A 68k device has no JIT to pick and the HP 360LX and Jornadas always run Exact.
     val engineChoice: Boolean get() = !runs68k && !hp360lx && !jornada && os != "newton-os" && cohort != "magic-cap-rom"
     // These cores need an explicit Exact override.
-    val coreDefaultsFast: Boolean get() = rita || zaurus || epoc || zire31 || nandBoot || h4350 || deviceEmulator || ipaq210 || treo650 || tungstenSlider || clieHhe || aximX51v || nokiaN8x0
+    val coreDefaultsFast: Boolean get() = rita || zaurus || epoc || zire31 || nandBoot || h4350 || deviceEmulator || ipaq210 || treo650 || tungstenSlider || clieHhe || aximX51v || nokiaN8x0 || nokiaS80
     val buttons: List<String> get() = buttonsText.split('|')
 
     internal fun unresolvedFirmware(): Device = withFirmware(firmwareVariants.firstOrNull { !it.powerSupported })
