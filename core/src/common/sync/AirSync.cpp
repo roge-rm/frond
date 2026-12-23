@@ -1352,6 +1352,8 @@ class CollectionSync {
                 ClearLinks("/before", before);
                 base.clear();
             }
+            // The keys count from 1 again, so this one could be reached a second time.
+            Must(profile.SetDeviceValue(scope, "airsync-held", "", &error), error);
             // Without word of the last answer, the device may have the items it added or not.
             const bool sure = base.empty();
             std::vector<PimLink> added;
