@@ -392,6 +392,8 @@ class SocPXA : public SocGeneric<SocPXA> {
     std::unique_ptr<Treo650BootBoard> treoBoard;
     std::unique_ptr<PalmDocBoard> palmDocBoard;
     std::unique_ptr<LifeDriveBoard> lifeDriveBoard;
+    // Most OS timer ticks between scheduler updates. Register accesses and matches keep their exact time.
+    uint32_t timerBatch = 32;
     // The Tungsten T5 and LifeDrive.
     bool LatePalmBoard() const { return palmDocBoard || lifeDriveBoard; }
     class PcmciaAcxWifi* PcmciaWifi();
