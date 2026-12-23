@@ -35,7 +35,7 @@ FILES = {
     'usr/share/icons/hicolor/scalable/apps/frond.svg': 0o644,
     'usr/share/mime/packages/frond.xml': 0o644,
     **{f'usr/share/doc/frond/{name}': 0o644 for name in (
-        'copyright', 'LICENSE', 'README', *LICENCE_FILES, *DOCS, 'changelog.gz')},
+        'copyright', 'LICENSE', 'README', *LICENCE_FILES, *DOCS, 'libraries.tsv', 'changelog.gz')},
 }
 # The Windows helpers Run Windows installer needs, built by make installer-shims. They sit beside
 # frond-desktop when out/installer-shims exists, so a package may or may not carry them.

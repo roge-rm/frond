@@ -28,6 +28,7 @@ windeployqt6 --no-translations "$DIR/frond-desktop.exe"
 # The libraries the cores and the desktop pull in from UCRT64 (SDL2, libslirp, zlib, the C++ runtime...).
 python3 packaging/windows/bundle-dlls.py "$DIR"
 python3 packaging/check-licences.py windows "$DIR" "$DIR/licences"
+python3 packaging/library_list.py windows "$DIR" "$DIR/licences"
 ZIP="out/Frond-$VERSION-windows-x64.zip"
 rm -f "$ZIP"
 python3 - "$DIR" "$ZIP" <<'PY'

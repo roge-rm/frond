@@ -14,7 +14,8 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / 'tools'))
+sys.path[:0] = [str(ROOT / 'tools'), str(ROOT / 'packaging')]
+import library_list  # noqa: E402
 from package_policy import DOCS, LICENCE_FILES  # noqa: E402
 from installer_shims import shim_files  # noqa: E402
 
@@ -98,12 +99,13 @@ def stage(arch, binaries, appdir, strip):
     # Qt finds its plugins from qt.conf beside the program, so nothing leaks into the programs it starts.
     (usr / 'bin/qt.conf').write_text('[Paths]\nPrefix = ..\nPlugins = plugins\n')
 
-    plugins = []
+    originals = {'usr/lib/frond/mtools': Path('/usr/bin/mtools')}  # each bundled file and what it's a copy of
     for name in PLATFORMS:
-        plugins.append(copy(qt_plugins / 'platforms' / name, f'usr/plugins/platforms/{name}'))
+        originals[f'usr/plugins/platforms/{name}'] = qt_plugins / 'platforms' / name
     for folder in PLUGIN_DIRS:
         for source in sorted((qt_plugins / folder).glob('*.so')):
-            plugins.append(copy(source, f'usr/plugins/{folder}/{source.name}'))
+            originals[f'usr/plugins/{folder}/{source.name}'] = source
+    plugins = [copy(source, name) for name, source in originals.items() if name.startswith('usr/plugins/')]
 
     # Every library the programs and plugins need, by DT_NEEDED, except the system ones.
     bundled = {}
@@ -115,28 +117,21 @@ def stage(arch, binaries, appdir, strip):
             source = next((d / name for d in search if (d / name).exists()), None)
             if source is None:
                 raise SystemExit(f'Library not found: {name}')
-            bundled[name] = source
+            bundled[name] = originals[f'usr/lib/{name}'] = source
             pending.append(copy(source.resolve(), f'usr/lib/{name}'))
     # Each ELF looks for its libraries in usr/lib, relative to where it is.
     for path in sorted(p for p in appdir.rglob('*') if p.is_file() and is_elf(p)):
         rpath = '$ORIGIN/' + os.path.relpath(lib, path.parent) if path.parent != lib else '$ORIGIN'
         subprocess.run(['patchelf', '--set-rpath', rpath, str(path)], check=True)
 
-    # The bundled libraries' Debian copyright files.
-    packages = {'mtools'}
-    for name, source in bundled.items():
-        # Merged /usr: a library may be listed under /lib or /usr/lib.
-        for path in (source, Path(str(source).removeprefix('/usr'))):
-            result = subprocess.run(['dpkg', '-S', str(path)], capture_output=True, text=True)
-            if result.returncode == 0:
-                packages.add(result.stdout.split(':')[0])
-                break
-        else:
-            print(f'No package found for {source}', file=sys.stderr)
+    # Which Debian packages they came from, and those packages' copyright files.
+    libraries = library_list.debian(originals)
+    packages = {library.package.split(':')[0] for library in libraries}
     for package in sorted(packages):
         notice = Path('/usr/share/doc') / package / 'copyright'
         if notice.is_file():
             copy(notice, f'usr/share/doc/bundled/{package}/copyright')
+    library_list.write(appdir / 'usr/share/doc/bundled' / library_list.NAME, libraries + library_list.upstream('appimage'))
 
     highest = max(v for p in appdir.rglob('*') if p.is_file() and is_elf(p) for v in glibc_versions(p))
     print(f'{len(bundled)} libraries, {len(plugins)} Qt plugins, highest glibc symbol version {".".join(map(str, highest))}')

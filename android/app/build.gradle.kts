@@ -83,7 +83,16 @@ val boostInclude = providers.gradleProperty("frond.boostInclude").getOrElse("/us
 // The licence notices shown by About: the repo's licences/ folder plus the GPL text from LICENSE.
 // The committed FrondBench.prc goes in the same assets folder, for Install and Save.
 val licencesAssets = layout.buildDirectory.dir("generated/licences-assets")
+// libraries.tsv says which libraries are built in, for packaging/library-sources.py.
+val libraryList = layout.buildDirectory.file("generated/library-list/libraries.tsv")
+val listLibraries = tasks.register<Exec>("listLibraries") {
+    inputs.files(listOf("packaging/library_list.py", "android/build-network.py", "android/build-maemo-codecs.py",
+        "android/build-bluetooth.py", "android/app/build.gradle.kts", "tools/build-bluetooth-provider.py").map { File(repoRoot, it) })
+    outputs.file(libraryList)
+    commandLine("python3", File(repoRoot, "packaging/library_list.py"), "android", libraryList.get().asFile)
+}
 val copyLicences = tasks.register<Sync>("copyLicences") {
+    from(listLibraries) { into("licences") }
     from(File(repoRoot, "licences")) { into("licences") }
     from(File(repoRoot, "LICENSE")) { into("licences"); rename { "GPL-3.0.txt" } }
     from(File(repoRoot, "tools/frondbench/FrondBench.prc")) { into("frondbench") }

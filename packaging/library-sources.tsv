@@ -1,0 +1,83 @@
+# Which libraries' source goes in Frond-VERSION-library-sources.tar (packaging/library-sources.py), one line for each:
+# the names of its source packages in MSYS2 (without mingw-w64-), Homebrew, conda-forge, Debian and Frond's own build
+# scripts, its licence, and yes or no. Yes is for the GPL, LGPL and MPL, and for the libraries Frond's own programs
+# link to, as GPL-3.0 counts those as part of Frond's source. A library without a line stops the release.
+qt6-base,qt6-svg,qt6-imageformats,qt6-wayland,qtbase,qtsvg,qtimageformats,qtdeclarative,qt6-main	LGPL-3.0-only (or GPL-2.0-only or GPL-3.0-only)	yes
+glib,glib2,glib2.0,libglib	LGPL-2.1-or-later	yes
+gettext,libintl	LGPL-2.1-or-later	yes
+proxy-libintl	LGPL-2.0-or-later	yes
+libiconv	LGPL-2.1-or-later	yes
+readline	GPL-3.0-or-later	yes
+dbus	GPL-2.0-or-later (or AFL-2.1)	yes
+graphite2	LGPL-2.1-or-later (or MPL-2.0, GPL-2.0-or-later or MIT)	yes
+jbigkit	GPL-2.0-or-later	yes
+termcap	GPL-2.0-or-later	yes
+libidn2	LGPL-3.0-or-later (or GPL-2.0-or-later)	yes
+libunistring	LGPL-3.0-or-later (or GPL-2.0-or-later)	yes
+libpsl	MIT, with the Public Suffix List under MPL-2.0	yes
+gcc,gcc-12	GPL-3.0-or-later WITH GCC-exception-3.1	yes
+gmp	LGPL-3.0-or-later (or GPL-2.0-or-later)	yes
+nettle	LGPL-3.0-or-later (or GPL-2.0-or-later)	yes
+gnutls28	LGPL-2.1-or-later	yes
+libtasn1-6	LGPL-2.1-or-later	yes
+avahi	LGPL-2.1-or-later	yes
+keyutils	LGPL-2.0-or-later	yes
+libproxy	LGPL-2.1-or-later	yes
+mtools	GPL-3.0-or-later	yes
+libfuse	LGPL-2.1-only	yes
+type2-runtime	MIT, linked with libfuse	yes
+squashfuse	BSD-2-Clause, linked with libfuse	yes
+bluez	GPL-2.0-or-later, LGPL-2.1-or-later, BSD-2-Clause	yes
+faad2	GPL-2.0-or-later	yes
+ffmpeg	LGPL-3.0-or-later	yes
+sdl2,sdl2-compat,sdl3,libsdl2	zlib	yes
+sdl2_image,sdl2-image,libsdl2-image	zlib	yes
+libslirp	BSD-3-Clause	yes
+curl	curl	yes
+zlib,libzlib	zlib	yes
+libilbc	BSD-3-Clause	yes
+winpthreads	MIT, BSD-3-Clause	yes
+aom	BSD-2-Clause	no
+brotli,libbrotli*	MIT	no
+bzip2	bzip2-1.0.6	no
+cups	Apache-2.0 with the GPL-2.0 and LGPL-2.0 exception	no
+dav1d	BSD-2-Clause	no
+double-conversion	BSD-3-Clause	no
+e2fsprogs	MIT (libcom_err)	no
+freetype,libfreetype6	FTL (or GPL-2.0-only)	no
+harfbuzz	MIT	no
+highway	Apache-2.0 or BSD-3-Clause	no
+icu,icu4c@*	Unicode-3.0	no
+jpeg-xl,libjxl	BSD-3-Clause	no
+krb5	MIT	no
+lcms2,little-cms2	MIT	no
+lerc	Apache-2.0	no
+libavif	BSD-2-Clause	no
+libb2	CC0-1.0	no
+libbsd	BSD-3-Clause and others	no
+libcxx	Apache-2.0 WITH LLVM-exception	no
+libdecor-0	MIT	no
+libdeflate	MIT	no
+libffi	MIT	no
+libice,libsm,libxcb,libxcursor,libxext,libxfixes,libxi,libxrandr,libxrender,libxss,xcb-util*	MIT	no
+libjpeg-turbo,jpeg-turbo	IJG, BSD-3-Clause	no
+libmd	BSD-3-Clause and others	no
+libpng,libpng1.6	libpng-2.0	no
+libsamplerate	BSD-2-Clause	no
+libssh2	BSD-3-Clause	no
+libtiff,tiff	libtiff	no
+libvmaf	BSD-2-Clause-Patent	no
+libwebp,libwebp-base,webp	BSD-3-Clause	no
+libxkbcommon	MIT	no
+libyuv	BSD-3-Clause	no
+libzstd,zstd	BSD-3-Clause	no
+md4c	MIT	no
+ncurses	X11	no
+nghttp2,nghttp3,ngtcp2	MIT	no
+openssl,openssl@*	Apache-2.0	no
+p11-kit	BSD-3-Clause	no
+pcre2	BSD-3-Clause	no
+rav1e	BSD-2-Clause, with Rust crates under MIT, Apache-2.0 and others	no
+svt-av1	BSD-3-Clause-Clear	no
+util-linux	BSD-3-Clause (libuuid)	no
+xz,xz-utils,liblzma	0BSD	no

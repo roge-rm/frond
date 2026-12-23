@@ -1106,7 +1106,7 @@ While it is on the machine runs one instruction at a time on the interpreter, Fa
 
 ## Tools
 
-All in `tools/`. Most take `--help`.
+In `tools/` unless the name has a folder. Most take `--help`.
 
 | Tool | What it does |
 | --- | --- |
@@ -1119,6 +1119,8 @@ All in `tools/`. Most take `--help`.
 | `cjk-glyphs.py` | Generates the Chinese and Japanese character bitmaps for `CjkGlyphs.h`: the Zaurus keyboard's legends from Noto Sans CJK JP, the Psion 618c's icon names from Noto Sans CJK TC. |
 | `device-profiles.cpp`, `device-profiles.json` | Dumps and holds the device profiles. |
 | `package-deb.py`, `package_policy.py` | Build a Debian package from a fixed file list, and check one. |
+| `packaging/library_list.py` | Writes `libraries.tsv`, the version and origin of every library in a package. The packaging scripts run it. |
+| `packaging/library-sources.py PACKAGE...` | Makes `out/Frond-VERSION-library-sources.tar`, the source of the libraries in those packages whose licences ask for it. `packaging/library-sources.tsv` says which do. Needs python3-yaml, zstd, 7z, unsquashfs and dpkg-deb. |
 | `installer_shims.py` | Finds the installer helpers for the packages, and stops if any are missing. |
 | `frondbench/` | FrondBench, a Palm benchmark app (`make frondbench`). |
 | `prepare-e3-wifi.py INSTALLER OUTPUT` | Makes the numbered Tungsten E3 Wi-Fi driver PRCs from Palm's Wi-Fi Installer 1.2 (its SHA-256 is checked) into a new private folder, see `using-frond.md`. |
