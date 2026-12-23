@@ -34,6 +34,7 @@ class ActiveSyncSession {
     struct Waits {
         using Time = std::chrono::milliseconds;
         Time ask{2000};           // between questions whether the device is still syncing
+        Time often{5000};         // asked much more after the start and the first request
         Time finish{3000};        // quiet after the last folder before the end
         Time confirm{20000};      // for word of the last answer
         Time stop{30000};         // quiet with folders left to sync
