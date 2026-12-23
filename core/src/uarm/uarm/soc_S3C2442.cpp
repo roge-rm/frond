@@ -1073,7 +1073,7 @@ uint64_t SocS3C2442::Run(uint64_t maxCycles, uint64_t cyclesPerSecond) {
         // A host peer attached since the last slice: its work starts at the next poll step.
         if (infraredPort) infraredPort->CheckMode();
         ScheduleHost(nextPoll(machine->nanoseconds()));
-        const uint64_t hz = std::max<uint64_t>(CoreHz(), 1000000);
+        const uint64_t hz = std::max<uint64_t>(machine->cyclesHz(), 1000000);
         const uint64_t left = before + wanted - std::min(before + wanted, machine->nanoseconds());
         const uint64_t ns = std::min(sliceNs, std::max<uint64_t>(left, 1));
         const auto stop = machine->run(std::max<uint64_t>(1, uint64_t(__uint128_t(ns) * hz / 1000000000)));

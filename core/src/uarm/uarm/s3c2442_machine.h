@@ -58,6 +58,8 @@ struct S3c2442Options {
     int sdPowerBit = 1;
     uint32_t crystal = 16934400;
     uint32_t ramBytes = 32u << 20;
+    // CPU clocks an instruction takes on average, in hundredths, in both engines.
+    uint32_t instructionClocks = 100;
     // ASSUMPTION "rx1950 chip ID": GSTATUS1 reads the S3C2442's 0x32440aaa.
     uint32_t chipId = 0x32440aaa;
     // GSTATUS2 after a power-on reset.
@@ -130,6 +132,8 @@ class S3c2442Machine {
     bool fastEngine() const { return fastOn; }
     // Fast: instructions run in translated blocks, on the lean path and in the interpreter.
     uint64_t jitRetired() const { return jitRetiredCount; }
+    // The cycles run() and cycles() count in a second of guest time, as the clocks are now.
+    uint64_t cyclesHz() const { return cpuHz(); }
     uint64_t leanRetired() const { return leanRetiredCount; }
     uint64_t stepRetired() const { return stepRetiredCount; }
     // Fast: busy-wait skips and the instructions they would have run. FROND_DELAY_SKIP=0 at create turns them off.
@@ -365,9 +369,11 @@ class S3c2442Machine {
     bool mmio(uint32_t address, unsigned size, bool write, uint32_t& value);
     bool refuse(uint32_t address, unsigned size, bool write, uint32_t value, const std::string& text);
     void advance(uint64_t cpuCycles);
-    // The CPU's clock times the Faster multiplier: CPU cycles a second of guest time.
+    // The CPU's clock over the clocks an instruction takes, times the Faster multiplier: the CPU cycles counted (one an
+    // instruction) in a second of guest time.
     uint64_t cpuHz() const {
-        return (options.deviceEmulator ? 203000000 : clock.cpuClock()) * multiplierNum / multiplierDen;
+        return (options.deviceEmulator ? 203000000 : clock.cpuClock() * 100 / options.instructionClocks) * multiplierNum /
+               multiplierDen;
     }
     uint64_t peripheralHz() const { return options.deviceEmulator ? 50750000 : clock.pclk(); }
     uint32_t multiplierNum = 1, multiplierDen = 1;

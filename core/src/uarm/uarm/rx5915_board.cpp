@@ -96,6 +96,9 @@ namespace {
 S3c2442Options Rx5915Board::options() {
     S3c2442Options options;
     options.ramBytes = 64u << 20;
+    // The ARM920T manual's instruction timings with the cache fills and mDOC reads of a boot and of a busy screen, at the
+    // bank timings nk sets, come to 2.3 clocks an instruction.
+    options.instructionClocks = 230;
     options.rx1950Board = false;
     // sdhc_sc2440.dll powers the card with GPJ3 (on 0x14323b8, off 0x14324c4).
     options.sdPowerBit = 3;
