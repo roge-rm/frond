@@ -427,11 +427,6 @@ struct ArmCpu {
     // to the next taken branch rather than start the JIT mid-block (a new block, often cold).
     uint32_t jitResumePc;
     bool jitResume;
-#ifdef FROND_DYNARMIC
-    // Host-only state for choosing between translated and interpreter slices on PXA310.
-    Pxa310JitSlicePolicy pxa310JitPolicy;
-    uint8_t pxa310ColdSlices, pxa310InterpreterSlices;
-#endif
     // The idle loops matched at those heads and their pass costs (cpuPrvIdleLoopAt). Host only, never saved.
     struct IdleMatch {
         uint32_t pc;  // 0: empty

@@ -834,7 +834,6 @@ struct ArmCpu *cpuInit(uint32_t pc, struct ArmMem *mem, uint8_t memorySystemKind
         } else if (model == ArmCpuModel::arm1136jfs) {
             cpuArm1136SetJit(cpu, true);
         } else {
-            if (model == ArmCpuModel::pxa310 && !jitSingleStep) cpu->pxa310JitPolicy = jitPxa310SlicePolicy();
             cpu->jit = jitCreate(cpu, jitSingleStep);
             icacheSetInvalHook(cpu->ic, cpuPrvJitInval, cpu);
             icacheSetFetchWatch(cpu->ic, cpuPrvJitWatchFetch, cpu);
