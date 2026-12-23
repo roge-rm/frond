@@ -20,8 +20,10 @@ class Pxa270Ohci {
     struct ExternalDma {
         std::function<bool(uint32_t, unsigned)> range;
         std::function<bool(uint32_t, void*, unsigned, bool)> access;
+        // Ports on the root hub, 1 to 3. A device goes on the first.
+        unsigned ports = 1;
     };
-    // SA-1101 uses the same OHCI registers with a board-mapped one-port aperture.
+    // The SA-1101 (one port) and the S3C2442 (two) have the same OHCI registers, which their boards map.
     Pxa270Ohci(ExternalDma dma, std::function<void(bool)> irq, std::function<void()> reschedule);
     bool AccessRegister(unsigned index, bool write, uint32_t& value);
     void ResetController();

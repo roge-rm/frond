@@ -538,7 +538,7 @@ Pxa270Ohci::Pxa270Ohci(ArmMem* memory, std::function<void(bool)> irq,
 }
 
 Pxa270Ohci::Pxa270Ohci(ExternalDma dma, std::function<void(bool)> irq, std::function<void()> reschedule)
-    : externalDma(std::move(dma)), portCount(1), attachedPort(port2 - 1), hubReset(1),
+    : externalDma(std::move(dma)), portCount(externalDma.ports), attachedPort(port2 - 1), hubReset(externalDma.ports),
       irq(std::move(irq)), reschedule(std::move(reschedule)) {
     Reset();
 }
