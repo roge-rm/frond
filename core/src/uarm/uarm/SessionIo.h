@@ -1054,13 +1054,28 @@ inline bool frondInFolder(const std::filesystem::path& file) {
            std::filesystem::is_regular_file(parent / frondMachine::nandSibling, ec);
 }
 
+// Copies `from` over `to`, its runs of zeros as holes.
+inline bool copyKeepingHoles(const std::filesystem::path& from, const std::filesystem::path& to) {
+    const frondStorage::Fd in(::open(from.c_str(), O_RDONLY | O_CLOEXEC));
+    const frondStorage::Fd out(::open(to.c_str(), O_WRONLY | O_TRUNC | O_CLOEXEC));
+    if (in.fd < 0 || out.fd < 0) return false;
+    const int64_t size = frondStorage::sizeOf(in.fd);
+    if (size < 0) return false;
+    std::vector<uint8_t> bytes(size_t(1) << 20);
+    for (uint64_t at = 0; at < uint64_t(size);) {
+        const size_t n = size_t(std::min<uint64_t>(bytes.size(), uint64_t(size) - at));
+        if (!frondStorage::readAllAt(in.fd, bytes.data(), n, at) || !frondStorage::writeSparseAt(out.fd, bytes.data(), n, at))
+            return false;
+        at += n;
+    }
+    return ftruncate(out.fd, off_t(size)) == 0;
+}
+
 // Copies a sidecar into `dest` through a temp, so a partial copy never takes the real name.
 inline bool copySidecar(const std::filesystem::path& from, const std::filesystem::path& dest, const char* prefix) {
     std::filesystem::path temp;
     if (!createTemp(dest.parent_path(), prefix, temp)) return false;
-    std::error_code ec;
-    std::filesystem::copy_file(from, temp, std::filesystem::copy_options::overwrite_existing, ec);
-    if (ec || rename(temp.c_str(), dest.c_str()) < 0) {
+    if (!copyKeepingHoles(from, temp) || rename(temp.c_str(), dest.c_str()) < 0) {
         removePath(temp);
         return false;
     }
