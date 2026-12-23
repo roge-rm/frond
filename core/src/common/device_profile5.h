@@ -506,6 +506,8 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
     clieNxProfile5(deviceTypeClieNX60, "sony-clie-nx60", "Sony CLIÉ NX60", DeviceArt::nx60),
     clieNxProfile5(deviceTypeClieNX73V, "sony-clie-nx73v", "Sony CLIÉ NX73V", DeviceArt::nx73v,
                    200306, 0x746c646f /* tldo */, 32u << 20, 0xc0000),
+    clieNxProfile5(deviceTypeClieNX80V, "sony-clie-nx80v", "Sony CLIÉ NX80V", DeviceArt::nx80v,
+                   200306, 0x6d647264 /* mdrd */, 32u << 20, 0xc0000, 32u << 20, 260, "app1|app2|app3|app4|power"),
     {deviceTypePilotProfessional, "pilot-professional", "PalmPilot Professional", DeviceGroup5::palmClassic, 199703,
      DeviceCohort5::ez68k, DeviceSupport5::experimentalDesktop,
      DeviceDetect5::none, 0, 0, DeviceBoard5::ez328, DeviceArt::pilotProfessional,
