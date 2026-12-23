@@ -110,7 +110,7 @@ private:
     static void Resume(void* context, bool deep);
     // clocks: how much NAND and DMA work to do, one step a clock. wasAsleep: at the start of these cycles.
     void Advance(uint64_t cycles, uint64_t phasePerCycle, uint32_t clocks, bool wasAsleep);
-    uint32_t TicksToEvent(bool asleep);
+    uint32_t TicksToEvent(bool asleep, bool spinning);
     void RestoreCard(bool wasInserted, const char* id);
     CfAta::Bus CompactFlashBus();
     bool RestoreCompactFlash();
@@ -145,11 +145,16 @@ private:
     uint64_t powerWakes = 0, powerReleaseAt = 0;
     std::array<uint64_t, 12> matrixReleaseAt{};
     bool dmaPending = false, sspPending = false;
+    bool nandStarted = false;  // in the batch under way, so it takes one step at its end; not saved
     uint64_t ticks = 0, timerPhase = 0;
     // Fast runs the CPU to the next board event; Exact stops at every OS timer tick. batchPhase is timerPhase's
-    // step for each clock of the run under way, for timer accesses inside it. Neither is saved.
+    // step for each clock of the run under way, for timer accesses inside it. NAND, DMA and SSP work takes a step for each
+    // instruction in Exact, so about every clocksPerStep clocks in Fast; stepPhase is the clocks into the next one.
+    // None of these are saved.
+    static constexpr uint32_t clocksPerStep = 2;
     bool batching = false;
     uint64_t batchPhase = 0;
+    uint32_t stepPhase = 0;
     uint32_t uartPhase = 0, framePhase = 0;
     uint64_t nextInput = 0;
     uint64_t wifiPollAt = 0;

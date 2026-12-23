@@ -45,6 +45,8 @@ template <int size>
 bool memInstructionFetch(struct ArmMem* mem, uint32_t addr, void* buf);
 // Inside a device callback, identifies instruction fetches rather than data reads.
 bool memIsInstructionFetch(const ArmMem* mem);
+// Host address of the RAM byte at pa, or null when pa isn't RAM (or is held).
+uint8_t* memRamHost(struct ArmMem* mem, uint32_t pa);
 // Whether size bytes at addr are all in RAM or ROM (or a mirror), so reading them has no
 // effect on a device.
 bool memIsMemory(struct ArmMem* mem, uint32_t addr, uint32_t size);

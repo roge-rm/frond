@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "CPU_internal.h"
+#include "spin_skip.h"
 
 uint32_t *table_thumb2arm = NULL;
 bool table_conditions[256];
@@ -707,6 +708,9 @@ void cpuReset(struct ArmCpu *cpu, uint32_t pc) {
 
     cpuPrvSetPC(cpu, pc);
     cpuPrvIdleForget(cpu);
+#ifdef FROND_DYNARMIC
+    spinForget(cpu->spin);
+#endif
     icacheInval(cpu->ic);
     systemStateSetUiInitialized(cpu->systemState, false);
 
@@ -2123,6 +2127,9 @@ void cpuLoad(ArmCpu *cpu, T &loader) {
     cpuClearNativeRuntime(cpu);
     gdbStubResetPace(cpu->debugStub);
     cpuPrvIdleForget(cpu);
+#ifdef FROND_DYNARMIC
+    spinForget(cpu->spin);
+#endif
     icacheInval(cpu->ic);
 
     paceLoad(loader);

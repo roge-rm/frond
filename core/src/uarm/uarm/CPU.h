@@ -303,6 +303,19 @@ void cpuJitPollSkips(uint64_t *skips, uint64_t *cycles);
 // changing anything, and returns true only for registers that change only at scheduler events (between
 // cpuCycle runs). Without it there is no poll skip.
 void cpuSetPollPeek(ArmCpu *cpu, bool (*peek)(void *, uint32_t, uint32_t *), void *context);
+// Fast skip of a Windows CE program's idle loop (spin_skip.h), for this CPU. While cpuSpinSkipping says so the board can
+// pass time with cpuSpinPass in place of cpuCycle, up to its next event. It has to call cpuSpinRecheck after anything
+// but the CPU may have written RAM.
+void cpuSetSpinSkip(ArmCpu *cpu, bool on);
+bool cpuSpinSkipping(ArmCpu *cpu);
+void cpuSpinPass(ArmCpu *cpu, uint32_t cycles);
+void cpuSpinRecheck(ArmCpu *cpu);
+// Passes noted, how many of those were refused or proved idle, skips started and the clocks and passes they left out.
+struct SpinSkipStats {
+    uint64_t records = 0, refused = 0, proofs = 0, skips = 0, clocks = 0, passes = 0;
+    uint64_t refusedClocks = 0;  // run in the interpreter for passes that were refused
+};
+SpinSkipStats cpuSpinSkipStats(const ArmCpu *cpu);
 // The Fast engine's hot count for this board (jitSetHot), when it has one.
 void cpuSetJitHot(ArmCpu *cpu, uint32_t hot);
 // The Fast engine keeps user code by TTB across process switches (jitSetTtbTags), for Linux boards.

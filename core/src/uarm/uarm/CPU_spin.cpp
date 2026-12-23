@@ -1,0 +1,868 @@
+// The Windows CE idle loop skip (spin_skip.h).
+
+#include "spin_skip.h"
+
+#include <algorithm>
+#include <cstring>
+#include <vector>
+
+#include "CPU_internal.h"
+#include "cp15mmu.h"
+#include "mem_internal.h"
+
+#ifdef FROND_DYNARMIC
+
+namespace {
+
+// A pass longer than this isn't looked at: 1/4 ms at 624 MHz.
+constexpr uint64_t kMostClocks = 160000;
+constexpr uint32_t kMostWords = 8192, kSlots = 4 * kMostWords;
+// Refused passes cost interpreted clocks: at most these at once, and one in kRefusedShare over time.
+constexpr uint64_t kMostRefused = 4 * kMostClocks, kRefusedShare = 64;
+constexpr uint32_t kHeads = 16, kProofs = 4, kMostHints = 32, kMostLoose = 256, kMostUpdates = 512;
+
+// Everything a pass can read that isn't memory.
+struct State {
+    uint32_t regs[16], psr, spsr, banks[6][3], extra[5], cpar, pid, domains, cp15[6];
+};
+
+struct Word {
+    const uint32_t *host;
+    uint32_t value;
+};
+
+// One update of a loose word: a value moved or worked out from others that a pass changes.
+struct Update {
+    enum Kind : uint8_t { compute, load, store } kind;
+    uint8_t d;                     // the register it goes to, or a store's
+    uint8_t loose;                 // which of n, m and s come from registers: bits 0 to 2
+    uint8_t reg[3];
+    uint16_t word;                 // load and store: which loose word
+    uint32_t instruction, in[3];   // the operands that are the same every pass
+};
+
+struct Loose {
+    uint32_t *host;
+    uint32_t pa;
+};
+
+// What makes a pass repeat: the CPU, and words with the same values. Loose words are those a pass changes, or that may
+// differ from one time to the next, and that only go into each other: never an address, a flag, a branch or a register
+// that lives on. updates is what a pass does to them.
+struct Proof {
+    bool valid = false;
+    State state;
+    std::vector<Word> words;
+    std::vector<Loose> loose;
+    std::vector<Update> updates;
+    uint64_t period = 0, used = 0;
+};
+
+struct Head {
+    uint32_t pc = 0, wait = 0, failures = 0;
+    State state;
+    uint64_t clock = 0, used = 0;
+};
+
+enum class Use : uint8_t { read, store, table, code };
+
+struct Note {
+    const uint32_t *host;
+    uint32_t pa, value;
+    bool fresh;  // the whole word was stored before anything read it, so its old value doesn't matter
+    bool stored, code, table;
+};
+
+// A noted instruction, for following the loose words: its registers before it and the words it touched in order.
+struct Step {
+    uint32_t w, regs[16];
+    uint32_t touches;
+    uint8_t count;
+    bool thumb, fiq, runs, whole, faults;
+};
+
+struct Access {
+    uint32_t va;
+    uint8_t size;
+    bool write;
+    bool user;
+};
+
+}  // namespace
+
+struct SpinSkip {
+    Head heads[kHeads];
+    Proof proofs[kProofs];
+    Proof *held = nullptr;
+    uint64_t heldClock = 0;
+    bool recheck = false;
+
+    bool recording = false;
+    Head *head = nullptr;
+    State start;
+    uint64_t began = 0, nextClock = 0;
+    uint32_t nextPc = 0;
+    std::vector<Note> notes;
+    std::vector<uint16_t> slots;
+    std::vector<Step> steps;
+    std::vector<uint16_t> touches;
+    // Words a proof failed on with the CPU as it was: tried as loose in the next one.
+    std::vector<const uint32_t *> hints;
+    uint64_t phase = 0;  // clocks into the pass a skip has got to
+    uint64_t refused = 0, refusedAt = 0;  // clocks of refused passes not yet paid off, as of refusedAt
+
+    uint64_t tick = 0;
+    SpinSkipStats stats;
+};
+
+namespace {
+
+void capture(const ArmCpu *cpu, State &s) {
+    std::memcpy(s.regs, cpu->regs, sizeof s.regs);
+    s.psr = cpuPrvMaterializeCPSR(const_cast<ArmCpu *>(cpu));
+    s.spsr = cpu->SPSR;
+    const ArmBankedRegs *banks[] = {&cpu->bank_usr, &cpu->bank_svc, &cpu->bank_abt,
+                                    &cpu->bank_und, &cpu->bank_irq, &cpu->bank_fiq};
+    for (unsigned i = 0; i < 6; ++i) {
+        s.banks[i][0] = banks[i]->R13;
+        s.banks[i][1] = banks[i]->R14;
+        s.banks[i][2] = banks[i]->SPSR;
+    }
+    std::memcpy(s.extra, cpu->extra_regs, sizeof s.extra);
+    s.cpar = cpu->CPAR;
+    s.pid = cpu->pid;
+    s.domains = mmuGetDomainCfg(cpu->memorySystem.mmu);
+    cp15MMUSpinState(cpu->cp15.cp15mmu, s.cp15);
+}
+
+bool same(const State &a, const State &b) { return !std::memcmp(&a, &b, sizeof a); }
+
+bool plain(const ArmCpu *cpu) {
+    return !cpu->waitingIrqs && !cpu->waitingFiqs && !cpu->slowPath && !cpu->nativeCallDepth && !cpu->nativePc[0] &&
+           !cpu->modePace && !cpu->debugStub && !cpu->codeHookCount && !cpu->lateOn && !cpu->leanPage &&
+           cpu->memorySystem.mmu->transTablPA != MMU_DISABLED_TTP && !cpu->memorySystem.mmu->staleOn;
+}
+
+bool holds(const Proof &proof) {
+    for (const Word &w : proof.words)
+        if (*w.host != w.value) return false;
+    return true;
+}
+
+Proof *findProof(SpinSkip &spin, const State &state) {
+    Proof *near = nullptr;
+    for (Proof &proof : spin.proofs)
+        if (proof.valid && same(proof.state, state)) {
+            if (holds(proof)) return &proof;
+            near = &proof;
+        }
+    if (near) {
+        for (const Word &w : near->words)
+            if (*w.host != w.value && spin.hints.size() < kMostHints &&
+                std::find(spin.hints.begin(), spin.hints.end(), w.host) == spin.hints.end())
+                spin.hints.push_back(w.host);
+    }
+    return nullptr;
+}
+
+// Notes the word at pa and gives its number. False when it isn't RAM or the pass touches too much.
+bool note(ArmCpu *cpu, uint32_t pa, Use use, uint16_t *number = nullptr) {
+    const bool written = use == Use::store;
+    SpinSkip &spin = *cpu->spin;
+    const uint32_t *host = reinterpret_cast<const uint32_t *>(memRamHost(cpu->mem, pa & ~3u));
+    if (!host) return false;
+    uint32_t at = (uint32_t(uintptr_t(host) >> 2) * 2654435761u) >> 17;
+    static_assert(kSlots == 1u << 15);
+    while (spin.slots[at]) {
+        Note &n = spin.notes[spin.slots[at] - 1];
+        if (n.host == host) {
+            n.code |= use == Use::code;
+            n.table |= use == Use::table;
+            n.stored |= written;
+            if (number) *number = uint16_t(spin.slots[at] - 1);
+            // Code the pass stores may run from the decode cache, so it isn't followed.
+            return !(n.code && n.stored);
+        }
+        at = (at + 1) & (kSlots - 1);
+    }
+    if (spin.notes.size() == kMostWords) return false;
+    if (number) *number = uint16_t(spin.notes.size());
+    spin.notes.push_back({host, pa & ~3u, *host, written, written, use == Use::code, use == Use::table});
+    spin.slots[at] = uint16_t(spin.notes.size());
+    return true;
+}
+
+// The physical address of mva by the tables as they stand, with the table words noted. mapped is false on a fault.
+bool walk(ArmCpu *cpu, uint32_t mva, uint32_t &pa, bool &mapped) {
+    mapped = false;
+    const auto table = [cpu](uint32_t at, uint32_t &word) {
+        const uint8_t *host = memRamHost(cpu->mem, at);
+        if (!host) return false;
+        std::memcpy(&word, host, 4);
+        return note(cpu, at, Use::table);
+    };
+    uint32_t l1, l2, at;
+    if (!table((cpu->memorySystem.mmu->transTablPA & ~0x3fffu) + ((mva >> 18) & 0x3ffc), l1)) return false;
+    switch (l1 & 3) {
+        case 0: return true;
+        case 2:
+            pa = (l1 & 0xfff00000) | (mva & 0x000fffff);
+            mapped = true;
+            return true;
+        case 1: at = (l1 & 0xfffffc00) + ((mva & 0x000ff000) >> 10); break;
+        default: at = (l1 & 0xfffff000) + ((mva & 0x000ffc00) >> 8); break;
+    }
+    if (!table(at, l2)) return false;
+    switch (l2 & 3) {
+        case 0: return true;
+        case 1: pa = (l2 & 0xffff0000) | (mva & 0xffff); break;
+        case 2: pa = (l2 & 0xfffff000) | (mva & 0xfff); break;
+        default:
+            pa = (l1 & 3) == 1 ? (l2 & 0xfffff000) | (mva & 0xfff) : (l2 & 0xfffffc00) | (mva & 0x3ff);
+            break;
+    }
+    mapped = true;
+    return true;
+}
+
+// The word at va for one access. ok: the access won't fault. False when it can't be followed.
+bool translate(ArmCpu *cpu, const Access &a, uint32_t va, uint32_t &pa, bool &ok) {
+    const uint32_t mva = cpuPrvMva(cpu, va);
+    ArmMmu *mmu = cpu->memorySystem.mmu;
+    bool mapped;
+    if (!walk(cpu, mva, pa, mapped)) return false;
+    // The interpreter's own answer, which may come from an older TLB entry.
+    const bool privileged = cpu->privileged && !a.user;
+    const MMUTranslateResult r = a.write ? mmuTranslateCached<true>(mmu, mva, privileged)
+                                         : mmuTranslateCached<false>(mmu, mva, privileged);
+    ok = MMU_TRANSLATE_RESULT_OK(r);
+    return !ok || (mapped && MMU_TRANSLATE_RESULT_PA(r) == pa);
+}
+
+// Notes an instruction's accesses. A store counts as made only when none of them can fault.
+bool noteAccesses(ArmCpu *cpu, const Access *accesses, uint32_t count) {
+    struct Part {
+        uint32_t va, pa;
+        const Access *access;
+        bool whole, ok;
+    } parts[18];
+    uint32_t n = 0;
+    bool allOk = true;
+    for (uint32_t i = 0; i < count; ++i) {
+        const Access &a = accesses[i];
+        const uint32_t last = (a.va + a.size - 1) & ~3u;
+        const bool whole = a.size >= 4 && !(a.va & 3);
+        for (uint32_t va = a.va & ~3u;; va += 4) {
+            if (n == 18) return false;
+            parts[n++] = {va, 0, &a, whole, false};
+            if (va == last) break;
+        }
+    }
+    for (uint32_t i = 0; i < n; ++i) {
+        if (!translate(cpu, *parts[i].access, parts[i].va, parts[i].pa, parts[i].ok)) return false;
+        allOk = allOk && parts[i].ok;
+    }
+    Step &step = cpu->spin->steps.back();
+    step.whole = allOk;
+    step.faults = !allOk;
+    for (uint32_t i = 0; i < n; ++i) {
+        const Part &p = parts[i];
+        step.whole = step.whole && p.whole;
+        if (!p.ok) continue;
+        uint16_t number;
+        // Notes keep a word's first use, so a store that isn't sure to cover it counts as a read too.
+        if (!(p.access->write && p.whole && allOk) && !note(cpu, p.pa, Use::read, &number)) return false;
+        if (p.access->write && !note(cpu, p.pa, Use::store, &number)) return false;
+        cpu->spin->touches.push_back(number);
+        ++step.count;
+    }
+    return true;
+}
+
+bool armCoprocessor(uint32_t w) {
+    // Only MCR and MRC on CP15, for the registers in State and cache and TLB upkeep.
+    if ((w & 0x0f000010) != 0x0e000010 || ((w >> 8) & 15) != 15 || ((w >> 21) & 7)) return false;
+    const unsigned crn = (w >> 16) & 15, crm = w & 15;
+    if (w & (1u << 20)) return crn <= 3 || crn == 5 || crn == 6 || crn == 13;
+    if (crn == 7) return crm == 5 || crm == 6 || crm == 7 || crm == 10 || crm == 14;
+    return crn == 3 || crn == 5 || crn == 6 || crn == 8 || crn == 13;
+}
+
+bool noteArm(ArmCpu *cpu, uint32_t pc, uint32_t w) {
+    const auto reg = [cpu, pc](unsigned i) { return i == 15 ? pc + 8 : cpu->regs[i]; };
+    if (w >> 28 == 15) return (w & 0x0d70f000) == 0x0550f000 || (w & 0x0e000000) == 0x0a000000;  // PLD, BLX
+    if (cpuPrvConditionFails(cpu, w)) return true;
+    const uint32_t base = reg((w >> 16) & 15);
+    const bool up = w & (1u << 23), pre = w & (1u << 24), load = w & (1u << 20);
+    switch ((w >> 25) & 7) {
+        case 0: {
+            if ((w & 0x90) == 0x90) {
+                const unsigned kind = (w >> 5) & 3;
+                if (!kind) {
+                    if (!(w & 0x0f000000)) return true;  // multiplies
+                    if ((w & 0x0fb00ff0) != 0x01000090) return false;
+                    const uint8_t size = (w & (1u << 22)) ? 1 : 4;  // SWP
+                    const Access both[] = {{base, size, false, false}, {base, size, true, false}};
+                    return noteAccesses(cpu, both, 2);
+                }
+                const uint32_t offset = (w & (1u << 22)) ? ((w >> 4) & 0xf0) | (w & 15) : reg(w & 15);
+                const uint32_t va = !pre ? base : up ? base + offset : base - offset;
+                Access a{va, uint8_t(kind == 2 ? 1 : 2), !load, false};
+                if (!load && kind >= 2) a = {va, 8, kind == 3, false};  // LDRD, STRD
+                return noteAccesses(cpu, &a, 1);
+            }
+            if ((w & 0x01900000) == 0x01000000) {
+                const unsigned op = (w >> 4) & 15;
+                // MRS, MSR, BX, CLZ, BLX, the saturating adds and the halfword multiplies.
+                return op == 0 || op == 1 || op == 3 || op == 5 || (op >= 8 && !(op & 1));
+            }
+            return true;
+        }
+        case 1: return (w & 0x01900000) != 0x01000000 || (w & (1u << 21));  // MSR, else undefined
+        case 3:
+            if (w & 0x10) return false;
+            [[fallthrough]];
+        case 2: {
+            uint32_t offset = w & 0xfff;
+            if (w & (1u << 25)) {
+                const uint32_t v = reg(w & 15);
+                const unsigned by = (w >> 7) & 31;
+                switch ((w >> 5) & 3) {
+                    case 0: offset = v << by; break;
+                    case 1: offset = by ? v >> by : 0; break;
+                    case 2: offset = uint32_t(int32_t(v) >> (by ? by : 31)); break;
+                    default:
+                        offset = by ? (v >> by) | (v << (32 - by)) : (v >> 1) | ((cpu->flags & ARM_SR_C) ? 0x80000000u : 0);
+                }
+            }
+            const Access a{!pre ? base : up ? base + offset : base - offset, uint8_t((w & (1u << 22)) ? 1 : 4), !load,
+                           !pre && (w & (1u << 21))};
+            return noteAccesses(cpu, &a, 1);
+        }
+        case 4: {
+            const uint32_t count = __builtin_popcount(w & 0xffff);
+            if (!count) return false;
+            uint32_t va = up ? base + (pre ? 4 : 0) : base - 4 * count + (pre ? 0 : 4);
+            Access list[16];
+            for (uint32_t i = 0; i < count; ++i, va += 4) list[i] = {va & ~3u, 4, !load, false};
+            return noteAccesses(cpu, list, count);
+        }
+        case 5: return true;
+        case 6: return false;
+        default: return (w & (1u << 24)) || armCoprocessor(w);
+    }
+}
+
+bool noteThumb(ArmCpu *cpu, uint32_t pc, uint32_t w) {
+    const uint32_t *r = cpu->regs;
+    const auto one = [cpu](uint32_t va, uint8_t size, bool write) {
+        const Access a{va, size, write, false};
+        return noteAccesses(cpu, &a, 1);
+    };
+    const auto many = [cpu](uint32_t va, uint32_t count, bool write) {
+        if (!count) return false;
+        Access list[9];
+        for (uint32_t i = 0; i < count; ++i, va += 4) list[i] = {va & ~3u, 4, write, false};
+        return noteAccesses(cpu, list, count);
+    };
+    const uint32_t rb = r[(w >> 3) & 7];
+    const bool load = w & 0x0800;
+    switch (w >> 12) {
+        case 4: return load ? one(((pc + 4) & ~3u) + (w & 0xff) * 4, 4, false) : true;
+        case 5: {
+            static constexpr uint8_t sizes[] = {4, 2, 1, 1, 4, 2, 1, 2};
+            const unsigned op = (w >> 9) & 7;
+            return one(rb + r[(w >> 6) & 7], sizes[op], op < 3);
+        }
+        case 6: return one(rb + ((w >> 6) & 31) * 4, 4, !load);
+        case 7: return one(rb + ((w >> 6) & 31), 1, !load);
+        case 8: return one(rb + ((w >> 6) & 31) * 2, 2, !load);
+        case 9: return one(r[13] + (w & 0xff) * 4, 4, !load);
+        case 11: {
+            if (!(w & 0x0f00)) return true;  // ADD SP
+            if ((w & 0x0600) != 0x0400) return false;
+            const uint32_t count = __builtin_popcount(w & 0x1ff);
+            return many(load ? r[13] : r[13] - 4 * count, count, !load);
+        }
+        case 12: return many(r[(w >> 8) & 7], __builtin_popcount(w & 0xff), !load);
+        case 13: return (w & 0x0f00) != 0x0e00;
+        default: return true;
+    }
+}
+
+// The instruction about to run, with all it reads and writes. False when it can't be followed.
+bool noteInstruction(ArmCpu *cpu) {
+    const uint32_t pc = cpu->regs[REG_NO_PC];
+    if (pc & (cpu->T ? 1 : 3)) return false;
+    const uint32_t mva = cpuPrvMva(cpu, pc);
+    uint32_t pa;
+    bool mapped;
+    if (!walk(cpu, mva, pa, mapped)) return false;
+    const MMUTranslateResult r = mmuTranslateCached<false>(cpu->memorySystem.mmu, mva, cpu->privileged);
+    if (!MMU_TRANSLATE_RESULT_OK(r)) return true;  // a prefetch abort
+    if (!mapped || MMU_TRANSLATE_RESULT_PA(r) != pa || !note(cpu, pa, Use::code)) return false;
+    uint32_t word;
+    std::memcpy(&word, memRamHost(cpu->mem, pa & ~3u), 4);
+    SpinSkip &spin = *cpu->spin;
+    Step step{};
+    step.w = word;
+    std::memcpy(step.regs, cpu->regs, sizeof step.regs);
+    step.touches = uint32_t(spin.touches.size());
+    step.thumb = cpu->T;
+    step.fiq = (cpuPrvMaterializeCPSR(cpu) & 0x1f) == 0x11;
+    step.runs = cpu->T || word >> 28 == 15 || !cpuPrvConditionFails(cpu, word);
+    spin.steps.push_back(step);
+    return cpu->T ? noteThumb(cpu, pc, (pc & 2) ? word >> 16 : word & 0xffff) : noteArm(cpu, pc, word);
+}
+
+uint32_t rotate(uint32_t v, unsigned by) { return by ? v >> by | v << (32 - by) : v; }
+
+// A data processing instruction without flags or carry. in: Rn, Rm and Rs.
+uint32_t compute(uint32_t w, const uint32_t in[3]) {
+    uint32_t b;
+    if (w & (1u << 25))
+        b = rotate(w & 0xff, (w >> 7) & 30);
+    else {
+        const bool byRegister = w & 0x10;
+        const unsigned kind = (w >> 5) & 3;
+        unsigned by = byRegister ? in[2] & 0xff : (w >> 7) & 31;
+        if (!byRegister && !by && kind) by = 32;  // RRX never gets here
+        switch (kind) {
+            case 0: b = by < 32 ? in[1] << by : 0; break;
+            case 1: b = by < 32 ? in[1] >> by : 0; break;
+            case 2: b = uint32_t(int32_t(in[1]) >> std::min(by, 31u)); break;
+            default: b = rotate(in[1], by & 31); break;
+        }
+    }
+    const uint32_t a = in[0];
+    switch ((w >> 21) & 15) {
+        case 0: return a & b;
+        case 1: return a ^ b;
+        case 2: return a - b;
+        case 3: return b - a;
+        case 4: return a + b;
+        case 12: return a | b;
+        case 13: return b;
+        case 14: return a & ~b;
+        default: return ~b;
+    }
+}
+
+// Runs a pass's updates on the loose words.
+void update(const std::vector<Update> &updates, uint32_t *words) {
+    uint32_t regs[16];
+    for (const Update &u : updates) {
+        if (u.kind == Update::load) {
+            regs[u.d] = words[u.word];
+            continue;
+        }
+        uint32_t in[3];
+        for (unsigned i = 0; i < 3; ++i) in[i] = (u.loose >> i) & 1 ? regs[u.reg[i]] : u.in[i];
+        if (u.kind == Update::store) words[u.word] = in[0];
+        else regs[u.d] = compute(u.instruction, in);
+    }
+}
+
+// Follows the loose words through the noted pass and makes its updates. False when anything but themselves would
+// notice their values. loose has an entry for every note: the words loose as the pass begins.
+struct Follower {
+    SpinSkip &spin;
+    std::vector<uint8_t> &loose;
+    std::vector<uint8_t> now;      // loose at this point
+    std::vector<int32_t> number;   // in words
+    std::vector<uint16_t> words;   // notes that are ever loose
+    std::vector<Update> updates;
+    uint32_t held = 0;             // registers with a loose value
+
+    Follower(SpinSkip &spin, std::vector<uint8_t> &loose) : spin(spin), loose(loose), now(loose), number(loose.size(), -1) {
+        for (uint32_t i = 0; i < loose.size(); ++i)
+            if (loose[i]) take(uint16_t(i));
+    }
+
+    uint16_t take(uint16_t note) {
+        if (number[note] < 0) {
+            number[note] = int32_t(words.size());
+            words.push_back(note);
+        }
+        return uint16_t(number[note]);
+    }
+    bool has(unsigned reg) const { return (held >> reg) & 1; }
+    void drop(unsigned reg) { held &= ~(1u << reg); }
+
+    bool loadTo(unsigned reg, uint16_t note) {
+        if (!now[note]) {
+            drop(reg);
+            return true;
+        }
+        if (reg >= 13) return false;
+        held |= 1u << reg;
+        updates.push_back({Update::load, uint8_t(reg), 0, {}, take(note), 0, {}});
+        return true;
+    }
+    void storeFrom(const Step &s, unsigned reg, uint16_t note) {
+        const bool from = has(reg);
+        if (!from && !now[note]) return;
+        now[note] = from;
+        updates.push_back({Update::store, 0, from, {uint8_t(reg)}, take(note), 0, {reg == 15 ? 0 : s.regs[reg]}});
+    }
+
+    bool step(const Step &s) {
+        const uint16_t *touch = spin.touches.data() + s.touches;
+        bool touched = false;
+        for (unsigned i = 0; i < s.count; ++i) touched = touched || now[touch[i]];
+        if (s.thumb || s.fiq || s.faults) return !held && !touched;
+        const uint32_t w = s.w;
+        if (!s.runs || w >> 28 == 15) return true;
+        const unsigned rn = (w >> 16) & 15, rd = (w >> 12) & 15, rs = (w >> 8) & 15, rm = w & 15;
+        const bool load = w & (1u << 20);
+        switch ((w >> 25) & 7) {
+            case 0:
+                if ((w & 0x90) == 0x90) {
+                    // Multiplies, swaps, halfwords and doublewords: none of them on loose values, except to end one.
+                    if (touched || has(rn) || has(rm)) return false;
+                    const unsigned kind = (w >> 5) & 3;
+                    if (kind && (load || kind == 1)) {
+                        if (load) drop(rd);
+                        return !has(rd);
+                    }
+                    return !has(rd) && !has(rs) && !has((rd + 1) & 15);
+                }
+                if ((w & 0x01900000) == 0x01000000) return !has(rn) && !has(rd) && !has(rs) && !has(rm);
+                return process(s);
+            case 1: return (w & 0x01900000) == 0x01000000 || process(s);
+            case 2:
+            case 3:
+                if (has(rn) || ((w & (1u << 25)) && has(rm))) return false;
+                if (s.count != 1 || !s.whole) {
+                    if (touched) return false;
+                    if (load) drop(rd);
+                    return !has(rd);
+                }
+                if (load) return loadTo(rd, touch[0]);
+                if (rd == 15 && now[touch[0]]) return false;
+                storeFrom(s, rd, touch[0]);
+                return true;
+            case 4: {
+                if (has(rn) || s.count != __builtin_popcount(w & 0xffff)) return false;
+                for (unsigned reg = 0; reg < 16; ++reg) {
+                    if (!(w & (1u << reg))) continue;
+                    if (load) {
+                        if (!loadTo(reg, *touch)) return false;
+                    } else {
+                        // A stored pc, another mode's register or a base written back isn't what the step's registers say.
+                        if (now[*touch] && !has(reg) &&
+                            (reg == 15 || (reg >= 8 && (w & (1u << 22))) || (reg == rn && (w & (1u << 21)))))
+                            return false;
+                        storeFrom(s, reg, *touch);
+                    }
+                    ++touch;
+                }
+                return true;
+            }
+            case 5: return true;
+            default: return (w & (1u << 24)) || !has(rd);
+        }
+    }
+
+    bool process(const Step &s) {
+        const uint32_t w = s.w;
+        const unsigned op = (w >> 21) & 15, rd = (w >> 12) & 15;
+        const bool immediate = w & (1u << 25), byRegister = !immediate && (w & 0x10);
+        const unsigned reg[3] = {(w >> 16) & 15, w & 15, (w >> 8) & 15};
+        const bool uses[3] = {op != 13 && op != 15, !immediate, byRegister};
+        Update u{Update::compute, uint8_t(rd), 0, {}, 0, w, {}};
+        for (unsigned i = 0; i < 3; ++i) {
+            u.reg[i] = uint8_t(reg[i]);
+            if (!uses[i]) continue;
+            if (has(reg[i])) u.loose |= uint8_t(1u << i);
+            u.in[i] = reg[i] == 15 ? s.regs[15] + 8 : s.regs[reg[i]];
+        }
+        if (!u.loose) {
+            if (op < 8 || op > 11) drop(rd);
+            return true;
+        }
+        // Not into flags, with the carry or into the stack pointer, a return address or the pc.
+        if ((w & (1u << 20)) || (op >= 5 && op <= 11) || rd >= 13) return false;
+        if (byRegister && (reg[0] == 15 || reg[1] == 15)) return false;
+        if (!immediate && !byRegister && !(w & 0xf80) && ((w >> 5) & 3) == 3) return false;
+        held |= 1u << rd;
+        updates.push_back(u);
+        return true;
+    }
+
+    bool run() {
+        for (const Step &s : spin.steps)
+            if (!step(s) || updates.size() > kMostUpdates || words.size() > kMostLoose) return false;
+        if (held) return false;
+        for (uint16_t n : words)
+            if (spin.notes[n].code || spin.notes[n].table) return false;
+        return true;
+    }
+};
+
+// Makes the loose words and their updates for the pass just noted, with the words in changed or in the hints loose.
+bool follow(SpinSkip &spin, bool withHints, Proof &proof, std::vector<uint8_t> &everLoose) {
+    std::vector<uint8_t> loose(spin.notes.size());
+    for (uint32_t i = 0; i < loose.size(); ++i) {
+        const Note &n = spin.notes[i];
+        loose[i] = !n.fresh && (*n.host != n.value || (withHints && std::find(spin.hints.begin(), spin.hints.end(), n.host) !=
+                                                                        spin.hints.end()));
+    }
+    for (unsigned round = 0; round < 8; ++round) {
+        Follower f(spin, loose);
+        if (!f.run()) return false;
+        // A word read with its old value and left with a loose one is loose from the start.
+        bool more = false;
+        for (uint16_t n : f.words)
+            if (f.now[n] && !loose[n] && !spin.notes[n].fresh) loose[n] = more = true;
+        if (more) continue;
+        // The updates have to give what the pass did.
+        std::vector<uint32_t> values(f.words.size());
+        for (size_t i = 0; i < values.size(); ++i) values[i] = spin.notes[f.words[i]].value;
+        update(f.updates, values.data());
+        for (size_t i = 0; i < values.size(); ++i)
+            if (values[i] != *spin.notes[f.words[i]].host) return false;
+        everLoose.assign(loose.size(), 0);
+        proof.loose.clear();
+        for (uint16_t n : f.words) {
+            everLoose[n] = 1;
+            proof.loose.push_back({const_cast<uint32_t *>(spin.notes[n].host), spin.notes[n].pa});
+        }
+        proof.updates = std::move(f.updates);
+        return true;
+    }
+    return false;
+}
+
+// The pass came round to the same CPU. Makes its proof, or returns false when a word that matters changed.
+bool prove(SpinSkip &spin, Proof &proof, uint64_t clock) {
+    std::vector<uint8_t> loose(spin.notes.size());
+    proof.valid = false;
+    proof.loose.clear();
+    proof.updates.clear();
+    bool changed = false, hinted = false;
+    for (const Note &n : spin.notes) {
+        changed = changed || (!n.fresh && *n.host != n.value);
+        hinted = hinted || std::find(spin.hints.begin(), spin.hints.end(), n.host) != spin.hints.end();
+    }
+    if (!hinted || !follow(spin, true, proof, loose)) {
+        spin.hints.clear();
+        if (changed && !follow(spin, false, proof, loose)) return false;
+    }
+    proof.words.clear();
+    for (size_t i = 0; i < spin.notes.size(); ++i)
+        if (!loose[i]) proof.words.push_back({spin.notes[i].host, *spin.notes[i].host});
+    std::sort(proof.words.begin(), proof.words.end(), [](const Word &a, const Word &b) { return a.host < b.host; });
+    proof.state = spin.start;
+    proof.period = clock - spin.began;
+    proof.valid = true;
+    return true;
+}
+
+// Clocks go by in a skip: its passes' updates are made. Parts of a pass carry over to the next call.
+void pass(ArmCpu *cpu, const Proof &proof, uint32_t clocks) {
+    SpinSkip &spin = *cpu->spin;
+    spin.stats.clocks += clocks;
+    spin.phase += clocks;
+    const uint64_t passes = spin.phase / proof.period;
+    spin.phase %= proof.period;
+    spin.stats.passes += passes;
+    if (!passes || proof.loose.empty()) return;
+    uint32_t values[kMostLoose + 1];
+    for (size_t i = 0; i < proof.loose.size(); ++i) values[i] = *proof.loose[i].host;
+    for (uint64_t i = 0; i < passes; ++i) update(proof.updates, values);
+    for (size_t i = 0; i < proof.loose.size(); ++i)
+        if (values[i] != *proof.loose[i].host) memAccess<4, true>(cpu->mem, proof.loose[i].pa, &values[i]);
+}
+
+// The head for a call at pc: its own, or the one longest unused. A head keeps its waits while others come and go.
+Head &headFor(SpinSkip &spin, uint32_t pc) {
+    Head *oldest = spin.heads;
+    for (Head &head : spin.heads) {
+        if (head.pc == pc) {
+            head.used = ++spin.tick;
+            return head;
+        }
+        if (head.used < oldest->used) oldest = &head;
+    }
+    *oldest = {};
+    oldest->pc = pc;
+    oldest->used = ++spin.tick;
+    return *oldest;
+}
+
+// Whether refused passes have been paid off enough to note another.
+bool affordable(SpinSkip &spin, uint64_t clock) {
+    const uint64_t paid = (clock - spin.refusedAt) / kRefusedShare;
+    spin.refused -= std::min(spin.refused, paid);
+    spin.refusedAt += paid * kRefusedShare;
+    return spin.refused < kMostRefused;
+}
+
+void giveUp(ArmCpu *cpu) {
+    SpinSkip &spin = *cpu->spin;
+    spin.refused += spin.nextClock - spin.began;
+    spin.stats.refusedClocks += spin.nextClock - spin.began;
+    spin.recording = false;
+    ++spin.stats.refused;
+    // Each failure in a row doubles the calls let by before the next try, to 1024.
+    spin.head->failures = std::min(spin.head->failures + 1, 10u);
+    spin.head->wait = 1u << spin.head->failures;
+}
+
+// The rest of the CPU call, left clocks, is skipped too.
+SpinNext hold(ArmCpu *cpu, Proof &proof, uint64_t clock, uint32_t left) {
+    SpinSkip &spin = *cpu->spin;
+    proof.used = ++spin.tick;
+    spin.held = &proof;
+    spin.heldClock = clock + left;
+    pass(cpu, proof, left);
+    spin.recheck = false;
+    ++spin.stats.skips;
+    return SpinNext::hold;
+}
+
+}  // namespace
+
+SpinSkip *spinCreate() {
+    SpinSkip *spin = new SpinSkip;
+    spin->notes.reserve(kMostWords);
+    spin->slots.resize(kSlots);
+    return spin;
+}
+
+void spinDestroy(SpinSkip *spin) {
+    delete spin;
+}
+
+void spinForget(SpinSkip *spin) {
+    if (!spin) return;
+    for (Head &head : spin->heads) head = {};
+    for (Proof &proof : spin->proofs) proof.valid = false;
+    spin->held = nullptr;
+    spin->recording = false;
+    spin->hints.clear();
+    spin->phase = spin->refused = spin->refusedAt = 0;
+}
+
+bool spinRecording(const SpinSkip *spin) { return spin->recording; }
+
+SpinNext spinAtTrap(ArmCpu *cpu, uint64_t clock, uint32_t left) {
+    SpinSkip &spin = *cpu->spin;
+    if (!plain(cpu)) return SpinNext::run;
+    const uint32_t pc = cpu->regs[REG_NO_PC];
+    State now;
+    capture(cpu, now);
+    if (Proof *proof = findProof(spin, now)) return hold(cpu, *proof, clock, left);
+    Head &head = headFor(spin, pc);
+    const bool again = head.clock && clock - head.clock <= kMostClocks && same(head.state, now);
+    head.clock = clock;
+    if (!again) {
+        head.state = now;
+        return SpinNext::run;
+    }
+    if (head.wait) {
+        --head.wait;
+        return SpinNext::run;
+    }
+    if (!affordable(spin, clock)) return SpinNext::run;
+    spin.recording = true;
+    spin.head = &head;
+    spin.start = now;
+    spin.began = spin.nextClock = clock;
+    spin.nextPc = pc;
+    spin.recheck = false;
+    spin.notes.clear();
+    spin.steps.clear();
+    spin.touches.clear();
+    std::memset(spin.slots.data(), 0, kSlots * sizeof spin.slots[0]);
+    // So every translation in the pass comes from tables it notes.
+    mmuTlbInvalidate(cpu->memorySystem.mmu);
+    ++spin.stats.records;
+    return SpinNext::record;
+}
+
+SpinNext spinBeforeInstruction(ArmCpu *cpu, uint64_t clock, uint32_t left) {
+    SpinSkip &spin = *cpu->spin;
+    // An interrupt, instructions run some other way or a write from outside the CPU spoil the notes.
+    if (!plain(cpu) || clock != spin.nextClock || cpu->regs[REG_NO_PC] != spin.nextPc || spin.recheck ||
+        clock - spin.began > kMostClocks) {
+        giveUp(cpu);
+        return SpinNext::run;
+    }
+    if (cpu->regs[REG_NO_PC] == spin.start.regs[REG_NO_PC] && clock != spin.began) {
+        State now;
+        capture(cpu, now);
+        if (same(now, spin.start)) {
+            Proof *proof = spin.proofs;
+            for (Proof &p : spin.proofs) {
+                if (!p.valid) {
+                    proof = &p;
+                    break;
+                }
+                if (p.used < proof->used) proof = &p;
+            }
+            if (!prove(spin, *proof, clock)) {
+                giveUp(cpu);
+                return SpinNext::run;
+            }
+            spin.recording = false;
+            spin.head->failures = 0;
+            spin.head->clock = clock;
+            ++spin.stats.proofs;
+            return hold(cpu, *proof, clock, left);
+        }
+    }
+    if (!noteInstruction(cpu)) {
+        giveUp(cpu);
+        return SpinNext::run;
+    }
+    return SpinNext::record;
+}
+
+void spinAfterInstruction(ArmCpu *cpu, uint64_t clock) {
+    cpu->spin->nextClock = clock;
+    cpu->spin->nextPc = cpu->regs[REG_NO_PC];
+}
+
+void cpuSetSpinSkip(ArmCpu *cpu, bool on) {
+    spinDestroy(cpu->spin);
+    cpu->spin = on && cpuJitOn(cpu) && cpu->xscale ? spinCreate() : nullptr;
+}
+
+bool cpuSpinSkipping(ArmCpu *cpu) {
+    if (!cpu->spin || !cpu->spin->held) return false;
+    SpinSkip &spin = *cpu->spin;
+    State now;
+    capture(cpu, now);
+    if (plain(cpu) && cpu->costClock == spin.heldClock && same(now, spin.held->state) &&
+        (!spin.recheck || holds(*spin.held))) {
+        spin.recheck = false;
+        return true;
+    }
+    spin.held = nullptr;
+    return false;
+}
+
+void cpuSpinPass(ArmCpu *cpu, uint32_t cycles) {
+    cpu->costClock += cycles;
+    cpu->spin->heldClock += cycles;
+    pass(cpu, *cpu->spin->held, cycles);
+}
+
+void cpuSpinRecheck(ArmCpu *cpu) {
+    if (cpu->spin) cpu->spin->recheck = true;
+}
+
+SpinSkipStats cpuSpinSkipStats(const ArmCpu *cpu) { return cpu->spin ? cpu->spin->stats : SpinSkipStats{}; }
+
+#else
+SpinSkip *spinCreate() { return nullptr; }
+void spinDestroy(SpinSkip *) {}
+void spinForget(SpinSkip *) {}
+void cpuSetSpinSkip(ArmCpu *, bool) {}
+bool cpuSpinSkipping(ArmCpu *) { return false; }
+void cpuSpinPass(ArmCpu *, uint32_t) {}
+void cpuSpinRecheck(ArmCpu *) {}
+SpinSkipStats cpuSpinSkipStats(const ArmCpu *) { return {}; }
+#endif
