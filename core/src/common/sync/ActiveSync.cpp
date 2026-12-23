@@ -274,7 +274,7 @@ std::string ActiveSyncSession::SyncPocketOutlook(FrondRapi* client, SyncProfile&
                 failure = "Pocket Outlook stopped before every folder synced.";
                 break;
             }
-            if (Clock::now() - start > std::chrono::minutes(20)) {
+            if (Clock::now() - start > std::chrono::hours(2)) {
                 failure = "Pocket Outlook sync took too long.";
                 break;
             }
