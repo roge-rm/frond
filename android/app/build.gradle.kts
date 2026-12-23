@@ -355,7 +355,7 @@ val buildHostStorage = tasks.register<Exec>("buildHostStorage") {
     val zaurusNand = File(uarm, "spitz_nand_image.cpp")
     val zaurusSources = listOf("TarStream", "Ext3Writer", "Fat32Writer", "ZaurusCf", "ZaurusLcFonts")
         .joinToString(" ") { "\"$common/storage/$it.cpp\"" }
-    val messagingSources = listOf("treo650_import", "tungsten_import", "ZipfileWalker", "plp/PlpLink", "radio/MessagingStore",
+    val messagingSources = listOf("palm_updater", "treo650_import", "tungsten_t5_import", "tungsten_import", "ZipfileWalker", "plp/PlpLink", "radio/MessagingStore",
         "radio/MessagingRouter", "radio/MmsService", "radio/SmsPdu").map { File(common, "$it.cpp") }
     val clieSources = listOf("clie_hhe_import", "sync/PalmDb").map { File(common, "$it.cpp") }
     val jornadaImages = listOf("jornada720_image", "jornada820_image")
@@ -381,6 +381,7 @@ val buildHostStorage = tasks.register<Exec>("buildHostStorage") {
     inputs.dir(File(common, "radio"))
     inputs.file(File(common, "treo650_firmware.h"))
     inputs.file(File(common, "treo650_import.h"))
+    inputs.files(File(common, "palm_updater.h"), File(common, "tungsten_t5_import.h"))
     inputs.file(File(common, "zip/zip.c"))
     inputs.file(File(common, "sync/SqliteBuild.c"))
     inputs.dir(File(common, "sync/vendor"))

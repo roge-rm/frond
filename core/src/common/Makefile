@@ -26,7 +26,9 @@ SOURCE_CXX = 						\
 	encoding.cpp					\
 	md5.cpp							\
 	rom_info5.cpp					\
+	palm_updater.cpp \
 	treo650_import.cpp \
+	tungsten_t5_import.cpp \
 	clie_hhe_import.cpp \
 	newton/MnpLink.cpp \
 	newton/DockProtocol.cpp \

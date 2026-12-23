@@ -142,6 +142,8 @@ enum DeviceType5 {
     deviceTypeEmate300 = 142,
     deviceTypeNewtonMp2000 = 143,
     deviceTypeNewtonMp2100 = 144,
+    // 150 to 170 are kept for the group D boards.
+    deviceTypePalmTungstenT5 = 161,
     deviceTypeInvalid = -1
 };
 
@@ -241,6 +243,11 @@ constexpr bool deviceTypeSiboHasBacklight5(int deviceType) {
 
 constexpr bool deviceTypeIsWorkabout5(int type) {
     return type == deviceTypePsionWorkabout || type == deviceTypePsionWorkaboutMx;
+}
+
+// The Palm TX and the Tungsten T5 share the PXA270 board's pins, codec, keypad and Bluetooth module.
+constexpr bool deviceTypeIsPalmTxBoard5(int type) {
+    return type == deviceTypeTX || type == deviceTypePalmTungstenT5;
 }
 
 constexpr bool deviceTypeIsAsic9Mx5(int type) {
