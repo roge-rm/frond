@@ -131,7 +131,15 @@ def stage(arch, binaries, appdir, strip):
         notice = Path('/usr/share/doc') / package / 'copyright'
         if notice.is_file():
             copy(notice, f'usr/share/doc/bundled/{package}/copyright')
+    # The AppImage runtime's, from the licence list.
+    for line in (ROOT / 'licences/index.tsv').read_text(encoding='utf-8').splitlines():
+        fields = line.split('\t')
+        if 'i' in fields[3]:
+            notice = appdir / 'usr/share/doc/bundled' / fields[4] / 'copyright'
+            notice.parent.mkdir(parents=True)
+            notice.write_text('\n\n'.join((ROOT / 'licences' / name).read_text(encoding='utf-8').strip() for name in fields[0].split(',')) + '\n', encoding='utf-8')
     library_list.write(appdir / 'usr/share/doc/bundled' / library_list.NAME, libraries + library_list.upstream('appimage'))
+    subprocess.run([sys.executable, '-I', str(ROOT / 'packaging/check-licences.py'), 'appimage', str(appdir), str(ROOT / 'licences')], check=True)
 
     highest = max(v for p in appdir.rglob('*') if p.is_file() and is_elf(p) for v in glibc_versions(p))
     print(f'{len(bundled)} libraries, {len(plugins)} Qt plugins, highest glibc symbol version {".".join(map(str, highest))}')

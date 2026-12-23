@@ -18,7 +18,7 @@ glib-COPYING	GLib	LGPL-2.1-or-later	amw	glib,gio,gmodule,gobject,gthread
 pcre2-LICENCE	PCRE2	BSD-3-Clause	a
 libiconv-COPYING.LIB	libiconv	LGPL-2.1-or-later	amw	iconv
 libintl-COPYING	proxy-libintl	LGPL-2.0-or-later	a
-bluez-COPYING,bluez-COPYING.LIB,bluez-ecc-BSD-2-Clause	BlueZ (virtual Bluetooth controller)	GPL-2.0-or-later, LGPL-2.1-or-later, BSD-2-Clause	da
+bluez-COPYING,bluez-COPYING.LIB,bluez-ecc-BSD-2-Clause	BlueZ (virtual Bluetooth controller)	GPL-2.0-or-later, LGPL-2.1-or-later, BSD-2-Clause	da	bluez
 Apache-2.0	AndroidX, Jetpack Compose, Compose Multiplatform, Material icons, Kotlin and kotlinx.coroutines	Apache-2.0	a
 ecliptic-LICENSE	Ecliptic (TwGlue slot names)	MIT	da
 stb-LICENSE	stb_image (web page images)	MIT or public domain	da
@@ -34,7 +34,7 @@ vo-aacenc-COPYING,vo-aacenc-NOTICE,vo-aacenc-NOTICE-Android	VisualOn AAC encoder
 minimp3-LICENSE	minimp3 (CLIÉ and Acer MP3 playback)	CC0-1.0	da
 ffmpeg-COPYING.LGPLv3	FFmpeg (Maemo media decoding)	LGPL-3.0-or-later	da
 faad2-COPYING	FAAD2 (Maemo AAC decoding)	GPL-2.0-or-later	da
-libilbc-COPYING,libilbc-PATENTS,Apache-2.0	libilbc, with Abseil (Maemo iLBC recording)	BSD-3-Clause, Apache-2.0	da
+libilbc-COPYING,libilbc-PATENTS,Apache-2.0	libilbc, with Abseil (Maemo iLBC recording)	BSD-3-Clause, Apache-2.0	da	libilbc
 shine-COPYING	Shine (Acer s11 MP3 recording)	GNU Library General Public License v2	da
 sdl2_image-nanosvg-qoi-LICENSE	NanoSVG and QOI (in SDL2_image)	zlib, MIT	mw
 sdl2-compat-LICENSE	SDL2 (sdl2-compat)	zlib	mw	sdl2
@@ -89,3 +89,6 @@ ngtcp2-COPYING	ngtcp2	MIT	w	ngtcp2,ngtcp2_crypto_ossl
 libpsl-COPYING,MPL-2.0	libpsl, with the Public Suffix List	MIT, MPL-2.0	w	psl
 LGPL-3.0,GPL-3.0,libidn2-COPYING.unicode	Libidn2	LGPL-3.0-or-later (or GPL-2.0-or-later), Unicode	w	idn2
 LGPL-3.0,GPL-3.0	GNU libunistring	LGPL-3.0-or-later (or GPL-2.0-or-later)	w	unistring
+libfuse-LICENSE,libfuse-LGPL2.txt	libfuse (in the AppImage runtime)	LGPL-2.1-only	i	libfuse
+squashfuse-LICENSE	squashfuse (in the AppImage runtime)	BSD-2-Clause	i	squashfuse
+type2-runtime-LICENSE,musl-COPYRIGHT,mimalloc-LICENSE,zstd-LICENSE,zlib-LICENSE	AppImage runtime, with musl, mimalloc, Zstandard and zlib	MIT, BSD-3-Clause, zlib	i	type2-runtime
