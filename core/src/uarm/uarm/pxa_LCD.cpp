@@ -893,6 +893,8 @@ static void pxaLcdPrvTick(struct PxaLcd *lcd) {
 }
 
 void pxaLcdTick(PxaLcd* lcd) { pxaLcdPrvTick(lcd); }
+// Only every 64th frame DMA is drawn.
+uint32_t pxaLcdFrames(const PxaLcd* lcd) { return lcd->frameNum / 64; }
 
 struct PxaLcdLineTiming {
     uint32_t width, sync, total;

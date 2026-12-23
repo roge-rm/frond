@@ -109,6 +109,9 @@ SocIpaq210* SocIpaq210::Create(uint8_t* flash, size_t size, std::string& error) 
     // FROND_SPIN_SKIP=0 runs programs' idle loops in full.
     const char* spin = std::getenv("FROND_SPIN_SKIP");
     if (self.batching && (!spin || std::strcmp(spin, "0") != 0)) cpuSetSpinSkip(self.cpu, true);
+    // FROND_BLIT_HLE=0 leaves the display driver's software blits to the guest's code.
+    const char* blit = std::getenv("FROND_BLIT_HLE");
+    if (self.batching && (!blit || std::strcmp(blit, "0") != 0)) cpuSetBlitHle(self.cpu, true);
     self.nand = self.board->FlashController().Flash();
     self.touch.Attach(*self.board);
     self.gauge.Attach(*self.board);
@@ -160,6 +163,7 @@ void SocIpaq210::Schedule(void* context, uint32_t task) {
     if (task == RESCHEDULE_TASK_DMA) self.dmaPending = true;
     else if (task == RESCHEDULE_TASK_SSP) self.sspPending = true;
     else if (task == RESCHEDULE_TASK_NAND) self.nandStarted = true;
+    else if (task == RESCHEDULE_TASK_GRAPHICS) self.graphicsStarted = true;
     else return;
     cpuSetSlowPath(self.cpu, SLOW_PATH_REASON_RESCHEDULE);
 }
@@ -207,7 +211,7 @@ uint64_t SocIpaq210::Run(uint64_t maxCycles, uint64_t cyclesPerSecond) {
                                                             : uint64_t(remainingUnits / unitsPerCycle);
         const bool asleep = PowerSleeping();
         batchPhase = phasePerCycle;
-        const uint32_t stepsDue = batching && !asleep ? board->PeripheralStepsToDue() : 0;
+        const uint32_t stepsDue = asleep ? 0 : board->PeripheralStepsToDue();
         if (!stepsDue) stepPhase = 0;
         const uint32_t due = stepsDue * clocksPerStep - stepPhase;
         const bool spinning = !asleep && cpuSpinSkipping(cpu);
@@ -278,7 +282,8 @@ void SocIpaq210::Advance(uint64_t elapsed, uint64_t phasePerCycle, uint32_t step
     }
     if (!asleep) board->TickNand(nandStarted ? 1 : steps);
     if (!asleep && dmaPending) dmaPending = board->TickDma(steps);
-    nandStarted = false;
+    if (!asleep) board->TickGraphics(graphicsStarted ? 1 : steps);
+    nandStarted = graphicsStarted = false;
     if (!asleep && sspPending) {
         sspPending = false;
         for (unsigned i = 0; i < 4; ++i) {
@@ -325,7 +330,7 @@ void SocIpaq210::Advance(uint64_t elapsed, uint64_t phasePerCycle, uint32_t step
     if (frame) {
         pxaLcdSetFramebufferDirty(board->Lcd());
         pxaLcdSetBrightness(board->Lcd(), BacklightLevel());
-        pxaLcdTick(board->Lcd());
+        board->TickLcd();
         board->Registers().TickMiniLcd();
     }
 }
@@ -839,6 +844,7 @@ void SocIpaq210::Load(SavestateLoader<ChunkType>& loader) {
     if (!chunk) return;
     LoadChunkHelper helper(*chunk);
     if (version < 6) quickLogic.usb.Reset();
+    stepPhase = 0;  // not saved: every load goes on the same way
     SaveLoadBoard(helper, version < 6);
     if (version >= 2) {
         touch.SaveLoadAudio(helper);

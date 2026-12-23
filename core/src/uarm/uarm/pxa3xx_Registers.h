@@ -33,6 +33,9 @@ public:
     void AttachResume(Resume callback, void* context) { resume = callback; resumeContext = context; }
     using GpioLevels = uint32_t (*)(void* context, unsigned bank, uint32_t levels, uint32_t outputs);
     void AttachGpioLevels(GpioLevels levels, void* context) { gpioLevels = levels; gpioContext = context; }
+    // Called after a write to the clock enables or PWRMODE.
+    using PowerChange = void (*)(void* context);
+    void AttachPowerChange(PowerChange change, void* context) { powerChange = change; powerContext = context; }
     void SetSystemWake(uint32_t sources);
     void SetApplicationWake(uint32_t sources);
     void TickMiniLcd();
@@ -65,6 +68,7 @@ private:
     void OneWireIrq();
     bool PerfCounter(uint8_t crn, uint8_t crm, bool read, uint32_t& value);
     void SyncCycleCounter();
+    void SyncCost();
 
     ArmMem* memory;
     ArmCpu* cpu;
@@ -103,6 +107,8 @@ private:
     void* oneWireContext = nullptr;
     Resume resume = nullptr;
     void* resumeContext = nullptr;
+    PowerChange powerChange = nullptr;
+    void* powerContext = nullptr;
 };
 
 #endif

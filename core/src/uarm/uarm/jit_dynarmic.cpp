@@ -5705,6 +5705,8 @@ struct Env final : public A32::UserCallbacks {
         } else {
             CheckGen();
         }
+        // Back in a software blit's row after an interrupt: its host version takes it up from the run's end.
+        if (cpuJitAtBlit(cpu, jit->Regs()[15])) jit->HaltExecution(kPrivilege);
         ClearSetChange();
         AfterIo();
     }
@@ -6605,6 +6607,7 @@ static Level *jitPrvMakeLevel(FrondJit *j, bool privileged) {
     // Without the hint every access comes to the callbacks; the hint's charge and block position fields
     // still serve the deadline checks.
     conf.frond_cost_hint = cpuJitCostHint(j->cpu);
+    conf.frond_cost_set_bits = cpuJitCostSetBits(j->cpu);
     conf.frond_cost_hint_entries = e.hinted && !e.saLate;
     // OMAP uses instruction clocks and needs the same exact deadlines for its MMIO.
     static constexpr bool preciseTiming = true;

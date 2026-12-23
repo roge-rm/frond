@@ -285,7 +285,7 @@ static_assert(offsetof(CostJitHint, store) == 1024 * 4 && offsetof(CostJitHint, 
 // The data cache model fields the store thunk reads and writes (A32::UserConfig::frond_cost_hint).
 static_assert(offsetof(cost::DataCacheState, line) == 0 && offsetof(cost::DataCacheState, bufferNext) == 4132 &&
               offsetof(cost::DataCacheState, busFreeAt) == 4136 && offsetof(cost::DataCacheState, bufferBlock) == 4144 &&
-              offsetof(cost::DataCacheState, bufferStart) == 4176 && cost::kWriteBufferSlots == 8 &&
+              offsetof(cost::DataCacheState, bufferStart) == 4176 && cost::DataCacheState::kLines == 1024 && cost::kWriteBufferSlots == 8 &&
               offsetof(cost::CacheWayIndex, candidates) == 0 && cost::CacheWayIndex::kBuckets == 1024);
 static_assert(uint8_t(cost::Policy::buffered) == 1 && uint8_t(cost::Policy::writeThrough) == 2 &&
               uint8_t(cost::Policy::writeBack) == 3);
@@ -337,7 +337,7 @@ struct ArmCpu {
 #ifdef FROND_CACHE_WAY_INDEX
     cost::CacheWayIndex dcacheIndex;
 #endif
-    uint8_t dcacheHint[32];  // the way each set hit last, looked at first; not saved
+    uint8_t dcacheHint[256];  // the way each set hit last, looked at first; not saved
     // Fast's data cache hint, checked by generated loads and stores before the page table
     // (A32::UserConfig::frond_cost_hint), always a subset of dcache: load[VA[14:5]] is va & ~31 when that
     // line is in the model and its page is cached, store[VA[14:4]] is va & ~15 when the line is in the
@@ -566,6 +566,9 @@ struct ArmCpu {
 #ifdef FROND_DYNARMIC
     struct FrondJit *jit;
     struct SpinSkip *spin;  // the idle loop skip (spin_skip.h), or null
+    // The software blit's host version (blit_hle.h), or null, and its loop's address at a pixel's start, 0 until seen.
+    struct BlitHle *blit;
+    uint32_t blitHead;
     // cpuJitMemoryOnly: code fetches outside RAM and ROM fail, and are noted.
     bool jitMemoryOnly, jitRefused;
     bool jitFetchNoFill;  // cpuJitFetchNoFill

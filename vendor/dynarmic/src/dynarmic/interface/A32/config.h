@@ -331,13 +331,16 @@ struct UserConfig {
     /// drain clocks in bits 2-11); 40992, a pointer to the data cache state (lines from 0, the next write
     /// buffer slot (u32) at 4132, the bus free clock (u64) at 4136, 8 slot blocks (u32) at 4144, their drain
     /// starts (u64) at 4176); 41000, a pointer to its way index (1024 u64 candidate masks) or null. The thunk
-    /// runs an XScale write buffer store there (32 x 32 lines, 8 slots) when the page matches and is writable,
+    /// runs an XScale write buffer store there (1024 lines, 8 slots) when the page matches and is writable,
     /// the store's clock is as above with the cycles left at most budget, its line isn't cached and it
     /// doesn't stall, and updates the join entries as the callback would. Each store it takes adds one to the u64 at
     /// 41008.
     /// Needs enable_cycle_counting. x64 and arm64.
     const std::uint32_t* frond_cost_hint = nullptr;
     const bool* frond_cost_hint_on = nullptr;
+    /// Frond: the data cache state's set index bits, for the thunks: 5 for 32 sets of 32 ways, 8 for 256 of 4. The
+    /// way index's bucket is the set below the rest of its 10 bits, folded from the tag.
+    unsigned frond_cost_set_bits = 5;
     /// Frond: false leaves out the hint's line entries: every access goes to its callback, and
     /// frond_cost_hint is still used for the pending charge and the block position.
     bool frond_cost_hint_entries = true;

@@ -316,6 +316,14 @@ struct SpinSkipStats {
     uint64_t refusedClocks = 0;  // run in the interpreter for passes that were refused
 };
 SpinSkipStats cpuSpinSkipStats(const ArmCpu *cpu);
+// Fast runs the pixel loop of Windows CE's software blit as host code (blit_hle.h), for this CPU.
+void cpuSetBlitHle(ArmCpu *cpu, bool on);
+// Rows begun, pixels drawn and their clocks, calls that drew any, pixels of those that were plain copies, calls it
+// declined and pixels it left to the guest's code.
+struct BlitHleStats {
+    uint64_t rows = 0, pixels = 0, clocks = 0, calls = 0, copied = 0, declined = 0, refused = 0;
+};
+BlitHleStats cpuBlitHleStats(const ArmCpu *cpu);
 // The Fast engine's hot count for this board (jitSetHot), when it has one.
 void cpuSetJitHot(ArmCpu *cpu, uint32_t hot);
 // The Fast engine keeps user code by TTB across process switches (jitSetTtbTags), for Linux boards.
@@ -371,6 +379,8 @@ uint32_t cpuJitTakePendingCharge(struct ArmCpu *cpu);
 uint32_t *cpuJitPendingChargeSlot(struct ArmCpu *cpu);
 // Fast's data cache hint (A32::UserConfig::frond_cost_hint), at a fixed address for the CPU's life.
 const uint32_t *cpuJitCostHint(struct ArmCpu *cpu);
+// The set index bits of the data cache model the hint's thunks search: 5 (32 x 32 lines) or 8 (256 x 4).
+unsigned cpuJitCostSetBits(const struct ArmCpu *cpu);
 // Before a JIT run with memory charges: the run's budget, for the hint's write buffer check (joins: the
 // run counts whole clocks).
 void cpuJitCostRunStart(struct ArmCpu *cpu, uint32_t budget, bool joins);
@@ -469,6 +479,9 @@ int cpuJitCostPagePolicy(struct ArmCpu *cpu, uint32_t mva, bool afterAccess);
 uint64_t cpuJitStoreThunkHits(const struct ArmCpu *cpu);
 // The clocks the region and data cache charges are worked out from, in kHz.
 void cpuSetCostClocks(struct ArmCpu *cpu, uint32_t coreKHz, uint32_t busKHz, uint32_t memoryKHz);
+void cpuGetCostClocks(const struct ArmCpu *cpu, uint32_t *coreKHz, uint32_t *busKHz, uint32_t *memoryKHz);
+// The core clocks a cache line fill from SDRAM and a device load cost at those clocks.
+void cpuGetCostCharges(const struct ArmCpu *cpu, uint32_t *fill, uint32_t *deviceLoad);
 // The SDRAM bus width the data cache charges use: 16 bits (MDCNFG DWID0 set) or 32.
 void cpuSetCostSdramWidth(struct ArmCpu *cpu, bool sdram16);
 // A CP15 c7 write (crm, op2, the register's value) for the data cache model.
