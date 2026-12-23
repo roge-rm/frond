@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <initializer_list>
 
 #include "CPU_internal.h"
 #include "cp15mmu.h"
@@ -70,6 +71,7 @@ constexpr uint32_t pMasked = 0x0c, pTable = 0x3c, pConvert = 0x40, pAlpha = 0x4e
 struct Page {
     uint32_t va = 1;
     uint8_t info = 0;
+    bool uncached = false;
     uint8_t *host = nullptr;
 };
 
@@ -150,10 +152,15 @@ struct Row {
     uint32_t r[16], f[kFrameWords], was[kFrameWords];
     uint32_t sp, table = 0;
     uint8_t *frame[2] = {}, *code[2] = {};
+    uint32_t frameSize[2] = {};
     uint32_t &acc;
     Page reads[8], writes[4];
     bool charges;
     uint32_t lastPage = ~0u;  // the last page copyRow stored to
+    uint32_t loaded = 0;      // the frame's cache lines, a bit each
+    uint64_t stored = 0;      // and their halves, which are written back on their own
+    uint32_t again = 0;       // clocks of this pixel's uncached loads, which the guest pays if it draws the pixel
+    bool evicts = false;      // a line fill went to a cache set that holds one of the frame's lines
     // The frame's changes in the pixel under way, to take back if it can't be finished.
     struct { uint16_t at; uint32_t was; } undo[48];
     unsigned undone = 0;
@@ -177,6 +184,23 @@ struct Row {
         return memory->buf.buffer + (pa - memory->adr);
     }
 
+    // An access that only gets the page into the host TLB. It charges nothing, as the pixel's own access follows.
+    template <typename F>
+    bool probe(F access) {
+        const bool cost = cpu->costMemory;
+        cpu->costMemory = false;
+        const bool ok = access();
+        cpu->costMemory = cost;
+        return ok;
+    }
+
+    Page pageAt(uint32_t va, uint8_t *host, bool write) const {
+        const uint8_t info = cpu->hostTlbInfo[write][(va >> 12) & (HOST_TLB_SIZE - 1)];
+        const cost::Policy p = cost::policyOf(cost::Core(cpu->costCore), true, cpu->memorySystem.mmu->dcOn, info & 1,
+                                              info & 2, info & 4);
+        return {va & ~0xfffu, info, !cost::policyCached(p), host};
+    }
+
     const Page *readPage(uint32_t va) {
         Page &p = reads[(va >> 12) & 7];
         if (p.va == (va & ~0xfffu)) return &p;
@@ -185,12 +209,10 @@ struct Row {
             if (!ramAt(va, false)) return nullptr;
             uint32_t v;
             uint_fast8_t fsr;
-            const uint32_t pending = cpu->jitHint.pending;
-            const bool ok = cpuJitRead(cpu, va & ~3u, 4, &v, &fsr);
-            cpu->jitHint.pending = pending;
-            if (!ok || !(host = cpuJitReadPage(cpu, va))) return nullptr;
+            if (!probe([&] { return cpuJitRead(cpu, va & ~3u, 4, &v, &fsr); }) || !(host = cpuJitReadPage(cpu, va)))
+                return nullptr;
         }
-        p = {va & ~0xfffu, cpu->hostTlbInfo[0][(va >> 12) & (HOST_TLB_SIZE - 1)], host};
+        p = pageAt(va, host, false);
         return &p;
     }
 
@@ -204,24 +226,107 @@ struct Row {
             uint32_t v;
             std::memcpy(&v, now + (va & 0xffc), 4);
             uint_fast8_t fsr;
-            const uint32_t pending = cpu->jitHint.pending;
-            const bool ok = cpuJitWrite(cpu, va & ~3u, 4, &v, &fsr);
-            cpu->jitHint.pending = pending;
-            if (!ok || !(host = cpuJitWritePage(cpu, va))) return nullptr;
+            if (!probe([&] { return cpuJitWrite(cpu, va & ~3u, 4, &v, &fsr); }) || !(host = cpuJitWritePage(cpu, va)))
+                return nullptr;
         }
-        p = {va & ~0xfffu, cpu->hostTlbInfo[1][(va >> 12) & (HOST_TLB_SIZE - 1)], host};
+        p = pageAt(va, host, true);
         return &p;
     }
 
     void charge(uint32_t va, const Page &p, bool write) {
-        if (charges) cpuPrvCostAccess(cpu, cpuPrvXscaleMva(cpu, va), p.info, write);
+        if (!charges) return;
+        const uint32_t before = cpu->jitHint.pending;
+        cpuPrvCostAccess(cpu, cpuPrvXscaleMva(cpu, va), p.info, write);
+        const uint32_t paid = cpu->jitHint.pending - before;
+        if (!paid) return;
+        if (p.uncached && !write) again += paid;
+        const uint32_t sets = (1u << cost::cacheGeometry(cost::Core(cpu->costCore)).setBits) - 1;
+        evicts |= (((va >> 5) - (sp >> 5)) & sets) <= sizeof f / 32 || !(((va ^ (r[14] + pTable)) >> 5) & sets);
+    }
+
+    // The guest draws the pixel under way. Lines it filled stay in the cache and paid for.
+    void leave() {
+        cpu->jitHint.pending -= again;
+        again = 0;
+    }
+
+    // Notes the frame's cache lines this row's pixels load from and store to.
+    void noteLines() {
+        const auto loads = [this](std::initializer_list<uint32_t> list) {
+            for (uint32_t o : list) loaded |= 1u << (((sp & 31) + o) / 32);
+        };
+        const auto stores = [&](std::initializer_list<uint32_t> list) {
+            loads(list);
+            for (uint32_t o : list) stored |= uint64_t(1) << (((sp & 31) + o) / 16);
+        };
+        loads({fFull, fDstWhole, fDstStep, fDstPos, fWidth, fParms, fOld, fSrc, fMaskAt, fSrcPos, fDstMask});
+        stores({fDst, fIndex});
+        if (r[6]) {
+            loads({fSrc24, fSrcStep, fSrcMask, fSrcKeyMask});
+            stores({fPixel, fSrcBits, fSrc});
+            if (!at(fSrc24)) {
+                loads({fSrcFirst, fSrcNext, fSrcFlip});
+                stores({fSrcWord, fSrcPos});
+            }
+        }
+        if (!at(fDstWhole)) {
+            loads({fDstFirst, fDstNext, fDstFlip});
+            stores({fDstWord, fDstPos});
+        }
+        if (!at(fFull)) return;
+        loads({fPattern, fBrush, fMaskPos, fStretch, fReadsDst, fRop, fAlpha, fFlags});
+        stores({fPixel});
+        if (at(fPattern)) {
+            loads({fPatternFirst, fPatternNext, fPatternStep, fPatternFlip});
+            stores({fPatternLeft, fPatternPos, fBrush});
+        }
+        if (r[11]) {
+            loads({fMaskFirst, fMaskNext, fMaskFlip, fRopSet, fRopClear, fMaskWord});
+            stores({fRop, fMaskPos});
+        }
+        if (at(fStretch)) {
+            loads({fRepeats, fErrorUp, fErrorDown});
+            stores({fError, fMaskWord, fMaskPos, fMaskAt, fSrcWord, fSrcPos});
+            if (at(fRepeats)) stores({fHeldMaskAt, fHeldMaskPos, fHeldSrcWord, fHeldSrc, fHeldMaskWord, fHeldSrcPos});
+            else loads({fLastIndex, fDstBits});
+        }
+        if (at(fReadsDst)) stores({fOldBits, fOld});
+        if (at(fAlpha)) {
+            loads({0x64, 0x6c, 0x74, 0x90, 0x94, 0x9c, 0xa8, 0xac, fDstBits, fMatches});
+            stores({0x12c});
+        }
+    }
+
+    // Charges for the lines of the frame and the parameters every pixel goes to.
+    void chargeFrame() {
+        if (!charges) return;
+        for (uint32_t i = 0, va = sp & ~31u; i <= sizeof f / 32; ++i, va += 32) {
+            if (!(loaded >> i & 1)) continue;
+            const Page &p = *readPage(va);
+            charge(va, p, false);
+            if (stored >> 2 * i & 1) charge(va, p, true);
+            if (stored >> 2 * i & 2) charge(va + 16, p, true);
+        }
+        if (r[6]) charge(r[14] + pTable, *readPage(r[14] + pTable), false);
+        again = 0;
+        evicts = false;
+    }
+
+    // Whether a page's bytes are in the frame, by any address: what's there now is in f.
+    bool inFrame(const Page &p, uint32_t va, unsigned size) const {
+        for (unsigned i = 0; i < 2; ++i) {
+            if (!frame[i] || p.host != frame[i]) continue;
+            const uint32_t from = i ? 0 : sp & 0xfff, at = va & 0xfff;
+            if (at < from + frameSize[i] && at + size > from) return true;
+        }
+        return false;
     }
 
     template <typename T>
     bool load(uint32_t va, uint32_t &v) {
-        if ((va & (sizeof(T) - 1)) || va - sp + 3 < sizeof f + 3) return false;
+        if (va & (sizeof(T) - 1)) return false;
         const Page *p = readPage(va);
-        if (!p) return false;
+        if (!p || inFrame(*p, va, sizeof(T))) return false;
         T raw;
         std::memcpy(&raw, p->host + (va & 0xfff), sizeof raw);
         charge(va, *p, false);
@@ -237,6 +342,12 @@ struct Row {
             v |= byte << (8 * i);
         }
         return true;
+    }
+
+    // Whether a word can be loaded.
+    bool readable(uint32_t va) {
+        const Page *p = va & 3 ? nullptr : readPage(va);
+        return p && !inFrame(*p, va, 4);
     }
 
     // Where a store can go: not to the loop's own frame, parameters or code.
@@ -259,7 +370,7 @@ struct Row {
     }
 
     bool open(bool first);
-    void close(bool first);
+    void close();
     bool pixel(uint32_t &spent);
     bool plainCopy() const;
     uint32_t copyRow(uint32_t cycles);
@@ -271,7 +382,7 @@ bool Row::open(bool first) {
     std::memcpy(r, cpu->regs, sizeof r);
     sp = r[13];
     const uint32_t start = r[REG_NO_PC] - (first ? 0 : kHead);
-    if ((sp & 3) || sp + sizeof f < sp || (r[14] & 3) || r[14] - sp + pBytes < sizeof f + pBytes || (r[6] && (r[6] & 3) && !first))
+    if ((sp & 3) || sp + sizeof f < sp || (r[14] & 3) || r[14] - sp + pBytes < sizeof f + pBytes)
         return false;
     // The loop's code as it is now.
     for (uint32_t done = 0, i = 0; done < sizeof b.code; ++i) {
@@ -286,10 +397,12 @@ bool Row::open(bool first) {
         const Page *p = readPage(va);
         if (!p || !writePage(va)) return false;
         frame[i] = p->host;
+        frameSize[i] = n;
         std::memcpy(reinterpret_cast<uint8_t *>(f) + done, p->host + (va & 0xfff), n);
         done += n;
     }
     std::memcpy(was, f, sizeof f);
+    if (r[14] != at(fParms)) return false;
     const Page *parms = readPage(r[14]), *parmsEnd = readPage(r[14] + pBytes - 1);
     if (!parms || !parmsEnd) return false;
     uint32_t convert;
@@ -297,20 +410,12 @@ bool Row::open(bool first) {
     // A colour conversion function, or a brush or mask match against a palette.
     if ((convert && r[6]) || (at(fFull) && at(fAlpha) && at(fMatches))) return false;
     if (first && int32_t(r[2]) <= 0) return false;
+    if (charges) noteLines();
     return true;
 }
 
 // Writes back what changed.
-void Row::close(bool first) {
-    if (charges) {
-        // All of the frame's lines as a row starts, then the ones every pixel goes to, and a stretch's.
-        constexpr uint16_t lines[] = {0x0c, 0x20, 0x40, 0x5c, 0xa4, 0xc4, 0xe0, 0x130, 0x184, 0x19c, 0x84, 0x10c, 0x118};
-        const auto frameLine = [this](uint32_t va) { charge(va, *readPage(va), false); };
-        if (first)
-            for (uint32_t va = sp & ~31u; va < sp + sizeof f; va += 32) frameLine(std::max(va, sp));
-        else
-            for (unsigned i = 0; i < (at(fStretch) ? 13 : 10); ++i) frameLine(sp + lines[i]);
-    }
+void Row::close() {
     for (uint32_t i = 0; i < kFrameWords; ++i) {
         if (f[i] == was[i]) continue;
         const uint32_t va = sp + 4 * i;
@@ -396,14 +501,17 @@ bool Row::blend(uint32_t &spent, uint32_t &r4, uint32_t r7) {
     r4 = (maskG & lsl((out >> 8) & 0xff, shiftG)) | (maskR & lsl((out >> 16) & 0xff, shiftR)) |
          (maskB & lsl(out & 0xff, shiftB)) | (maskA & lsl(out >> 24, shiftA));
     spent += clocks(0xf00, 0xf60, Z) + clocks(0xfb8, 0xfc8);
-    r[9] = at(fError);
     r[8] = at(fDstBits);
+    r[9] = at(fError);
+    r[10] = sg;
     return true;
 }
 
 // Any pixel, in the order the guest's code goes. False with nothing changed but r and f, which the caller puts back.
 bool Row::pixel(uint32_t &spent) {
     undone = 0;
+    again = 0;
+    const uint32_t owed = cpu->jitHint.pending;
     uint32_t s = r[4], src = r[6], pos = r[1], mask = r[11], error = r[9], dst = r[5], old = r[7];
     spent += clocks(0x670, 0x678, zero(src));
     if (src) {
@@ -537,7 +645,7 @@ bool Row::pixel(uint32_t &spent) {
                     const uint32_t step = at(fSrcStep);
                     do {
                         // A long skip goes to the guest, which an interrupt can come into.
-                        if (spent > 1500) return false;
+                        if (spent + cpu->jitHint.pending - owed > 1500) return false;
                         spent += clocks(0x8d8, 0x8e4, zero(at(fSrc24)));
                         if (at(fSrc24)) {
                             src += step;
@@ -696,7 +804,7 @@ bool Row::pixel(uint32_t &spent) {
             if (next) {
                 const Page *p = storeTo(dst, 4);
                 const bool last = at(fIndex) == f[0x10 / 4];
-                if (!p || (!last && (((dst + step) & 3) || dst + step - sp < sizeof f || !readPage(dst + step)))) return false;
+                if (!p || (!last && !readable(dst + step))) return false;
                 put(p, dst, &word, 4);
                 dst += step;
                 place = at(fDstFirst);
@@ -724,7 +832,7 @@ bool Row::pixel(uint32_t &spent) {
                 const uint32_t to = dst + step;
                 uint32_t word = at(fDstWord);
                 const Page *p = changed ? storeTo(dst, 4) : nullptr;
-                if ((changed && !p) || (to & 3) || to - sp < sizeof f || !readPage(to)) return false;
+                if ((changed && !p) || !readable(to)) return false;
                 if (changed) put(p, dst, &word, 4);
                 if (!load<uint32_t>(to, word)) return false;
                 dst = to;
@@ -794,20 +902,23 @@ uint32_t Row::copyRow(uint32_t cycles) {
     if (int32_t(index + 1) < 0) return 0;
     for (; acc + cpu->jitHint.pending < cycles; ++done) {
         const bool next = !(pos & 0xff00);
-        const uint32_t pending = cpu->jitHint.pending;
+        again = 0;
         uint32_t at = src, v = bits;
-        if (next && !load<uint32_t>(at += step, v)) break;
+        if (next && !load<uint32_t>(at += step, v)) {
+            leave();
+            break;
+        }
         uint32_t place = next ? first : pos;
         uint32_t pixel = lsr(v, flip ^ place >> 16) & srcMask;
         const uint32_t unkeyed = pixel & keyMask;
         if (table && !load<uint32_t>(table + 4 * pixel, pixel)) {
-            cpu->jitHint.pending = pending;
+            leave();
             break;
         }
         const Page *p = writes[(dst >> 12) & 3].va == (dst & ~0xfffu) && !(dst & 1) && dst >> 12 == lastPage
                             ? &writes[(dst >> 12) & 3] : storeTo(dst, 2);
         if (!p) {
-            cpu->jitHint.pending = pending;
+            leave();
             break;
         }
         lastPage = dst >> 12;
@@ -816,6 +927,7 @@ uint32_t Row::copyRow(uint32_t cycles) {
         const uint16_t half = uint16_t(s);
         std::memcpy(p->host + (dst & 0xfff), &half, 2);
         charge(dst, *p, true);
+        if (evicts) chargeFrame();
         src = at;
         bits = v;
         pos = place + nextPos;
@@ -901,22 +1013,25 @@ bool blitRowAt(ArmCpu *cpu, uint32_t pc, uint32_t word) {
 bool blitRun(ArmCpu *cpu, uint32_t &acc, uint32_t cycles) {
     BlitHle &b = *cpu->blit;
     if (!b.known || cpu->T || (cpu->waitingIrqs && !cpu->I) || (cpu->waitingFiqs && !cpu->F) || cpu->slowPath ||
-        cpu->nativeCallDepth || cpu->modePace || cpu->debugStub || !cpu->cyclesInProgress ||
+        cpu->nativeCallDepth || cpu->modePace || cpu->debugStub || cpu->codeHookCount || !cpu->cyclesInProgress ||
         cpu->memorySystem.mmu->transTablPA == MMU_DISABLED_TTP || cpu->memorySystem.mmu->staleOn)
         return false;
     setCosts(cpu, b);
     const bool first = cpu->regs[REG_NO_PC] != cpu->blitHead;
     Row row(cpu, acc);
     if (!row.open(first)) {
+        row.leave();
         ++b.stats.declined;
         return false;
     }
-    const uint32_t from = acc, flags = cpu->flags, owed = cpu->jitHint.pending;
+    const uint32_t from = acc, flags = cpu->flags;
     bool refused = false;
     if (first) {
         acc += row.clocks(0x668, 0x670, compare(row.r[2], 0));
         cpu->flags = uint32_t(compare(row.r[2], 0)) << 28;
     }
+    // Before the pixels, so they stop when these clocks use up the call's.
+    row.chargeFrame();
     uint32_t done = 0;
     if (row.plainCopy()) done = row.copyRow(cycles);
     const auto ended = [&] { return int32_t(row.f[fIndex / 4]) >= int32_t(row.f[fWidth / 4]); };
@@ -924,36 +1039,35 @@ bool blitRun(ArmCpu *cpu, uint32_t &acc, uint32_t cycles) {
     while (!(done && ended()) && acc + cpu->jitHint.pending < cycles) {
         uint32_t held[16], spent = 0;
         std::memcpy(held, row.r, sizeof held);
-        const uint32_t pending = cpu->jitHint.pending;
         if (!row.pixel(spent)) {
             while (row.undone) {
                 const auto &u = row.undo[--row.undone];
                 row.f[u.at] = u.was;
             }
             std::memcpy(row.r, held, sizeof held);
-            cpu->jitHint.pending = pending;
+            row.leave();
             ++b.stats.refused;
             refused = true;
             break;
         }
         acc += spent;
+        if (row.evicts) row.chargeFrame();
         ++done;
     }
-    // A row's start with no clocks left for a pixel counts, and the next call goes on from the first pixel's head.
-    if (!done && (!first || refused)) {
+    // With no clocks left for a pixel the next call goes on from the head.
+    if (!done && refused) {
         acc = from;
         cpu->flags = flags;
-        cpu->jitHint.pending = owed;
         return false;
     }
     row.r[REG_NO_PC] = cpu->blitHead + (done && ended() ? kRowEnd - kHead : 0);
-    row.close(first);
+    row.close();
     acc += cpu->jitHint.pending;
     cpu->jitHint.pending = 0;
     b.stats.rows += first;
     b.stats.pixels += done;
     b.stats.clocks += acc - from;
-    ++b.stats.calls;
+    b.stats.calls += done != 0;
     return true;
 }
 

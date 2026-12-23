@@ -15,7 +15,8 @@ struct BlitHle;
 // Every access of a pixel is checked before any of its stores. One that can't be done here (a fault, a device, a page
 // with translated code, an unaligned word) leaves that pixel and the rest of its row to the guest's code.
 // Clocks are the sum of the cost model's charges for the instructions the guest would run, and the data cache model's
-// for its accesses. The stack frame's cache lines are charged once a call.
+// for its accesses. The stack frame's cache lines are charged as a call starts, and again after a pixel that may have
+// pushed one out of the cache.
 
 BlitHle *blitCreate();
 void blitDestroy(BlitHle *blit);
@@ -24,7 +25,8 @@ void blitForget(ArmCpu *cpu);
 // Whether the instruction at pc is the row's start. Notes the loop's address when it is.
 bool blitRowAt(ArmCpu *cpu, uint32_t pc, uint32_t word);
 // At a row's start or a pixel's head, with the clocks of the CPU call so far in acc and its limit in cycles: runs pixels
-// and adds their clocks. False if it ran none.
+// and adds their clocks. False if the guest's code has to go on from here; true with no pixel run when the frame's cache
+// lines took the clocks.
 bool blitRun(ArmCpu *cpu, uint32_t &acc, uint32_t cycles);
 
 #endif
