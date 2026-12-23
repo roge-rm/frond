@@ -1562,7 +1562,8 @@ static FORCE_INLINE bool cpuPrvDelayFirst(const ArmCpu *cpu, uint32_t pc, uint32
     const bool treo = cpu->delayProfile == CpuDelayProfile::treo650;
     if (thumb) {
         const uint32_t first = (pc & 2) ? word >> 16 : word & 0xffff;
-        return (first == kDelayLoopE2[0] && cpu->delayProfile == CpuDelayProfile::e2) ||
+        return (first == kDelayLoopE2[0] && (cpu->delayProfile == CpuDelayProfile::e2 ||
+                                            cpu->delayProfile == CpuDelayProfile::tungstenC)) ||
                (treo && first == kDelayLoopTreoDal[0]);
     }
     return word == kDelayLoopTg50[0] || word == kDelayLoopZire72[0] ||

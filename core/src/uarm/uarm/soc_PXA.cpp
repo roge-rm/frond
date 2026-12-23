@@ -375,6 +375,7 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
     const auto delayProfile = treo ? CpuDelayProfile::treo650
                               : zire31 ? CpuDelayProfile::zire31
                               : e2Dal  ? CpuDelayProfile::e2
+                              : tungstenC ? CpuDelayProfile::tungstenC
                               : deviceType == deviceTypeTX ? CpuDelayProfile::tx
                               : spitz  ? CpuDelayProfile::zaurus
                               : h4350  ? CpuDelayProfile::h4350
