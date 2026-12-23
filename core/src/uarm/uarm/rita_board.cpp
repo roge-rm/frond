@@ -115,6 +115,7 @@ RitaBoard::RitaBoard(std::vector<uint8_t> bytes, const bool* powerWaiting)
     traceLcd = std::getenv("FROND_P900_TRACE_LCD");
     traceAudio = std::getenv("FROND_P900_TRACE_AUDIO");
     traceUart = std::getenv("FROND_P900_TRACE_UART");
+    baseband.setTrace(std::getenv("FROND_P900_TRACE_OSE"));
     traceMemoryStick = std::getenv("FROND_P900_TRACE_STICK");
     for (unsigned i = 0; i < uart.size(); ++i) uart[i].connect(uartTransmit, this, i);
     uart[oseUart].setInputs(0xb0);

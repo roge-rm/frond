@@ -60,6 +60,10 @@ class RitaBoard : private HostInfraredPort {
     void restoreDisconnectedLinks(bool cable, bool radio, unsigned bluetoothVersion, bool pcCable = false,
                                   bool pcBreak = false);
     bool exportMemoryStick(std::vector<uint8_t>& image, bool& writeProtected) const;
+    // Older sessions have no phone section.
+    template <typename A> void archivePhone(A& a) { baseband.archivePhone(a, clocks); }
+    void restorePhone() { baseband.restorePhone(clocks); }
+    P900Baseband& phoneBaseband() { return baseband; }
     void setOfflineSim(bool present) { baseband.setOfflineSim(present); }
     bool offlineSimPresent() const { return baseband.offlineSimPresent(); }
     void setBattery(const BatteryPower& battery) { baseband.setBattery(battery); }

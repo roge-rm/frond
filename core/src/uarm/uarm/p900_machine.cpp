@@ -253,6 +253,7 @@ constexpr uint32_t audioSection = stateFourcc("DAC0");
 constexpr uint32_t cameraSection = stateFourcc("CAM0");
 constexpr uint32_t memoryStickSection = stateFourcc("MSC0");
 constexpr uint32_t bluetoothSection = stateFourcc("RBT0");
+constexpr uint32_t phoneSection = stateFourcc("PHN0");
 constexpr uint32_t linksSection = stateFourcc("LNK0");
 constexpr uint32_t machineSection = stateFourcc("P900");
 constexpr uint64_t sessionLayout = machineSection;
@@ -310,6 +311,9 @@ bool P900Machine::saveState(std::vector<uint8_t>& out, std::string& why, bool ex
     board.bluetoothAddress();
     auto bluetoothState = file.begin(bluetoothSection, 2);
     board.archiveBluetooth(bluetoothState, 2);
+    file.end();
+    auto phone = file.begin(phoneSection, 1);
+    board.archivePhone(phone);
     file.end();
     bool pcCable = board.pcConnectorAttached(), pcBreak = board.pcConnectorBreakPending();
     bool cable = board.connectorAttached() && !pcCable, radio = board.bluetoothAttached();
@@ -391,6 +395,13 @@ std::unique_ptr<P900Machine> P900Machine::reopen(std::vector<uint8_t> nor, std::
         machine->board.archiveBluetooth(bluetoothState, bluetoothVersion);
         a.Require((bluetoothVersion == 2 || (bluetoothVersion == 1 && ram == RamSize::mib32)) &&
                       bluetoothState.complete(), "Rita Bluetooth state");
+    }
+    if (const auto* section = file.find(phoneSection)) {
+        auto phone = file.reader(*section);
+        machine->board.archivePhone(phone);
+        a.Require(section->version == 1 && phone.complete(), "P-series phone state");
+    } else {
+        machine->board.restorePhone();
     }
     bool cable = false, radio = false, pcCable = false, pcBreak = false;
     if (const auto* section = file.find(linksSection)) {

@@ -3,25 +3,50 @@
 
 #include <array>
 #include <cstdint>
+#include <deque>
+#include <set>
+#include <vector>
 
 #include "BatteryPower.h"
+#include "p900_phone.h"
 
 class P900Baseband {
    public:
     struct Reply {
-        std::array<uint8_t, 61> data{};
+        std::array<uint8_t, 640> data{};
         unsigned size = 0;
     };
     enum class Protocol { p900, p800R1c02, p910R5b01 };
     Reply oseByte(uint8_t value, uint64_t clocks, Protocol protocol = Protocol::p900);
     Reply advance(uint64_t clocks);
     void setBluetoothAddress(const std::array<uint8_t, 6>& address) { bluetoothAddress = address; }
+    // Queue an unsolicited signal. The guest gets it the given delay after the clock.
+    void indicate(uint16_t signal, const std::vector<uint8_t>& data, uint64_t clocks,
+                  uint32_t delay = indicationClocks);
+    void setTrace(bool on) { trace = on; }
     void setOfflineSim(bool present) { offlineSim = present; }
     bool offlineSimPresent() const { return offlineSim; }
     void setBattery(const BatteryPower& setting) { battery = setting; }
     const BatteryPower& batterySetting() const { return battery; }
     uint32_t clocksToEvent(uint64_t clocks) const;
     template <typename A> void archivePhoneMode(A& a) { a.DoBool(phoneOn); }
+    // The signals still waiting for the guest and the whole request being received.
+    template <typename A> void archivePhone(A& a, uint64_t clocks) {
+        phone.archive(a);
+        a.DoVector(payload, 0xffff);
+        uint32_t count = uint32_t(indications.size());
+        a.Do32(count).Require(count <= maxIndications && (frameBytes <= 4 || payload.size() == frameBytes - 4),
+                              "P-series phone state");
+        if (!a.ok()) return;
+        indications.resize(count);
+        for (auto& entry : indications) {
+            a.Do64(entry.at).DoVector(entry.packet, uint32_t(Reply{}.data.size()));
+            a.Require(entry.packet.size() >= 7 && entry.at <= clocks + registrationClocks, "P-series phone signal");
+            if (!a.ok()) return;
+        }
+    }
+    // Sessions from before the phone services register again when their phone was on.
+    void restorePhone(uint64_t clocks) { if (phoneOn && offlineSim) announceNetwork(true, clocks); }
     template <typename A> void archive(A& a, uint64_t clocks) {
         // The upper byte was zero in earlier states and now holds the first argument.
         uint32_t frameProgress = frameBytes | (uint32_t(firstArgument) << 24);
@@ -37,7 +62,24 @@ class P900Baseband {
     }
 
    private:
-    Reply receiveFrameByte(uint8_t value, Protocol protocol);
+    static constexpr uint32_t registrationClocks = 312'000'000; // 2 s at 156 MHz.
+    static constexpr unsigned maxIndications = 64;
+    static constexpr uint32_t indicationClocks = 312'000; // 2 ms between unsolicited signals.
+    struct Indication {
+        uint64_t at = 0;
+        std::vector<uint8_t> packet;
+    };
+    void cancel(uint16_t signal);
+    void announceNetwork(bool registered, uint64_t clocks);
+    void reportUnsupported(uint8_t service, uint16_t signal, uint8_t item);
+    Reply receiveFrameByte(uint8_t value, uint64_t clocks, Protocol protocol);
+    Reply request(uint8_t value, uint64_t clocks, Protocol protocol);
+    P900Phone phone;
+    std::set<uint32_t> reported;
+    std::vector<uint8_t> payload;
+    std::deque<Indication> indications; // In the order they are due.
+    std::vector<uint8_t> traceFrame;
+    bool trace = false;
     BatteryPower battery{BatteryPower::Mode::level, 75, false};
     std::array<uint8_t, 6> frame{};
     unsigned frameBytes = 0;
