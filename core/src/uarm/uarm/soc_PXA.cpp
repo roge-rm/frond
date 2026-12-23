@@ -347,6 +347,7 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
 
     const bool spitz = deviceTypeIsZaurus5(deviceType);
     const bool zire31 = deviceType == deviceTypeZire31;
+    const bool tungstenC = deviceType == deviceTypePalmTungstenC;
     const bool treo = deviceType == deviceTypeTreo650;
     const bool h4350 = deviceType == deviceTypeH4350;
     if (h4350) socRev = 0;
@@ -415,8 +416,8 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
     // TX boots through IPL/NAND. E2 ROM patches are not validated for this layout.
     // Retail E2 keeps SysSleep and auto-off. Firmware with Power disabled uses
     // the inherited no-sleep patch, as does the patched FrankenE2 ROM.
-    // Both Zire ROMs boot directly from NOR.
-    const bool patchPalmRom = !treo && !spitz && !zire31 && !winCe && deviceType != deviceTypeTG50 &&
+    // Both Zire ROMs and the Tungsten C's boot directly from NOR.
+    const bool patchPalmRom = !treo && !spitz && !zire31 && !tungstenC && !winCe && deviceType != deviceTypeTG50 &&
                               deviceType != deviceTypeTX && deviceType != deviceTypeZire72;
     if (patchPalmRom)
         patchContext = registerPatches(patchDispatch, syscallDispatch, cpu, systemState,
@@ -477,6 +478,16 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
                 }, rom)) {
             ERR("cannot map the Zire 31 CS0 alias");
         }
+    } else if (tungstenC) {
+        // The dump ends at the big card's last byte. The rest of the 16 MiB flash reads erased.
+        constexpr uint32_t flashSize = 16u << 20;
+        if (!memRegionAdd(mem, romSize, flashSize - romSize,
+                [](void*, uint32_t, uint_fast8_t size, bool write, void* data) {
+                    if (!write) std::memset(data, 0xff, size);
+                    return !write;
+                }, nullptr)) {
+            ERR("cannot map the end of the Tungsten C flash");
+        }
     }
 
 
@@ -487,7 +498,7 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
         peepholeOptimize((uint32_t *)peepholeBuffer, romSize);
     }
     // The Zires' 5.2.8 PACE uses the standard entry. The NOR mirror carries the native bridge.
-    if (zire31 || deviceType == deviceTypeZire72) pacePatchInit(pacePatch, ROM_BASE, peepholeBuffer, romSize);
+    if (zire31 || tungstenC || deviceType == deviceTypeZire72) pacePatchInit(pacePatch, ROM_BASE, peepholeBuffer, romSize);
     if (deviceType == deviceTypeTG50)
         pacePatchInitTg50(pacePatch, ROM_BASE, romGetData(rom), peepholeBuffer, romSize);
     patch68kInit(!treo && !spitz && !winCe && deviceType != deviceTypeTG50 && deviceType != DeviceType5::deviceTypeTX && romInfo.NeedsNandPatch()
@@ -497,7 +508,7 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
     // The stock h4350 sends only five ACMD41 polls after selecting a voltage.
     if (h4350) vsdSetInitializationPolls(vSD, 0);
 
-    switch ((spitz || treo || winCe) ? RamTerminationNone : deviceGetRamTerminationStyle()) {
+    switch ((spitz || treo || winCe || tungstenC) ? RamTerminationNone : deviceGetRamTerminationStyle()) {
         case RamTerminationMirror:
 
             // ram mirror for ram probe code
@@ -647,7 +658,7 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
     }
 
     mmc = pxaMmcInit(mem, ic, dma, socRev == 2);
-    if (deviceProfileIsE2Board5(deviceType)) {
+    if (tungstenC || deviceProfileIsE2Board5(deviceType)) {
         // The slot driver re-arms the active-low GPIO40 interrupt by toggling CCCR master enable.
         pxaMmcSetSdioIrq(mmc, [](void* context, bool asserted) {
             pxaGpioSetState(static_cast<PxaGpio*>(context), 40, !asserted);
@@ -1427,7 +1438,7 @@ void SocPXA::ApplyHeadphones() {
         pxaGpioSetState(gpio, pin, !headphones);
         deviceSetCodecHeadphones(dev, headphones);
     } else if (pin >= 0) pxaGpioSetState(gpio, pin, HeadphonesIn());
-    else if (deviceGetType(dev) == deviceTypeZire72) deviceSetCodecHeadphones(dev, headphones);
+    else if (deviceGetType(dev) == deviceTypeZire72 || deviceGetType(dev) == deviceTypePalmTungstenC) deviceSetCodecHeadphones(dev, headphones);
 }
 
 bool SocPXA::SetHeadphones(bool in) {
@@ -1497,6 +1508,12 @@ uint32_t SocPXA::DispatchTicks(uint32_t clientType, uint32_t batchedTicks) {
                     // The ROM programs PWM0 with duty 15 (Low) or 44 (High) of period 56; High is full. Full until the period is set.
                     const auto regs = pxaPwmRegisters(pwm[0]);
                     pxaLcdSetBrightness(lcd, regs.period ? std::min<uint32_t>(255, 255 * regs.duty / 44) : 255);
+                } else if (type == deviceTypePalmTungstenC) {
+                    // PWM1 dims the backlight and GPIO16 switches it. The panel still shows in ambient light with it off.
+                    const auto regs = pxaPwmRegisters(pwm[1]);
+                    const uint32_t level = !regs.period ? 255 : pxaGpioGetState(gpio, 16) != PxaGpioStateHigh ? 0
+                                           : std::min<uint32_t>(255, 255 * regs.duty / regs.period);
+                    pxaLcdSetBrightness(lcd, 64 + 191 * level / 255);
                 }
                 pxaLcdTick(lcd);
             }
@@ -1669,10 +1686,11 @@ void SocPXA::ResumePowerSleep() {
             cpuSetReg(cpu, 15, resumeAddress);
         }
     }
-    // The Zires keep their NOR PACE patch. The TX finds it again in RAM.
+    // The Zires and the Tungsten C keep their NOR PACE patch. The TX finds it again in RAM.
     if (GetDeviceType() == deviceTypeTG50) {
         pacePatchInitTg50(pacePatch, ROM_BASE, romGetData(rom), romGetPeepholeBuffer(rom), romGetSize(rom));
-    } else if (GetDeviceType() != deviceTypeZire31 && GetDeviceType() != deviceTypeZire72) {
+    } else if (GetDeviceType() != deviceTypeZire31 && GetDeviceType() != deviceTypeZire72 &&
+               GetDeviceType() != deviceTypePalmTungstenC) {
         *pacePatch = {};
     }
     if (audioQueue) audioQueueClear(audioQueue);
@@ -1856,7 +1874,7 @@ void SocPXA::ApplySdWriteProtect(bool inserted) {
     // Sharp's stock pxa_sd_write_protected reads an active-high switch on GPIO81.
     // The Treo bootloader checks write protect in GPLR0 bit 22.
     const unsigned pin = treoBoard ? 22 : deviceTypeIsZaurus5(type) ? 81 :
-                         (deviceProfileIsE2Board5(type) ? 51 : 115);
+                         type == deviceTypePalmTungstenC ? 54 : (deviceProfileIsE2Board5(type) ? 51 : 115);
     pxaGpioSetState(gpio, pin, locked);
 }
 
@@ -2175,7 +2193,7 @@ void SocPXA::OnReset() {
     // RAM-backed stores retain their reset-pin cause and running RTC. A power-on
     // cause lets the small ROM invalidate the store on boards that request it.
     if (GetDeviceType() == deviceTypeZire31 || GetDeviceType() == deviceTypeZire72 ||
-        GetDeviceType() == deviceTypeTG50 || treoBoard || h4350Board || deviceTypeIsZaurus5(GetDeviceType())) {
+        GetDeviceType() == deviceTypePalmTungstenC || GetDeviceType() == deviceTypeTG50 || treoBoard || h4350Board || deviceTypeIsZaurus5(GetDeviceType())) {
         pxaPwrClkSetResetCause(pwrClk, powerOnReset ? 1 : 8);
         pxaRtcRestoreRetained(rtc, resetRtc);
     }
@@ -3019,7 +3037,8 @@ bool SocPXA::IrPowerEnabled() {
         return !PowerSleeping() && (pxaPwrClkClockMask(pwrClk) & stUartClock) && deviceSpitzIrPowerEnabled(dev);
     }
     // The Zire 31 Serial driver enables sir0 by clearing GPIO57.
-    const unsigned shutdown = type == deviceTypeZire31 ? 57 : type == deviceTypeZire72 ? 49 : type == deviceTypeTX ? 40 : 48;
+    const unsigned shutdown = type == deviceTypeZire31 ? 57 : type == deviceTypeZire72 ? 49 : type == deviceTypeTX ? 40 :
+                              type == deviceTypePalmTungstenC ? 45 : 48;
     return pxaGpioGetState(gpio, shutdown) == PxaGpioStateLow;
 }
 

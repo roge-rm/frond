@@ -98,6 +98,10 @@ constexpr KeyId tungstenWKey(int position) { return KeyId(keyIdTungstenWKeyboard
 // Redwood keyboard key on row PR0–5 and column PJ0–6.
 constexpr KeyId redwoodKey(int row, int column) { return KeyId(keyIdKeyboard + row * 7 + column); }
 
+// Palm Tungsten C thumb keyboard key n, 0-33 from the top left. Home is keyIdHome.
+constexpr KeyId tungstenCKey(int n) { return KeyId(keyIdKeyboard + n); }
+constexpr int tungstenCKeyCount = 34;
+
 // Psion Revo keyboard key at its matrix column 0-7 and row 0-6 (revoBoard::revoKeys).
 constexpr KeyId revoKey(int column, int row) { return KeyId(keyIdKeyboard + column * 7 + row); }
 

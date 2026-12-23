@@ -7,6 +7,7 @@
 #include <random>
 #include <utility>
 
+#include "ac97dev_UCB1400.h"
 #include "ac97dev_WM9712L.h"
 #include "cputil.h"
 #include "device.h"
@@ -150,6 +151,7 @@ struct Device {
     uint8_t spitzPanelRegisters[8];
     uint8_t spitzPanelWritten;
     struct WM9712L *wm9712L;
+    Ucb1400 *ucb1400;
     struct DirectNAND *nand;
     struct Bcm2035 *bcm2035;
     TiH4Bluetooth* tiBluetooth;
@@ -181,6 +183,9 @@ struct Device {
 // GPIO99 low (DAL dock status 0x2009c344), the TX's GPIO90 high (DAL dock status 0x2009b7d0) and
 // the E2's GPIO9 high (DAL dock status 0x2009c66c).
 namespace {
+// UCB1400 IO pins on the Tungsten C.
+constexpr unsigned tungstenCExternalPowerIo = 0, tungstenCHeadsetIo = 1, tungstenCReferenceIo = 2;
+
 constexpr unsigned spitzFatalBattery = 21, spitzBatteryDoor = 90, spitzChargeFull = 101, spitzAcIn = 115;
 constexpr uint16_t spitzDiskLed = 1u << 1, spitzChargeOn = 1u << 3, spitzChargeLed = 1u << 7,
                    spitzTemperatureOn = 1u << 9;
@@ -227,6 +232,11 @@ static void deviceApplyBattery(Device *dev) {
         tg50BoardSetCharging(dev->tg50, charging, dev->battery.ChargeInProgress());
         return;
     }
+    if (dev->ucb1400) {
+        ucb1400SetAux(dev->ucb1400, Ucb1400Aux::ad0, pxaBatteryCount(PxaBatteryBoard::tungstenC, percent, charging));
+        ucb1400SetIo(dev->ucb1400, tungstenCExternalPowerIo, charging);
+        return;
+    }
     if (!dev->wm9712L || dev->treoBoot) return;
     const PxaBatteryBoard board = dev->type == deviceTypeZire31 ? PxaBatteryBoard::zire31
                                   : dev->type == DeviceType5::deviceTypeZire72 ? PxaBatteryBoard::zire72
@@ -246,7 +256,7 @@ void deviceSetZire31UsbCable(Device* dev, bool attached) {
 
 bool deviceZire31UsbCableAttached(const Device* dev) { return dev->zire31UsbAttached; }
 
-bool deviceBatterySupported(Device *dev) { return dev->spitzPcmcia || dev->tg50 || dev->wm9712L; }
+bool deviceBatterySupported(Device *dev) { return dev->spitzPcmcia || dev->tg50 || dev->wm9712L || dev->ucb1400; }
 
 bool deviceSetBattery(Device *dev, const BatteryPower &battery) {
     if (!deviceBatterySupported(dev)) return false;
@@ -279,6 +289,10 @@ bool deviceGetSpitzPower(const Device* dev, SpitzPowerState& state) {
 void deviceSetCodecHeadphones(Device* dev, bool in) {
     if (dev->treoBoot) {
         wm9712LSetTreoHeadset(dev->wm9712L, in);
+        return;
+    }
+    if (dev->ucb1400) {
+        ucb1400SetIo(dev->ucb1400, tungstenCHeadsetIo, !in);
         return;
     }
     // The Zire 72 DAL configures WM9712 GPIO1 at 0x2009865c and reads its state at 0x20098e3c.
@@ -326,6 +340,59 @@ static bool txNoRamAccess(void *ctx, uint32_t pa, uint_fast8_t size, bool write,
 static bool zireEmptyBusAccess(void *, uint32_t, uint_fast8_t size, bool write, void *buf) {
     if (!write) memset(buf, 0, size);
     return true;
+}
+
+// An empty PC Card socket: nothing drives the bus.
+static bool emptySocketAccess(void *, uint32_t, uint_fast8_t size, bool write, void *buf) {
+    if (!write) memset(buf, 0xff, size);
+    return true;
+}
+
+static void tungstenCSetup(Device *dev, SocPeriphs *sp, Keypad *kp) {
+    // The UCB1400 interrupts on GPIO3.
+    dev->ucb1400 = ucb1400Init(sp->ac97, sp->gpio, 3);
+    // The DAL checks the battery ADC against a reference that IO2 switches on.
+    ucb1400SetGatedAux(dev->ucb1400, Ucb1400Aux::ad2, tungstenCReferenceIo, 0, 343);
+    ucb1400SetGatedAux(dev->ucb1400, Ucb1400Aux::ad3, tungstenCReferenceIo, 0, 343);
+
+    // 12 strobes, active low, read on four sense lines (DAL scan at 0x200e3fa6).
+    constexpr int8_t strobes[] = {18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 79, 80};
+    constexpr int8_t senses[] = {0, 9, 10, 11};
+    constexpr KeyId keys[std::size(strobes)][std::size(senses)] = {
+        {keyIdHard1, keyIdHard2, keyIdHard3, keyIdHard4},
+        {tungstenCKey(22), keyIdDown, tungstenCKey(33), keyIdSelect},                // X, Menu
+        {keyIdPower, keyInvalid, keyInvalid, keyInvalid},
+        {tungstenCKey(20), tungstenCKey(12), tungstenCKey(15), tungstenCKey(28)},    // Tab, D, H, full stop
+        {tungstenCKey(10), tungstenCKey(23), tungstenCKey(5), tungstenCKey(18)},     // A, C, Y, L
+        {tungstenCKey(0), tungstenCKey(13), tungstenCKey(26), tungstenCKey(8)},      // Q, F, N, O
+        {tungstenCKey(31), tungstenCKey(3), tungstenCKey(16), keyIdHome},            // Caps, R, J
+        {tungstenCKey(21), tungstenCKey(32), tungstenCKey(6), tungstenCKey(29)},     // Z, Space, U, Enter
+        {tungstenCKey(11), tungstenCKey(24), tungstenCKey(27), tungstenCKey(19)},    // S, V, M, Backspace
+        {tungstenCKey(1), tungstenCKey(14), tungstenCKey(17), tungstenCKey(9)},      // W, G, K, P
+        {tungstenCKey(2), tungstenCKey(4), tungstenCKey(7), tungstenCKey(25)},       // E, T, I, B
+        {keyIdUp, keyIdLeft, keyIdRight, tungstenCKey(30)},                          // Function
+    };
+    for (unsigned i = 0; i < std::size(strobes); ++i) keypadDefineRow(kp, i, strobes[i]);
+    for (unsigned i = 0; i < std::size(senses); ++i) keypadDefineCol(kp, i, senses[i]);
+    for (unsigned strobe = 0; strobe < std::size(strobes); ++strobe)
+        for (unsigned sense = 0; sense < std::size(senses); ++sense)
+            if (keys[strobe][sense] != keyInvalid && !keypadAddMatrixKey(kp, keys[strobe][sense], strobe, sense))
+                ERR("cannot wire a Tungsten C matrix key");
+    if (!keypadAddGpioKey(kp, keyIdHotSync, 7, false)) ERR("cannot initialise the Tungsten C HotSync line");
+
+    // The RAM probe looks for a second 64 MiB bank, which isn't fitted.
+    if (!memRegionAdd(sp->mem, 0xa4000000, 0x04000000, zireEmptyBusAccess, dev))
+        ERR("cannot map the empty Tungsten C RAM bank");
+    if (!memRegionAdd(sp->mem, 0x20000000, 0x10000000, emptySocketAccess, dev))
+        ERR("cannot map the empty Tungsten C Wi-Fi socket");
+
+    // Reset and headset buttons up, nothing on the connector, no card, and idle Wi-Fi and SDIO interrupts.
+    for (unsigned pin : {1u, 2u, 4u, 12u, 13u, 14u, 40u}) pxaGpioSetState(sp->gpio, pin, true);
+    // GPIO32 switches the card's supply.
+    pxaGpioSetNotif(sp->gpio, 32, [](void *context, uint32_t, bool oldState, bool newState) {
+        if (oldState && !newState) vsdPowerOff(static_cast<VSD *>(context));
+    }, dev->vsd);
+    sp->nand = nullptr;
 }
 
 enum RamTermination deviceGetRamTerminationStyle(void) { return RamTerminationMirror; }
@@ -635,6 +702,11 @@ struct Device *deviceSetup(enum DeviceType5 type, struct SocPeriphs *sp,
         return dev;
     }
 
+    if (type == deviceTypePalmTungstenC) {
+        tungstenCSetup(dev, sp, kp);
+        return dev;
+    }
+
     dev->wm9712L = wm9712LInit(sp->ac97, sp->gpio, 50);
     if (!dev->wm9712L) ERR("Cannot init WM9712L");
 
@@ -725,7 +797,10 @@ if(dev->wifi)dev->wifi->Tick();
 }
 }
 
-void devicePcmPeriodic(struct Device *dev) { if (dev->wm9712L) wm9712Lperiodic(dev->wm9712L); }
+void devicePcmPeriodic(struct Device *dev) {
+    if (dev->wm9712L) wm9712Lperiodic(dev->wm9712L);
+    else if (dev->ucb1400) ucb1400Periodic(dev->ucb1400);
+}
 
 void deviceTouch(struct Device *dev, int x, int y) {
     if (dev->tg50) { tg50BoardTouch(dev->tg50, x, y); return; }
@@ -738,6 +813,13 @@ void deviceTouch(struct Device *dev, int x, int y) {
             dev->spitzTouchY = 3750 - 3500 * std::min(x, 479) / 479;
         }
         pxaGpioSetState(dev->gpio, spitzPenIrq, !dev->spitzPenDown);
+        return;
+    }
+    if (dev->ucb1400) {
+        // The DAL's default calibration puts the LCD at raw X 843 to 111 and raw Y 70 to 683.
+        if (x < 0 || y < 0) ucb1400SetPen(dev->ucb1400, -1, -1);
+        else ucb1400SetPen(dev->ucb1400, 843 - (1024 * std::min(x, 319) + 223) / 446,
+                           70 + (1024 * std::min(y, 319) + 266) / 533);
         return;
     }
     if (!dev->wm9712L) return;
@@ -859,6 +941,7 @@ void deviceSetAudioQueue(struct Device *dev, struct AudioQueue *audioQueue) {
     if (dev->tg50) { tg50BoardSetAudioQueue(dev->tg50, audioQueue); return; }
     if (dev->spitzCodec) dev->spitzCodec->SetQueue(audioQueue);
     if (dev->wm9712L) wm9712LsetAudioQueue(dev->wm9712L, audioQueue);
+    if (dev->ucb1400) ucb1400SetAudioQueue(dev->ucb1400, audioQueue);
 }
 
 bool deviceI2sConnected() { return false; }
@@ -867,7 +950,8 @@ void deviceSetSdCardInserted(struct Device *dev, bool inserted) {
     if (dev->tg50 || dev->type == deviceTypeH4350 || dev->type == deviceTypeAximX51v) return;
     // The Treo bootloader tests GPLR3 bit 17 for an empty slot.
     const unsigned pin = dev->treoBoot ? 113 : dev->spitzNand ? 9 :
-                         (dev->type == deviceTypeTX || dev->type == deviceTypeZire72 ? 14 : 10);
+                         (dev->type == deviceTypeTX || dev->type == deviceTypeZire72 ? 14 :
+                          dev->type == deviceTypePalmTungstenC ? 12 : 10);
     pxaGpioSetState(dev->gpio, pin, !inserted);
 }
 
@@ -1012,6 +1096,7 @@ void deviceSave(struct Device *dev, T &savestate) {
     }
     if(dev->wifi)dev->wifi->Save(savestate);
     if (dev->wm9712L) wm9712Lsave(dev->wm9712L, savestate);
+    if (dev->ucb1400) ucb1400Save(dev->ucb1400, savestate);
     if (dev->ov9640) ov9640Save(dev->ov9640, savestate);
     if (dev->mt9v111) mt9v111Save(dev->mt9v111, savestate);
     if (dev->qci) pxaQciSave(dev->qci, savestate);
@@ -1040,7 +1125,8 @@ std::function<void()> deviceCaptureInput(struct Device *dev) {
             pxaGpioSetState(dev->gpio, spitzPenIrq, !down);
         };
     }
-    auto touch = dev->wm9712L ? wm9712CaptureInput(dev->wm9712L) : std::function<void()>{};
+    auto touch = dev->wm9712L ? wm9712CaptureInput(dev->wm9712L)
+                 : dev->ucb1400 ? ucb1400CaptureInput(dev->ucb1400) : std::function<void()>{};
     auto radio = bcm2035CaptureInput(dev->bcm2035);
     return [touch, radio] { if (touch) touch(); if (radio) radio(); };
 }
@@ -1123,14 +1209,15 @@ void deviceLoad(struct Device *dev, T &loader, bool preserveInput) {
         LoadChunkHelper helper(*chunk);
         helper.Do32(dev->noRamMarker);
     }
-    // The Zires share PXA chunks with the TX and E2, which also save their NAND board state.
-    if ((dev->type == deviceTypeZire31 || dev->type == deviceTypeZire72) &&
+    // The Zires and the Tungsten C share PXA chunks with the TX and E2, which also save their NAND board state.
+    if ((dev->type == deviceTypeZire31 || dev->type == deviceTypeZire72 || dev->type == deviceTypePalmTungstenC) &&
         (loader.HasChunk(ChunkType::palmTx) || loader.HasChunk(ChunkType::nand))) {
         loader.NotifyError();
         return;
     }
     if(dev->wifi)dev->wifi->Load(loader);
     if (dev->wm9712L) wm9712Load(dev->wm9712L, loader, preserveInput);
+    if (dev->ucb1400) ucb1400Load(dev->ucb1400, loader, preserveInput);
     if (dev->ov9640 && !ov9640Load(dev->ov9640, loader)) return;
     if (dev->mt9v111 && !mt9v111Load(dev->mt9v111, loader)) return;
     if (dev->qci && !pxaQciLoad(dev->qci, loader)) return;
@@ -1235,6 +1322,8 @@ void deviceDestroy(Device *dev) {
         mt9v111Destroy(dev->mt9v111);
     } else if (dev->tg50) {
         tg50BoardDestroy(dev->tg50);
+    } else if (dev->ucb1400) {
+        ucb1400Destroy(dev->ucb1400);
     } else if (dev->type != deviceTypeH4350 && dev->type != deviceTypeAximX51v) {
         return;
     }

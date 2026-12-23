@@ -328,10 +328,11 @@ void SoC::SdEject() {
 bool SoC::IsPacePatched() { return pacePatch->enterPace; }
 
 void SoC::HardReset() {
-    // A Zire hard reset uses the power-on cause to invalidate the RAM store.
+    // A Zire or Tungsten C hard reset uses the power-on cause to invalidate the RAM store.
     // The TX and E2 ask "Erase all data?" when power is released after the Palm Powered logo,
     // which shows about 7.5 s into the boot, so power is held for 9 s.
-    if (GetDeviceType() == deviceTypeZire31 || GetDeviceType() == deviceTypeZire72) RequestPowerOnReset();
+    if (GetDeviceType() == deviceTypeZire31 || GetDeviceType() == deviceTypeZire72 ||
+        GetDeviceType() == deviceTypePalmTungstenC) RequestPowerOnReset();
     else JamKey(keyIdPower, 9000);
     Reset();
 }

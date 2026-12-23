@@ -298,10 +298,6 @@ constexpr KeyId h4350Key(int n) { return KeyId(keyIdKeyboard + n); }
 // maps them.
 constexpr KeyId nx70vKey(int n) { return KeyId(keyIdKeyboard + n); }
 constexpr int nx70vKeyCount=42;
-// Palm Tungsten C thumb keyboard key n, 0-33 from the top left (Home is keyIdHome), in the keyboard
-// id range until a board maps them.
-constexpr KeyId tungstenCKey(int n) { return KeyId(keyIdKeyboard + n); }
-constexpr int tungstenCKeyCount=34;
 // CLIE UX50 and UX40 thumb keyboard key n, 0-49 from the top left. They are more than the keyboard
 // id range holds, so they take the Geofox's range, free on a CLIE, until a board maps them.
 constexpr KeyId uxKey(int n) { return KeyId(keyIdGeofoxKeyboard + n); }
@@ -759,8 +755,7 @@ inline const DeviceControlProfile& treo600Controls() {
 // straight rows of ten oval keys leaning right, letters with the symbols printed in blue, then
 // Function (blue), Caps and Find, Space, Menu and Home; below it Date Book, Contacts, VersaMail and
 // Web, the outer pair higher, round either side of a round five-way.
-// ASSUMPTION: key ids until the board's keyboard driver says otherwise: the 30 thumb keys then
-// Function, Caps, Symbol and Menu as tungstenCKey(0..33), Home as keyIdHome.
+// The 30 thumb keys, then Function, Caps, Space and Menu, are tungstenCKey(0..33).
 constexpr int tungstenCStripHeight=194;
 inline const DeviceControlProfile& tungstenCControls() {
     static const std::vector<DeviceButton> keys=[] {

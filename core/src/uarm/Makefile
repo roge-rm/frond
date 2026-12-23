@@ -214,6 +214,7 @@ SOURCE_CXX =		 					\
 	uarm/pxa_RTC.cpp					\
 	uarm/pxa255_DSP.cpp					\
 	uarm/pxa255_UDC.cpp					\
+	uarm/ac97dev_UCB1400.cpp			\
 	uarm/ac97dev_WM9712L.cpp			\
 	uarm/omap_onenand.cpp		\
 	uarm/nand.cpp 						\
