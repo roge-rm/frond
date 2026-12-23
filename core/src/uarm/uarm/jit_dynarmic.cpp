@@ -4842,7 +4842,7 @@ struct Env final : public A32::UserCallbacks {
         using wincehle::Flush;
         const wincehle::Kernel &K = *hk;
         if (K.ce42) return HleClear42(cpsr);
-        const bool de = K.flush == Flush::deviceEmulator, dbg = K.flush == Flush::deDebug;
+        const bool de = K.flush == Flush::deviceEmulator, dbg = K.flush == Flush::deDebug, hp = K.flush == Flush::rx5915;
         if (!HleCode(K.clear, K.clearCount, 0)) return false;
         auto &r = jit->Regs();
         uint32_t thread, key, maskAt, procs, flagAt, mask, flag;
@@ -4868,8 +4868,8 @@ struct Env final : public A32::UserCallbacks {
                 !HleLoad(K.tlbSize, tlbSize) || !tlbSize)
                 return false;
         }
-        // WM 6.5.3's flush: the same KData length word, no CeLog test.
-        if (dbg && (!HleLoad(K.tlbSize, tlbSize) || !tlbSize)) return false;
+        // WM 6.5.3's and the rx5915's flush: the same KData length word, no CeLog test.
+        if ((dbg || hp) && (!HleLoad(K.tlbSize, tlbSize) || !tlbSize)) return false;
         const uint32_t go = mask & ~key;
         if (go & 1) return false;
         const uint64_t *t = hleTicks;
@@ -4895,6 +4895,8 @@ struct Env final : public A32::UserCallbacks {
             if (dbg) {
                 ticks += t[dbgFlush1] + t[dbgFlush2] + t[dbgFlush3] + t[dbgFlush4] + t[dbgFlush5] + t[dbgTlbI] +
                          t[dbgFlush6] + t[dbgFlush7] + t[dbgTlbD] + t[dbgFlush8];
+            } else if (hp) {
+                for (unsigned i = hpFlush1; i <= hpFlush8; i++) ticks += t[i];
             } else if (de) {
                 const bool a = !((zone >> 20) & 1);
                 ticks += t[a ? deFlush1A : deFlush1B] + t[deFlush2] + t[deFlush3] + t[deFlush4] + t[deFlush5] +
@@ -4907,7 +4909,7 @@ struct Env final : public A32::UserCallbacks {
             }
         }
         // Every store the real code makes takes no abort, or the real code runs (and aborts where it does). The
-        // flush pushes five words (rx1950, WM 6.5.3) or six (Device Emulator) below the clear's eight.
+        // flush pushes five words (rx1950, rx5915, WM 6.5.3) or six (Device Emulator) below the clear's eight.
         const uint32_t sp0 = r[13];
         if (!HleWritable(go ? sp0 - (de ? 56 : 52) : sp0 - 32, sp0 - 4) || (go && !HleWritable(maskAt))) return false;
         for (unsigned k = 1; k <= last; k++)
@@ -4991,6 +4993,15 @@ struct Env final : public A32::UserCallbacks {
                 r[2] = 0;
                 r[3] = tlbSize;
                 r[12] = sp2;
+                flags = (diff & 0x80000000u) | ((tlbSize & diff & 0x80000000u) >> 3);
+            } else if (hp) {
+                // r2 0x18 and r1 0 as passed, r0 from the TLB routines, r3 the KData word; flags from cmp r4 (0), r3.
+                const uint32_t diff = 0u - tlbSize;
+                r[0] = 0;
+                r[1] = 0;
+                r[2] = 0x18;
+                r[3] = tlbSize;
+                r[12] = 0;
                 flags = (diff & 0x80000000u) | ((tlbSize & diff & 0x80000000u) >> 3);
             } else if (de) {
                 // r2 0x18 and r1 0 as passed, r0 from the TLB routines, r3 the zone word; the zone tests leave Z set,

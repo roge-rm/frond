@@ -152,6 +152,9 @@ enum SegId : uint8_t {
     // r2's bits 0, 2 and 1 (beq taken), bit 3 (length 0 against the KData word, bne taken, bl to the I TLB), bit 4
     // (the same, D TLB), the frame back.
     dbgFlush1, dbgFlush2, dbgFlush3, dbgFlush4, dbgFlush5, dbgTlbI, dbgFlush6, dbgFlush7, dbgTlbD, dbgFlush8,
+    // The rx5915 OAL's cache routine with r2 0x18 (wince_hle.h, rx5915): the tests of r2's bits 0, 2 and 1 (beq taken),
+    // bit 3 (length 0 against the KData word, bne taken) and bit 4 (the same), each with its TLB routine, the return.
+    hpFlush1, hpFlush2, hpFlush3, hpFlush4, hpFlush5, hpTlbI, hpFlush6, hpFlush7, hpTlbD, hpFlush8,
     segCount
 };
 constexpr Seg kSegs[segCount] = {
@@ -185,7 +188,8 @@ constexpr unsigned kSegCount = rx1950::segCount;
 // The cache and TLB flush the slot clear ends with: the rx1950 OAL's (interrupts off, I and D TLB, interrupts back)
 // or the Device Emulator OAL's (a CeLog zone test, the I and D TLB, the zone test again).
 // deDebug: the WM 6.5.3 Device Emulator OAL's, built without optimisation (no CeLog test; the I and D TLB).
-enum class Flush : uint8_t { rx1950, deviceEmulator, deDebug };
+// rx5915: the rx5915 OAL's (no interrupts off, no CeLog test; the I and D TLB).
+enum class Flush : uint8_t { rx1950, deviceEmulator, deDebug, rx5915 };
 
 // One kernel build's slot routines. The clear, memset, restore and abort handler are the same code in every CE 5.0
 // build, at other addresses (the rx1950's segments moved, kernelSegs); the flush is the OAL's.
@@ -198,7 +202,7 @@ struct Kernel {
     uint32_t litFlag2;  // CE 5.2: the literal holding the second flag's address (clearH), 0 for none
     Flush flush;
     uint32_t litZone;  // deviceEmulator: the flush's literal holding the CeLog zone mask's address
-    uint32_t tlbSize;  // deviceEmulator: the KData word the flush compares the length with
+    uint32_t tlbSize;  // deviceEmulator, deDebug and rx5915: the KData word the flush compares the length with
     const Range *clear;
     uint32_t clearCount;
     const Range *restore;
@@ -572,8 +576,54 @@ constexpr Kernel kDeWm653 = {
     240, 204, false,
 };
 
+// HP iPAQ rx5915, Windows Mobile 5 (CE 5.0): the rx1950's routines at other addresses with another OAL cache routine
+// (8023d7e0), which the TLB routines follow. It leaves the interrupts alone and, for r2 0x18 and length 0, calls the
+// whole I TLB (8023d954) and D TLB (8023d940) routines when the KData word at ffffcb04 isn't 0.
+namespace rx5915 {
+constexpr uint32_t kClearHead = 0x80208cf8, kMemset = 0x80240fec, kRestoreHead = 0x802096d0, kHandler = 0x802056b8;
+constexpr uint32_t kBranch = 0x8023d750, kFlush = 0x8023d7e0, kTlbI = 0x8023d954, kTlbD = 0x8023d940;
+constexpr Range kClearRanges[] = {
+    {kClearHead, nullptr, 74, 0xb6ff8b1468c3e52aull}, {kMemset, nullptr, 5, 0x03b64107e518c20full},
+    {kMemset + 20, nullptr, 22, 0x3e0ea51c6105681aull}, {kFlush, nullptr, 96, 0x7fbad381390877daull},
+};
+constexpr Range kRestoreRanges[] = {{kRestoreHead, nullptr, 95, 0x85044ac63f1ac4c8ull}};
+constexpr Range kAbortRanges[] = {
+    {rx1950::kAbortHead, nullptr, 1, 0x22eee9844e3598d4ull}, {0xffff03f0, nullptr, 1, 0x1acbbe170d27dd23ull},
+    {kBranch, nullptr, 1, 0xdc876c88af14a6cdull}, {kHandler, nullptr, 20, 0xf74a327da17de0f2ull},
+    {0x802065bc, nullptr, 1, 0xf3c14b484e2b0653ull},
+};
+constexpr KernelSegs kernelSegs5915() {
+    using namespace rx1950;
+    KernelSegs k = kernelSegs(kClearHead, kMemset, kRestoreHead, kHandler, kBranch, kFlush, kTlbI, kTlbD);
+    for (unsigned i = deFlush1A; i <= deFlush9B; i++) k.segs[i] = {};
+    k.segs[hpFlush1] = {kFlush, 7, 0};                 // push, three movs, ldr, tst, beq
+    k.segs[hpFlush2] = {kFlush + 0x68, 2, 0};          // bit 2
+    k.segs[hpFlush3] = {kFlush + 0xb0, 2, 0};          // bit 1
+    k.segs[hpFlush4] = {kFlush + 0xf8, 7, 1u << 3};    // bit 3 set: beq fails, the length test, bne
+    k.segs[hpFlush5] = {kFlush + 0x120, 1, 0};         // bl
+    k.segs[hpTlbI] = {kTlbI, 3, 0};
+    k.segs[hpFlush6] = {kFlush + 0x124, 5, 1u << 1};   // bit 4 the same
+    k.segs[hpFlush7] = {kFlush + 0x148, 1, 0};
+    k.segs[hpTlbD] = {kTlbD, 3, 0};
+    k.segs[hpFlush8] = {kFlush + 0x14c, 2, 0};         // pop, bx lr
+    return k;
+}
+constexpr KernelSegs kSegs = kernelSegs5915();
+}  // namespace rx5915
+constexpr Kernel kRx5915 = {
+    "rx5915", rx5915::kClearHead, rx5915::kRestoreHead, rx5915::kHandler + 0x48, rx5915::kClearHead + 0x120,
+    rx5915::kClearHead + 0x12c, rx5915::kClearHead + 0x130, rx5915::kClearHead + 0x134,
+    rx5915::kRestoreHead + 0x188, rx5915::kRestoreHead + 0x190, rx5915::kRestoreHead + 0x19c, 0,
+    Flush::rx5915, 0, 0xffffcb04,
+    rx5915::kClearRanges, sizeof rx5915::kClearRanges / sizeof(Range),
+    rx5915::kRestoreRanges, sizeof rx5915::kRestoreRanges / sizeof(Range),
+    rx5915::kAbortRanges, sizeof rx5915::kAbortRanges / sizeof(Range),
+    rx5915::kSegs.segs,
+    240, 204, false,
+};
+
 constexpr const Kernel *kKernels[] = {&kRx1950, &kDeWm5, &kDeWm614, &kDePpc, &kDeWm6, &kDeWm6Std, &kDeWm61, &kDeWm65,
-                                      &kDeWm653};
+                                      &kDeWm653, &kRx5915};
 
 // FROND_KERNEL_HLE=0 leaves only the rx1950's table on, for measuring the other kernels against Fast without them.
 inline bool kernelOn(const Kernel &k) {
