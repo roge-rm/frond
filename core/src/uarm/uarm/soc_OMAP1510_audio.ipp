@@ -7,8 +7,7 @@ struct OmapDsp {
     static constexpr unsigned sampleBytes = 0x80000;
     static constexpr unsigned heapHeader = 0x184, blockHeader = 12;
     static constexpr unsigned maxSizeClasses = 17;
-    static constexpr unsigned messageInput = 0x1fef0, messageOutput = 0x1ff78;
-    static constexpr unsigned messageHeader = 8, messageSize = 16, messageSlots = 8;
+    static constexpr unsigned messageHeader = 8, messageSize = 16;
     static constexpr uint16_t captureFrames = 512;
 
     struct Stream {
@@ -26,18 +25,40 @@ struct OmapDsp {
         uint16_t count = 0;
     };
 
+    // Where one DSP image and its Bridge keep things in shared memory.
+    struct Layout {
+        uint32_t shared;  // Offset in SDRAM.
+        unsigned channelInput, channelOutput, messageInput, messageOutput, messageSlots;
+        uint16_t doorbell;
+        // The RMS functions that make a node, and those that only return a status.
+        std::array<uint32_t, 2> create;
+        std::array<uint32_t, 10> status;
+        // The function that makes the node every audio setting goes to.
+        uint32_t deviceNode;
+        // The audio nodes are Palm's.
+        bool palmAudio;
+    };
+    static constexpr Layout palm{0xf00000, 24, 0xff84, 0x1fef0, 0x1ff78, 8, 1, {0x1693c, 0x2593c},
+        {0x16df9, 0x25df9, 0x16c4a, 0x25c4a, 0x16eb7, 0x25eb7, 0x16886, 0x25886, 0x168a5, 0x258a5}, 0, true};
+    // Execute, delete, write memory, configure, priority and copy.
+    static constexpr Layout helen{0x10, 0x298, 0x1004c, 0x1fe00, 0x1fef8, 15, 0x800, {0x2b460c},
+        {0x2b6020, 0x2b5018, 0x2b58f0, 0x2b6e20, 0x2b68ec, 0x2b6a10}, 0x2ab020, false};
+
+    const Layout& layout;
     AudioQueue* queue = nullptr;
     AudioInputSource input{};
     bool microphoneFenced = false;
     std::array<Reply, 16> replies{};
     Stream capture{};
     std::array<Playback, 16> playback{};
-    uint32_t nodeCount = 0;
+    uint32_t nodeCount = 0, deviceNode = 0;
     bool ready = false, asleep = false, irq = false;
     uint32_t playPhase = 0;
     uint64_t nextRequest = UINT64_MAX;
     uint64_t playAt = 0, captureAt = 0;
     uint32_t toneFrames = 0, tonePhase = 0, toneFrequency = 0, toneVolume = 0;
+
+    explicit OmapDsp(const Layout& layout) : layout(layout) {}
 
     void startTone(uint32_t frequency, uint32_t amplitude, uint32_t duration, uint64_t now) {
         if (!frequency || frequency >= outputRate / 2 || !amplitude || amplitude > 64) return;
@@ -124,26 +145,30 @@ struct OmapDsp {
         return 0;
     }
 
-    static void initialiseMessages(uint8_t* shared) {
-        std::fill_n(shared + messageInput, messageHeader, 0);
-        std::fill_n(shared + messageOutput, messageHeader, 0);
-        put(shared, messageInput, 1);
-        put(shared, messageOutput, 1);
+    void initialiseMessages(uint8_t* shared) const {
+        std::fill_n(shared + layout.messageInput, messageHeader, 0);
+        std::fill_n(shared + layout.messageOutput, messageHeader, 0);
+        put(shared, layout.messageInput, 1);
+        put(shared, layout.messageOutput, 1);
     }
 
     void exchangeMessages(uint8_t* shared) {
-        auto* out = shared + messageOutput;
+        auto* out = shared + layout.messageOutput;
         const unsigned size = get(out, 4);
         if (get(out, 0) || !size) return;
-        auto* in = shared + messageInput;
+        auto* in = shared + layout.messageInput;
         // Keep the ARM's message pending until it has read the previous reply.
         if (!get(in, 0)) return;
         unsigned replies = 0;
-        for (unsigned i = 0; i < std::min(size, messageSlots); ++i) {
+        for (unsigned i = 0; i < std::min(size, layout.messageSlots); ++i) {
             const auto* message = out + messageHeader + i * messageSize;
             const uint16_t command = get(message, 2);
             // MSGQ dwords are little-endian. RMS_EXIT and RMS_KILLTASK use the
             // same acknowledgement, with the exit status in arg1.
+            if (deviceNode && wide(message, 12) == deviceNode && !get(message, 0) && command < 0x1000) {
+                answerDevice(message, in + messageHeader + replies++ * messageSize);
+                continue;
+            }
             if (get(message, 0) || (command != 0x8000 && command != 0x1000)) continue;
             auto* response = in + messageHeader + replies++ * messageSize;
             std::fill_n(response, messageSize, 0);
@@ -161,6 +186,17 @@ struct OmapDsp {
         irq = true;
     }
 
+    // The device node repeats a request once it's done. Those that may fail also carry a result, not 0 for success.
+    static void answerDevice(const uint8_t* message, uint8_t* response) {
+        std::copy_n(message, messageSize, response);
+        const unsigned command = get(message, 2);
+        if (command == 7 || command == 8) put(response, 6, 1);
+        else if (command == 6 || (command >= 0x1e && command <= 0x20) || (command >= 0x22 && command <= 0x25)) {
+            put(response, 8, 0);
+            put(response, 10, 1);
+        }
+    }
+
     void updateRequestDeadline() {
         nextRequest = UINT64_MAX;
         for (const auto& player : playback)
@@ -173,7 +209,7 @@ struct OmapDsp {
             replies = {};
             capture = {};
             playback = {};
-            nodeCount = playPhase = 0;
+            nodeCount = deviceNode = playPhase = 0;
             nextRequest = UINT64_MAX;
             playAt = captureAt = 0;
             toneFrames = tonePhase = toneFrequency = toneVolume = 0;
@@ -197,7 +233,7 @@ struct OmapDsp {
             auto& packet = replies[channel];
             if (packet.count) {
                 for (unsigned i = 0; i < packet.count; ++i)
-                    put(shared, 24 + i * 2, packet.words[i]);
+                    put(shared, layout.channelInput + i * 2, packet.words[i]);
                 put(shared, 6, channel);
                 put(shared, 8, packet.count);
                 put(shared, 16, 0);
@@ -212,24 +248,18 @@ struct OmapDsp {
     }
 
     void rms(const uint8_t* packet, unsigned bytes) {
-        // The updated library moves the RMS entry points. Both libraries use
-        // the same request and reply layout.
         const uint32_t fn = wide(packet, 0);
-        switch (fn) {
-            case 0x1693c: case 0x2593c:
-                if (bytes >= 16) ++nodeCount;
-                reply(1, {{0, 0, uint16_t(nodeCount >> 16), uint16_t(nodeCount)}, 6});
-                break;
-            case 0x16df9: case 0x25df9:
-            case 0x16c4a: case 0x25c4a:
-            case 0x16eb7: case 0x25eb7:
-            case 0x16886: case 0x25886:
-            case 0x168a5: case 0x258a5:
-                reply(1, {{0, 0}, 6});
-                break;
-            default:
-                reply(1, {{0x8000, 0x4005}, 6});
-                break;
+        const auto in = [fn](const auto& list) { return fn && std::find(list.begin(), list.end(), fn) != list.end(); };
+        if (in(layout.create)) {
+            if (bytes >= 16) {
+                ++nodeCount;
+                if (layout.deviceNode && wide(packet, 4) == layout.deviceNode) deviceNode = nodeCount;
+            }
+            reply(1, {{0, 0, uint16_t(nodeCount >> 16), uint16_t(nodeCount)}, 6});
+        } else if (in(layout.status)) {
+            reply(1, {{0, 0}, 6});
+        } else {
+            reply(1, {{0x8000, 0x4005}, 6});
         }
     }
 
@@ -307,11 +337,11 @@ struct OmapDsp {
         if (!get(shared, 10)) return;
         const unsigned channel = get(shared, 12);
         const unsigned bytes = get(shared, 14) * 2;
-        const auto* packet = shared + 0xff84;
+        const auto* packet = shared + layout.channelOutput;
         if (bytes >= 4 && bytes <= 0xff6c) {
             if (channel == 0) {
                 rms(packet, bytes);
-            } else {
+            } else if (layout.palmAudio) {
                 // Leave a second playback buffer in the mailbox until the current
                 // one has been returned to the shared heap.
                 if (channel < 15 && bytes >= 14 && get(packet, 2) == 6 && get(packet, 4) == 0 &&
@@ -340,7 +370,7 @@ struct OmapDsp {
             asleep = command != 0x2001;
             return;
         }
-        if (command != 1) return;
+        if (command != layout.doorbell) return;
         receiveChannel(shared, now);
         exchangeMessages(shared);
         send(shared);
@@ -453,6 +483,7 @@ struct OmapDsp {
     template <typename Helper>
     void state(Helper& h, uint32_t version) {
         h.DoBool(ready).DoBool(asleep).DoBool(irq).Do32(nodeCount);
+        if (layout.deviceNode) h.Do32(deviceNode);
         if (version == 3) {
             Playback old;
             uint32_t oldCaptureSlot = 0;

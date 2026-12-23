@@ -373,6 +373,8 @@ struct Lcd {
 struct McBsp {
     std::array<uint16_t, 19> registers{};
     bool receiveReady = false;
+    // Says the transmitter is empty again as soon as a word is written.
+    bool emptiesAtOnce = false;
     uint16_t received = 0xffff;
 
     bool access(unsigned offset, unsigned size, bool write, uint32_t& value, OmapSdSpi* card) {
@@ -397,7 +399,7 @@ struct McBsp {
         }
         if (offset == 0x0a && write && !(value & 1)) receiveReady = false;
         readWrite(registers[offset / 2], write, value);
-        if (!write && offset == 8 && (value & 1)) value |= 6;
+        if (!write && offset == 8 && (value & 1)) value |= emptiesAtOnce ? 2 : 6;
         if (!write && offset == 0x0a && receiveReady) value |= 2;
         return true;
     }
@@ -448,9 +450,9 @@ struct Omap1510::Impl {
         bool pending = false;
     };
     std::array<DspMailbox, 2> armToDsp{};
-    OmapDsp dsp;
+    OmapDsp dsp{board.helen ? OmapDsp::helen : OmapDsp::palm};
 
-    uint8_t* dspShared() { return sdram.data.buffer + 0xf00000; }
+    uint8_t* dspShared() { return sdram.data.buffer + dsp.layout.shared; }
     Trace trace = nullptr;
     void* traceContext = nullptr;
     uint32_t dpll = (12u << 7) | 0x2013;
@@ -493,7 +495,7 @@ struct Omap1510::Impl {
         unsigned request() const { return regs[1] & 31; }
     };
     std::array<DmaChannel, 9> dma{};
-    uint64_t nextDma = UINT64_MAX;
+    uint64_t nextDma = UINT64_MAX, nextPanelWord = UINT64_MAX;
     bool watchdogUnlock = false;
     uint32_t watchdogMode = 0x8000;
     uint32_t watchdogControl = 0, watchdogLoad = 0;
@@ -539,7 +541,7 @@ struct Omap1510::Impl {
         // The ID word at 0xfffed400 is the OMAP1510's. The kernel sorts out its interrupt lines by it.
         // What each MPU timer had left when it was stopped. The kernel reads it back then.
         std::array<uint32_t, 3> stoppedCount{};
-        std::array<Register, 3> registers{{{resetStatus, 1}, {0xfffed400, 0x03310115}, {0xfffecc08}}};
+        std::array<Register, 4> registers{{{resetStatus, 1}, {0xfffed400, 0x03310115}, {0xfffecc08}, {0xfffecc34}}};
     } extras{board.cpuHz};
 
     Impl(uint8_t* flash, uint32_t bootOffset, const Omap1510Board& board) : board(board), sdram(board.dramSize) {
@@ -568,6 +570,8 @@ struct Omap1510::Impl {
                 !memRegionAdd(mem, sdramEnd, sramBase - sdramEnd, accessIo, this) ||
                 !memRegionAdd(mem, sramEnd, dspRamBase - sramEnd, accessIo, this)) std::abort();
             i2c.keyboard = &extras.keyboard;
+            // The sound amplifier's port. Its driver waits for each byte to go out.
+            mcbsp2.emptiesAtOnce = true;
         }
         core = cpuInit(board.helen ? board.entry : loaderFlashBase + bootOffset, mem, ARM_MEMORY_SYSTEM_MMU, false, true, -1,
                        0x54029252, 0x0514a1da, patches, nullptr, state, ArmCpuModel::arm925t);
@@ -837,8 +841,40 @@ struct Omap1510::Impl {
         setPending(level1, 19 + line, pending(line) || (line < 3 && pending(line + 6)));
     }
 
+    // uWire takes a word from request 7 each time it has sent the last one.
+    static constexpr unsigned panelRequest = 7;
+    void schedulePanelWord(uint64_t now) {
+        const bool ready = (uWire[6] & 5) == 5 && (uWire[5] & 1) &&
+            std::any_of(dma.begin(), dma.end(), [](const auto& channel) {
+                return channel.enabled() && channel.request() == panelRequest;
+            });
+        if (!ready) nextPanelWord = UINT64_MAX;
+        else if (nextPanelWord == UINT64_MAX) {
+            constexpr std::array<uint8_t, 4> inputDivider{2, 4, 7, 10}, selectDivider{2, 4, 8, 8};
+            const unsigned select = (uWire[1] >> 10) & 3, bits = (uWire[1] >> 5) & 31;
+            const unsigned rate = uWire[select < 2 ? 2 : 3] >> (select & 1 ? 9 : 3) & 3;
+            nextPanelWord = now + std::max<uint64_t>(1, uint64_t(bits) * inputDivider[(uWire[4] >> 1) & 3] *
+                                                            selectDivider[rate] * board.cpuHz / 12000000);
+        }
+    }
+
+    void movePanelWord() {
+        nextPanelWord = UINT64_MAX;
+        for (unsigned n = 0; n < dma.size(); ++n) {
+            auto& ch = dma[n];
+            if (!ch.enabled() || ch.request() != panelRequest) continue;
+            uint16_t word = 0;
+            const bool ok = (ch.source - sdramBase <= sdram.data.size - 2 || ch.source - sramBase <= sramSize - 2) &&
+                            memAccess(mem, ch.source, 2, false, &word);
+            if (ok) extras.panels.transfer((uWire[1] >> 10) & 3, word, (uWire[1] >> 5) & 31, 0);
+            advanceDma(n, true, 2, ok);
+            break;
+        }
+        schedulePanelWord(cycle);
+    }
+
     void scheduleDma(uint64_t now) {
-        // UART2's channels move when its FIFOs do.
+        // UART2's channels move when its FIFOs do and uWire's have their own deadline.
         const bool running = std::any_of(dma.begin(), dma.end(), [this](const auto& channel) {
             return channel.enabled() && !(board.helen && channel.request() < 16);
         });
@@ -857,7 +893,8 @@ struct Omap1510::Impl {
         auto& ch = dma[n];
         if (size != 2 || (address & 1) || index > ch.regs.size()) return false;
         if (index == ch.regs.size()) {
-            const bool transmit = ch.request() == 16 || (board.helen && ch.request() == 14);
+            const bool transmit = ch.request() == 16 ||
+                                  (board.helen && (ch.request() == 14 || ch.request() == panelRequest));
             if (!write) value = uint16_t(transmit ? ch.source : ch.destination);
             return true;
         }
@@ -874,12 +911,14 @@ struct Omap1510::Impl {
             if (ch.enabled()) return true;
             const unsigned request = value & 31;
             const bool phone = board.helen && (request == 14 || request == 15);
-            const bool transmit = request == 16 || request == 14;
-            const uint32_t transmitPort = phone ? uart2Base : mcbsp2Base + 6;
+            const bool panel = board.helen && request == panelRequest;
+            const bool transmit = request == 16 || request == 14 || panel;
+            const uint32_t transmitPort = phone ? uart2Base : panel ? uWireBase : mcbsp2Base + 6;
             const uint32_t receivePort = phone ? uart2Base : mcbsp2Base + 2;
             const uint32_t source = ch.regs[4] | (uint32_t(ch.regs[5]) << 16);
             const uint32_t destination = ch.regs[6] | (uint32_t(ch.regs[7]) << 16);
-            if ((request != 16 && request != 17 && !phone) || (phone && (ch.regs[0] & 3)) || !ch.regs[8] || !ch.regs[9] ||
+            if ((request != 16 && request != 17 && !phone && !panel) || (phone && (ch.regs[0] & 3)) ||
+                (panel && (ch.regs[0] & 3) != 1) || !ch.regs[8] || !ch.regs[9] ||
                 (ch.regs[0] & 3) > 1 || ((value >> 12) & 3) == 3 || ((value >> 14) & 3) == 3 ||
                 (transmit ? destination != transmitPort || (value & 0xc000)
                           : source != receivePort || (value & 0x3000)))
@@ -891,7 +930,10 @@ struct Omap1510::Impl {
         }
         readWrite(ch.regs[index], write, value);
         if (write && index == 1) scheduleDma(now);
-        if (write && index == 1 && board.helen && ch.enabled() && ch.request() < 16) nextDma = now;
+        if (write && index == 1 && board.helen) {
+            schedulePanelWord(now);
+            if (ch.enabled() && (ch.request() == 14 || ch.request() == 15)) nextDma = now;
+        }
         if (write && index == 2) updateDmaIrq(n);
         return true;
     }
@@ -971,7 +1013,7 @@ struct Omap1510::Impl {
 
     uint64_t nextDeadline() const {
         uint64_t next = std::min({lcd.nextFrame, rtc.nextSecond, dsp.deadline(), uart1.deadline(), uart3.deadline(), nextDma});
-        if (board.helen) next = std::min({next, extras.uart2.deadline(), extras.mmc.finish});
+        if (board.helen) next = std::min({next, extras.uart2.deadline(), extras.mmc.finish, nextPanelWord});
         if (extras.phone) next = std::min(next, extras.phone->link().deadline());
         if (!hostIoPaused) next = std::min(next, bluetooth.nextPoll);
         for (const auto& timer : mpuTimers)
@@ -982,6 +1024,7 @@ struct Omap1510::Impl {
 
     void tick() {
         if (cycle >= nextDma) tickDma();
+        if (cycle >= nextPanelWord) movePanelWord();
         if (!hostIoPaused && cycle >= bluetooth.nextPoll) {
             bluetooth.poll(cycle);
             scheduleBluetooth(cycle);
@@ -1065,7 +1108,15 @@ struct Omap1510::Impl {
                     }
                     uWire[1] |= 0x8000;
                 }
-            } else uWire[index] = value;
+            } else {
+                uWire[index] = value;
+                if (board.helen) {
+                    // With automatic sending on, a word goes out when it is written.
+                    if (index == 0 && (uWire[6] & 4))
+                        extras.panels.transfer((uWire[1] >> 10) & 3, value, (uWire[1] >> 5) & 31, 0);
+                    schedulePanelWord(now);
+                }
+            }
             return true;
         }
         if (address >= uart1Base && address < uart1Base + 0x60) {
@@ -1152,7 +1203,7 @@ struct Omap1510::Impl {
                     return true;
                 case 0x0c:
                     if (write) return false;
-                    value = dsp.irq ? 1 : 0;
+                    value = dsp.irq ? dsp.layout.doorbell : 0;
                     dsp.irq = false;
                     level1.pending &= ~(1u << 10);
                     return true;
@@ -1167,7 +1218,7 @@ struct Omap1510::Impl {
         if (address == 0xfffece10 && write) {
             uint32_t previous = 0;
             accessRegisters(registers, address, false, previous);
-            if (board.tungstenT && ((previous ^ value) & 2)) dsp.reset(dspShared(), value & 2);
+            if ((board.tungstenT || board.helen) && ((previous ^ value) & 2)) dsp.reset(dspShared(), value & 2);
         }
         if (address == 0xfffece18 && !write) {
             accessRegisters(registers, address, false, value);

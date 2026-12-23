@@ -1,0 +1,266 @@
+#include "nokia_isi.h"
+
+#include <algorithm>
+#include <string_view>
+#include <utility>
+
+#include "../../common/radio/VirtualSim.h"
+
+namespace {
+// Resources.
+constexpr uint8_t interfaceCheck = 0x00, securityCode = 0x08, simCard = 0x09, network = 0x0a, audioControl = 0x0b,
+                  phoneState = 0x15, phoneEnergy = 0x17, phoneClock = 0x19, phoneInformation = 0x1b,
+                  soundAccessory = 0x1c, permanentMemory = 0x23, lights = 0x3a, simLock = 0x53;
+constexpr uint8_t checkObject = 0x1f, checkRequest = 1, checkReply = 2, checksumGood = 0xa7;
+constexpr uint8_t stateNormal = 1;
+// Where the phone is registered, in the first block of a network answer.
+constexpr uint8_t networkOk = 0, homeNetwork = 0, notAllowed = 6, chosenByPhone = 2;
+constexpr uint8_t registrationBlock = 0, signalBlock = 4, cellBlock = 9, operatorBlock = 0x0a;
+// Statuses of a SIM request.
+constexpr uint8_t simOk = 1, simDisconnected = 6, simNotSupported = 0xfb;
+constexpr uint8_t signalPercent = 80;
+constexpr uint16_t locationArea = 1;
+constexpr uint32_t cell = 1;
+constexpr uint8_t codeAccepted = 0x05, noSimCard = 0x16, codeQuery = 4, codeUnused = 0, deviceCode = 6;
+// A lithium battery well inside its range, in millivolts.
+constexpr uint16_t batteryVoltage = 3900;
+constexpr std::string_view serialNumber = "000000000000000";
+constexpr size_t recordLimit = 256;
+
+constexpr std::array<uint8_t, 12> monthDays{31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+unsigned daysIn(unsigned year, unsigned month) { return monthDays[month] + (month == 1 && !(year % 4)); }
+
+// Year (high byte first), month, day, hour, minute and second. Right for 2000 to 2099.
+std::array<uint8_t, 7> date(uint32_t seconds) {
+    uint32_t days = seconds / 86400;
+    unsigned year = 0, month = 0;
+    for (; days >= (year % 4 ? 365u : 366u); ++year) days -= year % 4 ? 365 : 366;
+    for (; days >= daysIn(year, month); ++month) days -= daysIn(year, month);
+    year += 2000;
+    return {uint8_t(year >> 8), uint8_t(year), uint8_t(month + 1), uint8_t(days + 1),
+            uint8_t(seconds / 3600 % 24), uint8_t(seconds / 60 % 60), uint8_t(seconds % 60)};
+}
+
+// A digit as the SIM keeps it. Past the end it's filler.
+uint8_t digit(std::string_view digits, size_t index) { return index < digits.size() ? digits[index] - '0' : 0x0f; }
+
+// The SIM's own form of its subscriber number: a length, then the digits low half first after a marker.
+std::vector<uint8_t> subscriberNumber(std::string_view digits) {
+    std::vector<uint8_t> bytes{uint8_t(digits.size() / 2 + 1), uint8_t(digit(digits, 0) << 4 | 9)};
+    for (size_t i = 1; i < digits.size(); i += 2) bytes.push_back(digit(digits, i + 1) << 4 | digit(digits, i));
+    return bytes;
+}
+
+// Country and network code, three bytes. A two digit network code leaves a filler in the second.
+std::array<uint8_t, 3> operatorNumber(std::string_view code) {
+    return {uint8_t(digit(code, 1) << 4 | digit(code, 0)), uint8_t(digit(code, 5) << 4 | digit(code, 2)),
+            uint8_t(digit(code, 4) << 4 | digit(code, 3))};
+}
+
+// Back to seconds since 2000, or nothing for a date the clock can't hold.
+std::optional<uint32_t> seconds(const std::array<uint8_t, 7>& date) {
+    const unsigned year = (date[0] << 8 | date[1]) - 2000u, month = date[2] - 1u, day = date[3] - 1u;
+    if (year >= 100 || month >= 12 || day >= daysIn(year, month) || date[4] > 23 || date[5] > 59 || date[6] > 59)
+        return std::nullopt;
+    uint32_t days = year * 365 + (year + 3) / 4 + day;
+    for (unsigned m = 0; m < month; ++m) days += daysIn(year, m);
+    return ((days * 24 + date[4]) * 60 + date[5]) * 60 + date[6];
+}
+}  // namespace
+
+struct NokiaIsi::Request {
+    const uint8_t* message;
+    size_t size;
+    uint64_t now;
+    uint8_t id() const { return message[messageId]; }
+    // A byte after the header, 0 past the end.
+    uint8_t data(size_t index) const { return header + index < size ? message[header + index] : 0; }
+    size_t dataSize() const { return size - header; }
+};
+
+void NokiaIsi::setSender(Send callback, void* context) {
+    send = callback;
+    sendContext = context;
+}
+
+void NokiaIsi::reply(const Request& request, uint8_t id, std::vector<uint8_t> data) {
+    const auto* message = request.message;
+    const size_t counted = header - toObject + data.size();
+    data.insert(data.begin(), {message[media], message[fromDevice], message[toDevice], message[resource],
+                               uint8_t(counted), uint8_t(counted >> 8), message[fromObject], message[toObject],
+                               message[transaction], id});
+    if (send) send(sendContext, std::move(data), request.now);
+}
+
+void NokiaIsi::receive(const uint8_t* message, size_t size, uint64_t now) {
+    if (size < header) return;
+    const Request request{message, size, now};
+    switch (message[resource]) {
+        // The check made at every start. The reply is taken by its last byte.
+        case interfaceCheck:
+            if (message[toObject] == checkObject && request.id() == checkRequest)
+                reply(request, checkReply, {0, checksumGood});
+            break;
+        case securityCode: security(request); break;
+        case simCard: card(request); break;
+        case network: registration(request); break;
+        case audioControl: audio(request); break;
+        case soundAccessory:
+            // The plugged in accessory: none.
+            if (request.id() == 0x2d) reply(request, 0x2e, {0xff, 0});
+            break;
+        case simLock:
+            // Whether the phone only takes some operators' SIMs: no.
+            if (request.id() == 0) reply(request, 1, {0, 0});
+            break;
+        case phoneState: state(request); break;
+        case phoneEnergy: energy(request); break;
+        case phoneClock: clock(request); break;
+        case phoneInformation: information(request); break;
+        case permanentMemory: memory(request); break;
+        case lights:
+            // Fades and patterns of the keyboard and cover lights. Both are taken as done.
+            if (request.id() == 3 || request.id() == 5) reply(request, request.id() + 1, {0, 0});
+            break;
+    }
+}
+
+void NokiaIsi::state(const Request& request) {
+    switch (request.id()) {
+        case 0x02: reply(request, 0x65, {stateNormal, stateNormal}); break;
+        case 0x0b: reply(request, 0x6e, {0, 0}); break;
+        case 0x12: reply(request, 0x75, {0, 0}); break;
+        // Whether the cover lights are on: no.
+        case 0x14: reply(request, 0x77, {0, 1, 2, 0, 0, 0}); break;
+    }
+}
+
+void NokiaIsi::clock(const Request& request) {
+    if (request.id() == 0x0a) {
+        std::vector<uint8_t> data(20);
+        data[0] = 1;
+        if (clockSet) {
+            const auto now = date(*clockSet + request.now / clockHz);
+            std::copy(now.begin(), now.end(), data.begin() + 6);
+            data[16] = 1;
+        }
+        reply(request, 0x0b, std::move(data));
+    } else if (request.id() == 1) {
+        std::array<uint8_t, 7> wanted;
+        for (size_t i = 0; i < wanted.size(); ++i) wanted[i] = request.data(6 + i);
+        const auto time = seconds(wanted);
+        if (time) setClock(*time, request.now);
+        reply(request, 2, {uint8_t(time ? 1 : 2), 0});
+    }
+}
+
+// Requests name a record by group and number. Lengths are high byte first.
+void NokiaIsi::memory(const Request& request) {
+    const uint16_t record = request.data(0) << 8 | request.data(1);
+    if (request.id() == 2) {
+        const size_t size = std::min<size_t>(request.data(8) << 8 | request.data(9), recordLimit);
+        auto& bytes = records[record];
+        bytes.clear();
+        for (size_t i = 0; i < size; ++i) bytes.push_back(request.data(10 + i));
+        reply(request, 3, {0, 0});
+    } else if (request.id() == 4) {
+        const size_t size = std::min<size_t>(request.data(12) << 8 | request.data(13), recordLimit);
+        std::vector<uint8_t> data(14 + size);
+        for (size_t i = 1; i < 14; ++i) data[i] = request.data(i);
+        // A record never written reads as zero.
+        if (const auto found = records.find(record); found != records.end())
+            std::copy_n(found->second.begin(), std::min(size, found->second.size()), data.begin() + 14);
+        reply(request, 5, std::move(data));
+    }
+}
+
+void NokiaIsi::security(const Request& request) {
+    const uint8_t status = sim ? codeAccepted : noSimCard;
+    if (request.id() == 0x11) reply(request, 0x12, {status, status, 0, 0, 0, 0});
+    // Whether a code is in use. Neither the phone nor the VirtualSim has one.
+    else if (request.id() == 1 && request.data(1) == codeQuery) {
+        if (sim || request.data(0) == deviceCode) reply(request, 2, {codeUnused, 0});
+        else reply(request, 3, {noSimCard, 0});
+    }
+}
+
+// Requests name a service first. The answer repeats it, with a status after it.
+void NokiaIsi::card(const Request& request) {
+    const auto answer = [&](uint8_t status, std::vector<uint8_t> data = {}) {
+        data.insert(data.begin(), {request.data(0), status});
+        reply(request, request.id() + 1, std::move(data));
+    };
+    if (!sim) return answer(simDisconnected);
+    switch (request.id()) {
+        case 0x09: case 0xe0: case 0xc0: case 0x29: answer(simOk); break;
+        // The service table: numbers, messages and the SIM's own number, two bits each.
+        case 0x13: answer(simOk, {0xcc, 0, 0x03, 0, 0, 0, 0, 0, 0, 0, 0}); break;
+        case 0x1d: answer(simOk, subscriberNumber(frondRadio::VirtualSim::imsi)); break;
+        default: answer(simNotSupported); break;
+    }
+}
+
+// Blocks start with their number and length.
+void NokiaIsi::registration(const Request& request) {
+    if (request.id() == 0x0b) {
+        if (sim) reply(request, 0x0c, {networkOk, 1, signalBlock, 4, signalPercent, 0});
+        else reply(request, 0x0c, {networkOk, 0});
+    } else if (request.id() == 0) {
+        std::vector<uint8_t> data{networkOk, 1, registrationBlock, 8, sim ? homeNetwork : notAllowed,
+                                  sim ? chosenByPhone : uint8_t(0), 0, 0, 0, 0};
+        if (sim) {
+            const auto code = operatorNumber(frondRadio::VirtualSim::operatorCode);
+            data[1] = 3;
+            data.insert(data.end(), {cellBlock, 20, locationArea >> 8, uint8_t(locationArea), cell >> 24,
+                                     uint8_t(cell >> 16), uint8_t(cell >> 8), uint8_t(cell), code[0], code[1], code[2],
+                                     0, 0, 0, 0, 0, 0, 0, 0, 0});
+            const auto name = frondRadio::VirtualSim::operatorName;
+            const size_t length = (6 + 2 * name.size() + 3) / 4 * 4, start = data.size();
+            data.resize(start + length);
+            data[start] = operatorBlock;
+            data[start + 1] = length;
+            data[start + 2] = 1;
+            data[start + 5] = name.size();
+            for (size_t i = 0; i < name.size(); ++i) data[start + 7 + 2 * i] = name[i];
+        }
+        reply(request, 1, std::move(data));
+    }
+}
+
+void NokiaIsi::audio(const Request& request) {
+    // Which accessory a part of the sound goes through: none.
+    if (request.id() == 0) reply(request, 1, {1, 0});
+    else if (request.id() == 0x11) reply(request, 0x12, {request.data(0), 1, 2, 6, request.data(1), 0, 0, 0});
+}
+
+// The mask names the values wanted, each answered in a block of its own.
+void NokiaIsi::energy(const Request& request) {
+    if (request.id() != 6) return;
+    if (request.data(1) & 0x20)
+        reply(request, 7, {1, 1, 0x0f, 4, uint8_t(batteryVoltage >> 8), uint8_t(batteryVoltage)});
+}
+
+void NokiaIsi::information(const Request& request) {
+    constexpr uint8_t serialNumberBlock = 0x41, settingsBlock = 'G';
+    const auto refuse = [&] { reply(request, request.id() + 1, {1, 0}); };
+    if (request.id() == 0) {
+        if (request.data(0) != serialNumberBlock) return refuse();
+        std::vector<uint8_t> data{0, 1, serialNumberBlock, uint8_t(4 + serialNumber.size() + 1), 0,
+                                  uint8_t(serialNumber.size() + 1)};
+        data.insert(data.end(), serialNumber.begin(), serialNumber.end());
+        data.push_back(0);
+        reply(request, 1, std::move(data));
+    } else if ((request.id() == 2 || request.id() == 4) && request.data(2) == settingsBlock) {
+        // Pairs of a setting and its value.
+        std::vector<uint8_t> data;
+        for (size_t i = 0; i < request.data(5); ++i) {
+            const uint8_t setting = request.data(6 + 2 * i);
+            if (request.id() == 4) settings[setting] = request.data(7 + 2 * i);
+            // Product settings start off.
+            else data.insert(data.end(), {setting, settings.count(setting) ? settings[setting] : uint8_t(0)});
+        }
+        if (request.id() == 4) return reply(request, 5, {0, 0});
+        data.insert(data.begin(), {0, 1, settingsBlock, uint8_t(4 + data.size()), 0, request.data(5)});
+        reply(request, 3, std::move(data));
+    } else if (request.id() == 0x0b || request.id() == 0x15 || request.id() == 0x1f) refuse();
+}

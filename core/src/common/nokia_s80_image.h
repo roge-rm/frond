@@ -20,10 +20,14 @@ enum class Status {
 struct Firmware {
     Model model{Model::unknown};
     std::string version;
-    std::vector<uint8_t> core;  // The ROM image linked at 0x50000000.
+    std::vector<uint8_t> core;       // The ROM image linked at 0x50000000.
+    std::vector<uint8_t> extension;  // The language's own ROM image, linked after the core.
     std::vector<uint8_t> rofs;
     std::vector<uint8_t> rofx;
     std::vector<uint8_t> user;  // The whole FAT16 volume.
+
+    // The core and the extension as the boot loader leaves them in memory.
+    std::vector<uint8_t> rom() const;
 };
 
 // True for a flash file with a ROFS, so other firmware checks can be skipped.

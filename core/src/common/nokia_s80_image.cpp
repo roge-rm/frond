@@ -78,28 +78,70 @@ std::string_view onlyBlock(const std::vector<std::string_view>& blocks, std::str
     return found;
 }
 
-// The core's signed block has a version like 05.22(01) and then a raw deflate stream.
-bool inflateCore(const std::vector<std::string_view>& blocks, std::vector<uint8_t>& core, std::string& version) {
+// The ID of a signed block, like 001C03060505.22(01), or nothing.
+std::string_view signedId(std::string_view block) {
+    if (!startsWith(block, signedMagic) || block.size() < 0x44) return {};
+    const auto id = block.substr(0x24, 0x20).substr(0, block.substr(0x24, 0x20).find('\0'));
+    return std::any_of(id.begin(), id.end(), [](char c) { return c < 32 || c >= 127; }) ? std::string_view{} : id;
+}
+
+// A signed block with a version like 05.22(01) and then a raw deflate stream.
+bool inflateSigned(std::string_view block, std::vector<uint8_t>& out, std::string& version) {
     constexpr std::string_view shape{"00.00(00)\0", 10};
-    for (const auto block : blocks) {
-        if (!startsWith(block, signedMagic)) continue;
-        const size_t end = std::min<size_t>(block.size(), 0x100);
-        for (size_t at = 0; at + shape.size() <= end; ++at) {
-            bool match = true;
-            for (size_t i = 0; match && i < shape.size(); ++i)
-                match = shape[i] == '0' ? digit(block[at + i]) : block[at + i] == shape[i];
-            if (!match) continue;
-            const auto stream = block.substr(at + shape.size());
-            size_t bytes = 0;
-            void* data = tinfl_decompress_mem_to_heap(stream.data(), stream.size(), &bytes, 0);
-            const bool good = data && bytes && bytes <= maxCore;
-            if (good) {
-                core.assign(static_cast<uint8_t*>(data), static_cast<uint8_t*>(data) + bytes);
-                version = block.substr(at, shape.size() - 1);
-            }
-            mz_free(data);
-            return good;
+    if (!startsWith(block, signedMagic)) return false;
+    const size_t end = std::min<size_t>(block.size(), 0x100);
+    for (size_t at = 0; at + shape.size() <= end; ++at) {
+        bool match = true;
+        for (size_t i = 0; match && i < shape.size(); ++i)
+            match = shape[i] == '0' ? digit(block[at + i]) : block[at + i] == shape[i];
+        if (!match) continue;
+        const auto stream = block.substr(at + shape.size());
+        size_t bytes = 0;
+        void* data = tinfl_decompress_mem_to_heap(stream.data(), stream.size(), &bytes, 0);
+        const bool good = data && bytes && bytes <= maxCore;
+        if (good) {
+            out.assign(static_cast<uint8_t*>(data), static_cast<uint8_t*>(data) + bytes);
+            version = block.substr(at, shape.size() - 1);
         }
+        mz_free(data);
+        return good;
+    }
+    return false;
+}
+
+// The core is the first signed block with a version.
+bool inflateCore(const std::vector<std::string_view>& blocks, std::vector<uint8_t>& core, std::string& version) {
+    for (const auto block : blocks)
+        if (signedId(block).substr(0, 4) == "001C")
+            return inflateSigned(block, core, version);
+    return false;
+}
+
+// The ROM header fields a core and its extensions share, from offset 0x80 in a core and 0 in an extension.
+struct RomHeader {
+    uint32_t base{0}, size{0}, checksum{0};
+};
+
+RomHeader readRom(std::string_view image, size_t at) {
+    if (image.size() < at + 0x2c) return {};
+    return {read32(image, at + 0xc), read32(image, at + 0x10), read32(image, at + 0x28)};
+}
+
+std::string_view text(const std::vector<uint8_t>& data) {
+    return {reinterpret_cast<const char*>(data.data()), data.size()};
+}
+
+// A pack has an extension ROM for each of its languages. English, language 1, is in all of them.
+bool inflateExtension(const std::vector<std::string_view>& blocks, const std::vector<uint8_t>& core,
+                      std::vector<uint8_t>& extension) {
+    const auto main = readRom(text(core), 0x80);
+    for (const auto block : blocks) {
+        if (signedId(block).substr(0, 4) != "001V") continue;
+        std::string version;
+        if (!inflateSigned(block, extension, version)) return false;
+        const auto header = readRom(text(extension), 0);
+        return main.size >= core.size() && main.size <= maxCore && header.base == main.base + main.size &&
+               header.size >= extension.size() && header.checksum == main.checksum;
     }
     return false;
 }
@@ -118,10 +160,8 @@ bool readRofs(std::string_view image, RofsHeader& header) {
 bool packMatches(const std::vector<std::string_view>& blocks, std::string_view version) {
     bool found = false;
     for (const auto block : blocks) {
-        if (!startsWith(block, signedMagic) || block.size() < 0x44) continue;
-        auto id = block.substr(0x24, 0x20);
-        id = id.substr(0, id.find('\0'));
-        if (id.empty() || std::any_of(id.begin(), id.end(), [](char c) { return c < 32 || c >= 127; })) continue;
+        const auto id = signedId(block);
+        if (id.empty()) continue;
         if (id.size() < version.size() || id.substr(id.size() - version.size()) != version) return false;
         found = true;
     }
@@ -148,6 +188,14 @@ size_t volumeBytes(std::string_view volume) {
 std::vector<uint8_t> copy(std::string_view data) { return {data.begin(), data.end()}; }
 
 }  // namespace
+
+std::vector<uint8_t> Firmware::rom() const {
+    auto image = core;
+    if (extension.empty()) return image;
+    image.resize(readRom(text(core), 0x80).size, 0xff);
+    image.insert(image.end(), extension.begin(), extension.end());
+    return image;
+}
 
 bool LooksLikeCore(std::string_view input) {
     std::vector<std::string_view> blocks;
@@ -180,6 +228,7 @@ Status Import(std::string_view coreFile, std::string_view language, std::string_
     // ROFx is linked to sit where the ROFS partition ends.
     if (rofxHeader.directory != uint64_t(rofsHeader.maximum) + 0x30 || !packMatches(blocks, result.version))
         return Status::otherLanguage;
+    if (!inflateExtension(blocks, result.core, result.extension)) return Status::invalidLanguage;
 
     if (user.empty()) return Status::missingUser;
     blocks.clear();
