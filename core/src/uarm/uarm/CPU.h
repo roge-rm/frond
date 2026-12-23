@@ -315,6 +315,8 @@ void cpuSetVsyncWait(ArmCpu *cpu, uint32_t (*span)(void *, uint32_t cycles, bool
                      void *context);
 // MRC and MCR p15 c3 (domain access control) run in generated code, in every CPU so far (tests).
 uint64_t cpuJitDomainCalls();
+// Whether this CPU was made with the Fast engine.
+bool cpuJitOn(const ArmCpu* cpu);
 // Translated ordinary blocks and instructions executed in generated code.
 bool cpuJitExecutionCounts(const ArmCpu* cpu, uint64_t* blocks, uint64_t* instructions);
 // Fast engine's compile thread counts for this CPU (tests): blocks dropped as stale, and

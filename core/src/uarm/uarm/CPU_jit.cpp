@@ -39,6 +39,7 @@ bool cpuSetFastEngine(bool fast) {
     return true;
 }
 void cpuSetJitSync(bool sync) { jitSetSync(sync); }
+bool cpuJitOn(const ArmCpu *cpu) { return cpu->jit != nullptr; }
 bool cpuJitExecutionCounts(const ArmCpu *cpu, uint64_t *blocks, uint64_t *instructions) {
     // The ARM920T Fast blocks JIT is the lean path's, outside the saved engine (stateFlagFast).
     if (!cpu || !cpu->jit || (cpu->jitLoopOnly && cpu->model != ArmCpuModel::arm926ejs)) return false;
@@ -59,6 +60,7 @@ bool cpuJitCacheClears(const struct ArmCpu *cpu, uint64_t *clears) {
 #else
 bool cpuSetFastEngine(bool fast) { return !fast; }
 void cpuSetJitSync(bool) {}
+bool cpuJitOn(const ArmCpu *) { return false; }
 bool cpuJitExecutionCounts(const ArmCpu *, uint64_t *, uint64_t *) { return false; }
 bool cpuJitCompileCounts(const struct ArmCpu *, uint64_t *, uint64_t *, uint64_t *) { return false; }
 void cpuSetJitCodeCacheSize(size_t) {}
@@ -2198,11 +2200,8 @@ void cpuPrvJitInval(void *ctx, uint32_t va, uint32_t size, bool guest) {
         jitInvalidate(cpu->jit, va, size);
     else if (guest)
         jitGuestInvalidateAll(cpu->jit, cpu->curInstrPC);
-    else {
-        cpu->pxa310ColdSlices = 0;
-        cpu->pxa310InterpreterSlices = 0;
+    else
         jitClear(cpu->jit);
-    }
 }
 
 // FROND_JIT overrides the engine for the PXA and OMAP cores. The ARM920T's per-instruction JIT is its
@@ -2279,7 +2278,6 @@ static JitKernelNote cpuPrvKernelNote(ArmCpu *cpu, bool abort) {
 template <int memorySystemKind>
 uint32_t cpuPrvCycleJit(struct ArmCpu *cpu, uint32_t cycles) {
     uint32_t acc = 0;
-    uint32_t translated = 0;
     CycleProgress progress(cpu, &acc);
     static bool faultReported = false;
     // An idle skip and the run after it show peripherals the time at the start of the run
@@ -2328,7 +2326,6 @@ uint32_t cpuPrvCycleJit(struct ArmCpu *cpu, uint32_t cycles) {
         // Late charges: the log's time field holds runs up to cpuLateMaxBudget.
         const uint32_t room = cpu->lateOn ? std::min(cycles - acc, cpuLateMaxBudget) : cycles - acc;
         const uint32_t ran = jitRun(cpu->jit, cpu->regs, cpsr, room, stop);
-        translated += ran;
         acc += ran;
         cpu->costInJitRun = false;
         // The run's memory charges (Fast at Original).
@@ -2425,16 +2422,6 @@ uint32_t cpuPrvCycleJit(struct ArmCpu *cpu, uint32_t cycles) {
     }
 
     if (kernelStats) jitKernelNoteClocks(acc, cpu->costClocks.core);
-    const auto &policy = cpu->pxa310JitPolicy;
-    if (policy.coldSlices && policy.interpreterSlices) {
-        // After a cold stretch, run through the interpreter before trying translated code again.
-        if (!acc || translated > (acc >> 2)) {
-            cpu->pxa310ColdSlices = 0;
-        } else if (++cpu->pxa310ColdSlices == policy.coldSlices) {
-            cpu->pxa310ColdSlices = 0;
-            cpu->pxa310InterpreterSlices = policy.interpreterSlices;
-        }
-    }
     return acc;
 }
 

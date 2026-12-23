@@ -6393,11 +6393,9 @@ static constexpr uint32_t kMaxUnchecked = 64;
 // measuring and tests, 1 compiles everything at once.
 static constexpr uint32_t kHot = 4;
 
-static uint32_t jitPrvHot(ArmCpuModel model, bool singleStep) {
+static uint32_t jitPrvHot() {
     const char *v = getenv("FROND_JIT_HOT");
     if (v && *v) return std::max<uint32_t>(1, uint32_t(strtoul(v, nullptr, 10)));
-    // On the iPAQ 210, PID changes often discard blocks before they're reused.
-    if (model == ArmCpuModel::pxa310 && !singleStep) return 32;
     return kHot;
 }
 
@@ -6781,7 +6779,7 @@ FrondJit *jitCreate(ArmCpu *cpu, bool singleStep, bool arm926Blocks) {
     const char *branches = getenv("FROND_QUEUED_BRANCHES");
     if (branches && (strcmp(branches, "2") == 0 || strcmp(branches, "4") == 0))
         j->queuedBranches = unsigned(branches[0] - '0');
-    j->hot = jitPrvFastBlocksModel(cpu) && singleStep ? 1 : jitPrvHot(cpuGetModel(cpu), singleStep);
+    j->hot = jitPrvFastBlocksModel(cpu) && singleStep ? 1 : jitPrvHot();
     j->mode = jitPrvCompileThread();
     j->ahead = (model == ArmCpuModel::arm7100 || (model == ArmCpuModel::sa1100 && !cpuSa1100Late(cpu))) ? 0
                                                                                               : jitPrvAhead(j->mode);
@@ -7017,18 +7015,6 @@ void jitClear(FrondJit *j) {
         e.Clear();
     });
     if (j->xscaleFcse) cpuJitForgetTableLines(j->cpu);
-}
-
-Pxa310JitSlicePolicy jitPxa310SlicePolicy() {
-    const auto setting = [](const char *name, uint8_t fallback) {
-        const char *value = getenv(name);
-        if (!value || !*value) return fallback;
-        char *end;
-        const unsigned long number = strtoul(value, &end, 10);
-        return *end || number > UINT8_MAX ? fallback : uint8_t(number);
-    };
-    return {setting("FROND_PXA310_JIT_SHORT", 20), setting("FROND_PXA310_JIT_COLD", 1),
-            setting("FROND_PXA310_JIT_BACKOFF", 128)};
 }
 
 void jitCparWritten(bool changed) {
