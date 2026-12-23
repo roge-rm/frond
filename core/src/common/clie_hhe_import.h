@@ -10,8 +10,10 @@ namespace clieHheFirmware {
 
 inline constexpr size_t maxArchiveSize = 32u << 20;
 
-// tj25 is an i.MX1 machine. Its split ROM has the same form, and its DAL takes the card where it already is.
-enum class Model { ux40, ux50, th55, vz90, tj25 };
+// The TJ models are i.MX1 machines. Their split ROMs have the same form, and their DALs take the card where it
+// already is.
+enum class Model { ux40, ux50, th55, vz90, tj25, tj27, tj35, tj37 };
+inline constexpr bool IsTj(Model model) { return model >= Model::tj25; }
 
 struct SplitRomInfo {
     Model model{};

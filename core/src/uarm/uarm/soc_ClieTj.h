@@ -22,12 +22,15 @@ constexpr int clieTjControlFor(KeyId key) {
     switch (key) {
         case keyIdHard1: return 0;
         case keyIdHard2: return 1;
-        case keyIdUp: return 2;
+        // ASSUMPTION "CLIÉ TJ arrow keys": the ROM names the two keys between the application keys up and down.
+        case keyIdUp:
+        case keyIdLeft: return 2;
         case keyIdHard3: return 3;
         case keyIdJogPress: return 5;
         case keyIdPower: return 6;
         case keyIdHard4: return 7;
-        case keyIdDown: return 8;
+        case keyIdDown:
+        case keyIdRight: return 8;
         case keyIdHotSync: return clieTjHotSyncControl;
         default: return -1;
     }
@@ -47,8 +50,9 @@ class SocClieTj : public SoC, public RomPace {
     ~SocClieTj();
 
     void Reset() override;
-    void HardReset() override { Reset(); }
-    bool HardResetSupported() const override { return false; }
+    // The power key held through the reset, which the ROM answers with its Erase all data screen.
+    void HardReset() override;
+    bool HardResetSupported() const override { return true; }
     uint64_t Run(uint64_t maxCycles, uint64_t cyclesPerSecond) override;
     void SetClockMultiplier(uint32_t num, uint32_t den) override;
 

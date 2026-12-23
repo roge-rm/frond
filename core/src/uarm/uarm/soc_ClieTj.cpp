@@ -34,6 +34,9 @@ constexpr uint32_t idlePinsD = 1u << 9;
 // three equal readings, 200 delay units apart.
 constexpr uint64_t jogQuarterTicks = 200;
 constexpr size_t mostJogNotches = 16;
+
+// Longer than the ROM takes from a reset to its look at the power key.
+constexpr uint32_t hardResetHoldMs = 6000;
 }  // namespace
 
 Imx1ProbeOptions clieTjMachineOptions(Imx1I2cBus* eeprom, uint32_t ramBytes) {
@@ -55,14 +58,16 @@ Imx1ProbeOptions clieTjMachineOptions(Imx1I2cBus* eeprom, uint32_t ramBytes) {
 }
 
 Imx1ClieBoard::Samples clieTjSamples(int x, int y, unsigned batteryPercent) {
-    // The DAL keeps the top nine bits of the 12-bit answer and takes them from 512 (0xf0d4): then X = 56 + x * 404 / 512
-    // and Y = 40 + y * 496 / 512. An answer of 0 means no pen.
+    // The DAL keeps the top nine bits of the 12-bit answer and takes them from 512 (0xf0d4): then x = (X - 56) * 404 / 512
+    // and y = (Y - 40) * 496 / 512 before a calibration. An answer of 0 means no pen.
     const auto raw = [](int base, int scale, int at) {
-        return uint16_t(std::clamp(512 - base - at * scale / 512, 1, 511) << 3);
+        return uint16_t(std::clamp(512 - base - (at * 512 + scale / 2) / scale, 1, 511) << 3);
     };
-    // The battery's top 8 bits, where volts are (raw + 250) / 100. The guest warns at 3.58 V: 3.5 V is taken as empty.
-    const unsigned battery = 100 + std::min(batteryPercent, 100u) * 60 / 100;
-    return {raw(56, 404, x), raw(40, 496, y), uint16_t(battery << 4), 0xfff};
+    // A quarter of the battery against the ADC's 2.5 V reference, in 12 bits. The guest warns at 3.58 V and won't
+    // wake below 3.56 V on battery: 3.5 V is taken as empty, 4.1 V as full.
+    const unsigned millivolts = 3500 + std::min(batteryPercent, 100u) * 6;
+    const uint16_t battery = uint16_t((millivolts * 4096 + 5000) / 10000);
+    return {raw(56, 404, x), raw(40, 496, y), battery, 0xfff};
 }
 
 // The machine as the input code reaches it.
@@ -166,11 +171,19 @@ void SocClieTj::SetClockMultiplier(uint32_t num, uint32_t den) {
 // ASSUMPTION "CLIÉ TJ reset button": the reset hole pulls the i.MX1's RESET_IN, which keeps the SDRAM (24.6.3.1).
 void SocClieTj::Reset() {
     SoC::Reset();
+    // The EEPROM keeps its contents.
+    const auto image = eeprom.image();
     const auto info = imx1MachineLoadState(machine, powerOn.data(), powerOn.size(), imx1StateExternalReset, "power-on");
     if (info.status != Imx1StateStatus::ok)
         std::cerr << "CLIÉ TJ: reset failed: " << imx1StateStatusName(info.status) << std::endl;
+    eeprom.setImage(image);
     StateChanged();
     ApplyBattery();
+}
+
+void SocClieTj::HardReset() {
+    Reset();
+    input.jamAfterRelease(unsigned(clieTjControlFor(keyIdPower)), hardResetHoldMs);
 }
 
 // A stopped machine can't run again, so its state is not worth keeping over a session that can.
