@@ -1,0 +1,152 @@
+#ifndef FROND_SOC_CLIETJ_H
+#define FROND_SOC_CLIETJ_H
+
+#include <deque>
+#include <functional>
+#include <string>
+#include <vector>
+
+#include "SoC.h"
+#include "imx1_boot_probe.h"
+#include "imx1_i2c_eeprom.h"
+#include "syscall_dispatch.h"
+#include "zodiac_input.h"
+
+// The machine's options, with nothing pressed, no stick in and no cable. A saved state only loads into a machine
+// made with these.
+Imx1ProbeOptions clieTjMachineOptions(Imx1I2cBus* eeprom, uint32_t ramBytes);
+
+// The inputs of a CLIÉ TJ25: matrix keys by their Imx1ClieBoard bit, then the HotSync key on PC9.
+constexpr unsigned clieTjHotSyncControl = 9;
+constexpr int clieTjControlFor(KeyId key) {
+    switch (key) {
+        case keyIdHard1: return 0;
+        case keyIdHard2: return 1;
+        case keyIdUp: return 2;
+        case keyIdHard3: return 3;
+        case keyIdJogPress: return 5;
+        case keyIdPower: return 6;
+        case keyIdHard4: return 7;
+        case keyIdDown: return 8;
+        case keyIdHotSync: return clieTjHotSyncControl;
+        default: return -1;
+    }
+}
+
+// What the converter answers for the pen at screen pixel x, y, and for a battery level (DAL 0xece8 and 0xf324).
+Imx1ClieBoard::Samples clieTjSamples(int x, int y, unsigned batteryPercent);
+
+// The Sony CLIÉ TJ25 on the guarded i.MX1 machine the Zodiac runs on, with Imx1ClieBoard's parts. The flash image
+// is built from the split ROM archive (clie_hhe_import.h); a session keeps the archive.
+class SocClieTj : public SoC, public RomPace {
+   public:
+    static constexpr uint32_t romBase = 0x20000000;
+    // nullptr with the reason in error when the ROM can't run.
+    static SocClieTj* Create(DeviceType5 device, const uint8_t* archive, size_t archiveSize, std::vector<uint8_t> image,
+                             std::string& error);
+    ~SocClieTj();
+
+    void Reset() override;
+    void HardReset() override { Reset(); }
+    bool HardResetSupported() const override { return false; }
+    uint64_t Run(uint64_t maxCycles, uint64_t cyclesPerSecond) override;
+    void SetClockMultiplier(uint32_t num, uint32_t den) override;
+
+    // Guest calls through the ROM's PACE, as on the Zodiac (soc_IMX1.h).
+    bool RunToPaceSyscall(uint16_t trap, uint64_t maxCycles, uint64_t cyclesPerSecond) override;
+    bool ExecuteInjected(uint64_t maxCycles, uint64_t cyclesPerSecond) override;
+    void SetTrap0Hook(std::function<bool()> hook) override { trap0Hook = std::move(hook); }
+    bool SkipTrap0Callout() override { return SetGuestRegister(15, paceSites.trap0Site + 4); }
+    bool WakeIdle() override { return false; }
+    const ZodiacPaceSites& PaceSites() const override { return paceSites; }
+    bool GuestCallPending() const override { return guestCall; }
+    bool GuestRegisters(uint32_t (&registers)[16], uint32_t* cpsr = nullptr) const override {
+        return imx1MachineRegisters(machine, registers, cpsr);
+    }
+    bool SetGuestRegister(unsigned reg, uint32_t value) override { return imx1MachineSetRegister(machine, reg, value); }
+    bool ReadGuest(uint32_t address, void* data, uint32_t size) override {
+        return imx1MachineAccessMemory(machine, address, data, size, false);
+    }
+    bool WriteGuest(uint32_t address, const void* data, uint32_t size) override {
+        return imx1MachineAccessMemory(machine, address, const_cast<void*>(data), size, true);
+    }
+    bool PrepareM68kSupport() override { return GuestServicesSupported(); }
+    bool GuestServicesSupported() const override { return paceSites.syscallSite && paceSites.trap0Site; }
+
+    bool Save() override;
+    bool Load(size_t savestateSize, void* savestateData) override;
+    Buffer GetRomData() override { return {.size = archive.size(), .data = archive.data()}; }
+    Buffer GetSavestate() override { return {.size = saved.size(), .data = saved.data()}; }
+    void DumpMMU() override {}
+    void JamKey(enum KeyId key, uint32_t durationMsec) override;
+    uint64_t GetTime() override;
+    uint32_t* GetPendingFrame(uint32_t& firstDirtyLine, uint32_t& lastDirtyLine) override;
+    void ResetPendingFrame() override { framePending = false; }
+    DeviceType5 GetDeviceType() override { return device; }
+    DisplayMode GetDisplayMode() override { return DisplayMode::mode_320x320; }
+    void SuspendTimerInterrupts(bool) override {}
+    bool LcdEnabled() override;
+    void ForwardClock(uint64_t seconds) override;
+    bool BatterySupported() const override { return true; }
+    bool SetBattery(const BatteryPower& value) override;
+    bool PowerSleeping() const override { return imx1MachineSystemStopped(machine); }
+    uint64_t PowerWakes() const override { return wakes; }
+
+    // Exact or Fast, between Run calls only. False on a stopped machine.
+    bool SetFastEngine(bool fast) { return imx1MachineSetFastEngine(machine, fast); }
+    bool FastEngine() const { return imx1MachineFastEngine(machine); }
+    Imx1MachineCheapStatus Status() const { return imx1MachineGetStatus(machine); }
+    uint64_t JitRetired() const { return imx1MachineJitRetired(machine); }
+    uint64_t MemoryHash() const { return imx1MachineMemoryHash(machine); }
+    bool Halted() const { return halted; }
+    // Why a halted machine stopped, in one line. Empty while it runs.
+    std::string StopText() const;
+    // Off, a run always reaches its guest time however busy the host is (tools).
+    void SetHostTimeLimit(bool on) { hostTimeLimit = on; }
+
+   protected:
+    void OnSetFramebufferDirty() override { redraw = true; }
+    bool OnSleep() override { return false; }
+    void OnWakeup() override {}
+    void OnSetAudioQueue(struct AudioQueue*) override {}
+    void OnSetPcmOutputEnabled() override {}
+    void OnSetPcmSuspended() override {}
+    void OnSdInsert() override {}
+    void OnSdRemount() override {}
+    void OnSdEject() override {}
+    std::function<void()> CapturePeripheralInput() override;
+
+   private:
+    explicit SocClieTj(DeviceType5 type) : device(type) {}
+    struct InputPort;
+    void PumpInput();
+    void PumpJog();
+    void StateChanged();
+    void ApplyBattery();
+    bool RunToStop(uint64_t ticks);
+    void EndGuestCall();
+    bool SetPins(unsigned port, uint32_t values, uint32_t mask);
+
+    const DeviceType5 device;
+    std::vector<uint8_t> archive, rom, saved, powerOn;
+    Imx1I2cEeprom eeprom;
+    Imx1Machine* machine{nullptr};
+    bool halted{false}, hostTimeLimit{true}, wasStopped{false};
+    uint64_t wakes{0}, creditRemainder{0};
+    ZodiacPaceSites paceSites{};
+    bool guestCall{false};
+    std::function<bool()> trap0Hook;
+
+    // The picture as last drawn. A frame is drawn when asked for and handed over when it differs.
+    std::vector<uint32_t> frame, drawn;
+    bool framePending{false}, redraw{true};
+
+    ZodiacInput input;
+    int penX{0}, penY{0};
+    // Jog notches still to turn (true is up), and where the wheel is in the one being turned.
+    std::deque<bool> jogNotches;
+    unsigned jogPhase{0};
+    uint64_t jogNext{0};
+};
+
+#endif

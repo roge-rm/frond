@@ -112,6 +112,7 @@ void frondGuestAttentionChanged(int ledColour, bool vibrate, bool lamp);
 #include "session/session_file5.h"
 #include "soc_PXA.h"
 #include "soc_pv.h"
+#include "soc_ClieTj.h"
 #include "soc_IMX1.h"
 #include "soc_TungstenT.h"
 #include "Nokia770Soc.h"
@@ -423,6 +424,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             case clieHheFirmware::Model::ux40: return deviceTypeClieUX40;
             case clieHheFirmware::Model::th55: return deviceTypeClieTH55;
             case clieHheFirmware::Model::vz90: return deviceTypeClieVZ90;
+            case clieHheFirmware::Model::tj25: return deviceTypeClieTJ25;
         }
         return deviceTypeInvalid;
     }
@@ -499,14 +501,16 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 cerr << "CLIÉ split ROM: " << why << endl;
                 return false;
             }
-            const auto size = SocHhe::NandBytes(sessionDevice);
+            // The TJ25's state holds its RAM, as a Zodiac's does.
+            const bool tj = profile->board == DeviceBoard5::imx1ClieTj;
+            const auto size = tj ? 0 : SocHhe::NandBytes(sessionDevice);
             const auto nandFile = std::find_if(contents.media.begin(), contents.media.end(),
                 [](const auto& media) { return media.kind == frondMachine::kindNand; });
             const bool validNand = size ? nandFile != contents.media.end() && nandFile->physicalSize == size
                                         : nandFile == contents.media.end();
             if (clieDevice(image.info.model) != sessionDevice ||
-                contents.memory.size() != SocHhe::RamBytes(sessionDevice) ||
-                contents.ramSize != contents.memory.size() || contents.savestate.empty() ||
+                contents.memory.size() != (tj ? 0 : SocHhe::RamBytes(sessionDevice)) ||
+                contents.ramSize != (tj ? profile->minRam : contents.memory.size()) || contents.savestate.empty() ||
                 contents.displayMode != int(deviceConfigurationDefaultDisplayMode(sessionDevice)) ||
                 !contents.nand.empty() || !validNand) {
                 cerr << "CLIÉ session requires matching split ROM, RAM, saved state and Internal Media" << endl;
@@ -1038,6 +1042,11 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 return false;
             }
             requestedDevice = clieDevice(firmware.info.model);
+            // Not offered yet; --any-firmware runs it for development.
+            if (requestedDevice == deviceTypeClieTJ25 && !options.anyFirmware) {
+                cerr << "The Sony CLIÉ TJ25 isn't available yet." << endl;
+                return false;
+            }
             nor = {norOrSessionLen, norOrSessionData.release()};
             clieRom = std::move(firmware);
             return true;
@@ -3531,6 +3540,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         SoC* soc = nullptr;
         std::unique_ptr<JornadaSoc> jornadaMachine;
         std::unique_ptr<SocHhe> clieMachine;
+        SocClieTj* tjSoc = nullptr;  // kept for the life of the process, as the Zodiac's
         std::unique_ptr<Nokia770Soc> nokiaMachine;
         std::unique_ptr<NokiaN8x0Soc> n8x0Machine;
         std::unique_ptr<NokiaN900Soc> n900Machine;
@@ -3647,6 +3657,24 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             }
             soc = clieMachine.get();
             if (!clieMachine->SetFastEngine(fastEngine)) cerr << "the Fast engine isn't built in here, running Exact" << endl;
+        } else if (board == DeviceBoard5::imx1ClieTj) {
+            if (!clieRom || options.gdbPort || options.experimentalFastAudio || options.lowLatencyQueue) {
+                cerr << "The CLIÉ TJ25 requires its split ROM. GDB and the low-latency audio options are unavailable." << endl;
+                return false;
+            }
+            cpuSetFastEngine(false);  // its machine has an engine of its own
+            string why;
+            tjSoc = SocClieTj::Create(deviceType, static_cast<const uint8_t*>(nor.data), nor.size, std::move(clieRom->bytes), why);
+            clieRom.reset();
+            if (sessionDevice == deviceTypeInvalid) delete[] static_cast<uint8_t*>(nor.data);
+            else free(nor.data);
+            if (!tjSoc) {
+                cerr << deviceProfile5(deviceType)->displayName << ": " << why << endl;
+                return false;
+            }
+            soc = tjSoc;
+            if (fastEngine && !tjSoc->SetFastEngine(true))
+                cerr << deviceProfile5(deviceType)->displayName << ": the Fast engine is not available here, running Exact" << endl;
         } else if (tungstenT) {
             tungstenSoc = make_unique<SocTungstenT>(static_cast<const uint8_t*>(nor.data), deviceType);
             soc = tungstenSoc.get();
@@ -5168,6 +5196,11 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                              << " ms, " << m.cycles() << " clocks (" << m.idleCycles() << " idle), CPU at " << m.runHz()
                              << " Hz, " << m.pollSkips() << " poll skips, " << m.copySkips() << " copy skips" << endl;
                     }
+                    if (tjSoc) {
+                        const auto status = tjSoc->Status();
+                        cout << "clie-tj: " << status.retired << " instructions, " << tjSoc->JitRetired() << " in the JIT, and "
+                             << status.time.ticks * 1000 / 32768 << " ms of guest time" << endl;
+                    }
                     if (zodiac) {
                         const auto status = zodiac->Status();
                         cout << "zodiac: " << status.retired - zodiacStart.retired << " instructions and "
@@ -5181,6 +5214,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 // and nothing is saved over the session.
                 if (zodiac && zodiac->Halted())
                     throw runtime_error(string(deviceProfile5(deviceType)->displayName) + ": the machine stopped: " + zodiac->StopText());
+                if (tjSoc && tjSoc->Halted())
+                    throw runtime_error(string(deviceProfile5(deviceType)->displayName) + ": the machine stopped: " + tjSoc->StopText());
                 if (rx1950Soc && rx1950Soc->Halted())
                     throw runtime_error("HP iPAQ rx1950: the machine stopped: " + rx1950Soc->StopText());
                 if (tungstenSoc && tungstenSoc->Halted())
