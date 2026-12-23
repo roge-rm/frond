@@ -9,6 +9,7 @@
 
 #include "CPU_internal.h"
 #include "spin_skip.h"
+#include "blit_hle.h"
 
 uint32_t *table_thumb2arm = NULL;
 bool table_conditions[256];
@@ -710,6 +711,7 @@ void cpuReset(struct ArmCpu *cpu, uint32_t pc) {
     cpuPrvIdleForget(cpu);
 #ifdef FROND_DYNARMIC
     spinForget(cpu->spin);
+    blitForget(cpu);
 #endif
     icacheInval(cpu->ic);
     systemStateSetUiInitialized(cpu->systemState, false);
@@ -2129,6 +2131,7 @@ void cpuLoad(ArmCpu *cpu, T &loader) {
     cpuPrvIdleForget(cpu);
 #ifdef FROND_DYNARMIC
     spinForget(cpu->spin);
+    blitForget(cpu);
 #endif
     icacheInval(cpu->ic);
 

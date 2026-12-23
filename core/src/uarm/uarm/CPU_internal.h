@@ -566,6 +566,9 @@ struct ArmCpu {
 #ifdef FROND_DYNARMIC
     struct FrondJit *jit;
     struct SpinSkip *spin;  // the idle loop skip (spin_skip.h), or null
+    // The software blit's host version (blit_hle.h), or null, and its loop's address at a pixel's start, 0 until seen.
+    struct BlitHle *blit;
+    uint32_t blitHead;
     // cpuJitMemoryOnly: code fetches outside RAM and ROM fail, and are noted.
     bool jitMemoryOnly, jitRefused;
     bool jitFetchNoFill;  // cpuJitFetchNoFill

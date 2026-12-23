@@ -316,6 +316,14 @@ struct SpinSkipStats {
     uint64_t refusedClocks = 0;  // run in the interpreter for passes that were refused
 };
 SpinSkipStats cpuSpinSkipStats(const ArmCpu *cpu);
+// Fast runs the pixel loop of Windows CE's software blit as host code (blit_hle.h), for this CPU.
+void cpuSetBlitHle(ArmCpu *cpu, bool on);
+// Rows begun, pixels drawn and their clocks, calls that drew any, pixels of those that were plain copies, calls it
+// declined and pixels it left to the guest's code.
+struct BlitHleStats {
+    uint64_t rows = 0, pixels = 0, clocks = 0, calls = 0, copied = 0, declined = 0, refused = 0;
+};
+BlitHleStats cpuBlitHleStats(const ArmCpu *cpu);
 // The Fast engine's hot count for this board (jitSetHot), when it has one.
 void cpuSetJitHot(ArmCpu *cpu, uint32_t hot);
 // The Fast engine keeps user code by TTB across process switches (jitSetTtbTags), for Linux boards.
