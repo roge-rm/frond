@@ -1538,6 +1538,8 @@ void RitaBoard::fillDacFifo(unsigned output) {
         if (traceAudio)
             std::fprintf(stderr, "Rita audio %llu DMA %u complete, %u samples queued\n",
                          static_cast<unsigned long long>(nextDac), dacChannel(output), unsigned(fifo.count));
+        // The controller clears a channel's enable bit at the end of its transfer.
+        regs[4] &= ~1u;
         dmaGlobal[1] |= 1u << dacChannel(output);
         intc.set(0, true);
     }
@@ -1805,6 +1807,7 @@ void RitaBoard::finishMemoryStickDma() {
     auto* const regs = dmaRegs.data() + memoryStickDmaReg;
     regs[read ? 1 : 0] = memoryStickDmaAddress + memoryStickPageBytes;
     regs[3] &= ~dmaLengthMask;
+    regs[4] &= ~1u;
     dmaGlobal[1] |= 1u << memoryStickDma;
     intc.set(0, true);
     if (traceMemoryStick)
@@ -1845,6 +1848,7 @@ void RitaBoard::finishDisplayTransfer() {
     if (bytes) std::memcpy(frame.data() + displayOffset, bytes, displayTransferBytes);
     nextDisplay = 0;
     displayFifo[4] &= ~1u;
+    dmaRegs[lcdDmaReg + 4] &= ~1u;
     dmaGlobal[1] |= lcdDmaBit;
     intc.set(0, true);
     intc.set(11, true);
