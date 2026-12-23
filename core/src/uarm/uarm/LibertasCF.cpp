@@ -178,7 +178,7 @@ void LibertasCF::Poll() {
         if (trace)
             fprintf(stderr, "WIFI RX %zu bytes ethertype=%02x%02x\n", bytes.size(), bytes[12],
                     bytes[13]);
-        rx.push_back(libertas::ReceiveFrame(bytes));
+        rx.push_back(wiring.helper ? libertas::ReceiveFrame(bytes) : libertas::ReceiveFrame(bytes, libertas::noise8305));
     }
     // Palm masks the GPIO edge while it handles a frame. Keep the next frame queued
     // until the driver can latch its interrupt.

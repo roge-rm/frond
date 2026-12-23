@@ -150,12 +150,15 @@ inline std::vector<uint8_t> Reply(const std::vector<uint8_t>& command, bool wire
     return response;
 }
 
+// The 8305's noise floor is a gain code: its driver takes -(24 + 4 * (31 - code)) dBm, so 14 is -92.
+constexpr uint8_t noise8305 = 14;
+
 // RxPD followed by a length-framed 802.3 packet with its LLC/SNAP header.
-inline std::vector<uint8_t> ReceiveFrame(const std::vector<uint8_t>& frame) {
+inline std::vector<uint8_t> ReceiveFrame(const std::vector<uint8_t>& frame, uint8_t noise = 4) {
     std::vector<uint8_t> packet(20, 0);
     put16(packet, 0, 1);
     packet[2] = 50;
-    packet[6] = 4;
+    packet[6] = noise;
     put16(packet, 4, frame.size() + 8);
     put16(packet, 8, packet.size());
     packet.insert(packet.end(), frame.begin(), frame.begin() + 12);
