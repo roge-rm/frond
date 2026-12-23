@@ -230,6 +230,8 @@ std::string ActiveSyncSession::SyncPocketOutlook(FrondRapi* client, SyncProfile&
         StartActiveSyncDesktopSync(client, profile.PcId(), guid, kinds);
         // The guest connects about a second after the start and syncs each folder in turn.
         const auto start = std::chrono::steady_clock::now();
+        bool again = false;
+        int tries = 0;
         for (;;) {
             std::this_thread::sleep_for(std::chrono::milliseconds(250));
             const auto idle = server.Idle();
@@ -238,9 +240,11 @@ std::string ActiveSyncSession::SyncPocketOutlook(FrondRapi* client, SyncProfile&
                 break;
             }
             if (failure = server.Failure(); !failure.empty()) break;
-            if (idle > std::chrono::seconds(2) && server.StartAgain()) {
-                StartActiveSyncDesktopSync(client, profile.PcId(), guid, kinds);
-                continue;
+            // The device refuses while the sync it gave up is still ending.
+            if (idle > std::chrono::seconds(2) && server.StartAgain()) again = true;
+            if (again && idle > std::chrono::seconds(2 * tries + 2)) {
+                again = !RepeatActiveSyncDesktopSync(client, profile.PcId(), guid);
+                tries = again ? tries + 1 : 0;
             }
             if (!server.Requests() && idle > std::chrono::seconds(60)) {
                 failure = "Pocket Outlook didn't start syncing.";
@@ -248,7 +252,7 @@ std::string ActiveSyncSession::SyncPocketOutlook(FrondRapi* client, SyncProfile&
             }
             const auto waiting = server.Unconfirmed();
             const bool confirmed = !waiting.toDevice && !waiting.deleted;
-            if (server.Finished() && idle > std::chrono::seconds(confirmed ? 3 : 10)) break;
+            if (server.Finished() && idle > std::chrono::seconds(confirmed ? 3 : 20)) break;
             if (server.Requests() && idle > std::chrono::seconds(30)) {
                 failure = "Pocket Outlook stopped before every folder synced.";
                 break;

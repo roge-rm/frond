@@ -22,6 +22,10 @@ uint32_t EnsureActiveSyncPartnership(FrondRapi* client, uint32_t profileId, cons
 void StartActiveSyncDesktopSync(FrondRapi* client, uint32_t profileId, const std::string& deviceGuid,
                                 const std::vector<PimKind>& kinds);
 
+// Asks for one more sync with the partnership StartActiveSyncDesktopSync set up on this
+// connection. False when the device doesn't take it.
+bool RepeatActiveSyncDesktopSync(FrondRapi* client, uint32_t profileId, const std::string& deviceGuid);
+
 // The device's TIME_ZONE_INFORMATION in base64 from its registry, or empty when it can't be read.
 // source, if given, gets the registry key it came from.
 std::string ReadActiveSyncTimeZone(FrondRapi* client, std::string* source = nullptr);

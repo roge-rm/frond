@@ -179,10 +179,15 @@ void StartActiveSyncDesktopSync(FrondRapi* client, uint32_t profileId, const std
     uint32_t result = 0;
     if (!FrondRapiSyncResume(client, &result))
         throw std::runtime_error("Windows Mobile didn't resume desktop sync.");
-    const auto request = Wide("<sync xmlns=\"http://schemas.microsoft.com/as/2004/core\" type=\"Interactive\">"
-                              "<partner id=\"" + identity.source + "\"/></sync>");
-    if (!FrondRapiSyncStart(client, request.data(), &result) || int32_t(result) < 0)
+    if (!RepeatActiveSyncDesktopSync(client, profileId, deviceGuid))
         throw std::runtime_error("Windows Mobile didn't start Pocket Outlook sync.");
+}
+
+bool RepeatActiveSyncDesktopSync(FrondRapi* client, uint32_t profileId, const std::string& deviceGuid) {
+    const auto request = Wide("<sync xmlns=\"http://schemas.microsoft.com/as/2004/core\" type=\"Interactive\">"
+                              "<partner id=\"" + PartnershipIdentity(profileId, deviceGuid).source + "\"/></sync>");
+    uint32_t result = 0;
+    return FrondRapiSyncStart(client, request.data(), &result) && int32_t(result) >= 0;
 }
 
 namespace {
