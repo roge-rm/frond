@@ -163,6 +163,7 @@ void SocIpaq210::Schedule(void* context, uint32_t task) {
     if (task == RESCHEDULE_TASK_DMA) self.dmaPending = true;
     else if (task == RESCHEDULE_TASK_SSP) self.sspPending = true;
     else if (task == RESCHEDULE_TASK_NAND) self.nandStarted = true;
+    else if (task == RESCHEDULE_TASK_GRAPHICS) self.graphicsStarted = true;
     else return;
     cpuSetSlowPath(self.cpu, SLOW_PATH_REASON_RESCHEDULE);
 }
@@ -281,7 +282,8 @@ void SocIpaq210::Advance(uint64_t elapsed, uint64_t phasePerCycle, uint32_t step
     }
     if (!asleep) board->TickNand(nandStarted ? 1 : steps);
     if (!asleep && dmaPending) dmaPending = board->TickDma(steps);
-    nandStarted = false;
+    if (!asleep) board->TickGraphics(graphicsStarted ? 1 : steps);
+    nandStarted = graphicsStarted = false;
     if (!asleep && sspPending) {
         sspPending = false;
         for (unsigned i = 0; i < 4; ++i) {
@@ -328,7 +330,7 @@ void SocIpaq210::Advance(uint64_t elapsed, uint64_t phasePerCycle, uint32_t step
     if (frame) {
         pxaLcdSetFramebufferDirty(board->Lcd());
         pxaLcdSetBrightness(board->Lcd(), BacklightLevel());
-        pxaLcdTick(board->Lcd());
+        board->TickLcd();
         board->Registers().TickMiniLcd();
     }
 }
@@ -842,6 +844,7 @@ void SocIpaq210::Load(SavestateLoader<ChunkType>& loader) {
     if (!chunk) return;
     LoadChunkHelper helper(*chunk);
     if (version < 6) quickLogic.usb.Reset();
+    stepPhase = 0;  // not saved: every load goes on the same way
     SaveLoadBoard(helper, version < 6);
     if (version >= 2) {
         touch.SaveLoadAudio(helper);

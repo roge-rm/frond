@@ -316,7 +316,10 @@ bool Pxa3xxRegisters::Clock(uint32_t address, bool write, uint32_t& value) {
                 value = aicsr;
             return true;
         case clockBase + 0xc: valueRegister(cken[0], write, value); return true;
-        case clockBase + 0x10: valueRegister(cken[1], write, value); return true;
+        case clockBase + 0x10:
+            valueRegister(cken[1], write, value);
+            if (write && powerChange) powerChange(powerContext);
+            return true;
         case clockBase + 0x14: valueRegister(ac97Div, write, value); return true;
         case oscillator:
             if (write)
@@ -578,6 +581,7 @@ bool Pxa3xxRegisters::Cp14(ArmCpu* cpu, void* context, bool two, bool read, uint
                     regs.servicePower[1] |= 1;  // PSR[SS2S] selects the retained boot path.
                 }
                 if (mode) cpuSetSleeping(cpu);
+                if (regs.powerChange) regs.powerChange(regs.powerContext);
             }
             break;
         case 10:
