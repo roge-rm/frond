@@ -5,8 +5,14 @@
 
 #include "imx1_clie_board.h"
 
+// The bytes from the start address that a picture reads: a pitch for every row but the last, then one whole row.
+inline uint32_t imx1ClieFrameBytes(const Imx1ClieBoard& board) {
+    const uint32_t height = board.lcdHeight();
+    return height ? board.lcdPitchBytes() * (height - 1) + (board.lcdWidth() * board.lcdDepth() + 7) / 8 : 0;
+}
+
 // Draws what the CLIÉ's LCD controller shows into width x height ABGR pixels, from the SDRAM at its start address
-// (pitch x height bytes). False, with nothing drawn, for a depth it doesn't have.
+// (imx1ClieFrameBytes of it). False, with nothing drawn, for a depth it doesn't have.
 // Below 16 bits the pixels come in byte order from the high bits down, as the ROM's SWAP_SEL gives them.
 inline bool imx1ClieRender(const Imx1ClieBoard& board, const uint8_t* ram, uint32_t* out) {
     const unsigned depth = board.lcdDepth();

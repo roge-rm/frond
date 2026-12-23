@@ -435,7 +435,7 @@ uint32_t* SocClieTj::GetPendingFrame(uint32_t& firstDirtyLine, uint32_t& lastDir
     if (redraw) ClearFramebufferDirty();
     if (!board.lcdEnabled() || board.lcdWidth() != width || board.lcdHeight() != height) return nullptr;
     drawn.resize(size_t(width) * height);
-    const uint8_t* ram = imx1MachinePeekRam(machine, board.lcdStart(), board.lcdPitchBytes() * height);
+    const uint8_t* ram = imx1MachinePeekRam(machine, board.lcdStart(), imx1ClieFrameBytes(board));
     if (!imx1ClieRender(board, ram, drawn.data())) return nullptr;
     const bool changed = drawn != frame;
     if (changed) frame.swap(drawn);

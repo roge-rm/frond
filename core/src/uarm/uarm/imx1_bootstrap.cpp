@@ -625,11 +625,13 @@ void Imx1Bootstrap::usbDmaService() {
             const uint32_t bytes = std::min({channel[2] - moved, clie.usb.dmaBytes(endpoint, toFifo), 0x1000 - (address & 0xfff)});
             uint8_t* page = bytes ? plainPage(address & ~0xfffu, !toFifo) : nullptr;
             if (!page) break;
-            uint8_t* at = page + (address & 0xfff);
+            // With ENDIAN clear the bytes swap inside each word of memory, also where a move starts or ends inside a word.
+            // ASSUMPTION "i.MX1 USB DMA part word": the word's other bytes stay as they are.
             const uint32_t swap = clie.usb.dmaLittleEndian() ? 0 : 3;
             for (uint32_t n = 0; n < bytes; ++n) {
-                if (toFifo) clie.usb.dmaPush(endpoint, at[n ^ swap]);
-                else at[n ^ swap] = clie.usb.dmaPop(endpoint);
+                uint8_t& at = page[((address & 0xfff) + n) ^ swap];
+                if (toFifo) clie.usb.dmaPush(endpoint, at);
+                else at = clie.usb.dmaPop(endpoint);
             }
             if (!toFifo && dmaStoreHook) dmaStoreHook(dmaStoreContext, address & ~0xfffu);
             moved += bytes;

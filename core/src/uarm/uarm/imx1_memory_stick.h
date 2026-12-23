@@ -144,6 +144,8 @@ class Imx1MemoryStick final : public Imx1MemoryStickPort {
         a.DoBuffer16(r.data(), r.size()).Do16(d).DoBuffer(b.data(), b.size()).Do32(count).Do32(position).DoBool(present).Do32(kind);
         if (!a.complete() && !kind) return false;
         if (count > b.size() || position > count || kind > 2 || (present && !kind)) return false;
+        // Waiting bytes belong to a stick.
+        if (!kind && position < count) return false;
         MemoryStickCard::State classicState;
         MemoryStickProCard::State proState;
         if (kind) {
