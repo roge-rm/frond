@@ -47,6 +47,10 @@ class ActiveSyncSession {
     void Start();
     void Stop();
     bool Running() const { return running; }
+    // Still waiting for the handheld's first connection.
+    bool Waiting() const { return running && !connections; }
+    // Ends the wait with this message, when the link is known to be dead. Doesn't join the worker.
+    void GiveUp(const std::string& why);
     // Read after Running becomes false.
     const std::string& Applications() const { return applications; }
     const std::string& ApplicationError() const { return applicationError; }
@@ -60,6 +64,7 @@ class ActiveSyncSession {
    private:
     void Run();
     void ReadApplications(SyncStream& control, SyncStream& rapi);
+    std::string FailureText(const std::exception& failure);
     // Serves Desktop AirSync until the guest's sync finishes. Returns the summary.
     std::string SyncPocketOutlook(FrondRapi* client, SyncProfile& profile, const std::string& key,
                                   const std::string& guid, const std::vector<PimKind>& kinds);
@@ -71,6 +76,8 @@ class ActiveSyncSession {
     const Transport transport;
     const bool listApplications;
     std::string applications, applicationError;
+    std::mutex gaveUpMutex;
+    std::string gaveUp;
     std::shared_ptr<RapiAccess> rapiAccess;
     Waits waits;
     std::thread worker;

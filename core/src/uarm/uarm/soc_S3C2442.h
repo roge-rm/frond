@@ -110,9 +110,11 @@ class SocS3C2442 : public SoC {
     UsbDevicePort GetUsbPort();
     void SetUsbHostHooks(const UsbHostHooks* hooks) { usbHostHooks = hooks ? *hooks : UsbHostHooks{}; }
     bool SetUsbCable(bool attached);
+    void ReplugUsbCable(bool attached);  // the same with a waiting sync left running
     std::shared_ptr<frondSync::ActiveSyncSession> StartActiveSync(bool listApplications = false);
     bool ActiveSyncRunning() const;
     void StopActiveSync();
+    frondSync::ActiveSyncSession* ActiveSync() const { return activeSync.get(); }
     bool StartSerialActiveSync();
     bool StopSerialActiveSync();
     bool UsbCableAttached() const { return machine->usbVbus(); }

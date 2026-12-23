@@ -211,7 +211,8 @@ void UsbBusHost::StartControl(uint8_t type, uint8_t request, uint16_t value, uin
     uint64_t earliest = std::max(lastControlEnd + frameNs, now + 1);
     if (pendingAddress) earliest = std::max(earliest, addressAt);
     control.startAt = (earliest + frameNs - 1) / frameNs * frameNs;
-    control.deadline = control.startAt + controlTimeoutNs;
+    const bool rndisControl = completion == Completion::rndisCommand || completion == Completion::rndisResponse;
+    control.deadline = control.startAt + (rndisControl ? rndisControlTimeoutNs : controlTimeoutNs);
 }
 
 void UsbBusHost::ControlDone(Result result) {
@@ -1194,8 +1195,8 @@ void UsbBusHost::Tick(uint64_t nowNs) {
     if (phase == Phase::detached || phase == Phase::failed) return;
     auto u = udc();
     if (!u) return;
-    // On the bus: the device listens for a reset and EP0 (see pxa270UdcHostListening).
-    const bool present = u.Listening();
+    // A connection starts once the device listens for a reset and EP0 (see pxa270UdcHostListening).
+    const bool present = phase == Phase::waitEnable ? u.Listening() : u.OnBus();
     const bool reconnected = phase != Phase::waitEnable && u.EnableCount() != enableCount;
     if (!present || reconnected) {
         if (phase != Phase::waitEnable) {

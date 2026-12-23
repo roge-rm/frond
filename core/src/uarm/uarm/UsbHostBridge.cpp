@@ -8,9 +8,18 @@
 #include "soc_PalmZ22.h"
 #include "soc_TungstenT.h"
 #include "net/DesktopLink.h"
+#include "sync/ActiveSync.h"
 #include <cstdio>
 #include <cstring>
 #include "../../common/UsbHostBridge.cpp"
+
+// The sync waiting on a Windows Mobile device's USB (see Backend::sync).
+template <typename Device> static UsbHostBridge::Backend::WaitingSync ActiveSyncWait(Device* device) {
+    return {[device] { return device->ActiveSync() && device->ActiveSync()->Waiting(); },
+            [device](bool attached) { device->ReplugUsbCable(attached); },
+            [device](const std::string& why) { if (device->ActiveSync()) device->ActiveSync()->GiveUp(why); }};
+}
+
 static UsbHostBridge::Backend PxaBackend(SocPXA* soc, UsbBusHost::Mode mode) {
     return {
         [soc, mode] {
@@ -50,6 +59,7 @@ bool UsbHostBridge::Start(SocPXA* soc, const Config& config, std::string& error)
         };
         backend.ethernetIn = [board](std::vector<uint8_t>& frame) { return board->UsbEthernetIn(frame); };
         backend.plugReadyAt = [board] { return board->UsbPlugReadyAt(); };
+        backend.sync = ActiveSyncWait(board);
     }
     return Start(std::move(backend), config, error);
 }
@@ -146,6 +156,7 @@ bool UsbHostBridge::Start(SoC* soc, const Config& config, std::string& error) {
             [rx](std::vector<uint8_t>& frame) { return rx->UsbEthernetIn(frame); },
             [rx] { return rx->UsbPlugReadyAt(); }
         };
+        backend.sync = ActiveSyncWait(rx);
         return Start(std::move(backend), config, error);
     }
     if (auto* ipaq = dynamic_cast<SocIpaq210*>(soc)) {
@@ -164,6 +175,7 @@ bool UsbHostBridge::Start(SoC* soc, const Config& config, std::string& error) {
             [ipaq](std::vector<uint8_t>& frame) { return ipaq->UsbEthernetIn(frame); },
             {}
         };
+        backend.sync = ActiveSyncWait(ipaq);
         return Start(std::move(backend), config, error);
     }
     if (auto* z22 = dynamic_cast<SocPalmZ22*>(soc)) {

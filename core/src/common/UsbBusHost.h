@@ -50,6 +50,8 @@ class UsbBusHost {
     static constexpr uint64_t connectNs = 100 * frameNs;   // USB 2.0 7.1.7.3 debounce
     static constexpr uint64_t resetNs = 20 * frameNs;      // 10 ms reset, 10 ms recovery
     static constexpr uint64_t controlTimeoutNs = 500 * frameNs;
+    // WM5 holds the first RNDIS command for about 450 ms while its network driver loads, longer when busy.
+    static constexpr uint64_t rndisControlTimeoutNs = 5000 * frameNs;
     static constexpr uint64_t setupRetryNs = 100 * frameNs;
     static constexpr uint64_t retryNs = 250 * frameNs;  // after a failed enumeration
     static constexpr unsigned maxAttempts = 5;
