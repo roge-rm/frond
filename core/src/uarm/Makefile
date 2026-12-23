@@ -218,7 +218,9 @@ SOURCE_CXX =		 					\
 	uarm/omap_onenand.cpp		\
 	uarm/nand.cpp 						\
 	uarm/mmiodev_DiskOnChip.cpp \
+	uarm/mmiodev_DiskOnChipG4.cpp \
 	uarm/treo650_asic6.cpp \
+	uarm/ds2761.cpp \
 	uarm/mmiodev_DirectNAND.cpp			\
 	uarm/uartdev_bcm2035.cpp			\
 	uarm/SdioCard.cpp					\

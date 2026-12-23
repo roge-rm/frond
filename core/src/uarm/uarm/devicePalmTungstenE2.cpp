@@ -809,7 +809,7 @@ static void treoMatrixKey(PxaKpc* kpc, DeviceType5 type, uint32_t key, bool down
         {treoKey(34), keyInvalid, keyInvalid, keyInvalid, keyInvalid, keyInvalid,
          keyInvalid, keyInvalid},
     };
-    // The 700p from board revision 4 and the 755p from revision 3.
+    // The 680, the 700p from board revision 4 and the 755p from revision 3.
     static constexpr Matrix treo700p = {
         // keyIdHard4 is the green Send key and keyIdPower the red End key.
         {keyIdPower, treoKey(35), keyIdHard1, keyIdHard2, keyIdHard3, keyIdHome,
@@ -827,7 +827,7 @@ static void treoMatrixKey(PxaKpc* kpc, DeviceType5 type, uint32_t key, bool down
         {treoKey(9), keyInvalid, keyInvalid, keyInvalid, keyInvalid, keyInvalid,
          keyInvalid, keyInvalid},
     };
-    const Matrix& matrix = deviceTypeIsTreo700p5(type) ? treo700p : treo650;
+    const Matrix& matrix = type == DeviceType5::deviceTypeTreo650 ? treo650 : treo700p;
     if (key == keyIdHotSync) {
         pxaKpcDirectKeyChange(kpc, 0, down);
         return;

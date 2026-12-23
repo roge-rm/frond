@@ -27,6 +27,7 @@ SOURCE_CXX = 						\
 	md5.cpp							\
 	rom_info5.cpp					\
 	treo650_import.cpp \
+	treo680_import.cpp \
 	treo700p_import.cpp \
 	clie_hhe_import.cpp \
 	newton/MnpLink.cpp \

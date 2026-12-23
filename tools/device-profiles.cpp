@@ -38,6 +38,7 @@ static const char* cohortName(DeviceCohort5 cohort) {
         case DeviceCohort5::epoc: return "epoc-rom";
         case DeviceCohort5::treoDiskOnChip: return "treo-diskonchip";
         case DeviceCohort5::treo700pNor: return "treo700p-nor";
+        case DeviceCohort5::treo680DiskOnChip: return "treo680-diskonchip";
         case DeviceCohort5::h4350DiskOnChip: return "h4350-diskonchip";
         case DeviceCohort5::hplxRom: return "hplx-rom";
         case DeviceCohort5::siboRom: return "sibo-rom";

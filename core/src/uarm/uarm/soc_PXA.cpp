@@ -386,7 +386,7 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
     if (spitz || treo || x51v) socRev = 2;
     this->socRev = socRev;
 
-    if (ramSize == 0) ramSize = spitz || winCe ? 64 << 20 : treo ? 32 << 20 : 16 << 20;
+    if (ramSize == 0) ramSize = spitz || winCe || deviceType == deviceTypePalmTreo680 ? 64 << 20 : treo ? 32 << 20 : 16 << 20;
     if (!deviceConfigurationSupportsRamSize(deviceType, ramSize))
         ERR("unsupported RAM size %u\n", ramSize);
 
@@ -575,6 +575,8 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
     // The OS timer runs in batches up to its next match, synchronised on register access,
     // so the CPU runs longer stretches between scheduler updates. Every PXA device does this.
     pxaTimrEnableBatching(tmr, TimerElapsedCB, TimerRescheduleCB, this);
+    // The Treo 680 loads its OS with a match left pending.
+    if (deviceType == deviceTypePalmTreo680) pxaTimrSkipPending(tmr);
     cpuSetDelayTimer(cpu, kPxaTimrOscrPa, OscrPeekCB, this, delayProfile);
     // GPIO levels change only at scheduler events, for the Fast poll skip.
     cpuSetPollPeek(cpu, GpioPeekCB, this);
@@ -799,9 +801,11 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
     }
     if (treo) {
         if (!treo700) {
-            static constexpr NandSpecs specs{DiskOnChip::rowSize,
+            static constexpr NandSpecs g3{DiskOnChip::rowSize,
                 DiskOnChip::rowCount / DiskOnChip::rowsPerBlockPair, 7, 0, 0, {}};
-            sp.nand = nandInit(nandContent, &bufferNand, rescheduleCb, nandSize, &specs, nullptr, nullptr);
+            static constexpr NandSpecs g4{DiskOnChipG4::rowSize, DiskOnChipG4::blockCount, 9, 0, 0, {}};
+            sp.nand = nandInit(nandContent, &bufferNand, rescheduleCb, nandSize,
+                               deviceType == deviceTypePalmTreo680 ? &g4 : &g3, nullptr, nullptr);
             if (!sp.nand) ERR("cannot initialize Treo DiskOnChip");
         }
         treoBoard = std::make_unique<Treo650BootBoard>(treo700 ? nullptr : sp.nand, treoPins(deviceType));
@@ -809,7 +813,9 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
         treoPace = std::make_unique<TreoPace>(*this);
         syscallDispatchSetRomPace(syscallDispatch, treoPace.get());
     }
-    if (treo && !treo700) {
+    if (deviceType == deviceTypePalmTreo680 && romSize >= DiskOnChipG4::bootBytes)
+        treoBoard->SetBootBlock(static_cast<const uint8_t*>(romData));
+    if (deviceType == deviceTypeTreo650) {
         deviceAttachTreoBluetooth(dev, *treoBoard, getEmuTime);
         auto network = std::make_unique<TreoCellularNetwork>();
         treoNetwork = network.get();
@@ -1448,7 +1454,7 @@ int SocPXA::HeadphoneDetectPin() const {
     const auto type = deviceGetType(dev);
     // The T|X DAL at 0x200960c8 and the E2 DAL at 0x200a3df6 read these pins.
     if (deviceTypeIsZaurus5(type)) return 116;
-    if (deviceTypeIsPxaTreo5(type)) return 38;
+    if (deviceTypeIsPxaTreo5(type)) return treoPins(type).headset;
     if (type == deviceTypeTX) return 107;
     if (type == deviceTypeZire31 || deviceProfileIsE2Board5(type)) return 12;
     return -1;
@@ -1466,7 +1472,7 @@ void SocPXA::ApplyHeadphones() {
     } else if (x51vBoard) {
         x51vBoard->SetHeadphones(headphones);
     } else if (treoBoard) {
-        // The jack switch pulls GPIO38 low when the plug is inserted.
+        // The jack switch pulls the pin low when the plug is inserted.
         pxaGpioSetState(gpio, pin, !headphones);
         deviceSetCodecHeadphones(dev, headphones);
     } else if (pin >= 0) pxaGpioSetState(gpio, pin, HeadphonesIn());
@@ -1531,7 +1537,9 @@ uint32_t SocPXA::DispatchTicks(uint32_t clientType, uint32_t batchedTicks) {
                 if (treoBoard) {
                     const auto pwm0 = pxaPwmRegisters(pwm[0]);
                     const auto duty = pwm0.duty & 0x3ff, period = (pwm0.period & 0x3ff) + 1;
-                    const auto level = pwm0.duty & 0x400 ? 255u : std::min(255u, 255u * duty / period);
+                    auto level = pwm0.duty & 0x400 ? 255u : std::min(255u, 255u * duty / period);
+                    // The 680's backlight driver takes the low part of the cycle.
+                    if (type == deviceTypePalmTreo680) level = 255u - level;
                     pxaLcdSetBrightness(lcd, type == deviceTypeTreo650 ? level : TreoPanelLevel(level));
                 } else if (h4350Board) {
                     // The transflective panel is still visible in ambient light with the backlight off.
@@ -1897,8 +1905,8 @@ void SocPXA::ApplySdWriteProtect(bool inserted) {
     }
     if (type == deviceTypeZire31) return;
     // Sharp's stock pxa_sd_write_protected reads an active-high switch on GPIO81.
-    // The Treo bootloader checks write protect in GPLR0 bit 22.
-    const unsigned pin = treoBoard ? 22 : deviceTypeIsZaurus5(type) ? 81 :
+    // The Treo 650's bootloader checks write protect in GPLR0 bit 22.
+    const unsigned pin = treoBoard ? treoPins(type).sdLock : deviceTypeIsZaurus5(type) ? 81 :
                          (deviceProfileIsE2Board5(type) ? 51 : 115);
     pxaGpioSetState(gpio, pin, locked);
 }

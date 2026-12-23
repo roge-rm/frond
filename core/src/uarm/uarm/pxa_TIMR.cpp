@@ -31,6 +31,7 @@ struct PxaTimr {
     uint32_t (*elapsedTicks)(void*);
     void (*reschedule)(void*);
     void* clockContext;
+    bool skipPending;  // Not saved: set by the SoC when it is built
 
     template <typename T>
     void DoSaveLoad(T &chunkHelper, uint32_t version);
@@ -233,11 +234,17 @@ void pxaTimrEnableBatching(PxaTimr* timr, uint32_t (*elapsedTicks)(void*),
     timr->reschedule = reschedule;
     timr->clockContext = context;
 }
+void pxaTimrSkipPending(PxaTimr* timr) { timr->skipPending = true; }
+
 uint32_t pxaTimrNextBatch(PxaTimr* timr, uint32_t maximum) {
     uint32_t next = maximum;
     for (unsigned i = 0; i < 4; ++i) {
         if (!(timr->OIER & (1u << i)) && !(i == 3 && timr->OWER)) continue;
-        if (timr->OSSR & (1u << i)) { next = 1; break; }
+        if (timr->OSSR & (1u << i)) {
+            if (timr->skipPending) continue;
+            next = 1;
+            break;
+        }
         const uint32_t delta = timr->OSMR[i] - timr->OSCR;
         if (delta && delta < next) next = delta;
     }
