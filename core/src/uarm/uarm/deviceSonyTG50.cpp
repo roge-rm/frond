@@ -272,7 +272,7 @@ Tg50Board *tg50BoardSetup(SocPeriphs *sp, Keypad *kp,Reschedule reschedule,GetEm
         if (!deviceTypeIsClieNx70Rom5(type)) tg50ucEnableTabletKeys(board->uc);
     }
     if (type == deviceTypeClieNZ90) {
-        tg50ucEnableChargerRegisters(board->uc);
+        tg50ucEnableChargerRegisters(board->uc, time);
         if (!memRegionAdd(board->mem, isp1362Base, isp1362Size, Isp1362Registers::Access, &board->usbChip))
             ERR("cannot map the NZ90 USB chip");
     }
@@ -608,6 +608,7 @@ void tg50BoardSetBattery(Tg50Board *board, uint16_t count, unsigned percent) {
 void tg50BoardSetCharging(Tg50Board *board, bool externalPower, bool charging) {
     tg50ucGpioSetInState(board->uc, 0, 13, !charging);
     tg50ucGpioSetInState(board->uc, 0, 14, !externalPower);
+    tg50ucSetGaugeCharging(board->uc, externalPower, charging);
 }
 uint16_t tg50BoardAccessoryAuxCode(Tg50Board *board) { return ad7873getVaux(board->touch); }
 bool tg50BoardUsbCableAttached(Tg50Board *board) {

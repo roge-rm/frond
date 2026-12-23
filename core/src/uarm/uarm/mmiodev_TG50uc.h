@@ -6,6 +6,7 @@
 
 #include <functional>
 #include "pxa_GPIO.h"
+#include "get_emu_time.h"
 #include "mem.h"
 
 struct TG50uc;
@@ -24,8 +25,9 @@ void tg50ucSetKeyPressed(struct TG50uc* uc, uint32_t sdlKey, bool pressed);
 void tg50ucEnableTabletKeys(TG50uc *);
 // The NZ90's registers at 0x1a0 to 0x1ff: 0x1a0 to 0x1b8 only keep their values, 0x1c0 and 0x1e0 are two battery
 // gauge channels (clie_gauge.h), the second one empty.
-void tg50ucEnableChargerRegisters(TG50uc *);
+void tg50ucEnableChargerRegisters(TG50uc *, GetEmuTime);
 void tg50ucSetGaugeBattery(TG50uc *, unsigned percent, unsigned millivolts);
+void tg50ucSetGaugeCharging(TG50uc *, bool externalPower, bool charging);
 void tg50ucReset(TG50uc *);
 void tg50ucSetSoundAccess(TG50uc*, void (*)(void*, uint32_t, bool, uint32_t&), void*);
 void tg50ucRestoreSoundIrq(TG50uc*, bool high);

@@ -42,9 +42,26 @@ class ClieBatteryGauge {
         if (address == 0x63) {
             if (value & 1) put(discharged, 0, 2);
             if (value & 2) put(charged, 0, 2);
+            if (value & 4) put(dischargeTime, 0, 2);
+            if (value & 8) put(chargeTime, 0, 2);
             return;
         }
         registers[address] = value;
+    }
+
+    // Runs the counter of time spent charging or discharging, 4096 counts an hour. The driver divides by it to get
+    // the current.
+    void advance(uint32_t address, uint64_t nowNs, bool charging, bool discharging) {
+        // Only before the low byte is read, so the two bytes belong together.
+        if ((address & 0x7f) != chargeTime && (address & 0x7f) != dischargeTime) return;
+        if (nowNs < lastNs || !(charging || discharging)) {
+            lastNs = nowNs;
+            return;
+        }
+        const uint64_t counts = (nowNs - lastNs) / countNs;
+        const unsigned counter = charging ? chargeTime : dischargeTime;
+        put(counter, uint32_t(get(counter, 2) + counts), 2);
+        lastNs += counts * countNs;
     }
 
     // The driver reads the stored charge once, then follows the two counters.
@@ -58,12 +75,14 @@ class ClieBatteryGauge {
 
     template <typename H> void state(H &h) {
         for (auto &value : registers) h.Do8(value);
+        h.Do64(lastNs);
     }
 
    private:
     // Charge is in mAh * 3600. One count of the counters is 439 of those.
     static constexpr uint32_t capacity = 1200, fullCharge = capacity * 3600, countCharge = 439;
-    static constexpr unsigned charged = 0x6b, discharged = 0x6d;
+    static constexpr unsigned chargeTime = 0x65, dischargeTime = 0x67, charged = 0x6b, discharged = 0x6d;
+    static constexpr uint64_t countNs = 3600000000000ull / 4096;
 
     void put(unsigned address, uint32_t value, unsigned bytes) {
         for (; bytes--; value >>= 8) registers[address++] = uint8_t(value);
@@ -80,6 +99,7 @@ class ClieBatteryGauge {
     }
 
     std::array<uint8_t, 128> registers{};
+    uint64_t lastNs{};
 };
 
 #endif

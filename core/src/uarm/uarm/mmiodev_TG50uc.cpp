@@ -79,6 +79,8 @@ struct TG50uc {
     bool tabletKeys, chargerRegisters;
     uint32_t charger[24];
     ClieBatteryGauge gauge;
+    GetEmuTime gaugeTime;
+    bool gaugeCharging, gaugeDischarging;
 };
 
 
@@ -329,6 +331,9 @@ static bool tg50ucPrvMemAccessF(void* userData, uint32_t pa, uint_fast8_t size, 
                     else if (write) {
                         reg = val;
                         const uint32_t address = uc->charger[10], data = uc->charger[11];
+                        if (pa == 0x1c4)
+                            uc->gauge.advance(address, uc->gaugeTime.getTimeF(uc->gaugeTime.userdata),
+                                              uc->gaugeCharging, uc->gaugeDischarging);
                         if (pa == 0x1c4 && val == 0x15) uc->charger[12] = uc->gauge.read(address);
                         if (pa == 0x1c4 && val == 0x19) uc->gauge.write(address, uint8_t(data));
                     }
@@ -447,9 +452,16 @@ void tg50ucGpioSetInState(struct TG50uc *uc, unsigned port, unsigned pin, bool h
 }
 
 void tg50ucEnableTabletKeys(TG50uc *uc) { uc->tabletKeys = true; }
-void tg50ucEnableChargerRegisters(TG50uc *uc) {
+void tg50ucEnableChargerRegisters(TG50uc *uc, GetEmuTime time) {
     uc->chargerRegisters = true;
     uc->gauge = {};
+    uc->gaugeTime = time;
+    uc->gaugeCharging = false;
+    uc->gaugeDischarging = true;
+}
+void tg50ucSetGaugeCharging(TG50uc *uc, bool externalPower, bool charging) {
+    uc->gaugeCharging = charging;
+    uc->gaugeDischarging = !externalPower;
 }
 void tg50ucSetGaugeBattery(TG50uc *uc, unsigned percent, unsigned millivolts) {
     if (uc->chargerRegisters) uc->gauge.setBattery(percent, millivolts);
