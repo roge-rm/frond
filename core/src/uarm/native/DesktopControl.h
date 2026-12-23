@@ -2719,8 +2719,10 @@ class DesktopControl {
         if (command == "guest-orientation") {
             if (deviceTypeIsZaurus5(ctx.soc->GetDeviceType()))
                 return {true, "orientation", ctx.soc->SpitzSwivelled() ? "portrait" : "landscape"};
-            // The Zodiac's comes from how its display scans the frame out, which the OS sets with it.
-            if (ctx.soc->FrameQuarterTurn()) {
+            // The Zodiac's comes from how its display scans the frame out, which the OS sets with it, the rx5915's
+            // from its display driver.
+            const auto* profile = deviceProfile5(ctx.soc->GetDeviceType());
+            if (ctx.soc->FrameQuarterTurn() || (profile && profile->portraitTurns)) {
                 const char* orientation = guestOrientationName(ctx.soc->GuestOrientation());
                 if (!*orientation) return {false, "unknown", "The screen orientation can't be read right now."};
                 return {true, "orientation", orientation};

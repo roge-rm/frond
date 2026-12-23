@@ -170,6 +170,10 @@ struct DeviceProfile5 {
     uint32_t cpuHz{0};
     // XScale Fast charges data cache and write buffer time late, on a model thread (cpuSetLateCharges).
     bool lateCharges{false};
+    // The panel is wired in landscape and the machine starts that way: the view turns when the guest turns its
+    // screen (SoC::GuestOrientation), as the Zodiac's does with its own quarter-turned frame. The counter-clockwise
+    // quarter turns that show it upright in portrait; 0 for a panel that isn't wired so.
+    uint8_t portraitTurns{0};
 };
 
 inline constexpr uint32_t deviceCompanyPalm5 = 0x50616c6d;  // 'Palm'
@@ -1015,10 +1019,10 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
     {deviceTypeRx5915, "hp-ipaq-rx5915", "HP iPAQ rx5915", DeviceGroup5::hp, 200609, DeviceCohort5::rx5915Mdoc,
      DeviceSupport5::staged, DeviceDetect5::rx5915Disk, 0, 0, DeviceBoard5::s3c2442Rx5915, DeviceArt::hpIpaqRx5915,
      {false, false, false, false, false, false, false},
-     0, 0, 64u << 20, 64u << 20, DisplayMode::mode_240x320, 1u << 4, false,
+     0, 0, 64u << 20, 64u << 20, DisplayMode::mode_320x240, 1u << int(DisplayMode::mode_320x240), false,
      DeviceNorLayout5::any, 0, 0, false, 32u << 20, 2048ull << 20,
-     {.width = 240, .height = 320, .sdSlot = true, .storageSlot = DeviceStorageSlot5::sd},
-     0, 0, 400000000},
+     {.width = 320, .height = 240, .sdSlot = true, .storageSlot = DeviceStorageSlot5::sd},
+     0, 0, 400000000, false, 3},
     {deviceTypeNokia770, "nokia-770", "Nokia 770", DeviceGroup5::nokia, 200511,
      DeviceCohort5::nokia770Nand, DeviceSupport5::experimentalDesktop,
      DeviceDetect5::nokia770Nand, 0, 0, DeviceBoard5::omap1710Nokia770, DeviceArt::nokia770,
