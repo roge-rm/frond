@@ -1,7 +1,9 @@
 #include "rx5915_doc_image.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <cstring>
+#include <utility>
 #include <vector>
 
 #include "cnand_image.h"
@@ -10,6 +12,7 @@
 
 namespace Rx5915Doc {
 namespace {
+using CnandImage::put16;
 using CnandImage::put32;
 using CnandImage::Sector;
 using CnandImage::Volume;
@@ -119,6 +122,96 @@ bool WriteFactoryPage(NAND* nand, unsigned floor, unsigned page, const UniqueId*
     SetParity(bytes.data());
     return MdocH1::WritePage(nand, floor * MdocH1::pagesPerFloor + page, bytes.data());
 }
+
+// The iPAQ File Store as Windows formats it when it asks: an extended partition holding one TFAT32 volume of
+// 4 KiB clusters, whose root cluster keeps its volume label and 15 more in each sector.
+constexpr uint32_t storeExtended = 3584, storeExtendedSectors = 3641344, storeLogical = 56;
+constexpr uint32_t storeVolume = storeExtended + storeLogical, storeVolumeSectors = storeExtendedSectors - storeLogical;
+constexpr uint32_t storeReserved = 32, storeFatSectors = 3556, storeClusterSectors = 8;
+constexpr uint32_t storeFat = storeVolume + storeReserved, storeRoot = storeFat + 2 * storeFatSectors;
+
+void PutPartition(Sector& sector, uint8_t head, uint8_t type, uint32_t start, uint32_t count) {
+    auto* entry = sector.data() + 0x1be;
+    const uint8_t chs[]{head, 1, 1, type, 0x3f, 0xf8, 0xf8};
+    std::memcpy(entry + 1, chs, sizeof chs);
+    put32(entry + 8, start);
+    put32(entry + 12, count);
+    sector[510] = 0x55, sector[511] = 0xaa;
+}
+
+// The volume's sectors that aren't zero, in order.
+std::vector<std::pair<uint32_t, Sector>> FileStore() {
+    std::vector<std::pair<uint32_t, Sector>> sectors;
+    const auto add = [&](uint32_t at) -> Sector& { return sectors.emplace_back(at, Sector{}).second; };
+
+    auto& master = add(0);
+    std::memcpy(master.data(), "\xe9\xfd\xff", 3);
+    PutPartition(master, 0, 0x05, storeExtended, storeExtendedSectors);
+    PutPartition(add(storeExtended), 1, 0x0b, storeLogical, storeVolumeSectors);
+
+    auto& boot = add(storeVolume);
+    std::memcpy(boot.data(), "\xeb\xfe\x90MSWIN4.1", 11);
+    put16(boot.data() + 11, Units::dataSize);
+    boot[13] = storeClusterSectors;
+    put16(boot.data() + 14, storeReserved);
+    boot[16] = 2;  // FATs
+    boot[21] = 0xf8;
+    put16(boot.data() + 24, 1);  // sectors a track
+    put16(boot.data() + 26, 1);  // heads
+    put32(boot.data() + 32, storeVolumeSectors);
+    put32(boot.data() + 36, storeFatSectors);
+    put32(boot.data() + 44, 2);  // root cluster
+    put16(boot.data() + 48, 1);  // FSInfo sector
+    boot[64] = 0x80;
+    boot[66] = 0x29;
+    put32(boot.data() + 67, 0x0824001a);  // volume serial
+    std::memcpy(boot.data() + 71, "           TFAT32  ", 19);
+    boot[510] = 0x55, boot[511] = 0xaa;
+
+    auto& info = add(storeVolume + 1);
+    std::memcpy(info.data(), "RRaA", 4);
+    std::memcpy(info.data() + 0x1e4, "rrAa", 4);
+    std::fill_n(info.data() + 0x1e8, 8, 0xff);  // free count and next free unknown
+    info[510] = 0x55, info[511] = 0xaa;
+
+    for (unsigned copy = 0; copy < 2; ++copy) {
+        auto& fat = add(storeFat + copy * storeFatSectors);
+        put32(fat.data(), 0xfffffff8);
+        put32(fat.data() + 4, 0x0fffffff);
+        put32(fat.data() + 8, 0x0fffffff);  // the root directory's one cluster
+    }
+
+    for (unsigned n = 0; n < storeClusterSectors; ++n) {
+        auto& root = add(storeRoot + n);
+        for (unsigned i = 0; i < Units::dataSize / 32; ++i) {
+            char name[12] = "TFAT       ";
+            if (i) std::snprintf(name, sizeof name, "DONT_DEL%03u", i);
+            std::memcpy(root.data() + i * 32, name, 11);
+            root[i * 32 + 11] = 0x08;  // volume label
+        }
+    }
+    return sectors;
+}
+
+// Each logical unit holds its sectors from the first up to the last that isn't zero, and no others are written.
+bool WriteFileStore(NAND* nand) {
+    const auto sectors = FileStore();
+    Writer writer(nand);
+    const Sector zero{};
+    bool ok = true;
+    for (size_t i = 0; ok && i < sectors.size();) {
+        const unsigned logical = sectors[i].first / Units::sectorsPerUnit;
+        unsigned next = 0;
+        for (; i < sectors.size() && sectors[i].first / Units::sectorsPerUnit == logical; ++i) {
+            const unsigned at = sectors[i].first % Units::sectorsPerUnit;
+            while (next < at) writer.Put(next++, zero.data());
+            writer.Put(next++, sectors[i].second.data());
+        }
+        writer.Map(logical, next - 1);
+        ok = writer.Write(disks[2].first + logical);
+    }
+    return ok;
+}
 }
 
 bool WriteDisk(NAND* nand, const uint8_t* disk, size_t size, const UniqueId& uniqueId) {
@@ -149,6 +242,7 @@ bool WriteDisk(NAND* nand, const uint8_t* disk, size_t size, const UniqueId& uni
 }
 
 bool WriteImage(NAND* nand, const uint8_t* dump, size_t size, const UniqueId& uniqueId) {
-    return rx5915Image::Inspect(dump, size) == rx5915Image::Status::accepted && WriteDisk(nand, dump, size, uniqueId);
+    return rx5915Image::Inspect(dump, size) == rx5915Image::Status::accepted && WriteDisk(nand, dump, size, uniqueId) &&
+           WriteFileStore(nand);
 }
 }
