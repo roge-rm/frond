@@ -103,6 +103,11 @@ void Omap1510::DoSaveLoad(Helper& h, uint32_t version) {
 
 template <typename State>
 void Omap1510::SaveTo(State& state) {
+    // The Helen board's parts have no saved form yet.
+    if (impl->board.helen) {
+        state.NotifyError();
+        return;
+    }
     cpuSave(cpu(), state);
     systemStateSave(impl->state, state);
     auto* chunk = state.GetChunk(ChunkType::omap1510, omapStateVersion);
@@ -119,6 +124,10 @@ void Omap1510::Save(Savestate<ChunkType>& state) { SaveTo(state); }
 void Omap1510::Save(SavestateProbe<ChunkType>& state) { SaveTo(state); }
 
 void Omap1510::Load(SavestateLoader<ChunkType>& state) {
+    if (impl->board.helen) {
+        state.NotifyError();
+        return;
+    }
     uint32_t version;
     auto* chunk = state.GetChunkOrFail(ChunkType::omap1510, omapStateVersion, "OMAP1510", version);
     if (!chunk) return;

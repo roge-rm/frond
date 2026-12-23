@@ -20,6 +20,31 @@ template <typename Type> class SavestateLoader;
 struct ArmCpu;
 struct ArmMem;
 
+// What differs between the boards built round this SoC.
+struct Omap1510Board {
+    uint32_t cpuHz, dramSize;
+    uint32_t dieId;
+    // Input pins at rest.
+    uint16_t gpioInputs, mpuioInputs;
+    // Starts in the big card with the flash shown at its later virtual address, in place of Palm's
+    // boot loader.
+    bool loader;
+    // The Tungsten T and T2's DSP audio, slider, Bluetooth and SPI card slot.
+    bool tungstenT;
+    // Nokia's Series 80 board: starts in SDRAM at entry, no NOR, the keyboard controller on I2C and
+    // two panels on uWire.
+    bool helen = false;
+    uint32_t entry = 0;
+    uint16_t screenWidth = 320, screenHeight = 320;
+};
+
+inline constexpr Omap1510Board tungstenTBoard{144000000, 16u << 20, 0x1b47002f, 0x0060, 0x1000, true, true};
+inline constexpr Omap1510Board tungstenT2Board{144000000, 32u << 20, 0x1b47002f, 0x0060, 0x1000, true, true};
+// The keyboard controller's interrupt is idle high on MPUIO2. The phone is awake on MPUIO3, the
+// battery cover is closed on MPUIO7 and no card is in the slot on GPIO4.
+inline constexpr Omap1510Board helenBoard{150000000, 64u << 20, 0x1b47002f, 0x0010, 0x0004, false, false,
+                                          true, 0x10600000, 640, 200};
+
 class Omap1510 {
    public:
     static constexpr uint32_t flashSize = 8 * 1024 * 1024;
@@ -37,6 +62,7 @@ class Omap1510 {
 
     // The board keeps the flash image for the life of the SoC.
     explicit Omap1510(uint8_t* flash, uint32_t bootOffset = 0, uint32_t dramSize = sdramSize);
+    explicit Omap1510(const Omap1510Board& board);
     ~Omap1510();
 
     static constexpr unsigned screenWidth = 320;
@@ -63,6 +89,9 @@ class Omap1510 {
     uint64_t cycles() const;
     bool stopped() const;
     uint64_t osTimerExpirations() const;
+    bool waiting() const;
+    // Passes the time of a wait for interrupt up to end. False if the CPU isn't in one.
+    bool passWait(uint64_t end);
     void skippedCycles(uint64_t& idle, uint64_t& poll) const;
     void setTrace(Trace trace, void* context);
     bool enableFast();

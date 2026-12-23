@@ -118,6 +118,7 @@ SOURCE_CXX =		 					\
 	uarm/rita_uart.cpp \
 	uarm/rita_board.cpp \
 	uarm/p900_machine.cpp \
+	uarm/helen_machine.cpp \
 	uarm/windermere_machine.cpp			\
 	uarm/newton_machine.cpp \
 	uarm/newton_voyager.cpp \

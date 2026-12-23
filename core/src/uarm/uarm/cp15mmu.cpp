@@ -1002,7 +1002,9 @@ static bool cp15prvCoprocRegXferFunc(struct ArmCpu* cpu, void* userData, bool tw
             } else if (CRm == 2 && op2 == 5) {
                 // dcacheAllocAddr(cp15->dc, val);
             } else if (CRm == 5 && op2 == 6) {  /* flush btb = nothing */
-            } else if (CRm == 0 && op2 == 4) {  /* idle = nothing */
+            } else if (CRm == 0 && op2 == 4) {
+                // Wait for interrupt. Nothing happens unless an ARM925T board turned it on.
+                if (!read && cp15->cpuid == 0x54029252) cpuArm920BeginWait(cpu);
             } else if (cp15->cpuid == pxa310CpuId && !read && CRm == 14 && op2 == 1) {
                 // Exact writes through to RAM and cpuCostCacheOp has invalidated the tracked line.
             } else if (CRm == 14 && op2 == 2) { /* clean and inval d-cache line */
