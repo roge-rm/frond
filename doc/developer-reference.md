@@ -1101,6 +1101,7 @@ While it is on the machine runs one instruction at a time on the interpreter, Fa
 | `FROND_DYNARMIC_SRC`, `FROND_DYNARMIC_LIBS` | Where the core's makefile finds the Dynarmic source and libraries. `make` sets them from `DYNARMIC_SRC`. |
 | `DYNARMIC_SRC` | The Dynarmic source. Default `vendor/dynarmic`. |
 | `PKG_ROOT` | Where the arm64 and AppImage Docker builds work. Default `build`. |
+| `UARM_BIN`, `CLOUDPILOT_BIN` | Where the ARM and 68k runners are linked before they're copied to `out/`. Set by `make`, with a separate place for package builds. |
 | `PALM_SDK` | Palm OS SDK for `make frondbench`. |
 | `SLIRP_RESOLV_CONF` | `resolv.conf` the Android build gives libslirp. |
 
