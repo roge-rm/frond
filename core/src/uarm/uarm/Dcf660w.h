@@ -12,7 +12,8 @@
 // Attribute addresses are PC Card bus addresses. I/O accesses are 16-bit words.
 class Dcf660w {
    public:
-    enum class Variant { prism, hermes, sychip };
+    // palm is sychip with the records and configuration value the Tungsten C driver uses.
+    enum class Variant { prism, hermes, sychip, palm };
     explicit Dcf660w(Variant variant = Variant::prism);
     void Reset();
     uint8_t ReadAttribute(uint32_t address) const;
@@ -36,6 +37,7 @@ class Dcf660w {
     std::function<void(const std::vector<uint8_t>&)> transmitFrame;
 
    private:
+    bool Sychip() const { return variant == Variant::sychip || variant == Variant::palm; }
     struct Bap {
         uint16_t select{0};
         uint16_t offset{0};

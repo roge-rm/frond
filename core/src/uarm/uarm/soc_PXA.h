@@ -386,7 +386,7 @@ class SocPXA : public SocGeneric<SocPXA> {
     void DisarmInput();
     void FenceInput(bool on);
     std::unique_ptr<Treo650BootBoard> treoBoard;
-    class PcmciaAcxWifi* PcmciaWifi();
+    class PxaSocketWifi* PcmciaWifi();
     std::unique_ptr<H4350Board> h4350Board;
     std::unique_ptr<X51vBoard> x51vBoard;
     std::vector<uint8_t> x51vFirmware;

@@ -92,6 +92,8 @@ bool deviceSpitzPanelQvga(const Device*);
 bool deviceHoldSwitchOn(Device*);
 void devicePeriodic(struct Device *dev, uint32_t tier);
 void deviceNetworkPeriodic(Device* dev);
+// The built-in card on the PC Card socket, or null.
+class PxaSocketWifi* deviceSocketWifi(Device* dev);
 struct AudioInputSource;
 struct AudioInputDemand;
 AudioInputDemand deviceInputDemand(Device *);

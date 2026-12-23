@@ -24,6 +24,7 @@
 #include "uartdev_bcm2035.h"
 #include "pxa270_KPC.h"
 #include "LibertasCF.h"
+#include "pxa_prism_socket.h"
 #include "i2cdev_MAX7310.h"
 #include "i2cdev_OV9640.h"
 #include "i2cdev_MT9V111.h"
@@ -168,6 +169,7 @@ struct Device {
     struct PxaKpc *kpc;
     struct VSD *vsd;
     LibertasCF *wifi;
+    PxaPrismSocket* prismSocket;
     uint32_t noRamMarker;
     // The Bluetooth controller's address, least significant byte first, all zero until
     // Bluetooth is first used. It's kept with the session so peers keep trusting this machine
@@ -352,12 +354,6 @@ static bool zireEmptyBusAccess(void *, uint32_t, uint_fast8_t size, bool write, 
     return true;
 }
 
-// An empty PC Card socket: nothing drives the bus.
-static bool emptySocketAccess(void *, uint32_t, uint_fast8_t size, bool write, void *buf) {
-    if (!write) memset(buf, 0xff, size);
-    return true;
-}
-
 static void tungstenCSetup(Device *dev, SocPeriphs *sp, Keypad *kp) {
     // The UCB1400 interrupts on GPIO3.
     dev->ucb1400 = ucb1400Init(sp->ac97, sp->gpio, 3);
@@ -393,8 +389,10 @@ static void tungstenCSetup(Device *dev, SocPeriphs *sp, Keypad *kp) {
     // The RAM probe looks for a second 64 MiB bank, which isn't fitted.
     if (!memRegionAdd(sp->mem, 0xa4000000, 0x04000000, zireEmptyBusAccess, dev))
         ERR("cannot map the empty Tungsten C RAM bank");
-    if (!memRegionAdd(sp->mem, 0x20000000, 0x10000000, emptySocketAccess, dev))
-        ERR("cannot map the empty Tungsten C Wi-Fi socket");
+    // CardIntf's pins for the built-in Wi-Fi card.
+    dev->prismSocket = new PxaPrismSocket({{15, 33}, 55, 78, 13}, HhePrismCf::Board::palm);
+    if (!dev->prismSocket->Attach(sp->mem, sp->gpio, *sp->soc, dev->reschedule))
+        ERR("cannot map the Tungsten C Wi-Fi socket");
 
     // Reset and headset buttons up, nothing on the connector, no card, and idle Wi-Fi and SDIO interrupts.
     for (unsigned pin : {1u, 2u, 4u, 12u, 13u, 14u, 40u}) pxaGpioSetState(sp->gpio, pin, true);
@@ -1121,6 +1119,7 @@ void deviceSave(struct Device *dev, T &savestate) {
         helper.Do32(dev->noRamMarker);
     }
     if(dev->wifi)dev->wifi->Save(savestate);
+    if (dev->prismSocket) dev->prismSocket->Save(savestate);
     if (dev->wm9712L) wm9712Lsave(dev->wm9712L, savestate);
     if (dev->ucb1400) ucb1400Save(dev->ucb1400, savestate);
     if (dev->tungstenT3) dev->tungstenT3->Save(savestate);
@@ -1243,6 +1242,7 @@ void deviceLoad(struct Device *dev, T &loader, bool preserveInput) {
         return;
     }
     if(dev->wifi)dev->wifi->Load(loader);
+    if (dev->prismSocket) dev->prismSocket->Load(loader);
     if (dev->wm9712L) wm9712Load(dev->wm9712L, loader, preserveInput);
     if (dev->ucb1400) ucb1400Load(dev->ucb1400, loader, preserveInput);
     if (dev->tungstenT3) dev->tungstenT3->Load(loader, preserveInput);
@@ -1263,6 +1263,8 @@ template void deviceLoad<SavestateLoader<ChunkType>>(Device *dev,
 void deviceNetworkPeriodic(Device* dev){
     if(dev->wifi)dev->wifi->Poll();
 }
+
+PxaSocketWifi* deviceSocketWifi(Device* dev) { return dev->prismSocket; }
 
 void deviceAttachTreoRadio(Device* dev, frondRadio::GsmModem* radio) {
     wm9712LSetTreoRadio(dev->wm9712L, radio);
@@ -1353,6 +1355,7 @@ void deviceDestroy(Device *dev) {
         tg50BoardDestroy(dev->tg50);
     } else if (dev->ucb1400) {
         ucb1400Destroy(dev->ucb1400);
+        delete dev->prismSocket;
     } else if (dev->tungstenT3) {
         dev->tungstenT3->Detach();
         delete dev->tungstenT3;

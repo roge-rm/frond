@@ -2561,9 +2561,10 @@ void SocPXA::SetupScheduler() {
     scheduler->ScheduleTask(SCHEDULER_TASK_AUX_2, 1_sec / 30, 1);
 }
 
-PcmciaAcxWifi* SocPXA::PcmciaWifi() {
+PxaSocketWifi* SocPXA::PcmciaWifi() {
     if (h4350Board) return &h4350Board->Wifi();
-    return x51vBoard ? &x51vBoard->Wifi() : nullptr;
+    if (x51vBoard) return &x51vBoard->Wifi();
+    return deviceSocketWifi(dev);
 }
 
 void SocPXA::SchedulePcmTask() { UpdateSchedulePcm(); }

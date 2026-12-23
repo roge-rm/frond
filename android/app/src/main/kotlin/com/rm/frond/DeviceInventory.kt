@@ -9576,7 +9576,7 @@ internal val stagedFirmwareDevices = listOf(
         storageSlot = "sd",
         sdSlot = true,
         memoryStick = false,
-        network = false,
+        network = true,
         serialPort = false,
         microphone = false,
         camera = false,
@@ -9589,7 +9589,7 @@ internal val stagedFirmwareDevices = listOf(
         usbPrinter = false,
         usbWifi = false,
         builtInWifi = false,
-        wifiOnlyNetwork = false,
+        wifiOnlyNetwork = true,
         clieGamepad = false,
         keyboardChoice = false,
         serialKeyboard = false,
@@ -9627,7 +9627,7 @@ internal val stagedFirmwareDevices = listOf(
         os = "palm-os",
         vibrate = false,
         hardwarePresent = setOf("network", "serial", "usb", "infrared", "microphone", "built-in-keyboard"),
-        hardwareSupported = setOf("built-in-keyboard"),
+        hardwareSupported = setOf("network", "built-in-keyboard"),
         storageSlots = listOf(
             StorageSlot(0, 1, "sd", listOf(
                 CardFamily("sdsc", 33554432L, 2147483648L, "legacy-profile-aligned-512", listOf(), listOf()),

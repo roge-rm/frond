@@ -392,8 +392,8 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
     {deviceTypePalmTungstenC, "palm-tungsten-c", "Palm Tungsten C", DeviceGroup5::palmOs5, 200304,
      DeviceCohort5::tungstenCNor, DeviceSupport5::staged, DeviceDetect5::cardHeader, deviceCompanyPalm5,
      0x4d543634 /* MT64 */, DeviceBoard5::pxa255TungstenC, DeviceArt::tungstenC,
-     {.network = false, .keyboard = true, .serial = false, .usb = false, .fastAudio = false,
-      .infrared = false, .bluetooth = false, .sound = true},
+     {.network = true, .keyboard = true, .serial = false, .usb = false, .fastAudio = false,
+      .infrared = false, .bluetooth = false, .sound = true, .wifiOnlyNetwork = true},
      0x950000, 0, 64u << 20, 64u << 20, DisplayMode::mode_320x320, 1u << 5, false,
      DeviceNorLayout5::smallAndBigCards, 0, 0x40000, false, 32u << 20, 2048ull << 20,
      {false, "tungsten-c", 320, 320, 0, 194, "Date Book|Contacts|VersaMail|Web",
@@ -2637,9 +2637,8 @@ inline uint64_t deviceProfilePendingHardware5(const DeviceProfile5& p) {
     if (deviceTypeIsClieUx5(p.deviceType))
         pending |= uint64_t(DeviceHardware5::builtInKeyboard) | uint64_t(DeviceHardware5::internalMedia);
     if (p.deviceType == deviceTypePalmTungstenC)
-        pending |= uint64_t(DeviceHardware5::network) | uint64_t(DeviceHardware5::serial) |
-                   uint64_t(DeviceHardware5::usb) | uint64_t(DeviceHardware5::infrared) |
-                   uint64_t(DeviceHardware5::microphone);
+        pending |= uint64_t(DeviceHardware5::serial) | uint64_t(DeviceHardware5::usb) |
+                   uint64_t(DeviceHardware5::infrared) | uint64_t(DeviceHardware5::microphone);
     if (p.deviceType == deviceTypePalmTungstenT3)
         pending |= uint64_t(DeviceHardware5::serial) | uint64_t(DeviceHardware5::usb) |
                    uint64_t(DeviceHardware5::infrared) | uint64_t(DeviceHardware5::microphone) |
