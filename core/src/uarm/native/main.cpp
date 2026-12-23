@@ -138,6 +138,7 @@ void frondGuestAttentionChanged(int ledColour, bool vibrate, bool lamp);
 #include "h4350_doc.h"
 #include "sync/Sha256.h"
 #include "rx1950_nand_image.h"
+#include "rx5915_board.h"
 #include "rx5915_boot.h"
 #include "rx5915_image.h"
 #include "ipaq210_nand_image.h"
@@ -307,6 +308,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
     bool sessionAnyFirmware = false;
     // The custom Device Emulator profile a session recorded (MachineSession.h), empty for a known image.
     string sessionMdeProfile;
+    uint16_t sessionLoaderLanguage = 0;
     // The host's time when the session was saved, in Unix seconds, if its metadata has it.
     std::optional<int64_t> sessionSavedAt;
     // Guest time awake between the eject and the insert, so the card driver handles the removal
@@ -445,10 +447,6 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         }
         if (profile->cohort == DeviceCohort5::magiccapRom &&
             !profile->frontend.available) {
-            cerr << "The " << profile->displayName << " isn't available yet." << endl;
-            return false;
-        }
-        if (profile->board == DeviceBoard5::s3c2442Rx5915) {
             cerr << "The " << profile->displayName << " isn't available yet." << endl;
             return false;
         }
@@ -624,6 +622,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         sessionAnyFirmware = records.anyFirmware;
         sessionMdeProfile = records.mdeProfile;
         sessionSavedAt = records.savedAt;
+        sessionLoaderLanguage = records.loaderLanguage;
         if (!records.microdrive.empty() && deviceTypeIsZaurus5(sessionDevice)) {
             if (!deviceTypeHasZaurusMicrodrive5(sessionDevice)) return false;
             if (!frondNative::validMicrodriveToken(records.microdrive)) return false;
@@ -739,6 +738,21 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         msSwapped = contents.msSwapped;
         if (rita || x51v || hplx || jornada || siboSession || ipaq210 || clieRom || sessionDevice == deviceTypeMicrosoftDeviceEmulator ||
             sessionDevice == deviceTypeNokia770 || profile->cohort == DeviceCohort5::magiccapRom) return true;
+        if (profile->board == DeviceBoard5::s3c2442Rx5915) {
+            // The kernel region, the flash and, once saved, the machine state, which holds SDRAM.
+            if (!nor.size || !nandMedia || nandMedia->physicalSize != MdocH1::imageBytes || contents.nand.size() ||
+                ram.size || hasSd || embeddedCard) {
+                cerr << "HP iPAQ rx5915 session requires its kernel and flash" << endl;
+                return false;
+            }
+            // Its flash is checked whole, so a damaged one is refused before the machine starts.
+            if (frondMachine::checkSdSibling(folder / frondMachine::nandSibling, *nandMedia, true) !=
+                frondMachine::SiblingStatus::ok) {
+                cerr << "HP iPAQ rx5915: the flash in nand.frondnand is damaged" << endl;
+                return false;
+            }
+            return true;
+        }
         if (profile->detect == DeviceDetect5::h4350Updater) {
             if (nor.size || nand.size != H4350Doc::rawBytes || !ram.size || !savestate.size) {
                 cerr << "HP iPAQ h4350 session requires its DiskOnChip, RAM and saved machine state" << endl;
@@ -849,8 +863,10 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 const auto extension = entry.path().extension().string();
                 if (extension == ".frondsd" || extension == ".frondms" || extension == ".frondmsp") cardFile = true;
             }
+            const bool flash = std::filesystem::exists(path / "nand.frondnand", folderEc);
             cerr << "session folder " << path.string() << " did not load"
-                 << (cardFile ? "; a card file in it must be one the session has" : "") << endl;
+                 << (cardFile ? "; a card file in it must be one the session has"
+                              : flash ? "; a file in it is damaged, or the flash isn't this session's" : "") << endl;
             return false;
         }
 
@@ -3066,7 +3082,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             else delete[] bytes;
         };
         const bool rx5915 = deviceType == deviceTypeRx5915;
-        std::unique_ptr<uint8_t[]> rx5915Dump(rx5915 ? static_cast<uint8_t*>(nor.data) : nullptr);
+        std::unique_ptr<uint8_t[], decltype(releaseX51vDisk)> rx5915Dump(
+            rx5915 ? static_cast<uint8_t*>(nor.data) : nullptr, releaseX51vDisk);
         std::unique_ptr<uint8_t[], decltype(releaseX51vDisk)> x51vDisk(
             x51v ? static_cast<uint8_t*>(nor.data) : nullptr, releaseX51vDisk);
         std::unique_ptr<uint8_t[], decltype(releaseX51vDisk)> jornadaRom(
@@ -3506,7 +3523,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         }
         const int gdbPort = options.gdbPort ? static_cast<int>(*options.gdbPort) : -1;
 
-        if (options.desktopSocket && !rita && !magicCap && !revo && !x51v && !jornada && !deviceProfileSupportsDesktop5(deviceType)) {
+        if (options.desktopSocket && !rita && !magicCap && !revo && !x51v && !jornada && !rx5915 && !deviceProfileSupportsDesktop5(deviceType)) {
             cerr << deviceProfile5(deviceType)->displayName << " doesn't run in the desktop app yet" << endl;
             return false;
         }
@@ -3813,8 +3830,14 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             string why;
             Rx5915Loader loader;
             const auto* dump = static_cast<const uint8_t*>(nor.data);
-            if (rx5915ReadLoader(dump, nor.size, loader, why))
+            if (sessionDevice != deviceTypeInvalid) {
+                // A session keeps the kernel region; its flash is attached below.
+                loader.xip.assign(dump, dump + nor.size);
+                loader.language = sessionLoaderLanguage;
+                soc = SocS3C2442::CreateRx5915(std::move(loader), nullptr, 0, nullptr, why);
+            } else if (rx5915ReadLoader(dump, nor.size, loader, why)) {
                 soc = SocS3C2442::CreateRx5915(std::move(loader), dump, nor.size, nullptr, why);
+            }
             if (!soc) {
                 cerr << "HP iPAQ rx5915: " << why << endl;
                 return false;

@@ -544,6 +544,8 @@ void SocS3C2442::ConnectMachine() {
     }
 }
 
+uint16_t SocS3C2442::LoaderLanguage() const { return rx5915 ? rx5915->language() : 0; }
+
 SocS3C2442* SocS3C2442::CreateRx5915(Rx5915Loader loader, const uint8_t* dump, size_t size,
                                      const std::array<uint8_t, 16>* id, std::string& error) {
     std::unique_ptr<SocS3C2442> soc(new SocS3C2442());
@@ -852,9 +854,18 @@ bool SocS3C2442::Save() {
 }
 
 bool SocS3C2442::Load(size_t savestateSize, void* savestateData) {
-    // A machine started from the firmware has no state to load.
-    if (!savestateSize || !savestateData) return true;
     std::string why;
+    if (!savestateSize || !savestateData) {
+        // A machine started from the firmware has no state to load. An rx5915 reopened without one starts its
+        // kernel from the attached flash.
+        if (!rx5915 || !halted) return true;
+        if (!rx5915->start(Rx5915Boot::powerOn, why)) {
+            std::cerr << "rx5915: not started: " << why << std::endl;
+            return false;
+        }
+        StateChanged();
+        return true;
+    }
     const auto* data = static_cast<const uint8_t*>(savestateData);
     if (rx5915 ? !rx5915->loadState(data, savestateSize, why) : !machine->loadState(data, savestateSize, why)) {
         std::cerr << Name() << ": saved state refused: " << why << std::endl;

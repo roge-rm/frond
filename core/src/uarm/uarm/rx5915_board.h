@@ -74,6 +74,9 @@ class Rx5915Board final : private S3c2410BoardBus {
     // driver's own record, 0 while there is none. Changes nothing in the guest.
     unsigned orientation();
 
+    // The loader's language, a Windows LCID, 0 when it isn't known.
+    uint16_t language() const { return loader.language; }
+
     // The 16 bytes in the flash's one-time page.
     bool uniqueId(Rx5915Doc::UniqueId& id) const;
 

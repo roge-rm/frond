@@ -10,7 +10,7 @@
 
 namespace {
     constexpr uint32_t secBoard = 0x35395852;  // "RX95"
-    constexpr uint32_t boardStateVersion = 2;
+    constexpr uint32_t boardStateVersion = 3;
 
     // The clock registers' virtual addresses, which nk's entry code writes before it turns the MMU on.
     constexpr uint32_t earlyClockBase = 0xb0c00000, earlyClockEnd = 0xb0c0001c;
@@ -70,8 +70,9 @@ namespace {
     };
 
     template <class A>
-    void boardState(A& a, uint32_t& nextBoot, uint16_t& language, Pxa270Ohci::ControllerState& usb,
-                    Rx5915Panel& panel, MdocH1& doc) {
+    void boardState(A& a, Rx5915Doc::UniqueId& id, uint32_t& nextBoot, uint16_t& language,
+                    Pxa270Ohci::ControllerState& usb, Rx5915Panel& panel, MdocH1& doc) {
+        a.DoBuffer(id.data(), id.size());
         a.Do32(nextBoot);
         a.Do16(language);
         a.DoBuffer32(usb.registers.data(), usbHostBytes / 4).Do64(usb.nextFrame).Do64(usb.portResetAt).Do64(usb.doneAt);
@@ -125,9 +126,11 @@ Rx5915Board::Rx5915Board(S3c2442Machine& machine, NAND* nand, Rx5915Loader loade
     machine.resetLoader = [this] { boot(); };
     machine.saveOwnerSections = [this](StateContainerWriter& file) {
         auto a = file.begin(secBoard, boardStateVersion);
+        Rx5915Doc::UniqueId id{};
+        uniqueId(id);
         uint32_t next = uint32_t(nextBoot);
         auto host = usb.CaptureControllerState();
-        boardState(a, next, this->loader.language, host, panel, doc);
+        boardState(a, id, next, this->loader.language, host, panel, doc);
         file.end();
     };
 }
@@ -330,10 +333,15 @@ bool Rx5915Board::loadState(const uint8_t* data, size_t size, std::string& why) 
     Rx5915Panel screen;
     Pxa270Ohci::ControllerState host;
     Pxa270Ohci checked(usbHostDma(machine), nullptr, nullptr);
-    boardState(a, next, language, host, screen, saved);
+    Rx5915Doc::UniqueId savedId{}, flashId{};
+    boardState(a, savedId, next, language, host, screen, saved);
     if (!a.complete() || !knownBoot(next) || !saved.StateValid() || !screen.stateValid() ||
         !checked.RestoreControllerState(host)) {
         why = "the saved flash chip, panel or USB host doesn't fit";
+        return false;
+    }
+    if (!uniqueId(flashId) || flashId != savedId) {
+        why = "it was saved with another machine's flash";
         return false;
     }
     if (!machine.loadState(data, size, why)) return false;
