@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 
 from package_policy import DOCS, LICENCE_FILES, check_deb, check_dependencies, check_stage
@@ -43,6 +44,8 @@ def package(root=ROOT, core='out/frond', desktop='out/frond-desktop',
             env=dict(env, QT_QPA_PLATFORM='offscreen'), text=True).strip()
         if not reported or reported.split()[-1] != version:
             raise ValueError(f'{executable} reports {reported!r}, expected {version}')
+    subprocess.run([sys.executable, '-I', str(ROOT / 'packaging/check-asserts.py'), str(root / core), str(root / core68k)],
+        stdout=sys.stderr, check=True)
     # This Frond's Bluetooth radio, BlueZ btvirt (tools/build-bluetooth-provider.py). It has no --version.
     radio = root / btvirt
     if radio.is_symlink() or not radio.is_file():

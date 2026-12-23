@@ -2,6 +2,7 @@
 # Builds out/Frond.app (the desktop with the cores beside it) and out/Frond-VERSION-ARCH.dmg.
 # Run from the repository root after out/frond, out/frond-68k and build/out/desktop/frond-desktop exist.
 set -eu
+python3 packaging/check-asserts.py out/frond out/frond-68k
 VERSION=$(head -n 1 VERSION)
 ARCH=$(uname -m)
 APP=out/Frond.app

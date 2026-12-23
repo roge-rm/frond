@@ -4,6 +4,7 @@
 # ARCH is x86_64 or aarch64; aarch64 is cross built.
 set -eu
 cd /src
+. packaging/core-build.mk
 JOBS=${JOBS:-10}
 ARCH=${ARCH:?}
 TRIPLE=$ARCH-linux-gnu

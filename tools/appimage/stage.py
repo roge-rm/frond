@@ -52,6 +52,8 @@ def stage(arch, binaries, appdir, strip):
     triple = f'{arch}-linux-gnu'
     search = [Path(f'/usr/lib/{triple}'), Path(f'/lib/{triple}')]
     qt_plugins = Path(f'/usr/lib/{triple}/qt6/plugins')
+    subprocess.run([sys.executable, '-I', str(ROOT / 'packaging/check-asserts.py'), str(binaries / 'frond'),
+                    str(binaries / 'frond-68k')], check=True)
     if appdir.exists():
         shutil.rmtree(appdir)
     usr = appdir / 'usr'

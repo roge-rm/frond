@@ -5,6 +5,7 @@ set -eu
 for f in out/frond.exe out/frond-68k.exe build/out/desktop/frond-desktop.exe; do
     [ -f "$f" ] || { echo "make-package: $f is missing, build it first"; exit 1; }
 done
+python3 packaging/check-asserts.py out/frond.exe out/frond-68k.exe
 
 VERSION=$(head -n 1 VERSION)
 DIR=out/package/Frond  # not out/Frond: MSYS would match out/frond.exe
