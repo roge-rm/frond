@@ -204,6 +204,12 @@ P900Phone::Message P900Phone::request(const Request& request, bool hasCard, bool
         if (request.signal == 0x42cf) reply.data.push_back(messageBearer);
         return reply;
     }
+    // Whether packet service is held on to while there is no connection.
+    if (request.service == 0x61 && request.signal == 0x42cc && request.size == 6)
+        return {0x2134, {request[0], request[1], request[2], request[3], 0}};
+    // Which way data goes, 1 for packets. The reply is a status.
+    if (request.service == 0x28 && request.signal == 0x48a8) return {0x490c, {0}};
+    if (request.service == 0x42) return packetRequest(request, registered);
     if (request.service == 0x61 && request.signal == 0x4272) return {0x4273, {attachMode, 0}};
     // A battery reading passed on by the battery and power server.
     if (request.service == 0x6b && request.signal == 0xc39f) return {noReply, {}};
@@ -312,6 +318,43 @@ P900Phone::Message P900Phone::phoneLockRequest(const Request& request) {
     }
 }
 
+P900Phone::Message P900Phone::packetRequest(const Request& request, bool registered) {
+    Message reply{0, {request[0], request[1], request[2], request[3]}};
+    if (request.signal == 0x4300 && request.size == 0x7e) {
+        // Opens the connection. 2 is on its way, a later 0x2171 with 0 is done.
+        reply.signal = 0x2168;
+        reply.data.insert(reply.data.end(), {contextId, uint8_t(registered ? 2 : 1)});
+        if (registered) {
+            contextOpen = true;
+            tellContext(0);
+            calls.push_back({0x2171, {request[0], request[1], request[2], request[3], contextId, 0},
+                             laterClocks, request.channel, request.service});
+            tellContext(3, laterClocks);
+        }
+    } else if (request.signal == 0x4301 && request.size == 5) {
+        reply.signal = 0x2169;
+        reply.data.push_back(0);
+        endContext();
+    } else if (request.signal == 0x4307 && request.size == 5) {
+        // Bytes sent and received, and a result.
+        reply.signal = 0x216f;
+        for (const uint32_t count : dataCount)
+            for (unsigned shift = 0; shift < 32; shift += 8) reply.data.push_back(uint8_t(count >> shift));
+        reply.data.push_back(0);
+    }
+    return reply;
+}
+
+void P900Phone::endContext() {
+    if (contextOpen) tellContext(5);
+    contextOpen = false;
+}
+
+void P900Phone::tellContext(uint8_t status, uint32_t delay) {
+    // Status, connection, address kind and address, two name servers and a cause.
+    calls.push_back({0xc486, {status, contextId, 0, 0, 15, 2, 0, 10, 3, 2, 0, 10, 0, 0, 0, 0, 0}, delay});
+}
+
 std::array<uint8_t, 0x32> P900Phone::defaultMessageSettings() {
     // The bits of the first byte are clear for the values that are there: service centre, protocol,
     // coding and how long a message is kept, 24 hours. An address is text, its type and its plan.
@@ -410,7 +453,7 @@ P900Phone::Message P900Phone::storeRequest(const Request& request) {
 
 void P900Phone::callEnded(uint8_t cause) {
     // This call has ended, then there are none.
-    if (guestCall) calls.insert(calls.end(), {{0xc423, {callId, cause, 0, 0, 0, 0, 0, 0}}, {0xc3b0, {}}});
+    if (guestCall) calls.insert(calls.end(), {{0xc423, {callId, cause, 0, 0, 0, 0, 0, 0}}, {0xc3b0, {}, laterClocks}});
     guestCall = false;
 }
 

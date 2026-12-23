@@ -35,6 +35,7 @@ constexpr uint32_t bluetoothPowerPin = 1u << 11;
 constexpr uint32_t connectorCtsPin = 1u << 3, connectorDsrPin = 1u << 5;
 constexpr unsigned connectorCtsIrq = 55;
 constexpr uint32_t connectorCtsPolarity = 1u << (connectorCtsIrq - 32);
+constexpr unsigned dataUart = 0; // The phone data port.
 constexpr unsigned oseUart = 2;
 constexpr uint32_t infraredEnable = 1u << 4;
 constexpr uint32_t flashBase = 0x90000000;
@@ -130,6 +131,7 @@ void RitaBoard::uartTransmit(void* context, unsigned channel, uint8_t value) {
         board.connectorTransmit(board.connectorContext, value, board.clocks);
     if (channel == board.infraredUart() && board.infraredHooks.write && board.PowerEnabled())
         board.infraredHooks.write(value, board.infraredHooks.context);
+    if (channel == dataUart) board.baseband.dataPort().receive(value, board.clocks);
     if (channel != oseUart) return;
     using Protocol = P900Baseband::Protocol;
     auto protocol = Protocol::p900;
@@ -876,6 +878,9 @@ bool RitaBoard::map(ArmMem* mem, uint32_t dramBytes) {
     p910Model = dramBytes == (32u << 20);
     // Euart1 drains 32 bytes on the receive trigger at FCR 0x41.
     uart[connectorUart].setRxLevel1(32);
+    // The P900 and P910i drain 16 bytes on the trigger at FCR 0x01, the P800 48 at 0x81.
+    uart[dataUart].setRxLevel0(16);
+    uart[dataUart].setRxLevel2(48);
     uart[pcConnectorUart].setRxLevel1(32);
     uart[infraredUart()].setRxLevel1(32);
     // UART6 uses divisor 48 at 9600 baud and divisor 4 at 115200 baud.
@@ -954,6 +959,15 @@ void RitaBoard::advance(uint64_t now) {
     if (reply.size) {
         for (unsigned i = 0; i < reply.size; ++i) uart[oseUart].receive(reply.data[i]);
         scheduleUarts();
+    }
+    auto& data = baseband.dataPort();
+    if (data.active() && now >= data.nextPoll()) {
+        const auto bytes = data.advance(now, uart[dataUart].receiveSpace());
+        for (const uint8_t value : bytes) {
+            if (traceUart) std::fprintf(stderr, "UART%u RX %02x\n", dataUart + 1, unsigned(value));
+            uart[dataUart].receive(value);
+        }
+        if (!bytes.empty()) scheduleUarts();
     }
     if (nextVoice || voiceActive()) pollVoice(now);
 }

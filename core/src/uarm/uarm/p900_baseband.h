@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "BatteryPower.h"
+#include "p900_data.h"
 #include "p900_phone.h"
 
 class P900Baseband {
@@ -20,11 +21,12 @@ class P900Baseband {
     Reply oseByte(uint8_t value, uint64_t clocks, Protocol protocol = Protocol::p900);
     Reply advance(uint64_t clocks);
     void setBluetoothAddress(const std::array<uint8_t, 6>& address) { bluetoothAddress = address; }
-    // Queue an unsolicited signal. The guest gets it the given delay after the clock.
+    // Queue a signal, unsolicited or the later answer to a request. The guest gets it the given delay after the clock.
     void indicate(uint16_t signal, const std::vector<uint8_t>& data, uint64_t clocks,
-                  uint32_t delay = indicationClocks);
+                  uint32_t delay = indicationClocks, uint8_t channel = 0x81, uint8_t service = 0);
     frondRadio::PhoneLine& phoneLine() { return phone.phoneLine(); }
     const frondRadio::PhoneLine& phoneLine() const { return phone.phoneLine(); }
+    P900Data& dataPort() { return data; }
     void keepPhone(const P900Baseband& old, bool master) { phone.keepFrom(old.phone, master); }
     void setTrace(bool on) { trace = on; }
     void setOfflineSim(bool present) { offlineSim = present; }
@@ -50,6 +52,15 @@ class P900Baseband {
         // Sessions from before the locks end here.
         if constexpr (A::loading) if (a.complete()) return;
         phone.archiveLocks(a);
+        // Sessions from before the data port end here.
+        if constexpr (A::loading) if (a.complete()) return;
+        phone.archiveContext(a);
+        data.archive(a, clocks);
+        // A saved session doesn't keep the connection.
+        if constexpr (A::loading) {
+            phone.endContext();
+            tellCalls(clocks);
+        }
     }
     // Sessions from before the phone services register again when their phone was on.
     void restorePhone(uint64_t clocks) { if (phoneOn && offlineSim && phone.cardReady()) announceNetwork(true, clocks); }
@@ -86,6 +97,7 @@ class P900Baseband {
     Reply receiveFrameByte(uint8_t value, uint64_t clocks, Protocol protocol);
     Reply request(uint8_t value, uint64_t clocks, Protocol protocol);
     P900Phone phone;
+    P900Data data;
     std::set<uint32_t> reported;
     std::vector<uint8_t> payload;
     std::deque<Indication> indications; // In the order they are due.

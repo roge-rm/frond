@@ -40,6 +40,7 @@ enum : uint8_t {
     EchoRequest,
     EchoReply,
     DiscardRequest,
+    Identification,  // RFC 1570, which only tells who the guest is.
 };
 
 // FCS-16 from RFC 1662, low bit first.
@@ -408,6 +409,7 @@ void PppServer::Lcp(const std::vector<uint8_t>& packet, uint64_t now) {
         case ProtocolReject:
         case EchoReply:
         case DiscardRequest:
+        case Identification:
             break;
         case EchoRequest:
             if (wasOpen && data.size() >= 4) {

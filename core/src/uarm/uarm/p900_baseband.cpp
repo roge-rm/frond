@@ -96,7 +96,8 @@ P900Baseband::Reply P900Baseband::request(uint8_t value, uint64_t clocks, Protoc
         const uint8_t cardState = phone.cardState();
         const bool registered = phoneOn && offlineSim && phone.cardReady() && !pending(0xc442);
         const auto model = protocol == Protocol::p800R1c02 ? "P800" : protocol == Protocol::p910R5b01 ? "P910i" : "P900";
-        const auto message = phone.request({service, signal, payload.data() + 2, payloadBytes - 2, model}, offlineSim, registered);
+        phone.countData(uint32_t(data.bytesSent()), uint32_t(data.bytesReceived()));
+        const auto message = phone.request({service, signal, payload.data() + 2, payloadBytes - 2, model, guest}, offlineSim, registered);
         tellCalls(clocks);
         if (phoneOn && offlineSim && phone.cardState() != cardState) {
             if (phone.cardReady()) announceNetwork(true, clocks);
@@ -142,7 +143,12 @@ P900Baseband::Reply P900Baseband::request(uint8_t value, uint64_t clocks, Protoc
         if (value != 3) indicate(0xc389, {value}, clocks);
         if (phoneOn != (value == 0)) {
             phoneOn = value == 0;
-            if (!phoneOn) phone.endCall();
+            if (!phoneOn) {
+                phone.endCall();
+                phone.endContext();
+                data.disconnect();
+                tellCalls(clocks);
+            }
             if (phoneOn) phone.turnedOn();
             if (offlineSim && (!phoneOn || phone.cardReady())) announceNetwork(phoneOn, clocks);
             const uint8_t phoneOnSignal = protocol == Protocol::p800R1c02 ? 0x14 : 0xdc;
@@ -194,7 +200,7 @@ void P900Baseband::tellCalls(uint64_t clocks) {
     // Nothing else about calls is told until it has heard that.
     if (pending(0xc3b0)) return;
     for (const auto& message : phone.callEvents(clocks))
-        indicate(message.signal, message.data, clocks, message.signal == 0xc3b0 ? 78'000'000 : 0);
+        indicate(message.signal, message.data, clocks, message.delay, message.channel ? message.channel : 0x81, message.service);
 }
 
 void P900Baseband::cancel(uint16_t signal) {
@@ -203,10 +209,11 @@ void P900Baseband::cancel(uint16_t signal) {
     }), indications.end());
 }
 
-void P900Baseband::indicate(uint16_t signal, const std::vector<uint8_t>& data, uint64_t clocks, uint32_t delay) {
+void P900Baseband::indicate(uint16_t signal, const std::vector<uint8_t>& data, uint64_t clocks, uint32_t delay,
+                             uint8_t channel, uint8_t service) {
     if (indications.size() >= maxIndications || data.size() + 7 > Reply{}.data.size()) return;
     const unsigned size = unsigned(data.size()) + 2;
-    Indication entry{clocks + delay, {0x81, uint8_t(size), uint8_t(size >> 8), 0, uint8_t(signal), uint8_t(signal >> 8)}};
+    Indication entry{clocks + delay, {channel, uint8_t(size), uint8_t(size >> 8), service, uint8_t(signal), uint8_t(signal >> 8)}};
     entry.packet.insert(entry.packet.end(), data.begin(), data.end());
     entry.packet.push_back(0);
     const auto later = std::upper_bound(indications.begin(), indications.end(), entry.at,
@@ -218,6 +225,7 @@ P900Baseband::Reply P900Baseband::advance(uint64_t clocks) {
     if (startAt && clocks >= startAt) {
         startAt = 0;
         phone.restarted();
+        data.reset();
         // OSE notification header, little-endian Ereq StartSignal and UART link pad.
         return {{0x81, 2, 0, 0, 0x84, 0xc3, 0}, 7};
     }
@@ -242,6 +250,7 @@ uint32_t P900Baseband::clocksToEvent(uint64_t clocks) const {
     uint64_t next = startAt;
     if (!indications.empty() && (!next || indications.front().at < next)) next = indications.front().at;
     if (lineReady() && (!next || nextLinePoll < next)) next = std::max<uint64_t>(nextLinePoll, 1);
+    if (data.active() && (!next || data.nextPoll() < next)) next = std::max<uint64_t>(data.nextPoll(), 1);
     if (!next) return std::numeric_limits<uint32_t>::max();
     return next > clocks ? static_cast<uint32_t>(next - clocks) : 1;
 }

@@ -18,11 +18,16 @@ class P900Phone {
         const uint8_t* data;
         unsigned size;
         std::string_view model;  // The name the phone gives itself.
+        uint8_t channel = 0;     // Where the reply goes.
         uint8_t operator[](unsigned i) const { return i < size ? data[i] : 0; }
     };
     struct Message {
         uint16_t signal = 0;
         std::vector<uint8_t> data;
+        uint32_t delay = 0;  // Clocks until it is told.
+        // Set for the later answer to a request, which goes to its channel and names its service.
+        uint8_t channel = 0;
+        uint8_t service = 0;
     };
     // A reply signal for requests that only tell the phone something.
     static constexpr uint16_t noReply = 0xffff;
@@ -33,10 +38,12 @@ class P900Phone {
     // What the line and the phone's own call requests have to tell the phone since the last time.
     std::vector<Message> callEvents(uint64_t clocks);
     void endCall();
+    void endContext();
+    void countData(uint32_t sent, uint32_t received) { dataCount = {sent, received}; }
     // The phone's software starts and says itself when it can take messages.
     // A call from a loaded session still has to be ended after its line is gone.
     bool lineReady() const { return line.Connected() || guestCall; }
-    void restarted() { turnedOn(); messageRoom = false; smsDeadline = 0; endCall(); guestCall = false; calls.clear(); }
+    void restarted() { turnedOn(); messageRoom = false; smsDeadline = 0; endCall(); guestCall = contextOpen = false; calls.clear(); }
     // The radio goes on, so the card and the phone want their codes again.
     void turnedOn() { card.Reset(); phoneLocked = phoneLock == lockAtPowerOn; }
     // What a reset leaves: the card and, unless it is a master reset, the phone's own settings.
@@ -65,6 +72,7 @@ class P900Phone {
         a.Do8(phoneLock).DoBool(phoneLocked).DoBuffer(phoneCode.data(), phoneCode.size());
         a.Require(phoneLock <= 3, "P-series phone lock");
     }
+    template <typename A> void archiveContext(A& a) { a.DoBool(contextOpen); }
     // What the network tells the phone when its radio goes on or off.
     std::vector<Message> networkStatus(bool registered) const;
 
@@ -72,6 +80,12 @@ class P900Phone {
     Message messageRequest(const Request& request, bool hasCard, bool registered);
     Message callRequest(const Request& request, bool registered);
     void callEnded(uint8_t cause);
+    Message packetRequest(const Request& request, bool registered);
+    void tellContext(uint8_t status, uint32_t delay = 0);
+    static constexpr uint8_t contextId = 1;
+    bool contextOpen = false;
+    std::array<uint32_t, 2> dataCount{};  // Bytes sent and received.
+    static constexpr uint32_t laterClocks = 78'000'000;
     Message storeRequest(const Request& request);
     Message cardLockRequest(const Request& request);
     Message phoneLockRequest(const Request& request);
