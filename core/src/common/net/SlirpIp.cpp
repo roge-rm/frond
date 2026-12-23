@@ -53,6 +53,15 @@ bool IsMmsWapPacket(const uint8_t* packet, std::size_t size) {
     return Get16(udp + 2) == wapGatewayPort && Get16(udp + 4) == size - header;
 }
 
+// A piece of a guest UDP datagram for the WAP gateway that was too big for one packet.
+bool IsMmsWapFragment(const uint8_t* packet, std::size_t size) {
+    if (size <= 20 || (packet[0] >> 4) != 4 || packet[9] != 17 ||
+        Get32(packet + 12) != guestAddress || Get32(packet + 16) != MmsForward::address ||
+        !(Get16(packet + 6) & 0x3fff)) return false;
+    const auto header = std::size_t(packet[0] & 15) * 4;
+    return header >= 20 && header < size && Get16(packet + 2) == size;
+}
+
 std::vector<uint8_t> WapReply(uint16_t destination, const std::vector<uint8_t>& payload) {
     constexpr auto headerSize = 28;
     std::vector<uint8_t> packet(headerSize + payload.size());
@@ -107,6 +116,8 @@ struct SlirpIp::Impl {
     MmsForward mms;
     SpinForward spin;
     std::unique_ptr<frondRadio::MmsWap> mmsWap;
+    // The WAP datagram being put together, from its IP header on. Its pieces come in order.
+    std::vector<uint8_t> wapDatagram;
     bool zodiacWakeup{false};
     ActiveSyncForward activeSync;
     std::unique_ptr<MRouterForward> mRouter;
@@ -117,6 +128,14 @@ struct SlirpIp::Impl {
     std::deque<std::vector<uint8_t>> arpReplies;
     std::vector<pollfd> descriptors;
     std::set<Timer*> timers;
+
+    void WapInput(const uint8_t* packet, size_t size) {
+        const auto header = std::size_t(packet[0] & 15) * 4;
+        const auto source = Get16(packet + header);
+        const auto data = header + 8;
+        for (const auto& reply : mmsWap->Receive(source, packet + data, size - data))
+            if (incoming.size() < queueLimit) incoming.push_back(WapReply(source, reply));
+    }
 
     Impl(const std::shared_ptr<frondSync::ActiveSyncSession>& active, size_t mtu, Mode mode) {
         callbacks.send_packet = [](const void* bytes, size_t size, void* context) -> slirp_ssize_t {
@@ -247,7 +266,8 @@ void SlirpIp::SetSpinSession(std::shared_ptr<frondWeb::SpinSession> session) {
 }
 
 bool SlirpIp::IsMmsPacket(const uint8_t* packet, std::size_t size) const {
-    return impl->mms.Owns(packet, size) || (impl->mmsWap && IsMmsWapPacket(packet, size));
+    return impl->mms.Owns(packet, size) || (impl->mmsWap &&
+        (IsMmsWapPacket(packet, size) || IsMmsWapFragment(packet, size)));
 }
 
 void SlirpIp::EnableZodiacNetSyncWakeup() { impl->zodiacWakeup = true; }
@@ -262,12 +282,30 @@ void SlirpIp::Input(const uint8_t* packet, size_t size, uint64_t now) {
         }
         if (impl->mRouterFiles->Input(packet, size) || !impl->mRouter->Accept(packet, size)) return;
     }
-    if (impl->mmsWap && IsMmsWapPacket(packet, size)) {
+    if (impl->mmsWap && IsMmsWapFragment(packet, size)) {
+        auto& whole = impl->wapDatagram;
         const auto header = std::size_t(packet[0] & 15) * 4;
-        const auto source = Get16(packet + header);
-        const auto data = header + 8;
-        for (const auto& reply : impl->mmsWap->Receive(source, packet + data, size - data))
-            if (impl->incoming.size() < queueLimit) impl->incoming.push_back(WapReply(source, reply));
+        const auto place = Get16(packet + 6), offset = uint16_t((place & 0x1fff) * 8);
+        if (!offset) {
+            whole.assign(packet, packet + size);
+        } else {
+            const auto first = whole.empty() ? 0 : std::size_t(whole[0] & 15) * 4;
+            if (!first || Get16(&whole[4]) != Get16(packet + 4) || whole.size() != first + offset ||
+                whole.size() + size - header > 0xffff) {
+                whole.clear();
+                return;
+            }
+            whole.insert(whole.end(), packet + header, packet + size);
+        }
+        if (place & 0x2000) return;
+        Put16(&whole[2], uint16_t(whole.size()));
+        Put16(&whole[6], 0);
+        if (IsMmsWapPacket(whole.data(), whole.size())) impl->WapInput(whole.data(), whole.size());
+        whole.clear();
+        return;
+    }
+    if (impl->mmsWap && IsMmsWapPacket(packet, size)) {
+        impl->WapInput(packet, size);
         return;
     }
     if (auto answer = impl->spin.DnsReply(packet, size); !answer.empty()) {
