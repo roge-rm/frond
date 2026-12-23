@@ -33,6 +33,7 @@ static const char* cohortName(DeviceCohort5 cohort) {
         case DeviceCohort5::p900Flash: return "p900-flash";
         case DeviceCohort5::p800Flash: return "p800-flash";
         case DeviceCohort5::p910Flash: return "p910-flash";
+        case DeviceCohort5::nokiaS80Flash: return "nokia-s80-flash";
         case DeviceCohort5::spitzNand: return "spitz-nand";
         case DeviceCohort5::newtonRom: return "newton-rom";
         case DeviceCohort5::epoc: return "epoc-rom";

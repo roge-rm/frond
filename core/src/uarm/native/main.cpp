@@ -96,6 +96,7 @@ void frondGuestAttentionChanged(int ledColour, bool vibrate, bool lamp);
 #include "device_type5.h"
 #include "x51v_doc_image.h"
 #include "x51v_image.h"
+#include "nokia_s80_image.h"
 #include "p900_image.h"
 #include "jornada720_image.h"
 #include "jornada820_image.h"
@@ -153,6 +154,7 @@ using namespace std;
 struct Options {
     string norOrSession;
     optional<string> p900Rolf, p900CDrive;
+    optional<string> nokiaLanguage, nokiaUser;
     optional<string> nand;
     optional<string> sd;
     bool pcCard = false;
@@ -895,6 +897,27 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         }
         const auto* image = norOrSessionData.get();
         const auto* requestedProfile = deviceProfile5(requestedDevice);
+        const std::string_view coreFile(reinterpret_cast<const char*>(image), norOrSessionLen);
+        const bool namedNokiaS80 = deviceTypeIsNokiaS80v25(requestedDevice);
+        if (namedNokiaS80 || options.nokiaLanguage || options.nokiaUser ||
+            (norOrSessionLen && image[0] == 0xa2 && nokiaS80Image::LooksLikeCore(coreFile))) {
+            if (options.nand || (requestedDevice != deviceTypeInvalid && !namedNokiaS80)) {
+                cerr << "Nokia Communicator firmware needs its core, language pack and user disk." << endl;
+                return false;
+            }
+            unique_ptr<uint8_t[]> language, user;
+            size_t languageSize{}, userSize{};
+            if (options.nokiaLanguage && !util::ReadFile(options.nokiaLanguage, language, languageSize)) return false;
+            if (options.nokiaUser && !util::ReadFile(options.nokiaUser, user, userSize)) return false;
+            nokiaS80Image::Firmware firmware;
+            const auto status = nokiaS80Image::Import(
+                coreFile, std::string_view(reinterpret_cast<const char*>(language.get()), languageSize),
+                std::string_view(reinterpret_cast<const char*>(user.get()), userSize),
+                nokiaS80Image::Model::nokia9300, firmware);
+            if (status != nokiaS80Image::Status::accepted) cerr << nokiaS80Image::Error(status) << endl;
+            else cerr << "Nokia 9300 firmware " << firmware.version << " validated. Support is in development." << endl;
+            return false;
+        }
         const bool namedP900 = requestedDevice == deviceTypeSonyEricssonP900;
         const bool namedP800 = requestedDevice == deviceTypeSonyEricssonP800;
         const bool namedP910 = requestedDevice == deviceTypeSonyEricssonP910;
@@ -5847,6 +5870,8 @@ int main(int argc, char** argv) {
     program.add_argument("--mde-screen").help("Device Emulator: screen size (240x320, 480x640...) for a new machine with an unrecognized image and --any-firmware");
     program.add_argument("--mde-bar").help("Device Emulator: Pocket PC button bar, phone, numbered or numbered-below");
     program.add_argument("--mde-edition").help("Device Emulator: pocketpc or smartphone keys for a new machine with an unrecognized image and --any-firmware");
+    program.add_argument("--nokia-language").help("Nokia 9300 language pack (.l18 or similar)").metavar("<file>");
+    program.add_argument("--nokia-user").help("Nokia 9300 user disk (.u18 or similar)").metavar("<file>");
     program.add_argument("--p900-rolf").help("Sony Ericsson P-series language pack (F11 opens or closes the flip)").metavar("<file>");
     program.add_argument("--p900-cdrive").help("Sony Ericsson P-series factory C: drive").metavar("<file>");
     program.add_argument("--nand", "-n").help("NAND rom file").metavar("<nand file>");
@@ -6316,6 +6341,8 @@ int main(int argc, char** argv) {
     Options options = {.norOrSession = program.get("nor_or_session"),
                        .p900Rolf = program.present("--p900-rolf"),
                        .p900CDrive = program.present("--p900-cdrive"),
+                       .nokiaLanguage = program.present("--nokia-language"),
+                       .nokiaUser = program.present("--nokia-user"),
                        .nand = program.present("--nand"),
                        .sd = pcCard ? pcCard : program.present("--sd"),
                        .pcCard = bool(pcCard),
