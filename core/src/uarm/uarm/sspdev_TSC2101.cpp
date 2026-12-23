@@ -265,7 +265,11 @@ void Tsc2101::Load(T& loader, bool preserveInput) {
     auto chunk = loader.GetChunkOrFail(ChunkType::tsc2101, stateVersion, "TSC2101");
     if (!chunk) return;
     LoadChunkHelper helper(*chunk);
+    const bool plugged = headset;
     Serialize(helper);
+    // A jack that changed since the save gives its edge now.
+    if (headset != plugged) headsetPending = true;
+    headset = plugged;
     if (chunk->HasError() || page > 15 || address > 63 || !resampler.Valid()) {
         loader.NotifyError();
         return;

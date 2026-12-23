@@ -66,9 +66,10 @@ class Tsc2101 {
     uint32_t RecordFrame(uint32_t numerator, uint32_t denominator);
 
     template <typename T> void Serialize(T& helper) {
+        // The jack comes first in its word, where states from before it was saved have a 0.
         helper.DoBuffer16(registers.data(), registers.size())
             .Do(typename T::Pack8() << page << address)
-            .Do(typename T::BoolPack() << selected << commandSeen << reading << headsetPending);
+            .Do(typename T::BoolPack() << headset << selected << commandSeen << reading << headsetPending);
         resampler.Serialize(helper);
     }
 
@@ -83,7 +84,7 @@ class Tsc2101 {
     bool selected{}, commandSeen{}, reading{}, headsetPending{};
     I2sResampler resampler{};
 
-    // Host inputs, not saved.
+    // Host inputs. Only the jack is saved, to tell if it changed since.
     int penX{-1}, penY{-1};
     uint16_t battery{}, aux1{0xfff};
     bool headset{};
