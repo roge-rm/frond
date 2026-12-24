@@ -38,7 +38,7 @@ constexpr KeyMatrix zire21Keys{
 constexpr KeyMatrix zire71Keys{
     keyIdHard1, keyIdHard2, keyIdHard3, keyIdHard4, keyIdPower,
     keyIdLeft, keyIdDown, keyIdUp, keyIdRight, keyIdSelect,
-    keyInvalid, keyInvalid, keyInvalid, keyInvalid, keyInvalid
+    keyIdCapture, keyInvalid, keyInvalid, keyInvalid, keyInvalid
 };
 
 // The Treo 600's 6x8 matrix, by column. The fourth application key isn't fitted.

@@ -18,6 +18,7 @@ void saveLoadExtras(Helper& h, Extras& extras) {
     for (auto& reg : extras.registers) h.Do32(reg.value);
     h.Do64(extras.nextSound).Do64(extras.copyDone).DoBool(extras.halted).Do64(extras.nextMmc);
     h.Do64(extras.nextBuzz).Do64(extras.buzzFrom).Do64(extras.buzzFrames).Do32(extras.buzzPhase);
+    h.Do64(extras.usbResetEnd);
 }
 }
 
@@ -198,7 +199,7 @@ void Omap1510::Load(SavestateLoader<ChunkType>& state) {
         impl->keypad.pressed = impl->board.treo600 ? impl->extras.treo.keys : impl->keypad.pressed;
         if (!extras->IsAtEnd() || !impl->extras.treo.valid() || !impl->extras.mmc.valid() || !impl->extras.uart2.valid() || impl->bootWindow ||
             impl->extras.nextSound <= impl->cycle || impl->extras.copyDone <= impl->cycle ||
-            impl->extras.nextMmc <= impl->cycle || !impl->extras.camera.valid() || impl->extras.camera.nextLine <= impl->cycle || impl->extras.nextBuzz <= impl->cycle ||
+            impl->extras.nextMmc <= impl->cycle || !impl->extras.camera.valid() || impl->extras.camera.nextLine <= impl->cycle || impl->extras.nextBuzz <= impl->cycle || impl->extras.usbResetEnd <= impl->cycle ||
             (impl->extras.nextBuzz != UINT64_MAX && impl->extras.buzzFrom > impl->cycle)) {
             state.NotifyError();
             return;

@@ -559,12 +559,22 @@ struct Omap1510::Impl {
         // The buzzer's next burst, when its tone began, the frames since and the place in the wave (32 bits a cycle).
         uint64_t nextBuzz = UINT64_MAX, buzzFrom = 0, buzzFrames = 0;
         uint32_t buzzPhase = 0;
+        // When a USB bus reset ends.
+        uint64_t usbResetEnd = UINT64_MAX;
         // The CPU's clock is stopped until an interrupt.
         bool halted = false;
     } extras{board.cpuHz};
 
     Impl(uint8_t* flash, uint32_t bootOffset, const Omap1510Board& board) : board(board), sdram(board.dramSize) {
         if (board.camera) i2c.camera = &extras.camera;
+        if (!board.tungstenT) {
+            // These USB drivers set up their endpoints when the bus reset ends.
+            usb.resetContext = this;
+            usb.resetStarted = [](void* context) {
+                auto& self = *static_cast<Impl*>(context);
+                self.extras.usbResetEnd = self.cycle + self.board.cpuHz / 100;
+            };
+        }
         rom = romInit(mem, 0, flash, flashSize);
         mainRam = ramInit(mem, nullptr, sdramBase, board.dramSize, &sdram.data, true);
         internalRam = ramInit(mem, nullptr, sramBase, sramSize, &sram.data, false);
@@ -1263,7 +1273,7 @@ struct Omap1510::Impl {
     uint64_t nextDeadline() const {
         uint64_t next = std::min({lcd.nextFrame, rtc.nextSecond, dsp.deadline(), uart1.deadline(), uart3.deadline(), nextDma});
         if (!hostIoPaused) next = std::min(next, bluetooth.nextPoll);
-        next = std::min({next, extras.nextSound, extras.copyDone, extras.camera.nextLine, extras.nextMmc, extras.nextBuzz});
+        next = std::min({next, extras.nextSound, extras.copyDone, extras.camera.nextLine, extras.nextMmc, extras.nextBuzz, extras.usbResetEnd});
         for (const auto& timer : mpuTimers)
             if (timer.deadline) next = std::min(next, timer.deadline);
         if (osTimer.deadline) next = std::min(next, (osTimer.deadline - 1) / 32768 + 1);
@@ -1279,6 +1289,12 @@ struct Omap1510::Impl {
         if (cycle >= extras.nextBuzz) {
             playBuzzer(cycle);
             updateBuzzer(cycle);
+        }
+        if (cycle >= extras.usbResetEnd) {
+            extras.usbResetEnd = UINT64_MAX;
+            usb.finishReset();
+            usb.poke();
+            updateUsbInterrupts();
         }
         if (!hostIoPaused && cycle >= bluetooth.nextPoll) {
             bluetooth.poll(cycle);
