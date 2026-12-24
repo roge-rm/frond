@@ -18,32 +18,46 @@ class HelenCover {
     }
 
     // False while the panel sleeps or is off. The picture has a one pixel border around
-    // it and the driver starts the border at 1, 1.
+    // it and the driver starts the border at 1, 1. In partial mode only some rows are lit.
     bool readFrame(uint16_t* rgb565) const {
         if (!awake || !on) return false;
-        for (unsigned y = 0; y < height; ++y)
+        for (unsigned y = 0; y < height; ++y) {
+            if (!lit(y + origin)) {
+                rgb565 = std::fill_n(rgb565, width, uint16_t(0));
+                continue;
+            }
             for (unsigned x = 0; x < width; ++x) {
                 const uint16_t pixel = memory[(y + origin) * stride + x + origin];
                 *rgb565++ = inverted ? uint16_t(~pixel) : pixel;
             }
+        }
         return true;
     }
 
     // Counts every change to the picture.
     uint32_t revision() const { return changes; }
 
-    template <class A> void archive(A& a) {
+    // Saves of version 1 don't have the partial rows. The guest sets them at its next clock change.
+    static constexpr uint32_t version = 2;
+    template <class A> void archive(A& a, uint32_t from = version) {
         a.Do8(command).Do8(count).Do8(format).Do8(held);
         a.Do8(firstColumn).Do8(lastColumn).Do8(firstRow).Do8(lastRow).Do8(column).Do8(row);
         a.DoBool(awake).DoBool(on).DoBool(inverted);
         a.DoBuffer(levels.data(), levels.size());
         a.DoBuffer(reinterpret_cast<uint8_t*>(memory.data()), sizeof(memory));
+        if (from >= 2) a.DoBool(partial).Do8(firstLit).Do8(lastLit);
         ++changes;
     }
     bool valid() const { return column < stride && row < stride && lastColumn < stride && lastRow < stride; }
 
    private:
     static constexpr unsigned stride = 132, origin = 2;
+
+    // The partial rows run on past the last one to the first when they end before they start.
+    bool lit(unsigned y) const {
+        if (!partial) return true;
+        return firstLit <= lastLit ? y >= firstLit && y <= lastLit : y >= firstLit || y <= lastLit;
+    }
 
     void start(uint8_t byte) {
         command = byte;
@@ -54,6 +68,8 @@ class HelenCover {
                 break;
             case 0x10: awake = false; break;
             case 0x11: awake = true; break;
+            case 0x12: partial = true; break;
+            case 0x13: partial = false; break;
             case 0x20: inverted = false; break;
             case 0x21: inverted = true; break;
             case 0x28: on = false; break;
@@ -75,6 +91,10 @@ class HelenCover {
             case 0x2a: place(firstColumn, lastColumn); break;
             case 0x2b: place(firstRow, lastRow); break;
             case 0x2c: data(byte); return;
+            case 0x30:
+                place(firstLit, lastLit);
+                ++changes;
+                break;
             // 16 levels each for red, green and blue.
             case 0x2d:
                 if (count < levels.size()) levels[count] = byte;
@@ -125,7 +145,8 @@ class HelenCover {
    private:
     uint8_t command = 0, count = 0, format = 3, held = 0;
     uint8_t firstColumn = 0, lastColumn = stride - 1, firstRow = 0, lastRow = stride - 1, column = 0, row = 0;
-    bool awake = false, on = false, inverted = false;
+    bool awake = false, on = false, inverted = false, partial = false;
+    uint8_t firstLit = 0, lastLit = stride - 1;
     std::array<uint8_t, 48> levels{};
     std::array<uint16_t, stride * stride> memory{};
     uint32_t changes = 0;

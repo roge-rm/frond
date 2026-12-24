@@ -143,7 +143,7 @@ bool HelenMachine::saveState(std::vector<uint8_t>& out, std::string& why) const 
     auto rows = file.begin(diskSection, sessionRevision);
     for (auto& [page, bytes] : pages) rows.Do32(page).DoBuffer(bytes.data(), bytes.size());
     file.end();
-    auto cover = file.begin(coverSection, sessionRevision);
+    auto cover = file.begin(coverSection, HelenCover::version);
     soc->helenCover().archive(cover);
     bool powered = self.cmt.services().isPowered();
     cover.DoBool(powered);
@@ -197,7 +197,7 @@ std::unique_ptr<HelenMachine> HelenMachine::reopen(Model model, std::vector<uint
     // Saves from before the cover screen worked don't have it. The guest draws it again when the lid closes.
     if (const auto* coverAt = file.find(coverSection)) {
         auto cover = file.reader(*coverAt);
-        machine->soc->helenCover().archive(cover);
+        machine->soc->helenCover().archive(cover, coverAt->version);
         bool powered = true;
         cover.DoBool(powered);
         machine->cmt.services().setPowered(powered);
