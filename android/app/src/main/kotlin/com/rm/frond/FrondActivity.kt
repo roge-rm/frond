@@ -1676,6 +1676,7 @@ open class FrondActivity : SDLActivity() {
         var linkJob = false
         val networkHotSync = protocol == SyncProtocol.HOT_SYNC && (menuModel?.device ?: launchDevice()).supportsNetworkHotSync()
         val dock = protocol == SyncProtocol.NEWTON
+        val job = protocol == SyncProtocol.PSION || protocol == SyncProtocol.PC_LINK || dock
         scope.launch {
             try {
                 val reply = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -1693,10 +1694,11 @@ open class FrondActivity : SDLActivity() {
                             bar.syncStatus = "Syncing Magic Cap"
                         }
                         link.request(protocol.startCommand, timeoutSeconds = 3600)
-                    } else if (protocol == SyncProtocol.PSION || dock) {
+                    } else if (job) {
                         // The reply comes when the sync is over; Cancel in the busy dialog stops it.
                         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                            val status = if (dock) "Tap Connect in Connection on the Newton." else "Syncing Contacts"
+                            val status = if (dock) "Tap Connect in Connection on the Newton."
+                                else if (protocol == SyncProtocol.PC_LINK) "Syncing the phone" else "Syncing Contacts"
                             bar.syncStatus = status
                             linkJob = model?.beginLinkJob(status, newtonDock = dock) { link.cancelFiles() } == true
                         }
@@ -1707,7 +1709,7 @@ open class FrondActivity : SDLActivity() {
                     } else link.request(protocol.startCommand, timeoutSeconds = 10)
                 }
                 if (reply == null) bar.syncAssignment = true
-                else if (protocol == SyncProtocol.PSION || protocol == SyncProtocol.MAGIC_CAP || dock) {
+                else if (job || protocol == SyncProtocol.MAGIC_CAP) {
                     bar.syncStatus = null
                     // No answer yet isn't a failure: the core may still finish, and its sync state says how it went.
                     menuModel?.note = when {

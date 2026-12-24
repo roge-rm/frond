@@ -110,7 +110,7 @@ bool DesktopClient::requestBackground(const QString& command, const QString& arg
     return true;
 }
 bool DesktopClient::cancelFiles() {
-    if (!socket || (!pending.startsWith("pc-files-") && !pending.startsWith("newton-dock-") && !QStringList({"sd-create", "sd-insert", "sd-export", "sd2-create", "sd2-insert", "sd2-export", "ms-create", "ms-insert", "ms-export", "psion-sync", "psion-backup", "psion-restore", "psion-put", "psion-get"}).contains(pending))) return false;
+    if (!socket || (!pending.startsWith("pc-files-") && !pending.startsWith("newton-dock-") && !QStringList({"sd-create", "sd-insert", "sd-export", "sd2-create", "sd2-insert", "sd2-export", "ms-create", "ms-insert", "ms-export", "psion-sync", "phone-sync", "psion-backup", "psion-restore", "psion-put", "psion-get"}).contains(pending))) return false;
     const auto line = QByteArray("0\tcancel-files\t") + QByteArray::number(pendingId).toHex() + '\n';
     return socket->write(line) == line.size();
 }

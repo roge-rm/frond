@@ -2412,7 +2412,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         }
         if (command == "psion-files") { psionFilesReply(ok, message); return; }
         // The reply carries the sync's result.
-        if (command == "psion-sync") {
+        if (command == "psion-sync" || command == "phone-sync") {
             if (stopping) return;
             if (ok) notify(tr("Sync complete: %1").arg(message), 10000);
             else if (code == "cancelled") notify(tr("Cancelled."));
@@ -3801,7 +3801,7 @@ void MainWindow::refresh() {
                            protocol == frondDesktopSync::Protocol::hotSync ? tr("HotSync") :
                            protocol == frondDesktopSync::Protocol::activeSync ? tr("ActiveSync") :
                            protocol == frondDesktopSync::Protocol::psion || protocol == frondDesktopSync::Protocol::magicCap ||
-                           protocol == frondDesktopSync::Protocol::newton ? tr("Sync") : QString();
+                           protocol == frondDesktopSync::Protocol::newton || protocol == frondDesktopSync::Protocol::pcLink ? tr("Sync") : QString();
     runningBar->setSyncButton(syncLabel, protocol == frondDesktopSync::Protocol::activeSync ? "activesync" : "hotsync",
                               syncAvailable && !syncRunning && enabled && !outOfCradle() &&
                               (protocol != frondDesktopSync::Protocol::magicCap || magicCapPackage), dockReason);
@@ -6082,6 +6082,10 @@ void MainWindow::startSync() {
         send("psion-sync");
         return;
     }
+    if (frondDesktopSync::protocol(runningDevice) == frondDesktopSync::Protocol::pcLink) {
+        send("phone-sync");
+        return;
+    }
     if (frondDesktopSync::protocol(runningDevice) == frondDesktopSync::Protocol::magicCap) {
         send("magiccap-sync");
         return;
@@ -6103,8 +6107,9 @@ void MainWindow::showSyncStatus(const QString& state) {
     syncRunning = state.startsWith("syncing ");
     if (wasRunning != syncRunning) refresh();
     const bool active = frondDesktopSync::protocol(runningDevice) == frondDesktopSync::Protocol::activeSync;
-    const bool psion = frondDesktopSync::protocol(runningDevice) == frondDesktopSync::Protocol::psion;
-    const auto label = active ? tr("ActiveSync") : psion ? tr("Sync") : tr("HotSync");
+    const auto kind = frondDesktopSync::protocol(runningDevice);
+    const bool plain = kind == frondDesktopSync::Protocol::psion || kind == frondDesktopSync::Protocol::pcLink;
+    const auto label = active ? tr("ActiveSync") : plain ? tr("Sync") : tr("HotSync");
     const bool question = active && syncRunning && state.section(' ', 2, 2) == "partnership-question";
     askPartnership(question);
     if (question) notify(tr("ActiveSync: waiting for an answer"), 0);
@@ -7295,15 +7300,15 @@ bool MainWindow::send(const QString& command, const QString& argument) {
         cardProgress->setMinimumDuration(0);
         connect(cardProgress, &QProgressDialog::canceled, this, [this] { client.cancelFiles(); });
         cardProgress->show();
-    } else if (QStringList{"psion-sync", "psion-backup", "psion-restore", "psion-put", "psion-get"}.contains(command)) {
+    } else if (QStringList{"psion-sync", "phone-sync", "psion-backup", "psion-restore", "psion-put", "psion-get"}.contains(command)) {
         // The core stops these between slices; no percent is reported, so the bar just runs.
         delete cardProgress;
-        cardProgress = new QProgressDialog(command == "psion-sync" ? tr("Syncing…") :
+        cardProgress = new QProgressDialog(command == "psion-sync" || command == "phone-sync" ? tr("Syncing…") :
                                            command == "psion-backup" ? tr("Backing up C:…") :
                                            command == "psion-restore" ? tr("Restoring C:…") : tr("Copying files…"),
                                            tr("Cancel"), 0, 0, this);
         cardProgress->setObjectName("cardProgress");
-        cardProgress->setWindowTitle(tr("Psion"));
+        cardProgress->setWindowTitle(command == "phone-sync" ? tr("Sync") : tr("Psion"));
         cardProgress->setWindowModality(Qt::WindowModal);
         cardProgress->setAutoClose(false); cardProgress->setAutoReset(false);
         cardProgress->setMinimumDuration(500);

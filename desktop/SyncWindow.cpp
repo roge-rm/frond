@@ -336,7 +336,7 @@ bool usbHotSync(frondFirmware::Device device) {
 
 bool startsFromBar(frondFirmware::Device device) {
     const auto kind = protocol(device);
-    return kind == Protocol::activeSync || kind == Protocol::psion || kind == Protocol::magicCap || kind == Protocol::newton || cradleHotSync(device);
+    return kind == Protocol::activeSync || kind == Protocol::psion || kind == Protocol::magicCap || kind == Protocol::newton || kind == Protocol::pcLink || cradleHotSync(device);
 }
 
 bool available(Protocol protocol) {
@@ -400,12 +400,12 @@ bool editMachine(QWidget* parent, const QString& id, Protocol protocol, bool net
         profiles->setCurrentIndex(std::max(0, profiles->findData(QVariant::fromValue<qlonglong>(wanted))));
     };
     load(assignment ? assignment->profileId : 0);
-    // A Psion syncs Agenda through Calendar and Tasks. Its connection is set in the guest.
+    // A Psion and a Symbian phone sync their agenda through Calendar and Tasks. The connection is set in the guest.
     const bool psion = protocol == Protocol::psion;
     const bool newton = protocol == Protocol::newton;
     const bool phone = protocol == Protocol::pcLink;
     const bool palm = protocol != Protocol::activeSync;
-    auto* transport = !palm || (networkHotSync && !psion && !newton) ? new QComboBox(&dialog) : nullptr;
+    auto* transport = !palm || (networkHotSync && !psion && !newton && !phone) ? new QComboBox(&dialog) : nullptr;
     if (transport) {
         transport->setObjectName("syncConnection");
         if (palm) transport->addItems({QObject::tr("USB or serial"), QObject::tr("Network")});
@@ -414,8 +414,8 @@ bool editMachine(QWidget* parent, const QString& id, Protocol protocol, bool net
         else transport->hide();
     }
     std::array<QComboBox*, 4> actions{};
-    for (int i = 0; i < (psion ? 3 : int(actions.size())); ++i) {
-        if (!palm || phone) break;
+    for (int i = 0; i < (psion || phone ? 3 : int(actions.size())); ++i) {
+        if (!palm) break;
         if (i == int(PimKind::contacts) && !hasContacts) {
             auto* unavailable = new QLabel(QString::fromLatin1(deviceAbsentReason5), &dialog);
             unavailable->setEnabled(false);
@@ -715,12 +715,10 @@ void SyncWindow::setDeviceKind(const std::string& newKind) {
     tabs->setTabVisible(1, deviceKind != "winmo" && deviceKind != "psion" && deviceKind != "magiccap" && deviceKind != "newton");
     tabs->setTabVisible(2, deviceKind != "psion" && deviceKind != "magiccap" && deviceKind != "newton");
     const bool phone = deviceKind == "symbian";
-    tabs->setTabVisible(0, !phone);
     tabs->setTabVisible(1, !phone && tabs->isTabVisible(1));
     tabs->setTabVisible(2, !phone && tabs->isTabVisible(2));
     tabs->setTabVisible(tabs->indexOf(filesPage), phone);
-    if (phone) tabs->setCurrentWidget(filesPage);
-    else if (!tabs->isTabVisible(tabs->currentIndex())) tabs->setCurrentIndex(0);
+    if (!tabs->isTabVisible(tabs->currentIndex())) tabs->setCurrentIndex(0);
     if (library.Root().empty()) return;
     showPalmConduits();
     showQueue();
