@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "../sync/ActiveSync.h"
+#include "NetSyncWakeup.h"
 
 namespace frondNet {
 
@@ -55,12 +56,17 @@ class ActiveSyncForward {
     bool Enabled() const { return slirp; }
     bool ControlConnected() const { return channels[0].peer != 0; }
 
-    bool Input(std::vector<uint8_t>& frame) {
+    // False when the frame isn't for slirp. `answer` then holds a frame for the guest, or nothing.
+    bool Input(std::vector<uint8_t>& frame, std::vector<uint8_t>& answer) {
         if (!Enabled()) return true;
         auto* ip = IPv4Tcp(frame);
         if (!ip || Get32(ip + 12) != guest || Get32(ip + 16) != host) return true;
         auto* tcp = ip + (ip[0] & 15) * 4;
-        if (Get16(tcp + 2) == webPort) return WebInput(ip, tcp);
+        if (Get16(tcp + 2) == webPort) {
+            if (WebInput(ip, tcp)) return true;
+            answer = Reset(frame, ip, tcp);
+            return false;
+        }
         if (Get16(tcp + 2) != port) return true;
         const auto source = Get16(tcp);
         auto match = std::find_if(channels.begin(), channels.end(), [source](const Channel& c) { return c.peer == source; });
@@ -179,6 +185,34 @@ class ActiveSyncForward {
             match->ended = std::chrono::steady_clock::now();
         }
         return true;
+    }
+
+    // Windows Mobile keeps its connection from the last sync open and sends the next request on it.
+    // A reset makes it open a new one, without it the request is sent again for up to a minute.
+    static std::vector<uint8_t> Reset(const std::vector<uint8_t>& frame, const uint8_t* ip, const uint8_t* tcp) {
+        if ((tcp[13] & 0x16) != 0x10) return {};  // only for an ACK without SYN or RST
+        std::vector<uint8_t> out(60, 0);          // the shortest Ethernet frame
+        std::copy_n(frame.data() + 6, 6, out.data());
+        std::copy_n(frame.data(), 6, out.data() + 6);
+        out[12] = 0x08;
+        auto* head = out.data() + 14;
+        head[0] = 0x45;
+        Set16(head + 2, 40);
+        head[8] = 64;
+        head[9] = 6;
+        std::copy_n(ip + 16, 4, head + 12);
+        std::copy_n(ip + 12, 4, head + 16);
+        Set16(head + 10, netSyncDetail::Checksum(head, 20));
+        auto* reply = head + 20;
+        std::copy_n(tcp + 2, 2, reply);
+        std::copy_n(tcp, 2, reply + 2);
+        std::copy_n(tcp + 8, 4, reply + 4);  // its ACK number is our sequence number
+        reply[12] = 0x50;
+        reply[13] = 0x04;
+        uint32_t pseudo = 6 + 20;  // protocol and length, then both addresses
+        for (size_t i = 12; i < 20; i += 2) pseudo += Get16(head + i);
+        Set16(reply + 16, netSyncDetail::Checksum(reply, 20, pseudo));
+        return out;
     }
 
     static slirp_ssize_t WriteWeb(const void* data, size_t size, void* opaque) {
