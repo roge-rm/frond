@@ -4,13 +4,17 @@
 #include <chrono>
 #include <cstdio>
 #include <cstring>
+#include <deque>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 #include <poll.h>
 #include <unistd.h>
 
 #include "modem/PppServer.h"
 #include "net/SlirpIp.h"
+#include "net/TcpRefusal.h"
 
 namespace {
 constexpr uint16_t dccmPort = 5679, rapiPort = 990;
@@ -33,14 +37,26 @@ class SyncNetwork final : public frondNet::IpNetwork {
         // dccm accepts a guest connection and opens the RAPI connection back to the guest.
         const bool guestSyn = (tcp[13] & 0x12) == 0x02;
         if (destination == dccmPort || (source == rapiPort && !guestSyn)) slirp.Input(ip, size, now);
+        else if (guestSyn && refusals.size() < maxRefusals) {
+            // The handheld only hangs up by itself after a sync once its other ports are refused.
+            auto reset = frondNet::TcpRefusal(ip, size);
+            if (!reset.empty()) refusals.push_back(std::move(reset));
+        }
     }
 
     void Poll(uint64_t now) override { slirp.Poll(now); }
-    bool Receive(std::vector<uint8_t>& packet) override { return slirp.Receive(packet); }
+    bool Receive(std::vector<uint8_t>& packet) override {
+        if (refusals.empty()) return slirp.Receive(packet);
+        packet = std::move(refusals.front());
+        refusals.pop_front();
+        return true;
+    }
     // One chat per invocation. The helper exits when the cable closes.
 
    private:
+    static constexpr size_t maxRefusals = 32;
     frondNet::SlirpIp slirp;
+    std::deque<std::vector<uint8_t>> refusals;
     const uint16_t localPort;
 };
 

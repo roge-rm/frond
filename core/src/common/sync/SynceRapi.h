@@ -20,6 +20,10 @@ typedef struct {
 } FrondRapiStream;
 
 FrondRapi* FrondRapiOpen(FrondRapiStream stream);
+// A RAPI 1 client, for handhelds before Windows Mobile 5. The caller knows which version the handheld speaks.
+// Provision, SyncStart, SyncResume and SyncPause return false on it without sending anything. FrondRapiError
+// is the handheld's error, or an HRESULT when it couldn't run the command, and 0 after a call that worked.
+FrondRapi* FrondRapiOpenLegacy(FrondRapiStream stream);
 void FrondRapiClose(FrondRapi* client);
 bool FrondRapiReady(FrondRapi* client);
 bool FrondRapiConnected(const FrondRapi* client);
