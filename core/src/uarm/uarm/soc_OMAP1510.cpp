@@ -786,14 +786,15 @@ struct Omap1510::Impl {
         if (!uart3.txAt || !uart3.sir() || uart3.irLastRead || irq || fiq || budget <= pass || !pollSkipsEnabled()) return 0;
         const auto view = cpuStepView(core);
         uint32_t physical = 0;
-        if (!*view.t || view.regs[6] != uart3Base ||
+        if (!*view.t || view.regs[board.tungstenT ? 6 : 5] != uart3Base ||
             !cpuArm920PeekWord(core, statusAddress, nullptr, &physical) || physical != statusAddress)
             return 0;
 
-        // Stock Serial waits for EOT with LDR r0,[r6,#20]; LSLS r0,#24; BPL back.
+        // Stock Serial waits for EOT with LDR r0,[r6,#20]; LSLS r0,#24; BPL back. The later ROMs load a byte from r5.
+        const uint32_t loop = board.tungstenT ? 0x397d7343 : 0x815d7677;
         const uint32_t pc = view.regs[15];
         unsigned phase = 0;
-        while (phase < pass && !dalCode(pc - phase * 2, 6, 0x397d7343)) ++phase;
+        while (phase < pass && !dalCode(pc - phase * 2, 6, loop)) ++phase;
         if (phase == pass) return 0;
 
         const uint32_t status = uart3.lineStatus();
@@ -830,12 +831,13 @@ struct Omap1510::Impl {
         updateInterrupts();
     }
 
-    // The other boards route UART3's pins to the transceiver and drive GPIO 2 and 7 low to run it.
+    // The other boards route UART3's pins to the transceiver and drive GPIO 2 and 7 low to run it. The Zire 21's
+    // GPIO 7 is its panel's power.
     bool infraredSelected() const {
         return board.tungstenT ? registerValue(modConf) & (1u << 15) : ((registerValue(uart3Mux) >> 9) & 7) == 2;
     }
     bool infraredPowered() const {
-        const unsigned off = board.tungstenT ? 6 : 0x84;
+        const unsigned off = board.tungstenT ? 6 : board.buzzer ? 4 : 0x84;
         return infraredSelected() && !(gpio.direction & off) && !(gpio.output & off);
     }
 
