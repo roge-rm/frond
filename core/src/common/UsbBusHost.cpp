@@ -1005,8 +1005,9 @@ void UsbBusHost::FinishTransaction() {
             retryAt = std::min(retryAt, inRequestAt);
         // Nothing but NAKs on a standard request for a while: the device may have missed
         // the SETUP. Vendor requests (the Palm port list) can take a TX several hundred
-        // ms, and a new SETUP would start them over.
-        if (control.active && control.stage != Stage::setup && !(control.setup[0] & 0x60) &&
+        // ms, and a new SETUP would start them over. So would Windows Mobile's first descriptor
+        // when it is busy, and the iPAQ 210's driver never answers after that.
+        if (!rndis && control.active && control.stage != Stage::setup && !(control.setup[0] & 0x60) &&
             now >= control.setupAt + setupRetryNs) {
             ++counters.setupRetries;
             char text[96];

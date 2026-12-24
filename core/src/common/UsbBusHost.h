@@ -24,7 +24,8 @@ class RndisHost;
 //   writes to the UDC (see Poke), or at the start of the next frame.
 // - A standard control request that only gets NAKs sends its SETUP again every 100 ms,
 //   as the device may have lost it, until the 500 ms deadline. The TX ROM reads a SETUP
-//   and then drops it at times while it starts HotSync.
+//   and then drops it at times while it starts HotSync. Not with an RndisHost set: Windows Mobile
+//   can take longer than that to answer.
 // - A control transfer starts on a frame boundary at least 1 ms after the previous one.
 // - Tokens go to the host's idea of the device address; another address gets no answer.
 // - An optional adapter credit query can defer bulk OUT requests before token submission.
