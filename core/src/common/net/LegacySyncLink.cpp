@@ -547,8 +547,12 @@ struct LegacySyncLink::Impl final : IpNetwork {
             const auto count =
                 send(dial->own, dial->pending.data() + dial->pendingAt, dial->pending.size() - dial->pendingAt, sendFlags);
             if (count < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) break;
-            if (count < 0) dial->pending.clear(), dial->pendingAt = 0, dial->ended = true;
-            else dial->pendingAt += size_t(count);
+            if (count < 0) {
+                Wipe(dial->pending.data(), dial->pending.size());
+                dial->pending.clear();
+                dial->pendingAt = 0;
+                dial->ended = true;
+            } else dial->pendingAt += size_t(count);
             if (dial->ended) break;
         }
         const bool sent = dial->pendingAt == dial->pending.size() && !pipe.PendingToDevice();
