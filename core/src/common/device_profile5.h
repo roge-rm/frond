@@ -2380,7 +2380,7 @@ inline uint64_t deviceProfileSupportedHardware5(const DeviceProfile5& p) {
                p.deviceType == deviceTypeTrgPro || p.deviceType == deviceTypeHandEra330,
                DeviceHardware5::compactFlash) |
            bit(p.deviceType == deviceTypeIpaq210 || deviceTypeIsN8x05(p.deviceType), DeviceHardware5::usbHost) |
-           bit(deviceTypeIsTreoPhone5(p.deviceType), DeviceHardware5::lid) |
+           bit(deviceTypeIsTreoPhone5(p.deviceType) || deviceTypeIsNokiaS80v25(p.deviceType), DeviceHardware5::lid) |
            bit(deviceTypeIsTreoPhone5(p.deviceType), DeviceHardware5::callAudio);
 }
 

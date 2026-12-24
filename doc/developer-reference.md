@@ -42,6 +42,7 @@ The core is in `core/` (based on CloudpilotEmu) and Dynarmic is in `vendor/dynar
 | `--battery SETTING` | Start with `max` (default), `level N` or `host N`, with N from 0 to 100. Quote settings with spaces. Add `charging` or `battery` for the charging state. |
 | `--headphones-in` | Start with headphones plugged in on the T\|X, Tungsten E2/E3, Zire 72, CLIÉ Handheld Engine models or Zaurus. |
 | `--slider open\|closed` | Set the Tungsten T or T2 slider at startup. Defaults to the saved position or open on a cold boot. |
+| `--fold open\|closed` | Start a machine that folds shut open or closed. Defaults to the saved position or open on a cold boot. |
 | `--run-for SECONDS` | Exit after this many wall-clock seconds and print execution diagnostics. Not with `--script` or `--desktop-socket`. |
 | `--framebuffer-output FILE` | Save the unrotated LCD as a PNG at the end of `--run-for`. Needs `--run-for`. |
 | `--input-replay FILE` | Replay timed pen and key events and snapshots, see [Input replay](#input-replay). |

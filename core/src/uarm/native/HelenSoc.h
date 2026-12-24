@@ -4,16 +4,18 @@
 #include <array>
 #include <iostream>
 #include <memory>
+#include <optional>
 #include <vector>
 
 #include "DeviceControls.h"
 #include "SoC.h"
+#include "helen_cover.h"
 #include "helen_doc_image.h"
 #include "helen_keys.h"
 #include "helen_machine.h"
 #include "nokia_s80_image.h"
 
-// Nokia's Series 80 phones: the inner screen and keyboard, resets and saved machines.
+// Nokia's Series 80 phones: both screens and their keys, resets and saved machines.
 class HelenSoc final : public SoC {
    public:
     // The session's firmware: the ROM's length in four bytes, the ROM and the factory disk.
@@ -45,6 +47,15 @@ class HelenSoc final : public SoC {
 
     DeviceType5 GetDeviceType() override { return device; }
     DisplayMode GetDisplayMode() override { return DisplayMode::mode_640x200; }
+    std::optional<FoldView> Fold() const override {
+        if (Open()) return FoldView{true, width, height};
+        return FoldView{false, HelenCover::width, HelenCover::height};
+    }
+    void SetFoldOpen(bool open) override {
+        if (machine->hardware().cycles()) lidWanted = open;
+        // Not started yet. The guest finds it this way.
+        else machine->hardware().setHelenLid(open);
+    }
     uint64_t CoreHz() const override { return deviceProfile5(device)->cpuHz; }
     uint64_t GetTime() override {
         const auto clocks = machine->elapsed(), hz = CoreHz();
@@ -89,24 +100,31 @@ class HelenSoc final : public SoC {
     }
     // Back to the factory disk and an empty phone memory.
     void HardReset() override {
+        const bool open = Open();
         if (auto next = Fresh()) Replace(std::move(next));
+        SetFoldOpen(open);
     }
 
     bool Halted() const { return machine->fault().size != 0; }
     const HelenMachine& Machine() const { return *machine; }
 
     bool KeyboardAttached() const override { return false; }
-    bool PowerButtonSupported() const override { return false; }
     bool GuestServicesSupported() const override { return false; }
     bool LcdEnabled() override { return true; }
     uint32_t* GetPendingFrame(uint32_t& first, uint32_t& last) override {
-        if (!machine->hardware().readFrame(panel.data())) panel.fill(0);
-        first = height;
+        const bool open = Open();
+        const unsigned columns = open ? width : HelenCover::width, rows = open ? height : HelenCover::height;
+        if (open != shownOpen) redraw = true;
+        shownOpen = open;
+        // Off, a screen is black.
+        const bool on = open ? machine->hardware().readFrame(panel.data()) : machine->hardware().helenCover().readFrame(panel.data());
+        if (!on) panel.fill(0);
+        first = rows;
         last = 0;
-        for (unsigned y = 0; y < height; ++y) {
+        for (unsigned y = 0; y < rows; ++y) {
             bool changed = redraw;
-            for (unsigned x = 0; x < width; ++x) {
-                const auto i = y * width + x;
+            for (unsigned x = 0; x < columns; ++x) {
+                const auto i = y * columns + x;
                 const uint32_t p = panel[i], r = p >> 11, g = p >> 5 & 63, b = p & 31;
                 const uint32_t rgba = 0xff000000u | (b << 3 | b >> 2) << 16 | (g << 2 | g >> 4) << 8 | r << 3 | r >> 2;
                 changed |= rgba != pixels[i];
@@ -173,6 +191,7 @@ class HelenSoc final : public SoC {
     }
     void Forget() {
         jamEnd = keyRelease = 0;
+        lidWanted.reset();
         redraw = true;
     }
     void Replace(std::unique_ptr<HelenMachine> next) {
@@ -181,7 +200,13 @@ class HelenSoc final : public SoC {
         Forget();
     }
 
+    bool Open() const { return machine->hardware().helenLidOpen(); }
     void Key(KeyId key, bool down) {
+        if (key == keyIdPower) return machine->pressPowerKey(down);
+        if (key == keyIdLid) {
+            if (down) lidWanted = !lidWanted.value_or(Open());
+            return;
+        }
         const int number = nokiaS80KeyNumber(key);
         if (number >= 0) machine->hardware().pressHelenKey(unsigned(number), down);
     }
@@ -191,10 +216,15 @@ class HelenSoc final : public SoC {
             Key(jamKey, false);
             jamEnd = 0;
         }
+        if (lidWanted && machine->hardware().helenKeysWaiting() < 8) {
+            if (*lidWanted != Open()) machine->hardware().setHelenLid(*lidWanted);
+            lidWanted.reset();
+        }
         // The controller holds 16 changes. The guest reads them within a few milliseconds.
         while (keyEventQueue->GetSize() && machine->hardware().helenKeysWaiting() < 8) {
             const auto event = keyEventQueue->Peek();
-            const bool inLid = HelenKeys::inLid(nokiaS80KeyNumber(event.key));
+            const int number = nokiaS80KeyNumber(event.key);
+            const bool inLid = number >= 0 && HelenKeys::inLid(unsigned(number));
             if (now < keyRelease && (inLid || !event.keyDown)) break;
             keyEventQueue->Pop();
             if (inLid || event.keyDown) keyRelease = now + keyHold;
@@ -211,5 +241,6 @@ class HelenSoc final : public SoC {
     std::array<uint32_t, width * height> pixels{};
     KeyId jamKey = keyInvalid;
     uint64_t jamEnd = 0, keyRelease = 0;
-    bool redraw = true;
+    std::optional<bool> lidWanted;
+    bool redraw = true, shownOpen = true;
 };

@@ -328,7 +328,7 @@ void SdlRenderer::Render(const uint32_t* frame, uint32_t firstDirtyLine, uint32_
     if(controls.count) {
         // Controls all beside the screen leave nothing to draw under it.
         if(!deviceControlsUnits(controls,controlView)) {
-            if(controls.sideTabWidth>0 || controls.panelWidth>0)
+            if(controls.sideTabWidth>0 || controls.panelWidth>0 || deviceLidColumns(controls))
                 DrawSidebar(controls,screenWidth,screenHeight,buttons,stick,controlsChanged);
             Present();
             return;
@@ -356,7 +356,7 @@ void SdlRenderer::Render(const uint32_t* frame, uint32_t firstDirtyLine, uint32_
         } else drawDeviceControls(renderer,controls,screenWidth,screenHeight,scale,buttons,controlView,stick);
         // A jog panel beside the screen or the buttons is drawn straight on the window, after the strip
         // so the strip's texture can't cover the part beside the buttons.
-        if(controls.sideTabWidth>0) DrawSidebar(controls,screenWidth,screenHeight,buttons,stick,controlsChanged);
+        if(controls.sideTabWidth>0 || deviceLidColumns(controls)) DrawSidebar(controls,screenWidth,screenHeight,buttons,stick,controlsChanged);
     }
     Present();
 }

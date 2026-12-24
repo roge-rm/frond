@@ -174,6 +174,7 @@ struct Options {
     bool smoothLcd;
     bool hideKeyboard;
     optional<bool> sliderOpen;
+    optional<bool> foldOpen;
     // The button bar art and its keys start left out (a host using a controller).
     bool hideButtons;
     // The CLIÉ game controller at start (the machine setting); unset keeps the session's.
@@ -3203,6 +3204,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             return false;
         }
         const bool tungstenT = deviceTypeIsTungstenSlider5(deviceType);
+        if (options.foldOpen && deviceClosedArt(deviceArt(deviceType)) == DeviceArt::none)
+            throw runtime_error("--fold is for a machine that folds shut");
         if (options.sliderOpen && !tungstenT) throw runtime_error("--slider requires a Tungsten T or T2");
         const bool fastByDefault = rita || tungstenT || spitz || revo || deviceType == deviceTypeZire31 || z22 || treo || mde || h4350 || x51v || ipaq210 || clieHhe || n8x0 ||
                                    deviceTypeIsNokiaS80v25(deviceType);
@@ -4473,6 +4476,17 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             controlView.sibo = options.workaboutSerial == "laser" ?
                 SiboVariant::workaboutLaser : siboVariant(deviceType);
         if (mde) controlView.deviceEmulator = mdeSoc->Skin();
+        // A machine that folds shut shows the screen it was left at, or the one asked for.
+        const bool folds = soc->Fold().has_value();
+        auto applyFold = [&](const FoldView& fold) {
+            controlView.fold = fold;
+            displayConfiguration.width = fold.width;
+            displayConfiguration.height = fold.height;
+        };
+        if (folds) {
+            if (options.foldOpen) soc->SetFoldOpen(*options.foldOpen);
+            applyFold(*soc->Fold());
+        }
         auto applyFlip = [&](RitaBoard::Flip flip) {
             controlView.p910FlipOpen = deviceType == deviceTypeSonyEricssonP910 && flip == RitaBoard::Flip::open;
             controlView.keyboard = flip == RitaBoard::Flip::closed || controlView.p910FlipOpen;
@@ -4482,7 +4496,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         auto drawnFlip = rita ? ritaSoc->Flip() : RitaBoard::Flip::open;
         std::atomic<RitaBoard::Flip> publishedFlip{drawnFlip};
         if (rita) applyFlip(drawnFlip);
-        if (revo || treo || h4350 || jornada || siboDevice || mde || deviceType == deviceTypeHp360lx) controlView.keyboard = display.keyboard;
+        if (revo || treo || h4350 || jornada || siboDevice || mde || folds || deviceType == deviceTypeHp360lx) controlView.keyboard = display.keyboard;
         if (deviceType == deviceTypeNokiaN810 && n8x0Machine) {
             controlView.keyboard = display.keyboard;
             n8x0Machine->SetSlideOpen(display.keyboard);
@@ -5083,6 +5097,25 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                                     deviceControls(deviceType, controlView), controlView);
                 rebuild = !newRenderer(shownRotation);
             }
+            if (draw.fold && controlView.fold != draw.fold) {
+                applyFold(*draw.fold);
+                frameRows = displayConfiguration.height;
+                // Each position has its own size, so a scale picked for the display is picked again.
+                SDL_Rect usable{};
+                if (!fitted && !options.windowScale && !options.smallWindow &&
+                    SDL_GetDisplayUsableBounds(0, &usable) == 0) {
+                    const auto size = deviceWindowSize(displayConfiguration, frameRotation(shownRotation),
+                                                       deviceControls(deviceType, controlView), controlView);
+                    scale = fittingWindowScale(size.x, size.y, usable.w, usable.h);
+                }
+                if (!fitted)
+                    sdlResizeWindow(window, displayConfiguration, scale, frameRotation(shownRotation),
+                                    deviceControls(deviceType, controlView), controlView);
+                rebuild = !newRenderer(shownRotation);
+#ifdef __ANDROID__
+                frondGuestOrientationChanged(draw.fold->open ? 2 : 1);
+#endif
+            }
             if (draw.revo && controlView.revo != *draw.revo) {
                 controlView.revo = *draw.revo;
                 rebuild = !newRenderer(shownRotation);
@@ -5141,11 +5174,17 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             ZaurusSwivel swivel(spitzSwivelled, displayConfiguration.width, displayConfiguration.height);
             const uint32_t* lastSpitzFrame = nullptr;
             optional<RevoVariant> revoShown = controlView.revo;
+            bool foldShown = folds && soc->Fold()->open;
             auto handOff = [&](bool headless) {
                 if (rita) {
                     const auto flip = ritaSoc->Flip();
                     if (publishedFlip.exchange(flip) != flip && desktop)
                         desktop->event("rita-flip", flip == RitaBoard::Flip::closed ? "closed" : "open");
+                }
+                const auto fold = soc->Fold();
+                if (fold && fold->open != foldShown) {
+                    foldShown = fold->open;
+                    if (desktop) desktop->event("fold", foldShown ? "open" : "closed");
                 }
                 if (headless) return;
                 const uint64_t handoffStart = zodiacSpeed ? timestampUsec() : 0;
@@ -5188,7 +5227,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 const bool redrawRequested = sdlEventHandler.RedrawRequested() || zaurus.has_value() || revoArt.has_value();
                 if (gate.Pass(frame != nullptr, redrawRequested, buttons, lcdEnabled, stick)) {
                     link.Publish(frame, firstDirtyLine, lastDirtyLine, lcdEnabled, buttons, redrawRequested, stick, zaurus, revoArt,
-                                 mde && frame ? optional(mdeSoc->Skin()) : nullopt);
+                                 mde && frame ? optional(mdeSoc->Skin()) : nullopt, fold);
                     if (revoArt) revoShown = revoArt;
                     if (frame) inputTrace::published();
                     if (frame && frameTrace)
@@ -5205,6 +5244,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             const bool handOffAtSliceEnd = zodiac != nullptr;
 #ifdef __ANDROID__
             if (spitz) frondGuestOrientationChanged(spitzSwivelled ? 1 : 2);
+            if (folds) frondGuestOrientationChanged(foldShown ? 2 : 1);
             if (deviceType == deviceTypePsionNetPad) frondGuestOrientationChanged(netPadDisplay.portrait ? 1 : 2);
 #endif
             while (!link.Stopped()) {
@@ -5636,7 +5676,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                         controlView.gamepad = display.gamepad;
                         controlView.jogLandscape = display.jogLandscape;
                     }
-                    if (revo || treo || h4350 || siboDevice || mde || deviceType == deviceTypeHp360lx) controlView.keyboard = display.keyboard;
+                    if (revo || treo || h4350 || siboDevice || mde || folds || deviceType == deviceTypeHp360lx) controlView.keyboard = display.keyboard;
                     if (deviceType == deviceTypeNokiaN810 || n900) controlView.keyboard = display.keyboard;
                     if (tungstenSoc) controlView.sliderClosed = !display.keyboard;
                     controlView.bare = !display.buttons;
@@ -6154,6 +6194,12 @@ int main(int argc, char** argv) {
             if (value != "open" && value != "closed") throw runtime_error("invalid --slider: " + value);
             return value == "open";
         });
+    program.add_argument("--fold")
+        .help("start a machine that folds shut open or closed; default: the session's position")
+        .action([](const string& value) {
+            if (value != "open" && value != "closed") throw runtime_error("invalid --fold: " + value);
+            return value == "open";
+        });
     program.add_argument("--hide-buttons")
         .help("start without the device's button bar art and keys")
         .default_value(false).implicit_value(true);
@@ -6403,6 +6449,7 @@ int main(int argc, char** argv) {
                        .smoothLcd = program.get<bool>("--smooth-lcd"),
                        .hideKeyboard = program.get<bool>("--hide-keyboard"),
                        .sliderOpen = program.present<bool>("--slider"),
+                       .foldOpen = program.present<bool>("--fold"),
                        .hideButtons = program.get<bool>("--hide-buttons"),
                        .gamepad = program.present<bool>("--gamepad"),
                        .hideJogControls = program.get<bool>("--hide-jog-controls"),
