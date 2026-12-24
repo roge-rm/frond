@@ -939,10 +939,7 @@ struct Omap1510::Impl {
                 auto* at = linkElement(ch, transmit ? ch.source : ch.destination);
                 uint32_t word = at && transmit ? at[0] | at[1] << 8 : 0;
                 if (!at || !extras.mmc.data(transmit, word)) break;
-                if (!transmit) {
-                    at[0] = word;
-                    at[1] = word >> 8;
-                }
+                if (!transmit) storeElement(ch, word);
                 nextLinkElement(ch, transmit);
             }
             updateDmaIrq(n);
@@ -1137,14 +1134,17 @@ struct Omap1510::Impl {
             extras.nextSound = now + uint64_t(Treo600::burst) * board.cpuHz / Treo600::linkRate;
     }
 
-    // The memory behind one element of a link channel, or null with the channel stopped.
-    uint8_t* linkElement(DmaChannel& ch, uint32_t address) {
+    // The memory behind one element of a link channel, to read, or null with the channel stopped.
+    const uint8_t* linkElement(DmaChannel& ch, uint32_t address) {
         if ((ch.regs[0] & 3) == 1 && inMemory(address, 2))
             return address >= sdramBase ? sdram.data.buffer + (address - sdramBase) : sram.data.buffer + (address - sramBase);
         ch.regs[3] |= 1;
         ch.regs[1] &= ~0x80;
         return nullptr;
     }
+
+    // Goes through the bus, so the JIT drops code it made from these bytes. linkElement has checked the address.
+    void storeElement(const DmaChannel& ch, uint16_t word) { memAccess(mem, ch.destination, 2, true, &word); }
 
     void nextLinkElement(DmaChannel& ch, bool transmit) {
         (transmit ? ch.source : ch.destination) += dmaStride(ch, (ch.regs[1] >> (transmit ? 12 : 14)) & 3, ch.elements == 1);
@@ -1180,9 +1180,7 @@ struct Omap1510::Impl {
                         }
                     } else {
                         if (!link.receivedAt) link.buildReceived(penDown, penX, penY);
-                        const uint16_t word = link.received[link.receivedAt];
-                        at[0] = word;
-                        at[1] = word >> 8;
+                        storeElement(ch, link.received[link.receivedAt]);
                         if (++link.receivedAt == link.received.size()) link.receivedAt = 0;
                     }
                     nextLinkElement(ch, transmit);
