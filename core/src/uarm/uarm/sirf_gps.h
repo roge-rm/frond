@@ -28,6 +28,13 @@ class SirfGps {
     // after the port is opened.
     static constexpr uint64_t bootNs = 900000000, firstReportNs = 450000000;
 
+    // Speed and course come from one move to the next. Moves closer together than this count as one.
+    static constexpr uint64_t shortestMoveNs = second / 5;
+    // A position that held longer than this was parked, so the next move only starts a new track.
+    static constexpr uint64_t parkedNs = 5 * second;
+    // The chip's top speed, in cm/s. Anything faster is a jump to another place, without speed.
+    static constexpr uint32_t topSpeed = 51500;
+
     enum class Source : uint8_t { off, manual, host };
     enum class Start : uint8_t { hot, warm, cold };
     enum Sentence : unsigned { gga, gll, gsa, gsv, rmc, vtg, sentences };
@@ -58,7 +65,12 @@ class SirfGps {
     bool fixed(uint64_t now) const { return running && position && now >= fixAt; }
     Start startKind(uint64_t now) const { return now < orbitsUntil ? Start::hot : almanac ? Start::warm : Start::cold; }
 
-    template <class A> void state(A& a) {
+    // Over the ground now: cm/s, and hundredths of a degree clockwise from north. The course stays as it was at a stop.
+    uint32_t speed(uint64_t now) const { return now - movedAt <= holdNs ? moveSpeed : 0; }
+    uint32_t course() const { return moveCourse; }
+
+    // motion is false for a state from before it kept speed and course.
+    template <class A> void state(A& a, bool motion = true) {
         uint8_t kind = uint8_t(from), given = position.has_value();
         auto at = position.value_or(frondGps::Coordinates{});
         a.Do8(kind).Do8(given).Do32(reinterpret_cast<uint32_t&>(at.latitude)).Do32(reinterpret_cast<uint32_t&>(at.longitude));
@@ -72,6 +84,10 @@ class SirfGps {
         if (next) output.erase(output.begin(), output.begin() + next);
         next = 0;
         a.DoVector(output, maxOutput).DoVector(input, maxInput);
+        if (motion) {
+            a.Do32(reinterpret_cast<uint32_t&>(movedFrom.latitude)).Do32(reinterpret_cast<uint32_t&>(movedFrom.longitude));
+            a.Do64(movedAt).Do64(holdNs).Do32(moveSpeed).Do32(moveCourse);
+        } else track(0);
     }
     bool stateValid() const;
     // After a load: a host's fix isn't kept, so the receiver waits for a new one.
@@ -91,7 +107,10 @@ class SirfGps {
     void put(const std::vector<uint8_t>& bytes, uint64_t now);
     void put(const std::string& text, uint64_t now) { put(std::vector<uint8_t>(text.begin(), text.end()), now); }
     void frame(const std::vector<uint8_t>& payload, uint64_t now);
-    std::string sentence(Sentence which, bool fix) const;
+    // A new track from the position as it is.
+    void track(uint64_t now);
+    void measure(uint64_t now);
+    std::string sentence(Sentence which, bool fix, uint64_t now) const;
     void report(uint64_t now);
     void nmeaCommand(const std::string& line, uint64_t now);
     void binaryCommand(const uint8_t* payload, size_t bytes, uint64_t now);
@@ -99,6 +118,10 @@ class SirfGps {
 
     Source from = Source::off;
     std::optional<frondGps::Coordinates> position;
+    // Where and when the last measured move ended, how long its speed holds, and that speed and course.
+    frondGps::Coordinates movedFrom{};
+    uint64_t movedAt = 0, holdNs = 0;
+    uint32_t moveSpeed = 0, moveCourse = 0;
     bool running = false, binary = false;
     uint32_t baud = factoryBaud;
     std::array<uint8_t, sentences> rates = factoryRates;

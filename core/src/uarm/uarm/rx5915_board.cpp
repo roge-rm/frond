@@ -14,7 +14,7 @@
 
 namespace {
     constexpr uint32_t secBoard = 0x35395852;  // "RX95"
-    constexpr uint32_t boardStateVersion = 6;
+    constexpr uint32_t boardStateVersion = 7;
 
     // The clock registers' virtual addresses, which nk's entry code writes before it turns the MMU on.
     constexpr uint32_t earlyClockBase = 0xb0c00000, earlyClockEnd = 0xb0c0001c;
@@ -105,7 +105,8 @@ namespace {
         // Versions 3 and 4 had no codec: it starts reset, and wavedev.dll sets it up again with the next sound.
         if (version >= 5) codec.state(a);
         // Older ones had no GPS: it starts new, on or off as the pins have it.
-        if (version >= 6) gps.state(a);
+        // Version 6 had no speed and course.
+        if (version >= 6) gps.state(a, version >= 7);
     }
 
     bool knownBoot(uint32_t value) {

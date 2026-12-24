@@ -24,6 +24,9 @@ namespace {
     // GPS time from UTC: the epoch, 6 January 1980, and the leap seconds the unit's log shows.
     constexpr int64_t gpsEpoch = 315964800, leapSeconds = 14, weekSeconds = 7 * 86400;
 
+    // The WGS 84 ellipsoid.
+    constexpr double radian = 3.14159265358979323846 / 180, equator = 6378137, e2 = 6.69437999014e-3;
+
     // The bits of a reset command.
     constexpr uint8_t dropOrbits = 2, dropAll = 4, factoryReset = 8;
 
@@ -96,7 +99,41 @@ void SirfGps::moveTo(std::optional<frondGps::Coordinates> to, uint64_t now) {
     if (position && !to) lose(now);
     const bool found = to && !position;
     position = to;
+    if (!to || found) track(now);
+    else measure(now);
     if (found && running) seek(now);
+}
+
+void SirfGps::track(uint64_t now) {
+    movedFrom = position.value_or(frondGps::Coordinates{});
+    movedAt = now;
+    holdNs = 0;
+    moveSpeed = moveCourse = 0;
+}
+
+void SirfGps::measure(uint64_t now) {
+    const uint64_t took = now - movedAt;
+    if (took < shortestMoveNs || (position->latitude == movedFrom.latitude && position->longitude == movedFrom.longitude)) return;
+    // Flat over the distance of a move, with the ellipsoid's radii at the latitude between its ends.
+    int64_t east = int64_t(position->longitude) - movedFrom.longitude;
+    if (east > 1800000000) east -= 3600000000;
+    if (east < -1800000000) east += 3600000000;
+    const double middle = (double(position->latitude) + movedFrom.latitude) / 2e7 * radian;
+    const double w = 1 - e2 * std::sin(middle) * std::sin(middle);
+    const double x = east / 1e7 * radian * equator / std::sqrt(w) * std::cos(middle);
+    const double y = (int64_t(position->latitude) - movedFrom.latitude) / 1e7 * radian * equator * (1 - e2) / (w * std::sqrt(w));
+    const double fast = std::hypot(x, y) * 100 * second / took;
+    if (fast > topSpeed) {
+        track(now);
+        return;
+    }
+    const bool parked = took > parkedNs;
+    movedFrom = *position;
+    movedAt = now;
+    // One missed move doesn't stop it.
+    holdNs = parked ? 0 : std::min(took * 5 / 2, parkedNs);
+    moveSpeed = parked ? 0 : uint32_t(std::lround(fast));
+    if (!parked) moveCourse = uint32_t(std::lround(std::atan2(x, y) / radian * 100) + 36000) % 36000;
 }
 
 void SirfGps::seek(uint64_t now) {
@@ -122,6 +159,7 @@ void SirfGps::restart(uint64_t now) {
     readyAt = now + bootNs;
     reportAt = readyAt + firstReportNs;
     fixAt = UINT64_MAX;
+    track(now);
     if (position) seek(now);
 }
 
@@ -171,11 +209,14 @@ void SirfGps::frame(const std::vector<uint8_t>& payload, uint64_t now) {
 }
 
 // Field for field as the unit's log has them. With a fix, as SiRF's NMEA manual does, at height 0.
-std::string SirfGps::sentence(Sentence which, bool fix) const {
+std::string SirfGps::sentence(Sentence which, bool fix, uint64_t now) const {
     const int64_t day = ((time % 86400) + 86400) % 86400;
     const std::string stamp = text("%02d%02d%02d.000", int(day / 3600), int(day / 60 % 60), int(day % 60));
     std::string place = ",,,", out;
     if (fix) place = frondGps::Coordinate(position->latitude, 2, 'N', 'S') + "," + frondGps::Coordinate(position->longitude, 3, 'E', 'W');
+    // In hundredths of a knot and tenths of a km/h.
+    const uint32_t cms = speed(now), knots = (cms * 90000 + 23150) / 46300, kmh = (cms * 36 + 50) / 100;
+    const std::string going = text("%u.%02u", knots / 100, knots % 100), heading = text("%u.%02u", course() / 100, course() % 100);
     switch (which) {
         case gga:
             frondGps::AddSentence(out, "GPGGA," + stamp + "," + place + (fix ? text(",1,%02u,1.1,0.0", used) : ",0,00,,") + ",M,0.0,M,,0000");
@@ -204,12 +245,12 @@ std::string SirfGps::sentence(Sentence which, bool fix) const {
             const time_t at = time;
             std::tm date{};
             gmtime_r(&at, &date);
-            frondGps::AddSentence(out, "GPRMC," + stamp + (fix ? ",A," : ",V,") + place + (fix ? ",0.00,0.00," : ",,,") +
+            frondGps::AddSentence(out, "GPRMC," + stamp + (fix ? ",A," : ",V,") + place + (fix ? "," + going + "," + heading + "," : ",,,") +
                                            text("%02d%02d%02d", date.tm_mday, date.tm_mon + 1, date.tm_year % 100) + (fix ? ",,,A" : ",,,N"));
             break;
         }
         case vtg:
-            frondGps::AddSentence(out, fix ? "GPVTG,0.00,T,,M,0.00,N,0.0,K,A" : "GPVTG,,T,,M,,N,,K,N");
+            frondGps::AddSentence(out, fix ? "GPVTG," + heading + ",T,,M," + going + text(",N,%u.%u,K,A", kmh / 10, kmh % 10) : "GPVTG,,T,,M,,N,,K,N");
             break;
         case sentences: break;
     }
@@ -227,7 +268,7 @@ void SirfGps::report(uint64_t now) {
     const unsigned week = unsigned(gps / weekSeconds), inWeek = unsigned(gps % weekSeconds);
     if (!binary) {
         for (unsigned n = 0; n < sentences; ++n)
-            if (rates[n] && reports % rates[n] == 0) put(sentence(Sentence(n), fix), now);
+            if (rates[n] && reports % rates[n] == 0) put(sentence(Sentence(n), fix, now), now);
         if (reports % 6 == 1) {
             // The satellites whose orbits it still wants, a bit each.
             uint32_t wanted = UINT32_MAX;
@@ -240,17 +281,21 @@ void SirfGps::report(uint64_t now) {
     }
     // Measured navigation data, on the WGS 84 ellipsoid, then the tracker's channels.
     std::vector<uint8_t> out{2};
-    int32_t at[3]{};
+    int32_t at[3]{}, moving[3]{};
     if (fix) {
-        constexpr double radian = 3.14159265358979323846 / 180, a = 6378137, e2 = 6.69437999014e-3;
         const double lat = position->latitude / 1e7 * radian, lon = position->longitude / 1e7 * radian;
-        const double n = a / std::sqrt(1 - e2 * std::sin(lat) * std::sin(lat));
+        const double n = equator / std::sqrt(1 - e2 * std::sin(lat) * std::sin(lat));
         at[0] = int32_t(std::lround(n * std::cos(lat) * std::cos(lon)));
         at[1] = int32_t(std::lround(n * std::cos(lat) * std::sin(lon)));
         at[2] = int32_t(std::lround(n * (1 - e2) * std::sin(lat)));
+        // In eighths of a metre a second.
+        const double v = speed(now) * 0.08, heading = course() / 100.0 * radian, east = v * std::sin(heading), north = v * std::cos(heading);
+        moving[0] = int32_t(std::lround(-std::sin(lon) * east - std::sin(lat) * std::cos(lon) * north));
+        moving[1] = int32_t(std::lround(std::cos(lon) * east - std::sin(lat) * std::sin(lon) * north));
+        moving[2] = int32_t(std::lround(std::cos(lat) * north));
     }
     for (const int32_t metres : at) add32(out, uint32_t(metres));
-    out.insert(out.end(), 6, 0);
+    for (const int32_t eighths : moving) add16(out, uint32_t(eighths));
     out.push_back(fix ? 4 : 0);
     out.push_back(fix ? 6 : 0);
     out.push_back(0);
@@ -343,7 +388,7 @@ void SirfGps::nmeaCommand(const std::string& line, uint64_t now) {
         case 103:
             if (fields.size() < 4 || fields[1] >= sentences) return;
             if (fields[2] == 0) rates[fields[1]] = uint8_t(std::min(fields[3], 255ul));
-            else if (time) put(sentence(Sentence(fields[1]), fixed(now)), now);
+            else if (time) put(sentence(Sentence(fields[1]), fixed(now), now), now);
             break;
         default: break;
     }
@@ -404,7 +449,8 @@ bool SirfGps::stateValid() const {
     const auto within = [](int32_t value, int32_t limit) { return value >= -limit && value <= limit; };
     return from <= Source::host && knownBaud(baud) && output.size() <= maxOutput && input.size() <= maxInput &&
            (!position || (from != Source::off && within(position->latitude, 900000000) && within(position->longitude, 1800000000))) &&
-           (from != Source::manual || position);
+           (from != Source::manual || position) && within(movedFrom.latitude, 900000000) && within(movedFrom.longitude, 1800000000) &&
+           holdNs <= parkedNs && moveSpeed <= topSpeed && moveCourse < 36000;
 }
 
 void SirfGps::loaded(uint64_t now) {
