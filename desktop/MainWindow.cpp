@@ -768,7 +768,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         if (command == "cradle-setting") showCradle(ok ? message : QString());
         if (command == "zaurus-hardware" && ok) showZaurusHardware(message);
         if (command == "psion-case" && ok) showPsionCase(message);
-        if (command == "treo-lid" && ok) showTreoLid(message);
+        if ((command == "treo-lid" || command == "fold") && ok) showTreoLid(message);
         if (command == "rita-flip" && ok) showRitaFlip(message);
         if (command == "ipaq-battery-door" && ok) {
             h4350BatteryDoorState = message;
@@ -1694,7 +1694,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     displayGrid->addWidget(swivelButton, 17, 0, 1, 3);
     connect(swivelButton, &QPushButton::clicked, this, [this] { send("swivel", "toggle"); });
     connect(treoLidButton, &QPushButton::clicked, this, [this] {
-        send("treo-lid", treoLid == "open" ? "closed" : "open");
+        send(lidCommand(), treoLid == "open" ? "closed" : "open");
     });
     connect(psionCaseButton, &QPushButton::clicked, this, [this] {
         send("psion-case", psionCase == "open" ? "closed" : "open");
@@ -2332,7 +2332,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             if (stopping) save();
             return;
         }
-        if (command == "treo-lid") {
+        if (command == "treo-lid" || command == "fold") {
             if (ok) showTreoLid(message);
             else failure(message);
             return;
@@ -2711,7 +2711,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             client.requestBackground("psion-case");
         if (!stopping && frondFirmware::runs(runningDevice, DeviceHardware5::lid) &&
             (command == "reset" || command == "hard-reset"))
-            client.requestBackground("treo-lid");
+            client.requestBackground(lidCommand());
         if (!stopping && frondFirmware::isZodiac(runningDevice) &&
             (command == "cradle" || command == "reset" || command == "hard-reset") && send("cradle-setting")) return;
         if (!stopping && frondFirmware::isZaurus(runningDevice) &&
@@ -4141,13 +4141,19 @@ void MainWindow::followLayout(int oldQuarters, const frondSessions::Preferences&
     resolvedScale = next;
     if (!embedded || isMaximized() || isFullScreen() || (next == oldQuarters && before.showKeyboard == runningPreferences.showKeyboard &&
             before.jogControls == runningPreferences.jogControls && before.screenOnly == runningPreferences.screenOnly)) return;
-    const auto size = deviceWindowSize(device, runningPreferences.showKeyboard, runningPreferences.jogControls, runningPreferences.screenOnly,
-                                       runningPreferences.netPadPortrait);
-    const QSize target(size.width() * next / 4, size.height() * next / 4), now = palmHolder->size();
+    resizeToLayout();
+}
+// Gives the machine's view its size at the resolved scale.
+void MainWindow::resizeToLayout() {
+    if (!embedded || isMaximized() || isFullScreen()) return;
+    const auto size = deviceWindowSize(currentDevice(), runningPreferences.showKeyboard, runningPreferences.jogControls,
+                                       runningPreferences.screenOnly, runningPreferences.netPadPortrait, foldedShut());
+    const QSize target(size.width() * resolvedScale / 4, size.height() * resolvedScale / 4), now = palmHolder->size();
     resize(width() + target.width() - now.width(), height() + target.height() - now.height());
 }
 int MainWindow::sizeQuartersFor(const frondSessions::Preferences& prefs, frondFirmware::Device device) const {
-    return sizeChoiceQuarters(prefs.scale, device, prefs.showKeyboard, prefs.jogControls, prefs.screenOnly, prefs.netPadPortrait);
+    return sizeChoiceQuarters(prefs.scale, device, prefs.showKeyboard, prefs.jogControls, prefs.screenOnly, prefs.netPadPortrait,
+                              foldedShut());
 }
 // The Battery setting as the core's text. Host mode uses the last host reading; it never reads the host here.
 QString MainWindow::batterySpec() const {
@@ -4277,7 +4283,7 @@ void MainWindow::afterDevice() {
     // Asks the core what it supports, once a second until it answers, then the host battery once a minute.
     batteryTimer->start(1000);
     if (frondFirmware::psionCaseSwitch(runningDevice)) client.requestBackground("psion-case");
-    if (frondFirmware::runs(runningDevice, DeviceHardware5::lid)) client.requestBackground("treo-lid");
+    if (frondFirmware::runs(runningDevice, DeviceHardware5::lid)) client.requestBackground(lidCommand());
 
     batteryTick();
     const auto protocol = frondDesktopSync::protocol(runningDevice);
@@ -7347,9 +7353,20 @@ void MainWindow::showRitaFlip(const QString& state) {
 
 void MainWindow::showTreoLid(const QString& state) {
     if (state != "open" && state != "closed") return;
+    // The core starts a window for the open view, so only a first answer of closed changes it.
+    const bool turned = frondFirmware::folds(currentDevice()) && state != (treoLid.isEmpty() ? "open" : treoLid);
     treoLid = state;
     treoLidButton->setText(state == "open" ? tr("Close lid") : tr("Open lid"));
     refresh();
+    if (!turned) return;
+    resolvedScale = sizeQuartersFor(runningPreferences, currentDevice());
+    resizeToLayout();
+}
+QString MainWindow::lidCommand() const {
+    return frondFirmware::folds(currentDevice()) ? "fold" : "treo-lid";
+}
+bool MainWindow::foldedShut() const {
+    return frondFirmware::folds(currentDevice()) && treoLid == "closed";
 }
 void MainWindow::showPsionCase(const QString& state) {
     if (state != "open" && state != "closed") return;

@@ -42,7 +42,7 @@ class DesktopClient : public QObject {
     void sliderState(bool open);
     void newtonCardState(const QString& state);
     void ritaFlipState(const QString& state);
-    void treoLidState(const QString& state);  // the Treo lid moved, pushed by the core
+    void treoLidState(const QString& state);  // a Treo lid or a folding machine moved, pushed by the core
     void microphoneState(const QString& state);
     void cameraState(const QString& state);
     void serialState(const QString& state);  // pushed by the core on a change

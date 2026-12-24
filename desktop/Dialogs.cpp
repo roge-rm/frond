@@ -43,6 +43,7 @@
 #include <QSignalBlocker>
 #include "WindowScale.h"
 #include "ClieHheWindowFit.h"
+#include "FoldWindowFit.h"
 #include "PsionWindowFit.h"
 #include "Tg50WindowFit.h"
 #include "Treo650WindowFit.h"
@@ -1566,8 +1567,13 @@ void fillJogPlacementBox(QComboBox* box, Device device) {
     }
 }
 
-QSize deviceWindowSize(Device device, bool keyboard, frondSessions::JogControls jog, bool screenOnly, bool portrait) {
+QSize deviceWindowSize(Device device, bool keyboard, frondSessions::JogControls jog, bool screenOnly, bool portrait, bool closed) {
     const auto& display = frondFirmware::profile(device).frontend;
+    if (int(device) == deviceTypeNokia9300) {
+        const auto fit = nokia9300WindowFit(!closed, keyboard, screenOnly);
+        // The small cover screen is drawn at twice its pixel size at 1×.
+        return QSize(fit.width, fit.height) * (closed ? 2 : 1);
+    }
     int width = display.width + display.sideTabWidth, height = display.height + display.silkscreenHeight + display.stripHeight;
     if (frondFirmware::isTungstenSlider(device)) {
         const auto model = device == frondFirmware::tungstenT2Device ? TungstenTFitModel::tungstenT2
@@ -1644,9 +1650,10 @@ int fittingScaleQuarters(Device device, bool keyboard, frondSessions::JogControl
     return int(4 * fittingWindowScale(size.width(), size.height(), available.width(), available.height()));
 }
 
-int sizeChoiceQuarters(int size, Device device, bool keyboard, frondSessions::JogControls jog, bool screenOnly, bool portrait) {
+int sizeChoiceQuarters(int size, Device device, bool keyboard, frondSessions::JogControls jog, bool screenOnly, bool portrait,
+                       bool closed) {
     if (size >= 4) return size;
-    const auto device_ = deviceWindowSize(device, keyboard, jog, screenOnly, portrait);
+    const auto device_ = deviceWindowSize(device, keyboard, jog, screenOnly, portrait, closed);
     const auto* screen = QGuiApplication::primaryScreen();
     const auto available = screen ? screen->availableGeometry().size() : QSize();
     // Room for the window's frame, the running bar and a panel opened at the right.

@@ -266,6 +266,7 @@ class MainWindow : public QMainWindow {
     // The window scale in quarter steps of the Size choice in prefs; resolvedScale is what the running window uses.
     int sizeQuartersFor(const frondSessions::Preferences& prefs, frondFirmware::Device device) const;
     void followLayout(int oldQuarters, const frondSessions::Preferences& before);
+    void resizeToLayout();
     int resolvedScale{4};
     QString outputFile(const QString& title, const QString& filter, const QString& defaultName);
     DesktopClient client;
@@ -469,6 +470,9 @@ class MainWindow : public QMainWindow {
     QString treoLid;  // open or closed; empty until the core answers
     void showRitaFlip(const QString& state);
     void showTreoLid(const QString& state);
+    // The core's command that opens and closes this device.
+    QString lidCommand() const;
+    bool foldedShut() const;
     void showPsionCase(const QString& state);
     QLabel* zaurusLidLabel{nullptr};
     QComboBox* zaurusLid{nullptr};

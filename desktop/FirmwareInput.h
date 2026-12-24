@@ -293,6 +293,8 @@ inline bool runs(Device device, DeviceHardware5 part) {
     if (isRita(device) && part == DeviceHardware5::battery) return true;
     return deviceProfileRuns5(profile(device), part);
 }
+// A machine that folds shut to a cover screen, which the core's fold command opens and closes.
+inline bool folds(Device device) { return device != Device::automatic && deviceTypeIsNokiaS80v25(int(device)); }
 // The Network modes a device offers, as the core's network-mode names: none when it has no emulated network,
 // Disabled and Virtual Wi-Fi when it is Wi-Fi only (the Palm modes do nothing there), else all of them.
 inline QStringList networkModes(Device device) {
