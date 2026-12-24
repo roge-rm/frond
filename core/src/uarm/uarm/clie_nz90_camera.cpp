@@ -31,7 +31,17 @@ void ClieNz90Camera::Reset() {
     BusReset();
     registers.fill(0);
     viewfinderAt = 0;
+    DropFile();
+}
+
+void ClieNz90Camera::DropFile() {
     file.clear();
+    blockAt = blockLeft = blockReport = 0;
+}
+
+uint32_t ClieNz90Camera::BlockBytes() const {
+    const uint32_t size = uint32_t(file.size());
+    return blockAt < size ? std::min(blockLeft, size - blockAt) : 0;
 }
 
 void ClieNz90Camera::BusReset() {
@@ -44,7 +54,7 @@ void ClieNz90Camera::BusReset() {
     if (!powered()) {
         registers.fill(0);
         viewfinderAt = 0;
-        file.clear();
+        DropFile();
     }
 }
 
@@ -122,6 +132,7 @@ void ClieNz90Camera::Send(uint64_t delay, uint16_t code, uint8_t events, uint8_t
 }
 
 void ClieNz90Camera::Capture() {
+    DropFile();
     std::vector<uint8_t> rgb, thumb;
     // CLIE Camera S sets the size in register 0x22 and the quality in 0x20: standard, fine or economy.
     uint32_t width = 1600, height = 1200;
@@ -194,7 +205,7 @@ void ClieNz90Camera::Vendor() {
             return;
         }
         case 0xb502: Send(millisecond, code, taken); return;
-        case 0xb505: file.clear(); break;
+        case 0xb505: DropFile(); break;
     }
     if (request[0] & 0x80) replySize = std::min<uint32_t>(request[6] | request[7] << 8, uint32_t(reply.size()));
     Send(millisecond, code, 0);
@@ -203,7 +214,7 @@ void ClieNz90Camera::Vendor() {
 bool ClieNz90Camera::InReady(unsigned to, unsigned endpoint) const {
     if (to != address) return true;
     if (endpoint == 1) return reportCount && Now() >= reports[0].at;
-    if (endpoint == 2) return blockLeft != 0;
+    if (endpoint == 2) return BlockBytes() != 0;
     return true;
 }
 
@@ -233,7 +244,7 @@ int ClieNz90Camera::In(unsigned to, unsigned endpoint, uint8_t* data, unsigned s
         return int(moved);
     }
     if (endpoint == 2) {
-        const unsigned moved = std::min<unsigned>(size, blockLeft);
+        const unsigned moved = std::min<unsigned>(size, BlockBytes());
         std::memcpy(data, &file[blockAt], moved);
         blockAt += moved;
         blockLeft -= moved;

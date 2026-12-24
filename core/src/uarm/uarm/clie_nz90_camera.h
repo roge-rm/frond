@@ -41,7 +41,7 @@ class ClieNz90Camera final : public Isp1362Device {
         if (size > maxFile) size = 0;
         if (file.size() != size) file.resize(size);
         if (size) h.DoBuffer(file.data(), size);
-        if (blockAt > size || blockLeft > size - blockAt) blockAt = blockLeft = 0;
+        if (blockAt > size || blockLeft > size - blockAt) blockAt = blockLeft = blockReport = 0;
         if (received > reply.size()) received = 0;
         if (replySize > reply.size()) replySize = 0;
         if (replySent > replySize) replySent = replySize;
@@ -59,6 +59,10 @@ class ClieNz90Camera final : public Isp1362Device {
     void Vendor();
     void Send(uint64_t delay, uint16_t code, uint8_t events, uint8_t registerNumber = 0);
     void Capture();
+    // The file and the block transfer reading it go together.
+    void DropFile();
+    // What is left of the block, never past the end of the file.
+    uint32_t BlockBytes() const;
     static unsigned RegisterSize(unsigned number);
 
     GetEmuTime time;

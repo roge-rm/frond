@@ -313,7 +313,8 @@ void Isp1362::Transfer(bool bulk, unsigned index) {
         const unsigned room = std::min(packet, total - actual);
         int result = Isp1362Device::silent;
         if ((portStatus[1] & enabled) && port2) {
-            result = direction == 0   ? port2->Setup(address, data)
+            // A SETUP is always 8 bytes, a device doesn't answer a shorter one.
+            result = direction == 0   ? (total >= 8 ? port2->Setup(address, data) : int(Isp1362Device::silent))
                      : direction == 2 ? port2->In(address, endpoint, data + actual, room)
                                       : port2->Out(address, endpoint, data + actual, room);
         }
