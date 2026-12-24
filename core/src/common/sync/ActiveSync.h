@@ -3,6 +3,7 @@
 
 #include <array>
 #include <atomic>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <thread>
@@ -22,7 +23,9 @@ bool ConfiguredActiveSyncUsesSerial();
 // The emulation thread owns the guest network; all file and profile work runs here.
 class ActiveSyncSession {
    public:
-    enum class Transport { usb, serial, dma };
+    // legacy is a handheld before Windows Mobile 5, over net/LegacySyncLink: Pipe(0) is the handheld's
+    // control connection, Pipe(1) the RAPI connection the computer opens to it.
+    enum class Transport { usb, serial, dma, legacy };
     explicit ActiveSyncSession(bool serial = false, bool listApplications = false)
         : ActiveSyncSession(serial ? Transport::serial : Transport::usb, listApplications) {}
     explicit ActiveSyncSession(Transport transport, bool listApplications = false)
@@ -31,7 +34,7 @@ class ActiveSyncSession {
     ActiveSyncSession(const ActiveSyncSession&) = delete;
     ActiveSyncSession& operator=(const ActiveSyncSession&) = delete;
 
-    // How long the Pocket Outlook sync waits, in the guest's time (GuestClock). Shorter in tests.
+    // How long a sync waits, in the guest's time (GuestClock). Shorter in tests.
     struct Waits {
         using Time = std::chrono::milliseconds;
         Time ask{2000};           // between questions whether the device is still syncing
@@ -42,6 +45,10 @@ class ActiveSyncSession {
         Time syncing{1200000};    // the same while it says it is syncing: 100 large items take WM5 5 minutes
         Time silent{60000};       // quiet after an empty estimate, when the device never says that
         Time begin{60000};        // for the first request, and for an earlier sync to end
+        // Only Transport::legacy. After a cut link its RAPI port can take 90 s to answer again.
+        Time rapi{100000};        // for the handheld to take the RAPI connection
+        Time ping{5000};          // between questions whether it is still there
+        Time answer{20000};       // for its answer
     };
     void SetWaits(const Waits& times) { waits = times; }
     void SetRapiAccess(std::shared_ptr<RapiAccess> access) { rapiAccess = std::move(access); }
@@ -65,10 +72,16 @@ class ActiveSyncSession {
     std::shared_ptr<SyncPipe> AcceptAirSync();
     // What the guest network did, for the log when the guest doesn't connect.
     std::atomic<unsigned> wakeups{0}, connections{0}, refused{0};
+    // Transport::legacy's RAPI connection. The session wants it, then the link says how that goes and tries
+    // again after a refusal or silence until the pipes close.
+    enum class RapiPort { idle, wanted, refused, silent, connected };
+    std::atomic<RapiPort> rapiPort{RapiPort::idle};
 
    private:
     void Run();
     void ReadApplications(SyncStream& control, SyncStream& rapi);
+    // Waits for the link to connect Pipe(1). Calls slow once when the first try fails.
+    void WaitForRapiPort(const std::function<void()>& slow);
     std::string FailureText(const std::exception& failure);
     // Serves Desktop AirSync until the guest's sync finishes. Returns the summary.
     std::string SyncPocketOutlook(FrondRapi* client, SyncProfile& profile, const std::string& key,
