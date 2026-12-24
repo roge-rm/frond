@@ -48,9 +48,11 @@ data class CardFamily(
         if (sizeRule == "legacy-csd-512-or-1024") return bytes % 512 == 0L && listOf(bytes / 512, bytes / 1024).withIndex().any { (wide, blocks) ->
             bytes % (512L shl wide) == 0L && blocks >= 4 && (0..7).any { blocks shr (it + 2) in 1..0x1000 && ((blocks shr (it + 2)) shl (it + 2)) == blocks }
         }
-        if (sizeRule != "legacy-csd-fixed-512") return true
+        // The full rule also takes the largest size field, which some readers don't.
+        val full = sizeRule == "legacy-csd-full-512"
+        if (!full && sizeRule != "legacy-csd-fixed-512") return true
         val blocks = bytes / 512
-        val mult = (0..7).firstOrNull { (blocks shr (it + 2)) < 0x1000 } ?: return false
+        val mult = (0..7).firstOrNull { (blocks shr (it + 2)) < if (full) 0x1001 else 0x1000 } ?: return false
         return blocks >= 4 && ((blocks shr (mult + 2)) shl (mult + 2)) == blocks
     }
     val sizes: List<Int> get() = if (isStick) runtimeSizes.map { (it shr 20).toInt() }

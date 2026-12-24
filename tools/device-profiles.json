@@ -9893,7 +9893,7 @@
               "min_bytes": 8388608,
               "max_bytes": 1073741824,
               "block_bytes": 512,
-              "size_rule": "legacy-csd-fixed-512",
+              "size_rule": "legacy-csd-full-512",
               "runtime_sizes_bytes": [],
               "guest_qualified_sizes_bytes": []
             }

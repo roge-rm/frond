@@ -6046,7 +6046,7 @@ internal val deviceInventory = listOf(
         hardwareSupported = setOf("network", "usb", "bluetooth", "microphone", "display", "touch", "backlight", "buttons", "internal-media", "speaker", "headphones", "battery"),
         storageSlots = listOf(
             StorageSlot(0, 1, "mmc", listOf(
-                CardFamily("legacy-mmc-spi", 8388608L, 1073741824L, "legacy-csd-fixed-512", listOf(), listOf()),
+                CardFamily("legacy-mmc-spi", 8388608L, 1073741824L, "legacy-csd-full-512", listOf(), listOf()),
             )),
         ),
     ),

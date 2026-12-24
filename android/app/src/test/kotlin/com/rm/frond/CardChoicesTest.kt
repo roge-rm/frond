@@ -81,6 +81,8 @@ class CardChoicesTest {
         assertFalse(family.accepts((32L shl 20) + 512))
         assertFalse(family.accepts((1886L shl 20) + 512))
         assertFalse(family.accepts(16L shl 20))
+        // A 1 GiB card has the largest size field with 512-byte blocks. The Nokia 770 takes it.
+        assertTrue(checkNotNull(Device.byId("nokia-770")).storageSlots.single().families.single().accepts(1024L shl 20))
     }
 
     @Test fun sizesGoSmallestToLargest() {
