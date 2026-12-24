@@ -128,6 +128,8 @@ void UsbBusHost::Detach() {
 }
 
 uint64_t UsbBusHost::NextWake() const {
+    // Without a disk the drive still answers its client, so a poke needs a tick in every phase.
+    if (poked && mode == Mode::drive) return 0;
     if (phase == Phase::detached || phase == Phase::failed) return UINT64_MAX;
     if (poked) return 0;
     if (phase == Phase::waitEnable) return UINT64_MAX;  // the UDE and UDCICR writes poke
