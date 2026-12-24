@@ -28,6 +28,9 @@ class LegacySyncLink {
     void FromDevice(const uint8_t* data, size_t size, uint64_t nowNs);
     // Bytes for it, in pieces of any size. Returns how many.
     size_t ToDevice(uint8_t* data, size_t max, uint64_t nowNs);
+    // Right after each ToDevice: true if those bytes could hold any of the handheld's password, as it is sent
+    // again until the handheld has it. Leave them out of any log. Can be true a little too often.
+    bool PasswordOnWire() const;
     // Every 5 ms or so.
     void Service(uint64_t nowNs);
     // The serial port has gone: ends the session and closes the link at once.

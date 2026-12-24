@@ -9,11 +9,14 @@
 #include <optional>
 #include <stdexcept>
 
+#include "../Wipe.h"
 #include "SyncStore.h"
 #include "SynceRapi.h"
 
 namespace frondSync {
 namespace {
+constexpr size_t longestPassword = 255;
+
 bool Read(SyncStream& stream, void* data, size_t size, int timeoutMs) {
     const auto end = stream.Now() + std::chrono::milliseconds(timeoutMs);
     auto* out = static_cast<uint8_t*>(data);
@@ -102,12 +105,22 @@ DeviceInfo Connect(SyncStream& control, SyncStream& rapi) {
 
 // The information record a handheld before Windows Mobile 5 sends: numbers, then the offsets of its name,
 // platform and model, each text zero-terminated inside the record. The guid isn't in it.
-DeviceInfo ConnectLegacy(SyncStream& control) {
+// One with a password sends the key for it first, which goes to key. Without key that's an error.
+DeviceInfo ConnectLegacy(SyncStream& control, std::optional<uint8_t>* key = nullptr) {
     uint32_t size = Read32(control, "Windows Mobile did not open its ActiveSync connection.", 90000);
-    for (unsigned empty = 0; !size && empty < 8; ++empty)
+    const auto skipEmpty = [&] {
+        for (unsigned empty = 0; !size && empty < 8; ++empty)
+            size = Read32(control, "Windows Mobile did not send its ActiveSync information.");
+    };
+    skipEmpty();
+    // A bigger number can't be a size. Its low byte is the key.
+    if (size >= 512) {
+        if (!key) throw std::runtime_error("Turn off the password on the handheld, then connect again.");
+        *key = uint8_t(size);
         size = Read32(control, "Windows Mobile did not send its ActiveSync information.");
-    // A bigger number is the key a password is sent with.
-    if (size >= 512) throw std::runtime_error("Turn off the password on the handheld, then connect again.");
+        skipEmpty();
+        if (size >= 512) throw std::runtime_error("Invalid ActiveSync device information.");
+    }
     constexpr size_t numbers = 36;
     if (size < numbers + 2) throw std::runtime_error("Invalid ActiveSync device information.");
     Bytes data(size);
@@ -456,6 +469,7 @@ void ActiveSyncSession::Start() {
     rapiPort = RapiPort::idle;
     rapiRefusals = 0;
     rapiUnavailable = false;
+    passwordCancelled = false;
     running = true;
     worker = std::thread(&ActiveSyncSession::Run, this);
 }
@@ -465,10 +479,12 @@ void ActiveSyncSession::Stop() {
     if (worker.joinable()) worker.join();
 }
 
-void ActiveSyncSession::GiveUp(const std::string& why) {
+void ActiveSyncSession::GiveUp(const std::string& why, bool hungUp) {
     {
         std::lock_guard lock(gaveUpMutex);
-        if (gaveUp.empty()) gaveUp = why;
+        // It may have closed its connection just before the link went.
+        hungUp |= pipes[0]->Ended() && !pipes[0]->Closed();
+        if (gaveUp.empty()) gaveUp = hungUp && !hungUpText.empty() ? hungUpText : why;
     }
     for (auto& pipe : pipes) pipe->Close();
 }
@@ -476,6 +492,82 @@ void ActiveSyncSession::GiveUp(const std::string& why) {
 std::string ActiveSyncSession::FailureText(const std::exception& failure) {
     std::lock_guard lock(gaveUpMutex);
     return gaveUp.empty() ? failure.what() : gaveUp;
+}
+
+void ActiveSyncSession::Fail(const std::string& why) {
+    std::lock_guard lock(gaveUpMutex);
+    if (gaveUp.empty()) {
+        if (pipes[0]->Closed()) gaveUp = "Windows Mobile disconnected.";
+        else gaveUp = pipes[0]->Ended() && !hungUpText.empty() ? hungUpText : why;
+    }
+    throw std::runtime_error(gaveUp);
+}
+
+ActiveSyncSession::Password::~Password() {
+    if (!text) return;
+    text->resize(text->capacity());
+    Wipe(text->data(), text->size() * sizeof(char16_t));
+}
+
+std::unique_ptr<ActiveSyncSession::Password> ActiveSyncSession::GetPassword(SyncPipe::End& control,
+                                                                            PasswordQuestion question, uint8_t key) {
+    const auto stopped = [this] { return pipes[0]->Ended() || pipes[1]->Ended(); };
+    const auto onHangUp = [this](const char* text) {
+        std::lock_guard lock(gaveUpMutex);
+        hungUpText = text;
+    };
+    const char turnedDown[] = "The handheld didn't take the password and disconnected. Connect it again.";
+    for (;;) {
+        onHangUp(question.wrongTries ? turnedDown
+                                     : "The handheld stopped waiting for its password. Connect it again.");
+        if (stopped()) Fail("Windows Mobile disconnected.");
+        // Made in place, so moving a short one leaves no copy behind.
+        std::unique_ptr<Password> password(new Password{askPassword(question, stopped), key});
+        if (!password->text) {
+            {
+                std::lock_guard lock(gaveUpMutex);
+                if (gaveUp.empty() && !stopped()) {
+                    gaveUp = "The password wasn't entered.";
+                    passwordCancelled = true;
+                }
+            }
+            Fail("Windows Mobile disconnected.");
+        }
+        const auto& text = *password->text;
+        if (text.empty() || text.size() > longestPassword || text.find(u'\0') != text.npos) continue;
+        if (!stopped()) onHangUp(turnedDown);
+        if (SendPassword(control, *password, 2)) {
+            onHangUp("");
+            return password;
+        }
+        ++question.wrongTries;
+    }
+}
+
+// A 16 bit size, then the text with its ending zero as UTF-16, each byte XORed with the key. All of it little
+// endian. The reply is zero for a wrong one.
+bool ActiveSyncSession::SendPassword(SyncPipe::End& stream, const Password& password, size_t replySize) {
+    const auto& text = *password.text;
+    std::array<uint8_t, 2 + 2 * (longestPassword + 1)> bytes{};
+    const size_t size = 2 * (text.size() + 1);
+    bytes[0] = uint8_t(size);
+    bytes[1] = uint8_t(size >> 8);
+    for (size_t i = 0; i <= text.size(); ++i) {
+        const char16_t c = i < text.size() ? text[i] : u'\0';
+        bytes[2 + 2 * i] = uint8_t(c) ^ password.key;
+        bytes[3 + 2 * i] = uint8_t(c >> 8) ^ password.key;
+    }
+    // Anything that came before can't be the reply.
+    stream.Flush();
+    passwordSent = true;
+    const bool sent = stream.WriteSecret(bytes.data(), 2 + size);
+    Wipe(bytes.data(), bytes.size());
+    std::array<uint8_t, 2> reply{};
+    const bool answered = sent && Read(stream, reply.data(), replySize, int(waits.answer.count()));
+    if (!answered) stream.DropSecret();
+    passwordSent = false;
+    if (!answered) Fail("The handheld didn't answer the password. Connect it again.");
+    return reply[0] || reply[1];
 }
 
 void ActiveSyncSession::ReadApplications(SyncStream& control, SyncStream& rapi) {
@@ -560,9 +652,15 @@ void ActiveSyncSession::Run() {
         DeviceInfo info;
         try {
             if (legacy) {
-                info = ConnectLegacy(control);
+                std::optional<uint8_t> passwordKey;
+                info = ConnectLegacy(control, askPassword ? &passwordKey : nullptr);
+                std::unique_ptr<Password> password;
+                if (passwordKey) password = GetPassword(control, {info.name, info.model, 0}, *passwordKey);
                 pings = std::make_unique<Pings>(control, waits, [this](const std::string& why) { GiveUp(why); });
                 WaitForRapiPort([&] { progress("waiting", 0, 0, {}); });
+                if (password && !SendPassword(rapi, *password, 1))
+                    Fail("The handheld didn't take the password again for syncing. Connect it again.");
+                password.reset();
                 client = OpenRapi(rapi, true);
                 info.guid = ReadNetworkGuid(client.get());
             } else info = Connect(control, rapi);
