@@ -3,7 +3,7 @@
 
 // The desktop's end of a handheld's USB network link (RNDIS), as a PC runs it for ActiveSync. The handheld is
 // the DHCP server (WM5's dtpt_srv at 169.254.2.1), so this asks it for an address like the PC's DHCP client
-// (DISCOVER, OFFER, REQUEST, ACK, a DISCOVER again every 4 s until then) and then puts libslirp behind that
+// (DISCOVER, OFFER, REQUEST, ACK, a DISCOVER again every second until then) and then puts libslirp behind that
 // address (169.254.2.2 from WM5). The handheld's connections to it go to the same ports on the host's
 // loopback, where the desktop's sync program listens (ActiveSync's 990, DTPT's 5721 and the rest), and
 // anything else goes out through the host like the Wi-Fi router. WM5 only opens 990 once the desktop asks with
@@ -25,7 +25,9 @@ class WifiRouter;
 
 class DesktopLink {
    public:
-    static constexpr uint64_t discoverNs = 4000000000;  // DISCOVER again after this without an OFFER
+    // DISCOVER again after this without an OFFER. Windows Mobile 6 drops the connection if it has leased no
+    // address about 10 s after the cable goes in, and its DHCP server takes most of that to start.
+    static constexpr uint64_t discoverNs = 1000000000;
     static constexpr uint64_t requestNs = 2000000000;   // DISCOVER again after this without an ACK
     static constexpr uint16_t connectPort = 5679;       // the handheld's UDP port for the desktop's connect request
 
