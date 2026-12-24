@@ -2,7 +2,7 @@
 
 <h1 align="center">Frond</h1>
 
-<p align="center">A PDA emulator for Linux and Android: Palm OS, Windows CE and Windows Mobile, Psion, Zaurus.</p>
+<p align="center">A PDA emulator for Linux and Android: Palm OS, Windows CE and Windows Mobile, Psion, Zaurus, Newton and more.</p>
 
 <p align="center">
   <a href="https://github.com/roge-rm/frond/releases/latest"><img src="https://img.shields.io/github/v/release/roge-rm/frond?label=release" alt="Latest release" /></a>
@@ -17,9 +17,11 @@
   <img src="doc/images/readme-devices-light.png" width="100%" alt="The Palm T|X, Tapwave Zodiac, iPAQ rx1950, Psion Revo and Sharp Zaurus SL-C3000 in Frond on Linux, side by side at about real relative size" />
 </picture>
 
-Frond runs old PDAs on your computer or phone, for their apps and games or for writing your own. It covers Palm OS from the Pilot 1000 to the T|X and Zodiac, Handspring and Sony CLIÉ included, Windows CE and Windows Mobile, Psion SIBO and EPOC, the Sharp Zaurus and Magic Cap, with sound, cards, infrared, Bluetooth, sync and networking depending on the model, and it saves sessions. You need your own firmware for each device, none is included.
+Frond runs old PDAs on your computer or phone, for their apps and games or for writing your own. You need your own firmware for each device, none is included.
 
-Let me know what works, what doesn't, and what you'd like in #frond [on my discord](https://discord.gg/9Wun47jGC6), or open an issue here.
+Let me know what works, what doesn't and what you'd like in #frond [on my discord](https://discord.gg/9Wun47jGC6), or open an issue here.
+
+[Quick start](#quick-start) · [Devices](#devices) · [What it does](#what-it-does) · [Install](#install) · [Build from source](#build-from-source) · [Licence](#licence)
 
 <details>
 <summary>More screenshots</summary>
@@ -63,74 +65,84 @@ Let me know what works, what doesn't, and what you'd like in #frond [on my disco
 
 </details>
 
+## Quick start
+
+1. [Install Frond](#install).
+2. Find the [firmware file](doc/using-frond.md#firmware-files) for your device.
+3. [Add a machine](doc/using-frond.md#firmware-and-machines) from it and start it. For a ROM Frond doesn't recognise, turn on [Allow unsupported ROMs](doc/using-frond.md#allow-unsupported-roms) first.
+
+The full manual is [Using Frond](doc/using-frond.md).
+
 ## Devices
 
-- **Palm OS 5:** Palm T|X, Treo 650, Tungsten T, T2, E2 and E3, Zire 31, Z22 and Zire 72, Sony CLIÉ TG50, UX50, UX40, TH55 and VZ90, Tapwave Zodiac 1 and 2.
-- **Palm OS 1 to 4 and Dana:** Pilot 1000 and 5000, PalmPilot Personal and Professional, the Palm 2 MB Upgrade, Palm III, IIIx, IIIe, IIIxe, IIIc, V and Vx, m100, m105, m125, m130, m500, m505, m515 and m520, IBM WorkPad c500, Sony CLIÉ T415, AlphaSmart Dana and Dana Wireless.
-- **More 68k Palm OS devices:** Sony CLIÉ S300, S320, S360, N600C, N610C, N700C, N710C, N770C, NR70, NR70V, T600C, T615C, T625C, T650C, T675C, SJ22, SJ33 and SL10, Acer s11, TRGpro, HandEra 330, Legend P168, Palm Tungsten W, Palm VII, VII EZ and VIIx, and Palm i705.
-- **Handspring:** Visor, Visor Deluxe, Solo, Platinum, Edge, Prism, Neo and Pro, and Treo 90, 180, 180g, 270 and 300.
-- **Windows CE and Windows Mobile:** Dell Axim X51v, HP iPAQ 210, h4350 and rx1950, Microsoft Device Emulator (Pocket PC 2003 SE to Windows Mobile 6.5.3), HP 360LX and HP Jornada 720, 728 and 820.
-- **Psion SIBO:** Series 3, 3a, 3c and 3mx, Siena, Workabout and Workabout MX, Acorn Pocket Book and Pocket Book II.
-- **Psion EPOC:** Revo, Revo Plus (Diamond Mako) and Revo 618c, Series 5, Series 5mx and 5mx Pro, Ericsson MC218, Oregon Osaris, Geofox One, Series 7, netBook and netPad.
-- **Sony Ericsson P800:** Flight mode organiser, app audio, flip keypad and Memory Stick.
-- **Sony Ericsson P900:** Flight mode organiser, app audio, flip keypad and Memory Stick.
-- **Sony Ericsson P910i:** Flight mode organiser, app audio, flip keypad, thumb keyboard and Memory Stick or Memory Stick Pro.
-- **Sharp Zaurus:** SL-C1000, SL-C3000, SL-C3100 and SL-C3200.
-- **Nokia Maemo:** Nokia 770, N800 and N810 Internet Tablets and Nokia N900.
-- **Magic Cap:** Sony Magic Link PIC-2000 and Motorola Envoy.
+| Family | Models |
+|---|---|
+| Palm | Pilot 1000 and 5000, PalmPilot Personal and Professional, 2 MB Upgrade, III, IIIx, IIIe, IIIxe, IIIc, V, Vx, VII, VII EZ, VIIx, m100, m105, m125, m130, m500, m505, m515, m520, i705 |
+| Palm Tungsten, Zire, Treo and T\|X | Tungsten T, T2, E2, E3 and W, Zire 31 and 72, Z22, Treo 650, T\|X |
+| Handspring | Visor, Visor Deluxe, Solo, Platinum, Edge, Prism, Neo and Pro, Treo 90, 180, 180g, 270 and 300 |
+| Sony CLIÉ | S300, S320, S360, SJ22, SJ33, SL10, T415, T600C, T615C, T625C, T650C, T675C, N600C, N610C, N700C, N710C, N770C, NR70, NR70V, TG50, TH55, UX40, UX50, VZ90 |
+| Other Palm OS | AlphaSmart Dana and Dana Wireless, Tapwave Zodiac 1 and 2, IBM WorkPad c500, HandEra 330, TRGpro, Acer s11, Legend P168 |
+| Windows Mobile | Dell Axim X51v, HP iPAQ 210, h4350 and rx1950, Microsoft Device Emulator (Pocket PC 2003 SE to Windows Mobile 6.5.3) |
+| Windows CE | HP 360LX, HP Jornada 720, 728 and 820 |
+| Psion SIBO | Series 3, 3a, 3c and 3mx, Siena, Workabout and Workabout MX, Acorn Pocket Book and Pocket Book II |
+| Psion EPOC | Series 5, 5mx, 5mx Pro and 7, Revo, Revo Plus (Diamond Mako), Revo 618c, netBook, netPad, Ericsson MC218, Oregon Osaris, Geofox One |
+| Sony Ericsson | P800, P900 and P910i, as organisers |
+| Sharp Zaurus | SL-C1000, SL-C3000, SL-C3100 and SL-C3200 |
+| Nokia Maemo | 770, N800, N810 and N900 |
+| Apple Newton | MessagePad, MessagePad 100, 110, 120, 130, 2000 and 2100, eMate 300, Sharp ExpertPad PI-7000, Siemens NotePhone, Motorola Marco |
+| Magic Cap | Sony Magic Link PIC-2000 and Motorola Envoy |
 
-Infrared contact beaming works on all three phones. Bluetooth contact beaming works on the P910i and is greyed out on the P800 and P900. PC Link copies files over the cable through Sync Manager. Printing, calls, mobile data, camera capture and Java are unavailable. See [Sony Ericsson P-series](doc/using-frond.md#sony-ericsson-p-series).
+See [Devices](doc/using-frond.md#devices) for what each one supports and [Availability and limits](doc/using-frond.md#availability-and-limits) for what's missing.
 
-Frond also runs the Apple Newton MessagePad, MessagePad 100 through 2100, eMate 300, Sharp ExpertPad PI-7000, Siemens NotePhone and Motorola Marco.
+## What it does
 
-What each device supports is in [Devices](doc/using-frond.md#devices) and [Availability and limits](doc/using-frond.md#availability-and-limits).
+What you get depends on the device.
 
-## Features
-
-- Sessions and saves: each machine has its own settings and speed, from the real device's up to Uncapped, and you can duplicate, export and import it. See [Running a machine](doc/using-frond.md#running-a-machine).
-- Settings export and import: the app's settings and each machine's go to a JSON file that both apps read. See [Firmware and machines](doc/using-frond.md#firmware-and-machines).
-- Engines: Exact runs the device exactly, and Fast, on the ARM devices and the SIBO Psions, runs quicker on slower computers and phones. See [Engines](doc/using-frond.md#engines).
-- Buttons, keyboard and controllers: the device's own buttons and silkscreen, your keyboard or a game controller. See [Buttons, keys and controllers](doc/using-frond.md#buttons-keys-and-controllers).
-- Apps: install PRC, PDB, CAB and SIS files, launch, export and delete apps, and time the device with FrondBench. See [Apps](doc/using-frond.md#apps).
-- Storage: SD cards, Memory Sticks, CompactFlash and PC Cards, Psion SSD packs and Visor Springboard modules, with a file manager for cards and the device's own storage. See [Storage cards](doc/using-frond.md#storage-cards).
-- Connections: infrared, Bluetooth, serial, a dial-up modem or mobile phone, and networking, between machines or Fronds on your network. See [Connections](doc/using-frond.md#connections).
-- Messages: the Messaging Centre sends texts and pictures to machines with a phone and keeps Series 3a faxes. See [Messaging Centre](doc/using-frond.md#messaging-centre).
-- Palm.Net: web clipping on the Palm VII, VII EZ, VIIx and i705, and mail on the VIIx and i705, over Frond's own Mobitex network. See [Palm.Net](doc/using-frond.md#palmnet-on-the-palm-vii-and-i705).
-- Sync: [Sync Manager](doc/using-frond.md#sync-manager) and [HotSync](doc/using-frond.md#usb-hotsync) for Palm OS, [ActiveSync](doc/using-frond.md#activesync) for Windows Mobile and [Psion sync](doc/using-frond.md#psion-sync).
-- Printing: over infrared, serial or USB, to a PDF or a raw file. See [Printing over infrared](doc/using-frond.md#printing-over-infrared).
-- Zodiac music: play the games' music through a SoundFont or a MIDI device. See [Music output](doc/using-frond.md#music-output).
-- Debugger: GDB for ARM, Thumb and PACE, and prc-tools gdb for the 68k Palms. See [GDB and PACE monitor](doc/developer-reference.md#gdb-and-pace-monitor).
-
-The rest is in [Using Frond](doc/using-frond.md) and the [Developer reference](doc/developer-reference.md).
+| | |
+|---|---|
+| [Machines](doc/using-frond.md#running-a-machine) | Saves where you left off. Each machine has its own settings, and you can duplicate, export and import it |
+| [Engines](doc/using-frond.md#engines) | Exact runs the device exactly. Fast, on the ARM devices and the SIBO Psions, is for slower computers and phones |
+| [Controls](doc/using-frond.md#buttons-keys-and-controllers) | The device's own buttons and silkscreen, your keyboard or a game controller |
+| [Apps](doc/using-frond.md#apps) | Install PRC, PDB, CAB and SIS files, launch, export and delete apps |
+| [Storage](doc/using-frond.md#storage-cards) | SD, Memory Stick, CompactFlash, PC Card, Psion SSD and Visor Springboard modules, with a file manager |
+| [Connections](doc/using-frond.md#connections) | Infrared, Bluetooth, serial, dial-up and networking, between machines or Fronds on your network |
+| [Sync](doc/using-frond.md#sync-manager) | Sync Manager, [HotSync](doc/using-frond.md#usb-hotsync), [ActiveSync](doc/using-frond.md#activesync) and [Psion sync](doc/using-frond.md#psion-sync) |
+| [Messages](doc/using-frond.md#messaging-centre) | Send texts and pictures to machines with a phone, and keep Series 3a faxes |
+| [Palm.Net](doc/using-frond.md#palmnet-on-the-palm-vii-and-i705) | Web clipping on the Palm VII, VII EZ, VIIx and i705, and mail on the VIIx and i705 |
+| [Printing](doc/using-frond.md#printing-over-infrared) | Over infrared, serial or USB, to a PDF or a raw file |
+| [Music](doc/using-frond.md#music-output) | Zodiac game music through a SoundFont or a MIDI device |
+| [Settings files](doc/using-frond.md#firmware-and-machines) | Export and import settings as a JSON file that both apps read |
+| [FrondBench](doc/using-frond.md#frondbench) | Time a Palm OS device |
+| [Debugger](doc/developer-reference.md#gdb-and-pace-monitor) | GDB for ARM, Thumb and PACE, and prc-tools gdb for the 68k Palms |
 
 ## Install
 
-- Android 8 or newer: add [my F-Droid repo](https://hunke.ws/fdroid/repo?fingerprint=80438B253C257BCCE05CDCB9E3AC9B6174C2250659962B14FCBE7F32FD42D53E) and search for Frond, which then offers new versions as updates, or get the APK from [Releases](https://github.com/roge-rm/frond/releases).
-- Linux: on Debian 13 (Trixie) and the 64-bit Raspberry Pi OS based on it, `sudo apt install frond` from my apt repo (set up below), or the amd64 or arm64 `.deb` from [Releases](https://github.com/roge-rm/frond/releases). On other distributions use the x86_64 or aarch64 AppImage.
-- Windows and macOS: the installer or zip for 64-bit Windows and the dmg for Macs are in [Releases](https://github.com/roge-rm/frond/releases), made as is and untested. See [Windows and macOS](doc/using-frond.md#windows-and-macos).
+### Android
 
-<details>
-<summary>Linux setup</summary>
+For Android 8 or newer. Add [my F-Droid repo](https://hunke.ws/fdroid/repo?fingerprint=80438B253C257BCCE05CDCB9E3AC9B6174C2250659962B14FCBE7F32FD42D53E) and search for Frond, or get the APK from [Releases](https://github.com/roge-rm/frond/releases).
 
-Add my apt repo once, so Frond updates with the rest of the system:
+### Debian and Raspberry Pi OS
 
-```
+For Debian 13 (Trixie) and the 64-bit Raspberry Pi OS based on it. Add my apt repo and install Frond, it then updates with the rest of the system:
+
+```sh
 sudo curl -fsSLo /etc/apt/keyrings/hunke.asc https://hunke.ws/apt/hunke.asc
 echo "deb [signed-by=/etc/apt/keyrings/hunke.asc] https://hunke.ws/apt stable main" | sudo tee /etc/apt/sources.list.d/hunke.list
 sudo apt update
+sudo apt install frond
 ```
 
-Then `sudo apt install frond`. It shows up in the application menu. A `.deb` from Releases installs with `sudo apt install ./frond_*.deb`.
+You can also get the amd64 or arm64 `.deb` from [Releases](https://github.com/roge-rm/frond/releases) and install it with `sudo apt install ./frond_*.deb`.
 
-The AppImage needs a fairly recent distribution, Debian 12 or Ubuntu 22.10 or newer. Make it executable and run it. It needs FUSE, which most desktops have. If it won't start, install `fuse3`, or run it with `--appimage-extract-and-run`.
+### Other Linux
 
-</details>
+Get the x86_64 or aarch64 AppImage from [Releases](https://github.com/roge-rm/frond/releases), make it executable and run it. It needs Debian 12, Ubuntu 22.10 or something as recent, and FUSE. If it won't start, install `fuse3` or run it with `--appimage-extract-and-run`.
 
-## Firmware
+### Windows and macOS
 
-Which file each device takes, and how to add a machine from it, is in [Firmware files](doc/using-frond.md#firmware-files) and [Firmware and machines](doc/using-frond.md#firmware-and-machines). To try a ROM Frond doesn't recognise, turn on [Allow unsupported ROMs](doc/using-frond.md#allow-unsupported-roms).
+The installer or zip for 64-bit Windows and the dmg for Macs are in [Releases](https://github.com/roge-rm/frond/releases), made as is and untested. See [Windows and macOS](doc/using-frond.md#windows-and-macos).
 
-## Building
+## Build from source
 
 On Debian 13 (Trixie):
 
@@ -149,11 +161,11 @@ make -j4
 
 Frond is free software under the GNU General Public License, version 3 or later. See [LICENSE](LICENSE).
 
-Frond started as a fork of [CloudpilotEmu](https://github.com/cloudpilot-emu/cloudpilot-emu) and [uARM](https://github.com/uARM-Palm/uARM) and has grown much larger in scope. It now emulates many devices beyond Palm OS, has its own version of the Dynarmic JIT, simulates a wide range of peripherals and attached devices, has one synchronization manager for PIM data and apps, and more. It's still built on CloudpilotEmu (its execution core, PACE support and SDL frontend) and Dmitry Grinberg's uARM TX board model. Thanks to their authors.
+Frond started as a fork of [CloudpilotEmu](https://github.com/cloudpilot-emu/cloudpilot-emu) and [uARM](https://github.com/uARM-Palm/uARM). It's still built on CloudpilotEmu (its execution core, PACE support and SDL frontend) and Dmitry Grinberg's uARM TX board model, and has its own version of the Dynarmic JIT. Thanks to their authors.
 
 The source code of the libraries that come with the release packages is in `Frond-VERSION-library-sources.tar` on each [release's page](https://github.com/roge-rm/frond/releases).
 
-The firmware and apps for these devices have their own licences and you need to supply them yourself.
+The firmware and apps for these devices have their own licences.
 
 ## Special Thanks
 
