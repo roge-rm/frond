@@ -1504,6 +1504,7 @@ static __attribute__((noinline)) void cpuPrvJitFill(struct ArmCpu *cpu, uint32_t
         e.delta = pa - va;
         e.pa = r.pa;
         e.ub = r.ub;
+        e.info = info;
         e.aF = r.aF;
         e.uD = r.uD;
         return;

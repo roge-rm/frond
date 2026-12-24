@@ -103,11 +103,9 @@ static FORCE_INLINE int cpuPrvJitIo(ArmCpu *cpu, uint32_t va, unsigned size, voi
     const uint32_t pa = va + e.delta;
     if (pa < e.pa || uint64_t(pa) + size > e.ub) return 0;
     if (cpu->costMemory) {
-        // Fast at Original: the region charge, before the access as in cpuPrvMemOpExModel. A cached
-        // region needs the page's C and B bits, which only the full path has.
-        const cost::Region region = cpuPrvPxaRegion(cpu, pa);
-        if (cost::regionCached(region)) return 0;
-        const uint8_t info = cpuPrvCostInfo(false, false, false, region);
+        // Fast at Original: the charge, before the access as in cpuPrvMemOpExModel. The entry has the page's C, B
+        // and X bits, which a device in a cached region needs (a flash chip's or DiskOnChip's registers).
+        const uint8_t info = cpuPrvCostInfo(e.info & 1, e.info & 2, e.info & 4, cpuPrvPxaRegion(cpu, pa));
         const uint32_t mva = cpuPrvXscaleMva(cpu, va);
         cpuPrvCostAccess(cpu, mva, info, write);
         if (size == 8) cpuPrvCostAccess(cpu, mva + 4, info, write);
