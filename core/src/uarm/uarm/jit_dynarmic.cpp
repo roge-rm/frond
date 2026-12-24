@@ -6635,8 +6635,8 @@ static uint32_t jitPrvMaxUnchecked(const ArmCpu* cpu) {
     return cap ? cap : kMaxUnchecked;
 }
 
-// Code cache per JIT, address space reserved up front and used as code is written. The user
-// level's is smaller on Android.
+// Code cache per JIT, address space reserved up front and used as code is written. The user level's is smaller on
+// Android, except with TTB tags: there it holds every process's blocks and would keep filling up.
 static constexpr size_t kCodeCache = 64 << 20;
 #ifdef __ANDROID__
 static constexpr size_t kUserCodeCache = 16 << 20;
@@ -6881,7 +6881,7 @@ static Level *jitPrvMakeLevel(FrondJit *j, bool privileged) {
     conf.detect_misaligned_access_via_page_table = 16 | 32 | 64;
     conf.only_detect_misalignment_via_page_table_on_page_boundary = false;
     conf.always_little_endian = true;
-    conf.code_cache_size = jitPrvCodeCache ? jitPrvCodeCache : privileged ? kCodeCache : kUserCodeCache;
+    conf.code_cache_size = jitPrvCodeCache ? jitPrvCodeCache : privileged || e.ttbTags ? kCodeCache : kUserCodeCache;
     conf.coprocessors[kPsrCoprocessor] = std::make_shared<PsrCoprocessor>(&e);
     conf.psr_coprocessor = kPsrCoprocessor;
     // An MSR CPSR that only masks or unmasks interrupts, with none waiting, runs in place.
