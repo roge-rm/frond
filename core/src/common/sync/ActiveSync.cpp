@@ -107,7 +107,7 @@ DeviceInfo ConnectLegacy(SyncStream& control) {
     for (unsigned empty = 0; !size && empty < 8; ++empty)
         size = Read32(control, "Windows Mobile did not send its ActiveSync information.");
     // A bigger number is the key a password is sent with.
-    if (size >= 512) throw std::runtime_error("Unlock the handheld, then connect it again.");
+    if (size >= 512) throw std::runtime_error("Turn off the password on the handheld, then connect again.");
     constexpr size_t numbers = 36;
     if (size < numbers + 2) throw std::runtime_error("Invalid ActiveSync device information.");
     Bytes data(size);
@@ -686,7 +686,7 @@ void ActiveSyncSession::Run() {
                 throw std::runtime_error("The CAB was sent, but its queue entry couldn't be updated.");
             sent = 1;
         }
-        message = sent ? "CAB sent. Finish installation on the device." : "Windows Mobile connected. No CABs queued.";
+        message = sent ? "CAB sent. Check the device if it asks anything." : "Windows Mobile connected. No CABs queued.";
         if (paired) message += partnershipMissing ? " Desktop partnership set up again." : " Desktop partnership verified.";
         else if (partnershipMissing) message += " Desktop partnership missing.";
         if (guest) message += " Connected as a guest.";
