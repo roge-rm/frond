@@ -475,12 +475,13 @@ bool cpuJitCostHintDropPage(struct ArmCpu *cpu, uint32_t page, int policy);
 // can't tell. afterAccess: called straight after the charged access that maps the page (a fill), whose policy it
 // takes when that was the last access; otherwise, and for anything else, a table walk.
 int cpuJitCostPagePolicy(struct ArmCpu *cpu, uint32_t mva, bool afterAccess);
-// With the full cost model: charges an aligned load of up to 4 bytes from a page the JIT has an entry for, as the
-// general path does. False, with nothing charged, when the hint has no entry for the page (loadPage).
-bool cpuJitPlainLoad(struct ArmCpu *cpu, uint32_t mva);
-// A word store to an uncached RAM page the guest may write, host being the word's place: charged and made as the
-// general path does, translated code and table words there included. False, with nothing done, when the hint has no
-// entry for it.
+// Charges an aligned load of up to 4 bytes from a page the JIT has an entry for, as the general path does. host is
+// where the entry has it. False, with nothing charged, when the hint has no entry for the page (loadPage), with late
+// charges, and in the lite model outside RAM.
+bool cpuJitPlainLoad(struct ArmCpu *cpu, uint32_t mva, const uint8_t *host);
+// A word store to a RAM page the guest may write, host being the word's place: charged and made as the general path
+// does, translated code and table words there included. False, with nothing done, when the hint has no entry for the
+// page, with late charges, and in the full model on any page but an uncached one.
 bool cpuJitPlainStore(struct ArmCpu *cpu, uint32_t mva, uint8_t *host, uint32_t value);
 // Whether all the hint holds for a page was noted under the policy of its loadPage entry, so the same mapping can
 // go on with it.

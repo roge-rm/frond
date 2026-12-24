@@ -662,6 +662,11 @@ static FORCE_INLINE uint32_t cpuPrvCachedLoad(struct ArmCpu *cpu, cost::Core cor
     return cpuPrvCacheStall(cpu, core, e, k, now());
 }
 
+// Which of cacheCosts a cached region's pages take.
+static FORCE_INLINE unsigned cpuPrvRegionCosts(cost::Region region) {
+    return region == cost::sram ? 1 : region == cost::flash ? 2 : 0;
+}
+
 // Notes a page for the JIT's lite thunks: its policy (write-allocate as write-back, which only loads use) and
 // the access's fixed charge.
 static FORCE_INLINE void cpuPrvLitePage(struct ArmCpu *cpu, uint32_t va, cost::Policy p, uint32_t charge, bool write) {
@@ -677,17 +682,15 @@ static FORCE_INLINE void cpuPrvLitePage(struct ArmCpu *cpu, uint32_t va, cost::P
 // loads look the line up: a hit costs nothing, a miss takes the next victim and charges the fill and the
 // victim's dirty halves written back. Stores on cached pages cost nothing and mark a line they find dirty
 // (write-through ones change nothing); only a write-allocate store fills. No write buffer or bus timing.
-static void cpuPrvLiteAccess(struct ArmCpu *cpu, uint32_t va, uint8_t info, bool write, cost::Region region) {
+// costs is which cache costs the page's region takes (cpuPrvRegionCosts).
+static void cpuPrvLiteAccess(struct ArmCpu *cpu, uint32_t va, cost::Policy p, unsigned costs, bool write) {
     const cost::Core core = cost::Core(cpu->costCore);
-    const struct ArmMmu *mmu = cpu->memorySystem.mmu;
-    const cost::Policy p = cost::policyOf(core, mmu->transTablPA != MMU_DISABLED_TTP, mmu->dcOn, info & 1, info & 2,
-                                          info & 4);
     if (cpu->costJitHint) cpuPrvNoteAccessPolicy(cpu, va, p);
-    const cost::CacheCosts &k = cpu->cacheCosts[region == cost::sram ? 1 : region == cost::flash ? 2 : 0];
+    const cost::CacheCosts &k = cpu->cacheCosts[costs];
     uint32_t charge = 0;
     if (!cost::policyCached(p)) {
         charge = write ? (p == cost::Policy::buffered ? 0 : k.uncachedStore)
-                       : region == cost::flash ? cpu->liteFlashLoad : k.uncachedLoad;
+                       : costs == 2 ? cpu->liteFlashLoad : k.uncachedLoad;
         cpuPrvLitePage(cpu, va, p, charge, write);
     } else if (write && p == cost::Policy::writeThrough) {
         cpuPrvLitePage(cpu, va, p, 0, true);
@@ -1259,14 +1262,15 @@ __attribute__((noinline)) void cpuPrvCostAccess(struct ArmCpu *cpu, uint32_t va,
     if (!cost::regionCached(region)) {
         charge = cpu->regionCharge[region][write];
         cpu->costLastPage = ~0u;
-    } else if (cpu->costLite) {
-        cpuPrvLiteAccess(cpu, va, info, write, region);
-        return;
     } else {
         const struct ArmMmu *mmu = cpu->memorySystem.mmu;
         const cost::Policy p = cost::policyOf(core, mmu->transTablPA != MMU_DISABLED_TTP, mmu->dcOn, info & 1,
                                               info & 2, info & 4);
-        const unsigned costs = region == cost::sram ? 1 : region == cost::flash ? 2 : 0;
+        const unsigned costs = cpuPrvRegionCosts(region);
+        if (cpu->costLite) {
+            cpuPrvLiteAccess(cpu, va, p, costs, write);
+            return;
+        }
         if (cpu->lateOn) {
             // Late charges: the model thread charges it, with the clock it has here.
             cpuPrvLateAccess(cpu, va, p, costs, write);
@@ -1280,14 +1284,31 @@ __attribute__((noinline)) void cpuPrvCostAccess(struct ArmCpu *cpu, uint32_t va,
 }
 
 static FORCE_INLINE bool cpuPrvPlainAccess(const struct ArmCpu *cpu) {
-    return cpu->costJitHint && cpu->cyclesInProgress && !cpu->modePace && !cpu->costLite && !cpu->lateOn &&
-           !cpu->nativeCallDepth;
+    return cpu->costJitHint && cpu->cyclesInProgress && !cpu->modePace && !cpu->lateOn && !cpu->nativeCallDepth;
 }
 
-bool cpuJitPlainLoad(struct ArmCpu *cpu, uint32_t mva) {
+// The RAM offset of a host pointer, or false when it isn't in RAM.
+static FORCE_INLINE bool cpuPrvPlainRam(const struct ArmCpu *cpu, const uint8_t *host, struct ArmRam *&ram,
+                                        uintptr_t &offset) {
+    ram = (struct ArmRam *)cpu->mem->regions[REGION_RAM].uD;
+    offset = uintptr_t(host) - uintptr_t(ram ? ram->buf.buffer : nullptr);
+    return ram && offset < ram->sz;
+}
+
+bool cpuJitPlainLoad(struct ArmCpu *cpu, uint32_t mva, const uint8_t *host) {
     const uint32_t slot = cpu->jitHint.loadPage[(mva >> 12) & 1023];
     if ((slot ^ mva) >> 12 || !cpuPrvPlainAccess(cpu)) return false;
     const cost::Policy p = cost::Policy(slot & 3);
+    if (cpu->costLite) {
+        // The slot has the charge where the full model's has the costs: the region says which.
+        struct ArmRam *ram;
+        uintptr_t offset;
+        if (!cpuPrvPlainRam(cpu, host, ram, offset)) return false;
+        const cost::Region region = cpuPrvPxaRegion(cpu, ram->adr + uint32_t(offset));
+        if (!cost::regionCached(region)) return false;
+        cpuPrvLiteAccess(cpu, mva, p, cpuPrvRegionCosts(region), false);
+        return true;
+    }
     cpuPrvNoteAccessPolicy(cpu, mva, p);
     cpu->jitHint.pending += cpuPrvFullAccess(cpu, cost::Core(cpu->costCore), mva, p, cpu->cacheCosts[(slot >> 2) & 3],
                                              false, [cpu] { return cpuPrvCostNow(cpu); });
@@ -1296,13 +1317,22 @@ bool cpuJitPlainLoad(struct ArmCpu *cpu, uint32_t mva) {
 
 bool cpuJitPlainStore(struct ArmCpu *cpu, uint32_t mva, uint8_t *host, uint32_t value) {
     const uint32_t slot = cpu->jitHint.page[(mva >> 12) & 1023];
-    if ((slot ^ mva) >> 12 || (slot & 3) != uint32_t(cost::Policy::uncached) || !cpuPrvPlainAccess(cpu)) return false;
-    struct ArmRam *ram = (struct ArmRam *)cpu->mem->regions[REGION_RAM].uD;
-    const uintptr_t offset = uintptr_t(host) - uintptr_t(ram ? ram->buf.buffer : nullptr);
-    if (!ram || offset >= ram->sz) return false;
-    cpuPrvNoteAccessPolicy(cpu, mva, cost::Policy::uncached);
-    cpu->jitHint.pending += cost::fillStall(cpu->dcache.busFreeAt, cpuPrvCostNow(cpu), (slot >> 2) & 1023);
-    return ramAccessInline<4, true>(ram, ram->adr + uint32_t(offset), &value);
+    if ((slot ^ mva) >> 12 || !cpuPrvPlainAccess(cpu)) return false;
+    const cost::Policy p = cost::Policy(slot & 3);
+    if (!cpu->costLite && p != cost::Policy::uncached) return false;
+    struct ArmRam *ram;
+    uintptr_t offset;
+    if (!cpuPrvPlainRam(cpu, host, ram, offset)) return false;
+    const uint32_t pa = ram->adr + uint32_t(offset);
+    if (cpu->costLite) {
+        const cost::Region region = cpuPrvPxaRegion(cpu, pa);
+        if (!cost::regionCached(region)) return false;
+        cpuPrvLiteAccess(cpu, mva, p, cpuPrvRegionCosts(region), true);
+    } else {
+        cpuPrvNoteAccessPolicy(cpu, mva, p);
+        cpu->jitHint.pending += cost::fillStall(cpu->dcache.busFreeAt, cpuPrvCostNow(cpu), (slot >> 2) & 1023);
+    }
+    return ramAccessInline<4, true>(ram, pa, &value);
 }
 
 bool cpuJitCostHintKept(struct ArmCpu *cpu, uint32_t page) {

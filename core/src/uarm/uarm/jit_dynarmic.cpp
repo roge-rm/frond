@@ -4167,9 +4167,10 @@ struct Env final : public A32::UserCallbacks {
                 const uint32_t at = Mva(va), page = at >> 12;
                 const uint8_t *entry = (*pages)[page];
                 if (!entry && !wordHides.empty() && ShowEntry(page)) entry = (*pages)[page];
-                if (entry && cpuJitPlainLoad(cpu, at)) {
-                    std::memcpy(&v, reinterpret_cast<const uint8_t *>(uintptr_t(entry) & ~uintptr_t(1)) + (va & 0xfffu),
-                                sizeof(T));
+                const uint8_t *const host =
+                    reinterpret_cast<const uint8_t *>(uintptr_t(entry) & ~uintptr_t(1)) + (va & 0xfffu);
+                if (entry && cpuJitPlainLoad(cpu, at, host)) {
+                    std::memcpy(&v, host, sizeof(T));
                     AfterIo();
                     return v;
                 }
