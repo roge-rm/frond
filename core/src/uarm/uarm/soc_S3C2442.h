@@ -81,7 +81,7 @@ class SocS3C2442 : public SoC {
     void SuspendTimerInterrupts(bool) override {}
     bool LcdEnabled() override;
     // The battery reaches the guest through AIN0 and the AC and charge pins, set again after every load and reset.
-    bool BatterySupported() const override { return !rx5915; }
+    bool BatterySupported() const override { return true; }
     bool SetBattery(const BatteryPower& value) override;
     // The RTC on by the time a session was closed (rx1950RtcForward).
     void ForwardClock(uint64_t seconds) override;
@@ -191,6 +191,7 @@ class SocS3C2442 : public SoC {
     bool redraw{true};
     uint64_t scannedNs{0};  // guest time of the last LCD scan, and whether the LCD was on then
     bool scannedOn{false};
+    unsigned scannedLight{255};  // the rx5915's backlight at that scan
     uint64_t frameCallNs{~uint64_t(0)};  // guest time of the last GetPendingFrame call
     // Guest ns Run still owes the main loop, as cycles.
     uint64_t creditRemainder{0};

@@ -631,6 +631,7 @@ std::string SocS3C2442::PcmCaptureSummary() const {
 
 void SocS3C2442::ApplyHostInputs() {
     if (rx5915) {
+        rx5915->setBattery(battery);
         rx5915->setUsbCable(machine->usbVbus());
         ApplyCardPins();
         return;
@@ -968,9 +969,9 @@ std::function<void()> SocS3C2442::CapturePeripheralInput() {
 }
 
 bool SocS3C2442::SetBattery(const BatteryPower& value) {
-    if (rx5915) return false;
     battery = value;
-    if (machine) rx1950ApplyBattery(*machine, battery);
+    if (rx5915) rx5915->setBattery(battery);
+    else if (machine) rx1950ApplyBattery(*machine, battery);
     return true;
 }
 
@@ -983,12 +984,13 @@ void SocS3C2442::ForwardClock(uint64_t seconds) {
 // The charge and notification LED, stepped by the board's blinker in guest time. No vibrate motor.
 SoC::Attention SocS3C2442::GuestAttention() {
     Attention attention;
-    if (rx5915) return attention;
-    attention.ledColour = rx1950LedColour(*machine, machine->nanoseconds());
+    attention.ledColour = rx5915 ? rx5915->ledColour() : rx1950LedColour(*machine, machine->nanoseconds());
     return attention;
 }
 
-bool SocS3C2442::LcdEnabled() { return !machine->asleep() && machine->lcd.enabled(); }
+bool SocS3C2442::LcdEnabled() {
+    return !machine->asleep() && machine->lcd.enabled() && (!rx5915 || rx5915->backlightLight());
+}
 
 // The panel as the LCD controller scans it, to the frontend's ABGR8888 (S3cLcdView). Black with the LCD off.
 uint32_t* SocS3C2442::GetPendingFrame(uint32_t& firstDirtyLine, uint32_t& lastDirtyLine) {
@@ -1001,12 +1003,14 @@ uint32_t* SocS3C2442::GetPendingFrame(uint32_t& firstDirtyLine, uint32_t& lastDi
     const uint64_t now = machine->nanoseconds();
     const bool stopped = now == frameCallNs && now != scannedNs;
     frameCallNs = now;
-    if (!redraw && !stopped && on == scannedOn && now >= scannedNs && now - scannedNs < 1000000000 / 120)
+    const unsigned light = on && rx5915 ? rx5915->backlightLight() : 255;
+    if (!redraw && !stopped && on == scannedOn && light == scannedLight && now >= scannedNs && now - scannedNs < 1000000000 / 120)
         return lcdView.take(firstDirtyLine, lastDirtyLine);
     scannedNs = now;
     scannedOn = on;
+    scannedLight = light;
     lcdView.scan(displayConfiguration.width, displayConfiguration.height, on ? &layout : nullptr,
-                 [&](uint32_t pa, size_t n) { return machine->sdramSpan(pa, n); });
+                 [&](uint32_t pa, size_t n) { return machine->sdramSpan(pa, n); }, light);
     if (redraw) {
         redraw = false;
         ClearFramebufferDirty();

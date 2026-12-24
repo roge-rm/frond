@@ -13,7 +13,7 @@
 
 namespace {
     constexpr uint32_t secBoard = 0x35395852;  // "RX95"
-    constexpr uint32_t boardStateVersion = 3;
+    constexpr uint32_t boardStateVersion = 4;
 
     // The clock registers' virtual addresses, which nk's entry code writes before it turns the MMU on.
     constexpr uint32_t earlyClockBase = 0xb0c00000, earlyClockEnd = 0xb0c0001c;
@@ -36,8 +36,14 @@ namespace {
     // The external power sense, low with power in (battdrvr.dll 0x14f573c, EINT6).
     constexpr S3cGpio::Port powerSensePort = S3cGpio::f;
     constexpr unsigned powerSenseBit = 6;
+    // ASSUMPTION "rx5915 charged": GPF7 stays low. battdrvr.dll (0x14f5c1c) updates its battery thresholds, which is how
+    // it notices a full battery, only while the pin is low. The unit's log had it high when full on the charger.
+    constexpr unsigned chargedBit = 7;
     // Long enough for battdrvr.dll to see power go: it reads the pin 100 ms after the interrupt.
     constexpr uint64_t powerGapNs = 500000000;
+    // The same asleep. Windows wakes as power goes and sleeps again at once; the second edge, with the cable in, wakes it
+    // for good.
+    constexpr uint64_t sleepPowerGapNs = 2000000000;
     // How often a missing display driver is looked for.
     constexpr uint64_t displaySearchNs = 500000000;
 
@@ -79,11 +85,13 @@ namespace {
 
     template <class A>
     void boardState(A& a, Rx5915Doc::UniqueId& id, uint32_t& nextBoot, uint16_t& language,
-                    Pxa270Ohci::ControllerState& usb, Rx5915Panel& panel, MdocH1& doc) {
+                    Pxa270Ohci::ControllerState& usb, Rx5915Panel& panel, MdocH1& doc, Ds2762& gauge, uint32_t version) {
         a.DoBuffer(id.data(), id.size());
         a.Do32(nextBoot);
         a.Do16(language);
         a.DoBuffer32(usb.registers.data(), usbHostBytes / 4).Do64(usb.nextFrame).Do64(usb.portResetAt).Do64(usb.doneAt);
+        // Version 3 had no battery chip: it starts as a new one.
+        if (version >= 4) gauge.state(a);
         panel.state(a);
         ChipArchive<A> chip(a);
         doc.State(chip);
@@ -114,6 +122,9 @@ S3c2442Options Rx5915Board::options() {
     options.usbPullupPort = S3cGpio::j;
     options.usbPullupBit = 2;
     // Only nGCS0 has a chip on it.
+    // ASSUMPTION "rx5915 power key wake": nk masks EINT4 in EINTMASK before it sleeps and leaves GPF0-3 as inputs, yet
+    // the power key wakes the unit, so the mask doesn't stop that pin.
+    options.maskedWakeEints = 1u << 4;
     options.debugBoardEmpty = false;
     options.wifiBusEmpty = false;
     // wavedev.dll (0x1644af0) starts the sound once the transmit FIFO isn't empty.
@@ -142,6 +153,10 @@ Rx5915Board::Rx5915Board(S3c2442Machine& machine, NAND* nand, Rx5915Loader loade
         say(line);
     });
     machine.boardBus = this;
+    // The battery chip's 1-Wire bus is UART2, both ways.
+    machine.boardUartSink = [this](unsigned channel, uint8_t byte) {
+        if (channel == 2) this->machine.uartReceive(channel, gauge.exchange(byte));
+    };
     machine.resetLoader = [this] { boot(); };
     machine.saveOwnerSections = [this](StateContainerWriter& file) {
         auto a = file.begin(secBoard, boardStateVersion);
@@ -149,13 +164,14 @@ Rx5915Board::Rx5915Board(S3c2442Machine& machine, NAND* nand, Rx5915Loader loade
         uniqueId(id);
         uint32_t next = uint32_t(nextBoot);
         auto host = usb.CaptureControllerState();
-        boardState(a, id, next, this->loader.language, host, panel, doc);
+        boardState(a, id, next, this->loader.language, host, panel, doc, gauge, boardStateVersion);
         file.end();
     };
 }
 
 Rx5915Board::~Rx5915Board() {
     machine.boardBus = nullptr;
+    machine.boardUartSink = nullptr;
     machine.boardNextNs = UINT64_MAX;
     machine.resetLoader = nullptr;
     machine.saveOwnerSections = nullptr;
@@ -242,15 +258,36 @@ void Rx5915Board::boot() {
     std::string languageError;
     if ((type == Rx5915Boot::formatStore || type == Rx5915Boot::formatAll) && !applyLanguage(languageError))
         say("language not changed: " + languageError);
-    doc.Reset();
+    constexpr uint32_t sleepReset = 2;  // in GSTATUS2
+    const bool wake = machine.gpio.gstatus[2] & sleepReset;
+    // A reset ends a gap in the power, a wake doesn't: the gap may be what woke the machine.
+    if (!wake) powerAt = UINT64_MAX;
+    applyPower();
+    // ASSUMPTION "rx5915 mDOC asleep": the flash isn't reset by a wake, its driver put it in deep power down.
+    if (!wake) doc.Reset();
     panel.reset();
     machine.gpio.setInputs(S3cGpio::j, panelAnswer, panelAnswer, machine.intc);
     usb.ResetController();
     usbClock();
+    if (wake && resume()) return;
     Rx5915Doc::UniqueId id{};
     if (!uniqueId(id)) bootError = "the flash has no unique ID page";
     else rx5915StartKernel(machine, loader, type, id, diskEnglish(), bootError);
     if (!bootError.empty()) say(bootError);
+}
+
+// EBOOT (0x80021148): with GSTATUS2 saying a wake, GSTATUS3 must hold bit 0 of each of the 25 words nk left at
+// 0x300FF000, counted in bits 30 and 31. It then turns the MMU on with the second to fourth words and jumps to the first.
+bool Rx5915Board::resume() {
+    constexpr uint32_t sleepWords = 0x300ff000, count = 25;
+    const uint8_t* from = machine.sdramSpan(sleepWords, count * 4);
+    if (!from) return false;
+    uint32_t words[count], sum = 0;
+    std::memcpy(words, from, sizeof words);
+    for (const uint32_t w : words) sum += (w & 1) * 0xc0000000u;
+    if (sum != machine.gpio.gstatus[3] || !words[0]) return false;
+    rx5915LoaderWake(machine);
+    return machine.startMapped(words[0], words[1], words[2], words[3]);
 }
 
 bool Rx5915Board::start(Rx5915Boot type, std::string& why) {
@@ -363,16 +400,53 @@ bool Rx5915Board::flashLean() const {
     return on && !docTrace;
 }
 
-// GPJ6 has no interrupt: the USB driver looks at it when battdrvr.dll sees external power come or go.
-// ASSUMPTION "rx5915 on the charger": with no cable the charger is in, as in the unit's own log (GPF6 low). The two
-// share the connector, so power goes for powerGapNs as one replaces the other.
-void Rx5915Board::setUsbCable(bool in) {
-    const bool sensed = machine.gpio.input[S3cGpio::j] >> 6 & 1, powered = !(machine.gpio.input[powerSensePort] >> powerSenseBit & 1);
-    machine.setUsbVbus(in);
-    if (sensed == in && powered) return;
-    machine.setPin(powerSensePort, powerSenseBit, true);
-    powerAt = machine.nanoseconds() + powerGapNs;
+void Rx5915Board::applyPower() {
+    const bool external = battery.ExternalPower() || machine.usbVbus();
+    gauge.setBattery(battery.Percent(), external);
+    machine.setPin(powerSensePort, chargedBit, false);
+    if (powerAt == UINT64_MAX || !external) {
+        powerAt = UINT64_MAX;
+        machine.setPin(powerSensePort, powerSenseBit, !external);
+    }
     scheduleTick();
+}
+
+void Rx5915Board::setBattery(const BatteryPower& value) {
+    battery = value;
+    applyPower();
+}
+
+// battdrvr.dll (0x14f5234) drives GPB0 high while charging and GPB3 high when full; nleddrvr.dll blinks GPB0 for a
+// notification. ASSUMPTION "rx5915 LED colours": GPB0 is amber and GPB3 green.
+uint8_t Rx5915Board::ledColour() const {
+    const auto lit = [&](unsigned pin) {
+        return ((machine.gpio.con[S3cGpio::b] >> (pin * 2)) & 3) == 1 && (machine.gpio.dat[S3cGpio::b] & 1u << pin);
+    };
+    return lit(0) ? 3 : lit(3) ? 1 : 0;
+}
+
+// GPJ6 has no interrupt: the USB driver looks at it when battdrvr.dll sees external power come or go. The charger and
+// the cable share the connector, so power goes for powerGapNs as one replaces the other. Asleep, that wakes it.
+void Rx5915Board::setUsbCable(bool in) {
+    const bool changed = in != bool(machine.gpio.input[S3cGpio::j] >> 6 & 1);
+    const bool powered = !(machine.gpio.input[powerSensePort] >> powerSenseBit & 1);
+    machine.setUsbVbus(in);
+    if (changed && powered && (in || battery.ExternalPower())) {
+        machine.setPin(powerSensePort, powerSenseBit, true);
+        powerAt = machine.nanoseconds() + (machine.asleep() ? sleepPowerGapNs : powerGapNs);
+    }
+    applyPower();
+}
+
+// backlight.dll (0x1591904): GPB8 switches the light and timer 2's output on GPB2 sets it, to 48 % at the brightest.
+// Before the driver has set either pin the light is as the loader leaves it, on.
+unsigned Rx5915Board::backlightLight() const {
+    const auto mode = [&](unsigned pin) { return (machine.gpio.con[S3cGpio::b] >> (pin * 2)) & 3; };
+    if (mode(8) == 1 && !(machine.gpio.dat[S3cGpio::b] & 1u << 8)) return 0;
+    if (mode(2) != 2) return 255;
+    const int duty = machine.pwmPinLevel(2);
+    // The driver never goes below 2 %, so none is the timer before its start.
+    return duty <= 0 ? 255 : std::min(255, 64 + 191 * duty / 480);
 }
 
 void Rx5915Board::usbClock() {
@@ -389,8 +463,11 @@ void Rx5915Board::boardTick(uint64_t now) {
         powerAt = UINT64_MAX;
         machine.setPin(powerSensePort, powerSenseBit, false);
     }
-    usbClock();
-    if (usb.Wake() <= now) usb.Tick(now);
+    // The USB host has no power asleep.
+    if (!machine.asleep()) {
+        usbClock();
+        if (usb.Wake() <= now) usb.Tick(now);
+    }
     scheduleTick();
 }
 
@@ -423,7 +500,7 @@ bool Rx5915Board::loadState(const uint8_t* data, size_t size, std::string& why) 
         return false;
     }
     const auto* section = file.find(secBoard);
-    if (!section || section->version != boardStateVersion) {
+    if (!section || section->version < 3 || section->version > boardStateVersion) {
         why = "no saved rx5915 board, or one from another version";
         return false;
     }
@@ -435,8 +512,9 @@ bool Rx5915Board::loadState(const uint8_t* data, size_t size, std::string& why) 
     Pxa270Ohci::ControllerState host;
     Pxa270Ohci checked(usbHostDma(machine), nullptr, nullptr);
     Rx5915Doc::UniqueId savedId{}, flashId{};
-    boardState(a, savedId, next, language, host, screen, saved);
-    if (!a.complete() || !knownBoot(next) || !saved.StateValid() || !screen.stateValid() ||
+    Ds2762 monitor;
+    boardState(a, savedId, next, language, host, screen, saved, monitor, section->version);
+    if (!a.complete() || !monitor.stateValid() || !knownBoot(next) || !saved.StateValid() || !screen.stateValid() ||
         !checked.RestoreControllerState(host)) {
         why = "the saved flash chip, panel or USB host doesn't fit";
         return false;
@@ -448,6 +526,7 @@ bool Rx5915Board::loadState(const uint8_t* data, size_t size, std::string& why) 
     if (!machine.loadState(data, size, why)) return false;
     doc = saved;
     panel = screen;
+    gauge = monitor;
     // Again after the clock, as a clock that comes on starts a new frame.
     usb.RestoreControllerState(host);
     usbClock();
@@ -455,7 +534,7 @@ bool Rx5915Board::loadState(const uint8_t* data, size_t size, std::string& why) 
     padHeld = 0;
     padPressAt = UINT64_MAX;
     powerAt = UINT64_MAX;
-    scheduleTick();
+    applyPower();
     loader.language = language;
     nextBoot = Rx5915Boot(next);
     return true;

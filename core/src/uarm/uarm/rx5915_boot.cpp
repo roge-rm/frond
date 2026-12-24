@@ -73,6 +73,15 @@ bool rx5915ReadLoader(const uint8_t* dump, size_t size, Rx5915Loader& loader, st
     return true;
 }
 
+void rx5915LoaderWake(S3c2442Machine& machine) {
+    for (const auto& s : clockSettings) machine.clock.write(s.offset, s.value);
+    for (const auto& s : memorySettings) machine.memory.write(s.offset, s.value);
+    machine.watchdog.write(0, 0);  // off, as at 0x80021060; the chip starts with it running
+    const uint32_t type = 2;  // as GSTATUS2 had it, which the loader then clears
+    machine.loadRam(rx5915SharedPage + rx5915BootTypeOffset, reinterpret_cast<const uint8_t*>(&type), sizeof type);
+    machine.gpio.gstatus[2] = 0;
+}
+
 bool rx5915StartKernel(S3c2442Machine& machine, const Rx5915Loader& loader, Rx5915Boot boot,
                        const std::array<uint8_t, 16>& deviceId, bool english, std::string& why) {
     std::vector<uint8_t> patched;

@@ -73,6 +73,8 @@ struct S3c2442Options {
     uint32_t pinLevels[S3cGpio::ports] = {~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u};
     S3cGpio::Port usbSensePort = S3cGpio::g, usbPullupPort = S3cGpio::j;
     unsigned usbSenseBit = 5, usbPullupBit = 5;
+    // EINT4-15 pins that end sleep even with their EINTMASK bit set.
+    uint32_t maskedWakeEints = 0;
     bool usbSenseActiveHigh = false;
     // nGCS5 (0x28000000, the debug board on a development unit) is an empty bus: writes are dropped and
     // reads give all ones. Off, any access there is refused.
@@ -186,6 +188,10 @@ class S3c2442Machine {
     int backlightLevel() const;
     // The Palm Z22's LCD contrast uses TOUT2 (GPB2), on the same scale as the backlight.
     int contrastLevel() const { return pwmPinLevel(2); }
+    // Starts at pc with the MMU set up, as a loader that wakes a slept OS leaves it. False if the CPU can't take it.
+    bool startMapped(uint32_t pc, uint32_t control, uint32_t ttb, uint32_t domains);
+    // A timer output pin of port B in thousandths high, -1 when it isn't driven or asleep.
+    int pwmPinLevel(unsigned pin) const;
 
     // The reset button (nRESET): every block but the RTC to its reset state, then resetLoader as at power on.
     void reset();
@@ -363,7 +369,6 @@ class S3c2442Machine {
 
    private:
     explicit S3c2442Machine(const S3c2442Options& options);
-    int pwmPinLevel(unsigned pin) const;
     static bool access(void* context, uint32_t address, uint_fast8_t size, bool write, void* data);
     static bool cacheCheck(void* context, uint32_t address, uint32_t size, bool write);
     bool mmio(uint32_t address, unsigned size, bool write, uint32_t& value);

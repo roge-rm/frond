@@ -11,6 +11,8 @@
 #include <string>
 #include <vector>
 
+#include "../../common/BatteryPower.h"
+#include "ds2762.h"
 #include "mdoc_h1.h"
 #include "pxa270_OHCI.h"
 #include "rx5915_boot.h"
@@ -93,8 +95,13 @@ class Rx5915Board final : private S3c2410BoardBus {
     // A key's own pin, high for up. The pad's press line follows its keys, and lets go for a moment when a second
     // direction joins or leaves, so the OAL reads the new one.
     void setKeyPin(S3cGpio::Port port, uint8_t bit, bool up);
-    // The USB cable in place of the charger, or out with the charger back.
+    // External power is the battery setting's charger or the USB cable, which takes the charger's place.
     void setUsbCable(bool in);
+    void setBattery(const BatteryPower& value);
+    // The backlight, 0 off to 255 full.
+    unsigned backlightLight() const;
+    // The charge LED as SoC::Attention's colour bits (1 green, 2 red).
+    uint8_t ledColour() const;
     // The pen at a panel pixel, or up.
     void setPen(bool down, unsigned x, unsigned y);
     // Every key and the pen up, as after a start or a load.
@@ -120,8 +127,14 @@ class Rx5915Board final : private S3c2410BoardBus {
     void boardTick(uint64_t now) override;
     void usbClock();
     // The machine's next board event: the USB host's, the pad's or the power sense's.
-    void scheduleTick() { machine.boardNextNs = std::min({usb.Wake(), padPressAt, powerAt}); }
+    void scheduleTick() {
+        machine.boardNextNs = std::min({machine.asleep() ? UINT64_MAX : usb.Wake(), padPressAt, powerAt});
+    }
     void boot();
+    // The power sense pin as the battery setting and the cable have it, unless a cable change is under way.
+    void applyPower();
+    // The loader's way out of sleep: false when its saved words don't check out.
+    bool resume();
     // Whether the OS disk in flash is the English one, and making it match the setting.
     bool diskEnglish() const;
     bool applyLanguage(std::string& why);
@@ -132,6 +145,8 @@ class Rx5915Board final : private S3c2410BoardBus {
     MdocH1 doc;
     Pxa270Ohci usb;
     Rx5915Panel panel;
+    Ds2762 gauge;
+    BatteryPower battery;
     Rx5915Loader loader;
     // What the loader passes at the next reset or power on.
     Rx5915Boot nextBoot{Rx5915Boot::powerOn};

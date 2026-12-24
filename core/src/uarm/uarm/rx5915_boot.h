@@ -37,6 +37,9 @@ unsigned rx5915LanguageBit(uint16_t lcid);
 // The kernel region of a DSK1 dump. False, with why, when it isn't one this board can start.
 bool rx5915ReadLoader(const uint8_t* dump, size_t size, Rx5915Loader& loader, std::string& why);
 
+// The loader's clocks and memory controller after sleep, with the boot type as a wake. The pins were kept.
+void rx5915LoaderWake(S3c2442Machine& machine);
+
 // Clocks, memory controller, shared pages and the kernel in SDRAM, then the CPU at its first instruction. english
 // starts it with the English kernel region, and leaves loader.xip as it is.
 bool rx5915StartKernel(S3c2442Machine& machine, const Rx5915Loader& loader, Rx5915Boot boot,

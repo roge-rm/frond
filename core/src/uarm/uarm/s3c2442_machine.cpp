@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 
 #include "CPU.h"
 #include "MMU.h"
@@ -273,6 +274,23 @@ void S3c2442Machine::start(uint32_t pc) {
     cpuReset(cpuCore, pc);
     stopped = {};
     undefinedPending = false;
+}
+
+bool S3c2442Machine::startMapped(uint32_t pc, uint32_t control, uint32_t ttb, uint32_t domains) {
+    start(pc);
+    auto state = std::make_unique<Arm920SavedState>();
+    if (!cpuArm920CaptureState(cpuCore, *state)) return false;
+    state->control = control;
+    state->ttb = ttb & 0xffffc000u;
+    state->transTablPA = control & 1 ? state->ttb : MMU_DISABLED_TTP;
+    state->domainCfg = domains;
+    state->mmuS = control >> 8 & 1;
+    state->mmuR = control >> 9 & 1;
+    state->vectorBase = control & 0x2000 ? 0xffff0000u : 0;
+    state->icacheEnabled = control & 0x1000;
+    state->icacheRoundRobin = control & 0x4000;
+    cpuArm920ApplyState(cpuCore, *state);
+    return true;
 }
 
 // An undefined instruction stops the run, as the CPU also takes one for forms it doesn't model. Two are
@@ -1245,7 +1263,8 @@ uint64_t S3c2442Machine::audioCyclesToEvent(bool wakeOnly, bool frameBoundary) c
 
 // EINT0-3 and the RTC alarm by their SRCPND bits, EINT4-15 by EINTPEND where EINTMASK lets them through.
 uint32_t S3c2442Machine::wakeSources() const {
-    return (intc.srcpnd & (0xfu | (1u << s3cIrq::rtc))) | (gpio.eintpend & ~gpio.eintmask & 0xfff0);
+    return (intc.srcpnd & (0xfu | (1u << s3cIrq::rtc))) |
+           (gpio.eintpend & (~gpio.eintmask | options.maskedWakeEints) & 0xfff0);
 }
 
 // Asleep the CPU's clock is off; the cycles are the budget's measure of time at the rate it slept at.
@@ -1425,8 +1444,15 @@ S3c2442Stop S3c2442Machine::run(uint64_t instructions) {
                 hostService();
                 continue;
             }
+            // The board's timed pin changes go on too, and one can wake the machine.
+            if (elapsedNs >= boardNextNs) {
+                boardNextNs = UINT64_MAX;
+                boardBus->boardTick(elapsedNs);
+                updateLines();
+                continue;
+            }
             if (used >= target) { stopped.stop = S3c2442Stop::budget; break; }
-            // Only the RTC alarm and host work can come by itself; pins come from outside between runs.
+            // Only the RTC alarm, host work and the board can come by themselves; pins come from outside between runs.
             uint64_t skip = target - used;
             const uint64_t ticks = rtc.ticksToEvent(false, true);
             if (ticks != UINT64_MAX && cpuHz()) {
@@ -1437,6 +1463,11 @@ S3c2442Stop S3c2442Machine::run(uint64_t instructions) {
             // Ends on the first cycle that reaches hostNextNs, counted with the nanosecond remainder as awake.
             if (hostNextNs != UINT64_MAX && hostService && cpuHz()) {
                 const __uint128_t need = __uint128_t(hostNextNs - elapsedNs) * cpuHz();
+                const uint64_t cycles = need <= nsRest ? 1 : uint64_t((need - nsRest + 999999999) / 1000000000);
+                skip = std::min(skip, std::max<uint64_t>(cycles, 1));
+            }
+            if (boardNextNs != UINT64_MAX && cpuHz()) {
+                const __uint128_t need = __uint128_t(boardNextNs - elapsedNs) * cpuHz();
                 const uint64_t cycles = need <= nsRest ? 1 : uint64_t((need - nsRest + 999999999) / 1000000000);
                 skip = std::min(skip, std::max<uint64_t>(cycles, 1));
             }
