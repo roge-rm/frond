@@ -65,6 +65,7 @@ class RitaSoc final : public SoC, private HostInfraredPort, private MemoryStickS
             const auto start = machine->elapsed();
             if (!machine->run(std::min<uint64_t>(cycles - spent, 65536), UINT32_MAX)) return cycles;
             spent += machine->elapsed() - start;
+            if (machine->restartAsked()) RestartFromInput(false);
             if (HostInputPending() && spent >= CoreHz() / 1000) break;
         }
         return spent;

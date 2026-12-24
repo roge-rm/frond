@@ -125,6 +125,10 @@ void P900Machine::disconnectMRouter() {
     nextCablePoll = 0;
 }
 
+bool P900Machine::restartAsked() {
+    return hardware().phoneBaseband().restartAsked(mRouter != nullptr);
+}
+
 bool P900Machine::mRouterIpOpen() const {
     return mRouter && mRouter->IpOpen();
 }

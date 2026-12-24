@@ -31,6 +31,8 @@ constexpr unsigned connectorUart = 1;
 constexpr unsigned pcConnectorUart = 4;
 constexpr unsigned pcConnectorDsrIrq = 36;
 constexpr uint32_t pcConnectorDsrPin = 1u << 21;
+// Low at start makes the P900 and P910i set their cable to Modem. High keeps PC connect.
+constexpr uint32_t pcConnectorSensePin = 1u << 19;
 constexpr uint32_t bluetoothPowerPin = 1u << 11;
 constexpr uint32_t connectorCtsPin = 1u << 3, connectorDsrPin = 1u << 5;
 constexpr unsigned connectorCtsIrq = 55;
@@ -1089,7 +1091,7 @@ bool RitaBoard::mmio(uint32_t pa, unsigned size, bool write, void* data) {
             const bool uart2Connector = connectorAttached() && !pcConnector;
             const uint32_t inputMask = memoryStickSensePin | (1u << 18) | 5u |
                                        connectorCtsPin | (uart2Connector ? connectorDsrPin : 0) |
-                                       (pcConnector ? pcConnectorDsrPin : 0);
+                                       (pcConnector ? pcConnectorDsrPin | pcConnectorSensePin : 0);
             uint32_t inputs = ((flip == Flip::closed) ? (1u << 18) : 0) |
                                     (jogPressed ? 0 : 4u) | uint32_t(jogPhase);
             // Low with a card in the slot.
@@ -1099,6 +1101,7 @@ bool RitaBoard::mmio(uint32_t pa, unsigned size, bool write, void* data) {
             if (uart2Connector && !(connectorInputs & hostUartDsr)) inputs |= connectorDsrPin;
             if (!uart2Connector && !bluetoothPowered()) inputs |= connectorCtsPin;
             if (pcConnector && (connectorInputs & hostUartDsr)) inputs |= pcConnectorDsrPin;
+            if (pcConnector) inputs |= pcConnectorSensePin;
             auto& reg = portRegs[(offset - 0x100) / 4];
             const uint32_t old = reg;
             if (!registerAccess(reg, offset, size, write, data,

@@ -131,12 +131,21 @@ P900Baseband::Reply P900Baseband::request(uint8_t value, uint64_t clocks, Protoc
         const uint16_t reply = protocol == Protocol::p800R1c02 ? 0x4e86 : 0x4f4e;
         return {{guest, 4, 0, service, uint8_t(reply), uint8_t(reply >> 8), 0, 0, 0}, 9};
     }
+    // The phone's last message before it halts, for a restart and for Power off.
+    if (signal == 0xc38e && payloadBytes == 2) {
+        halted = true;
+        pcMayRestart = protocol == Protocol::p800R1c02;
+        return {};
+    }
     // The stock Power menu sends mode 0, 3 or 4 for Phone on, Power off or Flight mode.
     if (signal == 0x4397 && payloadBytes == 3 && (value == 0 || value == 3 || value == 4)) {
         const uint8_t done[2]{uint8_t(protocol == Protocol::p800R1c02 ? 0x85 : 0x4d),
                               uint8_t(protocol == Protocol::p800R1c02 ? 0x4e : 0x4f)};
         // The mode the radio is in ends the wait of the battery and power server, which tells the programs.
-        if (value != 3) indicate(0xc389, {value}, clocks);
+        // After Power off the phone waits until the radio has stopped, then ends with 0xc38e.
+        powerOff = value == 3;
+        if (powerOff) indicate(0xc38c, {}, clocks);
+        else indicate(0xc389, {value}, clocks);
         if (phoneOn != (value == 0)) {
             phoneOn = value == 0;
             if (!phoneOn) {
@@ -152,6 +161,8 @@ P900Baseband::Reply P900Baseband::request(uint8_t value, uint64_t clocks, Protoc
             if (value != 3)
                 return {{guest, 3, 0, service, done[0], done[1], 0, 0, 0x82, 2, 0, 0x3a, indication, 0x50, 0}, 15};
         }
+        // The radio is gone before it can answer Power off, and a reply panics the P800's shutdown.
+        if (powerOff) return {};
         return {{guest, 3, 0, service, done[0], done[1], 0, 0}, 8};
     }
     // The phone's answer to the Bluetooth power signal needs no reply.

@@ -30,6 +30,11 @@ class P900Baseband {
     void keepPhone(const P900Baseband& old, bool master) { phone.keepFrom(old.phone, master); }
     void setTrace(bool on) { trace = on; }
     void setOfflineSim(bool present) { offlineSim = present; }
+    // The phone has halted for a restart. The owner resets the machine at once, so sessions don't keep this.
+    // The P800 ends Power off and a restart with the same messages, and only a PC asks it to restart.
+    bool restartAsked(bool pcCable) const {
+        return halted && (!powerOff || (pcCable && pcMayRestart));
+    }
     bool radioOn() const { return phoneOn; }
     unsigned signalStrength() const { return phone.signalStrength(); }
     void setSignal(unsigned value, uint64_t clocks);
@@ -134,6 +139,9 @@ class P900Baseband {
     bool linked = false;
     bool offlineSim = false;
     bool phoneOn = false;
+    bool halted = false;
+    bool powerOff = false;
+    bool pcMayRestart = false;
 };
 
 #endif
