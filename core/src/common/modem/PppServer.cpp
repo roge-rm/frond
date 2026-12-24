@@ -271,7 +271,7 @@ void PppServer::Packet(uint16_t protocol, const std::vector<uint8_t>& packet, ui
     } else if (protocol == protocolIp) {
         if (phase != Phase::Network || !IpcpOpen()) return;
         if (options.legacyActiveSyncUsb && !ipcp.peerTraffic && packet.size() >= 20 &&
-            packet[0] >> 4 == 4 && Get32(packet.data() + 12) == frondNet::guestAddress) {
+            packet[0] >> 4 == 4 && Get32(packet.data() + 12) == network.Addresses().guest) {
             const size_t header = 4 * (packet[0] & 15);
             const size_t length = (size_t(packet[2]) << 8) | packet[3];
             ipcp.peerTraffic = header >= 20 && length >= header && length <= packet.size();
@@ -297,7 +297,7 @@ void PppServer::LcpRequest(uint64_t now) {
 
 void PppServer::IpcpRequest(uint64_t now) {
     std::vector<uint8_t> data;
-    if (askAddress) Option(data, 3, frondNet::hostAddress);
+    if (askAddress) Option(data, 3, network.Addresses().host);
     ipcp.id = ++nextId;
     ++ipcp.tries;
     ipcp.retryAt = now + restartTime;
@@ -465,7 +465,7 @@ void PppServer::Ipcp(const std::vector<uint8_t>& packet, uint64_t now) {
             const bool valid = EachOption(data, [&](uint8_t type, const uint8_t* option) {
                 const uint8_t size = option[1];
                 // The guest's address, then primary and secondary DNS (RFC 1877).
-                const uint32_t want = type == 3 ? frondNet::guestAddress : frondNet::dnsAddress;
+                const uint32_t want = type == 3 ? network.Addresses().guest : network.Addresses().dns;
                 if ((type == 3 || type == 129 || type == 131) && size == 6) {
                     if (Get32(option + 2) != want) Option(nak, type, want);
                 } else {

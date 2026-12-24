@@ -72,7 +72,7 @@ class MRouterStream {
         if (size < 20 || (ip[0] >> 4) != 4) return false;
         const size_t ipHeader = (ip[0] & 15) * 4;
         if (ip[9] != 6 || ipHeader < 20 || size < ipHeader + 20 ||
-            Get32(ip + 12) != guestAddress || Get32(ip + 16) != hostAddress) return false;
+            Get32(ip + 12) != mRouterAddresses.guest || Get32(ip + 16) != mRouterAddresses.host) return false;
         const auto* tcp = ip + ipHeader;
         const auto source = Get16(tcp), destination = Get16(tcp + 2);
         if (listener ? destination != sourcePort : source != guestPort || destination < 49152 || !sourcePort)
@@ -167,8 +167,8 @@ class MRouterStream {
 
    private:
     static constexpr size_t receiveLimit = 16384;
-    static constexpr uint32_t addressSum = (guestAddress >> 16) + (guestAddress & 65535) +
-                                           (hostAddress >> 16) + (hostAddress & 65535) + 6;
+    static constexpr uint32_t addressSum = (mRouterAddresses.guest >> 16) + (mRouterAddresses.guest & 65535) +
+                                           (mRouterAddresses.host >> 16) + (mRouterAddresses.host & 65535) + 6;
 
     void ClearBuffers() {
         received.clear();
@@ -268,8 +268,8 @@ class MRouterStream {
         Put16(out.data() + 2, uint16_t(out.size()));
         out[8] = 64;
         out[9] = 6;
-        Put32(out.data() + 12, hostAddress);
-        Put32(out.data() + 16, guestAddress);
+        Put32(out.data() + 12, mRouterAddresses.host);
+        Put32(out.data() + 16, mRouterAddresses.guest);
         Put16(out.data() + 10, Checksum(out.data(), 20));
         auto* tcp = out.data() + 20;
         Put16(tcp, destination);

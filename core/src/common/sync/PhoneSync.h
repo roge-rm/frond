@@ -147,7 +147,7 @@ class PhoneSync {
                 // After a link that dropped, the phone waits for its old connection to time out.
                 throw std::runtime_error("The phone's sync service isn't answering. Try again in five minutes or restart the phone.");
             }
-            if (i == 30) throw std::runtime_error("The phone is still busy with another sync.");
+            if (i == 30) throw std::runtime_error("The phone is busy with another sync, or its Control panel is open.");
             service.reset();
             link.reset();
             for (int j = 0; j < stepsPerSecond; ++j) pump();
@@ -155,7 +155,7 @@ class PhoneSync {
         auto& phone = *service;
         listener.Get()->Listen(port);
         const std::string name = "Frond";
-        const auto id = phone.Prepare(name, "http://10.0.2.2:" + std::to_string(port) + "/sync", tasks);
+        const auto id = phone.Prepare(name, std::string("http://") + frondNet::mRouterHostText + ":" + std::to_string(port) + "/sync", tasks);
 
         SyncMlServer server(profile, key, key + "/" + assignment.generation, stores, [](const std::string& store, int done, int total) {
             SyncManager::Get().Update([&](SyncStatus& s) {
