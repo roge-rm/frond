@@ -1003,33 +1003,38 @@ struct Omap1510::Impl {
         return size + int16_t(ch.regs[mode == 3 && lastInFrame ? 10 : 11]) - 1;
     }
 
+    // The most elements a copy moves at once. The ROMs' copies are all far shorter.
+    static constexpr unsigned copySlice = 1u << 20;
+
     // A channel with no request source copies between memories, which the DAL uses to fill and move
     // screen rectangles and the Treo 600's USB driver uses to fill the transmit FIFO. The data moves at once and
-    // the channel stays busy for the time it takes.
-    void copyMemory(DmaChannel& ch, uint64_t now) {
+    // the channel stays busy for the time it takes. A huge copy moves in slices, each when the last one's time is up.
+    void copyMemory(DmaChannel& ch, uint64_t now) { extras.copyDone = now + copyElements(ch); }
+
+    // Moves up to a slice and returns the cycles it takes. The channel has frames left if there is more to move.
+    uint64_t copyElements(DmaChannel& ch) {
         const unsigned size = 1u << (ch.regs[0] & 3);
         const unsigned from = (ch.regs[1] >> 12) & 3, to = (ch.regs[1] >> 14) & 3;
         uint64_t bytes = 0;
-        for (; ch.frames; --ch.frames) {
-            for (ch.elements = ch.regs[8]; ch.elements; --ch.elements) {
-                uint32_t data = 0;
-                const bool toUsb = board.treo600 && ch.destination == usbBase + 8;
-                if (size > 4 || !inMemory(ch.source, size) || !(toUsb || inMemory(ch.destination, size)) ||
-                    !memAccess(mem, ch.source, size, false, &data) ||
-                    !(toUsb ? usb.access(8, size, true, data)
-                            : memAccess(mem, ch.destination, size, true, &data))) {
-                    ch.regs[3] |= 1;
-                    extras.copyDone = now + 1;
-                    return;
-                }
-                ch.source += dmaStride(ch, from, ch.elements == 1);
-                ch.destination += dmaStride(ch, to, ch.elements == 1);
-                bytes += from ? 2 * size : size;
+        for (unsigned left = copySlice; ch.frames && left; --left) {
+            uint32_t data = 0;
+            const bool toUsb = board.treo600 && ch.destination == usbBase + 8;
+            if (size > 4 || !inMemory(ch.source, size) || !(toUsb || inMemory(ch.destination, size)) ||
+                !memAccess(mem, ch.source, size, false, &data) ||
+                !(toUsb ? usb.access(8, size, true, data)
+                        : memAccess(mem, ch.destination, size, true, &data))) {
+                ch.regs[3] |= 1;
+                ch.frames = 0;
+                return 1;
             }
+            ch.source += dmaStride(ch, from, ch.elements == 1);
+            ch.destination += dmaStride(ch, to, ch.elements == 1);
+            bytes += from ? 2 * size : size;
+            if (!--ch.elements && --ch.frames) ch.elements = ch.regs[8];
         }
-        ch.regs[3] |= 0x28;
+        if (!ch.frames) ch.regs[3] |= 0x28;
         // The 16-bit SDRAM bus moves about a byte a CPU cycle.
-        extras.copyDone = now + std::max<uint64_t>(bytes, 1);
+        return std::max<uint64_t>(bytes, 1);
     }
 
     bool inMemory(uint32_t address, unsigned size) const {
@@ -1038,12 +1043,17 @@ struct Omap1510::Impl {
     }
 
     void finishCopies() {
-        extras.copyDone = UINT64_MAX;
+        uint64_t more = 0;
         for (unsigned n = 0; n < dma.size(); ++n) {
             if (!dma[n].enabled() || dma[n].request()) continue;
+            if (dma[n].frames) {
+                more += copyElements(dma[n]);
+                continue;
+            }
             dma[n].regs[1] &= ~0x80;
             updateDmaIrq(n);
         }
+        extras.copyDone = more ? std::max(extras.copyDone + more, cycle + 1) : UINT64_MAX;
     }
 
     void playSound(uint32_t address, unsigned bytes) {
