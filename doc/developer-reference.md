@@ -1107,6 +1107,7 @@ While it is on the machine runs one instruction at a time on the interpreter, Fa
 | `PKG_ROOT` | Where the arm64 and AppImage Docker builds work. Default `build`. |
 | `UARM_BIN`, `CLOUDPILOT_BIN` | Where the ARM and 68k runners are linked before they're copied to `out/`. Set by `make`, with a separate place for package builds. |
 | `PALM_SDK` | Palm OS SDK for `make frondbench`. |
+| `CEGCC` | The cegcc compiler for `make frondbench-ce`. Default `/opt/mingw32ce`. |
 | `SLIRP_RESOLV_CONF` | `resolv.conf` the Android build gives libslirp. |
 
 ## Tools
@@ -1128,6 +1129,8 @@ In `tools/` unless the name has a folder. Most take `--help`.
 | `packaging/library-sources.py PACKAGE...` | Makes `out/Frond-VERSION-library-sources.tar`, the source of the libraries in those packages whose licences ask for it. `packaging/library-sources.tsv` says which do. Needs python3-yaml, zstd, 7z, unsquashfs and dpkg-deb. |
 | `installer_shims.py` | Finds the installer helpers for the packages, and stops if any are missing. |
 | `frondbench/` | FrondBench, a Palm benchmark app (`make frondbench`). |
+| `frondbench-ce/` | FrondBench for Windows CE on ARM (`make frondbench-ce`). The results format is in `bench.h`. |
+| `frondbench-ce/compare.py FIRST SECOND` | Lists two FrondBench results files test by test, the biggest differences first. |
 | `prepare-e3-wifi.py INSTALLER OUTPUT` | Makes the numbered Tungsten E3 Wi-Fi driver PRCs from Palm's Wi-Fi Installer 1.2 (its SHA-256 is checked) into a new private folder, see `using-frond.md`. |
 | `build-wince-autorun.py OUTPUT` | Rebuilds the Windows CE ARMv4T autorun helper with LLVM 19 (`clang-19`): a `.exe` writes the image itself, any other name writes the C++ header `WinCeAutorunData.h`. |
 | `build-bluetooth-provider.py`, `build-bluetooth-opp-peer.py` | Build the BlueZ H4 provider (`btvirt`, also installed by `make deb` as `/usr/lib/frond/btvirt`) and the virtual peer (OPP and SPP test peer, and the Bluetooth phone, installed as `/usr/lib/frond/bluetooth-phone`). |
@@ -1250,6 +1253,7 @@ command. Reconnect after a failed sync to restore RAPI access.
 | `device-profiles` | Build the device profile dump. |
 | `generate-device-data`, `check-device-data` | Write, or check, the generated profile data. |
 | `frondbench` | Build FrondBench with m68k-palmos-gcc. |
+| `frondbench-ce` | Build FrondBench for Windows CE with arm-mingw32ce-gcc. |
 | `bluetooth-opp-peer` | Build the OPP test peer, Bluetooth phone and SPP HotSync peer. |
 
 ## Palm Portable Keyboard
