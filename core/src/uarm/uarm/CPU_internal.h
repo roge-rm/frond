@@ -1077,6 +1077,24 @@ static FORCE_INLINE uint32_t cpuPrvXscaleMva(const ArmCpu *cpu, uint32_t va) {
     return cpu->xscale ? cpuPrvMva(cpu, va) : va;
 }
 
+// The MVA and page info (cpuPrvCostInfo) of a peephole's access for cpuPrvCostAccess, or false where it faults.
+static FORCE_INLINE bool cpuPrvPeepholeCostInfo(struct ArmCpu *cpu, uint32_t va, bool store, uint32_t *mva,
+                                                uint8_t *info) {
+    *mva = cpuPrvXscaleMva(cpu, va);
+    const MMUTranslateResult r = store ? mmuTranslateCached<true, true>(cpu->memorySystem.mmu, *mva, cpu->privileged)
+                                       : mmuTranslateCached<false, true>(cpu->memorySystem.mmu, *mva, cpu->privileged);
+    if (!MMU_TRANSLATE_RESULT_OK(r)) return false;
+    *info = cpuPrvCostInfo(MMU_TRANSLATE_RESULT_CACHEABLE(r), MMU_TRANSLATE_RESULT_BUFFERABLE(r),
+                           MMU_TRANSLATE_RESULT_XSCALE_X(r), cpuPrvPxaRegion(cpu, MMU_TRANSLATE_RESULT_PA(r)));
+    return true;
+}
+
+// A memcpy peephole's block loop (peephole.h, words from PEEPHOLE_MEMCPY_LOOP): the same charges and cache state as
+// running it access by access, for every pass but the last. regs are the routine's r0-r15 at the loop's head, with
+// r2 the bytes left after the pass; they move on by the passes taken. False turns it off, for tests.
+CPU_HIDDEN void cpuPrvCostCopyLoop(struct ArmCpu *cpu, const uint32_t *words, uint32_t *regs);
+CPU_HIDDEN extern bool cpuPrvCopyLoopOn;
+
 static FORCE_INLINE bool cpuPrvHasFcse(const ArmCpu *cpu) {
     return cpu->xscale || cpuModelHasSplitCache(cpu->model) || cpu->model == ArmCpuModel::arm926ejs ||
            cpu->model == ArmCpuModel::arm1136jfs;

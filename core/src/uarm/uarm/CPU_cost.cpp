@@ -1283,6 +1283,60 @@ __attribute__((noinline)) void cpuPrvCostAccess(struct ArmCpu *cpu, uint32_t va,
     if (!cpu->modePace) cpu->jitHint.pending += charge;
 }
 
+bool cpuPrvCopyLoopOn = true;
+static uint64_t cpuPrvCopyLoopPasses = 0;
+void cpuSetCopyLoop(bool on) { cpuPrvCopyLoopOn = on; }
+uint64_t cpuCopyLoopPasses() { return cpuPrvCopyLoopPasses; }
+
+void cpuPrvCostCopyLoop(struct ArmCpu *cpu, const uint32_t *words, uint32_t *regs) {
+    const cost::Core core = cost::Core(cpu->costCore);
+    const uint32_t passes = regs[2] / 32;
+    const uint32_t load = cost::armCost(words[0], core), store = cost::armCost(words[1], core);
+    const uint32_t end = cost::armCost(words[4], core) + cost::armCost(words[5], core);
+    const struct ArmMmu *mmu = cpu->memorySystem.mmu;
+    const bool mmuOn = mmu->transTablPA != MMU_DISABLED_TTP;
+    struct Side {
+        uint32_t page = ~0u, base = 0;
+        uint8_t info = 0;
+        bool ok = false, once = false;
+    } sides[2];
+    // One LDM's or STM's four words. On a cached page, or for a store that goes to the write buffer, only the
+    // first word in each 16-byte block can change the model or be charged: the rest find its line, or join its
+    // write buffer entry, which can't have started draining, as the words share a clock.
+    const auto four = [&](uint32_t va, bool write) {
+        Side &s = sides[write];
+        uint32_t block = ~0u;
+        for (const uint32_t last = va + 12;; va += 4) {
+            if (va >> 10 != s.page) {
+                s.page = va >> 10;
+                uint32_t mva = va;
+                s.ok = cpuPrvPeepholeCostInfo(cpu, va, write, &mva, &s.info);
+                s.base = mva - va;
+                const cost::Policy p = cost::policyOf(core, mmuOn, mmu->dcOn, s.info & 1, s.info & 2, s.info & 4);
+                s.once = cost::regionCached(cost::Region(s.info >> 4)) &&
+                         (cost::policyCached(p) || (write && p == cost::Policy::buffered));
+            }
+            if (s.ok && !(s.once && va >> 4 == block)) cpuPrvCostAccess(cpu, va + s.base, s.info, write);
+            block = va >> 4;
+            if (va == last) break;
+        }
+    };
+    uint32_t from = regs[1], to = regs[0];
+    for (uint32_t i = 0; i < passes; i++) {
+        for (unsigned half = 0; half < 2; half++, from += 16, to += 16) {
+            cpu->jitHint.pending += load;
+            four(from, false);
+            cpu->jitHint.pending += store;
+            four(to, true);
+        }
+        cpu->jitHint.pending += end;
+    }
+    regs[0] = to;
+    regs[1] = from;
+    regs[2] -= 32 * passes;
+    cpuPrvCopyLoopPasses += passes;
+}
+
 static FORCE_INLINE bool cpuPrvPlainAccess(const struct ArmCpu *cpu) {
     return cpu->costJitHint && cpu->cyclesInProgress && !cpu->modePace && !cpu->lateOn && !cpu->nativeCallDepth;
 }

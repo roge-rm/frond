@@ -372,6 +372,9 @@ bool cpuJitCostLite(const struct ArmCpu *cpu);
 bool cpuCostLiteAllowed();
 // Loads the JIT's lite load thunk took (CostJitHint::loadThunkHits).
 uint64_t cpuJitLoadThunkHits(const struct ArmCpu *cpu);
+// The memcpy peephole charges its block loop at once in Fast (default on), and the 32-byte passes charged so. For tests.
+void cpuSetCopyLoop(bool on);
+uint64_t cpuCopyLoopPasses();
 // Takes the memory charges made since the batch's count was last brought up to date (a JIT callback
 // moves them into its run's cycles left).
 uint32_t cpuJitTakePendingCharge(struct ArmCpu *cpu);
