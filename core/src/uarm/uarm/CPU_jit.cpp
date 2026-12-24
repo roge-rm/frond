@@ -103,11 +103,9 @@ static FORCE_INLINE int cpuPrvJitIo(ArmCpu *cpu, uint32_t va, unsigned size, voi
     const uint32_t pa = va + e.delta;
     if (pa < e.pa || uint64_t(pa) + size > e.ub) return 0;
     if (cpu->costMemory) {
-        // Fast at Original: the region charge, before the access as in cpuPrvMemOpExModel. A cached
-        // region needs the page's C and B bits, which only the full path has.
-        const cost::Region region = cpuPrvPxaRegion(cpu, pa);
-        if (cost::regionCached(region)) return 0;
-        const uint8_t info = cpuPrvCostInfo(false, false, false, region);
+        // Fast at Original: the charge, before the access as in cpuPrvMemOpExModel. The entry has the page's C, B
+        // and X bits, which a device in a cached region needs (a flash chip's or DiskOnChip's registers).
+        const uint8_t info = cpuPrvCostInfo(e.info & 1, e.info & 2, e.info & 4, cpuPrvPxaRegion(cpu, pa));
         const uint32_t mva = cpuPrvXscaleMva(cpu, va);
         cpuPrvCostAccess(cpu, mva, info, write);
         if (size == 8) cpuPrvCostAccess(cpu, mva + 4, info, write);
@@ -509,6 +507,9 @@ static const uint8_t *cpuPrvTableWord(void *ctx, uint32_t pa) {
 
 uint32_t cpuJitTtb(ArmCpu *cpu) { return mmuGetTTP(cpu->memorySystem.mmu); }
 
+uint32_t cpuJitTlbOtherPages(ArmCpu *cpu, const MmuPageMapping *pages, uint32_t n, uint32_t *other) {
+    return mmuTlbOtherPages(cpu->memorySystem.mmu, pages, n, other);
+}
 bool cpuJitTlbLive(ArmCpu *cpu, uint32_t va) { return mmuTlbLive(cpu->memorySystem.mmu, va); }
 
 void cpuJitSetFillWatch(ArmCpu *cpu, const uint8_t *pages) { mmuSetFillWatch(cpu->memorySystem.mmu, pages); }
@@ -530,6 +531,12 @@ bool cpuJitCodePaMemo(ArmCpu *cpu, uint32_t va, uint32_t *pa, uint32_t *access, 
     if (!MMU_TRANSLATE_RESULT_OK(r)) return false;
     *pa = cpuPrvArm920FoldPa(cpu, MMU_TRANSLATE_RESULT_PA(r));
     return true;
+}
+
+void cpuJitWalkMemo(ArmCpu *cpu, uint32_t va, MmuCodeWalkMemo *memo) {
+    memo->result = mmuWalkPageMemo(cpu->memorySystem.mmu, va, &memo->access, memo, cpuPrvTableWord, cpu);
+    if (memo->n == 0xff) memo->n = 0;
+    for (uint8_t i = 0; i < memo->n; i++) memo->pa[i] = cpuPrvArm920FoldPa(cpu, memo->pa[i]);
 }
 
 uint32_t cpuJitMemoPage(ArmCpu *cpu, const MmuCodeWalkMemo *memo) {
@@ -1759,6 +1766,7 @@ void cpuSetJitHot(ArmCpu *cpu, uint32_t hot) {
 }
 
 void cpuSetJitTtbTags(ArmCpu *cpu, bool on) {
+    cpu->jitTtbTags = on;
     if (cpu->jit) jitSetTtbTags(cpu->jit, on);
 }
 
@@ -2183,9 +2191,10 @@ bool cpuJitPlain(ArmCpu *cpu, uint32_t pc, uint32_t word, bool thumb) {
         if (xscaleLdm) return true;
         if (pxa310 && (word & 0x0f000010) == 0x0e000000 && ((word >> 8) & 14) == 0)
             return pxa3xxWmmxJitValid(word);
-        // The ARM710T and the StrongARM Psions run EPOC, which has no Palm OS syscall dispatch: those loads are
-        // plain there.
-        if ((cpu->model == ArmCpuModel::arm710t || cpu->saLate) &&
+        // Without Palm OS syscall patches those loads are plain (patchDispatchAddPatch drops translated code). The
+        // ARM710T and the StrongARM Psions run EPOC and the Zaurus Linux, which have no such dispatch.
+        if ((cpu->model == ArmCpuModel::arm710t || cpu->saLate ||
+             (cpu->jitTtbTags && patchDispatchEmpty(cpu->patchDispatch))) &&
             (cpuPrvJitLdrWord(word, 9, 12) || cpuPrvJitLdrWord(word, 12, 15)))
             return cpuPrvJitPlainArm(word, false, false);
         const int syscall = cpuPrvJitSyscallPlain(cpu, pc, word);

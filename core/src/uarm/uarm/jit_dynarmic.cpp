@@ -831,6 +831,7 @@ struct Snapshot final : public A32::CodeSnapshot {
     bool thumb = false;
     uint32_t pid = 0;  // ARM920T: the FCSE PID the words were fetched under
     uint32_t codeKey = 0;  // Env::codeKey when fetched
+    uint64_t tagOwner = 0;  // the tag's TtbTagSlot::owner then
     // ARM920T, fetched under a PID below 32 MB: each VA page's physical page and access then, for a check
     // at install when another PID runs and the slot isn't mapped (Env::CodeUnchanged).
     struct PageMap {
@@ -1060,8 +1061,10 @@ struct Env final : public A32::UserCallbacks {
         bool used = false, checked = false;
         uint32_t checkedGen = 0;  // cpuJitMapGen at this tag's last mapping check
         uint64_t lastRun = 0;
+        uint64_t owner = 0;  // which assignment of the tag this is, for blocks that outlive it (OwnsTag)
     };
     std::array<TtbTagSlot, kPidTags> ttbSlots{};
+    uint64_t ttbOwners = 0;  // never goes back, so a reset's tags differ too
     uint64_t ttbRuns = 0;
     uint8_t lastTtbTag = 0;
     // Each tag's code page keys, kept with code while ttbTags is set, so a check or a tag's eviction walks
@@ -1284,6 +1287,18 @@ struct Env final : public A32::UserCallbacks {
     std::unordered_map<uint32_t, uint32_t> accessPages;  // code pages by access
     uint64_t permContext = ~0ull;
     std::unordered_map<uint32_t, CodePage> code;
+    // XScale without the FCSE or TTB tags: the table words the last full check of the mappings went by, once each.
+    // While they and the TTB are the same and mapVersion hasn't moved (a page came, went or was walked again), only
+    // pages with another mapping in a live TLB entry and loose ones can check differently. No page is suspended here.
+    struct MapSummary {
+        bool set = false;
+        uint32_t version = 0, ttb = 0;
+        std::vector<std::pair<const uint8_t *, uint32_t>> words;
+        std::vector<MmuPageMapping> pages;  // the pages the words vouch for
+        std::vector<uint32_t> loose;  // pages whose walk doesn't give their mapping, checked every time
+        std::vector<uint32_t> other;
+    } summary;
+    uint32_t mapVersion = 0;
     // A direct-mapped cache of code's lookups (FindCode), by key. code's nodes stay put until erased, so an entry
     // stays right until its key leaves code (Forget) or code is cleared. FROND_JIT_LOOKUP_CACHE=0 turns it off.
     struct CodeSlot {
@@ -1429,7 +1444,9 @@ struct Env final : public A32::UserCallbacks {
     // the next check goes to recheck.
     uint32_t CodePa(uint32_t page, CodePage &c, uint32_t &access) {
         uint32_t pa;
+        const uint32_t walks = c.walk.walks;
         const uint32_t r = cpuJitCodePaMemo(cpu, page << 12, &pa, &access, &c.walk) ? pa >> 12 : ~0u;
+        if (c.walk.walks != walks) mapVersion++;
         if (fcse && !arm920)
             c.trackable = r != ~0u && (access == MMU_ACCESS_ANY || c.walk.tlb || c.walk.n);
         if (watchTables) {
@@ -1560,6 +1577,7 @@ struct Env final : public A32::UserCallbacks {
         uint8_t *host = pa == ~0u ? nullptr : cpuJitWatchCode(cpu, pa << 12, &lines, rom);
         const auto it = code.emplace(page, CodePage{pa, host, lines, access, rom && arm7100}).first;
         if (ttbTags) tagPages[page >> 20].insert(page);
+        mapVersion++;
         if (fillWatch) fillWatch[PageOf(page)] |= watchBit;
         accessPages[access]++;
         stats.codePages++;
@@ -1624,6 +1642,7 @@ struct Env final : public A32::UserCallbacks {
         if (!--n->second) accessPages.erase(n);
         if (fillWatch) fillWatch[PageOf(page)] &= ~watchBit;
         if (ttbTags) tagPages[page >> 20].erase(page);
+        mapVersion++;
         // A page ever gated may still be listed (a resume elsewhere leaves its entry), so it leaves its gate here.
         if (it->second.gateGen)
             std::erase_if(gates[page >> 10].pages, [&](const GatePage &g) { return g.c == &it->second; });
@@ -1901,15 +1920,17 @@ struct Env final : public A32::UserCallbacks {
             for (uint32_t page : recheck)
                 if (const auto c = code.find(page); c != code.end()) c->second.rechecking = false;
             recheck.clear();
+            const bool summed = !fcse && !ttbTags && !arm920 && cpuJitXscale(cpu);
             if (ttbTags) {
                 // Only this tag's pages: the other TTBs' pages wait for their tag's check.
                 for (uint32_t page : tagPages[codeKey >> 20])
                     if (const auto c = code.find(page); c != code.end()) check(page, c->second);
-            } else {
+            } else if (!summed || !CheckSummary(check)) {
                 for (auto &[page, c] : code) {
                     if (c.suspended && !c.noted) continue;
                     check(page, c);
                 }
+                if (summed && moved.empty()) SumMappings();
             }
         }
         if (stats.on) {
@@ -1920,6 +1941,52 @@ struct Env final : public A32::UserCallbacks {
             stats.mapChanged++;
             Drop(page);
         }
+    }
+
+    // Whether the page's last walk gives its mapping now, by the words it read.
+    bool WalkVouches(const CodePage &c, uint32_t ttb) const {
+        if (!c.walk.n || c.walk.n == 0xff || c.walk.ttb != ttb) return false;
+        for (uint8_t i = 0; i < c.walk.n; i++)
+            if (std::memcmp(c.walk.word[i], &c.walk.value[i], 4)) return false;
+        return cpuJitMemoPage(cpu, &c.walk) == c.pa && c.walk.access == c.access;
+    }
+    void SumMappings() {
+        MapSummary &m = summary;
+        m.ttb = cpuJitTtb(cpu);
+        m.set = m.ttb != MMU_DISABLED_TTP;
+        if (!m.set) return;
+        m.version = mapVersion;
+        m.words.clear();
+        m.pages.clear();
+        m.loose.clear();
+        for (auto &[page, c] : code) {
+            // The TLB answers for a page it holds, so its walk may be of an older table.
+            if (!WalkVouches(c, m.ttb)) cpuJitWalkMemo(cpu, page << 12, &c.walk);
+            if (!WalkVouches(c, m.ttb)) {
+                m.loose.push_back(page);
+                continue;
+            }
+            for (uint8_t i = 0; i < c.walk.n; i++) {
+                const std::pair<const uint8_t *, uint32_t> w{c.walk.word[i], c.walk.value[i]};
+                if (std::find(m.words.rbegin(), m.words.rend(), w) == m.words.rend()) m.words.push_back(w);
+            }
+            m.pages.push_back({page, c.pa, c.access});
+        }
+    }
+    // The full check by the summary: false when it doesn't stand any more and every page has to be checked.
+    template <typename F>
+    bool CheckSummary(F &check) {
+        MapSummary &m = summary;
+        if (!m.set || m.version != mapVersion || m.ttb != cpuJitTtb(cpu)) return false;
+        for (const auto &[word, value] : m.words)
+            if (std::memcmp(word, &value, 4)) return false;
+        m.other.resize(m.pages.size());
+        const uint32_t n = cpuJitTlbOtherPages(cpu, m.pages.data(), uint32_t(m.pages.size()), m.other.data());
+        for (uint32_t i = 0; i < n; i++)
+            if (const auto c = code.find(m.pages[m.other[i]].page); c != code.end()) check(c->first, c->second);
+        for (uint32_t page : m.loose)
+            if (const auto c = code.find(page); c != code.end()) check(page, c->second);
+        return true;
     }
 
     // ARM920T Fast blocks: whether a store hit a table word a code page's walk read since the last mapping
@@ -2543,6 +2610,7 @@ struct Env final : public A32::UserCallbacks {
             }
             stats.ttbAssigns++;
             ttbSlots[pick] = TtbTagSlot{ttb, cpar, true};
+            ttbSlots[pick].owner = ++ttbOwners;
         }
         ttbSlots[pick].lastRun = ttbRuns;
         lastTtbTag = uint8_t(pick);
@@ -2591,6 +2659,7 @@ struct Env final : public A32::UserCallbacks {
                 if (c.suspended) PageGuard(page) = 0;
         for (Gate &g : gates) g.pages.clear();
         code.clear();
+        summary.set = false;
         codeCache.fill({});
         // A clear or a session load starts the tags afresh, as a boot does.
         ResetTtbTags();
@@ -4098,9 +4167,10 @@ struct Env final : public A32::UserCallbacks {
                 const uint32_t at = Mva(va), page = at >> 12;
                 const uint8_t *entry = (*pages)[page];
                 if (!entry && !wordHides.empty() && ShowEntry(page)) entry = (*pages)[page];
-                if (entry && cpuJitPlainLoad(cpu, at)) {
-                    std::memcpy(&v, reinterpret_cast<const uint8_t *>(uintptr_t(entry) & ~uintptr_t(1)) + (va & 0xfffu),
-                                sizeof(T));
+                const uint8_t *const host =
+                    reinterpret_cast<const uint8_t *>(uintptr_t(entry) & ~uintptr_t(1)) + (va & 0xfffu);
+                if (entry && cpuJitPlainLoad(cpu, at, host)) {
+                    std::memcpy(&v, host, sizeof(T));
                     AfterIo();
                     return v;
                 }
@@ -4496,6 +4566,7 @@ struct Env final : public A32::UserCallbacks {
         s->startBlocks = arm920 && cpuJitAccessPcsStartBlocks(cpu);
         s->pid = fcse ? cpuGetPid(cpu) : 0;
         s->codeKey = codeKey;
+        s->tagOwner = ttbSlots[codeKey >> 20].owner;
         if (stats.on) s->ttb = cpuJitTtb(cpu);
         if (stats.on && stats.profileReuse) {
             s->firstPc = pc;
@@ -4600,8 +4671,8 @@ struct Env final : public A32::UserCallbacks {
         }
         auto &s = static_cast<Snapshot &>(snapshot);
         // Queued under another TTB tag: its pages would be noted under this one, so its tag's mapping
-        // checks wouldn't cover it. Dropped; the block is asked for again when that tag runs.
-        if (ttbTags && s.codeKey != codeKey) return false;
+        // checks wouldn't cover it (FrondInstallLater keeps it for that tag).
+        if (ttbTags && (s.codeKey != codeKey || !OwnsTag(s))) return false;
         // A queued block may be ready while another page is running. Keep blocks from
         // a new mapping out until the entry check has dropped the old page.
         if (arm7100 && Arm710RomChanged(s.base)) return false;
@@ -4654,6 +4725,15 @@ struct Env final : public A32::UserCallbacks {
             }
         }
         return true;
+    }
+
+    // Whether the block's tag still has the TTB and CPAR it was fetched under. iWMMXt code only runs with its CPAR.
+    bool OwnsTag(const Snapshot &s) const { return ttbSlots[s.codeKey >> 20].owner == s.tagOwner; }
+
+    bool FrondInstallLater(const A32::CodeSnapshot &snapshot) override {
+        if (!ttbTags) return false;
+        const auto &s = static_cast<const Snapshot &>(snapshot);
+        return s.codeKey != codeKey && OwnsTag(s);
     }
 
     bool queuedExit = false;
@@ -6556,8 +6636,8 @@ static uint32_t jitPrvMaxUnchecked(const ArmCpu* cpu) {
     return cap ? cap : kMaxUnchecked;
 }
 
-// Code cache per JIT, address space reserved up front and used as code is written. The user
-// level's is smaller on Android.
+// Code cache per JIT, address space reserved up front and used as code is written. The user level's is smaller on
+// Android, except with TTB tags: there it holds every process's blocks and would keep filling up.
 static constexpr size_t kCodeCache = 64 << 20;
 #ifdef __ANDROID__
 static constexpr size_t kUserCodeCache = 16 << 20;
@@ -6802,7 +6882,7 @@ static Level *jitPrvMakeLevel(FrondJit *j, bool privileged) {
     conf.detect_misaligned_access_via_page_table = 16 | 32 | 64;
     conf.only_detect_misalignment_via_page_table_on_page_boundary = false;
     conf.always_little_endian = true;
-    conf.code_cache_size = jitPrvCodeCache ? jitPrvCodeCache : privileged ? kCodeCache : kUserCodeCache;
+    conf.code_cache_size = jitPrvCodeCache ? jitPrvCodeCache : privileged || e.ttbTags ? kCodeCache : kUserCodeCache;
     conf.coprocessors[kPsrCoprocessor] = std::make_shared<PsrCoprocessor>(&e);
     conf.psr_coprocessor = kPsrCoprocessor;
     // An MSR CPSR that only masks or unmasks interrupts, with none waiting, runs in place.

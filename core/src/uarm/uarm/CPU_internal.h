@@ -531,6 +531,7 @@ struct ArmCpu {
     // charge log, the SA-1100 cache and write buffer model runs on the model thread. saLateLine is the MVA line the
     // last logged lean or interpreted fetch was in (~0 after a JIT run, an I-cache flush or an uncached fetch).
     bool saLate;
+    bool jitTtbTags;  // a Linux Zaurus (cpuSetJitTtbTags), set before anything runs
     uint32_t saLateLine;
     // Issue clocks per tick of the running JIT run (cpuSa1100JitIssueScale): its code counts full rate clocks.
     uint32_t saLateScale;
@@ -1503,6 +1504,7 @@ static __attribute__((noinline)) void cpuPrvJitFill(struct ArmCpu *cpu, uint32_t
         e.delta = pa - va;
         e.pa = r.pa;
         e.ub = r.ub;
+        e.info = info;
         e.aF = r.aF;
         e.uD = r.uD;
         return;
