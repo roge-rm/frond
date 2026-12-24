@@ -173,7 +173,7 @@ bool UsbHostBridge::Start(SoC* soc, const Config& config, std::string& error) {
             [ipaq](const uint8_t* frame, size_t size, uint64_t now) { ipaq->UsbEthernetOut(frame, size, now); },
             [ipaq](uint64_t now, const uint8_t* mac, uint32_t link) { ipaq->UsbEthernetPoll(now, mac, link); },
             [ipaq](std::vector<uint8_t>& frame) { return ipaq->UsbEthernetIn(frame); },
-            {}
+            [ipaq] { return ipaq->UsbPlugReadyAt(); }
         };
         backend.sync = ActiveSyncWait(ipaq);
         return Start(std::move(backend), config, error);

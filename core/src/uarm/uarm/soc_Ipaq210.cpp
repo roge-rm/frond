@@ -45,6 +45,9 @@ constexpr unsigned wifiEnable = 4, wifiPower = 99, wifiResetN = 103;
 constexpr unsigned bluetoothEnable[] = {53, 71, 124}, bluetoothResetN = 114;
 // ohci2.dll selects port 2 when the dock detects a host cable.
 constexpr unsigned usbDockDetect = 9, usbDockEnable = 8, usbDockPower = 10, usbDockClock = 2;
+// Windows Mobile takes up to 2.1 s to shut its USB driver down after the cable comes out. A cable that goes
+// back in before that is missed until the next plug-in.
+constexpr uint64_t usbDisconnectNs = 3000000000;
 constexpr uint32_t rtcRegister = 0x40900000;
 constexpr uint32_t initialRtc = 1201219200; // eboot build date, UTC
 // Stock PXA keypad wiring, in row order. Power is wired to the PMIC.
@@ -475,6 +478,8 @@ void SocIpaq210::ServiceUsbDock(bool asleep) {
 
 void SocIpaq210::ReplaceUsbHost() {
     if (!networkSimulation.Frozen()) StopActiveSync();
+    // A state can be from just after the cable came out.
+    usbPlugReadyAt = GetTime() + usbDisconnectNs;
     if (usbHostHooks.replaced) usbHostHooks.replaced(usbHostHooks.context);
     usbHostAt = usbHostHooks.tick ? 0 : UINT64_MAX;
 }
@@ -519,6 +524,7 @@ void SocIpaq210::SetUsbCable(bool attached) {
 void SocIpaq210::ReplugUsbCable(bool attached) {
     if (usb == attached) return;
     usb = attached;
+    if (!attached) usbPlugReadyAt = GetTime() + usbDisconnectNs;
     ApplyInputs(true);
     if (attached) {
         board->Registers().SetSystemWake(1u);
