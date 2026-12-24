@@ -11,6 +11,13 @@ STD_C ?= -std=gnu11
 
 VOAAC_C := $(wildcard vo-aacenc/aacenc/basic_op/*.c vo-aacenc/aacenc/src/*.c vo-aacenc/common/*.c)
 
+# The AMR encoder, vendor/opencore-amr. vo-aacenc has a norm_l too.
+OPENCORE_AMR = ../../../vendor/opencore-amr
+OPENCORE_AMR_NB = $(OPENCORE_AMR)/opencore/codecs_v2/audio/gsm_amr/amr_nb
+OPENCORE_AMR_CXX := $(wildcard $(OPENCORE_AMR_NB)/common/src/*.cpp $(OPENCORE_AMR_NB)/enc/src/*.cpp)
+OPENCORE_AMR_INCLUDE = -I$(OPENCORE_AMR)/oscl -I$(OPENCORE_AMR_NB)/common/include -I$(OPENCORE_AMR_NB)/enc/src
+OPENCORE_AMR_FLAGS = -std=gnu++14 -w -fwrapv -fvisibility=hidden -Dnorm_l=opencore_norm_l
+
 SOURCE_C = 								\
 	$(VOAAC_C) \
 	cputil.c							\
@@ -46,6 +53,7 @@ SOURCE_CXX =		 					\
 	uarm/spitz_cf_ethernet.cpp \
 	uarm/Dcf660w.cpp \
 	uarm/soc_OMAP1510.cpp                \
+	uarm/amr_encoder.cpp \
 	uarm/soc_PXA.cpp					\
 	uarm/soc_pv.cpp						\
 	uarm/soc_TungstenT.cpp				\
@@ -292,7 +300,8 @@ SOURCE_CXX_V30 = ../v30/v30_blocks.cpp ../v30/v30_cpu.cpp ../v30/v30_execute.cpp
 V30_OBJECTS = $(SOURCE_CXX_V30:../v30/%.cpp=$(BUILDDIR_NATIVE)/v30/%.o)
 M68K32_SOURCES = $(wildcard ../m68k32/mc68349_*.cpp ../m68k32/magiccap_*.cpp) ../m68k32/m68k32_cpu.cpp
 M68K32_OBJECTS = $(M68K32_SOURCES:../m68k32/%.cpp=$(BUILDDIR_NATIVE)/m68k32/%.o)
-OBJECTS_EXTRA_NATIVE = $(M68K32_OBJECTS) $(BUILDDIR_NATIVE)/native/soc_OMAP1710.o $(BUILDDIR_NATIVE)/native/soc_OMAP2420.o $(BUILDDIR_NATIVE)/native/omap2420_display.o $(SH3_OBJECTS) $(V30_OBJECTS) $(COMMON_LIB_DIR)libcommon-net.a $(COMMON_LIB_DIR)libcommon.a
+OPENCORE_AMR_OBJECTS = $(OPENCORE_AMR_CXX:$(OPENCORE_AMR_NB)/%.cpp=$(BUILDDIR_NATIVE)/opencore-amr/%.o)
+OBJECTS_EXTRA_NATIVE = $(M68K32_OBJECTS) $(BUILDDIR_NATIVE)/native/soc_OMAP1710.o $(BUILDDIR_NATIVE)/native/soc_OMAP2420.o $(BUILDDIR_NATIVE)/native/omap2420_display.o $(SH3_OBJECTS) $(V30_OBJECTS) $(OPENCORE_AMR_OBJECTS) $(COMMON_LIB_DIR)libcommon-net.a $(COMMON_LIB_DIR)libcommon.a
 
 # Fast engine: FROND_DYNARMIC_SRC is a patched Dynarmic source tree and FROND_DYNARMIC_LIBS its
 # built static libraries, in link order. Without them the core builds with the interpreter only.
@@ -316,6 +325,12 @@ include ../Makefile.common
 
 $(VOAAC_C:%.c=$(BUILDDIR_NATIVE)/%.o): CFLAGS_NATIVE_EXTRA += -fwrapv -fvisibility=hidden \
 	-Ivo-aacenc/aacenc/basic_op -Ivo-aacenc/aacenc/inc -Ivo-aacenc/common/include
+
+$(BUILDDIR_NATIVE)/uarm/amr_encoder.o: INCLUDE += $(OPENCORE_AMR_INCLUDE)
+$(BUILDDIR_NATIVE)/opencore-amr/%.o: $(OPENCORE_AMR_NB)/%.cpp
+	mkdir -p $(dir $@) $(dir $(DEPDIR_NATIVE)/opencore-amr/$*.d)
+	$(CXX_NATIVE) -MT '$$(BUILDDIR_NATIVE)/opencore-amr/$*.o' -MMD -MP -MF $(DEPDIR_NATIVE)/opencore-amr/$*.d \
+		$(CXXFLAGS_COMMON) $(CXXFLAGS_NATIVE) $(CXXFLAGS_NATIVE_EXTRA) $(OPENCORE_AMR_FLAGS) $(OPENCORE_AMR_INCLUDE) -c -o $@ $<
 
 $(BUILDDIR_NATIVE)/sh3/%.o: ../sh3/%.cpp
 	mkdir -p $(dir $@) $(DEPDIR_NATIVE)/sh3

@@ -20,7 +20,7 @@ DYNARMIC_LICENCES = {
 # BlueZ's notices go with btvirt, This Frond's Bluetooth radio, and the Bluetooth phone built on its bthost.
 BLUEZ_LICENCES = ('bluez-COPYING', 'bluez-COPYING.LIB', 'bluez-ecc-BSD-2-Clause')
 LICENCE_FILES = ('argparse-LICENSE', 'zip-UNLICENSE', 'monocypher-LICENCE', 'nanopb-LICENSE', 'ymfm-LICENSE', 'rtmidi-LICENSE', 'tinysoundfont-LICENSE', 'noto-sans-cjk-OFL', 'mplus-bitmap-fonts-LICENSE', 'shinonome-PUBLIC-DOMAIN', 'sqlite-PUBLIC-DOMAIN', 'stb-LICENSE', 'synce-LICENSE', *DYNARMIC_LICENCES,
-                 *BLUEZ_LICENCES, 'minimp3-LICENSE', 'vo-aacenc-COPYING',
+                 *BLUEZ_LICENCES, 'minimp3-LICENSE', 'opencore-amr-LICENSE', 'opencore-amr-NOTICE', 'vo-aacenc-COPYING',
                  'vo-aacenc-NOTICE', 'vo-aacenc-NOTICE-Android', 'faad2-COPYING',
                  'ffmpeg-COPYING.LGPLv3', 'libilbc-COPYING', 'libilbc-PATENTS', 'Apache-2.0')
 # Docs installed under usr/share/doc/frond/ (using-frond.md is installed as README).

@@ -1,0 +1,5 @@
+opencore-amr 0.1.6, the AMR narrowband encoder (Apache 2.0, see LICENSE and NOTICE).
+https://sourceforge.net/projects/opencore-amr/, opencore-amr-0.1.6.tar.gz
+SHA-256 483eb4061088e2b34b358e47540b5d495a96cd468e361050fae615b1809dc4a1, the same as Debian's source package.
+Only the files the encoder needs are here, unchanged and in their original folders. NOTICE is opencore/NOTICE.
+core/src/uarm/uarm/amr_encoder.cpp calls it.
