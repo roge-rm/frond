@@ -12,13 +12,11 @@
 
 namespace frondSync {
 namespace {
-using Clock = std::chrono::steady_clock;
-
 bool Read(SyncStream& stream, void* data, size_t size, int timeoutMs) {
-    const auto end = Clock::now() + std::chrono::milliseconds(timeoutMs);
+    const auto end = stream.Now() + std::chrono::milliseconds(timeoutMs);
     auto* out = static_cast<uint8_t*>(data);
     while (size) {
-        const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(end - Clock::now()).count();
+        const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(end - stream.Now()).count();
         if (remaining <= 0) return false;
         const auto count = stream.Read(out, size, int(remaining));
         if (count <= 0) return false;
@@ -198,8 +196,8 @@ std::shared_ptr<SyncPipe> ActiveSyncSession::AcceptAirSync() {
     auto pipe = std::make_shared<SyncPipe>();
     airPipes.push_back(pipe);
     AirSyncServer* server = air;
-    airThreads.emplace_back([server, pipe] {
-        SyncPipe::End end(pipe);
+    airThreads.emplace_back([this, server, pipe] {
+        SyncPipe::End end(pipe, &clock);
         server->Serve(end);
         pipe->Close();
     });
@@ -208,7 +206,7 @@ std::shared_ptr<SyncPipe> ActiveSyncSession::AcceptAirSync() {
 
 std::string ActiveSyncSession::SyncPocketOutlook(FrondRapi* client, SyncProfile& profile, const std::string& key,
                                                  const std::string& guid, const std::vector<PimKind>& kinds) {
-    AirSyncServer server(profile, key, kinds);
+    AirSyncServer server(profile, key, kinds, &clock);
     struct Close {
         void operator()(FILE* file) const { std::fclose(file); }
     };
@@ -230,25 +228,25 @@ std::string ActiveSyncSession::SyncPocketOutlook(FrondRapi* client, SyncProfile&
         // WM5 sends nothing at the end of a sync, but it can be asked whether one is running.
         const auto running = [&] { return ActiveSyncDesktopSyncRunning(client, profile.PcId(), guid, kinds); };
         const auto step = std::min(waits.ask / 8, Waits::Time(250));
-        for (const auto end = Clock::now() + waits.begin; running().value_or(false) && Clock::now() < end;)
-            for (const auto next = Clock::now() + waits.ask; !pipes[1]->Closed() && Clock::now() < next;)
+        for (const auto end = clock.Now() + waits.begin; running().value_or(false) && clock.Now() < end;)
+            for (const auto next = clock.Now() + waits.ask; !pipes[1]->Closed() && clock.Now() < next;)
                 std::this_thread::sleep_for(step);
         if (pipes[1]->Closed()) throw std::runtime_error("Windows Mobile disconnected during Pocket Outlook sync.");
         StartActiveSyncDesktopSync(client, profile.PcId(), guid, kinds);
         // The guest connects about a second after the start and syncs each folder in turn.
-        const auto start = Clock::now();
-        Clock::time_point asked{}, told{}, fresh = start;
+        const auto start = clock.Now();
+        std::chrono::steady_clock::time_point asked{}, told{}, fresh = start;
         bool syncing = false, tells = false, heard = false;
         server.SetEmptyEstimateQuiet(waits.silent);
         bool again = false;
         int tries = 0;
         for (;;) {
             std::this_thread::sleep_for(step);
-            if (!heard && server.Requests()) heard = true, fresh = Clock::now();
+            if (!heard && server.Requests()) heard = true, fresh = clock.Now();
             // Often around the start and the first request until it says so once, as a sync with
             // nothing to do is over in a moment. Then less, as this takes much of a serial link.
-            if (Clock::now() - asked > (tells || Clock::now() - fresh > waits.often ? waits.ask : waits.ask / 8)) {
-                const auto now = Clock::now();
+            if (clock.Now() - asked > (tells || clock.Now() - fresh > waits.often ? waits.ask : waits.ask / 8)) {
+                const auto now = clock.Now();
                 asked = now;
                 if (const auto state = running()) syncing = *state, told = now;
                 // Its word is enough, so an empty estimate doesn't need the long wait.
@@ -256,7 +254,7 @@ std::string ActiveSyncSession::SyncPocketOutlook(FrondRapi* client, SyncProfile&
             }
             const auto idle = server.Idle();
             // Asked since the last request, and the device said nothing is running.
-            const bool ended = !syncing && Clock::now() - told < idle;
+            const bool ended = !syncing && clock.Now() - told < idle;
             if (pipes[1]->Closed()) {
                 failure = "Windows Mobile disconnected during Pocket Outlook sync.";
                 break;
@@ -268,7 +266,7 @@ std::string ActiveSyncSession::SyncPocketOutlook(FrondRapi* client, SyncProfile&
                 again = !RepeatActiveSyncDesktopSync(client, profile.PcId(), guid);
                 tries = again ? tries + 1 : 0;
             }
-            if (!server.Requests() && Clock::now() - start > waits.begin) {
+            if (!server.Requests() && clock.Now() - start > waits.begin) {
                 failure = "Pocket Outlook didn't start syncing.";
                 break;
             }
@@ -279,7 +277,7 @@ std::string ActiveSyncSession::SyncPocketOutlook(FrondRapi* client, SyncProfile&
                 failure = "Pocket Outlook stopped before every folder synced.";
                 break;
             }
-            if (Clock::now() - start > std::chrono::hours(2)) {
+            if (clock.Now() - start > std::chrono::hours(2)) {
                 failure = "Pocket Outlook sync took too long.";
                 break;
             }
@@ -369,7 +367,7 @@ void ActiveSyncSession::ReadApplications(SyncStream& control, SyncStream& rapi) 
 
 void ActiveSyncSession::Run() {
     auto& manager = SyncManager::Get();
-    SyncPipe::End control(pipes[0]), rapi(pipes[1]);
+    SyncPipe::End control(pipes[0], &clock), rapi(pipes[1], &clock);
     if (listApplications) {
         ReadApplications(control, rapi);
         return;
@@ -550,6 +548,7 @@ void ActiveSyncSession::Run() {
         ++status.syncs;
     });
     if (keepRapi) {
+        kept = true;
         rapiAccess->Set(RapiAccess::State::ready, client.get(), pipes[0].get(), pipes[1].get());
         while (!pipes[0]->Ended() && !pipes[1]->Ended())
             std::this_thread::sleep_for(std::chrono::milliseconds(50));

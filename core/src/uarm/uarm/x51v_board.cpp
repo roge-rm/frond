@@ -196,6 +196,10 @@ std::shared_ptr<frondSync::ActiveSyncSession> X51vBoard::StartActiveSync(bool li
     return activeSync;
 }
 
+bool X51vBoard::NeedsFullRate() const {
+    return (activeSync && activeSync->Busy()) || clock.getTimeF(clock.userdata) < usbPlugReadyAt;
+}
+
 bool X51vBoard::ActiveSyncRunning() const {
     return (activeSync && activeSync->Running()) ||
            (serialSync && serialSync->session->Running());

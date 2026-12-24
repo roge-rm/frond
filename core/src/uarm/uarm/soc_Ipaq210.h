@@ -36,6 +36,7 @@ public:
     bool UsbCableAttached() const { return usb; }
     // The earliest time the cable can go back in after coming out.
     uint64_t UsbPlugReadyAt() const { return usbPlugReadyAt; }
+    uint64_t MinimumHz() override;
     bool SetUsbDock(const std::string& device);
     Pxa270Ohci& UsbDock() const { return *board->UsbHost(); }
     std::string UsbDockState() const;

@@ -17,7 +17,8 @@
 template <typename Device> static UsbHostBridge::Backend::WaitingSync ActiveSyncWait(Device* device) {
     return {[device] { return device->ActiveSync() && device->ActiveSync()->Waiting(); },
             [device](bool attached) { device->ReplugUsbCable(attached); },
-            [device](const std::string& why) { if (device->ActiveSync()) device->ActiveSync()->GiveUp(why); }};
+            [device](const std::string& why) { if (device->ActiveSync()) device->ActiveSync()->GiveUp(why); },
+            [device](uint64_t ns) { if (device->ActiveSync()) device->ActiveSync()->SetGuestTime(ns); }};
 }
 
 static UsbHostBridge::Backend PxaBackend(SocPXA* soc, UsbBusHost::Mode mode) {

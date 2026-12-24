@@ -52,6 +52,7 @@ class UsbHostBridge {
             std::function<bool()> waiting;
             std::function<void(bool)> cable;  // like Backend::cable, but the sync goes on
             std::function<void(const std::string&)> giveUp;
+            std::function<void(uint64_t)> time{};  // the guest's time, each Service
         } sync{};
     };
     static constexpr unsigned maxReplugs = 2;

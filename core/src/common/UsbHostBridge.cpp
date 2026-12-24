@@ -230,6 +230,7 @@ void UsbHostBridge::Impl::StopBridge(bool keepLink) {
 void UsbHostBridge::Service() {
     auto& soc = impl->soc;
     if (!soc.port) return;
+    if (soc.sync.time) soc.sync.time(soc.time());
     if (soc.paused()) {
         // Asleep after it was on the bus: no more retries.
         if (impl->host && (impl->replugs || impl->host->GetPhase() > UsbBusHost::Phase::waitEnable))

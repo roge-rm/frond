@@ -13,6 +13,7 @@
 #include <string>
 #include <vector>
 
+#include "GuestClock.h"
 #include "SyncStore.h"
 #include "SyncStream.h"
 
@@ -39,7 +40,7 @@ struct AirSyncCounts {
 class AirSyncServer {
    public:
     // deviceKey scopes the links and sync keys; kinds are the folders offered.
-    AirSyncServer(SyncProfile& profile, std::string deviceKey, std::vector<PimKind> kinds);
+    AirSyncServer(SyncProfile& profile, std::string deviceKey, std::vector<PimKind> kinds, const GuestClock* clock = nullptr);
 
     AirSyncResponse Handle(const AirSyncRequest& request);
     // Answers requests on one keep-alive connection until it closes or Stop is called.
@@ -94,6 +95,8 @@ class AirSyncServer {
     const std::string deviceKey;
     std::vector<PimKind> kinds;
     mutable std::mutex mutex;
+    const GuestClock* clock;
+    std::chrono::steady_clock::time_point Now() const { return clock ? clock->Now() : std::chrono::steady_clock::now(); }
     std::chrono::steady_clock::time_point last;
     unsigned requests{0};
     unsigned receiving{0};  // requests partly here

@@ -20,8 +20,6 @@
 namespace frondSync {
 namespace {
 
-using Clock = std::chrono::steady_clock;
-
 // MS-ASWBXML code pages and the tokens used here.
 constexpr uint8_t pageAirSync = 0, pageContacts = 1, pageCalendar = 4, pageEstimate = 6, pageFolders = 7,
                   pageTasks = 9, pageContacts2 = 12;
@@ -2484,8 +2482,9 @@ bool AirSyncNewPartnership(SyncProfile& profile, const std::string& deviceKey, s
 
 std::string AirSyncBase64(const Bytes& data) { return Base64(data); }
 
-AirSyncServer::AirSyncServer(SyncProfile& profile, std::string deviceKey, std::vector<PimKind> kinds)
-    : profile(profile), deviceKey(std::move(deviceKey)), kinds(std::move(kinds)), last(Clock::now()) {
+AirSyncServer::AirSyncServer(SyncProfile& profile, std::string deviceKey, std::vector<PimKind> kinds,
+                             const GuestClock* clock)
+    : profile(profile), deviceKey(std::move(deviceKey)), kinds(std::move(kinds)), clock(clock), last(Now()) {
     timeZone = profile.DeviceValue("airsync:" + this->deviceKey, "airsync-timezone");
 }
 
@@ -2519,7 +2518,7 @@ void AirSyncServer::Trace(const std::string& text) {
 
 AirSyncResponse AirSyncServer::Handle(const AirSyncRequest& request) {
     std::lock_guard lock(mutex);
-    last = Clock::now();
+    last = Now();
     ++requests;
     Trace("> " + request.method + " " + request.target + " " + Hex(request.body));
     AirSyncResponse response;
@@ -2779,7 +2778,7 @@ Bytes AirSyncServer::Estimate(const Bytes& body, int& status) {
 
 void AirSyncServer::Active() {
     std::lock_guard lock(mutex);
-    last = Clock::now();
+    last = Now();
 }
 
 void AirSyncServer::Serve(SyncStream& stream) {
@@ -2883,7 +2882,7 @@ bool AirSyncServer::Finished() const {
     if (syncEnd) return true;
     // A folder whose estimate was empty is done once the guest has stayed quiet a while longer,
     // in case its own changes are still on the way.
-    const bool quiet = Clock::now() - last > emptyEstimateQuiet;
+    const bool quiet = Now() - last > emptyEstimateQuiet;
     for (const auto kind : kinds) {
         auto it = settled.find(kind);
         if ((it == settled.end() || !it->second) && !(quiet && estimatedEmpty.count(kind))) return false;
@@ -2893,7 +2892,7 @@ bool AirSyncServer::Finished() const {
 
 std::chrono::steady_clock::duration AirSyncServer::Idle() const {
     std::lock_guard lock(mutex);
-    return Clock::now() - last;
+    return Now() - last;
 }
 
 unsigned AirSyncServer::Requests() const {
@@ -2913,7 +2912,7 @@ bool AirSyncServer::StartAgain() {
     bool fresh = foldersStale && !foldersRestarted;
     foldersRestarted |= foldersStale;
     for (const auto kind : stale) fresh |= restarted.insert(kind).second;
-    if (fresh) syncEnd = false, last = Clock::now();
+    if (fresh) syncEnd = false, last = Now();
     return fresh;
 }
 
