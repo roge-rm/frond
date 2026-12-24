@@ -141,6 +141,7 @@ class RitaBoard : private HostInfraredPort {
     bool bluetoothClockPaused() const;
     void bluetoothModeChanged(bool powerSwitch = false);
     void bluetoothTransmit(uint8_t value);
+    void raiseBluetoothBuffers();
     void pollBluetooth();
     static void uartTransmit(void* context, unsigned channel, uint8_t value);
     void scheduleUarts();

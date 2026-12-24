@@ -401,6 +401,16 @@ bool RitaBoard::completeBluetoothCommand() {
     return true;
 }
 
+// The P800 and P900 stack sends (buffers - 1) / links data packets at a time and never sends any with one
+// buffer. The virtual radio reports one but takes packets at once, so report enough for seven links.
+void RitaBoard::raiseBluetoothBuffers() {
+    constexpr uint8_t buffers = 8;
+    const auto& frame = bluetoothHostFrame;
+    if (frame.size() == 14 && frame[0] == 4 && frame[1] == 0x0e && frame[4] == 0x05 && frame[5] == 0x10 &&
+        !frame[6] && !frame[11] && frame[10] < buffers)
+        bluetoothHostFrame[10] = buffers;
+}
+
 void RitaBoard::fillBluetoothInput(bool fromHost) {
     auto& port = uart[connectorUart];
     if (port.internalLoopback()) return;
@@ -423,6 +433,7 @@ void RitaBoard::fillBluetoothInput(bool fromHost) {
             do {
                 bluetoothHostFrame.push_back(uint8_t(bluetooth.Read()));
             } while (bluetooth.FrameInProgress());
+            if (!p910Model) raiseBluetoothBuffers();
         }
     }
 }
