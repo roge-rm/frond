@@ -139,6 +139,7 @@ class Omap1510 {
    private:
     template <typename State> void SaveTo(State& state);
     template <typename Helper> void DoSaveLoad(Helper& helper, uint32_t version);
+    void runExact(uint64_t end);
     struct Impl;
     std::unique_ptr<Impl> impl;
 };

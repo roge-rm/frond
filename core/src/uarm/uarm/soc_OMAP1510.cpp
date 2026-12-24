@@ -450,6 +450,8 @@ struct Omap1510::Impl {
     ArmCpu* core;
     uint64_t cycle = 0, osExpirations = 0;
     bool fast = false, inputChanged = false;
+    // Exact runs up to the next deadline or register access, where the board is brought up to date.
+    bool batching = false;
     struct IdleState {
         uint64_t cycle = 0;
         std::array<uint32_t, 16> regs{};
@@ -1502,6 +1504,12 @@ struct Omap1510::Impl {
         }
     }
 
+    // Reads on the Helen board that change no interrupt and no deadline.
+    static bool quietRead(uint32_t address) {
+        return address < helenDiskBytes || (address >= 0xfffec500 && address < 0xfffec800) ||
+               (address >= osTimerBase && address <= osTimerBase + 8);
+    }
+
     static bool accessIo(void* context, uint32_t address, uint_fast8_t size, bool write, void* data) {
         auto& self = *static_cast<Impl*>(context);
         uint32_t value = 0;
@@ -1519,7 +1527,8 @@ struct Omap1510::Impl {
             address == uart1Base || address == uart3Base ||
             (self.board.helen && (address == uart2Base || (address >= i2cBase && address < i2cBase + 0x40))) ||
             (address >= dmaBase && address < dmaBase + self.dma.size() * 0x40 && (address & 0x3f) == 6) ||
-            (address >= usbBase && address < usbBase + 0x100))
+            (address >= usbBase && address < usbBase + 0x100) ||
+            (self.batching && !quietRead(address)))
             cpuSetSlowPath(self.core, SLOW_PATH_REASON_RESCHEDULE);
         if (self.trace)
             self.trace(self.traceContext, {now, cpuGetCurInstrPC(self.core), address, value, size, write, mapped});
@@ -1722,7 +1731,30 @@ bool Omap1510::passWait(uint64_t end) {
     return true;
 }
 
+// Exact on the Helen board. The guest sees the time and its interrupt lines only at a deadline or a register
+// access, and each of those ends the CPU's run, so this gives what stepping gives.
+void Omap1510::runExact(uint64_t end) {
+    auto& board = *impl;
+    // Input from outside reaches the interrupt lines after one instruction.
+    board.inputChanged = true;
+    board.batching = true;
+    while (board.cycle < end && !stopped() && !board.restarting) {
+        if (passWait(end)) continue;
+        if (board.inputChanged) {
+            step();
+            continue;
+        }
+        const uint64_t until = std::min(end, board.nextDeadline());
+        const uint32_t budget = std::clamp<uint64_t>(until > board.cycle ? until - board.cycle : 0, 1, 65536);
+        const uint32_t clocks = cpuCycle<ARM_MEMORY_SYSTEM_ARM925T, false>(cpu(), budget);
+        board.cycle += clocks ? clocks : 1;
+        board.tick();
+    }
+    board.batching = false;
+}
+
 void Omap1510::runUntil(uint64_t end) {
+    if (impl->board.helen && !impl->fast) return runExact(end);
     while (impl->cycle < end && !stopped() && !impl->restarting) {
         if (impl->board.helen && passWait(end)) continue;
         if (!impl->fast || impl->bootWindow || impl->inputChanged) {

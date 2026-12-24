@@ -1472,6 +1472,57 @@ static bool cpuPrvArm1136Multiple(ArmCpu* cpu, unsigned list, unsigned count, ui
     return true;
 }
 
+// The number of registers in a list, without the library call __builtin_popcount makes here.
+static FORCE_INLINE unsigned cpuPrvCount16(unsigned list) {
+    list -= (list >> 1) & 0x5555;
+    list = (list & 0x3333) + ((list >> 2) & 0x3333);
+    list = (list + (list >> 4)) & 0x0f0f;
+    return (list + (list >> 8)) & 31;
+}
+
+// A block inside one page needs one host TLB lookup on the ARM925T, which has no data cache model or access cost.
+template <bool load, bool wasT>
+static FORCE_INLINE bool cpuPrvArm925Multiple(ArmCpu* cpu, unsigned list, unsigned count, uint32_t address) {
+    constexpr int kind = ARM_MEMORY_SYSTEM_ARM925T;
+    if (!list || (address & 3) || (address & 4095) > 4096 - count * 4 || cpu->nativeCallDepth || cpu->costMemory)
+        return false;
+    auto& hostTlb = cpu->mem->hostTlb;
+    const auto& entry = (load ? hostTlb.read : hostTlb.write)[(address >> 12) & (HOST_TLB_SIZE - 1)];
+    if (entry.key != hostTlbKey(hostTlb.gen, address, cpu->privileged)) return false;
+    const uintptr_t addend = entry.addend;
+    if constexpr (!load) {
+        // Plain RAM, with no decoded code and no screen, takes the block after one check.
+        ArmRam* ram = hostTlb.ram;
+        const uint32_t offset = address + uint32_t(addend) - ram->adr, bytes = count * 4;
+        if (!ram->codeLines && (offset >= ram->framebufferEnd || offset + bytes <= ram->framebufferStart)) {
+            MEMORY_BUFFER_MARK_DIRTY(ram->buf, offset);
+            MEMORY_BUFFER_MARK_DIRTY(ram->buf, offset + bytes - 4);
+            auto* words = reinterpret_cast<uint32_t*>((uint8_t*)ram->buf.buffer + offset);
+            do {
+                const unsigned r = unsigned(__builtin_ctz(list));
+                *words++ = htole32(r == REG_NO_PC && !wasT ? cpu->curInstrPC + 12 : cpuPrvGetReg<wasT>(cpu, r));
+                list &= list - 1;
+            } while (list);
+            return true;
+        }
+    }
+    do {
+        const unsigned r = unsigned(__builtin_ctz(list));
+        uint32_t value;
+        if constexpr (load) {
+            cpuPrvHostRead<4>((const uint8_t*)(addend + address), &value);
+            if (r == REG_NO_PC) cpuPrvSetRegK<kind>(cpu, r, cpuPrvLoadedPc<kind>(cpu, value));
+            else cpu->regs[r] = value;
+        } else {
+            value = r == REG_NO_PC && !wasT ? cpu->curInstrPC + 12 : cpuPrvGetReg<wasT>(cpu, r);
+            ramAccessInline<4, true>(hostTlb.ram, address + uint32_t(addend), &value);
+        }
+        address += 4;
+        list &= list - 1;
+    } while (list);
+    return true;
+}
+
 template <int memorySystemKind, bool wasT, int mode, bool isLoad, bool sBit>
 static void execFn_memop_load_store_multi(struct ArmCpu *cpu, uint32_t instr) {
     if (cpuPrvConditionFails(cpu, instr)) return;
@@ -1488,9 +1539,19 @@ static void execFn_memop_load_store_multi(struct ArmCpu *cpu, uint32_t instr) {
     // edge takes before the abort.
     constexpr bool up = mode & ARM_MODE_4_INC;
     constexpr bool before = ((mode & ARM_MODE_4_BFR) != 0) == up;
-    const unsigned transferCount = __builtin_popcount(regsList);
+    const unsigned transferCount = memorySystemKind == ARM_MEMORY_SYSTEM_ARM925T ? cpuPrvCount16(regsList)
+                                                                                 : __builtin_popcount(regsList);
     const uint32_t bottom = origBaseRegVal - 4 * transferCount;
     if (!up) ea = bottom;
+
+    if constexpr (memorySystemKind == ARM_MEMORY_SYSTEM_ARM925T && !sBit) {
+        if (reg != REG_NO_PC && (!(mode & ARM_MODE_4_WBK) || !(regsList & (1u << reg))) &&
+            cpuPrvArm925Multiple<isLoad, wasT>(cpu, regsList, transferCount, ea + (before ? 4 : 0))) {
+            if (mode & ARM_MODE_4_WBK)
+                cpuPrvSetRegNotPC(cpu, reg, up ? origBaseRegVal + 4 * transferCount : bottom);
+            return;
+        }
+    }
 
     if constexpr (armKindIsArm1136(memorySystemKind) && !wasT && !sBit) {
         if (cpu->arm1136ExactRam && reg != REG_NO_PC &&
@@ -3653,7 +3714,9 @@ static FORCE_INLINE bool cpuPrvArm610Bootstrap(const ArmCpu* cpu, uint32_t instr
 // ARMv4T uses its own fetch paths, including the ARM710A Fast ROM shortcut.
 template <int memorySystemKind, int size, bool fastRom = false, bool strongArm = false, bool follow = false, bool oneClock = false>
 ATTR_EMCC_NOINLINE static uint32_t cpuCycleLine(struct ArmCpu *cpu, uint32_t cycles) {
-    constexpr bool alwaysFetch = armKindIsV4T(memorySystemKind) || armKindIsArm926(memorySystemKind);
+    // The ARM925T keeps its code in ic->cache, as the MMU cores do.
+    constexpr bool alwaysFetch = (armKindIsV4T(memorySystemKind) && memorySystemKind != ARM_MEMORY_SYSTEM_ARM925T) ||
+                                 armKindIsArm926(memorySystemKind);
     uint32_t cycleAcc = 0;
     uint32_t acc = 0;
     CycleProgress progress(cpu, &cycleAcc);
@@ -3806,14 +3869,15 @@ ATTR_EMCC_NOINLINE static uint32_t cpuCycleLine(struct ArmCpu *cpu, uint32_t cyc
             cpu->regs[REG_NO_PC] = pc + size;
             if (armKindIsArm710(memorySystemKind) && size == 4 && !cpuPrvArm610Bootstrap(cpu, instr))
                 execFn_invalid<memorySystemKind, false>(cpu, instr);
-            else if (!glesHleInterpret(cpu, acc, cycleAcc))
+            else if (memorySystemKind == ARM_MEMORY_SYSTEM_ARM925T || !glesHleInterpret(cpu, acc, cycleAcc))
                 cpuPrvDecompressExecFn(int32_t(cached) >> DECODED_BITS_SHIFT)(cpu, instr);
             cpuPrvTakeCharge(cpu, acc, cycleAcc);
             if (cpu->slowPath) return acc;
 
             if constexpr (oneClock) {
                 const uint32_t nextPc = cpu->regs[REG_NO_PC];
-                if (((nextPc ^ pc) >= lineSize) || (nextPc & (size - 1)) ||
+                // pc is aligned, so this is a move out of the line or to an unaligned address.
+                if (((nextPc ^ pc) & ~(lineSize - size)) ||
                     ic->epoch != epoch || acc >= cycles)
                     break;
                 pc = nextPc;
@@ -4059,6 +4123,11 @@ static FORCE_INLINE uint32_t cpuPrvCycleBody(struct ArmCpu *cpu, uint32_t cycles
                 cpu->arm1136ExactRam = false;
                 return ran;
             }
+        }
+        if constexpr (memorySystemKind == ARM_MEMORY_SYSTEM_ARM925T) {
+            if (!cpu->ic->costOn && !cpu->costMemory && !cpu->jitHint.pending)
+                return cpu->T ? cpuCycleLine<memorySystemKind, 2, false, false, false, true>(cpu, cycles)
+                              : cpuCycleLine<memorySystemKind, 4, false, false, false, true>(cpu, cycles);
         }
         return cpu->T ? cpuCycleLine<memorySystemKind, 2>(cpu, cycles) : cpuCycleLine<memorySystemKind, 4>(cpu, cycles);
     }
