@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "AirSync.h"
+#include "GuestClock.h"
 #include "RapiAccess.h"
 #include "SynceRapi.h"
 #include "SyncManager.h"
@@ -30,7 +31,7 @@ class ActiveSyncSession {
     ActiveSyncSession(const ActiveSyncSession&) = delete;
     ActiveSyncSession& operator=(const ActiveSyncSession&) = delete;
 
-    // How long the Pocket Outlook sync waits. Shorter in tests.
+    // How long the Pocket Outlook sync waits, in the guest's time (GuestClock). Shorter in tests.
     struct Waits {
         using Time = std::chrono::milliseconds;
         Time ask{2000};           // between questions whether the device is still syncing
@@ -46,7 +47,11 @@ class ActiveSyncSession {
     void SetRapiAccess(std::shared_ptr<RapiAccess> access) { rapiAccess = std::move(access); }
     void Start();
     void Stop();
+    // The guest's time, often, from the emulation thread. Every wait for the guest then follows it.
+    void SetGuestTime(uint64_t ns) { clock.Update(ns); }
     bool Running() const { return running; }
+    // Running, and not only holding the connection open for the file list after the sync.
+    bool Busy() const { return running && !kept; }
     // Still waiting for the handheld's first connection.
     bool Waiting() const { return running && !connections; }
     // Ends the wait with this message, when the link is known to be dead. Doesn't join the worker.
@@ -80,8 +85,9 @@ class ActiveSyncSession {
     std::string gaveUp;
     std::shared_ptr<RapiAccess> rapiAccess;
     Waits waits;
+    GuestClock clock;
     std::thread worker;
-    std::atomic<bool> running{false};
+    std::atomic<bool> running{false}, kept{false};
 };
 
 }  // namespace frondSync

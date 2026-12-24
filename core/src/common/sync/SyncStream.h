@@ -13,6 +13,8 @@
 #include <memory>
 #include <mutex>
 
+#include "GuestClock.h"
+
 namespace frondSync {
 
 class SyncStream {
@@ -20,6 +22,8 @@ class SyncStream {
     virtual ~SyncStream() = default;
     // Waits up to timeoutMs for a byte. Returns the count read, 0 on timeout, -1 once closed.
     virtual long Read(uint8_t* out, size_t max, int timeoutMs) = 0;
+    // The time its timeouts count in.
+    virtual std::chrono::steady_clock::time_point Now() const { return std::chrono::steady_clock::now(); }
     // Queues all of data, waiting for room. False once closed.
     virtual bool Write(const uint8_t* data, size_t size) = 0;
     // USB transports can send the NetSync header in a separate bulk packet.
@@ -93,11 +97,18 @@ class SyncPipe {
     // Engine side.
     class End final : public SyncStream {
        public:
-        explicit End(std::shared_ptr<SyncPipe> pipe) : pipe(std::move(pipe)) {}
+        // With a clock, reads time out by it.
+        explicit End(std::shared_ptr<SyncPipe> pipe, const GuestClock* clock = nullptr) : pipe(std::move(pipe)), clock(clock) {}
+        std::chrono::steady_clock::time_point Now() const override { return clock ? clock->Now() : SyncStream::Now(); }
         long Read(uint8_t* out, size_t max, int timeoutMs) override {
             auto& p = *pipe;
             std::unique_lock lock(p.mutex);
-            p.changed.wait_for(lock, std::chrono::milliseconds(timeoutMs), [&] { return p.closed || p.inputFinished || !p.fromDevice.empty(); });
+            const auto ready = [&] { return p.closed || p.inputFinished || !p.fromDevice.empty(); };
+            for (const auto end = Now() + std::chrono::milliseconds(timeoutMs); !ready();) {
+                const auto left = end - Now();
+                if (left <= left.zero()) break;
+                p.changed.wait_for(lock, left, ready);
+            }
             if (p.fromDevice.empty()) return p.closed || p.inputFinished ? -1 : 0;
             size_t n = 0;
             while (n < max && !p.fromDevice.empty()) out[n++] = p.fromDevice.front(), p.fromDevice.pop_front();
@@ -130,6 +141,7 @@ class SyncPipe {
 
        private:
         std::shared_ptr<SyncPipe> pipe;
+        const GuestClock* clock;
     };
 
    private:

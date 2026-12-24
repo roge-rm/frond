@@ -14,6 +14,8 @@ namespace {
     constexpr uint32_t CYCLES_PER_SECOND_LIMIT_DEFAULT = 100000000;
     constexpr uint32_t MAX_LOAD_MAX = 97;
     constexpr uint32_t MAX_LOAD_CATCHUP_MARGIN = 10;
+    // With a minimum rate the guest makes up this much lag in its idle stretches.
+    constexpr uint64_t minimumRateCatchUpUsec = 1000000;
     constexpr int PRESERVE_TIMESLICES_FOR_CATCHUP = 3;
 }  // namespace
 
@@ -48,7 +50,8 @@ double MainLoop::Cycle(uint64_t now, bool paused) {
     }
 
     const uint64_t lagCatchup = 3 * timesliceUsec / 2;
-    const uint64_t lagSkip = std::max(catchUpUsec, 3 * timesliceUsec);
+    const uint64_t minimum = soc->MinimumHz();
+    const uint64_t lagSkip = std::max(minimum ? std::max(catchUpUsec, minimumRateCatchUpUsec) : catchUpUsec, 3 * timesliceUsec);
     // virtualTimeUsec += static_cast<double>(socGetInjectedTimeNsec(soc)) / 1000;
     soc->ResetInjectedTimeNsec();
 
@@ -76,6 +79,7 @@ double MainLoop::Cycle(uint64_t now, bool paused) {
     const bool fixedGuestRate = emulatedTime || soc->TreoHardResetPowerHeld();
     double cyclesPerSecond = fixedGuestRate ? double(limit) : CalculateCyclesPerSecond(
         deltaUsec >= lagCatchup ? (maxLoad - MAX_LOAD_CATCHUP_MARGIN) : maxLoad, limit);
+    cyclesPerSecond = std::max(cyclesPerSecond, double(std::min(minimum, limit)));
     const double runUsec = std::min(deltaUsec, double(timesliceUsec));
     const uint64_t cyclesEmulated =
         soc->Run(runUsec * cyclesPerSecond / 1E6, round(cyclesPerSecond));

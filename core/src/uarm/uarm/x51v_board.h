@@ -74,6 +74,8 @@ public:
     void ReplugUsbCable(bool attached);  // the same with a waiting sync left running
     bool UsbCableAttached() const;
     uint64_t UsbPlugReadyAt() const { return usbPlugReadyAt; }
+    // While a USB sync runs or the guest still has to see the cable go (SoC::MinimumHz).
+    bool NeedsFullRate() const;
     void ReleaseDockInputs();
     bool UsbPullupEnabled() const;
     void SetSerialCradle(bool attached);

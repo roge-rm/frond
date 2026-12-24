@@ -491,6 +491,11 @@ std::shared_ptr<frondSync::ActiveSyncSession> SocIpaq210::StartActiveSync(bool l
     return activeSync;
 }
 
+// Windows Mobile gives up on a connection by its own timers, and misses a cable when it is slow to see it go.
+uint64_t SocIpaq210::MinimumHz() {
+    return (activeSync && activeSync->Busy()) || GetTime() < usbPlugReadyAt ? CoreHz() : 0;
+}
+
 bool SocIpaq210::ActiveSyncRunning() const { return activeSync && activeSync->Running(); }
 
 void SocIpaq210::StopActiveSync() {
