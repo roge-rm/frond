@@ -16,6 +16,7 @@
 #include <string_view>
 #include <vector>
 
+#include "../Wipe.h"
 #include "../modem/PppServer.h"
 #include "../sync/ActiveSync.h"
 #include "SlirpPoll.h"
@@ -76,6 +77,20 @@ std::optional<Tcp> ParseTcp(const uint8_t* ip, size_t size) {
     return Tcp{Get32(ip + 12), Get32(ip + 16), Get16(tcp), Get16(tcp + 2), Get32(tcp + 4), Get32(tcp + 8),
                uint8_t(tcp[13] & 0x3f), uint32_t(length - header - tcpHeader)};
 }
+
+// The part of a connection that holds a password: up to end, by sequence number.
+struct Secret {
+    std::optional<uint32_t> end;
+    uint32_t acknowledged{};
+    bool In(const Tcp& tcp) const { return tcp.data && end && !Reached(tcp.sequence, *end); }
+    // libslirp may still send some of it.
+    bool Waiting() const { return end && !Reached(acknowledged, *end); }
+};
+
+struct Packet {
+    Bytes bytes;
+    bool secret{false};
+};
 
 // A TCP packet from the computer to the handheld with no data.
 Bytes Segment(uint16_t source, uint16_t destination, uint32_t sequence, uint32_t acknowledged, uint8_t flags) {
@@ -222,6 +237,7 @@ struct Control {
     uint32_t first{}, next{}, received{};  // our first and next sequence numbers, and the handheld's next
     uint32_t acknowledged{};
     uint32_t sent{};                       // bytes given to libslirp
+    Secret secret;
     std::optional<uint32_t> peerEnd;       // where the handheld's side ends
     bool answered{false}, reset{false}, overflow{false}, closing{false}, closed{false};
     uint64_t closeAt{};
@@ -243,11 +259,14 @@ struct Dial {
     std::vector<Bytes> resets;
     Bytes pending;
     size_t pendingAt{};
+    uint32_t given{};  // bytes taken from the pipe
+    Secret secret;
     bool shut{false}, readEnded{false};
     uint64_t started{}, shutAt{};
 
     uint16_t Source() const { return ntohs(address.sin_port); }
     ~Dial() {
+        Wipe(pending.data(), pending.size());
         stack.reset();
         if (own >= 0) close(own);
     }
@@ -264,6 +283,7 @@ struct LegacySyncLink::Impl final : IpNetwork {
         options.loginPrompt = false;
         options.legacyActiveSync = true;
         options.legacyActiveSyncUsb = usb;
+        options.wipe = true;
         return options;
     }
 
@@ -275,12 +295,14 @@ struct LegacySyncLink::Impl final : IpNetwork {
     void Poll(uint64_t) override {}
     bool Receive(Bytes& packet) override {
         if (outgoing.empty()) return false;
-        packet = std::move(outgoing.front());
+        packet = std::move(outgoing.front().bytes);
+        framedSecret |= outgoing.front().secret;
         outgoing.pop_front();
         return true;
     }
-    void Send(Bytes packet) {
-        if (outgoing.size() < queueLimit) outgoing.push_back(std::move(packet));
+    void Send(Bytes packet, bool secret = false) {
+        if (outgoing.size() < queueLimit) outgoing.push_back({std::move(packet), secret});
+        else if (secret) Wipe(packet.data(), packet.size());
     }
 
     // Every packet from the handheld. Only TCP from its own address to this one goes any further.
@@ -320,7 +342,7 @@ struct LegacySyncLink::Impl final : IpNetwork {
             if (tcp->flags & rst) control.reset = true;
             else if (Reached(tcp->End(), control.next)) control.next = tcp->End();
             if (tcp->flags & ack) control.received = tcp->acknowledged;
-            Send(Bytes(ip, ip + size));
+            Send(Bytes(ip, ip + size), control.secret.In(*tcp));
         });
         in_addr address{htonl(hostAddress)};
         const auto write = [](const void* data, size_t size, void* context) -> slirp_ssize_t {
@@ -335,7 +357,7 @@ struct LegacySyncLink::Impl final : IpNetwork {
     }
 
     void FromControl(const Tcp& tcp, const uint8_t* ip, size_t size, uint64_t now) {
-        if (tcp.flags & ack) control.acknowledged = tcp.acknowledged;
+        if (tcp.flags & ack) control.acknowledged = control.secret.acknowledged = tcp.acknowledged;
         if (control.closing) {
             // libslirp is done with it. Take what still comes until both sides have ended.
             if (tcp.flags & rst) control.closed = true;
@@ -363,9 +385,12 @@ struct LegacySyncLink::Impl final : IpNetwork {
         const in_addr address{htonl(hostAddress)};
         if (const auto room = slirp_socket_can_recv(control.stack->Get(), address, controlPort)) {
             std::array<uint8_t, 4096> bytes;
-            if (const auto count = pipe.HostToDevice(bytes.data(), std::min(room, bytes.size()))) {
-                slirp_socket_recv(control.stack->Get(), address, controlPort, bytes.data(), int(count));
+            bool secret = false;
+            if (const auto count = pipe.HostToDevice(bytes.data(), std::min(room, bytes.size()), &secret)) {
                 control.sent += uint32_t(count);
+                if (secret) control.secret.end = control.first + 1 + control.sent;
+                slirp_socket_recv(control.stack->Get(), address, controlPort, bytes.data(), int(count));
+                if (secret) Wipe(bytes.data(), count);
             }
         }
         control.stack->Poll(now);
@@ -452,7 +477,7 @@ struct LegacySyncLink::Impl final : IpNetwork {
         if (tcp->Opens()) dial.first = tcp->sequence, dial.asked = true;
         if (tcp->flags & fin) dial.end = tcp->End();
         if (tcp->flags & rst) dial.ended = true;
-        Send(Bytes(ip, ip + size));
+        Send(Bytes(ip, ip + size), dial.secret.In(*tcp));
     }
 
     void FromRapi(const Tcp& tcp, const uint8_t* ip, size_t size, uint64_t now) {
@@ -465,6 +490,7 @@ struct LegacySyncLink::Impl final : IpNetwork {
             if (tcp.flags & rst) dial->refused = true;
             else if (tcp.flags & syn) dial->connected = true;
         }
+        if (dial->connected && (tcp.flags & ack)) dial->secret.acknowledged = tcp.acknowledged;
         if (dial->connected && (tcp.flags & rst)) dial->ended = true;
         if (dial->end && (tcp.flags & ack) && Reached(tcp.acknowledged, *dial->end)) dial->endAcknowledged = true;
         dial->stack->Input(ip, size, now);
@@ -509,15 +535,24 @@ struct LegacySyncLink::Impl final : IpNetwork {
         std::array<uint8_t, 16384> bytes;
         while (!dial->shut) {
             if (dial->pendingAt == dial->pending.size()) {
-                dial->pending.assign(bytes.data(), bytes.data() + pipe.HostToDevice(bytes.data(), bytes.size()));
+                Wipe(dial->pending.data(), dial->pending.size());
+                bool secret = false;
+                const auto count = pipe.HostToDevice(bytes.data(), bytes.size(), &secret);
+                dial->pending.assign(bytes.data(), bytes.data() + count);
                 dial->pendingAt = 0;
+                dial->given += uint32_t(count);
+                if (secret && count) dial->secret.end = dial->first + 1 + dial->given, Wipe(bytes.data(), count);
                 if (dial->pending.empty()) break;
             }
             const auto count =
                 send(dial->own, dial->pending.data() + dial->pendingAt, dial->pending.size() - dial->pendingAt, sendFlags);
             if (count < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) break;
-            if (count < 0) dial->pending.clear(), dial->pendingAt = 0, dial->ended = true;
-            else dial->pendingAt += size_t(count);
+            if (count < 0) {
+                Wipe(dial->pending.data(), dial->pending.size());
+                dial->pending.clear();
+                dial->pendingAt = 0;
+                dial->ended = true;
+            } else dial->pendingAt += size_t(count);
             if (dial->ended) break;
         }
         const bool sent = dial->pendingAt == dial->pending.size() && !pipe.PendingToDevice();
@@ -585,11 +620,13 @@ struct LegacySyncLink::Impl final : IpNetwork {
         PumpRapi(now);
         PumpControl(now);
         ppp.Service(now);
+        // Everything up to the last frame, and a little more if others followed it.
+        if (framedSecret) secretInPpp = ppp.Available(), framedSecret = false;
         const bool carrier = ppp.Carrier(now);
         if (state == State::negotiating && ppp.IpcpOpen()) state = State::up;
         if (!SessionOver() && (!carrier || ppp.GetPhase() == frondModem::PppServer::Phase::Terminating))
             session->GiveUp(state == State::negotiating ? "The handheld didn't finish connecting. Connect it again."
-                                                        : "Windows Mobile disconnected.");
+                                                        : "Windows Mobile disconnected.", true);
         if (!SessionOver()) return;
         if (state == State::up) {
             state = State::closing;
@@ -608,8 +645,29 @@ struct LegacySyncLink::Impl final : IpNetwork {
         state = State::closed;
         dial.reset();
         control.stack.reset();
+        for (auto& packet : outgoing) Wipe(packet.bytes.data(), packet.bytes.size());
         outgoing.clear();
+        ppp.HangUp();
         text = {};
+    }
+
+    size_t ToDevice(uint8_t* data, size_t max, uint64_t now) {
+        gaveSecret = false;
+        if (state == State::closed) return 0;
+        const size_t greeted = std::min(max, text.size());
+        std::copy_n(text.data(), greeted, data);
+        text.remove_prefix(greeted);
+        gaveSecret = secretInPpp != 0;
+        const size_t count = ppp.ToModem(data + greeted, max - greeted, now);
+        secretInPpp -= std::min(secretInPpp, count);
+        return greeted + count;
+    }
+
+    bool PasswordOnWire() {
+        return gaveSecret || (secretInPpp && state != State::closed) || session->passwordSent ||
+               ControlPipe().SecretPending() || RapiPipe().SecretPending() || (control.stack && control.secret.Waiting()) ||
+               (dial && !dial->ended && dial->secret.Waiting()) ||
+               std::any_of(outgoing.begin(), outgoing.end(), [](const Packet& packet) { return packet.secret; });
     }
 
     const std::shared_ptr<frondSync::ActiveSyncSession> session;
@@ -620,7 +678,11 @@ struct LegacySyncLink::Impl final : IpNetwork {
     bool certain{false}, doubtful{false};  // CLIENT can only be a greeting, or came whole after a silence
     uint64_t heardAt{0};
     std::string_view text;  // what's left of the answer to CLIENT
-    std::deque<Bytes> outgoing;
+    std::deque<Packet> outgoing;
+    // A password went into PPP since the last look, how much of PPP's queue may hold it, and whether what
+    // ToDevice gave last may.
+    bool framedSecret{false}, gaveSecret{false};
+    size_t secretInPpp{0};
     Control control;
     std::unique_ptr<Dial> dial;
     uint64_t dialAt{0}, closeBy{0};
@@ -641,12 +703,10 @@ void LegacySyncLink::FromDevice(const uint8_t* data, size_t size, uint64_t nowNs
 }
 
 size_t LegacySyncLink::ToDevice(uint8_t* data, size_t max, uint64_t nowNs) {
-    if (impl->state == State::closed) return 0;
-    const size_t greeted = std::min(max, impl->text.size());
-    std::copy_n(impl->text.data(), greeted, data);
-    impl->text.remove_prefix(greeted);
-    return greeted + impl->ppp.ToModem(data + greeted, max - greeted, nowNs);
+    return impl->ToDevice(data, max, nowNs);
 }
+
+bool LegacySyncLink::PasswordOnWire() const { return impl->PasswordOnWire(); }
 
 void LegacySyncLink::Service(uint64_t nowNs) { impl->Service(nowNs); }
 

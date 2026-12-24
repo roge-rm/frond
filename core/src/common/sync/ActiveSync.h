@@ -6,6 +6,8 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -52,6 +54,18 @@ class ActiveSyncSession {
     };
     void SetWaits(const Waits& times) { waits = times; }
     void SetRapiAccess(std::shared_ptr<RapiAccess> access) { rapiAccess = std::move(access); }
+    // Transport::legacy, for a handheld with a password. Set before Start; without it the session ends
+    // with a message instead.
+    struct PasswordQuestion {
+        std::vector<uint16_t> name, model;  // from the information record, zero-terminated
+        int wrongTries;                     // 0 the first time
+    };
+    // Runs on the session's thread and can take as long as it likes. stopped() turns true once the session or
+    // link has ended, and only works during the call. Nothing means the person cancelled. An empty answer, or
+    // one over 255 characters or with a zero in it, isn't sent and is asked for again.
+    using AskPassword =
+        std::function<std::optional<std::u16string>(const PasswordQuestion&, const std::function<bool()>& stopped)>;
+    void SetAskPassword(AskPassword ask) { askPassword = std::move(ask); }
     void Start();
     void Stop();
     // The guest's time, often, from the emulation thread. Every wait for the guest then follows it.
@@ -61,11 +75,14 @@ class ActiveSyncSession {
     bool Busy() const { return running && !kept; }
     // Still waiting for the handheld's first connection.
     bool Waiting() const { return running && !connections; }
-    // Ends the wait with this message, when the link is known to be dead. Doesn't join the worker.
-    void GiveUp(const std::string& why);
+    // Ends the wait with this message, when the link is known to be dead. Doesn't join the worker. hungUp is
+    // for a handheld that ended it by itself, which gets another message during the password question.
+    void GiveUp(const std::string& why, bool hungUp = false);
     // Transport::legacy: the session has ended because the handheld didn't take the RAPI connection, and for
     // no other reason. It then hangs up, and a new link and session usually get through. Any thread.
     bool RapiUnavailable() const { return !running && rapiUnavailable; }
+    // The same for a person who cancelled the password question.
+    bool PasswordCancelled() const { return !running && passwordCancelled; }
     // Read after Running becomes false.
     const std::string& Applications() const { return applications; }
     const std::string& ApplicationError() const { return applicationError; }
@@ -80,6 +97,8 @@ class ActiveSyncSession {
     enum class RapiPort { idle, wanted, refused, silent, connected };
     std::atomic<RapiPort> rapiPort{RapiPort::idle};
     std::atomic<unsigned> rapiRefusals{0};
+    // True from before a password is sent until its reply, for the link.
+    std::atomic<bool> passwordSent{false};
 
    private:
     void Run();
@@ -87,6 +106,18 @@ class ActiveSyncSession {
     // Waits for the link to connect Pipe(1), for 10 refusals or waits.rapi. Calls slow once when the first try
     // fails.
     void WaitForRapiPort(const std::function<void()>& slow);
+    // An answer to AskPassword, wiped when it goes.
+    struct Password {
+        std::optional<std::u16string> text;
+        uint8_t key;
+        ~Password();
+    };
+    // Asks until the handheld takes one.
+    std::unique_ptr<Password> GetPassword(SyncPipe::End& control, PasswordQuestion question, uint8_t key);
+    // Sends it once and returns whether it was right. The handheld's reply is replySize bytes.
+    bool SendPassword(SyncPipe::End& stream, const Password& password, size_t replySize);
+    // Ends the session with this message, or with hungUpText once the handheld has closed its connection.
+    [[noreturn]] void Fail(const std::string& why);
     std::string FailureText(const std::exception& failure);
     // Serves Desktop AirSync until the guest's sync finishes. Returns the summary.
     std::string SyncPocketOutlook(FrondRapi* client, SyncProfile& profile, const std::string& key,
@@ -100,12 +131,13 @@ class ActiveSyncSession {
     const bool listApplications;
     std::string applications, applicationError;
     std::mutex gaveUpMutex;
-    std::string gaveUp;
+    std::string gaveUp, hungUpText;
     std::shared_ptr<RapiAccess> rapiAccess;
+    AskPassword askPassword;
     Waits waits;
     GuestClock clock;
     std::thread worker;
-    std::atomic<bool> running{false}, kept{false}, rapiUnavailable{false};
+    std::atomic<bool> running{false}, kept{false}, rapiUnavailable{false}, passwordCancelled{false};
 };
 
 }  // namespace frondSync
