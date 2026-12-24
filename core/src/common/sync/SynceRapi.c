@@ -212,21 +212,23 @@ static uint32_t LegacyRegQueryValue(FrondRapi* client, uint32_t key, const uint1
         !(data ? LegacyWriteOutput(send, *size) : rapi_buffer_write_uint32(send, 0)) ||
         !rapi_buffer_write_uint32(send, 1) || !rapi_buffer_write_uint32(send, sizeof(*size)) ||
         !rapi_buffer_write_uint32(send, 1) || !rapi_buffer_write_uint32(send, *size)) return ERROR_GEN_FAILURE;
-    // The handheld fills the reply with leftover memory when the call fails.
+    // The handheld fills the reply with leftover memory when the call fails. With too small a buffer the full
+    // size is real, and the value only as far as the size asked for.
     const uint32_t status = LegacyRegistryCall(client);
-    if (status) return status;
+    if (status && status != ERROR_MORE_DATA) return status;
+    const uint32_t broken = status ? status : ERROR_GEN_FAILURE;
     const uint8_t* value;
     uint32_t kind, sent, full;
     if (!LegacyOptionalUint32(rapi->recv_buffer, &kind) || !LegacyOptional(rapi->recv_buffer, &value, &sent) ||
-        !LegacyOptionalUint32(rapi->recv_buffer, &full)) return ERROR_GEN_FAILURE;
+        !LegacyOptionalUint32(rapi->recv_buffer, &full) || (status && full <= *size)) return broken;
     if (data) {
         const uint32_t count = full < *size ? full : *size;
-        if (count && (!value || sent < count)) return ERROR_GEN_FAILURE;
+        if (count && (!value || sent < count)) return broken;
         if (count) memcpy(data, value, count);
     }
     *type = kind;
     *size = full;
-    return 0;
+    return status;
 }
 
 static uint32_t LegacyRegCloseKey(FrondRapi* client, uint32_t key) {
