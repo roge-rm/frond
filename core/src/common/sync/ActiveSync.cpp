@@ -45,7 +45,8 @@ void Send(SyncStream& stream, std::initializer_list<uint32_t> values) {
 
 struct DeviceInfo {
     std::string guid;
-    std::vector<uint16_t> name;  // zero-terminated
+    std::vector<uint16_t> name;   // zero-terminated
+    std::vector<uint16_t> model;  // the same, only from a handheld before Windows Mobile 5
     uint32_t partner{0};
 };
 
@@ -122,7 +123,7 @@ DeviceInfo ConnectLegacy(SyncStream& control) {
     DeviceInfo info;
     info.name = text(24);
     text(28);
-    text(32);
+    info.model = text(32);
     info.partner = Get32(data.data() + 16);
     if (!info.partner) info.partner = Get32(data.data() + 20);
     return info;

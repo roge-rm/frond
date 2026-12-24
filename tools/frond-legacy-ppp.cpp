@@ -32,6 +32,8 @@ class SyncNetwork final : public frondNet::IpNetwork {
         const size_t ipHeader = (ip[0] & 15) * 4;
         if (ipHeader < 20 || size < ipHeader + 20) return;
         const auto* tcp = ip + ipHeader;
+        // libslirp 4.8.0 trusts the urgent pointer, and ActiveSync never sends one.
+        if (tcp[13] & 0x20) return;
         const uint16_t source = uint16_t(tcp[0]) << 8 | tcp[1];
         const uint16_t destination = uint16_t(tcp[2]) << 8 | tcp[3];
         // dccm accepts a guest connection and opens the RAPI connection back to the guest.

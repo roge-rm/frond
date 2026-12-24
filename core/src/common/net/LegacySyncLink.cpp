@@ -34,12 +34,15 @@ using RapiPort = frondSync::ActiveSyncSession::RapiPort;
 
 constexpr uint64_t second = 1000000000ull;
 constexpr uint16_t controlPort = 5679, rapiPort = 990;
-constexpr uint8_t fin = 0x01, syn = 0x02, rst = 0x04, ack = 0x10;
+constexpr uint8_t fin = 0x01, syn = 0x02, rst = 0x04, ack = 0x10, urg = 0x20;
 constexpr std::string_view greeting = "CLIENT", answer = "CLIENTSERVER";
 // The longest the link waits for the handheld to hang up, and for each step before that.
 constexpr uint64_t hangUpTime = 5 * second, stepTime = second;
 // Port 990: how long one try may stay unanswered, and the pause after a refusal.
 constexpr uint64_t silentTime = 5 * second, refusedPause = second;
+// After this long with nothing received a frame may have been cut off, and CLIENT come in its place. It's
+// taken once nothing has followed it for the second time, as the rest of a late frame would.
+constexpr uint64_t quietTime = second, settleTime = second / 4;
 #ifdef MSG_NOSIGNAL
 constexpr int sendFlags = MSG_NOSIGNAL;
 #else
@@ -284,6 +287,8 @@ struct LegacySyncLink::Impl final : IpNetwork {
     void Input(const uint8_t* ip, size_t size, uint64_t now) override {
         const auto tcp = ParseTcp(ip, size);
         if (!tcp || tcp->from != guestAddress || tcp->to != hostAddress) return;
+        // libslirp 4.8.0 trusts the urgent pointer, and ActiveSync never sends one.
+        if (tcp->flags & urg) return;
         if (tcp->source == rapiPort && !tcp->Opens()) {
             FromRapi(*tcp, ip, size, now);
             return;
@@ -535,15 +540,33 @@ struct LegacySyncLink::Impl final : IpNetwork {
         }
     }
 
-    // Finds CLIENT, whole or in pieces. The handheld sends it until it's answered, so another one before PPP
-    // is up starts PPP again. Once PPP frames have come, only one right after a flag counts.
+    // Finds CLIENT, whole or in pieces. Once PPP frames have come it only counts where no frame can be: right
+    // after a flag, which is always escaped inside one, or after a silence.
     void Greeting(uint8_t byte, uint64_t now) {
-        if (byte == uint8_t(greeting[matched]) && (matched || !framed || afterFlag)) ++matched;
-        else matched = !framed && byte == uint8_t(greeting[0]);
+        const bool quiet = now >= heardAt + quietTime;
+        heardAt = now;
+        doubtful = false;
+        if (matched && byte == uint8_t(greeting[matched])) ++matched;
+        else {
+            certain = !framed || afterFlag;
+            matched = byte == uint8_t(greeting[0]) && (certain || quiet);
+        }
         afterFlag = byte == 0x7e;
-        if (afterFlag && state == State::negotiating) framed = true;
+        if (afterFlag && state != State::waiting) framed = true;
         if (matched < greeting.size()) return;
         matched = 0;
+        if (certain) StartOver(now);
+        else doubtful = true;
+    }
+
+    // The handheld sends CLIENT until it's answered, so before PPP is up another one starts PPP again. After
+    // that it was taken away and put back, and needs a new link.
+    void StartOver(uint64_t now) {
+        doubtful = false;
+        if (state != State::waiting && (state != State::negotiating || ppp.IpcpOpen())) {
+            Lost();
+            return;
+        }
         framed = false;
         ppp.Answer(now);
         text = answer;
@@ -556,6 +579,8 @@ struct LegacySyncLink::Impl final : IpNetwork {
             if (SessionOver()) Close();
             return;
         }
+        if (doubtful && now >= heardAt + settleTime) StartOver(now);
+        if (state == State::closed) return;
         PumpRapi(now);
         PumpControl(now);
         ppp.Service(now);
@@ -572,6 +597,12 @@ struct LegacySyncLink::Impl final : IpNetwork {
         if (state == State::negotiating || !carrier || now >= closeBy) Close();
     }
 
+    void Lost() {
+        if (state == State::closed) return;
+        session->GiveUp("Windows Mobile disconnected.");
+        Close();
+    }
+
     void Close() {
         state = State::closed;
         dial.reset();
@@ -585,6 +616,8 @@ struct LegacySyncLink::Impl final : IpNetwork {
     State state{State::waiting};
     size_t matched{0};
     bool framed{false}, afterFlag{false};
+    bool certain{false}, doubtful{false};  // CLIENT can only be a greeting, or came whole after a silence
+    uint64_t heardAt{0};
     std::string_view text;  // what's left of the answer to CLIENT
     std::deque<Bytes> outgoing;
     Control control;
@@ -602,7 +635,7 @@ LegacySyncLink::State LegacySyncLink::GetState() const { return impl->state; }
 void LegacySyncLink::FromDevice(const uint8_t* data, size_t size, uint64_t nowNs) {
     for (size_t i = 0; i < size && impl->state != State::closed; ++i) {
         if (impl->state != State::waiting) impl->ppp.FromModem(data + i, 1, nowNs);
-        if (impl->state == State::waiting || impl->state == State::negotiating) impl->Greeting(data[i], nowNs);
+        impl->Greeting(data[i], nowNs);
     }
 }
 
@@ -616,10 +649,6 @@ size_t LegacySyncLink::ToDevice(uint8_t* data, size_t max, uint64_t nowNs) {
 
 void LegacySyncLink::Service(uint64_t nowNs) { impl->Service(nowNs); }
 
-void LegacySyncLink::Lost() {
-    if (impl->state == State::closed) return;
-    impl->session->GiveUp("Windows Mobile disconnected.");
-    impl->Close();
-}
+void LegacySyncLink::Lost() { impl->Lost(); }
 
 }  // namespace frondNet
