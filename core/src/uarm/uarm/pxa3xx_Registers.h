@@ -42,6 +42,10 @@ public:
     using OneWireTransfer = uint8_t (*)(void* context, bool reset, uint8_t value);
     void AttachOneWire(OneWireTransfer transfer, void* context);
     uint32_t CoreClockHz() const;
+    struct Clocks {
+        uint32_t core, bus, memory;  // kHz
+    };
+    Clocks RunningClocks() const;
     bool ClockEnabled(unsigned line) const;
     bool CoreIdle() const { return powerMode == 1; }
 

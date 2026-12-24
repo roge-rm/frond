@@ -47,6 +47,10 @@ bool memInstructionFetch(struct ArmMem* mem, uint32_t addr, void* buf);
 bool memIsInstructionFetch(const ArmMem* mem);
 // Host address of the RAM byte at pa, or null when pa isn't RAM (or is held).
 uint8_t* memRamHost(struct ArmMem* mem, uint32_t pa);
+// The RAM region holding pa: its physical start and size, and the host address of its start. Null when pa isn't RAM.
+uint8_t* memRamRegion(struct ArmMem* mem, uint32_t pa, uint32_t* start, uint32_t* size);
+// For a device that wrote RAM through its host address: marks it changed and drops code translated from it.
+void memRamWritten(struct ArmMem* mem, uint32_t pa, uint32_t size);
 // Whether size bytes at addr are all in RAM or ROM (or a mirror), so reading them has no
 // effect on a device.
 bool memIsMemory(struct ArmMem* mem, uint32_t addr, uint32_t size);

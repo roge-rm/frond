@@ -97,6 +97,7 @@ SOURCE_CXX =		 					\
 	uarm/pxa3xx_Registers.cpp \
 	uarm/pxa3xx_DFC.cpp \
 	uarm/pxa3xx_GCU.cpp \
+	uarm/pxa3xx_gcu_2d.cpp \
 	uarm/ipaq210_boot.cpp \
 	uarm/ipaq210_usb.cpp \
 	uarm/ipaq210_cf.cpp \

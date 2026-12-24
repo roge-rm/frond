@@ -512,8 +512,12 @@ bool SocIpaq210::UsbEthernetIn(std::vector<uint8_t>& frame) {
 }
 
 void SocIpaq210::SetUsbCable(bool attached) {
-    if (usb == attached) return;
     if (!attached) StopActiveSync();
+    ReplugUsbCable(attached);
+}
+
+void SocIpaq210::ReplugUsbCable(bool attached) {
+    if (usb == attached) return;
     usb = attached;
     ApplyInputs(true);
     if (attached) {

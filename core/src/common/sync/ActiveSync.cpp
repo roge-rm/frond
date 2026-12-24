@@ -335,6 +335,19 @@ void ActiveSyncSession::Stop() {
     if (worker.joinable()) worker.join();
 }
 
+void ActiveSyncSession::GiveUp(const std::string& why) {
+    {
+        std::lock_guard lock(gaveUpMutex);
+        gaveUp = why;
+    }
+    for (auto& pipe : pipes) pipe->Close();
+}
+
+std::string ActiveSyncSession::FailureText(const std::exception& failure) {
+    std::lock_guard lock(gaveUpMutex);
+    return gaveUp.empty() ? failure.what() : gaveUp;
+}
+
 void ActiveSyncSession::ReadApplications(SyncStream& control, SyncStream& rapi) {
     try {
         Connect(control, rapi);
@@ -347,7 +360,7 @@ void ActiveSyncSession::ReadApplications(SyncStream& control, SyncStream& rapi) 
             throw std::runtime_error("Couldn't read the installed programs from Windows Mobile.");
         applications = Utf8(reply.data());
     } catch (const std::exception& error) {
-        applicationError = error.what();
+        applicationError = FailureText(error);
     }
     control.Abort();
     rapi.Abort();
@@ -395,7 +408,7 @@ void ActiveSyncSession::Run() {
         try {
             info = Connect(control, rapi);
         } catch (const std::exception& failure) {
-            profile.Log(machine, "ActiveSync: " + std::string(failure.what()) + " Wake-ups sent: " + std::to_string(wakeups) +
+            profile.Log(machine, "ActiveSync: " + FailureText(failure) + " Wake-ups sent: " + std::to_string(wakeups) +
                                      ", connections taken: " + std::to_string(connections) + ", refused: " + std::to_string(refused) + ".");
             throw;
         }
@@ -521,7 +534,7 @@ void ActiveSyncSession::Run() {
         profile.Log(key, "ActiveSync: " + message);
         ok = true;
     } catch (const std::exception& error) {
-        message = error.what();
+        message = FailureText(error);
     }
     const bool keepRapi = ok && rapiAccess && FrondRapiConnected(client.get());
     if (!keepRapi) {
