@@ -488,8 +488,15 @@ struct Omap1510::Impl {
             self.bluetooth.write(byte, self.cycle);
         },
         [](void* p) { return static_cast<Impl*>(p)->bluetooth.pending(); }};
+    // UART1 is Bluetooth on the Tungsten T, and the cradle's RS-232 pins on the Zire 71.
+    const SerialHostHooks* uart1Peer() const {
+        return hostIoPaused ? nullptr : board.camera ? &serial : &bluetoothPeer;
+    }
+    OmapUart& cradleUart() { return board.camera ? uart1 : uart3; }
+
     void scheduleBluetooth(uint64_t now) {
-        uart1.arm(now, highUartClock(false), !hostIoPaused && bluetooth.pending());
+        const auto* peer = uart1Peer();
+        uart1.arm(now, highUartClock(false), peer && peer->pending && peer->pending(peer->context));
     }
     SerialHostHooks serial{}, infrared{};
     OmapUsbDevice usb;
@@ -846,7 +853,7 @@ struct Omap1510::Impl {
     const SerialHostHooks* cradlePeer() const {
         if (hostIoPaused) return nullptr;
         if (infraredSelected()) return infraredPowered() ? &infrared : nullptr;
-        return &serial;
+        return board.camera ? nullptr : &serial;
     }
 
     void scheduleCradle(uint64_t now) {
@@ -1309,7 +1316,7 @@ struct Omap1510::Impl {
             scheduleBluetooth(cycle);
         }
         if (cycle >= uart1.deadline()) {
-            uart1.tick(cycle, highUartClock(false), hostIoPaused ? nullptr : &bluetoothPeer);
+            uart1.tick(cycle, highUartClock(false), uart1Peer());
             scheduleBluetooth(cycle);
             setPending(level2, 14, uart1.irq());
         }
@@ -1885,26 +1892,32 @@ void Omap1510::setSerialHooks(bool infrared, const SerialHostHooks* hooks) {
 }
 
 void Omap1510::setSerialInputs(uint8_t inputs) {
-    impl->uart3.setModem(inputs);
+    impl->cradleUart().setModem(inputs);
     impl->setPending(impl->level1, 15, impl->uart3.irq());
+    if (impl->board.camera) impl->setPending(impl->level2, 14, impl->uart1.irq());
     kickSerial();
 }
 
 HostUartMode Omap1510::serialMode(bool infrared) const {
-    const auto& uart = impl->uart3;
-    const unsigned speed = uart.baud(impl->highUartClock(true));
-    const bool selected = infrared ? impl->infraredPowered() && uart.sir() : !impl->infraredSelected() && !uart.sir();
+    const auto& uart = infrared ? impl->uart3 : impl->cradleUart();
+    const bool cradle = &uart == &impl->uart3;
+    const unsigned speed = uart.baud(impl->highUartClock(cradle));
+    const bool selected = infrared ? impl->infraredPowered() && uart.sir()
+                                   : !(cradle && impl->infraredSelected()) && !uart.sir();
     const bool enabled = selected && speed && !uart.loopback();
     // Keep complete optical frames queued across SCR's transmit turnaround.
     // The UART only consumes them when its receiver is enabled again.
     return {speed, uint32_t(uart.registers[3] & 0x3f), enabled, enabled};
 }
 
-bool Omap1510::serialWantsInput() const { return impl->uart3.takesInput(); }
-bool Omap1510::serialDtr() const { return !impl->infraredSelected() && impl->uart3.dtr(); }
+bool Omap1510::serialWantsInput() const { return impl->cradleUart().takesInput(); }
+bool Omap1510::serialDtr() const {
+    return impl->board.camera ? impl->uart1.dtr() : !impl->infraredSelected() && impl->uart3.dtr();
+}
 
 void Omap1510::kickSerial() {
     impl->scheduleCradle(impl->cycle);
+    if (impl->board.camera) impl->scheduleBluetooth(impl->cycle);
     impl->updateInterrupts();
 }
 
@@ -1919,8 +1932,8 @@ void Omap1510::setHostIoPaused(bool paused) {
 
 void Omap1510::preserveSerialPeerFrom(Omap1510& previous) {
     impl->uart3.wire = std::move(previous.impl->uart3.wire);
-    impl->uart3.modem = previous.impl->uart3.modem;
-    impl->uart3.modemDelta = previous.impl->uart3.modemDelta;
+    impl->cradleUart().modem = previous.impl->cradleUart().modem;
+    impl->cradleUart().modemDelta = previous.impl->cradleUart().modemDelta;
 }
 
 UsbDevicePort Omap1510::usbPort() { return impl->usb.port(); }
