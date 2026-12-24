@@ -9872,7 +9872,7 @@
       "os": "windows-ce",
       "cpu_hz": 400000000,
       "original_hz": 400000000,
-      "sound": false,
+      "sound": true,
       "storage_slot": "sd",
       "card_sockets": [],
       "storage_slots": [
@@ -9928,7 +9928,7 @@
       "camera": false,
       "fast_audio_md5": "",
       "network": false,
-      "microphone": false,
+      "microphone": true,
       "vibrate": false,
       "serial": false,
       "keyboard": false,

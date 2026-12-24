@@ -1019,7 +1019,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
     {deviceTypeRx5915, "hp-ipaq-rx5915", "HP iPAQ rx5915", DeviceGroup5::hp, 200609, DeviceCohort5::rx5915Mdoc,
      DeviceSupport5::staged, DeviceDetect5::rx5915Disk, 0, 0, DeviceBoard5::s3c2442Rx5915, DeviceArt::hpIpaqRx5915,
      {.network = false, .keyboard = false, .serial = false, .usb = true, .fastAudio = false, .infrared = false,
-      .bluetooth = false, .ledColours = 3},
+      .bluetooth = false, .sound = true, .microphone = true, .ledColours = 3},
      0, 0, 64u << 20, 64u << 20, DisplayMode::mode_320x240, 1u << int(DisplayMode::mode_320x240), false,
      DeviceNorLayout5::any, 0, 0, false, 32u << 20, 2048ull << 20,
      {.width = 320, .height = 240, .sdSlot = true, .storageSlot = DeviceStorageSlot5::sd},
