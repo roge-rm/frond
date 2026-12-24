@@ -139,7 +139,10 @@ bool UsbHostBridge::Start(Backend soc, const Config& config, std::string& error)
             off();
             return false;
         }
-        if (drive) impl->link.SetReceiveWindow(true, 0);
+        if (drive) {
+            impl->link.SetReceiveWindow(true, 0);
+            impl->drive.LinkOpened();
+        }
     }
     impl->soc = soc;
     impl->cableOnly = cable;

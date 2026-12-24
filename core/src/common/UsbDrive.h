@@ -28,6 +28,7 @@ class UsbDrive {
 
     struct Lun {
         bool ready{false};
+        bool unsupported{false};  // has sectors of another size; only checked for a disk change
         uint64_t sectors{0};
         std::string name;
     };
@@ -36,6 +37,8 @@ class UsbDrive {
 
     void Start(uint64_t now, unsigned luns);  // the device is configured
     void Stop();                              // the device left: a waiting request fails
+    // The link was opened again: its peer numbers start over, so the client from before is forgotten.
+    void LinkOpened() { SetClient(0); }
 
     // The next bulk OUT packet, false when there's none.
     bool OutPacket(uint8_t* packet, unsigned mps, unsigned& size, uint64_t now);
@@ -64,6 +67,7 @@ class UsbDrive {
         std::array<uint8_t, 8> handle{};
         uint64_t offset{0};
         uint32_t length{0}, done{0};
+        uint64_t retryAt{0};  // the disk is getting ready: when to send the command again
     };
 
     void Command(Purpose purpose, unsigned lun, uint64_t sector = 0, unsigned sectors = 0);
@@ -72,6 +76,7 @@ class UsbDrive {
     void NextChunk();
     void Finish(uint32_t error);
     void ServiceClient();
+    void SetClient(uint64_t number);
     bool Take(size_t size);
     void Option(uint32_t option, uint32_t length);
     void OptionReply(uint32_t option, uint32_t type, const std::vector<uint8_t>& data = {});

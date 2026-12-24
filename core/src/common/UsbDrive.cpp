@@ -146,6 +146,7 @@ void UsbDrive::Complete(bool ok) {
         const unsigned key = ok && data.size() > 2 ? data[2] & 15 : 0, code = data.size() > 12 ? data[12] : 0;
         const bool again = key == 6 || (key == 2 && code == 4);
         if (probing) {
+            luns[lun].unsupported = false;  // the disk was changed or taken out
             // No card or not spun up yet: look again later.
             if (again && ++probeRetries < 8) wakeAt = now + retryNs;
             else {
@@ -161,7 +162,10 @@ void UsbDrive::Complete(bool ok) {
             wakeAt = now + pollNs;
             return Finish(nbdIo);
         }
-        if (again && ++retries < 8) return NextChunk();
+        if (again && ++retries < 8) {
+            request.retryAt = now + retryNs;  // ServiceClient sends the chunk again
+            return;
+        }
         if (failedPurpose == Purpose::flush && key == 5) return Finish(0);  // has no cache
         return Finish(key == 7 ? nbdPermission : nbdIo);
     }
@@ -174,11 +178,16 @@ void UsbDrive::Complete(bool ok) {
         case Purpose::inquiry:
             one.name = data.size() >= 32 ? trimmed(&data[8], 24) : "";
             return Command(Purpose::ready, lun);
-        case Purpose::ready: return Command(Purpose::capacity, lun);
+        case Purpose::ready:
+            if (!one.unsupported) return Command(Purpose::capacity, lun);
+            probeRetries = 0;
+            ++identifying;
+            return;
         case Purpose::capacity:
             probeRetries = 0;
             ++identifying;
             if (get(&data[4], 4) != sectorSize) {
+                one.unsupported = true;
                 messages.push_back("usb drive: LUN " + std::to_string(lun) + " has an unsupported sector size");
                 return;
             }
@@ -204,7 +213,7 @@ void UsbDrive::Identify() {
     while (identifying < luns.size() && luns[identifying].ready) ++identifying;
     if (identifying < luns.size()) {
         probing = true;
-        return Command(Purpose::inquiry, identifying);
+        return Command(luns[identifying].unsupported ? Purpose::ready : Purpose::inquiry, identifying);
     }
     identify = false;
     wakeAt = now + pollNs;
@@ -319,21 +328,23 @@ void UsbDrive::Option(uint32_t option, uint32_t length) {
     }
 }
 
+// Another client, or none. A command already on the bus still ends by itself.
+void UsbDrive::SetClient(uint64_t number) {
+    orphan = stage != Stage::idle && !probing;
+    peer = number;
+    in.clear();
+    out.clear();
+    outSent = 0;
+    payload.clear();
+    request = {};
+    retries = 0;
+    exported = -1;
+    noZeroes = false;
+    state = peer ? Client::greeting : Client::none;
+}
+
 void UsbDrive::ServiceClient() {
-    const uint64_t current = link.peer();
-    if (current != peer) {
-        // Another client, or none. A command already on the bus still ends by itself.
-        orphan = stage != Stage::idle && !probing;
-        peer = current;
-        in.clear();
-        out.clear();
-        outSent = 0;
-        payload.clear();
-        request = {};
-        exported = -1;
-        noZeroes = false;
-        state = peer ? Client::greeting : Client::none;
-    }
+    if (const uint64_t current = link.peer(); current != peer) SetClient(current);
     Flush();
     while (out.size() < 65536) {
         switch (state) {
@@ -384,7 +395,7 @@ void UsbDrive::ServiceClient() {
                     break;
                 }
                 if (!running || exported < 0 || !luns[exported].ready) { Finish(nbdIo); break; }
-                if (stage != Stage::idle) return Flush();  // the bus is busy
+                if (stage != Stage::idle || now < request.retryAt) return Flush();  // the bus is busy, or the disk is
                 const uint64_t size = luns[exported].sectors * sectorSize;
                 if (request.type != cmdFlush &&
                     (request.type > cmdWrite || request.offset % sectorSize || request.length % sectorSize ||
@@ -393,6 +404,7 @@ void UsbDrive::ServiceClient() {
                     Finish(request.type == cmdWrite ? nbdNoSpace : nbdInvalid);
                     break;
                 }
+                request.retryAt = 0;
                 NextChunk();
                 if (request.active) return Flush();
                 break;
@@ -426,14 +438,16 @@ void UsbDrive::Service(uint64_t at) {
 
 uint64_t UsbDrive::NextWake() const {
     if (stage != Stage::idle) return deadline;
-    return request.active || !running ? UINT64_MAX : wakeAt;
+    if (!running) return UINT64_MAX;
+    if (request.active) return request.retryAt ? request.retryAt : UINT64_MAX;
+    return wakeAt;
 }
 
 bool UsbDrive::ClientWaiting() const {
     if (link.peer() != peer) return true;
     if (!out.empty() && link.sendSpace()) return true;
     if (state == Client::none || state == Client::greeting) return false;
-    if (request.active && stage != Stage::idle) return false;
+    if (request.active && (stage != Stage::idle || request.retryAt)) return false;
     // A request that came while a disk was being looked at starts once that ends.
     if (request.active && out.size() < 65536 && (request.type != cmdWrite || payload.size() == request.length)) return true;
     return link.pending();
