@@ -468,6 +468,7 @@ struct Omap1510::Impl {
     std::array<DspMailbox, 2> armToDsp{};
     OmapDsp dsp;
 
+    // Only the Tungsten T and T2 run the DSP. The Zire 21's RAM ends below this.
     uint8_t* dspShared() { return sdram.data.buffer + 0xf00000; }
     Trace trace = nullptr;
     void* traceContext = nullptr;
@@ -1516,7 +1517,7 @@ struct Omap1510::Impl {
         if (address == 0xfffece10 && write) {
             uint32_t previous = 0;
             accessRegisters(registers, address, false, previous);
-            if ((previous ^ value) & 2) dsp.reset(dspShared(), value & 2);
+            if (board.tungstenT && ((previous ^ value) & 2)) dsp.reset(dspShared(), value & 2);
         }
         if (address == 0xfffece18 && !write) {
             accessRegisters(registers, address, false, value);

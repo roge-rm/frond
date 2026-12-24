@@ -196,6 +196,7 @@ void Omap1510::Load(SavestateLoader<ChunkType>& state) {
             vsdLoad(impl->extras.mmc.sdCard(), state);
         }
         saveLoadExtras(extrasHelper, impl->extras);
+        impl->dsp.reset(nullptr, false);
         impl->keypad.pressed = impl->board.treo600 ? impl->extras.treo.keys : impl->keypad.pressed;
         if (!extras->IsAtEnd() || !impl->extras.treo.valid() || !impl->extras.mmc.valid() || !impl->extras.uart2.valid() || impl->bootWindow ||
             impl->extras.nextSound <= impl->cycle || impl->extras.copyDone <= impl->cycle ||
