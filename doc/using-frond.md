@@ -401,7 +401,7 @@ For PC Link files, choose **Phone on** and set **Control panel → Connections �
 
 For infrared, select an infrared connection in Frond for each phone. Choose **Phone on** from the Power menu, then set **Control panel → Connections → Infrared** to **On**. On the sending phone, open a contact and choose **Contacts → Send as → Infrared**.
 
-For Bluetooth, choose **Phone on** in the Power menu. In Frond, use **This Frond** for two machines on the same install or use a paired connection between installs. In the phone's **Control panel → Connections → Bluetooth**, turn Bluetooth on and select **Visible to other devices**. On the P800, set **Operation mode** to **Discoverable** on the **Settings** tab instead. Open **Devices** and tap **Add** to look for devices on the same virtual radio. To pair, tap one and enter the same passkey on both devices. To beam a contact on the P910i, open it and choose **Contacts → Send as → Bluetooth**, then accept the connection on the receiving phone. After changing the virtual radio, turn Bluetooth off and on again in the phone. See [Connections between Fronds](#connections-between-fronds).
+For Bluetooth, choose **Phone on** in the Power menu. In Frond, use **This Frond** for two machines on the same install or use a paired connection between installs. In the phone's **Control panel → Connections → Bluetooth**, turn Bluetooth on and select **Visible to other devices**. On the P800, set **Operation mode** to **Discoverable** on the **Settings** tab instead. Open **Devices** and tap **Add** to look for devices on the same virtual radio. To pair, tap one and enter the same passkey on both devices. To beam a contact, open it and choose **Contacts → Send as → Bluetooth**, then accept the connection on the receiving phone. After changing the virtual radio, turn Bluetooth off and on again in the phone. See [Connections between Fronds](#connections-between-fronds).
 
 ### Dell Axim X51v
 
@@ -1381,7 +1381,7 @@ The Psion Revo family is the Revo, Revo Plus and 618c. The Psion 5mx family is t
 | Card | Memory Stick | Memory Stick | Memory Stick and Pro |
 | App audio | MP3, MIDI and ring tones | MP3, MIDI and ring tones | MP3, MIDI and ring tones |
 | Infrared beaming | greyed out | greyed out | contacts |
-| Bluetooth | discovery and pairing | discovery and pairing | discovery, pairing and contact beaming |
+| Bluetooth | discovery, pairing and contact beaming | discovery, pairing and contact beaming | discovery, pairing and contact beaming |
 | PC Link files | cable | cable | cable |
 | Printer, calls and mobile data | unavailable | unavailable | unavailable |
 | Camera capture and Java | unavailable | unavailable | unavailable |
