@@ -510,6 +510,19 @@ namespace {
         cout << "cf card: " << (soc->CompactFlashInserted() ? "in" : "out") << endl;
     }
 
+    void CmdSlider(vector<string> args, cli::CommandEnvironment& env, void* context) {
+        auto* ctx = static_cast<commands::Context*>(context);
+        if (args.size() != 1 || (args[0] != "open" && args[0] != "closed")) return env.PrintUsage();
+        if (!deviceTypeHasPalmSlider5(ctx->soc->GetDeviceType()) || !ctx->changeDisplay) {
+            cout << "slider: unavailable" << endl;
+            return;
+        }
+        DisplayChange change;
+        change.keyboard = args[0] == "open";
+        ctx->changeDisplay(change);
+        cout << "slider: " << args[0] << endl;
+    }
+
     void CmdPowerState(vector<string> args, cli::CommandEnvironment& env, void* context) {
         if (!args.empty()) return env.PrintUsage();
         auto* soc = static_cast<commands::Context*>(context)->soc;
@@ -1102,6 +1115,10 @@ namespace {
           .usage = "ipaq-usb-host [off|keyboard|mouse|printer|image|key MODIFIERS USAGE|move BUTTONS DX DY|save PATH]",
           .description = "Manage the iPAQ 210 dock's USB device, enter HID reports or save raw print output.",
           .cmd = CmdIpaqUsbHost},
+         {.name = "slider",
+          .usage = "slider open|closed",
+          .description = "Move the Tungsten T, T2 or Zire 71 slider.",
+          .cmd = CmdSlider},
          {.name = "cf-card", .usage = "cf-card [in|out]", .description = "Show, insert or eject the CF card.", .cmd = CmdCfCard},
          {.name = "save-cf", .usage = "save-cf <card image>", .description = "Save the CF card.", .cmd = CmdSaveCf},
          {.name = "usb-power", .usage = "usb-power [in|out]", .description = "Show or set USB power on the iPAQ 210.", .cmd = CmdUsbPower},
