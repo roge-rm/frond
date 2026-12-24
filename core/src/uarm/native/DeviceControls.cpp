@@ -5160,7 +5160,7 @@ struct NxLook {
     Rgb capTop, capBottom, capEdge, ink, inkHeld, blue, red;
 };
 // The NX73V's body is a mid grey metal. Photos make it anything from charcoal to a blue silver.
-const NxLook nx73vLook{Rgb{58,60,66},Rgb{24,24,28},Rgb{96,98,104},
+const NxLook nx73vLook{Rgb{138,141,150},Rgb{46,48,55},Rgb{98,101,109},
     {Rgb{38,40,46},Rgb{232,232,228},Rgb{172,172,168},Rgb{14,14,14},Rgb{158,160,168},Rgb{54,54,56},Rgb{120,70,28},1.1f,0.72f,0.3f},
     Rgb{206,210,216},Rgb{230,233,238},Rgb{34,36,42},Rgb{26,26,32},Rgb{150,84,30},Rgb{18,28,116},Rgb{136,8,44}};
 const NxLook nx80vLook{Rgb{196,198,203},Rgb{90,92,98},Rgb{112,114,120},
@@ -5335,7 +5335,7 @@ void paintNz90Key(Canvas& canvas, const SDL_Rect& r, float corner, bool held, co
 
 void paintNxControls(Canvas& canvas, const DeviceControlProfile& profile, DeviceKeyMask pressed,
                      const DeviceControlView& view, const DeviceControlTransform& transform, bool sidebar=false) {
-    if(profile.style!=DeviceControlStyle::nx80v) {formerPaintNxControls(canvas,profile,pressed,view,transform,sidebar);return;}
+    if(profile.style==DeviceControlStyle::nz90) {formerPaintNxControls(canvas,profile,pressed,view,transform,sidebar);return;}
     const NxLook& look=nxLook(profile.style);
     const bool nz90=profile.style==DeviceControlStyle::nz90;
     const float H=view.keyboard ? profile.height : profile.height-profile.keyboardHeight;

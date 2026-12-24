@@ -4335,7 +4335,7 @@ inline const DeviceControlProfile& formerNxControls(DeviceArt art) {
 }
 
 inline const DeviceControlProfile& nxControls(DeviceArt art) {
-    if(art!=DeviceArt::nx80v)return formerNxControls(art);
+    if(art==DeviceArt::nz90)return formerNxControls(art);
     const auto& base=deviceControls(DeviceArt::nx70v,false);
     // The keyboard keys at a matrix place, with the NX70V's jog keys after them.
     struct Key { int drive, column, x, w; const char* label; };
