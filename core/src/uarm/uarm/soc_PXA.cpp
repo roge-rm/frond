@@ -2418,6 +2418,9 @@ void SocPXA::OnLoad(SavestateLoader<ChunkType> &loader) {
     if (deviceTypeIsPalmTxBoard5(GetDeviceType())) {
         if (!RestoringCheckpoint())
             scheduler->ScheduleTask(SCHEDULER_TASK_TIMER, 1_sec / 3250000ULL, PowerSleeping() ? 0 : 1);
+        // The task starts a new batch, so the ticks already counted in the saved one don't belong to it.
+        // The T|X keeps them: its batch is 32 ticks and the count recipes reopen its sessions.
+        if (!RestoringCheckpoint() && LatePalmBoard()) pxaTimrRestartClock(tmr);
         *pacePatch = {};
         if (!PrepareM68kSupport() && cpuIsModePace(cpu)) {
             loader.NotifyError();
@@ -2434,6 +2437,7 @@ void SocPXA::OnLoad(SavestateLoader<ChunkType> &loader) {
             for (unsigned key = keyIdHard1; key <= keyIdPower; ++key)
                 deviceKey(dev, key, false);
             deviceKey(dev, keyIdVoice, false);
+            if (lifeDriveBoard) deviceKey(dev, keyIdCameraRotate, false);
         }
     }
     if (audioQueue) audioQueueClear(audioQueue);
