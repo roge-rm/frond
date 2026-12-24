@@ -326,6 +326,7 @@ void SirfGps::nmeaCommand(const std::string& line, uint64_t now) {
         fields.push_back(std::strtoul(line.c_str() + at, nullptr, 10));
         at = std::min(line.find(',', at), star);
     }
+    if (fields.empty()) return;
     switch (fields[0]) {
         case 100:
             if (fields.size() < 3 || fields[1] > 1 || !knownBaud(uint32_t(fields[2]))) return;
