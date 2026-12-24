@@ -87,9 +87,9 @@ Newton machines use Exact. The NotePhone telephone, Marco radio, MessagePad 130 
 | **Windows CE, SH-3** | | | | | | | | |
 | HP 360LX | Windows CE 2.0 | 640×240 grey | CompactFlash, PC Card | yes | yes | | serial or PC Card modem | PC Link transport |
 | **Sony Ericsson, ARM** | | | | | | | | |
-| Sony Ericsson P800 | Symbian UIQ | 208×320 colour | Memory Stick | app audio | yes | yes | GPRS on Frond's own network | PC Link sync and files over cable |
-| Sony Ericsson P900 | Symbian UIQ | 208×320 colour | Memory Stick | app audio | yes | yes | GPRS on Frond's own network | PC Link sync and files over cable |
-| Sony Ericsson P910i | Symbian UIQ | 208×320 colour | Memory Stick, Pro | app audio | yes | yes | GPRS on Frond's own network | PC Link sync and files over cable |
+| Sony Ericsson P800 | Symbian UIQ | 208×320 colour | Memory Stick | app audio | yes | yes | GPRS on Frond's own network | PC Link sync, files, install and backup over cable |
+| Sony Ericsson P900 | Symbian UIQ | 208×320 colour | Memory Stick | app audio | yes | yes | GPRS on Frond's own network | PC Link sync, files, install and backup over cable |
+| Sony Ericsson P910i | Symbian UIQ | 208×320 colour | Memory Stick, Pro | app audio | yes | yes | GPRS on Frond's own network | PC Link sync, files, install and backup over cable |
 | **Psion SIBO, V30** | | | | | | | | |
 | Psion Series 3, Acorn Pocket Book | SIBO | 240×80 monochrome | two SSD slots | buzzer and dial tones | | | | 3-Link |
 | Psion Series 3a, Acorn Pocket Book II | SIBO | 480×160 grey | two SSD slots | yes | | | | 3-Link |
@@ -399,12 +399,16 @@ For data, make an internet account of the GPRS type with `frond` as its address 
 
 To sync Contacts, Calendar and Tasks, choose **Phone on** and set **Control panel → Connections → Cable** to **PC connect**, then click **Sync** in the top bar. Frond asks for a Sync Manager profile the first time. Pick a direction for each in **Sync settings**. The phone runs its own Remote sync and lists Frond there as a profile, which you can leave as it is.
 
-- The result line says how many went each way. A change made on both sides is kept as a copy. If a sync stops halfway, run it again and it carries on without making copies. After the cable came off during a sync, the phone can take up to five minutes to answer again. A P800 may restart and stop at its logo, so reset it in Frond.
+- The result line says how many went each way. A change made on both sides is kept as a copy. If a sync stops halfway, run it again and it carries on without making copies. After the cable came off during a sync, the phone can take up to five minutes to answer again.
 - Contacts map names, company, department, job title, web page, birthday, note, work and home addresses and up to seven phone numbers and e-mail addresses. Pictures, ring tones and further numbers stay on the phone. A birthday you clear in Sync Manager stays on the phone.
 - Calendar maps timed and all-day entries, alarms, notes, locations, private entries and repeats a Palm can hold, with their exceptions. Entries over several days and other repeats stay on the phone, and the result line counts them. A reminder edited in Sync Manager turns into an appointment with no length on the phone. To-dos become tasks, with the to-do list as the category.
 - Times are the same clock time on both sides, whatever time zone the phone is set to.
 
 For PC Link files, choose **Phone on** and set **Control panel → Connections → Cable** to **PC connect**. Assign the machine a profile in **Sync settings**, then open **Sync Manager → Files → Browse phone** for that profile. Open C: for phone memory, D: for an inserted Memory Stick or Z: for ROM. Use **Send file**, **Save file**, **New folder** and **Delete**. If a name is already in use, choose **Replace**, **Keep both** or **Cancel**. Closing Files disconnects a cable that Files attached.
+
+To install a program, set the Cable as for PC Link files and choose **Install…** in **Applications** with a `.sis` file for Symbian OS 6 or 7, UIQ ones above all. Frond shows the questions of the phone's own installer. Start the program from the phone's **Applications**, and remove it with **Applications → Uninstall** there. Files queued in Sync Manager are installed after the next sync.
+
+**Back up…** in **Storage** keeps everything on C: and the Memory Stick in the machine's sync profile. The phone restarts for it and again after, so choose from its Power menu when it's done. **Restore…** makes C: the same as a backup and puts its card files back, leaving newer files on the card. A backup only goes back on the same model. If a restore stops, the phone goes back to how it was before. The list of internet accounts and some settings stay in use, so they aren't in the backup, and the message names the files.
 
 For infrared, select an infrared connection in Frond for each phone. Choose **Phone on** from the Power menu, then set **Control panel → Connections → Infrared** to **On**. On the sending phone, open a contact and choose **Contacts → Send as → Infrared**.
 
@@ -1390,6 +1394,7 @@ The Psion Revo family is the Revo, Revo Plus and 618c. The Psion 5mx family is t
 | Infrared beaming | contacts | contacts | contacts |
 | Bluetooth | discovery, pairing and contact beaming | discovery, pairing and contact beaming | discovery, pairing and contact beaming |
 | PC Link files | cable | cable | cable |
+| Install, backup and restore | cable | cable | cable |
 | Sync Manager | Contacts, Calendar and Tasks | Contacts, Calendar and Tasks | Contacts, Calendar and Tasks |
 | Calls, texts and picture messages | on Frond's own network | on Frond's own network | on Frond's own network |
 | Mobile data | GPRS on Frond's own network | GPRS on Frond's own network | GPRS on Frond's own network |

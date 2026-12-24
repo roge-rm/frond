@@ -84,6 +84,7 @@ SOURCE_CXX = 						\
 	sync/EpocPim.cpp \
 	sync/EpocAgenda.cpp \
 	sync/PsionSync.cpp \
+	sync/PhoneBackup.cpp \
 	sync/SyncMl.cpp \
 	sync/SyncMlDoc.cpp \
 	sync/VObject.cpp \

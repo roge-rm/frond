@@ -83,11 +83,21 @@ class ConSvr {
     }
     void Start(uint32_t id, const std::string& name) { Expect(start, Named(id, name)); }
     void Stop(uint32_t id, const std::string& name) { Call(stop, Named(id, name)); }
-    // The phone refuses to list its profiles while a sync runs.
+    // How the phone is running. Backup and restore run without its programs, so their files are closed.
+    enum class Mode : uint32_t { restore = 2, backup = 1, normal = 3 };
+    Mode RunningMode() {
+        const auto data = Expect(getMode, {});
+        if (data.size() != 4) throw std::runtime_error("The phone gave an answer Frond doesn't know.");
+        return Mode(Get(data.data()));
+    }
+    // The phone restarts into the mode, or back out of it.
+    void Enter(Mode mode) { Expect(setMode, Word(uint32_t(mode))); }
+    void Leave() { Expect(setMode, Word(0)); }
+    // The phone refuses to list its profiles while a sync runs or its Control panel is open.
     bool Busy() { return Call(list, {}).status != 0; }
 
    private:
-    enum Command : uint32_t { hello = 0, list = 0x64, read = 0x65, create = 0x66, update = 0x67, remove = 0x68, start = 0x69, stop = 0x6a, adapters = 0x6b };
+    enum Command : uint32_t { hello = 0, getMode = 1, setMode = 2, list = 0x64, read = 0x65, create = 0x66, update = 0x67, remove = 0x68, start = 0x69, stop = 0x6a, adapters = 0x6b };
     static constexpr uint32_t httpTransport = 0x10009f18;
     static constexpr size_t maxReply = 1u << 20;
 

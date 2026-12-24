@@ -63,6 +63,7 @@
 #include "GuestDatabaseOps.h"
 #include "GuestFiles.h"
 #include "net/MRouterFileSession.h"
+#include "sync/PhoneBackup.h"
 #include "sync/PhoneSync.h"
 #include "FileUtil.h"
 #include "db_backup.h"
@@ -238,7 +239,7 @@ class DesktopControl {
             case DesktopChannel::Poll::request: {
                 const auto& command = request.command;
                 const bool work = command.rfind("magiccap-", 0) == 0 || command == "guest-ready" || command == "save" || (command == "install" || command == "install-copy") || (command == "export" || command == "export-db") || command == "db-list" || command == "reset" || command == "hard-reset" || command == "zaurus-update-mode" || command == "launch-app" || (command == "sync-start" && request.argument == "network") || command == "delete-db" || command == "input-replay" || command == "zaurus-install" || (command.rfind("psion-", 0) == 0 && command != "psion-keyboard-state") ||
-                                  command.rfind("pc-files-", 0) == 0 || command == "phone-sync" ||
+                                  command.rfind("pc-files-", 0) == 0 || (command.rfind("phone-", 0) == 0 && command != "phone-power" && command != "phone-sim" && command != "phone-signal" && command != "phone-state") ||
                                   (command.rfind("cf-", 0) == 0 && command != "cf-state" &&
                                    command != "cf-identity" && command != "cf-protection") || (command.rfind("sd-", 0) == 0 && command != "sd-state") || (command.rfind("sd2-", 0) == 0 && command != "sd2-state") || (command.rfind("ms-",0)==0&&command!="ms-state"&&command!="ms-type"&&command!="ms-protection");
                 // Installs sent one after another finish together once they stop coming; any other
@@ -527,39 +528,136 @@ class DesktopControl {
         if (state == DesktopChannel::Cancel::gone) throw GuestFiles::Cancelled();
         return state == DesktopChannel::Cancel::cancelled;
     }
-    Reply phoneSync(commands::Context& ctx, const std::string& job) {
+    // A job over a P800, P900 or P910i's PC link. A cable attached for the job comes off after it.
+    struct PhoneJob {
+        DesktopControl& control;
+        RitaSoc& rita;
+        const std::string id;
+        bool attached{false};
+        std::string shown;
+        std::chrono::steady_clock::time_point next{};
+        ~PhoneJob() {
+            std::string ignored;
+            if (attached) rita.SetPcLink(false, ignored);
+        }
+        bool Connect(std::string& why) {
+            if (rita.PcLink()) return true;
+            return attached = rita.SetPcLink(true, why);
+        }
+        void Run() { rita.Run(rita.CoreHz() / 200, 0); }
+        void Pump(const std::string& text = {}) {
+            GuestFiles::CheckCancel([&] { return control.cancelFiles(id); });
+            const auto now = std::chrono::steady_clock::now();
+            if (now >= next) {
+                next = now + std::chrono::seconds(1);
+                control.event("file-progress", "");
+                if (!text.empty() && text != shown) control.event("job-progress", shown = text);
+                control.flush();
+            }
+            Run();
+        }
+        // The phone takes a few seconds to register once the cable is in.
+        void WaitForLink() {
+            for (int i = 0; i < 30 * 200 && !rita.PcLink()->MRouterRegistered(); ++i) Pump();
+        }
+        // The event is the kind, then the text and each item in hex, with 1 or 0 before an item that is on or off. The
+        // answer is "no", or "yes" with the item chosen or a 1 or 0 for each.
+        frondNet::mRouterFiles::InstallAnswer Ask(const frondNet::mRouterFiles::InstallQuestion& question) {
+            using Kind = frondNet::mRouterFiles::InstallQuestion::Kind;
+            std::string text = question.kind == Kind::notice ? "notice" : question.kind == Kind::confirm ? "confirm" :
+                               question.kind == Kind::choose ? "choose" : "options";
+            text += '\n' + encode(question.text);
+            for (size_t i = 0; i < question.items.size(); ++i)
+                text += '\n' + (question.kind == Kind::options ? std::string(question.on[i] ? "1" : "0") : std::string()) + encode(question.items[i]);
+            control.event("job-question", text);
+            control.flush();
+            std::string answer;
+            while (Pump(), !control.channel.TakeAnswer(id, answer)) {}
+            frondNet::mRouterFiles::InstallAnswer out;
+            out.yes = answer.compare(0, 3, "yes") == 0;
+            const auto rest = answer.size() > 4 ? answer.substr(4) : std::string();
+            if (question.kind == Kind::choose) out.choice = unsigned(std::strtoul(rest.c_str(), nullptr, 10));
+            for (const char c : rest) out.on.push_back(c == '1');
+            return out;
+        }
+    };
+    // The phone as it was before a restore, with its card. Loaded back unless the restore finishes.
+    struct PhoneCheckpoint {
+        RitaSoc& rita;
+        std::vector<uint8_t> state;
+        std::shared_ptr<const CardSnapshot> card;
+        bool cardPinned{false}, protect{false};
+        void Take() {
+            if (!rita.Save()) throw std::runtime_error("The phone couldn't be saved before the restore.");
+            const auto saved = rita.GetSavestate();
+            const auto* bytes = static_cast<const uint8_t*>(saved.data);
+            state.assign(bytes, bytes + saved.size);
+            if (auto* stick = rita.GetMemoryStick(); msCtrlrPresent(stick)) {
+                cardPinned = msCtrlrSaveCheckpoint(stick, card, protect);
+                if (!cardPinned) throw std::runtime_error("The card couldn't be saved before the restore.");
+            }
+        }
+        bool GoBack() {
+            bool ok = rita.Load(state.size(), state.data());
+            if (auto* stick = rita.GetMemoryStick(); cardPinned && msCtrlrPresent(stick))
+                ok = msCtrlrRestoreCheckpoint(stick, card, protect) && ok;
+            rita.SetFramebufferDirty();
+            return ok;
+        }
+    };
+    Reply phoneJob(commands::Context& ctx, const std::string& command, const std::string& argument, const std::string& id) {
         auto* rita = dynamic_cast<RitaSoc*>(ctx.soc);
         if (!rita) return {false, "unsupported", "This device has no mRouter PC link."};
-        // A cable attached for the sync comes off after it.
-        struct Cable {
-            RitaSoc& rita;
-            bool attached{false};
-            ~Cable() {
-                std::string ignored;
-                if (attached) rita.SetPcLink(false, ignored);
-            }
-        } cable{*rita};
-        if (!rita->PcLink()) {
-            std::string why;
-            if (!rita->SetPcLink(true, why)) return {false, "pc-link", why};
-            cable.attached = true;
+        const auto device = rita->GetDeviceType();
+        PhoneJob job{*this, *rita, id};
+        const frondSync::PhoneBackup::Options options{device == deviceTypeSonyEricssonP800 ? "P800" : device == deviceTypeSonyEricssonP910 ? "P910i" : "P900",
+                                                      msCtrlrInserted(rita->GetMemoryStick())};
+        if (command == "phone-backups") {
+            // Only reads the profile's folder.
+            frondNet::SlirpIp none(nullptr, 1500, frondNet::SlirpIp::Mode::mRouter);
+            std::string text;
+            for (const auto& name : frondSync::PhoneBackup(none, options, {}, {}, {}).List()) text += encode(name) + '\n';
+            return {true, "backups", text};
         }
-        const auto run = [rita] { rita->Run(rita->CoreHz() / 200, 0); };
-        auto nextProgress = std::chrono::steady_clock::time_point{};
-        const auto pump = [&] {
-            GuestFiles::CheckCancel([&] { return cancelFiles(job); });
-            const auto now = std::chrono::steady_clock::now();
-            if (now >= nextProgress) {
-                nextProgress = now + std::chrono::seconds(1);
-                event("file-progress", "");
-                flush();
+        std::string name, why;
+        frondSync::Bytes sis;
+        if (command == "install") {
+            const auto file = std::filesystem::u8path(argument);
+            name = file.filename().u8string();
+            std::error_code sizeError;
+            const auto size = std::filesystem::file_size(file, sizeError);
+            if (sizeError || size >= (64u << 20) || !frondSync::IsSisFileName(name))
+                return {false, "install", "Choose a readable .sis file up to 64 MB."};
+            sis.resize(size);
+            std::ifstream input(file, std::ios::binary);
+            if (!input.read(reinterpret_cast<char*>(sis.data()), std::streamsize(size))) return {false, "read", "Couldn't read the .sis file."};
+            why = frondSync::SisProblem(sis);
+            if (!why.empty()) return {false, "install", why};
+        }
+        if (!job.Connect(why)) return {false, "pc-link", why};
+        if (command == "phone-sync" || command == "install") {
+            job.WaitForLink();
+            frondSync::PhoneSync sync(*rita->PcLink(), [&] { job.Pump(); }, [&] { job.Run(); },
+                                      [&](const auto& question) { return job.Ask(question); });
+            if (command == "install") return {true, "installed", sync.Install(name, sis)};
+            return {true, "synced", sync.Run()};
+        }
+        frondSync::PhoneBackup backup(*rita->PcLink(), options, [&](const std::string& text) { job.Pump(text); }, [&] { job.Run(); }, [&] { rita->Reset(); });
+        if (command == "phone-backup") return {true, "done", backup.Backup()};
+        PhoneCheckpoint before{*rita};
+        try {
+            return {true, "done", backup.Restore(argument, [&] { before.Take(); })};
+        } catch (const std::exception& error) {
+            const bool cancelled = dynamic_cast<const GuestFiles::Cancelled*>(&error);
+            const std::string message = cancelled ? "Cancelled." : error.what();
+            if (before.state.empty()) {
+                if (cancelled) throw;
+                return {false, "restore", message};
             }
-            run();
-        };
-        // The phone takes a few seconds to register once the cable is in.
-        for (int i = 0; i < 30 * 200 && !rita->PcLink()->MRouterRegistered(); ++i) pump();
-        frondSync::PhoneSync sync(*rita->PcLink(), pump, run);
-        return {true, "synced", sync.Run()};
+            if (!before.GoBack()) return {false, "restore", message + " The phone couldn't be put back as it was. Close the machine without saving."};
+            if (cancelled) throw;
+            return {false, "restore", message + " The phone is back as it was before the restore."};
+        }
     }
     Reply pcFiles(commands::Context& ctx, const std::string& command, const std::string& argument,
                   const std::string& job) {
@@ -1763,9 +1861,10 @@ class DesktopControl {
             return {true, "protection", protectedSlot ? "read-only" : "writable"};
         }
         if (command.rfind("pc-files-", 0) == 0) return pcFiles(ctx, command, path, job);
-        if (command == "phone-sync") {
-            if (!path.empty()) return {false, "argument", "This command takes no argument."};
-            return phoneSync(ctx, job);
+        if (command == "phone-sync" || command == "phone-backup" || command == "phone-backups" || command == "phone-restore") {
+            if (path.empty() != (command != "phone-restore"))
+                return {false, "argument", command == "phone-restore" ? "Choose a backup." : "This command takes no argument."};
+            return phoneJob(ctx, command, path, job);
         }
         const bool msFilesCommand = command == "ms-files" || command == "ms-get" || command == "ms-put" ||
             command == "ms-mkdir" || command == "ms-delete" || command == "ms-rename";
@@ -1773,6 +1872,7 @@ class DesktopControl {
         if (fileCommand && !frondPosix::IsAbsolutePath(path)) return {false, "argument", "An absolute file path is required."};
         if (!fileCommand && !msFilesCommand && command != "sd-create" && command != "ms-create" && command != "sd-put-in" && command != "ms-put-in" && command != "sd2-create" && command != "sd2-put-in" && command != "ms-read-only" && command != "launch-app" && command != "delete-db" && command != "db-list" && command != "network-mode" && command != "keyboard-attach" && command != "keyboard-key" && command != "gamepad" && command != "gamepad-key" && command != "controller-map" && command != "rumble" && command != "app-active" && command != "serial-mode" && command != "usb-mode" && command != "irda-mode" && command != "irprinter" && command != "serialprinter" && command != "wprt-printer" && command != "printer" && command != "bluetooth-mode" && command != "pc-link-mode" && command != "sound-mode" && command != "display" && command != "microphone-mode" && command != "camera-mode" && command != "hold" && command != "phone-power" && command != "phone-sim" && command != "phone-signal" && command != "battery" && command != "rita-flip" && command != "zaurus-lid" && command != "zaurus-battery-door" && command != "ipaq-battery-door" && command != "headphones" && command != "headphones-preference" && command != "zaurus-remote" && command != "zaurus-remote-key" && command != "cradle-button" && command != "voice-key" && command != "cradle" && command != "speed" && command != "sync-profile" && command != "sync-start" && command != "activesync-start" && command != "activesync-answer" && !path.empty()) return {false, "argument", "This command takes no argument."};
         if (command == "install") {
+            if (dynamic_cast<RitaSoc*>(ctx.soc)) return phoneJob(ctx, command, path, job);
             if (X51v(ctx.soc)) {
                 const auto file = std::filesystem::u8path(path);
                 const auto name = file.filename().u8string();

@@ -128,6 +128,9 @@ inline bool palmBackups(frondFirmware::Device device) {
     return frondFirmware::palmOs(device) && frondFirmware::guestServices(device) && internalFiles(device);
 }
 
+// A Sony Ericsson phone installs, backs up and restores over its PC link.
+inline bool phoneLink(frondFirmware::Device device) { return frondFirmware::isRita(device); }
+
 enum class Id { Hold, Keyboard, Gamepad, Microphone, Network, Phone, SyncManager, Applications, Storage, Display, Connections, PcLink, Screenshot, TouchControls, HideBar, FullScreen,
                 Save, SaveCopy, Log, Reset, UpdateMode, HardReset, SaveStop };
 

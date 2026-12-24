@@ -2,7 +2,8 @@
 
 // Contacts, Calendar and Tasks of a Sony Ericsson P800, P900 or P910i synced with the machine's profile over the
 // PC link. Frond starts the phone's own Remote sync through ConSvr, and the phone then connects
-// to the PC as a SyncML client. Runs on the emulation thread and pumps the guest while it waits.
+// to the PC as a SyncML client. The profile's queued .sis files go in through the phone's installer after a sync, or
+// by themselves. Runs on the emulation thread and pumps the guest while it waits.
 
 #include <algorithm>
 #include <chrono>
@@ -16,17 +17,54 @@
 #include "SyncMl.h"
 #include "SyncStore.h"
 #include "net/MRouterFileSession.h"
+#include "net/MRouterInstall.h"
 
 namespace frondSync {
 
 class PhoneSync {
    public:
     // pump runs the guest for 5 ms and throws to stop the sync. run does the same without a chance to stop.
-    PhoneSync(frondNet::SlirpIp& network, std::function<void()> pump, std::function<void()> run)
-        : network(network), pump(std::move(pump)), run(std::move(run)) {}
+    // ask shows the installer's questions, and may pump too.
+    using Ask = frondNet::mRouterFiles::InstallClient::Ask;
+    PhoneSync(frondNet::SlirpIp& network, std::function<void()> pump, std::function<void()> run, Ask ask = {})
+        : network(network), pump(std::move(pump)), run(std::move(run)), ask(std::move(ask)) {}
 
     // The sync's summary. Throws when it fails, with the changes of an unfinished database dropped.
     std::string Run() {
+        return Job([this] {
+            auto message = Exchange();
+            assignment.lastSync = NowSeconds();
+            std::string ignored;
+            library.FinishAssignment(assignment, ignored);
+            std::string failed;
+            const auto installed = InstallQueued(failed);
+            if (!installed.empty()) message += " " + installed;
+            if (!failed.empty()) message += " " + failed;
+            return message;
+        });
+    }
+
+    // Queues a .sis for this phone and installs everything queued for it. Throws when a file couldn't go on.
+    std::string Install(const std::string& name, const Bytes& sis) {
+        return Job([&] {
+            InstallItem item;
+            std::string error, failed;
+            if (!profile.QueueInstall(key, name, sis, item, error, "sis")) throw std::runtime_error(error);
+            std::string installed;
+            try {
+                installed = InstallQueued(failed);
+            } catch (...) {
+                // A stopped install isn't tried again at the next sync.
+                profile.RemoveInstall(item.id, error);
+                throw;
+            }
+            if (!failed.empty()) throw std::runtime_error(installed.empty() ? failed : failed + " " + installed);
+            return installed;
+        });
+    }
+
+   private:
+    std::string Job(const std::function<std::string()>& job) {
         auto& manager = SyncManager::Get();
         if (manager.Status().state == SyncStatus::State::syncing) throw std::runtime_error("A sync is already running.");
         if (!network.MRouterRegistered()) throw std::runtime_error("Connect the phone in PC connect mode.");
@@ -40,10 +78,7 @@ class PhoneSync {
         });
         try {
             Open();
-            const auto message = Exchange();
-            assignment.lastSync = NowSeconds();
-            std::string ignored;
-            library.FinishAssignment(assignment, ignored);
+            const auto message = job();
             End(true, message);
             return message;
         } catch (const std::exception& e) {
@@ -52,7 +87,6 @@ class PhoneSync {
         }
     }
 
-   private:
     static constexpr uint16_t port = 8080;
     static constexpr int stepsPerSecond = 200;  // of guest time
     // The phone writes a message's items before it answers, and shows its own dialogs first.
@@ -96,6 +130,53 @@ class PhoneSync {
             throw std::runtime_error("The device's profile assignment changed.");
         assignment = *selected;
         manager.Update([&](SyncStatus& s) { s.profile = current->name; });
+    }
+
+    // The programs that went on, with what didn't in failed. A file that wasn't tried stays queued.
+    std::string InstallQueued(std::string& failed) {
+        using namespace frondNet::mRouterFiles;
+        std::string installed;
+        for (const auto& item : profile.PendingInstalls(key)) {
+            if (item.target != "sis") continue;
+            SyncManager::Get().Update([](SyncStatus& s) { s.stage = "install"; });
+            bool stopped = false;
+            const auto step = [&] {
+                stopped = true;
+                pump();
+                stopped = false;
+            };
+            const auto question = [&](const InstallQuestion& q) {
+                if (!ask) return InstallAnswer{};
+                stopped = true;
+                auto answer = ask(q);
+                stopped = false;
+                return answer;
+            };
+            std::string message = "Installed";
+            bool ok = false;
+            try {
+                Bytes sis;
+                if (!profile.LoadInstall(item.id, sis)) throw std::runtime_error("The queued file is damaged.");
+                Session link(network, network.MRouterFiles(), "install", step, std::chrono::minutes(5));
+                InstallClient phone(link);
+                const auto product = phone.Install(item.fileName, sis, question, [](size_t done, size_t total) {
+                    SyncManager::Get().Update([&](SyncStatus& s) {
+                        s.done = int(done);
+                        s.total = int(total);
+                    });
+                });
+                ok = true;
+                installed += (installed.empty() ? "Installed " : ", ") + (product.empty() ? item.fileName : product);
+            } catch (const std::exception& e) {
+                if (stopped) throw;
+                message = e.what();
+                // An installer that stopped leaves the phone's service unusable.
+                if (message == "The phone's install connection closed.") message = "The phone's installer stopped. Restart the phone and try again.";
+                failed += (failed.empty() ? "" : " ") + item.fileName + ": " + message;
+            }
+            profile.FinishInstall(item.id, ok, message);
+        }
+        return installed.empty() ? installed : installed + ".";
     }
 
     std::string Exchange() {
@@ -250,6 +331,7 @@ class PhoneSync {
 
     frondNet::SlirpIp& network;
     const std::function<void()> pump, run;
+    const Ask ask;
     std::string key;
     SyncLibrary library;
     ProfileSyncLock lock;

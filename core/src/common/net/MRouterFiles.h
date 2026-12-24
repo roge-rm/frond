@@ -211,6 +211,22 @@ class Client {
         Empty(folder ? 0x21 : 0x1b, request, folder ? "Remove folder" : "Delete file");
     }
 
+    // Read only 1, hidden 2, system 4 and archive 0x20.
+    void SetAttributes(const std::string& path, uint32_t set, uint32_t clear) {
+        auto request = Word(set);
+        Append32(request, clear);
+        AppendPath(request, path);
+        Empty(0x22, request, "Set file attributes");
+    }
+
+    // Microseconds since 0 AD.
+    void SetModified(const std::string& path, uint64_t time) {
+        auto request = Word(uint32_t(time));
+        Append32(request, uint32_t(time >> 32));
+        AppendPath(request, path);
+        Empty(0x24, request, "Set file time");
+    }
+
    private:
     static constexpr size_t chunkBytes = 512;
     static constexpr int32_t endOfFile = -25;
