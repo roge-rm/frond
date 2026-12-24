@@ -9863,7 +9863,10 @@
         "gps"
       ],
       "hardware_supported": [
-        "usb"
+        "usb",
+        "backlight",
+        "battery",
+        "indicators"
       ],
       "colour_lcd": false,
       "os": "windows-ce",
