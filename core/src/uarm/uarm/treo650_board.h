@@ -64,7 +64,10 @@ public:
         if (!storage) return;
         if (pins.asic) flash.emplace(storage);
         else flashG4.emplace(storage);
-        if (&pins == &centroPins) disk.emplace(storage, 256u * DiskOnChipG4::rowsPerBlock, 256u * DiskOnChipG4::rowsPerBlock);
+        if (&pins == &centroPins) {
+            disk.emplace(storage, 256u * DiskOnChipG4::rowsPerBlock, 256u * DiskOnChipG4::rowsPerBlock);
+            gpioBattery = Ds2761(1150, Ds2761::Model::ds2780);
+        }
     }
 
     bool Attach(ArmMem* mem, PxaGpio* gpioPins, GetEmuTime guestTime, Reschedule schedule) {

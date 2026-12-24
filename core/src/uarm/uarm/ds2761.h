@@ -6,13 +6,15 @@
 
 #include "BatteryPower.h"
 
-// The Treos' DS2761 battery monitor, a 1-Wire chip in the pack. Bytes go through Transfer, a bit at a time on a
-// GPIO through Ds2761Wire.
+// The Treos' DS2761 battery monitor, a 1-Wire chip in the pack, or the Centro's DS2780. Bytes go through Transfer, a
+// bit at a time on a GPIO through Ds2761Wire.
 class Ds2761 {
 public:
     enum class Phase : uint8_t { romCommand, readRom, matchRom, function, readAddress, writeAddress, read, write, idle };
 
-    explicit Ds2761(unsigned capacityMah);
+    enum class Model : uint8_t { ds2761, ds2780 };
+
+    explicit Ds2761(unsigned capacityMah, Model model = Model::ds2761);
     void SetBattery(const BatteryPower& battery);
     void SetCurrent(const BatteryPower& battery, bool chargerEnabled);
 
@@ -32,7 +34,10 @@ public:
     Phase phase = Phase::romCommand;
 
 private:
+    bool Writable(uint32_t address) const;
+
     unsigned capacity;
+    Model model;
     std::array<uint8_t, 8> id{0x30, 1};
 };
 

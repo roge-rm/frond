@@ -1,6 +1,7 @@
 #include "ds2761.h"
 
-Ds2761::Ds2761(unsigned capacityMah) : capacity(capacityMah) {
+Ds2761::Ds2761(unsigned capacityMah, Model model) : capacity(capacityMah), model(model) {
+    if (model == Model::ds2780) id[0] = 0x32;
     // The 1-Wire ID with its Dallas CRC over the family and serial.
     uint8_t crc = 0;
     for (unsigned i = 0; i < 7; ++i) {
@@ -9,6 +10,19 @@ Ds2761::Ds2761(unsigned capacityMah) : capacity(capacityMah) {
     }
     id.back() = crc;
 
+    if (model == Model::ds2780) {
+        // The pack at 25 C with a 20 milliohm sense resistor, 0.3125 mAh a count, and no wear.
+        memory[0x0a] = 0x19;
+        memory[0x14] = 0x80;
+        memory[0x16] = 0x7f;
+        memory[0x17] = 0xff;
+        const unsigned full = capacity * 16 / 5;
+        memory[0x62] = memory[0x6a] = full >> 8;
+        memory[0x63] = memory[0x6b] = full & 0xff;
+        memory[0x69] = 50;  // the resistor as a conductance
+        SetBattery({});
+        return;
+    }
     // The pack at 25 C, with its capacity in units of 10 mAh.
     memory[0x00] = 3;
     memory[0x18] = 0x19;
@@ -29,16 +43,30 @@ void Ds2761::SetBattery(const BatteryPower& battery) {
     const unsigned voltage = BatteryPower::CurveCentivolts(volts, percent);
     // Voltage: 4.88 mV/count. Current: 0.625 mA/count. Charge: 0.25 mAh/count.
     write(0x0c, uint16_t(((voltage * 10000 + 2440) / 4880) << 5));
-    write(0x10, uint16_t(capacity * 4 * percent / 100));
+    if (model == Model::ds2780) {
+        memory[0x06] = percent;  // of the full charge, in % and in 0.3125 mAh counts
+        write(0x10, uint16_t(capacity * 16 / 5 * percent / 100));
+    } else {
+        write(0x10, uint16_t(capacity * 4 * percent / 100));
+    }
     SetCurrent(battery, false);
 }
 
 void Ds2761::SetCurrent(const BatteryPower& battery, bool chargerEnabled) {
     const bool charging = chargerEnabled && battery.ChargeInProgress();
     const int milliamp = charging ? 300 : battery.ExternalPower() ? 0 : -100;
-    const auto current = uint16_t(milliamp * 8 / 5 * 8);
+    // The DS2780 counts 78.125 uA.
+    const auto current = uint16_t(model == Model::ds2780 ? milliamp * 64 / 5 : milliamp * 8 / 5 * 8);
     memory[0x0e] = current >> 8;
     memory[0x0f] = current & 0xff;
+}
+
+bool Ds2761::Writable(uint32_t address) const {
+    if (model == Model::ds2780)
+        return address == 0x01 || (address >= 0x10 && address <= 0x15) || (address >= 0x20 && address < 0x30) ||
+               (address >= 0x60 && address < 0x80);
+    return address < 0x0c || (address >= 0x10 && address <= 0x11) || (address >= 0x20 && address < 0x40) ||
+           (address >= 0x80 && address < 0x90);
 }
 
 uint8_t Ds2761::Transfer(uint8_t input) {
@@ -70,9 +98,7 @@ uint8_t Ds2761::Transfer(uint8_t input) {
             break;
         case Phase::write:
             if (index < memory.size()) {
-                if (index < 0x0c || (index >= 0x10 && index <= 0x11) || (index >= 0x20 && index < 0x40) ||
-                    (index >= 0x80 && index < 0x90))
-                    memory[index] = input;
+                if (Writable(index)) memory[index] = input;
                 ++index;
             }
             break;
