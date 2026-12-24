@@ -9,10 +9,12 @@
 namespace {
 // Resources.
 constexpr uint8_t interfaceCheck = 0x00, securityCode = 0x08, simCard = 0x09, network = 0x0a, audioControl = 0x0b,
-                  phoneState = 0x15, phoneEnergy = 0x17, phoneClock = 0x19, phoneInformation = 0x1b,
+                  phoneKeys = 0x0c, phoneState = 0x15, phoneEnergy = 0x17, phoneClock = 0x19, phoneInformation = 0x1b,
                   soundAccessory = 0x1c, permanentMemory = 0x23, lights = 0x3a, simLock = 0x53;
 constexpr uint8_t checkObject = 0x1f, checkRequest = 1, checkReply = 2, checksumGood = 0xa7;
-constexpr uint8_t stateNormal = 1;
+constexpr uint8_t stateNormal = 1, stateOff = 0x0a, stateStarted = 3, stateReached = 4;
+// The objects that ask to hear of a change of phone state, always the same two.
+constexpr uint8_t networkListener = 0x52, phoneStateListeners[] = {0x4a, networkListener};
 // Where the phone is registered, in the first block of a network answer.
 constexpr uint8_t networkOk = 0, homeNetwork = 0, notAllowed = 6, chosenByPhone = 2;
 constexpr uint8_t registrationBlock = 0, signalBlock = 4, cellBlock = 9, operatorBlock = 0x0a;
@@ -125,9 +127,36 @@ void NokiaIsi::receive(const uint8_t* message, size_t size, uint64_t now) {
     }
 }
 
+// It goes to the driver that asked for the phone's keys, which has a fixed object.
+void NokiaIsi::powerKey(bool down, uint64_t now) {
+    constexpr uint8_t keyDriver = 0x69, powerKeyNumber = 0xe0;
+    if (!send) return;
+    send(sendContext, {0, 0, 0, phoneKeys, 12, 0, keyDriver, 0, 0, 0, 0, 0, 1, 8, powerKeyNumber, 1, uint8_t(down), 0}, now);
+}
+
 void NokiaIsi::state(const Request& request) {
     switch (request.id()) {
-        case 0x02: reply(request, 0x65, {stateNormal, stateNormal}); break;
+        case 0x01:
+            // Switches the phone off (0x0a) or back on (1). The drivers waiting for it hear when it starts and when it's done.
+            powered = request.data(0) != stateOff;
+            reply(request, 0x64, {0, 0});
+            if (!send) break;
+            for (const uint8_t object : phoneStateListeners)
+                for (const uint8_t step : {stateStarted, stateReached})
+                    send(sendContext, {0, 0, 0, phoneState, 6, 0, object, 0, 0, 0xc0, request.data(0), step}, request.now);
+            if (powered) {
+                // Back on, the phone starts its SIM and registers again. The idle screen waits for it.
+                send(sendContext, {0, 0, 0, simCard, 6, 0, networkListener, 0, 0, 0xed, 0, 0}, request.now);
+                auto where = registered();
+                where.insert(where.begin(), {0, 0, 0, network, uint8_t(where.size() + 4), 0, networkListener, 0, 0, 0x1e});
+                send(sendContext, std::move(where), request.now);
+            }
+            break;
+        case 0x02: {
+            const uint8_t now = powered ? stateNormal : stateOff;
+            reply(request, 0x65, {now, now});
+            break;
+        }
         case 0x0b: reply(request, 0x6e, {0, 0}); break;
         case 0x12: reply(request, 0x75, {0, 0}); break;
         // Whether the cover lights are on: no.
@@ -209,25 +238,30 @@ void NokiaIsi::registration(const Request& request) {
         if (sim) reply(request, 0x0c, {networkOk, 1, signalBlock, 4, signalPercent, 0});
         else reply(request, 0x0c, {networkOk, 0});
     } else if (request.id() == 0) {
-        std::vector<uint8_t> data{networkOk, 1, registrationBlock, 8, sim ? homeNetwork : notAllowed,
-                                  sim ? chosenByPhone : uint8_t(0), 0, 0, 0, 0};
-        if (sim) {
-            const auto code = operatorNumber(frondRadio::VirtualSim::operatorCode);
-            data[1] = 3;
-            data.insert(data.end(), {cellBlock, 20, locationArea >> 8, uint8_t(locationArea), cell >> 24,
-                                     uint8_t(cell >> 16), uint8_t(cell >> 8), uint8_t(cell), code[0], code[1], code[2],
-                                     0, 0, 0, 0, 0, 0, 0, 0, 0});
-            const auto name = frondRadio::VirtualSim::operatorName;
-            const size_t length = (6 + 2 * name.size() + 3) / 4 * 4, start = data.size();
-            data.resize(start + length);
-            data[start] = operatorBlock;
-            data[start + 1] = length;
-            data[start + 2] = 1;
-            data[start + 5] = name.size();
-            for (size_t i = 0; i < name.size(); ++i) data[start + 7 + 2 * i] = name[i];
-        }
+        auto data = registered();
+        data.insert(data.begin(), networkOk);
         reply(request, 1, std::move(data));
     }
+}
+
+// How many blocks follow, then where the phone is registered.
+std::vector<uint8_t> NokiaIsi::registered() const {
+    std::vector<uint8_t> data{1, registrationBlock, 8, sim ? homeNetwork : notAllowed, sim ? chosenByPhone : uint8_t(0), 0, 0, 0, 0};
+    if (!sim) return data;
+    const auto code = operatorNumber(frondRadio::VirtualSim::operatorCode);
+    data[0] = 3;
+    data.insert(data.end(), {cellBlock, 20, locationArea >> 8, uint8_t(locationArea), cell >> 24,
+                             uint8_t(cell >> 16), uint8_t(cell >> 8), uint8_t(cell), code[0], code[1], code[2],
+                             0, 0, 0, 0, 0, 0, 0, 0, 0});
+    const auto name = frondRadio::VirtualSim::operatorName;
+    const size_t length = (6 + 2 * name.size() + 3) / 4 * 4, start = data.size();
+    data.resize(start + length);
+    data[start] = operatorBlock;
+    data[start + 1] = length;
+    data[start + 2] = 1;
+    data[start + 5] = name.size();
+    for (size_t i = 0; i < name.size(); ++i) data[start + 7 + 2 * i] = name[i];
+    return data;
 }
 
 void NokiaIsi::audio(const Request& request) {

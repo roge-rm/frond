@@ -5,6 +5,7 @@
 #include <utility>
 
 #include "CPCrc.h"
+#include "helen_cover.h"
 #include "helen_doc_image.h"
 #include "machine_state_archive.h"
 #include "memory_buffer.h"
@@ -13,7 +14,7 @@
 namespace {
 constexpr uint32_t sessionRevision = 1;
 constexpr uint32_t machineSection = stateFourcc("HELN"), socSection = stateFourcc("OMAP"), ramSection = stateFourcc("RAM0"),
-                   diskSection = stateFourcc("DISK");
+                   diskSection = stateFourcc("DISK"), coverSection = stateFourcc("COVR");
 constexpr uint32_t sdramBase = 0x10000000;
 
 const Omap1510Board* boardFor(HelenMachine::Model model) {
@@ -62,7 +63,10 @@ bool HelenMachine::start() {
     next->setTrace(observe, this);
     next->setPhone(&cmt);
     if (disk) next->setDiskOnChip(disk.get());
-    if (soc) next->preserveRtcFrom(*soc);
+    if (soc) {
+        next->preserveRtcFrom(*soc);
+        next->setHelenLid(soc->helenLidOpen());
+    }
     soc = std::move(next);
     return true;
 }
@@ -139,6 +143,11 @@ bool HelenMachine::saveState(std::vector<uint8_t>& out, std::string& why) const 
     auto rows = file.begin(diskSection, sessionRevision);
     for (auto& [page, bytes] : pages) rows.Do32(page).DoBuffer(bytes.data(), bytes.size());
     file.end();
+    auto cover = file.begin(coverSection, sessionRevision);
+    soc->helenCover().archive(cover);
+    bool powered = self.cmt.services().isPowered();
+    cover.DoBool(powered);
+    file.end();
     file.finish();
     why.clear();
     return true;
@@ -184,6 +193,18 @@ std::unique_ptr<HelenMachine> HelenMachine::reopen(Model model, std::vector<uint
     if (!loader.Load(hardware.data(), hardware.size(), *machine->soc)) {
         why = "Couldn't restore the Nokia's hardware.";
         return {};
+    }
+    // Saves from before the cover screen worked don't have it. The guest draws it again when the lid closes.
+    if (const auto* coverAt = file.find(coverSection)) {
+        auto cover = file.reader(*coverAt);
+        machine->soc->helenCover().archive(cover);
+        bool powered = true;
+        cover.DoBool(powered);
+        machine->cmt.services().setPowered(powered);
+        if (!cover.complete() || !machine->soc->helenCover().valid()) {
+            why = "The Nokia Series 80 session's cover screen is damaged.";
+            return {};
+        }
     }
     why.clear();
     return machine;

@@ -129,14 +129,15 @@ constexpr KeyId spitzKey(int sense, int strobe) {
     }
 }
 
-// Nokia Series 80 key by its number (helen_keys.h), 8 to 95 and 0x70 to 0x73.
+// Nokia Series 80 key by its number (helen_keys.h), 8 to 95 and the lid's 0x70 to 0x88. No key has
+// number 71, which keyIdLid falls on.
 constexpr KeyId nokiaS80Key(int number) {
-    if (number >= 0x70 && number < 0x74) return KeyId(keyIdKeyboard + 88 + number - 0x70);
+    if (number >= 0x70 && number < 0x89) return KeyId(keyIdKeyboard + 88 + number - 0x70);
     return number >= 8 && number < 96 ? KeyId(keyIdKeyboard + number - 8) : keyInvalid;
 }
 constexpr int nokiaS80KeyNumber(KeyId key) {
     const int index = int(key) - keyIdKeyboard;
-    if (index < 0 || index >= 92) return -1;
+    if (index < 0 || index >= 113) return -1;
     return index < 88 ? index + 8 : index - 88 + 0x70;
 }
 

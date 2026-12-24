@@ -29,11 +29,17 @@ class NokiaIsi {
     void setSim(bool inserted) { sim = inserted; }
 
     void receive(const uint8_t* message, size_t size, uint64_t now);
+    // The power key is on the phone's side. The computer hears of it by a message.
+    void powerKey(bool down, uint64_t now);
 
-    // Clocks count from 0 again. The memory, the settings and the time stay.
+    // Clocks count from 0 again and the phone is on. The memory, the settings and the time stay.
     void restart(uint64_t now) {
         if (clockSet) *clockSet += uint32_t(now / clockHz);
+        powered = true;
     }
+    // Whether the phone is on. Saved apart from the rest, as older saves don't have it.
+    bool isPowered() const { return powered; }
+    void setPowered(bool on) { powered = on; }
     // What the phone remembers, for StateWriter and StateReader.
     template <class A> void archive(A& a);
 
@@ -46,6 +52,7 @@ class NokiaIsi {
     void security(const Request& request);
     void card(const Request& request);
     void registration(const Request& request);
+    std::vector<uint8_t> registered() const;
     void audio(const Request& request);
     void energy(const Request& request);
     void information(const Request& request);
@@ -58,6 +65,8 @@ class NokiaIsi {
     std::map<uint16_t, std::vector<uint8_t>> records;
     std::map<uint8_t, uint8_t> settings;
     bool sim = false;
+    // Off, the computer still runs and the cover stays dark.
+    bool powered = true;
 };
 
 template <class A> void NokiaIsi::archive(A& a) {

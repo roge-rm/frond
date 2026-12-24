@@ -12,9 +12,17 @@ enum Key : uint8_t {
     space = 72, apostrophe = 73, semicolon = 75, period = 76, comma = 77, backspace = 80, equals = 81,
     enter = 88, hash = 89, slash = 92
 };
-// The four buttons beside the screen, from the top. They are in the lid, on the cover keypad's matrix.
-constexpr uint8_t command[] = {0x70, 0x71, 0x72, 0x73};
-constexpr bool inLid(unsigned key) { return key >= command[0] && key <= command[3]; }
+// The lid's keys are on a matrix of their own, five to a row from here.
+constexpr uint8_t matrix = 0x70, matrixEnd = matrix + 25;
+constexpr bool inLid(unsigned key) { return key >= matrix && key < matrixEnd; }
+// The four buttons beside the screen, from the top.
+constexpr uint8_t command[] = {matrix + 3, matrix + 4, matrix + 8, matrix + 9};
+// The cover's keypad. Its select key is the middle of the ring.
+constexpr uint8_t coverUp = matrix, coverLeftSoft = matrix + 1, coverRightSoft = matrix + 2, coverSelect = matrix + 5,
+                  coverCall = matrix + 6, coverEnd = matrix + 7, coverDown = matrix + 10, coverStar = matrix + 14,
+                  coverLeft = matrix + 15, coverRight = matrix + 20, coverHash = matrix + 24;
+constexpr uint8_t coverDigits[] = {matrix + 19, matrix + 11, matrix + 12, matrix + 13, matrix + 16,
+                                   matrix + 17, matrix + 18, matrix + 21, matrix + 22, matrix + 23};
 // Desk, Telephone, Messaging, Web, Contacts, Documents, Calendar and My own.
 constexpr uint8_t application[] = {31, 29, 28, 25, 27, 30, 26, 24};
 constexpr uint8_t digits[] = {83, 38, 37, 36, 32, 33, 34, 35, 86, 82};

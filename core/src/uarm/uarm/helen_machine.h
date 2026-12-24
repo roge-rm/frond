@@ -50,6 +50,7 @@ class HelenMachine {
     const Omap1510& hardware() const { return *soc; }
     uint64_t elapsed() const { return past + soc->cycles(); }
     NokiaCmt& phone() { return cmt; }
+    void pressPowerKey(bool down) { cmt.services().powerKey(down, soc->cycles()); }
     ArmCpu* cpu() const { return soc->cpu(); }
     void setTrace(Omap1510::Trace trace, void* context);
     // Runs to an elapsed clock, or until the hardware stops at an address nothing answers.

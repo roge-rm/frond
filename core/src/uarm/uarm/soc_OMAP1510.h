@@ -13,6 +13,7 @@
 
 struct AudioQueue;
 class DiskOnChip;
+class HelenCover;
 class NokiaCmt;
 
 template <typename Type> class Savestate;
@@ -117,6 +118,12 @@ class Omap1510 {
     void setDiskOnChip(DiskOnChip* chip);
     // The phone processor on UART2 of the Helen board. The caller owns it.
     void setPhone(NokiaCmt* phone);
+    // Opens or closes the Helen board's lid.
+    void setHelenLid(bool open);
+    bool helenLidOpen() const;
+    // Its cover screen (helen_cover.h).
+    HelenCover& helenCover();
+    const HelenCover& helenCover() const;
     // A key of the Helen board's keyboard by its controller number. It takes 16 changes at most until the
     // guest reads them.
     void pressHelenKey(unsigned number, bool down);

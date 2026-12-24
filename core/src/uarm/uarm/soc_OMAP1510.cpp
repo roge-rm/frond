@@ -1,4 +1,5 @@
 #include "soc_OMAP1510.h"
+#include "helen_cover.h"
 #include "helen_keys.h"
 
 #include <algorithm>
@@ -1575,20 +1576,35 @@ void Omap1510::setDiskOnChip(DiskOnChip* chip) { impl->extras.disk = chip; }
 void Omap1510::pressHelenKey(unsigned number, bool down) {
     if (!impl->board.helen) return;
     if (HelenKeys::inLid(number)) {
-        // The first pair is on row 0 and the second on row 1, both on the last two columns.
-        const unsigned index = number - HelenKeys::command[0];
-        const uint32_t bit = 1u << (5 * (3 + (index & 1)) + (index >> 1));
+        const unsigned place = number - HelenKeys::matrix;
+        const uint32_t bit = 1u << (5 * (place % 5) + place / 5);
         auto& keys = impl->keypad;
         keys.cover = down ? keys.cover | bit : keys.cover & ~bit;
         impl->inputChanged = true;
         if (keys.update()) impl->level2.pending |= 1u << 1;
         return;
     }
-    if (number >= 0x70) return;
+    if (number >= HelenKeys::matrix) return;
     impl->inputChanged = true;
     impl->extras.keyboard.push(number << 1 | (down ? 0 : 1));
     impl->updateKeyboardPin();
 }
+
+void Omap1510::setHelenLid(bool open) {
+    if (!impl->board.helen) return;
+    // Before the first instruction only the controller knows. It tells when it starts.
+    if (!impl->cycle) {
+        impl->extras.keyboard.open = open;
+        return;
+    }
+    impl->inputChanged = true;
+    impl->extras.keyboard.setLid(open);
+    impl->updateKeyboardPin();
+}
+
+bool Omap1510::helenLidOpen() const { return impl->extras.keyboard.open; }
+HelenCover& Omap1510::helenCover() { return impl->extras.panels.cover; }
+const HelenCover& Omap1510::helenCover() const { return impl->extras.panels.cover; }
 
 unsigned Omap1510::helenKeysWaiting() const { return impl->extras.keyboard.count; }
 bool Omap1510::restarting() const { return impl->restarting; }
@@ -1725,7 +1741,9 @@ AudioInputDemand Omap1510::microphoneDemand() const {
 
 bool Omap1510::passWait(uint64_t end) {
     if (!waiting()) return false;
-    // Nothing changes until the next deadline.
+    // A key can end the wait. Nothing else changes until the next deadline.
+    if (impl->inputChanged) impl->updateInterrupts();
+    if (!waiting()) return false;
     impl->cycle = std::max(impl->cycle + 1, std::min(end, impl->nextDeadline()));
     impl->tick();
     return true;

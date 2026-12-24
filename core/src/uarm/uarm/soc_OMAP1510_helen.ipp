@@ -29,6 +29,12 @@ struct HelenKeyboard {
         return byte;
     }
 
+    void setLid(bool nowOpen) {
+        if (nowOpen == open) return;
+        open = nowOpen;
+        push(open ? lidOpen : lidClosed);
+    }
+
     // It reports the lid when it starts.
     void setReset(bool on) {
         if (on == inReset) return;
@@ -101,12 +107,17 @@ struct HelenPanel {
 
 // One panel per uWire chip select.
 struct HelenPanels {
+    static constexpr unsigned coverSelect = 0;
     std::array<HelenPanel, 4> panels{};
+    HelenCover cover;
 
     // Words go out from the top of the transmit register.
     uint16_t transfer(unsigned select, uint16_t data, unsigned txBits, unsigned rxBits) {
         auto& panel = panels[select];
-        if (txBits == 9) panel.send(data >> 7);
+        if (txBits == 9) {
+            panel.send(data >> 7);
+            if (select == coverSelect) cover.send(data >> 7);
+        }
         return rxBits && rxBits <= 16 ? panel.receive(rxBits) : 0;
     }
 };
