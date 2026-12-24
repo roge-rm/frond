@@ -34,6 +34,8 @@ public:
     void SetUsbCable(bool attached);
     void ReplugUsbCable(bool attached);  // the same with a waiting sync left running
     bool UsbCableAttached() const { return usb; }
+    // The earliest time the cable can go back in after coming out.
+    uint64_t UsbPlugReadyAt() const { return usbPlugReadyAt; }
     bool SetUsbDock(const std::string& device);
     Pxa270Ohci& UsbDock() const { return *board->UsbHost(); }
     std::string UsbDockState() const;
@@ -177,6 +179,7 @@ private:
     unsigned usbCheckpoints = 0;
     uint64_t usbHostAt = UINT64_MAX;
     uint64_t usbDockPollAt = 0;
+    uint64_t usbPlugReadyAt = 0;
     uint32_t usbDesktopLink = 0;
     std::shared_ptr<frondSync::ActiveSyncSession> activeSync;
     std::unique_ptr<frondNet::DesktopLink> usbDesktop;

@@ -2,6 +2,7 @@
 #define FROND_ACTIVE_SYNC_PARTNERSHIP_H
 
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -15,7 +16,9 @@ namespace frondSync {
 bool HasActiveSyncPartnership(FrondRapi* client, uint32_t profileId, const std::string& deviceGuid);
 
 // Creates or verifies this profile's desktop partnership without reusing someone else's slot.
-uint32_t EnsureActiveSyncPartnership(FrondRapi* client, uint32_t profileId, const std::string& deviceGuid);
+// making runs before anything of a missing one is written to the device.
+uint32_t EnsureActiveSyncPartnership(FrondRapi* client, uint32_t profileId, const std::string& deviceGuid,
+                                     const std::function<void()>& making);
 
 // Makes this profile's partnership the current one, enables the Pocket Outlook providers Frond
 // serves (kinds; the others are turned off) and asks the device to start a Desktop AirSync sync with it. The device resets the

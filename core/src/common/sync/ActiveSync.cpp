@@ -466,7 +466,9 @@ void ActiveSyncSession::Run() {
             progress("partnership", 0, 0, {});
             try {
                 if (!AirSyncNewPartnership(profile, key, error)) throw std::runtime_error(error);
-                connected.userId = EnsureActiveSyncPartnership(client.get(), profile.PcId(), info.guid);
+                connected.userId = EnsureActiveSyncPartnership(client.get(), profile.PcId(), info.guid, [&] {
+                    if (!AirSyncNewFolderList(profile, key, error)) throw std::runtime_error(error);
+                });
                 if (!library.FinishAssignment(connected, error) || !profile.ConfirmActiveSyncPairing(key, error))
                     throw std::runtime_error(error);
                 paired = true;
