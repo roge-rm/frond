@@ -453,6 +453,9 @@ void ActiveSyncSession::Start() {
         status.transport = transport == Transport::dma ? "dma" : transport == Transport::serial ? "serial" : "usb";
         status.stage = "connecting";
     });
+    rapiPort = RapiPort::idle;
+    rapiRefusals = 0;
+    rapiUnavailable = false;
     running = true;
     worker = std::thread(&ActiveSyncSession::Run, this);
 }
@@ -496,17 +499,23 @@ void ActiveSyncSession::ReadApplications(SyncStream& control, SyncStream& rapi) 
 }
 
 void ActiveSyncSession::WaitForRapiPort(const std::function<void()>& slow) {
+    // More tries don't help, but the handheld recovers once the session has ended.
+    constexpr unsigned refusalLimit = 10;
     rapiPort = RapiPort::wanted;
     bool told = false;
-    for (const auto end = clock.Now() + waits.rapi; clock.Now() < end;) {
+    for (const auto end = clock.Now() + waits.rapi; clock.Now() < end && rapiRefusals < refusalLimit;) {
         if (pipes[0]->Ended() || pipes[1]->Ended()) throw std::runtime_error("Windows Mobile disconnected.");
         const auto state = rapiPort.load();
         if (state == RapiPort::connected) return;
         if (!told && state != RapiPort::wanted) told = true, slow();
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
-    throw std::runtime_error("The handheld doesn't take a sync connection (port 990). Disconnect it, wait two minutes, then "
-                             "connect it again.");
+    std::lock_guard lock(gaveUpMutex);
+    if (!gaveUp.empty() || pipes[0]->Ended() || pipes[1]->Ended()) throw std::runtime_error("Windows Mobile disconnected.");
+    // Kept as the reason, whatever ends the link after this.
+    gaveUp = "The handheld isn't ready yet. Connect again.";
+    rapiUnavailable = true;
+    throw std::runtime_error(gaveUp);
 }
 
 void ActiveSyncSession::Run() {

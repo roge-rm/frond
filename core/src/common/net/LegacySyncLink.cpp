@@ -494,6 +494,7 @@ struct LegacySyncLink::Impl final : IpNetwork {
             const bool silent = now >= dial->started + silentTime;
             if (pipe.Closed()) dial.reset();
             else if (dial->refused || silent) {
+                if (dial->refused) ++session->rapiRefusals;
                 session->rapiPort = dial->refused ? RapiPort::refused : RapiPort::silent;
                 dialAt = dial->refused ? now + refusedPause : now;
                 dial.reset();
