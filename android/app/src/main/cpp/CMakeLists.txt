@@ -132,9 +132,9 @@ target_link_libraries(frondcore PRIVATE EGL GLESv2)
 target_include_directories(frondcore PUBLIC
     "${UARM}/uarm" "${UARM}" "${FROND_CORE}/src/argparse" "${FROND_CORE}/src/sh3" "${FROND_CORE}/src/v30" "${FROND_CORE}/src/m68k32")
 target_link_libraries(frondcore PUBLIC frondcommon)
-# Audio decoders and the iLBC encoder for the Nokia 770 DSP.
+# Audio decoders and the iLBC encoder for the Nokia 770's DSP, and the decoders for the Nokia 9300's.
 set(maemo_codecs "${FROND_MAEMO_CODECS_ROOT}/${ANDROID_ABI}/install")
-set_source_files_properties(${maemo_board} PROPERTIES
+set_source_files_properties(${maemo_board} "${UARM}/native/HelenDecoders.cpp" PROPERTIES
     INCLUDE_DIRECTORIES "${maemo_codecs}/include"
     COMPILE_DEFINITIONS "FROND_MAEMO_FFMPEG;FROND_MAEMO_ILBC;FROND_MAEMO_FAAD")
 target_link_libraries(frondcore PRIVATE

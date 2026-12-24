@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "DeviceControls.h"
+#include "HelenDecoders.h"
 #include "SoC.h"
 #include "helen_cover.h"
 #include "helen_doc_image.h"
@@ -39,6 +40,7 @@ class HelenSoc final : public SoC {
 
     static std::unique_ptr<HelenSoc> Create(DeviceType5 device, std::vector<uint8_t> firmware, HelenMachine::Engine engine) {
         if (device != deviceTypeNokia9300 || !MatchesFirmware(firmware)) return {};
+        useHelenDecoders();
         auto soc = std::unique_ptr<HelenSoc>(new HelenSoc(device, std::move(firmware), engine));
         auto machine = soc->Fresh();
         if (!machine) return {};
@@ -116,6 +118,17 @@ class HelenSoc final : public SoC {
     bool Halted() const { return machine->fault().size != 0; }
     const HelenMachine& Machine() const { return *machine; }
 
+    AudioInputDemand MicrophoneDemand() override { return machine->microphoneDemand(); }
+    void SetMicrophoneSource(const AudioInputSource* source) override {
+        microphone = source;
+        machine->setMicrophoneSource(source);
+    }
+    void SetAudioOutputFenced(bool fenced) override {
+        audioFenced = fenced;
+        machine->setMicrophoneFenced(fenced);
+        UpdateAudioQueue();
+    }
+
     bool KeyboardAttached() const override { return false; }
     bool GuestServicesSupported() const override { return false; }
     bool LcdEnabled() override { return true; }
@@ -166,9 +179,9 @@ class HelenSoc final : public SoC {
     void OnSetFramebufferDirty() override { redraw = true; }
     bool OnSleep() override { return false; }
     void OnWakeup() override {}
-    void OnSetAudioQueue(AudioQueue*) override {}
-    void OnSetPcmOutputEnabled() override {}
-    void OnSetPcmSuspended() override {}
+    void OnSetAudioQueue(AudioQueue*) override { UpdateAudioQueue(); }
+    void OnSetPcmOutputEnabled() override { UpdateAudioQueue(); }
+    void OnSetPcmSuspended() override { UpdateAudioQueue(); }
     void OnSdInsert() override {
         cardLoaded = false;
         cardInserted = machine->insertCard(cardProtected);
@@ -218,7 +231,14 @@ class HelenSoc final : public SoC {
     void Replace(std::unique_ptr<HelenMachine> next) {
         SoC::Reset();
         machine = std::move(next);
+        machine->setMicrophoneSource(microphone);
+        machine->setMicrophoneFenced(audioFenced);
+        UpdateAudioQueue();
         Forget();
+    }
+
+    void UpdateAudioQueue() {
+        machine->setAudioQueue(pcmEnabled && !pcmSuspended && !audioFenced ? audioQueue : nullptr);
     }
 
     bool Open() const { return machine->hardware().helenLidOpen(); }
@@ -264,5 +284,7 @@ class HelenSoc final : public SoC {
     uint64_t jamEnd = 0, keyRelease = 0;
     std::optional<bool> lidWanted;
     bool redraw = true, shownOpen = true;
+    const AudioInputSource* microphone = nullptr;
+    bool audioFenced = false;
     bool cardProtected = false, cardLoaded = false;
 };

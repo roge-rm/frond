@@ -126,7 +126,7 @@ SOURCE_CXX =		 					\
 	uarm/rita_uart.cpp \
 	uarm/rita_board.cpp \
 	uarm/p900_machine.cpp \
-	uarm/helen_doc_image.cpp uarm/nokia_cmt.cpp uarm/nokia_isi.cpp uarm/nokia_xbus.cpp \
+	uarm/helen_doc_image.cpp uarm/nokia_cmt.cpp uarm/nokia_isi.cpp uarm/nokia_xbus.cpp uarm/nokia_dsp.cpp uarm/nokia_tone.cpp \
 	uarm/helen_machine.cpp \
 	uarm/windermere_machine.cpp			\
 	uarm/newton_machine.cpp \
@@ -281,6 +281,7 @@ SOURCE_CXX_NATIVE =						\
 	native/SdlRenderer.cpp				\
 	native/SdlEventHandler.cpp			\
 	native/JornadaSoc.cpp				\
+	native/HelenDecoders.cpp			\
 	native/SdlAudioDriver.cpp			\
 	native/ZodiacRtMidi.cpp				\
 	native/MagicCapLinkSession.cpp \
@@ -361,6 +362,9 @@ $(BUILDDIR_NATIVE)/native/omap2420_display.o: uarm/omap2420_display.cpp $(BUILDD
 	mkdir -p $(dir $@) $(DEPDIR_NATIVE)/native
 	$(CXX_NATIVE) -MT '$$(BUILDDIR_NATIVE)/native/omap2420_display.o' -MMD -MP -MF $(DEPDIR_NATIVE)/native/omap2420_display.d \
 		$(STD_CXX) $(CXXFLAGS_COMMON) $(CXXFLAGS_NATIVE) $(CXXFLAGS_NATIVE_EXTRA) $(MAEMO_CODEC_FLAGS) $(INCLUDE) $(INCLUDE_EXTRA) -c -o $@ $<
+
+$(BUILDDIR_NATIVE)/native/HelenDecoders.o: $(BUILDDIR_NATIVE)/native/maemo-codecs.config
+$(BUILDDIR_NATIVE)/native/HelenDecoders.o: CXXFLAGS_NATIVE_EXTRA += $(MAEMO_CODEC_FLAGS)
 
 LDFLAGS_NATIVE_EXTRA += $(MAEMO_CODEC_LIBS)
 

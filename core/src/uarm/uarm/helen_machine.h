@@ -48,6 +48,11 @@ class HelenMachine {
     void ejectCard();
     void protectCard(bool locked);
     bool cardPresent() const;
+    // Sound out and in. Both stay set over a restart. Null for none, and the owner keeps them.
+    void setAudioQueue(AudioQueue* queue);
+    void setMicrophoneSource(const AudioInputSource* source);
+    void setMicrophoneFenced(bool fenced);
+    AudioInputDemand microphoneDemand() const { return soc->microphoneDemand(); }
     // Prints each page read to stderr.
     void traceDisk() { if (disk) disk->SetTrace(true); }
 
@@ -69,6 +74,7 @@ class HelenMachine {
     HelenMachine(const Omap1510Board& board, std::vector<uint8_t> core, Engine engine);
     static void observe(void* context, const Omap1510::Access& access);
     template <class A> void archive(A& a);
+    template <class A> void archiveSound(A& a);
 
     bool start();
     void openCover();
@@ -89,6 +95,9 @@ class HelenMachine {
     uint64_t past = 0;
     uint32_t restartCount = 0;
     bool cardLocked = false;
+    AudioQueue* audioQueue = nullptr;
+    const AudioInputSource* microphone = nullptr;
+    bool microphoneFenced = false;
     // The elapsed clock the battery cover goes back on at.
     uint64_t coverAt = UINT64_MAX;
     Omap1510::Trace trace = nullptr;

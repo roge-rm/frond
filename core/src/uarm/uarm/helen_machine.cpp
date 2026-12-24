@@ -10,13 +10,14 @@
 #include "helen_mmc.h"
 #include "machine_state_archive.h"
 #include "memory_buffer.h"
+#include "nokia_dsp.h"
 #include "savestate/savestateAll.h"
 
 namespace {
 constexpr uint32_t sessionRevision = 1;
 constexpr uint32_t machineSection = stateFourcc("HELN"), socSection = stateFourcc("OMAP"), ramSection = stateFourcc("RAM0"),
                    diskSection = stateFourcc("DISK"), coverSection = stateFourcc("COVR"),
-                   cardSection = stateFourcc("CARD");
+                   cardSection = stateFourcc("CARD"), soundSection = stateFourcc("SOND");
 constexpr uint32_t sdramBase = 0x10000000;
 
 const Omap1510Board* boardFor(HelenMachine::Model model) {
@@ -90,6 +91,9 @@ void HelenMachine::restart() {
     // The engine has already started once, so this doesn't fail.
     if (!start()) return;
     past += clocks;
+    setAudioQueue(audioQueue);
+    setMicrophoneSource(microphone);
+    setMicrophoneFenced(microphoneFenced);
     ++restartCount;
     coverAt = UINT64_MAX;
 }
@@ -121,6 +125,21 @@ void HelenMachine::closeCover() {
 void HelenMachine::protectCard(bool locked) {
     cardLocked = locked;
     soc->helenCard().slot.setWriteProtect(locked);
+}
+
+void HelenMachine::setAudioQueue(AudioQueue* queue) {
+    audioQueue = queue;
+    soc->setAudioQueue(queue, past);
+}
+
+void HelenMachine::setMicrophoneSource(const AudioInputSource* source) {
+    microphone = source;
+    soc->setMicrophoneSource(source);
+}
+
+void HelenMachine::setMicrophoneFenced(bool fenced) {
+    microphoneFenced = fenced;
+    soc->setMicrophoneFenced(fenced);
 }
 
 bool HelenMachine::cardPresent() const { return soc->helenCard().slot.present(); }
@@ -158,6 +177,11 @@ template <class A> void HelenMachine::archive(A& a) {
     cmt.archive(a);
 }
 
+template <class A> void HelenMachine::archiveSound(A& a) {
+    cmt.services().archiveTone(a);
+    soc->helenSound().archive(a);
+}
+
 bool HelenMachine::saveState(std::vector<uint8_t>& out, std::string& why) const {
     auto& self = const_cast<HelenMachine&>(*this);
     if (soc->stopped()) {
@@ -189,6 +213,9 @@ bool HelenMachine::saveState(std::vector<uint8_t>& out, std::string& why) const 
     auto card = file.begin(cardSection, sessionRevision);
     card.DoString(cardPresent() ? sdCardGetId() : "", SD_CARD_ID_MAX_LEN).DoBool(self.cardLocked).Do64(self.coverAt);
     soc->helenCard().archive(card);
+    file.end();
+    auto sound = file.begin(soundSection, sessionRevision);
+    self.archiveSound(sound);
     file.end();
     file.finish();
     why.clear();
@@ -263,6 +290,16 @@ std::unique_ptr<HelenMachine> HelenMachine::reopen(Model model, std::vector<uint
             // The card has gone since, so it comes out here.
             machine->ejectCard();
         }
+    }
+    // Older saves are silent until the guest plays something again.
+    if (const auto* soundAt = file.find(soundSection)) {
+        auto sound = file.reader(*soundAt);
+        machine->archiveSound(sound);
+        if (!sound.complete()) {
+            why = "The Nokia Series 80 session's sound is damaged.";
+            return {};
+        }
+        machine->soc->helenSound().restored();
     }
     why.clear();
     return machine;

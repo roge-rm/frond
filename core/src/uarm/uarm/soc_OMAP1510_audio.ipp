@@ -45,6 +45,8 @@ struct OmapDsp {
         {0x2b6020, 0x2b5018, 0x2b58f0, 0x2b6e20, 0x2b68ec, 0x2b6a10}, 0x2ab020, false};
 
     const Layout& layout;
+    // Nokia's sound tasks. Null on the Palm boards.
+    NokiaDsp* const sound;
     AudioQueue* queue = nullptr;
     AudioInputSource input{};
     bool microphoneFenced = false;
@@ -58,7 +60,7 @@ struct OmapDsp {
     uint64_t playAt = 0, captureAt = 0;
     uint32_t toneFrames = 0, tonePhase = 0, toneFrequency = 0, toneVolume = 0;
 
-    explicit OmapDsp(const Layout& layout) : layout(layout) {}
+    explicit OmapDsp(const Layout& layout, NokiaDsp* sound = nullptr) : layout(layout), sound(sound) {}
 
     void startTone(uint32_t frequency, uint32_t amplitude, uint32_t duration, uint64_t now) {
         if (!frequency || frequency >= outputRate / 2 || !amplitude || amplitude > 64) return;
@@ -165,10 +167,6 @@ struct OmapDsp {
             const uint16_t command = get(message, 2);
             // MSGQ dwords are little-endian. RMS_EXIT and RMS_KILLTASK use the
             // same acknowledgement, with the exit status in arg1.
-            if (deviceNode && wide(message, 12) == deviceNode && !get(message, 0) && command < 0x1000) {
-                answerDevice(message, in + messageHeader + replies++ * messageSize);
-                continue;
-            }
             if (get(message, 0) || (command != 0x8000 && command != 0x1000)) continue;
             auto* response = in + messageHeader + replies++ * messageSize;
             std::fill_n(response, messageSize, 0);
@@ -184,6 +182,80 @@ struct OmapDsp {
         put(out, 4, 0);
         put(out, 0, 1);
         irq = true;
+    }
+
+    // Nokia's tasks answer when they like, so their answers wait in a queue.
+    void exchangeSoundMessages(uint8_t* shared, uint64_t now) {
+        auto* out = shared + layout.messageOutput;
+        const unsigned size = get(out, 4);
+        if (!get(out, 0) && size) {
+            for (unsigned i = 0; i < std::min(size, layout.messageSlots); ++i)
+                soundMessage(out + messageHeader + i * messageSize, now);
+            put(out, 2, 0);
+            put(out, 4, 0);
+            put(out, 0, 1);
+            irq = true;
+        }
+        deliver(shared);
+    }
+
+    void soundMessage(const uint8_t* bytes, uint64_t now) {
+        constexpr uint32_t killTask = 0x10000000, exit = 0x80000000, exited = 0x40000000, position = 0x21;
+        const NokiaDsp::Message message{wide(bytes, 0), wide(bytes, 4), wide(bytes, 8), wide(bytes, 12)};
+        if (message.command == exit || message.command == killTask) {
+            sound->remove(message.node);
+            sound->messages().push_back({exited, 0, 0, message.node});
+        } else if (deviceNode && message.node == deviceNode) {
+            if (message.command >= killTask) return;
+            sound->mixerMessage(message);
+            std::array<uint8_t, messageSize> answer;
+            answerDevice(bytes, answer.data());
+            const uint32_t second = message.command == position ? sound->position(message.first) : wide(answer.data(), 8);
+            sound->messages().push_back({message.command, wide(answer.data(), 4), second, message.node});
+        } else {
+            sound->message(message, now);
+        }
+    }
+
+    // Sends waiting answers once the ARM has read the last ones.
+    void deliver(uint8_t* shared) {
+        auto* in = shared + layout.messageInput;
+        auto& waiting = sound->messages();
+        if (!get(in, 0) || waiting.empty()) return;
+        const unsigned count = std::min<size_t>(waiting.size(), layout.messageSlots);
+        for (unsigned i = 0; i < count; ++i) {
+            auto* bytes = in + messageHeader + i * messageSize;
+            const auto& message = waiting.front();
+            putWide(bytes, 0, message.command);
+            putWide(bytes, 4, message.first);
+            putWide(bytes, 8, message.second);
+            putWide(bytes, 12, message.node);
+            waiting.pop_front();
+        }
+        put(in, 4, count);
+        put(in, 2, 0);
+        put(in, 0, 0);
+        irq = true;
+    }
+
+    // Tells the ARM which channels can take a buffer.
+    void updateFreeChannels(uint8_t* shared) {
+        const uint16_t before = get(shared, 0), free = sound->freeChannels();
+        if (free != before) put(shared, 0, free);
+        if (free & ~before) irq = true;
+    }
+
+    // True if a tone of the phone's came to its end.
+    bool tickSound(uint8_t* shared, uint64_t now, const NokiaDsp::Route& route, NokiaTone* tone) {
+        if (now < sound->deadline()) return false;
+        sound->setRoute(route);
+        const bool ended = sound->tick(now, &input, microphoneFenced, tone);
+        if (ready) {
+            deliver(shared);
+            updateFreeChannels(shared);
+            send(shared);
+        }
+        return ended;
     }
 
     // The device node repeats a request once it's done. Those that may fail also carry a result, not 0 for success.
@@ -213,9 +285,10 @@ struct OmapDsp {
             nextRequest = UINT64_MAX;
             playAt = captureAt = 0;
             toneFrames = tonePhase = toneFrequency = toneVolume = 0;
+            if (sound) sound->reset();
         } else if (get(shared, 2) == 0xffff) {
             ready = true;
-            put(shared, 0, 0xffff);
+            put(shared, 0, sound ? sound->freeChannels() : 0xffff);
             put(shared, 2, 0);
             initialiseMessages(shared);
         }
@@ -245,6 +318,17 @@ struct OmapDsp {
             }
             available &= available - 1;
         }
+        const unsigned recorded = sound ? sound->readyChannels() & get(shared, 2) : 0;
+        if (!recorded) return;
+        const unsigned channel = __builtin_ctz(recorded);
+        const auto packet = sound->take(channel);
+        std::copy(packet.begin(), packet.end(), shared + layout.channelInput);
+        put(shared, 6, channel);
+        put(shared, 8, packet.size() / 2);
+        put(shared, 16, 0);
+        put(shared, 18, 0);
+        put(shared, 4, 1);
+        irq = true;
     }
 
     void rms(const uint8_t* packet, unsigned bytes) {
@@ -254,6 +338,7 @@ struct OmapDsp {
             if (bytes >= 16) {
                 ++nodeCount;
                 if (layout.deviceNode && wide(packet, 4) == layout.deviceNode) deviceNode = nodeCount;
+                else if (sound) sound->create(nodeCount, packet, bytes);
             }
             reply(1, {{0, 0, uint16_t(nodeCount >> 16), uint16_t(nodeCount)}, 6});
         } else if (in(layout.status)) {
@@ -338,7 +423,8 @@ struct OmapDsp {
         const unsigned channel = get(shared, 12);
         const unsigned bytes = get(shared, 14) * 2;
         const auto* packet = shared + layout.channelOutput;
-        if (bytes >= 4 && bytes <= 0xff6c) {
+        // A sound that has already ended may send its end as a header alone.
+        if (bytes >= (sound && channel ? 2 : 4) && bytes <= 0xff6c) {
             if (channel == 0) {
                 rms(packet, bytes);
             } else if (layout.palmAudio) {
@@ -358,6 +444,9 @@ struct OmapDsp {
                     }
                 }
                 audio(shared, channel, packet, bytes, now);
+            } else if (sound) {
+                sound->receive(channel, packet, bytes, now);
+                updateFreeChannels(shared);
             }
         }
         put(shared, 10, 0);
@@ -372,12 +461,13 @@ struct OmapDsp {
         }
         if (command != layout.doorbell) return;
         receiveChannel(shared, now);
-        exchangeMessages(shared);
+        if (sound) exchangeSoundMessages(shared, now);
+        else exchangeMessages(shared);
         send(shared);
     }
 
     uint64_t deadline() const {
-        return std::min({playAt ? playAt : UINT64_MAX,
+        return std::min({sound ? sound->deadline() : UINT64_MAX, playAt ? playAt : UINT64_MAX,
                          captureAt ? captureAt : UINT64_MAX, nextRequest});
     }
 

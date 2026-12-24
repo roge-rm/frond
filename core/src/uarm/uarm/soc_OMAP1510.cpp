@@ -16,6 +16,8 @@
 #include "BluetoothUartMessaging.h"
 #include "CPU.h"
 #include "audio_queue.h"
+#include "nokia_dsp.h"
+#include "nokia_tone.h"
 #include "MMU.h"
 #include "RAM.h"
 #include "ROM.h"
@@ -196,7 +198,11 @@ struct I2c {
             // AIC23B sends the register address and the top data bit first.
             const unsigned index = pointer >> 1;
             if (write && index == 15) codecRegisters.fill(0);
-            else if (write) codecRegisters[index] = data;
+            else if (write) {
+                codecRegisters[index] = data;
+                // The top bit of a volume sets the other side's too.
+                if (keyboard && index < 4 && (pointer & 1)) codecRegisters[index ^ 1] = data;
+            }
             return codecRegisters[index];
         }
         const unsigned index = pointer++ & 15;
@@ -214,6 +220,22 @@ struct I2c {
 
     bool answers(unsigned slave) const {
         return slave == 0x1a || slave == (keyboard ? HelenKeyboard::address : 0x51);
+    }
+
+    // The Helen board's sound from the DSP. The codec's left output feeds the LM4855's phone input, which
+    // modes 1 and 5 send to the loudspeaker at a fixed gain. The right one feeds a headset, and none is plugged in.
+    // amplifier is the LM4855's byte, sent lowest bit first with the mode in its low three bits.
+    NokiaDsp::Route helenRoute(uint8_t amplifier) const {
+        constexpr unsigned mutedBelow = 0x30, zeroDecibels = 0x79;
+        NokiaDsp::Route route;
+        const bool active = codecRegisters[9] & 1;
+        if (!active || !(codecRegisters[4] & 0x10) || !dacOn()) return route;
+        unsigned bits = 0;
+        for (unsigned i = 0; i < 8; ++i) bits |= (amplifier >> i & 1u) << (7 - i);
+        const unsigned mode = bits & 7, volume = codecRegisters[2] & 0x7f;
+        if ((mode == 1 || mode == 5) && volume >= mutedBelow)
+            route.speaker = uint32_t(std::lround(65536 * std::pow(10, (int(volume) - int(zeroDecibels)) / 20.0)));
+        return route;
     }
 
     bool dacOn() const { return !(codecRegisters[6] & 0x98) && !(codecRegisters[5] & 8); }
@@ -466,7 +488,8 @@ struct Omap1510::Impl {
         bool pending = false;
     };
     std::array<DspMailbox, 2> armToDsp{};
-    OmapDsp dsp{board.helen ? OmapDsp::helen : OmapDsp::palm};
+    std::unique_ptr<NokiaDsp> sound = board.helen ? std::make_unique<NokiaDsp>(board.cpuHz) : nullptr;
+    OmapDsp dsp{board.helen ? OmapDsp::helen : OmapDsp::palm, sound.get()};
 
     uint8_t* dspShared() { return sdram.data.buffer + dsp.layout.shared; }
     Trace trace = nullptr;
@@ -845,6 +868,7 @@ struct Omap1510::Impl {
         setPending(level2, 15, extras.uart2.irq());
         mpuio.setInput(helenPhoneWake, link.pending() && !link.midFrame() && !extras.uart2.rts());
         setPending(level2, 5, mpuio.status & ~mpuio.mask);
+        if (extras.phone->services().tone().playing()) sound->startTone(cycle);
     }
 
     const SerialHostHooks* cradlePeer() const {
@@ -1141,6 +1165,11 @@ struct Omap1510::Impl {
             setPending(level2, 23, extras.mmc.irq());
         }
         if (board.tungstenT) dsp.tick(dspShared(), cycle, i2c.dacOn(), i2c.adcOn());
+        if (sound && cycle >= sound->deadline()) {
+            const uint8_t amplifier = mcbsp2.registers[3];
+            if (dsp.tickSound(dspShared(), cycle, i2c.helenRoute(amplifier), extras.phone ? &extras.phone->services().tone() : nullptr))
+                extras.phone->services().toneEnded(cycle);
+        }
         if (dsp.irq) level1.pending |= 1u << 10;
         if (cycle >= lcd.nextFrame) {
             updateFrameRate();
@@ -1280,7 +1309,7 @@ struct Omap1510::Impl {
                         if (offset == 4 && dsp.ready) {
                             const bool asleep = dsp.asleep;
                             dsp.doorbell(dspShared(), mailbox.data, value, now);
-                            if (asleep != dsp.asleep) i2c.setDspCodecPower(!dsp.asleep);
+                            if (asleep != dsp.asleep && !board.helen) i2c.setDspCodecPower(!dsp.asleep);
                             mailbox.pending = false;
                         }
                     }
@@ -1746,9 +1775,12 @@ bool Omap1510::enableFast() {
     return impl->fast = cpuArm925EnableJit(cpu());
 }
 
-void Omap1510::setAudioQueue(AudioQueue* queue) {
-    impl->dsp.queue = queue;
+void Omap1510::setAudioQueue(AudioQueue* queue, uint64_t earlier) {
+    if (impl->sound) impl->sound->setQueue(queue, earlier);
+    else impl->dsp.queue = queue;
 }
+
+NokiaDsp& Omap1510::helenSound() { return *impl->sound; }
 
 void Omap1510::setMicrophoneSource(const AudioInputSource* source) {
     if (impl->dsp.input.disarm) impl->dsp.input.disarm(impl->dsp.input.context);
@@ -1825,6 +1857,9 @@ bool Omap1510::powerSleeping() const {
 
 AudioInputDemand Omap1510::microphoneDemand() const {
     const auto& dsp = impl->dsp;
+    if (impl->sound)
+        return {impl->sound->recording(), dsp.microphoneFenced,
+                AudioInputRoute::internalMic, NokiaDsp::recorderRate, 1};
     return {dsp.capture.running && !dsp.asleep && impl->i2c.adcOn(), dsp.microphoneFenced, AudioInputRoute::internalMic,
             dsp.capture.rate, 1};
 }

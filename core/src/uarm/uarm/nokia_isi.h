@@ -9,6 +9,8 @@
 #include <optional>
 #include <vector>
 
+#include "nokia_tone.h"
+
 // The phone side of Nokia's ISI messages. It takes a request and sends the answers and indications a phone
 // would, whatever link carries them. It has no radio.
 class NokiaIsi {
@@ -32,16 +34,32 @@ class NokiaIsi {
     // The power key is on the phone's side. The computer hears of it by a message.
     void powerKey(bool down, uint64_t now);
 
+    // What the phone plays by itself, on the loudspeaker. toneEnded tells the computer it's over.
+    NokiaTone& tone() { return player; }
+    const NokiaTone& tone() const { return player; }
+    void toneEnded(uint64_t now);
+
     // Clocks count from 0 again and the phone is on. The memory, the settings and the time stay.
     void restart(uint64_t now) {
         if (clockSet) *clockSet += uint32_t(now / clockHz);
         powered = true;
+        player.stop();
+        toneOwner.reset();
     }
     // Whether the phone is on. Saved apart from the rest, as older saves don't have it.
     bool isPowered() const { return powered; }
     void setPowered(bool on) { powered = on; }
     // What the phone remembers, for StateWriter and StateReader.
     template <class A> void archive(A& a);
+    // Saved apart from the rest too.
+    template <class A> void archiveTone(A& a) {
+        bool owned = toneOwner.has_value();
+        uint8_t object = toneOwner.value_or(0);
+        a.DoBool(owned).Do8(object);
+        if (owned) toneOwner = object;
+        else toneOwner.reset();
+        player.archive(a);
+    }
 
    private:
     struct Request;
@@ -54,6 +72,7 @@ class NokiaIsi {
     void registration(const Request& request);
     std::vector<uint8_t> registered() const;
     void audio(const Request& request);
+    void sound(const Request& request);
     void energy(const Request& request);
     void information(const Request& request);
 
@@ -64,6 +83,9 @@ class NokiaIsi {
     // The records the computer keeps in the phone's permanent memory, by group and number.
     std::map<uint16_t, std::vector<uint8_t>> records;
     std::map<uint8_t, uint8_t> settings;
+    NokiaTone player;
+    // The object that asked for the tone playing.
+    std::optional<uint8_t> toneOwner;
     bool sim = false;
     // Off, the computer still runs and the cover stays dark.
     bool powered = true;

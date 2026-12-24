@@ -1341,7 +1341,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
     {deviceTypeNokia9300, "nokia-9300", "Nokia 9300", DeviceGroup5::none, 200503,
      DeviceCohort5::nokiaS80Flash, DeviceSupport5::staged, DeviceDetect5::nokiaS80Flash, 0, 0,
      DeviceBoard5::omap1510Helen, DeviceArt::nokia9300,
-     {.network = false, .keyboard = false, .serial = false, .usb = false, .fastAudio = false, .infrared = false, .bluetooth = false},
+     {.network = false, .keyboard = false, .serial = false, .usb = false, .fastAudio = false, .infrared = false, .bluetooth = false, .sound = true, .microphone = true},
      0, 0, 64u << 20, 64u << 20, DisplayMode::mode_640x200, 1u << int(DisplayMode::mode_640x200), false,
      DeviceNorLayout5::any, 0, 0, false, 32u << 20, 2ull << 30,
      {.width = 640, .height = 200, .storageSlot = DeviceStorageSlot5::mmc},

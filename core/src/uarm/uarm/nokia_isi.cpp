@@ -10,7 +10,7 @@ namespace {
 // Resources.
 constexpr uint8_t interfaceCheck = 0x00, securityCode = 0x08, simCard = 0x09, network = 0x0a, audioControl = 0x0b,
                   phoneKeys = 0x0c, phoneState = 0x15, phoneEnergy = 0x17, phoneClock = 0x19, phoneInformation = 0x1b,
-                  soundAccessory = 0x1c, permanentMemory = 0x23, lights = 0x3a, simLock = 0x53;
+                  soundAccessory = 0x1c, tones = 0x1f, permanentMemory = 0x23, lights = 0x3a, simLock = 0x53;
 constexpr uint8_t checkObject = 0x1f, checkRequest = 1, checkReply = 2, checksumGood = 0xa7;
 constexpr uint8_t stateNormal = 1, stateOff = 0x0a, stateStarted = 3, stateReached = 4;
 // The objects that ask to hear of a change of phone state, always the same two.
@@ -111,6 +111,7 @@ void NokiaIsi::receive(const uint8_t* message, size_t size, uint64_t now) {
             // The plugged in accessory: none.
             if (request.id() == 0x2d) reply(request, 0x2e, {0xff, 0});
             break;
+        case tones: sound(request); break;
         case simLock:
             // Whether the phone only takes some operators' SIMs: no.
             if (request.id() == 0) reply(request, 1, {0, 0});
@@ -268,6 +269,47 @@ void NokiaIsi::audio(const Request& request) {
     // Which accessory a part of the sound goes through: none.
     if (request.id() == 0) reply(request, 1, {1, 0});
     else if (request.id() == 0x11) reply(request, 0x12, {request.data(0), 1, 2, 6, request.data(1), 0, 0, 0});
+    // Settings of the call sound. The computer waits for an answer and takes any.
+    else if (request.id() == 4 || request.id() == 0x14 || request.id() == 0x19 || request.id() == 0x1c || request.id() == 0x1e)
+        reply(request, request.id() + 1, {0, 0});
+}
+
+// Beeps, digits and ring tones the phone plays by itself.
+void NokiaIsi::sound(const Request& request) {
+    constexpr uint8_t play = 1, started = 2, refused = 3, stop = 4, stopped = 5, heldDigit = 0x0c, noKey = 0xff, notATone = 1;
+    constexpr size_t programSize = 18, program = 20;
+    if (request.id() == stop) {
+        player.stop();
+        toneOwner.reset();
+        reply(request, stopped, {0, 0});
+    } else if (request.id() == play) {
+        const size_t present = request.dataSize() > program ? request.dataSize() - program : 0;
+        const size_t size = std::min<size_t>(request.data(programSize) << 8 | request.data(programSize + 1), present);
+        const uint8_t* bytes = request.message + header + program;
+        const unsigned level = std::clamp<unsigned>(request.data(6), 1, 10);
+        bool forever = false;
+        std::vector<NokiaTone::Step> steps;
+        if (size && bytes[0] == heldDigit) {
+            if (request.data(9) != noKey) steps = NokiaTone::digit(request.data(9), level);
+            forever = true;
+        } else {
+            steps = NokiaTone::parse(bytes, size, level, forever);
+        }
+        const bool release = size && bytes[0] == heldDigit && request.data(9) == noKey;
+        if (steps.empty() && !release) return reply(request, refused, {notATone, 0});
+        toneOwner.reset();
+        if (release) player.stop();
+        else player.play(std::move(steps), forever);
+        if (!release) toneOwner = request.message[fromObject];
+        reply(request, started, {0, 0});
+    }
+}
+
+void NokiaIsi::toneEnded(uint64_t now) {
+    constexpr uint8_t ended = 6, finished = 0x0d;
+    if (!toneOwner) return;
+    if (send) send(sendContext, {0, 0, 0, tones, 6, 0, *toneOwner, 0, 0, ended, finished, 0}, now);
+    toneOwner.reset();
 }
 
 // The mask names the values wanted, each answered in a block of its own.

@@ -16,6 +16,7 @@ class DiskOnChip;
 class HelenCover;
 struct HelenMmc;
 class NokiaCmt;
+class NokiaDsp;
 
 template <typename Type> class Savestate;
 template <typename Type> class SavestateProbe;
@@ -100,7 +101,10 @@ class Omap1510 {
     void setTrace(Trace trace, void* context);
     bool enableFast();
     void step();
-    void setAudioQueue(AudioQueue* queue);
+    // earlier is the clocks the machine ran before this SoC, for the marks in the queue.
+    void setAudioQueue(AudioQueue* queue, uint64_t earlier = 0);
+    // The Helen board's sound tasks.
+    NokiaDsp& helenSound();
     void setMicrophoneSource(const AudioInputSource* source);
     void setMicrophoneFenced(bool fenced);
     void setSerialHooks(bool infrared, const SerialHostHooks* hooks);

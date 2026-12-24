@@ -14827,7 +14827,7 @@
       "os": "symbian",
       "cpu_hz": 150000000,
       "original_hz": 150000000,
-      "sound": false,
+      "sound": true,
       "storage_slot": "mmc",
       "card_sockets": [],
       "storage_slots": [
@@ -14883,7 +14883,7 @@
       "camera": false,
       "fast_audio_md5": "",
       "network": false,
-      "microphone": false,
+      "microphone": true,
       "vibrate": false,
       "serial": false,
       "keyboard": false,
