@@ -827,6 +827,13 @@ static void treoMatrixKey(PxaKpc* kpc, DeviceType5 type, uint32_t key, bool down
         {treoKey(9), keyInvalid, keyInvalid, keyInvalid, keyInvalid, keyInvalid,
          keyInvalid, keyInvalid},
     };
+    if (type == DeviceType5::deviceTypePalmCentro) {
+        // The 700p's matrix, with Home and End swapped, and Phone and Send.
+        if (key == keyIdPower) key = keyIdHome;
+        else if (key == keyIdHome) key = keyIdPower;
+        else if (key == keyIdHard1) key = keyIdHard4;
+        else if (key == keyIdHard4) key = keyIdHard1;
+    }
     const Matrix& matrix = type == DeviceType5::deviceTypeTreo650 ? treo650 : treo700p;
     if (key == keyIdHotSync) {
         pxaKpcDirectKeyChange(kpc, 0, down);

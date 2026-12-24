@@ -757,10 +757,11 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             }
             return true;
         }
-        if (profile->detect == DeviceDetect5::treo680Updater) {
-            if (!treo680Firmware::IsIpl(static_cast<const uint8_t*>(nor.data), nor.size) ||
+        if (profile->detect == DeviceDetect5::treo680Updater || profile->detect == DeviceDetect5::centroArchive) {
+            const auto ownIpl = profile->detect == DeviceDetect5::centroArchive ? treo680Firmware::IsCentroIpl : treo680Firmware::IsIpl;
+            if (!ownIpl(static_cast<const uint8_t*>(nor.data), nor.size) ||
                 nand.size != treo680Firmware::flashBytes || !ram.size || !savestate.size) {
-                cerr << "Palm Treo 680 session requires its boot block, DiskOnChip and saved machine state" << endl;
+                cerr << profile->displayName << " session requires its boot block, DiskOnChip and saved machine state" << endl;
                 return false;
             }
             return true;
@@ -1142,24 +1143,55 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             nand = {norOrSessionLen, norOrSessionData.release()};
             return true;
         }
-        // The Treo 680 takes its updater, or a boot block and the DiskOnChip image as --nand.
+        const auto give = [](const vector<uint8_t>& from) {
+            auto made = make_unique<uint8_t[]>(from.size());
+            memcpy(made.get(), from.data(), from.size());
+            return made.release();
+        };
+        // The Treo 680 and Centro take a boot block, with the DiskOnChip image as --nand.
         const bool ipl680 = treo680Firmware::IsIpl(image, norOrSessionLen);
-        if (ipl680 && options.nand) {
+        if (options.nand && (ipl680 || treo680Firmware::IsCentroIpl(image, norOrSessionLen))) {
+            const auto device = ipl680 ? deviceTypePalmTreo680 : deviceTypePalmCentro;
             size_t flashSize{};
             std::unique_ptr<uint8_t[]> flash;
-            if (requestedDevice != deviceTypeInvalid && requestedDevice != deviceTypePalmTreo680) {
-                cerr << "This firmware is for the Palm Treo 680" << endl;
+            if (requestedDevice != deviceTypeInvalid && requestedDevice != device) {
+                cerr << "This firmware is for the " << deviceProfile5(device)->displayName << endl;
                 return false;
             }
             if (!util::ReadFile(options.nand, flash, flashSize) || !treo680Firmware::IsFlash(flash.get(), flashSize)) {
-                cerr << "Palm Treo 680: invalid DiskOnChip image" << endl;
+                cerr << deviceProfile5(device)->displayName << ": invalid DiskOnChip image" << endl;
                 return false;
             }
             nor = {norOrSessionLen, norOrSessionData.release()};
             nand = {flashSize, flash.release()};
-            requestedDevice = deviceTypePalmTreo680;
+            requestedDevice = device;
             return true;
         }
+        // The Centro takes its ROM, and as --nand the Treo 680's updater for the loaders.
+        if (requestedDevice == deviceTypePalmCentro) {
+            size_t updaterSize{};
+            std::unique_ptr<uint8_t[]> updater;
+            if (options.nand && !util::ReadFile(options.nand, updater, updaterSize)) {
+                cerr << "Palm Centro: could not read the Treo 680 updater" << endl;
+                return false;
+            }
+            vector<uint8_t> ipl, flash;
+            bool stock = false;
+            const auto why = treo680Firmware::MakeCentroFlash(image, norOrSessionLen, updater.get(), updaterSize, ipl, flash, stock);
+            if (!why.empty()) {
+                cerr << "Palm Centro: " << why << (options.nand ? "" : " (--nand)") << endl;
+                return false;
+            }
+            if (!stock && !options.anyFirmware) {
+                cerr << "This isn't a Centro ROM or a Treo 680 updater Frond was tested with, add --any-firmware to use it" << endl;
+                return false;
+            }
+            nor = {ipl.size(), give(ipl)};
+            nand = {flash.size(), give(flash)};
+            requestedDevice = deviceTypePalmCentro;
+            return true;
+        }
+        // The Treo 680 also takes its updater.
         if (requestedDevice == deviceTypePalmTreo680 || requestedDevice == deviceTypeInvalid) {
             vector<uint8_t> ipl, flash;
             bool stock = false, notOne = false;
@@ -1173,11 +1205,6 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                     cerr << "This isn't an updater Frond was tested with, add --any-firmware to use it" << endl;
                     return false;
                 }
-                const auto give = [](const vector<uint8_t>& from) {
-                    auto made = make_unique<uint8_t[]>(from.size());
-                    memcpy(made.get(), from.data(), from.size());
-                    return made.release();
-                };
                 nor = {ipl.size(), give(ipl)};
                 nand = {flash.size(), give(flash)};
                 requestedDevice = deviceTypePalmTreo680;
@@ -3126,7 +3153,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         const bool hasMicrodrive = deviceTypeHasZaurusMicrodrive5(deviceType);
         const bool z22 = deviceType == deviceTypePalmZ22;
         const bool treo = deviceType == deviceTypeTreo650;
-        const bool treo680 = deviceType == deviceTypePalmTreo680;
+        const bool treo680 = deviceTypeIsTreo6805(deviceType);
         const bool treoStaged = treo680 || deviceTypeIsTreo700p5(deviceType);
         const bool h4350 = deviceType == deviceTypeH4350;
         const bool x51v = deviceType == deviceTypeAximX51v;

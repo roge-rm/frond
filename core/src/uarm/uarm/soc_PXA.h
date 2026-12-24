@@ -70,8 +70,8 @@ class SocPXA : public SocGeneric<SocPXA> {
     bool disableSleep{false};
     bool spitzDirectBoot{false};
     bool spitzUsbCableAttached{false};
-    std::unique_ptr<Pxa270Ohci> spitzOhci;
-    void RefreshSpitzUsbHost();
+    std::unique_ptr<Pxa270Ohci> usbHost;
+    void RefreshUsbHost();
     std::unique_ptr<frondNet::WifiRouter> spitzCfRouter;
     uint64_t spitzCfPollAt{}, spitzCfTx{}, spitzCfRx{};
     uint8_t spitzRegulatorPhase{0};

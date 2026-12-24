@@ -145,6 +145,7 @@ enum DeviceType5 {
     deviceTypePalmTreo680 = 163,
     deviceTypePalmTreo700p = 164,
     deviceTypePalmTreo755p = 165,
+    deviceTypePalmCentro = 166,
     deviceTypeInvalid = -1
 };
 
@@ -165,9 +166,14 @@ inline constexpr bool deviceTypeIsTreo700p5(int deviceType) {
     return deviceType == deviceTypePalmTreo700p || deviceType == deviceTypePalmTreo755p;
 }
 
-// Every Treo on the 650's PXA270 board, with its codec, keypad and DS2761 battery. The 680 has no ASIC6.
+// The ones without an ASIC6 that start from a DiskOnChip G4. The Centro runs the 680's loaders.
+inline constexpr bool deviceTypeIsTreo6805(int deviceType) {
+    return deviceType == deviceTypePalmTreo680 || deviceType == deviceTypePalmCentro;
+}
+
+// Every Treo on the 650's PXA270 board, with its codec and keypad.
 inline constexpr bool deviceTypeIsPxaTreo5(int deviceType) {
-    return deviceType == deviceTypeTreo650 || deviceType == deviceTypePalmTreo680 ||
+    return deviceType == deviceTypeTreo650 || deviceTypeIsTreo6805(deviceType) ||
            deviceTypeIsTreo700p5(deviceType);
 }
 

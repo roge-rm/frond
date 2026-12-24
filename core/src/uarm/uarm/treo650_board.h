@@ -1,6 +1,5 @@
 #pragma once
 
-#include <cstdlib>
 #include <cstring>
 #include <optional>
 #include <utility>
@@ -51,22 +50,22 @@ inline constexpr TreoPins centroPins{.radioIrq = 14, .ringerSwitch = 15, .asic =
                                      .cpldIrq = TreoPins::none, .vibrator = 22, .batteryWire = 23,
                                      .sdLock = TreoPins::none, .headset = 116};
 inline const TreoPins& treoPins(int deviceType) {
-    // Centro bring-up, see treo680_import.cpp. It has no type of its own yet.
-    if (deviceType == deviceTypePalmTreo680 && std::getenv("CENTRO_OS")) return centroPins;
-    return deviceTypeIsTreo700p5(deviceType) ? treo700pPins : deviceType == deviceTypePalmTreo680 ? treo680Pins
-                                                                                                  : treo650Pins;
+    return deviceTypeIsTreo700p5(deviceType)           ? treo700pPins
+           : deviceType == deviceTypePalmTreo680 ? treo680Pins
+           : deviceType == deviceTypePalmCentro  ? centroPins
+                                                 : treo650Pins;
 }
 
 class Treo650BootBoard {
 public:
-    // storage is the DiskOnChip, a G4 on the 680, nullptr on the Treos that boot from NOR.
+    // storage is the DiskOnChip, a G4 on the 680 and Centro, nullptr on the Treos that boot from NOR.
     Treo650BootBoard(NAND* storage, const TreoPins& pins) : pins(pins) {
         if (!storage) return;
         if (pins.asic) flash.emplace(storage);
         else flashG4.emplace(storage);
         if (&pins == &centroPins) {
             disk.emplace(storage, 256u * DiskOnChipG4::rowsPerBlock, 256u * DiskOnChipG4::rowsPerBlock);
-            gpioBattery = Ds2761(1150, Ds2761::Model::ds2780);
+            gpioBattery = Ds2761(1150, Ds2761::Model::ds2784);
         }
     }
 
@@ -100,10 +99,7 @@ public:
 
     void SetBootBlock(const uint8_t* value) {
         if (!flashG4) return;
-        std::array<uint8_t, DiskOnChipG4::bootBytes> block;
-        std::copy_n(value, block.size(), block.begin());
-        if (disk) std::memcpy(&block[0x58], "GAND\0\0\0\7", 8);
-        flashG4->SetBootBlock(block.data());
+        flashG4->SetBootBlock(value);
     }
 
     void SetBattery(const BatteryPower& value) {
@@ -239,6 +235,13 @@ public:
         if (pins.hotSyncStrap) pxaGpioSetState(gpio, 93, false);
     }
 
+    // A guest restart goes through sleep, and needs the Centro's loader chip back in the window.
+    void SleepReset() {
+        if (!disk) return;
+        flashG4->Reset();
+        diskShown = false;
+    }
+
     template <typename T>
     void Save(T& state) {
         auto chunk = state.GetChunk(ChunkType::treo650Board, 7);
@@ -292,7 +295,8 @@ public:
         }
         if (flashG4) {
             G4State(helper);
-            if (chunk->HasError() || !flashG4->StateValid() || !gpioBattery.StateValid() || !wire.StateValid()) {
+            if (chunk->HasError() || !flashG4->StateValid() || !gpioBattery.StateValid() || !wire.StateValid() ||
+                (disk && !disk->StateValid())) {
                 loader.NotifyError();
                 return;
             }
@@ -340,6 +344,10 @@ private:
         wire.State(helper);
         helper.DoBuffer(gpioBattery.memory.data(), gpioBattery.memory.size()).Do32(gpioBattery.index).Do8(phase);
         gpioBattery.phase = static_cast<Ds2761::Phase>(phase);
+        if (disk) {
+            disk->State(helper);
+            helper.DoBool(diskShown).DoBuffer(gpioBattery.challenge.data(), gpioBattery.challenge.size());
+        }
     }
 
     template <typename F>

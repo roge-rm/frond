@@ -386,7 +386,7 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
     if (spitz || treo || x51v) socRev = 2;
     this->socRev = socRev;
 
-    if (ramSize == 0) ramSize = spitz || winCe || deviceType == deviceTypePalmTreo680 ? 64 << 20 : treo ? 32 << 20 : 16 << 20;
+    if (ramSize == 0) ramSize = spitz || winCe || deviceTypeIsTreo6805(deviceType) ? 64 << 20 : treo ? 32 << 20 : 16 << 20;
     if (!deviceConfigurationSupportsRamSize(deviceType, ramSize))
         ERR("unsupported RAM size %u\n", ramSize);
 
@@ -575,8 +575,8 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
     // The OS timer runs in batches up to its next match, synchronised on register access,
     // so the CPU runs longer stretches between scheduler updates. Every PXA device does this.
     pxaTimrEnableBatching(tmr, TimerElapsedCB, TimerRescheduleCB, this);
-    // The Treo 680 loads its OS with a match left pending.
-    if (deviceType == deviceTypePalmTreo680) pxaTimrSkipPending(tmr);
+    // The Treo 680 and Centro load their OS with a match left pending.
+    if (deviceTypeIsTreo6805(deviceType)) pxaTimrSkipPending(tmr);
     cpuSetDelayTimer(cpu, kPxaTimrOscrPa, OscrPeekCB, this, delayProfile);
     // GPIO levels change only at scheduler events, for the Fast poll skip.
     cpuSetPollPeek(cpu, GpioPeekCB, this);
@@ -805,7 +805,7 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
                 DiskOnChip::rowCount / DiskOnChip::rowsPerBlockPair, 7, 0, 0, {}};
             static constexpr NandSpecs g4{DiskOnChipG4::rowSize, DiskOnChipG4::blockCount, 9, 0, 0, {}};
             sp.nand = nandInit(nandContent, &bufferNand, rescheduleCb, nandSize,
-                               deviceType == deviceTypePalmTreo680 ? &g4 : &g3, nullptr, nullptr);
+                               deviceTypeIsTreo6805(deviceType) ? &g4 : &g3, nullptr, nullptr);
             if (!sp.nand) ERR("cannot initialize Treo DiskOnChip");
         }
         treoBoard = std::make_unique<Treo650BootBoard>(treo700 ? nullptr : sp.nand, treoPins(deviceType));
@@ -813,8 +813,18 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
         treoPace = std::make_unique<TreoPace>(*this);
         syscallDispatchSetRomPace(syscallDispatch, treoPace.get());
     }
-    if (deviceType == deviceTypePalmTreo680 && romSize >= DiskOnChipG4::bootBytes)
+    if (deviceTypeIsTreo6805(deviceType) && romSize >= DiskOnChipG4::bootBytes)
         treoBoard->SetBootBlock(static_cast<const uint8_t*>(romData));
+    if (deviceType == deviceTypePalmCentro) {
+        // Its Bluetooth chip would be here. The guest looks at the controller while it starts.
+        usbHost = std::make_unique<Pxa270Ohci>(mem, [this](bool active) { pxaIcInt(ic, PXA_I_USBH1, active); },
+                                               [this] { KickUsbHost(); });
+        pxaPwrClkSetClockObserver(pwrClk, this, [](void* context) {
+            auto& soc = *static_cast<SocPXA*>(context);
+            RefreshIrConfiguration(context);
+            if (!soc.restoringPowerState) soc.RefreshUsbHost();
+        });
+    }
     if (deviceType == deviceTypeTreo650) {
         deviceAttachTreoBluetooth(dev, *treoBoard, getEmuTime);
         auto network = std::make_unique<TreoCellularNetwork>();
@@ -837,7 +847,7 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
     }
     deviceSetTransportObserver(dev, RefreshTransportPins, this);
     if (spitz) {
-        spitzOhci = std::make_unique<Pxa270Ohci>(mem, [this](bool active) { pxaIcInt(ic, PXA_I_USBH1, active); },
+        usbHost = std::make_unique<Pxa270Ohci>(mem, [this](bool active) { pxaIcInt(ic, PXA_I_USBH1, active); },
                                                    [this] { KickUsbHost(); });
         pxa270UdcUsePort2(udc2, [](void* context) {
             auto& soc = *static_cast<SocPXA*>(context);
@@ -845,19 +855,19 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
                    pxaGpioInputLevel(soc.gpio, spitzUsbDeviceRole) && soc.UsbTestCableAttached() &&
                    pxaGpioGetState(soc.gpio, spitzUsbHostPower) != PxaGpioStateHigh;
         }, this, [](void* context) {
-            static_cast<SocPXA*>(context)->RefreshSpitzUsbHost();
+            static_cast<SocPXA*>(context)->RefreshUsbHost();
         });
         pxaGpioSetConfigurationObserver(gpio, [](void* context) {
             auto& soc = *static_cast<SocPXA*>(context);
             RefreshIrConfiguration(context);
-            if (!soc.irReplacementDepth && !soc.restoringPowerState) soc.RefreshSpitzUsbHost();
+            if (!soc.irReplacementDepth && !soc.restoringPowerState) soc.RefreshUsbHost();
         }, this);
         for (unsigned pin : {spitzUsbVbus, spitzUsbDeviceRole, spitzUsbHostPower}) {
             pxaGpioSetNotif(gpio, pin, [](void* context, uint32_t, bool, bool) {
                 auto& soc = *static_cast<SocPXA*>(context);
                 if (!soc.irReplacementDepth && !soc.restoringPowerState) {
                     pxa270UdcRefreshPort2(soc.udc2);
-                    soc.RefreshSpitzUsbHost();
+                    soc.RefreshUsbHost();
                 }
             }, this);
         }
@@ -876,7 +886,7 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
             RefreshIrConfiguration(context);
             if (!soc.restoringPowerState) {
                 pxa270UdcRefreshPort2(soc.udc2);
-                soc.RefreshSpitzUsbHost();
+                soc.RefreshUsbHost();
             }
         });
     }
@@ -1538,8 +1548,8 @@ uint32_t SocPXA::DispatchTicks(uint32_t clientType, uint32_t batchedTicks) {
                     const auto pwm0 = pxaPwmRegisters(pwm[0]);
                     const auto duty = pwm0.duty & 0x3ff, period = (pwm0.period & 0x3ff) + 1;
                     auto level = pwm0.duty & 0x400 ? 255u : std::min(255u, 255u * duty / period);
-                    // The 680's backlight driver takes the low part of the cycle.
-                    if (type == deviceTypePalmTreo680) level = 255u - level;
+                    // The 680's and Centro's backlight drivers take the low part of the cycle.
+                    if (deviceTypeIsTreo6805(type)) level = 255u - level;
                     pxaLcdSetBrightness(lcd, type == deviceTypeTreo650 ? level : TreoPanelLevel(level));
                 } else if (h4350Board) {
                     // The transflective panel is still visible in ambient light with the backlight off.
@@ -1605,9 +1615,9 @@ void SocPXA::OnSetFramebufferDirty() {
 bool SocPXA::OnSleep() {
     if (PowerSleeping()) {
         if (x51vBoard) x51vBoard->Graphics().SetBacklight(0);
-        if (spitzOhci) {
+        if (usbHost) {
             pxa270UdcRefreshPort2(udc2);
-            RefreshSpitzUsbHost();
+            RefreshUsbHost();
         }
         deviceSuspendBluetooth(dev);
         if (!checkpointFenceDepth && !irReplacementDepth) DisarmInput();
@@ -1672,7 +1682,7 @@ void SocPXA::LoadSleepReset(SavestateLoader<ChunkType>& loader) {
     pxaIcLoad(ic, loader);
     for (auto* uart : {ffUart, stUart, btUart, hwUart})
         if (uart) pxaUartResync(uart);  // after deassertions from reset peripherals
-    if (spitzOhci) spitzOhci->Load(loader);
+    if (usbHost) usbHost->Load(loader);
     pxaRtcRefreshInterrupts(rtc);  // retained alarm lines survive the IC reset
 }
 
@@ -1699,10 +1709,14 @@ void SocPXA::ResumePowerSleep() {
     }
     pxaPwrClkFinishSleep(pwrClk);
     if (treoBoard) {
+        // The boot block loads its next stage from the chip unless PSPR holds a resume address.
+        uint32_t resumeAddress = 0;
+        if (memAccess(mem, 0x40f00008, sizeof(resumeAddress), false, &resumeAddress) && !resumeAddress)
+            treoBoard->SleepReset();
         // The IPL issues its SDRAM initialisation writes at the resume entry before DE0 is set.
         pxaMemCtrlrHoldSdram(memCtrl);
     }
-    RefreshSpitzUsbHost();
+    RefreshUsbHost();
     if (x51vBoard) {
         // The X51v boot entry validates the retained SDRAM checksum and restores the OAL context.
         cpuSetReg(cpu, 15, ramBase + X51vBoot::kernelOffset);
@@ -1988,35 +2002,35 @@ static bool UsbDetectActiveHigh(DeviceType5 type) {
 
 uint16_t SocPXA::Tg50ConnectorAux() { return deviceTg50AccessoryAuxCode(dev); }
 
-void SocPXA::RefreshSpitzUsbHost() {
-    if (!spitzOhci) return;
+void SocPXA::RefreshUsbHost() {
+    if (!usbHost) return;
     const bool clock = !PowerSleeping() && (pxaPwrClkClockMask(pwrClk) & (1u << 10));
     // Sharp selects port 2 in UP2OCR and sets the power latch even with GPIO37 left as an input.
-    const bool power = spitzOhci->Attached() && !pxaGpioInputLevel(gpio, spitzUsbDeviceRole) &&
+    const bool power = deviceTypeIsZaurus5(GetDeviceType()) && usbHost->Attached() && !pxaGpioInputLevel(gpio, spitzUsbDeviceRole) &&
                        pxa270UdcPort2HostSelected(udc2) &&
                        pxaGpioGetState(gpio, spitzUsbHostPower) != PxaGpioStateLow;
-    spitzOhci->SetBus(clock, power, GetTime());
+    usbHost->SetBus(clock, power, GetTime());
 }
 
 bool SocPXA::SetSpitzUsbDrive(const std::string& path) {
-    if (!spitzOhci) return false;
+    if (!usbHost || !deviceTypeIsZaurus5(GetDeviceType())) return false;
     if (path.empty()) {
-        spitzOhci->Eject();
+        usbHost->Eject();
         pxaGpioSetState(gpio, spitzUsbDeviceRole, true);
     } else {
-        if (UsbTestCableAttached() || !spitzOhci->OpenDrive(path)) return false;
+        if (UsbTestCableAttached() || !usbHost->OpenDrive(path)) return false;
         pxaGpioSetState(gpio, spitzUsbDeviceRole, false);
     }
-    RefreshSpitzUsbHost();
+    RefreshUsbHost();
     return true;
 }
 
 bool SocPXA::SpitzUsbDriveAttached() const {
-    return spitzOhci && spitzOhci->Attached();
+    return usbHost && usbHost->Attached();
 }
 
 std::string SocPXA::SpitzUsbHostState() const {
-    return spitzOhci ? spitzOhci->Diagnostics() : "off";
+    return usbHost ? usbHost->Diagnostics() : "off";
 }
 
 bool SocPXA::SetUsbTestCable(bool connected) {
@@ -2313,9 +2327,9 @@ void SocPXA::OnLoad(SavestateLoader<ChunkType> &loader) {
     if (deviceTypeIsZaurus5(GetDeviceType())) {
         // The current cable drives VBUS even if the saved session had a different cable.
         pxaGpioSetState(gpio, spitzUsbVbus, spitzUsbCableAttached);
-        pxaGpioSetState(gpio, spitzUsbDeviceRole, !spitzOhci->Attached());
-        spitzOhci->Load(loader);
+        pxaGpioSetState(gpio, spitzUsbDeviceRole, !usbHost->Attached());
     }
+    if (usbHost) usbHost->Load(loader);
     for (auto* uart : {ffUart, stUart, btUart, hwUart})
         if (uart) pxaUartResync(uart);
     pxaMemCtrlrLoad(memCtrl, loader);
@@ -2470,8 +2484,8 @@ void SocPXA::OnSave(T &savestate) {
     pxaMemCtrlrSave(memCtrl, savestate);
     pxaPwrClkSave(pwrClk, savestate);
     if (socRev == 2) pxaI2cSave(pwrI2c, savestate, 1);
-    if (spitzOhci) {
-        spitzOhci->Save(savestate);
+    if (usbHost) usbHost->Save(savestate);
+    if (deviceTypeIsZaurus5(GetDeviceType())) {
         auto chunk = savestate.GetChunk(ChunkType::spitzRegulator, 0);
         if (!chunk) ERR("cannot allocate Spitz core regulator state");
         SaveChunkHelper helper(*chunk);
@@ -2570,7 +2584,7 @@ void SocPXA::SchedulePcmTask() { UpdateSchedulePcm(); }
 std::function<void()> SocPXA::CapturePeripheralInput() {
     auto keypad = keypadCaptureInput(kp);
     auto device = deviceCaptureInput(dev);
-    auto usbDrive = spitzOhci ? spitzOhci->CaptureDriveState() : std::function<void()>{};
+    auto usbDrive = usbHost ? usbHost->CaptureDriveState() : std::function<void()>{};
     auto* card = PcmciaWifi();
     auto wifi = card ? card->CaptureHostState() : std::function<void()>{};
     // InputCheckpoint exists before checkpointed guest work and before a load.
@@ -2671,9 +2685,9 @@ void SocPXA::StateReplaced(StateReplacement replacement) {
     if (!RestoringCheckpoint()) {
         if (h4350Board && replacement == StateReplacement::load) h4350Board->ReleaseInput();
         if (SpitzRemoteInserted()) headphones = false;
-        if (spitzOhci) {
+        if (usbHost) {
             if (replacement == StateReplacement::load) SetSpitzUsbDrive({});
-            spitzOhci->MediaStateReplaced();
+            usbHost->MediaStateReplaced();
         }
         if (palmSdioWifi) palmSdioWifi->DropHost();
         if (auto* wifi = PcmciaWifi()) wifi->DropHost();
@@ -2716,7 +2730,7 @@ void SocPXA::EndSerialCheckpoint() {
     if (h4350Board) h4350Board->RefreshBluetoothPower();
     if (x51vBoard) x51vBoard->RefreshBluetoothPower();
     serialResumePending = true;
-    if (spitzOhci && !UsbHostIoPaused() && spitzOhci->Wake() != UINT64_MAX) KickUsbHost();
+    if (usbHost && !UsbHostIoPaused() && usbHost->Wake() != UINT64_MAX) KickUsbHost();
     if (!usbHostPaused && PowerSleeping() && irHostHooks.replaced)
         irHostHooks.replaced(irHostHooks.context);
     if (!usbHostPaused && PowerSleeping() && serialHostHooks.replaced)
@@ -2765,8 +2779,8 @@ void SocPXA::CycleBatch0() {
     }
     devicePeriodic(dev, DEVICE_PERIODIC_TIER0);
     if (auto* wifi = PcmciaWifi(); wifi && wifi->NextEvent() <= GetTime()) wifi->Service(GetTime());
-    if (spitzOhci && !UsbHostIoPaused() && spitzOhci->Wake() <= GetTime())
-        spitzOhci->Tick(GetTime());
+    if (usbHost && !UsbHostIoPaused() && usbHost->Wake() <= GetTime())
+        usbHost->Tick(GetTime());
     if (usbHostHooks.tick && !usbHostPaused &&
         (!usbHostHooks.wake || usbHostHooks.wake(usbHostHooks.context) <= GetTime()))
         usbHostHooks.tick(usbHostHooks.context, GetTime());
@@ -2801,7 +2815,7 @@ bool SocPXA::Batch0Required() {
 uint32_t SocPXA::Batch0Ticks() {
     if (Batch0Required()) return 1;
     uint64_t wake = usbHostHooks.wake && !usbHostPaused ? usbHostHooks.wake(usbHostHooks.context) : UINT64_MAX;
-    if (spitzOhci && !UsbHostIoPaused()) wake = std::min(wake, spitzOhci->Wake());
+    if (usbHost && !UsbHostIoPaused()) wake = std::min(wake, usbHost->Wake());
     if (gamepad.Attached() && !usbHostPaused) wake = std::min(wake, gamepad.Wake(GetTime()));
     if (auto* wifi = PcmciaWifi()) wake = std::min(wake, wifi->NextEvent());
     if (wake == UINT64_MAX) return 0;

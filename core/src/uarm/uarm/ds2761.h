@@ -6,13 +6,15 @@
 
 #include "BatteryPower.h"
 
-// The Treos' DS2761 battery monitor, a 1-Wire chip in the pack, or the Centro's DS2780. Bytes go through Transfer, a
+// The Treos' DS2761 battery monitor, a 1-Wire chip in the pack, or the Centro's DS2784. Bytes go through Transfer, a
 // bit at a time on a GPIO through Ds2761Wire.
 class Ds2761 {
 public:
-    enum class Phase : uint8_t { romCommand, readRom, matchRom, function, readAddress, writeAddress, read, write, idle };
+    enum class Phase : uint8_t {
+        romCommand, readRom, matchRom, function, readAddress, writeAddress, read, write, idle, challenge, answer
+    };
 
-    enum class Model : uint8_t { ds2761, ds2780 };
+    enum class Model : uint8_t { ds2761, ds2784 };
 
     explicit Ds2761(unsigned capacityMah, Model model = Model::ds2761);
     void SetBattery(const BatteryPower& battery);
@@ -22,16 +24,18 @@ public:
     // One byte each way. The reply is 0xff while the chip only listens.
     uint8_t Transfer(uint8_t input);
     // The next byte comes from the chip, whatever the host sends.
-    bool Replying() const { return phase == Phase::readRom || phase == Phase::read; }
+    bool Replying() const { return phase == Phase::readRom || phase == Phase::read || phase == Phase::answer; }
 
     bool StateValid() const {
-        return phase <= Phase::idle && index <= memory.size() && (phase != Phase::matchRom || index < id.size());
+        return phase <= Phase::answer && index <= memory.size() && (phase != Phase::matchRom || index < id.size()) &&
+               (phase != Phase::challenge || index < challenge.size());
     }
 
     // In the saved state of the board.
     std::array<uint8_t, 256> memory{};
     uint32_t index = 0;
     Phase phase = Phase::romCommand;
+    std::array<uint8_t, 8> challenge{};  // the DS2784's, for its next answer
 
 private:
     bool Writable(uint32_t address) const;

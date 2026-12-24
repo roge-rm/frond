@@ -1,7 +1,9 @@
 #include "ds2761.h"
 
+#include "treo680_import.h"
+
 Ds2761::Ds2761(unsigned capacityMah, Model model) : capacity(capacityMah), model(model) {
-    if (model == Model::ds2780) id[0] = 0x32;
+    if (model == Model::ds2784) id[0] = 0x32;
     // The 1-Wire ID with its Dallas CRC over the family and serial.
     uint8_t crc = 0;
     for (unsigned i = 0; i < 7; ++i) {
@@ -10,7 +12,7 @@ Ds2761::Ds2761(unsigned capacityMah, Model model) : capacity(capacityMah), model
     }
     id.back() = crc;
 
-    if (model == Model::ds2780) {
+    if (model == Model::ds2784) {
         // The pack at 25 C with a 20 milliohm sense resistor, 0.3125 mAh a count, and no wear.
         memory[0x0a] = 0x19;
         memory[0x14] = 0x80;
@@ -43,7 +45,7 @@ void Ds2761::SetBattery(const BatteryPower& battery) {
     const unsigned voltage = BatteryPower::CurveCentivolts(volts, percent);
     // Voltage: 4.88 mV/count. Current: 0.625 mA/count. Charge: 0.25 mAh/count.
     write(0x0c, uint16_t(((voltage * 10000 + 2440) / 4880) << 5));
-    if (model == Model::ds2780) {
+    if (model == Model::ds2784) {
         memory[0x06] = percent;  // of the full charge, in % and in 0.3125 mAh counts
         write(0x10, uint16_t(capacity * 16 / 5 * percent / 100));
     } else {
@@ -55,14 +57,14 @@ void Ds2761::SetBattery(const BatteryPower& battery) {
 void Ds2761::SetCurrent(const BatteryPower& battery, bool chargerEnabled) {
     const bool charging = chargerEnabled && battery.ChargeInProgress();
     const int milliamp = charging ? 300 : battery.ExternalPower() ? 0 : -100;
-    // The DS2780 counts 78.125 uA.
-    const auto current = uint16_t(model == Model::ds2780 ? milliamp * 64 / 5 : milliamp * 8 / 5 * 8);
+    // The DS2784 counts 78.125 uA.
+    const auto current = uint16_t(model == Model::ds2784 ? milliamp * 64 / 5 : milliamp * 8 / 5 * 8);
     memory[0x0e] = current >> 8;
     memory[0x0f] = current & 0xff;
 }
 
 bool Ds2761::Writable(uint32_t address) const {
-    if (model == Model::ds2780)
+    if (model == Model::ds2784)
         return address == 0x01 || (address >= 0x10 && address <= 0x15) || (address >= 0x20 && address < 0x30) ||
                (address >= 0x60 && address < 0x80);
     return address < 0x0c || (address >= 0x10 && address <= 0x11) || (address >= 0x20 && address < 0x40) ||
@@ -87,6 +89,9 @@ uint8_t Ds2761::Transfer(uint8_t input) {
         case Phase::function:
             if (input == 0x69) phase = Phase::readAddress;
             else if (input == 0x6c) phase = Phase::writeAddress;
+            else if (input == 0x0c && model == Model::ds2784) phase = Phase::challenge;
+            // The chip takes a byte of zeros while it works the answer out.
+            else if (input == 0x36 && model == Model::ds2784) phase = Phase::answer;
             break;
         case Phase::readAddress:
         case Phase::writeAddress:
@@ -102,6 +107,18 @@ uint8_t Ds2761::Transfer(uint8_t input) {
                 ++index;
             }
             break;
+        case Phase::challenge:
+            challenge[index++] = input;
+            if (index == challenge.size()) phase = Phase::idle;
+            break;
+        case Phase::answer: {
+            const auto bytes = treo680Firmware::BatteryAnswer(challenge);
+            const uint32_t at = index++;
+            if (at == 0) return 0;
+            if (at <= bytes.size()) return bytes[at - 1];
+            index = bytes.size() + 1;
+            break;
+        }
         case Phase::idle:
             break;
     }
