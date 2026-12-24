@@ -1198,6 +1198,9 @@ struct Omap1510::Impl {
             if (write) return true;
             value = ch.regs[3];
             ch.regs[3] = 0;
+            // Channels 6 to 8 share the first three's interrupts. The Palm handlers read only the lower one's
+            // status and take zero to mean the upper one, so that read has to clear it.
+            if (!board.tungstenT && !board.treo600 && n < 3 && !value) dma[n + 6].regs[3] = 0;
             updateDmaIrq(n);
             return true;
         }
