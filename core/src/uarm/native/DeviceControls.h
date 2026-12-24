@@ -12,9 +12,9 @@
 #include <string_view>
 #include <utility>
 #include <vector>
-#include "FoldView.h"
+#include "../uarm/FoldView.h"
 #include "device_profile5.h"
-#include "helen_keys.h"
+#include "../uarm/helen_keys.h"
 #include "keys.h"
 #include "SiboControls.h"
 
