@@ -190,6 +190,7 @@ S3c2442Machine::S3c2442Machine(const S3c2442Options& options)
     pwm.reset();
     watchdog.reset(!options.deviceEmulator);
     rtc.binaryYear = options.rtcBinaryYear;
+    rtc.bcdBaseYear = options.rtcBcdBaseYear;
     rtc.reset(options.rtcStart);
     sdi.reset();
     usbDevice.reset();

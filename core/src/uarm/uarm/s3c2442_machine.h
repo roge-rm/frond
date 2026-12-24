@@ -67,6 +67,8 @@ struct S3c2442Options {
     S3cRtc::Time rtcStart{6, 1, 1, 7, 12, 0, 0};
     // The year byte counts binary years from 1950 (WM5) and not two BCD digits.
     bool rtcBinaryYear = false;
+    // The year a BCD year byte counts from, for reading the date (S3cRtc::bcdBaseYear).
+    unsigned rtcBcdBaseYear = 0;
     // IISCON's FIFO ready flags read as the manual has them (S3cIis).
     bool iisManualFlags = false;
     // The headphone jack's switch.

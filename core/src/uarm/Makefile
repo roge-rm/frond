@@ -99,6 +99,7 @@ SOURCE_CXX =		 					\
 	uarm/rx1950_nand_image.cpp			\
 	uarm/rx5915_image.cpp				\
 	uarm/rx5915_board.cpp				\
+	uarm/sirf_gps.cpp					\
 	uarm/rx5915_boot.cpp				\
 	uarm/soc_PXA3xx.cpp \
 	uarm/pxa3xx_Registers.cpp \

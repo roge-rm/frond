@@ -988,6 +988,7 @@ void SocS3C2442::ForwardClock(uint64_t seconds) {
     if (!seconds || halted) return;
     if (!rx1950RtcForward(machine->rtc, machine->intc, seconds))
         std::cerr << Name() << ": the clock was left as saved, its registers don't hold a time" << std::endl;
+    if (rx5915) rx5915->forwardClock(seconds);
 }
 
 // The charge and notification LED, stepped by the board's blinker in guest time. No vibrate motor.

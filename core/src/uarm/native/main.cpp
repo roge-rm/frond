@@ -238,6 +238,7 @@ struct Options {
     optional<string> geofoxKeyboard;
     optional<string> psionModel;  // --psion-model: revo-plus or mako
     optional<string> romLanguage;  // --rom-language: original or english
+    optional<string> gpsPosition;  // --gps-position: latitude,longitude or off
     optional<string> spitzProm;
     optional<string> microdrive;
     bool microdriveWritable;
@@ -4335,6 +4336,18 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 return false;
             }
         }
+        if (options.gpsPosition) {
+            if (deviceType != deviceTypeRx5915) {
+                cerr << "--gps-position is for the HP iPAQ rx5915" << endl;
+                return false;
+            }
+            auto* board = static_cast<SocS3C2442*>(soc)->Rx5915();
+            if (*options.gpsPosition == "off") board->disableGps();
+            else if (!board->setGpsPosition(*options.gpsPosition)) {
+                cerr << "--gps-position is LATITUDE,LONGITUDE in degrees, or off" << endl;
+                return false;
+            }
+        }
         if (options.romLanguage && deviceType != deviceTypeRx5915) {
             cerr << "--rom-language is for the HP iPAQ rx5915" << endl;
             return false;
@@ -5999,6 +6012,9 @@ int main(int argc, char** argv) {
             if (value != "uk" && value != "us") throw runtime_error("--geofox-keyboard is uk or us");
             return value;
         });
+    program.add_argument("--gps-position")
+        .help("HP iPAQ rx5915: where its GPS receiver is, in degrees, or off for no satellites; kept with the machine")
+        .metavar("<latitude,longitude|off>");
     program.add_argument("--rom-language")
         .help("HP iPAQ rx5915 language: original (the ROM's own) or english; a saved machine takes it from its next hard reset")
         .metavar("<original|english>")
@@ -6515,6 +6531,7 @@ int main(int argc, char** argv) {
                        .geofoxKeyboard = program.present("--geofox-keyboard"),
                        .psionModel = program.present("--psion-model"),
                        .romLanguage = program.present("--rom-language"),
+                       .gpsPosition = program.present("--gps-position"),
                        .spitzProm = program.present("--spitz-prom"),
                        .microdrive = program.present("--microdrive"),
                        .microdriveWritable = program.get<bool>("--microdrive-writable"),

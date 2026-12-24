@@ -512,6 +512,8 @@ class S3cRtc {
     // manual's two BCD digits.
     bool binaryYear = false;
     unsigned baseYear = 1950;
+    // Board setting: the year a BCD year byte counts from, 0 for a binary one from 1950.
+    unsigned bcdBaseYear = 0;
 
     uint32_t rtccon, ticnt, rtcalm, rtcrst, alarm[6], bcd[7];
     uint64_t secondPhase, tickPhase;

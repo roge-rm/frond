@@ -10,10 +10,11 @@
 #include <utility>
 
 #include "machine_state_archive.h"
+#include "rx1950_board.h"
 
 namespace {
     constexpr uint32_t secBoard = 0x35395852;  // "RX95"
-    constexpr uint32_t boardStateVersion = 5;
+    constexpr uint32_t boardStateVersion = 6;
 
     // The clock registers' virtual addresses, which nk's entry code writes before it turns the MMU on.
     constexpr uint32_t earlyClockBase = 0xb0c00000, earlyClockEnd = 0xb0c0001c;
@@ -24,6 +25,12 @@ namespace {
 
     // The panel's serial port: its lines are written through GPBDAT and it answers on GPJ5.
     constexpr uint32_t gpbdatAddress = 0x56000014, panelAnswer = 1u << 5;
+
+    // serial_smdk2440.dll (COM_Open 0x1676720, COM_Close 0x1676aa4) powers the GPS with GPA6 and GPA14, both high, and
+    // holds it in reset with GPJ7 low.
+    constexpr uint32_t gpaconAddress = 0x56000000, gpadatAddress = 0x56000004, gpjconAddress = 0x560000d0, gpjdatAddress = 0x560000d4;
+    constexpr uint32_t gpsPower = 1u << 6 | 1u << 14;
+    constexpr unsigned gpsResetBit = 7, gpsUart = 0;
 
     // The input pins a real unit reads low with nothing pressed or plugged in; the others are high. The card's own pins
     // aren't here: the slot sets them (rx5915_board.h).
@@ -85,7 +92,7 @@ namespace {
 
     template <class A>
     void boardState(A& a, Rx5915Doc::UniqueId& id, uint32_t& nextBoot, uint16_t& language,
-                    Pxa270Ohci::ControllerState& usb, Rx5915Panel& panel, MdocH1& doc, Ds2762& gauge, Wm8978& codec, uint32_t version) {
+                    Pxa270Ohci::ControllerState& usb, Rx5915Panel& panel, MdocH1& doc, Ds2762& gauge, Wm8978& codec, SirfGps& gps, uint32_t version) {
         a.DoBuffer(id.data(), id.size());
         a.Do32(nextBoot);
         a.Do16(language);
@@ -97,6 +104,8 @@ namespace {
         doc.State(chip);
         // Versions 3 and 4 had no codec: it starts reset, and wavedev.dll sets it up again with the next sound.
         if (version >= 5) codec.state(a);
+        // Older ones had no GPS: it starts new, on or off as the pins have it.
+        if (version >= 6) gps.state(a);
     }
 
     bool knownBoot(uint32_t value) {
@@ -135,8 +144,9 @@ S3c2442Options Rx5915Board::options() {
     options.headphonePort = S3cGpio::g;
     options.headphoneBit = 6;
     options.headphonesActiveHigh = true;
-    options.rtcBinaryYear = true;
-    // Sunday January 1 2006, 12:00, as the rx1950 starts.
+    // nk (0x802408c8, 0x802409e4) keeps the year as BCD from 1980.
+    options.rtcBcdBaseYear = 1980;
+    // Windows sets its own first date, 18 September 2006, at its first start.
     options.rtcStart = {uint8_t(2006 - 1950), 1, 1, 1, 12, 0, 0};
     return options;
 }
@@ -164,6 +174,10 @@ Rx5915Board::Rx5915Board(S3c2442Machine& machine, NAND* nand, Rx5915Loader loade
     // The battery chip's 1-Wire bus is UART2, both ways.
     machine.boardUartSink = [this](unsigned channel, uint8_t byte) {
         if (channel == 2) this->machine.uartReceive(channel, gauge.exchange(byte));
+        if (channel == gpsUart) {
+            gps.receive(byte, this->machine.uartBaud(gpsUart), this->machine.nanoseconds());
+            scheduleTick();
+        }
     };
     machine.resetLoader = [this] { boot(); };
     machine.saveOwnerSections = [this](StateContainerWriter& file) {
@@ -172,7 +186,7 @@ Rx5915Board::Rx5915Board(S3c2442Machine& machine, NAND* nand, Rx5915Loader loade
         uniqueId(id);
         uint32_t next = uint32_t(nextBoot);
         auto host = usb.CaptureControllerState();
-        boardState(a, id, next, this->loader.language, host, panel, doc, gauge, codec, boardStateVersion);
+        boardState(a, id, next, this->loader.language, host, panel, doc, gauge, codec, gps, boardStateVersion);
         file.end();
     };
 }
@@ -278,6 +292,7 @@ void Rx5915Board::boot() {
     panel.reset();
     machine.gpio.setInputs(S3cGpio::j, panelAnswer, panelAnswer, machine.intc);
     usb.ResetController();
+    gpsPins();
     usbClock();
     if (wake && resume()) return;
     Rx5915Doc::UniqueId id{};
@@ -459,6 +474,58 @@ unsigned Rx5915Board::backlightLight() const {
     return duty <= 0 ? 255 : std::min(255, 64 + 191 * duty / 480);
 }
 
+// The reset line is pulled up, so it's low only when driven low.
+void Rx5915Board::gpsPins(uint32_t acon, uint32_t adat, uint32_t jcon, uint32_t jdat) {
+    const bool powered = !(acon & gpsPower) && (adat & gpsPower) == gpsPower;
+    const bool held = (jcon >> (gpsResetBit * 2) & 3) == 1 && !(jdat >> gpsResetBit & 1);
+    gps.pins(powered, !held, machine.nanoseconds());
+    scheduleTick();
+}
+
+void Rx5915Board::gpsPins() {
+    const auto& gpio = machine.gpio;
+    gpsPins(gpio.con[S3cGpio::a], gpio.dat[S3cGpio::a], gpio.con[S3cGpio::j], gpio.dat[S3cGpio::j]);
+}
+
+// ASSUMPTION "rx5915 GPS time": the satellites' time is the guest's clock as the receiver starts, so a run is the same
+// every time. The clock holds local time; UTC is that plus nk's bias in minutes, KInfoTable[15], which is at this
+// physical address in every copy of this kernel.
+int64_t Rx5915Board::gpsTime() const {
+    constexpr uint32_t biasAddress = 0x304e5b3c;
+    int64_t seconds;
+    if (!rx1950RtcSeconds(machine.rtc, seconds)) return 1136116800;  // 2006-01-01 12:00
+    int32_t bias = 0;
+    if (const uint8_t* at = machine.sdramSpan(biasAddress, 4)) std::memcpy(&bias, at, 4);
+    return bias >= -14 * 60 && bias <= 14 * 60 ? seconds + bias * 60 : seconds;
+}
+
+bool Rx5915Board::setGpsPosition(const std::string& text) {
+    const bool done = gps.setPosition(text, machine.nanoseconds());
+    scheduleTick();
+    return done;
+}
+
+bool Rx5915Board::useHostGps() {
+    gps.useHost(machine.nanoseconds());
+    scheduleTick();
+    return true;
+}
+
+bool Rx5915Board::setGpsHostFix(const std::string& text) {
+    const bool done = gps.setHostFix(text, machine.nanoseconds());
+    scheduleTick();
+    return done;
+}
+
+void Rx5915Board::disableGps() {
+    gps.disable(machine.nanoseconds());
+    scheduleTick();
+}
+
+const char* Rx5915Board::gpsSource() const {
+    return gps.source() == SirfGps::Source::manual ? "manual" : gps.source() == SirfGps::Source::host ? "host" : "off";
+}
+
 void Rx5915Board::usbClock() {
     usb.SetBus(machine.clock.clkcon & usbHostClock, true, machine.nanoseconds());
     scheduleTick();
@@ -473,6 +540,10 @@ void Rx5915Board::boardTick(uint64_t now) {
         powerAt = UINT64_MAX;
         machine.setPin(powerSensePort, powerSenseBit, false);
     }
+    gps.tick(now, [this] { return gpsTime(); }, [this](uint8_t byte, uint32_t baud) {
+        const uint32_t own = machine.uartBaud(gpsUart);
+        if (!machine.asleep() && own >= baud - baud / 25 && own <= baud + baud / 25) machine.uartReceive(gpsUart, byte);
+    });
     // The USB host has no power asleep.
     if (!machine.asleep()) {
         usbClock();
@@ -492,6 +563,17 @@ S3cAccess Rx5915Board::ioAccess(uint32_t address, unsigned size, bool write, uin
     }
     if (address == gpbdatAddress && write && size == 4)
         machine.gpio.setInputs(S3cGpio::j, panelAnswer, panel.write(value) ? panelAnswer : 0, machine.intc);
+    if (write && size == 4) {
+        const auto& gpio = machine.gpio;
+        const uint32_t acon = gpio.con[S3cGpio::a], adat = gpio.dat[S3cGpio::a], jcon = gpio.con[S3cGpio::j], jdat = gpio.dat[S3cGpio::j];
+        switch (address) {
+            case gpaconAddress: gpsPins(value, adat, jcon, jdat); break;
+            case gpadatAddress: gpsPins(acon, value, jcon, jdat); break;
+            case gpjconAddress: gpsPins(acon, adat, value, jdat); break;
+            case gpjdatAddress: gpsPins(acon, adat, jcon, value); break;
+            default: break;
+        }
+    }
     // The USB host's clock goes on or off: looked at just after the write.
     if (address == clkconAddress && write && (value ^ machine.clock.clkcon) & usbHostClock)
         machine.boardNextNs = machine.nanoseconds();
@@ -524,10 +606,11 @@ bool Rx5915Board::loadState(const uint8_t* data, size_t size, std::string& why) 
     Rx5915Doc::UniqueId savedId{}, flashId{};
     Ds2762 monitor;
     Wm8978 sound;
-    boardState(a, savedId, next, language, host, screen, saved, monitor, sound, section->version);
-    if (!a.complete() || !monitor.stateValid() || !sound.stateValid() || !knownBoot(next) || !saved.StateValid() || !screen.stateValid() ||
+    SirfGps receiver;
+    boardState(a, savedId, next, language, host, screen, saved, monitor, sound, receiver, section->version);
+    if (!a.complete() || !monitor.stateValid() || !sound.stateValid() || !receiver.stateValid() || !knownBoot(next) || !saved.StateValid() || !screen.stateValid() ||
         !checked.RestoreControllerState(host)) {
-        why = "the saved flash chip, panel or USB host doesn't fit";
+        why = "the saved flash chip, panel, GPS or USB host doesn't fit";
         return false;
     }
     if (!uniqueId(flashId) || flashId != savedId) {
@@ -539,6 +622,9 @@ bool Rx5915Board::loadState(const uint8_t* data, size_t size, std::string& why) 
     panel = screen;
     gauge = monitor;
     codec = sound;
+    gps = receiver;
+    gps.loaded(machine.nanoseconds());
+    gpsPins();
     // Again after the clock, as a clock that comes on starts a new frame.
     usb.RestoreControllerState(host);
     usbClock();

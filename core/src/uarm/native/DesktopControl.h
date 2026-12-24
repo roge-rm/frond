@@ -1490,6 +1490,22 @@ class DesktopControl {
             }
             return {true, "hardware", psion.caseOpen() ? "open" : "closed"};
         }
+        // The rx5915's GPS position, with maemo-location's arguments.
+        if (command == "gps-location") {
+            auto* s3c = dynamic_cast<SocS3C2442*>(ctx.soc);
+            auto* board = s3c ? s3c->Rx5915() : nullptr;
+            if (!board) return {false, "unsupported", "This device has no built-in GPS."};
+            bool valid = true;
+            if (path == "off") board->disableGps();
+            else if (path == "host") valid = board->useHostGps();
+            else if (path == "unavailable") valid = board->setGpsHostFix("");
+            else if (path.rfind("manual ", 0) == 0) valid = board->setGpsPosition(path.substr(7));
+            else if (path.rfind("fix ", 0) == 0) valid = board->setGpsHostFix(path.substr(4));
+            else if (!path.empty()) valid = false;
+            if (!valid) return {false, "argument", "The GPS setting or position is invalid."};
+            const std::string source = board->gpsSource();
+            return {true, source, source + " " + board->gpsReceiver().manualPosition()};
+        }
         // The setting, and with an argument a new one, which the next hard reset takes.
         if (command == "rom-language") {
             auto* s3c = dynamic_cast<SocS3C2442*>(ctx.soc);

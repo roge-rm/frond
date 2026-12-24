@@ -2,8 +2,8 @@
 #define FROND_RX5915_BOARD_H
 
 // The HP iPAQ rx5915 around the S3C2442 machine: the mDOC H1 flash on nGCS0, the USB host and the loader's
-// stand-in (rx5915_boot.h), and the WM8978 codec. The flash belongs to the owner, which keeps it in the session; the chip's registers,
-// the USB host, the panel, the codec, the next boot's type and the language go in the machine's saved state. Runs on the machine's thread.
+// stand-in (rx5915_boot.h), the WM8978 codec and the SiRFstarIII GPS on UART0. The flash belongs to the owner, which keeps it in the session; the chip's registers,
+// the USB host, the panel, the codec, the GPS, the next boot's type and the language go in the machine's saved state. Runs on the machine's thread.
 
 #include <algorithm>
 #include <cstdint>
@@ -20,6 +20,7 @@
 #include "rx5915_doc_image.h"
 #include "rx5915_panel.h"
 #include "s3c2442_machine.h"
+#include "sirf_gps.h"
 
 class StateContainerWriter;
 
@@ -108,6 +109,18 @@ class Rx5915Board final : private S3c2410BoardBus {
     // Every key and the pen up, as after a start or a load.
     void releaseInput();
 
+    // Where the GPS receiver is, as SirfGps takes it: a position of the user's, one the host gives, or none. False, with
+    // nothing changed, for one that isn't a position.
+    bool setGpsPosition(const std::string& text);
+    bool useHostGps();
+    bool setGpsHostFix(const std::string& text);
+    void disableGps();
+    // "off", "manual" or "host".
+    const char* gpsSource() const;
+    const SirfGps& gpsReceiver() const { return gps; }
+    // Real time that went by with the machine closed.
+    void forwardClock(uint64_t seconds) { gps.forward(seconds); }
+
     // Lines about accesses the board or the chip doesn't model, stderr unless set.
     std::function<void(const std::string&)> log;
     // Each access to the chip's window: offset, size, write, the value. For traces.
@@ -128,11 +141,16 @@ class Rx5915Board final : private S3c2410BoardBus {
     S3cAccess ioAccess(uint32_t address, unsigned size, bool write, uint32_t& value) override;
     void boardTick(uint64_t now) override;
     void usbClock();
-    // The machine's next board event: the USB host's, the pad's or the power sense's.
+    // The machine's next board event: the USB host's, the pad's, the power sense's or the GPS's.
     void scheduleTick() {
-        machine.boardNextNs = std::min({machine.asleep() ? UINT64_MAX : usb.Wake(), padPressAt, powerAt});
+        machine.boardNextNs = std::min({machine.asleep() ? UINT64_MAX : usb.Wake(), padPressAt, powerAt, gps.wake()});
     }
     void boot();
+    // The GPS's power and reset lines from the port registers.
+    void gpsPins(uint32_t acon, uint32_t adat, uint32_t jcon, uint32_t jdat);
+    void gpsPins();
+    // The time the satellites give, in seconds from 1970.
+    int64_t gpsTime() const;
     // The power sense pin as the battery setting and the cable have it, unless a cable change is under way.
     void applyPower();
     // The loader's way out of sleep: false when its saved words don't check out.
@@ -149,6 +167,7 @@ class Rx5915Board final : private S3c2410BoardBus {
     Rx5915Panel panel;
     Ds2762 gauge;
     Wm8978 codec;
+    SirfGps gps;
     BatteryPower battery;
     Rx5915Loader loader;
     // What the loader passes at the next reset or power on.
