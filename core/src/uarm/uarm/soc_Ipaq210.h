@@ -32,6 +32,7 @@ public:
     bool HeadphonesIn() const override { return headphones; }
     bool SetHeadphones(bool in) override;
     void SetUsbCable(bool attached);
+    void ReplugUsbCable(bool attached);  // the same with a waiting sync left running
     bool UsbCableAttached() const { return usb; }
     bool SetUsbDock(const std::string& device);
     Pxa270Ohci& UsbDock() const { return *board->UsbHost(); }
@@ -48,6 +49,7 @@ public:
     std::shared_ptr<frondSync::ActiveSyncSession> StartActiveSync(bool listApplications = false);
     bool ActiveSyncRunning() const;
     void StopActiveSync();
+    frondSync::ActiveSyncSession* ActiveSync() const { return activeSync.get(); }
     void UsbEthernetOut(const uint8_t* frame, size_t size, uint64_t now);
     void UsbEthernetPoll(uint64_t now, const uint8_t* mac, uint32_t link);
     bool UsbEthernetIn(std::vector<uint8_t>& frame);

@@ -11,11 +11,12 @@
 template <typename T> class Savestate;
 template <typename T> class SavestateLoader;
 
+namespace pxa3xxGcu2d { struct Surface; }
 struct PxaIc;
 class Pxa3xxRegisters;
 
-// The PXA31x 2D graphics controller: registers, ring and batch buffers, and the control instructions.
-// Drawing instructions are read and timed but draw nothing yet.
+// The PXA31x 2D graphics controller: registers, ring and batch buffers, and the control instructions. The pixels are
+// pxa3xx_gcu_2d's, all drawn once an instruction's time is up.
 class Pxa3xxGcu {
 public:
     Pxa3xxGcu(ArmMem* memory, PxaIc* ic, Reschedule reschedule, const Pxa3xxRegisters& system);
@@ -40,11 +41,11 @@ public:
     void Load(SavestateLoader<ChunkType>& loader);
 
 private:
-    template <typename T> void DoSaveLoad(T& state);
+    template <typename T> void DoSaveLoad(T& state, uint32_t version);
     struct Buffer {
         uint32_t base = 0, step = 8, stride = 0, format = 0xb;
     };
-    enum class Access { data, ring, batch };
+    enum class Access { ring, batch };
 
     static bool Transfer(void* self, uint32_t address, uint_fast8_t size, bool write, void* buffer);
     bool Register(uint32_t offset, bool write, uint32_t& value);
@@ -57,11 +58,18 @@ private:
     void Wait(unsigned event);
     void Latch(uint32_t events);
     void Memory(unsigned opcode);
+    bool Draw();
+    pxa3xxGcu2d::Surface SurfaceOf(unsigned index) const;
+    unsigned Destination() const;
     void CheckBuffer(Buffer& buffer);
     void CheckFormat(uint32_t& format);
-    bool Word(uint32_t address, bool write, uint32_t& value, Access kind = Access::data);
+    bool Word(uint32_t address, uint32_t& value, Access kind);
+    void MasterAbort(uint32_t address);
     void Settle();
     void Update();
+    uint32_t Steps(uint64_t busClocks, uint64_t memoryClocks) const;
+    uint32_t DrawingSteps() const;
+    uint32_t ErrorSteps() const;
     void Unsupported(uint32_t word, const char* why);
 
     ArmMem* memory;
@@ -85,8 +93,10 @@ private:
     std::array<uint32_t, 16> packet;
     uint32_t have;
     bool busy, waiting;
+    bool stalled;      // the instruction ran out of source pixels, until the unit's error counter ends it
     bool running;      // Runnable() when last looked at, not saved
     uint32_t delay;    // steps left in it
+    uint32_t debt;     // steps an instruction finished early by sleep still owes, taken by the next one
     uint32_t latches;  // LCD events seen and not yet waited for, by event number
 
     uint64_t memoryWrites = 0;

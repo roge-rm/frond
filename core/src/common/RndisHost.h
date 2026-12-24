@@ -46,6 +46,7 @@ class RndisHost {
     void Start(unsigned inPacketSize, uint64_t now);
     void Stop();
     State GetState() const { return state; }
+    bool Failed() const { return state == State::failed; }
     bool Up() const { return state == State::up; }
     // The device's MAC address (valid once up).
     const uint8_t* Mac() const { return mac; }
