@@ -1415,7 +1415,8 @@ void Must(bool ok, const std::string& error) {
 //   side finds its record instead of making a second one; ids are the ones already found.
 //   Trusted: every answer behind those links was confirmed.
 // - airsync-older: "1" while the device's items may be older than its links or typed in again:
-//   it posted an earlier key, as an older session does, or got a new partnership after a reset.
+//   it posted an earlier key or folder list key, as an older session does, or got a new
+//   partnership after a reset.
 // - airsync-tracked: "1" once the device has confirmed an answer of this kind.
 // - "<scope>/owed": records with an edit from an uploaded copy the device was told to drop. The
 //   item it keeps is older until it has been sent that edit.
@@ -2602,6 +2603,11 @@ Bytes AirSyncServer::FolderSync(const Bytes& body, int& status) {
             add.Add(pageFolders, fh::Type, folder->type);
         }
     } else if (foldersStale) {
+        // It may be an older session, and it goes on to start every folder from 0 without posting its old keys.
+        if (!AirSyncNewPartnership(profile, deviceKey, error)) {
+            status = 500;
+            return {};
+        }
         out.children.clear();
         out.Add(pageFolders, fh::Status, "9");  // invalid sync key: start again from 0
     }
