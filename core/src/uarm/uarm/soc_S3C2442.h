@@ -54,6 +54,8 @@ class SocS3C2442 : public SoC {
     uint64_t Run(uint64_t maxCycles, uint64_t cyclesPerSecond) override;
     void SetClockMultiplier(uint32_t num, uint32_t den) override;
     uint64_t CoreHz() const override;
+    // The rx5915's full clock while a USB sync runs or the guest still has to see the cable go.
+    uint64_t MinimumHz() override;
     bool RunToPaceSyscall(uint16_t, uint64_t, uint64_t) override { return false; }
     bool ExecuteInjected(uint64_t, uint64_t) override { return false; }
     bool Save() override;

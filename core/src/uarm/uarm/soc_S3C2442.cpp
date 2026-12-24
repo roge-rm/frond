@@ -762,6 +762,11 @@ void SocS3C2442::SetClockMultiplier(uint32_t num, uint32_t den) {
     machine->setClockMultiplier(ClockMultiplierNum(), ClockMultiplierDen());
 }
 
+uint64_t SocS3C2442::MinimumHz() {
+    if (!rx5915) return 0;
+    return (activeSync && activeSync->Busy()) || GetTime() < UsbPlugReadyAt() ? CoreHz() : 0;
+}
+
 uint64_t SocS3C2442::CoreHz() const {
     return machine->clock.cpuClock() * clockMultiplierNum / clockMultiplierDen;
 }
