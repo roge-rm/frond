@@ -3181,7 +3181,7 @@ static uint32_t cpuPrvRunExact(ArmCpu *cpu, uint32_t budget, uint32_t count, con
                 line = recentLine;
             } else {
                 if (!cpuPrvArm920FetchHit<true, thumb, unitCost>(cpu, ic, pc, instr, decoded, &line)) {
-                    if constexpr (!unitCost) break;
+                    if constexpr (!unitCost && !timedStop) break;
                     if (!icacheArm926FetchHeld(ic, pc, thumb, cpu->privileged, &instr, &decoded, &line)) break;
                 }
                 openedLine = true;
