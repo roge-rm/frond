@@ -159,10 +159,10 @@ void SyncManager::EndpointClosed(Transport transport) {
         });
 }
 
-void SyncManager::Serve(SyncStream& stream, Transport transport, const std::atomic<bool>& stop) {
+void SyncManager::Serve(SyncStream& stream, Transport transport, const std::atomic<bool>& stop, SerialRate* rate) {
     while (!stop) {
         std::string error;
-        auto link = AcceptHandheld(stream, transport, stop, error);
+        auto link = AcceptHandheld(stream, transport, stop, error, rate);
         if (!link) {
             if (stop || error == "closed") return;
             if (!error.empty())

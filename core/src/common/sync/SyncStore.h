@@ -234,6 +234,10 @@ class SyncProfile {
 
     // Small per-device values kept between syncs (last backup time and the like).
     std::string DeviceValue(const std::string& deviceKey, const std::string& key);
+    // Tells a value saved empty from one never saved.
+    bool HasDeviceValue(const std::string& deviceKey, const std::string& key);
+    // The value saved last under any device key that starts with prefix.
+    std::optional<std::string> LatestDeviceValue(const std::string& prefix, const std::string& key);
     bool SetDeviceValue(const std::string& deviceKey, const std::string& key, const std::string& value,
                         std::string* error = nullptr);
 

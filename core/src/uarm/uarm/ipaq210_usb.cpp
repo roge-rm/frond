@@ -6,7 +6,7 @@
 namespace ipaq210Boot {
 namespace {
 constexpr uint32_t bit(unsigned index) { return 1u << index; }
-constexpr uint32_t globalInterrupt = bit(0);
+constexpr uint32_t globalInterrupt = bit(0), txEmptyLevel = bit(7);
 constexpr uint32_t otg = bit(2), sof = bit(3), rxLevel = bit(4), txEmpty = bit(5);
 constexpr uint32_t busReset = bit(12), enumerationDone = bit(13);
 constexpr uint32_t inEndpoint = bit(18), outEndpoint = bit(19);
@@ -107,11 +107,24 @@ uint32_t QuickLogicUsb::ActiveEndpoints() const {
     return active;
 }
 
+unsigned QuickLogicUsb::TxFifoWordsFree() const {
+    unsigned used = 0;
+    for (const auto& fifo : tx) used += (fifo.count + 3) / 4;
+    const unsigned depth = txFifoSize >> 16;
+    return depth - std::min(depth, used);
+}
+
+// GAHBCFG picks whether the interrupt waits for a half empty or a completely empty FIFO.
+bool QuickLogicUsb::TxFifoEmpty() const {
+    const unsigned depth = txFifoSize >> 16;
+    return TxFifoWordsFree() >= (ahbConfig & txEmptyLevel ? depth : depth - depth / 2);
+}
+
 uint32_t QuickLogicUsb::InterruptStatus() const {
     if (!(ahbConfig & globalInterrupt) && !interruptMask && !vbus) return interrupts;
     const uint32_t active = ActiveEndpoints() & epMask;
     return interrupts | (otgInterrupts ? otg : 0) | (rxStatusCount ? rxLevel : 0) |
-        txEmpty | (active & 0xffff ? inEndpoint : 0) | (active >> 16 ? outEndpoint : 0);
+        (TxFifoEmpty() ? txEmpty : 0) | (active & 0xffff ? inEndpoint : 0) | (active >> 16 ? outEndpoint : 0);
 }
 
 bool QuickLogicUsb::Irq() const {
@@ -215,7 +228,8 @@ uint32_t QuickLogicUsb::Read(uint32_t offset) {
         }
         case 0x24: return rxFifoSize;
         case 0x28: return txFifoSize;
-        case 0x2c: return bit(16) * 8 | uint16_t(txFifoSize >> 16);
+        // The guest fills the FIFO until this has no room left, then waits for the empty interrupt.
+        case 0x2c: return bit(16) * 8 | TxFifoWordsFree();
         case 0x40: return 0x4f542000;
         case 0x44: return 0;  // Bidirectional endpoints.
         case 0x48: return bit(19) | ((endpointCount - 1) << 10) | (1 << 8);  // Dynamic FIFO, FS PHY.

@@ -129,7 +129,11 @@ class PadpLink final : public HandheldLink {
         bool started = false;
         for (;;) {
             SlpFrame f;
-            if (!ReadSlp(in, f, deadline)) return Fail(in.closed ? "The handheld went away." : "The handheld stopped answering.");
+            if (!ReadSlp(in, f, deadline)) {
+                quiet = !in.closed;
+                return Fail(in.closed ? "The handheld went away." : "The handheld stopped answering.");
+            }
+            quiet = false;
             if (f.type != slpTypePadp || f.body.size() < 4) continue;  // loopback pings and the like
             const uint8_t type = f.body[0], flags = f.body[1];
             const size_t header = flags & padpLong ? 6 : 4;
@@ -160,6 +164,8 @@ class PadpLink final : public HandheldLink {
 
     // The CMP wakeup's answer goes back on the wakeup's transaction ID.
     uint8_t lastReceived{0};
+    // The last wait ended with nothing from the handheld, on a stream still open.
+    bool quiet{false};
 
    private:
     uint8_t NextXid() {
@@ -194,14 +200,17 @@ class PadpLink final : public HandheldLink {
                 if (f.body.size() < headerSize) continue;
                 if (f.body[0] == padpAbort) return Fail("The handheld ended the sync.");
                 if (f.body[0] == padpAck && f.xid == id && flags == body[1] &&
-                    std::equal(f.body.begin() + 2, f.body.begin() + headerSize, body.begin() + 2))
+                    std::equal(f.body.begin() + 2, f.body.begin() + headerSize, body.begin() + 2)) {
+                    quiet = false;
                     return true;
+                }
                 if (f.body[0] == padpData) {
                     // Our ack to its last message was lost and it sent that again.
                     Ack(f, flags, flags & padpLong ? Get32(&f.body[2]) : Get16(&f.body[2]));
                 }
             }
         }
+        quiet = true;
         return Fail("The handheld didn't acknowledge.");
     }
 
@@ -284,16 +293,30 @@ const uint8_t netSyncReply2[46] = {0x13, 0x01, 0, 0, 0, 0, 0, 0, 0, 0x20, 0, 0, 
 class Accepted final : public HandheldLink {
    public:
     Accepted(SyncStream& stream) : reader(stream) {}
+    ~Accepted() override { EndRate(); }
     std::string Name() const override { return inner->Name(); }
     bool Send(const Bytes& m) override { return Pass(inner->Send(m)); }
     bool Receive(Bytes& m, int t) override { return Pass(inner->Receive(m, t)); }
-    void Finish() override { inner->Finish(); }
+    void Finish() override {
+        inner->Finish();
+        EndRate();
+    }
+    // Tells the port's owner to go back to the start rate, once.
+    void EndRate() {
+        if (!rate) return;
+        if (padp->quiet) rate->holdNext = true;
+        if (rate->ended) rate->ended();
+        rate = nullptr;
+    }
     bool Pass(bool ok) {
         if (!ok) error = inner->error;
         return ok;
     }
     Reader reader;
     std::unique_ptr<HandheldLink> inner;
+    // Set while the line is at a rate the owner agreed to; padp is then inner.
+    SerialRate* rate{nullptr};
+    const PadpLink* padp{nullptr};
 };
 
 }  // namespace
@@ -322,8 +345,9 @@ Bytes SlpPacket(uint8_t dest, uint8_t src, uint8_t type, uint8_t xid, const Byte
 }
 
 std::unique_ptr<HandheldLink> AcceptHandheld(SyncStream& stream, Transport transport, const std::atomic<bool>& stop,
-                                             std::string& error) {
+                                             std::string& error, SerialRate* rate) {
     error.clear();
+    if (rate && !rate->agreed) rate = nullptr;
     auto accepted = std::make_unique<Accepted>(stream);
     Reader& in = accepted->reader;
     const auto forever = Clock::now() + std::chrono::hours(24 * 365);
@@ -349,14 +373,30 @@ std::unique_ptr<HandheldLink> AcceptHandheld(SyncStream& stream, Transport trans
             Bytes ack{padpAck, f.body[1], f.body[2], f.body[3]};
             const auto packet = SlpPacket(f.src, f.dest, slpTypePadp, f.xid, ack);
             stream.Write(packet.data(), packet.size());
-            const uint32_t baud = Get32(cmp + 6);
-            const bool change = transport == Transport::serial && baud > 9600;
+            uint32_t baud = Get32(cmp + 6);
+            if (transport == Transport::serial && rate && baud > SerialRate::startRate) {
+                if (rate->maxRate) baud = std::min(baud, rate->maxRate);
+                if (rate->holdNext || baud < SerialRate::startRate) baud = SerialRate::startRate;
+            }
+            const bool change = transport == Transport::serial && baud > SerialRate::startRate;
             Bytes init{2, uint8_t(change ? 0x80 : 0), 1, 1, 0, 0, uint8_t(baud >> 24), uint8_t(baud >> 16), uint8_t(baud >> 8), uint8_t(baud)};
-            if (!padp->SendAs(init, f.xid)) {
+            const bool answered = padp->SendAs(init, f.xid);
+            // The handheld may have changed rate with its acknowledgement lost.
+            if (rate && transport == Transport::serial) rate->holdNext = change && !answered && padp->quiet;
+            if (!answered) {
                 error = "The handheld didn't take the HotSync answer: " + padp->error;
                 return nullptr;
             }
+            accepted->padp = padp.get();
             accepted->inner = std::move(padp);
+            if (rate && change) {
+                accepted->rate = rate;
+                if (!rate->agreed(baud)) {
+                    error = "The serial port couldn't change to " + std::to_string(baud) + " baud.";
+                    rate->holdNext = true;
+                    return nullptr;
+                }
+            }
             return accepted;
         }
         if (first == 0x01) {

@@ -2124,6 +2124,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         if (!controllerMapUnsent.isEmpty() && client.running() && !stopping && client.available() &&
             send("controller-map", controllerMapUnsent)) controllerMapUnsent.clear();
         sendButtons();
+        askMagicCapPackage();
         sendAppActive();
     }); });
     connect(qApp, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
@@ -3493,7 +3494,6 @@ void MainWindow::refresh() {
     magicCapStorage->setVisible(magicCap);
     magicCapApps->setEnabled(enabled);
     magicCapStorage->setEnabled(enabled);
-    if (magicCap && enabled && !magicCapPackageAsked) { magicCapPackageAsked = true; send("magiccap-package"); }
     // Everything that talks to Frond Link needs its package, which Frond doesn't ship.
     for (const char* name : {"magiccap-connect", "magiccap-disconnect", "magiccap-apps", "magiccap-delete",
                              "magiccap-card-apps", "magiccap-install"})
@@ -7251,6 +7251,14 @@ bool MainWindow::installResult(bool ok, const QString& code, const QString& mess
 void MainWindow::sendAppActive() {
     if (appActiveUnsent.isEmpty() || !client.running() || stopping || !client.available()) return;
     if (client.requestBackground("app-active", appActiveUnsent)) appActiveUnsent.clear();
+}
+// Asked once the start's own requests are done: there's one request slot, and taking it earlier stops them,
+// the one that shows the machine's window too.
+void MainWindow::askMagicCapPackage() {
+    const bool magicCap = int(runningDevice) == deviceTypeMagicLinkPic2000 || int(runningDevice) == deviceTypeMotorolaEnvoy;
+    if (!magicCap || magicCapPackageAsked || !client.running() || stopping || !client.available()) return;
+    // Not through send(), so the line that says the machine runs stays.
+    if (client.request("magiccap-package")) { magicCapPackageAsked = busy = true; refresh(); }
 }
 bool MainWindow::send(const QString& command, const QString& argument) {
     if (!client.request(command, argument)) return false;

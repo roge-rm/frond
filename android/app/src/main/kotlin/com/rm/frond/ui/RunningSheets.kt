@@ -89,6 +89,9 @@ import com.rm.frond.RunningSheets.ZaurusUsbMode
 import com.rm.frond.SdCard
 import com.rm.frond.SpringboardLocation
 import com.rm.frond.UsbLink
+import com.rm.frond.wholeDensity
+import com.rm.frond.shownWindowScale
+import androidx.compose.ui.platform.LocalDensity
 
 private val Faded @Composable get() = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
 
@@ -1229,7 +1232,8 @@ private fun DisplaySheet(model: RunningModel, state: RunningBarState, actions: R
     Header(group.label, Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp))
     when (group) {
         RunningSheets.Group.DISPLAY -> {
-            MachineDisplayRows(device, model.settings, true) { model.changeSettings(it) }
+            val sizeNote = model.settings.size.clampedNote(shownWindowScale.value, device.lowRes, wholeDensity(LocalDensity.current.density))
+            MachineDisplayRows(device, model.settings, true, sizeNote) { model.changeSettings(it) }
             if (device.sibo) {
                 val ready = model.busy == null && !model.waitingForGdb
                 SheetAction(if (device.siena) "On/Clear" else "On/Esc", enabled = ready) { model.siboKey("on") }

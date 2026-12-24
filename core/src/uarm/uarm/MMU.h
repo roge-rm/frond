@@ -47,6 +47,12 @@ MMUTranslateResult mmuTranslateInspect(ArmMmu*, uint32_t, bool write);
 // maintenance, reset, load) goes through.
 uint32_t mmuFlushCount(const struct ArmMmu *mmu);
 // Whether a live TLB entry answers va (MMU on).
+// A page (VA >> 12) with the physical page and access it should have.
+struct MmuPageMapping {
+    uint32_t page, pa, access;
+};
+// Which of n pages have a live TLB entry that gives another mapping: their indexes go to other, the count is returned.
+uint32_t mmuTlbOtherPages(const struct ArmMmu *mmu, const MmuPageMapping *pages, uint32_t n, uint32_t *other);
 bool mmuTlbLive(const struct ArmMmu *mmu, uint32_t va);
 // The JIT's code pages, a byte per 4 KB MVA page (null for none): a walk that makes the TLB entries of a page
 // whose byte is set live is counted. mmuWatchedFills gives the count and, in *pages, the last 8 of those

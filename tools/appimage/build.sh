@@ -4,6 +4,7 @@
 # ARCH is x86_64 or aarch64; aarch64 is cross built.
 set -eu
 cd /src
+. packaging/core-build.mk
 JOBS=${JOBS:-10}
 ARCH=${ARCH:?}
 TRIPLE=$ARCH-linux-gnu
@@ -26,7 +27,7 @@ else
 fi
 CC="${CROSS}gcc"
 CXX="${CROSS}g++"
-export FROND_MAEMO_CODECS=1 MAEMO_CODEC_ROOT="$WORK/maemo-codecs"
+export FROND_MAEMO_CODECS=1 FROND_MAEMO_DECODERS=1 MAEMO_CODEC_ROOT="$WORK/maemo-codecs"
 if [ -n "$CROSS" ]; then
     export MAEMO_CODEC_CC="$CC" MAEMO_CODEC_CXX="$CXX"
 fi
@@ -47,16 +48,22 @@ cmake -S vendor/dynarmic -B $DYN -G Ninja -DCMAKE_BUILD_TYPE=Release $TOOLCHAIN 
 cmake --build $DYN --target dynarmic --parallel "$JOBS"
 JIT="FROND_DYNARMIC_SRC=/src/vendor/dynarmic"
 JIT_LIBS="FROND_DYNARMIC_LIBS=$DYN/src/dynarmic/libdynarmic.a $DYN/externals/mcl/src/libmcl.a $DYN/externals/fmt/libfmt.a $JIT_EXTRA"
+# libcurl for the 68k core's web pages.
+CURL=$WORK/curl
+python3 tools/appimage/build-curl.py --root "$CURL" --triple "$TRIPLE" --jobs "$JOBS"
+export PKG_CONFIG_PATH="$CURL/install/lib/pkgconfig"
 mk -C $SRC/common bin "CFLAGS_NATIVE=-O2 -g $SDL_CFLAGS"
 # The modem and phones' slirp side, linked into both cores and the Bluetooth phone.
-mk -C $SRC/common net
+# FROND_BUNDLED_CURL has the web pages look for the certificates of any distro.
+mk -C $SRC/common net "CXX_NATIVE=$CXX $COMPAT -DFROND_BUNDLED_CURL"
 mk -C $SRC/uarm bin "LD_NATIVE=$CXX $STATIC" "CFLAGS_NATIVE=-O2 -g $SDL_CFLAGS" \
-    "LDFLAGS_NATIVE=$SDL_LIBS -lSDL2_image -lreadline -lcurl -lpthread -lresolv" "$JIT" "$JIT_LIBS"
+    "LDFLAGS_NATIVE=$SDL_LIBS -lSDL2_image -lreadline -lpthread -lresolv" "$JIT" "$JIT_LIBS"
 OUT=$WORK/out
 mkdir -p $OUT
 cp $SRC/uarm/cp-uarm $OUT/frond
 mk -C $SRC/cloudpilot FROND_68K=1 frond-68k "LD_NATIVE=$CXX $STATIC"
 cp $SRC/cloudpilot/frond-68k $OUT/frond-68k
+grep -aq SSL_CERT_FILE $OUT/frond-68k || { echo "frond-68k was built without FROND_BUNDLED_CURL" >&2; exit 1; }
 cmake -S desktop -B $WORK/desktop -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo $TOOLCHAIN $QTHOST -DFROND_PREPARED_SOURCE=/src/core
 cmake --build $WORK/desktop --target frond-desktop --parallel "$JOBS"
 cp $WORK/desktop/frond-desktop $OUT/frond-desktop
@@ -89,7 +96,7 @@ $CXX $STATIC -pthread $PHONE/peer.o $PHONE/dun.o $PHONE/hotsync.o $PHONE/bthost.
     -e emulator_server -e emulator_vhci -e emulator_btdev -e emulator_phy -e emulator_le) \
     $SRC/common/libcommon-net.a $SRC/common/libcommon.a $SLIRP -o $OUT/bluetooth-phone
 for binary in frond frond-68k frond-desktop; do
-    reported=$(QT_QPA_PLATFORM=offscreen $RUNNER $OUT/$binary --version)
+    reported=$(LD_LIBRARY_PATH=$CURL/install/lib QT_QPA_PLATFORM=offscreen $RUNNER $OUT/$binary --version)
     [ "${reported##* }" = "$(cat VERSION)" ] || { echo "$binary reports '$reported', expected $(cat VERSION)" >&2; exit 1; }
 done
-python3 -I tools/appimage/stage.py --arch "$ARCH" --binaries "$OUT" --appdir "$WORK/Frond.AppDir" --strip "${CROSS}strip"
+python3 -I tools/appimage/stage.py --arch "$ARCH" --binaries "$OUT" --appdir "$WORK/Frond.AppDir" --strip "${CROSS}strip" --curl "$CURL/install/lib/libcurl.so.4"

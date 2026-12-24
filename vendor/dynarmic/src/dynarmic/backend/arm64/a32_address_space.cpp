@@ -621,6 +621,10 @@ void A32AddressSpace::InstallCompiled(bool wait) {
             }
             continue;
         }
+        if (conf.callbacks->FrondInstallLater(*job->snapshot) && !Get(job->location)) {
+            compile_thread->KeepReady(std::move(job));
+            continue;
+        }
         if (!compile_thread->StillValid(*job) || Get(job->location) || !conf.callbacks->CodeUnchanged(*job->snapshot)) {
             compile_thread->NoteStale();
             continue;
@@ -666,9 +670,9 @@ static void FrondLiteCharge(oaknut::CodeGenerator& code, oaknut::Label& fail, oa
     code.B(done);
 }
 
-// Looks the address's line up through the way index (32 x 32 lines): to found with the line's address in
+// Looks the address's line up through the way index (set_bits of set, 1024 lines): to found with the line's address in
 // X5 + X0 * 4, to missing when it isn't cached, to fail without a state or index. Uses X0-X2, X5-X7 and X9.
-static void FrondLiteFind(oaknut::CodeGenerator& code, oaknut::Label& found, oaknut::Label& missing, oaknut::Label& fail) {
+static void FrondLiteFind(oaknut::CodeGenerator& code, int set_bits, oaknut::Label& found, oaknut::Label& missing, oaknut::Label& fail) {
     using namespace oaknut::util;
     oaknut::Label scan;
     code.MOV(X1, 40992);
@@ -677,16 +681,16 @@ static void FrondLiteFind(oaknut::CodeGenerator& code, oaknut::Label& found, oak
     code.MOV(X1, 41000);
     code.LDR(X6, X8, X1);
     code.CBZ(X6, fail);
-    code.LSR(W0, W16, 10);
-    code.EOR(W0, W0, W16, LSR, 15);
-    code.EOR(W0, W0, W16, LSR, 21);
-    code.UBFX(W1, W16, 5, 5);
-    code.UBFIZ(W0, W0, 5, 5);
+    code.LSR(W0, W16, 5 + set_bits);
+    code.EOR(W0, W0, W16, LSR, 10 + set_bits);
+    code.EOR(W0, W0, W16, LSR, 16 + set_bits);
+    code.UBFX(W1, W16, 5, set_bits);
+    code.UBFIZ(W0, W0, set_bits, 10 - set_bits);
     code.ORR(W0, W0, W1);
     code.LDR(X6, X6, X0, LSL, 3);
     code.LSR(W7, W16, 5);
     code.ORR(W7, W7, 0x80000000);
-    code.LSL(W1, W1, 5);
+    code.LSL(W1, W1, 10 - set_bits);
     code.MOV(W9, 0x87ffffff);
     code.l(scan);
     code.CBZ(X6, missing);
@@ -787,21 +791,22 @@ static void* EmitFrondStoreThunk(oaknut::CodeGenerator& code, const A32::UserCon
     code.CBZ(W2, uncached);
     code.CMP(W2, 1);
     code.B(EQ, buffered);
-    // Write-through or write-back: the line mustn't be in the cache (the way index's candidates, 32 ways).
+    // Write-through or write-back: the line mustn't be in the cache (the way index's candidates).
+    const int set_bits = conf.frond_cost_set_bits;
     code.MOV(X1, 41000);
     code.ADD(X1, X8, X1);
     code.LDR(X6, X1);
     code.CBZ(X6, fail);
-    code.LSR(W0, W16, 10);
-    code.EOR(W0, W0, W16, LSR, 15);
-    code.EOR(W0, W0, W16, LSR, 21);
-    code.UBFX(W1, W16, 5, 5);
-    code.UBFIZ(W0, W0, 5, 5);
+    code.LSR(W0, W16, 5 + set_bits);
+    code.EOR(W0, W0, W16, LSR, 10 + set_bits);
+    code.EOR(W0, W0, W16, LSR, 16 + set_bits);
+    code.UBFX(W1, W16, 5, set_bits);
+    code.UBFIZ(W0, W0, set_bits, 10 - set_bits);
     code.ORR(W0, W0, W1);
     code.LDR(X6, X6, X0, LSL, 3);
     code.LSR(W7, W16, 5);
     code.ORR(W7, W7, 0x80000000);
-    code.LSL(W1, W1, 5);
+    code.LSL(W1, W1, 10 - set_bits);
     code.MOV(W9, 0x87ffffff);
     code.l(scan);
     code.CBZ(X6, buffered);
@@ -929,7 +934,7 @@ static void* EmitFrondStoreThunk(oaknut::CodeGenerator& code, const A32::UserCon
         code.AND(W2, W3, 3);
         code.CMP(W2, 3);
         code.B(NE, done);
-        FrondLiteFind(code, found, done, fail);
+        FrondLiteFind(code, conf.frond_cost_set_bits, found, done, fail);
         code.l(found);
         code.UBFX(W1, W16, 4, 1);
         code.MOV(W6, 1u << 29);
@@ -1003,7 +1008,7 @@ static void* EmitFrondLoadThunk(oaknut::CodeGenerator& code, const A32::UserConf
     code.MOV(X1, u64(INT64_MAX / 4));
     code.CMP(X4, X1);
     code.B(GE, fail);
-    FrondLiteFind(code, found, fail, fail);
+    FrondLiteFind(code, conf.frond_cost_set_bits, found, fail, fail);
     code.l(found);
     code.UBFX(W1, W16, 5, 10);
     code.AND(W2, W16, 0xffffffe0);

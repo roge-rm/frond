@@ -52,6 +52,8 @@ bool nandRead(struct NAND *nand, bool cle, bool ale, uint8_t *valP);
 bool nandIsReady(struct NAND *nand);
 
 void nandPeriodic(struct NAND *nand);
+// nandPeriodic calls left until the flash is ready, 0 when it is.
+uint32_t nandStepsToReady(const struct NAND *nand);
 
 bool nandTaskRequired(struct NAND *nand);
 

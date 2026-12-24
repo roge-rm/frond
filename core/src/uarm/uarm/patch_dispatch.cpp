@@ -87,6 +87,10 @@ static void updateSlowPath(struct PatchDispatch* pd) {
 
 bool patchDispatchCanTrackTail(PatchDispatch* pd) { return pd->nPendingTailpatches < MAX_PENDING_TAILPATCH; }
 
+bool patchDispatchEmpty(const struct PatchDispatch* pd) {
+    return !pd || (!pd->nPatches && !pd->nPendingTailpatches);
+}
+
 void destroyPatchDispatch(struct PatchDispatch* pd) { free(pd); }
 
 void patchDispatchReset(struct PatchDispatch* pd) {

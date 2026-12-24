@@ -4,10 +4,14 @@ import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import java.io.File
+import androidx.compose.runtime.mutableStateOf
 import android.content.pm.ActivityInfo
 
 // The screen's density to the nearest whole step, at least 1.
 fun wholeDensity(density: Float): Int = Math.round(density).coerceAtLeast(1)
+
+// The running core's last window-scale event: what a fixed size was brought down to, or 0.
+val shownWindowScale = mutableStateOf(0f)
 
 // How the device fills the phone screen. The core's --window-fit value is arg(); a fixed size is drawn at
 // that many pixels per device pixel (twice that on a 160-pixel screen, as on the desktop), centred, and
@@ -24,6 +28,13 @@ enum class ScreenSize(val label: String, private val mode: String, private val s
     // density is the screen's whole-step density (see wholeDensity), so 1× is one dp per device pixel as the desktop's 1× is one logical pixel.
     fun arg(lowRes: Boolean = false, density: Int = 1): String =
         if (mode == "fixed") "fixed:${(scale * density * (if (lowRes) 2 else 1)).toString().removeSuffix(".0")}" else mode
+
+    // The note under a fixed size the core had to bring down to fit the view, or null. shown is its window-scale event.
+    fun clampedNote(shown: Float, lowRes: Boolean = false, density: Int = 1): String? {
+        if (mode != "fixed" || shown <= 0f) return null
+        val times = Math.round(shown / (density * (if (lowRes) 2 else 1)) * 100) / 100.0
+        return if (times < scale) "Shown at ${times.toString().removeSuffix(".0")}× to fit" else null
+    }
 }
 
 // PROGRAM follows the Zodiac's display orientation or the Zaurus's swivel switch. On other devices it follows the phone.

@@ -9,7 +9,7 @@ class FrondBenchTest {
     // The asset is the committed PRC, copied by Gradle; unit tests run in android/app.
     @Test fun assetIsTheCommittedPrc() {
         val committed = File("../../tools/frondbench/FrondBench.prc")
-        val built = File("build/generated/licences-assets/frondbench/FrondBench.prc")
+        val built = File("build/generated/licences-assets/assets/frondbench/FrondBench.prc")
         assertTrue(committed.length() > 1000)
         assertTrue("copied asset missing: ${built.path}", built.isFile)
         assertArrayEquals(committed.readBytes(), built.readBytes())

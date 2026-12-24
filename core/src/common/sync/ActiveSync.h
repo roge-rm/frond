@@ -30,10 +30,27 @@ class ActiveSyncSession {
     ActiveSyncSession(const ActiveSyncSession&) = delete;
     ActiveSyncSession& operator=(const ActiveSyncSession&) = delete;
 
+    // How long the Pocket Outlook sync waits. Shorter in tests.
+    struct Waits {
+        using Time = std::chrono::milliseconds;
+        Time ask{2000};           // between questions whether the device is still syncing
+        Time often{5000};         // asked much more after the start and the first request
+        Time finish{3000};        // quiet after the last folder before the end
+        Time confirm{20000};      // for word of the last answer
+        Time stop{30000};         // quiet with folders left to sync
+        Time syncing{1200000};    // the same while it says it is syncing: 100 large items take WM5 5 minutes
+        Time silent{60000};       // quiet after an empty estimate, when the device never says that
+        Time begin{60000};        // for the first request, and for an earlier sync to end
+    };
+    void SetWaits(const Waits& times) { waits = times; }
     void SetRapiAccess(std::shared_ptr<RapiAccess> access) { rapiAccess = std::move(access); }
     void Start();
     void Stop();
     bool Running() const { return running; }
+    // Still waiting for the handheld's first connection.
+    bool Waiting() const { return running && !connections; }
+    // Ends the wait with this message, when the link is known to be dead. Doesn't join the worker.
+    void GiveUp(const std::string& why);
     // Read after Running becomes false.
     const std::string& Applications() const { return applications; }
     const std::string& ApplicationError() const { return applicationError; }
@@ -41,10 +58,13 @@ class ActiveSyncSession {
     // A pipe for a new guest connection to desktop port 26675, or nullptr while Pocket Outlook
     // sync isn't running. Called from the emulation thread.
     std::shared_ptr<SyncPipe> AcceptAirSync();
+    // What the guest network did, for the log when the guest doesn't connect.
+    std::atomic<unsigned> wakeups{0}, connections{0}, refused{0};
 
    private:
     void Run();
     void ReadApplications(SyncStream& control, SyncStream& rapi);
+    std::string FailureText(const std::exception& failure);
     // Serves Desktop AirSync until the guest's sync finishes. Returns the summary.
     std::string SyncPocketOutlook(FrondRapi* client, SyncProfile& profile, const std::string& key,
                                   const std::string& guid, const std::vector<PimKind>& kinds);
@@ -56,7 +76,10 @@ class ActiveSyncSession {
     const Transport transport;
     const bool listApplications;
     std::string applications, applicationError;
+    std::mutex gaveUpMutex;
+    std::string gaveUp;
     std::shared_ptr<RapiAccess> rapiAccess;
+    Waits waits;
     std::thread worker;
     std::atomic<bool> running{false};
 };

@@ -146,7 +146,11 @@ void WifiRouter::Input(const uint8_t* data, size_t size, uint64_t now) {
         return;
     }
     std::vector<uint8_t> frame(data, data + size);
-    if (!impl->netSync.Input(frame) || (impl->activeSync.Enabled() && !impl->activeSync.Input(frame))) return;
+    std::vector<uint8_t> answer;
+    if (!impl->netSync.Input(frame) || (impl->activeSync.Enabled() && !impl->activeSync.Input(frame, answer))) {
+        if (!answer.empty() && impl->incoming.size() < queueLimit) impl->incoming.push_back(std::move(answer));
+        return;
+    }
     slirp_input(impl->slirp, frame.data(), frame.size());
 }
 void WifiRouter::Poll(uint64_t now) {

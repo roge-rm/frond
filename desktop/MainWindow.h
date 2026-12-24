@@ -617,6 +617,7 @@ class MainWindow : public QMainWindow {
     // nothing to send. Controllers only drive the Palm while it's "on" or the Palm window has focus.
     QString appActiveUnsent;
     void sendAppActive();
+    void askMagicCapPackage();
     bool editSyncSettings(const QString& session, QWidget* parent);
     void startSync();
     void showSyncStatus(const QString& state);

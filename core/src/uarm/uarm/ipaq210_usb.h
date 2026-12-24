@@ -62,6 +62,9 @@ private:
     void BusChanged();
     void UpdateIrq() const;
     uint32_t InterruptStatus() const;
+    // Every IN endpoint shares the non-periodic FIFO, GNPTXFSIZ words deep.
+    unsigned TxFifoWordsFree() const;
+    bool TxFifoEmpty() const;
     uint32_t EndpointInterrupts(unsigned ep, bool input) const;
     uint32_t ActiveEndpoints() const;
     uint32_t Read(uint32_t offset);

@@ -77,6 +77,8 @@ fun AboutScreen(model: HomeModel) {
             TextButton(onClick = { keysOpen = true }) { Text("Hardware keyboard…") }
             FrondBenchRows(enabled = false, onInstall = null)
             Header("Licences", Modifier.padding(top = 8.dp))
+            Text("The source code of the libraries that come with Frond is in Frond-$version-library-sources.tar at " +
+                "https://github.com/roge-rm/frond/releases", Modifier.padding(bottom = 8.dp))
             LicenceRow("GNU General Public License 3", "Frond", listOf(Licences.GPL))
             for (e in entries) LicenceRow(e.name, e.licence, e.files)
         }

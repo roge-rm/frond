@@ -22,6 +22,8 @@
 
 namespace frondSync {
 
+struct SerialRate;  // Link.h
+
 enum class Transport { serial, usb, modem, network, infrared };
 const char* TransportName(Transport transport);
 
@@ -67,8 +69,9 @@ class SyncManager {
     // Called with each Describe() line when the state changes; on the engine's thread.
     void SetListener(std::function<void(const std::string&)> listener);
 
-    // Runs on the caller's thread. Network streams carry one HotSync per connection.
-    void Serve(SyncStream& stream, Transport transport, const std::atomic<bool>& stop);
+    // Runs on the caller's thread. Network streams carry one HotSync per connection. rate is for a
+    // real serial port whose line rate has to follow the HotSync.
+    void Serve(SyncStream& stream, Transport transport, const std::atomic<bool>& stop, SerialRate* rate = nullptr);
 
     // Endpoints count themselves so Status() shows waiting while one is open.
     void EndpointOpened(Transport transport);

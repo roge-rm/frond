@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Makes the app self-contained: copies the Homebrew libraries the cores and everything in the app
-need into Contents/Frameworks, and points every reference at them.
+"""Makes the app self-contained: copies the libraries the cores and everything in the app
+need into Contents/Frameworks, points every reference at them and removes the rpaths that lead out of the app.
 
-usage: bundle-libs.py APP BREW_PREFIX CORE...
+usage: bundle-libs.py APP LIB_PREFIX CORE...
 """
 import glob, os, re, shutil, subprocess, sys
+
+import macho
 
 app, prefix = sys.argv[1], sys.argv[2]
 cores = sys.argv[3:]
@@ -13,19 +15,12 @@ os.makedirs(frameworks, exist_ok=True)
 REF = "@executable_path/../Frameworks/"
 
 def deps(path):
-    out = subprocess.run(["otool", "-L", path], capture_output=True, text=True).stdout.splitlines()[1:]
-    return [m.group(1) for m in (re.match(r"\s+(\S+) \(", l) for l in out) if m]
+    return list(dict.fromkeys(lib for part in macho.read(path) for lib in part.libs))
 
 def system(lib):
     return lib.startswith(("/usr/lib/", "/System/", "@executable_path/", "@loader_path/"))
 
-def is_macho(path):
-    if os.path.islink(path) or not os.path.isfile(path):
-        return False
-    with open(path, "rb") as f:
-        return f.read(4) in (b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe", b"\xfe\xed\xfa\xcf")
-
-def find_brew(name):
+def find_lib(name):
     for pattern in (prefix + "/opt/*/lib/" + name, prefix + "/lib/" + name):
         hits = glob.glob(pattern)
         if hits:
@@ -40,22 +35,41 @@ def copy_in(real):
         subprocess.run(["install_name_tool", "-id", REF + os.path.basename(real), dest], check=True)
     return dest
 
+# macdeployqt misses the Qt modules Homebrew keeps in their own folders (QtSvg).
+def copy_framework(name):
+    for pattern in (prefix + "/opt/*/lib/" + name, prefix + "/lib/" + name):
+        for hit in glob.glob(pattern):
+            shutil.copytree(os.path.realpath(hit), os.path.join(frameworks, name), symlinks=True,
+                            ignore=shutil.ignore_patterns("Headers", "*.prl"))
+            return True
+    return False
+
 def retarget(path, old, new):
     subprocess.run(["install_name_tool", "-change", old, new, path], check=True)
 
 def fix(path):
     for lib in deps(path):
-        if system(lib):
+        absent = lib.startswith("@") and not macho.inside(app, path, lib)
+        if system(lib) and not absent:
             continue
         if ".framework/" in lib:
-            if lib.startswith("@rpath/"):
-                retarget(path, lib, REF + lib[len("@rpath/"):])
+            # NAME.framework/Versions/A/NAME, whatever comes before it.
+            inner = re.search(r"[^/]+\.framework/.*", lib).group(0)
+            dest = os.path.join(frameworks, inner)
+            if not os.path.exists(dest) and not copy_framework(inner.split("/")[0]):
+                print("not found:", lib, "for", path)
+                continue
+            os.chmod(dest, 0o755)
+            retarget(path, lib, REF + inner)
+            if dest not in seen:
+                seen.add(dest)
+                queue.append(dest)
             continue
         name = os.path.basename(lib)
-        if lib.startswith("@rpath/") and os.path.exists(os.path.join(frameworks, name)):
+        if os.path.exists(os.path.join(frameworks, name)):
             real = os.path.join(frameworks, name)
         else:
-            real = lib if lib.startswith("/") and os.path.exists(lib) else find_brew(name)
+            real = lib if lib.startswith("/") and os.path.exists(lib) else find_lib(name)
         if real is None:
             print("not found:", lib, "for", path)
             continue
@@ -67,14 +81,9 @@ def fix(path):
             queue.append(dest)
 
 seen = set()
-queue = [c for c in cores]
-for root, _, names in os.walk(os.path.join(app, "Contents")):
-    for n in names:
-        p = os.path.join(root, n)
-        if is_macho(p) and p not in cores:
-            queue.append(p)
-# Homebrew's SDL2 is sdl2-compat, which loads SDL3 with dlopen when it starts, so it isn't in the link list.
-sdl3 = find_brew("libSDL3.0.dylib")
+queue = cores + [p for p, _ in macho.files(app) if p not in cores]
+# SDL2 there is sdl2-compat, which loads SDL3 with dlopen when it starts, so it isn't in the link list.
+sdl3 = find_lib("libSDL3.0.dylib")
 if sdl3:
     queue.append(copy_in(sdl3))
     link = os.path.join(frameworks, "libSDL3.dylib")  # the name sdl2-compat looks for next to libSDL2
@@ -83,3 +92,15 @@ if sdl3:
 queue = [os.path.abspath(p) if not os.path.isabs(p) else p for p in queue]
 while queue:
     fix(queue.pop())
+
+# An rpath may only lead to a folder in the app, not to where the library was built or installed.
+for p, parts in list(macho.files(app)):
+    for rpath in dict.fromkeys(r for part in parts for r in part.rpaths):
+        if not macho.inside(app, p, rpath):
+            os.chmod(p, 0o755)
+            subprocess.run(["install_name_tool", "-delete_rpath", rpath, p], check=True)
+
+# Everything in the app may only use the system's libraries and the ones in the app.
+problems = macho.problems(app)
+if problems:
+    sys.exit("\n".join(problems))

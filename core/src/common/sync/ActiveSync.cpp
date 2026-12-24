@@ -227,26 +227,59 @@ std::string ActiveSyncSession::SyncPocketOutlook(FrondRapi* client, SyncProfile&
     }
     std::string failure;
     try {
+        // WM5 sends nothing at the end of a sync, but it can be asked whether one is running.
+        const auto running = [&] { return ActiveSyncDesktopSyncRunning(client, profile.PcId(), guid, kinds); };
+        const auto step = std::min(waits.ask / 8, Waits::Time(250));
+        for (const auto end = Clock::now() + waits.begin; running().value_or(false) && Clock::now() < end;)
+            for (const auto next = Clock::now() + waits.ask; !pipes[1]->Closed() && Clock::now() < next;)
+                std::this_thread::sleep_for(step);
+        if (pipes[1]->Closed()) throw std::runtime_error("Windows Mobile disconnected during Pocket Outlook sync.");
         StartActiveSyncDesktopSync(client, profile.PcId(), guid, kinds);
         // The guest connects about a second after the start and syncs each folder in turn.
-        const auto start = std::chrono::steady_clock::now();
+        const auto start = Clock::now();
+        Clock::time_point asked{}, told{}, fresh = start;
+        bool syncing = false, tells = false, heard = false;
+        server.SetEmptyEstimateQuiet(waits.silent);
+        bool again = false;
+        int tries = 0;
         for (;;) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(250));
+            std::this_thread::sleep_for(step);
+            if (!heard && server.Requests()) heard = true, fresh = Clock::now();
+            // Often around the start and the first request until it says so once, as a sync with
+            // nothing to do is over in a moment. Then less, as this takes much of a serial link.
+            if (Clock::now() - asked > (tells || Clock::now() - fresh > waits.often ? waits.ask : waits.ask / 8)) {
+                const auto now = Clock::now();
+                asked = now;
+                if (const auto state = running()) syncing = *state, told = now;
+                // Its word is enough, so an empty estimate doesn't need the long wait.
+                if (syncing && !tells) server.SetEmptyEstimateQuiet(waits.finish), tells = true;
+            }
             const auto idle = server.Idle();
+            // Asked since the last request, and the device said nothing is running.
+            const bool ended = !syncing && Clock::now() - told < idle;
             if (pipes[1]->Closed()) {
                 failure = "Windows Mobile disconnected during Pocket Outlook sync.";
                 break;
             }
-            if (!server.Requests() && idle > std::chrono::seconds(60)) {
+            if (failure = server.Failure(); !failure.empty()) break;
+            // The device refuses while the sync it gave up is still ending.
+            if (idle > waits.ask && server.StartAgain()) again = true;
+            if (again && idle > waits.ask * (tries + 1)) {
+                again = !RepeatActiveSyncDesktopSync(client, profile.PcId(), guid);
+                tries = again ? tries + 1 : 0;
+            }
+            if (!server.Requests() && Clock::now() - start > waits.begin) {
                 failure = "Pocket Outlook didn't start syncing.";
                 break;
             }
-            if (server.Finished() && idle > std::chrono::seconds(3)) break;
-            if (server.Requests() && idle > std::chrono::seconds(30)) {
+            const auto waiting = server.Unconfirmed();
+            const bool confirmed = !waiting.toDevice && !waiting.deleted;
+            if (ended && server.Finished() && idle > (confirmed ? waits.finish : waits.confirm)) break;
+            if (server.Requests() && idle > (syncing ? waits.syncing : tells ? waits.stop : waits.silent + waits.stop)) {
                 failure = "Pocket Outlook stopped before every folder synced.";
                 break;
             }
-            if (std::chrono::steady_clock::now() - start > std::chrono::minutes(20)) {
+            if (Clock::now() - start > std::chrono::hours(2)) {
                 failure = "Pocket Outlook sync took too long.";
                 break;
             }
@@ -269,10 +302,16 @@ std::string ActiveSyncSession::SyncPocketOutlook(FrondRapi* client, SyncProfile&
     if (!failure.empty()) throw std::runtime_error(failure);
     std::string error;
     if (!server.FinishActions(error)) throw std::runtime_error(error);
-    const auto counts = server.Counts();
+    auto counts = server.Counts();
+    const auto waiting = server.Unconfirmed();
+    counts.toDevice -= waiting.toDevice;
+    counts.deleted -= waiting.deleted;
     auto summary = "Pocket Outlook synced: " + std::to_string(counts.toDevice) + " to the device, " +
                    std::to_string(counts.fromDevice) + " from it, " + std::to_string(counts.deleted) + " deleted";
     if (counts.conflicts) summary += ", " + std::to_string(counts.conflicts) + " conflicts kept as copies";
+    if (const auto left = waiting.toDevice + waiting.deleted)
+        summary += ". The device didn't confirm " + std::to_string(left) + (left == 1 ? " change" : " changes") +
+                   ", sync again to finish";
     return summary + ".";
 }
 
@@ -296,6 +335,19 @@ void ActiveSyncSession::Stop() {
     if (worker.joinable()) worker.join();
 }
 
+void ActiveSyncSession::GiveUp(const std::string& why) {
+    {
+        std::lock_guard lock(gaveUpMutex);
+        gaveUp = why;
+    }
+    for (auto& pipe : pipes) pipe->Close();
+}
+
+std::string ActiveSyncSession::FailureText(const std::exception& failure) {
+    std::lock_guard lock(gaveUpMutex);
+    return gaveUp.empty() ? failure.what() : gaveUp;
+}
+
 void ActiveSyncSession::ReadApplications(SyncStream& control, SyncStream& rapi) {
     try {
         Connect(control, rapi);
@@ -308,7 +360,7 @@ void ActiveSyncSession::ReadApplications(SyncStream& control, SyncStream& rapi) 
             throw std::runtime_error("Couldn't read the installed programs from Windows Mobile.");
         applications = Utf8(reply.data());
     } catch (const std::exception& error) {
-        applicationError = error.what();
+        applicationError = FailureText(error);
     }
     control.Abort();
     rapi.Abort();
@@ -352,7 +404,14 @@ void ActiveSyncSession::Run() {
             throw std::runtime_error("The sync profile changed.");
         SyncProfile profile;
         if (!profile.Open(library.ProfilePath(*confirmed), error)) throw std::runtime_error(error);
-        const auto info = Connect(control, rapi);
+        DeviceInfo info;
+        try {
+            info = Connect(control, rapi);
+        } catch (const std::exception& failure) {
+            profile.Log(machine, "ActiveSync: " + FailureText(failure) + " Wake-ups sent: " + std::to_string(wakeups) +
+                                     ", connections taken: " + std::to_string(connections) + ", refused: " + std::to_string(refused) + ".");
+            throw;
+        }
         const auto key = machine.empty() ? "winmo:" + info.guid : machine;
 
         client = OpenRapi(rapi);
@@ -406,7 +465,10 @@ void ActiveSyncSession::Run() {
             const bool automatic = profile.DeviceValue(key, "activesync-pair").empty();
             progress("partnership", 0, 0, {});
             try {
-                connected.userId = EnsureActiveSyncPartnership(client.get(), profile.PcId(), info.guid);
+                if (!AirSyncNewPartnership(profile, key, error)) throw std::runtime_error(error);
+                connected.userId = EnsureActiveSyncPartnership(client.get(), profile.PcId(), info.guid, [&] {
+                    if (!AirSyncNewFolderList(profile, key, error)) throw std::runtime_error(error);
+                });
                 if (!library.FinishAssignment(connected, error) || !profile.ConfirmActiveSyncPairing(key, error))
                     throw std::runtime_error(error);
                 paired = true;
@@ -474,7 +536,7 @@ void ActiveSyncSession::Run() {
         profile.Log(key, "ActiveSync: " + message);
         ok = true;
     } catch (const std::exception& error) {
-        message = error.what();
+        message = FailureText(error);
     }
     const bool keepRapi = ok && rapiAccess && FrondRapiConnected(client.get());
     if (!keepRapi) {

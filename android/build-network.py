@@ -1,14 +1,20 @@
 #!/usr/bin/env python3
 """Build the Android router's static dependencies with the NDK."""
 import argparse
+import bz2
+import gzip
 import hashlib
+import io
 import os
 from pathlib import Path
 import shutil
 import subprocess
 import tarfile
 import urllib.request
+import zlib
 
+# Name, download and checksum: the archive's sha256, or tar: and the sha256 of the tar inside it. GitLab makes its
+# archives on request and can compress them another way, but the tar stays the same.
 SOURCES = [
     ('libiconv-1.18', 'https://ftp.gnu.org/pub/gnu/libiconv/libiconv-1.18.tar.gz',
      '3b08f5f4f9b4eb82f151a7040bfd6fe6c6fb922efe4b1659c66ea933276965e8'),
@@ -17,8 +23,8 @@ SOURCES = [
      '4ab5af85ec6124cb526a15c58bbc0877d241807e30855779808dbf9292d861aa'),
     ('glib-2.84.4', 'https://download.gnome.org/sources/glib/2.84/glib-2.84.4.tar.xz',
      '8a9ea10943c36fc117e253f80c91e477b673525ae45762942858aef57631bb90'),
-    ('libslirp-v4.9.7', 'https://gitlab.freedesktop.org/slirp/libslirp/-/archive/v4.9.7/libslirp-v4.9.7.tar.bz2',
-     '363dfacf2821758c52388303b691093030b43ce8fd63142a55e878cbeb9a889c'),
+    ('libslirp-v4.9.7', 'https://gitlab.freedesktop.org/slirp/libslirp/-/archive/v4.9.7/libslirp-v4.9.7.tar.gz',
+     'tar:52ee560f5665f281a77489b99ef76c76d724d3b3336df4b477f525727dcfacaa'),
 ]
 FFI_WRAP = '''[wrap-file]
 directory = libffi-3.4.6
@@ -37,21 +43,36 @@ def run(*args, env=None, cwd=None):
     subprocess.run([str(a) for a in args], check=True, env=env, cwd=cwd)
 
 
+def checked(path, digest):
+    """The archive's bytes, or the tar inside for a tar: checksum, or None if they don't match."""
+    if not path.exists():
+        return None
+    data = path.read_bytes()
+    if digest.startswith('tar:'):
+        try:
+            data = bz2.decompress(data) if data[:3] == b'BZh' else gzip.decompress(data)
+        except (OSError, EOFError, ValueError, zlib.error):
+            return None
+    return data if hashlib.sha256(data).hexdigest() == digest.removeprefix('tar:') else None
+
+
 def fetch(root, name, url, digest):
     source = root / name
     stamp = source / '.frond-sha256'
     if stamp.exists() and stamp.read_text().strip() == digest:
         return source
     archive = root / url.rsplit('/', 1)[1]
-    if not archive.exists() or hashlib.sha256(archive.read_bytes()).hexdigest() != digest:
+    data = checked(archive, digest)
+    if data is None:
         partial = archive.with_suffix('.part')
         urllib.request.urlretrieve(url, partial)
-        if hashlib.sha256(partial.read_bytes()).hexdigest() != digest:
+        data = checked(partial, digest)
+        if data is None:
             partial.unlink()
             raise RuntimeError(f'SHA-256 mismatch: {url}')
         partial.replace(archive)
     shutil.rmtree(source, ignore_errors=True)
-    with tarfile.open(archive) as tar:
+    with tarfile.open(fileobj=io.BytesIO(data)) as tar:
         tar.extractall(root, filter='data')
     stamp.write_text(digest + '\n')
     return source

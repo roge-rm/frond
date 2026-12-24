@@ -30,14 +30,22 @@ PLATFORM_LIBS =
 ifeq ($(HOST_OS),windows)
 # rename wraps to a version that replaces an existing file (winshim/stdio.h).
 PLATFORM_LIBS = -lws2_32 -liphlpapi -lbcrypt -Wl,--wrap=rename
+else ifeq ($(HOST_OS),macos)
+# Room for the longer library paths the app bundle uses (packaging/macos/bundle-libs.py).
+PLATFORM_LIBS = -Wl,-headerpad_max_install_names
 endif
 
 # libcurl for the desktop's page fetcher (common/web/CurlFetcher). macOS's own has no pkg-config file.
 CURL_LIBS = $(or $(shell pkg-config --libs libcurl 2>/dev/null),-lcurl)
 
+# Where macOS has the libraries: Homebrew's prefix, or set it to another one.
+ifeq ($(HOST_OS),macos)
+MACOS_LIB_PREFIX ?= $(shell brew --prefix 2>/dev/null || echo /usr/local)
+endif
+
 # Boost headers for Dynarmic's interface (jit_dynarmic.cpp). On the default path on Linux and in
-# MSYS2; Homebrew's prefix is not on clang's.
-BOOST_INCLUDE = $(if $(filter macos,$(HOST_OS)),-I$(shell brew --prefix 2>/dev/null || echo /usr/local)/include)
+# MSYS2; the macOS prefix is not on clang's.
+BOOST_INCLUDE = $(if $(filter macos,$(HOST_OS)),-I$(MACOS_LIB_PREFIX)/include)
 
 # Compile through ccache when it's on PATH; FROND_CCACHE=0 turns it off. The compiler is wrapped only
 # when it wasn't set by hand. CCACHE_BASEDIR and CCACHE_NOHASHDIR (unless already set) let another

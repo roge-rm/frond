@@ -27,31 +27,66 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install dependencies
-        run: brew install sdl2 sdl2_image libslirp boost ninja cmake pkg-config readline make qt librsvg
+      - name: Install dependencies (Homebrew)
+        if: matrix.arch == 'arm64'
+        run: |
+          brew install sdl2 sdl2_image libslirp boost ninja cmake pkg-config readline make qt librsvg
+          echo "LIB_PREFIX=$(brew --prefix)" >> "$GITHUB_ENV"
+          echo "PKG_CONFIG_PATH=$(brew --prefix readline)/lib/pkgconfig" >> "$GITHUB_ENV"
+          echo "$(brew --prefix qt)/bin" >> "$GITHUB_PATH"
+
+      # Homebrew has no built packages for Intel Macs any more and compiling them takes over an hour,
+      # so these come from conda-forge. cmake and ninja are on the runner, the compiler is Xcode's.
+      - name: Install dependencies (conda-forge)
+        if: matrix.arch == 'x86_64'
+        uses: mamba-org/setup-micromamba@f457c30a868e4760d3a6fcea5f25dc655b8edf39 # v3.2.1
+        with:
+          environment-name: frond
+          environment-file: packaging/macos/conda-osx-64.lock
+          condarc: |
+            channels: [conda-forge]
+
+      - name: Use the conda-forge libraries
+        if: matrix.arch == 'x86_64'
+        run: |
+          P="$HOME/micromamba/envs/frond"
+          ln -sf make "$P/bin/gmake"
+          echo "LIB_PREFIX=$P" >> "$GITHUB_ENV"
+          echo "PKG_CONFIG_PATH=$P/lib/pkgconfig" >> "$GITHUB_ENV"
+          echo "$P/lib/qt6/bin" >> "$GITHUB_PATH"
+          echo "$P/bin" >> "$GITHUB_PATH"
+          ls "$P/bin" "$P/lib/qt6/bin" | grep -E 'gmake|sdl2-config|macdeployqt|rsvg|pkg-config'
 
       - name: Build the cores
         run: |
-          export PKG_CONFIG_PATH="$(brew --prefix readline)/lib/pkgconfig:$PKG_CONFIG_PATH"
           set -o pipefail
-          gmake -k -j"$(sysctl -n hw.ncpu)" BUILD_JOBS="$(sysctl -n hw.ncpu)" out/frond out/frond-68k 2>&1 | tee build.log
+          gmake -k -j"$(sysctl -n hw.ncpu)" BUILD_JOBS="$(sysctl -n hw.ncpu)" MACOS_LIB_PREFIX="$LIB_PREFIX" package-cores 2>&1 | tee build.log
 
       - name: Build the desktop
         run: |
           set -o pipefail
           cmake -S desktop -B build/out/desktop -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
-            -DFROND_PREPARED_SOURCE="$PWD/core" -DCMAKE_PREFIX_PATH="$(brew --prefix)" 2>&1 | tee -a build.log
+            -DFROND_PREPARED_SOURCE="$PWD/core" -DCMAKE_PREFIX_PATH="$LIB_PREFIX" 2>&1 | tee -a build.log
           cmake --build build/out/desktop --target frond-desktop -- -k 0 2>&1 | tee -a build.log
 
       - name: Make the app and the dmg
         run: |
           set -o pipefail
-          export PATH="$(brew --prefix qt)/bin:$PATH"
           sh packaging/macos/make-app.sh 2>&1 | tee -a build.log
 
       - name: Start the built app
         timeout-minutes: 5
         run: |
+          # Homebrew's and conda-forge's libraries are moved away while the app runs, so one missing from
+          # the app can't be found there. macOS also looks in /usr/local/lib by itself.
+          moved=()
+          put_back() { for d in "${moved[@]}"; do sudo mv "$d.away" "$d"; done; }
+          trap put_back EXIT
+          for d in "$LIB_PREFIX" /opt/homebrew /usr/local/lib /usr/local/opt /usr/local/Cellar; do
+            if [ -e "$d" ]; then sudo mv "$d" "$d.away"; moved+=("$d"); echo "moved $d away"; fi
+          done
+          hash -r
+          [ ! -e "$LIB_PREFIX" ] || { echo "$LIB_PREFIX is still there"; exit 1; }
           APP=out/Frond.app/Contents/MacOS
           # Each program runs for up to 8 seconds and is stopped if still running; a library that fails
           # to load exits at once with 126 or more.
@@ -73,12 +108,24 @@ jobs:
             cat run.out; echo "exited with $code"
             [ "$code" -lt 126 ]
           }
-          export QT_QPA_PLATFORM=offscreen
           failed=0
           STILL_RUNNING_RESULT=1 run_a_while "$APP/frond-68k" --version || failed=1
           run_a_while "$APP/frond" || failed=1
-          STILL_RUNNING_RESULT=1 run_a_while "$APP/Frond" --version || failed=1
-          run_a_while "$APP/Frond" || failed=1
+          STILL_RUNNING_RESULT=1 run_a_while "$APP/frond-desktop" --version || failed=1
+          # Only the desktop calls itself "Frond VERSION"; the cores print other names.
+          grep -qx "Frond $(head -n 1 VERSION)" run.out || { echo "that isn't the desktop"; failed=1; }
+          # Open the app as a double click does. The desktop has to be what starts, with Qt's window
+          # library loaded, and still be running after 8 seconds.
+          echo "--- open out/Frond.app"
+          open -n out/Frond.app --stdout "$PWD/open.out" --stderr "$PWD/open.out" || failed=1
+          sleep 8
+          pid=$(pgrep -x frond-desktop || true)
+          cat open.out 2>/dev/null || true
+          if [ -n "$pid" ] && lsof -p "$pid" | grep "$PWD/out/Frond.app" | grep Widgets; then
+            echo "the desktop is running"; kill "$pid"
+          else
+            echo "the desktop is not running"; failed=1
+          fi
           exit $failed
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

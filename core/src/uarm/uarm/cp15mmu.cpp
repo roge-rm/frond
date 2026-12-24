@@ -81,6 +81,11 @@ struct ArmCP15MMU {
 
 };
 
+void cp15MMUSpinState(const ArmCP15MMU* cp15, uint32_t state[6]) {
+    const uint32_t now[] = {cp15->control, cp15->ttb, cp15->FSR, cp15->FAR, cp15->CPAR, cp15->ACP};
+    std::memcpy(state, now, sizeof now);
+}
+
 void cp15MMUCycle(struct ArmCP15MMU* cp15)  // mmu on/off lags by a cycle
 {
     if (cp15->mmuSwitchCy) {

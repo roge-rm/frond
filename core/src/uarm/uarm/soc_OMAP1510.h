@@ -53,6 +53,9 @@ class Omap1510 {
     bool sliderOpen() const;
     void setSliderOpen(bool open);
     void preserveRtcFrom(const Omap1510& previous);
+    // A reset leaves the internal SRAM alone. The boot code checks a signature at its top and
+    // clears the storage heap without it.
+    void preserveSramFrom(const Omap1510& previous);
     void setSdCard(bool inserted);
     void setSdWriteProtect(bool on);
     bool sdInserted() const;

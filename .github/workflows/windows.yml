@@ -57,7 +57,9 @@ jobs:
         if: inputs.build_run == ''
         run: |
           set -o pipefail
-          make -j4 BUILD_JOBS=4 out/frond out/frond-68k 2>&1 | tee build.log
+          mkdir -p out
+          python3 packaging/library_list.py commit > out/commit
+          make -k -j4 BUILD_JOBS=4 package-cores 2>&1 | tee build.log
           ls -l out
 
       - name: Build the desktop
@@ -79,6 +81,7 @@ jobs:
         with:
           name: exes-windows
           path: |
+            out/commit
             out/frond.exe
             out/frond-68k.exe
             build/out/desktop/frond-desktop.exe
@@ -106,6 +109,9 @@ jobs:
         run: |
           set -o pipefail
           cd out/package/Frond
+          # Only Windows and MSYS2's own tools, so a DLL missing from the package isn't found in UCRT64.
+          export PATH="/usr/bin:$(cygpath -u -S):$(cygpath -u -W)"
+          if command -v Qt6Core.dll SDL2.dll libstdc++-6.dll; then echo "UCRT64 is still on PATH"; exit 1; fi
           ./frond-68k.exe --version
           # The ARM core has no version flag; it must start and print its usage, not fail to load.
           set +e
@@ -119,17 +125,10 @@ jobs:
           pid=$!
           sleep 5
           kill -0 "$pid" || { echo "desktop exited early"; exit 1; }
+          # Only the desktop has Qt's window library loaded.
+          MSYS2_ARG_CONV_EXCL="*" tasklist /m Qt6Widgets.dll | tee desktop.out
+          grep -qi '^frond-desktop.exe' desktop.out || { echo "that isn't the desktop"; exit 1; }
           kill "$pid"
-
-      # While the Windows port is unfinished: compile every core source on its own, so the log lists
-      # all the errors and not only the first library to fail.
-      - name: Compile errors across the cores
-        if: always() && inputs.build_run == ''
-        continue-on-error: true
-        run: |
-          make -k -j4 -C core/src/common bin 2>&1 | tee -a build.log || true
-          make -k -j4 -C core/src/cloudpilot FROND_68K=1 frond-68k.exe 2>&1 | tee -a build.log || true
-          grep -E "error:|Error [0-9]" build.log | sort | uniq -c | sort -rn | head -150
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
@@ -144,4 +143,5 @@ jobs:
           path: |
             out/Frond-*-windows-x64.zip
             out/Frond-*-setup.exe
+            out/Frond-*-windows.sha256
           if-no-files-found: error

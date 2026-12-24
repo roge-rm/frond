@@ -290,12 +290,14 @@ void EmRegs328PalmPilot::SetGordonIRQ(bool asserted) {
 
 // The Palm III and Palm VII use PE7 to start the board ID check.
 bool EmRegs328PalmPilot::RunsIdDetect() {
-    if (fIdDetect < 0 && gSession) {
-        const auto id = gSession->GetDevice().HardwareID();
-        fIdDetect = id == hwrMiscFlagIDRocky || id == hwrMiscFlagIDJerry;
+    if (fIdDetect < 0) {
+        const int id = BoardId();
+        if (id >= 0) fIdDetect = id == hwrMiscFlagIDRocky || id == hwrMiscFlagIDJerry;
     }
     return fIdDetect == 1;
 }
+
+int EmRegs328PalmPilot::BoardId() { return gSession ? int(gSession->GetDevice().HardwareID()) : -1; }
 
 namespace {
     uint16 AlkalineBatteryCount() {
@@ -330,9 +332,10 @@ namespace {
 }  // namespace
 
 EmRegs328PalmPilot::EmRegs328PalmPilot(Model model) : model(model) {
-    if (model == Model::other)
+    if (model == Model::other) {
         fSPISlaveADC = std::make_unique<PalmIIIADC>();
-    else
+        fPilotADC = std::make_unique<PilotADC>();
+    } else
         fSPISlaveADC = std::make_unique<PilotADC>();
 }
 
@@ -360,10 +363,14 @@ void EmRegs328PalmPilot::Load(SavestateLoader<ChunkType>& loader) {
 
 EmSPISlave* EmRegs328PalmPilot::GetSPISlave() {
     if (READ_REGISTER(portFData) & hwrTD1PortFADCSOff) return nullptr;
+    const bool batterySelected = !(READ_REGISTER(portGData) & hwrTD1PortGBattOff);
     // The early Pilots use PG4 low to select the battery input. The Palm III selects it with an ADC command.
-    if (model != Model::other ? !(READ_REGISTER(portGData) & hwrTD1PortGBattOff) : RunsIdDetect())
-        return fSPISlaveADC.get();
-    return nullptr;
+    if (model != Model::other) return batterySelected ? fSPISlaveADC.get() : nullptr;
+    if (!RunsIdDetect()) return nullptr;
+    // A Palm III saved before Frond ran the board ID check has no ADS7843 in its hardware flags, so its ROM
+    // reads the battery the Pilot way until a reset.
+    if (batterySelected && BoardId() == hwrMiscFlagIDRocky) return fPilotADC.get();
+    return fSPISlaveADC.get();
 }
 
 // ---------------------------------------------------------------------------

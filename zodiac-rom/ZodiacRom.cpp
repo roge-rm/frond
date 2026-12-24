@@ -110,9 +110,10 @@ bool endsWithPrc(const uint8_t* name, size_t n) {
     return n >= 4 && name[n - 4] == '.' && (name[n - 3] | 0x20) == 'p' && (name[n - 2] | 0x20) == 'r' && (name[n - 1] | 0x20) == 'c';
 }
 
-// A resource database: the resource bit in the attributes and no next record list.
+// A resource database: a name, the resource bit in the attributes and no next record list.
+// The Magic Link PIC-2000 ROM matches the last two; it starts with a zero byte.
 bool isPrc(const uint8_t* d, size_t size) {
-    return size >= 0x4e && (be16(d + 0x20) & 1) && be32(d + 0x48) == 0;
+    return size >= 0x4e && d[0] && (be16(d + 0x20) & 1) && be32(d + 0x48) == 0;
 }
 
 const size_t zipLimit = 64u << 20;

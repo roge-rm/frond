@@ -43,6 +43,8 @@ class EmRegs328PalmPilot : public EmRegs328 {
 
    protected:
     virtual EmSPISlave* GetSPISlave(void);
+    // The device's hardware ID, or -1 until there is a session to ask. Virtual for the battery test.
+    virtual int BoardId();
 
    private:
     friend class EmRegsGordonUART;
@@ -51,6 +53,7 @@ class EmRegs328PalmPilot : public EmRegs328 {
 
     const Model model;
     std::unique_ptr<EmSPISlave> fSPISlaveADC;
+    std::unique_ptr<EmSPISlave> fPilotADC;  // Palm III only, see GetSPISlave.
     EmRegsGordonUART* gordonUART{nullptr}; // Owned by EmBankRegs.
 
     // -1 until there is a session to ask.

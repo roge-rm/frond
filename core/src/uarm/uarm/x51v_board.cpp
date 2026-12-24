@@ -133,10 +133,12 @@ X51vBoard::X51vBoard(const uint8_t* disk, size_t size, const MemoryBuffer& pageB
 }
 
 void X51vBoard::SetUsbCable(bool attached) {
-    if (!attached) {
-        StopActiveSync();
-        if (UsbCableAttached()) usbPlugReadyAt = clock.getTimeF(clock.userdata) + usbDisconnectNs;
-    }
+    if (!attached) StopActiveSync();
+    ReplugUsbCable(attached);
+}
+
+void X51vBoard::ReplugUsbCable(bool attached) {
+    if (!attached && UsbCableAttached()) usbPlugReadyAt = clock.getTimeF(clock.userdata) + usbDisconnectNs;
     pxaGpioSetState(gpio, usbCablePin, !attached);
 }
 

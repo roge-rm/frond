@@ -23,6 +23,8 @@
 //   after reset. Read allocate; write allocate only with X=1, C=1, B=1. Write-back or write-through by the
 //   page's C and B bits. An 8-entry, 16-byte coalescing write buffer: a store may coalesce with any of
 //   the eight entries (6.1.3).
+// XScale3 (PXA310): 32 KB as 256 sets (VA[12:5]) of 4 ways, as WinCE's set/way flush loops on the iPAQ 210 go
+//   through it, otherwise priced as the XScale.
 // ARM920T (Zodiac), TRM chapter 4:
 //   16 KB, 8 segments (VA[7:5]) of 64 ways, 32-byte lines, one valid and two dirty bits a line, virtually
 //   addressed. Read allocate only. Round-robin or pseudo-random replacement (control register RR bit),
@@ -83,8 +85,11 @@ struct CacheGeometry {
 };
 
 constexpr CacheGeometry kXscaleCache = {5, 32, false};
+constexpr CacheGeometry kXscale3Cache = {8, 4, false};
 constexpr CacheGeometry kArm920Cache = {3, 64, true};
-constexpr const CacheGeometry& cacheGeometry(Core core) { return core == Core::arm920t ? kArm920Cache : kXscaleCache; }
+constexpr const CacheGeometry& cacheGeometry(Core core) {
+    return core == Core::arm920t ? kArm920Cache : core == Core::pxa310 ? kXscale3Cache : kXscaleCache;
+}
 
 // What one access or cache operation did. Hits cost nothing on top of the instruction's issue cycles.
 struct CacheEvents {
@@ -105,7 +110,7 @@ struct DataCacheState {
     // Per line: bits 0-26 the line address (VA >> 5), bit 29 the low half dirty, bit 30 the high half
     // dirty, bit 31 valid. Index set * ways + way.
     uint32_t line[kLines];
-    uint8_t victim[32];  // XScale: the round-robin pointer per set; ARM920T: victim[0] for every set
+    uint8_t victim[32];  // XScale (XScale3: setVictim): the round-robin pointer per set; ARM920T: victim[0] for every set
     uint32_t random;     // ARM920T pseudo-random replacement
     uint32_t bufferNext;  // the write buffer slot the next entry takes
     uint64_t busFreeAt;   // core clock count at which the memory bus has finished what is queued
@@ -114,6 +119,7 @@ struct DataCacheState {
     // took a new entry claimed; cacheStall stamps its start time when it queues it.
     uint32_t bufferBlock[kWriteBufferSlots];
     uint64_t bufferStart[kWriteBufferSlots];
+    uint8_t setVictim[256];  // XScale3's round-robin pointers; saved apart from saveBytes()
 };
 
 constexpr uint32_t kLineValid = 1u << 31, kLineDirtyHigh = 1u << 30, kLineDirtyLow = 1u << 29;
@@ -160,8 +166,9 @@ inline void dataCacheReset(DataCacheState& s, Core core, Directory index = nullp
         if (index) *index = {};
     }
     for (uint32_t& l : s.line) l = 0;
-    // XScale: every set's pointer at way 31 after reset; ARM920T: the victim counter at 0.
+    // XScale: every set's pointer at the last way after reset; ARM920T: the victim counter at 0.
     for (uint8_t& v : s.victim) v = core == Core::arm920t ? 0 : 31;
+    for (uint8_t& v : s.setVictim) v = kXscale3Cache.ways - 1;
     s.random = 0;
     s.bufferNext = 0;
     s.busFreeAt = 0;
@@ -240,8 +247,9 @@ inline uint32_t& allocate(DataCacheState& s, const CacheGeometry& g, uint32_t va
             way = (s.random >> 24) & (g.ways - 1);
         }
     } else {
-        way = s.victim[set] & (g.ways - 1);
-        s.victim[set] = uint8_t((way + 1) & (g.ways - 1));
+        uint8_t& next = g.setBits > 5 ? s.setVictim[set] : s.victim[set];
+        way = next & (g.ways - 1);
+        next = uint8_t((way + 1) & (g.ways - 1));
     }
     uint32_t& l = s.line[set * g.ways + way];
     if (l & kLineValid) {
@@ -409,14 +417,16 @@ inline CacheEvents dataCacheLineOp(DataCacheState& s, Core core, uint32_t va, bo
     return e;
 }
 
-// ARM920T clean or clean and invalidate by index: way in bits 31:26, segment in bits 7:5.
+// Clean, invalidate or both by set and way: the way in the top bits (ARM920T 31:26, XScale3 31:30), the set from bit 5.
+// evicted is the valid line it was done to.
 template <typename Directory = std::nullptr_t>
 inline CacheEvents dataCacheIndexOp(DataCacheState& s, Core core, uint32_t index, bool clean, bool invalidate,
                                     Directory ways = nullptr) {
     CacheEvents e;
     const CacheGeometry& g = cacheGeometry(core);
-    const unsigned set = (index >> 5) & ((1u << g.setBits) - 1), way = (index >> 26) % g.ways;
+    const unsigned set = (index >> 5) & ((1u << g.setBits) - 1), way = index / (0x80000000u / (g.ways / 2u));
     uint32_t& l = s.line[set * g.ways + way];
+    if (l & kLineValid) e.evicted = l;
     if (clean && (l & kLineValid)) {
         e.writebacks = uint8_t(detail::dirtyHalves(l));
         l &= ~(kLineDirtyLow | kLineDirtyHigh);
@@ -558,6 +568,11 @@ constexpr CacheCharge kXscaleCacheCharges[3] = {
     /* sram */ {128, 64, 32, 64, 32},
     /* flash */ {448, 304, 136, 160, 96},
 };
+// PXA310: 16-bit DDR in bursts of 8, a word a clock, at what the 210's boot loader sets: tRP 4 and tRCD 4 (MDCNFG DTC 2),
+// CAS 3 (MDMRS), and the controller's tWR 2. In DDR clocks: fill 13 (tRCD, CAS, 6 for the controller, an estimate) + 8,
+// dirty half 11 (tRP, tRCD, write latency, tWR) + 4, entry 1 + 4, uncached load 13 + 4 and store 11 + 4. The 64-bit
+// system bus is never the slower side.
+constexpr SdramCharge kPxa310SdramCharge = {208, 176, 16, 0, 0, 0, 272, 240};
 // ARM920T (Zodiac, against HCLK): the XScale's figures, untuned until a Zodiac Speedy run.
 constexpr CacheCharge kArm920CacheCharges[3] = {
     /* sdram */ {448, 304, 96, 160, 96},
@@ -605,6 +620,12 @@ constexpr uint32_t liteFlashLoadWait(Clocks c) { return toCoreClocks(kLiteFlashL
 
 // sdram16 is a 16-bit SDRAM bus (MDCNFG DWID0 set), else 32-bit.
 constexpr CacheCosts cacheCosts(Core core, Region r, Clocks c, bool sdram16 = false) {
+    if (core == Core::pxa310) {
+        // The internal SRAM keeps to the system bus; its clock has no tie to the DDR's.
+        const Clocks own = r == sram ? Clocks{c.core, c.bus, c.bus} : Clocks{c.core, c.memory, c.memory};
+        if (r == sdram) return sdramCosts(kPxa310SdramCharge, own, false);
+        c = own;
+    }
     if (core != Core::arm920t && r == sdram) return sdramCosts(kXscaleSdramCharge, c, sdram16);
     const unsigned i = r == sram ? 1 : r == flash ? 2 : 0;
     const CacheCharge& g = (core == Core::arm920t ? kArm920CacheCharges : kXscaleCacheCharges)[i];

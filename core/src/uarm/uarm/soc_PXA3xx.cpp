@@ -70,8 +70,8 @@ ArmCpu* SocPxa3xx::CreateCpu(ArmMem* memory, uint32_t resetPc, PatchDispatch* pa
     auto* cpu = cpuInit(resetPc, memory, ARM_MEMORY_SYSTEM_MMU, true, false, -1, pxa310CpuId,
                         0x0b1aa1aa, patch, pace, system, ArmCpuModel::pxa310);
     patchDispatchSetCpu(patch, cpu);
-    // Start with the shared XScale cycle costs until the PXA310 timing pass.
-    cpuSetCostModel(cpu, true, uint8_t(cost::Core::pxa27x), true);
+    // The XScale's cycle costs with the PXA310's memory. Pxa3xxRegisters sets the clocks.
+    cpuSetCostModel(cpu, true, uint8_t(cost::Core::pxa310), true);
     cpuSetJitMemoryCost(cpu, true);
     // The iPAQ 210's WinCE runs its processes under FCSE PIDs.
     cpuArm920SetJitFcseMva(cpu, true);
@@ -103,6 +103,8 @@ bool SocPxa3xx::Init(ArmMem* mem, ArmCpu* processor, SoC* board, Reschedule resc
     dfc = std::make_unique<Pxa3xxDfc>();
     if (!dfc->Init(memory, ic, dma, reschedule, rawNand, nandBytes, &nandPage)) return false;
     registers = std::make_unique<Pxa3xxRegisters>(memory, cpu, ic);
+    gcu = std::make_unique<Pxa3xxGcu>(memory, ic, reschedule, *registers);
+    registers->AttachPowerChange([](void* context) { static_cast<Pxa3xxGcu*>(context)->PowerChanged(); }, gcu.get());
     wmmx = pxa3xxWmmxInit(cpu);
     timer = pxaTimrInit(memory, ic);
     rtc = pxaRtcInit(memory, ic);
@@ -144,6 +146,7 @@ SocPxa3xx::~SocPxa3xx() {
     if (ohci) memRegionRemove(memory, 0x4c000000, 28 * sizeof(uint32_t), ohci.get());
     ohci.reset();
     dfc.reset();
+    gcu.reset();
     registers.reset();
     if (memory) {
         // The board quiesces the CPU and all peripheral callbacks before destroying its SoC.
@@ -176,16 +179,42 @@ bool SocPxa3xx::TickDma() {
 }
 
 bool SocPxa3xx::PeripheralStepPending() const {
-    if (nandTaskRequired(dfc->Flash()) || pxaDmaTaskRequired(dma)) return true;
+    if (nandTaskRequired(dfc->Flash()) || pxaDmaTaskRequired(dma) || gcu->StepsToDue()) return true;
     for (auto* port : ssp)
         if (pxaSspTaskRequired(port)) return true;
     return false;
 }
 
-uint32_t SocPxa3xx::IdleCycles(uint32_t cyclesToTimerTick, bool skip) const {
+uint64_t SocPxa3xx::DmaMemoryWrites() const { return pxaDmaMemoryWrites(dma) + gcu->MemoryWrites(); }
+
+void SocPxa3xx::TickLcd() {
+    const uint32_t frames = pxaLcdFrames(lcd);
+    pxaLcdTick(lcd);
+    if (pxaLcdFrames(lcd) != frames) gcu->LcdFrame();
+}
+
+uint32_t SocPxa3xx::PeripheralStepsToDue() const {
+    for (auto* port : ssp)
+        if (pxaSspTaskRequired(port)) return 1;
+    uint32_t next = 0;
+    for (const uint32_t steps : {nandStepsToReady(dfc->Flash()), pxaDmaStepsToEnd(dma), gcu->StepsToDue()})
+        if (steps && (!next || steps < next)) next = steps;
+    return next;
+}
+
+void SocPxa3xx::TickNand(uint32_t steps) {
+    while (steps-- && nandTaskRequired(dfc->Flash())) nandPeriodic(dfc->Flash());
+}
+
+bool SocPxa3xx::TickDma(uint32_t steps) {
+    pxaDmaPeriodicSteps(dma, steps);
+    return pxaDmaTaskRequired(dma);
+}
+
+uint32_t SocPxa3xx::IdleCycles(uint32_t cycles, bool skip, bool batched) const {
     // Keep the existing step path if the guest relies on an unsupported wake source.
     if (!registers->CoreIdle() || pxaTimrTicksToNextInterrupt(timer) == UINT32_MAX) return 0;
-    return skip && !PeripheralStepPending() ? cyclesToTimerTick : 1;
+    return skip && (batched || !PeripheralStepPending()) ? cycles : 1;
 }
 
 void SocPxa3xx::TickNand() {
@@ -200,6 +229,7 @@ void SocPxa3xx::Save(T& state) {
     if (palette) chunk->PutBuffer(palette->buffer, palette->size);
     registers->Save(state);
     dfc->Save(state);
+    gcu->Save(state);
     nandSave(dfc->Flash(), state);
     pxaDmaSave(dma, state);
     pxaI2cSave(i2c, state, 0);
@@ -229,6 +259,7 @@ void SocPxa3xx::Load(SavestateLoader<ChunkType>& loader) {
     if (palette) chunk->GetBuffer(palette->buffer, palette->size);
     registers->Load(loader);
     dfc->Load(loader);
+    gcu->Load(loader);
     nandLoad(dfc->Flash(), loader);
     pxaDmaLoad(dma, loader);
     pxaI2cLoad(i2c, loader, 0);

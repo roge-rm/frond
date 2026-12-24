@@ -524,6 +524,8 @@ void nandRefuseRawImage(struct NAND *nand, const char *message) { nand->rawImage
 
 const char *nandRawImageRefusal(struct NAND *nand) { return nand->rawImageRefusal; }
 
+uint32_t nandStepsToReady(const struct NAND *nand) { return nand->busyCt; }
+
 struct Buffer nandGetData(struct NAND *nand) {
     if (nand->rawImageRefusal) return Buffer{0, nullptr};
     if (nand->backing) {

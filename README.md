@@ -151,6 +151,8 @@ Frond is free software under the GNU General Public License, version 3 or later.
 
 Frond started as a fork of [CloudpilotEmu](https://github.com/cloudpilot-emu/cloudpilot-emu) and [uARM](https://github.com/uARM-Palm/uARM) and has grown much larger in scope. It now emulates many devices beyond Palm OS, has its own version of the Dynarmic JIT, simulates a wide range of peripherals and attached devices, has one synchronization manager for PIM data and apps, and more. It's still built on CloudpilotEmu (its execution core, PACE support and SDL frontend) and Dmitry Grinberg's uARM TX board model. Thanks to their authors.
 
+The source code of the libraries that come with the release packages is in `Frond-VERSION-library-sources.tar` on each [release's page](https://github.com/roge-rm/frond/releases).
+
 The firmware and apps for these devices have their own licences and you need to supply them yourself.
 
 ## Special Thanks

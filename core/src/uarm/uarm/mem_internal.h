@@ -43,6 +43,7 @@ struct HostTlbIoEntry {
     uint64_t key;    // as HostTlbEntry's
     uint32_t delta;  // pa - va
     uint32_t pa, ub;  // the region's bounds
+    uint8_t info;  // the page's cpuPrvCostInfo
     ArmMemAccessF aF;
     void *uD;
 };

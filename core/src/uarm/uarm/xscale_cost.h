@@ -25,7 +25,11 @@
 
 namespace cost {
 
-enum class Core : uint8_t { pxa25x, pxa27x, arm920t, arm710t, sa1100, arm926BranchRefill, arm1136 };
+enum class Core : uint8_t { pxa25x, pxa27x, arm920t, arm710t, sa1100, arm926BranchRefill, arm1136, pxa310 };
+
+// The XScale cores, with their data cache, write buffer and way index.
+constexpr bool coreIsXscale(Core core) { return core == Core::pxa25x || core == Core::pxa27x || core == Core::pxa310; }
+constexpr bool coreHasWmmx(Core core) { return core == Core::pxa27x || core == Core::pxa310; }
 
 // ARMv4T cores: no v5 instructions, and no XScale Thumb branch penalty.
 constexpr bool coreIsV4T(Core core) { return core == Core::arm920t || core == Core::arm710t || core == Core::sa1100; }
@@ -307,7 +311,7 @@ constexpr Class armClass(uint32_t w, Core core, unsigned& words) {
         case 6: {
             const unsigned cp = (w >> 8) & 15;
             if (v6 && (cp == 10 || cp == 11)) return dp;  // VFP transfer issue
-            if (core == Core::pxa27x && cp <= 1) {
+            if (coreHasWmmx(core) && cp <= 1) {
                 if ((w & 0x0fe00000u) == 0x0c400000u) return wmmx;  // TMCRR, TMRRC
                 return wmmxLoadStore;
             }
@@ -322,11 +326,11 @@ constexpr Class armClass(uint32_t w, Core core, unsigned& words) {
             if (w & 0x10u) {  // MCR, MRC
                 if (cp == 15) return (w & (1u << 20)) ? cp15Read : cp15;
                 if (cp == 14) return v5 ? cp14 : exception;
-                if (core == Core::pxa27x && cp <= 1) return wmmx;  // TMCR, TMRC, TMIA, TEXTRC, ...
+                if (coreHasWmmx(core) && cp <= 1) return wmmx;  // TMCR, TMRC, TMIA, TEXTRC, ...
                 if (core == Core::pxa25x && cp == 0) return dspAcc;  // MIA, MIAPH, MIAxy
                 return exception;
             }
-            if (core == Core::pxa27x && cp <= 1) return wmmx;  // iWMMXt data processing
+            if (coreHasWmmx(core) && cp <= 1) return wmmx;  // iWMMXt data processing
             return exception;
         }
     }
@@ -448,8 +452,7 @@ constexpr uint32_t armCost(uint32_t word, Core core) {
 
 // The XScale's extra cycle for a taken Thumb BX, BLX, POP {pc} or MOV/ADD pc (manual 10.4.11).
 constexpr uint32_t thumbPenalty(Class c, Core core) {
-    const bool xscale = core == Core::pxa25x || core == Core::pxa27x;
-    return xscale && (c == branchExchange || c == ldmPc || c == dpPc) ? 1 : 0;
+    return coreIsXscale(core) && (c == branchExchange || c == ldmPc || c == dpPc) ? 1 : 0;
 }
 
 // Clocks for a 16-bit Thumb instruction whose condition passed (only conditional B has one).
@@ -477,7 +480,7 @@ constexpr uint32_t jitInstructionCost(bool thumb, uint32_t instruction, Core cor
 // thumbCost of every halfword, one table per core, built on first use.
 inline const uint8_t* thumbCostTable(Core core) {
     struct Tables {
-        enum { cores = unsigned(Core::arm1136) + 1 };
+        enum { cores = unsigned(Core::pxa310) + 1 };
         uint8_t cost[cores][65536];
         Tables() {
             for (unsigned k = 0; k < cores; k++)
@@ -503,6 +506,7 @@ constexpr uint32_t maxInstructionCost(Core core) {
 // Region of a physical address. pxa310: the iPAQ 210's 128 MB DDR alias at 0xBC000000 runs on to 0xC4000000.
 constexpr Region pxaRegion(uint32_t pa, bool pxa310 = false) {
     if (pa >= 0xA0000000u && pa < (pxa310 ? 0xC4000000u : 0xC0000000u)) return sdram;  // SDRAM banks 0-3
+    if (pxa310 && pa >= 0x80000000u && pa < 0xA0000000u) return sdram;  // DDR, both chip selects
     if (pa >= 0x5C000000u && pa < 0x5C040000u) return sram;   // PXA27x internal SRAM
     if (pa < 0x04000000u) return flash;                       // static chip select 0
     if (pa < 0x40000000u) return staticBus;                   // static chip selects 1-5, PCMCIA
@@ -567,6 +571,16 @@ constexpr Clocks pxa27xClocks(uint32_t cccr, uint32_t clkcfg) {
 
 // The PXA27x core clock in Hz (the oscillator is 13 MHz, so the kHz figure above is exact).
 constexpr uint64_t pxa27xCoreHz(uint32_t cccr, uint32_t clkcfg) { return uint64_t(pxa27xClocks(cccr, clkcfg).core) * 1000; }
+
+// PXA31x clocks from the running XL and XN and the ACCR, PXA3xx Vol. I tables 55, 56 and 94. bus is the system bus (HSS),
+// memory the DDR clock, half of the controller's (DMCFS). D0CS runs all of it from the 60 MHz ring oscillator.
+constexpr Clocks pxa310Clocks(uint32_t ratios, uint32_t accr) {
+    if (accr & (1u << 26)) return {60000, 60000, accr & (1u << 7) ? 30000u : 15000u};
+    const uint32_t hss = (accr >> 14) & 3, dmcfs = (accr >> 12) & 3;
+    const uint32_t bus = hss == 0 ? 104000 : hss == 1 ? 156000 : hss == 2 ? 208000 : 312000;
+    const uint32_t memory = dmcfs == 0 ? 13000 : dmcfs == 3 ? 130000 : 156000;  // 2 is reserved
+    return {13000 * (ratios & 0x1f) * ((ratios >> 8) & 7), bus, memory};
+}
 
 // The region charges: memory controller and bus clocks per access, in sixteenths, for a load and for a
 // store, turned into core clocks by the clock ratios and rounded once (half up). SDRAM, SRAM and flash

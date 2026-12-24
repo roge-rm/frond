@@ -437,6 +437,10 @@ void EmSPISlaveADS784x::ProcessCommand(uint8 command) {
             break;
         }
 
+        case kChannelUnused:
+            // Nothing is wired to this input, or the channel bits select none. A guest can still ask for it.
+            break;
+
         default:
             EmAssert(false);
             break;

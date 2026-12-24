@@ -66,12 +66,16 @@ class UsbDevicePort {
     UsbDevicePort(Pxa270Udc* p, bool (*gate)(void*), void* context): UsbDevicePort(p) {
         listeningGate = gate;
         gateContext = context;
+        gateIsPullup = true;
     }
     explicit operator bool() const { return ops && context; }
     bool Reset() const { return *this ? ops->Reset(context) : false; }
     bool Frame() const { return *this ? ops->Frame(context) : false; }
     bool Enabled() const { return *this ? ops->Enabled(context) : false; }
     bool Listening() const { return *this ? (!listeningGate || listeningGate(gateContext)) && ops->Listening(context) : false; }
+    // Still there once connected. With the pull-up under the board's control, a driver that masks its
+    // EP0 interrupt for a while only NAKs.
+    bool OnBus() const { return gateIsPullup ? *this && listeningGate(gateContext) && ops->Enabled(context) : Listening(); }
     bool SofWanted() const { return *this ? ops->SofWanted(context) : false; }
     uint32_t EnableCount() const { return *this ? ops->EnableCount(context) : 0; }
     uint8_t Address() const { return *this ? ops->Address(context) : 0; }
@@ -88,4 +92,5 @@ class UsbDevicePort {
     const Operations* ops{nullptr};
     bool (*listeningGate)(void*){nullptr};
     void* gateContext{nullptr};
+    bool gateIsPullup{false};
 };

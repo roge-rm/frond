@@ -47,6 +47,7 @@
 #pragma GCC diagnostic pop
 #include "HostInfrared.h"
 #include "UsbHostBridge.h"
+#include "../../common/build_flags.h"
 #include "../../common/sync/SyncManager.h"
 #include "Logging.h"
 #include "MainLoop.h"

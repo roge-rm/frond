@@ -9,6 +9,7 @@
 // Not thread safe: only the emulation thread uses it.
 
 #include "PosixCompat.h"
+#include "ClampedWindowScale.h"
 #include <cerrno>
 #include <cstring>
 #include <fcntl.h>
@@ -95,6 +96,10 @@ class DesktopChannel {
             return Poll::closed;
         }
         if (n > 0) input.append(data, n);
+        if (const float scale = clampedWindowScale(); scale != sentScale) {
+            sentScale = scale;
+            Event("window-scale", std::to_string(scale));
+        }
         if (input.size() > 32768 || !Flush()) return Poll::closed;
         const auto end = output.empty() ? input.find('\n') : std::string::npos;
         if (end == std::string::npos) return Poll::idle;
@@ -205,6 +210,7 @@ class DesktopChannel {
 #endif
     bool panelVisible{false}, lost{false};
     std::string input, output;
+    float sentScale = 0;  // the last window-scale event
 };
 
 #endif

@@ -364,4 +364,12 @@ class MachineSettingsTest {
         assertTrue(MachineSettings.from(JSONObject().put("wifiModule", true), MachineSettings(wifiModule = false)).wifiModule)
         assertTrue(MachineSettings.from(JSONObject()).wifiModule)
     }
+
+    @Test fun clampedSizeNote() {
+        assertEquals("Shown at 1.33× to fit", ScreenSize.X2.clampedNote(1.333f))
+        assertEquals("Shown at 2× to fit", ScreenSize.X3.clampedNote(12f, lowRes = true, density = 3))
+        assertNull(ScreenSize.X2.clampedNote(0f))
+        assertNull(ScreenSize.X2.clampedNote(1.999f))
+        assertNull(ScreenSize.FIT.clampedNote(1.2f))
+    }
 }

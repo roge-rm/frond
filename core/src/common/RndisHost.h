@@ -48,6 +48,7 @@ class RndisHost {
     // How long to leave between the INIT completion and the first query.
     void SetQueryDelay(uint64_t ns) { queryDelayNs = ns; }
     State GetState() const { return state; }
+    bool Failed() const { return state == State::failed; }
     bool Up() const { return state == State::up; }
     // The device's MAC address (valid once up).
     const uint8_t* Mac() const { return mac; }

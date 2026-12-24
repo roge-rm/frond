@@ -8,8 +8,11 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 
+sys.path.append(str(Path(__file__).resolve().parents[1] / 'packaging'))
+import library_list  # noqa: E402
 from package_policy import DOCS, LICENCE_FILES, check_deb, check_dependencies, check_stage
 from installer_shims import shim_files
 
@@ -43,6 +46,8 @@ def package(root=ROOT, core='out/frond', desktop='out/frond-desktop',
             env=dict(env, QT_QPA_PLATFORM='offscreen'), text=True).strip()
         if not reported or reported.split()[-1] != version:
             raise ValueError(f'{executable} reports {reported!r}, expected {version}')
+    subprocess.run([sys.executable, '-I', str(ROOT / 'packaging/check-asserts.py'), str(root / core), str(root / core68k)],
+        stdout=sys.stderr, check=True)
     # This Frond's Bluetooth radio, BlueZ btvirt (tools/build-bluetooth-provider.py). It has no --version.
     radio = root / btvirt
     if radio.is_symlink() or not radio.is_file():
@@ -94,6 +99,10 @@ def package(root=ROOT, core='out/frond', desktop='out/frond-desktop',
         copy('doc/using-frond.md', 'usr/share/doc/frond/README')
         for name in DOCS:
             copy(f'doc/{name}', f'usr/share/doc/frond/{name}')
+        libraries = stage / 'usr/share/doc/frond' / library_list.NAME
+        library_list.write(libraries, library_list.upstream('deb'))
+        libraries.chmod(0o644)
+        subprocess.run([sys.executable, '-I', str(ROOT / 'packaging/check-licences.py'), 'deb', str(stage), str(ROOT / 'licences')], check=True)
         (work / 'debian/control').write_text('Source: frond\n\nPackage: frond\nArchitecture: any\nDescription: Palm OS emulator\n')
         deps = subprocess.check_output(['dpkg-shlibdeps', '--warnings=1', '-O', '-e' + str(core),
                                         '-e' + str(core68k), '-e' + str(gui), '-e' + str(radio), '-e' + str(phone)], cwd=work, text=True,

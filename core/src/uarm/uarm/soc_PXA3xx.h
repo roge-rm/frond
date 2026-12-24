@@ -3,6 +3,7 @@
 
 #include "memory_buffer.h"
 #include "pxa3xx_DFC.h"
+#include "pxa3xx_GCU.h"
 #include "pxa3xx_Registers.h"
 
 #include <array>
@@ -39,7 +40,17 @@ public:
     bool TickDma();
     void TickNand();
     bool PeripheralStepPending() const;
-    uint32_t IdleCycles(uint32_t cyclesToTimerTick, bool skip) const;
+    // For batches: steps until the NAND, DMA, graphics or SSP work under way next finishes something, 0 with none; and the
+    // work of that many steps. DMA channels that got work since the last TickDma take one.
+    uint32_t PeripheralStepsToDue() const;
+    // Grows with each write to memory by DMA or the graphics controller.
+    uint64_t DmaMemoryWrites() const;
+    void TickNand(uint32_t steps);
+    bool TickDma(uint32_t steps);
+    void TickGraphics(uint32_t steps) { gcu->Step(steps); }
+    void TickLcd();
+    // The clocks to idle, at most cycles. With batched, cycles already ends at PeripheralStepsToDue.
+    uint32_t IdleCycles(uint32_t cycles, bool skip, bool batched = false) const;
 
     Pxa3xxRegisters& Registers() { return *registers; }
     Pxa3xxDfc& FlashController() { return *dfc; }
@@ -64,6 +75,7 @@ private:
     MemoryBuffer sram{};
     std::unique_ptr<Pxa3xxRegisters> registers;
     std::unique_ptr<Pxa3xxDfc> dfc;
+    std::unique_ptr<Pxa3xxGcu> gcu;
     std::unique_ptr<Pxa270Ohci> ohci;
     PxaIc* ic = nullptr;
     PxaDma* dma = nullptr;

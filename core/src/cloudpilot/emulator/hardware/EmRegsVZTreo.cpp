@@ -622,7 +622,14 @@ void EmRegsVZTreo::DispatchButtonEvent(ButtonEvent event) {
     if (model == Model::treo90) SetIrq1Line((fKeyBits & ~keyBitPower) != 0);
 }
 
-uint8 EmRegsVZTreo::ReadKeyboardColumns() { return KeyColumns(); }
+uint8 EmRegsVZTreo::ReadKeyboardColumns() {
+    const uint8 columns = KeyColumns();
+    // The boot code scans the matrix here and leaves port D alone, then waits on the logo until
+    // every key is up. Let go of the session's boot keys well after its first two 13-read scans.
+    constexpr uint32 bootKeyReads = 256;
+    if (gSession->HoldingBootKeys() && ++fPortDDataCount >= bootKeyReads) gSession->ReleaseBootKeys();
+    return columns;
+}
 
 uint8 EmRegsVZTreo::KeyColumns() {
     uint8 rows = READ_REGISTER(portKDir) & ~READ_REGISTER(portKData);
@@ -656,8 +663,8 @@ uint8 EmRegsVZTreo::KeyColumns() {
         if (fKeyBits & keyBitHard4) columns &= ~0x10;
     }
     if (rows & 2) {
-        if (fKeyBits & keyBitPageDown) columns &= model == Model::treo90 ? ~0x40 : ~0x80;
-        if (fKeyBits & keyBitPageUp) columns &= model == Model::treo90 ? ~0x80 : ~0x40;
+        if (fKeyBits & keyBitPageDown) columns &= ~0x40;
+        if (fKeyBits & keyBitPageUp) columns &= ~0x80;
     }
     return columns;
 }
