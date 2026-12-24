@@ -460,7 +460,7 @@ private:
     const TreoPins& pins;
     std::optional<DiskOnChip> flash;
     std::optional<DiskOnChipG4> flashG4;
-    std::optional<MdocH3> disk;  // not in saved states yet
+    std::optional<MdocH3> disk;  // the Centro's
     bool diskShown = false;  // the window shows the H3 in place of the G4
     // The 680's 1200 mAh pack.
     Ds2761 gpioBattery{1200};
