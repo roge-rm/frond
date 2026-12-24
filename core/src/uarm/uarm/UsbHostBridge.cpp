@@ -7,9 +7,11 @@
 #include "soc_S3C2442.h"
 #include "soc_PalmZ22.h"
 #include "soc_TungstenT.h"
+#include "net/ActiveSyncSerial.h"
 #include "net/DesktopLink.h"
 #include <cstdio>
 #include <cstring>
+#include <utility>
 #include "../../common/UsbHostBridge.cpp"
 static UsbHostBridge::Backend PxaBackend(SocPXA* soc, UsbBusHost::Mode mode) {
     return {
@@ -129,7 +131,7 @@ bool UsbHostBridge::StartZaurusNetworkProbe(SocPXA* soc, std::string& error, uin
 bool UsbHostBridge::Start(SoC* soc, const Config& config, std::string& error) {
     if (auto* pxa = dynamic_cast<SocPXA*>(soc)) return Start(pxa, config, error);
     if (auto* rx = dynamic_cast<SocS3C2442*>(soc)) {
-        // The rx1950's USB device controller; the cable is VBUS on GPG5.
+        // The S3C2442's USB device controller on the rx1950 and rx5915.
         Backend backend{
             [rx] { return rx->GetUsbPort(); },
             [rx](bool attached) { rx->SetUsbCable(attached); },
@@ -146,6 +148,34 @@ bool UsbHostBridge::Start(SoC* soc, const Config& config, std::string& error) {
             [rx](std::vector<uint8_t>& frame) { return rx->UsbEthernetIn(frame); },
             [rx] { return rx->UsbPlugReadyAt(); }
         };
+        if (rx->Rx5915()) {
+            // sc2440usbfn.dll sleeps 1.5 s in each port reset (0x1573788); a PC waits 5 s for the first descriptor.
+            backend.firstAnswerNs = 5000000000;
+            // On a new machine's first connection the RNDIS driver never answers a query sent right after INIT.
+            backend.rndisQueryDelayNs = 500000000;
+            // ActiveSync's other USB mode is a serial port. With no ActiveSync started its bytes wait in the guest.
+            backend.serial = {
+                [rx] { return rx->UsbSerialDesktop() ? size_t{4096} : 0; },
+                [rx](const uint8_t* data, size_t size) {
+                    auto* desktop = rx->UsbSerialDesktop();
+                    if (desktop) desktop->FromDevice(data, size, rx->GetTime());
+                    return desktop ? size : 0;
+                },
+                [rx](uint8_t* data, size_t max) {
+                    auto* desktop = rx->UsbSerialDesktop();
+                    return desktop ? desktop->ToDevice(data, max, rx->GetTime()) : 0;
+                },
+                [rx] {
+                    auto* desktop = rx->UsbSerialDesktop();
+                    return desktop ? desktop->Pending() : 0;
+                }};
+            backend.serialPoll = [rx, link = uint32_t{0}](uint64_t now, uint32_t ups) mutable {
+                auto* desktop = rx->UsbSerialDesktop();
+                if (!desktop) return;
+                if (std::exchange(link, ups) != ups) desktop->Restart();
+                desktop->Poll(now);
+            };
+        }
         return Start(std::move(backend), config, error);
     }
     if (auto* ipaq = dynamic_cast<SocIpaq210*>(soc)) {

@@ -73,6 +73,61 @@ std::vector<uint8_t> WapReply(uint16_t destination, const std::vector<uint8_t>& 
     return packet;
 }
 
+// The ACK for a DHCP INFORM (RFC 2131 section 4.3.5), empty for any other packet.
+std::vector<uint8_t> DhcpInformAck(const uint8_t* packet, std::size_t size) {
+    constexpr std::size_t bootpSize = 240;  // to the end of the magic cookie
+    constexpr uint8_t informType = 8, ackType = 5;
+    const auto header = std::size_t(packet[0] & 15) * 4;
+    if (packet[9] != 17 || header < 20 || size < header + 8 + bootpSize || Get16(packet + 6) & 0x3fff) return {};
+    const auto* udp = packet + header;
+    const auto* asked = udp + 8;
+    if (Get16(udp) != 68 || Get16(udp + 2) != 67 || asked[0] != 1 || Get32(asked + 236) != 0x63825363) return {};
+    uint8_t type = 0;
+    const auto* end = packet + size;
+    for (const auto* option = asked + bootpSize; option < end && *option != 255;) {
+        if (!*option) { ++option; continue; }
+        if (end - option < 2 || end - option < 2 + option[1]) return {};
+        if (option[0] == 53 && option[1] == 1) type = option[2];
+        option += 2 + option[1];
+    }
+    if (type != informType) return {};
+    std::vector<uint8_t> out(28 + 300);
+    out[0] = 0x45;
+    Put16(&out[2], uint16_t(out.size()));
+    out[8] = 64;
+    out[9] = 17;
+    Put32(&out[12], hostAddress);
+    Put32(&out[16], guestAddress);
+    uint32_t sum = 0;
+    for (unsigned i = 0; i < 20; i += 2) sum += Get16(&out[i]);
+    while (sum >> 16) sum = (sum & 0xffff) + (sum >> 16);
+    Put16(&out[10], uint16_t(~sum));
+    Put16(&out[20], 67);
+    Put16(&out[22], 68);
+    Put16(&out[24], uint16_t(out.size() - 20));
+    auto* reply = &out[28];
+    std::copy(asked, asked + 44, reply);  // op to chaddr, then the reply's own op
+    reply[0] = 2;
+    Put32(reply + 16, 0);
+    Put32(reply + 20, 0);
+    Put32(reply + 236, 0x63825363);
+    auto* option = reply + bootpSize;
+    *option++ = 53;
+    *option++ = 1;
+    *option++ = ackType;
+    const auto address = [&](uint8_t code, uint32_t value) {
+        *option++ = code;
+        *option++ = 4;
+        Put32(option, value);
+        option += 4;
+    };
+    address(54, hostAddress);
+    address(6, dnsAddress);
+    address(44, dnsAddress);
+    *option = 255;
+    return out;
+}
+
 // An ARP packet in an Ethernet frame from the guest.
 std::vector<uint8_t> Arp(uint16_t op, const uint8_t* targetMac, uint32_t targetIp) {
     std::vector<uint8_t> frame(42, 0);
@@ -250,6 +305,8 @@ bool SlirpIp::IsMmsPacket(const uint8_t* packet, std::size_t size) const {
     return impl->mms.Owns(packet, size) || (impl->mmsWap && IsMmsWapPacket(packet, size));
 }
 
+void SlirpIp::AnswerDhcpInform() { dhcpInform = true; }
+
 void SlirpIp::EnableZodiacNetSyncWakeup() { impl->zodiacWakeup = true; }
 
 void SlirpIp::Input(const uint8_t* packet, size_t size, uint64_t now) {
@@ -261,6 +318,12 @@ void SlirpIp::Input(const uint8_t* packet, size_t size, uint64_t now) {
             return;
         }
         if (impl->mRouterFiles->Input(packet, size) || !impl->mRouter->Accept(packet, size)) return;
+    }
+    if (dhcpInform) {
+        if (auto answer = DhcpInformAck(packet, size); !answer.empty()) {
+            if (impl->incoming.size() < queueLimit) impl->incoming.push_back(std::move(answer));
+            return;
+        }
     }
     if (impl->mmsWap && IsMmsWapPacket(packet, size)) {
         const auto header = std::size_t(packet[0] & 15) * 4;

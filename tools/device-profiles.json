@@ -9862,7 +9862,9 @@
         "indicators",
         "gps"
       ],
-      "hardware_supported": [],
+      "hardware_supported": [
+        "usb"
+      ],
       "colour_lcd": false,
       "os": "windows-ce",
       "cpu_hz": 400000000,
@@ -9927,7 +9929,7 @@
       "vibrate": false,
       "serial": false,
       "keyboard": false,
-      "usb": false,
+      "usb": true,
       "infrared": false,
       "bluetooth": false,
       "modem": false,

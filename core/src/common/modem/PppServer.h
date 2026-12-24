@@ -28,6 +28,8 @@ class PppServer : public ModemLine {
         // Keep full PPP headers and acknowledge repeated IPCP options for the legacy cable peer.
         bool legacyActiveSync = false;
         bool legacyActiveSyncUsb = false;
+        // Give the guest NetBIOS name servers instead of refusing the options. The rx5915 hangs up without them.
+        bool netbiosServers = false;
     };
     enum class Phase { Idle, Login, Establish, Authenticate, Network, Terminating, Down };
 

@@ -1250,6 +1250,7 @@ void UsbBusHost::Tick(uint64_t nowNs) {
         phase = Phase::enumerate;
         step = 0;
         StartControl(0x80, 6, 0x0100, 0, 8);
+        control.deadline = control.startAt + firstAnswerNs;
     }
     if (inFlight != Token::none || now < retryAt) return;
     // A step that only prepares (a new control transfer) may start at once.

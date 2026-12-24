@@ -33,6 +33,11 @@ namespace {
     };
 
     constexpr uint64_t padRollNs = 20000000;
+    // The external power sense, low with power in (battdrvr.dll 0x14f573c, EINT6).
+    constexpr S3cGpio::Port powerSensePort = S3cGpio::f;
+    constexpr unsigned powerSenseBit = 6;
+    // Long enough for battdrvr.dll to see power go: it reads the pin 100 ms after the interrupt.
+    constexpr uint64_t powerGapNs = 500000000;
     // How often a missing display driver is looked for.
     constexpr uint64_t displaySearchNs = 500000000;
 
@@ -102,6 +107,12 @@ S3c2442Options Rx5915Board::options() {
     options.rx1950Board = false;
     // sdhc_sc2440.dll powers the card with GPJ3 (on 0x14323b8, off 0x14324c4).
     options.sdPowerBit = 3;
+    // sc2440usbfn.dll reads the cable on GPJ6 (0x1572598) and drives the D+ pull-up with GPJ2 (0x1572134).
+    options.usbSensePort = S3cGpio::j;
+    options.usbSenseBit = 6;
+    options.usbSenseActiveHigh = true;
+    options.usbPullupPort = S3cGpio::j;
+    options.usbPullupBit = 2;
     // Only nGCS0 has a chip on it.
     options.debugBoardEmpty = false;
     options.wifiBusEmpty = false;
@@ -352,6 +363,18 @@ bool Rx5915Board::flashLean() const {
     return on && !docTrace;
 }
 
+// GPJ6 has no interrupt: the USB driver looks at it when battdrvr.dll sees external power come or go.
+// ASSUMPTION "rx5915 on the charger": with no cable the charger is in, as in the unit's own log (GPF6 low). The two
+// share the connector, so power goes for powerGapNs as one replaces the other.
+void Rx5915Board::setUsbCable(bool in) {
+    const bool sensed = machine.gpio.input[S3cGpio::j] >> 6 & 1, powered = !(machine.gpio.input[powerSensePort] >> powerSenseBit & 1);
+    machine.setUsbVbus(in);
+    if (sensed == in && powered) return;
+    machine.setPin(powerSensePort, powerSenseBit, true);
+    powerAt = machine.nanoseconds() + powerGapNs;
+    scheduleTick();
+}
+
 void Rx5915Board::usbClock() {
     usb.SetBus(machine.clock.clkcon & usbHostClock, true, machine.nanoseconds());
     scheduleTick();
@@ -361,6 +384,10 @@ void Rx5915Board::boardTick(uint64_t now) {
     if (padPressAt <= now) {
         padPressAt = UINT64_MAX;
         machine.setPin(S3cGpio::g, 14, !padHeld);
+    }
+    if (powerAt <= now) {
+        powerAt = UINT64_MAX;
+        machine.setPin(powerSensePort, powerSenseBit, false);
     }
     usbClock();
     if (usb.Wake() <= now) usb.Tick(now);
@@ -427,6 +454,7 @@ bool Rx5915Board::loadState(const uint8_t* data, size_t size, std::string& why) 
     usb.RestoreControllerState(host);
     padHeld = 0;
     padPressAt = UINT64_MAX;
+    powerAt = UINT64_MAX;
     scheduleTick();
     loader.language = language;
     nextBoot = Rx5915Boot(next);

@@ -389,6 +389,7 @@ UsbDevicePort SocS3C2442::GetUsbPort() { return machine->usbPort(); }
 std::shared_ptr<frondSync::ActiveSyncSession> SocS3C2442::StartActiveSync(bool listApplications) {
     StopSerialActiveSync();
     usbDesktop.reset();
+    usbSerialDesktop.reset();
     activeSync = std::make_shared<frondSync::ActiveSyncSession>(false, listApplications);
     activeSync->Start();
     return activeSync;
@@ -400,6 +401,7 @@ bool SocS3C2442::ActiveSyncRunning() const {
 
 void SocS3C2442::StopActiveSync() {
     usbDesktop.reset();
+    usbSerialDesktop.reset();
     activeSync.reset();
 }
 
@@ -425,8 +427,12 @@ bool SocS3C2442::StopSerialActiveSync() {
 }
 
 bool SocS3C2442::SetUsbCable(bool attached) {
-    if (halted || rx5915) return false;
+    if (halted) return false;
     if (!attached) StopActiveSync();
+    if (rx5915) {
+        rx5915->setUsbCable(attached);
+        return true;
+    }
     machine->setUsbVbus(attached);
     // USB power is AC to the battery driver.
     rx1950ApplyBattery(*machine, battery);
@@ -625,6 +631,7 @@ std::string SocS3C2442::PcmCaptureSummary() const {
 
 void SocS3C2442::ApplyHostInputs() {
     if (rx5915) {
+        rx5915->setUsbCable(machine->usbVbus());
         ApplyCardPins();
         return;
     }
@@ -820,11 +827,18 @@ bool SocS3C2442::UsbEthernetIn(std::vector<uint8_t>& frame) {
     return true;
 }
 
+frondNet::ActiveSyncSerial* SocS3C2442::UsbSerialDesktop() {
+    if (!activeSync || networkSimulation.Frozen()) return nullptr;
+    if (!usbSerialDesktop) usbSerialDesktop = std::make_unique<frondNet::ActiveSyncSerial>(activeSync);
+    return usbSerialDesktop.get();
+}
+
 void SocS3C2442::Reset() {
     SoC::Reset();
     if (!networkSimulation.Frozen()) {
         router.reset();
         usbDesktop.reset();
+        usbSerialDesktop.reset();
         activeSync.reset();
     }
     DisarmMicrophone();
@@ -839,6 +853,7 @@ void SocS3C2442::HardReset() {
     if (!networkSimulation.Frozen()) {
         router.reset();
         usbDesktop.reset();
+        usbSerialDesktop.reset();
         activeSync.reset();
     }
     DisarmMicrophone();
@@ -890,13 +905,14 @@ bool SocS3C2442::Load(size_t savestateSize, void* savestateData) {
     if (!networkSimulation.Frozen()) {
         router.reset();
         usbDesktop.reset();
+        usbSerialDesktop.reset();
         activeSync.reset();
     }
     LoadCard();
     if (!RestoringCheckpoint()) DisarmMicrophone();
     if (rx5915) {
         // A card that's gone since the save leaves the slot's pins too.
-        ApplyCardPins();
+        ApplyHostInputs();
         StateChanged();
         return true;
     }

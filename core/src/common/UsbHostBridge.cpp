@@ -53,6 +53,11 @@ struct UsbHostBridge::Impl {
                 self.host->ZaurusNetworkSend(frame.data(), frame.size());
             self.netPollAt = (now / netPollNs + 1) * netPollNs;
         }
+        if (self.SerialUp() && now >= self.netPollAt) {
+            self.soc.serialPoll(now, uint32_t(self.host->GetCounters().enumerations));
+            self.netPollAt = (now / netPollNs + 1) * netPollNs;
+            if (self.host->LinkWaiting()) self.host->Poke();
+        }
         self.host->Tick(now);
         if (self.soc.ethernetDown && !self.host->ZaurusNetworkActive()) self.soc.ethernetDown();
     }
@@ -65,6 +70,7 @@ struct UsbHostBridge::Impl {
             wake = std::min(wake, self.netPollAt);
         if (self.host->ZaurusNetworkActive() && self.soc.ethernetPoll)
             wake = std::min(wake, std::max(self.netPollAt, self.host->ZaurusNetworkTxAt()));
+        if (self.SerialUp()) wake = std::min(wake, self.netPollAt);
         return self.plugPending ? std::min(wake, self.plugAt) : wake;
     }
     // Reset or load: the host forgets the device at once; the next tick unplugs the cable.
@@ -85,6 +91,10 @@ struct UsbHostBridge::Impl {
         self.soc.kick();
     }
     uint64_t PlugTime(uint64_t at) const { return soc.plugReadyAt ? std::max(at, soc.plugReadyAt()) : at; }
+    // A serial device behind StartCable's cable is up.
+    bool SerialUp() const {
+        return cableOnly && soc.serialPoll && host->GetPhase() == UsbBusHost::Phase::running && !host->Rndis();
+    }
     void Unplug() {
         if (soc.attached()) soc.cable(false);
     }
@@ -140,11 +150,13 @@ bool UsbHostBridge::Start(Backend soc, const Config& config, std::string& error)
     auto* link = &impl->link;
     impl->host = std::make_unique<UsbBusHost>(
         [soc] { return soc.port(); },
-        UsbBusHost::Link{[link] { return link->SendSpace(); },
+        cable && soc.serial.send ? soc.serial : UsbBusHost::Link{[link] { return link->SendSpace(); },
                          [link](const uint8_t* data, size_t size) { return link->Send(data, size); },
                          [link](uint8_t* data, size_t size) { return link->Receive(data, size); },
                          [link] { return link->PendingReceive(); }},
         soc.mode);
+    impl->host->SetFirstAnswer(soc.firstAnswerNs);
+    impl->rndis.SetQueryDelay(soc.rndisQueryDelayNs);
     // Let the guest see a disconnect before replugging a restored or replaced cable.
     impl->plugPending = true;
     impl->plugAt = impl->PlugTime(soc.time() + (wasPlugged ? replugNs : 0));
@@ -244,7 +256,7 @@ std::string UsbHostBridge::Describe() const {
             case UsbBusHost::Mode::zaurusNetwork: mode = "pc-link "; break;
         }
         return std::string(mode) + UsbBusHost::PhaseName(impl->host->GetPhase()) +
-               (impl->host->Rndis() ? impl->rndis.Up() ? " rndis up" : " rndis starting" : "");
+               (impl->host->Rndis() ? impl->rndis.Up() ? " rndis up" : " rndis starting" : impl->SerialUp() ? " serial" : "");
     }
     if (impl->config.kind == HostSerial::Kind::syncManager)
         return std::string("sync ") + UsbBusHost::PhaseName(impl->host->GetPhase());

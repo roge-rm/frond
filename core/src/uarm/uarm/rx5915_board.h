@@ -93,6 +93,8 @@ class Rx5915Board final : private S3c2410BoardBus {
     // A key's own pin, high for up. The pad's press line follows its keys, and lets go for a moment when a second
     // direction joins or leaves, so the OAL reads the new one.
     void setKeyPin(S3cGpio::Port port, uint8_t bit, bool up);
+    // The USB cable in place of the charger, or out with the charger back.
+    void setUsbCable(bool in);
     // The pen at a panel pixel, or up.
     void setPen(bool down, unsigned x, unsigned y);
     // Every key and the pen up, as after a start or a load.
@@ -117,8 +119,8 @@ class Rx5915Board final : private S3c2410BoardBus {
     S3cAccess ioAccess(uint32_t address, unsigned size, bool write, uint32_t& value) override;
     void boardTick(uint64_t now) override;
     void usbClock();
-    // The machine's next board event: the USB host's or the pad's.
-    void scheduleTick() { machine.boardNextNs = std::min(usb.Wake(), padPressAt); }
+    // The machine's next board event: the USB host's, the pad's or the power sense's.
+    void scheduleTick() { machine.boardNextNs = std::min({usb.Wake(), padPressAt, powerAt}); }
     void boot();
     // Whether the OS disk in flash is the English one, and making it match the setting.
     bool diskEnglish() const;
@@ -141,6 +143,8 @@ class Rx5915Board final : private S3c2410BoardBus {
     // The pad's keys held, as bits of rx5915Keys, when its press line goes low again and when a key last changed.
     uint32_t padHeld{0};
     uint64_t padPressAt{UINT64_MAX}, padChangedAt{0};
+    // When external power is back after the cable went in or out.
+    uint64_t powerAt{UINT64_MAX};
 };
 
 #endif

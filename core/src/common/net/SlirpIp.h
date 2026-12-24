@@ -36,6 +36,8 @@ class SlirpIp : public IpNetwork {
     std::weak_ptr<MRouterFileStream> MRouterFiles();
     int AddLoopbackTcpForward(uint16_t hostPort, uint16_t guestPort);
     void EnableZodiacNetSyncWakeup();
+    // Answers DHCP INFORM, which slirp drops, with the DNS and NetBIOS name servers.
+    void AnswerDhcpInform();
     void SetPalmNetGateway(frondRadio::palmNet::Gateway* gateway);
     void SetMmsService(std::shared_ptr<frondRadio::MmsService> service, std::string line);
     // Serves Blazer 2's SPIN proxy at 10.0.2.7 from this session, kept across Reset.
@@ -54,6 +56,7 @@ class SlirpIp : public IpNetwork {
     std::shared_ptr<frondSync::ActiveSyncSession> activeSync;
     const size_t mtu;
     const Mode mode;
+    bool dhcpInform{false};
     std::unique_ptr<Impl> impl;
     std::shared_ptr<frondRadio::MmsService> mmsService;
     std::string mmsLine;

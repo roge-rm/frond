@@ -11,6 +11,7 @@
 #include "UsbDevicePort.h"
 #include "UsbHostHooks.h"
 #include "net/WifiRouter.h"
+#include "net/ActiveSyncSerial.h"
 #include "net/DesktopLink.h"
 #include "s3c2442_machine.h"
 #include "s3c2442_pen.h"
@@ -42,7 +43,7 @@ class SocS3C2442 : public SoC {
     // The HP iPAQ rx5915 (rx5915_board.h) on the same machine. dump is its OS disk, for a new machine's flash; id is
     // the flash's 16-byte unique ID, a new random one when null. With no dump the machine has an empty flash and waits
     // for a session's flash and state. ROM data is the kernel region, which the loader stand-in starts.
-    // Its card, battery, sound and host ports aren't connected yet.
+    // Its battery, sound and UART host ports aren't connected yet.
     static SocS3C2442* CreateRx5915(Rx5915Loader loader, const uint8_t* dump, size_t size,
                                     const std::array<uint8_t, 16>* id, std::string& error);
     // The rx5915's board, null on the rx1950.
@@ -120,7 +121,7 @@ class SocS3C2442 : public SoC {
     HostInfraredPort* InfraredHostPort() override;
     void BeginSerialCheckpoint() override { ++serialCheckpoints; }
     void EndSerialCheckpoint() override { if (serialCheckpoints) --serialCheckpoints; }
-    // The USB device controller as a UsbDevicePort, for UsbHostBridge. The bridge's cable is VBUS on GPG5.
+    // The USB device controller as a UsbDevicePort, for UsbHostBridge. The bridge's cable is VBUS on GPG5, GPJ6 on the rx5915.
     // Hooks tick on GetTime's clock at their wake times, in the run loop (HostService).
     UsbDevicePort GetUsbPort();
     void SetUsbHostHooks(const UsbHostHooks* hooks) { usbHostHooks = hooks ? *hooks : UsbHostHooks{}; }
@@ -139,6 +140,8 @@ class SocS3C2442 : public SoC {
     void UsbEthernetOut(const uint8_t* frame, size_t size, uint64_t now);
     void UsbEthernetPoll(uint64_t now, const uint8_t* mac, uint32_t link);
     bool UsbEthernetIn(std::vector<uint8_t>& frame);
+    // The desktop behind the cable when the guest's USB is a serial port, nullptr with no ActiveSync started.
+    frondNet::ActiveSyncSerial* UsbSerialDesktop();
 
    protected:
     void OnSetFramebufferDirty() override { redraw = true; }
@@ -214,6 +217,7 @@ class SocS3C2442 : public SoC {
     // checkpoint.
     std::unique_ptr<frondNet::WifiRouter> router;
     std::unique_ptr<frondNet::DesktopLink> usbDesktop;
+    std::unique_ptr<frondNet::ActiveSyncSerial> usbSerialDesktop;
     std::shared_ptr<frondSync::ActiveSyncSession> activeSync;
     uint32_t usbDesktopLink{0};  // the RNDIS link number usbDesktop was made for
     void PollNetwork();
