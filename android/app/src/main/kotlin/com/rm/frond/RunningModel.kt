@@ -2229,7 +2229,7 @@ class RunningModel(
         val l = link ?: return
         if (!device.runs(Device.LID) || waitingForGdb) return
         activity.lifecycleScope.launch {
-            val reply = withContext(Dispatchers.IO) { l.request("treo-lid", timeoutSeconds = 5) }
+            val reply = withContext(Dispatchers.IO) { l.request(device.lidCommand, timeoutSeconds = 5) }
             if (reply.ok && link === l) treoLid = reply.message
         }
     }
@@ -2239,7 +2239,7 @@ class RunningModel(
     }
 
     fun changeTreoLid(open: Boolean) = device("Moving lid", "Couldn't move the lid", false) { l ->
-        val reply = l.request("treo-lid", if (open) "open" else "closed", timeoutSeconds = 5)
+        val reply = l.request(device.lidCommand, if (open) "open" else "closed", timeoutSeconds = 5)
         if (reply.ok) activity.runOnUiThread { treoLid = reply.message }
         if (reply.ok) null else reply.message
     }

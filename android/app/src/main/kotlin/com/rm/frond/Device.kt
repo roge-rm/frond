@@ -319,6 +319,11 @@ data class Device internal constructor(
     // sound has neither.
     val lowLatencyAudio: Boolean get() = sound && !runs68k && !zodiac && !epoc && !sibo && !nandBoot && !hp360lx && !deviceEmulator && !rita
     val nokiaS80: Boolean get() = cohort == "nokia-s80-flash"
+    // Folds shut to a portrait cover screen, which the core's fold command opens and closes.
+    val folds: Boolean get() = nokiaS80
+    val lidCommand: String get() = if (folds) "fold" else "treo-lid"
+    // The core says which way round its screen is.
+    val turnsScreen: Boolean get() = zodiac || zaurus || netPad || folds
     val rita: Boolean get() = cohort == "p800-flash" || cohort == "p900-flash" || cohort == "p910-flash"
 
     val coreFlags: List<String> get() = listOf("--device", id)

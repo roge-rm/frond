@@ -37,7 +37,7 @@ enum class ScreenSize(val label: String, private val mode: String, private val s
     }
 }
 
-// PROGRAM follows the Zodiac's display orientation or the Zaurus's swivel switch. On other devices it follows the phone.
+// PROGRAM follows the Zodiac's display orientation, the Zaurus's swivel switch or a folding machine's lid. On other devices it follows the phone.
 enum class Orientation(val label: String, val request: Int) {
     PROGRAM("Follow the program", ActivityInfo.SCREEN_ORIENTATION_FULL_USER),
     PHONE("Follow the phone", ActivityInfo.SCREEN_ORIENTATION_FULL_USER),

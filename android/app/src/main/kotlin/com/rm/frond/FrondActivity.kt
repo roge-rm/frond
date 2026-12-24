@@ -314,7 +314,7 @@ open class FrondActivity : SDLActivity() {
             if (name == "psion-keyboard") psionKeyboardLayout = state
             if (name == "newton-card") runOnUiThread { menuModel?.acceptNewtonCards(state) }
             if (name == "rita-flip") runOnUiThread { menuModel?.ritaFlipChanged(state) }
-            if (name == "treo-lid" && state in listOf("open", "closed")) onTreoLid(state == "open")
+            if ((name == "treo-lid" || name == "fold") && state in listOf("open", "closed")) onTreoLid(state == "open")
             if (name == "microphone") {
                 Log.i(TAG, "microphone: $state")
                 // The core turns capture off and on by itself too, around a TG50 sleep.
@@ -821,7 +821,7 @@ open class FrondActivity : SDLActivity() {
     // up, target SDK 36+), so that shape never comes and the core never starts. The core takes any shape.
     override fun getRequestedOrientation(): Int = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
 
-    // Follow the program uses the orientation shown by the Zodiac or Zaurus.
+    // Follow the program uses the orientation the core gives for the machine.
     private fun orientationRequest() =
         if (followsProgram()) Orientation.programRequest(guestOrientation)
             ?: if (launchDevice().netPad && machineSettings.netPadOrientation == "portrait") ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
@@ -829,7 +829,7 @@ open class FrondActivity : SDLActivity() {
         else settings.orientation.request
 
     private fun followsProgram() = settings.orientation == Orientation.PROGRAM &&
-        launchDevice().let { it.zodiac || it.zaurus || it.netPad }
+        launchDevice().turnsScreen
 
     // The guest OS's orientation, as SysGetOrientation numbers it; 0 until the core says. UI thread.
     private var guestOrientation = 0
@@ -854,7 +854,7 @@ open class FrondActivity : SDLActivity() {
         if (!leaving && foreground) rumble?.set(vibrate)
     }
 
-    // The core's guest thread: the Treo lid moved, from the drawn lid or a command.
+    // The core's guest thread: a Treo lid or a folding machine moved, from the drawn lid or a command.
     fun onTreoLid(open: Boolean) = runOnUiThread { menuModel?.treoLidChanged(open) }
 
     // The core's MIDI out thread: one MIDI message for the Zodiac's music, due at timestampNs (System.nanoTime).
