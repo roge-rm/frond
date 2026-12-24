@@ -805,7 +805,7 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
                 std::getenv("FROND_TREO_GSM_TRACE") != nullptr);
         }
     }
-    if (lifeDrive && !lifeDriveBoard->Attach(mem, gpio, rom)) ERR("cannot map the LifeDrive's flash and drive");
+    if (lifeDrive && !lifeDriveBoard->Attach(mem, gpio, rom, cpu)) ERR("cannot map the LifeDrive's flash and drive");
     if (deviceType == deviceTypePalmTungstenT5) {
         constexpr unsigned floors = tungstenT5Firmware::floors;
         static constexpr NandSpecs specs{DiskOnChip::rowSize,

@@ -239,6 +239,8 @@ static inline bool cpuStepInterruptDue(const ArmCpuStepView& v) {
 void cpuInvalidateCodeCache(struct ArmCpu *cpu);
 // Drops the JIT's translated code only, when something it was translated with changes.
 void cpuDropTranslatedCode(struct ArmCpu *cpu);
+// Whether the CPU runs translated code (Fast).
+bool cpuHasJit(const struct ArmCpu *cpu);
 // Stores to this host RAM range go through the memory callbacks again until each page's
 // next first write, which marks it dirty. For whoever clears dirty state (the frame buffer).
 void cpuWriteProtectHost(struct ArmCpu *cpu, const uint8_t *host, uint32_t size);

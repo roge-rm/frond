@@ -161,6 +161,14 @@ void cpuDropTranslatedCode(struct ArmCpu *cpu) {
 #endif
 }
 
+bool cpuHasJit([[maybe_unused]] const struct ArmCpu *cpu) {
+#ifdef FROND_DYNARMIC
+    return cpu->jit;
+#else
+    return false;
+#endif
+}
+
 void cpuWriteProtectHost(struct ArmCpu *cpu, const uint8_t *host, uint32_t size) {
 #ifdef FROND_DYNARMIC
     if (cpu && cpu->jit) jitWriteProtect(cpu->jit, host, size);

@@ -14,6 +14,9 @@ class DeviceEmulatorNor {
     bool read(uint32_t offset, unsigned size, void* data) const;
     bool write(uint32_t offset, unsigned size, const void* data);
     bool arrayMode() const;
+    // The bytes the last write programmed or erased, empty when it changed none.
+    uint32_t changedStart() const { return changedFrom; }
+    uint32_t changedEnd() const { return changedTo; }
     void reset();
 
     // The command sequence alone, for a board that keeps the flash's bytes elsewhere.
@@ -46,9 +49,11 @@ class DeviceEmulatorNor {
     bool contains(uint32_t offset, size_t length) const;
     uint8_t cfiByte(uint32_t address) const;
     void eraseSector(uint32_t offset);
+    void erase(uint32_t start, uint32_t end);
 
     std::vector<uint8_t> bytes;
     State state = State::array;
     uint32_t failedOffset = 0;
     uint8_t failedStatus = 0;
+    uint32_t changedFrom = 0, changedTo = 0;
 };

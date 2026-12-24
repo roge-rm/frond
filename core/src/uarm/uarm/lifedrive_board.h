@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <cstring>
 
+#include "CPU.h"
 #include "ROM.h"
 #include "cf_ata.h"
 #include "cputil.h"
@@ -34,14 +35,17 @@ public:
     uint8_t* NorData() { return nor.arrayData(); }
     MicrodriveDisk& Drive() { return drive; }
 
-    // rom maps NorData(). The flash takes the AMD commands, and the guest keeps its token store in it.
-    bool Attach(ArmMem* mem, PxaGpio* pins, ArmRom* rom) {
+    // rom maps NorData(). The flash takes the AMD commands, and the guest keeps its token store in it. Reads and
+    // instruction fetches both come from the flash itself.
+    bool Attach(ArmMem* mem, PxaGpio* pins, ArmRom* flash, ArmCpu* core) {
         gpio = pins;
+        rom = flash;
+        cpu = core;
         romSetReadHook(rom, 0, nor.size(), [](void* context, uint32_t pa, uint_fast8_t size, uint8_t* data) {
             static_cast<LifeDriveBoard*>(context)->nor.read(pa, size, data);
         }, this);
         romSetWriteHook(rom, [](void* context, uint32_t pa, uint_fast8_t size, const void* data) {
-            return static_cast<LifeDriveBoard*>(context)->nor.write(pa, size, data);
+            return static_cast<LifeDriveBoard*>(context)->WriteNor(pa, size, data);
         }, this);
         for (unsigned pin : {drivePowerPin, driveResetPin})
             pxaGpioSetNotif(gpio, pin, [](void* context, uint32_t, bool, bool high) {
@@ -160,6 +164,16 @@ private:
     static constexpr uint32_t usbBase = 0x08000000, usbSize = 0x1000, usbCommand = 8;
     static constexpr uint32_t taskFile = 0x10, deviceControl = 0x0e;
 
+    // Fast drops its translated code when flash the guest ran code from changes. The token store holds none, so
+    // writes there cost a page lookup. Exact keeps its cached lines until the guest invalidates them, as the chip does.
+    bool WriteNor(uint32_t pa, unsigned size, const void* data) {
+        if (!nor.write(pa, size, data)) return false;
+        if (nor.changedStart() != nor.changedEnd() && cpuHasJit(cpu) &&
+            romTakeHookedCode(rom, nor.changedStart(), nor.changedEnd()))
+            cpuInvalidateCodeCache(cpu);
+        return true;
+    }
+
     void ResetUsb() {
         usb.Reset();
         pxaGpioSetState(gpio, usbReadyPin, true);
@@ -243,6 +257,8 @@ private:
     }
 
     PxaGpio* gpio = nullptr;
+    ArmRom* rom = nullptr;
+    ArmCpu* cpu = nullptr;
     DeviceEmulatorNor nor;
     MicrodriveDisk drive;
     CfAta ata;
