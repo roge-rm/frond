@@ -831,6 +831,7 @@ struct Snapshot final : public A32::CodeSnapshot {
     bool thumb = false;
     uint32_t pid = 0;  // ARM920T: the FCSE PID the words were fetched under
     uint32_t codeKey = 0;  // Env::codeKey when fetched
+    uint64_t tagOwner = 0;  // the tag's TtbTagSlot::owner then
     // ARM920T, fetched under a PID below 32 MB: each VA page's physical page and access then, for a check
     // at install when another PID runs and the slot isn't mapped (Env::CodeUnchanged).
     struct PageMap {
@@ -1060,8 +1061,10 @@ struct Env final : public A32::UserCallbacks {
         bool used = false, checked = false;
         uint32_t checkedGen = 0;  // cpuJitMapGen at this tag's last mapping check
         uint64_t lastRun = 0;
+        uint64_t owner = 0;  // which assignment of the tag this is, for blocks that outlive it (OwnsTag)
     };
     std::array<TtbTagSlot, kPidTags> ttbSlots{};
+    uint64_t ttbOwners = 0;  // never goes back, so a reset's tags differ too
     uint64_t ttbRuns = 0;
     uint8_t lastTtbTag = 0;
     // Each tag's code page keys, kept with code while ttbTags is set, so a check or a tag's eviction walks
@@ -2607,6 +2610,7 @@ struct Env final : public A32::UserCallbacks {
             }
             stats.ttbAssigns++;
             ttbSlots[pick] = TtbTagSlot{ttb, cpar, true};
+            ttbSlots[pick].owner = ++ttbOwners;
         }
         ttbSlots[pick].lastRun = ttbRuns;
         lastTtbTag = uint8_t(pick);
@@ -4561,6 +4565,7 @@ struct Env final : public A32::UserCallbacks {
         s->startBlocks = arm920 && cpuJitAccessPcsStartBlocks(cpu);
         s->pid = fcse ? cpuGetPid(cpu) : 0;
         s->codeKey = codeKey;
+        s->tagOwner = ttbSlots[codeKey >> 20].owner;
         if (stats.on) s->ttb = cpuJitTtb(cpu);
         if (stats.on && stats.profileReuse) {
             s->firstPc = pc;
@@ -4666,7 +4671,7 @@ struct Env final : public A32::UserCallbacks {
         auto &s = static_cast<Snapshot &>(snapshot);
         // Queued under another TTB tag: its pages would be noted under this one, so its tag's mapping
         // checks wouldn't cover it (FrondInstallLater keeps it for that tag).
-        if (ttbTags && s.codeKey != codeKey) return false;
+        if (ttbTags && (s.codeKey != codeKey || !OwnsTag(s))) return false;
         // A queued block may be ready while another page is running. Keep blocks from
         // a new mapping out until the entry check has dropped the old page.
         if (arm7100 && Arm710RomChanged(s.base)) return false;
@@ -4721,8 +4726,13 @@ struct Env final : public A32::UserCallbacks {
         return true;
     }
 
+    // Whether the block's tag still has the TTB and CPAR it was fetched under. iWMMXt code only runs with its CPAR.
+    bool OwnsTag(const Snapshot &s) const { return ttbSlots[s.codeKey >> 20].owner == s.tagOwner; }
+
     bool FrondInstallLater(const A32::CodeSnapshot &snapshot) override {
-        return ttbTags && static_cast<const Snapshot &>(snapshot).codeKey != codeKey;
+        if (!ttbTags) return false;
+        const auto &s = static_cast<const Snapshot &>(snapshot);
+        return s.codeKey != codeKey && OwnsTag(s);
     }
 
     bool queuedExit = false;
