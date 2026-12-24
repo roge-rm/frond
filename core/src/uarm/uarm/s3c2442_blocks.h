@@ -466,6 +466,17 @@ struct S3cIicDevice {
     virtual uint8_t read() = 0;
     virtual void stop() = 0;
 };
+// A board's own codec on the IIC and IIS. headphones: the jack has something in it.
+struct S3cAudioCodec : S3cIicDevice {
+    virtual void reset() = 0;
+    // Whether the output in use is on.
+    virtual bool audible(bool headphones) const = 0;
+    // One IIS frame as it reaches the speaker or the headphones.
+    virtual void play(int16_t& left, int16_t& right, bool headphones) const = 0;
+    virtual bool adcOn() const = 0;
+    // A microphone sample as the ADC sends it on the IIS.
+    virtual void record(int16_t sample, int16_t out[2]) const = 0;
+};
 class S3cIic {
 public:
     void reset();

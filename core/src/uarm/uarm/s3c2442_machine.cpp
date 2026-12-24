@@ -1167,6 +1167,7 @@ void S3c2442Machine::sdiService() {
 // GPA1 drives the speaker amplifier (wavedev.dll sets it with no headphones in and clears it with them).
 uint32_t S3c2442Machine::audioGain() const {
     if (options.deviceEmulator) return 65536;
+    if (boardCodec) return boardCodec->audible(headphonesIn()) ? 65536 : 0;
     if (!codecPowered() || !codec.dacOn()) return 0;
     const bool amplifier = !(gpio.con[S3cGpio::a] & 2) && (gpio.dat[S3cGpio::a] & 2);
     const bool phones = headphonesIn() && codec.headphoneDriverOn();
@@ -1189,7 +1190,7 @@ void S3c2442Machine::disarmMicrophone() {
 AudioInputDemand S3c2442Machine::microphoneDemand() const {
     AudioInputDemand d;
     d.fenced = microphoneFences != 0;
-    d.active = iis.receiving() && (options.deviceEmulator || (codecPowered() && codec.adcOn()));
+    d.active = iis.receiving() && (options.deviceEmulator || adcOn());
     d.route = AudioInputRoute::internalMic;
     uint64_t numerator = 0, denominator = 1;
     audioRate(numerator, denominator);
@@ -1202,7 +1203,7 @@ void S3c2442Machine::audioFrames(uint64_t frames) {
     uint64_t numerator = 0, denominator = 1;
     audioRate(numerator, denominator);
     const bool listening = !boardVoiceAudio && iis.receiving() &&
-                           (options.deviceEmulator || (codecPowered() && codec.adcOn()));
+                           (options.deviceEmulator || adcOn());
     for (uint64_t i = 0; i < frames; ++i) {
         int16_t in[2] = {0, 0}, out[2] = {0, 0};
         if (listening) {
@@ -1210,10 +1211,12 @@ void S3c2442Machine::audioFrames(uint64_t frames) {
                 ? microphone->pull(microphone->context, AudioInputRoute::internalMic, uint32_t(numerator), uint32_t(denominator))
                 : 0;
             if (options.deviceEmulator) in[0] = in[1] = sample;
+            else if (boardCodec) boardCodec->record(sample, in);
             else codec.record(sample, in);
         }
         if (iis.frame(out, in)) {
-            if (!options.deviceEmulator) codec.play(out[0], out[1]);
+            if (boardCodec) boardCodec->play(out[0], out[1], headphonesIn());
+            else if (!options.deviceEmulator) codec.play(out[0], out[1]);
             if (pcmSink && !boardVoiceAudio) pcmSink(out[0], out[1], audioGain());
         }
         pumpAudioDma();
@@ -1326,6 +1329,7 @@ void S3c2442Machine::hardReset(uint32_t cause) {
     // The codec's power pin goes back to an input with the GPIO block.
     codec.reset();
     codecResetHigh = false;
+    if (boardCodec) boardCodec->reset();
     uint32_t inputs[S3cGpio::ports];
     std::memcpy(inputs, gpio.input, sizeof inputs);
     gpio.reset(options.chipId, options.resetCause);

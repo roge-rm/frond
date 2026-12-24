@@ -2,8 +2,8 @@
 #define FROND_RX5915_BOARD_H
 
 // The HP iPAQ rx5915 around the S3C2442 machine: the mDOC H1 flash on nGCS0, the USB host and the loader's
-// stand-in (rx5915_boot.h). The flash belongs to the owner, which keeps it in the session; the chip's registers,
-// the USB host, the panel, the next boot's type and the language go in the machine's saved state. Runs on the machine's thread.
+// stand-in (rx5915_boot.h), and the WM8978 codec. The flash belongs to the owner, which keeps it in the session; the chip's registers,
+// the USB host, the panel, the codec, the next boot's type and the language go in the machine's saved state. Runs on the machine's thread.
 
 #include <algorithm>
 #include <cstdint>
@@ -13,6 +13,7 @@
 
 #include "../../common/BatteryPower.h"
 #include "ds2762.h"
+#include "i2cdev_WM8978.h"
 #include "mdoc_h1.h"
 #include "pxa270_OHCI.h"
 #include "rx5915_boot.h"
@@ -112,6 +113,7 @@ class Rx5915Board final : private S3c2410BoardBus {
     // Each access to the chip's window: offset, size, write, the value. For traces.
     std::function<void(uint32_t, unsigned, bool, uint32_t)> docTrace;
     uint64_t docAccesses() const { return accesses; }
+    const Wm8978& sound() const { return codec; }
     // The S3C2442's USB host, wired to the Bluetooth chip only. Nothing answers on its two ports yet.
     const Pxa270Ohci& usbHost() const { return usb; }
 
@@ -146,6 +148,7 @@ class Rx5915Board final : private S3c2410BoardBus {
     Pxa270Ohci usb;
     Rx5915Panel panel;
     Ds2762 gauge;
+    Wm8978 codec;
     BatteryPower battery;
     Rx5915Loader loader;
     // What the loader passes at the next reset or power on.

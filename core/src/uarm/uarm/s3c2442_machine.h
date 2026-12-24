@@ -69,6 +69,10 @@ struct S3c2442Options {
     bool rtcBinaryYear = false;
     // IISCON's FIFO ready flags read as the manual has them (S3cIis).
     bool iisManualFlags = false;
+    // The headphone jack's switch.
+    S3cGpio::Port headphonePort = S3cGpio::g;
+    unsigned headphoneBit = 12;
+    bool headphonesActiveHigh = false;
     // Board pin levels per port, A to J. Every pin reads high unless set.
     uint32_t pinLevels[S3cGpio::ports] = {~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u};
     S3cGpio::Port usbSensePort = S3cGpio::g, usbPullupPort = S3cGpio::j;
@@ -237,7 +241,7 @@ class S3c2442Machine {
     bool writeDmaSdram(uint32_t pa, const uint8_t* data, size_t size);
 
     // Sound. The IIS runs at the sample rate audioRate() gives (frames a second, numerator / denominator, 0 / 1
-    // while it's off), moving its FIFOs through DMA and the UDA1380. Each frame it sends goes to pcmSink after
+    // while it's off), moving its FIFOs through DMA and the codec. Each frame it sends goes to pcmSink after
     // the codec's volume, with the board's gain on it as 16.16 (audioGain()), in guest time order.
     static constexpr uint32_t deviceEmulatorAudioRate = 44100;
     std::function<void(int16_t left, int16_t right, uint32_t gain16)> pcmSink;
@@ -258,9 +262,9 @@ class S3c2442Machine {
     unsigned microphoneFences = 0;
     // What the guest asks of the microphone now: on while the IIS receives and the codec's ADC is on.
     AudioInputDemand microphoneDemand() const;
-    // Headphones in the jack: GPG12 (EINT20) low while they're in.
-    void setHeadphones(bool in) { setPin(S3cGpio::g, 12, !in); }
-    bool headphonesIn() const { return !gpio.pin(S3cGpio::g, 12); }
+    // Headphones in the jack, by the board's switch (the rx1950's GPG12, EINT20, low while they're in).
+    void setHeadphones(bool in) { setPin(options.headphonePort, options.headphoneBit, in == options.headphonesActiveHigh); }
+    bool headphonesIn() const { return gpio.pin(options.headphonePort, options.headphoneBit) == options.headphonesActiveHigh; }
 
     // The SD card in the slot (the uARM card on the card store), or nullptr for none. The board's card detect
     // and write protect pins are the owner's (setPin). The card is powered unless S3c2442Options::sdPowerBit is
@@ -358,6 +362,8 @@ class S3c2442Machine {
     S3cIis iis;
     S3cIic iic;
     Uda1380 codec;
+    // A board's codec in the UDA1380's place (iic.device too). Its owner keeps and saves its registers.
+    S3cAudioCodec* boardCodec = nullptr;
     // False after loading a state saved before the machine kept its sound (no "AUDI" section).
     bool stateHadSound = true;
     S3cGpio gpio;
@@ -424,6 +430,7 @@ class S3c2442Machine {
     uint64_t audioCyclesToEvent(bool wakeOnly, bool frameBoundary = false) const;
     uint64_t iisMasterHz() const;
     bool codecPowered() const;
+    bool adcOn() const { return boardCodec ? boardCodec->adcOn() : codecPowered() && codec.adcOn(); }
     // After a GPIO write: the codec's reset pin (GPD0, high resets it).
     void codecPins();
     bool codecResetHigh = false;

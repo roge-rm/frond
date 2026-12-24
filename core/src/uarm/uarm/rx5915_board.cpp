@@ -13,7 +13,7 @@
 
 namespace {
     constexpr uint32_t secBoard = 0x35395852;  // "RX95"
-    constexpr uint32_t boardStateVersion = 4;
+    constexpr uint32_t boardStateVersion = 5;
 
     // The clock registers' virtual addresses, which nk's entry code writes before it turns the MMU on.
     constexpr uint32_t earlyClockBase = 0xb0c00000, earlyClockEnd = 0xb0c0001c;
@@ -85,7 +85,7 @@ namespace {
 
     template <class A>
     void boardState(A& a, Rx5915Doc::UniqueId& id, uint32_t& nextBoot, uint16_t& language,
-                    Pxa270Ohci::ControllerState& usb, Rx5915Panel& panel, MdocH1& doc, Ds2762& gauge, uint32_t version) {
+                    Pxa270Ohci::ControllerState& usb, Rx5915Panel& panel, MdocH1& doc, Ds2762& gauge, Wm8978& codec, uint32_t version) {
         a.DoBuffer(id.data(), id.size());
         a.Do32(nextBoot);
         a.Do16(language);
@@ -95,6 +95,8 @@ namespace {
         panel.state(a);
         ChipArchive<A> chip(a);
         doc.State(chip);
+        // Versions 3 and 4 had no codec: it starts reset, and wavedev.dll sets it up again with the next sound.
+        if (version >= 5) codec.state(a);
     }
 
     bool knownBoot(uint32_t value) {
@@ -129,6 +131,10 @@ S3c2442Options Rx5915Board::options() {
     options.wifiBusEmpty = false;
     // wavedev.dll (0x1644af0) starts the sound once the transmit FIFO isn't empty.
     options.iisManualFlags = true;
+    // wavedev.dll (0x1643c70) takes GPG6 high as headphones in.
+    options.headphonePort = S3cGpio::g;
+    options.headphoneBit = 6;
+    options.headphonesActiveHigh = true;
     options.rtcBinaryYear = true;
     // Sunday January 1 2006, 12:00, as the rx1950 starts.
     options.rtcStart = {uint8_t(2006 - 1950), 1, 1, 1, 12, 0, 0};
@@ -153,6 +159,8 @@ Rx5915Board::Rx5915Board(S3c2442Machine& machine, NAND* nand, Rx5915Loader loade
         say(line);
     });
     machine.boardBus = this;
+    machine.boardCodec = &codec;
+    machine.iic.device = &codec;
     // The battery chip's 1-Wire bus is UART2, both ways.
     machine.boardUartSink = [this](unsigned channel, uint8_t byte) {
         if (channel == 2) this->machine.uartReceive(channel, gauge.exchange(byte));
@@ -164,13 +172,15 @@ Rx5915Board::Rx5915Board(S3c2442Machine& machine, NAND* nand, Rx5915Loader loade
         uniqueId(id);
         uint32_t next = uint32_t(nextBoot);
         auto host = usb.CaptureControllerState();
-        boardState(a, id, next, this->loader.language, host, panel, doc, gauge, boardStateVersion);
+        boardState(a, id, next, this->loader.language, host, panel, doc, gauge, codec, boardStateVersion);
         file.end();
     };
 }
 
 Rx5915Board::~Rx5915Board() {
     machine.boardBus = nullptr;
+    machine.boardCodec = nullptr;
+    machine.iic.device = nullptr;
     machine.boardUartSink = nullptr;
     machine.boardNextNs = UINT64_MAX;
     machine.resetLoader = nullptr;
@@ -513,8 +523,9 @@ bool Rx5915Board::loadState(const uint8_t* data, size_t size, std::string& why) 
     Pxa270Ohci checked(usbHostDma(machine), nullptr, nullptr);
     Rx5915Doc::UniqueId savedId{}, flashId{};
     Ds2762 monitor;
-    boardState(a, savedId, next, language, host, screen, saved, monitor, section->version);
-    if (!a.complete() || !monitor.stateValid() || !knownBoot(next) || !saved.StateValid() || !screen.stateValid() ||
+    Wm8978 sound;
+    boardState(a, savedId, next, language, host, screen, saved, monitor, sound, section->version);
+    if (!a.complete() || !monitor.stateValid() || !sound.stateValid() || !knownBoot(next) || !saved.StateValid() || !screen.stateValid() ||
         !checked.RestoreControllerState(host)) {
         why = "the saved flash chip, panel or USB host doesn't fit";
         return false;
@@ -527,6 +538,7 @@ bool Rx5915Board::loadState(const uint8_t* data, size_t size, std::string& why) 
     doc = saved;
     panel = screen;
     gauge = monitor;
+    codec = sound;
     // Again after the clock, as a clock that comes on starts a new frame.
     usb.RestoreControllerState(host);
     usbClock();

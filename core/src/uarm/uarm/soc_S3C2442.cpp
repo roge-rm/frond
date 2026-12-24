@@ -633,6 +633,7 @@ void SocS3C2442::ApplyHostInputs() {
     if (rx5915) {
         rx5915->setBattery(battery);
         rx5915->setUsbCable(machine->usbVbus());
+        machine->setHeadphones(headphones);
         ApplyCardPins();
         return;
     }
@@ -710,7 +711,6 @@ void SocS3C2442::LoadCard() {
 }
 
 bool SocS3C2442::SetHeadphones(bool in) {
-    if (rx5915) return false;
     headphones = in;
     machine->setHeadphones(in);
     return true;

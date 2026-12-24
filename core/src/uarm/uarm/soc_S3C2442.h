@@ -85,8 +85,9 @@ class SocS3C2442 : public SoC {
     bool SetBattery(const BatteryPower& value) override;
     // The RTC on by the time a session was closed (rx1950RtcForward).
     void ForwardClock(uint64_t seconds) override;
-    // Headphones on GPG12 (EINT20), low while they're in; put back after every load and reset like the battery.
-    bool HeadphonesSupported() const override { return !rx5915; }
+    // The headphone jack (GPG12 on the rx1950, GPG6 on the rx5915), put back after every load and reset like the
+    // battery.
+    bool HeadphonesSupported() const override { return true; }
     bool HeadphonesIn() const override { return headphones; }
     bool SetHeadphones(bool in) override;
     bool SetPcmCapture(const std::string& path) override;
