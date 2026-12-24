@@ -391,7 +391,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
     {deviceTypePalmTreo600, "palm-treo-600", "Palm Treo 600", DeviceGroup5::palmOs5, 200310,
      DeviceCohort5::palmOmap31xNor, DeviceSupport5::staged, DeviceDetect5::cardHeader,
      0x68737072 /* hspr */, 0x61726d30 /* arm0 */, DeviceBoard5::omap1510TungstenT, DeviceArt::treo600,
-     {},
+     {false, false, false, true, false, false, false, false},
      8u << 20, 0, 32u << 20, 32u << 20, DisplayMode::mode_160x160, 1u << 1, false,
      DeviceNorLayout5::headerOffset, 0, 0, false, 32u << 20, 1024ull << 20,
      {false, "treo-600", 160, 160, 0, 125, "Phone|Calendar|Mail|",
@@ -2660,7 +2660,7 @@ inline uint64_t deviceProfilePendingHardware5(const DeviceProfile5& p) {
     if (p.deviceType == deviceTypePalmZire71)
         pending |= uint64_t(DeviceHardware5::microphone);
     if (p.deviceType == deviceTypePalmTreo600)
-        pending |= uint64_t(DeviceHardware5::usb) | uint64_t(DeviceHardware5::serial) |
+        pending |= uint64_t(DeviceHardware5::serial) |
                    uint64_t(DeviceHardware5::infrared) | uint64_t(DeviceHardware5::speaker) |
                    uint64_t(DeviceHardware5::headphones) | uint64_t(DeviceHardware5::microphone) |
                    uint64_t(DeviceHardware5::camera) | uint64_t(DeviceHardware5::battery) |

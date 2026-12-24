@@ -222,7 +222,7 @@ internal val stagedDeviceInventory = listOf(
         microphone = false,
         camera = false,
         keyboard = false,
-        usb = false,
+        usb = true,
         infrared = false,
         bluetooth = false,
         modem = false,
@@ -268,6 +268,6 @@ internal val stagedDeviceInventory = listOf(
         os = "palm-os",
         vibrate = false,
         hardwarePresent = setOf("infrared-keyboard", "serial", "usb", "infrared", "microphone", "camera", "speaker", "headphones", "battery", "call-audio"),
-        hardwareSupported = setOf(),
+        hardwareSupported = setOf("usb"),
     ),
 )

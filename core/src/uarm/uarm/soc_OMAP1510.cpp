@@ -998,7 +998,8 @@ struct Omap1510::Impl {
     }
 
     // A channel with no request source copies between memories, which the DAL uses to fill and move
-    // screen rectangles. The data moves at once and the channel stays busy for the time it takes.
+    // screen rectangles and the Treo 600's USB driver uses to fill the transmit FIFO. The data moves at once and
+    // the channel stays busy for the time it takes.
     void copyMemory(DmaChannel& ch, uint64_t now) {
         const unsigned size = 1u << (ch.regs[0] & 3);
         const unsigned from = (ch.regs[1] >> 12) & 3, to = (ch.regs[1] >> 14) & 3;
@@ -1006,9 +1007,11 @@ struct Omap1510::Impl {
         for (; ch.frames; --ch.frames) {
             for (ch.elements = ch.regs[8]; ch.elements; --ch.elements) {
                 uint32_t data = 0;
-                if (size > 4 || !inMemory(ch.source, size) || !inMemory(ch.destination, size) ||
+                const bool toUsb = board.treo600 && ch.destination == usbBase + 8;
+                if (size > 4 || !inMemory(ch.source, size) || !(toUsb || inMemory(ch.destination, size)) ||
                     !memAccess(mem, ch.source, size, false, &data) ||
-                    !memAccess(mem, ch.destination, size, true, &data)) {
+                    !(toUsb ? usb.access(8, size, true, data)
+                            : memAccess(mem, ch.destination, size, true, &data))) {
                     ch.regs[3] |= 1;
                     extras.copyDone = now + 1;
                     return;
@@ -1560,6 +1563,8 @@ struct Omap1510::Impl {
             if (address >= mcbsp1Base && address <= mcbsp1Base + 0x24) {
                 const bool ok = extras.mcbsp1.access(address - mcbsp1Base, size, write, value, nullptr);
                 if (write) scheduleSound(now);
+                // The Treo 600 reads the cradle's type off the port's spare DR pin: high is a USB one.
+                else if (board.treo600 && address == mcbsp1Base + 0x24) value = (value & ~0x10) | (usbCable ? 0x10 : 0);
                 return ok;
             }
             if (address >= mmcBase && address < mmcBase + 0x60) {
@@ -1917,7 +1922,7 @@ UsbDevicePort Omap1510::usbPort() { return impl->usb.port(); }
 
 void Omap1510::setUsbCable(bool attached) {
     impl->usbCable = attached;
-    impl->gpio.setInput(0, attached);
+    if (!impl->board.treo600) impl->gpio.setInput(0, attached);
     if (impl->board.camera) {
         // The connector's own pin. The ROM takes either edge.
         impl->mpuio.setInput(connectorPin, attached);

@@ -1190,7 +1190,9 @@
         "battery",
         "call-audio"
       ],
-      "hardware_supported": [],
+      "hardware_supported": [
+        "usb"
+      ],
       "colour_lcd": false,
       "os": "palm-os",
       "cpu_hz": 144000000,
@@ -1237,7 +1239,7 @@
       "vibrate": false,
       "serial": false,
       "keyboard": false,
-      "usb": false,
+      "usb": true,
       "infrared": false,
       "bluetooth": false,
       "modem": false,
