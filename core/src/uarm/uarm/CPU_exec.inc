@@ -3124,6 +3124,7 @@ static uint32_t cpuPrvRunExact(ArmCpu *cpu, uint32_t budget, uint32_t count, con
     static_assert(!timedStop || (arm926 && fast && observe && !unitCost));
     run->count = 0;
     if constexpr (observe) run->stopAfter = false;
+    if constexpr (timedStop) run->stretch = 0;
     struct icache *const ic = cpu->ic;
     constexpr auto model = arm926 ? ArmCpuModel::arm926ejs : ArmCpuModel::arm920t;
     if (cpu->model != model || cpu->T != thumb || cpu->leanPage || !budget || !count || ic->arm920Prefetched ||
@@ -3173,6 +3174,7 @@ static uint32_t cpuPrvRunExact(ArmCpu *cpu, uint32_t budget, uint32_t count, con
         uint32_t instr, decoded;
         icache::Arm920Line *line = nullptr;
         [[maybe_unused]] bool openedLine = false;
+        [[maybe_unused]] bool heldFetch = false;
         if constexpr (arm926) {
             // A decoded slot on the same line needs no new lookup while the cache, TLB and privilege still agree.
             if (recentLine && (pc & ~(32u - size)) == lineVa && lineEpoch == ic->epoch &&
@@ -3183,6 +3185,11 @@ static uint32_t cpuPrvRunExact(ArmCpu *cpu, uint32_t budget, uint32_t count, con
                 if (!cpuPrvArm920FetchHit<true, thumb, unitCost>(cpu, ic, pc, instr, decoded, &line)) {
                     if constexpr (!unitCost && !timedStop) break;
                     if (!icacheArm926FetchHeld(ic, pc, thumb, cpu->privileged, &instr, &decoded, &line)) break;
+                    if constexpr (timedStop) {
+                        // Exact runs this instruction on its own and starts a new run after it.
+                        heldFetch = true;
+                        run->stretch = acc;
+                    }
                 }
                 openedLine = true;
                 recentLine = line;
@@ -3284,6 +3291,9 @@ static uint32_t cpuPrvRunExact(ArmCpu *cpu, uint32_t budget, uint32_t count, con
                                     run->flags = before;
                                 }
                                 run->accBefore = acc + clocks - 1;
+                            }
+                            if constexpr (timedStop) {
+                                if (heldFetch) run->stretch = acc + 1;
                             }
                             cycleAcc = acc += clocks;
                             done += clocks;
@@ -3406,6 +3416,9 @@ static uint32_t cpuPrvRunExact(ArmCpu *cpu, uint32_t budget, uint32_t count, con
         cpuPrvTakeCharge(cpu, acc, cycleAcc);
         ++done;
         if constexpr (observe && !timedStop) run->count = done;
+        if constexpr (timedStop) {
+            if (heldFetch) run->stretch = acc;
+        }
         if (cpu->slowPath || (observe && run->stopAfter) || cpu->T != thumb || cpu->exceptionSequence != sequence) break;
     }
     if constexpr (!observe || timedStop) run->count = done;

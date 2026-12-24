@@ -995,7 +995,15 @@ void RitaBoard::advance(uint64_t now) {
 
 bool RitaBoard::access(void* context, uint32_t pa, uint_fast8_t size, bool write, void* data) {
     auto& board = *static_cast<RitaBoard*>(context);
-    if (board.activeRun) board.activeRun->stopAfter = true;
+    if (auto* run = board.activeRun) {
+        run->stopAfter = true;
+        if (const uint32_t passed = run->stretch) {
+            // UART times count from here in both engines. No event is due inside a run.
+            run->accBefore -= passed;
+            run->stretch = 0;
+            board.advance(board.clocks + passed);
+        }
+    }
     if (board.mmio(pa, size, write, data)) return true;
     if (!board.firstFault.size) board.firstFault = {pa, size, write};
     return false;
