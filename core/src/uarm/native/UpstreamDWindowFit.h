@@ -31,11 +31,11 @@ inline UpstreamDFitSize upstreamDWindowFit(UpstreamDModel model, bool sliderOpen
         // 320x480 LCD. With the keyboard shown the 330-row strip is drawn 282 units wide, right of
         // the 38-unit jog column, so 291 rows; hidden, 116 rows and the jog beside the LCD.
         case UpstreamDModel::nx60:
-        case UpstreamDModel::nz90:
             return keyboard ? UpstreamDFitSize{320, 480 + 291} : UpstreamDFitSize{358, 480 + 116};
-        // Their own base: 270 rows, 70 above the keyboard.
+        // Their own bases: 270 rows (70 above the keyboard), and the NZ90's 282 (84).
         case UpstreamDModel::nx73v:
         case UpstreamDModel::nx80v: return keyboard ? UpstreamDFitSize{320, 480 + 238} : UpstreamDFitSize{358, 480 + 70};
+        case UpstreamDModel::nz90: return keyboard ? UpstreamDFitSize{320, 480 + 249} : UpstreamDFitSize{358, 480 + 84};
         // 320x480 LCD, no silkscreen; 112 strip rows.
         case UpstreamDModel::tungstenT5: return {320, 480 + 112};
         // 320x480 LCD, no silkscreen; 148 strip rows.

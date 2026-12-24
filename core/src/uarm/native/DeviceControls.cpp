@@ -4967,189 +4967,6 @@ void paintTungstenT3Controls(Canvas& canvas, const DeviceControlProfile& profile
                                               Rgb{70,72,80},Rgb{240,242,246},Rgb{176,180,188},Rgb{255,255,255}});
 }
 
-// The models still on the NX70V's base (formerNxControls). The same layout as the NX70V's
-// painter: the base from the LCD's foot, lit from above, with the Jog Dial on the side tab canvas.
-struct FormerNxLook {
-    Rgb body, seam, foot;
-    // Round app keys and the keyboard's caps.
-    SilverKeyLook keys;
-    Rgb capTop, capBottom, capEdge, ink, inkHeld, blue, red;
-    // Square dark caps (NZ90) rather than round silver ones.
-    bool square;
-};
-const FormerNxLook formerNx73vLook{Rgb{58,60,66},Rgb{24,24,28},Rgb{96,98,104},
-    {Rgb{22,22,26},Rgb{236,237,240},Rgb{168,171,178},Rgb{12,12,14},Rgb{96,98,106},Rgb{48,50,58},Rgb{120,70,28},1.2f,0.72f,0.3f},
-    Rgb{232,233,236},Rgb{176,179,186},Rgb{24,24,28},Rgb{36,38,44},Rgb{150,84,30},Rgb{126,160,236},Rgb{230,96,90},false};
-const FormerNxLook formerNx80vLook{Rgb{196,198,203},Rgb{90,92,98},Rgb{112,114,120},
-    {Rgb{86,88,94},Rgb{246,247,250},Rgb{186,189,196},Rgb{12,12,14},Rgb{246,247,250},Rgb{54,56,64},Rgb{120,70,28},1.2f,0.72f,0.3f},
-    Rgb{244,245,247},Rgb{196,199,205},Rgb{116,118,126},Rgb{40,40,46},Rgb{150,84,30},Rgb{62,70,176},Rgb{200,60,56},false};
-const FormerNxLook formerNz90Look{Rgb{62,64,70},Rgb{24,24,28},Rgb{100,102,108},
-    {Rgb{40,40,46},Rgb{240,241,244},Rgb{168,171,178},Rgb{12,12,14},Rgb{232,234,238},Rgb{48,50,58},Rgb{120,70,28},1.2f,0.72f,0.3f},
-    Rgb{70,72,78},Rgb{38,39,44},Rgb{18,18,20},Rgb{236,237,240},Rgb{240,170,90},Rgb{110,140,236},Rgb{230,90,84},true};
-const FormerNxLook& formerNxLook(DeviceControlStyle style) {
-    return style==DeviceControlStyle::nz90 ? formerNz90Look : style==DeviceControlStyle::nx80v ? formerNx80vLook : formerNx73vLook;
-}
-
-// The legend of an NX keyboard key. The NZ90 has the NX70V's characters, the NX73V and NX80V the TG50's.
-Tg50Legend formerNxLegend(DeviceControlStyle style, int index) {
-    Tg50Legend legend=nx70vLegends[index];
-    if(style==DeviceControlStyle::nz90)return legend;
-    for(int drive=2;drive<8;++drive)for(int column=1;column<7;++column) {
-        if(nxMatrixKey(drive,column)!=nx70vKey(index))continue;
-        const auto& tg50=tg50Legends[(drive-2)*7+column];
-        // Tab, Space and the like keep the NX's words.
-        const bool character=std::strlen(tg50.face)==1;
-        if(character)return tg50;
-    }
-    legend.blue="";
-    return legend;
-}
-
-// An NX keyboard key: a round silver cap (pills for the wide ones) or a square
-// dark one, the legend on it and the symbols printed under it.
-void formerPaintNxKey(Canvas& canvas, const SDL_Rect& r, float corner, bool held, const Tg50Legend& legend, int index,
-                const FormerNxLook& look) {
-    const float sink=held ? 0.6f : 0,cx=r.x+r.w*0.5f,cy=r.y+r.h*0.5f+sink;
-    auto d=[&](float x,float y) {return deviceRoundedDistance(r,corner,x,y);};
-    canvas.paint(r.x-2,r.y-2,r.x+r.w+2,r.y+r.h+3,[&](float x,float y) {return canvas.edge(d(x-0.3f,y-1)-0.4f)*0.35f;},
-                 [](float,float,Rgb) {return Rgb{8,8,10};});
-    canvas.paint(r.x-1,r.y-1,r.x+r.w+1,r.y+r.h+1,[&](float x,float y) {return canvas.edge(d(x,y));},
-                 [&](float,float,Rgb) {return look.capEdge;});
-    canvas.paint(r.x,r.y,r.x+r.w,r.y+r.h,[&](float x,float y) {return canvas.edge(d(x,y-sink)+0.9f);},[&](float x,float y,Rgb) {
-        const float t=clamp01((y-r.y-sink)/r.h);
-        Rgb c=mix(look.capTop,look.capBottom,look.square ? t : std::sqrt(t));
-        c=mix(c*0.86f,c,clamp01(-(d(x,y-sink)+0.9f)/2.2f));
-        return held ? c*0.78f : c;
-    });
-    canvas.paint(r.x,r.y,r.x+r.w,r.y+r.h,[&](float x,float y) {
-        return canvas.edge(std::fabs(d(x,y-sink)+1.8f)-0.35f)*(held ? 0.1f : 0.5f)*clamp01((cy-y)/(r.h*0.5f));
-    },[&](float,float,Rgb) {return look.square ? Rgb{120,122,130} : Rgb{255,255,255};});
-    const Rgb blueInk=look.square ? look.blue : Rgb{62,70,176};
-    const Rgb ink=held ? look.inkHeld : index==29 ? blueInk : index==30 ? (look.square ? look.red : blueInk) : look.ink;
-    if(*legend.second) {
-        paintGd2Text(canvas,legend.face,cx-1,cy-8.2f,0.95f,0.45f,ink);
-        paintGd2Text(canvas,legend.second,cx+0.6f,cy+0.6f,0.95f,0.45f,ink);
-    } else if(*legend.face) {
-        const bool word=std::strlen(legend.face)>1;
-        const float size=word ? 0.92f : 1.4f;
-        paintGd2Text(canvas,legend.face,cx,cy-3*size,size,word ? 0.42f : 0.5f,ink);
-    }
-    if(legend.mark==Tg50Mark::up || legend.mark==Tg50Mark::down) {
-        // PgUp and PgDn: a short arrow over the word, as on the NX70V.
-        const bool up=legend.mark==Tg50Mark::up;
-        paintGd2Mark(canvas,legend.mark,cx,cy-4.2f,0.55f,ink);
-        paintGd2Text(canvas,up ? "PgUp" : "PgDn",cx,cy-0.4f,0.62f,0.36f,held ? look.inkHeld : blueInk);
-    } else if(legend.mark!=Tg50Mark::none) {
-        paintGd2Mark(canvas,legend.mark,cx,cy,legend.mark==Tg50Mark::enter ? 1.f : 0.8f,ink);
-    }
-    if(*legend.blue) {
-        const bool num=std::strcmp(legend.blue,"Num")==0,wide=r.w>r.h+4;
-        const float bx=num ? r.x+r.w+7 : wide ? r.x+r.w-5 : cx+7,by=num ? r.y+r.h-6 : r.y+r.h+1.4f;
-        paintGd2Text(canvas,legend.blue,bx,by,std::strlen(legend.blue)>1 ? 0.72f : 0.9f,0.42f,look.blue);
-    }
-}
-
-void formerPaintNxControls(Canvas& canvas, const DeviceControlProfile& profile, DeviceKeyMask pressed,
-                     const DeviceControlView& view, const DeviceControlTransform& transform, bool sidebar=false) {
-    const FormerNxLook& look=formerNxLook(profile.style);
-    const bool nx80v=profile.style==DeviceControlStyle::nx80v,nz90=profile.style==DeviceControlStyle::nz90;
-    const float H=view.keyboard ? profile.height : profile.height-profile.keyboardHeight;
-    auto down=[&](KeyId key) {return (pressed&deviceKeyBit(key))!=0;};
-    const float k=sidebar ? transform.scale*profile.unit : 1.f;
-    const float top=sidebar ? -transform.sidebarTop*profile.unit : 0.f;
-    const float left=-canvas.originX,right=canvas.w/canvas.s-canvas.originX;
-    const float ctop=-canvas.originY,cbottom=canvas.h/canvas.s-canvas.originY;
-    auto row=[&](float r) {return top+r*k;};
-    canvas.paint(left,ctop,right,cbottom,[](float,float) {return 1.f;},[](float,float,Rgb) {return Rgb{26,26,28};});
-    auto metal=[&](float x,float y,float shade) {
-        const Rgb c=look.body*shade;
-        return c+Rgb{4,4,4}*speckle(x*0.05f,y*1.5f)+Rgb{2,2,2}*std::sin(y*4.7f+std::sin(x*0.06f)*1.3f);
-    };
-    const float b0=row(0),b1=row(H);
-    canvas.paint(left,b0,right,b1,[&](float,float y) {return canvas.edge(std::max(b0-y,y-b1+0.5f*k));},
-                 [&](float x,float y,Rgb) {return metal(x,y,1.02f-0.14f*std::pow(clamp01((y-b0)/(b1-b0)),1.3f));});
-    // The NX80V's lid under the screen: a thin band a little lighter than the base, a dark seam
-    // under it.
-    if(nx80v) {
-        const float lidFoot=7.f;
-        canvas.paint(left,b0,right,row(lidFoot),[&](float,float y) {return canvas.edge(std::max(b0-y,y-row(lidFoot)));},
-                     [&](float x,float y,Rgb) {return metal(x,y,1.05f-0.06f*clamp01((y-b0)/(lidFoot*k)));});
-        canvas.paint(left,row(lidFoot)-2*k,right,row(lidFoot)+2*k,
-                     [&](float,float y) {return canvas.edge(std::fabs(y-row(lidFoot))-0.7f*k)*0.8f;},
-                     [&](float,float,Rgb) {return look.seam;});
-    }
-    canvas.paint(left,b0,right,b0+2.5f*k,[&](float,float y) {return canvas.edge(std::fabs(y-b0-0.7f*k)-0.6f*k)*0.7f;},
-                 [&](float,float,Rgb) {return look.seam;});
-    canvas.paint(left,b1-3*k,right,b1,[&](float,float y) {return canvas.edge(std::fabs(y-b1+1.2f*k)-0.7f*k)*0.6f;},
-                 [&](float,float,Rgb) {return look.foot;});
-    {
-        const bool tabBeside=(view.sideTab && deviceSideTabBelowScreen(profile,view)) || deviceJogColumnBesideScreen(profile,view);
-        const float r=(view.keyboard ? 18.f : 10.f)*k;
-        if(sidebar)paintRoundFoot(canvas,left,right,b1,r,Rgb{26,26,28},true,false);
-        else paintRoundFoot(canvas,left,right,b1,r,Rgb{26,26,28},!tabBeside,true);
-    }
-    if(sidebar) {
-        paintClieJog(canvas,profile,0,pressed);
-        return;
-    }
-
-    // The NZ90's silver plate under the camera, a step out from the body with a dark seam.
-    if(nz90) {
-        const SDL_Rect plate{24,16,272,88};
-        canvas.paint(plate.x-2,plate.y-2,plate.x+plate.w+2,plate.y+plate.h+4,[&](float x,float y) {
-            return clamp01((2.5f-deviceRoundedDistance(plate,20,x,y-1.6f))/5)*0.5f;
-        },[](float,float,Rgb) {return Rgb{8,8,10};});
-        canvas.paint(plate.x-1,plate.y-1,plate.x+plate.w+1,plate.y+plate.h+1,[&](float x,float y) {
-            return canvas.edge(deviceRoundedDistance(plate,20,x,y));
-        },[&](float x,float y,Rgb) {
-            const float t=clamp01((y-plate.y)/plate.h);
-            Rgb c=mix(Rgb{206,208,213},Rgb{150,153,160},std::pow(t,1.2f));
-            return c+Rgb{4,4,4}*speckle(x*0.05f,y*1.5f)+Rgb{2,2,2}*std::sin(x*0.9f);
-        });
-        canvas.paint(plate.x-1,plate.y-1,plate.x+plate.w+1,plate.y+plate.h+1,[&](float x,float y) {
-            return canvas.edge(std::fabs(deviceRoundedDistance(plate,20,x,y)+1.1f)-0.4f)*0.6f*clamp01((plate.y+30-y)/30);
-        },[](float,float,Rgb) {return Rgb{250,250,252};});
-    }
-    const DeviceButton* up=nullptr;const DeviceButton* dn=nullptr;
-    for(size_t i=0;i<profile.count;++i) {
-        const auto& b=profile.buttons[i];
-        if(b.key==keyIdUp)up=&b;
-        if(b.key==keyIdDown)dn=&b;
-        if(b.section!=DeviceControlSection::main || b.key==keyIdUp || b.key==keyIdDown)continue;
-        paintSilverKey(canvas,b.bounds,b.bounds.w*0.5f,down(b.key),b.icon,nz90 ? 0.8f : 0.72f,look.keys);
-    }
-    if(up && dn) {
-        // The rocker: one key split across its middle, a triangle on each half; a held half sinks
-        // and darkens.
-        const SDL_Rect round=up->shape;
-        const float cx=round.x+round.w*0.5f,split=float(dn->bounds.y),R=round.w*0.5f;
-        paintSilverKey(canvas,round,R,false,DeviceControlIcon::up,1,look.keys,false);
-        for(int half=0;half<2;++half) {
-            const bool held=down(half ? keyIdDown : keyIdUp);
-            const float a=half ? split : float(round.y),b=half ? float(round.y+round.h) : split;
-            if(held)canvas.paint(round.x,a,round.x+round.w,b,[&](float x,float y) {
-                return canvas.edge(std::max(deviceRoundedDistance(round,R,x,y)+0.3f,std::max(a-y,y-b)));
-            },[&](float,float,Rgb p) {return p*0.68f;});
-            const float ty=half ? split+(b-a)*0.45f : split-(b-a)*0.45f,dir=half ? 1.f : -1.f,sink=held ? 0.7f : 0;
-            const std::array<std::array<float,2>,3> t{{{cx-5,ty-dir*2.4f+sink},{cx+5,ty-dir*2.4f+sink},{cx,ty+dir*3.2f+sink}}};
-            canvas.paint(cx-7,ty-6,cx+7,ty+7,[&](float x,float y) {return canvas.edge(polygon(x,y,t));},
-                         [&](float,float,Rgb) {return held ? look.keys.inkHeld : look.keys.ink;});
-        }
-        canvas.paint(round.x,split-1.5f,round.x+round.w,split+1.5f,[&](float x,float y) {
-            return canvas.edge(std::fabs(y-split)-0.45f)*canvas.edge(deviceRoundedDistance(round,R,x,y)+1.2f)*0.8f;
-        },[](float,float,Rgb) {return Rgb{100,102,110};});
-    }
-
-    if(!view.keyboard)return;
-    for(size_t i=0;i<profile.count;++i) {
-        const auto& b=profile.buttons[i];
-        if(b.section!=DeviceControlSection::keyboard)continue;
-        const int index=b.key-keyIdKeyboard;
-        if(index<0 || index>=nx70vKeyCount)continue;
-        formerPaintNxKey(canvas,b.bounds,look.square ? b.corner : b.bounds.h*0.5f,down(b.key),formerNxLegend(profile.style,index),index,look);
-    }
-}
-
 // The NX73V, NX80V and NZ90 (nxControls): the base from the hinge down, lit from above, with the Jog
 // Dial on the side tab canvas.
 struct NxLook {
@@ -5166,7 +4983,7 @@ const NxLook nx73vLook{Rgb{138,141,150},Rgb{46,48,55},Rgb{98,101,109},
 const NxLook nx80vLook{Rgb{196,198,203},Rgb{90,92,98},Rgb{112,114,120},
     {Rgb{86,88,94},Rgb{246,247,250},Rgb{186,189,196},Rgb{12,12,14},Rgb{246,247,250},Rgb{54,56,64},Rgb{120,70,28},1.1f,0.72f,0.3f},
     Rgb{218,221,226},Rgb{246,247,250},Rgb{84,87,95},Rgb{34,34,40},Rgb{150,84,30},Rgb{40,56,176},Rgb{184,32,52}};
-const NxLook nz90Look{Rgb{62,64,70},Rgb{24,24,28},Rgb{100,102,108},
+const NxLook nz90Look{Rgb{68,73,85},Rgb{24,25,30},Rgb{104,109,121},
     {Rgb{58,60,66},Rgb{244,245,248},Rgb{184,187,193},Rgb{12,12,14},Rgb{246,247,250},Rgb{54,58,72},Rgb{120,70,28},1.6f,0.72f,0.3f},
     Rgb{88,94,108},Rgb{58,63,75},Rgb{24,26,32},Rgb{244,245,248},Rgb{240,170,90},Rgb{142,156,250},Rgb{240,104,104}};
 const NxLook& nxLook(DeviceControlStyle style) {
@@ -5335,7 +5152,6 @@ void paintNz90Key(Canvas& canvas, const SDL_Rect& r, float corner, bool held, co
 
 void paintNxControls(Canvas& canvas, const DeviceControlProfile& profile, DeviceKeyMask pressed,
                      const DeviceControlView& view, const DeviceControlTransform& transform, bool sidebar=false) {
-    if(profile.style==DeviceControlStyle::nz90) {formerPaintNxControls(canvas,profile,pressed,view,transform,sidebar);return;}
     const NxLook& look=nxLook(profile.style);
     const bool nz90=profile.style==DeviceControlStyle::nz90;
     const float H=view.keyboard ? profile.height : profile.height-profile.keyboardHeight;

@@ -4269,73 +4269,7 @@ inline DeviceArt deviceClosedArt(DeviceArt art) {
 //    bulging round the lower one, then square keys. Rows of ten on a 30 pitch, 37 apart.
 // The NX60 uses the NX70V's art (same body, camera not drawn).
 constexpr int nx80vMainHeight=70,nx80vKeyboardHeight=200,nz90MainHeight=84,nz90KeyboardHeight=198;
-// The models still on the NX70V's base.
-inline const DeviceControlProfile& formerNxControls(DeviceArt art) {
-    const auto& base=deviceControls(DeviceArt::nx70v,false);
-    // A model's keys: its own above the keyboard, then the NX70V's keyboard (keyCorner above 0 for
-    // square caps) and jog keys.
-    auto keys=[&](std::vector<DeviceButton> k,float keyCorner) {
-        for(size_t i=0;i<base.count;++i) {
-            DeviceButton b=base.buttons[i];
-            if(b.section==DeviceControlSection::main)continue;
-            if(b.section==DeviceControlSection::keyboard && keyCorner>0)b.corner=keyCorner;
-            k.push_back(b);
-        }
-        return k;
-    };
-    // The NX73V and NX80V have the TG50's characters on the three keys after Alt, in its order.
-    auto tg50Characters=[](std::vector<DeviceButton> k) {
-        for(auto& b:k) {
-            if(b.key==nxMatrixKey(7,2))b.label="Minus";
-            else if(b.key==nxMatrixKey(6,4)) {b.key=nxMatrixKey(6,3);b.label="Comma";}
-            else if(b.key==nxMatrixKey(6,3)) {b.key=nxMatrixKey(6,4);b.label="Full stop";}
-        }
-        return k;
-    };
-    auto profile=[&](const std::vector<DeviceButton>& k,DeviceControlStyle style) {
-        DeviceControlProfile p=base;
-        p.buttons=k.data();p.count=k.size();p.style=style;
-        return p;
-    };
-    static const std::vector<DeviceButton> nx73vKeys=[&] {
-        std::vector<DeviceButton> top;
-        for(size_t i=0;i<base.count;++i)if(base.buttons[i].section==DeviceControlSection::main)top.push_back(base.buttons[i]);
-        return tg50Characters(keys(top,0));
-    }();
-    static const std::vector<DeviceButton> nx80vKeys=[&] {
-        auto k=keys({
-            {keyIdHard1, {52,12,28,28}, "Date Book", DeviceControlIcon::calendar, 14},
-            {keyIdHard2, {112,12,28,28}, "Address", DeviceControlIcon::phone, 14},
-            {keyIdHard3, {180,12,28,28}, "To Do", DeviceControlIcon::tasks, 14},
-            {keyIdHard4, {240,12,28,28}, "Memo Pad", DeviceControlIcon::memo, 14},
-        },0);
-        for(auto& b:k)if(b.section==DeviceControlSection::keyboard)b.bounds.y-=base.height-base.keyboardHeight-46;
-        return tg50Characters(k);
-    }();
-    static const std::vector<DeviceButton> nz90Keys=keys({
-        {keyIdHard1, {46,44,32,32}, "Date Book", DeviceControlIcon::calendar, 16},
-        {keyIdHard2, {96,44,32,32}, "Address", DeviceControlIcon::phone, 16},
-        {keyIdUp, {146,30,28,30}, "Up", DeviceControlIcon::up, 14, DeviceControlSection::main, {146,30,28,60}},
-        {keyIdDown, {146,60,28,30}, "Down", DeviceControlIcon::down, 14, DeviceControlSection::main, {146,30,28,60}},
-        {keyIdHard3, {192,44,32,32}, "To Do", DeviceControlIcon::tasks, 16},
-        {keyIdHard4, {242,44,32,32}, "Memo Pad", DeviceControlIcon::memo, 16},
-    },5);
-    static const DeviceControlProfile nx73v=profile(nx73vKeys,DeviceControlStyle::nx73v);
-    static const DeviceControlProfile nx80v=[&] {
-        auto p=profile(nx80vKeys,DeviceControlStyle::nx80v);
-        p.height=46+p.keyboardHeight;
-        return p;
-    }();
-    static const DeviceControlProfile nz90=profile(nz90Keys,DeviceControlStyle::nz90);
-    switch(art) {
-        case DeviceArt::nx80v: return nx80v;
-        case DeviceArt::nz90: return nz90;
-        default: return nx73v;
-    }
-}
-
 inline const DeviceControlProfile& nxControls(DeviceArt art) {
-    if(art==DeviceArt::nz90)return formerNxControls(art);
     const auto& base=deviceControls(DeviceArt::nx70v,false);
     // The keyboard keys at a matrix place, with the NX70V's jog keys after them.
     struct Key { int drive, column, x, w; const char* label; };
