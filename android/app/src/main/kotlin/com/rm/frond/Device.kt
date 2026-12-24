@@ -44,6 +44,10 @@ data class CardFamily(
         if (bytes <= 0 || bytes % 512 != 0L || bytes !in minBytes..maxBytes ||
             (runtimeSizes.isNotEmpty() && bytes !in runtimeSizes)) return false
         if (sizeRule == "sdhc-aligned-512k") return bytes % (512L shl 10) == 0L
+        // Past 1 GiB these have 1024-byte blocks.
+        if (sizeRule == "legacy-csd-512-or-1024") return bytes % 512 == 0L && listOf(bytes / 512, bytes / 1024).withIndex().any { (wide, blocks) ->
+            bytes % (512L shl wide) == 0L && blocks >= 4 && (0..7).any { blocks shr (it + 2) in 1..0x1000 && ((blocks shr (it + 2)) shl (it + 2)) == blocks }
+        }
         if (sizeRule != "legacy-csd-fixed-512") return true
         val blocks = bytes / 512
         val mult = (0..7).firstOrNull { (blocks shr (it + 2)) < 0x1000 } ?: return false

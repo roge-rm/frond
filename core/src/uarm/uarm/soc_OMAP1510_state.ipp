@@ -154,7 +154,8 @@ void Omap1510::Load(SavestateLoader<ChunkType>& state) {
     for (const auto& ch : impl->dma) {
         if (!ch.enabled()) continue;
         const unsigned request = ch.request();
-        const bool boardRequest = impl->board.helen && (request == Impl::panelRequest || request == 14 || request == 15);
+        const bool boardRequest = impl->board.helen && (request == Impl::panelRequest || request == 14 || request == 15 ||
+                                                       request == HelenMmc::dmaTx || request == HelenMmc::dmaRx);
         if ((request != 16 && request != 17 && !boardRequest) || !ch.elements || !ch.frames) {
             state.NotifyError();
             return;

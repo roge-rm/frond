@@ -9709,7 +9709,7 @@ internal val stagedFirmwareDevices = listOf(
         nandRequired = false,
         fastAudioNorMd5 = null,
         sound = false,
-        storageSlot = "none",
+        storageSlot = "mmc",
         sdSlot = false,
         memoryStick = false,
         network = false,
@@ -9750,8 +9750,8 @@ internal val stagedFirmwareDevices = listOf(
         menuX = -1,
         menuY = -1,
         rotatingStatusBar = false,
-        sdMin = 0L,
-        sdMax = 0L,
+        sdMin = 33554432L,
+        sdMax = 2147483648L,
         msSizes = listOf(),
         msProMax = 0,
         runs68k = false,
@@ -9764,6 +9764,11 @@ internal val stagedFirmwareDevices = listOf(
         vibrate = false,
         hardwarePresent = setOf("network", "usb", "infrared", "bluetooth", "microphone", "display", "backlight", "buttons", "built-in-keyboard", "speaker", "headphones", "battery", "lid", "call-audio"),
         hardwareSupported = setOf(),
+        storageSlots = listOf(
+            StorageSlot(0, 1, "mmc", listOf(
+                CardFamily("legacy-mmc-spi", 33554432L, 2147483648L, "legacy-csd-512-or-1024", listOf(), listOf()),
+            )),
+        ),
     ),
 )
 

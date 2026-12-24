@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstring>
 #include <iostream>
 #include <memory>
 #include <optional>
@@ -91,6 +92,10 @@ class HelenSoc final : public SoC {
             return false;
         }
         Replace(std::move(next));
+        cardInserted = machine->cardPresent();
+        std::memset(cardId, 0, sizeof cardId);
+        if (cardInserted) std::strncpy(cardId, sdCardGetId(), sizeof(cardId) - 1);
+        cardLoaded = cardInserted;
         return true;
     }
     void Reset() override {
@@ -101,7 +106,10 @@ class HelenSoc final : public SoC {
     // Back to the factory disk and an empty phone memory.
     void HardReset() override {
         const bool open = Open();
-        if (auto next = Fresh()) Replace(std::move(next));
+        if (auto next = Fresh()) {
+            Replace(std::move(next));
+            if (cardInserted) OnSdInsert();
+        }
         SetFoldOpen(open);
     }
 
@@ -138,6 +146,10 @@ class HelenSoc final : public SoC {
         return first <= last ? pixels.data() : nullptr;
     }
     void ResetPendingFrame() override { redraw = false; }
+    void SetSdWriteProtect(bool enabled) override {
+        cardProtected = enabled;
+        machine->protectCard(enabled);
+    }
     void JamKey(KeyId key, uint32_t ms) override {
         Key(key, true);
         jamKey = key;
@@ -157,9 +169,18 @@ class HelenSoc final : public SoC {
     void OnSetAudioQueue(AudioQueue*) override {}
     void OnSetPcmOutputEnabled() override {}
     void OnSetPcmSuspended() override {}
-    void OnSdInsert() override {}
-    void OnSdRemount() override {}
-    void OnSdEject() override {}
+    void OnSdInsert() override {
+        cardLoaded = false;
+        cardInserted = machine->insertCard(cardProtected);
+        std::memset(cardId, 0, sizeof cardId);
+        if (cardInserted) std::strncpy(cardId, sdCardGetId(), sizeof(cardId) - 1);
+    }
+    // A saved machine has its card in already.
+    void OnSdRemount() override {
+        if (cardLoaded) cardLoaded = false;
+        else OnSdInsert();
+    }
+    void OnSdEject() override { machine->ejectCard(); }
 
    private:
     static constexpr size_t lengthBytes = 4;
@@ -243,4 +264,5 @@ class HelenSoc final : public SoC {
     uint64_t jamEnd = 0, keyRelease = 0;
     std::optional<bool> lidWanted;
     bool redraw = true, shownOpen = true;
+    bool cardProtected = false, cardLoaded = false;
 };

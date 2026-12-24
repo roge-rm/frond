@@ -1,6 +1,7 @@
 #include "soc_OMAP1510.h"
 #include "helen_cover.h"
 #include "helen_keys.h"
+#include "helen_mmc.h"
 
 #include <algorithm>
 #include <array>
@@ -50,7 +51,7 @@ constexpr uint32_t lcdBase = 0xfffec000;
 constexpr uint32_t dmaBase = 0xfffed800, mcbsp2Base = 0xfffb1000;
 constexpr uint32_t uart2Base = 0xfffb0800;
 constexpr uint32_t resetStatus = 0xfffe0824;
-constexpr uint32_t mmcBase = 0xfffb7800;
+constexpr uint32_t mmcBase = 0xfffb7800, mmcData = mmcBase + 0x20;
 constexpr uint32_t lcdDmaBase = 0xfffedb00;
 constexpr uint32_t osTimerBase = 0xfffb9000;
 constexpr unsigned osTimerIrq = 22;
@@ -907,10 +908,51 @@ struct Omap1510::Impl {
         schedulePanelWord(cycle);
     }
 
+    void scheduleCardWords(uint64_t now) {
+        const unsigned request = extras.mmc.slot.sending() ? HelenMmc::dmaTx : HelenMmc::dmaRx;
+        extras.mmc.schedule(now, board.cpuHz, std::any_of(dma.begin(), dma.end(), [request](const auto& channel) {
+            return channel.enabled() && channel.request() == request;
+        }));
+    }
+
+    void moveCardWords() {
+        auto& mmc = extras.mmc;
+        mmc.nextWords = UINT64_MAX;
+        const bool transmit = mmc.slot.sending();
+        for (unsigned n = 0; n < dma.size(); ++n) {
+            auto& ch = dma[n];
+            if (ch.request() != (transmit ? HelenMmc::dmaTx : HelenMmc::dmaRx)) continue;
+            for (unsigned left = mmc.words(); left && ch.enabled() && mmc.slot.dmaReady(transmit); --left) {
+                const uint32_t addr = transmit ? ch.source : ch.destination;
+                bool ok = addr - sdramBase <= sdram.data.size - 2 || addr - sramBase <= sramSize - 2;
+                uint16_t data = 0;
+                uint32_t word = 0;
+                if (ok && transmit) {
+                    ok = memAccess(mem, addr, 2, false, &data);
+                    word = data;
+                    if (ok) mmc.slot.data(true, word);
+                } else if (ok) {
+                    mmc.slot.data(false, word);
+                    data = word;
+                    ok = memAccess(mem, addr, 2, true, &data);
+                }
+                advanceDma(n, transmit, 2, ok);
+            }
+        }
+        scheduleCardWords(cycle);
+        setPending(level2, 23, mmc.irq());
+    }
+
+    void updateCardPower(uint64_t now) {
+        extras.mmc.slot.power(gpio.output & ~gpio.direction & (1u << helenCardPower));
+        scheduleCardWords(now);
+        setPending(level2, 23, extras.mmc.irq());
+    }
+
     void scheduleDma(uint64_t now) {
-        // UART2's channels move when its FIFOs do and uWire's have their own deadline.
+        // UART2's channels move when its FIFOs do. uWire's and the card's have their own deadlines.
         const bool running = std::any_of(dma.begin(), dma.end(), [this](const auto& channel) {
-            return channel.enabled() && !(board.helen && channel.request() < 16);
+            return channel.enabled() && !(board.helen && channel.request() != 16 && channel.request() != 17);
         });
         if (!running) nextDma = UINT64_MAX;
         else if (nextDma == UINT64_MAX) {
@@ -928,14 +970,21 @@ struct Omap1510::Impl {
         if (size != 2 || (address & 1) || index > ch.regs.size()) return false;
         if (index == ch.regs.size()) {
             const bool transmit = ch.request() == 16 ||
-                                  (board.helen && (ch.request() == 14 || ch.request() == panelRequest));
+                                  (board.helen && (ch.request() == 14 || ch.request() == panelRequest || ch.request() == HelenMmc::dmaTx));
             if (!write) value = uint16_t(transmit ? ch.source : ch.destination);
             return true;
         }
         if (index == 3) {
             if (write) return true;
-            value = ch.regs[3];
-            ch.regs[3] = 0;
+            const unsigned low = n % 6;
+            if (board.helen && low < 3) {
+                // Two channels on one interrupt share their status. The kernel reads channel 7's for channel 1.
+                value = dma[low].regs[3] | dma[low + 6].regs[3] << 7;
+                dma[low].regs[3] = dma[low + 6].regs[3] = 0;
+            } else {
+                value = ch.regs[3];
+                ch.regs[3] = 0;
+            }
             updateDmaIrq(n);
             return true;
         }
@@ -946,13 +995,14 @@ struct Omap1510::Impl {
             const unsigned request = value & 31;
             const bool phone = board.helen && (request == 14 || request == 15);
             const bool panel = board.helen && request == panelRequest;
-            const bool transmit = request == 16 || request == 14 || panel;
-            const uint32_t transmitPort = phone ? uart2Base : panel ? uWireBase : mcbsp2Base + 6;
-            const uint32_t receivePort = phone ? uart2Base : mcbsp2Base + 2;
+            const bool card = board.helen && (request == HelenMmc::dmaTx || request == HelenMmc::dmaRx);
+            const bool transmit = request == 16 || request == 14 || panel || request == HelenMmc::dmaTx;
+            const uint32_t transmitPort = phone ? uart2Base : panel ? uWireBase : card ? mmcData : mcbsp2Base + 6;
+            const uint32_t receivePort = phone ? uart2Base : card ? mmcData : mcbsp2Base + 2;
             const uint32_t source = ch.regs[4] | (uint32_t(ch.regs[5]) << 16);
             const uint32_t destination = ch.regs[6] | (uint32_t(ch.regs[7]) << 16);
-            if ((request != 16 && request != 17 && !phone && !panel) || (phone && (ch.regs[0] & 3)) ||
-                (panel && (ch.regs[0] & 3) != 1) || !ch.regs[8] || !ch.regs[9] ||
+            if ((request != 16 && request != 17 && !phone && !panel && !card) || (phone && (ch.regs[0] & 3)) ||
+                ((panel || card) && (ch.regs[0] & 3) != 1) || !ch.regs[8] || !ch.regs[9] ||
                 (ch.regs[0] & 3) > 1 || ((value >> 12) & 3) == 3 || ((value >> 14) & 3) == 3 ||
                 (transmit ? destination != transmitPort || (value & 0xc000)
                           : source != receivePort || (value & 0x3000)))
@@ -966,6 +1016,7 @@ struct Omap1510::Impl {
         if (write && index == 1) scheduleDma(now);
         if (write && index == 1 && board.helen) {
             schedulePanelWord(now);
+            scheduleCardWords(now);
             if (ch.enabled() && (ch.request() == 14 || ch.request() == 15)) nextDma = now;
         }
         if (write && index == 2) updateDmaIrq(n);
@@ -1047,7 +1098,7 @@ struct Omap1510::Impl {
 
     uint64_t nextDeadline() const {
         uint64_t next = std::min({lcd.nextFrame, rtc.nextSecond, dsp.deadline(), uart1.deadline(), uart3.deadline(), nextDma});
-        if (board.helen) next = std::min({next, extras.uart2.deadline(), extras.mmc.finish, nextPanelWord});
+        if (board.helen) next = std::min({next, extras.uart2.deadline(), extras.mmc.finish, extras.mmc.nextWords, nextPanelWord});
         if (extras.phone) next = std::min(next, extras.phone->link().deadline());
         if (!hostIoPaused) next = std::min(next, bluetooth.nextPoll);
         for (const auto& timer : mpuTimers)
@@ -1059,6 +1110,7 @@ struct Omap1510::Impl {
     void tick() {
         if (cycle >= nextDma) tickDma();
         if (cycle >= nextPanelWord) movePanelWord();
+        if (cycle >= extras.mmc.nextWords) moveCardWords();
         if (!hostIoPaused && cycle >= bluetooth.nextPoll) {
             bluetooth.poll(cycle);
             scheduleBluetooth(cycle);
@@ -1085,6 +1137,7 @@ struct Omap1510::Impl {
         }
         if (board.helen && cycle >= extras.mmc.finish) {
             extras.mmc.tick();
+            scheduleCardWords(cycle);
             setPending(level2, 23, extras.mmc.irq());
         }
         if (board.tungstenT) dsp.tick(dspShared(), cycle, i2c.dacOn(), i2c.adcOn());
@@ -1368,6 +1421,7 @@ struct Omap1510::Impl {
             }
             if (address >= mmcBase && address < mmcBase + 0x60) {
                 const bool mapped = extras.mmc.access(address - mmcBase, size, write, value, now, board.cpuHz);
+                scheduleCardWords(now);
                 setPending(level2, 23, extras.mmc.irq());
                 return mapped;
             }
@@ -1485,6 +1539,7 @@ struct Omap1510::Impl {
                     extras.keyboard.setReset(!(gpio.direction & (1u << helenKeyboardReset)) &&
                                              !(gpio.output & (1u << helenKeyboardReset)));
                     updateKeyboardPin();
+                    updateCardPower(now);
                     if (extras.phone)
                         extras.phone->link().setRequest(gpio.output & ~gpio.direction & (1u << helenPhoneRequest), now);
                 }
@@ -1526,7 +1581,7 @@ struct Omap1510::Impl {
         // Writes can move a deadline. Reading MPUIO's interrupt status clears a pending source.
         if (!mapped || write || address == mpuioBase + 0x24 || address == 0xfffcf00c ||
             address == uart1Base || address == uart3Base ||
-            (self.board.helen && (address == uart2Base || (address >= i2cBase && address < i2cBase + 0x40))) ||
+            (self.board.helen && (address == uart2Base || address == mmcData || (address >= i2cBase && address < i2cBase + 0x40))) ||
             (address >= dmaBase && address < dmaBase + self.dma.size() * 0x40 && (address & 0x3f) == 6) ||
             (address >= usbBase && address < usbBase + 0x100) ||
             (self.batching && !quietRead(address)))
@@ -1605,6 +1660,41 @@ void Omap1510::setHelenLid(bool open) {
 bool Omap1510::helenLidOpen() const { return impl->extras.keyboard.open; }
 HelenCover& Omap1510::helenCover() { return impl->extras.panels.cover; }
 const HelenCover& Omap1510::helenCover() const { return impl->extras.panels.cover; }
+
+void Omap1510::setHelenBatteryCover(bool open) {
+    if (!impl->board.helen) return;
+    impl->inputChanged = true;
+    impl->mpuio.setInput(helenBatteryCover, open);
+    impl->setPending(impl->level2, 5, impl->mpuio.status & ~impl->mpuio.mask);
+}
+bool Omap1510::helenBatteryCoverOpen() const { return impl->mpuio.inputs & (1u << helenBatteryCover); }
+
+HelenMmc& Omap1510::helenCard() { return impl->extras.mmc; }
+
+bool Omap1510::insertHelenCard(bool locked) {
+    if (!impl->board.helen || !impl->extras.mmc.slot.mount(locked)) return false;
+    setHelenCardPin(true);
+    return true;
+}
+
+void Omap1510::ejectHelenCard() {
+    if (!impl->board.helen) return;
+    impl->extras.mmc.slot.unmount();
+    setHelenCardPin(false);
+}
+
+void Omap1510::setHelenCardPin(bool present) {
+    // A card that is in from the start makes no edge.
+    if (!impl->cycle) {
+        const uint16_t bit = 1u << helenCardDetect;
+        impl->gpio.inputs = present ? impl->gpio.inputs & ~bit : impl->gpio.inputs | bit;
+        return;
+    }
+    impl->inputChanged = true;
+    impl->gpio.setInput(helenCardDetect, !present);
+    impl->setPending(impl->level1, 14, impl->gpio.status & ~impl->gpio.mask);
+    impl->updateCardPower(impl->cycle);
+}
 
 unsigned Omap1510::helenKeysWaiting() const { return impl->extras.keyboard.count; }
 bool Omap1510::restarting() const { return impl->restarting; }

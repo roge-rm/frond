@@ -7,6 +7,7 @@
 #include "CPCrc.h"
 #include "helen_cover.h"
 #include "helen_doc_image.h"
+#include "helen_mmc.h"
 #include "machine_state_archive.h"
 #include "memory_buffer.h"
 #include "savestate/savestateAll.h"
@@ -14,7 +15,8 @@
 namespace {
 constexpr uint32_t sessionRevision = 1;
 constexpr uint32_t machineSection = stateFourcc("HELN"), socSection = stateFourcc("OMAP"), ramSection = stateFourcc("RAM0"),
-                   diskSection = stateFourcc("DISK"), coverSection = stateFourcc("COVR");
+                   diskSection = stateFourcc("DISK"), coverSection = stateFourcc("COVR"),
+                   cardSection = stateFourcc("CARD");
 constexpr uint32_t sdramBase = 0x10000000;
 
 const Omap1510Board* boardFor(HelenMachine::Model model) {
@@ -66,6 +68,7 @@ bool HelenMachine::start() {
     if (soc) {
         next->preserveRtcFrom(*soc);
         next->setHelenLid(soc->helenLidOpen());
+        if (cardPresent()) next->insertHelenCard(cardLocked);
     }
     soc = std::move(next);
     return true;
@@ -88,7 +91,39 @@ void HelenMachine::restart() {
     if (!start()) return;
     past += clocks;
     ++restartCount;
+    coverAt = UINT64_MAX;
 }
+
+bool HelenMachine::insertCard(bool locked) {
+    cardLocked = locked;
+    openCover();
+    return soc->insertHelenCard(locked);
+}
+
+void HelenMachine::ejectCard() {
+    openCover();
+    soc->ejectHelenCard();
+}
+
+// The ROM looks at the slot again half a second after the cover's switch changes. Card detect tells it
+// nothing, as it never lets that interrupt through.
+void HelenMachine::openCover() {
+    if (!soc->cycles()) return;
+    soc->setHelenBatteryCover(true);
+    coverAt = elapsed() + board.cpuHz;
+}
+
+void HelenMachine::closeCover() {
+    coverAt = UINT64_MAX;
+    soc->setHelenBatteryCover(false);
+}
+
+void HelenMachine::protectCard(bool locked) {
+    cardLocked = locked;
+    soc->helenCard().slot.setWriteProtect(locked);
+}
+
+bool HelenMachine::cardPresent() const { return soc->helenCard().slot.present(); }
 
 void HelenMachine::setTrace(Omap1510::Trace callback, void* context) {
     trace = callback;
@@ -102,6 +137,8 @@ void HelenMachine::observe(void* context, const Omap1510::Access& access) {
 }
 
 bool HelenMachine::step(uint64_t until) {
+    if (elapsed() >= coverAt) closeCover();
+    until = std::min(until, coverAt);
     if (!soc->passWait(until - past)) soc->step();
     if (soc->restarting()) restart();
     return !soc->stopped();
@@ -109,7 +146,8 @@ bool HelenMachine::step(uint64_t until) {
 
 bool HelenMachine::run(uint64_t until) {
     while (elapsed() < until && !soc->stopped()) {
-        soc->runUntil(until - past);
+        if (elapsed() >= coverAt) closeCover();
+        soc->runUntil(std::min(until, coverAt) - past);
         if (soc->restarting()) restart();
     }
     return !soc->stopped();
@@ -147,6 +185,10 @@ bool HelenMachine::saveState(std::vector<uint8_t>& out, std::string& why) const 
     soc->helenCover().archive(cover);
     bool powered = self.cmt.services().isPowered();
     cover.DoBool(powered);
+    file.end();
+    auto card = file.begin(cardSection, sessionRevision);
+    card.DoString(cardPresent() ? sdCardGetId() : "", SD_CARD_ID_MAX_LEN).DoBool(self.cardLocked).Do64(self.coverAt);
+    soc->helenCard().archive(card);
     file.end();
     file.finish();
     why.clear();
@@ -204,6 +246,22 @@ std::unique_ptr<HelenMachine> HelenMachine::reopen(Model model, std::vector<uint
         if (!cover.complete() || !machine->soc->helenCover().valid()) {
             why = "The Nokia Series 80 session's cover screen is damaged.";
             return {};
+        }
+    }
+    // Older saves have an empty slot.
+    if (const auto* cardAt = file.find(cardSection)) {
+        auto card = file.reader(*cardAt);
+        std::string id;
+        card.DoString(id, SD_CARD_ID_MAX_LEN).DoBool(machine->cardLocked).Do64(machine->coverAt);
+        if (id.empty() || (sdCardInitialized() && id == sdCardGetId())) {
+            machine->soc->helenCard().archive(card);
+            if (!card.complete() || id.empty() == machine->cardPresent()) {
+                why = "The Nokia Series 80 session's MMC card is damaged.";
+                return {};
+            }
+        } else {
+            // The card has gone since, so it comes out here.
+            machine->ejectCard();
         }
     }
     why.clear();

@@ -14,6 +14,7 @@
 struct AudioQueue;
 class DiskOnChip;
 class HelenCover;
+struct HelenMmc;
 class NokiaCmt;
 
 template <typename Type> class Savestate;
@@ -124,6 +125,13 @@ class Omap1510 {
     // Its cover screen (helen_cover.h).
     HelenCover& helenCover();
     const HelenCover& helenCover() const;
+    // The card in store 0 goes into the Helen board's slot. False if its size doesn't fit an MMC card.
+    bool insertHelenCard(bool locked);
+    void ejectHelenCard();
+    HelenMmc& helenCard();
+    // The battery cover, which is also the card slot's door.
+    void setHelenBatteryCover(bool open);
+    bool helenBatteryCoverOpen() const;
     // A key of the Helen board's keyboard by its controller number. It takes 16 changes at most until the
     // guest reads them.
     void pressHelenKey(unsigned number, bool down);
@@ -147,6 +155,7 @@ class Omap1510 {
     template <typename State> void SaveTo(State& state);
     template <typename Helper> void DoSaveLoad(Helper& helper, uint32_t version);
     void runExact(uint64_t end);
+    void setHelenCardPin(bool present);
     struct Impl;
     std::unique_ptr<Impl> impl;
 };

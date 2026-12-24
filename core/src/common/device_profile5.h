@@ -1343,7 +1343,8 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      DeviceBoard5::omap1510Helen, DeviceArt::nokia9300,
      {.network = false, .keyboard = false, .serial = false, .usb = false, .fastAudio = false, .infrared = false, .bluetooth = false},
      0, 0, 64u << 20, 64u << 20, DisplayMode::mode_640x200, 1u << int(DisplayMode::mode_640x200), false,
-     DeviceNorLayout5::any, 0, 0, false, 0, 0, {.width = 640, .height = 200},
+     DeviceNorLayout5::any, 0, 0, false, 32u << 20, 2ull << 30,
+     {.width = 640, .height = 200, .storageSlot = DeviceStorageSlot5::mmc},
      0, 0, 150000000},
     // Spitfire with Windows CE 2.0, keyboard, touch, speaker, serial, IrDA, PC Card and CF.
     {deviceTypeHp360lx, "hp-360lx", "HP 360LX", DeviceGroup5::hp, 199711,
@@ -2680,6 +2681,7 @@ struct DeviceCardRule5 {
     const uint64_t* guestSizes{};
     unsigned guestSizeCount{};
     bool legacyCsdFull{};  // C_SIZE may reach 0xFFF, as the Maemo MMC slots allow
+    bool legacyCsdWide{};  // and cards past 1 GiB with 1024-byte blocks, as the Nokia 9300 allows
 };
 inline constexpr uint64_t danaMmcSizes5[] = {32ull<<20, 64ull<<20, 128ull<<20, 256ull<<20};
 inline constexpr uint64_t danaGuestCardSizes5[] = {32ull<<20};
@@ -2713,7 +2715,8 @@ inline bool deviceProfileCardRule5(const DeviceProfile5& p, DeviceCardSlot5 slot
             rule = {2ull << 30, 2ull << 30};
         else {
             rule = {p.sdMin, p.sdMax, nullptr, 0, true};
-            rule.legacyCsdFull = deviceTypeIsMaemo5(p.deviceType);
+            rule.legacyCsdWide = p.board == DeviceBoard5::omap1510Helen;
+            rule.legacyCsdFull = deviceTypeIsMaemo5(p.deviceType) || rule.legacyCsdWide;
         }
     } else if (info.kind == DeviceStorageSlot5::sd && deviceProfileLinkedCards5(p) && family == DeviceCardFamily5::legacyMmc) {
         rule = {danaMmcSizes5[0], danaMmcSizes5[3], danaMmcSizes5, 4};
@@ -2738,7 +2741,7 @@ inline bool deviceProfileCardSizeValid5(int32_t type, DeviceCardSlot5 slot,
         if (!found) return false;
     }
     uint32_t mult, size;
-    return !rule.legacyCsd || legacyCardLayout(bytes/512,mult,size,rule.legacyCsdFull);
+    return !rule.legacyCsd || (rule.legacyCsdWide && mmcCardFits(bytes/512,true)) || legacyCardLayout(bytes/512,mult,size,rule.legacyCsdFull);
 }
 
 // Slots that take SDHC cards, past 2 GiB.

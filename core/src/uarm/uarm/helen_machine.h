@@ -42,6 +42,12 @@ class HelenMachine {
 
     // The DiskOnChip with everything the guest wrote. The firmware files never change.
     std::vector<uint8_t> diskImage() const;
+    // The MMC card in card store 0 goes into the slot or comes out. False if its size doesn't fit one.
+    // It stays in over a restart. The slot is under the battery cover, so that comes off for a second.
+    bool insertCard(bool locked);
+    void ejectCard();
+    void protectCard(bool locked);
+    bool cardPresent() const;
     // Prints each page read to stderr.
     void traceDisk() { if (disk) disk->SetTrace(true); }
 
@@ -65,6 +71,8 @@ class HelenMachine {
     template <class A> void archive(A& a);
 
     bool start();
+    void openCover();
+    void closeCover();
     bool insertDisk(std::vector<uint8_t> image);
 
     const Omap1510Board& board;
@@ -80,6 +88,9 @@ class HelenMachine {
     // Clocks before the last restart.
     uint64_t past = 0;
     uint32_t restartCount = 0;
+    bool cardLocked = false;
+    // The elapsed clock the battery cover goes back on at.
+    uint64_t coverAt = UINT64_MAX;
     Omap1510::Trace trace = nullptr;
     void* traceContext = nullptr;
     Omap1510::Access lastFault{};

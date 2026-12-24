@@ -71,6 +71,18 @@ class CardChoicesTest {
         }
     }
 
+    @Test fun nokia9300TakesMmcCardsUpTo2Gb() {
+        val phone = stagedFirmwareDevices.single { it.id == "nokia-9300" }
+        assertEquals(listOf("mmc"), listOf("sd", "mmc", "pc-card", "ms").filter { CardChoices.deviceTakesKind(phone, it) })
+        assertTrue(Device.SD_SIZES.all { CardChoices.fits(phone, "mmc", it) })
+        assertEquals(Device.SD_SIZES, CardChoices.sizesFor("mmc", listOf(phone)))
+        val family = phone.storageSlots.single().families.single()
+        assertTrue(family.accepts(2048L shl 20))
+        assertFalse(family.accepts((32L shl 20) + 512))
+        assertFalse(family.accepts((1886L shl 20) + 512))
+        assertFalse(family.accepts(16L shl 20))
+    }
+
     @Test fun sizesGoSmallestToLargest() {
         val labels = { kind: String, device: Device? -> CardChoices.sizeOptions(kind, device).map { it.label } }
         assertEquals(listOf("32 MB", "64 MB", "128 MB", "256 MB", "512 MB", "1 GB", "2 GB", "4 GB", "8 GB", "16 GB", "32 GB"), labels("sd", null))

@@ -482,8 +482,10 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             return false;
         }
         const bool helen = profile->board == DeviceBoard5::omap1510Helen;
+        const bool helenOtherMedia = std::any_of(contents.media.begin(), contents.media.end(),
+            [](const auto& media) { return media.kind != frondMachine::kindSd; });
         if (helen && (!HelenSoc::MatchesFirmware(contents.nor) || !contents.nand.empty() || !contents.memory.empty() ||
-                      !contents.media.empty() || contents.savestate.empty() || contents.ramSize != profile->minRam ||
+                      helenOtherMedia || contents.savestate.empty() || contents.ramSize != profile->minRam ||
                       contents.displayMode != int(profile->defaultDisplay))) {
             cerr << "Nokia session requires its firmware and saved machine state" << endl;
             return false;

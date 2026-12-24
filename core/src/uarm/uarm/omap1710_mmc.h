@@ -5,6 +5,7 @@
 #include <array>
 #include <cstdlib>
 #include <cstdint>
+#include <vector>
 
 #include "LegacyCardGeometry.h"
 #include "omap1_peripherals.h"
@@ -16,14 +17,16 @@ class Omap1710Mmc {
     static constexpr uint32_t base = 0xfffb7c00, dataAddress = base + 0x20;
     static constexpr unsigned irq = 74, dmaTx = 54, dmaRx = 55;
 
-    Omap1710Mmc() = default;
+    // Cards past 1 GiB with 1024-byte blocks go in too.
+    const bool wideBlocks;
+
+    explicit Omap1710Mmc(bool wideBlocks = false) : wideBlocks(wideBlocks) {}
     Omap1710Mmc(const Omap1710Mmc&) = delete;
     Omap1710Mmc& operator=(const Omap1710Mmc&) = delete;
 
     bool mount(bool locked) {
         const auto sectors = sdCardSectorCount();
-        uint32_t multiplier, size;
-        if (!legacyCardLayout(sectors, multiplier, size, true)) return false;
+        if (!mmcCardFits(sectors, wideBlocks)) return false;
         if (!card) card = vsdInit(sdCardRead, sdCardWrite, sectors, true);
         if (!card) return false;
         vsdSetLegacyMmc(card, true);
@@ -73,6 +76,8 @@ class Omap1710Mmc {
         const uint64_t clocks = uint64_t(words) * divider * (16 / width) * cpuHz;
         return (clocks + sourceHz - 1) / sourceHz;
     }
+
+    bool sending() const { return writing; }
 
     bool dmaReady(bool write) const {
         return remainingBlocks && writing == write && present() && powered &&
@@ -138,7 +143,37 @@ class Omap1710Mmc {
         }
     }
 
+    // The registers, the block under way and the card's own state. Loading needs the card's image in place.
+    template <class A> void archive(A& a) {
+        bool inserted = present();
+        a.DoBool(inserted).DoBool(powered).DoBool(writing).Do32(remainingBlocks).Do32(blockLength).Do32(cursor);
+        a.DoBuffer(block.data(), block.size());
+        a.DoBuffer16(regs.data(), regs.size());
+        a.Require(remainingBlocks <= 2048 && blockLength <= block.size() && cursor <= blockLength &&
+                  (!remainingBlocks || (inserted && blockLength && cursor < blockLength)),
+                  "OMAP1710 MMC transfer");
+
+        std::vector<uint8_t> state;
+        if constexpr (!A::loading) {
+            if (inserted) vsdMachineSave(card, state);
+        }
+        a.DoVector(state, 2048);
+        if constexpr (A::loading) {
+            if (!a.ok()) return;
+            if (!inserted) {
+                a.Require(state.empty(), "OMAP1710 absent MMC state");
+                return;
+            }
+            // Mount sets up callbacks and identifies the current backing without touching its bytes.
+            const auto remaining = remainingBlocks;
+            a.Require(mount(false), "OMAP1710 MMC backing");
+            remainingBlocks = remaining;
+            if (a.ok()) a.Require(vsdMachineLoad(card, state.data(), state.size()), "OMAP1710 MMC protocol");
+        }
+    }
+
    private:
+    friend struct HelenMmc;
     friend struct Omap1710SnapshotCodec;
     friend struct Omap2420SnapshotCodec;
 
