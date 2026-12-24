@@ -199,8 +199,7 @@ void Omap1510::Load(SavestateLoader<ChunkType>& state) {
         impl->keypad.pressed = impl->board.treo600 ? impl->extras.treo.keys : impl->keypad.pressed;
         if (!extras->IsAtEnd() || !impl->extras.treo.valid() || !impl->extras.mmc.valid() || !impl->extras.uart2.valid() || impl->bootWindow ||
             impl->extras.nextSound <= impl->cycle || impl->extras.copyDone <= impl->cycle ||
-            impl->extras.nextMmc <= impl->cycle || !impl->extras.camera.valid() || impl->extras.camera.nextLine <= impl->cycle || impl->extras.nextBuzz <= impl->cycle || impl->extras.usbResetEnd <= impl->cycle ||
-            (impl->extras.nextBuzz != UINT64_MAX && impl->extras.buzzFrom > impl->cycle)) {
+            impl->extras.nextMmc <= impl->cycle || !impl->extras.camera.valid() || impl->extras.camera.nextLine <= impl->cycle || !impl->buzzerValid() || impl->extras.usbResetEnd <= impl->cycle) {
             state.NotifyError();
             return;
         }

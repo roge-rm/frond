@@ -1084,13 +1084,25 @@ struct Omap1510::Impl {
         extras.nextBuzz = now + uint64_t(soundBurst) * board.cpuHz / soundRate;
     }
 
+    uint64_t buzzerFramesDue(uint64_t now) const {
+        return uint64_t(__uint128_t(now - extras.buzzFrom) * soundRate / board.cpuHz);
+    }
+
+    // The buzzer sounds in short bursts, even with the CPU asleep, so it's never more than a moment behind.
+    bool buzzerValid() const {
+        if (extras.nextBuzz == UINT64_MAX) return true;
+        if (extras.buzzFrom > cycle || extras.nextBuzz <= cycle || extras.nextBuzz - cycle > board.cpuHz) return false;
+        const uint64_t due = buzzerFramesDue(cycle);
+        return due <= extras.buzzFrames || due - extras.buzzFrames <= soundRate;
+    }
+
     // The tone up to now, before a register changes it.
     void playBuzzer(uint64_t now) {
         if (extras.nextBuzz == UINT64_MAX) return;
         const uint32_t note = buzzer(0), level = (buzzer(1) >> 1) & 63;
         const double hz = 4868.0 / (1u << (note & 3)) * std::pow(2.0, -double((note >> 2) & 15) / 12);
         const auto step = uint32_t(hz * 4294967296.0 / soundRate);
-        const uint64_t due = uint64_t(__uint128_t(now - extras.buzzFrom) * soundRate / board.cpuHz);
+        const uint64_t due = buzzerFramesDue(now);
         if (dsp.queue) audioQueueMark(dsp.queue, uint64_t(__uint128_t(now) * 1000000000 / board.cpuHz));
         for (; extras.buzzFrames < due; ++extras.buzzFrames) {
             const int sample = int(level * 12288 / 63) * (extras.buzzPhase >> 31 ? -1 : 1);
