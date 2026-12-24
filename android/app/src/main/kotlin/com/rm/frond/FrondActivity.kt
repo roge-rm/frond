@@ -313,6 +313,8 @@ open class FrondActivity : SDLActivity() {
             if (name == "infrared") IrLink.acceptNativeState(state)
             if (name == "psion-keyboard") psionKeyboardLayout = state
             if (name == "newton-card") runOnUiThread { menuModel?.acceptNewtonCards(state) }
+            if (name == "job-progress") runOnUiThread { menuModel?.phoneJobs?.progress(state) }
+            if (name == "job-question") runOnUiThread { menuModel?.phoneQuestion(state) }
             if (name == "rita-flip") runOnUiThread { menuModel?.ritaFlipChanged(state) }
             if (name == "treo-lid" && state in listOf("open", "closed")) onTreoLid(state == "open")
             if (name == "microphone") {

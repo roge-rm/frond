@@ -93,9 +93,10 @@ class ControlLink(val path: File, private val onEvent: (String, String) -> Unit)
     }
 
     // Sends a command and waits for its reply. Never call this on the core's own thread.
-    // Never throws: a core that isn't there or stops answers closed or timeout.
+    // Never throws: a core that isn't there or stops answers closed or timeout. fileJob makes any command one that
+    // cancelFiles stops and that has the timeout from its last progress event.
     fun request(command: String, argument: String = "", timeoutSeconds: Long = 120,
-                cancelRequested: (() -> Boolean)? = null): Reply {
+                cancelRequested: (() -> Boolean)? = null, fileJob: Boolean = fileCommand(command)): Reply {
         val id = nextId.getAndIncrement().toString()
         val reply = CompletableFuture<Reply>()
         return try {
@@ -106,13 +107,13 @@ class ControlLink(val path: File, private val onEvent: (String, String) -> Unit)
             if (finished) drain()
             synchronized(this) {
                 out.write("$id\t$command\t${encode(argument)}\n".toByteArray(Charsets.US_ASCII))
-                if (fileCommand(command)) {
+                if (fileJob) {
                     fileJobs.add(id)
                     if (cancelRequested?.invoke() == true) out.write(cancelLine(id))
                 }
                 out.flush()
             }
-            if (fileCommand(command)) {
+            if (fileJob) {
                 awaitReply(reply, TimeUnit.SECONDS.toNanos(timeoutSeconds), { lastProgressNanos })
             } else {
                 reply.get(timeoutSeconds, TimeUnit.SECONDS)
@@ -180,6 +181,19 @@ class ControlLink(val path: File, private val onEvent: (String, String) -> Unit)
         }
     } catch (_: Exception) { false }
 
+    // Answers the running job's question.
+    fun answerJob(answer: String): Boolean = try {
+        val out = output
+        if (out == null) false else synchronized(this) {
+            val job = fileJobs.firstOrNull()
+            if (job != null) {
+                out.write("0\tjob-answer\t${encode("$job $answer")}\n".toByteArray(Charsets.US_ASCII))
+                out.flush()
+            }
+            job != null
+        }
+    } catch (_: Exception) { false }
+
     private fun drain() {
         pending.values.forEach { it.complete(CLOSED) }
     }
@@ -210,7 +224,7 @@ class ControlLink(val path: File, private val onEvent: (String, String) -> Unit)
         }
         const val TAG = "Frond"
         val FILE_COMMANDS = setOf("sd-create", "sd-insert", "sd-export", "sd2-create", "sd2-insert", "sd2-export", "ms-create", "ms-insert", "ms-export",
-            "psion-sync", "phone-sync", "psion-backup", "psion-restore", "psion-put", "psion-get")
+            "psion-sync", "phone-sync", "phone-backup", "phone-restore", "psion-backup", "psion-restore", "psion-put", "psion-get")
         private fun fileCommand(command: String) = command in FILE_COMMANDS || command.startsWith("newton-dock-") || command.startsWith("pc-files-")
         fun cancelLine(id: String) = "0\tcancel-files\t${encode(id)}\n".toByteArray(Charsets.US_ASCII)
         val CLOSED = Reply(false, "closed", "The emulator stopped.")

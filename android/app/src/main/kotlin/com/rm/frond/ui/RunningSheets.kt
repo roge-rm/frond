@@ -113,7 +113,7 @@ fun BoxScope.SheetLayer(sheet: Sheet, state: RunningBarState, actions: RunningBa
                 Text(RunningSheets.title(sheet, device), style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
                 when (sheet) {
-                    Sheet.APPLICATIONS -> ApplicationsSheet(model, actions)
+                    Sheet.APPLICATIONS -> ApplicationsSheet(model, state, actions)
                     Sheet.CARD -> CardSheet(model, state, actions)
                     Sheet.DISPLAY -> DisplaySheet(model, state, actions)
                     Sheet.CONNECTIONS -> ConnectionsSheet(model, state, actions)
@@ -125,7 +125,7 @@ fun BoxScope.SheetLayer(sheet: Sheet, state: RunningBarState, actions: RunningBa
 }
 
 @Composable
-private fun ApplicationsSheet(model: RunningModel, actions: RunningBarActions) {
+private fun ApplicationsSheet(model: RunningModel, state: RunningBarState, actions: RunningBarActions) {
     if (model.device.os == "newton-os") {
         val install = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             if (uri != null) { actions.closeSheet(); model.newtonDock("install", uri) }
@@ -145,6 +145,17 @@ private fun ApplicationsSheet(model: RunningModel, actions: RunningBarActions) {
     if (model.hasMagicCapLink) { MagicCapApplications(model); return }
     if (model.device.zaurus) { ZaurusApplications(model); return }
     model.psion?.let { PsionApplications(it); return }
+    model.phoneJobs?.let { phone ->
+        val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+            if (uris.isNotEmpty()) {
+                actions.closeSheet()
+                phone.machine = state.syncMachine
+                phone.install(uris)
+            }
+        }
+        SheetAction("Install…", enabled = model.busy == null) { pick.launch(arrayOf("*/*")) }
+        return
+    }
     if (model.device.epoc) return
     if (model.device.nokiaN8x0 || model.device.nokiaN900) {
         val maemo = if (model.device.nokiaN900) "Fremantle" else "Diablo"
@@ -700,6 +711,18 @@ private fun InternalRows(model: RunningModel, state: RunningBarState, actions: R
     Header("Internal", Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp))
     if (InternalRow.FILES in rows) SheetAction("Files…", R.drawable.ic_folder) { model.openInternal() }
     if (InternalRow.BACK_UP in rows && model.canBackUp) PalmBackupRows(model)
+    model.phoneJobs?.let { phone ->
+        SheetAction("Back up…", enabled = model.busy == null) {
+            actions.closeSheet()
+            phone.machine = state.syncMachine
+            phone.backUp()
+        }
+        SheetAction("Restore…", enabled = model.busy == null) {
+            actions.closeSheet()
+            phone.machine = state.syncMachine
+            phone.listBackups()
+        }
+    }
 }
 
 @Composable
