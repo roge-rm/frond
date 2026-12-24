@@ -317,7 +317,8 @@ bool HasActiveSyncPartnership(FrondRapi* client, uint32_t profileId, const std::
     return true;
 }
 
-uint32_t EnsureActiveSyncPartnership(FrondRapi* client, uint32_t profileId, const std::string& deviceGuid) {
+uint32_t EnsureActiveSyncPartnership(FrondRapi* client, uint32_t profileId, const std::string& deviceGuid,
+                                     const std::function<void()>& making) {
     const auto identity = PartnershipIdentity(profileId, deviceGuid);
     std::string ours, available;
     for (unsigned slot = 1; slot <= 2; ++slot) {
@@ -337,10 +338,13 @@ uint32_t EnsureActiveSyncPartnership(FrondRapi* client, uint32_t profileId, cons
     const auto& slot = ours.empty() ? available : ours;
     if (slot.empty()) throw std::runtime_error("Windows Mobile has no free desktop partnership slot.");
 
-    if (!HasSource(client, identity)) Provision(client, SyncSource(SourceConfig(identity)));
+    const bool hasSource = HasSource(client, identity);
+    const bool hasSlot = !ours.empty() && MatchesSlot(identity, ReadSlot(client, slot));
+    if (!hasSource || !hasSlot) making();
+    if (!hasSource) Provision(client, SyncSource(SourceConfig(identity)));
     VerifySource(client, identity);
 
-    if (ours.empty() || !MatchesSlot(identity, ReadSlot(client, slot))) {
+    if (!hasSlot) {
         const auto fields = Parm("DataSourceID", identity.source, "string") + Parm("PName", identity.host, "string") +
                             Parm("PId", identity.id, "integer");
         const auto registry = ReadSlot(client, partners);

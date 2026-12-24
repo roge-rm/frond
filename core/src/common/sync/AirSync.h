@@ -62,8 +62,8 @@ class AirSyncServer {
     // and no Sync in the quiet time after (10 s), or the guest posted SyncEnd. A request still
     // on its way in holds it off.
     bool Finished() const;
-    // The guest ends its whole sync when a folder's key is no longer known, and starts that
-    // folder again in its next one. True, once for each folder, when it should be asked to.
+    // The guest ends its whole sync when a folder's key or the folder list's is no longer known, and
+    // starts that one again in its next sync. True, once for each, when it should be asked to.
     bool StartAgain();
     void SetEmptyEstimateQuiet(std::chrono::milliseconds time) { emptyEstimateQuiet = time; }
     // Time since the guest last sent or took anything; the time since construction before the first one.
@@ -106,6 +106,7 @@ class AirSyncServer {
     std::map<PimKind, AirSyncCounts> sent;  // in each folder's last answer
     std::set<PimKind> lastSyncKinds;
     std::set<PimKind> stale, restarted;     // folders with an unknown key, and those asked to start again
+    bool foldersStale{false}, foldersRestarted{false};  // the same for the folder list
     std::set<PimKind> taken;                // folders whose last answer the guest has
     std::string lastError, failure, timeZone;
     std::map<PimKind, int> refusals;  // of each folder's answer in a row
@@ -119,6 +120,9 @@ class AirSyncServer {
 std::string AirSyncFolderId(PimKind kind);
 // Call before the device gets a new partnership, which can follow a reset that wiped it.
 bool AirSyncNewPartnership(SyncProfile& profile, const std::string& deviceKey, std::string& error);
+// Call before a partnership is made on the device. The device can still have the folder list of one it
+// lost and then syncs no folder, so the old list's key stops counting and it starts again from 0.
+bool AirSyncNewFolderList(SyncProfile& profile, const std::string& deviceKey, std::string& error);
 std::string AirSyncBase64(const Bytes& data);
 
 }  // namespace frondSync

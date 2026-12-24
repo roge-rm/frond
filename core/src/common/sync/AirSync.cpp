@@ -2460,6 +2460,21 @@ std::string AirSyncFolderId(PimKind kind) {
     return {};
 }
 
+namespace {
+// The key of the folder list. The list never changes, so the key only does for a new partnership.
+constexpr char folderListKey[] = "airsync-folders";
+
+std::string FolderListKey(SyncProfile& profile, const std::string& deviceKey) {
+    const auto key = profile.DeviceValue("airsync:" + deviceKey, folderListKey);
+    return Digits(key) && key != "0" ? key : "1";
+}
+}  // namespace
+
+bool AirSyncNewFolderList(SyncProfile& profile, const std::string& deviceKey, std::string& error) {
+    const auto next = std::stoll(FolderListKey(profile, deviceKey)) + 1;
+    return profile.SetDeviceValue("airsync:" + deviceKey, folderListKey, std::to_string(next), &error);
+}
+
 bool AirSyncNewPartnership(SyncProfile& profile, const std::string& deviceKey, std::string& error) {
     for (const auto& folder : folderInfo)
         if (!profile.SetDeviceValue("airsync:" + deviceKey + "/" + folder.className, "airsync-older", "1", &error)) return false;
@@ -2570,8 +2585,9 @@ Bytes AirSyncServer::FolderSync(const Bytes& body, int& status) {
     const auto key = request.Text(pageFolders, fh::SyncKey, "0");
     WbxmlNode out(pageFolders, fh::FolderSync);
     out.Add(pageFolders, fh::Status, "1");
-    // The folder list never changes, so key 1 always stays current.
-    out.Add(pageFolders, fh::SyncKey, "1");
+    const auto current = FolderListKey(profile, deviceKey);
+    out.Add(pageFolders, fh::SyncKey, current);
+    foldersStale = key != "0" && key != current;
     if (key == "0") {
         auto& changes = out.Add(pageFolders, fh::Changes);
         std::vector<const FolderInfo*> offered;
@@ -2585,7 +2601,7 @@ Bytes AirSyncServer::FolderSync(const Bytes& body, int& status) {
             add.Add(pageFolders, fh::DisplayName, folder->name);
             add.Add(pageFolders, fh::Type, folder->type);
         }
-    } else if (key != "1") {
+    } else if (foldersStale) {
         out.children.clear();
         out.Add(pageFolders, fh::Status, "9");  // invalid sync key: start again from 0
     }
@@ -2857,7 +2873,7 @@ void AirSyncServer::Stop() {
 
 bool AirSyncServer::Finished() const {
     std::lock_guard lock(mutex);
-    if (!stale.empty() || receiving) return false;
+    if (!stale.empty() || foldersStale || receiving) return false;
     if (syncEnd) return true;
     // A folder whose estimate was empty is done once the guest has stayed quiet a while longer,
     // in case its own changes are still on the way.
@@ -2888,7 +2904,8 @@ void AirSyncServer::Refused(PimKind kind) {
 
 bool AirSyncServer::StartAgain() {
     std::lock_guard lock(mutex);
-    bool fresh = false;
+    bool fresh = foldersStale && !foldersRestarted;
+    foldersRestarted |= foldersStale;
     for (const auto kind : stale) fresh |= restarted.insert(kind).second;
     if (fresh) syncEnd = false, last = Clock::now();
     return fresh;
