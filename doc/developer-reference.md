@@ -493,6 +493,9 @@ Start the native core with `--pc-link-cable`, or attach the cable through the co
 | `pc-files-put-replace` | Hex phone path, newline, hex absolute host path | Send a file to the phone and replace the destination after the new file is complete. |
 | `pc-files-mkdir` | Hex phone path | Make a folder. |
 | `pc-files-delete` | Hex phone path with a trailing slash for a folder | Delete a file or empty folder. |
+| `phone-sync` | None | `synced`: Contacts, Calendar and Tasks with the Sync Manager profile. Attaches the cable for the sync if it's off. The message says what moved. |
+
+`phone-sync` needs `--sync-machine`, and uses the profile from `--sync-profile`, else the machine's assignment, else Default. It adds a Frond profile to the phone's Remote sync over ConSvr (TCP 20000) and starts it. The phone then posts SyncML 1.0 messages to `http://10.0.2.2:8080/sync`, one session for each database, and Frond answers as the server. Items are vCard 2.1 and vCalendar 1.0. A session's changes to the profile are kept together when the phone has reported on it, and dropped if it breaks off. `cancel-files` with the job ID stops it.
 
 When reopening a connected save, pass `--pc-link-cable` to attach the cable and let the phone register again. The `pc-link` event reports changes to the link state. File commands take paths such as `C:/Documents/example.jpg`. The `file-progress` event keeps the control request open during a transfer.
 

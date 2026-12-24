@@ -23,7 +23,7 @@ namespace palmNet { class Gateway; }
 
 namespace frondNet {
 
-class MRouterFileStream;
+class MRouterStream;
 
 class SlirpIp : public IpNetwork {
    public:
@@ -33,7 +33,11 @@ class SlirpIp : public IpNetwork {
     ~SlirpIp() override;
     bool Valid() const;
     bool MRouterRegistered() const;
-    std::weak_ptr<MRouterFileStream> MRouterFiles();
+    // The PC link's connections: to the phone's file and sync services, and from the phone's
+    // SyncML client to the PC.
+    std::weak_ptr<MRouterStream> MRouterFiles();
+    std::weak_ptr<MRouterStream> MRouterSync();
+    std::weak_ptr<MRouterStream> MRouterSyncServer();
     int AddLoopbackTcpForward(uint16_t hostPort, uint16_t guestPort);
     void EnableZodiacNetSyncWakeup();
     void SetPalmNetGateway(frondRadio::palmNet::Gateway* gateway);

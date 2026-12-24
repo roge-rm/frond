@@ -63,6 +63,7 @@
 #include "GuestDatabaseOps.h"
 #include "GuestFiles.h"
 #include "net/MRouterFileSession.h"
+#include "sync/PhoneSync.h"
 #include "FileUtil.h"
 #include "db_backup.h"
 #include "db_installer.h"
@@ -237,7 +238,7 @@ class DesktopControl {
             case DesktopChannel::Poll::request: {
                 const auto& command = request.command;
                 const bool work = command.rfind("magiccap-", 0) == 0 || command == "guest-ready" || command == "save" || (command == "install" || command == "install-copy") || (command == "export" || command == "export-db") || command == "db-list" || command == "reset" || command == "hard-reset" || command == "zaurus-update-mode" || command == "launch-app" || (command == "sync-start" && request.argument == "network") || command == "delete-db" || command == "input-replay" || command == "zaurus-install" || (command.rfind("psion-", 0) == 0 && command != "psion-keyboard-state") ||
-                                  command.rfind("pc-files-", 0) == 0 ||
+                                  command.rfind("pc-files-", 0) == 0 || command == "phone-sync" ||
                                   (command.rfind("cf-", 0) == 0 && command != "cf-state" &&
                                    command != "cf-identity" && command != "cf-protection") || (command.rfind("sd-", 0) == 0 && command != "sd-state") || (command.rfind("sd2-", 0) == 0 && command != "sd2-state") || (command.rfind("ms-",0)==0&&command!="ms-state"&&command!="ms-type"&&command!="ms-protection");
                 // Installs sent one after another finish together once they stop coming; any other
@@ -525,6 +526,40 @@ class DesktopControl {
         const auto state = channel.CheckCancel(job);
         if (state == DesktopChannel::Cancel::gone) throw GuestFiles::Cancelled();
         return state == DesktopChannel::Cancel::cancelled;
+    }
+    Reply phoneSync(commands::Context& ctx, const std::string& job) {
+        auto* rita = dynamic_cast<RitaSoc*>(ctx.soc);
+        if (!rita) return {false, "unsupported", "This device has no mRouter PC link."};
+        // A cable attached for the sync comes off after it.
+        struct Cable {
+            RitaSoc& rita;
+            bool attached{false};
+            ~Cable() {
+                std::string ignored;
+                if (attached) rita.SetPcLink(false, ignored);
+            }
+        } cable{*rita};
+        if (!rita->PcLink()) {
+            std::string why;
+            if (!rita->SetPcLink(true, why)) return {false, "pc-link", why};
+            cable.attached = true;
+        }
+        const auto run = [rita] { rita->Run(rita->CoreHz() / 200, 0); };
+        auto nextProgress = std::chrono::steady_clock::time_point{};
+        const auto pump = [&] {
+            GuestFiles::CheckCancel([&] { return cancelFiles(job); });
+            const auto now = std::chrono::steady_clock::now();
+            if (now >= nextProgress) {
+                nextProgress = now + std::chrono::seconds(1);
+                event("file-progress", "");
+                flush();
+            }
+            run();
+        };
+        // The phone takes a few seconds to register once the cable is in.
+        for (int i = 0; i < 30 * 200 && !rita->PcLink()->MRouterRegistered(); ++i) pump();
+        frondSync::PhoneSync sync(*rita->PcLink(), pump, run);
+        return {true, "synced", sync.Run()};
     }
     Reply pcFiles(commands::Context& ctx, const std::string& command, const std::string& argument,
                   const std::string& job) {
@@ -1728,6 +1763,10 @@ class DesktopControl {
             return {true, "protection", protectedSlot ? "read-only" : "writable"};
         }
         if (command.rfind("pc-files-", 0) == 0) return pcFiles(ctx, command, path, job);
+        if (command == "phone-sync") {
+            if (!path.empty()) return {false, "argument", "This command takes no argument."};
+            return phoneSync(ctx, job);
+        }
         const bool msFilesCommand = command == "ms-files" || command == "ms-get" || command == "ms-put" ||
             command == "ms-mkdir" || command == "ms-delete" || command == "ms-rename";
         const bool fileCommand = command == "save" || (command == "install" || command == "install-copy") || (command == "export" || command == "export-db") || command == "sd-insert" || command == "sd-export" || command == "sd2-insert" || command == "sd2-export" || command == "ms-insert" || command == "ms-export" || command == "input-replay";

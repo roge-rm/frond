@@ -3,7 +3,7 @@
 #include "ActiveSyncForward.h"
 #include "MmsForward.h"
 #include "MRouterForward.h"
-#include "MRouterFileStream.h"
+#include "MRouterStream.h"
 #include "NetSyncForward.h"
 #include "NetSyncWakeup.h"
 #include "PalmNetTcpForward.h"
@@ -121,7 +121,7 @@ struct SlirpIp::Impl {
     bool zodiacWakeup{false};
     ActiveSyncForward activeSync;
     std::unique_ptr<MRouterForward> mRouter;
-    std::shared_ptr<MRouterFileStream> mRouterFiles;
+    std::shared_ptr<MRouterStream> mRouterFiles, mRouterSync, mRouterSyncServer;
     bool announced{false};
     std::deque<std::vector<uint8_t>> incoming;
     // ARP replies for slirp, fed in from Poll rather than from inside slirp's callback.
@@ -189,7 +189,9 @@ struct SlirpIp::Impl {
         slirp = slirp_new(&config, &callbacks, this);
         if (mode == Mode::mRouter) {
             mRouter = std::make_unique<MRouterForward>();
-            mRouterFiles = std::make_shared<MRouterFileStream>();
+            mRouterFiles = std::make_shared<MRouterStream>(3000);
+            mRouterSync = std::make_shared<MRouterStream>(20000);
+            mRouterSyncServer = std::make_shared<MRouterStream>(0);
             if (!mRouter->Configure(slirp) && slirp) {
                 slirp_cleanup(slirp);
                 slirp = nullptr;
@@ -237,7 +239,9 @@ SlirpIp::~SlirpIp() = default;
 
 bool SlirpIp::Valid() const { return impl->slirp; }
 bool SlirpIp::MRouterRegistered() const { return impl->mRouter && impl->mRouter->Registered(); }
-std::weak_ptr<MRouterFileStream> SlirpIp::MRouterFiles() { return impl->mRouterFiles; }
+std::weak_ptr<MRouterStream> SlirpIp::MRouterFiles() { return impl->mRouterFiles; }
+std::weak_ptr<MRouterStream> SlirpIp::MRouterSync() { return impl->mRouterSync; }
+std::weak_ptr<MRouterStream> SlirpIp::MRouterSyncServer() { return impl->mRouterSyncServer; }
 
 int SlirpIp::AddLoopbackTcpForward(uint16_t hostPort, uint16_t guestPort) {
     if (!Valid()) return EINVAL;
@@ -280,7 +284,9 @@ void SlirpIp::Input(const uint8_t* packet, size_t size, uint64_t now) {
             if (impl->incoming.size() < queueLimit) impl->incoming.push_back(std::move(answer));
             return;
         }
-        if (impl->mRouterFiles->Input(packet, size) || !impl->mRouter->Accept(packet, size)) return;
+        for (const auto& stream : {impl->mRouterFiles, impl->mRouterSync, impl->mRouterSyncServer})
+            if (stream->Input(packet, size)) return;
+        if (!impl->mRouter->Accept(packet, size)) return;
     }
     if (impl->mmsWap && IsMmsWapFragment(packet, size)) {
         auto& whole = impl->wapDatagram;
@@ -360,8 +366,9 @@ void SlirpIp::Poll(uint64_t now) {
     PollSlirp(impl->slirp, impl->descriptors, Impl::Add, Impl::Events, impl.get());
     if (impl->mRouter) {
         impl->mRouter->Poll();
-        if (impl->incoming.size() < queueLimit) {
-            auto packet = impl->mRouterFiles->Poll(now);
+        for (const auto& stream : {impl->mRouterFiles, impl->mRouterSync, impl->mRouterSyncServer}) {
+            if (impl->incoming.size() >= queueLimit) break;
+            auto packet = stream->Poll(now);
             if (!packet.empty()) impl->incoming.push_back(std::move(packet));
         }
         return;

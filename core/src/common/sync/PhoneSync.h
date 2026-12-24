@@ -1,0 +1,260 @@
+#pragma once
+
+// Contacts, Calendar and Tasks of a Sony Ericsson P800, P900 or P910i synced with the machine's profile over the
+// PC link. Frond starts the phone's own Remote sync through ConSvr, and the phone then connects
+// to the PC as a SyncML client. Runs on the emulation thread and pumps the guest while it waits.
+
+#include <algorithm>
+#include <chrono>
+#include <functional>
+#include <optional>
+#include <stdexcept>
+#include <string>
+
+#include "ConSvr.h"
+#include "SyncManager.h"
+#include "SyncMl.h"
+#include "SyncStore.h"
+#include "net/MRouterFileSession.h"
+
+namespace frondSync {
+
+class PhoneSync {
+   public:
+    // pump runs the guest for 5 ms and throws to stop the sync. run does the same without a chance to stop.
+    PhoneSync(frondNet::SlirpIp& network, std::function<void()> pump, std::function<void()> run)
+        : network(network), pump(std::move(pump)), run(std::move(run)) {}
+
+    // The sync's summary. Throws when it fails, with the changes of an unfinished database dropped.
+    std::string Run() {
+        auto& manager = SyncManager::Get();
+        if (manager.Status().state == SyncStatus::State::syncing) throw std::runtime_error("A sync is already running.");
+        if (!network.MRouterRegistered()) throw std::runtime_error("Connect the phone in PC connect mode.");
+        manager.Update([](SyncStatus& s) {
+            const auto count = s.syncs;
+            s = {};
+            s.syncs = count;
+            s.state = SyncStatus::State::syncing;
+            s.transport = "serial";
+            s.stage = "connecting";
+        });
+        try {
+            Open();
+            const auto message = Exchange();
+            assignment.lastSync = NowSeconds();
+            std::string ignored;
+            library.FinishAssignment(assignment, ignored);
+            End(true, message);
+            return message;
+        } catch (const std::exception& e) {
+            End(false, e.what());
+            throw;
+        }
+    }
+
+   private:
+    static constexpr uint16_t port = 8080;
+    static constexpr int stepsPerSecond = 200;  // of guest time
+    // The phone writes a message's items before it answers, and shows its own dialogs first.
+    static constexpr int idleSeconds = 90;
+
+    void End(bool ok, const std::string& message) {
+        if (profile.IsOpen() && !key.empty()) profile.Log(key, "Phone sync: " + message);
+        SyncManager::Get().Update([&](SyncStatus& s) {
+            s.state = ok ? SyncStatus::State::done : SyncStatus::State::failed;
+            s.message = message;
+            ++s.syncs;
+        });
+    }
+
+    void Open() {
+        auto& manager = SyncManager::Get();
+        const auto options = manager.Options();
+        std::string error;
+        const auto check = [&](bool ok) {
+            if (!ok) throw std::runtime_error(error);
+        };
+        if (options.machineKey.empty()) throw std::runtime_error("Choose a machine in Sync settings before syncing.");
+        check(library.Open(manager.Root(), error));
+        key = MachineDeviceKey(options.machineKey);
+        const auto assigned = library.FindAssignment(key);
+        const std::string wanted = !options.profile.empty() ? options.profile : assigned ? std::string() : "Default";
+        auto chosen = wanted.empty() ? library.FindProfile(assigned->profileId) : library.FindProfile(wanted);
+        if (!chosen && !wanted.empty()) {
+            ProfileInfo made;
+            check(library.CreateProfile(wanted, made, error));
+            chosen = made;
+        }
+        if (!chosen) throw std::runtime_error("The device's sync profile is gone. Choose one in Sync.");
+        check(lock.Acquire(library.Root(), chosen->id, error));
+        const auto current = library.FindProfile(chosen->id);
+        if (!current || current->folder != chosen->folder) throw std::runtime_error("The sync profile changed.");
+        check(profile.Open(library.ProfilePath(*current), error));
+        check(library.Assign(key, current->id, error, "symbian"));
+        const auto selected = library.FindAssignment(key);
+        if (!selected || selected->profileId != current->id)
+            throw std::runtime_error("The device's profile assignment changed.");
+        assignment = *selected;
+        manager.Update([&](SyncStatus& s) { s.profile = current->name; });
+    }
+
+    std::string Exchange() {
+        using frondNet::MRouterStream;
+        const std::vector<SyncMlStore> stores{
+            {"contacts", {PimKind::contacts}, "text/x-vcard", "2.1"},
+            {"calendar", {PimKind::calendar, PimKind::tasks}, "text/x-vcalendar", "1.0"}};
+        std::vector<ConSvr::Task> tasks{{"Contacts", "contacts", ConSvr::contactsAdapter, true},
+                                        {"Calendar", "calendar", ConSvr::calendarAdapter, true}};
+        std::vector<std::string> wanted;
+        for (auto& task : tasks) {
+            const auto& store = task.database == stores[0].name ? stores[0] : stores[1];
+            task.enabled = SyncMlServer::Wanted(profile, key, store);
+            if (task.enabled) wanted.push_back(task.database);
+        }
+        if (wanted.empty()) return "Nothing is set to sync.";
+
+        // The phone's connection to the PC. Closed on every way out.
+        struct Listener {
+            std::weak_ptr<MRouterStream> stream;
+            std::shared_ptr<MRouterStream> Get() const {
+                auto s = stream.lock();
+                if (!s) throw std::runtime_error("The PC link closed.");
+                return s;
+            }
+            ~Listener() {
+                if (auto s = stream.lock()) s->Close();
+            }
+        } listener{network.MRouterSyncServer()};
+        listener.Get()->Close();
+
+        // Swapped for one that can't stop while the phone is told to give up.
+        bool stopped = false;
+        std::function<void()> step = [&] {
+            stopped = true;
+            pump();
+            stopped = false;
+        };
+        // The phone may still be ending a sync that was stopped. It has to find the port closed, or it goes on trying.
+        std::optional<frondNet::mRouterFiles::Session> link;
+        std::optional<ConSvr> service;
+        for (int i = 0;; ++i) {
+            try {
+                link.emplace(network, network.MRouterSync(), "sync", [&] { step(); }, std::chrono::seconds(60));
+                service.emplace(*link);
+                if (!service->Busy()) break;
+            } catch (const std::runtime_error&) {
+                if (stopped) throw;
+                // After a link that dropped, the phone waits for its old connection to time out.
+                throw std::runtime_error("The phone's sync service isn't answering. Try again in five minutes or restart the phone.");
+            }
+            if (i == 30) throw std::runtime_error("The phone is still busy with another sync.");
+            service.reset();
+            link.reset();
+            for (int j = 0; j < stepsPerSecond; ++j) pump();
+        }
+        auto& phone = *service;
+        listener.Get()->Listen(port);
+        const std::string name = "Frond";
+        const auto id = phone.Prepare(name, "http://10.0.2.2:" + std::to_string(port) + "/sync", tasks);
+
+        SyncMlServer server(profile, key, key + "/" + assignment.generation, stores, [](const std::string& store, int done, int total) {
+            SyncManager::Get().Update([&](SyncStatus& s) {
+                s.stage = store;
+                s.done = done;
+                s.total = total;
+            });
+        });
+        SyncMlHttp http;
+        phone.Start(id, name);
+        try {
+            std::string out;
+            size_t written = 0;
+            int idle = 0, quiet = 0;
+            unsigned connection = listener.Get()->Connections();
+            const auto finished = [&] {
+                for (const auto& database : wanted)
+                    if (!server.Finished(database)) return false;
+                return true;
+            };
+            for (;;) {
+                auto stream = listener.Get();
+                if (connection != stream->Connections()) {
+                    connection = stream->Connections();
+                    http.Reset();
+                    out.clear();
+                    written = 0;
+                }
+                bool active = false;
+                uint8_t data[4096];
+                while (const auto count = stream->Read(data, sizeof(data))) {
+                    http.Add(data, count);
+                    active = true;
+                }
+                std::string body;
+                if (active)
+                    for (auto event = http.Next(body); event != SyncMlHttp::Event::none; event = http.Next(body))
+                        out += event == SyncMlHttp::Event::expectContinue ? SyncMlHttp::Continue() : SyncMlHttp::Reply(server.Handle(body));
+                if (written < out.size()) {
+                    const auto count = std::min(out.size() - written, MRouterStream::segmentBytes);
+                    if (stream->Write(reinterpret_cast<const uint8_t*>(out.data()) + written, count)) {
+                        written += count;
+                        active = true;
+                    }
+                    if (written == out.size()) {
+                        out.clear();
+                        written = 0;
+                    }
+                }
+                pump();
+                idle = active ? 0 : idle + 1;
+                if (idle && idle % (2 * stepsPerSecond) == 0) {
+                    // The phone keeps its anchors after the last reply, so its sync has to end by itself.
+                    quiet = phone.Busy() ? 0 : quiet + 1;
+                    if (quiet && finished()) break;
+                    if (quiet >= 3) throw std::runtime_error("The phone ended the sync early. Look at its Remote sync settings.");
+                }
+                if (idle > idleSeconds * stepsPerSecond) {
+                    if (finished()) break;
+                    throw std::runtime_error("The phone stopped answering.");
+                }
+            }
+        } catch (...) {
+            step = run;
+            try {
+                phone.Stop(id, name);
+            } catch (const std::exception&) {
+            }
+            throw;
+        }
+        return Summary(server.Result(), wanted);
+    }
+
+    static std::string Summary(const SyncMlResult& result, const std::vector<std::string>& wanted) {
+        const auto count = [](unsigned n, const char* one, const char* many) { return std::to_string(n) + (n == 1 ? one : many); };
+        std::string message;
+        for (const auto& [kind, label] : {std::pair{PimKind::contacts, "Contacts"}, std::pair{PimKind::calendar, "Calendar"}, std::pair{PimKind::tasks, "Tasks"}}) {
+            const auto found = result.counts.find(kind);
+            const bool on = std::find(wanted.begin(), wanted.end(), kind == PimKind::contacts ? "contacts" : "calendar") != wanted.end();
+            if (!on || (kind == PimKind::tasks && found == result.counts.end())) continue;
+            const auto c = found == result.counts.end() ? PimSyncCounts{} : found->second;
+            message += std::string(message.empty() ? "" : " ") + label + " synced: " + std::to_string(c.uploaded) + " to the phone, " +
+                       std::to_string(c.downloaded) + " from it, " + std::to_string(c.deleted) + " deleted";
+            if (c.conflicts) message += ", " + std::to_string(c.conflicts) + " changed on both sides kept as copies";
+            message += ".";
+        }
+        if (result.phoneOnly) message += " " + count(result.phoneOnly, " entry stays", " entries stay") + " on the phone only.";
+        if (result.pcOnly) message += " " + count(result.pcOnly, " record doesn't fit", " records don't fit") + " the phone.";
+        if (result.refused) message += " The phone refused " + count(result.refused, " change.", " changes.");
+        return message;
+    }
+
+    frondNet::SlirpIp& network;
+    const std::function<void()> pump, run;
+    std::string key;
+    SyncLibrary library;
+    ProfileSyncLock lock;
+    SyncProfile profile;
+    Assignment assignment;
+};
+
+}  // namespace frondSync

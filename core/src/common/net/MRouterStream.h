@@ -7,15 +7,29 @@
 
 namespace frondNet {
 
-// The phone listens on the virtual PPP link. Keep one request in flight so
-// retransmission needs only one segment and a bounded receive buffer.
-class MRouterFileStream {
+// One TCP connection between the PC and the phone on the virtual PPP link, to a port the phone
+// listens on, or from the phone to a port the PC listens on. It keeps one segment in flight, so
+// retransmission needs only that segment and a bounded receive buffer.
+class MRouterStream {
    public:
-    enum class State { closed, connecting, open, failed };
+    enum class State { closed, connecting, listening, open, failed };
     static constexpr size_t segmentBytes = 536;
 
+    explicit MRouterStream(uint16_t guestPort) : guestPort(guestPort) {}
+
+    // Waits for the phone to connect to this PC port. A closed connection goes back to waiting.
+    bool Listen(uint16_t port) {
+        if (state == State::connecting || state == State::open) return false;
+        listener = true;
+        sourcePort = port;
+        guestPort = 0;
+        ClearBuffers();
+        state = State::listening;
+        return true;
+    }
+
     bool Start() {
-        if (state == State::connecting || state == State::open || !reset.empty()) return false;
+        if (listener || state == State::connecting || state == State::open || !reset.empty()) return false;
         if (++sourcePort < 49152) sourcePort = 49152;
         localSequence += 65537;
         remoteSequence = 0;
@@ -31,13 +45,12 @@ class MRouterFileStream {
         if (state == State::open) QueueReset(0x14, localSequence + uint32_t(inFlight), sourcePort);
         if (state == State::connecting && attempts) QueueReset(0x04, localSequence + 1, sourcePort);
         state = State::closed;
-        received.clear();
-        sent.clear();
-        inFlight = false;
-        acknowledge = false;
+        ClearBuffers();
     }
 
     State Status() const { return state; }
+    // Connections the phone has made to a listener.
+    unsigned Connections() const { return connections; }
     bool Write(const uint8_t* bytes, size_t count) {
         if (state != State::open || !sent.empty() || count == 0 || count > segmentBytes) return false;
         sent.assign(bytes, bytes + count);
@@ -61,8 +74,9 @@ class MRouterFileStream {
         if (ip[9] != 6 || ipHeader < 20 || size < ipHeader + 20 ||
             Get32(ip + 12) != guestAddress || Get32(ip + 16) != hostAddress) return false;
         const auto* tcp = ip + ipHeader;
-        const auto destination = Get16(tcp + 2);
-        if (Get16(tcp) != port || destination < 49152 || !sourcePort) return false;
+        const auto source = Get16(tcp), destination = Get16(tcp + 2);
+        if (listener ? destination != sourcePort : source != guestPort || destination < 49152 || !sourcePort)
+            return false;
         const size_t header = (tcp[12] >> 4) * 4;
         if (header < 20 || size < ipHeader + header || Get16(ip + 2) != size ||
             (Get16(ip + 6) & 0x3fff)) return true;
@@ -72,6 +86,7 @@ class MRouterFileStream {
         const uint8_t flags = tcp[13];
         const uint32_t sequence = Get32(tcp + 4);
         const uint32_t ack = Get32(tcp + 8);
+        if (listener && Accept(tcp, header, flags, source, sequence, size - ipHeader - header)) return true;
         if (destination != sourcePort || state == State::closed || state == State::failed) {
             if ((flags & 0x16) == 0x12) lateReset = Packet(0x04, nullptr, 0, ack, destination);
             return true;
@@ -86,19 +101,7 @@ class MRouterFileStream {
             ++localSequence;
             remoteSequence = sequence + 1;
             window = Get16(tcp + 14);
-            for (size_t option = 20; option < header;) {
-                const auto kind = tcp[option];
-                if (!kind) break;
-                if (kind == 1) { ++option; continue; }
-                if (header - option < 2) break;
-                const auto length = tcp[option + 1];
-                if (length < 2 || length > header - option) break;
-                if (kind == 2 && length == 4) {
-                    const auto mss = Get16(tcp + option + 2);
-                    if (mss) maxSegment = std::min(segmentBytes, size_t(mss));
-                }
-                option += length;
-            }
+            ReadOptions(tcp, header);
             state = State::open;
             acknowledge = true;
             return true;
@@ -129,7 +132,14 @@ class MRouterFileStream {
                 remoteSequence += uint32_t(count);
                 if (flags & 1) {
                     ++remoteSequence;
-                    Fail(true);
+                    if (listener) {
+                        // Answer the phone's close with our own and wait for its next connection.
+                        reset = Packet(0x11, nullptr, 0, localSequence + uint32_t(inFlight), sourcePort);
+                        state = State::listening;
+                        ClearBuffers();
+                    } else {
+                        Fail(true);
+                    }
                 }
             }
         }
@@ -138,6 +148,7 @@ class MRouterFileStream {
 
     std::vector<uint8_t> Poll(uint64_t now) {
         if (!reset.empty()) return std::exchange(reset, {});
+        if (!synAck.empty()) return std::exchange(synAck, {});
         if (!lateReset.empty()) return std::exchange(lateReset, {});
         if (state == State::connecting && now >= deadline) {
             if (!TryAgain(now)) return {};
@@ -155,16 +166,79 @@ class MRouterFileStream {
     }
 
    private:
-    static constexpr uint16_t port = 3000;
     static constexpr size_t receiveLimit = 16384;
     static constexpr uint32_t addressSum = (guestAddress >> 16) + (guestAddress & 65535) +
                                            (hostAddress >> 16) + (hostAddress & 65535) + 6;
 
+    void ClearBuffers() {
+        received.clear();
+        sent.clear();
+        inFlight = 0;
+        acknowledge = false;
+    }
+
+    void ReadOptions(const uint8_t* tcp, size_t header) {
+        using namespace netSyncDetail;
+        for (size_t option = 20; option < header;) {
+            const auto kind = tcp[option];
+            if (!kind) break;
+            if (kind == 1) { ++option; continue; }
+            if (header - option < 2) break;
+            const auto length = tcp[option + 1];
+            if (length < 2 || length > header - option) break;
+            if (kind == 2 && length == 4) {
+                const auto mss = Get16(tcp + option + 2);
+                if (mss) maxSegment = std::min(segmentBytes, size_t(mss));
+            }
+            option += length;
+        }
+    }
+
+    // A listener's handling of a new connection and of packets that belong to no connection.
+    bool Accept(const uint8_t* tcp, size_t header, uint8_t flags, uint16_t source, uint32_t sequence, size_t count) {
+        using namespace netSyncDetail;
+        const bool listening = state == State::listening || state == State::open;
+        if ((flags & 0x17) == 0x02 && listening) {
+            const bool again = state == State::open && source == guestPort && sequence + 1 == remoteSequence;
+            if (!again) {
+                // A phone that gave up on a connection opens another, which replaces it.
+                ClearBuffers();
+                guestPort = source;
+                localSequence += 65537;
+                remoteSequence = sequence + 1;
+                attempts = 0;
+                deadline = 0;
+                window = Get16(tcp + 14);
+                maxSegment = segmentBytes;
+                ReadOptions(tcp, header);
+                state = State::open;
+                ++connections;
+            }
+            synAck = Packet(0x12, nullptr, 0, localSequence - 1, sourcePort);
+            return true;
+        }
+        if (state == State::open && source == guestPort) return false;
+        // Refuse it, so the phone doesn't wait for a port that is closed or a connection that is gone.
+        if (!(flags & 0x04) && (count || (flags & 0x03))) {
+            const auto port = std::exchange(guestPort, source);
+            const auto acknowledged = std::exchange(remoteSequence, sequence + (flags & 0x02 ? 1 : 0));
+            synAck = flags & 0x10 ? Packet(0x04, nullptr, 0, Get32(tcp + 8), sourcePort) : Packet(0x14, nullptr, 0, 0, sourcePort);
+            guestPort = port;
+            remoteSequence = acknowledged;
+        }
+        return true;
+    }
+
     void Fail(bool notify) {
         if (notify && state == State::open)
             QueueReset(0x14, localSequence + uint32_t(inFlight), sourcePort);
+        // A listener keeps waiting for the phone's next connection.
+        if (listener) {
+            state = State::listening;
+            return ClearBuffers();
+        }
         state = State::failed;
-        inFlight = false;
+        inFlight = 0;
         sent.clear();
         acknowledge = false;
     }
@@ -199,7 +273,7 @@ class MRouterFileStream {
         Put16(out.data() + 10, Checksum(out.data(), 20));
         auto* tcp = out.data() + 20;
         Put16(tcp, destination);
-        Put16(tcp + 2, port);
+        Put16(tcp + 2, guestPort);
         Put32(tcp + 4, sequence);
         if (flags & 0x10) Put32(tcp + 8, remoteSequence);
         tcp[12] = 0x50;
@@ -211,13 +285,15 @@ class MRouterFileStream {
     }
 
     State state = State::closed;
+    bool listener{false};
+    uint16_t guestPort{};
     uint16_t sourcePort{}, window{};
     uint32_t localSequence{}, remoteSequence{};
-    unsigned attempts{};
+    unsigned attempts{}, connections{};
     uint64_t deadline{};
     size_t inFlight{}, maxSegment{};
     bool acknowledge{};
-    std::vector<uint8_t> sent, reset, lateReset;
+    std::vector<uint8_t> sent, reset, synAck, lateReset;  // synAck also holds a refusal
     std::deque<uint8_t> received;
 };
 
