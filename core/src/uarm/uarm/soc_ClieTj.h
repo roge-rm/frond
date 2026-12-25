@@ -117,6 +117,10 @@ class SocClieTj : public SoC, public RomPace, private MemoryStickSlot {
     bool HoldSwitchSupported() const override { return wiring.holdPinB; }
     bool HoldSwitchOn() const override;
     bool SetHoldSwitch(bool on) override;
+    // The jack's switch, on the models with the codec.
+    bool HeadphonesSupported() const override { return wiring.codec; }
+    bool HeadphonesIn() const override { return headphones; }
+    bool SetHeadphones(bool in) override;
     Attention GuestAttention() override;
     MemoryStickController* GetMemoryStick() override { return stickSlot; }
     bool SetBattery(const BatteryPower& value) override;
@@ -222,7 +226,7 @@ class SocClieTj : public SoC, public RomPace, private MemoryStickSlot {
     ClieTjPcmSink pcm;
     std::unique_ptr<InfraredPort> infraredPort;
     unsigned serialCheckpoints{0};
-    bool usbCable{false};
+    bool usbCable{false}, headphones{false};
     UsbHostHooks usbHostHooks{};
 
     // Expires with the machine, for a checkpoint that outlives it.

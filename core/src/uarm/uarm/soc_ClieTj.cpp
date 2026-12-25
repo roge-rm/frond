@@ -26,16 +26,17 @@ constexpr auto runHostLimit = std::chrono::milliseconds(12);
 // low) and PD9 (battery supervisor).
 constexpr uint32_t chargingPinA = 1u << 1, stickPinB = 1u << 8, idlePinsB = stickPinB | (1u << 9) | (1u << 14), penPinC = 1u << 13,
                    idlePinsD = 1u << 9;
-// The Hold slider of the TJ25 and TJ27 (SonyDAL 0xee4 and 0x10d8: on while PB9 is low), and the light: PA7 low lights
-// it on the TJ25 (SonyDAL 0x1574), the companion chip's pin 4.1 low on the TJ27 (SonyDAL 0x18bc).
-constexpr uint32_t holdPinB = 1u << 9;
+// The Hold slider of the TJ25, TJ27 and TJ35 (SonyDAL 0xee4, 0x10d8 and 0x1a00: on while PB9 is low), and the light:
+// PA7 low lights it on the TJ25 and TJ35 (SonyDAL 0x1574 and 0x1dbc), the companion chip's pin 4.1 low on the TJ27
+// (SonyDAL 0x18bc). PB14 is low with headphones in (TJ35 SonyDAL 0x17d8 and DAL 0x18c24).
+constexpr uint32_t holdPinB = 1u << 9, headphonePinB = 1u << 14;
 constexpr unsigned lightPinA = 7, lightPinAsic = 1;
 
 // The TJ25 and TJ35 have the key columns on PA20 to PA22, the TJ27 and TJ37 on PC3 to PC6 with PC6's never pressed.
 // PA18 is low with the lens cover open, as it always is here.
 // ASSUMPTION "CLIÉ TJ27 switches": PA17, PB10, PB15 and PB20 idle high.
 constexpr ClieTjWiring directWiring{1u << 9, 2, 1u << 4, 1u << 5, 2, (1u << 6) | (1u << 8), false, false, false, holdPinB};
-constexpr ClieTjWiring codecWiring{1u << 9, 2, 1u << 4, 1u << 5, 2, (1u << 6) | (1u << 8), true, false, false, 0};
+constexpr ClieTjWiring codecWiring{1u << 9, 2, 1u << 4, 1u << 5, 2, (1u << 6) | (1u << 8), true, false, false, holdPinB};
 constexpr ClieTjWiring asicWiring{1u << 7, 0, 1u << 19, 1u << 20, 3, (1u << 8) | (1u << 10), false, true, false, holdPinB};
 constexpr ClieTjWiring asicCodecWiring{1u << 7, 0, 1u << 19, 1u << 20, 3, (1u << 8) | (1u << 10), true, true, true, 0};
 
@@ -75,8 +76,6 @@ Imx1ProbeOptions clieTjMachineOptions(DeviceType5 device, Imx1I2cBus* bus, uint3
         pins[1] |= (1u << 10) | (1u << 15) | (1u << 20);
         pins[2] |= Imx1ClieBoard::asicColumnPins | (1u << 6);
     } else pins[0] |= Imx1ClieBoard::columnPins;
-    // PB14 is high with headphones in: the ROM then leaves the speaker amplifier off (0x18c64). None are.
-    if (wiring.codec) pins[1] &= ~(1u << 14);
     o.gpioAInput = pins[0];
     o.gpioBInput = pins[1];
     o.gpioCInput = pins[2];
@@ -280,6 +279,7 @@ void SocClieTj::Reset() {
     ApplyBattery();
     ApplyStick();
     if (hold) SetHoldSwitch(true);
+    SetHeadphones(headphones);
 }
 
 void SocClieTj::HardReset() {
@@ -313,6 +313,7 @@ bool SocClieTj::Load(size_t size, void* data) {
     StateChanged();
     ApplyBattery();
     ApplyStick();
+    SetHeadphones(headphones);
     return true;
 }
 
@@ -331,6 +332,12 @@ bool SocClieTj::HoldSwitchOn() const { return wiring.holdPinB && !(imx1MachineGp
 
 bool SocClieTj::SetHoldSwitch(bool on) {
     return wiring.holdPinB && !halted && SetPins(1, on ? 0 : wiring.holdPinB, wiring.holdPinB);
+}
+
+bool SocClieTj::SetHeadphones(bool in) {
+    if (!wiring.codec) return false;
+    headphones = pcm.headphones = in;
+    return !halted && SetPins(1, in ? 0 : headphonePinB, headphonePinB);
 }
 
 // The DAL lights the green light with PA1 high (TJ25 0x2e4c, TJ27 0x24b4) and puts it out for sleep.
