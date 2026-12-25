@@ -370,14 +370,15 @@ UsbDevicePort SocS3C2442::GetUsbPort() { return machine->usbPort(); }
 
 std::shared_ptr<frondSync::ActiveSyncSession> SocS3C2442::StartActiveSync(bool listApplications) {
     StopSerialActiveSync();
-    usbDesktop.reset();
+    StopActiveSync();
     activeSync = std::make_shared<frondSync::ActiveSyncSession>(false, listApplications);
     activeSync->Start();
     return activeSync;
 }
 
-bool SocS3C2442::PasswordGiven() const {
-    return (activeSync && activeSync->passwordGiven) || (serialSync && serialSync->session->passwordGiven);
+bool SocS3C2442::PasswordGiven() {
+    passwordGiven |= (activeSync && activeSync->passwordGiven) || (serialSync && serialSync->session->passwordGiven);
+    return passwordGiven;
 }
 
 bool SocS3C2442::ActiveSyncRunning() const {
@@ -386,6 +387,7 @@ bool SocS3C2442::ActiveSyncRunning() const {
 
 void SocS3C2442::StopActiveSync() {
     usbDesktop.reset();
+    PasswordGiven();
     activeSync.reset();
 }
 
@@ -405,6 +407,7 @@ bool SocS3C2442::StopSerialActiveSync() {
     if (!serialSync) return false;
     if (serialPort && serialPort->context == serialSync.get()) serialPort->Detach();
     serialSync->session->Stop();
+    PasswordGiven();
     serialSync.reset();
     return true;
 }
@@ -754,8 +757,7 @@ void SocS3C2442::Reset() {
     SoC::Reset();
     if (!networkSimulation.Frozen()) {
         router.reset();
-        usbDesktop.reset();
-        activeSync.reset();
+        StopActiveSync();
     }
     DisarmMicrophone();
     machine->reset();
@@ -767,8 +769,7 @@ void SocS3C2442::HardReset() {
     SoC::Reset();
     if (!networkSimulation.Frozen()) {
         router.reset();
-        usbDesktop.reset();
-        activeSync.reset();
+        StopActiveSync();
     }
     DisarmMicrophone();
     // The partition table's own start, so another ROM's store isn't cut into.
@@ -802,8 +803,7 @@ bool SocS3C2442::Load(size_t savestateSize, void* savestateData) {
     machine->nand.dropCache();
     if (!networkSimulation.Frozen()) {
         router.reset();
-        usbDesktop.reset();
-        activeSync.reset();
+        StopActiveSync();
     }
     LoadCard();
     if (!RestoringCheckpoint()) DisarmMicrophone();
