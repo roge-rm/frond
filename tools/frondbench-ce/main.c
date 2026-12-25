@@ -132,6 +132,21 @@ static void first_file(void)
     save_in_documents();
 }
 
+/* Some processors are slowed down or sped up by Windows as it goes, so the speed is measured between the parts. */
+static U64 g_slowest, g_fastest;
+static void check_speed(const char *name)
+{
+    U64 khz = run_clock_speed(name);
+    if (!khz) return;
+    if (!g_slowest || khz < g_slowest) g_slowest = khz;
+    if (khz > g_fastest) g_fastest = khz;
+}
+
+static BOOL speed_changed(void)
+{
+    return g_fastest > g_slowest + g_slowest / 20;
+}
+
 /* One line of the summary: units a second in millions, from nanoseconds a unit. */
 static void summary_rate(Text *t, const char *label, const char *name, const char *unit)
 {
@@ -156,6 +171,7 @@ static void summary(BOOL stopped)
         add_number(&t, (10000000 + ns / 2) / ns);
         add_text(&t, " MHz\r\n");
     }
+    if (speed_changed()) add_text(&t, "The processor changed speed.\r\n");
     summary_rate(&t, "Memory read ", "mem.read32.1m", " MB/s\r\n");
     summary_rate(&t, "Memory write ", "mem.write32.1m", " MB/s\r\n");
     summary_rate(&t, "Memory copy ", "mem.copy32.1m", " MB/s\r\n");
@@ -218,6 +234,7 @@ static DWORD WINAPI run(LPVOID unused)
     DWORD ticks = GetTickCount(), seconds = clock_seconds(), slept;
     (void)unused;
     g_cardLost = FALSE;
+    g_slowest = g_fastest = 0;
     results_begin();
     find_volumes();
     clean_volumes();
@@ -228,30 +245,36 @@ static DWORD WINAPI run(LPVOID unused)
     part(NULL);
     /* Above ordinary programs, still below every driver. */
     SetThreadPriority(me, THREAD_PRIORITY_HIGHEST);
-    run_clock_speed("cpu.clock.start");
+    check_speed("cpu.clock.start");
     run_cpu();
+    check_speed("cpu.clock.after_cpu");
     part("run.part.cpu");
     run_memory();
+    check_speed("cpu.clock.after_memory");
     part("run.part.memory");
     SetThreadPriority(me, THREAD_PRIORITY_NORMAL);
     save_results();
     run_system();
+    check_speed("cpu.clock.after_system");
     part("run.part.system");
     run_screen();
+    check_speed("cpu.clock.after_screen");
     part("run.part.screen");
     save_results();
     if (g_storage) {
         run_storage();
+        check_speed("cpu.clock.after_storage");
         part("run.part.storage");
     }
     run_direct_screen();
     part("run.part.direct");
-    run_clock_speed("cpu.clock.end");
+    check_speed("cpu.clock.end");
     ticks = GetTickCount() - ticks;
     seconds = clock_seconds() - seconds;
     slept = seconds > ticks / 1000 ? seconds - ticks / 1000 : 0;
     info_number("run.seconds", ticks / 1000);
     if (slept > 5 && slept > ticks / 20000) info_number("run.asleep_seconds", slept);
+    if (speed_changed()) info("run.speed", "the processor changed speed during the run");
     if (g_cardLost) info("run.note", "card taken out");
     add_text(&g_results, g_stop ? "end stopped" : "end finished");
     line_end();

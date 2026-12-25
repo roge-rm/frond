@@ -175,11 +175,12 @@ static void code_test(const char *name, DWORD bytes)
 }
 
 /* The clock worked out from adds, which take one cycle each on the processors these handhelds have. */
-void run_clock_speed(const char *name)
+/* The middle speed in kHz, or 0 when stopped. */
+U64 run_clock_speed(const char *name)
 {
     U64 t, all[PASSES], khz;
     int i, j;
-    if (g_stop) return;
+    if (g_stop) return 0;
     show_test(name);
     keep_awake();
     for (i = 0; i < PASSES; i++) {
@@ -195,6 +196,7 @@ void run_clock_speed(const char *name)
         all[j] = khz;
     }
     value(name, 1, all[0], all[1], all[2], "kHz");
+    return all[1];
 }
 
 void run_cpu(void)

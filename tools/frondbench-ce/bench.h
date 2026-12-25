@@ -67,7 +67,7 @@ U64 result_of(const char *name);   /* what test() returned for it */
 void keep_awake(void);
 
 void run_clocks(void);
-void run_clock_speed(const char *name);
+U64 run_clock_speed(const char *name);
 void run_cpu(void);
 void run_memory(void);
 void run_system(void);

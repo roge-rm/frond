@@ -103,7 +103,7 @@ def main():
     first, second = files
     for key in sorted(set(first[0]) | set(second[0])):
         a, b = first[0].get(key, '-'), second[0].get(key, '-')
-        if a != b and key not in ('date', 'running', 'run.seconds', 'device', 'system', 'os', 'program'):
+        if a != b and not key.startswith('run.part.') and key not in ('date', 'running', 'run.seconds', 'device', 'system', 'os', 'program'):
             print(f'  {key}: {a} | {b}')
     a, b = first[1], second[1]
     compared, apart, families = [], [], False
