@@ -28,11 +28,14 @@ class PppServer : public ModemLine {
         // Keep full PPP headers and acknowledge repeated IPCP options for the legacy cable peer.
         bool legacyActiveSync = false;
         bool legacyActiveSyncUsb = false;
+        // Zero the IP packets and the bytes for the modem once they've gone, as they can hold a password.
+        bool wipe = false;
     };
     enum class Phase { Idle, Login, Establish, Authenticate, Network, Terminating, Down };
 
     explicit PppServer(frondNet::IpNetwork& network);
     PppServer(frondNet::IpNetwork& network, Options options);
+    ~PppServer() override { DropOut(out.size()); }
 
     void Answer(uint64_t now) override;
     void HangUp() override;
@@ -66,6 +69,7 @@ class PppServer : public ModemLine {
     };
 
     void Reset();
+    void DropOut(size_t count);
     void Byte(uint8_t byte, uint64_t now);
     void LoginByte(uint8_t byte, uint64_t now);
     void StartPpp(uint64_t now);

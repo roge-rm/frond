@@ -1,42 +1,63 @@
 #!/usr/bin/env python3
-"""Copies the UCRT64 DLLs the given programs need (and the ones those need) next to them."""
+"""Copies the UCRT64 DLLs a package's programs, DLLs and plugins need (and the ones those need) into it.
+Fails if one of them needs a DLL that is neither in the package nor part of Windows.
+
+usage: bundle-dlls.py PACKAGE
+"""
 import os
-import re
 import shutil
 import subprocess
 import sys
 
+import pe
+
+# Runtimes other programs install into System32, so a new Windows doesn't have them.
+NOT_WINDOWS = ("msvcp", "vcruntime", "concrt", "vcomp", "vccorlib", "mfc", "atl1", "python")
+
+
+def folder(*cygpath):
+    path = subprocess.run(["cygpath", "-m", *cygpath], capture_output=True, text=True, check=True).stdout.strip()
+    names = {name.lower(): os.path.join(path, name) for name in os.listdir(path)}
+    if not names:
+        sys.exit("bundle-dlls: nothing in " + path)
+    return names
+
+
+def part_of_windows(name):
+    # The api-ms-win names are answered by Windows itself, there are no files for some of them.
+    return name.startswith(("api-ms-win-", "ext-ms-win-")) or (name in system and not name.startswith(NOT_WINDOWS))
+
+
 dest = sys.argv[1]
-prefix = os.environ.get("MSYSTEM_PREFIX", "/ucrt64")
-bin_dir = os.path.join(prefix, "bin")
-done = set()
+ucrt64 = folder(os.environ.get("MSYSTEM_PREFIX", "/ucrt64") + "/bin")
+system = folder("-S")
+queue = [os.path.join(root, name) for root, _, names in os.walk(dest) for name in names
+         if name.lower().endswith((".dll", ".exe"))]
+bundled = {name.lower() for name in os.listdir(dest)}
+missing = []
 
 
-def needs(path):
-    out = subprocess.run(["ldd", path], capture_output=True, text=True).stdout
-    for line in out.splitlines():
-        m = re.match(r"\s*(\S+\.dll) => (\S+)", line)
-        if m and m.group(2).lower().startswith(bin_dir.lower()):
-            yield m.group(1), m.group(2)
-        elif m and "/ucrt64/" in m.group(2).lower():
-            yield m.group(1), m.group(2)
+def bundle(name):
+    target = os.path.join(dest, os.path.basename(ucrt64[name]))
+    shutil.copy(ucrt64[name], target)
+    bundled.add(name)
+    queue.append(target)
 
 
-def walk(path):
-    for name, full in needs(path):
-        if name.lower() in done:
+while queue:
+    path = queue.pop()
+    beside = {name.lower() for name in os.listdir(os.path.dirname(path))}
+    for needed in pe.imports(path) or []:
+        name = needed.lower()
+        if name in bundled or name in beside:
             continue
-        done.add(name.lower())
-        target = os.path.join(dest, name)
-        if not os.path.exists(target):
-            win = subprocess.run(["cygpath", "-w", full], capture_output=True, text=True).stdout.strip() or full
-            shutil.copy(win, target)
-        walk(target)
-
-
-# Programs, and every DLL windeployqt already placed (plugins need their own libraries too).
-paths = list(sys.argv[2:])
-for root, _, files in os.walk(dest):
-    paths += [os.path.join(root, f) for f in files if f.lower().endswith(".dll")]
-for p in paths:
-    walk(p)
+        if name in ucrt64:
+            bundle(name)
+        elif not part_of_windows(name):
+            missing.append(f"{os.path.relpath(path, dest)} needs {needed}")
+    # SDL2 there is sdl2-compat, which loads SDL3 when it starts, so it isn't in the import list.
+    if os.path.basename(path).lower() == "sdl2.dll" and "sdl3.dll" in ucrt64 and "sdl3.dll" not in bundled:
+        bundle("sdl3.dll")
+if missing:
+    sys.exit("bundle-dlls: " + "\nbundle-dlls: ".join(missing))
+print(f"DLLs beside the programs: {sum(name.endswith('.dll') for name in bundled)}")

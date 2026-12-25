@@ -1237,6 +1237,9 @@ ArmCpu* Omap1510::cpu() const { return impl->core; }
 ArmMem* Omap1510::bus() const { return impl->mem; }
 uint8_t* Omap1510::sdram() { return impl->sdram.data.buffer; }
 const uint8_t* Omap1510::sdram() const { return impl->sdram.data.buffer; }
+void Omap1510::preserveSramFrom(const Omap1510& previous) {
+    std::memcpy(impl->sram.data.buffer, previous.impl->sram.data.buffer, sramSize);
+}
 uint64_t Omap1510::cycles() const { return impl->cycle; }
 bool Omap1510::stopped() const { return impl->fault; }
 uint64_t Omap1510::osTimerExpirations() const { return impl->osExpirations; }

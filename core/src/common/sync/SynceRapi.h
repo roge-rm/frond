@@ -20,6 +20,10 @@ typedef struct {
 } FrondRapiStream;
 
 FrondRapi* FrondRapiOpen(FrondRapiStream stream);
+// A RAPI 1 client, for handhelds before Windows Mobile 5. The caller knows which version the handheld speaks.
+// Provision, SyncStart, SyncResume and SyncPause return false on it without sending anything. FrondRapiError
+// is the handheld's error, or an HRESULT when it couldn't run the command, and 0 after a call that worked.
+FrondRapi* FrondRapiOpenLegacy(FrondRapiStream stream);
 void FrondRapiClose(FrondRapi* client);
 bool FrondRapiReady(FrondRapi* client);
 bool FrondRapiConnected(const FrondRapi* client);
@@ -40,10 +44,14 @@ uint32_t FrondRapiOpenFile(FrondRapi* client, const uint16_t* path);
 bool FrondRapiRead(FrondRapi* client, uint32_t handle, void* data, uint32_t capacity, uint32_t* count);
 bool FrondRapiMakeDirectory(FrondRapi* client, const uint16_t* path);
 bool FrondRapiMove(FrondRapi* client, const uint16_t* source, const uint16_t* destination);
+// Fills path with one of the device's own folders, such as 5 (CSIDL_PERSONAL) for its documents.
+// capacity counts characters, the ending zero included. False when it refuses or has none.
+bool FrondRapiSpecialFolder(FrondRapi* client, uint32_t folder, uint16_t* path, size_t capacity);
 typedef bool (*FrondRapiEntry)(void* context, const uint16_t* name, size_t length, uint32_t attributes, uint64_t size);
 bool FrondRapiList(FrondRapi* client, const uint16_t* pattern, FrondRapiEntry entry, void* context);
 uint32_t FrondRapiReplace(FrondRapi* client, const uint16_t* path);
 uint32_t FrondRapiCreate(FrondRapi* client, const uint16_t* path);
+uint32_t FrondRapiCreateHidden(FrondRapi* client, const uint16_t* path);
 bool FrondRapiWrite(FrondRapi* client, uint32_t handle, const void* data, uint32_t size);
 bool FrondRapiCloseFile(FrondRapi* client, uint32_t handle);
 bool FrondRapiRemove(FrondRapi* client, const uint16_t* path);

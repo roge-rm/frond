@@ -170,30 +170,31 @@ static void cpuPrvPeepholeCharge(struct ArmCpu *cpu, uint32_t instr, const uint3
     std::memcpy(regs, before, sizeof(regs));
     uint32_t flags = cpu->flags & 0xf0000000UL;
     uint32_t owed = 1;
-    cost::runRoutine(
-        words, count, regs, flags, cost::Core(cpu->costCore),
-        [cpu, &owed](uint32_t c) {
-            const uint32_t taken = c < owed ? c : owed;
-            owed -= taken;
-            cpu->jitHint.pending += c - taken;
-        },
-        [cpu](uint32_t va, bool store) {
-            if constexpr (armMemorySystemOf(memorySystemKind) == ARM_MEMORY_SYSTEM_MMU) {
-                if (!cpu->costMemory) return;
-                va = cpuPrvXscaleMva(cpu, va);
-                const MMUTranslateResult r =
-                    store ? mmuTranslateCached<true, true>(cpu->memorySystem.mmu, va, cpu->privileged)
-                          : mmuTranslateCached<false, true>(cpu->memorySystem.mmu, va, cpu->privileged);
-                if (!MMU_TRANSLATE_RESULT_OK(r)) return;
-                cpuPrvCostAccess(cpu, va,
-                                 cpuPrvCostInfo(MMU_TRANSLATE_RESULT_CACHEABLE(r), MMU_TRANSLATE_RESULT_BUFFERABLE(r),
-                                                MMU_TRANSLATE_RESULT_XSCALE_X(r),
-                                                cpuPrvPxaRegion(cpu, MMU_TRANSLATE_RESULT_PA(r))),
-                                 store);
-            } else {
-                (void)cpu, (void)va, (void)store;
-            }
-        });
+    const auto charge = [cpu, &owed](uint32_t c) {
+        const uint32_t taken = c < owed ? c : owed;
+        owed -= taken;
+        cpu->jitHint.pending += c - taken;
+    };
+    const auto access = [cpu](uint32_t va, bool store) {
+        if constexpr (armMemorySystemOf(memorySystemKind) == ARM_MEMORY_SYSTEM_MMU) {
+            uint8_t info;
+            if (cpu->costMemory && cpuPrvPeepholeCostInfo(cpu, va, store, &va, &info))
+                cpuPrvCostAccess(cpu, va, info, store);
+        } else {
+            (void)cpu, (void)va, (void)store;
+        }
+    };
+    size_t from = 0;
+    if constexpr (armMemorySystemOf(memorySystemKind) == ARM_MEMORY_SYSTEM_MMU) {
+        // A long memcpy's block loop, all but its last pass, at once (Fast only).
+        if (instr == INSTR_PEEPHOLE_ADS_MEMCPY && regs[2] >= 64 && cpu->costJitHint && cpuPrvCopyLoopOn) {
+            cost::runRoutine(words, count, regs, flags, cost::Core(cpu->costCore), charge, access,
+                             PEEPHOLE_MEMCPY_LOOP);
+            from = PEEPHOLE_MEMCPY_LOOP;
+            cpuPrvCostCopyLoop(cpu, words + from, regs);
+        }
+    }
+    cost::runRoutine(words, count, regs, flags, cost::Core(cpu->costCore), charge, access, 1u << 24, from);
 }
 
 static void execFn_peephole_ADC_udiv10(struct ArmCpu *cpu, uint32_t instr) {
@@ -4030,9 +4031,7 @@ static FORCE_INLINE uint32_t cpuPrvCycleBody(struct ArmCpu *cpu, uint32_t cycles
     } else {
         if (armMemorySystemOf(memorySystemKind) == ARM_MEMORY_SYSTEM_MMU && cpu->jit && !cpu->jitLoopOnly &&
             !injected && !cpu->debugStub && (!cpu->nativePc[0] || cpu->jitNativePcBreak) && !cpu->slowPath) {
-            if (cycles > cpu->pxa310JitPolicy.shortBudget && !cpu->pxa310InterpreterSlices)
-                return cpuPrvCycleJit<memorySystemKind>(cpu, cycles);
-            if (cpu->pxa310InterpreterSlices) --cpu->pxa310InterpreterSlices;
+            if (cycles) return cpuPrvCycleJit<memorySystemKind>(cpu, cycles);
             cpu->jitResume = false;
         }
     }

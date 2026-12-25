@@ -22,7 +22,9 @@ uint32_t pxaTimrTicksToNextInterrupt(struct PxaTimr* timr);
 // Optional clock-aware batching. Callbacks and context are host bindings, never saved.
 void pxaTimrEnableBatching(PxaTimr* timr, uint32_t (*elapsedTicks)(void*),
                            void (*reschedule)(void*), void* context);
-uint32_t pxaTimrNextBatch(PxaTimr* timr, uint32_t maximum = 32);
+// Ticks to the next match, at most maximum. An enabled channel with its status bit already set asks for single
+// ticks; with passPending it is left out, as its line is up and another match changes nothing.
+uint32_t pxaTimrNextBatch(PxaTimr* timr, uint32_t maximum = 32, bool passPending = false);
 // OSCR's physical address.
 constexpr uint32_t kPxaTimrOscrPa = 0x40A00010;
 // What an OSCR read would give once the batch has elapsed ticks (the elapsedTicks callback's count), in *oscr,

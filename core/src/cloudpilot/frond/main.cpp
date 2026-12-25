@@ -118,6 +118,7 @@
 #include "Feature.h"
 #include "GdbStub.h"
 #include "HostLink.h"
+#include "../../common/build_flags.h"
 #include "../../common/sync/SyncManager.h"
 #include "HostTransport.h"
 #include "IrPhoneTransport.h"

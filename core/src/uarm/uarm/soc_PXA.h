@@ -157,6 +157,7 @@ class SocPXA : public SocGeneric<SocPXA> {
     bool SpitzMmcCard() const;
     uint64_t Run(uint64_t maxCycles, uint64_t cyclesPerSecond) override;
     uint64_t CoreHz() const override;
+    uint64_t MinimumHz() override;
     std::optional<bool> SdRemovalHandled() override;
     bool InsertPalmWifi();
     void EjectPalmWifi();

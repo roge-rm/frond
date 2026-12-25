@@ -2,6 +2,8 @@
 
 #include <algorithm>
 
+#include "../Wipe.h"
+
 namespace frondModem {
 
 namespace {
@@ -100,7 +102,14 @@ void PppServer::Reset() {
     guestAccm = sendAccm = 0xffffffff;
     guestPfc = guestAcfc = sendPfc = sendAcfc = false;
     authenticated = false;
-    out.clear();
+    DropOut(out.size());
+}
+
+void PppServer::DropOut(size_t count) {
+    const auto end = out.begin() + long(count);
+    if (options.wipe)
+        for (auto byte = out.begin(); byte != end; ++byte) Wipe(&*byte, 1);
+    out.erase(out.begin(), end);
 }
 
 void PppServer::Answer(uint64_t now) {
@@ -131,7 +140,7 @@ bool PppServer::Carrier(uint64_t now) const {
 size_t PppServer::ToModem(uint8_t* data, size_t max, uint64_t now) {
     const size_t n = std::min(max, out.size());
     std::copy(out.begin(), out.begin() + long(n), data);
-    out.erase(out.begin(), out.begin() + long(n));
+    DropOut(n);
     return n;
 }
 
@@ -166,7 +175,10 @@ void PppServer::Network(uint64_t now) {
     network.Poll(now);
     if (!IpcpOpen()) return;
     std::vector<uint8_t> packet;
-    while (out.size() < outLimit && network.Receive(packet)) Send(protocolIp, packet);
+    while (out.size() < outLimit && network.Receive(packet)) {
+        Send(protocolIp, packet);
+        if (options.wipe) Wipe(packet.data(), packet.size());
+    }
 }
 
 void PppServer::Text(const std::string& text) { out.insert(out.end(), text.begin(), text.end()); }
@@ -545,6 +557,7 @@ void PppServer::Send(uint16_t protocol, const std::vector<uint8_t>& packet) {
         }
     }
     out.push_back(0x7e);
+    if (options.wipe) Wipe(raw.data(), raw.size());
 }
 
 }  // namespace frondModem

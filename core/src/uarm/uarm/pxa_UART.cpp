@@ -760,6 +760,8 @@ struct PxaUart *pxaUartInit(struct ArmMem *physMem, struct Reschedule reschedule
     return uart;
 }
 
+bool pxaUartRunning(const struct PxaUart *uart) { return uart->Clocked(); }
+
 void pxaUartProcess(struct PxaUart *uart)  // advance one serial-clock batch
 {
     uint_fast16_t v;

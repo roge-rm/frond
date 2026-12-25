@@ -147,6 +147,9 @@ class SoC {
     // Fast charges the data cache and region model at Original only (cpuSetJitMemoryCost).
     void SetFollowCoreClock(bool follow);
     bool FollowsCoreClock() const { return followCoreClock; }
+    // The lowest rate a run may get when the host can't keep up, 0 for none. The guest then falls behind
+    // real time instead of getting a slower CPU, for work the guest itself times out.
+    virtual uint64_t MinimumHz() { return 0; }
     // Faster speed: the CPU runs num / den times the core clock (CoreHz on PXA, FCLK on the Zodiac), with guest
     // time, timers and the cost model's charges as at Original. 1 / 1 is Original.
     virtual void SetClockMultiplier(uint32_t num, uint32_t den);

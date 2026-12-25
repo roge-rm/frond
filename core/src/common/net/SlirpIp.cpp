@@ -298,7 +298,11 @@ void SlirpIp::Input(const uint8_t* packet, size_t size, uint64_t now) {
         return;
     }
     if (!impl->mms.Input(packet, size)) return;
-    if (activeSync ? !impl->activeSync.Input(frame) : !impl->netSync.Input(frame)) return;
+    std::vector<uint8_t> answer;
+    if (activeSync ? !impl->activeSync.Input(frame, answer) : !impl->netSync.Input(frame)) {
+        if (!answer.empty()) impl->Output(answer.data(), answer.size());
+        return;
+    }
     if (!impl->palmNet.Input(frame, now)) return;
     impl->Feed(frame);
 }

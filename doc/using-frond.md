@@ -87,9 +87,9 @@ Newton machines use Exact. The NotePhone telephone, Marco radio, MessagePad 130 
 | **Windows CE, SH-3** | | | | | | | | |
 | HP 360LX | Windows CE 2.0 | 640×240 grey | CompactFlash, PC Card | yes | yes | | serial or PC Card modem | PC Link transport |
 | **Sony Ericsson, ARM** | | | | | | | | |
-| Sony Ericsson P800 | Symbian UIQ | 208×320 colour | Memory Stick | app audio | greyed out | greyed out | | PC Link files over cable |
-| Sony Ericsson P900 | Symbian UIQ | 208×320 colour | Memory Stick | app audio | greyed out | greyed out | | PC Link files over cable |
-| Sony Ericsson P910i | Symbian UIQ | 208×320 colour | Memory Stick, Pro | app audio | greyed out | yes | | PC Link files over cable |
+| Sony Ericsson P800 | Symbian UIQ | 208×320 colour | Memory Stick | app audio | yes | greyed out | | PC Link files over cable |
+| Sony Ericsson P900 | Symbian UIQ | 208×320 colour | Memory Stick | app audio | yes | greyed out | | PC Link files over cable |
+| Sony Ericsson P910i | Symbian UIQ | 208×320 colour | Memory Stick, Pro | app audio | yes | yes | | PC Link files over cable |
 | **Psion SIBO, V30** | | | | | | | | |
 | Psion Series 3, Acorn Pocket Book | SIBO | 240×80 monochrome | two SSD slots | buzzer and dial tones | | | | 3-Link |
 | Psion Series 3a, Acorn Pocket Book II | SIBO | 480×160 grey | two SSD slots | yes | | | | 3-Link |
@@ -1199,7 +1199,7 @@ control disabled for the h4350.
 
 On the rx1950, click **ActiveSync** in the top bar to connect to the assigned profile. It uses USB by default. Choose **Serial** under **Connection** in the machine’s sync settings to use the serial cable. Use **Sync Manager** to queue a Windows Mobile CAB. ActiveSync sends one CAB at a time to the installer on the device, where you can finish the installation. Contacts, calendar, tasks and contact pictures sync. The first time a device connects, Frond asks whether to set up a partnership, like desktop ActiveSync. **Set up** pairs it in that sync, so its ActiveSync app shows the last sync. **Connect as guest** skips the partnership and Pocket Outlook, while queued CABs and Files still go, and isn't asked again. Use **Pair on next sync** or **Cancel request** next to **Partnership** in the sync settings to change it later. ActiveSync is available on Windows, Linux, macOS and Android.
 
-Enable **Files** in the sync settings, or run `frond-sync files PROFILE` to make and print the profile’s Files folder. ActiveSync exchanges files in it with `My Documents\Frond Sync` on the device. It exchanges files up to 16 MB with portable ASCII names. Once both copies match, edits and deletions go both ways. If both sides change before the next sync, Frond keeps both versions and reports the difference in the sync log. Make the two copies match to resolve the difference. Previous copies of files Frond replaces or removes are kept in the `.frond-recovery` subfolder on the side that received the change.
+Enable **Files** in the sync settings, or run `frond-sync files PROFILE` to make and print the profile’s Files folder. ActiveSync exchanges files in it with `My Documents\Frond Sync` on the device, or `Frond Sync` in its own documents folder if that has another name, as on a French one. It exchanges files up to 16 MB with portable ASCII names. Once both copies match, edits and deletions go both ways. If the `Frond Sync` folder on the device is new or older than the last sync, as after a hard reset or when you go back to an older saved session, missing files are sent again and files deleted since come back. A hidden `.frond-folder` file marks the folder, leave it there. If both sides change before the next sync, Frond keeps both versions and reports the difference in the sync log. Make the two copies match to resolve the difference. Previous copies of files Frond replaces or removes are kept in the `.frond-recovery` subfolder on the side that received the change.
 
 To sync a Windows Mobile note, save or move its `.pwi` file to `My Documents\Frond Sync`. Supported notes appear in the profile’s **Memos** under **WM5 Notes**. To send a new memo to the rx1950, give it the **WM5 Notes** category. Use a file name with plain ASCII characters. Frond syncs typed notes at any zoom, with line breaks, printable ASCII, Latin-1 characters and the euro sign. A memo edit saves the note at 100% typing zoom. Ink, recordings, blank space added by tapping below the text and other layouts stay as files. Private and archived memos stay out of this exchange. If a linked memo and its file have different edits, make them match and sync again.
 
@@ -1284,7 +1284,7 @@ Tested: discovery, sending a Memo or file by Bluetooth (OPP), PIN and Trusted De
 
 ## Windows and macOS
 
-The Windows installer (`Frond-*-setup.exe`) and zip are for 64-bit Windows, and the dmg is for Apple silicon and Intel Macs. They're made as is and I haven't tried them. They aren't signed, so Windows asks before running the installer, and on a Mac you right-click Frond and pick Open the first time. Host serial ports, the NetLib redirect, Bluetooth between machines on one computer, 68k HostLink and the debugger aren't in these builds yet.
+The Windows installer (`Frond-*-setup.exe`) and zip are for 64-bit Windows, and the dmg is for Apple silicon and Intel Macs with macOS 15 or newer. They're made as is and I haven't tried them. They aren't signed, so Windows asks before running the installer, and on a Mac you right-click Frond and pick Open the first time. Host serial ports, the NetLib redirect, Bluetooth between machines on one computer, 68k HostLink and the debugger aren't in these builds yet.
 
 ## Availability and limits
 
@@ -1376,13 +1376,11 @@ The Psion Revo family is the Revo, Revo Plus and 618c. The Psion 5mx family is t
 | Input | touch, jog dial, flip keypad | touch, jog dial, flip keypad | touch, jog dial, flip keypad, thumb keyboard |
 | Card | Memory Stick | Memory Stick | Memory Stick and Pro |
 | App audio | MP3, MIDI and ring tones | MP3, MIDI and ring tones | MP3, MIDI and ring tones |
-| Infrared beaming | greyed out | greyed out | contacts |
+| Infrared beaming | contacts | contacts | contacts |
 | Bluetooth | greyed out | greyed out | discovery and contact beaming |
 | PC Link files | cable | cable | cable |
 | Printer, calls and mobile data | unavailable | unavailable | unavailable |
 | Camera capture and Java | unavailable | unavailable | unavailable |
-
-On the P800 and P900, Infrared returns to Off in the Control panel.
 
 ### Device notes
 

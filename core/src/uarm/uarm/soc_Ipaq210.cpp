@@ -34,6 +34,8 @@ constexpr uint32_t timerHz = 3250000;
 constexpr uint64_t timerUnit = uint64_t{1} << 32;
 constexpr uint32_t frameHz = 64 * 3 * 60;
 constexpr uint32_t uartHz = 102400;
+// Longest batch in ticks while the CPU runs, about 10 us: a UART or the codec turned on inside one starts at its end.
+constexpr uint32_t runTicks = 32;
 // sdhc_navajo.dll reads card detect on GPIO15, low when a card is in, and the lock switch on GPIO102,
 // high when locked.
 constexpr unsigned sdDetect = 15, sdLocked = 102;
@@ -43,6 +45,9 @@ constexpr unsigned wifiEnable = 4, wifiPower = 99, wifiResetN = 103;
 constexpr unsigned bluetoothEnable[] = {53, 71, 124}, bluetoothResetN = 114;
 // ohci2.dll selects port 2 when the dock detects a host cable.
 constexpr unsigned usbDockDetect = 9, usbDockEnable = 8, usbDockPower = 10, usbDockClock = 2;
+// Windows Mobile takes up to 2.1 s to shut its USB driver down after the cable comes out. A cable that goes
+// back in before that is missed until the next plug-in.
+constexpr uint64_t usbDisconnectNs = 3000000000;
 constexpr uint32_t rtcRegister = 0x40900000;
 constexpr uint32_t initialRtc = 1201219200; // eboot build date, UTC
 // Stock PXA keypad wiring, in row order. Power is wired to the PMIC.
@@ -94,6 +99,30 @@ SocIpaq210* SocIpaq210::Create(uint8_t* flash, size_t size, std::string& error) 
         error = "could not initialise the iPAQ 210 board";
         return nullptr;
     }
+    // FROND_BOARD_BATCH=0 keeps Fast on single ticks, to compare the two.
+    const char* batch = std::getenv("FROND_BOARD_BATCH");
+    self.batching = cpuJitOn(self.cpu) && (!batch || std::strcmp(batch, "0") != 0);
+    if (self.batching)
+        pxaTimrEnableBatching(self.board->Timer(), [](void* context) {
+            const auto& soc = *static_cast<SocIpaq210*>(context);
+            return uint32_t((soc.timerPhase + cpuCyclesInProgress(soc.cpu) * soc.batchPhase) >> 32);
+        }, [](void* context) {
+            cpuSetSlowPath(static_cast<SocIpaq210*>(context)->cpu, SLOW_PATH_REASON_RESCHEDULE);
+        }, &self);
+    // FROND_DELAY_SKIP=0 runs the drivers' waits on OSCR in full.
+    const char* delay = std::getenv("FROND_DELAY_SKIP");
+    if (self.batching && (!delay || std::strcmp(delay, "0") != 0))
+        cpuSetDelayCounter(self.cpu, 0x40a00010, [](void* context, uint32_t ticks) {
+            const auto& soc = *static_cast<SocIpaq210*>(context);
+            const uint64_t phase = uint32_t(soc.timerPhase + cpuCyclesInProgress(soc.cpu) * soc.batchPhase);
+            return ((uint64_t(std::min(ticks, 1u << 24)) << 32) - phase + soc.batchPhase - 1) / soc.batchPhase;
+        }, &self);
+    // FROND_SPIN_SKIP=0 runs programs' idle loops in full.
+    const char* spin = std::getenv("FROND_SPIN_SKIP");
+    if (self.batching && (!spin || std::strcmp(spin, "0") != 0)) cpuSetSpinSkip(self.cpu, true);
+    // FROND_BLIT_HLE=0 leaves the display driver's software blits to the guest's code.
+    const char* blit = std::getenv("FROND_BLIT_HLE");
+    if (self.batching && (!blit || std::strcmp(blit, "0") != 0)) cpuSetBlitHle(self.cpu, true);
     self.nand = self.board->FlashController().Flash();
     self.touch.Attach(*self.board);
     self.gauge.Attach(*self.board);
@@ -144,7 +173,9 @@ void SocIpaq210::Schedule(void* context, uint32_t task) {
     auto& self = *static_cast<SocIpaq210*>(context);
     if (task == RESCHEDULE_TASK_DMA) self.dmaPending = true;
     else if (task == RESCHEDULE_TASK_SSP) self.sspPending = true;
-    else if (task != RESCHEDULE_TASK_NAND) return;
+    else if (task == RESCHEDULE_TASK_NAND) self.nandStarted = true;
+    else if (task == RESCHEDULE_TASK_GRAPHICS) self.graphicsStarted = true;
+    else return;
     cpuSetSlowPath(self.cpu, SLOW_PATH_REASON_RESCHEDULE);
 }
 
@@ -174,6 +205,8 @@ uint64_t SocIpaq210::Run(uint64_t maxCycles, uint64_t cyclesPerSecond) {
     __uint128_t consumed = 0;
     uint64_t previousRate = 0, phasePerCycle = 0, unitsPerCycle = 0;
     const __uint128_t limit = __uint128_t(maxCycles) << 32;
+    // The host may have written RAM since the last call.
+    cpuSpinRecheck(cpu);
     while (consumed < limit) {
         PumpInput();
         const auto rate = follow ? FollowHz() : cyclesPerSecond;
@@ -187,29 +220,81 @@ uint64_t SocIpaq210::Run(uint64_t maxCycles, uint64_t cyclesPerSecond) {
         const auto remainingUnits = limit - consumed + unitsPerCycle - 1;
         const uint64_t remaining = unitsPerCycle == timerUnit ? uint64_t(remainingUnits >> 32)
                                                             : uint64_t(remainingUnits / unitsPerCycle);
-        const uint32_t timerLimit = (timerUnit - timerPhase + phasePerCycle - 1) / phasePerCycle;
-        const uint32_t budget = std::min<uint64_t>(remaining, timerLimit);
-        const uint32_t idle = PowerSleeping() ? budget : board->IdleCycles(budget, skipIdle);
-        const uint32_t executed = idle ? 0 : cpuCycleAnyKind(cpu, board->PeripheralStepPending() ? 1 : budget);
+        const bool asleep = PowerSleeping();
+        batchPhase = phasePerCycle;
+        const uint32_t stepsDue = asleep ? 0 : board->PeripheralStepsToDue();
+        if (!stepsDue) stepPhase = 0;
+        const uint32_t due = stepsDue * clocksPerStep - stepPhase;
+        const bool spinning = !asleep && cpuSpinSkipping(cpu);
+        const uint32_t batch = batching && !due ? TicksToEvent(asleep, spinning) : 1;
+        const uint64_t timerLimit = (batch * timerUnit - timerPhase + phasePerCycle - 1) / phasePerCycle;
+        uint32_t budget = std::min<uint64_t>({remaining, timerLimit, UINT32_MAX});
+        if (due) budget = std::min(budget, due);
+        const uint32_t idle = asleep ? budget : board->IdleCycles(budget, skipIdle, batching);
+        uint32_t executed = 0;
+        if (!idle && spinning) cpuSpinPass(cpu, executed = budget);
+        else if (!idle) executed = cpuCycleAnyKind(cpu, !batching && board->PeripheralStepPending() ? 1 : budget);
         const uint32_t elapsed = idle ? idle : executed;
         if (!elapsed) break;
         runInstructions += executed;
         consumed += uint64_t(elapsed) * unitsPerCycle;
-        Advance(elapsed, phasePerCycle);
+        const uint64_t written = board->DmaMemoryWrites();
+        uint32_t steps = 1;
+        if (due) {
+            steps = (elapsed + stepPhase) / clocksPerStep;
+            stepPhase = (elapsed + stepPhase) % clocksPerStep;
+        }
+        Advance(elapsed, phasePerCycle, steps, asleep);
+        if (board->DmaMemoryWrites() != written) cpuSpinRecheck(cpu);
         if (HostInputPending()) break;
     }
     return std::min<uint64_t>(maxCycles, uint64_t((consumed + timerUnit - 1) >> 32));
 }
 
-void SocIpaq210::Advance(uint64_t elapsed, uint64_t phasePerCycle) {
+// OS timer ticks until the board next has something to do. Each kind of event then comes at the same tick as in
+// single ticks.
+uint32_t SocIpaq210::TicksToEvent(bool asleep, bool spinning) {
+    // Input is read every millisecond, so nothing is further off than that.
+    uint32_t next = asleep || spinning || board->Registers().CoreIdle() ? timerHz / 1000 : runTicks;
+    const auto at = [this, &next](uint64_t tick) {
+        next = tick > ticks ? std::min<uint64_t>(next, tick - ticks) : 1;
+    };
+    const auto phase = [&next](uint32_t value, uint32_t rate) {
+        next = value < timerHz ? std::min(next, (timerHz - value + rate - 1) / rate) : 1;
+    };
+    at(nextInput);
+    at((ticks / timerHz + 1) * timerHz);
+    phase(framePhase, frameHz);
+    if (!usbCheckpoints) {
+        if (!asleep || !usb) at(usbHostAt);
+        at(usbDockPollAt);
+    }
+    if (asleep) return next;
+    if (cfRouter) {
+        const uint64_t now = GetTime();
+        at(cfPollAt > now ? ticks + std::max<uint64_t>(1, (cfPollAt - now) * timerHz / 1000000000) : ticks);
+    }
+    at(wifiPollAt);
+    if (!usbCheckpoints) at(bluetoothPollAt);
+    for (unsigned i = 0; i < 3; ++i)
+        if (pxaUartRunning(board->Uart(i))) {
+            phase(uartPhase, uartHz);
+            break;
+        }
+    return pxaTimrNextBatch(board->Timer(), touch.TicksToSample(timerHz, next), true);
+}
+
+void SocIpaq210::Advance(uint64_t elapsed, uint64_t phasePerCycle, uint32_t steps, bool wasAsleep) {
     const bool asleep = PowerSleeping();
     if (sleepingAudio != asleep) {
         sleepingAudio = asleep;
         touch.FenceInput(externalAudioFence || asleep);
         if (asleep && audioQueue) audioQueueClear(audioQueue);
     }
-    if (!asleep) board->TickNand();
-    if (!asleep && dmaPending) dmaPending = board->TickDma();
+    if (!asleep) board->TickNand(nandStarted ? 1 : steps);
+    if (!asleep && dmaPending) dmaPending = board->TickDma(steps);
+    if (!asleep) board->TickGraphics(graphicsStarted ? 1 : steps);
+    nandStarted = graphicsStarted = false;
     if (!asleep && sspPending) {
         sspPending = false;
         for (unsigned i = 0; i < 4; ++i) {
@@ -233,7 +318,8 @@ void SocIpaq210::Advance(uint64_t elapsed, uint64_t phasePerCycle) {
     if (asleep) {
         if (frame && !board->Registers().DeepSleeping()) board->Registers().TickMiniLcd();
         // OSCR0 counts the 13 MHz oscillator, which stops in every standby mode. The 32 kHz channels
-        // (OSCR4-11) aren't modelled; the OAL only uses OSCR0.
+        // (OSCR4-11) aren't modelled; the OAL only uses OSCR0. A batch counted up to the write that stopped it.
+        if (batching && !wasAsleep) pxaTimrTick(board->Timer(), added);
         return;
     }
     if (cfRouter) PollCfNetwork();
@@ -243,16 +329,19 @@ void SocIpaq210::Advance(uint64_t elapsed, uint64_t phasePerCycle) {
         bluetooth->Poll(BluetoothPowered(), GetTime());
     }
     pxaTimrTick(board->Timer(), added);
-    touch.Advance(added, timerHz, pcmEnabled && !pcmSuspended && !externalAudioFence ? audioQueue : nullptr);
+    AudioQueue* const sound = pcmEnabled && !pcmSuspended && !externalAudioFence ? audioQueue : nullptr;
+    // A batch ends at the codec's next sample, so output due before that still plays the last one.
+    if (batching && added > 1) touch.Advance(added - 1, timerHz, sound);
+    touch.Advance(batching ? 1 : added, timerHz, sound);
     uartPhase += added * uartHz;
     if (uartPhase >= timerHz) {
-        uartPhase -= timerHz;
+        uartPhase %= timerHz;
         for (unsigned i = 0; i < 3; ++i) pxaUartProcess(board->Uart(i));
     }
     if (frame) {
         pxaLcdSetFramebufferDirty(board->Lcd());
         pxaLcdSetBrightness(board->Lcd(), BacklightLevel());
-        pxaLcdTick(board->Lcd());
+        board->TickLcd();
         board->Registers().TickMiniLcd();
     }
 }
@@ -344,7 +433,10 @@ void SocIpaq210::TickUsbHost() {
         return;
     }
     const uint64_t now = GetTime();
-    if (usbHostHooks.wake(usbHostHooks.context) <= now) usbHostHooks.tick(usbHostHooks.context, now);
+    if (usbHostHooks.wake(usbHostHooks.context) <= now) {
+        usbHostHooks.tick(usbHostHooks.context, now);
+        cpuSpinRecheck(cpu);  // the controller writes its frame number and transfers to RAM
+    }
     const uint64_t next = usbHostHooks.wake(usbHostHooks.context);
     usbHostAt = next == UINT64_MAX ? next : uint64_t((__uint128_t(next) * timerHz + 999999999) / 1000000000);
 }
@@ -377,12 +469,17 @@ void SocIpaq210::ServiceUsbDock(bool asleep) {
     const auto now = GetTime();
     host.SetBus(!asleep && registers.ClockEnabled(usbDockClock),
                 registers.GpioOutput(usbDockEnable) && registers.GpioOutput(usbDockPower), now);
-    if (host.Wake() <= now) host.Tick(now);
+    if (host.Wake() <= now) {
+        host.Tick(now);
+        cpuSpinRecheck(cpu);
+    }
     usbDockPollAt = ticks + timerHz / 1000;
 }
 
 void SocIpaq210::ReplaceUsbHost() {
     if (!networkSimulation.Frozen()) StopActiveSync();
+    // A state can be from just after the cable came out.
+    usbPlugReadyAt = GetTime() + usbDisconnectNs;
     if (usbHostHooks.replaced) usbHostHooks.replaced(usbHostHooks.context);
     usbHostAt = usbHostHooks.tick ? 0 : UINT64_MAX;
 }
@@ -392,6 +489,11 @@ std::shared_ptr<frondSync::ActiveSyncSession> SocIpaq210::StartActiveSync(bool l
     activeSync = std::make_shared<frondSync::ActiveSyncSession>(false, listApplications);
     activeSync->Start();
     return activeSync;
+}
+
+// Windows Mobile gives up on a connection by its own timers, and misses a cable when it is slow to see it go.
+uint64_t SocIpaq210::MinimumHz() {
+    return (activeSync && activeSync->Busy()) || GetTime() < usbPlugReadyAt ? CoreHz() : 0;
 }
 
 bool SocIpaq210::ActiveSyncRunning() const { return activeSync && activeSync->Running(); }
@@ -420,9 +522,14 @@ bool SocIpaq210::UsbEthernetIn(std::vector<uint8_t>& frame) {
 }
 
 void SocIpaq210::SetUsbCable(bool attached) {
-    if (usb == attached) return;
     if (!attached) StopActiveSync();
+    ReplugUsbCable(attached);
+}
+
+void SocIpaq210::ReplugUsbCable(bool attached) {
+    if (usb == attached) return;
     usb = attached;
+    if (!attached) usbPlugReadyAt = GetTime() + usbDisconnectNs;
     ApplyInputs(true);
     if (attached) {
         board->Registers().SetSystemWake(1u);
@@ -760,6 +867,7 @@ void SocIpaq210::Load(SavestateLoader<ChunkType>& loader) {
     if (!chunk) return;
     LoadChunkHelper helper(*chunk);
     if (version < 6) quickLogic.usb.Reset();
+    stepPhase = 0;  // not saved: every load goes on the same way
     SaveLoadBoard(helper, version < 6);
     if (version >= 2) {
         touch.SaveLoadAudio(helper);
