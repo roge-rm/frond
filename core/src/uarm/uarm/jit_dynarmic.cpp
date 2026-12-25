@@ -5740,6 +5740,7 @@ struct Env final : public A32::UserCallbacks {
             uint8_t *const p = (*e->pages)[e->Mva(va) >> 12];
             return uintptr_t(p) & 1 ? nullptr : p;
         }
+        uint32_t mva(uint32_t va) { return e->Mva(va); }
     };
     // One of the LZX decoder's loops from its head (wince_lzx_hle.h).
     bool LzxHle(uint32_t pc) {

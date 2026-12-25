@@ -12,7 +12,8 @@
 // natively (Env::LzxHle in jit_dynarmic.cpp). Each loop is entered at its head and left at its head again, or just
 // past it, after whole passes: every register, flag, stack word and table is what the guest's own code leaves there,
 // and each pass is charged the instructions the guest's code runs for it. A pass whose ticks don't fit the run's
-// budget, that touches a page without a direct host address or that finds bad data is left to the guest's code.
+// budget, that touches a page without a direct host address or that finds bad data is left to the guest's code, and so
+// is a loop whose tables or window lie over the decoder's own state or stack, which the loops here keep in registers.
 // Matched by a hash of the decoder's code, so another build runs its own code.
 
 namespace wincelzx {
@@ -68,7 +69,7 @@ constexpr uint32_t compare(uint32_t a, uint32_t b) {
 }
 
 // Host is the JIT's side: const uint8_t *read(va) and uint8_t *write(va), the byte's host address up to the end of its
-// 4 KB page, or null where the guest's own access has to run.
+// 4 KB page, or null where the guest's own access has to run, and uint32_t mva(va), the address with the process's slot.
 template <class Host>
 class Decoder {
    public:
@@ -145,6 +146,15 @@ class Decoder {
         std::memcpy(&v, in(va & ~3u), 4);
         return v;
     }
+    // Whether a bytes from va and b bytes from vb share none.
+    bool apart(uint32_t va, uint32_t a, uint32_t vb, uint32_t b) {
+        if (!a || !b) return true;
+        // Only addresses below 32 MB get the slot, so a range has to stay on one side.
+        if (a > 1u << 25 || (va ^ (va + a - 1)) >> 25 || (vb ^ (vb + b - 1)) >> 25) return false;
+        va = host.mva(va);
+        vb = host.mva(vb);
+        return va < vb ? vb - va >= a : va - vb >= b;
+    }
     void setWord(uint32_t va, uint32_t v) { std::memcpy(out(va), &v, 4); }
     void setHalf(uint32_t va, uint32_t v) {
         const uint16_t h = uint16_t(v);
@@ -218,6 +228,11 @@ class Decoder {
         bits.input = r[rInput];
         if (bits.count != int8_t(bits.count)) return false;
         uint32_t pos = r[rPos];
+        // The window, a match past its end and the first loops' second copy, against what is kept or stored below.
+        if (int32_t(pos) >= int32_t(end)) return false;
+        if (pos > 1u << 24 || size > 1u << 24 || mask > 1u << 24) return false;
+        const uint32_t reach = std::max(end, mask) + 302 + (first ? size : 0);
+        if (!apart(window, reach, state, sRepeat + 12) || !apart(window, reach, sp, 12)) return false;
         const uint64_t before = ran;
         while (int32_t(pos) < int32_t(end)) {
             // Nothing below changes the guest's state before the pass is known to fit.
@@ -435,6 +450,7 @@ class Decoder {
             const uint8_t *const p = in(at);
             if (*p != 0xe8) {
                 const uint32_t most = uint32_t(std::min<uint64_t>(left / 7, 0x1000 - (at & 0xfffu)));
+                if (!apart(at, most + 1, state + sCallSize, 8)) break;
                 const void *const found = std::memchr(p, 0xe8, most);
                 uint32_t n = found ? uint32_t(static_cast<const uint8_t *>(found) - p) : most;
                 in(at + n);
@@ -450,7 +466,7 @@ class Decoder {
                 take(7 * n);
                 continue;
             }
-            if (pos >= limit) break;
+            if (pos >= limit || !apart(at, 6, state + sCallSize, 8)) break;
             uint32_t v = 0;
             for (unsigned i = 0; i < 4; ++i) {
                 v |= byte(at + 1 + i) << (8 * i);
@@ -522,7 +538,7 @@ class Decoder {
         const uint32_t starts = sp + 80, weights = sp + 8;
         uint32_t i = r[1], node = r[7];
         if (!ok || (sp & 3) || (at & 1) || (tree & 3) || bits - 1 > 11 || down != 16 - bits || n > 0x400 || node > 0x800 ||
-            word(sp) != n)
+            word(sp) != n || !apart(at, 2u << bits, sp, 148) || !apart(tree, 8 * n, sp, 148))
             return false;
         // Every page of the table, so nothing stops a pass half way. The tree's come with the codes that use them.
         for (uint32_t o = 0; o < 2u << bits; o += 0x800) out(at + o);
@@ -634,6 +650,12 @@ class Decoder {
             r[1] != state + 0x2000 ||
             r[7] != list || r[11] != mod || word(sp + 12) != mod || word(sp + 8) != mod || word(sp + 16) != old)
             return false;
+        // The lengths read and written, against the state kept here and the stack.
+        if (int32_t(i) >= int32_t(n)) return false;
+        for (const uint32_t at : {old + i, to + i})
+            if (!apart(at, n - i, state + sInput, 8) || !apart(at, n - i, state + sBuffer, sError + 4 - sBuffer) ||
+                !apart(at, n - i, sp - 28, 28 + 0x2f4))
+                return false;
         while (int32_t(i) < int32_t(n)) {
             Bits b = bits;
             unsigned steps;
