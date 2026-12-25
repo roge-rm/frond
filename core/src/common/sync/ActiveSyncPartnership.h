@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -49,6 +50,16 @@ uint32_t EnsureLegacyPartnership(FrondRapi* client, uint32_t profileId, const st
 // The device's TIME_ZONE_INFORMATION in base64 from its registry, or empty when it can't be read.
 // source, if given, gets the registry key it came from.
 std::string ReadActiveSyncTimeZone(FrondRapi* client, std::string* source = nullptr);
+
+// A registry call for a partnership that failed while the connection is still up, where the same call can work later.
+struct LegacyCallFailed : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
+
+// A number Frond keeps beside its partnership on the handheld, new for each sync, or nothing. The handheld loses it
+// with its records in a hard reset, and has an earlier one after an older backup.
+std::optional<uint32_t> LegacySyncMark(FrondRapi* client, uint32_t profileId, const std::string& deviceGuid);
+void SetLegacySyncMark(FrondRapi* client, uint32_t profileId, const std::string& deviceGuid, uint32_t mark);
 
 }  // namespace frondSync
 

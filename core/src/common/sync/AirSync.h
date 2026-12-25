@@ -32,6 +32,16 @@ enum class ContactPhone { work, work2, home, home2, workFax, homeFax, radio, car
 void ApplyContactPhones(const std::map<ContactPhone, std::string>& phones, const std::set<ContactPhone>& known,
                         PimRecord& record);
 
+constexpr size_t contactPhoneSlots = 7;
+// The other way: the ones that have a value.
+std::map<ContactPhone, std::string> ContactPhones(const PimRecord& record);
+
+// How two items are compared, for every Windows CE handheld. The hash is of what a handheld shows, or empty for
+// an item it can't show. The name only looks for a record. Alike: at least half of the rest is the same.
+std::string PimItemHash(const PimRecord& item);
+std::string PimItemName(const PimRecord& item);
+bool PimItemsAlike(const PimRecord& a, const PimRecord& b);
+
 struct AirSyncResponse {
     int status{200};
     std::vector<std::pair<std::string, std::string>> headers;
@@ -134,6 +144,7 @@ bool AirSyncNewPartnership(SyncProfile& profile, const std::string& deviceKey, s
 // lost and then syncs no folder, so the old list's key stops counting and it starts again from 0.
 bool AirSyncNewFolderList(SyncProfile& profile, const std::string& deviceKey, std::string& error);
 std::string AirSyncBase64(const Bytes& data);
+bool AirSyncUnbase64(const std::string& text, Bytes& out);
 
 }  // namespace frondSync
 
