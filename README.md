@@ -80,7 +80,7 @@ The full manual is [Using Frond](doc/using-frond.md).
 | Palm | Pilot 1000 and 5000, PalmPilot Personal and Professional, 2 MB Upgrade, III, IIIx, IIIe, IIIxe, IIIc, V, Vx, VII, VII EZ, VIIx, m100, m105, m125, m130, m500, m505, m515, m520, i705 |
 | Palm Tungsten, Zire, Treo and T\|X | Tungsten T, T2, T3, C, E2, E3 and W, Zire 31 and 72, Z22, Treo 650, T\|X |
 | Handspring | Visor, Visor Deluxe, Solo, Platinum, Edge, Prism, Neo and Pro, Treo 90, 180, 180g, 270 and 300 |
-| Sony CLIÉ | S300, S320, S360, SJ22, SJ33, SL10, T415, T600C, T615C, T625C, T650C, T675C, N600C, N610C, N700C, N710C, N770C, NR70, NR70V, TG50, TH55, UX40, UX50, VZ90 |
+| Sony CLIÉ | S300, S320, S360, SJ22, SJ33, SL10, T415, T600C, T615C, T625C, T650C, T675C, N600C, N610C, N700C, N710C, N770C, NR70, NR70V, TG50, TH55, TJ25, UX40, UX50, VZ90 |
 | Other Palm OS | AlphaSmart Dana and Dana Wireless, Tapwave Zodiac 1 and 2, IBM WorkPad c500, HandEra 330, TRGpro, Acer s11, Legend P168 |
 | Windows Mobile | Dell Axim X51v, HP iPAQ 210, h4350 and rx1950, Microsoft Device Emulator (Pocket PC 2003 SE to Windows Mobile 6.5.3) |
 | Windows CE | HP 360LX, HP Jornada 720, 728 and 820 |
