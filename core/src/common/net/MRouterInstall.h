@@ -214,6 +214,7 @@ class InstallClient {
     // What a message 15 says, besides the stages of the install.
     static constexpr uint16_t failed = 6, done = 7, cancelled = 0xb, error = 0xc;
     static constexpr uint16_t unsignedFile = 1;  // message 11's reason
+    static constexpr size_t largestReply = 1u << 20;
 
     struct Reader {
         const Bytes& data;
@@ -294,10 +295,10 @@ class InstallClient {
 
     Bytes Call(Function function, const Bytes& data) {
         Bytes out;
-        for (uint16_t part = 1, parts = 1; part <= parts; ++part) {
+        for (uint32_t part = 1, parts = 1; part <= parts; ++part) {
             Bytes request{3, function};
-            Append16(request, part);
-            Append16(request, parts);
+            Append16(request, uint16_t(part));
+            Append16(request, uint16_t(parts));
             request.push_back(0);
             Append32(request, 0);
             if (part == 1) request.insert(request.end(), data.begin(), data.end());
@@ -305,6 +306,7 @@ class InstallClient {
             Require(reply.size() >= 11 && reply[0] == 3 && Read16(reply.data() + 2) == part);
             if (reply[6]) throw GuestError("Install", int8_t(reply[6]));
             parts = Read16(reply.data() + 4);
+            Require(reply.size() - 11 <= largestReply - out.size());
             out.insert(out.end(), reply.begin() + 11, reply.end());
         }
         Require(!out.empty());
