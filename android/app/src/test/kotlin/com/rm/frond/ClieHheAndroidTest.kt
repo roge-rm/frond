@@ -33,11 +33,11 @@ class ClieHheAndroidTest {
     }
 
     @Test fun theTjsTakeOneArchiveWithoutTheOtherModelsControls() {
-        for (id in listOf("sony-clie-tj25", "sony-clie-tj27")) {
+        for (id in listOf("sony-clie-tj25", "sony-clie-tj27", "sony-clie-tj35")) {
             val tj = checkNotNull(Device.byId(id))
             assertEquals("Split ROM ZIP", tj.firmwareLabel)
             assertFalse(tj.hasSecondaryNand)
-            assertFalse(tj.headphonesSupported)
+            assertEquals(id == "sony-clie-tj35", tj.headphonesSupported)
             assertFalse(tj.lowLatencyAudio)
             assertFalse(tj.gdbServer)
             assertTrue(tj.coreDefaultsFast)
@@ -61,6 +61,7 @@ class ClieHheAndroidTest {
             "CLIE-VZ90/Sony-VZ90.split_.zip" to "sony-clie-vz90",
             "CLIE-TJ25/Sony-TJ25.split_.zip" to "sony-clie-tj25",
             "CLIE-TJ27/Sony-TJ27.split_.zip" to "sony-clie-tj27",
+            "CLIE-TJ35/Sony-TJ35.split_.zip" to "sony-clie-tj35",
         )
         for ((filename, id) in filenames) {
             val archive = File(root, filename)

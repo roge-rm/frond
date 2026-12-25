@@ -248,7 +248,7 @@ data class Device internal constructor(
     // The image covers the whole flash and the big card ends before it.
     val flashTail: Boolean get() = id == "palm-tungsten-t3"
     val headphonesSupported: Boolean get() = pxaPalm || tungstenC || zaurus || zire31 || treo650 || h4350 || ipaq210 || jornada720 ||
-        ((clieHhe || aximX51v || maemo || id == "apple-emate300") && runs(HEADPHONES))
+        ((clieHhe || cohort == "clie-tj" || aximX51v || maemo || id == "apple-emate300") && runs(HEADPHONES))
     val sdWriteProtection: Boolean get() = pxaPalm || tungstenC || zaurus || zodiac || zire31 || treo650 || h4350 || ipaq210 || tungstenSlider || aximX51v || maemo
     // A 68k device's slots take linked card files through frond-68k's sd-, sd2- and ms- commands (SdCard, Cards).
     val linkedCards: Boolean get() = runs68k && storageSlots.isNotEmpty()
