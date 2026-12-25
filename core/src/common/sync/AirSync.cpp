@@ -1176,6 +1176,16 @@ std::string BodyHash(const std::string& body) {
     return Sha256Hex(reinterpret_cast<const uint8_t*>(normalized.data()), normalized.size());
 }
 
+// True when an item has only the start of its note.
+bool NoteCut(const WbxmlNode& data, const BodyTags& tags) {
+    const auto* body = data.Find(tags.page, tags.body);
+    const auto* size = tags.size ? data.Find(tags.page, tags.size) : nullptr;
+    const auto* truncated = data.Find(tags.page, tags.truncated);
+    return (truncated && (truncated->opaque || !truncated->children.empty() || truncated->text != "0")) ||
+           (size && (size->opaque || !size->children.empty() || !body ||
+                     Number(size->text, -1) != int(BodyCharacters(body->text))));
+}
+
 // The note, its rich form and the picture. With replace, what the item leaves out is cleared.
 // Otherwise it stays: WM5 leaves them out of a Change that doesn't touch them, and sends an
 // empty element to clear one (MS-ASCMD 2.2.3.24).
@@ -1185,11 +1195,7 @@ void ApplyBody(const WbxmlNode& data, PimRecord& record, const SupportedFields& 
     if (body && (body->opaque || !body->children.empty() || body->text.size() > maxIncomingBody))
         throw std::runtime_error("Invalid AirSync body");
 
-    const auto* size = tags.size ? data.Find(tags.page, tags.size) : nullptr;
-    const auto* truncated = data.Find(tags.page, tags.truncated);
-    const bool incomplete = (truncated && (truncated->opaque || !truncated->children.empty() || truncated->text != "0")) ||
-                            (size && (size->opaque || !size->children.empty() || !body ||
-                                      Number(size->text, -1) != int(BodyCharacters(body->text))));
+    const bool incomplete = NoteCut(data, tags);
     const auto* rtf = data.Find(tags.page, tags.rtf);
     ValidatePayload(rtf, maxRtf, true);
     const bool richOnly = !body && !incomplete && rtf && !rtf->text.empty();
@@ -1391,6 +1397,101 @@ bool Alike(const PimRecord& a, const PimRecord& b, const Zone& zone) {
     return same && all - same <= same;
 }
 
+// Text without what a handheld can change by itself: line ends, and spaces at the end of a line.
+std::string Trimmed(const std::string& text) {
+    std::string out;
+    for (const char c : PlainLineEnds(text)) {
+        if (c == '\n') out.erase(out.find_last_not_of(" \t\r") + 1);
+        out += c;
+    }
+    return out.erase(out.find_last_not_of(" \t\r\n") + 1);
+}
+
+// A record as it is compared with an item from the device. The end date of a repeat stands for its
+// count too, and the text of a note for its rich form.
+PimRecord Compared(PimRecord r) {
+    for (auto& [name, value] : r.fields) value = Trimmed(value);
+    r.category = Trimmed(r.category);
+    r.fields.erase("airsyncRtf");
+    r.fields.erase("repeatOccurrences");
+    if (const auto text = Field(r, "exceptions"); !text.empty()) {
+        std::set<std::string> days;
+        for (size_t from = 0; from <= text.size();) {
+            const auto comma = std::min(text.find(',', from), text.size());
+            days.insert(text.substr(from, comma - from));
+            from = comma + 1;
+        }
+        std::string sorted;
+        for (const auto& day : days) sorted += (sorted.empty() ? "" : ",") + day;
+        r.fields["exceptions"] = sorted;
+    }
+    return r;
+}
+std::optional<std::string> ComparedHash(const PimRecord& r, const Zone& zone) { return UnlinkedHash(Compared(r), zone); }
+
+using Details = std::map<Tag, WbxmlNode>;
+Details DetailsOf(const PimRecord& r, const Zone& zone) {
+    Details out;
+    for (auto& node : ItemData(Compared(r), zone, false).children)
+        if (T(node.page, node.tag) != T(pageContacts, ct::FileAs)) out.emplace(T(node.page, node.tag), node);
+    return out;
+}
+
+// Whether a has everything b has. A note has another one it starts with. No repeat and no
+// exceptions say something too, so those have to be the same. When an event is and whether it's
+// private are always there.
+bool Covers(const Details& a, const Details& b, PimKind kind) {
+    const auto tags = LegacyBody(kind);
+    if (kind == PimKind::calendar)
+        for (const auto tag : {T(pageCalendar, cal::Recurrence), T(pageCalendar, cal::Exceptions)})
+            if (a.count(tag) != b.count(tag)) return false;
+    return std::all_of(b.begin(), b.end(), [&](const auto& detail) {
+        const auto at = a.find(detail.first);
+        if (at == a.end()) return false;
+        if (detail.first == T(tags.page, tags.body)) return at->second.text.compare(0, detail.second.text.size(), detail.second.text) == 0;
+        return EncodeWbxml(at->second) == EncodeWbxml(detail.second);
+    });
+}
+
+// True when an item has something a record has no room for: an occurrence that was changed, or
+// more phone numbers.
+bool HoldsMore(const WbxmlNode& data, const PimRecord& r) {
+    if (const auto* list = r.kind == PimKind::calendar ? data.Find(pageCalendar, cal::Exceptions) : nullptr)
+        return std::any_of(list->children.begin(), list->children.end(), [](const WbxmlNode& item) { return item.Text(pageCalendar, cal::Deleted) != "1"; });
+    if (r.kind != PimKind::contacts) return false;
+    std::set<Tag> places;
+    for (const auto& [slot, tag] : PhonePlaces(r)) places.insert(tag);
+    for (int label = 0; label < 8; ++label)
+        for (const auto tag : PhoneTags(label))
+            if (!data.Text(uint8_t(tag >> 8), uint8_t(tag)).empty() && !places.count(tag)) return true;
+    return false;
+}
+
+// Which side has everything the other has.
+enum class Fuller { both, profile, device, neither };
+
+// Compares a whole item from the device with the record it can be. What the device doesn't
+// support, and the rest of a note it cut short, count as the same.
+Fuller Compare(const WbxmlNode& data, const PimRecord& record, const Zone& zone, const SupportedFields& supported) {
+    // Both as the device writes them, which has fewer priorities and reminder times.
+    PimRecord ours = record;
+    ApplyItemFields(ItemData(record, zone, false), ours, zone, {});
+    PimRecord theirs = ours;
+    ApplyWhole(data, theirs, zone, supported);
+    const auto tags = LegacyBody(record.kind);
+    const auto updates = [&](uint8_t tag) { return Updates(data, tags.page, tag, supported); };
+    const auto note = Trimmed(Field(ours, "note")), sent = Trimmed(data.Text(tags.page, tags.body));
+    if (NoteCut(data, tags)) StoreField(theirs, "note", note.compare(0, sent.size(), sent) == 0 ? note : sent);
+    else if (!updates(tags.body) && !updates(tags.rtf)) StoreField(theirs, "note", note);
+    if (record.kind == PimKind::contacts && !updates(ct::Picture)) StoreField(theirs, "airsyncPicture", Field(ours, "airsyncPicture"));
+    if (record.kind == PimKind::calendar && updates(cal::Exceptions) && !data.Find(pageCalendar, cal::Exceptions))
+        theirs.fields.erase("exceptions");
+    if (HoldsMore(data, theirs)) return Fuller::neither;
+    const auto here = DetailsOf(ours, zone), there = DetailsOf(theirs, zone);
+    const bool profile = Covers(here, there, record.kind), device = Covers(there, here, record.kind);
+    return profile ? device ? Fuller::both : Fuller::profile : device ? Fuller::device : Fuller::neither;
+}
+
 std::string ItemId(const FolderInfo& folder, int64_t recordId) { return std::string(folder.id) + ":" + std::to_string(recordId); }
 int64_t RecordIdOf(const FolderInfo& folder, const std::string& serverId) {
     const std::string prefix = std::string(folder.id) + ":";
@@ -1449,14 +1550,12 @@ void Must(bool ok, const std::string& error) {
 //   changed on the device since, so a Change or Delete is compared with that link too.
 // - airsync-commanded-clients, airsync-lost-clients: "<id>:<ClientId>,..." of the Adds in those.
 //   WM5 keeps an item's ClientId until it has the answer.
-// - airsync-former: "<trusted>|<ids>", while the device starts again from SyncKey 0 and uploads
+// - airsync-former: "0|<ids>", while the device starts again from SyncKey 0 and uploads
 //   its items. "<scope>/former" has the links from before, so an item that is only old on one
 //   side finds its record instead of making a second one; ids are the ones already found.
-//   Trusted: every answer behind those links was confirmed.
 // - airsync-older: "1" while the device's items may be older than its links or typed in again:
 //   it posted an earlier key or folder list key, as an older session does, or got a new
 //   partnership after a reset.
-// - airsync-tracked: "1" once the device has confirmed an answer of this kind.
 // - "<scope>/owed": records with an edit from an uploaded copy the device was told to drop. The
 //   item it keeps is older until it has been sent that edit.
 // - airsync-held: the last key an estimate request showed the device has.
@@ -1495,8 +1594,6 @@ class CollectionSync {
             ClearLost();
             ClearLinks("/owed", owed);
             // An item not found yet keeps the link from the first start: the device has that version.
-            const bool tracked = sure && profile.DeviceValue(scope, "airsync-tracked") == "1";
-            trusted = former.empty() ? tracked : trusted && tracked;
             for (const auto& [id, link] : links) {
                 if (!former.count(id) || found.count(id)) {
                     SaveLink("/former", link);
@@ -1538,7 +1635,6 @@ class CollectionSync {
         next = std::stoll(stored) + 1;
         if (key == stored) {
             if (!base.empty()) outcome = Outcome::confirmed;
-            Must(profile.SetDeviceValue(scope, "airsync-tracked", "1", &error), error);
             for (auto it = owed.begin(); it != owed.end();) {
                 const auto id = (it++)->first;
                 if (!Owed(id, links, resend)) ForgetOwed(id);
@@ -1625,10 +1721,8 @@ class CollectionSync {
         outcome = restart ? Outcome::stale : key == stored ? Outcome::confirmed : key == base ? Outcome::lost : Outcome::none;
         if (restart) NoteOlder(key, stored);
         std::string error;
-        if (outcome == Outcome::confirmed && !base.empty()) {
-            Must(profile.SetDeviceValue(scope, "airsync-tracked", "1", &error), error);
+        if (outcome == Outcome::confirmed && !base.empty())
             Must(profile.SetDeviceValue(scope, "airsync-held", key, &error), error);
-        }
         const bool again = outcome == Outcome::lost;
         int count = 0;
         if (action == PimAction::handheldOverwrites) {
@@ -1738,7 +1832,6 @@ class CollectionSync {
         former = ReadLinks("/former");
         owed = ReadLinks("/owed");
         const auto start = profile.DeviceValue(scope, "airsync-former");
-        trusted = start.compare(0, 2, "1|") == 0;
         found = start.size() > 2 ? ParseIds(start.substr(2)) : std::set<int64_t>();
         commanded = ReadLinks("/commanded");
         commandedClients = ParseClients(profile.DeviceValue(scope, "airsync-commanded-clients"));
@@ -1762,10 +1855,8 @@ class CollectionSync {
             ClearLost();
             ClearLinks("/owed", owed);
             lostKey = 0;
-            trusted = false;
             std::string error;
-            for (const char* name : {"airsync-tracked", "airsync-held"})
-                Must(profile.SetDeviceValue(scope, name, "", &error), error);
+            Must(profile.SetDeviceValue(scope, "airsync-held", "", &error), error);
         } else if (parts.size() == 5 && Digits(parts[0])) {
             base = parts[0];
             beforeResend = ParseIds(parts[1]);
@@ -1787,7 +1878,7 @@ class CollectionSync {
         // The answer's key is stored before this.
         set("airsync-before", base + "|" + FormatIds(beforeResend) + "|" + FormatKeyed(beforeUnconfirmedKey, beforeUnconfirmed) +
                                   "|" + FormatIds(beforeFound) + "|" + profile.DeviceValue(scope, "airsync-synckey"));
-        set("airsync-former", former.empty() ? std::string() : (trusted ? "1|" : "0|") + FormatIds(found));
+        set("airsync-former", former.empty() ? std::string() : "0|" + FormatIds(found));
     }
 
     // Starts the record of what this answer changes.
@@ -1877,6 +1968,7 @@ class CollectionSync {
         if (text.empty() || text == timeZone || !Zone(text).Valid() || Zone(text).SameRules(zone)) return zone;
         timeZone = text;
         zone = Zone(text);
+        if (!formerViews.empty()) ReadFormer();
         std::string error;
         Must(profile.SetDeviceValue(zoneKey, "airsync-timezone", text, &error), error);
         // Items sent with the earlier zone go again with the right times. This is only needed
@@ -1982,7 +2074,7 @@ class CollectionSync {
             // Another item in this request is the one that made it.
             if (!own && client != lostClients.end() && clientIds.count(client->second)) continue;
             const auto had = ViewRecord(link);
-            if (had && UnlinkedHash(*had, zone) == hash) same = id;
+            if (had && ComparedHash(*had, zone) == hash) same = id;
         }
         return same;
     }
@@ -2040,31 +2132,37 @@ class CollectionSync {
         if (former.count(id)) found.insert(id);
     }
 
-    // How many of the Adds in this request that aren't an old view have each name.
-    void CountNames(const WbxmlNode& commands) {
+    void ReadFormer() {
+        formerViews.clear();
         for (const auto& [id, link] : former)
             if (const auto had = ViewRecord(link))
-                if (const auto hash = UnlinkedHash(*had, zone)) formerViews[id] = *hash;
-        std::set<std::string> views;
-        for (const auto& [id, hash] : formerViews) views.insert(hash);
+                if (const auto hash = ComparedHash(*had, zone)) formerViews[id] = *hash;
+    }
+
+    // How many of the Adds in this request that aren't an old view have each name.
+    void CountNames(const WbxmlNode& commands) {
+        ReadFormer();
         for (const auto& command : commands.children) {
             const auto* data = command.tag == as::Add ? command.Find(pageAirSync, as::ApplicationData) : nullptr;
             if (!data) continue;
             PimRecord record;
             record.kind = folder.kind;
             try {
-                ApplyItem(*data, record, zone);
+                ApplyItem(*data, record, Learn(*data));
             } catch (const std::exception&) {
                 continue;
             }
-            if (!views.count(UnlinkedHash(record, zone).value_or(""))) ++names[Name(record)];
+            const auto hash = ComparedHash(record, zone).value_or("");
+            if (std::none_of(formerViews.begin(), formerViews.end(), [&](const auto& view) { return view.second == hash; }))
+                ++names[Name(Compared(record))];
         }
     }
 
     // Joins an uploaded item to the record it was linked to before the device started again.
-    // Returns the ServerId to answer with, or nothing for an item that is new.
+    // Returns the ServerId to answer with, or nothing for an item that becomes a record of its own.
+    // That's a conflict when both sides have something the other hasn't.
     std::optional<std::string> Rejoin(const WbxmlNode& data, const PimRecord& item, const std::string& hash,
-                                      const std::string& clientId, const std::string& droppedId) {
+                                      const std::string& clientId, const std::string& droppedId, bool& conflict) {
         std::string error;
         // The device was already sent the record, or it's gone here: the device's own copy goes.
         const auto drop = [&](int64_t id) {
@@ -2084,31 +2182,53 @@ class CollectionSync {
             Found(id);
             return ItemId(folder, id);
         }
-        // Changed on the device: only for a record the profile left alone, when no other item could
-        // be meant and most of it is the same. Anything less stays a separate item.
-        const auto name = Name(item);
-        if (!trusted || name.empty() || names[name] != 1) return std::nullopt;
+        // Another version, and which of the two is newer can't be told: the device can have an older
+        // session or backup put back. Only when no other item or record of its name could be meant.
+        const auto name = Name(Compared(item));
+        if (name.empty() || names[name] != 1) return std::nullopt;
         std::optional<PimRecord> match;
         for (const auto& local : profile.PimRecords(folder.kind)) {
-            if (local.archived || Name(local) != name) continue;
+            if (local.archived || Name(Compared(local)) != name) continue;
             if (match) return std::nullopt;
             match = local;
         }
         if (!match) return std::nullopt;
         const auto id = match->id;
         const auto was = former.find(id);
-        if (was == former.end() || found.count(id) || was->second.revision != match->revision || !Alike(*match, item, zone))
+        if (was == former.end() || found.count(id)) return std::nullopt;
+        auto fuller = Fuller::neither;
+        try {
+            fuller = Compare(data, *match, zone, supported);
+        } catch (const std::exception&) {
             return std::nullopt;
-        const bool more = ApplyUpload(data, *match);
-        Must(profile.SavePimRecord(*match, error), error);
-        ++counts.fromDevice;
-        // When it was already sent, the older version there gets this one as a Change.
-        if (links.count(id)) {
-            DropCopy(LinkTo(*match), clientId, droppedId);
-            return droppedId;
         }
-        Remember(*match);
-        if (more) SendBack(*match);
+        // The device never had what was edited here since, so that isn't replaced.
+        if (fuller == Fuller::device && was->second.revision != match->revision) fuller = Fuller::neither;
+        if (fuller == Fuller::neither) {
+            conflict = true;
+            return std::nullopt;
+        }
+        if (fuller == Fuller::device) {
+            ApplyChange(data, *match, zone, supported);
+            Must(profile.SavePimRecord(*match, error), error);
+            ++counts.fromDevice;
+            // When it was already sent, the older version there gets this one as a Change.
+            if (links.count(id)) {
+                DropCopy(LinkTo(*match), clientId, droppedId);
+                return droppedId;
+            }
+        } else if (links.count(id)) {
+            return drop(id);
+        }
+        if (fuller == Fuller::profile) {
+            // No revision is 0, so the profile's goes to the device.
+            auto theirs = item;
+            theirs.id = id;
+            const auto view = ItemView(theirs, zone);
+            SetLink({uint32_t(id), id, 0, view ? Base64(*view) : std::string()});
+        } else {
+            Remember(*match);
+        }
         Commanded(id, clientId);
         Found(id);
         return ItemId(folder, id);
@@ -2147,13 +2267,13 @@ class CollectionSync {
             ids.insert(found.begin(), found.end());
             for (const auto id : ids) {
                 const auto local = profile.FindPimRecord(id);
-                if (local && !local->deleted && !local->archived && links.count(id) && UnlinkedHash(*local, zone) == hash)
+                if (local && !local->deleted && !local->archived && links.count(id) && ComparedHash(*local, zone) == hash)
                     return local;
             }
             return std::nullopt;
         }
         for (const auto& local : profile.PimRecords(folder.kind))
-            if (!local.archived && !links.count(local.id) && UnlinkedHash(local, zone) == hash) return local;
+            if (!local.archived && !links.count(local.id) && ComparedHash(local, zone) == hash) return local;
         return std::nullopt;
     }
 
@@ -2181,7 +2301,7 @@ class CollectionSync {
             } catch (const std::exception&) {
                 return Reply(replies, as::Add, clientId, {}, "6");
             }
-            const auto hash = UnlinkedHash(record, zone);
+            const auto hash = ComparedHash(record, zone);
             if (!hash) return Reply(replies, as::Add, clientId, {}, "6");
             // Sent again after a lost answer: the record it made then, edited here since or not.
             if (const auto id = LostAdd(clientId, *hash)) {
@@ -2198,17 +2318,20 @@ class CollectionSync {
                 auto local = profile.FindPimRecord(*id);
                 const bool live = local && !local->deleted && !local->archived;
                 if (live && (action == PimAction::handheldOverwrites || local->revision == lost.at(*id).revision)) {
+                    const auto had = ItemHash(*local, zone);
                     const bool more = ApplyUpload(*data, *local);
-                    Must(profile.SavePimRecord(*local, error), error);
-                    if (links.count(*id)) {
+                    // It can differ only in what the device doesn't support or cut short.
+                    if (ItemHash(*local, zone) != had) {
+                        Must(profile.SavePimRecord(*local, error), error);
                         ++counts.fromDevice;
+                    }
+                    if (links.count(*id)) {
                         DropCopy(LinkTo(*local), clientId, droppedId);
                         return Reply(replies, as::Add, clientId, droppedId, "1");
                     }
                     Remember(*local);
                     if (more) SendBack(*local);
                     Commanded(*id, clientId);
-                    ++counts.fromDevice;
                     return Reply(replies, as::Add, clientId, ItemId(folder, *id), "1");
                 }
                 // Changed here too: each version becomes an item of its own.
@@ -2230,7 +2353,7 @@ class CollectionSync {
                 return Reply(replies, as::Add, clientId, droppedId, "1");
             }
             if (action == PimAction::synchronize && !former.empty())
-                if (const auto reply = Rejoin(*data, record, *hash, clientId, droppedId))
+                if (const auto reply = Rejoin(*data, record, *hash, clientId, droppedId, conflict))
                     return Reply(replies, as::Add, clientId, *reply, "1");
             Must(profile.SavePimRecord(record, error), error);
             Remember(record);
@@ -2414,7 +2537,6 @@ class CollectionSync {
     std::map<int64_t, PimLink> commanded;  // links as the device's commands in this answer left them
     std::string base;             // the key the last answer was sent for
     int64_t beforeUnconfirmedKey{0}, lostKey{0};
-    bool trusted{false};
     std::map<int64_t, std::string> formerViews;  // hashes, read for a request with commands
     std::map<std::string, int> names;            // of this request's Adds
     Outcome outcome{Outcome::none};
