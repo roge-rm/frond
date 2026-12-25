@@ -112,6 +112,9 @@ class ActiveSyncSession {
     enum class RapiPort { idle, wanted, refused, silent, connected };
     std::atomic<RapiPort> rapiPort{RapiPort::idle};
     std::atomic<unsigned> rapiRefusals{0};
+    // Not Transport::legacy: the handheld has its password behind it and is about to be asked for its RAPI
+    // connection. A second one to port 990 before that is from a handheld that started over.
+    std::atomic<bool> rapiExpected{false};
     // True from before a password is sent until its reply, for the link.
     std::atomic<bool> passwordSent{false};
     // Stays true from before the first password is sent, for logs of raw bytes to leave them out.

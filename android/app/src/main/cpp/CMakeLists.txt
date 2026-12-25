@@ -143,7 +143,7 @@ target_link_libraries(frondcore PUBLIC slirp
 # phone and the Wi-Fi router, as libcommon-net.a on the desktop. The phone's IrDA stack
 # (common/ir) is in frondcommon.
 add_library(frondnet STATIC "${COMMON}/net/SlirpIp.cpp" "${COMMON}/net/WifiRouter.cpp" "${COMMON}/net/DesktopLink.cpp"
-    "${COMMON}/net/LegacySyncLink.cpp"
+    "${COMMON}/net/LegacySyncLink.cpp" "${COMMON}/net/SerialSyncLink.cpp"
     "${COMMON}/web/K163.cpp" "${COMMON}/web/SpinCrypto.cpp" "${COMMON}/web/SpinPki.cpp"
     "${COMMON}/web/SpinSession.cpp" "${COMMON}/web/SpinTls.cpp" "${COMMON}/web/WebService.cpp"
     "${COMMON}/web/HtmlToWmlc.cpp" "${COMMON}/web/WebText.cpp" "${COMMON}/web/ImageToPbmp.cpp"

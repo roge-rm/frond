@@ -60,7 +60,8 @@ struct DeviceInfo {
 // Gets the handheld past its password, or throws. Takes its Windows CE version and the number for its password.
 using Unlocker = std::function<void(const DeviceInfo&, uint32_t major, uint32_t minor, uint32_t state)>;
 
-DeviceInfo Connect(SyncStream& control, SyncStream& rapi, const Unlocker& unlock = {}) {
+// Sets rapiExpected right before it asks for the RAPI connection.
+DeviceInfo Connect(SyncStream& control, SyncStream& rapi, std::atomic<bool>& rapiExpected, const Unlocker& unlock) {
     // SynCE dccm RNDIS handshake. The information record sent by WM5 follows
     // the command 4 and size. Read the current partnership without changing it.
     uint32_t command = Read32(control, "Windows Mobile did not open its ActiveSync connection.", 90000);
@@ -101,11 +102,11 @@ DeviceInfo Connect(SyncStream& control, SyncStream& rapi, const Unlocker& unlock
     const uint32_t count = Get32(data.data() + pos);
     if (count > 6 || size - pos < 8 + count * 8) throw std::runtime_error("Invalid ActiveSync components.");
     if (const auto state = Get32(data.data() + pos + 4 + count * 8)) {
-        if (!unlock) throw std::runtime_error("The Windows Mobile device has a password.");
         unlock(info, Get32(data.data() + 16), Get32(data.data() + 20), state);
     }
 
     constexpr uint32_t requestId = 1;
+    rapiExpected = true;
     Send(control, {5, 4, requestId});
     if (Read32(rapi, "Windows Mobile did not open its RAPI connection.") != requestId)
         throw std::runtime_error("Unexpected ActiveSync RAPI connection.");
@@ -535,6 +536,7 @@ void ActiveSyncSession::Start() {
     rapiPort = RapiPort::idle;
     rapiRefusals = 0;
     rapiUnavailable = false;
+    rapiExpected = false;
     passwordCancelled = false;
     running = true;
     worker = std::thread(&ActiveSyncSession::Run, this);
@@ -679,7 +681,7 @@ void ActiveSyncSession::WaitForUnlock(SyncPipe::End& control, bool asks) {
 void ActiveSyncSession::ReadApplications(SyncPipe::End& control, SyncStream& rapi) {
     try {
         if (transport == Transport::legacy) throw std::runtime_error("This handheld can't list its programs.");
-        Connect(control, rapi, [&](const DeviceInfo& info, uint32_t major, uint32_t minor, uint32_t state) {
+        Connect(control, rapi, rapiExpected, [&](const DeviceInfo& info, uint32_t major, uint32_t minor, uint32_t state) {
             Unlock(control, info.name, major, minor, state);
         });
         auto client = OpenRapi(rapi);
@@ -773,7 +775,7 @@ void ActiveSyncSession::Run() {
                 client = OpenRapi(rapi, true);
                 info.guid = ReadNetworkGuid(client.get());
             } else {
-                info = Connect(control, rapi, [&](const DeviceInfo& found, uint32_t major, uint32_t minor, uint32_t state) {
+                info = Connect(control, rapi, rapiExpected, [&](const DeviceInfo& found, uint32_t major, uint32_t minor, uint32_t state) {
                     Unlock(control, found.name, major, minor, state);
                 });
             }
