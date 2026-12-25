@@ -502,14 +502,20 @@ std::string ActiveSyncSession::ReplicatePocketOutlook(FrondRapi* client, SyncPro
     const bool known = mark && ("," + stored + ",").find("," + std::to_string(*mark) + ",") != std::string::npos;
     const bool wasCut = !profile.DeviceValue(key, cutKey).empty();
     if (!known || wasCut) must(PocketOutlookStartAgain(profile, key, error, known));
-    const auto setMark = [&](std::optional<uint32_t> from) {
+    const auto setMark = [&](std::optional<uint32_t> from, int tries) {
         const auto next = uint32_t(std::random_device{}()) | 1u;
         must(profile.SetDeviceValue(key, markKey, (from ? std::to_string(*from) + "," : std::string()) + std::to_string(next), &error));
-        SetLegacySyncMark(client, profile.PcId(), guid, next);
+        while (true) try {
+            SetLegacySyncMark(client, profile.PcId(), guid, next);
+            break;
+        } catch (const LegacyCallFailed&) {
+            if (!--tries) throw;
+            std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        }
         must(profile.SetDeviceValue(key, markKey, std::to_string(next), &error));
         return next;
     };
-    const auto current = setMark(known ? mark : std::nullopt);
+    const auto current = setMark(known ? mark : std::nullopt, 1);
 
     struct Closer {
         ActiveSyncSession& session;
@@ -539,7 +545,8 @@ std::string ActiveSyncSession::ReplicatePocketOutlook(FrondRapi* client, SyncPro
     must(profile.SetDeviceValue(key, cutKey, "1", &error));
     const auto finish = [&] {
         CloseReplication();
-        setMark(current);
+        // Everything is done but this, and without it the next sync takes this one for cut off.
+        setMark(current, 3);
         must(profile.SetDeviceValue(key, cutKey, "", &error));
     };
     PocketOutlookCounts counts;

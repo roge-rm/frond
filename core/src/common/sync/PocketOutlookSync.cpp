@@ -70,6 +70,12 @@ std::optional<RraRecord> Unpack(const std::string& text) {
 }
 std::string Pack(const RraRecord& raw) { return AirSyncBase64(EncodeRraRecord(raw)); }
 
+// A former link of the same handheld keeps the id it had there in front of the record, as "id:".
+std::string Record(const std::string& text) { return text.substr(text.find(':') + 1); }
+uint32_t FormerId(const std::string& text) {
+    return text.find(':') == std::string::npos ? 0 : uint32_t(std::strtoul(text.c_str(), nullptr, 10));
+}
+
 class KindSync {
    public:
     KindSync(RraClient& handheld, SyncProfile& profile, const std::string& deviceKey, const Kind& kind, uint32_t type,
@@ -92,16 +98,21 @@ class KindSync {
         Recount(others);
         InBatches(others, [&](uint32_t id) { Unknown(id); });
         Missing();
-        Send();
-        // Every record of the handheld has its place now. A write that never got there says nothing about a record
-        // someone makes later.
+        // Every record of the handheld has its place now, except the ones left alone. What was linked or sent before
+        // says nothing about a record someone makes later, also when the handheld refuses one below.
         if (!counts.unfinished) {
             std::string error;
             Change change(profile);
-            for (const auto& [record, link] : former) Must(profile.RemovePimLink(scope + "/former", uint32_t(record), error), error);
-            for (const auto& [record, sent] : pending) Must(profile.ClearPendingPimWrite(scope, record, error), error);
-            if (!counts.deletesWait) Must(profile.FinishPimAction(deviceKey, kind.kind, action, error), error);
+            for (const auto& [record, link] : former)
+                if (!heldRecords.count(record)) Must(profile.RemovePimLink(scope + "/former", uint32_t(record), error), error);
+            for (const auto& [record, sent] : pending)
+                if (!heldRecords.count(record)) Must(profile.ClearPendingPimWrite(scope, record, error), error);
             change.Commit();
+        }
+        Send();
+        if (!counts.unfinished && !counts.deletesWait) {
+            std::string error;
+            Must(profile.FinishPimAction(deviceKey, kind.kind, action, error), error);
         }
     }
 
@@ -110,10 +121,17 @@ class KindSync {
     bool Retry() {
         std::vector<std::string> left;
         for (const auto& version : refused)
-            if (again.count(version)) left.push_back(version);
+            if (again.count(version) || againExtra.count(version) || waits.count(version)) left.push_back(version);
         if (left != refused) refused = left, SaveRefused();
         bool open = true;
         for (const auto& version : left) {
+            if (waits.count(version)) continue;
+            if (const auto extra = againExtra.find(version); extra != againExtra.end()) {
+                if (handheld.Fresh(type).count(extra->second) || !handheld.Ids(type).count(extra->second)) counts.unfinished = true;
+                else if (!open || !RemoveExtra(extra->second)) open = false, SkipExtra();
+                else refused.erase(std::find(refused.begin(), refused.end(), version)), SaveRefused();
+                continue;
+            }
             auto local = *profile.FindPimRecord(again.at(version));
             const auto at = byRecord.find(local.id);
             if (at != byRecord.end() && (handheld.Fresh(type).count(at->second) || !handheld.Ids(type).count(at->second))) {
@@ -129,7 +147,7 @@ class KindSync {
                 continue;
             } catch (const RraRefused&) {
                 open = false;
-                if (Gone(local)) Refuse(local);
+                if (Gone(local)) Refuse(Version(local));
             }
             SkipLocal(local);
         }
@@ -137,6 +155,7 @@ class KindSync {
     }
     void SkipRetries() {
         for (const auto& [version, record] : again) SkipLocal(*profile.FindPimRecord(record));
+        for (size_t i = 0; i < againExtra.size(); ++i) SkipExtra();
     }
 
    private:
@@ -144,8 +163,8 @@ class KindSync {
         std::string error;
         const auto read = [&](const std::string& from, const auto& take) {
             for (const auto& link : profile.PimLinks(from, error)) {
-                auto raw = Unpack(link.guestHash);
-                take(Linked{link.guestId, link.recordId, link.revision, raw.value_or(RraRecord{}), raw.has_value()});
+                auto raw = Unpack(Record(link.guestHash));
+                take(Linked{from == scope ? link.guestId : FormerId(link.guestHash), link.recordId, link.revision, raw.value_or(RraRecord{}), raw.has_value()});
             }
             Must(error.empty(), error);
         };
@@ -202,6 +221,9 @@ class KindSync {
         for (const auto id : left) held.insert(id), counts.unfinished = true;
         for (const auto id : held)
             if (const auto link = links.find(id); link != links.end()) heldRecords.insert(link->second.record);
+        // Before a sync that was cut off these were linked, so what's left alone is known by its number.
+        for (const auto& [record, was] : former)
+            if (was.id && held.count(was.id) && !byRecord.count(record)) heldRecords.insert(record);
     }
 
     void InBatches(const std::vector<uint32_t>& ids, const std::function<void(uint32_t)>& each) {
@@ -281,8 +303,9 @@ class KindSync {
 
     // A version of a record the handheld refused. It's tried last from then on, until the record changes.
     static std::string Version(const PimRecord& local) { return std::to_string(local.id) + ":" + std::to_string(local.revision); }
-    void Refuse(const PimRecord& local) {
-        const auto version = Version(local);
+    // The same for one that's only on the handheld.
+    static std::string Version(uint32_t id) { return "handheld:" + std::to_string(id); }
+    void Refuse(const std::string& version) {
         refused.erase(std::remove(refused.begin(), refused.end(), version), refused.end());
         refused.push_back(version);
         SaveRefused();
@@ -362,14 +385,15 @@ class KindSync {
         }
         // Sent before, without an answer. Then what the profile had when it was last on the handheld. The profile's
         // record can have changed or gone since, and that stands. Only a write without an answer is no proof that
-        // this one came from here, so it never deletes one.
+        // this one came from here, so it never deletes one that wasn't linked before.
         std::optional<PimRecord> gone;
         for (const auto* from : {&pending, &former})
             for (const auto& [record, was] : *from) {
                 if (!was.readable || byRecord.count(record) || Hash(was.raw) != hash) continue;
                 const auto local = profile.FindPimRecord(record);
                 if (!local) continue;
-                if (from == &pending && Gone(*local) && action == PimAction::synchronize) {
+                const auto linked = former.find(record);
+                if (from == &pending && Gone(*local) && action == PimAction::synchronize && (linked == former.end() || linked->second.id != id)) {
                     gone = local;
                     continue;
                 }
@@ -518,6 +542,21 @@ class KindSync {
         ++counts.deleted;
     }
 
+    // Deletes one that's only on the handheld. Returns false when it refuses that.
+    bool RemoveExtra(uint32_t id) {
+        try {
+            handheld.Delete(type, id);
+        } catch (const RraRefused& failure) {
+            Refuse(Version(id));
+            profile.Log(deviceKey, std::string("ActiveSync: Pocket Outlook: ") + failure.what());
+            return false;
+        }
+        ++counts.deleted;
+        return true;
+    }
+    void SkipExtra() { Skip("A record can't be deleted on the handheld."); }
+    bool Refused(const std::string& version) const { return std::find(refused.begin(), refused.end(), version) != refused.end(); }
+
     void Send() {
         if (action == PimAction::handheldOverwrites) return;
         for (const auto id : extra) {
@@ -525,21 +564,24 @@ class KindSync {
                 counts.unfinished = true;
                 continue;
             }
+            const auto version = Version(id);
             if (!deletes) {
                 counts.deletesWait = true;
+                if (Refused(version)) waits.insert(version);
+            } else if (Refused(version)) againExtra[version] = id;
+            else if (!RemoveExtra(id)) SkipExtra();
+        }
+        // Deletes first, then changes and then new ones, as a full handheld ends the sync at the first it refuses.
+        auto all = profile.PimRecords(kind.kind, true);
+        const auto turn = [&](const PimRecord& local) { return Gone(local) ? 0 : byRecord.count(local.id) ? 1 : 2; };
+        std::stable_sort(all.begin(), all.end(), [&](const auto& a, const auto& b) { return turn(a) < turn(b); });
+        for (auto& local : all) {
+            const bool before = Refused(Version(local));
+            if (heldRecords.count(local.id)) {
+                if (before) waits.insert(Version(local));
                 continue;
             }
-            try {
-                handheld.Delete(type, id);
-                ++counts.deleted;
-            } catch (const RraRefused& failure) {
-                Skip(std::string("A record can't be deleted. ") + failure.what());
-            }
-        }
-        for (auto& local : profile.PimRecords(kind.kind, true)) {
-            if (heldRecords.count(local.id)) continue;
             const auto at = byRecord.find(local.id);
-            const bool before = std::find(refused.begin(), refused.end(), Version(local)) != refused.end();
             if (at == byRecord.end()) {
                 if (Gone(local)) continue;
                 if (before) again[Version(local)] = local.id;
@@ -553,13 +595,15 @@ class KindSync {
                 counts.unfinished = true;
                 continue;
             }
-            if (Gone(local) && !deletes) counts.deletesWait = true;
-            else if (before) again[Version(local)] = local.id;
+            if (Gone(local) && !deletes) {
+                counts.deletesWait = true;
+                if (before) waits.insert(Version(local));
+            } else if (before) again[Version(local)] = local.id;
             else if (Gone(local)) {
                 try {
                     Remove(id);
                 } catch (const RraRefused& failure) {
-                    Refuse(local);
+                    Refuse(Version(local));
                     SkipLocal(local);
                     profile.Log(deviceKey, std::string("ActiveSync: Pocket Outlook: ") + failure.what());
                 }
@@ -607,7 +651,7 @@ class KindSync {
                 made = handheld.Write(type, id, bytes);
             } catch (const RraRefused&) {
                 // A change to a record that has just been deleted there is refused too, and says nothing about it.
-                if (!id || handheld.Has(type, id)) Refuse(local);
+                if (!id || handheld.Has(type, id)) Refuse(Version(local));
                 Must(profile.ClearPendingPimWrite(scope, local.id, error), error);
                 throw;
             }
@@ -646,6 +690,8 @@ class KindSync {
     std::multimap<std::string, int64_t> localPlain;
     std::vector<std::string> refused;       // versions, the last one refused at the end
     std::map<std::string, int64_t> again;   // of those, the ones to try again and their records
+    std::map<std::string, uint32_t> againExtra;  // the same for the ones only on the handheld
+    std::set<std::string> waits;            // and the ones for a later sync
 };
 
 }  // namespace
@@ -662,9 +708,17 @@ bool PocketOutlookStartAgain(SyncProfile& profile, const std::string& deviceKey,
     for (const auto& kind : kindList) {
         const auto scope = Scope(deviceKey, kind);
         const auto links = profile.PimLinks(scope, error);
+        const auto former = profile.PimLinks(scope + "/former", error);
         bool ok = error.empty();
+        // The numbers mean nothing on another handheld.
+        for (auto link : former) {
+            if (sameHandheld || !FormerId(link.guestHash)) continue;
+            link.guestHash = Record(link.guestHash);
+            ok = ok && profile.SavePimLink(scope + "/former", link, error);
+        }
         for (const auto& link : links)
-            ok = ok && profile.SavePimLink(scope + "/former", {uint32_t(link.recordId), link.recordId, link.revision, link.guestHash}, error) &&
+            ok = ok && profile.SavePimLink(scope + "/former", {uint32_t(link.recordId), link.recordId, link.revision,
+                                                               (sameHandheld ? std::to_string(link.guestId) + ":" : "") + link.guestHash}, error) &&
                  profile.RemovePimLink(scope, link.guestId, error);
         // Another handheld, or an emptied one, can take what this one refused.
         ok = ok && (sameHandheld || profile.SetDeviceValue(scope, "refused", "", &error));

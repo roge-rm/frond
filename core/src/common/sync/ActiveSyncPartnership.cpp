@@ -287,13 +287,16 @@ class LegacyKey {
     // Only a clear "not found" counts as missing, so a slot that can't be read is never taken for an empty one.
     bool Found(uint32_t error, const std::string& what) {
         constexpr uint32_t notFound = 2;
-        if (error && error != notFound) Refused(what, Reason(error));
+        if (error && error != notFound) {
+            CheckConnected();
+            throw LegacyCallFailed(Unread(what, Reason(error)));
+        }
         return !error;
     }
     void Write(uint32_t error) {
         if (!error) return;
         CheckConnected();
-        throw std::runtime_error("The handheld refused the partnership (error " + std::to_string(error) + ").");
+        throw LegacyCallFailed("The handheld refused the partnership (error " + std::to_string(error) + ").");
     }
     void CheckConnected() {
         if (!FrondRapiConnected(client)) throw std::runtime_error("The ActiveSync connection closed during partnership setup.");
@@ -308,9 +311,12 @@ class LegacyKey {
         std::snprintf(text, sizeof(text), "RAPI error 0x%08x", unsigned(last));
         return text;
     }
+    static std::string Unread(const std::string& what, const std::string& why) {
+        return "Couldn't read the handheld's partnerships (" + what + ", " + why + ").";
+    }
     [[noreturn]] void Refused(const std::string& what, const std::string& why) {
         CheckConnected();
-        throw std::runtime_error("Couldn't read the handheld's partnerships (" + what + ", " + why + ").");
+        throw std::runtime_error(Unread(what, why));
     }
     Bytes Value(const char* name, uint32_t wanted) {
         Bytes data(1024);
@@ -339,8 +345,12 @@ LegacySlots ReadLegacySlots(FrondRapi* client, const Identity& identity) {
     bool taken = false;
     for (unsigned slot = 1; slot <= 2; ++slot) {
         LegacyKey key(client);
-        const uint32_t id = key.Open(std::string(legacyPartners) + "\\P" + std::to_string(slot)) ? key.Number("PId") : 0;
+        const bool there = key.Open(std::string(legacyPartners) + "\\P" + std::to_string(slot));
+        const uint32_t id = there ? key.Number("PId") : 0;
         if (!id) {
+            // One with only a name is still someone's, unless it's ours from a setup that was cut off.
+            const auto name = there ? key.Text("PName") : std::vector<uint16_t>{};
+            if (!name.empty() && !std::equal(name.begin(), name.end(), identity.host.begin(), identity.host.end())) continue;
             if (!slots.empty) slots.empty = slot;
         } else if (std::to_string(id) == identity.id) {
             const auto name = key.Text("PName");
@@ -369,7 +379,7 @@ uint32_t EnsureLegacyPartnership(FrondRapi* client, uint32_t profileId, const st
     const auto id = uint32_t(std::stoul(identity.id));
     if (!slots.ours) {
         {
-            // The id goes last, as a slot counts as empty until it's there.
+            // The id goes last, as a slot with our name counts as empty until it's there.
             LegacyKey key(client);
             key.Create(std::string(legacyPartners) + "\\P" + std::to_string(slots.empty));
             key.SetText("PName", identity.host);
