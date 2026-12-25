@@ -281,10 +281,13 @@ data class Device internal constructor(
         else -> "SD card"
     }
     val treo650: Boolean get() = id == "palm-treo650"
-    val hasSlider: Boolean get() = tungstenSlider || id == "palm-tungsten-t3"
+    val hasSlider: Boolean get() = tungstenSlider || id == "palm-tungsten-t3" || id == "palm-zire-71"
     val tungstenT5: Boolean get() = id == "palm-tungsten-t5"
     val lifeDrive: Boolean get() = id == "palm-lifedrive"
     val tungstenSlider: Boolean get() = id == TungstenRom.deviceId || id == TungstenRom.t2DeviceId
+    val palmOmap31x: Boolean get() = cohort == "palm-omap31x-nor"
+    // The Zire 71 starts with its camera covered.
+    val keyboardShown: Boolean get() = id != "palm-zire-71"
     val nandBoot: Boolean get() = detectKind == 5
     val nokia770: Boolean get() = id == "nokia-770"
     val nokiaN8x0: Boolean get() = id == "nokia-n800" || id == "nokia-n810"
@@ -366,7 +369,7 @@ data class Device internal constructor(
     // A 68k device has no JIT to pick and the HP 360LX and Jornadas always run Exact.
     val engineChoice: Boolean get() = !runs68k && !hp360lx && !jornada && os != "newton-os" && cohort != "magic-cap-rom"
     // These cores need an explicit Exact override.
-    val coreDefaultsFast: Boolean get() = rita || tungstenC || zaurus || epoc || zire31 || nandBoot || h4350 || deviceEmulator || ipaq210 || treo650 || tungstenT5 || lifeDrive || tungstenSlider || clieHhe || aximX51v || nokiaN8x0
+    val coreDefaultsFast: Boolean get() = rita || tungstenC || zaurus || epoc || zire31 || nandBoot || h4350 || deviceEmulator || ipaq210 || treo650 || tungstenT5 || lifeDrive || tungstenSlider || palmOmap31x || clieHhe || aximX51v || nokiaN8x0
     val buttons: List<String> get() = buttonsText.split('|')
 
     internal fun unresolvedFirmware(): Device = withFirmware(firmwareVariants.firstOrNull { !it.powerSupported })

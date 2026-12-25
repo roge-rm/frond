@@ -293,7 +293,9 @@ object Firmware {
                     val length = read32(big + 0x6c)
                     valid = valid && (!sharedSmallCard || idCard == big) && palmCard(at) && palmCard(big) && read32(big + 8) == 0xfeedbeefL &&
                         read32(big + 0x80) == company && read32(big + 0x84) == hal &&
-                        length != null && (big + length == size || (device.flashTail && size == device.norSize && big + length < size))
+                        // The Zire 21's dump stops before the blank end of its big card.
+                        length != null && (big + length == size || (device.flashTail && size == device.norSize && big + length < size) ||
+                            device.id == "palm-zire-21" && size == device.norSize && big + length == 0x320000L)
                 }
                 val variant = device.firmwareVariants.firstOrNull {
                     it.norSize == size && it.headerOffset == at &&

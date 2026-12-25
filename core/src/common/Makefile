@@ -47,6 +47,7 @@ SOURCE_CXX = 						\
 	magiccap/CardPackage.cpp \
 	magiccap/Link.cpp \
 	tungsten_import.cpp \
+	treo600_import.cpp \
 	device_emulator_firmware.cpp \
 	session/rle.cpp					\
 	session/session_file5.cpp		\

@@ -288,7 +288,8 @@ namespace {
             return;
         }
 
-        if (args.size() != 1) return env.PrintUsage();
+        const bool protect = args.size() == 2 && args[1] == "protected";
+        if (args.size() != 1 && !protect) return env.PrintUsage();
 
         auto ctx = reinterpret_cast<commands::Context*>(context);
         const auto loaded = frondNative::loadSdImage(ctx->sessionFolder, ctx->soc->GetDeviceType(), args[0]);
@@ -296,6 +297,7 @@ namespace {
             cout << (loaded.code == "read" ? "failed to read " + args[0] : loaded.message) << endl;
             return;
         }
+        if (protect) frondNative::slotCards().sdProtected = true;
         ctx->soc->SetSdWriteProtect(frondNative::slotCards().sdProtected);
         ctx->soc->SdInsert();
     }
@@ -519,6 +521,19 @@ namespace {
             return;
         }
         cout << "cf card: " << (soc->CompactFlashInserted() ? "in" : "out") << endl;
+    }
+
+    void CmdSlider(vector<string> args, cli::CommandEnvironment& env, void* context) {
+        auto* ctx = static_cast<commands::Context*>(context);
+        if (args.size() != 1 || (args[0] != "open" && args[0] != "closed")) return env.PrintUsage();
+        if (!deviceTypeHasSlider5(ctx->soc->GetDeviceType()) || !ctx->changeDisplay) {
+            cout << "slider: unavailable" << endl;
+            return;
+        }
+        DisplayChange change;
+        change.keyboard = args[0] == "open";
+        ctx->changeDisplay(change);
+        cout << "slider: " << args[0] << endl;
     }
 
     void CmdPowerState(vector<string> args, cli::CommandEnvironment& env, void* context) {
@@ -1113,6 +1128,10 @@ namespace {
           .usage = "ipaq-usb-host [off|keyboard|mouse|printer|image|key MODIFIERS USAGE|move BUTTONS DX DY|save PATH]",
           .description = "Manage the iPAQ 210 dock's USB device, enter HID reports or save raw print output.",
           .cmd = CmdIpaqUsbHost},
+         {.name = "slider",
+          .usage = "slider open|closed",
+          .description = "Move the Tungsten T, T2, T3 or Zire 71 slider.",
+          .cmd = CmdSlider},
          {.name = "cf-card", .usage = "cf-card [in|out]", .description = "Show, insert or eject the CF card.", .cmd = CmdCfCard},
          {.name = "save-cf", .usage = "save-cf <card image>", .description = "Save the CF card.", .cmd = CmdSaveCf},
          {.name = "usb-power", .usage = "usb-power [in|out]", .description = "Show or set USB power on the iPAQ 210.", .cmd = CmdUsbPower},
@@ -1133,7 +1152,7 @@ namespace {
          {.name = "audio-off", .description = "Disable audio.", .cmd = CmdDisableAudio},
          {.name = "unmount", .description = "Unmount SD card.", .cmd = CmdUnmount},
          {.name = "mount",
-          .usage = "mount <image>",
+          .usage = "mount <image> [protected]",
           .description = "Mount an SD card image.",
           .cmd = CmdMount},
          {.name = "sd-take-out",

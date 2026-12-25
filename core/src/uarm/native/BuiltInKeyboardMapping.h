@@ -400,7 +400,8 @@ struct TreoHostKey {
     bool option{false};
 };
 
-inline TreoHostKey treoHostKey(const SDL_Keysym& event) {
+// The Treo 600 has one Option and one Shift key, and types 0 with Option held.
+inline TreoHostKey treoHostKey(const SDL_Keysym& event, bool treo600 = false) {
     constexpr int letters[]{10, 25, 23, 12, 2, 13, 14, 15, 7, 16, 17, 18, 27,
                             26, 8, 9, 0, 3, 11, 4, 6, 24, 1, 22, 5, 21};
     if (event.sym >= SDLK_a && event.sym <= SDLK_z)
@@ -413,15 +414,15 @@ inline TreoHostKey treoHostKey(const SDL_Keysym& event) {
     if (scan >= SDL_SCANCODE_KP_1 && scan <= SDL_SCANCODE_KP_9)
         return {treoKey(digits[scan - SDL_SCANCODE_KP_1]), true};
     switch (scan) {
-        case SDL_SCANCODE_0: case SDL_SCANCODE_KP_0: return {treoKey(31)};
+        case SDL_SCANCODE_0: case SDL_SCANCODE_KP_0: return {treoKey(31), treo600};
         case SDL_SCANCODE_BACKSPACE: case SDL_SCANCODE_DELETE: return {treoKey(19)};
         case SDL_SCANCODE_LALT: return {treoKey(20)};
         case SDL_SCANCODE_PERIOD: case SDL_SCANCODE_KP_PERIOD: return {treoKey(28)};
         case SDL_SCANCODE_RETURN: case SDL_SCANCODE_KP_ENTER: return {treoKey(29)};
         case SDL_SCANCODE_LSHIFT: return {treoKey(30)};
         case SDL_SCANCODE_SPACE: return {treoKey(32)};
-        case SDL_SCANCODE_RALT: return {treoKey(33)};
-        case SDL_SCANCODE_RSHIFT: return {treoKey(34)};
+        case SDL_SCANCODE_RALT: return {treoKey(treo600 ? 20 : 33)};
+        case SDL_SCANCODE_RSHIFT: return {treoKey(treo600 ? 30 : 34)};
         case SDL_SCANCODE_APPLICATION: case SDL_SCANCODE_MENU: return {treoKey(35)};
         default: break;
     }

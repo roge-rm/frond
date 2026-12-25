@@ -26,7 +26,7 @@ enum class DisplayMode {
     mode_240x400 = 21, mode_480x800 = 22, mode_800x480 = 23, mode_480x854 = 24, mode_640x480 = 25, mode_208x320 = 26, mode_336x240 = 27
 };
 
-enum class DeviceCohort5 { txNand, e2Nand, patchedE2, paravirtual, zire72Nor, tg50Nor, reserved, ez68k, vz68k, zodiacNor, rx1950Nand, spitzNand, epoc, zire31Nor, z22Nand, hplxRom, treoDiskOnChip, siboRom, deviceEmulator, h4350DiskOnChip, ipaq210Nand, tungstenTNor, clieHhe, clieTj, sz68k, aximX51vDiskOnChip, nokia770Nand, nokiaN8x0OneNand, nokiaN900OneNand, magiccapRom, jornada720Rom, jornada820Rom, p900Flash, p800Flash, p910Flash, newtonRom, tungstenCNor, tungstenT3Nor, tungstenT5DiskOnChip, lifeDriveNor };
+enum class DeviceCohort5 { txNand, e2Nand, patchedE2, paravirtual, zire72Nor, tg50Nor, reserved, ez68k, vz68k, zodiacNor, rx1950Nand, spitzNand, epoc, zire31Nor, z22Nand, hplxRom, treoDiskOnChip, siboRom, deviceEmulator, h4350DiskOnChip, ipaq210Nand, tungstenTNor, clieHhe, clieTj, sz68k, aximX51vDiskOnChip, nokia770Nand, nokiaN8x0OneNand, nokiaN900OneNand, magiccapRom, jornada720Rom, jornada820Rom, p900Flash, p800Flash, p910Flash, newtonRom, tungstenCNor, tungstenT3Nor, tungstenT5DiskOnChip, lifeDriveNor, palmOmap31xNor };
 enum class DeviceSupport5 { txDesktop, e2Desktop, zire72Desktop, inheritedUnverified, staged, reserved, experimentalDesktop, deviceEmulatorDesktop, desktop };
 // How a device is told from its firmware: the card header's company and HAL IDs, the NOR size, or a
 // big-endian 68k card header, an EPOC ROM image, a NAND boot header or an HP LX Windows CE ROM.
@@ -402,6 +402,49 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {true, "tungsten-t2", 320, 320, 120, 128, "Date Book|Address Book|To Do List|Note Pad",
       "app1|app2|app3|app4|up|down|left|right|centre|power|voice", 26, 356, 26, 412,
       false, true, false, "", "tungsten-t"},
+     0, 0, 144000000},
+    // Greyed out in the frontends until its checks are done.
+    {deviceTypePalmTungstenE, "palm-tungsten-e", "Palm Tungsten E", DeviceGroup5::palmOs5, 200310,
+     DeviceCohort5::palmOmap31xNor, DeviceSupport5::staged, DeviceDetect5::cardHeader,
+     deviceCompanyPalm5, 0x45637431 /* Ect1 */, DeviceBoard5::omap1510TungstenT, DeviceArt::tungstenE,
+     {false, false, false, true, false, true, false, true},
+     0x3d0000, 0, 32u << 20, 32u << 20, DisplayMode::mode_320x320, 1u << 5, false,
+     DeviceNorLayout5::smallAndBigCards, 0, 0x20000, false, 32u << 20, 1024ull << 20,
+     {false, "tungsten-e", 320, 320, 120, 100, "Calendar|Contacts|Tasks|Note Pad",
+      "app1|app2|app3|app4|up|down|left|right|centre|power", 26, 356, 26, 412,
+      false, false, false, "", "tungsten-e"},
+     0, 0, 126000000},
+    // The dump leaves out the blank end of the big card.
+    {deviceTypePalmZire21, "palm-zire-21", "Palm Zire 21", DeviceGroup5::palmOs5, 200310,
+     DeviceCohort5::palmOmap31xNor, DeviceSupport5::staged, DeviceDetect5::cardHeader,
+     deviceCompanyPalm5, 0x45627432 /* Ebt2 */, DeviceBoard5::omap1510TungstenT, DeviceArt::zire21,
+     {false, false, false, true, false, true, false, true},
+     0x310880, 0, 8u << 20, 8u << 20, DisplayMode::mode_160x160, 1u << 1, false,
+     DeviceNorLayout5::smallAndBigCards, 0, 0x20000, false, 0, 0,
+     {false, "zire-21", 160, 160, 60, 64, "Date Book|Address||",
+      "app1|app2|up|down|power", 13, 178, 13, 206,
+      false, false, false, "", "zire-21"},
+     0, 0, 126000000},
+    {deviceTypePalmZire71, "palm-zire-71", "Palm Zire 71", DeviceGroup5::palmOs5, 200304,
+     DeviceCohort5::palmOmap31xNor, DeviceSupport5::staged, DeviceDetect5::cardHeader,
+     deviceCompanyPalm5, 0x61507468 /* aPth */, DeviceBoard5::omap1510TungstenT, DeviceArt::zire71,
+     {false, false, true, true, false, true, false, true},
+     4u << 20, 0, 16u << 20, 16u << 20, DisplayMode::mode_320x320, 1u << 5, false,
+     DeviceNorLayout5::smallAndBigCards, 0, 0x20000, false, 32u << 20, 1024ull << 20,
+     {false, "zire-71", 320, 320, 120, 100, "Date Book|Address|To Do List|Note Pad",
+      "app1|app2|app3|app4|up|down|left|right|centre|power", 26, 356, 26, 412,
+      false, false, true, "", "zire-71"},
+     0, 0, 144000000},
+    // The GSM model, from its updater's flash image. The radio, card slot, camera and battery gauge come later.
+    {deviceTypePalmTreo600, "palm-treo-600", "Palm Treo 600", DeviceGroup5::palmOs5, 200310,
+     DeviceCohort5::palmOmap31xNor, DeviceSupport5::staged, DeviceDetect5::cardHeader,
+     0x68737072 /* hspr */, 0x61726d30 /* arm0 */, DeviceBoard5::omap1510TungstenT, DeviceArt::treo600,
+     {false, false, false, true, false, false, false, false},
+     8u << 20, 0, 32u << 20, 32u << 20, DisplayMode::mode_160x160, 1u << 1, false,
+     DeviceNorLayout5::headerOffset, 0, 0, false, 32u << 20, 1024ull << 20,
+     {false, "treo-600", 160, 160, 0, 125, "Phone|Calendar|Mail|",
+      "app1|app2|app3|up|down|left|right|centre|home|menu|power", -1, -1, -1, -1,
+      false, false, false, "", "treo-600"},
      0, 0, 144000000},
     {deviceTypeE2, "palm-e2", "Tungsten E2", DeviceGroup5::palmOs5, 200504, DeviceCohort5::e2Nand, DeviceSupport5::e2Desktop,
      DeviceDetect5::cardHeader, deviceCompanyPalm5, 0x68737072 /* hspr */, DeviceBoard5::pxa255E2,
@@ -1596,9 +1639,9 @@ inline bool deviceTypeIsPsionEpoc5(int32_t deviceType) {
 
 // A drawn keyboard, keypad or slider that can be closed in the display settings.
 inline bool deviceKeyboardChoice5(int32_t deviceType) {
-    return deviceTypeIsTungstenSlider5(deviceType) || deviceType == deviceTypePalmTungstenT3 ||
-           deviceTypeIsClieTg5(deviceType) || deviceTypeIsClieUx5(deviceType) ||
-           deviceType == deviceTypeTreo650 || deviceType == deviceTypeH4350 || deviceType == deviceTypeNokiaN810 ||
+    return deviceTypeHasSlider5(deviceType) || deviceTypeIsClieTg5(deviceType) || deviceTypeIsClieUx5(deviceType) ||
+           deviceType == deviceTypeTreo650 || deviceType == deviceTypePalmTreo600 ||
+           deviceType == deviceTypeH4350 || deviceType == deviceTypeNokiaN810 ||
            deviceType == deviceTypeNokiaN900 ||
            deviceType == deviceTypeHp360lx || deviceTypeIsJornada5(deviceType) || deviceType == deviceTypeMicrosoftDeviceEmulator ||
            (deviceTypeIsPsionEpoc5(deviceType) && deviceType != deviceTypePsionNetPad) || deviceTypeIsSibo5(deviceType);
@@ -1653,6 +1696,7 @@ inline bool deviceProfileHasPalmBoardInputs5(int32_t deviceType) {
 
 inline bool deviceProfileSdWriteProtection5(int32_t deviceType) {
     return deviceTypeIsTungstenSlider5(deviceType) || deviceType == deviceTypeH4350 ||
+           deviceType == deviceTypePalmTungstenE || deviceType == deviceTypePalmZire71 ||
            deviceType == deviceTypeAximX51v || deviceTypeIsZodiac5(deviceType) || deviceTypeIsZaurus5(deviceType) ||
            deviceProfileHasPalmBoardInputs5(deviceType);
 }
@@ -1727,9 +1771,12 @@ inline const DeviceProfile5* deviceProfileNamed5(const char* name) {
     return nullptr;
 }
 
-// The big card runs to the end of the image, except in the Tungsten T3's, which covers the whole flash.
+// The big card runs to the end of the image. The Tungsten T3's covers the whole flash instead, and the Zire 21's
+// stops before the card's blank end.
 inline bool deviceProfileBigCardFits5(const DeviceProfile5& p, uint64_t big, uint32_t length, uint64_t size) {
-    return p.deviceType == deviceTypePalmTungstenT3 ? size == p.norSize && big + length <= size : big + length == size;
+    const uint64_t end = big + length;
+    if (p.deviceType == deviceTypePalmTungstenT3) return size == p.norSize && end <= size;
+    return end == size || (p.deviceType == deviceTypePalmZire21 && size == p.norSize && end == 0x320000);
 }
 
 // A reader returns false for a short read. Header identity is kept when its layout is invalid.
@@ -1767,6 +1814,16 @@ inline DeviceNorInfo5 deviceProfileInspectNor5(uint64_t size, Reader read) {
         for (unsigned i = 0; i < 9; ++i) if (b[i] != uint8_t(name[i])) return false;
         return true;
     };
+    // The boot tokens: a reversed four letter name, a length and the text. "mnrc" is the carrier.
+    auto treo600Gsm = [&](uint64_t end) {
+        for (uint64_t at = 0x10000; at + 8 <= end && at < 0x11000;) {
+            uint32_t name, length, carrier;
+            if (!word(at, name) || !word(at + 4, length) || length > 0x1000) return false;
+            if (name == 0x63726e6d) return length >= 4 && word(at + 8, carrier) && carrier == 0x574f5243;  // CROW
+            at += 8 + length;
+        }
+        return false;
+    };
     bool sharedSmallCard = false;
     for (uint64_t offset = 0; offset + 12 <= size; offset += 32768) {
         uint64_t at = offset;
@@ -1789,6 +1846,8 @@ inline DeviceNorInfo5 deviceProfileInspectNor5(uint64_t size, Reader read) {
                     word(big + 0x80, bigCompany) && bigCompany == company && word(big + 0x84, bigHal) && bigHal == hal &&
                     word(big + 0x6c, length) && deviceProfileBigCardFits5(p, big, length, size);
             }
+            // The Sprint Treo 600 has the same card, 4 MiB of flash and "SPCS" for its carrier.
+            if (p.deviceType == deviceTypePalmTreo600) valid = valid && size == p.norSize && treo600Gsm(size);
             const DeviceFirmwareVariant5* variant = nullptr;
             for (const auto& v : deviceFirmwareVariants5) {
                 uint32_t length;
@@ -2279,7 +2338,8 @@ inline DeviceArt deviceArtFor5(int32_t deviceType) {
 // profiles have no board and cannot enter a runner. HHE uses its own split-ROM boot harness.
 inline bool deviceProfileRunnerEligible5(int32_t deviceType) {
     const auto* profile = deviceProfile5(deviceType);
-    return profile && profile->support != DeviceSupport5::staged && !deviceTypeIsJornada5(deviceType) && !deviceTypeIsNewton5(deviceType) &&
+    return profile && (profile->support != DeviceSupport5::staged || deviceTypeIsPalmOmap15xx5(deviceType)) &&
+           !deviceTypeIsJornada5(deviceType) && !deviceTypeIsNewton5(deviceType) &&
            profile->board != DeviceBoard5::none && profile->board != DeviceBoard5::pxa255H4350 &&
            profile->board != DeviceBoard5::ez328 &&
            profile->board != DeviceBoard5::vz328 && profile->board != DeviceBoard5::sz328 &&
@@ -2774,6 +2834,16 @@ inline uint64_t deviceProfilePendingHardware5(const DeviceProfile5& p) {
         pending |= uint64_t(DeviceHardware5::serial) | uint64_t(DeviceHardware5::usb) |
                    uint64_t(DeviceHardware5::infrared) | uint64_t(DeviceHardware5::bluetooth) |
                    uint64_t(DeviceHardware5::infraredKeyboard) | uint64_t(DeviceHardware5::microphone);
+    if (p.deviceType == deviceTypePalmZire71)
+        pending |= uint64_t(DeviceHardware5::microphone);
+    if (p.deviceType == deviceTypePalmTreo600)
+        pending |= uint64_t(DeviceHardware5::serial) |
+                   uint64_t(DeviceHardware5::infrared) | uint64_t(DeviceHardware5::speaker) |
+                   uint64_t(DeviceHardware5::headphones) | uint64_t(DeviceHardware5::microphone) |
+                   uint64_t(DeviceHardware5::camera) | uint64_t(DeviceHardware5::battery) |
+                   uint64_t(DeviceHardware5::callAudio);
+    if (p.deviceType == deviceTypePalmTungstenE || p.deviceType == deviceTypePalmZire71)
+        pending |= uint64_t(DeviceHardware5::headphones);
     // Infrared Frond doesn't run yet counts too.
     if ((p.capabilities.infrared || (pending & uint64_t(DeviceHardware5::infrared))) &&
         p.board != DeviceBoard5::rita && p.cohort != DeviceCohort5::magiccapRom && !deviceProfileFullKeyboard5(p.deviceType))

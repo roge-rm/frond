@@ -4,6 +4,22 @@
 
 namespace {
 constexpr uint32_t omapStateVersion = 10;
+constexpr uint32_t extrasStateVersion = 1;
+
+template <class Helper, class Extras>
+void saveLoadExtras(Helper& h, Extras& extras) {
+    extras.tsc2102.state(h);
+    extras.uart2.state(h, omapStateVersion);
+    for (auto& reg : extras.mcbsp1.registers) h.Do16(reg);
+    h.DoBool(extras.mcbsp1.receiveReady).Do16(extras.mcbsp1.received);
+    extras.mmc.state(h);
+    extras.treo.state(h);
+    extras.camera.state(h);
+    for (auto& reg : extras.registers) h.Do32(reg.value);
+    h.Do64(extras.nextSound).Do64(extras.copyDone).DoBool(extras.halted).Do64(extras.nextMmc);
+    h.Do64(extras.nextBuzz).Do64(extras.buzzFrom).Do64(extras.buzzFrames).Do32(extras.buzzPhase);
+    h.Do64(extras.usbResetEnd);
+}
 }
 
 void Omap1510::preserveRtcFrom(const Omap1510& previous) {
@@ -52,7 +68,10 @@ void Omap1510::DoSaveLoad(Helper& h, uint32_t version) {
     for (auto& reg : l.dmaAddress) h.Do16(reg);
 
     auto& keys = state.keypad;
-    h.Do16(keys.pressed).Do16(keys.columns).Do16(keys.mask).Do16(keys.status).DoBool(keys.irq);
+    uint16_t pressed = keys.pressed;
+    h.Do16(pressed);
+    keys.pressed = pressed;
+    h.Do16(keys.columns).Do16(keys.mask).Do16(keys.status).DoBool(keys.irq);
     for (auto* pins : {&state.gpio, &state.mpuio}) {
         h.Do16(pins->inputs).Do16(pins->output).Do16(pins->direction).Do16(pins->mask)
             .Do16(pins->edge).Do16(pins->status).Do16(pins->extra).Do16(pins->event)
@@ -113,6 +132,16 @@ void Omap1510::SaveTo(State& state) {
     impl->bluetooth.backend->Address(impl->bluetooth.address);
     SaveChunkHelper helper(*chunk);
     DoSaveLoad(helper, omapStateVersion);
+    if (impl->board.tungstenT) return;
+    auto* extras = state.GetChunk(ChunkType::palmOmap15xxExtras, extrasStateVersion);
+    if (!extras) {
+        state.NotifyError();
+        return;
+    }
+    impl->extras.treo.keys = impl->keypad.pressed;
+    SaveChunkHelper extrasHelper(*extras);
+    saveLoadExtras(extrasHelper, impl->extras);
+    if (auto* card = impl->extras.mmc.sdCard()) vsdSave(card, state);
 }
 
 void Omap1510::Save(Savestate<ChunkType>& state) { SaveTo(state); }
@@ -125,7 +154,7 @@ void Omap1510::Load(SavestateLoader<ChunkType>& state) {
     const bool hadBootWindow = impl->bootWindow;
     LoadChunkHelper helper(*chunk);
     DoSaveLoad(helper, version);
-    const bool bluetoothPowered = impl->keypad.columns & bluetoothPower;
+    const bool bluetoothPowered = impl->board.tungstenT && (impl->keypad.columns & bluetoothPower);
     if (version >= 6) impl->bluetooth.powered = bluetoothPowered;
     else impl->bluetooth.setPower(bluetoothPowered, false);
     impl->uart1.modem = bluetoothPowered ? hostUartCts : 0;
@@ -137,11 +166,12 @@ void Omap1510::Load(SavestateLoader<ChunkType>& state) {
     bool activeDma = false;
     for (const auto& ch : impl->dma) {
         if (!ch.enabled()) continue;
-        if ((ch.request() != 16 && ch.request() != 17) || !ch.elements || !ch.frames) {
+        const bool link = ch.request() == 16 || ch.request() == 17, card = link && !impl->board.treo600;
+        if ((!card && impl->board.tungstenT) || ((link || ch.request() == Impl::soundRequest) && (!ch.elements || !ch.frames))) {
             state.NotifyError();
             return;
         }
-        activeDma = true;
+        activeDma |= card;
     }
     if (activeDma != (impl->nextDma != UINT64_MAX) || (activeDma && impl->nextDma <= impl->cycle)) {
         state.NotifyError();
@@ -156,6 +186,25 @@ void Omap1510::Load(SavestateLoader<ChunkType>& state) {
         !impl->bluetooth.valid() || !impl->sd.valid() || impl->uart1.modemDelta > 0x0f) {
         state.NotifyError();
         return;
+    }
+    if (!impl->board.tungstenT) {
+        auto* extras = state.GetChunkOrFail(ChunkType::palmOmap15xxExtras, extrasStateVersion, "OMAP311 board", version);
+        if (!extras) return;
+        LoadChunkHelper extrasHelper(*extras);
+        if (impl->board.mmc != Omap1510Mmc::none && impl->sd.sectors) {
+            impl->extras.mmc.mountSd(impl->sd.sectors);
+            vsdLoad(impl->extras.mmc.sdCard(), state);
+        }
+        saveLoadExtras(extrasHelper, impl->extras);
+        impl->dsp.reset(nullptr, false);
+        impl->keypad.pressed = impl->board.treo600 ? impl->extras.treo.keys : impl->keypad.pressed;
+        if (!extras->IsAtEnd() || !impl->extras.treo.valid() || !impl->extras.mmc.valid() || !impl->extras.uart2.valid() || impl->bootWindow ||
+            impl->extras.nextSound <= impl->cycle || impl->extras.copyDone <= impl->cycle ||
+            impl->extras.nextMmc <= impl->cycle || !impl->extras.camera.valid() || impl->extras.camera.nextLine <= impl->cycle || !impl->buzzerValid() || impl->extras.usbResetEnd <= impl->cycle) {
+            state.NotifyError();
+            return;
+        }
+        version = omapStateVersion;
     }
     if (!impl->bootWindow && hadBootWindow)
         memRegionRemove(bus(), loaderFlashBase, flashSize, impl->rom);

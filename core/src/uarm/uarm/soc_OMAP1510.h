@@ -8,6 +8,7 @@
 #include <memory>
 
 #include "audio_input.h"
+#include "camera_input.h"
 #include "HostUartPort.h"
 #include "UsbDevicePort.h"
 
@@ -19,6 +20,63 @@ template <typename Type> class SavestateLoader;
 
 struct ArmCpu;
 struct ArmMem;
+
+// The DAL's delay loop: LDR r1 from an MPU timer's control register, LSLS r1, #31, BMI back.
+struct Omap1510DelayLoop {
+    uint8_t timer, addressRegister;
+    uint32_t sum;
+};
+
+// A case slider on MPUIO3, by the level it reads when open.
+enum class Omap1510Slider : uint8_t { none, openLow, openHigh };
+
+// A card slot on the MMC controller, by the level on GPIO9 that turns its supply on.
+enum class Omap1510Mmc : uint8_t { none, onHigh, onLow };
+
+// What differs between the Palms built round this SoC.
+struct Omap1510Board {
+    uint32_t cpuHz, dramSize;
+    uint32_t dieId;
+    // Input pins at rest.
+    uint16_t gpioInputs, mpuioInputs;
+    // Starts in the big card with the flash shown at its later virtual address, in place of Palm's
+    // boot loader. Otherwise the CPU starts in the small card at 0.
+    bool loader;
+    // The Tungsten T and T2's DSP audio, slider, Bluetooth and SPI card slot.
+    bool tungstenT;
+    // TSC2102 touch and audio codec on uWire. Otherwise an ADS7846.
+    bool tsc2102;
+    // Where Palm OS maps the flash.
+    uint32_t flashBase;
+    Omap1510DelayLoop delay;
+    Omap1510Slider slider = Omap1510Slider::none;
+    // Pixels each way.
+    uint16_t screen = 320;
+    // An ADS7846 that reads higher towards the bottom of the panel.
+    bool yPlateDown = false;
+    // The Treo 600's AC'97 codec with touch on McBSP2, output latch and 6x8 keypad.
+    bool treo600 = false;
+    Omap1510Mmc mmc = Omap1510Mmc::none;
+    // A buzzer on the tone generator and no codec.
+    bool buzzer = false;
+    // The Zire 71's camera.
+    bool camera = false;
+};
+
+inline constexpr Omap1510Board tungstenTBoard{144000000, 16u << 20, 0x1b47002f, 0x0060, 0x1000, true, true, false, 0x40000000, {1, 5, 0x265d0c70}, Omap1510Slider::openLow};
+inline constexpr Omap1510Board tungstenT2Board{144000000, 32u << 20, 0x1b47002f, 0x0060, 0x1000, true, true, false, 0x40000000, {1, 5, 0x265d0c70}, Omap1510Slider::openLow};
+// OMAP311. Pen up on GPIO6, no AC power on MPUIO2 and no card on MPUIO4.
+inline constexpr Omap1510Board tungstenEBoard{126000000, 32u << 20, 0x3b57402f, 0x0040, 0x0014, false, false, true, 0x30000000, {0, 6, 0x3a6df0e8},
+                                              Omap1510Slider::none, 320, false, false, Omap1510Mmc::onHigh};
+// OMAP311. Pen up on GPIO6, no AC power on MPUIO2.
+inline constexpr Omap1510Board zire21Board{126000000, 8u << 20, 0x3b57402f, 0x0040, 0x0004, false, false, false, 0x30000000, {0, 6, 0x3a6df0e8},
+                                           Omap1510Slider::none, 160, false, false, Omap1510Mmc::none, true};
+// OMAP310. Pen up on GPIO6, slider closed on MPUIO3, no AC power on MPUIO2 and no card on MPUIO4.
+inline constexpr Omap1510Board zire71Board{144000000, 16u << 20, 0x1b47002f, 0x0040, 0x0014, false, false, false, 0x30000000, {0, 6, 0x3a6df0e8},
+                                           Omap1510Slider::openHigh, 320, true, false, Omap1510Mmc::onLow, false, true};
+// OMAP1510. Runs its own boot card from 0. The charger, cable, headset and radio inputs rest high.
+inline constexpr Omap1510Board treo600Board{144000000, 32u << 20, 0x1b47002f, 0xffff, 0xffff, false, false, false, 0x40000000, {},
+                                            Omap1510Slider::none, 160, false, true};
 
 class Omap1510 {
    public:
@@ -37,8 +95,10 @@ class Omap1510 {
 
     // The board keeps the flash image for the life of the SoC.
     explicit Omap1510(uint8_t* flash, uint32_t bootOffset = 0, uint32_t dramSize = sdramSize);
+    Omap1510(uint8_t* flash, const Omap1510Board& board);
     ~Omap1510();
 
+    // The largest screen. The board says how much of it is used.
     static constexpr unsigned screenWidth = 320;
     static constexpr unsigned screenHeight = 320;
 
@@ -56,8 +116,12 @@ class Omap1510 {
     // A reset leaves the internal SRAM alone. The boot code checks a signature at its top and
     // clears the storage heap without it.
     void preserveSramFrom(const Omap1510& previous);
+    // A reset that keeps RAM reports itself as warm.
+    void setWarmReset();
     void setSdCard(bool inserted);
     void setSdWriteProtect(bool on);
+    // The host card a loaded session had is back.
+    void remountSd();
     bool sdInserted() const;
     const char* sdIdentity() const;
     uint64_t cycles() const;
@@ -68,6 +132,7 @@ class Omap1510 {
     bool enableFast();
     void step();
     void setAudioQueue(AudioQueue* queue);
+    void setCameraSource(const CameraSource* source, bool fenced);
     void setMicrophoneSource(const AudioInputSource* source);
     void setMicrophoneFenced(bool fenced);
     void setSerialHooks(bool infrared, const SerialHostHooks* hooks);

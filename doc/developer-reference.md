@@ -672,6 +672,7 @@ Key names:
 | `power` | Power; ignored on E2 de-NVFS | supported firmware |
 | `lid` | Open or close the flip on each `key-down` | P800, P900, P910 |
 | `voice` | Side voice button | Zire 72, TG50 |
+| `capture` | Camera button | Zire 71 |
 | `home-key` | Separate physical Home key | TG50 |
 | `graffiti` | Graffiti button | TG50 |
 | `back` | Back | TG50 |

@@ -4681,6 +4681,7 @@ frondSessions::Preferences MainWindow::defaultPreferences(frondFirmware::Device 
     // A new machine starts with its peripherals off.
     prefs.peripheralsSet = true;
     prefs.fastEngine = frondFirmware::fastByDefault(device);
+    prefs.showKeyboard = frondFirmware::keyboardShownByDefault(device);
     return prefs;
 }
 void MainWindow::migratePeripherals(frondSessions::Preferences* prefs) {

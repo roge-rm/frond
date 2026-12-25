@@ -1580,6 +1580,10 @@ QSize deviceWindowSize(Device device, bool keyboard, frondSessions::JogControls 
         const auto fit = upstreamDWindowFit(UpstreamDModel::tungstenT3, keyboard);
         return {fit.width, fit.height - (screenOnly ? display.stripHeight : 0)};
     }
+    if ((int(device) == deviceTypePalmZire71 || device == frondFirmware::treo600Device) && !screenOnly) {
+        const auto fit = upstreamDWindowFit(device == frondFirmware::treo600Device ? UpstreamDModel::treo600 : UpstreamDModel::zire71, keyboard);
+        return {fit.width, fit.height};
+    }
     if (screenOnly) {
         // Only the LCD and a Palm's silkscreen; the Zaurus clamshell shows its panel turned a quarter.
         width = display.width;
@@ -1888,6 +1892,11 @@ void MachineSettings::setDevice(Device device) {
     if (device != this->device && this->device != Device::automatic) {
         controllerPrefs.controllerMapSet = false;
         controllerPrefs.controllerMap.clear();
+    }
+    const bool shown = frondFirmware::keyboardShownByDefault(device);
+    if (newMachine && shown != frondFirmware::keyboardShownByDefault(this->device)) {
+        const QSignalBlocker blocked(showKeyboard);
+        showKeyboard->setChecked(shown);
     }
     this->device = device;
     controllerGroup->setVisible(device != Device::automatic && controlsShown(frondFirmware::profile(device)));

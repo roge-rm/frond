@@ -91,6 +91,7 @@ enum class ChunkType : uint32_t {
     omap3430 = 0x0470,
     omap3430Memory = 0x0480,
     nokiaN900Machine = 0x0490,
+    palmOmap15xxExtras = 0x04f0,
 
     pvIc = 0x1000,
     pvTimer = 0x1010,
