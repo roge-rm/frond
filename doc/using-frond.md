@@ -419,7 +419,7 @@ The Jog Dial is between the **<** and **>** keys below the screen. Home, Menu, F
 
 The TJ27 has a camera. **Settings… → Display → Camera** lets you choose a test pattern, a picture or a camera on your phone or computer. CLIE Camera is drawn sideways, as you turn the real one on its side to take a picture. Press the Jog Dial or tap **CAPTURE**. The pictures are up to 640 × 480 and go to the Memory Stick if one is in, and CLIE Viewer shows them. The lens cover is always open.
 
-The TJ35 plays music. Put MP3 files in `/PALM/PROGRAMS/MSAUDIO` on the Memory Stick with **Storage → Files**, then open **AeroPlayer**. **Headphones in** in the sound settings plugs in the headphones.
+The TJ35 plays music with **AeroPlayer**. Open the Memory Stick's **Files** under **Storage**, make the folders `PROGRAMS` and `MSAUDIO` inside `PALM`, and put MP3 files in `/PALM/PROGRAMS/MSAUDIO`. **Headphones in** in the sound settings plugs in the headphones.
 
 They take classic Memory Stick and Memory Stick PRO. Install PRC and PDB files from **Applications**, as on the other Palms. **Storage → Internal** has Files, Back up and Restore. Restore from the launcher, as an open app keeps its own data from being replaced.
 
