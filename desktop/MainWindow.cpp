@@ -3355,7 +3355,7 @@ void MainWindow::refresh() {
     zaurusBatteryDoor->setEnabled(enabled && zaurusLid->currentIndex() >= 0);
     contrast->setEnabled(enabled);
     const auto& frontend = frondFirmware::profile(currentDevice()).frontend;
-    holdLabel->setText(int(currentDevice()) == deviceTypeTreo650 ? tr("Silent") : tr("Hold"));
+    holdLabel->setText(deviceTypeIsPxaTreo5(int(currentDevice())) ? tr("Silent") : tr("Hold"));
     holdLabel->setVisible(frontend.holdPresent);
     holdToggle->setVisible(frontend.holdPresent);
     holdLabel->setEnabled(frontend.holdSupported);

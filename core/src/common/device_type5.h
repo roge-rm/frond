@@ -156,6 +156,10 @@ enum DeviceType5 {
     deviceTypeClieNZ90 = 160,
     deviceTypePalmTungstenT5 = 161,
     deviceTypePalmLifeDrive = 162,
+    deviceTypePalmTreo680 = 163,
+    deviceTypePalmTreo700p = 164,
+    deviceTypePalmTreo755p = 165,
+    deviceTypePalmCentro = 166,
     deviceTypeClieTJ25 = 167,
     deviceTypeClieTJ27 = 168,
     deviceTypeClieTJ35 = 169,
@@ -173,6 +177,22 @@ inline constexpr bool deviceTypeIsN8x05(int deviceType) {
 
 inline constexpr bool deviceTypeIsMaemo5(int deviceType) {
     return deviceType == deviceTypeNokia770 || deviceTypeIsN8x05(deviceType) || deviceType == deviceTypeNokiaN900;
+}
+
+// The CDMA Treos with NOR and raw NAND in place of the 650's DiskOnChip.
+inline constexpr bool deviceTypeIsTreo700p5(int deviceType) {
+    return deviceType == deviceTypePalmTreo700p || deviceType == deviceTypePalmTreo755p;
+}
+
+// The ones without an ASIC6 that start from a DiskOnChip G4. The Centro runs the 680's loaders.
+inline constexpr bool deviceTypeIsTreo6805(int deviceType) {
+    return deviceType == deviceTypePalmTreo680 || deviceType == deviceTypePalmCentro;
+}
+
+// Every Treo on the 650's PXA270 board, with its codec and keypad.
+inline constexpr bool deviceTypeIsPxaTreo5(int deviceType) {
+    return deviceType == deviceTypeTreo650 || deviceTypeIsTreo6805(deviceType) ||
+           deviceTypeIsTreo700p5(deviceType);
 }
 
 inline constexpr bool deviceTypeIsGroupAOther5(int deviceType) {

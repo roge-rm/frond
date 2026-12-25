@@ -54,7 +54,8 @@ add_library(frond-card-files STATIC ${FROND_PREPARED_SOURCE}/src/common/clie_hhe
   ${FROND_PREPARED_SOURCE}/src/common/newton_image.cpp CardFiles.cpp
   ${FROND_PREPARED_SOURCE}/src/common/zip/miniz.c ${FROND_PREPARED_SOURCE}/src/common/zip/zip.c
   ${FROND_PREPARED_SOURCE}/src/common/ZipfileWalker.cpp ${FROND_PREPARED_SOURCE}/src/common/palm_updater.cpp
-  ${FROND_PREPARED_SOURCE}/src/common/treo650_import.cpp ${FROND_PREPARED_SOURCE}/src/common/tungsten_t5_import.cpp
+  ${FROND_PREPARED_SOURCE}/src/common/treo650_import.cpp ${FROND_PREPARED_SOURCE}/src/common/treo700p_import.cpp
+  ${FROND_PREPARED_SOURCE}/src/common/treo680_import.cpp ${FROND_PREPARED_SOURCE}/src/common/tungsten_t5_import.cpp
   ${FROND_PREPARED_SOURCE}/src/common/lifedrive_import.cpp
   ${FROND_PREPARED_SOURCE}/src/common/tungsten_import.cpp ${FROND_PREPARED_SOURCE}/src/common/treo600_import.cpp
   ${FROND_PREPARED_SOURCE}/src/common/plp/PlpLink.cpp)

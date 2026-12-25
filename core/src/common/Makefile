@@ -31,6 +31,8 @@ SOURCE_CXX = 						\
 	treo650_import.cpp \
 	tungsten_t5_import.cpp \
 	lifedrive_import.cpp \
+	treo680_import.cpp \
+	treo700p_import.cpp \
 	clie_hhe_import.cpp \
 	newton/MnpLink.cpp \
 	newton/DockProtocol.cpp \
