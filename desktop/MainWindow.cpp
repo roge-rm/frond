@@ -3298,7 +3298,8 @@ void MainWindow::refresh() {
     {
         const auto board = frondFirmware::profile(currentDevice()).board;
         shown(frondAudio::lowLatencyAvailable(currentDevice()) ||
-              (!rowTraits.listsPresentOnly && board != DeviceBoard5::imx1Zodiac && board != DeviceBoard5::s3c2410Z22), {fastAudioToggle});
+              (!rowTraits.listsPresentOnly && board != DeviceBoard5::imx1Zodiac && board != DeviceBoard5::imx1ClieTj &&
+               board != DeviceBoard5::s3c2410Z22), {fastAudioToggle});
     }
     fastAudioToggle->setEnabled(enabled && frondAudio::lowLatencyAvailable(currentDevice()));
     fastAudioToggle->setToolTip(frondAudio::lowLatencyAvailable(currentDevice()) ? QString() : runningRules::notOnDeviceReason());

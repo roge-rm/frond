@@ -32,17 +32,21 @@ class ClieHheAndroidTest {
         assertEquals(listOf(JogControls.SCREEN, JogControls.HIDDEN), th55.jogChoices)
     }
 
-    @Test fun tj25TakesOneArchiveWithoutTheOtherModelsControls() {
-        val tj25 = checkNotNull(Device.byId("sony-clie-tj25"))
-        assertEquals("Split ROM ZIP", tj25.firmwareLabel)
-        assertFalse(tj25.hasSecondaryNand)
-        assertFalse(tj25.headphonesSupported)
-        assertFalse(tj25.gdbServer)
-        assertTrue(tj25.coreDefaultsFast)
-        assertEquals(Engine.FAST, tj25.defaultEngine)
-        assertTrue(tj25.palmGuestServices)
-        assertTrue(SyncProtocol.usbHotSync(tj25))
-        assertFalse(SyncProtocol.serialHotSync(tj25))
+    @Test fun theTjsTakeOneArchiveWithoutTheOtherModelsControls() {
+        for (id in listOf("sony-clie-tj25", "sony-clie-tj27")) {
+            val tj = checkNotNull(Device.byId(id))
+            assertEquals("Split ROM ZIP", tj.firmwareLabel)
+            assertFalse(tj.hasSecondaryNand)
+            assertFalse(tj.headphonesSupported)
+            assertFalse(tj.lowLatencyAudio)
+            assertFalse(tj.gdbServer)
+            assertTrue(tj.coreDefaultsFast)
+            assertEquals(Engine.FAST, tj.defaultEngine)
+            assertTrue(tj.palmGuestServices)
+            assertEquals(id == "sony-clie-tj27", tj.camera)
+            assertTrue(SyncProtocol.usbHotSync(tj))
+            assertFalse(SyncProtocol.serialHotSync(tj))
+        }
     }
 
     @Test fun stockSplitArchivesIdentifyAndValidateThroughTheAndroidImporter() {
