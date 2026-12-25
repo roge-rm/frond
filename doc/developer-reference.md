@@ -480,6 +480,7 @@ The Zire 72 camera starts on the test pattern each run and goes back to it on a 
 | Command | Argument | Reply |
 | --- | --- | --- |
 | `ipaq-cf-network` | None to read, `ne2000`, `ethernet` or `off` | Adapter state. Eject the card in the CompactFlash slot before changing its type. |
+| `clie-cf-network` | None to read, `wifi` or `off` | The Wi-Fi card in the CF slot of a CLIÉ NX73V or NX80V. Eject the storage card first. |
 | `ipaq-usb-host` | None to read, an absolute read-only flash drive image path, `keyboard`, `mouse`, `printer` or `off` | USB dock state. |
 | `ipaq-usb-print` | An absolute output path | Save the printer's raw output and return the USB dock state. |
 

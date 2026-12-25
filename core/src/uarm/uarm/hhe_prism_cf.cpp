@@ -5,6 +5,7 @@
 namespace {
 constexpr uint32_t prismOptionAddress = 0x3e0;
 constexpr uint32_t optionAddress = 0x1f0;
+constexpr uint8_t cardInterrupt = 0x02;  // the card status register's interrupt bit, which Sony's driver tests
 
 // SyChip Pegasus configuration, with a 3.3 V I/O window and level interrupts.
 constexpr uint8_t cis[] = {
@@ -19,6 +20,21 @@ constexpr uint8_t cis[] = {
     0x14, 0x00,
     0xff,
 };
+
+// Sony's drivers match the manufacturer, the names and the 64-byte I/O window.
+constexpr uint8_t wl110Cis[] = {
+    0x01, 0x03, 0x00, 0x00, 0xff,
+    0x20, 0x04, 0x04, 0x00, 0x03, 0x20,
+    0x21, 0x02, 0x06, 0x00,
+    0x15, 0x32, 0x05, 0x00, 'S', 'o', 'n', 'y', ' ', 'C', 'o', 'r', 'p', 'o', 'r', 'a', 't', 'i', 'o', 'n', 0,
+    'P', 'E', 'G', 'A', '-', 'W', 'L', '1', '1', '0', 0,
+    'C', 'F', ' ', 'N', 'e', 't', 'w', 'o', 'r', 'k', ' ', 'A', 'd', 'a', 'p', 't', 'e', 'r', 0, 0xff,
+    0x1a, 0x05, 0x01, 0x01, 0xe0, 0x03, 0x01,
+    0x1b, 0x08, 0xc1, 0x41, 0x19, 1, 0xb5, 0x1e, 0x46, 0x20,
+    0x14, 0x00,
+    0xff,
+};
+static_assert(std::size(wl110Cis) == 3 + 2 + 6 + 4 + 2 + 0x32 + 7 + 10 + 2 + 1);
 
 // The board record at 0x390000: an empty first entry, the MAC address as entry 0x101 and the end entry.
 constexpr uint32_t boardRecordPage = 0x390000 >> 7;
@@ -63,14 +79,16 @@ bool HhePrismCf::attribute(uint32_t offset, unsigned width, bool writing, uint32
                  offset == prismOptionAddress + 2) write(0x42, value);
         return true;
     }
+    const uint8_t* tuples = board == Board::wl110 ? wl110Cis : cis;
+    const size_t tupleBytes = board == Board::wl110 ? sizeof(wl110Cis) : sizeof(cis);
     value = 0;
     for (unsigned lane = 0; lane < width; ++lane) {
         const auto index = offset + lane;
         uint8_t byte = 0xff;
         if (index == optionAddress || index == prismOptionAddress) byte = read(0x40);
         else if (index == optionAddress + 1 || index == optionAddress + 2 ||
-                 index == prismOptionAddress + 2) byte = hcr;
-        else if (!(index & 1) && index / 2 < sizeof(cis)) byte = cis[index / 2];
+                 index == prismOptionAddress + 2) byte = hcr | (board == Board::wl110 && irq() ? cardInterrupt : 0);
+        else if (!(index & 1) && index / 2 < tupleBytes) byte = tuples[index / 2];
         value |= uint32_t(byte) << (8 * lane);
     }
     return true;

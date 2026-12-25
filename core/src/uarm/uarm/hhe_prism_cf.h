@@ -14,7 +14,8 @@
 class HhePrismCf final : public HheWifiCf {
    public:
     // palm is the Tungsten C card: its flash holds the board record (PDA) that the driver reads through AUX.
-    enum class Board { sychip, palm };
+    // wl110 is Sony's PEGA-WL110, a CF card with the option register at 0x3e0.
+    enum class Board { sychip, palm, wl110 };
     explicit HhePrismCf(Board board = Board::sychip) : board(board) {}
 
     static constexpr std::array<uint8_t, 6> mac{0x02, 0x46, 0x52, 0, 0, 1};
@@ -44,7 +45,7 @@ class HhePrismCf final : public HheWifiCf {
     uint16_t transferAux(bool write, uint16_t value);
 
     Board board;
-    Dcf660w prism{board == Board::palm ? Dcf660w::Variant::palm : Dcf660w::Variant::sychip};
+    Dcf660w prism{board == Board::sychip ? Dcf660w::Variant::sychip : Dcf660w::Variant::palm};
     bool powered = false;
     bool auxEnabled = false;
     bool bootstrap = true;

@@ -78,6 +78,7 @@ enum class ChunkType : uint32_t {
     tps65010 = 0x03b6,
     w86l488 = 0x03b7,
     pxaPrismSocket = 0x03b8,
+    clieNxCf = 0x03d4,
     omap1510 = 0x0400,
     omap1710 = 0x0410,
     omap1710Memory = 0x0420,

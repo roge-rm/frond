@@ -431,6 +431,11 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             case clieHheFirmware::Model::tj27: return deviceTypeClieTJ27;
             case clieHheFirmware::Model::tj35: return deviceTypeClieTJ35;
             case clieHheFirmware::Model::tj37: return deviceTypeClieTJ37;
+            case clieHheFirmware::Model::nx60: return deviceTypeClieNX60;
+            case clieHheFirmware::Model::nx70v: return deviceTypeClieNX70V;
+            case clieHheFirmware::Model::nx73v: return deviceTypeClieNX73V;
+            case clieHheFirmware::Model::nx80v: return deviceTypeClieNX80V;
+            case clieHheFirmware::Model::nz90: return deviceTypeClieNZ90;
         }
         return deviceTypeInvalid;
     }
@@ -1034,16 +1039,17 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             }
         }
         const bool namedClie = requestedProfile && requestedProfile->detect == DeviceDetect5::clieHheSplit;
-        if (namedClie || (requestedDevice == deviceTypeInvalid && norOrSessionLen >= 4 &&
-                          std::memcmp(image, "PK\x03\x04", 4) == 0)) {
+        const bool archive = norOrSessionLen >= 4 && std::memcmp(image, "PK\x03\x04", 4) == 0;
+        const bool namedNx = archive && deviceTypeIsClieNx5(requestedDevice);
+        if (namedClie || namedNx || (requestedDevice == deviceTypeInvalid && archive)) {
             clieHheFirmware::RomImage firmware;
             string why;
-            if (!clieHheFirmware::Build(image, norOrSessionLen, firmware, why, namedClie && options.anyFirmware)) {
-                if (namedClie) cerr << "CLIÉ split ROM: " << why << endl;
+            if (!clieHheFirmware::Build(image, norOrSessionLen, firmware, why, (namedClie || namedNx) && options.anyFirmware)) {
+                if (namedClie || namedNx) cerr << "CLIÉ split ROM: " << why << endl;
                 else cerr << "This ZIP isn't a Sony CLIÉ split ROM archive (" << why << "). Name the device with --device if it's firmware for another one." << endl;
                 return false;
             }
-            if ((namedClie && clieDevice(firmware.info.model) != requestedDevice) || options.nand) {
+            if (((namedClie || namedNx) && clieDevice(firmware.info.model) != requestedDevice) || options.nand) {
                 cerr << "Give the matching CLIÉ split ROM archive as the only firmware file" << endl;
                 return false;
             }
@@ -1054,9 +1060,16 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 cerr << "The " << tjProfile->displayName << " isn't available yet." << endl;
                 return false;
             }
-            nor = {norOrSessionLen, norOrSessionData.release()};
-            clieRom = std::move(firmware);
-            return true;
+            if (!clieHheFirmware::RunsFromFlash(firmware.info.model)) {
+                nor = {norOrSessionLen, norOrSessionData.release()};
+                clieRom = std::move(firmware);
+                return true;
+            }
+            // From here the built NOR is read as a flat ROM, and sessions keep it that way.
+            norOrSessionLen = firmware.bytes.size();
+            norOrSessionData = std::make_unique<uint8_t[]>(norOrSessionLen);
+            std::copy(firmware.bytes.begin(), firmware.bytes.end(), norOrSessionData.get());
+            image = norOrSessionData.get();
         }
         const bool ipaqUpdate = norOrSessionLen == ipaq210Nand::imageBytes &&
             std::memcmp(image, "\x01\x01\x03\x00", 4) == 0 &&
@@ -3400,7 +3413,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
 
         // Windows CE, EPOC and Linux boards also run here.
         if (!rita && !pxaTungsten && !deviceProfileRunnerEligible5(deviceType) && !magicCap && !rx1950 && !spitz && !revo && !h4350 && !x51v && !hplx &&
-            !jornada && !siboDevice && !mde && !ipaq210 && !clieHhe && !maemo) {
+            !jornada && !siboDevice && !mde && !ipaq210 && !clieHhe && !maemo && !deviceTypeIsClieNx5(deviceType)) {
             cerr << deviceName5(deviceType) << ": native board is not implemented" << endl;
             return false;
         }
@@ -3493,7 +3506,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         }
         const int gdbPort = options.gdbPort ? static_cast<int>(*options.gdbPort) : -1;
 
-        if (options.desktopSocket && !rita && !magicCap && !revo && !x51v && !jornada && !deviceProfileSupportsDesktop5(deviceType)) {
+        if (options.desktopSocket && !rita && !magicCap && !revo && !x51v && !jornada && !deviceTypeIsClieNx5(deviceType) && !deviceProfileSupportsDesktop5(deviceType)) {
             cerr << deviceProfile5(deviceType)->displayName << " doesn't run in the desktop app yet" << endl;
             return false;
         }
@@ -3542,9 +3555,9 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
 
         const auto board = deviceProfile5(deviceType)->board;
         const bool pxa270 = board == DeviceBoard5::pxa270Tx || board == DeviceBoard5::pxa270Zire72 || spitz;
-        if (sessionDevice == deviceTypeTG50 &&
-            (memory.size != tg50RamBackingSize + 2 * MEMORY_BUFFER_GRANULARITY || !savestate.size)) {
-            cerr << "TG50 session requires complete RAM and CPU/peripheral state" << endl;
+        if (deviceTypeIsClieTg5(sessionDevice) &&
+            (memory.size != tg50RamBackingSize(sessionDevice) + 2 * MEMORY_BUFFER_GRANULARITY || !savestate.size)) {
+            cerr << deviceProfile5(sessionDevice)->displayName << " session requires complete RAM and CPU/peripheral state" << endl;
             return false;
         }
         SoC* soc = nullptr;
@@ -4439,7 +4452,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                                     options.gamepad.value_or(soc->GamepadAttached());
         DisplaySettings display{options.windowFit, options.smoothLcd, !options.hideKeyboard, jog, gamepadAtStart,
                                 options.jogLandscape.value_or(JogLandscape::beside)};
-        DeviceControlView controlView = deviceType == deviceTypeTG50
+        DeviceControlView controlView = deviceTypeIsClieTg5(deviceType)
             ? deviceControlView(display.keyboard, display.jog) : DeviceControlView{};
         controlView.treoSprint = treoVariant == treo650Firmware::Variant::Sprint112;
         if (spitz) controlView.zaurus = spitzSwivelled ? ZaurusStyle::view : ZaurusStyle::clamshell;
@@ -5616,7 +5629,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 if (!appBackground && displayPending) {
                     display.Apply(*displayPending);
                     displayPending.reset();
-                    if (deviceType == deviceTypeTG50) {
+                    if (deviceTypeIsClieTg5(deviceType)) {
                         controlView = deviceControlView(display.keyboard, display.jog);
                         controlView.gamepad = display.gamepad;
                         controlView.jogLandscape = display.jogLandscape;

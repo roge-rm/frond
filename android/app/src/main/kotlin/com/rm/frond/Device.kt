@@ -345,6 +345,8 @@ data class Device internal constructor(
     val aximX51v: Boolean get() = id == "dell-axim-x51v"
     val hp360lx: Boolean get() = id == HP360LX_ID
     val zaurus: Boolean get() = cohort == "spitz-nand"
+    val clieNx73: Boolean get() = id == "sony-clie-nx73v" || id == "sony-clie-nx80v"
+    val cfNetwork: Boolean get() = zaurus || ipaq210 || clieNx73
     val zaurusHasInternalCf: Boolean get() = zaurus && id != ZAURUS_C1000_ID
     val geofox: Boolean get() = id == GEOFOX_ID
     val psionContacts: Boolean get() = !(psionSeries5 || osaris || geofox)

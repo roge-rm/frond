@@ -12,6 +12,7 @@
 #include "cputil.h"
 #include "device.h"
 #include "deviceSonyTG50.h"
+#include "clie_nx_cf.h"
 #include "CsrBcspRadio.h"
 #include "h4350_bluetooth.h"
 #include "x51v_board.h"
@@ -237,7 +238,7 @@ static void deviceApplyBattery(Device *dev) {
         return;
     }
     if (dev->tg50) {
-        tg50BoardSetBatteryCount(dev->tg50, pxaBatteryCount(PxaBatteryBoard::tg50, percent, charging));
+        tg50BoardSetBattery(dev->tg50, pxaBatteryCount(PxaBatteryBoard::tg50, percent, charging), percent);
         tg50BoardSetCharging(dev->tg50, charging, dev->battery.ChargeInProgress());
         return;
     }
@@ -639,8 +640,8 @@ struct Device *deviceSetup(enum DeviceType5 type, struct SocPeriphs *sp,
         return dev;
     }
 
-    if (type == deviceTypeTG50) {
-        dev->tg50 = tg50BoardSetup(sp, kp,reschedule,getTime);
+    if (deviceTypeIsClieTg5(type)) {
+        dev->tg50 = tg50BoardSetup(sp, kp,reschedule,getTime,type);
         return dev;
     }
 
@@ -1034,16 +1035,23 @@ bool deviceHoldSwitchOn(Device *dev) {
 }
 
 void deviceSetSpitzLid(Device* dev, bool closed, bool swivelled) {
+    if (dev->tg50) { tg50BoardSetLid(dev->tg50, closed, swivelled); return; }
     pxaGpioSetState(dev->gpio, spitzHingeA, closed);
     pxaGpioSetState(dev->gpio, spitzHingeB, closed || swivelled);
 }
 
 bool deviceSpitzLidClosed(const Device* dev) {
+    if (dev->tg50) return tg50BoardLidClosed(dev->tg50);
     return pxaGpioInputLevel(dev->gpio, spitzHingeA);
 }
 
 bool deviceSpitzSwivelled(const Device* dev) {
+    if (dev->tg50) return tg50BoardScreenTurned(dev->tg50);
     return !deviceSpitzLidClosed(dev) && pxaGpioInputLevel(dev->gpio, spitzHingeB);
+}
+
+bool devicePanelUpsideDown(const Device* dev) {
+    return dev->tg50 && tg50BoardPanelReversed(dev->tg50) != tg50BoardScreenTurned(dev->tg50);
 }
 
 enum DeviceType5 deviceGetType(struct Device *dev) { return dev->type; }
@@ -1068,25 +1076,38 @@ bool deviceResetMicrodriveOverlay(Device* dev) {
     return !dev->spitzPcmcia || spitzPcmciaResetMicrodriveOverlay(dev->spitzPcmcia);
 }
 
+ClieNxCf* deviceClieNxCf(const Device* dev) {
+    return dev->tg50 && deviceTypeIsClieNx73Board5(dev->type) ? tg50BoardCf(dev->tg50) : nullptr;
+}
+PxaSocketWifi* deviceSocketWifi(Device* dev) {
+    if (auto* cf = deviceClieNxCf(dev)) return cf;
+    return dev->prismSocket;
+}
+
 SpitzPcmcia* deviceSpitzPcmcia(Device* dev) { return dev->spitzPcmcia; }
 
 bool deviceInsertCompactFlash(Device* dev, bool writeProtected) {
+    if (auto* cf = deviceClieNxCf(dev)) return cf->InsertStorage(writeProtected);
     return dev->spitzPcmcia && spitzPcmciaInsertCompactFlash(dev->spitzPcmcia, writeProtected);
 }
 
 void deviceEjectCompactFlash(Device* dev) {
+    if (auto* cf = deviceClieNxCf(dev)) cf->EjectStorage();
     if (dev->spitzPcmcia) spitzPcmciaEjectCompactFlash(dev->spitzPcmcia);
 }
 
 bool deviceCompactFlashInserted(const Device* dev) {
+    if (const auto* cf = deviceClieNxCf(dev)) return cf->StorageInserted();
     return dev->spitzPcmcia && spitzPcmciaCompactFlashInserted(dev->spitzPcmcia);
 }
 
 void deviceSetCompactFlashWriteProtect(Device* dev, bool locked) {
+    if (auto* cf = deviceClieNxCf(dev)) cf->SetWriteProtect(locked);
     if (dev->spitzPcmcia) spitzPcmciaSetCompactFlashWriteProtect(dev->spitzPcmcia, locked);
 }
 
 void deviceSetCompactFlashSwapOnLoad(Device* dev, bool allow) {
+    if (auto* cf = deviceClieNxCf(dev)) cf->SetSwapOnLoad(allow);
     if (dev->spitzPcmcia) spitzPcmciaSetCompactFlashSwapOnLoad(dev->spitzPcmcia, allow);
 }
 
@@ -1285,8 +1306,6 @@ void deviceNetworkPeriodic(Device* dev){
     if(dev->wifi)dev->wifi->Poll();
 }
 
-PxaSocketWifi* deviceSocketWifi(Device* dev) { return dev->prismSocket; }
-
 void deviceAttachTreoRadio(Device* dev, frondRadio::GsmModem* radio) {
     wm9712LSetTreoRadio(dev->wm9712L, radio);
 }
@@ -1426,6 +1445,10 @@ void deviceTg50SetConnectorEmpty(Device *dev) {
     if (dev && dev->tg50) tg50BoardSetConnectorEmpty(dev->tg50);
 }
 uint16_t deviceTg50AccessoryAuxCode(Device *dev) { return dev && dev->tg50 ? tg50BoardAccessoryAuxCode(dev->tg50) : 0; }
+UsbDevicePort deviceTg50UsbPort(Device *dev) {
+    return dev && dev->tg50 ? tg50BoardUsbPort(dev->tg50) : UsbDevicePort{};
+}
+
 bool deviceTg50UsbCableAttached(Device *dev) {
     return dev && dev->tg50 && tg50BoardUsbCableAttached(dev->tg50);
 }
@@ -1466,9 +1489,13 @@ void deviceDisarmInput(Device *d) {
 // a load and leaving the app, fenced in checkpoints.
 void deviceSetCameraSource(Device *d, const CameraSource *s) {
     if (d->qci) pxaQciSetSource(d->qci, s);
+    else if (d->tg50) tg50BoardSetCameraSource(d->tg50, s);
 }
-bool deviceHasCamera(Device *d) { return d && d->qci; }
-void deviceCameraSleepReset(Device *d) { if (d->qci) pxaQciReset(d->qci); }
+bool deviceHasCamera(Device *d) { return d && (d->qci || (d->tg50 && tg50BoardHasCamera(d->tg50))); }
+void deviceCameraSleepReset(Device *d) {
+    if (d->qci) pxaQciReset(d->qci);
+    else if (d->tg50) tg50BoardCameraSleepReset(d->tg50);
+}
 
 AudioInputDemand deviceInputDemand(Device *d) {
     if (d->spitzCodec) {

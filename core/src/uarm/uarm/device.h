@@ -12,6 +12,7 @@
 #include "BatteryPower.h"
 #include "CardBacking.h"
 #include "SoC.h"
+#include "../../common/UsbDevicePort.h"
 #include "device_type5.h"
 #include "get_emu_time.h"
 #include "keys.h"
@@ -92,6 +93,8 @@ bool deviceSpitzPanelQvga(const Device*);
 bool deviceHoldSwitchOn(Device*);
 void devicePeriodic(struct Device *dev, uint32_t tier);
 void deviceNetworkPeriodic(Device* dev);
+// The CLIE NX's CF slot when the ROM drives cards in it, or null.
+class ClieNxCf* deviceClieNxCf(const Device* dev);
 // The built-in card on the PC Card socket, or null.
 class PxaSocketWifi* deviceSocketWifi(Device* dev);
 struct AudioInputSource;
@@ -148,6 +151,7 @@ bool deviceCradleAttached(const Device*);
 AttentionState deviceAttention(const Device*);
 uint16_t deviceTg50AccessoryAuxCode(Device *);
 bool deviceTg50UsbCableAttached(Device *);
+UsbDevicePort deviceTg50UsbPort(Device *);
 bool deviceTg50UsbListening(Device *);
 void deviceSetTransportObserver(Device *, void (*)(void *), void *);
 
@@ -174,6 +178,8 @@ void deviceObserveSpitzSdPower(Device* dev, void (*callback)(void*), void* conte
 void deviceSetSpitzLid(Device* dev, bool closed, bool swivelled);
 bool deviceSpitzLidClosed(const Device* dev);
 bool deviceSpitzSwivelled(const Device* dev);
+// A CLIE NX screen whose scan direction doesn't match how it's turned.
+bool devicePanelUpsideDown(const Device* dev);
 bool deviceSpitzRemoteInserted(const Device* dev);
 void deviceSetSpitzRemote(Device* dev, bool inserted);
 bool deviceSetSpitzRemoteKey(Device* dev, SpitzRemoteKey key, bool down);

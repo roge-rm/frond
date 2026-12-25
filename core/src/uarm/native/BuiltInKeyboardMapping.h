@@ -492,9 +492,7 @@ inline KeyId uxHostKey(SDL_Scancode scan) {
     }
 }
 
-inline KeyId builtInKeyboardKey(const DeviceControlProfile& profile, SDL_Scancode scan) {
-    if (profile.style == DeviceControlStyle::ux50 || profile.style == DeviceControlStyle::ux40) return uxHostKey(scan);
-    if (profile.style != DeviceControlStyle::tg50) return keyInvalid;
+inline KeyId tg50HostKey(SDL_Scancode scan) {
     switch (scan) {
         case SDL_SCANCODE_CAPSLOCK: return tg50Key(2,0);
         case SDL_SCANCODE_TAB: return tg50Key(3,0);
@@ -540,5 +538,20 @@ inline KeyId builtInKeyboardKey(const DeviceControlProfile& profile, SDL_Scancod
         case SDL_SCANCODE_BACKSPACE: return tg50Key(7,6);
         default: return keyInvalid;
     }
+}
+
+inline KeyId builtInKeyboardKey(const DeviceControlProfile& profile, SDL_Scancode scan) {
+    if (profile.style == DeviceControlStyle::ux50 || profile.style == DeviceControlStyle::ux40) return uxHostKey(scan);
+    if (profile.style == DeviceControlStyle::tg50) return tg50HostKey(scan);
+    if (!deviceNxStyle(profile.style)) return keyInvalid;
+    // The same matrix. The NX70V and NZ90 have ; and comma where the others have comma and minus.
+    if (profile.style == DeviceControlStyle::nx70v || profile.style == DeviceControlStyle::nz90) {
+        if (scan == SDL_SCANCODE_MINUS) return keyInvalid;
+        if (scan == SDL_SCANCODE_SEMICOLON) return nxMatrixKey(6, 3);
+        if (scan == SDL_SCANCODE_COMMA) return nxMatrixKey(7, 2);
+    }
+    const KeyId key = tg50HostKey(scan);
+    if (key == keyInvalid) return key;
+    return nxMatrixKey(2 + (key - keyIdKeyboard) / 7, (key - keyIdKeyboard) % 7);
 }
 #endif

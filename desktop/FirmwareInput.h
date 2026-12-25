@@ -98,6 +98,9 @@ inline constexpr Device mdeDevice = static_cast<Device>(deviceTypeMicrosoftDevic
 inline bool isMde(Device device) { return device == mdeDevice; }
 inline constexpr Device ipaq210Device = static_cast<Device>(deviceTypeIpaq210);
 inline bool isIpaq210(Device device) { return device == ipaq210Device; }
+inline bool isClieNx73(Device device) { return deviceTypeIsClieNx73Board5(int(device)); }
+// A CF slot that also takes a network card.
+inline bool hasCfNetworkSlot(Device device) { return isZaurus(device) || isIpaq210(device) || isClieNx73(device); }
 inline constexpr Device aximX51vDevice = static_cast<Device>(deviceTypeAximX51v);
 
 inline x51vImage::Status aximX51vImage(QFile& file) {
@@ -205,6 +208,11 @@ inline ClieArchive clieArchive(QFile& file) {
             case clieHheFirmware::Model::tj27: archive.device = Device(deviceTypeClieTJ27); break;
             case clieHheFirmware::Model::tj35: archive.device = Device(deviceTypeClieTJ35); break;
             case clieHheFirmware::Model::tj37: archive.device = Device(deviceTypeClieTJ37); break;
+            case clieHheFirmware::Model::nx60: archive.device = Device(deviceTypeClieNX60); break;
+            case clieHheFirmware::Model::nx70v: archive.device = Device(deviceTypeClieNX70V); break;
+            case clieHheFirmware::Model::nx73v: archive.device = Device(deviceTypeClieNX73V); break;
+            case clieHheFirmware::Model::nx80v: archive.device = Device(deviceTypeClieNX80V); break;
+            case clieHheFirmware::Model::nz90: archive.device = Device(deviceTypeClieNZ90); break;
         }
         archive.supported = rom.supported;
     } else {
@@ -412,7 +420,7 @@ inline bool engineChoice(Device device) {
 // These devices start on the Fast engine, as they can fall behind Original speed on Exact.
 inline bool fastByDefault(Device device) {
     return coreDefaultsFast(device) || device == Device::tx || device == Device::zire72 ||
-           device == Device::e2 || int(device) == deviceTypeFrankenE2 || int(device) == deviceTypeTG50 ||
+           device == Device::e2 || int(device) == deviceTypeFrankenE2 || deviceTypeIsClieTg5(int(device)) ||
            (device != Device::automatic && (profile(device).board == DeviceBoard5::imx1Zodiac ||
                                             profile(device).board == DeviceBoard5::s3c2442Rx1950 ||
                                             profile(device).board == DeviceBoard5::windermereRevo));
