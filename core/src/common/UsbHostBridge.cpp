@@ -1,5 +1,6 @@
 #include "UsbHostBridge.h"
 #include <algorithm>
+#include <utility>
 
 #include "UsbDrive.h"
 
@@ -21,6 +22,8 @@ struct UsbHostBridge::Impl {
     bool cableOnly{false}, cableRequest{false};
     void StopBridge(bool keepLink);
     uint64_t plugAt{0};
+    unsigned replugs{0};    // tries spent for this connection
+    bool replugOut{false};  // the cable is out for a try
     std::vector<std::string> messages;
     UsbBusHost::Phase lastPhase{UsbBusHost::Phase::detached};
 
@@ -37,9 +40,10 @@ struct UsbHostBridge::Impl {
         }
         if (self.plugPending && now >= self.plugAt) {
             self.plugPending = false;
+            const bool again = std::exchange(self.replugOut, false);
             // Refused (the game controller is in): the cable stays out and the host isn't attached.
             if (self.soc.canPlug && !self.soc.canPlug()) { self.soc.cable(false); return; }
-            self.soc.cable(true);
+            (again ? self.soc.sync.cable : self.soc.cable)(true);
             self.host->Attach();
         }
         self.lastNow = now;
@@ -59,12 +63,13 @@ struct UsbHostBridge::Impl {
             self.netPollAt = (now / netPollNs + 1) * netPollNs;
         }
         self.host->Tick(now);
+        self.RetrySync(now);
         if (self.soc.ethernetDown && !self.host->ZaurusNetworkActive()) self.soc.ethernetDown();
     }
     static uint64_t Wake(void* context) {
         auto& self = *static_cast<Impl*>(context);
         if (!self.host) return UINT64_MAX;
-        if (self.replaced) return 0;
+        if (self.replaced || self.SyncStuck()) return 0;
         uint64_t wake = self.host->NextWake();
         if (self.host->Rndis() && self.rndis.Up() && self.soc.ethernetPoll)
             wake = std::min(wake, self.netPollAt);
@@ -91,8 +96,30 @@ struct UsbHostBridge::Impl {
         self.soc.kick();
     }
     uint64_t PlugTime(uint64_t at) const { return soc.plugReadyAt ? std::max(at, soc.plugReadyAt()) : at; }
+    bool SyncStuck() const {
+        const bool dead = host->GetPhase() == UsbBusHost::Phase::failed || (host->Rndis() && rndis.Failed());
+        return dead && soc.sync.waiting && !soc.paused() && soc.attached() && soc.sync.waiting();
+    }
+    // The handheld doesn't answer and a sync waits for it: the cable goes out and in again, then the sync
+    // ends with a message. Not while asleep, or with the cable already out.
+    void RetrySync(uint64_t now) {
+        if (!SyncStuck()) return;
+        if (replugs >= maxReplugs) {
+            soc.sync.giveUp("Windows Mobile didn't answer over USB. Unplug it and try again.");
+            return;
+        }
+        ++replugs;
+        for (auto& message : host->TakeMessages()) messages.push_back(std::move(message));
+        messages.push_back("usb: no answer while a sync waits, unplugging and plugging in again (" +
+                           std::to_string(replugs) + " of " + std::to_string(maxReplugs) + ")");
+        host->Detach();
+        soc.sync.cable(false);
+        replugOut = plugPending = true;
+        plugAt = PlugTime(now + replugNs);
+    }
+    // Also when it is out for a retry, to end the sync.
     void Unplug() {
-        if (soc.attached()) soc.cable(false);
+        if (soc.attached() || std::exchange(replugOut, false)) soc.cable(false);
     }
 };
 
@@ -209,12 +236,20 @@ void UsbHostBridge::Impl::StopBridge(bool keepLink) {
     impl->soc = {};
     impl->config = {};
     impl->cableOnly = false;
-    impl->replaced = impl->plugPending = false;
+    impl->replaced = impl->plugPending = impl->replugOut = false;
+    impl->replugs = 0;
 }
 
 void UsbHostBridge::Service() {
     auto& soc = impl->soc;
-    if (!soc.port || soc.paused()) return;
+    if (!soc.port) return;
+    if (soc.sync.time) soc.sync.time(soc.time());
+    if (soc.paused()) {
+        // Asleep after it was on the bus: no more retries.
+        if (impl->host && (impl->replugs || impl->host->GetPhase() > UsbBusHost::Phase::waitEnable))
+            impl->replugs = maxReplugs;
+        return;
+    }
     if (!impl->host) {
         // Off: restore the board cable default after a load (see Start).
         if (impl->replaced) {

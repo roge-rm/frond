@@ -14,6 +14,10 @@ For full Nokia 770 audio in a native build, install `libavcodec-dev`, `libavutil
 `libfaad-dev`, then run `make -j4 FROND_MAEMO_CODECS=1`. The build uses those system
 decoders and builds a pinned static iLBC encoder. It can reuse the Android source archive
 cache or download the encoder archive on the first build. `make deb` sets the flag itself.
+Add `FROND_MAEMO_DECODERS=1` to build the decoders too, with the FFmpeg and FAAD2 versions and options the Android
+app has. The AppImages do that, so they don't need those three packages.
+
+The packages build the core without asserts (`CORE_NDEBUG=1`, set in `packaging/core-build.mk`), and packaging stops if a core still has them. `make package-cores` builds just the two cores that way. An ordinary build keeps its asserts.
 
 The Android app is in `android/` and builds with Gradle (`./gradlew assembleDebug`). On top of the desktop packages it needs `meson` and a JDK, 17 or newer (`sudo apt install meson openjdk-21-jdk`), and the Android SDK with its location in `ANDROID_HOME` or `android/local.properties`. Install NDK 28.2.13676358 and CMake 4.1.2 into the SDK first (`sdkmanager "ndk;28.2.13676358" "cmake;4.1.2"`). The first build downloads the native dependencies, including the Nokia 770 audio codecs, so it needs internet access.
 
@@ -1003,6 +1007,8 @@ To try GSM voice on one computer, start two native cores with `FROND_TREO_GSM_LI
 | `FROND_PXA270_TTB_HEAT` | Android arm64 builds, set to `1`: the user level JIT of a PXA270 counts block heat per translation table base and compiles a block at 16 visits. |
 | `FROND_QUEUED_BRANCHES` | `2` or `4` lets a PXA270 Fast run queue that many branches in generated code. Default 1. |
 | `FROND_DELAY_SKIP`, `FROND_POLL_SKIP` | Set to `0` to disable Fast delay-loop or GPIO polling-loop skips, respectively. |
+| `FROND_COMMIT` | The commit `libraries.tsv` in a package names, for a container without git. The package targets set it. |
+| `SSL_CERT_FILE` | The certificates the AppImages check secure web pages with, over the system's. |
 | `FROND_COPY_SKIP` | Set to `0` when a Series 5mx Pro machine is made to turn off only the skip of the bootloader's sector copy from the CF card. `FROND_POLL_SKIP=0` turns it off too. |
 | `FROND_JIT_COMPILED_TAILS` | Set to `0` so a Fast block that doesn't fit the cycles left runs in the interpreter instead of its checked compiled version. Not for the ARM920T. |
 | `FROND_JIT_LOOKUP_CACHE` | Set to `0` to turn off the Fast engine's lookup caches in front of its code page and store page maps. |
@@ -1100,12 +1106,13 @@ While it is on the machine runs one instruction at a time on the interpreter, Fa
 | `FROND_DYNARMIC_SRC`, `FROND_DYNARMIC_LIBS` | Where the core's makefile finds the Dynarmic source and libraries. `make` sets them from `DYNARMIC_SRC`. |
 | `DYNARMIC_SRC` | The Dynarmic source. Default `vendor/dynarmic`. |
 | `PKG_ROOT` | Where the arm64 and AppImage Docker builds work. Default `build`. |
+| `UARM_BIN`, `CLOUDPILOT_BIN` | Where the ARM and 68k runners are linked before they're copied to `out/`. Set by `make`, with a separate place for package builds. |
 | `PALM_SDK` | Palm OS SDK for `make frondbench`. |
 | `SLIRP_RESOLV_CONF` | `resolv.conf` the Android build gives libslirp. |
 
 ## Tools
 
-All in `tools/`. Most take `--help`.
+In `tools/` unless the name has a folder. Most take `--help`.
 
 | Tool | What it does |
 | --- | --- |
@@ -1118,6 +1125,8 @@ All in `tools/`. Most take `--help`.
 | `cjk-glyphs.py` | Generates the Chinese and Japanese character bitmaps for `CjkGlyphs.h`: the Zaurus keyboard's legends from Noto Sans CJK JP, the Psion 618c's icon names from Noto Sans CJK TC. |
 | `device-profiles.cpp`, `device-profiles.json` | Dumps and holds the device profiles. |
 | `package-deb.py`, `package_policy.py` | Build a Debian package from a fixed file list, and check one. |
+| `packaging/library_list.py` | Writes `libraries.tsv`, the version and origin of every library in a package. The packaging scripts run it. |
+| `packaging/library-sources.py PACKAGE...` | Makes `out/Frond-VERSION-library-sources.tar`, the source of the libraries in those packages whose licences ask for it. `packaging/library-sources.tsv` says which do. Needs python3-yaml, zstd, 7z, unsquashfs and dpkg-deb. |
 | `installer_shims.py` | Finds the installer helpers for the packages, and stops if any are missing. |
 | `frondbench/` | FrondBench, a Palm benchmark app (`make frondbench`). |
 | `prepare-e3-wifi.py INSTALLER OUTPUT` | Makes the numbered Tungsten E3 Wi-Fi driver PRCs from Palm's Wi-Fi Installer 1.2 (its SHA-256 is checked) into a new private folder, see `using-frond.md`. |

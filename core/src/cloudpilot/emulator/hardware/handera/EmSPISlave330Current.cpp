@@ -70,6 +70,7 @@ void EmSPISlave330Current::Load(SavestateLoader<ChunkType>& loader) {
 
     LoadChunkHelper helper(*chunk);
     DoSaveLoad(helper);
+    if (fNumBitsIn < 0 || fNumBitsIn > 7 || fCommandBitsSeen != fNumBitsIn) loader.NotifyError();
 }
 
 void EmSPISlave330Current::Save(Savestate<ChunkType>& savestate) { DoSave(savestate); }

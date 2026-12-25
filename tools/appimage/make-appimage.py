@@ -25,6 +25,16 @@ RUNTIMES = {
     'aarch64': ('https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-aarch64',
                 '00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444'),
 }
+# The source of what the runtime is made of, by its scripts/common/install-dependencies.sh (name, version, URL, SHA-256).
+# Update it with the runtime.
+RUNTIME_SOURCES = [
+    ('type2-runtime', '20251108', 'https://codeload.github.com/AppImage/type2-runtime/tar.gz/dd6cebedcbddde9c82f89b011e8e1d40b6e43868',
+     'f5fec23be76e50e2445ed2d018bac49b367490fc483c62c4637e99ec705d27ba'),
+    ('libfuse', '3.15.0', 'https://github.com/libfuse/libfuse/releases/download/fuse-3.15.0/fuse-3.15.0.tar.xz',
+     '70589cfd5e1cff7ccd6ac91c86c01be340b227285c5e200baa284e401eea2ca0'),
+    ('squashfuse', '0.5.2', 'https://github.com/vasi/squashfuse/archive/0.5.2.tar.gz',
+     'db0238c5981dabbd80ee09ae15387f390091668ca060a7bc38047912491443d3'),
+]
 
 
 def sha256(path):

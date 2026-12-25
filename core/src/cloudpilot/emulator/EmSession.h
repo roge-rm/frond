@@ -93,6 +93,7 @@ class EmSession {
     inline bool IsNested() const;
 
     void ReleaseBootKeys();
+    bool HoldingBootKeys() const { return holdingBootKeys; }
 
     void ExecuteSpecial();
     bool CheckForBreak() const;

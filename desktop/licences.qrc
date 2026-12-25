@@ -30,5 +30,11 @@
     <file alias="vo-aacenc-NOTICE-Android">../licences/vo-aacenc-NOTICE-Android</file>
     <file alias="minimp3-LICENSE">../licences/minimp3-LICENSE</file>
     <file alias="shine-COPYING">../licences/shine-COPYING</file>
+    <file alias="ecliptic-LICENSE">../licences/ecliptic-LICENSE</file>
+    <file alias="ffmpeg-COPYING.LGPLv3">../licences/ffmpeg-COPYING.LGPLv3</file>
+    <file alias="faad2-COPYING">../licences/faad2-COPYING</file>
+    <file alias="libilbc-COPYING">../licences/libilbc-COPYING</file>
+    <file alias="libilbc-PATENTS">../licences/libilbc-PATENTS</file>
+    <file alias="Apache-2.0">../licences/Apache-2.0</file>
   </qresource>
 </RCC>

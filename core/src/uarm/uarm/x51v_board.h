@@ -71,8 +71,11 @@ public:
     void AttachBluetooth(TiH4Bluetooth& radio);
     void RefreshBluetoothPower();
     void SetUsbCable(bool attached);
+    void ReplugUsbCable(bool attached);  // the same with a waiting sync left running
     bool UsbCableAttached() const;
     uint64_t UsbPlugReadyAt() const { return usbPlugReadyAt; }
+    // While a USB sync runs or the guest still has to see the cable go (SoC::MinimumHz).
+    bool NeedsFullRate() const;
     void ReleaseDockInputs();
     bool UsbPullupEnabled() const;
     void SetSerialCradle(bool attached);
@@ -82,6 +85,7 @@ public:
     std::shared_ptr<frondSync::ActiveSyncSession> StartActiveSync(bool listApplications = false);
     bool ActiveSyncRunning() const;
     void StopActiveSync();
+    frondSync::ActiveSyncSession* ActiveSync() const { return activeSync.get(); }
     void UsbEthernetOut(const uint8_t* frame, size_t size, uint64_t now);
     void UsbEthernetPoll(uint64_t now, const uint8_t* mac, uint32_t link);
     bool UsbEthernetIn(std::vector<uint8_t>& frame);

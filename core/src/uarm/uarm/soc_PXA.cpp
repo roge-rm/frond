@@ -2737,6 +2737,7 @@ void SocPXA::EndSerialCheckpoint() {
 }
 
 uint64_t SocPXA::CoreHz() const { return pxaPwrClkCoreHz(pwrClk); }
+uint64_t SocPXA::MinimumHz() { return x51vBoard && x51vBoard->NeedsFullRate() ? CoreHz() : 0; }
 
 uint64_t SocPXA::Run(uint64_t maxCycles, uint64_t cyclesPerSecond) {
     if (auto* wifi = PcmciaWifi()) wifi->SyncNetworkMode();

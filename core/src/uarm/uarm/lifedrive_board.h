@@ -168,7 +168,7 @@ private:
     // writes there cost a page lookup. Exact keeps its cached lines until the guest invalidates them, as the chip does.
     bool WriteNor(uint32_t pa, unsigned size, const void* data) {
         if (!nor.write(pa, size, data)) return false;
-        if (nor.changedStart() != nor.changedEnd() && cpuHasJit(cpu) &&
+        if (nor.changedStart() != nor.changedEnd() && cpuJitOn(cpu) &&
             romTakeHookedCode(rom, nor.changedStart(), nor.changedEnd()))
             cpuInvalidateCodeCache(cpu);
         return true;

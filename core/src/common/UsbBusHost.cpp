@@ -108,6 +108,7 @@ void UsbBusHost::Detach() {
     sofRunning = false;
     address = pendingAddress = 0;
     attempts = 0;
+    failedMasked = false;
     outPending = clearHalt = false;
     outSize = 0;
     zaurusSend.clear();
@@ -130,8 +131,9 @@ void UsbBusHost::Detach() {
 uint64_t UsbBusHost::NextWake() const {
     // Without a disk the drive still answers its client, so a poke needs a tick in every phase.
     if (poked && mode == Mode::drive) return 0;
-    if (phase == Phase::detached || phase == Phase::failed) return UINT64_MAX;
+    if (phase == Phase::detached || (phase == Phase::failed && !failedMasked)) return UINT64_MAX;
     if (poked) return 0;
+    if (phase == Phase::failed) return UINT64_MAX;
     if (phase == Phase::waitEnable) return UINT64_MAX;  // the UDE and UDCICR writes poke
     if (phase == Phase::connect || phase == Phase::reset) return phaseAt;
     uint64_t wake = inFlight != Token::none ? busyUntil : retryAt;
@@ -188,6 +190,8 @@ void UsbBusHost::Restart(const char* why) {
     StopRndis();
     if (++attempts >= maxAttempts) {
         phase = Phase::failed;
+        auto u = udc();
+        failedMasked = u.OnBus() && !u.Listening();
         Message("usb: gave up; unplug and plug in again to retry");
         return;
     }
@@ -221,7 +225,8 @@ void UsbBusHost::StartControl(uint8_t type, uint8_t request, uint16_t value, uin
     uint64_t earliest = std::max(lastControlEnd + frameNs, now + 1);
     if (pendingAddress) earliest = std::max(earliest, addressAt);
     control.startAt = (earliest + frameNs - 1) / frameNs * frameNs;
-    control.deadline = control.startAt + controlTimeoutNs;
+    const bool rndisControl = completion == Completion::rndisCommand || completion == Completion::rndisResponse;
+    control.deadline = control.startAt + (rndisControl ? rndisControlTimeoutNs : controlTimeoutNs);
 }
 
 void UsbBusHost::ControlDone(Result result) {
@@ -1064,8 +1069,9 @@ void UsbBusHost::FinishTransaction() {
             retryAt = std::min(retryAt, inRequestAt);
         // Nothing but NAKs on a standard request for a while: the device may have missed
         // the SETUP. Vendor requests (the Palm port list) can take a TX several hundred
-        // ms, and a new SETUP would start them over.
-        if (control.active && control.stage != Stage::setup && !(control.setup[0] & 0x60) &&
+        // ms, and a new SETUP would start them over. So would Windows Mobile's first descriptor
+        // when it is busy, and the iPAQ 210's driver never answers after that.
+        if (!rndis && control.active && control.stage != Stage::setup && !(control.setup[0] & 0x60) &&
             now >= control.setupAt + setupRetryNs) {
             ++counters.setupRetries;
             char text[96];
@@ -1271,11 +1277,12 @@ void UsbBusHost::Tick(uint64_t nowNs) {
         if (retryAt > now) retryAt = std::max(now, nakAt + nakRetryNs);
     }
     if (drive && phase != Phase::running) drive->Service(now);  // a client gets errors while there is no disk
+    if (phase == Phase::failed && failedMasked && udc().Listening()) Attach();
     if (phase == Phase::detached || phase == Phase::failed) return;
     auto u = udc();
     if (!u) return;
-    // On the bus: the device listens for a reset and EP0 (see pxa270UdcHostListening).
-    const bool present = u.Listening();
+    // The device has to listen for the reset and EP0 until the reset is sent (see pxa270UdcHostListening).
+    const bool present = phase == Phase::waitEnable || phase == Phase::connect ? u.Listening() : u.OnBus();
     const bool reconnected = phase != Phase::waitEnable && u.EnableCount() != enableCount;
     if (!present || reconnected) {
         if (phase != Phase::waitEnable) {
