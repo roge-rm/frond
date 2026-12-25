@@ -3,12 +3,16 @@
 
 #include <array>
 #include <atomic>
+#include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
+#include <string>
 #include <thread>
 #include <vector>
 
 #include "AirSync.h"
+#include "GuestClock.h"
 #include "RapiAccess.h"
 #include "SynceRapi.h"
 #include "SyncManager.h"
@@ -21,7 +25,9 @@ bool ConfiguredActiveSyncUsesSerial();
 // The emulation thread owns the guest network; all file and profile work runs here.
 class ActiveSyncSession {
    public:
-    enum class Transport { usb, serial, dma };
+    // legacy is a handheld before Windows Mobile 5, over net/LegacySyncLink: Pipe(0) is the handheld's
+    // control connection, Pipe(1) the RAPI connection the computer opens to it.
+    enum class Transport { usb, serial, dma, legacy };
     explicit ActiveSyncSession(bool serial = false, bool listApplications = false)
         : ActiveSyncSession(serial ? Transport::serial : Transport::usb, listApplications) {}
     explicit ActiveSyncSession(Transport transport, bool listApplications = false)
@@ -30,10 +36,53 @@ class ActiveSyncSession {
     ActiveSyncSession(const ActiveSyncSession&) = delete;
     ActiveSyncSession& operator=(const ActiveSyncSession&) = delete;
 
+    // How long a sync waits, in the guest's time (GuestClock). Shorter in tests.
+    struct Waits {
+        using Time = std::chrono::milliseconds;
+        Time ask{2000};           // between questions whether the device is still syncing
+        Time often{5000};         // asked much more after the start and the first request
+        Time finish{3000};        // quiet after the last folder before the end
+        Time confirm{20000};      // for word of the last answer
+        Time stop{30000};         // quiet with folders left to sync
+        Time syncing{1200000};    // the same while it says it is syncing: 100 large items take WM5 5 minutes
+        Time silent{60000};       // quiet after an empty estimate, when the device never says that
+        Time begin{60000};        // for the first request, and for an earlier sync to end
+        // Only Transport::legacy.
+        Time rapi{20000};         // for the handheld to take the RAPI connection, unless it keeps refusing
+        Time ping{5000};          // between questions whether it is still there
+        Time answer{20000};       // for its answer
+    };
+    void SetWaits(const Waits& times) { waits = times; }
     void SetRapiAccess(std::shared_ptr<RapiAccess> access) { rapiAccess = std::move(access); }
+    // Transport::legacy, for a handheld with a password. Set before Start; without it the session ends
+    // with a message instead.
+    struct PasswordQuestion {
+        std::vector<uint16_t> name, model;  // from the information record, zero-terminated
+        int wrongTries;                     // 0 the first time
+    };
+    // Runs on the session's thread and can take as long as it likes. stopped() turns true once the session or
+    // link has ended, and only works during the call. Nothing means the person cancelled. An empty answer, or
+    // one over 255 characters or with a zero in it, isn't sent and is asked for again.
+    using AskPassword =
+        std::function<std::optional<std::u16string>(const PasswordQuestion&, const std::function<bool()>& stopped)>;
+    void SetAskPassword(AskPassword ask) { askPassword = std::move(ask); }
     void Start();
     void Stop();
+    // The guest's time, often, from the emulation thread. Every wait for the guest then follows it.
+    void SetGuestTime(uint64_t ns) { clock.Update(ns); }
     bool Running() const { return running; }
+    // Running, and not only holding the connection open for the file list after the sync.
+    bool Busy() const { return running && !kept; }
+    // Still waiting for the handheld's first connection.
+    bool Waiting() const { return running && !connections; }
+    // Ends the wait with this message, when the link is known to be dead. Doesn't join the worker. hungUp is
+    // for a handheld that ended it by itself, which gets another message during the password question.
+    void GiveUp(const std::string& why, bool hungUp = false);
+    // Transport::legacy: the session has ended because the handheld didn't take the RAPI connection, and for
+    // no other reason. It then hangs up, and a new link and session usually get through. Any thread.
+    bool RapiUnavailable() const { return !running && rapiUnavailable; }
+    // The same for a person who cancelled the password question.
+    bool PasswordCancelled() const { return !running && passwordCancelled; }
     // Read after Running becomes false.
     const std::string& Applications() const { return applications; }
     const std::string& ApplicationError() const { return applicationError; }
@@ -41,10 +90,35 @@ class ActiveSyncSession {
     // A pipe for a new guest connection to desktop port 26675, or nullptr while Pocket Outlook
     // sync isn't running. Called from the emulation thread.
     std::shared_ptr<SyncPipe> AcceptAirSync();
+    // What the guest network did, for the log when the guest doesn't connect.
+    std::atomic<unsigned> wakeups{0}, connections{0}, refused{0};
+    // Transport::legacy's RAPI connection. The session wants it, then the link says how that goes and tries
+    // again after a refusal or silence until the pipes close. It counts the refusals before it says refused.
+    enum class RapiPort { idle, wanted, refused, silent, connected };
+    std::atomic<RapiPort> rapiPort{RapiPort::idle};
+    std::atomic<unsigned> rapiRefusals{0};
+    // True from before a password is sent until its reply, for the link.
+    std::atomic<bool> passwordSent{false};
 
    private:
     void Run();
     void ReadApplications(SyncStream& control, SyncStream& rapi);
+    // Waits for the link to connect Pipe(1), for 10 refusals or waits.rapi. Calls slow once when the first try
+    // fails.
+    void WaitForRapiPort(const std::function<void()>& slow);
+    // An answer to AskPassword, wiped when it goes.
+    struct Password {
+        std::optional<std::u16string> text;
+        uint8_t key;
+        ~Password();
+    };
+    // Asks until the handheld takes one.
+    std::unique_ptr<Password> GetPassword(SyncPipe::End& control, PasswordQuestion question, uint8_t key);
+    // Sends it once and returns whether it was right. The handheld's reply is replySize bytes.
+    bool SendPassword(SyncPipe::End& stream, const Password& password, size_t replySize);
+    // Ends the session with this message, or with hungUpText once the handheld has closed its connection.
+    [[noreturn]] void Fail(const std::string& why);
+    std::string FailureText(const std::exception& failure);
     // Serves Desktop AirSync until the guest's sync finishes. Returns the summary.
     std::string SyncPocketOutlook(FrondRapi* client, SyncProfile& profile, const std::string& key,
                                   const std::string& guid, const std::vector<PimKind>& kinds);
@@ -56,9 +130,14 @@ class ActiveSyncSession {
     const Transport transport;
     const bool listApplications;
     std::string applications, applicationError;
+    std::mutex gaveUpMutex;
+    std::string gaveUp, hungUpText;
     std::shared_ptr<RapiAccess> rapiAccess;
+    AskPassword askPassword;
+    Waits waits;
+    GuestClock clock;
     std::thread worker;
-    std::atomic<bool> running{false};
+    std::atomic<bool> running{false}, kept{false}, rapiUnavailable{false}, passwordCancelled{false};
 };
 
 }  // namespace frondSync

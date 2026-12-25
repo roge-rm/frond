@@ -336,7 +336,9 @@ uint8* MemoryStick::GetDataOut() { return bufferOut; }
 uint32 MemoryStick::GetDataOutSize() { return bufferOutSize; }
 
 void MemoryStick::Mount(CardImage* cardImage) {
-    EmAssert(determineLayout(cardImage->BlocksTotal(), pagesPerBlock, segments));
+    const bool fits = determineLayout(cardImage->BlocksTotal(), pagesPerBlock, segments);
+    EmAssert(fits);
+    (void)fits;
     Reset();
 
     this->cardImage = cardImage;

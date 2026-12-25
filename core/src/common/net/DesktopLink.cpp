@@ -187,13 +187,15 @@ void DesktopLink::Poll(uint64_t now) {
     if (state == State::bound) {
         if (activeSync && activeSync->Running() && !router->ActiveSyncControlConnected() && now >= knockAt) {
             ActiveSyncWakeup();
+            ++activeSync->wakeups;
             knockAt = now + 1000000000;
         }
         router->Poll(now);
         return;
     }
     if (now < retryAt) return;
-    ++xid;
+    // The same transaction, so a slow answer to an earlier DISCOVER still counts.
+    if (state != State::discover) ++xid;
     state = State::discover;
     retryAt = now + discoverNs;
     Send(DhcpFrame(mac, 1, xid, 0, 0));

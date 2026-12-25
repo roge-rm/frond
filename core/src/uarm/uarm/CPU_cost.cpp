@@ -442,7 +442,7 @@ static FORCE_INLINE void cpuPrvNoteAccessPolicy(struct ArmCpu *cpu, uint32_t va,
 static FORCE_INLINE auto cpuPrvCacheIndex(struct ArmCpu* cpu) {
 #ifdef FROND_CACHE_WAY_INDEX
     const cost::Core core = cost::Core(cpu->costCore);
-    return core == cost::Core::pxa25x || core == cost::Core::pxa27x ? &cpu->dcacheIndex : nullptr;
+    return cost::coreIsXscale(core) ? &cpu->dcacheIndex : nullptr;
 #else
     return static_cast<cost::CacheWayIndex*>(nullptr);
 #endif
@@ -516,6 +516,11 @@ int cpuJitCostPagePolicy(struct ArmCpu *cpu, uint32_t mva, bool afterAccess) {
 
 const uint32_t *cpuJitCostHint(struct ArmCpu *cpu) { return cpu->jitHint.load; }
 
+unsigned cpuJitCostSetBits(const struct ArmCpu *cpu) {
+    const unsigned bits = cost::cacheGeometry(cost::Core(cpu->costCore)).setBits;
+    return bits > 5 ? bits : 5;
+}
+
 bool cpuJitEveryBoundary(const ArmCpu *cpu) { return cpu->delayProfile == CpuDelayProfile::treo650; }
 
 void cpuJitCostRunStart(struct ArmCpu *cpu, uint32_t budget, bool joins) {
@@ -562,7 +567,7 @@ static FORCE_INLINE uint32_t cpuPrvBufferedStore(struct ArmCpu *cpu, cost::Core 
                                                  uint32_t drain, Now &&now) {
     cost::DataCacheState &s = cpu->dcache;
     // The store thunk's page entry (CostJitHint::page), XScale only (its write buffer is 8 deep).
-    if (cpu->costJitHint && (core == cost::Core::pxa25x || core == cost::Core::pxa27x) && drain < 1024) {
+    if (cpu->costJitHint && cost::coreIsXscale(core) && drain < 1024) {
         const uint32_t entry = (va & ~0xfffu) | drain << 2 | uint32_t(p);
         uint32_t &slot = cpu->jitHint.page[(va >> 12) & 1023];
         if (slot != entry) {
@@ -615,7 +620,7 @@ static FORCE_INLINE uint32_t cpuPrvBufferedStore(struct ArmCpu *cpu, cost::Core 
 // An XScale store on an uncached page: notes the page for the store thunk (CostJitHint::page, policy 0) with the
 // store's bus time, which the thunk charges as fillStall does.
 static FORCE_INLINE void cpuPrvUncachedStorePage(struct ArmCpu *cpu, cost::Core core, uint32_t va, uint32_t fill) {
-    if (!cpu->costJitHint || (core != cost::Core::pxa25x && core != cost::Core::pxa27x) || fill >= 1024) return;
+    if (!cpu->costJitHint || !cost::coreIsXscale(core) || fill >= 1024) return;
     const uint32_t entry = (va & ~0xfffu) | fill << 2;
     uint32_t &slot = cpu->jitHint.page[(va >> 12) & 1023];
     if (slot != entry) {
@@ -657,6 +662,11 @@ static FORCE_INLINE uint32_t cpuPrvCachedLoad(struct ArmCpu *cpu, cost::Core cor
     return cpuPrvCacheStall(cpu, core, e, k, now());
 }
 
+// Which of cacheCosts a cached region's pages take.
+static FORCE_INLINE unsigned cpuPrvRegionCosts(cost::Region region) {
+    return region == cost::sram ? 1 : region == cost::flash ? 2 : 0;
+}
+
 // Notes a page for the JIT's lite thunks: its policy (write-allocate as write-back, which only loads use) and
 // the access's fixed charge.
 static FORCE_INLINE void cpuPrvLitePage(struct ArmCpu *cpu, uint32_t va, cost::Policy p, uint32_t charge, bool write) {
@@ -672,17 +682,15 @@ static FORCE_INLINE void cpuPrvLitePage(struct ArmCpu *cpu, uint32_t va, cost::P
 // loads look the line up: a hit costs nothing, a miss takes the next victim and charges the fill and the
 // victim's dirty halves written back. Stores on cached pages cost nothing and mark a line they find dirty
 // (write-through ones change nothing); only a write-allocate store fills. No write buffer or bus timing.
-static void cpuPrvLiteAccess(struct ArmCpu *cpu, uint32_t va, uint8_t info, bool write, cost::Region region) {
+// costs is which cache costs the page's region takes (cpuPrvRegionCosts).
+static void cpuPrvLiteAccess(struct ArmCpu *cpu, uint32_t va, cost::Policy p, unsigned costs, bool write) {
     const cost::Core core = cost::Core(cpu->costCore);
-    const struct ArmMmu *mmu = cpu->memorySystem.mmu;
-    const cost::Policy p = cost::policyOf(core, mmu->transTablPA != MMU_DISABLED_TTP, mmu->dcOn, info & 1, info & 2,
-                                          info & 4);
     if (cpu->costJitHint) cpuPrvNoteAccessPolicy(cpu, va, p);
-    const cost::CacheCosts &k = cpu->cacheCosts[region == cost::sram ? 1 : region == cost::flash ? 2 : 0];
+    const cost::CacheCosts &k = cpu->cacheCosts[costs];
     uint32_t charge = 0;
     if (!cost::policyCached(p)) {
         charge = write ? (p == cost::Policy::buffered ? 0 : k.uncachedStore)
-                       : region == cost::flash ? cpu->liteFlashLoad : k.uncachedLoad;
+                       : costs == 2 ? cpu->liteFlashLoad : k.uncachedLoad;
         cpuPrvLitePage(cpu, va, p, charge, write);
     } else if (write && p == cost::Policy::writeThrough) {
         cpuPrvLitePage(cpu, va, p, 0, true);
@@ -714,6 +722,17 @@ static void cpuPrvLiteAccess(struct ArmCpu *cpu, uint32_t va, uint8_t info, bool
         if (!write || p != cost::Policy::writeBackAllocate) cpuPrvLitePage(cpu, va, p, 0, write);
     }
     if (!cpu->modePace) cpu->jitHint.pending += charge;
+}
+
+// The full model: a loaded page's policy (write-allocate as write-back, which only stores tell apart) and which of the
+// cache costs it takes, for cpuJitPlainLoad.
+static FORCE_INLINE void cpuPrvFullLoadPage(struct ArmCpu *cpu, uint32_t va, cost::Policy p, unsigned costs) {
+    if (!cpu->costJitHint) return;
+    const uint32_t entry = (va & ~0xfffu) | costs << 2 | uint32_t(std::min(p, cost::Policy::writeBack));
+    uint32_t &slot = cpu->jitHint.loadPage[(va >> 12) & 1023];
+    if (slot == entry) return;
+    cpu->hintClean = false;
+    slot = entry;
 }
 
 // The full model's charge for a load or store at va on a cached region's page under policy p, with costs k
@@ -1243,23 +1262,138 @@ __attribute__((noinline)) void cpuPrvCostAccess(struct ArmCpu *cpu, uint32_t va,
     if (!cost::regionCached(region)) {
         charge = cpu->regionCharge[region][write];
         cpu->costLastPage = ~0u;
-    } else if (cpu->costLite) {
-        cpuPrvLiteAccess(cpu, va, info, write, region);
-        return;
     } else {
         const struct ArmMmu *mmu = cpu->memorySystem.mmu;
         const cost::Policy p = cost::policyOf(core, mmu->transTablPA != MMU_DISABLED_TTP, mmu->dcOn, info & 1,
                                               info & 2, info & 4);
-        const unsigned costs = region == cost::sram ? 1 : region == cost::flash ? 2 : 0;
+        const unsigned costs = cpuPrvRegionCosts(region);
+        if (cpu->costLite) {
+            cpuPrvLiteAccess(cpu, va, p, costs, write);
+            return;
+        }
         if (cpu->lateOn) {
             // Late charges: the model thread charges it, with the clock it has here.
             cpuPrvLateAccess(cpu, va, p, costs, write);
             return;
         }
         if (cpu->costJitHint) cpuPrvNoteAccessPolicy(cpu, va, p);
+        if (!write) cpuPrvFullLoadPage(cpu, va, p, costs);
         charge = cpuPrvFullAccess(cpu, core, va, p, cpu->cacheCosts[costs], write, [cpu] { return cpuPrvCostNow(cpu); });
     }
     if (!cpu->modePace) cpu->jitHint.pending += charge;
+}
+
+bool cpuPrvCopyLoopOn = true;
+static uint64_t cpuPrvCopyLoopPasses = 0;
+void cpuSetCopyLoop(bool on) { cpuPrvCopyLoopOn = on; }
+uint64_t cpuCopyLoopPasses() { return cpuPrvCopyLoopPasses; }
+
+void cpuPrvCostCopyLoop(struct ArmCpu *cpu, const uint32_t *words, uint32_t *regs) {
+    const cost::Core core = cost::Core(cpu->costCore);
+    const uint32_t passes = regs[2] / 32;
+    const uint32_t load = cost::armCost(words[0], core), store = cost::armCost(words[1], core);
+    const uint32_t end = cost::armCost(words[4], core) + cost::armCost(words[5], core);
+    const struct ArmMmu *mmu = cpu->memorySystem.mmu;
+    const bool mmuOn = mmu->transTablPA != MMU_DISABLED_TTP;
+    struct Side {
+        uint32_t page = ~0u, base = 0;
+        uint8_t info = 0;
+        bool ok = false, once = false;
+    } sides[2];
+    // One LDM's or STM's four words. On a cached page, or for a store that goes to the write buffer, only the
+    // first word in each 16-byte block can change the model or be charged: the rest find its line, or join its
+    // write buffer entry, which can't have started draining, as the words share a clock.
+    const auto four = [&](uint32_t va, bool write) {
+        Side &s = sides[write];
+        uint32_t block = ~0u;
+        for (const uint32_t last = va + 12;; va += 4) {
+            if (va >> 10 != s.page) {
+                s.page = va >> 10;
+                uint32_t mva = va;
+                s.ok = cpuPrvPeepholeCostInfo(cpu, va, write, &mva, &s.info);
+                s.base = mva - va;
+                const cost::Policy p = cost::policyOf(core, mmuOn, mmu->dcOn, s.info & 1, s.info & 2, s.info & 4);
+                s.once = cost::regionCached(cost::Region(s.info >> 4)) &&
+                         (cost::policyCached(p) || (write && p == cost::Policy::buffered));
+            }
+            if (s.ok && !(s.once && va >> 4 == block)) cpuPrvCostAccess(cpu, va + s.base, s.info, write);
+            block = va >> 4;
+            if (va == last) break;
+        }
+    };
+    uint32_t from = regs[1], to = regs[0];
+    for (uint32_t i = 0; i < passes; i++) {
+        for (unsigned half = 0; half < 2; half++, from += 16, to += 16) {
+            cpu->jitHint.pending += load;
+            four(from, false);
+            cpu->jitHint.pending += store;
+            four(to, true);
+        }
+        cpu->jitHint.pending += end;
+    }
+    regs[0] = to;
+    regs[1] = from;
+    regs[2] -= 32 * passes;
+    cpuPrvCopyLoopPasses += passes;
+}
+
+static FORCE_INLINE bool cpuPrvPlainAccess(const struct ArmCpu *cpu) {
+    return cpu->costJitHint && cpu->cyclesInProgress && !cpu->modePace && !cpu->lateOn && !cpu->nativeCallDepth;
+}
+
+// The RAM offset of a host pointer, or false when it isn't in RAM.
+static FORCE_INLINE bool cpuPrvPlainRam(const struct ArmCpu *cpu, const uint8_t *host, struct ArmRam *&ram,
+                                        uintptr_t &offset) {
+    ram = (struct ArmRam *)cpu->mem->regions[REGION_RAM].uD;
+    offset = uintptr_t(host) - uintptr_t(ram ? ram->buf.buffer : nullptr);
+    return ram && offset < ram->sz;
+}
+
+bool cpuJitPlainLoad(struct ArmCpu *cpu, uint32_t mva, const uint8_t *host) {
+    const uint32_t slot = cpu->jitHint.loadPage[(mva >> 12) & 1023];
+    if ((slot ^ mva) >> 12 || !cpuPrvPlainAccess(cpu)) return false;
+    const cost::Policy p = cost::Policy(slot & 3);
+    if (cpu->costLite) {
+        // The slot has the charge where the full model's has the costs: the region says which.
+        struct ArmRam *ram;
+        uintptr_t offset;
+        if (!cpuPrvPlainRam(cpu, host, ram, offset)) return false;
+        const cost::Region region = cpuPrvPxaRegion(cpu, ram->adr + uint32_t(offset));
+        if (!cost::regionCached(region)) return false;
+        cpuPrvLiteAccess(cpu, mva, p, cpuPrvRegionCosts(region), false);
+        return true;
+    }
+    cpuPrvNoteAccessPolicy(cpu, mva, p);
+    cpu->jitHint.pending += cpuPrvFullAccess(cpu, cost::Core(cpu->costCore), mva, p, cpu->cacheCosts[(slot >> 2) & 3],
+                                             false, [cpu] { return cpuPrvCostNow(cpu); });
+    return true;
+}
+
+bool cpuJitPlainStore(struct ArmCpu *cpu, uint32_t mva, uint8_t *host, uint32_t value) {
+    const uint32_t slot = cpu->jitHint.page[(mva >> 12) & 1023];
+    if ((slot ^ mva) >> 12 || !cpuPrvPlainAccess(cpu)) return false;
+    const cost::Policy p = cost::Policy(slot & 3);
+    if (!cpu->costLite && p != cost::Policy::uncached) return false;
+    struct ArmRam *ram;
+    uintptr_t offset;
+    if (!cpuPrvPlainRam(cpu, host, ram, offset)) return false;
+    const uint32_t pa = ram->adr + uint32_t(offset);
+    if (cpu->costLite) {
+        const cost::Region region = cpuPrvPxaRegion(cpu, pa);
+        if (!cost::regionCached(region)) return false;
+        cpuPrvLiteAccess(cpu, mva, p, cpuPrvRegionCosts(region), true);
+    } else {
+        cpuPrvNoteAccessPolicy(cpu, mva, p);
+        cpu->jitHint.pending += cost::fillStall(cpu->dcache.busFreeAt, cpuPrvCostNow(cpu), (slot >> 2) & 1023);
+    }
+    return ramAccessInline<4, true>(ram, pa, &value);
+}
+
+bool cpuJitCostHintKept(struct ArmCpu *cpu, uint32_t page) {
+    if (!cpu->costJitHint) return true;
+    const uint32_t slot = cpu->jitHint.loadPage[(page >> 12) & 1023];
+    return !((slot ^ page) >> 12) &&
+           cpu->hintPolicies[page >> 12] == uint16_t(cpu->hintEpoch << 5 | 1u << (slot & 3));
 }
 
 // The ARM710T's charge for a fetch, load or store at va: cacheable with the page's C (info bit 0) and the
@@ -1720,6 +1854,17 @@ void cpuSetCostClocks(struct ArmCpu *cpu, uint32_t coreKHz, uint32_t busKHz, uin
     if (cpu->costJitHint) cpuPrvHintPagesClear(cpu);
 }
 
+void cpuGetCostClocks(const struct ArmCpu *cpu, uint32_t *coreKHz, uint32_t *busKHz, uint32_t *memoryKHz) {
+    *coreKHz = cpu->costClocks.core;
+    *busKHz = cpu->costClocks.bus;
+    *memoryKHz = cpu->costClocks.memory;
+}
+
+void cpuGetCostCharges(const struct ArmCpu *cpu, uint32_t *fill, uint32_t *deviceLoad) {
+    *fill = cpu->cacheCosts[0].fill;
+    *deviceLoad = cpu->regionCharge[cost::device][0];
+}
+
 void cpuSetCostSdramWidth(struct ArmCpu *cpu, bool sdram16) {
     if (cpu->costSdram16 == sdram16) return;
     cpu->costSdram16 = sdram16;
@@ -1753,7 +1898,7 @@ static void cpuPrvSetCostMemory(struct ArmCpu *cpu) {
 #endif
     const cost::Core core = cost::Core(cpu->costCore);
     const bool lite = cpu->costMemory && cpu->costLiteAsked && (fast || cpu->costLiteExact) &&
-                      (core == cost::Core::pxa25x || core == cost::Core::pxa27x);
+                      cost::coreIsXscale(core);
     // Late charges (cpuSetLateCharges): Fast with the full XScale model only, on the model thread; generated code
     // logs and keeps no hint. Turning them off hands the charges so far to the debt.
     const bool late = cpu->saLate || (cpuLateAsked(cpu) && cpu->costMemory && fast);
@@ -1801,7 +1946,7 @@ bool cpuLateAsked(const struct ArmCpu *cpu) {
 #if defined(FROND_GUEST_MEMORY_PLATFORM) && defined(__aarch64__) && defined(FROND_DYNARMIC)
     if (GuestMemory::fastmemEnabled()) return false;
 #endif
-    return cpu->lateAsked && !cpu->costLiteAsked && (core == cost::Core::pxa25x || core == cost::Core::pxa27x);
+    return cpu->lateAsked && !cpu->costLiteAsked && cost::coreIsXscale(core);
 }
 
 void cpuLateStop(struct ArmCpu *cpu) {
@@ -1847,7 +1992,12 @@ uint32_t cpuJitTakePendingCharge(struct ArmCpu *cpu) { return std::exchange(cpu-
 uint32_t *cpuJitPendingChargeSlot(struct ArmCpu *cpu) { return &cpu->jitHint.pending; }
 
 void cpuSetCostModel(struct ArmCpu *cpu, bool on, uint8_t core, bool memory) {
+    const unsigned setBits = cpuJitCostSetBits(cpu);
     cpu->costCore = core;
+#ifdef FROND_DYNARMIC
+    // The store thunk looks lines up in the cache's own shape.
+    if (cpu->jit && cpuJitCostSetBits(cpu) != setBits) jitRemakeLevels(cpu->jit);
+#endif
     cpu->costMemoryAsked = memory;
     cpu->paceCost = on ? cost::paceOpCost(cost::Core(core)) : 20;
     icacheSetCost(cpu->ic, on, core);
@@ -1875,12 +2025,17 @@ void cpuCostCacheOp(struct ArmCpu *cpu, uint32_t crm, uint32_t op2, uint32_t va)
     else if (crm == 14 && op2 == 1) e = cost::dataCacheLineOp(cpu->dcache, core, va, true, true, index);
     else if (crm == 2 && op2 == 5) e = cost::dataCacheAllocateLine(cpu->dcache, core, va, index);
     else if (crm == 10 && op2 == 4) cost::dataCacheDrain(cpu->dcache);
+    // By set and way, which the older XScales don't have.
+    else if (core == cost::Core::pxa310 && op2 == 2 && (crm == 6 || crm == 10 || crm == 14))
+        e = cost::dataCacheIndexOp(cpu->dcache, core, va, crm != 6, crm != 10, index);
     else return;
     // The hint drops what the model lost: every line, the line, its dirty halves or the replaced line.
     // Join entries go with a drain (every slot emptied) and with the line an allocate takes.
     if (cpu->costJitHint) {
         if (op2 == 0) cpuPrvHintClear(cpu);
-        else if (crm == 6 || crm == 14) cpuPrvHintDrop(cpu, va & ~31u, true);
+        else if (op2 == 2) {
+            if (e.evicted) cpuPrvHintDrop(cpu, cpuPrvEvictedLine(e.evicted), crm != 10);
+        } else if (crm == 6 || crm == 14) cpuPrvHintDrop(cpu, va & ~31u, true);
         else if (crm == 10 && op2 == 1) cpuPrvHintDrop(cpu, va & ~31u, false);
         else if (crm == 10 && op2 == 4) cpuPrvJoinClear(cpu);
         else if (crm == 2 && op2 == 5) {
@@ -1906,8 +2061,10 @@ void cpuCostSave(const struct ArmCpu *cpu, T &savestate) {
     // The model thread finishes the log first; its charges not yet handed over stay with it, so a save
     // doesn't move the run.
     cpuPrvLateQuiet(cpu);
-    // Version 2 adds the write buffer slots, version 3 (late charges on only) the late charge debt.
-    auto chunk = savestate.GetChunk(ChunkType::costDataCache, cpu->lateOn ? 3 : 2);
+    // Version 2 adds the write buffer slots, version 3 (late charges on only) the late charge debt. Versions 4 and 5
+    // are 2 and 3 with the XScale3's cache shape and its round-robin pointers.
+    const bool sets = cost::cacheGeometry(cost::Core(cpu->costCore)).setBits > 5;
+    auto chunk = savestate.GetChunk(ChunkType::costDataCache, (cpu->lateOn ? 3 : 2) + (sets ? 2 : 0));
     if (!chunk) ERR("unable to allocate chunk");
     uint8_t bytes[cost::kDataCacheSaveBytes];
     cost::dataCacheSaveBytes(cpu->dcache, bytes);
@@ -1916,6 +2073,11 @@ void cpuCostSave(const struct ArmCpu *cpu, T &savestate) {
     if (cpu->lateOn) {
         uint64_t debt = cpu->lateDebt;
         helper.Do64(debt);
+    }
+    if (sets) {
+        uint8_t victims[sizeof(cpu->dcache.setVictim)];
+        std::memcpy(victims, cpu->dcache.setVictim, sizeof(victims));
+        helper.DoBuffer(victims, sizeof(victims));
     }
 }
 
@@ -1936,18 +2098,25 @@ void cpuCostLoad(struct ArmCpu *cpu, T &loader) {
     }
     if (!cpu->costMemory || !loader.HasChunk(ChunkType::costDataCache)) return;
     uint32_t version = 0;
-    auto chunk = loader.GetChunkOrFail(ChunkType::costDataCache, 3, "data cache cost model", version);
+    auto chunk = loader.GetChunkOrFail(ChunkType::costDataCache, 5, "data cache cost model", version);
     if (!chunk) return;
     uint8_t bytes[cost::kDataCacheSaveBytes];
     uint64_t clock = 0, debt = 0;
     LoadChunkHelper helper(*chunk);
     helper.Do64(clock).DoBuffer(bytes, version >= 2 ? cost::kDataCacheSaveBytes : cost::kDataCacheSaveBytesV1);
-    if (version >= 3) helper.Do64(debt);
+    if (version == 3 || version == 5) helper.Do64(debt);
+    uint8_t victims[sizeof(cpu->dcache.setVictim)] = {};
+    if (version >= 4) helper.DoBuffer(victims, sizeof(victims));
     if (chunk->HasError()) {
         loader.NotifyError();
         return;
     }
     cost::dataCacheLoadBytes(cpu->dcache, bytes, version);
+    if (cost::cacheGeometry(cost::Core(cpu->costCore)).setBits > 5) {
+        // Older sessions kept the PXA310's lines in the XScale's shape: the cache starts empty.
+        if (version >= 4) std::memcpy(cpu->dcache.setVictim, victims, sizeof(victims));
+        else for (uint32_t &l : cpu->dcache.line) l = 0;
+    }
     if (auto* index = cpuPrvCacheIndex(cpu)) index->rebuild(cpu->dcache, cost::Core(cpu->costCore));
     cpu->costClock = clock;
     if (cpu->lateOn) cpu->lateDebt = debt;

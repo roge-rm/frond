@@ -60,7 +60,7 @@ jobs:
       - name: Build the cores
         run: |
           set -o pipefail
-          gmake -k -j"$(sysctl -n hw.ncpu)" BUILD_JOBS="$(sysctl -n hw.ncpu)" MACOS_LIB_PREFIX="$LIB_PREFIX" out/frond out/frond-68k 2>&1 | tee build.log
+          gmake -k -j"$(sysctl -n hw.ncpu)" BUILD_JOBS="$(sysctl -n hw.ncpu)" MACOS_LIB_PREFIX="$LIB_PREFIX" package-cores 2>&1 | tee build.log
 
       - name: Build the desktop
         run: |

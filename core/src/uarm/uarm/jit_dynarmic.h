@@ -172,12 +172,6 @@ void jitGuestInvalidateAll(FrondJit *jit, uint32_t pc);
 void jitClear(FrondJit *jit);
 // Whether the XScale JIT is in its FCSE mode (PID-tagged blocks, from the guest's first nonzero PID).
 bool jitXscaleFcse(const FrondJit *jit);
-struct Pxa310JitSlicePolicy {
-    uint8_t shortBudget;
-    uint8_t coldSlices;
-    uint8_t interpreterSlices;
-};
-Pxa310JitSlicePolicy jitPxa310SlicePolicy();
 // Count CPAR writes and changes to iWMMXt permissions.
 void jitCparWritten(bool changed);
 // For tests: whether the iWMMXt slot gives a callback for the ARM word (CDP, MCR, MRC, MCRR,
@@ -300,6 +294,9 @@ uint32_t cpuJitMemoPage(ArmCpu *cpu, const MmuCodeWalkMemo *memo);
 // The translation table base the MMU walks now (MMU_DISABLED_TTP with the MMU off).
 uint32_t cpuJitTtb(ArmCpu *cpu);
 // mmuTlbLive of the CPU's MMU.
+void cpuJitWalkMemo(ArmCpu *cpu, uint32_t va, MmuCodeWalkMemo *memo);  // va's walk into memo, whatever the TLB holds
+struct MmuPageMapping;
+uint32_t cpuJitTlbOtherPages(ArmCpu *cpu, const MmuPageMapping *pages, uint32_t n, uint32_t *other);  // mmuTlbOtherPages
 bool cpuJitTlbLive(ArmCpu *cpu, uint32_t va);
 // mmuSetFillWatch and mmuWatchedFills of the CPU's MMU.
 void cpuJitSetFillWatch(ArmCpu *cpu, const uint8_t *pages);
@@ -379,6 +376,8 @@ uint32_t *cpuJitInterruptMaskWord(ArmCpu *cpu);
 // MOVS PC or SUBS PC: CPSR = SPSR in any mode and PC = target, as in the interpreter.
 uint32_t cpuJitExceptionReturn(ArmCpu *cpu, uint32_t *regs, uint32_t cpsr, uint32_t target);
 bool cpuJitPrivileged(ArmCpu *cpu);
+// Whether pc is where the software blit's host version can go on from (blit_hle.h).
+bool cpuJitAtBlit(const ArmCpu *cpu, uint32_t pc);
 // Whether the CPU's Fast blocks take the kernel words (jitCp15KernelWord920, exception returns, LDM^ with PC).
 bool cpuJitKernelOps(const ArmCpu *cpu);
 // The iWMMXt unit, or null on a CPU without one.

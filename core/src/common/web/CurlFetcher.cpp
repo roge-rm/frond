@@ -9,6 +9,8 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
+#include <fstream>
 #include <mutex>
 
 #include "WebService.h"
@@ -88,6 +90,29 @@ size_t Header(char* data, size_t size, size_t count, void* opaque) {
     return bytes;
 }
 
+#ifdef FROND_BUNDLED_CURL
+// The certificates the AppImages' curl trusts: SSL_CERT_FILE, or the first file there is. The places are the ones
+// distros use and Go's crypto/x509 looks in. problem is why there's none.
+std::string CaFile(std::string& problem) {
+    const auto readable = [](const char* path) { return std::ifstream(path).get() != std::ifstream::traits_type::eof(); };
+    if (const char* given = std::getenv("SSL_CERT_FILE"); given && *given) {
+        if (readable(given)) return given;
+        problem = "Frond can't read the certificates in SSL_CERT_FILE.";
+        return {};
+    }
+    for (const char* path : {
+             "/etc/ssl/certs/ca-certificates.crt",                 // Debian, Arch, Alpine, newer Fedora
+             "/etc/pki/tls/certs/ca-bundle.crt",                   // older Fedora
+             "/etc/ssl/ca-bundle.pem",                             // openSUSE
+             "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem",  // Red Hat
+             "/etc/ssl/cert.pem",                                  // Alpine, Arch, Fedora
+         })
+        if (readable(path)) return path;
+    problem = "This computer has no certificates to check secure sites with. Install ca-certificates.";
+    return {};
+}
+#endif
+
 int Progress(void* opaque, curl_off_t, curl_off_t, curl_off_t, curl_off_t) {
     const auto& limits = *static_cast<Transfer*>(opaque)->limits;
     return limits.cancel && limits.cancel->load(std::memory_order_relaxed) ? 1 : 0;
@@ -148,6 +173,22 @@ FetchResponse CurlFetcher::Fetch(const FetchRequest& request, const FetchLimits&
     curl_easy_setopt(curl, CURLOPT_OPENSOCKETDATA, &transfer);
     // A reused connection skips the check; it was checked when it opened, and one service never
     // changes blockLocal.
+#ifdef FROND_BUNDLED_CURL
+    std::string problem;
+    const auto certificates = CaFile(problem);
+    if (certificates.empty() && request.url.compare(0, 6, "https:") == 0) {
+        response.error = FetchResponse::Error::network;  // the error page shows the detail of these
+        response.detail = problem;
+        return response;
+    }
+    if (!certificates.empty()) {
+        // Only that file, and not curl's own folder of certificates as well.
+        curl_easy_setopt(curl, CURLOPT_CAINFO, certificates.c_str());
+        curl_easy_setopt(curl, CURLOPT_CAPATH, nullptr);
+        curl_easy_setopt(curl, CURLOPT_PROXY_CAINFO, certificates.c_str());
+        curl_easy_setopt(curl, CURLOPT_PROXY_CAPATH, nullptr);
+    }
+#endif
 #ifdef _WIN32
     curl_easy_setopt(curl, CURLOPT_SSL_OPTIONS, long(CURLSSLOPT_NATIVE_CA));
 #endif
