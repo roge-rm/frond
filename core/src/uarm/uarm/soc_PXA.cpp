@@ -344,12 +344,13 @@ class SocPXA::TreoPace final : public RomPace {
 
 namespace {
 // The backlight PWM sets the light, and screen values aren't linear in light. The 700p's ROM
-// starts at half duty, which is a white of about 186.
+// starts at half duty, which is a white of about 186. Its lowest slider setting is no duty at all, with the LCD
+// still on, and the transflective panel is visible in ambient light then.
 uint8_t TreoPanelLevel(unsigned duty) {
     static const auto levels = [] {
         std::array<uint8_t, 256> table{};
         for (unsigned i = 0; i < table.size(); ++i)
-            table[i] = uint8_t(std::lround(255 * std::pow(i / 255.0, 1 / 2.2)));
+            table[i] = uint8_t(std::max(64l, std::lround(255 * std::pow(i / 255.0, 1 / 2.2))));
         return table;
     }();
     return levels[duty];
