@@ -179,7 +179,7 @@ U64 test(const char *name, int version, const char *unit, DWORD unitsPerLoop, Wo
 {
     U64 us[PASSES], t;
     DWORD loops = 1, most = 0x40000000 / unitsPerLoop;
-    int i;
+    int i, tries;
     if (g_stop) return 0;
     show_test(name);
     keep_awake();
@@ -201,15 +201,23 @@ U64 test(const char *name, int version, const char *unit, DWORD unitsPerLoop, Wo
         U64 want = (U64)loops * TARGET_US / (t ? t : 1);
         loops = want < 1 ? 1 : want > most ? most : (DWORD)want;
     }
-    for (i = 0; i < PASSES; i++) {
-        t = start_us();
-        if (!work(context, loops)) {
-            skip(name, version, "failed");
-            return 0;
+    /* Another program taking its turn in the count above leaves it too low, so passes that come out short are done again. */
+    for (tries = 0;; tries++) {
+        U64 longest = 0, want;
+        for (i = 0; i < PASSES; i++) {
+            t = start_us();
+            if (!work(context, loops)) {
+                skip(name, version, "failed");
+                return 0;
+            }
+            us[i] = now_us() - t;
+            if (us[i] > longest) longest = us[i];
+            if (g_stop) return 0;
+            keep_awake();
         }
-        us[i] = now_us() - t;
-        if (g_stop) return 0;
-        keep_awake();
+        if (longest >= TARGET_US / 2 || loops >= most || tries == 4) break;
+        want = (U64)loops * TARGET_US / (longest > 200 ? longest : 200);
+        loops = want > most ? most : (DWORD)want + 1;
     }
     return report(name, version, unit, (U64)loops * unitsPerLoop, us, PASSES, with);
 }
