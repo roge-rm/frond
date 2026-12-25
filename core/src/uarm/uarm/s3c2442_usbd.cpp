@@ -52,7 +52,7 @@ bool S3cUsbDevice::irq() const {
 unsigned S3cUsbDevice::packetSize(unsigned ep) const { return std::max(1u, unsigned(maxp[ep] & 0x0f)) * 8; }
 
 // ASSUMPTION "USB two IN packets": EP1-4 have 128 bytes of FIFO, room for two packets when MAXP is at most 64, as it
-// is in every driver so far. IN_PKT_RDY then reads as set only with both there. sc2440usbfn.dll clears its interrupt
+// is in every driver so far; over that there's one. With two, IN_PKT_RDY reads as set only with both there. sc2440usbfn.dll clears its interrupt
 // after it loads the next packet, so one for the free place would get lost: there's one per packet sent.
 unsigned S3cUsbDevice::queued(unsigned ep) const {
     // A state from before this has IN_PKT_RDY set with one packet.
@@ -68,7 +68,8 @@ size_t S3cUsbDevice::queuedBytes(unsigned ep) const {
 
 void S3cUsbDevice::queuePacket(unsigned ep) {
     if (inCsr1[ep] & inReady) return;
-    if (firstPacket(ep)) inCsr1[ep] |= inReady;
+    // A MAXP over 64 has one slot: IN_PKT_RDY is set straight away, with no size kept.
+    if (firstPacket(ep) || packetSize(ep) > 64) inCsr1[ep] |= inReady;
     else firstPacket(ep) = 1 + uint32_t(std::min<size_t>(fifo[ep].size(), packetSize(ep)));
 }
 
@@ -151,6 +152,7 @@ S3cAccess S3cUsbDevice::write(uint32_t offset, uint32_t value) {
                 ep0Csr = uint8_t((ep0Csr & ~e0SendStall) | (v & (e0InReady | e0DataEnd | e0SendStall)));
             } else if (ep < 5) {
                 auto& c = inCsr1[ep];
+                // ASSUMPTION "USB FIFO_FLUSH drops both": with two packets waiting, neither is kept.
                 if (v & inFlush) dropPackets(ep);
                 // Palm Z22's USBDrvr leaves INDEX on the bulk endpoint it just reset
                 // when it writes DATA_END for SET_CONFIGURATION.
@@ -162,7 +164,16 @@ S3cAccess S3cUsbDevice::write(uint32_t offset, uint32_t value) {
                 (void)inClearToggle;  // data toggles aren't modelled: the host takes every packet once
             }
             break;
-        case inCsr2Reg: if (ep && ep < 5) inCsr2[ep] = v & 0xf0; break;
+        case inCsr2Reg:
+            if (ep && ep < 5) {
+                // The FIFO is shared by both directions: nothing waiting survives a change.
+                if ((inCsr2[ep] ^ v) & in2ModeIn) {
+                    dropPackets(ep);
+                    outCsr1[ep] &= ~outPktReady;
+                }
+                inCsr2[ep] = v & 0xf0;
+            }
+            break;
         case outCsr1Reg:
             // ASSUMPTION "USB EP0 serviced bits in OUT_CSR1": with INDEX 0, WM5's sc2440usbfn.dll sets
             // SERVICED_OUT_PKT_RDY (bit 6) and SERVICED_SETUP_END (bit 7) through OUT_CSR1, then rewrites EP0_CSR
@@ -173,7 +184,7 @@ S3cAccess S3cUsbDevice::write(uint32_t offset, uint32_t value) {
             }
             if (ep && ep < 5) {
                 auto& c = outCsr1[ep];
-                if (v & outFlush) { fifo[ep].clear(); c &= ~outPktReady; }
+                if (v & outFlush) { dropPackets(ep); c &= ~outPktReady; }
                 // OUT_PKT_RDY and SENT_STALL clear on a write of zero.
                 if (!(v & outPktReady) && (c & outPktReady)) { c &= ~outPktReady; fifo[ep].clear(); }
                 if (!(v & outSentStall)) c &= ~outSentStall;
