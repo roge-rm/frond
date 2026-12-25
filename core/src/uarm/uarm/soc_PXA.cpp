@@ -2454,6 +2454,7 @@ void SocPXA::OnLoad(SavestateLoader<ChunkType> &loader) {
     if (!RestoringCheckpoint()) {
         SchedulePcmTask();
         keypadReset(kp);
+        if (treoBoard) pxaKpcReleaseAll(kpc);
         UpdateSchedulePcm();
     }
     SetFramebufferDirty();
