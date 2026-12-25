@@ -38,6 +38,8 @@ class ClieHheAndroidTest {
         assertFalse(tj25.hasSecondaryNand)
         assertFalse(tj25.headphonesSupported)
         assertFalse(tj25.gdbServer)
+        assertTrue(tj25.coreDefaultsFast)
+        assertEquals(Engine.FAST, tj25.defaultEngine)
         assertTrue(tj25.palmGuestServices)
         assertTrue(SyncProtocol.usbHotSync(tj25))
         assertFalse(SyncProtocol.serialHotSync(tj25))
