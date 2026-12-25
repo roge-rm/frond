@@ -212,7 +212,7 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
         const bool mde = frondFirmware::isMde(selected);
         const bool ipaq210 = frondFirmware::isIpaq210(selected);
         const bool x51v = selected == frondFirmware::aximX51vDevice;
-        const bool clieHhe = frondFirmware::isClieHhe(selected);
+        const bool clieSplit = frondFirmware::isClieSplit(selected);
         const auto id = mdeChoice->currentData().toString();
         mdeChoice->clear();
         if (mde) {
@@ -246,10 +246,10 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
         const bool psionPro = frondFirmware::isPsionPro(selected);
         const bool netBook = frondFirmware::isNetBook(selected);
         const bool bootNand = frondFirmware::singleNandDevice(selected);
-        const bool none = treo || bootNand || ipaq210 || clieHhe || frondFirmware::profile(selected).nandSize == 0;
+        const bool none = treo || bootNand || ipaq210 || clieSplit || frondFirmware::profile(selected).nandSize == 0;
         const bool noNand = selected != Device::automatic && !zaurus && frondFirmware::profile(selected).nandSize == 0 &&
                             frondFirmware::profile(selected).board != DeviceBoard5::s3c2442Rx1950;
-        form->setRowVisible(nandLabel, !treo && !mde && !bootNand && !ipaq210 && !clieHhe && !noNand &&
+        form->setRowVisible(nandLabel, !treo && !mde && !bootNand && !ipaq210 && !clieSplit && !noNand &&
                            !frondFirmware::isPsion(selected) && !frondFirmware::isTungstenSlider(selected));
         nand->setEnabled(!none);
         if (auto* choose = findChild<QPushButton*>("nandChoose")) choose->setEnabled(!none);
@@ -274,7 +274,7 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
                                  : rita ? tr("Core image")
                                  : ipaq210 ? tr("Firmware image (HPImage.bin)")
                                  : x51v ? tr("Firmware image (.nb0 or ZIP)")
-                                 : clieHhe ? tr("Split ROM ZIP")
+                                 : clieSplit ? tr("Split ROM ZIP")
                                  : treo ? tr("Firmware updater (ZIP or EXE)")
                                  : frondFirmware::isTungstenSlider(selected) ? tr("Split ROM ZIP")
                                  : frondFirmware::isH4350(selected) ? tr("DiskOnChip image")
@@ -294,7 +294,7 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
                            : frondFirmware::profile(selected).requiresExplicitNand ? tr("NAND image") : tr("NAND image (optional)"));
         norLabel->setToolTip(zaurus ? tr("A dump of the boot PROM on chip select 0 (CS0).")
                              : mde ? tr("The Device Emulator image: the OS, edition and screen it was built for.")
-                             : treo || psionPro || clieHhe || x51v || selected == Device::automatic ? QString()
+                             : treo || psionPro || clieSplit || x51v || selected == Device::automatic ? QString()
                              : bootNand ? tr("The NAND flash image the device boots from.")
                              : tr("The device's NOR flash: the ROM it boots from."));
         nandLabel->setToolTip(zaurus ? tr("A backup of the NAND flash with its spare bytes.")
@@ -311,8 +311,8 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
             psionBootLabel->setText(netBook ? tr("OS image (OS.IMG or ZIP)") :
                                    psionBootUsesCard() ? tr("CompactFlash boot card image") : tr("OS image (SYS$ROM.BIN)"));
             QString storedImage;
-            if ((psionPro || netBook || ipaq210 || clieHhe || rita) && frondFirmware::ready(this->root, selected))
-                storedImage = rita ? tr("Use imported firmware") : clieHhe ? tr("Use imported split ROM") : ipaq210 ? tr("Use imported HPImage.bin") : tr("Use imported bootloader");
+            if ((psionPro || netBook || ipaq210 || clieSplit || rita) && frondFirmware::ready(this->root, selected))
+                storedImage = rita ? tr("Use imported firmware") : clieSplit ? tr("Use imported split ROM") : ipaq210 ? tr("Use imported HPImage.bin") : tr("Use imported bootloader");
             nor->setPlaceholderText(storedImage);
         }
         if (cfMode) {
@@ -475,7 +475,7 @@ void showStoredFirmware(QWidget* parent, const QString& root, const QString& ses
             } else if (frondFirmware::ready(root, d)) {
                 entries.push_back({frondFirmware::deviceName(d), [root, d] {
                     // Only the images go; the any-firmware mark stays for the machines added with it.
-                    if (frondFirmware::isClieHhe(d)) QFile::remove(frondFirmware::storedPrimaryFirmware(root, d));
+                    if (frondFirmware::isClieSplit(d)) QFile::remove(frondFirmware::storedPrimaryFirmware(root, d));
                     else for (const char* file : {"/nor.bin", "/nand.bin", "/boot-nand.bin"})
                         QFile::remove(frondFirmware::folder(root, d) + file);
                 }});
@@ -539,7 +539,7 @@ QString FirmwareDialog::importImages() {
         stored = detected;
         return {};
     }
-    if ((frondFirmware::isIpaq210(detected) || frondFirmware::isClieHhe(detected)) &&
+    if ((frondFirmware::isIpaq210(detected) || frondFirmware::isClieSplit(detected)) &&
         machineSettings && nor->text().isEmpty() && frondFirmware::ready(root, detected)) {
         stored = detected;
         return {};

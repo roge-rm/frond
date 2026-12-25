@@ -32,6 +32,17 @@ class ClieHheAndroidTest {
         assertEquals(listOf(JogControls.SCREEN, JogControls.HIDDEN), th55.jogChoices)
     }
 
+    @Test fun tj25TakesOneArchiveWithoutTheOtherModelsControls() {
+        val tj25 = checkNotNull(Device.byId("sony-clie-tj25"))
+        assertEquals("Split ROM ZIP", tj25.firmwareLabel)
+        assertFalse(tj25.hasSecondaryNand)
+        assertFalse(tj25.headphonesSupported)
+        assertFalse(tj25.gdbServer)
+        assertTrue(tj25.palmGuestServices)
+        assertTrue(SyncProtocol.usbHotSync(tj25))
+        assertFalse(SyncProtocol.serialHotSync(tj25))
+    }
+
     @Test fun stockSplitArchivesIdentifyAndValidateThroughTheAndroidImporter() {
         val directory = System.getenv("CLIE_HHE_ARCHIVES")
         assumeTrue("Set CLIE_HHE_ARCHIVES to the Sony firmware archive folder.", !directory.isNullOrEmpty())
@@ -42,6 +53,7 @@ class ClieHheAndroidTest {
             "CLIE-TH55/Sony-TH55E_early.split_.zip" to "sony-clie-th55",
             "CLIE-TH55/Sony-TH55U.split_.zip" to "sony-clie-th55",
             "CLIE-VZ90/Sony-VZ90.split_.zip" to "sony-clie-vz90",
+            "CLIE-TJ25/Sony-TJ25.split_.zip" to "sony-clie-tj25",
         )
         for ((filename, id) in filenames) {
             val archive = File(root, filename)

@@ -16,7 +16,7 @@ object Firmware {
             device.rita -> RitaFirmware.active(folder(context, device))?.core ?: File(folder(context, device), "core.bin")
             device.treo650 -> TreoFirmware.pair(context).first
             device.ipaq210 -> File(folder(context, device), IPAQ210_IMAGE.name)
-            device.clieHhe -> File(folder(context, device), "firmware.zip")
+            device.clieSplit -> File(folder(context, device), "firmware.zip")
             device.deviceEmulator -> {
                 val directory = folder(context, device)
                 DeviceEmulator.installed(directory).firstOrNull()?.let { File(directory, "${it.id}.bin") }
@@ -58,7 +58,7 @@ object Firmware {
         if (device.rx1950) return primary.length() == RX1950_CEBL.bytes && rx1950SizeFits(secondary.length())
         // The import and native runner both hash the iPAQ update. Checking readiness just reads the header.
         if (device.ipaq210) return ipaq210Update(primary)
-        if (device.clieHhe) return clieHheZip(primary)
+        if (device.clieSplit) return clieHheZip(primary)
         if (device.aximX51v) return x51vStoredImage(primary)
         if (device.jornada) {
             if (secondary.isFile) return false
@@ -910,7 +910,7 @@ object Firmware {
             device?.nokia770 == true -> NOKIA_770_NAND_BYTES
             device?.ipaq210 == true -> IPAQ210_IMAGE.bytes
             device?.aximX51v == true -> X51V_MAX_IMAGE_BYTES
-            device?.clieHhe == true -> CLIE_HHE_MAX_ARCHIVE
+            device?.clieSplit == true -> CLIE_HHE_MAX_ARCHIVE
             device?.rx1950 == true -> RX1950_NBF_MAX
             device == null -> maxOf(DeviceEmulator.MAX_IMAGE_BYTES, NOKIA_N8X0_NAND_BYTES)
             device.deviceEmulator -> DeviceEmulator.MAX_IMAGE_BYTES
@@ -927,7 +927,7 @@ object Firmware {
         else if (device?.aximX51v == true) X51V_CHOOSE
         else if (device?.jornada720 == true) JornadaFirmwareNative.CHOOSE_720
         else if (device?.jornada820 == true) JornadaFirmwareNative.CHOOSE_820
-        else if (device?.clieHhe == true) CLIE_HHE_CHOOSE
+        else if (device?.clieSplit == true) CLIE_HHE_CHOOSE
         else if (device?.rx1950 == true && anyFirmware) RX1950_ANY_SIZE
         else if (device?.rx1950 == true) "The NOR image must be CEBL.nbf from HP's WM5 ROM 1.01.00 ENG."
         else if (device?.h4350 == true) H4350_DOC_REQUIRED
@@ -1109,7 +1109,7 @@ object Firmware {
             else -> null
         }
         val clieImage = clieHheImage(nor)
-        if (device.clieHhe || clieImage != null) return when {
+        if (device.clieSplit || clieImage != null) return when {
             clieImage == null -> CLIE_HHE_CHOOSE
             clieImage.device.id != device.id -> "This firmware is for the ${clieImage.device.label}. Choose ${clieImage.device.label}."
             nand != null -> "This machine takes one firmware archive."

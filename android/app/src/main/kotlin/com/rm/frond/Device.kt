@@ -297,14 +297,16 @@ data class Device internal constructor(
     val singleNand: Boolean get() = nandBoot || h4350 || maemo
     val hasNand: Boolean get() = nandSize > 0
     val clieHhe: Boolean get() = cohort == "clie-hhe"
+    // Takes one Sony split ROM ZIP, kept as it is.
+    val clieSplit: Boolean get() = clieHhe || cohort == "clie-tj"
     val jornada720: Boolean get() = cohort == "jornada720-rom"
     val jornada820: Boolean get() = cohort == "jornada820-rom"
     val jornada: Boolean get() = jornada720 || jornada820
-    val hasSecondaryNand: Boolean get() = hasNand && !singleNand && !treo650 && !ipaq210 && !clieHhe
+    val hasSecondaryNand: Boolean get() = hasNand && !singleNand && !treo650 && !ipaq210 && !clieSplit
     val firmwareLabel: String get() = when {
         rita -> "Core firmware image"
         os == "newton-os" -> "Newton ROM or MAME ZIP"
-        clieHhe -> "Split ROM ZIP"
+        clieSplit -> "Split ROM ZIP"
         ipaq210 -> "Firmware image (HPImage.bin)"
         aximX51v -> "Firmware image (.nb0 or ZIP)"
         jornada720 -> "Flash image (.bin or ZIP)"
@@ -341,7 +343,7 @@ data class Device internal constructor(
     // analogue stick and triggers that a controller drives through the core's own mapping.
     val zodiac: Boolean get() = cohort == "zodiac-nor"
     // The cores take --gdb on the PXA devices and the 68k ones.
-    val gdbServer: Boolean get() = !clieHhe && !zodiac && !rx1950 && !ipaq210 && !nandBoot && !epoc && !sibo && !hp360lx && !deviceEmulator && !maemo && !jornada
+    val gdbServer: Boolean get() = !clieSplit && !zodiac && !rx1950 && !ipaq210 && !nandBoot && !epoc && !sibo && !hp360lx && !deviceEmulator && !maemo && !jornada
     // The HP iPAQ rx1950 (Windows Mobile 5): HP's CEBL.nbf as the NOR and CEOS.nbf as the NAND.
     val deviceEmulator: Boolean get() = id == DeviceEmulator.ID
     val rx1950: Boolean get() = id == RX1950_ID

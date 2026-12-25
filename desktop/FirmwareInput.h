@@ -183,6 +183,11 @@ inline bool isClieHhe(Device device) {
     const auto* p = deviceProfile5(int(device));
     return p && p->cohort == DeviceCohort5::clieHhe;
 }
+// Takes one Sony split ROM ZIP, kept as it is.
+inline bool isClieSplit(Device device) {
+    const auto* p = deviceProfile5(int(device));
+    return p && p->detect == DeviceDetect5::clieHheSplit;
+}
 
 struct ClieArchive {
     Device device{Device::automatic};
@@ -295,7 +300,7 @@ inline bool gdbServer(Device device) {
     const auto board = profile(device).board;
     return board != DeviceBoard5::imx1Zodiac && board != DeviceBoard5::s3c2442Rx1950 &&
            board != DeviceBoard5::s3c2410Z22 && !deviceTypeIsPsionEpoc5(int(device)) && !isHp360lx(device) &&
-           !isSibo(device) && !isMde(device) && !isIpaq210(device) && !isClieHhe(device) && !isMaemo(device) &&
+           !isSibo(device) && !isMde(device) && !isIpaq210(device) && !isClieSplit(device) && !isMaemo(device) &&
            !deviceTypeIsJornada5(int(device));
 }
 
@@ -895,7 +900,7 @@ inline QString validateFiles(Device chosen, const QString& norPicked, const QStr
         return {};
     }
     const auto clie = clieArchive(nor);
-    if (isClieHhe(chosen) || clie.device != Device::automatic) {
+    if (isClieSplit(chosen) || clie.device != Device::automatic) {
         if (clie.device == Device::automatic)
             return clie.error.isEmpty() ? QStringLiteral("Choose the Sony CLIÉ split ROM ZIP archive.") : clie.error;
         if (chosen != Device::automatic && chosen != clie.device)
