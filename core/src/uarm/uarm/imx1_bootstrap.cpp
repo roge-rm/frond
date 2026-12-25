@@ -832,6 +832,8 @@ void Imx1Bootstrap::pcmDmaBeat() {
 uint64_t imx1PcmUnderrunWords = 0;
 
 void Imx1Bootstrap::pcmWordBoundary() {
+    // ASSUMPTION "a CLIÉ's first SSI1 word waits for the codec's frame sync": it goes out in slot 0, on the left.
+    const bool waits = clieBoard() && !ssi1Shifting && !ssi1Slot;
     if (ssi1Shifting) {
         ssi1LastTransmitted = ssi1ShiftWord;
         ++ssi1Transmitted;
@@ -841,7 +843,7 @@ void Imx1Bootstrap::pcmWordBoundary() {
             pcmHook(pcmContext, fmOutputMuted ? ssi1ShiftWord : mixed, ssi1Slot);
         }
     }
-    if (ssi1Words[0] & 0x200) {
+    if ((ssi1Words[0] & 0x200) && !waits) {
         if (ssi1TxCount) {
             ssi1ShiftWord = ssi1TxFifo[0];
             --ssi1TxCount;
