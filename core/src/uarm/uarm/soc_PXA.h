@@ -173,7 +173,9 @@ class SocPXA : public SocGeneric<SocPXA> {
     bool LcdEnabled() override;
     bool HoldSwitchSupported() const override;
     Attention GuestAttention() override;
-    bool TreoKeyboardLight() const;
+    bool TreoKeyboardLight();
+    // How bright PWM0 makes the backlight.
+    uint8_t TreoBacklightLevel();
     // The Treo's RTC: host time plus the guest's offset, or guest seconds (the default) where runs must repeat.
     void SetRtcHostTimed(bool hostTimed);
     void ForwardClock(uint64_t seconds) override;

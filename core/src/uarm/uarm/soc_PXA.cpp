@@ -1401,9 +1401,18 @@ SoC::Attention SocPXA::GuestAttention() {
     return treoBoard ? treoBoard->Attention() : Attention{};
 }
 
-bool SocPXA::TreoKeyboardLight() const {
+bool SocPXA::TreoKeyboardLight() {
     // Palm lights the keys whenever the screen is on. The DAL blanks PWM0 before entering sleep.
-    return treoBoard && !PowerSleeping() && pxaLcdIsEnabled(lcd) && pxaPwmRegisters(pwm[0]).duty;
+    if (!treoBoard || PowerSleeping() || !pxaLcdIsEnabled(lcd)) return false;
+    return deviceTypeIsTreo6805(GetDeviceType()) ? TreoBacklightLevel() : pxaPwmRegisters(pwm[0]).duty;
+}
+
+uint8_t SocPXA::TreoBacklightLevel() {
+    const auto pwm0 = pxaPwmRegisters(pwm[0]);
+    const auto duty = pwm0.duty & 0x3ff, period = (pwm0.period & 0x3ff) + 1;
+    const auto level = pwm0.duty & 0x400 ? 255u : std::min(255u, 255u * duty / period);
+    // The 680's and Centro's backlight drivers take the low part of the cycle.
+    return deviceTypeIsTreo6805(GetDeviceType()) ? 255u - level : level;
 }
 
 bool SocPXA::BatterySupported() const { return x51vBoard || h4350Board || deviceBatterySupported(dev); }
@@ -1545,11 +1554,7 @@ uint32_t SocPXA::DispatchTicks(uint32_t clientType, uint32_t batchedTicks) {
                                 deviceSpitzPanelBrightness(dev), deviceSpitzPanelQvga(dev));
             else {
                 if (treoBoard) {
-                    const auto pwm0 = pxaPwmRegisters(pwm[0]);
-                    const auto duty = pwm0.duty & 0x3ff, period = (pwm0.period & 0x3ff) + 1;
-                    auto level = pwm0.duty & 0x400 ? 255u : std::min(255u, 255u * duty / period);
-                    // The 680's and Centro's backlight drivers take the low part of the cycle.
-                    if (deviceTypeIsTreo6805(type)) level = 255u - level;
+                    const auto level = TreoBacklightLevel();
                     pxaLcdSetBrightness(lcd, type == deviceTypeTreo650 ? level : TreoPanelLevel(level));
                 } else if (h4350Board) {
                     // The transflective panel is still visible in ambient light with the backlight off.
