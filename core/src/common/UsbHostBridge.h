@@ -46,6 +46,8 @@ class UsbHostBridge {
         std::function<uint64_t()> plugReadyAt;
         UsbBusHost::Mode mode{UsbBusHost::Mode::normal};
         std::function<void()> ethernetDown{};
+        // For a guest that spins until its packets are gone.
+        bool bulkInAtOnce{false};
         // Optional, for Windows Mobile: a sync that waits for the handheld to connect. When the handheld stops
         // answering, the bridge takes the cable out and puts it back in, at most maxReplugs times.
         struct WaitingSync {
@@ -69,6 +71,8 @@ class UsbHostBridge {
     static bool NetworkLink(SoC* soc);
     // The cable in on such a device, with the host network behind it; describes as "on PHASE ...".
     bool StartCable(SoC* soc, std::string& error);
+    // The host as a computer the device's drive mode is plugged into: its disks are an NBD server at config.
+    bool StartDrive(SoC* soc, const Config& config, std::string& error);
     bool StartZaurusProbe(SocPXA* soc, bool readStorage, std::string& error);
     bool ArmStorageWriteCheck(UsbBusHost::StorageWriteCheck check);
     struct ZaurusFilesEndpoint {

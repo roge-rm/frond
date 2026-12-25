@@ -965,10 +965,10 @@ uint8_t vsdCRC7(uint8_t *data, uint32_t sz) {
 
 template <typename T>
 void vsdSave(struct VSD *vsd, T &savestate) {
-    // Savestate layouts are cached: use one fixed layout before and after card insertion.
     const uint32_t version = vsd->supportsLegacyMmc ? mmcStateVersion : sdStateVersion;
     auto chunk = savestate.GetChunk(ChunkType::vsd, version);
-    if (!chunk) abort();
+    // A card that went in since the layout was probed has no chunk yet; the save probes again and retries.
+    if (!chunk) return;
 
     SaveChunkHelper helper(*chunk);
     vsd->DoSaveLoad(helper, version);

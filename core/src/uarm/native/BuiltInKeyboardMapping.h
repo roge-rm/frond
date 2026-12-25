@@ -400,7 +400,8 @@ struct TreoHostKey {
     bool option{false};
 };
 
-inline TreoHostKey treoHostKey(const SDL_Keysym& event) {
+// The Treo 600 has one Option and one Shift key, and types 0 with Option held.
+inline TreoHostKey treoHostKey(const SDL_Keysym& event, bool treo600 = false) {
     constexpr int letters[]{10, 25, 23, 12, 2, 13, 14, 15, 7, 16, 17, 18, 27,
                             26, 8, 9, 0, 3, 11, 4, 6, 24, 1, 22, 5, 21};
     if (event.sym >= SDLK_a && event.sym <= SDLK_z)
@@ -413,15 +414,15 @@ inline TreoHostKey treoHostKey(const SDL_Keysym& event) {
     if (scan >= SDL_SCANCODE_KP_1 && scan <= SDL_SCANCODE_KP_9)
         return {treoKey(digits[scan - SDL_SCANCODE_KP_1]), true};
     switch (scan) {
-        case SDL_SCANCODE_0: case SDL_SCANCODE_KP_0: return {treoKey(31)};
+        case SDL_SCANCODE_0: case SDL_SCANCODE_KP_0: return {treoKey(31), treo600};
         case SDL_SCANCODE_BACKSPACE: case SDL_SCANCODE_DELETE: return {treoKey(19)};
         case SDL_SCANCODE_LALT: return {treoKey(20)};
         case SDL_SCANCODE_PERIOD: case SDL_SCANCODE_KP_PERIOD: return {treoKey(28)};
         case SDL_SCANCODE_RETURN: case SDL_SCANCODE_KP_ENTER: return {treoKey(29)};
         case SDL_SCANCODE_LSHIFT: return {treoKey(30)};
         case SDL_SCANCODE_SPACE: return {treoKey(32)};
-        case SDL_SCANCODE_RALT: return {treoKey(33)};
-        case SDL_SCANCODE_RSHIFT: return {treoKey(34)};
+        case SDL_SCANCODE_RALT: return {treoKey(treo600 ? 20 : 33)};
+        case SDL_SCANCODE_RSHIFT: return {treoKey(treo600 ? 30 : 34)};
         case SDL_SCANCODE_APPLICATION: case SDL_SCANCODE_MENU: return {treoKey(35)};
         default: break;
     }
@@ -492,9 +493,7 @@ inline KeyId uxHostKey(SDL_Scancode scan) {
     }
 }
 
-inline KeyId builtInKeyboardKey(const DeviceControlProfile& profile, SDL_Scancode scan) {
-    if (profile.style == DeviceControlStyle::ux50 || profile.style == DeviceControlStyle::ux40) return uxHostKey(scan);
-    if (profile.style != DeviceControlStyle::tg50) return keyInvalid;
+inline KeyId tg50HostKey(SDL_Scancode scan) {
     switch (scan) {
         case SDL_SCANCODE_CAPSLOCK: return tg50Key(2,0);
         case SDL_SCANCODE_TAB: return tg50Key(3,0);
@@ -540,5 +539,20 @@ inline KeyId builtInKeyboardKey(const DeviceControlProfile& profile, SDL_Scancod
         case SDL_SCANCODE_BACKSPACE: return tg50Key(7,6);
         default: return keyInvalid;
     }
+}
+
+inline KeyId builtInKeyboardKey(const DeviceControlProfile& profile, SDL_Scancode scan) {
+    if (profile.style == DeviceControlStyle::ux50 || profile.style == DeviceControlStyle::ux40) return uxHostKey(scan);
+    if (profile.style == DeviceControlStyle::tg50) return tg50HostKey(scan);
+    if (!deviceNxStyle(profile.style)) return keyInvalid;
+    // The same matrix. The NX70V and NZ90 have ; and comma where the others have comma and minus.
+    if (profile.style == DeviceControlStyle::nx70v || profile.style == DeviceControlStyle::nz90) {
+        if (scan == SDL_SCANCODE_MINUS) return keyInvalid;
+        if (scan == SDL_SCANCODE_SEMICOLON) return nxMatrixKey(6, 3);
+        if (scan == SDL_SCANCODE_COMMA) return nxMatrixKey(7, 2);
+    }
+    const KeyId key = tg50HostKey(scan);
+    if (key == keyInvalid) return key;
+    return nxMatrixKey(2 + (key - keyIdKeyboard) / 7, (key - keyIdKeyboard) % 7);
 }
 #endif

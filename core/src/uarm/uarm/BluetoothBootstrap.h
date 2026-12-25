@@ -13,6 +13,9 @@ class BluetoothBootstrap {
     using HciSink=std::function<bool(const uint8_t*,size_t)>;
     enum Stage : uint32_t { hciBeforeUpload, replyDelay, bootAckDelay, mini, patch, bootReadyDelay, hci, failed };
     explicit BluetoothBootstrap(bool e2=true):e2(e2){}
+    // The Tungsten T3 leaves the length byte off its download command and repeats it until the chip answers.
+    // The repeat's first two bytes complete it, and the chip ignores the byte after them.
+    void SetShortDownload() {shortDownload=true;}
     void Reset() {stage=hciBeforeUpload;rxCount=wanted=head=count=0;due=0;rx={};out={};}
     void ResetToHci() { Reset(); stage = hci; }
     bool Failed() const {return stage==failed;}
@@ -41,6 +44,7 @@ class BluetoothBootstrap {
     }
     bool Write(uint8_t c,uint64_t now,const HciSink& sink,bool allowDownload=true) {
         if(Failed())return false;
+        if(shortDownload && stage==replyDelay)return true;
         if(stage==replyDelay || stage==bootAckDelay || stage==bootReadyDelay)return Reject();
         if(stage==patch && !rxCount && c=='Z') {
             if(e2){stage=bootReadyDelay;due=now+100000000;}else stage=hci;
@@ -59,7 +63,7 @@ class BluetoothBootstrap {
             else if(rx[0]==3 && rxCount==4)wanted=4+rx[3];
             if(wanted>rx.size())return Reject();
             if(wanted && rxCount==wanted) {
-                if(allowDownload && rx[0]==1 && wanted==4 && rx[1]==0x2e && rx[2]==0xfc) {
+                if(allowDownload && rx[0]==1 && (wanted==4 || (shortDownload && wanted==5)) && rx[1]==0x2e && rx[2]==0xfc) {
                     stage=replyDelay;due=now+10000000;
                 } else if(!sink || !sink(rx.data(),rxCount))return Reject();
                 ClearRx();
@@ -115,7 +119,7 @@ class BluetoothBootstrap {
         return rxCount<header?!wanted:expected<=rx.size() && wanted==expected && rxCount<expected;
     }
  private:
-    bool e2;
+    bool e2,shortDownload{};
     uint32_t stage{hciBeforeUpload},rxCount{},wanted{},head{},count{};
     uint64_t due{};
     std::array<uint8_t,maxFrame> rx{};

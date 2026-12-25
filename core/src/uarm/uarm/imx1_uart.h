@@ -377,7 +377,9 @@ class Imx1Uart {
         return uint64_t(16) * dividers[(ufcr >> 7) & 7] * (uint64_t(ubmrActive) + 1);
     }
     uint32_t status1() const {
-        return usr1 | (rtsKnown && rtsLow ? 0x4000 : 0) | (txCount <= (ufcr >> 10) ? 0x2000 : 0) |
+        // ASSUMPTION "i.MX1 UART full FIFO": TRDY is off with the FIFO full, also at TXTL 32. The CLIÉ TJs' serial driver
+        // sets that level and writes for as long as TRDY is on.
+        return usr1 | (rtsKnown && rtsLow ? 0x4000 : 0) | (txCount <= (ufcr >> 10) && txCount < 32 ? 0x2000 : 0) |
                (rxCount >= (ufcr & 63) ? 0x200 : 0) | (running() && (ucr2 & 2) && !resetCycles ? 0x40 : 0);
     }
     uint32_t status2() const {

@@ -8,7 +8,7 @@ const char* Imx1Eim::registerName(uint32_t address) {
     return names[(address - 0x00220000) >> 2];
 }
 
-Imx1EimAccess Imx1Eim::access(uint32_t address, uint32_t size, bool write, uint32_t& value) {
+Imx1EimAccess Imx1Eim::access(uint32_t address, uint32_t size, bool write, uint32_t& value, bool clie) {
     if (!registerName(address)) return Imx1EimAccess::unmapped;
     // MC9328MX1RM 11.5.7: control registers require word accesses.
     if (size != 4 || (address & 3)) return Imx1EimAccess::width;
@@ -29,12 +29,12 @@ Imx1EimAccess Imx1Eim::access(uint32_t address, uint32_t size, bool write, uint3
         return Imx1EimAccess::ok;
     }
     // Sections 11.6.1/2, table 11-5. CS0 has no PA output bit.
-    const uint32_t mask = low ? (chip ? 0xffffff53 : 0xffffff51) : (chip == 5 ? 0xbfffff7f : 0x3fffff7f);
+    const uint32_t mask = low ? (chip ? 0xffffff53 : 0xffffff51) : (chip == 5 || (clie && chip == 4) ? 0xbfffff7f : 0x3fffff7f);
     if (value & ~mask) return Imx1EimAccess::reservedBits;
     if (!low) {
         // Table 11-5 and AN2422: external acknowledge is available on asynchronous CS5 only.
-        if ((value & 0x00300000) || (chip != 5 && (value & 0x3f00) == 0x3f00) ||
-            ((value & 0x80000000) && (value & 0x3f00) != 0x3f00))
+        if (!clie && ((value & 0x00300000) || (chip != 5 && (value & 0x3f00) == 0x3f00) ||
+            ((value & 0x80000000) && (value & 0x3f00) != 0x3f00)))
             return Imx1EimAccess::sideEffect;
     } else if (!chip) {
         // Keep the probe's read-only 16-bit boot-ROM path enabled and unprotected.

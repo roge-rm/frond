@@ -218,7 +218,7 @@ class RunningSheetsTest {
         val pending = mapOf(
             Device.WIRED_REMOTE to setOf(
                 "sony-clie-s360", "sony-clie-nr70", "sony-clie-nr70v", "sony-clie-t650c", "sony-clie-t675c", "sony-clie-sj33",
-                "sony-clie-n700c", "sony-clie-n710c", "sony-clie-n770c"
+                "sony-clie-n700c", "sony-clie-n710c", "sony-clie-n770c", "sony-clie-nx60", "sony-clie-nx70v", "sony-clie-nx73v", "sony-clie-nx80v", "sony-clie-nz90"
             ),
             Device.INFRARED_REMOTE to setOf(
                 "sony-clie-t600c", "sony-clie-t615c", "sony-clie-t625c",
@@ -484,8 +484,10 @@ class RunningSheetsTest {
         val visors = Device.entries.filter { it.springboard }.map { it.id }.toSet()
         assertEquals(setOf("visor", "visor-deluxe", "visor-solo", "visor-platinum", "visor-edge", "visor-prism",
             "visor-neo", "visor-pro"), visors)
-        assertEquals(setOf("palm-zire-72", "palm-treo650", "sony-clie-ux50", "sony-clie-ux40", "sony-clie-th55",
-            "sony-clie-nr70v", "nokia-n800", "nokia-n810", "nokia-n900") + visors, cameras)
+        assertEquals(setOf("palm-zire-71", "palm-zire-72", "palm-treo650", "sony-clie-ux50", "sony-clie-ux40", "sony-clie-th55",
+            "sony-clie-tj27", "sony-clie-tj37",
+            "sony-clie-nr70v", "sony-clie-nx70v", "sony-clie-nx73v", "sony-clie-nx80v", "sony-clie-nz90",
+            "nokia-n800", "nokia-n810", "nokia-n900") + visors, cameras)
         assertEquals(DisplayRow.CAMERA, RunningSheets.displayRows(Device.ZIRE72).last())
     }
 

@@ -11,6 +11,7 @@
 #include <utility>
 
 #include "ZipfileWalker.h"
+#include "plp/PlpLink.h"
 #include "sync/PalmDb.h"
 #include "sync/Sha256.h"
 
@@ -28,13 +29,23 @@ struct KnownArchive {
     bool supported;
 };
 
-constexpr std::array<KnownArchive, 6> knownArchives{{
+constexpr std::array<KnownArchive, 16> knownArchives{{
     {"dffb5e17b24c83f60ee3fa5454528980df80c9bc1a737c31dc423d164a4fa4d8", Model::ux40, true},
     {"8e7df3dc3ad4d231e551d05f9f91443ae4a15ef4f3c1168b8b9505428f555d35", Model::ux50, true},
     {"f876dcdcb78af9493ea09152c219979e23a8feabd9c1549df8547c05e26565e5", Model::th55, true},
     {"451e4f5daf0e1b5c9fd11679559635042c62dc13e1067fba169d4e3ede463f0b", Model::th55, true},
     {"d7d194eb017ce9256835cd73944133b29c52f41e193f65483ddaf3a10fde3694", Model::th55, false},
     {"1ade234760e8e56e338f4056e53cdfd08587f986881e411355cdc4aa58e161b0", Model::vz90, true},
+    {"351773d65dd19575666643c0fc24854099ebff4fdd47380c2c4df31018c77276", Model::tj25, true},
+    {"3693b32157edcb7bfcbbd702db435c6599d9642347fa417c09a4647a54f8242d", Model::tj35, true},
+    {"497fa6d57b5edea13fc2b153127ef18a165edd017b936536a11ba7b9bf93507a", Model::tj27, true},
+    {"630dbfa254356fa896856b6e7c9851e56792139d1fca750c0cbb5e29ca3e7315", Model::tj37, true},
+    {"2d5709893ef10811477bec89f1aeaf13095305d2d864615cd5caaa277d72b77e", Model::nx60, true},
+    {"cb89f1b858483f2f3089e86420a4b793fbc6b33d742c60f0d7c491f86a5900e2", Model::nx70v, true},
+    {"8fd1dfd705597551d8b59ce43e6f61930fb785520a31640fb3024188777bf5eb", Model::nx73v, true},
+    {"445f5663bc8d716b92db281b9903f168a32340cbf9b716a335f713051d926c85", Model::nx80v, true},
+    {"b13e3ec6fc96f041efd8629b03e4fdee1cfedf17ae4dcb7e29eccd7487072ad2", Model::nz90, true},
+    {"125aa405f6263794d93ea7ad8f0b5bf27548a5006061bceacaa235728aaeb11b", Model::nz90, true},
 }};
 
 struct ModelId {
@@ -43,12 +54,42 @@ struct ModelId {
     std::string_view dalId;
 };
 
-constexpr std::array<ModelId, 4> models{{
+constexpr std::array<ModelId, 13> models{{
     {Model::ux40, "PEG-UX40", "onma"},
     {Model::ux50, "PEG-UX50", "rmrp"},
     {Model::th55, "PEG-TH55", "mota"},
     {Model::vz90, "PEG-VZ90", "ycna"},
+    {Model::tj25, "PEG-TJ25", "ahog"},
+    {Model::tj27, "PEG-TJ27", "aiel"},
+    {Model::tj35, "PEG-TJ35", "ukog"},
+    {Model::tj37, "PEG-TJ37", "ekul"},
+    // The same product name and DAL on both. The NX70V has a camera and its CLIE Camera application.
+    {Model::nx60, "PEG-NX70V/60", "bdrc"},
+    {Model::nx70v, "PEG-NX70V/60", "bdrc"},
+    {Model::nx73v, "PEG-NX73V", "odlt"},
+    {Model::nx80v, "PEG-NX80V", "drdm"},
+    {Model::nz90, "YSX-1400", "dnrg"},
 }};
+
+// Where each TJ DAL looks for the card, sets the access of its first pages and registers its module code. The code
+// offset is kept in a pool word, relative to codePc.
+struct TjDal {
+    Model model;
+    size_t cardReference, bootPageAccess, dispatch, codeOffset;
+    uint32_t codePc;
+};
+
+constexpr std::array<TjDal, 4> tjDals{{
+    {Model::tj25, 0x147b4, 0x13cc0, 0x151c0, 0x15390, 0x15174},
+    {Model::tj27, 0x147d8, 0x13c24, 0x151e4, 0x153b4, 0x15198},
+    {Model::tj35, 0x1481c, 0x13cc4, 0x15228, 0x153f8, 0x151dc},
+    {Model::tj37, 0x14870, 0x13cbc, 0x1527c, 0x1544c, 0x15230},
+}};
+
+const TjDal* FindTjDal(Model model) {
+    const auto match = std::find_if(tjDals.begin(), tjDals.end(), [&](const auto& dal) { return dal.model == model; });
+    return match == tjDals.end() ? nullptr : &*match;
+}
 
 const frondSync::PalmRecord* FindResource(const frondSync::PalmDb& database, uint32_t type,
                                          uint16_t id) {
@@ -112,6 +153,7 @@ bool ReadArchive(const uint8_t* data, size_t size, SplitRomInfo& info, std::stri
     result.supported = supported;
     size_t databaseBytes = 0;
     const ModelId* product = nullptr;
+    bool camera = false;
     for (; zip.GetState() == ZipfileWalker::stateOpen; zip.Next()) {
         const std::string_view name(zip.GetCurrentEntryName());
         if (name.size() < 4) continue;
@@ -133,6 +175,7 @@ bool ReadArchive(const uint8_t* data, size_t size, SplitRomInfo& info, std::stri
         if (files) files->emplace_back(contents, contents + length);
 
         if (database.name == "BtTransportIfx") result.bluetooth = true;
+        if (database.name == "CLIECamera") camera = true;
         if (database.name == "DAL") {
             const auto* boot = FindResource(database, frondSync::FourCc("boot"), 19000);
             if (!boot || boot->data.size() < 16 || !result.dalBoot.empty())
@@ -140,7 +183,7 @@ bool ReadArchive(const uint8_t* data, size_t size, SplitRomInfo& info, std::stri
             result.dalBoot = boot->data;
         }
         if (database.name == "SonySysInfo" || database.name == "SonySysInfoEFG" ||
-            database.name == "SonySysInfoJP") {
+            database.name == "SonySysInfoEFIGS" || database.name == "SonySysInfoJP") {
             if (product) return Fail(error, "Multiple SonySysInfo databases in Sony CLIÉ split ROM.");
             product = IdentifyProduct(database);
             if (!product) return Fail(error, "Unknown SonySysInfo product in Sony CLIÉ split ROM.");
@@ -152,10 +195,11 @@ bool ReadArchive(const uint8_t* data, size_t size, SplitRomInfo& info, std::stri
     if (!MatchesDal(result.dalBoot, *product))
         return Fail(error, "The DAL device code does not match the SonySysInfo product.");
 
-    if (known != knownArchives.end() && known->model != product->model)
+    const Model model = product->model == Model::nx60 && camera ? Model::nx70v : product->model;
+    if (known != knownArchives.end() && known->model != model)
         return Fail(error, "The Sony CLIÉ split ROM model does not match the archive SHA-256.");
 
-    result.model = product->model;
+    result.model = model;
     info = std::move(result);
     return true;
 }
@@ -169,6 +213,9 @@ using Bytes = std::vector<uint8_t>;
 constexpr uint32_t romAddress = 0x20000000;
 constexpr size_t cardAlignment = 0x8000;
 constexpr size_t uxTokenBytes = 0x100;
+constexpr size_t flashToken = 0x18000;  // the small card ends here
+constexpr size_t flashStart = 0x1000;  // the small card's start code
+constexpr size_t flashPageTable = 0x4000;
 constexpr size_t storeOffset = 0x100;
 constexpr size_t heapListOffset = 0x208;
 constexpr size_t firstHeapOffset = 0x214;
@@ -200,12 +247,42 @@ void Write32(Bytes& bytes, size_t offset, uint32_t value) {
 
 uint32_t LocalId(size_t offset) { return romAddress + uint32_t(offset); }
 
+// Where a model's DAL expects the big card, the first database (the DAL), the end of the card and, on
+// the later models, the MagicGate key block.
+struct FlashLayout {
+    size_t bigCard, firstDatabase, end, keyBlock = 0;
+};
+
+FlashLayout FlashLayoutOf(Model model) {
+    switch (model) {
+        // The end of the big card in the NX70V's own flash.
+        case Model::nx60:
+        case Model::nx70v: return {0x20000, 0x205e4, 0x20000 + 0xb70000};
+        // For these the first database follows a directory of the exact size, as it does on the NX70V.
+        // The card fills the flash chip.
+        case Model::nx73v: return {0xc0000, 0xc0980, 32u << 20, 0x80000};
+        case Model::nx80v: return {0xc0000, 0xc0614, 32u << 20, 0x80000};
+        // Both regions' DALs are the same, so the U ROM's shorter directory is padded to the E ROM's.
+        case Model::nz90: return {0x20000, 0x2090c, 16u << 20, 0x1c000};
+        default: return {};
+    }
+}
+
 size_t WindowSize(Model model) {
     switch (model) {
         case Model::ux40:
-        case Model::ux50: return 16u << 20;
+        case Model::ux50:
+        case Model::tj25:
+        case Model::tj27:
+        case Model::tj35:
+        case Model::tj37: return 16u << 20;
         case Model::th55: return 32u << 20;
         case Model::vz90: return 23u << 20;
+        case Model::nx60:
+        case Model::nx70v:
+        case Model::nx73v:
+        case Model::nx80v:
+        case Model::nz90: return FlashLayoutOf(model).end;
     }
     return 0;
 }
@@ -222,6 +299,7 @@ struct RomStore {
     uint32_t dalInfo{};
     std::array<uint32_t, 3> splash{};
     uint32_t paceCode{}, dspCode{};
+    bool flash{};
 
     size_t AppendChunk(size_t length, unsigned owner) {
         constexpr size_t headerSize = 8;
@@ -252,7 +330,8 @@ struct RomStore {
         const bool osDataOverlay = std::memcmp(header, "Palm OS Data_enUS", 18) == 0 ||
                                    std::memcmp(header, "Palm OS Data_jpJP", 18) == 0;
 
-        const auto db = AppendChunk(80 + records * romStride, 1);
+        // The original NOR ROMs leave 4 more bytes after the header.
+        const auto db = AppendChunk(80 + (flash ? 4 : 0) + records * romStride, 1);
         if (!db) return false;
         Write32(image, directoryEntry, LocalId(db));
         std::memcpy(image.data() + db, header, 32);
@@ -316,7 +395,8 @@ struct RomStore {
                 }
                 if (type == 0x61627362) {  // absb
                     if (osData && id == 19000) splash[0] = data;
-                    if (osDataOverlay && (id == 19001 || id == 19002)) splash[id - 19000] = data;
+                    // The NX models keep all three images in the overlay.
+                    if (osDataOverlay && id >= 19000 && id <= 19002) splash[id - 19000] = data;
                 }
             } else {
                 Write32(image, offset, data);
@@ -327,6 +407,28 @@ struct RomStore {
     }
 
     bool HasBootResources() const { return init1 && init2 && init3 && dalData && dalInfo; }
+
+    // Fills the card with one free chunk up to its end. Free chunk links count 16-bit units.
+    void FillFlash() {
+        const size_t heap = card + firstHeapOffset;
+        const size_t chunk = image.size();
+        const size_t length = limit - 4 - chunk;
+        image.resize(limit - 4, 0);
+        if (length < 8) return;
+        Write32(image, chunk, 0x80000000 | uint32_t(length));
+        Write32(image, chunk + 4, uint32_t(length / 2));
+        Write32(image, heap + 8, uint32_t((chunk - heap) / 2));
+    }
+
+    // Turns the finished header into one for NOR flash, with a reset branch, token and checksum.
+    void FinishFlash(size_t start, size_t bigCard) {
+        Write32(image, card, 0xea000000 | (uint32_t(start - (card + 8)) / 4 & 0x00ffffff));
+        std::memcpy(image.data() + card + 48, "Sony Corporation", 16);
+        Write32(image, card + 0x64, LocalId(flashToken));
+        Write32(image, card + 0x68, LocalId(bigCard));
+        const uint16_t crc = frondPlp::Crc16(image.data() + card, 0x7c);
+        Write16(image, card + 0x7c, frondPlp::Crc16(image.data() + card + 0x7e, image.size() - card - 0x7e, crc));
+    }
 
     void Finish(const ModelId& model, size_t directory, uint32_t osVersion) {
         image.resize(image.size() + 4, 0);
@@ -341,7 +443,7 @@ struct RomStore {
         std::memcpy(image.data() + card + 16, "PalmCard", 8);
         std::memcpy(image.data() + card + 48, "Sony Corp.", 10);
         Write16(image, card + 0x50, 1);
-        const bool tokenInRam = model.model != Model::th55;
+        const bool tokenInRam = model.model != Model::th55 && !IsTj(model.model) && !RunsFromFlash(model.model);
         const bool vz90 = model.model == Model::vz90;
         Write16(image, card + 0x52, 1);
         if (tokenInRam) {
@@ -353,12 +455,12 @@ struct RomStore {
         Write32(image, card + 0x58, LocalId(card + 0x200));
         Write32(image, card + 0x68, LocalId(card));
         Write32(image, card + 0x6c, uint32_t(image.size() - card));
-        Write32(image, card + 0x78, dalData - LocalId(card));
+        Write32(image, card + 0x78, dalData ? dalData - LocalId(card) : 0);
         Write32(image, card + 0x80, 0x736f6e79);  // sony
         std::memcpy(image.data() + card + 0x84, model.dalId.data(), model.dalId.size());
         Write32(image, card + 0x88, osVersion);
         std::memcpy(image.data() + card + 0x8c, model.product.data(), model.product.size());
-        Write32(image, card + 0xac, dalInfo - LocalId(card));
+        Write32(image, card + 0xac, dalInfo ? dalInfo - LocalId(card) : 0);
         Write32(image, store, 0xfeedface);
         Write16(image, store + 4, 2);
         std::memcpy(image.data() + store + 8, "ROM Store", 9);
@@ -385,6 +487,65 @@ struct RomStore {
     }
 };
 
+// Puts the databases with native boot code first, in the order of the original flash.
+void OrderFlashDatabases(std::vector<Bytes>& files) {
+    constexpr std::array<const char*, 5> first{"DAL", "Boot", "Calculator", "Card Info", "PACE"};
+    const auto rank = [&](const Bytes& file) {
+        return std::find_if(first.begin(), first.end(), [&](const char* name) {
+            return std::strncmp(reinterpret_cast<const char*>(file.data()), name, 32) == 0;
+        }) - first.begin();
+    };
+    std::stable_sort(files.begin(), files.end(),
+                     [&](const Bytes& left, const Bytes& right) { return rank(left) < rank(right); });
+}
+
+// The DAL on the big card expects memory and the MMU to be on already, with flash at 0x20000000.
+// This code does what the small card's own DAL would: it sets up the memory controller, clears the
+// first 64 KiB of RAM unless the CPU wakes from sleep, turns on the MMU and jumps to the big card.
+// r0 is kept for the DAL.
+constexpr std::array<uint32_t, 79> smallCardStart{
+    0xe28f1088, 0xe4912004, 0xe3520000, 0x14913004, 0x15823000, 0x1afffffa,
+    0xe59f1060, 0xe5911000, 0xe3110004, 0x1a00000a, 0xe3a0120a, 0xe2812801,
+    0xe3a03000, 0xe4813004, 0xe1510002, 0x1afffffc, 0xe59f103c, 0xe59f203c,
+    0xe5812000, 0xe3a02002, 0xee062e10, 0xe3a01901, 0xee021f10, 0xe3e01000,
+    0xee031f10, 0xee081f17, 0xe3a01079, 0xee011f10, 0xee121f10, 0xe1a01001,
+    0xe24ff004, 0xe59ff008, 0x40f00030, 0x41300000, 0x00000221, 0x20020000,
+    // Address and value pairs for the interrupt and memory controllers, up to a zero address.
+    0x40d00004, 0x00000000, 0x40d00008, 0x00000000, 0x40d00014, 0x00000001,
+    0x48000008, 0x127423f2, 0x4800000c, 0x6f4c7f70, 0x48000010, 0x64b40881,
+    0x48000014, 0x00000000, 0x48000028, 0x00020203, 0x4800002c, 0x0002438b,
+    0x48000030, 0x00020386, 0x48000034, 0x0002438b, 0x48000038, 0x0000c287,
+    0x4800003c, 0x0002438b, 0x48000004, 0x23c8002f, 0x4800001c, 0x00000000,
+    0x48000004, 0x2249002f, 0x48000004, 0x2209002f, 0x48000004, 0x2209802f,
+    0x48000000, 0x09a809a0, 0x48000000, 0x09a809a1, 0x48000040, 0x00000000,
+    0,
+};
+
+constexpr size_t smallCardJump = 35;  // the word with the big card's address
+
+// The small card isn't in the split files. This one has no databases and starts the big card.
+Bytes SmallFlashCard(const ModelId& model, const FlashLayout& layout, uint32_t osVersion) {
+    Bytes image(firstHeapOffset + heapHeaderSize, 0);
+    RomStore store{image, 0, flashToken};
+    store.FillFlash();
+    store.Finish(model, 0, osVersion);
+    Write32(image, storeOffset + 0x3c, 0);
+    for (size_t i = 0; i < smallCardStart.size(); ++i) Write32(image, flashStart + i * 4, smallCardStart[i]);
+    Write32(image, flashStart + smallCardJump * 4, LocalId(layout.bigCard));
+    const uint32_t mapped = layout.end > (16u << 20) ? layout.end >> 20 : 8;
+    // One 1 MiB section per entry, uncached and with full access. All map to themselves except flash.
+    for (uint32_t entry = 0; entry < 4096; ++entry) {
+        const uint32_t physical = entry >= 0x200 && entry < 0x200 + mapped ? entry - 0x200 : entry;
+        Write32(image, flashPageTable + entry * 4, physical << 20 | 0xc12);
+    }
+    store.FinishFlash(flashStart, layout.bigCard);
+    image.resize(layout.bigCard, 0xff);
+    // The key block has a copy in each of the two flash chips. The keys aren't in the split files, so both
+    // are blank but marked as valid, otherwise the MagicGate library tries to write the flash at start.
+    if (layout.keyBlock) Write32(image, layout.keyBlock + 0x800, 0x01000100);
+    return image;
+}
+
 }  // namespace
 
 bool Inspect(const uint8_t* data, size_t size, SplitRomInfo& info, std::string& error,
@@ -402,8 +563,10 @@ bool Build(const uint8_t* data, size_t size, RomImage& image, std::string& error
     const size_t bootSize = result.info.dalBoot.size();
     const bool vz90 = result.info.model == Model::vz90;
     // The VZ90 DAL card offset uses the same 64 KiB immediate as the other HHE models.
-    const size_t alignment = vz90 ? 0x10000 : cardAlignment;
-    const size_t card = (bootSize + alignment - 1) & ~(alignment - 1);
+    const size_t alignment = vz90 || FindTjDal(result.info.model) ? 0x10000 : cardAlignment;
+    const bool flash = RunsFromFlash(result.info.model);
+    const auto layout = FlashLayoutOf(result.info.model);
+    const size_t card = flash ? layout.bigCard : (bootSize + alignment - 1) & ~(alignment - 1);
     const size_t limit = WindowSize(result.info.model);
     const auto tooLarge = [&] {
         error = "Sony CLIÉ ROM store does not fit the " + std::to_string(limit >> 20) + " MiB ROM window.";
@@ -412,11 +575,18 @@ bool Build(const uint8_t* data, size_t size, RomImage& image, std::string& error
     const size_t firstChunk = card + firstHeapOffset + heapHeaderSize;
     if (firstChunk + 4 > limit) return tooLarge();
 
-    result.bytes = result.info.dalBoot;
+    if (!flash) result.bytes = result.info.dalBoot;
     const bool ux40 = result.info.model == Model::ux40;
     const bool ux = ux40 || result.info.model == Model::ux50;
     const bool th55 = result.info.model == Model::th55;
-    {
+    const TjDal* tj = FindTjDal(result.info.model);
+    if (tj) {
+        // C start already looks for the card here: add r4, r0, #0x30000.
+        constexpr std::array<uint8_t, 4> original{0xc0, 0x4b, 0x80, 0xe2};
+        if (card != 0x30000 || bootSize < tj->cardReference + original.size() ||
+            std::memcmp(result.bytes.data() + tj->cardReference, original.data(), original.size()) != 0)
+            return Fail(error, "Unsupported CLIÉ DAL card lookup.");
+    } else if (!flash) {
         const size_t dalShift = ux40 ? 0x2c : 0;
         // C start locates the card and publishes the range occupied by the DAL.
         // In a split image the card follows the full DAL, past the original 0x20000 gap.
@@ -440,10 +610,12 @@ bool Build(const uint8_t* data, size_t size, RomImage& image, std::string& error
             // The low byte is rotated right by 16 bits in the ARM immediate.
             Write32(result.bytes, reference.offset, reference.instruction | uint32_t(card >> 16));
         }
+    }
 
+    if (!flash) {
         // The reconstructed DAL runs user-mode routines in the first 64 KiB of ROM.
         // Give those pages the same read-only access as the next 64 KiB (AP=0, R=1).
-        const size_t bootPageAccess = vz90 ? 0x8178 : th55 ? 0x7d84 : 0x8bcc + dalShift;
+        const size_t bootPageAccess = tj ? tj->bootPageAccess : vz90 ? 0x8178 : th55 ? 0x7d84 : ux40 ? 0x8bf8 : 0x8bcc;
         constexpr std::array<uint8_t, 4> originalAccess{0x01, 0x30, 0xa0, 0xe3};
         if (std::memcmp(result.bytes.data() + bootPageAccess, originalAccess.data(), originalAccess.size()) != 0)
             return Fail(error, "Unsupported CLIÉ DAL boot page access.");
@@ -452,7 +624,17 @@ bool Build(const uint8_t* data, size_t size, RomImage& image, std::string& error
     result.bytes.resize(firstChunk, 0);
     result.cardOffset = card;
     RomStore store{result.bytes, card, limit};
-    const size_t directory = store.AppendChunk(8 + files.size() * 4, 1);
+    size_t directorySize = 8 + files.size() * 4;
+    store.flash = flash;
+    if (flash) {
+        // The DAL's boot code rounds its own address, so it only runs from its place in the original
+        // flash. PACE follows as in the original, so native code finds both at known offsets.
+        const size_t room = layout.firstDatabase - result.bytes.size() - 16;
+        if (directorySize > room) return tooLarge();
+        directorySize = room;
+        OrderFlashDatabases(files);
+    }
+    const size_t directory = store.AppendChunk(directorySize, 1);
     if (!directory) return tooLarge();
     Write16(result.bytes, directory + 4, uint16_t(files.size()));
     // Palm OS binary-searches the database directory by type, creator and version.
@@ -476,20 +658,22 @@ bool Build(const uint8_t* data, size_t size, RomImage& image, std::string& error
     if (!store.HasBootResources())
         return Fail(error, "Required boot resources are missing from the Sony CLIÉ split ROM.");
 
-    {
+    if (!flash) {
         // Native library lookup compares the registered code pointer to the boot resource.
         // Keep the dispatch table on the running DAL at the ROM base.
-        const size_t dispatchBase = vz90 ? 0x20c8 : th55 ? 0x2008 : 0x2038;
-        const size_t moduleCodeOffset = vz90 ? 0x21dc : th55 ? 0x21cc : 0x21fc;
-        const uint32_t moduleCodePc = vz90 ? 0x207c : th55 ? 0x1fbc : 0x1fec;
+        const size_t dispatchBase = tj ? tj->dispatch : vz90 ? 0x20c8 : th55 ? 0x2008 : 0x2038;
+        const size_t moduleCodeOffset = tj ? tj->codeOffset : vz90 ? 0x21dc : th55 ? 0x21cc : 0x21fc;
+        const uint32_t moduleCodePc = tj ? tj->codePc : vz90 ? 0x207c : th55 ? 0x1fbc : 0x1fec;
         constexpr std::array<uint8_t, 4> originalDispatch{0x20, 0x00, 0x9d, 0xe5};
-        const std::array<uint8_t, 4> originalCodeOffset{uint8_t(vz90 ? 0x84 : th55 ? 0x44 : 0x14),
-                                                        uint8_t(vz90 ? 0xdf : 0xe0), 0xff, 0xff};
+        // The DAL's own offset, from codePc back to its start.
+        const uint32_t codeStart = tj ? 0u - tj->codePc : vz90 ? 0xffffdf84 : th55 ? 0xffffe044 : 0xffffe014;
+        const std::array<uint8_t, 4> originalCodeOffset{uint8_t(codeStart), uint8_t(codeStart >> 8),
+                                                        uint8_t(codeStart >> 16), uint8_t(codeStart >> 24)};
         if (!store.dalCode ||
             std::memcmp(result.bytes.data() + dispatchBase, originalDispatch.data(), originalDispatch.size()) != 0 ||
             std::memcmp(result.bytes.data() + moduleCodeOffset, originalCodeOffset.data(), originalCodeOffset.size()) != 0)
             return Fail(error, "Unsupported CLIÉ DAL module registration.");
-        if (th55 || vz90) {
+        if (th55 || vz90 || tj) {
             // The current card is 64 KiB-aligned in the ROM alias. Mask off its offset.
             Write32(result.bytes, dispatchBase, 0xe20404ff);  // and r0, r4, #0xff000000
         } else {
@@ -501,8 +685,21 @@ bool Build(const uint8_t* data, size_t size, RomImage& image, std::string& error
     const auto model = std::find_if(models.begin(), models.end(), [&](const auto& candidate) {
         return result.info.model == candidate.model;
     });
+    if (flash) {
+        if (!store.dalCode) return Fail(error, "The DAL is missing from the Sony CLIÉ split ROM.");
+        constexpr uint32_t flashOsVersion = 0x01003002;
+        store.FillFlash();
+        store.Finish(*model, directory, flashOsVersion);
+        store.FinishFlash(store.dalCode - romAddress, card);
+        const auto small = SmallFlashCard(*model, layout, flashOsVersion);
+        std::copy(small.begin(), small.end(), result.bytes.begin());
+        image = std::move(result);
+        return true;
+    }
     const auto osVersion = limit == (16u << 20) ? 0x05203000 : 0x05213000;
     store.Finish(*model, directory, osVersion);
+    // The TJ27's ROM copies a few bytes past the end of its last resource, where the flash is erased.
+    if (tj) result.bytes.resize((result.bytes.size() + 0x1ffff) & ~size_t{0xffff}, 0xff);
     if (th55 || vz90) {
         if (!store.paceCode || !store.dspCode)
             return Fail(error, "Required CLIÉ native libraries are missing.");

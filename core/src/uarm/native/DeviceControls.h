@@ -298,10 +298,6 @@ constexpr KeyId h4350Key(int n) { return KeyId(keyIdKeyboard + n); }
 // maps them.
 constexpr KeyId nx70vKey(int n) { return KeyId(keyIdKeyboard + n); }
 constexpr int nx70vKeyCount=42;
-// Palm Tungsten C thumb keyboard key n, 0-33 from the top left (Home is keyIdHome), in the keyboard
-// id range until a board maps them.
-constexpr KeyId tungstenCKey(int n) { return KeyId(keyIdKeyboard + n); }
-constexpr int tungstenCKeyCount=34;
 // CLIE UX50 and UX40 thumb keyboard key n, 0-49 from the top left. They are more than the keyboard
 // id range holds, so they take the Geofox's range, free on a CLIE, until a board maps them.
 constexpr KeyId uxKey(int n) { return KeyId(keyIdGeofoxKeyboard + n); }
@@ -757,10 +753,9 @@ inline const DeviceControlProfile& treo600Controls() {
 // The whole body width (398 photo pixels over a 296-pixel LCD) is drawn across the strip, 0.8 units
 // per photo pixel, so its big rounded lower corners show. The thumb keyboard on the face: three
 // straight rows of ten oval keys leaning right, letters with the symbols printed in blue, then
-// Function (blue), Caps and Find, Symbol, Menu and Home; below it Date Book, Contacts, VersaMail and
+// Function (blue), Caps and Find, Space, Menu and Home; below it Date Book, Contacts, VersaMail and
 // Web, the outer pair higher, round either side of a round five-way.
-// ASSUMPTION: key ids until the board's keyboard driver says otherwise: the 30 thumb keys then
-// Function, Caps, Symbol and Menu as tungstenCKey(0..33), Home as keyIdHome.
+// The 30 thumb keys, then Function, Caps, Space and Menu, are tungstenCKey(0..33).
 constexpr int tungstenCStripHeight=194;
 inline const DeviceControlProfile& tungstenCControls() {
     static const std::vector<DeviceButton> keys=[] {
@@ -783,7 +778,7 @@ inline const DeviceControlProfile& tungstenCControls() {
                          DeviceControlIcon::legend,10});
         k.push_back({tungstenCKey(30),{27,107,37,18},"Function",DeviceControlIcon::legend,9});
         k.push_back({tungstenCKey(31),{72,107,36,18},"Caps and Find",DeviceControlIcon::legend,9});
-        k.push_back({tungstenCKey(32),{116,107,88,18},"Symbol",DeviceControlIcon::legend,9});
+        k.push_back({tungstenCKey(32),{116,107,88,18},"Space",DeviceControlIcon::legend,9});
         k.push_back({tungstenCKey(33),{212,107,36,18},"Menu",DeviceControlIcon::legend,9});
         k.push_back({keyIdHome,{256,107,37,18},"Home",DeviceControlIcon::home,9});
         return k;
@@ -3051,7 +3046,7 @@ inline bool maemoStyle(DeviceControlStyle style) {
 }
 // gamepad picks the profile with the PEGA-GC10 attached on a CLIE that takes it.
 inline const DeviceControlProfile& nxControls(DeviceArt art);
-// The CLIE NX family on the NX70V's base (nxControls).
+// The CLIE NX family: the NX70V's art and nxControls.
 constexpr bool deviceNxStyle(DeviceControlStyle style) {
     return style==DeviceControlStyle::nx70v || style==DeviceControlStyle::nx73v || style==DeviceControlStyle::nx80v ||
            style==DeviceControlStyle::nz90;
@@ -4257,68 +4252,86 @@ inline DeviceArt deviceClosedArt(DeviceArt art) {
         default: return DeviceArt::none;
     }
 }
-// The NX73V, NX80V and NZ90 on the NX70V's base: the same 330 strip rows, the keyboard's 42 keys at
-// the NX70V's places with its nx70vKey numbers, and the Jog Dial and Back on the base's left side.
-// What sits above the keyboard and the look differ (DeviceControls.cpp):
-//  - NX73V: the NX70V's round app keys and rocker on a dark charcoal base, silver keys.
-//  - NX80V: silver; a thin band of the lid under the screen, then its four round app keys on the
-//    base right above the keyboard, with no rocker. Its base is shorter than the NX70V's by the
-//    space the other models use above the keyboard, so its keyboard keys move up with it.
-//  - NZ90: dark charcoal; Date Book, Address, the up and down rocker, To Do and Memo Pad in one row
-//    on the silver plate under the camera, then square dark keys.
-// ASSUMPTION: the keyboards keep the NX70V's key places and numbers (only the NZ90's was seen close
-// up), the NX80V's base under the hinge is the NX73V's without the app keys, and the NX80V has no
-// rocker. The NX60 uses the NX70V's art (same body, camera not drawn).
-// The NX80V's strip rows above the keyboard, and the foot of the lid band under the screen.
-constexpr int nx80vMainHeight=46,nx80vBandFoot=7;
+// The NX73V, NX80V and NZ90, drawn from the foot of the hinge at one unit per LCD pixel (the body's width
+// across the strip), with the NX70V's jog keys on the base's left side. All three keyboards have the
+// TG50's matrix and the NX70V's 42 keys (nx70vKey, by nxMatrixKey), read from each ROM's DAL ('amdd'
+// 19000); the places are their own.
+//  - NX73V and NX80V: one layout, measured off a straight-on photo of the NX73V and Sony's manual (keys
+//    on a 30 pitch in rows 36 apart). Date Book and Address, the round scroll keys, To Do and Memo Pad,
+//    each app key in a wide shallow ring, then the keyboard. The four keys on the lid's edge only work
+//    with the lid turned and closed, and aren't drawn.
+//  - NZ90: four app keys and two round scroll keys on a silver plate that hangs from the hinge, its foot
+//    bulging round the lower one, then square keys. Rows of ten on a 30 pitch, 37 apart.
+// The NX60 uses the NX70V's art (same body, camera not drawn).
+constexpr int nx80vMainHeight=70,nx80vKeyboardHeight=200,nz90MainHeight=84,nz90KeyboardHeight=198;
 inline const DeviceControlProfile& nxControls(DeviceArt art) {
     const auto& base=deviceControls(DeviceArt::nx70v,false);
-    // A model's keys: its own above the keyboard, then the NX70V's keyboard (keyCorner above 0 for
-    // square caps) and jog keys.
-    auto keys=[&](std::vector<DeviceButton> k,float keyCorner) {
-        for(size_t i=0;i<base.count;++i) {
-            DeviceButton b=base.buttons[i];
-            if(b.section==DeviceControlSection::main)continue;
-            if(b.section==DeviceControlSection::keyboard && keyCorner>0)b.corner=keyCorner;
-            k.push_back(b);
+    // The keyboard keys at a matrix place, with the NX70V's jog keys after them.
+    struct Key { int drive, column, x, w; const char* label; };
+    auto keyboard=[&](std::vector<DeviceButton>& k,std::initializer_list<std::initializer_list<Key>> rows,int top,int pitch,int height,float corner) {
+        for(const auto& row:rows) {
+            for(const Key& key:row)
+                k.push_back({nxMatrixKey(key.drive,key.column),{key.x,top,key.w,height},key.label,DeviceControlIcon::legend,corner,
+                             DeviceControlSection::keyboard});
+            top+=pitch;
         }
-        return k;
+        for(size_t i=0;i<base.count;++i)if(base.buttons[i].section==DeviceControlSection::sideTab)k.push_back(base.buttons[i]);
     };
-    auto profile=[&](const std::vector<DeviceButton>& k,DeviceControlStyle style) {
+    auto profile=[&](const std::vector<DeviceButton>& k,DeviceControlStyle style,int main,int keys) {
         DeviceControlProfile p=base;
         p.buttons=k.data();p.count=k.size();p.style=style;
+        p.height=main+keys;p.keyboardHeight=keys;
         return p;
     };
-    static const std::vector<DeviceButton> nx73vKeys=[&] {
-        std::vector<DeviceButton> top;
-        for(size_t i=0;i<base.count;++i)if(base.buttons[i].section==DeviceControlSection::main)top.push_back(base.buttons[i]);
-        return keys(top,0);
-    }();
     static const std::vector<DeviceButton> nx80vKeys=[&] {
-        auto k=keys({
-            {keyIdHard1, {52,12,28,28}, "Date Book", DeviceControlIcon::calendar, 14},
-            {keyIdHard2, {112,12,28,28}, "Address", DeviceControlIcon::phone, 14},
-            {keyIdHard3, {180,12,28,28}, "To Do", DeviceControlIcon::tasks, 14},
-            {keyIdHard4, {240,12,28,28}, "Memo Pad", DeviceControlIcon::memo, 14},
-        },0);
-        for(auto& b:k)if(b.section==DeviceControlSection::keyboard)b.bounds.y-=base.height-base.keyboardHeight-nx80vMainHeight;
+        std::vector<DeviceButton> k={
+            {keyIdHard1, {55,21,24,24}, "Date Book", DeviceControlIcon::calendar, 12},
+            {keyIdHard2, {108,21,24,24}, "Address", DeviceControlIcon::phone, 12},
+            {keyIdUp, {149,5,22,22}, "Up", DeviceControlIcon::up, 11},
+            {keyIdDown, {149,38,22,22}, "Down", DeviceControlIcon::down, 11},
+            {keyIdHard3, {188,21,24,24}, "To Do", DeviceControlIcon::tasks, 12},
+            {keyIdHard4, {241,21,24,24}, "Memo Pad", DeviceControlIcon::memo, 12},
+        };
+        keyboard(k,{
+            {{2,1,13,24,"Q"},{2,2,43,24,"W"},{2,3,73,24,"E"},{2,4,103,24,"R"},{2,5,133,24,"T"},
+             {3,1,163,24,"Y"},{3,2,193,24,"U"},{3,3,223,24,"I"},{3,4,253,24,"O"},{3,5,283,24,"P"}},
+            {{4,1,28,24,"A"},{4,2,58,24,"S"},{4,3,88,24,"D"},{4,4,118,24,"F"},{4,5,148,24,"G"},
+             {2,6,178,24,"H"},{3,6,208,24,"J"},{4,6,238,24,"K"},{5,6,268,24,"L"}},
+            {{3,0,13,24,"Tab"},{5,1,43,24,"Z"},{5,2,73,24,"X"},{5,3,103,24,"C"},{5,4,133,24,"V"},
+             {5,5,163,24,"B"},{6,1,193,24,"N"},{6,2,223,24,"M"},{7,6,253,54,"Backspace"}},
+            {{5,0,13,38,"Ctrl"},{6,0,58,24,"Blue"},{7,2,103,24,"Minus"},{6,3,133,24,"Comma"},{6,4,163,24,"Full stop"},
+             {6,5,193,24,"Page up"},{7,5,238,69,"Enter"}},
+            {{4,0,13,38,"Shift"},{7,0,58,24,"Red"},{7,1,88,69,"Space"},{7,3,163,24,"Left"},{6,6,193,24,"Page down"},
+             {7,4,223,24,"Right"},{2,0,253,54,"Caps lock"}},
+        },86,36,24,12);
         return k;
     }();
-    static const std::vector<DeviceButton> nz90Keys=keys({
-        {keyIdHard1, {46,44,32,32}, "Date Book", DeviceControlIcon::calendar, 16},
-        {keyIdHard2, {96,44,32,32}, "Address", DeviceControlIcon::phone, 16},
-        {keyIdUp, {146,30,28,30}, "Up", DeviceControlIcon::up, 14, DeviceControlSection::main, {146,30,28,60}},
-        {keyIdDown, {146,60,28,30}, "Down", DeviceControlIcon::down, 14, DeviceControlSection::main, {146,30,28,60}},
-        {keyIdHard3, {192,44,32,32}, "To Do", DeviceControlIcon::tasks, 16},
-        {keyIdHard4, {242,44,32,32}, "Memo Pad", DeviceControlIcon::memo, 16},
-    },5);
-    static const DeviceControlProfile nx73v=profile(nx73vKeys,DeviceControlStyle::nx73v);
-    static const DeviceControlProfile nx80v=[&] {
-        auto p=profile(nx80vKeys,DeviceControlStyle::nx80v);
-        p.height=nx80vMainHeight+p.keyboardHeight;
-        return p;
+    static const std::vector<DeviceButton> nz90Keys=[&] {
+        std::vector<DeviceButton> k={
+            {keyIdHard1, {52,12,32,32}, "Date Book", DeviceControlIcon::calendar, 16},
+            {keyIdHard2, {98,12,32,32}, "Address", DeviceControlIcon::phone, 16},
+            {keyIdUp, {148,11,24,24}, "Up", DeviceControlIcon::up, 12},
+            {keyIdDown, {148,41,24,24}, "Down", DeviceControlIcon::down, 12},
+            {keyIdHard3, {190,12,32,32}, "To Do", DeviceControlIcon::tasks, 16},
+            {keyIdHard4, {236,12,32,32}, "Memo Pad", DeviceControlIcon::memo, 16},
+        };
+        keyboard(k,{
+            {{2,1,13,24,"Q"},{2,2,43,24,"W"},{2,3,73,24,"E"},{2,4,103,24,"R"},{2,5,133,24,"T"},
+             {3,1,163,24,"Y"},{3,2,193,24,"U"},{3,3,223,24,"I"},{3,4,253,24,"O"},{3,5,283,24,"P"}},
+            {{4,1,27,24,"A"},{4,2,57,24,"S"},{4,3,87,24,"D"},{4,4,117,24,"F"},{4,5,147,24,"G"},
+             {2,6,177,24,"H"},{3,6,207,24,"J"},{4,6,237,24,"K"},{5,6,267,24,"L"}},
+            {{3,0,13,24,"Tab"},{5,1,43,24,"Z"},{5,2,73,24,"X"},{5,3,103,24,"C"},{5,4,133,24,"V"},
+             {5,5,163,24,"B"},{6,1,193,24,"N"},{6,2,223,24,"M"},{7,6,253,54,"Backspace"}},
+            {{5,0,13,37,"Ctrl"},{6,0,56,24,"Fn"},{7,0,87,24,"Alt"},{7,2,118,24,"Comma"},{6,4,149,24,"Full stop"},
+             {6,3,180,24,"Semicolon"},{6,5,211,24,"Page up"},{7,5,242,65,"Enter"}},
+            {{4,0,13,53,"Shift"},{7,1,73,100,"Space"},{7,3,180,24,"Left"},{6,6,211,24,"Page down"},{7,4,242,24,"Right"},
+             {2,0,273,34,"Caps lock"}},
+        },91,37,27,5);
+        return k;
     }();
-    static const DeviceControlProfile nz90=profile(nz90Keys,DeviceControlStyle::nz90);
+    static const DeviceControlProfile nx73v=profile(nx80vKeys,DeviceControlStyle::nx73v,nx80vMainHeight,nx80vKeyboardHeight);
+    static const DeviceControlProfile nx80v=profile(nx80vKeys,DeviceControlStyle::nx80v,nx80vMainHeight,nx80vKeyboardHeight);
+    static const DeviceControlProfile nz90=profile(nz90Keys,DeviceControlStyle::nz90,nz90MainHeight,nz90KeyboardHeight);
     switch(art) {
         case DeviceArt::nx80v: return nx80v;
         case DeviceArt::nz90: return nz90;

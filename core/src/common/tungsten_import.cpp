@@ -12,11 +12,8 @@
 
 #include "ZipfileWalker.h"
 #include "plp/PlpLink.h"
-#include "storage/Io.h"
-#include "storage/NoReplace.h"
+#include "storage/WriteNew.h"
 #include "sync/Sha256.h"
-
-#include <fcntl.h>
 
 namespace tungstenFirmware {
 namespace {
@@ -355,32 +352,6 @@ Bytes BuildRom(Bytes& archive, bool allowUnsupported) {
     return image;
 }
 
-bool WriteNew(const fs::path& output, const Bytes& image) {
-    const auto folder = frondStorage::folderOf(output);
-    fs::path temporary;
-    if (!frondStorage::createTemp(folder, ".tungsten-rom-", temporary)) return false;
-    bool complete;
-    {
-        frondStorage::Fd file(::open(temporary.c_str(), O_WRONLY | O_CLOEXEC));
-        complete = file.fd >= 0 && frondStorage::writeAllAt(file.fd, image.data(), image.size(), 0) &&
-                   fsync(file.fd) == 0;
-    }
-    // On Android the output is a fresh path in the app's own files that nothing else writes, so a
-    // checked rename is safe where links and renameat2 are both refused (Android before 11).
-    std::error_code error;
-#ifdef _WIN32
-    if (complete) fs::create_hard_link(temporary, output, error);
-#else
-    bool moved = false;
-    if (complete)
-        if (const int failed = frondStorage::publishNoReplace(AT_FDCWD, temporary.c_str(), AT_FDCWD, output.c_str(), true, moved))
-            error = std::error_code(failed, std::generic_category());
-#endif
-    frondStorage::removePath(temporary);
-    if (complete && !error) frondStorage::syncDir(folder);
-    return complete && !error;
-}
-
 }  // namespace
 
 SplitRom IdentifySplitRom(const std::string& inputPath) {
@@ -404,7 +375,7 @@ std::string ImportSplitRom(const std::string& inputPath, const std::string& outp
     try {
         auto archive = ReadArchive(fs::u8path(inputPath));
         const auto image = BuildRom(archive, allowUnsupported);
-        if (!WriteNew(fs::u8path(outputPath), image)) return "Could not create the Tungsten NOR image.";
+        if (!frondStorage::writeNewFile(fs::u8path(outputPath), ".tungsten-rom-", image.data(), image.size())) return "Could not create the Tungsten NOR image.";
         return {};
     } catch (const std::exception& error) {
         return error.what();

@@ -43,7 +43,7 @@ static uint8_t remote_address[6];
 static const char* output_path;
 static const char* pin_code="1234";
 static bool completed,disconnected,selftest,client_failed,push_link_closed;
-static uint8_t payload[4096],obex[8192],last_response[16];
+static uint8_t payload[65536],obex[8192],last_response[16];
 static size_t payload_size,obex_size,last_response_size;
 static bool type_ok,obex_connected;
 static uint32_t declared_size;

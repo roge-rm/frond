@@ -328,11 +328,12 @@ void SoC::SdEject() {
 bool SoC::IsPacePatched() { return pacePatch->enterPace; }
 
 void SoC::HardReset() {
-    // A Zire hard reset uses the power-on cause to invalidate the RAM store.
-    // The TX and E2 ask "Erase all data?" when power is released after the Palm Powered logo,
-    // which shows about 7.5 s into the boot, so power is held for 9 s.
+    // A Zire hard reset uses the power-on cause to invalidate the RAM store. The other Palms ask
+    // "Erase all data?" when power is released after the Palm Powered logo, which shows about
+    // 7.5 s into the boot, so power is held for 9 s. The T5 shows it about 20 s in, and the Treo 680 and Centro
+    // build their OS in RAM for about 10 s before it. The LifeDrive's boot loader has its own erase menu, up within 5 s.
     if (GetDeviceType() == deviceTypeZire31 || GetDeviceType() == deviceTypeZire72) RequestPowerOnReset();
-    else JamKey(keyIdPower, 9000);
+    else JamKey(keyIdPower, GetDeviceType() == deviceTypePalmTungstenT5 ? 30'000 : deviceTypeIsTreo6805(GetDeviceType()) ? 20'000 : 9000);
     Reset();
 }
 

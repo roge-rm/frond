@@ -3,24 +3,6 @@
 
 #include <cstdio>
 
-Treo650Asic6::Treo650Asic6() {
-    // DS2761 1-Wire ID, with its Dallas CRC over the family and serial.
-    uint8_t crc = 0;
-    for (unsigned i = 0; i < 7; ++i) {
-        crc ^= batteryId[i];
-        for (unsigned bit = 0; bit < 8; ++bit) crc = uint8_t((crc >> 1) ^ (crc & 1 ? 0x8c : 0));
-    }
-    batteryId.back() = crc;
-
-    // Dynapack 1750 mAh pack at 25 C.
-    batteryMemory[0x00] = 3;
-    batteryMemory[0x18] = 0x19;
-    batteryMemory[0x30] = 3;
-    batteryMemory[0x32] = 175;
-    batteryMemory[0x39] = 175;
-    SetBattery({});
-}
-
 void Treo650Asic6::Reset() {
     const bool tracing = trace;
     auto* controller = bluetooth;
@@ -30,70 +12,6 @@ void Treo650Asic6::Reset() {
     bluetooth = controller;
     usbAttached = plugged;
     bcm2035PowerChanged(bluetooth);
-}
-
-void Treo650Asic6::SetBattery(const BatteryPower& battery) {
-    // Approximate the Li-ion discharge curve in centivolts. Keep 4.10 V at full.
-    static constexpr uint16_t volts[] = {330, 355, 365, 370, 374, 378, 382, 387, 393, 402, 410};
-    const unsigned percent = battery.Percent();
-    const auto write = [this](unsigned address, uint16_t value) {
-        batteryMemory[address] = value >> 8;
-        batteryMemory[address + 1] = value & 0xff;
-    };
-    const unsigned voltage = BatteryPower::CurveCentivolts(volts, percent);
-    // DS2761 voltage: 4.88 mV/count. Current: 0.625 mA/count. Charge: 0.25 mAh/count.
-    write(0x0c, uint16_t(((voltage * 10000 + 2440) / 4880) << 5));
-    write(0x10, uint16_t(1750 * 4 * percent / 100));
-    SetBatteryCurrent(battery, false);
-}
-
-void Treo650Asic6::SetBatteryCurrent(const BatteryPower& battery, bool chargerEnabled) {
-    const bool charging = chargerEnabled && battery.ChargeInProgress();
-    const int milliamp = charging ? 300 : battery.ExternalPower() ? 0 : -100;
-    const auto current = uint16_t(milliamp * 8 / 5 * 8);
-    batteryMemory[0x0e] = current >> 8;
-    batteryMemory[0x0f] = current & 0xff;
-}
-
-uint8_t Treo650Asic6::TransferBatteryByte(uint8_t input) {
-    switch (wirePhase) {
-        case WirePhase::romCommand:
-            wireIndex = 0;
-            if (input == 0x33 || input == 0x39) wirePhase = WirePhase::readRom;
-            else if (input == 0x55) wirePhase = WirePhase::matchRom;
-            else if (input == 0xcc) wirePhase = WirePhase::function;
-            break;
-        case WirePhase::readRom:
-            if (wireIndex < batteryId.size()) return batteryId[wireIndex++];
-            break;
-        case WirePhase::matchRom:
-            if (input != batteryId[wireIndex++]) wirePhase = WirePhase::idle;
-            else if (wireIndex == batteryId.size()) wirePhase = WirePhase::function;
-            break;
-        case WirePhase::function:
-            if (input == 0x69) wirePhase = WirePhase::readAddress;
-            else if (input == 0x6c) wirePhase = WirePhase::writeAddress;
-            break;
-        case WirePhase::readAddress:
-        case WirePhase::writeAddress:
-            wireIndex = input;
-            wirePhase = wirePhase == WirePhase::readAddress ? WirePhase::read : WirePhase::write;
-            break;
-        case WirePhase::read:
-            if (wireIndex < batteryMemory.size()) return batteryMemory[wireIndex++];
-            break;
-        case WirePhase::write:
-            if (wireIndex < batteryMemory.size()) {
-                if (wireIndex < 0x0c || (wireIndex >= 0x10 && wireIndex <= 0x11) ||
-                    (wireIndex >= 0x20 && wireIndex < 0x40) || (wireIndex >= 0x80 && wireIndex < 0x90))
-                    batteryMemory[wireIndex] = input;
-                ++wireIndex;
-            }
-            break;
-        case WirePhase::idle:
-            break;
-    }
-    return 0xff;
 }
 
 void Treo650Asic6::SetUsbAttached(bool value) {
@@ -277,10 +195,10 @@ bool Treo650Asic6::Access(uint32_t offset, uint_fast8_t size, bool write, void* 
             if (value & (4u << channel)) ledStart[channel] = UINT64_MAX;
     }
     if (write && (offset == 0xb0) && (value & 1)) {
-        wirePhase = WirePhase::romCommand;
+        battery.BusReset();
         wireReply = 0xff;
     }
-    if (write && (offset == 0xb2)) wireReply = TransferBatteryByte(bytes[0]);
+    if (write && (offset == 0xb2)) wireReply = battery.Transfer(bytes[0]);
     if (trace && ((write && aligned >= 0xb0 && aligned <= 0xb8) || (!write && aligned == 0xb2)))
         std::fprintf(stderr, "asic6 %c offset=%02x value=%02x\n", write ? 'W' : 'R', offset, bytes[0]);
     return true;

@@ -972,6 +972,8 @@ private fun SiboStorage(model: RunningModel) {
     }
 }
 
+private fun cfWifiCard(device: Device) = if (device.clieNx73) "Sony PEGA-WL110 Wi-Fi" else "D-Link DCF-660W Wi-Fi"
+
 // One card slot's rows: the card, a linked card the slot is empty for, Files…, Eject or Insert,
 // Export image and a stick's write protection. Slot `n` 1 is the Zodiac's or the Dana's second SD slot.
 @Composable
@@ -983,7 +985,7 @@ private fun CardSlotRows(model: RunningModel, n: Int) {
     val cf = model.device.compactFlash && n == 1
     val pcCard = model.device.psionSeries7Family && n == 0
     val separateCf = model.device.separateCompactFlash && n == 1
-    val cfNetworkSlot = separateCf && (model.device.zaurus || model.device.ipaq210)
+    val cfNetworkSlot = separateCf && model.device.cfNetwork
     val pickCf = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             if (pcCard) model.insertPsionPcCard(uri) else model.insertCompactFlash(uri)
@@ -1045,11 +1047,11 @@ private fun CardSlotRows(model: RunningModel, n: Int) {
         val mode = network?.substringBefore(' ')
         val adapter = when (mode) {
             "ne2000" -> "Socket Low Power Ethernet"
-            "wifi" -> "D-Link DCF-660W Wi-Fi"
+            "wifi" -> cfWifiCard(device)
             "ethernet" -> if (device.ipaq210) "CF Ethernet" else "Billionton BIL-10BT Ethernet"
             else -> null
         }
-        if (device.ipaq210 && network == null) {
+        if (!device.zaurus && network == null) {
             Header(heading, Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp))
             SheetAction("Refresh CF card", icon = Icons.Default.Refresh, enabled = model.busy == null) { model.readCfNetworkCard() }
             return
@@ -1156,11 +1158,13 @@ private fun CardSlotRows(model: RunningModel, n: Int) {
             SheetAction("Insert Socket Low Power Ethernet", R.drawable.ic_card_in, enabled = model.busy == null) {
                 model.changeCfNetworkCard("ne2000")
             }
-        } else {
+        } else if (device.zaurus) {
             SheetAction("Insert Billionton BIL-10BT Ethernet", R.drawable.ic_card_in, enabled = model.busy == null) {
                 model.changeCfNetworkCard("ethernet")
             }
-            SheetAction("Insert D-Link DCF-660W Wi-Fi", R.drawable.ic_card_in, enabled = model.busy == null) {
+        }
+        if (!device.ipaq210) {
+            SheetAction("Insert ${cfWifiCard(device)}", R.drawable.ic_card_in, enabled = model.busy == null) {
                 model.changeCfNetworkCard("wifi")
             }
         }

@@ -6,6 +6,7 @@ alphasmart-dana-wireless	1	1	1	1
 handera-330	1	1	1	1
 ibm-workpad-c500	1	1	1	1
 legend-p168	1	1	1	1
+palm-centro	1	1	1	1
 palm-e2	1	1	1	1
 palm-e2-franken	1	1	1	1
 palm-i705	1	1	1	1
@@ -14,6 +15,7 @@ palm-iiic	1	1	1	1
 palm-iiie	1	1	1	1
 palm-iiix	1	1	1	1
 palm-iiixe	1	1	1	1
+palm-lifedrive	1	1	1	1
 palm-m100	1	1	1	1
 palm-m105	1	1	1	1
 palm-m125	1	1	1	1
@@ -22,9 +24,17 @@ palm-m500	1	1	1	1
 palm-m505	1	1	1	1
 palm-m515	1	1	1	1
 palm-m520	1	1	1	1
+palm-treo-600	1	1	1	1
 palm-treo650	1	1	1	1
+palm-treo680	1	1	1	1
+palm-treo700p	1	1	1	1
+palm-treo755p	1	1	1	1
+palm-tungsten-c	1	1	1	1
+palm-tungsten-e	1	1	1	1
 palm-tungsten-t	1	1	1	1
 palm-tungsten-t2	1	1	1	1
+palm-tungsten-t3	1	1	1	1
+palm-tungsten-t5	1	1	1	1
 palm-tungsten-w	1	1	1	1
 palm-tx	1	1	1	1
 palm-v	1	1	1	1
@@ -33,7 +43,9 @@ palm-vii-ez	1	1	1	1
 palm-viix	1	1	1	1
 palm-vx	1	1	1	1
 palm-z22	1	1	1	1
+palm-zire-21	1	1	1	1
 palm-zire-31	1	1	1	1
+palm-zire-71	1	1	1	1
 palm-zire-72	1	1	1	1
 pilot-1000	1	1	1	1
 pilot-2mb-upgrade	1	1	1	1
@@ -48,6 +60,11 @@ sony-clie-n710c	1	1	1	1
 sony-clie-n770c	1	1	1	1
 sony-clie-nr70	1	1	1	1
 sony-clie-nr70v	1	1	1	1
+sony-clie-nx60	1	1	1	1
+sony-clie-nx70v	1	1	1	1
+sony-clie-nx73v	1	1	1	1
+sony-clie-nx80v	1	1	1	1
+sony-clie-nz90	1	1	1	1
 sony-clie-s300	1	1	1	1
 sony-clie-s320	1	1	1	1
 sony-clie-s360	1	1	1	1
@@ -62,6 +79,10 @@ sony-clie-t650c	1	1	1	1
 sony-clie-t675c	1	1	1	1
 sony-clie-tg50	1	1	1	1
 sony-clie-th55	1	1	1	1
+sony-clie-tj25	1	1	1	1
+sony-clie-tj27	1	1	1	1
+sony-clie-tj35	1	1	1	1
+sony-clie-tj37	1	1	1	1
 sony-clie-ux40	1	1	1	1
 sony-clie-ux50	1	1	1	1
 sony-clie-vz90	1	1	1	1

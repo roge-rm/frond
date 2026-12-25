@@ -353,6 +353,7 @@ data class MachineSettings(
     fun forDevice(from: Device, to: Device): MachineSettings =
         copy(
             engine = if (engine == from.defaultEngine) to.defaultEngine else engine,
+            showKeyboard = if (showKeyboard == from.keyboardShown) to.keyboardShown else showKeyboard,
             strongArmRamMib = strongArmRamMib.takeIf { it in to.psionRamSizes } ?: 0,
             workaboutSerial = workaboutSerialFor(to),
             sienaLanguage = if (to.siena) sienaLanguage else "",
@@ -381,7 +382,7 @@ data class MachineSettings(
         const val WEB_COOKIES = "web-cookies.txt"
 
         // A new machine's settings for a device.
-        fun defaults(device: Device) = MachineSettings(engine = device.defaultEngine)
+        fun defaults(device: Device) = MachineSettings(engine = device.defaultEngine, showKeyboard = device.keyboardShown)
 
         // Settings saved before the choice only had showJogControls: shown was left of the screen.
         private fun jogControls(json: JSONObject): JogControls =

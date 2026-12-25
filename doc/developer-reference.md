@@ -107,6 +107,7 @@ The core is in `core/` (based on CloudpilotEmu) and Dynarmic is in `vendor/dynar
 | `--gdb PORT` | Wait for GDB on 127.0.0.1:PORT before running, see [GDB and PACE monitor](#gdb-and-pace-monitor). |
 | `--serial off\|pty\|tcp:PORT\|unix:PATH` | Connect the serial port to a host PTY, a loopback TCP listener or a Unix socket, see [Connections](#connections) (one client at a time). The Psions also take `modem`, `printer` (raw serial) and `plp-printer` (Printer via PC). |
 | `--usb off\|pty\|tcp:PORT\|unix:PATH` | Same for the USB HotSync port, through a built-in USB host. |
+| `--usb drive:tcp:PORT\|drive:unix:PATH` | On the Tungsten T5 and LifeDrive, serves the disks of drive mode to an NBD client on `127.0.0.1:PORT` or the Unix socket. Turn on Drive Mode in the Palm first. Exports are named by LUN, `0` for the internal disk. An export goes away when Drive Mode is turned off or the disk is taken out, connect again after that. |
 | `--irda off\|pty\|tcp:PORT\|unix:PATH\|phone\|printer\|sync` | Same for infrared SIR bytes, or `phone` for the core's mobile phone (the `irPhone` capability), `printer` for its IrDA printer or `sync` for IR HotSync to the Sync Manager (Palm OS devices). Not with the infrared keyboard. |
 | `--bluetooth off\|SOCKET` | Connect the virtual radio to a local H4 controller Unix socket (such as `btvirt`). |
 | `--sync-folder DIR` | Use this directory for Sync Manager profiles. |
@@ -480,6 +481,7 @@ The Zire 72 camera starts on the test pattern each run and goes back to it on a 
 | Command | Argument | Reply |
 | --- | --- | --- |
 | `ipaq-cf-network` | None to read, `ne2000`, `ethernet` or `off` | Adapter state. Eject the card in the CompactFlash slot before changing its type. |
+| `clie-cf-network` | None to read, `wifi` or `off` | The Wi-Fi card in the CF slot of a CLIÉ NX73V or NX80V. Eject the storage card first. |
 | `ipaq-usb-host` | None to read, an absolute read-only flash drive image path, `keyboard`, `mouse`, `printer` or `off` | USB dock state. |
 | `ipaq-usb-print` | An absolute output path | Save the printer's raw output and return the USB dock state. |
 
@@ -670,6 +672,7 @@ Key names:
 | `power` | Power; ignored on E2 de-NVFS | supported firmware |
 | `lid` | Open or close the flip on each `key-down` | P800, P900, P910 |
 | `voice` | Side voice button | Zire 72, TG50 |
+| `capture` | Camera button | Zire 71 |
 | `home-key` | Separate physical Home key | TG50 |
 | `graffiti` | Graffiti button | TG50 |
 | `back` | Back | TG50 |

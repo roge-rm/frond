@@ -1,12 +1,17 @@
 #pragma once
 
+#include <cstring>
+#include <optional>
 #include <utility>
 
 #include "AttentionState.h"
 #include "cputil.h"
+#include "device_type5.h"
 #include "get_emu_time.h"
 #include "mem.h"
 #include "mmiodev_DiskOnChip.h"
+#include "mmiodev_DiskOnChipG4.h"
+#include "mmiodev_MdocH3.h"
 #include "pxa_GPIO.h"
 #include "pxa_UART.h"
 #include "radio/CdmaModem.h"
@@ -16,28 +21,91 @@
 
 #include "savestate/savestateAll.h"
 
+// The GPIO lines that differ between the Treos. The names follow the HAL I/O descriptors in the stock DALs.
+struct TreoPins {
+    static constexpr uint8_t none = 0xff;
+    uint8_t radioIrq = 11;       // radio wakes the CPU
+    uint8_t ringerSwitch = 33;   // high while the switch is in its sound position
+    bool hotSyncStrap = true;    // SPL reads a diagnostic strap on GPIO93
+    bool asic = true;            // the HTC ASIC6 with its battery, LEDs and Bluetooth UART
+    uint8_t bluetoothWake = 14;  // HAL descriptor 0xad arms the controller's wake signal
+    uint8_t bluetoothIrq = 21;
+    uint8_t cpldIrq = 15;
+    uint8_t vibrator = 26;
+    uint8_t batteryWire = none;  // the battery's 1-Wire line where there's no ASIC6
+    uint8_t sdLock = 22;
+    uint8_t headset = 38;        // low while a plug is in
+};
+inline constexpr TreoPins treo650Pins{};
+// The 700p drives its speaker amplifier with GPIO93.
+inline constexpr TreoPins treo700pPins{.radioIrq = 94, .ringerSwitch = 4, .hotSyncStrap = false};
+// The 680's Bluetooth chip is on the USB host.
+inline constexpr TreoPins treo680Pins{.radioIrq = 14, .ringerSwitch = 15, .asic = false,
+                                      .bluetoothWake = TreoPins::none, .bluetoothIrq = TreoPins::none,
+                                      .cpldIrq = TreoPins::none, .vibrator = 44, .batteryWire = 94, .sdLock = 33,
+                                      .headset = 116};
+// The Centro starts with the 680's loader, then keeps its data on an mDOC H3 in the same window.
+inline constexpr TreoPins centroPins{.radioIrq = 14, .ringerSwitch = 15, .asic = false,
+                                     .bluetoothWake = TreoPins::none, .bluetoothIrq = TreoPins::none,
+                                     .cpldIrq = TreoPins::none, .vibrator = 22, .batteryWire = 23,
+                                     .sdLock = TreoPins::none, .headset = 116};
+inline const TreoPins& treoPins(int deviceType) {
+    return deviceTypeIsTreo700p5(deviceType)           ? treo700pPins
+           : deviceType == deviceTypePalmTreo680 ? treo680Pins
+           : deviceType == deviceTypePalmCentro  ? centroPins
+                                                 : treo650Pins;
+}
+
 class Treo650BootBoard {
 public:
-    explicit Treo650BootBoard(NAND* storage) : flash(storage) {}
+    // storage is the DiskOnChip, a G4 on the 680 and Centro, nullptr on the Treos that boot from NOR.
+    Treo650BootBoard(NAND* storage, const TreoPins& pins) : pins(pins) {
+        if (!storage) return;
+        if (pins.asic) flash.emplace(storage);
+        else flashG4.emplace(storage);
+        if (&pins == &centroPins) {
+            disk.emplace(storage, 256u * DiskOnChipG4::rowsPerBlock, 256u * DiskOnChipG4::rowsPerBlock);
+            gpioBattery = Ds2761(1150, Ds2761::Model::ds2784);
+        }
+    }
 
-    bool Attach(ArmMem* mem, PxaGpio* gpioPins, GetEmuTime guestTime, Reschedule schedule) {
+    bool Attach(ArmMem* mem, PxaGpio* gpioPins, GetEmuTime guestTime, GetEmuTime batteryTime, Reschedule schedule) {
         gpio = gpioPins;
         clock = guestTime;
+        wireClock = batteryTime;
         reschedule = schedule;
         // SPL reads an unasserted diagnostic strap on GPIO93. AF1 uses the same pad for the
         // HotSync direct key, whose wake level comes from the keypad instead.
-        pxaGpioSetPolledInput(gpio, 93, [](void* context) {
+        // The 680's battery wire takes the polled input, so its strap is a driven pin.
+        const auto setStrap = pins.batteryWire == TreoPins::none ? pxaGpioSetPolledInput : pxaGpioSetDrivenPin;
+        if (pins.hotSyncStrap) setStrap(gpio, 93, [](void* context) {
             return pxaGpioAlternateFunction(static_cast<PxaGpio*>(context), 93) != 1;
         }, gpio);
+        if (pins.batteryWire != TreoPins::none) {
+            pxaGpioSetPolledInput(gpio, pins.batteryWire, [](void* context) {
+                const auto& board = *static_cast<Treo650BootBoard*>(context);
+                return board.wire.Level(board.WireTime());
+            }, this);
+            pxaGpioSetPeripheralObserver(gpio, [](void* context) {
+                static_cast<Treo650BootBoard*>(context)->RefreshBatteryWire();
+            }, this);
+        }
         // The NOR fetch region at zero holds the DiskOnChip's IPL window.
-        return memRegionAdd(mem, 0x00000800, 0x1800, FlashAccess, this) &&
-               memRegionAdd(mem, 0x00200000, 0x2000, FlashAccess, this) &&
-               memRegionAdd(mem, 0x08000000, 0x1000, AsicAccess, this);
+        // Its 8 KB window repeats through chip select 0. The 680's SPL looks for it from 0xc8000.
+        const uint32_t repeat = flashG4 ? 0x2000 : 0x00200000, repeatSize = flashG4 ? 0x03ffe000 : 0x2000;
+        return ((!flash && !flashG4) || (memRegionAdd(mem, 0x00000800, 0x1800, FlashAccess, this) &&
+                                         memRegionAdd(mem, repeat, repeatSize, FlashAccess, this))) &&
+               memRegionAdd(mem, 0x08000000, 0x1000, pins.asic ? AsicAccess : EmptyAccess, this);
+    }
+
+    void SetBootBlock(const uint8_t* value) {
+        if (!flashG4) return;
+        flashG4->SetBootBlock(value);
     }
 
     void SetBattery(const BatteryPower& value) {
         battery = value;
-        asic.SetBattery(value);
+        Battery().SetBattery(value);
         pxaGpioSetState(gpio, externalPowerPin, !battery.ExternalPower());
     }
 
@@ -58,12 +126,12 @@ public:
 
     bool BluetoothPowered() const { return asic.BluetoothPowered(); }
     bool BluetoothPending() const {
-        return asic.UartPending() || pxaGpioGetState(gpio, bluetoothWakePin) == PxaGpioStateHigh;
+        return asic.UartPending() || pxaGpioGetState(gpio, pins.bluetoothWake) == PxaGpioStateHigh;
     }
     void TickBluetooth() {
         const bool wake = asic.TickUart();
         RefreshBluetoothIrq();
-        pxaGpioSetState(gpio, bluetoothWakePin, wake && BluetoothPowered());
+        pxaGpioSetState(gpio, pins.bluetoothWake, wake && BluetoothPowered());
     }
 
     void ConnectRadio(PxaUart* uart, std::unique_ptr<frondRadio::GsmModem> modem, bool trace) {
@@ -132,17 +200,19 @@ public:
         }
     }
 
-    void SetRadioIrq(bool asserted) { pxaGpioSetState(gpio, radioIrqPin, asserted); }
+    void SetRadioIrq(bool asserted) { pxaGpioSetState(gpio, pins.radioIrq, asserted); }
 
     AttentionState Attention() const {
         const auto now = clock.getTimeF(clock.userdata);
         const uint8_t colour = (asic.LedOn(0, now) ? AttentionState::red : 0) |
                                (asic.LedOn(1, now) ? AttentionState::green : 0);
-        return {colour, pxaGpioGetState(gpio, 26) == PxaGpioStateHigh};
+        return {colour, pxaGpioGetState(gpio, pins.vibrator) == PxaGpioStateHigh};
     }
 
     void SetTrace(bool value) {
-        flash.SetTrace(value);
+        if (flash) flash->SetTrace(value);
+        if (flashG4) flashG4->SetTrace(value);
+        if (disk) disk->SetTrace(value);
         asic.SetTrace(value);
     }
 
@@ -152,13 +222,25 @@ public:
 
     void Reset() {
         if (HasRadio() && !RadioIoPaused()) SetRadioPower(false);
-        flash.Reset();
+        if (flash) flash->Reset();
+        if (flashG4) flashG4->Reset();
+        if (disk) disk->Reset();
+        diskShown = false;
+        wire = {};
+        gpioBattery.BusReset();
         asic.Reset();
-        pxaGpioSetState(gpio, bluetoothWakePin, false);
+        pxaGpioSetState(gpio, pins.bluetoothWake, false);
         RefreshBluetoothIrq();
         RefreshCpldIrq();
         failedAddress = 0;
-        pxaGpioSetState(gpio, 93, false);
+        if (pins.hotSyncStrap) pxaGpioSetState(gpio, 93, false);
+    }
+
+    // A guest restart goes through sleep, and needs the Centro's loader chip back in the window.
+    void SleepReset() {
+        if (!disk) return;
+        flashG4->Reset();
+        diskShown = false;
     }
 
     template <typename T>
@@ -166,7 +248,7 @@ public:
         auto chunk = state.GetChunk(ChunkType::treo650Board, 7);
         if (!chunk) ERR("cannot allocate Treo 650 board state");
         SaveChunkHelper helper(*chunk);
-        flash.State(helper);
+        if (flash) flash->State(helper);
         asic.State(helper);
         asic.LedState(helper);
         asic.UartState(helper);
@@ -176,6 +258,7 @@ public:
             ERR("invalid Treo 650 radio state");
         if (HasRadio() && !WithRadio([&](auto& baseband) { return baseband.SettingsState(helper, true); }))
             ERR("invalid Treo 650 radio settings");
+        if (flashG4) G4State(helper);
     }
 
     void Load(SavestateLoader<ChunkType>& loader) {
@@ -183,7 +266,7 @@ public:
         auto chunk = loader.GetChunkOrFail(ChunkType::treo650Board, 7, "Treo 650 board", version);
         if (!chunk) return;
         LoadChunkHelper helper(*chunk);
-        flash.State(helper);
+        if (flash) flash->State(helper);
         asic.State(helper);
         if (version >= 1) asic.LedState(helper);
         else asic.ClearLedTimers();
@@ -199,7 +282,7 @@ public:
             helper.DoBool(savedGsm);
             if (savedGsm && !cdma) savedRadio = 1;
         }
-        if (!flash.StateValid() || !asic.StateValid() ||
+        if ((flash && !flash->StateValid()) || !asic.StateValid() ||
             (savedRadio && (savedRadio != RadioKind() ||
                 !WithRadio([&](auto& baseband) { return baseband.State(helper); }))) || chunk->HasError()) {
             loader.NotifyError();
@@ -211,11 +294,20 @@ public:
             loader.NotifyError();
             return;
         }
+        if (flashG4) {
+            G4State(helper);
+            if (chunk->HasError() || !flashG4->StateValid() || !gpioBattery.StateValid() || !wire.StateValid() ||
+                (disk && !disk->StateValid())) {
+                loader.NotifyError();
+                return;
+            }
+            flashG4->InvalidateReads();
+        }
         loadedRadioState = savedRadio;
         RefreshBluetoothIrq();
         RefreshCpldIrq();
-        flash.InvalidateReads();
-        pxaGpioSetState(gpio, 93, false);
+        if (flash) flash->InvalidateReads();
+        if (pins.hotSyncStrap) pxaGpioSetState(gpio, 93, false);
         failedAddress = 0;
     }
 
@@ -236,9 +328,28 @@ public:
 private:
     // HAL I/O descriptors 0x9b, 0xbd and 0x9f in the stock DAL.
     static constexpr unsigned radioPowerPin = 87;
-    static constexpr unsigned externalPowerPin = 0, chargerEnablePin = 27, radioIrqPin = 11;
-    // BtTransport uses HAL descriptor 0xad to arm the controller's wake signal.
-    static constexpr unsigned bluetoothWakePin = 14, bluetoothIrqPin = 21, cpldIrqPin = 15;
+    static constexpr unsigned externalPowerPin = 0, chargerEnablePin = 27;
+
+    Ds2761& Battery() { return pins.asic ? asic.Battery() : gpioBattery; }
+    uint64_t WireTime() const { return wireClock.getTimeF(wireClock.userdata); }
+    void RefreshBatteryWire() {
+        const bool low = pxaGpioGetState(gpio, pins.batteryWire) == PxaGpioStateLow &&
+                         !pxaGpioIsInput(gpio, pins.batteryWire);
+        wire.SetHost(gpioBattery, low, WireTime());
+    }
+
+    template <typename T>
+    void G4State(T& helper) {
+        uint8_t phase = static_cast<uint8_t>(gpioBattery.phase);
+        flashG4->State(helper);
+        wire.State(helper);
+        helper.DoBuffer(gpioBattery.memory.data(), gpioBattery.memory.size()).Do32(gpioBattery.index).Do8(phase);
+        gpioBattery.phase = static_cast<Ds2761::Phase>(phase);
+        if (disk) {
+            disk->State(helper);
+            helper.DoBool(diskShown).DoBuffer(gpioBattery.challenge.data(), gpioBattery.challenge.size());
+        }
+    }
 
     template <typename F>
     auto WithRadio(F fn) -> decltype(fn(std::declval<frondRadio::GsmModem&>())) {
@@ -300,18 +411,29 @@ private:
         pxaUartSetModemInputs(cdmaDataUart, pins);
     }
 
-    void RefreshCpldIrq() { pxaGpioSetState(gpio, cpldIrqPin, asic.CpldInterrupt()); }
+    void RefreshCpldIrq() { pxaGpioSetState(gpio, pins.cpldIrq, asic.CpldInterrupt()); }
 
     void RefreshBluetoothIrq() {
-        pxaGpioSetState(gpio, bluetoothIrqPin, BluetoothPowered() && asic.UartInterrupt());
+        pxaGpioSetState(gpio, pins.bluetoothIrq, BluetoothPowered() && asic.UartInterrupt());
     }
 
     static bool FlashAccess(void* context, uint32_t address, uint_fast8_t size, bool write,
                             void* data) {
         auto& board = *static_cast<Treo650BootBoard*>(context);
-        if (board.flash.Access(address & 0x1fff, size, write, data)) return true;
+        const uint32_t offset = address & 0x1fff;
+        // The Centro's driver starts by writing here, past the G4's registers.
+        if (board.disk && write && offset == MdocH3::idComplement) board.diskShown = true;
+        if (board.diskShown && offset >= DiskOnChipG4::bootBytes) return board.disk->Access(offset, size, write, data);
+        if (board.flash ? board.flash->Access(address & 0x1fff, size, write, data)
+                        : board.flashG4->Access(address & 0x1fff, size, write, data)) return true;
         if (!board.failedAddress) board.failedAddress = address;
         return false;
+    }
+
+    // The 680 still writes the ASIC6 sleep settings to chip select 2, with no chip there.
+    static bool EmptyAccess(void*, uint32_t, uint_fast8_t size, bool write, void* data) {
+        if (!write) std::memset(data, 0xff, size);
+        return true;
     }
 
     static bool AsicAccess(void* context, uint32_t address, uint_fast8_t size, bool write,
@@ -320,7 +442,7 @@ private:
         const auto offset = address - 0x08000000;
         if (write && offset == 0xb2) {
             const bool charger = pxaGpioGetState(board.gpio, chargerEnablePin) == PxaGpioStateLow;
-            board.asic.SetBatteryCurrent(board.battery, charger);
+            board.asic.Battery().SetCurrent(board.battery, charger);
         }
         const bool bluetoothPower = write && board.BluetoothPowered();
         if (board.asic.Access(offset, size, write, data, board.clock.getTimeF(board.clock.userdata))) {
@@ -336,7 +458,14 @@ private:
         return false;
     }
 
-    DiskOnChip flash;
+    const TreoPins& pins;
+    std::optional<DiskOnChip> flash;
+    std::optional<DiskOnChipG4> flashG4;
+    std::optional<MdocH3> disk;  // the Centro's
+    bool diskShown = false;  // the window shows the H3 in place of the G4
+    // The 680's 1200 mAh pack.
+    Ds2761 gpioBattery{1200};
+    Ds2761Wire wire;
     Treo650Asic6 asic;
     PxaGpio* gpio = nullptr;
     PxaUart* radioUart = nullptr;
@@ -345,6 +474,7 @@ private:
     std::unique_ptr<frondRadio::CdmaModem> cdma;
     bool loadedRadioState = false;
     GetEmuTime clock{};
+    GetEmuTime wireClock{};  // with the cycles already run in this batch
     Reschedule reschedule{};
     BatteryPower battery;
     uint32_t failedAddress = 0;

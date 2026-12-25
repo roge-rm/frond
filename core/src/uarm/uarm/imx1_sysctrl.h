@@ -9,6 +9,7 @@ enum class Imx1SysctrlAccess { ok, unmapped, width, reservedBits, sideEffect, ex
 class Imx1Sysctrl {
    public:
     bool dmaClockEnabled() const { return gccr & 8; }
+    bool usbClockEnabled() const { return gccr & 1; }
     bool btaClockEnabled() const { return gpcr & 0x1000; }
     Imx1SysctrlAccess access(uint32_t address, uint32_t size, bool write, uint32_t& value);
     static const char* registerName(uint32_t address);

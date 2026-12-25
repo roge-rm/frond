@@ -2,6 +2,7 @@
 
 #include "CPCrc.h"
 #include "RndisHost.h"
+#include "UsbDrive.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -123,10 +124,13 @@ void UsbBusHost::Detach() {
     configDescriptor.clear();
     storage = {};
     inMps = outMps = 0;
+    if (drive) drive->Stop();
     StopRndis();
 }
 
 uint64_t UsbBusHost::NextWake() const {
+    // Without a disk the drive still answers its client, so a poke needs a tick in every phase.
+    if (poked && mode == Mode::drive) return 0;
     if (phase == Phase::detached || (phase == Phase::failed && !failedMasked)) return UINT64_MAX;
     if (poked) return 0;
     if (phase == Phase::failed) return UINT64_MAX;
@@ -142,6 +146,7 @@ uint64_t UsbBusHost::NextWake() const {
 }
 
 bool UsbBusHost::LinkWaiting() const {
+    if (drive) return !poked && inFlight == Token::none && !control.active && drive->ClientWaiting();
     if (!ByteLink(mode) || phase != Phase::running || !inEndpoint ||
         inFlight != Token::none || control.active || poked) return false;
     if (rndisMode) return !outPending && rndis->OutPending();
@@ -174,6 +179,11 @@ void UsbBusHost::Restart(const char* why) {
     inEndpoint = outEndpoint = inMps = outMps = 0;
     if (mode == Mode::storageProbe) {
         storage = {};
+        outPending = false;
+        outSize = 0;
+    }
+    if (drive) {
+        drive->Stop();
         outPending = false;
         outSize = 0;
     }
@@ -228,6 +238,12 @@ void UsbBusHost::ControlDone(Result result) {
         case Completion::clearHalt:
             clearHalt = false;
             if (result != Result::ok) FailBulk("could not clear a halted endpoint");
+            break;
+        case Completion::maxLun:
+            // A device with one disk may refuse this.
+            if (result == Result::ok || result == Result::stall)
+                drive->Start(now, result == Result::ok && !completed.data.empty() ? completed.data[0] + 1u : 1u);
+            else Restart("no answer to GET MAX LUN");
             break;
         case Completion::external: break;
         case Completion::rndisCommand:
@@ -441,6 +457,25 @@ void UsbBusHost::StopRndis() {
     rndisMode = false;
     intEndpoint = intMps = 0;
     intRequestAt = 0;
+}
+
+bool UsbBusHost::SelectDrive() {
+    unsigned bulkIn = 0, bulkOut = 0;
+    bool massStorage = false;
+    for (size_t pos = 9; pos < configDescriptor.size(); pos += configDescriptor[pos]) {
+        const auto* desc = &configDescriptor[pos];
+        if (desc[1] == 4) {
+            if (bulkIn && bulkOut) break;
+            massStorage = desc[3] == 0 && desc[5] == 8 && desc[6] == 6 && desc[7] == 0x50;
+            if (massStorage) storage.interface = desc[2];
+        } else if (massStorage && desc[1] == 5 && desc[3] == 2) {
+            (desc[2] & 0x80 ? bulkIn : bulkOut) = desc[2];
+        }
+    }
+    if (!bulkIn || !bulkOut || endpointMps[bulkOut] < storageCommandBytes) return false;
+    inEndpoint = uint8_t(bulkIn & 15);
+    outEndpoint = uint8_t(bulkOut & 15);
+    return SelectEndpoints();
 }
 
 bool UsbBusHost::SelectStorage() {
@@ -670,6 +705,16 @@ void UsbBusHost::EnumerationStep(Result result) {
                 // The iPAQ driver starts the direct connection when the host asserts DTR.
                 return StartControl(0x21, 0x22, 1, 0, 0);
             }
+            if (mode == Mode::drive) {
+                phase = Phase::running;
+                attempts = 0;
+                ++counters.enumerations;
+                const bool found = SelectDrive();
+                Message("usb: enumerated " + hex4(vendor) + ":" + hex4(product) +
+                        (found ? ", mass storage" : ", not a drive; start drive mode on the device"));
+                if (found) StartControl(0xa1, 0xfe, 0, storage.interface, 1, Completion::maxLun);
+                return;
+            }
             if (mode != Mode::normal) {
                 phase = Phase::running;
                 attempts = 0;
@@ -859,6 +904,18 @@ bool UsbBusHost::StartTransaction() {
         retryAt = UINT64_MAX;
         return false;
     }
+    if (mode == Mode::drive) {
+        drive->Service(now);
+        for (auto& text : drive->TakeMessages()) Message(text);
+        if (drive->Failed()) {
+            Restart("the drive stopped answering");
+            return false;
+        }
+        if (!drive->Running()) {
+            retryAt = UINT64_MAX;
+            return false;
+        }
+    }
     if (rndisMode) {
         if (clearHalt) {
             StartControl(0x02, 1, 0, haltedEndpoint, 0, Completion::clearHalt);
@@ -927,7 +984,9 @@ bool UsbBusHost::StartTransaction() {
                                                r == R::Timeout ? timeoutBits : nakBits));
         }
     }
-    if (!outPending && storageMode && storage.stage == StorageProbe::Stage::writeData) {
+    if (mode == Mode::drive) {
+        if (!outPending) outPending = drive->OutPacket(outPacket, outMps, outSize, now);
+    } else if (!outPending && storageMode && storage.stage == StorageProbe::Stage::writeData) {
         outSize = std::min<unsigned>(outMps, storageSectorSize - storage.received);
         std::copy_n(storageWriteCheck->replacement.data() + storage.received, outSize, outPacket);
         outPending = true;
@@ -961,6 +1020,7 @@ bool UsbBusHost::StartTransaction() {
     }
     const bool wantIn = storageMode ? storage.stage == StorageProbe::Stage::data ||
                                          storage.stage == StorageProbe::Stage::status :
+        mode == Mode::drive ? !outPending && drive->WantIn() :
         rndisMode || ZaurusNetworkActive() || (link.sendSpace && link.sendSpace() >= inMps);
     // A cooperative adapter may hold this request without putting an OUT token on the bus.
     const bool outReady = outPending && (!Addressed() || u.OutReady(outEndpoint,std::min<unsigned>(outSize,outMps)));
@@ -971,7 +1031,11 @@ bool UsbBusHost::StartTransaction() {
         return Begin(Token::bulkOut, unsigned(Addressed() ? transactionBits(outFlightSize) : timeoutBits));
     }
     preferOut = true;
-    waitSpace = !wantIn;
+    waitSpace = !wantIn && mode != Mode::drive;
+    if (mode == Mode::drive && !wantIn && !outPending) {
+        retryAt = std::max(now, drive->NextWake());
+        return false;
+    }
     if (!wantIn) {
         Nak();  // Service pokes once the host side has room or bytes
         if (outPending && outRequestAt > now) retryAt = std::min(retryAt, outRequestAt);
@@ -1104,17 +1168,27 @@ void UsbBusHost::FinishTransaction() {
                     inRequestAt = now + frameNs;
                     return;
                 }
+                if (mode == Mode::drive) {
+                    drive->InPacket(data, size, inMps);
+                    inRequestAt = now;
+                    return;
+                }
                 if (mode == Mode::storageProbe) StorageReply(data, size);
                 else if (size) link.send(data, size);
                 // Host software policy: retire this one-packet request and resubmit later. Windows Mobile's USB serial
                 // driver starts the next packet without waiting for the last, so there a request is always ready.
-                inRequestAt = portFunction == "serial" ? now : now + frameNs;
+                inRequestAt = bulkInAtOnce || portFunction == "serial" ? now : now + frameNs;
                 return;
             }
             if (r == R::Nak) return nak();
             if (r == R::Stall) {
                 clearHalt = true;
                 haltedEndpoint = inFlightEndpoint;
+                if (mode == Mode::drive) {
+                    outPending = false;
+                    outSize = 0;
+                    drive->Stalled();
+                }
                 return;
             }
             if (++bulkTimeouts >= 100) FailBulk("the bulk IN endpoint stopped answering");
@@ -1156,7 +1230,7 @@ void UsbBusHost::FinishTransaction() {
                 bulkTimeouts = 0;
                 // Give the stock iPAQ USB serial driver time to drain its receive buffer.
                 const uint64_t interval = mode == Mode::ipaqSerial ? 8 * frameNs : frameNs;
-                outRequestAt = rndisMode ? now : now + interval;
+                outRequestAt = rndisMode || mode == Mode::drive ? now : now + interval;
                 if (ZaurusNetworkActive()) {
                     zaurusSent += outFlightSize;
                     if (zaurusSent == zaurusSend.size()) {
@@ -1182,6 +1256,11 @@ void UsbBusHost::FinishTransaction() {
             if (r == R::Stall) {
                 clearHalt = true;
                 haltedEndpoint = inFlightEndpoint;
+                if (mode == Mode::drive) {
+                    outPending = false;
+                    outSize = 0;
+                    drive->Stalled();
+                }
                 return;
             }
             if (++bulkTimeouts >= 100) FailBulk("the bulk OUT endpoint stopped answering");
@@ -1198,6 +1277,7 @@ void UsbBusHost::Tick(uint64_t nowNs) {
         poked = false;
         if (retryAt > now) retryAt = std::max(now, nakAt + nakRetryNs);
     }
+    if (drive && phase != Phase::running) drive->Service(now);  // a client gets errors while there is no disk
     if (phase == Phase::failed && failedMasked && udc().Listening()) Attach();
     if (phase == Phase::detached || phase == Phase::failed) return;
     auto u = udc();
