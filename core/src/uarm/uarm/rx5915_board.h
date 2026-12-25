@@ -2,8 +2,9 @@
 #define FROND_RX5915_BOARD_H
 
 // The HP iPAQ rx5915 around the S3C2442 machine: the mDOC H1 flash on nGCS0, the USB host and the loader's
-// stand-in (rx5915_boot.h), the WM8978 codec and the SiRFstarIII GPS on UART0. The flash belongs to the owner, which keeps it in the session; the chip's registers,
-// the USB host, the panel, the codec, the GPS, the next boot's type and the language go in the machine's saved state. Runs on the machine's thread.
+// stand-in (rx5915_boot.h), the WM8978 codec, the SiRFstarIII GPS on UART0 and the Wi-Fi chip on SPI0. The flash belongs
+// to the owner, which keeps it in the session; the chip's registers, the USB host, the panel, the codec, the GPS, the
+// Wi-Fi, the next boot's type and the language go in the machine's saved state. Runs on the machine's thread.
 
 #include <algorithm>
 #include <cstdint>
@@ -14,6 +15,7 @@
 #include "../../common/BatteryPower.h"
 #include "ds2762.h"
 #include "i2cdev_WM8978.h"
+#include "libertas_gspi.h"
 #include "mdoc_h1.h"
 #include "pxa270_OHCI.h"
 #include "rx5915_boot.h"
@@ -104,6 +106,8 @@ class Rx5915Board final : private S3c2410BoardBus {
     unsigned backlightLight() const;
     // The charge LED as SoC::Attention's colour bits (1 green, 2 red).
     uint8_t ledColour() const;
+    // The Wi-Fi light.
+    bool wifiLight() const;
     // The pen at a panel pixel, or up.
     void setPen(bool down, unsigned x, unsigned y);
     // Every key and the pen up, as after a start or a load.
@@ -120,6 +124,12 @@ class Rx5915Board final : private S3c2410BoardBus {
     const SirfGps& gpsReceiver() const { return gps; }
     // Real time that went by with the machine closed.
     void forwardClock(uint64_t seconds) { gps.forward(seconds); }
+
+    // Wi-Fi: whether Frond's network is on the air, and the network's frames. The guest's go to the machine's
+    // wifiEthernetOut.
+    void setWifiNetwork(bool on);
+    void wifiEthernetIn(const uint8_t* frame, size_t size);
+    const LibertasGspi& wifiChip() const { return wifi; }
 
     // Lines about accesses the board or the chip doesn't model, stderr unless set.
     std::function<void(const std::string&)> log;
@@ -141,14 +151,17 @@ class Rx5915Board final : private S3c2410BoardBus {
     S3cAccess ioAccess(uint32_t address, unsigned size, bool write, uint32_t& value) override;
     void boardTick(uint64_t now) override;
     void usbClock();
-    // The machine's next board event: the USB host's, the pad's, the power sense's or the GPS's.
+    // The machine's next board event: the USB host's, the pad's, the power sense's, the GPS's or the Wi-Fi's.
     void scheduleTick() {
-        machine.boardNextNs = std::min({machine.asleep() ? UINT64_MAX : usb.Wake(), padPressAt, powerAt, gps.wake()});
+        machine.boardNextNs = std::min({machine.asleep() ? UINT64_MAX : usb.Wake(), padPressAt, powerAt, gps.wake(), wifi.wake()});
     }
     void boot();
     // The GPS's power and reset lines from the port registers.
     void gpsPins(uint32_t acon, uint32_t adat, uint32_t jcon, uint32_t jdat);
     void gpsPins();
+    // The Wi-Fi chip's power, reset and select lines from port H, and its interrupt line on GPF3.
+    void wifiPins(uint32_t hcon, uint32_t hdat);
+    void wifiLine();
     // The time the satellites give, in seconds from 1970.
     int64_t gpsTime() const;
     // The power sense pin as the battery setting and the cable have it, unless a cable change is under way.
@@ -168,6 +181,9 @@ class Rx5915Board final : private S3c2410BoardBus {
     Ds2762 gauge;
     Wm8978 codec;
     SirfGps gps;
+    S3cSpi spi;
+    LibertasGspi wifi;
+    bool wifiLineWas{true};
     BatteryPower battery;
     Rx5915Loader loader;
     // What the loader passes at the next reset or power on.

@@ -1018,8 +1018,8 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
     // startable: the frontends list it greyed. The ROM is the DSK1 dump (rx5915_image.h).
     {deviceTypeRx5915, "hp-ipaq-rx5915", "HP iPAQ rx5915", DeviceGroup5::hp, 200609, DeviceCohort5::rx5915Mdoc,
      DeviceSupport5::staged, DeviceDetect5::rx5915Disk, 0, 0, DeviceBoard5::s3c2442Rx5915, DeviceArt::hpIpaqRx5915,
-     {.network = false, .keyboard = false, .serial = false, .usb = true, .fastAudio = false, .infrared = false,
-      .bluetooth = false, .sound = true, .microphone = true, .ledColours = 3},
+     {.network = true, .keyboard = false, .serial = false, .usb = true, .fastAudio = false, .infrared = false,
+      .bluetooth = false, .sound = true, .microphone = true, .ledColours = 3, .wifiOnlyNetwork = true},
      0, 0, 64u << 20, 64u << 20, DisplayMode::mode_320x240, 1u << int(DisplayMode::mode_320x240), false,
      DeviceNorLayout5::any, 0, 0, false, 32u << 20, 2048ull << 20,
      {.width = 320, .height = 240, .sdSlot = true, .storageSlot = DeviceStorageSlot5::sd},
@@ -2319,7 +2319,8 @@ inline uint64_t deviceProfileSupportedHardware5(const DeviceProfile5& p) {
     // Still greyed out as a machine; only the parts that are done are marked.
     if (p.board == DeviceBoard5::s3c2442Rx5915)
         return (caps.usb ? uint64_t(DeviceHardware5::usb) : 0) | uint64_t(DeviceHardware5::battery) |
-               uint64_t(DeviceHardware5::backlight) | uint64_t(DeviceHardware5::indicators);
+               uint64_t(DeviceHardware5::backlight) | uint64_t(DeviceHardware5::indicators) |
+               (caps.network ? uint64_t(DeviceHardware5::network) : 0);
     const bool palmOs = deviceProfileOs5(p) == DeviceOs5::palmOs;
     auto bit = [](bool on, DeviceHardware5 part) { return on ? uint64_t(part) : 0u; };
     if (deviceTypeIsJornada5(p.deviceType)) {

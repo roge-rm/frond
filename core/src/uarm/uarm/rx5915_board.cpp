@@ -32,6 +32,15 @@ namespace {
     constexpr uint32_t gpsPower = 1u << 6 | 1u << 14;
     constexpr unsigned gpsResetBit = 7, gpsUart = 0;
 
+    // CheetahGSP.dll drives the Wi-Fi chip's power with GPH1 (on 0x1a717dc, off 0x1a71864), its reset, low, with GPH0 and
+    // its select, low, with GPH10. The chip asks on GPF3 (EINT3).
+    constexpr uint32_t gphconAddress = 0x56000070, gphdatAddress = 0x56000074, spiBase = 0x59000000;
+    constexpr unsigned wifiResetBit = 0, wifiPowerBit = 1, wifiSelectBit = 10, wifiInterruptBit = 3;
+    // The driver waits 6 halfwords after a register's address and 15 after a port's (0x1a7178c, 0x1a719d8), and wants
+    // firmware 5.0.4.149.
+    constexpr LibertasGspi::Bus wifiBus{6, 15};
+    constexpr LibertasGspi::Version wifiFirmware{4, 0, 5, 149};
+
     // The input pins a real unit reads low with nothing pressed or plugged in; the others are high. The card's own pins
     // aren't here: the slot sets them (rx5915_board.h).
     constexpr struct { S3cGpio::Port port; uint32_t mask; } idleLow[] = {
@@ -92,7 +101,8 @@ namespace {
 
     template <class A>
     void boardState(A& a, Rx5915Doc::UniqueId& id, uint32_t& nextBoot, uint16_t& language,
-                    Pxa270Ohci::ControllerState& usb, Rx5915Panel& panel, MdocH1& doc, Ds2762& gauge, Wm8978& codec, SirfGps& gps, uint32_t version) {
+                    Pxa270Ohci::ControllerState& usb, Rx5915Panel& panel, MdocH1& doc, Ds2762& gauge, Wm8978& codec, SirfGps& gps,
+                    S3cSpi& spi, LibertasGspi& wifi, uint32_t version) {
         a.DoBuffer(id.data(), id.size());
         a.Do32(nextBoot);
         a.Do16(language);
@@ -105,8 +115,12 @@ namespace {
         // Versions 3 and 4 had no codec: it starts reset, and wavedev.dll sets it up again with the next sound.
         if (version >= 5) codec.state(a);
         // Older ones had no GPS: it starts new, on or off as the pins have it.
-        // Version 6 had no speed and course.
+        // Version 6 had no speed and course, and no Wi-Fi: that starts new, as the pins have it.
         if (version >= 6) gps.state(a, version >= 7);
+        if (version >= 7) {
+            spi.state(a);
+            wifi.state(a);
+        }
     }
 
     bool knownBoot(uint32_t value) {
@@ -162,7 +176,10 @@ Rx5915Doc::UniqueId Rx5915Board::newUniqueId() {
 Rx5915Board::Rx5915Board(S3c2442Machine& machine, NAND* nand, Rx5915Loader loader)
     : machine(machine), nand(nand), doc(nand),
       usb(usbHostDma(machine), [&machine](bool on) { machine.intc.level(s3cIrq::usbh, on); },
-          [this] { this->scheduleTick(); }), loader(std::move(loader)) {
+          [this] { this->scheduleTick(); }), wifi(wifiBus, wifiFirmware, [this] { return this->machine.nanoseconds(); }), loader(std::move(loader)) {
+    wifi.ethernetOut = [this](const uint8_t* frame, size_t size) {
+        if (this->machine.wifiEthernetOut) this->machine.wifiEthernetOut(frame, size);
+    };
     doc.SetReport([this](const char* what, uint32_t offset, uint16_t value, bool write) {
         char line[160];
         std::snprintf(line, sizeof line, "mDOC: %s, %s 0x%04x at offset 0x%04x, pc %08x", what, write ? "wrote" : "read",
@@ -187,7 +204,7 @@ Rx5915Board::Rx5915Board(S3c2442Machine& machine, NAND* nand, Rx5915Loader loade
         uniqueId(id);
         uint32_t next = uint32_t(nextBoot);
         auto host = usb.CaptureControllerState();
-        boardState(a, id, next, this->loader.language, host, panel, doc, gauge, codec, gps, boardStateVersion);
+        boardState(a, id, next, this->loader.language, host, panel, doc, gauge, codec, gps, spi, wifi, boardStateVersion);
         file.end();
     };
 }
@@ -294,6 +311,8 @@ void Rx5915Board::boot() {
     machine.gpio.setInputs(S3cGpio::j, panelAnswer, panelAnswer, machine.intc);
     usb.ResetController();
     gpsPins();
+    spi.reset();
+    wifiPins(machine.gpio.con[S3cGpio::h], machine.gpio.dat[S3cGpio::h]);
     usbClock();
     if (wake && resume()) return;
     Rx5915Doc::UniqueId id{};
@@ -451,6 +470,11 @@ uint8_t Rx5915Board::ledColour() const {
     return lit(0) ? 3 : lit(3) ? 1 : 0;
 }
 
+// nk's Wi-Fi light call (0x80247298, from CheetahGSP.dll) drives GPJ9.
+bool Rx5915Board::wifiLight() const {
+    return ((machine.gpio.con[S3cGpio::j] >> 18) & 3) == 1 && (machine.gpio.dat[S3cGpio::j] & 1u << 9);
+}
+
 // GPJ6 has no interrupt: the USB driver looks at it when battdrvr.dll sees external power come or go. The charger and
 // the cable share the connector, so power goes for powerGapNs as one replaces the other. Asleep, that wakes it.
 void Rx5915Board::setUsbCable(bool in) {
@@ -486,6 +510,31 @@ void Rx5915Board::gpsPins(uint32_t acon, uint32_t adat, uint32_t jcon, uint32_t 
 void Rx5915Board::gpsPins() {
     const auto& gpio = machine.gpio;
     gpsPins(gpio.con[S3cGpio::a], gpio.dat[S3cGpio::a], gpio.con[S3cGpio::j], gpio.dat[S3cGpio::j]);
+}
+
+// ASSUMPTION "rx5915 Wi-Fi pins": the chip has power only while GPH1 is driven high, and an undriven reset holds it.
+void Rx5915Board::wifiPins(uint32_t hcon, uint32_t hdat) {
+    const auto driven = [&](unsigned bit, bool high) { return (hcon >> (2 * bit) & 3) == 1 && bool(hdat >> bit & 1) == high; };
+    wifi.pins(driven(wifiPowerBit, true), driven(wifiResetBit, true), driven(wifiSelectBit, false));
+    wifiLine();
+    scheduleTick();
+}
+
+void Rx5915Board::wifiLine() {
+    const bool level = wifi.interruptLine();
+    if (level == wifiLineWas) return;
+    wifiLineWas = level;
+    machine.setPin(S3cGpio::f, wifiInterruptBit, level);
+}
+
+void Rx5915Board::setWifiNetwork(bool on) {
+    wifi.setNetwork(on);
+    wifiLine();
+}
+
+void Rx5915Board::wifiEthernetIn(const uint8_t* frame, size_t size) {
+    wifi.ethernetIn(frame, size);
+    wifiLine();
 }
 
 // ASSUMPTION "rx5915 GPS time": the satellites' time is the guest's clock as the receiver starts, so a run is the same
@@ -545,6 +594,8 @@ void Rx5915Board::boardTick(uint64_t now) {
         const uint32_t own = machine.uartBaud(gpsUart);
         if (!machine.asleep() && own >= baud - baud / 25 && own <= baud + baud / 25) machine.uartReceive(gpsUart, byte);
     });
+    wifi.tick(now);
+    wifiLine();
     // The USB host has no power asleep.
     if (!machine.asleep()) {
         usbClock();
@@ -562,6 +613,16 @@ S3cAccess Rx5915Board::ioAccess(uint32_t address, unsigned size, bool write, uin
         scheduleTick();
         return known ? S3cAccess::ok : S3cAccess::unknown;
     }
+    if (address - spiBase < S3cSpi::bytes) {
+        const uint32_t offset = address - spiBase;
+        // SPTDAT takes bytes too.
+        if (size != 4 && !(size == 1 && write && offset == 0x10)) return S3cAccess::unsupported;
+        const uint64_t wake = wifi.wake();
+        const auto result = write ? spi.write(offset, value, wifi) : spi.read(offset, value, wifi);
+        wifiLine();
+        if (wifi.wake() != wake) scheduleTick();
+        return result;
+    }
     if (address == gpbdatAddress && write && size == 4)
         machine.gpio.setInputs(S3cGpio::j, panelAnswer, panel.write(value) ? panelAnswer : 0, machine.intc);
     if (write && size == 4) {
@@ -572,6 +633,8 @@ S3cAccess Rx5915Board::ioAccess(uint32_t address, unsigned size, bool write, uin
             case gpadatAddress: gpsPins(acon, value, jcon, jdat); break;
             case gpjconAddress: gpsPins(acon, adat, value, jdat); break;
             case gpjdatAddress: gpsPins(acon, adat, jcon, value); break;
+            case gphconAddress: wifiPins(value, gpio.dat[S3cGpio::h]); break;
+            case gphdatAddress: wifiPins(gpio.con[S3cGpio::h], value); break;
             default: break;
         }
     }
@@ -608,10 +671,12 @@ bool Rx5915Board::loadState(const uint8_t* data, size_t size, std::string& why) 
     Ds2762 monitor;
     Wm8978 sound;
     SirfGps receiver;
-    boardState(a, savedId, next, language, host, screen, saved, monitor, sound, receiver, section->version);
-    if (!a.complete() || !monitor.stateValid() || !sound.stateValid() || !receiver.stateValid() || !knownBoot(next) || !saved.StateValid() || !screen.stateValid() ||
+    S3cSpi port;
+    LibertasGspi radio(wifiBus, wifiFirmware, nullptr);
+    boardState(a, savedId, next, language, host, screen, saved, monitor, sound, receiver, port, radio, section->version);
+    if (!a.complete() || !monitor.stateValid() || !sound.stateValid() || !receiver.stateValid() || !port.stateValid() || !radio.stateValid() || !knownBoot(next) || !saved.StateValid() || !screen.stateValid() ||
         !checked.RestoreControllerState(host)) {
-        why = "the saved flash chip, panel, GPS or USB host doesn't fit";
+        why = "the saved flash chip, panel, GPS, Wi-Fi or USB host doesn't fit";
         return false;
     }
     if (!uniqueId(flashId) || flashId != savedId) {
@@ -626,6 +691,10 @@ bool Rx5915Board::loadState(const uint8_t* data, size_t size, std::string& why) 
     gps = receiver;
     gps.loaded(machine.nanoseconds());
     gpsPins();
+    spi = port;
+    wifi.take(radio);
+    wifiPins(machine.gpio.con[S3cGpio::h], machine.gpio.dat[S3cGpio::h]);
+    wifiLineWas = wifi.interruptLine();
     // Again after the clock, as a clock that comes on starts a new frame.
     usb.RestoreControllerState(host);
     usbClock();

@@ -626,6 +626,34 @@ class S3cSpiKeyboard {
     uint32_t head = 0, count = 0;
 };
 
+// A chip on an SPI port: a byte goes out as one comes in.
+struct S3cSpiDevice {
+    virtual ~S3cSpiDevice() = default;
+    virtual uint8_t exchange(uint8_t byte) = 0;
+};
+
+// One SPI port (manual chapter 22) as the master, polled, with its registers at 0x59000000 + 0x20 * port. A board that
+// uses it owns it. With TAGD on, a read of SPRDAT sends the next 0xff by itself, and so does turning TAGD on.
+// ASSUMPTION "SPI takes no time": the byte is across as soon as it's written, so SPSTA always reads ready.
+// The interrupt and DMA modes and the slave mode are refused.
+class S3cSpi {
+   public:
+    static constexpr uint32_t bytes = 0x18;
+    void reset() { *this = {}; }
+    S3cAccess read(uint32_t offset, uint32_t& value, S3cSpiDevice& device);
+    S3cAccess write(uint32_t offset, uint32_t value, S3cSpiDevice& device);
+    template <class A> void state(A& a) {
+        a.Do8(control).Do8(pin).Do8(prescaler).Do8(transmit).Do8(received);
+    }
+    bool stateValid() const { return modelled(control); }
+
+   private:
+    static bool modelled(uint32_t control) { return !(control & ~0x7fu) && !(control & 0x60) && (!(control & 0x10) || control & 8); }
+    bool clocked() const { return control & 0x10; }
+    bool garbage() const { return clocked() && control & 1; }
+    uint8_t control = 0, pin = 0, prescaler = 0, transmit = 0, received = 0;
+};
+
 // The LCD controller at 0x4D000000, including the line counter, frame interrupt and scanout.
 class S3cLcd {
    public:

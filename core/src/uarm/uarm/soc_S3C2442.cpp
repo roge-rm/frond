@@ -775,10 +775,18 @@ uint64_t SocS3C2442::CoreHz() const {
 // and the loader and eboot start the OS from flash as after a power on.
 void SocS3C2442::PollNetwork() {
     if (!router || networkSimulation.Frozen()) return;
+    // The rx5915's network goes as its Wi-Fi goes off or leaves.
+    if (rx5915 && !rx5915->wifiChip().associated()) {
+        router.reset();
+        return;
+    }
     const uint64_t now = machine->nanoseconds();
     router->Poll(now);
     std::vector<uint8_t> frame;
-    for (unsigned n = 0; n < 64 && router->Receive(frame); ++n) machine->wifiEthernetIn(frame.data(), frame.size());
+    for (unsigned n = 0; n < 64 && router->Receive(frame); ++n) {
+        if (rx5915) rx5915->wifiEthernetIn(frame.data(), frame.size());
+        else machine->wifiEthernetIn(frame.data(), frame.size());
+    }
 }
 
 namespace {
@@ -917,6 +925,8 @@ bool SocS3C2442::Load(size_t savestateSize, void* savestateData) {
         usbDesktop.reset();
         usbSerialDesktop.reset();
         activeSync.reset();
+        // The network stays as it was saved, so a joined machine doesn't lose its link before the host picks one.
+        if (rx5915) networkSimulation.SetMode(rx5915->wifiChip().networkOn() ? "wireless" : "disabled");
     }
     LoadCard();
     if (!RestoringCheckpoint()) DisarmMicrophone();
@@ -995,6 +1005,7 @@ void SocS3C2442::ForwardClock(uint64_t seconds) {
 SoC::Attention SocS3C2442::GuestAttention() {
     Attention attention;
     attention.ledColour = rx5915 ? rx5915->ledColour() : rx1950LedColour(*machine, machine->nanoseconds());
+    attention.led = rx5915 && rx5915->wifiLight();
     return attention;
 }
 
@@ -1099,7 +1110,8 @@ uint64_t SocS3C2442::Run(uint64_t maxCycles, uint64_t cyclesPerSecond) {
     for (;;) {
         // Input goes in every slice, so pen and key times are kept in guest time.
         PumpInput();
-        machine->setAccessPointOn(networkSimulation.GetMode() == NetworkSimulation::wireless);
+        if (rx5915) rx5915->setWifiNetwork(networkSimulation.GetMode() == NetworkSimulation::wireless);
+        else machine->setAccessPointOn(networkSimulation.GetMode() == NetworkSimulation::wireless);
         // A host peer attached since the last slice: its work starts at the next poll step.
         if (infraredPort) infraredPort->CheckMode();
         ScheduleHost(nextPoll(machine->nanoseconds()));

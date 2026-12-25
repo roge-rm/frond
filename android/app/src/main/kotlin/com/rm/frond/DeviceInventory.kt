@@ -9576,7 +9576,7 @@ internal val stagedFirmwareDevices = listOf(
         storageSlot = "sd",
         sdSlot = true,
         memoryStick = false,
-        network = false,
+        network = true,
         serialPort = false,
         microphone = true,
         camera = false,
@@ -9589,7 +9589,7 @@ internal val stagedFirmwareDevices = listOf(
         usbPrinter = false,
         usbWifi = false,
         builtInWifi = false,
-        wifiOnlyNetwork = false,
+        wifiOnlyNetwork = true,
         clieGamepad = false,
         keyboardChoice = false,
         serialKeyboard = false,
@@ -9627,7 +9627,7 @@ internal val stagedFirmwareDevices = listOf(
         os = "windows-ce",
         vibrate = false,
         hardwarePresent = setOf("network", "usb", "bluetooth", "microphone", "display", "touch", "backlight", "buttons", "internal-media", "speaker", "headphones", "battery", "indicators", "gps"),
-        hardwareSupported = setOf("usb", "backlight", "battery", "indicators"),
+        hardwareSupported = setOf("network", "usb", "backlight", "battery", "indicators"),
         storageSlots = listOf(
             StorageSlot(0, 1, "sd", listOf(
                 CardFamily("sdsc", 33554432L, 2147483648L, "legacy-profile-aligned-512", listOf(), listOf()),

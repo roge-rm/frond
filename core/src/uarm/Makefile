@@ -100,6 +100,7 @@ SOURCE_CXX =		 					\
 	uarm/rx5915_image.cpp				\
 	uarm/rx5915_board.cpp				\
 	uarm/sirf_gps.cpp					\
+	uarm/libertas_gspi.cpp				\
 	uarm/rx5915_boot.cpp				\
 	uarm/soc_PXA3xx.cpp \
 	uarm/pxa3xx_Registers.cpp \
