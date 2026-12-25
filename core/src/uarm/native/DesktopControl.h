@@ -544,9 +544,8 @@ class DesktopControl {
             if (rita.PcLink()) return true;
             return attached = rita.SetPcLink(true, why);
         }
-        void Run() { rita.Run(rita.CoreHz() / 200, 0); }
-        void Pump(const std::string& text = {}) {
-            GuestFiles::CheckCancel([&] { return control.cancelFiles(id); });
+        // Runs the guest for a moment and sends the progress each second, without a look at whether the job was stopped.
+        void Run(const std::string& text = {}) {
             const auto now = std::chrono::steady_clock::now();
             if (now >= next) {
                 next = now + std::chrono::seconds(1);
@@ -554,7 +553,11 @@ class DesktopControl {
                 if (!text.empty() && text != shown) control.event("job-progress", shown = text);
                 control.flush();
             }
-            Run();
+            rita.Run(rita.CoreHz() / 200, 0);
+        }
+        void Pump(const std::string& text = {}) {
+            GuestFiles::CheckCancel([&] { return control.cancelFiles(id); });
+            Run(text);
         }
         // The phone takes a few seconds to register once the cable is in.
         void WaitForLink() {
