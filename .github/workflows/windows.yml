@@ -57,7 +57,9 @@ jobs:
         if: inputs.build_run == ''
         run: |
           set -o pipefail
-          make -k -j4 BUILD_JOBS=4 out/frond out/frond-68k 2>&1 | tee build.log
+          mkdir -p out
+          python3 packaging/library_list.py commit > out/commit
+          make -k -j4 BUILD_JOBS=4 package-cores 2>&1 | tee build.log
           ls -l out
 
       - name: Build the desktop
@@ -79,6 +81,7 @@ jobs:
         with:
           name: exes-windows
           path: |
+            out/commit
             out/frond.exe
             out/frond-68k.exe
             build/out/desktop/frond-desktop.exe
@@ -140,4 +143,5 @@ jobs:
           path: |
             out/Frond-*-windows-x64.zip
             out/Frond-*-setup.exe
+            out/Frond-*-windows.sha256
           if-no-files-found: error

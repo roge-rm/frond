@@ -241,6 +241,18 @@ uint32_t ipaq210Boot::Wm9713::MixOutput(uint32_t sample) const {
     return speaker | (uint32_t(speaker) << 16);
 }
 
+uint32_t ipaq210Boot::Wm9713::TicksToSample(uint32_t timerHz, uint32_t maximum) const {
+    if (!soc->Registers().ClockEnabled(24)) return maximum;
+    const auto ticks = [timerHz, &maximum](uint32_t phase, uint32_t rate) {
+        if (phase < timerHz) maximum = std::min(maximum, (timerHz - phase + rate - 1) / rate);
+        else maximum = 1;
+    };
+    if (const uint32_t rate = PlaybackRate()) ticks(playPhase, rate);
+    const auto demand = InputDemand();
+    if (demand.active) ticks(recordPhase, demand.rateNumerator);
+    return maximum;
+}
+
 void ipaq210Boot::Wm9713::Advance(uint32_t timerTicks, uint32_t timerHz, AudioQueue* queue) {
     if (!soc->Registers().ClockEnabled(24)) return;
     const auto rate = PlaybackRate();
