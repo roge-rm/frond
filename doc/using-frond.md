@@ -411,9 +411,9 @@ Pick the original split ZIP when adding the machine or importing firmware. Leave
 
 The Jog Dial is between the **<** and **>** keys below the screen. Home, Menu, Find and the Graffiti area are below the display and work with the stylus. On the computer keyboard, F1 to F4 are Date Book, Address, To Do and Memo Pad, Left and Right are the **<** and **>** keys, Page Up and Page Down turn the Jog Dial and End presses it.
 
-**Hold** turns off the keys and the stylus.
+**Hold** turns off the screen, the keys and the stylus.
 
-It takes a classic Memory Stick up to 128 MB. Install PRC and PDB files from **Applications**, as on the other Palms. **Storage → Internal** has Files, Back up and Restore. Restore from the launcher, as an open app keeps its own data from being replaced.
+It takes classic Memory Stick and Memory Stick PRO. Install PRC and PDB files from **Applications**, as on the other Palms. **Storage → Internal** has Files, Back up and Restore. Restore from the launcher, as an open app keeps its own data from being replaced.
 
 HotSync works over USB and infrared. The serial cradle isn't emulated yet. The TJ25 has no headphone jack or microphone.
 
@@ -768,7 +768,7 @@ The 68k Palms have the four app buttons, the scroll rocker and power under the s
 
 The CLIÉ T415 plays FM MIDI and sampled audio through its Sony Sound Library. Sound controls in the app cover that audio and the Palm OS beeper.
 
-**Hold** (TG50 and TJ25) latches the device's Hold switch. On the TG50 it turns off the screen and controls, and audio keeps playing. On the TJ25 it turns off the keys and stylus. It's saved with the machine.
+**Hold** (TG50 and TJ25) latches the device's Hold switch, which turns off the screen and controls. On the TG50 audio keeps playing. It's saved with the machine.
 
 On Android a game controller presses the device's buttons. The d-pad and left stick are the five-way, A is select, L1, X, Y and R1 are the four app buttons and Select is Menu. To change them go to Settings → Controller, pick the machine's Set controls (or Game controller → Set controls in the running Settings sheet), tap a device button, then press the controller key. Each machine keeps its own map, as on the desktop. A machine set up before this version starts with the map its device had. Reset to defaults puts them back.
 
@@ -1347,7 +1347,7 @@ What each device has, beyond the [Devices](#devices) table. The additional CLIÉ
 | Bluetooth | yes | yes | | | | yes | yes | yes | | | | yes | yes | | yes | |
 | Camera | | | | | | yes | | | | | | yes |  | | | |
 | Hold | | | | | | | yes | | | | | Silent switch |  | | | yes |
-| Card | SD | SD | SD | SD | none | SD | Memory Stick, Pro | two SD | SD or MMC on the m125, m130, m500, c500, m505, m515, m520, else none | Memory Stick | two SD or MMC | SD | SD (SDSC) | SD, up to 2 GB | SD, up to 1 GB | Memory Stick |
+| Card | SD | SD | SD | SD | none | SD | Memory Stick, Pro | two SD | SD or MMC on the m125, m130, m500, c500, m505, m515, m520, else none | Memory Stick | two SD or MMC | SD | SD (SDSC) | SD, up to 2 GB | SD, up to 1 GB | Memory Stick, Pro |
 
 | | Visor family | Treo 90 | Treo 180, 180g and 270 | Treo 300 |
 |---|---|---|---|---|
