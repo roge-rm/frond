@@ -549,7 +549,7 @@ bool ReadRule(const std::string& rule, int64_t start, Repeat& out) {
     if (out.interval < 1 || out.interval > maxInterval) return false;
     // The rule ends with a count or a date. A missing count means two.
     int count = 2;
-    if (words.back()[0] == '#') {
+    if (words.size() > 1 && words.back()[0] == '#') {
         count = Number(words.back().substr(1), -1);
         if (count < 0) return false;
         words.pop_back();
