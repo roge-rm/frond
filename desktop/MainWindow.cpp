@@ -6982,6 +6982,7 @@ void MainWindow::internalDone() {
             for (int i = 0; i < job.zips.size() && i < int(palmBackup.done.size()); ++i) {
                 const auto scratch = QDir(job.folder).filePath(QStringLiteral(".unpack"));
                 QDir(scratch).removeRecursively();
+                if (!QDir().mkpath(scratch)) { job.failed << tr("Couldn't make the folder %1.").arg(scratch); break; }
                 QString error;
                 if (frondCardFiles::unzipInto(job.zips[i], scratch, &error) < 0) { job.failed << error; continue; }
                 for (const auto& f : QDir(scratch).entryList(QDir::Files, QDir::Name)) {
