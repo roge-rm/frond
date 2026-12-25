@@ -576,7 +576,7 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
     // so the CPU runs longer stretches between scheduler updates. Every PXA device does this.
     pxaTimrEnableBatching(tmr, TimerElapsedCB, TimerRescheduleCB, this);
     // The Treo 680 and Centro load their OS with a match left pending.
-    if (deviceTypeIsTreo6805(deviceType)) pxaTimrSkipPending(tmr);
+    timerPassPending = deviceTypeIsTreo6805(deviceType);
     cpuSetDelayTimer(cpu, kPxaTimrOscrPa, OscrPeekCB, this, delayProfile);
     // GPIO levels change only at scheduler events, for the Fast poll skip.
     cpuSetPollPeek(cpu, GpioPeekCB, this);
@@ -1541,7 +1541,7 @@ uint32_t SocPXA::DispatchTicks(uint32_t clientType, uint32_t batchedTicks) {
         case SCHEDULER_TASK_TIMER:
             pxaTimrTick(tmr, batchedTicks);
 
-            return pxaTimrNextBatch(tmr, sleeping ? UINT32_MAX : 32);
+            return pxaTimrNextBatch(tmr, sleeping ? UINT32_MAX : 32, timerPassPending);
 
         case SCHEDULER_TASK_RTC:
             pxaRtcTick(rtc);
@@ -2751,6 +2751,7 @@ void SocPXA::EndSerialCheckpoint() {
 }
 
 uint64_t SocPXA::CoreHz() const { return pxaPwrClkCoreHz(pwrClk); }
+uint64_t SocPXA::MinimumHz() { return x51vBoard && x51vBoard->NeedsFullRate() ? CoreHz() : 0; }
 
 uint64_t SocPXA::Run(uint64_t maxCycles, uint64_t cyclesPerSecond) {
     if (auto* wifi = PcmciaWifi()) wifi->SyncNetworkMode();
@@ -2909,7 +2910,7 @@ uint32_t SocPXA::SpitzVsyncWaitCB(void* ctx, uint32_t cycles, bool high, uint32_
 }
 void SocPXA::TimerRescheduleCB(void* ctx) {
     auto* self = static_cast<SocPXA*>(ctx);
-    self->scheduler->RescheduleTask(SCHEDULER_TASK_TIMER, pxaTimrNextBatch(self->tmr));
+    self->scheduler->RescheduleTask(SCHEDULER_TASK_TIMER, pxaTimrNextBatch(self->tmr, 32, self->timerPassPending));
     cpuSetSlowPath(self->cpu, SLOW_PATH_REASON_RESCHEDULE);
 }
 

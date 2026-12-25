@@ -1,4 +1,4 @@
-"""Reads what a Mach-O file says about itself: its architecture, minimum macOS, libraries and rpaths."""
+"""Reads what a Mach-O file says about itself: its architecture, minimum macOS, libraries, rpaths and UUID."""
 import os
 import struct
 
@@ -7,15 +7,15 @@ LOAD_DYLIB = (0xC, 0x80000018, 0x8000001F, 0x20, 0x80000023)  # plain, weak, re-
 
 
 class MachO:
-    def __init__(self, arch, minos, name, libs, rpaths):
-        self.arch, self.minos, self.name, self.libs, self.rpaths = arch, minos, name, libs, rpaths
+    def __init__(self, arch, minos, name, libs, rpaths, uuid):
+        self.arch, self.minos, self.name, self.libs, self.rpaths, self.uuid = arch, minos, name, libs, rpaths, uuid
 
 
 def _slice(data, start):
     magic, cpu, _, _, count, _ = struct.unpack_from("<6I", data, start)
     if magic != 0xFEEDFACF:
         raise ValueError("not a 64-bit Mach-O file")
-    minos, name, libs, rpaths = (0, 0), None, [], []
+    minos, name, libs, rpaths, uuid = (0, 0), None, [], [], None
     at = start + 32
     for _ in range(count):
         cmd, size = struct.unpack_from("<2I", data, at)
@@ -30,11 +30,13 @@ def _slice(data, start):
             name = text(8)
         elif cmd == 0x8000001C:  # LC_RPATH
             rpaths.append(text(8))
+        elif cmd == 0x1B:  # LC_UUID
+            uuid = data[at + 8:at + 24].hex()
         elif cmd in (0x24, 0x32):  # LC_VERSION_MIN_MACOSX, LC_BUILD_VERSION
             version = struct.unpack_from("<I", data, at + (8 if cmd == 0x24 else 12))[0]
             minos = max(minos, (version >> 16, version >> 8 & 0xFF))
         at += size
-    return MachO(CPUS.get(cpu, hex(cpu)), minos, name, libs, rpaths)
+    return MachO(CPUS.get(cpu, hex(cpu)), minos, name, libs, rpaths, uuid)
 
 
 def read(path):

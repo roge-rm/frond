@@ -407,10 +407,14 @@ bool SocS3C2442::StopSerialActiveSync() {
 bool SocS3C2442::SetUsbCable(bool attached) {
     if (halted) return false;
     if (!attached) StopActiveSync();
+    ReplugUsbCable(attached);
+    return true;
+}
+
+void SocS3C2442::ReplugUsbCable(bool attached) {
     machine->setUsbVbus(attached);
     // USB power is AC to the battery driver.
     rx1950ApplyBattery(*machine, battery);
-    return true;
 }
 
 // ASSUMPTION "rx1950 cable out time": WM5's cable thread (sc2440usbfn.dll 0x176a50c) turns the pull-up off when

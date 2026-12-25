@@ -1073,9 +1073,20 @@ RunResult run(QWidget* parent, const QString& installer, const QString& user, bo
     env.insert("FROND_INSTALL_STAGE", windowsPath(stage.path()));
     env.insert("FROND_INSTALL_SHIMS", windowsPath(folder));
     env.insert("FROND_INSTALL_USER", user);
-    // Pocket PC installers copy their files under this folder; it goes with the stage.
-    if (windowsMobile && QDir(stage.path()).mkpath("installed")) env.insert("FROND_INSTALL_DIR", windowsPath(stage.filePath("installed")));
-    else env.remove("FROND_INSTALL_DIR");
+    // Pocket PC installers copy their files under this folder; it goes with the stage. Some also start CEAppMgr.exe
+    // from here. The copy has to be writable, or Windows can't delete it.
+    if (windowsMobile) {
+        const auto manager = stage.filePath("installed/CEAppMgr.exe");
+        if (!QDir(stage.path()).mkpath("installed") || !QFile::copy(QDir(folder).filePath("CEAppMgr.exe"), manager) ||
+            !QFile::setPermissions(manager, QFile::permissions(manager) | QFileDevice::ReadOwner | QFileDevice::WriteOwner)) {
+            report(QObject::tr("Couldn't prepare the ActiveSync folder."));
+            finishOnWorker(parent, removeStage);
+            return result;
+        }
+        env.insert("FROND_INSTALL_DIR", windowsPath(stage.filePath("installed")));
+    } else {
+        env.remove("FROND_INSTALL_DIR");
+    }
     env.insert("FROND_INSTALL_KIND", windowsMobile ? "winmo" : "palm");
     if (manageConduits) env.insert("FROND_PALM_CONDUIT_STAGE", windowsPath(registrations.path()));
     else env.remove("FROND_PALM_CONDUIT_STAGE");

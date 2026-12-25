@@ -147,6 +147,53 @@ bool DomainMatch(std::string_view host, std::string_view domain) {
            host[host.size() - domain.size() - 1] == '.' && !IsAddress(host);
 }
 
+// Domains that anyone can register names under, so no site may set a cookie for them: every single
+// label, and the common ones with more, from publicsuffix.org. Sorted, for the binary search.
+constexpr std::string_view publicSuffixes[] = {
+    "ab.ca", "ac.ae", "ac.at", "ac.bd", "ac.cn", "ac.cr", "ac.cy", "ac.id", "ac.il", "ac.in", "ac.jp", "ac.ke", "ac.kr",
+    "ac.lk", "ac.ma", "ac.nz", "ac.rs", "ac.th", "ac.tz", "ac.ug", "ac.uk", "ac.vn", "ac.za", "ac.zm", "ac.zw", "ad.jp",
+    "appspot.com", "art.br", "asn.au", "asso.fr", "bc.ca", "bel.tr", "blog.br", "blogspot.com", "br.com", "cn.com",
+    "co.ae", "co.at", "co.com", "co.cr", "co.hu", "co.id", "co.il", "co.in", "co.jp", "co.ke", "co.kr", "co.ma",
+    "co.nz", "co.rs", "co.th", "co.tz", "co.ug", "co.uk", "co.ve", "co.za", "co.zm", "co.zw", "com.ar", "com.au",
+    "com.bd", "com.br", "com.cn", "com.co", "com.cy", "com.do", "com.ec", "com.eg", "com.es", "com.fr", "com.gr",
+    "com.hk", "com.lk", "com.mx", "com.my", "com.ng", "com.pe", "com.ph", "com.pk", "com.pl", "com.pt", "com.py",
+    "com.ro", "com.ru", "com.sa", "com.sg", "com.tr", "com.tw", "com.ua", "com.ug", "com.uy", "com.ve", "com.vn",
+    "com.zm", "cri.nz", "de.com", "eco.br", "ed.cr", "ed.jp", "edu.ar", "edu.au", "edu.bd", "edu.br", "edu.cn",
+    "edu.co", "edu.do", "edu.ec", "edu.eg", "edu.es", "edu.gr", "edu.hk", "edu.in", "edu.it", "edu.lk", "edu.mx",
+    "edu.my", "edu.ng", "edu.pe", "edu.ph", "edu.pk", "edu.pl", "edu.pt", "edu.py", "edu.rs", "edu.sa", "edu.sg",
+    "edu.tr", "edu.tw", "edu.ua", "edu.uy", "edu.ve", "edu.vn", "edu.za", "edu.zm", "eu.com", "fi.cr", "fin.ec",
+    "firm.in", "gc.ca", "geek.nz", "gen.in", "gen.nz", "gen.tr", "github.io", "gitlab.io", "go.cr", "go.id", "go.jp",
+    "go.ke", "go.kr", "go.th", "go.tz", "go.ug", "gob.ar", "gob.do", "gob.ec", "gob.es", "gob.mx", "gob.pe", "gob.ve",
+    "gouv.fr", "gov.ae", "gov.ar", "gov.au", "gov.bd", "gov.br", "gov.cn", "gov.co", "gov.cy", "gov.do", "gov.ec",
+    "gov.eg", "gov.gr", "gov.hk", "gov.il", "gov.in", "gov.it", "gov.lk", "gov.ma", "gov.my", "gov.ng", "gov.ph",
+    "gov.pk", "gov.pl", "gov.pt", "gov.py", "gov.rs", "gov.sa", "gov.sg", "gov.tr", "gov.tw", "gov.ua", "gov.uk",
+    "gov.ve", "gov.vn", "gov.za", "gov.zm", "gov.zw", "govt.nz", "gr.jp", "gub.uy", "gv.at", "health.nz",
+    "herokuapp.com", "id.au", "idf.il", "idv.hk", "idv.tw", "in.rs", "in.th", "in.ua", "ind.br", "ind.in", "info.hu",
+    "info.pl", "info.ro", "info.ve", "info.vn", "int.ar", "iwi.nz", "jus.br", "k12.il", "k12.tr", "kiev.ua", "kiwi.nz",
+    "kyiv.ua", "law.za", "leg.br", "lg.jp", "ltd.uk", "lviv.ua", "maori.nz", "mb.ca", "me.uk", "med.sa", "mi.th",
+    "mil.ae", "mil.ar", "mil.br", "mil.cn", "mil.co", "mil.in", "mil.my", "mil.nz", "mil.pe", "mil.ph", "mil.tr",
+    "mil.tw", "mil.uy", "mil.za", "mil.zw", "msk.ru", "muni.il", "my.id", "name.my", "name.tr", "name.vn", "nb.ca",
+    "ne.jp", "ne.ke", "ne.kr", "ne.tz", "ne.ug", "net.ae", "net.ar", "net.au", "net.bd", "net.br", "net.cn", "net.co",
+    "net.cy", "net.do", "net.ec", "net.eg", "net.gr", "net.hk", "net.id", "net.il", "net.in", "net.lk", "net.ma",
+    "net.mx", "net.my", "net.ng", "net.nz", "net.pe", "net.ph", "net.pk", "net.pl", "net.py", "net.ru", "net.sa",
+    "net.sg", "net.th", "net.tr", "net.tw", "net.ua", "net.uk", "net.uy", "net.ve", "net.vn", "net.za", "net.zm",
+    "netlify.app", "nf.ca", "ngo.ph", "nhs.uk", "nic.in", "nl.ca", "nom.co", "nom.es", "nom.fr", "nom.pe", "nom.ro",
+    "nom.za", "ns.ca", "nt.ca", "nu.ca", "odessa.ua", "on.ca", "or.at", "or.cr", "or.id", "or.jp", "or.ke", "or.kr",
+    "or.th", "or.tz", "or.ug", "org.ae", "org.ar", "org.au", "org.bd", "org.br", "org.cn", "org.co", "org.cy", "org.do",
+    "org.ec", "org.eg", "org.es", "org.gr", "org.hk", "org.hu", "org.il", "org.in", "org.lk", "org.ma", "org.mx",
+    "org.my", "org.ng", "org.nz", "org.pe", "org.ph", "org.pk", "org.pl", "org.pt", "org.py", "org.ro", "org.rs",
+    "org.ru", "org.sa", "org.sg", "org.tr", "org.tw", "org.ua", "org.ug", "org.uk", "org.uy", "org.ve", "org.vn",
+    "org.za", "org.zm", "org.zw", "pages.dev", "pe.ca", "pe.kr", "plc.uk", "police.uk", "qc.ca", "re.kr", "res.in",
+    "sch.ae", "sch.id", "sch.ng", "sch.sa", "sch.uk", "school.nz", "school.za", "sk.ca", "spb.ru", "uk.com", "uk.net",
+    "us.com", "vercel.app", "web.app", "web.id", "web.tr", "web.ve", "web.za", "workers.dev", "yk.ca",
+};
+
+bool IsPublicSuffix(std::string_view domain) {
+    if (!domain.empty() && domain.back() == '.') domain.remove_suffix(1);
+    return domain.find('.') == domain.npos ||
+           std::binary_search(std::begin(publicSuffixes), std::end(publicSuffixes), domain);
+}
+
 bool PathMatch(std::string_view requestPath, std::string_view cookiePath) {
     const auto bare = requestPath.substr(0, requestPath.find('?'));
     if (bare == cookiePath) return true;
@@ -428,8 +475,7 @@ void CookieJar::Store(const Url& url, std::string_view setCookie) {
         cookie.domain = url.host;
         cookie.hostOnly = true;
     } else {
-        // No public suffix list: a domain cookie needs at least two labels and has to cover the host.
-        if (domain.find('.') == domain.npos || IsAddress(url.host) || !DomainMatch(url.host, domain)) return;
+        if (IsPublicSuffix(domain) || IsAddress(url.host) || !DomainMatch(url.host, domain)) return;
         cookie.domain = domain;
         cookie.hostOnly = false;
     }
@@ -510,7 +556,7 @@ void CookieJar::Load(std::string_view text) {
         cookie.name = std::string(fields[5]);
         cookie.value = std::string(fields[6]);
         if (parsed.ec != std::errc{} || parsed.ptr != fields[4].data() + fields[4].size() || cookie.expires <= now ||
-            cookie.domain.empty() || cookie.name.empty() || cookie.path.empty() || cookie.path[0] != '/' ||
+            cookie.domain.empty() || (!cookie.hostOnly && IsPublicSuffix(cookie.domain)) || cookie.name.empty() || cookie.path.empty() || cookie.path[0] != '/' ||
             cookie.name.size() + cookie.value.size() > maxCookieSize ||
             (fields[1] != "0" && fields[1] != "1") || (fields[3] != "0" && fields[3] != "1"))
             continue;

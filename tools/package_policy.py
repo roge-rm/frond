@@ -22,7 +22,8 @@ BLUEZ_LICENCES = ('bluez-COPYING', 'bluez-COPYING.LIB', 'bluez-ecc-BSD-2-Clause'
 LICENCE_FILES = ('argparse-LICENSE', 'zip-UNLICENSE', 'monocypher-LICENCE', 'nanopb-LICENSE', 'ymfm-LICENSE', 'rtmidi-LICENSE', 'tinysoundfont-LICENSE', 'noto-sans-cjk-OFL', 'mplus-bitmap-fonts-LICENSE', 'shinonome-PUBLIC-DOMAIN', 'sqlite-PUBLIC-DOMAIN', 'stb-LICENSE', 'synce-LICENSE', *DYNARMIC_LICENCES,
                  *BLUEZ_LICENCES, 'minimp3-LICENSE', 'vo-aacenc-COPYING',
                  'vo-aacenc-NOTICE', 'vo-aacenc-NOTICE-Android', 'faad2-COPYING',
-                 'ffmpeg-COPYING.LGPLv3', 'libilbc-COPYING', 'libilbc-PATENTS', 'Apache-2.0')
+                 'ffmpeg-COPYING.LGPLv3', 'libilbc-COPYING', 'libilbc-PATENTS', 'Apache-2.0',
+                 'shine-COPYING', 'ecliptic-LICENSE')
 # Docs installed under usr/share/doc/frond/ (using-frond.md is installed as README).
 DOCS = ('developer-reference.md',)
 FILES = {
@@ -35,7 +36,7 @@ FILES = {
     'usr/share/icons/hicolor/scalable/apps/frond.svg': 0o644,
     'usr/share/mime/packages/frond.xml': 0o644,
     **{f'usr/share/doc/frond/{name}': 0o644 for name in (
-        'copyright', 'LICENSE', 'README', *LICENCE_FILES, *DOCS, 'changelog.gz')},
+        'copyright', 'LICENSE', 'README', *LICENCE_FILES, *DOCS, 'libraries.tsv', 'changelog.gz')},
 }
 # The Windows helpers Run Windows installer needs, built by make installer-shims. They sit beside
 # frond-desktop when out/installer-shims exists, so a package may or may not carry them.

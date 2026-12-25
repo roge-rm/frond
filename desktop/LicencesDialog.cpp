@@ -51,6 +51,8 @@ QString thirdPartyNotices() {
     text += bundled.isEmpty() ? QObject::tr("Qt, SDL, libslirp and the other shared libraries are the system's, with their own licences.")
                               : QObject::tr("Qt, SDL, libslirp and the other libraries that come with it are listed at the end.");
 #endif
+    text += QObject::tr("\n\nThe source code of the libraries that come with Frond is in Frond-%1-library-sources.tar at "
+                        "https://github.com/roge-rm/frond/releases").arg(QCoreApplication::applicationVersion());
     text += QObject::tr("\n\nFrond also contains:\n");
     for (const QString& line : fileText(":/licences/index.tsv").split('\n', Qt::SkipEmptyParts)) {
         const QStringList fields = line.split('\t');

@@ -32,7 +32,11 @@ public:
     bool HeadphonesIn() const override { return headphones; }
     bool SetHeadphones(bool in) override;
     void SetUsbCable(bool attached);
+    void ReplugUsbCable(bool attached);  // the same with a waiting sync left running
     bool UsbCableAttached() const { return usb; }
+    // The earliest time the cable can go back in after coming out.
+    uint64_t UsbPlugReadyAt() const { return usbPlugReadyAt; }
+    uint64_t MinimumHz() override;
     bool SetUsbDock(const std::string& device);
     Pxa270Ohci& UsbDock() const { return *board->UsbHost(); }
     std::string UsbDockState() const;
@@ -48,6 +52,7 @@ public:
     std::shared_ptr<frondSync::ActiveSyncSession> StartActiveSync(bool listApplications = false);
     bool ActiveSyncRunning() const;
     void StopActiveSync();
+    frondSync::ActiveSyncSession* ActiveSync() const { return activeSync.get(); }
     void UsbEthernetOut(const uint8_t* frame, size_t size, uint64_t now);
     void UsbEthernetPoll(uint64_t now, const uint8_t* mac, uint32_t link);
     bool UsbEthernetIn(std::vector<uint8_t>& frame);
@@ -108,7 +113,9 @@ private:
     void ApplyInputs(bool reportEdges);
     static void Alarm(void* context);
     static void Resume(void* context, bool deep);
-    void Advance(uint64_t cycles, uint64_t phasePerCycle);
+    // clocks: how much NAND, DMA and graphics work to do, one step a clock. wasAsleep: at the start of these cycles.
+    void Advance(uint64_t cycles, uint64_t phasePerCycle, uint32_t clocks, bool wasAsleep);
+    uint32_t TicksToEvent(bool asleep, bool spinning);
     void RestoreCard(bool wasInserted, const char* id);
     CfAta::Bus CompactFlashBus();
     bool RestoreCompactFlash();
@@ -143,7 +150,18 @@ private:
     uint64_t powerWakes = 0, powerReleaseAt = 0;
     std::array<uint64_t, 12> matrixReleaseAt{};
     bool dmaPending = false, sspPending = false;
+    // In the batch under way, so they take one step at its end. Not saved.
+    bool nandStarted = false, graphicsStarted = false;
     uint64_t ticks = 0, timerPhase = 0;
+    // Fast runs the CPU to the next board event; Exact stops at every OS timer tick. batchPhase is timerPhase's
+    // step for each clock of the run under way, for timer accesses inside it. NAND, DMA and graphics work takes a step every
+    // clocksPerStep clocks in both engines, whatever the memory charges are; stepPhase is the clocks into the next one.
+    // SSP work takes one step an Advance.
+    // None of these are saved.
+    static constexpr uint32_t clocksPerStep = 2;
+    bool batching = false;
+    uint64_t batchPhase = 0;
+    uint32_t stepPhase = 0;
     uint32_t uartPhase = 0, framePhase = 0;
     uint64_t nextInput = 0;
     uint64_t wifiPollAt = 0;
@@ -162,6 +180,7 @@ private:
     unsigned usbCheckpoints = 0;
     uint64_t usbHostAt = UINT64_MAX;
     uint64_t usbDockPollAt = 0;
+    uint64_t usbPlugReadyAt = 0;
     uint32_t usbDesktopLink = 0;
     std::shared_ptr<frondSync::ActiveSyncSession> activeSync;
     std::unique_ptr<frondNet::DesktopLink> usbDesktop;

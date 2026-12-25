@@ -821,6 +821,17 @@ uint32_t mmuWatchedFills(const struct ArmMmu *mmu, const uint32_t **pages) {
     return mmu->watchedFills;
 }
 
+uint32_t mmuTlbOtherPages(const struct ArmMmu *mmu, const MmuPageMapping *pages, uint32_t n, uint32_t *other) {
+    if (mmu->transTablPA == MMU_DISABLED_TTP) return 0;
+    uint32_t count = 0;
+    for (uint32_t i = 0; i < n; i++) {
+        const struct TlbEntry &e = mmu->tlb[pages[i].page];
+        if (e.gen == mmu->gen && (e.pa != pages[i].pa || ((uint32_t(e.domain) << 8) | (e.ap * 0x55u)) != pages[i].access))
+            other[count++] = i;
+    }
+    return count;
+}
+
 bool mmuTlbLive(const struct ArmMmu *mmu, uint32_t va) {
     if (mmu->transTablPA == MMU_DISABLED_TTP) return false;
     if (mmu->arm1136.enabled) {

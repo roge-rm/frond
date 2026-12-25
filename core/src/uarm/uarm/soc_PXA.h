@@ -157,6 +157,7 @@ class SocPXA : public SocGeneric<SocPXA> {
     bool SpitzMmcCard() const;
     uint64_t Run(uint64_t maxCycles, uint64_t cyclesPerSecond) override;
     uint64_t CoreHz() const override;
+    uint64_t MinimumHz() override;
     std::optional<bool> SdRemovalHandled() override;
     bool InsertPalmWifi();
     void EjectPalmWifi();
@@ -383,6 +384,8 @@ class SocPXA : public SocGeneric<SocPXA> {
     void DisarmInput();
     void FenceInput(bool on);
     std::unique_ptr<Treo650BootBoard> treoBoard;
+    // An OS timer match left pending doesn't end the batch (pxaTimrNextBatch).
+    bool timerPassPending{false};
     class PcmciaAcxWifi* PcmciaWifi();
     std::unique_ptr<H4350Board> h4350Board;
     std::unique_ptr<X51vBoard> x51vBoard;

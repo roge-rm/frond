@@ -308,7 +308,9 @@ public:
             if (conf.callbacks->CodeUnchanged(*job->snapshot)) {
                 const auto block = emitter.Install(job->result);
                 compile_thread->NoteInstalled();
-                compile_thread->NoteAheadUsed();
+                if (job->ahead) {
+                    compile_thread->NoteAheadUsed();
+                }
                 QueueAhead(*job, 1);
                 return block.entrypoint;
             }
@@ -418,6 +420,10 @@ public:
                 } else {
                     RetireRejectedBlock(*job);
                 }
+                continue;
+            }
+            if (conf.callbacks->FrondInstallLater(*job->snapshot) && !emitter.GetBasicBlock(job->location)) {
+                compile_thread->KeepReady(std::move(job));
                 continue;
             }
             if (!compile_thread->StillValid(*job) || emitter.GetBasicBlock(job->location) || !conf.callbacks->CodeUnchanged(*job->snapshot)) {

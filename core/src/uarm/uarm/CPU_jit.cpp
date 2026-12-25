@@ -6,6 +6,8 @@
 #include "arm926_jit_fetch.h"
 #include "arm926_jit_lines.h"
 #include "arm926_jit_resume.h"
+#include "spin_skip.h"
+#include "blit_hle.h"
 
 thread_local bool (*arm1136ReadBuffer)(ArmCpu*, uint32_t, unsigned, void*) = nullptr;
 thread_local const uint8_t* (*arm1136ReadBusPage)(ArmCpu*, uint32_t) = nullptr;
@@ -39,6 +41,7 @@ bool cpuSetFastEngine(bool fast) {
     return true;
 }
 void cpuSetJitSync(bool sync) { jitSetSync(sync); }
+bool cpuJitOn(const ArmCpu *cpu) { return cpu->jit != nullptr; }
 bool cpuJitExecutionCounts(const ArmCpu *cpu, uint64_t *blocks, uint64_t *instructions) {
     // The ARM920T Fast blocks JIT is the lean path's, outside the saved engine (stateFlagFast).
     if (!cpu || !cpu->jit || (cpu->jitLoopOnly && cpu->model != ArmCpuModel::arm926ejs)) return false;
@@ -59,6 +62,7 @@ bool cpuJitCacheClears(const struct ArmCpu *cpu, uint64_t *clears) {
 #else
 bool cpuSetFastEngine(bool fast) { return !fast; }
 void cpuSetJitSync(bool) {}
+bool cpuJitOn(const ArmCpu *) { return false; }
 bool cpuJitExecutionCounts(const ArmCpu *, uint64_t *, uint64_t *) { return false; }
 bool cpuJitCompileCounts(const struct ArmCpu *, uint64_t *, uint64_t *, uint64_t *) { return false; }
 void cpuSetJitCodeCacheSize(size_t) {}
@@ -99,17 +103,37 @@ static FORCE_INLINE int cpuPrvJitIo(ArmCpu *cpu, uint32_t va, unsigned size, voi
     const uint32_t pa = va + e.delta;
     if (pa < e.pa || uint64_t(pa) + size > e.ub) return 0;
     if (cpu->costMemory) {
-        // Fast at Original: the region charge, before the access as in cpuPrvMemOpExModel. A cached
-        // region needs the page's C and B bits, which only the full path has.
-        const cost::Region region = cpuPrvPxaRegion(cpu, pa);
-        if (cost::regionCached(region)) return 0;
-        const uint8_t info = cpuPrvCostInfo(false, false, false, region);
+        // Fast at Original: the charge, before the access as in cpuPrvMemOpExModel. The entry has the page's C, B
+        // and X bits, which a device in a cached region needs (a flash chip's or DiskOnChip's registers).
+        const uint8_t info = cpuPrvCostInfo(e.info & 1, e.info & 2, e.info & 4, cpuPrvPxaRegion(cpu, pa));
         const uint32_t mva = cpuPrvXscaleMva(cpu, va);
         cpuPrvCostAccess(cpu, mva, info, write);
         if (size == 8) cpuPrvCostAccess(cpu, mva + 4, info, write);
     }
     *ok = e.aF(e.uD, pa, size, write, buf);
     return cpuPrvJitPageGen(cpu) == gen ? 1 : 2;
+}
+
+void cpuSetDelayCounter(ArmCpu *cpu, uint32_t pa, uint64_t (*clocks)(void *, uint32_t), void *context) {
+    cpu->delayCounter = pa;
+    cpu->delayClocks = clocks;
+    cpu->delayContext = context;
+}
+
+static const struct HostTlbIoEntry *cpuPrvDelayEntry(ArmCpu *cpu, uint32_t va) {
+    const struct HostTlb &t = cpu->mem->hostTlb;
+    const struct HostTlbIoEntry &e = t.ioRead[hostTlbIoIndex(va)];
+    return cpu->delayCounter && e.key == hostTlbKey(t.gen, va, cpu->privileged) && va + e.delta == cpu->delayCounter
+               ? &e : nullptr;
+}
+
+uint64_t cpuJitDelayClocks(ArmCpu *cpu, uint32_t va, uint32_t ticks) {
+    return cpuPrvDelayEntry(cpu, va) ? cpu->delayClocks(cpu->delayContext, ticks) : 0;
+}
+
+bool cpuJitDelayRead(ArmCpu *cpu, uint32_t va, uint32_t *value) {
+    const struct HostTlbIoEntry *const e = cpuPrvDelayEntry(cpu, va);
+    return e && e->aF(e->uD, cpu->delayCounter, 4, false, value);
 }
 
 int cpuJitIoRead(ArmCpu *cpu, uint32_t va, unsigned size, void *buf, bool *ok, uint64_t gen) {
@@ -483,6 +507,9 @@ static const uint8_t *cpuPrvTableWord(void *ctx, uint32_t pa) {
 
 uint32_t cpuJitTtb(ArmCpu *cpu) { return mmuGetTTP(cpu->memorySystem.mmu); }
 
+uint32_t cpuJitTlbOtherPages(ArmCpu *cpu, const MmuPageMapping *pages, uint32_t n, uint32_t *other) {
+    return mmuTlbOtherPages(cpu->memorySystem.mmu, pages, n, other);
+}
 bool cpuJitTlbLive(ArmCpu *cpu, uint32_t va) { return mmuTlbLive(cpu->memorySystem.mmu, va); }
 
 void cpuJitSetFillWatch(ArmCpu *cpu, const uint8_t *pages) { mmuSetFillWatch(cpu->memorySystem.mmu, pages); }
@@ -504,6 +531,12 @@ bool cpuJitCodePaMemo(ArmCpu *cpu, uint32_t va, uint32_t *pa, uint32_t *access, 
     if (!MMU_TRANSLATE_RESULT_OK(r)) return false;
     *pa = cpuPrvArm920FoldPa(cpu, MMU_TRANSLATE_RESULT_PA(r));
     return true;
+}
+
+void cpuJitWalkMemo(ArmCpu *cpu, uint32_t va, MmuCodeWalkMemo *memo) {
+    memo->result = mmuWalkPageMemo(cpu->memorySystem.mmu, va, &memo->access, memo, cpuPrvTableWord, cpu);
+    if (memo->n == 0xff) memo->n = 0;
+    for (uint8_t i = 0; i < memo->n; i++) memo->pa[i] = cpuPrvArm920FoldPa(cpu, memo->pa[i]);
 }
 
 uint32_t cpuJitMemoPage(ArmCpu *cpu, const MmuCodeWalkMemo *memo) {
@@ -560,6 +593,18 @@ uint64_t cpuJitPermContext(ArmCpu *cpu) {
 static void cpuPrvJitCodeWritten(void *ctx, uint8_t *page, uint8_t *flags, uint32_t offset, uint32_t size,
                                  const void *data) {
     ArmCpu *cpu = (ArmCpu *)ctx;
+    if (cpu->jit && cpu->xscale) {
+        // Lines flagged only for table words hold no code, fetch buffer or match, and a word stored over itself
+        // moves no mapping.
+        uint8_t code = 0;
+        for (uint32_t line = offset >> 6; line <= (offset + size - 1) >> 6; line++) code |= flags[line];
+        const auto *ram = (const ArmRam *)cpu->mem->regions[REGION_RAM].uD;
+        if (!(code & ~RAM_LINE_TABLE) && ram && uintptr_t(page) - uintptr_t(ram->buf.buffer) < ram->sz) {
+            if (data && size == 4 && !(offset & 3) && !std::memcmp(page + offset, data, 4)) return;
+            jitTableWordsWritten(cpu->jit, ram->adr + uint32_t(page - ram->buf.buffer) + offset, size, data);
+            return;
+        }
+    }
     cpuPrvIdleForget(cpu, page);
     icacheDropFetchedHost(cpu->ic, page + offset, size);
     if (cpu->jit && cpu->xscale) {
@@ -728,6 +773,7 @@ bool cpuJitSwiHalts(const ArmCpu *cpu, uint32_t returnPc) { return cpu->jitSwiHa
 bool cpuJitAccessPcsStartBlocks(const ArmCpu *cpu) { return cpu->jitAccessPcsStartBlocks; }
 
 bool cpuJitPrivileged(ArmCpu *cpu) { return cpu->privileged; }
+bool cpuJitAtBlit(const ArmCpu *cpu, uint32_t pc) { return cpu->blitHead && pc == cpu->blitHead; }
 
 Pxa270wmmx *cpuJitWmmx(ArmCpu *cpu) { return cpu->wmmx; }
 
@@ -1720,6 +1766,7 @@ void cpuSetJitHot(ArmCpu *cpu, uint32_t hot) {
 }
 
 void cpuSetJitTtbTags(ArmCpu *cpu, bool on) {
+    cpu->jitTtbTags = on;
     if (cpu->jit) jitSetTtbTags(cpu->jit, on);
 }
 
@@ -2000,6 +2047,8 @@ bool cpuJitPlain(ArmCpu *cpu, uint32_t pc, uint32_t word, bool thumb) {
         return false;
     // A Zodiac TwGfx entry (zodiac_twgfx_hle.h): the JIT's interpreter fallback runs the call as host code.
     if (unlikely(twgfxhle::Armed()) && !thumb && twgfxhle::EntryAt(pc) >= 0) return false;
+    // The software blit's row start (blit_hle.h).
+    if (unlikely(cpu->blit != nullptr) && !thumb && blitRowAt(cpu, pc, word)) return false;
     // A WinCE slot routine's head: the JIT's interpreter fallback runs the routine natively (Env::Hle).
     if (unlikely(cpu->jitFcseMva) && !thumb && cpuJitWinceHleHead(cpu, pc, word)) return false;
     if (cpuPrvArmOnly<ARM_KIND_ANY>(cpu) && !cpu->saLate) return !thumb && !(pc & 3) && cpuPrvArm7100JitPlain(word);
@@ -2144,9 +2193,10 @@ bool cpuJitPlain(ArmCpu *cpu, uint32_t pc, uint32_t word, bool thumb) {
         if (xscaleLdm) return true;
         if (pxa310 && (word & 0x0f000010) == 0x0e000000 && ((word >> 8) & 14) == 0)
             return pxa3xxWmmxJitValid(word);
-        // The ARM710T and the StrongARM Psions run EPOC, which has no Palm OS syscall dispatch: those loads are
-        // plain there.
-        if ((cpu->model == ArmCpuModel::arm710t || cpu->saLate) &&
+        // Without Palm OS syscall patches those loads are plain (patchDispatchAddPatch drops translated code). The
+        // ARM710T and the StrongARM Psions run EPOC and the Zaurus Linux, which have no such dispatch.
+        if ((cpu->model == ArmCpuModel::arm710t || cpu->saLate ||
+             (cpu->jitTtbTags && patchDispatchEmpty(cpu->patchDispatch))) &&
             (cpuPrvJitLdrWord(word, 9, 12) || cpuPrvJitLdrWord(word, 12, 15)))
             return cpuPrvJitPlainArm(word, false, false);
         const int syscall = cpuPrvJitSyscallPlain(cpu, pc, word);
@@ -2200,11 +2250,8 @@ void cpuPrvJitInval(void *ctx, uint32_t va, uint32_t size, bool guest) {
         jitInvalidate(cpu->jit, va, size);
     else if (guest)
         jitGuestInvalidateAll(cpu->jit, cpu->curInstrPC);
-    else {
-        cpu->pxa310ColdSlices = 0;
-        cpu->pxa310InterpreterSlices = 0;
+    else
         jitClear(cpu->jit);
-    }
 }
 
 // FROND_JIT overrides the engine for the PXA and OMAP cores. The ARM920T's per-instruction JIT is its
@@ -2281,7 +2328,6 @@ static JitKernelNote cpuPrvKernelNote(ArmCpu *cpu, bool abort) {
 template <int memorySystemKind>
 uint32_t cpuPrvCycleJit(struct ArmCpu *cpu, uint32_t cycles) {
     uint32_t acc = 0;
-    uint32_t translated = 0;
     CycleProgress progress(cpu, &acc);
     static bool faultReported = false;
     // An idle skip and the run after it show peripherals the time at the start of the run
@@ -2297,6 +2343,25 @@ uint32_t cpuPrvCycleJit(struct ArmCpu *cpu, uint32_t cycles) {
             if (cpu->slowPath) break;
             continue;
         }
+        // A pass of a likely idle loop, noted as it runs (spin_skip.h).
+        if (unlikely(cpu->spin && spinRecording(cpu->spin))) {
+            cpu->jitResume = false;
+            SpinNext next;
+            while ((next = spinBeforeInstruction(cpu, cpu->costClock + acc, cycles - acc)) == SpinNext::record) {
+                cpuPrvJitInterpretOne<memorySystemKind>(cpu, acc);
+                spinAfterInstruction(cpu, cpu->costClock + acc);
+                if (cpu->slowPath || acc >= cycles) break;
+            }
+            if (next == SpinNext::hold) acc = cycles;
+            if (cpu->slowPath) break;
+            continue;
+        }
+        // A row of a software blit the last call ended in, or an interrupt came in (blit_hle.h).
+        if (allowSkips && unlikely(cpu->blitHead && cpu->regs[REG_NO_PC] == cpu->blitHead) && cpu->blit &&
+            !cpu->slowPath && blitRun(cpu, acc, cycles)) {
+            cpu->jitResume = false;
+            continue;
+        }
         // The rest of a block a cut run left goes to the interpreter, up to its next taken branch.
         if (cpu->jitResume) {
             cpu->jitResume = false;
@@ -2309,7 +2374,7 @@ uint32_t cpuPrvCycleJit(struct ArmCpu *cpu, uint32_t cycles) {
                     // A skipped loop's head goes back to the JIT, which hands it to the skip.
                     const uint32_t next = cpu->regs[REG_NO_PC];
                     if (next == cpu->idleHeads[0] || next == cpu->idleHeads[1] || cpuPrvDelayHead(cpu, next) ||
-                        next == cpu->pollHeads[0] || next == cpu->pollHeads[1])
+                        next == cpu->pollHeads[0] || next == cpu->pollHeads[1] || cpuJitAtBlit(cpu, next + 8))
                         break;
                     if (acc >= cycles) {
                         cpu->jitResume = true;
@@ -2330,7 +2395,6 @@ uint32_t cpuPrvCycleJit(struct ArmCpu *cpu, uint32_t cycles) {
         // Late charges: the log's time field holds runs up to cpuLateMaxBudget.
         const uint32_t room = cpu->lateOn ? std::min(cycles - acc, cpuLateMaxBudget) : cycles - acc;
         const uint32_t ran = jitRun(cpu->jit, cpu->regs, cpsr, room, stop);
-        translated += ran;
         acc += ran;
         cpu->costInJitRun = false;
         // The run's memory charges (Fast at Original).
@@ -2362,6 +2426,17 @@ uint32_t cpuPrvCycleJit(struct ArmCpu *cpu, uint32_t cycles) {
         if (allowSkips && stop == FROND_JIT_INTERPRET && !cpu->slowPath && acc < cycles &&
             (cpu->regs[REG_NO_PC] == cpu->pollHeads[0] || cpu->regs[REG_NO_PC] == cpu->pollHeads[1]))
             acc += cpuPrvPollSkip(cpu, cycles - acc);
+        // A Windows CE API call's trap: an idle loop goes to its next interrupt (spin_skip.h).
+        if (cpu->spin && allowSkips && stop == FROND_JIT_INTERPRET && !cpu->slowPath && acc < cycles &&
+            cpu->regs[REG_NO_PC] >> 16 == 0xf000) {
+            const SpinNext next = spinAtTrap(cpu, cpu->costClock + acc, cycles - acc);
+            if (next == SpinNext::hold) acc = cycles;
+            if (next != SpinNext::run) continue;
+        }
+        // A row of the software blit (blit_hle.h).
+        if (allowSkips && cpu->blit && stop == FROND_JIT_INTERPRET && !cpu->slowPath && acc < cycles &&
+            cpuJitAtBlit(cpu, cpu->regs[REG_NO_PC] + 8) && blitRun(cpu, acc, cycles))
+            continue;
         if (stop == FROND_JIT_FAULT && !faultReported) {
             faultReported = true;
             fprintf(stderr, "jit: data access fault near pc=0x%08x, guest state is not exact\n",
@@ -2395,6 +2470,7 @@ uint32_t cpuPrvCycleJit(struct ArmCpu *cpu, uint32_t cycles) {
                     break;
                 }
                 const uint32_t pc = cpu->regs[REG_NO_PC];
+                if (cpuJitAtBlit(cpu, pc + 8)) break;  // to the host's version
                 uint32_t word;
                 const bool toRun = cpuJitFetch(cpu, pc, &word) && cpuJitPlain(cpu, pc, word, cpu->T);
                 if (kernelStats) jitKernelNoteOutcome(noted, toRun ? 2 : 3);
@@ -2427,16 +2503,6 @@ uint32_t cpuPrvCycleJit(struct ArmCpu *cpu, uint32_t cycles) {
     }
 
     if (kernelStats) jitKernelNoteClocks(acc, cpu->costClocks.core);
-    const auto &policy = cpu->pxa310JitPolicy;
-    if (policy.coldSlices && policy.interpreterSlices) {
-        // After a cold stretch, run through the interpreter before trying translated code again.
-        if (!acc || translated > (acc >> 2)) {
-            cpu->pxa310ColdSlices = 0;
-        } else if (++cpu->pxa310ColdSlices == policy.coldSlices) {
-            cpu->pxa310ColdSlices = 0;
-            cpu->pxa310InterpreterSlices = policy.interpreterSlices;
-        }
-    }
     return acc;
 }
 
@@ -2750,6 +2816,10 @@ void cpuDropJit(ArmCpu *cpu) {
         cpu->memorySystem.mmu->arm1136DropContext = nullptr;
     }
     cpuLateStop(cpu);
+    spinDestroy(cpu->spin);
+    cpu->spin = nullptr;
+    blitDestroy(cpu->blit);
+    cpu->blit = nullptr;
     jitDestroy(cpu->jit);
     cpu->jit = nullptr;
     cpu->jitArm926Blocks = false;
@@ -3150,6 +3220,7 @@ void cpuJitIdleSkips(uint64_t *skips, uint64_t *cycles) { *skips = *cycles = 0; 
 void cpuSetDelaySkip(bool) {}
 void cpuJitDelaySkips(uint64_t *skips, uint64_t *cycles) { *skips = *cycles = 0; }
 void cpuSetDelayTimer(ArmCpu *, uint32_t, bool (*)(void *, uint32_t, uint32_t *), void *, CpuDelayProfile) {}
+void cpuSetDelayCounter(ArmCpu *, uint32_t, uint64_t (*)(void *, uint32_t), void *) {}
 void cpuSetPollSkip(bool) {}
 void cpuJitPollSkips(uint64_t *skips, uint64_t *cycles) { *skips = *cycles = 0; }
 void cpuSetPollPeek(ArmCpu *, bool (*)(void *, uint32_t, uint32_t *), void *) {}

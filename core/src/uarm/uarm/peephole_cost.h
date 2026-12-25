@@ -39,13 +39,13 @@ inline bool conditionPasses(uint32_t cond, uint32_t f) {
 
 }  // namespace detail
 
-// Runs words from index 0 with regs (r0-r15) and flags (NZCV in bits 31-28) until a BX, an unknown form
+// Runs words from index first with regs (r0-r15) and flags (NZCV in bits 31-28) until a BX, an unknown form
 // or maxSteps instructions. charge(cost) is called before each instruction runs, then access(va, store)
 // for each of its loads and stores. Returns the instructions run.
 template <typename Charge, typename Access>
 inline uint32_t runRoutine(const uint32_t* words, size_t count, uint32_t* regs, uint32_t& flags, Core core,
-                           Charge&& charge, Access&& access, uint32_t maxSteps = 1u << 24) {
-    size_t i = 0;
+                           Charge&& charge, Access&& access, uint32_t maxSteps = 1u << 24, size_t first = 0) {
+    size_t i = first;
     uint32_t steps = 0;
     while (i < count && steps < maxSteps) {
         const uint32_t w = words[i];

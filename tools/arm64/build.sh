@@ -3,6 +3,7 @@
 # The checkout is at /src with build/arm64/source, a copy of core/, mounted over core/.
 set -eu
 cd /src
+. packaging/core-build.mk
 JOBS=${JOBS:-10}
 TRIPLE=aarch64-linux-gnu
 export PKG_CONFIG_LIBDIR=/usr/lib/$TRIPLE/pkgconfig:/usr/share/pkgconfig
