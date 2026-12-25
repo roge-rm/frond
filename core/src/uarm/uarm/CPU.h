@@ -176,7 +176,7 @@ bool cpuArm920PeekStep(ArmCpu*, uint32_t va, uint32_t* word, uint8_t** note, uin
 // cpuArm920RunExact's progress, for the machine's callbacks during the run: instructions finished, their clocks, and
 // the running instruction's pc, word and CPSR flags (cpu->flags) before it ran. After the run they're the last one's.
 // A callback sets stopAfter to end the run after the running instruction. cpuArm926RunTimedFast keeps in stretch the
-// clocks before the first instruction since its last fetch outside the page memo, where an Exact run would start.
+// clocks where an Exact run would start: at its last fetch outside the page memo, or after its last MSR CPSR.
 struct ArmExactRun {
     uint32_t count, accBefore, pc, instr, flags;
     bool stopAfter;

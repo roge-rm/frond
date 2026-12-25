@@ -3337,7 +3337,13 @@ static uint32_t cpuPrvRunExact(ArmCpu *cpu, uint32_t budget, uint32_t count, con
         } else {
             const uint8_t bit = uint8_t(1u << ((pc & 31) / 4));
             if (!(line->armNote[2] & bit)) {
-                if (!check(context, instr, line->armNote, bit)) break;
+                if (!check(context, instr, line->armNote, bit)) {
+                    if constexpr (!timedStop) break;
+                    // MSR CPSR stays in the run. Exact steps it alone and starts a new run after it.
+                    const bool msrCpsr = (instr & 0x0ff0fff0) == 0x0120f000 || (instr & 0x0ff0f000) == 0x0320f000;
+                    if (instr >> 28 == 15 || !msrCpsr) break;
+                    heldFetch = true;
+                }
                 if constexpr (arm926 && (!observe || fast) && !timedStop) {
                     const bool delay = pc == delayPc;
                     const bool blank = pc == blankCheckPc;
