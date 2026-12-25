@@ -69,9 +69,10 @@ public:
         }
     }
 
-    bool Attach(ArmMem* mem, PxaGpio* gpioPins, GetEmuTime guestTime, Reschedule schedule) {
+    bool Attach(ArmMem* mem, PxaGpio* gpioPins, GetEmuTime guestTime, GetEmuTime batteryTime, Reschedule schedule) {
         gpio = gpioPins;
         clock = guestTime;
+        wireClock = batteryTime;
         reschedule = schedule;
         // SPL reads an unasserted diagnostic strap on GPIO93. AF1 uses the same pad for the
         // HotSync direct key, whose wake level comes from the keypad instead.
@@ -83,7 +84,7 @@ public:
         if (pins.batteryWire != TreoPins::none) {
             pxaGpioSetPolledInput(gpio, pins.batteryWire, [](void* context) {
                 const auto& board = *static_cast<Treo650BootBoard*>(context);
-                return board.wire.Level(board.Now());
+                return board.wire.Level(board.WireTime());
             }, this);
             pxaGpioSetPeripheralObserver(gpio, [](void* context) {
                 static_cast<Treo650BootBoard*>(context)->RefreshBatteryWire();
@@ -330,11 +331,11 @@ private:
     static constexpr unsigned externalPowerPin = 0, chargerEnablePin = 27;
 
     Ds2761& Battery() { return pins.asic ? asic.Battery() : gpioBattery; }
-    uint64_t Now() const { return clock.getTimeF(clock.userdata); }
+    uint64_t WireTime() const { return wireClock.getTimeF(wireClock.userdata); }
     void RefreshBatteryWire() {
         const bool low = pxaGpioGetState(gpio, pins.batteryWire) == PxaGpioStateLow &&
                          !pxaGpioIsInput(gpio, pins.batteryWire);
-        wire.SetHost(gpioBattery, low, Now());
+        wire.SetHost(gpioBattery, low, WireTime());
     }
 
     template <typename T>
@@ -473,6 +474,7 @@ private:
     std::unique_ptr<frondRadio::CdmaModem> cdma;
     bool loadedRadioState = false;
     GetEmuTime clock{};
+    GetEmuTime wireClock{};  // with the cycles already run in this batch
     Reschedule reschedule{};
     BatteryPower battery;
     uint32_t failedAddress = 0;

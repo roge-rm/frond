@@ -809,7 +809,13 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
             if (!sp.nand) ERR("cannot initialize Treo DiskOnChip");
         }
         treoBoard = std::make_unique<Treo650BootBoard>(treo700 ? nullptr : sp.nand, treoPins(deviceType));
-        if (!treoBoard->Attach(mem, gpio, getEmuTime, rescheduleCb)) ERR("cannot map Treo boot board");
+        // The battery wire's pulses are shorter than a batch.
+        const GetEmuTime wireTime{[](void* context) {
+            auto* self = static_cast<SocPXA*>(context);
+            return self->GetTime() + self->scheduler->ElapsedNsec(
+                cpuCyclesInProgress(self->cpu), self->runningCyclesPerSecond);
+        }, this};
+        if (!treoBoard->Attach(mem, gpio, getEmuTime, wireTime, rescheduleCb)) ERR("cannot map Treo boot board");
         treoPace = std::make_unique<TreoPace>(*this);
         syscallDispatchSetRomPace(syscallDispatch, treoPace.get());
     }
@@ -2448,6 +2454,7 @@ void SocPXA::OnLoad(SavestateLoader<ChunkType> &loader) {
                 deviceKey(dev, key, false);
             deviceKey(dev, keyIdVoice, false);
         }
+        if (treoBoard) pxaKpcReleaseAll(kpc);
     }
     if (audioQueue) audioQueueClear(audioQueue);
     if (fastAudio) {
@@ -2459,7 +2466,6 @@ void SocPXA::OnLoad(SavestateLoader<ChunkType> &loader) {
     if (!RestoringCheckpoint()) {
         SchedulePcmTask();
         keypadReset(kp);
-        if (treoBoard) pxaKpcReleaseAll(kpc);
         UpdateSchedulePcm();
     }
     SetFramebufferDirty();
