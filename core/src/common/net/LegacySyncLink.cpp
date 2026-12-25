@@ -50,6 +50,7 @@ struct Served {
     uint32_t acknowledged{};
     uint32_t sent{};                       // bytes given to libslirp
     Secret secret;
+    Newest ours, theirs;
     std::optional<uint32_t> peerEnd;       // where the handheld's side ends
     // closed: the handheld has our end. peerClosed: we have its end.
     bool answered{false}, reset{false}, closing{false}, closed{false}, peerClosed{false};
@@ -83,6 +84,7 @@ struct Dial {
     size_t pendingAt{};
     uint32_t given{};  // bytes taken from the pipe
     Secret secret;
+    Newest ours, theirs;
     bool shut{false}, readEnded{false};
     uint64_t started{}, shutAt{};
 
@@ -98,7 +100,7 @@ struct Dial {
 
 struct LegacySyncLink::Impl final : IpNetwork {
     Impl(std::shared_ptr<frondSync::ActiveSyncSession> session, bool usb)
-        : session(std::move(session)), ppp(*this, Options(usb)) {}
+        : session(std::move(session)), ppp(*this, Options(usb)), nudge(usb) {}
 
     static frondModem::PppServer::Options Options(bool usb) {
         frondModem::PppServer::Options options;
@@ -203,6 +205,7 @@ struct LegacySyncLink::Impl final : IpNetwork {
             if (tcp->flags & rst) served.reset = true;
             else if (Reached(tcp->End(), served.next)) served.next = tcp->End();
             if (tcp->flags & ack) served.received = tcp->acknowledged;
+            if (served.ours.Take(*tcp) && !OnlyPings(served)) nudge.Asked(&served);
             Send(Bytes(ip, ip + size), served.secret.In(*tcp));
         });
         in_addr address{htonl(hostAddress)};
@@ -219,7 +222,12 @@ struct LegacySyncLink::Impl final : IpNetwork {
         return true;
     }
 
+    // Once RAPI is up, port 5679 only has a 4 byte question every 5 s and its answer, whose frames are too short to be
+    // held back. Echoes for those would never stop.
+    bool OnlyPings(const Served& served) const { return &served == &control && dial && dial->connected; }
+
     void FromServed(Served& served, const Tcp& tcp, const uint8_t* ip, size_t size, uint64_t now) {
+        if (served.theirs.Take(tcp) && !OnlyPings(served)) nudge.Said(&served);
         if (tcp.flags & ack) served.acknowledged = served.secret.acknowledged = tcp.acknowledged;
         if (served.closing) {
             // libslirp is done with it. Take what still comes until both sides have ended.
@@ -375,6 +383,7 @@ struct LegacySyncLink::Impl final : IpNetwork {
         if (tcp->Opens()) dial.first = tcp->sequence, dial.asked = true;
         if (tcp->flags & fin) dial.end = tcp->End();
         if (tcp->flags & rst) dial.ended = true;
+        if (dial.ours.Take(*tcp)) nudge.Asked(&dial);
         Send(Bytes(ip, ip + size), dial.secret.In(*tcp));
     }
 
@@ -384,6 +393,7 @@ struct LegacySyncLink::Impl final : IpNetwork {
             if ((tcp.flags & (ack | rst)) == ack) Send(Segment(tcp.destination, rapiPort, tcp.acknowledged, 0, rst));
             return;
         }
+        if (dial->theirs.Take(tcp)) nudge.Said(dial.get());
         if (!dial->connected && (tcp.flags & ack) && tcp.acknowledged == dial->first + 1) {
             if (tcp.flags & rst) dial->refused = true;
             else if (tcp.flags & syn) dial->connected = true;
@@ -502,7 +512,8 @@ struct LegacySyncLink::Impl final : IpNetwork {
         // Everything up to the last frame, and a little more if others followed it.
         if (framedSecret) secretInPpp = ppp.Available(), framedSecret = false;
         const bool carrier = ppp.Carrier(now);
-        if (state == State::negotiating && ppp.IpcpOpen()) state = State::up;
+        if (state == State::negotiating && ppp.IpcpOpen()) state = State::up, nudge.Asked(nullptr);
+        if (nudge.Due(now, ppp.Available(), ppp.MidFrame())) ppp.Echo();
         if (!SessionOver() && (!carrier || ppp.GetPhase() == frondModem::PppServer::Phase::Terminating))
             session->GiveUp(state == State::negotiating ? "The handheld didn't finish connecting. Connect it again."
                                                         : "Windows Mobile disconnected.", true);
@@ -552,6 +563,7 @@ struct LegacySyncLink::Impl final : IpNetwork {
 
     const std::shared_ptr<frondSync::ActiveSyncSession> session;
     frondModem::PppServer ppp;
+    Nudge nudge;
     State state{State::waiting};
     Greeting greeting;
     std::string_view text;  // what's left of the answer to CLIENT
@@ -574,6 +586,7 @@ LegacySyncLink::~LegacySyncLink() { Lost(); }
 LegacySyncLink::State LegacySyncLink::GetState() const { return impl->state; }
 
 void LegacySyncLink::FromDevice(const uint8_t* data, size_t size, uint64_t nowNs) {
+    if (size) impl->nudge.Heard(nowNs);
     for (size_t i = 0; i < size && impl->state != State::closed; ++i) {
         if (impl->state != State::waiting) impl->ppp.FromModem(data + i, 1, nowNs);
         if (impl->greeting.Take(data[i], nowNs, impl->state != State::waiting)) impl->StartOver(nowNs);

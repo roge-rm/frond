@@ -37,6 +37,7 @@ struct Connection {
     uint32_t first{}, next{}, received{};  // our first and next sequence numbers, and the handheld's next
     uint32_t acknowledged{}, sent{};       // sent is bytes given to libslirp
     Secret secret;
+    Newest ours, theirs;
     std::optional<uint32_t> peerEnd;  // where the handheld's side ends
     bool answered{false}, reset{false};
     // The link ends the connection itself, without libslirp. It's over once each side has the other's end.
@@ -50,8 +51,8 @@ struct Connection {
 }  // namespace
 
 struct SerialSyncLink::Impl final : IpNetwork {
-    explicit Impl(std::shared_ptr<frondSync::ActiveSyncSession> session)
-        : session(std::move(session)), ppp(*this, Options()) {}
+    Impl(std::shared_ptr<frondSync::ActiveSyncSession> session, bool usb)
+        : session(std::move(session)), ppp(*this, Options()), nudge(usb) {}
 
     static frondModem::PppServer::Options Options() {
         frondModem::PppServer::Options options;
@@ -185,11 +186,13 @@ struct SerialSyncLink::Impl final : IpNetwork {
         if (tcp->flags & rst) connection.reset = true;
         else if (Reached(tcp->End(), connection.next)) connection.next = tcp->End();
         if (tcp->flags & ack) connection.received = tcp->acknowledged;
+        if (connection.ours.Take(*tcp)) nudge.Asked(&connection);
         Send(Bytes(ip, ip + size), connection.secret.In(*tcp));
     }
 
     // A packet for the connection. One with data waits for its turn, the rest can go ahead of it.
     void Take(Connection& connection, const Tcp& tcp, const uint8_t* ip, size_t size, uint64_t now) {
+        if (connection.theirs.Take(tcp)) nudge.Said(&connection);
         if (connection.stack && (tcp.data || (tcp.flags & fin))) {
             if (connection.waiting.size() < queueLimit) connection.waiting.emplace_back(ip, ip + size);
         } else FromHandheld(connection, tcp, ip, size, now);
@@ -317,7 +320,8 @@ struct SerialSyncLink::Impl final : IpNetwork {
         // Everything up to the last frame, and a little more if others followed it.
         if (framedSecret) secretInPpp = ppp.Available(), framedSecret = false;
         const bool carrier = ppp.Carrier(now);
-        if (state == State::negotiating && ppp.IpcpOpen()) state = State::up;
+        if (state == State::negotiating && ppp.IpcpOpen()) state = State::up, nudge.Asked(nullptr);
+        if (nudge.Due(now, ppp.Available(), ppp.MidFrame())) ppp.Echo();
         if (!SessionOver() && (!carrier || ppp.GetPhase() == frondModem::PppServer::Phase::Terminating))
             session->GiveUp(state == State::negotiating ? "The handheld didn't finish connecting. Connect it again."
                                                         : "Windows Mobile disconnected.", true);
@@ -374,6 +378,7 @@ struct SerialSyncLink::Impl final : IpNetwork {
 
     const std::shared_ptr<frondSync::ActiveSyncSession> session;
     frondModem::PppServer ppp;
+    Nudge nudge;
     State state{State::waiting};
     Greeting greeting;
     std::string_view text;  // what's left of the answer to CLIENT
@@ -388,8 +393,8 @@ struct SerialSyncLink::Impl final : IpNetwork {
     uint64_t closeBy{0};
 };
 
-SerialSyncLink::SerialSyncLink(std::shared_ptr<frondSync::ActiveSyncSession> session, bool)
-    : impl(std::make_unique<Impl>(std::move(session))) {
+SerialSyncLink::SerialSyncLink(std::shared_ptr<frondSync::ActiveSyncSession> session, bool usb)
+    : impl(std::make_unique<Impl>(std::move(session), usb)) {
     // One that another link had already.
     if (impl->session->connections) impl->Lost();
 }
@@ -399,6 +404,7 @@ SerialSyncLink::~SerialSyncLink() { Lost(); }
 SerialSyncLink::State SerialSyncLink::GetState() const { return impl->state; }
 
 void SerialSyncLink::FromDevice(const uint8_t* data, size_t size, uint64_t nowNs) {
+    if (size) impl->nudge.Heard(nowNs);
     for (size_t i = 0; i < size && impl->state != State::closed; ++i) {
         if (impl->state != State::waiting) {
             impl->ppp.FromModem(data + i, 1, nowNs);
