@@ -127,8 +127,9 @@ class ActiveSyncSession {
     // Serves Desktop AirSync until the guest's sync finishes. Returns the summary.
     std::string SyncPocketOutlook(FrondRapi* client, SyncProfile& profile, const std::string& key,
                                   const std::string& guid, const std::vector<PimKind>& kinds);
-    // Reads Pocket Outlook over a legacy handheld's own replication. Returns the summary.
-    std::string ReadPocketOutlook(FrondRapi* client, const std::vector<PimKind>& kinds);
+    // Syncs Pocket Outlook over a legacy handheld's own replication. Returns the summary.
+    std::string ReplicatePocketOutlook(FrondRapi* client, SyncProfile& profile, const std::string& key,
+                                       const std::string& guid, const std::vector<PimKind>& wanted);
     std::mutex replicationMutex;
     std::vector<std::shared_ptr<SyncPipe>> replicationPipes;
     bool replicationWanted{false};

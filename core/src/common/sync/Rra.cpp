@@ -1,11 +1,13 @@
 #include "Rra.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <stdexcept>
 
 namespace frondSync {
 namespace {
-constexpr uint16_t objectRequest = 0x67, notify = 0x69, reply = 0x6c, listTypes = 0x6f, subscribe = 0x70;
+constexpr uint16_t objectState = 0x65, removeObject = 0x66, objectRequest = 0x67, notify = 0x69, reply = 0x6c, listTypes = 0x6f, subscribe = 0x70,
+                   failed = 0x6e;
 constexpr uint32_t stopMarker = 0xffffffff;
 constexpr uint16_t int16Type = 2, int32Type = 3, uint16Type = 18, uint32Type = 19, textType = 31,
                    timeType = 64, blobType = 65;
@@ -13,6 +15,8 @@ constexpr uint16_t int16Type = 2, int32Type = 3, uint16Type = 18, uint32Type = 1
 constexpr size_t mostTypes = 64, mostRecords = 65536, mostRecordBytes = 4 << 20, mostValues = 1024;
 // Records asked for at a time.
 constexpr size_t batch = 64;
+// In an answer to a delete, and what the handheld says to a delete of a record it doesn't have.
+constexpr uint32_t deletedFlags = 0x80000001, noSuchRecord = 0x80070057;
 
 uint16_t Get16(const uint8_t* data) { return uint16_t(data[0] | data[1] << 8); }
 uint32_t Get32(const uint8_t* data) { return uint32_t(Get16(data)) | uint32_t(Get16(data + 2)) << 16; }
@@ -118,6 +122,27 @@ std::string RraText(const RraValue& value) {
     return value.type == textType ? Utf8(value.data.data(), value.data.size()) : std::string();
 }
 
+Bytes RraTextData(const std::string& utf8) {
+    Bytes out;
+    if (utf8.empty()) return out;
+    for (size_t i = 0; i < utf8.size();) {
+        const uint8_t first = uint8_t(utf8[i++]);
+        const int more = first < 0x80 ? 0 : first >= 0xc2 && first < 0xe0 ? 1 : (first & 0xf0) == 0xe0 ? 2 : first >= 0xf0 && first < 0xf5 ? 3 : -1;
+        uint32_t c = more == 0 ? first : first & (0x3f >> std::max(more, 0));
+        int left = std::max(more, 0);
+        for (; left && i < utf8.size() && (uint8_t(utf8[i]) & 0xc0) == 0x80; --left) c = c << 6 | (uint8_t(utf8[i++]) & 0x3f);
+        if (more < 0 || left || c > 0x10ffff || (c >= 0xd800 && c < 0xe000)) c = 0xfffd;
+        if (!c) continue;
+        if (c >= 0x10000) {
+            Put16(out, uint16_t(0xd800 + ((c - 0x10000) >> 10)));
+            c = 0xdc00 + ((c - 0x10000) & 0x3ff);
+        }
+        Put16(out, uint16_t(c));
+    }
+    Put16(out, 0);
+    return out;
+}
+
 RraClient::RraClient(SyncStream& command, SyncStream& data, Waits waits) : command(command), data(data), waits(waits) {}
 
 void RraClient::Send(uint16_t code, const Bytes& body) {
@@ -157,10 +182,16 @@ RraClient::Command RraClient::Reply(uint16_t to) {
     }
 }
 
-// What the handheld says by itself. Commands it isn't known to send are passed over.
+// What the handheld says by itself, and its answers to writes. Commands it isn't known to send are passed over.
 void RraClient::Handle(const Command& next) {
-    if (next.code != notify) return;
     const auto& in = next.data;
+    if (next.code == objectState || next.code == failed) {
+        if (in.size() < 16) Broken("a short answer");
+        const bool good = next.code == objectState;
+        answer = Answer{Get32(&in[0]), Get32(&in[4]), good ? Get32(&in[8]) : 0, good ? 0 : Get32(&in[8]) | 0x80000000u, Get32(&in[12])};
+        return;
+    }
+    if (next.code != notify) return;
     if (in.size() < 4) Broken("a short notice");
     const uint32_t kind = Get32(&in[0]);
     if (kind == 0x02000000) {
@@ -174,6 +205,7 @@ void RraClient::Handle(const Command& next) {
     const uint32_t type = Get32(&in[4]), changed = Get32(&in[8]), bytes = Get32(&in[12]);
     if (bytes % 4 || bytes > in.size() - 16 || changed > bytes / 4) Broken("a bad record list");
     auto& listing = listings[type];
+    if (kind == 0x06000000) listing.ended = true;
     // An update has the deleted records first, a list the ones that haven't changed.
     const size_t count = bytes / 4, first = count - changed;
     for (size_t i = 0; i < count; ++i) {
@@ -185,9 +217,18 @@ void RraClient::Handle(const Command& next) {
         }
         listing.ids.insert(id);
         if (i >= first) listing.changed.insert(id);
+        if (update) listing.fresh.insert(id);
     }
     if (listing.ids.size() > mostRecords || listings.size() > mostTypes) Broken("too many records");
     if (!update) listing.listed = true;
+    // Asked after each of its lists, and nothing it does later makes a short list whole.
+    if (listing.ended && !update) listing.whole = !listing.updated && listing.ids.size() == listing.expected;
+    if (update && !listing.ended) listing.updated = true;
+}
+
+bool RraClient::Complete(uint32_t type) const {
+    const auto at = listings.find(type);
+    return at != listings.end() && at->second.ended && at->second.whole;
 }
 
 std::vector<RraType> RraClient::Types() {
@@ -217,16 +258,18 @@ void RraClient::Subscribe(const std::set<uint32_t>& wanted) {
     Put32(ask, 0xf0000001);
     for (const uint32_t word : {3u, 2u, 0u, 0u, 0u, count}) Put32(ask, word);
     ask.insert(ask.end(), others.begin(), others.end());
+    for (const auto& type : types)
+        if (wanted.count(type.id)) listings[type.id].expected = type.count;
     Send(subscribe, ask);
     Reply(subscribe);
     const auto complete = [&] {
         return std::all_of(types.begin(), types.end(), [&](const RraType& type) {
             if (!wanted.count(type.id)) return true;
             const auto at = listings.find(type.id);
-            return at != listings.end() && at->second.listed && at->second.ids.size() >= type.count;
+            return at != listings.end() && at->second.ended;
         });
     };
-    // A type with nothing in it may get no list, and the counts can be old by now.
+    // It ends the lists of each type with an empty one. Without that they aren't complete.
     while (!complete()) {
         const bool listed = std::any_of(listings.begin(), listings.end(), [](const auto& each) { return each.second.listed; });
         const bool expected = std::any_of(types.begin(), types.end(), [&](const RraType& type) {
@@ -255,6 +298,12 @@ const std::set<uint32_t>& RraClient::Changed(uint32_t type) const {
     return at == listings.end() ? none : at->second.changed;
 }
 
+const std::set<uint32_t>& RraClient::Fresh(uint32_t type) const {
+    static const std::set<uint32_t> none;
+    const auto at = listings.find(type);
+    return at == listings.end() ? none : at->second.fresh;
+}
+
 // Commands that come in the meantime are handled too, so the handheld never waits for room to send them.
 void RraClient::ReadData(uint8_t* out, size_t size) {
     auto heard = data.Now();
@@ -269,13 +318,18 @@ void RraClient::ReadData(uint8_t* out, size_t size) {
     }
 }
 
+// When it doesn't have one of them the handheld sends none, so those that didn't come are asked for again in
+// halves. Only one that was asked for by itself is really not there.
 void RraClient::Read(uint32_t type, const std::vector<uint32_t>& ids, const std::function<void(RraObject)>& each) {
-    for (size_t from = 0; from < ids.size(); from += batch) {
-        const size_t count = std::min(batch, ids.size() - from);
+    std::vector<std::vector<uint32_t>> groups;
+    for (size_t from = 0; from < ids.size() || !groups.empty();) {
+        std::vector<uint32_t> now;
+        if (groups.empty()) while (now.size() < batch && from < ids.size()) now.push_back(ids[from++]);
+        else now = std::move(groups.back()), groups.pop_back();
         Bytes ask;
-        for (const uint32_t word : {0u, type, uint32_t(count)}) Put32(ask, word);
-        std::set<uint32_t> waiting;
-        for (size_t i = from; i < from + count; ++i) Put32(ask, ids[i]), waiting.insert(ids[i]);
+        for (const uint32_t word : {0u, type, uint32_t(now.size())}) Put32(ask, word);
+        for (const auto id : now) Put32(ask, id);
+        std::set<uint32_t> waiting(now.begin(), now.end());
         Send(objectRequest, ask);
         for (;;) {
             uint8_t header[12];
@@ -294,9 +348,82 @@ void RraClient::Read(uint32_t type, const std::vector<uint32_t>& ids, const std:
                 ReadData(object.data.data() + at, padded);
                 object.data.resize(at + size);
             }
-            each(std::move(object));
+            // One that was deleted not long ago comes with nothing in it.
+            if (!object.data.empty()) each(std::move(object));
         }
+        if (now.size() < 2 || waiting.empty()) continue;
+        now.erase(std::remove_if(now.begin(), now.end(), [&](uint32_t id) { return !waiting.count(id); }), now.end());
+        const auto half = now.begin() + long((now.size() + 1) / 2);
+        if (half != now.end()) groups.emplace_back(half, now.end());
+        groups.emplace_back(now.begin(), half);
     }
+}
+
+void RraClient::Mark(uint32_t type, const std::vector<uint32_t>& ids) {
+    // What it has said by now, so a record it changed since it was read stays changed.
+    while (auto next = Next(0)) Handle(*next);
+    auto& listing = listings[type];
+    for (const auto id : ids) {
+        if (listing.fresh.count(id)) continue;
+        Bytes mark;
+        for (const uint32_t word : {type, id, id, 0u}) Put32(mark, word);
+        Send(objectState, mark);
+    }
+}
+
+uint32_t RraClient::Settled(uint32_t type, uint32_t id, int waitMs) {
+    const auto end = command.Now() + std::chrono::milliseconds(waitMs);
+    for (;;) {
+        if (answer && answer->type == type && answer->id == id) break;
+        answer.reset();
+        const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(end - command.Now()).count();
+        auto next = left > 0 ? Next(int(left)) : std::nullopt;
+        if (!next) Silent();
+        Handle(*next);
+    }
+    if (answer->error) {
+        char text[100];
+        std::snprintf(text, sizeof(text), "The handheld refused a record (error 0x%08x).", unsigned(answer->error));
+        throw RraRefused(text);
+    }
+    return answer->own;
+}
+
+uint32_t RraClient::Write(uint32_t type, uint32_t id, const Bytes& record) {
+    if (!Fits(record.size())) throw std::runtime_error("The record is too large for the handheld.");
+    Bytes out;
+    const size_t pad = (4 - record.size() % 4) % 4;
+    for (const uint32_t word : {id, type, id ? 0x40u : 2u}) Put32(out, word);
+    Put16(out, uint16_t(record.size()));
+    Put16(out, uint16_t(0xffa0 | pad << 2));
+    out.insert(out.end(), record.begin(), record.end());
+    out.resize(out.size() + pad);
+    answer.reset();
+    if (!data.Write(out.data(), out.size())) Gone();
+    // It takes several seconds over a large one.
+    const auto own = Settled(type, id, waits.answerMs + int(record.size() / 2));
+    auto& ids = listings[type].ids;
+    if (id ? own != id : !own || own == stopMarker || !ids.insert(own).second) Broken("a record with the number of another one");
+    return own;
+}
+
+void RraClient::Delete(uint32_t type, uint32_t id) {
+    Bytes ask;
+    for (const uint32_t word : {0u, type, id, 1u}) Put32(ask, word);
+    answer.reset();
+    Send(removeObject, ask);
+    try {
+        if (Settled(type, id, waits.answerMs) != id || answer->flags != deletedFlags) Broken("an answer to something else");
+    } catch (const RraRefused&) {
+        if (answer->error != noSuchRecord) throw;
+        // Then it's gone already, as long as the handheld doesn't have it after all.
+        bool there = false;
+        Read(type, {id}, [&](const RraObject&) { there = true; });
+        if (there) throw;
+    }
+    auto& listing = listings[type];
+    listing.ids.erase(id);
+    listing.changed.erase(id);
 }
 
 }  // namespace frondSync

@@ -5,11 +5,11 @@
 // handheld connects to port 5678 twice: first for commands, then for the records. Everything is little endian.
 
 #include <cstdint>
-#include <deque>
 #include <functional>
 #include <map>
 #include <optional>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -35,6 +35,8 @@ bool DecodeRraRecord(const Bytes& data, RraRecord& out, std::string& error);
 Bytes EncodeRraRecord(const RraRecord& record);
 // The text of a value with no surrogate halves, or empty for another type.
 std::string RraText(const RraValue& value);
+// The data of a text value, or nothing for no text.
+Bytes RraTextData(const std::string& utf8);
 
 // A record type the handheld syncs, such as Contact. The numbers differ between handhelds.
 struct RraType {
@@ -47,11 +49,16 @@ struct RraObject {
     Bytes data;
 };
 
+// The handheld answered one write or delete with an error.
+struct RraRefused : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
+
 class RraClient {
    public:
     struct Waits {
         int answerMs{20000};  // for the handheld to say anything while it has something to answer
-        int quietMs{3000};    // after the last list of records, when there are fewer than it said
+        int quietMs{3000};    // after a list of records, when it doesn't end them
     };
     // Every call throws std::runtime_error once a stream closes, or on anything malformed.
     RraClient(SyncStream& command, SyncStream& data, Waits waits);
@@ -60,12 +67,27 @@ class RraClient {
     std::vector<RraType> Types();
     // Asks for the records of these types, and waits for their lists. Only once, after Types.
     void Subscribe(const std::set<uint32_t>& wanted);
-    // The records there are now, and those that changed since the handheld last had them marked as synced.
+    // The records there are now, with those written here, and those that changed since the handheld last had them marked as synced.
     const std::set<uint32_t>& Ids(uint32_t type) const;
     const std::set<uint32_t>& Changed(uint32_t type) const;
+    // Those added or changed on the handheld since its lists.
+    const std::set<uint32_t>& Fresh(uint32_t type) const;
     // Reads these records. each gets them in the order they come. One the handheld no longer has is left out.
     // Nothing is marked as synced.
     void Read(uint32_t type, const std::vector<uint32_t>& ids, const std::function<void(RraObject)>& each);
+    // True when the handheld ended its lists of this type and they have as many records as it said before. Only
+    // then is one that isn't in Ids gone.
+    bool Complete(uint32_t type) const;
+    // The rest needs a partnership of our own. Marks records as synced, so they aren't listed as changed again.
+    // The handheld doesn't answer. Only for what is safely stored.
+    void Mark(uint32_t type, const std::vector<uint32_t>& ids);
+    // Adds a record (id 0) or replaces one, and waits until the handheld has it. Returns its id there. Throws
+    // RraRefused when the handheld won't take it; it then closes the connection.
+    uint32_t Write(uint32_t type, uint32_t id, const Bytes& record);
+    // Also fine when the handheld doesn't have it any more.
+    void Delete(uint32_t type, uint32_t id);
+    // How large a record can be to write it: one piece. The handheld refuses the pieces librra makes of a larger one.
+    static bool Fits(size_t size) { return size <= 0xfffc; }
 
     // The partner slot in use (1 or 2) and both slots' ids, once the handheld has said.
     struct Partners {
@@ -84,6 +106,8 @@ class RraClient {
     Command Reply(uint16_t to);
     void Handle(const Command& command);
     void ReadData(uint8_t* out, size_t size);
+    // Waits for the answer to a write or delete of id. Returns the handheld's own id for it.
+    uint32_t Settled(uint32_t type, uint32_t id, int waitMs);
 
     SyncStream &command, &data;
     const Waits waits;
@@ -91,10 +115,17 @@ class RraClient {
     std::vector<RraType> types;
     struct Listing {
         std::set<uint32_t> ids, changed;
-        bool listed{false};
+        std::set<uint32_t> fresh;  // changed or added since the lists
+        // Its lists came, they have ended, a record changed in between, and they had every record.
+        bool listed{false}, ended{false}, updated{false}, whole{false};
+        uint32_t expected{0};  // from the list of types
+    };
+    struct Answer {
+        uint32_t type{0}, id{0}, own{0}, error{0}, flags{0};
     };
     std::map<uint32_t, Listing> listings;
     std::optional<Partners> partners;
+    std::optional<Answer> answer;  // the last to a write or delete
 };
 
 }  // namespace frondSync

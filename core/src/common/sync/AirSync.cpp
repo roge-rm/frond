@@ -415,7 +415,7 @@ const std::vector<Tag>& PhoneTags(int label) {
     static const std::vector<Tag> none;
     return label >= 0 && label < 8 ? tags[size_t(label)] : none;
 }
-constexpr unsigned phoneSlots = 7;
+constexpr unsigned phoneSlots = contactPhoneSlots;
 
 std::string PhoneTagField(unsigned slot) { return "airsyncPhoneTag" + std::to_string(slot); }
 
@@ -1350,6 +1350,47 @@ std::optional<std::string> UnlinkedHash(PimRecord r, const Zone& zone) {
     return ItemHash(r, zone);
 }
 
+// What an item is called: enough to look for its record, not to say it is the same one.
+std::string Name(const PimRecord& r) {
+    std::string name;
+    const auto add = [&](const char* field) { name += Field(r, field) + '\n'; };
+    if (r.kind == PimKind::contacts) {
+        for (const char* field : {"firstName", "middleName", "lastName", "suffix", "company"}) add(field);
+    } else if (!Field(r, "summary").empty()) {
+        add("summary");
+        if (r.kind == PimKind::calendar) add("date");
+    }
+    return name.find_first_not_of('\n') == std::string::npos ? std::string() : name;
+}
+
+// True when at least half of what describes two items of one name is the same, and something is.
+bool Alike(const PimRecord& a, const PimRecord& b, const Zone& zone) {
+    const auto details = [&](PimRecord r) {
+        r.id = 0;
+        r.fields.erase("airsyncRtf");
+        // Names, and what every item has.
+        static const std::set<Tag> common{
+            T(pageContacts, ct::FirstName), T(pageContacts, ct::MiddleName), T(pageContacts, ct::LastName),
+            T(pageContacts, ct::Suffix), T(pageContacts, ct::CompanyName), T(pageContacts, ct::FileAs),
+            T(pageCalendar, cal::TimeZone), T(pageCalendar, cal::AllDayEvent), T(pageCalendar, cal::BusyStatus),
+            T(pageCalendar, cal::Sensitivity), T(pageCalendar, cal::Subject), T(pageCalendar, cal::UID),
+            T(pageCalendar, cal::MeetingStatus), T(pageTasks, tk::Complete), T(pageTasks, tk::Importance),
+            T(pageTasks, tk::Sensitivity), T(pageTasks, tk::Subject), T(pageTasks, tk::UtcDueDate)};
+        std::map<Tag, Bytes> out;
+        for (const auto& node : ItemData(r, zone, false).children)
+            if (!common.count(T(node.page, node.tag))) out[T(node.page, node.tag)] = EncodeWbxml(node);
+        return out;
+    };
+    const auto mine = details(a), other = details(b);
+    size_t same = 0, all = other.size();
+    for (const auto& [tag, value] : mine) {
+        const auto it = other.find(tag);
+        if (it == other.end()) ++all;
+        else same += it->second == value;
+    }
+    return same && all - same <= same;
+}
+
 std::string ItemId(const FolderInfo& folder, int64_t recordId) { return std::string(folder.id) + ":" + std::to_string(recordId); }
 int64_t RecordIdOf(const FolderInfo& folder, const std::string& serverId) {
     const std::string prefix = std::string(folder.id) + ":";
@@ -1953,7 +1994,7 @@ class CollectionSync {
             const auto link = lost.find(id);
             if (client != clientId || link == lost.end()) continue;
             const auto had = ViewRecord(link->second);
-            if (had && ((!Name(item).empty() && Name(*had) == Name(item)) || Alike(*had, item))) return id;
+            if (had && ((!Name(item).empty() && Name(*had) == Name(item)) || Alike(*had, item, zone))) return id;
         }
         return std::nullopt;
     }
@@ -1999,19 +2040,6 @@ class CollectionSync {
         if (former.count(id)) found.insert(id);
     }
 
-    // What an item is called: enough to look for its record, not to say it is the same one.
-    std::string Name(const PimRecord& r) const {
-        std::string name;
-        const auto add = [&](const char* field) { name += Field(r, field) + '\n'; };
-        if (r.kind == PimKind::contacts) {
-            for (const char* field : {"firstName", "middleName", "lastName", "suffix", "company"}) add(field);
-        } else if (!Field(r, "summary").empty()) {
-            add("summary");
-            if (r.kind == PimKind::calendar) add("date");
-        }
-        return name.find_first_not_of('\n') == std::string::npos ? std::string() : name;
-    }
-
     // How many of the Adds in this request that aren't an old view have each name.
     void CountNames(const WbxmlNode& commands) {
         for (const auto& [id, link] : former)
@@ -2031,34 +2059,6 @@ class CollectionSync {
             }
             if (!views.count(UnlinkedHash(record, zone).value_or(""))) ++names[Name(record)];
         }
-    }
-
-    // True when at least half of what describes two items of one name is the same, and something is.
-    bool Alike(const PimRecord& a, const PimRecord& b) {
-        const auto details = [&](PimRecord r) {
-            r.id = 0;
-            r.fields.erase("airsyncRtf");
-            // Names, and what every item has.
-            static const std::set<Tag> common{
-                T(pageContacts, ct::FirstName), T(pageContacts, ct::MiddleName), T(pageContacts, ct::LastName),
-                T(pageContacts, ct::Suffix), T(pageContacts, ct::CompanyName), T(pageContacts, ct::FileAs),
-                T(pageCalendar, cal::TimeZone), T(pageCalendar, cal::AllDayEvent), T(pageCalendar, cal::BusyStatus),
-                T(pageCalendar, cal::Sensitivity), T(pageCalendar, cal::Subject), T(pageCalendar, cal::UID),
-                T(pageCalendar, cal::MeetingStatus), T(pageTasks, tk::Complete), T(pageTasks, tk::Importance),
-                T(pageTasks, tk::Sensitivity), T(pageTasks, tk::Subject), T(pageTasks, tk::UtcDueDate)};
-            std::map<Tag, Bytes> out;
-            for (const auto& node : ItemData(r, zone, false).children)
-                if (!common.count(T(node.page, node.tag))) out[T(node.page, node.tag)] = EncodeWbxml(node);
-            return out;
-        };
-        const auto mine = details(a), other = details(b);
-        size_t same = 0, all = other.size();
-        for (const auto& [tag, value] : mine) {
-            const auto it = other.find(tag);
-            if (it == other.end()) ++all;
-            else same += it->second == value;
-        }
-        return same && all - same <= same;
     }
 
     // Joins an uploaded item to the record it was linked to before the device started again.
@@ -2097,7 +2097,7 @@ class CollectionSync {
         if (!match) return std::nullopt;
         const auto id = match->id;
         const auto was = former.find(id);
-        if (was == former.end() || found.count(id) || was->second.revision != match->revision || !Alike(*match, item))
+        if (was == former.end() || found.count(id) || was->second.revision != match->revision || !Alike(*match, item, zone))
             return std::nullopt;
         const bool more = ApplyUpload(data, *match);
         Must(profile.SavePimRecord(*match, error), error);
@@ -2474,21 +2474,37 @@ bool AirSyncNewFolderList(SyncProfile& profile, const std::string& deviceKey, st
     return profile.SetDeviceValue("airsync:" + deviceKey, folderListKey, std::to_string(next), &error);
 }
 
+// In the order of ContactPhone.
+namespace {
+constexpr Tag contactPhoneTags[]{
+    T(pageContacts, ct::BusinessPhone), T(pageContacts, ct::Business2Phone), T(pageContacts, ct::HomePhone),
+    T(pageContacts, ct::Home2Phone), T(pageContacts, ct::BusinessFax), T(pageContacts, ct::HomeFax),
+    T(pageContacts, ct::RadioPhone), T(pageContacts, ct::CarPhone), T(pageContacts, ct::Email1),
+    T(pageContacts, ct::Email2), T(pageContacts, ct::Email3), T(pageContacts2, ct::CompanyMainPhone),
+    T(pageContacts, ct::Pager), T(pageContacts, ct::MobilePhone)};
+}  // namespace
+
 void ApplyContactPhones(const std::map<ContactPhone, std::string>& phones, const std::set<ContactPhone>& known,
                         PimRecord& record) {
-    constexpr Tag tags[]{
-        T(pageContacts, ct::BusinessPhone), T(pageContacts, ct::Business2Phone), T(pageContacts, ct::HomePhone),
-        T(pageContacts, ct::Home2Phone), T(pageContacts, ct::BusinessFax), T(pageContacts, ct::HomeFax),
-        T(pageContacts, ct::RadioPhone), T(pageContacts, ct::CarPhone), T(pageContacts, ct::Email1),
-        T(pageContacts, ct::Email2), T(pageContacts, ct::Email3), T(pageContacts2, ct::CompanyMainPhone),
-        T(pageContacts, ct::Pager), T(pageContacts, ct::MobilePhone)};
     WbxmlNode data(pageAirSync, as::ApplicationData);
     std::set<Tag> supported;
-    for (const auto phone : known) supported.insert(tags[size_t(phone)]);
+    for (const auto phone : known) supported.insert(contactPhoneTags[size_t(phone)]);
     for (const auto& [phone, text] : phones)
-        AddText(data, uint8_t(tags[size_t(phone)] >> 8), uint8_t(tags[size_t(phone)]), text);
+        AddText(data, uint8_t(contactPhoneTags[size_t(phone)] >> 8), uint8_t(contactPhoneTags[size_t(phone)]), text);
     ApplyContact(data, record, Zone(), supported);
 }
+
+std::map<ContactPhone, std::string> ContactPhones(const PimRecord& record) {
+    std::map<ContactPhone, std::string> out;
+    for (const auto& [slot, tag] : PhonePlaces(record))
+        for (size_t i = 0; i < std::size(contactPhoneTags); ++i)
+            if (contactPhoneTags[i] == tag) out[ContactPhone(i)] = Field(record, "phone" + std::to_string(slot));
+    return out;
+}
+
+std::string PimItemHash(const PimRecord& item) { return UnlinkedHash(item, Zone()).value_or(std::string()); }
+std::string PimItemName(const PimRecord& item) { return Name(item); }
+bool PimItemsAlike(const PimRecord& a, const PimRecord& b) { return Alike(a, b, Zone()); }
 
 bool AirSyncNewPartnership(SyncProfile& profile, const std::string& deviceKey, std::string& error) {
     for (const auto& folder : folderInfo)
@@ -2497,6 +2513,7 @@ bool AirSyncNewPartnership(SyncProfile& profile, const std::string& deviceKey, s
 }
 
 std::string AirSyncBase64(const Bytes& data) { return Base64(data); }
+bool AirSyncUnbase64(const std::string& text, Bytes& out) { return Unbase64(text, out); }
 
 AirSyncServer::AirSyncServer(SyncProfile& profile, std::string deviceKey, std::vector<PimKind> kinds,
                              const GuestClock* clock)

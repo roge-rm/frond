@@ -362,6 +362,30 @@ uint32_t EnsureLegacyPartnership(FrondRapi* client, uint32_t profileId, const st
     return id;
 }
 
+namespace {
+constexpr char syncMark[] = "FrondSync";
+
+std::string OurSlot(FrondRapi* client, uint32_t profileId, const std::string& deviceGuid) {
+    const auto slots = ReadLegacySlots(client, PartnershipIdentity(profileId, deviceGuid));
+    if (!slots.ours) throw std::runtime_error("The partnership on the handheld has gone.");
+    return std::string(legacyPartners) + "\\P" + std::to_string(slots.ours);
+}
+}  // namespace
+
+std::optional<uint32_t> LegacySyncMark(FrondRapi* client, uint32_t profileId, const std::string& deviceGuid) {
+    LegacyKey key(client);
+    if (!key.Open(OurSlot(client, profileId, deviceGuid))) return std::nullopt;
+    const auto mark = key.Number(syncMark);
+    return mark ? std::optional(mark) : std::nullopt;
+}
+
+void SetLegacySyncMark(FrondRapi* client, uint32_t profileId, const std::string& deviceGuid, uint32_t mark) {
+    LegacyKey key(client);
+    key.Create(OurSlot(client, profileId, deviceGuid));
+    key.SetNumber(syncMark, mark);
+    if (key.Number(syncMark) != mark) throw std::runtime_error("The handheld didn't keep the partnership.");
+}
+
 std::string ReadActiveSyncTimeZone(FrondRapi* client, std::string* source) {
     // HKLM\Time\TimeZoneInformation is the TIME_ZONE_INFORMATION itself, but it only exists once
     // the zone has been changed on the device. Windows CE then looks for the zone named by

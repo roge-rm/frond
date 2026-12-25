@@ -100,6 +100,7 @@ SOURCE_CXX = 						\
 	sync/ActiveSyncPartnership.cpp \
 	sync/Rra.cpp \
 	sync/PocketOutlookRecord.cpp \
+	sync/PocketOutlookSync.cpp \
 	sync/AirSync.cpp \
 	sync/Wbxml.cpp \
 	storage/TarStream.cpp \

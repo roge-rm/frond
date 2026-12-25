@@ -1,7 +1,7 @@
 #include "ActiveSync.h"
 #include "ActiveSyncFiles.h"
 #include "ActiveSyncPartnership.h"
-#include "PocketOutlookRecord.h"
+#include "PocketOutlookSync.h"
 #include "Rra.h"
 
 #include <algorithm>
@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <functional>
 #include <optional>
+#include <random>
 #include <stdexcept>
 
 #include "../Wipe.h"
@@ -348,6 +349,13 @@ std::shared_ptr<SyncPipe> ActiveSyncSession::AcceptAirSync() {
     return pipe;
 }
 
+static std::string PocketOutlookSummary(const AirSyncCounts& counts) {
+    auto summary = "Pocket Outlook synced: " + std::to_string(counts.toDevice) + " to the device, " +
+                   std::to_string(counts.fromDevice) + " from it, " + std::to_string(counts.deleted) + " deleted";
+    if (counts.conflicts) summary += ", " + std::to_string(counts.conflicts) + " conflicts kept as copies";
+    return summary;
+}
+
 std::string ActiveSyncSession::SyncPocketOutlook(FrondRapi* client, SyncProfile& profile, const std::string& key,
                                                  const std::string& guid, const std::vector<PimKind>& kinds) {
     AirSyncServer server(profile, key, kinds, &clock);
@@ -448,9 +456,7 @@ std::string ActiveSyncSession::SyncPocketOutlook(FrondRapi* client, SyncProfile&
     const auto waiting = server.Unconfirmed();
     counts.toDevice -= waiting.toDevice;
     counts.deleted -= waiting.deleted;
-    auto summary = "Pocket Outlook synced: " + std::to_string(counts.toDevice) + " to the device, " +
-                   std::to_string(counts.fromDevice) + " from it, " + std::to_string(counts.deleted) + " deleted";
-    if (counts.conflicts) summary += ", " + std::to_string(counts.conflicts) + " conflicts kept as copies";
+    auto summary = PocketOutlookSummary(counts);
     if (const auto left = waiting.toDevice + waiting.deleted)
         summary += ". The device didn't confirm " + std::to_string(left) + (left == 1 ? " change" : " changes") +
                    ", sync again to finish";
@@ -470,8 +476,26 @@ void ActiveSyncSession::CloseReplication() {
     for (auto& pipe : replicationPipes) pipe->Close();
 }
 
-std::string ActiveSyncSession::ReadPocketOutlook(FrondRapi* client, const std::vector<PimKind>& kinds) {
-    if (std::find(kinds.begin(), kinds.end(), PimKind::contacts) == kinds.end()) return {};
+std::string ActiveSyncSession::ReplicatePocketOutlook(FrondRapi* client, SyncProfile& profile, const std::string& key,
+                                                      const std::string& guid, const std::vector<PimKind>& wanted) {
+    const auto kinds = PocketOutlookKinds(wanted);
+    if (kinds.empty()) return {};
+    std::string error;
+    const auto must = [&](bool ok) {
+        if (!ok) throw std::runtime_error(error);
+    };
+    // The mark on the handheld is the one from the last sync, or the one that sync was cut off setting. With any
+    // other, or none, its records may not be the ones that were linked then.
+    constexpr char markKey[] = "replication-mark";
+    const auto stored = profile.DeviceValue(key, markKey);
+    const auto mark = LegacySyncMark(client, profile.PcId(), guid);
+    const bool known = mark && ("," + stored + ",").find("," + std::to_string(*mark) + ",") != std::string::npos;
+    if (!known) must(PocketOutlookStartAgain(profile, key, error));
+    const auto next = uint32_t(std::random_device{}()) | 1u;
+    must(profile.SetDeviceValue(key, markKey, known ? std::to_string(*mark) + "," + std::to_string(next) : std::to_string(next), &error));
+    SetLegacySyncMark(client, profile.PcId(), guid, next);
+    must(profile.SetDeviceValue(key, markKey, std::to_string(next), &error));
+
     struct Closer {
         ActiveSyncSession& session;
         ~Closer() { session.CloseReplication(); }
@@ -496,21 +520,10 @@ std::string ActiveSyncSession::ReadPocketOutlook(FrondRapi* client, const std::v
     }
     SyncPipe::End command(taken[0], &clock), data(taken[1], &clock);
     RraClient rra(command, data, {int(waits.answer.count()), int(waits.listed.count())});
-    const auto types = rra.Types();
-    const auto type = std::find_if(types.begin(), types.end(), [](const RraType& type) { return type.name == "Contact"; });
-    if (type == types.end()) throw std::runtime_error("The handheld doesn't sync contacts.");
-    rra.Subscribe({type->id});
-    const auto& ids = rra.Ids(type->id);
-    unsigned read = 0, unreadable = 0;
-    rra.Read(type->id, {ids.begin(), ids.end()}, [&](RraObject object) {
-        RraRecord record;
-        PimRecord contact;
-        std::string error;
-        if (DecodeRraRecord(object.data, record, error)) ApplyRraContact(record, contact), ++read;
-        else ++unreadable;
-    });
-    auto summary = "Pocket Outlook: " + std::to_string(read) + (read == 1 ? " contact" : " contacts") + " read";
-    if (unreadable) summary += ", " + std::to_string(unreadable) + " couldn't be read";
+    const auto counts = SyncPocketOutlookRecords(rra, profile, key, kinds);
+    auto summary = PocketOutlookSummary(counts);
+    if (counts.skipped) summary += ", " + std::to_string(counts.skipped) + " skipped";
+    if (counts.unfinished) summary += ". Something changed on the handheld meanwhile, sync again to finish";
     return summary + ".";
 }
 
@@ -821,8 +834,17 @@ void ActiveSyncSession::Run() {
         }
 
         // The current partnership is what the handheld replicates with.
-        if (legacy && paired && !EnsureLegacyPartnership(client.get(), profile.PcId(), info.guid))
-            throw std::runtime_error("The partnership on the handheld has gone.");
+        bool replicates = true;
+        if (legacy && paired) try {
+            if (!EnsureLegacyPartnership(client.get(), profile.PcId(), info.guid))
+                throw std::runtime_error("The partnership on the handheld has gone.");
+        } catch (const std::exception& failure) {
+            if (pipes[0]->Ended() || pipes[1]->Ended() || !FrondRapiConnected(client.get())) throw;
+            // Files still sync.
+            replicates = false;
+            pairingNote = "Pocket Outlook didn't sync: " + std::string(failure.what());
+            profile.Log(key, "ActiveSync: " + pairingNote);
+        }
 
         progress("files", 0, 0, {});
         std::string files;
@@ -836,14 +858,14 @@ void ActiveSyncSession::Run() {
         }
 
         std::string outlook;
-        if (paired) {
+        if (paired && replicates) {
             std::vector<PimKind> kinds;
             for (const auto kind : {PimKind::contacts, PimKind::calendar, PimKind::tasks})
                 if (profile.GetPimAction(key, kind) != PimAction::skip) kinds.push_back(kind);
             if (!kinds.empty()) {
                 progress("pim", 0, 0, {});
                 try {
-                    outlook = legacy ? ReadPocketOutlook(client.get(), kinds)
+                    outlook = legacy ? ReplicatePocketOutlook(client.get(), profile, key, info.guid, kinds)
                                      : SyncPocketOutlook(client.get(), profile, key, info.guid, kinds);
                     // The two for replication have ended by now, but these last for the whole session.
                     if (legacy && (pipes[0]->Ended() || pipes[1]->Ended())) throw std::runtime_error("Windows Mobile disconnected.");
