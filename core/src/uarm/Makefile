@@ -262,6 +262,7 @@ SOURCE_CXX =		 					\
 	uarm/LibertasCF.cpp \
 	uarm/LibertasSdio.cpp \
 	uarm/Bcm2045.cpp \
+	uarm/Bcm2045Usb.cpp \
 	uarm/HostNetwork.cpp			\
 	uarm/HostNetworkWin.cpp			\
 	uarm/HostSerial.cpp			\

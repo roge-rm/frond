@@ -384,7 +384,9 @@ static void client_sdp(const void*data,uint16_t length,void*p){
 }
 static bool search_service(void*p){const uint8_t req[]={2,0,1,0,8,0x35,3,0x19,0x11,service_uuid()&255,0,1,0};bthost_send_cid(host,sdp_handle,sdp_remote,req,sizeof(req));return false;}
 static void client_sdp_open(uint8_t code,const void*data,uint16_t length,void*p){const uint8_t*b=data;assert(code==3&&length==8&&!b[4]&&!b[5]);sdp_remote=b[0]|b[1]<<8;bthost_add_cid_hook(host,sdp_handle,0x004f,client_sdp,NULL);timeout_add(500,search_service,NULL,NULL);}
-static void client_connected(uint16_t h,void*p){sdp_handle=h;const uint8_t request[]={1,0,0x4f,0};assert(bthost_l2cap_req(host,h,2,request,sizeof(request),client_sdp_open,NULL));}
+static bool open_client_sdp(void*p){const uint8_t request[]={1,0,0x4f,0};assert(bthost_l2cap_req(host,sdp_handle,2,request,sizeof(request),client_sdp_open,NULL));return false;}
+/* bthost asks for the other side's features as the link comes up, with the identifier this request also gets, so that answer goes first. */
+static void client_connected(uint16_t h,void*p){sdp_handle=h;timeout_add(500,open_client_sdp,NULL,NULL);}
 static bool deadline(void*p){fprintf(stderr,"Owned OPP peer deadline\n");mainloop_quit();return false;}
 
 static void send_name(void){uint8_t cmd[252]={1,0x13,0x0c,248};const char*name=dun_mode?"Frond Phone":hotsync_mode?"Frond HotSync":"Frond OPP endpoint";memcpy(cmd+4,name,strlen(name)+1);assert(send(sk,cmd,sizeof(cmd),MSG_NOSIGNAL)==sizeof(cmd));}

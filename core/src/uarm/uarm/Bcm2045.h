@@ -20,12 +20,13 @@ public:
     std::string State() const;
     void Poll(bool power, uint64_t now);
     void StateReplaced(bool power, const Address& address);
+    // The H4 stream each way, for a chip with another transport than a UART (Bcm2045Usb). Read gives 0x100 for no byte.
+    uint_fast16_t Read();
+    void Write(uint8_t byte);
 
 private:
     enum class Firmware { rom, downloading, loaded };
 
-    uint_fast16_t Read();
-    void Write(uint8_t byte);
     void ProcessFrame();
     void Complete(uint16_t opcode, uint8_t status);
     void Reply(uint16_t opcode, const uint8_t* params, size_t size);

@@ -14,7 +14,7 @@
 
 namespace {
     constexpr uint32_t secBoard = 0x35395852;  // "RX95"
-    constexpr uint32_t boardStateVersion = 7;
+    constexpr uint32_t boardStateVersion = 8;
 
     // The clock registers' virtual addresses, which nk's entry code writes before it turns the MMU on.
     constexpr uint32_t earlyClockBase = 0xb0c00000, earlyClockEnd = 0xb0c0001c;
@@ -102,7 +102,7 @@ namespace {
     template <class A>
     void boardState(A& a, Rx5915Doc::UniqueId& id, uint32_t& nextBoot, uint16_t& language,
                     Pxa270Ohci::ControllerState& usb, Rx5915Panel& panel, MdocH1& doc, Ds2762& gauge, Wm8978& codec, SirfGps& gps,
-                    S3cSpi& spi, LibertasGspi& wifi, uint32_t version) {
+                    S3cSpi& spi, LibertasGspi& wifi, Bcm2045Usb& bluetooth, uint32_t version) {
         a.DoBuffer(id.data(), id.size());
         a.Do32(nextBoot);
         a.Do16(language);
@@ -121,7 +121,12 @@ namespace {
             spi.state(a);
             wifi.state(a);
         }
+        // Version 7 had no Bluetooth: the chip starts new, as its pin has it.
+        if (version >= 8) bluetooth.state(a);
     }
+
+    // nk's IOCTL 0x01012ee4 (0x802473ec) drives GPJ4 low to switch the Bluetooth chip on.
+    bool bluetoothPowered(uint32_t jcon, uint32_t jdat) { return (jcon >> 8 & 3) == 1 && !(jdat & 1u << 4); }
 
     bool knownBoot(uint32_t value) {
         switch (Rx5915Boot(value)) {
@@ -204,7 +209,7 @@ Rx5915Board::Rx5915Board(S3c2442Machine& machine, NAND* nand, Rx5915Loader loade
         uniqueId(id);
         uint32_t next = uint32_t(nextBoot);
         auto host = usb.CaptureControllerState();
-        boardState(a, id, next, this->loader.language, host, panel, doc, gauge, codec, gps, spi, wifi, boardStateVersion);
+        boardState(a, id, next, this->loader.language, host, panel, doc, gauge, codec, gps, spi, wifi, bluetooth, boardStateVersion);
         file.end();
     };
 }
@@ -313,6 +318,7 @@ void Rx5915Board::boot() {
     gpsPins();
     spi.reset();
     wifiPins(machine.gpio.con[S3cGpio::h], machine.gpio.dat[S3cGpio::h]);
+    bluetoothPins();
     usbClock();
     if (wake && resume()) return;
     Rx5915Doc::UniqueId id{};
@@ -471,8 +477,12 @@ uint8_t Rx5915Board::ledColour() const {
 }
 
 // nk's Wi-Fi light call (0x80247298, from CheetahGSP.dll) drives GPJ9.
-bool Rx5915Board::wifiLight() const {
-    return ((machine.gpio.con[S3cGpio::j] >> 18) & 3) == 1 && (machine.gpio.dat[S3cGpio::j] & 1u << 9);
+bool Rx5915Board::radioLight() const {
+    const auto& gpio = machine.gpio;
+    if (((gpio.con[S3cGpio::j] >> 18) & 3) == 1 && (gpio.dat[S3cGpio::j] & 1u << 9)) return true;
+    // GPB1 (nk 0x80246bb0): driven high, or timer 1's output for the blink, which shows as steady.
+    const unsigned mode = gpio.con[S3cGpio::b] >> 2 & 3;
+    return mode == 2 || (mode == 1 && (gpio.dat[S3cGpio::b] & 2));
 }
 
 // GPJ6 has no interrupt: the USB driver looks at it when battdrvr.dll sees external power come or go. The charger and
@@ -525,6 +535,15 @@ void Rx5915Board::wifiLine() {
     if (level == wifiLineWas) return;
     wifiLineWas = level;
     machine.setPin(S3cGpio::f, wifiInterruptBit, level);
+}
+
+void Rx5915Board::bluetoothPins(uint32_t jcon, uint32_t jdat) {
+    bluetooth.Poll(bluetoothPowered(jcon, jdat), machine.nanoseconds());
+    usb.SetDevice(bluetooth.Powered() ? &bluetooth : nullptr);
+}
+
+void Rx5915Board::bluetoothPins() {
+    bluetoothPins(machine.gpio.con[S3cGpio::j], machine.gpio.dat[S3cGpio::j]);
 }
 
 void Rx5915Board::setWifiNetwork(bool on) {
@@ -599,7 +618,10 @@ void Rx5915Board::boardTick(uint64_t now) {
     // The USB host has no power asleep.
     if (!machine.asleep()) {
         usbClock();
-        if (usb.Wake() <= now) usb.Tick(now);
+        if (usb.Wake() <= now) {
+            if (bluetooth.Powered()) bluetooth.Poll(true, now);
+            usb.Tick(now);
+        }
     }
     scheduleTick();
 }
@@ -631,8 +653,8 @@ S3cAccess Rx5915Board::ioAccess(uint32_t address, unsigned size, bool write, uin
         switch (address) {
             case gpaconAddress: gpsPins(value, adat, jcon, jdat); break;
             case gpadatAddress: gpsPins(acon, value, jcon, jdat); break;
-            case gpjconAddress: gpsPins(acon, adat, value, jdat); break;
-            case gpjdatAddress: gpsPins(acon, adat, jcon, value); break;
+            case gpjconAddress: gpsPins(acon, adat, value, jdat); bluetoothPins(value, jdat); break;
+            case gpjdatAddress: gpsPins(acon, adat, jcon, value); bluetoothPins(jcon, value); break;
             case gphconAddress: wifiPins(value, gpio.dat[S3cGpio::h]); break;
             case gphdatAddress: wifiPins(gpio.con[S3cGpio::h], value); break;
             default: break;
@@ -673,10 +695,11 @@ bool Rx5915Board::loadState(const uint8_t* data, size_t size, std::string& why) 
     SirfGps receiver;
     S3cSpi port;
     LibertasGspi radio(wifiBus, wifiFirmware, nullptr);
-    boardState(a, savedId, next, language, host, screen, saved, monitor, sound, receiver, port, radio, section->version);
-    if (!a.complete() || !monitor.stateValid() || !sound.stateValid() || !receiver.stateValid() || !port.stateValid() || !radio.stateValid() || !knownBoot(next) || !saved.StateValid() || !screen.stateValid() ||
+    Bcm2045Usb bluetoothChip;
+    boardState(a, savedId, next, language, host, screen, saved, monitor, sound, receiver, port, radio, bluetoothChip, section->version);
+    if (!a.complete() || !monitor.stateValid() || !sound.stateValid() || !receiver.stateValid() || !port.stateValid() || !radio.stateValid() || !bluetoothChip.stateValid() || !knownBoot(next) || !saved.StateValid() || !screen.stateValid() ||
         !checked.RestoreControllerState(host)) {
-        why = "the saved flash chip, panel, GPS, Wi-Fi or USB host doesn't fit";
+        why = "the saved flash chip, panel, GPS, Wi-Fi, Bluetooth or USB host doesn't fit";
         return false;
     }
     if (!uniqueId(flashId) || flashId != savedId) {
@@ -695,10 +718,14 @@ bool Rx5915Board::loadState(const uint8_t* data, size_t size, std::string& why) 
     wifi.take(radio);
     wifiPins(machine.gpio.con[S3cGpio::h], machine.gpio.dat[S3cGpio::h]);
     wifiLineWas = wifi.interruptLine();
+    bluetooth.take(bluetoothChip, bluetoothPowered(machine.gpio.con[S3cGpio::j], machine.gpio.dat[S3cGpio::j]));
+    bluetoothPins();
     // Again after the clock, as a clock that comes on starts a new frame.
     usb.RestoreControllerState(host);
     usbClock();
     usb.RestoreControllerState(host);
+    // A state from before Bluetooth can have the chip on and its port empty.
+    bluetoothPins();
     padHeld = 0;
     padPressAt = UINT64_MAX;
     powerAt = UINT64_MAX;

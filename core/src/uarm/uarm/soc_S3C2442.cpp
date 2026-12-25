@@ -752,12 +752,34 @@ void SocS3C2442::RestartHost() {
         if (serialPort) serialPort->Replaced();
         if (infraredPort) infraredPort->Replaced();
         if (usbHostHooks.replaced) usbHostHooks.replaced(usbHostHooks.context);
+        if (rx5915) rx5915->bluetoothReplaced();
         std::fill(std::begin(machine->hostUartNextNs), std::end(machine->hostUartNextNs), 0);
         machine->hostNextNs = UINT64_MAX;
         machine->hostNetNextNs = UINT64_MAX;
     }
     ScheduleHost(nextPoll(machine->nanoseconds()));
 }
+
+void SocS3C2442::BeginSerialCheckpoint() {
+    ++serialCheckpoints;
+    if (rx5915) rx5915->pauseBluetooth(true);
+}
+
+void SocS3C2442::EndSerialCheckpoint() {
+    if (serialCheckpoints) --serialCheckpoints;
+    if (rx5915 && !serialCheckpoints) rx5915->pauseBluetooth(false);
+}
+
+bool SocS3C2442::SetBluetooth(const std::string& path, std::string& error) {
+    if (!rx5915) return SoC::SetBluetooth(path, error);
+    if (serialCheckpoints) {
+        error = "Bluetooth cannot change during temporary guest work.";
+        return false;
+    }
+    return rx5915->setBluetooth(path, error);
+}
+
+std::string SocS3C2442::BluetoothState() { return rx5915 ? rx5915->bluetoothState() : SoC::BluetoothState(); }
 
 void SocS3C2442::SetClockMultiplier(uint32_t num, uint32_t den) {
     SoC::SetClockMultiplier(num, den);
@@ -1007,7 +1029,7 @@ void SocS3C2442::ForwardClock(uint64_t seconds) {
 SoC::Attention SocS3C2442::GuestAttention() {
     Attention attention;
     attention.ledColour = rx5915 ? rx5915->ledColour() : rx1950LedColour(*machine, machine->nanoseconds());
-    attention.led = rx5915 && rx5915->wifiLight();
+    attention.led = rx5915 && rx5915->radioLight();
     return attention;
 }
 

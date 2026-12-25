@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "../../common/BatteryPower.h"
+#include "Bcm2045Usb.h"
 #include "ds2762.h"
 #include "i2cdev_WM8978.h"
 #include "libertas_gspi.h"
@@ -106,8 +107,8 @@ class Rx5915Board final : private S3c2410BoardBus {
     unsigned backlightLight() const;
     // The charge LED as SoC::Attention's colour bits (1 green, 2 red).
     uint8_t ledColour() const;
-    // The Wi-Fi light.
-    bool wifiLight() const;
+    // The lights of the radios: Wi-Fi's and the one nk blinks while only Bluetooth is on.
+    bool radioLight() const;
     // The pen at a panel pixel, or up.
     void setPen(bool down, unsigned x, unsigned y);
     // Every key and the pen up, as after a start or a load.
@@ -131,13 +132,20 @@ class Rx5915Board final : private S3c2410BoardBus {
     void wifiEthernetIn(const uint8_t* frame, size_t size);
     const LibertasGspi& wifiChip() const { return wifi; }
 
+    // Bluetooth: the host's controller, empty for none, and how it stands. bluetoothReplaced drops the link after a load
+    // or a reset, and a paused chip answers nothing.
+    bool setBluetooth(const std::string& path, std::string& error) { return bluetooth.SetBackend(path, error); }
+    std::string bluetoothState() const { return bluetooth.State(); }
+    void bluetoothReplaced() { bluetooth.StateReplaced(); }
+    void pauseBluetooth(bool on) { bluetooth.SetPaused(on); }
+
     // Lines about accesses the board or the chip doesn't model, stderr unless set.
     std::function<void(const std::string&)> log;
     // Each access to the chip's window: offset, size, write, the value. For traces.
     std::function<void(uint32_t, unsigned, bool, uint32_t)> docTrace;
     uint64_t docAccesses() const { return accesses; }
     const Wm8978& sound() const { return codec; }
-    // The S3C2442's USB host, wired to the Bluetooth chip only. Nothing answers on its two ports yet.
+    // The S3C2442's USB host, wired to the Bluetooth chip only.
     const Pxa270Ohci& usbHost() const { return usb; }
 
    private:
@@ -162,6 +170,9 @@ class Rx5915Board final : private S3c2410BoardBus {
     // The Wi-Fi chip's power, reset and select lines from port H, and its interrupt line on GPF3.
     void wifiPins(uint32_t hcon, uint32_t hdat);
     void wifiLine();
+    // The Bluetooth chip's power from port J: it's on the USB while it has any.
+    void bluetoothPins(uint32_t jcon, uint32_t jdat);
+    void bluetoothPins();
     // The time the satellites give, in seconds from 1970.
     int64_t gpsTime() const;
     // The power sense pin as the battery setting and the cable have it, unless a cable change is under way.
@@ -184,6 +195,7 @@ class Rx5915Board final : private S3c2410BoardBus {
     S3cSpi spi;
     LibertasGspi wifi;
     bool wifiLineWas{true};
+    Bcm2045Usb bluetooth;
     BatteryPower battery;
     Rx5915Loader loader;
     // What the loader passes at the next reset or power on.

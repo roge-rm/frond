@@ -122,8 +122,11 @@ class SocS3C2442 : public SoC {
     // goes high while one is attached. Bytes from the host reach the UART at its bit rate, on guest time.
     HostUartPort* SerialHostPort() override;
     HostInfraredPort* InfraredHostPort() override;
-    void BeginSerialCheckpoint() override { ++serialCheckpoints; }
-    void EndSerialCheckpoint() override { if (serialCheckpoints) --serialCheckpoints; }
+    void BeginSerialCheckpoint() override;
+    void EndSerialCheckpoint() override;
+    // The rx5915's Bluetooth.
+    bool SetBluetooth(const std::string& path, std::string& error) override;
+    std::string BluetoothState() override;
     // The USB device controller as a UsbDevicePort, for UsbHostBridge. The bridge's cable is VBUS on GPG5, GPJ6 on the rx5915.
     // Hooks tick on GetTime's clock at their wake times, in the run loop (HostService).
     UsbDevicePort GetUsbPort();

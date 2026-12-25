@@ -647,6 +647,12 @@ void Pxa270Ohci::Eject() {
     SyncPort();
 }
 
+void Pxa270Ohci::SetDevice(Device* value) {
+    if (drive || accessory) return;
+    device = value;
+    SyncPort();
+}
+
 void Pxa270Ohci::SetBus(bool clock, bool powered, uint64_t time) {
     now = time;
     if (clock == clockEnabled && powered == portPowered) return;
@@ -667,6 +673,7 @@ uint64_t Pxa270Ohci::Wake() const {
 
 std::string Pxa270Ohci::Diagnostics() const {
     if (!Attached()) return "off";
+    if (device) return "device port=" + std::to_string(registers[attachedPort]) + " setups=" + std::to_string(setupPackets);
     std::string common = " port=" + std::to_string(registers[attachedPort]) +
            " address=" + std::to_string(drive ? drive->address : accessory->Address()) +
            " config=" + std::to_string(drive ? drive->configuration : accessory->Configuration()) +
@@ -680,7 +687,8 @@ std::string Pxa270Ohci::Diagnostics() const {
 int Pxa270Ohci::PeripheralPacket(unsigned address, unsigned endpoint, unsigned pid, bool toggle,
                                  uint8_t* data, unsigned length) {
     const int result = drive ? drive->Packet(address, endpoint, pid, data, length, sectorsRead)
-        : accessory ? accessory->Transfer(address, endpoint, pid, toggle, data, length) : noResponse;
+        : accessory ? accessory->Transfer(address, endpoint, pid, toggle, data, length)
+        : device ? device->Packet(address, endpoint, pid, data, length) : noResponse;
     if (result == 8 && pid == 0) ++setupPackets;
     return result;
 }
@@ -688,6 +696,7 @@ int Pxa270Ohci::PeripheralPacket(unsigned address, unsigned endpoint, unsigned p
 void Pxa270Ohci::ResetMedia() {
     if (drive) drive->Reset();
     if (accessory) accessory->Reset();
+    if (device) device->Reset();
 }
 
 void Pxa270Ohci::Reset() {
@@ -855,7 +864,7 @@ bool Pxa270Ohci::Transfer(uint32_t start, uint32_t end, uint8_t* data, unsigned 
     return Dma(start, data, first, write) && Dma(secondPage, data + first, count - first, write);
 }
 
-bool Pxa270Ohci::ServiceList(uint32_t& current, unsigned& budget, bool& foundTransfer) {
+bool Pxa270Ohci::ServiceList(uint32_t& current, unsigned& budget, bool& foundTransfer, bool periodic) {
     unsigned descriptors = 0;
     while (current && budget > 16) {
         if (++descriptors > 128) return false;
@@ -898,6 +907,14 @@ bool Pxa270Ohci::ServiceList(uint32_t& current, unsigned& budget, bool& foundTra
                 result = PeripheralPacket(address, endpoint, pid, toggle, packet, count);
             }
             if (result == nak) break;
+            // A packet nobody answers is tried three times: once a frame for an interrupt endpoint, while the control
+            // and bulk lists come round again within the frame. The count is in the TD.
+            if (result == noResponse && periodic && (td[0] >> 26 & 3) < 2) {
+                uint8_t word[4];
+                putLe32(word, td[0] + (1u << 26));
+                if (!Dma(tdAddress, word, 4, true)) return false;
+                break;
+            }
             if (result > 0 && pid == 2 && !Transfer(start, end, packet, result, true)) return false;
             if (result > 0) {
                 if (unsigned(result) >= length) td[1] = 0;
@@ -923,7 +940,7 @@ bool Pxa270Ohci::ServiceList(uint32_t& current, unsigned& budget, bool& foundTra
                 registers[doneHead] = tdAddress;
                 ep[2] = next | carry | (condition ? 1u : 0u);
             } else {
-                td[0] &= ~(3u << 24);
+                td[0] &= ~(0xfu << 24);
                 ep[2] = tdAddress | carry;
             }
             for (auto& word : td) putLe32(reinterpret_cast<uint8_t*>(&word), word);
@@ -958,7 +975,7 @@ void Pxa270Ohci::RunFrame() {
         if (!Dma(registers[hcca] + (registers[frameNumber] & 31) * 4, periodic, 4, false)) return fail();
         uint32_t current = le32(periodic) & ptrMask;
         bool found = false;
-        if (!ServiceList(current, budget, found)) return fail();
+        if (!ServiceList(current, budget, found, true)) return fail();
     }
 
     const auto serviceQueue = [&](uint32_t enable, uint32_t filled, unsigned head, unsigned cursor) {
@@ -970,7 +987,7 @@ void Pxa270Ohci::RunFrame() {
             current = registers[head];
         }
         bool found = false;
-        if (!ServiceList(current, budget, found)) return false;
+        if (!ServiceList(current, budget, found, false)) return false;
         if (found) registers[command] |= filled;
         return true;
     };
