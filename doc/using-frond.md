@@ -34,6 +34,7 @@ Newton machines use Exact. The NotePhone telephone, Marco radio, MessagePad 130 
 | Palm Tungsten T | 5.0 | 320×320 colour | SD | yes | yes | yes | | USB, serial |
 | Palm Tungsten T2 | 5.2.1 | 320×320 colour | SD | yes | yes | yes | | USB, serial |
 | Palm Tungsten C | 5.2.1 | 320×320 colour | SD | yes | yes | | virtual Wi-Fi | USB, serial |
+| Palm Tungsten T3 | 5.2.1 | 320×480 colour | SD | yes | yes | yes | | USB, serial |
 | Tungsten E2 | 5.4 | 320×320 colour | SD | yes | yes | yes | Wi-Fi card | USB, serial |
 | Tungsten E3 | 5.4 | 320×480 colour | SD | yes | yes | | | USB, serial |
 | Zire 31 | 5.2 | 160×160 colour | SD | yes | yes | | | USB |
@@ -203,7 +204,7 @@ Each device you run is a machine on the Devices list (Home on Android). For devi
 - **Edit settings…** changes a machine's display and sound settings while it's stopped. Cancel keeps the old ones. Two machines of the same model can have different settings.
 - **Edit settings…**, **Rename…**, **Duplicate**, **Export…** and **Delete** are in the row's menu (right-click or the … button on Linux). **Import machine…** in the File menu (Import machine… in the Android menu) brings an exported machine back. A row shows the device (left out when the machine still has its name), when it was saved and its size in MB, with the date, time and number in your locale's format. On Linux, Delete and F2 on the list delete and rename the selected machine, Ctrl+N adds one, and Enter or a double-click starts it. Delete asks first and says the saved state and settings go. "Saved by an older Frond" rows can only be deleted.
 - **Export settings…** and **Import settings…** are in the File menu (the ⋮ menu on Android) for the app's settings and every machine's, and in a machine's row menu for that machine alone. Export asks whether to put everything in one file, or make one file for the app and one for each machine. Import lists what it will change and asks before applying it, and leaves out anything it can't use (a machine that isn't set up here, one that is open, one of a different device). A machine's file only goes onto a machine of the same device. The file is JSON and both apps read it. The window size, the peripheral choices and the controls are each app's own, so those only carry between the same app. Firmware, cards, saved machines, folders, SoundFont and MIDI choices and connections to other Fronds are never in it.
-- **Hard reset** clears user data from the device. **Save first** in its prompt saves the machine before erasing. The T|X, Tungsten C, E2, E3, Palm Z22, TG50, the 68k Palms and Dana then ask whether to erase all data, press up to erase. The Zire 31 erases at once and starts at Welcome. The Zire 72 erases at once and starts at calibration. The rx1950 erases its storage (your files, programs and settings) and starts at Windows Mobile's first screen. The h4350 clears programs, settings and files in RAM and keeps iPAQ File Store and the SD card.
+- **Hard reset** clears user data from the device. **Save first** in its prompt saves the machine before erasing. The T|X, Tungsten C and T3, E2, E3, Palm Z22, TG50, the 68k Palms and Dana then ask whether to erase all data, press up to erase. The Zire 31 erases at once and starts at Welcome. The Zire 72 erases at once and starts at calibration. The rx1950 erases its storage (your files, programs and settings) and starts at Windows Mobile's first screen. The h4350 clears programs, settings and files in RAM and keeps iPAQ File Store and the SD card.
 - **Reset…** (a soft reset) is in the Machine menu on Linux and the ⋮ menu on Android.
 
 On Linux each machine is a folder, `~/.local/share/frond/sessions/<name>/`, with the session (`<name>.frond`), its settings (`<name>.frond.settings.json`), a lock file, the card files (`sd.frondsd`, `ms.frondms` or `ms.frondmsp`) and, on a device with NAND, its internal NAND (`nand.frondnand`). A machine that was never saved has a `<name>.frond.new` marker instead of the session. Export writes the same folder with the NAND packed as `nand.frondnand.gz`, so keep the settings with it when you move it. A T|X exports at about 43 MB though its folder is about 160 MB, and an E2 at about 9 MB against 40 MB. Android exports the folder as a zip, and both apps import either. Android keeps the same folders in the app's storage. A machine is locked while it's open, so two windows can't overwrite it. SIBO machines keep their SSD packs, the slot assignments and accessory images under `cards/`. Keep that folder with the session when moving it by hand.
@@ -260,6 +261,7 @@ Which file each device takes. The sections below cover the ones that need more.
 | Palm Tungsten T | [Palm-TungstenT.split_.zip](#palm-tungsten-t-and-t2) | none |
 | Palm Tungsten T2 | [Palm-TungstenT2.split_.zip](#palm-tungsten-t-and-t2) | none |
 | Palm Tungsten C | [9,764,864-byte ROM dump](#palm-tungsten-c) | none |
+| Palm Tungsten T3 | [16 MiB ROM dump](#palm-tungsten-t3) | none |
 | Tungsten E2 | 8 MiB | 34,603,008 bytes raw dump, optional |
 | Tungsten E3 | the modified 8 MiB E2 ROM | optional |
 | Zire 31 | 3,997,696 bytes | none |
@@ -372,6 +374,20 @@ Type with the computer keyboard or the drawn keys. Shift is Caps, and digits and
 For Wi-Fi, choose **Virtual Wi-Fi (Frond)** in Network and join Frond from Wi-Fi in Palm OS Preferences. It has no Bluetooth, and its ROM has no voice recorder, so the microphone is only for apps you install.
 
 Install PRC and PDB files from **Applications**, as on the other Palms. **Storage → Internal** has Files, Back up and Restore.
+
+### Palm Tungsten T3
+
+Choose **Add machine → Palm Tungsten T3** and pick its 16 MiB ROM dump. Follow the Palm OS setup and tap the calibration targets. It has 64 MiB of RAM and starts on **Fast**.
+
+Drag the top edge of the button bar to open or close the slider, or use **Open slider** in **Settings… → Display**. Open, the screen is 320×480 with the Graffiti area or a keyboard at the bottom. Closed, it's 320×320 with the status bar under it. Frond remembers which when you save.
+
+The status bar has Home, Find and Menu on the left. On the right you can turn on writing anywhere on the screen, rotate the screen and hide the Graffiti area.
+
+F5, or **Record** in the Android top bar, opens Voice Memo. Turn on **Microphone** first to record.
+
+To receive over Bluetooth, set **Connectable** to Yes in Palm OS Preferences and tap **Done**.
+
+Install PRC and PDB files from **Applications**, as on the other Palms. **Storage → Internal** has Files, Back up and Restore. Restore from the launcher, as an open app keeps its own data from being replaced.
 
 ### Palm Treo 650
 
@@ -658,7 +674,7 @@ Set these when you add a machine, or in Edit settings while it's stopped. On And
 | Show CPU speed | Not on the 68k Palms and Dana. Shows the clock in MHz the emulated device is running at (the Zodiac shows million instructions a second), in a small box at the bottom right of the screen, updated every second. Where the device can't be embedded in the window (Wayland, Windows, macOS) it follows the engine under the machine name instead, like "Fast · 312 MHz". Off by default. It is in the Display panel too and is saved with the machine. |
 | Screen only | Every device. Hides the frame, the button bar and its controls and scales the LCD into the available space. The Palm OS devices keep the Graffiti area when it is open. |
 | Touch controls | Show, Hide or Hide with a controller (the default), set in the app settings and overridden per machine. Hidden takes away the on-screen buttons, jog panels and drawn keyboards, and on Android the bar and the keyboard button. Touch controls in the Machine menu (⋮ on Android) switches it for the machine. |
-| Open slider | Tungsten T and T2. Opens the Graffiti area below the screen. |
+| Open slider | Tungsten T, T2 and T3. Opens the Graffiti area below the screen. |
 | Show keyboard | Treo 650, CLIÉ TG50, UX50 and UX40, iPAQ h4350, HP 360LX, Device Emulator and the Psions. It draws the keyboard under the screen. Off while Screen only is on. |
 | Jog controls, Jog in landscape | On the TH55, choose Hidden or Left of screen. On the TG50, Jog controls are Hidden, Left of screen or Left of keyboard; with the game controller in, Left of keyboard puts them left of the controller. Jog in landscape is where they go once the game controller's grips are either side of the screen: Hidden, Left of controller, Under screen or Over screen. Under and over turn them on their side, with jog up on the left. |
 | Sound | Turns Palm sound on or off. It can also be switched in the Display panel or the bar. |
@@ -728,7 +744,7 @@ Keys, with the infrared keyboard detached (attached, they go to the Palm's keybo
 | F10 | | | | | Stick centre | |
 | Escape | Power | E2: Power | Power | Power | | Power |
 
-The Dana, Zaurus, HP 360LX and Psion keys are in their own sections. On the Tungsten C, F1 to F4 are Date Book, Contacts, VersaMail and Web. On the Zire 31 and Palm Z22, F1 is Calendar, F2 is Contacts, the arrows and Enter work the five-way and Escape is Power.
+The Dana, Zaurus, HP 360LX and Psion keys are in their own sections. On the Tungsten C, F1 to F4 are Date Book, Contacts, VersaMail and Web. On the Tungsten T3, F1 to F4 are Calendar, Contacts, Tasks and Note Pad and F5 is the voice button. On the Zire 31 and Palm Z22, F1 is Calendar, F2 is Contacts, the arrows and Enter work the five-way and Escape is Power.
 
 On the Zodiac, F1 to F4 are the Action buttons and Enter and F10 press the stick's centre. On the TG50 type with the computer keyboard, left Alt is Blue and right Alt is Red. Its jog wheel, jog press and Back are on the side tab. Help → Hardware Keyboard Controls lists the same keys.
 
@@ -789,7 +805,7 @@ Panning is manual.
 
 ## Storage cards
 
-The T|X, Treo 650, Tungsten T, T2 and C, E2, E3, Zire 31, Zire 72, h4350 and rx1950 take an SD card, the Zaurus a CompactFlash and an SD card, the HP 360LX a CompactFlash or PC Card, the Series 5, 5mx family and Osaris a CompactFlash card, the Geofox One a PC Card, the TG50 and CLIÉ T415 a Memory Stick. The Z22, the Revos and the Pilots and PalmPilots take no card. The rx1950 takes cards from 32 MB to 2 GB. Format a new one as FAT16 on your computer first. The m125, m130, m500, c500, m505, m515 and m520 take one SD or MMC card, handled like the Zodiac and Dana cards in [Two-slot cards](#zodiac-and-68k-palm-cards). A card is its own thing, kept in the Cards drawer, and sits in one machine at a time. Delete a machine and its card stays in the drawer.
+The T|X, Treo 650, Tungsten T, T2, T3 and C, E2, E3, Zire 31, Zire 72, h4350 and rx1950 take an SD card, the Zaurus a CompactFlash and an SD card, the HP 360LX a CompactFlash or PC Card, the Series 5, 5mx family and Osaris a CompactFlash card, the Geofox One a PC Card, the TG50 and CLIÉ T415 a Memory Stick. The Z22, the Revos and the Pilots and PalmPilots take no card. The rx1950 takes cards from 32 MB to 2 GB. Format a new one as FAT16 on your computer first. The m125, m130, m500, c500, m505, m515 and m520 take one SD or MMC card, handled like the Zodiac and Dana cards in [Two-slot cards](#zodiac-and-68k-palm-cards). A card is its own thing, kept in the Cards drawer, and sits in one machine at a time. Delete a machine and its card stays in the drawer.
 
 The iPAQ 210 takes SD, SDHC and CompactFlash. Its 4, 8, 16 and 32 GB SDHC choices make FAT32 cards. Use the guest to work with files on FAT32. A Socket Low Power Ethernet adapter can go in the CompactFlash slot when it is empty.
 
@@ -1041,7 +1057,7 @@ Privacy: pages are fetched by your computer or phone, from its own connection, a
 
 ### Serial port
 
-The serial port (the T|X, Tungsten C, E2 and E3 connector, the TG50 and the 68k Palms' cradle) goes to a PTY or a TCP port. Open the path with `screen` or `minicom`, or connect to the port, for example `nc 127.0.0.1 5023`. Peers get CTS, DSR and DCD while connected, RTS flow control is honoured, and bytes sent with no peer are dropped. On Android the serial port goes to another Frond through a connection.
+The serial port (the T|X, Tungsten C and T3, E2 and E3 connector, the TG50 and the 68k Palms' cradle) goes to a PTY or a TCP port. Open the path with `screen` or `minicom`, or connect to the port, for example `nc 127.0.0.1 5023`. Peers get CTS, DSR and DCD while connected, RTS flow control is honoured, and bytes sent with no peer are dropped. On Android the serial port goes to another Frond through a connection.
 
 Serial HotSync works on the E2 with pilot-link (`pilot-xfer -p /dev/pts/N -l`): put the serial port on a PTY, press HotSync in the Connections panel (Linux) or in the Connections sheet (Android) on the T|X, E2 or E3, which pulls the connector's HotSync line low for half a second like the cradle button. The Palm starts HotSync and pilot-link answers. The T|X's and E3's serial HotSync isn't tested.
 
@@ -1302,22 +1318,22 @@ The Windows installer (`Frond-*-setup.exe`) and zip are for 64-bit Windows, and 
 
 What each device has, beyond the [Devices](#devices) table. The additional CLIÉs, Acer s11, HandEra, Legend and Palm wireless models have their own [68k Palm table](#additional-68k-palm-devices). The Zodiac and the Danas are under [Device notes](#device-notes). See [Sharp Zaurus SL-C3000](#sharp-zaurus-sl-c3000) for the Zaurus. The SIBO models are in their own table below. Blank means the device doesn't have it, or Frond doesn't offer it yet.
 
-| | T\|X | E2 | E3 | Zire 31 | Z22 | Zire 72 | TG50 | Zodiac 1 and 2 | 68k Palms | CLIÉ T415 | Dana, Dana Wireless | Treo 650 | Tungsten T and T2 | Tungsten C |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| Sound | yes | yes | yes | yes | speaker tones | yes | yes, see below | yes | yes, piezo | yes | yes | yes | yes | yes |
-| Low-latency audio | yes | yes | yes | shorter queue | | yes | shorter queue | | | | | shorter queue |  | |
-| Microphone | | | | | | yes | yes | | | | | yes | yes | yes, for installed apps |
-| Network | Virtual Wi-Fi, IR and Bluetooth dial-up | Virtual Wi-Fi card, IR and Bluetooth dial-up | | IR dial-up | | Virtual Wi-Fi card, IR and Bluetooth dial-up | IR and Bluetooth dial-up | IR and Bluetooth dial-up | Direct PPP, modem and IR dial-up where supported | Direct PPP, IR dial-up | USB Wi-Fi adapter (Dana), built in (Dana Wireless), IR dial-up | GSM GPRS or Sprint 1x |  | Virtual Wi-Fi |
-| Serial port | yes | yes | yes | not offered | not offered | not offered | yes | yes | yes | yes | not offered | yes | yes | yes |
-| USB HotSync | yes | yes | yes | yes | yes | yes | yes | yes | m125, m130, m500, c500, m505, m515, m520 | yes | | yes | yes | yes |
-| Infrared beaming | yes | yes | yes | yes | yes | yes | yes | yes | yes, not the Pilots and PalmPilots without the 2 MB Upgrade | yes | yes | yes | yes | yes |
-| Infrared keyboard | yes | yes | yes | yes | yes | yes | yes | | | | | |  | |
-| Mobile phone (infrared) | yes | yes | | yes | | yes | yes | yes | yes | yes | yes | yes | yes | |
-| Dial-up modem | | | | | | | | | yes, not m100, m105 | | | |  | |
-| Bluetooth | yes | yes | | | | yes | yes | yes | | | | yes | yes | |
-| Camera | | | | | | yes | | | | | | yes |  | |
-| Hold | | | | | | | yes | | | | | Silent switch |  | |
-| Card | SD | SD | SD | SD | none | SD | Memory Stick, Pro | two SD | SD or MMC on the m125, m130, m500, c500, m505, m515, m520, else none | Memory Stick | two SD or MMC | SD | SD (SDSC) | SD, up to 2 GB |
+| | T\|X | E2 | E3 | Zire 31 | Z22 | Zire 72 | TG50 | Zodiac 1 and 2 | 68k Palms | CLIÉ T415 | Dana, Dana Wireless | Treo 650 | Tungsten T and T2 | Tungsten C | Tungsten T3 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Sound | yes | yes | yes | yes | speaker tones | yes | yes, see below | yes | yes, piezo | yes | yes | yes | yes | yes | yes |
+| Low-latency audio | yes | yes | yes | shorter queue | | yes | shorter queue | | | | | shorter queue |  | | |
+| Microphone | | | | | | yes | yes | | | | | yes | yes | yes, for installed apps | yes |
+| Network | Virtual Wi-Fi, IR and Bluetooth dial-up | Virtual Wi-Fi card, IR and Bluetooth dial-up | | IR dial-up | | Virtual Wi-Fi card, IR and Bluetooth dial-up | IR and Bluetooth dial-up | IR and Bluetooth dial-up | Direct PPP, modem and IR dial-up where supported | Direct PPP, IR dial-up | USB Wi-Fi adapter (Dana), built in (Dana Wireless), IR dial-up | GSM GPRS or Sprint 1x |  | Virtual Wi-Fi | |
+| Serial port | yes | yes | yes | not offered | not offered | not offered | yes | yes | yes | yes | not offered | yes | yes | yes | yes |
+| USB HotSync | yes | yes | yes | yes | yes | yes | yes | yes | m125, m130, m500, c500, m505, m515, m520 | yes | | yes | yes | yes | yes |
+| Infrared beaming | yes | yes | yes | yes | yes | yes | yes | yes | yes, not the Pilots and PalmPilots without the 2 MB Upgrade | yes | yes | yes | yes | yes | yes |
+| Infrared keyboard | yes | yes | yes | yes | yes | yes | yes | | | | | |  | | |
+| Mobile phone (infrared) | yes | yes | | yes | | yes | yes | yes | yes | yes | yes | yes | yes | | |
+| Dial-up modem | | | | | | | | | yes, not m100, m105 | | | |  | | |
+| Bluetooth | yes | yes | | | | yes | yes | yes | | | | yes | yes | | yes |
+| Camera | | | | | | yes | | | | | | yes |  | | |
+| Hold | | | | | | | yes | | | | | Silent switch |  | | |
+| Card | SD | SD | SD | SD | none | SD | Memory Stick, Pro | two SD | SD or MMC on the m125, m130, m500, c500, m505, m515, m520, else none | Memory Stick | two SD or MMC | SD | SD (SDSC) | SD, up to 2 GB | SD, up to 1 GB |
 
 | | Visor family | Treo 90 | Treo 180, 180g and 270 | Treo 300 |
 |---|---|---|---|---|
