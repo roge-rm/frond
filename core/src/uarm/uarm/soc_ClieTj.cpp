@@ -26,14 +26,17 @@ constexpr auto runHostLimit = std::chrono::milliseconds(12);
 // low) and PD9 (battery supervisor).
 constexpr uint32_t chargingPinA = 1u << 1, stickPinB = 1u << 8, idlePinsB = stickPinB | (1u << 9) | (1u << 14), penPinC = 1u << 13,
                    idlePinsD = 1u << 9;
+// The TJ25's Hold slider (SonyDAL 0xee4: on while PB9 is low) and light (SonyDAL 0x1574: PA7 low lights it).
+constexpr uint32_t holdPinB = 1u << 9;
+constexpr unsigned lightPinA = 7;
 
 // The TJ25 and TJ35 have the key columns on PA20 to PA22, the TJ27 and TJ37 on PC3 to PC6 with PC6's never pressed.
 // PA18 is low with the lens cover open, as it always is here.
 // ASSUMPTION "CLIÉ TJ27 switches": PA17, PB10, PB15 and PB20 idle high.
-constexpr ClieTjWiring directWiring{1u << 9, 2, 1u << 4, 1u << 5, 2, (1u << 6) | (1u << 8), false, false, false};
-constexpr ClieTjWiring codecWiring{1u << 9, 2, 1u << 4, 1u << 5, 2, (1u << 6) | (1u << 8), true, false, false};
-constexpr ClieTjWiring asicWiring{1u << 7, 0, 1u << 19, 1u << 20, 3, (1u << 8) | (1u << 10), false, true, false};
-constexpr ClieTjWiring asicCodecWiring{1u << 7, 0, 1u << 19, 1u << 20, 3, (1u << 8) | (1u << 10), true, true, true};
+constexpr ClieTjWiring directWiring{1u << 9, 2, 1u << 4, 1u << 5, 2, (1u << 6) | (1u << 8), false, false, false, holdPinB};
+constexpr ClieTjWiring codecWiring{1u << 9, 2, 1u << 4, 1u << 5, 2, (1u << 6) | (1u << 8), true, false, false, 0};
+constexpr ClieTjWiring asicWiring{1u << 7, 0, 1u << 19, 1u << 20, 3, (1u << 8) | (1u << 10), false, true, false, 0};
+constexpr ClieTjWiring asicCodecWiring{1u << 7, 0, 1u << 19, 1u << 20, 3, (1u << 8) | (1u << 10), true, true, true, 0};
 
 // How long the wheel stays at each quarter of a notch, in CLK32 ticks (about 6 ms). The DAL takes an edge after
 // three equal readings, 200 delay units apart.
@@ -264,6 +267,7 @@ void SocClieTj::SetClockMultiplier(uint32_t num, uint32_t den) {
 
 // ASSUMPTION "CLIÉ TJ reset button": the reset hole pulls the i.MX1's RESET_IN, which keeps the SDRAM (24.6.3.1).
 void SocClieTj::Reset() {
+    const bool hold = HoldSwitchOn();
     SoC::Reset();
     // The EEPROM keeps its contents.
     const auto image = i2c.image();
@@ -274,6 +278,7 @@ void SocClieTj::Reset() {
     StateChanged();
     ApplyBattery();
     ApplyStick();
+    if (hold) SetHoldSwitch(true);
 }
 
 void SocClieTj::HardReset() {
@@ -321,6 +326,22 @@ bool SocClieTj::SetBattery(const BatteryPower& value) {
     return true;
 }
 
+bool SocClieTj::HoldSwitchOn() const { return wiring.holdPinB && !(imx1MachineGpioInput(machine, 1) & wiring.holdPinB); }
+
+bool SocClieTj::SetHoldSwitch(bool on) {
+    return wiring.holdPinB && !halted && SetPins(1, on ? 0 : wiring.holdPinB, wiring.holdPinB);
+}
+
+// The DAL lights the green light on PA7 with PA1 high (0x2e4c) and puts it out for sleep (0x3eb0).
+// ASSUMPTION "CLIÉ TJ charge light": the charger lights it orange itself, as the DAL leaves it off with PA1 low.
+SoC::Attention SocClieTj::GuestAttention() {
+    Attention a;
+    if (halted) return a;
+    if (battery.ChargeInProgress()) a.ledColour = ledGreen | ledRed;
+    else if (imx1MachineGpioDrivenLow(machine, 0, lightPinA)) a.ledColour = ledGreen;
+    return a;
+}
+
 MemoryStickCard* SocClieTj::classicMemoryStick() { return stick->classic(); }
 MemoryStickProCard* SocClieTj::memoryStickProCard() { return stick->pro(); }
 bool SocClieTj::memoryStickInserted() const { return stick->inserted(); }
@@ -354,7 +375,7 @@ void SocClieTj::detachMemoryStick() {
     ApplyStick();
 }
 
-// ASSUMPTION "CLIÉ TJ charge pin": PA1 low is charging; the DAL lights the charge light on it.
+// ASSUMPTION "CLIÉ TJ charge pin": PA1 low is charging: the DAL reports it so (SonyDAL 0x1bb8).
 void SocClieTj::ApplyBattery() {
     if (halted) return;
     auto samples = imx1MachineClieBoard(machine)->currentSamples();

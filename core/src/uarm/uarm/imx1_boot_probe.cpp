@@ -4615,6 +4615,14 @@ bool imx1MachineSystemStopped(const Imx1Machine* machine) {
 uint32_t imx1MachineGpioInput(const Imx1Machine* machine, unsigned port) {
     return machine ? machine->probe->peripherals.gpioInputSample(port) : 0;
 }
+bool imx1MachineGpioDrivenLow(const Imx1Machine* machine, unsigned port, unsigned pin) {
+    if (!machine) return false;
+    const auto& board = machine->probe->peripherals;
+    const uint32_t bit = 1u << pin;
+    const uint32_t source = board.gpioRegister(port, pin < 16 ? 1 : 2) >> (pin % 16 * 2) & 3;
+    return (board.gpioRegister(port, 0) & bit) && (board.gpioRegister(port, 8) & bit) && source == 3 &&
+           !(board.gpioRegister(port, 7) & bit);
+}
 Imx1MachineUartLine imx1MachineUartLine(const Imx1Machine* machine, unsigned unit) {
     if (!machine || (unit != 1 && unit != 2) || !machine->probe->options.bootstrapPeripherals) return {};
     const auto& board = machine->probe->peripherals;

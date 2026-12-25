@@ -32,6 +32,8 @@ struct ClieTjWiring {
     unsigned powerPort;
     uint32_t powerPins;
     bool codec, asic, wifi;
+    // The port B pin of the Hold slider, low with Hold on, or 0 where it isn't known.
+    uint32_t holdPinB;
 };
 const ClieTjWiring& clieTjWiring(DeviceType5 device);
 
@@ -111,6 +113,11 @@ class SocClieTj : public SoC, public RomPace, private MemoryStickSlot {
     bool LcdEnabled() override;
     void ForwardClock(uint64_t seconds) override;
     bool BatterySupported() const override { return true; }
+    // The pin itself holds the slider's place, so a saved state keeps it.
+    bool HoldSwitchSupported() const override { return wiring.holdPinB; }
+    bool HoldSwitchOn() const override;
+    bool SetHoldSwitch(bool on) override;
+    Attention GuestAttention() override;
     MemoryStickController* GetMemoryStick() override { return stickSlot; }
     bool SetBattery(const BatteryPower& value) override;
     // The i.MX1's USB device controller, for UsbHostBridge. The host ticks between run slices on GetTime's clock.
