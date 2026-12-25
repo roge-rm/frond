@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <cstdio>
 #include <stdexcept>
 #include <string_view>
 #include <vector>
@@ -256,12 +257,18 @@ class LegacyKey {
     LegacyKey& operator=(const LegacyKey&) = delete;
 
     // False when there's no such key.
-    bool Open(const std::string& path) { return Found(FrondRapiRegOpenKey(client, localMachine, Wide(path).data(), &key)); }
-    void Create(const std::string& path) { Write(FrondRapiRegCreateKey(client, localMachine, Wide(path).data(), &key)); }
+    bool Open(const std::string& path) {
+        slot = path.substr(path.rfind('\\') + 1);
+        return Found(FrondRapiRegOpenKey(client, localMachine, Wide(path).data(), &key), slot);
+    }
+    void Create(const std::string& path) {
+        slot = path.substr(path.rfind('\\') + 1);
+        Write(FrondRapiRegCreateKey(client, localMachine, Wide(path).data(), &key));
+    }
     uint32_t Number(const char* name) {
         const auto data = Value(name, numberValue);
         if (data.empty()) return 0;
-        if (data.size() != 4) Refused();
+        if (data.size() != 4) Refused(slot + "\\" + name, std::to_string(data.size()) + " bytes");
         return uint32_t(data[0]) | uint32_t(data[1]) << 8 | uint32_t(data[2]) << 16 | uint32_t(data[3]) << 24;
     }
     std::vector<uint16_t> Text(const char* name) { return Units(Value(name, textValue)); }
@@ -278,9 +285,9 @@ class LegacyKey {
     static constexpr uint32_t localMachine = 0x80000002;
 
     // Only a clear "not found" counts as missing, so a slot that can't be read is never taken for an empty one.
-    bool Found(uint32_t error) {
+    bool Found(uint32_t error, const std::string& what) {
         constexpr uint32_t notFound = 2;
-        if (error && error != notFound) Refused();
+        if (error && error != notFound) Refused(what, Reason(error));
         return !error;
     }
     void Write(uint32_t error) {
@@ -291,22 +298,36 @@ class LegacyKey {
     void CheckConnected() {
         if (!FrondRapiConnected(client)) throw std::runtime_error("The ActiveSync connection closed during partnership setup.");
     }
-    [[noreturn]] void Refused() {
+    // The client gives 31 for its own failures too: RAPI not running the command, or a reply that ends early.
+    std::string Reason(uint32_t error) {
+        constexpr uint32_t general = 31;
+        const auto last = FrondRapiError(client);
+        if (error != general || last == general) return "error " + std::to_string(error);
+        if (!last) return "short reply";
+        char text[24];
+        std::snprintf(text, sizeof(text), "RAPI error 0x%08x", unsigned(last));
+        return text;
+    }
+    [[noreturn]] void Refused(const std::string& what, const std::string& why) {
         CheckConnected();
-        throw std::runtime_error("Couldn't read the handheld's partnerships.");
+        throw std::runtime_error("Couldn't read the handheld's partnerships (" + what + ", " + why + ").");
     }
     Bytes Value(const char* name, uint32_t wanted) {
         Bytes data(1024);
         uint32_t type = 0, size = uint32_t(data.size());
-        if (!Found(FrondRapiRegQueryValue(client, key, Wide(name).data(), &type, data.data(), &size))) return {};
+        const auto what = slot + "\\" + name;
+        if (!Found(FrondRapiRegQueryValue(client, key, Wide(name).data(), &type, data.data(), &size), what)) return {};
         // An empty value isn't a missing one.
-        if (type != wanted || !size || size > data.size()) Refused();
+        if (!size) Refused(what, "empty");
+        if (type != wanted) Refused(what, "type " + std::to_string(type));
+        if (size > data.size()) Refused(what, std::to_string(size) + " bytes");
         data.resize(size);
         return data;
     }
 
     FrondRapi* const client;
     uint32_t key{0};
+    std::string slot;  // the key's own name, for messages
 };
 
 struct LegacySlots {
