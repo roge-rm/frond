@@ -21,16 +21,19 @@ struct PocketOutlookCounts : AirSyncCounts {
 
 // The kinds this can sync out of these.
 std::vector<PimKind> PocketOutlookKinds(const std::vector<PimKind>& kinds);
+// Contacts, Tasks: how the log and the profile call it.
+const char* PocketOutlookName(PimKind kind);
 // The handheld's store isn't known to be the one from the last sync, as after a reset, a new partnership or an
-// older backup. What was linked is then matched again by what's in it, and nothing counts as deleted there. With
-// sameHandheld only the last sync was cut off, and what the handheld refused stays known.
-bool PocketOutlookStartAgain(SyncProfile& profile, const std::string& deviceKey, std::string& error, bool sameHandheld = false);
-// One sync of these kinds, only with a partnership of our own. Throws std::runtime_error. Each record is stored
-// before the handheld hears of it, so the next sync goes on wherever this one stops. RraRefused means the handheld
-// refused a record for the first time and closed the connection, with everything before that done. Without deletes
-// nothing is deleted on either side.
-PocketOutlookCounts SyncPocketOutlookRecords(RraClient& handheld, SyncProfile& profile, const std::string& deviceKey,
-                                             const std::vector<PimKind>& kinds, bool deletes = true);
+// older backup. What was linked of these kinds is then matched again by what's in it, and nothing counts as deleted
+// there. With sameHandheld only their last sync was cut off, and what the handheld refused stays known.
+bool PocketOutlookStartAgain(SyncProfile& profile, const std::string& deviceKey, const std::vector<PimKind>& kinds, std::string& error,
+                             bool sameHandheld = false);
+// One sync of this kind, only with a partnership of our own, on a connection of its own, so what goes wrong with one
+// kind leaves the others alone. Throws std::runtime_error. Each record is stored before the handheld hears of it, so
+// the next sync goes on wherever this one stops. RraRefused means the handheld refused a record for the first time
+// and closed the connection, with everything before that done. Without deletes nothing is deleted on either side.
+PocketOutlookCounts SyncPocketOutlookRecords(RraClient& handheld, SyncProfile& profile, const std::string& deviceKey, PimKind kind,
+                                             bool deletes = true);
 
 }  // namespace frondSync
 

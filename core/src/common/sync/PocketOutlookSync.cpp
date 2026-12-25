@@ -2,10 +2,10 @@
 
 #include <algorithm>
 #include <map>
-#include <memory>
 #include <optional>
 #include <set>
 #include <stdexcept>
+#include <vector>
 
 #include "PocketOutlookRecord.h"
 
@@ -17,10 +17,19 @@ struct Kind {
     const char* type;    // the handheld's name for it
     const char* folder;  // in the profile's scope
     const char* plural;
+    const char* one;
     void (*apply)(const RraRecord& in, PimRecord& record, const RraRecord* had);
     void (*edit)(RraRecord& record, const PimRecord& from);
+    // The fields only replication has, which PimItemHash doesn't look at.
+    std::vector<const char*> more;
+    bool (*keepsRepeat)(const RraRecord& raw);
 };
-constexpr Kind kindList[]{{PimKind::contacts, "Contact", "Contacts", "contacts", ApplyRraContact, EditRraContact}};
+const Kind kindList[]{
+    {PimKind::contacts, "Contact", "Contacts", "contacts", "A contact", ApplyRraContact, EditRraContact, {}, nullptr},
+    {PimKind::tasks, "Task", "Tasks", "tasks", "A task", ApplyRraTask, EditRraTask,
+     {"startDate", "alarmTime", "alarmDays", "repeatType", "repeatInterval", "repeatOn", "repeatWeekStart", "repeatStart",
+      "repeatUntil", "repeatOccurrences"},
+     RraTaskKeepsRepeat}};
 
 // Records read before anything is done with them.
 constexpr size_t mostBytes = 64 << 20;
@@ -116,9 +125,9 @@ class KindSync {
         }
     }
 
-    // Tries what the handheld refused in an earlier sync, the one refused longest ago first. Returns false when it
-    // refuses one again, as it then closes the connection. The others wait for the next sync.
-    bool Retry() {
+    // Tries what the handheld refused in an earlier sync, the one refused longest ago first. When it refuses one
+    // again it closes the connection, and the others wait for the next sync.
+    void Retry() {
         std::vector<std::string> left;
         for (const auto& version : refused)
             if (again.count(version) || againExtra.count(version) || waits.count(version)) left.push_back(version);
@@ -151,11 +160,6 @@ class KindSync {
             }
             SkipLocal(local);
         }
-        return open;
-    }
-    void SkipRetries() {
-        for (const auto& [version, record] : again) SkipLocal(*profile.FindPimRecord(record));
-        for (size_t i = 0; i < againExtra.size(); ++i) SkipExtra();
     }
 
    private:
@@ -253,12 +257,19 @@ class KindSync {
         std::sort(all.begin(), all.end());
         view.category.clear();
         for (const auto& one : all) view.category += one + ",";
-        return PimItemHash(view);
+        return Whole(view);
     }
     // The same without categories, for finding a record in the profile that was never linked.
-    static std::string Plain(PimRecord view) {
+    std::string Plain(PimRecord view) const {
         view.category.clear();
-        return PimItemHash(view);
+        return Whole(view);
+    }
+    std::string Whole(const PimRecord& view) const {
+        auto out = PimItemHash(view);
+        for (const char* field : kind.more)
+            if (const auto at = view.fields.find(field); !out.empty() && at != view.fields.end() && !at->second.empty())
+                out += std::string(",") + field + "=" + at->second;
+        return out;
     }
     bool Same(const RraRecord& a, const RraRecord& b) const { return Hash(a) == Hash(b); }
     // The record as the handheld would show it.
@@ -293,12 +304,20 @@ class KindSync {
     }
     void Skip(const std::string& why) {
         ++counts.skipped;
-        profile.Log(deviceKey, std::string("ActiveSync: Pocket Outlook: ") + kind.folder + ": " + why);
+        Log(why);
+    }
+    void Log(const std::string& what) {
+        profile.Log(deviceKey, std::string("ActiveSync: Pocket Outlook: ") + kind.folder + ": " + what);
     }
 
     void SkipLocal(const PimRecord& local) {
+        Skip(Called(local) + (Gone(local) ? " can't be deleted on the handheld." : " can't go to the handheld."));
+    }
+    // The first part of its name that isn't empty, for the log.
+    std::string Called(const PimRecord& local) const {
         const auto name = PimItemName(local);
-        Skip("\"" + name.substr(0, name.find('\n')) + (Gone(local) ? "\" can't be deleted on the handheld." : "\" can't go to the handheld."));
+        const auto from = name.find_first_not_of('\n');
+        return from == name.npos ? kind.one : "\"" + name.substr(from, name.find('\n', from) - from) + "\"";
     }
 
     // A version of a record the handheld refused. It's tried last from then on, until the record changes.
@@ -325,6 +344,8 @@ class KindSync {
         ShowRraCategory(kept, local.category);
         Link(id, local, local.revision, kept);
         ++counts.fromDevice;
+        if (kind.keepsRepeat && kind.keepsRepeat(raw) && !(had && kind.keepsRepeat(*had)))
+            Log(Called(local) + " repeats in a way that can't be shown here. It keeps that on the handheld.");
     }
 
     void Known(uint32_t id) {
@@ -373,7 +394,13 @@ class KindSync {
         if (ids.empty()) return;
         for (const auto& local : profile.PimRecords(kind.kind))
             if (!local.archived) localNames[PimItemName(local)].push_back(local.id);
+        if (kind.more.empty()) return;
+        for (const auto id : ids) ++basics[Basics(incoming.at(id))];
+        for (const auto& local : profile.PimRecords(kind.kind))
+            if (!local.archived && !byRecord.count(local.id)) localBasics[Basics(Shown(local))].push_back(local.id);
     }
+    // What other handhelds and AirSync have of a record too.
+    std::string Basics(const RraRecord& raw) const { return PimItemHash(Uncategorized(View(raw))); }
 
     // Links a record of the handheld to one the profile has too, exactly the same.
     void Match(uint32_t id) {
@@ -446,7 +473,14 @@ class KindSync {
         return record;
     }
     // Whether a has every value b has.
-    static bool Covers(const RraRecord& a, const RraRecord& b) {
+    bool Covers(const RraRecord& a, const RraRecord& b) const {
+        if (!kind.more.empty()) {
+            const auto whole = View(a), part = View(b);
+            return std::all_of(part.fields.begin(), part.fields.end(), [&](const auto& field) {
+                const auto at = whole.fields.find(field.first);
+                return field.second.empty() || (at != whole.fields.end() && at->second == field.second);
+            });
+        }
         return std::all_of(b.values.begin(), b.values.end(), [&](const RraValue& value) {
             return value.type & rraEmpty || std::any_of(a.values.begin(), a.values.end(), [&](const RraValue& each) {
                 return each.id == value.id && each.type == value.type && each.data == value.data;
@@ -457,6 +491,10 @@ class KindSync {
     // The profile's record this one was linked or sent as before one of them changed. Only one the profile left
     // alone since, when no other can be meant and most of it is the same. Anything less stays a separate record.
     std::optional<int64_t> Renamed(const RraRecord& raw) {
+        // The same but for what came from elsewhere without the fields only replication has.
+        if (const auto found = localBasics.find(Basics(raw)); found != localBasics.end() && found->second.size() == 1 && basics[found->first] == 1)
+            if (const auto local = profile.FindPimRecord(found->second.front()); local && !Gone(*local) && !byRecord.count(local->id))
+                return local->id;
         const auto view = View(raw);
         const auto name = PimItemName(view);
         if (name.empty() || names[name] != 1 || localNames[name].size() != 1) return std::nullopt;
@@ -548,7 +586,7 @@ class KindSync {
             handheld.Delete(type, id);
         } catch (const RraRefused& failure) {
             Refuse(Version(id));
-            profile.Log(deviceKey, std::string("ActiveSync: Pocket Outlook: ") + failure.what());
+            Log(failure.what());
             return false;
         }
         ++counts.deleted;
@@ -605,7 +643,7 @@ class KindSync {
                 } catch (const RraRefused& failure) {
                     Refuse(Version(local));
                     SkipLocal(local);
-                    profile.Log(deviceKey, std::string("ActiveSync: Pocket Outlook: ") + failure.what());
+                    Log(failure.what());
                 }
             } else if (local.revision != link.revision || action == PimAction::desktopOverwrites) Put(local, id, link.raw);
         }
@@ -638,14 +676,27 @@ class KindSync {
         written.clear();
     }
 
+    // What a change says of it: what's different, as the handheld keeps the rest, and the categories, which it would
+    // drop. It loses every property after a blob with an odd size, so one of those goes last.
+    static RraRecord Sent(const RraRecord& raw, const RraRecord& had) {
+        auto out = raw;
+        out.values.erase(std::remove_if(out.values.begin(), out.values.end(), [&](const RraValue& value) {
+            return value.id != rraCategoriesId && std::any_of(had.values.begin(), had.values.end(), [&](const RraValue& each) {
+                return each.id == value.id && each.type == value.type && each.data == value.data;
+            });
+        }), out.values.end());
+        std::stable_partition(out.values.begin(), out.values.end(), [](const RraValue& value) { return value.type != 65 || value.data.size() % 2 == 0; });
+        return out;
+    }
+
     // Adds a record to the handheld (id 0), or changes the one it was last seen with.
     void Put(PimRecord& local, uint32_t id, const RraRecord& had) {
         std::string error;
         const auto raw = Edited(had, local);
-        const auto bytes = EncodeRraRecord(raw);
+        const auto bytes = EncodeRraRecord(Sent(raw, had));
         if (raw.values.empty() || !RraClient::Fits(bytes.size())) return SkipLocal(local);
         auto made = id;
-        if (!id || bytes != EncodeRraRecord(had)) {
+        if (!id || EncodeRraRecord(raw) != EncodeRraRecord(had)) {
             Must(profile.SetPendingPimWrite(scope, {local.id, local.revision, Pack(raw)}, error), error);
             try {
                 made = handheld.Write(type, id, bytes);
@@ -685,8 +736,8 @@ class KindSync {
     std::set<int64_t> heldRecords;    // the profile's side of those
     std::vector<uint32_t> written;    // to the handheld in this sync
     std::vector<uint32_t> extra;      // only on the handheld, with desktop overwrites
-    std::map<std::string, int> names;
-    std::map<std::string, std::vector<int64_t>> localNames;
+    std::map<std::string, int> names, basics;
+    std::map<std::string, std::vector<int64_t>> localNames, localBasics;
     std::multimap<std::string, int64_t> localPlain;
     std::vector<std::string> refused;       // versions, the last one refused at the end
     std::map<std::string, int64_t> again;   // of those, the ones to try again and their records
@@ -703,9 +754,17 @@ std::vector<PimKind> PocketOutlookKinds(const std::vector<PimKind>& kinds) {
     return out;
 }
 
-bool PocketOutlookStartAgain(SyncProfile& profile, const std::string& deviceKey, std::string& error, bool sameHandheld) {
+const char* PocketOutlookName(PimKind kind) {
+    for (const auto& each : kindList)
+        if (each.kind == kind) return each.folder;
+    return "";
+}
+
+bool PocketOutlookStartAgain(SyncProfile& profile, const std::string& deviceKey, const std::vector<PimKind>& kinds, std::string& error,
+                             bool sameHandheld) {
     if (!profile.BeginPimChange(error)) return false;
     for (const auto& kind : kindList) {
+        if (std::find(kinds.begin(), kinds.end(), kind.kind) == kinds.end()) continue;
         const auto scope = Scope(deviceKey, kind);
         const auto links = profile.PimLinks(scope, error);
         const auto former = profile.PimLinks(scope + "/former", error);
@@ -727,31 +786,18 @@ bool PocketOutlookStartAgain(SyncProfile& profile, const std::string& deviceKey,
     return profile.CommitPimChange(error);
 }
 
-PocketOutlookCounts SyncPocketOutlookRecords(RraClient& handheld, SyncProfile& profile, const std::string& deviceKey,
-                                             const std::vector<PimKind>& kinds, bool deletes) {
+PocketOutlookCounts SyncPocketOutlookRecords(RraClient& handheld, SyncProfile& profile, const std::string& deviceKey, PimKind wanted,
+                                             bool deletes) {
     PocketOutlookCounts counts;
-    std::vector<std::pair<const Kind*, uint32_t>> found;
-    std::set<uint32_t> wanted;
+    const auto kind = std::find_if(std::begin(kindList), std::end(kindList), [&](const Kind& each) { return each.kind == wanted; });
+    if (kind == std::end(kindList)) return counts;
     const auto types = handheld.Types();
-    for (const auto& kind : kindList) {
-        if (std::find(kinds.begin(), kinds.end(), kind.kind) == kinds.end()) continue;
-        const auto type = std::find_if(types.begin(), types.end(), [&](const RraType& each) { return each.name == kind.type; });
-        if (type == types.end()) throw std::runtime_error(std::string("The handheld doesn't sync ") + kind.plural + ".");
-        found.push_back({&kind, type->id});
-        wanted.insert(type->id);
-    }
-    if (found.empty()) return counts;
-    handheld.Subscribe(wanted);
-    std::vector<std::unique_ptr<KindSync>> syncs;
-    for (const auto& [kind, type] : found) {
-        syncs.push_back(std::make_unique<KindSync>(handheld, profile, deviceKey, *kind, type, counts, deletes));
-        syncs.back()->Run();
-    }
-    bool open = true;
-    for (const auto& sync : syncs) {
-        if (open) open = sync->Retry();
-        else sync->SkipRetries();
-    }
+    const auto type = std::find_if(types.begin(), types.end(), [&](const RraType& each) { return each.name == kind->type; });
+    if (type == types.end()) throw std::runtime_error(std::string("The handheld doesn't sync ") + kind->plural + ".");
+    handheld.Subscribe({type->id});
+    KindSync sync(handheld, profile, deviceKey, *kind, type->id, counts, deletes);
+    sync.Run();
+    sync.Retry();
     return counts;
 }
 
