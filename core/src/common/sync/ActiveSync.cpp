@@ -493,16 +493,23 @@ std::string ActiveSyncSession::ReplicatePocketOutlook(FrondRapi* client, SyncPro
         if (!ok) throw std::runtime_error(error);
     };
     // The mark on the handheld is the one from the last sync, or the one that sync was cut off setting. With any
-    // other, or none, its records may not be the ones that were linked then.
-    constexpr char markKey[] = "replication-mark";
+    // other, or none, its records may not be the ones that were linked then. It changes at the start and the end of
+    // a sync, so one put back as it was in the middle of a sync isn't known either. A sync that was cut off never
+    // set the last one: the next goes by what's in the records, and deletes nothing.
+    constexpr char markKey[] = "replication-mark", cutKey[] = "replication-cut";
     const auto stored = profile.DeviceValue(key, markKey);
     const auto mark = LegacySyncMark(client, profile.PcId(), guid);
     const bool known = mark && ("," + stored + ",").find("," + std::to_string(*mark) + ",") != std::string::npos;
-    if (!known) must(PocketOutlookStartAgain(profile, key, error));
-    const auto next = uint32_t(std::random_device{}()) | 1u;
-    must(profile.SetDeviceValue(key, markKey, known ? std::to_string(*mark) + "," + std::to_string(next) : std::to_string(next), &error));
-    SetLegacySyncMark(client, profile.PcId(), guid, next);
-    must(profile.SetDeviceValue(key, markKey, std::to_string(next), &error));
+    const bool wasCut = !profile.DeviceValue(key, cutKey).empty();
+    if (!known || wasCut) must(PocketOutlookStartAgain(profile, key, error, known));
+    const auto setMark = [&](std::optional<uint32_t> from) {
+        const auto next = uint32_t(std::random_device{}()) | 1u;
+        must(profile.SetDeviceValue(key, markKey, (from ? std::to_string(*from) + "," : std::string()) + std::to_string(next), &error));
+        SetLegacySyncMark(client, profile.PcId(), guid, next);
+        must(profile.SetDeviceValue(key, markKey, std::to_string(next), &error));
+        return next;
+    };
+    const auto current = setMark(known ? mark : std::nullopt);
 
     struct Closer {
         ActiveSyncSession& session;
@@ -528,10 +535,25 @@ std::string ActiveSyncSession::ReplicatePocketOutlook(FrondRapi* client, SyncPro
     }
     SyncPipe::End command(taken[0], &clock), data(taken[1], &clock);
     RraClient rra(command, data, {int(waits.answer.count()), int(waits.listed.count())});
-    const auto counts = SyncPocketOutlookRecords(rra, profile, key, kinds);
+    // Until here nothing has changed on either side.
+    must(profile.SetDeviceValue(key, cutKey, "1", &error));
+    const auto finish = [&] {
+        CloseReplication();
+        setMark(current);
+        must(profile.SetDeviceValue(key, cutKey, "", &error));
+    };
+    PocketOutlookCounts counts;
+    try {
+        counts = SyncPocketOutlookRecords(rra, profile, key, kinds, !wasCut);
+    } catch (const RraRefused&) {
+        finish();
+        throw;
+    }
+    finish();
     auto summary = PocketOutlookSummary(counts);
     if (counts.skipped) summary += ", " + std::to_string(counts.skipped) + " skipped";
     if (counts.unfinished) summary += ". Something changed on the handheld meanwhile, sync again to finish";
+    else if (counts.deletesWait) summary += ". The last sync was cut off, so deletes wait for the next one, sync again to finish";
     return summary + ".";
 }
 

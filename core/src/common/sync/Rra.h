@@ -84,6 +84,8 @@ class RraClient {
     // Adds a record (id 0) or replaces one, and waits until the handheld has it. Returns its id there. Throws
     // RraRefused when the handheld won't take it; it then closes the connection.
     uint32_t Write(uint32_t type, uint32_t id, const Bytes& record);
+    // Whether the handheld has this record now. Once the connection is closed that's what it last said.
+    bool Has(uint32_t type, uint32_t id);
     // Also fine when the handheld doesn't have it any more.
     void Delete(uint32_t type, uint32_t id);
     // How large a record can be to write it: one piece. The handheld refuses the pieces librra makes of a larger one.

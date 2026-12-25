@@ -407,6 +407,17 @@ uint32_t RraClient::Write(uint32_t type, uint32_t id, const Bytes& record) {
     return own;
 }
 
+bool RraClient::Has(uint32_t type, uint32_t id) {
+    bool there = false;
+    try {
+        while (auto next = Next(0)) Handle(*next);
+        Read(type, {id}, [&](const RraObject&) { there = true; });
+    } catch (const std::runtime_error&) {
+        return Ids(type).count(id) != 0;
+    }
+    return there;
+}
+
 void RraClient::Delete(uint32_t type, uint32_t id) {
     Bytes ask;
     for (const uint32_t word : {0u, type, id, 1u}) Put32(ask, word);
