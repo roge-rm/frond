@@ -37,7 +37,8 @@ std::optional<bool> ActiveSyncDesktopSyncRunning(FrondRapi* client, uint32_t pro
 bool RepeatActiveSyncDesktopSync(FrondRapi* client, uint32_t profileId, const std::string& deviceGuid);
 
 // Before Windows Mobile 5 a partnership is only an id and a name in one of two registry slots. ours is this
-// profile's, full is both slots in use by other computers. Writes nothing.
+// profile's, full is both slots in use by other computers. Writes nothing. Both calls throw when a slot can't be
+// read, or another computer's has the same id and there would be two of them.
 enum class LegacyPartnership { none, ours, full };
 LegacyPartnership FindLegacyPartnership(FrondRapi* client, uint32_t profileId, const std::string& deviceGuid);
 

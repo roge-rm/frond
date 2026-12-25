@@ -760,8 +760,18 @@ void ActiveSyncSession::Run() {
         auto pairing = profile.ActiveSyncPairing(key);
         bool partnershipMissing = false, paired = false, guest = false;
         std::string pairingNote;
-        const auto onHandheld = legacy && !pairing.empty() ? FindLegacyPartnership(client.get(), profile.PcId(), info.guid)
-                                                           : LegacyPartnership::none;
+        auto onHandheld = LegacyPartnership::none;
+        if (legacy && !pairing.empty()) {
+            try {
+                onHandheld = FindLegacyPartnership(client.get(), profile.PcId(), info.guid);
+            } catch (const std::exception& failure) {
+                if (!FrondRapiConnected(client.get())) throw;
+                // Files still sync as a guest. The partnership is looked for again next time.
+                pairing.clear();
+                guest = true;
+                pairingNote = failure.what();
+            }
+        }
         if (pairing == "confirmed") {
             progress("partnership", 0, 0, {});
             paired = legacy ? onHandheld == LegacyPartnership::ours
@@ -835,6 +845,8 @@ void ActiveSyncSession::Run() {
                 try {
                     outlook = legacy ? ReadPocketOutlook(client.get(), kinds)
                                      : SyncPocketOutlook(client.get(), profile, key, info.guid, kinds);
+                    // The two for replication have ended by now, but these last for the whole session.
+                    if (legacy && (pipes[0]->Ended() || pipes[1]->Ended())) throw std::runtime_error("Windows Mobile disconnected.");
                 } catch (const std::exception& error) {
                     outlook = "Pocket Outlook sync failed: " + std::string(error.what());
                     profile.Log(key, "ActiveSync: " + outlook);
