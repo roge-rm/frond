@@ -98,6 +98,8 @@ SOURCE_CXX = 						\
 	sync/PwiNote.cpp \
 	sync/ActiveSyncFiles.cpp \
 	sync/ActiveSyncPartnership.cpp \
+	sync/Rra.cpp \
+	sync/PocketOutlookRecord.cpp \
 	sync/AirSync.cpp \
 	sync/Wbxml.cpp \
 	storage/TarStream.cpp \

@@ -1,6 +1,8 @@
 #include "ActiveSync.h"
 #include "ActiveSyncFiles.h"
 #include "ActiveSyncPartnership.h"
+#include "PocketOutlookRecord.h"
+#include "Rra.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -455,6 +457,63 @@ std::string ActiveSyncSession::SyncPocketOutlook(FrondRapi* client, SyncProfile&
     return summary + ".";
 }
 
+std::shared_ptr<SyncPipe> ActiveSyncSession::AcceptReplication() {
+    std::lock_guard lock(replicationMutex);
+    if (!replicationWanted || replicationPipes.size() == 2 || pipes[0]->Closed()) return nullptr;
+    replicationPipes.push_back(std::make_shared<SyncPipe>());
+    return replicationPipes.back();
+}
+
+void ActiveSyncSession::CloseReplication() {
+    std::lock_guard lock(replicationMutex);
+    replicationWanted = false;
+    for (auto& pipe : replicationPipes) pipe->Close();
+}
+
+std::string ActiveSyncSession::ReadPocketOutlook(FrondRapi* client, const std::vector<PimKind>& kinds) {
+    if (std::find(kinds.begin(), kinds.end(), PimKind::contacts) == kinds.end()) return {};
+    struct Closer {
+        ActiveSyncSession& session;
+        ~Closer() { session.CloseReplication(); }
+    } closer{*this};
+    {
+        std::lock_guard lock(replicationMutex);
+        replicationPipes.clear();
+        replicationWanted = true;
+    }
+    uint32_t started = 0;
+    if (!FrondRapiStartReplication(client, &started) || !started) {
+        if (!FrondRapiConnected(client)) throw std::runtime_error("Windows Mobile disconnected.");
+        throw std::runtime_error("The handheld didn't start it.");
+    }
+    std::vector<std::shared_ptr<SyncPipe>> taken;
+    for (const auto end = clock.Now() + waits.replication; taken.size() < 2;) {
+        if (pipes[0]->Ended() || pipes[1]->Ended()) throw std::runtime_error("Windows Mobile disconnected.");
+        if (clock.Now() >= end) throw std::runtime_error("The handheld didn't connect for it.");
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        std::lock_guard lock(replicationMutex);
+        taken = replicationPipes;
+    }
+    SyncPipe::End command(taken[0], &clock), data(taken[1], &clock);
+    RraClient rra(command, data, {int(waits.answer.count()), int(waits.listed.count())});
+    const auto types = rra.Types();
+    const auto type = std::find_if(types.begin(), types.end(), [](const RraType& type) { return type.name == "Contact"; });
+    if (type == types.end()) throw std::runtime_error("The handheld doesn't sync contacts.");
+    rra.Subscribe({type->id});
+    const auto& ids = rra.Ids(type->id);
+    unsigned read = 0, unreadable = 0;
+    rra.Read(type->id, {ids.begin(), ids.end()}, [&](RraObject object) {
+        RraRecord record;
+        PimRecord contact;
+        std::string error;
+        if (DecodeRraRecord(object.data, record, error)) ApplyRraContact(record, contact), ++read;
+        else ++unreadable;
+    });
+    auto summary = "Pocket Outlook: " + std::to_string(read) + (read == 1 ? " contact" : " contacts") + " read";
+    if (unreadable) summary += ", " + std::to_string(unreadable) + " couldn't be read";
+    return summary + ".";
+}
+
 ActiveSyncSession::~ActiveSyncSession() { Stop(); }
 
 void ActiveSyncSession::Start() {
@@ -476,6 +535,7 @@ void ActiveSyncSession::Start() {
 
 void ActiveSyncSession::Stop() {
     for (auto& pipe : pipes) pipe->Close();
+    CloseReplication();
     if (worker.joinable()) worker.join();
 }
 
@@ -487,6 +547,7 @@ void ActiveSyncSession::GiveUp(const std::string& why, bool hungUp) {
         if (gaveUp.empty()) gaveUp = hungUp && !hungUpText.empty() ? hungUpText : why;
     }
     for (auto& pipe : pipes) pipe->Close();
+    CloseReplication();
 }
 
 std::string ActiveSyncSession::FailureText(const std::exception& failure) {
@@ -697,18 +758,26 @@ void ActiveSyncSession::Run() {
         // With a frontend there it asks first, holding the connection open like the desktop's
         // setup wizard; a guest connection stores "declined" so it isn't asked again.
         auto pairing = profile.ActiveSyncPairing(key);
-        if (legacy) pairing.clear();  // always a guest
         bool partnershipMissing = false, paired = false, guest = false;
         std::string pairingNote;
+        const auto onHandheld = legacy && !pairing.empty() ? FindLegacyPartnership(client.get(), profile.PcId(), info.guid)
+                                                           : LegacyPartnership::none;
         if (pairing == "confirmed") {
             progress("partnership", 0, 0, {});
-            paired = HasActiveSyncPartnership(client.get(), profile.PcId(), info.guid);
+            paired = legacy ? onHandheld == LegacyPartnership::ours
+                            : HasActiveSyncPartnership(client.get(), profile.PcId(), info.guid);
             if (!paired) {
                 // Gone after a hard reset or removed on the device: set it up again now.
                 partnershipMissing = true;
                 if (!profile.ClearConfirmedActiveSyncPairing(key, error)) throw std::runtime_error(error);
                 pairing = profile.ActiveSyncPairing(key);
             }
+        }
+        if (onHandheld == LegacyPartnership::full) {
+            // Nothing to ask. A request stays for when a slot is free.
+            pairing.clear();
+            guest = true;
+            pairingNote = "Both partnerships on the handheld belong to other computers. Delete one there to sync Pocket Outlook.";
         }
         if (pairing == "requested" && options.askPartnership && profile.DeviceValue(key, "activesync-pair").empty()) {
             const auto answer = manager.AskPartnership([this] { return pipes[0]->Ended() || pipes[1]->Ended(); });
@@ -723,10 +792,13 @@ void ActiveSyncSession::Run() {
             const bool automatic = profile.DeviceValue(key, "activesync-pair").empty();
             progress("partnership", 0, 0, {});
             try {
-                if (!AirSyncNewPartnership(profile, key, error)) throw std::runtime_error(error);
-                connected.userId = EnsureActiveSyncPartnership(client.get(), profile.PcId(), info.guid, [&] {
-                    if (!AirSyncNewFolderList(profile, key, error)) throw std::runtime_error(error);
-                });
+                if (!legacy) {
+                    if (!AirSyncNewPartnership(profile, key, error)) throw std::runtime_error(error);
+                    connected.userId = EnsureActiveSyncPartnership(client.get(), profile.PcId(), info.guid, [&] {
+                        if (!AirSyncNewFolderList(profile, key, error)) throw std::runtime_error(error);
+                    });
+                } else if (!(connected.userId = EnsureLegacyPartnership(client.get(), profile.PcId(), info.guid)))
+                    throw std::runtime_error("both belong to other computers.");
                 if (!library.FinishAssignment(connected, error) || !profile.ConfirmActiveSyncPairing(key, error))
                     throw std::runtime_error(error);
                 paired = true;
@@ -737,6 +809,10 @@ void ActiveSyncSession::Run() {
                 profile.Log(key, "ActiveSync: " + pairingNote);
             }
         }
+
+        // The current partnership is what the handheld replicates with.
+        if (legacy && paired && !EnsureLegacyPartnership(client.get(), profile.PcId(), info.guid))
+            throw std::runtime_error("The partnership on the handheld has gone.");
 
         progress("files", 0, 0, {});
         std::string files;
@@ -757,10 +833,12 @@ void ActiveSyncSession::Run() {
             if (!kinds.empty()) {
                 progress("pim", 0, 0, {});
                 try {
-                    outlook = SyncPocketOutlook(client.get(), profile, key, info.guid, kinds);
+                    outlook = legacy ? ReadPocketOutlook(client.get(), kinds)
+                                     : SyncPocketOutlook(client.get(), profile, key, info.guid, kinds);
                 } catch (const std::exception& error) {
                     outlook = "Pocket Outlook sync failed: " + std::string(error.what());
                     profile.Log(key, "ActiveSync: " + outlook);
+                    if (legacy && (pipes[0]->Ended() || pipes[1]->Ended())) throw std::runtime_error("Windows Mobile disconnected.");
                     if (!FrondRapiConnected(client.get())) throw std::runtime_error(outlook);
                 }
             }

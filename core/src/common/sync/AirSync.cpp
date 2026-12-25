@@ -2474,6 +2474,22 @@ bool AirSyncNewFolderList(SyncProfile& profile, const std::string& deviceKey, st
     return profile.SetDeviceValue("airsync:" + deviceKey, folderListKey, std::to_string(next), &error);
 }
 
+void ApplyContactPhones(const std::map<ContactPhone, std::string>& phones, const std::set<ContactPhone>& known,
+                        PimRecord& record) {
+    constexpr Tag tags[]{
+        T(pageContacts, ct::BusinessPhone), T(pageContacts, ct::Business2Phone), T(pageContacts, ct::HomePhone),
+        T(pageContacts, ct::Home2Phone), T(pageContacts, ct::BusinessFax), T(pageContacts, ct::HomeFax),
+        T(pageContacts, ct::RadioPhone), T(pageContacts, ct::CarPhone), T(pageContacts, ct::Email1),
+        T(pageContacts, ct::Email2), T(pageContacts, ct::Email3), T(pageContacts2, ct::CompanyMainPhone),
+        T(pageContacts, ct::Pager), T(pageContacts, ct::MobilePhone)};
+    WbxmlNode data(pageAirSync, as::ApplicationData);
+    std::set<Tag> supported;
+    for (const auto phone : known) supported.insert(tags[size_t(phone)]);
+    for (const auto& [phone, text] : phones)
+        AddText(data, uint8_t(tags[size_t(phone)] >> 8), uint8_t(tags[size_t(phone)]), text);
+    ApplyContact(data, record, Zone(), supported);
+}
+
 bool AirSyncNewPartnership(SyncProfile& profile, const std::string& deviceKey, std::string& error) {
     for (const auto& folder : folderInfo)
         if (!profile.SetDeviceValue("airsync:" + deviceKey + "/" + folder.className, "airsync-older", "1", &error)) return false;

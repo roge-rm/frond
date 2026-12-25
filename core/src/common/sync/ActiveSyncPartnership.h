@@ -36,6 +36,15 @@ std::optional<bool> ActiveSyncDesktopSyncRunning(FrondRapi* client, uint32_t pro
 // connection. False when the device doesn't take it.
 bool RepeatActiveSyncDesktopSync(FrondRapi* client, uint32_t profileId, const std::string& deviceGuid);
 
+// Before Windows Mobile 5 a partnership is only an id and a name in one of two registry slots. ours is this
+// profile's, full is both slots in use by other computers. Writes nothing.
+enum class LegacyPartnership { none, ours, full };
+LegacyPartnership FindLegacyPartnership(FrondRapi* client, uint32_t profileId, const std::string& deviceGuid);
+
+// Makes this profile's partnership the current one, in an empty slot if it isn't there yet. A slot in use is
+// never touched. Returns its id, or 0 with nothing written when both slots are in use by other computers.
+uint32_t EnsureLegacyPartnership(FrondRapi* client, uint32_t profileId, const std::string& deviceGuid);
+
 // The device's TIME_ZONE_INFORMATION in base64 from its registry, or empty when it can't be read.
 // source, if given, gets the registry key it came from.
 std::string ReadActiveSyncTimeZone(FrondRapi* client, std::string* source = nullptr);

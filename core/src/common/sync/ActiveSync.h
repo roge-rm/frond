@@ -51,6 +51,8 @@ class ActiveSyncSession {
         Time rapi{20000};         // for the handheld to take the RAPI connection, unless it keeps refusing
         Time ping{5000};          // between questions whether it is still there
         Time answer{20000};       // for its answer
+        Time replication{30000};  // for the handheld to connect for Pocket Outlook
+        Time listed{3000};        // for more of its list of records
     };
     void SetWaits(const Waits& times) { waits = times; }
     void SetRapiAccess(std::shared_ptr<RapiAccess> access) { rapiAccess = std::move(access); }
@@ -90,6 +92,9 @@ class ActiveSyncSession {
     // A pipe for a new guest connection to desktop port 26675, or nullptr while Pocket Outlook
     // sync isn't running. Called from the emulation thread.
     std::shared_ptr<SyncPipe> AcceptAirSync();
+    // Transport::legacy: a pipe for the handheld's next connection to port 5678, or nullptr unless the session
+    // is waiting for one. The first is for commands, the second for records. Called from the link's thread.
+    std::shared_ptr<SyncPipe> AcceptReplication();
     // What the guest network did, for the log when the guest doesn't connect.
     std::atomic<unsigned> wakeups{0}, connections{0}, refused{0};
     // Transport::legacy's RAPI connection. The session wants it, then the link says how that goes and tries
@@ -122,6 +127,12 @@ class ActiveSyncSession {
     // Serves Desktop AirSync until the guest's sync finishes. Returns the summary.
     std::string SyncPocketOutlook(FrondRapi* client, SyncProfile& profile, const std::string& key,
                                   const std::string& guid, const std::vector<PimKind>& kinds);
+    // Reads Pocket Outlook over a legacy handheld's own replication. Returns the summary.
+    std::string ReadPocketOutlook(FrondRapi* client, const std::vector<PimKind>& kinds);
+    std::mutex replicationMutex;
+    std::vector<std::shared_ptr<SyncPipe>> replicationPipes;
+    bool replicationWanted{false};
+    void CloseReplication();
     std::mutex airMutex;
     AirSyncServer* air{nullptr};
     std::vector<std::thread> airThreads;

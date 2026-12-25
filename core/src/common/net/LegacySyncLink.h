@@ -3,7 +3,8 @@
 
 // The cable end of ActiveSync with a handheld before Windows Mobile 5 (Pocket PC 2003): the CLIENT greeting,
 // PPP, the handheld's TCP connection to port 5679 and the computer's to its port 990. The handheld reaches
-// port 5679 and nothing else. Runs on the caller's thread and never blocks; the session has its own.
+// port 5679, port 5678 while the session waits for Pocket Outlook, and nothing else. Runs on the caller's thread
+// and never blocks; the session has its own.
 // Time is nanoseconds from any start. Needs libslirp.
 
 #include <cstddef>

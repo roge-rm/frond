@@ -34,7 +34,7 @@ using Bytes = std::vector<uint8_t>;
 using RapiPort = frondSync::ActiveSyncSession::RapiPort;
 
 constexpr uint64_t second = 1000000000ull;
-constexpr uint16_t controlPort = 5679, rapiPort = 990;
+constexpr uint16_t controlPort = 5679, rapiPort = 990, replicationPort = 5678;
 constexpr uint8_t fin = 0x01, syn = 0x02, rst = 0x04, ack = 0x10, urg = 0x20;
 constexpr std::string_view greeting = "CLIENT", answer = "CLIENTSERVER";
 // The longest the link waits for the handheld to hang up, and for each step before that.
@@ -230,8 +230,10 @@ class Stack {
     Slirp* slirp{};
 };
 
-// The handheld's connection to port 5679.
-struct Control {
+// A connection from the handheld to one of our ports, straight into a pipe with no socket on this computer.
+struct Served {
+    uint16_t port{};
+    frondSync::SyncPipe* pipe{};
     uint16_t peer{};  // its port on the handheld, 0 before it connects
     std::unique_ptr<Stack> stack;
     uint32_t first{}, next{}, received{};  // our first and next sequence numbers, and the handheld's next
@@ -239,8 +241,17 @@ struct Control {
     uint32_t sent{};                       // bytes given to libslirp
     Secret secret;
     std::optional<uint32_t> peerEnd;       // where the handheld's side ends
-    bool answered{false}, reset{false}, overflow{false}, closing{false}, closed{false};
+    bool answered{false}, reset{false}, closing{false}, closed{false};
     uint64_t closeAt{};
+    Bytes extra;  // what libslirp handed over at once past the pipe's room
+};
+
+// One of the handheld's two to port 5678. Packets wait here while the session catches up, so libslirp only
+// gets what the pipe has room for.
+struct Replication : Served {
+    std::shared_ptr<frondSync::SyncPipe> held;
+    std::deque<Bytes> waiting;
+    std::optional<uint64_t> endBy;  // when to stop waiting for it to take the last of it
 };
 
 // One try at port 990. libslirp only opens a connection to the handheld for one that comes in on this
@@ -318,9 +329,29 @@ struct LegacySyncLink::Impl final : IpNetwork {
         if (tcp->destination == controlPort) {
             if (!control.peer && tcp->Opens() && !SessionOver()) OpenControl(tcp->source, now);
             if (control.peer && tcp->source == control.peer) {
-                FromControl(*tcp, ip, size, now);
+                FromServed(control, *tcp, ip, size, now);
                 return;
             }
+        }
+        if (tcp->destination == replicationPort) {
+            for (auto& each : replications)
+                if (each->peer == tcp->source && !(each->closed && tcp->Opens())) {
+                    if (each->waiting.size() < queueLimit) each->waiting.emplace_back(ip, ip + size);
+                    return;
+                }
+            if (tcp->Opens() && !SessionOver())
+                if (auto pipe = session->AcceptReplication()) {
+                    auto made = std::make_unique<Replication>();
+                    made->port = replicationPort;
+                    made->pipe = pipe.get();
+                    made->held = std::move(pipe);
+                    if (Open(*made, tcp->source, now)) {
+                        FromServed(*made, *tcp, ip, size, now);
+                        replications.push_back(std::move(made));
+                        return;
+                    }
+                    made->held->FinishInput();
+                }
         }
         if (tcp->Opens() && outgoing.size() < queueLimit / 2) {
             // The handheld only hangs up by itself after a sync once its other ports are refused.
@@ -330,88 +361,129 @@ struct LegacySyncLink::Impl final : IpNetwork {
     }
 
     void OpenControl(uint16_t peer, uint64_t now) {
+        control.port = controlPort;
+        control.pipe = &ControlPipe();
+        if (Open(control, peer, now)) ++session->connections;
+    }
+
+    // The connection stays where it is for as long as its stack.
+    bool Open(Served& served, uint16_t peer, uint64_t now) {
         // The port is forwarded on 10.0.2.2, so libslirp's own address is one the handheld never uses.
-        auto stack = std::make_unique<Stack>(hostAddress - 1, now, [this](const uint8_t* ip, size_t size) {
+        auto stack = std::make_unique<Stack>(hostAddress - 1, now, [this, to = &served](const uint8_t* ip, size_t size) {
+            auto& served = *to;
             const auto tcp = ParseTcp(ip, size);
-            if (!tcp || tcp->from != hostAddress || tcp->source != controlPort || tcp->destination != control.peer) return;
+            if (!tcp || tcp->from != hostAddress || tcp->source != served.port || tcp->destination != served.peer) return;
             if ((tcp->flags & (syn | ack)) == (syn | ack)) {
-                control.first = tcp->sequence;
-                if (!control.answered) control.next = control.first;
-                control.answered = true;
+                served.first = tcp->sequence;
+                if (!served.answered) served.next = served.first;
+                served.answered = true;
             }
-            if (tcp->flags & rst) control.reset = true;
-            else if (Reached(tcp->End(), control.next)) control.next = tcp->End();
-            if (tcp->flags & ack) control.received = tcp->acknowledged;
-            Send(Bytes(ip, ip + size), control.secret.In(*tcp));
+            if (tcp->flags & rst) served.reset = true;
+            else if (Reached(tcp->End(), served.next)) served.next = tcp->End();
+            if (tcp->flags & ack) served.received = tcp->acknowledged;
+            Send(Bytes(ip, ip + size), served.secret.In(*tcp));
         });
         in_addr address{htonl(hostAddress)};
         const auto write = [](const void* data, size_t size, void* context) -> slirp_ssize_t {
-            auto& self = *static_cast<Impl*>(context);
-            if (self.ControlPipe().DeviceToHost(static_cast<const uint8_t*>(data), size) != size) self.control.overflow = true;
+            auto& self = *static_cast<Served*>(context);
+            const auto* bytes = static_cast<const uint8_t*>(data);
+            const size_t taken = self.extra.empty() ? self.pipe->DeviceToHost(bytes, size) : 0;
+            self.extra.insert(self.extra.end(), bytes + taken, bytes + size);
             return slirp_ssize_t(size);
         };
-        if (!stack->Get() || slirp_add_guestfwd(stack->Get(), write, this, &address, controlPort)) return;
-        control.stack = std::move(stack);
-        control.peer = peer;
-        ++session->connections;
+        if (!stack->Get() || slirp_add_guestfwd(stack->Get(), write, &served, &address, served.port)) return false;
+        served.stack = std::move(stack);
+        served.peer = peer;
+        return true;
     }
 
-    void FromControl(const Tcp& tcp, const uint8_t* ip, size_t size, uint64_t now) {
-        if (tcp.flags & ack) control.acknowledged = control.secret.acknowledged = tcp.acknowledged;
-        if (control.closing) {
+    void FromServed(Served& served, const Tcp& tcp, const uint8_t* ip, size_t size, uint64_t now) {
+        if (tcp.flags & ack) served.acknowledged = served.secret.acknowledged = tcp.acknowledged;
+        if (served.closing) {
             // libslirp is done with it. Take what still comes until both sides have ended.
-            if (tcp.flags & rst) control.closed = true;
-            if (tcp.sequence == control.received && !(tcp.flags & syn)) control.received = tcp.End();
-            if (tcp.data || (tcp.flags & fin)) Send(Segment(controlPort, control.peer, control.next, control.received, ack));
-            if ((tcp.flags & ack) && tcp.acknowledged == control.next) control.closed = true;
+            if (tcp.flags & rst) served.closed = true;
+            if (tcp.sequence == served.received && !(tcp.flags & syn)) served.received = tcp.End();
+            if (tcp.data || (tcp.flags & fin)) Send(Segment(served.port, served.peer, served.next, served.received, ack));
+            if ((tcp.flags & ack) && tcp.acknowledged == served.next) served.closed = true;
             return;
         }
-        if (!control.stack) return;
-        if (tcp.flags & fin) control.peerEnd = tcp.End();
-        if (tcp.flags & rst) control.reset = true;
-        control.stack->Input(ip, size, now);
+        if (!served.stack) return;
+        if (tcp.flags & fin) served.peerEnd = tcp.End();
+        if (tcp.flags & rst) served.reset = true;
+        served.stack->Input(ip, size, now);
     }
 
     void PumpControl(uint64_t now) {
-        auto& pipe = ControlPipe();
-        if (control.closing) {
-            if (!control.closed && now >= control.closeAt) {
-                Send(Segment(controlPort, control.peer, control.next - 1, control.received, fin | ack));
-                control.closeAt = now + stepTime;
+        Pump(control, now, [&] { return SessionOver() && RapiOver(now); });
+        if (!control.extra.empty() && !SessionOver()) session->GiveUp("Unexpected ActiveSync control message.");
+    }
+
+    void PumpReplication(uint64_t now) {
+        for (auto& each : replications) {
+            // A closed pipe takes and drops everything, so what's left doesn't hold up the end.
+            if (!each->extra.empty())
+                each->extra.erase(each->extra.begin(),
+                                  each->extra.begin() + long(each->pipe->DeviceToHost(each->extra.data(), each->extra.size())));
+            while (each->extra.empty() && !each->waiting.empty() && (each->pipe->Closed() || each->pipe->RoomFromDevice() >= each->waiting.front().size())) {
+                const Bytes packet = std::move(each->waiting.front());
+                each->waiting.pop_front();
+                if (const auto tcp = ParseTcp(packet.data(), packet.size()))
+                    FromServed(*each, *tcp, packet.data(), packet.size(), now);
+            }
+            Pump(*each, now, [&] { return each->pipe->Closed(); });
+            if (!each->pipe->Closed() || each->closed) continue;
+            if (!each->endBy) each->endBy = now + hangUpTime;
+            if (now >= *each->endBy) {
+                if (each->answered) Send(Segment(each->port, each->peer, each->next, each->received, rst | ack));
+                each->stack.reset();
+                each->closing = each->closed = true;
+            }
+        }
+        const auto over = [](const auto& each) { return each->closed || (!each->stack && !each->closing); };
+        replications.erase(std::remove_if(replications.begin(), replications.end(), over), replications.end());
+    }
+
+    // over says when this side is done with it.
+    template <typename Over>
+    void Pump(Served& served, uint64_t now, const Over& over) {
+        if (served.closing) {
+            if (!served.closed && now >= served.closeAt) {
+                Send(Segment(served.port, served.peer, served.next - 1, served.received, fin | ack));
+                served.closeAt = now + stepTime;
             }
             return;
         }
-        if (!control.stack) return;
+        if (!served.stack) return;
+        auto& pipe = *served.pipe;
         const in_addr address{htonl(hostAddress)};
-        if (const auto room = slirp_socket_can_recv(control.stack->Get(), address, controlPort)) {
+        if (const auto room = slirp_socket_can_recv(served.stack->Get(), address, served.port)) {
             std::array<uint8_t, 4096> bytes;
             bool secret = false;
             if (const auto count = pipe.HostToDevice(bytes.data(), std::min(room, bytes.size()), &secret)) {
-                control.sent += uint32_t(count);
-                if (secret) control.secret.end = control.first + 1 + control.sent;
-                slirp_socket_recv(control.stack->Get(), address, controlPort, bytes.data(), int(count));
+                served.sent += uint32_t(count);
+                if (secret) served.secret.end = served.first + 1 + served.sent;
+                slirp_socket_recv(served.stack->Get(), address, served.port, bytes.data(), int(count));
                 if (secret) Wipe(bytes.data(), count);
             }
         }
-        control.stack->Poll(now);
-        if (control.overflow && !SessionOver()) session->GiveUp("Unexpected ActiveSync control message.");
-        if (control.reset) {
+        served.stack->Poll(now);
+        if (served.reset) {
             pipe.FinishInput();
-            control.stack.reset();
+            served.stack.reset();
             return;
         }
-        if (control.peerEnd && Reached(control.received, *control.peerEnd)) {
-            control.peerEnd.reset();
+        if (served.extra.empty() && served.peerEnd && Reached(served.received, *served.peerEnd)) {
+            served.peerEnd.reset();
             pipe.FinishInput();
         }
         // libslirp can't end a connection from this side, so the link does once the handheld has everything.
-        if (SessionOver() && RapiOver(now) && control.answered && !pipe.PendingToDevice() &&
-            control.next == control.first + 1 + control.sent && control.acknowledged == control.next) {
-            control.stack.reset();
-            control.closing = true;
-            ++control.next;
-            control.closeAt = now;
-            PumpControl(now);
+        if (over() && served.answered && !pipe.PendingToDevice() &&
+            served.next == served.first + 1 + served.sent && served.acknowledged == served.next) {
+            served.stack.reset();
+            served.closing = true;
+            ++served.next;
+            served.closeAt = now;
+            Pump(served, now, over);
         }
     }
 
@@ -618,6 +690,7 @@ struct LegacySyncLink::Impl final : IpNetwork {
         if (doubtful && now >= heardAt + settleTime) StartOver(now);
         if (state == State::closed) return;
         PumpRapi(now);
+        PumpReplication(now);
         PumpControl(now);
         ppp.Service(now);
         // Everything up to the last frame, and a little more if others followed it.
@@ -645,6 +718,7 @@ struct LegacySyncLink::Impl final : IpNetwork {
         state = State::closed;
         dial.reset();
         control.stack.reset();
+        replications.clear();
         for (auto& packet : outgoing) Wipe(packet.bytes.data(), packet.bytes.size());
         outgoing.clear();
         ppp.HangUp();
@@ -683,7 +757,8 @@ struct LegacySyncLink::Impl final : IpNetwork {
     // ToDevice gave last may.
     bool framedSecret{false}, gaveSecret{false};
     size_t secretInPpp{0};
-    Control control;
+    Served control;
+    std::vector<std::unique_ptr<Replication>> replications;
     std::unique_ptr<Dial> dial;
     uint64_t dialAt{0}, closeBy{0};
 };

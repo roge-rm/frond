@@ -240,6 +240,122 @@ std::vector<uint16_t> Units(const Bytes& data) {
 
 }  // namespace
 
+namespace {
+
+constexpr char legacyPartners[] = "Software\\Microsoft\\Windows CE Services\\Partners";
+constexpr uint32_t textValue = 1, numberValue = 4;
+
+// An open registry key, closed when it goes.
+class LegacyKey {
+   public:
+    explicit LegacyKey(FrondRapi* client) : client(client) {}
+    ~LegacyKey() {
+        if (key) FrondRapiRegCloseKey(client, key);
+    }
+    LegacyKey(const LegacyKey&) = delete;
+    LegacyKey& operator=(const LegacyKey&) = delete;
+
+    // False when there's no such key.
+    bool Open(const std::string& path) { return Found(FrondRapiRegOpenKey(client, localMachine, Wide(path).data(), &key)); }
+    void Create(const std::string& path) { Write(FrondRapiRegCreateKey(client, localMachine, Wide(path).data(), &key)); }
+    uint32_t Number(const char* name) {
+        const auto data = Value(name, numberValue);
+        if (data.empty()) return 0;
+        if (data.size() != 4) Refused();
+        return uint32_t(data[0]) | uint32_t(data[1]) << 8 | uint32_t(data[2]) << 16 | uint32_t(data[3]) << 24;
+    }
+    std::vector<uint16_t> Text(const char* name) { return Units(Value(name, textValue)); }
+    void SetNumber(const char* name, uint32_t value) {
+        const uint8_t data[]{uint8_t(value), uint8_t(value >> 8), uint8_t(value >> 16), uint8_t(value >> 24)};
+        Write(FrondRapiRegSetValue(client, key, Wide(name).data(), numberValue, data, sizeof(data)));
+    }
+    void SetText(const char* name, const std::string& ascii) {
+        const auto text = Wide(ascii);
+        Write(FrondRapiRegSetValue(client, key, Wide(name).data(), textValue, text.data(), uint32_t(text.size() * 2)));
+    }
+
+   private:
+    static constexpr uint32_t localMachine = 0x80000002;
+
+    // Only a clear "not found" counts as missing, so a slot that can't be read is never taken for an empty one.
+    bool Found(uint32_t error) {
+        constexpr uint32_t notFound = 2;
+        if (error && error != notFound) Refused();
+        return !error;
+    }
+    void Write(uint32_t error) {
+        if (!error) return;
+        CheckConnected();
+        throw std::runtime_error("The handheld refused the partnership (error " + std::to_string(error) + ").");
+    }
+    void CheckConnected() {
+        if (!FrondRapiConnected(client)) throw std::runtime_error("The ActiveSync connection closed during partnership setup.");
+    }
+    [[noreturn]] void Refused() {
+        CheckConnected();
+        throw std::runtime_error("Couldn't read the handheld's partnerships.");
+    }
+    Bytes Value(const char* name, uint32_t wanted) {
+        Bytes data(1024);
+        uint32_t type = 0, size = uint32_t(data.size());
+        if (!Found(FrondRapiRegQueryValue(client, key, Wide(name).data(), &type, data.data(), &size))) return {};
+        if (type != wanted || size > data.size()) Refused();
+        data.resize(size);
+        return data;
+    }
+
+    FrondRapi* const client;
+    uint32_t key{0};
+};
+
+struct LegacySlots {
+    unsigned ours{0}, empty{0};  // 1 or 2, 0 for none
+};
+
+LegacySlots ReadLegacySlots(FrondRapi* client, const Identity& identity) {
+    LegacySlots slots;
+    for (unsigned slot = 1; slot <= 2; ++slot) {
+        LegacyKey key(client);
+        const uint32_t id = key.Open(std::string(legacyPartners) + "\\P" + std::to_string(slot)) ? key.Number("PId") : 0;
+        if (!id) {
+            if (!slots.empty) slots.empty = slot;
+        } else if (!slots.ours && std::to_string(id) == identity.id) {
+            const auto name = key.Text("PName");
+            if (std::equal(name.begin(), name.end(), identity.host.begin(), identity.host.end())) slots.ours = slot;
+        }
+    }
+    return slots;
+}
+
+}  // namespace
+
+LegacyPartnership FindLegacyPartnership(FrondRapi* client, uint32_t profileId, const std::string& deviceGuid) {
+    const auto slots = ReadLegacySlots(client, PartnershipIdentity(profileId, deviceGuid));
+    return slots.ours ? LegacyPartnership::ours : slots.empty ? LegacyPartnership::none : LegacyPartnership::full;
+}
+
+uint32_t EnsureLegacyPartnership(FrondRapi* client, uint32_t profileId, const std::string& deviceGuid) {
+    const auto identity = PartnershipIdentity(profileId, deviceGuid);
+    auto slots = ReadLegacySlots(client, identity);
+    if (!slots.ours && !slots.empty) return 0;
+    const auto id = uint32_t(std::stoul(identity.id));
+    if (!slots.ours) {
+        {
+            // The id goes last, as a slot counts as empty until it's there.
+            LegacyKey key(client);
+            key.Create(std::string(legacyPartners) + "\\P" + std::to_string(slots.empty));
+            key.SetText("PName", identity.host);
+            key.SetNumber("PId", id);
+        }
+        slots = ReadLegacySlots(client, identity);
+        if (!slots.ours) throw std::runtime_error("The handheld didn't keep the partnership.");
+    }
+    LegacyKey key(client);
+    key.Create(legacyPartners);
+    if (key.Number("PCur") != slots.ours) key.SetNumber("PCur", slots.ours);
+    return id;
+}
+
 std::string ReadActiveSyncTimeZone(FrondRapi* client, std::string* source) {
     // HKLM\Time\TimeZoneInformation is the TIME_ZONE_INFORMATION itself, but it only exists once
     // the zone has been changed on the device. Windows CE then looks for the zone named by
