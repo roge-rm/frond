@@ -265,10 +265,14 @@ inline bool beginMachineSave(const std::filesystem::path& path, SoC& soc, Machin
                   << std::endl;
         return false;
     }
-    if (deviceTypeHasZaurusMicrodrive5(soc.GetDeviceType())) {
+    if (deviceTypeHasMicrodrive5(soc.GetDeviceType())) {
         const auto& managed = managedMicrodriveFolder();
         if (!managed.empty() && !std::filesystem::equivalent(folder, managed, ec)) {
-            std::cerr << "save: close the Zaurus machine before making a copy" << std::endl;
+            std::cerr << "save: close the machine before making a copy" << std::endl;
+            return false;
+        }
+        if (managed.empty() && soc.GetDeviceType() == deviceTypePalmLifeDrive) {
+            std::cerr << "save: the LifeDrive's drive isn't in a machine folder; start with --work-folder" << std::endl;
             return false;
         }
         auto& spitz = static_cast<SocPXA&>(soc);

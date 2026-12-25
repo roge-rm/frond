@@ -98,19 +98,26 @@ bool DeviceEmulatorNor::read(uint32_t offset, unsigned length, void* data) const
     return true;
 }
 
+void DeviceEmulatorNor::erase(uint32_t start, uint32_t end) {
+    std::fill(bytes.begin() + start, bytes.begin() + end, 0xff);
+    changedFrom = start;
+    changedTo = end;
+}
+
 void DeviceEmulatorNor::eraseSector(uint32_t offset) {
     if (offset >= largeSector) {
         const uint32_t start = offset & ~(largeSector - 1);
-        std::fill(bytes.begin() + start, bytes.begin() + std::min(start + largeSector, size()), 0xff);
+        erase(start, std::min(start + largeSector, size()));
         return;
     }
 
     const auto* end = std::upper_bound(std::begin(bootSectorEnds), std::end(bootSectorEnds), offset);
     const uint32_t start = end == std::begin(bootSectorEnds) ? 0 : end[-1];
-    std::fill(bytes.begin() + start, bytes.begin() + std::min(*end, size()), 0xff);
+    erase(start, std::min(*end, size()));
 }
 
 bool DeviceEmulatorNor::write(uint32_t offset, unsigned length, const void* data) {
+    changedFrom = changedTo = 0;
     if ((length != 1 && length != 2 && length != 4) || !data || !contains(offset, length)) return false;
     const auto* in = static_cast<const uint8_t*>(data);
     const uint8_t command = in[0];
@@ -124,6 +131,10 @@ bool DeviceEmulatorNor::write(uint32_t offset, unsigned length, const void* data
                 state = State::programFailed;
                 failedOffset = offset;
                 failedStatus = uint8_t(0x20 | ((~in[0]) & 0x80));  // DQ5 failure, inverse DQ7.
+            }
+            if (byte & ~in[i]) {
+                if (changedFrom == changedTo) changedFrom = offset + i;
+                changedTo = offset + i + 1;
             }
             byte &= in[i];
         }
@@ -162,7 +173,7 @@ bool DeviceEmulatorNor::write(uint32_t offset, unsigned length, const void* data
         case State::eraseConfirm:
             reset();
             if (command == 0x30) eraseSector(offset);
-            else if (command == 0x10 && firstUnlockAddress(offset)) std::fill(bytes.begin(), bytes.end(), 0xff);
+            else if (command == 0x10 && firstUnlockAddress(offset)) erase(0, size());
             break;
         default:
             break;

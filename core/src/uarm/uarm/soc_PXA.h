@@ -26,6 +26,9 @@ using IrHostHooks = SerialHostHooks;
 
 struct PxaSsp;
 struct PxaGpio;
+class LifeDriveBoard;
+class PalmDocBoard;
+struct MicrodriveDisk;
 class Treo650BootBoard;
 class H4350Board;
 class X51vBoard;
@@ -126,6 +129,8 @@ class SocPXA : public SocGeneric<SocPXA> {
     bool RunToPaceSyscall(uint16_t syscall, uint64_t maxCycles, uint64_t cyclesPerSecond) override;
     bool ExecuteInjected(uint64_t maxCycles, uint64_t cyclesPerSecond) override;
     Treo650BootBoard* TreoBoard() { return treoBoard.get(); }
+    PalmDocBoard* DocBoard() { return palmDocBoard.get(); }
+    LifeDriveBoard* DriveBoard() { return lifeDriveBoard.get(); }
     H4350Board* IpaqH4350Board() { return h4350Board.get(); }
     X51vBoard* AximX51vBoard() { return x51vBoard.get(); }
     const X51vBoard* AximX51vBoard() const { return x51vBoard.get(); }
@@ -140,6 +145,7 @@ class SocPXA : public SocGeneric<SocPXA> {
     bool ForEachMicrodriveChange(const CardBacking::OverlayFn& fn) const;
     bool WriteMicrodriveBase(uint64_t offset, const void* data, size_t count);
     bool ResetMicrodriveOverlay();
+    const MicrodriveDisk* Microdrive() const;
     // The external CF socket uses the card in sdCardStore(1).
     bool HasCompactFlashSlot() const override;
     // The CF slot of the CLIE NX73V and NX80V, or null.
@@ -261,7 +267,7 @@ class SocPXA : public SocGeneric<SocPXA> {
         if (type == deviceTypeTreo650) return stUart;
         // The T3 wires its connector to the HWUART.
         if (type == deviceTypePalmTungstenT3) return hwUart;
-        return type == deviceTypeTX || deviceProfileIsE2Board5(type) ||
+        return deviceTypeIsPalmTxBoard5(type) || deviceProfileIsE2Board5(type) ||
                deviceTypeIsClieTg5(type) || type == deviceTypeH4350 || type == deviceTypePalmTungstenC || x51vBoard ? ffUart : nullptr;
     }
     // Pulls the connector's HotSync line low for a moment; false where there is none or a key is already being held.
@@ -276,11 +282,13 @@ class SocPXA : public SocGeneric<SocPXA> {
     // thread. The cable method drives the board's detector input.
     Pxa270Udc* GetUsbController() {
         const auto type = GetDeviceType();
-        return type == deviceTypeTX || type == deviceTypeZire72 || type == deviceTypeTreo650 ||
+        return deviceTypeIsPalmTxBoard5(type) || type == deviceTypeZire72 || type == deviceTypeTreo650 ||
                (x51vBoard || deviceTypeIsZaurus5(type)) ? udc2 : nullptr;
     }
+    UsbDevicePort LifeDriveUsbPort();
     UsbDevicePort GetUsbPort() {
-        if (GetDeviceType() == deviceTypeTX || GetDeviceType() == deviceTypeZire72 ||
+        if (lifeDriveBoard) return LifeDriveUsbPort();
+        if (deviceTypeIsPalmTxBoard5(GetDeviceType()) || GetDeviceType() == deviceTypeZire72 ||
             GetDeviceType() == deviceTypeTreo650) return UsbDevicePort(udc2);
         if (x51vBoard) return UsbDevicePort(udc2,
             [](void* context) { return static_cast<SocPXA*>(context)->UsbBoardListening(); }, this);
@@ -354,6 +362,7 @@ class SocPXA : public SocGeneric<SocPXA> {
     bool resetSpitzLidClosed{false}, resetSpitzSwivelled{false};
     std::optional<bool> resetSpitzMmcCard;
     uint64_t powerKeyDownAt{0};
+    bool powerDownAsleep{false};  // the held power key was pressed while asleep, only read while it's down
     uint64_t powerPressHeldSince{0};
 
    private:
@@ -395,6 +404,12 @@ class SocPXA : public SocGeneric<SocPXA> {
     void DisarmInput();
     void FenceInput(bool on);
     std::unique_ptr<Treo650BootBoard> treoBoard;
+    std::unique_ptr<PalmDocBoard> palmDocBoard;
+    std::unique_ptr<LifeDriveBoard> lifeDriveBoard;
+    // Most OS timer ticks between scheduler updates. Register accesses and matches keep their exact time.
+    uint32_t timerBatch = 32;
+    // The Tungsten T5 and LifeDrive.
+    bool LatePalmBoard() const { return palmDocBoard || lifeDriveBoard; }
     class PxaSocketWifi* PcmciaWifi();
     std::unique_ptr<H4350Board> h4350Board;
     std::unique_ptr<X51vBoard> x51vBoard;

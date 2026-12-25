@@ -10,7 +10,7 @@
 // and compares it or its elapsed ticks with a target. The TG50's also checks a low bound (r4).
 // Matched by these instructions, from the head (the load) to the branch back.
 
-enum class DelayLoopKind : uint8_t { e2, tg50, zire72, zire31, treoIpl, treoTpl, treoDal, h4350Oem, h4350Driver, x51vOem, x51vOal, tungstenC, t3Sync, t3Delay, t3Driver, t3Long };
+enum class DelayLoopKind : uint8_t { e2, tg50, zire72, zire31, treoIpl, treoTpl, treoDal, h4350Oem, h4350Driver, x51vOem, x51vOal, tungstenC, t3Sync, t3Delay, t3Driver, t3Long, t5Dal, lifeDriveDal };
 constexpr uint8_t kNoLow = 0xff;
 
 struct DelayLoop {
@@ -26,6 +26,9 @@ struct DelayLoop {
     uint8_t offset = 16;               // offset from the base register to OSCR
     uint8_t elapsed = kNoLow;          // separate register for elapsed ticks, if used
     uint32_t immediate = 0;            // target when no target register is used
+    uint8_t loadAt = 0;                // the instruction that loads OSCR
+    uint8_t literalAt = kNoLow;        // the LDR that loads the base from a literal, matched without its offset
+    uint8_t unused = kNoLow;           // an instruction no pass that stays reaches
 };
 
 // Tungsten E2 at 2009ed2c (Thumb), the E3 at 2002c638 and the Tungsten C at 200e5440 (the same DAL routine): ldr r1, [r2, #16]; cmp r1, r0; bls head.
@@ -60,6 +63,12 @@ constexpr uint32_t kDelayLoopT3Sync[] = {0xe5930010, 0xe0400002, 0xe1500001, 0x9
 constexpr uint32_t kDelayLoopT3Delay[] = {0xe5951010, 0xe0411004, 0xe1510000, 0x9afffffb};
 constexpr uint32_t kDelayLoopT3Driver[] = {0xe5932010, 0xe0422001, 0xe1520000, 0x9afffffb};
 constexpr uint32_t kDelayLoopT3Long[] = {0xe5921010, 0xe0411000, 0xe3510c90, 0x3afffffb};
+// Tungsten T5 DAL at 200a95d0: ldr r1, [r5, #16]; sub r1, r1, r4; cmp r1, r0; bls head.
+constexpr uint32_t kDelayLoopT5Dal[] = {0xe5951010, 0xe0411004, 0xe1510000, 0x9afffffb};
+// LifeDrive DAL at 200ab3d4: nop; ldr r0, =OSTMR; ldr r6, [r0, #16];
+// sub r0, r6, r7; cmp r0, r4; bls 1f; b out; 1: b head. r0 is the base, then the elapsed ticks.
+constexpr uint32_t kDelayLoopLifeDriveDal[] = {0xe1a00000, 0xe59f0000, 0xe5906010, 0xe0460007,
+                                               0xe1500004, 0x9a000000, 0xea000000, 0xeafffff7};
 
 constexpr DelayLoop kDelayLoops[] = {
     {DelayLoopKind::e2, true, kDelayLoopE2, 3, 1, 2, 0, kNoLow, kNoLow, kNoLow, false, CpuDelayProfile::e2},
@@ -78,9 +87,11 @@ constexpr DelayLoop kDelayLoops[] = {
     {DelayLoopKind::t3Delay, false, kDelayLoopT3Delay, 4, 1, 5, 0, kNoLow, kNoLow, 4, false, CpuDelayProfile::tungstenT3},
     {DelayLoopKind::t3Driver, false, kDelayLoopT3Driver, 4, 2, 3, 0, kNoLow, kNoLow, 1, false, CpuDelayProfile::tungstenT3},
     {DelayLoopKind::t3Long, false, kDelayLoopT3Long, 4, 1, 2, kNoLow, kNoLow, kNoLow, 0, true, CpuDelayProfile::tungstenT3, 16, kNoLow, 0x9000},
+    {DelayLoopKind::t5Dal, false, kDelayLoopT5Dal, 4, 1, 5, 0, kNoLow, kNoLow, 4, false, CpuDelayProfile::t5},
+    {DelayLoopKind::lifeDriveDal, false, kDelayLoopLifeDriveDal, 8, 6, 0, 4, kNoLow, kNoLow, 7, false, CpuDelayProfile::t5, 16, 0, 0, 2, 1, 6},
 };
 
-// What a pass that stays in the loop costs, and in *load what its load costs. on: the cost model's
+// What a pass that stays in the loop costs, and in *load what it costs up to the end of its OSCR load. on: the cost model's
 // table for core, otherwise 1 an instruction.
 inline uint32_t delayPassCost(const DelayLoop &l, bool on, cost::Core core, uint32_t *load) {
     uint32_t sum = 0;
@@ -90,8 +101,9 @@ inline uint32_t delayPassCost(const DelayLoop &l, bool on, cost::Core core, uint
             if (i == l.failing) c = cost::conditionFailedCost(core);
             else c = l.thumb ? cost::thumbCost(l.code[i], core) : cost::armCost(l.code[i], core);
         }
-        if (!i) *load = c;
+        if (i == l.unused) continue;
         sum += c;
+        if (i == l.loadAt) *load = sum;
     }
     return sum;
 }

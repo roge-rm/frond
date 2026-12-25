@@ -79,6 +79,8 @@ enum class ChunkType : uint32_t {
     w86l488 = 0x03b7,
     pxaPrismSocket = 0x03b8,
     clieNxCf = 0x03d4,
+    palmDocBoard = 0x0394,
+    lifeDriveBoard = 0x0395,
     omap1510 = 0x0400,
     omap1710 = 0x0410,
     omap1710Memory = 0x0420,

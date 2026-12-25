@@ -17,6 +17,7 @@ SOURCE_CXX = 						\
 	CardVolume.cpp 					\
 	CPCrc.cpp 						\
 	RndisHost.cpp					\
+	UsbDrive.cpp					\
 	GunzipContext.cpp 				\
 	GzipContext.cpp 				\
 	CreateZipContext.cpp 			\
@@ -26,7 +27,10 @@ SOURCE_CXX = 						\
 	encoding.cpp					\
 	md5.cpp							\
 	rom_info5.cpp					\
+	palm_updater.cpp \
 	treo650_import.cpp \
+	tungsten_t5_import.cpp \
+	lifedrive_import.cpp \
 	clie_hhe_import.cpp \
 	newton/MnpLink.cpp \
 	newton/DockProtocol.cpp \

@@ -2,7 +2,7 @@
 #include <algorithm>
 #include <utility>
 
-
+#include "UsbDrive.h"
 
 struct UsbHostBridge::Impl {
     Backend soc;
@@ -10,6 +10,11 @@ struct UsbHostBridge::Impl {
     HostByteLink link;
     std::unique_ptr<UsbBusHost> host;
     RndisHost rndis;
+    UsbDrive drive{UsbDrive::Link{[this] { return link.SendSpace(); },
+                                  [this](const uint8_t* data, size_t size) { return link.Send(data, size); },
+                                  [this](uint8_t* data, size_t size) { return link.Receive(data, size); },
+                                  [this] { return link.PendingReceive(); },
+                                  [this] { return link.Connected() ? link.PeerGeneration() + 1 : 0; }}};
     uint64_t lastNow{0}, netPollAt{0}, routeGeneration{0};
     static constexpr uint64_t netPollNs = 1000000;
     bool replaced{false}, plugPending{false}, lastEnabled{false}, linkKept{false};
@@ -80,7 +85,8 @@ struct UsbHostBridge::Impl {
         self.netPollAt = 0;
         if (self.host) self.host->Detach();
         if (self.soc.ethernetDown) self.soc.ethernetDown();
-        self.link.Clear();
+        // A drive client keeps its place in the protocol and gets errors.
+        if (self.soc.mode != UsbBusHost::Mode::drive) self.link.Clear();
     }
     // Any guest write to the UDC.
     static void Notify(void* context) {
@@ -121,14 +127,15 @@ UsbHostBridge::UsbHostBridge() : impl(std::make_unique<Impl>()) {}
 UsbHostBridge::~UsbHostBridge() { Stop(); }
 
 bool UsbHostBridge::Start(Backend soc, const Config& config, std::string& error) {
-    const bool probe = !UsbBusHost::ByteLink(soc.mode);
+    const bool probe = !UsbBusHost::ByteLink(soc.mode) && soc.mode != UsbBusHost::Mode::drive;
     const bool cable = impl->cableRequest || probe;
     impl->cableRequest = false;
     if (cable && !probe && config.kind != HostSerial::Kind::off && !soc.ethernetOut) {
         error = "This device's USB needs a pty, tcp or unix endpoint.";
         return false;
     }
-    const bool reuse = !cable && impl->linkKept && impl->link.IsOpen() && config.kind != HostSerial::Kind::off &&
+    const bool drive = soc.mode == UsbBusHost::Mode::drive;
+    const bool reuse = !cable && !drive && impl->linkKept && impl->link.IsOpen() && config.kind != HostSerial::Kind::off &&
                        HostSerial::Format(impl->link.GetConfig()) == HostSerial::Format(config);
     const bool replacingProbe = probe && impl->host && (impl->soc.attached() || impl->plugPending);
     impl->StopBridge(reuse);
@@ -154,9 +161,14 @@ bool UsbHostBridge::Start(Backend soc, const Config& config, std::string& error)
         if (impl->link.IsOpen()) impl->link.Close();
     } else {
         if (reuse) impl->link.Clear();
-        if (!reuse && !impl->link.Open(config, error)) {
+        // A drive client has to be told from the one before it.
+        if (!reuse && !impl->link.Open(config, error, drive)) {
             off();
             return false;
+        }
+        if (drive) {
+            impl->link.SetReceiveWindow(true, 0);
+            impl->drive.LinkOpened();
         }
     }
     impl->soc = soc;
@@ -173,6 +185,7 @@ bool UsbHostBridge::Start(Backend soc, const Config& config, std::string& error)
                          [link] { return link->PendingReceive(); }},
         soc.mode);
     impl->host->SetBulkInAtOnce(soc.bulkInAtOnce);
+    if (drive) impl->host->SetDrive(&impl->drive);
     // Let the guest see a disconnect before replugging a restored or replaced cable.
     impl->plugPending = true;
     impl->plugAt = impl->PlugTime(soc.time() + (wasPlugged ? replugNs : 0));
@@ -278,6 +291,7 @@ std::string UsbHostBridge::Describe() const {
             case UsbBusHost::Mode::enumerationOnly: mode = "probe "; break;
             case UsbBusHost::Mode::storageProbe: mode = "storage-probe "; break;
             case UsbBusHost::Mode::zaurusNetwork: mode = "pc-link "; break;
+            case UsbBusHost::Mode::drive: mode = "drive "; break;
         }
         return std::string(mode) + UsbBusHost::PhaseName(impl->host->GetPhase()) +
                (impl->host->Rndis() ? impl->rndis.Up() ? " rndis up" : " rndis starting" : "");

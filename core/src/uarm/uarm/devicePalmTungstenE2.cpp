@@ -254,11 +254,12 @@ static void deviceApplyBattery(Device *dev) {
     if (!dev->wm9712L || dev->treoBoot) return;
     const PxaBatteryBoard board = dev->type == deviceTypeZire31 ? PxaBatteryBoard::zire31
                                   : dev->type == DeviceType5::deviceTypeZire72 ? PxaBatteryBoard::zire72
-                                  : dev->type == DeviceType5::deviceTypeTX   ? PxaBatteryBoard::tx
+                                  : deviceTypeIsPalmTxBoard5(dev->type)      ? PxaBatteryBoard::tx
                                                                               : PxaBatteryBoard::e2;
     wm9712LsetAuxCount(dev->wm9712L, WM9712LauxPinBmon, pxaBatteryCount(board, percent, charging));
     if (dev->type == DeviceType5::deviceTypeZire72) pxaGpioSetState(dev->gpio, 99, !charging);
-    else if (dev->type == DeviceType5::deviceTypeTX) pxaGpioSetState(dev->gpio, 90, charging);
+    else if (dev->type == deviceTypePalmLifeDrive) pxaGpioSetState(dev->gpio, 4, charging);
+    else if (deviceTypeIsPalmTxBoard5(dev->type)) pxaGpioSetState(dev->gpio, 90, charging);
     else if (dev->type == deviceTypeZire31) pxaGpioSetState(dev->gpio, 7, charging || dev->zire31UsbAttached);
     else if (deviceProfileIsE2Board5(dev->type)) pxaGpioSetState(dev->gpio, 9, charging);
 }
@@ -369,9 +370,9 @@ static bool txNoRamAccess(void *ctx, uint32_t pa, uint_fast8_t size, bool write,
     return true;
 }
 
-// Nothing answers on the Zire 72's chip select 1. Its small ROM clears the RTC registers
+// Nothing answers on chip select 1 of the Zire 72 and Tungsten T5. Their small ROMs clear the RTC registers
 // at 0x04090000 there (a mistyped 0x40900000), so the bus takes writes and reads zero.
-static bool zireEmptyBusAccess(void *, uint32_t, uint_fast8_t size, bool write, void *buf) {
+static bool emptyBusAccess(void *, uint32_t, uint_fast8_t size, bool write, void *buf) {
     if (!write) memset(buf, 0, size);
     return true;
 }
@@ -409,7 +410,7 @@ static void tungstenCSetup(Device *dev, SocPeriphs *sp, Keypad *kp) {
     if (!keypadAddGpioKey(kp, keyIdHotSync, 7, false)) ERR("cannot initialise the Tungsten C HotSync line");
 
     // The RAM probe looks for a second 64 MiB bank, which isn't fitted.
-    if (!memRegionAdd(sp->mem, 0xa4000000, 0x04000000, zireEmptyBusAccess, dev))
+    if (!memRegionAdd(sp->mem, 0xa4000000, 0x04000000, emptyBusAccess, dev))
         ERR("cannot map the empty Tungsten C RAM bank");
     // CardIntf's pins for the built-in Wi-Fi card.
     dev->prismSocket = new PxaPrismSocket({{15, 33}, 55, 78, 13}, HhePrismCf::Board::palm);
@@ -645,13 +646,8 @@ struct Device *deviceSetup(enum DeviceType5 type, struct SocPeriphs *sp,
         return dev;
     }
 
-    if (type == DeviceType5::deviceTypeTX) {
-        // Board wiring and flash geometry from upstream uARM's devicePalmTX.c.
-        static const struct NandSpecs txNandSpecs = {
-            .bytesPerPage = 2112, .blocksPerDevice = 1024, .pagesPerBlockLg2 = 6,
-            .flags = NAND_HAS_SECOND_READ_CMD, .devIdLen = 5,
-            .devId = {0xec, 0xf1, 0x00, 0x95, 0x40},
-        };
+    if (deviceTypeIsPalmTxBoard5(type)) {
+        const bool t5 = type == deviceTypePalmTungstenT5, lifeDrive = type == deviceTypePalmLifeDrive;
         dev->bcm2035 = bcm2035Init(getTime,sp->gpio,true);
         sp->btUart=sp->uarts[3];
         bcm2035RegisterWithUart(dev->bcm2035,sp->btUart);
@@ -659,23 +655,58 @@ struct Device *deviceSetup(enum DeviceType5 type, struct SocPeriphs *sp,
             [](void* context,uint32_t,bool,bool){bcm2035PowerChanged(static_cast<Bcm2035*>(context));},dev->bcm2035);
         dev->kpc = static_cast<PxaKpc *>(sp->kpc);
         dev->noRamMarker = 0;
-        dev->nand = directNandInit(sp->mem, deviceReschedule, 0x06000000, 0x05000000,
-                                  0x04000000, 0x00ffffff, sp->gpio, 18, &txNandSpecs,
-                                  nandContent, nandSize, pageBuffer);
-        if (!memRegionAdd(sp->mem, 0xa5fffffc, 4, txNoRamAccess, dev))
-            ERR("cannot map TX RAM probe marker");
         // TX connects codec GPIO2/IRQ to PXA GPIO27; E2 uses GPIO3/PENDOWN directly.
         dev->wm9712L = wm9712LInit(sp->ac97, sp->gpio, -1, 27);
-        if (!dev->nand || !dev->wm9712L || !dev->kpc) ERR("cannot initialize TX board");
-        if (!keypadAddGpioKey(kp, keyIdPower, 0, false)) ERR("cannot initialize TX power key");
+        if (!dev->wm9712L || !dev->kpc) ERR("cannot initialize TX board");
+        if (!keypadAddGpioKey(kp, keyIdPower, lifeDrive ? 12 : 0, lifeDrive)) ERR("cannot initialize TX power key");
         wm9712LsetAuxVoltage(dev->wm9712L, WM9712LauxPinBmon, 4200 / 3);
-        pxaGpioSetState(sp->gpio, 0, true);
+        if (!lifeDrive) pxaGpioSetState(sp->gpio, 0, true);
         pxaGpioSetState(sp->gpio, 1, true);
         if (!keypadAddGpioKey(kp, keyIdHotSync, 10, false)) ERR("cannot initialize TX HotSync line");  // palmtx.h HOTSYNC_BUTTON_N
         pxaGpioSetState(sp->gpio, 14, true);  // SD absent
-        pxaGpioSetState(sp->gpio, 37, true);
-        pxaGpioSetState(sp->gpio, 13, true);  // no USB cable (palmtx.h USB_DETECT_N)
+        pxaGpioSetState(sp->gpio, 37, true);  // low at boot starts the factory test (MfgTestExt)
         // GPIO90, external power, follows the battery setting (deviceApplyBattery).
+        if (t5) {
+            // The small ROM writes to the empty chip select 1, as on the Zire 72.
+            if (!memRegionAdd(sp->mem, 0x04000000, 0x04000000, emptyBusAccess, dev))
+                ERR("cannot map Tungsten T5 chip select 1");
+            // SocPXA attaches the DiskOnChip on chip select 0 (palm_doc_board.h).
+            // Direct key 7 on GPIO13 reads 1 when pressed. Pressed at reset with two more keys, it makes the
+            // boot loader erase the user's volumes.
+            pxaKpcSetDirectKeysActiveHigh(dev->kpc, true);
+            pxaGpioSetState(sp->gpio, 13, false);
+            for (unsigned pin : {80u, 86u}) pxaGpioSetState(sp->gpio, pin, true);  // board ID 3
+            pxaGpioSetState(sp->gpio, 15, true);   // no USB cable
+            pxaGpioSetState(sp->gpio, 34, false);  // no sound accessory
+            pxaGpioSetState(sp->gpio, 39, true);
+            return dev;
+        }
+        if (lifeDrive) {
+            wm9712LEnableAdc(dev->wm9712L, getTime);  // built-in microphone, recorded by Voice Memo
+            // SocPXA attaches the flash and the Microdrive (lifedrive_board.h).
+            // The board ID is 0. The updater's DVT2 boot code and USB driver take 0 or 1.
+            for (unsigned pin : {82u, 107u}) pxaGpioSetState(sp->gpio, pin, false);
+            pxaGpioSetState(sp->gpio, 3, true);    // no USB cable
+            pxaGpioSetState(sp->gpio, 34, false);  // no sound accessory
+            pxaGpioSetState(sp->gpio, 39, true);
+            sp->soc->wirelessDevice = std::make_unique<LibertasCF>(
+                sp->mem, sp->gpio, reschedule, getTime, &sp->soc->networkSimulation, libertasCFLifeDrive);
+            dev->wifi = sp->soc->wirelessDevice.get();
+            return dev;
+        }
+        // Board wiring and flash geometry from upstream uARM's devicePalmTX.c.
+        static const struct NandSpecs txNandSpecs = {
+            .bytesPerPage = 2112, .blocksPerDevice = 1024, .pagesPerBlockLg2 = 6,
+            .flags = NAND_HAS_SECOND_READ_CMD, .devIdLen = 5,
+            .devId = {0xec, 0xf1, 0x00, 0x95, 0x40},
+        };
+        dev->nand = directNandInit(sp->mem, deviceReschedule, 0x06000000, 0x05000000,
+                                  0x04000000, 0x00ffffff, sp->gpio, 18, &txNandSpecs,
+                                  nandContent, nandSize, pageBuffer);
+        if (!dev->nand) ERR("cannot initialize TX NAND");
+        if (!memRegionAdd(sp->mem, 0xa5fffffc, 4, txNoRamAccess, dev))
+            ERR("cannot map TX RAM probe marker");
+        pxaGpioSetState(sp->gpio, 13, true);  // no USB cable (palmtx.h USB_DETECT_N)
         sp->soc->wirelessDevice = std::make_unique<LibertasCF>(
             sp->mem, sp->gpio, reschedule, getTime, &sp->soc->networkSimulation);
         dev->wifi = sp->soc->wirelessDevice.get();
@@ -699,7 +730,7 @@ struct Device *deviceSetup(enum DeviceType5 type, struct SocPeriphs *sp,
         pxaKpcSetDirectKeysActiveHigh(dev->kpc, true);
         dev->noRamMarker = 0;
         dev->nand = nullptr;
-        if (!memRegionAdd(sp->mem, 0x04000000, 0x04000000, zireEmptyBusAccess, dev))
+        if (!memRegionAdd(sp->mem, 0x04000000, 0x04000000, emptyBusAccess, dev))
             ERR("cannot map Zire 72 chip select 1");
         // OV9640 camera on the standard I2C behind the quick capture interface. The CameraDriver
         // drives PWDN on GPIO56 and pulses RESET on GPIO57 (both active high, 0x20106774 and
@@ -872,7 +903,7 @@ void deviceTouch(struct Device *dev, int x, int y) {
         else wm9712LsetPen(dev->wm9712L, 280 + 10 * x, 3800 - (3450 * y + 159) / 319, 1000);
         return;
     }
-    if (dev->type == DeviceType5::deviceTypeTX) {
+    if (deviceTypeIsPalmTxBoard5(dev->type)) {
         if (x < 0 || y < 0) {
             wm9712LsetPen(dev->wm9712L, -1, -1, 0);
         } else {
@@ -944,12 +975,19 @@ void deviceKey(struct Device *dev, uint32_t key, bool down) {
     }
     if (dev->tg50) { tg50BoardKey(dev->tg50, key, down); return; }
     if (dev->tungstenT3) { dev->tungstenT3->Key(key, down); return; }
-    if (dev->type != DeviceType5::deviceTypeTX && dev->type != DeviceType5::deviceTypeZire72) return;
+    if (!deviceTypeIsPalmTxBoard5(dev->type) && dev->type != DeviceType5::deviceTypeZire72) return;
     // [MKOUT column][MKIN row]
     static const KeyId txMatrix[3][4] = {
         {keyIdPower, keyIdHard2, keyIdUp, keyIdRight},
         {keyIdHard1, keyIdHard3, keyInvalid, keyInvalid},
         {keyIdSelect, keyIdHard4, keyIdDown, keyIdLeft},
+    };
+    // The LifeDrive's DAL table at BigDAL 0x48c00. The side buttons are voice (0x214) and rotate (0x215).
+    // Keys 3 and 4 are Files and Favorites. The DAL calls them hard 4 and hard 3.
+    static const KeyId lifeDriveMatrix[3][4] = {
+        {keyInvalid, keyIdHard2, keyIdHard1, keyIdCameraRotate},
+        {keyIdHard3, keyIdHard4, keyIdVoice, keyIdSelect},
+        {keyIdUp, keyIdRight, keyIdDown, keyIdLeft},
     };
     // Zire 72 keyBits table at NOR 0x6028.
     static const KeyId zireMatrix[3][4] = {
@@ -961,7 +999,7 @@ void deviceKey(struct Device *dev, uint32_t key, bool down) {
         pxaKpcDirectKeyChange(dev->kpc, 7, down);
         return;
     }
-    const auto& matrix = dev->type == DeviceType5::deviceTypeTX ? txMatrix : zireMatrix;
+    const auto& matrix = dev->type == deviceTypePalmLifeDrive ? lifeDriveMatrix : deviceTypeIsPalmTxBoard5(dev->type) ? txMatrix : zireMatrix;
     for (uint8_t col = 0; col < 3; col++)
         for (uint8_t row = 0; row < 4; row++)
             if (matrix[col][row] != keyInvalid && matrix[col][row] == key)
@@ -996,7 +1034,7 @@ void deviceSetSdCardInserted(struct Device *dev, bool inserted) {
     if (dev->tg50 || dev->type == deviceTypeH4350 || dev->type == deviceTypeAximX51v || dev->tungstenT3) return;
     // The Treo bootloader tests GPLR3 bit 17 for an empty slot.
     const unsigned pin = dev->treoBoot ? 113 : dev->spitzNand ? 9 :
-                         (dev->type == deviceTypeTX || dev->type == deviceTypeZire72 ? 14 :
+                         (deviceTypeIsPalmTxBoard5(dev->type) || dev->type == deviceTypeZire72 ? 14 :
                           dev->type == deviceTypePalmTungstenC ? 12 : 10);
     pxaGpioSetState(dev->gpio, pin, !inserted);
 }
@@ -1060,20 +1098,8 @@ bool deviceMountMicrodrive(Device* dev, const char* path, bool writable, const c
     return dev->spitzPcmcia && spitzPcmciaMount(dev->spitzPcmcia, path, writable, mediaId);
 }
 
-bool deviceFlushMicrodrive(const Device* dev) {
-    return !dev->spitzPcmcia || spitzPcmciaFlushMicrodrive(dev->spitzPcmcia);
-}
-
-bool deviceForEachMicrodriveChange(const Device* dev, const CardBacking::OverlayFn& fn) {
-    return !dev->spitzPcmcia || spitzPcmciaForEachMicrodriveChange(dev->spitzPcmcia, fn);
-}
-
-bool deviceWriteMicrodriveBase(Device* dev, uint64_t offset, const void* data, size_t count) {
-    return dev->spitzPcmcia && spitzPcmciaWriteMicrodriveBase(dev->spitzPcmcia, offset, data, count);
-}
-
-bool deviceResetMicrodriveOverlay(Device* dev) {
-    return !dev->spitzPcmcia || spitzPcmciaResetMicrodriveOverlay(dev->spitzPcmcia);
+MicrodriveDisk* deviceMicrodrive(Device* dev) {
+    return dev->spitzPcmcia ? spitzPcmciaMicrodrive(dev->spitzPcmcia) : nullptr;
 }
 
 ClieNxCf* deviceClieNxCf(const Device* dev) {
@@ -1369,7 +1395,7 @@ void deviceStopBluetooth(Device* dev){
     if(!dev->bcm2035)return;
     if (dev->tungstenT3) dev->tungstenT3->SetPowerObserver(nullptr);
     else if (!dev->treoBoot) {
-        const bool tx = dev->type == deviceTypeTX || dev->type == deviceTypeZire72;
+        const bool tx = deviceTypeIsPalmTxBoard5(dev->type) || dev->type == deviceTypeZire72;
         for (unsigned pin : {tx ? 17u : 32u, tx ? 83u : 80u}) pxaGpioSetNotif(dev->gpio, pin, nullptr, nullptr);
     }
     bcm2035Stop(dev->bcm2035);dev->bcm2035=nullptr;
@@ -1406,6 +1432,7 @@ void deviceDestroy(Device *dev) {
 }
 
 void deviceBeginReset(Device *dev) { dev->resetting = true; if (dev->tg50) tg50BoardBeginReset(dev->tg50); }
+bool deviceResetting(const Device* dev) { return dev->resetting; }
 void deviceEndReset(Device *dev) {
     dev->resetting = false;
     if (dev->tg50) tg50BoardEndReset(dev->tg50);

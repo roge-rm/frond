@@ -53,7 +53,9 @@ add_library(frond-card-files STATIC ${FROND_PREPARED_SOURCE}/src/common/clie_hhe
   ${FROND_PREPARED_SOURCE}/src/common/p900_image.cpp
   ${FROND_PREPARED_SOURCE}/src/common/newton_image.cpp CardFiles.cpp
   ${FROND_PREPARED_SOURCE}/src/common/zip/miniz.c ${FROND_PREPARED_SOURCE}/src/common/zip/zip.c
-  ${FROND_PREPARED_SOURCE}/src/common/ZipfileWalker.cpp ${FROND_PREPARED_SOURCE}/src/common/treo650_import.cpp
+  ${FROND_PREPARED_SOURCE}/src/common/ZipfileWalker.cpp ${FROND_PREPARED_SOURCE}/src/common/palm_updater.cpp
+  ${FROND_PREPARED_SOURCE}/src/common/treo650_import.cpp ${FROND_PREPARED_SOURCE}/src/common/tungsten_t5_import.cpp
+  ${FROND_PREPARED_SOURCE}/src/common/lifedrive_import.cpp
   ${FROND_PREPARED_SOURCE}/src/common/tungsten_import.cpp ${FROND_PREPARED_SOURCE}/src/common/plp/PlpLink.cpp)
 # The Zodiac ROM from Tapwave's update (../zodiac-rom), used by the firmware import.
 add_library(frond-zodiac-rom STATIC ../zodiac-rom/ZodiacRom.cpp)

@@ -1,11 +1,11 @@
 #ifndef SPITZ_PCMCIA_H
 #define SPITZ_PCMCIA_H
 
+#include <cstddef>
 #include <cstdint>
 
-#include "CardBacking.h"
-
 struct ArmMem;
+struct MicrodriveDisk;
 struct PxaGpio;
 struct SpitzPcmcia;
 
@@ -20,10 +20,8 @@ void spitzPcmciaObserveSdPower(SpitzPcmcia* pcmcia, void (*callback)(void*), voi
 
 // Attach an uncompressed sector image while the guest is stopped.
 bool spitzPcmciaMount(SpitzPcmcia* pcmcia, const char* path, bool writable, const char* mediaId);
-bool spitzPcmciaFlushMicrodrive(const SpitzPcmcia* pcmcia);
-bool spitzPcmciaForEachMicrodriveChange(const SpitzPcmcia* pcmcia, const CardBacking::OverlayFn& fn);
-bool spitzPcmciaWriteMicrodriveBase(SpitzPcmcia* pcmcia, uint64_t offset, const void* data, size_t count);
-bool spitzPcmciaResetMicrodriveOverlay(SpitzPcmcia* pcmcia);
+// The internal drive's image, mounted or not.
+MicrodriveDisk* spitzPcmciaMicrodrive(SpitzPcmcia* pcmcia);
 
 bool spitzPcmciaInsertCompactFlash(SpitzPcmcia* pcmcia, bool writeProtected);
 void spitzPcmciaEjectCompactFlash(SpitzPcmcia* pcmcia);

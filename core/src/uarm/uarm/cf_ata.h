@@ -24,6 +24,8 @@ public:
         void (*irqChanged)(void*);
         void (*deferRead)(void*) = nullptr;
         bool legacyCapacity = false;
+        const char* model = nullptr;  // the IDENTIFY model name, or Frond's own
+        bool diskCommands = false;   // takes STANDBY, IDLE, SLEEP and the drive settings in SET FEATURES
 
         void NotifyIrq() const { if (irqChanged) irqChanged(context); }
     };
@@ -155,7 +157,7 @@ private:
         }
         identifyString(10, 20, bus.removable ? "00000002" : "00000001");
         identifyString(23, 8, "1.0");
-        identifyString(27, 40, bus.removable ? "Frond CompactFlash" : "Frond Microdrive");
+        identifyString(27, 40, bus.model ? bus.model : bus.removable ? "Frond CompactFlash" : "Frond Microdrive");
         identifyWord(47, 0x8000 | maxMultiple);
         identifyWord(49, 1 << 9);  // LBA
         identifyWord(51, 2 << 8);  // PIO mode 2
@@ -274,6 +276,14 @@ private:
         BeginSector(bus, !write);
     }
 
+    // Write cache, power management, look-ahead and power-on defaults. They change nothing here.
+    static bool DiskFeature(uint8_t feature) {
+        switch (feature) {
+            case 0x02: case 0x05: case 0x55: case 0x66: case 0x82: case 0x85: case 0xaa: case 0xcc: return true;
+            default: return false;
+        }
+    }
+
     void Command(const Bus& bus, uint8_t op) {
         irq = false;
         error = 0;
@@ -326,8 +336,15 @@ private:
                 Complete(bus);
                 break;
             case 0xef:  // SET FEATURES, PIO transfer mode
+                if (bus.diskCommands && DiskFeature(features)) {
+                    Complete(bus);
+                    break;
+                }
                 Complete(bus, features == 0x03 && (count <= 1 || (count >= 8 && count <= 12))
                              ? 0 : ataAbort);
+                break;
+            case 0xe0: case 0xe1: case 0xe2: case 0xe3: case 0xe6:  // STANDBY, IDLE, SLEEP
+                Complete(bus, bus.diskCommands ? 0 : ataAbort);
                 break;
             default:
                 Complete(bus, ataAbort);
