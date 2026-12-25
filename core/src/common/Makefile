@@ -127,7 +127,7 @@ GARBAGE_EXTRA = $(LIBRARY_NET)
 include ../Makefile.common
 
 ifneq ($(HOST_OS),windows)
-OBJECTS_NET += $(BUILDDIR_NATIVE)/net/LegacySyncLink.o
+OBJECTS_NET += $(BUILDDIR_NATIVE)/net/LegacySyncLink.o $(BUILDDIR_NATIVE)/net/SerialSyncLink.o
 endif
 
 bin: $(LIBRARY_NATIVE)

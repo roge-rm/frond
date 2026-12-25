@@ -476,7 +476,8 @@ void PppServer::Ipcp(const std::vector<uint8_t>& packet, uint64_t now) {
                 const uint8_t size = option[1];
                 // The guest's address, then primary and secondary DNS (RFC 1877).
                 const uint32_t want = type == 3 ? frondNet::guestAddress : frondNet::dnsAddress;
-                if ((type == 3 || type == 129 || type == 131) && size == 6) {
+                const bool netbios = options.netbiosServers && (type == 130 || type == 132);
+                if ((type == 3 || type == 129 || type == 131 || netbios) && size == 6) {
                     if (Get32(option + 2) != want) Option(nak, type, want);
                 } else {
                     // Van Jacobson compression, the old IP-Addresses option, NetBIOS servers.

@@ -112,6 +112,9 @@ class SocS3C2442 : public SoC {
     bool SetUsbCable(bool attached);
     void ReplugUsbCable(bool attached);  // the same with a waiting sync left running
     std::shared_ptr<frondSync::ActiveSyncSession> StartActiveSync(bool listApplications = false);
+    // A sync here has sent a password. From then on raw traces leave out what the guest gets, as it can still be
+    // in a queue after the sync has gone.
+    bool PasswordGiven();
     bool ActiveSyncRunning() const;
     void StopActiveSync();
     frondSync::ActiveSyncSession* ActiveSync() const { return activeSync.get(); }
@@ -194,6 +197,7 @@ class SocS3C2442 : public SoC {
     std::unique_ptr<frondNet::WifiRouter> router;
     std::unique_ptr<frondNet::DesktopLink> usbDesktop;
     std::shared_ptr<frondSync::ActiveSyncSession> activeSync;
+    bool passwordGiven{false};
     uint32_t usbDesktopLink{0};  // the RNDIS link number usbDesktop was made for
     void PollNetwork();
 
