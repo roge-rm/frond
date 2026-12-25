@@ -476,6 +476,7 @@ SocS3C2442* SocS3C2442::Create(const uint8_t* cebl, size_t size, uint8_t* flash,
     rx1950BatteryPins(soc->battery, options);
     soc->machine = S3c2442Machine::create(options, error);
     if (!soc->machine) return nullptr;
+    soc->machine->stopOnUndefined = false;
 
     if (!memoryBufferAllocate(&soc->nandPageBuffer, MEMORY_BUFFER_GRANULARITY)) {
         error = "the NAND page buffer could not be allocated";
@@ -574,6 +575,7 @@ SocS3C2442* SocS3C2442::CreateRx5915(Rx5915Loader loader, const uint8_t* dump, s
     const auto options = Rx5915Board::options();
     soc->machine = S3c2442Machine::create(options, error);
     if (!soc->machine) return nullptr;
+    soc->machine->stopOnUndefined = false;
     const Reschedule noReschedule{.rescheduleCb = [](void*, uint32_t) {}, .ctx = nullptr};
     if (!memoryBufferAllocate(&soc->nandPageBuffer, MEMORY_BUFFER_GRANULARITY) ||
         !(soc->nand = MdocH1::InitNand(&soc->nandPageBuffer, noReschedule))) {

@@ -906,6 +906,9 @@ static FORCE_INLINE struct ArmBankedRegs *cpuPrvModeToBankedRegsPtr(struct ArmCp
             return &cpu->bank_und;
 
         default:
+            // ARM920T: garbage that writes no real mode, as movs pc in user mode with nothing in SPSR.
+            // UNPREDICTABLE, and the mode stays as it is here.
+            if (cpu->model == ArmCpuModel::arm920t) return NULL;
             ERR("Invalid mode passed to cpuPrvModeToBankedRegsPtr()");
             return NULL;
     }
@@ -938,6 +941,10 @@ static FORCE_INLINE void cpuPrvSwitchToMode(struct ArmCpu *cpu, uint_fast8_t new
     const auto currentBank = curMode < 4 && cpu->model == ArmCpuModel::arm610 ? curMode | 0x10 : curMode;
     const auto targetBank = newMode < 4 && cpu->model == ArmCpuModel::arm610 ? newMode | 0x10 : newMode;
 
+    saveTo = cpuPrvModeToBankedRegsPtr(cpu, currentBank);
+    getFrom = cpuPrvModeToBankedRegsPtr(cpu, targetBank);
+    if (unlikely(!getFrom)) return;
+
     if ((currentBank == ARM_SR_MODE_FIQ) != (targetBank == ARM_SR_MODE_FIQ)) {  // bank/unbank the fiq regs
 
         for (i = 0; i < 5; i++) {
@@ -946,9 +953,6 @@ static FORCE_INLINE void cpuPrvSwitchToMode(struct ArmCpu *cpu, uint_fast8_t new
             cpu->regs[i + 8] = tmp;
         }
     }
-
-    saveTo = cpuPrvModeToBankedRegsPtr(cpu, currentBank);
-    getFrom = cpuPrvModeToBankedRegsPtr(cpu, targetBank);
 
     if (saveTo != getFrom) {
         saveTo->R13 = cpu->regs[REG_NO_SP];

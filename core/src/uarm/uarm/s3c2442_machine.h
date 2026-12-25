@@ -100,7 +100,7 @@ enum class S3c2442Stop : uint8_t {
     powerOff,       // unused: CLKCON POWER_OFF puts the machine to sleep (asleep())
     idleNoWake,     // idle with no interrupt that can come
     dataCache,      // a cacheable access to something that isn't memory
-    undefined,      // the CPU took the undefined instruction exception
+    undefined,      // an undefined instruction, with stopOnUndefined
     pcStop,         // a host call stopped before this instruction
 };
 
@@ -152,6 +152,11 @@ class S3c2442Machine {
     // exception without a stop.
     uint64_t vfpProbeCount() const { return vfpProbes; }
     uint64_t breakpointCount() const { return breakpoints; }
+    // Any other undefined instruction stops the run, for boot probes and tests. Off, the guest's handler
+    // takes it like those two.
+    bool stopOnUndefined = true;
+    // The others since the machine was made, not saved with it.
+    uint64_t undefinedInstructions() const { return undefineds; }
     // Accesses on nGCS4, the Wi-Fi chip's bus, powered or not.
     uint64_t wifiAccesses = 0;
     // Guest time in CPU clock cycles, idle time included, and in nanoseconds.
@@ -475,7 +480,7 @@ class S3c2442Machine {
     // The first undefined instruction since the last check that isn't the guest's own, to stop on.
     bool undefinedPending = false;
     uint32_t undefinedStopPc = 0, undefinedStopInstr = 0;
-    uint64_t vfpProbes = 0, breakpoints = 0;
+    uint64_t vfpProbes = 0, breakpoints = 0, undefineds = 0;
     bool irqLine = false, fiqLine = false;
     // An IRQ an SFR write raised, held from the CPU until retiredCount reaches irqHeldUntil.
     bool irqHeld = false;

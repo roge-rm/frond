@@ -294,16 +294,21 @@ bool S3c2442Machine::startMapped(uint32_t pc, uint32_t control, uint32_t ttb, ui
     return true;
 }
 
-// An undefined instruction stops the run, as the CPU also takes one for forms it doesn't model. Two are
-// the guest's own and go to its handler, as on the real ARM920T: VFP (coprocessors 10 and 11), which the
-// kernel probes for and the chip doesn't have, and Windows CE's breakpoint 0xe6000010 (DebugBreak), which
-// the kernel takes as a breakpoint exception. The first other one in a batch is the one reported.
+// The guest's handler takes the exception, as on the real ARM920T, and the CPU logs the first ones. With
+// stopOnUndefined the run stops there instead, to find forms the CPU doesn't model, except for two that
+// are the guest's own: VFP (coprocessors 10 and 11), which the kernel probes for and the chip doesn't
+// have, and Windows CE's breakpoint 0xe6000010 (DebugBreak). The first other one in a batch is the one
+// reported. instr is 0 for an access the data cache can't model, which always stops.
 void S3c2442Machine::undefinedTaken(void* context, uint32_t pc, uint32_t instr) {
     auto& m = *static_cast<S3c2442Machine*>(context);
     const bool coprocessor = ((instr >> 24) & 0xf) == 0xe || ((instr >> 25) & 7) == 6;
     const bool vfpProbe = instr && coprocessor && ((instr >> 9) & 7) == 5;
     if (vfpProbe) { ++m.vfpProbes; return; }
     if (instr == 0xe6000010) { ++m.breakpoints; return; }
+    if (instr) {
+        ++m.undefineds;
+        if (!m.stopOnUndefined) return;
+    }
     if (m.undefinedPending) return;
     m.undefinedPending = true;
     m.undefinedStopPc = pc;
