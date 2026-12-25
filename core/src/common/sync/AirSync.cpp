@@ -1407,12 +1407,51 @@ std::string Trimmed(const std::string& text) {
     return out.erase(out.find_last_not_of(" \t\r\n") + 1);
 }
 
+// True when an item has only the start of a note, and the record doesn't have more of the same one.
+bool CutBeyond(const WbxmlNode& data, const PimRecord& record) {
+    const auto tags = LegacyBody(record.kind);
+    if (!NoteCut(data, tags)) return false;
+    const auto note = Trimmed(Field(record, "note")), sent = Trimmed(data.Text(tags.page, tags.body));
+    return note.size() <= sent.size() || note.compare(0, sent.size(), sent) != 0;
+}
+
+bool RtfCurrent(const PimRecord& r) { return Field(r, "airsyncRtfBodyHash") == BodyHash(Field(r, "note")); }
+
+// Forgets the rich form of a note that was edited here since. Otherwise the device's copy of it
+// counts as a repeat, and its note is skipped.
+void DropOldRtf(PimRecord& r) {
+    if (RtfCurrent(r)) return;
+    r.fields.erase("airsyncRtf");
+    r.fields.erase("airsyncRtfBodyHash");
+}
+
+// Stands for a rich note with no text here but something else in it, like a drawing. Empty for any
+// other. How it's packed and the line ends WM5 adds don't count.
+std::string RichOnly(const PimRecord& r) {
+    const auto rtf = Field(r, "airsyncRtf");
+    if (rtf.empty() || !RtfCurrent(r) || !Trimmed(Field(r, "note")).empty()) return {};
+    if (const auto plain = PlainRtf(rtf); plain && Trimmed(*plain).empty()) return {};
+    auto text = ExpandRtf(rtf).value_or(rtf);
+    for (;;) {
+        text.erase(text.find_last_not_of(std::string_view(" \r\n\0}", 5)) + 1);
+        if (text.size() < 4 || text.compare(text.size() - 4, 4, "\\par") != 0) break;
+        text.resize(text.size() - 4);
+    }
+    // As uncompressed RTF, so it's sent and hashed like the real one.
+    const auto hash = Sha256Hex(reinterpret_cast<const uint8_t*>(text.data()), text.size());
+    Bytes bytes{uint8_t(hash.size() + 12), 0, 0, 0, uint8_t(hash.size()), 0, 0, 0, 'M', 'E', 'L', 'A', 0, 0, 0, 0};
+    bytes.insert(bytes.end(), hash.begin(), hash.end());
+    return Base64(bytes);
+}
+
 // A record as it is compared with an item from the device. The end date of a repeat stands for its
 // count too, and the text of a note for its rich form.
 PimRecord Compared(PimRecord r) {
+    const auto rich = RichOnly(r);
     for (auto& [name, value] : r.fields) value = Trimmed(value);
     r.category = Trimmed(r.category);
-    r.fields.erase("airsyncRtf");
+    StoreField(r, "airsyncRtf", rich);
+    StoreField(r, "airsyncRtfBodyHash", rich.empty() ? std::string() : BodyHash(Field(r, "note")));
     r.fields.erase("repeatOccurrences");
     if (const auto text = Field(r, "exceptions"); !text.empty()) {
         std::set<std::string> days;
@@ -1471,18 +1510,22 @@ bool HoldsMore(const WbxmlNode& data, const PimRecord& r) {
 enum class Fuller { both, profile, device, neither };
 
 // Compares a whole item from the device with the record it can be. What the device doesn't
-// support, and the rest of a note it cut short, count as the same.
+// support, and the rest of a note it cut short, count as the same. The start of a note that isn't
+// here can't be taken as the whole one, so then neither side is fuller.
 Fuller Compare(const WbxmlNode& data, const PimRecord& record, const Zone& zone, const SupportedFields& supported) {
     // Both as the device writes them, which has fewer priorities and reminder times.
     PimRecord ours = record;
+    DropOldRtf(ours);
+    if (CutBeyond(data, ours)) return Fuller::neither;
     ApplyItemFields(ItemData(record, zone, false), ours, zone, {});
     PimRecord theirs = ours;
     ApplyWhole(data, theirs, zone, supported);
     const auto tags = LegacyBody(record.kind);
     const auto updates = [&](uint8_t tag) { return Updates(data, tags.page, tag, supported); };
-    const auto note = Trimmed(Field(ours, "note")), sent = Trimmed(data.Text(tags.page, tags.body));
-    if (NoteCut(data, tags)) StoreField(theirs, "note", note.compare(0, sent.size(), sent) == 0 ? note : sent);
-    else if (!updates(tags.body) && !updates(tags.rtf)) StoreField(theirs, "note", note);
+    if (!updates(tags.rtf)) {
+        for (const char* name : {"airsyncRtf", "airsyncRtfBodyHash"}) StoreField(theirs, name, Field(ours, name));
+        if (!updates(tags.body)) StoreField(theirs, "note", Field(ours, "note"));
+    }
     if (record.kind == PimKind::contacts && !updates(ct::Picture)) StoreField(theirs, "airsyncPicture", Field(ours, "airsyncPicture"));
     if (record.kind == PimKind::calendar && updates(cal::Exceptions) && !data.Find(pageCalendar, cal::Exceptions))
         theirs.fields.erase("exceptions");
@@ -1490,6 +1533,14 @@ Fuller Compare(const WbxmlNode& data, const PimRecord& record, const Zone& zone,
     const auto here = DetailsOf(ours, zone), there = DetailsOf(theirs, zone);
     const bool profile = Covers(here, there, record.kind), device = Covers(there, here, record.kind);
     return profile ? device ? Fuller::both : Fuller::profile : device ? Fuller::device : Fuller::neither;
+}
+
+// What an item is called in the log.
+std::string Called(const PimRecord& r) {
+    if (r.kind != PimKind::contacts) return Field(r, "summary").empty() ? "An item" : Field(r, "summary");
+    const auto first = Field(r, "firstName"), last = Field(r, "lastName");
+    const auto name = first + (first.empty() || last.empty() ? "" : " ") + last;
+    return !name.empty() ? name : Field(r, "company").empty() ? "A contact" : Field(r, "company");
 }
 
 std::string ItemId(const FolderInfo& folder, int64_t recordId) { return std::string(folder.id) + ":" + std::to_string(recordId); }
@@ -2128,6 +2179,28 @@ class CollectionSync {
         return ItemHash(record, zone) != ItemHash(whole, zone);
     }
 
+    // Links an item from the device to the record it was. When that hasn't changed since but its
+    // times differ, they were sent before the device's zone was known, so it goes again.
+    void Relink(const PimLink& link, const std::string& hash) {
+        SetLink(link);
+        const auto local = profile.FindPimRecord(link.recordId);
+        if (local && !local->deleted && local->revision == link.revision && ComparedHash(*local, zone) != hash) Resend(link.recordId);
+    }
+
+    // Drops the device's copy of a record it was sent, when the copy has the start of a note and the
+    // record none: that text is kept. False when it can't be.
+    bool TakeCutNote(const WbxmlNode& data, PimRecord& record, const std::string& clientId, const std::string& droppedId) {
+        const auto tags = LegacyBody(record.kind);
+        const auto sent = data.Text(tags.page, tags.body);
+        if (Trimmed(sent).empty() || !Trimmed(Field(record, "note")).empty()) return false;
+        std::string error;
+        StoreField(record, "note", PlainLineEnds(sent));
+        Must(profile.SavePimRecord(record, error), error);
+        ++counts.fromDevice;
+        DropCopy(LinkTo(record), clientId, droppedId);
+        return true;
+    }
+
     void Found(int64_t id) {
         if (former.count(id)) found.insert(id);
     }
@@ -2175,9 +2248,15 @@ class CollectionSync {
             const auto view = formerViews.find(id);
             if (found.count(id) || view == formerViews.end() || view->second != hash) continue;
             // Unchanged on the device since, so whatever the profile did to it stands.
-            const auto local = profile.FindPimRecord(id);
-            if (!local || local->deleted || local->archived || links.count(id)) return drop(id);
-            SetLink(link);
+            auto local = profile.FindPimRecord(id);
+            if (!local || local->deleted || local->archived) return drop(id);
+            if (links.count(id)) {
+                if (!CutBeyond(data, *local)) return drop(id);
+                if (TakeCutNote(data, *local, clientId, droppedId)) return droppedId;
+                conflict = true;
+                return std::nullopt;
+            }
+            Relink(link, hash);
             Commanded(id, clientId);
             Found(id);
             return ItemId(folder, id);
@@ -2209,6 +2288,7 @@ class CollectionSync {
             return std::nullopt;
         }
         if (fuller == Fuller::device) {
+            DropOldRtf(*match);
             ApplyChange(data, *match, zone, supported);
             Must(profile.SavePimRecord(*match, error), error);
             ++counts.fromDevice;
@@ -2309,7 +2389,7 @@ class CollectionSync {
                     DropCopy(PimLink(lost.at(*id)), clientId, droppedId);
                     return Reply(replies, as::Add, clientId, droppedId, "1");
                 }
-                SetLink(lost.at(*id));
+                Relink(PimLink(lost.at(*id)), *hash);
                 Commanded(*id, clientId);
                 return Reply(replies, as::Add, clientId, ItemId(folder, *id), "1");
             }
@@ -2346,11 +2426,14 @@ class CollectionSync {
                 return Reply(replies, as::Add, clientId, ItemId(folder, same->id), "1");
             }
             // The device's own copy of an item it was just sent: the sent one stays.
-            if (const auto same = Same(*hash, true)) {
-                unconfirmed.erase(same->id);
-                Found(same->id);
-                dropped.push_back(droppedId);
-                return Reply(replies, as::Add, clientId, droppedId, "1");
+            if (auto same = Same(*hash, true)) {
+                const bool cut = CutBeyond(*data, *same);
+                if (!cut) {
+                    unconfirmed.erase(same->id);
+                    Found(same->id);
+                    dropped.push_back(droppedId);
+                }
+                if (!cut || TakeCutNote(*data, *same, clientId, droppedId)) return Reply(replies, as::Add, clientId, droppedId, "1");
             }
             if (action == PimAction::synchronize && !former.empty())
                 if (const auto reply = Rejoin(*data, record, *hash, clientId, droppedId, conflict))
@@ -2359,6 +2442,10 @@ class CollectionSync {
             Remember(record);
             Commanded(record.id, clientId);
             ++(conflict ? counts.conflicts : counts.fromDevice);
+            // The start of a note isn't stored, as an edit here would then replace the whole one there.
+            if (NoteCut(*data, LegacyBody(folder.kind)))
+                profile.Log(scope.substr(8, scope.rfind('/') - 8), "ActiveSync: Pocket Outlook: " + Called(record) +
+                                                                       " came without its note, as only part of it was sent. The note is still on the handheld.");
             return Reply(replies, as::Add, clientId, ItemId(folder, record.id), "1");
         }
         const auto id = RecordIdOf(folder, serverId);
