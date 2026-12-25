@@ -119,8 +119,10 @@ class ActiveSyncForward {
             const auto room = slirp_socket_can_recv(slirp, channel.address, port);
             if (!room) continue;
             std::array<uint8_t, 4096> bytes;
-            const auto count = channel.pipe->HostToDevice(bytes.data(), std::min(room, bytes.size()));
+            bool secret = false;
+            const auto count = channel.pipe->HostToDevice(bytes.data(), std::min(room, bytes.size()), &secret);
             if (count) slirp_socket_recv(slirp, channel.address, port, bytes.data(), int(count));
+            if (secret) Wipe(bytes.data(), count);
         }
         for (auto& channel : web) {
             if (!channel.pipe) continue;

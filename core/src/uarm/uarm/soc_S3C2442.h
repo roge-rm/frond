@@ -112,6 +112,8 @@ class SocS3C2442 : public SoC {
     bool SetUsbCable(bool attached);
     void ReplugUsbCable(bool attached);  // the same with a waiting sync left running
     std::shared_ptr<frondSync::ActiveSyncSession> StartActiveSync(bool listApplications = false);
+    // A sync here has sent a password, so raw traces leave out what the guest gets.
+    bool PasswordGiven() const;
     bool ActiveSyncRunning() const;
     void StopActiveSync();
     frondSync::ActiveSyncSession* ActiveSync() const { return activeSync.get(); }
