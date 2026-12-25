@@ -52,8 +52,9 @@ bool S3cUsbDevice::irq() const {
 unsigned S3cUsbDevice::packetSize(unsigned ep) const { return std::max(1u, unsigned(maxp[ep] & 0x0f)) * 8; }
 
 // ASSUMPTION "USB two IN packets": EP1-4 have 128 bytes of FIFO, room for two packets when MAXP is at most 64, as it
-// is in every driver so far; over that there's one. With two, IN_PKT_RDY reads as set only with both there. sc2440usbfn.dll clears its interrupt
-// after it loads the next packet, so one for the free place would get lost: there's one per packet sent.
+// is in every driver so far; over that there's one. With two, IN_PKT_RDY reads as set only with both there.
+// sc2440usbfn.dll clears its interrupt after it loads the next packet, so one for the free place would get lost:
+// there's one per packet sent.
 unsigned S3cUsbDevice::queued(unsigned ep) const {
     // A state from before this has IN_PKT_RDY set with one packet.
     if (!firstPacket(ep)) return inCsr1[ep] & inReady ? 1 : 0;

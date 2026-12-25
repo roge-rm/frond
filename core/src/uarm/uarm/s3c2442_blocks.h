@@ -300,8 +300,8 @@ public:
     // IN_PKT_RDY: what the CPU has written since the last one is a packet.
     void queuePacket(unsigned ep);
     void dropPackets(unsigned ep);
-    // One more than the size of the first of them, 0 for none or a single slot. Kept in the FIFO's own word of the register file,
-    // which nothing else uses, so it's saved with that.
+    // One more than the size of the first of them, 0 for none or a single slot. Kept in the FIFO's own word of the
+    // register file, which nothing else uses, so it's saved with that.
     uint32_t& firstPacket(unsigned ep) { return regs[(0x1c0 - 0x140) / 4 + ep]; }
     uint32_t firstPacket(unsigned ep) const { return regs[(0x1c0 - 0x140) / 4 + ep]; }
     // A control transfer is between its SETUP and its status stage.
