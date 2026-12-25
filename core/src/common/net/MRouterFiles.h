@@ -228,7 +228,7 @@ class Client {
     }
 
    private:
-    static constexpr size_t chunkBytes = 512;
+    static constexpr size_t chunkBytes = 4096;
     static constexpr int32_t endOfFile = -25;
 
     struct Reply {
