@@ -275,16 +275,15 @@ class PhoneSync {
                 if (active)
                     for (auto event = http.Next(body); event != SyncMlHttp::Event::none; event = http.Next(body))
                         out += event == SyncMlHttp::Event::expectContinue ? SyncMlHttp::Continue() : SyncMlHttp::Reply(server.Handle(body));
-                if (written < out.size()) {
+                while (written < out.size()) {
                     const auto count = std::min(out.size() - written, MRouterStream::segmentBytes);
-                    if (stream->Write(reinterpret_cast<const uint8_t*>(out.data()) + written, count)) {
-                        written += count;
-                        active = true;
-                    }
-                    if (written == out.size()) {
-                        out.clear();
-                        written = 0;
-                    }
+                    if (!stream->Write(reinterpret_cast<const uint8_t*>(out.data()) + written, count)) break;
+                    written += count;
+                    active = true;
+                }
+                if (written && written == out.size()) {
+                    out.clear();
+                    written = 0;
                 }
                 pump();
                 idle = active ? 0 : idle + 1;

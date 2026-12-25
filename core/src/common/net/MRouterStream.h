@@ -8,12 +8,14 @@
 namespace frondNet {
 
 // One TCP connection between the PC and the phone on the virtual PPP link, to a port the phone
-// listens on, or from the phone to a port the PC listens on. It keeps one segment in flight, so
-// retransmission needs only that segment and a bounded receive buffer.
+// listens on, or from the phone to a port the PC listens on. It sends as much as the phone's window
+// takes, and after a second without an answer starts again from the first byte the phone hasn't
+// acknowledged, one segment until that arrives.
 class MRouterStream {
    public:
     enum class State { closed, connecting, listening, open, failed };
     static constexpr size_t segmentBytes = 536;
+    static constexpr size_t sendLimit = 8192;  // bytes kept until the phone has them
 
     explicit MRouterStream(uint16_t guestPort) : guestPort(guestPort) {}
 
@@ -51,11 +53,10 @@ class MRouterStream {
     State Status() const { return state; }
     // Connections the phone has made to a listener.
     unsigned Connections() const { return connections; }
+    // False when there is no room for all of it yet.
     bool Write(const uint8_t* bytes, size_t count) {
-        if (state != State::open || !sent.empty() || count == 0 || count > segmentBytes) return false;
-        sent.assign(bytes, bytes + count);
-        attempts = 0;
-        deadline = 0;
+        if (state != State::open || count == 0 || count > sendLimit - sent.size()) return false;
+        sent.insert(sent.end(), bytes, bytes + count);
         return true;
     }
 
@@ -103,6 +104,7 @@ class MRouterStream {
             window = Get16(tcp + 14);
             ReadOptions(tcp, header);
             state = State::open;
+            attempts = 0;
             acknowledge = true;
             return true;
         }
@@ -117,10 +119,10 @@ class MRouterStream {
                 localSequence = ack;
                 sent.erase(sent.begin(), sent.begin() + advanced);
                 inFlight -= advanced;
-                if (!inFlight) {
-                    deadline = 0;
-                    attempts = 0;
-                }
+                next -= std::min(next, size_t(advanced));
+                attempts = 0;
+                deadline = lastPoll + retryTime;
+                resending = false;
             }
             if (ack == localSequence) window = Get16(tcp + 14);
         }
@@ -147,6 +149,7 @@ class MRouterStream {
     }
 
     std::vector<uint8_t> Poll(uint64_t now) {
+        lastPoll = now;
         if (!reset.empty()) return std::exchange(reset, {});
         if (!synAck.empty()) return std::exchange(synAck, {});
         if (!lateReset.empty()) return std::exchange(lateReset, {});
@@ -154,11 +157,19 @@ class MRouterStream {
             if (!TryAgain(now)) return {};
             return Packet(0x02);
         }
-        if (state == State::open && !sent.empty() && now >= deadline && (inFlight || window)) {
+        if (state == State::open && inFlight && now >= deadline) {
             if (!TryAgain(now)) return {};
-            if (!inFlight) inFlight = std::min({sent.size(), maxSegment, size_t(window)});
-            acknowledge = false;
-            return Packet(0x18, sent.data(), inFlight, localSequence, sourcePort);
+            next = 0;
+            resending = true;
+            return Segment(std::min({sent.size(), maxSegment, std::max(size_t(window), size_t(1))}));
+        }
+        if (state == State::open && next < sent.size() && next < window && !resending) {
+            const size_t count = std::min({sent.size() - next, maxSegment, window - next});
+            // A piece smaller than it could be waits until the phone has the rest or its window opens.
+            if (count == maxSegment || count == sent.size() - next || !next) {
+                if (!inFlight) TryAgain(now);
+                return Segment(count);
+            }
         }
         if (!acknowledge) return {};
         acknowledge = false;
@@ -167,14 +178,29 @@ class MRouterStream {
 
    private:
     static constexpr size_t receiveLimit = 16384;
+    static constexpr uint64_t retryTime = 1'000'000'000;
     static constexpr uint32_t addressSum = (mRouterAddresses.guest >> 16) + (mRouterAddresses.guest & 65535) +
                                            (mRouterAddresses.host >> 16) + (mRouterAddresses.host & 65535) + 6;
 
     void ClearBuffers() {
         received.clear();
+        ClearSent();
+    }
+    void ClearSent() {
         sent.clear();
-        inFlight = 0;
+        inFlight = next = 0;
+        resending = false;
         acknowledge = false;
+        attempts = 0;
+        deadline = 0;
+    }
+
+    std::vector<uint8_t> Segment(size_t count) {
+        const auto at = next;
+        next += count;
+        inFlight = std::max(inFlight, next);
+        acknowledge = false;
+        return Packet(0x18, sent.data() + at, count, localSequence + uint32_t(at), sourcePort);
     }
 
     void ReadOptions(const uint8_t* tcp, size_t header) {
@@ -238,9 +264,7 @@ class MRouterStream {
             return ClearBuffers();
         }
         state = State::failed;
-        inFlight = 0;
-        sent.clear();
-        acknowledge = false;
+        ClearSent();
     }
 
     bool TryAgain(uint64_t now) {
@@ -248,7 +272,7 @@ class MRouterStream {
             Fail(true);
             return false;
         }
-        deadline = now + 1'000'000'000;
+        deadline = now + retryTime;
         return true;
     }
 
@@ -290,9 +314,10 @@ class MRouterStream {
     uint16_t sourcePort{}, window{};
     uint32_t localSequence{}, remoteSequence{};
     unsigned attempts{}, connections{};
-    uint64_t deadline{};
-    size_t inFlight{}, maxSegment{};
-    bool acknowledge{};
+    uint64_t deadline{}, lastPoll{};
+    size_t inFlight{}, maxSegment{};  // inFlight counts every sent byte without an acknowledgement
+    size_t next{};                    // where in sent the next segment starts
+    bool acknowledge{}, resending{};
     std::vector<uint8_t> sent, reset, synAck, lateReset;  // synAck also holds a refusal
     std::deque<uint8_t> received;
 };
