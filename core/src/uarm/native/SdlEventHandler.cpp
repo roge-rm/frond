@@ -476,6 +476,8 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
                 const bool treo600 = soc->GetDeviceType() == deviceTypePalmTreo600;
                 const auto treo = treo600 || deviceTypeIsPxaTreo5(soc->GetDeviceType())
                     ? treoHostKey(event.key.keysym, treo600) : TreoHostKey{};
+                const auto tungstenC = soc->GetDeviceType() == deviceTypePalmTungstenC
+                    ? tungstenCHostKey(event.key.keysym) : TungstenCHostKey{};
                 KeyId modifier = keyInvalid;
                 if (!builtIn) {
                     if (controlView.zaurus) builtIn = zaurusKeyboardKey(scan);
@@ -496,6 +498,9 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
                             builtIn = h4350HostFunctionKey(scan);
                             if (builtIn) modifier = h4350Key(30);
                         }
+                    } else if (tungstenC.key) {
+                        builtIn = tungstenC.key;
+                        if (tungstenC.function) modifier = tungstenCKey(30);
                     } else if (treo.key) {
                         builtIn = treo.key;
                         if (treo.option) modifier = treoKey(20);
@@ -747,6 +752,9 @@ KeyId SdlEventHandler::FallbackKey(const SDL_Keysym& event) const {
     if (event.scancode == SDL_SCANCODE_UNKNOWN && controlView.revo && (osaris || Geofox() || revoHasRecorder(*controlView.revo)))
         if (const auto key = psionControllerKey(event.sym, osaris, Geofox())) return key;
     const auto style = inputControls->style;
+    // A controller's Menu.
+    if (style == DeviceControlStyle::tungstenC && event.scancode == SDL_SCANCODE_UNKNOWN && event.sym == SDLK_APPLICATION)
+        return tungstenCKey(33);
     if (style == DeviceControlStyle::nokiaN900) {
         static constexpr std::array<SDL_Scancode, 38> keyboard{
             SDL_SCANCODE_LCTRL, SDL_SCANCODE_Q, SDL_SCANCODE_W, SDL_SCANCODE_E, SDL_SCANCODE_R,

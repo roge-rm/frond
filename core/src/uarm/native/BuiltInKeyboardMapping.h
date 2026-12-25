@@ -395,6 +395,44 @@ inline KeyId hp360lxHostKey(SDL_Keysym key) {
     return keyInvalid;
 }
 
+struct TungstenCHostKey {
+    KeyId key{keyInvalid};
+    bool function{false};
+};
+
+// The Tungsten C's keys in tungstenCKey order, with the blue symbols typed through Function. Return is the
+// keyboard's Enter, so the number pad's Enter presses the five-way.
+inline TungstenCHostKey tungstenCHostKey(const SDL_Keysym& event) {
+    constexpr int letters[]{10, 25, 23, 12, 2, 13, 14, 15, 7, 16, 17, 18, 27,
+                            26, 8, 9, 0, 3, 11, 4, 6, 24, 1, 22, 5, 21};
+    if (event.sym >= SDLK_a && event.sym <= SDLK_z) return {tungstenCKey(letters[event.sym - SDLK_a])};
+    const auto scan = event.scancode;
+    if (scan >= SDL_SCANCODE_1 && scan <= SDL_SCANCODE_0) return {tungstenCKey(scan - SDL_SCANCODE_1), true};
+    if (scan >= SDL_SCANCODE_KP_1 && scan <= SDL_SCANCODE_KP_0) return {tungstenCKey(scan - SDL_SCANCODE_KP_1), true};
+    switch (scan) {
+        case SDL_SCANCODE_BACKSPACE: case SDL_SCANCODE_DELETE: return {tungstenCKey(19)};
+        case SDL_SCANCODE_TAB: return {tungstenCKey(20)};
+        case SDL_SCANCODE_PERIOD: case SDL_SCANCODE_KP_PERIOD: return {tungstenCKey(28)};
+        case SDL_SCANCODE_RETURN: return {tungstenCKey(29)};
+        case SDL_SCANCODE_KP_ENTER: return {keyIdSelect};
+        case SDL_SCANCODE_LALT: case SDL_SCANCODE_RALT: return {tungstenCKey(30)};
+        case SDL_SCANCODE_LSHIFT: case SDL_SCANCODE_RSHIFT: return {tungstenCKey(31)};
+        case SDL_SCANCODE_SPACE: return {tungstenCKey(32)};
+        case SDL_SCANCODE_APPLICATION: case SDL_SCANCODE_MENU: return {tungstenCKey(33)};
+        default: break;
+    }
+    // Controller keys come without a scancode and press the device's own buttons.
+    if (scan == SDL_SCANCODE_UNKNOWN) return {};
+    switch (event.sym) {
+        case SDLK_SEMICOLON: return {tungstenCKey(10), true};
+        case SDLK_SLASH: return {tungstenCKey(11), true};
+        case SDLK_MINUS: return {tungstenCKey(13), true};
+        case SDLK_QUOTE: return {tungstenCKey(17), true};
+        case SDLK_COMMA: return {tungstenCKey(26), true};
+        default: return {};
+    }
+}
+
 struct TreoHostKey {
     KeyId key{keyInvalid};
     bool option{false};
