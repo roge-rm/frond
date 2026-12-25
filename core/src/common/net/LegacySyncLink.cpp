@@ -51,7 +51,8 @@ struct Served {
     uint32_t sent{};                       // bytes given to libslirp
     Secret secret;
     std::optional<uint32_t> peerEnd;       // where the handheld's side ends
-    bool answered{false}, reset{false}, closing{false}, closed{false};
+    // closed: the handheld has our end. peerClosed: we have its end.
+    bool answered{false}, reset{false}, closing{false}, closed{false}, peerClosed{false};
     uint64_t closeAt{};
     Bytes extra;  // what libslirp handed over at once past the pipe's room
 };
@@ -149,7 +150,18 @@ struct LegacySyncLink::Impl final : IpNetwork {
                     if (each->waiting.size() < queueLimit) each->waiting.emplace_back(ip, ip + size);
                     return;
                 }
-            if (tcp->Opens() && !SessionOver())
+            if (!tcp->Opens()) {
+                // Left over from a connection the link is done with.
+                if (!(tcp->flags & rst) && outgoing.size() < queueLimit / 2)
+                    Send(tcp->flags & ack ? Segment(replicationPort, tcp->source, tcp->acknowledged, 0, rst)
+                                          : Segment(replicationPort, tcp->source, 0, tcp->End(), rst | ack));
+                return;
+            }
+            // The handheld uses the port of an old one again.
+            replications.erase(std::remove_if(replications.begin(), replications.end(),
+                                              [&](const auto& each) { return each->peer == tcp->source; }),
+                               replications.end());
+            if (!SessionOver())
                 if (auto pipe = session->AcceptReplication()) {
                     auto made = std::make_unique<Replication>();
                     made->port = replicationPort;
@@ -211,8 +223,11 @@ struct LegacySyncLink::Impl final : IpNetwork {
         if (tcp.flags & ack) served.acknowledged = served.secret.acknowledged = tcp.acknowledged;
         if (served.closing) {
             // libslirp is done with it. Take what still comes until both sides have ended.
-            if (tcp.flags & rst) served.closed = true;
-            if (tcp.sequence == served.received && !(tcp.flags & syn)) served.received = tcp.End();
+            if (tcp.flags & rst) served.closed = served.peerClosed = true;
+            if (!(tcp.flags & syn) && Reached(served.received, tcp.sequence) && Reached(tcp.End(), served.received)) {
+                served.received = tcp.End();
+                if (tcp.flags & fin) served.peerClosed = true;
+            }
             if (tcp.data || (tcp.flags & fin)) Send(Segment(served.port, served.peer, served.next, served.received, ack));
             if ((tcp.flags & ack) && tcp.acknowledged == served.next) served.closed = true;
             return;
@@ -241,15 +256,15 @@ struct LegacySyncLink::Impl final : IpNetwork {
                     FromServed(*each, *tcp, packet.data(), packet.size(), now);
             }
             Pump(*each, now, [&] { return each->pipe->Closed(); });
-            if (!each->pipe->Closed() || each->closed) continue;
+            if (!each->pipe->Closed() || (each->closed && each->peerClosed)) continue;
             if (!each->endBy) each->endBy = now + hangUpTime;
             if (now >= *each->endBy) {
                 if (each->answered) Send(Segment(each->port, each->peer, each->next, each->received, rst | ack));
                 each->stack.reset();
-                each->closing = each->closed = true;
+                each->closing = each->closed = each->peerClosed = true;
             }
         }
-        const auto over = [](const auto& each) { return each->closed || (!each->stack && !each->closing); };
+        const auto over = [](const auto& each) { return (each->closed && each->peerClosed) || (!each->stack && !each->closing); };
         replications.erase(std::remove_if(replications.begin(), replications.end(), over), replications.end());
     }
 
@@ -284,6 +299,7 @@ struct LegacySyncLink::Impl final : IpNetwork {
         }
         if (served.extra.empty() && served.peerEnd && Reached(served.received, *served.peerEnd)) {
             served.peerEnd.reset();
+            served.peerClosed = true;
             pipe.FinishInput();
         }
         // libslirp can't end a connection from this side, so the link does once the handheld has everything.
