@@ -20,6 +20,7 @@
 #include "imx1_bootstrap.h"
 #include "pace.h"
 #include "HostUartPort.h"
+#include "imx1_infrared_port.h"
 #include "sdcard.h"
 #include "vSD.h"
 #include "zodiac_battery.h"
@@ -226,64 +227,15 @@ struct SocIMX1::SerialPort final : HostUartPort {
     }
 };
 
-// UART2 in IrDA mode for HostInfrared.
-// ASSUMPTION "Zodiac IR transceiver": powered while UART2 is enabled with IREN set; the ROM's shutdown
-// pin, if it has one, is not modelled. Asleep is the i.MX1 in stop mode.
-struct SocIMX1::InfraredPort final : HostInfraredPort {
+struct SocIMX1::InfraredPort final : Imx1InfraredPort {
     explicit InfraredPort(SocIMX1& soc) : soc(soc) {}
     SocIMX1& soc;
-    SerialHostHooks hooks{};
-
-    Imx1MachineUartLine Line() const { return imx1MachineUartLine(soc.machine, 2); }
     uint64_t Time() override { return soc.GetTime(); }
-    bool SetHooks(const SerialHostHooks* next) override {
-        if (!next) {
-            hooks = {};
-            imx1MachineSetUartPeer(soc.machine, 2, nullptr, nullptr, nullptr, nullptr);
-            if (!soc.halted) imx1MachineSetUartRts(soc.machine, 2, false);
-            return true;
-        }
-        if (soc.halted) return false;
-        hooks = *next;
-        return Wire();
-    }
-    // The transceiver has no RTS wire: with a peer the transmitter runs whatever UCR2's IRTS says.
-    bool Wire() {
-        return imx1MachineSetUartPeer(soc.machine, 2, Transmit, Pending, Take, this) == Imx1BootstrapAccess::ok &&
-               imx1MachineSetUartRts(soc.machine, 2, true) == Imx1BootstrapAccess::ok;
-    }
-    void Replaced() {
-        if (!hooks.context) return;
-        if (hooks.replaced) hooks.replaced(hooks.context);
-        if (soc.halted || !Wire()) hooks = {};
-    }
-    bool PowerEnabled() override { const auto line = Line(); return line.enabled && line.infrared; }
-    bool ReceiveEnabled() override { const auto line = Line(); return line.receiverOn && line.infrared; }
-    HostUartMode Mode() override {
-        const auto line = Line();
-        return {uint32_t(line.bitsPerSecond), line.format, line.receiverOn && line.infrared, line.enabled && line.infrared};
-    }
-    void Kick() override {}
-    bool HostIoPaused() override { return false; }
-    bool Sleeping() override { return soc.PowerSleeping(); }
-    bool KeyboardAttached() override { return false; }
-    static void Transmit(void* c, uint8_t character, bool infrared) {
-        auto& self = *static_cast<InfraredPort*>(c);
-        if (infrared && self.hooks.write && !self.soc.serialCheckpoints) self.hooks.write(character, self.hooks.context);
-    }
-    static bool Pending(void* c) {
-        auto& self = *static_cast<InfraredPort*>(c);
-        return !self.soc.serialCheckpoints && self.hooks.pending && self.Line().infrared &&
-               self.hooks.pending(self.hooks.context);
-    }
-    static bool Take(void* c, uint8_t& character) {
-        auto& self = *static_cast<InfraredPort*>(c);
-        if (!self.hooks.read) return false;
-        const auto value = self.hooks.read(self.hooks.context);
-        if (value & ~0xffu) return false;
-        character = uint8_t(value);
-        return true;
-    }
+
+   protected:
+    Imx1Machine* Machine() const override { return soc.machine; }
+    bool Halted() const override { return soc.halted; }
+    bool Paused() const override { return soc.serialCheckpoints; }
 };
 
 SocIMX1::SocIMX1(DeviceType5 type) : device(type) {}
@@ -309,7 +261,7 @@ void SocIMX1::ApplyUartLines() {
     if (halted) return;
     if (RestoringCheckpoint()) {
         if (serialPort) serialPort->Rewire();
-        if (infraredPort && infraredPort->hooks.context && !infraredPort->Wire()) infraredPort->hooks = {};
+        if (infraredPort) infraredPort->Rewire();
         return;
     }
     imx1MachineSetUartRts(machine, 1, false);

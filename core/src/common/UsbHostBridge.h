@@ -46,6 +46,8 @@ class UsbHostBridge {
         std::function<uint64_t()> plugReadyAt;
         UsbBusHost::Mode mode{UsbBusHost::Mode::normal};
         std::function<void()> ethernetDown{};
+        // For a guest that spins until its packets are gone.
+        bool bulkInAtOnce{false};
         // Optional, for Windows Mobile: a sync that waits for the handheld to connect. When the handheld stops
         // answering, the bridge takes the cable out and puts it back in, at most maxReplugs times.
         struct WaitingSync {

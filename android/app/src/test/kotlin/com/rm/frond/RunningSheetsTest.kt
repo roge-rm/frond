@@ -485,7 +485,7 @@ class RunningSheetsTest {
         assertEquals(setOf("visor", "visor-deluxe", "visor-solo", "visor-platinum", "visor-edge", "visor-prism",
             "visor-neo", "visor-pro"), visors)
         assertEquals(setOf("palm-zire-72", "palm-treo650", "sony-clie-ux50", "sony-clie-ux40", "sony-clie-th55",
-            "sony-clie-nr70v", "nokia-n800", "nokia-n810", "nokia-n900") + visors, cameras)
+            "sony-clie-tj27", "sony-clie-tj37", "sony-clie-nr70v", "nokia-n800", "nokia-n810", "nokia-n900") + visors, cameras)
         assertEquals(DisplayRow.CAMERA, RunningSheets.displayRows(Device.ZIRE72).last())
     }
 

@@ -1108,7 +1108,7 @@ void UsbBusHost::FinishTransaction() {
                 else if (size) link.send(data, size);
                 // Host software policy: retire this one-packet request and resubmit later. Windows Mobile's USB serial
                 // driver starts the next packet without waiting for the last, so there a request is always ready.
-                inRequestAt = portFunction == "serial" ? now : now + frameNs;
+                inRequestAt = bulkInAtOnce || portFunction == "serial" ? now : now + frameNs;
                 return;
             }
             if (r == R::Nak) return nak();

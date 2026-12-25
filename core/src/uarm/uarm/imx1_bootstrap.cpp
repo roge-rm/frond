@@ -132,7 +132,7 @@ bool Imx1Bootstrap::cardRegisterLatch(uint32_t address, uint32_t value, uint64_t
         const uint32_t offset = address - 0x00209080, word = (offset & 0x3f) / 4, number = offset / 0x40;
         static constexpr uint32_t masks[]{0xffffffff,0xffffffff,0xffffff,0,0x1f,0x3f,0xffff};
         if ((address & 3) || word >= 7 || word == 3 || (value & ~masks[word]) ||
-            ((cardDma.active | memoryDma.active) & (1u << number)))
+            ((cardDma.active | memoryDma.active) & (1u << number)) || pcmChannel(number))
             return false;
         SourceChange change(*this);
         dmaChannels[number][word] = word < 2 ? value & ~3u : value;
@@ -203,11 +203,19 @@ uint64_t Imx1Bootstrap::idleQuietHclk() const {
     if (!pwm.usesReference() && pwm.enabled())
         quiet = std::min(quiet, imx1StepsUntilDivided(pwm.idleQuietCycles(), cgm.perclk1Divider(), perclk1Phase, bus));
     quiet = std::min(quiet, i2c.idleQuietHclk());
+    if (const auto cycles = clieBoard() ? clie.quietPerclk2() : 0)
+        quiet = std::min(quiet, imx1StepsUntilDivided(cycles, cgm.perclk2Divider(), perclk2Phase, bus));
+    if (const uint64_t ns = clieBoard() ? clie.cardQuietNs() : 0) {
+        const auto pll = cgm.systemPllActiveRatio();
+        const __uint128_t rate = __uint128_t(32768) * pll.numerator, second = __uint128_t(1000000000) * pll.denominator;
+        const __uint128_t clocks = (ns * rate - std::min<__uint128_t>(clie.cardPhase, ns * rate) + second - 1) / second;
+        quiet = std::min(quiet, uint64_t(std::min<__uint128_t>((clocks + bus - 1) / bus, UINT64_MAX)));
+    }
     if (const auto cycles = asp.idleQuietPerclk2())
         quiet = std::min(quiet, imx1StepsUntilDivided(cycles, cgm.perclk2Divider(), perclk2Phase, bus));
     if (sysctrl.dmaClockEnabled() && dmaResetClocks) quiet = std::min<uint64_t>(quiet, dmaResetClocks);
     if (memoryDmaCounting())
-        for (unsigned n = 0; n < 10; ++n)
+        for (unsigned n = 0; n < otherDmaChannels(); ++n)
             if (memoryDma.active & (1u << n)) quiet = std::min<uint64_t>(quiet, memoryDma.remaining[n]);
     quiet = std::min(quiet, pcmIdleQuietHclk());
     if (ymfEnabled) {
@@ -313,18 +321,18 @@ uint64_t Imx1Bootstrap::referenceQuietSteps(uint64_t numerator, uint64_t denomin
 // takes the last one after the serial side has sent the words that don't fit.
 uint64_t Imx1Bootstrap::pcmIdleQuietHclk() const {
     const bool dma = sysctrl.dmaClockEnabled() && !dmaResetClocks && (dmaControl & 1) && dmaPcmActive &&
-                     dmaChannels[10][4] == 16 && (ssi1Words[0] & 0x100) && !(ssi1Words[6] & 0x10) &&
+                     dmaChannels[pcmDma()][4] == 16 && (ssi1Words[0] & 0x100) && !(ssi1Words[6] & 0x10) &&
                      (ssi1Words[1] & 0x200);
     if (!dma) return UINT64_MAX;
-    const uint32_t length = dmaChannels[10][2];
+    const uint32_t length = dmaChannels[pcmDma()][2];
     if (dmaPcmCount >= length || ssi1TxCount > 8) return 1;
     const uint64_t beats = (uint64_t(length) - dmaPcmCount + 1) / 2;
     const uint64_t beatPeriod = cgm.busDivider() * 2;
     uint64_t clocks = (beats - 1) * beatPeriod + beatPeriod - dmaPcmPhase % beatPeriod;
-    const bool serial = (ssi1Words[0] & 0x100) && (ssi1Words[1] & 0x60) == 0x60 && ssi1Words[3] == 0x6100;
+    const bool serial = ssi1Clocked();
     const uint64_t room = 8 - ssi1TxCount;
     if (serial && (ssi1Words[0] & 0x200) && beats > room) {
-        const uint64_t wordPeriod = uint64_t(cgm.perclk3Divider()) * 64;
+        const uint64_t wordPeriod = ssi1WordPeriod();
         clocks = std::max(clocks, (beats - room - 1) * wordPeriod + wordPeriod - ssi1Phase % wordPeriod);
     }
     return (clocks + cgm.busDivider() - 1) / cgm.busDivider();
@@ -363,6 +371,11 @@ void Imx1Bootstrap::advanceSystemOutput(uint64_t systemClocks, bool wholeWritePe
     mmcsd.advancePerclk2(contrastClocks / cgm.perclk2Divider());
     if (mmcsd.dataWaiting()) cardDmaService();
     asp.advance(contrastClocks / cgm.perclk2Divider());
+    if (clieBoard()) {
+        clie.advancePerclk2(contrastClocks / cgm.perclk2Divider());
+        if (clie.cameraBytes()) cameraDmaService();
+        if (clie.card) advanceClieCard(systemClocks);
+    }
     perclk2Phase = contrastClocks % cgm.perclk2Divider();
     const uint64_t clocks = systemClocks + perclk1Phase;
     const uint32_t divider = cgm.perclk1Divider();
@@ -408,6 +421,10 @@ void Imx1Bootstrap::sourceInputs(const Imx1I2c& state, const Imx1Rtc& clock, con
                (second.interruptOutput() ? uint64_t(1) << 58 : 0);
     if (dmaControl && (dmaStatus & ~dmaMask)) asserted |= uint64_t(1) << 61;
     if (mmcsd.interruptOutput()) asserted |= uint64_t(1) << 35;
+    if (clieBoard()) {
+        asserted |= uint64_t(clie.usb.interruptLines()) << Imx1UsbDevice::firstInterrupt;
+        if (clie.cameraInterruptOutput()) asserted |= uint64_t(1) << Imx1ClieBoard::cameraInterrupt;
+    }
     // 6.2: PFERR, RTS, DTR, UARTC, TX and RX from 19 for UART2 and from 25 for UART1, which has no DTR.
     static constexpr unsigned outputs[]{Imx1Uart::errorOutput, Imx1Uart::rtsOutput, Imx1Uart::dtrOutput,
                                         Imx1Uart::controlOutput, Imx1Uart::txOutput, Imx1Uart::rxOutput};
@@ -441,6 +458,7 @@ uint64_t Imx1Bootstrap::sourceKnown(const Imx1Asp& analog) const {
     // UART3 0 to 4 and 54: UCR1 to UCR4 reset with every interrupt enable clear (27.7.3 to 27.7.6,
     // tables 27-16, 27-17, 27-19 and 27-20, which cover UART 1, 2 and 3).
     known |= resetStateSourcesLow;
+    if (clieBoard()) known |= uint64_t(1) << Imx1ClieBoard::cameraInterrupt;
     return known;
 }
 
@@ -464,14 +482,26 @@ bool Imx1Bootstrap::pcmDmaSourceValid(uint32_t address, uint32_t bytes) const {
 // MC9328MX1RM 20.5.1 and 11: a card read takes BUFFER_ACCESS (FIFO mode, 16-bit) to linear RAM, a write
 // linear RAM to BUFFER_ACCESS, with the request enabled and no repeat. Only RAM a plain access reaches.
 bool Imx1Bootstrap::cardDmaConfigurationValid(unsigned number, const uint32_t* channel) const {
-    if (number == 10 || !mmcsd.card() || channel[4] != 13 || !channel[2]) return false;
+    if (pcmChannel(number) || !channel[2]) return false;
+    const unsigned endpoint = clieBoard() ? Imx1UsbDevice::dmaEndpoint(channel[4]) : 0;
+    // A CLIÉ's Memory Stick controller asks with request 8 and has its FIFO at 0x21a004.
+    const uint32_t fifo = channel[4] == 13 && mmcsd.card() ? 0x00214038 :
+                          channel[4] == Imx1MemoryStickPort::dmaRequest && clieBoard() && clie.stick ? Imx1MemoryStickPort::fifoAddress :
+                          channel[4] == Imx1ClieBoard::cameraDmaRequest && clieBoard() && clie.camera ? Imx1ClieBoard::cameraFifo :
+                          endpoint ? Imx1UsbDevice::fifoAddress(endpoint) : 0;
+    if (!fifo) return false;
     const uint32_t control = channel[3];
     if ((control & 0xe) != 8) return false;
     const uint32_t sourceMode = (control >> 10) & 3, destinationMode = (control >> 12) & 3;
     const uint32_t sourceSize = (control >> 4) & 3, destinationSize = (control >> 6) & 3;
-    if (sourceMode == 2 && destinationMode == 0 && sourceSize == 2 && channel[0] == 0x00214038)
+    // Mode 3 is a FIFO told where bursts end, which only the USB endpoints take.
+    const bool camera = fifo == Imx1ClieBoard::cameraFifo;
+    if ((sourceMode == 2 || (sourceMode == 3 && endpoint)) && destinationMode == 0 &&
+        (camera ? sourceSize == 0 : sourceSize == 2 || endpoint) &&
+        channel[0] == fifo)
         return cacheMemoryRange(channel[1], channel[2], true);
-    if (sourceMode == 0 && destinationMode == 2 && destinationSize == 2 && channel[1] == 0x00214038)
+    if (!camera && sourceMode == 0 && (destinationMode == 2 || (destinationMode == 3 && endpoint)) &&
+        (destinationSize == 2 || endpoint) && channel[1] == fifo)
         return cacheMemoryRange(channel[0], channel[2], false);
     return false;
 }
@@ -481,7 +511,7 @@ bool Imx1Bootstrap::cardDmaConfigurationValid(unsigned number, const uint32_t* c
 void Imx1Bootstrap::cardDmaService() {
     SourceChange change(*this);
     for (unsigned number = 0; number < 10 && mmcsd.dataWaiting(); ++number) {
-        if (!(cardDma.active & (1u << number))) continue;
+        if (!(cardDma.active & (1u << number)) || dmaChannels[number][4] != 13) continue;
         auto& channel = dmaChannels[number];
         const bool toCard = channel[1] == 0x00214038;
         if (toCard != mmcsd.dataWrite()) continue;
@@ -504,6 +534,116 @@ void Imx1Bootstrap::cardDmaService() {
     }
 }
 
+// The same for the Memory Stick controller's FIFO.
+void Imx1Bootstrap::stickDmaService() {
+    SourceChange change(*this);
+    for (unsigned number = 0; number < otherDmaChannels(); ++number) {
+        auto& channel = dmaChannels[number];
+        if (!(cardDma.active & (1u << number)) || channel[4] != Imx1MemoryStickPort::dmaRequest) continue;
+        const bool toStick = channel[1] == Imx1MemoryStickPort::fifoAddress;
+        const uint32_t base = toStick ? channel[0] : channel[1];
+        uint32_t& moved = cardDma.moved[number];
+        while (moved < channel[2]) {
+            const uint32_t address = base + moved;
+            const uint32_t bytes = std::min({channel[2] - moved, clie.stick->dmaBytes(toStick), 0x1000 - (address & 0xfff)});
+            uint8_t* page = bytes ? plainPage(address & ~0xfffu, !toStick) : nullptr;
+            if (!page) break;
+            uint8_t* at = page + (address & 0xfff);
+            for (uint32_t n = 0; n < bytes; n += 2) {
+                if (toStick) clie.stick->push(uint16_t(at[n] | (n + 1 < bytes ? at[n + 1] << 8 : 0)));
+                else {
+                    const uint16_t word = clie.stick->pop();
+                    at[n] = uint8_t(word);
+                    if (n + 1 < bytes) at[n + 1] = uint8_t(word >> 8);
+                }
+            }
+            if (!toStick && dmaStoreHook) dmaStoreHook(dmaStoreContext, address & ~0xfffu);
+            moved += bytes;
+        }
+        if (moved == channel[2]) {
+            dmaStatus |= 1u << number;
+            cardDma.active &= ~(1u << number);
+        }
+    }
+}
+
+// The same for the camera's FIFO, once a frame. Bytes with no channel to take them are lost.
+// The card keeps its time in nanoseconds of the System PLL, whichever way it is charged.
+void Imx1Bootstrap::advanceClieCard(uint64_t systemClocks) {
+    const auto pll = cgm.systemPllActiveRatio();
+    const uint64_t rate = uint64_t(32768) * pll.numerator;
+    if (!rate) return;
+    const __uint128_t passed = __uint128_t(systemClocks) * 1000000000 * pll.denominator + clie.cardPhase;
+    clie.cardPhase = uint64_t(passed % rate);
+    if (clie.card->advance(uint64_t(passed / rate))) clieCardLine();
+}
+
+bool Imx1Bootstrap::clieCardLine() {
+    const uint32_t level = clie.cardInterrupt() ? 0 : Imx1ClieBoard::cardPin;
+    if ((gpio.inputSample(1) & Imx1ClieBoard::cardPin) == level) return true;
+    runCache.driveSettled = false;
+    return gpio.transitionInput(1, level, Imx1ClieBoard::cardPin) == Imx1GpioAccess::ok;
+}
+
+void Imx1Bootstrap::cameraDmaService() {
+    SourceChange change(*this);
+    for (unsigned number = 0; number < otherDmaChannels(); ++number) {
+        auto& channel = dmaChannels[number];
+        if (!(cardDma.active & (1u << number)) || channel[4] != Imx1ClieBoard::cameraDmaRequest) continue;
+        uint32_t& moved = cardDma.moved[number];
+        while (moved < channel[2]) {
+            const uint32_t address = channel[1] + moved;
+            const uint32_t bytes = std::min({channel[2] - moved, clie.cameraBytes(), 0x1000 - (address & 0xfff)});
+            uint8_t* page = bytes ? plainPage(address & ~0xfffu, true) : nullptr;
+            if (!page) break;
+            std::memcpy(page + (address & 0xfff), clie.cameraData(), bytes);
+            clie.cameraTake(bytes);
+            if (dmaStoreHook) dmaStoreHook(dmaStoreContext, address & ~0xfffu);
+            moved += bytes;
+        }
+        if (moved == channel[2]) {
+            dmaStatus |= 1u << number;
+            cardDma.active &= ~(1u << number);
+        }
+    }
+    clie.cameraDrop();
+}
+
+// The same for the USB controller's endpoint FIFOs.
+void Imx1Bootstrap::usbDmaService() {
+    SourceChange change(*this);
+    for (unsigned number = 0; number < otherDmaChannels(); ++number) {
+        auto& channel = dmaChannels[number];
+        const unsigned endpoint = Imx1UsbDevice::dmaEndpoint(channel[4]);
+        if (!(cardDma.active & (1u << number)) || !endpoint) continue;
+        const bool toFifo = channel[1] == Imx1UsbDevice::fifoAddress(endpoint);
+        if (!clie.usb.dmaDirection(endpoint, toFifo)) continue;
+        const uint32_t base = toFifo ? channel[0] : channel[1];
+        uint32_t& moved = cardDma.moved[number];
+        while (moved < channel[2]) {
+            const uint32_t address = base + moved;
+            const uint32_t bytes = std::min({channel[2] - moved, clie.usb.dmaBytes(endpoint, toFifo), 0x1000 - (address & 0xfff)});
+            uint8_t* page = bytes ? plainPage(address & ~0xfffu, !toFifo) : nullptr;
+            if (!page) break;
+            // With ENDIAN clear the bytes swap inside each word of memory, also where a move starts or ends inside a word.
+            // ASSUMPTION "i.MX1 USB DMA part word": the word's other bytes stay as they are.
+            const uint32_t swap = clie.usb.dmaLittleEndian() ? 0 : 3;
+            for (uint32_t n = 0; n < bytes; ++n) {
+                uint8_t& at = page[((address & 0xfff) + n) ^ swap];
+                if (toFifo) clie.usb.dmaPush(endpoint, at);
+                else at = clie.usb.dmaPop(endpoint);
+            }
+            if (!toFifo && dmaStoreHook) dmaStoreHook(dmaStoreContext, address & ~0xfffu);
+            moved += bytes;
+        }
+        if (moved == channel[2]) {
+            if (toFifo && ((channel[3] >> 12) & 3) == 3) clie.usb.dmaEnd(endpoint, true);
+            dmaStatus |= 1u << number;
+            cardDma.active &= ~(1u << number);
+        }
+    }
+}
+
 // MC9328MX1RM 13.3 and 13.4: with REN clear a channel starts on CEN and moves CNTR bytes from SAR to DAR in
 // bursts of BLR bytes (0 is 64), reading a burst at the source port size and writing it at the destination's,
 // with BUCR HCLK periods between bursts, then sets its DISR bit (interrupt source 61 unless DIMR masks it).
@@ -514,7 +654,7 @@ Imx1BootstrapAccess Imx1Bootstrap::memoryDmaPlan(unsigned number, const uint32_t
     const uint32_t control = channel[3];
     if (!sysctrl.dmaClockEnabled()) return Imx1BootstrapAccess::sideEffect;
     // FRC, RPT, REN, MSEL, MDIR, SMOD and DMOD clear; port sizes 32, 8 or 16 bits.
-    if (number >= 10 || (control & 0x3f0e) || ((control >> 4) & 3) == 3 || ((control >> 6) & 3) == 3)
+    if (number >= otherDmaChannels() || (control & 0x3f0e) || ((control >> 4) & 3) == 3 || ((control >> 6) & 3) == 3)
         return Imx1BootstrapAccess::sideEffect;
     static constexpr uint32_t sizes[]{4, 1, 2, 0};
     const uint32_t sourceSize = sizes[(control >> 4) & 3], destinationSize = sizes[(control >> 6) & 3];
@@ -630,7 +770,7 @@ bool Imx1Bootstrap::memoryDmaBulk(unsigned number) {
 // A memory-to-memory channel whose time is up sets its DISR bit and stops.
 void Imx1Bootstrap::advanceMemoryDma(uint64_t hclk) {
     SourceChange change(*this);
-    for (unsigned n = 0; n < 10; ++n) {
+    for (unsigned n = 0; n < otherDmaChannels(); ++n) {
         if (!(memoryDma.active & (1u << n))) continue;
         if (memoryDma.remaining[n] > hclk) {
             memoryDma.remaining[n] -= uint32_t(hclk);
@@ -642,6 +782,24 @@ void Imx1Bootstrap::advanceMemoryDma(uint64_t hclk) {
     }
 }
 
+// Whether words go out on SSI1: from its own clocks on the Zodiac, from the codec's on a CLIÉ TJ35 or TJ37, which runs
+// from the camera interface's clock output.
+bool Imx1Bootstrap::ssi1Clocked() const {
+    if (!(ssi1Words[0] & 0x100) || ssi1Words[3] != 0x6100) return false;
+    if (clieBoard()) return (clie.cameraControl & 0x201) == 0x201 && i2c.codecRate();
+    return (ssi1Words[1] & 0x60) == 0x60;
+}
+
+// System clocks a 16-bit word takes. A CLIÉ's is to the nearest clock.
+uint32_t Imx1Bootstrap::ssi1WordPeriod() const {
+    if (!clieBoard()) return cgm.perclk3Divider() * 64;
+    const auto pll = cgm.systemPllActiveRatio();
+    const uint64_t rate = i2c.codecRate();
+    if (!rate || !pll.numerator || !pll.denominator) return 1024;
+    const uint64_t words = pll.denominator * rate * 2;
+    return uint32_t(std::max<uint64_t>(1, (pll.numerator * 32768 + words / 2) / words));
+}
+
 bool Imx1Bootstrap::pcmDmaConfigurationValid(const uint32_t* channel) const {
     return (channel[3] & ~5u) == 0x2088 && channel[1] == 0x00218000 &&
            channel[4] == 16 && channel[5] == 8 && channel[6] == 0 &&
@@ -649,7 +807,7 @@ bool Imx1Bootstrap::pcmDmaConfigurationValid(const uint32_t* channel) const {
 }
 
 void Imx1Bootstrap::pcmDmaBeat() {
-    auto& channel = dmaChannels[10];
+    auto& channel = dmaChannels[pcmDma()];
     // Linear 32-bit memory source is unpacked little endian into 16-bit FIFO writes.
     if (!(dmaPcmCount & 3)) {
         const bool valid = instructionRead(dmaPcmSource + dmaPcmCount, 4, dmaPcmPacked);
@@ -661,11 +819,11 @@ void Imx1Bootstrap::pcmDmaBeat() {
     dmaPcmCount += 2;
     dmaPcmBurst -= 2;
     if (dmaPcmCount == channel[2]) {
-        dmaStatus |= 1u << 10;
+        dmaStatus |= 1u << pcmDma();
         if (channel[3] & 4) {
             dmaPcmCount = 0;
             dmaPcmSource = channel[0];
-            dmaMask &= ~(1u << 10);
+            dmaMask &= ~(1u << pcmDma());
         } else dmaPcmActive = false;
     }
 }
@@ -700,12 +858,24 @@ void Imx1Bootstrap::pcmWordBoundary() {
 
 void Imx1Bootstrap::pcmFrameRate(uint64_t& numerator, uint64_t& denominator) const {
     numerator = denominator = 0;
-    const bool serial = (ssi1Words[0] & 0x100) && (ssi1Words[1] & 0x60) == 0x60 && ssi1Words[3] == 0x6100;
+    const bool serial = ssi1Clocked();
     const auto pll = cgm.systemPllActiveRatio();
     if (!serial || !pll.numerator || !pll.denominator) return;
+    if (clieBoard()) {
+        numerator = i2c.codecRate();
+        denominator = 1;
+        return;
+    }
     // System PLL = CLK32 (32768 Hz) * ratio, one frame per 128 PERCLK3 clocks.
     numerator = pll.numerator * 256;
     denominator = uint64_t(pll.denominator) * cgm.perclk3Divider();
+}
+
+Imx1Pwm::Tone Imx1Bootstrap::pwmTone(uint64_t& numerator, uint64_t& denominator) const {
+    const auto pll = cgm.systemPllActiveRatio();
+    numerator = uint64_t(pll.numerator) * 32768;
+    denominator = uint64_t(pll.denominator) * cgm.perclk1Divider();
+    return numerator && denominator ? pwm.tone() : Imx1Pwm::Tone{};
 }
 
 // The YMF768 runs on guest time; SSI1 words take its output at the clock they finish.
@@ -719,20 +889,21 @@ void Imx1Bootstrap::ymfCatchUp(uint64_t& seen, uint64_t upTo) {
 void Imx1Bootstrap::advancePcm(uint64_t clocks, uint64_t& ymfSeen) {
     const uint64_t total = clocks;
     // Internal continuous clocks keep their phase with TE clear; SSI_EN resets the phase.
-    const uint32_t wordPeriod = cgm.perclk3Divider() * 64;
+    // A CLIÉ's clocks are the codec's, so with the SSI off there is nothing to do.
+    if (clieBoard() && !(ssi1Words[0] & 0x100)) return;
+    const uint32_t wordPeriod = ssi1WordPeriod();
     const uint32_t beatPeriod = cgm.busDivider() * 2;
     ssi1Phase %= wordPeriod;
     dmaPcmPhase %= beatPeriod;
     while (clocks) {
-        const bool serial = (ssi1Words[0] & 0x100) &&
-                            (ssi1Words[1] & 0x60) == 0x60 && ssi1Words[3] == 0x6100;
+        const bool serial = ssi1Clocked();
         const bool dma = sysctrl.dmaClockEnabled() && !dmaResetClocks &&
                          (dmaControl & 1) && dmaPcmActive &&
-                         dmaChannels[10][4] == 16 &&
+                         dmaChannels[pcmDma()][4] == 16 &&
                          (ssi1Words[0] & 0x100) && !(ssi1Words[6] & 0x10) &&
                          (ssi1Words[1] & 0x200);
         if (dma && !dmaPcmBurst && 8 - ssi1TxCount >= (ssi1Words[5] & 15)) {
-            dmaPcmBurst = std::min(8u, dmaChannels[10][2] - dmaPcmCount);
+            dmaPcmBurst = std::min(8u, dmaChannels[pcmDma()][2] - dmaPcmCount);
             dmaPcmPhase = 0;
         }
         const bool beat = dma && dmaPcmBurst && ssi1TxCount < 8;
@@ -760,6 +931,40 @@ void Imx1Bootstrap::advancePcm(uint64_t clocks, uint64_t& ymfSeen) {
             if (dmaPcmPhase == beatPeriod) { dmaPcmPhase = 0; pcmDmaBeat(); }
         }
     }
+}
+// A CLIÉ's SSI1 (chapter 30): the codec has the clocks, words go out by DMA and nothing is received yet. Its transmit
+// error interrupt never comes, as the DMA is never late.
+Imx1BootstrapAccess Imx1Bootstrap::clieSsiAccess(uint32_t offset, uint32_t size, bool write, uint32_t& value) {
+    if (size != 4 || (offset & 3)) return Imx1BootstrapAccess::width;
+    if (offset < 8) {
+        // STX, whose writes with the block off or the FIFO full are lost, and SRX.
+        if (!write) value = 0;
+        else if (offset == 0 && (ssi1Words[0] & 0x100) && !(ssi1Words[6] & 0x10) && ssi1TxCount < ((ssi1Words[1] & 0x80) ? 8 : 1))
+            ssi1TxFifo[ssi1TxCount++] = uint16_t(value);
+        return Imx1BootstrapAccess::ok;
+    }
+    constexpr uint32_t offsets[] = {8, 0xc, 0x10, 0x14, 0x18, 0x20, 0x28};
+    constexpr uint32_t masks[] = {0xff00, 0x7ff, 0x7ff, 0xffff, 0xffff, 0xff, 0x71};
+    const auto found = std::find(std::begin(offsets), std::end(offsets), offset);
+    if (found == std::end(offsets)) return Imx1BootstrapAccess::unmapped;
+    const unsigned index = unsigned(found - offsets);
+    if (!write) {
+        value = ssi1Words[index];
+        // Transmit FIFO empty, then with room for a burst.
+        if (index == 0) value |= (ssi1TxCount ? 0 : 0x40) | (8 - ssi1TxCount >= (ssi1Words[5] & 15) ? 1 : 0);
+        if (index == 5) value |= ssi1TxCount << 8;
+        return Imx1BootstrapAccess::ok;
+    }
+    ssi1Words[index] = value & masks[index];
+    if ((index == 0 && !(value & 0x100)) || (index == 6 && (value & 0x10))) {
+        std::fill(std::begin(ssi1TxFifo), std::end(ssi1TxFifo), 0);
+        ssi1TxCount = 0;
+        if (index == 0) {
+            ssi1Shifting = ssi1Underrun = ssi1StatusRead = false;
+            ssi1Phase = ssi1Slot = 0;
+        }
+    }
+    return Imx1BootstrapAccess::ok;
 }
 Imx1BootstrapAccess Imx1Bootstrap::interruptGate(const Imx1I2c& state, const Imx1Rtc& clock,
                                         const Imx1Timer& first, const Imx1Timer& second) const {
@@ -904,7 +1109,7 @@ Imx1AitcPending Imx1Bootstrap::interruptPending() const {
 }
 
 void Imx1Bootstrap::setRamMiB(uint32_t size) {
-    sdram[0].bytes = size == 32 ? 0x02000000 : size == 128 ? 0x04000000 : 0;
+    sdram[0].bytes = size == 16 && clieBoard() ? 0x01000000 : size == 32 ? 0x02000000 : size == 128 ? 0x04000000 : 0;
     sdram[1].bytes = size == 128 ? 0x04000000 : 0;
     updateCacheWindows();
 }
@@ -982,6 +1187,7 @@ const char* Imx1Bootstrap::registerName(uint32_t address) {
         case 0x00209018: return "DMA.DBOSR";
         case 0x0020901c: return "DMA.DBTOCR";
         case 0x00218000: return "SSI1.STX";
+        case 0x00218004: return "SSI1.SRX";
         case 0x00218008: return "SSI1.SCSR";
         case 0x0021800c: return "SSI1.STCR";
         case 0x00218010: return "SSI1.SRCR";
@@ -999,6 +1205,8 @@ Imx1BootstrapAccess Imx1Bootstrap::access(uint32_t address, uint32_t size, bool 
     SourceChange change(*this);
     if (Imx1Rtc::registerName(address) || Imx1Watchdog::registerName(address) || Imx1Pwm::registerName(address))
         syncReference();
+    if (clieBoard() && clie.owns(address)) return clieAccess(address, size, write, value);
+    if (clieBoard() && (address & 0xfffff000) == 0x00218000) return clieSsiAccess(address & 0xfff, size, write, value);
     if (address >= 0x00218000 && address < 0x0021802c) {
         if (size != 4 || (address & 3)) return Imx1BootstrapAccess::width;
         if (address == 0x00218000) {
@@ -1120,8 +1328,8 @@ Imx1BootstrapAccess Imx1Bootstrap::access(uint32_t address, uint32_t size, bool 
             if (value & ~mask) return Imx1BootstrapAccess::reservedBits;
             if (offset == 8) dmaMask = value;
             else if (offset == 0x1c) dmaBurstTimeout = value;
-            // Channel 10's bit only clears while it is enabled; the card channels' always do.
-            else if (offset == 4) dmaStatus &= ~(value & ((dmaChannels[10][3] & 1) ? 0x7ffu : 0x3ffu));
+            // The Zodiac's channel 10 only clears its bit while it is enabled; the others always do.
+            else if (offset == 4) dmaStatus &= ~(value & ((dmaChannels[pcmDma()][3] & 1) ? 0x7ffu : otherDmaMask()));
         } else value = offset == 8 ? dmaMask : offset == 0x1c ? dmaBurstTimeout : offset == 4 ? dmaStatus : 0;
         return Imx1BootstrapAccess::ok;
     }
@@ -1142,30 +1350,51 @@ Imx1BootstrapAccess Imx1Bootstrap::access(uint32_t address, uint32_t size, bool 
                     next[3] = value;
                     const unsigned number = offset / 0x40;
                     if (dmaResetClocks || !(dmaControl & 1)) return Imx1BootstrapAccess::sideEffect;
+                    // A CLIÉ's DAL takes any channel for the sound it plays (request 16). Its recording channel (17) is
+                    // only kept: nothing comes in yet.
+                    if (clieBoard() && (value & 8) && next[4] == 17) {
+                        channel[3] = value;
+                        return Imx1BootstrapAccess::ok;
+                    }
+                    if (clieBoard() && !dmaPcmActive && (number == clie.soundChannel || ((value & 8) && next[4] == 16)))
+                        clie.soundChannel = (value & 8) && next[4] == 16 ? uint8_t(number) : 10;
                     // A memory transfer under way can't start again, and neither kind can start over the other.
-                    if (number != 10 && ((memoryDma.active & (1u << number)) ||
+                    if (!pcmChannel(number) && ((memoryDma.active & (1u << number)) ||
                                          (!(value & 8) && (cardDma.active & (1u << number)))))
                         return Imx1BootstrapAccess::sideEffect;
-                    if (number != 10 && !(value & 8)) {
+                    if (clieBoard() && number == 0 && value == 5 && next[0] == 0x0010001c && next[1] == next[0] && next[2] == 4) {
+                        // The CLIÉ DAL keeps channel 0 repeating a word onto itself in the boot ROM, with its
+                        // interrupt masked. No data changes, so only the channel's done bit shows it.
+                        channel[3] = value;
+                        dmaStatus |= 1;
+                        return Imx1BootstrapAccess::ok;
+                    }
+                    // Closing the CLIÉ's DMA library turns channel 0 off and on, also after a reset has cleared its registers.
+                    // ASSUMPTION "i.MX1 DMA count 0": nothing moves and no done bit sets.
+                    if (clieBoard() && !(value & 8) && !next[2]) {
+                        channel[3] = value;
+                        return Imx1BootstrapAccess::ok;
+                    }
+                    if (!pcmChannel(number) && !(value & 8)) {
                         const auto planned = memoryDmaPlan(number, next.data(), memoryClocks);
                         if (planned != Imx1BootstrapAccess::ok) return planned;
-                    } else if (number == 10 ? !pcmDmaConfigurationValid(next.data()) : !cardDmaConfigurationValid(number, next.data()))
-                        return number != 10 && !mmcsd.card() ? Imx1BootstrapAccess::sideEffect :
-                               number != 10 && next[4] == 13 ? Imx1BootstrapAccess::memoryUnavailable :
+                    } else if (pcmChannel(number) ? !pcmDmaConfigurationValid(next.data()) : !cardDmaConfigurationValid(number, next.data()))
+                        return !pcmChannel(number) && !mmcsd.card() && next[4] != Imx1MemoryStickPort::dmaRequest ? Imx1BootstrapAccess::sideEffect :
+                               !pcmChannel(number) && (next[4] == 13 || next[4] == Imx1MemoryStickPort::dmaRequest) ? Imx1BootstrapAccess::memoryUnavailable :
                                Imx1BootstrapAccess::sideEffect;
                 }
                 const auto source = (value >> 10) & 3, destination = (value >> 12) & 3;
                 if (((value >> 4) & 3) == 3 || ((value >> 6) & 3) == 3 ||
-                    destination == 3 || source == 3)
+                    ((destination == 3 || source == 3) && !clieBoard()))
                     return Imx1BootstrapAccess::sideEffect;
             }
-            if (offset / 0x40 == 10 && (channel[3] & 1)) {
+            if (pcmChannel(offset / 0x40) && (channel[3] & 1)) {
                 if (word == 0 && !pcmDmaSourceValid(value & ~3u, channel[2]))
                     return Imx1BootstrapAccess::memoryUnavailable;
                 if (word != 0 && word != 3 && !(word == 4 && value == 0) && value != channel[word])
                     return Imx1BootstrapAccess::sideEffect;
             }
-            if (word == 3 && offset / 0x40 == 10) {
+            if (word == 3 && pcmChannel(offset / 0x40)) {
                 if (!(value & 1)) { dmaPcmActive = false; dmaPcmBurst = dmaPcmPhase = 0; }
                 else if (!(channel[3] & 1)) {
                     dmaPcmActive = true; dmaPcmCount = dmaPcmBurst = dmaPcmPhase = 0;
@@ -1173,17 +1402,17 @@ Imx1BootstrapAccess Imx1Bootstrap::access(uint32_t address, uint32_t size, bool 
                 }
             }
             const unsigned number = offset / 0x40;
-            if (number != 10 && ((cardDma.active | memoryDma.active) & (1u << number)) && word != 3)
+            if (!pcmChannel(number) && ((cardDma.active | memoryDma.active) & (1u << number)) && word != 3)
                 return Imx1BootstrapAccess::sideEffect;
             // The selected probe is little endian; both DMA address registers are word aligned.
             channel[word] = word < 2 ? value & ~3u : value;
             if (word < 2) dmaUnaligned = (dmaUnaligned & ~(1u << (number * 2 + word))) | ((value & 3) ? 1u << (number * 2 + word) : 0);
-            if (number != 10 && word == 3 && memoryClocks) {
+            if (!pcmChannel(number) && word == 3 && memoryClocks) {
                 // Started with the plan checked above.
                 memoryDmaMove(number);
                 memoryDma.active |= 1u << number;
                 memoryDma.remaining[number] = memoryClocks;
-            } else if (number != 10 && word == 3) {
+            } else if (!pcmChannel(number) && word == 3) {
                 // Clearing CEN abandons a memory-to-memory transfer: its data has moved, its DISR bit never sets.
                 if (!(value & 1)) {
                     cardDma.active &= ~(1u << number);
@@ -1191,7 +1420,9 @@ Imx1BootstrapAccess Imx1Bootstrap::access(uint32_t address, uint32_t size, bool 
                 } else if (!(cardDma.active & (1u << number))) {
                     cardDma.active |= 1u << number;
                     cardDma.moved[number] = 0;
-                    cardDmaService();
+                    if (channel[4] == 13) cardDmaService();
+                    else if (channel[4] == Imx1MemoryStickPort::dmaRequest) stickDmaService();
+                    else if (channel[4] != Imx1ClieBoard::cameraDmaRequest) usbDmaService();
                 }
             }
         } else value = channel[word];
@@ -1259,6 +1490,10 @@ Imx1BootstrapAccess Imx1Bootstrap::access(uint32_t address, uint32_t size, bool 
             (address == 0x0021b004 || (address == 0x0021b000 && (value & 0x00200000))))
             return Imx1BootstrapAccess::sideEffect;
         // Holding System PLL output high requires the independent asynchronous MCU clock.
+        // The CLIÉ's DAL restarts the System PLL with the CPU still on it, before anything is timed (0x13ef8), and
+        // polls until it is through. There the new rate takes over at once.
+        const bool restartAtOnce = clieBoard() && write && address == 0x0021b000 && (value & 0x00400000) && cpuClockMode != 3;
+        if (restartAtOnce) value &= ~0x00400000u;
         if (write && address == 0x0021b000 && (value & 0x00400000) && cpuClockMode != 3)
             return Imx1BootstrapAccess::sideEffect;
         // MPEN alone is only cleared by a CPU on HCLK. With SPEN cleared too it is stop mode, which an
@@ -1267,8 +1502,18 @@ Imx1BootstrapAccess Imx1Bootstrap::access(uint32_t address, uint32_t size, bool 
             ((cpuClockMode != 0 && (value & 2)) || !cgm.mcuPowerQualified())) return Imx1BootstrapAccess::sideEffect;
         // The shutdown count is not restarted or called off by a write (table 12-5 has an interrupt only).
         if (write && systemStop != stopRunning) return Imx1BootstrapAccess::sideEffect;
+        if (write && clie.spiBusy()) return Imx1BootstrapAccess::sideEffect;
+        // Field 7 of the CLKO source is reserved in table 12-6, and the CLIÉ writes it. Only the pin would show it.
+        const bool clieClock = clieBoard() && address == 0x0021b000;
+        const uint32_t clockOutput = value & 0xe0000000;
+        if (clieClock && write) value &= 0x1fffffff;
         auto next = cgm;
         const auto result = next.access(address, size, write, value);
+        if (restartAtOnce && result == Imx1CgmAccess::ok) next.restartSystemPllAtOnce();
+        if (clieClock && result == Imx1CgmAccess::ok) {
+            if (write) { clie.clockOutput = clockOutput; value |= clockOutput; }
+            else value |= clie.clockOutput;
+        }
         if (result == Imx1CgmAccess::ok && write && !next.systemPllEnabled()) {
             // HCLK stops under whatever is still running on it. The ROM's sleep path turns these off first.
             if (timer1.enabled() || timer2.enabled() || uart1.busy() || uart2.busy() || i2c.active() ||
@@ -1298,17 +1543,18 @@ Imx1BootstrapAccess Imx1Bootstrap::access(uint32_t address, uint32_t size, bool 
             // With TDMAE clear (STCR bit 9, 30.3.8) SSI1 asks for no new burst, which is how the display off
             // code leaves it before it slows HCLK (ROM 200cefd0, then 200845c4). A burst under way still blocks.
             const bool pcmRequests = (ssi1Words[0] & 0x100) && (ssi1Words[1] & 0x200);
-            if (busChanged && (ssi1Words[0] & 0x100) && ((dmaPcmActive && pcmRequests) || dmaPcmBurst))
+            // On a CLIÉ the codec has the serial clock, and a beat only has to beat a word.
+            if (!clieBoard() && busChanged && (ssi1Words[0] & 0x100) && ((dmaPcmActive && pcmRequests) || dmaPcmBurst))
                 return Imx1BootstrapAccess::sideEffect;
             // Only the SSI1 bit clock uses PERCLK3. With SSI_EN clear nothing shifts and no DMA beat
             // is taken, so the divider can change with channel 10 still set up (ROM 2009f9f0).
-            if (next.perclk3Divider() != cgm.perclk3Divider() && (ssi1Shifting || (ssi1Words[0] & 0x100)))
+            if (!clieBoard() && next.perclk3Divider() != cgm.perclk3Divider() && (ssi1Shifting || (ssi1Words[0] & 0x100)))
                 return Imx1BootstrapAccess::sideEffect;
             const bool perclk2Changed = next.perclk2Divider() != cgm.perclk2Divider();
             if (perclk2Changed && mmcsd.clockRunning())
                 return Imx1BootstrapAccess::sideEffect;
             const bool peripheralChanged = next.perclk1Divider() != cgm.perclk1Divider();
-            if (cpuClockMode == 3 && peripheralChanged) return Imx1BootstrapAccess::sideEffect;
+            if (cpuClockMode == 3 && peripheralChanged && !clieBoard()) return Imx1BootstrapAccess::sideEffect;
             if (peripheralChanged && (timer1.enabled() || timer2.enabled()))
                 return Imx1BootstrapAccess::sideEffect;
             // The ASP runs on PERCLK2 (table 12-6), so only that divider matters to a conversion. The ROM's
@@ -1382,6 +1628,8 @@ Imx1BootstrapAccess Imx1Bootstrap::access(uint32_t address, uint32_t size, bool 
             const auto gate = interruptGate(next, rtc, timer1, timer2);
             if (gate != Imx1BootstrapAccess::ok) return gate;
             result = i2c.access(address, size, write, value);
+            // Instructions here have no bus waits, and the TJ35 and TJ37 DALs give a byte only 1000 status reads.
+            if (clieBoard() && !write && address == 0x0021700c) i2c.passWaits(8);
         }
         switch (result) {
             case Imx1I2cAccess::ok: return Imx1BootstrapAccess::ok;
@@ -1412,9 +1660,10 @@ Imx1BootstrapAccess Imx1Bootstrap::access(uint32_t address, uint32_t size, bool 
         }
     }
     if (Imx1Pwm::registerName(address)) {
+        if (write && toneHook) toneHook(toneContext);
         auto next = pwm;
         uint32_t preview = value;
-        const auto result = next.access(address, size, write, preview);
+        const auto result = next.access(address, size, write, preview, clieBoard());
         if (result == Imx1PwmAccess::ok) {
             auto controller = aitc;
             setInterruptInputs(controller, i2c, rtc, timer1, timer2, asp, next, gpio);
@@ -1469,9 +1718,29 @@ Imx1BootstrapAccess Imx1Bootstrap::access(uint32_t address, uint32_t size, bool 
             case Imx1BtaAccess::sideEffect: return Imx1BootstrapAccess::sideEffect;
         }
     }
+    // The silicon ID register of an MC9328MXL, which the ROM picks its flash timings by (0x1d684).
+    if (clieBoard() && address == 0x0021b804) {
+        if (size != 4) return Imx1BootstrapAccess::width;
+        if (write) return Imx1BootstrapAccess::sideEffect;
+        value = 0x00d4c01d;
+        return Imx1BootstrapAccess::ok;
+    }
     if (Imx1Sysctrl::registerName(address)) {
+        // GPCR's MMA and CSI access bits: no part of the board uses either, so they only read back.
+        if (clieBoard() && address == 0x0021b80c && size == 4) {
+            constexpr uint32_t bits = 0x8003;
+            uint32_t rest = (value & ~bits) | 3;
+            const auto status = sysctrl.access(address, size, write, rest);
+            if (status == Imx1SysctrlAccess::reservedBits) return Imx1BootstrapAccess::reservedBits;
+            if (status != Imx1SysctrlAccess::ok) return Imx1BootstrapAccess::sideEffect;
+            if (write) clie.accessControl = value & bits;
+            else value = (rest & ~bits) | clie.accessControl;
+            return Imx1BootstrapAccess::ok;
+        }
         switch (sysctrl.access(address, size, write, value)) {
-            case Imx1SysctrlAccess::ok: return Imx1BootstrapAccess::ok;
+            case Imx1SysctrlAccess::ok:
+                if (write && clieBoard()) clieUsbPins();
+                return Imx1BootstrapAccess::ok;
             case Imx1SysctrlAccess::unmapped: return Imx1BootstrapAccess::unmapped;
             case Imx1SysctrlAccess::width: return Imx1BootstrapAccess::width;
             case Imx1SysctrlAccess::reservedBits: return Imx1BootstrapAccess::reservedBits;
@@ -1482,16 +1751,22 @@ Imx1BootstrapAccess Imx1Bootstrap::access(uint32_t address, uint32_t size, bool 
     if (Imx1Gpio::registerName(address)) {
         auto next = gpio;
         uint32_t preview = value;
-        const auto status = next.access(address, size, write, preview);
+        auto status = Imx1GpioAccess::ok;
+        // A port's software reset (32.5.16) is over in three system clocks, before the guest can read it back.
+        if (clieBoard() && write && size == 4 && (address & 0xff) == 0x3c && value == 1) next.softwareReset((address >> 8) & 3);
+        else status = next.access(address, size, write, preview);
+        if (status == Imx1GpioAccess::ok && clieBoard() && write && address < 0x0021c100 && !clieColumns(next))
+            return Imx1BootstrapAccess::sideEffect;
         if (status == Imx1GpioAccess::ok) {
             if (i2c.active() && !next.i2cPinsSelected()) return Imx1BootstrapAccess::sideEffect;
-            if (timer2.outputIsolationRequired() && !next.timer2OutputIsolated())
+            if (!clieBoard() && timer2.outputIsolationRequired() && !next.timer2OutputIsolated())
                 return Imx1BootstrapAccess::sideEffect;
             auto controller = aitc;
             setInterruptInputs(controller, i2c, rtc, timer1, timer2, asp, pwm, next);
             const auto gate = interruptGate(controller);
             if (gate != Imx1BootstrapAccess::ok) return gate;
             gpio = next;
+            if (write && clieBoard()) clieUsbPins();
             // A read only marks the port accessed, which a drive doesn't look at.
             if (write) runCache.driveSettled = false;
             value = preview;
@@ -1510,8 +1785,9 @@ Imx1BootstrapAccess Imx1Bootstrap::access(uint32_t address, uint32_t size, bool 
         auto& timer = address < 0x00203000 ? timer1 : timer2;
         auto next = timer;
         uint32_t preview = value;
+        // Nothing on the CLIÉ is on the timers' output pins.
         const auto result = next.access(address & 0xfff, size, write, preview,
-                                        address >= 0x00203000 && gpio.timer2OutputIsolated());
+                                        clieBoard() || (address >= 0x00203000 && gpio.timer2OutputIsolated()));
         switch (result) {
             case Imx1TimerAccess::ok: break;
             case Imx1TimerAccess::unmapped: return Imx1BootstrapAccess::unmapped;
@@ -1530,7 +1806,7 @@ Imx1BootstrapAccess Imx1Bootstrap::access(uint32_t address, uint32_t size, bool 
         return Imx1BootstrapAccess::ok;
     }
     if (Imx1Eim::registerName(address)) {
-        switch (eim.access(address, size, write, value)) {
+        switch (eim.access(address, size, write, value, clieBoard())) {
             case Imx1EimAccess::ok: return Imx1BootstrapAccess::ok;
             case Imx1EimAccess::unmapped: return Imx1BootstrapAccess::unmapped;
             case Imx1EimAccess::width: return Imx1BootstrapAccess::width;
@@ -1562,6 +1838,87 @@ Imx1BootstrapAccess Imx1Bootstrap::access(uint32_t address, uint32_t size, bool 
     return Imx1BootstrapAccess::ok;
 }
 
+bool Imx1Bootstrap::clieColumns(Imx1Gpio& pins) const {
+    if (clie.hasAsic()) {
+        const uint32_t levels = clie.asicColumns(), mask = Imx1ClieBoard::asicColumnPins;
+        return (pins.inputSample(2) & mask) == levels || pins.transitionInput(2, levels, mask) == Imx1GpioAccess::ok;
+    }
+    const uint32_t levels = clie.columns(pins.registerValue(0, 7), pins.registerValue(0, 0), pins.registerValue(0, 8));
+    if ((pins.inputSample(0) & Imx1ClieBoard::columnPins) == levels) return true;
+    return pins.transitionInput(0, levels, Imx1ClieBoard::columnPins) == Imx1GpioAccess::ok;
+}
+
+// The controller is on the bus while a cable is in, the pull-up on and its clock running.
+void Imx1Bootstrap::clieUsbPins() {
+    const bool on = clie.usbPullUp(gpio.registerValue(1, 7), gpio.registerValue(1, 0), gpio.registerValue(1, 8));
+    clie.usb.setConnection(clie.usbCable && on, sysctrl.usbClockEnabled());
+}
+
+Imx1BootstrapAccess Imx1Bootstrap::setClieKeys(uint32_t pressed) {
+    if (!clieBoard() || (pressed & ~Imx1ClieBoard::keyMask)) return Imx1BootstrapAccess::sideEffect;
+    SourceChange change(*this);
+    const uint32_t before = clie.keysPressed();
+    clie.setKeys(pressed);
+    auto next = gpio;
+    if (!clieColumns(next)) {
+        clie.setKeys(before);
+        return Imx1BootstrapAccess::sideEffect;
+    }
+    gpio = next;
+    runCache.driveSettled = false;
+    return Imx1BootstrapAccess::ok;
+}
+
+Imx1BootstrapAccess Imx1Bootstrap::clieAccess(uint32_t address, uint32_t size, bool write, uint32_t& value) {
+    if (!Imx1ClieBoard::registerName(address)) return Imx1BootstrapAccess::unmapped;
+    if (Imx1ClieBoard::asic(address)) {
+        const auto status = clie.asicAccess(address, size, write, value);
+        if (status == Imx1ClieAccess::unmapped) return Imx1BootstrapAccess::unmapped;
+        if (status == Imx1ClieAccess::width) return Imx1BootstrapAccess::width;
+        if (status != Imx1ClieAccess::ok) return Imx1BootstrapAccess::sideEffect;
+        // Its GPIO drives the key rows.
+        if (write && (address & 0xfff) >= 0x200) {
+            if (!clieColumns(gpio)) return Imx1BootstrapAccess::sideEffect;
+            clieUsbPins();
+            if (clie.camera) clie.camera->power(clie.cameraPowered());
+            runCache.driveSettled = false;
+        }
+        if (write && (address & 0xfff) < 0x40 && !clieCardLine()) return Imx1BootstrapAccess::sideEffect;
+        return Imx1BootstrapAccess::ok;
+    }
+    if (Imx1ClieBoard::cardWindow(address)) {
+        const auto status = clie.cardAccess(address, size, write, value);
+        if (status == Imx1ClieAccess::unmapped) return Imx1BootstrapAccess::unmapped;
+        if (status == Imx1ClieAccess::width) return Imx1BootstrapAccess::width;
+        return clieCardLine() ? Imx1BootstrapAccess::ok : Imx1BootstrapAccess::sideEffect;
+    }
+    if (Imx1UsbDevice::owns(address)) {
+        const auto status = clie.usb.access(address & 0xfff, size, write, value);
+        if (status == Imx1UsbDevice::Access::unmapped) return Imx1BootstrapAccess::unmapped;
+        if (status == Imx1UsbDevice::Access::width) return Imx1BootstrapAccess::width;
+        if (write) clieUsbPins();
+        if (cardDma.active) usbDmaService();
+        return Imx1BootstrapAccess::ok;
+    }
+    // The Memory Stick controller's registers are halfwords, the others words.
+    if (Imx1ClieBoard::memoryStick(address)) {
+        if (!clie.stick) return Imx1BootstrapAccess::unmapped;
+        if (size != 2) return Imx1BootstrapAccess::width;
+        clie.stick->access(address & 0xfff, write, value);
+        if (write && cardDma.active) stickDmaService();
+        return Imx1BootstrapAccess::ok;
+    }
+    if (size != 4) return Imx1BootstrapAccess::width;
+    switch (clie.access(address, write, value)) {
+        case Imx1ClieAccess::ok: return Imx1BootstrapAccess::ok;
+        case Imx1ClieAccess::unmapped: return Imx1BootstrapAccess::unmapped;
+        case Imx1ClieAccess::width: return Imx1BootstrapAccess::width;
+        case Imx1ClieAccess::reservedBits: return Imx1BootstrapAccess::reservedBits;
+        case Imx1ClieAccess::sideEffect: break;
+    }
+    return Imx1BootstrapAccess::sideEffect;
+}
+
 Imx1BootstrapAccess Imx1Bootstrap::sdramControl(unsigned bank, bool write, uint32_t& value) {
     auto& s = sdram[bank];
     if (!write) {
@@ -1569,26 +1926,34 @@ Imx1BootstrapAccess Imx1Bootstrap::sdramControl(unsigned bank, bool write, uint3
         value = s.control;
         return Imx1BootstrapAccess::ok;
     }
-    if (dmaPcmActive && value != s.control) return Imx1BootstrapAccess::sideEffect;
+    const bool soundRuns = dmaPcmActive && value != s.control;
+    if (soundRuns && !clieBoard()) return Imx1BootstrapAccess::sideEffect;
     // Table 24-6. The measured sequence uses 32-bit, non-interleaved, CAS-2 SDRAM.
     constexpr uint32_t mask = 0xfb3bf377;
     if (value & ~mask) return Imx1BootstrapAccess::reservedBits;
     const uint32_t mode = (value >> 28) & 7;
     const uint32_t geometry = value & 0x03ffffff;
     const uint32_t base = geometry & ~0x0000f000u;
-    if (!(value & 0x80000000) || (value & 0x08000000) || mode > 3 ||
+    if (clieBoard()) {
+        // 9 columns, with 12 rows for 16 MiB or 13 for 32 MiB. The ROM sets the timing bits before the commands and the refresh rate after.
+        if (!(value & 0x80000000) || (value & 0x08000000) || mode > 3 ||
+            geometry != (s.bytes == 0x02000000 ? (mode ? 0x0211c200u : 0x0211e267u) : (mode ? 0x0111c200u : 0x0111a267u))) return Imx1BootstrapAccess::sideEffect;
+    } else if (!(value & 0x80000000) || (value & 0x08000000) || mode > 3 ||
         (base != 0x01120200 && base != 0x02120200)) return Imx1BootstrapAccess::sideEffect;
     if (!s.bytes) return Imx1BootstrapAccess::memoryUnavailable;
-    if (((value >> 24) & 3) != (s.bytes == 0x02000000 ? 1u : 2u))
+    if (!clieBoard() && ((value >> 24) & 3) != (s.bytes == 0x02000000 ? 1u : 2u))
         return Imx1BootstrapAccess::sideEffect;
     const uint32_t normal = base | (s.bytes == 0x02000000 ? 0x9000 : 0xd000);
-    if ((mode && geometry != base) || (!mode && geometry != normal))
+    if (!clieBoard() && ((mode && geometry != base) || (!mode && geometry != normal)))
         return Imx1BootstrapAccess::sideEffect;
     if (mode == 0 && (!s.precharged || s.refreshes < 8 || !s.modeSet))
         return Imx1BootstrapAccess::sequence;
     if (mode == 1) { s.precharged = false; s.refreshes = 0; s.modeSet = false; }
     if (mode == 2 && !s.precharged) return Imx1BootstrapAccess::sequence;
     if (mode == 3 && (s.refreshes < 8 || !s.precharged)) return Imx1BootstrapAccess::sequence;
+    // The CLIÉ's ROM restarts itself with sound still playing and sets the DMA up again soon after.
+    // ASSUMPTION "i.MX1 sound DMA over an SDRAM setup": the channel stops here.
+    if (soundRuns) { dmaPcmActive = false; dmaPcmBurst = dmaPcmPhase = 0; }
     s.control = value;
     s.controlKnown = true;
     updateCacheWindows();
@@ -1604,9 +1969,11 @@ Imx1BootstrapAccess Imx1Bootstrap::sdramAccess(unsigned bank, uint32_t offset, u
     if (mode) {
         if (size != 4 || (offset & 3)) return Imx1BootstrapAccess::width;
         // Sections 24.5.3/4/5 and 24.7.3: these accesses issue commands, without RAM data.
-        if (mode == 1 && offset == 0x00200000) s.precharged = true;
+        // Precharge drives A10 and the mode read the mode word, at the row bits the geometry gives.
+        const uint32_t precharge = clieBoard() ? 0x00100000 : 0x00200000, modeWord = clieBoard() ? 0x00088c00 : 0x00111800;
+        if (mode == 1 && offset == precharge) s.precharged = true;
         else if (mode == 2 && offset == 0 && s.precharged) ++s.refreshes;
-        else if (mode == 3 && offset == 0x00111800 && s.refreshes >= 8) s.modeSet = true;
+        else if (mode == 3 && offset == modeWord && s.refreshes >= 8) s.modeSet = true;
         else return Imx1BootstrapAccess::sequence;
         updateCacheWindows();
         if (!write) value = 0;  // Command-read data is unspecified, diagnostic value only.

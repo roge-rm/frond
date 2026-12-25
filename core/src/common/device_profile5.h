@@ -24,18 +24,18 @@ enum class DisplayMode {
     mode_240x400 = 21, mode_480x800 = 22, mode_800x480 = 23, mode_480x854 = 24, mode_640x480 = 25, mode_208x320 = 26, mode_336x240 = 27
 };
 
-enum class DeviceCohort5 { txNand, e2Nand, patchedE2, paravirtual, zire72Nor, tg50Nor, reserved, ez68k, vz68k, zodiacNor, rx1950Nand, spitzNand, epoc, zire31Nor, z22Nand, hplxRom, treoDiskOnChip, siboRom, deviceEmulator, h4350DiskOnChip, ipaq210Nand, tungstenTNor, clieHhe, sz68k, aximX51vDiskOnChip, nokia770Nand, nokiaN8x0OneNand, nokiaN900OneNand, magiccapRom, jornada720Rom, jornada820Rom, p900Flash, p800Flash, p910Flash, newtonRom };
+enum class DeviceCohort5 { txNand, e2Nand, patchedE2, paravirtual, zire72Nor, tg50Nor, reserved, ez68k, vz68k, zodiacNor, rx1950Nand, spitzNand, epoc, zire31Nor, z22Nand, hplxRom, treoDiskOnChip, siboRom, deviceEmulator, h4350DiskOnChip, ipaq210Nand, tungstenTNor, clieHhe, clieTj, sz68k, aximX51vDiskOnChip, nokia770Nand, nokiaN8x0OneNand, nokiaN900OneNand, magiccapRom, jornada720Rom, jornada820Rom, p900Flash, p800Flash, p910Flash, newtonRom };
 enum class DeviceSupport5 { txDesktop, e2Desktop, zire72Desktop, inheritedUnverified, staged, reserved, experimentalDesktop, deviceEmulatorDesktop, desktop };
 // How a device is told from its firmware: the card header's company and HAL IDs, the NOR size, or a
 // big-endian 68k card header, an EPOC ROM image, a NAND boot header or an HP LX Windows CE ROM.
 enum class DeviceDetect5 { cardHeader, norSize, none, romHeader68k, epocRom, nandBoot, hplxRom, treoUpdater, siboRom, deviceEmulator, h4350Updater, ipaq210Update, clieHheSplit, aximX51vDisk, nokia770Nand, nokiaN8x0OneNand, nokiaN900OneNand, magiccapRom, jornada720Rom, jornada820Rom, p900Flash, p800Flash, p910Flash, newtonRom };
 // Which board model runs it. ez328, vz328 and sz328 run in frond-68k, the others in frond. imx1Zodiac is the
-// guarded i.MX1 machine behind SocIMX1, s3c2442Rx1950 the S3C2442 machine behind SocS3C2442, windermereRevo
+// guarded i.MX1 machine behind SocIMX1 (imx1ClieTj the same machine behind SocClieTj), s3c2442Rx1950 the S3C2442 machine behind SocS3C2442, windermereRevo
 // the Windermere machine behind SocRevo.
 enum class DeviceBoard5 { pxa255E2, pxa270Tx, pxa270Zire72, paravirtual, none, pxa250SonyTG50, ez328, vz328, imx1Zodiac,
                           s3c2442Rx1950, pxa270Spitz, windermereRevo, pxa255Zire31, s3c2410Z22, sh7707HpLx, eigerSeries5, eigerOsaris, eigerGeofox,
                           pxa270Treo650, siboAsic9, s3c2410DeviceEmulator, pxa255H4350, pxa310Ipaq210, sa1100Series7,
-                          sa1110NetPad, omap1510TungstenT, sonyHhe, sz328, pxa270AximX51v, omap1710Nokia770, omap2420NokiaN8x0, omap3430NokiaN900, magiccapSony, magiccapEnvoy, sa1110Jornada720, sa1100Jornada820, rita, newtonA, newtonB, voyager };
+                          sa1110NetPad, omap1510TungstenT, sonyHhe, sz328, pxa270AximX51v, omap1710Nokia770, omap2420NokiaN8x0, omap3430NokiaN900, magiccapSony, magiccapEnvoy, sa1110Jornada720, sa1100Jornada820, rita, newtonA, newtonB, voyager, imx1ClieTj };
 // Which button bar and silkscreen art a device gets (native/DeviceControls.h draws them).
 enum class DeviceArt { none, tx, e2, zire72, m515, iiix, tg50, zodiac, hpIpaq210, hpIpaqRx1950, hpIpaqH4350,
                        m125, iiie, iiixe, v, vx, m100, m105, m500, c500, iiic, m505, m130, m520, t415, iii,
@@ -469,6 +469,47 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
       .appNames = "Movie|Music|データ活用|Photo", .buttons = "app1|app2|app3|app4|home|power",
       .storageSlot = DeviceStorageSlot5::memoryStick, .holdPresent = true, .holdSupported = true, .memoryStick = true},
      4 | 8 | 16 | 32 | 64 | 128, 512, 123000000},
+    // The i.MX1 CLIÉs. The DAL sits at the start of the ROM and the card at 0x30000.
+    {deviceTypeClieTJ25, "sony-clie-tj25", "Sony CLIÉ TJ25", DeviceGroup5::sonyClie, 200310,
+     DeviceCohort5::clieTj, DeviceSupport5::staged, DeviceDetect5::clieHheSplit, 0x736f6e79 /* sony */, 0x676f6861 /* goha */,
+     DeviceBoard5::imx1ClieTj, DeviceArt::tj25,
+     {.network = false, .keyboard = false, .serial = false, .usb = true, .fastAudio = false, .infrared = true, .bluetooth = false, .sound = true},
+     16u << 20, 0, 16u << 20, 16u << 20, DisplayMode::mode_320x320, 1u << 5, false,
+     DeviceNorLayout5::any, 0, 0, false, 0, 0,
+     {.available = false, .width = 320, .height = 320, .silkscreenHeight = 120, .stripHeight = 96,
+      .appNames = "Date Book|Address|To Do|Memo Pad", .buttons = "up|down|app1|app2|app3|app4|power|jog-up|jog-down|jog-press",
+      .storageSlot = DeviceStorageSlot5::memoryStick, .memoryStick = true},
+     4 | 8 | 16 | 32 | 64 | 128, 1886, 196608000},
+    {deviceTypeClieTJ35, "sony-clie-tj35", "Sony CLIÉ TJ35", DeviceGroup5::sonyClie, 200310,
+     DeviceCohort5::clieTj, DeviceSupport5::staged, DeviceDetect5::clieHheSplit, 0x736f6e79 /* sony */, 0x676f6b75 /* goku */,
+     DeviceBoard5::imx1ClieTj, DeviceArt::tj35,
+     {.network = false, .keyboard = false, .serial = false, .usb = true, .fastAudio = false, .infrared = true, .bluetooth = false, .sound = true},
+     16u << 20, 0, 32u << 20, 32u << 20, DisplayMode::mode_320x320, 1u << 5, false,
+     DeviceNorLayout5::any, 0, 0, false, 0, 0,
+     {.available = false, .width = 320, .height = 320, .silkscreenHeight = 120, .stripHeight = 96,
+      .appNames = "Date Book|Address|To Do|Memo Pad", .buttons = "up|down|app1|app2|app3|app4|power|jog-up|jog-down|jog-press",
+      .storageSlot = DeviceStorageSlot5::memoryStick, .memoryStick = true},
+     4 | 8 | 16 | 32 | 64 | 128, 1886, 196608000},
+    {deviceTypeClieTJ27, "sony-clie-tj27", "Sony CLIÉ TJ27", DeviceGroup5::sonyClie, 200402,
+     DeviceCohort5::clieTj, DeviceSupport5::staged, DeviceDetect5::clieHheSplit, 0x736f6e79 /* sony */, 0x6c656961 /* leia */,
+     DeviceBoard5::imx1ClieTj, DeviceArt::tj27,
+     {.network = false, .keyboard = false, .serial = false, .usb = true, .fastAudio = false, .infrared = true, .bluetooth = false, .sound = true},
+     16u << 20, 0, 32u << 20, 32u << 20, DisplayMode::mode_320x320, 1u << 5, false,
+     DeviceNorLayout5::any, 0, 0, false, 0, 0,
+     {.available = false, .width = 320, .height = 320, .silkscreenHeight = 120, .stripHeight = 110,
+      .appNames = "Date Book|Address|To Do|Memo Pad", .buttons = "up|down|app1|app2|app3|app4|power|jog-up|jog-down|jog-press", .camera = true,
+      .storageSlot = DeviceStorageSlot5::memoryStick, .memoryStick = true},
+     4 | 8 | 16 | 32 | 64 | 128, 1886, 196608000},
+    {deviceTypeClieTJ37, "sony-clie-tj37", "Sony CLIÉ TJ37", DeviceGroup5::sonyClie, 200402,
+     DeviceCohort5::clieTj, DeviceSupport5::staged, DeviceDetect5::clieHheSplit, 0x736f6e79 /* sony */, 0x6c756b65 /* luke */,
+     DeviceBoard5::imx1ClieTj, DeviceArt::tj37,
+     {.network = true, .keyboard = false, .serial = false, .usb = true, .fastAudio = false, .infrared = true, .bluetooth = false, .sound = true, .wifiOnlyNetwork = true},
+     16u << 20, 0, 32u << 20, 32u << 20, DisplayMode::mode_320x320, 1u << 5, false,
+     DeviceNorLayout5::any, 0, 0, false, 0, 0,
+     {.available = false, .width = 320, .height = 320, .silkscreenHeight = 120, .stripHeight = 110,
+      .appNames = "Date Book|Address|To Do|Memo Pad", .buttons = "up|down|app1|app2|app3|app4|power|jog-up|jog-down|jog-press", .camera = true,
+      .storageSlot = DeviceStorageSlot5::memoryStick, .memoryStick = true},
+     4 | 8 | 16 | 32 | 64 | 128, 1886, 196608000},
     // PXA250 with a built-in keyboard; unsupported transports stay disabled.
     {deviceTypeTG50, "sony-clie-tg50", "Sony CLIÉ TG50", DeviceGroup5::sonyClie, 200303, DeviceCohort5::tg50Nor, DeviceSupport5::experimentalDesktop,
      DeviceDetect5::cardHeader, 0x736f6e79 /* sony */, 0x76726e61 /* vrna */,
@@ -1564,7 +1605,7 @@ inline bool deviceProfileHasPalmSdioWifi5(int32_t deviceType) {
 inline bool deviceProfileHasHotSyncButton5(int32_t deviceType) {
     const auto* profile = deviceProfile5(deviceType);
     return profile && (profile->board == DeviceBoard5::pxa255E2 || profile->board == DeviceBoard5::imx1Zodiac ||
-                       profile->board == DeviceBoard5::pxa270Tx || profile->board == DeviceBoard5::pxa270Treo650 ||
+                       profile->board == DeviceBoard5::imx1ClieTj || profile->board == DeviceBoard5::pxa270Tx || profile->board == DeviceBoard5::pxa270Treo650 ||
                        (profile->board == DeviceBoard5::ez328) ||
                        (profile->board == DeviceBoard5::vz328 && !deviceTypeIsDana5(deviceType)));
 }
@@ -2312,6 +2353,7 @@ inline uint64_t deviceProfileSupportedHardware5(const DeviceProfile5& p) {
     }
     const bool hhe = p.board == DeviceBoard5::sonyHhe;
     const bool x51v = p.board == DeviceBoard5::pxa270AximX51v;
+    const bool tj = p.board == DeviceBoard5::imx1ClieTj;
     const bool hheMedia = hhe && p.deviceType != deviceTypeClieTH55;
     const bool maemo = deviceTypeIsMaemo5(p.deviceType);
     if (deviceTypeIsNewton5(p.deviceType) && p.frontend.available) {
@@ -2333,26 +2375,26 @@ inline uint64_t deviceProfileSupportedHardware5(const DeviceProfile5& p) {
                    DeviceHardware5::internalMedia);
     }
     const bool magiccap = p.cohort == DeviceCohort5::magiccapRom && p.frontend.available;
-    return bit(hhe || x51v || maemo || magiccap, DeviceHardware5::display) |
-           bit(hhe || x51v || maemo || magiccap, DeviceHardware5::touch) |
+    return bit(hhe || tj || x51v || maemo || magiccap, DeviceHardware5::display) |
+           bit(hhe || tj || x51v || maemo || magiccap, DeviceHardware5::touch) |
            bit(magiccap, DeviceHardware5::pcCard) |
            // The PIC-2000's built-in modem runs as a Hayes modem on the host; the Envoy's is pending.
            bit(magiccap && p.deviceType == deviceTypeMagicLinkPic2000, DeviceHardware5::modem) |
            bit(magiccap && p.deviceType == deviceTypeMotorolaEnvoy,
                DeviceHardware5::ardisRadio) |
            bit(magiccap && p.deviceType == deviceTypeMotorolaEnvoy, DeviceHardware5::eeprom) |
-           bit((hhe && p.deviceType != deviceTypeClieVZ90) || x51v || maemo, DeviceHardware5::backlight) |
-           bit(hhe || x51v || maemo || magiccap, DeviceHardware5::buttons) | bit(hhe, DeviceHardware5::jogDial) |
+           bit((hhe && p.deviceType != deviceTypeClieVZ90) || tj || x51v || maemo, DeviceHardware5::backlight) |
+           bit(hhe || tj || x51v || maemo || magiccap, DeviceHardware5::buttons) | bit(hhe || tj, DeviceHardware5::jogDial) |
            bit((hhe || deviceTypeIsClieRedwood5(p.deviceType) || p.deviceType == deviceTypePalmTungstenW ||
                 (p.deviceType == deviceTypeNokiaN810 || p.deviceType == deviceTypeNokiaN900)) &&
                caps.keyboard,
                DeviceHardware5::builtInKeyboard) |
            bit(p.frontend.holdSupported, DeviceHardware5::holdSwitch) |
-           bit((hhe || p.board == DeviceBoard5::rita) && p.frontend.memoryStick, DeviceHardware5::memoryStick) |
+           bit((hhe || p.board == DeviceBoard5::rita || tj) && p.frontend.memoryStick, DeviceHardware5::memoryStick) |
            bit(hheMedia || maemo, DeviceHardware5::internalMedia) |
-           bit((hhe || x51v || maemo || magiccap || p.board == DeviceBoard5::rita || p.deviceType == deviceTypeLegendP168) &&
+           bit((hhe || tj || x51v || maemo || magiccap || p.board == DeviceBoard5::rita || p.deviceType == deviceTypeLegendP168) &&
                caps.sound, DeviceHardware5::speaker) | bit(hhe || x51v || maemo, DeviceHardware5::headphones) |
-           bit(hhe || x51v || maemo, DeviceHardware5::battery) | bit((hhe || x51v) && caps.ledColours, DeviceHardware5::indicators) |
+           bit(hhe || tj || x51v || maemo, DeviceHardware5::battery) | bit((hhe || x51v) && caps.ledColours, DeviceHardware5::indicators) |
            bit((caps.network || deviceProfileHasPalmSdioWifi5(p.deviceType)) && !deviceTypeIsZaurus5(p.deviceType),
                DeviceHardware5::network) |
            // The Dana and the Treos have their own keyboards.
@@ -2564,6 +2606,18 @@ inline uint64_t deviceProfilePendingHardware5(const DeviceProfile5& p) {
     if (p.deviceType == deviceTypeTrgPro || p.deviceType == deviceTypeHandEra330) pending |= uint64_t(DeviceHardware5::compactFlashModem);
     if (p.cohort == DeviceCohort5::clieHhe)
         pending |= uint64_t(DeviceHardware5::atrac) | uint64_t(DeviceHardware5::smaf);
+    if (p.cohort == DeviceCohort5::clieTj)
+        pending |= uint64_t(DeviceHardware5::display) | uint64_t(DeviceHardware5::touch) |
+                   uint64_t(DeviceHardware5::backlight) | uint64_t(DeviceHardware5::buttons) |
+                   uint64_t(DeviceHardware5::jogDial) |
+                   uint64_t(DeviceHardware5::speaker) | uint64_t(DeviceHardware5::battery) |
+                   uint64_t(DeviceHardware5::indicators) | uint64_t(DeviceHardware5::infrared) |
+                   uint64_t(DeviceHardware5::usb);
+    if (p.deviceType == deviceTypeClieTJ35 || p.deviceType == deviceTypeClieTJ37)
+        pending |= uint64_t(DeviceHardware5::headphones);
+    if (p.deviceType == deviceTypeClieTJ27 || p.deviceType == deviceTypeClieTJ37)
+        pending |= uint64_t(DeviceHardware5::camera);
+    if (p.deviceType == deviceTypeClieTJ37) pending |= uint64_t(DeviceHardware5::network);
     if (p.deviceType == deviceTypeClieUX50 || p.deviceType == deviceTypeClieTH55 ||
         p.deviceType == deviceTypeClieVZ90)
         pending |= uint64_t(DeviceHardware5::network);

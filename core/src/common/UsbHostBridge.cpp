@@ -172,6 +172,7 @@ bool UsbHostBridge::Start(Backend soc, const Config& config, std::string& error)
                          [link](uint8_t* data, size_t size) { return link->Receive(data, size); },
                          [link] { return link->PendingReceive(); }},
         soc.mode);
+    impl->host->SetBulkInAtOnce(soc.bulkInAtOnce);
     // Let the guest see a disconnect before replugging a restored or replaced cable.
     impl->plugPending = true;
     impl->plugAt = impl->PlugTime(soc.time() + (wasPlugged ? replugNs : 0));

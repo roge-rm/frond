@@ -29,6 +29,10 @@ extern "C" JNIEXPORT jstring JNICALL Java_com_rm_frond_ClieHheFirmwareNative_ide
         case clieHheFirmware::Model::ux50: id = "sony-clie-ux50"; break;
         case clieHheFirmware::Model::th55: id = "sony-clie-th55"; break;
         case clieHheFirmware::Model::vz90: id = "sony-clie-vz90"; break;
+        case clieHheFirmware::Model::tj25: id = "sony-clie-tj25"; break;
+        case clieHheFirmware::Model::tj27: id = "sony-clie-tj27"; break;
+        case clieHheFirmware::Model::tj35: id = "sony-clie-tj35"; break;
+        case clieHheFirmware::Model::tj37: id = "sony-clie-tj37"; break;
     }
     const auto identity = std::string(id) + (info.supported ? "\t1" : "\t0") + (info.bluetooth ? "\t1" : "\t0");
     return env->NewStringUTF(identity.c_str());

@@ -76,6 +76,8 @@ class UsbBusHost {
     void Tick(uint64_t nowNs);
     // Optional RNDIS host for RNDIS devices; owned by the caller, set before Attach.
     void SetRndis(RndisHost* host) { rndis = host; }
+    // Asks for the next bulk IN packet at once. Else one a frame.
+    void SetBulkInAtOnce(bool on) { bulkInAtOnce = on; }
     // The RNDIS host while an RNDIS device is configured, else nullptr.
     const RndisHost* Rndis() const { return rndisMode ? rndis : nullptr; }
     // Emulated time the next Tick is needed by: 0 for at once, UINT64_MAX for none
@@ -154,6 +156,7 @@ class UsbBusHost {
     Phase phase{Phase::detached};
     uint64_t now{0}, phaseAt{0}, nextSof{0}, lastSof{0}, busyUntil{0}, retryAt{0}, lastControlEnd{0};
     bool sofRunning{false}, poked{false}, waitSpace{false};
+    bool bulkInAtOnce{false};
     uint64_t nakAt{0};
     Token inFlight{Token::none};
     uint8_t inFlightEndpoint{0};

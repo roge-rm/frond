@@ -115,7 +115,7 @@ Imx1I2cAccess Imx1I2c::access(uint32_t address, uint32_t size, bool write, uint3
             status |= 0x12;
             return Imx1I2cAccess::ok;
         }
-        if ((start || repeat) && (!(next & 0x10) || stop)) return Imx1I2cAccess::sideEffect;
+        if ((start || repeat) && ((!(next & 0x10) && !splitStart) || stop)) return Imx1I2cAccess::sideEffect;
         if (start || repeat) {
             awaitingAddress = true; addressed = false; receivedNack = false;
             status |= 0x20;

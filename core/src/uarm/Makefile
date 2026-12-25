@@ -50,6 +50,7 @@ SOURCE_CXX =		 					\
 	uarm/soc_pv.cpp						\
 	uarm/soc_TungstenT.cpp				\
 	uarm/soc_IMX1.cpp					\
+	uarm/soc_ClieTj.cpp					\
 	uarm/soc_ClieHhe.cpp					\
 	uarm/soc_HHE.cpp					\
 	uarm/hhe_bcm_cf.cpp \
