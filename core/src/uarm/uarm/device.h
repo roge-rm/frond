@@ -69,6 +69,7 @@ enum RamTermination {  // what's after ram in phys map? (some devices probe)
 };
 
 struct Device;
+class TungstenT3Board;
 struct MemoryBuffer;
 
 // simple queries
@@ -91,6 +92,8 @@ bool deviceSpitzPanelQvga(const Device*);
 bool deviceHoldSwitchOn(Device*);
 void devicePeriodic(struct Device *dev, uint32_t tier);
 void deviceNetworkPeriodic(Device* dev);
+// The built-in card on the PC Card socket, or null.
+class PxaSocketWifi* deviceSocketWifi(Device* dev);
 struct AudioInputSource;
 struct AudioInputDemand;
 AudioInputDemand deviceInputDemand(Device *);
@@ -138,10 +141,18 @@ bool deviceSetSpitzPower(Device*, const BatteryPower&, bool locked);
 bool deviceSetSpitzBatteryDoorLocked(Device*, bool locked);
 bool deviceGetSpitzPower(const Device*, SpitzPowerState&);
 void deviceSetCodecHeadphones(Device*, bool in);
+// The Tungsten C and T3 cradle: GPIO4 low and the USB ID on the codec's ADC.
+void deviceSetCradle(Device*, bool attached);
+bool deviceCradleAttached(const Device*);
+// The Tungsten C and T3's alarm LED and vibrator.
+AttentionState deviceAttention(const Device*);
 uint16_t deviceTg50AccessoryAuxCode(Device *);
 bool deviceTg50UsbCableAttached(Device *);
 bool deviceTg50UsbListening(Device *);
 void deviceSetTransportObserver(Device *, void (*)(void *), void *);
+
+// Null on every other device.
+TungstenT3Board* deviceTungstenT3(Device*);
 
 void deviceSetSdCardInserted(struct Device *dev, bool inserted);
 

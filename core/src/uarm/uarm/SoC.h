@@ -69,6 +69,9 @@ class SoC {
     virtual bool HoldSwitchSupported() const { return false; }
     virtual bool HoldSwitchOn() const { return false; }
     virtual bool SetHoldSwitch(bool) { return false; }
+    // The Tungsten slider over the writing area.
+    virtual bool SliderOpen() const { return false; }
+    virtual void SetSliderOpen(bool) {}
     // Zaurus hinge switches. The closed position covers the LCD, view style keeps it exposed.
     virtual bool SetSpitzLid(bool, bool) { return false; }
     virtual bool SpitzLidClosed() const { return false; }

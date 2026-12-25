@@ -383,7 +383,7 @@ struct ArmCpu {
     struct ArmCoprocessor coproc[16];  // coprocessors
     struct Pxa270wmmx *wmmx;            // iWMMXt on coprocessors 0 and 1, or null
 
-    bool pxa270IrqMask;  // check IRQ and FIQ against their respective CPSR masks
+    bool separateIrqMask;  // check IRQ and FIQ against their respective CPSR masks
 
     // various other cpu config options
     uint32_t vectorBase;  // address of vector base
@@ -913,7 +913,7 @@ static FORCE_INLINE struct ArmBankedRegs *cpuPrvModeToBankedRegsPtr(struct ArmCp
 
 template <int kind = ARM_KIND_ANY>
 static FORCE_INLINE void cpuUpdateSlowPath(struct ArmCpu *cpu) {
-    const bool separateMasks = cpuPrvV4T<kind>(cpu) || cpuPrvArm926<kind>(cpu) || cpuPrvArm1136<kind>(cpu) || cpu->pxa270IrqMask;
+    const bool separateMasks = cpuPrvV4T<kind>(cpu) || cpuPrvArm926<kind>(cpu) || cpuPrvArm1136<kind>(cpu) || cpu->separateIrqMask;
     if (separateMasks ? (cpu->waitingFiqs && !cpu->F) || (cpu->waitingIrqs && !cpu->I)
                       : cpu->waitingEventsTotal && !cpu->F) {
         cpuPrvSetSlowPath(cpu, SLOW_PATH_REASON_EVENTS);

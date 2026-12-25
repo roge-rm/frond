@@ -203,6 +203,8 @@ class SocPXA : public SocGeneric<SocPXA> {
     bool SetSpitzLid(bool closed, bool swivelled) override;
     bool SpitzLidClosed() const override;
     bool SpitzSwivelled() const override;
+    bool SliderOpen() const override;
+    void SetSliderOpen(bool open) override;
     bool PowerButtonSupported() const override { return !disableSleep; }
     bool PowerSleeping() const override;
     // Wakes from PXA sleep since the process started, for tests. Not saved.
@@ -253,8 +255,10 @@ class SocPXA : public SocGeneric<SocPXA> {
     PxaUart* GetSerialUart() {
         const auto type = GetDeviceType();
         if (type == deviceTypeTreo650) return stUart;
+        // The T3 wires its connector to the HWUART.
+        if (type == deviceTypePalmTungstenT3) return hwUart;
         return type == deviceTypeTX || deviceProfileIsE2Board5(type) ||
-               type == deviceTypeTG50 || type == deviceTypeH4350 || x51vBoard ? ffUart : nullptr;
+               type == deviceTypeTG50 || type == deviceTypeH4350 || type == deviceTypePalmTungstenC || x51vBoard ? ffUart : nullptr;
     }
     // Pulls the connector's HotSync line low for a moment; false where there is none or a key is already being held.
     bool PressHotSync() override;
@@ -279,7 +283,7 @@ class SocPXA : public SocGeneric<SocPXA> {
         if (GetDeviceType() == deviceTypeH4350) return UsbDevicePort(udc1,
             [](void* context) { return static_cast<SocPXA*>(context)->UsbTestCableAttached(); }, this);
         if(GetDeviceType()==deviceTypeZire31 || deviceProfileIsE2Board5(GetDeviceType()))return UsbDevicePort(udc1);
-        if(GetDeviceType()==deviceTypeTG50)return UsbDevicePort(udc1,
+        if(GetDeviceType()==deviceTypeTG50 || deviceTypeIsPxaTungsten5(GetDeviceType()))return UsbDevicePort(udc1,
             [](void* context) { return static_cast<SocPXA*>(context)->UsbBoardListening(); }, this);
         return {};
     }
@@ -338,6 +342,9 @@ class SocPXA : public SocGeneric<SocPXA> {
     void OnSave(T &savestate);
 
     // When the power key last went down; time of the first held-back power press, or 0 (Zire only).
+    bool resetSliderOpen{true};
+    // The I2S task sleeps while its clock is off.
+    bool I2sTaskFollowsClock() const;
     bool resetSpitzLidClosed{false}, resetSpitzSwivelled{false};
     std::optional<bool> resetSpitzMmcCard;
     uint64_t powerKeyDownAt{0};
@@ -382,7 +389,7 @@ class SocPXA : public SocGeneric<SocPXA> {
     void DisarmInput();
     void FenceInput(bool on);
     std::unique_ptr<Treo650BootBoard> treoBoard;
-    class PcmciaAcxWifi* PcmciaWifi();
+    class PxaSocketWifi* PcmciaWifi();
     std::unique_ptr<H4350Board> h4350Board;
     std::unique_ptr<X51vBoard> x51vBoard;
     std::vector<uint8_t> x51vFirmware;

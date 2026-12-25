@@ -26,6 +26,7 @@ SOURCE_CXX =		 					\
 	uarm/spitz_nand_image.cpp \
 	uarm/h4350_board.cpp \
 	uarm/h4350_wifi.cpp \
+	uarm/pxa_prism_socket.cpp \
 	uarm/h4350_bluetooth.cpp \
 	uarm/h4350_sd.cpp \
 	uarm/h4350_doc.cpp \
@@ -219,6 +220,10 @@ SOURCE_CXX =		 					\
 	uarm/pxa_RTC.cpp					\
 	uarm/pxa255_DSP.cpp					\
 	uarm/pxa255_UDC.cpp					\
+	uarm/ac97dev_UCB1400.cpp			\
+	uarm/sspdev_TSC2101.cpp				\
+	uarm/w86l488.cpp					\
+	uarm/tungsten_t3_board.cpp			\
 	uarm/ac97dev_WM9712L.cpp			\
 	uarm/omap_onenand.cpp		\
 	uarm/nand.cpp 						\

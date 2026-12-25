@@ -319,6 +319,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         return memorySize ? (1u << (31 - __builtin_clz(memorySize))) : 0;
     }
 
+    constexpr int tungstenT3CoveredRows = 126;
+
     SDL_Point deviceWindowSize(const DisplayConfiguration& display, Rotation rotation,
                                const DeviceControlProfile& controls, const DeviceControlView& view) {
         const int height = deviceScreenShownHeight(controls, view, display.height) +
@@ -3174,8 +3176,10 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             return false;
         }
         const bool tungstenT = deviceTypeIsTungstenSlider5(deviceType);
-        if (options.sliderOpen && !tungstenT) throw runtime_error("--slider requires a Tungsten T or T2");
-        const bool fastByDefault = rita || tungstenT || spitz || revo || deviceType == deviceTypeZire31 || z22 || treo || mde || h4350 || x51v || ipaq210 || clieHhe || n8x0;
+        const bool hasSlider = deviceTypeHasSlider5(deviceType);
+        if (options.sliderOpen && !hasSlider) throw runtime_error("--slider requires a Tungsten T, T2 or T3");
+        const bool pxaTungsten = deviceTypeIsPxaTungsten5(deviceType);
+        const bool fastByDefault = rita || pxaTungsten || tungstenT || spitz || revo || deviceType == deviceTypeZire31 || z22 || treo || mde || h4350 || x51v || ipaq210 || clieHhe || n8x0;
         const bool fastEngine = options.engine.value_or(fastByDefault ? "fast" : "exact") == "fast";
         if (jornada && (fastEngine || options.gdbPort)) {
             cerr << "The HP Jornada 720, 728 and 820 run Exact and have no GDB server." << endl;
@@ -3382,7 +3386,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 cerr << ": invalid NOR size; expected " << deviceProfile5(deviceType)->norSize << " bytes";
             if (firmwareError == DeviceFirmwareError5::norLayout) {
                 if (deviceProfile5(deviceType)->norLayout == DeviceNorLayout5::smallAndBigCards)
-                    cerr << ": invalid NOR layout; expected a small card at 0x0 and a big card at 0x20000";
+                    cerr << ": invalid NOR layout; expected a small card at 0x0 and a big card at 0x" << hex
+                         << deviceProfile5(deviceType)->bigCardOffset << dec;
                 else
                     cerr << ": invalid NOR layout; expected the card header at 0x" << hex
                          << e2NorHeaderOffset5 << dec;
@@ -3394,7 +3399,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         }
 
         // Windows CE, EPOC and Linux boards also run here.
-        if (!rita && !deviceProfileRunnerEligible5(deviceType) && !magicCap && !rx1950 && !spitz && !revo && !h4350 && !x51v && !hplx &&
+        if (!rita && !pxaTungsten && !deviceProfileRunnerEligible5(deviceType) && !magicCap && !rx1950 && !spitz && !revo && !h4350 && !x51v && !hplx &&
             !jornada && !siboDevice && !mde && !ipaq210 && !clieHhe && !maemo) {
             cerr << deviceName5(deviceType) << ": native board is not implemented" << endl;
             return false;
@@ -4101,7 +4106,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             return false;
         }
         if ((sessionDevice == deviceTypeTX || sessionDevice == deviceTypeH4350 ||
-             sessionDevice == deviceTypeAximX51v || deviceTypeIsTungstenSlider5(sessionDevice) ||
+             sessionDevice == deviceTypeAximX51v || deviceTypeHasSlider5(sessionDevice) ||
              deviceTypeIsZaurus5(sessionDevice)) &&
             (memory.size != soc->GetMemoryData().size || !savestate.size)) {
             cerr << deviceProfile5(sessionDevice)->displayName
@@ -4457,10 +4462,12 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             controlView.keyboard = display.keyboard;
             n8x0Machine->SetSlideOpen(display.keyboard);
         }
-        if (tungstenSoc) {
-            display.keyboard = options.sliderOpen.value_or(!options.hideKeyboard && tungstenSoc->SliderOpen());
+        if (hasSlider) {
+            display.keyboard = options.sliderOpen.value_or(!options.hideKeyboard && soc->SliderOpen());
             controlView.sliderClosed = !display.keyboard;
-            tungstenSoc->SetSliderOpen(display.keyboard);
+            // The Tungsten T3 has no silkscreen: its slider covers the bottom of the LCD.
+            if (pxaTungsten) controlView.flipCoveredRows = display.keyboard ? 0 : tungstenT3CoveredRows;
+            soc->SetSliderOpen(display.keyboard);
         }
         controlView.gamepad = display.gamepad;
         display.buttons = !options.hideButtons;
@@ -4704,6 +4711,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         const auto& capabilities = deviceProfile5(deviceType)->capabilities;
         if (soc->GetDeviceType() == DeviceType5::deviceTypeTX || deviceProfileIsE2Board5(soc->GetDeviceType()) ||
             soc->GetDeviceType() == DeviceType5::deviceTypeTreo650 || soc->GetDeviceType() == DeviceType5::deviceTypeTG50 ||
+            deviceTypeIsPxaTungsten5(soc->GetDeviceType()) ||
             soc->GetDeviceType() == DeviceType5::deviceTypeH4350 || x51v) {
             commandContext.serialUart = static_cast<SocPXA*>(soc)->GetSerialUart();
             commandContext.serialRoute = static_cast<SocPXA*>(soc)->GetSerialRoute();
@@ -4953,7 +4961,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         mutex displayMutex;
         optional<DisplayChange> displayRequest;
         commandContext.changeDisplay = [&](const DisplayChange& change) {
-            if (tungstenSoc && change.keyboard) tungstenSoc->SetSliderOpen(*change.keyboard);
+            if (hasSlider && change.keyboard) soc->SetSliderOpen(*change.keyboard);
             if (n8x0Machine && change.keyboard) n8x0Machine->SetSlideOpen(*change.keyboard);
             if (n900Machine && change.keyboard) n900Machine->SetSlideOpen(*change.keyboard);
             {
@@ -4963,8 +4971,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             }
             link.Wake();
         };
-        if (tungstenSoc) sdlEventHandler.SetSliderSink([&](bool open) {
-            if (open == tungstenSoc->SliderOpen()) return;
+        if (hasSlider) sdlEventHandler.SetSliderSink([&](bool open) {
+            if (open == soc->SliderOpen()) return;
             DisplayChange change;
             change.keyboard = open;
             commandContext.changeDisplay(change);
@@ -5615,7 +5623,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                     }
                     if (revo || treo || h4350 || siboDevice || mde || deviceType == deviceTypeHp360lx) controlView.keyboard = display.keyboard;
                     if (deviceType == deviceTypeNokiaN810 || n900) controlView.keyboard = display.keyboard;
-                    if (tungstenSoc) controlView.sliderClosed = !display.keyboard;
+                    if (hasSlider) controlView.sliderClosed = !display.keyboard;
+                    if (hasSlider && pxaTungsten) controlView.flipCoveredRows = display.keyboard ? 0 : tungstenT3CoveredRows;
                     controlView.bare = !display.buttons;
                     arrangeForRotation(shownRotation);
                     const bool wasFitted = fitted;
@@ -6121,10 +6130,10 @@ int main(int argc, char** argv) {
         .default_value(false).implicit_value(true);
 
     program.add_argument("--hide-keyboard")
-        .help("hide the device keyboard panel or close the Tungsten T slider")
+        .help("hide the device keyboard panel or close the Tungsten slider")
         .default_value(false).implicit_value(true);
     program.add_argument("--slider")
-        .help("Tungsten T slider: open or closed; default: the session's position")
+        .help("Tungsten T, T2 and T3 slider: open or closed; default: the session's position")
         .action([](const string& value) {
             if (value != "open" && value != "closed") throw runtime_error("invalid --slider: " + value);
             return value == "open";

@@ -142,6 +142,9 @@ enum DeviceType5 {
     deviceTypeEmate300 = 142,
     deviceTypeNewtonMp2000 = 143,
     deviceTypeNewtonMp2100 = 144,
+    // 150 to 170 are kept for the group D boards.
+    deviceTypePalmTungstenC = 154,
+    deviceTypePalmTungstenT3 = 155,
     deviceTypeClieTJ25 = 167,
     deviceTypeClieTJ27 = 168,
     deviceTypeClieTJ35 = 169,
@@ -224,6 +227,16 @@ inline constexpr bool deviceTypeIsClieUx5(int deviceType) {
 
 constexpr bool deviceTypeIsTungstenSlider5(int deviceType) {
     return deviceType == deviceTypeTungstenT || deviceType == deviceTypeTungstenT2;
+}
+
+// The Palms whose lower half slides open.
+// PXA Palms that run from NOR and keep their store in RAM.
+constexpr bool deviceTypeIsPxaTungsten5(DeviceType5 type) {
+    return type == deviceTypePalmTungstenC || type == deviceTypePalmTungstenT3;
+}
+
+constexpr bool deviceTypeHasSlider5(int deviceType) {
+    return deviceTypeIsTungstenSlider5(deviceType) || deviceType == deviceTypePalmTungstenT3;
 }
 
 inline constexpr bool deviceTypeIsZaurus5(int deviceType) {

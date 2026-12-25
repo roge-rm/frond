@@ -298,10 +298,6 @@ constexpr KeyId h4350Key(int n) { return KeyId(keyIdKeyboard + n); }
 // maps them.
 constexpr KeyId nx70vKey(int n) { return KeyId(keyIdKeyboard + n); }
 constexpr int nx70vKeyCount=42;
-// Palm Tungsten C thumb keyboard key n, 0-33 from the top left (Home is keyIdHome), in the keyboard
-// id range until a board maps them.
-constexpr KeyId tungstenCKey(int n) { return KeyId(keyIdKeyboard + n); }
-constexpr int tungstenCKeyCount=34;
 // CLIE UX50 and UX40 thumb keyboard key n, 0-49 from the top left. They are more than the keyboard
 // id range holds, so they take the Geofox's range, free on a CLIE, until a board maps them.
 constexpr KeyId uxKey(int n) { return KeyId(keyIdGeofoxKeyboard + n); }
@@ -757,10 +753,9 @@ inline const DeviceControlProfile& treo600Controls() {
 // The whole body width (398 photo pixels over a 296-pixel LCD) is drawn across the strip, 0.8 units
 // per photo pixel, so its big rounded lower corners show. The thumb keyboard on the face: three
 // straight rows of ten oval keys leaning right, letters with the symbols printed in blue, then
-// Function (blue), Caps and Find, Symbol, Menu and Home; below it Date Book, Contacts, VersaMail and
+// Function (blue), Caps and Find, Space, Menu and Home; below it Date Book, Contacts, VersaMail and
 // Web, the outer pair higher, round either side of a round five-way.
-// ASSUMPTION: key ids until the board's keyboard driver says otherwise: the 30 thumb keys then
-// Function, Caps, Symbol and Menu as tungstenCKey(0..33), Home as keyIdHome.
+// The 30 thumb keys, then Function, Caps, Space and Menu, are tungstenCKey(0..33).
 constexpr int tungstenCStripHeight=194;
 inline const DeviceControlProfile& tungstenCControls() {
     static const std::vector<DeviceButton> keys=[] {
@@ -783,7 +778,7 @@ inline const DeviceControlProfile& tungstenCControls() {
                          DeviceControlIcon::legend,10});
         k.push_back({tungstenCKey(30),{27,107,37,18},"Function",DeviceControlIcon::legend,9});
         k.push_back({tungstenCKey(31),{72,107,36,18},"Caps and Find",DeviceControlIcon::legend,9});
-        k.push_back({tungstenCKey(32),{116,107,88,18},"Symbol",DeviceControlIcon::legend,9});
+        k.push_back({tungstenCKey(32),{116,107,88,18},"Space",DeviceControlIcon::legend,9});
         k.push_back({tungstenCKey(33),{212,107,36,18},"Menu",DeviceControlIcon::legend,9});
         k.push_back({keyIdHome,{256,107,37,18},"Home",DeviceControlIcon::home,9});
         return k;

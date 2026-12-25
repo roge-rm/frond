@@ -20,6 +20,15 @@ constexpr uint8_t cis[] = {
     0xff,
 };
 
+// The board record at 0x390000: an empty first entry, the MAC address as entry 0x101 and the end entry.
+constexpr uint32_t boardRecordPage = 0x390000 >> 7;
+constexpr auto mac = HhePrismCf::mac;
+constexpr uint16_t boardRecord[] = {
+    2, 0x0001, 0,
+    4, 0x0101, uint16_t(mac[0] | mac[1] << 8), uint16_t(mac[2] | mac[3] << 8), uint16_t(mac[4] | mac[5] << 8),
+    2, 0x0000, 0,
+};
+
 bool validWidth(uint32_t offset, unsigned width, unsigned limit) {
     return (width == 1 || width == 2 || width == 4) && offset < limit &&
            width <= limit - offset && !(offset & (width - 1));
@@ -138,7 +147,8 @@ uint16_t HhePrismCf::transferAux(bool writing, uint16_t value) {
         if (page == aux.end() && aux.size() < auxPageLimit) page = aux.try_emplace(key).first;
         if (page != aux.end()) page->second[word] = value;
     } else {
-        value = page == aux.end() ? 0 : page->second[word];
+        value = page != aux.end() ? page->second[word]
+              : board == Board::palm && key == boardRecordPage && word < std::size(boardRecord) ? boardRecord[word] : 0;
     }
     auxOffset &= 0x0300;
     if (word + 1 == auxPageWords) ++auxPage;
@@ -166,7 +176,7 @@ std::vector<uint8_t> HhePrismCf::save() {
 
 bool HhePrismCf::load(const uint8_t* bytes, size_t size) {
     if (!bytes || size > maxSnapshotBytes) return false;
-    HhePrismCf candidate;
+    HhePrismCf candidate(board);
     StateReader state(bytes, size);
     uint16_t version = 0, pages = 0;
     std::vector<uint8_t> card;
