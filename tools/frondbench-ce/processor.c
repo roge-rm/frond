@@ -174,8 +174,10 @@ static void code_test(const char *name, DWORD bytes)
     test(name, 1, "op", bytes / 4, w_code, &bytes, NULL);
 }
 
-/* The clock worked out from adds, which take one cycle each on the processors these handhelds have. */
-/* The middle speed in kHz, or 0 when stopped. */
+/*
+ * The clock worked out from adds, which take one cycle each on the processors these handhelds have. Returns the fastest
+ * pass in kHz, as other programs can only make a pass slower, or 0 when stopped.
+ */
 U64 run_clock_speed(const char *name)
 {
     U64 t, all[PASSES], khz;
@@ -196,7 +198,7 @@ U64 run_clock_speed(const char *name)
         all[j] = khz;
     }
     value(name, 1, all[0], all[1], all[2], "kHz");
-    return all[1];
+    return all[PASSES - 1];
 }
 
 void run_cpu(void)

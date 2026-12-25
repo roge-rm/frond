@@ -148,7 +148,13 @@ static void first_file(void)
 static U64 g_slowest, g_fastest;
 static void check_speed(const char *name)
 {
-    U64 khz = run_clock_speed(name);
+    HANDLE me = GetCurrentThread();
+    int priority = GetThreadPriority(me);
+    U64 khz;
+    /* Windows may still be drawing after the part before. */
+    SetThreadPriority(me, THREAD_PRIORITY_HIGHEST);
+    khz = run_clock_speed(name);
+    SetThreadPriority(me, priority);
     if (!khz) return;
     if (!g_slowest || khz < g_slowest) g_slowest = khz;
     if (khz > g_fastest) g_fastest = khz;
