@@ -299,7 +299,8 @@ class LegacyKey {
         Bytes data(1024);
         uint32_t type = 0, size = uint32_t(data.size());
         if (!Found(FrondRapiRegQueryValue(client, key, Wide(name).data(), &type, data.data(), &size))) return {};
-        if (type != wanted || size > data.size()) Refused();
+        // An empty value isn't a missing one.
+        if (type != wanted || !size || size > data.size()) Refused();
         data.resize(size);
         return data;
     }
