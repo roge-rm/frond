@@ -195,6 +195,7 @@ class SocClieTj : public SoC, public RomPace, private MemoryStickSlot {
     void detachMemoryStick() override;
     void swapMemoryStickOnLoad(bool swap) override;
     void finishMemoryStickSwap() override { ApplyStick(); }
+    bool LightOn() const;
     bool RunToStop(uint64_t ticks);
     void EndGuestCall();
     bool SetPins(unsigned port, uint32_t values, uint32_t mask);

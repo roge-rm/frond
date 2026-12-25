@@ -26,16 +26,17 @@ constexpr auto runHostLimit = std::chrono::milliseconds(12);
 // low) and PD9 (battery supervisor).
 constexpr uint32_t chargingPinA = 1u << 1, stickPinB = 1u << 8, idlePinsB = stickPinB | (1u << 9) | (1u << 14), penPinC = 1u << 13,
                    idlePinsD = 1u << 9;
-// The TJ25's Hold slider (SonyDAL 0xee4: on while PB9 is low) and light (SonyDAL 0x1574: PA7 low lights it).
+// The Hold slider of the TJ25 and TJ27 (SonyDAL 0xee4 and 0x10d8: on while PB9 is low), and the light: PA7 low lights
+// it on the TJ25 (SonyDAL 0x1574), the companion chip's pin 4.1 low on the TJ27 (SonyDAL 0x18bc).
 constexpr uint32_t holdPinB = 1u << 9;
-constexpr unsigned lightPinA = 7;
+constexpr unsigned lightPinA = 7, lightPinAsic = 1;
 
 // The TJ25 and TJ35 have the key columns on PA20 to PA22, the TJ27 and TJ37 on PC3 to PC6 with PC6's never pressed.
 // PA18 is low with the lens cover open, as it always is here.
 // ASSUMPTION "CLIÉ TJ27 switches": PA17, PB10, PB15 and PB20 idle high.
 constexpr ClieTjWiring directWiring{1u << 9, 2, 1u << 4, 1u << 5, 2, (1u << 6) | (1u << 8), false, false, false, holdPinB};
 constexpr ClieTjWiring codecWiring{1u << 9, 2, 1u << 4, 1u << 5, 2, (1u << 6) | (1u << 8), true, false, false, 0};
-constexpr ClieTjWiring asicWiring{1u << 7, 0, 1u << 19, 1u << 20, 3, (1u << 8) | (1u << 10), false, true, false, 0};
+constexpr ClieTjWiring asicWiring{1u << 7, 0, 1u << 19, 1u << 20, 3, (1u << 8) | (1u << 10), false, true, false, holdPinB};
 constexpr ClieTjWiring asicCodecWiring{1u << 7, 0, 1u << 19, 1u << 20, 3, (1u << 8) | (1u << 10), true, true, true, 0};
 
 // How long the wheel stays at each quarter of a notch, in CLK32 ticks (about 6 ms). The DAL takes an edge after
@@ -332,13 +333,18 @@ bool SocClieTj::SetHoldSwitch(bool on) {
     return wiring.holdPinB && !halted && SetPins(1, on ? 0 : wiring.holdPinB, wiring.holdPinB);
 }
 
-// The DAL lights the green light on PA7 with PA1 high (0x2e4c) and puts it out for sleep (0x3eb0).
+// The DAL lights the green light with PA1 high (TJ25 0x2e4c, TJ27 0x24b4) and puts it out for sleep.
+bool SocClieTj::LightOn() const {
+    if (!wiring.asic) return imx1MachineGpioDrivenLow(machine, 0, lightPinA);
+    return !(imx1MachineClieBoard(machine)->asicPort(0) >> lightPinAsic & 1);
+}
+
 // ASSUMPTION "CLIÉ TJ charge light": the charger lights it orange itself, as the DAL leaves it off with PA1 low.
 SoC::Attention SocClieTj::GuestAttention() {
     Attention a;
     if (halted) return a;
     if (battery.ChargeInProgress()) a.ledColour = ledGreen | ledRed;
-    else if (imx1MachineGpioDrivenLow(machine, 0, lightPinA)) a.ledColour = ledGreen;
+    else if (LightOn()) a.ledColour = ledGreen;
     return a;
 }
 
