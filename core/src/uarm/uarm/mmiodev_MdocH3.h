@@ -33,7 +33,7 @@ public:
             .Do(typename T::Pack8() << transfer << error << powerMode);
     }
 
-    bool StateValid() const { return position < sectorBytes && remaining <= 256 && transfer <= out; }
+    bool StateValid() const { return position < sectorBytes && remaining <= 256 && transfer <= out && (transfer == none || remaining); }
 
 private:
     enum Transfer : uint8_t { none, in, out };

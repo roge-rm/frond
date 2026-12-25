@@ -44,12 +44,11 @@ bool DiskOnChipG4::SectorProgrammed() {
 
 uint16_t DiskOnChipG4::NextWord() {
     if (command == 0x70) return failed ? 1 : 0;
-    if (column + 1u >= pageBytes) {
-        column = pageBytes;
-        return 0xffff;
-    }
-    const auto* row = Row(page * rowsPerPage + column / rowSize) + column % rowSize;
-    column += 2;
+    // A read in the middle of writing a page can come after an odd byte.
+    const unsigned even = column & ~1u;
+    if (even >= pageBytes) return 0xffff;
+    const auto* row = Row(page * rowsPerPage + even / rowSize) + even % rowSize;
+    column = even + 2;
     return row[0] | row[1] << 8;
 }
 
@@ -64,9 +63,14 @@ void DiskOnChipG4::Append(uint8_t value) {
     if (programming && column < pageBytes) pending[column++] = value;
 }
 
+void DiskOnChipG4::StopProgramming() {
+    if (programming) column &= ~1u;  // reads are by the word
+    programming = false;
+}
+
 void DiskOnChipG4::Program() {
     if (!programming) return;
-    programming = false;
+    StopProgramming();
     failed = page >= rowCount / rowsPerPage;
     std::array<uint8_t, rowSize> row;
     for (unsigned sector = 0; sector < rowsPerPage && !failed; ++sector) {
@@ -94,7 +98,8 @@ bool DiskOnChipG4::Command(uint8_t value) {
     command = value;
     switch (value) {
         case 0xff:
-            reliable = failed = programming = false;
+            StopProgramming();
+            reliable = failed = false;
             addressCount = 0;
             return true;
         case 0xa3: case 0xa4:

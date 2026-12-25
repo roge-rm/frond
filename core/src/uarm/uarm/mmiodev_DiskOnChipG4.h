@@ -40,7 +40,10 @@ public:
             .DoBool(reliable).DoBool(failed).DoBool(programming);
     }
 
-    bool StateValid() const { return addressCount <= address.size() && column <= pageBytes; }
+    // The column is only odd between two single bytes of a page being written.
+    bool StateValid() const {
+        return addressCount <= address.size() && column <= pageBytes && (programming || !(column & 1));
+    }
 
 private:
     bool Command(uint8_t value);
@@ -50,6 +53,7 @@ private:
     uint16_t NextWord();
     uint16_t DataPort();
     void Append(uint8_t value);
+    void StopProgramming();
     const uint8_t* Row(uint32_t row);
     bool SectorProgrammed();
     void Program();
