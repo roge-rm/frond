@@ -531,15 +531,17 @@ std::string ActiveSyncSession::ReplicatePocketOutlook(FrondRapi* client, SyncPro
 
     const auto lost = [&] { return pipes[0]->Ended() || pipes[1]->Ended() || !FrondRapiConnected(client); };
     // Two connections for every kind. The handheld sometimes hangs when they end and then starts no more of them, so
-    // there are only new ones once a kind has failed.
+    // there are only new ones once a kind has failed or the handheld has closed them.
     struct Replication {
         ActiveSyncSession& session;
+        const std::vector<std::shared_ptr<SyncPipe>> pipes;
         SyncPipe::End command, data;
         RraClient rra;
         Replication(ActiveSyncSession& session, const std::vector<std::shared_ptr<SyncPipe>>& taken)
-            : session(session), command(taken[0], &session.clock), data(taken[1], &session.clock),
+            : session(session), pipes(taken), command(taken[0], &session.clock), data(taken[1], &session.clock),
               rra(command, data, {int(session.waits.answer.count()), int(session.waits.listed.count())}) {}
         ~Replication() { session.CloseReplication(); }
+        bool Ended() const { return pipes[0]->Ended() || pipes[1]->Ended(); }
     };
     std::unique_ptr<Replication> open;
     const auto start = [&](const std::vector<PimKind>& left) {
@@ -575,6 +577,7 @@ std::string ActiveSyncSession::ReplicatePocketOutlook(FrondRapi* client, SyncPro
         const auto zone = kind == PimKind::calendar ? ReadActiveSyncTimeZone(client) : std::string();
         if (!FrondRapiConnected(client)) throw std::runtime_error("Windows Mobile disconnected.");
         if (kind == PimKind::calendar && zone.empty()) throw std::runtime_error("Couldn't read the handheld's time zone.");
+        if (open && open->Ended()) open.reset();
         if (!open) start({kinds.begin() + long(at), kinds.end()});
         PocketOutlookOffered(open->rra, kind);
         // Until here nothing of this kind has changed on either side.
@@ -595,6 +598,7 @@ std::string ActiveSyncSession::ReplicatePocketOutlook(FrondRapi* client, SyncPro
             open.reset();
             throw;
         }
+        if (counts.closed) open.reset();
         finish();
         return counts;
     };

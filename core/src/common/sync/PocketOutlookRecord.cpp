@@ -35,7 +35,7 @@ constexpr PhoneField contactPhones[]{
     {0x4093, ContactPhone::email2}, {0x40a3, ContactPhone::email3}, {0x4009, ContactPhone::pager},
     {0x3a1c, ContactPhone::mobile},
 };
-constexpr uint16_t noteId = 0x0017, birthdayId = 0x4001, anniversaryId = 0x4003, categoryId = rraCategoriesId,
+constexpr uint16_t noteId = rraNoteId, birthdayId = 0x4001, anniversaryId = 0x4003, categoryId = rraCategoriesId,
                    fileAsId = 0x4013;
 // A task's. The date it was done and whether it is share a number.
 constexpr uint16_t subjectId = 0x0037, importanceId = 0x0026, privateId = 0x0004, startId = 0x4104, dueId = 0x4105,
@@ -114,11 +114,18 @@ std::string Date(const RraValue* value) {
     return ticks ? DateText(int64_t(ticks / dayTicks)) : std::string();
 }
 
-// Plain text or a Pocket Word note. Nothing for one with a drawing or other formatting.
+bool IsPwi(const RraValue& value) {
+    static constexpr char pwi[] = "{\\pwi";
+    return value.data.size() >= 5 && std::equal(pwi, pwi + 5, value.data.begin());
+}
+
+// Plain text or the typed text of a Pocket Word note. Nothing when that can't be read.
 std::optional<std::string> Note(const RraValue* value) {
     if (!value) return std::string();
-    static constexpr char pwi[] = "{\\pwi";
-    if (value->data.size() >= 5 && std::equal(pwi, pwi + 5, value->data.begin())) return ReadPwiNote(value->data);
+    if (IsPwi(*value)) {
+        auto typed = ReadPwiNote(value->data);
+        return typed ? typed : ReadDrawnPwiNote(value->data);
+    }
     Bytes text = value->data;
     // An odd length is made even with one of these.
     while (!text.empty() && (text.back() == 0 || text.back() == 3)) text.pop_back();
@@ -208,7 +215,7 @@ void ApplyCategories(const RraRecord& in, PimRecord& record, const RraRecord* ha
 }
 // shown is the record as it is now.
 void EditNote(RraRecord& record, const PimRecord& from, const PimRecord& shown) {
-    if (Note(Find(record, noteId)) && Field(from, "note") != Field(shown, "note"))
+    if (!RraKeepsNote(record) && Field(from, "note") != Field(shown, "note"))
         Set(record, noteId, blobType, NoteData(Field(from, "note")));
 }
 void EditCategories(RraRecord& record, const PimRecord& from, const PimRecord& shown) {
@@ -667,6 +674,11 @@ Bytes RraRepeatData(const RraRepeat& repeat) {
     put(0);
     put(uint32_t(start) * dayMinutes), put(ends ? uint32_t(until) * dayMinutes : noEnd);
     return out;
+}
+
+bool RraKeepsNote(const RraRecord& record) {
+    const auto* note = Find(record, noteId);
+    return note && (IsPwi(*note) ? !ReadPwiNote(note->data) : !Note(note));
 }
 
 bool RraTaskKeepsRepeat(const RraRecord& record) { return !TaskRepeat(record); }

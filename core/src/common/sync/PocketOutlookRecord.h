@@ -16,8 +16,8 @@ namespace frondSync {
 // the record as it was before, only what is different since then is put in.
 void ApplyRraContact(const RraRecord& in, PimRecord& contact, const RraRecord* had = nullptr);
 // Changes the properties whose text in the record differs from the contact's, and leaves every other as it is:
-// those that aren't known, categories after the first, numbers the contact has no room for, and a note that
-// can't be read as text. An empty record becomes a new one.
+// those that aren't known, categories after the first, numbers the contact has no room for, and a note with a
+// drawing. An empty record becomes a new one.
 void EditRraContact(RraRecord& record, const PimRecord& contact);
 
 // The same for a task. A property like one already there may be needed to show it, and a new one gets all that the
@@ -52,6 +52,11 @@ bool operator==(const RraRepeat& a, const RraRepeat& b);
 std::optional<RraRepeat> ReadRraRepeat(const Bytes& pattern, size_t* rest = nullptr);
 // Up to the end date, without moved. Empty when there's no first date or it's out of range.
 Bytes RraRepeatData(const RraRepeat& repeat);
+
+// The note has a drawing, or something else in it that can't be read. It's never written, so it stays as it is on the
+// handheld whatever the profile's says. Its typed text can still be shown here.
+constexpr uint16_t rraNoteId = 0x0017;
+bool RraKeepsNote(const RraRecord& record);
 
 // Every kind of record has these. The handheld sorts them, a contact here has one: the first in the record as it's
 // kept with its link, where ShowRraCategory puts it.

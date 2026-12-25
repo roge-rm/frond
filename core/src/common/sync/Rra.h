@@ -67,8 +67,11 @@ class RraClient {
     std::vector<RraType> Types();
     // What it said, or nothing before that.
     const std::vector<RraType>& KnownTypes() const { return types; }
-    // Asks for the records of these types, and waits for their lists. Only once, after Types.
+    // Asks for the records of these types, and waits for their lists. Only once, after Types. A type can be late with
+    // its list once another has one.
     void Subscribe(const std::set<uint32_t>& wanted);
+    // Waits for the list of a late type. Throws when it doesn't come, which leaves the others as they are.
+    void Listed(uint32_t type);
     // The records there are now, with those written here, and those that changed since the handheld last had them marked as synced.
     const std::set<uint32_t>& Ids(uint32_t type) const;
     const std::set<uint32_t>& Changed(uint32_t type) const;
@@ -88,6 +91,8 @@ class RraClient {
     uint32_t Write(uint32_t type, uint32_t id, const Bytes& record);
     // Whether the handheld has this record now. Once the connection is closed that's what it last said.
     bool Has(uint32_t type, uint32_t id);
+    // Whether the handheld still answers, by asking for this record. After a refusal it can have closed the connection.
+    bool Answers(uint32_t type, uint32_t id);
     // Also fine when the handheld doesn't have it any more.
     void Delete(uint32_t type, uint32_t id);
     // How large a record can be to write it: one piece. The handheld refuses the pieces librra makes of a larger one.
