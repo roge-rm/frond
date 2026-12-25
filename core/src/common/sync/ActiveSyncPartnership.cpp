@@ -314,16 +314,22 @@ struct LegacySlots {
 
 LegacySlots ReadLegacySlots(FrondRapi* client, const Identity& identity) {
     LegacySlots slots;
+    bool taken = false;
     for (unsigned slot = 1; slot <= 2; ++slot) {
         LegacyKey key(client);
         const uint32_t id = key.Open(std::string(legacyPartners) + "\\P" + std::to_string(slot)) ? key.Number("PId") : 0;
         if (!id) {
             if (!slots.empty) slots.empty = slot;
-        } else if (!slots.ours && std::to_string(id) == identity.id) {
+        } else if (std::to_string(id) == identity.id) {
             const auto name = key.Text("PName");
-            if (std::equal(name.begin(), name.end(), identity.host.begin(), identity.host.end())) slots.ours = slot;
+            if (!std::equal(name.begin(), name.end(), identity.host.begin(), identity.host.end())) taken = true;
+            else if (!slots.ours) slots.ours = slot;
         }
     }
+    // The handheld can't tell two with the same number apart.
+    if (taken && (slots.ours || slots.empty))
+        throw std::runtime_error("Another computer's partnership on the handheld has the same number as this one. "
+                                 "Delete it there to sync Pocket Outlook.");
     return slots;
 }
 
