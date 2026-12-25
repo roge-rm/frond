@@ -181,6 +181,13 @@ void PppServer::Network(uint64_t now) {
     }
 }
 
+void PppServer::Echo() {
+    if (phase != Phase::Network || !LcpOpen()) return;
+    std::vector<uint8_t> data;
+    Put32(data, askMagic ? magic : 0);
+    Control(protocolLcp, EchoRequest, ++nextId, data);
+}
+
 void PppServer::Text(const std::string& text) { out.insert(out.end(), text.begin(), text.end()); }
 
 // Takes any login and password, one line each, then starts PPP.

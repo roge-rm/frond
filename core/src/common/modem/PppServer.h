@@ -50,6 +50,11 @@ class PppServer : public ModemLine {
     bool LcpOpen() const { return lcp.ackedOurs && lcp.ackedTheirs; }
     bool IpcpOpen() const { return ipcp.ackedOurs && ipcp.ackedTheirs; }
     size_t Available() const { return out.size(); }
+    // Sends an LCP Echo-Request once the network is up. Without data, it and the answer stay under 40 bytes on the
+    // wire, whatever gets escaped. The answer is ignored.
+    void Echo();
+    // The start of a frame has come without its end.
+    bool MidFrame() const { return inFrame && !frame.empty(); }
     // Frames dropped for a bad FCS or length.
     unsigned BadFrames() const { return badFrames; }
     // Login and password as typed at the prompt, and the PAP peer ID.

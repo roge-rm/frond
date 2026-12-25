@@ -8,11 +8,10 @@
 //
 // The handheld sends CLIENT when the cable goes in or the port opens, so read the port from the moment it opens and
 // give the link every byte, without flushing any. The emulated rx1950 sends it four times in about 10 seconds if
-// nobody answers, then nothing until the cable is out and in again. A real rx5915 on USB was only seen to send it
-// once. So after the cable went in, a link that is still waiting after 15 seconds most likely won't get one: close the
-// port, open it again with a new link and session, and if that doesn't bring it, ask for the cable to be taken out and
-// put back. After a connection that was cut, wait longer: a real Pocket PC 2003 handheld took about 35 seconds to send
-// it, and this hasn't been measured on Windows Mobile 5.
+// nobody answers, then nothing until the cable is out and in again. On a real rx5915 on USB, opening the port again
+// after a sync brings none. Turn DTR off for 2 seconds first, and it comes 0.6 to 1.4 seconds after the port opens.
+// After a CLIENT that wasn't answered the next one took about 60 seconds, measured once, so wait longer than that
+// before asking for the cable to be taken out and put back.
 
 #include <cstddef>
 #include <cstdint>
@@ -27,7 +26,8 @@ namespace frondNet {
 // had a link before.
 class SerialSyncLink {
    public:
-    // session has Transport::serial. usb is for a USB serial cable, which works the same for now.
+    // session has Transport::serial. usb is for a USB serial cable (ttyUSB). The link then sends short PPP
+    // echoes when the handheld goes quiet, as Linux can hold back its last bytes.
     SerialSyncLink(std::shared_ptr<frondSync::ActiveSyncSession> session, bool usb);
     // The same as Lost.
     ~SerialSyncLink();
