@@ -57,7 +57,8 @@ bool rx1950IsCeos(const uint8_t* data, size_t size) {
     return data && size == rx1950Ceos5.bytes && crc::CRC32(data, size) == rx1950Ceos5.crc32;
 }
 
-// FROND_RX1950_UART_TRACE: every byte UART0 and UART2 send and take from a host, to stderr.
+// FROND_RX1950_UART_TRACE: every byte UART0 and UART2 send and take from a host, to stderr. Nothing taken from
+// the host once a sync has sent a password.
 namespace {
     const bool uartTrace = std::getenv("FROND_RX1950_UART_TRACE");
 }
@@ -291,7 +292,7 @@ void SocS3C2442::PumpUart(unsigned channel, uint64_t t) {
         value = infraredPort->hooks.read(infraredPort->hooks.context);
     }
     if (value & ~0xffu) return;
-    if (uartTrace)
+    if (uartTrace && !PasswordGiven())
         std::fprintf(stderr, "uart%u %.6f rx %02x (ULCON %02x UCON %04x UFCON %02x UMCON %02x baud %u)\n", channel,
                      t / 1e9, unsigned(value), uart.ulcon, uart.ucon, uart.ufcon, uart.umcon, unsigned(baud));
     machine->uartReceive(channel, uint8_t(value));
@@ -369,10 +370,15 @@ UsbDevicePort SocS3C2442::GetUsbPort() { return machine->usbPort(); }
 
 std::shared_ptr<frondSync::ActiveSyncSession> SocS3C2442::StartActiveSync(bool listApplications) {
     StopSerialActiveSync();
-    usbDesktop.reset();
+    StopActiveSync();
     activeSync = std::make_shared<frondSync::ActiveSyncSession>(false, listApplications);
     activeSync->Start();
     return activeSync;
+}
+
+bool SocS3C2442::PasswordGiven() {
+    passwordGiven |= (activeSync && activeSync->passwordGiven) || (serialSync && serialSync->session->passwordGiven);
+    return passwordGiven;
 }
 
 bool SocS3C2442::ActiveSyncRunning() const {
@@ -381,6 +387,7 @@ bool SocS3C2442::ActiveSyncRunning() const {
 
 void SocS3C2442::StopActiveSync() {
     usbDesktop.reset();
+    PasswordGiven();
     activeSync.reset();
 }
 
@@ -400,6 +407,7 @@ bool SocS3C2442::StopSerialActiveSync() {
     if (!serialSync) return false;
     if (serialPort && serialPort->context == serialSync.get()) serialPort->Detach();
     serialSync->session->Stop();
+    PasswordGiven();
     serialSync.reset();
     return true;
 }
@@ -504,12 +512,14 @@ SocS3C2442* SocS3C2442::Create(const uint8_t* cebl, size_t size, uint8_t* flash,
         s->ApplyHostInputs();
         s->StateChanged();
     };
-    // FROND_RX1950_USB_TRACE: every guest access to the USB device controller and every host packet, to stderr.
+    // FROND_RX1950_USB_TRACE: every guest access to the USB device controller and every host packet, to stderr. No
+    // reads once a sync has sent a password.
     if (std::getenv("FROND_RX1950_USB_TRACE")) {
         soc->machine->mmioTrace = [s = soc.get()](uint32_t pc, uint32_t address, unsigned size, bool write, uint32_t value) {
             const bool gpio = (address >= 0x560000d0 && address <= 0x560000d8) || address == 0x56000080 ||
                               (address >= 0x56000060 && address <= 0x56000068) || address == 0x5600008c;
             if ((address & 0xff000000) != 0x52000000 && !(gpio && write)) return;
+            if (!write && s->PasswordGiven()) return;
             std::fprintf(stderr, "usbd %.6f pc %08x %s %03x %0*x\n", s->machine->nanoseconds() / 1e9, pc, write ? "W" : "R",
                          address & 0xfff, int(size * 2), value);
             if (gpio) std::fprintf(stderr, "  GPJCON %08x GPJDAT %08x CLKCON %08x MISCCR %08x vbus %d\n", s->machine->gpio.con[S3cGpio::j],
@@ -747,8 +757,7 @@ void SocS3C2442::Reset() {
     SoC::Reset();
     if (!networkSimulation.Frozen()) {
         router.reset();
-        usbDesktop.reset();
-        activeSync.reset();
+        StopActiveSync();
     }
     DisarmMicrophone();
     machine->reset();
@@ -760,8 +769,7 @@ void SocS3C2442::HardReset() {
     SoC::Reset();
     if (!networkSimulation.Frozen()) {
         router.reset();
-        usbDesktop.reset();
-        activeSync.reset();
+        StopActiveSync();
     }
     DisarmMicrophone();
     // The partition table's own start, so another ROM's store isn't cut into.
@@ -795,8 +803,7 @@ bool SocS3C2442::Load(size_t savestateSize, void* savestateData) {
     machine->nand.dropCache();
     if (!networkSimulation.Frozen()) {
         router.reset();
-        usbDesktop.reset();
-        activeSync.reset();
+        StopActiveSync();
     }
     LoadCard();
     if (!RestoringCheckpoint()) DisarmMicrophone();

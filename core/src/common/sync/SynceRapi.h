@@ -40,6 +40,10 @@ uint32_t FrondRapiRegOpenKey(FrondRapi* client, uint32_t key, const uint16_t* su
 uint32_t FrondRapiRegQueryValue(FrondRapi* client, uint32_t key, const uint16_t* name, uint32_t* type, void* data,
                                 uint32_t* size);
 uint32_t FrondRapiRegCloseKey(FrondRapi* client, uint32_t key);
+// Opens a key, or makes it when it isn't there, and sets a value. Only RAPI 1: the others get error 50.
+uint32_t FrondRapiRegCreateKey(FrondRapi* client, uint32_t key, const uint16_t* subKey, uint32_t* result);
+uint32_t FrondRapiRegSetValue(FrondRapi* client, uint32_t key, const uint16_t* name, uint32_t type, const void* data,
+                              uint32_t size);
 uint32_t FrondRapiOpenFile(FrondRapi* client, const uint16_t* path);
 bool FrondRapiRead(FrondRapi* client, uint32_t handle, void* data, uint32_t capacity, uint32_t* count);
 bool FrondRapiMakeDirectory(FrondRapi* client, const uint16_t* path);

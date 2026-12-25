@@ -25,6 +25,13 @@ struct AirSyncRequest {
     Bytes body;
 };
 
+// A contact's numbers and addresses under the names AirSync and Pocket Outlook share. A record keeps them in
+// seven slots with Palm labels, so every Windows CE handheld goes through here.
+enum class ContactPhone { work, work2, home, home2, workFax, homeFax, radio, car, email, email2, email3, companyMain, pager, mobile };
+// Puts these in the record. One of known with no value is cleared, any other is left alone.
+void ApplyContactPhones(const std::map<ContactPhone, std::string>& phones, const std::set<ContactPhone>& known,
+                        PimRecord& record);
+
 struct AirSyncResponse {
     int status{200};
     std::vector<std::pair<std::string, std::string>> headers;

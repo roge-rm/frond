@@ -238,6 +238,28 @@ static uint32_t LegacyRegCloseKey(FrondRapi* client, uint32_t key) {
     return LegacyRegistryCall(client);
 }
 
+static uint32_t LegacyRegCreateKey(FrondRapi* client, uint32_t key, const uint16_t* subKey, uint32_t* result) {
+    RapiContext* rapi = &client->rapi;
+    if (!rapi_context_begin_command(rapi, 0x20) || !rapi_buffer_write_uint32(rapi->send_buffer, key) ||
+        !rapi_buffer_write_string(rapi->send_buffer, subKey) ||
+        !rapi_buffer_write_uint32(rapi->send_buffer, 0)) return ERROR_GEN_FAILURE;
+    // Sent without a class. The answer is the key, then whether it's new.
+    const uint32_t status = LegacyRegistryCall(client);
+    if (!status && !rapi_buffer_read_uint32(rapi->recv_buffer, result)) return ERROR_GEN_FAILURE;
+    return status;
+}
+
+static uint32_t LegacyRegSetValue(FrondRapi* client, uint32_t key, const uint16_t* name, uint32_t type,
+                                  const void* data, uint32_t size) {
+    RapiContext* rapi = &client->rapi;
+    RapiBuffer* send = rapi->send_buffer;
+    if (!rapi_context_begin_command(rapi, 0x27) || !rapi_buffer_write_uint32(send, key) ||
+        !rapi_buffer_write_optional_string(send, name) || !rapi_buffer_write_uint32(send, type) ||
+        !rapi_buffer_write_optional(send, data, size, true) || !rapi_buffer_write_uint32(send, size))
+        return ERROR_GEN_FAILURE;
+    return LegacyRegistryCall(client);
+}
+
 static uint32_t LegacyCreateFile(FrondRapi* client, const uint16_t* path, uint32_t access, uint32_t share,
                                  uint32_t disposition, uint32_t attributes) {
     RapiContext* rapi = &client->rapi;
@@ -500,6 +522,19 @@ uint32_t FrondRapiRegCloseKey(FrondRapi* client, uint32_t key) {
         !rapi2_context_call(rapi) || !rapi_buffer_read_uint32(rapi->recv_buffer, &rapi->last_error) ||
         !rapi_buffer_read_int32(rapi->recv_buffer, &status)) return 31;
     return (uint32_t)status;
+}
+
+uint32_t FrondRapiRegCreateKey(FrondRapi* client, uint32_t key, const uint16_t* subKey, uint32_t* result) {
+    if (client->legacy) return LegacyRegCreateKey(client, key, subKey, result);
+    client->rapi.last_error = 50;  // ERROR_NOT_SUPPORTED
+    return 50;
+}
+
+uint32_t FrondRapiRegSetValue(FrondRapi* client, uint32_t key, const uint16_t* name, uint32_t type, const void* data,
+                              uint32_t size) {
+    if (client->legacy) return LegacyRegSetValue(client, key, name, type, data, size);
+    client->rapi.last_error = 50;
+    return 50;
 }
 
 static uint32_t CreateFile(FrondRapi* client, const uint16_t* path, uint32_t access, uint32_t share,
