@@ -30,6 +30,8 @@ class PppServer : public ModemLine {
         bool legacyActiveSyncUsb = false;
         // Zero the IP packets and the bytes for the modem once they've gone, as they can hold a password.
         bool wipe = false;
+        // Give addresses for the NetBIOS name servers too, as Windows Mobile asks for them.
+        bool netbiosServers = false;
     };
     enum class Phase { Idle, Login, Establish, Authenticate, Network, Terminating, Down };
 
