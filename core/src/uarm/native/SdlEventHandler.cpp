@@ -500,7 +500,7 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
                         }
                     } else if (tungstenC.key) {
                         builtIn = tungstenC.key;
-                        if (tungstenC.function) modifier = tungstenCKey(30);
+                        modifier = tungstenC.modifier;
                     } else if (treo.key) {
                         builtIn = treo.key;
                         if (treo.option) modifier = treoKey(20);

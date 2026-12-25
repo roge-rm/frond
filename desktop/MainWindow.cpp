@@ -1957,7 +1957,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
                "Escape: Power, on devices with a power key in the button bar, except the de-NVFS E2\n"
                "On the Tungsten E2 and E3, F1 to F4 are Calendar, Contacts, Tasks and Note Pad.\n"
                "On the Zire 72, F1 to F4 are Calendar, Contacts, Music and Camera, and F5 is the side voice button.\n"
-               "On the Tungsten C, the host keyboard types, Shift is Caps, Alt is the blue key, F1 to F4 are Date Book, Contacts, VersaMail and Web, F6 is Home, the Menu key is Menu, and the number pad's Enter is centre select.\n"
+               "On the Tungsten C, the host keyboard types, Alt is the blue key, Alt+Shift is Find, F1 to F4 are Date Book, Contacts, VersaMail and Web, F6 is Home, the Menu key is Menu, and the number pad's Enter is centre select.\n"
                "On the Zire 31, F1 and F2 are Calendar and Contacts.\n"
                "On the Palm Z22, F1 and F2 are Calendar and Contacts.\n"
                "On the Pilots, F1 to F4 are Date Book, Address, To Do and Memo Pad, and the up and down arrows scroll.\n"

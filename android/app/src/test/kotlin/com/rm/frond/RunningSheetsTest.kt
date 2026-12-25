@@ -503,7 +503,7 @@ class RunningSheetsTest {
     }
 
     @Test fun audioRowsFollowTheHardware() {
-        val vibrating = setOf("palm-tungsten-w", "palm-i705", "palm-m500", "palm-m505", "palm-m515", "palm-m520", "ibm-workpad-c500",
+        val vibrating = setOf("palm-tungsten-w", "palm-tungsten-c", "palm-i705", "palm-m500", "palm-m505", "palm-m515", "palm-m520", "ibm-workpad-c500",
             "sony-clie-t415", "sony-clie-t600c", "sony-clie-t615c", "sony-clie-t625c",
             "tapwave-zodiac-1", "tapwave-zodiac-2", "palm-treo650", "microsoft-device-emulator",
             "visor", "visor-deluxe", "visor-solo", "visor-platinum", "visor-edge", "visor-prism", "visor-neo", "visor-pro",

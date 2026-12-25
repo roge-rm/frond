@@ -397,40 +397,50 @@ inline KeyId hp360lxHostKey(SDL_Keysym key) {
 
 struct TungstenCHostKey {
     KeyId key{keyInvalid};
-    bool function{false};
+    KeyId modifier{keyInvalid};
 };
 
-// The Tungsten C's keys in tungstenCKey order, with the blue symbols typed through Function. Return is the
-// keyboard's Enter, so the number pad's Enter presses the five-way.
+// The Tungsten C's keys in tungstenCKey order, with the blue symbols typed through Function. Caps is only pressed
+// with a letter, as Function and Caps together open Find. Return is the keyboard's Enter, so the number pad's Enter
+// presses the five-way.
 inline TungstenCHostKey tungstenCHostKey(const SDL_Keysym& event) {
     constexpr int letters[]{10, 25, 23, 12, 2, 13, 14, 15, 7, 16, 17, 18, 27,
                             26, 8, 9, 0, 3, 11, 4, 6, 24, 1, 22, 5, 21};
-    if (event.sym >= SDLK_a && event.sym <= SDLK_z) return {tungstenCKey(letters[event.sym - SDLK_a])};
+    constexpr KeyId function = tungstenCKey(30), caps = tungstenCKey(31);
+    const bool shift = event.mod & KMOD_SHIFT;
+    if (event.sym >= SDLK_a && event.sym <= SDLK_z)
+        return {tungstenCKey(letters[event.sym - SDLK_a]), shift != bool(event.mod & KMOD_CAPS) ? caps : keyInvalid};
     const auto scan = event.scancode;
-    if (scan >= SDL_SCANCODE_1 && scan <= SDL_SCANCODE_0) return {tungstenCKey(scan - SDL_SCANCODE_1), true};
-    if (scan >= SDL_SCANCODE_KP_1 && scan <= SDL_SCANCODE_KP_0) return {tungstenCKey(scan - SDL_SCANCODE_KP_1), true};
+    if (scan >= SDL_SCANCODE_KP_1 && scan <= SDL_SCANCODE_KP_0) return {tungstenCKey(scan - SDL_SCANCODE_KP_1), function};
     switch (scan) {
+        case SDL_SCANCODE_UNKNOWN: return {};  // A controller presses the device's own buttons.
         case SDL_SCANCODE_BACKSPACE: case SDL_SCANCODE_DELETE: return {tungstenCKey(19)};
         case SDL_SCANCODE_TAB: return {tungstenCKey(20)};
-        case SDL_SCANCODE_PERIOD: case SDL_SCANCODE_KP_PERIOD: return {tungstenCKey(28)};
+        case SDL_SCANCODE_KP_PERIOD: return {tungstenCKey(28)};
+        case SDL_SCANCODE_KP_PLUS: return {tungstenCKey(12), function};
+        case SDL_SCANCODE_KP_MINUS: return {tungstenCKey(13), function};
+        case SDL_SCANCODE_KP_MULTIPLY: return {tungstenCKey(14), function};
+        case SDL_SCANCODE_KP_DIVIDE: return {tungstenCKey(11), function};
         case SDL_SCANCODE_RETURN: return {tungstenCKey(29)};
         case SDL_SCANCODE_KP_ENTER: return {keyIdSelect};
-        case SDL_SCANCODE_LALT: case SDL_SCANCODE_RALT: return {tungstenCKey(30)};
-        case SDL_SCANCODE_LSHIFT: case SDL_SCANCODE_RSHIFT: return {tungstenCKey(31)};
+        case SDL_SCANCODE_LALT: case SDL_SCANCODE_RALT: return {function};
+        case SDL_SCANCODE_LSHIFT: case SDL_SCANCODE_RSHIFT: return {event.mod & KMOD_ALT ? caps : keyInvalid};
         case SDL_SCANCODE_SPACE: return {tungstenCKey(32)};
         case SDL_SCANCODE_APPLICATION: case SDL_SCANCODE_MENU: return {tungstenCKey(33)};
         default: break;
     }
-    // Controller keys come without a scancode and press the device's own buttons.
-    if (scan == SDL_SCANCODE_UNKNOWN) return {};
-    switch (event.sym) {
-        case SDLK_SEMICOLON: return {tungstenCKey(10), true};
-        case SDLK_SLASH: return {tungstenCKey(11), true};
-        case SDLK_MINUS: return {tungstenCKey(13), true};
-        case SDLK_QUOTE: return {tungstenCKey(17), true};
-        case SDLK_COMMA: return {tungstenCKey(26), true};
-        default: return {};
-    }
+    if (!shift && scan >= SDL_SCANCODE_1 && scan <= SDL_SCANCODE_0) return {tungstenCKey(scan - SDL_SCANCODE_1), function};
+    // The symbols of a US keyboard. The rest are in Palm OS's on-screen keyboard.
+    struct Symbol { SDL_Keycode sym; bool shift; int key; };
+    constexpr Symbol symbols[]{
+        {SDLK_SLASH, false, 11}, {SDLK_MINUS, false, 13}, {SDLK_QUOTE, false, 17}, {SDLK_COMMA, false, 26},
+        {SDLK_SEMICOLON, true, 10}, {SDLK_EQUALS, true, 12}, {SDLK_8, true, 14}, {SDLK_MINUS, true, 15},
+        {SDLK_QUOTE, true, 16}, {SDLK_2, true, 18}, {SDLK_4, true, 21}, {SDLK_9, true, 22}, {SDLK_0, true, 23},
+        {SDLK_3, true, 24}, {SDLK_1, true, 25}, {SDLK_SLASH, true, 27}};
+    for (const auto& symbol : symbols)
+        if (event.sym == symbol.sym && shift == symbol.shift) return {tungstenCKey(symbol.key), function};
+    if (event.sym == SDLK_PERIOD && !shift) return {tungstenCKey(28)};
+    return {};
 }
 
 struct TreoHostKey {
