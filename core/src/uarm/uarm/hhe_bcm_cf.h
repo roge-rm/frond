@@ -54,6 +54,8 @@ class HheBcmCf final : public HheWifiCf {
     std::array<uint16_t, 4096> phy{};
     std::array<uint16_t, 256> radio{};
     bool psmStarted = false;
+    // The interrupt mask's low half is written and its high half isn't yet.
+    bool maskHalfWritten = false;
     uint64_t now = 0;
     uint8_t channel = 0;
     WifiAccessPoint ap;

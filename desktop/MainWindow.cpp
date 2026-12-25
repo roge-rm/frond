@@ -1037,7 +1037,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     connect(zaurusEthernet, &QPushButton::clicked, this, [this] {
         send(cfNetworkCommand(), frondFirmware::isIpaq210(runningDevice) ? "ne2000" : "ethernet");
     });
-    connect(zaurusWifi, &QPushButton::clicked, this, [this] { send("zaurus-cf-network", "wifi"); });
+    connect(zaurusWifi, &QPushButton::clicked, this, [this] { send(cfNetworkCommand(), "wifi"); });
     connect(zaurusCfReconnect, &QPushButton::clicked, this, [this] { send(cfNetworkCommand(), zaurusCfNetwork); });
     connect(zaurusCfNetworkEject, &QPushButton::clicked, this, [this] { send(cfNetworkCommand(), "off"); });
     cfCreate = button(tr("New card…"), "cfCreate", true);
@@ -1090,7 +1090,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             send("geofox-modem-state");
             return;
         }
-        const bool networkSlot = frondFirmware::isZaurus(runningDevice) || frondFirmware::isIpaq210(runningDevice);
+        const bool networkSlot = frondFirmware::hasCfNetworkSlot(runningDevice);
         send(networkSlot && zaurusCfNetwork.isEmpty() ? cfNetworkCommand() : "cf-state");
     });
     connect(zaurusCfProtect, &QCheckBox::clicked, this, [this](bool enabled) { send("cf-protect", enabled ? "on" : "off"); });
@@ -1905,7 +1905,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     connect(&client, &DesktopClient::ritaFlipState, this, &MainWindow::showRitaFlip);
     connect(&client, &DesktopClient::newtonCardState, this, &MainWindow::showNewtonCards);
     connect(&client, &DesktopClient::sliderState, this, [this](bool open) {
-        if (!frondFirmware::isTungstenSlider(currentDevice()) || runningPreferences.showKeyboard == open) return;
+        if (!frondFirmware::hasSlider(currentDevice()) || runningPreferences.showKeyboard == open) return;
         const auto before = runningPreferences;
         runningPreferences.showKeyboard = open;
         keyboardShow->setChecked(open);
@@ -2290,7 +2290,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             }
             return;
         }
-        if (command == "ipaq-cf-network") {
+        if (command == "ipaq-cf-network" || command == "clie-cf-network") {
             const auto previous = zaurusCfNetwork;
             if (ok) {
                 zaurusCfNetwork = message.section(' ', 0, 0);
@@ -2720,7 +2720,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             zaurusUpdateState.clear();
             send("zaurus-cf-network");
         }
-        if (!stopping && frondFirmware::isIpaq210(runningDevice) &&
+        if (!stopping && (frondFirmware::isIpaq210(runningDevice) || frondFirmware::isClieNx73(runningDevice)) &&
             (command == "reset" || command == "hard-reset"))
             send(cfNetworkCommand());
         // frond-68k's state replies go on with the card's key and flags: the first word says it.
@@ -2791,7 +2791,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         if (cardMove.stage != CardMove::None && continueCardMove(command, message)) return;
         if (exchangeStage != ExchangeStage::None) { exchangeResult(true, message); return; }
         if (command.startsWith("cf-")) refresh();
-        const bool cfNetworkSlot = frondFirmware::isZaurus(runningDevice) || frondFirmware::isIpaq210(runningDevice);
+        const bool cfNetworkSlot = frondFirmware::hasCfNetworkSlot(runningDevice);
         if (command == "cf-state" && !stopping && (!cfNetworkSlot || zaurusCfNetwork == "off")) {
             const auto dir = runningMachineDir();
             if (const auto slot = frondSessions::zaurusCfSwapOf(dir)) {
@@ -3282,7 +3282,7 @@ void MainWindow::refresh() {
     shown(embedded, {sizeLabel, sizeSlider});
     shown(runningRules::traitsFor(currentDevice()).keyboardChoice, {keyboardShow});
     shown(true, {screenOnlyToggle});
-    const bool slider = frondFirmware::isTungstenSlider(currentDevice());
+    const bool slider = frondFirmware::hasSlider(currentDevice());
     const auto bareReason = slider ? QString()
                           : runningPreferences.screenOnly ? tr("Off while Screen only is on")
                           : touchHiddenNow ? tr("Off while the touch controls are hidden") : QString();
@@ -3355,7 +3355,7 @@ void MainWindow::refresh() {
     zaurusBatteryDoor->setEnabled(enabled && zaurusLid->currentIndex() >= 0);
     contrast->setEnabled(enabled);
     const auto& frontend = frondFirmware::profile(currentDevice()).frontend;
-    holdLabel->setText(int(currentDevice()) == deviceTypeTreo650 ? tr("Silent") : tr("Hold"));
+    holdLabel->setText(deviceTypeIsPxaTreo5(int(currentDevice())) ? tr("Silent") : tr("Hold"));
     holdLabel->setVisible(frontend.holdPresent);
     holdToggle->setVisible(frontend.holdPresent);
     holdLabel->setEnabled(frontend.holdSupported);
@@ -3625,19 +3625,21 @@ void MainWindow::refresh() {
         hpPcEthernet->setChecked(ethernet);
         hpPcEthernet->setEnabled(enabled && socketKnown && !adapter && (ethernet || hpPcCardState == "off"));
     }
-    const bool cfNetworkSlot = zaurus || ipaq210;
+    const bool cfNetworkSlot = frondFirmware::hasCfNetworkSlot(currentDevice());
+    const bool clieNx73 = frondFirmware::isClieNx73(currentDevice());
     const bool cfNetworkAttached = !zaurusCfNetwork.isEmpty() && zaurusCfNetwork != "off";
     const bool cfSlotFree = zaurusCfKnown && !zaurusCfInserted && (!cfNetworkSlot || zaurusCfNetwork == "off") &&
                             (!geofox || geofoxModemState == "off");
-    zaurusEthernet->setVisible(cfNetworkSlot && cfSlotFree);
+    zaurusEthernet->setVisible(cfNetworkSlot && !clieNx73 && cfSlotFree);
     zaurusEthernet->setText(ipaq210 ? tr("Insert Socket Low Power Ethernet") : tr("Insert Billionton BIL-10BT Ethernet"));
-    zaurusWifi->setVisible(zaurus && cfSlotFree);
+    zaurusWifi->setVisible((zaurus || clieNx73) && cfSlotFree);
+    zaurusWifi->setText(clieNx73 ? tr("Insert Sony PEGA-WL110 Wi-Fi") : tr("Insert D-Link DCF-660W Wi-Fi"));
     zaurusCfNetworkEject->setVisible(cfNetworkAttached);
     zaurusCfReconnect->setVisible(cfNetworkAttached && zaurusCfNetworkStatus == "offline");
     zaurusCfState->setText(geofoxModemIn ? tr("Modem inserted") :
                            zaurusCfNetwork == "ne2000" ? tr("Socket Low Power Ethernet") :
                            zaurusCfNetwork == "ethernet" ? ipaq210 ? tr("CF Ethernet") : tr("Billionton BIL-10BT Ethernet") :
-                           zaurusCfNetwork == "wifi" ? tr("D-Link DCF-660W Wi-Fi") :
+                           zaurusCfNetwork == "wifi" ? clieNx73 ? tr("Sony PEGA-WL110 Wi-Fi") : tr("D-Link DCF-660W Wi-Fi") :
                            !zaurusCfKnown ? tr("Not known") : !zaurusCfPresent ? tr("No card")
                            : zaurusCfInserted ? tr("Inserted") : tr("Ejected"));
     zaurusCfRetry->setVisible(!zaurusCfKnown || (geofox && geofoxModemState.isEmpty()) ||
@@ -4679,6 +4681,7 @@ frondSessions::Preferences MainWindow::defaultPreferences(frondFirmware::Device 
     // A new machine starts with its peripherals off.
     prefs.peripheralsSet = true;
     prefs.fastEngine = frondFirmware::fastByDefault(device);
+    prefs.showKeyboard = frondFirmware::keyboardShownByDefault(device);
     return prefs;
 }
 void MainWindow::migratePeripherals(frondSessions::Preferences* prefs) {
@@ -5543,7 +5546,7 @@ void MainWindow::launch(const QString& target, QStringList arguments, frondFirmw
         const QSignalBlocker blocked(contrast);
         contrast->setValue(runningPreferences.contrast);
     }
-    if (frondFirmware::isTungstenSlider(startDevice))
+    if (frondFirmware::hasSlider(startDevice))
         arguments << "--slider" << (runningPreferences.showKeyboard ? "open" : "closed");
     else if (runningRules::traitsFor(startDevice).keyboardChoice && !runningPreferences.showKeyboard)
         arguments << "--hide-keyboard";
@@ -7423,7 +7426,8 @@ QString MainWindow::cardCommand(const char* operation, int n) const {
     return (n ? QStringLiteral("sd2-") : memoryStick() ? QStringLiteral("ms-") : QStringLiteral("sd-")) + op;
 }
 const char* MainWindow::cfNetworkCommand() const {
-    return frondFirmware::isIpaq210(runningDevice) ? "ipaq-cf-network" : "zaurus-cf-network";
+    return frondFirmware::isIpaq210(runningDevice) ? "ipaq-cf-network"
+         : frondFirmware::isClieNx73(runningDevice) ? "clie-cf-network" : "zaurus-cf-network";
 }
 QString MainWindow::putInArgument(int n, const QString& identity, bool protect, bool inserted) const {
     if (frondFirmware::runs68k(currentDevice())) return frondCards::attachArgument(sessionFolder(), runningMachineDir(), n);

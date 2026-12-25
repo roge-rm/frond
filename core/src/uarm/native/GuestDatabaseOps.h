@@ -168,7 +168,7 @@ inline void FinishPrepared(SoC& soc, bool native, const std::vector<std::array<u
 // DmSync writes those back inside the transaction, so a change is on the DiskOnChip once it commits, as after a
 // HotSync.
 inline void SyncStore(SoC& soc) {
-    if (soc.GetDeviceType() == DeviceType5::deviceTypeTreo650) syscall68k_DmSync(soc.GetSyscallDispatch(), SC_EXECUTE_FULL);
+    if (deviceTypeIsPxaTreo5(soc.GetDeviceType())) syscall68k_DmSync(soc.GetSyscallDispatch(), SC_EXECUTE_FULL);
 }
 
 // Installs at the app's next event wait. With finish, the sync notify and the launcher relaunch run

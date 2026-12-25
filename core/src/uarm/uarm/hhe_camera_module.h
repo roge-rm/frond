@@ -4,7 +4,9 @@
 #include <array>
 #include <cstdint>
 
-class HheCameraModule {
+// The module's registers over I2C. The UX models use 12 banks, the NX80V's CamLib up to 14.
+template <unsigned banks>
+class ClieCameraModule {
    public:
     static constexpr uint8_t writeAddress = 0x3e, readAddress = 0x3f;
 
@@ -33,6 +35,7 @@ class HheCameraModule {
     }
 
     uint8_t read(unsigned index) const { return index < reply.size() ? reply[index] : 0xff; }
+    uint8_t value(unsigned bank, unsigned index) const { return registers[bank * registersPerBank + index]; }
 
     template <typename H> void State(H& helper) {
         helper.DoBuffer(registers.data(), registers.size())
@@ -43,12 +46,13 @@ class HheCameraModule {
     bool valid() const { return count <= packet.size() + 1; }
 
    private:
-    static constexpr unsigned banks = 12, registersPerBank = 256;
+    static constexpr unsigned registersPerBank = 256;
     std::array<uint8_t, banks * registersPerBank> registers{};
     std::array<uint8_t, 5> packet{};
     uint8_t count = 0;
     std::array<uint8_t, 2> reply{0xff, 0xff};
 };
+using HheCameraModule = ClieCameraModule<12>;
 
 class HheIndexedCameraModule {
    public:

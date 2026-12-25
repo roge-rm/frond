@@ -1,6 +1,7 @@
 //(c) uARM project    https://github.com/uARM-Palm/uARM    uARM@dmitry.gr
 
 #include "mmiodev_TG50uc.h"
+#include "clie_gauge.h"
 #include <string.h>
 #include <array>
 #include <functional>
@@ -75,19 +76,38 @@ struct TG50uc {
     uint16_t observedMask[4], observedDirection[4], observedHigh[4];
 	bool keys[8][8];
 	uint32_t keyVals[8][8];
+    bool tabletKeys, chargerRegisters;
+    uint32_t charger[24];
+    ClieBatteryGauge gauge;
+    GetEmuTime gaugeTime;
+    bool gaugeCharging, gaugeDischarging;
 };
 
 
 
 static void tg50ucPrvRecalcGpioVals(struct TG50uc *uc, struct TG50ucGpioPort *port);
 
+static bool tg50ucPrvTabletKeysActive(const struct TG50uc *uc) {
+    constexpr uint16_t lid = 1u << 10 | 1u << 11;
+    return uc->tabletKeys && !(uc->port[0].inputs & lid);
+}
+
 static uint16_t tg50ucPrvMatrixInputs(const struct TG50uc *uc)
 {
     uint16_t senses = 0xff00;
+    // Sense lines 1, 2, 4 and 6 of row 0 are app keys 1 to 4. The tablet row has them the other way round.
+    constexpr uint8_t appSenses = 0x56;
+    const bool tablet = tg50ucPrvTabletKeysActive(uc);
+    if (tablet && (uc->port[0].direction & 8) && !(uc->port[0].latches & 8)) {
+        constexpr uint8_t app[4] = {1, 2, 4, 6};
+        for (unsigned i = 0; i < 4; ++i)
+            if (uc->keys[0][app[i]]) senses &= ~(1u << (app[3 - i] + 8));
+    }
     for (unsigned col = 0; col < 8; ++col) {
         bool drivenLow = false, drivenHigh = false;
         for (unsigned row = 0; row < 8; ++row) {
             if (!(uc->port[2].direction & (1u << row)) || !uc->keys[row][col]) continue;
+            if (tablet && row == 0 && (appSenses & (1u << col))) continue;
             if (uc->port[2].latches & (1u << row)) drivenHigh = true;
             else drivenLow = true;
         }
@@ -157,6 +177,7 @@ void tg50ucReset(struct TG50uc *uc)
         port.direction = port.latches = port.detectRise = port.detectFall = 0;
         port.edgesDetected = port.edgesCausingIrq = 0;
     }
+    memset(uc->charger, 0, sizeof(uc->charger));
     // Reset keeps the external switches and keys, but releases all row drivers.
     tg50ucPrvRecalcKeypadMatrix(uc);
     for (auto &port : uc->port)
@@ -198,16 +219,20 @@ static bool tg50ucPrvMemAccessF(void* userData, uint32_t pa, uint_fast8_t size, 
                     auto &port = uc->port[(pa >> 2) & 3];
                     port.direction = val;
                     if (((pa >> 2) & 3) == 2) tg50ucPrvRecalcKeypadMatrix(uc);
+                    else if (tg50ucPrvTabletKeysActive(uc) && ((pa >> 2) & 3) == 0) {
+                        tg50ucPrvRecalcGpioVals(uc, &port);
+                        tg50ucPrvRecalcKeypadMatrix(uc);
+                    }
                     else tg50ucPrvRecalcGpioVals(uc, &port);
                 } else val = uc->port[(pa >> 2) & 3].direction;
 				break;
 
-			case 0x40:	//GPIOA set (WO)
-			case 0x44:	//GPIOB set (WO)
-			case 0x48:	//GPIOC set (WO)
-			case 0x4c:	//GPIOD set (WO)
+			case 0x40:	//GPIOA set (reads give the latches)
+			case 0x44:	//GPIOB set (reads give the latches)
+			case 0x48:	//GPIOC set (reads give the latches)
+			case 0x4c:	//GPIOD set (reads give the latches)
 				if (!write)
-					handled = false;
+					val = uc->port[(pa >> 2) & 3].latches;  // the NX60 and NX70V USB driver reads port B's
 				else {
 					uc->port[(pa >> 2) & 3].latches |= val;
 					tg50ucPrvRecalcKeypadMatrix(uc);
@@ -298,6 +323,23 @@ static bool tg50ucPrvMemAccessF(void* userData, uint32_t pa, uint_fast8_t size, 
 				break;
 
 			default:
+                if (uc->chargerRegisters && pa >= 0x1a0 && pa < 0x200 && !(pa & 3)) {
+                    auto &reg = uc->charger[(pa - 0x1a0) / 4];
+                    // The two gauge channels. Bit 3 of a status register is no reply, as from the empty second one.
+                    if (pa == 0x1c0 && !write) val = 0;
+                    else if (pa == 0x1e0 && !write) val = 8;
+                    else if (write) {
+                        reg = val;
+                        const uint32_t address = uc->charger[10], data = uc->charger[11];
+                        if (pa == 0x1c4)
+                            uc->gauge.advance(address, uc->gaugeTime.getTimeF(uc->gaugeTime.userdata),
+                                              uc->gaugeCharging, uc->gaugeDischarging);
+                        if (pa == 0x1c4 && val == 0x15) uc->charger[12] = uc->gauge.read(address);
+                        if (pa == 0x1c4 && val == 0x19) uc->gauge.write(address, uint8_t(data));
+                    }
+                    else val = reg;
+                    break;
+                }
 				handled = false;
 				break;
 		}
@@ -406,6 +448,23 @@ void tg50ucGpioSetInState(struct TG50uc *uc, unsigned port, unsigned pin, bool h
 		uc->port[port].inputs &=~ (1 << pin);
 
 	tg50ucPrvRecalcGpioVals(uc, &uc->port[port]);
+	if (uc->tabletKeys && port == 0 && (pin == 10 || pin == 11)) tg50ucPrvRecalcKeypadMatrix(uc);
+}
+
+void tg50ucEnableTabletKeys(TG50uc *uc) { uc->tabletKeys = true; }
+void tg50ucEnableChargerRegisters(TG50uc *uc, GetEmuTime time) {
+    uc->chargerRegisters = true;
+    uc->gauge = {};
+    uc->gaugeTime = time;
+    uc->gaugeCharging = false;
+    uc->gaugeDischarging = true;
+}
+void tg50ucSetGaugeCharging(TG50uc *uc, bool externalPower, bool charging) {
+    uc->gaugeCharging = charging;
+    uc->gaugeDischarging = !externalPower;
+}
+void tg50ucSetGaugeBattery(TG50uc *uc, unsigned percent, unsigned millivolts) {
+    if (uc->chargerRegisters) uc->gauge.setBattery(percent, millivolts);
 }
 
 bool tg50ucGpioInState(const TG50uc *uc, unsigned port, unsigned pin) {
@@ -449,6 +508,10 @@ std::function<void()> tg50ucCaptureInput(TG50uc *uc) {
 template <typename H> static void tg50ucState(TG50uc &state, H &h) {
     for (auto &p : state.port) { h.Do16(p.latches).Do16(p.inputs).Do16(p.direction).Do16(p.detectRise).Do16(p.detectFall).Do16(p.edgesDetected).Do16(p.edgesCausingIrq).Do16(p.curState).Do16(p.prevState); }
     for (auto &row : state.keys) for (auto &key : row) h.DoBool(key);
+    if (state.chargerRegisters) {
+        for (auto &reg : state.charger) h.Do32(reg);
+        state.gauge.state(h);
+    }
 }
 template <typename T> void tg50ucSave(TG50uc *uc, T &savestate) {
     auto *chunk = savestate.GetChunk(tg50UcChunk, 0);

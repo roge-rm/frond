@@ -142,6 +142,28 @@ enum DeviceType5 {
     deviceTypeEmate300 = 142,
     deviceTypeNewtonMp2000 = 143,
     deviceTypeNewtonMp2100 = 144,
+    // 150 to 170 are kept for the group D boards.
+    deviceTypePalmTungstenE = 150,
+    deviceTypePalmZire21 = 151,
+    deviceTypePalmZire71 = 152,
+    deviceTypePalmTreo600 = 153,
+    deviceTypePalmTungstenC = 154,
+    deviceTypePalmTungstenT3 = 155,
+    deviceTypeClieNX60 = 156,
+    deviceTypeClieNX70V = 157,
+    deviceTypeClieNX73V = 158,
+    deviceTypeClieNX80V = 159,
+    deviceTypeClieNZ90 = 160,
+    deviceTypePalmTungstenT5 = 161,
+    deviceTypePalmLifeDrive = 162,
+    deviceTypePalmTreo680 = 163,
+    deviceTypePalmTreo700p = 164,
+    deviceTypePalmTreo755p = 165,
+    deviceTypePalmCentro = 166,
+    deviceTypeClieTJ25 = 167,
+    deviceTypeClieTJ27 = 168,
+    deviceTypeClieTJ35 = 169,
+    deviceTypeClieTJ37 = 170,
     deviceTypeInvalid = -1
 };
 
@@ -155,6 +177,22 @@ inline constexpr bool deviceTypeIsN8x05(int deviceType) {
 
 inline constexpr bool deviceTypeIsMaemo5(int deviceType) {
     return deviceType == deviceTypeNokia770 || deviceTypeIsN8x05(deviceType) || deviceType == deviceTypeNokiaN900;
+}
+
+// The CDMA Treos with NOR and raw NAND in place of the 650's DiskOnChip.
+inline constexpr bool deviceTypeIsTreo700p5(int deviceType) {
+    return deviceType == deviceTypePalmTreo700p || deviceType == deviceTypePalmTreo755p;
+}
+
+// The ones without an ASIC6 that start from a DiskOnChip G4. The Centro runs the 680's loaders.
+inline constexpr bool deviceTypeIsTreo6805(int deviceType) {
+    return deviceType == deviceTypePalmTreo680 || deviceType == deviceTypePalmCentro;
+}
+
+// Every Treo on the 650's PXA270 board, with its codec and keypad.
+inline constexpr bool deviceTypeIsPxaTreo5(int deviceType) {
+    return deviceType == deviceTypeTreo650 || deviceTypeIsTreo6805(deviceType) ||
+           deviceTypeIsTreo700p5(deviceType);
 }
 
 inline constexpr bool deviceTypeIsGroupAOther5(int deviceType) {
@@ -214,12 +252,54 @@ inline constexpr bool deviceTypeHasSpringboard5(int deviceType) {
     return deviceTypeIsLego5(deviceType) || deviceTypeIsVzVisor5(deviceType);
 }
 
+// The NX70V and NX60 share a board and one ROM. Only the NX70V has a camera.
+inline constexpr bool deviceTypeIsClieNx70Rom5(int deviceType) {
+    return deviceType == deviceTypeClieNX60 || deviceType == deviceTypeClieNX70V;
+}
+
+// The NX73V and NX80V, the NX board with a PXA263.
+inline constexpr bool deviceTypeIsClieNx73Board5(int deviceType) {
+    return deviceType == deviceTypeClieNX73V || deviceType == deviceTypeClieNX80V;
+}
+
+// The swivel screen NX models and the NZ90.
+inline constexpr bool deviceTypeIsClieNx5(int deviceType) {
+    return deviceTypeIsClieNx70Rom5(deviceType) || deviceTypeIsClieNx73Board5(deviceType) || deviceType == deviceTypeClieNZ90;
+}
+
+// The NX models with a camera. The NZ90's takes its orders over USB, the others' over I2C.
+inline constexpr bool deviceTypeIsClieNxCamera5(int deviceType) {
+    return deviceType == deviceTypeClieNX70V || deviceTypeIsClieNx73Board5(deviceType) || deviceType == deviceTypeClieNZ90;
+}
+
+// The TG50's PXA250 board, which the NX models extend.
+inline constexpr bool deviceTypeIsClieTg5(int deviceType) {
+    return deviceType == deviceTypeTG50 || deviceTypeIsClieNx5(deviceType);
+}
+
 inline constexpr bool deviceTypeIsClieUx5(int deviceType) {
     return deviceType == deviceTypeClieUX40 || deviceType == deviceTypeClieUX50;
 }
 
 constexpr bool deviceTypeIsTungstenSlider5(int deviceType) {
     return deviceType == deviceTypeTungstenT || deviceType == deviceTypeTungstenT2;
+}
+
+// PXA Palms that run from NOR and keep their store in RAM.
+constexpr bool deviceTypeIsPxaTungsten5(DeviceType5 type) {
+    return type == deviceTypePalmTungstenC || type == deviceTypePalmTungstenT3;
+}
+
+// The Palms with an OMAP1510 or OMAP31x, which share SocTungstenT.
+constexpr bool deviceTypeIsPalmOmap15xx5(int deviceType) {
+    return deviceTypeIsTungstenSlider5(deviceType) ||
+           (deviceType >= deviceTypePalmTungstenE && deviceType <= deviceTypePalmTreo600);
+}
+
+// The ones that slide open: the Tungsten T, T2 and T3 over the writing area, the Zire 71 over its camera.
+constexpr bool deviceTypeHasSlider5(int deviceType) {
+    return deviceTypeIsTungstenSlider5(deviceType) || deviceType == deviceTypePalmTungstenT3 ||
+           deviceType == deviceTypePalmZire71;
 }
 
 inline constexpr bool deviceTypeIsZaurus5(int deviceType) {
@@ -229,6 +309,11 @@ inline constexpr bool deviceTypeIsZaurus5(int deviceType) {
 
 inline constexpr bool deviceTypeHasZaurusMicrodrive5(int deviceType) {
     return deviceTypeIsZaurus5(deviceType) && deviceType != deviceTypeAkita;
+}
+
+// A built-in Microdrive kept as an image in the machine's folder.
+inline constexpr bool deviceTypeHasMicrodrive5(int deviceType) {
+    return deviceTypeHasZaurusMicrodrive5(deviceType) || deviceType == deviceTypePalmLifeDrive;
 }
 
 constexpr bool deviceTypeIsPsion5mxFamily5(int deviceType) {
@@ -241,6 +326,11 @@ constexpr bool deviceTypeSiboHasBacklight5(int deviceType) {
 
 constexpr bool deviceTypeIsWorkabout5(int type) {
     return type == deviceTypePsionWorkabout || type == deviceTypePsionWorkaboutMx;
+}
+
+// The Palm TX, Tungsten T5 and LifeDrive share the PXA270 board's codec, keypad and Bluetooth module, and most pins.
+constexpr bool deviceTypeIsPalmTxBoard5(int type) {
+    return type == deviceTypeTX || type == deviceTypePalmTungstenT5 || type == deviceTypePalmLifeDrive;
 }
 
 constexpr bool deviceTypeIsAsic9Mx5(int type) {
@@ -269,12 +359,13 @@ constexpr bool deviceTypeIsJornada5(int type) {
     return type == deviceTypeHpJornada720 || type == deviceTypeHpJornada728 || type == deviceTypeHpJornada820;
 }
 
+// The NX70V, NX60 and NZ90 have a CF slot too, but nothing in their ROMs drives a card.
 constexpr bool deviceTypeHasCompactFlash5(int deviceType) {
     return deviceTypeIsZaurus5(deviceType) || deviceTypeIsPsion5mxFamily5(deviceType) ||
            deviceType == deviceTypeHp360lx || deviceType == deviceTypePsionSeries5 ||
            deviceType == deviceTypeOregonOsaris || deviceType == deviceTypeGeofoxOne ||
            deviceType == deviceTypeIpaq210 || deviceType == deviceTypeClieVZ90 ||
-           deviceType == deviceTypeAximX51v || deviceTypeIsJornada5(deviceType) ||
+           deviceType == deviceTypeAximX51v || deviceTypeIsClieNx73Board5(deviceType) || deviceTypeIsJornada5(deviceType) ||
            deviceTypeIsPsionThera5(deviceType);
 }
 

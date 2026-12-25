@@ -52,6 +52,9 @@ struct Bcm2035 {
     PxaGpio* gpio{};
     PxaUart* uart{};
     bool (*asicPowered)(const void*){};
+    // Tells whether the board has the radio on, instead of the TX and E2 pins.
+    bool (*boardPowered)(const void*){};
+    const void* boardContext{};
     const void* asicContext{};
     bool txBoard{},enabled{},blocked{},lastPowered{},powerKnown{};
     unsigned checkpoints{};
@@ -83,6 +86,7 @@ struct Bcm2035 {
     uint64_t Now(){return getTime.getTimeF(getTime.userdata);}
     bool Powered() const {
         if (asicPowered) return asicPowered(asicContext);
+        if (boardPowered) return boardPowered(boardContext);
         if(!gpio)return true;
         return pxaGpioGetState(gpio,txBoard?17:32)==PxaGpioStateHigh &&
             pxaGpioGetState(gpio,txBoard?83:80)==PxaGpioStateHigh;
@@ -375,6 +379,12 @@ void bcm2035RegisterWithUart(struct Bcm2035* bcm2035, PxaUart* uart) {
 void bcm2035ConnectAsicUart(Bcm2035* controller, bool (*powered)(const void*), const void* context) {
     controller->asicPowered = powered;
     controller->asicContext = context;
+}
+
+void bcm2035SetPowerCheck(Bcm2035* controller, bool (*powered)(const void*), const void* context) {
+    controller->boardPowered = powered;
+    controller->boardContext = context;
+    controller->bootstrap.SetShortDownload();
 }
 
 uint_fast16_t bcm2035AsicRead(Bcm2035* controller, bool& wake) {

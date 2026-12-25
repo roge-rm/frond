@@ -4,6 +4,7 @@
 #include "soc_Ipaq210.h"
 #include "soc_IMX1.h"
 #include "soc_ClieHhe.h"
+#include "soc_ClieTj.h"
 #include "soc_S3C2442.h"
 #include "soc_PalmZ22.h"
 #include "soc_TungstenT.h"
@@ -24,7 +25,8 @@ template <typename Device> static UsbHostBridge::Backend::WaitingSync ActiveSync
 static UsbHostBridge::Backend PxaBackend(SocPXA* soc, UsbBusHost::Mode mode) {
     return {
         [soc, mode] {
-            return UsbBusHost::ByteLink(mode) ? soc->GetUsbPort() : UsbDevicePort(soc->GetUsbController());
+            return UsbBusHost::ByteLink(mode) || mode == UsbBusHost::Mode::drive ? soc->GetUsbPort()
+                                                                                 : UsbDevicePort(soc->GetUsbController());
         },
         [soc](bool attached) { soc->SetUsbTestCable(attached); },
         [soc] { return soc->UsbTestCableAttached(); },
@@ -63,6 +65,19 @@ bool UsbHostBridge::Start(SocPXA* soc, const Config& config, std::string& error)
         backend.sync = ActiveSyncWait(board);
     }
     return Start(std::move(backend), config, error);
+}
+
+bool UsbHostBridge::StartDrive(SoC* soc, const Config& config, std::string& error) {
+    auto* pxa = dynamic_cast<SocPXA*>(soc);
+    if (!pxa || (pxa->GetDeviceType() != deviceTypePalmTungstenT5 && pxa->GetDeviceType() != deviceTypePalmLifeDrive)) {
+        error = "This device has no USB drive mode.";
+        return false;
+    }
+    if (config.kind != HostSerial::Kind::tcp && config.kind != HostSerial::Kind::unixSocket) {
+        error = "The USB drive needs a tcp or unix endpoint.";
+        return false;
+    }
+    return Start(PxaBackend(pxa, UsbBusHost::Mode::drive), config, error);
 }
 
 bool UsbHostBridge::StartZaurusProbe(SocPXA* soc, bool readStorage, std::string& error) {
@@ -207,6 +222,22 @@ bool UsbHostBridge::Start(SoC* soc, const Config& config, std::string& error) {
             [] { return true; },
             {}, {}, {}, {}
         };
+        return Start(std::move(backend), config, error);
+    }
+    if (auto* tj = dynamic_cast<SocClieTj*>(soc)) {
+        Backend backend{
+            [tj] { return tj->GetUsbPort(); },
+            [tj](bool attached) { tj->SetUsbCable(attached); },
+            [tj] { return tj->UsbCableAttached(); },
+            [] { return false; },
+            [tj] { return tj->UsbHostIoPaused(); },
+            [tj] { return tj->GetTime(); },
+            [] {},  // The run slices end when the host is due.
+            [tj](const UsbHostHooks* hooks) { tj->SetUsbHostHooks(hooks); },
+            [] { return true; },
+            {}, {}, {}, {}
+        };
+        backend.bulkInAtOnce = true;
         return Start(std::move(backend), config, error);
     }
     if (auto* tungsten = dynamic_cast<SocTungstenT*>(soc)) {

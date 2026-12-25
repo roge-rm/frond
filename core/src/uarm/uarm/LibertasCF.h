@@ -13,9 +13,21 @@
 #include "pxa_GPIO.h"
 #include "net/WifiRouter.h"
 #include "reschedule.h"
+// Where a board wires the card: its PC Card I/O and attribute space, the power pins (all high for on), the
+// active-high reset and the active-low interrupt. The T|X's chip takes a helper that then asks for the firmware, the
+// LifeDrive's 8305 takes the firmware straight away.
+struct LibertasCFWiring {
+    uint32_t io, attribute;
+    uint8_t power1, power2, reset, irq;  // power2 is power1 again on a board with one
+    bool helper;
+    uint8_t chip;  // product ID register
+};
+constexpr LibertasCFWiring libertasCFTx{0x20000000, 0x28000000, 94, 108, 106, 116, true, 4};
+constexpr LibertasCFWiring libertasCFLifeDrive{0x30000000, 0x38000000, 36, 36, 81, 38, false, 3};
+
 class LibertasCF {
    public:
-    LibertasCF(ArmMem*, PxaGpio*, Reschedule, GetEmuTime, NetworkSimulation*);
+    LibertasCF(ArmMem*, PxaGpio*, Reschedule, GetEmuTime, NetworkSimulation*, const LibertasCFWiring& = libertasCFTx);
     void Poll();
     template <class S>
     void Save(S& state) {
@@ -28,6 +40,7 @@ class LibertasCF {
     bool NeedsTick() const { return irqDirty; }
 
    private:
+    const LibertasCFWiring wiring;
     NetworkSimulation* network;
     bool enabled{true};
     bool Sync();
@@ -50,6 +63,7 @@ class LibertasCF {
     std::array<uint8_t, 1024> attribute{};
     std::vector<uint8_t> command, response, tx;
     size_t responsePosition{};
+    uint64_t joinReply{};  // when the answer to a join is due, 0 for none
     void UpdateIrq();
     void Reset();
     bool valid{true};
@@ -102,6 +116,7 @@ class LibertasCF {
             if (i < count) packets.push_back(std::move(bytes));
         }
         rx = std::move(packets);
+        if (!wiring.helper) h.Do64(joinReply);
     }
     void Command();
     bool Access(uint32_t, uint_fast8_t, bool, void*);

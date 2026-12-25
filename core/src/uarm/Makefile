@@ -26,6 +26,7 @@ SOURCE_CXX =		 					\
 	uarm/spitz_nand_image.cpp \
 	uarm/h4350_board.cpp \
 	uarm/h4350_wifi.cpp \
+	uarm/pxa_prism_socket.cpp \
 	uarm/h4350_bluetooth.cpp \
 	uarm/h4350_sd.cpp \
 	uarm/h4350_doc.cpp \
@@ -43,6 +44,7 @@ SOURCE_CXX =		 					\
 	uarm/x51v_board.cpp \
 	uarm/x51v_boot.cpp \
 	uarm/spitz_pcmcia.cpp \
+	uarm/microdrive_disk.cpp \
 	uarm/spitz_cf_ethernet.cpp \
 	uarm/Dcf660w.cpp \
 	uarm/soc_OMAP1510.cpp                \
@@ -50,6 +52,7 @@ SOURCE_CXX =		 					\
 	uarm/soc_pv.cpp						\
 	uarm/soc_TungstenT.cpp				\
 	uarm/soc_IMX1.cpp					\
+	uarm/soc_ClieTj.cpp					\
 	uarm/soc_ClieHhe.cpp					\
 	uarm/soc_HHE.cpp					\
 	uarm/hhe_bcm_cf.cpp \
@@ -218,11 +221,18 @@ SOURCE_CXX =		 					\
 	uarm/pxa_RTC.cpp					\
 	uarm/pxa255_DSP.cpp					\
 	uarm/pxa255_UDC.cpp					\
+	uarm/ac97dev_UCB1400.cpp			\
+	uarm/sspdev_TSC2101.cpp				\
+	uarm/w86l488.cpp					\
+	uarm/tungsten_t3_board.cpp			\
 	uarm/ac97dev_WM9712L.cpp			\
 	uarm/omap_onenand.cpp		\
 	uarm/nand.cpp 						\
 	uarm/mmiodev_DiskOnChip.cpp \
+	uarm/mmiodev_DiskOnChipG4.cpp \
+	uarm/mmiodev_MdocH3.cpp \
 	uarm/treo650_asic6.cpp \
+	uarm/ds2761.cpp \
 	uarm/mmiodev_DirectNAND.cpp			\
 	uarm/uartdev_bcm2035.cpp			\
 	uarm/SdioCard.cpp					\
@@ -231,6 +241,12 @@ SOURCE_CXX =		 					\
 	uarm/devicePalmTungstenE2.cpp 		\
 	uarm/deviceSonyTG50.cpp \
 	uarm/mmiodev_TG50uc.cpp \
+	uarm/clie_nx_camera.cpp \
+	uarm/clie_nz90_camera.cpp \
+	uarm/baseline_jpeg.cpp \
+	uarm/isp1362.cpp \
+	uarm/isp1362_device.cpp \
+	uarm/clie_nx_cf.cpp \
 	uarm/sspdev_AD7873.cpp \
 	uarm/i2sdev_AK4534.cpp \
 	uarm/i2cdev_AN32502A.cpp \

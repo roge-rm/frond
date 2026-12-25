@@ -15,18 +15,63 @@
 
 namespace {
 constexpr uint64_t nsPerSecond = 1000000000;
-constexpr uint64_t inputPeriod = Omap1510::cpuHz / 1000;
-constexpr uint64_t minimumPenCycles = 20 * inputPeriod;
-constexpr uint64_t minimumKeyCycles = 28 * inputPeriod;
-// Palm OS runs the NOR from here once the MMU is on, as the loader saw it.
-constexpr uint32_t flashVirtualBase = 0x40000000;
+constexpr unsigned minimumPenMs = 20, minimumKeyMs = 28;
 
 // Indexed by column, then row. Unpopulated slots stay open.
-constexpr std::array<KeyId, 15> keyMatrix{
+using KeyMatrix = std::array<KeyId, 15>;
+constexpr KeyMatrix sliderKeys{
     keyIdHard1, keyIdHard2, keyIdHard3, keyIdHard4, keyIdSelect,
     keyIdLeft, keyIdDown, keyIdUp, keyIdRight, keyInvalid,
     keyIdPower, keyInvalid, keyInvalid, keyInvalid, keyIdVoice
 };
+constexpr KeyMatrix tungstenEKeys{
+    keyIdHard1, keyIdHard2, keyIdHard3, keyIdHard4, keyIdPower,
+    keyIdLeft, keyIdDown, keyIdUp, keyIdRight, keyIdSelect,
+    keyInvalid, keyInvalid, keyInvalid, keyInvalid, keyInvalid
+};
+
+constexpr KeyMatrix zire21Keys{
+    keyInvalid, keyIdHard1, keyIdHard2, keyIdPower, keyInvalid,
+    keyInvalid, keyIdDown, keyIdUp, keyInvalid, keyInvalid,
+    keyInvalid, keyInvalid, keyInvalid, keyInvalid, keyInvalid
+};
+constexpr KeyMatrix zire71Keys{
+    keyIdHard1, keyIdHard2, keyIdHard3, keyIdHard4, keyIdPower,
+    keyIdLeft, keyIdDown, keyIdUp, keyIdRight, keyIdSelect,
+    keyIdCapture, keyInvalid, keyInvalid, keyInvalid, keyInvalid
+};
+
+// The Treo 600's 6x8 matrix, by column. The fourth application key isn't fitted.
+constexpr std::array<KeyId, 48> treo600Keys{
+    treoKey(8), treoKey(9), keyIdHard1, keyIdHard2, keyIdHard3, keyIdHard4, keyIdPower, keyIdHome,
+    keyIdLeft, keyIdRight, keyIdUp, keyIdDown, keyIdSelect, keyIdVolumeUp, keyIdVolumeDown, keyInvalid,
+    treoKey(20), treoKey(30), treoKey(31), treoKey(32), treoKey(35), treoKey(28), treoKey(29), treoKey(19),
+    treoKey(18), treoKey(21), treoKey(22), treoKey(23), treoKey(24), treoKey(25), treoKey(26), treoKey(27),
+    treoKey(10), treoKey(11), treoKey(12), treoKey(13), treoKey(14), treoKey(15), treoKey(16), treoKey(17),
+    treoKey(0), treoKey(1), treoKey(2), treoKey(3), treoKey(4), treoKey(5), treoKey(6), treoKey(7)
+};
+
+struct KeyTable { const KeyId* keys; unsigned rows, columns; };
+KeyTable keysFor(DeviceType5 device) {
+    switch (device) {
+        case deviceTypePalmTungstenE: return {tungstenEKeys.data(), 5, 3};
+        case deviceTypePalmZire21: return {zire21Keys.data(), 5, 3};
+        case deviceTypePalmZire71: return {zire71Keys.data(), 5, 3};
+        case deviceTypePalmTreo600: return {treo600Keys.data(), 8, 6};
+        default: return {sliderKeys.data(), 5, 3};
+    }
+}
+
+const Omap1510Board& boardFor(DeviceType5 device) {
+    switch (device) {
+        case deviceTypePalmTungstenE: return tungstenEBoard;
+        case deviceTypePalmZire21: return zire21Board;
+        case deviceTypePalmZire71: return zire71Board;
+        case deviceTypePalmTreo600: return treo600Board;
+        case deviceTypeTungstenT2: return tungstenT2Board;
+        default: return tungstenTBoard;
+    }
+}
 
 uint32_t Abgr(uint16_t rgb565) {
     const unsigned r = rgb565 >> 11, g = (rgb565 >> 5) & 63, b = rgb565 & 31;
@@ -117,19 +162,24 @@ struct SocTungstenT::InfraredPort final : HostInfraredPort {
     bool KeyboardAttached() override { return false; }
 };
 
-// Palm OS looks up the running DAL in the big card database directory.
+// Palm OS runs the NOR from flashVirtualBase once the MMU is on. The NOR past the image is blank.
 SocTungstenT::SocTungstenT(const uint8_t* nor, DeviceType5 device)
-    : device(device), firmware(nor, nor + Omap1510::flashSize),
-      machine(std::make_unique<Omap1510>(firmware.data(), Omap1510::tungstenBootOffset,
-                                        deviceProfile5(device)->minRam)) {
+    : device(device), board(boardFor(device)),
+      flashVirtualBase(board.flashBase), norBytes(deviceProfile5(device)->norSize), firmware(nor, nor + norBytes) {
+    firmware.resize(Omap1510::flashSize, 0xff);
+    machine = NewMachine();
     ramSize = deviceProfile5(device)->minRam;
     displayConfiguration = deviceConfigurationDisplayConfigForDevice(GetDeviceType(), GetDisplayMode());
-    if (!paceDiscoverZodiac(&paceSites, flashVirtualBase, firmware.data(), firmware.size())) paceSites = {};
+    if (!paceDiscoverZodiac(&paceSites, flashVirtualBase, firmware.data(), norBytes)) paceSites = {};
     AttachMachine();
     syscallDispatch = initSyscallDispatch(this);
 }
 
+std::unique_ptr<Omap1510> SocTungstenT::NewMachine() { return std::make_unique<Omap1510>(firmware.data(), board); }
+
 SocTungstenT::~SocTungstenT() {
+    if (capture) std::fclose(capture);
+    if (captureQueue) audioQueueDestroy(captureQueue);
     if (syscallDispatch) destroySyscallDispatch(syscallDispatch);
     destroyPatchDispatch(patchDispatch);
     std::free(mem);
@@ -151,12 +201,20 @@ void SocTungstenT::AttachMachine(bool checkpoint) {
     OnSetAudioQueue(audioQueue);
     machine->setMicrophoneSource(&microphone);
     machine->setMicrophoneFenced(microphoneFences != 0);
+    machine->setCameraSource(&camera, microphoneFences != 0);
 }
 
 void SocTungstenT::SetMicrophoneSource(const AudioInputSource* source) {
     machine->setMicrophoneSource(source);
     microphone = source ? *source : AudioInputSource{};
     if (microphoneFences && microphone.fence) microphone.fence(microphone.context, true);
+}
+
+void SocTungstenT::SetCameraSource(const CameraSource* source) {
+    if (camera.disarm) camera.disarm(camera.context);
+    camera = source ? *source : CameraSource{};
+    if (microphoneFences && camera.fence) camera.fence(camera.context, true);
+    machine->setCameraSource(&camera, microphoneFences != 0);
 }
 
 void SocTungstenT::DisarmMicrophone() {
@@ -171,6 +229,8 @@ void SocTungstenT::FenceMicrophone(bool on) {
     const bool fenced = microphoneFences != 0;
     machine->setMicrophoneFenced(fenced);
     if (wasFenced != fenced && microphone.fence) microphone.fence(microphone.context, fenced);
+    machine->setCameraSource(&camera, fenced);
+    if (wasFenced != fenced && camera.fence) camera.fence(camera.context, fenced);
     if (!fenced && microphoneDisarmPending) DisarmMicrophone();
 }
 
@@ -252,7 +312,39 @@ uint64_t SocTungstenT::ServiceUsb(uint64_t cycle) {
 
 void SocTungstenT::OnSetAudioQueue(AudioQueue* queue) {
     if (queue) audioQueueClear(queue);
-    machine->setAudioQueue(PcmOutputEnabled() && !pcmSuspended && !outputFenced ? queue : nullptr);
+    if (capture) queue = captureQueue;
+    else if (!PcmOutputEnabled() || pcmSuspended || outputFenced) queue = nullptr;
+    machine->setAudioQueue(queue);
+}
+
+bool SocTungstenT::SetPcmCapture(const std::string& path) {
+    DrainCapture();
+    if (capture) std::fclose(capture);
+    capture = path.empty() ? nullptr : std::fopen(path.c_str(), "wb");
+    captureFrames = captureLoud = capturePeak = 0;
+    if (capture && !captureQueue) captureQueue = audioQueueCreate(1 << 16);
+    OnSetAudioQueue(audioQueue);
+    return path.empty() || capture;
+}
+
+std::string SocTungstenT::PcmCaptureSummary() const {
+    return std::to_string(captureFrames) + " frames, " + std::to_string(captureLoud) + " not silent, peak " +
+           std::to_string(capturePeak);
+}
+
+void SocTungstenT::DrainCapture() {
+    if (!capture) return;
+    std::array<uint32_t, 1024> frames;
+    while (const size_t count = audioQueuePopChunk(captureQueue, frames.data(), frames.size())) {
+        std::fwrite(frames.data(), sizeof(uint32_t), count, capture);
+        captureFrames += count;
+        for (size_t i = 0; i < count; ++i) {
+            const int l = int16_t(frames[i]), r = int16_t(frames[i] >> 16);
+            const unsigned peak = unsigned(std::max(std::abs(l), std::abs(r)));
+            captureLoud += peak != 0;
+            capturePeak = std::max(capturePeak, peak);
+        }
+    }
 }
 
 bool SocTungstenT::EnableFast() { return fast = machine->enableFast(); }
@@ -274,21 +366,22 @@ std::string SocTungstenT::StopText() const {
 
 void SocTungstenT::SetKey(KeyId key, bool down) {
     if (key == keyInvalid) return;
-    const auto found = std::find(keyMatrix.begin(), keyMatrix.end(), key);
-    if (found == keyMatrix.end()) return;
-    const unsigned slot = found - keyMatrix.begin();
-    machine->setKey(slot % 5, slot / 5, down);
+    const auto table = keysFor(device);
+    const unsigned count = table.rows * table.columns;
+    const unsigned slot = std::find(table.keys, table.keys + count, key) - table.keys;
+    if (slot < count) machine->setKey(slot % table.rows, slot / table.rows, down);
 }
 
 void SocTungstenT::JamKey(KeyId key, uint32_t durationMsec) {
     if (jammedKey != key) SetKey(jammedKey, false);
     jammedKey = key;
     jammedKeyAt = machine->cycles();
-    releaseJammedKeyAt = jammedKeyAt + durationMsec * inputPeriod;
+    releaseJammedKeyAt = jammedKeyAt + durationMsec * (CoreHz() / 1000);
     SetKey(key, true);
 }
 
 void SocTungstenT::PumpInput(uint64_t now) {
+    const uint64_t inputPeriod = CoreHz() / 1000;
     if (jammedKey != keyInvalid && now >= releaseJammedKeyAt) {
         SetKey(jammedKey, false);
         jammedKey = keyInvalid;
@@ -306,12 +399,12 @@ void SocTungstenT::PumpInput(uint64_t now) {
             powerPopped = true;
             powerPoppedAt = GetTime();
         }
-        keyNextEdge[next.key] = now + minimumKeyCycles;
+        keyNextEdge[next.key] = now + minimumKeyMs * inputPeriod;
         SetKey(next.key, next.keyDown);
     }
     if (!penEventQueue->GetSize() || now < nextPen) return;
     const auto next = penEventQueue->Pop();
-    const auto interval = next.penDown && !penDown ? minimumPenCycles : inputPeriod;
+    const auto interval = next.penDown && !penDown ? minimumPenMs * inputPeriod : inputPeriod;
     penDown = next.penDown;
     machine->setPen(next.x, next.y, penDown);
     nextPen = now + interval;
@@ -319,7 +412,8 @@ void SocTungstenT::PumpInput(uint64_t now) {
 
 void SocTungstenT::ReleaseInput() {
     SoC::Reset();
-    for (auto key : keyMatrix) SetKey(key, false);
+    const auto table = keysFor(device);
+    for (unsigned slot = 0; slot < table.rows * table.columns; ++slot) SetKey(table.keys[slot], false);
     machine->setPen(0, 0, false);
     keyNextEdge.fill(0);
     jammedKey = keyInvalid;
@@ -338,11 +432,12 @@ uint64_t SocTungstenT::Run(uint64_t maxCycles, uint64_t cyclesPerSecond) {
         const uint64_t now = machine->cycles();
         if (now >= nextInput) {
             PumpInput(now);
-            nextInput = now + inputPeriod;
+            nextInput = now + CoreHz() / 1000;
         }
         const uint64_t end = std::min({before + wanted, nextInput, ServiceUsb(now)});
         machine->runUntil(end);
         runInstructions += machine->cycles() - now;
+        DrainCapture();
     } while (!Halted() && machine->cycles() - before < wanted && !HostInputPending() &&
              std::chrono::steady_clock::now() - started < std::chrono::milliseconds(12));
 
@@ -359,13 +454,14 @@ uint32_t* SocTungstenT::GetPendingFrame(uint32_t& first, uint32_t& last) {
     nextFrame = now + CoreHz() / 120;
     lcdOn = machine->readFrame(rgb565.data());
     if (!lcdOn) rgb565.fill(0);
-    first = height;
+    const unsigned side = board.screen;
+    first = side;
     last = 0;
-    for (unsigned y = 0; y < height; ++y) {
+    for (unsigned y = 0; y < side; ++y) {
         bool dirty = redraw;
-        for (unsigned x = 0; x < width; ++x) {
-            const unsigned at = y * width + x;
-            const uint32_t pixel = Abgr(rgb565[at]);
+        for (unsigned x = 0; x < side; ++x) {
+            const unsigned at = y * side + x;
+            const uint32_t pixel = Abgr(rgb565[y * width + x]);
             dirty |= pixel != pixels[at];
             pixels[at] = pixel;
         }
@@ -388,7 +484,10 @@ void SocTungstenT::OnSdInsert() {
     machine->setSdCard(true);
 }
 
-void SocTungstenT::OnSdRemount() { machine->setSdWriteProtect(sdProtected); }
+void SocTungstenT::OnSdRemount() {
+    machine->remountSd();
+    machine->setSdWriteProtect(sdProtected);
+}
 
 void SocTungstenT::OnSdEject() {
     cardId[0] = '\0';
@@ -396,11 +495,12 @@ void SocTungstenT::OnSdEject() {
 }
 
 void SocTungstenT::Reset() {
-    auto reset = std::make_unique<Omap1510>(firmware.data(), Omap1510::tungstenBootOffset, ramSize);
+    auto reset = NewMachine();
     std::memcpy(reset->sdram(), machine->sdram(), ramSize);
     reset->preserveSramFrom(*machine);
+    reset->setWarmReset();
     reset->preserveRtcFrom(*machine);
-    if (!machine->sliderOpen()) reset->setSliderOpen(false);
+    reset->setSliderOpen(machine->sliderOpen());
     reset->preserveBluetoothFrom(*machine, false);
     if (fast) reset->enableFast();
     DisarmMicrophone();
@@ -429,7 +529,7 @@ bool SocTungstenT::Save() {
 
 bool SocTungstenT::Load(size_t size, void* data) {
     if (!size) return true;
-    auto restored = std::make_unique<Omap1510>(firmware.data(), Omap1510::tungstenBootOffset, ramSize);
+    auto restored = NewMachine();
     std::memcpy(restored->sdram(), machine->sdram(), ramSize);
     SavestateLoader<ChunkType> loader;
     if (!loader.Load(data, size, *restored)) return false;
@@ -526,7 +626,7 @@ bool SocTungstenT::RunToStop(const uint32_t* stops, unsigned count, bool leave, 
         const uint64_t now = machine->cycles();
         if (now >= nextInput) {
             PumpInput(now);
-            nextInput = now + inputPeriod;
+            nextInput = now + CoreHz() / 1000;
             ServiceUsb(now);
         }
         machine->step();
@@ -542,6 +642,7 @@ bool SocTungstenT::WakeIdle() {
     // The DAL that runs: at the start of the T's NOR, further in on the T2 (its NOR has an unused copy at the start).
     // The doze writes IDLECT1, opens IRQs once and returns to the idle loop.
     constexpr uint32_t dozeSize = 0x60;
+    if (!deviceTypeIsTungstenSlider5(device)) return false;
     const bool t2 = device == deviceTypeTungstenT2;
     const uint32_t dalBase = flashVirtualBase + (t2 ? 0x1e4080 : 0x480);
     const uint32_t doze = dalBase + (t2 ? 0x1a3f0 : 0x1a570), idleReturn = dalBase + (t2 ? 0x9034 : 0x9008) + 13;

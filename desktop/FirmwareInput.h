@@ -71,7 +71,13 @@ inline bool isDana(Device device) { return device != Device::automatic && device
 inline constexpr Device tungstenTDevice = static_cast<Device>(deviceTypeTungstenT);
 inline constexpr Device tungstenT2Device = static_cast<Device>(deviceTypeTungstenT2);
 inline bool isTungstenSlider(Device device) { return deviceTypeIsTungstenSlider5(int(device)); }
+inline bool hasSlider(Device device) { return deviceTypeHasSlider5(int(device)); }
+// The Zire 71 starts with its camera covered.
+inline bool keyboardShownByDefault(Device device) { return int(device) != deviceTypePalmZire71; }
 inline constexpr Device treoDevice = static_cast<Device>(deviceTypeTreo650);
+inline constexpr Device tungstenT5Device = static_cast<Device>(deviceTypePalmTungstenT5);
+inline constexpr Device lifeDriveDevice = static_cast<Device>(deviceTypePalmLifeDrive);
+inline constexpr Device treo600Device = static_cast<Device>(deviceTypePalmTreo600);
 inline bool isTreo(Device device) { return device == treoDevice; }
 inline treo650Firmware::Variant treoIpl(const QByteArray& bytes) {
     return treo650Firmware::identifyIpl(reinterpret_cast<const uint8_t*>(bytes.constData()), bytes.size());
@@ -97,6 +103,9 @@ inline constexpr Device mdeDevice = static_cast<Device>(deviceTypeMicrosoftDevic
 inline bool isMde(Device device) { return device == mdeDevice; }
 inline constexpr Device ipaq210Device = static_cast<Device>(deviceTypeIpaq210);
 inline bool isIpaq210(Device device) { return device == ipaq210Device; }
+inline bool isClieNx73(Device device) { return deviceTypeIsClieNx73Board5(int(device)); }
+// A CF slot that also takes a network card.
+inline bool hasCfNetworkSlot(Device device) { return isZaurus(device) || isIpaq210(device) || isClieNx73(device); }
 inline constexpr Device aximX51vDevice = static_cast<Device>(deviceTypeAximX51v);
 
 inline x51vImage::Status aximX51vImage(QFile& file) {
@@ -200,6 +209,15 @@ inline ClieArchive clieArchive(QFile& file) {
             case clieHheFirmware::Model::ux50: archive.device = Device(deviceTypeClieUX50); break;
             case clieHheFirmware::Model::th55: archive.device = Device(deviceTypeClieTH55); break;
             case clieHheFirmware::Model::vz90: archive.device = Device(deviceTypeClieVZ90); break;
+            case clieHheFirmware::Model::tj25: archive.device = Device(deviceTypeClieTJ25); break;
+            case clieHheFirmware::Model::tj27: archive.device = Device(deviceTypeClieTJ27); break;
+            case clieHheFirmware::Model::tj35: archive.device = Device(deviceTypeClieTJ35); break;
+            case clieHheFirmware::Model::tj37: archive.device = Device(deviceTypeClieTJ37); break;
+            case clieHheFirmware::Model::nx60: archive.device = Device(deviceTypeClieNX60); break;
+            case clieHheFirmware::Model::nx70v: archive.device = Device(deviceTypeClieNX70V); break;
+            case clieHheFirmware::Model::nx73v: archive.device = Device(deviceTypeClieNX73V); break;
+            case clieHheFirmware::Model::nx80v: archive.device = Device(deviceTypeClieNX80V); break;
+            case clieHheFirmware::Model::nz90: archive.device = Device(deviceTypeClieNZ90); break;
         }
         archive.supported = rom.supported;
     } else {
@@ -396,7 +414,7 @@ inline bool usbNetwork(Device device) {
 // These cores start on Fast and need an explicit Exact override.
 inline bool coreDefaultsFast(Device device) {
     return isRita(device) || isZaurus(device) || device == Device::zire31 || nandBootDevice(device) || deviceTypeIsPsionEpoc5(int(device)) ||
-           deviceTypeIsPsion5mxFamily5(int(device)) || int(device) == deviceTypeTreo650 || isMde(device) || isH4350(device) || isIpaq210(device) || device == aximX51vDevice || isTungstenSlider(device) || isClieHhe(device) || isNokiaN8x0(device);
+           deviceTypeIsPsion5mxFamily5(int(device)) || isTreo(device) || device == tungstenT5Device || device == lifeDriveDevice || int(device) == deviceTypePalmTungstenC || int(device) == deviceTypePalmTungstenT3 || isMde(device) || isH4350(device) || isIpaq210(device) || device == aximX51vDevice || deviceTypeIsPalmOmap15xx5(int(device)) || isClieHhe(device) || isNokiaN8x0(device);
 }
 // A 68k device has no JIT to pick and the HP 360LX and Jornadas always run Exact.
 inline bool engineChoice(Device device) {
@@ -407,7 +425,7 @@ inline bool engineChoice(Device device) {
 // These devices start on the Fast engine, as they can fall behind Original speed on Exact.
 inline bool fastByDefault(Device device) {
     return coreDefaultsFast(device) || device == Device::tx || device == Device::zire72 ||
-           device == Device::e2 || int(device) == deviceTypeFrankenE2 || int(device) == deviceTypeTG50 ||
+           device == Device::e2 || int(device) == deviceTypeFrankenE2 || deviceTypeIsClieTg5(int(device)) ||
            (device != Device::automatic && (profile(device).board == DeviceBoard5::imx1Zodiac ||
                                             profile(device).board == DeviceBoard5::s3c2442Rx1950 ||
                                             profile(device).board == DeviceBoard5::windermereRevo));

@@ -5,6 +5,7 @@
 #include <memory>
 
 #include "acx100.h"
+#include "pxa_socket_wifi.h"
 #include "reschedule.h"
 #include "wifi_access_point.h"
 
@@ -13,19 +14,19 @@ struct PxaGpio;
 class SoC;
 namespace frondNet { class WifiRouter; }
 
-class PcmciaAcxWifi {
+class PcmciaAcxWifi final : public PxaSocketWifi {
    public:
     enum class Board { h4350, x51v };
     explicit PcmciaAcxWifi(Board board = Board::h4350);
-    ~PcmciaAcxWifi();
+    ~PcmciaAcxWifi() override;
     bool Attach(ArmMem*, PxaGpio*, SoC&, Reschedule);
     void Reset();
     void SetLines(bool power, bool reset);
-    void Service(uint64_t now);
-    uint64_t NextEvent() const;
-    void SyncNetworkMode();
-    void DropHost();
-    std::function<void()> CaptureHostState();
+    void Service(uint64_t now) override;
+    uint64_t NextEvent() const override;
+    void SyncNetworkMode() override;
+    void DropHost() override;
+    std::function<void()> CaptureHostState() override;
     template <typename H> void Save(H&);
     template <typename H> bool Load(H&, bool present, bool power, bool reset);
 
