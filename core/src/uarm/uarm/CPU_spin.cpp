@@ -3,6 +3,10 @@
 #include "spin_skip.h"
 
 #include <algorithm>
+#ifdef FROND_SPIN_AUDIT
+#include <cstdio>
+#include <cstdlib>
+#endif
 #include <cstring>
 #include <vector>
 
@@ -23,7 +27,7 @@ constexpr uint32_t kHeads = 16, kProofs = 4, kMostHints = 32, kMostLoose = 256, 
 
 // Everything a pass can read that isn't memory.
 struct State {
-    uint32_t regs[16], psr, spsr, banks[6][3], extra[5], cpar, pid, domains, cp15[6];
+    uint32_t regs[16], psr, spsr, banks[6][3], extra[5], cpar, pid, domains, cp15[6], psfs;
     uint32_t clocks[3];  // the cost model's: a pass takes another number of clocks at others
 };
 
@@ -91,7 +95,25 @@ struct Access {
 
 }  // namespace
 
+#ifdef FROND_SPIN_AUDIT
+// A check for test builds: FROND_SPIN_AUDIT=N runs 16 real passes in place of every Nth skip and compares the CPU, all
+// of RAM and the clocks with what the skip would have left. The passes go through the interpreter, or as the engine
+// runs them with FROND_SPIN_AUDIT_ENGINE=1 (an interrupt in one then shows as a pass of another length).
+struct Audit {
+    static constexpr unsigned kRounds = 16;
+    uint64_t every = 0, seen = 0, done = 0, cut = 0, badRam = 0, badClocks = 0, rounds = 0;
+    bool engine = false, on = false;
+    unsigned round = 0;
+    uint64_t from = 0;
+    Proof proof;
+    std::vector<uint8_t> ram;
+};
+#endif
+
 struct SpinSkip {
+#ifdef FROND_SPIN_AUDIT
+    Audit audit;
+#endif
     Head heads[kHeads];
     Proof proofs[kProofs];
     Proof *held = nullptr;
@@ -118,6 +140,19 @@ struct SpinSkip {
 
 namespace {
 
+// The XScale's power fault status (CP7 c4,c1): the kernel's abort handler turns to its power failure path by it.
+bool readsPsfs(const ArmCpu *cpu, uint32_t w) { return (w & 0x0fff0fff) == 0x0e140711 && cpu->coproc[7].regXfer; }
+
+uint32_t psfs(ArmCpu *cpu) {
+    const ArmCoprocessor &cp = cpu->coproc[7];
+    if (!cpu->xscale || !cp.regXfer) return 0;
+    const uint32_t r0 = cpu->regs[0];
+    const bool ok = cp.regXfer(cpu, cp.userData, false, true, 0, 0, 4, 1, 0);
+    const uint32_t value = ok ? cpu->regs[0] : 0;
+    cpu->regs[0] = r0;
+    return value;
+}
+
 void capture(const ArmCpu *cpu, State &s) {
     std::memcpy(s.regs, cpu->regs, sizeof s.regs);
     s.psr = cpuPrvMaterializeCPSR(const_cast<ArmCpu *>(cpu));
@@ -134,6 +169,7 @@ void capture(const ArmCpu *cpu, State &s) {
     s.pid = cpu->pid;
     s.domains = mmuGetDomainCfg(cpu->memorySystem.mmu);
     cp15MMUSpinState(cpu->cp15.cp15mmu, s.cp15);
+    s.psfs = psfs(const_cast<ArmCpu *>(cpu));
     s.clocks[0] = cpu->costClocks.core;
     s.clocks[1] = cpu->costClocks.bus;
     s.clocks[2] = cpu->costClocks.memory;
@@ -283,10 +319,13 @@ bool noteAccesses(ArmCpu *cpu, const Access *accesses, uint32_t count) {
     return true;
 }
 
-bool armCoprocessor(uint32_t w) {
-    // Only MCR and MRC on CP15, for the registers in State and cache and TLB upkeep.
+bool armCoprocessor(const ArmCpu *cpu, uint32_t w) {
+    if (readsPsfs(cpu, w)) return true;
+    // Else only MCR and MRC on CP15, for the registers in State and cache and TLB upkeep.
     if ((w & 0x0f000010) != 0x0e000010 || ((w >> 8) & 15) != 15 || ((w >> 21) & 7)) return false;
     const unsigned crn = (w >> 16) & 15, crm = w & 15;
+    // The XScale's CPAR: c15,c1,0, which Windows CE reads as c15,c0,0.
+    if (crn == 15) return cpu->xscale && !((w >> 5) & 7) && (crm == 1 || (!crm && (w & (1u << 20))));
     if (w & (1u << 20)) return crn <= 3 || crn == 5 || crn == 6 || crn == 13;
     if (crn == 7) return crm == 5 || crm == 6 || crm == 7 || crm == 10 || crm == 14;
     return crn == 3 || crn == 5 || crn == 6 || crn == 8 || crn == 13;
@@ -353,7 +392,7 @@ bool noteArm(ArmCpu *cpu, uint32_t pc, uint32_t w) {
         }
         case 5: return true;
         case 6: return false;
-        default: return (w & (1u << 24)) || armCoprocessor(w);
+        default: return (w & (1u << 24)) || armCoprocessor(cpu, w);
     }
 }
 
@@ -726,16 +765,83 @@ SpinNext hold(ArmCpu *cpu, Proof &proof, uint64_t clock, uint32_t left) {
     return SpinNext::hold;
 }
 
+#ifdef FROND_SPIN_AUDIT
+const ArmRam &auditRam(const ArmCpu *cpu) { return *static_cast<const ArmRam *>(cpu->mem->regions[REGION_RAM].uD); }
+
+bool auditBegin(ArmCpu *cpu, const Proof &proof, uint64_t clock) {
+    Audit &a = cpu->spin->audit;
+    // Copying RAM is slow: a small N thins out after 300.
+    const uint64_t step = a.every < 50 && a.done > 300 ? 200 * a.every : a.every;
+    if (!step || ++a.seen % step) return false;
+    const ArmRam &ram = auditRam(cpu);
+    const uint8_t *bytes = ram.buf.buffer;
+    a.ram.assign(bytes, bytes + ram.sz);
+    a.proof = proof;
+    a.round = 0;
+    a.from = clock;
+    a.on = true;
+    return true;
+}
+
+void auditCompare(ArmCpu *cpu) {
+    Audit &a = cpu->spin->audit;
+    const uint8_t *bytes = auditRam(cpu).buf.buffer;
+    uint32_t values[kMostLoose + 1];
+    const auto &loose = a.proof.loose;
+    for (size_t i = 0; i < loose.size(); ++i)
+        std::memcpy(&values[i], &a.ram[reinterpret_cast<const uint8_t *>(loose[i].host) - bytes], 4);
+    for (unsigned i = 0; i < Audit::kRounds; ++i) update(a.proof.updates, values);
+    for (size_t i = 0; i < loose.size(); ++i)
+        std::memcpy(&a.ram[reinterpret_cast<const uint8_t *>(loose[i].host) - bytes], &values[i], 4);
+    unsigned off = 0;
+    for (size_t at = 0; at < a.ram.size(); at += 4)
+        if (std::memcmp(bytes + at, &a.ram[at], 4) && ++off <= 4)
+            std::fprintf(stderr, "spin audit: RAM +%zx differs after passes at %08x\n", at, a.proof.state.regs[15]);
+    a.badRam += off != 0;
+}
+
+// Another look at the CPU, at an instruction or a call. True when the audit is over.
+bool auditLook(ArmCpu *cpu, uint64_t clock) {
+    Audit &a = cpu->spin->audit;
+    if (cpu->regs[REG_NO_PC] != a.proof.state.regs[REG_NO_PC] || clock == a.from) return false;
+    State now;
+    capture(cpu, now);
+    if (!same(now, a.proof.state)) return false;
+    ++a.rounds;
+    a.badClocks += clock - a.from != a.proof.period;
+    a.from = clock;
+    if (++a.round < Audit::kRounds) return false;
+    auditCompare(cpu);
+    ++a.done;
+    a.on = false;
+    return true;
+}
+
+void auditReport(const Audit &a) {
+    if (a.every)
+        std::fprintf(stderr, "spin audit: %llu of %llu skips, %llu cut short, %llu with other RAM, %llu of %llu passes of another length\n",
+                     (unsigned long long)a.done, (unsigned long long)a.seen, (unsigned long long)a.cut,
+                     (unsigned long long)a.badRam, (unsigned long long)a.badClocks, (unsigned long long)a.rounds);
+}
+#endif
+
 }  // namespace
 
 SpinSkip *spinCreate() {
     SpinSkip *spin = new SpinSkip;
+#ifdef FROND_SPIN_AUDIT
+    if (const char *every = std::getenv("FROND_SPIN_AUDIT")) spin->audit.every = std::strtoull(every, nullptr, 0);
+    spin->audit.engine = std::getenv("FROND_SPIN_AUDIT_ENGINE");
+#endif
     spin->notes.reserve(kMostWords);
     spin->slots.resize(kSlots);
     return spin;
 }
 
 void spinDestroy(SpinSkip *spin) {
+#ifdef FROND_SPIN_AUDIT
+    if (spin) auditReport(spin->audit);
+#endif
     delete spin;
 }
 
@@ -745,6 +851,9 @@ void spinForget(SpinSkip *spin) {
     for (Proof &proof : spin->proofs) proof.valid = false;
     spin->held = nullptr;
     spin->recording = false;
+#ifdef FROND_SPIN_AUDIT
+    spin->audit.on = false;
+#endif
     spin->hints.clear();
     spin->phase = spin->refused = spin->refusedAt = 0;
 }
@@ -757,7 +866,26 @@ SpinNext spinAtTrap(ArmCpu *cpu, uint64_t clock, uint32_t left) {
     const uint32_t pc = cpu->regs[REG_NO_PC];
     State now;
     capture(cpu, now);
-    if (Proof *proof = findProof(spin, now)) return hold(cpu, *proof, clock, left);
+#ifdef FROND_SPIN_AUDIT
+    if (spin.audit.on && !auditLook(cpu, clock)) {
+        if (clock - spin.audit.from <= 8 * spin.audit.proof.period) return SpinNext::run;
+        spin.audit.on = false;
+        ++spin.audit.cut;
+    }
+#endif
+    if (Proof *proof = findProof(spin, now)) {
+#ifdef FROND_SPIN_AUDIT
+        if (auditBegin(cpu, *proof, clock)) {
+            if (spin.audit.engine) return SpinNext::run;
+            spin.recording = true;
+            spin.nextClock = clock;
+            spin.nextPc = pc;
+            spin.recheck = false;
+            return SpinNext::record;
+        }
+#endif
+        return hold(cpu, *proof, clock, left);
+    }
     Head &head = headFor(spin, pc);
     const bool again = head.clock && clock - head.clock <= kMostClocks && same(head.state, now);
     head.clock = clock;
@@ -788,6 +916,19 @@ SpinNext spinAtTrap(ArmCpu *cpu, uint64_t clock, uint32_t left) {
 
 SpinNext spinBeforeInstruction(ArmCpu *cpu, uint64_t clock, uint32_t left) {
     SpinSkip &spin = *cpu->spin;
+#ifdef FROND_SPIN_AUDIT
+    if (spin.audit.on) {
+        const bool whole = plain(cpu) && clock == spin.nextClock && cpu->regs[REG_NO_PC] == spin.nextPc && !spin.recheck;
+        if (whole && !auditLook(cpu, clock)) {
+            if (clock - spin.audit.from <= spin.audit.proof.period) return SpinNext::record;
+            ++spin.audit.badClocks;
+        }
+        spin.recording = false;
+        spin.audit.cut += !whole;
+        spin.audit.on = false;
+        return SpinNext::run;
+    }
+#endif
     // An interrupt, instructions run some other way or a write from outside the CPU spoil the notes.
     if (!plain(cpu) || clock != spin.nextClock || cpu->regs[REG_NO_PC] != spin.nextPc || spin.recheck ||
         clock - spin.began > kMostClocks) {
