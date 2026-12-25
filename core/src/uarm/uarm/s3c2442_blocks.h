@@ -293,6 +293,16 @@ public:
     std::vector<uint8_t> fifo[5];
     uint32_t dmaRegs[0x1c]{};  // 0x200 to 0x26c
     uint8_t activeAddress{0};
+    // EP1-4 IN packets with IN_PKT_RDY set, waiting for the host: 0 to 2, both sizes from the front of the FIFO.
+    unsigned queued(unsigned ep) const;
+    size_t queuedBytes(unsigned ep) const;
+    // IN_PKT_RDY: what the CPU has written since the last one is a packet.
+    void queuePacket(unsigned ep);
+    void dropPackets(unsigned ep);
+    // One more than the size of the first of them, 0 for none. Kept in the FIFO's own word of the register file,
+    // which nothing else uses, so it's saved with that.
+    uint32_t& firstPacket(unsigned ep) { return regs[(0x1c0 - 0x140) / 4 + ep]; }
+    uint32_t firstPacket(unsigned ep) const { return regs[(0x1c0 - 0x140) / 4 + ep]; }
     // A control transfer is between its SETUP and its status stage.
     bool controlOpen{false}, addressPending{false}, setupIn{false}, setConfiguration{false};
 

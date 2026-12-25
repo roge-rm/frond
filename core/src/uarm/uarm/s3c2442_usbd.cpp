@@ -37,6 +37,7 @@ void S3cUsbDevice::clearRun() {
     std::fill(std::begin(outCsr1), std::end(outCsr1), 0);
     std::fill(std::begin(outCsr2), std::end(outCsr2), 0);
     for (auto& f : fifo) f.clear();
+    for (unsigned e = 0; e < 5; ++e) firstPacket(e) = 0;
     std::fill(std::begin(dmaRegs), std::end(dmaRegs), 0);
     ep0Csr = 0;
     activeAddress = uint8_t(reg(funcAddr) & 0x7f);
@@ -50,12 +51,39 @@ bool S3cUsbDevice::irq() const {
 // MAXP_REG counts 8-byte units (1, 2, 4 or 8).
 unsigned S3cUsbDevice::packetSize(unsigned ep) const { return std::max(1u, unsigned(maxp[ep] & 0x0f)) * 8; }
 
+// ASSUMPTION "USB two IN packets": EP1-4 have 128 bytes of FIFO, room for two packets when MAXP is at most 64, as it
+// is in every driver so far. IN_PKT_RDY then reads as set only with both there. sc2440usbfn.dll clears its interrupt
+// after it loads the next packet, so one for the free place would get lost: there's one per packet sent.
+unsigned S3cUsbDevice::queued(unsigned ep) const {
+    // A state from before this has IN_PKT_RDY set with one packet.
+    if (!firstPacket(ep)) return inCsr1[ep] & inReady ? 1 : 0;
+    return inCsr1[ep] & inReady ? 2 : 1;
+}
+
+size_t S3cUsbDevice::queuedBytes(unsigned ep) const {
+    const auto& f = fifo[ep];
+    const size_t one = firstPacket(ep) ? std::min<size_t>(firstPacket(ep) - 1, f.size()) : 0;
+    return inCsr1[ep] & inReady ? std::min(f.size(), one + packetSize(ep)) : one;
+}
+
+void S3cUsbDevice::queuePacket(unsigned ep) {
+    if (inCsr1[ep] & inReady) return;
+    if (firstPacket(ep)) inCsr1[ep] |= inReady;
+    else firstPacket(ep) = 1 + uint32_t(std::min<size_t>(fifo[ep].size(), packetSize(ep)));
+}
+
+void S3cUsbDevice::dropPackets(unsigned ep) {
+    fifo[ep].clear();
+    firstPacket(ep) = 0;
+    inCsr1[ep] &= ~inReady;
+}
+
 bool S3cUsbDevice::hostVisible(uint32_t offset, bool write) const {
     if (!fifoReg(offset & ~3u)) return write;
     const unsigned e = ((offset & ~3u) - 0x1c0) / 4;
     // EP0's FIFO only changes hands through EP0_CSR writes.
     if (!e) return false;
-    return write ? (inCsr1[e] & inReady) != 0 : !(outCsr1[e] & outPktReady);
+    return write ? queued(e) && fifo[e].size() == queuedBytes(e) : !(outCsr1[e] & outPktReady);
 }
 
 S3cAccess S3cUsbDevice::read(uint32_t offset, uint32_t& value) {
@@ -97,9 +125,10 @@ S3cAccess S3cUsbDevice::write(uint32_t offset, uint32_t value) {
     if (fifoReg(offset)) {
         const unsigned e = (offset - 0x1c0) / 4;
         auto& f = fifo[e];
-        if (f.size() < 256) f.push_back(v);
+        // With IN_PKT_RDY set the CPU can't write.
+        if (f.size() < 256 && !(e && (inCsr2[e] & in2ModeIn) && (inCsr1[e] & inReady))) f.push_back(v);
         // AUTO_SET: a full packet goes out without the CPU setting IN_PKT_RDY.
-        if (e && (inCsr2[e] & in2AutoSet) && f.size() >= packetSize(e)) inCsr1[e] |= inReady;
+        if (e && (inCsr2[e] & in2AutoSet) && f.size() >= queuedBytes(e) + packetSize(e)) queuePacket(e);
         return S3cAccess::ok;
     }
     switch (offset) {
@@ -122,13 +151,14 @@ S3cAccess S3cUsbDevice::write(uint32_t offset, uint32_t value) {
                 ep0Csr = uint8_t((ep0Csr & ~e0SendStall) | (v & (e0InReady | e0DataEnd | e0SendStall)));
             } else if (ep < 5) {
                 auto& c = inCsr1[ep];
-                if (v & inFlush) { fifo[ep].clear(); c &= ~inReady; }
+                if (v & inFlush) dropPackets(ep);
                 // Palm Z22's USBDrvr leaves INDEX on the bulk endpoint it just reset
                 // when it writes DATA_END for SET_CONFIGURATION.
                 if (setConfiguration && controlOpen && !(ep0Csr & (e0OutReady | e0SetupEnd)) && v == e0DataEnd)
                     ep0Csr |= e0DataEnd;
                 if (!(v & inSentStall)) c &= ~inSentStall;
-                c = uint8_t((c & ~inSendStall) | (v & (inReady | inSendStall)));
+                c = uint8_t((c & ~inSendStall) | (v & inSendStall));
+                if (v & inReady) queuePacket(ep);
                 (void)inClearToggle;  // data toggles aren't modelled: the host takes every packet once
             }
             break;
@@ -165,7 +195,7 @@ void S3cUsbDevice::busReset() {
     ep0Csr = 0;
     for (unsigned e = 0; e < 5; ++e) {
         inCsr1[e] = outCsr1[e] = 0;
-        fifo[e].clear();
+        dropPackets(e);
     }
     controlOpen = addressPending = setupIn = setConfiguration = false;
 }
@@ -254,8 +284,8 @@ UsbPacketResult S3cUsbDevice::in(unsigned ep, uint8_t* data, unsigned* size, boo
     using R = UsbPacketResult;
     if (ep > 4) return R::Unsupported;
     // One packet of at most MAXP bytes; the rest stays in the FIFO for the next IN_PKT_RDY.
-    auto give = [&](std::vector<uint8_t>& f) {
-        const unsigned n = unsigned(std::min<size_t>(f.size(), packetSize(ep)));
+    auto give = [&](std::vector<uint8_t>& f, size_t most) {
+        const unsigned n = unsigned(std::min(f.size(), most));
         if (size) *size = n;
         if (take && data && n) std::memcpy(data, f.data(), n);
         if (take) f.erase(f.begin(), f.begin() + n);
@@ -270,7 +300,7 @@ UsbPacketResult S3cUsbDevice::in(unsigned ep, uint8_t* data, unsigned* size, boo
         }
         if (ep0Csr & e0OutReady) return R::Nak;
         if (ep0Csr & e0InReady) {
-            give(fifo[0]);
+            give(fifo[0], packetSize(0));
             if (!take) return R::Ack;
             ep0Csr &= ~e0InReady;
             ++ins;
@@ -297,12 +327,16 @@ UsbPacketResult S3cUsbDevice::in(unsigned ep, uint8_t* data, unsigned* size, boo
         endpointInterrupt(ep);
         return R::Stall;
     }
-    if (!(c & inReady)) return R::Nak;
-    give(fifo[ep]);
+    const unsigned packets = queued(ep);
+    if (!packets) return R::Nak;
+    give(fifo[ep], firstPacket(ep) ? firstPacket(ep) - 1 : packetSize(ep));
     if (!take) return R::Ack;
+    // The second packet moves up.
+    firstPacket(ep) = 0;
     c &= ~inReady;
+    if (packets == 2) queuePacket(ep);
     // AUTO_SET: another full packet left in the FIFO goes out next.
-    if ((inCsr2[ep] & in2AutoSet) && fifo[ep].size() >= packetSize(ep)) c |= inReady;
+    if ((inCsr2[ep] & in2AutoSet) && fifo[ep].size() >= queuedBytes(ep) + packetSize(ep)) queuePacket(ep);
     ++ins;
     endpointInterrupt(ep);
     return R::Ack;
