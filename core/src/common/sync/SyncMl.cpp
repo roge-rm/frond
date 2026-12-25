@@ -43,6 +43,7 @@ struct SyncMlServer::Session {
         std::string client;  // the phone's name for the database
         std::string scope, next;
         bool slow{false}, trusted{false}, forceSlow{false};
+        bool synced{false};  // the phone has sent its Sync
         std::map<PimKind, PimAction> actions;
         std::map<uint32_t, Incoming> items;
     };
@@ -64,6 +65,7 @@ struct SyncMlServer::Session {
     std::vector<Write> writes;
     size_t sent{0};
     std::map<std::pair<int, int>, size_t> commands;  // our message and command numbers to a write
+    std::map<std::pair<int, int>, std::string> alerts;  // and to the database an Alert was for
     bool merged{false}, opened{false}, ended{false};
     size_t maxMessage{0};
     SyncMlResult result;
@@ -289,6 +291,9 @@ struct SyncMlServer::Session {
     }
 
     void MergeAll() {
+        // Without a Sync, the phone's missing items would look like deleted ones.
+        for (const auto& [name, store] : stores)
+            if (!store.synced) throw std::runtime_error("The phone ended the sync without sending its " + name + ".");
         std::string error;
         Check(profile.BeginPimChange(error), error);
         open = true;
@@ -457,6 +462,7 @@ std::string SyncMlServer::Handle(const std::string& request) {
                            Element("Data", store.slow ? "201" : "200") + "<Item>" + Location("Target", source) +
                            Location("Source", target) + "<Meta><Anchor" + meta + ">" +
                            (kept.empty() ? "" : Element("Last", kept)) + anchor + "</Meta></Item></Alert>";
+                s.alerts[{reply, command}] = target;
                 s.stores[target] = std::move(store);
             } else if (c.name == "Sync") {
                 const auto target = c.Text("Target/LocURI");
@@ -465,6 +471,7 @@ std::string SyncMlServer::Handle(const std::string& request) {
                     status(ref, c.name, 404, target, c.Text("Source/LocURI"));
                     continue;
                 }
+                store->second.synced = true;
                 status(ref, c.name, 200, target, c.Text("Source/LocURI"));
                 for (const auto& change : c.children) {
                     const bool add = change.name == "Add", remove = change.name == "Delete";
@@ -508,6 +515,15 @@ std::string SyncMlServer::Handle(const std::string& request) {
                     continue;
                 if (c.Text("Cmd") == "SyncHdr" && code >= 400)
                     throw std::runtime_error("The phone refused the sync (" + std::to_string(code) + ").");
+                if (c.Text("Cmd") == "Alert" && code >= 400) {
+                    const auto alert = s.alerts.find({int(message), int(number)});
+                    const auto store = alert == s.alerts.end() ? s.stores.end() : s.stores.find(alert->second);
+                    // 508 agrees to a full sync, and says the phone doesn't know what it had before.
+                    if (code != 508 || store == s.stores.end() || !store->second.slow || s.merged)
+                        throw std::runtime_error("The phone refused the sync (" + std::to_string(code) + ").");
+                    store->second.trusted = false;
+                    continue;
+                }
                 const auto write = s.commands.find({int(message), int(number)});
                 if (write == s.commands.end()) continue;
                 auto& w = s.writes[write->second];
