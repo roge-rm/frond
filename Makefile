@@ -266,6 +266,24 @@ $(FRONDBENCH_DIR)/FrondBench.prc: $(FRONDBENCH_SRC)/frondbench.c $(FRONDBENCH_SR
 	build-prc -o $@ $(FRONDBENCH_SRC)/frondbench.def $(FRONDBENCH_DIR)/frondbench $(FRONDBENCH_DIR)/frondbench.ro
 	python3 $(FRONDBENCH_SRC)/fixdates.py $@
 
+# FrondBench for Windows CE, one exe for every ARM handheld. Needs the cegcc arm-mingw32ce compiler.
+CEGCC ?= /opt/mingw32ce
+FRONDBENCH_CE_DIR := $(OBJ_ROOT)/frondbench-ce
+FRONDBENCH_CE_SRC := tools/frondbench-ce
+FRONDBENCH_CE_SOURCES := $(addprefix $(FRONDBENCH_CE_SRC)/,main.c run.c util.c info.c processor.c memory.c system.c screen.c storage.c)
+FRONDBENCH_CE_TOOL = LD_LIBRARY_PATH=$(CEGCC)/compat PATH=$(CEGCC)/bin:$$PATH arm-mingw32ce-
+.PHONY: frondbench-ce
+frondbench-ce: $(FRONDBENCH_CE_DIR)/FrondBench.exe
+$(FRONDBENCH_CE_DIR)/FrondBench.exe: $(FRONDBENCH_CE_SOURCES) $(wildcard $(FRONDBENCH_CE_SRC)/*.h) \
+		$(FRONDBENCH_CE_SRC)/cpu-arm.S $(FRONDBENCH_CE_SRC)/frondbench.rc $(FRONDBENCH_CE_SRC)/fixdate.py
+	mkdir -p $(FRONDBENCH_CE_DIR)
+	$(FRONDBENCH_CE_TOOL)windres $(FRONDBENCH_CE_SRC)/frondbench.rc $(FRONDBENCH_CE_DIR)/frondbench.res.o
+	$(FRONDBENCH_CE_TOOL)gcc -O2 -march=armv4 -fno-strict-aliasing -Wall -Wextra -D_WIN32_WCE=0x0420 -DUNICODE -D_UNICODE \
+		-nostartfiles -nostdlib -Wl,-e,entry -Wl,--subsystem,wince:4.20 $(FRONDBENCH_CE_SOURCES) $(FRONDBENCH_CE_SRC)/cpu-arm.S \
+		$(FRONDBENCH_CE_DIR)/frondbench.res.o -lgcc -lcoredll -o $@
+	$(FRONDBENCH_CE_TOOL)strip $@
+	python3 $(FRONDBENCH_CE_SRC)/fixdate.py $@
+
 # Dynarmic for the Fast engine. FROND_JIT=1 or 0 picks the engine at run time over --engine.
 # Its source, with Frond's changes, is in vendor/dynarmic. Ninja runs every time so edits there
 # are rebuilt; the stamp only moves when libdynarmic.a changed. A build folder configured from
