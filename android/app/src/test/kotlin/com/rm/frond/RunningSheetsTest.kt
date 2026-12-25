@@ -369,7 +369,7 @@ class RunningSheetsTest {
     }
 
     @Test fun headphoneAndWriteProtectControlsFollowTheBoard() {
-        val armPalms = setOf("palm-tx", "palm-e2", "palm-e2-franken", "palm-zire-31", "palm-zire-72", "palm-treo650", "palm-tungsten-c")
+        val armPalms = setOf("palm-tx", "palm-e2", "palm-e2-franken", "palm-zire-31", "palm-zire-72", "palm-treo650", "palm-tungsten-c", "palm-tungsten-t3")
         for (device in Device.entries) {
             val supported = device.id in armPalms || device.h4350 || device.ipaq210
             assertEquals(device.id, supported || device.zaurus || device.jornada720 ||
@@ -503,7 +503,7 @@ class RunningSheetsTest {
     }
 
     @Test fun audioRowsFollowTheHardware() {
-        val vibrating = setOf("palm-tungsten-w", "palm-tungsten-c", "palm-i705", "palm-m500", "palm-m505", "palm-m515", "palm-m520", "ibm-workpad-c500",
+        val vibrating = setOf("palm-tungsten-w", "palm-tungsten-c", "palm-tungsten-t3", "palm-i705", "palm-m500", "palm-m505", "palm-m515", "palm-m520", "ibm-workpad-c500",
             "sony-clie-t415", "sony-clie-t600c", "sony-clie-t615c", "sony-clie-t625c",
             "tapwave-zodiac-1", "tapwave-zodiac-2", "palm-treo650", "microsoft-device-emulator",
             "visor", "visor-deluxe", "visor-solo", "visor-platinum", "visor-edge", "visor-prism", "visor-neo", "visor-pro",
