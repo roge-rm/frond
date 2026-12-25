@@ -1964,7 +1964,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
                "On the Pilots, F1 to F4 are Date Book, Address, To Do and Memo Pad, and the up and down arrows scroll.\n"
                "On the Sony CLIÉ TG50, F1 to F4 are Date Book, Address, To Do and Memo Pad, F5 is the voice button, F6 is Home, and left and right Alt are Blue and Red.\n"
                "On the Sony CLIÉ T415, F1 to F4 are Date Book, Address, To Do and Memo Pad, Page Up and Page Down turn the Jog Dial, End presses it, and Home is the Jog Dial's Back.\n"
-               "On the Sony CLIÉ TJ25, F1 to F4 are Date Book, Address, To Do and Memo Pad, the left and right arrows are the arrow keys, Page Up and Page Down turn the Jog Dial, and End presses it.\n"
+               "On the Sony CLIÉ TJ25 and TJ27, F1 to F4 are Date Book, Address, To Do and Memo Pad, the left and right arrows are the arrow keys, Page Up and Page Down turn the Jog Dial, and End presses it.\n"
                "On the CLIÉ UX50, UX40, TH55 and VZ90, Page Up and Page Down turn the jog, End presses it, and Home is Back. The UX50 and UX40 take typing from the host keyboard.\n"
                "On the Tapwave Zodiac, the arrow keys push the stick, Enter and F10 press its centre, F1 to F4 are the Action buttons (bottom, right, left, top), F6 is Home, F7 is Function, and F8 and F9 are the left and right triggers.\n"
                "On the HP iPAQ rx1950, F5 is the record button.\n"

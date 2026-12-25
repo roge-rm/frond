@@ -56,6 +56,7 @@ class ClieHheAndroidTest {
             "CLIE-TH55/Sony-TH55U.split_.zip" to "sony-clie-th55",
             "CLIE-VZ90/Sony-VZ90.split_.zip" to "sony-clie-vz90",
             "CLIE-TJ25/Sony-TJ25.split_.zip" to "sony-clie-tj25",
+            "CLIE-TJ27/Sony-TJ27.split_.zip" to "sony-clie-tj27",
         )
         for ((filename, id) in filenames) {
             val archive = File(root, filename)
