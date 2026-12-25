@@ -432,9 +432,7 @@ bool S3c2442Machine::mmio(uint32_t address, unsigned size, bool write, uint32_t&
     // The SFRs see the time at the instruction doing the access, and the run goes on from the instruction
     // after it, as the access may have moved the next event. Both engines run the same way: Fast's
     // translated code never makes SFR accesses, the interpreter does them (S3c2442Machine::run).
-    catchUp();
-    cpuSetSlowPath(cpuCore, SLOW_PATH_REASON_RESCHEDULE);
-    sfrAccessed = true;
+    boardSync();
 
     if (boardBus) {
         const auto access = boardBus->ioAccess(address, size, write, value);
@@ -928,6 +926,22 @@ void S3c2442Machine::advance(uint64_t cpuCycles) {
     if (elapsedNs >= boardNextNs) boardBus->boardTick(elapsedNs);
     // A watchdog reset (watchdog.resetRequested) waits for the run loop, as this runs inside SFR accesses.
     updateLines();
+}
+
+void S3c2442Machine::boardSync() {
+    catchUp();
+    cpuSetSlowPath(cpuCore, SLOW_PATH_REASON_RESCHEDULE);
+    sfrAccessed = true;
+}
+
+void S3c2442Machine::boardAdvance(uint64_t ns) { advance(uint64_t(__uint128_t(ns) * cpuHz() / 1000000000)); }
+
+void S3c2442Machine::boardWait(uint64_t ns) {
+    // An interrupt the CPU takes now comes first. Both engines use Fast's events, so they wait alike.
+    const uint32_t cpsr = cpuGetRegExternal(cpuCore, ARM_REG_NUM_CPSR);
+    if (ns <= elapsedNs || (intc.irq() && !(cpsr & 0x80)) || (intc.fiq() && !(cpsr & 0x40))) return;
+    const uint64_t cycles = uint64_t((__uint128_t(ns - elapsedNs) * cpuHz() + 999999999) / 1000000000);
+    advance(std::min(cycles, cyclesToEvent(false, true)));
 }
 
 void S3c2442Machine::emitPwmTone(uint64_t fromNs) {
@@ -2067,7 +2081,7 @@ bool S3c2442Machine::leanRead(void* context, uint32_t pa, uint32_t size, uint32_
     auto& m = *static_cast<S3c2442Machine*>(context);
     *cost = 0;
     if (pa < 0x08000000 && m.boardBus) {
-        if (!m.boardBus->flashLean()) return false;
+        if (!m.boardBus->flashLean(pa, false)) return false;
         uint32_t got = 0;
         if (!m.boardBus->flashAccess(pa, size, false, &got)) return false;
         *value = got;
@@ -2114,7 +2128,7 @@ bool S3c2442Machine::leanWrite(void* context, uint32_t pa, uint32_t size, uint32
     auto& m = *static_cast<S3c2442Machine*>(context);
     *cost = 0;
     if (pa < 0x08000000 && m.boardBus)
-        return m.boardBus->flashLean() && m.boardBus->flashAccess(pa, size, true, &value);
+        return m.boardBus->flashLean(pa, true) && m.boardBus->flashAccess(pa, size, true, &value);
     // The Z22's NFADDR writes go to the interpreter, which notes them for skipCountLoop.
     if ((pa & 0xffffffc0) != 0x4e000000 || (pa & 3) || (m.options.s3c2410 && (pa & 0x3c) == 8) ||
         m.nand.write(pa & 0x3c, size, value, m.intc) != S3cAccess::ok)

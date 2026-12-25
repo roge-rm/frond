@@ -2,6 +2,7 @@
 
 #include "rx5915_english.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -14,7 +15,12 @@
 
 namespace {
     constexpr uint32_t secBoard = 0x35395852;  // "RX95"
-    constexpr uint32_t boardStateVersion = 8;
+    constexpr uint32_t boardStateVersion = 9;
+
+    // A halfword on the flash's bus in HCLKs, from the bootloader's BANKCON0 0x640: Tacc 10 and Tcoh 1.
+    constexpr uint64_t flashBusClocks = 11;
+    // The bus time is counted at each flash command, and after this many halfwords without one.
+    constexpr uint32_t flashHalfwordsKept = 4096;
 
     // The clock registers' virtual addresses, which nk's entry code writes before it turns the MMU on.
     constexpr uint32_t earlyClockBase = 0xb0c00000, earlyClockEnd = 0xb0c0001c;
@@ -102,7 +108,7 @@ namespace {
     template <class A>
     void boardState(A& a, Rx5915Doc::UniqueId& id, uint32_t& nextBoot, uint16_t& language,
                     Pxa270Ohci::ControllerState& usb, Rx5915Panel& panel, MdocH1& doc, Ds2762& gauge, Wm8978& codec, SirfGps& gps,
-                    S3cSpi& spi, LibertasGspi& wifi, Bcm2045Usb& bluetooth, uint32_t version) {
+                    S3cSpi& spi, LibertasGspi& wifi, Bcm2045Usb& bluetooth, uint32_t& flashHalfwords, uint32_t version) {
         a.DoBuffer(id.data(), id.size());
         a.Do32(nextBoot);
         a.Do16(language);
@@ -123,6 +129,11 @@ namespace {
         }
         // Version 7 had no Bluetooth: the chip starts new, as its pin has it.
         if (version >= 8) bluetooth.state(a);
+        // Up to version 8 the flash was never busy.
+        if (version >= 9) {
+            doc.BusyState(a);
+            a.Do32(flashHalfwords);
+        }
     }
 
     // nk's IOCTL 0x01012ee4 (0x802473ec) drives GPJ4 low to switch the Bluetooth chip on.
@@ -140,8 +151,9 @@ namespace {
 S3c2442Options Rx5915Board::options() {
     S3c2442Options options;
     options.ramBytes = 64u << 20;
-    // The ARM920T manual's instruction timings with the cache fills and mDOC reads of a boot and of a busy screen, at the
-    // bank timings nk sets, come to 2.3 clocks an instruction.
+    // The ARM920T manual's instruction timings with the cache fills of a boot and of a busy screen, at the bank timings nk
+    // sets, come to 2.1 and 2.35 clocks an instruction, before the stores that miss the cache. flashAccess counts the
+    // flash's bus time.
     options.instructionClocks = 230;
     options.rx1950Board = false;
     // sdhc_sc2440.dll powers the card with GPJ3 (on 0x14323b8, off 0x14324c4).
@@ -185,6 +197,7 @@ Rx5915Board::Rx5915Board(S3c2442Machine& machine, NAND* nand, Rx5915Loader loade
     wifi.ethernetOut = [this](const uint8_t* frame, size_t size) {
         if (this->machine.wifiEthernetOut) this->machine.wifiEthernetOut(frame, size);
     };
+    doc.SetClock([&machine] { return machine.nanoseconds(); });
     doc.SetReport([this](const char* what, uint32_t offset, uint16_t value, bool write) {
         char line[160];
         std::snprintf(line, sizeof line, "mDOC: %s, %s 0x%04x at offset 0x%04x, pc %08x", what, write ? "wrote" : "read",
@@ -209,7 +222,7 @@ Rx5915Board::Rx5915Board(S3c2442Machine& machine, NAND* nand, Rx5915Loader loade
         uniqueId(id);
         uint32_t next = uint32_t(nextBoot);
         auto host = usb.CaptureControllerState();
-        boardState(a, id, next, this->loader.language, host, panel, doc, gauge, codec, gps, spi, wifi, bluetooth, boardStateVersion);
+        boardState(a, id, next, this->loader.language, host, panel, doc, gauge, codec, gps, spi, wifi, bluetooth, flashHalfwords, boardStateVersion);
         file.end();
     };
 }
@@ -432,8 +445,19 @@ void Rx5915Board::releaseInput() {
     scheduleTick();
 }
 
+bool Rx5915Board::flashTimed(uint32_t address, bool write) const {
+    return doc.Timed(address, write) || flashHalfwords >= flashHalfwordsKept;
+}
+
 bool Rx5915Board::flashAccess(uint32_t address, unsigned size, bool write, void* data) {
+    if (flashTimed(address, write)) {
+        machine.boardSync();
+        machine.boardAdvance(uint64_t(std::exchange(flashHalfwords, 0)) * flashBusClocks * 1000000000 /
+                             std::max<uint64_t>(machine.clock.hclk(), 1));
+        if (!write && doc.ReadyAt() > machine.nanoseconds()) machine.boardWait(doc.ReadyAt());
+    }
     if (!doc.Access(address, uint_fast8_t(size), write, data)) return false;
+    flashHalfwords += size == 4 ? 2 : 1;
     ++accesses;
     if (docTrace) {
         uint32_t value = 0;
@@ -443,12 +467,12 @@ bool Rx5915Board::flashAccess(uint32_t address, unsigned size, bool write, void*
     return true;
 }
 
-bool Rx5915Board::flashLean() const {
+bool Rx5915Board::flashLean(uint32_t address, bool write) const {
     static const bool on = [] {
         const char* v = std::getenv("FROND_FLASH_LEAN");
         return !v || std::strcmp(v, "0");
     }();
-    return on && !docTrace;
+    return on && !docTrace && !flashTimed(address, write);
 }
 
 void Rx5915Board::applyPower() {
@@ -686,6 +710,8 @@ bool Rx5915Board::loadState(const uint8_t* data, size_t size, std::string& why) 
     uint32_t next = 0;
     uint16_t language = 0;
     MdocH1 saved(doc);
+    saved.ClearBusy();
+    uint32_t savedHalfwords = 0;
     Rx5915Panel screen;
     Pxa270Ohci::ControllerState host;
     Pxa270Ohci checked(usbHostDma(machine), nullptr, nullptr);
@@ -696,7 +722,7 @@ bool Rx5915Board::loadState(const uint8_t* data, size_t size, std::string& why) 
     S3cSpi port;
     LibertasGspi radio(wifiBus, wifiFirmware, nullptr);
     Bcm2045Usb bluetoothChip;
-    boardState(a, savedId, next, language, host, screen, saved, monitor, sound, receiver, port, radio, bluetoothChip, section->version);
+    boardState(a, savedId, next, language, host, screen, saved, monitor, sound, receiver, port, radio, bluetoothChip, savedHalfwords, section->version);
     if (!a.complete() || !monitor.stateValid() || !sound.stateValid() || !receiver.stateValid() || !port.stateValid() || !radio.stateValid() || !bluetoothChip.stateValid() || !knownBoot(next) || !saved.StateValid() || !screen.stateValid() ||
         !checked.RestoreControllerState(host)) {
         why = "the saved flash chip, panel, GPS, Wi-Fi, Bluetooth or USB host doesn't fit";
@@ -708,6 +734,8 @@ bool Rx5915Board::loadState(const uint8_t* data, size_t size, std::string& why) 
     }
     if (!machine.loadState(data, size, why)) return false;
     doc = saved;
+    doc.LimitBusy(machine.nanoseconds());
+    flashHalfwords = savedHalfwords;
     panel = screen;
     gauge = monitor;
     codec = sound;

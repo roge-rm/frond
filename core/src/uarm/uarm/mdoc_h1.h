@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -57,6 +58,13 @@ public:
     // offset is in the window. Takes 8, 16 and 32 bit accesses, false for one the bus can't make.
     bool Access(uint32_t offset, uint_fast8_t size, bool write, void* data);
 
+    // Guest nanoseconds, for the flash's busy times. Without it every operation is done at once.
+    void SetClock(std::function<uint64_t()> value) { clock = std::move(value); }
+    // Whether this access needs the exact time: a flash command, or a status read while the flash is busy.
+    bool Timed(uint32_t offset, bool write) const;
+    // When the flash is ready, 0 once the guest has seen it.
+    uint64_t ReadyAt() const { return readyAt; }
+
     // What the model doesn't do or doesn't know: a register or command, with the value written or returned.
     using Report = std::function<void(const char* what, uint32_t offset, uint16_t value, bool write)>;
     // Replaces the lines on stderr.
@@ -74,6 +82,14 @@ public:
             .Do(typename T::Pack8() << failedPlanes << idByte << eccSector << pendingControl)
             .DoBool(programming).DoBool(sequenceError);
     }
+    // As with nothing under way, for a state without busy times.
+    void ClearBusy() { readyAt = arrayDoneAt = 0; }
+    // After a load: no operation takes near this long, so a damaged state can't leave the guest waiting.
+    void LimitBusy(uint64_t now) {
+        if (std::max(readyAt, arrayDoneAt) > now + 100000000) ClearBusy();
+    }
+    template <typename A>
+    void BusyState(A& a) { a.Do64(readyAt).Do64(arrayDoneAt); }
     // Check this after loading and before the guest runs.
     bool StateValid() const;
 
@@ -95,6 +111,10 @@ private:
     void WriteData(uint8_t value);
     void LoadPage(uint32_t page);
     void Program();
+    // The flash works for this long, after what it still does in the background.
+    void Busy(uint64_t ns);
+    // It takes the next command as soon as the last operation is done, and works on for this long.
+    void BusyCached(uint64_t ns);
     void Erase();
     bool Cache();
     bool SectorProgrammed(unsigned sector);
@@ -105,6 +125,9 @@ private:
 
     NAND* nand;
     Report report;
+    std::function<uint64_t()> clock;
+    // When the driver sees ready, and when the array itself is done.
+    uint64_t readyAt{}, arrayDoneAt{};
     unsigned reported{};
     // The loaded page read back from the flash. Not saved.
     std::array<uint8_t, pageBytes> cache{};

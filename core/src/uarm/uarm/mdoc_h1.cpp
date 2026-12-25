@@ -33,6 +33,9 @@ constexpr uint8_t dieReady = 0xc0;
 // The flash is kept inverted, so erased bytes are zeros.
 constexpr uint8_t erased = 0xff;
 constexpr unsigned maxReports = 200;
+// ASSUMPTION "mDOC H1 busy times": the data sheet has none. A program is the least its sustained 3.8 MB/s allows, two planes
+// of 2 KB in 1.08 ms less the transfer. A load and an erase are what 90 nm MLC flash usually takes.
+constexpr uint64_t loadNs = 50000, programNs = 900000, eraseNs = 2000000;
 
 constexpr NandSpecs specs{MdocH1::pageBytes, MdocH1::pages / MdocH1::pagesPerBlock, 7, 0, 0, {}};
 static_assert(MdocH1::pagesPerBlock == 1u << specs.pagesPerBlockLg2);
@@ -105,8 +108,10 @@ bool MdocH1::WritePage(NAND* nand, unsigned page, const uint8_t* bytes) {
 
 void MdocH1::Reset() {
     auto handler = std::move(report);
+    auto time = std::move(clock);
     *this = MdocH1(nand);
     report = std::move(handler);
+    clock = std::move(time);
     Register(control) = resetLatch;
     Register(outputControl) = 1;
 }
@@ -214,6 +219,21 @@ void MdocH1::Erase() {
     eraseCount = 0;
 }
 
+bool MdocH1::Timed(uint32_t offset, bool write) const {
+    const uint32_t even = offset & ~1u;
+    return write ? even == flashCommand : even == flashStatus && readyAt;
+}
+
+void MdocH1::Busy(uint64_t ns) {
+    if (clock) readyAt = arrayDoneAt = std::max(clock(), arrayDoneAt) + ns;
+}
+
+void MdocH1::BusyCached(uint64_t ns) {
+    if (!clock) return;
+    readyAt = std::max(clock(), arrayDoneAt);
+    arrayDoneAt = readyAt + ns;
+}
+
 void MdocH1::Command(uint8_t value) {
     const auto previous = std::exchange(command, value);
     if (value != 0xff && !SequenceFits(value, uint8_t(Register(sequence))))
@@ -223,6 +243,7 @@ void MdocH1::Command(uint8_t value) {
             addressCount = eraseCount = failedPlanes = 0;
             programming = sequenceError = false;
             loadedPage = noPage;
+            readyAt = arrayDoneAt = 0;
             break;
         case 0x90:
             idByte = 0;
@@ -230,6 +251,7 @@ void MdocH1::Command(uint8_t value) {
         case 0x00:
         case 0x05: addressCount = 0; break;
         case 0x30:
+            Busy(loadNs);
             if (previous != 0x00 || addressCount != address.size()) {
                 loadedPage = noPage;
                 break;
@@ -240,6 +262,7 @@ void MdocH1::Command(uint8_t value) {
             break;
         case 0x31:  // The page 0x30 loaded comes first, then the ones after it.
         case 0x3f:
+            BusyCached(value == 0x31 ? loadNs : 0);
             LoadPage(nextRow);
             if (nextRow < pagesPerDie) ++nextRow;
             break;
@@ -252,14 +275,15 @@ void MdocH1::Command(uint8_t value) {
             pending.fill(erased);
             programming = true;
             break;
-        case 0x10:
-        case 0x11:
-        case 0x15: Program(); break;
+        // 0x11 only takes the first plane's data. The program after it does both planes at once.
+        case 0x10: Busy(programNs); Program(); break;
+        case 0x11: Program(); break;
+        case 0x15: BusyCached(programNs); Program(); break;
         case 0x60:
             if (previous != 0x60) eraseCount = failedPlanes = 0;
             addressCount = 0;
             break;
-        case 0xd0: Erase(); break;
+        case 0xd0: Busy(eraseNs); Erase(); break;
         case 0x70:
         case 0x71: break;
         default:
@@ -329,8 +353,10 @@ uint16_t MdocH1::ReadRegister(uint32_t offset) {
         case control: return (Register(control) & (bootDetect | resetLatch)) | mode;
         case configuration: return configured;
         case downloadStatus: return downloaded;
-        // Every flash operation is done by the next access. The driver polls for ready up to 400,000 times.
-        case flashStatus: return flashReady | (sequenceError ? sequenceErrorBit : 0);
+        // The driver polls for ready up to 400,000 times.
+        case flashStatus:
+            if (readyAt && (!clock || clock() >= readyAt)) readyAt = 0;
+            return (readyAt ? 0 : flashReady) | (sequenceError ? sequenceErrorBit : 0);
         case byteData: return ReadData();
         case eccStatus: case hamming: return EccRegister(offset);
         case badBlockPage: return factoryBadBlockPage;

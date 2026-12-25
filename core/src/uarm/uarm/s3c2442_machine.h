@@ -35,9 +35,9 @@ class S3c2410BoardBus {
     virtual S3cAccess ioAccess(uint32_t address, unsigned size, bool write, uint32_t& value) = 0;
     // Whether guest accesses to bank 0 through cacheable mappings run. Off, they stop the machine.
     virtual bool flashCacheable() const { return true; }
-    // Whether flashAccess changes nothing but the chip's own state, with no time and no interrupt: Fast then takes them
-    // without ending its run.
-    virtual bool flashLean() const { return false; }
+    // Whether this flashAccess changes nothing but the chip's own state, with no time and no interrupt: Fast then takes
+    // it without ending its run.
+    virtual bool flashLean(uint32_t, bool) const { return false; }
     // The refusal when flashAccess is false and when ioAccess gives unsupported.
     virtual const char* flashRefusal() const { return "NOR flash access outside the mapped chip"; }
     virtual const char* ioRefusal() const { return "Device Emulator board register access"; }
@@ -163,6 +163,12 @@ class S3c2442Machine {
     uint64_t cycles() const { return cycleCount; }
     uint64_t idleCycles() const { return idleCount; }
     uint64_t nanoseconds() const { return elapsedNs; }
+    // For a board access that depends on the time or takes some (not from flashLean ones): boardSync brings the time up
+    // to the running instruction, boardAdvance adds bus time to it, and boardWait goes on to ns or to the next event
+    // before it, so an interrupt still comes on time.
+    void boardSync();
+    void boardAdvance(uint64_t ns);
+    void boardWait(uint64_t ns);
     uint32_t pc() const;
     ArmCpu* cpu() { return cpuCore; }
     // Keeps the pc of the last n instructions, for a look at how a run stopped. Runs one instruction at a
