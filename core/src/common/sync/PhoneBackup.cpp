@@ -74,6 +74,26 @@ std::string Named(const std::vector<std::string>& paths) {
     return text;
 }
 
+// Files the phone wouldn't give or change, by why.
+struct Refused {
+    std::vector<std::string> busy, denied;
+    // False for any other error.
+    bool Add(const std::string& path, int32_t error) {
+        if (error != errInUse && error != errAccess) return false;
+        (error == errInUse ? busy : denied).push_back(path);
+        return true;
+    }
+    bool Has(const std::string& path) const {
+        return std::count(busy.begin(), busy.end(), path) || std::count(denied.begin(), denied.end(), path);
+    }
+    std::string Text(const std::string& what) const {
+        std::string text;
+        if (!busy.empty()) text += what + Named(busy) + ", as the phone is using " + (busy.size() == 1 ? "it." : "them.");
+        if (!denied.empty()) text += what + Named(denied) + ", as the phone doesn't allow it.";
+        return text;
+    }
+};
+
 class ZipWriter {
    public:
     explicit ZipWriter(const fs::path& path) : out(path, std::ios::binary | std::ios::trunc) {
@@ -138,15 +158,18 @@ class ZipReader {
 struct Manifest {
     std::string model, drives;
     std::vector<Entry> entries;
+    std::vector<std::string> skipped;
+    bool listsSkipped{true};
 };
 
 std::string Write(const Manifest& manifest) {
     std::ostringstream out;
-    out << "frond-phone-backup 1 " << manifest.model << '\n';
+    out << "frond-phone-backup 2 " << manifest.model << '\n';
     for (const char drive : manifest.drives) out << "v\t" << drive << '\n';
     for (const auto& entry : manifest.entries)
         out << (entry.folder ? 'd' : 'f') << '\t' << std::hex << entry.attributes << std::dec << '\t' << entry.modified << '\t'
             << entry.size << '\t' << entry.path << '\n';
+    for (const auto& path : manifest.skipped) out << "s\t" << path << '\n';
     return out.str();
 }
 
@@ -155,9 +178,10 @@ Manifest Parse(const Bytes& data) {
     std::string line;
     const std::string head = "frond-phone-backup ";
     if (!std::getline(in, line) || line.compare(0, head.size(), head) != 0) throw std::runtime_error(damaged);
-    if (line.compare(head.size(), 2, "1 ") != 0)
-        throw std::runtime_error("This phone backup was made by a newer version of Frond.");
+    const auto version = line.substr(head.size(), 2);
+    if (version != "1 " && version != "2 ") throw std::runtime_error("This phone backup was made by a newer version of Frond.");
     Manifest out;
+    out.listsSkipped = version == "2 ";
     out.model = line.substr(head.size() + 2);
     std::set<std::string> seen;
     while (std::getline(in, line)) {
@@ -170,6 +194,13 @@ Manifest Parse(const Bytes& data) {
         }
         if (parts[0] == "v" && parts.size() == 2 && (parts[1] == "C" || parts[1] == "D")) {
             out.drives += parts[1];
+            continue;
+        }
+        const auto belongs = [&](const std::string& path) {
+            return SafePath(path) && out.drives.find(path[0]) != std::string::npos && seen.insert(Key(path)).second;
+        };
+        if (parts[0] == "s" && parts.size() == 2 && out.listsSkipped && belongs(parts[1])) {
+            out.skipped.push_back(parts[1]);
             continue;
         }
         Entry entry;
@@ -190,9 +221,7 @@ Manifest Parse(const Bytes& data) {
         const auto size = number(parts[3], 10);
         entry.size = uint32_t(size);
         entry.path = parts[4];
-        if (size > mostBytes || !SafePath(entry.path) || out.drives.find(entry.path[0]) == std::string::npos ||
-            !seen.insert(Key(entry.path)).second)
-            throw std::runtime_error(damaged);
+        if (size > mostBytes || !belongs(entry.path)) throw std::runtime_error(damaged);
         out.entries.push_back(entry);
     }
     if (out.drives.empty()) throw std::runtime_error(damaged);
@@ -219,7 +248,7 @@ void Flush(const fs::path& path) {
 
 std::string SavePhoneBackup(PhoneFiles& phone, const std::string& drives, const std::string& model,
                             const std::string& path, const PhoneProgress& progress) {
-    Manifest manifest{model, drives, {}};
+    Manifest manifest{model, drives, {}, {}, true};
     std::vector<Entry> files;
     uint64_t total = 0;
     for (const char drive : drives) {
@@ -246,14 +275,16 @@ std::string SavePhoneBackup(PhoneFiles& phone, const std::string& drives, const 
             fs::remove(path, ignored);
         }
     } remove{partial};
-    std::vector<std::string> skipped;
+    Refused refused;
     uint64_t done = 0;
     size_t kept = 0;
     {
         ZipWriter zip(partial);
         phone.Read(files, [&](const Entry& file, int32_t error, const Bytes& data) {
             if (error) {
-                skipped.push_back(file.path);
+                // Anything else would leave a hole in the backup.
+                if (!refused.Add(file.path, error)) throw std::runtime_error(file.path + ": " + GuestError("Read file", error).what());
+                manifest.skipped.push_back(file.path);
             } else {
                 auto entry = file;
                 entry.size = uint32_t(data.size());
@@ -264,7 +295,7 @@ std::string SavePhoneBackup(PhoneFiles& phone, const std::string& drives, const 
             done += file.size;
             progress("Backing up " + Megabytes(done) + " of " + Megabytes(total));
         });
-        if (kept + skipped.size() != files.size()) throw std::runtime_error("The phone left files out of the backup.");
+        if (kept + manifest.skipped.size() != files.size()) throw std::runtime_error("The phone left files out of the backup.");
         const auto text = Write(manifest);
         zip.Add(manifestName, text.data(), text.size());
         zip.Finish();
@@ -275,9 +306,7 @@ std::string SavePhoneBackup(PhoneFiles& phone, const std::string& drives, const 
     }
     Flush(partial);
     fs::rename(partial, target);
-    auto message = "Backed up " + Count(kept, "file", "files") + ", " + Megabytes(done) + ".";
-    if (!skipped.empty()) message += " Left out " + Named(skipped) + ", as the phone is using " + (skipped.size() == 1 ? "it." : "them.");
-    return message;
+    return "Backed up " + Count(kept, "file", "files") + ", " + Megabytes(done) + "." + refused.Text(" Left out ");
 }
 
 void CheckPhoneBackup(const std::string& path, const std::string& model) {
@@ -289,17 +318,17 @@ std::string LoadPhoneBackup(PhoneFiles& phone, const std::string& drives, const 
                             const std::string& path, const PhoneProgress& progress) {
     ZipReader zip(fs::u8path(path));
     const auto manifest = Check(zip, model);
-    std::vector<std::string> skipped;
+    Refused refused;
+    std::vector<std::string> untouched;
     std::string left;
-    size_t written = 0, removed = 0;
-    // False when a program on the phone holds the file.
+    size_t written = 0, removed = 0, unknown = 0;
+    // False when the phone won't have the file changed.
     const auto change = [&](const std::string& path, const std::function<void()>& action) {
         try {
             action();
             return true;
         } catch (const GuestError& error) {
-            if (error.code != errInUse && error.code != errAccess) throw std::runtime_error(path + ": " + error.what());
-            skipped.push_back(path);
+            if (!refused.Add(path, error.code)) throw std::runtime_error(path + ": " + error.what());
             return false;
         }
     };
@@ -312,6 +341,16 @@ std::string LoadPhoneBackup(PhoneFiles& phone, const std::string& drives, const 
         std::map<std::string, Entry> wanted, there;
         for (const auto& entry : manifest.entries)
             if (entry.path[0] == drive) wanted.emplace(Key(entry.path), entry);
+        std::set<std::string> leave;
+        for (const auto& path : manifest.skipped) leave.insert(Key(path));
+        // Whether the backup had a file where the phone now has a folder around this.
+        const auto inOldFile = [&](const std::string& path) {
+            for (auto at = path.rfind('\\'); at != std::string::npos && at > 2; at = path.rfind('\\', at - 1)) {
+                const auto found = wanted.find(Key(path.substr(0, at)));
+                if (found != wanted.end() && !found->second.folder) return true;
+            }
+            return false;
+        };
         const auto listed = phone.List(drive);
         // From the end, so a folder is empty by its turn.
         for (auto entry = listed.rbegin(); entry != listed.rend(); ++entry) {
@@ -319,6 +358,15 @@ std::string LoadPhoneBackup(PhoneFiles& phone, const std::string& drives, const 
             const bool clash = found != wanted.end() && found->second.folder != entry->folder;
             if ((found != wanted.end() && !clash) || (drive != 'C' && !clash)) {
                 there.emplace(Key(entry->path), *entry);
+                continue;
+            }
+            if (leave.count(Key(entry->path))) {
+                untouched.push_back(entry->path);
+                continue;
+            }
+            // An older backup doesn't say what it left out, so this may be the only copy.
+            if (!manifest.listsSkipped && !clash && !inOldFile(entry->path)) {
+                unknown += !entry->folder;
                 continue;
             }
             progress("Removing " + entry->path);
@@ -371,14 +419,16 @@ std::string LoadPhoneBackup(PhoneFiles& phone, const std::string& drives, const 
         for (const auto& entry : phone.List(drive)) there.emplace(Key(entry.path), entry);
         for (const auto& [name, entry] : wanted) {
             const auto found = there.find(name);
-            if (std::find(skipped.begin(), skipped.end(), entry.path) != skipped.end()) continue;
+            if (refused.Has(entry.path)) continue;
             if (found == there.end() || found->second.folder != entry.folder || (!entry.folder && found->second.size != entry.size))
                 throw std::runtime_error("The phone didn't keep " + entry.path + ".");
         }
     }
     auto message = "Restored the backup: " + Count(written, "file", "files") + " put back, " + std::to_string(removed) + " removed.";
     if (!left.empty()) message += " The card's files were left out, as no card is in.";
-    if (!skipped.empty()) message += " Couldn't change " + Named(skipped) + ", as the phone is using " + (skipped.size() == 1 ? "it." : "them.");
+    message += refused.Text(" Couldn't change ");
+    if (!untouched.empty()) message += " Not in the backup and left as " + std::string(untouched.size() == 1 ? "it is: " : "they are: ") + Named(untouched) + ".";
+    if (unknown) message += " This older backup doesn't have " + Count(unknown, "file", "files") + " on the phone, left as " + (unknown == 1 ? "it is." : "they are.");
     return message;
 }
 

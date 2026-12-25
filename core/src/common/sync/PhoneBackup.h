@@ -6,8 +6,10 @@
 // waits. A checkpoint from before a restore belongs to the caller.
 //
 // A backup is a zip in the profile's Phone backups folder with the files under C/ and D/ and backup.txt. That
-// starts "frond-phone-backup 1 <model>" and has a line per drive ("v C"), folder ("d") and file ("f"), with tabs
-// between the type, attributes in hex, modified time (microseconds since 0 AD), size and phone path.
+// starts "frond-phone-backup 2 <model>" and has a line per drive ("v C"), folder ("d") and file ("f"), with tabs
+// between the type, attributes in hex, modified time (microseconds since 0 AD), size and phone path. A file the phone
+// wouldn't give has a line with "s" and its path, and a restore leaves it alone. Version 1 has no such lines, so a
+// restore of one removes nothing it can't account for.
 
 #include <cstdint>
 #include <functional>
@@ -47,7 +49,7 @@ using PhoneProgress = std::function<void(const std::string&)>;
 std::string SavePhoneBackup(PhoneFiles& phone, const std::string& drives, const std::string& model,
                             const std::string& path, const PhoneProgress& progress);
 // Checks the whole backup, then makes the phone's C: the same as it and puts the card's files back over what is
-// there. Drives not in drives are left out.
+// there. Files the backup had to leave out stay as they are. Drives not in drives are left out.
 std::string LoadPhoneBackup(PhoneFiles& phone, const std::string& drives, const std::string& model,
                             const std::string& path, const PhoneProgress& progress);
 // Throws when a backup is damaged or from another model.
