@@ -276,13 +276,24 @@ void RraClient::Subscribe(const std::set<uint32_t>& wanted) {
             return wanted.count(type.id) && type.count;
         });
         auto next = Next(expected && !listed ? waits.answerMs : waits.quietMs);
-        if (next) {
-            Handle(*next);
-            continue;
-        }
-        for (const auto& type : types)
-            if (wanted.count(type.id) && type.count && !listings[type.id].listed) Silent();
-        break;
+        if (next) Handle(*next);
+        else if (expected && !listed) Silent();
+        else break;
+    }
+}
+
+void RraClient::Listed(uint32_t type) {
+    auto& listing = listings[type];
+    if (!listing.expected || listing.listed) return;
+    while (!listing.listed) {
+        auto next = Next(waits.answerMs);
+        if (!next) Silent();
+        Handle(*next);
+    }
+    while (!listing.ended) {
+        auto next = Next(waits.quietMs);
+        if (!next) break;
+        Handle(*next);
     }
 }
 
@@ -416,6 +427,15 @@ bool RraClient::Has(uint32_t type, uint32_t id) {
         return Ids(type).count(id) != 0;
     }
     return there;
+}
+
+bool RraClient::Answers(uint32_t type, uint32_t id) {
+    try {
+        Read(type, {id}, [](const RraObject&) {});
+    } catch (const std::runtime_error&) {
+        return false;
+    }
+    return true;
 }
 
 void RraClient::Delete(uint32_t type, uint32_t id) {
