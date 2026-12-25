@@ -764,7 +764,7 @@ void ActiveSyncSession::Run() {
                 info = ConnectLegacy(control, askPassword ? &passwordKey : nullptr);
                 std::unique_ptr<Password> password;
                 if (passwordKey) password = GetPassword(control, {info.name, info.model, 0}, *passwordKey,
-                                                        longestPassword, waits.answer);
+                                                        longestPassword, waits.password);
                 pings = std::make_unique<Pings>(control, waits, [this](const std::string& why) { GiveUp(why); });
                 WaitForRapiPort([&] { progress("waiting", 0, 0, {}); });
                 if (password && !SendPassword(rapi, *password, 1, waits.answer))

@@ -46,8 +46,8 @@ class ActiveSyncSession {
         Time stop{30000};         // quiet with folders left to sync
         Time syncing{1200000};    // the same while it says it is syncing: 100 large items take WM5 5 minutes
         Time silent{60000};       // quiet after an empty estimate, when the device never says that
-        Time password{120000};    // for word of a password: Windows Mobile 5 is slower after each wrong one, up to
-                                  // 65 s for the 16th in a row
+        Time password{120000};    // for word of a password on the first connection. Windows Mobile 5 is slower after
+                                  // each wrong one, up to 65 s for the 16th in a row
         Time unlock{300000};      // for the person to unlock Windows Mobile 6
         Time begin{60000};        // for the first request, and for an earlier sync to end
         // Only Transport::legacy.
