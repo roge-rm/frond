@@ -34,6 +34,18 @@ void show_test(const char *name)
     wide_copy(text, L"Running\r\n", 96);
     append(text, 96, name);
     show(text);
+    /* The worker is above ordinary programs in some parts, so without this a tap on Stop would wait. */
+    Sleep(20);
+}
+
+void show_warning(const char *s)
+{
+    static WCHAR text[160];
+    int i;
+    text[0] = 0;
+    append(text, 160, s);
+    show(text);
+    for (i = 0; i < 30 && !g_stop; i++) Sleep(100);
 }
 
 /* \My Documents under its real name, or the root on a device without one. */
@@ -410,7 +422,7 @@ static int program(const WCHAR *command, int how)
     g_window = CreateWindowExW(0, CLASS_NAME, L"FrondBench " TEXT(VERSION_TEXT), g_pocket ? WS_POPUP : WS_CAPTION | WS_SYSMENU,
                                area.left, area.top, area.right - area.left, area.bottom - area.top, NULL, NULL, g_instance, NULL);
     if (!g_window) return 1;
-    g_text = child(L"STATIC", L"Full takes about 5 minutes. Quick leaves out storage.", WS_VISIBLE, 100);
+    g_text = child(L"STATIC", L"Full takes 2 to 8 minutes. Quick leaves out storage.", WS_VISIBLE, 100);
     g_full = child(L"BUTTON", L"Full", WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON, FULL);
     g_quick = child(L"BUTTON", L"Quick", WS_VISIBLE | WS_TABSTOP, QUICK);
     g_close = child(L"BUTTON", L"Close", WS_VISIBLE | WS_TABSTOP, CLOSE);

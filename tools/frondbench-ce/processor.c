@@ -63,7 +63,7 @@ static DWORD second_edge(void)
 void run_clocks(void)
 {
     LARGE_INTEGER f;
-    U64 low, mid, high, ratio;
+    U64 low, mid, high, ratio, idle;
     DWORD a, b;
     int i;
     if (g_stop) return;
@@ -78,10 +78,10 @@ void run_clocks(void)
         value("clock.counter.step", 1, low, mid, high, "ns");
         ratio = clock_ratio(3000, FALSE, (U64)f.QuadPart);
         value("clock.counter_per_tick.busy", 1, ratio, ratio, ratio, "ppm");
-        /* Trust the fast counter only when it is finer than a tick and agrees with it. */
-        if (f.QuadPart >= 10000 && mid < 500000 && ratio > 950000 && ratio < 1050000) g_fineClock = TRUE;
-        ratio = clock_ratio(3000, TRUE, (U64)f.QuadPart);
-        value("clock.counter_per_tick.idle", 1, ratio, ratio, ratio, "ppm");
+        idle = clock_ratio(3000, TRUE, (U64)f.QuadPart);
+        value("clock.counter_per_tick.idle", 1, idle, idle, idle, "ppm");
+        /* Trust the fast counter only when it is finer than a tick and agrees with it, busy and asleep. Some stop when idle. */
+        g_fineClock = f.QuadPart >= 10000 && mid < 500000 && ratio > 950000 && ratio < 1050000 && idle > 950000 && idle < 1050000;
     } else {
         skip("clock.counter.step", 1, "no performance counter");
     }

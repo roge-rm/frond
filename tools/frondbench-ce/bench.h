@@ -25,7 +25,7 @@
 #include <windows.h>
 #include "cpu.h"
 
-#define VERSION_TEXT "1.0"
+#define VERSION_TEXT "1.1"
 #define PASSES 3
 
 typedef unsigned long long U64;
@@ -90,7 +90,8 @@ void find_volumes(void);
 void clean_volumes(void);
 
 /* main.c */
-void show_test(const char *name);
+void show_test(const char *name);  /* also gives other programs, and Stop, a turn. Never call it while timing. */
+void show_warning(const char *text);  /* leaves it up long enough to read */
 void save_results(void);
 extern WCHAR g_device[64];
 extern HINSTANCE g_instance;

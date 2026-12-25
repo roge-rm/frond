@@ -130,23 +130,30 @@ static const char *named(const char *base, const char *size)
     return b;
 }
 
-static void block_test(const char *base, const char *size, Work work, Pass pass, BYTE *p, DWORD bytes, const char *unit, DWORD units)
+/* Version 2 of the write and copy tests reads small blocks first, see next_round. */
+static int writing_version(DWORD bytes)
+{
+    return bytes <= CACHED ? 2 : 1;
+}
+
+static void block_test(const char *base, const char *size, int version, Work work, Pass pass, BYTE *p, DWORD bytes,
+                       const char *unit, DWORD units)
 {
     Block b;
     b.pass = pass;
     b.p = p;
     b.bytes = bytes;
-    test(named(base, size), 1, unit, units, work, &b, NULL);
+    test(named(base, size), version, unit, units, work, &b, NULL);
 }
 
 static void pass_test(const char *base, const char *size, Pass pass, BYTE *p, DWORD bytes, const char *unit, DWORD units)
 {
-    block_test(base, size, w_pass, pass, p, bytes, unit, units);
+    block_test(base, size, 1, w_pass, pass, p, bytes, unit, units);
 }
 
 static void write_test(const char *base, const char *size, Pass pass, BYTE *p, DWORD bytes, const char *unit, DWORD units)
 {
-    block_test(base, size, w_write, pass, p, bytes, unit, units);
+    block_test(base, size, writing_version(bytes), w_write, pass, p, bytes, unit, units);
 }
 
 static void copy_test(const char *base, const char *size, Work work, BYTE *to, BYTE *from, DWORD bytes)
@@ -155,7 +162,7 @@ static void copy_test(const char *base, const char *size, Work work, BYTE *to, B
     b.p = to;
     b.from = from;
     b.bytes = bytes;
-    test(named(base, size), 1, "byte", bytes, work, &b, NULL);
+    test(named(base, size), writing_version(bytes), "byte", bytes, work, &b, NULL);
 }
 
 static void ring_test(const char *base, const char *size, BYTE *p, DWORD count, DWORD step)
@@ -217,8 +224,8 @@ void run_memory(void)
             copy_test("mem.copymulti.", s, w_copym, a, b, n);
         } else {
             skip(named("mem.readmulti.", s), 1, "not on this processor");
-            skip(named("mem.writemulti.", s), 1, "not on this processor");
-            skip(named("mem.copymulti.", s), 1, "not on this processor");
+            skip(named("mem.writemulti.", s), writing_version(n), "not on this processor");
+            skip(named("mem.copymulti.", s), writing_version(n), "not on this processor");
         }
         copy_test("mem.memcpy.", s, w_memcpy, a, b, n);
         copy_test("mem.memset.", s, w_memset, a, b, n);

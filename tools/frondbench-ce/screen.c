@@ -98,6 +98,16 @@ static void pump(void)
     }
 }
 
+/* Stop is covered while the whole screen is drawn on, so a tap anywhere does the same. */
+static LRESULT CALLBACK screen_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
+{
+    if (m == WM_LBUTTONDOWN) {
+        g_stop = 1;
+        return 0;
+    }
+    return DefWindowProcW(w, m, wp, lp);
+}
+
 typedef BOOL (WINAPI *FullScreen)(HWND, DWORD);
 
 /* A window over the whole screen, with the task bar out of the way where there is one to hide. */
@@ -107,7 +117,7 @@ static BOOL open_window(Screen *s)
     FullScreen full = (FullScreen)find_function(L"aygshell.dll", L"SHFullScreen");
     memset(s, 0, sizeof *s);
     memset(&c, 0, sizeof c);
-    c.lpfnWndProc = DefWindowProcW;
+    c.lpfnWndProc = screen_proc;
     c.hInstance = g_instance;
     c.lpszClassName = L"FrondBenchScreen";
     RegisterClassW(&c);
@@ -188,7 +198,8 @@ void run_screen(void)
     HGDIOBJ old;
     TEXTMETRICW m;
     if (g_stop) return;
-    show_test("screen");
+    show_warning("The screen flashes next, for about 10 seconds. Tap it to stop.");
+    if (g_stop) return;
     if (!open_window(&s)) {
         skip("screen", 1, "can't open a full screen window");
         return;
@@ -203,7 +214,6 @@ void run_screen(void)
     bitmap = make_bitmap(&s, FALSE);
     if (bitmap) {
         both_sizes(&s, "screen.blit.full", "screen.blit.32x32", w_blit);
-        
     } else {
         skip("screen.blit.full", 1, "not enough memory");
     }
@@ -306,34 +316,74 @@ static void layout(const char *key, DWORD width, DWORD height, long xPitch, long
     line_end();
 }
 
-static void direct_tests(Direct *d, DWORD width, DWORD height, long xPitch, long yPitch, DWORD depth, const char *with)
+/* How far Windows has turned the screen: DMDO_0, 1 for 90, 2 for 180, 4 for 270. -1 when it can't say. Only asks. */
+static int screen_turn(void)
+{
+    typedef LONG (WINAPI *ChangeDisplay)(LPCWSTR, LPDEVMODEW, HWND, DWORD, LPVOID);
+    ChangeDisplay change = (ChangeDisplay)find_function(L"coredll.dll", L"ChangeDisplaySettingsEx");
+    DEVMODEW m;
+    if (!change) return -1;
+    memset(&m, 0, sizeof m);
+    m.dmSize = sizeof m;
+    m.dmFields = 0x00800000;             /* DM_DISPLAYORIENTATION */
+    if (change(NULL, &m, NULL, CDS_TEST, NULL) != 0) return -1;
+    return (int)m.dmDisplayOrientation;
+}
+
+/* TRUE when the size is the screen's, or the size of the unturned screen when it's turned on its side. */
+static BOOL fits_screen(DWORD width, DWORD height, int turn, DWORD part)
+{
+    DWORD w = (DWORD)GetSystemMetrics(SM_CXSCREEN) / part, h = (DWORD)GetSystemMetrics(SM_CYSCREEN) / part;
+    return (width == w && height == h) || ((turn == 1 || turn == 4) && width == h && height == w);
+}
+
+/* Why the screen's memory can't be used as it was described, or NULL. Fills in d's runs. d->first is at pixel 0, 0. */
+static const char *lay_out(Direct *d, DWORD width, DWORD height, long xPitch, long yPitch, DWORD depth, DWORD part)
 {
     DWORD xStep = (DWORD)(xPitch < 0 ? -xPitch : xPitch), yStep = (DWORD)(yPitch < 0 ? -yPitch : yPitch);
-    if (depth != 16 || !width || !height || !xStep || !yStep || xStep == yStep) {
-        skip("screen.direct", 1, "not a 16 bit screen");
-        return;
-    }
-    /* The lowest address; lines run along whichever direction has the short step. */
-    if (xPitch < 0) d->first -= (width - 1) * xStep;
-    if (yPitch < 0) d->first -= (height - 1) * yStep;
+    HDC dc = GetDC(NULL);
+    int bits = GetDeviceCaps(dc, BITSPIXEL) * GetDeviceCaps(dc, PLANES);
+    ReleaseDC(NULL, dc);
+    if (depth != 16 || bits != 16) return "not a 16 bit screen";
+    if (!fits_screen(width, height, screen_turn(), part)) return "its size isn't the screen's";
     if (xStep < yStep) {
-        d->bytes = width * xStep;
+        d->bytes = width * 2;
         d->lines = height;
         d->pitch = yStep;
     } else {
-        d->bytes = height * yStep;
+        d->bytes = height * 2;
         d->lines = width;
         d->pitch = xStep;
     }
-    if ((xStep < yStep ? xStep : yStep) != 2 || d->bytes < 64 || d->lines < 32) {
-        skip("screen.direct", 1, "an unusual layout");
-        return;
-    }
+    /* Pixels side by side, and lines that don't overlap or lie further apart than any real screen's. */
+    if ((xStep < yStep ? xStep : yStep) != 2 || d->pitch < d->bytes || d->pitch > 16384 || d->pitch % 4)
+        return "its pitch doesn't fit the screen";
+    if (d->bytes < 64 || d->lines < 32) return "too small";
+    /* The lowest address. */
+    if (xPitch < 0) d->first -= (width - 1) * xStep;
+    if (yPitch < 0) d->first -= (height - 1) * yStep;
+    return NULL;
+}
+
+/* p is the lowest address. All of it has to be open, as the tests write everywhere in it. */
+static BOOL open_to_programs(const Direct *d, BYTE *p)
+{
+    DWORD size = (d->lines - 1) * d->pitch + d->bytes;
+    if ((DWORD)p & 3 || (DWORD)p + size < (DWORD)p) return FALSE;
+    return !IsBadWritePtr(p, size) && !IsBadReadPtr(p, size);
+}
+
+static void direct_tests(Direct *d, const char *with)
+{
     d->bytes &= ~31UL;
     test("screen.direct.write.full", 1, "pixel", d->bytes / 2 * d->lines, w_write, d, with);
+    pump();
     test("screen.direct.write16.full", 1, "pixel", d->bytes / 2 * d->lines, w_write16, d, with);
+    pump();
     test("screen.direct.read.full", 1, "pixel", d->bytes / 2 * d->lines, w_read, d, with);
+    pump();
     test("screen.direct.write16.32x32", 1, "pixel", 32 * 32, w_small, d, with);
+    pump();
 }
 
 static BOOL try_raw(Screen *s);
@@ -350,7 +400,8 @@ static BOOL try_gapi(Screen *s)
     GxDisplay g;
     Direct d;
     BYTE *p;
-    BOOL copied;
+    BOOL copied, open_all;
+    const char *wrong;
     memset(&d, 0, sizeof d);
     d.begin = (GxBegin)find_function(L"gx.dll", L"?GXBeginDraw@@YAPAXXZ");
     d.end = (GxCall)find_function(L"gx.dll", L"?GXEndDraw@@YAHXZ");
@@ -364,18 +415,26 @@ static BOOL try_gapi(Screen *s)
     }
     g = properties();
     layout("screen.gapi", g.width, g.height, g.xPitch, g.yPitch, (DWORD)g.depth, g.format);
-    copied = g.width * g.height != (DWORD)(GetSystemMetrics(SM_CXSCREEN) * GetSystemMetrics(SM_CYSCREEN));
+    copied = fits_screen(g.width, g.height, screen_turn(), 2);
     if (copied && try_raw(s)) {
         close();
         return TRUE;
     }
-    p = d.begin();
-    if (p) {
-        d.end();
-        direct_tests(&d, g.width, g.height, g.xPitch, g.yPitch, (DWORD)g.depth, copied ? "gapi-copied" : "gapi");
+    wrong = lay_out(&d, g.width, g.height, g.xPitch, g.yPitch, (DWORD)g.depth, copied ? 2 : 1);
+    if (!wrong) {
+        p = direct_begin(&d);
+        if (!p) {
+            wrong = "GAPI gave no address";
+        } else {
+            open_all = open_to_programs(&d, p);
+            d.end();
+            if (!open_all) wrong = "not all of it is open to programs";
+        }
     }
+    if (wrong) skip("screen.direct", 1, wrong);
+    else direct_tests(&d, copied ? "gapi-copied" : "gapi");
     close();
-    return p != NULL;
+    return TRUE;
 }
 
 static BOOL try_raw(Screen *s)
@@ -383,6 +442,7 @@ static BOOL try_raw(Screen *s)
     RawFrameBuffer r;
     Direct d;
     HDC dc = GetDC(NULL);
+    const char *wrong;
     int ok;
     memset(&r, 0, sizeof r);
     ok = ExtEscape(dc, RAW_FRAME_BUFFER, 0, NULL, sizeof r, (LPSTR)&r);
@@ -393,25 +453,28 @@ static BOOL try_raw(Screen *s)
         return FALSE;
     }
     layout("screen.raw", (DWORD)r.width, (DWORD)r.height, r.xStride, r.yStride, r.depth, r.format);
-    if (IsBadReadPtr(r.pixels, 64)) {
-        info("screen.raw", "not open to programs");
-        return FALSE;
-    }
     memset(&d, 0, sizeof d);
     d.first = r.pixels;
-    direct_tests(&d, (DWORD)r.width, (DWORD)r.height, r.xStride, r.yStride, r.depth, "raw");
+    wrong = lay_out(&d, (DWORD)r.width, (DWORD)r.height, r.xStride, r.yStride, r.depth, 1);
+    if (!wrong && !open_to_programs(&d, d.first)) wrong = "not all of it is open to programs";
+    if (wrong) skip("screen.direct", 1, wrong);
+    else direct_tests(&d, "raw");
     return TRUE;
 }
 
 void run_direct_screen(void)
 {
     Screen s;
+    int turn;
     if (g_stop) return;
-    show_test("screen, direct");
+    show_warning("The screen flashes again, for about 5 seconds. Tap it to stop.");
+    if (g_stop) return;
     if (!open_window(&s)) {
         skip("screen.direct", 1, "can't open a full screen window");
         return;
     }
+    turn = screen_turn();
+    info("screen.turned", turn == 0 ? "0" : turn == 1 ? "90" : turn == 2 ? "180" : turn == 4 ? "270" : "not given");
     if (!try_gapi(&s) && !try_raw(&s)) skip("screen.direct", 1, "no way to the screen's memory");
     close_window(&s);
 }
