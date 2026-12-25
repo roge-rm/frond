@@ -759,7 +759,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         }
         if (profile->detect == DeviceDetect5::treo680Updater || profile->detect == DeviceDetect5::centroArchive) {
             const auto ownIpl = profile->detect == DeviceDetect5::centroArchive ? treo680Firmware::IsCentroIpl : treo680Firmware::IsIpl;
-            if (!ownIpl(static_cast<const uint8_t*>(nor.data), nor.size) ||
+            if (!(ownIpl(static_cast<const uint8_t*>(nor.data), nor.size) || (anySession && nor.size == treo680Firmware::iplBytes)) ||
                 nand.size != treo680Firmware::flashBytes || !ram.size || !savestate.size) {
                 cerr << profile->displayName << " session requires its boot block, DiskOnChip and saved machine state" << endl;
                 return false;
@@ -4110,7 +4110,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
 
         // A Treo made with --any-firmware (the apps' "Other" firmware) records the flag even with a stock IPL, and has
         // no messaging; the apps read the same record from the session.
-        const bool anyFirmwareRecorded = (anyRom && (identityFailed || sessionAnyFirmware || ((treo || ipaq210) && sessionDevice == deviceTypeInvalid))) ||
+        const bool anyFirmwareRecorded = (anyRom && (identityFailed || sessionAnyFirmware || ((treo || treoStaged || ipaq210) && sessionDevice == deviceTypeInvalid))) ||
                                          (mdeImage && mdeImage->os == deviceEmulator::Os::custom) || clieUnsupported;
         if (treo && anyFirmwareRecorded && options.messagingFolder)
             cerr << "Palm Treo 650: messaging is off on other firmware" << endl;
