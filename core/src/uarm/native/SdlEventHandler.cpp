@@ -815,6 +815,15 @@ KeyId SdlEventHandler::FallbackKey(const SDL_Keysym& event) const {
             default: break;
         }
     }
+    // The jog is on the face and there's no Back.
+    if (style == DeviceControlStyle::tj25 || style == DeviceControlStyle::tj27 || style == DeviceControlStyle::tj37) {
+        switch (event.sym) {
+            case SDLK_PAGEUP: return keyIdJogUp;
+            case SDLK_PAGEDOWN: return keyIdJogDown;
+            case SDLK_END: return keyIdJogPress;
+            default: break;
+        }
+    }
     const auto key = hostKey(event.sym, *inputControls);
     // Palm hard keys can overlap the Psion matrix. Power is the one shared shortcut.
     return revo && key != keyIdPower ? keyInvalid : key;
