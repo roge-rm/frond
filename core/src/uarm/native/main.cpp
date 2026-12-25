@@ -1092,7 +1092,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             requestedDevice = clieDevice(firmware.info.model);
             // Not offered yet; --any-firmware runs it for development.
             const auto* tjProfile = deviceProfile5(requestedDevice);
-            if (tjProfile && tjProfile->board == DeviceBoard5::imx1ClieTj && !options.anyFirmware) {
+            if (tjProfile && tjProfile->board == DeviceBoard5::imx1ClieTj && !tjProfile->frontend.available &&
+                !options.anyFirmware) {
                 cerr << "The " << tjProfile->displayName << " isn't available yet." << endl;
                 return false;
             }
