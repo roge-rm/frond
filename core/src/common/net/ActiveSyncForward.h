@@ -82,8 +82,10 @@ class ActiveSyncForward {
         auto match = std::find_if(channels.begin(), channels.end(), [source](const Channel& c) { return c.peer == source; });
         if (ended) return false;
         const bool opens = (tcp[13] & 0x12) == 0x02;
-        // The handheld restarted and took the same port again. A SYN sent again has the same sequence number.
-        if (match != channels.end() && opens && match->sequence != Get32(tcp + 4)) {
+        // The handheld restarted: it took the same port again, or another one before it was asked for the second
+        // connection. A SYN sent again has the same sequence number.
+        if (opens && (match != channels.end() ? match->sequence != Get32(tcp + 4)
+                                              : channels[0].peer && !channels[1].peer && !session->rapiExpected)) {
             End();
             return false;
         }

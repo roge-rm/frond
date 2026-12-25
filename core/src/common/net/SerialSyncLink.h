@@ -9,8 +9,10 @@
 // The handheld sends CLIENT when the cable goes in or the port opens, so read the port from the moment it opens and
 // give the link every byte, without flushing any. The emulated rx1950 sends it four times in about 10 seconds if
 // nobody answers, then nothing until the cable is out and in again. A real rx5915 on USB was only seen to send it
-// once. So a link that is still waiting after 15 seconds won't get one: close the port, open it again with a new
-// link and session, and if that doesn't bring it, ask for the cable to be taken out and put back.
+// once. So after the cable went in, a link that is still waiting after 15 seconds most likely won't get one: close the
+// port, open it again with a new link and session, and if that doesn't bring it, ask for the cable to be taken out and
+// put back. After a connection that was cut, wait longer: a real Pocket PC 2003 handheld took about 35 seconds to send
+// it, and this hasn't been measured on Windows Mobile 5.
 
 #include <cstddef>
 #include <cstdint>

@@ -98,6 +98,8 @@ struct SerialSyncLink::Impl final : IpNetwork {
                     Take(connection, *tcp, ip, size, now);
                     return;
                 }
+                // The session's side of it could still be writing.
+                (*found)->pipe->Close();
                 connections.erase(found);
             }
             if (tcp->Opens() && Open(*tcp, ip, size, now)) return;
@@ -115,13 +117,13 @@ struct SerialSyncLink::Impl final : IpNetwork {
         }
     }
 
-    // A connection to port 990 past the session's two, or in the place of one that ended. The handheld has started
-    // over, and what's in the pipes, a password too, was for the one before.
+    // A connection to port 990 past the session's two, before the session asked for the second, or in the place of
+    // one that ended. The handheld has started over, and what's in the pipes, a password too, was for the one before.
     bool Again(const Tcp& tcp) const {
         if (!tcp.Opens() || tcp.destination != syncPort || SessionOver()) return false;
         for (const auto& each : connections)
             if (each->port == syncPort && each->peer == tcp.source) return each->peerFirst != tcp.sequence;
-        return syncConnections >= 2 || (syncConnections && session->Pipe(0).Ended());
+        return syncConnections >= 2 || (syncConnections && (!session->rapiExpected || session->Pipe(0).Ended()));
     }
 
     // The link and its session are for one connection of the handheld, so they end when it starts over. This can't
