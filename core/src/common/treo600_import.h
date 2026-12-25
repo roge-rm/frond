@@ -2,8 +2,10 @@
 #define FROND_TREO600_IMPORT_H
 
 #include <cstddef>
+#include <cstdint>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace treo600Firmware {
 
@@ -13,9 +15,11 @@ constexpr size_t flashBytes = 8u << 20;
 std::string_view RadioModel(std::string_view flash);
 
 // Whether the file is a Treo 600 ROM updater, as its PRC or the zip it came in.
+bool IsUpdater(const uint8_t* data, size_t size);
 bool IsUpdater(const std::string& inputPath);
 
-// Writes the flash image inside a GSM updater to a new file. An empty return value means success.
+// The flash image inside a GSM updater, into memory or a new file. An empty return value means success.
+std::string MakeFlash(const uint8_t* data, size_t size, std::vector<uint8_t>& flash);
 std::string ImportUpdater(const std::string& inputPath, const std::string& outputPath);
 
 }  // namespace treo600Firmware
