@@ -65,6 +65,8 @@ class RraClient {
     RraClient(SyncStream& command, SyncStream& data) : RraClient(command, data, Waits{}) {}
 
     std::vector<RraType> Types();
+    // What it said, or nothing before that.
+    const std::vector<RraType>& KnownTypes() const { return types; }
     // Asks for the records of these types, and waits for their lists. Only once, after Types.
     void Subscribe(const std::set<uint32_t>& wanted);
     // The records there are now, with those written here, and those that changed since the handheld last had them marked as synced.

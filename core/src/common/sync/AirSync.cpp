@@ -2507,6 +2507,8 @@ std::string PimOccurrence(int type, int interval, int on, const std::string& sta
     const auto day = ParseDate(start, from) ? NthOccurrence(type, interval, on, from, n) : -1;
     return day < 0 ? std::string() : FormatDate(CivilFromSeconds(day * 86400));
 }
+int64_t PimZoneToUtc(const std::string& zone, int64_t wall) { return Zone(zone).ToUtc(CivilFromSeconds(wall)); }
+int64_t PimZoneToWall(const std::string& zone, int64_t utc) { return UtcSeconds(Zone(zone).ToLocal(utc)); }
 std::string PimItemHash(const PimRecord& item) { return UnlinkedHash(item, Zone()).value_or(std::string()); }
 std::string PimItemName(const PimRecord& item) { return Name(item); }
 bool PimItemsAlike(const PimRecord& a, const PimRecord& b) { return Alike(a, b, Zone()); }

@@ -27,19 +27,30 @@ void EditRraTask(RraRecord& record, const PimRecord& task);
 // Whether the task repeats in such a way.
 bool RraTaskKeepsRepeat(const RraRecord& record);
 
+// The same for an appointment. The handheld keeps times in UTC, and a repeating one's with the zone it was made in, so
+// the record needs the handheld's zone with it: RraZone's value, which never goes to the handheld. When one is and how
+// it repeats stay as they are there when the profile can't hold the repeat or an occurrence has changes of its own,
+// but for the occurrences deleted here. An appointment without a date leaves a new record empty.
+void ApplyRraAppointment(const RraRecord& in, PimRecord& event, const RraRecord* had = nullptr);
+void EditRraAppointment(RraRecord& record, const PimRecord& event);
+bool RraAppointmentKeepsRepeat(const RraRecord& record);
+constexpr uint16_t rraZoneId = 0xfff0;
+// From a TIME_ZONE_INFORMATION in base64. Nothing when it isn't one.
+std::optional<RraValue> RraZone(const std::string& zone);
+
 // How a task or an appointment repeats, as the profile's repeat fields have it. Dates are YYYY-MM-DD.
 struct RraRepeat {
     int type{0}, interval{1}, on{0}, occurrences{0}, weekStart{0};
     std::string start;  // the first occurrence
     std::string until;  // the last, or empty
-    std::vector<std::string> deleted;  // occurrences without their own
-    uint32_t moved{0};                 // and how many have changes of their own
+    std::vector<std::string> deleted;  // occurrences that aren't there, also those that have changes of their own
+    uint32_t moved{0};                 // and how many of them do
 };
 bool operator==(const RraRepeat& a, const RraRepeat& b);
 // Nothing for a pattern the fields can't hold. What comes after the end date, such as the times of an
-// appointment, isn't looked at.
-std::optional<RraRepeat> ReadRraRepeat(const Bytes& pattern);
-// Up to the end date, without deleted and moved. Empty when there's no first date or it's out of range.
+// appointment, isn't looked at. It begins at rest.
+std::optional<RraRepeat> ReadRraRepeat(const Bytes& pattern, size_t* rest = nullptr);
+// Up to the end date, without moved. Empty when there's no first date or it's out of range.
 Bytes RraRepeatData(const RraRepeat& repeat);
 
 // Every kind of record has these. The handheld sorts them, a contact here has one: the first in the record as it's

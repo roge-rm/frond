@@ -530,17 +530,28 @@ std::string ActiveSyncSession::ReplicatePocketOutlook(FrondRapi* client, SyncPro
     auto current = setMark(known ? mark : std::nullopt, 1);
 
     const auto lost = [&] { return pipes[0]->Ended() || pipes[1]->Ended() || !FrondRapiConnected(client); };
-    // One kind, on two connections of its own.
-    const auto sync = [&](PimKind kind) {
-        struct Closer {
-            ActiveSyncSession& session;
-            ~Closer() { session.CloseReplication(); }
-        } closer{*this};
+    // Two connections for every kind. The handheld sometimes hangs when they end and then starts no more of them, so
+    // there are only new ones once a kind has failed.
+    struct Replication {
+        ActiveSyncSession& session;
+        SyncPipe::End command, data;
+        RraClient rra;
+        Replication(ActiveSyncSession& session, const std::vector<std::shared_ptr<SyncPipe>>& taken)
+            : session(session), command(taken[0], &session.clock), data(taken[1], &session.clock),
+              rra(command, data, {int(session.waits.answer.count()), int(session.waits.listed.count())}) {}
+        ~Replication() { session.CloseReplication(); }
+    };
+    std::unique_ptr<Replication> open;
+    const auto start = [&](const std::vector<PimKind>& left) {
         {
             std::lock_guard lock(replicationMutex);
             replicationPipes.clear();
             replicationWanted = true;
         }
+        struct Closer {
+            ActiveSyncSession* session;
+            ~Closer() { if (session) session->CloseReplication(); }
+        } closer{this};
         uint32_t started = 0;
         if (!FrondRapiStartReplication(client, &started) || !started) {
             if (!FrondRapiConnected(client)) throw std::runtime_error("Windows Mobile disconnected.");
@@ -554,21 +565,34 @@ std::string ActiveSyncSession::ReplicatePocketOutlook(FrondRapi* client, SyncPro
             std::lock_guard lock(replicationMutex);
             taken = replicationPipes;
         }
-        SyncPipe::End command(taken[0], &clock), data(taken[1], &clock);
-        RraClient rra(command, data, {int(waits.answer.count()), int(waits.listed.count())});
+        auto made = std::make_unique<Replication>(*this, taken);
+        closer.session = nullptr;
+        PocketOutlookSubscribe(made->rra, left);
+        open = std::move(made);
+    };
+    const auto sync = [&](size_t at) {
+        const auto kind = kinds[at];
+        const auto zone = kind == PimKind::calendar ? ReadActiveSyncTimeZone(client) : std::string();
+        if (!FrondRapiConnected(client)) throw std::runtime_error("Windows Mobile disconnected.");
+        if (kind == PimKind::calendar && zone.empty()) throw std::runtime_error("Couldn't read the handheld's time zone.");
+        if (!open) start({kinds.begin() + long(at), kinds.end()});
+        PocketOutlookOffered(open->rra, kind);
         // Until here nothing of this kind has changed on either side.
         setCut(kind, true);
         const auto finish = [&] {
-            CloseReplication();
             // Everything is done but this, and without it the next sync takes this one for cut off.
             current = setMark(current, 3);
             setCut(kind, false);
         };
         PocketOutlookCounts counts;
         try {
-            counts = SyncPocketOutlookRecords(rra, profile, key, kind, std::find(wasCut.begin(), wasCut.end(), kind) == wasCut.end());
+            counts = SyncPocketOutlookRecords(open->rra, profile, key, kind, std::find(wasCut.begin(), wasCut.end(), kind) == wasCut.end(), zone);
         } catch (const RraRefused&) {
+            open.reset();
             finish();
+            throw;
+        } catch (...) {
+            open.reset();
             throw;
         }
         finish();
@@ -576,13 +600,13 @@ std::string ActiveSyncSession::ReplicatePocketOutlook(FrondRapi* client, SyncPro
     };
     PocketOutlookCounts counts;
     std::string failure;
-    for (const auto kind : kinds) try {
-        const auto each = sync(kind);
+    for (size_t at = 0; at < kinds.size(); ++at) try {
+        const auto each = sync(at);
         counts.toDevice += each.toDevice, counts.fromDevice += each.fromDevice, counts.deleted += each.deleted;
         counts.conflicts += each.conflicts, counts.skipped += each.skipped;
         counts.unfinished |= each.unfinished, counts.deletesWait |= each.deletesWait;
     } catch (const std::runtime_error& failed) {
-        if (kinds.size() > 1 && !lost()) profile.Log(key, std::string("ActiveSync: Pocket Outlook: ") + PocketOutlookName(kind) + ": " + failed.what());
+        if (kinds.size() > 1 && !lost()) profile.Log(key, std::string("ActiveSync: Pocket Outlook: ") + PocketOutlookName(kinds[at]) + ": " + failed.what());
         if (failure.empty()) failure = failed.what();
         // The other kinds can still sync.
         if (lost()) break;

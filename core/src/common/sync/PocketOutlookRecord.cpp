@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <map>
 #include <optional>
 #include <tuple>
 
@@ -40,6 +41,9 @@ constexpr uint16_t noteId = 0x0017, birthdayId = 0x4001, anniversaryId = 0x4003,
 constexpr uint16_t subjectId = 0x0037, importanceId = 0x0026, privateId = 0x0004, startId = 0x4104, dueId = 0x4105,
                    doneId = 0x410f, repeatsId = 0x4126, patternId = 0x4116, soundId = 0x4509, minutesId = 0x4501,
                    remindsId = 0x4503, alertId = 0x450a;
+// An appointment's. Type 1 is all day, 2 is timed.
+constexpr uint16_t beginsId = 0x420d, lengthId = 0x4213, dayTypeId = 0x4215, placeId = 0x4208, recursId = 0x4223,
+                   recurrenceId = 0x4015, repeatZoneId = 0x0001, busyId = 0x000f;
 constexpr uint16_t shortType = 2, longType = 3, textType = 31, timeType = 64, blobType = 65;
 
 // With no type, whichever it has.
@@ -238,8 +242,8 @@ std::string FileAs(const PimRecord& contact) {
 constexpr uint64_t noDate = 915151392000000000ull;
 constexpr uint32_t noEnd = 0x5ae980df;  // and for a repeat that never ends, in minutes
 constexpr int dayMinutes = 1440, mostMinutes = 65535;
-// Every pattern as long as the handheld makes a task's.
-constexpr size_t taskPatternBytes = 104;
+// Every pattern is at least as long as the handheld makes them.
+constexpr size_t patternBytes = 104;
 
 std::string TaskDate(const RraRecord& record, uint16_t id) {
     const auto* value = Find(record, id, timeType);
@@ -303,8 +307,7 @@ std::optional<RraRepeat> TaskRepeat(const RraRecord& record) {
     if (out && (!out->deleted.empty() || out->moved)) out.reset();
     return out;
 }
-// The profile's, as it would come back from the handheld.
-RraRepeat TaskRepeat(const PimRecord& task) {
+RraRepeat FieldRepeat(const PimRecord& task) {
     const auto number = [&](const char* field, int other) {
         const auto text = Field(task, field);
         return text.empty() ? other : std::atoi(text.c_str());
@@ -316,9 +319,245 @@ RraRepeat TaskRepeat(const PimRecord& task) {
     out.occurrences = number("repeatOccurrences", 0);
     out.weekStart = number("repeatWeekStart", 0);
     out.until = Field(task, "repeatUntil");
+    return out;
+}
+std::map<std::string, std::string> RepeatFields(const RraRepeat& repeat) {
+    const auto number = [&](int value) { return repeat.type ? std::to_string(value) : std::string(); };
+    return {{"repeatType", number(repeat.type)}, {"repeatInterval", number(repeat.interval)}, {"repeatOn", number(repeat.on)},
+            {"repeatWeekStart", number(repeat.weekStart)}, {"repeatStart", repeat.start}, {"repeatUntil", repeat.until},
+            {"repeatOccurrences", repeat.occurrences ? number(repeat.occurrences) : std::string()}};
+}
+// The profile's, as it would come back from the handheld.
+RraRepeat TaskRepeat(const PimRecord& task) {
+    auto out = FieldRepeat(task);
     for (const char* field : {"repeatStart", "dueDate", "startDate"})
         if (out.start.empty()) out.start = Field(task, field);
     return ReadRraRepeat(RraRepeatData(out)).value_or(RraRepeat());
+}
+
+// Times are minutes since 1601, on the handheld's clock when nothing else is said.
+constexpr int64_t minutes1970 = 134774LL * dayMinutes;
+
+// A TIME_ZONE_INFORMATION in base64 out of the 48 bytes of a repeating appointment: the bias, those of standard and
+// daylight time, a year, when standard time starts, a year, and when daylight time does.
+std::string ZoneText(const RraValue* value) {
+    if (!value || value->data.size() < 48) return {};
+    Bytes out(172, 0);
+    const auto copy = [&](size_t to, size_t from, size_t count) { std::copy_n(value->data.begin() + long(from), count, out.begin() + long(to)); };
+    copy(0, 0, 4), copy(84, 4, 4), copy(168, 8, 4), copy(68, 14, 16), copy(152, 32, 16);
+    return AirSyncBase64(out);
+}
+int64_t ToUtc(const std::string& zone, int64_t wall) { return PimZoneToUtc(zone, (wall - minutes1970) * 60) / 60 + minutes1970; }
+int64_t ToWall(const std::string& zone, int64_t utc) { return PimZoneToWall(zone, (utc - minutes1970) * 60) / 60 + minutes1970; }
+
+// When an appointment is.
+struct Timing {
+    int64_t start{-1}, length{0};  // no start is no appointment
+    bool allDay{false};
+    RraRepeat repeat;       // deleted has only the ones that aren't anywhere
+    bool kept{false};       // it repeats in a way that isn't in repeat
+    int shift{0};           // days from the pattern's to the handheld's zone
+    size_t rest{0};         // where the pattern's own times are, after the end date
+    std::vector<std::string> moved;  // the dates that occurrences with changes of their own had, in the pattern's zone
+};
+
+std::string Moved(const std::string& date, int days) { return DateText(Days(date) + days); }
+
+// The original dates of the changed occurrences. Each has its start, end and first start, what has changed and those
+// values. False when there's anything unknown.
+bool ReadMoved(const Bytes& pattern, size_t at, uint32_t count, std::vector<std::string>& out) {
+    const auto short16 = [&](size_t from) { return uint32_t(pattern[from] | pattern[from + 1] << 8); };
+    if (!count) return true;
+    if (pattern.size() < at + 18 || short16(at + 16) != count) return false;
+    for (at += 18; count; --count) {
+        if (pattern.size() < at + 14) return false;
+        out.push_back(DateText(Word(pattern, at + 8) / dayMinutes));
+        const auto changes = short16(at + 12);
+        at += 14;
+        if (changes & ~0x01bdu) return false;
+        for (const uint32_t each : {0x01, 0x04, 0x08, 0x10, 0x20, 0x80, 0x100}) {
+            if (!(changes & each)) continue;
+            // Texts have two lengths, a note one in bytes, and the others are a number.
+            if (pattern.size() < at + 4) return false;
+            const size_t size = each & 0x19 ? size_t(short16(at + 2)) * 2 : each == 0x100 ? Word(pattern, at) : 0;
+            at += 4;
+            if (pattern.size() - at < size) return false;
+            at += size;
+        }
+    }
+    return true;
+}
+
+Timing ReadTiming(const RraRecord& record) {
+    Timing out;
+    const auto* begins = Find(record, beginsId, timeType);
+    const auto zone = ZoneText(Find(record, rraZoneId, blobType));
+    if (!begins || begins->data.size() != 8 || zone.empty()) return out;
+    uint64_t ticks = 0;
+    for (int i = 7; i >= 0; --i) ticks = ticks << 8 | begins->data[size_t(i)];
+    const auto utc = int64_t(ticks / (dayTicks / dayMinutes));
+    if (utc < dayMinutes || utc / dayMinutes >= lastDay) return out;
+    out.allDay = Number(record, dayTypeId, 2) == 1;
+    out.length = std::max(Number(record, lengthId), 0);
+    out.start = ToWall(zone, utc);
+    // The start of the day where it was made. Anywhere else the handheld shows the nearest date in UTC.
+    if (out.allDay && out.start % dayMinutes) out.start = (utc + dayMinutes / 2) / dayMinutes * dayMinutes;
+    const auto* pattern = Find(record, recurrenceId, blobType);
+    if (!pattern || !Number(record, recursId)) return out;
+
+    auto repeat = ReadRraRepeat(pattern->data, &out.rest);
+    out.kept = !repeat || pattern->data.size() < out.rest + 16 || !ReadMoved(pattern->data, out.rest, repeat->moved, out.moved);
+    if (out.kept) return out;
+    // Its times are on the clock where it was made, the handheld's when it doesn't say.
+    auto own = ZoneText(Find(record, repeatZoneId, blobType));
+    if (own.empty()) own = zone;
+    const auto first = Days(repeat->start);
+    out.start = first * dayMinutes;
+    if (!out.allDay) {
+        out.start += Word(pattern->data, out.rest + 8) % dayMinutes;
+        if (own != zone) out.start = ToWall(zone, ToUtc(own, out.start));
+        out.shift = int(out.start / dayMinutes - first);
+    }
+    // On another day here. Dates of a month don't all move the same way.
+    if (out.shift && repeat->type > 2) return out.kept = true, out;
+    for (const auto& date : out.moved) repeat->deleted.erase(std::remove(repeat->deleted.begin(), repeat->deleted.end(), date), repeat->deleted.end());
+    if (out.shift) {
+        repeat->start = Moved(repeat->start, out.shift);
+        if (!repeat->until.empty()) repeat->until = Moved(repeat->until, out.shift);
+        for (auto& date : repeat->deleted) date = Moved(date, out.shift);
+        const int by = (out.shift % 7 + 7) % 7;
+        if (repeat->type == 2) repeat->on = (repeat->on << by | repeat->on >> (7 - by)) & 0x7f;
+        repeat->weekStart = (repeat->weekStart + by) % 7;
+    }
+    out.repeat = *repeat;
+    return out;
+}
+
+bool Occurs(RraRepeat repeat, const std::string& date) {
+    const auto day = Days(date), first = Days(repeat.start);
+    if (day < first || (!repeat.until.empty() && date > repeat.until)) return false;
+    if (repeat.type == 1) return (day - first) % repeat.interval == 0;
+    // The first one from that day on, in the same weeks or months.
+    repeat.deleted.clear();
+    auto pattern = RraRepeatData(repeat);
+    if (pattern.size() < 8) return false;
+    for (int i = 0; i < 4; ++i) pattern[pattern.size() - 8 + size_t(i)] = uint8_t(uint32_t(day * dayMinutes) >> 8 * i);
+    const auto from = ReadRraRepeat(pattern);
+    return from && from->start == date;
+}
+
+// The profile's, as it would come back from the handheld.
+Timing ReadTiming(const PimRecord& event) {
+    Timing out;
+    const auto day = Days(KeptDate(Field(event, "date")));
+    if (day <= 0) return out;
+    const auto clock = [&](const char* field) {
+        int hour = 0, minute = 0;
+        const bool good = std::sscanf(Field(event, field).c_str(), "%2d:%2d", &hour, &minute) == 2 && hour >= 0 && hour < 24 && minute >= 0 && minute < 60;
+        return good ? hour * 60 + minute : -1;
+    };
+    const int from = clock("startTime"), to = clock("endTime");
+    out.allDay = from < 0;
+    out.start = day * dayMinutes + std::max(from, 0);
+    out.length = out.allDay ? 1 : std::max(to - from, 0);
+    auto repeat = FieldRepeat(event);
+    repeat.start = DateText(day);
+    if (!repeat.until.empty() && KeptDate(repeat.until) < repeat.start) repeat.until = repeat.start;
+    out.repeat = ReadRraRepeat(RraRepeatData(repeat)).value_or(RraRepeat());
+    if (!out.repeat.type) return out;
+    out.start += (Days(out.repeat.start) - day) * dayMinutes;
+    const auto dates = Field(event, "exceptions");
+    auto& deleted = out.repeat.deleted;
+    for (size_t at = 0; at < dates.size(); at = dates.find(',', at) == dates.npos ? dates.size() : dates.find(',', at) + 1)
+        if (const auto date = KeptDate(dates.substr(at, 10)); !date.empty() && Occurs(out.repeat, date)) deleted.push_back(date);
+    std::sort(deleted.begin(), deleted.end());
+    deleted.erase(std::unique(deleted.begin(), deleted.end()), deleted.end());
+    return out;
+}
+
+// The fields of the profile that say when it is. The profile has no end on a later day.
+std::map<std::string, std::string> TimingFields(const Timing& timing) {
+    std::map<std::string, std::string> out;
+    if (timing.start < 0) return out;
+    out = RepeatFields(timing.repeat);
+    out.erase("repeatStart");
+    const auto clock = [](int64_t minute) {
+        char text[16];
+        std::snprintf(text, sizeof(text), "%02d:%02d", int(minute / 60), int(minute % 60));
+        return std::string(text);
+    };
+    const auto from = timing.start % dayMinutes;
+    out["date"] = DateText(timing.start / dayMinutes);
+    out["startTime"] = timing.allDay ? "" : clock(from);
+    out["endTime"] = timing.allDay ? "" : clock(std::min<int64_t>(from + timing.length, dayMinutes - 1));
+    auto& deleted = out["exceptions"];
+    for (const auto& date : timing.repeat.deleted) deleted += (deleted.empty() ? "" : ",") + date;
+    return out;
+}
+
+// A reminder in minutes, as over AirSync.
+std::optional<int> Alarm(const RraRecord& record) {
+    if (Number(record, remindsId) != 1) return std::nullopt;
+    return std::max(Number(record, minutesId), 0);
+}
+std::optional<int> Alarm(const PimRecord& event) {
+    if (Field(event, "alarmAdvance").empty()) return std::nullopt;
+    const auto unit = Field(event, "alarmUnit");
+    return std::clamp(std::atoi(Field(event, "alarmAdvance").c_str()), 0, 999) * (unit == "2" ? dayMinutes : unit == "1" ? 60 : 1);
+}
+
+void SetTiming(RraRecord& record, const PimRecord& event) {
+    const auto zone = Find(record, rraZoneId, blobType)->data;
+    const auto had = ReadTiming(record);
+    auto want = ReadTiming(event);
+    const auto before = TimingFields(had), after = TimingFields(want);
+    if (want.start < 0 || before == after) return;
+    const auto minutes = [](const std::vector<std::string>& dates, int shift) {
+        std::vector<uint32_t> out;
+        for (const auto& date : dates) out.push_back(uint32_t((Days(date) + shift) * dayMinutes));
+        return out;
+    };
+    const auto put = [](Bytes& out, uint32_t value) {
+        for (int i = 0; i < 4; ++i, value >>= 8) out.push_back(uint8_t(value));
+    };
+    if (had.kept) return;
+    if (!had.moved.empty()) {
+        // Only the ones deleted can change, with the rest as it is.
+        auto same = want;
+        same.repeat.deleted = had.repeat.deleted;
+        if (TimingFields(same) != before) return;
+        auto pattern = Find(record, recurrenceId, blobType)->data;
+        auto all = minutes(want.repeat.deleted, -had.shift);
+        for (const auto each : minutes(had.moved, 0)) all.push_back(each);
+        std::sort(all.begin(), all.end());
+        all.erase(std::unique(all.begin(), all.end()), all.end());
+        const auto kind = Word(pattern, 6);
+        const size_t at = 22 + (kind == 3 ? 8 : kind ? 4 : 0) + 12;
+        Bytes out(pattern.begin(), pattern.begin() + long(at));
+        put(out, uint32_t(all.size()));
+        for (const auto each : all) put(out, each);
+        out.insert(out.end(), pattern.begin() + long(at + 4 + Word(pattern, at) * 4), pattern.end());
+        return Set(record, recurrenceId, blobType, std::move(out));
+    }
+    if (had.start >= 0 && had.allDay && want.allDay) want.length = had.length;
+    // It ends on a later day, which the profile doesn't show: that end stays unless one is set here.
+    if (had.start >= 0 && !had.allDay && !want.allDay && had.start % dayMinutes + had.length >= dayMinutes &&
+        want.start % dayMinutes + want.length == dayMinutes - 1)
+        want.length = had.length - (want.start % dayMinutes - had.start % dayMinutes);
+    const auto text = ZoneText(Find(record, rraZoneId, blobType));
+    Set(record, beginsId, timeType, TimeData(uint64_t(ToUtc(text, want.start)) * (dayTicks / dayMinutes)));
+    SetNumber(record, lengthId, longType, uint32_t(want.length));
+    SetNumber(record, dayTypeId, longType, want.allDay ? 1 : 2);
+    const bool repeats = want.repeat.type != 0;
+    SetNumber(record, recursId, shortType, repeats);
+    if (!repeats) return Set(record, repeatZoneId, blobType, {}), Set(record, recurrenceId, blobType, {});
+    auto pattern = RraRepeatData(want.repeat), rules = zone;
+    const auto from = uint32_t(want.start % dayMinutes);
+    put(pattern, 0x3005), put(pattern, 0x3005), put(pattern, from), put(pattern, from + uint32_t(want.length));
+    pattern.resize(std::max(pattern.size() + 2, patternBytes));  // and no changed occurrences
+    rules.resize(patternBytes);
+    Set(record, repeatZoneId, blobType, std::move(rules));
+    Set(record, recurrenceId, blobType, std::move(pattern));
 }
 
 }  // namespace
@@ -333,7 +572,7 @@ bool operator==(const RraRepeat& a, const RraRepeat& b) {
 // Two versions, how it's shown, the kind, where the first period starts, its length, 0, then what the kind needs,
 // the end, a count, the first day of the week, the deleted and moved dates, and the first and last day. A week or
 // month belongs to it when it's a whole number of periods from the first. Times are minutes since 1601.
-std::optional<RraRepeat> ReadRraRepeat(const Bytes& pattern) {
+std::optional<RraRepeat> ReadRraRepeat(const Bytes& pattern, size_t* rest) {
     constexpr size_t head = 22;
     if (pattern.size() < head || Word(pattern, 0) != 0x30043004) return std::nullopt;
     const auto kind = Word(pattern, 6), first = Word(pattern, 10), period = Word(pattern, 14);
@@ -351,6 +590,7 @@ std::optional<RraRepeat> ReadRraRepeat(const Bytes& pattern) {
     for (auto left = out.moved; left && !cut; --left) next();
     const int64_t start = next() / dayMinutes, last = next() / dayMinutes;
     if (cut || weekStart > 6 || start > lastDay) return std::nullopt;
+    if (rest) *rest = at;
     out.weekStart = int(weekStart);
 
     int64_t day = start;
@@ -422,7 +662,9 @@ Bytes RraRepeatData(const RraRepeat& repeat) {
                          PimOccurrence(repeat.type, int(interval), repeat.on, repeat.start, repeat.occurrences) == repeat.until;
     put(!ends ? 0x2023 : counted ? 0x2022 : 0x2021);
     put(!ends ? 0 : counted ? uint32_t(repeat.occurrences) : 10);  // the handheld has 10 with an end date
-    put(uint32_t(weekStart)), put(0), put(0);
+    put(uint32_t(weekStart)), put(uint32_t(repeat.deleted.size()));
+    for (const auto& date : repeat.deleted) put(uint32_t(std::max<int64_t>(Days(date), 0)) * dayMinutes);
+    put(0);
     put(uint32_t(start) * dayMinutes), put(ends ? uint32_t(until) * dayMinutes : noEnd);
     return out;
 }
@@ -459,16 +701,9 @@ void ApplyRraTask(const RraRecord& in, PimRecord& task, const RraRecord* had) {
     }
     const auto repeat = TaskRepeat(in).value_or(RraRepeat());
     if (!(repeat == (had ? TaskRepeat(*had).value_or(RraRepeat()) : TaskRepeat(task)))) {
-        for (const char* field : {"repeatType", "repeatInterval", "repeatOn", "repeatWeekStart", "repeatStart", "repeatUntil", "repeatOccurrences"})
-            f.erase(field);
-        if (repeat.type) {
-            f["repeatType"] = std::to_string(repeat.type);
-            f["repeatInterval"] = std::to_string(repeat.interval);
-            f["repeatOn"] = std::to_string(repeat.on);
-            f["repeatWeekStart"] = std::to_string(repeat.weekStart);
-            f["repeatStart"] = repeat.start;
-            f["repeatUntil"] = repeat.until;
-            if (repeat.occurrences) f["repeatOccurrences"] = std::to_string(repeat.occurrences);
+        for (const auto& [field, value] : RepeatFields(repeat)) {
+            if (repeat.type && (!value.empty() || field == "repeatUntil")) f[field] = value;
+            else f.erase(field);
         }
     }
     ApplyNote(in, task, had);
@@ -522,12 +757,86 @@ void EditRraTask(RraRecord& record, const PimRecord& task) {
     }
     if (repeats && !(repeat == *repeats)) {
         auto pattern = RraRepeatData(repeat);
-        if (!pattern.empty() && pattern.size() < taskPatternBytes) pattern.resize(taskPatternBytes);
+        if (!pattern.empty() && pattern.size() < patternBytes) pattern.resize(patternBytes);
         SetNumber(record, repeatsId, shortType, !pattern.empty());
         Set(record, patternId, blobType, std::move(pattern));
     }
     EditNote(record, task, shown);
     EditCategories(record, task, shown);
+}
+
+std::optional<RraValue> RraZone(const std::string& zone) {
+    Bytes info;
+    if (!AirSyncUnbase64(zone, info) || info.size() != 172 || info[70] > 12 || info[154] > 12) return std::nullopt;
+    Bytes out(48, 0);
+    const auto copy = [&](size_t to, size_t from, size_t count) { std::copy_n(info.begin() + long(from), count, out.begin() + long(to)); };
+    copy(0, 0, 4), copy(4, 84, 4), copy(8, 168, 4), copy(14, 68, 16), copy(32, 152, 16);
+    return RraValue{rraZoneId, blobType, std::move(out)};
+}
+
+bool RraAppointmentKeepsRepeat(const RraRecord& record) {
+    const auto timing = ReadTiming(record);
+    return timing.kept || !timing.moved.empty();
+}
+
+void ApplyRraAppointment(const RraRecord& in, PimRecord& event, const RraRecord* had) {
+    event.kind = PimKind::calendar;
+    auto& f = event.fields;
+    for (const auto& [id, field] : {std::pair{subjectId, "summary"}, {placeId, "location"}})
+        if (!had || Text(in, id) != Text(*had, id)) Store(event, field, Text(in, id));
+    const auto before = had ? TimingFields(ReadTiming(*had)) : std::map<std::string, std::string>();
+    for (const auto& [field, value] : TimingFields(ReadTiming(in))) {
+        if (const auto at = before.find(field); at != before.end() && at->second == value) continue;
+        // An event all day has empty times, and one that repeats without an end an empty end.
+        if (!value.empty() || field == "startTime" || field == "endTime") f[field] = value;
+        else f.erase(field);
+    }
+    if (f.count("repeatType") && !f.count("repeatUntil")) f["repeatUntil"] = "";
+    else if (!f.count("repeatType")) f.erase("repeatUntil");
+    if (const auto minutes = Alarm(in); !had || minutes != Alarm(*had)) {
+        if (minutes) {
+            const bool days = *minutes && *minutes % dayMinutes == 0 && *minutes / dayMinutes <= 99;
+            const bool hours = !days && *minutes && *minutes % 60 == 0 && *minutes / 60 <= 99;
+            f["alarmAdvance"] = std::to_string(days ? *minutes / dayMinutes : hours ? *minutes / 60 : std::min(*minutes, 99));
+            f["alarmUnit"] = days ? "2" : hours ? "1" : "0";
+        } else f.erase("alarmAdvance"), f.erase("alarmUnit");
+    }
+    const auto isPrivate = [](const RraRecord& record) { return Number(record, privateId) != 0; };
+    if (!had || isPrivate(in) != isPrivate(*had)) event.secret = isPrivate(in);
+    ApplyNote(in, event, had);
+    ApplyCategories(in, event, had);
+}
+
+void EditRraAppointment(RraRecord& record, const PimRecord& event) {
+    if (!Find(record, rraZoneId, blobType)) return record.values.clear();
+    const bool made = !Find(record, beginsId);
+    if (made) {
+        if (ReadTiming(event).start < 0) return record.values.clear();
+        // What the handheld gives its own.
+        SetNumber(record, minutesId, longType, 15);
+        SetNumber(record, remindsId, shortType, 0);
+        SetNumber(record, alertId, longType, 13);
+        SetNumber(record, busyId, shortType, 2);
+        SetNumber(record, privateId, shortType, 0);
+        SetText(record, soundId, "reminder");
+        SetNumber(record, 0x4171, longType, 0);
+    }
+    PimRecord shown;
+    ApplyRraAppointment(record, shown);
+    for (const auto& [id, field] : {std::pair{subjectId, "summary"}, {placeId, "location"}})
+        if (const auto text = Field(event, field); text != Field(shown, field)) SetText(record, id, text);
+    SetTiming(record, event);
+    if (const auto wants = Alarm(event); wants != Alarm(shown)) {
+        SetNumber(record, remindsId, shortType, wants.has_value());
+        if (wants) {
+            SetNumber(record, minutesId, longType, uint32_t(*wants));
+            if (Text(record, soundId).empty()) SetText(record, soundId, "reminder");
+            if (!Find(record, alertId)) SetNumber(record, alertId, longType, 13);
+        }
+    }
+    if (event.secret != shown.secret) SetNumber(record, privateId, shortType, event.secret);
+    EditNote(record, event, shown);
+    EditCategories(record, event, shown);
 }
 
 void ApplyRraContact(const RraRecord& in, PimRecord& contact, const RraRecord* had) {
