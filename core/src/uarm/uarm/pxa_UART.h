@@ -49,6 +49,8 @@ typedef void (*PxaUartClientDetach)(void *userData);
 
 struct PxaUart *pxaUartInit(struct ArmMem *physMem, struct Reschedule reschedule, struct PxaIc *ic,
                             uint32_t baseAddr, uint8_t irq, bool fifoOccupancy = false);
+// Whether pxaUartProcess has anything to do: the port is on and clocked.
+bool pxaUartRunning(const struct PxaUart *uart);
 void pxaUartProcess(struct PxaUart *uart);  // write out data in TX fifo and read data into RX fifo
 
 // Internal accessory callbacks survive normal restore. Live peers must use AttachExternal.

@@ -57,14 +57,9 @@ class Imx1Cgm {
     void wakePlls();
     bool mcuWakePending() const { return mcuWakeRemaining != 0; }
     void wakeMcuPll();
-    // Both PLLs on and locked, as a wake from stop mode leaves them once the lock time has passed.
-    void restartAfterStop() {
-        wakePlls();
-        mcuWakeRemaining = 0;
-        mcuWakePhase = 0;
-        mcuWakeDenominator = 1;
-        mcuRestartComplete = true;
-    }
+    // A reset through RESET_IN keeps the registers but sets SPEN and MPEN (table 12-5). It lasts 14 CLK32 periods
+    // after 4 to qualify (6.1.1), longer than any restart (2, table 12-5) or lock (300 us, 12.4.2), so none is left.
+    void externalReset();
     // No System PLL write delay, MCU restart or System PLL restart counting: advanceSystemPllCycles changes nothing.
     bool systemCountsIdle() const { return !systemWriteDelay && !mcuRestartCycles && !systemRestartUnits; }
     // Steps of numerator/denominator CLK32 periods until a clock state changes. 1 while a restart or write delay runs.

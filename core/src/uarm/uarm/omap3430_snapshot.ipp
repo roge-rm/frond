@@ -15,7 +15,10 @@ struct Omap3430SnapshotCodec {
         if constexpr (std::is_same_v<T, bool>) ar.DoBool(data);
         else {
             static_assert(std::is_integral_v<T>);
-            auto fixed = std::make_unsigned_t<T>(data);
+            // The fixed-width type by size: long and uint64_t are different types on macOS.
+            using Fixed = std::conditional_t<sizeof(T) == 8, uint64_t, std::conditional_t<sizeof(T) == 4, uint32_t,
+                          std::conditional_t<sizeof(T) == 2, uint16_t, uint8_t>>>;
+            auto fixed = static_cast<Fixed>(data);
             if constexpr (sizeof(T) == 1) ar.Do8(fixed);
             else if constexpr (sizeof(T) == 2) ar.Do16(fixed);
             else if constexpr (sizeof(T) == 4) ar.Do32(fixed);

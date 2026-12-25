@@ -48,7 +48,16 @@ class UsbHostBridge {
         std::function<void()> ethernetDown{};
         // For a guest that spins until its packets are gone.
         bool bulkInAtOnce{false};
+        // Optional, for Windows Mobile: a sync that waits for the handheld to connect. When the handheld stops
+        // answering, the bridge takes the cable out and puts it back in, at most maxReplugs times.
+        struct WaitingSync {
+            std::function<bool()> waiting;
+            std::function<void(bool)> cable;  // like Backend::cable, but the sync goes on
+            std::function<void(const std::string&)> giveUp;
+            std::function<void(uint64_t)> time{};  // the guest's time, each Service
+        } sync{};
     };
+    static constexpr unsigned maxReplugs = 2;
     bool Start(Backend backend, const Config& config, std::string& error);
     UsbHostBridge();
     ~UsbHostBridge();

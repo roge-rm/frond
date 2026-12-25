@@ -19,6 +19,9 @@ void peepholeOptimize(uint32_t* code, size_t size);
 // (peephole_cost.h). The divisions' branch to their division by zero is never taken.
 const uint32_t* peepholeRoutine(uint32_t instr, size_t* count);
 
+// The memcpy routine's words before its loop of 32-byte passes: LDM and STM of four words twice, SUBCSS r2, BCS.
+constexpr uint32_t PEEPHOLE_MEMCPY_LOOP = 3;
+
 constexpr bool peepholeInstr(uint32_t instr) {
     return instr >= INSTR_PEEPHOLE_ADS_UDIVMOD && instr <= INSTR_PEEPHOLE_ADS_MEMCPY;
 }

@@ -170,7 +170,7 @@ bool RndisHost::NextCommand(std::vector<uint8_t>& message, uint64_t now) {
 void RndisHost::CommandSent(bool ok, uint64_t now) {
     commandOut = false;
     if (!ok) Fail("SEND_ENCAPSULATED_COMMAND failed");
-    else if (awaiting) sentAt = now;
+    else if (awaiting) sentAt = lastHeard = now;
 }
 
 bool RndisHost::WantResponse(uint64_t now) const {

@@ -398,6 +398,7 @@ void SocTungstenT::OnSdEject() {
 void SocTungstenT::Reset() {
     auto reset = std::make_unique<Omap1510>(firmware.data(), Omap1510::tungstenBootOffset, ramSize);
     std::memcpy(reset->sdram(), machine->sdram(), ramSize);
+    reset->preserveSramFrom(*machine);
     reset->preserveRtcFrom(*machine);
     if (!machine->sliderOpen()) reset->setSliderOpen(false);
     reset->preserveBluetoothFrom(*machine, false);

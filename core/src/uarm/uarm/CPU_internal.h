@@ -285,7 +285,7 @@ static_assert(offsetof(CostJitHint, store) == 1024 * 4 && offsetof(CostJitHint, 
 // The data cache model fields the store thunk reads and writes (A32::UserConfig::frond_cost_hint).
 static_assert(offsetof(cost::DataCacheState, line) == 0 && offsetof(cost::DataCacheState, bufferNext) == 4132 &&
               offsetof(cost::DataCacheState, busFreeAt) == 4136 && offsetof(cost::DataCacheState, bufferBlock) == 4144 &&
-              offsetof(cost::DataCacheState, bufferStart) == 4176 && cost::kWriteBufferSlots == 8 &&
+              offsetof(cost::DataCacheState, bufferStart) == 4176 && cost::DataCacheState::kLines == 1024 && cost::kWriteBufferSlots == 8 &&
               offsetof(cost::CacheWayIndex, candidates) == 0 && cost::CacheWayIndex::kBuckets == 1024);
 static_assert(uint8_t(cost::Policy::buffered) == 1 && uint8_t(cost::Policy::writeThrough) == 2 &&
               uint8_t(cost::Policy::writeBack) == 3);
@@ -337,7 +337,7 @@ struct ArmCpu {
 #ifdef FROND_CACHE_WAY_INDEX
     cost::CacheWayIndex dcacheIndex;
 #endif
-    uint8_t dcacheHint[32];  // the way each set hit last, looked at first; not saved
+    uint8_t dcacheHint[256];  // the way each set hit last, looked at first; not saved
     // Fast's data cache hint, checked by generated loads and stores before the page table
     // (A32::UserConfig::frond_cost_hint), always a subset of dcache: load[VA[14:5]] is va & ~31 when that
     // line is in the model and its page is cached, store[VA[14:4]] is va & ~15 when the line is in the
@@ -427,11 +427,6 @@ struct ArmCpu {
     // to the next taken branch rather than start the JIT mid-block (a new block, often cold).
     uint32_t jitResumePc;
     bool jitResume;
-#ifdef FROND_DYNARMIC
-    // Host-only state for choosing between translated and interpreter slices on PXA310.
-    Pxa310JitSlicePolicy pxa310JitPolicy;
-    uint8_t pxa310ColdSlices, pxa310InterpreterSlices;
-#endif
     // The idle loops matched at those heads and their pass costs (cpuPrvIdleLoopAt). Host only, never saved.
     struct IdleMatch {
         uint32_t pc;  // 0: empty
@@ -536,6 +531,7 @@ struct ArmCpu {
     // charge log, the SA-1100 cache and write buffer model runs on the model thread. saLateLine is the MVA line the
     // last logged lean or interpreted fetch was in (~0 after a JIT run, an I-cache flush or an uncached fetch).
     bool saLate;
+    bool jitTtbTags;  // a Linux Zaurus (cpuSetJitTtbTags), set before anything runs
     uint32_t saLateLine;
     // Issue clocks per tick of the running JIT run (cpuSa1100JitIssueScale): its code counts full rate clocks.
     uint32_t saLateScale;
@@ -570,6 +566,14 @@ struct ArmCpu {
     bool leanJit;
 #ifdef FROND_DYNARMIC
     struct FrondJit *jit;
+    struct SpinSkip *spin;  // the idle loop skip (spin_skip.h), or null
+    // The software blit's host version (blit_hle.h), or null, and its loop's address at a pixel's start, 0 until seen.
+    struct BlitHle *blit;
+    // cpuSetDelayCounter
+    uint32_t delayCounter;
+    uint64_t (*delayClocks)(void *, uint32_t);
+    void *delayContext;
+    uint32_t blitHead;
     // cpuJitMemoryOnly: code fetches outside RAM and ROM fail, and are noted.
     bool jitMemoryOnly, jitRefused;
     bool jitFetchNoFill;  // cpuJitFetchNoFill
@@ -1073,6 +1077,24 @@ static FORCE_INLINE uint32_t cpuPrvXscaleMva(const ArmCpu *cpu, uint32_t va) {
     return cpu->xscale ? cpuPrvMva(cpu, va) : va;
 }
 
+// The MVA and page info (cpuPrvCostInfo) of a peephole's access for cpuPrvCostAccess, or false where it faults.
+static FORCE_INLINE bool cpuPrvPeepholeCostInfo(struct ArmCpu *cpu, uint32_t va, bool store, uint32_t *mva,
+                                                uint8_t *info) {
+    *mva = cpuPrvXscaleMva(cpu, va);
+    const MMUTranslateResult r = store ? mmuTranslateCached<true, true>(cpu->memorySystem.mmu, *mva, cpu->privileged)
+                                       : mmuTranslateCached<false, true>(cpu->memorySystem.mmu, *mva, cpu->privileged);
+    if (!MMU_TRANSLATE_RESULT_OK(r)) return false;
+    *info = cpuPrvCostInfo(MMU_TRANSLATE_RESULT_CACHEABLE(r), MMU_TRANSLATE_RESULT_BUFFERABLE(r),
+                           MMU_TRANSLATE_RESULT_XSCALE_X(r), cpuPrvPxaRegion(cpu, MMU_TRANSLATE_RESULT_PA(r)));
+    return true;
+}
+
+// A memcpy peephole's block loop (peephole.h, words from PEEPHOLE_MEMCPY_LOOP): the same charges and cache state as
+// running it access by access, for every pass but the last. regs are the routine's r0-r15 at the loop's head, with
+// r2 the bytes left after the pass; they move on by the passes taken. False turns it off, for tests.
+CPU_HIDDEN void cpuPrvCostCopyLoop(struct ArmCpu *cpu, const uint32_t *words, uint32_t *regs);
+CPU_HIDDEN extern bool cpuPrvCopyLoopOn;
+
 static FORCE_INLINE bool cpuPrvHasFcse(const ArmCpu *cpu) {
     return cpu->xscale || cpuModelHasSplitCache(cpu->model) || cpu->model == ArmCpuModel::arm926ejs ||
            cpu->model == ArmCpuModel::arm1136jfs;
@@ -1500,6 +1522,7 @@ static __attribute__((noinline)) void cpuPrvJitFill(struct ArmCpu *cpu, uint32_t
         e.delta = pa - va;
         e.pa = r.pa;
         e.ub = r.ub;
+        e.info = info;
         e.aF = r.aF;
         e.uD = r.uD;
         return;

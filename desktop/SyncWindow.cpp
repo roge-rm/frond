@@ -1101,7 +1101,8 @@ void SyncWindow::runWindowsInstaller() {
     if (path.isEmpty()) return;
     const QStringList kinds{tr("Palm Desktop"), tr("ActiveSync")};
     bool chosen = false;
-    const auto kind = QInputDialog::getItem(this, tr("Run Windows installer"), tr("Installer expects"), kinds, 0, false, &chosen);
+    const auto kind = QInputDialog::getItem(this, tr("Run Windows installer"), tr("Installer expects"), kinds,
+                                            deviceKind == "winmo" ? 1 : 0, false, &chosen);
     if (!chosen) return;
     const bool windowsMobile = kind == kinds.back();
     const auto syncRoot = text(library.Root());

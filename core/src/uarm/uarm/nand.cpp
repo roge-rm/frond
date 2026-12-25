@@ -519,6 +519,8 @@ void nandPeriodic(struct NAND *nand) {
 
 bool nandTaskRequired(struct NAND *nand) { return nand->busyCt > 0; }
 
+uint32_t nandStepsToReady(const struct NAND *nand) { return nand->busyCt; }
+
 struct Buffer nandGetData(struct NAND *nand) {
     if (nand->backing) {
         // A copy for readers of the whole raw image (save-nand, tests); writes to it are lost.
