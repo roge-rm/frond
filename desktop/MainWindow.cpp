@@ -6621,7 +6621,11 @@ void MainWindow::openInternal() {
     internalFiles = new CardFilesWindow(std::move(d), tr("Internal"), this);
     internalFiles->setObjectName("internalFilesWindow");
     internalFiles->deleteOnClose = true;
-    connect(internalFiles, &QDialog::finished, this, [this] { refresh(); });
+    connect(internalFiles, &QDialog::finished, this, [this] {
+        // The window is deleted later; without it Files, Back up and Restore are free again.
+        internalFiles.clear();
+        refresh();
+    });
     internalFiles->show();
     refresh();
     // The window asked for the list while it was being built, before internalFiles was set.
@@ -6670,7 +6674,11 @@ void MainWindow::openPsionFiles() {
     internalFiles = new CardFilesWindow(std::move(d), tr("C: drive"), this);
     internalFiles->setObjectName("internalFilesWindow");
     internalFiles->deleteOnClose = true;
-    connect(internalFiles, &QDialog::finished, this, [this] { refresh(); });
+    connect(internalFiles, &QDialog::finished, this, [this] {
+        // The window is deleted later; without it Files, Back up and Restore are free again.
+        internalFiles.clear();
+        refresh();
+    });
     internalFiles->show();
     refresh();
     listInternal();
