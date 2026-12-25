@@ -190,6 +190,28 @@ static DWORD clock_seconds(void)
     return (DWORD)(u.QuadPart / 10000000);
 }
 
+/* How long a part of the run took by each clock. They only differ if one of them loses time. */
+static void part(const char *name)
+{
+    static DWORD ticks, seconds;
+    static U64 us;
+    DWORD t = GetTickCount(), s = clock_seconds();
+    U64 u = now_us();
+    if (name) {
+        info_begin(name);
+        add_text(&g_results, "ticks_ms=");
+        add_number(&g_results, t - ticks);
+        add_text(&g_results, " used_ms=");
+        add_number(&g_results, (u - us) / 1000);
+        add_text(&g_results, " clock_s=");
+        add_number(&g_results, s - seconds);
+        line_end();
+    }
+    ticks = t;
+    seconds = s;
+    us = u;
+}
+
 static DWORD WINAPI run(LPVOID unused)
 {
     HANDLE me = GetCurrentThread();
@@ -203,18 +225,27 @@ static DWORD WINAPI run(LPVOID unused)
     info("run", g_storage ? "full" : "quick");
     first_file();
     run_clocks();
+    part(NULL);
     /* Above ordinary programs, still below every driver. */
     SetThreadPriority(me, THREAD_PRIORITY_HIGHEST);
     run_clock_speed("cpu.clock.start");
     run_cpu();
+    part("run.part.cpu");
     run_memory();
+    part("run.part.memory");
     SetThreadPriority(me, THREAD_PRIORITY_NORMAL);
     save_results();
     run_system();
+    part("run.part.system");
     run_screen();
+    part("run.part.screen");
     save_results();
-    if (g_storage) run_storage();
+    if (g_storage) {
+        run_storage();
+        part("run.part.storage");
+    }
     run_direct_screen();
+    part("run.part.direct");
     run_clock_speed("cpu.clock.end");
     ticks = GetTickCount() - ticks;
     seconds = clock_seconds() - seconds;

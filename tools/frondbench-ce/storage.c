@@ -270,6 +270,15 @@ static BOOL usable(const Volume *v, const Files *f, DWORD began)
     return TRUE;
 }
 
+/* Some storages refuse unbuffered files. The big file is there from the test before. */
+static BOOL opens_unbuffered(const Files *f)
+{
+    HANDLE h = CreateFileW(f->big, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL | f->flags, NULL);
+    if (h == INVALID_HANDLE_VALUE) return FALSE;
+    CloseHandle(h);
+    return TRUE;
+}
+
 static void run_volume(const Volume *v, BYTE *buffer)
 {
     static const struct { const char *name; Work prepare, work; DWORD piece; BOOL unbuffered; } big[] = {
@@ -298,7 +307,8 @@ static void run_volume(const Volume *v, BYTE *buffer)
     set_folder(&f, v);
     f.buffer = buffer;
     if (!GetDiskFreeSpaceExW(v->path[0] ? v->path : L"\\", &free, &total, &all)) {
-        skip(named(v, "all"), 1, "can't read the free space");
+        skip(named(v, "all"), 1, "the storage is gone");
+        if (v->path[0]) g_cardLost = TRUE;
         return;
     }
     info_begin(named(v, "storage"));
@@ -332,6 +342,10 @@ static void run_volume(const Volume *v, BYTE *buffer)
     for (i = 0; i < sizeof big / sizeof big[0] && usable(v, &f, began); i++) {
         f.piece = big[i].piece;
         f.flags = big[i].unbuffered ? FILE_FLAG_NO_BUFFERING | FILE_FLAG_WRITE_THROUGH : 0;
+        if (big[i].unbuffered && !opens_unbuffered(&f)) {
+            skip(named(v, big[i].name), 1, "no unbuffered files on this storage");
+            continue;
+        }
         test_fixed(named(v, big[i].name), 1, "byte", f.bytes, big[i].prepare, big[i].work, &f, with[0] ? with : NULL);
     }
     DeleteFileW(f.big);

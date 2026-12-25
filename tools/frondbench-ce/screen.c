@@ -336,6 +336,12 @@ static void direct_tests(Direct *d, DWORD width, DWORD height, long xPitch, long
     test("screen.direct.write16.32x32", 1, "pixel", 32 * 32, w_small, d, with);
 }
 
+static BOOL try_raw(Screen *s);
+
+/*
+ * A VGA device can hand programs a QVGA buffer and copy it to the screen in GXEndDraw, so the screen's own memory is
+ * tried first there.
+ */
 static BOOL try_gapi(Screen *s)
 {
     GxOpen open = (GxOpen)find_function(L"gx.dll", L"?GXOpenDisplay@@YAHPAUHWND__@@K@Z");
@@ -344,6 +350,7 @@ static BOOL try_gapi(Screen *s)
     GxDisplay g;
     Direct d;
     BYTE *p;
+    BOOL copied;
     memset(&d, 0, sizeof d);
     d.begin = (GxBegin)find_function(L"gx.dll", L"?GXBeginDraw@@YAPAXXZ");
     d.end = (GxCall)find_function(L"gx.dll", L"?GXEndDraw@@YAHXZ");
@@ -357,10 +364,15 @@ static BOOL try_gapi(Screen *s)
     }
     g = properties();
     layout("screen.gapi", g.width, g.height, g.xPitch, g.yPitch, (DWORD)g.depth, g.format);
+    copied = g.width * g.height != (DWORD)(GetSystemMetrics(SM_CXSCREEN) * GetSystemMetrics(SM_CYSCREEN));
+    if (copied && try_raw(s)) {
+        close();
+        return TRUE;
+    }
     p = d.begin();
     if (p) {
         d.end();
-        direct_tests(&d, g.width, g.height, g.xPitch, g.yPitch, (DWORD)g.depth, "gapi");
+        direct_tests(&d, g.width, g.height, g.xPitch, g.yPitch, (DWORD)g.depth, copied ? "gapi-copied" : "gapi");
     }
     close();
     return p != NULL;
@@ -382,8 +394,8 @@ static BOOL try_raw(Screen *s)
     }
     layout("screen.raw", (DWORD)r.width, (DWORD)r.height, r.xStride, r.yStride, r.depth, r.format);
     if (IsBadReadPtr(r.pixels, 64)) {
-        skip("screen.direct", 1, "the screen's memory isn't open to programs");
-        return TRUE;
+        info("screen.raw", "not open to programs");
+        return FALSE;
     }
     memset(&d, 0, sizeof d);
     d.first = r.pixels;

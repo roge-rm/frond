@@ -13,6 +13,25 @@ typedef struct {
     void *start;
 } Block;
 
+/*
+ * Many data caches take a line in only when it is read, so a write test on a small block would depend on what was cached
+ * before. Small blocks are read first, and again every ROUND passes as interrupts push lines out.
+ */
+#define ROUND 256
+#define CACHED 32768
+
+static DWORD next_round(const Block *b, DWORD *left)
+{
+    DWORD n = *left;
+    if (b->bytes <= CACHED) {
+        const volatile BYTE *p = b->p, *end = p + b->bytes;
+        if (n > ROUND) n = ROUND;
+        for (; p < end; p += 16) (void)*p;
+    }
+    *left -= n;
+    return n;
+}
+
 static BOOL w_pass(void *c, DWORD n)
 {
     Block *b = c;
@@ -20,17 +39,24 @@ static BOOL w_pass(void *c, DWORD n)
     return TRUE;
 }
 
+static BOOL w_write(void *c, DWORD n)
+{
+    Block *b = c;
+    while (n) b->pass(b->p, b->bytes, next_round(b, &n));
+    return TRUE;
+}
+
 static BOOL w_copy32(void *c, DWORD n)
 {
     Block *b = c;
-    asm_copy32(b->p, b->from, b->bytes, n);
+    while (n) asm_copy32(b->p, b->from, b->bytes, next_round(b, &n));
     return TRUE;
 }
 
 static BOOL w_copym(void *c, DWORD n)
 {
     Block *b = c;
-    asm_copym(b->p, b->from, b->bytes, n);
+    while (n) asm_copym(b->p, b->from, b->bytes, next_round(b, &n));
     return TRUE;
 }
 
@@ -41,14 +67,20 @@ static void *(*volatile p_memset)(void *, int, size_t) = memset;
 static BOOL w_memcpy(void *c, DWORD n)
 {
     Block *b = c;
-    while (n--) p_memcpy(b->p, b->from, b->bytes);
+    while (n) {
+        DWORD i = next_round(b, &n);
+        while (i--) p_memcpy(b->p, b->from, b->bytes);
+    }
     return TRUE;
 }
 
 static BOOL w_memset(void *c, DWORD n)
 {
     Block *b = c;
-    while (n--) p_memset(b->p, 0x55, b->bytes);
+    while (n) {
+        DWORD i = next_round(b, &n);
+        while (i--) p_memset(b->p, 0x55, b->bytes);
+    }
     return TRUE;
 }
 
@@ -98,13 +130,23 @@ static const char *named(const char *base, const char *size)
     return b;
 }
 
-static void pass_test(const char *base, const char *size, Pass pass, BYTE *p, DWORD bytes, const char *unit, DWORD units)
+static void block_test(const char *base, const char *size, Work work, Pass pass, BYTE *p, DWORD bytes, const char *unit, DWORD units)
 {
     Block b;
     b.pass = pass;
     b.p = p;
     b.bytes = bytes;
-    test(named(base, size), 1, unit, units, w_pass, &b, NULL);
+    test(named(base, size), 1, unit, units, work, &b, NULL);
+}
+
+static void pass_test(const char *base, const char *size, Pass pass, BYTE *p, DWORD bytes, const char *unit, DWORD units)
+{
+    block_test(base, size, w_pass, pass, p, bytes, unit, units);
+}
+
+static void write_test(const char *base, const char *size, Pass pass, BYTE *p, DWORD bytes, const char *unit, DWORD units)
+{
+    block_test(base, size, w_write, pass, p, bytes, unit, units);
 }
 
 static void copy_test(const char *base, const char *size, Work work, BYTE *to, BYTE *from, DWORD bytes)
@@ -152,7 +194,7 @@ void run_memory(void)
             continue;
         }
         pass_test("mem.read32.", s, asm_read32, a, n, "byte", n);
-        pass_test("mem.write32.", s, asm_write32, a, n, "byte", n);
+        write_test("mem.write32.", s, asm_write32, a, n, "byte", n);
         copy_test("mem.copy32.", s, w_copy32, a, b, n);
         pass_test("mem.readstride.", s, asm_readstride, a, n, "op", n / 32);
         ring_test("mem.latency.", s, a, n / 32, 32);
@@ -166,12 +208,12 @@ void run_memory(void)
         }
         pass_test("mem.read8.", s, asm_read8, a, n, "byte", n);
         pass_test("mem.read16.", s, asm_read16, a, n, "byte", n);
-        pass_test("mem.write8.", s, asm_write8, a, n, "byte", n);
-        pass_test("mem.write16.", s, asm_write16, a, n, "byte", n);
-        pass_test("mem.writestride.", s, asm_writestride, a, n, "op", n / 32);
+        write_test("mem.write8.", s, asm_write8, a, n, "byte", n);
+        write_test("mem.write16.", s, asm_write16, a, n, "byte", n);
+        write_test("mem.writestride.", s, asm_writestride, a, n, "op", n / 32);
         if (CPU_HAS_MULTI) {
             pass_test("mem.readmulti.", s, asm_readm, a, n, "byte", n);
-            pass_test("mem.writemulti.", s, asm_writem, a, n, "byte", n);
+            write_test("mem.writemulti.", s, asm_writem, a, n, "byte", n);
             copy_test("mem.copymulti.", s, w_copym, a, b, n);
         } else {
             skip(named("mem.readmulti.", s), 1, "not on this processor");
