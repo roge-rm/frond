@@ -105,6 +105,7 @@ void frondGuestAttentionChanged(int ledColour, bool vibrate, bool lamp);
 #include "MagicCapSoc.h"
 #include "gles_hle.h"
 #include "lifedrive_import.h"
+#include "treo600_import.h"
 #include "treo650_firmware.h"
 #include "radio/MessagingStore.h"
 #include "radio/MmsService.h"
@@ -1073,6 +1074,31 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 cerr << jornada720Image::Error(status) << endl;
                 return false;
             }
+        }
+        // The Treo 600 takes its updater, or the flash image made from one.
+        const bool treo600Updater = treo600Firmware::IsUpdater(image, norOrSessionLen);
+        if (treo600Updater || (requestedDevice == deviceTypePalmTreo600 && norOrSessionLen != treo600Firmware::flashBytes &&
+                               !options.anyFirmware)) {
+            if (requestedDevice != deviceTypeInvalid && requestedDevice != deviceTypePalmTreo600) {
+                cerr << "This updater is for the Palm Treo 600" << endl;
+                return false;
+            }
+            if (options.nand) {
+                cerr << "Palm Treo 600 has no NAND" << endl;
+                return false;
+            }
+            vector<uint8_t> flash;
+            const auto why = treo600Firmware::MakeFlash(image, norOrSessionLen, flash);
+            if (!why.empty()) {
+                cerr << "Palm Treo 600: " << why << endl;
+                return false;
+            }
+            // From here it's read as the flash image.
+            requestedDevice = deviceTypePalmTreo600;
+            norOrSessionLen = flash.size();
+            norOrSessionData = std::make_unique<uint8_t[]>(norOrSessionLen);
+            std::copy(flash.begin(), flash.end(), norOrSessionData.get());
+            image = norOrSessionData.get();
         }
         const bool namedClie = requestedProfile && requestedProfile->detect == DeviceDetect5::clieHheSplit;
         const bool archive = norOrSessionLen >= 4 && std::memcmp(image, "PK\x03\x04", 4) == 0;
