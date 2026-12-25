@@ -60,6 +60,9 @@ struct S3c2442Options {
     uint32_t ramBytes = 32u << 20;
     // CPU clocks an instruction takes on average, in hundredths, in both engines.
     uint32_t instructionClocks = 100;
+    // HCLK clocks a register access waits for the bus beyond its instruction, on the AHB (0x48000000 on) and the APB
+    // (0x50000000 on). The NAND controller, the timers and WTCNT take none, as Fast reads them without ending its run.
+    uint32_t ahbClocks = 0, apbClocks = 0;
     // ASSUMPTION "rx1950 chip ID": GSTATUS1 reads the S3C2442's 0x32440aaa.
     uint32_t chipId = 0x32440aaa;
     // GSTATUS2 after a power-on reset.

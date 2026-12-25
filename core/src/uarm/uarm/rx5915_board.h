@@ -160,9 +160,9 @@ class Rx5915Board final : private S3c2410BoardBus {
     S3cAccess ioAccess(uint32_t address, unsigned size, bool write, uint32_t& value) override;
     void boardTick(uint64_t now) override;
     void usbClock();
-    // The machine's next board event: the USB host's, the pad's, the power sense's, the GPS's or the Wi-Fi's.
+    // The machine's next board event: the USB host's, the pad's, the power sense's, the GPS's, the Wi-Fi's or the Bluetooth chip's.
     void scheduleTick() {
-        machine.boardNextNs = std::min({machine.asleep() ? UINT64_MAX : usb.Wake(), padPressAt, powerAt, gps.wake(), wifi.wake()});
+        machine.boardNextNs = std::min({machine.asleep() ? UINT64_MAX : usb.Wake(), padPressAt, powerAt, gps.wake(), wifi.wake(), bluetoothWake()});
     }
     void boot();
     // The GPS's power and reset lines from the port registers.
@@ -171,7 +171,9 @@ class Rx5915Board final : private S3c2410BoardBus {
     // The Wi-Fi chip's power, reset and select lines from port H, and its interrupt line on GPF3.
     void wifiPins(uint32_t hcon, uint32_t hdat);
     void wifiLine();
-    // The Bluetooth chip's power from port J: it's on the USB while it has any.
+    // The Bluetooth chip's power from port J, whether it's on the USB, and when that changes next while it starts.
+    void bluetoothBus(uint64_t now);
+    uint64_t bluetoothWake() const;
     void bluetoothPins(uint32_t jcon, uint32_t jdat);
     void bluetoothPins();
     // The time the satellites give, in seconds from 1970.
@@ -197,6 +199,8 @@ class Rx5915Board final : private S3c2410BoardBus {
     LibertasGspi wifi;
     bool wifiLineWas{true};
     Bcm2045Usb bluetooth;
+    // When the Bluetooth chip got its power, UINT64_MAX once it has started.
+    uint64_t bluetoothStart{UINT64_MAX};
     BatteryPower battery;
     Rx5915Loader loader;
     // What the loader passes at the next reset or power on.

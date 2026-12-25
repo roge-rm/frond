@@ -15,7 +15,7 @@
 
 namespace {
     constexpr uint32_t secBoard = 0x35395852;  // "RX95"
-    constexpr uint32_t boardStateVersion = 9;
+    constexpr uint32_t boardStateVersion = 10;
 
     // A halfword on the flash's bus in HCLKs, from the bootloader's BANKCON0 0x640: Tacc 10 and Tcoh 1.
     constexpr uint64_t flashBusClocks = 11;
@@ -108,7 +108,8 @@ namespace {
     template <class A>
     void boardState(A& a, Rx5915Doc::UniqueId& id, uint32_t& nextBoot, uint16_t& language,
                     Pxa270Ohci::ControllerState& usb, Rx5915Panel& panel, MdocH1& doc, Ds2762& gauge, Wm8978& codec, SirfGps& gps,
-                    S3cSpi& spi, LibertasGspi& wifi, Bcm2045Usb& bluetooth, uint32_t& flashHalfwords, uint32_t version) {
+                    S3cSpi& spi, LibertasGspi& wifi, Bcm2045Usb& bluetooth, uint32_t& flashHalfwords,
+                    uint64_t& bluetoothStart, uint32_t version) {
         a.DoBuffer(id.data(), id.size());
         a.Do32(nextBoot);
         a.Do16(language);
@@ -134,7 +135,13 @@ namespace {
             doc.BusyState(a);
             a.Do32(flashHalfwords);
         }
+        // Up to version 9 the Bluetooth chip was on the bus as soon as it had power.
+        if (version >= 10) a.Do64(bluetoothStart);
     }
+
+    // Measured on the unit, to 2 ms: with its power on the chip shows on the USB, drops off 10 ms later and is back for
+    // good 117 ms after the power.
+    constexpr uint64_t bluetoothDropNs = 10000000, bluetoothReadyNs = 117000000;
 
     // nk's IOCTL 0x01012ee4 (0x802473ec) drives GPJ4 low to switch the Bluetooth chip on.
     bool bluetoothPowered(uint32_t jcon, uint32_t jdat) { return (jcon >> 8 & 3) == 1 && !(jdat & 1u << 4); }
@@ -151,10 +158,13 @@ namespace {
 S3c2442Options Rx5915Board::options() {
     S3c2442Options options;
     options.ramBytes = 64u << 20;
-    // The ARM920T manual's instruction timings with the cache fills of a boot and of a busy screen, at the bank timings nk
-    // sets, come to 2.1 and 2.35 clocks an instruction, before the stores that miss the cache. flashAccess counts the
-    // flash's bus time.
-    options.instructionClocks = 230;
+    // The ARM920T manual's instruction timings with the unit's measured line fills (67 clocks) and stores come to 2.56
+    // clocks an instruction for reading files, 2.63 for a boot and 2.95 for a busy screen. The unit's own file reads give
+    // 2.56. This is their mean. flashAccess counts the flash's bus time.
+    options.instructionClocks = 270;
+    // Measured on the unit: 78 ns a GPIO or timer register, 54 ns a clock register, the instruction included.
+    options.ahbClocks = 7;
+    options.apbClocks = 10;
     options.rx1950Board = false;
     // sdhc_sc2440.dll powers the card with GPJ3 (on 0x14323b8, off 0x14324c4).
     options.sdPowerBit = 3;
@@ -222,7 +232,7 @@ Rx5915Board::Rx5915Board(S3c2442Machine& machine, NAND* nand, Rx5915Loader loade
         uniqueId(id);
         uint32_t next = uint32_t(nextBoot);
         auto host = usb.CaptureControllerState();
-        boardState(a, id, next, this->loader.language, host, panel, doc, gauge, codec, gps, spi, wifi, bluetooth, flashHalfwords, boardStateVersion);
+        boardState(a, id, next, this->loader.language, host, panel, doc, gauge, codec, gps, spi, wifi, bluetooth, flashHalfwords, bluetoothStart, boardStateVersion);
         file.end();
     };
 }
@@ -562,8 +572,24 @@ void Rx5915Board::wifiLine() {
 }
 
 void Rx5915Board::bluetoothPins(uint32_t jcon, uint32_t jdat) {
-    bluetooth.Poll(bluetoothPowered(jcon, jdat), machine.nanoseconds());
-    usb.SetDevice(bluetooth.Powered() ? &bluetooth : nullptr);
+    const uint64_t now = machine.nanoseconds();
+    const bool was = bluetooth.Powered();
+    bluetooth.Poll(bluetoothPowered(jcon, jdat), now);
+    if (bluetooth.Powered() != was) bluetoothStart = was ? UINT64_MAX : now;
+    bluetoothBus(now);
+    scheduleTick();
+}
+
+void Rx5915Board::bluetoothBus(uint64_t now) {
+    if (bluetoothStart != UINT64_MAX && now >= bluetoothStart + bluetoothReadyNs) bluetoothStart = UINT64_MAX;
+    const bool on = bluetooth.Powered() && (bluetoothStart == UINT64_MAX || now < bluetoothStart + bluetoothDropNs);
+    usb.SetDevice(on ? &bluetooth : nullptr);
+}
+
+uint64_t Rx5915Board::bluetoothWake() const {
+    if (bluetoothStart == UINT64_MAX) return UINT64_MAX;
+    const uint64_t drop = bluetoothStart + bluetoothDropNs;
+    return machine.nanoseconds() < drop ? drop : bluetoothStart + bluetoothReadyNs;
 }
 
 void Rx5915Board::bluetoothPins() {
@@ -639,6 +665,7 @@ void Rx5915Board::boardTick(uint64_t now) {
     });
     wifi.tick(now);
     wifiLine();
+    if (bluetoothStart != UINT64_MAX) bluetoothBus(now);
     // The USB host has no power asleep.
     if (!machine.asleep()) {
         usbClock();
@@ -712,6 +739,7 @@ bool Rx5915Board::loadState(const uint8_t* data, size_t size, std::string& why) 
     MdocH1 saved(doc);
     saved.ClearBusy();
     uint32_t savedHalfwords = 0;
+    uint64_t savedStart = UINT64_MAX;
     Rx5915Panel screen;
     Pxa270Ohci::ControllerState host;
     Pxa270Ohci checked(usbHostDma(machine), nullptr, nullptr);
@@ -722,7 +750,7 @@ bool Rx5915Board::loadState(const uint8_t* data, size_t size, std::string& why) 
     S3cSpi port;
     LibertasGspi radio(wifiBus, wifiFirmware, nullptr);
     Bcm2045Usb bluetoothChip;
-    boardState(a, savedId, next, language, host, screen, saved, monitor, sound, receiver, port, radio, bluetoothChip, savedHalfwords, section->version);
+    boardState(a, savedId, next, language, host, screen, saved, monitor, sound, receiver, port, radio, bluetoothChip, savedHalfwords, savedStart, section->version);
     if (!a.complete() || !monitor.stateValid() || !sound.stateValid() || !receiver.stateValid() || !port.stateValid() || !radio.stateValid() || !bluetoothChip.stateValid() || !knownBoot(next) || !saved.StateValid() || !screen.stateValid() ||
         !checked.RestoreControllerState(host)) {
         why = "the saved flash chip, panel, GPS, Wi-Fi, Bluetooth or USB host doesn't fit";
@@ -747,6 +775,7 @@ bool Rx5915Board::loadState(const uint8_t* data, size_t size, std::string& why) 
     wifiPins(machine.gpio.con[S3cGpio::h], machine.gpio.dat[S3cGpio::h]);
     wifiLineWas = wifi.interruptLine();
     bluetooth.take(bluetoothChip, bluetoothPowered(machine.gpio.con[S3cGpio::j], machine.gpio.dat[S3cGpio::j]));
+    bluetoothStart = savedStart;
     bluetoothPins();
     // Again after the clock, as a clock that comes on starts a new frame.
     usb.RestoreControllerState(host);

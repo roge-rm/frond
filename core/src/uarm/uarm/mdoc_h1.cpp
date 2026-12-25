@@ -33,9 +33,10 @@ constexpr uint8_t dieReady = 0xc0;
 // The flash is kept inverted, so erased bytes are zeros.
 constexpr uint8_t erased = 0xff;
 constexpr unsigned maxReports = 200;
-// ASSUMPTION "mDOC H1 busy times": the data sheet has none. A program is the least its sustained 3.8 MB/s allows, two planes
-// of 2 KB in 1.08 ms less the transfer. A load and an erase are what 90 nm MLC flash usually takes.
-constexpr uint64_t loadNs = 50000, programNs = 900000, eraseNs = 2000000;
+// ASSUMPTION "mDOC H1 busy times": the data sheet has none. A program is fitted to the time the unit's registry flush takes
+// before a sleep, to 0.1 ms; the data sheet's sustained 3.8 MB/s needs 0.9 ms or more. A load and an erase are what 90 nm
+// MLC flash usually takes.
+constexpr uint64_t loadNs = 50000, programNs = 1000000, eraseNs = 2000000;
 
 constexpr NandSpecs specs{MdocH1::pageBytes, MdocH1::pages / MdocH1::pagesPerBlock, 7, 0, 0, {}};
 static_assert(MdocH1::pagesPerBlock == 1u << specs.pagesPerBlockLg2);

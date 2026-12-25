@@ -433,6 +433,9 @@ bool S3c2442Machine::mmio(uint32_t address, unsigned size, bool write, uint32_t&
     // after it, as the access may have moved the next event. Both engines run the same way: Fast's
     // translated code never makes SFR accesses, the interpreter does them (S3c2442Machine::run).
     boardSync();
+    if (options.apbClocks && address >= 0x48000000 && address < 0x60000000 && base != 0x4e000000 && base != 0x51000000 &&
+        base != 0x53000000 && clock.hclk())
+        advance(uint64_t(address < 0x50000000 ? options.ahbClocks : options.apbClocks) * cpuHz() / clock.hclk());
 
     if (boardBus) {
         const auto access = boardBus->ioAccess(address, size, write, value);
