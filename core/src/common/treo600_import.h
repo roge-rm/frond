@@ -14,7 +14,8 @@ constexpr size_t flashBytes = 8u << 20;
 // The radio model in a flash image's token list ("CROW" for GSM, "SPCS" for Sprint), empty when it has none.
 std::string_view RadioModel(std::string_view flash);
 
-// Whether the file is a Treo 600 ROM updater, as its PRC or the zip it came in.
+// Whether the file is a Treo 600 ROM updater, as its PRC or the zip it came in. A damaged zip still counts when the ROM's
+// header in it can be read; MakeFlash then says it's damaged.
 bool IsUpdater(const uint8_t* data, size_t size);
 bool IsUpdater(const std::string& inputPath);
 
