@@ -330,8 +330,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         const int height = deviceScreenShownHeight(controls, view, display.height) +
                            (view.sliderClosed ? 0 : display.graffitiHeight);
         const bool landscape = rotation == Rotation::landscape_90 || rotation == Rotation::landscape_270;
-        return deviceControlSize(controls, landscape ? height : display.width,
-                                 landscape ? display.width : height, view);
+        return deviceControlSize(controls, landscape ? height : display.width, landscape ? display.width : height,
+                                 deviceControlViewTurned(controls, view, int(rotation)));
     }
 
     SDL_Window* initSdl(const char* title, DisplayConfiguration displayConfiguration, float& scale, Rotation rotation,

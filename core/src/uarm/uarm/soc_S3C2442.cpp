@@ -1042,7 +1042,22 @@ uint32_t* SocS3C2442::GetPendingFrame(uint32_t& firstDirtyLine, uint32_t& lastDi
     return lcdView.take(firstDirtyLine, lastDirtyLine);
 }
 
+// The rx5915's keypad driver turns the five-way with the display, as the user turns the case. A host direction is the
+// one on the guest's screen, so it's the case's key there, and lets go of the same one if the screen turns meanwhile.
+KeyId SocS3C2442::CaseKey(KeyId key, bool down) {
+    constexpr KeyId ring[] = {keyIdUp, keyIdLeft, keyIdDown, keyIdRight};
+    const auto* at = std::find(std::begin(ring), std::end(ring), key);
+    if (!rx5915 || at == std::end(ring)) return key;
+    const size_t n = at - ring;
+    if (down) {
+        const unsigned orientation = rx5915->orientation();
+        padTurns[n] = orientation == 1 ? 1 : orientation == 4 ? 2 : orientation == 3 ? 3 : 0;
+    }
+    return ring[(n + padTurns[n]) % 4];
+}
+
 bool SocS3C2442::HoldKey(KeyId key, bool on) {
+    key = CaseKey(key, on);
     const auto* k = rx5915 ? find(rx5915HostKeys, key) : find(rx1950HostKeys, key);
     if (!k) return false;
     keys.jam(machine->nanoseconds(), k->port, k->bit, on,
@@ -1083,7 +1098,8 @@ void SocS3C2442::PumpInput() {
     while (keyEventQueue->GetSize()) {
         const KeyEvent event = keyEventQueue->Peek();
         keyEventQueue->Pop();
-        const auto* k = rx5915 ? find(rx5915HostKeys, event.key) : find(rx1950HostKeys, event.key);
+        const KeyId key = CaseKey(event.key, event.keyDown);
+        const auto* k = rx5915 ? find(rx5915HostKeys, key) : find(rx1950HostKeys, key);
         if (k) keys.push(k->port, k->bit, event.keyDown, at);
     }
     while (penEventQueue->GetSize()) {

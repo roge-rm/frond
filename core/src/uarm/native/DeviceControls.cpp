@@ -8781,18 +8781,18 @@ void paintRx5915Controls(Canvas& canvas, const DeviceControlProfile& profile, in
                     // Power: a ring open at the top with a stroke into the gap.
                     d=std::min(arc(u,v,0,0,4.6f,degrees(-50),degrees(230)),segment(u,v,0,-6,0,-1));
                     break;
-                case keyIdHard1:
+                case keyIdHard4:
                     // Rotate: a turning arrow.
                     d=arc(u,v,0,0,5,degrees(-40),degrees(220));
                     line(5*std::cos(degrees(-40)),5*std::sin(degrees(-40)),6.6f,-5.2f);
                     line(5*std::cos(degrees(-40)),5*std::sin(degrees(-40)),1.4f,-4.2f);
                     break;
-                case keyIdHard2:
+                case keyIdHard3:
                     // Media: a note.
                     d=std::hypot(u+2.6f,v-4)-2.1f;
                     line(-0.6f,4,-0.6f,-5.5f);line(-0.6f,-5.5f,4,-3.4f);
                     break;
-                case keyIdHard3:
+                case keyIdHard2:
                     // Navigation: an arrowhead pointing up.
                     line(-5,5.5f,0,-6);line(0,-6,5,5.5f);line(5,5.5f,0,2.2f);line(0,2.2f,-5,5.5f);
                     break;
@@ -13644,7 +13644,20 @@ void drawDeviceLamp(SDL_Renderer* renderer, int x, int y, uint8_t colour) {
 
 void drawDeviceControls(SDL_Renderer* renderer, const DeviceControlProfile& profile,
                         int width, int height, float scale, DeviceKeyMask pressed,
-                        const DeviceControlView& view, DeviceStick stick) {
+                        const DeviceControlView& shown, DeviceStick stick) {
+    const auto view=deviceCaseUpright(shown);
+    const auto origin=deviceStripOrigin(width,height,shown);
+    if(shown.caseTurns) {
+        // Drawn upright with the directions held as the case has them, then turned at the end.
+        const DeviceKeyMask held=pressed;
+        for(KeyId key:{keyIdUp,keyIdDown,keyIdLeft,keyIdRight}) {
+            const KeyId now=deviceCaseKey(key,shown.caseTurns);
+            pressed&=~deviceKeyBit(key);
+            if(held&deviceKeyBit(now))pressed|=deviceKeyBit(key);
+        }
+        width=profile.width/profile.unit;
+        height=origin.y;
+    }
     if(!profile.count || !deviceControlsUnits(profile,view))return;
     // The canvas is in strip units, scale/unit device pixels each; the side tab widens it.
     const int u=profile.unit;
@@ -13879,8 +13892,15 @@ void drawDeviceControls(SDL_Renderer* renderer, const DeviceControlProfile& prof
             default: break;
         }
     }
+    for(int turn=0;turn<shown.caseTurns;++turn) {
+        std::vector<Rgb> turned(canvas.pixels.size());
+        for(int y=0;y<canvas.h;++y)for(int x=0;x<canvas.w;++x)
+            turned[size_t(canvas.w-1-x)*canvas.h+y]=canvas.pixels[size_t(y)*canvas.w+x];
+        canvas.pixels.swap(turned);
+        std::swap(canvas.w,canvas.h);
+    }
     if(auto* texture=canvasTexture(renderer,canvas)) {
-        const SDL_Rect dest{stripX,int(std::lround((height+transform.top)*scale)),canvas.w,canvas.h};
+        const SDL_Rect dest{stripX+int(std::lround(origin.x*scale)),int(std::lround((height+transform.top)*scale)),canvas.w,canvas.h};
         SDL_RenderCopy(renderer,texture,nullptr,&dest);
         SDL_DestroyTexture(texture);
     }

@@ -170,6 +170,8 @@ class SocS3C2442 : public SoC {
     // Host input on the board's own pins and touch panel. HoldKey is false for a key the board doesn't have.
     bool HoldKey(KeyId key, bool on);
     void SetKeyPin(S3cGpio::Port port, uint8_t bit, bool up);
+    // The key on the case that gives a host key as it goes down or up.
+    KeyId CaseKey(KeyId key, bool down);
     void SetPen(bool down, unsigned x, unsigned y);
     // After a load or reset (a watchdog reset too, from its hook): host input up, sound and frames again, and the
     // host side (RestartHost).
@@ -187,6 +189,8 @@ class SocS3C2442 : public SoC {
     bool microphoneInvalidatePending{false}, wasAsleep{false};
     bool halted{false}, hostTimeLimit{true}, inputGuestTime{false};
     // Keys held through JamKey, released when the guest's time reaches untilNs.
+    // The quarter turns each direction, in CaseKey's order, went down with.
+    uint8_t padTurns[4]{};
     struct Jam { KeyId key; uint64_t untilNs; };
     std::vector<Jam> jams;
     S3cPenPacer pen;

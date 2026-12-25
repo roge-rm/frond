@@ -213,6 +213,9 @@ struct DeviceControlView {
     std::optional<SiboVariant> sibo;
     // Set for the Device Emulator: picks its bar in place of the device's art.
     std::optional<DeviceEmulatorSkin> deviceEmulator;
+    // Quarter turns anticlockwise of the whole case from the way it's drawn, strip under the screen: 1 puts
+    // the strip right of the screen, 2 above it, 3 left of it. Set by deviceControlViewTurned.
+    int caseTurns{0};
 };
 // Where the CLIE jog controls go: hidden, left of the LCD, or left of the keyboard. keyboard is
 // the saved name; on a CLIE without a keyboard it puts them beside the silkscreen and buttons.
@@ -988,10 +991,10 @@ inline const DeviceControlProfile& rx5915Controls() {
         {keyIdRight, {302,35,50,100}, "Right", DeviceControlIcon::right},
         {keyIdSelect, {280,63,44,44}, "Select", DeviceControlIcon::select},
         {keyIdPower, {44,rx5915EndTop,72,14}, "Power", DeviceControlIcon::power, 3},
-        {keyIdHard1, {124,rx5915EndTop,72,14}, "Rotate", DeviceControlIcon::rotate, 3},
-        {keyIdHard2, {204,rx5915EndTop,72,14}, "Media Player", DeviceControlIcon::music, 3},
-        {keyIdHard3, {284,rx5915EndTop,72,14}, "Navigation", DeviceControlIcon::web, 3},
-        {keyIdHard4, {364,rx5915EndTop,72,14}, "QuickLaunch", DeviceControlIcon::home, 3},
+        {keyIdHard4, {124,rx5915EndTop,72,14}, "Rotate", DeviceControlIcon::rotate, 3},
+        {keyIdHard3, {204,rx5915EndTop,72,14}, "Media Player", DeviceControlIcon::music, 3},
+        {keyIdHard2, {284,rx5915EndTop,72,14}, "Navigation", DeviceControlIcon::web, 3},
+        {keyIdHard1, {364,rx5915EndTop,72,14}, "QuickLaunch", DeviceControlIcon::home, 3},
     };
     static const DeviceControlProfile profile{480,rx5915StripHeight,keys,std::size(keys),{252,35,100,100},24,{280,63,44,44},
                                               DeviceControlStyle::rx5915,0.1f,2,6};
@@ -4414,6 +4417,21 @@ inline int deviceControlsUnits(const DeviceControlProfile& profile, const Device
     const int height=view.sliderOpen ? profile.height : profile.height-profile.sliderHeight;
     return view.keyboard ? height : height-profile.keyboardHeight;
 }
+// The view for a window rotation (Rotation's quarter turns anticlockwise): the rx5915's strip stays on its side
+// of the panel, right of the screen on the panel's own landscape. Every other strip stays under the screen.
+inline DeviceControlView deviceControlViewTurned(const DeviceControlProfile& profile, DeviceControlView view, int rotation) {
+    view.caseTurns=profile.style==DeviceControlStyle::rx5915 ? (rotation+1)%4 : 0;
+    return view;
+}
+// The view of the case as it's drawn, before its turns.
+inline DeviceControlView deviceCaseUpright(DeviceControlView view) {view.caseTurns=0;return view;}
+inline bool deviceCaseSideways(const DeviceControlView& view) {return view.caseTurns&1;}
+// The key a five-way direction drawn as key gives once the case has turned: up is always the window's up.
+inline KeyId deviceCaseKey(KeyId key, int turns) {
+    constexpr KeyId ring[]={keyIdUp,keyIdLeft,keyIdDown,keyIdRight};
+    for(int i=0;i<4;++i)if(ring[i]==key)return ring[(i+turns)&3];
+    return key;
+}
 inline int deviceKeyboardTop(const DeviceControlProfile& profile) {
     return profile.keyboardTop>=0 ? profile.keyboardTop : profile.height-profile.keyboardHeight;
 }
@@ -4452,20 +4470,24 @@ inline int deviceJogBarHeight(const DeviceControlProfile& profile, const DeviceC
     const auto jog=deviceJogLandscape(profile,view);
     return jog==JogLandscape::under || jog==JogLandscape::over ? profile.sideTabWidth/profile.unit : 0;
 }
-// Window rows above the screen: the turned side tab when it goes over the screen.
+// Window rows above the screen: the turned side tab when it goes over the screen, or a turned case's strip.
 inline int deviceScreenTop(const DeviceControlProfile& profile, const DeviceControlView& view={}) {
+    if(view.caseTurns==2)return deviceControlsUnits(profile,view)/profile.unit;
     return deviceJogLandscape(profile,view)==JogLandscape::over ? profile.sideTabWidth/profile.unit : 0;
 }
 // True for a profile with lid columns beside the screen.
 inline bool deviceLidColumns(const DeviceControlProfile& profile) {return profile.lidLeft>0 || profile.lidRight>0;}
 inline int deviceScreenLeft(const DeviceControlProfile& profile, const DeviceControlView& view={}) {
+    if(view.caseTurns==3)return deviceControlsUnits(profile,view)/profile.unit;
     if(deviceLidColumns(profile))return profile.lidLeft/profile.unit;
     if(deviceControlsAround(profile,view))
         return (profile.panelWidth+(deviceJogLandscape(profile,view)==JogLandscape::beside ? profile.sideTabWidth : 0))/profile.unit;
     return view.sideTab && !deviceSideTabBelowScreen(profile,view) && !deviceSideTabBesideButtons(profile,view)
                ? profile.sideTabWidth/profile.unit : 0;
 }
+// The strip's own width when it's beside the screen, else the window's.
 inline int deviceControlsWidth(const DeviceControlProfile& profile, int screenWidth, const DeviceControlView& view={}) {
+    if(deviceCaseSideways(view))return deviceControlsUnits(profile,view)/profile.unit;
     const int hinge = profile.style == DeviceControlStyle::newtonPi7000 && !view.bare ? sharpExpertPadHingeWidth : 0;
     return screenWidth+deviceScreenLeft(profile,view)+hinge+
            (deviceControlsAround(profile,view) ? profile.panelWidth/profile.unit : 0)+profile.lidRight/profile.unit;
@@ -4572,7 +4594,9 @@ struct DeviceControlTransform {
 };
 // Window rows the controls add below screenHeight, less beside the buttons, where the silkscreen
 // shrinks. Rounded up once in device pixels; drawing and input share the unrounded uniform scale.
+// The strip's own height when it's beside the screen.
 inline int deviceControlsHeight(const DeviceControlProfile& profile, int screenWidth, const DeviceControlView& view={}) {
+    if(deviceCaseSideways(view))return profile.width/profile.unit;
     const DeviceControlTransform transform(profile,screenWidth,view);
     return transform.top+int(std::ceil(deviceControlsUnits(profile,view)*transform.scale))+deviceJogBarHeight(profile,view);
 }
@@ -4653,9 +4677,29 @@ inline bool deviceJogLandscapePoint(const DeviceControlProfile& profile, int scr
     else {tx=tab.x+(x-r.x)*u;ty=tab.y+(y-r.y)*u;}
     return true;
 }
+// Where the strip's top left goes in the window.
+inline SDL_Point deviceStripOrigin(int screenWidth, int screenHeight, const DeviceControlView& view) {
+    return {view.caseTurns==1 ? screenWidth : 0,view.caseTurns ? 0 : screenHeight};
+}
 inline SDL_Rect deviceButtonRect(const DeviceControlProfile& profile,
                                 const DeviceButton& button, int screenWidth, int screenHeight,
                                 const DeviceControlView& view={}) {
+    if(view.caseTurns) {
+        // The key drawn in that place, turned with the case.
+        const auto upright=deviceCaseUpright(view);
+        const bool sideways=deviceCaseSideways(view);
+        int w=sideways ? screenHeight : screenWidth,h=sideways ? screenWidth : screenHeight;
+        const DeviceButton* drawn=&button;
+        for(size_t i=0;i<profile.count;++i)
+            if(deviceCaseKey(profile.buttons[i].key,view.caseTurns)==button.key)drawn=&profile.buttons[i];
+        auto r=deviceButtonRect(profile,*drawn,w,h,upright);
+        h+=deviceControlsHeight(profile,w,upright);
+        for(int i=0;i<view.caseTurns;++i) {
+            r={r.y,w-r.x-r.w,r.h,r.w};
+            std::swap(w,h);
+        }
+        return r;
+    }
     if(button.section==DeviceControlSection::sideTab && deviceControlsAround(profile,view)) {
         const auto r=deviceJogLandscapeRect(profile,screenWidth,screenHeight,view);
         const auto& tab=profile.sideTab;
@@ -4751,6 +4795,22 @@ inline KeyId deviceControlAt(const DeviceControlProfile& profile, int screenWidt
                              KeyId* also=nullptr) {
     if(also)*also=keyInvalid;
     if(deviceControlsBare(profile,view))return keyInvalid;
+    if(view.caseTurns) {
+        const auto upright=deviceCaseUpright(view);
+        const bool sideways=deviceCaseSideways(view);
+        const int w=sideways ? screenHeight : screenWidth,h=sideways ? screenWidth : screenHeight;
+        const int rows=deviceControlsHeight(profile,w,upright);
+        // The window's size, turned back a quarter at a time.
+        int across=sideways ? h+rows : w,down=sideways ? w : h+rows;
+        for(int i=0;i<view.caseTurns;++i) {
+            const int back=down-1-y;
+            y=x;x=back;
+            std::swap(across,down);
+        }
+        const auto key=deviceControlAt(profile,w,h,x,y,upright,also);
+        if(also)*also=deviceCaseKey(*also,view.caseTurns);
+        return deviceCaseKey(key,view.caseTurns);
+    }
     // Integer window points hit-test at their pixel centre, in strip units.
     const DeviceControlTransform transform(profile,screenWidth,view);
     const float sx=(x+0.5f-transform.left)/transform.scale,
@@ -4907,6 +4967,7 @@ inline DeviceControlView deviceControlViewForWindow(const DeviceControlProfile& 
     return view;
 }
 void drawDeviceLamp(SDL_Renderer* renderer, int x, int y, uint8_t colour);
+// Draws the strip at deviceStripOrigin; a turned case's canvas is turned once it's painted.
 void drawDeviceControls(SDL_Renderer* renderer, const DeviceControlProfile& profile,
                         int screenWidth, int screenHeight, float scale, DeviceKeyMask pressed,
                         const DeviceControlView& view={}, DeviceStick stick={});
@@ -5407,6 +5468,7 @@ inline SDL_Point deviceControlSize(const DeviceControlProfile& controls, int scr
     }
     if (view.revo && !view.bare) return revoDeviceSize(view.keyboard, *view.revo);
     if (view.sibo && !view.bare) return siboDeviceSize(view.keyboard, *view.sibo);
+    if (deviceCaseSideways(view)) return {screenWidth + deviceControlsWidth(controls, screenWidth, view), screenHeight};
     return {deviceControlsWidth(controls, screenWidth, view),
             screenHeight + deviceControlsHeight(controls, screenWidth, view)};
 }
