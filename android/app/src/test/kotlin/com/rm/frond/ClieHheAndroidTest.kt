@@ -33,17 +33,18 @@ class ClieHheAndroidTest {
     }
 
     @Test fun theTjsTakeOneArchiveWithoutTheOtherModelsControls() {
-        for (id in listOf("sony-clie-tj25", "sony-clie-tj27", "sony-clie-tj35")) {
+        for (id in listOf("sony-clie-tj25", "sony-clie-tj27", "sony-clie-tj35", "sony-clie-tj37")) {
             val tj = checkNotNull(Device.byId(id))
             assertEquals("Split ROM ZIP", tj.firmwareLabel)
             assertFalse(tj.hasSecondaryNand)
-            assertEquals(id == "sony-clie-tj35", tj.headphonesSupported)
+            assertEquals(id == "sony-clie-tj35" || id == "sony-clie-tj37", tj.headphonesSupported)
             assertFalse(tj.lowLatencyAudio)
             assertFalse(tj.gdbServer)
             assertTrue(tj.coreDefaultsFast)
             assertEquals(Engine.FAST, tj.defaultEngine)
             assertTrue(tj.palmGuestServices)
-            assertEquals(id == "sony-clie-tj27", tj.camera)
+            assertEquals(id == "sony-clie-tj27" || id == "sony-clie-tj37", tj.camera)
+            assertEquals(id == "sony-clie-tj37", tj.networkWifiOnly)
             assertTrue(SyncProtocol.usbHotSync(tj))
             assertFalse(SyncProtocol.serialHotSync(tj))
         }
@@ -62,6 +63,7 @@ class ClieHheAndroidTest {
             "CLIE-TJ25/Sony-TJ25.split_.zip" to "sony-clie-tj25",
             "CLIE-TJ27/Sony-TJ27.split_.zip" to "sony-clie-tj27",
             "CLIE-TJ35/Sony-TJ35.split_.zip" to "sony-clie-tj35",
+            "CLIE-TJ37/Sony-TJ37.split_.zip" to "sony-clie-tj37",
         )
         for ((filename, id) in filenames) {
             val archive = File(root, filename)
