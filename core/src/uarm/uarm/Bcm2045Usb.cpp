@@ -124,7 +124,7 @@ int Bcm2045Usb::Setup(const uint8_t* packet, unsigned length) {
     if (type == 0x80 && request == 8) return reply({bus.configuration});
     if (type == 0x81 && request == 10 && index < 2) return reply({index ? bus.voice : uint8_t(0)});
     // An HCI command. btceusb.dll sends all zeros after the type.
-    if (type == 0x20 && bus.configuration && expected >= 3 && expected <= maxCommand) {
+    if (type == 0x20 && bus.configuration && expected >= minCommand && expected <= maxCommand) {
         bus.expected = uint16_t(expected);
         bus.phase = Phase::dataOut;
         return 8;

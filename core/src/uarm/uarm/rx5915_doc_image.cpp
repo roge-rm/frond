@@ -260,6 +260,28 @@ bool WriteDisk(NAND* nand, const uint8_t* disk, size_t size, const UniqueId& uni
     return ok;
 }
 
+bool DiskInPlace(NAND* nand) {
+    const auto& disk = disks[0];
+    std::array<uint8_t, MdocH1::pageBytes> bytes;
+    for (unsigned unit = disk.first; unit <= disk.last; ++unit) {
+        const unsigned logical = unit - disk.first;
+        for (unsigned sector = 0; sector < Units::sectorsPerUnit; ++sector) {
+            const size_t offset = Units::offset(0, sector);
+            const unsigned at = unsigned(offset % MdocH1::pageBytes);
+            if (!at && !MdocH1::ReadPage(nand, FlashPage(unit, unsigned(offset / MdocH1::pageBytes)), bytes.data())) return false;
+            const auto* spare = bytes.data() + at + Units::dataSize;
+            if (std::all_of(spare, spare + 6, [](uint8_t b) { return b == 0xff; })) continue;
+            // CnandImage::mapSector's marks, and no unit that carries on from this one.
+            std::array<uint8_t, 6> wanted;
+            put16(wanted.data(), 0xb800 | sector);
+            put16(wanted.data() + 2, sector ? 0xc000 | (sector - 1) : logical);
+            put16(wanted.data() + 4, 0xffff);
+            if (logical >= disk.logicalUnits || !std::equal(wanted.begin(), wanted.end(), spare)) return false;
+        }
+    }
+    return true;
+}
+
 bool ReadSectors(NAND* nand, unsigned first, unsigned count, uint8_t* out) {
     std::array<uint8_t, MdocH1::pageBytes> bytes;
     return ForSectors(first, count, [&](unsigned page, unsigned at, unsigned n, unsigned here) {

@@ -61,7 +61,7 @@ public:
     // Guest nanoseconds, for the flash's busy times. Without it every operation is done at once.
     void SetClock(std::function<uint64_t()> value) { clock = std::move(value); }
     // Whether this access needs the exact time: a flash command, or a status read while the flash is busy.
-    bool Timed(uint32_t offset, bool write) const;
+    bool Timed(uint32_t offset, unsigned size, bool write) const;
     // When the flash is ready, 0 once the guest has seen it.
     uint64_t ReadyAt() const { return readyAt; }
 

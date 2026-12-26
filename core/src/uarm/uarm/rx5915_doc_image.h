@@ -20,7 +20,10 @@ constexpr unsigned diskSectors = 98304;
 bool WriteImage(NAND* nand, const uint8_t* dump, size_t size, const UniqueId& uniqueId);
 // DSK1 alone from whole sectors of any contents, up to diskSectors, the other two disks with nothing written.
 bool WriteDisk(NAND* nand, const uint8_t* disk, size_t size, const UniqueId& uniqueId);
-// DSK1's sectors as written, and changes to them in place: the data only, where the driver has each sector.
+// Whether every unit of DSK1 is still where WriteDisk puts it, its sectors in order. The driver moves them to other
+// units when it writes to the disk, and the two calls below don't follow that.
+bool DiskInPlace(NAND* nand);
+// DSK1's sectors as written, and changes to them in place: the data only.
 bool ReadSectors(NAND* nand, unsigned first, unsigned count, uint8_t* out);
 bool WriteSectors(NAND* nand, unsigned first, unsigned count, const uint8_t* bytes);
 }

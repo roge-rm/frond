@@ -220,9 +220,9 @@ void MdocH1::Erase() {
     eraseCount = 0;
 }
 
-bool MdocH1::Timed(uint32_t offset, bool write) const {
-    const uint32_t even = offset & ~1u;
-    return write ? even == flashCommand : even == flashStatus && readyAt;
+bool MdocH1::Timed(uint32_t offset, unsigned size, bool write) const {
+    const uint32_t timed = write ? flashCommand : flashStatus;
+    return offset < timed + 2 && timed < offset + size && (write || readyAt);
 }
 
 void MdocH1::Busy(uint64_t ns) {

@@ -2117,7 +2117,7 @@ bool S3c2442Machine::leanRead(void* context, uint32_t pa, uint32_t size, uint32_
     auto& m = *static_cast<S3c2442Machine*>(context);
     *cost = 0;
     if (pa < 0x08000000 && m.boardBus) {
-        if (!m.boardBus->flashLean(pa, false)) return false;
+        if (!m.boardBus->flashLean(pa, size, false)) return false;
         uint32_t got = 0;
         if (!m.boardBus->flashAccess(pa, size, false, &got)) return false;
         *value = got;
@@ -2164,7 +2164,7 @@ bool S3c2442Machine::leanWrite(void* context, uint32_t pa, uint32_t size, uint32
     auto& m = *static_cast<S3c2442Machine*>(context);
     *cost = 0;
     if (pa < 0x08000000 && m.boardBus)
-        return m.boardBus->flashLean(pa, true) && m.boardBus->flashAccess(pa, size, true, &value);
+        return m.boardBus->flashLean(pa, size, true) && m.boardBus->flashAccess(pa, size, true, &value);
     // The Z22's NFADDR writes go to the interpreter, which notes them for skipCountLoop.
     if ((pa & 0xffffffc0) != 0x4e000000 || (pa & 3) || (m.options.s3c2410 && (pa & 0x3c) == 8) ||
         m.nand.write(pa & 0x3c, size, value, m.intc) != S3cAccess::ok)

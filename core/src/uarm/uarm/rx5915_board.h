@@ -153,8 +153,8 @@ class Rx5915Board final : private S3c2410BoardBus {
     uint8_t* flashReadPage(uint32_t) override { return nullptr; }
     bool flashCacheable() const override { return false; }
     // All but what depends on the chip's busy times. It has no interrupt line. FROND_FLASH_LEAN=0 turns it off, and so does a trace, for its pcs.
-    bool flashLean(uint32_t address, bool write) const override;
-    bool flashTimed(uint32_t address, bool write) const;
+    bool flashLean(uint32_t address, unsigned size, bool write) const override;
+    bool flashTimed(uint32_t address, unsigned size, bool write) const;
     const char* flashRefusal() const override { return "access outside the mDOC's window or of a size it doesn't take"; }
     const char* ioRefusal() const override { return "rx5915 board access"; }
     S3cAccess ioAccess(uint32_t address, unsigned size, bool write, uint32_t& value) override;

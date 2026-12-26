@@ -44,6 +44,7 @@ class Bcm2045Usb final : public Pxa270Ohci::Device {
    private:
     // The most bytes one command has: opcode, length and 255 parameters.
     static constexpr size_t maxCommand = 258, maxReply = 256;
+    static constexpr size_t minCommand = 3;
     static constexpr size_t maxAcl = 4 + 65535, maxWaiting = 64;
     enum class Phase : uint8_t { idle, dataIn, dataOut, statusIn, statusOut };
     struct Bus {
@@ -63,7 +64,9 @@ class Bcm2045Usb final : public Pxa270Ohci::Device {
         }
         bool valid() const {
             return address < 128 && nextAddress < 128 && configuration <= 1 && nextConfiguration <= 1 && voice <= 5 &&
-                   nextVoice <= 5 && phase <= Phase::statusOut && expected <= maxCommand && sent <= data.size();
+                   nextVoice <= 5 && phase <= Phase::statusOut && expected <= maxCommand && sent <= data.size() &&
+                   (phase != Phase::dataOut || (expected >= minCommand && data.size() < expected)) &&
+                   (phase != Phase::statusIn || (data.size() == expected && (!expected || expected >= minCommand)));
         }
     };
     // Frames for the guest on one pipe.

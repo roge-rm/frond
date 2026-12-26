@@ -154,7 +154,9 @@ class Ds2762 {
         phase = Phase(p);
     }
     bool stateValid() const {
-        return phase <= Phase::writing && bits < (phase == Phase::searchRom ? 64 * 3 : 64);
+        // A search that fails leaves its count behind in idle, where nothing uses it.
+        const bool rom = phase == Phase::readRom || phase == Phase::matchRom;
+        return phase <= Phase::writing && bits < (phase == Phase::idle || phase == Phase::searchRom ? 64 * 3 : rom ? 64 : 8);
     }
 
    private:

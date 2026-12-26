@@ -37,7 +37,7 @@ class S3c2410BoardBus {
     virtual bool flashCacheable() const { return true; }
     // Whether this flashAccess changes nothing but the chip's own state, with no time and no interrupt: Fast then takes
     // it without ending its run.
-    virtual bool flashLean(uint32_t, bool) const { return false; }
+    virtual bool flashLean(uint32_t, unsigned, bool) const { return false; }
     // The refusal when flashAccess is false and when ioAccess gives unsupported.
     virtual const char* flashRefusal() const { return "NOR flash access outside the mapped chip"; }
     virtual const char* ioRefusal() const { return "Device Emulator board register access"; }

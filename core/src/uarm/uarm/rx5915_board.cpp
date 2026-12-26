@@ -269,19 +269,18 @@ bool Rx5915Board::diskEnglish() const {
 }
 
 namespace {
-    bool readOsDisk(NAND* nand, std::vector<uint8_t>& disk) {
+    bool readOsDisk(NAND* nand, std::vector<uint8_t>& disk, std::string& why) {
         disk.resize(size_t{Rx5915Doc::diskSectors} * 512);
-        return Rx5915Doc::ReadSectors(nand, 0, Rx5915Doc::diskSectors, disk.data());
+        if (!Rx5915Doc::DiskInPlace(nand)) why = "Windows has moved parts of the OS disk in flash";
+        else if (!Rx5915Doc::ReadSectors(nand, 0, Rx5915Doc::diskSectors, disk.data())) why = "the OS disk in flash can't be read";
+        return why.empty();
     }
 }
 
 bool Rx5915Board::applyLanguage(std::string& why) {
     if (loader.english == diskEnglish()) return true;
     std::vector<uint8_t> disk;
-    if (!readOsDisk(nand, disk)) {
-        why = "the OS disk in flash can't be read";
-        return false;
-    }
+    if (!readOsDisk(nand, disk, why)) return false;
     const auto old = disk;
     if (!(loader.english ? rx5915English::PatchDisk(disk, why) : rx5915English::RestoreDisk(disk))) {
         if (why.empty()) why = "the record of the English change is damaged";
@@ -304,10 +303,7 @@ bool Rx5915Board::setEnglish(bool on, std::string& why) {
         // A dry run, so English is never chosen for a ROM it can't change.
         std::vector<uint8_t> xip = loader.xip, disk;
         if (!rx5915English::PatchXip(xip, why)) return false;
-        if (!readOsDisk(nand, disk)) {
-            why = "the OS disk in flash can't be read";
-            return false;
-        }
+        if (!readOsDisk(nand, disk, why)) return false;
         if (!rx5915English::PatchDisk(disk, why)) return false;
     }
     loader.english = on;
@@ -456,12 +452,12 @@ void Rx5915Board::releaseInput() {
     scheduleTick();
 }
 
-bool Rx5915Board::flashTimed(uint32_t address, bool write) const {
-    return doc.Timed(address, write) || flashHalfwords >= flashHalfwordsKept;
+bool Rx5915Board::flashTimed(uint32_t address, unsigned size, bool write) const {
+    return doc.Timed(address, size, write) || flashHalfwords >= flashHalfwordsKept;
 }
 
 bool Rx5915Board::flashAccess(uint32_t address, unsigned size, bool write, void* data) {
-    if (flashTimed(address, write)) {
+    if (flashTimed(address, size, write)) {
         machine.boardSync();
         machine.boardAdvance(uint64_t(std::exchange(flashHalfwords, 0)) * flashBusClocks * 1000000000 /
                              std::max<uint64_t>(machine.clock.hclk(), 1));
@@ -478,12 +474,12 @@ bool Rx5915Board::flashAccess(uint32_t address, unsigned size, bool write, void*
     return true;
 }
 
-bool Rx5915Board::flashLean(uint32_t address, bool write) const {
+bool Rx5915Board::flashLean(uint32_t address, unsigned size, bool write) const {
     static const bool on = [] {
         const char* v = std::getenv("FROND_FLASH_LEAN");
         return !v || std::strcmp(v, "0");
     }();
-    return on && !docTrace && !flashTimed(address, write);
+    return on && !docTrace && !flashTimed(address, size, write);
 }
 
 void Rx5915Board::applyPower() {
