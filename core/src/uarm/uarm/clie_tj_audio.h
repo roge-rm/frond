@@ -21,8 +21,8 @@ inline uint32_t clieTjCodecGain(const Imx1ClieI2c& codec) {
 
 // Whether the codec's sound comes out: at the speaker with register 1 bit 3 (its amplifier) set, at the headphones with
 // bits 1 and 2 (theirs) set and the jack not muted. The mute is PB15 high on the TJ35, the companion chip's pin 5.15 on
-// the TJ37. The DAL turns on the pair the jack's switch asks for (TJ35 0x18c24).
-// ASSUMPTION "CLIÉ TJ37 headphone mute": pin 5.15 has PB15's sense.
+// the TJ37, whose DAL takes it low to play to the headphones and high to stop (0x1a830, 0x1af48). The DAL turns on the
+// pair the jack's switch asks for (TJ35 0x18c24, TJ37 0x1a73c).
 inline bool clieTjCodecHeard(const Imx1Machine* machine, const Imx1MachineAudio& audio, const Imx1ClieI2c& codec, bool headphones) {
     if (!headphones) return codec.codecRegister(1) & 8;
     if (!(codec.codecRegister(1) & 6)) return false;

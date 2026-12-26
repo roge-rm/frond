@@ -832,7 +832,10 @@ void Imx1Bootstrap::pcmDmaBeat() {
 uint64_t imx1PcmUnderrunWords = 0;
 
 void Imx1Bootstrap::pcmWordBoundary() {
-    // ASSUMPTION "a CLIÉ's first SSI1 word waits for the codec's frame sync": it goes out in slot 0, on the left.
+    // A CLIÉ's codec gives the clocks and frame sync, and the ROM sets the SSI up as an I2S slave (STCR 0x38d, SCSR
+    // 0x7900). MC9328MX1RM 30.5.2.1: the first word goes out when the frame sync is detected, so in slot 0, on the left.
+    // ASSUMPTION "a CLIÉ's transmitter starts with a frame": the ROM turns it on (TJ37 DAL 0x1cd6c) with the clocks
+    // already running, and the manual also says it starts at the next word.
     const bool waits = clieBoard() && !ssi1Shifting && !ssi1Slot;
     if (ssi1Shifting) {
         ssi1LastTransmitted = ssi1ShiftWord;

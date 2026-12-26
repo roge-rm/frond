@@ -26,9 +26,10 @@ constexpr auto runHostLimit = std::chrono::milliseconds(12);
 // low) and PD9 (battery supervisor).
 constexpr uint32_t chargingPinA = 1u << 1, stickPinB = 1u << 8, idlePinsB = stickPinB | (1u << 9) | (1u << 14), penPinC = 1u << 13,
                    idlePinsD = 1u << 9;
-// The Hold slider of the TJ25, TJ27 and TJ35 (SonyDAL 0xee4, 0x10d8 and 0x1a00: on while PB9 is low), and the light:
-// PA7 low lights it on the TJ25 and TJ35 (SonyDAL 0x1574 and 0x1dbc), the companion chip's pin 4.1 low on the TJ27
-// (SonyDAL 0x18bc). PB14 is low with headphones in (TJ35 SonyDAL 0x17d8 and DAL 0x18c24).
+// The Hold slider (SonyDAL, TJ25 0xee4, TJ27 0x10d8, TJ35 0x1a00, TJ37 0x1bc4: on while PB9 is low), and the light:
+// PA7 low lights it on the TJ25 and TJ35 (SonyDAL 0x1574 and 0x1dbc), the companion chip's pin 4.1 low on the TJ27 and
+// TJ37 (SonyDAL 0x18bc and 0x2488). PB14 is low with headphones in (SonyDAL, TJ35 0x17d8, TJ37 0x1dd8, and their DALs
+// at 0x18c24 and 0x1a73c).
 constexpr uint32_t holdPinB = 1u << 9, headphonePinB = 1u << 14;
 constexpr unsigned lightPinA = 7, lightPinAsic = 1;
 
@@ -38,7 +39,7 @@ constexpr unsigned lightPinA = 7, lightPinAsic = 1;
 constexpr ClieTjWiring directWiring{1u << 9, 2, 1u << 4, 1u << 5, 2, (1u << 6) | (1u << 8), false, false, false, holdPinB};
 constexpr ClieTjWiring codecWiring{1u << 9, 2, 1u << 4, 1u << 5, 2, (1u << 6) | (1u << 8), true, false, false, holdPinB};
 constexpr ClieTjWiring asicWiring{1u << 7, 0, 1u << 19, 1u << 20, 3, (1u << 8) | (1u << 10), false, true, false, holdPinB};
-constexpr ClieTjWiring asicCodecWiring{1u << 7, 0, 1u << 19, 1u << 20, 3, (1u << 8) | (1u << 10), true, true, true, 0};
+constexpr ClieTjWiring asicCodecWiring{1u << 7, 0, 1u << 19, 1u << 20, 3, (1u << 8) | (1u << 10), true, true, true, holdPinB};
 
 // How long the wheel stays at each quarter of a notch, in CLK32 ticks (about 6 ms). The DAL takes an edge after
 // three equal readings, 200 delay units apart.
