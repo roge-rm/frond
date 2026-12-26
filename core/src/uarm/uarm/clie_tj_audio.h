@@ -23,12 +23,11 @@ inline uint32_t clieTjCodecGain(const Imx1ClieI2c& codec) {
 // bits 1 and 2 (theirs) set and the jack not muted. The mute is PB15 high on the TJ35, the companion chip's pin 5.15 on
 // the TJ37, whose DAL takes it low to play to the headphones and high to stop (0x1a830, 0x1af48). The DAL turns on the
 // pair the jack's switch asks for (TJ35 0x18c24, TJ37 0x1a73c).
-inline bool clieTjCodecHeard(const Imx1Machine* machine, const Imx1MachineAudio& audio, const Imx1ClieI2c& codec, bool headphones) {
+inline bool clieTjCodecHeard(const Imx1ClieBoard* board, const Imx1MachineAudio& audio, const Imx1ClieI2c& codec, bool headphones) {
     if (!headphones) return codec.codecRegister(1) & 8;
     if (!(codec.codecRegister(1) & 6)) return false;
     constexpr uint32_t pin = 1u << 15;
-    const auto& board = *imx1MachineClieBoard(machine);
-    if (board.hasAsic()) return !(board.asicPort(1) & pin);
+    if (board->hasAsic()) return !(board->asicPort(1) & pin);
     return (audio.gpioBDriven & pin) && !(audio.gpioBData & pin);
 }
 
@@ -77,7 +76,7 @@ struct ClieTjPcmSink {
             const auto audio = imx1MachineAudio(s.machine);
             s.tone.set(imx1MachineTone(s.machine));
             s.sound.setRate(audio.rateNumerator, audio.rateDenominator);
-            s.sound.setGain(clieTjCodecHeard(s.machine, audio, *s.codec, s.headphones) ? clieTjCodecGain(*s.codec) : 0);
+            s.sound.setGain(clieTjCodecHeard(imx1MachineClieBoard(s.machine), audio, *s.codec, s.headphones) ? clieTjCodecGain(*s.codec) : 0);
         }
         s.sound.word(value, slot, push, &s);
     }
