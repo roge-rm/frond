@@ -746,7 +746,7 @@ Anything else the FM chip plays outside the games' MIDI music isn't heard with S
 
 Off by default. On the T|X, E2, E3 and Zire 72 with their qualified firmware, it plays one open 44.1 kHz stereo stream with less delay, for music apps like SunVox, and goes back to normal audio when your computer or phone can't keep up, which can pause the sound for a moment. Anything else, like several streams or other formats, uses normal audio.
 
-On the Zire 31, Treo 650, TG50, iPAQs and Zaurus, and on a T|X, E2, E3 or Zire 72 with other firmware, it keeps a shorter audio queue while sound is playing, about 35 ms less delay. Set it before starting the machine.
+On the Zire 31, Tungsten C and T3, Treo 650, TG50, iPAQs and Zaurus, and on a T|X, E2, E3 or Zire 72 with other firmware, it keeps a shorter audio queue while sound is playing, about 35 ms less delay. Set it before starting the machine.
 
 ## Buttons, keys and controllers
 
@@ -968,7 +968,7 @@ On an ARM Psion, Files opens its C: drive, headed **C: drive**, over the PLP lin
 
 ## Connections
 
-Each device only gets the connections it really has. A control it has but Frond doesn't run yet is greyed out on both apps and every device, with "Not emulated yet" next to it. A part missing from the device is "Not on this device", one missing from the firmware image is "Not in this image", and a Frond feature that isn't there yet (Save a copy on the Zaurus) is "Not supported yet". Low-latency audio is left out where it can't apply (68k, Psion, Zodiac, Z22). The Zire 72 has no serial port, so that row isn't shown.
+Each device only gets the connections it really has. A control it has but Frond doesn't run yet is greyed out on both apps and every device, with "Not emulated yet" next to it. A part missing from the device is "Not on this device", one missing from the firmware image is "Not in this image", and a Frond feature that isn't there yet (Save a copy on the Zaurus) is "Not supported yet". Low-latency audio is left out where it can't apply (68k, Psion, Zodiac, Z22, CLIÉ TJs). The Zire 72 has no serial port, so that row isn't shown.
 
 ### Messaging Centre
 
@@ -1198,6 +1198,8 @@ Modem and phone by device:
 | Zodiac 1 and 2 | no | yes | yes, Android and Linux |
 | Tungsten T, T2, Treo 650, CLIÉ TJ25, TJ27, TJ35, TJ37, UX50, UX40, TH55, VZ90 | no | yes | no |
 | Handspring Visor Platinum, Edge, Prism, Neo, Pro, Treos | no | yes, Palm OS 3.5H | no |
+| Tungsten C | no | no | no |
+| Tungsten T3 | no | no | yes, Android and Linux |
 | Tungsten E3 | no | no | no |
 | Dana, Dana Wireless | no | yes | no |
 
@@ -1347,7 +1349,7 @@ What each device has, beyond the [Devices](#devices) table. The additional CLIÉ
 | | T\|X | E2 | E3 | Zire 31 | Z22 | Zire 72 | TG50 | Zodiac 1 and 2 | 68k Palms | CLIÉ T415 | Dana, Dana Wireless | Treo 650 | Tungsten T and T2 | Tungsten C | Tungsten T3 | CLIÉ TJ25, TJ27, TJ35 and TJ37 |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | Sound | yes | yes | yes | yes | speaker tones | yes | yes, see below | yes | yes, piezo | yes | yes | yes | yes | yes | yes | yes on the TJ35 and TJ37, tones and alarms on the others |
-| Low-latency audio | yes | yes | yes | shorter queue | | yes | shorter queue | | | | | shorter queue |  | | | |
+| Low-latency audio | yes | yes | yes | shorter queue | | yes | shorter queue | | | | | shorter queue |  | shorter queue | shorter queue | |
 | Microphone | | | | | | yes | yes | | | | | yes | yes | yes, for installed apps | yes | |
 | Network | Virtual Wi-Fi, IR and Bluetooth dial-up | Virtual Wi-Fi card, IR and Bluetooth dial-up | | IR dial-up | | Virtual Wi-Fi card, IR and Bluetooth dial-up | IR and Bluetooth dial-up | IR and Bluetooth dial-up | Direct PPP, modem and IR dial-up where supported | Direct PPP, IR dial-up | USB Wi-Fi adapter (Dana), built in (Dana Wireless), IR dial-up | GSM GPRS or Sprint 1x |  | Virtual Wi-Fi | | Virtual Wi-Fi on the TJ37, IR dial-up |
 | Serial port | yes | yes | yes | not offered | not offered | not offered | yes | yes | yes | yes | not offered | yes | yes | yes | yes | not emulated yet |
