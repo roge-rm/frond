@@ -1010,6 +1010,7 @@ private fun CardSlotRows(model: RunningModel, n: Int) {
         pcCard -> "PC Card"
         device.nokiaN900 -> if (n == 0) "microSD" else "Internal Storage"
         device.id == "nokia-n810" -> if (n == 0) "miniSD" else "Internal Storage"
+        stick -> device.cardLabel
         model.twoSlots && !device.zaurus -> "Card ${n + 1}"
         else -> device.cardLabel
     }
