@@ -107,6 +107,7 @@ SOURCE_CXX = 						\
 	sync/ActiveSyncPartnership.cpp \
 	sync/Rra.cpp \
 	sync/PocketOutlookRecord.cpp \
+	sync/PocketOutlookNote.cpp \
 	sync/PocketOutlookSync.cpp \
 	sync/AirSync.cpp \
 	sync/Wbxml.cpp \

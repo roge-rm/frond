@@ -310,6 +310,16 @@ void cpuSetSpinSkip(ArmCpu *cpu, bool on);
 bool cpuSpinSkipping(ArmCpu *cpu);
 void cpuSpinPass(ArmCpu *cpu, uint32_t cycles);
 void cpuSpinRecheck(ArmCpu *cpu);
+// For a board whose Fast runs take API traps themselves (S3c2442Machine::runFast). A run ends at a call that comes round
+// with the same registers (cpuSpinRepeats), and doesn't take its trap (cpuSpinStopped, once). At a call and all through a
+// noted pass the board asks cpuSpinStep before each instruction, with the clocks run so far and those left before its
+// next event, and tells cpuSpinStepped after it.
+enum class SpinNext : uint8_t;
+bool cpuSpinRepeats(ArmCpu *cpu, uint32_t pc, const uint32_t *regs);
+bool cpuSpinStopped(ArmCpu *cpu, uint32_t pc);
+bool cpuSpinRecording(const ArmCpu *cpu);
+SpinNext cpuSpinStep(ArmCpu *cpu, uint64_t clock, uint32_t left);
+void cpuSpinStepped(ArmCpu *cpu, uint64_t clock);
 // Passes noted, how many of those were refused or proved idle, skips started and the clocks and passes they left out.
 struct SpinSkipStats {
     uint64_t records = 0, refused = 0, proofs = 0, skips = 0, clocks = 0, passes = 0;

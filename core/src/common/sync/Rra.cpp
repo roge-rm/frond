@@ -11,8 +11,9 @@ constexpr uint16_t objectState = 0x65, removeObject = 0x66, objectRequest = 0x67
 constexpr uint32_t stopMarker = 0xffffffff;
 constexpr uint16_t int16Type = 2, int32Type = 3, uint16Type = 18, uint32Type = 19, textType = 31,
                    timeType = 64, blobType = 65;
-// Pocket Outlook keeps a few thousand records at most, and one with a drawing in its notes stays well under this.
-constexpr size_t mostTypes = 64, mostRecords = 65536, mostRecordBytes = 4 << 20, mostValues = 1024;
+// Pocket Outlook keeps a few thousand records at most, and one with a drawing in its notes stays well under this. A
+// recording in Notes can be larger.
+constexpr size_t mostTypes = 64, mostRecords = 65536, mostRecordBytes = 4 << 20, mostObjectBytes = 256 << 20, mostValues = 1024;
 // Records asked for at a time.
 constexpr size_t batch = 64;
 // In an answer to a delete, and what the handheld says to a delete of a record it doesn't have.
@@ -349,15 +350,17 @@ void RraClient::Read(uint32_t type, const std::vector<uint32_t>& ids, const std:
             object.id = Get32(header);
             if (object.id == stopMarker) break;
             if (Get32(header + 4) != type || !waiting.erase(object.id)) Broken("a record that wasn't asked for");
+            size_t whole = 0;
             for (bool last = false; !last;) {
                 uint8_t chunk[4];
                 ReadData(chunk, sizeof(chunk));
                 const size_t size = Get16(chunk), padded = (size + 3) & ~size_t(3), at = object.data.size();
                 last = Get16(chunk + 2) & 0x8000;
-                if ((!size && !last) || at + size > mostRecordBytes) Broken("a bad piece of a record");
+                if ((!size && !last) || (whole += size) > mostObjectBytes) Broken("a bad piece of a record");
                 object.data.resize(at + padded);
                 ReadData(object.data.data() + at, padded);
-                object.data.resize(at + size);
+                object.cut |= at + size > mostRecordBytes;
+                object.data.resize(object.cut ? at : at + size);
             }
             // One that was deleted not long ago comes with nothing in it.
             if (!object.data.empty()) each(std::move(object));
