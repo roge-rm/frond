@@ -1835,6 +1835,8 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
                              : cleanBoot ? tr("Start a clean boot? Windows Mobile may erase installed programs and files.")
                              : frondFirmware::isH4350(currentDevice())
                                  ? tr("Clear programs, settings and files in RAM? iPAQ File Store and the SD card are kept.")
+                             : frondFirmware::isRx5915(currentDevice())
+                                 ? tr("Erase programs, settings and files? iPAQ File Store and the SD card are kept.")
                                  : tr("Erase everything on the %1?").arg(deviceLabel());
         QMessageBox box(QMessageBox::Warning, tr("Hard reset"), message, QMessageBox::NoButton, this);
         auto* erase = box.addButton(maemo ? tr("Restart") : cleanBoot ? tr("Clean boot") : tr("Erase"), QMessageBox::DestructiveRole);
