@@ -61,6 +61,8 @@ struct S3c2442Options {
     // nGCS4 (the ACX100 Wi-Fi MAC) while the chip is unpowered or held in reset: writes are dropped and reads
     // give all ones. Off stops the run at the first such access.
     bool wifiBusEmpty = true;
+    // Fast skips Windows CE programs' idle loops (spin_skip.h), unless FROND_SPIN_SKIP=0.
+    bool spinSkip = false;
 };
 
 class StateContainerWriter;
@@ -461,7 +463,7 @@ class S3c2442Machine {
     bool sfrAccessed = false;  // since the Fast span started
     // The Z22: an NFADDR write, after which the NAND driver may wait in a count loop (skipCountLoop).
     bool nandAddressed = false;
-    bool fastOn = false;
+    bool fastOn = false, spinOn = false;
     uint64_t jitRetiredCount = 0, leanRetiredCount = 0, stepRetiredCount = 0;
     uint64_t delaySkipCount = 0, delaySkipRetiredCount = 0;
     std::vector<uint32_t> history;
