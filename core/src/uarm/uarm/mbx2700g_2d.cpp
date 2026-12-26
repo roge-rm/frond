@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <utility>
 
 #include "mbx2700g_gpu.h"
 
@@ -9,8 +10,10 @@ namespace {
 constexpr uint32_t coordinateMask = 0x1fff;
 constexpr uint32_t addressMask = 0x03fffffc;
 constexpr uint32_t noBrush = 0x00010000;
-constexpr uint32_t monoMask = 0x00020000, sourceKey = 0x00100000;
+constexpr uint32_t sourceKey = 0x00100000;
 constexpr uint32_t reverseX = 0x00800000, reverseY = 0x01000000;
+constexpr uint32_t clipEnable = 0x00040000;
+constexpr unsigned rotationShift = 25;
 
 int Coordinate(uint32_t value) {
     const unsigned coordinate = value & coordinateMask;
@@ -192,13 +195,21 @@ bool Mbx2700g2d::Blit(uint8_t* memory, size_t size, bool& dirty, Mbx2700gGpu* gp
     const int startX = Coordinate(first >> 16), startY = Coordinate(first);
     const int endX = Coordinate(last >> 16), endY = Coordinate(last);
     int left = std::max(0, startX), top = std::max(0, startY);
-    int right = std::min(endX, int(pitch / bytes)), bottom = endY;
+    int right = endX, bottom = endY;
+    // A quarter turn swaps X and Y in the destination and clip coordinates. The source, mask and brush are never turned.
+    const unsigned rotation = (command >> rotationShift) & 3;
+    const bool swapped = rotation & 1;
+    const bool mirrorX = rotation >= 2, mirrorY = rotation == 1 || rotation == 2;
+    const size_t stepAcross = swapped ? pitch : bytes, stepDown = swapped ? bytes : pitch;
+    auto& rowEnd = swapped ? bottom : right;
+    rowEnd = std::min(rowEnd, int(pitch / bytes));
     struct Bounds { int left, top, right, bottom; };
-    const auto rectangle = [](uint32_t start, uint32_t end) {
-        return Bounds{Coordinate(start >> 16), Coordinate(start), Coordinate(end >> 16) + 1, Coordinate(end) + 1};
+    // A clip is right and left in one word, then bottom and top. Right and bottom are not drawn.
+    const auto rectangle = [](uint32_t across, uint32_t down) {
+        return Bounds{Coordinate(across), Coordinate(down), Coordinate(across >> 16), Coordinate(down >> 16)};
     };
     std::array<Bounds, clipRectLimit> clips;
-    const bool applyClip = clipEnabled && (command & 0x00040000);
+    const bool applyClip = clipEnabled && (command & clipEnable);
     const unsigned clipCount = applyClip ? 1 + extraClipCount : 0;
     if (applyClip) {
         clips[0] = rectangle(clipStart, clipEnd);
@@ -225,37 +236,43 @@ bool Mbx2700g2d::Blit(uint8_t* memory, size_t size, bool& dirty, Mbx2700gGpu* gp
     const int patternHeight = std::max(1u, patternControl & 63);
     const int patternStartX = (patternControl >> 18) & 31;
     const int patternStartY = (patternControl >> 12) & 31;
+    // The low ROP draws where the mask is set and the high one where it's clear. The mask is unused when they match.
+    const bool masked = uint8_t(command) != uint8_t(command >> 8);
     const bool backwardsX = command & reverseX, backwardsY = command & reverseY;
+    // Column and row in the unturned rectangle for a destination pixel.
+    const auto column = [&](int x) { return mirrorX ? endX - 1 - x : x - startX; };
+    const auto line = [&](int y) { return mirrorY ? endY - 1 - y : y - startY; };
     const auto drawSoftware = [&](uint8_t* memory) {
         bool wrote = false;
         for (int row = 0; row < bottom - top; ++row) {
             const int y = backwardsY ? bottom - 1 - row : top + row;
-            const int sampleY = srcY + ((y - startY) * stepY >> 9);
+            const int j = line(y), sampleY = srcY + (j * stepY >> 9);
             for (int col = 0; col < right - left; ++col) {
                 const int x = backwardsX ? right - 1 - col : left + col;
                 if (clipCount > 1 && std::none_of(clips.begin(), clips.begin() + clipCount, [&](const Bounds& clip) {
                         return x >= clip.left && x < clip.right && y >= clip.top && y < clip.bottom;
                     })) continue;
-                const size_t offset = destination.address + size_t(y) * pitch + x * bytes;
+                const size_t offset = destination.address + y * stepDown + x * stepAcross;
                 if (offset + bytes > size) continue;
+                const int i = column(x);
                 auto rop = uint8_t(command);
-                if (command & monoMask) {
-                    const auto bit = unsigned(x - startX) + maskOffset;
-                    const size_t at = mask.address + size_t(y - startY) * mask.Pitch() + bit / 8;
+                if (masked) {
+                    const auto bit = unsigned(i) + maskOffset;
+                    const size_t at = mask.address + size_t(j) * mask.Pitch() + bit / 8;
                     if (at >= size || !(memory[at] & (0x80u >> (bit & 7)))) rop = command >> 8;
                 }
 
-                const int sampleX = srcX + ((x - startX) * stepX >> 9);
+                const int sampleX = srcX + (i * stepX >> 9);
                 const auto src = ReadColour(source, sampleX, sampleY, sourcePalette, memory, size);
                 if ((command & sourceKey) && keyMask && ((src ^ keyColour) & keyMask) == 0) continue;
                 auto pat = colour;
                 if (command & noBrush) {
-                    const int px = patternControl ? (patternStartX + x - startX) % patternWidth : x & 7;
-                    const int py = patternControl ? (patternStartY + y - startY) % patternHeight : y & 7;
+                    const int px = patternControl ? (patternStartX + i) % patternWidth : x & 7;
+                    const int py = patternControl ? (patternStartY + j) % patternHeight : y & 7;
                     pat = ReadColour(pattern, px, py, patternPalette, memory, size);
                 }
                 const auto result = RasterOp(rop, pat, src, LoadPixel(memory + offset, bytes));
-                for (unsigned i = 0; i < bytes; ++i) memory[offset + i] = result >> (8 * i);
+                for (unsigned byte = 0; byte < bytes; ++byte) memory[offset + byte] = result >> (8 * byte);
                 wrote = true;
             }
         }
@@ -266,21 +283,21 @@ bool Mbx2700g2d::Blit(uint8_t* memory, size_t size, bool& dirty, Mbx2700gGpu* gp
         return true;
     }
 
-    const uint32_t firstByte = destination.address + top * pitch + left * bytes;
-    const uint32_t endByte = destination.address + (bottom - 1) * pitch + right * bytes;
-    if (clipCount <= 1 && bytes == 2 && (pitch & 1) == 0 && endByte <= size && !(command & (monoMask | sourceKey))) {
+    const uint32_t firstByte = destination.address + top * stepDown + left * stepAcross;
+    const uint32_t endByte = destination.address + (bottom - 1) * stepDown + (right - 1) * stepAcross + bytes;
+    if (clipCount <= 1 && bytes == 2 && (pitch & 1) == 0 && endByte <= size && !masked && !(command & sourceKey)) {
         Imx1GpuFill draw{};
         draw.base = firstByte;
         draw.pitch = pitch;
-        draw.width = right - left;
-        draw.height = bottom - top;
+        draw.width = swapped ? bottom - top : right - left;
+        draw.height = swapped ? right - left : bottom - top;
         const auto rop = uint8_t(command);
         bool supported = false;
         if (rop == 0 || rop == 0xff || ((rop == 0xf0 || rop == 0x5a) && !(command & noBrush))) {
             draw.colour = rop == 0 ? 0 : rop == 0xff ? 0xffff : colour & 0xffff;
             draw.invert = rop == 0x5a;
             supported = true;
-        } else if ((rop == 0xcc || rop == 0x66) && source.Format() == destination.Format() &&
+        } else if ((rop == 0xcc || rop == 0x66) && !rotation && source.Format() == destination.Format() &&
                    sourceStep == unitStep && (source.Pitch() & 1) == 0) {
             const int x = srcX + left - startX, y = srcY + top - startY;
             if (x >= 0 && y >= 0 && 2 * (x + draw.width) <= source.Pitch()) {
@@ -301,6 +318,7 @@ bool Mbx2700g2d::Blit(uint8_t* memory, size_t size, bool& dirty, Mbx2700gGpu* gp
     }
 
     const auto loadRows = [&](const Surface& surface, int firstRow, int lastRow, uint32_t palette) {
+        if (firstRow > lastRow) std::swap(firstRow, lastRow);
         if (lastRow >= 0)
             gpu->Read(surface.address + size_t(std::max(0, firstRow)) * surface.Pitch(),
                       surface.address + size_t(lastRow + 1) * surface.Pitch());
@@ -309,17 +327,16 @@ bool Mbx2700g2d::Blit(uint8_t* memory, size_t size, bool& dirty, Mbx2700gGpu* gp
     };
 
     gpu->Read(firstByte, endByte);
-    const unsigned rop = command & 255;
-    const unsigned rops = command & monoMask ? rop | (unsigned(uint8_t(command >> 8)) << 8) : rop;
+    const unsigned rops = command & 0xffff;
     if ((command & sourceKey) || ((rops ^ (rops >> 2)) & 0x3333))
-        loadRows(source, srcY + ((top - startY) * stepY >> 9),
-                 srcY + ((bottom - 1 - startY) * stepY >> 9), sourcePalette);
+        loadRows(source, srcY + (line(top) * stepY >> 9), srcY + (line(bottom - 1) * stepY >> 9), sourcePalette);
     if ((command & noBrush) && ((rops ^ (rops >> 4)) & 0x0f0f))
         loadRows(pattern, 0, patternControl ? patternHeight - 1 : 7, patternPalette);
-    if (command & monoMask) {
-        const size_t first = mask.address + size_t(top - startY) * mask.Pitch() + (left - startX + maskOffset) / 8;
-        const size_t end = mask.address + size_t(bottom - 1 - startY) * mask.Pitch() +
-                           (right - 1 - startX + maskOffset) / 8 + 1;
+    if (masked) {
+        const auto columns = std::minmax({column(left), column(right - 1)});
+        const auto lines = std::minmax({line(top), line(bottom - 1)});
+        const size_t first = mask.address + size_t(lines.first) * mask.Pitch() + (columns.first + maskOffset) / 8;
+        const size_t end = mask.address + size_t(lines.second) * mask.Pitch() + (columns.second + maskOffset) / 8 + 1;
         gpu->Read(first, end);
     }
     if (drawSoftware(memory)) {
