@@ -307,8 +307,9 @@ struct Boundary {
                 Word(cpu, kal + 0x280) == kalVeneers + 4,
                 "TG50 context dispatch tables changed");
         if (event) {
-            Require(child == b.app && (Word(cpu, b.app) & 0xffff) == 0 &&
-                    (Word(cpu, b.app + 8) & 0x1e) == 0x0e,
+            // The launch flags say it's a UI app. The launch code can be anything: the CLIÉ launcher
+            // starts itself with 0x8000 when a Memory Stick goes in.
+            Require(child == b.app && (Word(cpu, b.app + 8) & 0x1e) == 0x0e,
                     "TG50 event does not belong to the root UI app");
             uint8_t instruction[4];
             static const uint8_t getEvent[] = {0x4e, 0x4f, 0xa1, 0x1d};
