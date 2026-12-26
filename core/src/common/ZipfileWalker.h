@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <vector>
 
 struct zip_t;
 
@@ -24,6 +25,8 @@ class ZipfileWalker {
     size_t GetCurrentEntrySize();
     const char* GetCurrentEntryName();
     uint8_t* GetCurrentEntryContent();
+    // What unpacks of a damaged entry, at its full size with zeros for the rest.
+    std::vector<uint8_t> GetDamagedEntryContent();
 
    private:
     std::unique_ptr<char[]> buffer;

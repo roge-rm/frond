@@ -26,6 +26,7 @@ constexpr size_t maxUpdater = 16u << 20;
 constexpr size_t maxInner = 16u << 20;  // the unpacked updater, a little larger than the flash
 constexpr size_t romBlock = 16384;
 constexpr size_t tokens = 0x10000;
+constexpr char damaged[] = "The Treo 600 updater is damaged.";
 
 void Require(bool condition, const char* message = "Could not read the Treo 600 updater.") {
     if (!condition) throw std::runtime_error(message);
@@ -94,35 +95,6 @@ Bytes Inflate(const Bytes& packed) {
 
 bool IsPrc(View file) { return file.size() >= 78 && file.substr(60, 4) == "appl"; }
 
-// The updater PRC, out of its zip if need be. Empty for any other file.
-Bytes ReadPrc(const std::string& path) {
-    std::ifstream stream(fs::u8path(path), std::ios::binary | std::ios::ate);
-    const auto size = stream ? std::streamoff(stream.tellg()) : 0;
-    if (size < 78 || size > std::streamoff(maxUpdater)) return {};
-    char start[78];
-    stream.seekg(0);
-    if (!stream.read(start, sizeof(start))) return {};
-    const bool zipped = View(start, 4) == "PK\x03\x04";
-    if (!zipped && !IsPrc({start, sizeof(start)})) return {};
-    Bytes file(static_cast<size_t>(size));
-    stream.seekg(0);
-    if (!stream.read(reinterpret_cast<char*>(file.data()), size)) return {};
-    if (!zipped) return file;
-
-    ZipfileWalker zip(file.size(), file.data());
-    if (zip.GetTotalEntries() > 64) return {};
-    for (; zip.GetState() == ZipfileWalker::stateOpen; zip.Next()) {
-        std::string name(zip.GetCurrentEntryName());
-        for (char& c : name)
-            if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
-        const size_t length = zip.GetCurrentEntrySize();
-        if (name.size() < 4 || name.substr(name.size() - 4) != ".prc" || length < 78 || length > maxUpdater) continue;
-        const uint8_t* data = zip.GetCurrentEntryContent();
-        if (data && IsPrc({reinterpret_cast<const char*>(data), length})) return Bytes(data, data + length);
-    }
-    return {};
-}
-
 // The resource type that carries the ROM. The updater numbers its files, so it is found by the name inside.
 View RomPart(const std::vector<Resource>& resources) {
     for (const auto& resource : resources)
@@ -130,6 +102,62 @@ View RomPart(const std::vector<Resource>& resources) {
             resource.data.substr(60, 8) == "Lz7CLz7C")
             return resource.type;
     return {};
+}
+
+bool HasRom(const Bytes& prc) {
+    try {
+        return !RomPart(Resources(AsView(prc))).empty();
+    } catch (const std::exception&) {
+        return false;
+    }
+}
+
+struct Found {
+    Bytes prc;
+    bool damaged = false;  // its zip entry doesn't unpack, and prc is what could be read
+};
+
+// The updater PRC, out of its zip if need be. With no whole updater in the zip it's a damaged entry, else another
+// app, else empty.
+Found FindPrc(const uint8_t* file, size_t size) {
+    if (size < 78 || size > maxUpdater) return {};
+    const View start(reinterpret_cast<const char*>(file), 78);
+    if (start.substr(0, 4) != "PK\x03\x04") return IsPrc(start) ? Found{Bytes(file, file + size)} : Found{};
+
+    ZipfileWalker zip(size, const_cast<uint8_t*>(file));  // only read
+    if (zip.GetTotalEntries() > 64) return {};
+    Found other, broken;
+    for (; zip.GetState() == ZipfileWalker::stateOpen; zip.Next()) {
+        std::string name(zip.GetCurrentEntryName());
+        for (char& c : name)
+            if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+        const size_t length = zip.GetCurrentEntrySize();
+        if (name.size() < 4 || name.substr(name.size() - 4) != ".prc" || length < 78 || length > maxUpdater) continue;
+        if (const uint8_t* data = zip.GetCurrentEntryContent()) {
+            if (!IsPrc({reinterpret_cast<const char*>(data), length})) continue;
+            Bytes prc(data, data + length);
+            if (HasRom(prc)) return {std::move(prc)};
+            if (other.prc.empty()) other.prc = std::move(prc);
+        } else if (!broken.damaged || !HasRom(broken.prc)) {
+            broken = {zip.GetDamagedEntryContent(), true};
+        }
+    }
+    return broken.damaged ? broken : other;
+}
+
+// The whole file, or empty when it can't be an updater.
+Bytes ReadUpdater(const std::string& path) {
+    std::ifstream stream(fs::u8path(path), std::ios::binary | std::ios::ate);
+    const auto size = stream ? std::streamoff(stream.tellg()) : 0;
+    if (size < 78 || size > std::streamoff(maxUpdater)) return {};
+    char start[78];
+    stream.seekg(0);
+    if (!stream.read(start, sizeof(start))) return {};
+    if (View(start, 4) != "PK\x03\x04" && !IsPrc({start, sizeof(start)})) return {};
+    Bytes file(static_cast<size_t>(size));
+    stream.seekg(0);
+    if (!stream.read(reinterpret_cast<char*>(file.data()), size)) return {};
+    return file;
 }
 
 Bytes Flash(const Bytes& prc) {
@@ -144,7 +172,7 @@ Bytes Flash(const Bytes& prc) {
     const auto sum = std::find_if(inner.begin(), inner.end(), [](const auto& r) { return r.type == "Cr16"; });
     Require(sum != inner.end() && !flash.empty() &&
                 std::strtoul(std::string(sum->data).c_str(), nullptr, 16) == frondPlp::Crc16(flash.data(), flash.size()),
-            "The Treo 600 updater is damaged.");
+            damaged);
     return flash;
 }
 
@@ -163,22 +191,45 @@ std::string_view RadioModel(std::string_view flash) {
     return {};
 }
 
-bool IsUpdater(const std::string& inputPath) {
+bool IsUpdater(const uint8_t* data, size_t size) {
     try {
-        const auto prc = ReadPrc(inputPath);
-        return !prc.empty() && !RomPart(Resources(AsView(prc))).empty();
+        const auto found = FindPrc(data, size);
+        return IsPrc(AsView(found.prc)) && HasRom(found.prc);
     } catch (const std::exception&) {
         return false;
     }
 }
 
+bool IsUpdater(const std::string& inputPath) {
+    try {
+        const auto file = ReadUpdater(inputPath);
+        return IsUpdater(file.data(), file.size());
+    } catch (const std::exception&) {
+        return false;
+    }
+}
+
+std::string MakeFlash(const uint8_t* data, size_t size, std::vector<uint8_t>& flash) {
+    try {
+        const auto found = FindPrc(data, size);
+        Require(!found.damaged, damaged);
+        Require(!found.prc.empty(), "Choose the Treo 600 GSM ROM updater.");
+        auto made = Flash(found.prc);
+        Require(made.size() == flashBytes && RadioModel(AsView(made)) == "CROW",
+                "This is a CDMA Treo 600 updater. Only the GSM model is supported.");
+        flash = std::move(made);
+        return {};
+    } catch (const std::exception& error) {
+        return error.what();
+    }
+}
+
 std::string ImportUpdater(const std::string& inputPath, const std::string& outputPath) {
     try {
-        const auto prc = ReadPrc(inputPath);
-        Require(!prc.empty(), "Choose the Treo 600 GSM ROM updater.");
-        const auto flash = Flash(prc);
-        Require(flash.size() == flashBytes && RadioModel(AsView(flash)) == "CROW",
-                "This is a CDMA Treo 600 updater. Only the GSM model is supported.");
+        const auto file = ReadUpdater(inputPath);
+        Bytes flash;
+        const auto why = MakeFlash(file.data(), file.size(), flash);
+        if (!why.empty()) return why;
         if (!frondStorage::writeNewFile(fs::u8path(outputPath), ".treo600-rom-", flash.data(), flash.size()))
             return "Couldn't save the firmware.";
         return {};

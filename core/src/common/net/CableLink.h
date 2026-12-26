@@ -111,6 +111,72 @@ struct Secret {
     bool Waiting() const { return end && !Reached(acknowledged, *end); }
 };
 
+// Tells new data, a new connection or its end from what TCP sends again, for one direction of a connection.
+class Newest {
+   public:
+    bool Take(const Tcp& tcp) {
+        if (tcp.flags & rst || tcp.End() == tcp.sequence || (end && Reached(*end, tcp.End()))) return false;
+        end = tcp.End();
+        return true;
+    }
+
+   private:
+    std::optional<uint32_t> end;
+};
+
+// When to send an LCP Echo-Request on a USB serial cable. The handheld sends 64 byte USB packets with nothing after
+// one that ends in a full packet, and Linux's ipaq driver holds those back until it has 256 bytes or a shorter packet
+// comes. The answer to an echo is one. It's due when the handheld has been quiet for firstWait, then after twice as
+// long each time: for about 20 s while it owes an answer, and a few times after it said something, as the last frame
+// of an answer can still be held back.
+class Nudge {
+   public:
+    explicit Nudge(bool on) : on(on) {}
+    // New data to the handheld or from it, on the connection who. Nothing for one the handheld is about to open.
+    void Asked(const void* who) {
+        owed = who;
+        limit = longTries;
+        fresh = true;
+    }
+    void Said(const void* who) {
+        if (owed == who) owed = nullptr;
+        if (!owed) limit = shortTries;
+        fresh = true;
+    }
+    void Heard(uint64_t now) { heardAt = now; }
+    // For each Service. queued means bytes still wait for the port, midFrame that a frame has only come in part.
+    bool Due(uint64_t now, bool queued, bool midFrame) {
+        if (!on) return false;
+        if (fresh) {
+            fresh = midFrameTried = false;
+            tries = 0;
+            lastAt = now;
+        }
+        const bool quiet = now >= heardAt + firstWait;
+        // Once until there's new data, so a slow answer to the echo itself can't keep this going.
+        if (midFrame && quiet && tries && !midFrameTried) {
+            midFrameTried = true;
+            tries = 0;
+            limit = std::max(limit, shortTries);
+            lastAt = heardAt;
+        }
+        if (queued && !tries) lastAt = now;
+        if (queued || !quiet || tries >= limit || now < lastAt + (firstWait << tries)) return false;
+        ++tries;
+        lastAt = now;
+        return true;
+    }
+
+   private:
+    static constexpr uint64_t firstWait = second / 50;
+    static constexpr unsigned longTries = 10, shortTries = 4;
+    const bool on;
+    const void* owed{};  // the connection that was asked last, until it answers
+    bool fresh{false}, midFrameTried{false};
+    unsigned tries{1}, limit{0};
+    uint64_t heardAt{0}, lastAt{0};
+};
+
 struct Packet {
     Bytes bytes;
     bool secret{false};

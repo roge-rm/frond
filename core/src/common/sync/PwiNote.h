@@ -18,6 +18,10 @@ void DetachPwiMemo(PimRecord& memo);
 // Reads the observed WM5 Notes default-font plain text format.
 std::optional<std::string> ReadPwiNote(const Bytes& data);
 
+// The typed text of a note with drawings in it, as Pocket PC 2003 keeps them. A drawing on a line of its own leaves an
+// empty line, but for those at the end. Nothing when there's anything in it this doesn't know.
+std::optional<std::string> ReadDrawnPwiNote(const Bytes& data);
+
 // Builds a default-font note from printable ASCII, Latin-1, the euro sign and line breaks.
 std::optional<Bytes> WritePwiNote(std::string_view text);
 

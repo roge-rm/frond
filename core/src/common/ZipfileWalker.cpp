@@ -1,5 +1,6 @@
 #include "ZipfileWalker.h"
 
+#include <algorithm>
 #include <cstdlib>
 
 #include "zip/zip.h"
@@ -85,4 +86,20 @@ uint8_t* ZipfileWalker::GetCurrentEntryContent() {
     }
 
     return currentEntryContent;
+}
+
+std::vector<uint8_t> ZipfileWalker::GetDamagedEntryContent() {
+    if (GetState() != State::stateOpen || GetCurrentEntrySize() > maxEntryBytes) return {};
+
+    std::vector<uint8_t> content(GetCurrentEntrySize());
+    zip_entry_extract(
+        zip,
+        [](void* arg, unsigned long long offset, const void* data, size_t size) -> size_t {
+            auto& out = *static_cast<std::vector<uint8_t>*>(arg);
+            if (offset > out.size() || size > out.size() - offset) return 0;
+            std::copy_n(static_cast<const uint8_t*>(data), size, out.begin() + offset);
+            return size;
+        },
+        &content);
+    return content;
 }

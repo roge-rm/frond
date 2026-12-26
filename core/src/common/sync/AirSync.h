@@ -36,6 +36,13 @@ constexpr size_t contactPhoneSlots = 7;
 // The other way: the ones that have a value.
 std::map<ContactPhone, std::string> ContactPhones(const PimRecord& record);
 
+// The date of the nth occurrence, 1 being the start, of the profile's repeat fields. Empty when there's none.
+std::string PimOccurrence(int type, int interval, int on, const std::string& start, int n);
+
+// Seconds since 1970 on a handheld's clock to UTC and back, by its TIME_ZONE_INFORMATION in base64.
+int64_t PimZoneToUtc(const std::string& zone, int64_t wall);
+int64_t PimZoneToWall(const std::string& zone, int64_t utc);
+
 // How two items are compared, for every Windows CE handheld. The hash is of what a handheld shows, or empty for
 // an item it can't show. The name only looks for a record. Alike: at least half of the rest is the same.
 std::string PimItemHash(const PimRecord& item);

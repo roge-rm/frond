@@ -138,9 +138,9 @@ class SocPXA::TreoPace final : public RomPace {
         const uint64_t end = soc.GetTime() + 500000000;
         while (RunTo(&doze, 1, end, 100000000)) {
             const auto* r = cpuGetRegisters(soc.cpu);
-            // ARM, SVC mode, IRQs off, called from the OS: Thumb code on the 650, ARM code on the 700p.
+            // ARM, SVC mode, IRQs off, called from the OS: Thumb code on the 650, ARM code on the later Treos.
             if ((cpuGetRegExternal(soc.cpu, ARM_REG_NUM_CPSR) & 0xbf) != 0x93 ||
-                (deviceTypeIsTreo700p5(soc.GetDeviceType()) ? (r[14] & 3) != 0 : !(r[14] & 1)) || !InOs(r[14] & ~1u, 2)) {
+                (soc.GetDeviceType() == deviceTypeTreo650 ? !(r[14] & 1) : (r[14] & 3) != 0) || !InOs(r[14] & ~1u, 2)) {
                 if (!Leave(doze, end, 100000000)) return false;
                 continue;
             }
@@ -198,18 +198,19 @@ class SocPXA::TreoPace final : public RomPace {
             std::vector<uint8_t> mapped(span);
             if (!cpuInspectRead(soc.cpu, va, mapped.data(), span) || std::memcmp(mapped.data(), image + entry, span))
                 continue;
-            ZodiacPaceSites found;
-            if (inNor) {
-                // The NOR is mapped in one piece. The nearest RTS can be far from PACE.
-                found = physical;
-                for (auto* site : {&found.entry, &found.syscallSite, &found.syscallReturn, &found.calloutSyscall,
-                                   &found.trap0Site, &found.rts68k})
-                    *site += va - entry;
-                uint8_t rts[2];
-                if (!cpuInspectRead(soc.cpu, found.rts68k, rts, 2) || rts[0] != 0x4e || rts[1] != 0x75) continue;
-            } else if (!paceDiscoverZodiac(&found, va, mapped.data(), span) || found.entry != va) {
-                continue;
-            }
+            // The OS is mapped in one piece around PACE. In RAM the RTS is the next one after PACE's entry, as the
+            // first in all of RAM may not be the OS's. It can be far from PACE.
+            uint32_t rts = physical.rts68k;
+            if (!inNor)
+                for (rts = entry; rts + 2 <= imageSize && (image[rts] != 0x4e || image[rts + 1] != 0x75);) rts += 2;
+            if (rts + 2 > imageSize) return false;
+            ZodiacPaceSites found = physical;
+            found.rts68k = rts;
+            for (auto* site : {&found.entry, &found.syscallSite, &found.syscallReturn, &found.calloutSyscall,
+                               &found.trap0Site, &found.rts68k})
+                *site += va - entry;
+            const auto rtsMapping = mmuTranslateInspect(mmu, found.rts68k, false);
+            if (!MMU_TRANSLATE_RESULT_OK(rtsMapping) || MMU_TRANSLATE_RESULT_PA(rtsMapping) != imageBase + rts) continue;
             if (std::getenv("FROND_TRACE_TREO_PACE"))
                 std::fprintf(stderr, "treo pace: entry %08x (offset %08x) syscall %08x callout %08x trap0 %08x rts %08x\n",
                              found.entry, entry, found.syscallSite, found.calloutSyscall, found.trap0Site, found.rts68k);
@@ -344,12 +345,13 @@ class SocPXA::TreoPace final : public RomPace {
 
 namespace {
 // The backlight PWM sets the light, and screen values aren't linear in light. The 700p's ROM
-// starts at half duty, which is a white of about 186.
+// starts at half duty, which is a white of about 186. Its lowest slider setting is no duty at all, with the LCD
+// still on, and the transflective panel is visible in ambient light then.
 uint8_t TreoPanelLevel(unsigned duty) {
     static const auto levels = [] {
         std::array<uint8_t, 256> table{};
         for (unsigned i = 0; i < table.size(); ++i)
-            table[i] = uint8_t(std::lround(255 * std::pow(i / 255.0, 1 / 2.2)));
+            table[i] = uint8_t(std::max(64l, std::lround(255 * std::pow(i / 255.0, 1 / 2.2))));
         return table;
     }();
     return levels[duty];
