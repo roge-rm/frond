@@ -1545,7 +1545,7 @@ void updateCliePendingRows(QWidget* parent, Device device) {
                                {Part::callAudio, QT_TRANSLATE_NOOP("CliePeripherals", "Call audio")}});
     const auto more = frondFirmware::isClieHhe(device)
         ? QStringList{QCoreApplication::translate("CliePeripherals", "USB Data Import")}
-        : deviceTypeIsClieNx5(DeviceType5(int(device)))
+        : deviceTypeIsClieNx5(DeviceType5(int(device))) && !frondFirmware::hasCompactFlash(device)
         ? QStringList{QCoreApplication::translate("CliePeripherals", "CompactFlash")} : QStringList{};
     update("cliePendingConnections", {{Part::phs, QT_TRANSLATE_NOOP("CliePeripherals", "PHS card")},
                                      {Part::infraredRemote, QT_TRANSLATE_NOOP("CliePeripherals", "Infrared remote")},
