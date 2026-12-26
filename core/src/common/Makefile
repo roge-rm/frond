@@ -53,6 +53,7 @@ SOURCE_CXX = 						\
 	modem/MRouterCable.cpp \
 	modem/PppServer.cpp				\
 	radio/CellularLink.cpp \
+	radio/PhoneLine.cpp \
 	radio/Cmux.cpp \
 	radio/MessagingStore.cpp \
 	radio/MessagingRouter.cpp \
@@ -84,6 +85,10 @@ SOURCE_CXX = 						\
 	sync/EpocPim.cpp \
 	sync/EpocAgenda.cpp \
 	sync/PsionSync.cpp \
+	sync/PhoneBackup.cpp \
+	sync/SyncMl.cpp \
+	sync/SyncMlDoc.cpp \
+	sync/VObject.cpp \
 	sync/MagicCapSync.cpp \
 	sync/PimRecord.cpp			\
 	sync/PimSync.cpp				\

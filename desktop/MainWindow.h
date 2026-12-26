@@ -249,6 +249,12 @@ class MainWindow : public QMainWindow {
     void psionFilesReply(bool ok, const QString& message);
     // Backs C: up to, or restores it from, a folder the user picks.
     void psionBackup(bool restore);
+    // A Sony Ericsson phone's backups, kept in its sync profile.
+    void phoneBackup(bool restore);
+    void phoneBackupsListed(const QString& message);
+    void askJobQuestion(const QString& question);
+    // Asks for the machine's sync profile when it has none. False when there still is none.
+    bool syncAssigned();
     void newtonDock(const QString& action);
     void internalNext();
     void internalReply(bool ok, const QString& message, bool cancelled = false);

@@ -22,6 +22,13 @@ class RunningMenuTest {
         assertEquals(PhoneRadio(true, null, 0), PhoneRadio.parse("on - 0"))
         assertNull(PhoneRadio.parse("on in 32"))
     }
+    @Test fun pSeriesPhoneControls() {
+        for (id in listOf("sonyericsson-p800", "sonyericsson-p900", "sonyericsson-p910")) {
+            val phone = checkNotNull(Device.byId(id)) { id }
+            assertTrue(phone.phoneRadio && !phone.phoneRadioSwitch)
+            assertEquals("Off", rows(phone, RunningMenu.State(phonePowered = false)).first { it.id == RunningMenu.Id.PHONE }.value)
+        }
+    }
     private fun ids(device: Device) = rows(device).map { it.id }
 
     @Test fun everyDeviceGetsTheFixedRowsInOrder() {
@@ -80,13 +87,14 @@ class RunningMenuTest {
         assertTrue(RunningMenu.Id.SYNC_MANAGER in ids(revo))
     }
 
-    @Test fun pSeriesOffersCableFilesInSyncManager() {
+    @Test fun pSeriesSyncsAndOffersCableFilesInSyncManager() {
         for (model in listOf("p800", "p900", "p910")) {
             val phone = Device.byId("sonyericsson-$model")!!
             assertEquals(SyncProtocol.PC_LINK, SyncProtocol.forDevice(phone))
             assertEquals("symbian", SyncProtocol.deviceKind(SyncProtocol.forDevice(phone)))
             assertTrue(RunningMenu.Id.SYNC_MANAGER in ids(phone))
-            assertFalse(SyncProtocol.startsFromBar(phone))
+            assertTrue(SyncProtocol.startsFromBar(phone))
+            assertEquals("phone-sync", SyncProtocol.forDevice(phone)?.startCommand)
             assertFalse(RunningMenu.Id.PC_LINK in ids(phone))
         }
     }

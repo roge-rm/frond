@@ -263,8 +263,7 @@ bool run(const std::string& root, JsonObjectConst in, JsonObject out, std::strin
                 auto rows = out.createNestedArray("rows");
                 for (size_t i = 0; i < files.size(); ++i) {
                     const auto& candidate = files[i];
-                    const auto cab = IsCabFileName(candidate.name);
-                    if (!device.empty() && !assignedToProfile(device, cab ? "winmo" : "palm")) continue;
+                    if (!device.empty() && !assignedToProfile(device, InstallTargetKind(InstallTarget(candidate.name)))) continue;
                     auto row = rows.createNestedObject();
                     row["index"] = i;
                     row["name"] = candidate.name;
@@ -282,13 +281,13 @@ bool run(const std::string& root, JsonObjectConst in, JsonObject out, std::strin
             }
             file = std::move(files[index]);
         }
-        const bool cab = IsCabFileName(file.name);
-        if (!device.empty() && !assignedToProfile(device, cab ? "winmo" : "palm")) {
-            error = cab ? "Choose a Windows Mobile device assigned to this profile." : "Choose a device assigned to this profile.";
+        const std::string target = InstallTarget(file.name);
+        if (!device.empty() && !assignedToProfile(device, InstallTargetKind(target))) {
+            error = target == "sis" ? "Choose a Sony Ericsson phone assigned to this profile." : target == "cab" ? "Choose a Windows Mobile device assigned to this profile." : "Choose a device assigned to this profile.";
             return false;
         }
         InstallItem item;
-        return profile.QueueInstall(device, file.name, file.bytes, item, error, cab ? "cab" : "ram");
+        return profile.QueueInstall(device, file.name, file.bytes, item, error, target);
     }
     if (op == "unqueue") return profile.RemoveInstall(in["id"].as<int64_t>(), error);
     if (op == "log") {

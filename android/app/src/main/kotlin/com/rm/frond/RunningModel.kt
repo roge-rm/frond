@@ -2634,12 +2634,20 @@ class RunningModel(
         }
     }
 
-    // A Psion's C: drive over the serial PLP link: Files…, Install, Back up and Restore.
-    val psion: PsionFiles? = if (device.epoc && device.serialPort && link != null) PsionFiles(activity, link, object : PsionFiles.Jobs {
+    private fun linkJobs() = object : PsionFiles.Jobs {
         override fun beginLinkJob(label: String, cancel: () -> Unit) = this@RunningModel.beginLinkJob(label, cancel = cancel)
         override fun relabelLinkJob(label: String) { if (linkCancel != null) busy = label }
         override fun endLinkJob() = this@RunningModel.endLinkJob()
-    }) {} else null
+    }
+
+    // A Sony Ericsson phone's Install, Back up and Restore over its PC link.
+    val phoneJobs: PhoneJobs? = if (device.rita && link != null) PhoneJobs(activity, link, linkJobs()) else null
+
+    // A question from the phone's installer, from an install or a sync.
+    fun phoneQuestion(event: String) { if (busy != null) phoneJobs?.ask(event) }
+
+    // A Psion's C: drive over the serial PLP link: Files…, Install, Back up and Restore.
+    val psion: PsionFiles? = if (device.epoc && device.serialPort && link != null) PsionFiles(activity, link, linkJobs()) {} else null
 
     fun openPsion() {
         val p = psion ?: return

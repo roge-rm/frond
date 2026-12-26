@@ -3,7 +3,7 @@
 #include <chrono>
 
 #include "MRouterFiles.h"
-#include "MRouterFileStream.h"
+#include "MRouterStream.h"
 #include "SlirpIp.h"
 
 namespace frondNet::mRouterFiles {
@@ -11,14 +11,18 @@ namespace frondNet::mRouterFiles {
 // Pumps the guest on the emulation thread while a desktop job waits for data.
 class Session : public Stream {
    public:
-    Session(SlirpIp& network, std::function<void()> pump)
-        : socket(network.MRouterFiles()), pump(std::move(pump)) {
+    Session(SlirpIp& network, std::function<void()> pump) : Session(network, network.MRouterFiles(), "file", std::move(pump)) {}
+
+    // service names the phone's service in errors, and patience is how long it may take to answer.
+    Session(SlirpIp& network, std::weak_ptr<MRouterStream> stream, const char* service, std::function<void()> pump,
+            std::chrono::seconds patience = std::chrono::seconds(12))
+        : socket(std::move(stream)), service(service), pump(std::move(pump)), patience(patience) {
         if (!network.MRouterRegistered())
             throw std::runtime_error("Connect the phone in PC connect mode.");
         auto deadline = Deadline();
         while (!Socket()->Start()) Wait(deadline);
         try {
-            while (Socket()->Status() == MRouterFileStream::State::connecting) Wait(deadline);
+            while (Socket()->Status() == MRouterStream::State::connecting) Wait(deadline);
             CheckOpen();
         } catch (...) {
             Close();
@@ -31,7 +35,7 @@ class Session : public Stream {
     void Send(const uint8_t* data, size_t count) override {
         const auto deadline = Deadline();
         while (count) {
-            const auto chunk = std::min(count, MRouterFileStream::segmentBytes);
+            const auto chunk = std::min(count, MRouterStream::segmentBytes);
             CheckOpen();
             if (!Socket()->Write(data, chunk)) {
                 Wait(deadline);
@@ -58,10 +62,10 @@ class Session : public Stream {
 
    private:
     using Clock = std::chrono::steady_clock;
-    static Clock::time_point Deadline() { return Clock::now() + std::chrono::seconds(12); }
-    std::shared_ptr<MRouterFileStream> Socket() {
+    Clock::time_point Deadline() const { return Clock::now() + patience; }
+    std::shared_ptr<MRouterStream> Socket() {
         auto stream = socket.lock();
-        if (!stream) throw std::runtime_error("The phone's file connection closed.");
+        if (!stream) throw std::runtime_error("The phone's " + service + " connection closed.");
         return stream;
     }
 
@@ -71,17 +75,19 @@ class Session : public Stream {
 
     void Wait(Clock::time_point deadline) {
         if (Clock::now() >= deadline)
-            throw std::runtime_error("The phone's file service did not respond.");
+            throw std::runtime_error("The phone's " + service + " service did not respond.");
         pump();
     }
 
     void CheckOpen() {
-        if (Socket()->Status() != MRouterFileStream::State::open)
-            throw std::runtime_error("The phone's file connection closed.");
+        if (Socket()->Status() != MRouterStream::State::open)
+            throw std::runtime_error("The phone's " + service + " connection closed.");
     }
 
-    std::weak_ptr<MRouterFileStream> socket;
+    std::weak_ptr<MRouterStream> socket;
+    const std::string service;
     std::function<void()> pump;
+    const std::chrono::seconds patience;
 };
 
 }  // namespace frondNet::mRouterFiles

@@ -393,6 +393,10 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             installFiles(QFileDialog::getOpenFileNames(this, tr("Install application"), {}, tr("EPOC installers (*.sis);;All files (*)")));
             return;
         }
+        if (runningRules::phoneLink(currentDevice())) {
+            installFiles(QFileDialog::getOpenFileNames(this, tr("Install application"), {}, tr("Symbian installers (*.sis);;All files (*)")));
+            return;
+        }
         if (frondFirmware::isMde(currentDevice()) || int(currentDevice()) == deviceTypeAximX51v) {
             const auto path = QFileDialog::getOpenFileName(this, tr("Install application"), {}, tr("Windows CE programs (*.cab)"));
             if (!path.isEmpty()) installFiles({path});
@@ -1173,8 +1177,8 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     psionRestoreButton = button(tr("Restore…"), "psionRestore", true);
     cardLayout->addWidget(psionBackupButton);
     cardLayout->addWidget(psionRestoreButton);
-    connect(psionBackupButton, &QPushButton::clicked, this, [this] { psionBackup(false); });
-    connect(psionRestoreButton, &QPushButton::clicked, this, [this] { psionBackup(true); });
+    connect(psionBackupButton, &QPushButton::clicked, this, [this] { runningRules::phoneLink(runningDevice) ? phoneBackup(false) : psionBackup(false); });
+    connect(psionRestoreButton, &QPushButton::clicked, this, [this] { runningRules::phoneLink(runningDevice) ? phoneBackup(true) : psionBackup(true); });
     // A Palm's RAM databases back up to a new folder of PRC and PDB files and restore from one.
     palmBackupButton = button(tr("Back up…"), "palmBackup", true);
     palmRestoreButton = button(tr("Restore…"), "palmRestore", true);
@@ -2149,6 +2153,10 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     connect(&client, &DesktopClient::sdProgress, this, [this](qint64 done, qint64 total) {
         if (cardProgress && total > 0) cardProgress->setValue(int(done * 1000 / total));
     });
+    connect(&client, &DesktopClient::jobProgress, this, [this](const QString& text) {
+        if (cardProgress) cardProgress->setLabelText(text + QStringLiteral("…"));
+    });
+    connect(&client, &DesktopClient::jobQuestion, this, &MainWindow::askJobQuestion);
     connect(&client, &DesktopClient::result, this, [this](const QString& command, bool ok, const QString& code, const QString& message) {
         if (client.property("danaCardRequest").toString()==command) return;
         // While stopping, a result that leaves the request slot free goes on to the save, whichever branch takes it.
@@ -2412,12 +2420,25 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         }
         if (command == "psion-files") { psionFilesReply(ok, message); return; }
         // The reply carries the sync's result.
-        if (command == "psion-sync") {
+        if (command == "psion-sync" || command == "phone-sync") {
             if (stopping) return;
             if (ok) notify(tr("Sync complete: %1").arg(message), 10000);
             else if (code == "cancelled") notify(tr("Cancelled."));
             else { log->appendPlainText(tr("Sync failed: %1").arg(message)); notify(tr("Sync failed: %1").arg(message), 10000); }
             if (syncWindow && !QApplication::activeModalWidget()) syncWindow->refresh();
+            return;
+        }
+        if (command == "phone-backups") {
+            if (stopping) return;
+            if (ok) phoneBackupsListed(message);
+            else failure(message);
+            return;
+        }
+        if (command == "phone-backup" || command == "phone-restore") {
+            if (stopping) return;
+            if (ok) notify(message, 10000);
+            else if (code == "cancelled") notify(tr("Cancelled."));
+            else failure(message);
             return;
         }
         if (command == "psion-backup" || command == "psion-restore") {
@@ -3218,7 +3239,7 @@ void MainWindow::refresh() {
     const auto has = [&](DeviceHardware5 hw) { return frondFirmware::has(currentDevice(), hw); };
     phoneGroup->setVisible(running && rowTraits.phone);
     phonePower->setChecked(phonePowerTarget.value_or(phonePowered.value_or(false)));
-    phonePower->setEnabled(enabled && phonePowered.has_value() && !phonePowerTarget.has_value());
+    phonePower->setEnabled(enabled && rowTraits.phonePower && phonePowered.has_value() && !phonePowerTarget.has_value());
     phoneSim->setVisible(phoneSimIn.has_value());
     phoneSim->setChecked(phoneSimIn.value_or(false));
     phoneSim->setEnabled(enabled && phonePowered == false && !phonePowerTarget.has_value());
@@ -3461,7 +3482,8 @@ void MainWindow::refresh() {
     auto traits = runningRules::traitsFor(currentDevice(), powerSupported);
     traits.syncManager = protocol != frondDesktopSync::Protocol::none;
     const bool guest = traits.guestServices;
-    const bool sisInstall = frondFirmware::psionLink(currentDevice());
+    const bool phoneLink = runningRules::phoneLink(currentDevice());
+    const bool sisInstall = frondFirmware::psionLink(currentDevice()) || phoneLink;
     const bool folderInstall = frondFirmware::isMde(currentDevice());
     const bool x51v = int(currentDevice()) == deviceTypeAximX51v;
     newtonApps->setVisible(newton);
@@ -3801,7 +3823,7 @@ void MainWindow::refresh() {
                            protocol == frondDesktopSync::Protocol::hotSync ? tr("HotSync") :
                            protocol == frondDesktopSync::Protocol::activeSync ? tr("ActiveSync") :
                            protocol == frondDesktopSync::Protocol::psion || protocol == frondDesktopSync::Protocol::magicCap ||
-                           protocol == frondDesktopSync::Protocol::newton ? tr("Sync") : QString();
+                           protocol == frondDesktopSync::Protocol::newton || protocol == frondDesktopSync::Protocol::pcLink ? tr("Sync") : QString();
     runningBar->setSyncButton(syncLabel, protocol == frondDesktopSync::Protocol::activeSync ? "activesync" : "hotsync",
                               syncAvailable && !syncRunning && enabled && !outOfCradle() &&
                               (protocol != frondDesktopSync::Protocol::magicCap || magicCapPackage), dockReason);
@@ -5590,6 +5612,10 @@ void MainWindow::launch(const QString& target, QStringList arguments, frondFirmw
             arguments << "--messaging-folder" << messagingRoot() << "--messaging-machine" << runningMessagingId;
         }
     }
+    if (frondFirmware::isRita(startDevice) && !syncMachineId.isEmpty()) {
+        runningMessagingId = syncMachineId;
+        arguments << "--messaging-folder" << messagingRoot() << "--messaging-machine" << runningMessagingId;
+    }
     if (frondFirmware::isTreo(startDevice)) {
         const auto variant = !sourceSession.isEmpty() ? frondAudio::sessionTreoVariant(sourceSession) :
             frondFirmware::treoVariant(arguments.value(2));
@@ -5916,7 +5942,8 @@ void MainWindow::showMessages(const QString& selected, bool showFaxes) {
     for (const auto& info : frondSessions::list(sessionFolder())) {
         const auto device = frondFirmware::deviceFromId(info.device);
         const bool mde = frondFirmware::isMde(device);
-        if (info.old || (!mde && !frondFirmware::isTreo(device))) continue;
+        const bool rita = frondFirmware::isRita(device);
+        if (info.old || (!mde && !rita && !frondFirmware::isTreo(device))) continue;
         QString id = frondDesktopSync::readMachineId(info.path);
         if (id.isEmpty()) {
             QLockFile lock(info.path + ".lock");
@@ -5926,10 +5953,11 @@ void MainWindow::showMessages(const QString& selected, bool showFaxes) {
             id = frondDesktopSync::machineId(info.path, problem);
         }
         if (id.isEmpty()) continue;
-        const auto variant = info.saved ? frondAudio::sessionTreoVariant(info.path) :
+        const auto variant = rita ? treo650Firmware::Variant::Unknown :
+            info.saved ? frondAudio::sessionTreoVariant(info.path) :
             frondFirmware::storedAnyFirmware(firmwareRoot(), device) ? treo650Firmware::Variant::Unknown :
             frondFirmware::treoVariant(frondFirmware::storedPrimaryFirmware(firmwareRoot(), device));
-        bool gsm = variant == treo650Firmware::Variant::Gsm120 || id == runningMessagingId;
+        bool gsm = rita || variant == treo650Firmware::Variant::Gsm120 || id == runningMessagingId;
         if (mde) {
             frondSessions::Preferences preferences;
             frondSessions::readPreferences(info.path, &preferences);
@@ -5937,7 +5965,7 @@ void MainWindow::showMessages(const QString& selected, bool showFaxes) {
             if (!image && info.saved) image = frondAudio::sessionMdeImage(info.path);
             gsm = id == runningMessagingId || (image && deviceEmulator::HasCellular(*image) &&
                   !preferences.mdeCellular.trimmed().isEmpty() && preferences.mdeCellular.trimmed() != "off");
-        } else if (variant == treo650Firmware::Variant::Unknown && id != runningMessagingId) {
+        } else if (!rita && variant == treo650Firmware::Variant::Unknown && id != runningMessagingId) {
             continue;
         }
         const frondRadio::MessagingCapabilities caps{gsm, gsm && !mde};
@@ -6054,6 +6082,18 @@ bool MainWindow::editSyncSettings(const QString& session, QWidget* parent) {
     return true;
 }
 
+bool MainWindow::syncAssigned() {
+    if (syncMachineId.isEmpty()) return failure(syncMachineError), false;
+    frondSync::SyncLibrary library;
+    QString error;
+    if (!frondDesktopSync::openLibrary(library, error)) return failure(error), false;
+    const auto key = frondSync::MachineDeviceKey(syncMachineId.toStdString());
+    if (library.FindAssignment(key)) return true;
+    const auto startedSession = sessionPath;
+    return editSyncSettings(startedSession, this) && client.available() && !busy && !stopping &&
+           sessionPath == startedSession && library.FindAssignment(key);
+}
+
 void MainWindow::startSync() {
     if (!client.available() || busy || stopping || syncRunning || exchangeStage != ExchangeStage::None ||
         emateDiagnostics || !frondDesktopSync::startsFromBar(runningDevice)) return;
@@ -6062,14 +6102,9 @@ void MainWindow::startSync() {
     QString error;
     if (!frondDesktopSync::openLibrary(library, error)) return failure(error);
     const auto key = frondSync::MachineDeviceKey(syncMachineId.toStdString());
-    auto assignment = library.FindAssignment(key);
-    if (!assignment) {
-        const auto startedSession = sessionPath;
-        if (!editSyncSettings(startedSession, this)) return;
-        if (!client.available() || busy || stopping || sessionPath != startedSession) return;
-        assignment = library.FindAssignment(key);
-        if (!assignment) return;
-    }
+    if (!syncAssigned()) return;
+    const auto assignment = library.FindAssignment(key);
+    if (!assignment) return;
     if (frondDesktopSync::protocol(runningDevice) == frondDesktopSync::Protocol::activeSync) {
         send("activesync-start", "ask");
         return;
@@ -6080,6 +6115,10 @@ void MainWindow::startSync() {
     }
     if (frondDesktopSync::protocol(runningDevice) == frondDesktopSync::Protocol::psion) {
         send("psion-sync");
+        return;
+    }
+    if (frondDesktopSync::protocol(runningDevice) == frondDesktopSync::Protocol::pcLink) {
+        send("phone-sync");
         return;
     }
     if (frondDesktopSync::protocol(runningDevice) == frondDesktopSync::Protocol::magicCap) {
@@ -6103,8 +6142,9 @@ void MainWindow::showSyncStatus(const QString& state) {
     syncRunning = state.startsWith("syncing ");
     if (wasRunning != syncRunning) refresh();
     const bool active = frondDesktopSync::protocol(runningDevice) == frondDesktopSync::Protocol::activeSync;
-    const bool psion = frondDesktopSync::protocol(runningDevice) == frondDesktopSync::Protocol::psion;
-    const auto label = active ? tr("ActiveSync") : psion ? tr("Sync") : tr("HotSync");
+    const auto kind = frondDesktopSync::protocol(runningDevice);
+    const bool plain = kind == frondDesktopSync::Protocol::psion || kind == frondDesktopSync::Protocol::pcLink;
+    const auto label = active ? tr("ActiveSync") : plain ? tr("Sync") : tr("HotSync");
     const bool question = active && syncRunning && state.section(' ', 2, 2) == "partnership-question";
     askPartnership(question);
     if (question) notify(tr("ActiveSync: waiting for an answer"), 0);
@@ -6829,6 +6869,64 @@ void MainWindow::psionBackup(bool restore) {
         return;
     send(restore ? "psion-restore" : "psion-backup", folder);
 }
+void MainWindow::phoneBackup(bool restore) {
+    if (!client.available() || busy || stopping || internalJob.active || syncRunning || !syncAssigned()) return;
+    send(restore ? "phone-backups" : "phone-backup");
+}
+void MainWindow::phoneBackupsListed(const QString& message) {
+    QStringList names;
+    for (const auto& name : message.split('\n', Qt::SkipEmptyParts)) names << QString::fromUtf8(QByteArray::fromHex(name.toLatin1()));
+    if (names.isEmpty()) return failure(tr("This phone's sync profile has no backup."));
+    bool chosen = false;
+    const auto name = QInputDialog::getItem(this, tr("Restore"), tr("Backup"), names, 0, false, &chosen);
+    if (!chosen || QMessageBox::question(this, tr("Restore"), tr("Replace everything on C: with the backup's, and put its card files back?"),
+                                         QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
+        return;
+    if (client.available() && !busy && !stopping) send("phone-restore", name);
+}
+// A question from the phone's installer. The job goes on once it has the answer.
+void MainWindow::askJobQuestion(const QString& question) {
+    const auto lines = question.split('\n');
+    const auto kind = lines[0];
+    const auto decoded = [](const QString& hex) { return QString::fromUtf8(QByteArray::fromHex(hex.toLatin1())); };
+    QWidget* owner = this;
+    if (cardProgress) owner = cardProgress;
+    auto* dialog = new QDialog(owner);
+    dialog->setObjectName("jobQuestion");
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setWindowTitle(tr("Install application"));
+    auto* layout = new QVBoxLayout(dialog);
+    auto* label = new QLabel(decoded(lines.value(1)), dialog);
+    label->setTextFormat(Qt::PlainText);
+    label->setWordWrap(true);
+    layout->addWidget(label);
+    QComboBox* combo = nullptr;
+    QList<QCheckBox*> checks;
+    if (kind == "choose") layout->addWidget(combo = new QComboBox(dialog));
+    for (const auto& line : lines.mid(2)) {
+        if (combo) combo->addItem(decoded(line));
+        else {
+            checks << new QCheckBox(decoded(line.mid(1)).replace('&', "&&"), dialog);
+            checks.last()->setChecked(line.startsWith('1'));
+            layout->addWidget(checks.last());
+        }
+    }
+    auto* buttons = new QDialogButtonBox(kind == "notice" ? QDialogButtonBox::StandardButtons(QDialogButtonBox::Ok) :
+                                         kind == "confirm" ? QDialogButtonBox::Yes | QDialogButtonBox::No :
+                                                             QDialogButtonBox::Ok | QDialogButtonBox::Cancel, dialog);
+    layout->addWidget(buttons);
+    connect(buttons, &QDialogButtonBox::accepted, dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
+    connect(dialog, &QDialog::finished, this, [this, combo, checks](int result) {
+        QString answer = result == QDialog::Accepted ? "yes " : "no";
+        if (result == QDialog::Accepted) {
+            if (combo) answer += QString::number(combo->currentIndex());
+            for (auto* check : checks) answer += check->isChecked() ? '1' : '0';
+        }
+        client.answerJob(answer);
+    });
+    dialog->open();
+}
 // Back up… and Restore… on a Palm: pick the folder, then read the machine's database list, which
 // decides what is exported or installed.
 void MainWindow::palmBackupStart(bool restore) {
@@ -7138,14 +7236,14 @@ bool MainWindow::installDropAllowed() const {
     const auto device = currentDevice();
     return client.running() && ((frondFirmware::palmOs(device) && frondFirmware::guestServices(device)) ||
                                 frondFirmware::installsToCard(device) || frondFirmware::isZaurus(device) ||
-                                frondFirmware::psionLink(device) || frondFirmware::isMde(device) ||
+                                frondFirmware::psionLink(device) || runningRules::phoneLink(device) || frondFirmware::isMde(device) ||
                                 int(device) == deviceTypeAximX51v);
 }
 // Palm databases, or any file for a device that installs onto its SD card.
 QStringList MainWindow::installPaths(const QMimeData* data) const {
     const auto device = currentDevice();
     const bool anyFile = frondFirmware::installsToCard(device);
-    const bool psion = frondFirmware::psionLink(device);
+    const bool sis = frondFirmware::psionLink(device) || runningRules::phoneLink(device);
     const bool zaurus = frondFirmware::isZaurus(device);
     const bool installCab = frondFirmware::isMde(device) || int(device) == deviceTypeAximX51v;
     QStringList out;
@@ -7153,7 +7251,7 @@ QStringList MainWindow::installPaths(const QMimeData* data) const {
         const auto path = url.toLocalFile();
         const auto suffix = QFileInfo(path).suffix().toLower();
         if (path.isEmpty() || !QFileInfo(path).isFile()) continue;
-        if (anyFile || (psion ? suffix == "sis" : zaurus ? suffix == "ipk" :
+        if (anyFile || (sis ? suffix == "sis" : zaurus ? suffix == "ipk" :
                         installCab ? suffix == "cab" : suffix == "prc" || suffix == "pdb" || suffix == "pqa")) out << path;
     }
     if (installCab && out.size() != 1) return {};
@@ -7186,6 +7284,7 @@ bool MainWindow::sendInstall(const QString& path) {
 
 void MainWindow::installFiles(const QStringList& paths) {
     if (paths.isEmpty() || busy || installTotal > 0) return;
+    if (runningRules::phoneLink(runningDevice) && !syncAssigned()) return;
     zaurusInstallSlot.clear();
     if (frondFirmware::isZaurus(runningDevice)) {
         const bool sd = canQueueZaurus(0), cf = canQueueZaurus(compactFlashSlot);
@@ -7295,15 +7394,19 @@ bool MainWindow::send(const QString& command, const QString& argument) {
         cardProgress->setMinimumDuration(0);
         connect(cardProgress, &QProgressDialog::canceled, this, [this] { client.cancelFiles(); });
         cardProgress->show();
-    } else if (QStringList{"psion-sync", "psion-backup", "psion-restore", "psion-put", "psion-get"}.contains(command)) {
+    } else if (QStringList{"psion-sync", "phone-sync", "psion-backup", "psion-restore", "psion-put", "psion-get", "phone-backup", "phone-restore"}.contains(command) ||
+               (command == "install" && runningRules::phoneLink(runningDevice))) {
         // The core stops these between slices; no percent is reported, so the bar just runs.
         delete cardProgress;
-        cardProgress = new QProgressDialog(command == "psion-sync" ? tr("Syncing…") :
+        cardProgress = new QProgressDialog(command == "psion-sync" || command == "phone-sync" ? tr("Syncing…") :
+                                           command == "phone-backup" ? tr("Backing up…") :
+                                           command == "phone-restore" ? tr("Restoring…") :
+                                           command == "install" ? tr("Installing…") :
                                            command == "psion-backup" ? tr("Backing up C:…") :
                                            command == "psion-restore" ? tr("Restoring C:…") : tr("Copying files…"),
                                            tr("Cancel"), 0, 0, this);
         cardProgress->setObjectName("cardProgress");
-        cardProgress->setWindowTitle(tr("Psion"));
+        cardProgress->setWindowTitle(command == "phone-sync" ? tr("Sync") : runningRules::phoneLink(runningDevice) ? frondFirmware::deviceName(runningDevice) : tr("Psion"));
         cardProgress->setWindowModality(Qt::WindowModal);
         cardProgress->setAutoClose(false); cardProgress->setAutoReset(false);
         cardProgress->setMinimumDuration(500);

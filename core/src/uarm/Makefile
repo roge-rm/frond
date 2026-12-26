@@ -121,6 +121,8 @@ SOURCE_CXX =		 					\
 	uarm/soc_Revo.cpp				\
 	uarm/p900_flash.cpp \
 	uarm/p900_baseband.cpp \
+	uarm/p900_phone.cpp \
+	uarm/p900_data.cpp \
 	uarm/rita_intc.cpp \
 	uarm/rita_timer.cpp \
 	uarm/rita_uart.cpp \
