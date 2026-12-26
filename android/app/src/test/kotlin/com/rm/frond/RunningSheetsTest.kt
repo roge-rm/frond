@@ -373,7 +373,7 @@ class RunningSheetsTest {
         for (device in Device.entries) {
             val supported = device.id in armPalms || device.h4350 || device.ipaq210
             assertEquals(device.id, supported || device.zaurus || device.jornada720 ||
-                ((device.clieHhe || device.cohort == "clie-tj" || device.aximX51v || device.maemo) && device.runs(Device.HEADPHONES)) || device.id == "apple-emate300",
+                ((device.clieHhe || device.clieNx || device.cohort == "clie-tj" || device.aximX51v || device.maemo) && device.runs(Device.HEADPHONES)) || device.id == "apple-emate300",
                 AudioRow.HEADPHONES in RunningSheets.audioRows(device))
             assertEquals(device.id, supported || device.zodiac || device.zaurus || device.tungstenSlider || device.aximX51v || device.maemo,
                 device.sdWriteProtection)
@@ -436,7 +436,7 @@ class RunningSheetsTest {
             val rows = RunningSheets.displayRows(device)
             assertTrue(device.id, DisplayRow.SPEED in rows)
             assertEquals(device.id, device.lcdContrast, DisplayRow.CONTRAST in rows)
-            assertEquals(device.id, device.id == "sony-clie-tg50", DisplayRow.SHOW_KEYBOARD in rows && DisplayRow.JOG in rows)
+            assertEquals(device.id, device.id == "sony-clie-tg50" || device.clieNx, DisplayRow.SHOW_KEYBOARD in rows && DisplayRow.JOG in rows)
             assertTrue(DisplayRow.SIZE in rows && DisplayRow.SMOOTH in rows)
             assertEquals(device.id, device.camera || device.springboard, DisplayRow.CAMERA in rows)
         }
