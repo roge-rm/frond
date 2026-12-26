@@ -485,7 +485,8 @@ void ActiveSyncSession::CloseReplication() {
 }
 
 std::string ActiveSyncSession::ReplicatePocketOutlook(FrondRapi* client, SyncProfile& profile, const std::string& key,
-                                                      const std::string& guid, const std::vector<PimKind>& wanted) {
+                                                      const std::string& guid, const std::vector<PimKind>& wanted,
+                                                      std::optional<bool> sendMemos, std::optional<std::set<std::string>>& files) {
     const auto kinds = PocketOutlookKinds(wanted);
     if (kinds.empty()) return {};
     std::string error;
@@ -589,7 +590,7 @@ std::string ActiveSyncSession::ReplicatePocketOutlook(FrondRapi* client, SyncPro
         };
         PocketOutlookCounts counts;
         try {
-            counts = SyncPocketOutlookRecords(open->rra, profile, key, kind, std::find(wasCut.begin(), wasCut.end(), kind) == wasCut.end(), zone);
+            counts = SyncPocketOutlookRecords(open->rra, profile, key, kind, std::find(wasCut.begin(), wasCut.end(), kind) == wasCut.end(), zone, sendMemos);
         } catch (const RraRefused&) {
             open.reset();
             finish();
@@ -609,6 +610,8 @@ std::string ActiveSyncSession::ReplicatePocketOutlook(FrondRapi* client, SyncPro
         counts.toDevice += each.toDevice, counts.fromDevice += each.fromDevice, counts.deleted += each.deleted;
         counts.conflicts += each.conflicts, counts.skipped += each.skipped;
         counts.unfinished |= each.unfinished, counts.deletesWait |= each.deletesWait;
+        counts.heldBack += each.heldBack, counts.changedOccurrences += each.changedOccurrences;
+        if (each.files) files = each.files;
     } catch (const std::runtime_error& failed) {
         if (kinds.size() > 1 && !lost()) profile.Log(key, std::string("ActiveSync: Pocket Outlook: ") + PocketOutlookName(kinds[at]) + ": " + failed.what());
         if (failure.empty()) failure = failed.what();
@@ -620,8 +623,10 @@ std::string ActiveSyncSession::ReplicatePocketOutlook(FrondRapi* client, SyncPro
     if (counts.unfinished) summary += ". Something changed on the handheld meanwhile, sync again to finish";
     else if (counts.deletesWait) summary += ". The last sync was cut off, so deletes wait for the next one, sync again to finish";
     summary += ".";
+    if (counts.heldBack) summary += " Memos that stay in the profile: " + std::to_string(counts.heldBack) + ".";
+    if (counts.changedOccurrences) summary += " Changed occurrences that stay on the handheld: " + std::to_string(counts.changedOccurrences) + ".";
     if (failure.empty()) return summary;
-    if (counts.toDevice || counts.fromDevice || counts.deleted || counts.conflicts || counts.skipped) profile.Log(key, "ActiveSync: " + summary);
+    if (counts.toDevice || counts.fromDevice || counts.deleted || counts.conflicts || counts.skipped || counts.heldBack || counts.changedOccurrences) profile.Log(key, "ActiveSync: " + summary);
     throw std::runtime_error(failure);
 }
 
@@ -992,9 +997,19 @@ void ActiveSyncSession::Run() {
 
         progress("files", 0, 0, {});
         std::string files;
+        const bool syncNotes = profile.GetPimAction(key, PimKind::memos) != PimAction::skip;
+        // Before Windows Mobile 5 the notes also sync with Pocket Outlook. The memos from files wait until that has
+        // said which files are its own.
+        ActiveSyncNotes notes;
+        const auto readNotes = [&] {
+            auto held = ReadPocketOutlookNotes(profile, key);
+            notes.memos = std::move(held.memos);
+            return std::move(held.files);
+        };
         try {
+            if (legacy) notes.files = readNotes(), notes.newFiles = options.sendMemos.value_or(true);
             files = ExchangeActiveSyncFiles(client.get(), profile, key + ":" + info.guid, library.ProfilePath(*confirmed),
-                                            profile.GetPimAction(key, PimKind::memos) != PimAction::skip);
+                                            syncNotes, legacy ? &notes : nullptr);
         } catch (const std::exception& failure) {
             files = "File exchange failed: " + std::string(failure.what());
             profile.Log(key, "ActiveSync: " + files);
@@ -1002,6 +1017,7 @@ void ActiveSyncSession::Run() {
         }
 
         std::string outlook;
+        std::optional<std::set<std::string>> noteFiles;
         if (paired && replicates) {
             std::vector<PimKind> kinds;
             for (const auto kind : {PimKind::contacts, PimKind::calendar, PimKind::tasks, PimKind::memos})
@@ -1009,7 +1025,7 @@ void ActiveSyncSession::Run() {
             if (!kinds.empty()) {
                 progress("pim", 0, 0, {});
                 try {
-                    outlook = legacy ? ReplicatePocketOutlook(client.get(), profile, key, info.guid, kinds)
+                    outlook = legacy ? ReplicatePocketOutlook(client.get(), profile, key, info.guid, kinds, options.sendMemos, noteFiles)
                                      : SyncPocketOutlook(client.get(), profile, key, info.guid, kinds);
                     // The two for replication have ended by now, but these last for the whole session.
                     if (legacy && (pipes[0]->Ended() || pipes[1]->Ended())) throw std::runtime_error("Windows Mobile disconnected.");
@@ -1020,6 +1036,16 @@ void ActiveSyncSession::Run() {
                     if (!FrondRapiConnected(client.get())) throw std::runtime_error(outlook);
                 }
             }
+        }
+
+        if (notes.waiting) try {
+            readNotes();
+            // With no memos there, no file can be one of them.
+            notes.files = noteFiles || !notes.memos.empty() ? noteFiles : std::set<std::string>();
+            files += ImportActiveSyncNotes(profile, library.ProfilePath(*confirmed), notes);
+        } catch (const std::exception& failure) {
+            files += " Couldn't read the notes in the profile's files: " + std::string(failure.what());
+            profile.Log(key, "ActiveSync: " + files);
         }
 
         auto queue = profile.PendingInstalls(key);

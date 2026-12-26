@@ -37,6 +37,10 @@ struct SyncOptions {
     // A frontend is there to answer: a Windows Mobile device with no partnership and no saved
     // answer waits on AnswerPartnership. Off, it pairs without asking (scripted runs).
     bool askPartnership{false};
+    // Only for Pocket PC 2003 and before: whether the profile's own memos go to the handheld. Its own notes sync
+    // both ways either way, and memos that are there already keep syncing. Not set, they go once syncing memos
+    // has been chosen for the handheld (SyncProfile::SetPimAction). Skipping memos there skips them all.
+    std::optional<bool> sendMemos;
 };
 
 bool ConfiguredHotSyncUsesNetwork(const SyncOptions& options);

@@ -157,9 +157,14 @@ void EditRraNote(RraRecord& note, const PimRecord& memo) {
     if (RraNoteIsKept(note)) return;
     const auto text = Field(memo);
     if (!RraNoteHasText(note) || Text(note, textId) != text) SetText(note, textId, text);
+    if (Find(note, pathId) && !RraNoteMoves(note, memo)) return;
     const auto path = RraNotePath(note), folder = Folder(memo.category);
-    if (!Find(note, pathId) || !SameName(folder, Category(path)))
-        SetPath(note, (folder.empty() ? "" : folder + "\\") + path.substr(NameStart(path)));
+    SetPath(note, (folder.empty() ? "" : folder + "\\") + path.substr(NameStart(path)));
+}
+
+bool RraNoteMoves(const RraRecord& note, const PimRecord& memo) {
+    const auto in = Category(RraNotePath(note));
+    return !SameName(memo.category, in) && !SameName(Folder(memo.category), in);
 }
 
 bool RraNoteHasText(const RraRecord& note) { return Find(note, textId); }
@@ -171,6 +176,7 @@ bool RraNoteContentsDiffer(const RraRecord& a, const RraRecord& b) {
 void KeepRraNoteText(RraRecord& note, const RraRecord& was) { SetText(note, textId, Text(was, textId)); }
 std::string RraNotePath(const RraRecord& note) { return Text(note, pathId); }
 bool RraNoteIsFile(const std::string& path) { return SameName(Category(path), "Frond Sync"); }
+std::string RraNoteFile(const std::string& path) { return Lower(path.substr(path.find('\\') + 1)); }
 std::string RraNoteKey(const std::string& path) { return Lower(path); }
 
 void NameRraNote(RraRecord& note, const RraRecord& had, const std::function<bool(const std::string&)>& taken, bool another) {

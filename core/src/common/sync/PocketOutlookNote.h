@@ -22,6 +22,8 @@ std::optional<Bytes> WriteRraNote(const RraRecord& note, std::string& why);
 // The same as for the other kinds. A category that can't be a folder leaves the note in My Documents and stays here.
 void ApplyRraNote(const RraRecord& in, PimRecord& memo, const RraRecord* had = nullptr);
 void EditRraNote(RraRecord& note, const PimRecord& memo);
+// Whether the memo's category asks for another folder than the note is in. One can be in a folder no new note gets.
+bool RraNoteMoves(const RraRecord& note, const PimRecord& memo);
 
 bool RraNoteHasText(const RraRecord& note);
 // It has a drawing, a recording, formatting or something unknown, so it stays as it is on the handheld.
@@ -33,6 +35,8 @@ void KeepRraNoteText(RraRecord& note, const RraRecord& was);
 std::string RraNotePath(const RraRecord& note);
 // Whether the path is in the folder that syncs as files.
 bool RraNoteIsFile(const std::string& path);
+// Its name in there, in small letters.
+std::string RraNoteFile(const std::string& path);
 
 // The path as it's compared: Windows CE takes capitals and small letters for the same.
 std::string RraNoteKey(const std::string& path);

@@ -525,12 +525,9 @@ void SaveNoteLink(SyncProfile& profile, PimRecord& memo, const std::string& key,
     if (!profile.SavePimRecord(memo, error)) throw std::runtime_error(error);
 }
 
-struct NotePass {
-    std::set<std::string> blocked, conflicts, fileOnly;
-    unsigned unwrittenMemos{0};
-};
+using NotePass = ActiveSyncNotes::Pass;
 
-NotePass ExportNotes(SyncProfile& profile, const fs::path& folder, bool syncNotes) {
+NotePass ExportNotes(SyncProfile& profile, const fs::path& folder, bool syncNotes, const ActiveSyncNotes* apart) {
     NotePass result;
     std::string error;
     if (!profile.BeginPimChange(error)) throw std::runtime_error(error);
@@ -540,13 +537,13 @@ NotePass ExportNotes(SyncProfile& profile, const fs::path& folder, bool syncNote
         const auto folderFiles = ReadHostDirectory(folder);
         for (auto& memo : memos) {
             const auto linked = NoteField(memo, noteFileField);
-            if (!syncNotes || memo.secret || memo.archived) {
+            if (!syncNotes || memo.secret || memo.archived || (apart && apart->memos.count(memo.id))) {
                 if (!linked.empty()) result.blocked.insert(linked);
                 continue;
             }
             const auto text = MemoText(memo);
             if (linked.empty()) {
-                if (!text || memo.category != notesCategory) continue;
+                if (!text || memo.category != notesCategory || (apart && !apart->newFiles)) continue;
                 const auto data = WritePwiNote(*text);
                 if (!data) {
                     ++result.unwrittenMemos;
@@ -605,7 +602,7 @@ NotePass ExportNotes(SyncProfile& profile, const fs::path& folder, bool syncNote
 }
 
 void ImportNotes(SyncProfile& profile, const fs::path& folder, const std::set<std::string>& unsettled,
-                 bool complete, NotePass& notes) {
+                 bool complete, NotePass& notes, const ActiveSyncNotes* apart) {
     const auto files = ReadHostDirectory(folder);
     const auto available = [&](const std::string& key) {
         return !unsettled.count(key) && !files.blocked.count(key);
@@ -619,6 +616,17 @@ void ImportNotes(SyncProfile& profile, const fs::path& folder, const std::set<st
         for (auto& memo : memos) {
             const auto key = NoteField(memo, noteFileField);
             if (!IsNoteFile(key)) continue;
+            if (apart && apart->memos.count(memo.id)) {
+                linkedFiles.insert(key);
+                continue;
+            }
+            if (apart && apart->files && apart->files->count(key) && !memo.secret && !memo.archived) {
+                // Another note has its name on the handheld now. An edit here stays as a memo without a file.
+                memo.deleted |= MemoText(memo) == NoteField(memo, noteTextField);
+                DetachPwiMemo(memo);
+                if (!profile.SavePimRecord(memo, error)) throw std::runtime_error(error);
+                continue;
+            }
             if (!available(key) || memo.secret || memo.archived) {
                 linkedFiles.insert(key);
                 continue;
@@ -650,6 +658,11 @@ void ImportNotes(SyncProfile& profile, const fs::path& folder, const std::set<st
         }
         for (const auto& [key, file] : files.files) {
             if (!IsNoteFile(key) || !available(key) || linkedFiles.count(key)) continue;
+            if (apart && !apart->files) {
+                notes.fileOnly.insert(key);
+                continue;
+            }
+            if (apart && apart->files->count(key)) continue;
             if (const auto text = ReadPwiNote(ReadHostFile(folder, file))) {
                 PimRecord memo;
                 memo.category = notesCategory;
@@ -664,6 +677,12 @@ void ImportNotes(SyncProfile& profile, const fs::path& folder, const std::set<st
         profile.RollBackPimChange();
         throw;
     }
+}
+
+std::string NoteSummary(const NotePass& notes) {
+    return (notes.conflicts.empty() ? "" : " Notes: " + std::to_string(notes.conflicts.size()) + " differed.") +
+           (notes.fileOnly.empty() ? "" : " Notes kept as files: " + std::to_string(notes.fileOnly.size()) + ".") +
+           (notes.unwrittenMemos == 0 ? "" : " Memos with unsupported text: " + std::to_string(notes.unwrittenMemos) + ".");
 }
 
 }  // namespace
@@ -714,11 +733,11 @@ std::string ActiveSyncGuestFolder(SyncProfile& profile, const std::string& devic
 }
 
 std::string ExchangeActiveSyncFiles(FrondRapi* client, SyncProfile& profile, const std::string& device,
-                                    const std::string& profileFolder, bool syncNotes) {
+                                    const std::string& profileFolder, bool syncNotes, ActiveSyncNotes* apart) {
     const auto enabled = ActiveSyncFilesFolder(profileFolder);
     if (enabled.empty()) return {};
     const auto folder = fs::u8path(enabled);
-    auto notes = ExportNotes(profile, folder, syncNotes);
+    auto notes = ExportNotes(profile, folder, syncNotes, apart);
     const Guest target{client, ChooseGuestFolder(client, profile, device)};
     if (!FrondRapiMakeDirectory(client, Wide(target.folder).data()))
         throw std::runtime_error("Couldn't create the Windows Mobile Frond Sync folder.");
@@ -784,7 +803,9 @@ std::string ExchangeActiveSyncFiles(FrondRapi* client, SyncProfile& profile, con
         const auto base = state.Base(key, remoteHash, hasLocal);
         const bool send = remoteHash == base;
         const bool receive = localHash == base;
-        if (!send && !receive) {
+        // A note that syncs by itself only comes here. Writing its file would make another note of it.
+        const bool only = send && apart && apart->files && apart->files->count(key);
+        if (only || (!send && !receive)) {
             ++conflicts;
             unsettled.insert(key);
             continue;
@@ -820,16 +841,26 @@ std::string ExchangeActiveSyncFiles(FrondRapi* client, SyncProfile& profile, con
     state.Finish();
     std::string error;
     if (!profile.SetDeviceValue(device, cursorKey, deferred, &error)) throw std::runtime_error(error);
-    if (syncNotes) ImportNotes(profile, folder, unsettled, deferred.empty(), notes);
+    if (syncNotes && apart) {
+        apart->waiting = true, apart->complete = deferred.empty();
+        apart->unsettled = std::move(unsettled), apart->pass = std::move(notes);
+        notes = {};
+    } else if (syncNotes) ImportNotes(profile, folder, unsettled, deferred.empty(), notes, nullptr);
     return "Files: " + std::to_string(sent) + " sent, " + std::to_string(received) + " received, " +
            std::to_string(conflicts) + " differed, " + std::to_string(host.skipped + guest.skipped) + " skipped, " +
            std::to_string(removed) + " removed." +
            (removed || sent || received ? " Replaced and removed files are kept in .frond-recovery." : "") +
            (waiting == 0 ? "" : " The handheld refused a new file. Changes not sent: " + std::to_string(waiting) + ".") +
            (deferred.empty() ? "" : " File exchange will continue on the next sync.") +
-           (notes.conflicts.empty() ? "" : " Notes: " + std::to_string(notes.conflicts.size()) + " differed.") +
-           (notes.fileOnly.empty() ? "" : " Notes kept as files: " + std::to_string(notes.fileOnly.size()) + ".") +
-           (notes.unwrittenMemos == 0 ? "" : " Memos with unsupported text: " + std::to_string(notes.unwrittenMemos) + ".");
+           NoteSummary(notes);
+}
+
+std::string ImportActiveSyncNotes(SyncProfile& profile, const std::string& profileFolder, ActiveSyncNotes& notes) {
+    const auto folder = ActiveSyncFilesFolder(profileFolder);
+    if (!notes.waiting || folder.empty()) return {};
+    notes.waiting = false;
+    ImportNotes(profile, fs::u8path(folder), notes.unsettled, notes.complete, notes.pass, &notes);
+    return NoteSummary(notes.pass);
 }
 
 }  // namespace frondSync
