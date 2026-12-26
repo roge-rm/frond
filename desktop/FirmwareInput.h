@@ -186,7 +186,7 @@ inline bool isClieHhe(Device device) {
 // Takes one Sony split ROM ZIP, kept as it is.
 inline bool isClieSplit(Device device) {
     const auto* p = deviceProfile5(int(device));
-    return p && p->detect == DeviceDetect5::clieHheSplit;
+    return p && (p->detect == DeviceDetect5::clieHheSplit || deviceTypeIsClieNx5(int(device)));
 }
 
 struct ClieArchive {
@@ -300,7 +300,7 @@ inline bool gdbServer(Device device) {
     const auto board = profile(device).board;
     return board != DeviceBoard5::imx1Zodiac && board != DeviceBoard5::s3c2442Rx1950 &&
            board != DeviceBoard5::s3c2410Z22 && !deviceTypeIsPsionEpoc5(int(device)) && !isHp360lx(device) &&
-           !isSibo(device) && !isMde(device) && !isIpaq210(device) && !isClieSplit(device) && !isMaemo(device) &&
+           !isSibo(device) && !isMde(device) && !isIpaq210(device) && (!isClieSplit(device) || deviceTypeIsClieNx5(int(device))) && !isMaemo(device) &&
            !deviceTypeIsJornada5(int(device));
 }
 
@@ -419,7 +419,7 @@ inline bool usbNetwork(Device device) {
 // These cores start on Fast and need an explicit Exact override.
 inline bool coreDefaultsFast(Device device) {
     return isRita(device) || isZaurus(device) || device == Device::zire31 || nandBootDevice(device) || deviceTypeIsPsionEpoc5(int(device)) ||
-           deviceTypeIsPsion5mxFamily5(int(device)) || isTreo(device) || device == tungstenT5Device || device == lifeDriveDevice || int(device) == deviceTypePalmTungstenC || int(device) == deviceTypePalmTungstenT3 || isMde(device) || isH4350(device) || isIpaq210(device) || device == aximX51vDevice || deviceTypeIsPalmOmap15xx5(int(device)) || isClieSplit(device) || isNokiaN8x0(device);
+           deviceTypeIsPsion5mxFamily5(int(device)) || isTreo(device) || device == tungstenT5Device || device == lifeDriveDevice || int(device) == deviceTypePalmTungstenC || int(device) == deviceTypePalmTungstenT3 || isMde(device) || isH4350(device) || isIpaq210(device) || device == aximX51vDevice || deviceTypeIsPalmOmap15xx5(int(device)) || (isClieSplit(device) && !deviceTypeIsClieNx5(int(device))) || isNokiaN8x0(device);
 }
 // A 68k device has no JIT to pick and the HP 360LX and Jornadas always run Exact.
 inline bool engineChoice(Device device) {
@@ -1023,6 +1023,7 @@ inline QString validateFiles(Device chosen, const QString& norPicked, const QStr
         if (device == Device::automatic)
             return QStringLiteral("Frond can't tell which device this firmware is for. Choose the device.");
     }
+    if (isClieSplit(device)) return QStringLiteral("Choose the Sony CLIÉ split ROM ZIP archive.");
     if (profile(device).board == DeviceBoard5::s3c2442Rx1950) {
         if (nandPath.isEmpty()) return rx1950OsMissing();
         if (anyFirmware && QFileInfo(norPath).size() != qint64(rx1950Cebl5.bytes))
