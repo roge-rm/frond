@@ -815,7 +815,8 @@ void pass(ArmCpu *cpu, const Proof &proof, uint32_t clocks) {
     const uint64_t passes = spin.phase / proof.period;
     spin.phase %= proof.period;
     spin.stats.passes += passes;
-    if (cpu->lateOn && passes) cpuLateShift(cpu, passes * proof.period);
+    // By the clocks that go by, so the bus stays as far behind the clock when a skip ends partway through a pass.
+    if (cpu->lateOn) cpuLateShift(cpu, clocks);
     if (!passes || proof.loose.empty()) return;
     uint32_t values[kMostLoose + 1];
     for (size_t i = 0; i < proof.loose.size(); ++i) values[i] = *proof.loose[i].host;
