@@ -237,9 +237,20 @@ struct Boundary {
     Range armStack, m68kStack;
     std::array<uint32_t, 10> frame{};
 
-    static Boundary Capture(SoC& soc, bool event) {
+    // Checks and hooks the ROM's 68k interpreter and gives its entry. This reads all of its code, so a
+    // transaction does it once.
+    static uint32_t FindInterpreter(SoC& soc) {
         Require(deviceTypeIsClieTg5(soc.GetDeviceType()) &&
                 soc.PrepareM68kSupport(), "TG50 interpreter descriptor unavailable");
+        PacePatch descriptor{};
+        const Buffer rom = soc.GetRomData();
+        Require(pacePatchDiscoverTg50(&descriptor, 0, rom.data, rom.size),
+                "TG50 original interpreter layout changed");
+        return descriptor.enterPace;
+    }
+
+    static Boundary Capture(SoC& soc, bool event) { return Capture(soc, event, FindInterpreter(soc)); }
+    static Boundary Capture(SoC& soc, bool event, uint32_t enterPace) {
         auto* cpu = soc.GetCpu();
         Require(cpuIsModePace(cpu) && !cpuIsThumb(cpu) &&
                 (cpuGetRegExternal(cpu, ARM_REG_NUM_CPSR) & 0xff) == 0x10,
@@ -288,13 +299,9 @@ struct Boundary {
                 "TG50 interpreter frame does not match its state");
         Require(r[15] >= 4, "TG50 invalid interpreter entry");
         b.entryVa = r[15] - 4;
-        PacePatch descriptor{};
-        const Buffer rom = soc.GetRomData();
-        Require(pacePatchDiscoverTg50(&descriptor, 0, rom.data, rom.size),
-                "TG50 original interpreter layout changed");
         const auto mapping = mmuTranslateInspect(cpuGetMMU(cpu), b.entryVa, false);
         Require(MMU_TRANSLATE_RESULT_OK(mapping) &&
-                MMU_TRANSLATE_RESULT_PA(mapping) == descriptor.enterPace &&
+                MMU_TRANSLATE_RESULT_PA(mapping) == enterPace &&
                 b.frame[9] == b.entryVa + 0x6404,
                 "TG50 interpreter mapping or return changed");
         const uint32_t table = Pointer(cpu, b.r9 - 8, 0x838);
