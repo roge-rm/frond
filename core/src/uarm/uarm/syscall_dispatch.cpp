@@ -233,10 +233,11 @@ bool syscallDispatchPrepare(struct SyscallDispatch* sd, SyscallPrepareMode mode)
             if (!Tg50Pace::OriginalLayout(*sd->soc)) return false;
             if (sd->tg50) { sd->tg50->CheckOwner(); return true; }
             if (sd->nestLevel || !syscallDispatchM68kSupport(sd)) return false;
-            // The NX launcher waits up to a second between events, so this allows three.
-            if (!sd->soc->RunToPaceSyscall(SYSCALL_68K_EVT_GET_EVENT,
-                    3 * PREPARE_INJECTED_CALL_TIMEOUT_SEC * PREPARE_INJECTED_CALL_IPS,
-                    PREPARE_INJECTED_CALL_IPS)) return false;
+            // The TG50, NX and NZ launcher asks for events once a second and does its work in between, so a
+            // look gets a little over a second. A host call gets three, as an app may be busy.
+            const uint64_t budget = PREPARE_INJECTED_CALL_IPS / 4 * (mode == SYSCALL_PREPARE_WAKE ? 12 :
+                                                                    mode == SYSCALL_PREPARE_LOOK ? 5 : 1);
+            if (!sd->soc->RunToPaceSyscall(SYSCALL_68K_EVT_GET_EVENT, budget, PREPARE_INJECTED_CALL_IPS)) return false;
             Tg50Pace::Boundary::Capture(*sd->soc, true);
             return true;
         } catch (const std::runtime_error&) { return false; }
