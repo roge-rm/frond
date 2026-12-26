@@ -168,6 +168,15 @@ class Imx1ClieBoard {
         const uint64_t lines = uint64_t(lcdHeight()) + (lcdc[8] >> 26) + ((lcdc[8] >> 8) & 255) + (lcdc[8] & 255);
         return ((lcdc[6] & 63) + 1) * line * std::max<uint64_t>(lines, 1);
     }
+    // PERCLK2 clocks to the next end of frame, UINT64_MAX with the controller off. A period made shorter than the place
+    // in the frame ends it at the next clock.
+    uint64_t frameQuietPerclk2() const {
+        if (!lcdEnabled()) return UINT64_MAX;
+        const uint64_t period = framePeriod();
+        return frameClocks < period ? period - frameClocks : 1;
+    }
+    // LCDISR without the read that clears it.
+    uint8_t frameStatusPeek() const { return frameStatus; }
     bool lcdEnabled() const { return lcdc[13] & 2; }
     uint32_t lcdWidth() const { return ((lcdc[1] >> 20) & 0x3f) * 16; }
     uint32_t lcdHeight() const { return lcdc[1] & 0x1ff; }

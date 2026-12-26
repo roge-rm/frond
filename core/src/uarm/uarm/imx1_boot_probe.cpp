@@ -2075,11 +2075,34 @@ struct Probe {
         return 3 * n;
     }
     // The status registers skipUartPoll and skipUartPollStepped pass polls of: USR1, USR2 and UTS of either UART, and
-    // on the CLIÉ the timers' TSTAT, which its DAL's delay waits on (0x122a8). A compare match ends the quiet span.
+    // on the CLIÉ the timers' TSTAT, which its DAL's delay waits on (0x122a8), SPI1's control, whose exchange bit its pen
+    // and battery reads wait on, and LCDISR (pollStatus). A compare match and a word sent on SPI1 end the quiet span.
     bool pollStatusAddress(uint32_t pa) const {
         const uint32_t unit = pa & ~0xfffu, offset = pa & 0xfffu;
         if (unit == 0x00206000 || unit == 0x00207000) return offset == 0x94 || offset == 0x98 || offset == 0xb4;
-        return peripherals.clieBoard() && (unit == 0x00202000 || unit == 0x00203000) && offset == 0x14;
+        if (!peripherals.clieBoard()) return false;
+        return ((unit == 0x00202000 || unit == 0x00203000) && offset == 0x14) || pa == 0x00213008 || pa == clieLcdisr;
+    }
+    static constexpr uint32_t clieLcdisr = 0x00205040;
+    // What a poll of the status register at pa reads now, and the cycles from now it goes on reading that for: the quiet
+    // span, which every register but LCDISR changes at the end of. A read of LCDISR clears it, so its bits are looked at
+    // without one, only clear ones pass, and the cycles stop short of the end of the frame, which the quiet span
+    // doesn't. False when the rounds have to run.
+    bool pollStatus(uint32_t pa, uint32_t& value, uint64_t& quiet) {
+        quiet = quietCycles;
+        if (pa != clieLcdisr)
+            return peripherals.access(pa, 4, false, value, cpuArm920ClockMode(cpu)) == Imx1BootstrapAccess::ok;
+        if (peripherals.clieState().frameStatusPeek()) return false;
+        value = 0;
+        // Rounded down as in quietCpuCycles, less the cycles that still wait to be charged.
+        const uint64_t hclk = std::min<uint64_t>(peripherals.clieFrameHclk(), uint64_t(1) << 24);
+        if (hclk < 3) return false;
+        const auto bus = peripherals.busReferencePeriod(), period = peripherals.cpuReferencePeriod(quietMode);
+        const uint64_t cycles = uint64_t(__uint128_t(hclk - 2) * bus.numerator * period.denominator /
+                                         (__uint128_t(bus.denominator) * period.numerator));
+        if (cycles <= deferredCycles) return false;
+        quiet = std::min(quiet, cycles - deferredCycles);
+        return true;
     }
     // Fast blocks: a UART status poll, ldr rT, [rN, #imm]; tst rT, #mask; beq or bne back to the load, like the ROM
     // serial driver's wait for TRDY after each character (204d0f24). A status register (USR1, USR2, UTS) changes only
@@ -2111,7 +2134,8 @@ struct Probe {
         if (!pollStatusAddress(pa)) return 0;
         flushSubmitBoard();
         uint32_t value;
-        if (peripherals.access(pa, 4, false, value, cpuArm920ClockMode(cpu)) != Imx1BootstrapAccess::ok) return 0;
+        uint64_t quiet;
+        if (!pollStatus(pa, value, quiet)) return 0;
         const unsigned rotate = 2 * ((w[1] >> 8) & 15);
         const uint32_t mask = rotate ? ((w[1] & 0xff) >> rotate) | ((w[1] & 0xff) << (32 - rotate)) : w[1] & 0xff;
         const uint32_t result = value & mask;
@@ -2124,8 +2148,8 @@ struct Probe {
                                cost::armCost(w[2], cost::Core::arm920t);
         // The span keeps room for the last rounds; the slice for the work the rounds add.
         const uint64_t keep = leanMinimumSpan + 4 * round;
-        if (quietCycles <= keep) return 0;
-        const uint64_t n = std::min((quietCycles - keep) / round, hard / 8);
+        if (quiet <= keep) return 0;
+        const uint64_t n = std::min((quiet - keep) / round, hard / 8);
         if (!n) return 0;
         deferredCycles += round * n;
         quietCycles -= round * n;
@@ -2178,16 +2202,15 @@ struct Probe {
         if (base == 15 || t == 15 || base == t || ((w1 >> 16) & 15) != t) return 0;
         if (!pollStatusAddress(load.address)) return 0;
         // A charge after the load (the span ended at the tst or the branch) can have changed the status: the board
-        // as charged has to still read what rT holds. A status read changes nothing.
+        // as charged has to still read what rT holds. pollStatus changes nothing.
         uint32_t value;
-        if (peripherals.access(load.address, 4, false, value, cpuArm920ClockMode(cpu)) != Imx1BootstrapAccess::ok ||
-            value != r[t])
-            return 0;
+        uint64_t quiet;
+        if (!pollStatus(load.address, value, quiet) || value != r[t]) return 0;
         const uint64_t round = uint64_t(load.cycles) + test.cycles + branch.cycles;
         if (!round) return 0;
         const uint64_t keep = leanMinimumSpan + 4 * round;
-        if (quietCycles <= keep) return 0;
-        const uint64_t n = std::min((quietCycles - keep) / round, hard / 3);
+        if (quiet <= keep) return 0;
+        const uint64_t n = std::min((quiet - keep) / round, hard / 3);
         if (!n) return 0;
         deferredCycles += round * n;
         quietCycles -= round * n;

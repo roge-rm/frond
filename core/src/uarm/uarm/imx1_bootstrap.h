@@ -177,6 +177,11 @@ class Imx1Bootstrap {
     }
     bool clieBoard() const { return board != Imx1Board::zodiac; }
     const Imx1ClieBoard& clieState() const { return clie; }
+    // HCLK periods up to and including the one with the next end of frame, UINT64_MAX with the LCD controller off.
+    uint64_t clieFrameHclk() const {
+        const uint64_t clocks = clie.frameQuietPerclk2();
+        return clocks == UINT64_MAX ? clocks : imx1StepsUntilDivided(clocks, cgm.perclk2Divider(), perclk2Phase, cgm.busDivider());
+    }
     void setClieSamples(const Imx1ClieBoard::Samples& samples) { SourceChange change(*this); clie.setSamples(samples); }
     // The keys held down, as Imx1ClieBoard::Key bits. The matrix columns on port A follow, with their interrupts.
     Imx1BootstrapAccess setClieKeys(uint32_t pressed);
