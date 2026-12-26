@@ -71,7 +71,7 @@ class SocClieTj : public SoC, public RomPace, private MemoryStickSlot {
     ~SocClieTj();
 
     void Reset() override;
-    // The power key held through the reset, which the ROM answers with its Erase all data screen.
+    // Turns Hold off and holds the power key through the reset, which the ROM answers with its Erase all data screen.
     void HardReset() override;
     bool HardResetSupported() const override { return true; }
     uint64_t Run(uint64_t maxCycles, uint64_t cyclesPerSecond) override;

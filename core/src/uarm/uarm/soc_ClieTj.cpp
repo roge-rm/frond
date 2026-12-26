@@ -283,7 +283,9 @@ void SocClieTj::Reset() {
     SetHeadphones(headphones);
 }
 
+// With Hold on the ROM shows its erase question and then drops the answer, so the switch is let go first.
 void SocClieTj::HardReset() {
+    SetHoldSwitch(false);
     Reset();
     input.jamAfterRelease(unsigned(clieTjControlFor(keyIdPower)), hardResetHoldMs);
 }
