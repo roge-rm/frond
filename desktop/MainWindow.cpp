@@ -2953,10 +2953,10 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             }
         }
         if ((command == "sd-state" || command == "ms-state" || command == "ms-protection" || protectedStart || firstDone) && !stopping) {
+            if (command == "ms-state" && cardPresent && !m68k && send("ms-protection")) return;
             if (cfNetworkSlot && !zaurusCfKnown &&
                 send(zaurusCfNetwork.isEmpty() ? cfNetworkCommand() : "cf-state")) return;
             if (deviceTypeIsPsionThera5(int(runningDevice)) && !zaurusCfKnown && send("cf-state")) return;
-            if (command == "ms-state" && cardPresent && !m68k && send("ms-protection")) return;
             if (int(runningDevice) == deviceTypeClieVZ90 && !zaurusCfKnown &&
                 frondFirmware::runs(runningDevice, DeviceHardware5::compactFlash) && send("cf-state")) return;
             send("network-state"); return;
