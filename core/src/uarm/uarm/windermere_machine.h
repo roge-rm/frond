@@ -294,6 +294,7 @@ class WindermereMachine {
     const unsigned dramBanks;
     std::optional<Sa11x0> sa11x0;
     std::optional<PsionThera> thera;
+    uint32_t theraIrqs = 0;  // thera->irqSources() at the last updateSeries7CardPins
     struct NetPad {
         explicit NetPad(bool version247) : fpga(version247), pic(version247) {}
         NetPadFpga fpga;

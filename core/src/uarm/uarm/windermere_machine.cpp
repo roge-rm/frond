@@ -877,6 +877,7 @@ void WindermereMachine::bootStrongArm(Sa11x0::Reset cause) {
         }
         if (cause != Sa11x0::Reset::sleep) {
             thera->reset();
+            theraIrqs = 0;
             if (series7LegacySockets) {
                 std::swap(series7Cards[0], series7Cards[1]);
                 series7LegacySockets = false;
@@ -2286,7 +2287,13 @@ void WindermereMachine::updateSeries7CardPins() {
             thera->setCardPins(slot, card.present(), card.ready(), card.interrupt());
         }
     }
-    sa11x0->setGpio(10, !thera->irq());
+    // The line signals again when one interrupt ends with others still waiting. GPIO10 only sees falling edges, and
+    // the stock card code clears its flag before the card's interrupt ends, so another one waiting would be lost.
+    // Inferred from that code, not measured.
+    const uint32_t irqs = thera->irqSources();
+    if (irqs && (theraIrqs & ~irqs)) sa11x0->setGpio(10, true);
+    theraIrqs = irqs;
+    sa11x0->setGpio(10, !irqs);
 }
 
 void WindermereMachine::updateNetPadGpio() {
@@ -2370,12 +2377,12 @@ void WindermereMachine::settle(uint64_t ran) {
 void WindermereMachine::advanceStrongArm(uint64_t ns) {
     const bool changed = sa11x0->advance(ns);
     if (thera) {
-        const bool old = thera->irq();
+        const uint32_t old = thera->irqSources();
         thera->advance(ns);
         bool cardChanged = false;
         if (options.netBook)
             for (auto& card : series7Cards) cardChanged |= card.advance(ns);
-        if (cardChanged || old != thera->irq()) {
+        if (cardChanged || old != thera->irqSources()) {
             updateTheraPins();
             updateLines();
             return;
@@ -3653,6 +3660,7 @@ bool WindermereMachine::loadStrongArmState(const uint8_t* data, size_t size, std
         updateNetPadSerialInputs();
     } else {
         updateSeries7SerialInputs();
+        theraIrqs = thera->irqSources();
         if (cfSwapOnLoad || removedCards[savedPcSocket] || (!legacy && ioCardChanged))
             updateSeries7CardPins();
         else if (legacy) sa11x0->setGpio(10, !thera->irq(), false);
