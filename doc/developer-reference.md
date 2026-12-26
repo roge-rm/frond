@@ -41,6 +41,8 @@ The core is in `core/` (based on CloudpilotEmu) and Dynarmic is in `vendor/dynar
 | `--acorn-spell FILE` | Put the original Pocket Book's Acorn Spell image in SSD slot A. |
 | `--workabout-serial dock\|a\|b\|laser` | The Workabout's serial device: `dock` (guest C), `a` (guest A), `b` (the second expansion UART, guest D on the MX) or `laser` (the original Workabout's built-in scanner, with dock serial). Default `dock` on the Workabout and `a` on the MX. |
 | `--workabout-nicd` | Fit a rechargeable NiCd pack in the Workabout. |
+| `--rom-language` | HP iPAQ rx5915: `original` or `english`. A new machine starts in it, a saved one takes it at the next hard reset. English is refused for a ROM it doesn't fit. |
+| `--gps-position` | HP iPAQ rx5915: `LATITUDE,LONGITUDE` in degrees for its GPS receiver, or `off` for no satellites. Kept with the machine. |
 | `--siena-language` | Siena locale read at boot: `uk` (default), `us`, `swedish` or `spanish`. |
 | `--geofox-keyboard uk\|us` | The Geofox One's keyboard, taken at the next reset. |
 | `--battery SETTING` | Start with `max` (default), `level N` or `host N`, with N from 0 to 100. Quote settings with spaces. Add `charging` or `battery` for the charging state. |
@@ -475,6 +477,15 @@ The Zire 72 camera starts on the test pattern each run and goes back to it on a 
 | `netpad-display` | | Panel type and case orientation. |
 | `psion-power` | | `button`: press the netPad On/Off button for 120 ms. |
 | `scan-barcode` | Text to scan | `done`: send a barcode to the scanner on a scanner-equipped netPad or Workabout. |
+
+### HP iPAQ rx5915
+
+| Command | Argument | Reply |
+| --- | --- | --- |
+| `gps-location` | None to read, `off`, `manual LAT,LON`, `host`, `fix LAT,LON` or `unavailable` | The source as the code, then the source and the manual position. `fix` and `unavailable` feed a `host` source, once a second. |
+| `rom-language` | None to read, `original` or `english` | The choice. The flash changes at the next hard reset. |
+
+Wi-Fi is a libertas chip on SPI and joins the virtual access point with `network-mode`. `FROND_WIFI_TRACE` traces it. Bluetooth is a BCM2045 on the internal USB host and uses `bluetooth-mode` and `bluetooth-state`. The two share one light, bit 4 of the button bar's lamp.
 
 ### HP iPAQ 210
 
