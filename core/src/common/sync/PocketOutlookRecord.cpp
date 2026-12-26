@@ -791,6 +791,20 @@ bool RraAppointmentKeepsRepeat(const RraRecord& record) {
     return timing.kept || !timing.moved.empty();
 }
 
+unsigned RraChangedOccurrences(const RraRecord& record, const RraRecord* had) {
+    // They come after the pattern's own times.
+    const auto read = [](const RraRecord& from) {
+        std::pair<unsigned, Bytes> out;
+        const auto* pattern = Find(from, recurrenceId, blobType);
+        size_t rest = 0;
+        const auto repeat = pattern && Number(from, recursId) ? ReadRraRepeat(pattern->data, &rest) : std::nullopt;
+        if (repeat && repeat->moved && pattern->data.size() > rest + 16) out = {repeat->moved, {pattern->data.begin() + long(rest) + 16, pattern->data.end()}};
+        return out;
+    };
+    const auto now = read(record);
+    return had && read(*had) == now ? 0 : now.first;
+}
+
 void ApplyRraAppointment(const RraRecord& in, PimRecord& event, const RraRecord* had) {
     event.kind = PimKind::calendar;
     auto& f = event.fields;

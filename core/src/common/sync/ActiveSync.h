@@ -7,6 +7,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -146,9 +147,10 @@ class ActiveSyncSession {
     // Serves Desktop AirSync until the guest's sync finishes. Returns the summary.
     std::string SyncPocketOutlook(FrondRapi* client, SyncProfile& profile, const std::string& key,
                                   const std::string& guid, const std::vector<PimKind>& kinds);
-    // Syncs Pocket Outlook over a legacy handheld's own replication. Returns the summary.
+    // Syncs Pocket Outlook over a legacy handheld's own replication. Returns the summary. files is PocketOutlookCounts'.
     std::string ReplicatePocketOutlook(FrondRapi* client, SyncProfile& profile, const std::string& key,
-                                       const std::string& guid, const std::vector<PimKind>& wanted);
+                                       const std::string& guid, const std::vector<PimKind>& wanted,
+                                       std::optional<bool> sendMemos, std::optional<std::set<std::string>>& files);
     std::mutex replicationMutex;
     std::vector<std::shared_ptr<SyncPipe>> replicationPipes;
     bool replicationWanted{false};
