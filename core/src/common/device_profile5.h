@@ -195,7 +195,7 @@ constexpr DeviceProfile5 clieNxProfile5(DeviceType5 type, const char* name, cons
                                         uint32_t released = 200211, uint32_t halId = 0x63726462 /* crdb */,
                                         size_t norSize = clieNxNorBytes5, size_t bigCard = 0x20000,
                                         uint32_t ram = 16u << 20, uint16_t stripHeight = 330) {
-    const bool available = deviceTypeIsClieNx70Rom5(type);
+    const bool available = type != deviceTypeClieNZ90;
     return {type, name, label, DeviceGroup5::sonyClie, released, DeviceCohort5::tg50Nor,
             available ? DeviceSupport5::desktop : DeviceSupport5::staged,
             DeviceDetect5::cardHeader, 0x736f6e79 /* sony */, halId,
