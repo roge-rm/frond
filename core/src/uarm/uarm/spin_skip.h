@@ -16,8 +16,10 @@ struct SpinSkip;
 // A few words may change on each pass (a count of idle passes, a random seed) if nothing but such words depends on
 // them: their values are followed through the pass, and one that reaches a flag, an address or a branch, or stays in a
 // register, refuses the skip. The skip makes the same changes to them for every pass it leaves out.
-// A proof is kept and used again when the CPU and all its words match. Anything the notes don't cover (coprocessors,
-// device pages, flash) refuses the skip.
+// With late charges (cpuSetLateCharges) the pass also has to leave the data cache model as it found it, and the lines it
+// touches and the write buffer have to be the same again before each skip, so every pass left out has the same charges.
+// A proof is kept and used again when the CPU and all its words match. Anything the notes don't cover (coprocessors
+// past what armCoprocessor in CPU_spin.cpp allows, device pages, flash on the PXA machines) refuses the skip.
 
 SpinSkip *spinCreate();
 void spinDestroy(SpinSkip *spin);

@@ -16,6 +16,7 @@
 #include "memory_buffer.h"
 #include "pace_patch.h"
 #include "patch_dispatch.h"
+#include "spin_skip.h"
 #include "system_state.h"
 #include "vSD.h"
 
@@ -104,6 +105,7 @@ S3c2442Options S3c2442Options::forDeviceEmulator() {
     options.chipId = 0x32410002;
     options.debugBoardEmpty = false;
     options.wifiBusEmpty = false;
+    options.spinSkip = true;
     return options;
 }
 
@@ -866,6 +868,7 @@ bool S3c2442Machine::writeDmaSdram(uint32_t pa, const uint8_t* data, size_t size
     if (!sdramSpan(pa, size) || (size && !data)) return false;
     if (size) {
         std::memmove(ramBuffer + (pa - sdramBase), data, size);
+        cpuSpinRecheck(cpuCore);
         // Drop translated and decoded code the DMA wrote over.
         if (fastOn) cpuArm920LeanStoredBytes(cpuCore, pa, uint32_t(size));
     }
@@ -1451,6 +1454,8 @@ S3c2442Stop S3c2442Machine::run(uint64_t instructions) {
         cpuArm920SetCodeHooks(cpuCore, idleLoopHeads.data(), fastOn && delaySkip ? idleLoopCount : 0);
         cpuArm920SetExactStops(cpuCore, idleLoopHeads.data(), !fastOn && delaySkip ? idleLoopCount : 0);
     }
+    // The host may have written RAM since the last run.
+    cpuSpinRecheck(cpuCore);
     const uint64_t target = retiredCount + idleCount + instructions;
     while (stopped.stop == S3c2442Stop::running) {
         const uint64_t used = retiredCount + idleCount;
@@ -1469,6 +1474,7 @@ S3c2442Stop S3c2442Machine::run(uint64_t instructions) {
             if (elapsedNs >= hostNextNs && hostService) {
                 hostNextNs = UINT64_MAX;
                 hostService();
+                cpuSpinRecheck(cpuCore);
                 continue;
             }
             // The board's timed pin changes go on too, and one can wake the machine.
@@ -1505,6 +1511,7 @@ S3c2442Stop S3c2442Machine::run(uint64_t instructions) {
         if (elapsedNs >= hostNextNs && hostService) {
             hostNextNs = UINT64_MAX;
             hostService();
+            cpuSpinRecheck(cpuCore);
             continue;
         }
         if (pcStopsArmed && !leaveStop && cpuArm920CodeHookAt(cpuCore, pc())) {
@@ -1612,6 +1619,27 @@ void S3c2442Machine::runFast(uint64_t n) {
         // With no cost model a run's clocks are its instructions (a Thumb BL pair is 2), and it passes its budget
         // by a block at most (slack instructions, 2 clocks for a pair), so it gets what's left less two blocks.
         if (pcStopsArmed && !blPending && cpuArm920CodeHookAt(cpuCore, pc())) break;
+        // A program's idle loop: its calls and the pass being noted go one instruction at a time, a skip to the end.
+        if (spinOn && !pcStopsArmed && !blPending && (cpuSpinRecording(cpuCore) || pc() >> 16 == 0xf000)) {
+            settleFast();
+            leanCount = UINT32_MAX;
+            const uint32_t most = uint32_t(std::min<uint64_t>(left, UINT32_MAX / 2));
+            const SpinNext next = cpuSpinStep(cpuCore, retiredCount, most);
+            if (next == SpinNext::hold) {
+                retiredCount += most;
+                left -= most;
+                advance(most);
+                continue;
+            }
+            if (next == SpinNext::record || pc() >> 16 == 0xf000) {
+                const uint32_t ran = step(1);
+                stepRetiredCount += ran;
+                left -= std::min<uint64_t>(left, ran ? ran : 1);
+                cpuSpinStepped(cpuCore, retiredCount);
+                if (sfrAccessed) break;
+                continue;
+            }
+        }
         if (options.deviceEmulator && !pcStopsArmed && !blPending) {
             if (const uint64_t skipped = skipDeviceEmulatorIdle(left)) {
                 left -= skipped;
@@ -2051,6 +2079,9 @@ bool S3c2442Machine::setFastEngine(bool fast) {
     // Fast keeps no cache contents: dirty data goes to memory first.
     cpuArm920LeanReset(cpuCore);
     fastOn = fast;
+    const char* spin = std::getenv("FROND_SPIN_SKIP");
+    spinOn = fast && options.spinSkip && (!spin || std::strcmp(spin, "0") != 0);
+    cpuSetSpinSkip(cpuCore, spinOn);
     return true;
 }
 

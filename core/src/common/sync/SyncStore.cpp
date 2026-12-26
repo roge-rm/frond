@@ -887,6 +887,12 @@ PimAction SyncProfile::GetPimAction(const std::string& deviceKey, PimKind kind) 
     return PimAction(q.Int(0));
 }
 
+bool SyncProfile::PimActionChosen(const std::string& deviceKey, PimKind kind) {
+    Query q(db, "SELECT 1 FROM pim_action WHERE device_key=? AND kind=?");
+    q.Bind(1, deviceKey).Bind(2, int(kind));
+    return q.Row();
+}
+
 bool SyncProfile::SetPimAction(const std::string& deviceKey, PimKind kind, PimAction action, std::string& error) {
     const bool once = action == PimAction::desktopOverwrites || action == PimAction::handheldOverwrites;
     Query q(db, once ?

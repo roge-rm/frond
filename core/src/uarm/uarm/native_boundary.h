@@ -15,7 +15,7 @@ namespace NativeBoundary {
 // readiness checks don't.
 // A successful return is a candidate, revalidated by Session after checkpoint.
 bool Prepare(SoC& soc, bool wake = true);
-// For a host call that is waiting: on the T|X and Zire 72 runs at most 50M normal cycles to the
+// For a host call that is waiting: on the T|X, Zire 72 and Tungsten T3 runs at most 50M normal cycles to the
 // kernel's idle loop and has it call EvtWakeup once, as an interrupt routine would, so a UI task
 // blocked in EvtGetEvent returns a nilEvent and reaches its safe point again. The guest goes on from
 // the call; false if the firmware or the stop doesn't qualify, or the guest never idles.

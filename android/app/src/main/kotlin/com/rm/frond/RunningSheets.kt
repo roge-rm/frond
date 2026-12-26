@@ -148,7 +148,7 @@ object RunningSheets {
         val rows = mutableListOf(AudioRow.SOUND)
         if (device.headphonesSupported) rows += AudioRow.HEADPHONES
         if (device.has(Device.MICROPHONE)) rows += AudioRow.MICROPHONE
-        if (!device.listsPresentOnly && !device.zodiac && device.id != "palm-z22") rows += AudioRow.AUDIO_PREVIEW
+        if (!device.listsPresentOnly && !device.zodiac && device.cohort != "clie-tj" && device.id != "palm-z22") rows += AudioRow.AUDIO_PREVIEW
         if (device.vibrateOutput) rows += AudioRow.RUMBLE
         if (device.voiceKey) rows += AudioRow.RECORD_KEY
         return rows

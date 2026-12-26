@@ -54,6 +54,7 @@ class SocGeneric : public SoC {
     uint16_t paceBreakSyscall{0};
    protected:
     uint64_t runningCyclesPerSecond{0};
+    bool spinSkip{false};  // the CPU has the idle loop skip (cpuSetSpinSkip)
 };
 
 #endif  // _SOC_GENERIC_H_

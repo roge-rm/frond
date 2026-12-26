@@ -314,7 +314,7 @@ inline QString storedPrimaryFirmware(const QString& root, Device device) {
     if (isTreo(device)) return storedTreoPair(root).first;
     if (isMde(device)) return mdeImagePath(root, mdeImages(root).value(0));
     if (isIpaq210(device)) return folder(root, device) + '/' + QLatin1String(ipaq210Update.name);
-    if (isClieHhe(device)) return folder(root, device) + "/firmware.zip";
+    if (isClieSplit(device)) return folder(root, device) + "/firmware.zip";
     return folder(root, device) + (singleNandDevice(device) ? "/boot-nand.bin" : "/nor.bin");
 }
 // Present when the machine was added with "Allow unsupported ROMs" on and the ROM needed it (an rx1950 gets it whenever the setting is on);
@@ -329,7 +329,7 @@ inline bool storedAnyFirmware(const QString& root, Device device) {
     return QFileInfo(anyFirmwareMarker(root, device)).isFile();
 }
 inline QString storedNand(const QString& root, Device device) {
-    if (singleNandDevice(device) || isIpaq210(device) || isClieHhe(device)) return {};
+    if (singleNandDevice(device) || isIpaq210(device) || isClieSplit(device)) return {};
     const auto path = isTreo(device) ? storedTreoPair(root).second : folder(root, device) + "/nand.bin";
     return QFileInfo(path).isFile() ? path : QString();
 }
@@ -385,7 +385,7 @@ inline QString norFile(const QString& path, Device device, QTemporaryDir& scratc
     if (!takesZodiacUpdate(device) || isTungstenSlider(device)) return path;
     if (device == Device::automatic) {
         QFile archive(path);
-        if (archive.open(QIODevice::ReadOnly) && isClieHhe(clieArchive(archive).device)) return path;
+        if (archive.open(QIODevice::ReadOnly) && isClieSplit(clieArchive(archive).device)) return path;
     }
     QFile possibleBootFlash(path);
     if (device == Device::automatic && possibleBootFlash.open(QIODevice::ReadOnly) && netBookBootFlash(possibleBootFlash))
@@ -412,7 +412,7 @@ inline Device detectPicked(const QString& path) {
     QFile archive(path);
     if (QFileInfo(path).isFile() && archive.open(QIODevice::ReadOnly)) {
         const auto clie = clieArchive(archive).device;
-        if (isClieHhe(clie) && pickerOffers(int(clie))) return clie;
+        if (isClieSplit(clie) && pickerOffers(int(clie))) return clie;
     }
     const auto splitDevice = tungstenSplitDevice(tungstenFirmware::IdentifySplitRom(path.toStdString()));
     if (splitDevice != Device::automatic && profile(splitDevice).frontend.available) return splitDevice;
@@ -492,9 +492,9 @@ inline QString importImages(const QString& root, Device chosen, const QString& n
         QFile file(marker);
         return file.open(QIODevice::WriteOnly);
     };
-    if (singleNandDevice(device) || isIpaq210(device) || isClieHhe(device)) {
+    if (singleNandDevice(device) || isIpaq210(device) || isClieSplit(device)) {
         QLockFile lock(directory + "/.firmware.lock");
-        if (isClieHhe(device) && !lock.tryLock(5000)) return QStringLiteral("Couldn't lock the firmware folder.");
+        if (isClieSplit(device) && !lock.tryLock(5000)) return QStringLiteral("Couldn't lock the firmware folder.");
         if (!setMarker(markerOn)) { setMarker(hadMarker); return QStringLiteral("Couldn't save the firmware."); }
         QFile input(norPath);
         QSaveFile output(nor);
@@ -506,7 +506,7 @@ inline QString importImages(const QString& root, Device chosen, const QString& n
         qint64 count;
         while ((count = input.read(buffer, sizeof(buffer))) > 0)
             if (output.write(buffer, count) != count) { setMarker(hadMarker); return QStringLiteral("Couldn't save the firmware."); }
-        const auto expected = isClieHhe(device) ? input.size() : isIpaq210(device) ? qint64(ipaq210Update.bytes)
+        const auto expected = isClieSplit(device) ? input.size() : isIpaq210(device) ? qint64(ipaq210Update.bytes)
                               : isH4350(device) ? qint64(H4350Doc::rawBytes) : qint64(profile(device).nandSize);
         if (count < 0 || output.size() != expected || !output.commit()) {
             setMarker(hadMarker);

@@ -47,6 +47,7 @@ struct RraType {
 struct RraObject {
     uint32_t id{0};
     Bytes data;
+    bool cut{false};  // it's too large to keep, and data only has the start
 };
 
 // The handheld answered one write or delete with an error.

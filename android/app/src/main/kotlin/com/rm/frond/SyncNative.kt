@@ -56,7 +56,7 @@ internal enum class SyncProtocol(val label: String, val startCommand: String) {
         // The row names stay as they are; the Frond Serial helper isn't something the app can detect.
         fun serialChoiceLabel(device: Device, choice: String, label: String): String = label
 
-        fun usbHotSync(device: Device): Boolean = device.usb && (cradleHotSync(device) || device.nandBoot || device.clieHhe)
+        fun usbHotSync(device: Device): Boolean = device.usb && (cradleHotSync(device) || device.nandBoot || device.clieSplit)
 
         // Whether the device can start a sync from the bar.
         fun startsFromBar(device: Device): Boolean = cradleHotSync(device) || forDevice(device).let { it == ACTIVE_SYNC || it == PSION || it == MAGIC_CAP || it == NEWTON }

@@ -502,7 +502,7 @@ open class FrondActivity : SDLActivity() {
             arguments += machineSettings.strongArmArguments(device)
             if (device.osaris) arguments += listOf("--ram-size", machineSettings.osarisRamMib.toString())
             if (device.geofox) arguments += listOf("--ram-size", machineSettings.geofoxRamMib.toString())
-            if (!device.rita && !device.singleNand && !device.ipaq210 && !device.clieHhe && File(nand).isFile) arguments += listOf("--nand", nand)
+            if (!device.rita && !device.singleNand && !device.ipaq210 && !device.clieSplit && File(nand).isFile) arguments += listOf("--nand", nand)
             if (device.psionBootFiles && machineFolder != null) arguments += PsionProImages.arguments(machineFolder, device.netBook)
             // The stored firmware, which Home passes as EXTRA_NOR too, takes the machine's any-firmware mark.
             if (!device.rita && File(nor).absoluteFile == Firmware.primaryFirmware(this, device).absoluteFile && Firmware.storedAnyFirmware(this, device))

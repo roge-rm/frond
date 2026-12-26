@@ -4828,7 +4828,7 @@ void paintTungstenCControls(Canvas& canvas, const DeviceControlProfile& profile,
     });
     canvas.paint(0,0,W,H,[&](float x,float y) {return canvas.edge(std::fabs(face(x,y)+0.4f)-0.4f)*0.6f;},
                  [](float,float,Rgb) {return Rgb{108,111,118};});
-    paintSmoothFoot(canvas,W,H-70,H,9,46,6,Rgb{238,240,244},0.4f);
+    paintSmoothFoot(canvas,W,0,H,9,46,6,Rgb{238,240,244},0.4f);
     // The top: the screen surround's dark lower edge and a soft shade under it.
     canvas.paint(0,0,W,4,[&](float,float y) {return canvas.edge(y-1.2f);},[](float,float,Rgb) {return Rgb{40,42,48};});
     canvas.paint(0,1,W,6,[&](float,float y) {return 0.15f*clamp01(1-std::fabs(y-2.6f)/2.4f);},

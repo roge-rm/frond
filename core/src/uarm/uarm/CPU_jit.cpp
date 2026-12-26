@@ -2410,6 +2410,8 @@ uint32_t cpuPrvCycleJit(struct ArmCpu *cpu, uint32_t cycles) {
             SpinNext next;
             while ((next = spinBeforeInstruction(cpu, cpu->costClock + acc, cycles - acc)) == SpinNext::record) {
                 cpuPrvJitInterpretOne<memorySystemKind>(cpu, acc);
+                // Late charges come in at a call's trap, as at the end of a run there.
+                if (cpu->lateOn && cpu->regs[REG_NO_PC] >> 16 == 0xf000) acc += cpuLateSettle(cpu);
                 spinAfterInstruction(cpu, cpu->costClock + acc);
                 if (cpu->slowPath || acc >= cycles) break;
             }
@@ -2977,7 +2979,7 @@ static uint32_t cpuPrvArm920JitAbort(ArmCpu *cpu) {
         return 0;
     const uint32_t pc = cpu->regs[REG_NO_PC];
     // The board stops at a code hook before stepping it.
-    if (cpuArm920CodeHookAt(cpu, pc)) return 0;
+    if (cpuArm920CodeHookAt(cpu, pc) || cpuSpinStopped(cpu, pc)) return 0;
     bool fetch;
     uint32_t word;
     if (const FrondJitAbort *a = jitLastRefused(cpu->jit)) {
