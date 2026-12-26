@@ -257,6 +257,11 @@ inline constexpr bool deviceTypeIsClieNx70Rom5(int deviceType) {
     return deviceType == deviceTypeClieNX60 || deviceType == deviceTypeClieNX70V;
 }
 
+// The CLIÉ TJs with a sound codec and a headphone jack.
+inline constexpr bool deviceTypeIsClieTjCodec5(int deviceType) {
+    return deviceType == deviceTypeClieTJ35 || deviceType == deviceTypeClieTJ37;
+}
+
 // The NX73V and NX80V, the NX board with a PXA263.
 inline constexpr bool deviceTypeIsClieNx73Board5(int deviceType) {
     return deviceType == deviceTypeClieNX73V || deviceType == deviceTypeClieNX80V;

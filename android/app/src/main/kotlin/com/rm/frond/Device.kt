@@ -248,7 +248,7 @@ data class Device internal constructor(
     // The image covers the whole flash and the big card ends before it.
     val flashTail: Boolean get() = id == "palm-tungsten-t3"
     val headphonesSupported: Boolean get() = pxaPalm || tungstenC || zaurus || zire31 || treo650 || h4350 || ipaq210 || jornada720 ||
-        ((clieHhe || aximX51v || maemo || id == "apple-emate300") && runs(HEADPHONES))
+        ((clieHhe || cohort == "clie-tj" || aximX51v || maemo || id == "apple-emate300") && runs(HEADPHONES))
     val sdWriteProtection: Boolean get() = pxaPalm || tungstenC || zaurus || zodiac || zire31 || treo650 || h4350 || ipaq210 || tungstenSlider || aximX51v || maemo
     // A 68k device's slots take linked card files through frond-68k's sd-, sd2- and ms- commands (SdCard, Cards).
     val linkedCards: Boolean get() = runs68k && storageSlots.isNotEmpty()
@@ -297,14 +297,16 @@ data class Device internal constructor(
     val singleNand: Boolean get() = nandBoot || h4350 || maemo
     val hasNand: Boolean get() = nandSize > 0
     val clieHhe: Boolean get() = cohort == "clie-hhe"
+    // Takes one Sony split ROM ZIP, kept as it is.
+    val clieSplit: Boolean get() = clieHhe || cohort == "clie-tj"
     val jornada720: Boolean get() = cohort == "jornada720-rom"
     val jornada820: Boolean get() = cohort == "jornada820-rom"
     val jornada: Boolean get() = jornada720 || jornada820
-    val hasSecondaryNand: Boolean get() = hasNand && !singleNand && !treo650 && !ipaq210 && !clieHhe
+    val hasSecondaryNand: Boolean get() = hasNand && !singleNand && !treo650 && !ipaq210 && !clieSplit
     val firmwareLabel: String get() = when {
         rita -> "Core firmware image"
         os == "newton-os" -> "Newton ROM or MAME ZIP"
-        clieHhe -> "Split ROM ZIP"
+        clieSplit -> "Split ROM ZIP"
         ipaq210 -> "Firmware image (HPImage.bin)"
         aximX51v -> "Firmware image (.nb0 or ZIP)"
         jornada720 -> "Flash image (.bin or ZIP)"
@@ -326,7 +328,7 @@ data class Device internal constructor(
     val fastAudio: Boolean get() = fastAudioNorMd5 != null || firmwareVariants.any { it.fastAudioNorMd5 != null }
     // ARM devices use the preview on qualified firmware, otherwise the queue limits only. The Zodiac's
     // sound has neither.
-    val lowLatencyAudio: Boolean get() = sound && !runs68k && !zodiac && !epoc && !sibo && !nandBoot && !hp360lx && !deviceEmulator && !rita
+    val lowLatencyAudio: Boolean get() = sound && !runs68k && !zodiac && cohort != "clie-tj" && !epoc && !sibo && !nandBoot && !hp360lx && !deviceEmulator && !rita
     val rita: Boolean get() = cohort == "p800-flash" || cohort == "p900-flash" || cohort == "p910-flash"
 
     val coreFlags: List<String> get() = listOf("--device", id)
@@ -341,7 +343,7 @@ data class Device internal constructor(
     // analogue stick and triggers that a controller drives through the core's own mapping.
     val zodiac: Boolean get() = cohort == "zodiac-nor"
     // The cores take --gdb on the PXA devices and the 68k ones.
-    val gdbServer: Boolean get() = !clieHhe && !zodiac && !rx1950 && !ipaq210 && !nandBoot && !epoc && !sibo && !hp360lx && !deviceEmulator && !maemo && !jornada
+    val gdbServer: Boolean get() = !clieSplit && !zodiac && !rx1950 && !ipaq210 && !nandBoot && !epoc && !sibo && !hp360lx && !deviceEmulator && !maemo && !jornada
     // The HP iPAQ rx1950 (Windows Mobile 5): HP's CEBL.nbf as the NOR and CEOS.nbf as the NAND.
     val deviceEmulator: Boolean get() = id == DeviceEmulator.ID
     val rx1950: Boolean get() = id == RX1950_ID
@@ -369,7 +371,7 @@ data class Device internal constructor(
     // A 68k device has no JIT to pick and the HP 360LX and Jornadas always run Exact.
     val engineChoice: Boolean get() = !runs68k && !hp360lx && !jornada && os != "newton-os" && cohort != "magic-cap-rom"
     // These cores need an explicit Exact override.
-    val coreDefaultsFast: Boolean get() = rita || tungstenC || zaurus || epoc || zire31 || nandBoot || h4350 || deviceEmulator || ipaq210 || treo650 || tungstenT5 || lifeDrive || tungstenSlider || palmOmap31x || clieHhe || aximX51v || nokiaN8x0
+    val coreDefaultsFast: Boolean get() = rita || tungstenC || zaurus || epoc || zire31 || nandBoot || h4350 || deviceEmulator || ipaq210 || treo650 || tungstenT5 || lifeDrive || tungstenSlider || palmOmap31x || clieSplit || aximX51v || nokiaN8x0
     val buttons: List<String> get() = buttonsText.split('|')
 
     internal fun unresolvedFirmware(): Device = withFirmware(firmwareVariants.firstOrNull { !it.powerSupported })

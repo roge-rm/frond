@@ -483,29 +483,29 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      0, 0, 200000000},
     // Its small card is Palm's shared loader, so only the big card's IDs name it.
     {deviceTypePalmTungstenC, "palm-tungsten-c", "Palm Tungsten C", DeviceGroup5::palmOs5, 200304,
-     DeviceCohort5::tungstenCNor, DeviceSupport5::staged, DeviceDetect5::cardHeader, deviceCompanyPalm5,
+     DeviceCohort5::tungstenCNor, DeviceSupport5::desktop, DeviceDetect5::cardHeader, deviceCompanyPalm5,
      0x4d543634 /* MT64 */, DeviceBoard5::pxa255TungstenC, DeviceArt::tungstenC,
      {.network = true, .keyboard = true, .serial = true, .usb = true, .fastAudio = false,
       .infrared = true, .bluetooth = false, .sound = true, .microphone = true, .ledColours = 1,
       .vibrate = true, .wifiOnlyNetwork = true},
      0x950000, 0, 64u << 20, 64u << 20, DisplayMode::mode_320x320, 1u << 5, false,
      DeviceNorLayout5::smallAndBigCards, 0, 0x40000, false, 32u << 20, 2048ull << 20,
-     {false, "tungsten-c", 320, 320, 0, 194, "Date Book|Contacts|VersaMail|Web",
-      "up|down|left|right|centre|app1|app2|app3|app4|home|menu|power", -1, -1, -1, -1, true, true, false,
-      "", "tungsten-c"},
+     {true, "tungsten-c", 320, 320, 0, 194, "Date Book|Contacts|VersaMail|Web",
+      "up|down|left|right|centre|app1|app2|app3|app4|home|menu|power", -1, -1, -1, -1, false, true, false,
+      "", "tungsten-c", DeviceStorageSlot5::sd, 1073741887},
      0, 0, 398000000},
     // The dump is the whole 16 MiB flash. The big card ends before it.
     {deviceTypePalmTungstenT3, "palm-tungsten-t3", "Palm Tungsten T3", DeviceGroup5::palmOs5, 200310,
-     DeviceCohort5::tungstenT3Nor, DeviceSupport5::staged, DeviceDetect5::cardHeader, deviceCompanyPalm5,
+     DeviceCohort5::tungstenT3Nor, DeviceSupport5::desktop, DeviceDetect5::cardHeader, deviceCompanyPalm5,
      0x61417a31 /* aAz1 */, DeviceBoard5::pxa263TungstenT3, DeviceArt::tungstenT3,
      {.network = false, .keyboard = false, .serial = true, .usb = true, .fastAudio = false,
       .infrared = true, .bluetooth = true, .sound = true, .microphone = true, .ledColours = 1,
       .vibrate = true},
      16u << 20, 0, 64u << 20, 64u << 20, DisplayMode::mode_320x480, 1u << 6, false,
      DeviceNorLayout5::smallAndBigCards, 0, 0x40000, false, 32u << 20, 1024ull << 20,
-     {false, "tungsten-t3", 320, 480, 0, 166, "Calendar|Contacts|Tasks|Note Pad",
+     {true, "tungsten-t3", 320, 480, 0, 166, "Calendar|Contacts|Tasks|Note Pad",
       "up|down|left|right|centre|app1|app2|app3|app4|power|voice", -1, -1, -1, -1, true, true, false,
-      "", "tungsten-t3"},
+      "", "tungsten-t3", DeviceStorageSlot5::sd},
      0, 0, 398000000},
     {deviceTypeTreo650, "palm-treo650", "Palm Treo 650", DeviceGroup5::palmOs5, 200411,
      DeviceCohort5::treoDiskOnChip, DeviceSupport5::experimentalDesktop, DeviceDetect5::treoUpdater,
@@ -645,44 +645,52 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      4 | 8 | 16 | 32 | 64 | 128, 512, 123000000},
     // The i.MX1 CLIÉs. The DAL sits at the start of the ROM and the card at 0x30000.
     {deviceTypeClieTJ25, "sony-clie-tj25", "Sony CLIÉ TJ25", DeviceGroup5::sonyClie, 200310,
-     DeviceCohort5::clieTj, DeviceSupport5::staged, DeviceDetect5::clieHheSplit, 0x736f6e79 /* sony */, 0x676f6861 /* goha */,
+     DeviceCohort5::clieTj, DeviceSupport5::desktop, DeviceDetect5::clieHheSplit, 0x736f6e79 /* sony */, 0x676f6861 /* goha */,
      DeviceBoard5::imx1ClieTj, DeviceArt::tj25,
-     {.network = false, .keyboard = false, .serial = false, .usb = true, .fastAudio = false, .infrared = true, .bluetooth = false, .sound = true},
+     {.network = false, .keyboard = false, .serial = false, .usb = true, .fastAudio = false, .infrared = true, .bluetooth = false, .sound = true, .irPhone = true, .ledColours = 3},
      16u << 20, 0, 16u << 20, 16u << 20, DisplayMode::mode_320x320, 1u << 5, false,
      DeviceNorLayout5::any, 0, 0, false, 0, 0,
-     {.available = false, .width = 320, .height = 320, .silkscreenHeight = 120, .stripHeight = 96,
-      .appNames = "Date Book|Address|To Do|Memo Pad", .buttons = "up|down|app1|app2|app3|app4|power|jog-up|jog-down|jog-press",
-      .storageSlot = DeviceStorageSlot5::memoryStick, .memoryStick = true},
+     {.available = true, .setup = "clie-tj", .width = 320, .height = 320, .silkscreenHeight = 120, .stripHeight = 96,
+      .appNames = "Date Book|Address|To Do|Memo Pad", .buttons = "left|right|app1|app2|app3|app4|home|menu|power|jog-up|jog-down|jog-press",
+      .homeX = 20, .homeY = 340, .menuX = 20, .menuY = 406,
+      .launcher = "tg50-clie", .storageSlot = DeviceStorageSlot5::memoryStick,
+      .holdPresent = true, .holdSupported = true, .memoryStick = true},
      4 | 8 | 16 | 32 | 64 | 128, 1886, 196608000},
     {deviceTypeClieTJ35, "sony-clie-tj35", "Sony CLIÉ TJ35", DeviceGroup5::sonyClie, 200310,
-     DeviceCohort5::clieTj, DeviceSupport5::staged, DeviceDetect5::clieHheSplit, 0x736f6e79 /* sony */, 0x676f6b75 /* goku */,
+     DeviceCohort5::clieTj, DeviceSupport5::desktop, DeviceDetect5::clieHheSplit, 0x736f6e79 /* sony */, 0x676f6b75 /* goku */,
      DeviceBoard5::imx1ClieTj, DeviceArt::tj35,
-     {.network = false, .keyboard = false, .serial = false, .usb = true, .fastAudio = false, .infrared = true, .bluetooth = false, .sound = true},
+     {.network = false, .keyboard = false, .serial = false, .usb = true, .fastAudio = false, .infrared = true, .bluetooth = false, .sound = true, .irPhone = true, .ledColours = 3},
      16u << 20, 0, 32u << 20, 32u << 20, DisplayMode::mode_320x320, 1u << 5, false,
      DeviceNorLayout5::any, 0, 0, false, 0, 0,
-     {.available = false, .width = 320, .height = 320, .silkscreenHeight = 120, .stripHeight = 96,
-      .appNames = "Date Book|Address|To Do|Memo Pad", .buttons = "up|down|app1|app2|app3|app4|power|jog-up|jog-down|jog-press",
-      .storageSlot = DeviceStorageSlot5::memoryStick, .memoryStick = true},
+     {.available = true, .setup = "clie-tj", .width = 320, .height = 320, .silkscreenHeight = 120, .stripHeight = 96,
+      .appNames = "Date Book|Address|To Do|Memo Pad", .buttons = "left|right|app1|app2|app3|app4|home|menu|power|jog-up|jog-down|jog-press",
+      .homeX = 20, .homeY = 340, .menuX = 20, .menuY = 406,
+      .launcher = "tg50-clie", .storageSlot = DeviceStorageSlot5::memoryStick,
+      .holdPresent = true, .holdSupported = true, .memoryStick = true},
      4 | 8 | 16 | 32 | 64 | 128, 1886, 196608000},
     {deviceTypeClieTJ27, "sony-clie-tj27", "Sony CLIÉ TJ27", DeviceGroup5::sonyClie, 200402,
-     DeviceCohort5::clieTj, DeviceSupport5::staged, DeviceDetect5::clieHheSplit, 0x736f6e79 /* sony */, 0x6c656961 /* leia */,
+     DeviceCohort5::clieTj, DeviceSupport5::desktop, DeviceDetect5::clieHheSplit, 0x736f6e79 /* sony */, 0x6c656961 /* leia */,
      DeviceBoard5::imx1ClieTj, DeviceArt::tj27,
-     {.network = false, .keyboard = false, .serial = false, .usb = true, .fastAudio = false, .infrared = true, .bluetooth = false, .sound = true},
+     {.network = false, .keyboard = false, .serial = false, .usb = true, .fastAudio = false, .infrared = true, .bluetooth = false, .sound = true, .irPhone = true, .ledColours = 3},
      16u << 20, 0, 32u << 20, 32u << 20, DisplayMode::mode_320x320, 1u << 5, false,
      DeviceNorLayout5::any, 0, 0, false, 0, 0,
-     {.available = false, .width = 320, .height = 320, .silkscreenHeight = 120, .stripHeight = 110,
-      .appNames = "Date Book|Address|To Do|Memo Pad", .buttons = "up|down|app1|app2|app3|app4|power|jog-up|jog-down|jog-press", .camera = true,
-      .storageSlot = DeviceStorageSlot5::memoryStick, .memoryStick = true},
+     {.available = true, .setup = "clie-tj", .width = 320, .height = 320, .silkscreenHeight = 120, .stripHeight = 110,
+      .appNames = "Date Book|Address|To Do|Memo Pad", .buttons = "left|right|app1|app2|app3|app4|home|menu|power|jog-up|jog-down|jog-press",
+      .homeX = 20, .homeY = 340, .menuX = 20, .menuY = 406, .camera = true,
+      .launcher = "tg50-clie", .storageSlot = DeviceStorageSlot5::memoryStick,
+      .holdPresent = true, .holdSupported = true, .memoryStick = true},
      4 | 8 | 16 | 32 | 64 | 128, 1886, 196608000},
     {deviceTypeClieTJ37, "sony-clie-tj37", "Sony CLIÉ TJ37", DeviceGroup5::sonyClie, 200402,
-     DeviceCohort5::clieTj, DeviceSupport5::staged, DeviceDetect5::clieHheSplit, 0x736f6e79 /* sony */, 0x6c756b65 /* luke */,
+     DeviceCohort5::clieTj, DeviceSupport5::desktop, DeviceDetect5::clieHheSplit, 0x736f6e79 /* sony */, 0x6c756b65 /* luke */,
      DeviceBoard5::imx1ClieTj, DeviceArt::tj37,
-     {.network = true, .keyboard = false, .serial = false, .usb = true, .fastAudio = false, .infrared = true, .bluetooth = false, .sound = true, .wifiOnlyNetwork = true},
+     {.network = true, .keyboard = false, .serial = false, .usb = true, .fastAudio = false, .infrared = true, .bluetooth = false, .sound = true, .irPhone = true, .ledColours = 3, .wifiOnlyNetwork = true},
      16u << 20, 0, 32u << 20, 32u << 20, DisplayMode::mode_320x320, 1u << 5, false,
      DeviceNorLayout5::any, 0, 0, false, 0, 0,
-     {.available = false, .width = 320, .height = 320, .silkscreenHeight = 120, .stripHeight = 110,
-      .appNames = "Date Book|Address|To Do|Memo Pad", .buttons = "up|down|app1|app2|app3|app4|power|jog-up|jog-down|jog-press", .camera = true,
-      .storageSlot = DeviceStorageSlot5::memoryStick, .memoryStick = true},
+     {.available = true, .setup = "clie-tj", .width = 320, .height = 320, .silkscreenHeight = 120, .stripHeight = 110,
+      .appNames = "Date Book|Address|To Do|Memo Pad", .buttons = "left|right|app1|app2|app3|app4|home|menu|power|jog-up|jog-down|jog-press",
+      .homeX = 20, .homeY = 340, .menuX = 20, .menuY = 406, .camera = true,
+      .launcher = "tg50-clie", .storageSlot = DeviceStorageSlot5::memoryStick,
+      .holdPresent = true, .holdSupported = true, .memoryStick = true},
      4 | 8 | 16 | 32 | 64 | 128, 1886, 196608000},
     // PXA250 with a built-in keyboard; unsupported transports stay disabled.
     {deviceTypeTG50, "sony-clie-tg50", "Sony CLIÉ TG50", DeviceGroup5::sonyClie, 200303, DeviceCohort5::tg50Nor, DeviceSupport5::experimentalDesktop,
@@ -2618,9 +2626,9 @@ inline uint64_t deviceProfileSupportedHardware5(const DeviceProfile5& p) {
            bit((hhe || p.board == DeviceBoard5::rita || tj) && p.frontend.memoryStick, DeviceHardware5::memoryStick) |
            bit(hheMedia || maemo, DeviceHardware5::internalMedia) |
            bit((hhe || tj || x51v || maemo || magiccap || p.board == DeviceBoard5::rita || p.deviceType == deviceTypeLegendP168) &&
-               caps.sound, DeviceHardware5::speaker) | bit(hhe || x51v || maemo, DeviceHardware5::headphones) |
+               caps.sound, DeviceHardware5::speaker) | bit(hhe || x51v || maemo || (tj && deviceTypeIsClieTjCodec5(p.deviceType)), DeviceHardware5::headphones) |
            bit(hhe || tj || x51v || maemo, DeviceHardware5::battery) |
-           bit((hhe || x51v || deviceTypeIsPxaTungsten5(p.deviceType)) && caps.ledColours, DeviceHardware5::indicators) |
+           bit((hhe || tj || x51v || deviceTypeIsPxaTungsten5(p.deviceType)) && caps.ledColours, DeviceHardware5::indicators) |
            bit(deviceTypeIsPxaTungsten5(p.deviceType) && caps.vibrate, DeviceHardware5::vibrator) |
            bit((caps.network || deviceProfileHasPalmSdioWifi5(p.deviceType)) && !deviceTypeIsZaurus5(p.deviceType),
                DeviceHardware5::network) |
@@ -2840,9 +2848,8 @@ inline uint64_t deviceProfilePendingHardware5(const DeviceProfile5& p) {
                    uint64_t(DeviceHardware5::jogDial) |
                    uint64_t(DeviceHardware5::speaker) | uint64_t(DeviceHardware5::battery) |
                    uint64_t(DeviceHardware5::indicators) | uint64_t(DeviceHardware5::infrared) |
-                   uint64_t(DeviceHardware5::usb);
-    if (p.deviceType == deviceTypeClieTJ35 || p.deviceType == deviceTypeClieTJ37)
-        pending |= uint64_t(DeviceHardware5::headphones);
+                   uint64_t(DeviceHardware5::usb) | uint64_t(DeviceHardware5::serial);
+    if (p.deviceType == deviceTypeClieTJ25) pending |= uint64_t(DeviceHardware5::holdSwitch);
     if (p.deviceType == deviceTypeClieTJ27 || p.deviceType == deviceTypeClieTJ37)
         pending |= uint64_t(DeviceHardware5::camera);
     if (p.deviceType == deviceTypeClieTJ37) pending |= uint64_t(DeviceHardware5::network);

@@ -443,6 +443,8 @@ uint16_t imx1MachineAspUInput(const Imx1Machine*);
 // Whether the system clocks are in stop mode (the guest asleep).
 bool imx1MachineSystemStopped(const Imx1Machine*);
 uint32_t imx1MachineGpioInput(const Imx1Machine*, unsigned port);
+// Whether a port's pin is an output from the data register and low.
+bool imx1MachineGpioDrivenLow(const Imx1Machine*, unsigned port, unsigned pin);
 // UART1 (unit 1, the connector's serial port) or UART2 (unit 2, infrared) as a host peer sees it.
 struct Imx1MachineUartLine {
     bool enabled{false};      // UARTEN

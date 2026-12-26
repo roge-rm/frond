@@ -1957,11 +1957,14 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
                "Escape: Power, on devices with a power key in the button bar, except the de-NVFS E2\n"
                "On the Tungsten E2 and E3, F1 to F4 are Calendar, Contacts, Tasks and Note Pad.\n"
                "On the Zire 72, F1 to F4 are Calendar, Contacts, Music and Camera, and F5 is the side voice button.\n"
+               "On the Tungsten C, the host keyboard types, Alt is the blue key, Alt+Shift is Find, F1 to F4 are Date Book, Contacts, VersaMail and Web, F6 is Home, the Menu key is Menu, and the number pad's Enter is centre select.\n"
+               "On the Tungsten T3, F1 to F4 are Calendar, Contacts, Tasks and Note Pad, and F5 is the voice button.\n"
                "On the Zire 31, F1 and F2 are Calendar and Contacts.\n"
                "On the Palm Z22, F1 and F2 are Calendar and Contacts.\n"
                "On the Pilots, F1 to F4 are Date Book, Address, To Do and Memo Pad, and the up and down arrows scroll.\n"
                "On the Sony CLIÉ TG50, F1 to F4 are Date Book, Address, To Do and Memo Pad, F5 is the voice button, F6 is Home, and left and right Alt are Blue and Red.\n"
                "On the Sony CLIÉ T415, F1 to F4 are Date Book, Address, To Do and Memo Pad, Page Up and Page Down turn the Jog Dial, End presses it, and Home is the Jog Dial's Back.\n"
+               "On the Sony CLIÉ TJ25, TJ27, TJ35 and TJ37, F1 to F4 are Date Book, Address, To Do and Memo Pad, the left and right arrows are the arrow keys, Page Up and Page Down turn the Jog Dial, and End presses it.\n"
                "On the CLIÉ UX50, UX40, TH55 and VZ90, Page Up and Page Down turn the jog, End presses it, and Home is Back. The UX50 and UX40 take typing from the host keyboard.\n"
                "On the Tapwave Zodiac, the arrow keys push the stick, Enter and F10 press its centre, F1 to F4 are the Action buttons (bottom, right, left, top), F6 is Home, F7 is Function, and F8 and F9 are the left and right triggers.\n"
                "On the HP iPAQ rx1950, F5 is the record button.\n"
@@ -3295,7 +3298,8 @@ void MainWindow::refresh() {
     {
         const auto board = frondFirmware::profile(currentDevice()).board;
         shown(frondAudio::lowLatencyAvailable(currentDevice()) ||
-              (!rowTraits.listsPresentOnly && board != DeviceBoard5::imx1Zodiac && board != DeviceBoard5::s3c2410Z22), {fastAudioToggle});
+              (!rowTraits.listsPresentOnly && board != DeviceBoard5::imx1Zodiac && board != DeviceBoard5::imx1ClieTj &&
+               board != DeviceBoard5::s3c2410Z22), {fastAudioToggle});
     }
     fastAudioToggle->setEnabled(enabled && frondAudio::lowLatencyAvailable(currentDevice()));
     fastAudioToggle->setToolTip(frondAudio::lowLatencyAvailable(currentDevice()) ? QString() : runningRules::notOnDeviceReason());

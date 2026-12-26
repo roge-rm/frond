@@ -32,6 +32,8 @@ struct ClieTjWiring {
     unsigned powerPort;
     uint32_t powerPins;
     bool codec, asic, wifi;
+    // The port B pin of the Hold slider, low with Hold on, or 0 where it isn't known.
+    uint32_t holdPinB;
 };
 const ClieTjWiring& clieTjWiring(DeviceType5 device);
 
@@ -69,7 +71,7 @@ class SocClieTj : public SoC, public RomPace, private MemoryStickSlot {
     ~SocClieTj();
 
     void Reset() override;
-    // The power key held through the reset, which the ROM answers with its Erase all data screen.
+    // Turns Hold off and holds the power key through the reset, which the ROM answers with its Erase all data screen.
     void HardReset() override;
     bool HardResetSupported() const override { return true; }
     uint64_t Run(uint64_t maxCycles, uint64_t cyclesPerSecond) override;
@@ -111,6 +113,15 @@ class SocClieTj : public SoC, public RomPace, private MemoryStickSlot {
     bool LcdEnabled() override;
     void ForwardClock(uint64_t seconds) override;
     bool BatterySupported() const override { return true; }
+    // The pin itself holds the slider's place, so a saved state keeps it.
+    bool HoldSwitchSupported() const override { return wiring.holdPinB; }
+    bool HoldSwitchOn() const override;
+    bool SetHoldSwitch(bool on) override;
+    // The jack's switch, on the models with the codec.
+    bool HeadphonesSupported() const override { return wiring.codec; }
+    bool HeadphonesIn() const override { return headphones; }
+    bool SetHeadphones(bool in) override;
+    Attention GuestAttention() override;
     MemoryStickController* GetMemoryStick() override { return stickSlot; }
     bool SetBattery(const BatteryPower& value) override;
     // The i.MX1's USB device controller, for UsbHostBridge. The host ticks between run slices on GetTime's clock.
@@ -188,6 +199,7 @@ class SocClieTj : public SoC, public RomPace, private MemoryStickSlot {
     void detachMemoryStick() override;
     void swapMemoryStickOnLoad(bool swap) override;
     void finishMemoryStickSwap() override { ApplyStick(); }
+    bool LightOn() const;
     bool RunToStop(uint64_t ticks);
     void EndGuestCall();
     bool SetPins(unsigned port, uint32_t values, uint32_t mask);
@@ -214,7 +226,7 @@ class SocClieTj : public SoC, public RomPace, private MemoryStickSlot {
     ClieTjPcmSink pcm;
     std::unique_ptr<InfraredPort> infraredPort;
     unsigned serialCheckpoints{0};
-    bool usbCable{false};
+    bool usbCable{false}, headphones{false};
     UsbHostHooks usbHostHooks{};
 
     // Expires with the machine, for a checkpoint that outlives it.

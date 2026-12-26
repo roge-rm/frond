@@ -136,7 +136,7 @@ inline bool qualified(frondFirmware::Device device, const QString& session, cons
 inline bool lowLatencyAvailable(frondFirmware::Device device) {
     if (device == frondFirmware::Device::automatic) return false;
     const auto board = frondFirmware::profile(device).board;
-    if (board == DeviceBoard5::imx1Zodiac || board == DeviceBoard5::s3c2410Z22) return false;
+    if (board == DeviceBoard5::imx1Zodiac || board == DeviceBoard5::imx1ClieTj || board == DeviceBoard5::s3c2410Z22) return false;
     const auto caps = frondFirmware::capabilities(device);
     return caps.sound && (deviceProfileRunnerEligible5(int(device)) || board == DeviceBoard5::s3c2442Rx1950 ||
                           board == DeviceBoard5::pxa270Spitz || board == DeviceBoard5::pxa255H4350 ||
