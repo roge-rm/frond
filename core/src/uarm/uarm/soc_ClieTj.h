@@ -11,6 +11,7 @@
 #include "UsbHostHooks.h"
 #include "imx1_boot_probe.h"
 #include "device_type5.h"
+#include "imx1_clie_frame.h"
 #include "imx1_clie_i2c.h"
 #include "mmiodev_MemoryStickController.h"
 #include "clie_tj_audio.h"
@@ -149,6 +150,8 @@ class SocClieTj : public SoC, public RomPace, private MemoryStickSlot {
     // Exact or Fast, between Run calls only. False on a stopped machine.
     bool SetFastEngine(bool fast) { return imx1MachineSetFastEngine(machine, fast); }
     bool FastEngine() const { return imx1MachineFastEngine(machine); }
+    // Pictures drawn so far (tools).
+    uint64_t PictureDraws() const { return scan.draws(); }
     Imx1MachineCheapStatus Status() const { return imx1MachineGetStatus(machine); }
     uint64_t JitRetired() const { return imx1MachineJitRetired(machine); }
     uint64_t MemoryHash() const { return imx1MachineMemoryHash(machine); }
@@ -219,8 +222,8 @@ class SocClieTj : public SoC, public RomPace, private MemoryStickSlot {
     bool guestCall{false};
     std::function<bool()> trap0Hook;
 
-    // The picture as last drawn. A frame is drawn when asked for and handed over when it differs.
-    std::vector<uint32_t> frame, drawn;
+    // The picture as last drawn. It is brought up to date when asked for and handed over when it differs.
+    Imx1ClieScan scan;
     bool framePending{false}, redraw{true};
 
     ClieTjPcmSink pcm;

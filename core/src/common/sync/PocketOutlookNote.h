@@ -35,6 +35,8 @@ void KeepRraNoteText(RraRecord& note, const RraRecord& was);
 std::string RraNotePath(const RraRecord& note);
 // Whether the path is in the folder that syncs as files.
 bool RraNoteIsFile(const std::string& path);
+// Whether it's one of the notes the Notes program lists, and not a recording, a template or one that syncs as a file.
+bool RraNoteIsShown(const std::string& path);
 // Its name in there, in small letters.
 std::string RraNoteFile(const std::string& path);
 

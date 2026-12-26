@@ -20,7 +20,8 @@ struct PocketOutlookCounts : AirSyncCounts {
     bool unfinished{false};  // something has to wait for the next sync
     bool deletesWait{false};  // and so do deletes, as this sync wasn't to make any
     bool closed{false};      // the handheld refused something and closed the connection, so the next kind needs another
-    unsigned heldBack{0};    // the profile's own memos that stayed here, with sendMemos false
+    unsigned heldBack{0};    // the profile's own memos that stayed here, by sendMemos or because Notes can't have them
+    unsigned untyped{0};     // notes that stay on the handheld, as they have no typed text
     // Of repeating appointments, with changes of their own that are new in this sync. They're only on the handheld.
     unsigned changedOccurrences{0};
     // The names in small letters of the files in Frond Sync that synced here as notes. Nothing when that isn't sure.

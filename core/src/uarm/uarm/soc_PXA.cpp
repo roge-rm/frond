@@ -460,7 +460,7 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
 
     // Fast skips programs' idle loops (spin_skip.h). FROND_SPIN_SKIP=0 runs them in full.
     const char* spin = std::getenv("FROND_SPIN_SKIP");
-    if (h4350 && cpuJitOn(cpu) && (!spin || std::strcmp(spin, "0") != 0)) {
+    if (cpuJitOn(cpu) && (h4350 || x51v) && (!spin || std::strcmp(spin, "0") != 0)) {
         cpuSetSpinSkip(cpu, true);
         spinSkip = true;
     }

@@ -1,7 +1,11 @@
 #ifndef FROND_IMX1_CLIE_FRAME_H
 #define FROND_IMX1_CLIE_FRAME_H
 
+#include <algorithm>
+#include <cstddef>
 #include <cstdint>
+#include <cstring>
+#include <vector>
 
 #include "imx1_clie_board.h"
 
@@ -41,5 +45,48 @@ inline bool imx1ClieRender(const Imx1ClieBoard& board, const uint8_t* ram, uint3
         }
     return true;
 }
+
+// The picture as last drawn, with everything it was drawn from: the bytes, the palette and the layout. It is drawn again
+// only when one of those differs, so it is always what a new drawing would give, whatever a reset, a restored state or
+// the LCD going off and on did in between.
+class Imx1ClieScan {
+   public:
+    // Brings the picture up to date with ram, imx1ClieFrameBytes of it. False, with the last picture kept, when there is
+    // nothing to draw. changed is whether any pixel differs from the last picture.
+    bool update(const Imx1ClieBoard& board, const uint8_t* ram, bool& changed) {
+        changed = false;
+        const Layout now{board.lcdWidth(), board.lcdHeight(), board.lcdDepth(), board.lcdPitchBytes()};
+        const uint32_t size = imx1ClieFrameBytes(board);
+        if (!ram || !now.depth) return false;
+        if (!frame.empty() && now == layout && bytes.size() == size && !std::memcmp(bytes.data(), ram, size) &&
+            std::equal(palette, palette + 256, board.lcdPalette()))
+            return true;
+        drawn.resize(size_t(now.width) * now.height);
+        if (!imx1ClieRender(board, ram, drawn.data())) return false;
+        ++drawings;
+        layout = now;
+        bytes.assign(ram, ram + size);
+        std::copy_n(board.lcdPalette(), 256, palette);
+        changed = drawn != frame;
+        if (changed) frame.swap(drawn);
+        return true;
+    }
+    uint32_t* pixels() { return frame.data(); }
+    // Pictures drawn so far (tests).
+    uint64_t draws() const { return drawings; }
+
+   private:
+    struct Layout {
+        uint32_t width = 0, height = 0, depth = 0, pitch = 0;
+        bool operator==(const Layout& o) const {
+            return width == o.width && height == o.height && depth == o.depth && pitch == o.pitch;
+        }
+    };
+    Layout layout;
+    std::vector<uint8_t> bytes;
+    uint16_t palette[256] = {};
+    std::vector<uint32_t> frame, drawn;
+    uint64_t drawings = 0;
+};
 
 #endif

@@ -10,6 +10,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import tarfile
+import time
 import urllib.request
 import zlib
 
@@ -65,11 +66,21 @@ def fetch(root, name, url, digest):
     data = checked(archive, digest)
     if data is None:
         partial = archive.with_suffix('.part')
-        urllib.request.urlretrieve(url, partial)
-        data = checked(partial, digest)
-        if data is None:
-            partial.unlink()
-            raise RuntimeError(f'SHA-256 mismatch: {url}')
+        # GitLab sometimes sends something else in place of the archive, so try again after a pause.
+        for wait in (5, 20, 60, None):
+            try:
+                urllib.request.urlretrieve(url, partial)
+                problem = f'SHA-256 mismatch: {url}'
+            except OSError as error:
+                problem = f'{url}: {error}'
+            data = checked(partial, digest)
+            if data is not None:
+                break
+            partial.unlink(missing_ok=True)
+            if wait is None:
+                raise RuntimeError(problem)
+            print(f'{problem}, trying again in {wait} s', flush=True)
+            time.sleep(wait)
         partial.replace(archive)
     shutil.rmtree(source, ignore_errors=True)
     with tarfile.open(fileobj=io.BytesIO(data)) as tar:
@@ -107,12 +118,18 @@ def patch_slirp(source):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('--ndk', type=Path, required=True)
-    parser.add_argument('--abi', choices=['arm64-v8a', 'x86_64'], required=True)
+    parser.add_argument('--ndk', type=Path)
+    parser.add_argument('--abi', choices=['arm64-v8a', 'x86_64'])
     parser.add_argument('--root', type=Path, required=True)
+    parser.add_argument('--fetch', choices=[name for name, _, _ in SOURCES], help='only unpack this source in ROOT')
     args = parser.parse_args()
     root = args.root.resolve()
     root.mkdir(parents=True, exist_ok=True)
+    if args.fetch:
+        fetch(root, *next(spec for spec in SOURCES if spec[0] == args.fetch))
+        return
+    if not args.ndk or not args.abi:
+        parser.error('--ndk and --abi are needed for a build')
     build = root / args.abi
     stamp = build / '.built'
     identity = hashlib.sha256(Path(__file__).read_bytes() + str(args.ndk.resolve()).encode()

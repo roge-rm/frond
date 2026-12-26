@@ -471,17 +471,15 @@ uint32_t* SocClieTj::GetPendingFrame(uint32_t& firstDirtyLine, uint32_t& lastDir
     constexpr uint32_t width = 320, height = 320;
     if (redraw) ClearFramebufferDirty();
     if (!board.lcdEnabled() || board.lcdWidth() != width || board.lcdHeight() != height) return nullptr;
-    drawn.resize(size_t(width) * height);
     const uint8_t* ram = imx1MachinePeekRam(machine, board.lcdStart(), imx1ClieFrameBytes(board));
-    if (!imx1ClieRender(board, ram, drawn.data())) return nullptr;
-    const bool changed = drawn != frame;
-    if (changed) frame.swap(drawn);
+    bool changed;
+    if (!scan.update(board, ram, changed)) return nullptr;
     if (!changed && !redraw && !framePending) return nullptr;
     redraw = false;
     framePending = true;
     firstDirtyLine = 0;
     lastDirtyLine = height - 1;
-    return frame.data();
+    return scan.pixels();
 }
 
 void SocClieTj::JamKey(enum KeyId key, uint32_t durationMsec) {
