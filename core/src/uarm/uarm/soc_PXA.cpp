@@ -458,11 +458,9 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
     // Late charges in Fast, where the profile turns them on.
     if (profile && profile->lateCharges) cpuSetLateCharges(cpu, true);
 
-    // Fast skips programs' idle loops (spin_skip.h). FROND_SPIN_SKIP=0 runs them in full. The X51v skips only with
-    // FROND_SPIN_SKIP=1.
+    // Fast skips programs' idle loops (spin_skip.h). FROND_SPIN_SKIP=0 runs them in full.
     const char* spin = std::getenv("FROND_SPIN_SKIP");
-    if (cpuJitOn(cpu) && ((h4350 && (!spin || std::strcmp(spin, "0") != 0)) ||
-                          (x51v && spin && std::strcmp(spin, "1") == 0))) {
+    if (cpuJitOn(cpu) && (h4350 || x51v) && (!spin || std::strcmp(spin, "0") != 0)) {
         cpuSetSpinSkip(cpu, true);
         spinSkip = true;
     }
