@@ -195,17 +195,20 @@ constexpr DeviceProfile5 clieNxProfile5(DeviceType5 type, const char* name, cons
                                         uint32_t released = 200211, uint32_t halId = 0x63726462 /* crdb */,
                                         size_t norSize = clieNxNorBytes5, size_t bigCard = 0x20000,
                                         uint32_t ram = 16u << 20, uint16_t stripHeight = 330) {
-    return {type, name, label, DeviceGroup5::sonyClie, released, DeviceCohort5::tg50Nor, DeviceSupport5::staged,
+    return {type, name, label, DeviceGroup5::sonyClie, released, DeviceCohort5::tg50Nor,
+            DeviceSupport5::desktop,
             DeviceDetect5::cardHeader, 0x736f6e79 /* sony */, halId,
             DeviceBoard5::pxa250SonyTG50, art,
-            {.network = false, .keyboard = true, .serial = false, .usb = true, .fastAudio = false,
-             .infrared = false, .bluetooth = false, .sound = true},
+            {.network = false, .keyboard = true, .serial = true, .usb = true, .fastAudio = false,
+             .infrared = true, .bluetooth = false, .sound = true, .microphone = true, .irPhone = true},
             norSize, 0, ram, ram, DisplayMode::mode_320x480, 1u << 6, false,
             DeviceNorLayout5::smallAndBigCards, 0, bigCard, false, 0, 0,
-            {.available = false, .width = 320, .height = 480, .stripHeight = stripHeight,
-             .appNames = "Date Book|Address|To Do|Memo Pad", .buttons = "up|down|app1|app2|app3|app4|power",
+            {.available = true, .setup = "clie-nx", .width = 320, .height = 480, .stripHeight = stripHeight,
+             .appNames = "Date Book|Address|To Do|Memo Pad",
+             .buttons = "up|down|app1|app2|app3|app4|home|menu|power|voice|jog-up|jog-down|jog-press|back",
+             .homeX = 12, .homeY = 466, .menuX = 36, .menuY = 466,
              .camera = deviceTypeIsClieNxCamera5(type),
-             .storageSlot = DeviceStorageSlot5::memoryStick, .holdPresent = true, .holdSupported = true,
+             .launcher = "clie-nx", .storageSlot = DeviceStorageSlot5::memoryStick, .holdPresent = true, .holdSupported = true,
              .sideTabWidth = 38, .memoryStick = true},
             4 | 8 | 16 | 32 | 64 | 128, 0, 200000000};
 }
@@ -2586,6 +2589,7 @@ inline uint64_t deviceProfileSupportedHardware5(const DeviceProfile5& p) {
     const bool hhe = p.board == DeviceBoard5::sonyHhe;
     const bool x51v = p.board == DeviceBoard5::pxa270AximX51v;
     const bool tj = p.board == DeviceBoard5::imx1ClieTj;
+    const bool nx = deviceTypeIsClieNx5(p.deviceType);
     const bool hheMedia = hhe && p.deviceType != deviceTypeClieTH55;
     const bool maemo = deviceTypeIsMaemo5(p.deviceType);
     if (deviceTypeIsNewton5(p.deviceType) && p.frontend.available) {
@@ -2607,27 +2611,27 @@ inline uint64_t deviceProfileSupportedHardware5(const DeviceProfile5& p) {
                    DeviceHardware5::internalMedia);
     }
     const bool magiccap = p.cohort == DeviceCohort5::magiccapRom && p.frontend.available;
-    return bit(hhe || tj || x51v || maemo || magiccap, DeviceHardware5::display) |
-           bit(hhe || tj || x51v || maemo || magiccap, DeviceHardware5::touch) |
+    return bit(hhe || tj || nx || x51v || maemo || magiccap, DeviceHardware5::display) |
+           bit(hhe || tj || nx || x51v || maemo || magiccap, DeviceHardware5::touch) |
            bit(magiccap, DeviceHardware5::pcCard) |
            // The PIC-2000's built-in modem runs as a Hayes modem on the host; the Envoy's is pending.
            bit(magiccap && p.deviceType == deviceTypeMagicLinkPic2000, DeviceHardware5::modem) |
            bit(magiccap && p.deviceType == deviceTypeMotorolaEnvoy,
                DeviceHardware5::ardisRadio) |
            bit(magiccap && p.deviceType == deviceTypeMotorolaEnvoy, DeviceHardware5::eeprom) |
-           bit((hhe && p.deviceType != deviceTypeClieVZ90) || tj || x51v || maemo, DeviceHardware5::backlight) |
-           bit(hhe || tj || x51v || maemo || magiccap, DeviceHardware5::buttons) | bit(hhe || tj, DeviceHardware5::jogDial) |
-           bit((hhe || deviceTypeIsClieRedwood5(p.deviceType) || p.deviceType == deviceTypePalmTungstenW ||
+           bit((hhe && p.deviceType != deviceTypeClieVZ90) || tj || nx || x51v || maemo, DeviceHardware5::backlight) |
+           bit(hhe || tj || nx || x51v || maemo || magiccap, DeviceHardware5::buttons) | bit(hhe || tj || nx, DeviceHardware5::jogDial) |
+           bit((hhe || nx || deviceTypeIsClieRedwood5(p.deviceType) || p.deviceType == deviceTypePalmTungstenW ||
                 p.deviceType == deviceTypePalmTungstenC ||
                 (p.deviceType == deviceTypeNokiaN810 || p.deviceType == deviceTypeNokiaN900)) &&
                caps.keyboard,
                DeviceHardware5::builtInKeyboard) |
            bit(p.frontend.holdSupported, DeviceHardware5::holdSwitch) |
-           bit((hhe || p.board == DeviceBoard5::rita || tj) && p.frontend.memoryStick, DeviceHardware5::memoryStick) |
+           bit((hhe || p.board == DeviceBoard5::rita || tj || nx) && p.frontend.memoryStick, DeviceHardware5::memoryStick) |
            bit(hheMedia || maemo, DeviceHardware5::internalMedia) |
-           bit((hhe || tj || x51v || maemo || magiccap || p.board == DeviceBoard5::rita || p.deviceType == deviceTypeLegendP168) &&
-               caps.sound, DeviceHardware5::speaker) | bit(hhe || x51v || maemo || (tj && deviceTypeIsClieTjCodec5(p.deviceType)), DeviceHardware5::headphones) |
-           bit(hhe || tj || x51v || maemo, DeviceHardware5::battery) |
+           bit((hhe || tj || nx || x51v || maemo || magiccap || p.board == DeviceBoard5::rita || p.deviceType == deviceTypeLegendP168) &&
+               caps.sound, DeviceHardware5::speaker) | bit(hhe || nx || x51v || maemo || (tj && deviceTypeIsClieTjCodec5(p.deviceType)), DeviceHardware5::headphones) |
+           bit(hhe || tj || nx || x51v || maemo, DeviceHardware5::battery) |
            bit((hhe || tj || x51v || deviceTypeIsPxaTungsten5(p.deviceType)) && caps.ledColours, DeviceHardware5::indicators) |
            bit(deviceTypeIsPxaTungsten5(p.deviceType) && caps.vibrate, DeviceHardware5::vibrator) |
            bit((caps.network || deviceProfileHasPalmSdioWifi5(p.deviceType)) && !deviceTypeIsZaurus5(p.deviceType),
@@ -2648,7 +2652,7 @@ inline uint64_t deviceProfileSupportedHardware5(const DeviceProfile5& p) {
                p.deviceType == deviceTypeTrgPro || p.deviceType == deviceTypeHandEra330,
                DeviceHardware5::compactFlash) |
            bit(p.deviceType == deviceTypeIpaq210 || deviceTypeIsN8x05(p.deviceType), DeviceHardware5::usbHost) |
-           bit(deviceTypeIsTreoPhone5(p.deviceType), DeviceHardware5::lid) |
+           bit(nx || deviceTypeIsTreoPhone5(p.deviceType), DeviceHardware5::lid) |
            bit(deviceTypeIsTreoPhone5(p.deviceType), DeviceHardware5::callAudio);
 }
 

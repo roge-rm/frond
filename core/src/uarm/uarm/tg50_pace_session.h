@@ -18,14 +18,15 @@ class Session {
     };
  public:
     explicit Session(SoC& soc)
-        : soc(soc), budget(soc.GetInjectedTimeNsec()), anchor(Boundary::Capture(soc, true)) {
+        : soc(soc), budget(soc.GetInjectedTimeNsec()), enterPace(Boundary::FindInterpreter(soc)),
+          anchor(Boundary::Capture(soc, true, enterPace)) {
         Require(OriginalLayout(soc), "TG50 original context layout changed");
     }
     void CheckOwner() {
         FailureScope failure(*this);
         budget.Check(soc.GetInjectedTimeNsec());
         Require(!failed, "TG50 transaction has failed");
-        Require(anchor.SameOwner(Boundary::Capture(soc, false)),
+        Require(anchor.SameOwner(Boundary::Capture(soc, false, enterPace)),
                 "TG50 injected call lost its app context");
     }
     void BeforeCall() {
@@ -95,13 +96,13 @@ class Session {
                 "TG50 callback arguments exceed its app stack");
         Require(BigWord(soc.GetCpu(), sp) == PACE_RETURN_MAGIC_PC,
                 "TG50 callback return is unqualified");
-        activeCallbacks.push_back({address, sp, Boundary::Capture(soc, false)});
+        activeCallbacks.push_back({address, sp, Boundary::Capture(soc, false, enterPace)});
         return sp;
     }
     void AfterCallback(uint32_t address, uint32_t sp) {
         FailureScope failure(*this);
         CheckOwner();
-        const auto current = Boundary::Capture(soc, false);
+        const auto current = Boundary::Capture(soc, false, enterPace);
         Require(!activeCallbacks.empty() && activeCallbacks.back().address == address &&
                 activeCallbacks.back().sp == sp &&
                 current.frameSp == activeCallbacks.back().boundary.frameSp &&
@@ -142,7 +143,7 @@ class Session {
         CheckOwner();
         budget.RequireFileComplete();
         Require(stubs.empty() && allocations.empty() && activeCallbacks.empty(), "TG50 temporary guest objects remain live");
-        const auto current = Boundary::Capture(soc, false);
+        const auto current = Boundary::Capture(soc, false, enterPace);
         Require(current.frameSp == anchor.frameSp && current.m68kSp == anchor.m68kSp &&
                 current.frame == anchor.frame, "TG50 original app frame was not restored");
         closed = true;
@@ -156,6 +157,7 @@ class Session {
     struct CallbackFrame { uint32_t address, sp; Boundary boundary; };
     SoC& soc;
     Budget budget;
+    uint32_t enterPace;
     Boundary anchor;
     std::map<uint32_t, uint32_t> allocations;
     std::map<uint32_t, Stub> stubs;

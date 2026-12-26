@@ -39,7 +39,8 @@ constexpr uint32_t tg50SramSize = 1024;
 
 // NX uc port A inputs. Lid closed and screen turned read low, the Hold switch reads high when on. On the
 // NX73V and NX80V it reads low when on, as on the TG50 (SonyDAL, straps of 2 and up).
-constexpr unsigned nxHoldPin = 4, nxTurnedPin = 10, nxLidPin = 11, nxPanelReversePin = 12;
+constexpr unsigned nxHoldPin = 4, nxTurnedPin = 10, nxLidPin = 11, nxPanelReversePin = 12,
+                   nxHeadphonePin = 15;
 
 // The NZ90's ISP1362 USB host and device chip on CS3, and its host and device interrupt lines.
 constexpr uint32_t isp1362Base = 0x0c000000;
@@ -331,6 +332,9 @@ void tg50BoardKey(Tg50Board *board, uint32_t key, bool down) {
 bool tg50BoardHoldSwitchOn(const Tg50Board *board) {
     return tg50ucGpioInState(board->uc, 0, nxHoldPin) == board->holdHigh;
 }
+void tg50BoardSetHeadphones(Tg50Board *board, bool in) {
+    if (board->nx) tg50ucGpioSetInState(board->uc, 0, nxHeadphonePin, !in);
+}
 void tg50BoardSetLid(Tg50Board *board, bool closed, bool turned) {
     if (!board->nx) return;
     tg50ucGpioSetInState(board->uc, 0, nxLidPin, !closed);
@@ -575,8 +579,9 @@ void tg50BoardAudioSleepReset(Tg50Board *board) {
 }
 
 bool tg50BoardIrPowerEnabled(Tg50Board *board) {
-    return !board->nx && tg50ucGpioIsOutput(board->uc, 0, 10) && tg50ucGpioState(board->uc, 0, 10) &&
-           pxaGpioGetState(board->gpio, 27) == PxaGpioStateLow;
+    // The NX has no power switch for it: its serial driver drives GPIO27 low for infrared, high for the connector.
+    const bool powered = board->nx || (tg50ucGpioIsOutput(board->uc, 0, 10) && tg50ucGpioState(board->uc, 0, 10));
+    return powered && pxaGpioGetState(board->gpio, 27) == PxaGpioStateLow;
 }
 void tg50BoardSetTransportObserver(Tg50Board *board, void (*observer)(void *), void *context) {
     const uint16_t masks[4] = {0x0441, 0x0018, 0, 0};

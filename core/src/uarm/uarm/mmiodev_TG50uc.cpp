@@ -462,6 +462,8 @@ void tg50ucEnableChargerRegisters(TG50uc *uc, GetEmuTime time) {
 void tg50ucSetGaugeCharging(TG50uc *uc, bool externalPower, bool charging) {
     uc->gaugeCharging = charging;
     uc->gaugeDischarging = !externalPower;
+    // The NZ90 also has A2, low on external power. Its battery screen goes by it.
+    if (uc->chargerRegisters) tg50ucGpioSetInState(uc, 0, 2, !externalPower);
 }
 void tg50ucSetGaugeBattery(TG50uc *uc, unsigned percent, unsigned millivolts) {
     if (uc->chargerRegisters) uc->gauge.setBattery(percent, millivolts);

@@ -237,15 +237,17 @@ inline bool FinishWaiting() { return !pendingFinish().headers.empty(); }
 
 // Sends what InstallLater left: the notifies and one relaunch. A sleeping Palm isn't woken for it;
 // it's tried again kFinishDelay later, and dropped after 20 tries (the databases are installed
-// either way). now is host time in microseconds.
+// either way). On the TG50, NX and NZ only the first try gets the full wait, so an app that never
+// answers costs under 8 s of guest time in all. now is host time in microseconds.
 inline void FinishPending(SoC& soc, uint64_t now) {
     auto& pending = pendingFinish();
     if (pending.headers.empty()) return;
     bool native = false;
+    const auto mode = pending.tries && deviceTypeIsClieTg5(soc.GetDeviceType()) ? SYSCALL_PREPARE_AFTER_NATIVE : FallbackMode(soc);
     const bool ready = !frondNative::guestAsleep(soc) &&
                        ((native = NativePrepare(soc)) ||
                         (syscallDispatchM68kSupport(soc.GetSyscallDispatch()) &&
-                         syscallDispatchPrepare(soc.GetSyscallDispatch(), FallbackMode(soc))));
+                         syscallDispatchPrepare(soc.GetSyscallDispatch(), mode)));
     if (!ready) {
         pending.at = now;
         if (++pending.tries < 20) return;

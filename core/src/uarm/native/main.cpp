@@ -1117,10 +1117,10 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             }
             requestedDevice = clieDevice(firmware.info.model);
             // Not offered yet; --any-firmware runs it for development.
-            const auto* tjProfile = deviceProfile5(requestedDevice);
-            if (tjProfile && tjProfile->board == DeviceBoard5::imx1ClieTj && !tjProfile->frontend.available &&
-                !options.anyFirmware) {
-                cerr << "The " << tjProfile->displayName << " isn't available yet." << endl;
+            const auto* clieProfile = deviceProfile5(requestedDevice);
+            if (clieProfile && (clieProfile->board == DeviceBoard5::imx1ClieTj || deviceTypeIsClieNx5(requestedDevice)) &&
+                !clieProfile->frontend.available && !options.anyFirmware) {
+                cerr << "The " << clieProfile->displayName << " isn't available yet." << endl;
                 return false;
             }
             if (!clieHheFirmware::RunsFromFlash(firmware.info.model)) {
@@ -5010,7 +5010,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         if (psion) commandContext.wprtPrinter = &pcPrinter;
         const auto& capabilities = deviceProfile5(deviceType)->capabilities;
         if (deviceTypeIsPalmTxBoard5(soc->GetDeviceType()) || deviceProfileIsE2Board5(soc->GetDeviceType()) ||
-            soc->GetDeviceType() == DeviceType5::deviceTypeTreo650 || soc->GetDeviceType() == DeviceType5::deviceTypeTG50 ||
+            soc->GetDeviceType() == DeviceType5::deviceTypeTreo650 || deviceTypeIsClieTg5(soc->GetDeviceType()) ||
             deviceTypeIsPxaTungsten5(soc->GetDeviceType()) ||
             soc->GetDeviceType() == DeviceType5::deviceTypeH4350 || x51v) {
             commandContext.serialUart = static_cast<SocPXA*>(soc)->GetSerialUart();

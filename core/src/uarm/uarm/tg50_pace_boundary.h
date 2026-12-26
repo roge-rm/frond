@@ -237,9 +237,20 @@ struct Boundary {
     Range armStack, m68kStack;
     std::array<uint32_t, 10> frame{};
 
-    static Boundary Capture(SoC& soc, bool event) {
+    // Checks and hooks the ROM's 68k interpreter and gives its entry. This reads all of its code, so a
+    // transaction does it once.
+    static uint32_t FindInterpreter(SoC& soc) {
         Require(deviceTypeIsClieTg5(soc.GetDeviceType()) &&
                 soc.PrepareM68kSupport(), "TG50 interpreter descriptor unavailable");
+        PacePatch descriptor{};
+        const Buffer rom = soc.GetRomData();
+        Require(pacePatchDiscoverTg50(&descriptor, 0, rom.data, rom.size),
+                "TG50 original interpreter layout changed");
+        return descriptor.enterPace;
+    }
+
+    static Boundary Capture(SoC& soc, bool event) { return Capture(soc, event, FindInterpreter(soc)); }
+    static Boundary Capture(SoC& soc, bool event, uint32_t enterPace) {
         auto* cpu = soc.GetCpu();
         Require(cpuIsModePace(cpu) && !cpuIsThumb(cpu) &&
                 (cpuGetRegExternal(cpu, ARM_REG_NUM_CPSR) & 0xff) == 0x10,
@@ -288,13 +299,9 @@ struct Boundary {
                 "TG50 interpreter frame does not match its state");
         Require(r[15] >= 4, "TG50 invalid interpreter entry");
         b.entryVa = r[15] - 4;
-        PacePatch descriptor{};
-        const Buffer rom = soc.GetRomData();
-        Require(pacePatchDiscoverTg50(&descriptor, 0, rom.data, rom.size),
-                "TG50 original interpreter layout changed");
         const auto mapping = mmuTranslateInspect(cpuGetMMU(cpu), b.entryVa, false);
         Require(MMU_TRANSLATE_RESULT_OK(mapping) &&
-                MMU_TRANSLATE_RESULT_PA(mapping) == descriptor.enterPace &&
+                MMU_TRANSLATE_RESULT_PA(mapping) == enterPace &&
                 b.frame[9] == b.entryVa + 0x6404,
                 "TG50 interpreter mapping or return changed");
         const uint32_t table = Pointer(cpu, b.r9 - 8, 0x838);
@@ -307,8 +314,9 @@ struct Boundary {
                 Word(cpu, kal + 0x280) == kalVeneers + 4,
                 "TG50 context dispatch tables changed");
         if (event) {
-            Require(child == b.app && (Word(cpu, b.app) & 0xffff) == 0 &&
-                    (Word(cpu, b.app + 8) & 0x1e) == 0x0e,
+            // The launch flags say it's a UI app. The launch code can be anything: the CLIÉ launcher
+            // starts itself with 0x8000 when a Memory Stick goes in.
+            Require(child == b.app && (Word(cpu, b.app + 8) & 0x1e) == 0x0e,
                     "TG50 event does not belong to the root UI app");
             uint8_t instruction[4];
             static const uint8_t getEvent[] = {0x4e, 0x4f, 0xa1, 0x1d};

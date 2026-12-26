@@ -235,7 +235,11 @@ static void deviceApplyBattery(Device *dev) {
         return;
     }
     if (dev->tg50) {
-        tg50BoardSetBattery(dev->tg50, pxaBatteryCount(PxaBatteryBoard::tg50, percent, charging), percent);
+        const auto board = deviceTypeIsClieNx70Rom5(dev->type)     ? PxaBatteryBoard::clieNx70
+                           : deviceTypeIsClieNx73Board5(dev->type) ? PxaBatteryBoard::clieNx73
+                           : dev->type == DeviceType5::deviceTypeClieNZ90 ? PxaBatteryBoard::clieNz90
+                                                                   : PxaBatteryBoard::tg50;
+        tg50BoardSetBattery(dev->tg50, pxaBatteryCount(board, percent, charging), percent);
         tg50BoardSetCharging(dev->tg50, charging, dev->battery.ChargeInProgress());
         return;
     }
@@ -298,6 +302,7 @@ bool deviceGetSpitzPower(const Device* dev, SpitzPowerState& state) {
     return true;
 }
 
+void deviceSetNxHeadphones(Device* dev, bool in) { tg50BoardSetHeadphones(dev->tg50, in); }
 void deviceSetCodecHeadphones(Device* dev, bool in) {
     if (dev->treoBoot) {
         wm9712LSetTreoHeadset(dev->wm9712L, in);

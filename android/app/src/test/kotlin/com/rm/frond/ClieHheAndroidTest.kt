@@ -51,6 +51,20 @@ class ClieHheAndroidTest {
         }
     }
 
+    @Test fun theNxsTakeOneArchiveAndStartOnFast() {
+        val all = Device.entries + stagedDeviceInventory
+        for (id in listOf("sony-clie-nx60", "sony-clie-nx70v", "sony-clie-nx73v", "sony-clie-nx80v", "sony-clie-nz90")) {
+            val nx = all.first { it.id == id }
+            assertEquals("Split ROM ZIP", nx.firmwareLabel)
+            assertFalse(id, nx.hasSecondaryNand)
+            assertTrue(id, nx.headphonesSupported)
+            assertTrue(id, nx.gdbServer)
+            assertFalse(id, nx.coreDefaultsFast)
+            assertEquals(id, Engine.FAST, nx.defaultEngine)
+            assertTrue(id, SyncProtocol.usbHotSync(nx))
+        }
+    }
+
     @Test fun stockSplitArchivesIdentifyAndValidateThroughTheAndroidImporter() {
         val directory = System.getenv("CLIE_HHE_ARCHIVES")
         assumeTrue("Set CLIE_HHE_ARCHIVES to the Sony firmware archive folder.", !directory.isNullOrEmpty())
