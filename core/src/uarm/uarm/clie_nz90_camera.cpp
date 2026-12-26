@@ -32,16 +32,21 @@ void ClieNz90Camera::Reset() {
     BusReset();
     registers.fill(0);
     viewfinderAt = 0;
-    DropFile();
+    DropFiles();
 }
 
-void ClieNz90Camera::DropFile() {
-    file.clear();
+void ClieNz90Camera::DropFiles() {
+    files.clear();
+    blockAt = blockLeft = blockReport = 0;
+}
+
+void ClieNz90Camera::DropOldest() {
+    if (!files.empty()) files.erase(files.begin());
     blockAt = blockLeft = blockReport = 0;
 }
 
 uint32_t ClieNz90Camera::BlockBytes() const {
-    const uint32_t size = uint32_t(file.size());
+    const uint32_t size = FileSize();
     return blockAt < size ? std::min(blockLeft, size - blockAt) : 0;
 }
 
@@ -55,7 +60,7 @@ void ClieNz90Camera::BusReset() {
     if (!powered()) {
         registers.fill(0);
         viewfinderAt = 0;
-        DropFile();
+        DropFiles();
     }
 }
 
@@ -133,7 +138,6 @@ void ClieNz90Camera::Send(uint64_t delay, uint16_t code, uint8_t events, uint8_t
 }
 
 void ClieNz90Camera::Capture() {
-    DropFile();
     std::vector<uint8_t> rgb, thumb;
     // CLIE Camera S sets the size in register 0x22 and the quality in 0x20: standard, fine or economy.
     uint32_t width = 1600, height = 1200;
@@ -150,9 +154,10 @@ void ClieNz90Camera::Capture() {
     const uint32_t scale = quality == 1 ? 20 : quality == 2 ? 80 : 40;
     picture(width, height, rgb);
     picture(160, 120, thumb);
-    file = baselineJpeg(rgb.data(), width, height, scale, thumb.data());
+    auto file = baselineJpeg(rgb.data(), width, height, scale, thumb.data());
     // CamLib reads whole 16 bit words.
     if (file.size() & 1) file.push_back(0);
+    files.push_back(std::move(file));
 }
 
 void ClieNz90Camera::Vendor() {
@@ -168,7 +173,7 @@ void ClieNz90Camera::Vendor() {
         case 0xb9ff: {
             uint8_t data[9]{uint8_t(number)};
             if (number == 0x12) {
-                const uint32_t size = uint32_t(file.size());
+                const uint32_t size = FileSize();
                 for (unsigned i = 0; i < 4; ++i) data[5 + i] = uint8_t(size >> (24 - 8 * i));
             } else {
                 std::memcpy(data + 1, &registers[number * 8], 8);
@@ -187,8 +192,10 @@ void ClieNz90Camera::Vendor() {
             return;
         }
         case 0xb003:
-            Capture();
             Send(millisecond, code, 0);
+            // No room for another picture or its reports. CamLib never has more than 9 waiting.
+            if (files.size() == maxFiles || reportCount + 5 > reports.size()) return;
+            Capture();
             Send(20 * millisecond, code, accepted);
             Send(70 * millisecond, code, closed);
             Send(120 * millisecond, code, shutter);
@@ -201,13 +208,13 @@ void ClieNz90Camera::Vendor() {
                 at = at << 8 | reply[i];
                 size = size << 8 | reply[4 + i];
             }
-            blockAt = std::min<uint32_t>(at, uint32_t(file.size()));
-            blockLeft = std::min<uint32_t>(size, uint32_t(file.size()) - blockAt);
+            blockAt = std::min(at, FileSize());
+            blockLeft = std::min(size, FileSize() - blockAt);
             blockReport = 1;
             return;
         }
         case 0xb502: Send(millisecond, code, taken); return;
-        case 0xb505: DropFile(); break;
+        case 0xb505: DropOldest(); break;
     }
     if (request[0] & 0x80) replySize = std::min<uint32_t>(request[6] | request[7] << 8, uint32_t(reply.size()));
     Send(millisecond, code, 0);
@@ -247,7 +254,7 @@ int ClieNz90Camera::In(unsigned to, unsigned endpoint, uint8_t* data, unsigned s
     }
     if (endpoint == 2) {
         const unsigned moved = std::min<unsigned>(size, BlockBytes());
-        std::memcpy(data, &file[blockAt], moved);
+        std::memcpy(data, &files.front()[blockAt], moved);
         blockAt += moved;
         blockLeft -= moved;
         if (!blockLeft && blockReport) {
