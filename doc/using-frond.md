@@ -85,7 +85,7 @@ Newton machines use Exact. The NotePhone telephone, Marco radio, MessagePad 130 
 | [Dell Axim X51v](#dell-axim-x51v) | Windows Mobile 5 | 480×640 colour | SD and CompactFlash | yes | yes | yes | virtual Wi-Fi | ActiveSync via USB |
 | HP iPAQ h4350 | Windows Mobile 2003 | 240×320 colour | SD | yes | yes | yes | virtual Wi-Fi | ActiveSync via native USB or serial |
 | HP iPAQ rx1950 | Windows Mobile 5 | 240×320 colour | SD | yes | yes | | virtual Wi-Fi | ActiveSync, USB and serial |
-| [HP iPAQ rx5915](#hp-ipaq-rx5915) | Windows Mobile 5 | 320×240 colour | SD, 2 GB internal | yes | | yes | virtual Wi-Fi, GPS | ActiveSync, USB and serial |
+| [HP iPAQ rx5915](#hp-ipaq-rx5915) | Windows Mobile 5 | 320×240 colour | SD, 2 GB internal | yes | | yes | virtual Wi-Fi, GPS | ActiveSync over USB |
 | [HP iPAQ 210](#hp-ipaq-210) | Windows Mobile 6 | 480×640 colour | SD, SDHC and CompactFlash | yes | | yes | virtual Wi-Fi, CF Ethernet | USB ActiveSync |
 | [Microsoft Device Emulator](#microsoft-device-emulator) | Pocket PC 2003 SE, Windows Mobile 5 to 6.5.3 | colour, by SDK image | shared folder | yes | yes | | Ethernet, GSM on supported images | ActiveSync over DMA or COM1 |
 | **Windows CE, ARM** | | | | | | | | |
@@ -494,7 +494,7 @@ Under **Connections**, turn on **Virtual Wi-Fi** or **Bluetooth**, then switch t
 
 **Location**, also under **Connections**, is where the GPS receiver is. **Manual position…** takes a latitude and longitude in decimal degrees. **Host location** on Linux reads gpsd running on the same computer, and **Phone location** on Android uses the phone's GPS and asks for permission the first time. **Off** has no satellites in view. The choice is saved with the machine.
 
-ActiveSync works as on the [rx1950](#hp-ipaq-rx1950), over USB or the serial cable.
+ActiveSync works over the USB cable as on the [rx1950](#hp-ipaq-rx1950), in either mode of HP's **ActiveSync Mode** program.
 
 ### HP iPAQ 210
 
@@ -1397,7 +1397,7 @@ What each device has, beyond the [Devices](#devices) table. The additional CLIÉ
 | Low-latency audio | | shorter queue | shorter queue | shorter queue | shorter queue | | shorter queue | | | | | | |  |  |  |  |
 | Microphone | yes | yes | yes | yes | yes | yes | yes | | | yes | yes | | yes | yes | yes | yes | yes |
 | Network | Virtual Wi-Fi | Virtual Wi-Fi | Virtual Wi-Fi | Virtual Wi-Fi | Virtual Wi-Fi, CF Ethernet | CS8900, NE2000, GSM on supported images | CF network card, IR dial-up | Serial and PC Card dial-up, PC Card Ethernet | IR and dial-up modem | IR and dial-up modem | IR and dial-up modem | IR and dial-up modem | IR, serial and PC Card dial-up | Virtual Wi-Fi | Virtual Wi-Fi | Virtual Wi-Fi | Virtual Wi-Fi |
-| Serial port | ActiveSync, RAPI 1 | ActiveSync, RAPI 1 | ActiveSync | ActiveSync | | COM1–3, ActiveSync on COM1 | not offered | yes | yes, the dock | yes | yes | yes | yes |  |  |  |  |
+| Serial port | ActiveSync, RAPI 1 | ActiveSync, RAPI 1 | ActiveSync | | | COM1–3, ActiveSync on COM1 | not offered | yes | yes, the dock | yes | yes | yes | yes |  |  |  |  |
 | USB HotSync | ActiveSync | not offered | ActiveSync | ActiveSync | ActiveSync, USB serial route | | PC Link | | | | | | |  |  |  |  |
 | ActiveSync over DMA | | | | | | yes | | | | | | | |  |  |  |  |
 | Infrared beaming | yes | yes | yes | | | UART2 with guest driver | yes | yes | yes | yes | yes | yes | yes |  |  |  |  |
