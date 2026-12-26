@@ -193,7 +193,8 @@ inline Result unpack(const std::filesystem::path& packedFile, const std::filesys
             sized = true;
         }
         if (written + made > limit) return fail("image", "The file is damaged.");
-        if (made && !writeAllAt(out, output.data(), made, written)) return fail("write", "Could not write the file.");
+        // Holes where the file holds zeros, so a large flash doesn't take all its size.
+        if (made && !writeSparseAt(out, output.data(), made, written)) return fail("write", "Could not write the file.");
         written += made;
         if (progress && !progress(at, uint64_t(total))) return fail("cancelled", "Cancelled.");
     }
@@ -202,7 +203,7 @@ inline Result unpack(const std::filesystem::path& packedFile, const std::filesys
         frondSdFile::get32(trailer) != crc || frondSdFile::get32(trailer + 4) != uint32_t(written))
         return fail("image", "The file is damaged.");
     frondSdFile::Info checked;
-    if (fsync(out) != 0) return fail("write", "Could not write the file.");
+    if (ftruncate(out, off_t(written)) != 0 || fsync(out) != 0) return fail("write", "Could not write the file.");
     if (auto verified = verify(out, checked); !verified.ok) return fail(verified.code == "read" ? "read" : "image", "The file is damaged.");
     if (rename(temp.c_str(), dest.c_str()) < 0) return fail("write", "Could not write the file.");
     syncDir(folderOf(dest));

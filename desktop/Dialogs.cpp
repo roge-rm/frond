@@ -44,6 +44,7 @@
 #include "WindowScale.h"
 #include "ClieHheWindowFit.h"
 #include "PsionWindowFit.h"
+#include "Rx5915WindowFit.h"
 #include "Tg50WindowFit.h"
 #include "Treo650WindowFit.h"
 #include "TungstenTWindowFit.h"
@@ -278,6 +279,7 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
                                  : treo ? tr("Firmware updater (ZIP or EXE)")
                                  : frondFirmware::isTungstenSlider(selected) ? tr("Split ROM ZIP")
                                  : frondFirmware::isH4350(selected) ? tr("DiskOnChip image")
+                                 : frondFirmware::isRx5915(selected) ? tr("Firmware image (DSK1 dump)")
                                  : frondFirmware::isNokiaN900(selected) ? tr("Prepared machine")
                                  : frondFirmware::isNokiaN8x0(selected) ? tr("OneNAND image (onenand.bin)")
                                  : bootNand ? tr("NAND image")
@@ -294,7 +296,7 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
                            : frondFirmware::profile(selected).requiresExplicitNand ? tr("NAND image") : tr("NAND image (optional)"));
         norLabel->setToolTip(zaurus ? tr("A dump of the boot PROM on chip select 0 (CS0).")
                              : mde ? tr("The Device Emulator image: the OS, edition and screen it was built for.")
-                             : treo || psionPro || clieSplit || x51v || selected == Device::automatic ? QString()
+                             : treo || psionPro || clieSplit || x51v || frondFirmware::isRx5915(selected) || selected == Device::automatic ? QString()
                              : bootNand ? tr("The NAND flash image the device boots from.")
                              : tr("The device's NOR flash: the ROM it boots from."));
         nandLabel->setToolTip(zaurus ? tr("A backup of the NAND flash with its spare bytes.")
@@ -928,6 +930,19 @@ MachineSettings::MachineSettings(const frondSessions::Preferences& prefs, bool a
     sienaLanguage->setCurrentIndex(std::max(0, sienaLanguage->findData(prefs.sienaLanguage)));
     sienaForm->addRow(tr("Language"), sienaLanguage);
     layout->addWidget(sienaSettings);
+    romLanguageSettings = new QWidget(this);
+    auto* romLanguageForm = new QFormLayout(romLanguageSettings);
+    romLanguageForm->setContentsMargins(0, 0, 0, 0);
+    romLanguage = new QComboBox(romLanguageSettings);
+    romLanguage->setObjectName("romLanguage");
+    romLanguage->addItem(tr("Original"), QString());
+    romLanguage->addItem(tr("English"), "english");
+    romLanguage->setCurrentIndex(std::max(0, romLanguage->findData(prefs.romLanguage)));
+    romLanguageForm->addRow(tr("Language"), romLanguage);
+    romLanguageNote = new QLabel(tr("A change takes effect at the next hard reset."), romLanguageSettings);
+    romLanguageNote->setWordWrap(true);
+    romLanguageForm->addRow(romLanguageNote);
+    layout->addWidget(romLanguageSettings);
     auto* display = new QGroupBox(tr("Display"), this);
     auto* displayLayout = new QVBoxLayout(display);
     displayLayout->addLayout(modelRow);
@@ -1586,6 +1601,11 @@ QSize deviceWindowSize(Device device, bool keyboard, frondSessions::JogControls 
         const auto fit = upstreamDWindowFit(device == frondFirmware::treo600Device ? UpstreamDModel::treo600 : UpstreamDModel::zire71, keyboard);
         return {fit.width, fit.height};
     }
+    if (frondFirmware::isRx5915(device) && !screenOnly) {
+        // It starts in landscape, with the strip beside the screen.
+        const auto fit = rx5915WindowFit(true);
+        return {fit.width, fit.height};
+    }
     if (screenOnly) {
         // Only the LCD and a Palm's silkscreen; the Zaurus clamshell shows its panel turned a quarter.
         width = display.width;
@@ -1723,6 +1743,7 @@ frondSessions::Preferences MachineSettings::values() const {
         prefs.workaboutNicd = workaboutBattery->currentData().toBool();
     }
     if (int(device) == deviceTypePsionSiena) prefs.sienaLanguage = sienaLanguage->currentData().toString();
+    if (frondFirmware::isRx5915(device)) prefs.romLanguage = romLanguage->currentData().toString();
     if (newMachine && deviceTypeIsPsionStrongArm5(int(device))) {
         prefs.strongArmRamMib = strongArmRam->currentData().toInt();
         if (frondFirmware::isNetPad(device)) {
@@ -2000,6 +2021,8 @@ void MachineSettings::setDevice(Device device) {
     const bool osarisSetup = newMachine && int(device) == deviceTypeOregonOsaris;
     workaboutSettings->setVisible(deviceTypeIsWorkabout5(int(device)));
     sienaSettings->setVisible(newMachine && int(device) == deviceTypePsionSiena);
+    romLanguageSettings->setVisible(frondFirmware::isRx5915(device));
+    romLanguageNote->setVisible(!newMachine);
     const int laser = workaboutSerial->findData("laser");
     const bool originalWorkabout = int(device) == deviceTypePsionWorkabout;
     const bool lockedLaser = originalWorkabout && !newMachine && originalPreferences.workaboutSerial == "laser";

@@ -142,6 +142,7 @@ enum DeviceType5 {
     deviceTypeEmate300 = 142,
     deviceTypeNewtonMp2000 = 143,
     deviceTypeNewtonMp2100 = 144,
+    deviceTypeRx5915 = 145,
     // 150 to 170 are kept for the group D boards.
     deviceTypePalmTungstenE = 150,
     deviceTypePalmZire21 = 151,

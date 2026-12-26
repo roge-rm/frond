@@ -79,6 +79,8 @@ class UsbBusHost {
     void Tick(uint64_t nowNs);
     // Optional RNDIS host for RNDIS devices; owned by the caller, set before Attach.
     void SetRndis(RndisHost* host) { rndis = host; }
+    // How long the first descriptor after a port reset may take.
+    void SetFirstAnswer(uint64_t ns) { firstAnswerNs = ns; }
     // Asks for the next bulk IN packet at once. Else one a frame.
     void SetBulkInAtOnce(bool on) { bulkInAtOnce = on; }
     // Needed for Mode::drive; owned by the caller, set before Attach.
@@ -172,6 +174,7 @@ class UsbBusHost {
     uint64_t addressAt{0};
     Control control;
     unsigned step{0};
+    uint64_t firstAnswerNs{controlTimeoutNs};
     uint8_t maxPacket0{8}, configuration{0};
     uint16_t configLength{0}, vendor{0}, product{0};
     std::vector<uint8_t> configDescriptor;

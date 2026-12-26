@@ -1066,6 +1066,10 @@ namespace {
             cout << "this device has no NAND image" << endl;
             return;
         }
+        if (const char* refusal = nandRawImageRefusal(chip)) {
+            cout << refusal << endl;
+            return;
+        }
         // The raw image, main then spare bytes of each page, as --nand takes it.
         std::ofstream out(args[0], std::ios::binary | std::ios::trunc);
         std::vector<uint8_t> page(nandPageBytes(chip));

@@ -20,8 +20,10 @@ class Pxa270Ohci {
     struct ExternalDma {
         std::function<bool(uint32_t, unsigned)> range;
         std::function<bool(uint32_t, void*, unsigned, bool)> access;
+        // Ports on the root hub, 1 to 3. A device goes on the first.
+        unsigned ports = 1;
     };
-    // SA-1101 uses the same OHCI registers with a board-mapped one-port aperture.
+    // The SA-1101 (one port) and the S3C2442 (two) have the same OHCI registers, which their boards map.
     Pxa270Ohci(ExternalDma dma, std::function<void(bool)> irq, std::function<void()> reschedule);
     bool AccessRegister(unsigned index, bool write, uint32_t& value);
     void ResetController();
@@ -44,7 +46,17 @@ class Pxa270Ohci {
     bool Mouse(uint8_t buttons, int8_t dx, int8_t dy);
     bool FinishPrint(RawPrintJob::Output output, void* context);
     void Eject();
-    bool Attached() const { return drive || accessory; }
+    bool Attached() const { return drive || accessory || device; }
+    // A board's own chip on the bus, there while it has power. Its owner keeps its state.
+    struct Device {
+        static constexpr int nak = -1, stall = -2, noResponse = -3;
+        virtual ~Device() = default;
+        // One packet: pid 0 setup, 1 out, 2 in. The bytes taken or given, or one of the three above.
+        virtual int Packet(unsigned address, unsigned endpoint, unsigned pid, uint8_t* data, unsigned length) = 0;
+        virtual void Reset() = 0;
+    };
+    // Null takes it off. Not with a drive or an accessory attached.
+    void SetDevice(Device* value);
     void ResetMedia();
     int PeripheralPacket(unsigned address, unsigned endpoint, unsigned pid, bool toggle,
                          uint8_t* data, unsigned length);
@@ -68,7 +80,7 @@ class Pxa270Ohci {
     void SyncPort();
     void SyncIrq();
     void RunFrame();
-    bool ServiceList(uint32_t& current, unsigned& budget, bool& foundTransfer);
+    bool ServiceList(uint32_t& current, unsigned& budget, bool& foundTransfer, bool periodic);
     bool DmaRange(uint32_t address, unsigned size) const;
     bool Dma(uint32_t addr, void* data, unsigned size, bool write);
     bool Transfer(uint32_t start, uint32_t end, uint8_t* data, unsigned count, bool write);
@@ -82,6 +94,7 @@ class Pxa270Ohci {
     RegisterArray registers{};
     std::unique_ptr<UsbDrive> drive;
     std::unique_ptr<UsbAccessory> accessory;
+    Device* device = nullptr;
     bool clockEnabled = false, portPowered = false;
     uint64_t now = 0, nextFrame = 0, portResetAt = 0, doneAt = 0;
     uint64_t setupPackets = 0, sectorsRead = 0;

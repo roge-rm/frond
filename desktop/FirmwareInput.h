@@ -31,6 +31,7 @@
 #include "jornada820_image.h"
 #include "magiccap_image.h"
 #include "p900_image.h"
+#include "rx5915_image.h"
 
 namespace frondFirmware {
 // The devices the desktop starts. Settings and the core get the device's fixed name from
@@ -232,6 +233,18 @@ inline ClieArchive clieArchive(QFile& file) {
     return archive;
 }
 
+// What rx5915Image makes of a file. Only files that start like one of its cases are read whole.
+inline rx5915Image::Status rx5915Firmware(QFile& file, rx5915Image::Info* info = nullptr) {
+    const auto size = file.size();
+    if (size < 512 || size > qint64(rx5915Image::maxInputBytes) || !file.seek(0)) return rx5915Image::Status::unrelated;
+    const auto head = file.read(rx5915Image::headBytes);
+    if (!rx5915Image::IsCandidate(reinterpret_cast<const uint8_t*>(head.constData()), size_t(head.size()), uint64_t(size)) ||
+        !file.seek(0))
+        return rx5915Image::Status::unrelated;
+    const auto bytes = file.readAll();
+    return rx5915Image::Inspect(reinterpret_cast<const uint8_t*>(bytes.constData()), size_t(bytes.size()), info);
+}
+
 inline bool isHp360lx(Device device) { return int(device) == deviceTypeHp360lx; }
 inline bool isPsionPro(Device device) { return int(device) == deviceTypePsion5mxPro; }
 inline bool isNetBook(Device device) { return int(device) == deviceTypePsionNetBook; }
@@ -290,6 +303,7 @@ inline bool nandBootDevice(Device device) {
 inline bool singleNandDevice(Device device) { return nandBootDevice(device) || isH4350(device) || isMaemo(device); }
 
 inline QString deviceName(Device device) { return QString::fromUtf8(profile(device).displayName); }
+inline bool isRx5915(Device device) { return int(device) == deviceTypeRx5915; }
 inline bool isZodiac(Device device) {
     return device != Device::automatic && profile(device).board == DeviceBoard5::imx1Zodiac;
 }
@@ -298,7 +312,7 @@ inline bool isZodiac(Device device) {
 inline bool gdbServer(Device device) {
     if (device == Device::automatic) return true;
     const auto board = profile(device).board;
-    return board != DeviceBoard5::imx1Zodiac && board != DeviceBoard5::s3c2442Rx1950 &&
+    return board != DeviceBoard5::imx1Zodiac && board != DeviceBoard5::s3c2442Rx1950 && !isRx5915(device) &&
            board != DeviceBoard5::s3c2410Z22 && !deviceTypeIsPsionEpoc5(int(device)) && !isHp360lx(device) &&
            !isSibo(device) && !isMde(device) && !isIpaq210(device) && (!isClieSplit(device) || deviceTypeIsClieNx5(int(device))) && !isMaemo(device) &&
            !deviceTypeIsJornada5(int(device));
@@ -377,7 +391,7 @@ inline bool palmOs(Device device) {
 }
 // Windows CE installs through the SD card.
 inline bool installsToCard(Device device) {
-    return isH4350(device) || (device != Device::automatic && (profile(device).board == DeviceBoard5::s3c2442Rx1950 || isIpaq210(device)));
+    return isH4350(device) || isRx5915(device) || (device != Device::automatic && (profile(device).board == DeviceBoard5::s3c2442Rx1950 || isIpaq210(device)));
 }
 // A Psion (EPOC): installs .sis files and reaches its C: drive over the PLP link.
 inline bool isPsion(Device device) {
@@ -394,7 +408,7 @@ inline bool infraredPrinter(Device device) {
 }
 inline bool serialPrinter(Device device) { return psionLink(device) || ((isSibo(device) || isHp360lx(device)) && capabilities(device).serial); }
 inline bool headphonesSupported(Device device) {
-    return int(device) == deviceTypeEmate300 || isH4350(device) || isIpaq210(device) || isZaurus(device) || isClieHhe(device) || isMaemo(device) ||
+    return int(device) == deviceTypeEmate300 || isH4350(device) || isIpaq210(device) || isRx5915(device) || isZaurus(device) || isClieHhe(device) || isMaemo(device) ||
            deviceTypeIsClieTjCodec5(int(device)) || deviceTypeIsClieNx5(DeviceType5(int(device))) || int(device) == deviceTypeAximX51v ||
            int(device) == deviceTypeHpJornada720 ||
            int(device) == deviceTypeHpJornada728 || deviceProfileHasPalmBoardInputs5(int(device));
@@ -420,7 +434,7 @@ inline bool usbNetwork(Device device) {
 // These cores start on Fast and need an explicit Exact override.
 inline bool coreDefaultsFast(Device device) {
     return isRita(device) || isZaurus(device) || device == Device::zire31 || nandBootDevice(device) || deviceTypeIsPsionEpoc5(int(device)) ||
-           deviceTypeIsPsion5mxFamily5(int(device)) || isTreo(device) || device == tungstenT5Device || device == lifeDriveDevice || int(device) == deviceTypePalmTungstenC || int(device) == deviceTypePalmTungstenT3 || isMde(device) || isH4350(device) || isIpaq210(device) || device == aximX51vDevice || deviceTypeIsPalmOmap15xx5(int(device)) || (isClieSplit(device) && !deviceTypeIsClieNx5(int(device))) || isNokiaN8x0(device);
+           deviceTypeIsPsion5mxFamily5(int(device)) || isTreo(device) || device == tungstenT5Device || device == lifeDriveDevice || int(device) == deviceTypePalmTungstenC || int(device) == deviceTypePalmTungstenT3 || isMde(device) || isH4350(device) || isIpaq210(device) || device == aximX51vDevice || deviceTypeIsPalmOmap15xx5(int(device)) || (isClieSplit(device) && !deviceTypeIsClieNx5(int(device))) || isNokiaN8x0(device) || isRx5915(device);
 }
 // A 68k device has no JIT to pick and the HP 360LX and Jornadas always run Exact.
 inline bool engineChoice(Device device) {
@@ -745,6 +759,7 @@ inline magiccapImage::Result magiccapRom(QFile& rom) {
 inline Device detectDevice(const QString& norPath) {
     QFile nor(norPath);
     if (!QFileInfo(norPath).isFile() || !nor.open(QIODevice::ReadOnly)) return Device::automatic;
+    if (rx5915Firmware(nor) == rx5915Image::Status::accepted) return static_cast<Device>(deviceTypeRx5915);
     if (const auto newton = detectNewton(nor); newton.bootable(true))
         return static_cast<Device>(newton.device);
     const auto magiccap = magiccapRom(nor);
@@ -825,7 +840,18 @@ inline QString validateFiles(Device chosen, const QString& norPicked, const QStr
         return isPsionPro(chosen) ? QStringLiteral("Choose the Series 5mx Pro v1.09 bootloader image.")
                  : nandBootDevice(chosen) ? QStringLiteral("Choose a readable Palm Z22 NAND image.")
                  : isIpaq210(chosen) ? QStringLiteral("Choose HPImage.bin for the HP iPAQ 210.")
+                 : isRx5915(chosen) ? QStringLiteral("Choose the DSK1 dump of the HP iPAQ rx5915.")
                                       : QStringLiteral("Choose a readable firmware file.");
+    rx5915Image::Info rx5915;
+    const auto rx5915Status = rx5915Firmware(nor, &rx5915);
+    if (rx5915Status == rx5915Image::Status::accepted && (chosen == Device::automatic || isRx5915(chosen))) {
+        if (!nandPath.isEmpty()) return QStringLiteral("The HP iPAQ rx5915 takes one firmware image.");
+        if (resolved) *resolved = static_cast<Device>(deviceTypeRx5915);
+        return {};
+    }
+    if (isRx5915(chosen) || rx5915Status == rx5915Image::Status::accepted ||
+        (rx5915Status == rx5915Image::Status::userStore && chosen == Device::automatic))
+        return QString::fromStdString(rx5915Image::Message(rx5915Status, rx5915));
     const auto newton = detectNewton(nor);
     if (newton.bootable(anyFirmware || (unsupported && unsupported->allowed))) {
         if (chosen != Device::automatic && int(chosen) != newton.device)

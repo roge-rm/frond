@@ -46,6 +46,14 @@ class UsbHostBridge {
         std::function<uint64_t()> plugReadyAt;
         UsbBusHost::Mode mode{UsbBusHost::Mode::normal};
         std::function<void()> ethernetDown{};
+        // Optional: the host behind a USB serial device on StartCable. serialPoll runs once a millisecond while the
+        // device is up, with the number of times it has come up.
+        UsbBusHost::Link serial{};
+        std::function<void(uint64_t, uint32_t)> serialPoll{};
+        // How long the device may take to answer after a port reset.
+        uint64_t firstAnswerNs{UsbBusHost::controlTimeoutNs};
+        // The wait before the first RNDIS query.
+        uint64_t rndisQueryDelayNs{0};
         // For a guest that spins until its packets are gone.
         bool bulkInAtOnce{false};
         // Optional, for Windows Mobile: a sync that waits for the handheld to connect. When the handheld stops

@@ -82,7 +82,7 @@ The full manual is [Using Frond](doc/using-frond.md).
 | Handspring | Visor, Visor Deluxe, Solo, Platinum, Edge, Prism, Neo and Pro, Treo 90, 180, 180g, 270 and 300 |
 | Sony CLIÉ | S300, S320, S360, SJ22, SJ33, SL10, T415, T600C, T615C, T625C, T650C, T675C, N600C, N610C, N700C, N710C, N770C, NR70, NR70V, NX60, NX70V, NX73V, NX80V, NZ90, TG50, TH55, TJ25, TJ27, TJ35, TJ37, UX40, UX50, VZ90 |
 | Other Palm OS | AlphaSmart Dana and Dana Wireless, Tapwave Zodiac 1 and 2, IBM WorkPad c500, HandEra 330, TRGpro, Acer s11, Legend P168 |
-| Windows Mobile | Dell Axim X51v, HP iPAQ 210, h4350 and rx1950, Microsoft Device Emulator (Pocket PC 2003 SE to Windows Mobile 6.5.3) |
+| Windows Mobile | Dell Axim X51v, HP iPAQ 210, h4350, rx1950 and rx5915, Microsoft Device Emulator (Pocket PC 2003 SE to Windows Mobile 6.5.3) |
 | Windows CE | HP 360LX, HP Jornada 720, 728 and 820 |
 | Psion SIBO | Series 3, 3a, 3c and 3mx, Siena, Workabout and Workabout MX, Acorn Pocket Book and Pocket Book II |
 | Psion EPOC | Series 5, 5mx, 5mx Pro and 7, Revo, Revo Plus (Diamond Mako), Revo 618c, netBook, netPad, Ericsson MC218, Oregon Osaris, Geofox One |

@@ -306,7 +306,7 @@ namespace frondDesktopSync {
 
 Protocol protocol(frondFirmware::Device device) {
     if (device == frondFirmware::Device::automatic) return Protocol::none;
-    if (int(device) == deviceTypeRx1950 || int(device) == deviceTypeIpaq210 ||
+    if (int(device) == deviceTypeRx1950 || frondFirmware::isRx5915(device) || int(device) == deviceTypeIpaq210 ||
         int(device) == deviceTypeAximX51v || frondFirmware::isMde(device))
         return Protocol::activeSync;
     if (deviceTypeIsNewton5(int(device)) && frondFirmware::capabilities(device).serial) return Protocol::newton;

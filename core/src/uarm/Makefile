@@ -34,6 +34,10 @@ SOURCE_CXX =		 					\
 	uarm/h4350_doc_image.cpp \
 	uarm/vz90_doc_image.cpp \
 	uarm/x51v_doc_image.cpp \
+	uarm/mdoc_h1.cpp \
+	uarm/rx5915_doc_image.cpp \
+	uarm/rx5915_english.cpp \
+	uarm/ce_lzx.cpp \
 	uarm/mbx2700g_2d.cpp \
 	uarm/mbx2700g_3d.cpp \
 	uarm/mbx2700g_pvrtc.cpp \
@@ -96,6 +100,11 @@ SOURCE_CXX =		 					\
 	uarm/acx100.cpp					\
 	uarm/wifi_access_point.cpp			\
 	uarm/rx1950_nand_image.cpp			\
+	uarm/rx5915_image.cpp				\
+	uarm/rx5915_board.cpp				\
+	uarm/sirf_gps.cpp					\
+	uarm/libertas_gspi.cpp				\
+	uarm/rx5915_boot.cpp				\
 	uarm/soc_PXA3xx.cpp \
 	uarm/pxa3xx_Registers.cpp \
 	uarm/pxa3xx_DFC.cpp \
@@ -269,6 +278,7 @@ SOURCE_CXX =		 					\
 	uarm/LibertasCF.cpp \
 	uarm/LibertasSdio.cpp \
 	uarm/Bcm2045.cpp \
+	uarm/Bcm2045Usb.cpp \
 	uarm/HostNetwork.cpp			\
 	uarm/HostNetworkWin.cpp			\
 	uarm/HostSerial.cpp			\

@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 
 #include "CPU.h"
 #include "MMU.h"
@@ -180,7 +181,7 @@ S3c2442Machine::S3c2442Machine(const S3c2442Options& options)
     : intc(options.deviceEmulator),
       clock(options.crystal, options.deviceEmulator ? S3cClock::Model::s3c2410 :
                              options.s3c2410 ? S3cClock::Model::z22 : S3cClock::Model::s3c2442),
-      pwm(options.deviceEmulator), usbDevice(options.s3c2410), dma(options.deviceEmulator), iis(options.deviceEmulator),
+      pwm(options.deviceEmulator), usbDevice(options.s3c2410), dma(options.deviceEmulator), iis(options.deviceEmulator, options.iisManualFlags),
       gpio(options.deviceEmulator, options.deviceEmulator ? deviceEmulatorBoardEints : 0),
       uarts{S3cUart(0, options.deviceEmulator), S3cUart(1, options.deviceEmulator),
                                         S3cUart(2, options.deviceEmulator)},
@@ -191,6 +192,7 @@ S3c2442Machine::S3c2442Machine(const S3c2442Options& options)
     pwm.reset();
     watchdog.reset(!options.deviceEmulator);
     rtc.binaryYear = options.rtcBinaryYear;
+    rtc.bcdBaseYear = options.rtcBcdBaseYear;
     rtc.reset(options.rtcStart);
     sdi.reset();
     usbDevice.reset();
@@ -210,7 +212,7 @@ S3c2442Machine::S3c2442Machine(const S3c2442Options& options)
     lcd.reset();
     nand.reset();
     std::memset(steppingstone, 0, sizeof steppingstone);
-    iic.device = &codec;
+    if (options.rx1950Board) iic.device = &codec;
     wifi.airSend = [this](const uint8_t* f, size_t n, unsigned ch, uint64_t now) {
         if (accessPointOn) accessPoint.stationFrame(f, n, ch, now);
     };
@@ -268,6 +270,8 @@ S3c2442Machine::~S3c2442Machine() {
 bool S3c2442Machine::loadRam(uint32_t physical, const uint8_t* data, size_t size) {
     if (physical < sdramBase || uint64_t(physical) + size > uint64_t(sdramBase) + options.ramBytes) return false;
     std::memcpy(ramBuffer + (physical - sdramBase), data, size);
+    // The loader does this at a wake too, in the middle of a run.
+    cpuSpinRecheck(cpuCore);
     return true;
 }
 
@@ -277,16 +281,38 @@ void S3c2442Machine::start(uint32_t pc) {
     undefinedPending = false;
 }
 
-// An undefined instruction stops the run, as the CPU also takes one for forms it doesn't model. Two are
-// the guest's own and go to its handler, as on the real ARM920T: VFP (coprocessors 10 and 11), which the
-// kernel probes for and the chip doesn't have, and Windows CE's breakpoint 0xe6000010 (DebugBreak), which
-// the kernel takes as a breakpoint exception. The first other one in a batch is the one reported.
+bool S3c2442Machine::startMapped(uint32_t pc, uint32_t control, uint32_t ttb, uint32_t domains) {
+    start(pc);
+    auto state = std::make_unique<Arm920SavedState>();
+    if (!cpuArm920CaptureState(cpuCore, *state)) return false;
+    state->control = control;
+    state->ttb = ttb & 0xffffc000u;
+    state->transTablPA = control & 1 ? state->ttb : MMU_DISABLED_TTP;
+    state->domainCfg = domains;
+    state->mmuS = control >> 8 & 1;
+    state->mmuR = control >> 9 & 1;
+    state->vectorBase = control & 0x2000 ? 0xffff0000u : 0;
+    state->icacheEnabled = control & 0x1000;
+    state->icacheRoundRobin = control & 0x4000;
+    cpuArm920ApplyState(cpuCore, *state);
+    return true;
+}
+
+// The guest's handler takes the exception, as on the real ARM920T, and the CPU logs the first ones. With
+// stopOnUndefined the run stops there instead, to find forms the CPU doesn't model, except for two that
+// are the guest's own: VFP (coprocessors 10 and 11), which the kernel probes for and the chip doesn't
+// have, and Windows CE's breakpoint 0xe6000010 (DebugBreak). The first other one in a batch is the one
+// reported. instr is 0 for an access the data cache can't model, which always stops.
 void S3c2442Machine::undefinedTaken(void* context, uint32_t pc, uint32_t instr) {
     auto& m = *static_cast<S3c2442Machine*>(context);
     const bool coprocessor = ((instr >> 24) & 0xf) == 0xe || ((instr >> 25) & 7) == 6;
     const bool vfpProbe = instr && coprocessor && ((instr >> 9) & 7) == 5;
     if (vfpProbe) { ++m.vfpProbes; return; }
     if (instr == 0xe6000010) { ++m.breakpoints; return; }
+    if (instr) {
+        ++m.undefineds;
+        if (!m.stopOnUndefined) return;
+    }
     if (m.undefinedPending) return;
     m.undefinedPending = true;
     m.undefinedStopPc = pc;
@@ -343,7 +369,7 @@ bool S3c2442Machine::cacheCheck(void* context, uint32_t address, uint32_t size, 
     if (address < 0x08000000) {
         // The Device Emulator keeps data accesses coherent. Even cached mappings use
         // the NOR bus for writes and for reads in flash command modes.
-        if (m.boardBus) return size <= 0x08000000 - address;
+        if (m.boardBus) return m.boardBus->flashCacheable() && size <= 0x08000000 - address;
         return (address & (sizeof m.steppingstone - 1)) + size <= sizeof m.steppingstone;
     }
     // The Pocket PC 2003 SE display driver maps the LCD registers cacheable.
@@ -363,7 +389,7 @@ bool S3c2442Machine::access(void* context, uint32_t address, uint_fast8_t size, 
     if (address < 0x08000000) {
         if (m.boardBus) {
             if (m.boardBus->flashAccess(address, size, write, data)) return true;
-            return m.refuse(address, size, write, 0, "NOR flash access outside the mapped chip");
+            return m.refuse(address, size, write, 0, m.boardBus->flashRefusal());
         }
         const uint32_t at = address & (sizeof m.steppingstone - 1);
         if (at + size > sizeof m.steppingstone) return m.refuse(address, size, write, 0, "steppingstone overrun");
@@ -410,9 +436,10 @@ bool S3c2442Machine::mmio(uint32_t address, unsigned size, bool write, uint32_t&
     // The SFRs see the time at the instruction doing the access, and the run goes on from the instruction
     // after it, as the access may have moved the next event. Both engines run the same way: Fast's
     // translated code never makes SFR accesses, the interpreter does them (S3c2442Machine::run).
-    catchUp();
-    cpuSetSlowPath(cpuCore, SLOW_PATH_REASON_RESCHEDULE);
-    sfrAccessed = true;
+    boardSync();
+    if (options.apbClocks && address >= 0x48000000 && address < 0x60000000 && base != 0x4e000000 && base != 0x51000000 &&
+        base != 0x53000000 && base != 0x58000000 && clock.hclk())
+        advance(uint64_t(address < 0x50000000 ? options.ahbClocks : options.apbClocks) * cpuHz() / clock.hclk());
 
     if (boardBus) {
         const auto access = boardBus->ioAccess(address, size, write, value);
@@ -421,7 +448,7 @@ bool S3c2442Machine::mmio(uint32_t address, unsigned size, bool write, uint32_t&
             return true;
         }
         if (access == S3cAccess::unsupported)
-            return refuse(address, size, write, value, "Device Emulator board register access");
+            return refuse(address, size, write, value, boardBus->ioRefusal());
     }
     if (!options.deviceEmulator && (address & 0xf8000000) == 0x28000000) {
         // nGCS5, the debug board on a development unit (LEDs at 0x28000000, a chip eboot probes at
@@ -904,8 +931,25 @@ void S3c2442Machine::advance(uint64_t cpuCycles) {
         if (frames) audioFrames(frames);
     }
     if (elapsedNs >= wifiNext) wifiService();
+    if (elapsedNs >= boardNextNs) boardBus->boardTick(elapsedNs);
     // A watchdog reset (watchdog.resetRequested) waits for the run loop, as this runs inside SFR accesses.
     updateLines();
+}
+
+void S3c2442Machine::boardSync() {
+    catchUp();
+    cpuSetSlowPath(cpuCore, SLOW_PATH_REASON_RESCHEDULE);
+    sfrAccessed = true;
+}
+
+void S3c2442Machine::boardAdvance(uint64_t ns) { advance(uint64_t(__uint128_t(ns) * cpuHz() / 1000000000)); }
+
+void S3c2442Machine::boardWait(uint64_t ns) {
+    // An interrupt the CPU takes now comes first. Both engines use Fast's events, so they wait alike.
+    const uint32_t cpsr = cpuGetRegExternal(cpuCore, ARM_REG_NUM_CPSR);
+    if (ns <= elapsedNs || (intc.irq() && !(cpsr & 0x80)) || (intc.fiq() && !(cpsr & 0x40))) return;
+    const uint64_t cycles = uint64_t((__uint128_t(ns - elapsedNs) * cpuHz() + 999999999) / 1000000000);
+    advance(std::min(cycles, cyclesToEvent(false, true)));
 }
 
 void S3c2442Machine::emitPwmTone(uint64_t fromNs) {
@@ -959,6 +1003,7 @@ uint64_t S3c2442Machine::cyclesToEvent(bool wakeOnly, bool fast) const {
     // batch ends at the first instruction that reaches it.
     if (hostNextNs != UINT64_MAX && hostService)
         consider(hostNextNs <= elapsedNs ? 0 : hostNextNs - elapsedNs, 1000000000, nsRest);
+    if (boardNextNs != UINT64_MAX) consider(boardNextNs <= elapsedNs ? 0 : boardNextNs - elapsedNs, 1000000000, nsRest);
     if (!wakeOnly) {
         const uint32_t timers = fast ? (~intc.intmsk >> s3cIrq::timer0) & 0x1f : 0x1f;
         consider(std::min({pwm.ticksToEvent(timers), watchdog.ticksToEvent(), adc.ticksToEvent()}), peripheralHz(), pclkRest);
@@ -1002,11 +1047,13 @@ void S3c2442Machine::audioRate(uint64_t& numerator, uint64_t& denominator) const
 // ASSUMPTION "UDA1380 power on GPJ0": the codec is off only while GPJ0 is an output driven low (wavedev.dll
 // writes GPJDAT bit 0 and nothing seen sets GPJCON).
 bool S3c2442Machine::codecPowered() const {
+    if (!options.rx1950Board) return false;
     const bool output = (gpio.con[S3cGpio::j] & 3) == 1;
     return !output || (gpio.dat[S3cGpio::j] & 1);
 }
 
 void S3c2442Machine::codecPins() {
+    if (!options.rx1950Board) return;
     const bool high = (gpio.con[S3cGpio::d] & 3) == 1 && (gpio.dat[S3cGpio::d] & 1);
     if (high && !codecResetHigh) codec.reset();
     codecResetHigh = high;
@@ -1050,6 +1097,7 @@ void S3c2442Machine::setSdCard(VSD* card) {
 }
 
 bool S3c2442Machine::wifiPowered() const {
+    if (!options.rx1950Board) return false;
     auto drivenHigh = [&](S3cGpio::Port port, unsigned bit) {
         return ((gpio.con[port] >> (2 * bit)) & 3) == 1 && (gpio.dat[port] >> bit & 1);
     };
@@ -1063,7 +1111,7 @@ bool S3c2442Machine::wifiLive() const {
 }
 
 void S3c2442Machine::wifiPins() {
-    if (options.deviceEmulator) return;
+    if (options.deviceEmulator || !options.rx1950Board) return;
     const bool live = wifiLive();
     if (live != wifiLiveWas) {
         if (wifi.trace) {
@@ -1081,6 +1129,7 @@ void S3c2442Machine::wifiPins() {
 }
 
 void S3c2442Machine::wifiService() {
+    if (!options.rx1950Board) return;
     if (wifiLiveWas) {
         wifi.advance(elapsedNs);
         const bool listening = accessPointOn && wifi.listening() == WifiAccessPoint::apChannel;
@@ -1116,8 +1165,10 @@ void S3c2442Machine::wifiEthernetIn(const uint8_t* frame, size_t size) {
 }
 
 bool S3c2442Machine::sdPowered() const {
-    const bool output = ((gpio.con[S3cGpio::j] >> 2) & 3) == 1;
-    return !output || (gpio.dat[S3cGpio::j] & 2);
+    const int bit = options.sdPowerBit;
+    if (bit < 0) return true;
+    const bool output = ((gpio.con[S3cGpio::j] >> (2 * bit)) & 3) == 1;
+    return !output || (gpio.dat[S3cGpio::j] >> bit & 1);
 }
 
 void S3c2442Machine::sdPowerPins() {
@@ -1144,6 +1195,7 @@ void S3c2442Machine::sdiService() {
 // GPA1 drives the speaker amplifier (wavedev.dll sets it with no headphones in and clears it with them).
 uint32_t S3c2442Machine::audioGain() const {
     if (options.deviceEmulator) return 65536;
+    if (boardCodec) return boardCodec->audible(headphonesIn()) ? 65536 : 0;
     if (!codecPowered() || !codec.dacOn()) return 0;
     const bool amplifier = !(gpio.con[S3cGpio::a] & 2) && (gpio.dat[S3cGpio::a] & 2);
     const bool phones = headphonesIn() && codec.headphoneDriverOn();
@@ -1166,7 +1218,7 @@ void S3c2442Machine::disarmMicrophone() {
 AudioInputDemand S3c2442Machine::microphoneDemand() const {
     AudioInputDemand d;
     d.fenced = microphoneFences != 0;
-    d.active = iis.receiving() && (options.deviceEmulator || (codecPowered() && codec.adcOn()));
+    d.active = iis.receiving() && (options.deviceEmulator || adcOn());
     d.route = AudioInputRoute::internalMic;
     uint64_t numerator = 0, denominator = 1;
     audioRate(numerator, denominator);
@@ -1179,7 +1231,7 @@ void S3c2442Machine::audioFrames(uint64_t frames) {
     uint64_t numerator = 0, denominator = 1;
     audioRate(numerator, denominator);
     const bool listening = !boardVoiceAudio && iis.receiving() &&
-                           (options.deviceEmulator || (codecPowered() && codec.adcOn()));
+                           (options.deviceEmulator || adcOn());
     for (uint64_t i = 0; i < frames; ++i) {
         int16_t in[2] = {0, 0}, out[2] = {0, 0};
         if (listening) {
@@ -1187,10 +1239,12 @@ void S3c2442Machine::audioFrames(uint64_t frames) {
                 ? microphone->pull(microphone->context, AudioInputRoute::internalMic, uint32_t(numerator), uint32_t(denominator))
                 : 0;
             if (options.deviceEmulator) in[0] = in[1] = sample;
+            else if (boardCodec) boardCodec->record(sample, in);
             else codec.record(sample, in);
         }
         if (iis.frame(out, in)) {
-            if (!options.deviceEmulator) codec.play(out[0], out[1]);
+            if (boardCodec) boardCodec->play(out[0], out[1], headphonesIn());
+            else if (!options.deviceEmulator) codec.play(out[0], out[1]);
             if (pcmSink && !boardVoiceAudio) pcmSink(out[0], out[1], audioGain());
         }
         pumpAudioDma();
@@ -1240,7 +1294,8 @@ uint64_t S3c2442Machine::audioCyclesToEvent(bool wakeOnly, bool frameBoundary) c
 
 // EINT0-3 and the RTC alarm by their SRCPND bits, EINT4-15 by EINTPEND where EINTMASK lets them through.
 uint32_t S3c2442Machine::wakeSources() const {
-    return (intc.srcpnd & (0xfu | (1u << s3cIrq::rtc))) | (gpio.eintpend & ~gpio.eintmask & 0xfff0);
+    return (intc.srcpnd & (0xfu | (1u << s3cIrq::rtc))) |
+           (gpio.eintpend & (~gpio.eintmask | options.maskedWakeEints) & 0xfff0);
 }
 
 // Asleep the CPU's clock is off; the cycles are the budget's measure of time at the rate it slept at.
@@ -1302,6 +1357,7 @@ void S3c2442Machine::hardReset(uint32_t cause) {
     // The codec's power pin goes back to an input with the GPIO block.
     codec.reset();
     codecResetHigh = false;
+    if (boardCodec) boardCodec->reset();
     uint32_t inputs[S3cGpio::ports];
     std::memcpy(inputs, gpio.input, sizeof inputs);
     gpio.reset(options.chipId, options.resetCause);
@@ -1423,8 +1479,15 @@ S3c2442Stop S3c2442Machine::run(uint64_t instructions) {
                 cpuSpinRecheck(cpuCore);
                 continue;
             }
+            // The board's timed pin changes go on too, and one can wake the machine.
+            if (elapsedNs >= boardNextNs) {
+                boardNextNs = UINT64_MAX;
+                boardBus->boardTick(elapsedNs);
+                updateLines();
+                continue;
+            }
             if (used >= target) { stopped.stop = S3c2442Stop::budget; break; }
-            // Only the RTC alarm and host work can come by itself; pins come from outside between runs.
+            // Only the RTC alarm, host work and the board can come by themselves; pins come from outside between runs.
             uint64_t skip = target - used;
             const uint64_t ticks = rtc.ticksToEvent(false, true);
             if (ticks != UINT64_MAX && cpuHz()) {
@@ -1435,6 +1498,11 @@ S3c2442Stop S3c2442Machine::run(uint64_t instructions) {
             // Ends on the first cycle that reaches hostNextNs, counted with the nanosecond remainder as awake.
             if (hostNextNs != UINT64_MAX && hostService && cpuHz()) {
                 const __uint128_t need = __uint128_t(hostNextNs - elapsedNs) * cpuHz();
+                const uint64_t cycles = need <= nsRest ? 1 : uint64_t((need - nsRest + 999999999) / 1000000000);
+                skip = std::min(skip, std::max<uint64_t>(cycles, 1));
+            }
+            if (boardNextNs != UINT64_MAX && cpuHz()) {
+                const __uint128_t need = __uint128_t(boardNextNs - elapsedNs) * cpuHz();
                 const uint64_t cycles = need <= nsRest ? 1 : uint64_t((need - nsRest + 999999999) / 1000000000);
                 skip = std::min(skip, std::max<uint64_t>(cycles, 1));
             }
@@ -1983,7 +2051,9 @@ uint64_t S3c2442Machine::skipCountLoop(uint64_t left) {
 
 // PWM reads translated code answers (leanRead), as marked access pcs that start their block.
 static constexpr uint32_t tickReadPcs[] = {
-    0x8004aef4, 0x8004aef8,  // WM5 kernel tick count: its TCNTO4 and TCNTB4 loads
+    0x8004aef4, 0x8004aef8,  // rx1950 kernel tick count: its TCNTO4 and TCNTB4 loads
+    0x8023dd90, 0x8023dd94,  // rx5915 kernel tick count
+    0x8023deb4, 0x8023deb8, 0x8023df3c, 0x8023df40,  // rx5915 idle, setting the timer for its next wake
 };
 
 bool S3c2442Machine::setFastEngine(bool fast) {
@@ -2037,7 +2107,7 @@ uint8_t* S3c2442Machine::leanPage(void* context, uint32_t pa, bool write, bool* 
 
 // SFR accesses Fast takes without ending its run, as they change nothing but the block's own state: WTCNT
 // reads, which the OS's delay loops poll, PWM timer reads (the kernel's tick count reads TCNTB4 and TCNTO4),
-// and the NAND controller, which has no timing and raises no interrupt.
+// the NAND controller, which has no timing and raises no interrupt, and a board's flash chip that says the same.
 // For the timers the machine's time is first brought up to the reading instruction, as the interpreter does
 // (mmio); with no event due in the span that changes nothing else. Translated code leaves WTCNT to the lean
 // path (skipDelay takes its delay loops at the run's exit), and PWM reads too, as its ran counts clocks, except
@@ -2046,6 +2116,13 @@ bool S3c2442Machine::leanRead(void* context, uint32_t pa, uint32_t size, uint32_
                               uint32_t* value, uint32_t* cost) {
     auto& m = *static_cast<S3c2442Machine*>(context);
     *cost = 0;
+    if (pa < 0x08000000 && m.boardBus) {
+        if (!m.boardBus->flashLean(pa, size, false)) return false;
+        uint32_t got = 0;
+        if (!m.boardBus->flashAccess(pa, size, false, &got)) return false;
+        *value = got;
+        return true;
+    }
     if ((pa & 0xffffffc0) == 0x4e000000) {
         // As mmio: the data port at its own width, the other registers as a part of the word.
         uint32_t got = 0;
@@ -2086,6 +2163,8 @@ bool S3c2442Machine::leanWrite(void* context, uint32_t pa, uint32_t size, uint32
                                uint32_t* cost) {
     auto& m = *static_cast<S3c2442Machine*>(context);
     *cost = 0;
+    if (pa < 0x08000000 && m.boardBus)
+        return m.boardBus->flashLean(pa, size, true) && m.boardBus->flashAccess(pa, size, true, &value);
     // The Z22's NFADDR writes go to the interpreter, which notes them for skipCountLoop.
     if ((pa & 0xffffffc0) != 0x4e000000 || (pa & 3) || (m.options.s3c2410 && (pa & 0x3c) == 8) ||
         m.nand.write(pa & 0x3c, size, value, m.intc) != S3cAccess::ok)

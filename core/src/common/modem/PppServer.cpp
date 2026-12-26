@@ -481,7 +481,7 @@ void PppServer::Ipcp(const std::vector<uint8_t>& packet, uint64_t now) {
             std::vector<uint8_t> nak, reject;
             const bool valid = EachOption(data, [&](uint8_t type, const uint8_t* option) {
                 const uint8_t size = option[1];
-                // The guest's address, then primary and secondary DNS (RFC 1877).
+                // The guest's address, then primary and secondary DNS, and NetBIOS name servers if given (RFC 1877).
                 const uint32_t want = type == 3 ? frondNet::guestAddress : frondNet::dnsAddress;
                 const bool netbios = options.netbiosServers && (type == 130 || type == 132);
                 if ((type == 3 || type == 129 || type == 131 || netbios) && size == 6) {

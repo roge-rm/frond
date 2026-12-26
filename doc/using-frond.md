@@ -90,6 +90,7 @@ Newton machines use Exact. The NotePhone telephone, Marco radio, MessagePad 130 
 | [Dell Axim X51v](#dell-axim-x51v) | Windows Mobile 5 | 480×640 colour | SD and CompactFlash | yes | yes | yes | virtual Wi-Fi | ActiveSync via USB |
 | HP iPAQ h4350 | Windows Mobile 2003 | 240×320 colour | SD | yes | yes | yes | virtual Wi-Fi | ActiveSync via native USB or serial |
 | HP iPAQ rx1950 | Windows Mobile 5 | 240×320 colour | SD | yes | yes | | virtual Wi-Fi | ActiveSync, USB and serial |
+| [HP iPAQ rx5915](#hp-ipaq-rx5915) | Windows Mobile 5 | 320×240 colour | SD, 2 GB internal | yes | | yes | virtual Wi-Fi, GPS | ActiveSync over USB |
 | [HP iPAQ 210](#hp-ipaq-210) | Windows Mobile 6 | 480×640 colour | SD, SDHC and CompactFlash | yes | | yes | virtual Wi-Fi, CF Ethernet | USB ActiveSync |
 | [Microsoft Device Emulator](#microsoft-device-emulator) | Pocket PC 2003 SE, Windows Mobile 5 to 6.5.3 | colour, by SDK image | shared folder | yes | yes | | Ethernet, GSM on supported images | ActiveSync over DMA or COM1 |
 | **Windows CE, ARM** | | | | | | | | |
@@ -145,6 +146,7 @@ Newton machines use Exact. The NotePhone telephone, Marco radio, MessagePad 130 
 - The 68k devices, from the Pilot 1000 to the m520, the Handsprings, the Danas and the CLIÉ T415, run in their own runner, `frond-68k`, with the Exact engine only. Models with networking use PPP over serial or the dial-up modem, see [68k Palm serial and PPP](#68k-palm-serial-and-ppp).
 - The iPAQ h4350 runs Windows Mobile 2003 from a DiskOnChip image built from HP's updater. It installs CABs from its SD card. See [HP iPAQ h4350](#hp-ipaq-h4350).
 - The iPAQ rx1950 runs Windows Mobile 5. It installs CABs from its SD card and syncs over [ActiveSync](#activesync).
+- The iPAQ rx5915 runs Windows Mobile 5 from a dump of its ROM. It has a GPS receiver and installs CABs from its SD card. See [HP iPAQ rx5915](#hp-ipaq-rx5915).
 - The iPAQ 210 runs Windows Mobile 6 from HP's stock update. It installs CABs from its SD card and syncs over USB ActiveSync. See [HP iPAQ 210](#hp-ipaq-210).
 - The Microsoft Device Emulator runs Microsoft's SDK images, Pocket PC 2003 SE and Windows Mobile 5 to 6.5.3. A host folder is its Storage Card, it syncs with ActiveSync over DMA or COM1, and the phone images can call and text. See [Microsoft Device Emulator](#microsoft-device-emulator).
 - The HP 360LX runs Windows CE 2.0 for Handheld PC. It uses CompactFlash for files, beams over infrared and dials over COM1 or its PC Card modem. See [HP 360LX setup](#hp-360lx).
@@ -208,12 +210,13 @@ Each device you run is a machine on the Devices list (Home on Android). For devi
 - **Firmware…** (File menu on Linux, the menu on Android) imports a NOR image and, where the device has one, a NAND image. **Add machine** does the same and then starts a new machine with its own settings. On Android you can also import the firmware when you add a device. Device can detect the model from the NOR image, or you can choose it. The 68k Palms take one ROM file each (see [Firmware files](#firmware-files)), shown as ROM image, and no NAND. The Zodiac also takes Tapwave's Zodiac 1.1 update, the zip or the PRC in it, as its NOR image. Frond makes the ROM from it and stops if it isn't that update. The HP iPAQ rx1950 takes `CEBL.nbf` from HP's Windows Mobile 5 ROM 1.01.00 ENG as its NOR image and `CEOS.nbf` from the same ROM as its OS image. Another OS `.nbf`, like a custom ROM, works as the OS image too, with a warning that it isn't the tested one; a file that isn't an `.nbf` is refused. A NOR image that belongs to another device than the one chosen is refused. The images are copied into `~/.local/share/frond/firmware/<device>/` on Linux, so you can move the originals. Importing a different file over a device's stored firmware asks first. **Stored firmware…** (File menu on Linux) lists what is stored with Remove, which asks first and lists the machines of that device. Saved machines still start; new machines of that device need the firmware again.
 - On the CLIÉ NX60, NX70V, NX73V, NX80V, NZ90, TJ25, TJ27, TJ35, TJ37, UX50, UX40, TH55 and VZ90, pick the original split firmware ZIP. Frond builds the ROM from the archive.
 - On the [Dell Axim X51v](#dell-axim-x51v), pick the SD flash image or a full disk dump.
+- On the iPAQ rx5915, pick the DSK1 dump. See [HP iPAQ rx5915](#hp-ipaq-rx5915).
 - On the iPAQ 210, pick the extracted stock `HPImage.bin` as the firmware image. See [HP iPAQ 210](#hp-ipaq-210).
 - The first start runs the device's own setup. On Palm OS, if taps land in the wrong place, calibrate the screen in Prefs. The iPAQs start with Windows Mobile's screen alignment, then their setup; to calibrate again later use Settings, System, Screen.
 - **Edit settings…** changes a machine's display and sound settings while it's stopped. Cancel keeps the old ones. Two machines of the same model can have different settings.
 - **Edit settings…**, **Rename…**, **Duplicate**, **Export…** and **Delete** are in the row's menu (right-click or the … button on Linux). **Import machine…** in the File menu (Import machine… in the Android menu) brings an exported machine back. A row shows the device (left out when the machine still has its name), when it was saved and its size in MB, with the date, time and number in your locale's format. On Linux, Delete and F2 on the list delete and rename the selected machine, Ctrl+N adds one, and Enter or a double-click starts it. Delete asks first and says the saved state and settings go. "Saved by an older Frond" rows can only be deleted.
 - **Export settings…** and **Import settings…** are in the File menu (the ⋮ menu on Android) for the app's settings and every machine's, and in a machine's row menu for that machine alone. Export asks whether to put everything in one file, or make one file for the app and one for each machine. Import lists what it will change and asks before applying it, and leaves out anything it can't use (a machine that isn't set up here, one that is open, one of a different device). A machine's file only goes onto a machine of the same device. The file is JSON and both apps read it. The window size, the peripheral choices and the controls are each app's own, so those only carry between the same app. Firmware, cards, saved machines, folders, SoundFont and MIDI choices and connections to other Fronds are never in it.
-- **Hard reset** clears user data from the device. On the CLIÉ NX60, NX70V, NX73V, NX80V, NZ90 and TJs it turns Hold off first. **Save first** in its prompt saves the machine before erasing. The T|X, Tungsten C and T3, E2, E3, Palm Z22, TG50, NX73V, NX80V, TJ25, TJ27, TJ35, TJ37, the 68k Palms and Dana then ask whether to erase all data, press up to erase. The Zire 31, CLIÉ NX60, NX70V and NZ90 (NZ90U) erase at once and start at Welcome. The Zire 72 and CLIÉ NZ90 (NZ90E) erase at once and start at calibration, and the NZ90E then asks for a language. The rx1950 erases its storage (your files, programs and settings) and starts at Windows Mobile's first screen. The h4350 clears programs, settings and files in RAM and keeps iPAQ File Store and the SD card.
+- **Hard reset** clears user data from the device. On the CLIÉ NX60, NX70V, NX73V, NX80V, NZ90 and TJs it turns Hold off first. **Save first** in its prompt saves the machine before erasing. The T|X, Tungsten C and T3, E2, E3, Palm Z22, TG50, NX73V, NX80V, TJ25, TJ27, TJ35, TJ37, the 68k Palms and Dana then ask whether to erase all data, press up to erase. The Zire 31, CLIÉ NX60, NX70V and NZ90 (NZ90U) erase at once and start at Welcome. The Zire 72 and CLIÉ NZ90 (NZ90E) erase at once and start at calibration, and the NZ90E then asks for a language. The rx1950 erases its storage (your files, programs and settings) and starts at Windows Mobile's first screen. The rx5915 does the same and keeps iPAQ File Store and the SD card. The h4350 clears programs, settings and files in RAM and keeps iPAQ File Store and the SD card.
 - **Reset…** (a soft reset) is in the Machine menu on Linux and the ⋮ menu on Android.
 
 On Linux each machine is a folder, `~/.local/share/frond/sessions/<name>/`, with the session (`<name>.frond`), its settings (`<name>.frond.settings.json`), a lock file, the card files (`sd.frondsd`, `ms.frondms` or `ms.frondmsp`) and, on a device with NAND, its internal NAND (`nand.frondnand`). A machine that was never saved has a `<name>.frond.new` marker instead of the session. Export writes the same folder with the NAND packed as `nand.frondnand.gz`, so keep the settings with it when you move it. A T|X exports at about 43 MB though its folder is about 160 MB, and an E2 at about 9 MB against 40 MB. Android exports the folder as a zip, and both apps import either. Android keeps the same folders in the app's storage. A machine is locked while it's open, so two windows can't overwrite it. SIBO machines keep their SSD packs, the slot assignments and accessory images under `cards/`. Keep that folder with the session when moving it by hand.
@@ -308,6 +311,7 @@ Which file each device takes. The sections below cover the ones that need more.
 | Dell Axim X51v | [Dell A12 English or A04 Spanish](#dell-axim-x51v), a 40 MiB `.nb0` or a ZIP containing it | built from the disk image |
 | HP iPAQ h4350 | [HP ROM 1.10.03 ENG](#hp-ipaq-h4350) | one staged DiskOnChip image made from the updater |
 | HP iPAQ rx1950 | `CEBL.nbf` from HP's WM5 ROM 1.01.00 ENG (264,794 bytes) | OS image: `CEOS.nbf` from the same ROM (67,095,130 bytes), or another OS `.nbf` |
+| HP iPAQ rx5915 | [DSK1 dump](#hp-ipaq-rx5915) of its ROM | built from the dump |
 | HP iPAQ 210 | `HPImage.bin` extracted from HP's stock Windows Mobile 6 update (56,365,056 bytes) | included in `HPImage.bin` |
 | Microsoft Device Emulator | [stock Microsoft SDK image (.bin)](#microsoft-device-emulator) | built in the machine |
 | HP 360LX | 9,471,656-byte Windows CE 2.0 ROM, or 32 MiB flash dump with erased padding | none |
@@ -504,6 +508,20 @@ Save the machine to keep iPAQ File Store and the RAM files. With **Reset**, both
 
 To use Wi-Fi, select **Virtual Wi-Fi** in Frond, then open **Start → iPAQ Wireless** in the guest and turn on WLAN. Choose **The Internet** and **Connect** when it finds the Frond access point. Services on the host are at `10.0.2.2` from the guest. Use **Bluetooth Manager** in Windows Mobile for Bluetooth discovery and serial links.
 
+### HP iPAQ rx5915
+
+Choose **Add machine → HP iPAQ rx5915** and pick the DSK1 dump of its ROM, made on the handheld with FrondCeDump or romdump. DSK3 is the root store with your own files, and Frond doesn't start from it. Follow the screen alignment and setup prompts. HP's Quick Launch opens at the end.
+
+**Language** can put the parts Windows Mobile has in English in place of the ROM's own language. HP's own programs stay in the ROM's language. Choose it with the new machine or later in **Edit settings…**. A saved machine changes at its next hard reset.
+
+The internal flash is 2 GB, and the machine's folder only takes the space that's in use. Save the machine to keep it. The rotate key turns the screen, and on Android **Follow the program** turns the phone with it.
+
+Under **Connections**, turn on **Virtual Wi-Fi** or **Bluetooth**, then switch the radio on in **iPAQ Wireless** in the guest. The blue light between Power and Rotate is on while either radio is. Bluetooth can stay off after sleep. A soft reset brings it back.
+
+**Location**, also under **Connections**, is where the GPS receiver is. **Manual position…** takes a latitude and longitude in decimal degrees. **Host location** on Linux reads gpsd running on the same computer, and **Phone location** on Android uses the phone's GPS and asks for permission the first time. **Off** has no satellites in view. The choice is saved with the machine.
+
+ActiveSync works over the USB cable as on the [rx1950](#hp-ipaq-rx1950), in either mode of HP's **ActiveSync Mode** program.
+
 ### HP iPAQ 210
 
 Choose **Add machine → HP iPAQ 210** and pick `HPImage.bin` from HP's stock Windows Mobile 6 update. Extract the file from the archive first. Frond builds the internal NAND from that one file. The first start can take several minutes. Follow the screen alignment prompts. Close Tips if it opens.
@@ -698,7 +716,7 @@ Under Applications (the Linux panel or the Android sheet):
 
 Close Palm dialogs first if an install or export can't get through.
 
-On the iPAQs, **Install…** copies files to the top folder of a FAT16 SD card. With one CAB selected, Windows Mobile opens its installer when the card goes back in. Accept the publisher prompt on the emulated screen and finish the install there. If the installer does not open, or you picked several files, open Storage Card in File Explorer and tap the CAB. On the rx1950 and iPAQ 210, **Refresh** in Applications reads the installed programs over ActiveSync. Use Files under Storage to copy files off the card.
+On the iPAQs, **Install…** copies files to the top folder of a FAT16 SD card. With one CAB selected, Windows Mobile opens its installer when the card goes back in. Accept the publisher prompt on the emulated screen and finish the install there. If the installer does not open, or you picked several files, open Storage Card in File Explorer and tap the CAB. On the rx1950, rx5915 and iPAQ 210, **Refresh** in Applications reads the installed programs over ActiveSync. Use Files under Storage to copy files off the card.
 
 ### FrondBench
 
@@ -857,7 +875,7 @@ Panning is manual.
 
 ## Storage cards
 
-The T|X, Treo 650, Tungsten T, T2, T3 and C, E2, E3, Zire 31, Zire 72, h4350 and rx1950 take an SD card, the Zaurus a CompactFlash and an SD card, the HP 360LX a CompactFlash or PC Card, the Series 5, 5mx family and Osaris a CompactFlash card, the Geofox One a PC Card, the TG50, NX60, NX70V, NZ90, TJ25, TJ27, TJ35, TJ37 and CLIÉ T415 a Memory Stick, the NX73V and NX80V a Memory Stick and a CompactFlash card. The Z22, the Revos and the Pilots and PalmPilots take no card. The rx1950 takes cards from 32 MB to 2 GB. Format a new one as FAT16 on your computer first. The m125, m130, m500, c500, m505, m515 and m520 take one SD or MMC card, handled like the Zodiac and Dana cards in [Two-slot cards](#zodiac-and-68k-palm-cards). A card is its own thing, kept in the Cards drawer, and sits in one machine at a time. Delete a machine and its card stays in the drawer.
+The T|X, Treo 650, Tungsten T, T2, T3 and C, E2, E3, Zire 31, Zire 72, h4350, rx1950 and rx5915 take an SD card, the Zaurus a CompactFlash and an SD card, the HP 360LX a CompactFlash or PC Card, the Series 5, 5mx family and Osaris a CompactFlash card, the Geofox One a PC Card, the TG50, NX60, NX70V, NZ90, TJ25, TJ27, TJ35, TJ37 and CLIÉ T415 a Memory Stick, the NX73V and NX80V a Memory Stick and a CompactFlash card. The Z22, the Revos and the Pilots and PalmPilots take no card. The rx1950 takes cards from 32 MB to 2 GB. Format a new one as FAT16 on your computer first. The m125, m130, m500, c500, m505, m515 and m520 take one SD or MMC card, handled like the Zodiac and Dana cards in [Two-slot cards](#zodiac-and-68k-palm-cards). A card is its own thing, kept in the Cards drawer, and sits in one machine at a time. Delete a machine and its card stays in the drawer.
 
 The iPAQ 210 takes SD, SDHC and CompactFlash. Its 4, 8, 16 and 32 GB SDHC choices make FAT32 cards. Use the guest to work with files on FAT32. A Socket Low Power Ethernet adapter can go in the CompactFlash slot when it is empty.
 
@@ -1399,21 +1417,21 @@ What each device has, beyond the [Devices](#devices) table. The additional CLIÉ
 | Web pages in Blazer | | | yes | yes |
 | Input | Graffiti | QWERTY | QWERTY, Graffiti on 180g | QWERTY |
 
-| | X51v | h4350 | rx1950 | iPAQ 210 | Microsoft Device Emulator | Zaurus | HP 360LX | Psion Revo family | Psion 5mx family | Series 5 | Osaris | Geofox One | Nokia 770 | Nokia N800 | Nokia N810 | Nokia N900 |
-|---|---|---|---|---|---|---|---|---|---|---|---|---| --- | --- | --- | --- |
-| Sound | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | buzzer | yes | yes | yes | yes | yes |
-| Low-latency audio | | shorter queue | shorter queue | shorter queue | | shorter queue | | | | | | |  |  |  |  |
-| Microphone | yes | yes | yes | yes | yes | yes | | | yes | yes | | yes | yes | yes | yes | yes |
-| Network | Virtual Wi-Fi | Virtual Wi-Fi | Virtual Wi-Fi | Virtual Wi-Fi, CF Ethernet | CS8900, NE2000, GSM on supported images | CF network card, IR dial-up | Serial and PC Card dial-up, PC Card Ethernet | IR and dial-up modem | IR and dial-up modem | IR and dial-up modem | IR and dial-up modem | IR, serial and PC Card dial-up | Virtual Wi-Fi | Virtual Wi-Fi | Virtual Wi-Fi | Virtual Wi-Fi |
-| Serial port | ActiveSync, RAPI 1 | ActiveSync, RAPI 1 | ActiveSync | | COM1–3, ActiveSync on COM1 | not offered | yes | yes, the dock | yes | yes | yes | yes |  |  |  |  |
-| USB HotSync | ActiveSync | not offered | ActiveSync | ActiveSync, USB serial route | | PC Link | | | | | | |  |  |  |  |
-| ActiveSync over DMA | | | | | yes | | | | | | | |  |  |  |  |
-| Infrared beaming | yes | yes | yes | | UART2 with guest driver | yes | yes | yes | yes | yes | yes | yes |  |  |  |  |
-| Mobile phone (infrared) | | | | | | yes | | yes | yes | yes | yes | yes |  |  |  |  |
-| Dial-up modem | | | | | | | yes | yes | yes | yes | yes | yes |  |  |  |  |
-| Card | SD and CompactFlash | SD | SD | SD, SDHC and CompactFlash | Folder share | CompactFlash and SD | CompactFlash, PC Card | none | CompactFlash | CompactFlash | CompactFlash | PC Card | RS-MMC | SD and SD | miniSD and iNAND | microSD and eMMC |
-| Bluetooth | yes | yes | | OPP | | | | | | | | | yes | yes | yes | yes |
-| USB dock | | | | flash drive, keyboard, mouse, printer | | | | | | | | |  |  |  |  |
+| | X51v | h4350 | rx1950 | rx5915 | iPAQ 210 | Microsoft Device Emulator | Zaurus | HP 360LX | Psion Revo family | Psion 5mx family | Series 5 | Osaris | Geofox One | Nokia 770 | Nokia N800 | Nokia N810 | Nokia N900 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---| --- | --- | --- | --- |
+| Sound | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | buzzer | yes | yes | yes | yes | yes |
+| Low-latency audio | | shorter queue | shorter queue | shorter queue | shorter queue | | shorter queue | | | | | | |  |  |  |  |
+| Microphone | yes | yes | yes | yes | yes | yes | yes | | | yes | yes | | yes | yes | yes | yes | yes |
+| Network | Virtual Wi-Fi | Virtual Wi-Fi | Virtual Wi-Fi | Virtual Wi-Fi | Virtual Wi-Fi, CF Ethernet | CS8900, NE2000, GSM on supported images | CF network card, IR dial-up | Serial and PC Card dial-up, PC Card Ethernet | IR and dial-up modem | IR and dial-up modem | IR and dial-up modem | IR and dial-up modem | IR, serial and PC Card dial-up | Virtual Wi-Fi | Virtual Wi-Fi | Virtual Wi-Fi | Virtual Wi-Fi |
+| Serial port | ActiveSync, RAPI 1 | ActiveSync, RAPI 1 | ActiveSync | | | COM1–3, ActiveSync on COM1 | not offered | yes | yes, the dock | yes | yes | yes | yes |  |  |  |  |
+| USB HotSync | ActiveSync | not offered | ActiveSync | ActiveSync | ActiveSync, USB serial route | | PC Link | | | | | | |  |  |  |  |
+| ActiveSync over DMA | | | | | | yes | | | | | | | |  |  |  |  |
+| Infrared beaming | yes | yes | yes | | | UART2 with guest driver | yes | yes | yes | yes | yes | yes | yes |  |  |  |  |
+| Mobile phone (infrared) | | | | | | | yes | | yes | yes | yes | yes | yes |  |  |  |  |
+| Dial-up modem | | | | | | | | yes | yes | yes | yes | yes | yes |  |  |  |  |
+| Card | SD and CompactFlash | SD | SD | SD | SD, SDHC and CompactFlash | Folder share | CompactFlash and SD | CompactFlash, PC Card | none | CompactFlash | CompactFlash | CompactFlash | PC Card | RS-MMC | SD and SD | miniSD and iNAND | microSD and eMMC |
+| Bluetooth | yes | yes | | yes | OPP | | | | | | | | | yes | yes | yes | yes |
+| USB dock | | | | | flash drive, keyboard, mouse, printer | | | | | | | | |  |  |  |  |
 
 The Psion Revo family is the Revo, Revo Plus and 618c. The Psion 5mx family is the Series 5mx, Ericsson MC218 and Series 5mx Pro.
 

@@ -53,6 +53,18 @@ inline void rx1950LoaderPins(S3cGpio& gpio) {
 constexpr uint8_t rx1950RtcYear(unsigned year) { return uint8_t(year - 1950); }
 constexpr S3cRtc::Time rx1950RtcStart{rx1950RtcYear(2006), 1, 1, 1, 12, 0, 0};
 
+// The year byte for a year and back, for either way a board keeps it (S3cRtc::bcdBaseYear). 0 for no year.
+inline uint8_t rx1950RtcYearByte(const S3cRtc& rtc, unsigned year) {
+    if (!rtc.bcdBaseYear) return rx1950RtcYear(year);
+    const unsigned y = year - rtc.bcdBaseYear;
+    return uint8_t(y / 10 << 4 | y % 10);
+}
+inline unsigned rx1950RtcYearFrom(const S3cRtc& rtc) {
+    const unsigned byte = rtc.bcd[6] & 0xff;
+    if (!rtc.bcdBaseYear) return 1950 + byte;
+    return (byte & 0xf) > 9 ? 0 : rtc.bcdBaseYear + (byte >> 4) * 10 + (byte & 0xf);
+}
+
 // Days from 1970-01-01 to a Gregorian date, and back (H. Hinnant's days_from_civil and civil_from_days).
 constexpr int64_t rx1950DaysFromCivil(int64_t y, unsigned m, unsigned d) {
     y -= m <= 2;
@@ -87,7 +99,8 @@ inline bool rx1950RtcSeconds(const S3cRtc& rtc, int64_t& seconds) {
     if (!field(rtc.bcd[0], 0, 59, s) || !field(rtc.bcd[1], 0, 59, m) || !field(rtc.bcd[2], 0, 23, h) ||
         !field(rtc.bcd[3], 1, 31, d) || !field(rtc.bcd[5], 1, 12, mo))
         return false;
-    const int64_t year = 1950 + int64_t(rtc.bcd[6] & 0xff);
+    const int64_t year = rx1950RtcYearFrom(rtc);
+    if (!year) return false;
     const int64_t days = rx1950DaysFromCivil(year, mo, d);
     if (rx1950CivilFromDays(days).date != d) return false;
     seconds = ((days * 24 + h) * 60 + m) * 60 + s;
@@ -117,7 +130,7 @@ inline bool rx1950RtcAlarmBetween(const S3cRtc& rtc, int64_t from, int64_t to) {
     for (int64_t day = firstDay; day <= lastDay && day - firstDay < 73100; ++day) {
         const auto c = rx1950CivilFromDays(day);
         if ((on(3) && rtc.alarm[3] != bcd(c.date)) || (on(4) && rtc.alarm[4] != bcd(c.month)) ||
-            (on(5) && rtc.alarm[5] != uint32_t(rx1950RtcYear(unsigned(c.year)))))
+            (on(5) && rtc.alarm[5] != uint32_t(rx1950RtcYearByte(rtc, unsigned(c.year)))))
             continue;
         const int64_t dayStart = day * 86400;
         for (unsigned h = 0; h < 24; ++h) {
@@ -142,11 +155,14 @@ inline bool rx1950RtcAlarmBetween(const S3cRtc& rtc, int64_t from, int64_t to) {
 inline bool rx1950RtcForward(S3cRtc& rtc, S3cIntc& intc, uint64_t seconds) {
     int64_t now;
     if (!rx1950RtcSeconds(rtc, now)) return false;
-    constexpr int64_t last = 7289654399;  // 2200-12-31 23:59:59, inside the year byte
+    // The end of 2200, or of 2079 with a BCD year (nk of the rx5915 takes no later one).
+    const int64_t last = rtc.bcdBaseYear ? 3471292799 : 7289654399;
     if (seconds > uint64_t(last) || now + int64_t(seconds) > last) return false;
     const int64_t then = now + int64_t(seconds);
     const bool alarm = rx1950RtcAlarmBetween(rtc, now, then);
-    rtc.setTime(rx1950RtcTimeAt(then));
+    auto time = rx1950RtcTimeAt(then);
+    time.year = rx1950RtcYearByte(rtc, unsigned(rx1950CivilFromDays(then / 86400).year));
+    rtc.setTime(time);
     if (alarm) intc.pulse(s3cIrq::rtc);
     return true;
 }

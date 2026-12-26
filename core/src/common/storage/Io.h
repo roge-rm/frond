@@ -1,8 +1,10 @@
 #ifndef FROND_STORAGE_IO_H
 #define FROND_STORAGE_IO_H
 
+#include <algorithm>
 #include <cerrno>
 #include <cstdint>
+#include <cstring>
 #include <fcntl.h>
 #include <filesystem>
 #include <string>
@@ -58,6 +60,23 @@ inline bool syncDir(const std::filesystem::path& dir) {
 inline std::filesystem::path folderOf(const std::filesystem::path& file) {
     auto dir = file.parent_path();
     return dir.empty() ? std::filesystem::path(".") : dir;
+}
+
+// writeAllAt that leaves whole 4 KiB blocks of zeros as holes, for a new file. The caller sets its final length.
+inline bool writeSparseAt(int fd, const void* data, size_t n, uint64_t offset) {
+    constexpr size_t block = 4096;
+    static const uint8_t zeros[block]{};
+    const auto* p = static_cast<const uint8_t*>(data);
+    size_t from = 0, at = 0;
+    while (at < n) {
+        const size_t len = std::min<size_t>(block - (offset + at) % block, n - at);
+        if (len == block && !std::memcmp(p + at, zeros, block)) {
+            if (at > from && !writeAllAt(fd, p + from, at - from, offset + from)) return false;
+            from = at + len;
+        }
+        at += len;
+    }
+    return from == n || writeAllAt(fd, p + from, n - from, offset + from);
 }
 
 inline bool createTemp(const std::filesystem::path& dir, const char* prefix, std::filesystem::path& out) {

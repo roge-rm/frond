@@ -45,6 +45,8 @@ class RndisHost {
     // The device was configured: starts with INIT. inPacketSize is the bulk IN max packet size.
     void Start(unsigned inPacketSize, uint64_t now);
     void Stop();
+    // How long to leave between the INIT completion and the first query.
+    void SetQueryDelay(uint64_t ns) { queryDelayNs = ns; }
     State GetState() const { return state; }
     bool Failed() const { return state == State::failed; }
     bool Up() const { return state == State::up; }
@@ -92,6 +94,7 @@ class RndisHost {
     std::vector<std::string> TakeMessages() { return std::move(messages); }
 
    private:
+    bool WaitingToQuery(uint64_t now) const { return state == State::query && step == 1 && now < queryAt; }
     void Send(std::vector<uint8_t> message, uint64_t now, bool wantsReply = true);
     void Next(uint64_t now);
     void Fail(const std::string& why);
@@ -108,6 +111,7 @@ class RndisHost {
     std::deque<std::vector<uint8_t>> commands;
     bool commandOut{false}, awaiting{false}, notified{false};
     uint64_t sentAt{0}, lastHeard{0}, keepaliveAt{UINT64_MAX};
+    uint64_t queryDelayNs{0}, queryAt{0};
     // Bulk.
     std::vector<uint8_t> inTransfer;
     bool inDiscard{false};

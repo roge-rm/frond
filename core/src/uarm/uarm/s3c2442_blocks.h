@@ -421,7 +421,9 @@ private:
 class S3cIis {
 public:
     static constexpr unsigned depth = 32;
-    explicit S3cIis(bool s3c2410 = false) : s3c2410(s3c2410) { reset(); }
+    // manualFlags: IISCON's FIFO flags as the manual has them, always so on the S3C2410.
+    explicit S3cIis(bool s3c2410 = false, bool manualFlags = false)
+        : s3c2410(s3c2410), manualFlags(s3c2410 || manualFlags) { reset(); }
     void reset();
     S3cAccess read(uint32_t offset, uint32_t& value);
     S3cAccess write(uint32_t offset, uint32_t value);
@@ -461,7 +463,7 @@ private:
     uint32_t iiscon, iismod, iispsr, iisfcon;
     uint16_t tx[depth], rx[depth];
     uint32_t txHead, txCount, rxHead, rxCount;
-    bool s3c2410;
+    bool s3c2410, manualFlags;
 };
 
 // IIC at 0x54000000 (manual chapter 20) as master. A start or a byte finishes at once with the interrupt
@@ -474,6 +476,17 @@ struct S3cIicDevice {
     virtual void write(uint8_t byte) = 0;
     virtual uint8_t read() = 0;
     virtual void stop() = 0;
+};
+// A board's own codec on the IIC and IIS. headphones: the jack has something in it.
+struct S3cAudioCodec : S3cIicDevice {
+    virtual void reset() = 0;
+    // Whether the output in use is on.
+    virtual bool audible(bool headphones) const = 0;
+    // One IIS frame as it reaches the speaker or the headphones.
+    virtual void play(int16_t& left, int16_t& right, bool headphones) const = 0;
+    virtual bool adcOn() const = 0;
+    // A microphone sample as the ADC sends it on the IIS.
+    virtual void record(int16_t sample, int16_t out[2]) const = 0;
 };
 class S3cIic {
 public:
@@ -510,6 +523,8 @@ class S3cRtc {
     // manual's two BCD digits.
     bool binaryYear = false;
     unsigned baseYear = 1950;
+    // Board setting: the year a BCD year byte counts from, 0 for a binary one from 1950.
+    unsigned bcdBaseYear = 0;
 
     uint32_t rtccon, ticnt, rtcalm, rtcrst, alarm[6], bcd[7];
     uint64_t secondPhase, tickPhase;
@@ -620,6 +635,34 @@ class S3cSpiKeyboard {
     uint32_t control = 0, pin = 2, prescaler = 0;
     uint8_t transmit = 0;
     uint32_t head = 0, count = 0;
+};
+
+// A chip on an SPI port: a byte goes out as one comes in.
+struct S3cSpiDevice {
+    virtual ~S3cSpiDevice() = default;
+    virtual uint8_t exchange(uint8_t byte) = 0;
+};
+
+// One SPI port (manual chapter 22) as the master, polled, with its registers at 0x59000000 + 0x20 * port. A board that
+// uses it owns it. With TAGD on, a read of SPRDAT sends the next 0xff by itself, and so does turning TAGD on.
+// ASSUMPTION "SPI takes no time": the byte is across as soon as it's written, so SPSTA always reads ready.
+// The interrupt and DMA modes and the slave mode are refused.
+class S3cSpi {
+   public:
+    static constexpr uint32_t bytes = 0x18;
+    void reset() { *this = {}; }
+    S3cAccess read(uint32_t offset, uint32_t& value, S3cSpiDevice& device);
+    S3cAccess write(uint32_t offset, uint32_t value, S3cSpiDevice& device);
+    template <class A> void state(A& a) {
+        a.Do8(control).Do8(pin).Do8(prescaler).Do8(transmit).Do8(received);
+    }
+    bool stateValid() const { return modelled(control); }
+
+   private:
+    static bool modelled(uint32_t control) { return !(control & ~0x7fu) && !(control & 0x60) && (!(control & 0x10) || control & 8); }
+    bool clocked() const { return control & 0x10; }
+    bool garbage() const { return clocked() && control & 1; }
+    uint8_t control = 0, pin = 0, prescaler = 0, transmit = 0, received = 0;
 };
 
 // The LCD controller at 0x4D000000, including the line counter, frame interrupt and scanout.

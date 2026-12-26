@@ -184,6 +184,10 @@ class SoC {
     virtual bool AnyFirmware() const { return anyFirmwareRun; }
     // A profile the session has to record to reopen (MachineSession.h mde-profile), empty for none.
     virtual std::string ProfileRecord() const { return {}; }
+    // The language a board's loader passes to the OS, for the session to record. 0 for none.
+    virtual uint16_t LoaderLanguage() const { return 0; }
+    // The Language setting is English and not the ROM's own (the rx5915), for the session to record.
+    virtual bool EnglishLanguage() const { return false; }
     void SetAnyFirmware(bool on) { anyFirmwareRun = on; }
     bool anyFirmwareRun = false;
     // A saved session opened again after `seconds` closed: a board whose RTC is kept in the state and runs on guest

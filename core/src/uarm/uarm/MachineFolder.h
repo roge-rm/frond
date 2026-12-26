@@ -3,16 +3,20 @@
 
 #include "FrondSdImage.h"
 #include "MemoryStickGeometry.h"
+#include "storage/Io.h"
 #include "storage/MsLayout.h"
 
 #include <algorithm>
 #include <array>
+#include <cerrno>
 #include <cstdint>
 #include <cstring>
+#include <fcntl.h>
 #include <filesystem>
 #include <fstream>
 #include <string>
 #include <string_view>
+#include <unistd.h>
 #include <vector>
 
 // Per-machine folder: the .frond sits beside sd.frondsd and/or ms.frondms or ms.frondmsp, and
@@ -330,7 +334,24 @@ inline SiblingStatus checkSdPayload(const std::filesystem::path& path, const fro
     frondSdFile::ChunkCrcs chunks;
     std::vector<uint8_t> chunk(65536);
     uint64_t left = info.stored();
+#if defined(SEEK_DATA) && !defined(_WIN32)
+    // A large flash file is mostly holes: a whole chunk inside one needs no reading.
+    const frondStorage::Fd holes(info.version == frondSdFile::versionV2 ? ::open(path.c_str(), O_RDONLY | O_CLOEXEC) : -1);
+#endif
     while (left) {
+#if defined(SEEK_DATA) && !defined(_WIN32)
+        const uint64_t done = info.stored() - left;
+        if (holes.fd >= 0 && done % frondSdFile::chunkBytes == 0 && left >= frondSdFile::chunkBytes) {
+            const off_t start = off_t(frondSdFile::headerBytes + done);
+            const off_t data = ::lseek(holes.fd, start, SEEK_DATA);
+            if ((data < 0 ? errno == ENXIO : data >= start + off_t(frondSdFile::chunkBytes)) &&
+                chunks.addAlignedZeroChunk(frondSdFile::chunkBytes)) {
+                left -= frondSdFile::chunkBytes;
+                in.seekg(frondSdFile::chunkBytes, std::ios::cur);
+                continue;
+            }
+        }
+#endif
         const auto want = std::min(left, uint64_t(chunk.size()));
         if (!in.read(reinterpret_cast<char*>(chunk.data()), std::streamsize(want))) return SiblingStatus::malformed;
         if (info.version == frondSdFile::versionV1) got = mz_crc32(got, chunk.data(), static_cast<size_t>(want));

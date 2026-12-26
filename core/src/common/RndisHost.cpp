@@ -102,8 +102,10 @@ void RndisHost::Start(unsigned inPacketSize, uint64_t now) {
 void RndisHost::Stop() {
     const auto kept = std::move(messages);
     const auto c = counters;
+    const auto delay = queryDelayNs;
     auto handler = std::move(frameFromDevice);
     *this = RndisHost{};
+    queryDelayNs = delay;
     messages = kept;
     counters = c;
     frameFromDevice = std::move(handler);
@@ -152,7 +154,7 @@ bool RndisHost::NextCommand(std::vector<uint8_t>& message, uint64_t now) {
     }
     if (commands.empty()) return false;
     const bool reply = get32(commands.front().data()) != (keepaliveMsg | completion);
-    if (reply && awaiting) return false;
+    if (reply && (awaiting || WaitingToQuery(now))) return false;
     message = std::move(commands.front());
     commands.pop_front();
     commandOut = true;
@@ -181,7 +183,7 @@ bool RndisHost::WantResponse(uint64_t now) const {
 uint64_t RndisHost::NextWake() const {
     if (state == State::idle || state == State::failed || commandOut) return UINT64_MAX;
     if (notified) return 0;
-    if (!commands.empty() && !awaiting) return 0;
+    if (!commands.empty() && !awaiting) return state == State::query && step == 1 ? queryAt : 0;
     if (state == State::init && !awaiting) return 0;
     if (awaiting) return std::min(sentAt + responseWaitNs, lastHeard + commandTimeoutNs);
     return Up() ? keepaliveAt : UINT64_MAX;
@@ -256,6 +258,7 @@ void RndisHost::HandleControl(const uint8_t* m, size_t size, uint64_t now) {
             Message(text);
             state = State::query;
             step = 1;
+            queryAt = now + queryDelayNs;
             return Next(now);
         }
         case queryMsg: {

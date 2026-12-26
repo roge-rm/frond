@@ -412,6 +412,12 @@ fun MachineSettingsScreen(model: HomeModel) {
                         model.changeMachineSettings(draft.settings.copy(sienaLanguage = it))
                     }
                 }
+                if (draft.device.rx5915) {
+                    Choice("Language", draft.settings.romLanguage, listOf("", "english"), { if (it == "english") "English" else "Original" }) {
+                        model.changeMachineSettings(draft.settings.copy(romLanguage = it))
+                    }
+                    if (editing) Text("A change takes effect at the next hard reset.", style = MaterialTheme.typography.bodySmall)
+                }
                 if (!editing && draft.device.psionSeries5) {
                     Choice("RAM", draft.settings.series5RamMib, listOf(4, 8), { "$it MiB" }) {
                         model.changeMachineSettings(draft.settings.copy(series5RamMib = it))

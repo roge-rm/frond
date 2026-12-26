@@ -1,6 +1,7 @@
 #ifndef FROND_SOC_S3C2442_H
 #define FROND_SOC_S3C2442_H
 
+#include <array>
 #include <cstdio>
 #include <memory>
 #include <string>
@@ -10,11 +11,15 @@
 #include "UsbDevicePort.h"
 #include "UsbHostHooks.h"
 #include "net/WifiRouter.h"
+#include "net/ActiveSyncSerial.h"
 #include "net/DesktopLink.h"
 #include "s3c2442_machine.h"
 #include "s3c2442_pen.h"
 #include "s3c_nand_store.h"
 #include "zodiac_audio.h"
+
+class Rx5915Board;
+struct Rx5915Loader;
 
 // The HP iPAQ rx1950 in the normal runtime: the S3C2442 machine (s3c2442_machine.h) with the rx1950's
 // board (rx1950_board.h, rx1950_power.h). Windows Mobile, so no PACE or guest calls. The bootloader
@@ -35,12 +40,22 @@ class SocS3C2442 : public SoC {
     // nullptr with the reason in error when it can't run.
     static SocS3C2442* Create(const uint8_t* cebl, size_t size, uint8_t* flash, size_t flashSize, std::string& error,
                               const BatteryPower& battery = {}, bool anyFirmware = false);
+    // The HP iPAQ rx5915 (rx5915_board.h) on the same machine. dump is its OS disk, for a new machine's flash; id is
+    // the flash's 16-byte unique ID, a new random one when null. With no dump the machine has an empty flash and waits
+    // for a session's flash and state. ROM data is the kernel region, which the loader stand-in starts.
+    // Its battery, sound and UART host ports aren't connected yet.
+    static SocS3C2442* CreateRx5915(Rx5915Loader loader, const uint8_t* dump, size_t size,
+                                    const std::array<uint8_t, 16>* id, std::string& error);
+    // The rx5915's board, null on the rx1950.
+    Rx5915Board* Rx5915() const { return rx5915.get(); }
     bool AnyFirmware() const override { return anyFirmware; }
 
     void Reset() override;
     uint64_t Run(uint64_t maxCycles, uint64_t cyclesPerSecond) override;
     void SetClockMultiplier(uint32_t num, uint32_t den) override;
     uint64_t CoreHz() const override;
+    // The rx5915's full clock while a USB sync runs or the guest still has to see the cable go.
+    uint64_t MinimumHz() override;
     bool RunToPaceSyscall(uint16_t, uint64_t, uint64_t) override { return false; }
     bool ExecuteInjected(uint64_t, uint64_t) override { return false; }
     bool Save() override;
@@ -56,12 +71,15 @@ class SocS3C2442 : public SoC {
     void HardReset() override;
     bool HardResetSupported() const override { return true; }
     bool InstallsToCard() const override { return true; }
+    uint16_t LoaderLanguage() const override;
+    bool EnglishLanguage() const override;
     uint64_t GetTime() override { return machine->nanoseconds(); }
     uint32_t* GetPendingFrame(uint32_t& firstDirtyLine, uint32_t& lastDirtyLine) override;
     void ResetPendingFrame() override { lcdView.reset(); }
     Attention GuestAttention() override;
-    DeviceType5 GetDeviceType() override { return deviceTypeRx1950; }
-    DisplayMode GetDisplayMode() override { return DisplayMode::mode_240x320; }
+    DeviceType5 GetDeviceType() override { return rx5915 ? deviceTypeRx5915 : deviceTypeRx1950; }
+    DisplayMode GetDisplayMode() override { return rx5915 ? DisplayMode::mode_320x240 : DisplayMode::mode_240x320; }
+    unsigned GuestOrientation() override;
     void SuspendTimerInterrupts(bool) override {}
     bool LcdEnabled() override;
     // The battery reaches the guest through AIN0 and the AC and charge pins, set again after every load and reset.
@@ -69,7 +87,8 @@ class SocS3C2442 : public SoC {
     bool SetBattery(const BatteryPower& value) override;
     // The RTC on by the time a session was closed (rx1950RtcForward).
     void ForwardClock(uint64_t seconds) override;
-    // Headphones on GPG12 (EINT20), low while they're in; put back after every load and reset like the battery.
+    // The headphone jack (GPG12 on the rx1950, GPG6 on the rx5915), put back after every load and reset like the
+    // battery.
     bool HeadphonesSupported() const override { return true; }
     bool HeadphonesIn() const override { return headphones; }
     bool SetHeadphones(bool in) override;
@@ -103,9 +122,12 @@ class SocS3C2442 : public SoC {
     // goes high while one is attached. Bytes from the host reach the UART at its bit rate, on guest time.
     HostUartPort* SerialHostPort() override;
     HostInfraredPort* InfraredHostPort() override;
-    void BeginSerialCheckpoint() override { ++serialCheckpoints; }
-    void EndSerialCheckpoint() override { if (serialCheckpoints) --serialCheckpoints; }
-    // The USB device controller as a UsbDevicePort, for UsbHostBridge. The bridge's cable is VBUS on GPG5.
+    void BeginSerialCheckpoint() override;
+    void EndSerialCheckpoint() override;
+    // The rx5915's Bluetooth.
+    bool SetBluetooth(const std::string& path, std::string& error) override;
+    std::string BluetoothState() override;
+    // The USB device controller as a UsbDevicePort, for UsbHostBridge. The bridge's cable is VBUS on GPG5, GPJ6 on the rx5915.
     // Hooks tick on GetTime's clock at their wake times, in the run loop (HostService).
     UsbDevicePort GetUsbPort();
     void SetUsbHostHooks(const UsbHostHooks* hooks) { usbHostHooks = hooks ? *hooks : UsbHostHooks{}; }
@@ -129,6 +151,10 @@ class SocS3C2442 : public SoC {
     void UsbEthernetOut(const uint8_t* frame, size_t size, uint64_t now);
     void UsbEthernetPoll(uint64_t now, const uint8_t* mac, uint32_t link);
     bool UsbEthernetIn(std::vector<uint8_t>& frame);
+    // The desktop behind the cable when the guest's USB is a serial port, nullptr with no ActiveSync started.
+    frondNet::ActiveSyncSerial* UsbSerialDesktop();
+    // For a new link: the next UsbSerialDesktop is a new one. A sync that was connected over the old link ends.
+    void DropUsbSerialDesktop() { usbSerialDesktop.reset(); }
 
    protected:
     void OnSetFramebufferDirty() override { redraw = true; }
@@ -145,7 +171,16 @@ class SocS3C2442 : public SoC {
     SocS3C2442() = default;
     // The loader's work at power on and at a wake: eboot into SDRAM, the clocks and the pins it sets.
     void BootLoader();
+    // Sound, serial, USB and Wi-Fi between the machine and the host.
+    void ConnectMachine();
+    const char* Name() const { return rx5915 ? "rx5915" : "rx1950"; }
     void PumpInput();
+    // Host input on the board's own pins and touch panel. HoldKey is false for a key the board doesn't have.
+    bool HoldKey(KeyId key, bool on);
+    void SetKeyPin(S3cGpio::Port port, uint8_t bit, bool up);
+    // The key on the case that gives a host key as it goes down or up.
+    KeyId CaseKey(KeyId key, bool down);
+    void SetPen(bool down, unsigned x, unsigned y);
     // After a load or reset (a watchdog reset too, from its hook): host input up, sound and frames again, and the
     // host side (RestartHost).
     void StateChanged();
@@ -153,6 +188,7 @@ class SocS3C2442 : public SoC {
     std::vector<uint8_t> rom, saved;
     bool anyFirmware = false;
     std::unique_ptr<S3c2442Machine> machine;
+    std::unique_ptr<Rx5915Board> rx5915;
     std::unique_ptr<S3cNandFileStore> pages;
     MemoryBuffer nandPageBuffer{};
     // Disarms now, or when the last checkpoint fence ends.
@@ -161,6 +197,8 @@ class SocS3C2442 : public SoC {
     bool microphoneInvalidatePending{false}, wasAsleep{false};
     bool halted{false}, hostTimeLimit{true}, inputGuestTime{false};
     // Keys held through JamKey, released when the guest's time reaches untilNs.
+    // The quarter turns each direction, in CaseKey's order, went down with.
+    uint8_t padTurns[4]{};
     struct Jam { KeyId key; uint64_t untilNs; };
     std::vector<Jam> jams;
     S3cPenPacer pen;
@@ -170,6 +208,7 @@ class SocS3C2442 : public SoC {
     bool redraw{true};
     uint64_t scannedNs{0};  // guest time of the last LCD scan, and whether the LCD was on then
     bool scannedOn{false};
+    unsigned scannedLight{255};  // the rx5915's backlight at that scan
     uint64_t frameCallNs{~uint64_t(0)};  // guest time of the last GetPendingFrame call
     // Guest ns Run still owes the main loop, as cycles.
     uint64_t creditRemainder{0};
@@ -196,6 +235,7 @@ class SocS3C2442 : public SoC {
     // checkpoint.
     std::unique_ptr<frondNet::WifiRouter> router;
     std::unique_ptr<frondNet::DesktopLink> usbDesktop;
+    std::unique_ptr<frondNet::ActiveSyncSerial> usbSerialDesktop;
     std::shared_ptr<frondSync::ActiveSyncSession> activeSync;
     bool passwordGiven{false};
     uint32_t usbDesktopLink{0};  // the RNDIS link number usbDesktop was made for

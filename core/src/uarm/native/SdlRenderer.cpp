@@ -38,7 +38,7 @@ SdlRenderer::SdlRenderer(SDL_Window* window, SoC* soc, float scale,
       displayConfiguration(config),
       fit(fit),
       background(background),
-      controlView(controlView) {
+      controlView(deviceControlViewTurned(deviceControls(deviceType, controlView), controlView, int(rotation))) {
     if (controlView.sliderClosed) displayConfiguration.graffitiHeight = 0;
     int windowHeight, windowWidth;
     SDL_GetWindowSize(window, &windowWidth, &windowHeight);
@@ -64,7 +64,7 @@ SdlRenderer::SdlRenderer(SDL_Window* window, SoC* soc, float scale,
         const int screenHeight = ShownLcdHeight() + displayConfiguration.graffitiHeight;
         const auto size = deviceControlSize(deviceControls(deviceType, controlView),
             landscape ? screenHeight : displayConfiguration.width,
-            landscape ? displayConfiguration.width : screenHeight, controlView);
+            landscape ? displayConfiguration.width : screenHeight, this->controlView);
         layout = fitWindowLayout(fit, size.x, size.y, windowWidth, windowHeight);
 
         // The device's place in output pixels. It is drawn on a texture of that size, the scale mapping
@@ -270,7 +270,7 @@ void SdlRenderer::Render(const uint32_t* frame, uint32_t firstDirtyLine, uint32_
 
             switch (rotation) {
                 case Rotation::landscape_90:
-                    dest.y = int(scale * displayConfiguration.width);
+                    dest.y = screen.y + int(scale * displayConfiguration.width);
                     origin = {0, 0};
                     SDL_RenderCopyEx(renderer, frameTexture, source, &dest, 270, &origin,
                                      SDL_FLIP_NONE);
@@ -344,14 +344,16 @@ void SdlRenderer::Render(const uint32_t* frame, uint32_t firstDirtyLine, uint32_
                 // Transparent where the strip leaves room for the jog panel beside the buttons.
                 SDL_SetRenderDrawColor(renderer,0,0,0,0);
                 SDL_RenderClear(renderer);
-                drawDeviceControls(renderer,controls,screenWidth,0,artworkScale,buttons,controlView,stick);
+                // A turned case's strip, whose own width isn't the screen's, starts at the texture's corner too.
+                drawDeviceControls(renderer,controls,controlView.caseTurns ? 0 : screenWidth,0,artworkScale,buttons,controlView,stick);
                 DrawOnDevice();
                 SDL_RenderSetScale(renderer,sx,sy);
                 controlsPainted=true;
             }
         }
         if(controlsPainted) {
-            SDL_Rect dest{0,int(screenHeight*scale),int(deviceControlsWidth(controls,screenWidth,controlView)*scale),int(deviceControlsHeight(controls,screenWidth,controlView)*scale)};
+            const auto origin=deviceStripOrigin(screenWidth,screenHeight,controlView);
+            SDL_Rect dest{int(origin.x*scale),int(origin.y*scale),int(deviceControlsWidth(controls,screenWidth,controlView)*scale),int(deviceControlsHeight(controls,screenWidth,controlView)*scale)};
             SDL_RenderCopy(renderer,controlsTexture,nullptr,&dest);
         } else drawDeviceControls(renderer,controls,screenWidth,screenHeight,scale,buttons,controlView,stick);
         // A jog panel beside the screen or the buttons is drawn straight on the window, after the strip

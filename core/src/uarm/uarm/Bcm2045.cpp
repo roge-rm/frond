@@ -90,7 +90,8 @@ void Bcm2045::Poll(bool power, uint64_t now) {
     const auto pending = backend.Pending();
     backend.Poll();
     if (trace() && backend.Pending() > pending)
-        std::fprintf(stderr, "BCM2045 queued %zu HCI bytes, RTS %u\n", backend.Pending(), pxaUartHostReceiveReady(uart));
+        std::fprintf(stderr, "BCM2045 queued %zu HCI bytes, RTS %u\n", backend.Pending(),
+                     !uart || pxaUartHostReceiveReady(uart));
     if (!backend.Connected()) {
         ResetLink();
         failure = "controller disconnected; turn Bluetooth off and on in Windows Mobile";
@@ -106,7 +107,7 @@ bool Bcm2045::EnsureController() {
 }
 
 uint_fast16_t Bcm2045::Read() {
-    if (!powered || blocked || !pxaUartHostReceiveReady(uart)) return UART_CHAR_NONE;
+    if (!powered || blocked || (uart && !pxaUartHostReceiveReady(uart))) return UART_CHAR_NONE;
     if (backend.FrameInProgress() || replies.empty()) {
         uint16_t completed;
         const auto byte = backend.Read(&completed);
@@ -164,8 +165,8 @@ void Bcm2045::ProcessFrame() {
                     firmware = Firmware::downloading;
                     patchRecords = patchBytes = 0;
                     Complete(opcode, success);
-                    // The stock ROM loader reads two raw bytes after the HCI completion.
-                    if (!blocked) { replies.push_back('4'); replies.push_back('1'); }
+                    // The stock ROM loader on a UART reads two raw bytes after the HCI completion.
+                    if (uart && !blocked) { replies.push_back('4'); replies.push_back('1'); }
                 }
                 return;
             case writeRam:

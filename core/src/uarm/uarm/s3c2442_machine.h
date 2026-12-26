@@ -33,6 +33,16 @@ class S3c2410BoardBus {
     virtual bool flashAccess(uint32_t address, unsigned size, bool write, void* data) = 0;
     virtual uint8_t* flashReadPage(uint32_t address) = 0;
     virtual S3cAccess ioAccess(uint32_t address, unsigned size, bool write, uint32_t& value) = 0;
+    // Whether guest accesses to bank 0 through cacheable mappings run. Off, they stop the machine.
+    virtual bool flashCacheable() const { return true; }
+    // Whether this flashAccess changes nothing but the chip's own state, with no time and no interrupt: Fast then takes
+    // it without ending its run.
+    virtual bool flashLean(uint32_t, unsigned, bool) const { return false; }
+    // The refusal when flashAccess is false and when ioAccess gives unsupported.
+    virtual const char* flashRefusal() const { return "NOR flash access outside the mapped chip"; }
+    virtual const char* ioRefusal() const { return "Device Emulator board register access"; }
+    // The board's own work, called while guest time moves on once it reaches S3c2442Machine::boardNextNs. It sets that again.
+    virtual void boardTick(uint64_t) {}
 };
 
 struct S3c2442Options {
@@ -41,8 +51,19 @@ struct S3c2442Options {
     bool deviceEmulator = false;
     bool deviceEmulatorRecord = false;
     static S3c2442Options forDeviceEmulator();
+    // The rx1950's parts and their pins: the Wi-Fi chip on nGCS4, the UDA1380 codec and the SD card's supply.
+    // Off, their pins do nothing and the codec isn't on the IIC bus.
+    bool rx1950Board = true;
+    // The GPJ bit that powers the SD card, -1 for a card that always has power.
+    int sdPowerBit = 1;
     uint32_t crystal = 16934400;
     uint32_t ramBytes = 32u << 20;
+    // CPU clocks an instruction takes on average, in hundredths, in both engines.
+    uint32_t instructionClocks = 100;
+    // HCLK clocks a register access waits for the bus beyond its instruction, on the AHB (0x48000000 on) and the APB
+    // (0x50000000 on). The NAND controller, the timers and the watchdog take none, as Fast reads them without ending its
+    // run, and nor does the ADC, as skipDelay counts only a wait's instructions.
+    uint32_t ahbClocks = 0, apbClocks = 0;
     // ASSUMPTION "rx1950 chip ID": GSTATUS1 reads the S3C2442's 0x32440aaa.
     uint32_t chipId = 0x32440aaa;
     // GSTATUS2 after a power-on reset.
@@ -50,10 +71,20 @@ struct S3c2442Options {
     S3cRtc::Time rtcStart{6, 1, 1, 7, 12, 0, 0};
     // The year byte counts binary years from 1950 (WM5) and not two BCD digits.
     bool rtcBinaryYear = false;
+    // The year a BCD year byte counts from, for reading the date (S3cRtc::bcdBaseYear).
+    unsigned rtcBcdBaseYear = 0;
+    // IISCON's FIFO ready flags read as the manual has them (S3cIis).
+    bool iisManualFlags = false;
+    // The headphone jack's switch.
+    S3cGpio::Port headphonePort = S3cGpio::g;
+    unsigned headphoneBit = 12;
+    bool headphonesActiveHigh = false;
     // Board pin levels per port, A to J. Every pin reads high unless set.
     uint32_t pinLevels[S3cGpio::ports] = {~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u};
     S3cGpio::Port usbSensePort = S3cGpio::g, usbPullupPort = S3cGpio::j;
     unsigned usbSenseBit = 5, usbPullupBit = 5;
+    // EINT4-15 pins that end sleep even with their EINTMASK bit set.
+    uint32_t maskedWakeEints = 0;
     bool usbSenseActiveHigh = false;
     // nGCS5 (0x28000000, the debug board on a development unit) is an empty bus: writes are dropped and
     // reads give all ones. Off, any access there is refused.
@@ -75,7 +106,7 @@ enum class S3c2442Stop : uint8_t {
     powerOff,       // unused: CLKCON POWER_OFF puts the machine to sleep (asleep())
     idleNoWake,     // idle with no interrupt that can come
     dataCache,      // a cacheable access to something that isn't memory
-    undefined,      // the CPU took the undefined instruction exception
+    undefined,      // an undefined instruction, with stopOnUndefined
     pcStop,         // a host call stopped before this instruction
 };
 
@@ -115,6 +146,8 @@ class S3c2442Machine {
     bool fastEngine() const { return fastOn; }
     // Fast: instructions run in translated blocks, on the lean path and in the interpreter.
     uint64_t jitRetired() const { return jitRetiredCount; }
+    // The cycles run() and cycles() count in a second of guest time, as the clocks are now.
+    uint64_t cyclesHz() const { return cpuHz(); }
     uint64_t leanRetired() const { return leanRetiredCount; }
     uint64_t stepRetired() const { return stepRetiredCount; }
     // Fast: busy-wait skips and the instructions they would have run. FROND_DELAY_SKIP=0 at create turns them off.
@@ -125,12 +158,23 @@ class S3c2442Machine {
     // exception without a stop.
     uint64_t vfpProbeCount() const { return vfpProbes; }
     uint64_t breakpointCount() const { return breakpoints; }
+    // Any other undefined instruction stops the run, for boot probes and tests. Off, the guest's handler
+    // takes it like those two.
+    bool stopOnUndefined = true;
+    // The others since the machine was made, not saved with it.
+    uint64_t undefinedInstructions() const { return undefineds; }
     // Accesses on nGCS4, the Wi-Fi chip's bus, powered or not.
     uint64_t wifiAccesses = 0;
     // Guest time in CPU clock cycles, idle time included, and in nanoseconds.
     uint64_t cycles() const { return cycleCount; }
     uint64_t idleCycles() const { return idleCount; }
     uint64_t nanoseconds() const { return elapsedNs; }
+    // For a board access that depends on the time or takes some (not from flashLean ones): boardSync brings the time up
+    // to the running instruction, boardAdvance adds bus time to it, and boardWait goes on to ns or to the next event
+    // before it, so an interrupt still comes on time.
+    void boardSync();
+    void boardAdvance(uint64_t ns);
+    void boardWait(uint64_t ns);
     uint32_t pc() const;
     ArmCpu* cpu() { return cpuCore; }
     // Keeps the pc of the last n instructions, for a look at how a run stopped. Runs one instruction at a
@@ -157,12 +201,20 @@ class S3c2442Machine {
     // and calls start(). Unset, the CPU starts at 0 (the steppingstone).
     std::function<void()> resetLoader;
     S3c2410BoardBus* boardBus = nullptr;
+    // Guest time of the board bus's next boardTick, UINT64_MAX for none. Not saved: the board sets it after a load.
+    uint64_t boardNextNs = UINT64_MAX;
+    // The CPU's interrupt lines after the board changes intc outside a boardTick or a register access.
+    void boardInterruptsChanged() { updateLines(); }
     // The backlight, PWM timer 0 on TOUT0 (GPB0): its duty, 0 to 1000, from TCMPB0 against TCNTB0 and the
     // inverter bit; with GPB0 a plain output, 0 or 1000 from its level. -1 while asleep.
     // The Device Emulator has an on/off backlight in LCDCON3 and reports 0 while asleep.
     int backlightLevel() const;
     // The Palm Z22's LCD contrast uses TOUT2 (GPB2), on the same scale as the backlight.
     int contrastLevel() const { return pwmPinLevel(2); }
+    // Starts at pc with the MMU set up, as a loader that wakes a slept OS leaves it. False if the CPU can't take it.
+    bool startMapped(uint32_t pc, uint32_t control, uint32_t ttb, uint32_t domains);
+    // A timer output pin of port B in thousandths high, -1 when it isn't driven or asleep.
+    int pwmPinLevel(unsigned pin) const;
 
     // The reset button (nRESET): every block but the RTC to its reset state, then resetLoader as at power on.
     void reset();
@@ -208,7 +260,7 @@ class S3c2442Machine {
     bool writeDmaSdram(uint32_t pa, const uint8_t* data, size_t size);
 
     // Sound. The IIS runs at the sample rate audioRate() gives (frames a second, numerator / denominator, 0 / 1
-    // while it's off), moving its FIFOs through DMA and the UDA1380. Each frame it sends goes to pcmSink after
+    // while it's off), moving its FIFOs through DMA and the codec. Each frame it sends goes to pcmSink after
     // the codec's volume, with the board's gain on it as 16.16 (audioGain()), in guest time order.
     static constexpr uint32_t deviceEmulatorAudioRate = 44100;
     std::function<void(int16_t left, int16_t right, uint32_t gain16)> pcmSink;
@@ -229,14 +281,14 @@ class S3c2442Machine {
     unsigned microphoneFences = 0;
     // What the guest asks of the microphone now: on while the IIS receives and the codec's ADC is on.
     AudioInputDemand microphoneDemand() const;
-    // Headphones in the jack: GPG12 (EINT20) low while they're in.
-    void setHeadphones(bool in) { setPin(S3cGpio::g, 12, !in); }
-    bool headphonesIn() const { return !gpio.pin(S3cGpio::g, 12); }
+    // Headphones in the jack, by the board's switch (the rx1950's GPG12, EINT20, low while they're in).
+    void setHeadphones(bool in) { setPin(options.headphonePort, options.headphoneBit, in == options.headphonesActiveHigh); }
+    bool headphonesIn() const { return gpio.pin(options.headphonePort, options.headphoneBit) == options.headphonesActiveHigh; }
 
     // The SD card in the slot (the uARM card on the card store), or nullptr for none. The board's card detect
-    // and write protect pins are the owner's (setPin). ASSUMPTION "rx1950 SD power on GPJ1": the card is
-    // powered unless GPJ1 is an output driven low (the SD driver sets GPJDAT bit 1 when a card goes in and
-    // clears it when it comes out); the change to off resets the card.
+    // and write protect pins are the owner's (setPin). The card is powered unless S3c2442Options::sdPowerBit is
+    // an output driven low (the SD drivers set it when a card goes in and clear it when it comes out); the change
+    // to off resets the card. ASSUMPTION "rx1950 SD power on GPJ1".
     void setSdCard(VSD* card);
     VSD* sdCard() const { return sdVsd; }
     bool sdPowered() const;
@@ -329,6 +381,8 @@ class S3c2442Machine {
     S3cIis iis;
     S3cIic iic;
     Uda1380 codec;
+    // A board's codec in the UDA1380's place (iic.device too). Its owner keeps and saves its registers.
+    S3cAudioCodec* boardCodec = nullptr;
     // False after loading a state saved before the machine kept its sound (no "AUDI" section).
     bool stateHadSound = true;
     S3cGpio gpio;
@@ -340,15 +394,16 @@ class S3c2442Machine {
 
    private:
     explicit S3c2442Machine(const S3c2442Options& options);
-    int pwmPinLevel(unsigned pin) const;
     static bool access(void* context, uint32_t address, uint_fast8_t size, bool write, void* data);
     static bool cacheCheck(void* context, uint32_t address, uint32_t size, bool write);
     bool mmio(uint32_t address, unsigned size, bool write, uint32_t& value);
     bool refuse(uint32_t address, unsigned size, bool write, uint32_t value, const std::string& text);
     void advance(uint64_t cpuCycles);
-    // The CPU's clock times the Faster multiplier: CPU cycles a second of guest time.
+    // The CPU's clock over the clocks an instruction takes, times the Faster multiplier: the CPU cycles counted (one an
+    // instruction) in a second of guest time.
     uint64_t cpuHz() const {
-        return (options.deviceEmulator ? 203000000 : clock.cpuClock()) * multiplierNum / multiplierDen;
+        return (options.deviceEmulator ? 203000000 : clock.cpuClock() * 100 / options.instructionClocks) * multiplierNum /
+               multiplierDen;
     }
     uint64_t peripheralHz() const { return options.deviceEmulator ? 50750000 : clock.pclk(); }
     uint32_t multiplierNum = 1, multiplierDen = 1;
@@ -394,13 +449,14 @@ class S3c2442Machine {
     uint64_t audioCyclesToEvent(bool wakeOnly, bool frameBoundary = false) const;
     uint64_t iisMasterHz() const;
     bool codecPowered() const;
+    bool adcOn() const { return boardCodec ? boardCodec->adcOn() : codecPowered() && codec.adcOn(); }
     // After a GPIO write: the codec's reset pin (GPD0, high resets it).
     void codecPins();
     bool codecResetHigh = false;
     uint64_t iisRest = 0;
     // After an SDI or DMA access: SDI DMA requests served, INT_SDI's level.
     void sdiService();
-    // After a GPIO write: the card's supply (GPJ1).
+    // After a GPIO write: the card's supply.
     void sdPowerPins();
     // After a GPIO or clock write: whether the host sees the USB device, counting each time it shows up.
     void usbPins();
@@ -436,7 +492,7 @@ class S3c2442Machine {
     // The first undefined instruction since the last check that isn't the guest's own, to stop on.
     bool undefinedPending = false;
     uint32_t undefinedStopPc = 0, undefinedStopInstr = 0;
-    uint64_t vfpProbes = 0, breakpoints = 0;
+    uint64_t vfpProbes = 0, breakpoints = 0, undefineds = 0;
     bool irqLine = false, fiqLine = false;
     // An IRQ an SFR write raised, held from the CPU until retiredCount reaches irqHeldUntil.
     bool irqHeld = false;

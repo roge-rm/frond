@@ -97,6 +97,7 @@ struct SdSave {
     std::vector<uint32_t> table;
     uint64_t fromGeneration{}, storedBytes{};
     bool journalPending{};
+    bool sparse{};  // a full copy leaves chunks of zeros as holes
     // A full copy step 1 left for writeFull (deferJournals): the store as of the snapshot, as a pin
     // on its file backing or its bytes copied. The pin is dropped on the emulation thread.
     std::shared_ptr<const CardSnapshot> fullPin;
@@ -158,7 +159,8 @@ inline bool publishStore(const std::filesystem::path& folder, frondMachine::Medi
             return true;
         }
     }
-    if (!frondSession::writeSdFromReader(full, stored, read, media.identity, media.contentGeneration, shape))
+    if (!frondSession::writeSdFromReader(full, stored, read, media.identity, media.contentGeneration, shape,
+                                         save.sparse))
         return false;
     save.full = full;
     if (!frondSession::syncDir(folder)) return false;
@@ -201,7 +203,7 @@ inline bool writeFull(const std::filesystem::path& folder, SdSave& save) {
             std::memcpy(dest, bytes + off, size_t(n));
             return true;
         },
-        identity, save.generation, save.fullShape);
+        identity, save.generation, save.fullShape, save.sparse);
     save.fullBytes.clear();
     save.fullBytes.shrink_to_fit();
     return ok && frondSession::syncDir(folder);

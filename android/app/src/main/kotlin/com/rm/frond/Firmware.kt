@@ -60,6 +60,8 @@ object Firmware {
         if (device.ipaq210) return ipaq210Update(primary)
         if (device.clieSplit) return clieHheZip(primary)
         if (device.aximX51v) return x51vStoredImage(primary)
+        // Checked whole at import and by the core at start.
+        if (device.rx5915) return Rx5915FirmwareNative.accepted(primary.path, false)
         if (device.jornada) {
             if (secondary.isFile) return false
             return when (JornadaFirmwareNative.inspectStored(device, primary)) {
@@ -80,6 +82,9 @@ object Firmware {
     val RX1950_CEBL = KnownFile("CEBL.nbf", 264794L, "33807007a49ab40e8190f2fdb20080d1d7efe6d3a56a6b551422373271a94b3f")
     val RX1950_CEOS = KnownFile("CEOS.nbf", 67095130L, "764807c7aacd780876462b62a9ca2555226d2f11acccc69e0785fc159be20f6e")
     internal val IPAQ210_IMAGE = KnownFile("HPImage.bin", 56_365_056L, "63307c8532f515389ac830d39d9bd5f05bc57fcc60800fc928566bce6c29f121")
+    // rx5915_image.h's maxInputBytes.
+    private const val RX5915_MAX_IMAGE_BYTES = 256L shl 20
+    private const val RX5915_CHOOSE = "Choose the DSK1 dump of the HP iPAQ rx5915."
     private const val IPAQ210_CHOOSE = "Choose HPImage.bin from the HP iPAQ 210 firmware archive."
     private const val IPAQ210_EXTRACT = "Extract HPImage.bin from the iPAQ 210 firmware archive first."
     private const val IPAQ210_OTHER = "HPImage.bin doesn't match the supported HP iPAQ 210 update."
@@ -450,6 +455,7 @@ object Firmware {
         if (x51vStatus(nor) in setOf(X51vFirmwareNative.Status.ACCEPTED, X51vFirmwareNative.Status.OTHER_FIRMWARE))
             return Device.byId("dell-axim-x51v")
         if (ipaq210Update(nor)) return Device.byId("hp-ipaq-210")
+        if (Rx5915FirmwareNative.accepted(nor.path, true)) return Device.byId("hp-ipaq-rx5915")
         clieHheImage(nor)?.let { return it.device }
         if (DeviceEmulator.identify(nor, other = true) != null) return Device.byId(DeviceEmulator.ID)
         if (siboFirmware.values.any { it.bytes == nor.length() }) {
@@ -910,6 +916,7 @@ object Firmware {
             device?.nokia770 == true -> NOKIA_770_NAND_BYTES
             device?.ipaq210 == true -> IPAQ210_IMAGE.bytes
             device?.aximX51v == true -> X51V_MAX_IMAGE_BYTES
+            device?.rx5915 == true -> RX5915_MAX_IMAGE_BYTES
             device?.clieSplit == true -> CLIE_HHE_MAX_ARCHIVE
             device?.rx1950 == true -> RX1950_NBF_MAX
             device == null -> maxOf(DeviceEmulator.MAX_IMAGE_BYTES, NOKIA_N8X0_NAND_BYTES)
@@ -925,6 +932,7 @@ object Firmware {
         else if (device?.nokia770 == true) NOKIA_770_CHOOSE
         else if (device?.ipaq210 == true) IPAQ210_CHOOSE
         else if (device?.aximX51v == true) X51V_CHOOSE
+        else if (device?.rx5915 == true) RX5915_CHOOSE
         else if (device?.jornada720 == true) JornadaFirmwareNative.CHOOSE_720
         else if (device?.jornada820 == true) JornadaFirmwareNative.CHOOSE_820
         else if (device?.clieSplit == true) CLIE_HHE_CHOOSE
@@ -958,6 +966,10 @@ object Firmware {
                         o.write(buffer, 0, n)
                     }
                 }
+            }
+            Rx5915FirmwareNative.rejection(to.path, device?.rx5915 == true, device == null)?.let {
+                to.delete()
+                return it
             }
             if (device?.rita == true) return null
             if (device == null && P900FirmwareNative.detect(to.path) != null) return null
@@ -1075,6 +1087,11 @@ object Firmware {
             if (jornada == JornadaFirmwareNative.Status.OTHER_720 && unsupported?.tolerate() != true)
                 return JornadaFirmwareNative.OTHER_720
             return null
+        }
+        if (device.rx5915 || !stored && Rx5915FirmwareNative.accepted(nor.path, true)) return when {
+            !device.rx5915 -> Rx5915FirmwareNative.rejection(nor.path, false, false)
+            nand != null -> "The HP iPAQ rx5915 takes one firmware image."
+            else -> Rx5915FirmwareNative.rejection(nor.path, true, false)
         }
         if (!stored) P900FirmwareNative.rejection(nor.path, false, device.rita)?.let { return it }
         val magicCap = magicCapDevice(nor)

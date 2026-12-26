@@ -34,6 +34,7 @@ class QDialog;
 class QMessageBox;
 class SettingsDialog;
 class QHBoxLayout;
+class QGridLayout;
 class QTimer;
 class QListWidget;
 class QListWidgetItem;
@@ -97,7 +98,9 @@ class MainWindow : public QMainWindow {
     void duplicateSession(const QString& path);
     void editSession(const QString& path);
     frondSessions::Preferences defaultPreferences(frondFirmware::Device device) const;
-    QString loadPreferences(const QString& path, frondFirmware::Device device, frondSessions::Preferences* prefs);
+    // `source` is the saved session to go by when the machine has no settings yet and its own file isn't there either.
+    QString loadPreferences(const QString& path, frondFirmware::Device device, frondSessions::Preferences* prefs,
+                            const QString& source = {});
     void exportSession(const QString& path);
     void deleteSession(const QString& path);
     QMenu* rowMenu(const QString& path, QWidget* parent);
@@ -472,6 +475,11 @@ class MainWindow : public QMainWindow {
     void showPsionCase(const QString& state);
     QLabel* zaurusLidLabel{nullptr};
     QComboBox* zaurusLid{nullptr};
+    QLabel *locationLabel{}, *locationState{};
+    QComboBox* location{};
+    void addLocation(QWidget* root, QGridLayout* grid);
+    void showLocation(const QString& state);
+    QString locationSource, locationPosition;  // the source is empty until the core answers
     QCheckBox* zaurusBatteryDoor{nullptr};
     QCheckBox *maemoCameraOpen{}, *maemoCameraTurn{}, *maemoKeyboardLock{};
     QPushButton *maemoFm{}, *maemoGps{}, *maemoGpsHost{}, *maemoGpsOff{}, *maemoFmOff{};

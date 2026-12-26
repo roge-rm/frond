@@ -100,6 +100,7 @@ fun HardResetDialog(device: Device, onDismiss: () -> Unit, onHardReset: (saveFir
             Text(when {
                 device.maemo -> "Restart from power off? Files and settings are kept."
                 device.h4350 -> "Clear programs, settings and files in RAM? iPAQ File Store and the SD card are kept."
+                device.rx5915 -> "Erase programs, settings and files? iPAQ File Store and the SD card are kept."
                 device.ipaq210 -> "Start a clean boot? Windows Mobile may erase installed programs and files."
                 else -> "Erase everything on the ${device.label}?"
             })

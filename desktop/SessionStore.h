@@ -198,6 +198,7 @@ struct Preferences {
     QString workaboutSerial;
     bool workaboutNicd{false};
     QString sienaLanguage;
+    QString romLanguage;  // "english" or empty for the ROM's own
     int osarisRamMib{8};
     int geofoxRamMib{16};
     QString geofoxKeyboard;
@@ -380,6 +381,7 @@ inline bool readPreferences(const QString& path, Preferences* result, bool defau
     result->workaboutNicd = object.value("workaboutNicd").toBool();
     const auto sienaLanguage = object.value("sienaLanguage").toString();
     if (sienaLanguage == "us" || sienaLanguage == "swedish" || sienaLanguage == "spanish") result->sienaLanguage = sienaLanguage;
+    if (object.value("romLanguage").toString() == "english") result->romLanguage = "english";
     const int siboRam = object.value("siboRamKib").toInt();
     result->siboRamKib = siboRam == 128 || siboRam == 256 || siboRam == 512 || siboRam == 1024 || siboRam == 2048 ? siboRam : 0;
     result->series5RamMib = object.value("series5RamMib").toInt() == 4 ? 4 : 8;
@@ -481,6 +483,7 @@ inline QString writePreferences(const QString& path, const Preferences& prefs) {
     if (!prefs.workaboutSerial.isEmpty()) object.insert("workaboutSerial", prefs.workaboutSerial);
     if (prefs.workaboutNicd) object.insert("workaboutNicd", true);
     if (!prefs.sienaLanguage.isEmpty()) object.insert("sienaLanguage", prefs.sienaLanguage);
+    if (!prefs.romLanguage.isEmpty()) object.insert("romLanguage", prefs.romLanguage);
     if (prefs.series5RamMib == 4) object.insert("series5RamMib", 4);
     if (prefs.osarisRamMib != 8) object.insert("osarisRamMib", prefs.osarisRamMib);
     if (prefs.contrastSet) object.insert("contrast", std::clamp(prefs.contrast, 0, 100));
@@ -763,6 +766,17 @@ inline bool siboCardJobs(const QString& from, const QString& to, QList<QPair<QSt
     return true;
 }
 
+// The rx5915's flash is 2 GB; no other machine's internal flash passes 256 MB. Raw bytes, spare included.
+inline quint64 maxNandBytes(frondFirmware::Device device) {
+    return frondFirmware::isRx5915(device) ? frondSdFile::maxNandRawBytes : 264ull << 20;
+}
+
+// The largest nand.frondnand: the raw bytes can be padded to a MiB, then a header and one CRC per MiB.
+inline quint64 maxNandFileBytes(frondFirmware::Device device) {
+    const auto mib = (maxNandBytes(device) >> 20) + 1;
+    return frondSdFile::headerBytes + (mib << 20) + 4 * mib;
+}
+
 inline QString checkImportedSiblings(const QString& dir, const QString& frond, bool swap = false, bool cfSwap = false, bool packedNand = false) {
     const auto mismatch = QStringLiteral("That machine's card files don't match.");
     QFile file(frond);
@@ -821,7 +835,7 @@ inline QString checkImportedSiblings(const QString& dir, const QString& frond, b
             } else if (kind == 4 && version == 9) {
                 // Internal NAND: 528-byte units of 512 main and 16 spare bytes.
                 if (nand || name != QLatin1String("nand.frondnand") || !physical || physical % 528 ||
-                    physical > frondSdFile::maxNandRawBytes || logical != physical / 33 * 32)
+                    physical > maxNandBytes(type) || logical != physical / 33 * 32)
                     return mismatch;
                 nand = Card{kind, physical, generation};
                 continue;
@@ -1047,10 +1061,21 @@ inline QString freeName(const QString& folder, const QString& base) {
     return base + ' ' + QString::number(n);
 }
 
+// The disk space a file takes, less than its size when it has holes.
+inline qint64 allocatedSize(const QString& path) {
+    const auto size = QFileInfo(path).size();
+#ifdef Q_OS_UNIX
+    struct stat status{};
+    if (::stat(QFile::encodeName(path).constData(), &status) == 0) return std::min(qint64(status.st_blocks) * 512, size);
+#endif
+    return size;
+}
+
 inline qint64 packableSize(const QString& dir) {
     qint64 n = 0;
     for (const auto& entry : QDir(dir).entryInfoList(QDir::Files))
-        if (packableName(entry.fileName()) || zaurusFileName(entry.fileName())) n += entry.size();
+        if (packableName(entry.fileName()) || zaurusFileName(entry.fileName()))
+            n += entry.fileName() == "nand.frondnand" ? allocatedSize(entry.absoluteFilePath()) : entry.size();
     return n;
 }
 
@@ -1444,6 +1469,11 @@ inline bool copyChunked(const QString& from, const QString& to, qint64* done, qi
     return (!sparse || out.resize(out.pos())) && out.flush() && !in.error();
 }
 
+// The rx5915's 2 GB flash is mostly holes, and its copies keep them.
+inline bool sparseNand(const QString& device, const QString& name) {
+    return name == QLatin1String("nand.frondnand") && frondFirmware::isRx5915(frondFirmware::deviceFromId(device));
+}
+
 // The guest was detached while Files held the CF. Replay any finished standalone changes
 // on the copy, leaving the source's files where they were if the copy is cancelled.
 inline QString settleZaurusCfCopy(const QString& source, const QString& target) {
@@ -1569,7 +1599,7 @@ inline QString copyPackable(const QString& fromDir, const QString& toDir, const 
         QFile::remove(target);
         const auto name = QFileInfo(target).fileName();
         const bool companion = (zaurus && zaurusFileName(name)) || (hasCf && compactFlashFileName(name));
-        if (!copyChunked(source, target, &done, total, watch, companion || (id == "nokia-n900" && name == "sd2.frondsd"))) return cancelled ? cancelledText() : failed;
+        if (!copyChunked(source, target, &done, total, watch, companion || sparseNand(id, name) || (id == "nokia-n900" && name == "sd2.frondsd"))) return cancelled ? cancelledText() : failed;
         if ((zaurus || companion) && !QFile::setPermissions(target, QFileDevice::ReadOwner | QFileDevice::WriteOwner)) return failed;
     }
     if (!settle.journal.isEmpty() && !applySdJournalCopy(settle.journal, toDir + '/' + settle.sibling)) return failed;
@@ -1815,7 +1845,16 @@ inline QString duplicate(const QString& folder, const Info& info, QString* newNa
     const auto frond = dest + '/' + name + ".frond";
     QList<QPair<QString, QString>> jobs;  // source, destination
     SdSettle settle, nandSettle, sd2Settle, cfSettle;
-    qint64 total = 0;
+    qint64 total = 0, sparseBytes = 0, allocatedBytes = 0;
+    const auto count = [&](const QString& source, const QString& sibling) {
+        const auto size = QFileInfo(source).size();
+        if (sparseNand(info.device, sibling)) {
+            sparseBytes += size;
+            allocatedBytes += allocatedSize(source);
+        } else {
+            total += size;
+        }
+    };
     const bool copyCard = choice == CardChoice::copy;
     const bool copySecond = copyCard || frondFirmware::isMaemoSlider(frondFirmware::deviceFromId(info.device));
     if (info.saved) {
@@ -1839,7 +1878,7 @@ inline QString duplicate(const QString& folder, const Info& info, QString* newNa
             if (!nandSettle.full.isEmpty() && entry.fileName() == nandSettle.sibling) source = nandSettle.full;
             if (!sd2Settle.full.isEmpty() && entry.fileName() == sd2Settle.sibling) source = sd2Settle.full;
             jobs.append({source, dest + '/' + packableDestName(entry.fileName(), name)});
-            total += QFileInfo(source).size();
+            count(source, entry.fileName());
         }
         for (const auto* s : {&settle, &nandSettle, &sd2Settle}) {
             if (s->full.isEmpty()) continue;
@@ -1847,7 +1886,7 @@ inline QString duplicate(const QString& folder, const Info& info, QString* newNa
             const bool listed = std::any_of(jobs.cbegin(), jobs.cend(), [&](const auto& job) { return job.second == card; });
             if (!listed) {
                 jobs.append({s->full, card});
-                total += QFileInfo(s->full).size();
+                count(s->full, s->sibling);
             }
         }
         if (jobs.isEmpty()) return fail(failed);
@@ -1874,7 +1913,6 @@ inline QString duplicate(const QString& folder, const Info& info, QString* newNa
         }
     }
     if (frondFirmware::isSibo(device) && !siboCardJobs(fromDir, dest, jobs, total)) return fail(failed);
-    qint64 sparseBytes = 0, allocatedBytes = 0;
     if (hasCf) {
         if (info.saved) cfSettle = sdSettleOf(fromDir, info.path, false, false, true);
         for (const auto* companion : {zaurusCf, zaurusCfId, zaurusCfCommit, zaurusNand, zaurusProm, zaurusExternalCf, zaurusExternalCfSlot}) {
@@ -1885,15 +1923,8 @@ inline QString duplicate(const QString& folder, const Info& info, QString* newNa
             if (!file.exists()) continue;
             if (!file.isFile() || file.isSymLink()) return fail(failed);
             jobs.append({source, dest + '/' + companion});
-            const auto size = file.size();
-            sparseBytes += size;
-#ifdef Q_OS_UNIX
-            struct stat status{};
-            allocatedBytes += ::stat(QFile::encodeName(source).constData(), &status) == 0
-                ? std::min(qint64(status.st_blocks) * 512, size) : size;
-#else
-            allocatedBytes += size;
-#endif
+            sparseBytes += file.size();
+            allocatedBytes += allocatedSize(source);
         }
     }
     const auto free = frondCards::freeSpace()(folder);
@@ -1912,7 +1943,7 @@ inline QString duplicate(const QString& folder, const Info& info, QString* newNa
         const auto name = QFileInfo(target).fileName();
         const bool companion = (zaurus && zaurusFileName(name)) || (hasCf && compactFlashFileName(name)) ||
                                psionProBootInput(name) || (info.device == "nokia-n900" && name == "sd2.frondsd");
-        if (!copyChunked(source, target, &done, total, watch, companion))
+        if (!copyChunked(source, target, &done, total, watch, companion || sparseNand(info.device, name)))
             return fail(cancelled ? QStringLiteral("Duplicate cancelled.") : failed);
         if (zaurus || companion) {
             if (!QFile::setPermissions(target, QFileDevice::ReadOwner | QFileDevice::WriteOwner)) return fail(failed);
@@ -2162,9 +2193,11 @@ inline QString importArchive(const QString& folder, const QString& from, QString
             name != "ms.frondms" && name != "ms.frondmsp" && name != "nand.frondnand" &&
             name != "slot.json" && name != "slot2.json" && name != "session.frond.settings.json" && !zaurusFileName(name) && !siboCard) return invalid;
         if (name == "session.frond" && ++sessions > 1) return invalid;
-        const bool n900Emmc = name == "sd2.frondsd" && readHeader(staged.filePath("session.frond")).device == "nokia-n900";
+        const auto archived = readHeader(staged.filePath("session.frond")).device;
+        const bool n900Emmc = name == "sd2.frondsd" && archived == "nokia-n900";
         const quint64 limit = siboCard ? siboSsdLimit(name.mid(6))
                             : n900Emmc ? nokiaN900EmmcBytes5 + (1ull << 20)
+                            : name == "nand.frondnand" ? maxNandFileBytes(frondFirmware::deviceFromId(archived))
                             : name == zaurusCf ? (1ull << 37)
                             : name == zaurusCfId || name == zaurusCfCommit ? 32
                             : name == zaurusNand ? spitzLargeNandDbkSize
@@ -2181,7 +2214,8 @@ inline QString importArchive(const QString& folder, const QString& from, QString
             qint64 size;
             bool sparse;
             bool cancelled = false;
-        } write{file, progress, qint64(entry.m_uncomp_size), n900Emmc || name == zaurusCf || name == zaurusExternalCf};
+        } write{file, progress, qint64(entry.m_uncomp_size), n900Emmc || name == zaurusCf || name == zaurusExternalCf ||
+                                                                      sparseNand(archived, name)};
         const auto append = [](void* context, mz_uint64 offset, const void* bytes, size_t size) -> size_t {
             auto& state = *static_cast<Write*>(context);
             const auto limit = mz_uint64(state.size);
@@ -2266,7 +2300,7 @@ inline QString importFile(const QString& folder, const QString& from, QString* n
         return !stopped;
     };
     for (const auto& [src, dest] : siblings)
-        if (!copyChunked(src, dest, &copied, copyTotal, copyWatch)) {
+        if (!copyChunked(src, dest, &copied, copyTotal, copyWatch, sparseNand(header.device, QFileInfo(dest).fileName()))) {
             QDir(destDir).removeRecursively();
             return stopped ? cancelledText() : QStringLiteral("Couldn't save the machine.");
         }

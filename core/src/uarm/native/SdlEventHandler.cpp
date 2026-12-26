@@ -171,7 +171,8 @@ SdlEventHandler::SdlEventHandler(SoC* soc, float scale,
 
 SdlEventHandler::SdlEventHandler(SoC* soc, const DeviceControlProfile& controls, float scale,
                                  DisplayConfiguration& deviceDisplayConfiguration, Rotation rotation, DeviceControlView controlView)
-    : soc(soc), shownControls(&controls), inputControls(&controls), controlView(controlView), scale(scale),
+    : soc(soc), shownControls(&controls), inputControls(&controls),
+      controlView(deviceControlViewTurned(controls, controlView, int(rotation))), scale(scale),
       rotation(controlView.revo ? Rotation::portrait_0 : rotation) {
     if (const auto* profile = deviceProfile5(soc->GetDeviceType())) controllerMap = controllerDefaults(*profile);
     revo = deviceTypeIsPsionEpoc5(soc->GetDeviceType());
@@ -703,6 +704,7 @@ void SdlEventHandler::ClearRedrawRequested() { redrawRequested = false; }
 
 void SdlEventHandler::SetRotation(Rotation rotation) {
     ReleaseFingers(); ReleasePointer(); this->rotation = controlView.revo ? Rotation::portrait_0 : rotation; redrawRequested=true;
+    controlView = deviceControlViewTurned(*shownControls, controlView, int(this->rotation));
 }
 void SdlEventHandler::SetView(DeviceControlView controlView, float scale) {
     ReleaseFingers(); ReleasePointer(); this->controlView = controlView; this->scale = scale; redrawRequested=true;
@@ -714,6 +716,7 @@ void SdlEventHandler::SetView(DeviceControlView controlView, float scale) {
         shownControls = &deviceControls(soc->GetDeviceType(), controlView);
         inputControls = &deviceControls(deviceArt(soc->GetDeviceType()), controlView.gamepad);
     }
+    this->controlView = deviceControlViewTurned(*shownControls, controlView, int(rotation));
 }
 void SdlEventHandler::SetLayout(const WindowLayout& layout, bool fitted) {
     ReleaseFingers(); ReleasePointer(); this->layout = layout; this->fitted = fitted;

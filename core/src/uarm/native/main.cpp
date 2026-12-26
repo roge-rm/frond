@@ -142,6 +142,9 @@ void frondGuestAttentionChanged(int ledColour, bool vibrate, bool lamp);
 #include "h4350_doc.h"
 #include "sync/Sha256.h"
 #include "rx1950_nand_image.h"
+#include "rx5915_board.h"
+#include "rx5915_boot.h"
+#include "rx5915_image.h"
 #include "ipaq210_nand_image.h"
 #include "spitz_nand.h"
 #include "spitz_font_rom.h"
@@ -237,6 +240,8 @@ struct Options {
     optional<string> engine;
     optional<string> geofoxKeyboard;
     optional<string> psionModel;  // --psion-model: revo-plus or mako
+    optional<string> romLanguage;  // --rom-language: original or english
+    optional<string> gpsPosition;  // --gps-position: latitude,longitude or off
     optional<string> spitzProm;
     optional<string> microdrive;
     bool microdriveWritable;
@@ -311,6 +316,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
     bool sessionAnyFirmware = false;
     // The custom Device Emulator profile a session recorded (MachineSession.h), empty for a known image.
     string sessionMdeProfile;
+    uint16_t sessionLoaderLanguage = 0;
+    bool sessionEnglish = false;
     // The host's time when the session was saved, in Unix seconds, if its metadata has it.
     std::optional<int64_t> sessionSavedAt;
     // Guest time awake between the eject and the insert, so the card driver handles the removal
@@ -330,8 +337,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         const int height = deviceScreenShownHeight(controls, view, display.height) +
                            (view.sliderClosed ? 0 : display.graffitiHeight);
         const bool landscape = rotation == Rotation::landscape_90 || rotation == Rotation::landscape_270;
-        return deviceControlSize(controls, landscape ? height : display.width,
-                                 landscape ? display.width : height, view);
+        return deviceControlSize(controls, landscape ? height : display.width, landscape ? display.width : height,
+                                 deviceControlViewTurned(controls, view, int(rotation)));
     }
 
     SDL_Window* initSdl(const char* title, DisplayConfiguration displayConfiguration, float& scale, Rotation rotation,
@@ -637,6 +644,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         sessionAnyFirmware = records.anyFirmware;
         sessionMdeProfile = records.mdeProfile;
         sessionSavedAt = records.savedAt;
+        sessionLoaderLanguage = records.loaderLanguage;
+        sessionEnglish = records.english;
         if (!records.microdrive.empty() && (deviceTypeIsZaurus5(sessionDevice) || deviceTypeHasMicrodrive5(sessionDevice))) {
             if (!deviceTypeHasMicrodrive5(sessionDevice)) return false;
             if (!frondNative::validMicrodriveToken(records.microdrive)) return false;
@@ -752,6 +761,21 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         msSwapped = contents.msSwapped;
         if (rita || x51v || hplx || jornada || siboSession || ipaq210 || clieRom || sessionDevice == deviceTypeMicrosoftDeviceEmulator ||
             sessionDevice == deviceTypeNokia770 || profile->cohort == DeviceCohort5::magiccapRom) return true;
+        if (profile->board == DeviceBoard5::s3c2442Rx5915) {
+            // The kernel region, the flash and, once saved, the machine state, which holds SDRAM.
+            if (!nor.size || !nandMedia || nandMedia->physicalSize != MdocH1::imageBytes || contents.nand.size() ||
+                ram.size) {
+                cerr << "HP iPAQ rx5915 session requires its kernel and flash" << endl;
+                return false;
+            }
+            // Its flash is checked whole, so a damaged one is refused before the machine starts.
+            if (frondMachine::checkSdSibling(folder / frondMachine::nandSibling, *nandMedia, true) !=
+                frondMachine::SiblingStatus::ok) {
+                cerr << "HP iPAQ rx5915: the flash in nand.frondnand is damaged" << endl;
+                return false;
+            }
+            return true;
+        }
         if (profile->detect == DeviceDetect5::h4350Updater) {
             if (nor.size || nand.size != H4350Doc::rawBytes || !ram.size || !savestate.size) {
                 cerr << "HP iPAQ h4350 session requires its DiskOnChip, RAM and saved machine state" << endl;
@@ -895,8 +919,10 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 const auto extension = entry.path().extension().string();
                 if (extension == ".frondsd" || extension == ".frondms" || extension == ".frondmsp") cardFile = true;
             }
+            const bool flash = std::filesystem::exists(path / "nand.frondnand", folderEc);
             cerr << "session folder " << path.string() << " did not load"
-                 << (cardFile ? "; a card file in it must be one the session has" : "") << endl;
+                 << (cardFile ? "; a card file in it must be one the session has"
+                              : flash ? "; a file in it is damaged, or the flash isn't this session's" : "") << endl;
             return false;
         }
 
@@ -947,6 +973,24 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         }
         const auto* image = norOrSessionData.get();
         const auto* requestedProfile = deviceProfile5(requestedDevice);
+        // The rx5915 starts from its OS disk. Its root store is named and refused.
+        rx5915Image::Info rx5915;
+        const auto rx5915Status = rx5915Image::Inspect(image, norOrSessionLen, &rx5915);
+        if (rx5915Status == rx5915Image::Status::accepted &&
+            (requestedDevice == deviceTypeInvalid || requestedDevice == deviceTypeRx5915)) {
+            if (options.nand) {
+                cerr << "The HP iPAQ rx5915 takes one firmware image." << endl;
+                return false;
+            }
+            requestedDevice = deviceTypeRx5915;
+            nor = {norOrSessionLen, norOrSessionData.release()};
+            return true;
+        }
+        if (requestedDevice == deviceTypeRx5915 || rx5915Status == rx5915Image::Status::accepted ||
+            (rx5915Status == rx5915Image::Status::userStore && requestedDevice == deviceTypeInvalid)) {
+            cerr << rx5915Image::Message(rx5915Status, rx5915) << endl;
+            return false;
+        }
         const bool namedP900 = requestedDevice == deviceTypeSonyEricssonP900;
         const bool namedP800 = requestedDevice == deviceTypeSonyEricssonP800;
         const bool namedP910 = requestedDevice == deviceTypeSonyEricssonP910;
@@ -3322,6 +3366,9 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             if (fromSession) free(bytes);
             else delete[] bytes;
         };
+        const bool rx5915 = deviceType == deviceTypeRx5915;
+        std::unique_ptr<uint8_t[], decltype(releaseX51vDisk)> rx5915Dump(
+            rx5915 ? static_cast<uint8_t*>(nor.data) : nullptr, releaseX51vDisk);
         std::unique_ptr<uint8_t[], decltype(releaseX51vDisk)> x51vDisk(
             x51v ? static_cast<uint8_t*>(nor.data) : nullptr, releaseX51vDisk);
         std::unique_ptr<uint8_t[], decltype(releaseX51vDisk)> jornadaRom(
@@ -3444,8 +3491,12 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         const bool hasSlider = deviceTypeHasSlider5(deviceType);
         if (options.sliderOpen && !hasSlider) throw runtime_error("--slider requires a Tungsten T, T2, T3 or Zire 71");
         const bool pxaTungsten = deviceTypeIsPxaTungsten5(deviceType);
-        const bool fastByDefault = rita || pxaTungsten || tungstenT || spitz || revo || deviceType == deviceTypeZire31 || z22 || treo || treoStaged || t5 || lifeDrive || mde || h4350 || x51v || ipaq210 || clieHhe || n8x0;
+        const bool fastByDefault = rita || pxaTungsten || tungstenT || spitz || revo || deviceType == deviceTypeZire31 || z22 || treo || treoStaged || t5 || lifeDrive || mde || h4350 || x51v || rx5915 || ipaq210 || clieHhe || n8x0;
         const bool fastEngine = options.engine.value_or(fastByDefault ? "fast" : "exact") == "fast";
+        if (rx5915 && (options.gdbPort || options.experimentalFastAudio)) {
+            cerr << "--gdb and --fast-audio are not available on the rx5915" << endl;
+            return false;
+        }
         if (jornada && (fastEngine || options.gdbPort)) {
             cerr << "The HP Jornada 720, 728 and 820 run Exact and have no GDB server." << endl;
             return false;
@@ -3542,6 +3593,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             cerr << "device: " << deviceName5(deviceType) << " (NOR, " << nor.size << " bytes)" << endl;
         } else if (x51v) {
             cerr << "device: dell-axim-x51v (OS disk, " << nor.size << " bytes)" << endl;
+        } else if (rx5915) {
+            cerr << "device: hp-ipaq-rx5915 (OS disk, " << nor.size << " bytes)" << endl;
         } else if (magicCap) {
             cerr << "device: " << deviceName5(deviceType) << " (Magic Cap ROM, " << nor.size << " bytes)" << endl;
         } else if (hplx) {
@@ -3558,7 +3611,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             romInfo.Print(cerr, deviceType);
         }
 
-        if (!rita && !magicCap && !anyRom && !spitz && !revo && !z22 && !treo && !treoStaged && !t5 && !lifeDrive && !h4350 && !x51v && !hplx && !jornada && !siboDevice && !mde && !ipaq210 && !clieHhe && !maemo && !sizeDetected && (!romInfo.IsValid() || deviceType == DeviceType5::deviceTypeInvalid))
+        if (!rita && !magicCap && !anyRom && !spitz && !revo && !z22 && !treo && !treoStaged && !t5 && !lifeDrive && !h4350 && !x51v && !rx5915 && !hplx && !jornada && !siboDevice && !mde && !ipaq210 && !clieHhe && !maemo && !sizeDetected && (!romInfo.IsValid() || deviceType == DeviceType5::deviceTypeInvalid))
             return false;
 
         // A new rx1950 takes HP's CEBL.nbf as its NOR and an OS .nbf (HP's CEOS.nbf, or one that lays out the same) as --nand, made into the 64 MB flash here.
@@ -3623,7 +3676,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                                                                                            : romInfo.GetRecommendedRamSize();
         // The ROM header doesn't distinguish the Zodiac models or report their RAM sizes.
         if (!options.ramSize && sessionDevice == deviceTypeInvalid &&
-            (deviceProfile5(deviceType)->board == DeviceBoard5::imx1Zodiac || rx1950 || ipaq210 || spitz || revo || z22 || treo || treoStaged || t5 || lifeDrive || h4350 || x51v || hplx || jornada || clieHhe || maemo || magicCap || rita))
+            (deviceProfile5(deviceType)->board == DeviceBoard5::imx1Zodiac || rx1950 || ipaq210 || spitz || revo || z22 || treo || treoStaged || t5 || lifeDrive || h4350 || x51v || rx5915 || hplx || jornada || clieHhe || maemo || magicCap || rita))
             ramSize = deviceType == deviceTypeGeofoxOne ? 16u << 20 :
                       deviceType == deviceTypePsionSeries5 || deviceType == deviceTypeOregonOsaris ? 8u << 20 :
                       deviceProfile5(deviceType)->minRam;
@@ -3644,7 +3697,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             return false;
         }
 
-        auto firmwareError = clieHhe || x51v || jornada || rita ? DeviceFirmwareError5::none : deviceProfileValidateFirmware5(deviceType, nor.size, nand.size,
+        auto firmwareError = clieHhe || x51v || rx5915 || jornada || rita ? DeviceFirmwareError5::none : deviceProfileValidateFirmware5(deviceType, nor.size, nand.size,
             sessionDevice != deviceTypeInvalid, options.nand.has_value() || spitz || z22 || treoStaged || t5 || ipaq210 || maemo, romInfo.GetFirmwareVariant());
         if (firmwareError == DeviceFirmwareError5::none && romInfo.IsValid())
             firmwareError = deviceProfileValidateNorLayout5(deviceType, romInfo.GetHeaderOffset(),
@@ -3669,7 +3722,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         }
 
         // Windows CE, EPOC and Linux boards also run here.
-        if (!rita && !treoStaged && !pxaTungsten && !t5 && !lifeDrive && !deviceProfileRunnerEligible5(deviceType) && !magicCap && !rx1950 && !spitz && !revo && !h4350 && !x51v && !hplx &&
+        if (!rita && !treoStaged && !pxaTungsten && !t5 && !lifeDrive && !deviceProfileRunnerEligible5(deviceType) && !magicCap && !rx1950 && !spitz && !revo && !h4350 && !x51v && !rx5915 && !hplx &&
             !jornada && !siboDevice && !mde && !ipaq210 && !clieHhe && !maemo && !deviceTypeIsClieNx5(deviceType)) {
             cerr << deviceName5(deviceType) << ": native board is not implemented" << endl;
             return false;
@@ -3763,7 +3816,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         }
         const int gdbPort = options.gdbPort ? static_cast<int>(*options.gdbPort) : -1;
 
-        if (options.desktopSocket && !rita && !magicCap && !revo && !x51v && !jornada && !deviceTypeIsClieNx5(deviceType) && !deviceProfileSupportsDesktop5(deviceType)) {
+        if (options.desktopSocket && !rita && !magicCap && !revo && !x51v && !jornada && !rx5915 && !deviceTypeIsClieNx5(deviceType) && !deviceProfileSupportsDesktop5(deviceType)) {
             cerr << deviceProfile5(deviceType)->displayName << " doesn't run in the desktop app yet" << endl;
             return false;
         }
@@ -4084,6 +4137,28 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             static_cast<SocS3C2442*>(soc)->SetInputGuestTime(options.emulatedTime);
             if (fastEngine && !static_cast<SocS3C2442*>(soc)->SetFastEngine(true))
                 cerr << "HP iPAQ rx1950: the Fast engine is not available here, running Exact" << endl;
+        } else if (board == DeviceBoard5::s3c2442Rx5915) {
+            cpuSetFastEngine(false);
+            string why;
+            Rx5915Loader loader;
+            const auto* dump = static_cast<const uint8_t*>(nor.data);
+            if (sessionDevice != deviceTypeInvalid) {
+                // A session keeps the kernel region; its flash is attached below.
+                loader.xip.assign(dump, dump + nor.size);
+                loader.language = sessionLoaderLanguage;
+                loader.english = sessionEnglish;
+                soc = SocS3C2442::CreateRx5915(std::move(loader), nullptr, 0, nullptr, why);
+            } else if (rx5915ReadLoader(dump, nor.size, loader, why)) {
+                loader.english = options.romLanguage == "english";
+                soc = SocS3C2442::CreateRx5915(std::move(loader), dump, nor.size, nullptr, why);
+            }
+            if (!soc) {
+                cerr << "HP iPAQ rx5915: " << why << endl;
+                return false;
+            }
+            static_cast<SocS3C2442*>(soc)->SetInputGuestTime(options.emulatedTime);
+            if (fastEngine && !static_cast<SocS3C2442*>(soc)->SetFastEngine(true))
+                cerr << "HP iPAQ rx5915: the Fast engine is not available here, running Exact" << endl;
         } else if (board == DeviceBoard5::s3c2410Z22) {
             if (options.gdbPort || options.lowLatencyQueue) {
                 cerr << "--gdb and --low-latency-queue are not available on the Palm Z22" << endl;
@@ -4317,7 +4392,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         if (soc->CradleSupported()) soc->SetCradle(true);
 
         if (auto* chip = soc->GetNand()) {
-            if (!clieHhe && !x51v && !n900) {
+            if (!clieHhe && !x51v && !rx5915 && !n900) {
                 if (nandFromMalloc) nandSetDataRelease(chip, [](void* p) { free(p); });
                 else nandSetDataRelease(chip, [](void* p) { delete[] static_cast<uint8_t*>(p); });
             }
@@ -4521,6 +4596,14 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             cerr << "failed to restore savestate" << endl;
             return false;
         }
+        // A saved machine takes the setting from its next hard reset. It's checked against the flash attached above.
+        if (sessionDevice != deviceTypeInvalid && options.romLanguage && deviceType == deviceTypeRx5915) {
+            string why;
+            if (!static_cast<SocS3C2442*>(soc)->Rx5915()->setEnglish(*options.romLanguage == "english", why)) {
+                cerr << "HP iPAQ rx5915: English isn't available for this ROM: " << why << endl;
+                return false;
+            }
+        }
         if (thera) static_cast<SocRevo*>(soc)->Machine().setSeries7PcCardSwapOnLoad(false);
         if (deviceType == deviceTypePsionNetPad)
             static_cast<SocRevo*>(soc)->Machine().setNetPadMmcSwapOnLoad(false);
@@ -4580,6 +4663,22 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 cerr << "Microsoft Device Emulator: " << why << endl;
                 return false;
             }
+        }
+        if (options.gpsPosition) {
+            if (deviceType != deviceTypeRx5915) {
+                cerr << "--gps-position is for the HP iPAQ rx5915" << endl;
+                return false;
+            }
+            auto* board = static_cast<SocS3C2442*>(soc)->Rx5915();
+            if (*options.gpsPosition == "off") board->disableGps();
+            else if (!board->setGpsPosition(*options.gpsPosition)) {
+                cerr << "--gps-position is LATITUDE,LONGITUDE in degrees, or off" << endl;
+                return false;
+            }
+        }
+        if (options.romLanguage && deviceType != deviceTypeRx5915) {
+            cerr << "--rom-language is for the HP iPAQ rx5915" << endl;
+            return false;
         }
         // The Revo Plus's model setting: the Diamond Mako is a Revo Plus with the US locale in its EEPROM.
         if (options.psionModel) {
@@ -4697,9 +4796,11 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         if (dynamic_cast<SocS3C2442*>(soc)) mainLoop.SetCatchUpUsec(1000000);
 
         Rotation rotation = Rotation::portrait_0;
-        // The view turns with the guest OS's orientation (the Zodiac, unless --view-turn window). The
+        // The view turns with the guest OS's orientation (the Zodiac and the rx5915, unless --view-turn window). The
         // chosen rotation (Rotate) goes on top. Until the guest's is known, landscape, which it starts in.
-        const bool followGuest = soc->FrameQuarterTurn() && !options.viewFollowsWindow;
+        const auto* turningProfile = deviceProfile5(soc->GetDeviceType());
+        const int portraitTurns = soc->FrameQuarterTurn() ? 1 : turningProfile ? turningProfile->portraitTurns : 0;
+        const bool followGuest = portraitTurns && !options.viewFollowsWindow;
         unsigned guestOrientation = 0;
         AttentionThrottle attention;
         // The button bar draws the LED only where the device has one.
@@ -4828,7 +4929,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         auto rotationForWindow = [&](Rotation chosen) {
             int w = 0, h = 0;
             SDL_GetWindowSize(window, &w, &h);
-            return windowRotation(frameRotation(chosen), soc->FrameQuarterTurn() && !followGuest, fitted, w, h);
+            return windowRotation(frameRotation(chosen), followGuest ? 0 : portraitTurns, fitted, w, h);
         };
         Rotation drawnRotation = rotationForWindow(rotation);
 
@@ -4943,7 +5044,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         const Imx1MachineCheapStatus zodiacStart = zodiac ? zodiac->Status() : Imx1MachineCheapStatus{};
         // The Zodiac's and the rx1950's speed figures over 5 s windows, made here on the SDL thread.
         std::unique_ptr<ZodiacSpeed> zodiacSpeed = zodiac ? std::make_unique<ZodiacSpeed>(5000000)
-            : rx1950Soc ? std::make_unique<ZodiacSpeed>(5000000, "rx1950 speed") : nullptr;
+            : rx1950Soc ? std::make_unique<ZodiacSpeed>(5000000, rx1950Soc->Rx5915() ? "rx5915 speed" : "rx1950 speed") : nullptr;
         uint64_t replayStartedAt = options.emulatedTime ? soc->GetTime() / 1000 : startedAt;
         commands::Context commandContext{
             .soc = soc, .mainLoop = mainLoop, .audioDriver = audioDriver, .rotation = Rotation::portrait_0,
@@ -5457,7 +5558,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 if (soc->GamepadHold()) buttons |= deviceKeyBit(keyIdPadHold);
                 DeviceStick stick = sdlEventHandler.Stick();
                 stick.lamp = attention.Shown().ledColour;
-                if (h4350 && attention.Shown().led) stick.lamp |= 4;
+                if ((h4350 || deviceType == deviceTypeRx5915) && attention.Shown().led) stick.lamp |= 4;
                 stick.lampShown = ledColours != 0;
                 if (deviceTypeIsPxaTreo5(deviceType))
                     stick.keyboardLit = static_cast<SocPXA*>(soc)->TreoKeyboardLight();
@@ -5533,7 +5634,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 if (tjSoc && tjSoc->Halted())
                     throw runtime_error(string(deviceProfile5(deviceType)->displayName) + ": the machine stopped: " + tjSoc->StopText());
                 if (rx1950Soc && rx1950Soc->Halted())
-                    throw runtime_error("HP iPAQ rx1950: the machine stopped: " + rx1950Soc->StopText());
+                    throw runtime_error(string(deviceProfile5(soc->GetDeviceType())->displayName) + ": the machine stopped: " + rx1950Soc->StopText());
                 if (tungstenSoc && tungstenSoc->Halted())
                     throw runtime_error(string(deviceProfile5(deviceType)->displayName) + ": the machine stopped: " + tungstenSoc->StopText());
                 if (z22Soc && z22Soc->Halted())
@@ -5722,7 +5823,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                     const unsigned orientation = soc->GuestOrientation();
                     if (orientation && orientation != guestOrientation) {
                         guestOrientation = orientation;
-                        guestTurns = guestQuarterTurns(orientation);
+                        guestTurns = guestQuarterTurns(orientation, portraitTurns);
                         cout << "guest orientation: " << guestOrientationName(orientation) << endl;
 #ifdef __ANDROID__
                         frondGuestOrientationChanged(int(orientation));
@@ -6262,6 +6363,17 @@ int main(int argc, char** argv) {
             if (value != "uk" && value != "us") throw runtime_error("--geofox-keyboard is uk or us");
             return value;
         });
+    program.add_argument("--gps-position")
+        .help("HP iPAQ rx5915: where its GPS receiver is, in degrees, or off for no satellites; kept with the machine")
+        .metavar("<latitude,longitude|off>");
+    program.add_argument("--rom-language")
+        .help("HP iPAQ rx5915 language: original (the ROM's own) or english; a saved machine takes it from its next hard reset")
+        .metavar("<original|english>")
+        .action([](const string& value) {
+            if (value != "original" && value != "english") throw runtime_error("--rom-language is original or english");
+            return value;
+        });
+
     program.add_argument("--psion-model")
         .help("Psion Revo Plus model: revo-plus (UK) or mako (the Diamond Mako, US); a saved machine takes it from its next reset")
         .metavar("<revo-plus|mako>")
@@ -6770,6 +6882,8 @@ int main(int argc, char** argv) {
                        .engine = program.present("--engine"),
                        .geofoxKeyboard = program.present("--geofox-keyboard"),
                        .psionModel = program.present("--psion-model"),
+                       .romLanguage = program.present("--rom-language"),
+                       .gpsPosition = program.present("--gps-position"),
                        .spitzProm = program.present("--spitz-prom"),
                        .microdrive = program.present("--microdrive"),
                        .microdriveWritable = program.get<bool>("--microdrive-writable"),

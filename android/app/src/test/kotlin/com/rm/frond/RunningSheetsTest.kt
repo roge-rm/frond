@@ -371,7 +371,7 @@ class RunningSheetsTest {
     @Test fun headphoneAndWriteProtectControlsFollowTheBoard() {
         val armPalms = setOf("palm-tx", "palm-e2", "palm-e2-franken", "palm-zire-31", "palm-zire-72", "palm-treo650", "palm-tungsten-c", "palm-tungsten-t3")
         for (device in Device.entries) {
-            val supported = device.id in armPalms || device.h4350 || device.ipaq210
+            val supported = device.id in armPalms || device.h4350 || device.ipaq210 || device.rx5915
             assertEquals(device.id, supported || device.zaurus || device.jornada720 ||
                 ((device.clieHhe || device.clieNx || device.cohort == "clie-tj" || device.aximX51v || device.maemo) && device.runs(Device.HEADPHONES)) || device.id == "apple-emate300",
                 AudioRow.HEADPHONES in RunningSheets.audioRows(device))
