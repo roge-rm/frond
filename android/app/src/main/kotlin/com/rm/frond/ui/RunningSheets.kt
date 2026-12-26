@@ -567,7 +567,7 @@ private fun StorageRows(model: RunningModel, actions: RunningBarActions) {
         UnavailableRow("Back up…", "Use ${maemo}’s Backup.")
         UnavailableRow("Restore…", "Use ${maemo}’s Backup.")
     }
-    if (model.device.clieHhe) model.device.reasonFor(Device.COMPACT_FLASH)?.let {
+    if (model.device.clieHhe || model.device.clieNx) model.device.reasonFor(Device.COMPACT_FLASH)?.let {
         UnavailableRow(model.device.compactFlashLabel, it)
     }
     if (model.device.cardSupported) {

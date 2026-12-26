@@ -1752,7 +1752,7 @@ class DesktopControl {
             command == "ms-mkdir" || command == "ms-delete" || command == "ms-rename";
         const bool fileCommand = command == "save" || (command == "install" || command == "install-copy") || (command == "export" || command == "export-db") || command == "sd-insert" || command == "sd-export" || command == "sd2-insert" || command == "sd2-export" || command == "ms-insert" || command == "ms-export" || command == "input-replay";
         if (fileCommand && !frondPosix::IsAbsolutePath(path)) return {false, "argument", "An absolute file path is required."};
-        if (!fileCommand && !msFilesCommand && command != "sd-create" && command != "ms-create" && command != "sd-put-in" && command != "ms-put-in" && command != "sd2-create" && command != "sd2-put-in" && command != "ms-read-only" && command != "launch-app" && command != "delete-db" && command != "db-list" && command != "network-mode" && command != "keyboard-attach" && command != "keyboard-key" && command != "gamepad" && command != "gamepad-key" && command != "controller-map" && command != "rumble" && command != "app-active" && command != "serial-mode" && command != "usb-mode" && command != "irda-mode" && command != "irprinter" && command != "serialprinter" && command != "wprt-printer" && command != "printer" && command != "bluetooth-mode" && command != "pc-link-mode" && command != "sound-mode" && command != "display" && command != "microphone-mode" && command != "camera-mode" && command != "hold" && command != "phone-power" && command != "phone-sim" && command != "phone-signal" && command != "battery" && command != "rita-flip" && command != "zaurus-lid" && command != "zaurus-battery-door" && command != "ipaq-battery-door" && command != "headphones" && command != "headphones-preference" && command != "zaurus-remote" && command != "zaurus-remote-key" && command != "cradle-button" && command != "voice-key" && command != "cradle" && command != "speed" && command != "sync-profile" && command != "sync-start" && command != "activesync-start" && command != "activesync-answer" && !path.empty()) return {false, "argument", "This command takes no argument."};
+        if (!fileCommand && !msFilesCommand && command != "sd-create" && command != "ms-create" && command != "sd-put-in" && command != "ms-put-in" && command != "sd2-create" && command != "sd2-put-in" && command != "ms-read-only" && command != "launch-app" && command != "delete-db" && command != "db-list" && command != "network-mode" && command != "keyboard-attach" && command != "keyboard-key" && command != "gamepad" && command != "gamepad-key" && command != "controller-map" && command != "rumble" && command != "app-active" && command != "serial-mode" && command != "usb-mode" && command != "irda-mode" && command != "irprinter" && command != "serialprinter" && command != "wprt-printer" && command != "printer" && command != "bluetooth-mode" && command != "pc-link-mode" && command != "sound-mode" && command != "display" && command != "microphone-mode" && command != "camera-mode" && command != "hold" && command != "phone-power" && command != "phone-sim" && command != "phone-signal" && command != "battery" && command != "rita-flip" && command != "zaurus-lid" && command != "treo-lid" && command != "swivel" && command != "zaurus-battery-door" && command != "ipaq-battery-door" && command != "headphones" && command != "headphones-preference" && command != "zaurus-remote" && command != "zaurus-remote-key" && command != "cradle-button" && command != "voice-key" && command != "cradle" && command != "speed" && command != "sync-profile" && command != "sync-start" && command != "activesync-start" && command != "activesync-answer" && !path.empty()) return {false, "argument", "This command takes no argument."};
         if (command == "install") {
             if (X51v(ctx.soc)) {
                 const auto file = std::filesystem::u8path(path);
@@ -1895,6 +1895,19 @@ class DesktopControl {
             return {true, "hardware", std::string(lid) + (power.batteryDoorLocked ? " locked" : " unlocked") +
                     (power.chargeLed ? " charging-led" : "") + (power.diskLed ? " disk-led" : "") +
                     " reset=" + std::to_string(spitz.ResetCount())};
+        }
+        if ((command == "treo-lid" || command == "swivel") && deviceTypeIsClieNx5(ctx.soc->GetDeviceType())) {
+            auto& nx = *static_cast<SocPXA*>(ctx.soc);
+            if (command == "treo-lid") {
+                if (!path.empty() && path != "open" && path != "closed") return {false, "argument", "Use open or closed."};
+                if (!path.empty()) nx.SetSpitzLid(path == "closed", nx.SpitzSwivelled());
+                return {true, "treo-lid", nx.SpitzLidClosed() ? "closed" : "open"};
+            }
+            if (!path.empty() && path != "toggle" && path != "keyboard" && path != "tablet")
+                return {false, "argument", "Use toggle, keyboard or tablet."};
+            if (!path.empty())
+                nx.SetSpitzLid(nx.SpitzLidClosed(), path == "toggle" ? !nx.SpitzSwivelled() : path == "tablet");
+            return {true, "swivel", nx.SpitzSwivelled() ? "tablet" : "keyboard"};
         }
         if (command == "power-state") {
             return {true, "power", std::string(ctx.soc->PowerSleeping() ? "asleep" : "awake") +

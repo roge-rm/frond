@@ -3336,7 +3336,7 @@ void MainWindow::refresh() {
     ritaFlipButton->setEnabled(enabled && !ritaFlip.isEmpty());
     shown(!rita && frondFirmware::has(currentDevice(), DeviceHardware5::lid), {treoLidButton});
     treoLidButton->setEnabled(enabled && !treoLid.isEmpty());
-    shown(deviceTypeIsClieRedwood5(int(currentDevice())), {swivelButton});
+    shown(deviceTypeIsClieRedwood5(int(currentDevice())) || deviceTypeIsClieNx5(DeviceType5(int(currentDevice()))), {swivelButton});
     swivelButton->setEnabled(enabled);
     psionCaseButton->setEnabled(enabled && !psionCase.isEmpty());
     const bool n800 = int(currentDevice()) == deviceTypeNokiaN800;

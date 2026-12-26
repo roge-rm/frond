@@ -493,9 +493,13 @@ class RunningSheetsTest {
 
     @Test fun redwoodSwivelAndCameraFollowTheModel() {
         val redwood = (Device.entries + stagedDeviceInventory).filter {
-            DisplayRow.SWIVEL in RunningSheets.displayRows(it)
+            DisplayRow.SWIVEL in RunningSheets.displayRows(it) && !it.clieNx
         }.associateBy { it.id }
         assertEquals(setOf("sony-clie-nr70", "sony-clie-nr70v"), redwood.keys)
+        for (device in (Device.entries + stagedDeviceInventory).filter { it.clieNx }) {
+            assertTrue(DisplayRow.SWIVEL in RunningSheets.displayRows(device))
+            assertTrue(device.has(Device.LID))
+        }
         for ((id, device) in redwood) {
             assertTrue(device.runs("built-in-keyboard"))
             assertEquals(id, id.endsWith("70v"), device.runs(Device.CAMERA))

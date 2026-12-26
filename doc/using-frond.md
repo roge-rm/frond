@@ -435,9 +435,9 @@ HotSync works over USB and infrared. The serial cradle isn't emulated yet. They 
 
 Pick the original split ZIP when adding the machine or importing firmware. Leave the files in the ZIP. Follow the Palm OS setup and tap the calibration targets. It starts on **Fast**.
 
-Home, Menu, Find and the Graffiti area are on the display and work with the stylus. The Jog Dial and Back are beside the screen or the keyboard, see Jog controls in the [settings](#settings). On the computer keyboard, F1 to F4 are Date Book, Address, To Do and Memo Pad, F5 is the voice button and F6 is Home. Page Up and Page Down turn the Jog Dial, End presses it and Home is Back. The rest types on the CLIÉ's own keyboard, left Alt is Fn and right Alt is Alt. It has `;` and `,` keys but no `-`, which is Fn and N.
+Home, Menu, Find and the Graffiti area are on the display and work with the stylus. The Jog Dial and Back are beside the screen or the keyboard, see Jog controls in the [settings](#settings). On the computer keyboard, F1 to F4 are Date Book, Address, To Do and Memo Pad, F5 is the voice button and F6 is Home. Page Up and Page Down turn the Jog Dial, End presses it and Home is Back. The rest types on the CLIÉ's own keyboard, left Alt is Fn and right Alt is Alt. Digits are Fn and the top row of letters. It has `;` and `,` keys but no `-`, which is Fn and N.
 
-**Hold** turns off the screen, the keys and the stylus.
+**Hold** turns off the screen, the keys and the stylus. **Open lid**, **Close lid** and **Swivel screen** are in the display settings.
 
 **Settings… → Display → Camera** lets you choose a test pattern, a picture or a camera on your phone or computer. CLIE Camera takes pictures up to 640 × 480 and Movie Recorder records to the Memory Stick.
 
