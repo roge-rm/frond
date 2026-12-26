@@ -794,6 +794,7 @@ bool Board::flashAccess(uint32_t address, unsigned size, bool write, void* data)
         // A command can replace array reads with status or change executable bytes.
         cpuArm920LeanFlush(soc->cpu());
         cpuInvalidateCodeCache(soc->cpu());
+        cpuSpinForget(soc->cpu());
     }
     return true;
 }

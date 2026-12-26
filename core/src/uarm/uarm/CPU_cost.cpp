@@ -18,6 +18,7 @@
 #include "CPU_internal.h"
 #include "guest_memory.h"
 #include "arm920_state.h"
+#include "spin_skip.h"
 #include "MMU.h"
 
 // Late charges (cpuSetLateCharges). The log is one mapping the guest thread fills from its base; slots ahead of
@@ -1230,6 +1231,25 @@ void cpuLateRunExit(struct ArmCpu *cpu, unsigned cause) {
     L->exitSettles++;
 }
 
+uint32_t cpuLateSettle(struct ArmCpu *cpu) {
+    LateCost *L = cpu->late;
+    cpuPrvLateSync(cpu, LateCost::kEnd);
+    L->exitSettles++;
+    return uint32_t(L->handed);
+}
+
+bool cpuLateSettled(const struct ArmCpu *cpu) {
+    const LateCost *L = cpu->late;
+    const uint8_t *c = *L->where;
+    return L->settles && (L->settleRewind ? c == L->base : c == L->settleEnd) && !L->sliceCharges;
+}
+
+void cpuLateShift(struct ArmCpu *cpu, uint64_t clocks) {
+    cpuPrvLateQuiet(cpu);
+    cpu->dcache.busFreeAt += clocks;
+    for (uint64_t &start : cpu->dcache.bufferStart) start += clocks;
+}
+
 void cpuLateSliceEnd(struct ArmCpu *cpu) {
     if (!cpu->lateOn) return;
     if (unlikely(cpuExitStatsOn)) cpuPrvLateWaits().reason = 12;
@@ -1908,6 +1928,7 @@ static void cpuPrvSetCostMemory(struct ArmCpu *cpu) {
         // The model thread takes over a model the guest thread kept while late charges were off.
         if (late) cpu->late->publish = true;
         cpu->lateOn = late;
+        spinForget(cpu->spin);  // its passes had other charges
     }
     const bool hint = cpu->costMemory && fast && !late;
     // The hint's entries mean the same in both models, but the full model's store pages and joins don't.

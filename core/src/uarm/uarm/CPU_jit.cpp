@@ -2386,6 +2386,8 @@ uint32_t cpuPrvCycleJit(struct ArmCpu *cpu, uint32_t cycles) {
             SpinNext next;
             while ((next = spinBeforeInstruction(cpu, cpu->costClock + acc, cycles - acc)) == SpinNext::record) {
                 cpuPrvJitInterpretOne<memorySystemKind>(cpu, acc);
+                // Late charges come in at a call's trap, as at the end of a run there.
+                if (cpu->lateOn && cpu->regs[REG_NO_PC] >> 16 == 0xf000) acc += cpuLateSettle(cpu);
                 spinAfterInstruction(cpu, cpu->costClock + acc);
                 if (cpu->slowPath || acc >= cycles) break;
             }
