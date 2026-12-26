@@ -20,7 +20,8 @@ constexpr uint8_t languages[4] = {4, 3, 0x09, 0x04};
 constexpr uint64_t millisecond = 1000000;
 enum : uint8_t { ready = 0x02 };
 // The report's event bits while a picture is taken.
-enum : uint8_t { accepted = 0x40, shutter = 0x10, taken = 0x02, filed = 0x08 };
+// CLIE Camera S makes the picture's folder on a Memory Stick at closed, and CamLib writes into it soon after filed.
+enum : uint8_t { accepted = 0x40, closed = 0x20, shutter = 0x10, taken = 0x02, filed = 0x08 };
 }  // namespace
 
 ClieNz90Camera::ClieNz90Camera(GetEmuTime time, std::function<bool()> powered, Picture picture)
@@ -189,9 +190,10 @@ void ClieNz90Camera::Vendor() {
             Capture();
             Send(millisecond, code, 0);
             Send(20 * millisecond, code, accepted);
+            Send(70 * millisecond, code, closed);
             Send(120 * millisecond, code, shutter);
             Send(200 * millisecond, code, taken);
-            Send(500 * millisecond, code, filed);
+            Send(1500 * millisecond, code, filed);
             return;
         case 0xb500: {
             uint32_t at = 0, size = 0;
