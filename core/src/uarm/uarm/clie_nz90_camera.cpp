@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <utility>
 
 #include "baseline_jpeg.h"
 
@@ -18,6 +19,8 @@ constexpr uint8_t configurationDescriptor[39] = {
 };
 constexpr uint8_t languages[4] = {4, 3, 0x09, 0x04};
 constexpr uint64_t millisecond = 1000000;
+// In a report's time until its request is over, with the delay in the other bits.
+constexpr uint64_t held = 1ull << 63;
 enum : uint8_t { ready = 0x02 };
 // The report's event bits while a picture is taken.
 // CLIE Camera S makes the picture's folder on a Memory Stick at closed, and CamLib writes into it soon after filed.
@@ -79,6 +82,7 @@ unsigned ClieNz90Camera::RegisterSize(unsigned number) {
 
 int ClieNz90Camera::Setup(unsigned to, const uint8_t packet[8]) {
     if (to != address) return silent;
+    ReleaseReports();
     std::memcpy(request.data(), packet, 8);
     received = replySize = replySent = stalled = 0;
     const unsigned length = request[6] | request[7] << 8;
@@ -129,12 +133,24 @@ void ClieNz90Camera::Standard() {
 
 void ClieNz90Camera::Send(uint64_t delay, uint16_t code, uint8_t events, uint8_t registerNumber) {
     if (reportCount == reports.size()) return;
-    const uint64_t at = Now() + delay;
-    unsigned slot = reportCount++;
-    for (; slot && reports[slot - 1].at > at; --slot) reports[slot] = reports[slot - 1];
     // CamLib tells the app about an event only while the camera isn't ready.
     const uint8_t state = events && code == 0xb003 ? 0 : ready;
-    reports[slot] = {at, {state, events, 0, uint8_t(code >> 8), uint8_t(code), registerNumber, 0, 0}};
+    Queue({held | delay, {state, events, 0, uint8_t(code >> 8), uint8_t(code), registerNumber, 0, 0}});
+}
+
+void ClieNz90Camera::Queue(Report report) {
+    unsigned slot = reportCount++;
+    for (; slot && reports[slot - 1].at > report.at; --slot) reports[slot] = reports[slot - 1];
+    reports[slot] = report;
+}
+
+// A request's reports are timed from the end of its status stage. The ROM's driver doesn't keep the USB chip's
+// interrupt out while it sets up a stage, so a report in the middle of a request can spoil the chip's registers.
+void ClieNz90Camera::ReleaseReports() {
+    const auto waiting = reports;
+    const uint32_t count = std::exchange(reportCount, 0);
+    for (uint32_t i = 0; i < count; ++i)
+        Queue({waiting[i].at & held ? Now() + (waiting[i].at & ~held) : waiting[i].at, waiting[i].data});
 }
 
 void ClieNz90Camera::Capture() {
@@ -234,6 +250,7 @@ int ClieNz90Camera::In(unsigned to, unsigned endpoint, uint8_t* data, unsigned s
         if (!(request[0] & 0x80)) {
             // The status stage: a new address starts to count after it.
             if (request[0] == 0 && request[1] == 5) address = nextAddress;
+            ReleaseReports();
             return 0;
         }
         const unsigned moved = std::min<unsigned>(size, replySize - replySent);
@@ -260,6 +277,7 @@ int ClieNz90Camera::In(unsigned to, unsigned endpoint, uint8_t* data, unsigned s
         if (!blockLeft && blockReport) {
             blockReport = 0;
             Send(millisecond, 0xb500, 0);
+            ReleaseReports();
         }
         return int(moved);
     }
@@ -270,7 +288,10 @@ int ClieNz90Camera::Out(unsigned to, unsigned endpoint, const uint8_t* data, uns
     if (to != address) return silent;
     if (endpoint) return endpoint == 3 ? 0 : static_cast<int>(stall);
     if (stalled) return stall;
-    if (request[0] & 0x80) return 0;
+    if (request[0] & 0x80) {
+        ReleaseReports();
+        return 0;
+    }
     const unsigned length = request[6] | request[7] << 8;
     const unsigned moved = std::min<unsigned>(size, uint32_t(reply.size()) - received);
     std::memcpy(&reply[received], data, moved);

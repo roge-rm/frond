@@ -65,6 +65,8 @@ class ClieNz90Camera final : public Isp1362Device {
     void Standard();
     void Vendor();
     void Send(uint64_t delay, uint16_t code, uint8_t events, uint8_t registerNumber = 0);
+    void Queue(Report);
+    void ReleaseReports();
     void Capture();
     // A file and the block transfer reading it go together.
     void DropFiles();
