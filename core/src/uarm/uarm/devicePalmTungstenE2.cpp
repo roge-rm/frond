@@ -298,6 +298,7 @@ bool deviceGetSpitzPower(const Device* dev, SpitzPowerState& state) {
     return true;
 }
 
+void deviceSetNxHeadphones(Device* dev, bool in) { tg50BoardSetHeadphones(dev->tg50, in); }
 void deviceSetCodecHeadphones(Device* dev, bool in) {
     if (dev->treoBoot) {
         wm9712LSetTreoHeadset(dev->wm9712L, in);

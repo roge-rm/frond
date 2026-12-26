@@ -787,7 +787,7 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
                 auto* soc=static_cast<SocPXA*>(ctx);
                 if (soc->serialHostHooks.read && soc->SerialEnabled()) return soc->serialHostHooks.read(soc->serialHostHooks.context);
                 if (!pxaUartIrReceiveEnabled(soc->irUart) ||
-                    (soc->GetDeviceType()==deviceTypeTG50 && !soc->IrPowerEnabled())) return UART_CHAR_NONE;
+                    (deviceTypeIsClieTg5(soc->GetDeviceType()) && !soc->IrPowerEnabled())) return UART_CHAR_NONE;
                 if (soc->irHostHooks.read) return soc->IrPowerEnabled() ? soc->irHostHooks.read(soc->irHostHooks.context) : UART_CHAR_NONE;
                 return soc->irKeyboard.Read(soc->GetTime());
             }, [](uint_fast16_t value,void* ctx) {
@@ -801,7 +801,7 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
                 auto* soc=static_cast<SocPXA*>(ctx);
                 if (soc->serialHostHooks.pending && soc->SerialEnabled()) return soc->serialHostHooks.pending(soc->serialHostHooks.context);
                 if (!pxaUartIrReceiveEnabled(soc->irUart) ||
-                    (soc->GetDeviceType()==deviceTypeTG50 && !soc->IrPowerEnabled())) return false;
+                    (deviceTypeIsClieTg5(soc->GetDeviceType()) && !soc->IrPowerEnabled())) return false;
                 return soc->irHostHooks.pending ? soc->IrPowerEnabled() && soc->irHostHooks.pending(soc->irHostHooks.context) : soc->irKeyboard.Pending();
             },
             nullptr, this);
@@ -1575,7 +1575,7 @@ int SocPXA::HeadphoneDetectPin() const {
 
 bool SocPXA::HeadphonesSupported() const {
     const auto type = deviceGetType(dev);
-    return h4350Board || x51vBoard || deviceTypeIsZaurus5(type) || deviceProfileHasPalmBoardInputs5(type);
+    return h4350Board || x51vBoard || deviceTypeIsZaurus5(type) || deviceTypeIsClieNx5(type) || deviceProfileHasPalmBoardInputs5(type);
 }
 
 void SocPXA::ApplyHeadphones() {
@@ -1588,6 +1588,8 @@ void SocPXA::ApplyHeadphones() {
         // The jack switch pulls the pin low when the plug is inserted.
         pxaGpioSetState(gpio, pin, !headphones);
         deviceSetCodecHeadphones(dev, headphones);
+    } else if (deviceTypeIsClieNx5(deviceGetType(dev))) {
+        deviceSetNxHeadphones(dev, headphones);
     } else if (pin >= 0) pxaGpioSetState(gpio, pin, HeadphonesIn());
     else if (deviceGetType(dev) == deviceTypeZire72 || deviceTypeIsPxaTungsten5(deviceGetType(dev))) deviceSetCodecHeadphones(dev, headphones);
 }
@@ -2339,6 +2341,8 @@ Buffer SocPXA::GetRomData() {
 }
 
 void SocPXA::HardReset() {
+    // With Hold on the ROM shows its erase question, then drops the answer.
+    if (deviceTypeIsClieNx5(GetDeviceType())) SetHoldSwitch(false);
     if (!h4350Board && !x51vBoard) return SoC::HardReset();
     if (x51vBoard && !x51vBoard->RestoreFactoryFlash(x51vFirmware.data(), x51vFirmware.size()))
         ERR("cannot restore the X51v factory flash");
@@ -3236,7 +3240,7 @@ void SocPXA::RefreshIrConfiguration(void* context) {
     if (soc.restoringPowerState || soc.irReplacementDepth) return;
     if (deviceTypeIsZaurus5(soc.GetDeviceType()) && soc.irHostHooks.pending && soc.IrPowerEnabled())
         pxaUartKick(soc.irUart);
-    if (soc.GetDeviceType() == deviceTypeTG50 && soc.irKeyboard.Pending() && soc.IrPowerEnabled())
+    if (deviceTypeIsClieTg5(soc.GetDeviceType()) && soc.irKeyboard.Pending() && soc.IrPowerEnabled())
         RescheduleCB(&soc,RESCHEDULE_TASK_UART);
 }
 
@@ -3267,7 +3271,7 @@ bool SocPXA::SerialEnabled() {
     if (GetDeviceType() == deviceTypeTreo650)
         return !HostIoPaused() && !irReplacementDepth && !PowerSleeping() && pxaUartPlainEnabled(stUart);
     // Original Sony wired driver selects ISR0 and drives the GPIO27 mux high.
-    return GetDeviceType()==deviceTypeTG50 && !HostIoPaused() && !irReplacementDepth &&
+    return deviceTypeIsClieTg5(GetDeviceType()) && !HostIoPaused() && !irReplacementDepth &&
         !PowerSleeping() && !irKeyboard.Attached() && !irKeyboard.Pending() && pxaUartPlainEnabled(ffUart) &&
         pxaGpioGetState(gpio,27)==PxaGpioStateHigh;
 }
@@ -3279,7 +3283,7 @@ void SocPXA::SetH4350SerialCableAttached(bool attached) {
 }
 
 SerialHostRoute SocPXA::GetSerialRoute() {
-    if (GetDeviceType() != deviceTypeTG50 && GetDeviceType() != deviceTypeTreo650) return {};
+    if (!deviceTypeIsClieTg5(GetDeviceType()) && GetDeviceType() != deviceTypeTreo650) return {};
     return {this,[](void* p,const SerialHostHooks* h){return static_cast<SocPXA*>(p)->SetSerialHostHooks(h);},
         [](void* p){return static_cast<SocPXA*>(p)->SerialEnabled();},
         [](void* p){auto* s=static_cast<SocPXA*>(p);return s->HostIoPaused() || s->irReplacementDepth!=0 || s->PowerSleeping();},
@@ -3288,7 +3292,7 @@ SerialHostRoute SocPXA::GetSerialRoute() {
 bool SocPXA::SetSerialHostHooks(const SerialHostHooks* hooks) {
     // The game controller holds the line until it's detached.
     if (serialHostHooks.context == this) return false;
-    if (hooks && ((GetDeviceType() != deviceTypeTG50 && GetDeviceType() != deviceTypeTreo650) ||
+    if (hooks && ((!deviceTypeIsClieTg5(GetDeviceType()) && GetDeviceType() != deviceTypeTreo650) ||
         !hooks->context || !hooks->read || !hooks->write ||
         !hooks->pending || !hooks->replaced || !hooks->modeChanged || serialHostHooks.context ||
         irHostHooks.context || irKeyboard.Attached() || irKeyboard.Pending() || !pxaUartIrState(irUart).idle)) return false;
@@ -3379,16 +3383,16 @@ void SocPXA::AttachKeyboard(bool value) {
     if (value && (IrHostAttached() || serialHostHooks.context)) return;
     if (!deviceTypeIsPalmTxBoard5(GetDeviceType()) && !deviceProfileIsE2Board5(GetDeviceType()) &&
         GetDeviceType()!=DeviceType5::deviceTypeZire72 && GetDeviceType()!=deviceTypeZire31 &&
-        GetDeviceType()!=deviceTypeTG50) return;
+        !deviceTypeIsClieTg5(GetDeviceType())) return;
     irKeyboard.Attach(value);
     RescheduleCB(this,RESCHEDULE_TASK_UART);
 }
 bool SocPXA::KeyboardKey(uint8_t code,bool down) {
     const bool accepted=(deviceTypeIsPalmTxBoard5(GetDeviceType()) || deviceProfileIsE2Board5(GetDeviceType()) ||
                          GetDeviceType()==DeviceType5::deviceTypeZire72 || GetDeviceType()==deviceTypeZire31 ||
-                         GetDeviceType()==deviceTypeTG50) &&
+                         deviceTypeIsClieTg5(GetDeviceType())) &&
         (!down || (pxaUartIrReceiveEnabled(irUart) &&
-                   (GetDeviceType()!=deviceTypeTG50 || IrPowerEnabled()))) && irKeyboard.Key(code,down);
+                   (!deviceTypeIsClieTg5(GetDeviceType()) || IrPowerEnabled()))) && irKeyboard.Key(code,down);
     if (accepted) RescheduleCB(this,RESCHEDULE_TASK_UART);
     return accepted;
 }
