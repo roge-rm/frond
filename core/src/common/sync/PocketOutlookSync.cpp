@@ -295,8 +295,9 @@ class KindSync {
         else if (!linked && (NoteOf(*note).empty() || (RraNoteIsFile(RraNotePath(*note)) && !WasLinked(object.id, *note)))) {
             alone[object.id] = RraNotePath(*note);
             aloneNow.push_back(object.id);
+            if (!unknown && told.erase(unreadNote + std::to_string(object.id))) SaveTold();
             if (unknown && !RraNoteIsFile(RraNotePath(*note)))
-                Tell(Version(object.id), "\"" + RraNotePath(*note) + "\" has something that can't be read. It's only on the handheld.");
+                Tell(unreadNote + std::to_string(object.id), "\"" + RraNotePath(*note) + "\" has something that can't be read. It's only on the handheld.");
             return std::nullopt;
         }
         return note;
@@ -318,7 +319,14 @@ class KindSync {
         if (text != profile.DeviceValue(scope, "alone")) Must(profile.SetDeviceValue(scope, "alone", text, &error), error);
         handheld.Mark(type, aloneNow);
         // Told again if it's still so.
-        for (const auto& [id, path] : alone) still.insert(Version(id));
+        counts.untyped = 0;
+        for (const auto& [id, path] : alone) {
+            if (const auto unread = unreadNote + std::to_string(id); told.count(unread)) still.insert(unread);
+            else if (RraNoteIsShown(path)) {
+                ++counts.untyped;
+                Tell(Version(id), "\"" + path + "\" has no typed text, so it's only on the handheld.");
+            }
+        }
     }
 
     // Reads what may have something new: changed on the handheld, not linked yet, changed here, or a write that
@@ -1006,6 +1014,10 @@ class KindSync {
         for (auto& local : all) {
             // New ones with that category get no file either then.
             if (sendMemos == false && !Gone(local) && !local.secret && IsFile(local) && !local.extras.count(noteFileField)) ++counts.heldBack;
+            if (kind.notes && local.secret && !Gone(local) && !byRecord.count(local.id) && (chosen || sendMemos)) {
+                ++counts.heldBack;
+                Tell("private", "Private memos stay in the profile.");
+            }
             if (!local.deleted && Stays(local)) continue;
             const bool before = Refused(Version(local));
             if (heldRecords.count(local.id)) {
@@ -1127,8 +1139,9 @@ class KindSync {
             std::string why;
             const auto whole = WriteRraNote(raw, why);
             if (!whole) {
-                ++counts.skipped;
-                return Tell(Version(local), Called(local) + " " + why + ". It stays as it is there.");
+                // A new one just stays here. With a note there already, the two differ.
+                ++(id ? counts.skipped : counts.heldBack);
+                return Tell(Version(local), Called(local) + " " + why + (id ? ". It stays as it is there." : ". It stays in the profile."));
             }
             bytes = *whole;
         }
@@ -1160,6 +1173,7 @@ class KindSync {
         change.Commit();
     }
 
+    static constexpr char unreadNote[] = "unread:";
     static constexpr char leftAlone[] = "A note stays as it is on the handheld, as its memo is private here.";
     RraClient& handheld;
     SyncProfile& profile;
