@@ -22,7 +22,7 @@ struct PocketOutlookCounts : AirSyncCounts {
 
 // The kinds this can sync out of these.
 std::vector<PimKind> PocketOutlookKinds(const std::vector<PimKind>& kinds);
-// Contacts, Tasks, Calendar: how the log and the profile call it.
+// Contacts, Tasks, Calendar, Notes: how the log and the profile call it.
 const char* PocketOutlookName(PimKind kind);
 // The handheld's store isn't known to be the one from the last sync, as after a reset, a new partnership or an
 // older backup. What was linked of these kinds is then matched again by what's in it, and nothing counts as deleted
@@ -41,6 +41,9 @@ void PocketOutlookOffered(RraClient& handheld, PimKind kind);
 // and closed the connection, with everything before that done. Without deletes nothing is deleted on either side.
 // The calendar needs the handheld's TIME_ZONE_INFORMATION in base64. When that's another than the last time, the times
 // in the profile move with the handheld's.
+// Memos go against the notes of the handheld's Notes program. A note with more than typed text is never written or deleted,
+// and one with no text, such as a recording, isn't looked at. The profile's own memos only go to a handheld that memos
+// were chosen for (SyncProfile::PimActionChosen). A handheld without Notes syncs nothing.
 PocketOutlookCounts SyncPocketOutlookRecords(RraClient& handheld, SyncProfile& profile, const std::string& deviceKey, PimKind kind,
                                              bool deletes = true, const std::string& zone = {});
 

@@ -20,6 +20,8 @@ constexpr uint8_t latin1Escape = 0xc1;
 constexpr uint8_t euroFirst = 0xac;
 constexpr uint8_t euroSecond = 0x82;
 constexpr uint8_t palmEuro = 0x80;
+constexpr uint8_t fieldEscape = 0xc4;  // with what it is after it, 0 for the end of the paragraph
+constexpr uint8_t tabField = 4;
 constexpr uint16_t firstParagraphId = 0x23;
 constexpr std::array<uint8_t, 18> footer{0x82, 0, 9, 0, 3, 0, 0x82, 0};
 
@@ -193,7 +195,7 @@ bool WriteParagraph(Bytes& data, size_t index, std::string_view text, uint16_t i
                     const std::vector<uint16_t>& lines) {
     const auto count = uint16_t(text.size() + 1);
     const size_t encodedCount = count + std::count_if(text.begin(), text.end(), [](unsigned char c) {
-        return !PlainAscii(c);
+        return !PlainAscii(c);  // two bytes for a tab too
     });
     if (encodedCount > UINT16_MAX - 7) return false;
     SetWord(data, index, uint16_t(lines.size()));
@@ -214,6 +216,9 @@ bool WriteParagraph(Bytes& data, size_t index, std::string_view text, uint16_t i
         if (c == palmEuro) {
             data[offset++] = euroFirst;
             data[offset++] = euroSecond;
+        } else if (c == '\t') {
+            data[offset++] = fieldEscape;
+            data[offset++] = tabField;
         } else {
             if (!PlainAscii(c)) data[offset++] = latin1Escape;
             data[offset++] = c;
@@ -231,6 +236,21 @@ bool WriteParagraph(Bytes& data, size_t index, std::string_view text, uint16_t i
         SetWord(data, position + 8, typingZooms[0].lineHeight);
     }
     return true;
+}
+
+// The header and footer of a note with nothing but typed text, whatever its layout and size of the letters.
+bool PlainHeader(const Bytes& data) {
+    const auto* typing = FindTypingZoom(Word(data, 0x01c));
+    if (!DrawZoom(Word(data, 0x01a)) || !typing || (Word(data, 0x016) != 8 && Word(data, 0x016) != 0x0a)) return false;
+    auto header = Header(Word(data, 0x12e), Word(data, 0x136), Word(data, 0x13a), Word(data, 0x01a), *typing);
+    for (const size_t layout : {0x016, 0x104, 0x108, 0x114, 0x118}) SetWord(header, layout, Word(data, layout));
+    SetWord(header, 0x132, Word(data, 0x132));
+    return std::equal(header.begin(), header.end(), data.begin());
+}
+bool PlainFooter(const Bytes& data, size_t position) {
+    return RoundToWord(position + footer.size()) >= data.size() && data.size() >= position + footer.size() &&
+           std::equal(footer.begin(), footer.end(), data.begin() + long(position)) &&
+           Zeroes(data.begin() + long(position + footer.size()), data.end());
 }
 
 }  // namespace
@@ -266,13 +286,13 @@ std::optional<std::string> ReadPwiNote(const Bytes& data) {
 
 // After the index come blocks of a type, an id and a length in 4 byte words. Each paragraph has one with its text and
 // one with its lines, then the drawings its text has the ids of. An id of 0 stands for some empty lines, with no blocks.
-std::optional<std::string> ReadDrawnPwiNote(const Bytes& data) {
+static std::optional<TypedPwiNote> ReadTyped(const Bytes& data, bool ofNotes) {
     constexpr size_t blockHeader = 6, textHeader = 24;
-    constexpr uint16_t paragraphBlock = 0x41, linesBlock = 0x42, drawingBlock = 0x43, endBlock = 0x82;
-    constexpr uint8_t object = 0xc2, gap = 0xc3, font = 0xe5, fontSize = 0xe6;
+    constexpr uint16_t paragraphBlock = 0x41, linesBlock = 0x42, drawingBlock = 0x43, recordingBlock = 0x54, soundBlock = 0x55, endBlock = 0x82;
+    constexpr uint8_t object = 0xc2, gap = 0xc3, recording = 0xc5, font = 0xe5, fontSize = 0xe6;
     if (data.size() < indexStart) return std::nullopt;
     for (const auto& [offset, value] : fixedWords)
-        if ((offset < 0x00c || offset >= 0x128) && Word(data, offset) != value) return std::nullopt;
+        if ((offset < 0x00c || offset >= 0x128) && Word(data, offset) != value && !(ofNotes && offset == 0x00a && Word(data, offset) == 7)) return std::nullopt;  // 7 with a recording
     const size_t paragraphs = Word(data, 0x12e);
     size_t position = indexStart + paragraphs * indexEntrySize;
     if (!paragraphs || position > data.size() || Word(data, 0x12c) != uint16_t(6 + 2 * paragraphs)) return std::nullopt;
@@ -287,6 +307,7 @@ std::optional<std::string> ReadDrawnPwiNote(const Bytes& data) {
     };
     std::string text;
     size_t chars = 0, lines = 0, whole = 0;
+    bool plain = PlainHeader(data);
     for (size_t i = 0; i < paragraphs; ++i) {
         const size_t index = indexStart + i * indexEntrySize;
         const size_t lineCount = Word(data, index), count = Word(data, index + 2);
@@ -306,8 +327,12 @@ std::optional<std::string> ReadDrawnPwiNote(const Bytes& data) {
         const size_t from = start + textHeader, end = from + Word(data, start + 2) - 2;  // of the text, without its ending
         if (Word(data, start) != count || Word(data, start + 2) < 2 || end >= start + size || Word(data, start + 4) != lineCount || data[end] != paragraphEnd)
             return std::nullopt;
+        // The default font at the start, and its size again at the end.
+        const auto code = [&](size_t at, uint8_t what, uint8_t value) { return at + 2 < end && data[at] == what && data[at + 1] == value && !data[at + 2]; };
+        plain = plain && !Word(data, start + 6) && Zeroes(data.begin() + long(start + 10), data.begin() + long(from)) && code(from, font, 1) &&
+                (code(from + 3, fontSize, 8) || code(from + 3, fontSize, 0x0a));
         Bytes content;
-        std::set<uint16_t> drawings;
+        std::set<uint16_t> drawings, recordings;
         size_t read = 1;
         bool apart = false;  // something that isn't text came after the last letter
         const auto add = [&](uint8_t letter) {
@@ -318,6 +343,7 @@ std::optional<std::string> ReadDrawnPwiNote(const Bytes& data) {
         for (size_t at = from; at < end; ++at) {
             const auto byte = data[at];
             if (byte == font || byte == fontSize) {
+                if (at >= from + 6 && !(at + 3 == end && code(at, fontSize, 0))) plain = false;
                 if ((at += 2) >= end) return std::nullopt;
                 continue;
             }
@@ -325,9 +351,13 @@ std::optional<std::string> ReadDrawnPwiNote(const Bytes& data) {
             if (PlainAscii(byte)) add(byte);
             else if (byte == latin1Escape && at + 1 < end && data[at + 1] >= 0xa0) add(data[++at]);
             else if (byte == euroFirst && at + 1 < end && data[at + 1] == euroSecond) add(palmEuro), ++at;
+            else if (ofNotes && byte == fieldEscape && at + 1 < end && data[at + 1] == tabField) add('\t'), ++at;
             else if ((byte == object || byte == gap) && at + 2 < end) {
                 if (byte == object && !drawings.insert(Word(data, at + 1)).second) return std::nullopt;
-                apart = true, at += 2;
+                apart = true, plain = false, at += 2;
+            } else if (ofNotes && byte == recording && at + 2 < end) {
+                if (!recordings.insert(Word(data, at + 1)).second) return std::nullopt;
+                apart = true, plain = false, at += 2;
             } else return std::nullopt;
         }
         const auto layout = next(linesBlock, -1);
@@ -335,21 +365,46 @@ std::optional<std::string> ReadDrawnPwiNote(const Bytes& data) {
         size_t onLines = 0;
         for (size_t line = 0; line < lineCount; ++line) onLines += Word(data, layout->first + line * lineSize);
         if (onLines != count) return std::nullopt;
-        while (!drawings.empty())
+        while (!drawings.empty() || !recordings.empty()) {
+            if (data.size() - position >= blockHeader && recordings.erase(Word(data, position + 2))) {
+                // How long its sound is, which follows in blocks with a length in bytes.
+                const auto about = next(recordingBlock, -1);
+                if (!about || about->second < 12) return std::nullopt;
+                size_t sound = Word(data, about->first + 8) | size_t(Word(data, about->first + 10)) << 16;
+                while (sound) {
+                    if (data.size() - position < blockHeader || Word(data, position) != soundBlock || Word(data, position + 2)) return std::nullopt;
+                    const size_t bytes = Word(data, position + 4);
+                    position += blockHeader;
+                    if (!bytes || bytes > sound || RoundToWord(bytes) > data.size() - position) return std::nullopt;
+                    position += RoundToWord(bytes), sound -= bytes;
+                }
+                continue;
+            }
             if (data.size() - position < blockHeader || !drawings.erase(Word(data, position + 2)) || !next(drawingBlock, -1)) return std::nullopt;
+        }
         text += PalmPimText(content);
     }
+    plain = plain && PlainFooter(data, position);
     if (whole != Word(data, 0x132) || chars != Word(data, 0x136) || lines != Word(data, 0x13a) || !next(endBlock, 9) || data.size() - position > 3) return std::nullopt;
-    text.erase(text.find_last_not_of('\n') + 1);
-    return text;
+    if (!plain) text.erase(text.find_last_not_of('\n') + 1);
+    return TypedPwiNote{text, plain};
 }
 
-std::optional<Bytes> WritePwiNote(std::string_view utf8) {
+std::optional<std::string> ReadDrawnPwiNote(const Bytes& data) {
+    auto note = ReadTyped(data, false);
+    if (!note) return std::nullopt;
+    note->text.erase(note->text.find_last_not_of('\n') + 1);
+    return note->text;
+}
+
+std::optional<TypedPwiNote> ReadTypedPwiNote(const Bytes& data) { return ReadTyped(data, true); }
+
+std::optional<Bytes> WritePwiNote(std::string_view utf8, bool tabs) {
     if (utf8.empty() || utf8.size() > 3 * (UINT16_MAX - 8)) return std::nullopt;
     Bytes encoded;
     if (!EncodePalmPimText(std::string(utf8), encoded) || encoded.size() >= UINT16_MAX - 7 ||
-        std::any_of(encoded.begin(), encoded.end(), [](uint8_t c) {
-            return c != '\n' && !PlainAscii(c) && c != palmEuro && c < 0xa0;
+        std::any_of(encoded.begin(), encoded.end(), [&](uint8_t c) {
+            return c != '\n' && !(tabs && c == '\t') && !PlainAscii(c) && c != palmEuro && c < 0xa0;
         }))
         return std::nullopt;
     const std::string_view text(reinterpret_cast<const char*>(encoded.data()), encoded.size());

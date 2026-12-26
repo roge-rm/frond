@@ -1004,8 +1004,8 @@ void ActiveSyncSession::Run() {
         std::string outlook;
         if (paired && replicates) {
             std::vector<PimKind> kinds;
-            for (const auto kind : {PimKind::contacts, PimKind::calendar, PimKind::tasks})
-                if (profile.GetPimAction(key, kind) != PimAction::skip) kinds.push_back(kind);
+            for (const auto kind : {PimKind::contacts, PimKind::calendar, PimKind::tasks, PimKind::memos})
+                if ((legacy || kind != PimKind::memos) && profile.GetPimAction(key, kind) != PimAction::skip) kinds.push_back(kind);
             if (!kinds.empty()) {
                 progress("pim", 0, 0, {});
                 try {

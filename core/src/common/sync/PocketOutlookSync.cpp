@@ -7,7 +7,9 @@
 #include <stdexcept>
 #include <vector>
 
+#include "PocketOutlookNote.h"
 #include "PocketOutlookRecord.h"
+#include "PwiNote.h"
 
 namespace frondSync {
 namespace {
@@ -24,6 +26,7 @@ struct Kind {
     std::vector<const char*> more;
     bool (*keepsRepeat)(const RraRecord& raw);
     bool zoned{false};  // whether its records need the handheld's zone
+    bool notes{false};  // files of Notes, which PocketOutlookNote.h turns into records
 };
 const Kind kindList[]{
     {PimKind::contacts, "Contact", "Contacts", "contacts", "A contact", ApplyRraContact, EditRraContact, {}, nullptr},
@@ -34,7 +37,8 @@ const Kind kindList[]{
     {PimKind::calendar, "Appointment", "Calendar", "appointments", "An appointment", ApplyRraAppointment, EditRraAppointment,
      {"date", "startTime", "endTime", "repeatType", "repeatInterval", "repeatOn", "repeatWeekStart", "repeatUntil",
       "repeatOccurrences", "exceptions"},
-     RraAppointmentKeepsRepeat, true}};
+     RraAppointmentKeepsRepeat, true},
+    {PimKind::memos, "Ink", "Notes", "notes", "A note", ApplyRraNote, EditRraNote, {}, nullptr, false, true}};
 
 // Beside a record as it's kept, and never sent: it went to the handheld with a category that isn't known to be there. When
 // the handheld shows none, that says nothing about the profile's.
@@ -94,6 +98,16 @@ uint32_t FormerId(const std::string& text) {
     return text.find(':') == std::string::npos ? 0 : uint32_t(std::strtoul(text.c_str(), nullptr, 10));
 }
 
+std::vector<std::string> Split(const std::string& text, char by) {
+    std::vector<std::string> out;
+    for (size_t from = 0; from < text.size();) {
+        const auto end = std::min(text.find(by, from), text.size());
+        if (end > from) out.push_back(text.substr(from, end - from));
+        from = end + 1;
+    }
+    return out;
+}
+
 class KindSync {
    public:
     KindSync(RraClient& handheld, SyncProfile& profile, const std::string& deviceKey, const Kind& kind, uint32_t type,
@@ -110,7 +124,7 @@ class KindSync {
         InBatches(known, [&](uint32_t id) { Known(id); });
         if (!others.empty())
             for (const auto& local : profile.PimRecords(kind.kind))
-                if (!local.archived && !byRecord.count(local.id)) localPlain.emplace(Plain(View(Shown(local))), local.id);
+                if (!local.archived && !byRecord.count(local.id) && !Stays(local)) localPlain.emplace(Plain(View(Shown(local))), local.id);
         InBatches(others, [&](uint32_t id) { Match(id); });
         others.erase(std::remove_if(others.begin(), others.end(), [&](uint32_t id) { return links.count(id) || held.count(id); }), others.end());
         Recount(others);
@@ -128,6 +142,7 @@ class KindSync {
             change.Commit();
         }
         Send();
+        if (kind.notes && std::any_of(told.begin(), told.end(), [&](const std::string& about) { return !still.count(about); })) told = still, SaveTold();
         if (!counts.unfinished && !counts.deletesWait) {
             std::string error;
             Must(profile.FinishPimAction(deviceKey, kind.kind, action, error), error);
@@ -192,12 +207,81 @@ class KindSync {
             pending[each.recordId] = {0, each.recordId, each.revision, raw.value_or(RraRecord{}), raw.has_value()};
         }
         Must(error.empty(), error);
-        const auto text = profile.DeviceValue(scope, "refused");
-        for (size_t from = 0; from < text.size();) {
-            const auto end = std::min(text.find(',', from), text.size());
-            if (end > from) refused.push_back(text.substr(from, end - from));
-            from = end + 1;
+        refused = Split(profile.DeviceValue(scope, "refused"), ',');
+        if (!kind.notes) return;
+        for (const auto& line : Split(profile.DeviceValue(scope, "alone"), '\n'))
+            alone[uint32_t(std::strtoul(line.c_str(), nullptr, 10))] = line.substr(line.find(' ') + 1);
+        for (const auto& version : Split(profile.DeviceValue(scope, "told"), ',')) told.insert(version);
+        for (const auto& record : Split(profile.DeviceValue(scope, "theirs"), ',')) theirs.insert(std::strtoll(record.c_str(), nullptr, 10));
+        // Those were on the handheld, so they can go there again.
+        const auto before = theirs.size();
+        for (const auto* from : {&former, &pending})
+            for (const auto& [record, was] : *from) theirs.insert(record);
+        if (theirs.size() != before) SaveTheirs();
+    }
+    void SaveTheirs() {
+        std::string text, error;
+        for (const auto record : theirs) text += std::to_string(record) + ",";
+        Must(profile.SetDeviceValue(scope, "theirs", text, &error), error);
+    }
+    // A memo that goes to the handheld even when nobody chose to sync memos with it.
+    void Theirs(int64_t record) {
+        if (kind.notes && theirs.insert(record).second) SaveTheirs();
+    }
+    // Logs it once for as long as it goes on.
+    void Tell(const std::string& about, const std::string& what) {
+        still.insert(about);
+        if (!told.insert(about).second) return;
+        SaveTold();
+        Log(what);
+    }
+    void SaveTold() {
+        std::string text, error;
+        for (const auto& version : told) text += version + ",";
+        Must(profile.SetDeviceValue(scope, "told", text, &error), error);
+    }
+
+    // Private memos stay out of this, and the ones that go through the Files folder as on Windows Mobile 5.
+    bool Stays(const PimRecord& local) const {
+        return kind.notes && (local.secret || local.extras.count(noteFileField) || (local.category == "WM5 Notes" && !byRecord.count(local.id)));
+    }
+    bool Sendable(const PimRecord& local) const {
+        std::string why;
+        auto raw = Shown(local);
+        if (!kind.notes) return true;
+        NameRraNote(raw, raw, [](const std::string&) { return false; }, false);
+        return WriteRraNote(raw, why).has_value();
+    }
+    // Notes are kept with what is known about them. Nothing for one that isn't a record, or has no text to show here:
+    // that's a recording, a drawing or something this can't read, and it stays on the handheld by itself.
+    std::optional<RraRecord> Read(const RraObject& object, std::string& error) {
+        RraRecord record;
+        if (object.cut && !kind.notes) return error = "It's too large.", std::nullopt;
+        if (!kind.notes) return DecodeRraRecord(object.data, record, error) ? std::optional(std::move(record)) : std::nullopt;
+        bool unknown = false;
+        auto note = ReadRraNote(object, unknown);
+        if (!note) return error = "It has no name.", std::nullopt;
+        const auto link = links.find(object.id);
+        const bool linked = link != links.end() && link->second.readable;
+        if (linked && !RraNoteHasText(*note)) KeepRraNoteText(*note, link->second.raw);
+        else if (!linked && (NoteOf(*note).empty() || RraNoteIsFile(RraNotePath(*note)))) {
+            alone[object.id] = RraNotePath(*note);
+            aloneNow.push_back(object.id);
+            if (unknown && !RraNoteIsFile(RraNotePath(*note)))
+                Tell(Version(object.id), "\"" + RraNotePath(*note) + "\" has something that can't be read. It's only on the handheld.");
+            return std::nullopt;
         }
+        return note;
+    }
+    void SaveAlone() {
+        const auto& ids = handheld.Ids(type);
+        for (auto at = alone.begin(); at != alone.end();) at = incoming.count(at->first) || (handheld.Complete(type) && !ids.count(at->first)) ? alone.erase(at) : std::next(at);
+        std::string text, error;
+        for (const auto& [id, path] : alone) text += std::to_string(id) + " " + path + "\n";
+        if (text != profile.DeviceValue(scope, "alone")) Must(profile.SetDeviceValue(scope, "alone", text, &error), error);
+        handheld.Mark(type, aloneNow);
+        // Told again if it's still so.
+        for (const auto& [id, path] : alone) still.insert(Version(id));
     }
 
     // Reads what may have something new: changed on the handheld, not linked yet, changed here, or a write that
@@ -207,24 +291,31 @@ class KindSync {
         std::vector<uint32_t> wanted;
         for (const auto id : ids) {
             const auto link = links.find(id);
+            if (alone.count(id) && !handheld.Changed(type).count(id)) continue;
+            if (kind.notes && link != links.end())
+                if (const auto local = profile.FindPimRecord(link->second.record); local && !local->deleted && Stays(*local)) {
+                    heldRecords.insert(local->id);
+                    continue;
+                }
             bool read = action != PimAction::synchronize || link == links.end() || handheld.Changed(type).count(id) ||
                         !link->second.readable || pending.count(link->second.record) || Elsewhere(link->second.raw);
             if (!read) {
                 const auto local = profile.FindPimRecord(link->second.record);
-                read = !local || local->deleted || local->archived || local->revision != link->second.revision;
+                read = !local || (Gone(*local) && !RraNoteIsKept(link->second.raw)) || local->revision != link->second.revision;
             }
             if (read) wanted.push_back(id);
         }
         size_t total = 0;
         std::set<uint32_t> left(wanted.begin(), wanted.end());
         handheld.Read(type, wanted, [&](RraObject object) {
-            total += object.data.size();
-            if (total > mostBytes) throw std::runtime_error("The handheld has too much to sync at once.");
             left.erase(object.id);
-            RraRecord record;
             std::string error;
-            if (DecodeRraRecord(object.data, record, error)) {
-                incoming.emplace(object.id, Here(std::move(record)));
+            auto record = Read(object, error);
+            if (!record && error.empty()) return;
+            total += kind.notes && record ? EncodeRraRecord(*record).size() : object.data.size();
+            if (total > mostBytes) throw std::runtime_error("The handheld has too much to sync at once.");
+            if (record) {
+                incoming.emplace(object.id, Here(std::move(*record)));
                 return;
             }
             // Left as it is on both sides.
@@ -237,7 +328,8 @@ class KindSync {
             if (const auto link = links.find(id); link != links.end()) heldRecords.insert(link->second.record);
         // Before a sync that was cut off these were linked, so what's left alone is known by its number.
         for (const auto& [record, was] : former)
-            if (was.id && held.count(was.id) && !byRecord.count(record)) heldRecords.insert(record);
+            if (was.id && (held.count(was.id) || alone.count(was.id)) && !byRecord.count(record)) heldRecords.insert(record);
+        if (kind.notes) SaveAlone();
     }
 
     void InBatches(const std::vector<uint32_t>& ids, const std::function<void(uint32_t)>& each) {
@@ -267,7 +359,7 @@ class KindSync {
         std::sort(all.begin(), all.end());
         view.category.clear();
         for (const auto& one : all) view.category += one + ",";
-        return Whole(view);
+        return kind.notes ? view.category + "\n" + Whole(view) : Whole(view);
     }
     // The same without categories, for finding a record in the profile that was never linked.
     std::string Plain(PimRecord view) const {
@@ -275,11 +367,34 @@ class KindSync {
         return Whole(view);
     }
     std::string Whole(const PimRecord& view) const {
+        if (kind.notes) return MemoText(view);
         auto out = PimItemHash(view);
         for (const char* field : kind.more)
             if (const auto at = view.fields.find(field); !out.empty() && at != view.fields.end() && !at->second.empty())
                 out += std::string(",") + field + "=" + at->second;
         return out;
+    }
+    static std::string MemoText(const PimRecord& view) {
+        const auto at = view.fields.find("text");
+        return at == view.fields.end() ? std::string() : at->second;
+    }
+    // What a record is called: enough to look for it, not to say it is the same one. A memo has its first line.
+    std::string NameOf(const PimRecord& view) const {
+        if (!kind.notes) return PimItemName(view);
+        const auto text = MemoText(view);
+        const auto from = text.find_first_not_of(" \t\r\n");
+        return from == text.npos ? std::string() : text.substr(from, text.find_first_of("\r\n", from) - from) + "\n";
+    }
+    // At least half of the lines are the same.
+    bool Alike(const PimRecord& a, const PimRecord& b) const {
+        if (!kind.notes) return PimItemsAlike(a, b);
+        const auto mine = Split(MemoText(a), '\n');
+        auto other = Split(MemoText(b), '\n');
+        const auto all = std::max(mine.size(), other.size());
+        size_t same = 0;
+        for (const auto& line : mine)
+            if (const auto at = std::find(other.begin(), other.end(), line); at != other.end()) ++same, other.erase(at);
+        return same && all - same <= same;
     }
     bool Same(const RraRecord& a, const RraRecord& b) const { return Hash(a) == Hash(b); }
     static bool Holds(const RraRecord& raw, uint16_t id) {
@@ -289,7 +404,8 @@ class KindSync {
         raw.values.erase(std::remove_if(raw.values.begin(), raw.values.end(), [&](const RraValue& value) { return value.id == id; }), raw.values.end());
     }
     // Drops it once the handheld has shown a category.
-    static void SetUnseen(RraRecord& raw, bool unseen) {
+    void SetUnseen(RraRecord& raw, bool unseen) const {
+        if (kind.notes) return;  // a folder is always there
         Drop(raw, unseenCategoryId);
         if (unseen) raw.values.push_back({unseenCategoryId, 2, {1, 0}});
     }
@@ -317,6 +433,7 @@ class KindSync {
         Must(profile.SavePimLink(scope, {id, local.id, revision, Pack(raw)}, error), error);
         Must(profile.ClearPendingPimWrite(scope, local.id, error), error);
         pending.erase(local.id);
+        if (theirs.erase(local.id)) SaveTheirs();
         links[id] = {id, local.id, revision, std::move(raw), true};
         byRecord[local.id] = id;
     }
@@ -345,9 +462,16 @@ class KindSync {
     }
     // The first part of its name that isn't empty, for the log.
     std::string Called(const PimRecord& local) const {
-        const auto name = PimItemName(local);
+        const auto name = NameOf(local);
         const auto from = name.find_first_not_of('\n');
-        return from == name.npos ? kind.one : "\"" + name.substr(from, name.find('\n', from) - from) + "\"";
+        if (from == name.npos) return kind.one;
+        auto line = name.substr(from, name.find('\n', from) - from);
+        // The first line of a memo can be all of it.
+        if (size_t end = 60; kind.notes && line.size() > end) {
+            while ((uint8_t(line[end]) & 0xc0) == 0x80) --end;
+            line = line.substr(0, end) + "...";
+        }
+        return "\"" + line + "\"";
     }
 
     // A version of a record the handheld refused. It's tried last from then on, until the record changes.
@@ -406,10 +530,18 @@ class KindSync {
     bool KeepsTimes(const RraRecord& raw, const PimRecord& local) const {
         return kind.keepsRepeat && kind.keepsRepeat(raw) && Times(View(raw)) != Times(View(Shown(local)));
     }
-    bool KeepsNote(const RraRecord& raw, const PimRecord& local) const { return RraKeepsNote(raw) && NoteOf(raw) != NoteOf(Shown(local)); }
+    bool KeepsNote(const RraRecord& raw, const PimRecord& local) const {
+        if (!kind.notes) return RraKeepsNote(raw) && NoteOf(raw) != NoteOf(Shown(local));
+        const auto here = Shown(local);
+        return RraNoteIsKept(raw) && (NoteOf(raw) != NoteOf(here) || RraNoteKey(View(raw).category) != RraNoteKey(View(here).category));
+    }
+    void TellKept(const PimRecord& local) {
+        Log(Called(local) + (kind.notes ? " can't change on the handheld, where it has a drawing or more than text."
+                                        : " can't change its note on the handheld, which has a drawing or more than text."));
+    }
     std::string NoteOf(const RraRecord& raw) const {
         const auto view = View(raw);
-        const auto at = view.fields.find("note");
+        const auto at = view.fields.find(kind.notes ? "text" : "note");
         return at == view.fields.end() ? std::string() : at->second;
     }
     // Puts the times the handheld keeps in the profile's record. Returns whether they were others.
@@ -442,8 +574,11 @@ class KindSync {
         const bool moved = link.readable && Elsewhere(link.raw) && Move(link, *local);
         if (Holds(link.raw, unseenCategoryId) && RraCategories(raw).empty()) Drop(link.raw, rraCategoriesId), SetUnseen(raw, true);
         if (const auto shown = RraCategories(link.raw); !shown.empty()) ShowRraCategory(raw, shown.front());
-        const bool guestChanged = !link.readable || !Same(raw, link.raw);
-        const bool localChanged = local->revision != link.revision;
+        // A deleted memo's note is only still there because it's kept, and any change to it brings the memo back.
+        const bool guestChanged = !link.readable || !Same(raw, link.raw) || (kind.notes && Gone(*local) && RraNoteContentsDiffer(raw, link.raw));
+        // What was changed here and couldn't go to the handheld.
+        const bool waited = kind.notes && link.readable && !Gone(*local) && KeepsNote(link.raw, *local);
+        const bool localChanged = local->revision != link.revision || waited;
         if (action == PimAction::desktopOverwrites) return Link(id, *local, link.revision, raw);
         if (action == PimAction::handheldOverwrites) {
             if (Gone(*local) || guestChanged || !Same(raw, Edited(raw, *local)) || KeepsTimes(raw, *local) || KeepsNote(raw, *local)) return Take(id, *local, raw, nullptr);
@@ -452,9 +587,22 @@ class KindSync {
         // Something only the handheld understands may still have changed.
         if (!guestChanged) {
             counts.fromDevice += moved;
-            return Link(id, *local, link.revision, raw);
+            // Now it can. No revision is 0.
+            return Link(id, *local, waited && !RraNoteIsKept(raw) ? 0 : link.revision, raw);
         }
         if (Gone(*local)) return Take(id, *local, raw, nullptr);
+        if (localChanged && kind.notes && (KeepsNote(raw, *local) || !Sendable(*local))) {
+            // Its text can't go in this note, so with another there it becomes a memo of its own.
+            const auto ours = NoteOf(Shown(*local));
+            if (ours != NoteOf(raw) && (!link.readable || (NoteOf(raw) != NoteOf(link.raw) && ours != NoteOf(link.raw)))) {
+                PimRecord copy = *local;
+                copy.id = copy.revision = 0;
+                Save(copy);
+                Theirs(copy.id);
+                ++counts.conflicts, --counts.fromDevice;
+            } else if (ours != NoteOf(raw) && link.readable && ours != NoteOf(link.raw)) TellKept(*local);
+            return Take(id, *local, raw, link.readable ? &link.raw : nullptr);
+        }
         if (!localChanged) return Take(id, *local, raw, link.readable ? &link.raw : nullptr);
         // Another text with the drawing there and another here can't become the same.
         auto edited = Edited(raw, *local);
@@ -469,6 +617,7 @@ class KindSync {
         if (Holds(raw, unseenCategoryId)) copy.category = local->category;
         copy.id = copy.revision = 0;
         Save(copy);
+        Theirs(copy.id);
         ++counts.conflicts;
         Link(id, *local, link.revision, raw);
     }
@@ -480,10 +629,10 @@ class KindSync {
 
     // How many of the handheld's records without a link share each name, to tell which can be found by it.
     void Recount(const std::vector<uint32_t>& ids) {
-        for (const auto id : ids) ++names[PimItemName(View(incoming.at(id)))];
+        for (const auto id : ids) ++names[NameOf(View(incoming.at(id)))];
         if (ids.empty()) return;
         for (const auto& local : profile.PimRecords(kind.kind))
-            if (!local.archived) localNames[PimItemName(local)].push_back(local.id);
+            if (!local.archived && !Stays(local)) localNames[NameOf(local)].push_back(local.id);
         if (kind.more.empty()) return;
         for (const auto id : ids) ++basics[Basics(incoming.at(id))];
         for (const auto& local : profile.PimRecords(kind.kind))
@@ -509,7 +658,7 @@ class KindSync {
             for (const auto& [record, was] : *from) {
                 if (!was.readable || byRecord.count(record) || Hash(Here(was.raw)) != hash) continue;
                 const auto local = profile.FindPimRecord(record);
-                if (!local) continue;
+                if (!local || Stays(*local)) continue;
                 const auto linked = former.find(record);
                 if (from == &pending && Gone(*local) && action == PimAction::synchronize && (linked == former.end() || linked->second.id != id)) {
                     gone = local;
@@ -536,7 +685,8 @@ class KindSync {
     void Unknown(uint32_t id) {
         const auto raw = incoming.at(id);
         if (action == PimAction::desktopOverwrites) {
-            extra.push_back(id);
+            if (kind.notes && RraNoteIsKept(raw)) Log(Called(View(raw)) + " stays on the handheld, as it has a drawing or more than text.");
+            else extra.push_back(id);
             return;
         }
         bool copy = false;
@@ -568,6 +718,7 @@ class KindSync {
     // same, as an empty one of those says something too: all day, or no end.
     bool Covers(const RraRecord& a, const RraRecord& b) const {
         const auto whole = View(a), part = View(b);
+        if (kind.notes) return MemoText(whole).compare(0, MemoText(part).size(), MemoText(part)) == 0;
         if (!kind.more.empty()) {
             if (whole.secret != part.secret) return false;
             const auto text = [](const PimRecord& view, const char* field) {
@@ -604,14 +755,14 @@ class KindSync {
             if (const auto local = profile.FindPimRecord(found->second.front()); local && !Gone(*local) && !byRecord.count(local->id))
                 return local->id;
         const auto view = View(raw);
-        const auto name = PimItemName(view);
+        const auto name = NameOf(view);
         if (name.empty() || names[name] != 1 || localNames[name].size() != 1) return std::nullopt;
         const auto record = localNames[name].front();
         const auto local = profile.FindPimRecord(record);
         if (!local || Gone(*local) || byRecord.count(record)) return std::nullopt;
         for (const auto* from : {&pending, &former}) {
             const auto was = from->find(record);
-            if (was != from->end() && was->second.readable && was->second.revision == local->revision && PimItemsAlike(*local, view))
+            if (was != from->end() && was->second.readable && was->second.revision == local->revision && Alike(*local, view))
                 return record;
         }
         return std::nullopt;
@@ -621,8 +772,12 @@ class KindSync {
     // for each of them and had none.
     void Missing() {
         std::vector<uint32_t> gone;
-        for (const auto& [id, link] : links)
-            if (!handheld.Ids(type).count(id)) gone.push_back(id);
+        for (const auto& [id, link] : links) {
+            if (handheld.Ids(type).count(id)) continue;
+            gone.push_back(id);
+            if (!kind.notes) continue;
+            if (const auto local = profile.FindPimRecord(link.record); local && !local->deleted && Stays(*local)) heldRecords.insert(local->id);
+        }
         const bool whole = handheld.Complete(type);
         if (!whole) {
             counts.unfinished = true;
@@ -633,11 +788,12 @@ class KindSync {
         }
         if (whole && !gone.empty()) {
             std::set<uint32_t> there;
-            handheld.Read(type, gone, [&](RraObject object) { there.insert(object.id); });
+            handheld.Read(type, gone, [&](const RraObject& object) { there.insert(object.id); });
             if (!there.empty()) counts.unfinished = true;
             for (size_t from = 0; from < gone.size(); from += batch) {
                 Change change(profile);
                 for (size_t i = from; i < std::min(gone.size(), from + batch); ++i) {
+                    if (kind.notes && heldRecords.count(links.at(gone[i]).record)) continue;
                     if (!deletes) counts.unfinished = true;
                     if (!deletes || there.count(gone[i])) heldRecords.insert(links.at(gone[i]).record);
                     else Deleted(gone[i]);
@@ -656,7 +812,7 @@ class KindSync {
         Change change(profile);
         std::string error;
         for (const auto& local : profile.PimRecords(kind.kind)) {
-            if (local.archived || byRecord.count(local.id)) continue;
+            if (local.archived || byRecord.count(local.id) || Stays(local) || !Sendable(local)) continue;
             Must(profile.DeletePimRecord(local.id, local.revision, error), error);
             Must(profile.ClearPendingPimWrite(scope, local.id, error), error);
             ++counts.deleted;
@@ -673,8 +829,10 @@ class KindSync {
         pending.erase(link.record);
         Unlink(id);
         // Changed here since: it goes back as a new one.
-        if (Gone(*local) || action == PimAction::desktopOverwrites ||
-            (action == PimAction::synchronize && local->revision != link.revision)) return;
+        if (Gone(*local)) return;
+        if (action == PimAction::desktopOverwrites || (action == PimAction::synchronize && (local->revision != link.revision ||
+                                                                                           (kind.notes && KeepsNote(link.raw, *local)))))
+            return Theirs(local->id);
         Must(profile.DeletePimRecord(local->id, local->revision, error), error);
         ++counts.deleted;
     }
@@ -698,6 +856,7 @@ class KindSync {
             Log(failure.what());
             return false;
         }
+        incoming.erase(id);
         ++counts.deleted;
         return true;
     }
@@ -722,7 +881,9 @@ class KindSync {
         auto all = profile.PimRecords(kind.kind, true);
         const auto turn = [&](const PimRecord& local) { return Gone(local) ? 0 : byRecord.count(local.id) ? 1 : 2; };
         std::stable_sort(all.begin(), all.end(), [&](const auto& a, const auto& b) { return turn(a) < turn(b); });
+        const bool chosen = !kind.notes || profile.PimActionChosen(deviceKey, kind.kind);
         for (auto& local : all) {
+            if (!local.deleted && Stays(local)) continue;
             const bool before = Refused(Version(local));
             if (heldRecords.count(local.id)) {
                 if (before) waits.insert(Version(local));
@@ -732,7 +893,8 @@ class KindSync {
             if (at == byRecord.end()) {
                 if (Gone(local)) continue;
                 if (before) again[Version(local)] = local.id;
-                else Put(local, 0, Here({}));
+                else if (chosen || theirs.count(local.id)) Put(local, 0, Here({}));
+                else Tell("memos", "The profile's own memos stay here until syncing memos is chosen for this handheld.");
                 continue;
             }
             const auto id = at->second;
@@ -740,6 +902,14 @@ class KindSync {
             // Changed or deleted on the handheld while this went on: that has to be read first.
             if (handheld.Fresh(type).count(id) || !handheld.Ids(type).count(id)) {
                 counts.unfinished = true;
+                continue;
+            }
+            if (kind.notes && Gone(local) && RraNoteIsKept(link.raw)) {
+                if (local.revision == link.revision) continue;
+                Log(Called(local) + " stays on the handheld, as it has a drawing or more than text.");
+                Change change(profile);
+                Link(id, local, local.revision, link.raw);
+                change.Commit();
                 continue;
             }
             if (Gone(local) && !deletes) {
@@ -765,11 +935,9 @@ class KindSync {
         // like a change made there. One that was changed there in the meantime stays for the next sync.
         std::vector<std::pair<uint32_t, RraRecord>> kept;
         handheld.Read(type, written, [&](RraObject object) {
-            RraRecord raw;
             std::string error;
-            if (!DecodeRraRecord(object.data, raw, error) || handheld.Fresh(type).count(object.id)) return;
-            raw = Here(std::move(raw));
-            kept.emplace_back(object.id, std::move(raw));
+            auto raw = Read(object, error);
+            if (raw && !handheld.Fresh(type).count(object.id)) kept.emplace_back(object.id, Here(std::move(*raw)));
         });
         // Asking once more gives the handheld time to say that someone changed one just now.
         std::vector<uint32_t> odd;
@@ -807,10 +975,41 @@ class KindSync {
     void Put(PimRecord& local, uint32_t id, const RraRecord& had) {
         std::string error;
         auto raw = Edited(had, local);
-        const auto bytes = EncodeRraRecord(Sent(raw, had));
-        if (raw.values.empty() || !RraClient::Fits(bytes.size())) return SkipLocal(local);
+        const bool sends = !id || EncodeRraRecord(raw) != EncodeRraRecord(had);
+        Bytes bytes;
+        if (!kind.notes) {
+            bytes = EncodeRraRecord(Sent(raw, had));
+            if (raw.values.empty() || !RraClient::Fits(bytes.size())) return SkipLocal(local);
+        } else if (sends) {
+            // The whole note goes over the one there, so that has to be the one that's known.
+            bool known = !id;
+            if (id) handheld.Read(type, {id}, [&](const RraObject& object) {
+                std::string unread;
+                const auto now = Read(object, unread);
+                known = now && Same(*now, had) && !RraNoteContentsDiffer(*now, had);
+            });
+            if (!known || handheld.Fresh(type).count(id)) {
+                counts.unfinished = true;
+                return;
+            }
+            // The handheld refuses a name another note has.
+            std::set<std::string> taken;
+            for (const auto& [other, path] : alone) taken.insert(RraNoteKey(path));
+            for (const auto& [other, theirs] : incoming)
+                if (!links.count(other)) taken.insert(RraNoteKey(RraNotePath(theirs)));
+            for (const auto& [other, link] : links)
+                if (other != id) taken.insert(RraNoteKey(RraNotePath(link.raw)));
+            NameRraNote(raw, had, [&](const std::string& path) { return taken.count(path) != 0; }, Refused(Version(local)));
+            std::string why;
+            const auto whole = WriteRraNote(raw, why);
+            if (!whole) {
+                ++counts.skipped;
+                return Tell(Version(local), Called(local) + " " + why + ". It stays as it is there.");
+            }
+            bytes = *whole;
+        }
         auto made = id;
-        if (!id || EncodeRraRecord(raw) != EncodeRraRecord(had)) {
+        if (sends) {
             Must(profile.SetPendingPimWrite(scope, {local.id, local.revision, Pack(raw)}, error), error);
             try {
                 made = handheld.Write(type, id, bytes);
@@ -826,10 +1025,10 @@ class KindSync {
             ++counts.toDevice;
         }
         if (KeepsTimes(raw, local)) Log(Called(local) + " can't change when it is or how it repeats on the handheld.");
-        if (KeepsNote(raw, local)) Log(Called(local) + " can't change its note on the handheld, which has a drawing or more than text.");
+        if (KeepsNote(raw, local)) TellKept(local);
         Change change(profile);
         // With the first of several categories taken away, the next one shows here too.
-        if (const auto shown = View(raw); shown.category != local.category) {
+        if (const auto shown = View(raw); !kind.notes && shown.category != local.category) {
             local.category = shown.category;
             Save(local);
         }
@@ -862,6 +1061,12 @@ class KindSync {
     std::map<std::string, int64_t> again;   // of those, the ones to try again and their records
     std::map<std::string, uint32_t> againExtra;  // the same for the ones only on the handheld
     std::set<std::string> waits;            // and the ones for a later sync
+    // Only for notes: the ones that are left on the handheld and their paths, those of them read just now, what has been
+    // logged once and is still so, and the memos that go to the handheld when nobody chose to sync memos with it.
+    std::map<uint32_t, std::string> alone;
+    std::vector<uint32_t> aloneNow;
+    std::set<std::string> told, still;
+    std::set<int64_t> theirs;
 };
 
 }  // namespace
@@ -899,7 +1104,8 @@ bool PocketOutlookStartAgain(SyncProfile& profile, const std::string& deviceKey,
                                                                (sameHandheld ? std::to_string(link.guestId) + ":" : "") + link.guestHash}, error) &&
                  profile.RemovePimLink(scope, link.guestId, error);
         // Another handheld, or an emptied one, can take what this one refused.
-        ok = ok && (sameHandheld || profile.SetDeviceValue(scope, "refused", "", &error));
+        for (const char* value : {"refused", "alone"})
+            ok = ok && (sameHandheld || profile.SetDeviceValue(scope, value, "", &error));
         if (!ok) return profile.RollBackPimChange(), false;
     }
     return profile.CommitPimChange(error);
@@ -924,6 +1130,7 @@ void PocketOutlookOffered(RraClient& handheld, PimKind wanted) {
     for (const auto& kind : kindList) {
         if (kind.kind != wanted) continue;
         const auto type = TypeOf(handheld, kind);
+        if (!type && kind.notes) return;  // a Smartphone has no Notes
         if (!type) throw std::runtime_error(std::string("The handheld doesn't sync ") + kind.plural + ".");
         handheld.Listed(*type);
     }
@@ -938,7 +1145,9 @@ PocketOutlookCounts SyncPocketOutlookRecords(RraClient& handheld, SyncProfile& p
     if (kind->zoned && !rules) throw std::runtime_error("Couldn't read the handheld's time zone.");
     if (handheld.KnownTypes().empty()) PocketOutlookSubscribe(handheld, {wanted});
     PocketOutlookOffered(handheld, wanted);
-    KindSync sync(handheld, profile, deviceKey, *kind, *TypeOf(handheld, *kind), counts, deletes, rules);
+    const auto type = TypeOf(handheld, *kind);
+    if (!type) return counts;
+    KindSync sync(handheld, profile, deviceKey, *kind, *type, counts, deletes, rules);
     sync.Run();
     sync.Retry();
     return counts;
