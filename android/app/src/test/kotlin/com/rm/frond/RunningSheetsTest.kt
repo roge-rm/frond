@@ -514,7 +514,7 @@ class RunningSheetsTest {
             val rows = RunningSheets.audioRows(device)
             assertEquals(AudioRow.SOUND, rows.first())
             assertEquals(device.id, device.has(Device.MICROPHONE), AudioRow.MICROPHONE in rows)
-            assertEquals(device.id, !device.listsPresentOnly && !device.zodiac && device.id != "palm-z22", AudioRow.AUDIO_PREVIEW in rows)
+            assertEquals(device.id, !device.listsPresentOnly && !device.zodiac && device.cohort != "clie-tj" && device.id != "palm-z22", AudioRow.AUDIO_PREVIEW in rows)
             assertEquals(device.id, device.id in vibrating, AudioRow.RUMBLE in rows)
         }
     }

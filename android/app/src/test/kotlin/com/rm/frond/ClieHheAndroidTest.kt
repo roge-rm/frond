@@ -39,6 +39,7 @@ class ClieHheAndroidTest {
             assertFalse(tj.hasSecondaryNand)
             assertEquals(id == "sony-clie-tj35" || id == "sony-clie-tj37", tj.headphonesSupported)
             assertFalse(tj.lowLatencyAudio)
+            assertFalse(MachineRows.of(tj).audioPreview)
             assertFalse(tj.gdbServer)
             assertTrue(tj.coreDefaultsFast)
             assertEquals(Engine.FAST, tj.defaultEngine)
