@@ -754,6 +754,10 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             }
             return;
         }
+        if (command == "gps-location") {
+            if (ok && !stopping && message != locationSource + ' ' + locationPosition) showLocation(message);
+            return;
+        }
         if (command == "speed-state" && runningPreferences.showMips) {
             palmHolder->setMips(ok ? message : QString());
             const auto figure = ok ? runningRules::speedFigure(message) : QString();
@@ -1781,6 +1785,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             maemoGpsd->stop();
         }
     });
+    addLocation(root, grid);
     displayLayout->addStretch();
     connectionsLayout->addWidget(hotSyncButton, 0, Qt::AlignLeft);
     auto* pair = new QPushButton(tr("Pair with another Frond…"), root);
@@ -1964,7 +1969,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
                "On the Sony CLIÉ T415, F1 to F4 are Date Book, Address, To Do and Memo Pad, Page Up and Page Down turn the Jog Dial, End presses it, and Home is the Jog Dial's Back.\n"
                "On the CLIÉ UX50, UX40, TH55 and VZ90, Page Up and Page Down turn the jog, End presses it, and Home is Back. The UX50 and UX40 take typing from the host keyboard.\n"
                "On the Tapwave Zodiac, the arrow keys push the stick, Enter and F10 press its centre, F1 to F4 are the Action buttons (bottom, right, left, top), F6 is Home, F7 is Function, and F8 and F9 are the left and right triggers.\n"
-               "On the HP iPAQ rx1950, F5 is the record button.\n"
+               "On the HP iPAQ rx1950 and rx5915, F5 is the record button.\n"
                "On the Nokia 770, Escape is Back, F4 is Menu, F5 is Home, F6 is Full screen, F7 and F8 are Zoom, and F10 is Power.\n"
                "On the Psions, the host keyboard is the device's keyboard, by key position: Alt is Fn, F1 and the Menu key are Menu, Escape is Esc, and Backspace and Delete are Delete.\n"
                "On the Series 5 and Series 5mx family, Insert, Home and Page Up are Record, Play and Stop.\n"
@@ -2351,6 +2356,12 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
                 refresh();
                 failure(message);
             }
+            return;
+        }
+        if (command == "gps-location") {
+            if (!ok) failure(message);
+            showLocation(ok ? message : locationSource + ' ' + locationPosition);
+            if (stopping) save();
             return;
         }
         if (command == "maemo-location" || command == "maemo-fm") {
@@ -3344,6 +3355,9 @@ void MainWindow::refresh() {
     shown(n810 || n900, {maemoGpsInternal});
     maemoGpsInternal->setToolTip(n900 ? QString() : tr("Use Serial GPS for virtual fixes."));
     shown(n900, {n900Cellular, n900DspVideo, n900TvOut});
+    shown(frondFirmware::isRx5915(currentDevice()), {locationLabel, location});
+    locationState->setVisible(frondFirmware::isRx5915(currentDevice()) && !locationState->text().isEmpty());
+    location->setEnabled(enabled && location->currentIndex() >= 0);
     shown(n800 || n810 || n900, {maemoUsbHighSpeed});
     for (QWidget* row : std::initializer_list<QWidget*>{
             maemoFm, maemoFmOff, maemoGps, maemoGpsHost, maemoGpsOff})
@@ -3513,7 +3527,7 @@ void MainWindow::refresh() {
     internalHeading->setText(zaurus ? tr("Internal CF") : psion ? tr("C: drive") : tr("Internal"));
     placeInternalGroup(psion);
     const bool hp = frondFirmware::isHp360lx(currentDevice());
-    internalHeading->setVisible(!magicCap && !newton && !hp && !ipaq210 &&
+    internalHeading->setVisible(!magicCap && !newton && !hp && !ipaq210 && !frondFirmware::isRx5915(currentDevice()) &&
                                (!zaurus || frondFirmware::hasZaurusMicrodrive(currentDevice())) && (!psion || sisInstall));
     const bool diablo = n800 || n810;
     internalButton->setVisible(!magicCap && !newton && (diablo || runningRules::internalFiles(currentDevice())));
@@ -4360,6 +4374,73 @@ QCheckBox* MainWindow::maemoSwitchFor(const QString& command) const {
     if (command == "maemo-camera-turn") return maemoCameraTurn;
     if (command == "maemo-keyboard-lock") return maemoKeyboardLock;
     return nullptr;
+}
+
+// The built-in GPS: off, a typed position or gpsd's. The core keeps the choice with the machine, so it is asked
+// for once at each start; host fixes then go to it once a second.
+void MainWindow::addLocation(QWidget* root, QGridLayout* grid) {
+    locationLabel = new QLabel(tr("Location"), root);
+    location = new QComboBox(root);
+    location->setObjectName("location");
+    location->addItem(tr("Off"), "off");
+    location->addItem(tr("Manual position…"), "manual");
+    location->addItem(tr("Host location"), "host");
+    location->setCurrentIndex(-1);
+    locationLabel->setBuddy(location);
+    locationState = new QLabel(root);
+    locationState->setObjectName("locationState");
+    grid->addWidget(locationLabel, 14, 0);
+    grid->addWidget(location, 14, 1, 1, 2);
+    grid->addWidget(locationState, 15, 1, 1, 2);
+    for (QWidget* row : std::initializer_list<QWidget*>{locationLabel, location, locationState}) row->hide();
+    auto* gpsd = new GpsdPosition(this);
+    auto* timer = new QTimer(this);
+    timer->setInterval(1000);
+    connect(&client, &DesktopClient::started, this, [this, timer] {
+        showLocation({});
+        if (frondFirmware::isRx5915(runningDevice)) timer->start();
+    });
+    connect(&client, &DesktopClient::finished, this, [this, timer, gpsd] {
+        timer->stop();
+        gpsd->stop();
+        showLocation({});
+    });
+    connect(timer, &QTimer::timeout, this, [this, gpsd] {
+        if (stopping || !client.available()) return;
+        if (locationSource.isEmpty()) { client.requestBackground("gps-location"); return; }
+        if (locationSource != "host") { gpsd->stop(); return; }
+        gpsd->poll();
+        const auto fix = gpsd->fix();
+        locationState->setText(!fix.isEmpty() ? tr("Using computer location")
+                               : gpsd->connected() ? tr("Waiting for computer location") : tr("Computer location is off"));
+        client.requestBackground("gps-location", fix.isEmpty() ? QString("unavailable") : "fix " + fix);
+    });
+    connect(location, qOverload<int>(&QComboBox::activated), this, [this](int index) {
+        const auto source = location->itemData(index).toString();
+        QString argument = source;
+        if (source == "manual") {
+            bool accepted = false;
+            const auto position = QInputDialog::getText(this, tr("Manual position"), tr("Latitude, longitude"),
+                                                       QLineEdit::Normal, locationPosition, &accepted);
+            auto coordinates = position.split(',');
+            for (auto& coordinate : coordinates) coordinate = coordinate.trimmed();
+            argument = accepted ? "manual " + coordinates.join(',') : QString();
+        }
+        if (argument.isEmpty() || !send("gps-location", argument)) showLocation(locationSource + ' ' + locationPosition);
+    });
+}
+
+// The core's answer: the source and the typed position.
+void MainWindow::showLocation(const QString& state) {
+    locationSource = state.section(' ', 0, 0);
+    locationPosition = state.section(' ', 1).trimmed();
+    const QSignalBlocker blocked(location);
+    location->setCurrentIndex(location->findData(locationSource));
+    if (locationSource == "manual") locationState->setText(QString(locationPosition).replace(',', ", "));
+    else if (locationSource != "host") locationState->clear();
+    else if (locationState->text().isEmpty()) locationState->setText(tr("Waiting for computer location"));
+    locationState->setVisible(frondFirmware::isRx5915(currentDevice()) && !locationState->text().isEmpty());
+    location->setEnabled(client.available() && !locationSource.isEmpty());
 }
 
 void MainWindow::pollMaemoSwitches() {
@@ -5445,6 +5526,8 @@ void MainWindow::launch(const QString& target, QStringList arguments, frondFirmw
             arguments << "--workabout-serial" << connector;
         if (runningPreferences.workaboutNicd) arguments << "--workabout-nicd";
     }
+    if (frondFirmware::isRx5915(runningDevice))
+        arguments << "--rom-language" << (runningPreferences.romLanguage.isEmpty() ? "original" : "english");
     if (int(runningDevice) == deviceTypePsionSiena && !runningPreferences.sienaLanguage.isEmpty())
         arguments << "--siena-language" << runningPreferences.sienaLanguage;
     const bool dana = frondFirmware::isDana(startDevice);

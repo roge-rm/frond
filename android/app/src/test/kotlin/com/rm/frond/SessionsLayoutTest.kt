@@ -577,12 +577,29 @@ class SessionsLayoutTest {
         assertFalse(File(capped, ".$NAND_FILE.tmp-unzip").exists())
         assertTrue(unzipPackable(ByteArrayInputStream(zipOf(gz)), tmp.newFolder("exact"), nand.size.toLong()))
         // Container.h's maxNandRawBytes, and its file with one CRC a MiB.
-        assertEquals(2112L shl 20, NAND_RAW_MAX_BYTES)
-        assertEquals(64L + (2113L shl 20) + 4L * 2113, NAND_FILE_MAX_BYTES)
+        assertEquals(2112L shl 20, nandRawMax("hp-ipaq-rx5915"))
+        assertEquals(64L + (2113L shl 20) + 4L * 2113, nandFileMax("hp-ipaq-rx5915"))
+        // Every other device keeps the 256 MiB limit.
+        for (device in listOf("hp-ipaq-rx1950", "nokia-n810", null)) assertEquals(264L shl 20, nandRawMax(device))
+        assertEquals(64L + (265L shl 20) + 4L * 265, nandFileMax("hp-ipaq-rx1950"))
         // A NAND whose CRCs don't match its bytes is refused.
         val flipped = nand.copyOf().also { it[5000] = (it[5000].toInt() xor 1).toByte() }
         File(dest, NAND_FILE).writeBytes(flipped)
         assertEquals("That machine's card files don't match.", checkImportedSiblings(dest, File(dest, "session.frond")))
+    }
+
+    @Test fun flashCopyKeepsItsHoles() {
+        for (device in listOf("hp-ipaq-rx5915", "hp-ipaq-rx1950")) {
+            val dir = tmp.newFolder("holes-$device")
+            File(dir, "session.frond").writeBytes(ByteArray(200).also {
+                "FRND".toByteArray().copyInto(it); it[4] = 6; device.toByteArray().copyInto(it, 8) })
+            java.io.RandomAccessFile(File(dir, NAND_FILE), "rw").use { it.setLength(32L shl 20); it.seek(20L shl 20); it.write(ByteArray(4096) { 1 }) }
+            val copy = File(tmp.root, "holes-copy-$device")
+            assertNull(copyMachine(dir, copy, 64L shl 20))
+            assertArrayEquals(File(dir, NAND_FILE).readBytes(), File(copy, NAND_FILE).readBytes())
+            val blocks = ProcessBuilder("stat", "-c", "%b", File(copy, NAND_FILE).path).start().inputStream.bufferedReader().readText().trim().toLong()
+            assertEquals(device, device == "hp-ipaq-rx5915", blocks * 512 < 4L shl 20)
+        }
     }
 
     @Test fun v9NandFile() {

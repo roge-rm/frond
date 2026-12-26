@@ -37,7 +37,7 @@ Status Inspect(const uint8_t* data, size_t size, Info* info = nullptr);
 // The kernel XIP decompressed from partition 0x23 of a DSK1 image, ROMHDR's physfirst to physlast.
 bool ReadXip(const uint8_t* data, size_t size, std::vector<uint8_t>& xip);
 
-// The message for a file that isn't started: an accepted ROM too, as the rx5915 can't run yet.
+// The message for a file that isn't started. For an accepted ROM it's the one to show when another device is chosen.
 std::string Message(Status status, const Info& info = {});
 
 }  // namespace rx5915Image

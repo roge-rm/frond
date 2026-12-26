@@ -588,9 +588,9 @@ class RunningModel(
         }
     }
 
-    internal val springboardGps = if ((device.springboard || device.id == "nokia-n810") && link != null)
+    internal val springboardGps = if ((device.springboard || device.id == "nokia-n810" || device.rx5915) && link != null)
         SpringboardLocation(activity.applicationContext, activity.lifecycleScope, link,
-            if (device.id == "nokia-n810") "maemo-location" else "springboard-location") else null
+            if (device.rx5915) "gps-location" else if (device.id == "nokia-n810") "maemo-location" else "springboard-location") else null
 
     private var maemoSwitches by mutableStateOf<Map<String, Boolean>>(emptyMap())
     fun maemoSwitch(command: String): Boolean? = maemoSwitches[command]
@@ -628,6 +628,8 @@ class RunningModel(
 
     fun setGpsForeground(foreground: Boolean) {
         springboardGps?.setForeground(foreground)
+        // A machine that is still starting answers once its core does.
+        if (foreground) springboardGps?.let { gps -> link?.whenConnected { gps.refresh() } }
     }
 
     var springboardState by mutableStateOf<String?>(null)
@@ -1117,7 +1119,7 @@ class RunningModel(
 
     fun refreshInstalledPrograms() {
         val control = link ?: return
-        if ((!device.rx1950 && !device.ipaq210) || readingInstalledPrograms || waitingForGdb || busy != null) return
+        if ((!device.rx1950 && !device.rx5915 && !device.ipaq210) || readingInstalledPrograms || waitingForGdb || busy != null) return
         readingInstalledPrograms = true
         installedProgramsNote = null
         activity.lifecycleScope.launch {
@@ -2365,7 +2367,7 @@ class RunningModel(
         runHardReset(FrondActivity.running?.session, saveFirst, onSaved = { FrondActivity.running?.savedMachine() }) { command, argument ->
             l.request(command, argument, timeoutSeconds = if (command == "save") 120 else 30)
         }.also { error ->
-            if (error == null && (device.rx1950 || device.ipaq210 || device.aximX51v)) activity.runOnUiThread {
+            if (error == null && (device.rx1950 || device.rx5915 || device.ipaq210 || device.aximX51v)) activity.runOnUiThread {
                 installedPrograms = emptyList()
                 readingInstalledPrograms = false
                 installedProgramsNote = "Installed programs haven’t been read"

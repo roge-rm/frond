@@ -1238,15 +1238,17 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
       "app1|app2|app3|app4|up|down|left|right|centre|power", -1, -1, -1, -1, false, true},
      0, 0, 296352000},
     // HP iPAQ rx5915 (Windows Mobile 5): a Samsung S3C2442A at 400 MHz, 64 MB of SDRAM and an M-Systems mDOC, a
-    // 240x320 panel, an SD slot, Wi-Fi, Bluetooth, GPS, USB (device) and sound. No infrared and no camera. Not
-    // startable: the frontends list it greyed. The ROM is the DSK1 dump (rx5915_image.h).
+    // 240x320 panel, an SD slot, Wi-Fi, Bluetooth, GPS, USB (device) and sound. No infrared and no camera. The ROM
+    // is the DSK1 dump (rx5915_image.h).
     {deviceTypeRx5915, "hp-ipaq-rx5915", "HP iPAQ rx5915", DeviceGroup5::hp, 200609, DeviceCohort5::rx5915Mdoc,
-     DeviceSupport5::staged, DeviceDetect5::rx5915Disk, 0, 0, DeviceBoard5::s3c2442Rx5915, DeviceArt::hpIpaqRx5915,
+     DeviceSupport5::desktop, DeviceDetect5::rx5915Disk, 0, 0, DeviceBoard5::s3c2442Rx5915, DeviceArt::hpIpaqRx5915,
      {.network = true, .keyboard = false, .serial = false, .usb = true, .fastAudio = false, .infrared = false,
       .bluetooth = true, .sound = true, .microphone = true, .ledColours = 3, .wifiOnlyNetwork = true},
      0, 0, 64u << 20, 64u << 20, DisplayMode::mode_320x240, 1u << int(DisplayMode::mode_320x240), false,
      DeviceNorLayout5::any, 0, 0, false, 32u << 20, 2048ull << 20,
-     {.width = 320, .height = 240, .sdSlot = true, .storageSlot = DeviceStorageSlot5::sd},
+     {.available = true, .setup = "rx5915", .width = 320, .height = 240, .appNames = "Quick Launch|Navigation|Media Player|Rotate",
+      .buttons = "app1|app2|app3|app4|up|down|left|right|centre|home|back|power|voice",
+      .sdSlot = true, .launcher = "rx5915", .storageSlot = DeviceStorageSlot5::sd},
      0, 0, 400000000, false, 3},
     {deviceTypeNokia770, "nokia-770", "Nokia 770", DeviceGroup5::nokia, 200511,
      DeviceCohort5::nokia770Nand, DeviceSupport5::experimentalDesktop,
@@ -2415,7 +2417,7 @@ inline bool deviceProfileRunnerEligible5(int32_t deviceType) {
            profile->board != DeviceBoard5::none && profile->board != DeviceBoard5::pxa255H4350 &&
            profile->board != DeviceBoard5::ez328 &&
            profile->board != DeviceBoard5::vz328 && profile->board != DeviceBoard5::sz328 &&
-           profile->board != DeviceBoard5::s3c2442Rx1950 &&
+           profile->board != DeviceBoard5::s3c2442Rx1950 && profile->board != DeviceBoard5::s3c2442Rx5915 &&
            profile->board != DeviceBoard5::pxa270Spitz && !deviceTypeIsPsionEpoc5(deviceType) &&
            profile->board != DeviceBoard5::sh7707HpLx && profile->board != DeviceBoard5::siboAsic9 &&
            profile->board != DeviceBoard5::s3c2410DeviceEmulator && profile->board != DeviceBoard5::pxa310Ipaq210 &&
@@ -2581,11 +2583,14 @@ inline constexpr const char* h4350UsbReason5 = deviceHardwareReason5;
 // What Frond runs, from the capabilities.
 inline uint64_t deviceProfileSupportedHardware5(const DeviceProfile5& p) {
     const auto& caps = p.capabilities;
-    // Still greyed out as a machine; only the parts that are done are marked.
     if (p.board == DeviceBoard5::s3c2442Rx5915)
-        return (caps.usb ? uint64_t(DeviceHardware5::usb) : 0) | uint64_t(DeviceHardware5::battery) |
-               uint64_t(DeviceHardware5::backlight) | uint64_t(DeviceHardware5::indicators) |
-               (caps.network ? uint64_t(DeviceHardware5::network) : 0);
+        return uint64_t(DeviceHardware5::display) | uint64_t(DeviceHardware5::touch) | uint64_t(DeviceHardware5::buttons) |
+               uint64_t(DeviceHardware5::backlight) | uint64_t(DeviceHardware5::battery) |
+               uint64_t(DeviceHardware5::indicators) | uint64_t(DeviceHardware5::speaker) |
+               uint64_t(DeviceHardware5::headphones) | uint64_t(DeviceHardware5::microphone) |
+               uint64_t(DeviceHardware5::usb) | uint64_t(DeviceHardware5::bluetooth) |
+               uint64_t(DeviceHardware5::network) | uint64_t(DeviceHardware5::gps) |
+               uint64_t(DeviceHardware5::internalMedia);
     const bool palmOs = deviceProfileOs5(p) == DeviceOs5::palmOs;
     auto bit = [](bool on, DeviceHardware5 part) { return on ? uint64_t(part) : 0u; };
     if (deviceTypeIsJornada5(p.deviceType)) {

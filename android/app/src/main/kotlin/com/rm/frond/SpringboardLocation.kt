@@ -29,7 +29,7 @@ internal class SpringboardLocation(
     private val link: ControlLink,
     private val commandName: String = "springboard-location",
 ) : LocationListener {
-    enum class Source { MANUAL, HOST }
+    enum class Source { OFF, MANUAL, HOST }
 
     var source by mutableStateOf<Source?>(null)
         private set
@@ -64,6 +64,7 @@ internal class SpringboardLocation(
             commands.withLock {
                 val reply = command()
                 source = if (reply.ok) when (reply.code) {
+                    "off" -> Source.OFF
                     "manual" -> Source.MANUAL
                     "host" -> Source.HOST
                     else -> null
@@ -84,6 +85,8 @@ internal class SpringboardLocation(
             this.longitude = longitude.toString()
         }
     }
+
+    fun turnOff() = select(Source.OFF, "off") { }
 
     fun useHost() {
         if (!hasPermission) {

@@ -10,9 +10,36 @@ import org.junit.rules.TemporaryFolder
 class Rx5915FirmwareTest {
     @get:Rule val tmp = TemporaryFolder()
 
-    @Test fun listedGreyed() {
-        assertTrue(stagedFirmwareDevices.any { it.id == "hp-ipaq-rx5915" })
-        assertTrue(Device.shown.none { it.id == "hp-ipaq-rx5915" })
+    private val device = Device.byId("hp-ipaq-rx5915")!!
+
+    @Test fun offered() {
+        assertTrue(stagedFirmwareDevices.none { it.id == device.id })
+        assertTrue(Device.shown.any { it.id == device.id })
+        assertTrue(device.installsToCard && device.headphonesSupported && !device.hasSecondaryNand && !device.gdbServer)
+        assertEquals(Engine.FAST, device.defaultEngine)
+        assertEquals("Firmware image (DSK1 dump)", device.firmwareLabel)
+        assertTrue(!RunningSheets.internalFiles(device))
+        assertEquals(SyncProtocol.ACTIVE_SYNC, SyncProtocol.forDevice(device))
+        assertTrue(Firmware.pickLimit(device) > 50_282_496)
+    }
+
+    @Test fun languageKept() {
+        val english = MachineSettings(romLanguage = "english")
+        assertEquals("english", english.forDevice(device, device).romLanguage)
+        assertEquals("", english.forDevice(device, Device.byId("hp-ipaq-rx1950")!!).romLanguage)
+    }
+
+    // FROND_RX5915_DUMP names a dsk1-raw.bin. Skips without it.
+    @Test fun dumpAccepted() {
+        val path = System.getenv("FROND_RX5915_DUMP")
+        org.junit.Assume.assumeTrue(path != null)
+        val dump = java.io.File(path!!)
+        assertEquals(device, Firmware.detect(dump))
+        assertTrue(Firmware.ready(device, dump, tmp.root.resolve("none")))
+        assertNull(Firmware.check(device, dump, null))
+        assertEquals("The HP iPAQ rx5915 takes one firmware image.", Firmware.check(device, dump, tmp.newFile()))
+        assertEquals("This is an HP iPAQ rx5915 ROM (French). Choose HP iPAQ rx5915.",
+            Firmware.check(Device.byId("hp-ipaq-210")!!, dump, null))
     }
 
     // A made-up root store: one FAT partition at sector 10, formatted by M-Systems' driver.

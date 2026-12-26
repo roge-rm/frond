@@ -45,7 +45,7 @@ inline QJsonObject sharedMachine(const frondSessions::Preferences& p) {
                   {"headphonesIn", p.headphonesIn}, {"batteryMode", p.batteryMode}, {"batteryLevel", p.batteryLevel},
                   {"batteryCharging", p.batteryCharging}, {"usbPort", p.usbPort}, {"wifiModule", p.wifiModule},
                   {"psionModel", p.mako ? "mako" : "revo-plus"}, {"series5RamMib", p.series5RamMib},
-                  {"siboRamKib", p.siboRamKib}, {"workaboutSerial", p.workaboutSerial}, {"workaboutNicd", p.workaboutNicd}, {"sienaLanguage", p.sienaLanguage},
+                  {"siboRamKib", p.siboRamKib}, {"workaboutSerial", p.workaboutSerial}, {"workaboutNicd", p.workaboutNicd}, {"sienaLanguage", p.sienaLanguage}, {"romLanguage", p.romLanguage},
                   {"osarisRamMib", p.osarisRamMib}, {"geofoxRamMib", p.geofoxRamMib}, {"geofoxKeyboard", p.geofoxKeyboard}};
     if (p.contrastSet) o.insert("contrast", p.contrast);
     if (p.network != "disabled") o.insert("network", p.network);
@@ -149,6 +149,7 @@ inline frondSessions::Preferences applyMachine(frondSessions::Preferences p, con
     oneOf("network", {"disabled", "wireless", "internet", "connected", "timeout", "disconnected"}, p.network);
     boolean("batteryCharging", p.batteryCharging); boolean("wifiModule", p.wifiModule); boolean("workaboutNicd", p.workaboutNicd);
     oneOf("sienaLanguage", {"", "us", "swedish", "spanish"}, p.sienaLanguage);
+    oneOf("romLanguage", {"", "english"}, p.romLanguage);
     if (s.value("gamepad").isBool()) { p.gamepad = s.value("gamepad").toBool(); p.gamepadSet = true; }
     if (const auto name = s.value("jogControls").toString(); name == "hidden" || name == "screen" || name == "keyboard")
         p.jogControls = name == "hidden" ? JogControls::hidden : name == "screen" ? JogControls::screen : JogControls::keyboard;

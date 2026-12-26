@@ -238,7 +238,7 @@ std::string Message(Status status, const Info& info) {
                 std::snprintf(code, sizeof(code), " (language %04X)", info.language);
                 rom += code;
             }
-            return "This is an " + rom + ". The HP iPAQ rx5915 isn't supported yet.";
+            return "This is an " + rom + ". Choose HP iPAQ rx5915.";
         }
         case Status::userStore:
             return "This is the HP iPAQ rx5915's root store (DSK3), not its ROM. Choose the DSK1 dump.";

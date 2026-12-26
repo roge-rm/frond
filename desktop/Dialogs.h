@@ -80,6 +80,9 @@ class MachineSettings : public QWidget {
     QComboBox* workaboutBattery;
     QWidget* sienaSettings;
     QComboBox* sienaLanguage;
+    QWidget* romLanguageSettings;
+    QComboBox* romLanguage;
+    QLabel* romLanguageNote;
     QComboBox* series5Ram;
     QLabel* series5RamLabel;
     QComboBox* osarisRam;

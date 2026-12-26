@@ -527,6 +527,7 @@ open class FrondActivity : SDLActivity() {
             if (connector.isNotEmpty()) arguments += listOf("--workabout-serial", connector)
             if (machineSettings.workaboutNicd) arguments += "--workabout-nicd"
         }
+        if (device.rx5915) arguments += listOf("--rom-language", machineSettings.romLanguage.ifEmpty { "original" })
         if (device.siena && machineSettings.sienaLanguage.isNotEmpty())
             arguments += listOf("--siena-language", machineSettings.sienaLanguage)
         if (device.zaurusHasInternalCf && machineFolder != null) {
@@ -821,7 +822,7 @@ open class FrondActivity : SDLActivity() {
     // up, target SDK 36+), so that shape never comes and the core never starts. The core takes any shape.
     override fun getRequestedOrientation(): Int = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
 
-    // Follow the program uses the orientation shown by the Zodiac or Zaurus.
+    // Follow the program uses the orientation shown by the Zodiac, Zaurus or rx5915.
     private fun orientationRequest() =
         if (followsProgram()) Orientation.programRequest(guestOrientation)
             ?: if (launchDevice().netPad && machineSettings.netPadOrientation == "portrait") ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
@@ -829,7 +830,7 @@ open class FrondActivity : SDLActivity() {
         else settings.orientation.request
 
     private fun followsProgram() = settings.orientation == Orientation.PROGRAM &&
-        launchDevice().let { it.zodiac || it.zaurus || it.netPad }
+        launchDevice().let { it.zodiac || it.zaurus || it.netPad || it.rx5915 }
 
     // The guest OS's orientation, as SysGetOrientation numbers it; 0 until the core says. UI thread.
     private var guestOrientation = 0

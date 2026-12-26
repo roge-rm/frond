@@ -11,7 +11,7 @@ object RunningSheets {
 
     // Storage's Internal group: Files… on these devices, and Back up… and Restore… on a Palm (desktop RunningRules.h
     // internalFiles and palmBackups; palm-panels.tsv in the tests keeps them the same).
-    fun internalFiles(device: Device) = !device.sibo && !device.zaurus && !device.epoc && !device.hp360lx && !device.ipaq210
+    fun internalFiles(device: Device) = !device.sibo && !device.zaurus && !device.epoc && !device.hp360lx && !device.ipaq210 && !device.rx5915
     fun palmBackups(device: Device) = device.palmGuestServices && internalFiles(device)
     enum class InternalRow { FILES, BACK_UP, RESTORE }
 

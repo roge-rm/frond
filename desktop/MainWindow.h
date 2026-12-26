@@ -34,6 +34,7 @@ class QDialog;
 class QMessageBox;
 class SettingsDialog;
 class QHBoxLayout;
+class QGridLayout;
 class QTimer;
 class QListWidget;
 class QListWidgetItem;
@@ -472,6 +473,11 @@ class MainWindow : public QMainWindow {
     void showPsionCase(const QString& state);
     QLabel* zaurusLidLabel{nullptr};
     QComboBox* zaurusLid{nullptr};
+    QLabel *locationLabel{}, *locationState{};
+    QComboBox* location{};
+    void addLocation(QWidget* root, QGridLayout* grid);
+    void showLocation(const QString& state);
+    QString locationSource, locationPosition;  // the source is empty until the core answers
     QCheckBox* zaurusBatteryDoor{nullptr};
     QCheckBox *maemoCameraOpen{}, *maemoCameraTurn{}, *maemoKeyboardLock{};
     QPushButton *maemoFm{}, *maemoGps{}, *maemoGpsHost{}, *maemoGpsOff{}, *maemoFmOff{};

@@ -711,6 +711,7 @@ internal fun checkImportedSiblings(dir: File, frond: File, swap: Boolean = false
     if (bytes.size < 8) return "Couldn't read that file."
     val version = le32(bytes, 4)
     if (version != 7L && version != 8L && version != 9L) return null
+    val nandMax = nandRawMax(frondDevice(bytes))
     val hasCf = bytes.size >= 40 && Device.hasCompactFlash(String(bytes, 8, 32, Charsets.US_ASCII).substringBefore('\u0000'))
     val descSize = if (version == 7L) 92 else 100
     data class Card(val kind: Long, val physical: Long, val generation: Long)
@@ -745,7 +746,7 @@ internal fun checkImportedSiblings(dir: File, frond: File, swap: Boolean = false
                 // Internal NAND (v9): 528-byte units of 512 main and 16 spare bytes.
                 4L -> {
                     if (version != 9L || nand != null || name != NAND_FILE || physical <= 0L || physical % 528 != 0L ||
-                        physical > NAND_RAW_MAX_BYTES || logical != physical / 33 * 32)
+                        physical > nandMax || logical != physical / 33 * 32)
                         return mismatch
                     nand = Card(kind, physical, generation)
                     continue
@@ -957,7 +958,8 @@ private fun siboSsdFiles(dir: File): List<File> {
 }
 
 internal fun packableSize(dir: File): Long =
-    (dir.listFiles()?.filter { it.isFile && packableName(it.name) }?.sumOf { it.length() } ?: 0L) +
+    (dir.listFiles()?.filter { it.isFile && packableName(it.name) }
+        ?.sumOf { if (it.name == NAND_FILE) allocatedSize(it) else it.length() } ?: 0L) +
         (runCatching { siboSsdFiles(dir).sumOf { it.length() } }.getOrNull() ?: 0L)
 
 // The machine folder's session file, as frondMachine::sessionFile in the core finds it:
@@ -1073,12 +1075,25 @@ internal fun zipPackable(dir: File, output: java.io.OutputStream, linked: Boolea
     }
 }
 
-internal const val NAND_RAW_MAX_BYTES = 2112L shl 20 // 2 GiB of main bytes and 64 MiB of spare
+// The rx5915's flash is 2 GiB with 64 MiB of spare; no other machine's passes 256 MiB with 8 of spare.
+internal fun nandRawMax(device: String?) = (if (device == "hp-ipaq-rx5915") 2112L else 264L) shl 20
 // A NAND file can pad the main bytes to a MiB boundary and has one CRC per MiB.
-internal const val NAND_FILE_MAX_BYTES = 64L + (2113L shl 20) + 4L * 2113
+internal fun nandFileMax(device: String?) = ((nandRawMax(device) shr 20) + 1).let { 64L + (it shl 20) + 4L * it }
 
-// `nandMax` caps an unpacked NAND, so a damaged or hostile pack can't fill the disk.
-internal fun unzipPackable(input: java.io.InputStream, dest: File, nandMax: Long = NAND_FILE_MAX_BYTES): Boolean = try {
+// The device name in a .frond's first bytes, or null.
+private fun frondDevice(head: ByteArray) =
+    if (head.size < 40) null else String(head, 8, 32, Charsets.US_ASCII).substringBefore('\u0000')
+
+private fun frondDevice(file: File): String? = file.inputStream().use {
+    val head = ByteArray(40)
+    var n = 0
+    while (n < head.size) n += it.read(head, n, head.size - n).also { got -> if (got < 0) return null }
+    frondDevice(head)
+}
+
+// `nandMax` caps an unpacked NAND, so a damaged or hostile pack can't fill the disk. Without it the limit is the
+// device's, or the largest when the session comes after its NAND; checkImportedSiblings has the last word.
+internal fun unzipPackable(input: java.io.InputStream, dest: File, nandMax: Long? = null): Boolean = try {
     dest.mkdirs()
     ZipInputStream(input).use { zip ->
         var ssdBytes = 0L
@@ -1104,9 +1119,13 @@ internal fun unzipPackable(input: java.io.InputStream, dest: File, nandMax: Long
                 // A desktop export carries the NAND packed; the gzip stream checks its CRC and size.
                 if (File(dest, NAND_FILE).exists()) continue
                 val part = File(dest, ".$NAND_FILE.tmp-unzip")
+                val limit = nandMax ?: nandFileMax(sessionFile(dest).let { file ->
+                    if (file == null) "hp-ipaq-rx5915"
+                    else frondDevice(file)
+                })
                 try {
                     // Its runs of zeros stay holes: a large flash is mostly erased.
-                    ZaurusImages.copyImage(java.util.zip.GZIPInputStream(zip.nonClosing(), 1 shl 16), part, nandMax,
+                    ZaurusImages.copyImage(java.util.zip.GZIPInputStream(zip.nonClosing(), 1 shl 16), part, limit,
                         sparse = true, message = "The NAND is too big.")
                 } catch (e: Exception) {
                     part.delete()
@@ -1154,6 +1173,44 @@ internal const val COPY_CANCELLED = "Copy cancelled."
 // Marks a machine folder being copied into, until its <id>.json is written.
 internal const val COPY_PART = ".copy.part"
 
+// The disk space a file takes, less than its size when it has holes.
+private fun allocatedSize(file: File): Long =
+    runCatching { minOf(android.system.Os.stat(file.path).st_blocks * 512, file.length()) }.getOrDefault(file.length())
+
+// The next data at or after `at`, the end when only a hole is left, or `at` where holes aren't reported.
+private fun nextData(fd: java.io.FileDescriptor, at: Long, length: Long): Long = try {
+    android.system.Os.lseek(fd, at, 3).coerceAtLeast(at) // SEEK_DATA
+} catch (e: android.system.ErrnoException) {
+    if (e.errno == android.system.OsConstants.ENXIO) length else at
+} catch (_: RuntimeException) {
+    at
+}
+
+// Copies a file and leaves its holes and runs of zeros as holes.
+private fun copyHoled(source: File, target: File, check: () -> Unit) {
+    java.io.RandomAccessFile(source, "r").use { input ->
+        java.io.RandomAccessFile(target, "rw").use { output ->
+            val length = input.length()
+            val buffer = ByteArray(1 shl 16)
+            val zeros = ByteArray(buffer.size)
+            output.setLength(length)
+            var at = nextData(input.fd, 0, length)
+            while (at < length) {
+                check()
+                input.seek(at)
+                val n = input.read(buffer, 0, minOf(buffer.size.toLong(), length - at).toInt())
+                if (n <= 0) throw IOException("The file ended early.")
+                if (n < buffer.size || !buffer.contentEquals(zeros)) {
+                    output.seek(at)
+                    output.write(buffer, 0, n)
+                }
+                at = nextData(input.fd, at + n, length)
+            }
+            output.fd.sync()
+        }
+    }
+}
+
 // Copies a machine folder's session, settings, cards and NAND file into `dest`, which must not exist,
 // settling an unfinished card or NAND save on the way. The session file is named session.frond. Returns an error
 // message, or null; `dest` is removed on any failure or cancel (COPY_CANCELLED). `free` is the room left on the disk.
@@ -1179,7 +1236,11 @@ internal fun copyMachine(from: File, dest: File, free: Long, copyCard: Boolean =
         name to source
     } + settles.mapNotNull { s -> s.full?.takeIf { files.none { f -> f.name == s.sibling } }?.let { s.sibling to it } })
     val ssds = try { siboSsdFiles(from) } catch (_: IOException) { return "Couldn't read SSD files." }
-    val needed = entries.filter { it.first != ZaurusImages.CF }.sumOf { it.second.length() } + ssds.sumOf { it.length() }
+    // The rx5915's 2 GB flash is mostly holes, and the copy keeps them.
+    val sparseNand = frond != null && settles.none { it.sibling == NAND_FILE && it.journal != null } &&
+        frondDevice(frond) == "hp-ipaq-rx5915"
+    val needed = entries.filter { it.first != ZaurusImages.CF }
+        .sumOf { if (sparseNand && it.first == NAND_FILE) allocatedSize(it.second) else it.second.length() } + ssds.sumOf { it.length() }
     if (free < needed + (16L shl 20)) return "Not enough free space to duplicate this machine. It needs ${needed / 1_000_000 + 1} MB."
     return try {
         if (!dest.mkdirs() || !File(dest, COPY_PART).createNewFile()) throw IOException("no folder")
@@ -1203,6 +1264,10 @@ internal fun copyMachine(from: File, dest: File, free: Long, copyCard: Boolean =
                         false
                     })
                 }
+                continue
+            }
+            if (sparseNand && name == NAND_FILE) {
+                copyHoled(source, target) { if (cancelled()) throw CancellationException() }
                 continue
             }
             target.outputStream().use { out ->

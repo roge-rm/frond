@@ -196,6 +196,7 @@ data class MachineSettings(
     val workaboutNicd: Boolean = false,
     // Siena locale held in the ROM, read at boot: "" is UK, else us, swedish or spanish.
     val sienaLanguage: String = "",
+    val romLanguage: String = "", // "english" or empty for the ROM's own
     val osarisRamMib: Int = 8,
     val geofoxRamMib: Int = 16,
     val geofoxKeyboard: String = "",
@@ -235,6 +236,7 @@ data class MachineSettings(
         if (workaboutSerial.isNotEmpty()) it.put("workaboutSerial", workaboutSerial)
         if (workaboutNicd) it.put("workaboutNicd", true)
         if (sienaLanguage.isNotEmpty()) it.put("sienaLanguage", sienaLanguage)
+        if (romLanguage.isNotEmpty()) it.put("romLanguage", romLanguage)
         if (series5RamMib == 4) it.put("series5RamMib", 4)
         if (osarisRamMib != 8) it.put("osarisRamMib", osarisRamMib)
         if (deviceEmulatorSettings != DeviceEmulatorSettings()) it.put("deviceEmulator", deviceEmulatorSettings.json())
@@ -357,6 +359,7 @@ data class MachineSettings(
             strongArmRamMib = strongArmRamMib.takeIf { it in to.psionRamSizes } ?: 0,
             workaboutSerial = workaboutSerialFor(to),
             sienaLanguage = if (to.siena) sienaLanguage else "",
+            romLanguage = if (to.rx5915) romLanguage else "",
             serial = when {
                 serial == InfraredChoice.LOCAL_TALK && !to.runs(Device.LOCAL_TALK) -> InfraredChoice.OFF
                 serial == InfraredChoice.PPP && !(to.directPpp && to.serialPort) -> InfraredChoice.OFF
@@ -446,6 +449,7 @@ data class MachineSettings(
                     .takeIf { it in listOf("dock", "a", "b", "laser") }.orEmpty(),
                 workaboutNicd = json.optBoolean("workaboutNicd", fallback.workaboutNicd),
                 sienaLanguage = json.optString("sienaLanguage", fallback.sienaLanguage).takeIf { it in listOf("us", "swedish", "spanish") }.orEmpty(),
+                romLanguage = json.optString("romLanguage", fallback.romLanguage).takeIf { it == "english" }.orEmpty(),
                 series5RamMib = if (json.optInt("series5RamMib", fallback.series5RamMib) == 4) 4 else 8,
                 osarisRamMib = json.optInt("osarisRamMib", fallback.osarisRamMib).takeIf { it in listOf(4, 8, 16) } ?: 8,
                 psionModel = PsionModel.entries.firstOrNull { it.arg == json.optString("psionModel") } ?: fallback.psionModel,

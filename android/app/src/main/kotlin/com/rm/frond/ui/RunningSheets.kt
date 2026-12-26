@@ -287,12 +287,12 @@ private fun WindowsCeApplications(model: RunningModel) {
         TextButton(enabled = (model.device.installsToCard || model.device.deviceEmulator || model.device.aximX51v) && model.busy == null, onClick = {
             if (model.device.deviceEmulator || model.device.aximX51v) pickCab.launch(arrayOf("*/*")) else pick.launch(arrayOf("*/*"))
         }) { Text("Install…") }
-        if (model.device.rx1950 || model.device.ipaq210 || model.device.aximX51v) TextButton(
+        if (model.device.rx1950 || model.device.rx5915 || model.device.ipaq210 || model.device.aximX51v) TextButton(
             enabled = !model.readingInstalledPrograms && model.busy == null,
             onClick = model::refreshInstalledPrograms,
         ) { Text("Refresh") }
     }
-    if (model.device.rx1950 || model.device.ipaq210 || model.device.aximX51v) {
+    if (model.device.rx1950 || model.device.rx5915 || model.device.ipaq210 || model.device.aximX51v) {
         if (model.readingInstalledPrograms) Progress()
         model.installedProgramsNote?.let { EmptyNote(it) }
         for (name in model.installedPrograms) ListItem(
@@ -370,12 +370,13 @@ private fun BarcodeRows(model: RunningModel) {
 }
 
 @Composable
-private fun SpringboardGpsRows(gps: SpringboardLocation, ready: Boolean, label: String = "GPS", hostLabel: String = "Phone location") {
+private fun SpringboardGpsRows(gps: SpringboardLocation, ready: Boolean, label: String = "GPS", hostLabel: String = "Phone location", offChoice: Boolean = false) {
     var editing by remember { mutableStateOf(false) }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         gps.useHost()
     }
     Header(label, Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp))
+    if (offChoice) GpsSourceRow("Off", gps.source == SpringboardLocation.Source.OFF, ready, null) { gps.turnOff() }
     val hostEnabled = ready && gps.hostSupported
     GpsSourceRow(hostLabel, gps.source == SpringboardLocation.Source.HOST, hostEnabled,
         gps.status ?: if (!gps.hostSupported) "Unavailable" else null) {
@@ -1624,6 +1625,9 @@ private fun ConnectionsSheet(model: RunningModel, state: RunningBarState, action
         UnavailableRow("Internal GPS receiver")
         UnavailableRow("DSP video")
         UnavailableRow("TV-out")
+    }
+    if (device.rx5915) model.springboardGps?.let { gps ->
+        SpringboardGpsRows(gps, model.busy == null && !model.waitingForGdb && !gps.changing, "Location", offChoice = true)
     }
     if (device.nokiaN8x0 || device.nokiaN900) {
         UnavailableRow("High-speed USB cable", "The virtual USB cable runs at full speed.")
