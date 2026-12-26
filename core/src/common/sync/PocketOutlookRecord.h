@@ -34,6 +34,8 @@ bool RraTaskKeepsRepeat(const RraRecord& record);
 void ApplyRraAppointment(const RraRecord& in, PimRecord& event, const RraRecord* had = nullptr);
 void EditRraAppointment(RraRecord& record, const PimRecord& event);
 bool RraAppointmentKeepsRepeat(const RraRecord& record);
+// How many occurrences have changes of their own, or 0 when they're the same ones as had's.
+unsigned RraChangedOccurrences(const RraRecord& record, const RraRecord* had = nullptr);
 constexpr uint16_t rraZoneId = 0xfff0;
 // From a TIME_ZONE_INFORMATION in base64. Nothing when it isn't one.
 std::optional<RraValue> RraZone(const std::string& zone);

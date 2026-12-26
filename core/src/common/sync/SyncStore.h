@@ -198,6 +198,8 @@ class SyncProfile {
     bool DeletePimRecord(int64_t id, int64_t revision, std::string& error);
 
     PimAction GetPimAction(const std::string& deviceKey, PimKind kind);
+    // Whether one was ever set for this handheld. Without that it's synchronize.
+    bool PimActionChosen(const std::string& deviceKey, PimKind kind);
     // Sync and skip are defaults. Either overwrite is consumed after a successful conduit.
     bool SetPimAction(const std::string& deviceKey, PimKind kind, PimAction action, std::string& error);
 
