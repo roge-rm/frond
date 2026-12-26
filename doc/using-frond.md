@@ -33,9 +33,10 @@ Newton machines use Exact. The NotePhone telephone, Marco radio, MessagePad 130 
 | Palm Treo 650 | 5.4 | 320×320 colour | SD | yes | yes | yes | GSM GPRS or Sprint 1x | USB, serial |
 | Palm Tungsten T | 5.0 | 320×320 colour | SD | yes | yes | yes | | USB, serial |
 | Palm Tungsten T2 | 5.2.1 | 320×320 colour | SD | yes | yes | yes | | USB, serial |
-| [Sony CLIÉ TJ25](#sony-clié-tj25-tj27-and-tj35) | 5.2 | 320×320 colour | Memory Stick | tones and alarms | yes | | | USB, IR |
-| [Sony CLIÉ TJ27](#sony-clié-tj25-tj27-and-tj35) | 5.2 | 320×320 colour | Memory Stick | tones and alarms | yes | | | USB, IR |
-| [Sony CLIÉ TJ35](#sony-clié-tj25-tj27-and-tj35) | 5.2 | 320×320 colour | Memory Stick | yes | yes | | | USB, IR |
+| [Sony CLIÉ TJ25](#sony-clié-tj25-tj27-tj35-and-tj37) | 5.2 | 320×320 colour | Memory Stick | tones and alarms | yes | | | USB, IR |
+| [Sony CLIÉ TJ27](#sony-clié-tj25-tj27-tj35-and-tj37) | 5.2 | 320×320 colour | Memory Stick | tones and alarms | yes | | | USB, IR |
+| [Sony CLIÉ TJ35](#sony-clié-tj25-tj27-tj35-and-tj37) | 5.2 | 320×320 colour | Memory Stick | yes | yes | | | USB, IR |
+| [Sony CLIÉ TJ37](#sony-clié-tj25-tj27-tj35-and-tj37) | 5.2 | 320×320 colour | Memory Stick | yes | yes | | virtual Wi-Fi | USB, IR |
 | Palm Tungsten C | 5.2.1 | 320×320 colour | SD | yes | yes | | virtual Wi-Fi | USB, serial |
 | Palm Tungsten T3 | 5.2.1 | 320×480 colour | SD | yes | yes | yes | | USB, serial |
 | Tungsten E2 | 5.4 | 320×320 colour | SD | yes | yes | yes | Wi-Fi card | USB, serial |
@@ -200,14 +201,14 @@ For VIIx iMessenger or i705 MultiMail with a Palm Wireless account selected, ope
 Each device you run is a machine on the Devices list (Home on Android). For devices with a recognisable NOR image, Frond can pick the model for you. Frond never changes your original firmware.
 
 - **Firmware…** (File menu on Linux, the menu on Android) imports a NOR image and, where the device has one, a NAND image. **Add machine** does the same and then starts a new machine with its own settings. On Android you can also import the firmware when you add a device. Device can detect the model from the NOR image, or you can choose it. The 68k Palms take one ROM file each (see [Firmware files](#firmware-files)), shown as ROM image, and no NAND. The Zodiac also takes Tapwave's Zodiac 1.1 update, the zip or the PRC in it, as its NOR image. Frond makes the ROM from it and stops if it isn't that update. The HP iPAQ rx1950 takes `CEBL.nbf` from HP's Windows Mobile 5 ROM 1.01.00 ENG as its NOR image and `CEOS.nbf` from the same ROM as its OS image. Another OS `.nbf`, like a custom ROM, works as the OS image too, with a warning that it isn't the tested one; a file that isn't an `.nbf` is refused. A NOR image that belongs to another device than the one chosen is refused. The images are copied into `~/.local/share/frond/firmware/<device>/` on Linux, so you can move the originals. Importing a different file over a device's stored firmware asks first. **Stored firmware…** (File menu on Linux) lists what is stored with Remove, which asks first and lists the machines of that device. Saved machines still start; new machines of that device need the firmware again.
-- On the CLIÉ TJ25, TJ27, TJ35, UX50, UX40, TH55 and VZ90, pick the original split firmware ZIP. Frond builds the ROM from the archive.
+- On the CLIÉ TJ25, TJ27, TJ35, TJ37, UX50, UX40, TH55 and VZ90, pick the original split firmware ZIP. Frond builds the ROM from the archive.
 - On the [Dell Axim X51v](#dell-axim-x51v), pick the SD flash image or a full disk dump.
 - On the iPAQ 210, pick the extracted stock `HPImage.bin` as the firmware image. See [HP iPAQ 210](#hp-ipaq-210).
 - The first start runs the device's own setup. On Palm OS, if taps land in the wrong place, calibrate the screen in Prefs. The iPAQs start with Windows Mobile's screen alignment, then their setup; to calibrate again later use Settings, System, Screen.
 - **Edit settings…** changes a machine's display and sound settings while it's stopped. Cancel keeps the old ones. Two machines of the same model can have different settings.
 - **Edit settings…**, **Rename…**, **Duplicate**, **Export…** and **Delete** are in the row's menu (right-click or the … button on Linux). **Import machine…** in the File menu (Import machine… in the Android menu) brings an exported machine back. A row shows the device (left out when the machine still has its name), when it was saved and its size in MB, with the date, time and number in your locale's format. On Linux, Delete and F2 on the list delete and rename the selected machine, Ctrl+N adds one, and Enter or a double-click starts it. Delete asks first and says the saved state and settings go. "Saved by an older Frond" rows can only be deleted.
 - **Export settings…** and **Import settings…** are in the File menu (the ⋮ menu on Android) for the app's settings and every machine's, and in a machine's row menu for that machine alone. Export asks whether to put everything in one file, or make one file for the app and one for each machine. Import lists what it will change and asks before applying it, and leaves out anything it can't use (a machine that isn't set up here, one that is open, one of a different device). A machine's file only goes onto a machine of the same device. The file is JSON and both apps read it. The window size, the peripheral choices and the controls are each app's own, so those only carry between the same app. Firmware, cards, saved machines, folders, SoundFont and MIDI choices and connections to other Fronds are never in it.
-- **Hard reset** clears user data from the device. **Save first** in its prompt saves the machine before erasing. The T|X, Tungsten C and T3, E2, E3, Palm Z22, TG50, TJ25, TJ27, TJ35, the 68k Palms and Dana then ask whether to erase all data, press up to erase. The Zire 31 erases at once and starts at Welcome. The Zire 72 erases at once and starts at calibration. The rx1950 erases its storage (your files, programs and settings) and starts at Windows Mobile's first screen. The h4350 clears programs, settings and files in RAM and keeps iPAQ File Store and the SD card.
+- **Hard reset** clears user data from the device. **Save first** in its prompt saves the machine before erasing. The T|X, Tungsten C and T3, E2, E3, Palm Z22, TG50, TJ25, TJ27, TJ35, TJ37, the 68k Palms and Dana then ask whether to erase all data, press up to erase. The Zire 31 erases at once and starts at Welcome. The Zire 72 erases at once and starts at calibration. The rx1950 erases its storage (your files, programs and settings) and starts at Windows Mobile's first screen. The h4350 clears programs, settings and files in RAM and keeps iPAQ File Store and the SD card.
 - **Reset…** (a soft reset) is in the Machine menu on Linux and the ⋮ menu on Android.
 
 On Linux each machine is a folder, `~/.local/share/frond/sessions/<name>/`, with the session (`<name>.frond`), its settings (`<name>.frond.settings.json`), a lock file, the card files (`sd.frondsd`, `ms.frondms` or `ms.frondmsp`) and, on a device with NAND, its internal NAND (`nand.frondnand`). A machine that was never saved has a `<name>.frond.new` marker instead of the session. Export writes the same folder with the NAND packed as `nand.frondnand.gz`, so keep the settings with it when you move it. A T|X exports at about 43 MB though its folder is about 160 MB, and an E2 at about 9 MB against 40 MB. Android exports the folder as a zip, and both apps import either. Android keeps the same folders in the app's storage. A machine is locked while it's open, so two windows can't overwrite it. SIBO machines keep their SSD packs, the slot assignments and accessory images under `cards/`. Keep that folder with the session when moving it by hand.
@@ -274,6 +275,7 @@ Which file each device takes. The sections below cover the ones that need more.
 | Sony CLIÉ TJ25 | `Sony-TJ25.split_.zip` | none |
 | Sony CLIÉ TJ27 | `Sony-TJ27.split_.zip` | none |
 | Sony CLIÉ TJ35 | `Sony-TJ35.split_.zip` | none |
+| Sony CLIÉ TJ37 | `Sony-TJ37.split_.zip` | none |
 | Sony CLIÉ UX50 | `Sony-UX50.split_.zip` (X_1.07U) | built from the archive on first start |
 | Sony CLIÉ UX40 | `Sony-UX40.split_.zip` (XX_1.03U) | built from the archive on first start |
 | Sony CLIÉ TH55 | `Sony-TH55E_early.split_.zip` or `Sony-TH55U.split_.zip` (AT-1.02) | none |
@@ -409,7 +411,7 @@ For GSM data, open **Prefs → Network** in Palm OS. Tap **Modify** on the facto
 
 **Settings… → Display → Camera** lets you choose a test pattern, a picture or a camera available on the host. The stock Camera can save a 640 × 480 JPEG. Turn on **Microphone** in the running menu to send host microphone audio to the guest.
 
-### Sony CLIÉ TJ25, TJ27 and TJ35
+### Sony CLIÉ TJ25, TJ27, TJ35 and TJ37
 
 Pick the original split ZIP when adding the machine or importing firmware. Leave the files in the ZIP. Follow the Palm OS setup and tap the calibration targets. It starts on **Fast**.
 
@@ -417,9 +419,11 @@ The Jog Dial is between the **<** and **>** keys below the screen. Home, Menu, F
 
 **Hold** turns off the screen, the keys and the stylus.
 
-The TJ27 has a camera. **Settings… → Display → Camera** lets you choose a test pattern, a picture or a camera on your phone or computer. CLIE Camera is drawn sideways, as you turn the real one on its side to take a picture. Press the Jog Dial or tap **CAPTURE**. The pictures are up to 640 × 480 and go to the Memory Stick if one is in, and CLIE Viewer shows them. The lens cover is always open.
+The TJ27 and TJ37 have a camera. **Settings… → Display → Camera** lets you choose a test pattern, a picture or a camera on your phone or computer. CLIE Camera is drawn sideways, as you turn the real one on its side to take a picture. Press the Jog Dial or tap **CAPTURE**. The pictures are up to 640 × 480 and go to the Memory Stick if one is in, and CLIE Viewer shows them. The lens cover is always open.
 
-The TJ35 plays music with **AeroPlayer**. Open the Memory Stick's **Files** under **Storage**, make the folders `PROGRAMS` and `MSAUDIO` inside `PALM`, and put MP3 files in `/PALM/PROGRAMS/MSAUDIO`. **Headphones in** in the sound settings plugs in the headphones.
+The TJ35 and TJ37 play MP3s. The TJ35 has **AeroPlayer** built in, and on the TJ37 you install AeroPlayer or another player first. For AeroPlayer, open the Memory Stick's **Files** under **Storage**, make the folders `PROGRAMS` and `MSAUDIO` inside `PALM`, and put MP3 files in `/PALM/PROGRAMS/MSAUDIO`. **Headphones in** in the sound settings plugs in the headphones.
+
+The TJ37 has Wi-Fi. Choose **Virtual Wi-Fi (Frond)** in Network. In Palm OS open **Prefs → Network**, pick **Wireless LAN**, tap **Details…**, scan and select **Frond**, then tap **Connect**. **NetFront** opens web pages and asks to connect again after a reset. Your computer is at `10.0.2.2`.
 
 They take classic Memory Stick and Memory Stick PRO. Install PRC and PDB files from **Applications**, as on the other Palms. **Storage → Internal** has Files, Back up and Restore. Restore from the launcher, as an open app keeps its own data from being replaced.
 
@@ -638,7 +642,7 @@ On Linux the window shows the running machine's controls instead of the list, an
 On Android the controls sit in a bar along the top of the running machine. Taps outside it go to the device, and the machine keeps running while a menu or sheet is open.
 
 - The bar has back (saves and leaves), the machine's name and engine, then Applications, Storage, Sound, Power and the ⋮ menu. Storage shows the card's state (in, out, ejected or none) on devices with a slot. Power is there on every machine (not on the de-NVFS E2 firmware, which ignores it) and presses the machine's power key. The keyboard button shows when the infrared keyboard is attached.
-- ⋮ lists Hold (TG50, TJ25, TJ27 and TJ35), Infrared keyboard, Microphone and Network with their state, then Display…, Connections… and Screenshot, then Hide bar, Save a copy… and Emulator log, then Reset and Hard reset…. Rows the device doesn't have are left out, and ones it has but Frond doesn't run yet are greyed out with the reason. Screenshot saves a PNG of the Palm to Pictures/Frond.
+- ⋮ lists Hold (TG50, TJ25, TJ27, TJ35 and TJ37), Infrared keyboard, Microphone and Network with their state, then Display…, Connections… and Screenshot, then Hide bar, Save a copy… and Emulator log, then Reset and Hard reset…. Rows the device doesn't have are left out, and ones it has but Frond doesn't run yet are greyed out with the reason. Screenshot saves a PNG of the Palm to Pictures/Frond.
 - Applications, Storage, Display and Connections open as a sheet over the bottom of the screen, or at the side in landscape, so the screen stays in view. Tap outside it or press back to close it. Files… opens full screen.
 - Display is one list with Display, Audio, Game controller, Battery and Speed headings (Rotate is in Display). Engine in Speed is greyed: it applies at the next start. Connections has infrared, Bluetooth, serial, USB HotSync, the Dana's USB port and Wi-Fi, the debugger and HotSync.
 - Hide bar leaves a small handle at the top edge. Tap it or swipe down on it to bring the bar back. Whether the bar shows is remembered for each machine. In landscape the bar is shorter.
@@ -766,7 +770,7 @@ Keys, with the infrared keyboard detached (attached, they go to the Palm's keybo
 | F10 | | | | | Stick centre | |
 | Escape | Power | E2: Power | Power | Power | | Power |
 
-The Dana, Zaurus, HP 360LX and Psion keys are in their own sections. On the Tungsten C, F1 to F4 are Date Book, Contacts, VersaMail and Web. On the Tungsten T3, F1 to F4 are Calendar, Contacts, Tasks and Note Pad and F5 is the voice button. The CLIÉ TJ25's, TJ27's and TJ35's are under [Sony CLIÉ TJ25, TJ27 and TJ35](#sony-clié-tj25-tj27-and-tj35). On the Zire 31 and Palm Z22, F1 is Calendar, F2 is Contacts, the arrows and Enter work the five-way and Escape is Power.
+The Dana, Zaurus, HP 360LX and Psion keys are in their own sections. On the Tungsten C, F1 to F4 are Date Book, Contacts, VersaMail and Web. On the Tungsten T3, F1 to F4 are Calendar, Contacts, Tasks and Note Pad and F5 is the voice button. The CLIÉ TJ25's, TJ27's, TJ35's and TJ37's are under [Sony CLIÉ TJ25, TJ27, TJ35 and TJ37](#sony-clié-tj25-tj27-tj35-and-tj37). On the Zire 31 and Palm Z22, F1 is Calendar, F2 is Contacts, the arrows and Enter work the five-way and Escape is Power.
 
 On the Zodiac, F1 to F4 are the Action buttons and Enter and F10 press the stick's centre. On the TG50 type with the computer keyboard, left Alt is Blue and right Alt is Red. Its jog wheel, jog press and Back are on the side tab. Help → Hardware Keyboard Controls lists the same keys.
 
@@ -776,7 +780,7 @@ The 68k Palms have the four app buttons, the scroll rocker and power under the s
 
 The CLIÉ T415 plays FM MIDI and sampled audio through its Sony Sound Library. Sound controls in the app cover that audio and the Palm OS beeper.
 
-**Hold** (TG50, TJ25, TJ27 and TJ35) latches the device's Hold switch, which turns off the screen and controls. On the TG50 audio keeps playing. It's saved with the machine.
+**Hold** (TG50, TJ25, TJ27, TJ35 and TJ37) latches the device's Hold switch, which turns off the screen and controls. On the TG50 audio keeps playing. It's saved with the machine.
 
 On Android a game controller presses the device's buttons. The d-pad and left stick are the five-way, A is select, L1, X, Y and R1 are the four app buttons and Select is Menu. To change them go to Settings → Controller, pick the machine's Set controls (or Game controller → Set controls in the running Settings sheet), tap a device button, then press the controller key. Each machine keeps its own map, as on the desktop. A machine set up before this version starts with the map its device had. Reset to defaults puts them back.
 
@@ -827,7 +831,7 @@ Panning is manual.
 
 ## Storage cards
 
-The T|X, Treo 650, Tungsten T, T2, T3 and C, E2, E3, Zire 31, Zire 72, h4350 and rx1950 take an SD card, the Zaurus a CompactFlash and an SD card, the HP 360LX a CompactFlash or PC Card, the Series 5, 5mx family and Osaris a CompactFlash card, the Geofox One a PC Card, the TG50, TJ25, TJ27, TJ35 and CLIÉ T415 a Memory Stick. The Z22, the Revos and the Pilots and PalmPilots take no card. The rx1950 takes cards from 32 MB to 2 GB. Format a new one as FAT16 on your computer first. The m125, m130, m500, c500, m505, m515 and m520 take one SD or MMC card, handled like the Zodiac and Dana cards in [Two-slot cards](#zodiac-and-68k-palm-cards). A card is its own thing, kept in the Cards drawer, and sits in one machine at a time. Delete a machine and its card stays in the drawer.
+The T|X, Treo 650, Tungsten T, T2, T3 and C, E2, E3, Zire 31, Zire 72, h4350 and rx1950 take an SD card, the Zaurus a CompactFlash and an SD card, the HP 360LX a CompactFlash or PC Card, the Series 5, 5mx family and Osaris a CompactFlash card, the Geofox One a PC Card, the TG50, TJ25, TJ27, TJ35, TJ37 and CLIÉ T415 a Memory Stick. The Z22, the Revos and the Pilots and PalmPilots take no card. The rx1950 takes cards from 32 MB to 2 GB. Format a new one as FAT16 on your computer first. The m125, m130, m500, c500, m505, m515 and m520 take one SD or MMC card, handled like the Zodiac and Dana cards in [Two-slot cards](#zodiac-and-68k-palm-cards). A card is its own thing, kept in the Cards drawer, and sits in one machine at a time. Delete a machine and its card stays in the drawer.
 
 The iPAQ 210 takes SD, SDHC and CompactFlash. Its 4, 8, 16 and 32 GB SDHC choices make FAT32 cards. Use the guest to work with files on FAT32. A Socket Low Power Ethernet adapter can go in the CompactFlash slot when it is empty.
 
@@ -1049,7 +1053,7 @@ A relay waits again after its peer goes, and Connect again retries.
 
 ### Network
 
-The T|X and Tungsten C have built-in Wi-Fi. On desktop and Android, the Tungsten E2 and Zire 72 can use the Palm Wi-Fi Card. In Storage, eject any memory card and choose **Insert Palm Wi-Fi Card**. Install the original Palm Wi-Fi Card driver in Palm OS. In Network, choose **Virtual Wi-Fi (Frond)**, then open Wi-Fi in Palm OS Preferences to join Frond. The card stays in the slot when you reopen the machine.
+The T|X, Tungsten C and CLIÉ TJ37 have built-in Wi-Fi. On desktop and Android, the Tungsten E2 and Zire 72 can use the Palm Wi-Fi Card. In Storage, eject any memory card and choose **Insert Palm Wi-Fi Card**. Install the original Palm Wi-Fi Card driver in Palm OS. In Network, choose **Virtual Wi-Fi (Frond)**, then open Wi-Fi in Palm OS Preferences to join Frond. The card stays in the slot when you reopen the machine.
 
 Tungsten E3 with the CloudPilot E3 v2 ROM uses the same card. Prepare its driver files with `python3 tools/prepare-e3-wifi.py WiFi_Installer1.2.prc e3-wifi-driver`. Install all the numbered PRCs from that folder, then soft reset Palm OS. Insert the card and join Frond as on the E2.
 
@@ -1192,7 +1196,7 @@ Modem and phone by device:
 | 68k Palms | yes, Palm OS 3.1, 3.5, 4.1, not the m100 and m105 | yes, Palm OS 3.5 and 4.1 | no |
 | T\|X, TG50, E2, Zire 72 | no | yes | yes, Android and Linux |
 | Zodiac 1 and 2 | no | yes | yes, Android and Linux |
-| Tungsten T, T2, Treo 650, CLIÉ TJ25, TJ27, TJ35, UX50, UX40, TH55, VZ90 | no | yes | no |
+| Tungsten T, T2, Treo 650, CLIÉ TJ25, TJ27, TJ35, TJ37, UX50, UX40, TH55, VZ90 | no | yes | no |
 | Handspring Visor Platinum, Edge, Prism, Neo, Pro, Treos | no | yes, Palm OS 3.5H | no |
 | Tungsten E3 | no | no | no |
 | Dana, Dana Wireless | no | yes | no |
@@ -1340,12 +1344,12 @@ The Windows installer (`Frond-*-setup.exe`) and zip are for 64-bit Windows, and 
 
 What each device has, beyond the [Devices](#devices) table. The additional CLIÉs, Acer s11, HandEra, Legend and Palm wireless models have their own [68k Palm table](#additional-68k-palm-devices). The Zodiac and the Danas are under [Device notes](#device-notes). See [Sharp Zaurus SL-C3000](#sharp-zaurus-sl-c3000) for the Zaurus. The SIBO models are in their own table below. Blank means the device doesn't have it, or Frond doesn't offer it yet.
 
-| | T\|X | E2 | E3 | Zire 31 | Z22 | Zire 72 | TG50 | Zodiac 1 and 2 | 68k Palms | CLIÉ T415 | Dana, Dana Wireless | Treo 650 | Tungsten T and T2 | Tungsten C | Tungsten T3 | CLIÉ TJ25, TJ27 and TJ35 |
+| | T\|X | E2 | E3 | Zire 31 | Z22 | Zire 72 | TG50 | Zodiac 1 and 2 | 68k Palms | CLIÉ T415 | Dana, Dana Wireless | Treo 650 | Tungsten T and T2 | Tungsten C | Tungsten T3 | CLIÉ TJ25, TJ27, TJ35 and TJ37 |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| Sound | yes | yes | yes | yes | speaker tones | yes | yes, see below | yes | yes, piezo | yes | yes | yes | yes | yes | yes | yes on the TJ35, tones and alarms on the others |
+| Sound | yes | yes | yes | yes | speaker tones | yes | yes, see below | yes | yes, piezo | yes | yes | yes | yes | yes | yes | yes on the TJ35 and TJ37, tones and alarms on the others |
 | Low-latency audio | yes | yes | yes | shorter queue | | yes | shorter queue | | | | | shorter queue |  | | | |
 | Microphone | | | | | | yes | yes | | | | | yes | yes | yes, for installed apps | yes | |
-| Network | Virtual Wi-Fi, IR and Bluetooth dial-up | Virtual Wi-Fi card, IR and Bluetooth dial-up | | IR dial-up | | Virtual Wi-Fi card, IR and Bluetooth dial-up | IR and Bluetooth dial-up | IR and Bluetooth dial-up | Direct PPP, modem and IR dial-up where supported | Direct PPP, IR dial-up | USB Wi-Fi adapter (Dana), built in (Dana Wireless), IR dial-up | GSM GPRS or Sprint 1x |  | Virtual Wi-Fi | | IR dial-up |
+| Network | Virtual Wi-Fi, IR and Bluetooth dial-up | Virtual Wi-Fi card, IR and Bluetooth dial-up | | IR dial-up | | Virtual Wi-Fi card, IR and Bluetooth dial-up | IR and Bluetooth dial-up | IR and Bluetooth dial-up | Direct PPP, modem and IR dial-up where supported | Direct PPP, IR dial-up | USB Wi-Fi adapter (Dana), built in (Dana Wireless), IR dial-up | GSM GPRS or Sprint 1x |  | Virtual Wi-Fi | | Virtual Wi-Fi on the TJ37, IR dial-up |
 | Serial port | yes | yes | yes | not offered | not offered | not offered | yes | yes | yes | yes | not offered | yes | yes | yes | yes | not emulated yet |
 | USB HotSync | yes | yes | yes | yes | yes | yes | yes | yes | m125, m130, m500, c500, m505, m515, m520 | yes | | yes | yes | yes | yes | yes |
 | Infrared beaming | yes | yes | yes | yes | yes | yes | yes | yes | yes, not the Pilots and PalmPilots without the 2 MB Upgrade | yes | yes | yes | yes | yes | yes | yes |
@@ -1353,7 +1357,7 @@ What each device has, beyond the [Devices](#devices) table. The additional CLIÉ
 | Mobile phone (infrared) | yes | yes | | yes | | yes | yes | yes | yes | yes | yes | yes | yes | | | yes |
 | Dial-up modem | | | | | | | | | yes, not m100, m105 | | | |  | | | |
 | Bluetooth | yes | yes | | | | yes | yes | yes | | | | yes | yes | | yes | |
-| Camera | | | | | | yes | | | | | | yes |  | | | TJ27 |
+| Camera | | | | | | yes | | | | | | yes |  | | | TJ27 and TJ37 |
 | Hold | | | | | | | yes | | | | | Silent switch |  | | | yes |
 | Card | SD | SD | SD | SD | none | SD | Memory Stick, Pro | two SD | SD or MMC on the m125, m130, m500, c500, m505, m515, m520, else none | Memory Stick | two SD or MMC | SD | SD (SDSC) | SD, up to 2 GB | SD, up to 1 GB | Memory Stick, Pro |
 
