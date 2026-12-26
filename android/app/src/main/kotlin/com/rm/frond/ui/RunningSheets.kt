@@ -568,7 +568,7 @@ private fun StorageRows(model: RunningModel, actions: RunningBarActions) {
         UnavailableRow("Back up…", "Use ${maemo}’s Backup.")
         UnavailableRow("Restore…", "Use ${maemo}’s Backup.")
     }
-    if (model.device.clieHhe) model.device.reasonFor(Device.COMPACT_FLASH)?.let {
+    if (model.device.clieHhe || model.device.clieNx) model.device.reasonFor(Device.COMPACT_FLASH)?.let {
         UnavailableRow(model.device.compactFlashLabel, it)
     }
     if (model.device.cardSupported) {
@@ -1011,6 +1011,7 @@ private fun CardSlotRows(model: RunningModel, n: Int) {
         pcCard -> "PC Card"
         device.nokiaN900 -> if (n == 0) "microSD" else "Internal Storage"
         device.id == "nokia-n810" -> if (n == 0) "miniSD" else "Internal Storage"
+        stick -> device.cardLabel
         model.twoSlots && !device.zaurus -> "Card ${n + 1}"
         else -> device.cardLabel
     }

@@ -7,6 +7,9 @@ internal object ClieHheFirmwareNative {
 
     data class Image(val device: Device, val supported: Boolean, val bluetooth: Boolean)
 
+    // Also true for a model the app doesn't offer.
+    fun recognised(file: File): Boolean = identify(file.path) != null
+
     fun inspect(file: File): Image? {
         val fields = identify(file.path)?.split('\t') ?: return null
         val device = Device.byId(fields[0]) ?: return null

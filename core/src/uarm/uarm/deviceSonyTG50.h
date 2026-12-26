@@ -26,6 +26,8 @@ constexpr uint32_t tg50RamBackingSize(int deviceType) { return tg50PhysicalRamSi
 Tg50Board *tg50BoardSetup(SocPeriphs *, Keypad *,Reschedule,GetEmuTime,DeviceType5 type);
 // The NX lid: closed, and the screen turned round on its hinge. No effect on the TG50.
 void tg50BoardSetLid(Tg50Board *, bool closed, bool turned);
+// NX only: the jack switch on uc A15, low with headphones in.
+void tg50BoardSetHeadphones(Tg50Board *, bool in);
 bool tg50BoardLidClosed(const Tg50Board *);
 bool tg50BoardScreenTurned(const Tg50Board *);
 // The guest scans the NX panel from the other end (uc A12 high).

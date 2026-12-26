@@ -1028,7 +1028,7 @@ object Firmware {
                 to.delete()
                 return splitRomError
             }
-            if ((device?.zodiac == true || (device == null && clieHheImage(to) == null)) && !TreoFirmware.updater(to) &&
+            if ((device?.zodiac == true || (device == null && !(clieHheZip(to) && ClieHheFirmwareNative.recognised(to)))) && !TreoFirmware.updater(to) &&
                 !matchesNetBookImage(to, psionNetBookBootFlash)) {
                 val rom = File(to.path + ".rom")
                 try {

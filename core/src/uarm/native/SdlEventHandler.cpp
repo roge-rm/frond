@@ -809,7 +809,7 @@ KeyId SdlEventHandler::FallbackKey(const SDL_Keysym& event) const {
         }
     }
     if (style == DeviceControlStyle::ux50 || style == DeviceControlStyle::ux40 ||
-        style == DeviceControlStyle::th55 || style == DeviceControlStyle::vz90) {
+        style == DeviceControlStyle::th55 || style == DeviceControlStyle::vz90 || deviceNxStyle(style)) {
         switch (event.sym) {
             case SDLK_PAGEUP: return keyIdJogUp;
             case SDLK_PAGEDOWN: return keyIdJogDown;

@@ -32,10 +32,12 @@ class PsionThera {
     // The speaker is on PC0, the output of the first frequency generator.
     uint16_t buzzerDivisor() const { return frequency[0]; }
     bool buzzerLevel() const { return ports[0][2] & 1; }
-    bool irq() const {
+    // The unmasked interrupts waiting: the status bits, then the two cards' IREQ from bit 16.
+    uint32_t irqSources() const {
         const unsigned enabledCards = (eeData >> 4) & (eeData >> 6);
-        return (pending & mask) || (enabledCards & cardIreq);
+        return uint32_t(pending & mask) | (enabledCards & cardIreq) << 16;
     }
+    bool irq() const { return irqSources(); }
     uint16_t pcmciaControl() const { return pcmcia; }
     bool cardPowered(unsigned slot) const { return ports[0][2] & (0x10u << slot); }
     void setCardPins(unsigned slot, bool present, bool ready, bool irq);

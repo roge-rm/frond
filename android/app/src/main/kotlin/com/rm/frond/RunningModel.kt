@@ -532,7 +532,7 @@ class RunningModel(
                 val slot = Cards.readSlot(dir, n)
                 val current = if (Cards.cardFileIn(dir, n) != null) slot.card else null
                 val choices = CardChoices.pickerChoices(sessions, dir, device, n)
-                val title = if (twoSlots) "Card ${n + 1} for $name" else "${device.cardLabel} for $name"
+                val title = if (twoSlots && !(device.memoryStick && n == 0)) "Card ${n + 1} for $name" else "${device.cardLabel} for $name"
                 Picker(title, choices, CardChoices.pickerStart(choices, select ?: if (reopening) keep else current), current)
             }
             picker = shown

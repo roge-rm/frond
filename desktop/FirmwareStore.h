@@ -412,7 +412,8 @@ inline Device detectPicked(const QString& path) {
     QFile archive(path);
     if (QFileInfo(path).isFile() && archive.open(QIODevice::ReadOnly)) {
         const auto clie = clieArchive(archive).device;
-        if (isClieSplit(clie) && pickerOffers(int(clie))) return clie;
+        // One that isn't offered yet stays unknown here, and validateFiles names it.
+        if (isClieSplit(clie)) return pickerOffers(int(clie)) ? clie : Device::automatic;
     }
     const auto splitDevice = tungstenSplitDevice(tungstenFirmware::IdentifySplitRom(path.toStdString()));
     if (splitDevice != Device::automatic && profile(splitDevice).frontend.available) return splitDevice;

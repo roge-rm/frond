@@ -36,11 +36,18 @@ class ClieNz90Camera final : public Isp1362Device {
             .DoBuffer(registers.data(), registers.size()).Do32(reportCount);
         if (reportCount > reports.size()) reportCount = 0;
         for (auto& report : reports) h.Do64(report.at).DoBuffer(report.data.data(), report.data.size());
-        uint32_t size = uint32_t(file.size());
-        h.Do32(size).Do32(blockAt).Do32(blockLeft).Do32(blockReport).Do64(viewfinderAt);
-        if (size > maxFile) size = 0;
-        if (file.size() != size) file.resize(size);
-        if (size) h.DoBuffer(file.data(), size);
+        uint32_t count = uint32_t(files.size());
+        h.Do32(count).Do32(blockAt).Do32(blockLeft).Do32(blockReport).Do64(viewfinderAt);
+        if (count > maxFiles) count = 0;
+        if (files.size() != count) files.resize(count);
+        for (auto& file : files) {
+            uint32_t bytes = uint32_t(file.size());
+            h.Do32(bytes);
+            if (bytes > maxFile) bytes = 0;
+            if (file.size() != bytes) file.resize(bytes);
+            if (bytes) h.DoBuffer(file.data(), bytes);
+        }
+        const uint32_t size = FileSize();
         if (blockAt > size || blockLeft > size - blockAt) blockAt = blockLeft = blockReport = 0;
         if (received > reply.size()) received = 0;
         if (replySize > reply.size()) replySize = 0;
@@ -48,7 +55,7 @@ class ClieNz90Camera final : public Isp1362Device {
     }
 
    private:
-    static constexpr uint32_t maxFile = 4u << 20;
+    static constexpr uint32_t maxFile = 4u << 20, maxFiles = 9;
     struct Report {
         uint64_t at;
         std::array<uint8_t, 8> data;
@@ -58,9 +65,13 @@ class ClieNz90Camera final : public Isp1362Device {
     void Standard();
     void Vendor();
     void Send(uint64_t delay, uint16_t code, uint8_t events, uint8_t registerNumber = 0);
+    void Queue(Report);
+    void ReleaseReports();
     void Capture();
-    // The file and the block transfer reading it go together.
-    void DropFile();
+    // A file and the block transfer reading it go together.
+    void DropFiles();
+    void DropOldest();
+    uint32_t FileSize() const { return files.empty() ? 0 : uint32_t(files.front().size()); }
     // What is left of the block, never past the end of the file.
     uint32_t BlockBytes() const;
     static unsigned RegisterSize(unsigned number);
@@ -77,7 +88,9 @@ class ClieNz90Camera final : public Isp1362Device {
     std::array<uint8_t, 256 * 8> registers{};
     std::array<Report, 16> reports{};
     uint32_t reportCount{};
-    std::vector<uint8_t> file;
+    // The pictures not yet read, the oldest first. The size and the blocks are the oldest one's, and a delete
+    // moves on to the next. A picture can be taken while an earlier one is still being read.
+    std::vector<std::vector<uint8_t>> files;
     uint32_t blockAt{}, blockLeft{}, blockReport{};
     uint64_t viewfinderAt{};
 };

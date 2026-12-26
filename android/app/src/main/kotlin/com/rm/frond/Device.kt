@@ -248,7 +248,7 @@ data class Device internal constructor(
     // The image covers the whole flash and the big card ends before it.
     val flashTail: Boolean get() = id == "palm-tungsten-t3"
     val headphonesSupported: Boolean get() = pxaPalm || tungstenC || zaurus || zire31 || treo650 || h4350 || ipaq210 || rx5915 || jornada720 ||
-        ((clieHhe || cohort == "clie-tj" || aximX51v || maemo || id == "apple-emate300") && runs(HEADPHONES))
+        ((clieHhe || cohort == "clie-tj" || clieNx || aximX51v || maemo || id == "apple-emate300") && runs(HEADPHONES))
     val sdWriteProtection: Boolean get() = pxaPalm || tungstenC || zaurus || zodiac || zire31 || treo650 || h4350 || ipaq210 || rx5915 || tungstenSlider || aximX51v || maemo
     // A 68k device's slots take linked card files through frond-68k's sd-, sd2- and ms- commands (SdCard, Cards).
     val linkedCards: Boolean get() = runs68k && storageSlots.isNotEmpty()
@@ -298,7 +298,8 @@ data class Device internal constructor(
     val hasNand: Boolean get() = nandSize > 0
     val clieHhe: Boolean get() = cohort == "clie-hhe"
     // Takes one Sony split ROM ZIP, kept as it is.
-    val clieSplit: Boolean get() = clieHhe || cohort == "clie-tj"
+    val clieSplit: Boolean get() = clieHhe || cohort == "clie-tj" || clieNx
+    val clieNx: Boolean get() = id in setOf("sony-clie-nx60", "sony-clie-nx70v", "sony-clie-nx73v", "sony-clie-nx80v", "sony-clie-nz90")
     val jornada720: Boolean get() = cohort == "jornada720-rom"
     val jornada820: Boolean get() = cohort == "jornada820-rom"
     val jornada: Boolean get() = jornada720 || jornada820
@@ -344,7 +345,7 @@ data class Device internal constructor(
     // analogue stick and triggers that a controller drives through the core's own mapping.
     val zodiac: Boolean get() = cohort == "zodiac-nor"
     // The cores take --gdb on the PXA devices and the 68k ones.
-    val gdbServer: Boolean get() = !clieSplit && !zodiac && !rx1950 && !rx5915 && !ipaq210 && !nandBoot && !epoc && !sibo && !hp360lx && !deviceEmulator && !maemo && !jornada
+    val gdbServer: Boolean get() = (!clieSplit || clieNx) && !zodiac && !rx1950 && !rx5915 && !ipaq210 && !nandBoot && !epoc && !sibo && !hp360lx && !deviceEmulator && !maemo && !jornada
     // The HP iPAQ rx1950 (Windows Mobile 5): HP's CEBL.nbf as the NOR and CEOS.nbf as the NAND.
     val deviceEmulator: Boolean get() = id == DeviceEmulator.ID
     val rx1950: Boolean get() = id == RX1950_ID
@@ -369,11 +370,11 @@ data class Device internal constructor(
     val separateCompactFlash: Boolean get() = compactFlash && !linkedCards
     val compactFlash: Boolean get() = zaurus || psionWithRecorder || psionSeries7Family || osaris || geofox || hp360lx || runs(COMPACT_FLASH)
     val defaultEngine: Engine get() =
-        if (coreDefaultsFast || zodiac || rx1950 || id in setOf("palm-tx", "palm-zire-72", "palm-e2", "palm-e2-franken", "sony-clie-tg50")) Engine.FAST else Engine.EXACT
+        if (coreDefaultsFast || zodiac || rx1950 || clieNx || id in setOf("palm-tx", "palm-zire-72", "palm-e2", "palm-e2-franken", "sony-clie-tg50")) Engine.FAST else Engine.EXACT
     // A 68k device has no JIT to pick and the HP 360LX and Jornadas always run Exact.
     val engineChoice: Boolean get() = !runs68k && !hp360lx && !jornada && os != "newton-os" && cohort != "magic-cap-rom"
     // These cores need an explicit Exact override.
-    val coreDefaultsFast: Boolean get() = rita || tungstenC || zaurus || epoc || zire31 || nandBoot || h4350 || deviceEmulator || ipaq210 || treo650 || tungstenT5 || lifeDrive || tungstenSlider || palmOmap31x || clieSplit || aximX51v || nokiaN8x0 || rx5915
+    val coreDefaultsFast: Boolean get() = rita || tungstenC || zaurus || epoc || zire31 || nandBoot || h4350 || deviceEmulator || ipaq210 || treo650 || tungstenT5 || lifeDrive || tungstenSlider || palmOmap31x || (clieSplit && !clieNx) || aximX51v || nokiaN8x0 || rx5915
     val buttons: List<String> get() = buttonsText.split('|')
 
     internal fun unresolvedFirmware(): Device = withFirmware(firmwareVariants.firstOrNull { !it.powerSupported })

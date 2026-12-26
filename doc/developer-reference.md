@@ -550,6 +550,8 @@ The positional firmware argument accepts a Sharp NAND backup. Use the matching d
 | --- | --- | --- |
 | `zaurus-hardware` | | `hardware` with lid and battery door state, and any active `charging-led` and `disk-led` flags. |
 | `zaurus-lid` | `open`, `closed` or `folded` | Set the lid and return `hardware`. `folded` switches to the side controls. |
+| `treo-lid` | `open`, `closed` or empty | Set or read the lid of a CLIÉ NX model or the NZ90. Returns `open` or `closed`. |
+| `swivel` | `toggle`, `keyboard`, `tablet` or empty | Turn or read the screen of a CLIÉ NX model or the NZ90. Returns `keyboard` or `tablet`. |
 | `zaurus-battery-door` | `locked` or `unlocked` | Set the battery-door switch and return `hardware`. |
 | `maemo-camera-open` | `on` or `off` | Sets or reads the N800 pop-out camera switch or the N900 lens cover. |
 | `maemo-camera-turn` | `on` or `off` | Sets or reads the N800 swivel switch. |

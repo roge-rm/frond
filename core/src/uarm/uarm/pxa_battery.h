@@ -5,7 +5,7 @@
 
 // The battery percent each PXA board's DAL works out from its battery ADC count, and its inverse for the battery
 // setting. The E2, TX and Zire 72 read WM9712L BMON (ADC channel 6, 12 bits, 3.3 V full scale behind a divide by
-// three); the TG50 reads AD7873 VBAT (12 bits, 2.5 V reference behind a divide by four). Each DAL filters the count
+// three); the TG50, NX and NZ90 read AD7873 VBAT (12 bits, 2.5 V reference behind a divide by four). Each DAL filters the count
 // and steps the shown percent towards the result, so a steady count settles on these percents.
 //
 // The TX, E2 and Zire 72 clamp the count to a calibration range from the 'adcc' ROM token ({centivolts, count} at
@@ -14,7 +14,7 @@
 // - E2 (DAL 2009eec8): token in the NAND, 340 cV = 1400, 400 cV = 1641 (default 1407..1647).
 // - Zire 72 (DAL 200998a4): no token in the ROM, so its defaults 1509..1695.
 
-enum class PxaBatteryBoard { tx, e2, zire72, tg50, zire31, tungstenC, tungstenT3 };
+enum class PxaBatteryBoard { tx, e2, zire72, tg50, zire31, tungstenC, tungstenT3, clieNx70, clieNx73, clieNz90 };
 
 // The counts every board read before the battery curves: 4200 mV, above each DAL's 100%. Maximum keeps them.
 constexpr uint16_t pxaBatteryFullBmon = 1737;
@@ -77,14 +77,23 @@ constexpr unsigned pxaBatteryE2Percent(unsigned count, bool externalPower) {
 // / steps from the DAL's Li-ion battery record (ROM 20049320: 51 steps per volt, offset 0, curve below for 0%,
 // 10% ... 100%). ASSUMPTION "TG50 steps": no 'adcc' token (it would recompute steps and offset) and DAL state
 // flag +0x4a bit 6 clear (it would set 85 steps).
-constexpr uint16_t pxaBatteryTg50Curve[11] = {356, 361, 364, 366, 368, 370, 373, 378, 383, 389, 396};
+// The NX models and the NZ90 have the same code with their own records (NX70V and NX60 ROM 200488d0, NX73V 200e856c,
+// NX80V 200e8234, NZ90 20048f08).
+struct PxaBatteryLithium {
+    uint16_t steps, offset;
+    uint16_t curve[11];
+};
+constexpr PxaBatteryLithium pxaBatteryTg50{51, 0, {356, 361, 364, 366, 368, 370, 373, 378, 383, 389, 396}};
+constexpr PxaBatteryLithium pxaBatteryClieNx70{52, 3, {356, 362, 365, 368, 371, 373, 377, 381, 386, 392, 398}};
+constexpr PxaBatteryLithium pxaBatteryClieNx73{51, 2, {356, 364, 367, 370, 372, 375, 379, 383, 387, 394, 400}};
+constexpr PxaBatteryLithium pxaBatteryClieNz90{52, 3, {354, 358, 366, 372, 378, 381, 385, 388, 392, 396, 400}};
 
-constexpr unsigned pxaBatteryTg50Percent(unsigned count) {
-    const unsigned centivolts = ((count >> 3) * 100 + 51 / 2) / 51;
+constexpr unsigned pxaBatteryLithiumPercent(const PxaBatteryLithium& battery, unsigned count) {
+    const unsigned centivolts = (((count >> 3) + battery.offset) * 100 + battery.steps / 2) / battery.steps;
     unsigned i = 10;
-    while (i > 0 && pxaBatteryTg50Curve[i] > centivolts) --i;
+    while (i > 0 && battery.curve[i] > centivolts) --i;
     if (i >= 10) return 100;
-    const unsigned low = pxaBatteryTg50Curve[i], high = pxaBatteryTg50Curve[i + 1];
+    const unsigned low = battery.curve[i], high = battery.curve[i + 1];
     if (centivolts < low) return 0;
     return 10 * i + (10 * (centivolts - low) + (high - low) / 2) / (high - low);
 }
@@ -122,7 +131,10 @@ constexpr unsigned pxaBatteryGuestPercent(PxaBatteryBoard board, unsigned count,
         case PxaBatteryBoard::zire72: return pxaBatteryTablePercent(pxaBatteryZire72, count);
         case PxaBatteryBoard::zire31: return pxaBatteryCountsPercent(pxaBatteryZire31, count);
         case PxaBatteryBoard::e2: return pxaBatteryE2Percent(count, externalPower);
-        case PxaBatteryBoard::tg50: return pxaBatteryTg50Percent(count);
+        case PxaBatteryBoard::tg50: return pxaBatteryLithiumPercent(pxaBatteryTg50, count);
+        case PxaBatteryBoard::clieNx70: return pxaBatteryLithiumPercent(pxaBatteryClieNx70, count);
+        case PxaBatteryBoard::clieNx73: return pxaBatteryLithiumPercent(pxaBatteryClieNx73, count);
+        case PxaBatteryBoard::clieNz90: return pxaBatteryLithiumPercent(pxaBatteryClieNz90, count);
         case PxaBatteryBoard::tungstenC: return pxaBatteryTungstenCPercent(count, externalPower);
         case PxaBatteryBoard::tungstenT3: return pxaBatteryTungstenT3Percent(count);
     }
@@ -133,10 +145,11 @@ constexpr unsigned pxaBatteryGuestPercent(PxaBatteryBoard board, unsigned count,
 // count of the nearest percent it can show (the lower one on a tie). 0% is the highest count that reads 0, at the
 // bottom of the DAL's range; 100% is the full count above.
 constexpr uint16_t pxaBatteryCount(PxaBatteryBoard board, unsigned percent, bool externalPower) {
-    const bool tg50 = board == PxaBatteryBoard::tg50;
+    const bool vbat = board == PxaBatteryBoard::tg50 || board == PxaBatteryBoard::clieNx70 ||
+                      board == PxaBatteryBoard::clieNx73 || board == PxaBatteryBoard::clieNz90;
     if (percent >= 100 && board == PxaBatteryBoard::tungstenC) return pxaBatteryTungstenCHigh;
     if (percent >= 100 && board == PxaBatteryBoard::tungstenT3) return pxaBatteryTungstenT3High;
-    if (percent >= 100) return tg50 ? pxaBatteryFullVbat : pxaBatteryFullBmon;
+    if (percent >= 100) return vbat ? pxaBatteryFullVbat : pxaBatteryFullBmon;
     unsigned first = 0, last = 0, bestShown = 0, bestDistance = 1000;
     bool found = false;
     for (unsigned count = 0; count < 4096; ++count) {

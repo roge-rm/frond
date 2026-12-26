@@ -138,7 +138,7 @@ object RunningSheets {
         if (device.jogControls) rows += DisplayRow.JOG
         rows += DisplayRow.SPEED
         // A Springboard machine shows the row while an Eyemodule2 is fitted.
-        if (device.id == "sony-clie-nr70" || device.id == "sony-clie-nr70v") rows += DisplayRow.SWIVEL
+        if (device.id == "sony-clie-nr70" || device.id == "sony-clie-nr70v" || device.clieNx) rows += DisplayRow.SWIVEL
         if (device.camera || device.springboard || (device.clieHhe && device.has(Device.CAMERA))) rows += DisplayRow.CAMERA
         if (device.epoc && !device.geofox && !device.netPad) rows += DisplayRow.PSION_CASE
         return rows

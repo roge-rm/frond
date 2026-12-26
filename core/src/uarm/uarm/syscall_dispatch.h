@@ -55,7 +55,7 @@ bool syscallDispatchM68kSupport(struct SyscallDispatch* sd);
 // WAKE: if the guest doesn't reach its event wait by itself, wake the UI task once (host calls).
 // LOOK: only run the guest towards the wait, no wake (readiness checks).
 // AFTER_NATIVE: NativeBoundary::Prepare has just run and woken the UI task, so no second wake and a
-// short wait for the 68k side.
+// short wait for the 68k side. The TG50, NX and NZ also use it to try again after a full wait.
 enum SyscallPrepareMode { SYSCALL_PREPARE_WAKE, SYSCALL_PREPARE_LOOK, SYSCALL_PREPARE_AFTER_NATIVE };
 bool syscallDispatchPrepare(struct SyscallDispatch* sd, SyscallPrepareMode mode = SYSCALL_PREPARE_WAKE);
 
