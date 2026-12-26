@@ -400,8 +400,8 @@ struct TungstenCHostKey {
     KeyId modifier{keyInvalid};
 };
 
-// The Tungsten C's keys in tungstenCKey order, with the blue symbols typed through Function. Caps is only pressed
-// with a letter, as Function and Caps together open Find. Return is the keyboard's Enter, so the number pad's Enter
+// The Tungsten C's keys in tungstenCKey order, with the blue symbols typed through Function. Shift and Caps Lock press
+// Caps only with a letter and without Alt, as Function and Caps together open Find. Return is the keyboard's Enter, so the number pad's Enter
 // presses the five-way.
 inline TungstenCHostKey tungstenCHostKey(const SDL_Keysym& event) {
     constexpr int letters[]{10, 25, 23, 12, 2, 13, 14, 15, 7, 16, 17, 18, 27,
@@ -409,7 +409,8 @@ inline TungstenCHostKey tungstenCHostKey(const SDL_Keysym& event) {
     constexpr KeyId function = tungstenCKey(30), caps = tungstenCKey(31);
     const bool shift = event.mod & KMOD_SHIFT;
     if (event.sym >= SDLK_a && event.sym <= SDLK_z)
-        return {tungstenCKey(letters[event.sym - SDLK_a]), shift != bool(event.mod & KMOD_CAPS) ? caps : keyInvalid};
+        return {tungstenCKey(letters[event.sym - SDLK_a]),
+                !(event.mod & KMOD_ALT) && shift != bool(event.mod & KMOD_CAPS) ? caps : keyInvalid};
     const auto scan = event.scancode;
     if (scan >= SDL_SCANCODE_KP_1 && scan <= SDL_SCANCODE_KP_0) return {tungstenCKey(scan - SDL_SCANCODE_KP_1), function};
     switch (scan) {
