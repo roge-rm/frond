@@ -414,6 +414,12 @@ bool cpuLateAsked(const struct ArmCpu *cpu);
 uint8_t **cpuLateEnterRun(struct ArmCpu *cpu, uint8_t **slot);
 void cpuLateLeaveRun(struct ArmCpu *cpu, uint8_t **slot, uint8_t **previous);
 void cpuLateRunExit(struct ArmCpu *cpu, unsigned cause);
+// The same outside a run, with late charges on: gives the charges to add. cpuLateSettled: nothing was logged since the
+// last settle that handed them over, so the guest thread can look at the data cache model. cpuLateShift moves the
+// model's bus and write buffer on by clocks that go by in an idle loop skip.
+uint32_t cpuLateSettle(struct ArmCpu *cpu);
+bool cpuLateSettled(const struct ArmCpu *cpu);
+void cpuLateShift(struct ArmCpu *cpu, uint64_t clocks);
 // The end of a SoC Run call (a work slice), on the guest thread.
 void cpuLateSliceEnd(struct ArmCpu *cpu);
 // Stops the model thread and frees the log (the JIT is going); the charges so far stay as debt.

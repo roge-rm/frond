@@ -12,6 +12,7 @@
 
 #include "CPU_internal.h"
 #include "cp15mmu.h"
+#include "gles_hle.h"
 #include "mem_internal.h"
 
 #ifdef FROND_DYNARMIC
@@ -23,6 +24,8 @@ constexpr uint64_t kMostClocks = 160000;
 constexpr uint32_t kMostWords = 8192, kSlots = 4 * kMostWords;
 // Refused passes cost interpreted clocks: at most these at once, and one in kRefusedShare over time.
 constexpr uint64_t kMostRefused = 4 * kMostClocks, kRefusedShare = 64;
+// Late charges: passes let by for a proof's cache lines to come back, and passes noted again for the same reason.
+constexpr unsigned kMostCold = 8, kMostWarmups = 4;
 constexpr uint32_t kHeads = 16, kProofs = 4, kMostHints = 32, kMostLoose = 256, kMostUpdates = 512;
 
 // Everything a pass can read that isn't memory.
@@ -51,6 +54,16 @@ struct Loose {
     uint32_t pa;
 };
 
+// Late charges (cpuSetLateCharges): a pass makes the same charges as the last one if the cache model holds the same of
+// the lines it touches and its bus and write buffer are as busy, seen from the pass's start.
+struct Bus {
+    uint32_t block[cost::kWriteBufferSlots];
+    uint64_t busy, starts[cost::kWriteBufferSlots];
+};
+struct CacheLine {
+    uint32_t va, line;  // line: as DataCacheState has it with its dirty bits, 0 when it isn't there
+};
+
 // What makes a pass repeat: the CPU, and words with the same values. Loose words are those a pass changes, or that may
 // differ from one time to the next, and that only go into each other: never an address, a flag, a branch or a register
 // that lives on. updates is what a pass does to them.
@@ -61,6 +74,9 @@ struct Proof {
     std::vector<Loose> loose;
     std::vector<Update> updates;
     uint64_t period = 0, used = 0;
+    std::vector<CacheLine> cache;  // late charges only, as is bus
+    Bus bus;
+    unsigned cold = 0;  // times in a row the cache model wasn't as the pass needs
 };
 
 struct Head {
@@ -131,6 +147,12 @@ struct SpinSkip {
     std::vector<uint16_t> touches;
     uint64_t noted = 0;     // the clock noting began at, before began if it started again
     bool restarted = false;
+    // Late charges: the lines the pass touches, and the cache model as it began.
+    std::vector<uint32_t> lines;
+    std::vector<uint32_t> cacheLines;
+    uint8_t victims[sizeof(cost::DataCacheState::victim)] = {};
+    Bus bus;
+    unsigned warmups = 0;
     // Words a proof failed on with the CPU as it was: tried as loose in the next one.
     std::vector<const uint32_t *> hints;
     // The last calls with their registers, and the one a run stopped at (cpuSpinRepeats).
@@ -206,7 +228,7 @@ const uint8_t *wordHost(ArmCpu *cpu, uint32_t pa, bool write) {
 // An ARM920T's board handles its own code hooks: a debugger's stops turn the skip off there.
 bool plain(const ArmCpu *cpu) {
     return !cpu->waitingIrqs && !cpu->waitingFiqs && !cpu->slowPath && !cpu->nativeCallDepth && !cpu->nativePc[0] &&
-           !cpu->modePace && !cpu->debugStub && (!cpu->codeHookCount || lean920(cpu)) && !cpu->lateOn &&
+           !cpu->modePace && !cpu->debugStub && (!cpu->codeHookCount || lean920(cpu)) && !cpu->saLate &&
            (!cpu->leanPage || lean920(cpu)) &&
            cpu->memorySystem.mmu->transTablPA != MMU_DISABLED_TTP && !cpu->memorySystem.mmu->staleOn;
 }
@@ -215,6 +237,59 @@ bool holds(const Proof &proof) {
     for (const Word &w : proof.words)
         if (*w.host != w.value) return false;
     return true;
+}
+
+// The bus and write buffer from clock on, oldest entry first. What is over by then no longer matters.
+Bus busAt(const ArmCpu *cpu, uint64_t clock) {
+    const cost::DataCacheState &s = cpu->dcache;
+    Bus bus{};
+    bus.busy = s.busFreeAt > clock ? s.busFreeAt - clock : 0;
+    for (unsigned i = 0; i < cost::kWriteBufferSlots; ++i) {
+        const unsigned slot = (s.bufferNext + i) % cost::kWriteBufferSlots;
+        if (!s.bufferBlock[slot] || s.bufferStart[slot] < clock) continue;
+        bus.block[i] = s.bufferBlock[slot];
+        bus.starts[i] = s.bufferStart[slot] - clock;
+    }
+    return bus;
+}
+
+bool sameBus(const Bus &a, const Bus &b) {
+    return a.busy == b.busy && !std::memcmp(a.block, b.block, sizeof a.block) &&
+           !std::memcmp(a.starts, b.starts, sizeof a.starts);
+}
+
+uint32_t cacheLine(const ArmCpu *cpu, uint32_t va) {
+    const cost::CacheGeometry &g = cost::cacheGeometry(cost::Core(cpu->costCore));
+    const int way = cost::detail::findWay(cpu->dcache, g, va);
+    return way < 0 ? 0 : cpu->dcache.line[((va >> 5) & ((1u << g.setBits) - 1)) * g.ways + unsigned(way)];
+}
+
+// Whether a pass from clock would make proof's charges.
+bool chargesHold(const ArmCpu *cpu, const Proof &proof, uint64_t clock) {
+    if (!cpu->lateOn) return true;
+    if (!cpuLateSettled(cpu) || !sameBus(busAt(cpu, clock), proof.bus)) return false;
+    for (const CacheLine &c : proof.cache)
+        if (cacheLine(cpu, c.va) != c.line) return false;
+    return true;
+}
+
+// The cache model as a noted pass begins. False if it isn't settled.
+bool noteCache(ArmCpu *cpu, uint64_t clock) {
+    SpinSkip &spin = *cpu->spin;
+    if (!cpuLateSettled(cpu)) return false;
+    const cost::DataCacheState &s = cpu->dcache;
+    spin.cacheLines.assign(s.line, s.line + cost::DataCacheState::kLines);
+    std::memcpy(spin.victims, s.victim, sizeof spin.victims);
+    spin.bus = busAt(cpu, clock);
+    return true;
+}
+
+// Whether the noted pass left the cache model as it found it.
+bool cacheCameRound(const ArmCpu *cpu, uint64_t clock) {
+    const SpinSkip &spin = *cpu->spin;
+    const cost::DataCacheState &s = cpu->dcache;
+    return cpuLateSettled(cpu) && !std::memcmp(spin.cacheLines.data(), s.line, sizeof s.line) &&
+           !std::memcmp(spin.victims, s.victim, sizeof spin.victims) && sameBus(spin.bus, busAt(cpu, clock));
 }
 
 Proof *findProof(SpinSkip &spin, const State &state) {
@@ -343,6 +418,7 @@ bool noteAccesses(ArmCpu *cpu, const Access *accesses, uint32_t count) {
         if (p.access->write && !note(cpu, p.pa, Use::store, &number)) return false;
         cpu->spin->touches.push_back(number);
         ++step.count;
+        if (cpu->lateOn) cpu->spin->lines.push_back(cpuPrvMva(cpu, p.va) & ~31u);
     }
     return true;
 }
@@ -465,6 +541,7 @@ bool noteThumb(ArmCpu *cpu, uint32_t pc, uint32_t w) {
 bool noteInstruction(ArmCpu *cpu) {
     const uint32_t pc = cpu->regs[REG_NO_PC];
     if (pc & (cpu->T ? 1 : 3)) return false;
+    if (gleshle::Armed() && gleshle::InText(pc)) return false;  // may run on the host
     const uint32_t mva = cpuPrvMva(cpu, pc);
     uint32_t pa;
     bool mapped;
@@ -738,6 +815,7 @@ void pass(ArmCpu *cpu, const Proof &proof, uint32_t clocks) {
     const uint64_t passes = spin.phase / proof.period;
     spin.phase %= proof.period;
     spin.stats.passes += passes;
+    if (cpu->lateOn && passes) cpuLateShift(cpu, passes * proof.period);
     if (!passes || proof.loose.empty()) return;
     uint32_t values[kMostLoose + 1];
     for (size_t i = 0; i < proof.loose.size(); ++i) values[i] = *proof.loose[i].host;
@@ -831,6 +909,10 @@ void auditCompare(ArmCpu *cpu) {
                 std::fprintf(stderr, "spin audit: RAM +%zx differs after passes at %08x\n", at, a.proof.state.regs[15]);
     }
     a.badRam += off != 0;
+    if (cpu->lateOn && !chargesHold(cpu, a.proof, a.from)) {
+        ++a.badClocks;
+        std::fprintf(stderr, "spin audit: the cache model differs after passes at %08x\n", a.proof.state.regs[15]);
+    }
 }
 
 // Another look at the CPU, at an instruction or a call. True when the audit is over.
@@ -889,6 +971,8 @@ void beginNotes(ArmCpu *cpu, const State &now, uint64_t clock) {
     std::memset(spin.slots.data(), 0, kSlots * sizeof spin.slots[0]);
     // So every translation in the pass comes from tables it notes.
     mmuTlbInvalidate(cpu->memorySystem.mmu);
+    spin.lines.clear();
+    if (cpu->lateOn && !noteCache(cpu, clock)) spin.recheck = true;
 }
 
 }  // namespace
@@ -906,7 +990,14 @@ SpinSkip *spinCreate() {
 
 void spinDestroy(SpinSkip *spin) {
 #ifdef FROND_SPIN_AUDIT
-    if (spin) auditReport(spin->audit);
+    if (spin) {
+        auditReport(spin->audit);
+        if (spin->audit.every)
+            std::fprintf(stderr, "spin: %llu skips of %llu clocks, %llu proofs, %llu noted, %llu refused\n",
+                         (unsigned long long)spin->stats.skips, (unsigned long long)spin->stats.clocks,
+                         (unsigned long long)spin->stats.proofs, (unsigned long long)spin->stats.records,
+                         (unsigned long long)spin->stats.refused);
+    }
 #endif
     delete spin;
 }
@@ -940,7 +1031,15 @@ SpinNext spinAtTrap(ArmCpu *cpu, uint64_t clock, uint32_t left) {
         ++spin.audit.cut;
     }
 #endif
-    if (Proof *proof = findProof(spin, now)) return use(cpu, *proof, clock, left);
+    if (Proof *proof = findProof(spin, now)) {
+        if (chargesHold(cpu, *proof, clock)) {
+            proof->cold = 0;
+            return use(cpu, *proof, clock, left);
+        }
+        // Passes run until the lines are back. One that never settles the same way is noted again.
+        if (++proof->cold <= kMostCold) return SpinNext::run;
+        proof->valid = false;
+    }
     Head &head = headFor(spin, pc);
     const bool again = head.clock && clock - head.clock <= kMostClocks && same(head.state, now);
     head.clock = clock;
@@ -958,6 +1057,7 @@ SpinNext spinAtTrap(ArmCpu *cpu, uint64_t clock, uint32_t left) {
     spin.noted = spin.nextClock = clock;
     spin.nextPc = pc;
     spin.recheck = spin.restarted = false;
+    spin.warmups = 0;
     beginNotes(cpu, now, clock);
     ++spin.stats.records;
     return SpinNext::record;
@@ -987,7 +1087,14 @@ SpinNext spinBeforeInstruction(ArmCpu *cpu, uint64_t clock, uint32_t left) {
     if (cpu->regs[REG_NO_PC] == spin.start.regs[REG_NO_PC] && clock != spin.began) {
         State now;
         capture(cpu, now);
-        if (same(now, spin.start)) {
+        if (same(now, spin.start) && cpu->lateOn && !cacheCameRound(cpu, clock)) {
+            // A pass with other charges than the next one's: noted again from here.
+            if (++spin.warmups > kMostWarmups) {
+                giveUp(cpu);
+                return SpinNext::run;
+            }
+            beginNotes(cpu, now, clock);
+        } else if (same(now, spin.start)) {
             Proof *proof = spin.proofs;
             for (Proof &p : spin.proofs) {
                 if (!p.valid) {
@@ -999,6 +1106,14 @@ SpinNext spinBeforeInstruction(ArmCpu *cpu, uint64_t clock, uint32_t left) {
             if (!prove(spin, *proof, clock)) {
                 giveUp(cpu);
                 return SpinNext::run;
+            }
+            if (cpu->lateOn) {
+                std::sort(spin.lines.begin(), spin.lines.end());
+                spin.lines.erase(std::unique(spin.lines.begin(), spin.lines.end()), spin.lines.end());
+                proof->cache.clear();
+                for (const uint32_t va : spin.lines) proof->cache.push_back({va, cacheLine(cpu, va)});
+                proof->bus = spin.bus;
+                proof->cold = 0;
             }
             spin.recording = false;
             spin.head->failures = 0;
@@ -1040,7 +1155,7 @@ bool cpuSpinSkipping(ArmCpu *cpu) {
     SpinSkip &spin = *cpu->spin;
     State now;
     capture(cpu, now);
-    if (plain(cpu) && cpu->costClock == spin.heldClock && same(now, spin.held->state) &&
+    if (plain(cpu) && !cpu->lateDebt && cpu->costClock == spin.heldClock && same(now, spin.held->state) &&
         (!spin.recheck || holds(*spin.held))) {
         spin.recheck = false;
         return true;
