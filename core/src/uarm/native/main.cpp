@@ -973,7 +973,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         }
         const auto* image = norOrSessionData.get();
         const auto* requestedProfile = deviceProfile5(requestedDevice);
-        // The rx5915 starts from its OS disk here only: the apps don't offer it yet. Its root store is named and refused.
+        // The rx5915 starts from its OS disk. Its root store is named and refused.
         rx5915Image::Info rx5915;
         const auto rx5915Status = rx5915Image::Inspect(image, norOrSessionLen, &rx5915);
         if (rx5915Status == rx5915Image::Status::accepted &&
@@ -5557,7 +5557,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 if (soc->GamepadHold()) buttons |= deviceKeyBit(keyIdPadHold);
                 DeviceStick stick = sdlEventHandler.Stick();
                 stick.lamp = attention.Shown().ledColour;
-                if (h4350 && attention.Shown().led) stick.lamp |= 4;
+                if ((h4350 || deviceType == deviceTypeRx5915) && attention.Shown().led) stick.lamp |= 4;
                 stick.lampShown = ledColours != 0;
                 if (deviceTypeIsPxaTreo5(deviceType))
                     stick.keyboardLit = static_cast<SocPXA*>(soc)->TreoKeyboardLight();

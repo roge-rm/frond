@@ -8740,8 +8740,10 @@ void paintAximX51vControls(Canvas& canvas, const DeviceControlProfile& profile, 
 // chrome bars in dark slots with a four-square Start mark and a boxed X printed right of each,
 // turned a quarter as the legends are printed for landscape. The five-way is a square chrome ring,
 // convex and lit from above, round sloped facets stepping down to a square centre key in a dark
-// groove. Below, the lower end face as a slim darker band with power and the four edge keys.
-void paintRx5915Controls(Canvas& canvas, const DeviceControlProfile& profile, int width, DeviceKeyMask pressed) {
+// groove. Below, the lower end face as a slim darker band with power and the four edge keys. The
+// power mark lights amber (3) while charging and green (1) when full.
+void paintRx5915Controls(Canvas& canvas, const DeviceControlProfile& profile, int width, DeviceKeyMask pressed,
+                         uint8_t powerLamp) {
     const float W=width,H=profile.height;
     const int ox=(width-profile.width)/2;
     auto down=[&](KeyId key) {return (pressed&deviceKeyBit(key))!=0;};
@@ -8901,6 +8903,10 @@ void paintRx5915Controls(Canvas& canvas, const DeviceControlProfile& profile, in
         });
         // The mark, 11 units across, right of the slit.
         const float gx=bar.x+bar.w+12.f,gy=cy;
+        const bool lit=b.key==keyIdPower && powerLamp;
+        const Rgb mark=!lit ? endInk : powerLamp==1 ? Rgb{80,232,110} : Rgb{255,170,40};
+        if(lit)canvas.paint(gx-10,gy-7,gx+10,gy+7,[&](float x,float y) {return clamp01(1-std::hypot(x-gx,y-gy)/10)*0.6f;},
+                            [&](float,float,Rgb) {return mark;});
         canvas.paint(gx-8,gy-8,gx+8,gy+8,[&](float x,float y) {
             const float u=(y-gy)*1.25f,v=(gx-x)*1.25f;
             float d=1e9f;
@@ -8932,7 +8938,7 @@ void paintRx5915Controls(Canvas& canvas, const DeviceControlProfile& profile, in
                     break;
             }
             return canvas.edge(d/1.25f-0.55f);
-        },[&](float,float,Rgb) {return endInk;});
+        },[&](float,float,Rgb) {return mark;});
     }
 }
 
@@ -13903,7 +13909,7 @@ void drawDeviceControls(SDL_Renderer* renderer, const DeviceControlProfile& prof
             paintTungstenTControls(canvas,profile,width*u,pressed,
                                    tungstenTLooks[profile.style==DeviceControlStyle::tungstenT2 ? 1 : 0]);
             break;
-        case DeviceControlStyle::rx5915: paintRx5915Controls(canvas,profile,width*u,pressed);break;
+        case DeviceControlStyle::rx5915: paintRx5915Controls(canvas,profile,width*u,pressed,stick.lampShown ? stick.lamp&3 : 0);break;
         case DeviceControlStyle::aximX51v: paintAximX51vControls(canvas,profile,width*u,pressed);break;
         case DeviceControlStyle::ipaqH3600: paintIpaqH3600Controls(canvas,profile,width*u,pressed,ipaqH3600Look);break;
         case DeviceControlStyle::ipaqH3700: paintIpaqH3600Controls(canvas,profile,width*u,pressed,ipaqH3700Look);break;
@@ -13983,6 +13989,10 @@ void drawDeviceControls(SDL_Renderer* renderer, const DeviceControlProfile& prof
             case DeviceControlStyle::h4350:
                 paintLedLamp(canvas, (width * u - profile.width) / 2.f + 30, 12, stick.lamp & 4, 1);
                 paintLedLamp(canvas, (width * u + profile.width) / 2.f - 30, 12, stick.lamp & 3, 1);
+                break;
+            // The wireless light, between the power and rotate keys. HP's manual gives its blue.
+            case DeviceControlStyle::rx5915:
+                paintLedLamp(canvas, (width * u - profile.width) / 2.f + 122, rx5915EndTop + 7, stick.lamp & 4, 0.9f);
                 break;
             case DeviceControlStyle::m500:
             case DeviceControlStyle::m505:
