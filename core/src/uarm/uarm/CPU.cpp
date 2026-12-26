@@ -2378,6 +2378,7 @@ bool cpuArm920StateFits(const ArmCpu* cpu, const Arm920SavedState& s) {
 }
 
 void cpuArm920ApplyState(ArmCpu* cpu, const Arm920SavedState& s) {
+    spinForget(cpu->spin);
     cpu->exceptionSequence = s.exceptionSequence;
     memcpy(cpu->regs, s.regs, sizeof(s.regs));
     memcpy(cpu->extra_regs, s.extraRegs, sizeof(s.extraRegs));

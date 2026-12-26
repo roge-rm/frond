@@ -331,7 +331,7 @@ bool serialHotSync(frondFirmware::Device device) {
 
 bool usbHotSync(frondFirmware::Device device) {
     return frondFirmware::capabilities(device).usb &&
-           (cradleHotSync(device) || frondFirmware::nandBootDevice(device) || frondFirmware::isClieHhe(device));
+           (cradleHotSync(device) || frondFirmware::nandBootDevice(device) || frondFirmware::isClieSplit(device));
 }
 
 bool startsFromBar(frondFirmware::Device device) {

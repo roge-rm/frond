@@ -458,6 +458,13 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
     // Late charges in Fast, where the profile turns them on.
     if (profile && profile->lateCharges) cpuSetLateCharges(cpu, true);
 
+    // Fast skips programs' idle loops (spin_skip.h). FROND_SPIN_SKIP=0 runs them in full.
+    const char* spin = std::getenv("FROND_SPIN_SKIP");
+    if (h4350 && cpuJitOn(cpu) && (!spin || std::strcmp(spin, "0") != 0)) {
+        cpuSetSpinSkip(cpu, true);
+        spinSkip = true;
+    }
+
     cpuSetDebugSoc(cpu,this);
     if (!spitz && !winCe) cpuSetM68kSyscallHandler(cpu, NetworkSimulation::Dispatch, &networkSimulation);
     patchDispatchSetCpu(patchDispatch, cpu);
@@ -2929,7 +2936,9 @@ uint64_t SocPXA::Run(uint64_t maxCycles, uint64_t cyclesPerSecond) {
 }
 
 void SocPXA::CycleBatch0() {
+    const uint64_t written = spinSkip ? pxaDmaMemoryWrites(dma) : 0;
     pxaDmaPeriodic(dma);
+    if (spinSkip && pxaDmaMemoryWrites(dma) != written) cpuSpinRecheck(cpu);
     pxaUartProcess(ffUart);
     if (hwUart) pxaUartProcess(hwUart);
     pxaUartProcess(stUart);

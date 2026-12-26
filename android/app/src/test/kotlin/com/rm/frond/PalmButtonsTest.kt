@@ -14,6 +14,13 @@ class PalmButtonsTest {
         assertEquals(PalmButtons.sdlKey(PalmButton.APP1), PalmButtons.sdlKey(PalmButton.APP1, physical))
     }
 
+    @Test fun tungstenCHomeAndMenuAreKeys() {
+        val c = checkNotNull(Device.byId("palm-tungsten-c"))
+        assertEquals((1 shl 30) or 63, PalmButtons.sdlKey(PalmButton.HOME, c))
+        assertEquals((1 shl 30) or 101, PalmButtons.sdlKey(PalmButton.MENU, c))
+        for (button in listOf(PalmButton.HOME, PalmButton.MENU)) assertNull(PalmButtons.tapPoint(c, button, PalmButtons.PORTRAIT))
+    }
+
     @Test fun controllerDefaultsOnlyOfferTheDeviceButtons() {
         val device = Device.TX.copy(buttonsText = "up|down|home|power")
         val map = ControllerMap.defaults(device)

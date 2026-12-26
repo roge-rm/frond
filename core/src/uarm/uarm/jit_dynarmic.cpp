@@ -5479,6 +5479,7 @@ struct Env final : public A32::UserCallbacks {
         auto &r = jit->Regs();
         r[15] = pc;
         uint32_t cpsr = jit->Cpsr();
+        if (cpuSpinRepeats(cpu, pc, r.data())) return false;
         const uint32_t clocks = cpuJitFetchAbortInRun(cpu, r.data(), &cpsr);
         if (!clocks) return false;
         jit->SetCpsr(cpsr);

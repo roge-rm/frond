@@ -65,14 +65,14 @@ class DevicePickerTest {
     }
 
     @Test fun oldestFirst() {
-        assertEquals(listOf("palm-tungsten-t", "palm-tungsten-t2", "palm-zire-31", "palm-zire-72", "palm-treo650", "palm-e2", "palm-e2-franken", "palm-tx", "palm-z22"),
+        assertEquals(listOf("palm-tungsten-t", "palm-tungsten-c", "palm-tungsten-t2", "palm-tungsten-t3", "palm-zire-31", "palm-zire-72", "palm-treo650", "palm-e2", "palm-e2-franken", "palm-tx", "palm-z22"),
             ids("Palm OS 5"))
         assertEquals(listOf("tapwave-zodiac-1", "tapwave-zodiac-2"), ids("Tapwave"))
         assertEquals(
             listOf("sony-clie-s300", "sony-clie-n700c", "sony-clie-n600c", "sony-clie-n710c", "sony-clie-s320", "sony-clie-n610c",
                 "sony-clie-n770c", "sony-clie-t415", "sony-clie-t600c", "sony-clie-s360", "sony-clie-t615c", "sony-clie-t625c",
                 "sony-clie-nr70v", "sony-clie-nr70", "sony-clie-t650c", "sony-clie-t675c", "sony-clie-sl10", "sony-clie-sj33",
-                "sony-clie-tg50", "sony-clie-sj22", "sony-clie-ux50", "sony-clie-ux40", "sony-clie-th55", "sony-clie-vz90"),
+                "sony-clie-tg50", "sony-clie-sj22", "sony-clie-ux50", "sony-clie-ux40", "sony-clie-tj25", "sony-clie-tj35", "sony-clie-th55", "sony-clie-tj27", "sony-clie-tj37", "sony-clie-vz90"),
             ids("Sony CLIÉ"),
         )
         assertEquals(listOf("alphasmart-dana", "alphasmart-dana-wireless"), ids("AlphaSmart"))

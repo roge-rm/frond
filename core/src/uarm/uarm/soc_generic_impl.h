@@ -224,6 +224,8 @@ uint64_t SocGeneric<T>::RunUntil(uint64_t maxCycles, uint64_t cyclesPerSecond) {
     const uint64_t previousBudget = runningCyclesPerSecond;
     runningCyclesPerSecond = cyclesPerSecond;
     Defer restoreBudget([&] { runningCyclesPerSecond = previousBudget; });
+    // The host may have written RAM since the last call.
+    if (spinSkip) cpuSpinRecheck(cpu);
     uint64_t cycles = 0;
     // Following the core clock: the rate is the clock as it is now, and cycles count in cyclesPerSecond
     // units, with the remainder carried, so the call covers the same guest time whatever the clock does.
@@ -251,6 +253,11 @@ uint64_t SocGeneric<T>::RunUntil(uint64_t maxCycles, uint64_t cyclesPerSecond) {
 
         if (!injected && sleeping) {
             cyclesAdvanced = cyclesToAdvance;
+        } else if (!injected && spinSkip && cpuSpinSkipping(cpu)) {
+            // A program's idle loop: the time to the next task goes with nothing run.
+            cyclesAdvanced = std::min<uint64_t>(cyclesToAdvance, UINT32_MAX);
+            cpuSpinPass(cpu, uint32_t(cyclesAdvanced));
+            this->runInstructions += cyclesAdvanced;
         } else {
             cyclesAdvanced = cpuCycle<T::MEMORY_SYSTEM_KIND, injected>(cpu, cyclesToAdvance);
             this->runInstructions += cyclesAdvanced;

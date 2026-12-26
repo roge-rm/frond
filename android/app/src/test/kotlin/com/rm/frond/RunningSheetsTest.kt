@@ -369,11 +369,11 @@ class RunningSheetsTest {
     }
 
     @Test fun headphoneAndWriteProtectControlsFollowTheBoard() {
-        val armPalms = setOf("palm-tx", "palm-e2", "palm-e2-franken", "palm-zire-31", "palm-zire-72", "palm-treo650")
+        val armPalms = setOf("palm-tx", "palm-e2", "palm-e2-franken", "palm-zire-31", "palm-zire-72", "palm-treo650", "palm-tungsten-c", "palm-tungsten-t3")
         for (device in Device.entries) {
             val supported = device.id in armPalms || device.h4350 || device.ipaq210
             assertEquals(device.id, supported || device.zaurus || device.jornada720 ||
-                ((device.clieHhe || device.aximX51v || device.maemo) && device.runs(Device.HEADPHONES)) || device.id == "apple-emate300",
+                ((device.clieHhe || device.cohort == "clie-tj" || device.aximX51v || device.maemo) && device.runs(Device.HEADPHONES)) || device.id == "apple-emate300",
                 AudioRow.HEADPHONES in RunningSheets.audioRows(device))
             assertEquals(device.id, supported || device.zodiac || device.zaurus || device.tungstenSlider || device.aximX51v || device.maemo,
                 device.sdWriteProtection)
@@ -503,7 +503,7 @@ class RunningSheetsTest {
     }
 
     @Test fun audioRowsFollowTheHardware() {
-        val vibrating = setOf("palm-tungsten-w", "palm-i705", "palm-m500", "palm-m505", "palm-m515", "palm-m520", "ibm-workpad-c500",
+        val vibrating = setOf("palm-tungsten-w", "palm-tungsten-c", "palm-tungsten-t3", "palm-i705", "palm-m500", "palm-m505", "palm-m515", "palm-m520", "ibm-workpad-c500",
             "sony-clie-t415", "sony-clie-t600c", "sony-clie-t615c", "sony-clie-t625c",
             "tapwave-zodiac-1", "tapwave-zodiac-2", "palm-treo650", "microsoft-device-emulator",
             "visor", "visor-deluxe", "visor-solo", "visor-platinum", "visor-edge", "visor-prism", "visor-neo", "visor-pro",
@@ -514,7 +514,7 @@ class RunningSheetsTest {
             val rows = RunningSheets.audioRows(device)
             assertEquals(AudioRow.SOUND, rows.first())
             assertEquals(device.id, device.has(Device.MICROPHONE), AudioRow.MICROPHONE in rows)
-            assertEquals(device.id, !device.listsPresentOnly && !device.zodiac && device.id != "palm-z22", AudioRow.AUDIO_PREVIEW in rows)
+            assertEquals(device.id, !device.listsPresentOnly && !device.zodiac && device.cohort != "clie-tj" && device.id != "palm-z22", AudioRow.AUDIO_PREVIEW in rows)
             assertEquals(device.id, device.id in vibrating, AudioRow.RUMBLE in rows)
         }
     }
