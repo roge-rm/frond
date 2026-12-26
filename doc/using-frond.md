@@ -45,10 +45,11 @@ Newton machines use Exact. The NotePhone telephone, Marco radio, MessagePad 130 
 | Palm Z22 | 5.4 | 160×160 colour | | speaker tones | yes | | | USB, IR |
 | Zire 72 | 5.2 | 320×320 colour | SD | yes | yes | yes | Wi-Fi card | USB |
 | Sony CLIÉ TG50 | 5.0 | 320×320 colour | Memory Stick | yes | yes | yes | | USB, serial |
-| [Sony CLIÉ NX60](#sony-clié-nx60-nx70v-nx73v-and-nx80v) | 5.0 | 320×480 colour | Memory Stick | yes | yes | | | USB, serial |
-| [Sony CLIÉ NX70V](#sony-clié-nx60-nx70v-nx73v-and-nx80v) | 5.0 | 320×480 colour | Memory Stick | yes | yes | | | USB, serial |
-| [Sony CLIÉ NX73V](#sony-clié-nx60-nx70v-nx73v-and-nx80v) | 5.0 | 320×480 colour | Memory Stick, CompactFlash | yes | yes | | CF Wi-Fi | USB, serial |
-| [Sony CLIÉ NX80V](#sony-clié-nx60-nx70v-nx73v-and-nx80v) | 5.0 | 320×480 colour | Memory Stick, CompactFlash | yes | yes | | CF Wi-Fi | USB, serial |
+| [Sony CLIÉ NX60](#sony-clié-nx60-nx70v-nx73v-nx80v-and-nz90) | 5.0 | 320×480 colour | Memory Stick | yes | yes | | | USB, serial |
+| [Sony CLIÉ NX70V](#sony-clié-nx60-nx70v-nx73v-nx80v-and-nz90) | 5.0 | 320×480 colour | Memory Stick | yes | yes | | | USB, serial |
+| [Sony CLIÉ NX73V](#sony-clié-nx60-nx70v-nx73v-nx80v-and-nz90) | 5.0 | 320×480 colour | Memory Stick, CompactFlash | yes | yes | | CF Wi-Fi | USB, serial |
+| [Sony CLIÉ NX80V](#sony-clié-nx60-nx70v-nx73v-nx80v-and-nz90) | 5.0 | 320×480 colour | Memory Stick, CompactFlash | yes | yes | | CF Wi-Fi | USB, serial |
+| [Sony CLIÉ NZ90](#sony-clié-nx60-nx70v-nx73v-nx80v-and-nz90) | 5.0 | 320×480 colour | Memory Stick | yes | yes | | | USB, serial |
 | [Sony CLIÉ UX50](#sony-clié-ux50-ux40-th55-and-vz90) | 5.2 | 480×320 colour | Memory Stick, Internal Media | yes | yes | yes | virtual Wi-Fi | USB, serial |
 | [Sony CLIÉ UX40](#sony-clié-ux50-ux40-th55-and-vz90) | 5.2 | 480×320 colour | Memory Stick, Internal Media | yes | yes | yes | | USB, serial |
 | [Sony CLIÉ TH55](#sony-clié-ux50-ux40-th55-and-vz90) | 5.2.1 | 320×480 colour | Memory Stick | yes | yes | on TH55E | virtual Wi-Fi | USB, serial |
@@ -205,14 +206,14 @@ For VIIx iMessenger or i705 MultiMail with a Palm Wireless account selected, ope
 Each device you run is a machine on the Devices list (Home on Android). For devices with a recognisable NOR image, Frond can pick the model for you. Frond never changes your original firmware.
 
 - **Firmware…** (File menu on Linux, the menu on Android) imports a NOR image and, where the device has one, a NAND image. **Add machine** does the same and then starts a new machine with its own settings. On Android you can also import the firmware when you add a device. Device can detect the model from the NOR image, or you can choose it. The 68k Palms take one ROM file each (see [Firmware files](#firmware-files)), shown as ROM image, and no NAND. The Zodiac also takes Tapwave's Zodiac 1.1 update, the zip or the PRC in it, as its NOR image. Frond makes the ROM from it and stops if it isn't that update. The HP iPAQ rx1950 takes `CEBL.nbf` from HP's Windows Mobile 5 ROM 1.01.00 ENG as its NOR image and `CEOS.nbf` from the same ROM as its OS image. Another OS `.nbf`, like a custom ROM, works as the OS image too, with a warning that it isn't the tested one; a file that isn't an `.nbf` is refused. A NOR image that belongs to another device than the one chosen is refused. The images are copied into `~/.local/share/frond/firmware/<device>/` on Linux, so you can move the originals. Importing a different file over a device's stored firmware asks first. **Stored firmware…** (File menu on Linux) lists what is stored with Remove, which asks first and lists the machines of that device. Saved machines still start; new machines of that device need the firmware again.
-- On the CLIÉ NX60, NX70V, NX73V, NX80V, TJ25, TJ27, TJ35, TJ37, UX50, UX40, TH55 and VZ90, pick the original split firmware ZIP. Frond builds the ROM from the archive.
+- On the CLIÉ NX60, NX70V, NX73V, NX80V, NZ90, TJ25, TJ27, TJ35, TJ37, UX50, UX40, TH55 and VZ90, pick the original split firmware ZIP. Frond builds the ROM from the archive.
 - On the [Dell Axim X51v](#dell-axim-x51v), pick the SD flash image or a full disk dump.
 - On the iPAQ 210, pick the extracted stock `HPImage.bin` as the firmware image. See [HP iPAQ 210](#hp-ipaq-210).
 - The first start runs the device's own setup. On Palm OS, if taps land in the wrong place, calibrate the screen in Prefs. The iPAQs start with Windows Mobile's screen alignment, then their setup; to calibrate again later use Settings, System, Screen.
 - **Edit settings…** changes a machine's display and sound settings while it's stopped. Cancel keeps the old ones. Two machines of the same model can have different settings.
 - **Edit settings…**, **Rename…**, **Duplicate**, **Export…** and **Delete** are in the row's menu (right-click or the … button on Linux). **Import machine…** in the File menu (Import machine… in the Android menu) brings an exported machine back. A row shows the device (left out when the machine still has its name), when it was saved and its size in MB, with the date, time and number in your locale's format. On Linux, Delete and F2 on the list delete and rename the selected machine, Ctrl+N adds one, and Enter or a double-click starts it. Delete asks first and says the saved state and settings go. "Saved by an older Frond" rows can only be deleted.
 - **Export settings…** and **Import settings…** are in the File menu (the ⋮ menu on Android) for the app's settings and every machine's, and in a machine's row menu for that machine alone. Export asks whether to put everything in one file, or make one file for the app and one for each machine. Import lists what it will change and asks before applying it, and leaves out anything it can't use (a machine that isn't set up here, one that is open, one of a different device). A machine's file only goes onto a machine of the same device. The file is JSON and both apps read it. The window size, the peripheral choices and the controls are each app's own, so those only carry between the same app. Firmware, cards, saved machines, folders, SoundFont and MIDI choices and connections to other Fronds are never in it.
-- **Hard reset** clears user data from the device. On the CLIÉ NX60, NX70V, NX73V, NX80V and TJs it turns Hold off first. **Save first** in its prompt saves the machine before erasing. The T|X, Tungsten C and T3, E2, E3, Palm Z22, TG50, NX73V, NX80V, TJ25, TJ27, TJ35, TJ37, the 68k Palms and Dana then ask whether to erase all data, press up to erase. The Zire 31 and CLIÉ NX60 and NX70V erase at once and start at Welcome. The Zire 72 erases at once and starts at calibration. The rx1950 erases its storage (your files, programs and settings) and starts at Windows Mobile's first screen. The h4350 clears programs, settings and files in RAM and keeps iPAQ File Store and the SD card.
+- **Hard reset** clears user data from the device. On the CLIÉ NX60, NX70V, NX73V, NX80V and TJs it turns Hold off first. **Save first** in its prompt saves the machine before erasing. The T|X, Tungsten C and T3, E2, E3, Palm Z22, TG50, NX73V, NX80V, TJ25, TJ27, TJ35, TJ37, the 68k Palms and Dana then ask whether to erase all data, press up to erase. The Zire 31 and CLIÉ NX60, NX70V and NZ90 erase at once and start at Welcome. The Zire 72 erases at once and starts at calibration. The rx1950 erases its storage (your files, programs and settings) and starts at Windows Mobile's first screen. The h4350 clears programs, settings and files in RAM and keeps iPAQ File Store and the SD card.
 - **Reset…** (a soft reset) is in the Machine menu on Linux and the ⋮ menu on Android.
 
 On Linux each machine is a folder, `~/.local/share/frond/sessions/<name>/`, with the session (`<name>.frond`), its settings (`<name>.frond.settings.json`), a lock file, the card files (`sd.frondsd`, `ms.frondms` or `ms.frondmsp`) and, on a device with NAND, its internal NAND (`nand.frondnand`). A machine that was never saved has a `<name>.frond.new` marker instead of the session. Export writes the same folder with the NAND packed as `nand.frondnand.gz`, so keep the settings with it when you move it. A T|X exports at about 43 MB though its folder is about 160 MB, and an E2 at about 9 MB against 40 MB. Android exports the folder as a zip, and both apps import either. Android keeps the same folders in the app's storage. A machine is locked while it's open, so two windows can't overwrite it. SIBO machines keep their SSD packs, the slot assignments and accessory images under `cards/`. Keep that folder with the session when moving it by hand.
@@ -280,6 +281,7 @@ Which file each device takes. The sections below cover the ones that need more.
 | Sony CLIÉ NX70V | `Sony-NX70V.split_.zip` | none |
 | Sony CLIÉ NX73V | `Sony-NX73V.split_.zip` | none |
 | Sony CLIÉ NX80V | `Sony-NX80V.split_.zip` | none |
+| Sony CLIÉ NZ90 | `Sony-NZ90E.split_.zip` or `Sony-NZ90U.split_.zip` | none |
 | Sony CLIÉ TJ25 | `Sony-TJ25.split_.zip` | none |
 | Sony CLIÉ TJ27 | `Sony-TJ27.split_.zip` | none |
 | Sony CLIÉ TJ35 | `Sony-TJ35.split_.zip` | none |
@@ -437,21 +439,21 @@ They take classic Memory Stick and Memory Stick PRO. Install PRC and PDB files f
 
 HotSync works over USB and infrared. The serial cradle isn't emulated yet. They have no microphone, and the TJ25 and TJ27 have no headphone jack.
 
-### Sony CLIÉ NX60, NX70V, NX73V and NX80V
+### Sony CLIÉ NX60, NX70V, NX73V, NX80V and NZ90
 
 Pick the original split ZIP when adding the machine or importing firmware. Leave the files in the ZIP. Follow the Palm OS setup and tap the calibration targets. It starts on **Fast**.
 
-Home, Menu, Find and the Graffiti area are on the display and work with the stylus. The Jog Dial and Back are beside the screen or the keyboard, see Jog controls in the [settings](#settings). On the computer keyboard, F1 to F4 are Date Book, Address, To Do and Memo Pad and F5 is the voice button. Page Up and Page Down turn the Jog Dial, End presses it and Home is Back. The rest types on the CLIÉ's own keyboard, left Alt is Fn and right Alt is Alt, or the blue and red keys on the NX73V and NX80V. Digits are Fn or blue and the top row of letters. The NX60 and NX70V have `;` and `,` keys but no `-`, which is Fn and N. The NX73V and NX80V have `-` and `,` keys but no `;`, which is Shift and `,`.
+Home, Menu, Find and the Graffiti area are on the display and work with the stylus. The Jog Dial and Back are beside the screen or the keyboard, see Jog controls in the [settings](#settings). On the computer keyboard, F1 to F4 are Date Book, Address, To Do and Memo Pad and F5 is the voice button. Page Up and Page Down turn the Jog Dial, End presses it and Home is Back. The rest types on the CLIÉ's own keyboard, left Alt is Fn and right Alt is Alt, or the blue and red keys on the NX73V and NX80V. Digits are Fn or blue and the top row of letters. The NX60, NX70V and NZ90 have `;` and `,` keys but no `-`, which is Fn and N. The NX73V and NX80V have `-` and `,` keys but no `;`, which is Shift and `,`.
 
 **Hold** turns off the screen, the keys and the stylus. **Open lid**, **Close lid** and **Swivel screen** are in the display settings.
 
-The NX70V, NX73V and NX80V have a camera. **Settings… → Display → Camera** lets you choose a test pattern, a picture or a camera on your phone or computer. CLIE Camera takes pictures up to 640 × 480, or 1280 × 960 on the NX80V, and Movie Recorder records to the Memory Stick.
+The NX70V, NX73V, NX80V and NZ90 have a camera. **Settings… → Display → Camera** lets you choose a test pattern, a picture or a camera on your phone or computer. CLIE Camera takes pictures up to 640 × 480, 1280 × 960 on the NX80V or 1600 × 1200 on the NZ90, and Movie Recorder records to the Memory Stick.
 
 They take classic Memory Sticks from 4 to 128 MB. **Headphones in** in the sound settings plugs in the headphones. Voice Recorder uses **Microphone** in the running menu.
 
 On the NX73V and NX80V, **Storage** also has the CompactFlash slot, which takes a storage card or Sony's **PEGA-WL110 Wi-Fi** card. Eject one before inserting the other. For Wi-Fi, insert the card, open Prefs → Network, pick **Wireless LAN** as the service, tap Details and Create, enter `Frond` as the SSID, then tap Connect.
 
-HotSync works over USB and infrared. The light, the remote control, ATRAC3 music, the CompactFlash slot on the NX60 and NX70V and Bluetooth on the NX73V aren't emulated yet.
+HotSync works over USB and infrared. The light, the remote control, ATRAC3 music, the CompactFlash slot on the NX60, NX70V and NZ90 and Bluetooth on the NX73V and NZ90 aren't emulated yet.
 
 ### Sony CLIÉ UX50, UX40, TH55 and VZ90
 
@@ -666,7 +668,7 @@ On Linux the window shows the running machine's controls instead of the list, an
 On Android the controls sit in a bar along the top of the running machine. Taps outside it go to the device, and the machine keeps running while a menu or sheet is open.
 
 - The bar has back (saves and leaves), the machine's name and engine, then Applications, Storage, Sound, Power and the ⋮ menu. Storage shows the card's state (in, out, ejected or none) on devices with a slot. Power is there on every machine (not on the de-NVFS E2 firmware, which ignores it) and presses the machine's power key. The keyboard button shows when the infrared keyboard is attached.
-- ⋮ lists Hold (TG50, NX60, NX70V, NX73V, NX80V, TJ25, TJ27, TJ35 and TJ37), Infrared keyboard, Microphone and Network with their state, then Display…, Connections… and Screenshot, then Hide bar, Save a copy… and Emulator log, then Reset and Hard reset…. Rows the device doesn't have are left out, and ones it has but Frond doesn't run yet are greyed out with the reason. Screenshot saves a PNG of the Palm to Pictures/Frond.
+- ⋮ lists Hold (TG50, NX60, NX70V, NX73V, NX80V, NZ90, TJ25, TJ27, TJ35 and TJ37), Infrared keyboard, Microphone and Network with their state, then Display…, Connections… and Screenshot, then Hide bar, Save a copy… and Emulator log, then Reset and Hard reset…. Rows the device doesn't have are left out, and ones it has but Frond doesn't run yet are greyed out with the reason. Screenshot saves a PNG of the Palm to Pictures/Frond.
 - Applications, Storage, Display and Connections open as a sheet over the bottom of the screen, or at the side in landscape, so the screen stays in view. Tap outside it or press back to close it. Files… opens full screen.
 - Display is one list with Display, Audio, Game controller, Battery and Speed headings (Rotate is in Display). Engine in Speed is greyed: it applies at the next start. Connections has infrared, Bluetooth, serial, USB HotSync, the Dana's USB port and Wi-Fi, the debugger and HotSync.
 - Hide bar leaves a small handle at the top edge. Tap it or swipe down on it to bring the bar back. Whether the bar shows is remembered for each machine. In landscape the bar is shorter.
@@ -725,8 +727,8 @@ Set these when you add a machine, or in Edit settings while it's stopped. On And
 | Screen only | Every device. Hides the frame, the button bar and its controls and scales the LCD into the available space. The Palm OS devices keep the Graffiti area when it is open. |
 | Touch controls | Show, Hide or Hide with a controller (the default), set in the app settings and overridden per machine. Hidden takes away the on-screen buttons, jog panels and drawn keyboards, and on Android the bar and the keyboard button. Touch controls in the Machine menu (⋮ on Android) switches it for the machine. |
 | Open slider | Tungsten T, T2 and T3. Opens the Graffiti area below the screen. |
-| Show keyboard | Treo 650, CLIÉ TG50, NX60, NX70V, NX73V, NX80V, UX50 and UX40, iPAQ h4350, HP 360LX, Device Emulator and the Psions. It draws the keyboard under the screen. Off while Screen only is on. |
-| Jog controls, Jog in landscape | On the TH55, choose Hidden or Left of screen. On the NX60, NX70V, NX73V and NX80V, choose Hidden, Left of screen or Left of keyboard. On the TG50, Jog controls are Hidden, Left of screen or Left of keyboard; with the game controller in, Left of keyboard puts them left of the controller. Jog in landscape is where they go once the game controller's grips are either side of the screen: Hidden, Left of controller, Under screen or Over screen. Under and over turn them on their side, with jog up on the left. |
+| Show keyboard | Treo 650, CLIÉ TG50, NX60, NX70V, NX73V, NX80V, NZ90, UX50 and UX40, iPAQ h4350, HP 360LX, Device Emulator and the Psions. It draws the keyboard under the screen. Off while Screen only is on. |
+| Jog controls, Jog in landscape | On the TH55, choose Hidden or Left of screen. On the NX60, NX70V, NX73V, NX80V and NZ90, choose Hidden, Left of screen or Left of keyboard. On the TG50, Jog controls are Hidden, Left of screen or Left of keyboard; with the game controller in, Left of keyboard puts them left of the controller. Jog in landscape is where they go once the game controller's grips are either side of the screen: Hidden, Left of controller, Under screen or Over screen. Under and over turn them on their side, with jog up on the left. |
 | Sound | Turns Palm sound on or off. It can also be switched in the Display panel or the bar. |
 | Low-latency audio | Less delay between a tap and the sound. See below. |
 | Music output | Zodiac only. Where the games' music goes. See [Music output](#music-output). |
@@ -770,7 +772,7 @@ Anything else the FM chip plays outside the games' MIDI music isn't heard with S
 
 Off by default. On the T|X, E2, E3 and Zire 72 with their qualified firmware, it plays one open 44.1 kHz stereo stream with less delay, for music apps like SunVox, and goes back to normal audio when your computer or phone can't keep up, which can pause the sound for a moment. Anything else, like several streams or other formats, uses normal audio.
 
-On the Zire 31, Tungsten C and T3, Treo 650, TG50, NX60, NX70V, NX73V, NX80V, iPAQs and Zaurus, and on a T|X, E2, E3 or Zire 72 with other firmware, it keeps a shorter audio queue while sound is playing, about 35 ms less delay. Set it before starting the machine.
+On the Zire 31, Tungsten C and T3, Treo 650, TG50, NX60, NX70V, NX73V, NX80V, NZ90, iPAQs and Zaurus, and on a T|X, E2, E3 or Zire 72 with other firmware, it keeps a shorter audio queue while sound is playing, about 35 ms less delay. Set it before starting the machine.
 
 ## Buttons, keys and controllers
 
@@ -794,7 +796,7 @@ Keys, with the infrared keyboard detached (attached, they go to the Palm's keybo
 | F10 | | | | | Stick centre | |
 | Escape | Power | E2: Power | Power | Power | | Power |
 
-The Dana, Zaurus, HP 360LX and Psion keys are in their own sections. On the Tungsten C, F1 to F4 are Date Book, Contacts, VersaMail and Web. On the Tungsten T3, F1 to F4 are Calendar, Contacts, Tasks and Note Pad and F5 is the voice button. The CLIÉ TJ25's, TJ27's, TJ35's and TJ37's are under [Sony CLIÉ TJ25, TJ27, TJ35 and TJ37](#sony-clié-tj25-tj27-tj35-and-tj37), and the NX60's, NX70V's, NX73V's and NX80V's under [Sony CLIÉ NX60, NX70V, NX73V and NX80V](#sony-clié-nx60-nx70v-nx73v-and-nx80v). On the Zire 31 and Palm Z22, F1 is Calendar, F2 is Contacts, the arrows and Enter work the five-way and Escape is Power.
+The Dana, Zaurus, HP 360LX and Psion keys are in their own sections. On the Tungsten C, F1 to F4 are Date Book, Contacts, VersaMail and Web. On the Tungsten T3, F1 to F4 are Calendar, Contacts, Tasks and Note Pad and F5 is the voice button. The CLIÉ TJ25's, TJ27's, TJ35's and TJ37's are under [Sony CLIÉ TJ25, TJ27, TJ35 and TJ37](#sony-clié-tj25-tj27-tj35-and-tj37), and the NX60's, NX70V's, NX73V's, NX80V's and NZ90's under [Sony CLIÉ NX60, NX70V, NX73V, NX80V and NZ90](#sony-clié-nx60-nx70v-nx73v-nx80v-and-nz90). On the Zire 31 and Palm Z22, F1 is Calendar, F2 is Contacts, the arrows and Enter work the five-way and Escape is Power.
 
 On the Zodiac, F1 to F4 are the Action buttons and Enter and F10 press the stick's centre. On the TG50 type with the computer keyboard, left Alt is Blue and right Alt is Red. Its jog wheel, jog press and Back are on the side tab. Help → Hardware Keyboard Controls lists the same keys.
 
@@ -804,7 +806,7 @@ The 68k Palms have the four app buttons, the scroll rocker and power under the s
 
 The CLIÉ T415 plays FM MIDI and sampled audio through its Sony Sound Library. Sound controls in the app cover that audio and the Palm OS beeper.
 
-**Hold** (TG50, NX60, NX70V, NX73V, NX80V, TJ25, TJ27, TJ35 and TJ37) latches the device's Hold switch, which turns off the screen and controls. On the TG50, NX60, NX70V, NX73V and NX80V audio keeps playing. It's saved with the machine.
+**Hold** (TG50, NX60, NX70V, NX73V, NX80V, NZ90, TJ25, TJ27, TJ35 and TJ37) latches the device's Hold switch, which turns off the screen and controls. On the TG50, NX60, NX70V, NX73V, NX80V and NZ90 audio keeps playing. It's saved with the machine.
 
 On Android a game controller presses the device's buttons. The d-pad and left stick are the five-way, A is select, L1, X, Y and R1 are the four app buttons and Select is Menu. To change them go to Settings → Controller, pick the machine's Set controls (or Game controller → Set controls in the running Settings sheet), tap a device button, then press the controller key. Each machine keeps its own map, as on the desktop. A machine set up before this version starts with the map its device had. Reset to defaults puts them back.
 
@@ -855,7 +857,7 @@ Panning is manual.
 
 ## Storage cards
 
-The T|X, Treo 650, Tungsten T, T2, T3 and C, E2, E3, Zire 31, Zire 72, h4350 and rx1950 take an SD card, the Zaurus a CompactFlash and an SD card, the HP 360LX a CompactFlash or PC Card, the Series 5, 5mx family and Osaris a CompactFlash card, the Geofox One a PC Card, the TG50, NX60, NX70V, TJ25, TJ27, TJ35, TJ37 and CLIÉ T415 a Memory Stick, the NX73V and NX80V a Memory Stick and a CompactFlash card. The Z22, the Revos and the Pilots and PalmPilots take no card. The rx1950 takes cards from 32 MB to 2 GB. Format a new one as FAT16 on your computer first. The m125, m130, m500, c500, m505, m515 and m520 take one SD or MMC card, handled like the Zodiac and Dana cards in [Two-slot cards](#zodiac-and-68k-palm-cards). A card is its own thing, kept in the Cards drawer, and sits in one machine at a time. Delete a machine and its card stays in the drawer.
+The T|X, Treo 650, Tungsten T, T2, T3 and C, E2, E3, Zire 31, Zire 72, h4350 and rx1950 take an SD card, the Zaurus a CompactFlash and an SD card, the HP 360LX a CompactFlash or PC Card, the Series 5, 5mx family and Osaris a CompactFlash card, the Geofox One a PC Card, the TG50, NX60, NX70V, NZ90, TJ25, TJ27, TJ35, TJ37 and CLIÉ T415 a Memory Stick, the NX73V and NX80V a Memory Stick and a CompactFlash card. The Z22, the Revos and the Pilots and PalmPilots take no card. The rx1950 takes cards from 32 MB to 2 GB. Format a new one as FAT16 on your computer first. The m125, m130, m500, c500, m505, m515 and m520 take one SD or MMC card, handled like the Zodiac and Dana cards in [Two-slot cards](#zodiac-and-68k-palm-cards). A card is its own thing, kept in the Cards drawer, and sits in one machine at a time. Delete a machine and its card stays in the drawer.
 
 The iPAQ 210 takes SD, SDHC and CompactFlash. Its 4, 8, 16 and 32 GB SDHC choices make FAT32 cards. Use the guest to work with files on FAT32. A Socket Low Power Ethernet adapter can go in the CompactFlash slot when it is empty.
 
@@ -1107,7 +1109,7 @@ Privacy: pages are fetched by your computer or phone, from its own connection, a
 
 ### Serial port
 
-The serial port (the T|X, Tungsten C and T3, E2 and E3 connector, the TG50, the NX60, NX70V, NX73V and NX80V and the 68k Palms' cradle) goes to a PTY or a TCP port. Open the path with `screen` or `minicom`, or connect to the port, for example `nc 127.0.0.1 5023`. Peers get CTS, DSR and DCD while connected, RTS flow control is honoured, and bytes sent with no peer are dropped. On Android the serial port goes to another Frond through a connection.
+The serial port (the T|X, Tungsten C and T3, E2 and E3 connector, the TG50, the NX60, NX70V, NX73V, NX80V and NZ90 and the 68k Palms' cradle) goes to a PTY or a TCP port. Open the path with `screen` or `minicom`, or connect to the port, for example `nc 127.0.0.1 5023`. Peers get CTS, DSR and DCD while connected, RTS flow control is honoured, and bytes sent with no peer are dropped. On Android the serial port goes to another Frond through a connection.
 
 Serial HotSync works on the E2 with pilot-link (`pilot-xfer -p /dev/pts/N -l`): put the serial port on a PTY, press HotSync in the Connections panel (Linux) or in the Connections sheet (Android) on the T|X, E2 or E3, which pulls the connector's HotSync line low for half a second like the cradle button. The Palm starts HotSync and pilot-link answers. The T|X's and E3's serial HotSync isn't tested.
 
@@ -1220,7 +1222,7 @@ Modem and phone by device:
 | 68k Palms | yes, Palm OS 3.1, 3.5, 4.1, not the m100 and m105 | yes, Palm OS 3.5 and 4.1 | no |
 | T\|X, TG50, E2, Zire 72 | no | yes | yes, Android and Linux |
 | Zodiac 1 and 2 | no | yes | yes, Android and Linux |
-| Tungsten T, T2, Treo 650, CLIÉ NX60, NX70V, NX73V, NX80V, TJ25, TJ27, TJ35, TJ37, UX50, UX40, TH55, VZ90 | no | yes | no |
+| Tungsten T, T2, Treo 650, CLIÉ NX60, NX70V, NX73V, NX80V, NZ90, TJ25, TJ27, TJ35, TJ37, UX50, UX40, TH55, VZ90 | no | yes | no |
 | Handspring Visor Platinum, Edge, Prism, Neo, Pro, Treos | no | yes, Palm OS 3.5H | no |
 | Tungsten C | no | no | no |
 | Tungsten T3 | no | no | yes, Android and Linux |
@@ -1340,7 +1342,7 @@ Every Palm OS device with infrared can HotSync over infrared to its Sync Manager
 
 ### Infrared keyboard
 
-Infrared keyboard (Attached) makes your keyboard a Palm Universal Wireless Keyboard, on the T|X, E2, E3, Zire 72, TG50, NX60, NX70V, NX73V and NX80V. It needs Palm's Universal Wireless Keyboard driver 1.13 in the Palm (the infrared one, not the Bluetooth Palm Wireless Keyboard driver), which Frond doesn't include. Install it, reset when it asks, open Keyboard in Palm OS and set Status to ON. Then attach the keyboard (the Machine menu on Linux, the corner menu on Android) and type in the device window. If the driver isn't in the Palm when you attach the keyboard, Frond says so. While it's attached every key goes to the driver, arrows included, so with the driver off nothing you type reaches the Palm. Left Alt is Fn and right Alt is AltGr, and the layout follows physical US keys, so pick the matching one in the driver. F1 to F4 and Escape keep their button and power uses. The attachment is saved with the machine.
+Infrared keyboard (Attached) makes your keyboard a Palm Universal Wireless Keyboard, on the T|X, E2, E3, Zire 72, TG50, NX60, NX70V, NX73V, NX80V and NZ90. It needs Palm's Universal Wireless Keyboard driver 1.13 in the Palm (the infrared one, not the Bluetooth Palm Wireless Keyboard driver), which Frond doesn't include. Install it, reset when it asks, open Keyboard in Palm OS and set Status to ON. Then attach the keyboard (the Machine menu on Linux, the corner menu on Android) and type in the device window. If the driver isn't in the Palm when you attach the keyboard, Frond says so. While it's attached every key goes to the driver, arrows included, so with the driver off nothing you type reaches the Palm. Left Alt is Fn and right Alt is AltGr, and the layout follows physical US keys, so pick the matching one in the driver. F1 to F4 and Escape keep their button and power uses. The attachment is saved with the machine.
 
 ### Palm Portable Keyboard
 
@@ -1370,7 +1372,7 @@ The Windows installer (`Frond-*-setup.exe`) and zip are for 64-bit Windows, and 
 
 What each device has, beyond the [Devices](#devices) table. The additional CLIÉs, Acer s11, HandEra, Legend and Palm wireless models have their own [68k Palm table](#additional-68k-palm-devices). The Zodiac and the Danas are under [Device notes](#device-notes). See [Sharp Zaurus SL-C3000](#sharp-zaurus-sl-c3000) for the Zaurus. The SIBO models are in their own table below. Blank means the device doesn't have it, or Frond doesn't offer it yet.
 
-| | T\|X | E2 | E3 | Zire 31 | Z22 | Zire 72 | TG50 | CLIÉ NX60, NX70V, NX73V and NX80V | Zodiac 1 and 2 | 68k Palms | CLIÉ T415 | Dana, Dana Wireless | Treo 650 | Tungsten T and T2 | Tungsten C | Tungsten T3 | CLIÉ TJ25, TJ27, TJ35 and TJ37 |
+| | T\|X | E2 | E3 | Zire 31 | Z22 | Zire 72 | TG50 | CLIÉ NX60, NX70V, NX73V, NX80V and NZ90 | Zodiac 1 and 2 | 68k Palms | CLIÉ T415 | Dana, Dana Wireless | Treo 650 | Tungsten T and T2 | Tungsten C | Tungsten T3 | CLIÉ TJ25, TJ27, TJ35 and TJ37 |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | Sound | yes | yes | yes | yes | speaker tones | yes | yes, see below | yes | yes | yes, piezo | yes | yes | yes | yes | yes | yes | yes on the TJ35 and TJ37, tones and alarms on the others |
 | Low-latency audio | yes | yes | yes | shorter queue | | yes | shorter queue | shorter queue | | | | | shorter queue |  | shorter queue | shorter queue | |
@@ -1498,7 +1500,7 @@ The AlphaSmart Dana has the wide screen, the built-in keyboard, sound, infrared 
 
 The HP iPAQ rx1950 runs Windows Mobile 5, with sound, the microphone and an SD card. Its Wi-Fi joins Frond's access point in the Virtual Wi-Fi network mode, and infrared beams files to another rx1950 or a Palm OS device. It connects to Sync Manager over USB or the serial cable. On Linux, it can also use SynCE. See [ActiveSync](#activesync). It has no Bluetooth, same as the real one. The installed program list isn't done yet.
 
-Microphone (Zire 72, TG50, NX60, NX70V, NX73V, NX80V and the iPAQs) is off each time it starts. Turn it on under Microphone in the ⋮ menu (Android) or the Machine menu (Linux) while the machine runs. Android asks for permission the first time and arms it when you return to the device. Saving, file work, stopping, reset, sleep and leaving the app turn it off again. On Linux, hiding the device window does too.
+Microphone (Zire 72, TG50, NX60, NX70V, NX73V, NX80V, NZ90 and the iPAQs) is off each time it starts. Turn it on under Microphone in the ⋮ menu (Android) or the Machine menu (Linux) while the machine runs. Android asks for permission the first time and arms it when you return to the device. Saving, file work, stopping, reset, sleep and leaving the app turn it off again. On Linux, hiding the device window does too.
 
 ### Psion SIBO
 

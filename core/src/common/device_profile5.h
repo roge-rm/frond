@@ -195,16 +195,15 @@ constexpr DeviceProfile5 clieNxProfile5(DeviceType5 type, const char* name, cons
                                         uint32_t released = 200211, uint32_t halId = 0x63726462 /* crdb */,
                                         size_t norSize = clieNxNorBytes5, size_t bigCard = 0x20000,
                                         uint32_t ram = 16u << 20, uint16_t stripHeight = 330) {
-    const bool available = type != deviceTypeClieNZ90;
     return {type, name, label, DeviceGroup5::sonyClie, released, DeviceCohort5::tg50Nor,
-            available ? DeviceSupport5::desktop : DeviceSupport5::staged,
+            DeviceSupport5::desktop,
             DeviceDetect5::cardHeader, 0x736f6e79 /* sony */, halId,
             DeviceBoard5::pxa250SonyTG50, art,
             {.network = false, .keyboard = true, .serial = true, .usb = true, .fastAudio = false,
              .infrared = true, .bluetooth = false, .sound = true, .microphone = true, .irPhone = true},
             norSize, 0, ram, ram, DisplayMode::mode_320x480, 1u << 6, false,
             DeviceNorLayout5::smallAndBigCards, 0, bigCard, false, 0, 0,
-            {.available = available, .setup = "clie-nx", .width = 320, .height = 480, .stripHeight = stripHeight,
+            {.available = true, .setup = "clie-nx", .width = 320, .height = 480, .stripHeight = stripHeight,
              .appNames = "Date Book|Address|To Do|Memo Pad",
              .buttons = "up|down|app1|app2|app3|app4|home|menu|power|voice|jog-up|jog-down|jog-press|back",
              .homeX = 12, .homeY = 466, .menuX = 36, .menuY = 466,
