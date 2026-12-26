@@ -100,6 +100,16 @@ inline bool emateDiagnostics(frondFirmware::Device device, const QString& sessio
            metadata.split('\n').contains("any-firmware");
 }
 
+// The rx5915's Language setting as a saved session has it ("rom-language english", core MachineSession.h), or empty for
+// the ROM's own.
+inline QString romLanguage(frondFirmware::Device device, const QString& session) {
+    if (!frondFirmware::isRx5915(device) || session.isEmpty()) return {};
+    QByteArray metadata;
+    const bool english = sessionNorStream(session, [](const char*, qsizetype) {}, &metadata) &&
+                         metadata.split('\n').contains("rom-language english");
+    return english ? QStringLiteral("english") : QString();
+}
+
 // The Treo firmware a saved session runs: Unknown for a machine made on other firmware (its "any-firmware" record,
 // core MachineSession.h), even with a stock IPL; old sessions without the record go by the IPL.
 inline treo650Firmware::Variant sessionTreoVariant(const QString& path) {

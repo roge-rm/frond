@@ -98,7 +98,9 @@ class MainWindow : public QMainWindow {
     void duplicateSession(const QString& path);
     void editSession(const QString& path);
     frondSessions::Preferences defaultPreferences(frondFirmware::Device device) const;
-    QString loadPreferences(const QString& path, frondFirmware::Device device, frondSessions::Preferences* prefs);
+    // `source` is the saved session to go by when the machine has no settings yet and its own file isn't there either.
+    QString loadPreferences(const QString& path, frondFirmware::Device device, frondSessions::Preferences* prefs,
+                            const QString& source = {});
     void exportSession(const QString& path);
     void deleteSession(const QString& path);
     QMenu* rowMenu(const QString& path, QWidget* parent);

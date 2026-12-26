@@ -4789,7 +4789,8 @@ void MainWindow::savePeripherals() {
     runningPreferences.peripheralsSet = true;
     if (const auto error = frondSessions::writePreferences(sessionPath, runningPreferences); !error.isEmpty()) failure(error);
 }
-QString MainWindow::loadPreferences(const QString& path, frondFirmware::Device device, frondSessions::Preferences* prefs) {
+QString MainWindow::loadPreferences(const QString& path, frondFirmware::Device device, frondSessions::Preferences* prefs,
+                                    const QString& source) {
     if (frondSessions::readPreferences(path, prefs, frondFirmware::fastByDefault(device))) {
         if (deviceTypeIsJornada5(int(device))) frondSessions::setSpeed(prefs, "original");
         // Peripherals the device hasn't got are dropped in memory only; the file keeps them until the next save.
@@ -4807,6 +4808,7 @@ QString MainWindow::loadPreferences(const QString& path, frondFirmware::Device d
     // choice: it keeps the controls left of the screen and takes the old global peripherals.
     prefs->jogControls = frondSessions::JogControls::screen;
     prefs->peripheralsSet = false;
+    prefs->romLanguage = frondAudio::romLanguage(device, source.isEmpty() ? path : source);
     migratePeripherals(prefs);
     frondSessions::dropAbsentPeripherals(device, prefs);
     return frondSessions::writePreferences(path, *prefs);
@@ -5519,11 +5521,11 @@ void MainWindow::launch(const QString& target, QStringList arguments, frondFirmw
             sessionLock.reset(); return failure(error);
         }
     }
-    if (const auto error = loadPreferences(target, startDevice, &runningPreferences); !error.isEmpty()) {
+    const auto sourceSession = !arguments.isEmpty() && !arguments.first().startsWith("--") ? arguments.first() : QString();
+    if (const auto error = loadPreferences(target, startDevice, &runningPreferences, sourceSession); !error.isEmpty()) {
         sessionLock.reset(); return failure(error);
     }
     runningDevice = startDevice == frondFirmware::Device::automatic ? frondFirmware::Device::tx : startDevice;
-    const auto sourceSession = !arguments.isEmpty() && !arguments.first().startsWith("--") ? arguments.first() : QString();
     emateDiagnostics = frondAudio::emateDiagnostics(runningDevice, sourceSession,
         frondFirmware::storedPrimaryFirmware(firmwareRoot(), runningDevice));
     if (deviceTypeIsWorkabout5(int(runningDevice))) {

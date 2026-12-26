@@ -29,6 +29,26 @@ class Rx5915FirmwareTest {
         assertEquals("", english.forDevice(device, Device.byId("hp-ipaq-rx1950")!!).romLanguage)
     }
 
+    // An import has no settings, so the language comes from the "rom-language english" its session records.
+    @Test fun importKeepsRecordedLanguage() {
+        fun put(n: Long, bytes: Int) = ByteArray(bytes) { (n shr 8 * it).toByte() }
+        fun session(device: String, metadata: String): java.io.File {
+            val nor = ByteArray(4096) { 1 }
+            val body = java.io.ByteArrayOutputStream()
+            java.util.zip.DeflaterOutputStream(body).use { it.write(metadata.toByteArray()); it.write(nor) }
+            return tmp.newFile().also {
+                it.writeBytes(put(0x19800819, 4) + put(9, 4) + device.toByteArray().copyOf(32) + ByteArray(8) +
+                    put(metadata.length.toLong(), 8) + put(nor.size.toLong(), 8) + ByteArray(24) + put(0, 4) + body.toByteArray())
+            }
+        }
+        val english = "saved-at 1\nloader-language 1036\nrom-language english\n"
+        val imported = Sessions.importedSettings(session(device.id, english), device)
+        assertEquals(MachineSettings.defaults(device).copy(romLanguage = "english"), imported)
+        assertEquals(MachineSettings.defaults(device), Sessions.importedSettings(session(device.id, "saved-at 1\n"), device))
+        val rx1950 = Device.byId("hp-ipaq-rx1950")!!
+        assertEquals(MachineSettings.defaults(rx1950), Sessions.importedSettings(session(rx1950.id, english), rx1950))
+    }
+
     // FROND_RX5915_DUMP names a dsk1-raw.bin. Skips without it.
     @Test fun dumpAccepted() {
         val path = System.getenv("FROND_RX5915_DUMP")

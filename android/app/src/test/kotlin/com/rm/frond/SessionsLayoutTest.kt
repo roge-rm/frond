@@ -525,8 +525,8 @@ class SessionsLayoutTest {
     }
 
     // v9 with one NAND descriptor (kind 4) of `units` 528-byte units.
-    private fun v9WithNand(generation: Long, units: Long = 2048): ByteArray {
-        val name = "palm-tx".toByteArray(Charsets.US_ASCII).copyOf(32)
+    private fun v9WithNand(generation: Long, units: Long = 2048, device: String = "palm-tx"): ByteArray {
+        val name = device.toByteArray(Charsets.US_ASCII).copyOf(32)
         val nandName = NAND_FILE.toByteArray(Charsets.US_ASCII).copyOf(32)
         return put32(0x19800819) + put32(9) + name +
             put32(0) + put32(0) + ByteArray(40) + put32(1) +
@@ -597,10 +597,97 @@ class SessionsLayoutTest {
             val copy = File(tmp.root, "holes-copy-$device")
             assertNull(copyMachine(dir, copy, 64L shl 20))
             assertArrayEquals(File(dir, NAND_FILE).readBytes(), File(copy, NAND_FILE).readBytes())
-            val blocks = ProcessBuilder("stat", "-c", "%b", File(copy, NAND_FILE).path).start().inputStream.bufferedReader().readText().trim().toLong()
-            assertEquals(device, device == "hp-ipaq-rx5915", blocks * 512 < 4L shl 20)
+            assertEquals(device, device == "hp-ipaq-rx5915", blocksOf(File(copy, NAND_FILE)) * 512 < 4L shl 20)
         }
     }
+
+    // The rx5915's flash at its real size, plain as Android's own zip has it and packed as the desktop's export: both
+    // import with their holes, before or after the session.
+    @Test fun fullFlashImports() {
+        val zeros = ByteArray(1 shl 20)
+        val written = zeros.copyOf().also { it.fill(0x5a, 0, 2048) }
+        val crcs = listOf(zeros, written).map { b -> CRC32().also { it.update(b) }.value }
+        val table = ByteArrayOutputStream().also { t -> repeat(2112) { i -> t.write(put32(crcs[if (i == 1000) 1 else 0])) } }.toByteArray()
+        val header = "FRONDNA".toByteArray(Charsets.US_ASCII) + byteArrayOf(0) + put32(2) + put32(512) + put64(2048L shl 20) +
+            put32(0) + put64(2) + put64(64 + (2112L shl 20)) + put32(1L shl 20) + put64(64L shl 20) + ByteArray(8)
+        put32(CRC32().also { it.update(header); it.update(table) }.value).copyInto(header, 24)
+        fun flash(out: java.io.OutputStream) {
+            out.write(header)
+            repeat(2112) { out.write(if (it == 1000) written else zeros) }
+            out.write(table)
+        }
+        val session = v9WithNand(2, 4L shl 20, "hp-ipaq-rx5915")
+        val archive = File(tmp.root, "full.zip")
+        for ((name, first) in listOf(NAND_FILE to true, "$NAND_FILE.gz" to true, NAND_FILE to false)) {
+            java.util.zip.ZipOutputStream(archive.outputStream().buffered()).use { zip ->
+                zip.setLevel(1)
+                val nand = {
+                    zip.putNextEntry(java.util.zip.ZipEntry(name))
+                    if (name == NAND_FILE) flash(zip) else java.util.zip.GZIPOutputStream(zip).also { flash(it); it.finish() }
+                    zip.closeEntry()
+                }
+                if (first) nand()
+                zip.putNextEntry(java.util.zip.ZipEntry("session.frond")); zip.write(session); zip.closeEntry()
+                if (!first) nand()
+            }
+            val dest = tmp.newFolder("full-$first-$name")
+            assertTrue(archive.inputStream().use { unzipPackable(it, dest) })
+            val got = File(dest, NAND_FILE)
+            assertEquals(64 + (2112L shl 20) + 4 * 2112, got.length())
+            assertTrue(name, blocksOf(got) * 512 < 8L shl 20)
+            assertNull(checkImportedSiblings(dest, File(dest, "session.frond")))
+            dest.deleteRecursively()
+        }
+        archive.delete()
+        // Another machine's plain flash stops at its own limit, and leaves nothing.
+        val small = tmp.newFolder("small")
+        val other = ByteArrayOutputStream()
+        java.util.zip.ZipOutputStream(other).use { zip ->
+            zip.setLevel(1)
+            zip.putNextEntry(java.util.zip.ZipEntry("session.frond")); zip.write(v9WithNand(2, 4L shl 20, "hp-ipaq-rx1950")); zip.closeEntry()
+            zip.putNextEntry(java.util.zip.ZipEntry(NAND_FILE)); repeat(266) { zip.write(zeros) }; zip.closeEntry()
+        }
+        assertFalse(unzipPackable(ByteArrayInputStream(other.toByteArray()), small))
+        assertFalse(File(small, NAND_FILE).exists() || File(small, ".$NAND_FILE.tmp-unzip").exists())
+    }
+
+    // An unfinished save's journal goes into the duplicate, which keeps the flash's holes too.
+    @Test fun settledFlashCopyKeepsItsHoles() {
+        val size = 32 shl 20
+        fun nandOf(generation: Long, body: ByteArray): ByteArray {
+            val side = body.size / 33
+            val table = (0 until (body.size + (1 shl 20) - 1) / (1 shl 20)).fold(ByteArray(0)) { t, i ->
+                t + put32(CRC32().also { it.update(body, i shl 20, minOf(1 shl 20, body.size - (i shl 20))) }.value) }
+            val header = "FRONDNA".toByteArray(Charsets.US_ASCII) + byteArrayOf(0) + put32(2) + put32(512) +
+                put64((body.size - side).toLong()) + put32(0) + put64(generation) + put64(64L + body.size) + put32(1L shl 20) +
+                put64(side.toLong()) + ByteArray(8)
+            put32(CRC32().also { it.update(header); it.update(table) }.value).copyInto(header, 24)
+            return header + body + table
+        }
+        val before = ByteArray(size + (1 shl 20)).also { it.fill(1, 20 shl 20, (20 shl 20) + 4096) }
+        val change = ByteArray(4096) { 7 }
+        val after = before.copyOf().also { change.copyInto(it, 5 shl 20) }
+        val dir = tmp.newFolder("settled-flash")
+        File(dir, "session.frond").writeBytes(v9WithNand(2, size / 512L, "hp-ipaq-rx5915"))
+        File(dir, NAND_FILE).writeBytes(nandOf(1, before))
+        val table = nandOf(2, after).let { it.copyOfRange(64 + after.size, it.size) }
+        val body = "FRONDJNL".toByteArray(Charsets.US_ASCII) + put32(2) + put32(0) + put64(after.size.toLong()) + put64(1) +
+            put64(2) + put64(1) + put64(table.size / 4L) + ByteArray(8) + put64(5L shl 20) + put32(change.size.toLong()) + change + table
+        File(dir, "$NAND_FILE.journal-2").writeBytes(body + "FRONDEND".toByteArray(Charsets.US_ASCII) +
+            put32(CRC32().also { it.update(body) }.value) + put32(0))
+        val copy = File(tmp.root, "settled-flash-copy")
+        assertNull(copyMachine(dir, copy, 64L shl 20))
+        assertArrayEquals(nandOf(2, after), File(copy, NAND_FILE).readBytes())
+        assertFalse(File(copy, "$NAND_FILE.journal-2").exists())
+        assertTrue(blocksOf(File(copy, NAND_FILE)) * 512 < 4L shl 20)
+        val stopped = File(tmp.root, "settled-flash-stopped")
+        var asked = 0
+        assertEquals(COPY_CANCELLED, copyMachine(dir, stopped, 64L shl 20, cancelled = { ++asked > 5 }))
+        assertFalse(stopped.exists())
+    }
+
+    private fun blocksOf(file: File) = ProcessBuilder("stat", "-c", "%b", file.path).start().inputStream.bufferedReader()
+        .readText().trim().toLong()
 
     @Test fun v9NandFile() {
         val dir = tmp.newFolder("v9")

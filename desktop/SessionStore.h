@@ -771,6 +771,12 @@ inline quint64 maxNandBytes(frondFirmware::Device device) {
     return frondFirmware::isRx5915(device) ? frondSdFile::maxNandRawBytes : 264ull << 20;
 }
 
+// The largest nand.frondnand: the raw bytes can be padded to a MiB, then a header and one CRC per MiB.
+inline quint64 maxNandFileBytes(frondFirmware::Device device) {
+    const auto mib = (maxNandBytes(device) >> 20) + 1;
+    return frondSdFile::headerBytes + (mib << 20) + 4 * mib;
+}
+
 inline QString checkImportedSiblings(const QString& dir, const QString& frond, bool swap = false, bool cfSwap = false, bool packedNand = false) {
     const auto mismatch = QStringLiteral("That machine's card files don't match.");
     QFile file(frond);
@@ -2187,9 +2193,11 @@ inline QString importArchive(const QString& folder, const QString& from, QString
             name != "ms.frondms" && name != "ms.frondmsp" && name != "nand.frondnand" &&
             name != "slot.json" && name != "slot2.json" && name != "session.frond.settings.json" && !zaurusFileName(name) && !siboCard) return invalid;
         if (name == "session.frond" && ++sessions > 1) return invalid;
-        const bool n900Emmc = name == "sd2.frondsd" && readHeader(staged.filePath("session.frond")).device == "nokia-n900";
+        const auto archived = readHeader(staged.filePath("session.frond")).device;
+        const bool n900Emmc = name == "sd2.frondsd" && archived == "nokia-n900";
         const quint64 limit = siboCard ? siboSsdLimit(name.mid(6))
                             : n900Emmc ? nokiaN900EmmcBytes5 + (1ull << 20)
+                            : name == "nand.frondnand" ? maxNandFileBytes(frondFirmware::deviceFromId(archived))
                             : name == zaurusCf ? (1ull << 37)
                             : name == zaurusCfId || name == zaurusCfCommit ? 32
                             : name == zaurusNand ? spitzLargeNandDbkSize
@@ -2206,7 +2214,8 @@ inline QString importArchive(const QString& folder, const QString& from, QString
             qint64 size;
             bool sparse;
             bool cancelled = false;
-        } write{file, progress, qint64(entry.m_uncomp_size), n900Emmc || name == zaurusCf || name == zaurusExternalCf};
+        } write{file, progress, qint64(entry.m_uncomp_size), n900Emmc || name == zaurusCf || name == zaurusExternalCf ||
+                                                                      sparseNand(archived, name)};
         const auto append = [](void* context, mz_uint64 offset, const void* bytes, size_t size) -> size_t {
             auto& state = *static_cast<Write*>(context);
             const auto limit = mz_uint64(state.size);

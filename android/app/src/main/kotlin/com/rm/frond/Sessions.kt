@@ -201,6 +201,16 @@ object Sessions {
         } == true
     }
 
+    // The rx5915's Language setting as a saved session has it ("rom-language english", core MachineSession.h), or "" for
+    // the ROM's own.
+    internal fun romLanguage(file: File, device: Device): String {
+        if (!device.rx5915) return ""
+        val metadata = java.io.ByteArrayOutputStream()
+        return withNor(file, device, metadata = metadata) { _, _ ->
+            "english".takeIf { "rom-language $it" in metadata.toString(Charsets.US_ASCII.name()).lineSequence() }
+        }.orEmpty()
+    }
+
     fun norMd5(file: File, supportedSizes: Set<Long>? = null): String? = withNor(file, supportedSizes = supportedSizes) { input, size ->
         val digest = java.security.MessageDigest.getInstance("MD5")
         val buffer = ByteArray(1 shl 16)
@@ -580,6 +590,10 @@ object Sessions {
 
     internal fun deviceIdOf(file: File): String? = header(file)?.takeIf { it.magic == MAGIC }?.device
 
+    // An import has no settings of its own here, except what the session itself records.
+    internal fun importedSettings(frond: File, device: Device) =
+        MachineSettings.defaults(device).copy(romLanguage = romLanguage(frond, device))
+
     // Copies a picked .frond or a zip of packable files in as a new session. Returns an error message or null.
     fun import(context: Context, from: Uri): String? {
         val id = UUID.randomUUID().toString()
@@ -650,7 +664,7 @@ object Sessions {
             val name = freeName(context, displayName(context, from)?.substringBeforeLast('.')?.takeIf { it.isNotBlank() } ?: device.label)
             // The packed card becomes a new card in Cards.
             Cards.adoptImportedCard(folder(context), dest, "$name card", preserveLinkedKey = linked)?.let { return it }
-            write(context, Session(id, name, device, System.currentTimeMillis(), 0L, dest, settings = MachineSettings.defaults(device)))
+            write(context, Session(id, name, device, System.currentTimeMillis(), 0L, dest, settings = importedSettings(File(dest, "session.frond"), device)))
             return null
         } catch (e: Exception) {
             return "Couldn't save the session."
@@ -1115,7 +1129,7 @@ internal fun unzipPackable(input: java.io.InputStream, dest: File, nandMax: Long
                 ssdBytes += target.length()
                 continue
             }
-            if (!entry.isDirectory && name == "$NAND_FILE.gz") {
+            if (!entry.isDirectory && (name == NAND_FILE || name == "$NAND_FILE.gz")) {
                 // A desktop export carries the NAND packed; the gzip stream checks its CRC and size.
                 if (File(dest, NAND_FILE).exists()) continue
                 val part = File(dest, ".$NAND_FILE.tmp-unzip")
@@ -1125,7 +1139,8 @@ internal fun unzipPackable(input: java.io.InputStream, dest: File, nandMax: Long
                 })
                 try {
                     // Its runs of zeros stay holes: a large flash is mostly erased.
-                    ZaurusImages.copyImage(java.util.zip.GZIPInputStream(zip.nonClosing(), 1 shl 16), part, limit,
+                    val bytes = if (name == NAND_FILE) zip else java.util.zip.GZIPInputStream(zip.nonClosing(), 1 shl 16)
+                    ZaurusImages.copyImage(bytes, part, limit,
                         sparse = true, message = "The NAND is too big.")
                 } catch (e: Exception) {
                     part.delete()
@@ -1211,6 +1226,30 @@ private fun copyHoled(source: File, target: File, check: () -> Unit) {
     }
 }
 
+// Writes a file and leaves the runs of zeros in it as holes. `check` runs before each write.
+private class HoledOutput(target: File, private val check: () -> Unit) : java.io.OutputStream() {
+    private val file = java.io.RandomAccessFile(target, "rw").also { it.setLength(0) }
+
+    override fun write(byte: Int) = write(byteArrayOf(byte.toByte()), 0, 1)
+
+    override fun write(bytes: ByteArray, offset: Int, count: Int) {
+        check()
+        var at = offset
+        val end = offset + count
+        while (at < end) {
+            val n = minOf(1 shl 16, end - at)
+            if ((at until at + n).all { bytes[it] == 0.toByte() }) file.seek(file.filePointer + n)
+            else file.write(bytes, at, n)
+            at += n
+        }
+    }
+
+    override fun close() = file.use {
+        it.setLength(it.filePointer)
+        it.fd.sync()
+    }
+}
+
 // Copies a machine folder's session, settings, cards and NAND file into `dest`, which must not exist,
 // settling an unfinished card or NAND save on the way. The session file is named session.frond. Returns an error
 // message, or null; `dest` is removed on any failure or cancel (COPY_CANCELLED). `free` is the room left on the disk.
@@ -1237,10 +1276,11 @@ internal fun copyMachine(from: File, dest: File, free: Long, copyCard: Boolean =
     } + settles.mapNotNull { s -> s.full?.takeIf { files.none { f -> f.name == s.sibling } }?.let { s.sibling to it } })
     val ssds = try { siboSsdFiles(from) } catch (_: IOException) { return "Couldn't read SSD files." }
     // The rx5915's 2 GB flash is mostly holes, and the copy keeps them.
-    val sparseNand = frond != null && settles.none { it.sibling == NAND_FILE && it.journal != null } &&
-        frondDevice(frond) == "hp-ipaq-rx5915"
+    val sparseNand = frond != null && frondDevice(frond) == "hp-ipaq-rx5915"
+    val nandJournal = settles.firstOrNull { it.sibling == NAND_FILE }?.journal
     val needed = entries.filter { it.first != ZaurusImages.CF }
-        .sumOf { if (sparseNand && it.first == NAND_FILE) allocatedSize(it.second) else it.second.length() } + ssds.sumOf { it.length() }
+        .sumOf { if (sparseNand && it.first == NAND_FILE) allocatedSize(it.second) + (nandJournal?.length() ?: 0L)
+            else it.second.length() } + ssds.sumOf { it.length() }
     if (free < needed + (16L shl 20)) return "Not enough free space to duplicate this machine. It needs ${needed / 1_000_000 + 1} MB."
     return try {
         if (!dest.mkdirs() || !File(dest, COPY_PART).createNewFile()) throw IOException("no folder")
@@ -1267,7 +1307,9 @@ internal fun copyMachine(from: File, dest: File, free: Long, copyCard: Boolean =
                 continue
             }
             if (sparseNand && name == NAND_FILE) {
-                copyHoled(source, target) { if (cancelled()) throw CancellationException() }
+                val check = { if (cancelled()) throw CancellationException() }
+                if (nandJournal == null) copyHoled(source, target, check)
+                else HoledOutput(target, check).use { writeSettledSd(source, nandJournal, it) }
                 continue
             }
             target.outputStream().use { out ->
