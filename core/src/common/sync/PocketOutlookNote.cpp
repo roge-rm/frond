@@ -176,6 +176,7 @@ bool RraNoteContentsDiffer(const RraRecord& a, const RraRecord& b) {
 void KeepRraNoteText(RraRecord& note, const RraRecord& was) { SetText(note, textId, Text(was, textId)); }
 std::string RraNotePath(const RraRecord& note) { return Text(note, pathId); }
 bool RraNoteIsFile(const std::string& path) { return SameName(Category(path), "Frond Sync"); }
+bool RraNoteIsShown(const std::string& path) { return IsNote(path) && !RraNoteIsFile(path) && !SameName(Category(path), "Templates"); }
 std::string RraNoteFile(const std::string& path) { return Lower(path.substr(path.find('\\') + 1)); }
 std::string RraNoteKey(const std::string& path) { return Lower(path); }
 

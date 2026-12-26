@@ -610,7 +610,7 @@ std::string ActiveSyncSession::ReplicatePocketOutlook(FrondRapi* client, SyncPro
         counts.toDevice += each.toDevice, counts.fromDevice += each.fromDevice, counts.deleted += each.deleted;
         counts.conflicts += each.conflicts, counts.skipped += each.skipped;
         counts.unfinished |= each.unfinished, counts.deletesWait |= each.deletesWait;
-        counts.heldBack += each.heldBack, counts.changedOccurrences += each.changedOccurrences;
+        counts.heldBack += each.heldBack, counts.changedOccurrences += each.changedOccurrences, counts.untyped += each.untyped;
         if (each.files) files = each.files;
     } catch (const std::runtime_error& failed) {
         if (kinds.size() > 1 && !lost()) profile.Log(key, std::string("ActiveSync: Pocket Outlook: ") + PocketOutlookName(kinds[at]) + ": " + failed.what());
@@ -625,8 +625,9 @@ std::string ActiveSyncSession::ReplicatePocketOutlook(FrondRapi* client, SyncPro
     summary += ".";
     if (counts.heldBack) summary += " Memos that stay in the profile: " + std::to_string(counts.heldBack) + ".";
     if (counts.changedOccurrences) summary += " Changed occurrences that stay on the handheld: " + std::to_string(counts.changedOccurrences) + ".";
+    if (counts.untyped) summary += " Notes without typed text that stay on the handheld: " + std::to_string(counts.untyped) + ".";
     if (failure.empty()) return summary;
-    if (counts.toDevice || counts.fromDevice || counts.deleted || counts.conflicts || counts.skipped || counts.heldBack || counts.changedOccurrences) profile.Log(key, "ActiveSync: " + summary);
+    if (counts.toDevice || counts.fromDevice || counts.deleted || counts.conflicts || counts.skipped || counts.heldBack || counts.changedOccurrences || counts.untyped) profile.Log(key, "ActiveSync: " + summary);
     throw std::runtime_error(failure);
 }
 
