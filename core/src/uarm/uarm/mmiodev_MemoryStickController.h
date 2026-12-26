@@ -40,6 +40,18 @@ struct MemoryStickController* msCtrlrInit(struct ArmMem *physMem, uint32_t baseA
 MemoryStickController* msCtrlrInitHhe(HheSoc& soc);
 MemoryStickController* msCtrlrInitForSlot(MemoryStickSlot& slot);
 
+// The camera port of the NX models, at 0x58, 0x190 and 0x1c0 to 0x1db.
+class MsCtrlrCameraPort {
+   public:
+    virtual ~MsCtrlrCameraPort() = default;
+    virtual bool Access(uint32_t offset, unsigned size, bool write, void* buffer) = 0;
+    virtual bool Interrupt() const = 0;
+};
+
+// Makes the camera port registers read 0 and take writes, as with no camera running.
+void msCtrlrSetIdleCamera(MemoryStickController *);
+// Hands the camera port registers and their share of the interrupt to the camera.
+void msCtrlrSetCamera(MemoryStickController *, MsCtrlrCameraPort *);
 void msCtrlrReset(MemoryStickController *);
 void msCtrlrDiscardSaveImage(MemoryStickController *);
 // Destroy only after the owning SoC can no longer dispatch its bus callbacks.

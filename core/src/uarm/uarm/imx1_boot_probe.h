@@ -5,6 +5,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 #include "imx1_bootstrap.h"
@@ -102,6 +103,7 @@ struct Imx1ProbeOptions {
     bool graphicsIrqA13 = false;
     bool graphicsVirtualA4SourceOver = false;
     bool graphicsVirtualPackedMono = false;
+    Imx1Board board = Imx1Board::zodiac;
     Imx1GraphicsMode2Route graphicsMode2Route = Imx1GraphicsMode2Route::unknown;
     bool graphicsRawAuxKnown = false;
     uint32_t graphicsRawAux = 0;
@@ -117,6 +119,8 @@ struct Imx1ProbeOptions {
     bool gpioAInputKnown = false;
     uint32_t gpioAInput = 0;
     bool gpioBInputKnown = false;
+    // Port C's levels, pins 0 to 15, for the CLIÉ board only. The Zodiac's ROM never reads the port.
+    uint16_t gpioCInput = 0;
     uint32_t gpioBInput = 0;
     bool gpioDInputKnown = false;
     uint32_t gpioDInput = 0;
@@ -348,6 +352,11 @@ uint16_t imx1MachinePcmLastTransmitted(const Imx1Machine*);
 // Sends each 16-bit word SSI1 finishes and its slot (0 the frame sync slot) to hook, on the thread that runs
 // the machine, in guest time order. Kept through state loads; null stops it.
 void imx1MachineSetPcmOutput(Imx1Machine*, void (*hook)(void*, uint16_t word, unsigned slot), void* context);
+// The PWM's square wave: its clock in Hz, and the clocks in a period (0 for no tone) and in its high part. The hook is
+// called before each write to the PWM.
+struct Imx1MachineTone { uint64_t rateNumerator = 0, rateDenominator = 0; uint32_t period = 0, high = 0; };
+Imx1MachineTone imx1MachineTone(const Imx1Machine*);
+void imx1MachineSetToneHook(Imx1Machine*, void (*hook)(void*), void* context);
 // Leaves the YMF768's FM out of the PCM output's words (the chip still runs and mixes as before, so nothing the
 // guest sees or saves changes). Kept through state loads; off at first.
 void imx1MachineSetFmOutputMuted(Imx1Machine*, bool muted);
@@ -362,6 +371,8 @@ struct Imx1MachineAudio {
     uint64_t rateNumerator = 0, rateDenominator = 0;
     uint32_t gpioDDirection = 0, gpioDInUse = 0, gpioDData = 0, gpioDOutputSelect = 0;
     uint32_t lcdcPwmr = 0;
+    // Port B's outputs that are driven from their data register, and that register.
+    uint32_t gpioBDriven = 0, gpioBData = 0;
 };
 Imx1MachineAudio imx1MachineAudio(const Imx1Machine*);
 Imx1MachineBoundedRun imx1MachineRunBounded(Imx1Machine*, const Imx1MachineBounds&);
@@ -524,6 +535,29 @@ Imx1BootstrapAccess imx1MachineSetZodiacControl(Imx1Machine*, Imx1ZodiacControl,
 // scale 1024) turns into its full +-32767. The raw words are first = 512 - x and second = 512 + y.
 inline constexpr int imx1ZodiacStickTravel = 511;
 Imx1BootstrapAccess imx1MachineSetZodiacStick(Imx1Machine*, int x, int y, bool commit = true);
+// The CLIÉ board (Imx1ProbeOptions::board clieTj), between runs: the keys held, as Imx1ClieBoard::Key bits, the
+// converter's next samples, and its LCD registers and palette. Null for a Zodiac.
+Imx1BootstrapAccess imx1MachineSetClieKeys(Imx1Machine*, uint32_t pressed);
+// A CLIÉ's USB device controller from the host side, between runs.
+void imx1MachineSetClieUsbCable(Imx1Machine*, bool attached);
+bool imx1MachineClieUsbReset(Imx1Machine*);
+void imx1MachineClieUsbFrame(Imx1Machine*);
+UsbPacketResult imx1MachineClieUsbSetup(Imx1Machine*, const uint8_t* data);
+// Endpoint 0 is the data or status stage of the request under way.
+UsbPacketResult imx1MachineClieUsbOut(Imx1Machine*, uint8_t endpoint, const uint8_t* data, unsigned size);
+UsbPacketResult imx1MachineClieUsbIn(Imx1Machine*, uint8_t endpoint, uint8_t* data, unsigned* size, bool take);
+// The camera of a CLIÉ TJ27 or TJ37, kept by the caller for the machine's life.
+void imx1MachineSetCamera(Imx1Machine*, Imx1CameraPort* camera);
+// The TJ37's wireless LAN card, kept the same way, with its state in the machine's. Anything the caller does to the
+// card between runs goes in a change, so its interrupt line follows.
+void imx1MachineSetWifiCard(Imx1Machine*, Imx1CardPort* card);
+void imx1MachineChangeWifiCard(Imx1Machine*, const std::function<void()>& change);
+// A CLIÉ's Memory Stick controller, kept by the caller for the machine's life. Its state goes in the machine's.
+void imx1MachineSetMemoryStick(Imx1Machine*, Imx1MemoryStick* stick);
+Imx1BootstrapAccess imx1MachineSetClieSamples(Imx1Machine*, const Imx1ClieBoard::Samples&);
+const Imx1ClieBoard* imx1MachineClieBoard(const Imx1Machine*);
+// SDRAM as it is in memory, without the caches: what the LCD controller reads. Null outside it or before its set-up.
+const uint8_t* imx1MachinePeekRam(const Imx1Machine*, uint32_t address, uint32_t size);
 // v2 requires counters; absolute counters/recent rows are u64, memory stays u32.
 // A configured diagnosticSnapshot retains recent entries, without automatic emission.
 struct Imx1MachineDiagnosticSink {

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "BatteryPower.h"
+#include "ds2761.h"
 
 #include <array>
 
@@ -9,7 +9,6 @@ struct Bcm2035;
 
 class Treo650Asic6 {
 public:
-    Treo650Asic6();
     void SetTrace(bool value) { trace = value; }
     bool Access(uint32_t offset, uint_fast8_t size, bool write, void* data, uint64_t now = 0);
     bool LedOn(unsigned channel, uint64_t now) const;
@@ -25,18 +24,18 @@ public:
 
     template <typename T>
     void LedState(T& helper) { for (auto& time : ledStart) helper.Do64(time); }
-    void SetBattery(const BatteryPower& battery);
-    void SetBatteryCurrent(const BatteryPower& battery, bool chargerEnabled);
+    // The DS2761 on the ASIC's 1-Wire master.
+    Ds2761& Battery() { return battery; }
     void Reset();
 
     template <typename T>
     void State(T& helper) {
-        uint8_t phase = static_cast<uint8_t>(wirePhase);
+        uint8_t phase = static_cast<uint8_t>(battery.phase);
         helper.DoBuffer(uart.data(), uart.size()).DoBuffer(uartDivisor.data(), uartDivisor.size())
-            .DoBuffer(batteryMemory.data(), batteryMemory.size())
-            .DoBuffer16(registers.data(), registers.size()).Do32(wireIndex)
+            .DoBuffer(battery.memory.data(), battery.memory.size())
+            .DoBuffer16(registers.data(), registers.size()).Do32(battery.index)
             .Do(typename T::Pack8() << phase << wireReply);
-        wirePhase = static_cast<WirePhase>(phase);
+        battery.phase = static_cast<Ds2761::Phase>(phase);
     }
 
     template <typename T>
@@ -58,15 +57,11 @@ public:
 
     bool StateValid() const {
         return uartRxStart < uartRx.size() && uartRxCount <= uartRx.size() && uartTxDelay <= 2 &&
-               wirePhase <= WirePhase::idle && wireIndex <= batteryMemory.size() &&
-               (wirePhase != WirePhase::matchRom || wireIndex < batteryId.size());
+               battery.StateValid();
     }
 
 private:
-    enum class WirePhase { romCommand, readRom, matchRom, function, readAddress, writeAddress, read, write, idle };
-
     uint8_t AccessUart(uint32_t offset, bool write, uint8_t value);
-    uint8_t TransferBatteryByte(uint8_t input);
     uint8_t UartInterruptId() const;
 
     // The DAL's companion USB cable input and event (HAL descriptor 0xb3).
@@ -82,10 +77,8 @@ private:
 
     std::array<uint8_t, 8> uart{};
     std::array<uint8_t, 2> uartDivisor{};
-    std::array<uint8_t, 8> batteryId{0x30, 1};
-    std::array<uint8_t, 256> batteryMemory{};
-    WirePhase wirePhase = WirePhase::romCommand;
-    unsigned wireIndex = 0;
+    // Dynapack 1750 mAh pack.
+    Ds2761 battery{1750};
     uint8_t wireReply = 0xff;
     bool trace = false;
     std::array<uint16_t, 0xd2 / 2> registers{};

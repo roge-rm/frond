@@ -100,6 +100,20 @@ struct DirectNAND *directNandInit(struct ArmMem *physMem, struct Reschedule resc
     return directNand;
 }
 
+// Each 16-bit bus cycle clocks one byte out of the 8-bit chip, on the low byte lane. A word read is two cycles.
+static bool directNandPrvBurstF(void *userData, uint32_t, uint_fast8_t size, bool write, void *buf) {
+    auto *directNand = (struct DirectNAND *)userData;
+    if (write || size > 32) return false;
+    memset(buf, 0, size);
+    for (unsigned i = 0; i < size; i += 2)
+        if (!nandRead(directNand->nand, false, false, (uint8_t *)buf + i)) return false;
+    return true;
+}
+
+bool directNandMapBurstWindow(struct DirectNAND *directNand, struct ArmMem *physMem, uint32_t base, uint32_t size) {
+    return memRegionAdd(physMem, base, size, directNandPrvBurstF, directNand);
+}
+
 void directNandPeriodic(struct DirectNAND *directNand) { nandPeriodic(directNand->nand); }
 
 bool directNandTaskRequired(struct DirectNAND *nand) { return nandTaskRequired(nand->nand); }

@@ -21,6 +21,8 @@ class Imx1Gpio {
     Imx1GpioAccess updateInput(unsigned port, uint32_t sample, uint32_t known);
     // Change only lanes owned by an explicit diagnostic baseline.
     Imx1GpioAccess transitionInput(unsigned port, uint32_t sample, uint32_t mask);
+    // SWR's reset: every register of the port goes back, and the outside levels stay.
+    void softwareReset(unsigned port);
     Imx1GpioLine interruptOutput(unsigned port) const {
         if (port >= 4) return Imx1GpioLine::unknown;
         const auto& p = ports[port];
@@ -80,6 +82,7 @@ class Imx1Gpio {
         uint32_t pad = 0;
         uint32_t padKnown = 0;
     } ports[4];
+    static void resetRegisters(Port& port, unsigned index);
     static void resolvePad(Port& port);
     static Imx1GpioAccess updateInterrupts(Port& next, const Port& old, unsigned index, bool sampleEvent);
 };

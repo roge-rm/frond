@@ -107,6 +107,7 @@ void HheBcmCf::reset() {
     phy = {};
     radio = {};
     psmStarted = false;
+    maskHalfWritten = false;
     now = 0;
     channel = 0;
     ap.reset();
@@ -170,7 +171,7 @@ bool HheBcmCf::access(uint32_t offset, unsigned width, bool write, uint32_t& val
 }
 
 bool HheBcmCf::irq() const {
-    return powered && (cores[d11][irqStatus / 4] & cores[d11][irqMask / 4]);
+    return powered && !maskHalfWritten && (cores[d11][irqStatus / 4] & cores[d11][irqMask / 4]);
 }
 
 uint32_t* HheBcmCf::objectWord() {
@@ -190,11 +191,12 @@ uint32_t HheBcmCf::readCore(unsigned core, unsigned offset, unsigned width) {
     if (core == d11) {
         if (width == 2 && offset >= pioBase && offset < pioEnd)
             return readPio((offset - pioBase) / 0x10, offset & 0xf);
-        if (offset == txStatus0 && width == 4) {
+        if (address == txStatus0 && (width == 4 || (width == 2 && !(offset & 1)))) {
+            // A status goes with its high half, so a driver that reads halves reads the low one first.
             if (txStatus.empty()) return 0;
             const uint32_t status = (uint32_t(txStatus.front()) << 16) | 0x13;
-            txStatus.pop_front();
-            return status;
+            if (offset + width == txStatus0 + 4) txStatus.pop_front();
+            return (status >> shift) & mask;
         }
         if (offset == txStatus1 && width == 4) return 0;
         if (offset == 0x180 && width == 4) return uint32_t(now / 1000);
@@ -232,6 +234,9 @@ void HheBcmCf::writeCore(unsigned core, unsigned offset, unsigned width, uint32_
             reg &= ~((value << shift) & mask);
             return;
         }
+        // ASSUMPTION "BCM CF interrupt mask": a mask written in halves counts from its second one, the high half. The
+        // drivers write it with interrupts on, and an interrupt between the halves would leave the low one off.
+        if (address == irqMask) maskHalfWritten = width == 2 && offset == irqMask;
         if (address == objectData) {
             if (auto* word = objectWord()) *word = merge(*word);
             if (regs[objectAddress / 4] & incrementWrite) ++regs[objectAddress / 4];
@@ -376,8 +381,8 @@ void HheBcmCf::transmitPacket(const Frame& packet) {
 
 template <class State>
 void HheBcmCf::state(State& archive) {
-    uint16_t version = 4;
-    archive.Do16(version).Require(version == 3 || version == 4, "BCM CF state version")
+    uint16_t version = 5;
+    archive.Do16(version).Require(version >= 3 && version <= 5, "BCM CF state version")
         .DoBool(powered).DoBuffer(configuration.data(), configuration.size());
     for (auto& core : cores) archive.DoBuffer32(core.data(), core.size());
     for (auto& bank : objectRam) archive.DoBuffer32(bank.data(), bank.size());
@@ -400,6 +405,7 @@ void HheBcmCf::state(State& archive) {
     if (version >= 4) archive.DoBool(networkAvailable);
     else if (archive.ok()) networkAvailable = networkAvailable || ap.associated() ||
         !rxFifo.empty() || ap.nextEvent(false) != UINT64_MAX;
+    if (version >= 5) archive.DoBool(maskHalfWritten);
 }
 
 std::vector<uint8_t> HheBcmCf::save() {

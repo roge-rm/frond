@@ -4,7 +4,7 @@
 #include <array>
 #include <cstdint>
 
-#include "cf_ata.h"
+#include "sony_cf_storage.h"
 
 class HheVz90Cf {
 public:
@@ -20,43 +20,29 @@ public:
     }
 
     bool attachBlock(CfAta::Bus bus) {
-        if (present() || !bus.sectors || bus.sectors > CfAta::maxSectors ||
-            !bus.read || !bus.write || !bus.flush) return false;
-
-        backing = bus;
-        backing.removable = true;
-        backing.irqChanged = nullptr;
-        backing.legacyCapacity = true;  // CFStorageLib uses the sector count in words 7 and 8.
-        savedSectors = bus.sectors;
+        if (!card.attach(bus)) return false;
         updateDetectChanges(true);
-        resetCard();
         return true;
     }
 
     void eject() {
         if (!present()) return;
-        backing = {};
-        savedSectors = 0;
+        card.eject();
         updateDetectChanges(false);
-        resetCard();
     }
 
-    bool present() const { return backing.sectors != 0; }
+    bool present() const { return card.present(); }
 
-    void setWritable(bool writable) {
-        if (!present()) return;
-        backing.writable = writable;
-        if (!writable) ata.AbortWrite(backing);
-    }
+    void setWritable(bool writable) { card.setWritable(writable); }
 
     bool irq() const {
         return (registers[changes] & registers[changeIrqMask] & cardDetectPins) ||
-               (ready() && config.IoMode() && ata.Irq());
+               (ready() && card.irq());
     }
 
     void reset() {
         registers.fill(0);
-        resetCard();
+        card.reset();
     }
 
     bool access(uint32_t address, unsigned size, bool write, uint32_t& value) {
@@ -73,34 +59,9 @@ public:
         for (unsigned lane = 0; lane < size; ++lane)
             bytes[lane] = write ? uint8_t(value >> (lane * 8)) : 0xff;
 
-        if (address < commonBase) {
-            for (unsigned lane = 0; lane < size; ++lane) {
-                const auto offset = address - attributeBase + lane;
-                // CFSlot reads MANFID before probing fixed-disk functions.
-                const auto filtered = config.Attribute(offset, write, bytes[lane], windowEnabled(),
-                                                       ready(), ata.PendingIrq(), false,
-                                                       true /* primaryModes */, true /* includeManufacturer */);
-                if (!write) bytes[lane] = filtered;
-                if (write && windowEnabled() && offset == CfConfig::base && config.ResetAsserted())
-                    ata = {};
-            }
-        } else if (ready()) {
-            const auto offset = address >= ioBase ? address - ioBase : address - commonBase;
-            const auto mode = config.IoMode();
-            if (address >= ioBase && mode >= 1 && mode <= 3) {
-                const unsigned task = mode == 2 ? 0x1f0 : mode == 3 ? 0x170 : 0;
-                const unsigned alternate = task + 0x206;
-                const unsigned registers = mode == 1 ? 16 : 8;
-                if (offset - task < registers)
-                    taskAccess(offset - task, size, write, bytes.data());
-                else if (offset - alternate < 2)
-                    taskAccess(offset - alternate + 0xe, size, write, bytes.data());
-            } else if (address < ioBase && !mode) {
-                if (offset < 16) taskAccess(offset, size, write, bytes.data());
-                if (offset >= 0x400 && offset < 0x800)
-                    taskAccess(offset & 1 ? 9 : 0, size, write, bytes.data());
-            }
-        }
+        if (address < commonBase) card.attribute(address - attributeBase, size, write, bytes.data(), windowEnabled());
+        else if (ready() && address >= ioBase) card.io(address - ioBase, size, write, bytes.data());
+        else if (ready()) card.common(address - commonBase, size, write, bytes.data());
 
         if (!write) {
             value = 0;
@@ -113,19 +74,18 @@ public:
     // The image is supplied by the caller before restoring the socket state.
     template <typename State>
     void saveLoad(State& state) {
-        state.Do32(savedSectors).DoBuffer(registers.data(), registers.size());
-        config.SaveLoad(state);
-        ata.SaveLoad(state);
+        card.saveLoadSectors(state);
+        state.DoBuffer(registers.data(), registers.size());
+        card.saveLoadCard(state);
     }
 
     bool restore(bool swapped) {
-        if (savedSectors > CfAta::maxSectors || !ata.ValidTransfer(savedSectors)) return false;
-        if (!swapped) return savedSectors == backing.sectors;
-        // Report the card change without resuming the old card's ATA transfer.
-        if (savedSectors) updateDetectChanges(false);
+        if (!card.validState()) return false;
+        if (!swapped) return card.stateFitsCard();
+        // Report the card change.
+        if (card.sectorsInState()) updateDetectChanges(false);
         if (present()) updateDetectChanges(true);
-        savedSectors = backing.sectors;
-        resetCard();
+        card.adoptCard();
         return true;
     }
 
@@ -145,16 +105,11 @@ private:
                (registers[control] & (outputs | resetPin)) == outputs;
     }
 
-    bool ready() const { return windowEnabled() && !config.ResetAsserted(); }
+    bool ready() const { return windowEnabled() && !card.resetAsserted(); }
 
     void updateDetectChanges(bool inserted) {
         const unsigned edges = registers[fallingEdges];
         registers[changes] |= cardDetectPins & (inserted ? edges : ~edges);
-    }
-
-    void resetCard() {
-        config = {};
-        ata = {};
     }
 
     void controlAccess(unsigned index, bool write, uint32_t& value) {
@@ -173,24 +128,12 @@ private:
             const bool resetAsserted = index == control && !(registers[index] & resetPin) &&
                                        (value & resetPin);
             registers[index] = uint8_t(value);
-            if (resetAsserted || (wasEnabled && !windowEnabled())) resetCard();
-        }
-    }
-
-    void taskAccess(unsigned reg, unsigned size, bool write, uint8_t* bytes) {
-        if (reg == 0 || reg == 8 || reg == 9) {
-            ata.Access(backing, reg, size, write, bytes);
-        } else {
-            for (unsigned lane = 0; lane < size && reg + lane < 16; ++lane)
-                ata.Access(backing, reg + lane, 1, write, bytes + lane);
+            if (resetAsserted || (wasEnabled && !windowEnabled())) card.reset();
         }
     }
 
     std::array<uint8_t, 16> registers{};
-    CfConfig config;
-    CfAta ata;
-    CfAta::Bus backing{};
-    uint32_t savedSectors = 0;
+    SonyCfStorage card;
 };
 
 #endif

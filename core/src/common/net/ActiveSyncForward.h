@@ -21,12 +21,22 @@ namespace frondNet {
 // This keeps the built-in endpoint inside Frond.
 class ActiveSyncForward {
    public:
+    ActiveSyncForward() = default;
+    ActiveSyncForward(const ActiveSyncForward&) = delete;
+    ActiveSyncForward& operator=(const ActiveSyncForward&) = delete;
+    // The handheld can leave without closing its connections. Its session can't go on over the next link.
+    ~ActiveSyncForward() {
+        if (session && (channels[0].peer || channels[1].peer)) End();
+    }
+
     void Configure(Slirp* slirp, uint32_t host, uint32_t network, uint32_t mask, uint32_t guest, uint32_t dns,
                    std::shared_ptr<frondSync::ActiveSyncSession> active) {
         if (!slirp || !active) return;
         this->host = host;
         this->guest = guest;
         this->session = std::move(active);
+        // One that was connected over another link takes no connections here.
+        if (session->connections) End();
         uint32_t address = network + 1;
         for (size_t i = 0; i < channels.size(); ++i) {
             auto& channel = channels[i];
@@ -70,9 +80,18 @@ class ActiveSyncForward {
         if (Get16(tcp + 2) != port) return true;
         const auto source = Get16(tcp);
         auto match = std::find_if(channels.begin(), channels.end(), [source](const Channel& c) { return c.peer == source; });
-        if (match == channels.end() && session->Running() && (tcp[13] & 0x12) == 0x02) {
+        if (ended) return false;
+        const bool opens = (tcp[13] & 0x12) == 0x02;
+        // The handheld restarted: it took the same port again, or another one before it was asked for the second
+        // connection. A SYN sent again has the same sequence number.
+        if (opens && (match != channels.end() ? match->sequence != Get32(tcp + 4)
+                                              : channels[0].peer && !channels[1].peer && !session->rapiExpected)) {
+            End();
+            return false;
+        }
+        if (match == channels.end() && session->Running() && opens) {
             match = std::find_if(channels.begin(), channels.end(), [](const Channel& c) { return !c.peer; });
-            if (match != channels.end()) match->peer = source, ++session->connections;
+            if (match != channels.end()) match->peer = source, match->sequence = Get32(tcp + 4), ++session->connections;
             else ++session->refused;
         }
         // Unmatched sync traffic must not connect to external dccm.
@@ -98,7 +117,7 @@ class ActiveSyncForward {
             }
             return;
         }
-        if (Get16(tcp) != port) return;
+        if (Get16(tcp) != port || ended) return;
         for (const auto& channel : channels) {
             const auto alias = ntohl(channel.address.s_addr);
             if (channel.peer == Get16(tcp + 2) && alias == Get32(ip + 12)) {
@@ -111,7 +130,7 @@ class ActiveSyncForward {
     void Poll() {
         if (!Enabled()) return;
         for (auto& channel : channels) {
-            if (!channel.peer) continue;
+            if (!channel.peer || ended) continue;
             if (channel.closing) {
                 channel.pipe->Close();
                 continue;
@@ -119,8 +138,10 @@ class ActiveSyncForward {
             const auto room = slirp_socket_can_recv(slirp, channel.address, port);
             if (!room) continue;
             std::array<uint8_t, 4096> bytes;
-            const auto count = channel.pipe->HostToDevice(bytes.data(), std::min(room, bytes.size()));
+            bool secret = false;
+            const auto count = channel.pipe->HostToDevice(bytes.data(), std::min(room, bytes.size()), &secret);
             if (count) slirp_socket_recv(slirp, channel.address, port, bytes.data(), int(count));
+            if (secret) Wipe(bytes.data(), count);
         }
         for (auto& channel : web) {
             if (!channel.pipe) continue;
@@ -142,6 +163,7 @@ class ActiveSyncForward {
         in_addr address{};
         frondSync::SyncPipe* pipe{};
         uint16_t peer{};
+        uint32_t sequence{};  // of its SYN
         bool closing{false};
     };
     struct WebChannel {
@@ -155,6 +177,12 @@ class ActiveSyncForward {
     std::shared_ptr<frondSync::ActiveSyncSession> session;
     std::array<Channel, 2> channels;
     std::array<WebChannel, 6> web;
+    bool ended{false};  // nothing more goes either way on port 990
+
+    void End() {
+        ended = true;
+        if (session->Running()) session->GiveUp("Windows Mobile disconnected.");
+    }
 
     bool WebInput(uint8_t* ip, uint8_t* tcp) {
         const auto source = Get16(tcp);

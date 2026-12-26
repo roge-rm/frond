@@ -1,22 +1,18 @@
 #include "spitz_pcmcia.h"
 
 #include <algorithm>
-#include <array>
 #include <cstring>
 #include <optional>
 #include <string_view>
-#include <sys/file.h>
 
 #include "Dcf660w.h"
-#include "FileCardBacking.h"
-#include "PosixCompat.h"
 #include "cf_ata.h"
 #include "mem.h"
+#include "microdrive_disk.h"
 #include "pxa_GPIO.h"
 #include "savestate/savestateAll.h"
 #include "sdcard.h"
 #include "spitz_cf_ethernet.h"
-#include "storage/Io.h"
 
 namespace {
 constexpr uint32_t scoopBase[] = {0x10800000, 0x08800040};
@@ -39,34 +35,17 @@ constexpr uint16_t socketEmpty = 0x04;
 constexpr uint16_t batteryGood = 0x30;
 constexpr uint16_t noXVoltage = 0x80;
 
-constexpr auto sectorBytes = CfAta::sectorBytes;
 constexpr auto maxSectors = CfAta::maxSectors;
+using MediaId = MicrodriveDisk::MediaId;
 constexpr uint32_t savestateVersion = 4;
-using MediaId = std::array<uint8_t, SD_CARD_ID_MAX_LEN>;
 
-bool validMicrodriveId(std::string_view id) {
-    return id.size() == MediaId{}.size() &&
-           std::all_of(id.begin(), id.end(), [](char c) {
-               return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
-           });
-}
+// The disk part is the internal Microdrive. A CompactFlash card only uses its size, ID and write protection.
+struct Socket : MicrodriveDisk {
+    Socket(PxaGpio* gpio, unsigned slot) : gpio(gpio), slot(slot) {}
 
-bool syncFile(int fd) {
-    int result;
-    do result = fsync(fd); while (result != 0 && errno == EINTR);
-    return result == 0;
-}
-
-struct Socket {
     PxaGpio* gpio;
     unsigned slot;
-    int disk = -1;
-    uint64_t diskDevice = 0, diskInode = 0;
-    MediaId mediaId{};
-    std::shared_ptr<FileCardBacking> overlay{};
     uint64_t cardEpoch = 0;
-    uint32_t sectors = 0;
-    bool writable = false;
     uint16_t scoop[11]{};
     CfConfig config{};
     CfAta ata{};
@@ -76,31 +55,23 @@ struct Socket {
     bool Removable() const { return slot == cfSlot; }
     bool Present() const { return ethernet.has_value() || wifi.has_value() || BlockPresent(); }
     bool BlockPresent() const {
-        return Removable() ? sectors && cardEpoch == sdCardStore(1).epoch() : disk >= 0;
+        return Removable() ? sectors && cardEpoch == sdCardStore(1).epoch() : Mounted();
     }
     bool Powered() const { return Present() && (scoop[cpr] & cardVoltage); }
     bool CardReset() const { return (scoop[ccr] & cardReset) || (wifi ? wifi->InReset() : config.ResetAsserted()); }
     bool Ready() const { return Powered() && !CardReset(); }
 
     bool ReadSector(uint32_t lba, uint8_t* data) {
-        if (Removable()) return sdCardStore1Read(lba, data);
-        const uint64_t offset = uint64_t(lba) * sectorBytes;
-        if (overlay) return overlay->Read(offset, sectorBytes, data);
-        return frondStorage::readAllAt(disk, data, sectorBytes, offset);
+        return Removable() ? sdCardStore1Read(lba, data) : ReadDisk(lba, data);
     }
 
     bool WriteSector(uint32_t lba, const uint8_t* data) {
-        if (Removable()) return sdCardStore1Write(lba, data);
-        const uint64_t offset = uint64_t(lba) * sectorBytes;
-        if (overlay) return overlay->Write(offset, sectorBytes, data);
-        return frondStorage::writeAllAt(disk, data, sectorBytes, offset);
+        return Removable() ? sdCardStore1Write(lba, data) : WriteDisk(lba, data);
     }
 
     bool Flush() const {
         if (!Present() || !writable) return true;
-        if (Removable()) return bool(sdCardStore(1).snapshot());
-        if (overlay) return bool(overlay->Snapshot());
-        return syncFile(disk);
+        return Removable() ? bool(sdCardStore(1).snapshot()) : FlushDisk();
     }
 
     void UpdatePins() {
@@ -326,8 +297,7 @@ void spitzPcmciaDeinit(SpitzPcmcia* pcmcia) {
         memRegionRemove(pcmcia->mem, socketBase[i], socketSize, pcmcia);
     }
     auto& drive = pcmcia->sockets[microdriveSlot];
-    drive.overlay.reset();
-    if (drive.disk >= 0) close(drive.disk);
+    drive.Unmount();
     delete pcmcia;
 }
 
@@ -368,82 +338,12 @@ void spitzPcmciaObserveSdPower(SpitzPcmcia* pcmcia, void (*callback)(void*), voi
 
 bool spitzPcmciaMount(SpitzPcmcia* pcmcia, const char* path, bool writable, const char* mediaId) {
     auto& socket = pcmcia->sockets[microdriveSlot];
-    if (pcmcia->socketCount <= microdriveSlot || !path || socket.Present() ||
-        (mediaId && !validMicrodriveId(mediaId))) return false;
-    int flags = (writable ? O_RDWR : O_RDONLY) | O_CLOEXEC;
-    if (mediaId) flags |= O_NOFOLLOW;
-#ifdef O_BINARY
-    flags |= O_BINARY;
-#endif
-    frondStorage::Fd candidate(open(path, flags));
-    if (candidate.fd < 0 || flock(candidate.fd, (writable ? LOCK_EX : LOCK_SH) | LOCK_NB) != 0)
-        return false;
-#ifndef _WIN32
-    struct flock imageLock{};
-    imageLock.l_type = writable ? F_WRLCK : F_RDLCK;
-    imageLock.l_whence = SEEK_SET;
-    if (fcntl(candidate.fd, F_OFD_SETLK, &imageLock) != 0) return false;
-#endif
-    struct stat st{};
-    frondPosix::FileStamp stamp;
-    if (fstat(candidate.fd, &st) != 0 || !S_ISREG(st.st_mode) ||
-        !frondPosix::ReadFileStamp(candidate.fd, st, stamp)) return false;
-    const auto bytes = frondStorage::sizeOf(candidate.fd);
-    if (bytes <= 0 || bytes % sectorBytes || bytes / sectorBytes > maxSectors) return false;
-
-    if (writable && mediaId) {
-        const std::filesystem::path image(path);
-        struct stat named{};
-        if (stat(path, &named) != 0 || !frondPosix::FileMatchesPath(candidate.fd, image, st, named))
-            return false;
-        const auto root = image.parent_path() / (".gen-" + image.filename().string() + "-root");
-        std::error_code ec;
-        // The machine save owns the commit point. A working overlay has no published root.
-        if (std::filesystem::exists(root, ec) || ec || !FileCardBacking::DiscardGenerations(image))
-            return false;
-        FileCardOptions options;
-        options.identity = mediaId;
-        options.recoverRootlessBase = true;
-        auto overlay = FileCardBacking::Open(image, bytes, 0, options);
-        if (!overlay || !overlay->DurableIs(image) || overlay->RootGenerationId() != 0) return false;
-        if (stat(path, &named) != 0 || !frondPosix::FileMatchesPath(candidate.fd, image, st, named))
-            return false;
-        socket.overlay = std::move(overlay);
-    }
-
-    socket.disk = candidate.fd;
-    socket.diskDevice = stamp.dev;
-    socket.diskInode = stamp.ino;
-    if (mediaId) std::copy_n(mediaId, socket.mediaId.size(), socket.mediaId.begin());
-    candidate.fd = -1;
-    socket.sectors = bytes / sectorBytes;
-    socket.writable = writable;
+    if (pcmcia->socketCount <= microdriveSlot || !socket.Mount(path, writable, mediaId)) return false;
     socket.ResetCard();
     return true;
 }
 
-bool spitzPcmciaFlushMicrodrive(const SpitzPcmcia* pcmcia) {
-    const auto& drive = pcmcia->sockets[microdriveSlot];
-    return !drive.Present() || !drive.writable || syncFile(drive.disk);
-}
-
-bool spitzPcmciaForEachMicrodriveChange(const SpitzPcmcia* pcmcia, const CardBacking::OverlayFn& fn) {
-    const auto& overlay = pcmcia->sockets[microdriveSlot].overlay;
-    if (!overlay) return true;
-    auto pin = overlay->Snapshot();
-    return pin && overlay->ForEachOverlayIn(*pin, fn);
-}
-
-bool spitzPcmciaWriteMicrodriveBase(SpitzPcmcia* pcmcia, uint64_t offset, const void* data, size_t count) {
-    const auto& drive = pcmcia->sockets[microdriveSlot];
-    return drive.overlay && data && cardRangeOk(drive.overlay->Size(), offset, count) &&
-           frondStorage::writeAllAt(drive.disk, data, count, offset);
-}
-
-bool spitzPcmciaResetMicrodriveOverlay(SpitzPcmcia* pcmcia) {
-    const auto& overlay = pcmcia->sockets[microdriveSlot].overlay;
-    return !overlay || overlay->Rollback();
-}
+MicrodriveDisk* spitzPcmciaMicrodrive(SpitzPcmcia* pcmcia) { return &pcmcia->sockets[microdriveSlot]; }
 
 bool spitzPcmciaInsertCompactFlash(SpitzPcmcia* pcmcia, bool writeProtected) {
     auto& socket = pcmcia->sockets[cfSlot];

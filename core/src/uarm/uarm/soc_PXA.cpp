@@ -5,16 +5,21 @@
 #include "soc_generic_impl.h" // IWYU pragma: keep
 // clang-format on
 
+#include "clie_nx_cf.h"
 #include "soc_PXA.h"
 #include "h4350_board.h"
 #include "x51v_board.h"
 #include "x51v_boot.h"
+#include "lifedrive_board.h"
+#include "palm_doc_board.h"
 #include "treo650_board.h"
 #include "treo650_firmware.h"
 #include "net/SlirpIp.h"
 #include "xscale_cost.h"
 
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdio>
 #include <cstdlib>
@@ -56,6 +61,7 @@
 #include "pxa_PWM.h"
 #include "pxa_PwrClk.h"
 #include "spitz_nand.h"
+#include "tungsten_t3_board.h"
 #include "spitz_pcmcia.h"
 #include "pxa_RTC.h"
 #include "pxa_SSP.h"
@@ -132,8 +138,9 @@ class SocPXA::TreoPace final : public RomPace {
         const uint64_t end = soc.GetTime() + 500000000;
         while (RunTo(&doze, 1, end, 100000000)) {
             const auto* r = cpuGetRegisters(soc.cpu);
-            // ARM, SVC mode, IRQs off, called from Thumb code in the OS.
-            if ((cpuGetRegExternal(soc.cpu, ARM_REG_NUM_CPSR) & 0xbf) != 0x93 || !(r[14] & 1) || !InOs(r[14] & ~1u, 2)) {
+            // ARM, SVC mode, IRQs off, called from the OS: Thumb code on the 650, ARM code on the later Treos.
+            if ((cpuGetRegExternal(soc.cpu, ARM_REG_NUM_CPSR) & 0xbf) != 0x93 ||
+                (soc.GetDeviceType() == deviceTypeTreo650 ? !(r[14] & 1) : (r[14] & 3) != 0) || !InOs(r[14] & ~1u, 2)) {
                 if (!Leave(doze, end, 100000000)) return false;
                 continue;
             }
@@ -161,7 +168,8 @@ class SocPXA::TreoPace final : public RomPace {
         doze = 0;
     }
 
-    // Whether PACE is where it was found, else looks for it again: one copy in RAM, mapped with the MMU.
+    // Whether PACE is where it was found, else looks for it again: one copy in RAM, or in the 700p's NOR, mapped
+    // with the MMU.
     bool Prepare() {
         if (soc.PowerSleeping() || !mmuIsOn(cpuGetMMU(soc.cpu))) return false;
         if (sites.entry) {
@@ -171,12 +179,14 @@ class SocPXA::TreoPace final : public RomPace {
             code.clear();
         }
         ZodiacPaceSites physical;
-        const uint8_t* ram = soc.bufferMemory.buffer;
-        if (!paceDiscoverZodiac(&physical, 0, ram, soc.ramSize)) return false;
+        const bool inNor = deviceTypeIsTreo700p5(soc.GetDeviceType());
+        const auto* image = inNor ? static_cast<const uint8_t*>(romGetData(soc.rom)) : soc.bufferMemory.buffer;
+        const uint32_t imageSize = inNor ? romGetSize(soc.rom) : soc.ramSize, imageBase = inNor ? ROM_BASE : RAM_BASE;
+        if (!paceDiscoverZodiac(&physical, 0, image, imageSize)) return false;
         // The code from the entry to the syscall callout, and an RTS inside it for the stubs.
         constexpr uint32_t span = 0x10000;
         const uint32_t entry = physical.entry;
-        if (physical.calloutSyscall < entry || physical.calloutSyscall + 4 - entry > span || entry + span > soc.ramSize)
+        if (physical.calloutSyscall < entry || physical.calloutSyscall + 4 - entry > span || entry + span > imageSize)
             return false;
         const uint32_t size = physical.calloutSyscall + 4 - entry;
         // The virtual address it runs at: the same offset in some 1 MiB section, which maps it whole.
@@ -184,14 +194,25 @@ class SocPXA::TreoPace final : public RomPace {
         for (uint32_t section = 0; section < 4096; ++section) {
             const uint32_t va = section << 20 | (entry & 0xfffff);
             const auto mapping = mmuTranslateInspect(mmu, va, false);
-            if (!MMU_TRANSLATE_RESULT_OK(mapping) || MMU_TRANSLATE_RESULT_PA(mapping) != RAM_BASE + entry) continue;
+            if (!MMU_TRANSLATE_RESULT_OK(mapping) || MMU_TRANSLATE_RESULT_PA(mapping) != imageBase + entry) continue;
             std::vector<uint8_t> mapped(span);
-            if (!cpuInspectRead(soc.cpu, va, mapped.data(), span) || std::memcmp(mapped.data(), ram + entry, span))
+            if (!cpuInspectRead(soc.cpu, va, mapped.data(), span) || std::memcmp(mapped.data(), image + entry, span))
                 continue;
-            ZodiacPaceSites found;
-            if (!paceDiscoverZodiac(&found, va, mapped.data(), span) || found.entry != va) continue;
+            // The OS is mapped in one piece around PACE. In RAM the RTS is the next one after PACE's entry, as the
+            // first in all of RAM may not be the OS's. It can be far from PACE.
+            uint32_t rts = physical.rts68k;
+            if (!inNor)
+                for (rts = entry; rts + 2 <= imageSize && (image[rts] != 0x4e || image[rts + 1] != 0x75);) rts += 2;
+            if (rts + 2 > imageSize) return false;
+            ZodiacPaceSites found = physical;
+            found.rts68k = rts;
+            for (auto* site : {&found.entry, &found.syscallSite, &found.syscallReturn, &found.calloutSyscall,
+                               &found.trap0Site, &found.rts68k})
+                *site += va - entry;
+            const auto rtsMapping = mmuTranslateInspect(mmu, found.rts68k, false);
+            if (!MMU_TRANSLATE_RESULT_OK(rtsMapping) || MMU_TRANSLATE_RESULT_PA(rtsMapping) != imageBase + rts) continue;
             if (std::getenv("FROND_TRACE_TREO_PACE"))
-                std::fprintf(stderr, "treo pace: entry %08x (RAM %08x) syscall %08x callout %08x trap0 %08x rts %08x\n",
+                std::fprintf(stderr, "treo pace: entry %08x (offset %08x) syscall %08x callout %08x trap0 %08x rts %08x\n",
                              found.entry, entry, found.syscallSite, found.calloutSyscall, found.trap0Site, found.rts68k);
             sites = found;
             code.assign(mapped.begin(), mapped.begin() + size);
@@ -231,6 +252,10 @@ class SocPXA::TreoPace final : public RomPace {
    private:
     bool Access(uint32_t address, void* data, uint32_t size, bool write) {
         if (!size) return true;
+        // The 700p's ROM databases are in the NOR.
+        if (!write && data && guestCall && deviceTypeIsTreo700p5(soc.GetDeviceType()) &&
+            !cpuInspectRamRange(soc.cpu, address, size))
+            return cpuInspectRead(soc.cpu, address, data, size);
         if (!data || !guestCall ||
             !(write ? cpuInspectWritableRamRange(soc.cpu, address, size, true) : cpuInspectRamRange(soc.cpu, address, size)))
             return false;
@@ -319,6 +344,18 @@ class SocPXA::TreoPace final : public RomPace {
 #define PCM_HZ_DISABLED (44100 / 3)
 
 namespace {
+// The backlight PWM sets the light, and screen values aren't linear in light. The 700p's ROM
+// starts at half duty, which is a white of about 186. Its lowest slider setting is no duty at all, with the LCD
+// still on, and the transflective panel is visible in ambient light then.
+uint8_t TreoPanelLevel(unsigned duty) {
+    static const auto levels = [] {
+        std::array<uint8_t, 256> table{};
+        for (unsigned i = 0; i < table.size(); ++i)
+            table[i] = uint8_t(std::max(64l, std::lround(255 * std::pow(i / 255.0, 1 / 2.2))));
+        return table;
+    }();
+    return levels[duty];
+}
 
 class TreoCellularNetwork final : public frondNet::SlirpIp {
 public:
@@ -347,21 +384,29 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
 
     const bool spitz = deviceTypeIsZaurus5(deviceType);
     const bool zire31 = deviceType == deviceTypeZire31;
-    const bool treo = deviceType == deviceTypeTreo650;
+    const bool tungstenC = deviceType == deviceTypePalmTungstenC;
+    const bool tungstenT3 = deviceType == deviceTypePalmTungstenT3;
+    const bool treo = deviceTypeIsPxaTreo5(deviceType), treo700 = deviceTypeIsTreo700p5(deviceType);
+    const bool lifeDrive = deviceType == deviceTypePalmLifeDrive;
+    // The later palmOne boards: a PXA270 whose boot loader sets up the RAM and keeps the clock over a reset.
+    const bool latePalm = deviceType == deviceTypePalmTungstenT5 || lifeDrive;
     const bool h4350 = deviceType == deviceTypeH4350;
     if (h4350) socRev = 0;
+    // PXA263. The other CLIEs on this board have a PXA250.
+    if (deviceTypeIsClieNx73Board5(deviceType)) socRev = 1;
     const bool x51v = deviceType == deviceTypeAximX51v;
     const bool winCe = h4350 || x51v;
-    if (spitz || treo || x51v) socRev = 2;
+    if (spitz || treo || latePalm || x51v) socRev = 2;
+    if (tungstenT3) socRev = 1;
     this->socRev = socRev;
 
-    if (ramSize == 0) ramSize = spitz || winCe ? 64 << 20 : treo ? 32 << 20 : 16 << 20;
+    if (ramSize == 0) ramSize = spitz || winCe || lifeDrive || deviceTypeIsTreo6805(deviceType) ? 64 << 20 : treo || latePalm ? 32 << 20 : 16 << 20;
     if (!deviceConfigurationSupportsRamSize(deviceType, ramSize))
         ERR("unsupported RAM size %u\n", ramSize);
 
     this->ramSize = ramSize;
-    // TG50 has 16 MiB fitted; uARM uses 17 MiB of backing for its RAM probe.
-    ramBackingSize = deviceType == deviceTypeTG50 ? tg50RamBackingSize : ramSize;
+    // The TG50 has 16 MiB fitted; uARM uses 17 MiB of backing for its RAM probe.
+    ramBackingSize = deviceTypeIsClieTg5(deviceType) ? tg50RamBackingSize(deviceType) : ramSize;
     const auto* profile = deviceProfile5(deviceType);
     checkpointFence = profile && profile->capabilities.microphone;
     backgroundPanel = profile && profile->capabilities.backgroundPanel;
@@ -374,15 +419,21 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
     const auto delayProfile = treo ? CpuDelayProfile::treo650
                               : zire31 ? CpuDelayProfile::zire31
                               : e2Dal  ? CpuDelayProfile::e2
+                              : tungstenC ? CpuDelayProfile::tungstenC
+                              : tungstenT3 ? CpuDelayProfile::tungstenT3
                               : deviceType == deviceTypeTX ? CpuDelayProfile::tx
                               : spitz  ? CpuDelayProfile::zaurus
                               : h4350  ? CpuDelayProfile::h4350
-                              : x51v   ? CpuDelayProfile::x51v : CpuDelayProfile::common;
+                              : x51v   ? CpuDelayProfile::x51v
+                              : latePalm ? CpuDelayProfile::t5 : CpuDelayProfile::common;
     cpu = cpuInit(ROM_BASE, mem, ARM_MEMORY_SYSTEM_MMU, true /* xscale */, false /* omap */,
-                  gdbPort, deviceType == deviceTypeTG50 ? CPUID_PXA250
+                  gdbPort, deviceTypeIsClieTg5(deviceType) && socRev == 0 ? CPUID_PXA250
                       : socRev ? ((socRev == 1) ? CPUID_PXA260 : CPUID_PXA270) : CPUID_PXA255,
                   socRev == 2 ? 0x0B1AA1AAUL : 0x0B16A16AUL, patchDispatch, pacePatch, systemState,
                   ArmCpuModel::armv5te, false, delayProfile, !winCe);
+
+    // Their DALs wait for a DMA interrupt right after they unmask IRQs with FIQs still masked.
+    if (deviceTypeIsPxaTungsten5(deviceType)) cpuSetSeparateIrqMask(cpu, true);
 
     if (winCe) {
         // The abort handler reads CPAR with CRm=0 and restores it with CRm=1.
@@ -415,15 +466,27 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
     // TX boots through IPL/NAND. E2 ROM patches are not validated for this layout.
     // Retail E2 keeps SysSleep and auto-off. Firmware with Power disabled uses
     // the inherited no-sleep patch, as does the patched FrankenE2 ROM.
-    // Both Zire ROMs boot directly from NOR.
-    const bool patchPalmRom = !treo && !spitz && !zire31 && !winCe && deviceType != deviceTypeTG50 &&
-                              deviceType != deviceTypeTX && deviceType != deviceTypeZire72;
+    // The Zire, Tungsten C and T3 ROMs boot directly from NOR.
+    const bool patchPalmRom = !treo && !spitz && !zire31 && !tungstenC && !tungstenT3 && !winCe && !deviceTypeIsClieTg5(deviceType) &&
+                              !deviceTypeIsPalmTxBoard5(deviceType) && deviceType != deviceTypeZire72;
     if (patchPalmRom)
         patchContext = registerPatches(patchDispatch, syscallDispatch, cpu, systemState,
             deviceType == DeviceType5::deviceTypeE2 && !disableSleep ? PATCH_FEATURE_ALL & ~PATCH_FEATURE_NO_SLEEP
                                                      : PATCH_FEATURE_ALL);
 
-    ram = ramInit(mem, this, ramBase, ramBackingSize, &bufferMemory, true);
+    if (lifeDrive) {
+        // Two 32 MiB banks on SDRAM chip selects 0 and 1.
+        const uint32_t bank = ramSize / 2;
+        MemoryBuffer low, high;
+        if (!memoryBufferGetSubBuffer(&bufferMemory, &low, 0, bank) ||
+            !memoryBufferGetSubBuffer(&bufferMemory, &high, bank, bank)) ERR("cannot split the LifeDrive RAM");
+        ram = ramInit(mem, this, ramBase, bank, &low, true);
+        ramInit(mem, this, ramBase + 0x04000000, bank, &high, false);
+        lifeDriveBoard = std::make_unique<LifeDriveBoard>(romData, romSize);
+        romData = lifeDriveBoard->NorData();
+    } else {
+        ram = ramInit(mem, this, ramBase, ramBackingSize, &bufferMemory, true);
+    }
     // The X51v panel scans the 2700G's local memory.
     if (x51v) ramSetNoFramebuffer(ram);
     if (deviceType == deviceTypeFrankenE2 && romSize == 0x800000) {
@@ -447,7 +510,15 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
         if (error) ERR("%s", error);
         h4350DirectBoot = h4350Image.directKernel;
     } else if (!x51v) {
-        rom = romInit(mem, ROM_BASE, romData, romSize, true);
+        rom = romInit(mem, ROM_BASE, romData, romSize, !lifeDrive);
+    }
+    if (treo700) {
+        // The image ends with the ROM. The rest of chip select 0 reads erased.
+        if (!memRegionAdd(mem, romSize, 0x04000000 - romSize,
+                [](void*, uint32_t, uint_fast8_t size, bool write, void* data) {
+                    if (!write) std::memset(data, 0xff, size);
+                    return !write;
+                }, nullptr)) ERR("cannot map the Treo NOR");
     }
     if (spitz) {
         // Sharp writes to CS0 before entering power sleep. The boot flash is read-only.
@@ -477,6 +548,16 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
                 }, rom)) {
             ERR("cannot map the Zire 31 CS0 alias");
         }
+    } else if (tungstenC) {
+        // The dump ends at the big card's last byte. The rest of the 16 MiB flash reads erased.
+        constexpr uint32_t flashSize = 16u << 20;
+        if (!memRegionAdd(mem, romSize, flashSize - romSize,
+                [](void*, uint32_t, uint_fast8_t size, bool write, void* data) {
+                    if (!write) std::memset(data, 0xff, size);
+                    return !write;
+                }, nullptr)) {
+            ERR("cannot map the end of the Tungsten C flash");
+        }
     }
 
 
@@ -487,17 +568,17 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
         peepholeOptimize((uint32_t *)peepholeBuffer, romSize);
     }
     // The Zires' 5.2.8 PACE uses the standard entry. The NOR mirror carries the native bridge.
-    if (zire31 || deviceType == deviceTypeZire72) pacePatchInit(pacePatch, ROM_BASE, peepholeBuffer, romSize);
-    if (deviceType == deviceTypeTG50)
+    if (zire31 || tungstenC || tungstenT3 || deviceType == deviceTypeZire72) pacePatchInit(pacePatch, ROM_BASE, peepholeBuffer, romSize);
+    if (deviceTypeIsClieTg5(deviceType))
         pacePatchInitTg50(pacePatch, ROM_BASE, romGetData(rom), peepholeBuffer, romSize);
-    patch68kInit(!treo && !spitz && !winCe && deviceType != deviceTypeTG50 && deviceType != DeviceType5::deviceTypeTX && romInfo.NeedsNandPatch()
+    patch68kInit(!treo && !spitz && !winCe && !deviceTypeIsClieTg5(deviceType) && !deviceTypeIsPalmTxBoard5(deviceType) && romInfo.NeedsNandPatch()
                      ? PATCH_68K_NVFS : 0);
 
     vSD = vsdInit(sdCardRead, sdCardWrite, 0, spitz);
     // The stock h4350 sends only five ACMD41 polls after selecting a voltage.
     if (h4350) vsdSetInitializationPolls(vSD, 0);
 
-    switch ((spitz || treo || winCe) ? RamTerminationNone : deviceGetRamTerminationStyle()) {
+    switch ((spitz || treo || latePalm || winCe || tungstenC || tungstenT3) ? RamTerminationNone : deviceGetRamTerminationStyle()) {
         case RamTerminationMirror:
 
             // ram mirror for ram probe code
@@ -536,15 +617,18 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
     // The OS timer runs in batches up to its next match, synchronised on register access,
     // so the CPU runs longer stretches between scheduler updates. Every PXA device does this.
     pxaTimrEnableBatching(tmr, TimerElapsedCB, TimerRescheduleCB, this);
+    // The Treo 680 and Centro load their OS with a match left pending.
+    timerPassPending = deviceTypeIsTreo6805(deviceType);
     cpuSetDelayTimer(cpu, kPxaTimrOscrPa, OscrPeekCB, this, delayProfile);
     // GPIO levels change only at scheduler events, for the Fast poll skip.
     cpuSetPollPeek(cpu, GpioPeekCB, this);
     rtc = pxaRtcInit(mem, ic, spitz);
-    if (treo || winCe) pxaRtcUseGuestClock(rtc, [](void* context) {
+    if (treo || latePalm || winCe) pxaRtcUseGuestClock(rtc, [](void* context) {
         // Guest seconds for runs that must repeat. The front end makes it host-timed (SetRtcHostTimed), as the
         // other PXA Palms read the host's clock.
         return uint32_t(static_cast<SocPXA*>(context)->GetTime() / 1_sec);
     }, this);
+    if (latePalm) timerBatch = 3250;
     ffUart = pxaUartInit(mem, rescheduleCb, ic, PXA_FFUART_BASE, PXA_I_FFUART, socRev == 2);
     stUart = pxaUartInit(mem, rescheduleCb, ic, PXA_STUART_BASE, PXA_I_STUART, socRev == 2);
     btUart = pxaUartInit(mem, rescheduleCb, ic, PXA_BTUART_BASE, PXA_I_BTUART, socRev == 2);
@@ -647,7 +731,7 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
     }
 
     mmc = pxaMmcInit(mem, ic, dma, socRev == 2);
-    if (deviceProfileIsE2Board5(deviceType)) {
+    if (tungstenC || deviceProfileIsE2Board5(deviceType)) {
         // The slot driver re-arms the active-low GPIO40 interrupt by toggling CCCR master enable.
         pxaMmcSetSdioIrq(mmc, [](void* context, bool asserted) {
             pxaGpioSetState(static_cast<PxaGpio*>(context), 40, !asserted);
@@ -678,11 +762,15 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
     sp.ssp2 = ssp[1];
     sp.ssp3 = ssp[2];
     if (socRev == 2) sp.kpc = kpc;
-    irUart = deviceType == deviceTypeTG50 ? ffUart : stUart;
+    irUart = deviceTypeIsClieTg5(deviceType) ? ffUart : stUart;
     // The virtual cable queues bytes before delivery. Leave SIR on the baud clock.
     if (treo) pxaUartSetBufferedSerialReceive(stUart);
     // The E2's FFUART is its serial port (the T|X's runs paced as a PXA27x); a host endpoint needs the paced model.
-    if (deviceProfileIsE2Board5(deviceType) || h4350) pxaUartSetPacing(ffUart, true);
+    if (deviceProfileIsE2Board5(deviceType) || h4350 || deviceType == deviceTypePalmTungstenC) pxaUartSetPacing(ffUart, true);
+    if (deviceType == deviceTypePalmTungstenT3) {
+        pxaUartSetPacing(hwUart, true);
+        pxaUartEnableHostEndpoint(hwUart);
+    }
     if (profile && profile->capabilities.infrared) {
         pxaUartSetPacing(irUart,true);
         pxaUartSetModeObserver(irUart,RefreshIrConfiguration,this);
@@ -747,6 +835,9 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
         deviceAttachX51vBluetooth(dev, *x51vBoard, btUart, getEmuTime);
         pxaPwrClkSetClockObserver(pwrClk, this, RefreshIrConfiguration);
         if (!x51vBoard->AttachAudio(i2c, i2s)) ERR("cannot connect the X51v audio codec");
+        sp.nand = x51vBoard->Nand();
+    }
+    if (I2sTaskFollowsClock()) {
         pxaI2sSetClockChangeHandler(i2s, this, [](void* context, bool clocking) {
             auto& soc = *static_cast<SocPXA*>(context);
             if (clocking && !soc.PowerSleeping()) {
@@ -756,17 +847,40 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
             } else soc.scheduler->UnscheduleTask(SCHEDULER_TASK_I2S);
             cpuSetSlowPath(soc.cpu, SLOW_PATH_REASON_RESCHEDULE);
         });
-        sp.nand = x51vBoard->Nand();
     }
     if (treo) {
-        static constexpr NandSpecs specs{DiskOnChip::rowSize,
-            DiskOnChip::rowCount / DiskOnChip::rowsPerBlockPair, 7, 0, 0, {}};
-        sp.nand = nandInit(nandContent, &bufferNand, rescheduleCb, nandSize, &specs, nullptr, nullptr);
-        if (!sp.nand) ERR("cannot initialize Treo DiskOnChip");
-        treoBoard = std::make_unique<Treo650BootBoard>(sp.nand);
-        if (!treoBoard->Attach(mem, gpio, getEmuTime, rescheduleCb)) ERR("cannot map Treo boot board");
+        if (!treo700) {
+            static constexpr NandSpecs g3{DiskOnChip::rowSize,
+                DiskOnChip::rowCount / DiskOnChip::rowsPerBlockPair, 7, 0, 0, {}};
+            static constexpr NandSpecs g4{DiskOnChipG4::rowSize, DiskOnChipG4::blockCount, 9, 0, 0, {}};
+            sp.nand = nandInit(nandContent, &bufferNand, rescheduleCb, nandSize,
+                               deviceTypeIsTreo6805(deviceType) ? &g4 : &g3, nullptr, nullptr);
+            if (!sp.nand) ERR("cannot initialize Treo DiskOnChip");
+        }
+        treoBoard = std::make_unique<Treo650BootBoard>(treo700 ? nullptr : sp.nand, treoPins(deviceType));
+        // The battery wire's pulses are shorter than a batch.
+        const GetEmuTime wireTime{[](void* context) {
+            auto* self = static_cast<SocPXA*>(context);
+            return self->GetTime() + self->scheduler->ElapsedNsec(
+                cpuCyclesInProgress(self->cpu), self->runningCyclesPerSecond);
+        }, this};
+        if (!treoBoard->Attach(mem, gpio, getEmuTime, wireTime, rescheduleCb)) ERR("cannot map Treo boot board");
         treoPace = std::make_unique<TreoPace>(*this);
         syscallDispatchSetRomPace(syscallDispatch, treoPace.get());
+    }
+    if (deviceTypeIsTreo6805(deviceType) && romSize >= DiskOnChipG4::bootBytes)
+        treoBoard->SetBootBlock(static_cast<const uint8_t*>(romData));
+    if (deviceType == deviceTypePalmCentro) {
+        // Its Bluetooth chip would be here. The guest looks at the controller while it starts.
+        usbHost = std::make_unique<Pxa270Ohci>(mem, [this](bool active) { pxaIcInt(ic, PXA_I_USBH1, active); },
+                                               [this] { KickUsbHost(); });
+        pxaPwrClkSetClockObserver(pwrClk, this, [](void* context) {
+            auto& soc = *static_cast<SocPXA*>(context);
+            RefreshIrConfiguration(context);
+            if (!soc.restoringPowerState) soc.RefreshUsbHost();
+        });
+    }
+    if (deviceType == deviceTypeTreo650) {
         deviceAttachTreoBluetooth(dev, *treoBoard, getEmuTime);
         auto network = std::make_unique<TreoCellularNetwork>();
         treoNetwork = network.get();
@@ -786,9 +900,19 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
                 std::getenv("FROND_TREO_GSM_TRACE") != nullptr);
         }
     }
+    if (lifeDrive && !lifeDriveBoard->Attach(mem, gpio, rom, cpu)) ERR("cannot map the LifeDrive's flash and drive");
+    if (deviceType == deviceTypePalmTungstenT5) {
+        constexpr unsigned floors = tungstenT5Firmware::floors;
+        static constexpr NandSpecs specs{DiskOnChip::rowSize,
+            floors * (DiskOnChip::rowCount / DiskOnChip::rowsPerBlockPair), 7, 0, 0, {}};
+        sp.nand = nandInit(nandContent, &bufferNand, rescheduleCb, nandSize, &specs, nullptr, nullptr);
+        if (!sp.nand) ERR("cannot initialize Palm DiskOnChip");
+        palmDocBoard = std::make_unique<PalmDocBoard>(sp.nand, floors);
+        if (!palmDocBoard->Attach(mem)) ERR("cannot map Palm DiskOnChip");
+    }
     deviceSetTransportObserver(dev, RefreshTransportPins, this);
     if (spitz) {
-        spitzOhci = std::make_unique<Pxa270Ohci>(mem, [this](bool active) { pxaIcInt(ic, PXA_I_USBH1, active); },
+        usbHost = std::make_unique<Pxa270Ohci>(mem, [this](bool active) { pxaIcInt(ic, PXA_I_USBH1, active); },
                                                    [this] { KickUsbHost(); });
         pxa270UdcUsePort2(udc2, [](void* context) {
             auto& soc = *static_cast<SocPXA*>(context);
@@ -796,19 +920,19 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
                    pxaGpioInputLevel(soc.gpio, spitzUsbDeviceRole) && soc.UsbTestCableAttached() &&
                    pxaGpioGetState(soc.gpio, spitzUsbHostPower) != PxaGpioStateHigh;
         }, this, [](void* context) {
-            static_cast<SocPXA*>(context)->RefreshSpitzUsbHost();
+            static_cast<SocPXA*>(context)->RefreshUsbHost();
         });
         pxaGpioSetConfigurationObserver(gpio, [](void* context) {
             auto& soc = *static_cast<SocPXA*>(context);
             RefreshIrConfiguration(context);
-            if (!soc.irReplacementDepth && !soc.restoringPowerState) soc.RefreshSpitzUsbHost();
+            if (!soc.irReplacementDepth && !soc.restoringPowerState) soc.RefreshUsbHost();
         }, this);
         for (unsigned pin : {spitzUsbVbus, spitzUsbDeviceRole, spitzUsbHostPower}) {
             pxaGpioSetNotif(gpio, pin, [](void* context, uint32_t, bool, bool) {
                 auto& soc = *static_cast<SocPXA*>(context);
                 if (!soc.irReplacementDepth && !soc.restoringPowerState) {
                     pxa270UdcRefreshPort2(soc.udc2);
-                    soc.RefreshSpitzUsbHost();
+                    soc.RefreshUsbHost();
                 }
             }, this);
         }
@@ -827,13 +951,13 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
             RefreshIrConfiguration(context);
             if (!soc.restoringPowerState) {
                 pxa270UdcRefreshPort2(soc.udc2);
-                soc.RefreshSpitzUsbHost();
+                soc.RefreshUsbHost();
             }
         });
     }
     // The default battery, full on the charger, on the board's pins before the power-on state is taken.
     deviceSetBattery(dev, battery);
-    if (pxaI2sHasCodec(i2s)) scheduler->ScheduleTask(SCHEDULER_TASK_I2S, 20_usec, !x51vBoard || pxaI2sClocking(i2s) ? 1 : 0);
+    if (pxaI2sHasCodec(i2s)) scheduler->ScheduleTask(SCHEDULER_TASK_I2S, 20_usec, !I2sTaskFollowsClock() || pxaI2sClocking(i2s) ? 1 : 0);
 
     nand = sp.nand;
 
@@ -872,7 +996,7 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
         }, nullptr, nullptr, nullptr);
     }
 
-    if (deviceType == DeviceType5::deviceTypeTX)
+    if (deviceTypeIsPalmTxBoard5(deviceType))
         scheduler->ScheduleTask(SCHEDULER_TASK_AUX_3, 1_msec, 1);
 
     if (!powerOnState->Save(*this)) ERR("failed to capture power-on state");
@@ -887,20 +1011,33 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
 }
 
 bool SocPXA::MountMicrodrive(const char* path, bool writable, const char* mediaId) {
+    if (lifeDriveBoard) return lifeDriveBoard->MountDrive(path, writable, mediaId);
     return deviceMountMicrodrive(dev, path, writable, mediaId);
 }
 
-bool SocPXA::FlushMicrodrive() const { return deviceFlushMicrodrive(dev); }
+const MicrodriveDisk* SocPXA::Microdrive() const {
+    return lifeDriveBoard ? &lifeDriveBoard->Drive() : deviceMicrodrive(dev);
+}
+
+bool SocPXA::FlushMicrodrive() const {
+    const auto* drive = Microdrive();
+    return !drive || drive->FlushImage();
+}
 
 bool SocPXA::ForEachMicrodriveChange(const CardBacking::OverlayFn& fn) const {
-    return deviceForEachMicrodriveChange(dev, fn);
+    const auto* drive = Microdrive();
+    return !drive || drive->ForEachChange(fn);
 }
 
 bool SocPXA::WriteMicrodriveBase(uint64_t offset, const void* data, size_t count) {
-    return deviceWriteMicrodriveBase(dev, offset, data, count);
+    const auto* drive = Microdrive();
+    return drive && drive->WriteBase(offset, data, count);
 }
 
-bool SocPXA::ResetMicrodriveOverlay() { return deviceResetMicrodriveOverlay(dev); }
+bool SocPXA::ResetMicrodriveOverlay() {
+    const auto* drive = Microdrive();
+    return !drive || drive->ResetOverlay();
+}
 
 bool SocPXA::InsertCompactFlash(bool writeProtected) {
     return x51vBoard ? x51vBoard->InsertCompactFlash(writeProtected) : deviceInsertCompactFlash(dev, writeProtected);
@@ -1290,7 +1427,12 @@ uint32_t *SocPXA::GetPendingFrame(uint32_t &firstDirtyLine, uint32_t &lastDirtyL
     firstDirtyLine = 0;
     lastDirtyLine = displayConfiguration.height - 1;
 
-    return x51vBoard ? x51vBoard->Graphics().GetPendingFrame() : pxaLcdGetPendingFrame(lcd);
+    auto* frame = x51vBoard ? x51vBoard->Graphics().GetPendingFrame() : pxaLcdGetPendingFrame(lcd);
+    if (!frame || !devicePanelUpsideDown(dev)) return frame;
+    const size_t pixels = size_t(displayConfiguration.width) * displayConfiguration.height;
+    turnedFrame.resize(pixels);
+    std::reverse_copy(frame, frame + pixels, turnedFrame.begin());
+    return turnedFrame.data();
 }
 
 void SocPXA::ResetPendingFrame() {
@@ -1298,7 +1440,9 @@ void SocPXA::ResetPendingFrame() {
     else pxaLcdResetPendingFrame(lcd);
 }
 
-bool SocPXA::HasCompactFlashSlot() const { return x51vBoard || deviceTypeIsZaurus5(deviceGetType(dev)); }
+ClieNxCf* SocPXA::ClieCf() const { return deviceClieNxCf(dev); }
+
+bool SocPXA::HasCompactFlashSlot() const { return deviceTypeHasCompactFlash5(deviceGetType(dev)); }
 
 DeviceType5 SocPXA::GetDeviceType() { return deviceGetType(dev); }
 
@@ -1329,22 +1473,32 @@ bool SocPXA::PressHotSync() {
 }
 bool SocPXA::HoldSwitchOn() const { return x51vBoard ? x51vBoard->Hold() : deviceHoldSwitchOn(dev); }
 void SocPXA::SetRtcHostTimed(bool hostTimed) {
-    if (treoBoard) pxaRtcSetHostTimed(rtc, hostTimed);
+    if (treoBoard || LatePalmBoard()) pxaRtcSetHostTimed(rtc, hostTimed);
 }
 
 void SocPXA::ForwardClock(uint64_t seconds) {
-    if (treoBoard) pxaRtcForward(rtc, seconds);
+    if (treoBoard || LatePalmBoard()) pxaRtcForward(rtc, seconds);
 }
 
 SoC::Attention SocPXA::GuestAttention() {
     if (x51vBoard) return x51vBoard->Attention();
     if (h4350Board) return h4350Board->Attention(GetTime());
+    if (deviceTypeIsPxaTungsten5(GetDeviceType())) return deviceAttention(dev);
     return treoBoard ? treoBoard->Attention() : Attention{};
 }
 
-bool SocPXA::TreoKeyboardLight() const {
+bool SocPXA::TreoKeyboardLight() {
     // Palm lights the keys whenever the screen is on. The DAL blanks PWM0 before entering sleep.
-    return treoBoard && !PowerSleeping() && pxaLcdIsEnabled(lcd) && pxaPwmRegisters(pwm[0]).duty;
+    if (!treoBoard || PowerSleeping() || !pxaLcdIsEnabled(lcd)) return false;
+    return deviceTypeIsTreo6805(GetDeviceType()) ? TreoBacklightLevel() : pxaPwmRegisters(pwm[0]).duty;
+}
+
+uint8_t SocPXA::TreoBacklightLevel() {
+    const auto pwm0 = pxaPwmRegisters(pwm[0]);
+    const auto duty = pwm0.duty & 0x3ff, period = (pwm0.period & 0x3ff) + 1;
+    const auto level = pwm0.duty & 0x400 ? 255u : std::min(255u, 255u * duty / period);
+    // The 680's and Centro's backlight drivers take the low part of the cycle.
+    return deviceTypeIsTreo6805(GetDeviceType()) ? 255u - level : level;
 }
 
 bool SocPXA::BatterySupported() const { return x51vBoard || h4350Board || deviceBatterySupported(dev); }
@@ -1405,8 +1559,9 @@ int SocPXA::HeadphoneDetectPin() const {
     const auto type = deviceGetType(dev);
     // The T|X DAL at 0x200960c8 and the E2 DAL at 0x200a3df6 read these pins.
     if (deviceTypeIsZaurus5(type)) return 116;
-    if (type == deviceTypeTreo650) return 38;
-    if (type == deviceTypeTX) return 107;
+    if (deviceTypeIsPxaTreo5(type)) return treoPins(type).headset;
+    if (type == deviceTypePalmLifeDrive) return 13;
+    if (deviceTypeIsPalmTxBoard5(type)) return 107;
     if (type == deviceTypeZire31 || deviceProfileIsE2Board5(type)) return 12;
     return -1;
 }
@@ -1423,11 +1578,11 @@ void SocPXA::ApplyHeadphones() {
     } else if (x51vBoard) {
         x51vBoard->SetHeadphones(headphones);
     } else if (treoBoard) {
-        // The jack switch pulls GPIO38 low when the plug is inserted.
+        // The jack switch pulls the pin low when the plug is inserted.
         pxaGpioSetState(gpio, pin, !headphones);
         deviceSetCodecHeadphones(dev, headphones);
     } else if (pin >= 0) pxaGpioSetState(gpio, pin, HeadphonesIn());
-    else if (deviceGetType(dev) == deviceTypeZire72) deviceSetCodecHeadphones(dev, headphones);
+    else if (deviceGetType(dev) == deviceTypeZire72 || deviceTypeIsPxaTungsten5(deviceGetType(dev))) deviceSetCodecHeadphones(dev, headphones);
 }
 
 bool SocPXA::SetHeadphones(bool in) {
@@ -1467,7 +1622,7 @@ uint32_t SocPXA::DispatchTicks(uint32_t clientType, uint32_t batchedTicks) {
         case SCHEDULER_TASK_TIMER:
             pxaTimrTick(tmr, batchedTicks);
 
-            return pxaTimrNextBatch(tmr, sleeping ? UINT32_MAX : 32);
+            return pxaTimrNextBatch(tmr, sleeping ? UINT32_MAX : timerBatch, timerPassPending);
 
         case SCHEDULER_TASK_RTC:
             pxaRtcTick(rtc);
@@ -1486,10 +1641,8 @@ uint32_t SocPXA::DispatchTicks(uint32_t clientType, uint32_t batchedTicks) {
                                 deviceSpitzPanelBrightness(dev), deviceSpitzPanelQvga(dev));
             else {
                 if (treoBoard) {
-                    const auto pwm0 = pxaPwmRegisters(pwm[0]);
-                    const auto duty = pwm0.duty & 0x3ff, period = (pwm0.period & 0x3ff) + 1;
-                    const auto level = pwm0.duty & 0x400 ? 255u : std::min(255u, 255u * duty / period);
-                    pxaLcdSetBrightness(lcd, level);
+                    const auto level = TreoBacklightLevel();
+                    pxaLcdSetBrightness(lcd, type == deviceTypeTreo650 ? level : TreoPanelLevel(level));
                 } else if (h4350Board) {
                     // The transflective panel is still visible in ambient light with the backlight off.
                     pxaLcdSetBrightness(lcd, 64 + 191u * H4350BacklightLevel() / 255);
@@ -1497,6 +1650,19 @@ uint32_t SocPXA::DispatchTicks(uint32_t clientType, uint32_t batchedTicks) {
                     // The ROM programs PWM0 with duty 15 (Low) or 44 (High) of period 56; High is full. Full until the period is set.
                     const auto regs = pxaPwmRegisters(pwm[0]);
                     pxaLcdSetBrightness(lcd, regs.period ? std::min<uint32_t>(255, 255 * regs.duty / 44) : 255);
+                } else if (type == deviceTypePalmTungstenC) {
+                    // PWM1 dims the backlight and GPIO16 switches it. The panel still shows in ambient light with it off.
+                    const auto regs = pxaPwmRegisters(pwm[1]);
+                    const uint32_t level = !regs.period ? 255 : pxaGpioGetState(gpio, 16) != PxaGpioStateHigh ? 0
+                                           : std::min<uint32_t>(255, 255 * regs.duty / regs.period);
+                    pxaLcdSetBrightness(lcd, 64 + 191 * level / 255);
+                } else if (type == deviceTypePalmTungstenT3) {
+                    // PWM1 dims the backlight and GPIO80 switches it.
+                    const auto regs = pxaPwmRegisters(pwm[1]);
+                    const uint32_t level = !regs.period ? 255
+                        : pxaGpioGetState(gpio, TungstenT3Board::backlightPin) != PxaGpioStateHigh ? 0
+                        : std::min<uint32_t>(255, 255 * regs.duty / regs.period);
+                    pxaLcdSetBrightness(lcd, 64 + 191 * level / 255);
                 }
                 pxaLcdTick(lcd);
             }
@@ -1554,9 +1720,9 @@ void SocPXA::OnSetFramebufferDirty() {
 bool SocPXA::OnSleep() {
     if (PowerSleeping()) {
         if (x51vBoard) x51vBoard->Graphics().SetBacklight(0);
-        if (spitzOhci) {
+        if (usbHost) {
             pxa270UdcRefreshPort2(udc2);
-            RefreshSpitzUsbHost();
+            RefreshUsbHost();
         }
         deviceSuspendBluetooth(dev);
         if (!checkpointFenceDepth && !irReplacementDepth) DisarmInput();
@@ -1621,7 +1787,7 @@ void SocPXA::LoadSleepReset(SavestateLoader<ChunkType>& loader) {
     pxaIcLoad(ic, loader);
     for (auto* uart : {ffUart, stUart, btUart, hwUart})
         if (uart) pxaUartResync(uart);  // after deassertions from reset peripherals
-    if (spitzOhci) spitzOhci->Load(loader);
+    if (usbHost) usbHost->Load(loader);
     pxaRtcRefreshInterrupts(rtc);  // retained alarm lines survive the IC reset
 }
 
@@ -1648,10 +1814,16 @@ void SocPXA::ResumePowerSleep() {
     }
     pxaPwrClkFinishSleep(pwrClk);
     if (treoBoard) {
+        // The boot block loads its next stage from the chip unless PSPR holds a resume address.
+        uint32_t resumeAddress = 0;
+        if (memAccess(mem, 0x40f00008, sizeof(resumeAddress), false, &resumeAddress) && !resumeAddress)
+            treoBoard->SleepReset();
+    }
+    if (treoBoard || LatePalmBoard()) {
         // The IPL issues its SDRAM initialisation writes at the resume entry before DE0 is set.
         pxaMemCtrlrHoldSdram(memCtrl);
     }
-    RefreshSpitzUsbHost();
+    RefreshUsbHost();
     if (x51vBoard) {
         // The X51v boot entry validates the retained SDRAM checksum and restores the OAL context.
         cpuSetReg(cpu, 15, ramBase + X51vBoot::kernelOffset);
@@ -1669,10 +1841,11 @@ void SocPXA::ResumePowerSleep() {
             cpuSetReg(cpu, 15, resumeAddress);
         }
     }
-    // The Zires keep their NOR PACE patch. The TX finds it again in RAM.
-    if (GetDeviceType() == deviceTypeTG50) {
+    // The Zires and the Tungstens keep their NOR PACE patch. The TX finds it again in RAM.
+    if (deviceTypeIsClieTg5(GetDeviceType())) {
         pacePatchInitTg50(pacePatch, ROM_BASE, romGetData(rom), romGetPeepholeBuffer(rom), romGetSize(rom));
-    } else if (GetDeviceType() != deviceTypeZire31 && GetDeviceType() != deviceTypeZire72) {
+    } else if (GetDeviceType() != deviceTypeZire31 && GetDeviceType() != deviceTypeZire72 &&
+               !deviceTypeIsPxaTungsten5(GetDeviceType())) {
         *pacePatch = {};
     }
     if (audioQueue) audioQueueClear(audioQueue);
@@ -1686,7 +1859,7 @@ void SocPXA::ResumePowerSleep() {
     if (pxaI2sHasCodec(i2s)) {
         pxaI2sSetClockEnabled(i2s, pxaPwrClkI2sClock(pwrClk), false);
         pxaI2sRefresh(i2s);
-        scheduler->ScheduleTask(SCHEDULER_TASK_I2S, 20_usec, !x51vBoard || pxaI2sClocking(i2s) ? 1 : 0);
+        scheduler->ScheduleTask(SCHEDULER_TASK_I2S, 20_usec, !I2sTaskFollowsClock() || pxaI2sClocking(i2s) ? 1 : 0);
     } else if (deviceI2sConnected()) scheduler->ScheduleTask(SCHEDULER_TASK_I2S, 1_sec / 44100, 1);
     SchedulePcmTask();
     SoC::Wakeup(0);
@@ -1735,7 +1908,7 @@ void SocPXA::ResumePowerSleep25x() {
         ERR("failed to restore sleep-reset domains");
 
     pxaPwrClkFinishSleep(pwrClk);
-    if (GetDeviceType() == DeviceType5::deviceTypeTG50)
+    if (deviceTypeIsClieTg5(GetDeviceType()))
         pacePatchInitTg50(pacePatch, ROM_BASE, romGetData(rom),
                          romGetPeepholeBuffer(rom), romGetSize(rom));
     if (h4350DirectBoot) {
@@ -1756,7 +1929,7 @@ void SocPXA::ResumePowerSleep25x() {
     if (pxaI2sHasCodec(i2s)) {
         pxaI2sSetClockEnabled(i2s, pxaPwrClkI2sClock(pwrClk), false);
         pxaI2sRefresh(i2s);
-        scheduler->ScheduleTask(SCHEDULER_TASK_I2S, 20_usec, !x51vBoard || pxaI2sClocking(i2s) ? 1 : 0);
+        scheduler->ScheduleTask(SCHEDULER_TASK_I2S, 20_usec, !I2sTaskFollowsClock() || pxaI2sClocking(i2s) ? 1 : 0);
     } else if (deviceI2sConnected()) scheduler->ScheduleTask(SCHEDULER_TASK_I2S, 1_sec / 44100, 1);
     SchedulePcmTask();
     SoC::Wakeup(0);
@@ -1765,7 +1938,7 @@ void SocPXA::ResumePowerSleep25x() {
 void SocPXA::OnSetAudioQueue(struct AudioQueue *audioQueue) {
     if (fastAudio) fastAudio->SetQueue(audioQueue);
     const auto device = GetDeviceType();
-    const bool pcmOff = !pcmEnabled && (h4350Board || x51vBoard || device == deviceTypeTG50 || deviceTypeIsZaurus5(device));
+    const bool pcmOff = !pcmEnabled && (h4350Board || x51vBoard || deviceTypeIsClieTg5(device) || deviceTypeIsZaurus5(device));
     const bool fenced = audioOutputFenced || checkpointFenceDepth || fastAudioRouted ||
                         (fastAudio && fastAudio->OutputFenced());
     if (h4350Board)
@@ -1777,7 +1950,7 @@ void SocPXA::OnSetAudioQueue(struct AudioQueue *audioQueue) {
 
 void SocPXA::OnSetPcmOutputEnabled() {
     if (x51vBoard) OnSetAudioQueue(audioQueue);
-    if (h4350Board || GetDeviceType() == deviceTypeTG50 || deviceTypeIsZaurus5(GetDeviceType())) RestoreFastAudioRoute();
+    if (h4350Board || deviceTypeIsClieTg5(GetDeviceType()) || deviceTypeIsZaurus5(GetDeviceType())) RestoreFastAudioRoute();
     if (fastAudio) fastAudio->RestartOutput();
     SchedulePcmTask();
 }
@@ -1853,10 +2026,14 @@ void SocPXA::ApplySdWriteProtect(bool inserted) {
         return;
     }
     if (type == deviceTypeZire31) return;
+    if (auto* board = deviceTungstenT3(dev)) {
+        board->SetSdCard(inserted ? vSD : nullptr, locked);
+        return;
+    }
     // Sharp's stock pxa_sd_write_protected reads an active-high switch on GPIO81.
-    // The Treo bootloader checks write protect in GPLR0 bit 22.
-    const unsigned pin = treoBoard ? 22 : deviceTypeIsZaurus5(type) ? 81 :
-                         (deviceProfileIsE2Board5(type) ? 51 : 115);
+    // The Treo 650's bootloader checks write protect in GPLR0 bit 22.
+    const unsigned pin = treoBoard ? treoPins(type).sdLock : deviceTypeIsZaurus5(type) ? 81 :
+                         type == deviceTypePalmTungstenC ? 54 : (deviceProfileIsE2Board5(type) ? 51 : type == deviceTypePalmLifeDrive ? 116 : 115);
     pxaGpioSetState(gpio, pin, locked);
 }
 
@@ -1877,6 +2054,7 @@ void SocPXA::OnSdInsert() {
         h4350Board->SetSdCard(vSD, true);
         return;
     }
+    if (deviceTungstenT3(dev)) return;
     if (!deviceTypeIsZaurus5(GetDeviceType()) || deviceSpitzSdPowered(dev)) pxaMmcInsert(mmc, vSD);
     deviceSetSdCardInserted(dev, true);
 }
@@ -1886,6 +2064,8 @@ void SocPXA::OnSdRemount() {
         x51vBoard->SetSdCard(vSD, true);
     } else if (h4350Board) {
         h4350Board->SetSdCard(vSD, false);
+    } else if (deviceTungstenT3(dev)) {
+        ApplySdWriteProtect(true);
     } else if (deviceTypeIsZaurus5(GetDeviceType())) {
         pxaMmcRestoreMemoryCard(mmc, deviceSpitzSdPowered(dev) ? vSD : nullptr);
         deviceSetSdCardInserted(dev, true);
@@ -1904,7 +2084,7 @@ void SocPXA::OnSpitzSdPowerChanged() {
 
 std::optional<bool> SocPXA::SdRemovalHandled() {
     if (h4350Board) return h4350Board->SdRemovalHandled();
-    if (GetDeviceType() == deviceTypeTG50) return std::nullopt;
+    if (deviceTypeIsClieTg5(GetDeviceType()) || deviceTungstenT3(dev)) return std::nullopt;
     return !cardInserted && pxaMmcClockStoppedSinceRemoval(mmc);
 }
 
@@ -1928,7 +2108,8 @@ void SocPXA::OnSdEject() {
 // USB cable detect: Linux palmtx.h TX GPIO13 and palmte2.h E2 GPIO35 are active low; the Zire's
 // GPIO15 is active high (palmz72.c palm27x_udc_init(15, 95, 0)). Sharp's pxa_bi uses active-high VBUS.
 static int UsbDetectPin(DeviceType5 type) {
-    return type==deviceTypeTX ? 13 : deviceProfileIsE2Board5(type) ? 35 : type==deviceTypeZire72 ? 15 : -1;
+    return type==deviceTypeTX ? 13 : type==deviceTypePalmLifeDrive ? 3 : deviceProfileIsE2Board5(type) ? 35 :
+        type==deviceTypeZire72 || type==deviceTypePalmTungstenT5 ? 15 : -1;
 }
 
 static bool UsbDetectActiveHigh(DeviceType5 type) {
@@ -1937,35 +2118,35 @@ static bool UsbDetectActiveHigh(DeviceType5 type) {
 
 uint16_t SocPXA::Tg50ConnectorAux() { return deviceTg50AccessoryAuxCode(dev); }
 
-void SocPXA::RefreshSpitzUsbHost() {
-    if (!spitzOhci) return;
+void SocPXA::RefreshUsbHost() {
+    if (!usbHost) return;
     const bool clock = !PowerSleeping() && (pxaPwrClkClockMask(pwrClk) & (1u << 10));
     // Sharp selects port 2 in UP2OCR and sets the power latch even with GPIO37 left as an input.
-    const bool power = spitzOhci->Attached() && !pxaGpioInputLevel(gpio, spitzUsbDeviceRole) &&
+    const bool power = deviceTypeIsZaurus5(GetDeviceType()) && usbHost->Attached() && !pxaGpioInputLevel(gpio, spitzUsbDeviceRole) &&
                        pxa270UdcPort2HostSelected(udc2) &&
                        pxaGpioGetState(gpio, spitzUsbHostPower) != PxaGpioStateLow;
-    spitzOhci->SetBus(clock, power, GetTime());
+    usbHost->SetBus(clock, power, GetTime());
 }
 
 bool SocPXA::SetSpitzUsbDrive(const std::string& path) {
-    if (!spitzOhci) return false;
+    if (!usbHost || !deviceTypeIsZaurus5(GetDeviceType())) return false;
     if (path.empty()) {
-        spitzOhci->Eject();
+        usbHost->Eject();
         pxaGpioSetState(gpio, spitzUsbDeviceRole, true);
     } else {
-        if (UsbTestCableAttached() || !spitzOhci->OpenDrive(path)) return false;
+        if (UsbTestCableAttached() || !usbHost->OpenDrive(path)) return false;
         pxaGpioSetState(gpio, spitzUsbDeviceRole, false);
     }
-    RefreshSpitzUsbHost();
+    RefreshUsbHost();
     return true;
 }
 
 bool SocPXA::SpitzUsbDriveAttached() const {
-    return spitzOhci && spitzOhci->Attached();
+    return usbHost && usbHost->Attached();
 }
 
 std::string SocPXA::SpitzUsbHostState() const {
-    return spitzOhci ? spitzOhci->Diagnostics() : "off";
+    return usbHost ? usbHost->Diagnostics() : "off";
 }
 
 bool SocPXA::SetUsbTestCable(bool connected) {
@@ -1988,7 +2169,7 @@ bool SocPXA::SetUsbTestCable(bool connected) {
         pxaGpioSetState(gpio, spitzUsbVbus, connected);
         return true;
     }
-    if (GetDeviceType() == deviceTypeTG50) {
+    if (deviceTypeIsClieTg5(GetDeviceType())) {
         // One accessory on the connector: the pad's ID resistor stays while it's in.
         if (gamepad.Attached()) return !connected;
         deviceTg50SetUsbCable(dev, connected);
@@ -1998,9 +2179,14 @@ bool SocPXA::SetUsbTestCable(bool connected) {
         deviceSetZire31UsbCable(dev, connected);
         return true;
     }
+    if (deviceTypeIsPxaTungsten5(GetDeviceType())) {
+        deviceSetCradle(dev, connected);
+        return true;
+    }
     const int pin=UsbDetectPin(GetDeviceType());
     if(pin<0)return false;
     pxaGpioSetState(gpio, pin, UsbDetectActiveHigh(GetDeviceType()) ? connected : !connected);
+    if (lifeDriveBoard && !connected) lifeDriveBoard->UsbUnplugged();
     return true;
 }
 
@@ -2009,8 +2195,9 @@ bool SocPXA::UsbTestCableAttached() {
     if (h4350Board) return h4350UsbCableAttached;
     if (treoBoard) return treoBoard->UsbAttached();
     if (deviceTypeIsZaurus5(GetDeviceType())) return spitzUsbCableAttached;
-    if (GetDeviceType() == deviceTypeTG50) return deviceTg50UsbCableAttached(dev);
+    if (deviceTypeIsClieTg5(GetDeviceType())) return deviceTg50UsbCableAttached(dev);
     if (GetDeviceType() == deviceTypeZire31) return deviceZire31UsbCableAttached(dev);
+    if (deviceTypeIsPxaTungsten5(GetDeviceType())) return deviceCradleAttached(dev);
     const int pin=UsbDetectPin(GetDeviceType());
     return pin>=0 && pxaGpioInputLevel(gpio,pin)==UsbDetectActiveHigh(GetDeviceType());
 }
@@ -2026,18 +2213,34 @@ void SocPXA::OnTouch(int x, int y) {
     else deviceTouch(dev, x, y);
 }
 
+bool SocPXA::HasSwivelLid() const {
+    const auto type = deviceGetType(dev);
+    return deviceTypeIsZaurus5(type) || deviceTypeIsClieNx5(type);
+}
+
 bool SocPXA::SetSpitzLid(bool closed, bool swivelled) {
-    if (!deviceTypeIsZaurus5(deviceGetType(dev))) return false;
+    if (!HasSwivelLid()) return false;
     deviceSetSpitzLid(dev, closed, swivelled);
     return true;
 }
 
 bool SocPXA::SpitzLidClosed() const {
-    return deviceTypeIsZaurus5(deviceGetType(dev)) && deviceSpitzLidClosed(dev);
+    return HasSwivelLid() && deviceSpitzLidClosed(dev);
 }
 
+bool SocPXA::SliderOpen() const {
+    const auto* board = deviceTungstenT3(dev);
+    return board && board->SliderOpen();
+}
+
+void SocPXA::SetSliderOpen(bool open) {
+    if (auto* board = deviceTungstenT3(dev)) board->SetSliderOpen(open);
+}
+
+bool SocPXA::I2sTaskFollowsClock() const { return x51vBoard || deviceTungstenT3(dev); }
+
 bool SocPXA::SpitzSwivelled() const {
-    return deviceTypeIsZaurus5(deviceGetType(dev)) && deviceSpitzSwivelled(dev);
+    return HasSwivelLid() && deviceSpitzSwivelled(dev);
 }
 
 bool SocPXA::HoldKeyEvent(const KeyEvent& event) {
@@ -2051,10 +2254,15 @@ bool SocPXA::HoldKeyEvent(const KeyEvent& event) {
         spitzUpdatePowerAt = 0;
         return false;
     }
-    if ((!zire && type != deviceTypeTX) || event.key != keyIdPower) return false;
+    if ((!zire && !deviceTypeIsPalmTxBoard5(type)) || event.key != keyIdPower) return false;
     // The Zire's and TX's DAL stay awake only if power is still held after the wake (about
     // 130 ms on the Zire, 80 ms isn't enough on the TX), so a short press is held for 250 ms.
-    if (!event.keyDown) return powerKeyDownAt && now < powerKeyDownAt + 250_msec;
+    if (!event.keyDown) {
+        if (powerKeyDownAt && now < powerKeyDownAt + 250_msec) return true;
+        // After its own reset the T5's DAL takes the first wake for the reset's alarm and sleeps again, and a key
+        // still held then wakes it for good.
+        return type == deviceTypePalmTungstenT5 && powerDownAsleep && !LcdEnabled() && now < powerKeyDownAt + 2_sec;
+    }
     if (!zire) return false;
     // A press while the DAL goes to sleep (LCD already off) puts it in a sleep that only a held
     // key wakes, so the press waits until the Zire is asleep, for 3 s at most.
@@ -2072,7 +2280,10 @@ void SocPXA::OnEngageKey(KeyId key, bool down) {
         SyncGamepadLine();
         return;
     }
-    if (key == keyIdPower && down) powerKeyDownAt = GetTime();
+    if (key == keyIdPower && down) {
+        powerKeyDownAt = GetTime();
+        powerDownAsleep = PowerSleeping();
+    }
     if (x51vBoard) {
         x51vBoard->Key(key, down);
         return;
@@ -2136,10 +2347,11 @@ void SocPXA::OnBeforeReset() {
     else microphoneInvalidatePending = true;
     resetRtc = pxaRtcRetained(rtc);
     // Guest time starts again from the power-on state; a guest-timed counter keeps its time.
-    if ((treoBoard || h4350Board || (x51vBoard && !powerOnReset)) && !pxaRtcHostTimed(rtc))
+    if ((treoBoard || LatePalmBoard() || h4350Board || (x51vBoard && !powerOnReset)) && !pxaRtcHostTimed(rtc))
         resetRtc.counterOffset += uint32_t(GetTime() / 1_sec);
     resetHold = HoldSwitchOn();
     if (h4350Board) resetH4350BatteryDoorOpen = h4350Board->BatteryDoorOpen();
+    resetSliderOpen = SliderOpen();
     resetSpitzLidClosed = SpitzLidClosed();
     resetSpitzSwivelled = SpitzSwivelled();
     if (deviceTypeIsZaurus5(GetDeviceType())) resetSpitzMmcCard = SpitzMmcCard();
@@ -2165,21 +2377,24 @@ void SocPXA::OnReset() {
         treoBoard->SetBattery(battery);
         ApplyHeadphones();
     }
+    SetSliderOpen(resetSliderOpen);
+    if (palmDocBoard) palmDocBoard->Reset();
+    if (lifeDriveBoard) lifeDriveBoard->Reset();
     if (treoPace) treoPace->Forget();
     resetSpitzMmcCard.reset();
     if (std::exchange(reinsertPalmWifi, false)) InsertPalmWifi();
     if (resetHold) deviceKey(dev, keyIdHold, true);
-    if (deviceTypeIsZaurus5(GetDeviceType())) SetSpitzLid(resetSpitzLidClosed, resetSpitzSwivelled);
+    if (HasSwivelLid()) SetSpitzLid(resetSpitzLidClosed, resetSpitzSwivelled);
     pxaLcdResetPaletteBuffer(lcd);
     if (nand) nandResetPageBuffer(nand);
     // RAM-backed stores retain their reset-pin cause and running RTC. A power-on
     // cause lets the small ROM invalidate the store on boards that request it.
     if (GetDeviceType() == deviceTypeZire31 || GetDeviceType() == deviceTypeZire72 ||
-        GetDeviceType() == deviceTypeTG50 || treoBoard || h4350Board || deviceTypeIsZaurus5(GetDeviceType())) {
+        deviceTypeIsPxaTungsten5(GetDeviceType()) || deviceTypeIsClieTg5(GetDeviceType()) || treoBoard || LatePalmBoard() || h4350Board || deviceTypeIsZaurus5(GetDeviceType())) {
         pxaPwrClkSetResetCause(pwrClk, powerOnReset ? 1 : 8);
         pxaRtcRestoreRetained(rtc, resetRtc);
     }
-    if (GetDeviceType() == deviceTypeTG50) {
+    if (deviceTypeIsClieTg5(GetDeviceType())) {
         pacePatchInitTg50(pacePatch, ROM_BASE, romGetData(rom), romGetPeepholeBuffer(rom), romGetSize(rom));
         cpuInvalidateCodeCache(cpu);
     }
@@ -2262,9 +2477,9 @@ void SocPXA::OnLoad(SavestateLoader<ChunkType> &loader) {
     if (deviceTypeIsZaurus5(GetDeviceType())) {
         // The current cable drives VBUS even if the saved session had a different cable.
         pxaGpioSetState(gpio, spitzUsbVbus, spitzUsbCableAttached);
-        pxaGpioSetState(gpio, spitzUsbDeviceRole, !spitzOhci->Attached());
-        spitzOhci->Load(loader);
+        pxaGpioSetState(gpio, spitzUsbDeviceRole, !usbHost->Attached());
     }
+    if (usbHost) usbHost->Load(loader);
     for (auto* uart : {ffUart, stUart, btUart, hwUart})
         if (uart) pxaUartResync(uart);
     pxaMemCtrlrLoad(memCtrl, loader);
@@ -2318,6 +2533,8 @@ void SocPXA::OnLoad(SavestateLoader<ChunkType> &loader) {
         treoBoard->Load(loader);
         if (!RestoringCheckpoint()) treoBoard->SetBattery(battery);
     }
+    if (palmDocBoard) palmDocBoard->Load(loader);
+    if (lifeDriveBoard) lifeDriveBoard->Load(loader, deviceResetting(dev));
     if (deviceTypeIsZaurus5(GetDeviceType())) {
         pxaMmcRestoreMemoryCard(mmc, cardInserted && deviceSpitzSdPowered(dev) ? vSD : nullptr);
         deviceSetSdCardInserted(dev, cardInserted);
@@ -2348,19 +2565,22 @@ void SocPXA::OnLoad(SavestateLoader<ChunkType> &loader) {
         if (pxaI2sLegacyState(i2s) || (h4350Board && h4350Board->LegacyAudioState()) ||
             (x51vBoard && !loader.HasChunk(ChunkType::wm8750)))
             scheduler->ScheduleTask(SCHEDULER_TASK_I2S, 20_usec,
-                                    !PowerSleeping() && (!x51vBoard || pxaI2sClocking(i2s)) ? 1 : 0);
+                                    !PowerSleeping() && (!I2sTaskFollowsClock() || pxaI2sClocking(i2s)) ? 1 : 0);
         else if (!scheduler->TaskPeriodIs(SCHEDULER_TASK_I2S, 20_usec)) loader.NotifyError();
     }
     if (PowerSleeping() && !sleeping) { loader.NotifyError(); return; }
-    if (GetDeviceType() == deviceTypeTG50 &&
+    if (deviceTypeIsClieTg5(GetDeviceType()) &&
         !pacePatchInitTg50(pacePatch, ROM_BASE, romGetData(rom), romGetPeepholeBuffer(rom), romGetSize(rom)) &&
         cpuIsModePace(cpu)) {
         loader.NotifyError();
         return;
     }
-    if (GetDeviceType() == DeviceType5::deviceTypeTX) {
+    if (deviceTypeIsPalmTxBoard5(GetDeviceType())) {
         if (!RestoringCheckpoint())
             scheduler->ScheduleTask(SCHEDULER_TASK_TIMER, 1_sec / 3250000ULL, PowerSleeping() ? 0 : 1);
+        // The task starts a new batch, so the ticks already counted in the saved one don't belong to it.
+        // The T|X keeps them: its batch is 32 ticks and the count recipes reopen its sessions.
+        if (!RestoringCheckpoint() && LatePalmBoard()) pxaTimrRestartClock(tmr);
         *pacePatch = {};
         if (!PrepareM68kSupport() && cpuIsModePace(cpu)) {
             loader.NotifyError();
@@ -2373,11 +2593,13 @@ void SocPXA::OnLoad(SavestateLoader<ChunkType> &loader) {
         penEventQueue->Clear();
         keyEventQueue->Clear();
         penDown = false;
-        if (GetDeviceType() == DeviceType5::deviceTypeTX || GetDeviceType() == DeviceType5::deviceTypeZire72) {
+        if (deviceTypeIsPalmTxBoard5(GetDeviceType()) || GetDeviceType() == DeviceType5::deviceTypeZire72) {
             for (unsigned key = keyIdHard1; key <= keyIdPower; ++key)
                 deviceKey(dev, key, false);
             deviceKey(dev, keyIdVoice, false);
+            if (lifeDriveBoard) deviceKey(dev, keyIdCameraRotate, false);
         }
+        if (treoBoard) pxaKpcReleaseAll(kpc);
     }
     if (audioQueue) audioQueueClear(audioQueue);
     if (fastAudio) {
@@ -2419,8 +2641,8 @@ void SocPXA::OnSave(T &savestate) {
     pxaMemCtrlrSave(memCtrl, savestate);
     pxaPwrClkSave(pwrClk, savestate);
     if (socRev == 2) pxaI2cSave(pwrI2c, savestate, 1);
-    if (spitzOhci) {
-        spitzOhci->Save(savestate);
+    if (usbHost) usbHost->Save(savestate);
+    if (deviceTypeIsZaurus5(GetDeviceType())) {
         auto chunk = savestate.GetChunk(ChunkType::spitzRegulator, 0);
         if (!chunk) ERR("cannot allocate Spitz core regulator state");
         SaveChunkHelper helper(*chunk);
@@ -2456,6 +2678,8 @@ void SocPXA::OnSave(T &savestate) {
         h4350Board->Save(savestate);
     }
     if (treoBoard) treoBoard->Save(savestate);
+    if (palmDocBoard) palmDocBoard->Save(savestate);
+    if (lifeDriveBoard) lifeDriveBoard->Save(savestate);
 }
 
 void SocPXA::AllocateBuffers() {
@@ -2499,7 +2723,7 @@ void SocPXA::SetupScheduler() {
     // avoid underruns)
     scheduler->ScheduleTask(SCHEDULER_TASK_PCM, 1_sec / PCM_HZ_DISABLED, 1);
 
-    if (pxaI2sHasCodec(i2s)) scheduler->ScheduleTask(SCHEDULER_TASK_I2S, 20_usec, !x51vBoard || pxaI2sClocking(i2s) ? 1 : 0);
+    if (pxaI2sHasCodec(i2s)) scheduler->ScheduleTask(SCHEDULER_TASK_I2S, 20_usec, !I2sTaskFollowsClock() || pxaI2sClocking(i2s) ? 1 : 0);
     else if (deviceI2sConnected()) {
         // I2S -> run at 44.1 kHz
         scheduler->ScheduleTask(SCHEDULER_TASK_I2S, 1_sec / 44100, 1);
@@ -2509,9 +2733,10 @@ void SocPXA::SetupScheduler() {
     scheduler->ScheduleTask(SCHEDULER_TASK_AUX_2, 1_sec / 30, 1);
 }
 
-PcmciaAcxWifi* SocPXA::PcmciaWifi() {
+PxaSocketWifi* SocPXA::PcmciaWifi() {
     if (h4350Board) return &h4350Board->Wifi();
-    return x51vBoard ? &x51vBoard->Wifi() : nullptr;
+    if (x51vBoard) return &x51vBoard->Wifi();
+    return deviceSocketWifi(dev);
 }
 
 void SocPXA::SchedulePcmTask() { UpdateSchedulePcm(); }
@@ -2519,7 +2744,7 @@ void SocPXA::SchedulePcmTask() { UpdateSchedulePcm(); }
 std::function<void()> SocPXA::CapturePeripheralInput() {
     auto keypad = keypadCaptureInput(kp);
     auto device = deviceCaptureInput(dev);
-    auto usbDrive = spitzOhci ? spitzOhci->CaptureDriveState() : std::function<void()>{};
+    auto usbDrive = usbHost ? usbHost->CaptureDriveState() : std::function<void()>{};
     auto* card = PcmciaWifi();
     auto wifi = card ? card->CaptureHostState() : std::function<void()>{};
     // InputCheckpoint exists before checkpointed guest work and before a load.
@@ -2620,9 +2845,9 @@ void SocPXA::StateReplaced(StateReplacement replacement) {
     if (!RestoringCheckpoint()) {
         if (h4350Board && replacement == StateReplacement::load) h4350Board->ReleaseInput();
         if (SpitzRemoteInserted()) headphones = false;
-        if (spitzOhci) {
+        if (usbHost) {
             if (replacement == StateReplacement::load) SetSpitzUsbDrive({});
-            spitzOhci->MediaStateReplaced();
+            usbHost->MediaStateReplaced();
         }
         if (palmSdioWifi) palmSdioWifi->DropHost();
         if (auto* wifi = PcmciaWifi()) wifi->DropHost();
@@ -2665,7 +2890,7 @@ void SocPXA::EndSerialCheckpoint() {
     if (h4350Board) h4350Board->RefreshBluetoothPower();
     if (x51vBoard) x51vBoard->RefreshBluetoothPower();
     serialResumePending = true;
-    if (spitzOhci && !UsbHostIoPaused() && spitzOhci->Wake() != UINT64_MAX) KickUsbHost();
+    if (usbHost && !UsbHostIoPaused() && usbHost->Wake() != UINT64_MAX) KickUsbHost();
     if (!usbHostPaused && PowerSleeping() && irHostHooks.replaced)
         irHostHooks.replaced(irHostHooks.context);
     if (!usbHostPaused && PowerSleeping() && serialHostHooks.replaced)
@@ -2715,8 +2940,8 @@ void SocPXA::CycleBatch0() {
     }
     devicePeriodic(dev, DEVICE_PERIODIC_TIER0);
     if (auto* wifi = PcmciaWifi(); wifi && wifi->NextEvent() <= GetTime()) wifi->Service(GetTime());
-    if (spitzOhci && !UsbHostIoPaused() && spitzOhci->Wake() <= GetTime())
-        spitzOhci->Tick(GetTime());
+    if (usbHost && !UsbHostIoPaused() && usbHost->Wake() <= GetTime())
+        usbHost->Tick(GetTime());
     if (usbHostHooks.tick && !usbHostPaused &&
         (!usbHostHooks.wake || usbHostHooks.wake(usbHostHooks.context) <= GetTime()))
         usbHostHooks.tick(usbHostHooks.context, GetTime());
@@ -2751,7 +2976,7 @@ bool SocPXA::Batch0Required() {
 uint32_t SocPXA::Batch0Ticks() {
     if (Batch0Required()) return 1;
     uint64_t wake = usbHostHooks.wake && !usbHostPaused ? usbHostHooks.wake(usbHostHooks.context) : UINT64_MAX;
-    if (spitzOhci && !UsbHostIoPaused()) wake = std::min(wake, spitzOhci->Wake());
+    if (usbHost && !UsbHostIoPaused()) wake = std::min(wake, usbHost->Wake());
     if (gamepad.Attached() && !usbHostPaused) wake = std::min(wake, gamepad.Wake(GetTime()));
     if (auto* wifi = PcmciaWifi()) wake = std::min(wake, wifi->NextEvent());
     if (wake == UINT64_MAX) return 0;
@@ -2833,7 +3058,7 @@ uint32_t SocPXA::SpitzVsyncWaitCB(void* ctx, uint32_t cycles, bool high, uint32_
 }
 void SocPXA::TimerRescheduleCB(void* ctx) {
     auto* self = static_cast<SocPXA*>(ctx);
-    self->scheduler->RescheduleTask(SCHEDULER_TASK_TIMER, pxaTimrNextBatch(self->tmr));
+    self->scheduler->RescheduleTask(SCHEDULER_TASK_TIMER, pxaTimrNextBatch(self->tmr, self->timerBatch, self->timerPassPending));
     cpuSetSlowPath(self->cpu, SLOW_PATH_REASON_RESCHEDULE);
 }
 
@@ -2847,14 +3072,14 @@ template void SocGeneric<SocPXA>::Save<SavestateProbe<ChunkType>>(
 // Out of line for tests that pump input directly; the core may inline its only call.
 template void SocGeneric<SocPXA>::PumpEventQueues();
 
-// TX's IPL copies the OS from NAND into this RAM window. Enable the existing
+// The TX and T5 boot loaders copy the OS from flash into this RAM window. Enable the existing
 // signature-based PACE bridge before the guest enters its 68K application loop.
 // Never patch the IPL, NAND, or an image whose active mappings do not match.
 bool SocPXA::PrepareM68kSupport() {
-    if (GetDeviceType() == deviceTypeTG50)
+    if (deviceTypeIsClieTg5(GetDeviceType()))
         return pacePatchInitTg50(pacePatch, ROM_BASE, romGetData(rom), romGetPeepholeBuffer(rom), romGetSize(rom));
     if (treoPace) return treoPace->Prepare();
-    if (GetDeviceType() != DeviceType5::deviceTypeTX) return IsPacePatched();
+    if (!deviceTypeIsPalmTxBoard5(GetDeviceType())) return IsPacePatched();
 
     constexpr uint32_t virtualBase = 0x20000000;
     constexpr uint32_t physicalOffset = 0x00200000;
@@ -2911,7 +3136,7 @@ bool SocPXA::ExecuteInjected(uint64_t maxCycles, uint64_t cyclesPerSecond) {
 bool SocPXA::PaceHooksInRam() {
     constexpr uint32_t physicalOffset = 0x00200000;
     constexpr uint32_t imageSize = 0x01000000;
-    if (GetDeviceType() != DeviceType5::deviceTypeTX || ramSize < physicalOffset + imageSize) return false;
+    if (!deviceTypeIsPalmTxBoard5(GetDeviceType()) || ramSize < physicalOffset + imageSize) return false;
     const uint8_t* image = bufferMemory.buffer + physicalOffset;
     for (uint32_t offset = 0; offset < imageSize; offset += 4) {
         uint32_t word;
@@ -3010,8 +3235,10 @@ bool SocPXA::IrPowerEnabled() {
     // Active-high transceiver shutdown: Linux palmte2.h, mach/palmtx.h, palmz72.h.
     // An input/alternate-function pin has not explicitly powered this link on.
     const auto type=GetDeviceType();
-    if (type == deviceTypeTG50) return deviceTg50IrPowerEnabled(dev);
-    if (type == deviceTypeTreo650 || type == deviceTypeH4350 || type == deviceTypeAximX51v) {
+    if (deviceTypeIsClieTg5(type)) return deviceTg50IrPowerEnabled(dev);
+    // The T3's driver only moves GPIO46 and 47 to STUART.
+    if (deviceTypeIsPxaTreo5(type) || type == deviceTypeH4350 || type == deviceTypeAximX51v ||
+        type == deviceTypePalmTungstenT3) {
         constexpr uint32_t stUartClock = 1u << 5;
         return !PowerSleeping() && (pxaPwrClkClockMask(pwrClk) & stUartClock);
     }
@@ -3020,7 +3247,9 @@ bool SocPXA::IrPowerEnabled() {
         return !PowerSleeping() && (pxaPwrClkClockMask(pwrClk) & stUartClock) && deviceSpitzIrPowerEnabled(dev);
     }
     // The Zire 31 Serial driver enables sir0 by clearing GPIO57.
-    const unsigned shutdown = type == deviceTypeZire31 ? 57 : type == deviceTypeZire72 ? 49 : type == deviceTypeTX ? 40 : 48;
+    const unsigned shutdown = type == deviceTypeZire31 ? 57 : type == deviceTypeZire72 || type == deviceTypePalmTungstenT5 ? 49 :
+                              type == deviceTypeTX ? 40 : type == deviceTypePalmTungstenC ? 45 :
+                              type == deviceTypePalmLifeDrive ? 108 : 48;
     return pxaGpioGetState(gpio, shutdown) == PxaGpioStateLow;
 }
 
@@ -3139,14 +3368,14 @@ bool SocPXA::SetIrHostHooks(const IrHostHooks* hooks) {
 
 void SocPXA::AttachKeyboard(bool value) {
     if (value && (IrHostAttached() || serialHostHooks.context)) return;
-    if (GetDeviceType()!=DeviceType5::deviceTypeTX && !deviceProfileIsE2Board5(GetDeviceType()) &&
+    if (!deviceTypeIsPalmTxBoard5(GetDeviceType()) && !deviceProfileIsE2Board5(GetDeviceType()) &&
         GetDeviceType()!=DeviceType5::deviceTypeZire72 && GetDeviceType()!=deviceTypeZire31 &&
         GetDeviceType()!=deviceTypeTG50) return;
     irKeyboard.Attach(value);
     RescheduleCB(this,RESCHEDULE_TASK_UART);
 }
 bool SocPXA::KeyboardKey(uint8_t code,bool down) {
-    const bool accepted=(GetDeviceType()==DeviceType5::deviceTypeTX || deviceProfileIsE2Board5(GetDeviceType()) ||
+    const bool accepted=(deviceTypeIsPalmTxBoard5(GetDeviceType()) || deviceProfileIsE2Board5(GetDeviceType()) ||
                          GetDeviceType()==DeviceType5::deviceTypeZire72 || GetDeviceType()==deviceTypeZire31 ||
                          GetDeviceType()==deviceTypeTG50) &&
         (!down || (pxaUartIrReceiveEnabled(irUart) &&
@@ -3199,7 +3428,7 @@ SocPXA::~SocPXA() {
     deviceStopBluetooth(dev);
     cpuSetEarlyAudioHook(cpu,nullptr,nullptr,0,0);
     deviceDestroy(dev);
-    if (treoBoard || h4350Board) nandDestroy(nand);
+    if (treoBoard || palmDocBoard || h4350Board) nandDestroy(nand);
 }
 
 void SocPXA::RestoreFastAudioRoute() {
@@ -3207,9 +3436,13 @@ void SocPXA::RestoreFastAudioRoute() {
     OnSetAudioQueue(audioQueue);
 }
 
+UsbDevicePort SocPXA::LifeDriveUsbPort() { return lifeDriveBoard->UsbPort(); }
+
 bool SocPXA::UsbBoardListening() {
     if (x51vBoard) return x51vBoard->UsbPullupEnabled();
-    return GetDeviceType() != deviceTypeTG50 || deviceTg50UsbListening(dev);
+    // GPIO36 drives the D+ pull-up.
+    if (deviceTypeIsPxaTungsten5(GetDeviceType())) return pxaGpioGetState(gpio, 36) == PxaGpioStateHigh;
+    return !deviceTypeIsClieTg5(GetDeviceType()) || deviceTg50UsbListening(dev);
 }
 
 void SocPXA::RefreshTransportPins(void* context) {

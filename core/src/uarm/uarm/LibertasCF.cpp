@@ -11,19 +11,18 @@ namespace {
 using libertas::le16;
 using libertas::put16;
 }  // namespace
-// Palm's bus library maps CompactFlash I/O/attribute space here and uses
-// GPIO94/108 for power, GPIO106 for reset, and active-low GPIO116 for IRQ.
 LibertasCF::LibertasCF(ArmMem* memory, PxaGpio* pins, Reschedule scheduler, GetEmuTime emuClock,
-                       NetworkSimulation* mode)
-    : network(mode),
+                       NetworkSimulation* mode, const LibertasCFWiring& board)
+    : wiring(board),
+      network(mode),
       gpio(pins),
       schedule(scheduler),
       clock(emuClock),
       trace(getenv("FROND_WIFI_TRACE") != nullptr) {
-    if (!memRegionAdd(memory, 0x20000000, 0x10000, Memory, this) ||
-        !memRegionAdd(memory, 0x28000000, 0x10000, Memory, this))
-        ERR("cannot map TX WLAN");
-    for (auto pin : {94, 108, 106}) pxaGpioSetNotif(gpio, pin, Power, this);
+    if (!memRegionAdd(memory, wiring.io, 0x10000, Memory, this) ||
+        !memRegionAdd(memory, wiring.attribute, 0x10000, Memory, this))
+        ERR("cannot map the Wi-Fi card");
+    for (auto pin : {wiring.power1, wiring.power2, wiring.reset}) pxaGpioSetNotif(gpio, pin, Power, this);
     Reset();
     irqDirty = false;
 }
@@ -42,6 +41,7 @@ void LibertasCF::Reset() {
     response.clear();
     tx.clear();
     responsePosition = 0;
+    joinReply = 0;
     attribute.fill(0);
     Dirty();
 }
@@ -59,17 +59,14 @@ void LibertasCF::Tick() {
     }
 }
 void LibertasCF::UpdateIrq() {
-    pxaGpioSetState(gpio, 116, !(enabled && power1 && power2 && !reset && (cause & ~mask & 0x1f)));
+    pxaGpioSetState(gpio, wiring.irq, !(enabled && power1 && power2 && !reset && (cause & ~mask & 0x1f)));
 }
 void LibertasCF::Power(void* context, uint32_t pin, bool, bool value) {
     auto& self = *static_cast<LibertasCF*>(context);
     if (self.trace) fprintf(stderr, "WIFI GPIO %u=%u\n", pin, unsigned(value));
-    if (pin == 94)
-        self.power1 = value;
-    else if (pin == 108)
-        self.power2 = value;
-    else
-        self.reset = value;
+    if (pin == self.wiring.power1) self.power1 = value;
+    if (pin == self.wiring.power2) self.power2 = value;
+    if (pin == self.wiring.reset) self.reset = value;
     if (!self.power1 || !self.power2 || self.reset) self.Reset();
     self.Dirty();
 }
@@ -81,7 +78,9 @@ void LibertasCF::Command() {
         if (!helper) {
             if (!commandLength) {
                 helper = true;
-                if (trace) fprintf(stderr, "WIFI helper loaded\n");
+                running = !wiring.helper;
+                if (running) traced = 0;
+                if (trace) fprintf(stderr, running ? "WIFI firmware running\n" : "WIFI helper loaded\n");
             }
         } else if (bootHeader && command.size() >= 16) {
             const uint32_t op = le16(command, 0) | uint32_t(le16(command, 2)) << 16;
@@ -116,7 +115,8 @@ void LibertasCF::Command() {
             fprintf(stderr, "%02x%s", command[i], i % 16 == 15 ? "\n" : " ");
         fprintf(stderr, "\n");
     }
-    response = libertas::Reply(command, network->GetMode() == NetworkSimulation::wireless, associated);
+    response = libertas::Reply(command, network->GetMode() == NetworkSimulation::wireless, associated, false,
+                               !wiring.helper);
     if ((id == 0x12 || id == 0x50) && associated && !router)
         router = std::make_unique<frondNet::WifiRouter>();
     if (id == 0x24 || id == 0x26) {
@@ -128,7 +128,10 @@ void LibertasCF::Command() {
     // Palm's driver (like Libertas) subtracts before parsing the command.
     response.resize(response.size() + 8, 0);
     responsePosition = 0;
-    cause |= 8;
+    // Joining takes a few exchanges with the access point. The LifeDrive's glue library only notes that a join is
+    // under way after the driver has sent it, and drops an answer that comes before that.
+    joinReply = id == 0x50 && !wiring.helper ? clock.getTimeF(clock.userdata) + 20000000 : 0;
+    if (!joinReply) cause |= 8;
     if (trace)
         fprintf(stderr, "WIFI RESPONSE %04x mask=%x cause=%x power=%u%u reset=%u\n", id, mask,
                 cause, power1, power2, reset);
@@ -159,7 +162,13 @@ void LibertasCF::Send() {
     UpdateIrq();
 }
 void LibertasCF::Poll() {
-    if (!Sync() || network->Frozen() || !associated ||
+    if (!Sync()) return;
+    if (joinReply && clock.getTimeF(clock.userdata) >= joinReply) {
+        joinReply = 0;
+        cause |= 8;
+        UpdateIrq();
+    }
+    if (joinReply || network->Frozen() || !associated ||
         network->GetMode() != NetworkSimulation::wireless)
         return;
     if (!router) router = std::make_unique<frondNet::WifiRouter>();
@@ -169,11 +178,11 @@ void LibertasCF::Poll() {
         if (trace)
             fprintf(stderr, "WIFI RX %zu bytes ethertype=%02x%02x\n", bytes.size(), bytes[12],
                     bytes[13]);
-        rx.push_back(libertas::ReceiveFrame(bytes));
+        rx.push_back(wiring.helper ? libertas::ReceiveFrame(bytes) : libertas::ReceiveFrame(bytes, libertas::noise8305));
     }
     // Palm masks the GPIO edge while it handles a frame. Keep the next frame queued
     // until the driver can latch its interrupt.
-    if (!rx.empty() && pxaGpioFallingEdgeEnabled(gpio, 116)) {
+    if (!rx.empty() && pxaGpioFallingEdgeEnabled(gpio, wiring.irq)) {
         cause |= 2;
         UpdateIrq();
     }
@@ -187,7 +196,7 @@ bool LibertasCF::Access(uint32_t pa, uint_fast8_t size, bool write, void* data) 
     const auto offset = pa & 0xffff;
     uint32_t value = 0;
     if (write) memcpy(&value, data, size);
-    if (pa >= 0x28000000) {
+    if (pa >= wiring.attribute) {
         if (offset + size > attribute.size()) {
             if (!write) memset(data, 0, size);
             return true;
@@ -251,7 +260,7 @@ bool LibertasCF::Access(uint32_t pa, uint_fast8_t size, bool write, void* data) 
                 value = cause;
                 break;
             case 0x1c:
-                value = 4;
+                value = wiring.chip;
                 break;
             case 0x28:
                 value = firmwareRequest;
@@ -306,13 +315,13 @@ void LibertasCF::Load(SavestateLoader<ChunkType>& loader) {
     if (!loader.HasChunk(ChunkType::libertasCF)) {
         enabled = true;
         Reset();
-        power1 = pxaGpioGetState(gpio, 94) == PxaGpioStateHigh;
-        power2 = pxaGpioGetState(gpio, 108) == PxaGpioStateHigh;
-        reset = pxaGpioGetState(gpio, 106) == PxaGpioStateHigh;
+        power1 = pxaGpioGetState(gpio, wiring.power1) == PxaGpioStateHigh;
+        power2 = pxaGpioGetState(gpio, wiring.power2) == PxaGpioStateHigh;
+        reset = pxaGpioGetState(gpio, wiring.reset) == PxaGpioStateHigh;
         irqDirty = false;
         return;
     }
-    auto* chunk = loader.GetChunkOrFail(ChunkType::libertasCF, 0, "TX Wi-Fi");
+    auto* chunk = loader.GetChunkOrFail(ChunkType::libertasCF, 0, "Wi-Fi card");
     if (!chunk) return;
     valid = true;
     LoadChunkHelper state(*chunk);

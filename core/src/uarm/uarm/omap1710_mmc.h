@@ -34,6 +34,26 @@ class Omap1710Mmc {
         return true;
     }
 
+    // An SD card, for boards whose driver speaks SD. Works before the host's card is back after a load.
+    bool mountSd(uint32_t sectors) {
+        if (!sectors) return false;
+        if (!card) card = vsdInit(sdCardRead, sdCardWrite, sectors);
+        if (!card) return false;
+        vsdReset(card, sectors);
+        reportsBusy = true;
+        remount();
+        remainingBlocks = 0;
+        return true;
+    }
+
+    // Takes the host card that is in now as the same one.
+    void remount() { epoch = sdCardEpoch(); }
+
+    VSD* sdCard() const { return card; }
+
+    // 16 bit words left in the block being moved.
+    unsigned blockWords() const { return (blockLength - cursor + 1) / 2; }
+
     void unmount() {
         if (remainingBlocks) finish(dataTimeout);
         std::free(card);
@@ -101,7 +121,7 @@ class Omap1710Mmc {
                 return false;
             }
             cursor = 0;
-            if (!--remainingBlocks) finish(endData);
+            if (!--remainingBlocks) finish(write && reportsBusy ? endData | endBusy : endData);
         }
         return true;
     }
@@ -138,6 +158,18 @@ class Omap1710Mmc {
         }
     }
 
+    // The controller without its card.
+    template <class Helper>
+    void state(Helper& h) {
+        h.DoBool(powered).DoBool(writing).Do32(remainingBlocks).Do32(blockLength).Do32(cursor);
+        h.DoBuffer(block.data(), block.size());
+        for (auto& reg : regs) h.Do16(reg);
+    }
+    bool valid() const {
+        return remainingBlocks <= 2048 && blockLength <= block.size() && cursor <= blockLength &&
+               (!remainingBlocks || (blockLength && cursor < blockLength));
+    }
+
    private:
     friend struct Omap1710SnapshotCodec;
     friend struct Omap2420SnapshotCodec;
@@ -150,6 +182,8 @@ class Omap1710Mmc {
     VSD* card = nullptr;
     VSD* slotCard = nullptr;
     bool externalSlot = false;
+    // The card's programming time after a write ends in an end-of-busy status, which Palm's driver waits for.
+    bool reportsBusy = false;
     VSD* activeCard() const { return externalSlot ? slotCard : card; }
     uint64_t epoch = 0;
     bool powered = false, writing = false;
@@ -198,7 +232,7 @@ class Omap1710Mmc {
         } else if (type != SdReplyNone) {
             regs[23] = (reply[1] << 8) | reply[2];
             regs[22] = (reply[3] << 8) | reply[4];
-            if (type == SdReply48bitsAndBusy) regs[4] |= endBusy;
+            if (type == SdReply48bitsAndBusy || (reportsBusy && (value & (1 << 11)))) regs[4] |= endBusy;
             if (response == 3 && (reply[1] & 0x80)) regs[4] |= ocrBusy;
         }
         if (opcode == 0 || opcode == 12) remainingBlocks = 0;

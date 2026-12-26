@@ -108,10 +108,13 @@ static bool memHeldRamAccess(void *, uint32_t, uint_fast8_t size, bool write, vo
 
 bool memRamHeld(const struct ArmMem *mem) { return mem->heldRam.ub != 0; }
 
-// A device slot backed by the same RAM buffer, like the E2 RAM probe mirror.
+// A device slot backed by the same RAM buffer, like the E2 RAM probe mirror, or a second bank that goes on where
+// the buffer ends, as on the LifeDrive.
 static bool memIsRamMirror(const struct ArmMemRegion &region, const struct ArmMemRegion &ram) {
     return region.ub && region.aF == ram.aF && region.uD != ram.uD && region.uD &&
-           ((struct ArmRam *)region.uD)->buf.buffer == ((struct ArmRam *)ram.uD)->buf.buffer;
+           (((struct ArmRam *)region.uD)->buf.buffer == ((struct ArmRam *)ram.uD)->buf.buffer ||
+            ((struct ArmRam *)region.uD)->buf.buffer ==
+                ((struct ArmRam *)ram.uD)->buf.buffer + ((struct ArmRam *)ram.uD)->sz);
 }
 
 bool memHoldRam(struct ArmMem *mem, bool held) {

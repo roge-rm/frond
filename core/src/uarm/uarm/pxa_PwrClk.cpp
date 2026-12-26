@@ -154,6 +154,21 @@ static bool pxaPwrClkPrvCoproc14regXferFunc(struct ArmCpu *cpu, void *userData, 
         goto success;
     }
 
+    // INTEN, FLAG, EVTSEL and PMN0 to PMN3. Events aren't counted, whatever EVTSEL picks: each counter is a fixed share
+    // of the clock count. The Treo 700p's DAL divides them by each other in its clock governor and doesn't use the
+    // results. It clears all counters together. Nothing overflows, so there is no flag or interrupt.
+    if (pc->isPXA270 && !op1 && !op2 && !two &&
+        ((CRm == 1 && (CRn == 4 || CRn == 5 || CRn == 8)) || (CRm == 2 && CRn <= 3))) {
+        static constexpr uint8_t shares[] = {1, 6, 2, 6};
+        if (CRm == 2) {
+            pc->pmu.Sync(cpu);
+            val = pc->pmu.count >> shares[CRn];
+        } else {
+            val = CRn == 8 ? 0xffffffff : 0;
+        }
+        goto success;
+    }
+
     if (CRm == 0 && op1 == 0 && !two) {
         switch (CRn) {
             case 6:

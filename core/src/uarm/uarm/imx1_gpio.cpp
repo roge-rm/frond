@@ -1,13 +1,25 @@
 #include "imx1_gpio.h"
 
 Imx1Gpio::Imx1Gpio() {
+    for (unsigned port = 0; port < 4; ++port) resetRegisters(ports[port], port);
+}
+
+void Imx1Gpio::resetRegisters(Port& port, unsigned index) {
     constexpr uint32_t inUseReset[] = {0x00c3fffe, 0xffffffff, 0x0007ffff, 0xffffffff};
-    for (unsigned port = 0; port < 4; ++port) {
-        auto& r = ports[port].registers;
-        for (unsigned i = 3; i <= 6; ++i) r[i] = 0xffffffff;
-        r[8] = inUseReset[port];
-        r[16] = port == 2 ? 0xf910ffff : 0xffffffff;
-    }
+    auto& r = port.registers;
+    for (auto& word : r) word = 0;
+    for (unsigned i = 3; i <= 6; ++i) r[i] = 0xffffffff;
+    r[8] = inUseReset[index];
+    r[16] = index == 2 ? 0xf910ffff : 0xffffffff;
+}
+
+void Imx1Gpio::softwareReset(unsigned index) {
+    if (index >= 4) return;
+    auto& port = ports[index];
+    resetRegisters(port, index);
+    port.accessed = true;
+    port.statusKnown = 0xffffffff;
+    resolvePad(port);
 }
 
 bool Imx1Gpio::setInputMasked(unsigned port, uint32_t sample, uint32_t mask) {

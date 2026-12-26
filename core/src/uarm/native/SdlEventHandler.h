@@ -75,7 +75,7 @@ class SdlEventHandler {
     // Release the old replay's holds when it is replaced.
     void ReleaseReplayKeys();
 
-    // Called when the slider's seam is dragged far enough to change its position.
+    // Called when the slider's grip is dragged far enough to change its position.
     void SetSliderSink(std::function<void(bool)> sink) { sliderSink = std::move(sink); }
     static constexpr Sint32 sliderTouchCancelled = 0x534c4944;
 

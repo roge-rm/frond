@@ -2,7 +2,9 @@
 #define FROND_SOC_TUNGSTEN_T_H
 
 #include <array>
+#include <cstdio>
 #include <memory>
+#include <string>
 #include <vector>
 
 #include "SoC.h"
@@ -17,8 +19,8 @@ class SocTungstenT final : public SoC, public RomPace {
     ~SocTungstenT();
 
     DeviceType5 GetDeviceType() override { return device; }
-    DisplayMode GetDisplayMode() override { return DisplayMode::mode_320x320; }
-    uint64_t CoreHz() const override { return Omap1510::cpuHz; }
+    DisplayMode GetDisplayMode() override { return deviceProfile5(device)->defaultDisplay; }
+    uint64_t CoreHz() const override { return board.cpuHz; }
     uint64_t GetTime() override;
     uint64_t Run(uint64_t maxCycles, uint64_t cyclesPerSecond) override;
     void Reset() override;
@@ -27,7 +29,7 @@ class SocTungstenT final : public SoC, public RomPace {
     void SetSliderOpen(bool open);
     bool Save() override;
     bool Load(size_t size, void* data) override;
-    Buffer GetRomData() override { return {firmware.size(), firmware.data()}; }
+    Buffer GetRomData() override { return {norBytes, firmware.data()}; }
     Buffer GetMemoryData() override { return {ramSize, machine->sdram()}; }
     // Guest calls go through the ROM's own PACE (paceDiscoverZodiac), which isn't patched.
     bool GuestServicesSupported() const override { return paceSites.entry != 0; }
@@ -62,10 +64,14 @@ class SocTungstenT final : public SoC, public RomPace {
     bool PowerSleeping() const override { return machine->powerSleeping(); }
     AudioInputDemand MicrophoneDemand() override { return machine->microphoneDemand(); }
     void SetMicrophoneSource(const AudioInputSource* source) override;
+    void SetCameraSource(const CameraSource* source);
     void SetAudioOutputFenced(bool fenced) override {
         outputFenced = fenced;
         OnSetAudioQueue(audioQueue);
     }
+    // A capture takes the sound in the host's place.
+    bool SetPcmCapture(const std::string& path) override;
+    std::string PcmCaptureSummary() const override;
     bool EnableFast();
     bool Halted() const { return machine->stopped(); }
     std::string StopText() const;
@@ -89,17 +95,22 @@ class SocTungstenT final : public SoC, public RomPace {
     struct InfraredPort;
     void AttachMachine(bool checkpoint = false);
     void RestorePeripheralLinks(bool checkpoint);
+    std::unique_ptr<Omap1510> NewMachine();
     uint64_t ServiceUsb(uint64_t cycle);
     void DisarmMicrophone();
     void FenceMicrophone(bool on);
     void PumpInput(uint64_t now);
+    void DrainCapture();
     void ReleaseInput();
     void SetKey(KeyId key, bool down);
     bool RunToStop(const uint32_t* stops, unsigned count, bool leave, uint64_t end);
     bool AccessGuest(uint32_t address, void* data, uint32_t size, bool write);
 
-    static constexpr unsigned width = Omap1510::screenWidth, height = Omap1510::screenHeight;
+    static constexpr unsigned width = Omap1510::screenWidth, height = Omap1510::screenHeight;  // the largest screen
     const DeviceType5 device;
+    const Omap1510Board& board;
+    const uint32_t flashVirtualBase;
+    const size_t norBytes;
     std::vector<uint8_t> firmware;
     std::unique_ptr<Omap1510> machine;
     std::unique_ptr<SerialPort> serialPort;
@@ -113,6 +124,11 @@ class SocTungstenT final : public SoC, public RomPace {
     Omap1510::Access fault{};
     AudioInputSource microphone{};
     unsigned microphoneFences = 0;
+    CameraSource camera{};
+    AudioQueue* captureQueue = nullptr;
+    std::FILE* capture = nullptr;
+    uint64_t captureFrames = 0, captureLoud = 0;
+    unsigned capturePeak = 0;
     bool microphoneDisarmPending = false;
     uint64_t nextPen{}, nextInput{}, nextFrame{}, cycleRemainder{};
     bool redraw{true}, lcdOn{}, fast{}, outputFenced{};

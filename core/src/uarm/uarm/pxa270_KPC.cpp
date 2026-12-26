@@ -291,6 +291,15 @@ void pxaKpcDirectKeyChange(struct PxaKpc *kpc, uint_fast8_t keyIdx, bool isDown)
     }
 }
 
+void pxaKpcReleaseAll(struct PxaKpc *kpc) {
+    for (uint_fast8_t col = 0; col < 8; col++)
+        for (uint_fast8_t row = 0; row < 8; row++) pxaKpcMatrixKeyChange(kpc, row, col, false);
+    if (kpc->directKeys) {
+        kpc->directKeys = 0;
+        pxaKpcPrvDirectKeysRecalc(kpc);
+    }
+}
+
 void pxaKpcSetDirectKeysActiveHigh(struct PxaKpc *kpc, bool activeHigh) {
     kpc->directActiveHigh = activeHigh;
 }

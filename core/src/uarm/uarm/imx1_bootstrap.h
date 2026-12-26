@@ -8,6 +8,7 @@
 #include "guest_memory.h"
 #include "imx1_aitc.h"
 #include "imx1_cgm.h"
+#include "imx1_clie_board.h"
 #include "imx1_gpio.h"
 #include "imx1_eim.h"
 #include "imx1_timer.h"
@@ -85,8 +86,8 @@ class Imx1Bootstrap {
         SourceChange change(*this);
         mmcsd.stateCard(a);
         a.Do32(cardDma.active).DoBuffer32(cardDma.moved, 11);
-        a.Require(!(cardDma.active & ~0x3ffu), "card dma channel");
-        for (unsigned n = 0; n < 10 && a.ok(); ++n)
+        a.Require(!(cardDma.active & ~otherDmaMask()), "card dma channel");
+        for (unsigned n = 0; n < otherDmaChannels() && a.ok(); ++n)
             a.Require(!(cardDma.active & (1u << n)) || ((dmaChannels[n][3] & 1) && cardDma.moved[n] <= dmaChannels[n][2]),
                       "card dma count");
     }
@@ -97,8 +98,8 @@ class Imx1Bootstrap {
     template <class A> void stateMemoryDma(A& a) {
         SourceChange change(*this);
         a.Do32(memoryDma.active).DoBuffer32(memoryDma.remaining, 11);
-        a.Require(!(memoryDma.active & ~0x3ffu) && !(memoryDma.active & cardDma.active), "memory dma channel");
-        for (unsigned n = 0; n < 10 && a.ok(); ++n)
+        a.Require(!(memoryDma.active & ~otherDmaMask()) && !(memoryDma.active & cardDma.active), "memory dma channel");
+        for (unsigned n = 0; n < otherDmaChannels() && a.ok(); ++n)
             a.Require(!(memoryDma.active & (1u << n)) ||
                       ((dmaChannels[n][3] & 9) == 1 && memoryDma.remaining[n]), "memory dma count");
     }
@@ -123,6 +124,8 @@ class Imx1Bootstrap {
         pcmHook = old.pcmHook;
         pcmContext = old.pcmContext;
         fmOutputMuted = old.fmOutputMuted;
+        toneHook = old.toneHook;
+        toneContext = old.toneContext;
     }
     // Leaves the YMF768's FM out of the PCM output's words, for music played on the host instead. The chip still
     // mixes each word, so its state and everything the guest sees stay the same. Not saved.
@@ -157,11 +160,55 @@ class Imx1Bootstrap {
     template <class A> void stateYmf768Ready(A& a) { ymf.stateReady(a); }
     const Imx1Ymf768& ymf768() const { return ymf; }
     bool pwmDriving() const { return pwm.driving(); }
+    // The PWM's square wave and PERCLK1 in Hz, for a speaker on its output. The hook is called before each write to the
+    // PWM, with the machine at the time of the write. Not saved.
+    Imx1Pwm::Tone pwmTone(uint64_t& numerator, uint64_t& denominator) const;
+    void setToneHook(void (*hook)(void*), void* context) { toneHook = hook; toneContext = context; }
     // The SSI1 frame rate in frames a second as numerator / denominator, 0 when the serial side isn't
     // running in the qualified two-slot internal-clock set-up: the System PLL over PERCLK3 and 128.
     void pcmFrameRate(uint64_t& numerator, uint64_t& denominator) const;
     // A GPIO port's register by index (0 DDIR, 1 OCR1, 7 DR, 8 GIUS, 9 SSR, 14 GPR, ...).
     uint32_t gpioRegister(unsigned port, unsigned index) const { return gpio.registerValue(port, index); }
+    // The board's own parts. A Zodiac has none of the CLIÉ's and never reaches them.
+    void setBoard(Imx1Board kind) {
+        board = kind;
+        i2c.setSplitStart(clieBoard());
+        clie.setAsic(kind == Imx1Board::clieTjAsic);
+    }
+    bool clieBoard() const { return board != Imx1Board::zodiac; }
+    const Imx1ClieBoard& clieState() const { return clie; }
+    void setClieSamples(const Imx1ClieBoard::Samples& samples) { SourceChange change(*this); clie.setSamples(samples); }
+    // The keys held down, as Imx1ClieBoard::Key bits. The matrix columns on port A follow, with their interrupts.
+    Imx1BootstrapAccess setClieKeys(uint32_t pressed);
+    // Saved in its own section, only by a CLIÉ.
+    static constexpr uint32_t clieStateVersion = Imx1ClieBoard::stateVersion;
+    template <class A> void stateClie(A& a) {
+        SourceChange change(*this);
+        clie.state(a);
+        // The stick's DMA goes through the card channels.
+        a.Do32(cardDma.active).DoBuffer32(cardDma.moved, 11);
+        a.Require(!(cardDma.active & ~otherDmaMask()), "stick dma channel");
+        for (unsigned n = 0; n < otherDmaChannels() && a.ok(); ++n)
+            a.Require(!(cardDma.active & (1u << n)) || ((dmaChannels[n][3] & 1) && cardDma.moved[n] <= dmaChannels[n][2]),
+                      "stick dma count");
+    }
+    // The USB host's side: the cable, and a packet or bus event on the controller.
+    void setClieUsbCable(bool attached) { SourceChange change(*this); clie.usbCable = attached; clieUsbPins(); }
+    template <class Change> auto clieUsbHost(Change change) {
+        SourceChange source(*this);
+        const auto result = change(clie.usb);
+        if (cardDma.active) usbDmaService();
+        return result;
+    }
+    void setClieStick(Imx1MemoryStickPort* stick) { SourceChange change(*this); clie.stick = stick; }
+    // The card in the TJ37's socket, and a change its owner makes to it between runs.
+    void setClieCard(Imx1CardPort* card) { SourceChange change(*this); clie.card = card; }
+    template <class Change> void clieCard(Change change) {
+        SourceChange source(*this);
+        change();
+        clieCardLine();
+    }
+    void setClieCamera(Imx1CameraPort* camera) { SourceChange change(*this); clie.camera = camera; }
     void setLcdcContrastOnly(bool enabled) { lcdcContrastOnly = enabled; }
     uint32_t lcdcContrastPhase() const { return contrastPhase; }
     // LCDC PWMR (0x0020502c) as last written: on the Zodiac its contrast output sets the speaker volume.
@@ -204,19 +251,19 @@ class Imx1Bootstrap {
         return uartState(unit).bitsPerSecond(perclk1);
     }
     uint32_t dmaResetRemainingHclk() const { return dmaResetClocks; }
-    uint32_t pcmDmaRemaining() const { return dmaPcmActive ? dmaChannels[10][2] - dmaPcmCount : 0; }
+    uint32_t pcmDmaRemaining() const { return dmaPcmActive ? dmaChannels[pcmDma()][2] - dmaPcmCount : 0; }
     uint64_t pcmTransmittedWords() const { return ssi1Transmitted; }
     uint16_t pcmLastTransmittedWord() const { return ssi1LastTransmitted; }
     Imx1PcmState pcmState() const {
-        return {pcmDmaRemaining(), dmaPcmSource, dmaChannels[10][0], ssi1TxCount, dmaStatus,
+        return {pcmDmaRemaining(), dmaPcmSource, dmaChannels[pcmDma()][0], ssi1TxCount, dmaStatus,
                 ssi1Words[0], ssi1Words[1], ssi1Words[3], ssi1Transmitted, dmaPcmActive};
     }
     // True when the PCM DMA can still read these RAM bytes, so a write to them has to come at its own time.
     bool pcmDmaReads(uint32_t address, uint32_t size) const {
         if (!dmaPcmActive) return false;
-        const uint64_t end = uint64_t(address) + size, length = dmaChannels[10][2];
+        const uint64_t end = uint64_t(address) + size, length = dmaChannels[pcmDma()][2];
         return (address < dmaPcmSource + length && end > dmaPcmSource) ||
-               (address < dmaChannels[10][0] + length && end > dmaChannels[10][0]);
+               (address < dmaChannels[pcmDma()][0] + length && end > dmaChannels[pcmDma()][0]);
     }
     // Host address of the 4 KiB page at pa when every access to it is a plain memory access with no side
     // effect: SRAM, or SDRAM in normal mode. Writes also need the page clear of the PCM DMA. Null otherwise.
@@ -448,6 +495,12 @@ class Imx1Bootstrap {
     // Instruction reads cannot issue SDRAM commands or consume peripheral state.
     bool instructionRead(uint32_t address, uint32_t size, uint32_t& value) const;
     bool cacheMemoryRange(uint32_t address, uint32_t size, bool write) const;
+    // A range of SDRAM in normal mode as it is in memory, null for any other or a bank nothing has written.
+    const uint8_t* sdramBytes(uint32_t address, uint32_t size) const {
+        if (address < 0x08000000 || !cacheMemoryRange(address, size, false)) return nullptr;
+        const auto& s = sdram[(address - 0x08000000) >> 26];
+        return s.ram.empty() ? nullptr : s.ram.data() + (address & 0x03ffffff);
+    }
     // Each SDRAM bank's span [lo, hi) that cacheMemoryRange accepts every range inside, as lo, hi, lo, hi (0, 0 for
     // none). Kept wherever a bank's size, control or mode changes; the address holds for the board's life.
     const uint32_t* cacheRamWindows() const { return cacheWindows; }
@@ -476,8 +529,8 @@ class Imx1Bootstrap {
         k.pcmActive = dmaPcmActive;
         if (dmaPcmActive) {
             k.pcmSource = dmaPcmSource;
-            k.pcmStart = dmaChannels[10][0];
-            k.pcmLength = dmaChannels[10][2];
+            k.pcmStart = dmaChannels[pcmDma()][0];
+            k.pcmLength = dmaChannels[pcmDma()][2];
         }
         for (unsigned bank = 0; bank < 2; ++bank) {
             k.control[bank] = sdram[bank].control;
@@ -554,8 +607,11 @@ class Imx1Bootstrap {
     void takeExternalReset(Imx1Bootstrap& other) {
         SourceChange change(*this);
         takeMemory(other);
-        cgm = other.cgm;
-        cgm.externalReset();
+        // The Zodiac's boot code expects its PLLs as they were. The CLIÉ's sets both up again, so they start at reset.
+        if (!clieBoard()) {
+            cgm = other.cgm;
+            cgm.externalReset();
+        }
         for (unsigned bank = 0; bank < 2; ++bank) {
             auto& to = sdram[bank];
             const auto& from = other.sdram[bank];
@@ -670,10 +726,23 @@ class Imx1Bootstrap {
     // The MMCSD card's data DMA: a channel other than 10 on request 13 (SDHC) between BUFFER_ACCESS and RAM.
     bool cardDmaConfigurationValid(unsigned number, const uint32_t* channel) const;
     void cardDmaService();
+    void stickDmaService();
+    void cameraDmaService();
+    void usbDmaService();
+    void clieUsbPins();
     bool pcmDmaSourceValid(uint32_t address, uint32_t bytes) const;
     bool pcmDmaConfigurationValid(const uint32_t* channel) const;
     void pcmDmaBeat();
     uint64_t pcmIdleQuietHclk() const;
+    // The DMA channel that feeds SSI1.
+    unsigned pcmDma() const { return clieBoard() ? clie.soundChannel : 10; }
+    // Channel 10 is always the Zodiac's sound. A CLIÉ's DAL gives it to anything, so there its request number tells.
+    bool pcmChannel(unsigned n) const { return n == pcmDma() && (n != 10 || !clieBoard() || dmaChannels[10][4] == 16); }
+    unsigned otherDmaChannels() const { return clieBoard() ? 11 : 10; }
+    uint32_t otherDmaMask() const { return (1u << otherDmaChannels()) - 1; }
+    bool ssi1Clocked() const;
+    uint32_t ssi1WordPeriod() const;
+    Imx1BootstrapAccess clieSsiAccess(uint32_t offset, uint32_t size, bool write, uint32_t& value);
     // Memory-to-memory transfers (REN clear): linear SRAM, SDRAM or graphics memory at both ends. Starting one
     // plans it (every beat checked, the HCLK periods until its DISR bit sets), then moves the data.
     Imx1BootstrapAccess memoryDmaPlan(unsigned number, const uint32_t* channel, uint32_t& clocks) const;
@@ -683,11 +752,11 @@ class Imx1Bootstrap {
     void advanceMemoryDma(uint64_t hclk);
     // A counting memory-to-memory transfer whose DISR bit will raise the DMA interrupt (source 61).
     // The card DMA's end raises no interrupt: DMA is off or DIMR masks every card channel under way.
-    bool cardDmaQuietEnd() const { return !dmaControl || !(cardDma.active & ~dmaMask & 0x3ff); }
-    bool memoryDmaEndPossible() const { return memoryDmaCounting() && (memoryDma.active & ~dmaMask & 0x3ff); }
+    bool cardDmaQuietEnd() const { return !dmaControl || !(cardDma.active & ~dmaMask & otherDmaMask()); }
+    bool memoryDmaEndPossible() const { return memoryDmaCounting() && (memoryDma.active & ~dmaMask & otherDmaMask()); }
     // Channel 10 is taking beats and the end of its buffer raises the DMA interrupt (source 61).
     bool pcmDmaEndPossible() const {
-        return pcmIdleQuietHclk() != UINT64_MAX && ((dmaChannels[10][3] & 4) || !(dmaMask & (1u << 10)));
+        return pcmIdleQuietHclk() != UINT64_MAX && ((dmaChannels[pcmDma()][3] & 4) || !(dmaMask & (1u << pcmDma())));
     }
     void pcmWordBoundary();
     // Qualified synchronous network transport, without an attached DAC.
@@ -772,6 +841,8 @@ class Imx1Bootstrap {
     } cardDma;
     void (*pcmHook)(void*, uint16_t, unsigned) = nullptr;
     void* pcmContext = nullptr;
+    void (*toneHook)(void*) = nullptr;
+    void* toneContext = nullptr;
     // In the YMF768 section (stateYmf768). ymfEnabled is set by the machine, not saved. ymfLineRefused is set
     // when B15 can't follow the chip's line; clockStatus then stops the run, so it isn't saved either.
     Imx1Ymf768 ymf;
@@ -790,6 +861,15 @@ class Imx1Bootstrap {
         ymfLineRefused = true;
         return false;
     }
+    // The board is set by the machine, not saved. The CLIÉ's parts go in stateClie.
+    Imx1ClieBoard clie;
+    Imx1Board board = Imx1Board::zodiac;
+    Imx1BootstrapAccess clieAccess(uint32_t address, uint32_t size, bool write, uint32_t& value);
+    void advanceClieCard(uint64_t systemClocks);
+    // Puts the card's interrupt on PB15.
+    bool clieCardLine();
+    // The key matrix's columns on these pins, which follow the rows the guest drives.
+    bool clieColumns(Imx1Gpio& pins) const;
     void (*dmaStoreHook)(void*, uint32_t) = nullptr;
     void* dmaStoreContext = nullptr;
     // In the memory DMA section (stateMemoryDma): the memory-to-memory channels under way and the HCLK periods
@@ -816,10 +896,12 @@ class Imx1Bootstrap {
     };
 
    public:
-    static constexpr size_t unsavedBytes = sizeof(RunCache) + sizeof(CardDma) + sizeof(MemoryDma) + 5 * sizeof(void*) +
+    struct ClieLayout { uint64_t before; Imx1ClieBoard clie; Imx1Board board; };
+    static constexpr size_t unsavedBytes = sizeof(RunCache) + sizeof(CardDma) + sizeof(MemoryDma) + 7 * sizeof(void*) +
                                            Imx1Mmcsd::unsavedBytes + sizeof(Imx1Ymf768) + sizeof(uint64_t) +
                                            sizeof(LazyReference) + 2 * sizeof(uint32_t) + Imx1Cgm::unsavedBytes +
-                                           2 * Imx1Uart::unsavedBytes + sizeof(cacheWindows);
+                                           2 * Imx1Uart::unsavedBytes + sizeof(cacheWindows) +
+                                           sizeof(ClieLayout) - alignof(ClieLayout);
 };
 
 #if defined(__GLIBCXX__) && defined(__x86_64__)

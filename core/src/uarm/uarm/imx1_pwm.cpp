@@ -91,7 +91,7 @@ int Imx1Pwm::output() const {
     return counter < activeSample ? 1 : 0;
 }
 
-Imx1PwmAccess Imx1Pwm::access(uint32_t address, uint32_t size, bool write, uint32_t& value) {
+Imx1PwmAccess Imx1Pwm::access(uint32_t address, uint32_t size, bool write, uint32_t& value, bool liveChanges) {
     if (!registerName(address)) return Imx1PwmAccess::unmapped;
     if (size != 4 || (address & 3)) return Imx1PwmAccess::width;
     if (!write) {
@@ -125,7 +125,12 @@ Imx1PwmAccess Imx1Pwm::access(uint32_t address, uint32_t size, bool write, uint3
             return Imx1PwmAccess::ok;
         }
         // Live clock and sample-repeat changes have no qualified phase boundary.
-        if (enabled() && ((value ^ control) & 0xff0f)) return Imx1PwmAccess::sideEffect;
+        if (enabled() && ((value ^ control) & 0xff0f)) {
+            if (!liveChanges) return Imx1PwmAccess::sideEffect;
+            counter = sourcePhase = 0;
+            referencePhase = 0;
+            referenceDenominator = 1;
+        }
         if (!enabled()) { freeze(); irq = true; }
         control = value & 0x6ff5f;
         if (value & 0x80) irq = true; // Table 22-3 permits a software debug request.
@@ -143,7 +148,10 @@ Imx1PwmAccess Imx1Pwm::access(uint32_t address, uint32_t size, bool write, uint3
     } else if (address == 0x00208008) {
         const auto next = value & 0xffff;
         const auto length = (next == 0xffff ? 0xfffe : next) + 2;
-        if (counter >= length) return Imx1PwmAccess::sideEffect;
+        if (counter >= length) {
+            if (!liveChanges) return Imx1PwmAccess::sideEffect;
+            counter = 0;
+        }
         period = next;
     }
     // PWMCNT is read-only.

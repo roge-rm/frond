@@ -28,13 +28,16 @@ class PppServer : public ModemLine {
         // Keep full PPP headers and acknowledge repeated IPCP options for the legacy cable peer.
         bool legacyActiveSync = false;
         bool legacyActiveSyncUsb = false;
-        // Give the guest NetBIOS name servers instead of refusing the options. The rx5915 hangs up without them.
+        // Zero the IP packets and the bytes for the modem once they've gone, as they can hold a password.
+        bool wipe = false;
+        // Give addresses for the NetBIOS name servers too, as Windows Mobile asks for them and the rx5915 hangs up without.
         bool netbiosServers = false;
     };
     enum class Phase { Idle, Login, Establish, Authenticate, Network, Terminating, Down };
 
     explicit PppServer(frondNet::IpNetwork& network);
     PppServer(frondNet::IpNetwork& network, Options options);
+    ~PppServer() override { DropOut(out.size()); }
 
     void Answer(uint64_t now) override;
     void HangUp() override;
@@ -47,6 +50,11 @@ class PppServer : public ModemLine {
     bool LcpOpen() const { return lcp.ackedOurs && lcp.ackedTheirs; }
     bool IpcpOpen() const { return ipcp.ackedOurs && ipcp.ackedTheirs; }
     size_t Available() const { return out.size(); }
+    // Sends an LCP Echo-Request once the network is up. Without data, it and the answer stay under 40 bytes on the
+    // wire, whatever gets escaped. The answer is ignored.
+    void Echo();
+    // The start of a frame has come without its end.
+    bool MidFrame() const { return inFrame && !frame.empty(); }
     // Frames dropped for a bad FCS or length.
     unsigned BadFrames() const { return badFrames; }
     // Login and password as typed at the prompt, and the PAP peer ID.
@@ -68,6 +76,7 @@ class PppServer : public ModemLine {
     };
 
     void Reset();
+    void DropOut(size_t count);
     void Byte(uint8_t byte, uint64_t now);
     void LoginByte(uint8_t byte, uint64_t now);
     void StartPpp(uint64_t now);

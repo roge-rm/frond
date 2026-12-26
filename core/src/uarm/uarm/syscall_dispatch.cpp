@@ -153,7 +153,7 @@ void destroySyscallDispatch(struct SyscallDispatch* sd) {
 void syscallDispatchBeginRecovery(struct SyscallDispatch* sd) {
     if (sd->nestLevel || sd->recoverable) ERR("nested injected-call recovery scope");
     if (sd->romPace) romPaceOn(sd);
-    if (sd->soc->GetDeviceType() == DeviceType5::deviceTypeTG50)
+    if (deviceTypeIsClieTg5(sd->soc->GetDeviceType()))
         sd->tg50 = std::make_unique<Tg50Pace::Session>(*sd->soc);
     sd->recoverable = true;
     sd->failed = false;
@@ -228,7 +228,7 @@ bool syscallDispatchPrepare(struct SyscallDispatch* sd, SyscallPrepareMode mode)
         else romPaceOffWhenIdle(sd);
         return ready;
     }
-    if (sd->soc->GetDeviceType() == DeviceType5::deviceTypeTG50) {
+    if (deviceTypeIsClieTg5(sd->soc->GetDeviceType())) {
         try {
             if (!Tg50Pace::OriginalLayout(*sd->soc)) return false;
             if (sd->tg50) { sd->tg50->CheckOwner(); return true; }
@@ -259,7 +259,7 @@ bool syscallDispatchPrepare(struct SyscallDispatch* sd, SyscallPrepareMode mode)
 }
 
 void syscallDispatchValidateMemory(struct SyscallDispatch* sd, uint32_t address, size_t size, bool write) {
-    if (sd->soc->GetDeviceType() == DeviceType5::deviceTypeTG50) {
+    if (deviceTypeIsClieTg5(sd->soc->GetDeviceType())) {
         if (!sd->tg50 || !sd->recoverable || size > UINT32_MAX) {
             if (sd->tg50) sd->tg50->Fail();
             sd->failed = true;
@@ -332,7 +332,7 @@ bool syscallDispatch_memcpy_toHost(struct SyscallDispatch* sd, void* dest, uint3
 }
 
 static size_t pushState(struct SyscallDispatch* sd, ScratchState::Type type) {
-    if (sd->soc->GetDeviceType() == DeviceType5::deviceTypeTG50) {
+    if (deviceTypeIsClieTg5(sd->soc->GetDeviceType())) {
         if (!sd->tg50 || !sd->recoverable)
             throw std::runtime_error("TG50 call needs an active guest transaction");
         sd->tg50->BeforeCall();
@@ -403,7 +403,7 @@ static void popState(struct SyscallDispatch* sd, size_t nestLevel) {
 
 void syscallDispatchRegisterM68kStub(struct SyscallDispatch* sd, uint32_t trampoline,
                                      M68kStub stub, uint32_t argumentBytes) {
-    if (sd->soc->GetDeviceType() == DeviceType5::deviceTypeTG50) {
+    if (deviceTypeIsClieTg5(sd->soc->GetDeviceType())) {
         if (!sd->tg50 || !sd->recoverable)
             throw std::runtime_error("TG50 callback needs an active guest transaction");
         sd->tg50->Register(trampoline, argumentBytes);
@@ -546,7 +546,7 @@ static bool executeInjectedCall(struct SyscallDispatch* sd, uint32_t flags) {
 
 static void rejectTg50NativeCall(struct SyscallDispatch* sd) {
     if (sd->romPace) throw std::runtime_error("ROM PACE native ARM calls aren't available");
-    if (sd->soc->GetDeviceType() != DeviceType5::deviceTypeTG50) return;
+    if (!deviceTypeIsClieTg5(sd->soc->GetDeviceType())) return;
     if (sd->tg50) sd->tg50->Fail();
     sd->failed = true;
     throw std::runtime_error("TG50 native ARM injection is unqualified");

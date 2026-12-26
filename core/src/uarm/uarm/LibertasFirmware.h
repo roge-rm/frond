@@ -21,8 +21,25 @@ inline void put16(std::vector<uint8_t>& b, size_t at, uint16_t value) {
 }
 inline constexpr uint8_t mac[] = {0x02, 0x46, 0x72, 0x6f, 0x6e, 0x64};
 
+// The 8305's firmware takes a scan of fixed fields instead of TLVs: BSS type at 10, BSSID at 11, SSID at 17 (32 bytes,
+// zero for any) and up to 14 channels at 52. The reply has a signal byte per network from 14, the records' size at 30, their count at 32
+// and the records from 33, without the signal byte the later firmware puts in each.
+inline bool FixedScanMatches(const std::vector<uint8_t>& command) {
+    if (command.size() < 66 || command[10] == 2) return false;
+    bool anyZero = true, anyBroadcast = true, ours = true, channel = false;
+    for (unsigned i = 0; i < 6; ++i) {
+        anyZero &= command[11 + i] == 0;
+        anyBroadcast &= command[11 + i] == 255;
+        ours &= command[11 + i] == (i == 5 ? 0x65 : mac[i]);
+    }
+    const uint8_t ssid[32] = {'F', 'r', 'o', 'n', 'd'};
+    const bool named = command[17] != 0;
+    for (unsigned i = 0; i < 14; ++i) channel |= command[52 + i] == 6;
+    return (anyZero || anyBroadcast || ours) && channel && (!named || !std::memcmp(command.data() + 17, ssid, 32));
+}
+
 inline std::vector<uint8_t> Reply(const std::vector<uint8_t>& command, bool wireless,
-                                  bool& associated, bool sd8686 = false) {
+                                  bool& associated, bool sd8686 = false, bool fixedScan = false) {
     const auto id = le16(command, 0);
     std::vector<uint8_t> response = command;
     put16(response, 0, id | 0x8000);
@@ -44,7 +61,9 @@ inline std::vector<uint8_t> Reply(const std::vector<uint8_t>& command, bool wire
         put16(response, 42, 0x303);
     } else if (id == 6) {
         bool matches = wireless && command.size() >= 15 && command[8] != 2;
-        if (command.size() >= 15) {
+        if (fixedScan) {
+            matches = wireless && FixedScanMatches(command);
+        } else if (command.size() >= 15) {
             bool anyZero = true, anyBroadcast = true;
             for (unsigned i = 0; i < 6; ++i) {
                 anyZero &= command[9 + i] == 0;
@@ -81,6 +100,20 @@ inline std::vector<uint8_t> Reply(const std::vector<uint8_t>& command, bool wire
                                4, 0x82, 0x84, 0x8b, 0x96, 3,   1,   6};
         desc.insert(desc.end(), ies, ies + sizeof(ies));
         put16(desc, 0, desc.size() - 2);
+        if (fixedScan) {
+            desc.erase(desc.begin() + 8);
+            put16(desc, 0, desc.size() - 2);
+            response.assign(command.begin(), command.begin() + 8);
+            put16(response, 0, 0x8006);
+            put16(response, 6, 0);
+            response.resize(33);
+            response[14] = 35;
+            put16(response, 30, matches ? desc.size() : 0);
+            response[32] = matches ? 1 : 0;
+            if (matches) response.insert(response.end(), desc.begin(), desc.end());
+            put16(response, 2, response.size());
+            return response;
+        }
         response.resize(11);
         put16(response, 8, matches ? desc.size() : 0);
         response[10] = matches ? 1 : 0;
@@ -106,6 +139,9 @@ inline std::vector<uint8_t> Reply(const std::vector<uint8_t>& command, bool wire
             put16(response, 10, 2);
             associated = false;
         }
+        if (fixedScan) put16(response, 14, 0);  // no IEs from the access point
+    } else if (id == 0x1d && fixedScan && le16(command, 8) == 0) {
+        put16(response, 10, 6);  // the channel in use
     }
     if (id == 0x24 || id == 0x26) {
         associated = false;
@@ -114,12 +150,15 @@ inline std::vector<uint8_t> Reply(const std::vector<uint8_t>& command, bool wire
     return response;
 }
 
+// The 8305's noise floor is a gain code: its driver takes -(24 + 4 * (31 - code)) dBm, so 14 is -92.
+constexpr uint8_t noise8305 = 14;
+
 // RxPD followed by a length-framed 802.3 packet with its LLC/SNAP header.
-inline std::vector<uint8_t> ReceiveFrame(const std::vector<uint8_t>& frame) {
+inline std::vector<uint8_t> ReceiveFrame(const std::vector<uint8_t>& frame, uint8_t noise = 4) {
     std::vector<uint8_t> packet(20, 0);
     put16(packet, 0, 1);
     packet[2] = 50;
-    packet[6] = 4;
+    packet[6] = noise;
     put16(packet, 4, frame.size() + 8);
     put16(packet, 8, packet.size());
     packet.insert(packet.end(), frame.begin(), frame.begin() + 12);

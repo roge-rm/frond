@@ -1,4 +1,5 @@
 #include "imx1_boot_probe.h"
+#include "imx1_memory_stick.h"
 #include "imx1_cs5_bus.h"
 #include "xscale_cost.h"
 
@@ -2073,6 +2074,13 @@ struct Probe {
         scanPollRounds += n;
         return 3 * n;
     }
+    // The status registers skipUartPoll and skipUartPollStepped pass polls of: USR1, USR2 and UTS of either UART, and
+    // on the CLIÉ the timers' TSTAT, which its DAL's delay waits on (0x122a8). A compare match ends the quiet span.
+    bool pollStatusAddress(uint32_t pa) const {
+        const uint32_t unit = pa & ~0xfffu, offset = pa & 0xfffu;
+        if (unit == 0x00206000 || unit == 0x00207000) return offset == 0x94 || offset == 0x98 || offset == 0xb4;
+        return peripherals.clieBoard() && (unit == 0x00202000 || unit == 0x00203000) && offset == 0x14;
+    }
     // Fast blocks: a UART status poll, ldr rT, [rN, #imm]; tst rT, #mask; beq or bne back to the load, like the ROM
     // serial driver's wait for TRDY after each character (204d0f24). A status register (USR1, USR2, UTS) changes only
     // at a UART event or a guest access, so inside the quiet span every round reads what the last one did. At the
@@ -2097,9 +2105,10 @@ struct Probe {
         if (base == 15 || t == 15 || base == t || ((w[1] >> 16) & 15) != t) return 0;
         const uint32_t cpsr = cpuGetRegExternal(cpu, ARM_REG_NUM_CPSR);
         const uint32_t va = r[base] + (w[0] & 0xfff);
-        if ((va & 3) || (cpsr & 31) == ARM_SR_MODE_USR || !cpuArm920PeekWord(cpu, va, nullptr, &pa)) return 0;
-        const uint32_t unit = pa & ~0xfffu, offset = pa & 0xfffu;
-        if ((unit != 0x00206000 && unit != 0x00207000) || (offset != 0x94 && offset != 0x98 && offset != 0xb4)) return 0;
+        // The CLIÉ TJ's infrared driver polls in user mode. The peek checks the page's permissions.
+        if ((va & 3) || ((cpsr & 31) == ARM_SR_MODE_USR && !peripherals.clieBoard()) ||
+            !cpuArm920PeekWord(cpu, va, nullptr, &pa)) return 0;
+        if (!pollStatusAddress(pa)) return 0;
         flushSubmitBoard();
         uint32_t value;
         if (peripherals.access(pa, 4, false, value, cpuArm920ClockMode(cpu)) != Imx1BootstrapAccess::ok) return 0;
@@ -2167,9 +2176,7 @@ struct Probe {
             return 0;
         const unsigned base = (w0 >> 16) & 15, t = (w0 >> 12) & 15;
         if (base == 15 || t == 15 || base == t || ((w1 >> 16) & 15) != t) return 0;
-        // The load read a UART status register (USR1, USR2, UTS of either UART).
-        const uint32_t unit = load.address & ~0xfffu, offset = load.address & 0xfffu;
-        if ((unit != 0x00206000 && unit != 0x00207000) || (offset != 0x94 && offset != 0x98 && offset != 0xb4)) return 0;
+        if (!pollStatusAddress(load.address)) return 0;
         // A charge after the load (the span ended at the tst or the branch) can have changed the status: the board
         // as charged has to still read what rT holds. A status read changes nothing.
         uint32_t value;
@@ -3257,6 +3264,7 @@ bool bootstrapThumb(uint16_t i, const uint32_t* r, bool blPrefix, bool alignment
 // Board settings that come from the options and never change afterwards. A state load builds
 // its board the same way and holds the saved copies of these to it.
 void configureBoard(Imx1Bootstrap& board, const Imx1ProbeOptions& options) {
+    board.setBoard(options.board);
     board.setLcdcContrastOnly(options.lcdcContrastOnly);
     board.setMmcsdEmptySlot(options.mmcsdEmptySlot);
     if (options.bootstrapPeripherals) board.connectCpuInterrupts();
@@ -3290,6 +3298,9 @@ Imx1Machine* imx1MachineCreate(const uint8_t* rom, uint32_t size, Imx1ProbeEntry
         return nullptr;
     }
     if (options && (options->idleHclkBudget > imx1ProbeMaximumIdleHclk ||
+        (options->board != Imx1Board::zodiac && (!options->bootstrapPeripherals || options->lcdcContrastOnly || (options->ramMiB != 16 && options->ramMiB != 32) ||
+          options->graphicsProfile != Imx1GraphicsProfile::strict || !options->gpioAInputKnown || !options->gpioBInputKnown ||
+          !options->gpioDInputKnown)) ||
         !imx1ProbeGpioEventValid(*options, UINT32_MAX) || ((options->lcdcContrastOnly || options->mmcsdEmptySlot) && !options->bootstrapPeripherals) ||
         (options->virtualMpllRetune && (!options->bootstrapPeripherals || !options->assumeMpllSettled)) ||
         !imx1GraphicsProfileValid(options->graphicsProfile) ||
@@ -3359,6 +3370,7 @@ Imx1Machine* imx1MachineCreate(const uint8_t* rom, uint32_t size, Imx1ProbeEntry
     }
     if (p->options.gpioBInputKnown) p->peripherals.setGpioInput(1, p->options.gpioBInput);
     if (p->options.gpioDInputKnown) p->peripherals.setGpioDInput(p->options.gpioDInput);
+    if (p->options.board != Imx1Board::zodiac) p->peripherals.setGpioInput(2, p->options.gpioCInput);
     configureBoard(p->peripherals, p->options);
     p->peripherals.setI2cBus(p->options.i2cBus);
     p->peripherals.setI2cObserver(Probe::i2cEvent, p);
@@ -4368,6 +4380,16 @@ void imx1MachineEnableYmf768(Imx1Machine* machine) { machine->probe->peripherals
 void imx1MachineSetPcmOutput(Imx1Machine* machine, void (*hook)(void*, uint16_t, unsigned), void* context) {
     machine->probe->peripherals.setPcmOutput(hook, context);
 }
+Imx1MachineTone imx1MachineTone(const Imx1Machine* machine) {
+    Imx1MachineTone t;
+    const auto tone = machine->probe->peripherals.pwmTone(t.rateNumerator, t.rateDenominator);
+    t.period = tone.period;
+    t.high = tone.high;
+    return t;
+}
+void imx1MachineSetToneHook(Imx1Machine* machine, void (*hook)(void*), void* context) {
+    machine->probe->peripherals.setToneHook(hook, context);
+}
 void imx1MachineSetFmOutputMuted(Imx1Machine* machine, bool muted) { machine->probe->peripherals.setFmOutputMuted(muted); }
 
 extern uint64_t imx1PcmUnderrunWords;
@@ -4382,6 +4404,10 @@ Imx1MachineAudio imx1MachineAudio(const Imx1Machine* machine) {
     a.gpioDData = board.gpioRegister(3, 7);
     a.gpioDOutputSelect = board.gpioRegister(3, 2);
     a.lcdcPwmr = board.lcdcContrastControl();
+    if (board.clieBoard()) {
+        a.gpioBDriven = board.gpioRegister(1, 0) & board.gpioRegister(1, 8);
+        a.gpioBData = board.gpioRegister(1, 7);
+    }
     return a;
 }
 
@@ -4643,6 +4669,60 @@ Imx1BootstrapAccess imx1MachineSetMmcsdCard(Imx1Machine* machine, VSD* card, boo
     if (status != Imx1BootstrapAccess::ok || !commit) return status;
     p->peripherals.attachMmcsdCard(card);
     return p->peripherals.transitionGpioInputs(values, masks, true);
+}
+void imx1MachineSetClieUsbCable(Imx1Machine* machine, bool attached) {
+    auto* p = machine->probe;
+    if (!p->stopped && !p->terminal && p->peripherals.clieBoard()) p->peripherals.setClieUsbCable(attached);
+}
+template <class R, class Change> static R clieUsbHost(Imx1Machine* machine, R refused, Change change) {
+    auto* p = machine->probe;
+    if (p->stopped || p->terminal || !p->peripherals.clieBoard()) return refused;
+    return p->peripherals.clieUsbHost(change);
+}
+bool imx1MachineClieUsbReset(Imx1Machine* machine) {
+    return clieUsbHost(machine, false, [](Imx1UsbDevice& usb) { return usb.busReset(); });
+}
+void imx1MachineClieUsbFrame(Imx1Machine* machine) {
+    clieUsbHost(machine, false, [](Imx1UsbDevice& usb) { usb.busFrame(); return true; });
+}
+UsbPacketResult imx1MachineClieUsbSetup(Imx1Machine* machine, const uint8_t* data) {
+    return clieUsbHost(machine, UsbPacketResult::Timeout, [&](Imx1UsbDevice& usb) { return usb.setup(data); });
+}
+UsbPacketResult imx1MachineClieUsbOut(Imx1Machine* machine, uint8_t endpoint, const uint8_t* data, unsigned size) {
+    return clieUsbHost(machine, UsbPacketResult::Timeout, [&](Imx1UsbDevice& usb) {
+        return endpoint ? usb.endpointOut(endpoint, data, size) : usb.controlOut(data, size);
+    });
+}
+UsbPacketResult imx1MachineClieUsbIn(Imx1Machine* machine, uint8_t endpoint, uint8_t* data, unsigned* size, bool take) {
+    return clieUsbHost(machine, UsbPacketResult::Timeout, [&](Imx1UsbDevice& usb) {
+        return endpoint ? usb.endpointIn(endpoint, data, size, take) : usb.controlIn(data, size, take);
+    });
+}
+void imx1MachineSetWifiCard(Imx1Machine* machine, Imx1CardPort* card) { machine->probe->peripherals.setClieCard(card); }
+void imx1MachineChangeWifiCard(Imx1Machine* machine, const std::function<void()>& change) {
+    machine->probe->peripherals.clieCard(change);
+}
+void imx1MachineSetCamera(Imx1Machine* machine, Imx1CameraPort* camera) { machine->probe->peripherals.setClieCamera(camera); }
+void imx1MachineSetMemoryStick(Imx1Machine* machine, Imx1MemoryStick* stick) { machine->probe->peripherals.setClieStick(stick); }
+
+Imx1BootstrapAccess imx1MachineSetClieKeys(Imx1Machine* machine, uint32_t pressed) {
+    if (!machine) return Imx1BootstrapAccess::sequence;
+    auto* p = machine->probe;
+    if (p->stopped || p->terminal || !p->peripherals.clieBoard()) return Imx1BootstrapAccess::sequence;
+    return p->peripherals.setClieKeys(pressed);
+}
+Imx1BootstrapAccess imx1MachineSetClieSamples(Imx1Machine* machine, const Imx1ClieBoard::Samples& samples) {
+    if (!machine) return Imx1BootstrapAccess::sequence;
+    auto* p = machine->probe;
+    if (p->stopped || p->terminal || !p->peripherals.clieBoard()) return Imx1BootstrapAccess::sequence;
+    p->peripherals.setClieSamples(samples);
+    return Imx1BootstrapAccess::ok;
+}
+const Imx1ClieBoard* imx1MachineClieBoard(const Imx1Machine* machine) {
+    return machine && machine->probe->peripherals.clieBoard() ? &machine->probe->peripherals.clieState() : nullptr;
+}
+const uint8_t* imx1MachinePeekRam(const Imx1Machine* machine, uint32_t address, uint32_t size) {
+    return machine ? machine->probe->peripherals.sdramBytes(address, size) : nullptr;
 }
 void imx1MachineSetMmcsdCardId(Imx1Machine* machine, const char* id) {
     if (machine) machine->probe->mmcsdCardId.assign(id ? id : "", id ? strnlen(id, imx1CardIdBytes) : 0);
@@ -4919,7 +4999,7 @@ const char* imx1ProbeStopName(Imx1ProbeStop stop) {
 namespace {
 constexpr uint32_t stateFlagFast = 1, stateFlagRing = 2, stateFlagTerminal = 4;
 constexpr uint32_t stateIdentityVersion = 1, stateMemoryVersion = 1, stateRingVersion = 1, stateJitVersion = 1;
-constexpr uint32_t stateGraphicsMemoryVersion = 1, stateBusVersion = 1, stateCardIdVersion = 1, stateCardPulledVersion = 1;
+constexpr uint32_t stateGraphicsMemoryVersion = 1, stateBusVersion = 1, stateWifiVersion = 1, stateCardIdVersion = 1, stateCardPulledVersion = 1;
 // Slot 2's section: Imx1GraphicsSd::stateCard and the card's own bytes.
 constexpr uint32_t stateGraphicsSdVersion = Imx1GraphicsSd::cardStateVersion;
 constexpr uint32_t stateRingEntries = 4096;
@@ -5091,7 +5171,7 @@ std::vector<StateOptionField> stateOptionFields(const Imx1ProbeOptions& o, uint3
         for (int index = 0; index < 256; ++index)
             indexed = stateLayoutMix(indexed, uint64_t(int64_t(o.cs4IndexedInputs.sample(bank, index))));
     const auto& pen = o.aspPenInputs;
-    return {
+    std::vector<StateOptionField> fields{
         {"entry", alias},
         {"graphicsProfile", uint64_t(o.graphicsProfile)},
         {"cs5ResetStatusInputKnown", o.cs5ResetStatusInputKnown}, {"cs5ResetStatusInput", o.cs5ResetStatusInput},
@@ -5132,6 +5212,12 @@ std::vector<StateOptionField> stateOptionFields(const Imx1ProbeOptions& o, uint3
         {"gpioDInputKnown", o.gpioDInputKnown}, {"gpioDInput", o.gpioDInput},
         {"ramMiB", o.ramMiB},
     };
+    // Only a CLIÉ's states name its board, so a Zodiac's stay as they were.
+    if (o.board != Imx1Board::zodiac) {
+        fields.push_back({"board", uint64_t(o.board)});
+        fields.push_back({"gpioCInput", o.gpioCInput});
+    }
+    return fields;
 }
 
 const uint8_t* stateRomDigest(const Probe& p) {
@@ -5197,6 +5283,10 @@ struct StagedState {
     // The bus section, checked against the bus and still inside the caller's bytes.
     const uint8_t* bus = nullptr;
     size_t busBytes = 0;
+    const uint8_t* stick = nullptr;
+    size_t stickBytes = 0;
+    const uint8_t* card = nullptr;
+    size_t cardBytes = 0;
     bool ring = false, jit = false;
     // An older state without a YMF section keeps B15 as it was saved.
     bool ymfSection = false;
@@ -5358,6 +5448,29 @@ Imx1StateInfo decodeState(const Probe& p, const uint8_t* data, size_t size, uint
         staged.board->stateUnalignedDma(a);
         if (!finish(a)) return info;
     } else if (info.status != S::ok) return info;
+    // The CLIÉ board's own parts, in every state of one.
+    if (p.options.board != Imx1Board::zodiac) {
+        if (!open("TJBD", Imx1Bootstrap::clieStateVersion, true, a)) return info;
+        staged.board->stateClie(a);
+        if (!finish(a)) return info;
+        // The Memory Stick. The reset button starts the controller again and leaves the stick where it is.
+        auto* const stick = static_cast<Imx1MemoryStick*>(p.peripherals.clieState().stick);
+        if (stick && !(flags & imx1StateExternalReset)) {
+            if (!open("TJMS", Imx1MemoryStick::stateVersion, true, a)) return info;
+            if (!stick->loadState(a, false)) return fail(S::invalidValue, stateFourcc("TJMS"), "another Memory Stick");
+            staged.stick = data + section->offset;
+            staged.stickBytes = size_t(section->size);
+        }
+        // The wireless LAN card. The reset button takes its power, so it starts again.
+        if (p.peripherals.clieState().card && !(flags & imx1StateExternalReset)) {
+            if (!open("TJWF", stateWifiVersion, true, a)) return info;
+            const uint8_t* const at = data + section->offset;
+            const size_t bytes = size_t(section->size);
+            if (!p.peripherals.clieState().card->load(at, bytes, false)) return fail(S::invalidValue, stateFourcc("TJWF"), "wireless LAN card");
+            staged.card = at;
+            staged.cardBytes = bytes;
+        }
+    }
     // The YMF768 section, in states saved with the chip on. Without it the chip starts reset and GPIO B15
     // stays at the state's level, so an older session runs as it did until the ROM next touches the chip.
     staged.ymfSection = open("YMF ", Imx1Bootstrap::ymf768StateVersion, false, a);
@@ -5538,6 +5651,22 @@ Imx1StateStatus imx1MachineSaveState(Imx1Machine* machine, std::vector<uint8_t>&
         p->peripherals.stateUnalignedDma(a);
         file.end();
     }
+    if (p->peripherals.clieBoard()) {
+        auto a = file.begin(stateFourcc("TJBD"), Imx1Bootstrap::clieStateVersion);
+        p->peripherals.stateClie(a);
+        file.end();
+        if (const auto* stick = static_cast<const Imx1MemoryStick*>(p->peripherals.clieState().stick)) {
+            auto s = file.begin(stateFourcc("TJMS"), Imx1MemoryStick::stateVersion);
+            stick->saveState(s);
+            file.end();
+        }
+        if (auto* const card = p->peripherals.clieState().card) {
+            auto bytes = card->save();
+            auto s = file.begin(stateFourcc("TJWF"), stateWifiVersion);
+            s.DoBuffer(bytes.data(), bytes.size());
+            file.end();
+        }
+    }
     if (p->peripherals.ymf768Enabled()) {
         auto a = file.begin(stateFourcc("YMF "), Imx1Bootstrap::ymf768StateVersion);
         p->peripherals.stateYmf768(a);
@@ -5636,7 +5765,24 @@ Imx1StateInfo imx1MachineLoadState(Imx1Machine* machine, const uint8_t* data, si
     if (p->peripherals.ymf768Enabled()) staged.board->enableYmf768(false);
     // The Faster multiplier belongs to the run, not the state.
     staged.board->setCpuClockMultiplier(p->peripherals.cpuClockMultiplierNum(), p->peripherals.cpuClockMultiplierDen());
+    auto* const stick = static_cast<Imx1MemoryStick*>(p->peripherals.clieState().stick);
+    auto* const camera = p->peripherals.clieState().camera;
+    auto* const radio = p->peripherals.clieState().card;
     p->peripherals = std::move(*staged.board);
+    if (camera) p->peripherals.setClieCamera(camera);
+    if (radio) {
+        // Checked in decodeState, so this takes it.
+        if (staged.card) radio->load(staged.card, staged.cardBytes, true);
+        else radio->setPowered(false);
+        p->peripherals.setClieCard(radio);
+    }
+    if (stick) {
+        // Checked in decodeState, so this takes it.
+        p->peripherals.setClieStick(stick);
+        StateReader a(staged.stick, staged.stickBytes);
+        if (staged.stick) stick->loadState(a, true);
+        else stick->reset();
+    }
     p->peripherals.setI2cBus(p->options.i2cBus);
     p->peripherals.setI2cObserver(Probe::i2cEvent, p);
     p->peripherals.setDmaStoreHook(Probe::dmaStored, p);

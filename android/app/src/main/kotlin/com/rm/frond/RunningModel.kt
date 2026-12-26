@@ -101,7 +101,7 @@ class RunningModel(
                 try {
                     val modemIn = device.geofox && saved.inserted &&
                         link?.request("geofox-modem-state", timeoutSeconds = 10)?.message?.startsWith("modem ") == true
-                    val networkIn = device.ipaq210 && saved.inserted &&
+                    val networkIn = (device.ipaq210 || device.clieNx73) && saved.inserted &&
                         link?.request(cfNetworkCommand, timeoutSeconds = 5)?.let { it.ok && it.message != "off" } == true
                     s = c.restoreCompactFlash(s, if (modemIn || networkIn) saved.copy(inserted = false) else saved)
                 } catch (e: Exception) {
@@ -1947,11 +1947,15 @@ class RunningModel(
 
     var cfNetworkCard by mutableStateOf<String?>(null)
         private set
-    private val cfNetworkCommand get() = if (device.ipaq210) "ipaq-cf-network" else "zaurus-cf-network"
+    private val cfNetworkCommand get() = when {
+        device.ipaq210 -> "ipaq-cf-network"
+        device.clieNx73 -> "clie-cf-network"
+        else -> "zaurus-cf-network"
+    }
 
     fun readCfNetworkCard() {
         val l = link ?: return
-        if ((!device.zaurus && !device.ipaq210) || waitingForGdb) return
+        if (!device.cfNetwork || waitingForGdb) return
         activity.lifecycleScope.launch {
             val reply = withContext(Dispatchers.IO) { l.request(cfNetworkCommand, timeoutSeconds = 5) }
             if (reply.ok) cfNetworkCard = reply.message
@@ -1963,7 +1967,7 @@ class RunningModel(
             val reply = l.request(cfNetworkCommand, mode, timeoutSeconds = 30)
             if (reply.ok) activity.runOnUiThread {
                 cfNetworkCard = reply.message
-                if (device.ipaq210) readCard()
+                if (!device.zaurus) readCard()
             }
             if (reply.ok) null else reply.message
         }

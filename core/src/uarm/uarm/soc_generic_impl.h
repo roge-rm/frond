@@ -121,7 +121,7 @@ void SocGeneric<T>::DumpMMU() {
 template <class T>
 bool SocGeneric<T>::Save() {
     Defer discard([&] { this->DiscardMemoryStickSaveImage(); });
-    if (GetDeviceType()==deviceTypeTG50) savestate->Reset();
+    if (deviceTypeIsClieTg5(GetDeviceType())) savestate->Reset();
     return savestate->Save(*this);
 }
 

@@ -75,7 +75,7 @@ struct PxaUart {
         uint8_t modemInputs;
     } suspended;
     bool bufferedSerialReceive;
-    bool hostEndpoint;  // native debug wiring, never serialized
+    bool hostEndpoint;  // wiring only, never serialized
     uint32_t disableCount;     // IER[UUE] clears seen, for host peers; never serialized
 
     bool Paced() const { return timedByBoard || (fifoOccupancy && baseAddr != PXA_HWUART_BASE); }
@@ -709,7 +709,8 @@ bool pxaUartAttachExternal(PxaUart* uart, PxaUartReadF readF, PxaUartWriteF writ
 }
 
 void pxaUartEnableHostEndpoint(PxaUart* uart) {
-    if (uart->Paced() && (uart->baseAddr == PXA_BTUART_BASE || uart->baseAddr == PXA_STUART_BASE))
+    if (uart->Paced() && (uart->baseAddr == PXA_BTUART_BASE || uart->baseAddr == PXA_STUART_BASE ||
+                          uart->baseAddr == PXA_HWUART_BASE))
         uart->hostEndpoint = true;
 }
 

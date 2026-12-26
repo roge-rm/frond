@@ -13,6 +13,7 @@
 #include <memory>
 #include <mutex>
 
+#include "../Wipe.h"
 #include "GuestClock.h"
 
 namespace frondSync {
@@ -42,17 +43,26 @@ class SyncPipe {
    public:
     static constexpr size_t queueBytes = 16384;
 
-    // Transport side, never blocks.
-    size_t HostToDevice(uint8_t* out, size_t max) {
+    // Transport side, never blocks. secret is set to whether any of it may be from WriteSecret.
+    size_t HostToDevice(uint8_t* out, size_t max, bool* secret = nullptr) {
         std::lock_guard lock(mutex);
         size_t n = 0;
-        while (n < max && !toDevice.empty()) out[n++] = toDevice.front(), toDevice.pop_front();
+        if (secret) *secret = secretLeft != 0;
+        while (n < max && !toDevice.empty()) {
+            out[n++] = toDevice.front();
+            if (secretLeft) Wipe(&toDevice.front(), 1), --secretLeft;
+            toDevice.pop_front();
+        }
         if (n) changed.notify_all();
         return n;
     }
     size_t PendingToDevice() const {
         std::lock_guard lock(mutex);
         return toDevice.size();
+    }
+    bool SecretPending() const {
+        std::lock_guard lock(mutex);
+        return secretLeft != 0;
     }
     size_t DeviceToHost(const uint8_t* data, size_t size) {
         std::lock_guard lock(mutex);
@@ -69,6 +79,7 @@ class SyncPipe {
     // Drops both queues, as when the cable comes out.
     void Clear() {
         std::lock_guard lock(mutex);
+        ClearSecret();
         toDevice.clear();
         fromDevice.clear();
         ++generation;
@@ -129,6 +140,20 @@ class SyncPipe {
             }
             return true;
         }
+        // Queues a password, all or nothing, and never once either side has ended.
+        bool WriteSecret(const uint8_t* data, size_t size) {
+            auto& p = *pipe;
+            std::lock_guard lock(p.mutex);
+            if (p.closed || p.inputFinished || size > queueBytes - p.toDevice.size()) return false;
+            p.toDevice.insert(p.toDevice.end(), data, data + size);
+            p.secretLeft = p.toDevice.size();
+            return true;
+        }
+        // Takes back what the transport hasn't collected of it.
+        void DropSecret() {
+            std::lock_guard lock(pipe->mutex);
+            pipe->ClearSecret();
+        }
         bool Drained() override {
             std::lock_guard lock(pipe->mutex);
             return pipe->toDevice.empty();
@@ -145,9 +170,13 @@ class SyncPipe {
     };
 
    private:
+    void ClearSecret() {
+        for (; secretLeft; --secretLeft) Wipe(&toDevice.front(), 1), toDevice.pop_front();
+    }
     mutable std::mutex mutex;
     std::condition_variable changed;
     std::deque<uint8_t> toDevice, fromDevice;
+    size_t secretLeft{0};  // bytes of toDevice up to the end of the last password
     uint64_t generation{0};
     bool closed{false}, inputFinished{false};
 };

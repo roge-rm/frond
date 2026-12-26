@@ -22,6 +22,9 @@ struct DirectNAND *directNandInit(struct ArmMem *physMem, struct Reschedule resc
                                   const struct NandSpecs *specs, uint8_t *nandContent,
                                   size_t nandSize, const struct MemoryBuffer *pageBuffer);
 
+// Adds a second data window for reads of any width, for a chip on the low byte of a 16-bit bus.
+bool directNandMapBurstWindow(struct DirectNAND *directNand, struct ArmMem *physMem, uint32_t base, uint32_t size);
+
 void directNandPeriodic(struct DirectNAND *nand);
 
 bool directNandTaskRequired(struct DirectNAND *nand);

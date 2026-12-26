@@ -107,6 +107,7 @@ The core is in `core/` (based on CloudpilotEmu) and Dynarmic is in `vendor/dynar
 | `--gdb PORT` | Wait for GDB on 127.0.0.1:PORT before running, see [GDB and PACE monitor](#gdb-and-pace-monitor). |
 | `--serial off\|pty\|tcp:PORT\|unix:PATH` | Connect the serial port to a host PTY, a loopback TCP listener or a Unix socket, see [Connections](#connections) (one client at a time). The Psions also take `modem`, `printer` (raw serial) and `plp-printer` (Printer via PC). |
 | `--usb off\|pty\|tcp:PORT\|unix:PATH` | Same for the USB HotSync port, through a built-in USB host. |
+| `--usb drive:tcp:PORT\|drive:unix:PATH` | On the Tungsten T5 and LifeDrive, serves the disks of drive mode to an NBD client on `127.0.0.1:PORT` or the Unix socket. Turn on Drive Mode in the Palm first. Exports are named by LUN, `0` for the internal disk. An export goes away when Drive Mode is turned off or the disk is taken out, connect again after that. |
 | `--irda off\|pty\|tcp:PORT\|unix:PATH\|phone\|printer\|sync` | Same for infrared SIR bytes, or `phone` for the core's mobile phone (the `irPhone` capability), `printer` for its IrDA printer or `sync` for IR HotSync to the Sync Manager (Palm OS devices). Not with the infrared keyboard. |
 | `--bluetooth off\|SOCKET` | Connect the virtual radio to a local H4 controller Unix socket (such as `btvirt`). |
 | `--sync-folder DIR` | Use this directory for Sync Manager profiles. |
@@ -480,6 +481,7 @@ The Zire 72 camera starts on the test pattern each run and goes back to it on a 
 | Command | Argument | Reply |
 | --- | --- | --- |
 | `ipaq-cf-network` | None to read, `ne2000`, `ethernet` or `off` | Adapter state. Eject the card in the CompactFlash slot before changing its type. |
+| `clie-cf-network` | None to read, `wifi` or `off` | The Wi-Fi card in the CF slot of a CLIÉ NX73V or NX80V. Eject the storage card first. |
 | `ipaq-usb-host` | None to read, an absolute read-only flash drive image path, `keyboard`, `mouse`, `printer` or `off` | USB dock state. |
 | `ipaq-usb-print` | An absolute output path | Save the printer's raw output and return the USB dock state. |
 
@@ -670,6 +672,7 @@ Key names:
 | `power` | Power; ignored on E2 de-NVFS | supported firmware |
 | `lid` | Open or close the flip on each `key-down` | P800, P900, P910 |
 | `voice` | Side voice button | Zire 72, TG50 |
+| `capture` | Camera button | Zire 71 |
 | `home-key` | Separate physical Home key | TG50 |
 | `graffiti` | Graffiti button | TG50 |
 | `back` | Back | TG50 |
@@ -1107,6 +1110,7 @@ While it is on the machine runs one instruction at a time on the interpreter, Fa
 | `PKG_ROOT` | Where the arm64 and AppImage Docker builds work. Default `build`. |
 | `UARM_BIN`, `CLOUDPILOT_BIN` | Where the ARM and 68k runners are linked before they're copied to `out/`. Set by `make`, with a separate place for package builds. |
 | `PALM_SDK` | Palm OS SDK for `make frondbench`. |
+| `CEGCC` | The cegcc compiler for `make frondbench-ce`. Default `/opt/mingw32ce`. |
 | `SLIRP_RESOLV_CONF` | `resolv.conf` the Android build gives libslirp. |
 
 ## Tools
@@ -1128,6 +1132,8 @@ In `tools/` unless the name has a folder. Most take `--help`.
 | `packaging/library-sources.py PACKAGE...` | Makes `out/Frond-VERSION-library-sources.tar`, the source of the libraries in those packages whose licences ask for it. `packaging/library-sources.tsv` says which do. Needs python3-yaml, zstd, 7z, unsquashfs and dpkg-deb. |
 | `installer_shims.py` | Finds the installer helpers for the packages, and stops if any are missing. |
 | `frondbench/` | FrondBench, a Palm benchmark app (`make frondbench`). |
+| `frondbench-ce/` | FrondBench for Windows CE on ARM (`make frondbench-ce`). The results format is in `bench.h`. |
+| `frondbench-ce/compare.py FIRST SECOND` | Lists two FrondBench results files test by test, the biggest differences first. |
 | `prepare-e3-wifi.py INSTALLER OUTPUT` | Makes the numbered Tungsten E3 Wi-Fi driver PRCs from Palm's Wi-Fi Installer 1.2 (its SHA-256 is checked) into a new private folder, see `using-frond.md`. |
 | `build-wince-autorun.py OUTPUT` | Rebuilds the Windows CE ARMv4T autorun helper with LLVM 19 (`clang-19`): a `.exe` writes the image itself, any other name writes the C++ header `WinCeAutorunData.h`. |
 | `build-bluetooth-provider.py`, `build-bluetooth-opp-peer.py` | Build the BlueZ H4 provider (`btvirt`, also installed by `make deb` as `/usr/lib/frond/btvirt`) and the virtual peer (OPP and SPP test peer, and the Bluetooth phone, installed as `/usr/lib/frond/bluetooth-phone`). |
@@ -1250,6 +1256,7 @@ command. Reconnect after a failed sync to restore RAPI access.
 | `device-profiles` | Build the device profile dump. |
 | `generate-device-data`, `check-device-data` | Write, or check, the generated profile data. |
 | `frondbench` | Build FrondBench with m68k-palmos-gcc. |
+| `frondbench-ce` | Build FrondBench for Windows CE with arm-mingw32ce-gcc. |
 | `bluetooth-opp-peer` | Build the OPP test peer, Bluetooth phone and SPP HotSync peer. |
 
 ## Palm Portable Keyboard

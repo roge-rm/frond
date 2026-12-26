@@ -211,6 +211,11 @@ static bool pxaIcPrvMemAccessF(void *userData, uint32_t pa, uint_fast8_t size, b
                       ((ic->prio[pa - 0x1c / 4] & 0x80) ? 0x80000000ul : 0);
             break;
 
+        case 0x130 / 4 ... 0x134 / 4:
+            // Reserved. The Treo 700p's DAL writes its last two priorities here.
+            if (!ic->gen2 || ic->pxa3xx) return false;
+            break;
+
         default:
             return false;
     }

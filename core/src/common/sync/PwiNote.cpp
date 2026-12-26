@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <set>
 #include <utility>
 
 namespace frondSync {
@@ -260,6 +261,86 @@ std::optional<std::string> ReadPwiNote(const Bytes& data) {
         !std::equal(footer.begin(), footer.end(), data.begin() + position) ||
         !Zeroes(data.begin() + position + footer.size(), data.end()))
         return std::nullopt;
+    return text;
+}
+
+// After the index come blocks of a type, an id and a length in 4 byte words. Each paragraph has one with its text and
+// one with its lines, then the drawings its text has the ids of. An id of 0 stands for some empty lines, with no blocks.
+std::optional<std::string> ReadDrawnPwiNote(const Bytes& data) {
+    constexpr size_t blockHeader = 6, textHeader = 24;
+    constexpr uint16_t paragraphBlock = 0x41, linesBlock = 0x42, drawingBlock = 0x43, endBlock = 0x82;
+    constexpr uint8_t object = 0xc2, gap = 0xc3, font = 0xe5, fontSize = 0xe6;
+    if (data.size() < indexStart) return std::nullopt;
+    for (const auto& [offset, value] : fixedWords)
+        if ((offset < 0x00c || offset >= 0x128) && Word(data, offset) != value) return std::nullopt;
+    const size_t paragraphs = Word(data, 0x12e);
+    size_t position = indexStart + paragraphs * indexEntrySize;
+    if (!paragraphs || position > data.size() || Word(data, 0x12c) != uint16_t(6 + 2 * paragraphs)) return std::nullopt;
+
+    // The start of the next block's contents, and their size.
+    const auto next = [&](uint16_t type, int id) -> std::optional<std::pair<size_t, size_t>> {
+        if (data.size() - position < blockHeader || Word(data, position) != type || (id >= 0 && Word(data, position + 2) != id)) return std::nullopt;
+        const size_t start = position + blockHeader, size = 4 * size_t(Word(data, position + 4));
+        if (data.size() - start < size) return std::nullopt;
+        position = start + size;
+        return std::pair(start, size);
+    };
+    std::string text;
+    size_t chars = 0, lines = 0, whole = 0;
+    for (size_t i = 0; i < paragraphs; ++i) {
+        const size_t index = indexStart + i * indexEntrySize;
+        const size_t lineCount = Word(data, index), count = Word(data, index + 2);
+        const auto id = Word(data, index + 4);
+        if (!lineCount || !count || Word(data, index + 6)) return std::nullopt;
+        if (i) text += '\n';
+        chars += count, lines += lineCount;
+        if (!id) {
+            if (count != lineCount || (whole += count) > Word(data, 0x132)) return std::nullopt;
+            text.append(count - 1, '\n');
+            continue;
+        }
+        ++whole;
+        const auto paragraph = next(paragraphBlock, id);
+        if (!paragraph || paragraph->second < textHeader + 1) return std::nullopt;
+        const auto [start, size] = *paragraph;
+        const size_t from = start + textHeader, end = from + Word(data, start + 2) - 2;  // of the text, without its ending
+        if (Word(data, start) != count || Word(data, start + 2) < 2 || end >= start + size || Word(data, start + 4) != lineCount || data[end] != paragraphEnd)
+            return std::nullopt;
+        Bytes content;
+        std::set<uint16_t> drawings;
+        size_t read = 1;
+        bool apart = false;  // something that isn't text came after the last letter
+        const auto add = [&](uint8_t letter) {
+            if (apart && !content.empty() && content.back() != ' ' && letter != ' ') content.push_back(' ');
+            apart = false;
+            content.push_back(letter);
+        };
+        for (size_t at = from; at < end; ++at) {
+            const auto byte = data[at];
+            if (byte == font || byte == fontSize) {
+                if ((at += 2) >= end) return std::nullopt;
+                continue;
+            }
+            ++read;
+            if (PlainAscii(byte)) add(byte);
+            else if (byte == latin1Escape && at + 1 < end && data[at + 1] >= 0xa0) add(data[++at]);
+            else if (byte == euroFirst && at + 1 < end && data[at + 1] == euroSecond) add(palmEuro), ++at;
+            else if ((byte == object || byte == gap) && at + 2 < end) {
+                if (byte == object && !drawings.insert(Word(data, at + 1)).second) return std::nullopt;
+                apart = true, at += 2;
+            } else return std::nullopt;
+        }
+        const auto layout = next(linesBlock, -1);
+        if (read != count || !layout || layout->second != RoundToWord(lineSize * lineCount)) return std::nullopt;
+        size_t onLines = 0;
+        for (size_t line = 0; line < lineCount; ++line) onLines += Word(data, layout->first + line * lineSize);
+        if (onLines != count) return std::nullopt;
+        while (!drawings.empty())
+            if (data.size() - position < blockHeader || !drawings.erase(Word(data, position + 2)) || !next(drawingBlock, -1)) return std::nullopt;
+        text += PalmPimText(content);
+    }
+    if (whole != Word(data, 0x132) || chars != Word(data, 0x136) || lines != Word(data, 0x13a) || !next(endBlock, 9) || data.size() - position > 3) return std::nullopt;
+    text.erase(text.find_last_not_of('\n') + 1);
     return text;
 }
 

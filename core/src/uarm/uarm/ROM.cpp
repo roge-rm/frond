@@ -23,6 +23,7 @@ struct ArmRom {
     RomReadHook readHook;
     void* readHookContext;
     uint32_t readOverrideStart, readOverrideEnd;
+    uint8_t* hookedCode;  // per 4 KiB page: code was fetched through the read hook
 };
 
 template <int size>
@@ -141,6 +142,7 @@ template <int size>
 bool romInstructionFetch(void *userData, uint32_t pa, void *bufP) {
     struct ArmRom *rom = (struct ArmRom *)userData;
 
+    if (rom->readHook && pa - rom->base < rom->size) rom->hookedCode[(pa - rom->base) >> 12] = 1;
     return romRead<size>(rom, pa, bufP, rom->dataPeephole);
 }
 
@@ -200,16 +202,31 @@ void romSetWriteHook(ArmRom* rom, RomWriteHook hook, void *context) {
 }
 
 void romSetReadHook(ArmRom* rom, uint32_t start, uint32_t end, RomReadHook hook, void* context) {
+    if (hook && !rom->hookedCode) {
+        rom->hookedCode = static_cast<uint8_t*>(calloc((uint64_t(rom->size) + 0xfff) >> 12, 1));
+        if (!rom->hookedCode) ERR("cannot allocate the ROM's code pages");
+    }
     rom->readHook = hook;
     rom->readHookContext = context;
     rom->readOverrideStart = start;
     rom->readOverrideEnd = end;
 }
 
+bool romTakeHookedCode(ArmRom* rom, uint32_t start, uint32_t end) {
+    if (!rom->hookedCode || start < rom->base || end > uint64_t(rom->base) + rom->size) return false;
+    for (uint32_t pa = start & ~0xfffu; pa < end; pa += 0x1000) {
+        if (!rom->hookedCode[(pa - rom->base) >> 12]) continue;
+        memset(rom->hookedCode, 0, (uint64_t(rom->size) + 0xfff) >> 12);
+        return true;
+    }
+    return false;
+}
+
 void romRelease(struct ArmRom *rom) {
     if (!rom) return;
     if (rom->ownsData) GuestMemory::releaseShared(rom->data);
     free(rom->dataPeephole);
+    free(rom->hookedCode);
     free(rom);
 }
 

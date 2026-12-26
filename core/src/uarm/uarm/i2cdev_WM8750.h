@@ -9,6 +9,7 @@
 #include "audio_input.h"
 #include "audio_queue.h"
 #include "cputil.h"
+#include "i2s_resampler.h"
 #include "pxa_I2C.h"
 #include "savestate/savestateAll.h"
 
@@ -197,17 +198,7 @@ class Wm8750 {
     unsigned inputFences{};
     std::array<uint8_t, 4> inputGains{0x97, 0x97, 195, 195};
     std::array<uint8_t, 6> gains{255, 255, 121, 121, 121, 121};
-    struct Resampler {
-        uint32_t numerator{}, denominator{}, phase{};
-        int64_t left{}, right{};
-
-        bool Valid() const {
-            if (!numerator) return !denominator && !phase && !left && !right;
-            return numerator == 576000 && denominator > 0 && denominator <= 127 && phase < numerator &&
-                left >= -32768ll * phase && left <= 32767ll * phase &&
-                right >= -32768ll * phase && right <= 32767ll * phase;
-        }
-    } resampler;
+    I2sResampler resampler{};
 
     template <unsigned Size>
     static std::array<int32_t, Size> GainTable(unsigned firstCode, int unity, double stepDb) {
@@ -292,27 +283,11 @@ class Wm8750 {
     }
 
     void Resample(int32_t left, int32_t right, uint32_t numerator, uint32_t denominator) {
-        if (resampler.numerator != numerator || resampler.denominator != denominator) {
+        if (!resampler.RateIs(numerator, denominator)) {
             Boundary();
-            resampler.numerator = numerator;
-            resampler.denominator = denominator;
+            resampler.SetRate(numerator, denominator);
         }
-        // Each wire frame spans 44100 * denominator units at the host rate.
-        uint32_t remaining = 44100 * denominator;
-        while (remaining) {
-            const uint32_t span = std::min(remaining, numerator - resampler.phase);
-            remaining -= span;
-            resampler.phase += span;
-            resampler.left += int64_t(left) * span;
-            resampler.right += int64_t(right) * span;
-            if (resampler.phase == numerator) {
-                const auto l = uint16_t(resampler.left / numerator);
-                const auto r = uint16_t(resampler.right / numerator);
-                audioQueuePush(queue, l | (uint32_t(r) << 16));
-                resampler.phase = 0;
-                resampler.left = resampler.right = 0;
-            }
-        }
+        resampler.Push(queue, left, right);
     }
 
     uint_fast8_t Transfer(ActionI2C action, uint8_t value) {
@@ -360,8 +335,7 @@ class Wm8750 {
     template <typename T>
     void SerializeOutput(T& helper) {
         helper.DoBuffer(gains.data(), gains.size());
-        helper.Do32(resampler.numerator).Do32(resampler.denominator).Do32(resampler.phase)
-            .Do64(resampler.left).Do64(resampler.right);
+        resampler.Serialize(helper);
     }
 };
 

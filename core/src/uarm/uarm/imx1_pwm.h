@@ -10,7 +10,8 @@ enum class Imx1PwmAccess { ok, unmapped, width, sideEffect, externalInput };
 // MC9328MX1RM chapter 22. Functional timing, without a board output connection.
 class Imx1Pwm {
    public:
-    Imx1PwmAccess access(uint32_t address, uint32_t size, bool write, uint32_t& value);
+    // liveChanges lets a write change the clock of a running PWM or shorten its period, which starts the period again.
+    Imx1PwmAccess access(uint32_t address, uint32_t size, bool write, uint32_t& value, bool liveChanges = false);
     static const char* registerName(uint32_t address);
     static constexpr uint64_t interruptSource = uint64_t(1) << 34;
     void advance(uint64_t hclkCycles);
@@ -40,6 +41,15 @@ class Imx1Pwm {
         if (!usesReference()) return false;
         phase = referencePhase; den = referenceDenominator; target = idleQuietCycles();
         return true;
+    }
+    // The square wave on the output in PERCLK1 clocks, with the newest sample taken as playing already. A period of 0
+    // with the PWM off, without a sample or on CLK32.
+    struct Tone { uint32_t period = 0, high = 0; };
+    Tone tone() const {
+        if (!usesPerclk1() || (!count && !activeKnown)) return {};
+        const uint32_t divisor = (2u << (control & 3)) * (((control >> 8) & 127) + 1), length = periodLength();
+        const uint32_t high = count ? fifo[(head + count - 1) % fifo.size()] : activeSample;
+        return {length * divisor, (high < length ? high : length) * divisor};
     }
     // -1 means the active sample has not been supplied.
     int output() const;

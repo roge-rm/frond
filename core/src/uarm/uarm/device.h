@@ -12,6 +12,7 @@
 #include "BatteryPower.h"
 #include "CardBacking.h"
 #include "SoC.h"
+#include "../../common/UsbDevicePort.h"
 #include "device_type5.h"
 #include "get_emu_time.h"
 #include "keys.h"
@@ -69,6 +70,7 @@ enum RamTermination {  // what's after ram in phys map? (some devices probe)
 };
 
 struct Device;
+class TungstenT3Board;
 struct MemoryBuffer;
 
 // simple queries
@@ -78,6 +80,7 @@ uint_fast8_t deviceGetSocRev(void);
 // device handling
 // Stop execution and finish all bus dispatch before destroying a board.
 void deviceDestroy(struct Device *dev);
+bool deviceResetting(const Device* dev);
 void deviceBeginReset(struct Device *dev);
 void deviceEndReset(struct Device *dev);
 struct Device *deviceSetup(enum DeviceType5 type, struct SocPeriphs *sp,
@@ -91,6 +94,10 @@ bool deviceSpitzPanelQvga(const Device*);
 bool deviceHoldSwitchOn(Device*);
 void devicePeriodic(struct Device *dev, uint32_t tier);
 void deviceNetworkPeriodic(Device* dev);
+// The CLIE NX's CF slot when the ROM drives cards in it, or null.
+class ClieNxCf* deviceClieNxCf(const Device* dev);
+// The built-in card on the PC Card socket, or null.
+class PxaSocketWifi* deviceSocketWifi(Device* dev);
 struct AudioInputSource;
 struct AudioInputDemand;
 AudioInputDemand deviceInputDemand(Device *);
@@ -138,19 +145,25 @@ bool deviceSetSpitzPower(Device*, const BatteryPower&, bool locked);
 bool deviceSetSpitzBatteryDoorLocked(Device*, bool locked);
 bool deviceGetSpitzPower(const Device*, SpitzPowerState&);
 void deviceSetCodecHeadphones(Device*, bool in);
+// The Tungsten C and T3 cradle: GPIO4 low and the USB ID on the codec's ADC.
+void deviceSetCradle(Device*, bool attached);
+bool deviceCradleAttached(const Device*);
+// The Tungsten C and T3's alarm LED and vibrator.
+AttentionState deviceAttention(const Device*);
 uint16_t deviceTg50AccessoryAuxCode(Device *);
 bool deviceTg50UsbCableAttached(Device *);
+UsbDevicePort deviceTg50UsbPort(Device *);
 bool deviceTg50UsbListening(Device *);
 void deviceSetTransportObserver(Device *, void (*)(void *), void *);
+
+// Null on every other device.
+TungstenT3Board* deviceTungstenT3(Device*);
 
 void deviceSetSdCardInserted(struct Device *dev, bool inserted);
 
 enum DeviceType5 deviceGetType(struct Device *dev);
 bool deviceMountMicrodrive(Device* dev, const char* path, bool writable, const char* mediaId);
-bool deviceFlushMicrodrive(const Device* dev);
-bool deviceForEachMicrodriveChange(const Device* dev, const CardBacking::OverlayFn& fn);
-bool deviceWriteMicrodriveBase(Device* dev, uint64_t offset, const void* data, size_t count);
-bool deviceResetMicrodriveOverlay(Device* dev);
+struct MicrodriveDisk* deviceMicrodrive(Device* dev);
 struct SpitzPcmcia;
 SpitzPcmcia* deviceSpitzPcmcia(Device* dev);
 bool deviceInsertCompactFlash(Device* dev, bool writeProtected);
@@ -163,6 +176,8 @@ void deviceObserveSpitzSdPower(Device* dev, void (*callback)(void*), void* conte
 void deviceSetSpitzLid(Device* dev, bool closed, bool swivelled);
 bool deviceSpitzLidClosed(const Device* dev);
 bool deviceSpitzSwivelled(const Device* dev);
+// A CLIE NX screen whose scan direction doesn't match how it's turned.
+bool devicePanelUpsideDown(const Device* dev);
 bool deviceSpitzRemoteInserted(const Device* dev);
 void deviceSetSpitzRemote(Device* dev, bool inserted);
 bool deviceSetSpitzRemoteKey(Device* dev, SpitzRemoteKey key, bool down);

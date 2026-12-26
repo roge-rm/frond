@@ -1,17 +1,27 @@
 #include "ActiveSync.h"
 #include "ActiveSyncFiles.h"
 #include "ActiveSyncPartnership.h"
+#include "PocketOutlookSync.h"
+#include "Rra.h"
 
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <functional>
+#include <optional>
+#include <random>
 #include <stdexcept>
 
+#include "../Wipe.h"
 #include "SyncStore.h"
 #include "SynceRapi.h"
 
 namespace frondSync {
 namespace {
+constexpr size_t longestPassword = 255;
+// Windows Mobile 5 closes the connection on more than 80 bytes, the ending zero included.
+constexpr size_t longestWm5Password = 39;
+
 bool Read(SyncStream& stream, void* data, size_t size, int timeoutMs) {
     const auto end = stream.Now() + std::chrono::milliseconds(timeoutMs);
     auto* out = static_cast<uint8_t*>(data);
@@ -43,10 +53,16 @@ void Send(SyncStream& stream, std::initializer_list<uint32_t> values) {
 
 struct DeviceInfo {
     std::string guid;
+    std::vector<uint16_t> name;   // zero-terminated
+    std::vector<uint16_t> model;  // the same, only from a handheld before Windows Mobile 5
     uint32_t partner{0};
 };
 
-DeviceInfo Connect(SyncStream& control, SyncStream& rapi) {
+// Gets the handheld past its password, or throws. Takes its Windows CE version and the number for its password.
+using Unlocker = std::function<void(const DeviceInfo&, uint32_t major, uint32_t minor, uint32_t state)>;
+
+// Sets rapiExpected right before it asks for the RAPI connection.
+DeviceInfo Connect(SyncStream& control, SyncStream& rapi, std::atomic<bool>& rapiExpected, const Unlocker& unlock) {
     // SynCE dccm RNDIS handshake. The information record sent by WM5 follows
     // the command 4 and size. Read the current partnership without changing it.
     uint32_t command = Read32(control, "Windows Mobile did not open its ActiveSync connection.", 90000);
@@ -71,6 +87,9 @@ DeviceInfo Connect(SyncStream& control, SyncStream& rapi) {
         info.guid.push_back(digits[data[i] >> 4]);
         info.guid.push_back(digits[data[i] & 15]);
     }
+    for (size_t i = 0; i < nameLength; ++i)
+        info.name.push_back(uint16_t(data[28 + i * 2] | data[29 + i * 2] << 8));
+    info.name.push_back(0);
     info.partner = Get32(data.data() + pos + 12);
     pos += 20;
     for (unsigned i = 0; i < 2; ++i) {
@@ -83,17 +102,150 @@ DeviceInfo Connect(SyncStream& control, SyncStream& rapi) {
     ++pos;
     const uint32_t count = Get32(data.data() + pos);
     if (count > 6 || size - pos < 8 + count * 8) throw std::runtime_error("Invalid ActiveSync components.");
-    if (Get32(data.data() + pos + 4 + count * 8))
-        throw std::runtime_error("The Windows Mobile device needs to be unlocked before syncing.");
+    if (const auto state = Get32(data.data() + pos + 4 + count * 8)) {
+        unlock(info, Get32(data.data() + 16), Get32(data.data() + 20), state);
+    }
 
     constexpr uint32_t requestId = 1;
+    rapiExpected = true;
     Send(control, {5, 4, requestId});
     if (Read32(rapi, "Windows Mobile did not open its RAPI connection.") != requestId)
         throw std::runtime_error("Unexpected ActiveSync RAPI connection.");
     return info;
 }
 
-std::unique_ptr<FrondRapi, decltype(&FrondRapiClose)> OpenRapi(SyncStream& rapi) {
+// The information record a handheld before Windows Mobile 5 sends: numbers, then the offsets of its name,
+// platform and model, each text zero-terminated inside the record. The guid isn't in it.
+// One with a password sends the key for it first, which goes to key. Without key that's an error.
+DeviceInfo ConnectLegacy(SyncStream& control, std::optional<uint8_t>* key = nullptr) {
+    uint32_t size = Read32(control, "Windows Mobile did not open its ActiveSync connection.", 90000);
+    const auto skipEmpty = [&] {
+        for (unsigned empty = 0; !size && empty < 8; ++empty)
+            size = Read32(control, "Windows Mobile did not send its ActiveSync information.");
+    };
+    skipEmpty();
+    // A bigger number can't be a size. Its low byte is the key.
+    if (size >= 512) {
+        if (!key) throw std::runtime_error("Turn off the password on the handheld, then connect again.");
+        *key = uint8_t(size);
+        size = Read32(control, "Windows Mobile did not send its ActiveSync information.");
+        skipEmpty();
+        if (size >= 512) throw std::runtime_error("Invalid ActiveSync device information.");
+    }
+    constexpr size_t numbers = 36;
+    if (size < numbers + 2) throw std::runtime_error("Invalid ActiveSync device information.");
+    Bytes data(size);
+    if (!Read(control, data.data(), data.size(), 15000)) throw std::runtime_error("Incomplete ActiveSync device information.");
+    const auto text = [&](size_t field) {
+        std::vector<uint16_t> out;
+        for (size_t at = Get32(data.data() + field); at >= numbers && at <= size - 2; at += 2) {
+            out.push_back(uint16_t(data[at] | data[at + 1] << 8));
+            if (!out.back()) return out;
+        }
+        throw std::runtime_error("Invalid ActiveSync device information.");
+    };
+    DeviceInfo info;
+    info.name = text(24);
+    text(28);
+    info.model = text(32);
+    info.partner = Get32(data.data() + 16);
+    if (!info.partner) info.partner = Get32(data.data() + 20);
+    return info;
+}
+
+// The number a handheld before Windows Mobile 5 is known by, in hexadecimal.
+std::string ReadNetworkGuid(FrondRapi* client) {
+    const std::u16string folder = u"Software\\Microsoft\\Windows CE Services\\Partners", name = u"NetworkGUID";
+    const auto wide = [](const std::u16string& text) { return reinterpret_cast<const uint16_t*>(text.c_str()); };
+    uint32_t key = 0, type = 0;
+    std::array<uint8_t, 16> guid{};
+    uint32_t size = guid.size(), status = FrondRapiRegOpenKey(client, 0x80000002, wide(folder), &key);
+    if (!status) {
+        status = FrondRapiRegQueryValue(client, key, wide(name), &type, guid.data(), &size);
+        FrondRapiRegCloseKey(client, key);
+    }
+    if (!FrondRapiConnected(client)) throw std::runtime_error("Windows Mobile disconnected.");
+    constexpr uint32_t binary = 3;
+    if (status || type != binary || size != guid.size() ||
+        std::all_of(guid.begin(), guid.end(), [](uint8_t byte) { return !byte; }))
+        throw std::runtime_error("The handheld has no ID to tell it apart by (NetworkGUID).");
+    std::string out;
+    for (const auto byte : guid) {
+        constexpr char digits[] = "0123456789abcdef";
+        out.push_back(digits[byte >> 4]);
+        out.push_back(digits[byte & 15]);
+    }
+    return out;
+}
+
+// Asks a handheld before Windows Mobile 5 whether it's still there, on its own thread so it goes on during a
+// long RAPI call or while a person is asked something. Reads the control connection until Stop.
+class Pings {
+   public:
+    using Lost = std::function<void(const std::string&)>;
+    // lost runs on the thread, at most once, when the handheld closes the connection or stops answering.
+    Pings(SyncStream& control, const ActiveSyncSession::Waits& waits, Lost lost)
+        : control(control), waits(waits), lost(std::move(lost)), thread(&Pings::Run, this) {}
+    ~Pings() { Stop(); }
+    // Waits a moment for the last answer, so the connection closes with nothing on its way.
+    void Stop() {
+        stopping = true;
+        if (thread.joinable()) thread.join();
+    }
+
+   private:
+    static constexpr uint32_t ping = 0x12345678;
+
+    void Run() {
+        const auto why = Serve();
+        if (!stopping && !why.empty()) lost(why);
+    }
+    std::string Serve() {
+        using Clock = std::chrono::steady_clock;
+        auto next = control.Now() + waits.ping, asked = control.Now();
+        std::optional<Clock::time_point> stopBy;
+        bool waiting = false;
+        uint8_t bytes[4];
+        size_t have = 0, skip = 0;
+        for (;;) {
+            const auto now = control.Now();
+            if (stopping) {
+                if (!stopBy) stopBy = Clock::now() + std::chrono::milliseconds(300);
+                if (!waiting || Clock::now() >= *stopBy) return {};
+            } else if (now >= next) {
+                const uint8_t question[]{uint8_t(ping), uint8_t(ping >> 8), uint8_t(ping >> 16), uint8_t(ping >> 24)};
+                if (!control.Write(question, sizeof(question))) return "Windows Mobile disconnected.";
+                if (!waiting) asked = now;
+                waiting = true;
+                next = now + waits.ping;
+            }
+            if (waiting && now - asked > waits.answer) return "Windows Mobile stopped answering.";
+            uint8_t rest[256];
+            const long count = skip ? control.Read(rest, std::min(skip, sizeof(rest)), 50)
+                                    : control.Read(bytes + have, sizeof(bytes) - have, 50);
+            if (count < 0) return "Windows Mobile disconnected.";
+            if (skip) {
+                skip -= size_t(count);
+                continue;
+            }
+            have += size_t(count);
+            if (have < sizeof(bytes)) continue;
+            have = 0;
+            const auto value = Get32(bytes);
+            if (value == ping) waiting = false;
+            else if (value < 512) skip = value;  // an empty packet, or its information again
+            else return "Unexpected ActiveSync control message.";
+        }
+    }
+
+    SyncStream& control;
+    const ActiveSyncSession::Waits waits;
+    const Lost lost;
+    std::atomic<bool> stopping{false};
+    std::thread thread;
+};
+
+std::unique_ptr<FrondRapi, decltype(&FrondRapiClose)> OpenRapi(SyncStream& rapi, bool legacy = false) {
     FrondRapiStream stream{
         &rapi,
         [](void* self, void* data, size_t size, int timeoutMs) {
@@ -104,7 +256,8 @@ std::unique_ptr<FrondRapi, decltype(&FrondRapiClose)> OpenRapi(SyncStream& rapi)
         },
         [](void* self) { static_cast<SyncStream*>(self)->Abort(); },
     };
-    std::unique_ptr<FrondRapi, decltype(&FrondRapiClose)> client(FrondRapiOpen(stream), FrondRapiClose);
+    std::unique_ptr<FrondRapi, decltype(&FrondRapiClose)> client(
+        legacy ? FrondRapiOpenLegacy(stream) : FrondRapiOpen(stream), FrondRapiClose);
     if (!client || !FrondRapiReady(client.get())) throw std::runtime_error("Windows Mobile did not answer RAPI.");
     return client;
 }
@@ -202,6 +355,13 @@ std::shared_ptr<SyncPipe> ActiveSyncSession::AcceptAirSync() {
         pipe->Close();
     });
     return pipe;
+}
+
+static std::string PocketOutlookSummary(const AirSyncCounts& counts) {
+    auto summary = "Pocket Outlook synced: " + std::to_string(counts.toDevice) + " to the device, " +
+                   std::to_string(counts.fromDevice) + " from it, " + std::to_string(counts.deleted) + " deleted";
+    if (counts.conflicts) summary += ", " + std::to_string(counts.conflicts) + " conflicts kept as copies";
+    return summary;
 }
 
 std::string ActiveSyncSession::SyncPocketOutlook(FrondRapi* client, SyncProfile& profile, const std::string& key,
@@ -304,13 +464,165 @@ std::string ActiveSyncSession::SyncPocketOutlook(FrondRapi* client, SyncProfile&
     const auto waiting = server.Unconfirmed();
     counts.toDevice -= waiting.toDevice;
     counts.deleted -= waiting.deleted;
-    auto summary = "Pocket Outlook synced: " + std::to_string(counts.toDevice) + " to the device, " +
-                   std::to_string(counts.fromDevice) + " from it, " + std::to_string(counts.deleted) + " deleted";
-    if (counts.conflicts) summary += ", " + std::to_string(counts.conflicts) + " conflicts kept as copies";
+    auto summary = PocketOutlookSummary(counts);
     if (const auto left = waiting.toDevice + waiting.deleted)
         summary += ". The device didn't confirm " + std::to_string(left) + (left == 1 ? " change" : " changes") +
                    ", sync again to finish";
     return summary + ".";
+}
+
+std::shared_ptr<SyncPipe> ActiveSyncSession::AcceptReplication() {
+    std::lock_guard lock(replicationMutex);
+    if (!replicationWanted || replicationPipes.size() == 2 || pipes[0]->Closed()) return nullptr;
+    replicationPipes.push_back(std::make_shared<SyncPipe>());
+    return replicationPipes.back();
+}
+
+void ActiveSyncSession::CloseReplication() {
+    std::lock_guard lock(replicationMutex);
+    replicationWanted = false;
+    for (auto& pipe : replicationPipes) pipe->Close();
+}
+
+std::string ActiveSyncSession::ReplicatePocketOutlook(FrondRapi* client, SyncProfile& profile, const std::string& key,
+                                                      const std::string& guid, const std::vector<PimKind>& wanted) {
+    const auto kinds = PocketOutlookKinds(wanted);
+    if (kinds.empty()) return {};
+    std::string error;
+    const auto must = [&](bool ok) {
+        if (!ok) throw std::runtime_error(error);
+    };
+    // The mark on the handheld is the one from the last sync, or the one that sync was cut off setting. With any
+    // other, or none, its records may not be the ones that were linked then. It changes at the start of a sync and
+    // after each kind, so one put back as it was in the middle of a sync isn't known either. A kind that was cut off
+    // never got to the mark after it: the next sync goes by what's in its records, and deletes none of them.
+    constexpr char markKey[] = "replication-mark", cutKey[] = "replication-cut";
+    const std::vector<PimKind> all = PocketOutlookKinds({PimKind::contacts, PimKind::calendar, PimKind::tasks, PimKind::memos});
+    const auto stored = profile.DeviceValue(key, markKey), before = profile.DeviceValue(key, cutKey);
+    const auto mark = LegacySyncMark(client, profile.PcId(), guid);
+    const bool known = mark && ("," + stored + ",").find("," + std::to_string(*mark) + ",") != std::string::npos;
+    // By name with a comma after each. 1 is all of them.
+    std::vector<PimKind> cut;
+    for (const auto kind : all)
+        if (before == "1" || ("," + before).find("," + std::string(PocketOutlookName(kind)) + ",") != std::string::npos) cut.push_back(kind);
+    const auto wasCut = cut;
+    must(PocketOutlookStartAgain(profile, key, known ? cut : all, error, known));
+    const auto setCut = [&](PimKind kind, bool now) {
+        cut.erase(std::remove(cut.begin(), cut.end(), kind), cut.end());
+        if (now) cut.push_back(kind);
+        std::string names;
+        for (const auto each : cut) names += std::string(PocketOutlookName(each)) + ",";
+        must(profile.SetDeviceValue(key, cutKey, names, &error));
+    };
+    const auto setMark = [&](std::optional<uint32_t> from, int tries) {
+        const auto next = uint32_t(std::random_device{}()) | 1u;
+        must(profile.SetDeviceValue(key, markKey, (from ? std::to_string(*from) + "," : std::string()) + std::to_string(next), &error));
+        while (true) try {
+            SetLegacySyncMark(client, profile.PcId(), guid, next);
+            break;
+        } catch (const LegacyCallFailed&) {
+            if (!--tries) throw;
+            std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        }
+        must(profile.SetDeviceValue(key, markKey, std::to_string(next), &error));
+        return next;
+    };
+    auto current = setMark(known ? mark : std::nullopt, 1);
+
+    const auto lost = [&] { return pipes[0]->Ended() || pipes[1]->Ended() || !FrondRapiConnected(client); };
+    // Two connections for every kind. The handheld sometimes hangs when they end and then starts no more of them, so
+    // there are only new ones once a kind has failed or the handheld has closed them.
+    struct Replication {
+        ActiveSyncSession& session;
+        const std::vector<std::shared_ptr<SyncPipe>> pipes;
+        SyncPipe::End command, data;
+        RraClient rra;
+        Replication(ActiveSyncSession& session, const std::vector<std::shared_ptr<SyncPipe>>& taken)
+            : session(session), pipes(taken), command(taken[0], &session.clock), data(taken[1], &session.clock),
+              rra(command, data, {int(session.waits.answer.count()), int(session.waits.listed.count())}) {}
+        ~Replication() { session.CloseReplication(); }
+        bool Ended() const { return pipes[0]->Ended() || pipes[1]->Ended(); }
+    };
+    std::unique_ptr<Replication> open;
+    const auto start = [&](const std::vector<PimKind>& left) {
+        {
+            std::lock_guard lock(replicationMutex);
+            replicationPipes.clear();
+            replicationWanted = true;
+        }
+        struct Closer {
+            ActiveSyncSession* session;
+            ~Closer() { if (session) session->CloseReplication(); }
+        } closer{this};
+        uint32_t started = 0;
+        if (!FrondRapiStartReplication(client, &started) || !started) {
+            if (!FrondRapiConnected(client)) throw std::runtime_error("Windows Mobile disconnected.");
+            throw std::runtime_error("The handheld didn't start it.");
+        }
+        std::vector<std::shared_ptr<SyncPipe>> taken;
+        for (const auto end = clock.Now() + waits.replication; taken.size() < 2;) {
+            if (pipes[0]->Ended() || pipes[1]->Ended()) throw std::runtime_error("Windows Mobile disconnected.");
+            if (clock.Now() >= end) throw std::runtime_error("The handheld didn't connect for it.");
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            std::lock_guard lock(replicationMutex);
+            taken = replicationPipes;
+        }
+        auto made = std::make_unique<Replication>(*this, taken);
+        closer.session = nullptr;
+        PocketOutlookSubscribe(made->rra, left);
+        open = std::move(made);
+    };
+    const auto sync = [&](size_t at) {
+        const auto kind = kinds[at];
+        const auto zone = kind == PimKind::calendar ? ReadActiveSyncTimeZone(client) : std::string();
+        if (!FrondRapiConnected(client)) throw std::runtime_error("Windows Mobile disconnected.");
+        if (kind == PimKind::calendar && zone.empty()) throw std::runtime_error("Couldn't read the handheld's time zone.");
+        if (open && open->Ended()) open.reset();
+        if (!open) start({kinds.begin() + long(at), kinds.end()});
+        PocketOutlookOffered(open->rra, kind);
+        // Until here nothing of this kind has changed on either side.
+        setCut(kind, true);
+        const auto finish = [&] {
+            // Everything is done but this, and without it the next sync takes this one for cut off.
+            current = setMark(current, 3);
+            setCut(kind, false);
+        };
+        PocketOutlookCounts counts;
+        try {
+            counts = SyncPocketOutlookRecords(open->rra, profile, key, kind, std::find(wasCut.begin(), wasCut.end(), kind) == wasCut.end(), zone);
+        } catch (const RraRefused&) {
+            open.reset();
+            finish();
+            throw;
+        } catch (...) {
+            open.reset();
+            throw;
+        }
+        if (counts.closed) open.reset();
+        finish();
+        return counts;
+    };
+    PocketOutlookCounts counts;
+    std::string failure;
+    for (size_t at = 0; at < kinds.size(); ++at) try {
+        const auto each = sync(at);
+        counts.toDevice += each.toDevice, counts.fromDevice += each.fromDevice, counts.deleted += each.deleted;
+        counts.conflicts += each.conflicts, counts.skipped += each.skipped;
+        counts.unfinished |= each.unfinished, counts.deletesWait |= each.deletesWait;
+    } catch (const std::runtime_error& failed) {
+        if (kinds.size() > 1 && !lost()) profile.Log(key, std::string("ActiveSync: Pocket Outlook: ") + PocketOutlookName(kinds[at]) + ": " + failed.what());
+        if (failure.empty()) failure = failed.what();
+        // The other kinds can still sync.
+        if (lost()) break;
+    }
+    auto summary = PocketOutlookSummary(counts);
+    if (counts.skipped) summary += ", " + std::to_string(counts.skipped) + " skipped";
+    if (counts.unfinished) summary += ". Something changed on the handheld meanwhile, sync again to finish";
+    else if (counts.deletesWait) summary += ". The last sync was cut off, so deletes wait for the next one, sync again to finish";
+    summary += ".";
+    if (failure.empty()) return summary;
+    if (counts.toDevice || counts.fromDevice || counts.deleted || counts.conflicts || counts.skipped) profile.Log(key, "ActiveSync: " + summary);
+    throw std::runtime_error(failure);
 }
 
 ActiveSyncSession::~ActiveSyncSession() { Stop(); }
@@ -324,21 +636,30 @@ void ActiveSyncSession::Start() {
         status.transport = transport == Transport::dma ? "dma" : transport == Transport::serial ? "serial" : "usb";
         status.stage = "connecting";
     });
+    rapiPort = RapiPort::idle;
+    rapiRefusals = 0;
+    rapiUnavailable = false;
+    rapiExpected = false;
+    passwordCancelled = false;
     running = true;
     worker = std::thread(&ActiveSyncSession::Run, this);
 }
 
 void ActiveSyncSession::Stop() {
     for (auto& pipe : pipes) pipe->Close();
+    CloseReplication();
     if (worker.joinable()) worker.join();
 }
 
-void ActiveSyncSession::GiveUp(const std::string& why) {
+void ActiveSyncSession::GiveUp(const std::string& why, bool hungUp) {
     {
         std::lock_guard lock(gaveUpMutex);
-        gaveUp = why;
+        // It may have closed its connection just before the link went.
+        hungUp |= pipes[0]->Ended() && !pipes[0]->Closed();
+        if (gaveUp.empty()) gaveUp = hungUp && !hungUpText.empty() ? hungUpText : why;
     }
     for (auto& pipe : pipes) pipe->Close();
+    CloseReplication();
 }
 
 std::string ActiveSyncSession::FailureText(const std::exception& failure) {
@@ -346,9 +667,126 @@ std::string ActiveSyncSession::FailureText(const std::exception& failure) {
     return gaveUp.empty() ? failure.what() : gaveUp;
 }
 
-void ActiveSyncSession::ReadApplications(SyncStream& control, SyncStream& rapi) {
+void ActiveSyncSession::Fail(const std::string& why) {
+    std::lock_guard lock(gaveUpMutex);
+    if (gaveUp.empty()) {
+        if (pipes[0]->Closed()) gaveUp = "Windows Mobile disconnected.";
+        else gaveUp = pipes[0]->Ended() && !hungUpText.empty() ? hungUpText : why;
+    }
+    throw std::runtime_error(gaveUp);
+}
+
+ActiveSyncSession::Password::~Password() {
+    if (!text) return;
+    text->resize(text->capacity());
+    Wipe(text->data(), text->size() * sizeof(char16_t));
+}
+
+std::unique_ptr<ActiveSyncSession::Password> ActiveSyncSession::GetPassword(SyncPipe::End& control,
+                                                                            PasswordQuestion question, uint8_t key,
+                                                                            size_t longest, Waits::Time wait) {
+    const auto stopped = [this] { return pipes[0]->Ended() || pipes[1]->Ended(); };
+    const auto onHangUp = [this](const char* text) {
+        std::lock_guard lock(gaveUpMutex);
+        hungUpText = text;
+    };
+    const char turnedDown[] = "The handheld didn't take the password and disconnected. Connect it again.";
+    for (;;) {
+        onHangUp(question.wrongTries ? turnedDown
+                                     : "The handheld stopped waiting for its password. Connect it again.");
+        if (stopped()) Fail("Windows Mobile disconnected.");
+        // Made in place, so moving a short one leaves no copy behind.
+        std::unique_ptr<Password> password(new Password{askPassword(question, stopped), key});
+        if (!password->text) {
+            {
+                std::lock_guard lock(gaveUpMutex);
+                if (gaveUp.empty() && !stopped()) {
+                    gaveUp = "The password wasn't entered.";
+                    passwordCancelled = true;
+                }
+            }
+            Fail("Windows Mobile disconnected.");
+        }
+        const auto& text = *password->text;
+        if (text.empty() || text.size() > longest || text.find(u'\0') != text.npos) continue;
+        if (!stopped()) onHangUp(turnedDown);
+        if (SendPassword(control, *password, 2, wait)) {
+            onHangUp("");
+            return password;
+        }
+        ++question.wrongTries;
+    }
+}
+
+// A 16 bit size, then the text with its ending zero as UTF-16, each byte XORed with the key. All of it little
+// endian. The reply is zero for a wrong one.
+bool ActiveSyncSession::SendPassword(SyncPipe::End& stream, const Password& password, size_t replySize, Waits::Time wait) {
+    const auto& text = *password.text;
+    std::array<uint8_t, 2 + 2 * (longestPassword + 1)> bytes{};
+    const size_t size = 2 * (text.size() + 1);
+    bytes[0] = uint8_t(size);
+    bytes[1] = uint8_t(size >> 8);
+    for (size_t i = 0; i <= text.size(); ++i) {
+        const char16_t c = i < text.size() ? text[i] : u'\0';
+        bytes[2 + 2 * i] = uint8_t(c) ^ password.key;
+        bytes[3 + 2 * i] = uint8_t(c >> 8) ^ password.key;
+    }
+    // Anything that came before can't be the reply.
+    stream.Flush();
+    passwordSent = passwordGiven = true;
+    const bool sent = stream.WriteSecret(bytes.data(), 2 + size);
+    Wipe(bytes.data(), bytes.size());
+    std::array<uint8_t, 2> reply{};
+    const bool answered = sent && Read(stream, reply.data(), replySize, int(wait.count()));
+    if (!answered) stream.DropSecret();
+    passwordSent = false;
+    if (!answered) Fail("The handheld didn't answer the password. Connect it again.");
+    return reply[0] || reply[1];
+}
+
+void ActiveSyncSession::Unlock(SyncPipe::End& control, const std::vector<uint16_t>& name, uint32_t major, uint32_t minor,
+                               uint32_t state) {
+    // Windows Mobile 5 sends its password key whenever a password is set, locked or not. It can also take the
+    // password on its own screen only, if its policy says so.
+    if (state == UINT32_MAX) return WaitForUnlock(control, major > 5 || (major == 5 && minor >= 2));
+    if (!askPassword) throw std::runtime_error("Turn off the password on the handheld, then connect again.");
+    GetPassword(control, {name, {}, 0}, uint8_t(state), longestWm5Password, waits.password);
+}
+
+void ActiveSyncSession::WaitForUnlock(SyncPipe::End& control, bool asks) {
+    const auto stage = [&](const char* name) {
+        if (!listApplications) SyncManager::Get().Update([&](SyncStatus& status) { status.stage = name; });
+    };
+    // Windows Mobile 6 shows its unlock screen for 8. Windows Mobile 5 does by itself, and takes an 8 for the
+    // answer below.
+    if (asks) Send(control, {8});
+    uint8_t reply[4];
+    bool answered;
+    {
+        struct Waiting {
+            const UnlockWait& changed;
+            explicit Waiting(const UnlockWait& changed) : changed(changed) { if (changed) changed(true); }
+            ~Waiting() { if (changed) changed(false); }
+        };
+        stage("unlock");
+        const Waiting waiting(unlockWait);
+        answered = Read(control, reply, sizeof(reply), int(waits.unlock.count()));
+    }
+    stage("connecting");
+    if (!answered && pipes[0]->Ended()) Fail("Windows Mobile disconnected.");
+    if (!answered || Get32(reply) == UINT32_MAX) Fail("The handheld wasn't unlocked. Connect it again.");
+    if (Get32(reply)) Fail("Unexpected ActiveSync control message.");
+    // It reads any number as the answer. 12 lets Windows Mobile 6 go on, and ends the connection of 5.
+    if (asks) Send(control, {0, 12});
+    else Send(control, {0});
+}
+
+void ActiveSyncSession::ReadApplications(SyncPipe::End& control, SyncStream& rapi) {
     try {
-        Connect(control, rapi);
+        if (transport == Transport::legacy) throw std::runtime_error("This handheld can't list its programs.");
+        Connect(control, rapi, rapiExpected, [&](const DeviceInfo& info, uint32_t major, uint32_t minor, uint32_t state) {
+            Unlock(control, info.name, major, minor, state);
+        });
         auto client = OpenRapi(rapi);
         // Use the same read-only query as Remove Programs.
         const auto query = WideAscii(
@@ -365,6 +803,26 @@ void ActiveSyncSession::ReadApplications(SyncStream& control, SyncStream& rapi) 
     running = false;
 }
 
+void ActiveSyncSession::WaitForRapiPort(const std::function<void()>& slow) {
+    // More tries don't help, but the handheld recovers once the session has ended.
+    constexpr unsigned refusalLimit = 10;
+    rapiPort = RapiPort::wanted;
+    bool told = false;
+    for (const auto end = clock.Now() + waits.rapi; clock.Now() < end && rapiRefusals < refusalLimit;) {
+        if (pipes[0]->Ended() || pipes[1]->Ended()) throw std::runtime_error("Windows Mobile disconnected.");
+        const auto state = rapiPort.load();
+        if (state == RapiPort::connected) return;
+        if (!told && state != RapiPort::wanted) told = true, slow();
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    std::lock_guard lock(gaveUpMutex);
+    if (!gaveUp.empty() || pipes[0]->Ended() || pipes[1]->Ended()) throw std::runtime_error("Windows Mobile disconnected.");
+    // Kept as the reason, whatever ends the link after this.
+    gaveUp = "The handheld isn't ready yet. Connect again.";
+    rapiUnavailable = true;
+    throw std::runtime_error(gaveUp);
+}
+
 void ActiveSyncSession::Run() {
     auto& manager = SyncManager::Get();
     SyncPipe::End control(pipes[0], &clock), rapi(pipes[1], &clock);
@@ -375,6 +833,8 @@ void ActiveSyncSession::Run() {
     std::string message;
     bool ok = false;
     std::unique_ptr<FrondRapi, decltype(&FrondRapiClose)> client(nullptr, FrondRapiClose);
+    const bool legacy = transport == Transport::legacy;
+    std::unique_ptr<Pings> pings;
     const auto progress = [&](const std::string& stage, int done, int total, const std::string& name) {
         manager.Update([&](SyncStatus& status) {
             status.stage = stage;
@@ -404,15 +864,32 @@ void ActiveSyncSession::Run() {
         if (!profile.Open(library.ProfilePath(*confirmed), error)) throw std::runtime_error(error);
         DeviceInfo info;
         try {
-            info = Connect(control, rapi);
+            if (legacy) {
+                std::optional<uint8_t> passwordKey;
+                info = ConnectLegacy(control, askPassword ? &passwordKey : nullptr);
+                std::unique_ptr<Password> password;
+                if (passwordKey) password = GetPassword(control, {info.name, info.model, 0}, *passwordKey,
+                                                        longestPassword, waits.password);
+                pings = std::make_unique<Pings>(control, waits, [this](const std::string& why) { GiveUp(why); });
+                WaitForRapiPort([&] { progress("waiting", 0, 0, {}); });
+                if (password && !SendPassword(rapi, *password, 1, waits.answer))
+                    Fail("The handheld didn't take the password again for syncing. Connect it again.");
+                password.reset();
+                client = OpenRapi(rapi, true);
+                info.guid = ReadNetworkGuid(client.get());
+            } else {
+                info = Connect(control, rapi, rapiExpected, [&](const DeviceInfo& found, uint32_t major, uint32_t minor, uint32_t state) {
+                    Unlock(control, found.name, major, minor, state);
+                });
+            }
         } catch (const std::exception& failure) {
-            profile.Log(machine, "ActiveSync: " + FailureText(failure) + " Wake-ups sent: " + std::to_string(wakeups) +
+            if (!legacy || !machine.empty()) profile.Log(machine, "ActiveSync: " + FailureText(failure) + " Wake-ups sent: " + std::to_string(wakeups) +
                                      ", connections taken: " + std::to_string(connections) + ", refused: " + std::to_string(refused) + ".");
             throw;
         }
         const auto key = machine.empty() ? "winmo:" + info.guid : machine;
 
-        client = OpenRapi(rapi);
+        if (!legacy) client = OpenRapi(rapi);
         if (rapiAccess) rapiAccess->Set(RapiAccess::State::busy);
 
         const auto current = library.FindAssignment(key);
@@ -440,15 +917,34 @@ void ActiveSyncSession::Run() {
         auto pairing = profile.ActiveSyncPairing(key);
         bool partnershipMissing = false, paired = false, guest = false;
         std::string pairingNote;
+        auto onHandheld = LegacyPartnership::none;
+        if (legacy && !pairing.empty()) {
+            try {
+                onHandheld = FindLegacyPartnership(client.get(), profile.PcId(), info.guid);
+            } catch (const std::exception& failure) {
+                if (!FrondRapiConnected(client.get())) throw;
+                // Files still sync as a guest. The partnership is looked for again next time.
+                pairing.clear();
+                guest = true;
+                pairingNote = failure.what();
+            }
+        }
         if (pairing == "confirmed") {
             progress("partnership", 0, 0, {});
-            paired = HasActiveSyncPartnership(client.get(), profile.PcId(), info.guid);
+            paired = legacy ? onHandheld == LegacyPartnership::ours
+                            : HasActiveSyncPartnership(client.get(), profile.PcId(), info.guid);
             if (!paired) {
                 // Gone after a hard reset or removed on the device: set it up again now.
                 partnershipMissing = true;
                 if (!profile.ClearConfirmedActiveSyncPairing(key, error)) throw std::runtime_error(error);
                 pairing = profile.ActiveSyncPairing(key);
             }
+        }
+        if (onHandheld == LegacyPartnership::full) {
+            // Nothing to ask. A request stays for when a slot is free.
+            pairing.clear();
+            guest = true;
+            pairingNote = "Both partnerships on the handheld belong to other computers. Delete one there to sync Pocket Outlook.";
         }
         if (pairing == "requested" && options.askPartnership && profile.DeviceValue(key, "activesync-pair").empty()) {
             const auto answer = manager.AskPartnership([this] { return pipes[0]->Ended() || pipes[1]->Ended(); });
@@ -463,10 +959,13 @@ void ActiveSyncSession::Run() {
             const bool automatic = profile.DeviceValue(key, "activesync-pair").empty();
             progress("partnership", 0, 0, {});
             try {
-                if (!AirSyncNewPartnership(profile, key, error)) throw std::runtime_error(error);
-                connected.userId = EnsureActiveSyncPartnership(client.get(), profile.PcId(), info.guid, [&] {
-                    if (!AirSyncNewFolderList(profile, key, error)) throw std::runtime_error(error);
-                });
+                if (!legacy) {
+                    if (!AirSyncNewPartnership(profile, key, error)) throw std::runtime_error(error);
+                    connected.userId = EnsureActiveSyncPartnership(client.get(), profile.PcId(), info.guid, [&] {
+                        if (!AirSyncNewFolderList(profile, key, error)) throw std::runtime_error(error);
+                    });
+                } else if (!(connected.userId = EnsureLegacyPartnership(client.get(), profile.PcId(), info.guid)))
+                    throw std::runtime_error("both belong to other computers.");
                 if (!library.FinishAssignment(connected, error) || !profile.ConfirmActiveSyncPairing(key, error))
                     throw std::runtime_error(error);
                 paired = true;
@@ -476,6 +975,19 @@ void ActiveSyncSession::Run() {
                 pairingNote = "Couldn't set up a desktop partnership: " + std::string(failure.what());
                 profile.Log(key, "ActiveSync: " + pairingNote);
             }
+        }
+
+        // The current partnership is what the handheld replicates with.
+        bool replicates = true;
+        if (legacy && paired) try {
+            if (!EnsureLegacyPartnership(client.get(), profile.PcId(), info.guid))
+                throw std::runtime_error("The partnership on the handheld has gone.");
+        } catch (const std::exception& failure) {
+            if (pipes[0]->Ended() || pipes[1]->Ended() || !FrondRapiConnected(client.get())) throw;
+            // Files still sync.
+            replicates = false;
+            pairingNote = "Pocket Outlook didn't sync: " + std::string(failure.what());
+            profile.Log(key, "ActiveSync: " + pairingNote);
         }
 
         progress("files", 0, 0, {});
@@ -490,17 +1002,21 @@ void ActiveSyncSession::Run() {
         }
 
         std::string outlook;
-        if (paired) {
+        if (paired && replicates) {
             std::vector<PimKind> kinds;
             for (const auto kind : {PimKind::contacts, PimKind::calendar, PimKind::tasks})
                 if (profile.GetPimAction(key, kind) != PimAction::skip) kinds.push_back(kind);
             if (!kinds.empty()) {
                 progress("pim", 0, 0, {});
                 try {
-                    outlook = SyncPocketOutlook(client.get(), profile, key, info.guid, kinds);
+                    outlook = legacy ? ReplicatePocketOutlook(client.get(), profile, key, info.guid, kinds)
+                                     : SyncPocketOutlook(client.get(), profile, key, info.guid, kinds);
+                    // The two for replication have ended by now, but these last for the whole session.
+                    if (legacy && (pipes[0]->Ended() || pipes[1]->Ended())) throw std::runtime_error("Windows Mobile disconnected.");
                 } catch (const std::exception& error) {
                     outlook = "Pocket Outlook sync failed: " + std::string(error.what());
                     profile.Log(key, "ActiveSync: " + outlook);
+                    if (legacy && (pipes[0]->Ended() || pipes[1]->Ended())) throw std::runtime_error("Windows Mobile disconnected.");
                     if (!FrondRapiConnected(client.get())) throw std::runtime_error(outlook);
                 }
             }
@@ -524,7 +1040,7 @@ void ActiveSyncSession::Run() {
                 throw std::runtime_error("The CAB was sent, but its queue entry couldn't be updated.");
             sent = 1;
         }
-        message = sent ? "CAB sent. Finish installation on the device." : "Windows Mobile connected. No CABs queued.";
+        message = sent ? "CAB sent. Check the device if it asks anything." : "Windows Mobile connected. No CABs queued.";
         if (paired) message += partnershipMissing ? " Desktop partnership set up again." : " Desktop partnership verified.";
         else if (partnershipMissing) message += " Desktop partnership missing.";
         if (guest) message += " Connected as a guest.";
@@ -539,6 +1055,7 @@ void ActiveSyncSession::Run() {
     const bool keepRapi = ok && rapiAccess && FrondRapiConnected(client.get());
     if (!keepRapi) {
         client.reset();
+        pings.reset();
         control.Abort();
         rapi.Abort();
     }
@@ -552,6 +1069,7 @@ void ActiveSyncSession::Run() {
         rapiAccess->Set(RapiAccess::State::ready, client.get(), pipes[0].get(), pipes[1].get());
         while (!pipes[0]->Ended() && !pipes[1]->Ended())
             std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        pings.reset();
         control.Abort();
         rapi.Abort();
     }

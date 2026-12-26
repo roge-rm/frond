@@ -14,7 +14,7 @@
 // - E2 (DAL 2009eec8): token in the NAND, 340 cV = 1400, 400 cV = 1641 (default 1407..1647).
 // - Zire 72 (DAL 200998a4): no token in the ROM, so its defaults 1509..1695.
 
-enum class PxaBatteryBoard { tx, e2, zire72, tg50, zire31 };
+enum class PxaBatteryBoard { tx, e2, zire72, tg50, zire31, tungstenC, tungstenT3 };
 
 // The counts every board read before the battery curves: 4200 mV, above each DAL's 100%. Maximum keeps them.
 constexpr uint16_t pxaBatteryFullBmon = 1737;
@@ -89,6 +89,33 @@ constexpr unsigned pxaBatteryTg50Percent(unsigned count) {
     return 10 * i + (10 * (centivolts - low) + (high - low) / 2) / (high - low);
 }
 
+// Tungsten C (DAL 200e5778, 200e57e2): the UCB1400 AD0 count, 10 bits, scaled to a level 0-255. On external
+// power the DAL takes off for the charge current: level = 255 - min(255, ((255 - level) * 1286 + 500) / 1000).
+// Then centivolts = (level * 440 / 255 + 3685) / 10 on its curve (DAL 200f843c, for 0%, 10% ... 100%).
+constexpr uint16_t pxaBatteryTungstenCLow = 505, pxaBatteryTungstenCHigh = 564;
+constexpr uint16_t pxaBatteryTungstenCCurve[11] = {368, 372, 375, 378, 380, 383, 388, 394, 399, 406, 412};
+
+constexpr unsigned pxaBatteryTungstenCPercent(unsigned count, bool externalPower) {
+    if (count > pxaBatteryTungstenCHigh) count = pxaBatteryTungstenCHigh;
+    if (count < pxaBatteryTungstenCLow) count = pxaBatteryTungstenCLow;
+    unsigned level = (count - pxaBatteryTungstenCLow) * 255 / (pxaBatteryTungstenCHigh - pxaBatteryTungstenCLow);
+    if (externalPower) {
+        const unsigned drop = ((255 - level) * 1286 + 500) / 1000;
+        level = 255 - (drop > 255 ? 255 : drop);
+    }
+    return pxaBatteryCountsPercent(pxaBatteryTungstenCCurve, (level * 440 / 255 + 3685) / 10);
+}
+
+// Tungsten T3 (DAL 200acfb4, 200ad168, 200ad01c): the TSC2101 battery count as centivolts on its curve (DAL 200c7418,
+// for 0%, 10% ... 100%). The ROM's 'adcc' token at 20020024 (377 cV = 152, 420 cV = 169) gives 40 steps a volt, less one.
+constexpr uint16_t pxaBatteryTungstenT3Curve[11] = {375, 377, 378, 380, 383, 387, 392, 395, 400, 407, 414};
+constexpr uint16_t pxaBatteryTungstenT3High = 1336;
+
+constexpr unsigned pxaBatteryTungstenT3Percent(unsigned count) {
+    const unsigned level = count >> 3;
+    return pxaBatteryCountsPercent(pxaBatteryTungstenT3Curve, level ? (level * 100 - 80) / 40 : 0);
+}
+
 constexpr unsigned pxaBatteryGuestPercent(PxaBatteryBoard board, unsigned count, bool externalPower) {
     switch (board) {
         case PxaBatteryBoard::tx: return pxaBatteryTablePercent(pxaBatteryTx, count);
@@ -96,6 +123,8 @@ constexpr unsigned pxaBatteryGuestPercent(PxaBatteryBoard board, unsigned count,
         case PxaBatteryBoard::zire31: return pxaBatteryCountsPercent(pxaBatteryZire31, count);
         case PxaBatteryBoard::e2: return pxaBatteryE2Percent(count, externalPower);
         case PxaBatteryBoard::tg50: return pxaBatteryTg50Percent(count);
+        case PxaBatteryBoard::tungstenC: return pxaBatteryTungstenCPercent(count, externalPower);
+        case PxaBatteryBoard::tungstenT3: return pxaBatteryTungstenT3Percent(count);
     }
     return 100;
 }
@@ -105,6 +134,8 @@ constexpr unsigned pxaBatteryGuestPercent(PxaBatteryBoard board, unsigned count,
 // bottom of the DAL's range; 100% is the full count above.
 constexpr uint16_t pxaBatteryCount(PxaBatteryBoard board, unsigned percent, bool externalPower) {
     const bool tg50 = board == PxaBatteryBoard::tg50;
+    if (percent >= 100 && board == PxaBatteryBoard::tungstenC) return pxaBatteryTungstenCHigh;
+    if (percent >= 100 && board == PxaBatteryBoard::tungstenT3) return pxaBatteryTungstenT3High;
     if (percent >= 100) return tg50 ? pxaBatteryFullVbat : pxaBatteryFullBmon;
     unsigned first = 0, last = 0, bestShown = 0, bestDistance = 1000;
     bool found = false;

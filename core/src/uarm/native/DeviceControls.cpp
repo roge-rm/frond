@@ -2856,6 +2856,33 @@ const char* tg50GlyphStrokes(char c) {
         case ',': return "2.2,5 1.4,7";
         case ':': return "2,2 2,2.2|2,5.6 2,5.8";
         case '.': return "2,5.6 2,5.8";
+        // The CLIE NX73V and NX80V's symbols, in Latin-1, with the euro at 0x80.
+        case '\x80': return "3.8,0.4 2.4,0 1.4,0.6 0.9,2 0.9,4 1.4,5.4 2.4,6 3.8,5.6|0,2.3 3,2.3|0,3.7 3,3.7";
+        case '\xb0': return "1.4,0 2.6,0 3,0.4 3,1.6 2.6,2 1.4,2 1,1.6 1,0.4 1.4,0";
+        case '\xdf': return "0.4,6.8 0.4,1 1.4,0 2.6,0 3.4,0.8 3.4,1.8 2.4,2.6 3.6,3.6 3.6,5.2 2.8,6 1.6,6";
+        case '\xe0': return "0.4,2 3,2 3.6,2.6 3.6,6 1,6 0.4,5.4 0.4,4.6 1,4 3.6,4|1.2,-0.4 2.4,0.7";
+        case '\xe2': return "0.4,2 3,2 3.6,2.6 3.6,6 1,6 0.4,5.4 0.4,4.6 1,4 3.6,4|0.8,0.7 2,-0.5 3.2,0.7";
+        case '\xe4': return "0.4,2 3,2 3.6,2.6 3.6,6 1,6 0.4,5.4 0.4,4.6 1,4 3.6,4|1,0 1,0.2|3,0 3,0.2";
+        case '\xe7': return "3.6,2 1,2 0.4,2.6 0.4,5.4 1,6 3.6,6|2.2,6 2.2,7.6 1.2,7.6";
+        case '\xe8': return "0.4,4 3.6,4 3.6,2.6 3,2 1,2 0.4,2.6 0.4,5.4 1,6 3.6,6|1.2,-0.4 2.4,0.7";
+        case '\xe9': return "0.4,4 3.6,4 3.6,2.6 3,2 1,2 0.4,2.6 0.4,5.4 1,6 3.6,6|2.8,-0.4 1.6,0.7";
+        case '\xea': return "0.4,4 3.6,4 3.6,2.6 3,2 1,2 0.4,2.6 0.4,5.4 1,6 3.6,6|0.8,0.7 2,-0.5 3.2,0.7";
+        case '\xeb': return "0.4,4 3.6,4 3.6,2.6 3,2 1,2 0.4,2.6 0.4,5.4 1,6 3.6,6|1,0 1,0.2|3,0 3,0.2";
+        case '\xec': return "2,2 2,6|1.2,-0.4 2.4,0.7";
+        case '\xee': return "2,2 2,6|0.8,0.7 2,-0.5 3.2,0.7";
+        case '\xef': return "2,2 2,6|1,0 1,0.2|3,0 3,0.2";
+        case '\xf1': return "0.4,6 0.4,2 3,2 3.6,2.6 3.6,6|0.6,0.6 1.4,-0.1 2.6,0.5 3.4,-0.2";
+        case '\xf2': return "1,2 3,2 3.6,2.6 3.6,5.4 3,6 1,6 0.4,5.4 0.4,2.6 1,2|1.2,-0.4 2.4,0.7";
+        case '\xf4': return "1,2 3,2 3.6,2.6 3.6,5.4 3,6 1,6 0.4,5.4 0.4,2.6 1,2|0.8,0.7 2,-0.5 3.2,0.7";
+        case '\xf6': return "1,2 3,2 3.6,2.6 3.6,5.4 3,6 1,6 0.4,5.4 0.4,2.6 1,2|1,0 1,0.2|3,0 3,0.2";
+        case '\xf9': return "0.4,2 0.4,5.4 1,6 3.6,6 3.6,2|1.2,-0.4 2.4,0.7";
+        case '\xfb': return "0.4,2 0.4,5.4 1,6 3.6,6 3.6,2|0.8,0.7 2,-0.5 3.2,0.7";
+        case '\xfc': return "0.4,2 0.4,5.4 1,6 3.6,6 3.6,2|1,0 1,0.2|3,0 3,0.2";
+        // The CLIE NZ90's.
+        case '\xc4': return "0,6 0,2 1,1 3,1 4,2 4,6|0,3.9 4,3.9|1,-0.7 1,-0.5|3,-0.7 3,-0.5";
+        case '\xc7': return "4,0 1,0 0,1 0,5 1,6 4,6|2.2,6 2.2,7.6 1.2,7.6";
+        case '\xd6': return "1,1 3,1 4,2 4,5 3,6 1,6 0,5 0,2 1,1|1,-0.7 1,-0.5|3,-0.7 3,-0.5";
+        case '\xdc': return "0,1 0,5 1,6 3,6 4,5 4,1|1,-0.7 1,-0.5|3,-0.7 3,-0.5";
         // Used by the Dana legends.
         case 'd': return "3.6,0 3.6,6 1,6 0.4,5.4 0.4,2.6 1,2 3.6,2";
         case 'j': return "2.6,2 2.6,7.4 2,8 0.6,8|2.6,0.4 2.6,0.6";
@@ -4482,10 +4509,10 @@ const Tg50Legend nx70vLegends[42]={
     {"P","","0","",Tg50Mark::none},
     {"A","","~","",Tg50Mark::none},{"S","","!","",Tg50Mark::none},{"D","","%","",Tg50Mark::none},
     {"F","","\"","",Tg50Mark::none},{"G","","'","",Tg50Mark::none},{"H","","(","",Tg50Mark::none},
-    {"J","",")","",Tg50Mark::none},{"K","","\\","",Tg50Mark::none},{"L","","-","",Tg50Mark::none},
+    {"J","",")","",Tg50Mark::none},{"K","","\\","",Tg50Mark::none},{"L","","_","",Tg50Mark::none},
     {"Tab","","","",Tg50Mark::none},{"Z","","@","",Tg50Mark::none},{"X","","+","",Tg50Mark::none},
     {"C","","*","",Tg50Mark::none},{"V","","#","",Tg50Mark::none},{"B","","$","",Tg50Mark::none},
-    {"N","","_","",Tg50Mark::none},{"M","","/","",Tg50Mark::none},{"BS","","Del","",Tg50Mark::none},
+    {"N","","-","",Tg50Mark::none},{"M","","/","",Tg50Mark::none},{"BS","","Del","",Tg50Mark::none},
     {"Ctrl","","","",Tg50Mark::none},{"Fn","","","",Tg50Mark::none},{"Alt","","","",Tg50Mark::none},
     {"<",",","","",Tg50Mark::none},{">",".","?","",Tg50Mark::none},{":",";","&","",Tg50Mark::none},
     {"","","","",Tg50Mark::up},{"","","=","",Tg50Mark::enter},
@@ -4940,77 +4967,193 @@ void paintTungstenT3Controls(Canvas& canvas, const DeviceControlProfile& profile
                                               Rgb{70,72,80},Rgb{240,242,246},Rgb{176,180,188},Rgb{255,255,255}});
 }
 
-// The NX73V, NX80V and NZ90 on the NX70V's base (nxControls). The same layout as the NX70V's
-// painter: the base from the LCD's foot, lit from above, with the Jog Dial on the side tab canvas.
+// The NX73V, NX80V and NZ90 (nxControls): the base from the hinge down, lit from above, with the Jog
+// Dial on the side tab canvas.
 struct NxLook {
     Rgb body, seam, foot;
-    // Round app keys and the keyboard's caps.
+    // Round app and scroll keys.
     SilverKeyLook keys;
+    // The keyboard's caps: their hole, face and legends.
     Rgb capTop, capBottom, capEdge, ink, inkHeld, blue, red;
-    // Square dark caps (NZ90) rather than round silver ones.
-    bool square;
 };
-const NxLook nx73vLook{Rgb{58,60,66},Rgb{24,24,28},Rgb{96,98,104},
-    {Rgb{22,22,26},Rgb{236,237,240},Rgb{168,171,178},Rgb{12,12,14},Rgb{96,98,106},Rgb{48,50,58},Rgb{120,70,28},1.2f,0.72f,0.3f},
-    Rgb{232,233,236},Rgb{176,179,186},Rgb{24,24,28},Rgb{36,38,44},Rgb{150,84,30},Rgb{126,160,236},Rgb{230,96,90},false};
+// The NX73V's body is a mid grey metal. Photos make it anything from charcoal to a blue silver.
+const NxLook nx73vLook{Rgb{138,141,150},Rgb{46,48,55},Rgb{98,101,109},
+    {Rgb{38,40,46},Rgb{232,232,228},Rgb{172,172,168},Rgb{14,14,14},Rgb{158,160,168},Rgb{54,54,56},Rgb{120,70,28},1.1f,0.72f,0.3f},
+    Rgb{206,210,216},Rgb{230,233,238},Rgb{34,36,42},Rgb{26,26,32},Rgb{150,84,30},Rgb{18,28,116},Rgb{136,8,44}};
 const NxLook nx80vLook{Rgb{196,198,203},Rgb{90,92,98},Rgb{112,114,120},
-    {Rgb{86,88,94},Rgb{246,247,250},Rgb{186,189,196},Rgb{12,12,14},Rgb{246,247,250},Rgb{54,56,64},Rgb{120,70,28},1.2f,0.72f,0.3f},
-    Rgb{244,245,247},Rgb{196,199,205},Rgb{116,118,126},Rgb{40,40,46},Rgb{150,84,30},Rgb{62,70,176},Rgb{200,60,56},false};
-const NxLook nz90Look{Rgb{62,64,70},Rgb{24,24,28},Rgb{100,102,108},
-    {Rgb{40,40,46},Rgb{240,241,244},Rgb{168,171,178},Rgb{12,12,14},Rgb{232,234,238},Rgb{48,50,58},Rgb{120,70,28},1.2f,0.72f,0.3f},
-    Rgb{70,72,78},Rgb{38,39,44},Rgb{18,18,20},Rgb{236,237,240},Rgb{240,170,90},Rgb{110,140,236},Rgb{230,90,84},true};
+    {Rgb{86,88,94},Rgb{246,247,250},Rgb{186,189,196},Rgb{12,12,14},Rgb{246,247,250},Rgb{54,56,64},Rgb{120,70,28},1.1f,0.72f,0.3f},
+    Rgb{218,221,226},Rgb{246,247,250},Rgb{84,87,95},Rgb{34,34,40},Rgb{150,84,30},Rgb{40,56,176},Rgb{184,32,52}};
+const NxLook nz90Look{Rgb{68,73,85},Rgb{24,25,30},Rgb{104,109,121},
+    {Rgb{58,60,66},Rgb{244,245,248},Rgb{184,187,193},Rgb{12,12,14},Rgb{246,247,250},Rgb{54,58,72},Rgb{120,70,28},1.6f,0.72f,0.3f},
+    Rgb{88,94,108},Rgb{58,63,75},Rgb{24,26,32},Rgb{244,245,248},Rgb{240,170,90},Rgb{142,156,250},Rgb{240,104,104}};
 const NxLook& nxLook(DeviceControlStyle style) {
     return style==DeviceControlStyle::nz90 ? nz90Look : style==DeviceControlStyle::nx80v ? nx80vLook : nx73vLook;
 }
 
-// An NX keyboard key from nx70vLegends: a round silver cap (pills for the wide ones) or a square
-// dark one, the legend on it and the symbols printed under it.
-void paintNxKey(Canvas& canvas, const SDL_Rect& r, float corner, bool held, const Tg50Legend& legend, int index,
-                const NxLook& look) {
-    const float sink=held ? 0.6f : 0,cx=r.x+r.w*0.5f,cy=r.y+r.h*0.5f+sink;
-    auto d=[&](float x,float y) {return deviceRoundedDistance(r,corner,x,y);};
-    canvas.paint(r.x-2,r.y-2,r.x+r.w+2,r.y+r.h+3,[&](float x,float y) {return canvas.edge(d(x-0.3f,y-1)-0.4f)*0.35f;},
-                 [](float,float,Rgb) {return Rgb{8,8,10};});
-    canvas.paint(r.x-1,r.y-1,r.x+r.w+1,r.y+r.h+1,[&](float x,float y) {return canvas.edge(d(x,y));},
-                 [&](float,float,Rgb) {return look.capEdge;});
-    canvas.paint(r.x,r.y,r.x+r.w,r.y+r.h,[&](float x,float y) {return canvas.edge(d(x,y-sink)+0.9f);},[&](float x,float y,Rgb) {
-        const float t=clamp01((y-r.y-sink)/r.h);
-        Rgb c=mix(look.capTop,look.capBottom,look.square ? t : std::sqrt(t));
-        c=mix(c*0.86f,c,clamp01(-(d(x,y-sink)+0.9f)/2.2f));
-        return held ? c*0.78f : c;
+// What the NX73V and NX80V print on and under each key, in nx70vKey order: the face (or its shifted and
+// plain symbols), then the characters under it in blue and red. Every one is what both ROMs type.
+const Tg50Legend nx80vLegends[42]={
+    {"Q","","1","sun",Tg50Mark::none},{"W","","2","\xee",Tg50Mark::none},{"E","","3","\xf4",Tg50Mark::none},
+    {"R","","4","\xe9",Tg50Mark::none},{"T","","5","\xeb",Tg50Mark::none},{"Y","","6","\xea",Tg50Mark::none},
+    {"U","","7","\xe8",Tg50Mark::none},{"I","","8","\xe2",Tg50Mark::none},{"O","","9","\xe0",Tg50Mark::none},
+    {"P","","0","\xe7",Tg50Mark::none},
+    {"A","","#","\xec",Tg50Mark::none},{"S","","<","\xf9",Tg50Mark::none},{"D","",">","\xf2",Tg50Mark::none},
+    {"F","","(","[",Tg50Mark::none},{"G","",")","]",Tg50Mark::none},{"H","","\\","&",Tg50Mark::none},
+    {"J","","$","\"",Tg50Mark::none},{"K","","\x80","'",Tg50Mark::none},{"L","","\xa3","~",Tg50Mark::none},
+    {"Tab","","","",Tg50Mark::none},{"Z","","","\xf1",Tg50Mark::none},{"X","","\xb0","\xf6",Tg50Mark::none},
+    {"C","","%","\xfc",Tg50Mark::none},{"V","","+","\xe4",Tg50Mark::none},{"B","","/","\xef",Tg50Mark::none},
+    {"N","","*","\xdf",Tg50Mark::none},{"M","","=","\xfb",Tg50Mark::none},{"BS","","","Del",Tg50Mark::none},
+    {"Ctrl","","","",Tg50Mark::none},{"","","","",Tg50Mark::blueBar},{"","","","",Tg50Mark::redBar},
+    {"@","-","-","_",Tg50Mark::none},{":",".",".","?",Tg50Mark::none},{";",",",",","!",Tg50Mark::none},
+    {"","","","PgUp",Tg50Mark::up},{"","","","",Tg50Mark::enter},
+    {"Shift","","","",Tg50Mark::none},{"Space","","","",Tg50Mark::none},{"","","","",Tg50Mark::left},
+    {"","","","PgDn",Tg50Mark::down},{"","","","",Tg50Mark::right},{"CapsLock","","Lock","",Tg50Mark::none},
+};
+
+// Legend text on tx with its top at ty, stretched across by wide.
+void paintNxText(Canvas& canvas, const char* t, float tx, float ty, float size, float wide, float weight, Rgb colour) {
+    const float hw=(tg50TextWidth(t,size)*0.5f+2)*wide+2;
+    canvas.paint(tx-hw,ty-2*size,tx+hw,ty+9*size,[&](float x,float y) {
+        return canvas.edge(tg50TextDistance(t,(x-tx)/wide,y-ty,size)-weight);
+    },[&](float,float,Rgb) {return colour;});
+}
+
+// An arrow with a solid head pointing along (dx,dy), len long. The Enter arrow (enter) also turns up at its tail.
+void paintNxArrow(Canvas& canvas, float cx, float cy, float dx, float dy, float len, float head, Rgb colour, bool enter=false) {
+    const float tx=cx+dx*len*0.5f,ty=cy+dy*len*0.5f,bx=tx-dx*head*1.5f,by=ty-dy*head*1.5f,ex=cx-dx*len*0.5f,ey=cy-dy*len*0.5f;
+    const std::array<std::array<float,2>,3> tip{{{tx,ty},{bx-dy*head*0.75f,by+dx*head*0.75f},{bx+dy*head*0.75f,by-dx*head*0.75f}}};
+    const float reach=len*0.5f+head+3;
+    canvas.paint(cx-reach,cy-reach,cx+reach,cy+reach,[&](float x,float y) {
+        float d=segment(x,y,bx,by,ex,ey)-0.55f;
+        if(enter)d=std::min(d,segment(x,y,ex,ey,ex,ey-4.5f)-0.55f);
+        return canvas.edge(len>head*1.5f ? std::min(d,polygon(x,y,tip)) : polygon(x,y,tip));
+    },[&](float,float,Rgb) {return colour;});
+}
+
+// An NX73V or NX80V keyboard key: a domed light cap sunk in a round or pill-shaped hole, dark along the
+// hole's top and lit along its foot. Red and blue characters under its left and right.
+void paintNx80vKey(Canvas& canvas, const SDL_Rect& r, bool held, const Tg50Legend& legend, const NxLook& look) {
+    const float R=r.h*0.5f,sink=held ? 0.7f : 0,cx=r.x+r.w*0.5f,cy=r.y+R+sink;
+    auto d=[&](float x,float y) {return deviceRoundedDistance(r,R,x,y);};
+    canvas.paint(r.x-2,r.y-2,r.x+r.w+2,r.y+r.h+3,[&](float x,float y) {
+        return canvas.edge(std::fabs(d(x,y)-0.3f)-0.6f)*0.8f*clamp01((y-cy)/R);
+    },[&](float,float,Rgb) {return look.keys.lip;});
+    canvas.paint(r.x-1,r.y-1,r.x+r.w+1,r.y+r.h+1,[&](float x,float y) {return canvas.edge(d(x,y)+0.4f);},[&](float,float y,Rgb) {
+        return mix(look.capEdge,look.capEdge+Rgb{36,36,36},clamp01((y-r.y)/r.h));
     });
-    canvas.paint(r.x,r.y,r.x+r.w,r.y+r.h,[&](float x,float y) {
-        return canvas.edge(std::fabs(d(x,y-sink)+1.8f)-0.35f)*(held ? 0.1f : 0.5f)*clamp01((cy-y)/(r.h*0.5f));
-    },[&](float,float,Rgb) {return look.square ? Rgb{120,122,130} : Rgb{255,255,255};});
-    const Rgb blueInk=look.square ? look.blue : Rgb{62,70,176};
-    const Rgb ink=held ? look.inkHeld : index==29 ? blueInk : index==30 ? (look.square ? look.red : blueInk) : look.ink;
+    auto cap=[&](float x,float y) {return deviceRoundedDistance(r,R,x,y-sink-0.5f)+1.7f;};
+    canvas.paint(r.x,r.y,r.x+r.w,r.y+r.h+1,[&](float x,float y) {return canvas.edge(cap(x,y));},[&](float x,float y,Rgb) {
+        Rgb c=mix(look.capTop,look.capBottom,clamp01((y-r.y-sink)/r.h*1.5f));
+        c=mix(c*0.8f,c,clamp01(-cap(x,y)/2.4f));
+        return held ? c*0.76f : c;
+    });
+    const Rgb ink=held ? look.inkHeld : look.ink;
+    switch(legend.mark) {
+        case Tg50Mark::blueBar: case Tg50Mark::redBar: {
+            const Rgb c=legend.mark==Tg50Mark::blueBar ? Rgb{58,104,196} : Rgb{190,52,82};
+            canvas.paint(cx-5,cy-5,cx+5,cy+5,[&](float x,float y) {return canvas.edge(std::hypot(x-cx,y-cy)-3.6f);},
+                         [&](float,float,Rgb) {return held ? c*0.8f : c;});
+            break;
+        }
+        case Tg50Mark::up:
+            paintNxArrow(canvas,cx,cy-4,0,-1,8,3.4f,ink);
+            paintNxText(canvas,"PgUp",cx,cy+1.4f,0.86f,0.84f,0.42f,held ? ink : look.red);
+            break;
+        case Tg50Mark::down:
+            paintNxText(canvas,"PgDn",cx,cy-6.4f,0.86f,0.84f,0.42f,held ? ink : look.red);
+            paintNxArrow(canvas,cx,cy+4.6f,0,1,8,3.4f,ink);
+            break;
+        case Tg50Mark::left: paintNxArrow(canvas,cx,cy,-1,0,11,3.6f,ink);break;
+        case Tg50Mark::right: paintNxArrow(canvas,cx,cy,1,0,11,3.6f,ink);break;
+        case Tg50Mark::enter: paintNxArrow(canvas,cx+7,cy+1,-1,0,20,4,ink,true);break;
+        case Tg50Mark::none: break;
+    }
     if(*legend.second) {
-        paintGd2Text(canvas,legend.face,cx-1,cy-8.2f,0.95f,0.45f,ink);
-        paintGd2Text(canvas,legend.second,cx+0.6f,cy+0.6f,0.95f,0.45f,ink);
+        paintNxText(canvas,legend.face,cx,cy-9,1.2f,0.95f,0.55f,ink);
+        paintNxText(canvas,legend.second,cx,cy-(*legend.second=='-' ? -2.f : 0.6f),1.2f,0.95f,0.6f,ink);
+    } else if(std::strcmp(legend.face,"CapsLock")==0) {
+        paintNxText(canvas,"Caps",cx-10.4f,cy-4.2f,1.4f,0.72f,0.58f,ink);
+        paintNxText(canvas,"Lock",cx+11.4f,cy-4.2f,1.4f,0.72f,0.58f,ink);
     } else if(*legend.face) {
         const bool word=std::strlen(legend.face)>1;
-        const float size=word ? 0.92f : 1.4f;
-        paintGd2Text(canvas,legend.face,cx,cy-3*size,size,word ? 0.42f : 0.5f,ink);
+        const float size=word ? 1.4f : 2.f;
+        paintNxText(canvas,legend.face,cx,cy-3*size,size,word ? (r.w>r.h ? 0.86f : 0.76f) : 0.9f,word ? 0.58f : 0.72f,ink);
     }
-    if(legend.mark==Tg50Mark::up || legend.mark==Tg50Mark::down) {
-        // PgUp and PgDn: a short arrow over the word, as on the NX70V.
-        const bool up=legend.mark==Tg50Mark::up;
-        paintGd2Mark(canvas,legend.mark,cx,cy-4.2f,0.55f,ink);
-        paintGd2Text(canvas,up ? "PgUp" : "PgDn",cx,cy-0.4f,0.62f,0.36f,held ? look.inkHeld : blueInk);
-    } else if(legend.mark!=Tg50Mark::none) {
-        paintGd2Mark(canvas,legend.mark,cx,cy,legend.mark==Tg50Mark::enter ? 1.f : 0.8f,ink);
+    // Under the key, on the body. A wide key has only one, at its end.
+    const float under=r.y+r.h+2.4f;
+    const bool wide=r.w>r.h;
+    if(*legend.blue)paintNxText(canvas,legend.blue,wide ? r.x+r.w-8 : cx+7.2f,under,1,0.92f,0.5f,look.blue);
+    if(std::strcmp(legend.red,"sun")==0) {
+        const float sx=cx-7.2f,sy=under+3;
+        canvas.paint(sx-5,sy-5,sx+5,sy+5,[&](float x,float y) {
+            float e=std::fabs(std::hypot(x-sx,y-sy)-1.6f)-0.4f;
+            for(int i=0;i<8;++i) {
+                const float a=degrees(i*45.f),u=std::cos(a),v=std::sin(a);
+                e=std::min(e,segment(x,y,sx+u*2.9f,sy+v*2.9f,sx+u*3.8f,sy+v*3.8f)-0.4f);
+            }
+            return canvas.edge(e);
+        },[&](float,float,Rgb) {return look.red;});
+    } else if(*legend.red && std::strncmp(legend.red,"Pg",2)!=0)
+        paintNxText(canvas,legend.red,wide ? r.x+8 : cx-7.2f,under,1,0.92f,0.5f,look.red);
+}
+
+// What the NZ90 types with Alt, printed in red under the left of a key, in nx70vKey order from Q to B.
+const char* const nz90Red[25]={"\xb0","\xe9","\x80","\xdf","\xeb","\xea","\xe8","\xc7","\xe7","\xe0",
+                               "","","\xdc","\xfc","\xef","","","","",
+                               "","\xd6","\xf6","\xc4","\xe4","\xa3"};
+
+// An NZ90 keyboard key: a rounded square cap in the body's colour, its wide white legend on it and the
+// Fn characters under it in blue, Alt's in red. legend is the
+// NX70V's, but the NZ90 types _ on L and - on N.
+void paintNz90Key(Canvas& canvas, const SDL_Rect& r, float corner, bool held, const Tg50Legend& legend, int index,
+                  const NxLook& look) {
+    const float sink=held ? 0.6f : 0,cx=r.x+r.w*0.5f,cy=r.y+r.h*0.5f+sink;
+    auto d=[&](float x,float y) {return deviceRoundedDistance(r,corner,x,y);};
+    canvas.paint(r.x-2,r.y-2,r.x+r.w+2,r.y+r.h+3,[&](float x,float y) {
+        return canvas.edge(std::fabs(d(x,y)-0.5f)-0.5f)*0.5f*clamp01((y-cy)/(r.h*0.5f));
+    },[&](float,float,Rgb) {return look.foot;});
+    canvas.paint(r.x-1,r.y-1,r.x+r.w+1,r.y+r.h+1,[&](float x,float y) {return canvas.edge(d(x,y));},
+                 [&](float,float,Rgb) {return look.capEdge;});
+    auto cap=[&](float x,float y) {return d(x,y-sink)+1.4f;};
+    canvas.paint(r.x,r.y,r.x+r.w,r.y+r.h,[&](float x,float y) {return canvas.edge(cap(x,y));},[&](float x,float y,Rgb) {
+        Rgb c=mix(look.capTop,look.capBottom,clamp01((y-r.y-sink)/r.h));
+        c=mix(c*0.84f,c,clamp01(-cap(x,y)/2));
+        return held ? c*0.72f : c;
+    });
+    canvas.paint(r.x,r.y,r.x+r.w,cy,[&](float x,float y) {
+        return canvas.edge(std::fabs(cap(x,y)+0.8f)-0.35f)*(held ? 0.1f : 0.5f)*clamp01((cy-y)/(r.h*0.5f));
+    },[](float,float,Rgb) {return Rgb{146,152,168};});
+    const Rgb ink=held ? look.inkHeld : index==29 ? look.blue : index==30 ? look.red : look.ink;
+    switch(legend.mark) {
+        case Tg50Mark::up: paintNxArrow(canvas,cx,cy,0,-1,6,6,ink);break;
+        case Tg50Mark::down: paintNxArrow(canvas,cx,cy,0,1,6,6,ink);break;
+        case Tg50Mark::left: paintNxArrow(canvas,cx,cy,-1,0,6,6,ink);break;
+        case Tg50Mark::right: paintNxArrow(canvas,cx,cy,1,0,6,6,ink);break;
+        case Tg50Mark::enter: paintNxArrow(canvas,cx+14,cy+3,-1,0,18,5,ink,true);break;
+        default: break;
     }
-    if(*legend.blue) {
-        const bool num=std::strcmp(legend.blue,"Num")==0,wide=r.w>r.h+4;
-        const float bx=num ? r.x+r.w+7 : wide ? r.x+r.w-5 : cx+7,by=num ? r.y+r.h-6 : r.y+r.h+1.4f;
-        paintGd2Text(canvas,legend.blue,bx,by,std::strlen(legend.blue)>1 ? 0.72f : 0.9f,0.42f,look.blue);
+    if(*legend.second) {
+        paintNxText(canvas,legend.face,cx-4,cy-9,1.25f,1.05f,0.75f,ink);
+        paintNxText(canvas,legend.second,cx+4.6f,cy-1.4f,1.25f,1.05f,0.75f,ink);
+    } else if(*legend.face) {
+        const bool word=std::strlen(legend.face)>1;
+        const float size=word ? (r.w>r.h ? 1.25f : 1.1f) : 1.75f;
+        paintNxText(canvas,legend.face,cx,cy-3*size,size,word ? 1.05f : 1.55f,word ? 0.6f : 0.95f,ink);
     }
+    const char* blue=legend.mark==Tg50Mark::up ? "PgUp" : legend.mark==Tg50Mark::down ? "PgDn" :
+                       index==18 ? "_" : index==25 ? "-" : legend.blue;
+    if(*blue) {
+        const bool word=std::strlen(blue)>1;
+        const float bx=legend.mark==Tg50Mark::up || legend.mark==Tg50Mark::down ? cx : r.x+r.w-(word ? 8.f : 3.f);
+        paintNxText(canvas,blue,bx,r.y+r.h+1.6f,0.96f,1.05f,0.5f,look.blue);
+    }
+    if(index<25 && *nz90Red[index])paintNxText(canvas,nz90Red[index],r.x+4,r.y+r.h+1.6f,0.96f,1.05f,0.5f,look.red);
 }
 
 void paintNxControls(Canvas& canvas, const DeviceControlProfile& profile, DeviceKeyMask pressed,
                      const DeviceControlView& view, const DeviceControlTransform& transform, bool sidebar=false) {
     const NxLook& look=nxLook(profile.style);
-    const bool nx80v=profile.style==DeviceControlStyle::nx80v,nz90=profile.style==DeviceControlStyle::nz90;
+    const bool nz90=profile.style==DeviceControlStyle::nz90;
     const float H=view.keyboard ? profile.height : profile.height-profile.keyboardHeight;
     auto down=[&](KeyId key) {return (pressed&deviceKeyBit(key))!=0;};
     const float k=sidebar ? transform.scale*profile.unit : 1.f;
@@ -5026,16 +5169,6 @@ void paintNxControls(Canvas& canvas, const DeviceControlProfile& profile, Device
     const float b0=row(0),b1=row(H);
     canvas.paint(left,b0,right,b1,[&](float,float y) {return canvas.edge(std::max(b0-y,y-b1+0.5f*k));},
                  [&](float x,float y,Rgb) {return metal(x,y,1.02f-0.14f*std::pow(clamp01((y-b0)/(b1-b0)),1.3f));});
-    // The NX80V's lid under the screen: a thin band a little lighter than the base, a dark seam
-    // under it.
-    if(nx80v) {
-        const float lidFoot=nx80vBandFoot;
-        canvas.paint(left,b0,right,row(lidFoot),[&](float,float y) {return canvas.edge(std::max(b0-y,y-row(lidFoot)));},
-                     [&](float x,float y,Rgb) {return metal(x,y,1.05f-0.06f*clamp01((y-b0)/(lidFoot*k)));});
-        canvas.paint(left,row(lidFoot)-2*k,right,row(lidFoot)+2*k,
-                     [&](float,float y) {return canvas.edge(std::fabs(y-row(lidFoot))-0.7f*k)*0.8f;},
-                     [&](float,float,Rgb) {return look.seam;});
-    }
     canvas.paint(left,b0,right,b0+2.5f*k,[&](float,float y) {return canvas.edge(std::fabs(y-b0-0.7f*k)-0.6f*k)*0.7f;},
                  [&](float,float,Rgb) {return look.seam;});
     canvas.paint(left,b1-3*k,right,b1,[&](float,float y) {return canvas.edge(std::fabs(y-b1+1.2f*k)-0.7f*k)*0.6f;},
@@ -5051,60 +5184,56 @@ void paintNxControls(Canvas& canvas, const DeviceControlProfile& profile, Device
         return;
     }
 
-    // The NZ90's silver plate under the camera, a step out from the body with a dark seam.
     if(nz90) {
-        const SDL_Rect plate{24,16,272,88};
-        canvas.paint(plate.x-2,plate.y-2,plate.x+plate.w+2,plate.y+plate.h+4,[&](float x,float y) {
-            return clamp01((2.5f-deviceRoundedDistance(plate,20,x,y-1.6f))/5)*0.5f;
-        },[](float,float,Rgb) {return Rgb{8,8,10};});
-        canvas.paint(plate.x-1,plate.y-1,plate.x+plate.w+1,plate.y+plate.h+1,[&](float x,float y) {
-            return canvas.edge(deviceRoundedDistance(plate,20,x,y));
-        },[&](float x,float y,Rgb) {
-            const float t=clamp01((y-plate.y)/plate.h);
-            Rgb c=mix(Rgb{206,208,213},Rgb{150,153,160},std::pow(t,1.2f));
-            return c+Rgb{4,4,4}*speckle(x*0.05f,y*1.5f)+Rgb{2,2,2}*std::sin(x*0.9f);
+        // The silver plate hanging from the hinge, its foot bulging round the lower scroll key.
+        const SDL_Rect plate{38,-24,244,90};
+        const SDL_Rect low=[&] {
+            for(size_t i=0;i<profile.count;++i)if(profile.buttons[i].key==keyIdDown)return profile.buttons[i].bounds;
+            return SDL_Rect{};
+        }();
+        auto d=[&](float x,float y) {
+            const float a=deviceRoundedDistance(plate,14,x,y),b=std::hypot(x-low.x-low.w*0.5f,y-low.y-low.h*0.5f)-(low.w*0.5f+9);
+            // A smooth join, 8 units round the neck.
+            const float m=clamp01(0.5f+0.5f*(b-a)/8);
+            return b+(a-b)*m-8*m*(1-m);
+        };
+        canvas.paint(plate.x-4,0,plate.x+plate.w+4,82,[&](float x,float y) {return clamp01((2.5f-d(x,y-1.8f))/5)*0.55f;},
+                     [](float,float,Rgb) {return Rgb{12,13,18};});
+        canvas.paint(plate.x-2,0,plate.x+plate.w+2,80,[&](float x,float y) {return canvas.edge(d(x,y));},[&](float x,float y,Rgb) {
+            const Rgb c=mix(Rgb{214,216,221},Rgb{190,193,199},clamp01(y/70));
+            return mix(c*0.86f,c,clamp01(-d(x,y)/1.8f))+Rgb{3,3,3}*speckle(x*0.05f,y*1.5f);
         });
-        canvas.paint(plate.x-1,plate.y-1,plate.x+plate.w+1,plate.y+plate.h+1,[&](float x,float y) {
-            return canvas.edge(std::fabs(deviceRoundedDistance(plate,20,x,y)+1.1f)-0.4f)*0.6f*clamp01((plate.y+30-y)/30);
-        },[](float,float,Rgb) {return Rgb{250,250,252};});
+        canvas.paint(left,0,right,2.5f,[&](float,float y) {return canvas.edge(std::fabs(y-0.7f)-0.6f)*0.7f;},
+                     [&](float,float,Rgb) {return look.seam;});
     }
-    const DeviceButton* up=nullptr;const DeviceButton* dn=nullptr;
     for(size_t i=0;i<profile.count;++i) {
         const auto& b=profile.buttons[i];
-        if(b.key==keyIdUp)up=&b;
-        if(b.key==keyIdDown)dn=&b;
-        if(b.section!=DeviceControlSection::main || b.key==keyIdUp || b.key==keyIdDown)continue;
-        paintSilverKey(canvas,b.bounds,b.bounds.w*0.5f,down(b.key),b.icon,nz90 ? 0.8f : 0.72f,look.keys);
-    }
-    if(up && dn) {
-        // The rocker: one key split across its middle, a triangle on each half; a held half sinks
-        // and darkens.
-        const SDL_Rect round=up->shape;
-        const float cx=round.x+round.w*0.5f,split=float(dn->bounds.y),R=round.w*0.5f;
-        paintSilverKey(canvas,round,R,false,DeviceControlIcon::up,1,look.keys,false);
-        for(int half=0;half<2;++half) {
-            const bool held=down(half ? keyIdDown : keyIdUp);
-            const float a=half ? split : float(round.y),b=half ? float(round.y+round.h) : split;
-            if(held)canvas.paint(round.x,a,round.x+round.w,b,[&](float x,float y) {
-                return canvas.edge(std::max(deviceRoundedDistance(round,R,x,y)+0.3f,std::max(a-y,y-b)));
-            },[&](float,float,Rgb p) {return p*0.68f;});
-            const float ty=half ? split+(b-a)*0.45f : split-(b-a)*0.45f,dir=half ? 1.f : -1.f,sink=held ? 0.7f : 0;
-            const std::array<std::array<float,2>,3> t{{{cx-5,ty-dir*2.4f+sink},{cx+5,ty-dir*2.4f+sink},{cx,ty+dir*3.2f+sink}}};
-            canvas.paint(cx-7,ty-6,cx+7,ty+7,[&](float x,float y) {return canvas.edge(polygon(x,y,t));},
-                         [&](float,float,Rgb) {return held ? look.keys.inkHeld : look.keys.ink;});
+        if(b.section!=DeviceControlSection::main)continue;
+        const SDL_Rect& r=b.bounds;
+        const float cx=r.x+r.w*0.5f,cy=r.y+r.h*0.5f;
+        const bool held=down(b.key),scroll=b.key==keyIdUp || b.key==keyIdDown;
+        if(!nz90 && !scroll) {
+            // The wide shallow ring round an app key, dark above and lit below.
+            canvas.paint(cx-26,cy-26,cx+26,cy+26,[&](float x,float y) {
+                return canvas.edge(std::fabs(std::hypot(x-cx,y-cy)-23)-0.7f)*0.75f;
+            },[&](float x,float y,Rgb) {
+                return mix(look.keys.groove,look.keys.lip,clamp01(0.5f+((y-cy)*0.8f+(x-cx)*0.4f)/16));
+            });
         }
-        canvas.paint(round.x,split-1.5f,round.x+round.w,split+1.5f,[&](float x,float y) {
-            return canvas.edge(std::fabs(y-split)-0.45f)*canvas.edge(deviceRoundedDistance(round,R,x,y)+1.2f)*0.8f;
-        },[](float,float,Rgb) {return Rgb{100,102,110};});
+        paintSilverKey(canvas,r,r.w*0.5f,held,b.icon,nz90 ? 0.86f : 0.68f,look.keys,!scroll);
+        if(scroll) {
+            const float dir=b.key==keyIdUp ? -1.f : 1.f,sink=held ? 0.7f : 0;
+            paintNxArrow(canvas,cx,cy+sink,0,dir,4.6f,4.6f,held ? look.keys.inkHeld : look.keys.ink);
+        }
     }
-
     if(!view.keyboard)return;
     for(size_t i=0;i<profile.count;++i) {
         const auto& b=profile.buttons[i];
         if(b.section!=DeviceControlSection::keyboard)continue;
         const int index=b.key-keyIdKeyboard;
         if(index<0 || index>=nx70vKeyCount)continue;
-        paintNxKey(canvas,b.bounds,look.square ? b.corner : b.bounds.h*0.5f,down(b.key),nx70vLegends[index],index,look);
+        if(nz90)paintNz90Key(canvas,b.bounds,b.corner,down(b.key),nx70vLegends[index],index,look);
+        else paintNx80vKey(canvas,b.bounds,down(b.key),nx80vLegends[index],look);
     }
 }
 
@@ -13110,9 +13239,7 @@ void paintClieColumn(Canvas& canvas, const DeviceControlProfile& profile, Device
             return c+Rgb{4,4,4}*speckle(x*0.05f,y*1.5f)+Rgb{2,2,2}*std::sin(y*4.7f+std::sin(x*0.06f)*1.3f);
         }
         if(deviceNxStyle(style)) {
-            // The NX80V's lid band carries on across the column (paintNxControls).
-            float shade=1.02f-0.14f*std::pow(clamp01(y/H),1.3f);
-            if(style==DeviceControlStyle::nx80v && y<nx80vBandFoot)shade=1.05f-0.06f*clamp01(y/nx80vBandFoot);
+            const float shade=1.02f-0.14f*std::pow(clamp01(y/H),1.3f);
             const Rgb c=nxLook(style).body*shade;
             return c+Rgb{4,4,4}*speckle(x*0.05f,y*1.5f)+Rgb{2,2,2}*std::sin(y*4.7f+std::sin(x*0.06f)*1.3f);
         }
@@ -13179,11 +13306,6 @@ void paintClieColumn(Canvas& canvas, const DeviceControlProfile& profile, Device
         const Rgb foot=nxLook(style).foot;
         canvas.paint(left,b1-3*k,right,b1,[&](float,float y) {return canvas.edge(std::fabs(y-b1+1.2f*k)-0.7f*k)*0.6f;},
                      [&](float,float,Rgb) {return foot;});
-        if(style==DeviceControlStyle::nx80v) {
-            const float r=stripTop+nx80vBandFoot*k;
-            canvas.paint(left,r-2*k,right,r+2*k,[&](float,float y) {return canvas.edge(std::fabs(y-r)-0.7f*k)*0.8f;},
-                         [](float,float,Rgb) {return nxLook(DeviceControlStyle::nx80v).seam;});
-        }
     }
     if(profile.sideTabWidth>0) {
         paintClieJog(canvas,profile,0,pressed);

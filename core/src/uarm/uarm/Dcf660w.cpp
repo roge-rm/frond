@@ -132,13 +132,27 @@ void Dcf660w::InitializeFirmware() {
         {0xfd23, Words({1, 2, 1, 1, 4})},                    // Station CFI actor range
         {0xfd4f, Words({0})},                                // Privacy capability
     };
-    if (variant == Variant::sychip) {
+    if (Sychip()) {
         records[0xfc01] = {0x02, 0x46, 0x52, 0, 0, 1};
         records[0xfd0a] = {'F', 'R', 'O', 'N', 'D', 'S', 'Y', 'C', 'H', 'I', 'P', 0};
         records[0xfd0b] = Words({0x801b, 0, 1, 0});
         records[0xfd11] = Words({1, 0x10, 0, 0});
         records[0xfd24] = std::vector<uint8_t>(32);
         records[0xfd4f] = Words({1});
+    }
+    if (variant == Variant::palm) {
+        records[0xfd01] = Words({0x7f, 0, 0x1000});              // Download buffer page, offset and size
+        records[0xfd10] = Words({0x07ff});                       // Channels 1 to 11
+        records[0xfd12] = Words({0});                            // Commercial temperature range
+        records[0xfd46] = Words({0, 0, 0});                      // Carrier, energy and signal thresholds
+        records[0xfd48] = Words({7});                            // Short retry limit
+        records[0xfd49] = Words({4});                            // Long retry limit
+        records[0xfd4a] = records[0xfd4b] = Words({512});        // Transmit and receive lifetimes
+        records[0xfd4c] = Words({0});                            // No contention-free polling
+        records[0xfd4d] = Words({1, 1});                         // Open and shared key authentication
+        records[0xfdc0] = Words({1});                            // Direct sequence radio
+        records[0xfdc2] = Words({0});                            // Awake
+        records[0xfdc6] = {4, 0, 0x82, 0x84, 0x8b, 0x96, 0, 0, 0, 0};  // 1, 2, 5.5 and 11 Mbit/s
     }
     if (variant == Variant::hermes) {
         records[0xfc01] = {0x02, 0x46, 0x52, 0x4f, 0x4e, 0x08};
@@ -153,7 +167,11 @@ void Dcf660w::InitializeFirmware() {
     }
 }
 
-bool Dcf660w::IoConfigured() const { return (option & (resetBit | 0x3f)) == optionIndex; }
+bool Dcf660w::IoConfigured() const {
+    // Palm's driver also sets bit 2, the interrupt enable of a multifunction card.
+    const uint8_t index = variant == Variant::palm ? option & ~4 : option;
+    return (index & (resetBit | 0x3f)) == optionIndex;
+}
 
 uint8_t Dcf660w::ReadAttribute(uint32_t address) const {
     if (address == optionAddress) return option;
@@ -205,7 +223,8 @@ void Dcf660w::WriteIo(uint32_t address, uint16_t value) {
         case 0x1c: case 0x1e: {
             auto& bap = baps[(address >> 1) & 1];
             bap.offset = value & 0x0ffe;
-            if (value & ~0x0ffe) bap.offset |= bapError;
+            // Palm's driver checks the end of a frame at an odd offset; the card drops bit 0.
+            if (value & ~(variant == Variant::palm ? 0x0fff : 0x0ffe)) bap.offset |= bapError;
             if (!Window(bap.select) && (bap.select < firstConfigRid || bap.select >= pastConfigRid))
                 bap.offset |= bapError;
             break;
@@ -237,12 +256,12 @@ void Dcf660w::CompleteCommand(uint16_t command) {
         case 0x11:
             if (params[0] == 0xf100) QueueInfo(0xf100, std::vector<uint8_t>(84));
             else if (params[0] == 0xf200) QueueInfo(0xf200, Words({uint16_t(associated ? 1 : 2)}));
-            else if (variant == Variant::sychip && (params[0] == 0xf101 || params[0] == 0xf104)) {
+            else if (Sychip() && (params[0] == 0xf101 || params[0] == 0xf104)) {
                 const auto request = records.find(params[0] == 0xf101 ? 0xfce1 : 0xfce5);
                 Scan(request == records.end() ? Words({0xffff, 0, 0}) : request->second, params[0]);
             } else ok = false;
             break;
-        case 0x22: case 0x30: ok = variant == Variant::sychip; break;
+        case 0x22: case 0x30: ok = Sychip(); break;
         case 0x21: ok = AccessRecord(params[0], command & 0x0100); break;
         default: ok = false; break;
     }
@@ -272,7 +291,7 @@ bool Dcf660w::AccessRecord(uint16_t id, bool write) {
             return false;
         std::vector<uint8_t> value(recordWindow.begin() + 4, recordWindow.end());
         const auto current = records.find(id);
-        if (variant == Variant::sychip && (id == 0xfc02 || id == 0xfc04)) {
+        if (Sychip() && (id == 0xfc02 || id == 0xfc04)) {
             // The Sony driver writes the length and used octets of its SSID.
             if (value.size() < 2 || value.size() > 34 || Word(value, 0) > value.size() - 2) return false;
             value.resize(34);
@@ -281,7 +300,7 @@ bool Dcf660w::AccessRecord(uint16_t id, bool write) {
         if (id == 0xfce5 && value.size() != 38) return false;
         records[id] = std::move(value);
         if (id == 0xfce5 && variant != Variant::sychip) Scan(records[id]);
-        if (variant == Variant::sychip && (id == 0xfc00 || id == 0xfc02 || id == 0xfc28 || id == 0xfc2a))
+        if (Sychip() && (id == 0xfc00 || id == 0xfc02 || id == 0xfc28 || id == 0xfc2a))
             EvaluateLink();
         return true;
     }
@@ -365,13 +384,13 @@ void Dcf660w::EvaluateLink() {
     const auto name = Ssid(desired, 0);
     const bool nameMatches = Word(desired, 0) == 0 || name == WifiAccessPoint::ssid;
     const auto privacy = records.find(0xfc28);
-    const bool encrypted = variant == Variant::sychip && privacy != records.end() &&
+    const bool encrypted = Sychip() && privacy != records.end() &&
                            privacy->second.size() == 2 && (Word(privacy->second, 0) & 1);
     const bool linked = enabled && networkAvailable && nameMatches && !encrypted &&
                         Word(records.at(0xfc00), 0) == stationPort &&
                         Word(records.at(0xfc2a), 0) == openAuthentication &&
                         (variant != Variant::hermes || !Word(records.at(0xfc20), 0));
-    if (linked && !associated && variant == Variant::sychip) {
+    if (linked && !associated && Sychip()) {
         if (!associationDelay) associationDelay = sychipAssociationNs;
         return;
     }
@@ -468,11 +487,14 @@ bool Dcf660w::Transmit(uint16_t id, bool reclaim) {
         frame.insert(frame.end(), bytes.begin() + header + palmPrismFrame::snap.size(),
                      bytes.begin() + header + payload);
     } else {
-        frame = palmPrismFrame::Transmit(it->second, mac, variant == Variant::sychip);
+        frame = palmPrismFrame::Transmit(it->second, mac, Sychip());
         if (frame.empty()) return false;
     }
-    transmissions.push_back(id);
-    events |= eventTransmit;
+    // Palm's driver leaves bit 1 of the frame's control word clear, so the card sends no transmit report.
+    if (variant != Variant::palm || (Word(it->second, 0x0c) & 2)) {
+        transmissions.push_back(id);
+        events |= eventTransmit;
+    }
     if (reclaim) {
         allocations.push_back(id);
         events |= eventAllocate;
@@ -533,8 +555,8 @@ void TransferQueue(Archive& state, std::deque<Item>& queue, unsigned limit, unsi
 
 template <class Archive>
 void Dcf660w::Transfer(Archive& state) {
-    uint16_t version = variant == Variant::sychip ? 2 : snapshotVersion;
-    if (variant == Variant::sychip)
+    uint16_t version = Sychip() ? 2 : snapshotVersion;
+    if (Sychip())
         state.Do16(version).Require(version == 1 || version == 2, "SyChip Prism state version");
     else
         state.Fixed16(version);
