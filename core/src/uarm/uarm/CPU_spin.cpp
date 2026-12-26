@@ -131,6 +131,11 @@ struct SpinSkip {
     std::vector<uint16_t> touches;
     // Words a proof failed on with the CPU as it was: tried as loose in the next one.
     std::vector<const uint32_t *> hints;
+    // The last calls with their registers, and the one a run stopped at (cpuSpinRepeats).
+    struct {
+        uint32_t pc = 0, hash = 0;
+    } calls[16];
+    uint32_t stoppedAt = 0;
     uint64_t phase = 0;  // clocks into the pass a skip has got to
     uint64_t refused = 0, refusedAt = 0;  // clocks of refused passes not yet paid off, as of refusedAt
 
@@ -177,9 +182,21 @@ void capture(const ArmCpu *cpu, State &s) {
 
 bool same(const State &a, const State &b) { return !std::memcmp(&a, &b, sizeof a); }
 
+// An ARM920T's Fast engine, which reads plain memory through the board's lean pages.
+bool lean920(const ArmCpu *cpu) { return cpu->model == ArmCpuModel::arm920t && cpu->leanPage; }
+
+// The host's copy of the word at pa: RAM, or for reads any other plain memory an ARM920T board has.
+const uint8_t *wordHost(ArmCpu *cpu, uint32_t pa, bool write) {
+    if (const uint8_t *ram = memRamHost(cpu->mem, pa)) return ram;
+    if (write || !lean920(cpu)) return nullptr;
+    bool counted = false;
+    const uint8_t *page = cpu->leanPage(cpu->leanContext, pa & ~0xfffu, false, &counted);
+    return page ? page + (pa & 0xfff) : nullptr;
+}
+
 bool plain(const ArmCpu *cpu) {
     return !cpu->waitingIrqs && !cpu->waitingFiqs && !cpu->slowPath && !cpu->nativeCallDepth && !cpu->nativePc[0] &&
-           !cpu->modePace && !cpu->debugStub && !cpu->codeHookCount && !cpu->lateOn && !cpu->leanPage &&
+           !cpu->modePace && !cpu->debugStub && !cpu->codeHookCount && !cpu->lateOn && (!cpu->leanPage || lean920(cpu)) &&
            cpu->memorySystem.mmu->transTablPA != MMU_DISABLED_TTP && !cpu->memorySystem.mmu->staleOn;
 }
 
@@ -209,7 +226,7 @@ Proof *findProof(SpinSkip &spin, const State &state) {
 bool note(ArmCpu *cpu, uint32_t pa, Use use, uint16_t *number = nullptr) {
     const bool written = use == Use::store;
     SpinSkip &spin = *cpu->spin;
-    const uint32_t *host = reinterpret_cast<const uint32_t *>(memRamHost(cpu->mem, pa & ~3u));
+    const uint32_t *host = reinterpret_cast<const uint32_t *>(wordHost(cpu, pa & ~3u, written));
     if (!host) return false;
     uint32_t at = (uint32_t(uintptr_t(host) >> 2) * 2654435761u) >> 17;
     static_assert(kSlots == 1u << 15);
@@ -236,7 +253,7 @@ bool note(ArmCpu *cpu, uint32_t pa, Use use, uint16_t *number = nullptr) {
 bool walk(ArmCpu *cpu, uint32_t mva, uint32_t &pa, bool &mapped) {
     mapped = false;
     const auto table = [cpu](uint32_t at, uint32_t &word) {
-        const uint8_t *host = memRamHost(cpu->mem, at);
+        const uint8_t *host = wordHost(cpu, at, false);
         if (!host) return false;
         std::memcpy(&word, host, 4);
         return note(cpu, at, Use::table);
@@ -445,7 +462,7 @@ bool noteInstruction(ArmCpu *cpu) {
     if (!MMU_TRANSLATE_RESULT_OK(r)) return true;  // a prefetch abort
     if (!mapped || MMU_TRANSLATE_RESULT_PA(r) != pa || !note(cpu, pa, Use::code)) return false;
     uint32_t word;
-    std::memcpy(&word, memRamHost(cpu->mem, pa & ~3u), 4);
+    std::memcpy(&word, wordHost(cpu, pa & ~3u, false), 4);
     SpinSkip &spin = *cpu->spin;
     Step step{};
     step.w = word;
@@ -855,6 +872,7 @@ void spinForget(SpinSkip *spin) {
     spin->audit.on = false;
 #endif
     spin->hints.clear();
+    spin->stoppedAt = 0;
     spin->phase = spin->refused = spin->refusedAt = 0;
 }
 
@@ -972,7 +990,7 @@ void spinAfterInstruction(ArmCpu *cpu, uint64_t clock) {
 
 void cpuSetSpinSkip(ArmCpu *cpu, bool on) {
     spinDestroy(cpu->spin);
-    cpu->spin = on && cpuJitOn(cpu) && cpu->xscale ? spinCreate() : nullptr;
+    cpu->spin = on && (cpu->xscale ? cpuJitOn(cpu) : cpuArm920JitOn(cpu)) ? spinCreate() : nullptr;
 }
 
 bool cpuSpinSkipping(ArmCpu *cpu) {
@@ -999,6 +1017,33 @@ void cpuSpinRecheck(ArmCpu *cpu) {
     if (cpu->spin) cpu->spin->recheck = true;
 }
 
+bool cpuSpinRepeats(ArmCpu *cpu, uint32_t pc, const uint32_t *regs) {
+    if (!cpu->spin) return false;
+    uint32_t hash = cpu->pid;
+    for (unsigned i = 0; i < 15; ++i) hash = (hash ^ regs[i]) * 16777619u;
+    auto &call = cpu->spin->calls[(pc >> 2) & 15];
+    const bool again = call.pc == pc && call.hash == hash;
+    call = {pc, hash};
+    if (again) cpu->spin->stoppedAt = pc;
+    return again;
+}
+
+bool cpuSpinStopped(ArmCpu *cpu, uint32_t pc) {
+    if (!cpu->spin || !cpu->spin->stoppedAt || cpu->spin->stoppedAt != pc) return false;
+    cpu->spin->stoppedAt = 0;
+    return true;
+}
+
+bool cpuSpinRecording(const ArmCpu *cpu) { return cpu->spin && cpu->spin->recording; }
+
+SpinNext cpuSpinStep(ArmCpu *cpu, uint64_t clock, uint32_t left) {
+    return cpu->spin->recording ? spinBeforeInstruction(cpu, clock, left) : spinAtTrap(cpu, clock, left);
+}
+
+void cpuSpinStepped(ArmCpu *cpu, uint64_t clock) {
+    if (cpu->spin->recording) spinAfterInstruction(cpu, clock);
+}
+
 SpinSkipStats cpuSpinSkipStats(const ArmCpu *cpu) { return cpu->spin ? cpu->spin->stats : SpinSkipStats{}; }
 
 #else
@@ -1009,5 +1054,10 @@ void cpuSetSpinSkip(ArmCpu *, bool) {}
 bool cpuSpinSkipping(ArmCpu *) { return false; }
 void cpuSpinPass(ArmCpu *, uint32_t) {}
 void cpuSpinRecheck(ArmCpu *) {}
+bool cpuSpinRepeats(ArmCpu *, uint32_t, const uint32_t *) { return false; }
+bool cpuSpinStopped(ArmCpu *, uint32_t) { return false; }
+bool cpuSpinRecording(const ArmCpu *) { return false; }
+SpinNext cpuSpinStep(ArmCpu *, uint64_t, uint32_t) { return SpinNext::run; }
+void cpuSpinStepped(ArmCpu *, uint64_t) {}
 SpinSkipStats cpuSpinSkipStats(const ArmCpu *) { return {}; }
 #endif

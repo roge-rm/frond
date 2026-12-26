@@ -2953,7 +2953,7 @@ static uint32_t cpuPrvArm920JitAbort(ArmCpu *cpu) {
         return 0;
     const uint32_t pc = cpu->regs[REG_NO_PC];
     // The board stops at a code hook before stepping it.
-    if (cpuArm920CodeHookAt(cpu, pc)) return 0;
+    if (cpuArm920CodeHookAt(cpu, pc) || cpuSpinStopped(cpu, pc)) return 0;
     bool fetch;
     uint32_t word;
     if (const FrondJitAbort *a = jitLastRefused(cpu->jit)) {
