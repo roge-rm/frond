@@ -104,6 +104,7 @@ S3c2442Options S3c2442Options::forDeviceEmulator() {
     options.chipId = 0x32410002;
     options.debugBoardEmpty = false;
     options.wifiBusEmpty = false;
+    options.spinSkip = true;
     return options;
 }
 

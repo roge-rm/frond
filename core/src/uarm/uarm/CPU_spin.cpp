@@ -129,6 +129,8 @@ struct SpinSkip {
     std::vector<uint16_t> slots;
     std::vector<Step> steps;
     std::vector<uint16_t> touches;
+    uint64_t noted = 0;     // the clock noting began at, before began if it started again
+    bool restarted = false;
     // Words a proof failed on with the CPU as it was: tried as loose in the next one.
     std::vector<const uint32_t *> hints;
     // The last calls with their registers, and the one a run stopped at (cpuSpinRepeats).
@@ -182,6 +184,13 @@ void capture(const ArmCpu *cpu, State &s) {
 
 bool same(const State &a, const State &b) { return !std::memcmp(&a, &b, sizeof a); }
 
+// Native kernel code (wince_hle.h) leaves the supervisor's r14, which the kernel sets before it reads it, as the ROM's
+// own code doesn't.
+bool sameButReturn(const State &a, State b) {
+    b.banks[1][1] = a.banks[1][1];
+    return same(a, b);
+}
+
 // An ARM920T's Fast engine, which reads plain memory through the board's lean pages.
 bool lean920(const ArmCpu *cpu) { return cpu->model == ArmCpuModel::arm920t && cpu->leanPage; }
 
@@ -194,9 +203,11 @@ const uint8_t *wordHost(ArmCpu *cpu, uint32_t pa, bool write) {
     return page ? page + (pa & 0xfff) : nullptr;
 }
 
+// An ARM920T's board handles its own code hooks: a debugger's stops turn the skip off there.
 bool plain(const ArmCpu *cpu) {
     return !cpu->waitingIrqs && !cpu->waitingFiqs && !cpu->slowPath && !cpu->nativeCallDepth && !cpu->nativePc[0] &&
-           !cpu->modePace && !cpu->debugStub && !cpu->codeHookCount && !cpu->lateOn && (!cpu->leanPage || lean920(cpu)) &&
+           !cpu->modePace && !cpu->debugStub && (!cpu->codeHookCount || lean920(cpu)) && !cpu->lateOn &&
+           (!cpu->leanPage || lean920(cpu)) &&
            cpu->memorySystem.mmu->transTablPA != MMU_DISABLED_TTP && !cpu->memorySystem.mmu->staleOn;
 }
 
@@ -761,8 +772,8 @@ bool affordable(SpinSkip &spin, uint64_t clock) {
 
 void giveUp(ArmCpu *cpu) {
     SpinSkip &spin = *cpu->spin;
-    spin.refused += spin.nextClock - spin.began;
-    spin.stats.refusedClocks += spin.nextClock - spin.began;
+    spin.refused += spin.nextClock - spin.noted;
+    spin.stats.refusedClocks += spin.nextClock - spin.noted;
     spin.recording = false;
     ++spin.stats.refused;
     // Each failure in a row doubles the calls let by before the next try, to 1024.
@@ -788,7 +799,7 @@ const ArmRam &auditRam(const ArmCpu *cpu) { return *static_cast<const ArmRam *>(
 bool auditBegin(ArmCpu *cpu, const Proof &proof, uint64_t clock) {
     Audit &a = cpu->spin->audit;
     // Copying RAM is slow: a small N thins out after 300.
-    const uint64_t step = a.every < 50 && a.done > 300 ? 200 * a.every : a.every;
+    const uint64_t step = a.every < 50 && a.done + a.cut > 300 ? 200 * a.every : a.every;
     if (!step || ++a.seen % step) return false;
     const ArmRam &ram = auditRam(cpu);
     const uint8_t *bytes = ram.buf.buffer;
@@ -811,9 +822,14 @@ void auditCompare(ArmCpu *cpu) {
     for (size_t i = 0; i < loose.size(); ++i)
         std::memcpy(&a.ram[reinterpret_cast<const uint8_t *>(loose[i].host) - bytes], &values[i], 4);
     unsigned off = 0;
-    for (size_t at = 0; at < a.ram.size(); at += 4)
-        if (std::memcmp(bytes + at, &a.ram[at], 4) && ++off <= 4)
-            std::fprintf(stderr, "spin audit: RAM +%zx differs after passes at %08x\n", at, a.proof.state.regs[15]);
+    constexpr size_t page = 4096;
+    for (size_t from = 0; from < a.ram.size(); from += page) {
+        const size_t end = std::min(from + page, a.ram.size());
+        if (!std::memcmp(bytes + from, &a.ram[from], end - from)) continue;
+        for (size_t at = from; at < end; at += 4)
+            if (std::memcmp(bytes + at, &a.ram[at], 4) && ++off <= 4)
+                std::fprintf(stderr, "spin audit: RAM +%zx differs after passes at %08x\n", at, a.proof.state.regs[15]);
+    }
     a.badRam += off != 0;
 }
 
@@ -823,9 +839,13 @@ bool auditLook(ArmCpu *cpu, uint64_t clock) {
     if (cpu->regs[REG_NO_PC] != a.proof.state.regs[REG_NO_PC] || clock == a.from) return false;
     State now;
     capture(cpu, now);
-    if (!same(now, a.proof.state)) return false;
+    if (!(a.engine && lean920(cpu) ? sameButReturn(now, a.proof.state) : same(now, a.proof.state))) return false;
     ++a.rounds;
-    a.badClocks += clock - a.from != a.proof.period;
+    if (clock - a.from != a.proof.period) {
+        ++a.badClocks;
+        std::fprintf(stderr, "spin audit: a pass of %llu clocks in place of %llu\n", (unsigned long long)(clock - a.from),
+                     (unsigned long long)a.proof.period);
+    }
     a.from = clock;
     if (++a.round < Audit::kRounds) return false;
     auditCompare(cpu);
@@ -841,6 +861,35 @@ void auditReport(const Audit &a) {
                      (unsigned long long)a.badRam, (unsigned long long)a.badClocks, (unsigned long long)a.rounds);
 }
 #endif
+
+// The rest of the call goes by in a skip of proof's pass, or in an audit's real passes.
+SpinNext use(ArmCpu *cpu, Proof &proof, uint64_t clock, uint32_t left) {
+#ifdef FROND_SPIN_AUDIT
+    SpinSkip &spin = *cpu->spin;
+    if (auditBegin(cpu, proof, clock)) {
+        if (spin.audit.engine) return SpinNext::run;
+        spin.recording = true;
+        spin.nextClock = clock;
+        spin.nextPc = cpu->regs[REG_NO_PC];
+        spin.recheck = false;
+        return SpinNext::record;
+    }
+#endif
+    return hold(cpu, proof, clock, left);
+}
+
+// Notes a pass from here, with the CPU as in now.
+void beginNotes(ArmCpu *cpu, const State &now, uint64_t clock) {
+    SpinSkip &spin = *cpu->spin;
+    spin.start = now;
+    spin.began = clock;
+    spin.notes.clear();
+    spin.steps.clear();
+    spin.touches.clear();
+    std::memset(spin.slots.data(), 0, kSlots * sizeof spin.slots[0]);
+    // So every translation in the pass comes from tables it notes.
+    mmuTlbInvalidate(cpu->memorySystem.mmu);
+}
 
 }  // namespace
 
@@ -891,19 +940,7 @@ SpinNext spinAtTrap(ArmCpu *cpu, uint64_t clock, uint32_t left) {
         ++spin.audit.cut;
     }
 #endif
-    if (Proof *proof = findProof(spin, now)) {
-#ifdef FROND_SPIN_AUDIT
-        if (auditBegin(cpu, *proof, clock)) {
-            if (spin.audit.engine) return SpinNext::run;
-            spin.recording = true;
-            spin.nextClock = clock;
-            spin.nextPc = pc;
-            spin.recheck = false;
-            return SpinNext::record;
-        }
-#endif
-        return hold(cpu, *proof, clock, left);
-    }
+    if (Proof *proof = findProof(spin, now)) return use(cpu, *proof, clock, left);
     Head &head = headFor(spin, pc);
     const bool again = head.clock && clock - head.clock <= kMostClocks && same(head.state, now);
     head.clock = clock;
@@ -918,16 +955,10 @@ SpinNext spinAtTrap(ArmCpu *cpu, uint64_t clock, uint32_t left) {
     if (!affordable(spin, clock)) return SpinNext::run;
     spin.recording = true;
     spin.head = &head;
-    spin.start = now;
-    spin.began = spin.nextClock = clock;
+    spin.noted = spin.nextClock = clock;
     spin.nextPc = pc;
-    spin.recheck = false;
-    spin.notes.clear();
-    spin.steps.clear();
-    spin.touches.clear();
-    std::memset(spin.slots.data(), 0, kSlots * sizeof spin.slots[0]);
-    // So every translation in the pass comes from tables it notes.
-    mmuTlbInvalidate(cpu->memorySystem.mmu);
+    spin.recheck = spin.restarted = false;
+    beginNotes(cpu, now, clock);
     ++spin.stats.records;
     return SpinNext::record;
 }
@@ -975,6 +1006,17 @@ SpinNext spinBeforeInstruction(ArmCpu *cpu, uint64_t clock, uint32_t left) {
             ++spin.stats.proofs;
             return hold(cpu, *proof, clock, left);
         }
+        // The pass began with the r14 native kernel code left: it has a proof from its end, or is noted again from there.
+        if (lean920(cpu) && !spin.restarted && sameButReturn(now, spin.start)) {
+            if (Proof *proof = findProof(spin, now)) {
+                spin.recording = false;
+                spin.head->failures = 0;
+                spin.head->clock = clock;
+                return use(cpu, *proof, clock, left);
+            }
+            spin.restarted = true;
+            beginNotes(cpu, now, clock);
+        }
     }
     if (!noteInstruction(cpu)) {
         giveUp(cpu);
@@ -1012,6 +1054,8 @@ void cpuSpinPass(ArmCpu *cpu, uint32_t cycles) {
     cpu->spin->heldClock += cycles;
     pass(cpu, *cpu->spin->held, cycles);
 }
+
+void cpuSpinForget(ArmCpu *cpu) { spinForget(cpu->spin); }
 
 void cpuSpinRecheck(ArmCpu *cpu) {
     if (cpu->spin) cpu->spin->recheck = true;
@@ -1054,6 +1098,7 @@ void cpuSetSpinSkip(ArmCpu *, bool) {}
 bool cpuSpinSkipping(ArmCpu *) { return false; }
 void cpuSpinPass(ArmCpu *, uint32_t) {}
 void cpuSpinRecheck(ArmCpu *) {}
+void cpuSpinForget(ArmCpu *) {}
 bool cpuSpinRepeats(ArmCpu *, uint32_t, const uint32_t *) { return false; }
 bool cpuSpinStopped(ArmCpu *, uint32_t) { return false; }
 bool cpuSpinRecording(const ArmCpu *) { return false; }

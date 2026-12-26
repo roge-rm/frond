@@ -305,11 +305,13 @@ void cpuJitPollSkips(uint64_t *skips, uint64_t *cycles);
 void cpuSetPollPeek(ArmCpu *cpu, bool (*peek)(void *, uint32_t, uint32_t *), void *context);
 // Fast skip of a Windows CE program's idle loop (spin_skip.h), for this CPU. While cpuSpinSkipping says so the board can
 // pass time with cpuSpinPass in place of cpuCycle, up to its next event. It has to call cpuSpinRecheck after anything
-// but the CPU may have written RAM.
+// but the CPU may have written RAM, and cpuSpinForget when other plain memory a loop reads (flash) changes or stops
+// being plain.
 void cpuSetSpinSkip(ArmCpu *cpu, bool on);
 bool cpuSpinSkipping(ArmCpu *cpu);
 void cpuSpinPass(ArmCpu *cpu, uint32_t cycles);
 void cpuSpinRecheck(ArmCpu *cpu);
+void cpuSpinForget(ArmCpu *cpu);
 // For a board whose Fast runs take API traps themselves (S3c2442Machine::runFast). A run ends at a call that comes round
 // with the same registers (cpuSpinRepeats), and doesn't take its trap (cpuSpinStopped, once). At a call and all through a
 // noted pass the board asks cpuSpinStep before each instruction, with the clocks run so far and those left before its
