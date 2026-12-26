@@ -196,10 +196,8 @@ bool UsbHostBridge::Start(SoC* soc, const Config& config, std::string& error) {
                     return desktop ? desktop->Pending() : 0;
                 }};
             backend.serialPoll = [rx, link = uint32_t{0}](uint64_t now, uint32_t ups) mutable {
-                auto* desktop = rx->UsbSerialDesktop();
-                if (!desktop) return;
-                if (std::exchange(link, ups) != ups) desktop->Restart();
-                desktop->Poll(now);
+                if (std::exchange(link, ups) != ups) rx->DropUsbSerialDesktop();
+                if (auto* desktop = rx->UsbSerialDesktop()) desktop->Poll(now);
             };
         }
         backend.sync = ActiveSyncWait(rx);

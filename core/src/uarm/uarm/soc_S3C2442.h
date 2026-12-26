@@ -153,6 +153,8 @@ class SocS3C2442 : public SoC {
     bool UsbEthernetIn(std::vector<uint8_t>& frame);
     // The desktop behind the cable when the guest's USB is a serial port, nullptr with no ActiveSync started.
     frondNet::ActiveSyncSerial* UsbSerialDesktop();
+    // For a new link: the next UsbSerialDesktop is a new one. A sync that was connected over the old link ends.
+    void DropUsbSerialDesktop() { usbSerialDesktop.reset(); }
 
    protected:
     void OnSetFramebufferDirty() override { redraw = true; }

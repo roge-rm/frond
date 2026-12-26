@@ -2,6 +2,7 @@
 #define FROND_ACTIVE_SYNC_SERIAL_H
 
 // The desktop end of ActiveSync on a USB serial port: CLIENT gets CLIENTSERVER, then PPP to the session's network.
+// For one link: a handheld that comes back needs a new one, and a session it was connected to ends with the old one.
 // Runs on the emulator thread, time is guest nanoseconds.
 
 #include <algorithm>
@@ -22,12 +23,6 @@ class ActiveSyncSerial {
         network.AnswerDhcpInform();
     }
 
-    // The port was opened again: the handshake starts over.
-    void Restart() {
-        matched = 0;
-        reply.clear();
-        ppp.HangUp();
-    }
     void FromDevice(const uint8_t* data, size_t size, uint64_t now) {
         for (size_t i = 0; i < size; ++i) {
             if (matched == request.size()) {
