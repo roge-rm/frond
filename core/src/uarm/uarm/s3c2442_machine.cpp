@@ -270,6 +270,8 @@ S3c2442Machine::~S3c2442Machine() {
 bool S3c2442Machine::loadRam(uint32_t physical, const uint8_t* data, size_t size) {
     if (physical < sdramBase || uint64_t(physical) + size > uint64_t(sdramBase) + options.ramBytes) return false;
     std::memcpy(ramBuffer + (physical - sdramBase), data, size);
+    // The loader does this at a wake too, in the middle of a run.
+    cpuSpinRecheck(cpuCore);
     return true;
 }
 

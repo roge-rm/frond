@@ -158,6 +158,7 @@ namespace {
 S3c2442Options Rx5915Board::options() {
     S3c2442Options options;
     options.ramBytes = 64u << 20;
+    options.spinSkip = true;
     // The ARM920T manual's instruction timings with the unit's measured line fills (67 clocks) and stores come to 2.56
     // clocks an instruction for reading files, 2.63 for a boot and 2.95 for a busy screen. The unit's own file reads give
     // 2.56. This is their mean. flashAccess counts the flash's bus time.
