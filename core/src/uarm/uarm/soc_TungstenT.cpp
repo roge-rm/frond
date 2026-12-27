@@ -508,7 +508,7 @@ uint32_t* SocTungstenT::GetPendingFrame(uint32_t& first, uint32_t& last) {
     const auto now = machine->cycles();
     if (!redraw && now < nextFrame) return nullptr;
     nextFrame = now + CoreHz() / 120;
-    if (!board.tungstenT && machine->sameFrame(lastFrame) && !redraw) return nullptr;
+    if (machine->sameFrame(lastFrame) && !redraw) return nullptr;
     lcdOn = machine->readFrame(rgb565.data());
     if (!lcdOn) rgb565.fill(0);
     const unsigned side = board.screen;
