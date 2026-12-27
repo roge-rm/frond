@@ -2911,10 +2911,12 @@ void SocPXA::EndSerialCheckpoint() {
 
 uint64_t SocPXA::CoreHz() const { return pxaPwrClkCoreHz(pwrClk); }
 uint64_t SocPXA::MinimumHz() {
-    // A T5 or LifeDrive hard reset looks at Power a fixed way into the boot. On a slow host the boot would
-    // otherwise get fewer cycles a guest second and only look after the jammed key is let go.
-    const bool jammedPower = LatePalmBoard() && jammedKey == keyIdPower;
-    return jammedPower || (x51vBoard && x51vBoard->NeedsFullRate()) ? CoreHz() : 0;
+    // A T|X, T5 or LifeDrive hard reset looks at Power a fixed way into the boot. On a slow host the boot would
+    // otherwise get fewer cycles a guest second and only look after the jammed key is let go. The LifeDrive looks
+    // within a second at full rate, and a quarter of it keeps the wait for the key's release short.
+    if (x51vBoard && x51vBoard->NeedsFullRate()) return CoreHz();
+    if (jammedKey != keyIdPower || !deviceTypeIsPalmTxBoard5(GetDeviceType())) return 0;
+    return GetDeviceType() == deviceTypePalmLifeDrive ? CoreHz() / 4 : CoreHz();
 }
 
 uint64_t SocPXA::Run(uint64_t maxCycles, uint64_t cyclesPerSecond) {
