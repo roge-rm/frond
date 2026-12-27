@@ -34,6 +34,7 @@
 #include "arm1136_crc.h"
 #include "jit_fastmem_arena.h"
 #include "jit_kernel_stats.h"
+#include "jit_page_index.h"
 #include "MMU.h"
 #include "pxa270_WMMX.h"
 #include "pxa3xx_WMMX.h"
@@ -271,7 +272,7 @@ struct Stats {
         const char *v = getenv("FROND_JIT_STATS");
         return v && *v && strcmp(v, "0");
     }();
-    uint64_t domainLists = 0, domainSkips = 0, domainPartials = 0;
+    uint64_t domainLists = 0, domainSkips = 0, domainPartials = 0, domainWalks = 0;
     uint64_t arm926ReadHits = 0;
     uint64_t arm926LineAdmits = 0, arm926LineFills = 0;
     uint64_t arm926Refetches = 0, arm926RefetchReady = 0, arm926RefetchInRun = 0, arm926Resumed = 0;
@@ -353,8 +354,8 @@ struct Stats {
             fprintf(stderr, "jit: ARM926 entry refetch attempts %llu ready %llu in-run %llu\n",
                     (unsigned long long)arm926Refetches, (unsigned long long)arm926RefetchReady,
                     (unsigned long long)arm926RefetchInRun);
-        fprintf(stderr, "jit: domainLists %llu domainSkips %llu domainPartials %llu\n", (unsigned long long)domainLists,
-                (unsigned long long)domainSkips, (unsigned long long)domainPartials);
+        fprintf(stderr, "jit: domainLists %llu domainSkips %llu domainPartials %llu domainWalks %llu\n", (unsigned long long)domainLists,
+                (unsigned long long)domainSkips, (unsigned long long)domainPartials, (unsigned long long)domainWalks);
         fprintf(stderr,
                 "jit: codePages %llu unwatched %llu pagesWritten %llu mapChecks %llu mapChanged %llu "
                 "unwatchedDropped %llu fetchDropped %llu msrCpsr %llu writeMaps %llu writeProtects %llu cp15 %llu "
@@ -965,6 +966,9 @@ struct Env final : public A32::UserCallbacks {
     std::vector<uint32_t> gainLog;
     std::array<uint32_t, 2 * (MMU_DOMAIN_UNKNOWN + 1)> gainSeen{};
     std::vector<uint32_t> gainCandidates;
+    // Without keepOn, where each page's entry is in filled, from the first CheckGained on. FROND_JIT_GAIN_VERIFY=1
+    // compares it with a walk of every list at each use and aborts on a miss.
+    JitPageIndex gainAt;
     // Set when an entry was noted with no words; cleared by an invalidation that found none left.
     bool anyUnkept = false;
     // A watched table line: its host address (null when free) and physical address (pa >> 6, 64-byte aligned), a
@@ -2716,6 +2720,7 @@ struct Env final : public A32::UserCallbacks {
             CheckArena();
         }
 #endif
+        if (gainAt) gainAt.Clear(filled);
         for (auto &list : filled) {
             for (const Filled &f : list) {
                 SetPage(f.page, nullptr);
@@ -3743,6 +3748,7 @@ struct Env final : public A32::UserCallbacks {
             if (recordAt.empty()) recordAt.assign(size_t(1) << 20, kNoRecord);
             recordAt[page] = d << 24 | uint32_t(list.size() - 1);
         }
+        if (gainAt) gainAt.Added(page, d, list.size() - 1);
         NoteWords(list.back(), host, write);
     }
 
@@ -3819,13 +3825,17 @@ struct Env final : public A32::UserCallbacks {
             if (CheckGained(d, bits)) return;
         }
         auto &list = filled[d];
-        size_t kept = 0;
-        for (Filled &f : list) {
-            if (!CheckEntry(f, bits)) continue;
-            if (keepOn) recordAt[f.page] = d << 24 | uint32_t(kept);
-            list[kept++] = f;
+        if (keepOn) {
+            size_t kept = 0;
+            for (Filled &f : list) {
+                if (!CheckEntry(f, bits)) continue;
+                recordAt[f.page] = d << 24 | uint32_t(kept);
+                list[kept++] = f;
+            }
+            list.resize(kept);
+        } else {
+            jitFilterList(list, d, gainAt, [&](Filled &f) { return CheckEntry(f, bits); });
         }
-        list.resize(kept);
         domainChecked[d] = true;
         checkedBits[d] = uint8_t(bits);
         gainSeen[d] = uint32_t(gainLog.size());
@@ -3867,8 +3877,8 @@ struct Env final : public A32::UserCallbacks {
     }
 
     // A list last checked at bits, since when only pages in gainLog gained: the full check would change only the
-    // entries of those pages and of pages hintRefused holds, so only those are checked, in list order. False when
-    // there are too many and the caller checks it in full. Only without keepOn (recordAt isn't kept up here).
+    // entries of those pages and of pages hintRefused holds, so only those are checked. False when there are too many
+    // and the caller checks it in full. Only without keepOn (recordAt isn't kept up here).
     [[gnu::noinline]] bool CheckGained(uint32_t d, uint32_t bits) {
         auto &c = gainCandidates;
         c.assign(gainLog.begin() + gainSeen[d], gainLog.end());
@@ -3877,25 +3887,36 @@ struct Env final : public A32::UserCallbacks {
                 if (hintRefused[p]) c.push_back(p);
         if (c.size() > 32) return false;
         stats.domainPartials++;
-        uint64_t filter = 0;
-        for (uint32_t p : c) filter |= uint64_t(1) << (p & 63);
-        auto &list = filled[d];
-        size_t kept = 0;
-        bool dropped = false;
-        for (size_t i = 0; i < list.size(); i++) {
-            Filled &f = list[i];
-            if (((filter >> (f.page & 63)) & 1) && std::find(c.begin(), c.end(), f.page) != c.end() &&
-                !CheckEntry(f, bits)) {
-                dropped = true;
-                continue;
-            }
-            if (dropped) list[kept] = f;
-            kept++;
-        }
-        list.resize(kept);
+        if (!c.empty() && (gainAt || gainAt.Make(filled)) && GainVerify()) VerifyGained();
+        if (!jitFilterPages(filled[d], d, gainAt, c, [&](Filled &f) { return CheckEntry(f, bits); }))
+            stats.domainWalks++;
         gainSeen[d] = uint32_t(gainLog.size());
         if (hintWords) std::erase_if(refusedPages, [&](uint32_t p) { return !hintRefused[p]; });
         return true;
+    }
+
+    static bool GainVerify() {
+        static const bool on = KeepEnv("FROND_JIT_GAIN_VERIFY", false);
+        return on;
+    }
+
+    // FROND_JIT_GAIN_VERIFY: every entry has to be where gainAt says, and every place it says has to have its entry.
+    void VerifyGained() {
+        const auto miss = [](uint32_t page) {
+            fprintf(stderr, "jit: gain verify: page %05x isn't where the index has it\n", page);
+            abort();
+        };
+        size_t entries = 0, places = 0;
+        for (size_t d = 0; d < filled.size(); d++)
+            for (size_t i = 0; i < filled[d].size(); i++) {
+                const uint32_t v = gainAt[filled[d][i].page];
+                if (v == JitPageIndex::kMany) continue;
+                if (v != JitPageIndex::Value(uint32_t(d), i)) miss(filled[d][i].page);
+                entries++;
+            }
+        for (uint32_t page = 0; page < 1u << 20; page++)
+            places += gainAt[page] != JitPageIndex::kNone && gainAt[page] != JitPageIndex::kMany;
+        if (places != entries) miss(~0u);
     }
 
     // An entry for page may now grant more than its list's last CheckDomain left: that list is checked in full next
