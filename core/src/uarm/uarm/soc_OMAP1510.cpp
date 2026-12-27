@@ -340,10 +340,10 @@ struct Lcd {
         nextFrame = cycle + frameCycles;
     }
 
-    // Writes the screen to the top left of out, screenWidth pixels a row.
-    bool readFrame(const BoardMemory& dram, const BoardMemory& sram, unsigned side, uint16_t* out) const {
-        const unsigned pixels = side * side;
-        if (!(control & 1) || (timing[0] & 0x3ff) != side - 1 || (timing[1] & 0x3ff) != side - 1) return false;
+    struct Source { const uint8_t* bytes = nullptr; uint32_t size = 0; };
+    // The palette and pixels on the panel, or nothing with it off or set up wrong.
+    Source frameSource(const BoardMemory& dram, const BoardMemory& sram, unsigned side) const {
+        if (!(control & 1) || (timing[0] & 0x3ff) != side - 1 || (timing[1] & 0x3ff) != side - 1) return {};
         const unsigned n = frame * 4;
         uint32_t top = uint32_t(dmaAddress[n + 1]) << 16 | dmaAddress[n];
         uint32_t bottom = uint32_t(dmaAddress[n + 3]) << 16 | dmaAddress[n + 2];
@@ -355,15 +355,22 @@ struct Lcd {
             top -= base;
             bottom -= base;
         }
-        if (bottom >= size - 1 || top >= bottom || bottom - top < 31) return false;
-        const auto* source = memory.buffer + top;
+        if (bottom >= size - 1 || top >= bottom || bottom - top < 31) return {};
+        return {memory.buffer + top, bottom - top + 2};
+    }
+
+    // Writes the screen to the top left of out, screenWidth pixels a row.
+    bool readFrame(const BoardMemory& dram, const BoardMemory& sram, unsigned side, uint16_t* out) const {
+        const unsigned pixels = side * side;
+        const auto [source, bytes] = frameSource(dram, sram, side);
+        if (!source) return false;
         const auto word = [](const uint8_t* p) { return uint16_t(p[0] | (p[1] << 8)); };
         const unsigned mode = (word(source) >> 12) & 7;
         const unsigned palette = mode == 3 ? 512 : 32;
         const unsigned bits = mode < 4 ? 1u << mode : 16;
         const bool monochrome = control & 2;
         // Only the monochrome panel runs under 8 bits a pixel. It is darkest at the highest level.
-        if ((mode < 3 && !monochrome) || bottom - top + 2 < palette + pixels * bits / 8) return false;
+        if ((mode < 3 && !monochrome) || bytes < palette + pixels * bits / 8) return false;
         const auto at = [&](unsigned i) -> uint16_t& { return out[i / side * Omap1510::screenWidth + i % side]; };
         if (mode < 4) {
             std::array<uint16_t, 256> colours{};
@@ -1828,6 +1835,17 @@ void Omap1510::skippedCycles(uint64_t& idle, uint64_t& poll) const {
 
 bool Omap1510::readFrame(uint16_t* rgb565) const {
     return impl->lcd.readFrame(impl->sdram, impl->sram, impl->board.screen, rgb565);
+}
+
+bool Omap1510::sameFrame(LcdFrame& last) const {
+    const auto source = impl->lcd.frameSource(impl->sdram, impl->sram, impl->board.screen);
+    if (!source.bytes) return last = {}, false;
+    if (last.control == impl->lcd.control && last.bytes.size() == source.size &&
+        !std::memcmp(last.bytes.data(), source.bytes, source.size))
+        return true;
+    last.control = impl->lcd.control;
+    last.bytes.assign(source.bytes, source.bytes + source.size);
+    return false;
 }
 
 uint8_t Omap1510::backlight() const { return impl->pwl[1] & 1 ? impl->pwl[0] : 0; }

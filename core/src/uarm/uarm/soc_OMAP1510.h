@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #include "savestate/ChunkTypeUarm.h"
 #include <memory>
@@ -109,6 +110,9 @@ class Omap1510 {
     uint8_t* sdram();
     const uint8_t* sdram() const;
     bool readFrame(uint16_t* rgb565) const;
+    // Whether the panel shows what's in last, which then holds what it shows now.
+    struct LcdFrame { uint32_t control = 0; std::vector<uint8_t> bytes; };
+    bool sameFrame(LcdFrame& last) const;
     uint8_t backlight() const;
     void setPen(int x, int y, bool down);
     void setKey(unsigned row, unsigned column, bool down);
