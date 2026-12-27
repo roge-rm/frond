@@ -100,8 +100,10 @@ inline bool settleMicrodrive(const std::filesystem::path& folder, SocPXA& soc, c
         !std::equal(token.begin(), token.end(), header + 16))
         return false;
     const auto crc = frondSdFile::get32(header + 48);
+    // With the overlay kept, a page the guest has changed since the journal stays as the guest has it.
     const auto apply = [&](uint64_t offset, const uint8_t* data, size_t length) {
-        return soc.WriteMicrodriveBase(offset, data, length);
+        return resetOverlay ? soc.WriteMicrodriveBase(offset, data, length)
+                            : soc.RebaseMicrodrive(offset, data, length);
     };
     if (!scan(fd.fd, bytes, uint64_t(size), true, crc, apply) ||
         !scan(fd.fd, bytes, uint64_t(size), false, crc, apply) || !soc.FlushMicrodrive() ||

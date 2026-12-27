@@ -35,6 +35,8 @@ struct MicrodriveDisk {
     bool FlushImage() const;
     bool ForEachChange(const CardBacking::OverlayFn& fn) const;
     bool WriteBase(uint64_t offset, const void* data, size_t count) const;
+    // Changes the image under the overlay, keeping what the guest sees.
+    bool Rebase(uint64_t offset, const void* data, size_t count) const;
     bool ResetOverlay() const;
 };
 
