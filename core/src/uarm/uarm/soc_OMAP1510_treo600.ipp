@@ -11,6 +11,8 @@ struct Treo600 {
     std::array<uint16_t, 64> codec{};
     uint16_t latch = 0;
     std::array<uint8_t, 4> oneWire{};
+    // The battery's gauge, read as a DS2760. The DAL counts percent against 1750 mAh.
+    Ds2761 gauge{1750};
     // The boot code sets these up and nothing here depends on them.
     std::array<uint32_t, setupAddresses.size()> setup{};
     // A register read waits here for the next frame back.
@@ -105,17 +107,23 @@ struct Treo600 {
         return std::min(1.0f, std::pow(10.0f, float(8 - (pcm & 0x1f) - output) * 1.5f / 20));
     }
 
-    // Nothing answers on the 1-Wire line, so the DAL runs without its battery gauge.
+    // The 1-Wire block: byte to send, byte received, control and interrupt status. Transfers finish at once.
     bool accessOneWire(unsigned offset, bool write, uint32_t& value) {
+        constexpr unsigned initialise = 0x04, present = 0x08, go = 0x10, readBit = 0x02;
         if (offset & 3) return false;
-        auto& reg = oneWire[offset / 4];
         if (offset == 4 || offset == 0xc) {
-            if (!write) value = offset == 4 ? 0xff : 0;
+            if (!write) value = oneWire[offset / 4];
             return true;
         }
+        auto& reg = oneWire[offset / 4];
         readWrite(reg, write, value);
-        // Transfers finish at once.
-        if (offset == 8) reg &= ~0x18;
+        if (offset != 8 || !write || !(reg & go)) return true;
+        if (reg & initialise) {
+            gauge.BusReset();
+            reg |= present;
+        } else if (reg & readBit) oneWire[1] = gauge.Transfer(0xff);
+        else gauge.Transfer(oneWire[0]);
+        reg &= ~go;
         return true;
     }
 
@@ -128,7 +136,7 @@ struct Treo600 {
         return false;
     }
 
-    bool valid() const { return sentAt < sendWords && receivedAt < receiveWords && touchStep < 3; }
+    bool valid() const { return sentAt < sendWords && receivedAt < receiveWords && touchStep < 3 && gauge.StateValid(); }
 
     template <class Helper>
     void state(Helper& h) {
@@ -139,5 +147,9 @@ struct Treo600 {
         for (auto& word : sent) h.Do16(word);
         for (auto& word : received) h.Do16(word);
         h.Do8(sentAt).Do8(receivedAt).Do8(touchStep).Do8(touchWait).Do64(keys);
+        h.DoBuffer(gauge.memory.data(), gauge.memory.size()).Do32(gauge.index);
+        uint8_t phase = uint8_t(gauge.phase);
+        h.Do8(phase);
+        gauge.phase = Ds2761::Phase(phase);
     }
 };

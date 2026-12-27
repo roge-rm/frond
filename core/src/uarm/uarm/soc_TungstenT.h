@@ -124,6 +124,9 @@ class SocTungstenT final : public SoC, public RomPace {
     const uint32_t flashVirtualBase;
     const size_t norBytes;
     std::vector<uint8_t> firmware;
+    // The ROM the Treo 600's boot code unpacks from its flash and runs at flashVirtualBase. The others run the flash.
+    std::vector<uint8_t> unpackedRom;
+    const std::vector<uint8_t>& Rom() const { return board.treo600 ? unpackedRom : firmware; }
     std::unique_ptr<Omap1510> machine;
     std::unique_ptr<SerialPort> serialPort;
     std::unique_ptr<InfraredPort> infraredPort;

@@ -15,6 +15,7 @@
 #include "BluetoothUartMessaging.h"
 #include "CPU.h"
 #include "audio_queue.h"
+#include "ds2761.h"
 #include "MMU.h"
 #include "RAM.h"
 #include "ROM.h"
@@ -66,6 +67,8 @@ constexpr unsigned mmcDetect = 4, mmcLock = 8;   // An MPUIO pin and a GPIO pin
 constexpr unsigned mmcIrq = 23, mmcTransmit = 21, mmcReceive = 22;
 constexpr uint32_t mmcClock = 48000000;
 constexpr unsigned cameraIrq = 1, connectorPin = 5, jackPin = 14, chargerPin = 2;
+// The Treo 600's charging signal on GPIO, and external power on MPUIO.
+constexpr unsigned chargingPin = 2, powerPin = 0;
 constexpr std::array<unsigned, 3> mpuTimerIrq{26, 30, 16};
 
 struct InputPins {
@@ -670,7 +673,20 @@ struct Omap1510::Impl {
         cpuSetSlowPath(cpu, SLOW_PATH_REASON_RESCHEDULE);
     }
 
+    static uint32_t codeSum(const uint8_t* code, unsigned size) {
+        uint32_t hash = 2166136261;
+        for (unsigned n = 0; n < size; ++n) hash = (hash ^ code[n]) * 16777619;
+        return hash;
+    }
+
     bool dalCode(uint32_t address, unsigned size, uint32_t expected) {
+        if (board.treo600) {
+            // Its boot code unpacks the DAL into RAM.
+            uint32_t pa = 0;
+            return (address & 0x3ff) + size <= 0x400 && cpuArm920PeekWord(core, address & ~3u, nullptr, &pa) &&
+                   (pa += address & 3) >= sdramBase && pa - sdramBase <= sdram.data.size - size &&
+                   codeSum(sdram.data.buffer + (pa - sdramBase), size) == expected;
+        }
         if (address < board.flashBase || address - board.flashBase > flashSize - size ||
             (address & 0x3ff) + size > 0x400)
             return false;
@@ -679,9 +695,7 @@ struct Omap1510::Impl {
         if (!cpuArm920PeekWord(core, address, nullptr, &pa) || pa != ((address & ~3u) - board.flashBase))
             return false;
         const auto* code = static_cast<const uint8_t*>(romGetPeepholeBuffer(rom)) + address - board.flashBase;
-        uint32_t hash = 2166136261;
-        for (unsigned n = 0; n < size; ++n) hash = (hash ^ code[n]) * 16777619;
-        return hash == expected;
+        return codeSum(code, size) == expected;
     }
 
     bool idleRam(uint32_t va, unsigned size, bool write, uint32_t& pa) {
@@ -2040,6 +2054,18 @@ void Omap1510::setHeadphones(bool in) {
 
 void Omap1510::setBattery(unsigned percent, bool charger) {
     if (!impl->board.battery) return;
+    if (impl->board.treo600) {
+        const BatteryPower power{BatteryPower::Mode::level, percent, charger};
+        auto& gauge = impl->extras.treo.gauge;
+        gauge.SetBattery(power);
+        gauge.SetCurrent(power, charger);
+        impl->inputChanged = true;
+        impl->gpio.setInput(chargingPin, power.ChargeInProgress());
+        impl->mpuio.setInput(powerPin, charger);
+        impl->setPending(impl->level1, 14, impl->gpio.status & ~impl->gpio.mask);
+        impl->setPending(impl->level2, 5, impl->mpuio.status & ~impl->mpuio.mask);
+        return;
+    }
     // The DALs' curves, in hundredths of a volt.
     static constexpr uint16_t curve[11]{371, 374, 377, 380, 383, 386, 389, 392, 397, 403, 409};
     static constexpr uint16_t zire21Curve[11]{372, 374, 376, 378, 380, 384, 389, 394, 398, 404, 409};

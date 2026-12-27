@@ -12,6 +12,7 @@
 #include "device_configuration.h"
 #include "patch_dispatch.h"
 #include "syscall_dispatch.h"
+#include "treo600_import.h"
 
 namespace {
 constexpr uint64_t nsPerSecond = 1000000000;
@@ -72,6 +73,8 @@ IdleSites idleSitesFor(DeviceType5 device) {
         case deviceTypePalmTungstenE: return {0xa77cc, 0x8136d};
         case deviceTypePalmZire21: return {0xa2a6c, 0x80bc1};
         case deviceTypePalmZire71: return {0xa6b64, 0x8137d};
+        // In the ROM its flash unpacks to.
+        case deviceTypePalmTreo600: return {0x952ac, 0x66509};
         default: return {};
     }
 }
@@ -184,7 +187,8 @@ SocTungstenT::SocTungstenT(const uint8_t* nor, DeviceType5 device)
     machine = NewMachine();
     ramSize = deviceProfile5(device)->minRam;
     displayConfiguration = deviceConfigurationDisplayConfigForDevice(GetDeviceType(), GetDisplayMode());
-    if (!paceDiscoverZodiac(&paceSites, flashVirtualBase, firmware.data(), norBytes)) paceSites = {};
+    if (board.treo600) unpackedRom = treo600Firmware::RomImage(nor, norBytes);
+    if (!paceDiscoverZodiac(&paceSites, flashVirtualBase, Rom().data(), board.treo600 ? unpackedRom.size() : norBytes)) paceSites = {};
     AttachMachine();
     syscallDispatch = initSyscallDispatch(this);
 }
@@ -634,7 +638,7 @@ bool SocTungstenT::PrepareM68kSupport() {
     const uint32_t first = paceSites.entry, last = paceSites.calloutSyscall + 4;
     std::vector<uint8_t> code(last - first);
     paceMapped = cpuInspectRead(cpu, first, code.data(), uint32_t(code.size())) &&
-                 !std::memcmp(code.data(), firmware.data() + (first - flashVirtualBase), code.size());
+                 !std::memcmp(code.data(), Rom().data() + (first - flashVirtualBase), code.size());
     return paceMapped;
 }
 
@@ -717,12 +721,12 @@ bool SocTungstenT::WakeIdle() {
     const auto idle = idleSitesFor(device);
     if (!idle.doze) return false;
     const uint32_t doze = flashVirtualBase + idle.doze, idleReturn = flashVirtualBase + idle.idleReturn;
-    if (guestCall || !paceMapped || Halted() || PowerSleeping() || doze - flashVirtualBase + dozeSize > firmware.size() ||
+    if (guestCall || !paceMapped || Halted() || PowerSleeping() || doze - flashVirtualBase + dozeSize > Rom().size() ||
         syscallDispatchInProgress(syscallDispatch))
         return false;
     uint8_t code[dozeSize];
     if (!cpuInspectRead(cpu, doze, code, dozeSize) ||
-        std::memcmp(code, firmware.data() + (doze - flashVirtualBase), dozeSize))
+        std::memcmp(code, Rom().data() + (doze - flashVirtualBase), dozeSize))
         return false;
     const uint64_t end = machine->cycles() + CoreHz() / 2;
     bool leave = false;
@@ -741,9 +745,9 @@ bool SocTungstenT::WakeIdle() {
                    (words[0] == 0xe59fc004 && words[1] == 0xe08cc00f && words[2] == 0xe12fff1c);
         };
         if (!cpuInspectRead(cpu, r[9] - 8, &boot, 4) || !cpuInspectRead(cpu, boot + 0x2e8, &hook, 4) || (hook & 3) ||
-            hook < flashVirtualBase || hook - flashVirtualBase + sizeof(words) > firmware.size() ||
+            hook < flashVirtualBase || hook - flashVirtualBase + sizeof(words) > Rom().size() ||
             !cpuInspectRead(cpu, hook, words, sizeof(words)) || !entry() ||
-            std::memcmp(words, firmware.data() + (hook - flashVirtualBase), sizeof(words)))
+            std::memcmp(words, Rom().data() + (hook - flashVirtualBase), sizeof(words)))
             return false;
         cpuSetReg(cpu, 15, hook);
         return true;

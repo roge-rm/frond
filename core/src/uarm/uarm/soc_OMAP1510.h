@@ -64,7 +64,7 @@ struct Omap1510Board {
     bool camera = false;
     // A headphone jack that reads high on GPIO14 with a plug in.
     bool jack = false;
-    // The host sets the battery level, and the charger on MPUIO2.
+    // The host sets the battery level and charger, which is on MPUIO2 except on the Treo 600.
     bool battery = false;
     // Every GPIO pin reads as the MPU's. The Zire 21's DAL opens one more event for each other pin at every sleep.
     bool ownsPins = false;
@@ -82,8 +82,8 @@ inline constexpr Omap1510Board zire21Board{126000000, 8u << 20, 0x3b57402f, 0x00
 inline constexpr Omap1510Board zire71Board{144000000, 16u << 20, 0x1b47002f, 0x0040, 0x0014, false, false, false, 0x30000000, {0, 6, 0x3a6df0e8},
                                            Omap1510Slider::openHigh, 320, true, false, Omap1510Mmc::onLow, false, true, true, true};
 // OMAP1510. Runs its own boot card from 0. The charger, cable, headset and radio inputs rest high.
-inline constexpr Omap1510Board treo600Board{144000000, 32u << 20, 0x1b47002f, 0xffff, 0xffff, false, false, false, 0x40000000, {},
-                                            Omap1510Slider::none, 160, false, true};
+inline constexpr Omap1510Board treo600Board{144000000, 32u << 20, 0x1b47002f, 0xffff, 0xffff, false, false, false, 0x40000000, {0, 4, 0x058161d8},
+                                            Omap1510Slider::none, 160, false, true, Omap1510Mmc::none, false, false, false, true};
 
 class Omap1510 {
    public:
