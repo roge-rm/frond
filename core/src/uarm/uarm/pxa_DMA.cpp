@@ -50,6 +50,7 @@ struct PxaDma {
     struct PxaDmaChannel channels[32];
     uint32_t runningChannels;  // rebuilt from channel status on load
     bool pxa3xx;
+    bool waitForRequest;  // the DMA task sleeps while no running channel has work
     uint64_t memoryWrites;  // bursts to RAM, not saved
     uint32_t startedChannels;  // got work since pxaDmaPeriodicSteps, not saved
     uint8_t CMR[102];  // channel map registers	[  we store lower 8 bits only :-)  ]
@@ -404,7 +405,7 @@ static bool pxaDmaPrvChannelRegWrite(struct PxaDma* dma, uint_fast8_t channel, u
     struct PxaDmaChannel* ch = &dma->channels[channel];
     bool checkForStart = false, maybeStart = false;
     uint32_t prevCsr = ch->CSR;
-    const bool waiting = dma->pxa3xx && pxaDmaPrvChannelRunningByCsrVal(prevCsr) && !pxaDmaPrvChannelHasWork(*ch);
+    const bool waiting = dma->waitForRequest && pxaDmaPrvChannelRunningByCsrVal(prevCsr) && !pxaDmaPrvChannelHasWork(*ch);
 
     if (reg == REG_DAR) {
         // fprintf(stderr, "DAR[%d] set to 0x%08x\n", channel, val);
@@ -513,8 +514,8 @@ void pxaDmaExternalReq(struct PxaDma* dma, uint_fast8_t chNum, bool requested) {
         else if (!(dma->channels[ch].CSR & 0x100)) {  // already pending? do nothing
 
             dma->channels[ch].CSR |= 0x100;  // req pend
-            // On PXA3xx the CPU can batch while a channel waits for this request.
-            if (dma->pxa3xx && pxaDmaPrvChannelRunning(dma, dma->channels + ch)) {
+            // The task may be asleep while a channel waits for this request.
+            if (dma->waitForRequest && pxaDmaPrvChannelRunning(dma, dma->channels + ch)) {
                 dma->startedChannels |= uint32_t{1} << ch;
                 dma->reschedule.rescheduleCb(dma->reschedule.ctx, RESCHEDULE_TASK_DMA);
             }
@@ -699,7 +700,7 @@ struct PxaDma* pxaDmaInit(struct ArmMem* physMem, struct Reschedule reschedule, 
 
     memset(dma, 0, sizeof(*dma));
     dma->ic = ic;
-    dma->pxa3xx = pxa3xx;
+    dma->pxa3xx = dma->waitForRequest = pxa3xx;
     dma->reschedule = reschedule;
     dma->mem = physMem;
 
@@ -711,8 +712,10 @@ struct PxaDma* pxaDmaInit(struct ArmMem* physMem, struct Reschedule reschedule, 
     return dma;
 }
 
+void pxaDmaSetWaitForRequest(struct PxaDma* dma) { dma->waitForRequest = true; }
+
 bool pxaDmaTaskRequired(struct PxaDma* dma) {
-    if (!dma->pxa3xx) return dma->runningChannels != 0;
+    if (!dma->waitForRequest) return dma->runningChannels != 0;
     for (uint32_t running = dma->runningChannels; running; running &= running - 1)
         if (pxaDmaPrvChannelHasWork(dma->channels[__builtin_ctz(running)])) return true;
     return false;

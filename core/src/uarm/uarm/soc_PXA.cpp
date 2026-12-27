@@ -635,7 +635,10 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
         // other PXA Palms read the host's clock.
         return uint32_t(static_cast<SocPXA*>(context)->GetTime() / 1_sec);
     }, this);
-    if (latePalm) timerBatch = 3250;
+    if (latePalm) {
+        timerBatch = 3250;
+        pxaDmaSetWaitForRequest(dma);
+    }
     ffUart = pxaUartInit(mem, rescheduleCb, ic, PXA_FFUART_BASE, PXA_I_FFUART, socRev == 2);
     stUart = pxaUartInit(mem, rescheduleCb, ic, PXA_STUART_BASE, PXA_I_STUART, socRev == 2);
     btUart = pxaUartInit(mem, rescheduleCb, ic, PXA_BTUART_BASE, PXA_I_BTUART, socRev == 2);
