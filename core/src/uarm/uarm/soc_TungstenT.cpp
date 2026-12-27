@@ -62,6 +62,20 @@ KeyTable keysFor(DeviceType5 device) {
     }
 }
 
+// Offsets in the NOR of the DAL's doze and of the Thumb address in the idle loop it returns to. The T2's NOR has an
+// unused copy of the DAL at its start.
+struct IdleSites { uint32_t doze, idleReturn; };
+IdleSites idleSitesFor(DeviceType5 device) {
+    switch (device) {
+        case deviceTypeTungstenT: return {0x1a9f0, 0x9495};
+        case deviceTypeTungstenT2: return {0x1fe470, 0x1ed0c1};
+        case deviceTypePalmTungstenE: return {0xa77cc, 0x8136d};
+        case deviceTypePalmZire21: return {0xa2a6c, 0x80bc1};
+        case deviceTypePalmZire71: return {0xa6b64, 0x8137d};
+        default: return {};
+    }
+}
+
 const Omap1510Board& boardFor(DeviceType5 device) {
     switch (device) {
         case deviceTypePalmTungstenE: return tungstenEBoard;
@@ -655,13 +669,11 @@ bool SocTungstenT::RunToStop(const uint32_t* stops, unsigned count, bool leave, 
 // waiting with no timeout gets a nilEvent. EvtWakeup returns to the doze's caller. At most half a second of guest
 // time; false with nothing changed if the code differs or the guest doesn't idle.
 bool SocTungstenT::WakeIdle() {
-    // The DAL that runs: at the start of the T's NOR, further in on the T2 (its NOR has an unused copy at the start).
     // The doze writes IDLECT1, opens IRQs once and returns to the idle loop.
     constexpr uint32_t dozeSize = 0x60;
-    if (!deviceTypeIsTungstenSlider5(device)) return false;
-    const bool t2 = device == deviceTypeTungstenT2;
-    const uint32_t dalBase = flashVirtualBase + (t2 ? 0x1e4080 : 0x480);
-    const uint32_t doze = dalBase + (t2 ? 0x1a3f0 : 0x1a570), idleReturn = dalBase + (t2 ? 0x9034 : 0x9008) + 13;
+    const auto idle = idleSitesFor(device);
+    if (!idle.doze) return false;
+    const uint32_t doze = flashVirtualBase + idle.doze, idleReturn = flashVirtualBase + idle.idleReturn;
     if (guestCall || !paceMapped || Halted() || PowerSleeping() || doze - flashVirtualBase + dozeSize > firmware.size() ||
         syscallDispatchInProgress(syscallDispatch))
         return false;
@@ -678,11 +690,16 @@ bool SocTungstenT::WakeIdle() {
             leave = true;
             continue;
         }
-        // The EvtWakeup entry (an ARM branch) from the Boot table r9 points at, only while it is still the ROM's.
-        uint32_t boot = 0, hook = 0, words[1]{};
+        // The EvtWakeup entry (an ARM branch, or the later ROMs' veneer to Thumb) from the Boot table r9 points at,
+        // only while it is still the ROM's.
+        uint32_t boot = 0, hook = 0, words[3]{};
+        const auto entry = [&] {
+            return (words[0] & 0xff000000) == 0xea000000 ||
+                   (words[0] == 0xe59fc004 && words[1] == 0xe08cc00f && words[2] == 0xe12fff1c);
+        };
         if (!cpuInspectRead(cpu, r[9] - 8, &boot, 4) || !cpuInspectRead(cpu, boot + 0x2e8, &hook, 4) || (hook & 3) ||
             hook < flashVirtualBase || hook - flashVirtualBase + sizeof(words) > firmware.size() ||
-            !cpuInspectRead(cpu, hook, words, sizeof(words)) || (words[0] & 0xff000000) != 0xea000000 ||
+            !cpuInspectRead(cpu, hook, words, sizeof(words)) || !entry() ||
             std::memcmp(words, firmware.data() + (hook - flashVirtualBase), sizeof(words)))
             return false;
         cpuSetReg(cpu, 15, hook);
