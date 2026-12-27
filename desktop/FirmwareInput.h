@@ -32,6 +32,8 @@
 #include "magiccap_image.h"
 #include "p900_image.h"
 #include "rx5915_image.h"
+#include "lifedrive_import.h"
+#include "tungsten_t5_import.h"
 
 namespace frondFirmware {
 // The devices the desktop starts. Settings and the core get the device's fixed name from
@@ -78,6 +80,36 @@ inline bool keyboardShownByDefault(Device device) { return int(device) != device
 inline constexpr Device treoDevice = static_cast<Device>(deviceTypeTreo650);
 inline constexpr Device tungstenT5Device = static_cast<Device>(deviceTypePalmTungstenT5);
 inline constexpr Device lifeDriveDevice = static_cast<Device>(deviceTypePalmLifeDrive);
+// Takes Palm's updater, kept as it is. The core makes the new machine's storage from it.
+inline bool isPalmUpdater(Device device) { return device == tungstenT5Device || device == lifeDriveDevice; }
+
+struct PalmUpdater {
+    Device device{Device::automatic};
+    bool stock{false};
+};
+// Reading and unpacking an updater is slow, so each file is looked at once. other also takes one that isn't
+// the stock updater.
+inline PalmUpdater palmUpdater(QFile& file, bool other = false) {
+    const auto size = size_t(file.size());
+    const bool known = tungstenT5Firmware::UpdaterSize(size) || lifeDriveFirmware::UpdaterSize(size);
+    if ((!known && !other) || size < 4 || size > (64u << 20)) return {};
+    struct Seen { QDateTime modified; size_t size{}; bool other{}; PalmUpdater updater; };
+    static thread_local QHash<QString, Seen> seen;
+    const QFileInfo info(file);
+    auto& last = seen[info.absoluteFilePath()];
+    if (last.size == size && last.modified == info.lastModified() && (last.other || !other || last.updater.stock)) return last.updater;
+    if (!file.seek(0)) return {};
+    const auto data = file.readAll();
+    const auto* bytes = reinterpret_cast<const uint8_t*>(data.constData());
+    const auto length = size_t(data.size());
+    PalmUpdater updater;
+    if (tungstenT5Firmware::IsStockUpdater(bytes, length)) updater = {tungstenT5Device, true};
+    else if (lifeDriveFirmware::IsStockUpdater(bytes, length)) updater = {lifeDriveDevice, true};
+    else if (other && tungstenT5Firmware::IsUpdater(bytes, length)) updater = {tungstenT5Device, false};
+    else if (other && lifeDriveFirmware::IsUpdater(bytes, length)) updater = {lifeDriveDevice, false};
+    last = {info.lastModified(), size, other, updater};
+    return updater;
+}
 inline constexpr Device treo600Device = static_cast<Device>(deviceTypePalmTreo600);
 inline bool isTreo(Device device) { return device == treoDevice; }
 inline treo650Firmware::Variant treoIpl(const QByteArray& bytes) {
@@ -434,7 +466,7 @@ inline bool usbNetwork(Device device) {
 // These cores start on Fast and need an explicit Exact override.
 inline bool coreDefaultsFast(Device device) {
     return isRita(device) || isZaurus(device) || device == Device::zire31 || nandBootDevice(device) || deviceTypeIsPsionEpoc5(int(device)) ||
-           deviceTypeIsPsion5mxFamily5(int(device)) || isTreo(device) || device == tungstenT5Device || device == lifeDriveDevice || int(device) == deviceTypePalmTungstenC || int(device) == deviceTypePalmTungstenT3 || isMde(device) || isH4350(device) || isIpaq210(device) || device == aximX51vDevice || deviceTypeIsPalmOmap15xx5(int(device)) || (isClieSplit(device) && !deviceTypeIsClieNx5(int(device))) || isNokiaN8x0(device) || isRx5915(device);
+           deviceTypeIsPsion5mxFamily5(int(device)) || isTreo(device) || isPalmUpdater(device) || int(device) == deviceTypePalmTungstenC || int(device) == deviceTypePalmTungstenT3 || isMde(device) || isH4350(device) || isIpaq210(device) || device == aximX51vDevice || deviceTypeIsPalmOmap15xx5(int(device)) || (isClieSplit(device) && !deviceTypeIsClieNx5(int(device))) || isNokiaN8x0(device) || isRx5915(device);
 }
 // A 68k device has no JIT to pick and the HP 360LX and Jornadas always run Exact.
 inline bool engineChoice(Device device) {
@@ -759,6 +791,8 @@ inline magiccapImage::Result magiccapRom(QFile& rom) {
 inline Device detectDevice(const QString& norPath) {
     QFile nor(norPath);
     if (!QFileInfo(norPath).isFile() || !nor.open(QIODevice::ReadOnly)) return Device::automatic;
+    if (const auto updater = palmUpdater(nor); updater.device != Device::automatic)
+        return pickerOffers(int(updater.device)) ? updater.device : Device::automatic;
     if (rx5915Firmware(nor) == rx5915Image::Status::accepted) return static_cast<Device>(deviceTypeRx5915);
     if (const auto newton = detectNewton(nor); newton.bootable(true))
         return static_cast<Device>(newton.device);
@@ -820,6 +854,11 @@ inline QString validateRom68k(Device device, QFile& rom, const QString& nandPath
     return {};
 }
 
+inline QString palmUpdaterChoose(Device device) {
+    return device == lifeDriveDevice ? QStringLiteral("Choose Palm's LifeDrive 2.0 updater, the ZIP or the EXE.")
+                                     : QStringLiteral("Choose Palm's Tungsten T5 1.1 updater, the ZIP or the EXE.");
+}
+
 // Readability, geometry and which device the NOR header names; no boot claim.
 // A chosen device is never swapped for another one. 'resolved' gets the device to start.
 // With anyFirmware on, the rx1950 takes any NOR of HP's size, and an empty one reuses storedNorPath.
@@ -841,7 +880,21 @@ inline QString validateFiles(Device chosen, const QString& norPicked, const QStr
                  : nandBootDevice(chosen) ? QStringLiteral("Choose a readable Palm Z22 NAND image.")
                  : isIpaq210(chosen) ? QStringLiteral("Choose HPImage.bin for the HP iPAQ 210.")
                  : isRx5915(chosen) ? QStringLiteral("Choose the DSK1 dump of the HP iPAQ rx5915.")
+                 : isPalmUpdater(chosen) ? palmUpdaterChoose(chosen)
                                       : QStringLiteral("Choose a readable firmware file.");
+    const auto updater = palmUpdater(nor, isPalmUpdater(chosen));
+    if (isPalmUpdater(chosen) || updater.device != Device::automatic) {
+        if (updater.device == Device::automatic) return palmUpdaterChoose(chosen);
+        if (chosen != Device::automatic && chosen != updater.device)
+            return QStringLiteral("This firmware is for the %1. Choose %1.").arg(deviceName(updater.device));
+        if (!pickerOffers(int(updater.device)))
+            return QStringLiteral("The %1 isn't available yet.").arg(deviceName(updater.device));
+        if (!nandPath.isEmpty()) return QStringLiteral("The %1 takes one firmware updater.").arg(deviceName(updater.device));
+        if (!updater.stock && !(unsupported && unsupported->tolerate()))
+            return QStringLiteral("This firmware updater needs Allow unsupported ROMs in Settings.");
+        if (resolved) *resolved = updater.device;
+        return {};
+    }
     rx5915Image::Info rx5915;
     const auto rx5915Status = rx5915Firmware(nor, &rx5915);
     if (rx5915Status == rx5915Image::Status::accepted && (chosen == Device::automatic || isRx5915(chosen))) {

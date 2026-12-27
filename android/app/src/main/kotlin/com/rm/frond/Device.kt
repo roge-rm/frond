@@ -247,9 +247,9 @@ data class Device internal constructor(
     private val tungstenC: Boolean get() = id == "palm-tungsten-c" || id == "palm-tungsten-t3"
     // The image covers the whole flash and the big card ends before it.
     val flashTail: Boolean get() = id == "palm-tungsten-t3"
-    val headphonesSupported: Boolean get() = pxaPalm || tungstenC || zaurus || zire31 || treo650 || h4350 || ipaq210 || rx5915 || jornada720 ||
+    val headphonesSupported: Boolean get() = pxaPalm || tungstenC || zaurus || zire31 || treo650 || palmUpdater || h4350 || ipaq210 || rx5915 || jornada720 ||
         ((clieHhe || cohort == "clie-tj" || clieNx || aximX51v || maemo || id == "apple-emate300") && runs(HEADPHONES))
-    val sdWriteProtection: Boolean get() = pxaPalm || tungstenC || zaurus || zodiac || zire31 || treo650 || h4350 || ipaq210 || rx5915 || tungstenSlider || aximX51v || maemo
+    val sdWriteProtection: Boolean get() = pxaPalm || tungstenC || zaurus || zodiac || zire31 || treo650 || palmUpdater || h4350 || ipaq210 || rx5915 || tungstenSlider || aximX51v || maemo
     // A 68k device's slots take linked card files through frond-68k's sd-, sd2- and ms- commands (SdCard, Cards).
     val linkedCards: Boolean get() = runs68k && storageSlots.isNotEmpty()
     // A 68k grey LCD has a contrast setting; a colour one is shown as the guest draws it.
@@ -284,6 +284,8 @@ data class Device internal constructor(
     val hasSlider: Boolean get() = tungstenSlider || id == "palm-tungsten-t3" || id == "palm-zire-71"
     val tungstenT5: Boolean get() = id == "palm-tungsten-t5"
     val lifeDrive: Boolean get() = id == "palm-lifedrive"
+    // Takes Palm's updater, kept as it is.
+    val palmUpdater: Boolean get() = tungstenT5 || lifeDrive
     val tungstenSlider: Boolean get() = id == TungstenRom.deviceId || id == TungstenRom.t2DeviceId
     val palmOmap31x: Boolean get() = cohort == "palm-omap31x-nor"
     // The Zire 71 starts with its camera covered.
@@ -303,7 +305,7 @@ data class Device internal constructor(
     val jornada720: Boolean get() = cohort == "jornada720-rom"
     val jornada820: Boolean get() = cohort == "jornada820-rom"
     val jornada: Boolean get() = jornada720 || jornada820
-    val hasSecondaryNand: Boolean get() = hasNand && !singleNand && !treo650 && !ipaq210 && !clieSplit
+    val hasSecondaryNand: Boolean get() = hasNand && !singleNand && !treo650 && !ipaq210 && !clieSplit && !palmUpdater
     val firmwareLabel: String get() = when {
         rita -> "Core firmware image"
         os == "newton-os" -> "Newton ROM or MAME ZIP"
@@ -313,7 +315,7 @@ data class Device internal constructor(
         aximX51v -> "Firmware image (.nb0 or ZIP)"
         jornada720 -> "Flash image (.bin or ZIP)"
         jornada820 -> "ROM image"
-        treo650 -> "Firmware updater (ZIP or EXE)"
+        treo650 || palmUpdater -> "Firmware updater (ZIP or EXE)"
         tungstenSlider -> "Split ROM ZIP"
         h4350 -> "DiskOnChip image"
         nokiaN900 -> "Prepared machine"
@@ -375,7 +377,7 @@ data class Device internal constructor(
     // A 68k device has no JIT to pick and the HP 360LX and Jornadas always run Exact.
     val engineChoice: Boolean get() = !runs68k && !hp360lx && !jornada && os != "newton-os" && cohort != "magic-cap-rom"
     // These cores need an explicit Exact override.
-    val coreDefaultsFast: Boolean get() = rita || tungstenC || zaurus || epoc || zire31 || nandBoot || h4350 || deviceEmulator || ipaq210 || treo650 || tungstenT5 || lifeDrive || tungstenSlider || palmOmap31x || (clieSplit && !clieNx) || aximX51v || nokiaN8x0 || rx5915
+    val coreDefaultsFast: Boolean get() = rita || tungstenC || zaurus || epoc || zire31 || nandBoot || h4350 || deviceEmulator || ipaq210 || treo650 || palmUpdater || tungstenSlider || palmOmap31x || (clieSplit && !clieNx) || aximX51v || nokiaN8x0 || rx5915
     val buttons: List<String> get() = buttonsText.split('|')
 
     internal fun unresolvedFirmware(): Device = withFirmware(firmwareVariants.firstOrNull { !it.powerSupported })

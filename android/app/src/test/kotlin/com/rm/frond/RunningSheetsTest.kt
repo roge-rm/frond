@@ -369,7 +369,7 @@ class RunningSheetsTest {
     }
 
     @Test fun headphoneAndWriteProtectControlsFollowTheBoard() {
-        val armPalms = setOf("palm-tx", "palm-e2", "palm-e2-franken", "palm-zire-31", "palm-zire-72", "palm-treo650", "palm-tungsten-c", "palm-tungsten-t3")
+        val armPalms = setOf("palm-tx", "palm-e2", "palm-e2-franken", "palm-zire-31", "palm-zire-72", "palm-treo650", "palm-tungsten-c", "palm-tungsten-t3", "palm-tungsten-t5")
         for (device in Device.entries) {
             val supported = device.id in armPalms || device.h4350 || device.ipaq210 || device.rx5915
             assertEquals(device.id, supported || device.zaurus || device.jornada720 ||

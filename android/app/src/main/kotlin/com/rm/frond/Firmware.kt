@@ -17,6 +17,7 @@ object Firmware {
             device.treo650 -> TreoFirmware.pair(context).first
             device.ipaq210 -> File(folder(context, device), IPAQ210_IMAGE.name)
             device.clieSplit -> File(folder(context, device), "firmware.zip")
+            device.palmUpdater -> File(folder(context, device), "updater.bin")
             device.deviceEmulator -> {
                 val directory = folder(context, device)
                 DeviceEmulator.installed(directory).firstOrNull()?.let { File(directory, "${it.id}.bin") }
@@ -59,6 +60,7 @@ object Firmware {
         // The import and native runner both hash the iPAQ update. Checking readiness just reads the header.
         if (device.ipaq210) return ipaq210Update(primary)
         if (device.clieSplit) return clieHheZip(primary)
+        if (device.palmUpdater) return PalmUpdater.stored(primary)
         if (device.aximX51v) return x51vStoredImage(primary)
         // Checked whole at import and by the core at start.
         if (device.rx5915) return Rx5915FirmwareNative.accepted(primary.path, false)
@@ -446,6 +448,7 @@ object Firmware {
     }
 
     fun detect(nor: File): Device? {
+        PalmUpdater.inspect(nor)?.let { return Device.byId(it.id) }
         P900FirmwareNative.detect(nor.path)?.let { return Device.byId(it) }
         NewtonFirmwareNative.device(nor)?.let { return it }
         magicCapDevice(nor)?.let { return it }
@@ -918,6 +921,7 @@ object Firmware {
             device?.aximX51v == true -> X51V_MAX_IMAGE_BYTES
             device?.rx5915 == true -> RX5915_MAX_IMAGE_BYTES
             device?.clieSplit == true -> CLIE_HHE_MAX_ARCHIVE
+            device?.palmUpdater == true -> PalmUpdater.MAX_BYTES
             device?.rx1950 == true -> RX1950_NBF_MAX
             device == null -> maxOf(DeviceEmulator.MAX_IMAGE_BYTES, NOKIA_N8X0_NAND_BYTES)
             device.deviceEmulator -> DeviceEmulator.MAX_IMAGE_BYTES
@@ -936,6 +940,7 @@ object Firmware {
         else if (device?.jornada720 == true) JornadaFirmwareNative.CHOOSE_720
         else if (device?.jornada820 == true) JornadaFirmwareNative.CHOOSE_820
         else if (device?.clieSplit == true) CLIE_HHE_CHOOSE
+        else if (device?.palmUpdater == true) PalmUpdater.choose(device)
         else if (device?.rx1950 == true && anyFirmware) RX1950_ANY_SIZE
         else if (device?.rx1950 == true) "The NOR image must be CEBL.nbf from HP's WM5 ROM 1.01.00 ENG."
         else if (device?.h4350 == true) H4350_DOC_REQUIRED
@@ -967,6 +972,12 @@ object Firmware {
                     }
                 }
             }
+            if (PalmUpdater.inspect(to) != null) {
+                val error = PalmUpdater.rejection(to, device)
+                if (error != null) to.delete()
+                return error
+            }
+            if (device?.palmUpdater == true) return null
             Rx5915FirmwareNative.rejection(to.path, device?.rx5915 == true, device == null)?.let {
                 to.delete()
                 return it
@@ -1065,6 +1076,7 @@ object Firmware {
     // Returns a message to show, or null when the files are fine. nand is null when none was chosen.
     fun check(device: Device, nor: File, nand: File?, anyFirmware: Boolean = false,
               unsupported: Unsupported? = null, stored: Boolean = false): String? {
+        if (device.palmUpdater || PalmUpdater.inspect(nor) != null) return PalmUpdater.check(device, nor, nand, unsupported)
         if (device.os == "newton-os") {
             val allowOther = anyFirmware || unsupported?.allowed == true
             NewtonFirmwareNative.error(nor, true, allowOther)?.let { return it }

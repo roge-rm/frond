@@ -41,7 +41,7 @@ class PalmButtons(private val device: Device, private val link: ControlLink, pri
         }
     }
 
-    // The guest's own screen orientation, which moves the TX's status bar, or null when the core can't
+    // The guest's own screen orientation, which moves the TX's and T5's status bar, or null when the core can't
     // read it. Then there's no tap, as a guess could land inside the running app.
     private fun orientation(): String? {
         if (!device.rotatingStatusBar) return PORTRAIT
@@ -124,7 +124,7 @@ class PalmButtons(private val device: Device, private val link: ControlLink, pri
         // Where Home and Menu are in the core's pen coordinates (screen pixels, the silkscreen below
         // the screen), for the guest's orientation. E2 and Zire 72: the left column of the 320x120
         // silkscreen, the middle of the ROM's Home and Menu areas.
-        // TX: Menu is the second icon of the status bar, along the bottom of its 320x480 screen in
+        // TX and Tungsten T5: Menu is an icon of the status bar, along the bottom of its 320x480 screen in
         // portrait. The status bar's rotate icon turns it to reverse landscape, which puts the bar
         // along the top, its icons in reverse. Other orientations aren't measured, so no tap.
         fun tapPoint(device: Device, button: PalmButton, orientation: String): Pair<Int, Int>? {

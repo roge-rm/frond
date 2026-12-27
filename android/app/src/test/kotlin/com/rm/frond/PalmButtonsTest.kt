@@ -64,6 +64,13 @@ class PalmButtonsTest {
         assertNull(PalmButtons.tapPoint(Device.TX, PalmButton.HOME, PalmButtons.PORTRAIT))
     }
 
+    @Test fun tungstenT5MenuFollowsTheStatusBar() {
+        val t5 = checkNotNull(Device.byId("palm-tungsten-t5"))
+        assertEquals(88 to 466, PalmButtons.tapPoint(t5, PalmButton.MENU, PalmButtons.PORTRAIT))
+        assertEquals(232 to 14, PalmButtons.tapPoint(t5, PalmButton.MENU, PalmButtons.REVERSE_LANDSCAPE))
+        assertNull(PalmButtons.tapPoint(t5, PalmButton.MENU, "landscape"))
+    }
+
     @Test fun e3UsesItsGuestStatusBarWithoutAnExtraSilkscreen() {
         val e3 = Device.byId("palm-e2-franken")!!
         assertEquals(0, e3.silkscreenHeight)
