@@ -32,6 +32,7 @@ class SocGeneric : public SoC {
 
    protected:
     void PumpEventQueues();
+    void OnRunEnd() {}  // a SoC may have its own
 
    protected:
     std::unique_ptr<Scheduler<T>> scheduler;

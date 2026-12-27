@@ -1086,6 +1086,14 @@ void wm9712Lperiodic(struct WM9712L *wm) {
         pxaAC97clientClientHaveData(wm->ac97, digitiserOnMic ? Ac97SecondaryAudio : Ac97PrimaryModem, val);
 }
 
+uint32_t wm9712LQuietPeriods(const struct WM9712L *wm) {
+    if (wm->treoRadio || wm9712LprvAdcRunning(wm) || wm->numUnreadDatas || (wm->digiRegs[0] & 0x8000)) return 1;
+    // Continuous conversions, as in wm9712LprvHaveDigitiserSample.
+    if ((wm->digiRegs[1] & 0xc000) == 0xc000 && (wm->digiRegs[0] & 0x0400) &&
+        (wm->penDown || !(wm->digiRegs[1] & 0x0800))) return 1;
+    return pxaAC97QuietPeriods(wm->ac97);
+}
+
 void wm9712LsetAuxVoltage(struct WM9712L *wm, enum WM9712LauxPin which, uint32_t mV) {
     // vref is 3.3V
 

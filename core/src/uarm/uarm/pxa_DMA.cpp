@@ -51,6 +51,8 @@ struct PxaDma {
     uint32_t runningChannels;  // rebuilt from channel status on load
     bool pxa3xx;
     bool waitForRequest;  // the DMA task sleeps while no running channel has work
+    void (*beforeWrite)(void* context);  // not saved
+    void* beforeWriteContext;
     uint64_t memoryWrites;  // bursts to RAM, not saved
     uint32_t startedChannels;  // got work since pxaDmaPeriodicSteps, not saved
     uint8_t CMR[102];  // channel map registers	[  we store lower 8 bits only :-)  ]
@@ -590,6 +592,7 @@ static bool pxaDmaPrvMemAccessF(void* userData, uint32_t pa, uint_fast8_t size, 
     pa = (pa - PXA_DMA_BASE) >> 2;
 
     if (write) {
+        if (dma->beforeWrite) dma->beforeWrite(dma->beforeWriteContext);
         val = *(uint32_t*)buf;
 
         switch (pa >> 6) {  // weird, but quick way to avoid repeated if-then-elses. this is faster
@@ -713,6 +716,11 @@ struct PxaDma* pxaDmaInit(struct ArmMem* physMem, struct Reschedule reschedule, 
 }
 
 void pxaDmaSetWaitForRequest(struct PxaDma* dma) { dma->waitForRequest = true; }
+
+void pxaDmaSetBeforeWrite(struct PxaDma* dma, void (*beforeWrite)(void* context), void* context) {
+    dma->beforeWrite = beforeWrite;
+    dma->beforeWriteContext = context;
+}
 
 bool pxaDmaTaskRequired(struct PxaDma* dma) {
     if (!dma->waitForRequest) return dma->runningChannels != 0;

@@ -117,6 +117,8 @@ void deviceDisarmInput(Device *);
 void deviceAudioSleepReset(Device *);
 void deviceAudioAdvance(Device *, uint64_t ns);
 void devicePcmPeriodic(struct Device *dev);
+// Codec periods until one can change something the guest or DMA sees, 1 when the codec doesn't say.
+uint32_t devicePcmQuietPeriods(struct Device *dev);
 void deviceTouch(struct Device *dev, int x, int y);
 
 bool deviceTaskRequired(struct Device *dev, uint32_t tier);

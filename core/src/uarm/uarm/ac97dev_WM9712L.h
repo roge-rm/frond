@@ -30,6 +30,9 @@ enum WM9712LauxPin {  // Vref is 3.3v,
 struct WM9712L *wm9712LInit(struct PxaAC97 *ac97, struct PxaGpio *gpio, int8_t penDownPin,
                           int8_t irqPin = -1);
 void wm9712Lperiodic(struct WM9712L *wm);
+// Periods until one can change something the guest or DMA sees (pxaAC97QuietPeriods), 1 while the codec records,
+// converts or carries a call.
+uint32_t wm9712LQuietPeriods(const struct WM9712L *wm);
 
 // Register and mono sample access for an AC-link outside the PXA controller.
 WM9712L* wm9712LInitStandalone();

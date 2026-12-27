@@ -1,6 +1,7 @@
 #ifndef _SCHEDULER_H_
 #define _SCHEDULER_H_
 
+#include <algorithm>
 #include <cstdint>
 
 #include "Logging.h"
@@ -46,6 +47,12 @@ class Scheduler {
         const uint64_t now = accTime + extraNsec;
         return now >= task.lastUpdate ? (now - task.lastUpdate) / task.period : 0;
     }
+
+    uint64_t NextUpdate(uint32_t taskType) const { return tasks[taskType].nextUpdate; }
+    uint32_t BatchedTicks(uint32_t taskType) const { return tasks[taskType].batchedTicks; }
+    // Takes the ticks of a batch due by now, except its last one, out of it and leaves the task a batch of one tick.
+    // The caller runs them itself.
+    uint32_t TakeDueTicks(uint32_t taskType, uint64_t now);
 
     template <typename U>
     void Save(U& savestate);
@@ -188,6 +195,17 @@ void Scheduler<T>::RescheduleTaskImpl(uint32_t taskType, uint32_t batchTicks) {
     } while (idx <= SCHEDULER_TASK_MAX);
 
     UpdateNextUpdate();
+}
+
+template <typename T>
+uint32_t Scheduler<T>::TakeDueTicks(uint32_t taskType, uint64_t now) {
+    Task& task{tasks[taskType]};
+    if (task.batchedTicks <= 1) return 0;
+    const uint64_t elapsed = now >= task.lastUpdate ? (now - task.lastUpdate) / task.period : 0;
+    const uint32_t due = uint32_t(std::min<uint64_t>(elapsed, task.batchedTicks - 1));
+    task.lastUpdate += due * task.period;
+    RescheduleTaskImpl<false>(taskType, 1);
+    return due;
 }
 
 template <typename T>

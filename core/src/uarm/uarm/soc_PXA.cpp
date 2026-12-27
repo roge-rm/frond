@@ -638,6 +638,8 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
     if (latePalm) {
         timerBatch = 3250;
         pxaDmaSetWaitForRequest(dma);
+        pcmBatching = true;
+        pxaDmaSetBeforeWrite(dma, SyncPcmCB, this);
     }
     ffUart = pxaUartInit(mem, rescheduleCb, ic, PXA_FFUART_BASE, PXA_I_FFUART, socRev == 2);
     stUart = pxaUartInit(mem, rescheduleCb, ic, PXA_STUART_BASE, PXA_I_STUART, socRev == 2);
@@ -703,6 +705,7 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
     i2c = pxaI2cInit(mem, ic, dma, PXA_I2C_BASE, PXA_I_I2C);
     memCtrl = pxaMemCtrlrInit(mem, cpu, socRev);
     ac97 = pxaAC97Init(mem, ic, dma);
+    if (pcmBatching) pxaAC97SetBeforeAccess(ac97, SyncPcmCB, this);
 
     // SSP/SSP1
     ssp[0] = pxaSspInit(mem, rescheduleCb, ic, dma, PXA_SSP1_BASE, PXA_I_SSP, DMA_CMR_SSP_RX);
@@ -1697,18 +1700,32 @@ uint32_t SocPXA::DispatchTicks(uint32_t clientType, uint32_t batchedTicks) {
             return 1;
 
         case SCHEDULER_TASK_PCM:
-            if (!syscallDispatchInProgress(syscallDispatch)) devicePcmPeriodic(dev);
-            return (pcmSuspended && pcmEnabled && !fastAudioRouted) ? 0 : 1;
+            ++pcmBatches;
+            if (!syscallDispatchInProgress(syscallDispatch))
+                for (uint32_t i = 0; i < batchedTicks; ++i) devicePcmPeriodic(dev);
+            return (pcmSuspended && pcmEnabled && !fastAudioRouted) ? 0 : PcmBatch();
 
         case SCHEDULER_TASK_AUX_1:
-            CycleBatch0();
+            if (pcmBatching) {
+                dispatchTime = scheduler->NextUpdate(SCHEDULER_TASK_AUX_1);
+                CycleBatch0();
+                dispatchTime = 0;
+                // DMA may have filled the codec's FIFO.
+                const uint32_t batched = scheduler->BatchedTicks(SCHEDULER_TASK_PCM);
+                if (const uint32_t batch = PcmBatch(); batched && batch > batched)
+                    scheduler->RescheduleTask(SCHEDULER_TASK_PCM, batch);
+            } else {
+                CycleBatch0();
+            }
             return Batch0Ticks();
 
         case SCHEDULER_TASK_AUX_2:
             if (treoBoard && !HostIoPaused()) treoBoard->PollRadioPeer();
             // Complete controller fences even while the guest UART clock is off.
             deviceServiceBluetoothReset(dev);
+            if (pcmBatching) dispatchTime = scheduler->NextUpdate(SCHEDULER_TASK_AUX_2);
             PumpEventQueues();
+            dispatchTime = 0;
             if (PowerSleeping()) {
                 if (pxaPwrClkWakePending(pwrClk)) ResumePowerSleep();
                 return 1;
@@ -1736,6 +1753,7 @@ void SocPXA::OnSetFramebufferDirty() {
 
 bool SocPXA::OnSleep() {
     if (PowerSleeping()) {
+        SyncPcmCB(this);
         if (x51vBoard) x51vBoard->Graphics().SetBacklight(0);
         if (usbHost) {
             pxa270UdcRefreshPort2(udc2);
@@ -2225,6 +2243,7 @@ void SocPXA::KickUsbHost() {
 }
 
 void SocPXA::OnTouch(int x, int y) {
+    SyncPcmCB(this);
     if (x51vBoard) x51vBoard->Touch(x, y);
     else if (h4350Board) h4350Board->Touch(x, y);
     else deviceTouch(dev, x, y);
@@ -2825,6 +2844,7 @@ void SocPXA::DiscardMemoryStickSaveImage() {
 }
 
 void SocPXA::BeforeStateReplacement() {
+    SyncPcm(GetTime());  // a guest reset can come in the middle of a run
     if (treoBoard) treoBoard->BeginRadioCheckpoint();
     FenceInput(true);
     ++irReplacementDepth;
@@ -3018,6 +3038,25 @@ void SocPXA::UpdateSchedulePcm() {
     scheduler->ScheduleTask(SCHEDULER_TASK_PCM,
                             1_sec / (pcmEnabled || fastAudioRouted ? PCM_HZ_ENABLED : PCM_HZ_DISABLED),
                             (pcmSuspended && !fastAudioRouted) ? 0 : 1);
+}
+
+uint32_t SocPXA::PcmBatch() {
+    if (!pcmBatching || pcmSuspended || syscallDispatchInProgress(syscallDispatch)) return 1;
+    return devicePcmQuietPeriods(dev);
+}
+
+void SocPXA::SyncPcm(uint64_t now) {
+    if (!pcmBatching || scheduler->BatchedTicks(SCHEDULER_TASK_PCM) <= 1) return;
+    for (uint32_t due = scheduler->TakeDueTicks(SCHEDULER_TASK_PCM, now); due; --due) devicePcmPeriodic(dev);
+    cpuSetSlowPath(cpu, SLOW_PATH_REASON_RESCHEDULE);
+}
+
+void SocPXA::SyncPcmCB(void* ctx) {
+    auto* self = static_cast<SocPXA*>(ctx);
+    if (self->scheduler->BatchedTicks(SCHEDULER_TASK_PCM) <= 1) return;
+    self->SyncPcm(self->dispatchTime ? self->dispatchTime
+                                     : self->GetTime() + self->scheduler->ElapsedNsec(cpuCyclesInProgress(self->cpu),
+                                                                                       self->runningCyclesPerSecond));
 }
 
 void SocPXA::RescheduleCB(void *ctx, uint32_t task) {

@@ -240,6 +240,9 @@ class SocPXA : public SocGeneric<SocPXA> {
     // The camera's host picture source (Zire 72), same lifetime as the microphone's.
     void SetCameraSource(const CameraSource *source);
     uint32_t DispatchTicks(uint32_t clientType, uint32_t batchedTicks);
+    // Off runs the codec's periods one at a time on the T5 and LifeDrive, as on the other machines, for comparing.
+    void SetPcmBatching(bool on) { pcmBatching = on && LatePalmBoard(); }
+    uint64_t PcmBatches() const { return pcmBatches; }  // PCM tasks run so far, not saved
 
     bool KeyboardAttached() const override { return irKeyboard.Attached(); }
     void AttachKeyboard(bool value) override;
@@ -351,6 +354,7 @@ class SocPXA : public SocGeneric<SocPXA> {
     bool HoldKeyEvent(const KeyEvent& event) override;
     void OnBeforeReset();
     void OnReset();
+    friend class SocGeneric<SocPXA>;
 
     void OnLoad(SavestateLoader<ChunkType> &loader);
 
@@ -391,6 +395,14 @@ class SocPXA : public SocGeneric<SocPXA> {
     uint32_t Batch0Ticks();
 
     void UpdateSchedulePcm();
+    // Codec periods the next PCM task can run together: up to the one that asks for more to play.
+    uint32_t PcmBatch();
+    // Runs the periods of a PCM batch due by guest time now, so the codec, DMA and host queue are as with single
+    // periods, and leaves the task a batch of one. Everything that reads or changes the codec comes here first, and
+    // so does the end of a run, so host calls and saves never meet a batch.
+    void SyncPcm(uint64_t now);
+    static void SyncPcmCB(void* ctx);
+    void OnRunEnd() { SyncPcm(GetTime()); }
 
     static void RescheduleCB(void *ctx, uint32_t task);
     static uint64_t GetTimeCB(void *ctx);
@@ -410,6 +422,9 @@ class SocPXA : public SocGeneric<SocPXA> {
     std::unique_ptr<PalmDocBoard> palmDocBoard;
     std::unique_ptr<LifeDriveBoard> lifeDriveBoard;
     // Most OS timer ticks between scheduler updates. Register accesses and matches keep their exact time.
+    bool pcmBatching = false;  // Tungsten T5 and LifeDrive
+    uint64_t pcmBatches = 0;
+    uint64_t dispatchTime = 0;  // with pcmBatching, the deadline of the AUX task running, 0 outside one
     uint32_t timerBatch = 32;
     // An OS timer match left pending doesn't end the batch (pxaTimrNextBatch).
     bool timerPassPending{false};

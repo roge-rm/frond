@@ -884,6 +884,8 @@ if(dev->wifi)dev->wifi->Tick();
 }
 }
 
+uint32_t devicePcmQuietPeriods(struct Device *dev) { return dev->wm9712L ? wm9712LQuietPeriods(dev->wm9712L) : 1; }
+
 void devicePcmPeriodic(struct Device *dev) {
     if (dev->wm9712L) wm9712Lperiodic(dev->wm9712L);
     else if (dev->ucb1400) ucb1400Periodic(dev->ucb1400);
