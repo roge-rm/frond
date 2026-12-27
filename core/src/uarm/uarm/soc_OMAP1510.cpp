@@ -765,6 +765,7 @@ struct Omap1510::Impl {
         return true;
     }
 
+    uint64_t polledByte = 0;  // the txAt startsTransmitPoll last saw
     static bool pollSkipsEnabled() {
         static const bool enabled = [] {
             const char* value = std::getenv("FROND_POLL_SKIP");
@@ -799,26 +800,42 @@ struct Omap1510::Impl {
         return clocks;
     }
 
-    uint32_t skipSirTransmitPoll(uint32_t& budget) {
-        constexpr uint32_t pass = 3, statusAddress = uart3Base + 0x14;
-        if (!uart3.txAt || !uart3.sir() || uart3.irLastRead || irq || fiq || budget <= pass || !pollSkipsEnabled()) return 0;
+    // The first status read after a cradle byte ends the batch, so skipTransmitPoll sees the wait from its start.
+    bool startsTransmitPoll(uint32_t address) {
+        const auto& uart = cradleUart();
+        if (!fast || address != (&uart == &uart1 ? uart1Base : uart3Base) + 0x14 || uart.tx.empty() || uart.sir() ||
+            uart.txAt == polledByte)
+            return false;
+        polledByte = uart.txAt;
+        return true;
+    }
+
+    // Skips whole passes of the serial driver's wait for a sent infrared frame or a sent cradle byte.
+    uint32_t skipTransmitPoll(uint32_t& budget) {
+        constexpr uint32_t pass = 3;
+        const bool sir = uart3.txAt && uart3.sir();
+        const auto& uart = sir ? uart3 : cradleUart();
+        if (!uart.txAt || irq || fiq || budget <= pass || !pollSkipsEnabled()) return 0;
+        if (sir ? uart.irLastRead : uart.sir() || uart.loopback() || uart.tx.empty() || uart.registers[3] == 0xbf) return 0;
+        const uint32_t base = &uart == &uart1 ? uart1Base : uart3Base, statusAddress = base + 0x14;
         const auto view = cpuStepView(core);
         uint32_t physical = 0;
-        if (!*view.t || view.regs[board.tungstenT ? 6 : 5] != uart3Base ||
+        if (!*view.t || view.regs[board.tungstenT ? 6 : 5] != base ||
             !cpuArm920PeekWord(core, statusAddress, nullptr, &physical) || physical != statusAddress)
             return 0;
 
-        // Stock Serial waits for EOT with LDR r0,[r6,#20]; LSLS r0,#24; BPL back. The later ROMs load a byte from r5.
-        const uint32_t loop = board.tungstenT ? 0x397d7343 : 0x815d7677;
+        // Stock Serial waits for EOT with LDR r0,[r6,#20]; LSLS r0,#24; BPL back, and for an empty transmitter with
+        // #26. The later ROMs load a byte from r5.
+        const uint32_t loop = sir ? (board.tungstenT ? 0x397d7343 : 0x815d7677) : (board.tungstenT ? 0x25d6c0c3 : 0x68c517f7);
         const uint32_t pc = view.regs[15];
         unsigned phase = 0;
         while (phase < pass && !dalCode(pc - phase * 2, 6, loop)) ++phase;
         if (phase == pass) return 0;
 
-        const uint32_t status = uart3.lineStatus();
-        const uint32_t shiftFlags = status ? 0 : ARM_SR_Z;
+        const uint32_t status = uart.lineStatus(), shifted = status << (sir ? 24 : 26);
+        const uint32_t shiftFlags = shifted ? 0 : ARM_SR_Z;
         constexpr uint32_t mask = ARM_SR_N | ARM_SR_Z | ARM_SR_C;
-        if (view.regs[0] != (phase == 1 ? status : status << 24) || (*view.flags & mask) != shiftFlags) {
+        if (view.regs[0] != (phase == 1 ? status : shifted) || (*view.flags & mask) != shiftFlags) {
             budget = pass;
             return 0;
         }
@@ -1795,7 +1812,7 @@ struct Omap1510::Impl {
         if (!mapped || write || address == mpuioBase + 0x24 || address == 0xfffcf00c ||
             address == uart1Base || address == uart3Base ||
             (address >= dmaBase && address < dmaBase + self.dma.size() * 0x40 && (address & 0x3f) == 6) ||
-            (address >= usbBase && address < usbBase + 0x100))
+            (address >= usbBase && address < usbBase + 0x100) || self.startsTransmitPoll(address))
             cpuSetSlowPath(self.core, SLOW_PATH_REASON_RESCHEDULE);
         if (self.trace)
             self.trace(self.traceContext, {now, cpuGetCurInstrPC(self.core), address, value, size, write, mapped});
@@ -2064,7 +2081,7 @@ void Omap1510::runUntil(uint64_t end) {
         uint32_t budget = std::clamp<uint64_t>(until > impl->cycle ? until - impl->cycle : 0, 1, 65536);
         const uint32_t idle = impl->skipIdle(budget);
         const uint32_t skipped = idle ? idle : impl->skipDelayPoll(budget);
-        const uint32_t batched = skipped ? skipped : impl->skipSirTransmitPoll(budget);
+        const uint32_t batched = skipped ? skipped : impl->skipTransmitPoll(budget);
         const uint32_t clocks = batched ? batched : cpuCycle<ARM_MEMORY_SYSTEM_ARM925T, false>(cpu(), budget);
         impl->cycle += clocks ? clocks : 1;
         impl->tick();
