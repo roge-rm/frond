@@ -94,6 +94,7 @@ struct DeviceCapabilities5 {
 // DeviceType5 is internal only and never saved.
 enum class DeviceNorLayout5 { any, headerOffset, smallAndBigCards };
 enum class DeviceStorageSlot5 { none, sd, memoryStick, mmc, pcCard };
+inline constexpr int f6Key5 = 1073741887; // SDLK_F6, which the Android app sends for a controller's Home.
 struct DeviceFrontend5 {
     bool available{false};
     const char* setup{""}; // Public setup recipe in the Palm boot harness.
@@ -499,7 +500,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      DeviceNorLayout5::smallAndBigCards, 0, 0x40000, false, 32u << 20, 2048ull << 20,
      {true, "tungsten-c", 320, 320, 0, 194, "Date Book|Contacts|VersaMail|Web",
       "up|down|left|right|centre|app1|app2|app3|app4|home|menu|power", -1, -1, -1, -1, false, true, false,
-      "", "tungsten-c", DeviceStorageSlot5::sd, 1073741887},
+      "", "tungsten-c", DeviceStorageSlot5::sd, f6Key5},
      0, 0, 398000000},
     // The dump is the whole 16 MiB flash. The big card ends before it.
     {deviceTypePalmTungstenT3, "palm-tungsten-t3", "Palm Tungsten T3", DeviceGroup5::palmOs5, 200310,
@@ -526,7 +527,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {true, "treo650", 320, 320, 0, 252, "Phone|Calendar|Messaging|",
       "up|down|left|right|centre|app1|app2|app3|home|menu|power",
       -1, -1, -1, -1, false, true, true, "", "treo650", DeviceStorageSlot5::sd,
-      0, true, true},
+      f6Key5, true, true},
      0, 0, 312000000},
     // Same board as the 650, with a DiskOnChip G4 and 64 MB of RAM.
     {deviceTypePalmTreo680, "palm-treo680", "Palm Treo 680", DeviceGroup5::palmOs5, 200611,
@@ -648,7 +649,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      DeviceNorLayout5::any, 0, 0, false, 0, 0,
      {.available = true, .width = 480, .height = 320, .stripHeight = 128,
       .appNames = "Movie|Music|データ活用|Photo", .buttons = "app1|app2|app3|app4|home|power",
-      .storageSlot = DeviceStorageSlot5::memoryStick, .holdPresent = true, .holdSupported = true, .memoryStick = true},
+      .storageSlot = DeviceStorageSlot5::memoryStick, .homeKey = f6Key5, .holdPresent = true, .holdSupported = true, .memoryStick = true},
      4 | 8 | 16 | 32 | 64 | 128, 512, 123000000},
     // The i.MX1 CLIÉs. The DAL sits at the start of the ROM and the card at 0x30000.
     {deviceTypeClieTJ25, "sony-clie-tj25", "Sony CLIÉ TJ25", DeviceGroup5::sonyClie, 200310,
@@ -708,7 +709,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      DeviceNorLayout5::smallAndBigCards, 0, 0x20000, false, 0, 0,
      {true, "tg50", 320, 320, 0, 260, "Date Book|Address|To Do|Memo Pad",
       "up|down|app1|app2|app3|app4|home|power", -1, -1, -1, -1, false, false, false, "", "tg50-clie",
-      DeviceStorageSlot5::memoryStick, 1073741887, true, true, 38, true, true},
+      DeviceStorageSlot5::memoryStick, f6Key5, true, true, 38, true, true},
      4 | 8 | 16 | 32 | 64 | 128, 1886, 200000000},
     // The same ROM code and card IDs. A flat ROM is taken as an NX70V unless the NX60 is picked.
     clieNxProfile5(deviceTypeClieNX70V, "sony-clie-nx70v", "Sony CLIÉ NX70V", DeviceArt::nx70v),
@@ -1259,7 +1260,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      DeviceNorLayout5::any, 0, 0, false, 32u << 20, 2048ull << 20,
      {.available = true, .setup = "rx5915", .width = 320, .height = 240, .appNames = "Quick Launch|Navigation|Media Player|Rotate",
       .buttons = "app1|app2|app3|app4|up|down|left|right|centre|home|back|power|voice",
-      .sdSlot = true, .launcher = "rx5915", .storageSlot = DeviceStorageSlot5::sd},
+      .sdSlot = true, .launcher = "rx5915", .storageSlot = DeviceStorageSlot5::sd, .homeKey = f6Key5},
      0, 0, 400000000, false, 3},
     {deviceTypeNokia770, "nokia-770", "Nokia 770", DeviceGroup5::nokia, 200511,
      DeviceCohort5::nokia770Nand, DeviceSupport5::experimentalDesktop,
@@ -1271,7 +1272,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {.available = true, .setup = "nokia-770", .width = 800, .height = 480,
       .appNames = "Menu|Full screen|Zoom in|Zoom out",
       .buttons = "up|down|left|right|select|back|app1|app2|app3|app4|home|power",
-      .launcher = "nokia-770", .storageSlot = DeviceStorageSlot5::mmc, .sideTabWidth = 182},
+      .launcher = "nokia-770", .storageSlot = DeviceStorageSlot5::mmc, .homeKey = f6Key5, .sideTabWidth = 182},
      0, 0, 252000000},
     {deviceTypeNokiaN800, "nokia-n800", "Nokia N800", DeviceGroup5::nokia, 200701,
      DeviceCohort5::nokiaN8x0OneNand, DeviceSupport5::desktop,
@@ -1283,7 +1284,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {.available = true, .setup = "nokia-n800", .width = 800, .height = 480,
       .appNames = "Menu|Full screen|Zoom in|Zoom out",
       .buttons = "up|down|left|right|select|back|app1|app2|app3|app4|home|power",
-      .sdSlot = true, .camera = true, .launcher = "nokia-n800", .storageSlot = DeviceStorageSlot5::sd,
+      .sdSlot = true, .camera = true, .launcher = "nokia-n800", .storageSlot = DeviceStorageSlot5::sd, .homeKey = f6Key5,
       .sideTabWidth = 182},
      0, 0, 330000000},
     {deviceTypeNokiaN810, "nokia-n810", "Nokia N810", DeviceGroup5::nokia, 200711,
@@ -1296,7 +1297,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {.available = true, .setup = "nokia-n810", .width = 800, .height = 480,
       .appNames = "Menu|Full screen|Zoom in|Zoom out",
       .buttons = "up|down|left|right|select|back|app1|app2|app3|app4|home|power",
-      .sdSlot = true, .camera = true, .launcher = "nokia-n810", .storageSlot = DeviceStorageSlot5::sd,
+      .sdSlot = true, .camera = true, .launcher = "nokia-n810", .storageSlot = DeviceStorageSlot5::sd, .homeKey = f6Key5,
       .sideTabWidth = 70},
      0, 0, 330000000},
     {deviceTypeNokiaN900, "nokia-n900", "Nokia N900", DeviceGroup5::nokia, 200911,

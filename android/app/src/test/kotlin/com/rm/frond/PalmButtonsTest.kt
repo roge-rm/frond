@@ -21,6 +21,20 @@ class PalmButtonsTest {
         for (button in listOf(PalmButton.HOME, PalmButton.MENU)) assertNull(PalmButtons.tapPoint(c, button, PalmButtons.PORTRAIT))
     }
 
+    // Every Home and Menu a controller can be mapped to presses a key or taps the screen. The Zodiac's go through ZodiacPad.
+    @Test fun everyListedHomeAndMenuDoesSomething() {
+        for (device in Device.shown.filterNot { it.zodiac })
+            for (button in PalmButton.listed(device).filter { it == PalmButton.HOME || it == PalmButton.MENU })
+                org.junit.Assert.assertTrue("${device.id} ${button.id}", PalmButtons.sdlKey(button, device) != 0 ||
+                    PalmButtons.tapPoint(device, button, PalmButtons.PORTRAIT)?.let { it.first >= 0 && it.second >= 0 } == true)
+    }
+
+    @Test fun treo650HomeAndMenuAreKeys() {
+        val treo = checkNotNull(Device.byId("palm-treo650"))
+        assertEquals((1 shl 30) or 63, PalmButtons.sdlKey(PalmButton.HOME, treo))
+        assertEquals((1 shl 30) or 101, PalmButtons.sdlKey(PalmButton.MENU, treo))
+    }
+
     @Test fun controllerDefaultsOnlyOfferTheDeviceButtons() {
         val device = Device.TX.copy(buttonsText = "up|down|home|power")
         val map = ControllerMap.defaults(device)
