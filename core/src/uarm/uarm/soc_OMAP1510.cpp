@@ -518,6 +518,8 @@ struct Omap1510::Impl {
     uint16_t penX = 0, penY = 0;
     std::array<uint16_t, 7> uWire{};
     uint8_t adcCommand = 0;
+    // What the touch chip reads for the battery: 4.1 V. The host sets it, so it isn't saved.
+    uint16_t batteryCount = (4100 / 4) * 4095 / 2500;
     // Registers CSDP through CEI, with DMA progress held separately from the programmed addresses.
     struct DmaChannel {
         std::array<uint16_t, 12> regs{};
@@ -1643,7 +1645,7 @@ struct Omap1510::Impl {
         switch ((command >> 4) & 7) {
             case 0: return 600 * 4095 / 2500;
             case 1: return penY;
-            case 2: return (4100 / 4) * 4095 / 2500;
+            case 2: return batteryCount;
             case 3: return penDown ? 2048 : 0;
             case 4: return penDown ? 2047 : 4095;
             case 5: return penX;
@@ -2015,10 +2017,17 @@ void Omap1510::setHeadphones(bool in) {
 }
 
 void Omap1510::setBattery(unsigned percent, bool charger) {
-    if (!impl->board.tsc2102) return;
-    // The DAL's curve, in hundredths of a volt, against 7.5 V full scale.
+    if (!impl->board.battery) return;
+    // The DALs' curves, in hundredths of a volt.
     static constexpr uint16_t curve[11]{371, 374, 377, 380, 383, 386, 389, 392, 397, 403, 409};
-    impl->extras.tsc2102.battery = (BatteryPower::CurveCentivolts(curve, percent) * 4096 + 749) / 750;
+    static constexpr uint16_t zireCurve[11]{372, 374, 376, 378, 380, 384, 389, 394, 398, 404, 409};
+    if (impl->board.tsc2102) {
+        // Against 7.5 V full scale.
+        impl->extras.tsc2102.battery = (BatteryPower::CurveCentivolts(curve, percent) * 4096 + 749) / 750;
+    } else {
+        // The Zire 21's DAL drops the low three bits, takes 3 away and counts 0.02 V a step.
+        impl->batteryCount = uint16_t(((BatteryPower::CurveCentivolts(zireCurve, percent) + 1) / 2 + 3) << 3 | 4);
+    }
     impl->inputChanged = true;
     impl->mpuio.setInput(chargerPin, !charger);
     impl->setPending(impl->level2, 5, impl->mpuio.status & ~impl->mpuio.mask);

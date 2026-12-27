@@ -228,7 +228,7 @@ bool SocTungstenT::SetHeadphones(bool in) {
 }
 
 bool SocTungstenT::SetBattery(const BatteryPower& value) {
-    if (!board.tsc2102) return false;
+    if (!board.battery) return false;
     battery = value;
     machine->setBattery(battery.Percent(), battery.ExternalPower());
     return true;

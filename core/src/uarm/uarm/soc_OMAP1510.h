@@ -64,16 +64,18 @@ struct Omap1510Board {
     bool camera = false;
     // A headphone jack that reads high on GPIO14 with a plug in.
     bool jack = false;
+    // The host sets the battery level, and the charger on MPUIO2.
+    bool battery = false;
 };
 
 inline constexpr Omap1510Board tungstenTBoard{144000000, 16u << 20, 0x1b47002f, 0x0060, 0x1000, true, true, false, 0x40000000, {1, 5, 0x265d0c70}, Omap1510Slider::openLow};
 inline constexpr Omap1510Board tungstenT2Board{144000000, 32u << 20, 0x1b47002f, 0x0060, 0x1000, true, true, false, 0x40000000, {1, 5, 0x265d0c70}, Omap1510Slider::openLow};
 // OMAP311. Pen up on GPIO6, no AC power on MPUIO2 and no card on MPUIO4.
 inline constexpr Omap1510Board tungstenEBoard{126000000, 32u << 20, 0x3b57402f, 0x0040, 0x0014, false, false, true, 0x30000000, {0, 6, 0x3a6df0e8},
-                                              Omap1510Slider::none, 320, false, false, Omap1510Mmc::onHigh, false, false, true};
+                                              Omap1510Slider::none, 320, false, false, Omap1510Mmc::onHigh, false, false, true, true};
 // OMAP311. Pen up on GPIO6, no AC power on MPUIO2.
 inline constexpr Omap1510Board zire21Board{126000000, 8u << 20, 0x3b57402f, 0x0040, 0x0004, false, false, false, 0x30000000, {0, 6, 0x3a6df0e8},
-                                           Omap1510Slider::none, 160, false, false, Omap1510Mmc::none, true};
+                                           Omap1510Slider::none, 160, false, false, Omap1510Mmc::none, true, false, false, true};
 // OMAP310. Pen up on GPIO6, slider closed on MPUIO3, no AC power on MPUIO2 and no card on MPUIO4.
 inline constexpr Omap1510Board zire71Board{144000000, 16u << 20, 0x1b47002f, 0x0040, 0x0014, false, false, false, 0x30000000, {0, 6, 0x3a6df0e8},
                                            Omap1510Slider::openHigh, 320, true, false, Omap1510Mmc::onLow, false, true, true};
@@ -159,7 +161,6 @@ class Omap1510 {
     void setUsbCable(bool attached);
     void updateUsbIrqs();
     void setHeadphones(bool in);
-    // The TSC2102 boards' battery, and the charger on MPUIO2.
     void setBattery(unsigned percent, bool charger);
     bool powerSleeping() const;
     AudioInputDemand microphoneDemand() const;

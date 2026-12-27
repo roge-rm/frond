@@ -34,7 +34,7 @@ class SocTungstenT final : public SoC, public RomPace {
     bool HeadphonesSupported() const override { return board.jack; }
     bool HeadphonesIn() const override { return headphones; }
     bool SetHeadphones(bool in) override;
-    bool BatterySupported() const override { return board.tsc2102; }
+    bool BatterySupported() const override { return board.battery; }
     bool SetBattery(const BatteryPower& value) override;
     bool SliderOpen() const;
     void SetSliderOpen(bool open);
