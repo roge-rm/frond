@@ -136,6 +136,7 @@ class NewtonVoyager {
     HermesPort hermesPort;
     std::array<uint8_t, 16> hermesRegisters{};
     void stepAdc(uint64_t clocks);
+    bool receiveDma(unsigned index) const;
     struct AudioDma {
         uint64_t clock = 0;
         uint32_t fraction = 0;
