@@ -167,6 +167,8 @@ class Omap1510 {
     // The Treo 600's ringer switch.
     bool silent() const;
     void setSilent(bool on);
+    // The Treo 600's light behind the keys.
+    bool keyboardLight() const;
     void setBattery(unsigned percent, bool charger);
     bool powerSleeping() const;
     AudioInputDemand microphoneDemand() const;

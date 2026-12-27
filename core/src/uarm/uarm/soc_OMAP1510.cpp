@@ -72,7 +72,7 @@ constexpr unsigned chargingPin = 2, powerPin = 0;
 // Its other inputs, high with a headset in, the ringer switch at silent and the card locked, its output latch's
 // card supply and infrared shutdown, and the interrupt a card holds up.
 constexpr unsigned headsetPin = 1, silentPin = 7, treoLockPin = 12, treoCardIrq = 3;
-constexpr uint16_t latchCardPower = 1 << 8, latchInfraredOff = 1 << 9;
+constexpr uint16_t latchCardPower = 1 << 8, latchInfraredOff = 1 << 9, latchKeysDark = 1 << 10;
 constexpr std::array<unsigned, 3> mpuTimerIrq{26, 30, 16};
 
 struct InputPins {
@@ -2098,6 +2098,7 @@ void Omap1510::setHeadphones(bool in) {
     impl->setPending(impl->level1, 14, impl->gpio.status & ~impl->gpio.mask);
 }
 
+bool Omap1510::keyboardLight() const { return impl->board.treo600 && !(impl->extras.treo.latch & latchKeysDark); }
 bool Omap1510::silent() const { return impl->board.treo600 && impl->gpio.inputs & (1u << silentPin); }
 
 void Omap1510::setSilent(bool on) {

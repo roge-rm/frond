@@ -31,7 +31,7 @@ struct Treo600 {
 
     void reset() {
         codec.fill(0);
-        for (unsigned reg : {0x02, 0x04, 0x06}) codec[reg / 2] = 0x8000;
+        for (unsigned reg : {0x02, 0x04, 0x06, 0x1c}) codec[reg / 2] = 0x8000;
         codec[0x18 / 2] = 0x8808;
         codec[0x2a / 2] = 0;
         codec[0x28 / 2] = 0x0001;

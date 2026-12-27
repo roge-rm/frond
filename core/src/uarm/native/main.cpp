@@ -5568,6 +5568,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 stick.lampShown = ledColours != 0;
                 if (deviceTypeIsPxaTreo5(deviceType))
                     stick.keyboardLit = static_cast<SocPXA*>(soc)->TreoKeyboardLight();
+                if (deviceType == deviceTypePalmTreo600)
+                    stick.keyboardLit = static_cast<SocTungstenT*>(soc)->TreoKeyboardLight();
                 if (spitz) {
                     SpitzPowerState power{};
                     static_cast<SocPXA*>(soc)->GetSpitzPower(power);
