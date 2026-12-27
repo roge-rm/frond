@@ -46,6 +46,9 @@ class Omap1710Mmc {
         return true;
     }
 
+    // An SD card that lets CMD5 pass without calling it illegal in its next status, as the Treo 600's driver needs.
+    void setSkipsIoCommand() { skipsIoCommand = true; }
+
     // Takes the host card that is in now as the same one.
     void remount() { epoch = sdCardEpoch(); }
 
@@ -184,6 +187,7 @@ class Omap1710Mmc {
     bool externalSlot = false;
     // The card's programming time after a write ends in an end-of-busy status, which Palm's driver waits for.
     bool reportsBusy = false;
+    bool skipsIoCommand = false;
     VSD* activeCard() const { return externalSlot ? slotCard : card; }
     uint64_t epoch = 0;
     bool powered = false, writing = false;
@@ -214,7 +218,7 @@ class Omap1710Mmc {
             regs[4] |= endCommand;
             return;
         }
-        if (!present() || !powered) {
+        if (!present() || !powered || (skipsIoCommand && opcode == 5)) {
             regs[4] |= response ? commandTimeout : endCommand;
             return;
         }

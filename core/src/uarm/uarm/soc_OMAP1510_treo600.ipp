@@ -11,7 +11,7 @@ struct Treo600 {
     std::array<uint16_t, 64> codec{};
     uint16_t latch = 0;
     std::array<uint8_t, 4> oneWire{};
-    // The battery's gauge, read as a DS2760. The DAL counts percent against 1750 mAh.
+    // The battery's gauge, read as a DS2760.
     Ds2761 gauge{1750};
     // The boot code sets these up and nothing here depends on them.
     std::array<uint32_t, setupAddresses.size()> setup{};
@@ -51,7 +51,7 @@ struct Treo600 {
         return codec[reg / 2];
     }
 
-    void finishSent(float gain, AudioQueue* queue) {
+    void finishSent(AudioQueue* queue) {
         const uint16_t tag = sent[0];
         if ((tag & 0xc000) == 0xc000) {
             const unsigned reg = (sent[1] >> 8) & 0x7e;
@@ -62,10 +62,12 @@ struct Treo600 {
             } else if (tag & 0x2000) command(reg, uint16_t(sent[2] << 4 | sent[3] >> 12));
         }
         if (queue && (tag & 0x9800) == 0x9800) {
-            const auto level = [gain](unsigned bits) { return uint32_t(uint16_t(int(int16_t(bits) * gain))); };
-            const uint32_t left = level(uint16_t((sent[3] & 0xff) << 8 | sent[4] >> 8));
-            const uint32_t right = level(uint16_t((sent[4] & 15) << 12 | sent[5] >> 4));
-            audioQueuePush(queue, left | right << 16);
+            const float left = int16_t(uint16_t((sent[3] & 0xff) << 8 | sent[4] >> 8)) * volume(0x18, 8, 8);
+            const float right = int16_t(uint16_t((sent[4] & 15) << 12 | sent[5] >> 4)) * volume(0x18, 0, 8);
+            // The speaker hangs on the left line out, the earpiece on the right, and either is heard on both sides.
+            const float mono = left * volume(0x02, 8, 0) + right * volume(0x02, 0, 0);
+            const auto level = [](float value) { return uint32_t(uint16_t(int16_t(std::clamp(value, -32768.0f, 32767.0f)))); };
+            audioQueuePush(queue, level(mono + left * volume(0x04, 8, 0)) | level(mono + right * volume(0x04, 0, 0)) << 16);
         }
     }
 
@@ -100,19 +102,27 @@ struct Treo600 {
         received[1] = tag;
     }
 
-    // The loudest output that isn't muted, with the PCM volume. Steps are 1.5 dB.
-    float gain() const {
-        const uint16_t pcm = codec[0x18 / 2];
-        if ((pcm & 0x8000) || (codec[0x26 / 2] & 0x0200)) return 0;
-        int output = -1;
-        for (unsigned reg : {0x02, 0x04, 0x06}) {
-            const uint16_t value = codec[reg / 2];
-            if (value & 0x8000) continue;
-            const int cut = value & 0x1f;
-            output = output < 0 ? cut : std::min(output, cut);
-        }
-        if (output < 0) return 0;
-        return std::min(1.0f, std::pow(10.0f, float(8 - (pcm & 0x1f) - output) * 1.5f / 20));
+    // One side of a volume register, in 1.5 dB steps down from the step that is 0 dB. The lowest step is off.
+    float volume(unsigned reg, unsigned shift, int unity) const {
+        const uint16_t value = codec[reg / 2];
+        const int step = (value >> shift) & 0x1f;
+        if ((value & 0x8000) || (codec[0x26 / 2] & 0x0200) || step == 0x1f) return 0;
+        return std::pow(10.0f, float(unity - step) * 1.5f / 20);
+    }
+
+    // The gauge measures over 33 milliohms. The DAL takes 1750 mAh as full and 162 mAh as empty, and lowers the charge
+    // when the voltage is too low for it, so the curve stays above its limits.
+    void setBattery(const BatteryPower& power) {
+        static constexpr uint16_t centivolts[11]{353, 360, 366, 370, 374, 378, 382, 387, 393, 402, 410};
+        const auto write = [this](unsigned address, int value) {
+            gauge.memory[address] = uint8_t(value >> 8);
+            gauge.memory[address + 1] = uint8_t(value);
+        };
+        const int milliampHours100 = 16200 + 1588 * power.Percent();
+        const int milliamps = power.ChargeInProgress() ? 300 : power.ExternalPower() ? 0 : -100;
+        write(0x0c, (BatteryPower::CurveCentivolts(centivolts, power.Percent()) * 10000 + 2440) / 4880 * 32);
+        write(0x0e, milliamps * 33000 / 15625 * 8);
+        write(0x10, (milliampHours100 * 330 + 6249) / 6250);
     }
 
     // The 1-Wire block: byte to send, byte received, control and interrupt status. Transfers finish at once.
@@ -130,6 +140,8 @@ struct Treo600 {
             gauge.BusReset();
             reg |= present;
         } else if (reg & readBit) oneWire[1] = gauge.Transfer(0xff);
+        // The DAL looks for a clip-on battery with 0x39 and for its own with 0x33.
+        else if (gauge.phase == Ds2761::Phase::romCommand && oneWire[0] == 0x39) gauge.phase = Ds2761::Phase::idle;
         else gauge.Transfer(oneWire[0]);
         reg &= ~go;
         return true;

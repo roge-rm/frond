@@ -597,6 +597,7 @@ struct Omap1510::Impl {
     Impl(uint8_t* flash, uint32_t bootOffset, const Omap1510Board& board) : board(board), sdram(board.dramSize) {
         if (board.camera || board.treo600) i2c.camera = &extras.camera;
         extras.camera.micron = board.treo600;
+        if (board.treo600) extras.mmc.setSkipsIoCommand();
         if (!board.tungstenT) {
             // These USB drivers set up their endpoints when the bus reset ends.
             usb.resetContext = this;
@@ -628,7 +629,7 @@ struct Omap1510::Impl {
             if (!memAccess(mem, 0x2002fefc, 4, true, &config)) std::abort();
         }
         core = cpuInit((board.loader ? loaderFlashBase : 0) + bootOffset, mem, ARM_MEMORY_SYSTEM_MMU, false, true, -1,
-                       0x54029252, 0x0514a1da, patches, nullptr, state, ArmCpuModel::arm925t);
+                       arm925tCpuId, 0x0514a1da, patches, nullptr, state, ArmCpuModel::arm925t);
         patchDispatchSetCpu(patches, core);
         if (board.tungstenT) cpuSetEarlyAudioHook(core, observeLegacyTone, this, 0x400561bc, 0x400561f8);
     }
@@ -1262,7 +1263,6 @@ struct Omap1510::Impl {
                 auto& ch = dma[n];
                 if (!ch.enabled() || ch.request() != request) continue;
                 const unsigned words = Treo600::burst * (transmit ? Treo600::sendWords : Treo600::receiveWords);
-                const float gain = transmit ? link.gain() : 0;
                 const auto microphone = [&] {
                     return dsp.input.pull && !dsp.microphoneFenced ?
                         dsp.input.pull(dsp.input.context, microphoneRoute(), Treo600::linkRate, 1) : int16_t(0);
@@ -1274,7 +1274,7 @@ struct Omap1510::Impl {
                         link.sent[link.sentAt] = at[0] | at[1] << 8;
                         if (++link.sentAt == link.sent.size()) {
                             link.sentAt = 0;
-                            link.finishSent(gain, dsp.queue);
+                            link.finishSent(dsp.queue);
                         }
                     } else {
                         if (!link.receivedAt) link.buildReceived(penDown, penX, penY, microphone);
@@ -2111,9 +2111,7 @@ void Omap1510::setBattery(unsigned percent, bool charger) {
     if (!impl->board.battery) return;
     if (impl->board.treo600) {
         const BatteryPower power{BatteryPower::Mode::level, percent, charger};
-        auto& gauge = impl->extras.treo.gauge;
-        gauge.SetBattery(power);
-        gauge.SetCurrent(power, charger);
+        impl->extras.treo.setBattery(power);
         impl->inputChanged = true;
         impl->gpio.setInput(chargingPin, power.ChargeInProgress());
         impl->mpuio.setInput(powerPin, charger);

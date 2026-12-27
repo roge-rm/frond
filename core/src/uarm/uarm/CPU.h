@@ -21,6 +21,7 @@ constexpr bool cpuModelIsStrongArm(ArmCpuModel model) {
 
 constexpr uint32_t arm610CpuId = 0x41560610;
 constexpr uint32_t arm7100CpuId = 0x41047100;
+constexpr uint32_t arm925tCpuId = 0x54029252;
 constexpr uint32_t sa110CpuId = 0x4401a100;
 constexpr uint32_t sa1100CpuId = 0x4401a11b;
 constexpr uint32_t sa1110CpuId = 0x6901b118;
