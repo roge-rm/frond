@@ -1967,6 +1967,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
                "On the Tungsten C, the host keyboard types, Alt is the blue key, Alt+Shift is Find, F1 to F4 are Date Book, Contacts, VersaMail and Web, F6 is Home, the Menu key is Menu, and the number pad's Enter is centre select.\n"
                "On the Tungsten T3, F1 to F4 are Calendar, Contacts, Tasks and Note Pad, and F5 is the voice button.\n"
                "On the Tungsten T5, F1 to F4 are Home, Calendar, Contacts and Files.\n"
+               "On the LifeDrive, F1 to F4 are Home, Media, Files and Favorites, F5 is the voice button and F6 rotates the screen.\n"
                "On the Zire 31, F1 and F2 are Calendar and Contacts.\n"
                "On the Palm Z22, F1 and F2 are Calendar and Contacts.\n"
                "On the Pilots, F1 to F4 are Date Book, Address, To Do and Memo Pad, and the up and down arrows scroll.\n"
@@ -3205,7 +3206,7 @@ void MainWindow::refresh() {
     part(irdaPort, DeviceHardware5::infrared, {});
     const bool enabled = client.available() && !busy && !stopping && exchangeStage == ExchangeStage::None;
     for (auto* w : runningButtons) w->setEnabled(enabled);
-    saveCopyButton->setEnabled(enabled && !frondFirmware::isZaurus(currentDevice()));
+    saveCopyButton->setEnabled(enabled && !frondFirmware::hasInternalDisk(currentDevice()));
     microphoneToggle->setEnabled(enabled && frondFirmware::runs(currentDevice(), DeviceHardware5::microphone));
     microphoneToggle->setChecked(running && microphoneArmed);
     cameraBox->setEnabled(enabled && (springboardCameraFitted || frondFirmware::runs(currentDevice(), DeviceHardware5::camera)));
@@ -4741,11 +4742,11 @@ QMenu* MainWindow::rowMenu(const QString& path, QWidget* parent) {
     rename->setObjectName("renameSession"); rename->setEnabled(!info.old);
     auto* duplicate = menu->addAction(tr("Duplicate"), this, [this, path] { QTimer::singleShot(0, this, [this, path] { duplicateSession(path); }); });
     duplicate->setObjectName("duplicateSession");
-    const bool zaurus = frondFirmware::isZaurus(frondFirmware::deviceFromId(info.device));
+    const bool internalDisk = frondFirmware::hasInternalDisk(frondFirmware::deviceFromId(info.device));
     duplicate->setEnabled(!info.old && !client.running() && !busy && !frondSessions::inUse(path));
     auto* exportAction = menu->addAction(tr("Export…"), this, [this, path] { QTimer::singleShot(0, this, [this, path] { exportSession(path); }); });
     exportAction->setObjectName("exportSession");
-    exportAction->setEnabled(info.saved && !info.old && (!zaurus || (!client.running() && !busy && !frondSessions::inUse(path))));
+    exportAction->setEnabled(info.saved && !info.old && (!internalDisk || (!client.running() && !busy && !frondSessions::inUse(path))));
     const bool settingsFree = !info.old && !client.running() && !busy && !frondSessions::inUse(path);
     auto* exportSettingsAction = menu->addAction(tr("Export settings…"), this, [this, path] { QTimer::singleShot(0, this, [this, path] { exportMachineSettings(path); }); });
     exportSettingsAction->setObjectName("exportMachineSettings");
@@ -4952,8 +4953,8 @@ void MainWindow::duplicateSession(const QString& path) {
 void MainWindow::exportSession(const QString& path) {
     const auto info = infoFor(path);
     if (!info.saved) return;
-    const bool zaurus = frondFirmware::isZaurus(frondFirmware::deviceFromId(info.device));
-    if (zaurus && (client.running() || busy)) return;
+    const bool internalDisk = frondFirmware::hasInternalDisk(frondFirmware::deviceFromId(info.device));
+    if (internalDisk && (client.running() || busy)) return;
     const auto target = outputFile(tr("Export"), tr("Frond machines (*.frond)"), info.name + ".frond");
     if (target.isEmpty()) return;
     if (!confirmReplace(frondSessions::exportDestDir(target))) return;
@@ -4962,7 +4963,7 @@ void MainWindow::exportSession(const QString& path) {
     // one locked already is running, and Cards greys it anyway.
     QLockFile hold(info.path + ".lock");
     hold.setStaleLockTime(0);
-    const bool held = !zaurus && frondSessions::tryLockSession(hold, info.path);
+    const bool held = !internalDisk && frondSessions::tryLockSession(hold, info.path);
     if (held && cardsWindow) cardsWindow->refresh();
     const auto error = runCardJob(this, tr("Exporting %1…").arg(info.name), [&](const frondSessions::CopyProgress& progress) {
         if (exportHook) exportHook();
@@ -5319,7 +5320,7 @@ void MainWindow::openSession(const QString& path, bool launchNow) {
     const auto load = QFileInfo(source).isDir() ? frondSessions::sessionFrondIn(source) : source;
     const auto header = frondSessions::readHeader(load);
     auto device = frondFirmware::deviceFromId(header.device);
-    if (frondFirmware::isZaurus(device) || frondFirmware::isSibo(device) || frondFirmware::isNokiaN900(device)) {
+    if (frondFirmware::hasInternalDisk(device) || frondFirmware::isSibo(device) || frondFirmware::isNokiaN900(device)) {
         if (!source.startsWith(managedRoot + '/')) {
             QString name;
             const auto error = runCardJob(this, tr("Importing the machine…"), [&](const frondSessions::CopyProgress& progress) {

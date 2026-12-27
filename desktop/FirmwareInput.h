@@ -65,6 +65,9 @@ inline bool nokia770Nand(QFile& file) {
 }
 inline bool isZaurus(Device device) { return deviceTypeIsZaurus5(int(device)); }
 inline bool hasZaurusMicrodrive(Device device) { return deviceTypeHasZaurusMicrodrive5(int(device)); }
+inline bool isLifeDrive(Device device) { return int(device) == deviceTypePalmLifeDrive; }
+// The machine folder holds the device's internal disk, so it only copies whole and stopped.
+inline bool hasInternalDisk(Device device) { return isZaurus(device) || isLifeDrive(device); }
 inline bool hasCompactFlash(Device device) { return deviceTypeHasCompactFlash5(int(device)); }
 inline bool hasCompactFlash(const QString& id) {
     const auto* profile = deviceProfileNamed5(id.toLatin1().constData());

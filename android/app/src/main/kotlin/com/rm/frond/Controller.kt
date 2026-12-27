@@ -24,7 +24,9 @@ enum class PalmButton(val id: String) {
     // The CLIE game controller's A, B, X, Y and Hold. Its arrows are UP, DOWN, LEFT and RIGHT, and its Home
     // and Menu are HOME and MENU; they reach the pad only while it's plugged in.
     PAD_A("pad-a"), PAD_B("pad-b"), PAD_X("pad-x"), PAD_Y("pad-y"), PAD_HOLD("pad-hold"),
-    PSION_ENTER("psion-enter"), PSION_RECORD("psion-record"), PSION_PLAY("psion-play"), PSION_STOP("psion-stop");
+    PSION_ENTER("psion-enter"), PSION_RECORD("psion-record"), PSION_PLAY("psion-play"), PSION_STOP("psion-stop"),
+    // The LifeDrive's side rotate button.
+    ROTATE("rotate");
 
     val gamepadOnly: Boolean get() = this in PAD
 
@@ -56,6 +58,7 @@ enum class PalmButton(val id: String) {
         PSION_RECORD -> "Record"
         PSION_PLAY -> "Play"
         PSION_STOP -> "Stop"
+        ROTATE -> "Rotate screen"
     }
 
     // The Action keys go by place: bottom, right, left, top.

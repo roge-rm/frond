@@ -40,6 +40,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -284,7 +285,9 @@ private fun Menu(state: RunningBarState, actions: RunningBarActions) {
         zaurusUsbCable = model.zaurusUsbCable, zaurusUsbDriveAttached = model.zaurusUsbDriveAttached,
         zaurusUpdateMode = model.zaurusUpdateMode, touchHidden = state.touchHidden,
     ))
-    DropdownMenu(state.menuOpen, { state.menuOpen = false }) {
+    // The menu opens below the screen's top margin, so the full height would put its last row off the bottom.
+    val menuHeight = (LocalConfiguration.current.screenHeightDp - 96).coerceAtLeast(96).dp
+    DropdownMenu(state.menuOpen, { state.menuOpen = false }, Modifier.heightIn(max = menuHeight)) {
         for (option in state.overflow) DropdownMenuItem(text = { Text(option.label) }, enabled = option.enabled,
             onClick = { state.menuOpen = false; option.onClick() })
         if (state.overflow.isNotEmpty()) HorizontalDivider()

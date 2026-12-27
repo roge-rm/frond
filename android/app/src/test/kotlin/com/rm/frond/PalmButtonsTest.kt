@@ -71,6 +71,14 @@ class PalmButtonsTest {
         assertNull(PalmButtons.tapPoint(t5, PalmButton.MENU, "landscape"))
     }
 
+    @Test fun lifeDriveMenuTurnsWithItsRotateButton() {
+        val lifeDrive = checkNotNull(Device.byId("palm-lifedrive"))
+        assertEquals(89 to 466, PalmButtons.tapPoint(lifeDrive, PalmButton.MENU, PalmButtons.PORTRAIT))
+        assertEquals(231 to 14, PalmButtons.tapPoint(lifeDrive, PalmButton.MENU, PalmButtons.REVERSE_LANDSCAPE))
+        assertEquals(0x4000003F, PalmButtons.sdlKey(PalmButton.ROTATE, lifeDrive))
+        assertEquals(listOf(lifeDrive), Device.entries.filter { PalmButton.ROTATE in PalmButton.listed(it) })
+    }
+
     @Test fun e3UsesItsGuestStatusBarWithoutAnExtraSilkscreen() {
         val e3 = Device.byId("palm-e2-franken")!!
         assertEquals(0, e3.silkscreenHeight)

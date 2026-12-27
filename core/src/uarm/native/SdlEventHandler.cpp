@@ -144,8 +144,10 @@ namespace {
     }
 
     // Enter is Select, or on a device with an analogue stick (the Zodiac, which has no Select) the stick's press.
+    // F6 is Home, or the LifeDrive's rotate button, as its Home is F1.
     KeyId hostKey(SDL_Keycode keysym, const DeviceControlProfile& controls) {
         const KeyId key = mapKey(keysym);
+        if (key == keyIdHome && controls.style == DeviceControlStyle::lifeDrive) return keyIdCameraRotate;
         return key == keyIdSelect && hasStick(controls) ? keyIdStickPress : key;
     }
 
@@ -523,7 +525,10 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
                     break;
                 }
                 const KeyId key = FallbackKey(event.key.keysym);
-                if (key >= keyIdFunction && !(revo && key >= keyIdKeyboard) && !hasKey((*inputControls), key)) break;
+                // The LifeDrive's voice and rotate buttons are on its side, so they aren't drawn.
+                const bool side = (key == keyIdCameraRotate || key == keyIdVoice) &&
+                                  inputControls->style == DeviceControlStyle::lifeDrive;
+                if (key >= keyIdFunction && !side && !(revo && key >= keyIdKeyboard) && !hasKey((*inputControls), key)) break;
                 if (stickKeyBit(key) && hasStick(*inputControls)) {
                     stickKeys |= stickKeyBit(key);
                     UpdateStick();

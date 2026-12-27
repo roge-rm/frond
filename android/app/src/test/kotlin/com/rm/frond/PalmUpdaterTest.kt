@@ -30,10 +30,12 @@ class PalmUpdaterTest {
         assertEquals("The Palm Tungsten T5 takes one firmware updater.", Firmware.check(t5, zip, zip))
     }
 
-    @Test fun lifeDriveUpdaterIsNamedButNotOffered() {
+    @Test fun stockUpdaterIsTheLifeDrives() {
         val zip = firmware("LifeDrive/LifeDrive_Update_2_0_EFIGS_win.zip")
-        assertNull(Firmware.detect(zip))
-        assertEquals("The Palm LifeDrive isn't available yet.", PalmUpdater.rejection(zip, null))
+        val lifeDrive = checkNotNull(Device.byId("palm-lifedrive"))
+        assertEquals(lifeDrive, Firmware.detect(zip))
+        assertNull(PalmUpdater.rejection(zip, null))
+        assertNull(Firmware.check(lifeDrive, zip, null))
         assertNotNull(Firmware.check(t5, zip, null))
     }
 

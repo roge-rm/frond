@@ -1648,6 +1648,7 @@ open class FrondActivity : SDLActivity() {
         if (leaving) return
         when (id) {
             RunningMenu.Id.HOLD -> model.changeHold(model.hold != true)
+            RunningMenu.Id.ROTATE_BUTTON -> pressRotate()
             RunningMenu.Id.KEYBOARD -> model.attachKeyboard(model.keyboard != true)
             RunningMenu.Id.GAMEPAD -> model.changeGamepad(model.gamepad != "attached")
             RunningMenu.Id.MICROPHONE -> toggleMicrophone(model)
@@ -1991,6 +1992,13 @@ open class FrondActivity : SDLActivity() {
             val reply = link.request("voice-key", if (down) "d" else "u", timeoutSeconds = 10)
             if (!reply.ok) Log.w(TAG, "record: ${reply.code} ${reply.message}")
         }
+    }
+
+    // A short press of the LifeDrive's rotate button.
+    private fun pressRotate() {
+        val key = PalmButtons.sdlKey(PalmButton.ROTATE)
+        PalmButtons.push(key, true)
+        window.decorView.postDelayed({ PalmButtons.push(key, false) }, 100)
     }
 
     // Presses and releases the device's power key over the control link.

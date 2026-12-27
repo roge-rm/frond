@@ -360,6 +360,8 @@ data class Device internal constructor(
     val zaurus: Boolean get() = cohort == "spitz-nand"
     val clieNx73: Boolean get() = id == "sony-clie-nx73v" || id == "sony-clie-nx80v"
     val cfNetwork: Boolean get() = zaurus || ipaq210 || clieNx73
+    // The machine folder holds the device's internal disk, so it only copies whole and stopped.
+    val internalDisk: Boolean get() = zaurus || lifeDrive
     val zaurusHasInternalCf: Boolean get() = zaurus && id != ZAURUS_C1000_ID
     val geofox: Boolean get() = id == GEOFOX_ID
     val psionContacts: Boolean get() = !(psionSeries5 || osaris || geofox)

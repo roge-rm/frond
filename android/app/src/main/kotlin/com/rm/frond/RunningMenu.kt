@@ -5,7 +5,7 @@ import com.rm.frond.RunningSheets.ZaurusUsbMode
 // The rows of the running bar's menu for a device, and their states. Hardware the device doesn't have isn't listed;
 // a row that can't be used says why in its note.
 object RunningMenu {
-    enum class Id { HOLD, KEYBOARD, GAMEPAD, MICROPHONE, NETWORK, PHONE, SYNC_MANAGER, DISPLAY, CONNECTIONS, PC_LINK, SCREENSHOT, TOUCH_CONTROLS, HIDE_BAR, SAVE_COPY, LOG, RESET, UPDATE_MODE, HARD_RESET }
+    enum class Id { HOLD, ROTATE_BUTTON, KEYBOARD, GAMEPAD, MICROPHONE, NETWORK, PHONE, SYNC_MANAGER, DISPLAY, CONNECTIONS, PC_LINK, SCREENSHOT, TOUCH_CONTROLS, HIDE_BAR, SAVE_COPY, LOG, RESET, UPDATE_MODE, HARD_RESET }
 
     // value is the state shown at the row's end; group sets where the dividers go.
     data class Row(
@@ -42,6 +42,7 @@ object RunningMenu {
         val rows = mutableListOf<Row>()
         if (device.holdPresent) rows += Row(Id.HOLD, if (device.id == "palm-treo650") "Silent" else "Hold", onOff(s.hold),
             enabled = device.holdSupported && s.hold != null && !s.busy, note = if (device.holdSupported) null else Device.HARDWARE_REASON)
+        if (PalmButton.ROTATE in PalmButton.listed(device)) rows += Row(Id.ROTATE_BUTTON, "Press the rotate button")
         // The keyboard and beaming share the Palm's infrared port.
         if (device.has(Device.INFRARED_KEYBOARD)) rows += Row(Id.KEYBOARD, "Infrared keyboard", onOff(s.keyboard),
             enabled = device.infraredKeyboard && s.keyboard != null && s.beamOff,
@@ -68,7 +69,7 @@ object RunningMenu {
         rows += Row(Id.SCREENSHOT, "Screenshot", group = 1)
         rows += Row(Id.TOUCH_CONTROLS, "Touch controls", if (s.touchHidden) "Hidden" else "Shown", group = 2)
         rows += Row(Id.HIDE_BAR, "Hide bar", group = 2)
-        rows += Row(Id.SAVE_COPY, "Save a copy…", enabled = !device.zaurus, group = 2, note = if (device.zaurus) NOT_ON_DEVICE else null)
+        rows += Row(Id.SAVE_COPY, "Save a copy…", enabled = !device.internalDisk, group = 2, note = if (device.internalDisk) NOT_ON_DEVICE else null)
         rows += Row(Id.LOG, "Emulator log…", group = 2)
         rows += Row(Id.RESET, "Reset…", group = 3)
         if (device.zaurus) rows += Row(Id.UPDATE_MODE, "Start in update mode…", enabled = s.zaurusUpdateMode == true && !s.busy, group = 3,

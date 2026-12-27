@@ -275,6 +275,22 @@ class SessionsLayoutTest {
         assertArrayEquals(drive.readBytes(), File(imported, ZaurusImages.CF).readBytes())
     }
 
+    @Test fun lifeDriveCopiesNeedItsWholeDisk() {
+        val folder = tmp.newFolder("lifedrive")
+        File(folder, "session.frond").writeText("guest")
+        val token = "1234567890abcdef".repeat(2)
+        assertNotNull(ZaurusImages.lifeDriveError(folder))
+        java.io.RandomAccessFile(File(folder, ZaurusImages.CF), "rw").use { it.setLength(ZaurusImages.LIFEDRIVE_DISK_BYTES) }
+        assertNotNull(ZaurusImages.lifeDriveError(folder))
+        File(folder, ZaurusImages.CF_ID).writeText(token)
+        assertNull(ZaurusImages.lifeDriveError(folder))
+        val journal = File(folder, "microdrive.journal-$token").apply { writeText("pending") }
+        assertNotNull(ZaurusImages.lifeDriveError(folder))
+        assertTrue(journal.delete())
+        File(folder, ZaurusImages.CF_COMMIT).writeText("short")
+        assertNotNull(ZaurusImages.lifeDriveError(folder))
+    }
+
     @Test fun akitaSessionValidatesItsNandWithoutRequiringAMicrodrive() {
         val device = requireNotNull(Device.byId(Device.ZAURUS_C1000_ID))
         val folder = tmp.newFolder("akita")

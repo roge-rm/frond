@@ -71,6 +71,18 @@ object ZaurusImages {
         return null
     }
 
+    // The LifeDrive's hard disk files, or why they can't be copied.
+    val diskFiles = listOf(CF, CF_ID, CF_COMMIT)
+    const val LIFEDRIVE_DISK_BYTES = 4_094_656_000L
+
+    fun lifeDriveError(dir: File): String? {
+        val commit = File(dir, CF_COMMIT)
+        if (dir.list()?.any(::journalName) == true) return "Open the LifeDrive once to finish saving its hard disk."
+        if (File(dir, CF).length() != LIFEDRIVE_DISK_BYTES || !validToken(File(dir, CF_ID)) || commit.exists() && !validToken(commit))
+            return "The LifeDrive's hard disk image is missing or invalid."
+        return null
+    }
+
     private fun validToken(file: File) = file.isFile && file.length() == 32L && cfToken.matches(file.readText())
 
     private fun validProm(file: File): Boolean =
