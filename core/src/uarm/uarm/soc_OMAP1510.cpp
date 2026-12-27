@@ -2025,13 +2025,17 @@ void Omap1510::setBattery(unsigned percent, bool charger) {
     if (!impl->board.battery) return;
     // The DALs' curves, in hundredths of a volt.
     static constexpr uint16_t curve[11]{371, 374, 377, 380, 383, 386, 389, 392, 397, 403, 409};
-    static constexpr uint16_t zireCurve[11]{372, 374, 376, 378, 380, 384, 389, 394, 398, 404, 409};
+    static constexpr uint16_t zire21Curve[11]{372, 374, 376, 378, 380, 384, 389, 394, 398, 404, 409};
+    static constexpr uint16_t zire71Curve[11]{365, 367, 370, 372, 375, 378, 383, 389, 396, 404, 414};
     if (impl->board.tsc2102) {
         // Against 7.5 V full scale.
         impl->extras.tsc2102.battery = (BatteryPower::CurveCentivolts(curve, percent) * 4096 + 749) / 750;
+    } else if (impl->board.camera) {
+        // The Zire 71's DAL drops the low three bits, takes 1 away and counts 51 steps a volt.
+        impl->batteryCount = uint16_t(((BatteryPower::CurveCentivolts(zire71Curve, percent) * 51 + 50) / 100 + 1) << 3 | 4);
     } else {
         // The Zire 21's DAL drops the low three bits, takes 3 away and counts 0.02 V a step.
-        impl->batteryCount = uint16_t(((BatteryPower::CurveCentivolts(zireCurve, percent) + 1) / 2 + 3) << 3 | 4);
+        impl->batteryCount = uint16_t(((BatteryPower::CurveCentivolts(zire21Curve, percent) + 1) / 2 + 3) << 3 | 4);
     }
     impl->inputChanged = true;
     impl->mpuio.setInput(chargerPin, !charger);
