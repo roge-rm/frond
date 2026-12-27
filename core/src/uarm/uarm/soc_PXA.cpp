@@ -1041,6 +1041,11 @@ bool SocPXA::WriteMicrodriveBase(uint64_t offset, const void* data, size_t count
     return drive && drive->WriteBase(offset, data, count);
 }
 
+bool SocPXA::RebaseMicrodrive(uint64_t offset, const void* data, size_t count) {
+    const auto* drive = Microdrive();
+    return drive && drive->Rebase(offset, data, count);
+}
+
 bool SocPXA::ResetMicrodriveOverlay() {
     const auto* drive = Microdrive();
     return !drive || drive->ResetOverlay();
