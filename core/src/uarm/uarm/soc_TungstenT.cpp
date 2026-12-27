@@ -231,6 +231,12 @@ bool SocTungstenT::SetHeadphones(bool in) {
     return true;
 }
 
+bool SocTungstenT::SetHoldSwitch(bool on) {
+    if (!board.treo600) return false;
+    machine->setSilent(on);
+    return true;
+}
+
 bool SocTungstenT::SetBattery(const BatteryPower& value) {
     if (!board.battery) return false;
     battery = value;
@@ -425,6 +431,7 @@ std::string SocTungstenT::StopText() const {
 
 void SocTungstenT::SetKey(KeyId key, bool down) {
     if (key == keyInvalid) return;
+    if (key == keyIdHold && board.treo600) return machine->setSilent(down);
     const auto table = keysFor(device);
     const unsigned count = table.rows * table.columns;
     const unsigned slot = std::find(table.keys, table.keys + count, key) - table.keys;
@@ -562,6 +569,7 @@ void SocTungstenT::Reset() {
     reset->setWarmReset();
     reset->preserveRtcFrom(*machine);
     reset->setSliderOpen(machine->sliderOpen());
+    reset->setSilent(machine->silent());
     reset->preserveBluetoothFrom(*machine, false);
     if (fast) reset->enableFast();
     DisarmMicrophone();

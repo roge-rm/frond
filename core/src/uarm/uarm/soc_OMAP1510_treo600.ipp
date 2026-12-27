@@ -71,7 +71,11 @@ struct Treo600 {
 
     bool streamsTouch() const { return (codec[digitiser1 / 2] & 8) && codec[digitiser2 / 2] >> 14; }
 
-    void buildReceived(bool penDown, uint16_t x, uint16_t y) {
+    // The recorder's converter is powered and its gain isn't muted.
+    bool adcOn() const { return !(codec[0x26 / 2] & 0x0100) && !(codec[0x1c / 2] & 0x8000); }
+
+    template <class Microphone>
+    void buildReceived(bool penDown, uint16_t x, uint16_t y, const Microphone& microphone) {
         received.fill(0);
         uint16_t tag = 0x8000;
         if (answered) {
@@ -79,6 +83,10 @@ struct Treo600 {
             received[2] = answerRegister << 8;
             received[4] = answer;
             answered = false;
+        }
+        if (adcOn()) {
+            tag |= 0x1800;
+            received[6] = received[8] = uint16_t(microphone());
         }
         if (streamsTouch() && ++touchWait >= touchFrames) {
             touchWait = 0;

@@ -69,6 +69,10 @@ constexpr uint32_t mmcClock = 48000000;
 constexpr unsigned cameraIrq = 1, connectorPin = 5, jackPin = 14, chargerPin = 2;
 // The Treo 600's charging signal on GPIO, and external power on MPUIO.
 constexpr unsigned chargingPin = 2, powerPin = 0;
+// Its other inputs, high with a headset in, the ringer switch at silent and the card locked, its output latch's
+// card supply and infrared shutdown, and the interrupt a card holds up.
+constexpr unsigned headsetPin = 1, silentPin = 7, treoLockPin = 12, treoCardIrq = 3;
+constexpr uint16_t latchCardPower = 1 << 8, latchInfraredOff = 1 << 9;
 constexpr std::array<unsigned, 3> mpuTimerIrq{26, 30, 16};
 
 struct InputPins {
@@ -192,16 +196,18 @@ struct I2c {
     uint8_t rtcPointer = 0, codecPointer = 0;
     Omap1510Camera* camera = nullptr;   // On the Zire 71.
 
-    bool onCamera() const { return camera && camera->powered && registers[0x2c / 4] == Omap1510Camera::slave; }
+    bool onCamera() const { return camera && camera->powered && registers[0x2c / 4] == camera->slave(); }
 
     uint8_t transfer(uint8_t data, bool write, Rtc& rtc) {
         const bool isRtc = registers[0x2c / 4] == 0x51;
         auto& pointer = isRtc ? rtcPointer : onCamera() ? camera->pointer : codecPointer;
         if (write && addressByte) {
             pointer = data;
+            if (camera) camera->highByte = true;
             addressByte = false;
             return 0;
         }
+        if (onCamera() && camera->micron) return camera->transferHalf(data, write);
         if (onCamera()) {
             if (write) camera->sensor[pointer] = data;
             return camera->readSensor();
@@ -257,7 +263,8 @@ struct I2c {
                 const unsigned count = std::min<unsigned>(size, remaining);
                 if (!write) value = 0;
                 for (unsigned n = 0; n < count; ++n) {
-                    const unsigned shift = 8 * n;
+                    // Bit 14 sends the top byte of the port first.
+                    const unsigned shift = camera && camera->micron && (control & 0x4000) ? 8 * (1 - n) : 8 * n;
                     value |= uint32_t(transfer(value >> shift, write, rtc)) << shift;
                 }
                 remaining -= count;
@@ -274,6 +281,7 @@ struct I2c {
                 if ((value & 0x8401) == 0x8401) {
                     const unsigned slave = registers[0x2c / 4];
                     addressByte = (value & 0x200) != 0;
+                    if (camera) camera->highByte = true;
                     if (slave != 0x1a && slave != 0x51 && !onCamera()) status = 2;
                     else if (!remaining) status = 4;
                     else status = addressByte ? 0x10 : 8;
@@ -587,7 +595,8 @@ struct Omap1510::Impl {
     } extras{board.cpuHz};
 
     Impl(uint8_t* flash, uint32_t bootOffset, const Omap1510Board& board) : board(board), sdram(board.dramSize) {
-        if (board.camera) i2c.camera = &extras.camera;
+        if (board.camera || board.treo600) i2c.camera = &extras.camera;
+        extras.camera.micron = board.treo600;
         if (!board.tungstenT) {
             // These USB drivers set up their endpoints when the bus reset ends.
             usb.resetContext = this;
@@ -641,6 +650,8 @@ struct Omap1510::Impl {
     }
 
     void updateInterrupts() {
+        // The Treo 600's card switch is a level.
+        if (board.treo600 && sd.sectors) level1.pending |= 1u << treoCardIrq;
         level2.select();
         // Level 2 IRQ feeds source 0, which level 1 can route to IRQ or FIQ.
         if (level2.active[0] >= 0) level1.pending |= 1;
@@ -868,6 +879,12 @@ struct Omap1510::Impl {
     OmapSdSpi* sdPeer() { return board.tungstenT && sd.sectors && sdPowered() && sdSelected() ? &sd : nullptr; }
 
     void setSdDetect() {
+        if (board.treo600) {
+            setPending(level1, treoCardIrq, sd.sectors);
+            gpio.setInput(treoLockPin, sd.sectors && sd.writeProtected);
+            setPending(level1, 14, gpio.status & ~gpio.mask);
+            return updateInterrupts();
+        }
         if (board.mmc != Omap1510Mmc::none) {
             mpuio.setInput(mmcDetect, !sd.sectors);
             gpio.setInput(mmcLock, sd.sectors && sd.writeProtected);
@@ -881,11 +898,13 @@ struct Omap1510::Impl {
     }
 
     // The other boards route UART3's pins to the transceiver and drive GPIO 2 and 7 low to run it. The Zire 21's
-    // GPIO 7 is its panel's power.
+    // GPIO 7 is its panel's power. The Treo 600's UART3 only does infrared.
     bool infraredSelected() const {
+        if (board.treo600) return true;
         return board.tungstenT ? registerValue(modConf) & (1u << 15) : ((registerValue(uart3Mux) >> 9) & 7) == 2;
     }
     bool infraredPowered() const {
+        if (board.treo600) return !(extras.treo.latch & latchInfraredOff);
         const unsigned off = board.tungstenT ? 6 : board.buzzer ? 4 : 0x84;
         return infraredSelected() && !(gpio.direction & off) && !(gpio.output & off);
     }
@@ -957,7 +976,8 @@ struct Omap1510::Impl {
         if (board.mmc == Omap1510Mmc::none) return;
         auto& mmc = extras.mmc;
         const uint16_t pin = 1u << sdPower;
-        mmc.power(!(gpio.direction & pin) && bool(gpio.output & pin) == (board.mmc == Omap1510Mmc::onHigh));
+        mmc.power(board.mmc == Omap1510Mmc::onLatch ? bool(extras.treo.latch & latchCardPower) :
+                  !(gpio.direction & pin) && bool(gpio.output & pin) == (board.mmc == Omap1510Mmc::onHigh));
         setPending(level2, mmcIrq, mmc.irqPending());
         const bool running = std::any_of(dma.begin(), dma.end(), [&](const auto& ch) { return mmcDma(ch); });
         if (!running) extras.nextMmc = UINT64_MAX;
@@ -1010,14 +1030,18 @@ struct Omap1510::Impl {
         if (camera.line < camera.height()) {
             if (camera.taken && wanted) {
                 for (unsigned pair = 0; pair < camera.width() / 2 && channel->enabled(); ++pair) {
-                    const uint32_t word = camera.word(camera.line, pair);
-                    if ((channel->regs[0] & 3) != 2 || !inMemory(channel->destination, 4) ||
-                        !memAccess(mem, channel->destination, 4, true, const_cast<uint32_t*>(&word))) {
-                        channel->regs[3] |= 1;
-                        channel->regs[1] &= ~0x80;
-                        break;
+                    uint32_t word = camera.word(camera.line, pair);
+                    // The Treo 600 takes the words whole, or a byte at a time from the bottom up.
+                    const unsigned size = board.treo600 && !(channel->regs[0] & 3) ? 1 : 4;
+                    for (unsigned at = 0; at < 4 && channel->enabled(); at += size, word >>= 8) {
+                        if ((size == 4 && (channel->regs[0] & 3) != 2) || !inMemory(channel->destination, size) ||
+                            !memAccess(mem, channel->destination, size, true, &word)) {
+                            channel->regs[3] |= 1;
+                            channel->regs[1] &= ~0x80;
+                            break;
+                        }
+                        nextLinkElement(*channel, false);
                     }
-                    nextLinkElement(*channel, false);
                 }
                 updateDmaIrq(unsigned(channel - dma.begin()));
             } else camera.taken = false;
@@ -1061,8 +1085,10 @@ struct Omap1510::Impl {
         for (unsigned left = copySlice; ch.frames && left; --left) {
             uint32_t data = 0;
             const bool toUsb = board.treo600 && ch.destination == usbBase + 8;
-            if (size > 4 || !inMemory(ch.source, size) || !(toUsb || inMemory(ch.destination, size)) ||
-                !memAccess(mem, ch.source, size, false, &data) ||
+            // The Treo 600's camera driver empties the FIFO this way.
+            const bool fromCamera = board.treo600 && ch.source == cameraBase + 0x10;
+            if (size > 4 || !(fromCamera || inMemory(ch.source, size)) || !(toUsb || inMemory(ch.destination, size)) ||
+                (!fromCamera && !memAccess(mem, ch.source, size, false, &data)) ||
                 !(toUsb ? usb.access(8, size, true, data)
                         : memAccess(mem, ch.destination, size, true, &data))) {
                 ch.regs[3] |= 1;
@@ -1188,6 +1214,10 @@ struct Omap1510::Impl {
         scheduleSound(cycle);
     }
 
+    AudioInputRoute microphoneRoute() const {
+        return gpio.inputs & (1u << headsetPin) ? AudioInputRoute::externalMic : AudioInputRoute::internalMic;
+    }
+
     static bool linkDma(const DmaChannel& ch) { return ch.enabled() && (ch.request() == 16 || ch.request() == 17); }
 
     // The Treo 600's McBSP2 is an AC'97 link: both ways run off the codec's 48 kHz frame, in bursts.
@@ -1233,6 +1263,10 @@ struct Omap1510::Impl {
                 if (!ch.enabled() || ch.request() != request) continue;
                 const unsigned words = Treo600::burst * (transmit ? Treo600::sendWords : Treo600::receiveWords);
                 const float gain = transmit ? link.gain() : 0;
+                const auto microphone = [&] {
+                    return dsp.input.pull && !dsp.microphoneFenced ?
+                        dsp.input.pull(dsp.input.context, microphoneRoute(), Treo600::linkRate, 1) : int16_t(0);
+                };
                 for (unsigned i = 0; i < words && ch.enabled(); ++i) {
                     auto* at = linkElement(ch, transmit ? ch.source : ch.destination);
                     if (!at) break;
@@ -1243,7 +1277,7 @@ struct Omap1510::Impl {
                             link.finishSent(gain, dsp.queue);
                         }
                     } else {
-                        if (!link.receivedAt) link.buildReceived(penDown, penX, penY);
+                        if (!link.receivedAt) link.buildReceived(penDown, penX, penY, microphone);
                         storeElement(ch, link.received[link.receivedAt]);
                         if (++link.receivedAt == link.received.size()) link.receivedAt = 0;
                     }
@@ -1485,7 +1519,7 @@ struct Omap1510::Impl {
             return mcbsp3.access(address - 0xe1017000, size, write, value, nullptr);
         if (address >= i2cBase && address < i2cBase + 0x40) {
             const bool ok = i2c.access(address - i2cBase, size, write, value, rtc);
-            if (board.camera) updateCamera(now);
+            if (i2c.camera) updateCamera(now);
             if (write) scheduleSound(now);
             return ok;
         }
@@ -1804,8 +1838,20 @@ struct Omap1510::Impl {
     static bool accessLatch(void* context, uint32_t address, uint_fast8_t size, bool write, void* data) {
         auto& self = *static_cast<Impl*>(context);
         if (!write) std::memset(data, 0xff, size);
-        else if (size == 2) std::memcpy(&self.extras.treo.latch, data, 2);
-        else if (size == 4) std::memcpy(&self.extras.treo.latch, data, 2);
+        else if (size >= 2) {
+            const uint16_t before = self.extras.treo.latch;
+            std::memcpy(&self.extras.treo.latch, data, 2);
+            const uint16_t changed = before ^ self.extras.treo.latch;
+            if (changed & (latchCardPower | latchInfraredOff)) {
+                const uint32_t progress = cpuCyclesInProgress(self.core);
+                const uint64_t now = self.cycle + (progress ? progress - 1 : 0);
+                if (changed & latchCardPower) self.updateMmc(now);
+                if ((changed & latchInfraredOff) && self.infrared.modeChanged && !self.hostIoPaused)
+                    self.infrared.modeChanged(self.infrared.context);
+                self.scheduleCradle(now);
+                cpuSetSlowPath(self.core, SLOW_PATH_REASON_RESCHEDULE);
+            }
+        }
         return true;
     }
 
@@ -2048,7 +2094,16 @@ void Omap1510::updateUsbIrqs() {
 void Omap1510::setHeadphones(bool in) {
     if (!impl->board.jack) return;
     impl->inputChanged = true;
-    impl->gpio.setInput(jackPin, in);
+    impl->gpio.setInput(impl->board.treo600 ? headsetPin : jackPin, in);
+    impl->setPending(impl->level1, 14, impl->gpio.status & ~impl->gpio.mask);
+}
+
+bool Omap1510::silent() const { return impl->board.treo600 && impl->gpio.inputs & (1u << silentPin); }
+
+void Omap1510::setSilent(bool on) {
+    if (!impl->board.treo600) return;
+    impl->inputChanged = true;
+    impl->gpio.setInput(silentPin, on);
     impl->setPending(impl->level1, 14, impl->gpio.status & ~impl->gpio.mask);
 }
 
@@ -2092,6 +2147,11 @@ bool Omap1510::powerSleeping() const {
 
 AudioInputDemand Omap1510::microphoneDemand() const {
     const auto& dsp = impl->dsp;
+    if (impl->board.treo600) {
+        const bool listening = impl->extras.nextSound != UINT64_MAX && impl->extras.treo.adcOn() &&
+            std::any_of(impl->dma.begin(), impl->dma.end(), [](const auto& ch) { return ch.enabled() && ch.request() == 17; });
+        return {listening, dsp.microphoneFenced, impl->microphoneRoute(), Treo600::linkRate, 1};
+    }
     return {dsp.capture.running && !dsp.asleep && impl->i2c.adcOn(), dsp.microphoneFenced, AudioInputRoute::internalMic,
             dsp.capture.rate, 1};
 }

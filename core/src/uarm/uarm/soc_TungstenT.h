@@ -34,6 +34,10 @@ class SocTungstenT final : public SoC, public RomPace {
     bool HeadphonesSupported() const override { return board.jack; }
     bool HeadphonesIn() const override { return headphones; }
     bool SetHeadphones(bool in) override;
+    // The Treo 600's ringer switch, on at silent.
+    bool HoldSwitchSupported() const override { return board.treo600; }
+    bool HoldSwitchOn() const override { return machine->silent(); }
+    bool SetHoldSwitch(bool on) override;
     bool BatterySupported() const override { return board.battery; }
     bool SetBattery(const BatteryPower& value) override;
     bool SliderOpen() const;
