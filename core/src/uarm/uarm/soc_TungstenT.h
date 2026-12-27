@@ -25,6 +25,11 @@ class SocTungstenT final : public SoC, public RomPace {
     uint64_t Run(uint64_t maxCycles, uint64_t cyclesPerSecond) override;
     void Reset() override;
     void HardReset() override;
+    bool HeadphonesSupported() const override { return board.jack; }
+    bool HeadphonesIn() const override { return headphones; }
+    bool SetHeadphones(bool in) override;
+    bool BatterySupported() const override { return board.tsc2102; }
+    bool SetBattery(const BatteryPower& value) override;
     bool SliderOpen() const;
     void SetSliderOpen(bool open);
     bool Save() override;
@@ -117,7 +122,7 @@ class SocTungstenT final : public SoC, public RomPace {
     std::unique_ptr<InfraredPort> infraredPort;
     UsbHostHooks usbHost{};
     unsigned serialCheckpoints = 0;
-    bool usbCable = false, sdProtected = false;
+    bool usbCable = false, sdProtected = false, headphones = false;
     std::array<uint16_t, width * height> rgb565{};
     std::array<uint32_t, width * height> pixels{};
     std::array<uint64_t, keyIdCount> keyNextEdge{};

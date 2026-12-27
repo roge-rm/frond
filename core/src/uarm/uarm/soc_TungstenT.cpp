@@ -202,6 +202,22 @@ void SocTungstenT::AttachMachine(bool checkpoint) {
     machine->setMicrophoneSource(&microphone);
     machine->setMicrophoneFenced(microphoneFences != 0);
     machine->setCameraSource(&camera, microphoneFences != 0);
+    machine->setHeadphones(headphones);
+    machine->setBattery(battery.Percent(), battery.ExternalPower());
+}
+
+bool SocTungstenT::SetHeadphones(bool in) {
+    if (!board.jack) return false;
+    headphones = in;
+    machine->setHeadphones(in);
+    return true;
+}
+
+bool SocTungstenT::SetBattery(const BatteryPower& value) {
+    if (!board.tsc2102) return false;
+    battery = value;
+    machine->setBattery(battery.Percent(), battery.ExternalPower());
+    return true;
 }
 
 void SocTungstenT::SetMicrophoneSource(const AudioInputSource* source) {

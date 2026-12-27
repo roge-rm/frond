@@ -8,6 +8,7 @@
 #include <new>
 #include <random>
 
+#include "BatteryPower.h"
 #include "BluetoothBackend.h"
 #include "CPCrc.h"
 #include "BluetoothBootstrap.h"
@@ -64,7 +65,7 @@ constexpr unsigned sdSelect = 6, sdLock = 7, sdPower = 9, sdDetect = 12;
 constexpr unsigned mmcDetect = 4, mmcLock = 8;   // An MPUIO pin and a GPIO pin
 constexpr unsigned mmcIrq = 23, mmcTransmit = 21, mmcReceive = 22;
 constexpr uint32_t mmcClock = 48000000;
-constexpr unsigned cameraIrq = 1, connectorPin = 5;
+constexpr unsigned cameraIrq = 1, connectorPin = 5, jackPin = 14, chargerPin = 2;
 constexpr std::array<unsigned, 3> mpuTimerIrq{26, 30, 16};
 
 struct InputPins {
@@ -1072,8 +1073,8 @@ struct Omap1510::Impl {
                 return int(int16_t(at[high] << 8 | at[1 - high]) * std::min(gain[side], 1.0f));
             };
             int left = sample(0), right = sample(1);
-            // The Tungsten E's DAL puts mono on the right side, for its one speaker.
-            if (board.tsc2102) left = right = std::clamp(left + right, -32768, 32767);
+            // The Tungsten E's one speaker plays both sides. Its DAL puts mono on the right one.
+            if (board.tsc2102 && !(gpio.inputs & (1u << jackPin))) left = right = std::clamp(left + right, -32768, 32767);
             audioQueuePush(dsp.queue, uint32_t(uint16_t(left)) | uint32_t(uint16_t(right)) << 16);
         }
     }
@@ -1975,6 +1976,23 @@ void Omap1510::setUsbCable(bool attached) {
 void Omap1510::updateUsbIrqs() {
     impl->updateUsbInterrupts();
     impl->updateInterrupts();
+}
+
+void Omap1510::setHeadphones(bool in) {
+    if (!impl->board.jack) return;
+    impl->inputChanged = true;
+    impl->gpio.setInput(jackPin, in);
+    impl->setPending(impl->level1, 14, impl->gpio.status & ~impl->gpio.mask);
+}
+
+void Omap1510::setBattery(unsigned percent, bool charger) {
+    if (!impl->board.tsc2102) return;
+    // The DAL's curve, in hundredths of a volt, against 7.5 V full scale.
+    static constexpr uint16_t curve[11]{371, 374, 377, 380, 383, 386, 389, 392, 397, 403, 409};
+    impl->extras.tsc2102.battery = (BatteryPower::CurveCentivolts(curve, percent) * 4096 + 749) / 750;
+    impl->inputChanged = true;
+    impl->mpuio.setInput(chargerPin, !charger);
+    impl->setPending(impl->level2, 5, impl->mpuio.status & ~impl->mpuio.mask);
 }
 
 bool Omap1510::powerSleeping() const {
