@@ -604,6 +604,10 @@ inline QString checkLifeDriveDisk(const QString& dir) {
     const QFileInfo disk(dir + '/' + zaurusCf);
     if (!disk.isFile() || disk.isSymLink() || disk.size() != qint64(lifeDriveFirmware::driveBytes))
         return QStringLiteral("The LifeDrive's hard disk image is missing or invalid.");
+    // A save that stopped part way. Opening the machine finishes it.
+    if (!QDir(dir).entryList({"microdrive.journal-*"}, QDir::Files | QDir::System | QDir::Hidden).isEmpty() ||
+        (!QFileInfo::exists(dir + '/' + zaurusCfId) && QFileInfo::exists(dir + '/' + zaurusCfPendingId)))
+        return QStringLiteral("Open this LifeDrive once to finish saving its hard disk.");
     for (const auto* name : {zaurusCfId, zaurusCfCommit}) {
         QFile file(dir + '/' + name);
         if (!file.exists() && name == zaurusCfCommit) continue;
@@ -612,8 +616,6 @@ inline QString checkLifeDriveDisk(const QString& dir) {
         const auto id = file.readAll();
         if (QByteArray::fromHex(id).toHex() != id) return QStringLiteral("The LifeDrive's hard disk image is missing or invalid.");
     }
-    if (!QDir(dir).entryList({"microdrive.journal-*"}, QDir::Files | QDir::System | QDir::Hidden).isEmpty())
-        return QStringLiteral("Open this LifeDrive once to finish saving its hard disk.");
     return {};
 }
 

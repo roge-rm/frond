@@ -282,13 +282,54 @@ class SessionsLayoutTest {
         assertNotNull(ZaurusImages.lifeDriveError(folder))
         java.io.RandomAccessFile(File(folder, ZaurusImages.CF), "rw").use { it.setLength(ZaurusImages.LIFEDRIVE_DISK_BYTES) }
         assertNotNull(ZaurusImages.lifeDriveError(folder))
-        File(folder, ZaurusImages.CF_ID).writeText(token)
+        // The first save stopped before its ID was recorded: opening it once finishes it.
+        val pending = File(folder, ".microdrive.id.pending").apply { writeText(token) }
+        assertEquals("Open the LifeDrive once to finish saving its hard disk.", ZaurusImages.lifeDriveError(folder))
+        assertTrue(pending.renameTo(File(folder, ZaurusImages.CF_ID)))
         assertNull(ZaurusImages.lifeDriveError(folder))
         val journal = File(folder, "microdrive.journal-$token").apply { writeText("pending") }
         assertNotNull(ZaurusImages.lifeDriveError(folder))
         assertTrue(journal.delete())
         File(folder, ZaurusImages.CF_COMMIT).writeText("short")
         assertNotNull(ZaurusImages.lifeDriveError(folder))
+    }
+
+    // The drive is 4 GB with a few MB written, so it's sized by what's written and copied with its files.
+    @Test fun lifeDriveDuplicatesExportsAndImports() {
+        val lifeDrive = requireNotNull(Device.byId("palm-lifedrive"))
+        val from = tmp.newFolder("drive")
+        File(from, "session.frond").writeText("guest")
+        File(from, ZaurusImages.CF_ID).writeText("0a".repeat(16))
+        File(from, ZaurusImages.CF_COMMIT).writeText("0b".repeat(16))
+        val far = 3L shl 30
+        fun song(dir: File) = RandomAccessFile(File(dir, ZaurusImages.CF), "r").use { it.seek(far); it.readInt() }
+        RandomAccessFile(File(from, ZaurusImages.CF), "rw").use {
+            it.setLength(ZaurusImages.LIFEDRIVE_DISK_BYTES)
+            it.seek(far)
+            it.writeInt(0x736f6e67)
+        }
+        val allocated = { file: File -> if (file.name == ZaurusImages.CF) 20L shl 20 else file.length() }
+        assertEquals((20L shl 20) + 5 + 64, packableSize(from, allocated))
+        val copy = File(tmp.root, "drive-copy")
+        assertEquals("Not enough free space to duplicate this machine. It needs 21 MB.",
+            copyMachine(from, copy, 30L shl 20, allocated = allocated))
+        assertNull(copyMachine(from, copy, 40L shl 20, allocated = allocated))
+        assertNull(ZaurusImages.lifeDriveError(copy))
+        assertEquals(0x736f6e67, song(copy))
+
+        val archive = File(tmp.root, "drive.zip")
+        archive.outputStream().use { zipPackable(copy, it) }
+        val imported = tmp.newFolder("drive-imported")
+        assertTrue(archive.inputStream().use { unzipPackable(it, imported) })
+        assertNull(ZaurusImages.importError(imported, lifeDrive))
+        assertEquals("0a".repeat(16), File(imported, ZaurusImages.CF_ID).readText())
+        assertEquals("0b".repeat(16), File(imported, ZaurusImages.CF_COMMIT).readText())
+        assertEquals(0x736f6e67, song(imported))
+        assertNotNull(ZaurusImages.importError(imported, requireNotNull(Device.byId("palm-tx"))))
+        val nand = File(imported, ZaurusImages.NAND).apply { writeText("another device's") }
+        assertNotNull(ZaurusImages.importError(imported, lifeDrive))
+        assertTrue(nand.delete() && File(imported, ZaurusImages.CF).delete())
+        assertNotNull(ZaurusImages.importError(imported, lifeDrive))
     }
 
     @Test fun akitaSessionValidatesItsNandWithoutRequiringAMicrodrive() {

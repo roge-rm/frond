@@ -1018,7 +1018,8 @@ class FileCardBacking : public CardBacking {
                 tomb = offset == kTomb;
                 return Probe::hit;
             }
-            if (g->idxCount == 0 || g->idxFd < 0) return Probe::miss;
+            if (g->idxCount == 0) return Probe::miss;
+            if (g->idxFd < 0) return Probe::error;
             uint64_t lo = 0, hi = g->idxCount;
             while (lo < hi) {
                 const uint64_t mid = lo + (hi - lo) / 2;
@@ -1135,7 +1136,8 @@ class FileCardBacking : public CardBacking {
             uint64_t dPage = 0, dOff = 0;
             auto nextDisk = [&]() {
                 haveDisk = false;
-                if (g->idxFd < 0 || di >= g->idxCount) return true;
+                if (di >= g->idxCount) return true;
+                if (g->idxFd < 0) return false;
                 if (!ioRead(g->idxFd, drec, kIndexRecBytes, g->idxBase + di * kIndexRecBytes)) return false;
                 dPage = frondSdFile::get64(drec);
                 dOff = frondSdFile::get64(drec + 8);
@@ -1202,6 +1204,8 @@ class FileCardBacking : public CardBacking {
                 ::close(tfd);
                 std::error_code ec;
                 std::filesystem::remove(tmp, ec);
+                // The old index is still there and still wanted.
+                if (g->ownedIndex) g->idxFd = ::open(g->idxFile.c_str(), O_RDWR | O_CLOEXEC);
                 return false;
             }
             g->ownedIndex = true;

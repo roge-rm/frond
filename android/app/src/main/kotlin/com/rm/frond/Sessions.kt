@@ -644,16 +644,7 @@ object Sessions {
                 converted
             } else staged
             device ?: return "That machine is for a device Frond can't run here yet."
-            if (device.zaurus) {
-                ZaurusImages.portableError(files, saved = true, device = device)?.let { return it }
-            } else if (device.lifeDrive) {
-                ZaurusImages.lifeDriveError(files)?.let { return it }
-            }
-            if (!device.zaurus && ZaurusImages.companions.any { name ->
-                    File(files, name).exists() && !(device.lifeDrive && name in ZaurusImages.diskFiles) && !(device.separateCompactFlash && name in ZaurusImages.removableCfFiles)
-                }) {
-                return "That machine contains storage images for another device."
-            }
+            ZaurusImages.importError(files, device)?.let { return it }
             val ssds = File(files, "cards")
             if (ssds.exists() && (!device.sibo || !siboSlotsValid(ssds) ||
                     !device.threeLinkRom && File(ssds, SiboAccessories.LINK_FILE).exists() ||
@@ -984,9 +975,9 @@ private fun siboSsdFiles(dir: File): List<File> {
     } ?: throw IOException("Couldn't read SSD directory.")
 }
 
-internal fun packableSize(dir: File): Long =
+internal fun packableSize(dir: File, allocated: (File) -> Long = ::allocatedSize): Long =
     (dir.listFiles()?.filter { it.isFile && packableName(it.name) }
-        ?.sumOf { if (it.name == NAND_FILE || it.name == ZaurusImages.CF) allocatedSize(it) else it.length() } ?: 0L) +
+        ?.sumOf { if (it.name == NAND_FILE || it.name == ZaurusImages.CF) allocated(it) else it.length() } ?: 0L) +
         (runCatching { siboSsdFiles(dir).sumOf { it.length() } }.getOrNull() ?: 0L)
 
 // The machine folder's session file, as frondMachine::sessionFile in the core finds it:
@@ -1266,7 +1257,8 @@ private class HoledOutput(target: File, private val check: () -> Unit) : java.io
 // Copies a machine folder's session, settings, cards and NAND file into `dest`, which must not exist,
 // settling an unfinished card or NAND save on the way. The session file is named session.frond. Returns an error
 // message, or null; `dest` is removed on any failure or cancel (COPY_CANCELLED). `free` is the room left on the disk.
-internal fun copyMachine(from: File, dest: File, free: Long, copyCard: Boolean = true, cancelled: () -> Boolean = { false }): String? {
+internal fun copyMachine(from: File, dest: File, free: Long, copyCard: Boolean = true,
+                         allocated: (File) -> Long = ::allocatedSize, cancelled: () -> Boolean = { false }): String? {
     if (dest.exists()) return "Couldn't duplicate the session."
     val copySecond = copyCard || Cards.internalSlot(from, 1)
     val settles = listOfNotNull(if (copyCard) sdSettleOf(from) else null, sdSettleOf(from, nand = true),
@@ -1292,7 +1284,7 @@ internal fun copyMachine(from: File, dest: File, free: Long, copyCard: Boolean =
     val sparseNand = frond != null && frondDevice(frond) == "hp-ipaq-rx5915"
     val nandJournal = settles.firstOrNull { it.sibling == NAND_FILE }?.journal
     val needed = entries
-        .sumOf { if (it.first == ZaurusImages.CF) allocatedSize(it.second) else if (sparseNand && it.first == NAND_FILE) allocatedSize(it.second) + (nandJournal?.length() ?: 0L)
+        .sumOf { if (it.first == ZaurusImages.CF) allocated(it.second) else if (sparseNand && it.first == NAND_FILE) allocatedSize(it.second) + (nandJournal?.length() ?: 0L)
             else it.second.length() } + ssds.sumOf { it.length() }
     if (free < needed + (16L shl 20)) return "Not enough free space to duplicate this machine. It needs ${needed / 1_000_000 + 1} MB."
     return try {

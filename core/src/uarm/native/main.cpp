@@ -4483,8 +4483,9 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                     cerr << "The updater makes its own drive; --microdrive goes with a boot flash image" << endl;
                     return false;
                 }
-                if (!frondNative::prepareLifeDriveDisk(folder, lifeDriveDisk, temporaryDisk.path)) {
-                    cerr << "Could not make the Palm LifeDrive's drive" << endl;
+                string why;
+                if (!frondNative::prepareLifeDriveDisk(folder, lifeDriveDisk, temporaryDisk.path, why)) {
+                    cerr << why << endl;
                     return false;
                 }
                 lifeDriveDisk = {};
@@ -4703,6 +4704,11 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 cerr << "Could not recover the matching Microdrive generation" << endl;
                 return false;
             }
+            // A stop between a first save and its ID leaves the ID pending. A Zaurus save with no generation can be
+            // older than the ID, so that one still needs a save.
+            if (!managed.empty() && sessionDevice != deviceTypeInvalid && (lifeDrive || !generation.empty()) &&
+                !frondNative::publishMicrodriveId(managed))
+                cerr << "The Microdrive identity couldn't be recorded; the next save tries again" << endl;
         }
         if (soc->HasCompactFlashSlot()) {
             soc->SetCompactFlashSwapOnLoad(false);
