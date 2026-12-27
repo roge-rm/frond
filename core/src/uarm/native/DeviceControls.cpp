@@ -2425,10 +2425,11 @@ void paintZire71Controls(Canvas& canvas, const DeviceControlProfile& profile, in
                              Rgb{30,32,38},Rgb{24,26,30},1.5f,0.72f,0.1f};
     for(size_t i=0;i<profile.count;++i) {
         const auto& b=profile.buttons[i];
-        if(deviceNavigatorButton(profile,b))continue;
+        if(deviceNavigatorButton(profile,b) || !deviceControlShown(b,view))continue;
         SDL_Rect r=b.bounds;
         r.x+=ox+1;r.y+=1;r.w-=2;r.h-=2;
-        paintSilverKey(canvas,r,deviceButtonCorner(profile,r),down(b.key),b.icon,1.05f,keys);
+        const bool shutter=b.key==keyIdCapture;
+        paintSilverKey(canvas,r,shutter ? r.h*0.5f : deviceButtonCorner(profile,r),down(b.key),b.icon,1.05f,keys,!shutter);
     }
     // The five-way: a round dish in the band, the small silver knob with a dimple in its middle.
     SDL_Rect nav=profile.navigator;nav.x+=ox;

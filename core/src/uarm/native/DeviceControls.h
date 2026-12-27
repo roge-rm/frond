@@ -47,8 +47,9 @@ enum class DeviceControlStyle { tx, e2, zire72, m515, iiix, tg50, zodiac, ipaq21
 // Parts of a strip that can be hidden: the TG50's and h4350's keyboards and the TG50's side tab. A device with two
 // arrangements, like the Zodiac, puts its keys under the screen (below) or in panels either side of
 // it (around), and only the current arrangement's keys are shown.
-// A Nokia Communicator's lid keys sit in columns either side of the screen (lid).
-enum class DeviceControlSection { main, keyboard, sideTab, below, around, lid };
+// A Nokia Communicator's lid keys sit in columns either side of the screen (lid). The Zire 71's shutter
+// is on the base its open slider uncovers (sliderBase).
+enum class DeviceControlSection { main, keyboard, sideTab, below, around, lid, sliderBase };
 struct DeviceButton {
     KeyId key;
     SDL_Rect bounds;
@@ -688,7 +689,7 @@ inline const DeviceControlProfile& zire21Controls() {
 // face, its upper edge rising and its lower edge dipping round the middle, holds four silver
 // rectangular app keys, Date Book, Address, Photos and Note Pad, and between them the small round
 // five-way knob in a dish. Under the face a thin silver lip, and with the slider pulled up for the
-// camera (DeviceControlView::sliderOpen) the silver base below it. Power is on the top edge.
+// camera (DeviceControlView::sliderOpen) the silver base below it with the shutter. Power is on the top edge.
 constexpr int zire71StripHeight=148,zire71SliderHeight=48;
 inline const DeviceControlProfile& zire71Controls() {
     static const DeviceButton keys[] = {
@@ -701,6 +702,7 @@ inline const DeviceControlProfile& zire71Controls() {
         {keyIdLeft, {133,26,27,54}, "Left", DeviceControlIcon::left},
         {keyIdRight, {160,26,27,54}, "Right", DeviceControlIcon::right},
         {keyIdSelect, {149,42,22,22}, "Select", DeviceControlIcon::select},
+        {keyIdCapture, {142,105,36,26}, "Shutter", DeviceControlIcon::legend, 13, DeviceControlSection::sliderBase},
     };
     static const DeviceControlProfile profile=[] {
         DeviceControlProfile p{320,zire71StripHeight,keys,std::size(keys),{133,26,54,54},27,{149,42,22,22},
@@ -4406,6 +4408,7 @@ inline bool deviceControlShown(const DeviceButton& button, const DeviceControlVi
         case DeviceControlSection::below: return view.arrangement==DeviceControlArrangement::below;
         case DeviceControlSection::around: return view.arrangement==DeviceControlArrangement::around;
         case DeviceControlSection::lid: return true;
+        case DeviceControlSection::sliderBase: return view.sliderOpen;
     }
     return false;
 }
