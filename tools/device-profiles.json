@@ -1118,7 +1118,7 @@
       "group": "Palm OS 5",
       "released": 200310,
       "cohort": "palm-omap31x-nor",
-      "status": "staged",
+      "status": "desktop",
       "nor_bytes": 3997696,
       "raw_nand_bytes": 0,
       "ram_min_bytes": 33554432,
@@ -1139,17 +1139,37 @@
         "headphones"
       ],
       "hardware_supported": [
+        "infrared-keyboard",
         "usb",
-        "infrared"
+        "infrared",
+        "headphones"
       ],
       "colour_lcd": false,
       "os": "palm-os",
       "cpu_hz": 126000000,
       "original_hz": 126000000,
       "sound": true,
-      "storage_slot": "none",
+      "storage_slot": "sd",
       "card_sockets": [],
-      "storage_slots": [],
+      "storage_slots": [
+        {
+          "id": 0,
+          "label": 1,
+          "kind": "sd",
+          "media_families": [
+            {
+              "family": "sdsc",
+              "csd_format": "sd-v1",
+              "min_bytes": 33554432,
+              "max_bytes": 1073741824,
+              "block_bytes": 512,
+              "size_rule": "legacy-profile-aligned-512",
+              "runtime_sizes_bytes": [],
+              "guest_qualified_sizes_bytes": []
+            }
+          ]
+        }
+      ],
       "device_type": 150,
       "detect": 0,
       "company_id": 1348562029,
@@ -1161,7 +1181,7 @@
       "sd_max_bytes": 1073741824,
       "ms_sizes_mb": [],
       "ms_pro_max_mb": 0,
-      "available": false,
+      "available": true,
       "setup": "tungsten-e",
       "launcher": "tungsten-e",
       "width": 320,
@@ -1180,14 +1200,14 @@
       "menu_x": 26,
       "menu_y": 412,
       "rotating_status_bar": false,
-      "sd_slot": false,
+      "sd_slot": true,
       "camera": false,
       "fast_audio_md5": "",
       "network": false,
       "microphone": false,
       "vibrate": false,
       "serial": false,
-      "keyboard": false,
+      "keyboard": true,
       "usb": true,
       "infrared": true,
       "bluetooth": false,

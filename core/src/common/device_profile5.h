@@ -413,16 +413,15 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
       "app1|app2|app3|app4|up|down|left|right|centre|power|voice", 26, 356, 26, 412,
       false, true, false, "", "tungsten-t"},
      0, 0, 144000000},
-    // Greyed out in the frontends until its checks are done.
     {deviceTypePalmTungstenE, "palm-tungsten-e", "Palm Tungsten E", DeviceGroup5::palmOs5, 200310,
-     DeviceCohort5::palmOmap31xNor, DeviceSupport5::staged, DeviceDetect5::cardHeader,
+     DeviceCohort5::palmOmap31xNor, DeviceSupport5::desktop, DeviceDetect5::cardHeader,
      deviceCompanyPalm5, 0x45637431 /* Ect1 */, DeviceBoard5::omap1510TungstenT, DeviceArt::tungstenE,
-     {false, false, false, true, false, true, false, true},
+     {false, true, false, true, false, true, false, true},
      0x3d0000, 0, 32u << 20, 32u << 20, DisplayMode::mode_320x320, 1u << 5, false,
      DeviceNorLayout5::smallAndBigCards, 0, 0x20000, false, 32u << 20, 1024ull << 20,
-     {false, "tungsten-e", 320, 320, 120, 100, "Calendar|Contacts|Tasks|Note Pad",
+     {true, "tungsten-e", 320, 320, 120, 100, "Calendar|Contacts|Tasks|Note Pad",
       "app1|app2|app3|app4|up|down|left|right|centre|power", 26, 356, 26, 412,
-      false, false, false, "", "tungsten-e"},
+      false, true, false, "", "tungsten-e"},
      0, 0, 126000000},
     // The dump leaves out the blank end of the big card.
     {deviceTypePalmZire21, "palm-zire-21", "Palm Zire 21", DeviceGroup5::palmOs5, 200310,
@@ -2660,7 +2659,8 @@ inline uint64_t deviceProfileSupportedHardware5(const DeviceProfile5& p) {
            bit((hhe || p.board == DeviceBoard5::rita || tj || nx) && p.frontend.memoryStick, DeviceHardware5::memoryStick) |
            bit(hheMedia || maemo, DeviceHardware5::internalMedia) |
            bit((hhe || tj || nx || x51v || maemo || magiccap || p.board == DeviceBoard5::rita || p.deviceType == deviceTypeLegendP168) &&
-               caps.sound, DeviceHardware5::speaker) | bit(hhe || nx || x51v || maemo || (tj && deviceTypeIsClieTjCodec5(p.deviceType)), DeviceHardware5::headphones) |
+               caps.sound, DeviceHardware5::speaker) | bit(hhe || nx || x51v || maemo || (tj && deviceTypeIsClieTjCodec5(p.deviceType)) ||
+               p.deviceType == deviceTypePalmTungstenE, DeviceHardware5::headphones) |
            bit(hhe || tj || nx || x51v || maemo, DeviceHardware5::battery) |
            bit((hhe || tj || x51v || deviceTypeIsPxaTungsten5(p.deviceType)) && caps.ledColours, DeviceHardware5::indicators) |
            bit(deviceTypeIsPxaTungsten5(p.deviceType) && caps.vibrate, DeviceHardware5::vibrator) |
@@ -2949,7 +2949,7 @@ inline uint64_t deviceProfilePendingHardware5(const DeviceProfile5& p) {
                    uint64_t(DeviceHardware5::headphones) | uint64_t(DeviceHardware5::microphone) |
                    uint64_t(DeviceHardware5::camera) | uint64_t(DeviceHardware5::battery) |
                    uint64_t(DeviceHardware5::callAudio);
-    if (p.deviceType == deviceTypePalmTungstenE || p.deviceType == deviceTypePalmZire71)
+    if (p.deviceType == deviceTypePalmZire71)
         pending |= uint64_t(DeviceHardware5::headphones);
     if (deviceTypeIsTreo700p5(p.deviceType) || deviceTypeIsTreo6805(p.deviceType))
         pending |= uint64_t(DeviceHardware5::serial) | uint64_t(DeviceHardware5::usb) |

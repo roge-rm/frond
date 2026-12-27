@@ -444,6 +444,7 @@ inline bool infraredPrinter(Device device) {
 inline bool serialPrinter(Device device) { return psionLink(device) || ((isSibo(device) || isHp360lx(device)) && capabilities(device).serial); }
 inline bool headphonesSupported(Device device) {
     return int(device) == deviceTypeEmate300 || isH4350(device) || isIpaq210(device) || isRx5915(device) || isZaurus(device) || isClieHhe(device) || isMaemo(device) ||
+           int(device) == deviceTypePalmTungstenE ||
            deviceTypeIsClieTjCodec5(int(device)) || deviceTypeIsClieNx5(DeviceType5(int(device))) || int(device) == deviceTypeAximX51v ||
            int(device) == deviceTypeHpJornada720 ||
            int(device) == deviceTypeHpJornada728 || deviceProfileHasPalmBoardInputs5(int(device));

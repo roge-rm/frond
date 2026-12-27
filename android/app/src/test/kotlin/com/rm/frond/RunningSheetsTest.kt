@@ -369,7 +369,7 @@ class RunningSheetsTest {
     }
 
     @Test fun headphoneAndWriteProtectControlsFollowTheBoard() {
-        val armPalms = setOf("palm-tx", "palm-e2", "palm-e2-franken", "palm-zire-31", "palm-zire-72", "palm-treo650", "palm-tungsten-c", "palm-tungsten-t3", "palm-tungsten-t5", "palm-lifedrive")
+        val armPalms = setOf("palm-tx", "palm-e2", "palm-e2-franken", "palm-zire-31", "palm-zire-72", "palm-treo650", "palm-tungsten-c", "palm-tungsten-t3", "palm-tungsten-t5", "palm-lifedrive", "palm-tungsten-e")
         for (device in Device.entries) {
             val supported = device.id in armPalms || device.h4350 || device.ipaq210 || device.rx5915
             assertEquals(device.id, supported || device.zaurus || device.jornada720 ||
@@ -512,7 +512,7 @@ class RunningSheetsTest {
             "tapwave-zodiac-1", "tapwave-zodiac-2", "palm-treo650", "microsoft-device-emulator",
             "visor", "visor-deluxe", "visor-solo", "visor-platinum", "visor-edge", "visor-prism", "visor-neo", "visor-pro",
             "treo-180", "treo-180g", "treo-270", "treo-300")
-        for (id in listOf("palm-tungsten-t", "palm-tungsten-t2"))
+        for (id in listOf("palm-tungsten-t", "palm-tungsten-t2", "palm-tungsten-e"))
             assertFalse(id, AudioRow.AUDIO_PREVIEW in RunningSheets.audioRows(Device.entries.first { it.id == id }))
         // Visors have no motor; the row is for a vibrating Springboard card.
         for (device in Device.entries.filter { it.springboard }) assertFalse(device.id, device.vibrate)
