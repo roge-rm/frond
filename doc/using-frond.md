@@ -34,6 +34,7 @@ Newton machines use Exact. The NotePhone telephone, Marco radio, MessagePad 130 
 | Palm Tungsten T | 5.0 | 320×320 colour | SD | yes | yes | yes | | USB, serial |
 | Palm Tungsten T2 | 5.2.1 | 320×320 colour | SD | yes | yes | yes | | USB, serial |
 | Palm Tungsten E | 5.2.1 | 320×320 colour | SD | yes | yes | | | USB |
+| Palm Zire 21 | 5.2.1 | 160×160 grey | | buzzer tones | yes | | | USB |
 | [Sony CLIÉ TJ25](#sony-clié-tj25-tj27-tj35-and-tj37) | 5.2 | 320×320 colour | Memory Stick | tones and alarms | yes | | | USB, IR |
 | [Sony CLIÉ TJ27](#sony-clié-tj25-tj27-tj35-and-tj37) | 5.2 | 320×320 colour | Memory Stick | tones and alarms | yes | | | USB, IR |
 | [Sony CLIÉ TJ35](#sony-clié-tj25-tj27-tj35-and-tj37) | 5.2 | 320×320 colour | Memory Stick | yes | yes | | | USB, IR |
@@ -219,7 +220,7 @@ Each device you run is a machine on the Devices list (Home on Android). For devi
 - **Edit settings…** changes a machine's display and sound settings while it's stopped. Cancel keeps the old ones. Two machines of the same model can have different settings.
 - **Edit settings…**, **Rename…**, **Duplicate**, **Export…** and **Delete** are in the row's menu (right-click or the … button on Linux). **Import machine…** in the File menu (Import machine… in the Android menu) brings an exported machine back. A row shows the device (left out when the machine still has its name), when it was saved and its size in MB, with the date, time and number in your locale's format. On Linux, Delete and F2 on the list delete and rename the selected machine, Ctrl+N adds one, and Enter or a double-click starts it. Delete asks first and says the saved state and settings go. "Saved by an older Frond" rows can only be deleted.
 - **Export settings…** and **Import settings…** are in the File menu (the ⋮ menu on Android) for the app's settings and every machine's, and in a machine's row menu for that machine alone. Export asks whether to put everything in one file, or make one file for the app and one for each machine. Import lists what it will change and asks before applying it, and leaves out anything it can't use (a machine that isn't set up here, one that is open, one of a different device). A machine's file only goes onto a machine of the same device. The file is JSON and both apps read it. The window size, the peripheral choices and the controls are each app's own, so those only carry between the same app. Firmware, cards, saved machines, folders, SoundFont and MIDI choices and connections to other Fronds are never in it.
-- **Hard reset** clears user data from the device. On the CLIÉ NX60, NX70V, NX73V, NX80V, NZ90 and TJs it turns Hold off first. **Save first** in its prompt saves the machine before erasing. The T|X, LifeDrive, Tungsten C, E, T3 and T5, E2, E3, Palm Z22, TG50, NX73V, NX80V, TJ25, TJ27, TJ35, TJ37, the 68k Palms and Dana then ask whether to erase all data, press up to erase. The Zire 31, CLIÉ NX60, NX70V and NZ90 (NZ90U) erase at once and start at Welcome. The Zire 72 and CLIÉ NZ90 (NZ90E) erase at once and start at calibration, and the NZ90E then asks for a language. The rx1950 erases its storage (your files, programs and settings) and starts at Windows Mobile's first screen. The rx5915 does the same and keeps iPAQ File Store and the SD card. The h4350 clears programs, settings and files in RAM and keeps iPAQ File Store and the SD card.
+- **Hard reset** clears user data from the device. On the CLIÉ NX60, NX70V, NX73V, NX80V, NZ90 and TJs it turns Hold off first. **Save first** in its prompt saves the machine before erasing. The T|X, LifeDrive, Tungsten C, E, T3 and T5, E2, E3, Palm Z22, TG50, NX73V, NX80V, TJ25, TJ27, TJ35, TJ37, Zire 21, the 68k Palms and Dana then ask whether to erase all data, press up to erase. The Zire 31, CLIÉ NX60, NX70V and NZ90 (NZ90U) erase at once and start at Welcome. The Zire 72 and CLIÉ NZ90 (NZ90E) erase at once and start at calibration, and the NZ90E then asks for a language. The rx1950 erases its storage (your files, programs and settings) and starts at Windows Mobile's first screen. The rx5915 does the same and keeps iPAQ File Store and the SD card. The h4350 clears programs, settings and files in RAM and keeps iPAQ File Store and the SD card.
 - **Reset…** (a soft reset) is in the Machine menu on Linux and the ⋮ menu on Android.
 
 On Linux each machine is a folder, `~/.local/share/frond/sessions/<name>/`, with the session (`<name>.frond`), its settings (`<name>.frond.settings.json`), a lock file, the card files (`sd.frondsd`, `ms.frondms` or `ms.frondmsp`) and, on a device with NAND, its internal NAND (`nand.frondnand`). A machine that was never saved has a `<name>.frond.new` marker instead of the session. Export writes the same folder with the NAND packed as `nand.frondnand.gz`, so keep the settings with it when you move it. A T|X exports at about 43 MB though its folder is about 160 MB, and an E2 at about 9 MB against 40 MB. Android exports the folder as a zip, and both apps import either. Android keeps the same folders in the app's storage. A machine is locked while it's open, so two windows can't overwrite it. SIBO machines keep their SSD packs, the slot assignments and accessory images under `cards/`. Keep that folder with the session when moving it by hand.
@@ -276,6 +277,7 @@ Which file each device takes. The sections below cover the ones that need more.
 | Palm Tungsten T | [Palm-TungstenT.split_.zip](#palm-tungsten-t-and-t2) | none |
 | Palm Tungsten T2 | [Palm-TungstenT2.split_.zip](#palm-tungsten-t-and-t2) | none |
 | Palm Tungsten E | 3,997,696 bytes | none |
+| Palm Zire 21 | 3,213,440 bytes | none |
 | Palm Tungsten C | [9,764,864-byte ROM dump](#palm-tungsten-c) | none |
 | Palm Tungsten T3 | [16 MiB ROM dump](#palm-tungsten-t3) | none |
 | Palm Tungsten T5 | Palm's 1.1 updater, EXE or ZIP | built from the updater |
@@ -822,7 +824,7 @@ Keys, with the infrared keyboard detached (attached, they go to the Palm's keybo
 | F10 | | | | | Stick centre | |
 | Escape | Power | E2: Power | Power | Power | | Power |
 
-The Dana, Zaurus, HP 360LX and Psion keys are in their own sections. On the Tungsten C, F1 to F4 are Date Book, Contacts, VersaMail and Web. On the Tungsten E and T3, F1 to F4 are Calendar, Contacts, Tasks and Note Pad, and F5 is the T3's voice button. On the Tungsten T5, F1 to F4 are Home, Calendar, Contacts and Files. On the LifeDrive, F1 to F4 are Home, Media, Files and Favorites, F5 is the voice button and F6 the rotate button. The CLIÉ TJ25's, TJ27's, TJ35's and TJ37's are under [Sony CLIÉ TJ25, TJ27, TJ35 and TJ37](#sony-clié-tj25-tj27-tj35-and-tj37), and the NX60's, NX70V's, NX73V's, NX80V's and NZ90's under [Sony CLIÉ NX60, NX70V, NX73V, NX80V and NZ90](#sony-clié-nx60-nx70v-nx73v-nx80v-and-nz90). On the Zire 31 and Palm Z22, F1 is Calendar, F2 is Contacts, the arrows and Enter work the five-way and Escape is Power.
+The Dana, Zaurus, HP 360LX and Psion keys are in their own sections. On the Tungsten C, F1 to F4 are Date Book, Contacts, VersaMail and Web. On the Tungsten E and T3, F1 to F4 are Calendar, Contacts, Tasks and Note Pad, and F5 is the T3's voice button. On the Zire 21, F1 and F2 are Date Book and Address. On the Tungsten T5, F1 to F4 are Home, Calendar, Contacts and Files. On the LifeDrive, F1 to F4 are Home, Media, Files and Favorites, F5 is the voice button and F6 the rotate button. The CLIÉ TJ25's, TJ27's, TJ35's and TJ37's are under [Sony CLIÉ TJ25, TJ27, TJ35 and TJ37](#sony-clié-tj25-tj27-tj35-and-tj37), and the NX60's, NX70V's, NX73V's, NX80V's and NZ90's under [Sony CLIÉ NX60, NX70V, NX73V, NX80V and NZ90](#sony-clié-nx60-nx70v-nx73v-nx80v-and-nz90). On the Zire 31 and Palm Z22, F1 is Calendar, F2 is Contacts, the arrows and Enter work the five-way and Escape is Power.
 
 On the Zodiac, F1 to F4 are the Action buttons and Enter and F10 press the stick's centre. On the TG50 type with the computer keyboard, left Alt is Blue and right Alt is Red. Its jog wheel, jog press and Back are on the side tab. Help → Hardware Keyboard Controls lists the same keys.
 
@@ -883,7 +885,7 @@ Panning is manual.
 
 ## Storage cards
 
-The T|X, LifeDrive, Treo 650, Tungsten T, T2, T3, T5, C and E, E2, E3, Zire 31, Zire 72, h4350, rx1950 and rx5915 take an SD card, the Zaurus a CompactFlash and an SD card, the HP 360LX a CompactFlash or PC Card, the Series 5, 5mx family and Osaris a CompactFlash card, the Geofox One a PC Card, the TG50, NX60, NX70V, NZ90, TJ25, TJ27, TJ35, TJ37 and CLIÉ T415 a Memory Stick, the NX73V and NX80V a Memory Stick and a CompactFlash card. The Z22, the Revos and the Pilots and PalmPilots take no card. The rx1950 takes cards from 32 MB to 2 GB. Format a new one as FAT16 on your computer first. The m125, m130, m500, c500, m505, m515 and m520 take one SD or MMC card, handled like the Zodiac and Dana cards in [Two-slot cards](#zodiac-and-68k-palm-cards). A card is its own thing, kept in the Cards drawer, and sits in one machine at a time. Delete a machine and its card stays in the drawer.
+The T|X, LifeDrive, Treo 650, Tungsten T, T2, T3, T5, C and E, E2, E3, Zire 31, Zire 72, h4350, rx1950 and rx5915 take an SD card, the Zaurus a CompactFlash and an SD card, the HP 360LX a CompactFlash or PC Card, the Series 5, 5mx family and Osaris a CompactFlash card, the Geofox One a PC Card, the TG50, NX60, NX70V, NZ90, TJ25, TJ27, TJ35, TJ37 and CLIÉ T415 a Memory Stick, the NX73V and NX80V a Memory Stick and a CompactFlash card. The Z22, Zire 21, the Revos and the Pilots and PalmPilots take no card. The rx1950 takes cards from 32 MB to 2 GB. Format a new one as FAT16 on your computer first. The m125, m130, m500, c500, m505, m515 and m520 take one SD or MMC card, handled like the Zodiac and Dana cards in [Two-slot cards](#zodiac-and-68k-palm-cards). A card is its own thing, kept in the Cards drawer, and sits in one machine at a time. Delete a machine and its card stays in the drawer.
 
 The iPAQ 210 takes SD, SDHC and CompactFlash. Its 4, 8, 16 and 32 GB SDHC choices make FAT32 cards. Use the guest to work with files on FAT32. A Socket Low Power Ethernet adapter can go in the CompactFlash slot when it is empty.
 
@@ -1250,7 +1252,7 @@ Modem and phone by device:
 | Zodiac 1 and 2 | no | yes | yes, Android and Linux |
 | Tungsten T, T2, Treo 650, CLIÉ NX60, NX70V, NX73V, NX80V, NZ90, TJ25, TJ27, TJ35, TJ37, UX50, UX40, TH55, VZ90 | no | yes | no |
 | Handspring Visor Platinum, Edge, Prism, Neo, Pro, Treos | no | yes, Palm OS 3.5H | no |
-| Tungsten C and E | no | no | no |
+| Tungsten C and E, Zire 21 | no | no | no |
 | Tungsten T3 and T5, LifeDrive | no | no | yes, Android and Linux |
 | Tungsten E3 | no | no | no |
 | Dana, Dana Wireless | no | yes | no |
@@ -1368,7 +1370,7 @@ Every Palm OS device with infrared can HotSync over infrared to its Sync Manager
 
 ### Infrared keyboard
 
-Infrared keyboard (Attached) makes your keyboard a Palm Universal Wireless Keyboard, on the T|X, E2, E3, Zire 72, Tungsten E and T5, LifeDrive, TG50, NX60, NX70V, NX73V, NX80V and NZ90. It needs Palm's Universal Wireless Keyboard driver 1.13 in the Palm (the infrared one, not the Bluetooth Palm Wireless Keyboard driver), which Frond doesn't include. Install it, reset when it asks, open Keyboard in Palm OS and set Status to ON. Then attach the keyboard (the Machine menu on Linux, the corner menu on Android) and type in the device window. If the driver isn't in the Palm when you attach the keyboard, Frond says so. While it's attached every key goes to the driver, arrows included, so with the driver off nothing you type reaches the Palm. Left Alt is Fn and right Alt is AltGr, and the layout follows physical US keys, so pick the matching one in the driver. F1 to F4 and Escape keep their button and power uses. The attachment is saved with the machine.
+Infrared keyboard (Attached) makes your keyboard a Palm Universal Wireless Keyboard, on the T|X, E2, E3, Zire 72, Tungsten E and T5, Zire 21, LifeDrive, TG50, NX60, NX70V, NX73V, NX80V and NZ90. It needs Palm's Universal Wireless Keyboard driver 1.13 in the Palm (the infrared one, not the Bluetooth Palm Wireless Keyboard driver), which Frond doesn't include. Install it, reset when it asks, open Keyboard in Palm OS and set Status to ON. Then attach the keyboard (the Machine menu on Linux, the corner menu on Android) and type in the device window. If the driver isn't in the Palm when you attach the keyboard, Frond says so. While it's attached every key goes to the driver, arrows included, so with the driver off nothing you type reaches the Palm. Left Alt is Fn and right Alt is AltGr, and the layout follows physical US keys, so pick the matching one in the driver. F1 to F4 and Escape keep their button and power uses. The attachment is saved with the machine.
 
 ### Palm Portable Keyboard
 
@@ -1398,22 +1400,22 @@ The Windows installer (`Frond-*-setup.exe`) and zip are for 64-bit Windows, and 
 
 What each device has, beyond the [Devices](#devices) table. The additional CLIÉs, Acer s11, HandEra, Legend and Palm wireless models have their own [68k Palm table](#additional-68k-palm-devices). The Zodiac and the Danas are under [Device notes](#device-notes). See [Sharp Zaurus SL-C3000](#sharp-zaurus-sl-c3000) for the Zaurus and [Apple Newton](#apple-newton-and-compatible-machines) for the Newtons. The SIBO models are in their own table below. Blank means the device doesn't have it, or Frond doesn't offer it yet.
 
-| | T\|X | E2 | E3 | Zire 31 | Z22 | Zire 72 | TG50 | CLIÉ NX60, NX70V, NX73V, NX80V and NZ90 | Zodiac 1 and 2 | 68k Palms | CLIÉ T415 | Dana, Dana Wireless | Treo 650 | Tungsten T and T2 | Tungsten E | Tungsten C | Tungsten T3 | Tungsten T5 | LifeDrive | CLIÉ TJ25, TJ27, TJ35 and TJ37 |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| Sound | yes | yes | yes | yes | speaker tones | yes | yes, see below | yes | yes | yes, piezo | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes on the TJ35 and TJ37, tones and alarms on the others |
-| Low-latency audio | yes | yes | yes | shorter queue | | yes | shorter queue | shorter queue | | | | | shorter queue |  | | shorter queue | shorter queue | shorter queue | shorter queue | |
-| Microphone | | | | | | yes | yes | yes | | | | | yes | yes | | yes, for installed apps | yes | | yes | |
-| Network | Virtual Wi-Fi, IR and Bluetooth dial-up | Virtual Wi-Fi card, IR and Bluetooth dial-up | | IR dial-up | | Virtual Wi-Fi card, IR and Bluetooth dial-up | IR and Bluetooth dial-up | IR dial-up, CF Wi-Fi card on the NX73V and NX80V | IR and Bluetooth dial-up | Direct PPP, modem and IR dial-up where supported | Direct PPP, IR dial-up | USB Wi-Fi adapter (Dana), built in (Dana Wireless), IR dial-up | GSM GPRS or Sprint 1x |  | | Virtual Wi-Fi | | Bluetooth dial-up | Virtual Wi-Fi, Bluetooth dial-up | Virtual Wi-Fi on the TJ37, IR dial-up |
-| Serial port | yes | yes | yes | not offered | not offered | not offered | yes | yes | yes | yes | yes | not offered | yes | yes | | yes | yes | yes | yes | not emulated yet |
-| USB HotSync | yes | yes | yes | yes | yes | yes | yes | yes | yes | m125, m130, m500, c500, m505, m515, m520 | yes | | yes | yes | yes | yes | yes | yes | yes | yes |
-| Infrared beaming | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes, not the Pilots and PalmPilots without the 2 MB Upgrade | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
-| Infrared keyboard | yes | yes | yes | yes | yes | yes | yes | yes | | | | | |  | yes | | | yes | yes | |
-| Mobile phone (infrared) | yes | yes | | yes | | yes | yes | yes | yes | yes | yes | yes | yes | yes | | | | | | yes |
-| Dial-up modem | | | | | | | |  | | yes, not m100, m105 | | | |  | | | | | | |
-| Bluetooth | yes | yes | | | | yes | yes |  | yes | | | | yes | yes | | | yes | yes | yes | |
-| Camera | | | | | | yes | | yes, not the NX60 | | | | | yes |  | | | | | | TJ27 and TJ37 |
-| Hold | | | | | | | yes | yes | | | | | Silent switch |  | | | | | not emulated yet | yes |
-| Card | SD | SD | SD | SD | none | SD | Memory Stick, Pro | Memory Stick, CompactFlash on the NX73V and NX80V | two SD | SD or MMC on the m125, m130, m500, c500, m505, m515, m520, else none | Memory Stick | two SD or MMC | SD | SD (SDSC) | SD, up to 1 GB | SD, up to 2 GB | SD, up to 1 GB | SD, up to 2 GB | SD, up to 2 GB, and a 4 GB drive inside | Memory Stick, Pro |
+| | T\|X | E2 | E3 | Zire 31 | Z22 | Zire 72 | TG50 | CLIÉ NX60, NX70V, NX73V, NX80V and NZ90 | Zodiac 1 and 2 | 68k Palms | CLIÉ T415 | Dana, Dana Wireless | Treo 650 | Tungsten T and T2 | Tungsten E | Zire 21 | Tungsten C | Tungsten T3 | Tungsten T5 | LifeDrive | CLIÉ TJ25, TJ27, TJ35 and TJ37 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Sound | yes | yes | yes | yes | speaker tones | yes | yes, see below | yes | yes | yes, piezo | yes | yes | yes | yes | yes | buzzer tones | yes | yes | yes | yes | yes on the TJ35 and TJ37, tones and alarms on the others |
+| Low-latency audio | yes | yes | yes | shorter queue | | yes | shorter queue | shorter queue | | | | | shorter queue |  | | | shorter queue | shorter queue | shorter queue | shorter queue | |
+| Microphone | | | | | | yes | yes | yes | | | | | yes | yes | | | yes, for installed apps | yes | | yes | |
+| Network | Virtual Wi-Fi, IR and Bluetooth dial-up | Virtual Wi-Fi card, IR and Bluetooth dial-up | | IR dial-up | | Virtual Wi-Fi card, IR and Bluetooth dial-up | IR and Bluetooth dial-up | IR dial-up, CF Wi-Fi card on the NX73V and NX80V | IR and Bluetooth dial-up | Direct PPP, modem and IR dial-up where supported | Direct PPP, IR dial-up | USB Wi-Fi adapter (Dana), built in (Dana Wireless), IR dial-up | GSM GPRS or Sprint 1x |  | | | Virtual Wi-Fi | | Bluetooth dial-up | Virtual Wi-Fi, Bluetooth dial-up | Virtual Wi-Fi on the TJ37, IR dial-up |
+| Serial port | yes | yes | yes | not offered | not offered | not offered | yes | yes | yes | yes | yes | not offered | yes | yes | | | yes | yes | yes | yes | not emulated yet |
+| USB HotSync | yes | yes | yes | yes | yes | yes | yes | yes | yes | m125, m130, m500, c500, m505, m515, m520 | yes | | yes | yes | yes | yes | yes | yes | yes | yes | yes |
+| Infrared beaming | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes, not the Pilots and PalmPilots without the 2 MB Upgrade | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
+| Infrared keyboard | yes | yes | yes | yes | yes | yes | yes | yes | | | | | |  | yes | yes | | | yes | yes | |
+| Mobile phone (infrared) | yes | yes | | yes | | yes | yes | yes | yes | yes | yes | yes | yes | yes | | | | | | | yes |
+| Dial-up modem | | | | | | | |  | | yes, not m100, m105 | | | |  | | | | | | | |
+| Bluetooth | yes | yes | | | | yes | yes |  | yes | | | | yes | yes | | | | yes | yes | yes | |
+| Camera | | | | | | yes | | yes, not the NX60 | | | | | yes |  | | | | | | | TJ27 and TJ37 |
+| Hold | | | | | | | yes | yes | | | | | Silent switch |  | | | | | | not emulated yet | yes |
+| Card | SD | SD | SD | SD | none | SD | Memory Stick, Pro | Memory Stick, CompactFlash on the NX73V and NX80V | two SD | SD or MMC on the m125, m130, m500, c500, m505, m515, m520, else none | Memory Stick | two SD or MMC | SD | SD (SDSC) | SD, up to 1 GB | none | SD, up to 2 GB | SD, up to 1 GB | SD, up to 2 GB | SD, up to 2 GB, and a 4 GB drive inside | Memory Stick, Pro |
 
 | | Visor family | Treo 90 | Treo 180, 180g and 270 | Treo 300 |
 |---|---|---|---|---|

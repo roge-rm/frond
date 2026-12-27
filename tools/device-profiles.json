@@ -1229,7 +1229,7 @@
       "group": "Palm OS 5",
       "released": 200310,
       "cohort": "palm-omap31x-nor",
-      "status": "staged",
+      "status": "desktop",
       "nor_bytes": 3213440,
       "raw_nand_bytes": 0,
       "ram_min_bytes": 8388608,
@@ -1249,6 +1249,7 @@
         "infrared"
       ],
       "hardware_supported": [
+        "infrared-keyboard",
         "usb",
         "infrared"
       ],
@@ -1271,7 +1272,7 @@
       "sd_max_bytes": 0,
       "ms_sizes_mb": [],
       "ms_pro_max_mb": 0,
-      "available": false,
+      "available": true,
       "setup": "zire-21",
       "launcher": "zire-21",
       "width": 160,
@@ -1297,7 +1298,7 @@
       "microphone": false,
       "vibrate": false,
       "serial": false,
-      "keyboard": false,
+      "keyboard": true,
       "usb": true,
       "infrared": true,
       "bluetooth": false,

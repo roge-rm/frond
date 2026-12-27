@@ -512,7 +512,7 @@ class RunningSheetsTest {
             "tapwave-zodiac-1", "tapwave-zodiac-2", "palm-treo650", "microsoft-device-emulator",
             "visor", "visor-deluxe", "visor-solo", "visor-platinum", "visor-edge", "visor-prism", "visor-neo", "visor-pro",
             "treo-180", "treo-180g", "treo-270", "treo-300")
-        for (id in listOf("palm-tungsten-t", "palm-tungsten-t2", "palm-tungsten-e"))
+        for (id in listOf("palm-tungsten-t", "palm-tungsten-t2", "palm-tungsten-e", "palm-zire-21"))
             assertFalse(id, AudioRow.AUDIO_PREVIEW in RunningSheets.audioRows(Device.entries.first { it.id == id }))
         // Visors have no motor; the row is for a vibrating Springboard card.
         for (device in Device.entries.filter { it.springboard }) assertFalse(device.id, device.vibrate)
