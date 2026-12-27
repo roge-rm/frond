@@ -162,7 +162,7 @@ struct SocTungstenT::InfraredPort final : HostInfraredPort {
 
     uint64_t Time() override { return soc.GetTime(); }
     bool SetHooks(const SerialHostHooks* next) override {
-        if (next && (soc.Halted() || soc.serialCheckpoints)) return false;
+        if (next && (soc.Halted() || soc.serialCheckpoints || soc.irKeyboard.Attached() || soc.irKeyboard.Pending())) return false;
         hooks = next ? *next : SerialHostHooks{};
         soc.machine->setSerialHooks(true, next ? &hooks : nullptr);
         return true;
@@ -173,7 +173,7 @@ struct SocTungstenT::InfraredPort final : HostInfraredPort {
     void Kick() override { soc.machine->kickSerial(); }
     bool HostIoPaused() override { return soc.Halted() || soc.serialCheckpoints; }
     bool Sleeping() override { return soc.PowerSleeping(); }
-    bool KeyboardAttached() override { return false; }
+    bool KeyboardAttached() override { return soc.irKeyboard.Attached(); }
 };
 
 // Palm OS runs the NOR from flashVirtualBase once the MMU is on. The NOR past the image is blank.
@@ -294,6 +294,31 @@ HostUartPort* SocTungstenT::SerialHostPort() {
 HostInfraredPort* SocTungstenT::InfraredHostPort() {
     if (!infraredPort) infraredPort = std::make_unique<InfraredPort>(*this);
     return infraredPort.get();
+}
+
+void SocTungstenT::AttachKeyboard(bool value) {
+    if (!deviceProfileRuns5(*deviceProfile5(device), DeviceHardware5::infraredKeyboard)) return;
+    if (value && infraredPort && infraredPort->hooks.context) return;
+    irKeyboard.Attach(value);
+}
+
+bool SocTungstenT::KeyboardKey(uint8_t code, bool down) {
+    // A press only reaches a listening receiver; a release always goes, so no key stays held.
+    return (!down || machine->serialMode(true).receive) && irKeyboard.Key(code, down);
+}
+
+// Runs on the 1 ms input poll. A packet is handed over whole, at the keyboard's own pace.
+void SocTungstenT::ServiceKeyboard() {
+    if (!irKeyboard.Pending() || !machine->infraredKeyboardReady()) return;
+    const uint64_t now = GetTime();
+    uint8_t packet[6]{};
+    for (unsigned i = 0; i < 6; ++i) {
+        // 11 bits a byte at 9600 baud.
+        const auto byte = irKeyboard.Read(now + i * 1145834);
+        if (byte > 0xff) return;
+        packet[i] = uint8_t(byte);
+    }
+    machine->receiveInfraredKeyboard(packet);
 }
 
 void SocTungstenT::BeginSerialCheckpoint() {
@@ -463,6 +488,7 @@ uint64_t SocTungstenT::Run(uint64_t maxCycles, uint64_t cyclesPerSecond) {
         if (now >= nextInput) {
             PumpInput(now);
             nextInput = now + CoreHz() / 1000;
+            ServiceKeyboard();
         }
         const uint64_t end = std::min({before + wanted, nextInput, ServiceUsb(now)});
         machine->runUntil(end);
@@ -535,6 +561,7 @@ void SocTungstenT::Reset() {
     if (fast) reset->enableFast();
     DisarmMicrophone();
     machine = std::move(reset);
+    irKeyboard.Reset();
     AttachMachine();
     if (cardInserted) OnSdInsert();
     machine->setSdWriteProtect(sdProtected);
@@ -554,7 +581,14 @@ void SocTungstenT::HardReset() {
 
 bool SocTungstenT::Save() {
     if (Halted() || syscallDispatchInProgress(syscallDispatch)) return false;
-    return savestate->Save(*machine);
+    // The keyboard is only saved while it's in use, so other sessions stay as they were.
+    struct {
+        Omap1510& machine;
+        IrKeyboard& keyboard;
+        void Save(Savestate<ChunkType>& state) { machine.Save(state); if (!keyboard.Idle()) keyboard.Save(state); }
+        void Save(SavestateProbe<ChunkType>& state) { machine.Save(state); if (!keyboard.Idle()) keyboard.Save(state); }
+    } state{*machine, irKeyboard};
+    return savestate->Save(state);
 }
 
 bool SocTungstenT::Load(size_t size, void* data) {
@@ -562,13 +596,20 @@ bool SocTungstenT::Load(size_t size, void* data) {
     auto restored = NewMachine();
     std::memcpy(restored->sdram(), machine->sdram(), ramSize);
     SavestateLoader<ChunkType> loader;
-    if (!loader.Load(data, size, *restored)) return false;
+    IrKeyboard keyboard;
+    struct {
+        Omap1510& machine;
+        IrKeyboard& keyboard;
+        void Load(SavestateLoader<ChunkType>& state) { machine.Load(state); keyboard.Load(state); }
+    } state{*restored, keyboard};
+    if (!loader.Load(data, size, state)) return false;
     if (fast) restored->enableFast();
     const bool checkpoint = RestoringCheckpoint();
     restored->preserveBluetoothFrom(*machine, checkpoint);
     if (checkpoint) restored->preserveSerialPeerFrom(*machine);
     else DisarmMicrophone();
     machine = std::move(restored);
+    irKeyboard = keyboard;
     AttachMachine(checkpoint);
     cardInserted = machine->sdInserted();
     std::strncpy(cardId, machine->sdIdentity(), sizeof(cardId) - 1);
@@ -657,6 +698,7 @@ bool SocTungstenT::RunToStop(const uint32_t* stops, unsigned count, bool leave, 
         if (now >= nextInput) {
             PumpInput(now);
             nextInput = now + CoreHz() / 1000;
+            ServiceKeyboard();
             ServiceUsb(now);
         }
         machine->step();

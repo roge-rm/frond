@@ -78,9 +78,14 @@ struct OmapUart {
         modemDelta |= (previous ^ modemLines()) >> 4;
     }
 
+    // The infrared keyboard's packets are the only frames of one data byte, and theirs isn't a real FCS.
+    bool badFrame() const {
+        return irRxCount == 3 && uint16_t(~frondIr::Fcs16(irRx.data(), 1)) != (irRx[1] | irRx[2] << 8);
+    }
+
     uint8_t lineStatus() const {
         if (sir())
-            return (irRxPos == irRxCount ? 1 : 0) | (!irEof ? 2 : 0) |
+            return (irRxPos == irRxCount ? 1 : 0) | (!irEof ? 2 : 0) | (badFrame() ? 4 : 0) |
                    (irLastRead ? 0x20 : 0) | (!txAt ? 0x80 : 0);
         return (!rx.empty() ? 1 : 0) | (tx.empty() ? 0x20 : 0) |
                (!txAt && tx.empty() ? 0x40 : 0);
@@ -201,6 +206,14 @@ struct OmapUart {
             irEof = irEofPending = true;
             return;
         }
+    }
+
+    // One of the infrared keyboard's packets: FF C0, the key code and its two checks, C1.
+    void receiveKeyboard(const uint8_t* packet) {
+        std::copy_n(packet + 2, 3, irRx.begin());
+        irRxPos = 0;
+        irRxCount = 3;
+        irEof = irEofPending = true;
     }
 
     bool access(unsigned offset, unsigned size, bool write, uint32_t& value, uint64_t now, bool fastClock) {

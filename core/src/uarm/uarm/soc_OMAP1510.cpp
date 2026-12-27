@@ -1937,6 +1937,17 @@ bool Omap1510::serialDtr() const {
     return impl->board.camera ? impl->uart1.dtr() : !impl->infraredSelected() && impl->uart3.dtr();
 }
 
+bool Omap1510::infraredKeyboardReady() const {
+    const auto& uart = impl->uart3;
+    return !impl->hostIoPaused && serialMode(true).receive && uart.irRxPos == uart.irRxCount && !(uart.registers[15] & 0x20);
+}
+
+void Omap1510::receiveInfraredKeyboard(const uint8_t* packet) {
+    impl->uart3.receiveKeyboard(packet);
+    impl->setPending(impl->level1, 15, impl->uart3.irq());
+    impl->updateInterrupts();
+}
+
 void Omap1510::kickSerial() {
     impl->scheduleCradle(impl->cycle);
     if (impl->board.camera) impl->scheduleBluetooth(impl->cycle);

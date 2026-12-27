@@ -143,6 +143,9 @@ class Omap1510 {
     bool serialWantsInput() const;
     bool serialDtr() const;
     void kickSerial();
+    // Whether the infrared receiver can take a keyboard packet now, then the packet's 6 bytes.
+    bool infraredKeyboardReady() const;
+    void receiveInfraredKeyboard(const uint8_t* packet);
     void setHostIoPaused(bool paused);
     bool setBluetooth(const std::string& path, std::string& error);
     std::string bluetoothState() const;

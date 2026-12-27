@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "IrKeyboard.h"
 #include "SoC.h"
 #include "UsbHostHooks.h"
 #include "pace_patch.h"
@@ -25,6 +26,11 @@ class SocTungstenT final : public SoC, public RomPace {
     uint64_t Run(uint64_t maxCycles, uint64_t cyclesPerSecond) override;
     void Reset() override;
     void HardReset() override;
+    // The Palm Universal Wireless Keyboard on the infrared port, refused while a host infrared link has it.
+    bool KeyboardAttached() const override { return irKeyboard.Attached(); }
+    void AttachKeyboard(bool value) override;
+    bool KeyboardKey(uint8_t code, bool down) override;
+    void ReleaseKeyboard() override { irKeyboard.ReleaseAll(); }
     bool HeadphonesSupported() const override { return board.jack; }
     bool HeadphonesIn() const override { return headphones; }
     bool SetHeadphones(bool in) override;
@@ -102,6 +108,7 @@ class SocTungstenT final : public SoC, public RomPace {
     void RestorePeripheralLinks(bool checkpoint);
     std::unique_ptr<Omap1510> NewMachine();
     uint64_t ServiceUsb(uint64_t cycle);
+    void ServiceKeyboard();
     void DisarmMicrophone();
     void FenceMicrophone(bool on);
     void PumpInput(uint64_t now);
@@ -122,6 +129,7 @@ class SocTungstenT final : public SoC, public RomPace {
     std::unique_ptr<InfraredPort> infraredPort;
     UsbHostHooks usbHost{};
     unsigned serialCheckpoints = 0;
+    IrKeyboard irKeyboard;
     bool usbCable = false, sdProtected = false, headphones = false;
     std::array<uint16_t, width * height> rgb565{};
     std::array<uint32_t, width * height> pixels{};
