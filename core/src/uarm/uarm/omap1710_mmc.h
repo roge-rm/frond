@@ -39,6 +39,7 @@ class Omap1710Mmc {
         if (!sectors) return false;
         if (!card) card = vsdInit(sdCardRead, sdCardWrite, sectors);
         if (!card) return false;
+        vsdSetNoLock(card, plainCard);
         vsdReset(card, sectors);
         reportsBusy = true;
         remount();
@@ -46,8 +47,9 @@ class Omap1710Mmc {
         return true;
     }
 
-    // An SD card that lets CMD5 pass without calling it illegal in its next status, as the Treo 600's driver needs.
-    void setSkipsIoCommand() { skipsIoCommand = true; }
+    // The card the Treo 600's driver needs: CMD5 passes without counting as illegal in the next status, and
+    // there is no password lock, which the driver's format would erase the card with.
+    void setPlainCard() { plainCard = true; }
 
     // Takes the host card that is in now as the same one.
     void remount() { epoch = sdCardEpoch(); }
@@ -187,7 +189,7 @@ class Omap1710Mmc {
     bool externalSlot = false;
     // The card's programming time after a write ends in an end-of-busy status, which Palm's driver waits for.
     bool reportsBusy = false;
-    bool skipsIoCommand = false;
+    bool plainCard = false;
     VSD* activeCard() const { return externalSlot ? slotCard : card; }
     uint64_t epoch = 0;
     bool powered = false, writing = false;
@@ -218,7 +220,7 @@ class Omap1710Mmc {
             regs[4] |= endCommand;
             return;
         }
-        if (!present() || !powered || (skipsIoCommand && opcode == 5)) {
+        if (!present() || !powered || (plainCard && opcode == 5)) {
             regs[4] |= response ? commandTimeout : endCommand;
             return;
         }

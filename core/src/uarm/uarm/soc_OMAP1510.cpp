@@ -597,7 +597,7 @@ struct Omap1510::Impl {
     Impl(uint8_t* flash, uint32_t bootOffset, const Omap1510Board& board) : board(board), sdram(board.dramSize) {
         if (board.camera || board.treo600) i2c.camera = &extras.camera;
         extras.camera.micron = board.treo600;
-        if (board.treo600) extras.mmc.setSkipsIoCommand();
+        if (board.treo600) extras.mmc.setPlainCard();
         if (!board.tungstenT) {
             // These USB drivers set up their endpoints when the bus reset ends.
             usb.resetContext = this;
