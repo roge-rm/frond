@@ -512,13 +512,15 @@ class RunningSheetsTest {
             "tapwave-zodiac-1", "tapwave-zodiac-2", "palm-treo650", "microsoft-device-emulator",
             "visor", "visor-deluxe", "visor-solo", "visor-platinum", "visor-edge", "visor-prism", "visor-neo", "visor-pro",
             "treo-180", "treo-180g", "treo-270", "treo-300")
+        for (id in listOf("palm-tungsten-t", "palm-tungsten-t2"))
+            assertFalse(id, AudioRow.AUDIO_PREVIEW in RunningSheets.audioRows(Device.entries.first { it.id == id }))
         // Visors have no motor; the row is for a vibrating Springboard card.
         for (device in Device.entries.filter { it.springboard }) assertFalse(device.id, device.vibrate)
         for (device in Device.entries) {
             val rows = RunningSheets.audioRows(device)
             assertEquals(AudioRow.SOUND, rows.first())
             assertEquals(device.id, device.has(Device.MICROPHONE), AudioRow.MICROPHONE in rows)
-            assertEquals(device.id, !device.listsPresentOnly && !device.zodiac && device.cohort != "clie-tj" && device.id != "palm-z22", AudioRow.AUDIO_PREVIEW in rows)
+            assertEquals(device.id, MachineRows.of(device).audioPreview, AudioRow.AUDIO_PREVIEW in rows)
             assertEquals(device.id, device.id in vibrating, AudioRow.RUMBLE in rows)
         }
     }

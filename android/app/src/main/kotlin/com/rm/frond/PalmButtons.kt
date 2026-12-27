@@ -84,6 +84,8 @@ class PalmButtons(private val device: Device, private val link: ControlLink, pri
 
         // SDL keycodes (SDL_keycode.h) the core maps to each hardware button.
         private const val SDLK_ESCAPE = 27
+        private val MENU_KEY_DEVICES = setOf("palm-tungsten-c", "palm-treo-600", "palm-treo650", "palm-treo680",
+            "palm-treo700p", "palm-treo755p", "palm-centro")
         private fun scancodeKey(scancode: Int) = scancode or (1 shl 30)
 
         fun sdlKey(button: PalmButton, device: Device? = null): Int = when (button) {
@@ -107,8 +109,8 @@ class PalmButtons(private val device: Device, private val link: ControlLink, pri
                 device?.zaurus == true -> scancodeKey(63)
                 else -> device?.homeKey ?: 0
             }
-            // The Tungsten C has a Menu key. Elsewhere it is a tap.
-            PalmButton.MENU -> if (device?.id == "palm-tungsten-c") scancodeKey(101) else 0
+            // The Tungsten C, the ARM Treos and the Centro have a Menu key. Elsewhere it is a tap.
+            PalmButton.MENU -> if (device?.id in MENU_KEY_DEVICES) scancodeKey(101) else 0
             // Page Up, Page Down, End and Home, which frond-68k turns into the Jog Dial and Back.
             PalmButton.JOG_UP -> scancodeKey(75)
             PalmButton.JOG_DOWN -> scancodeKey(78)

@@ -94,6 +94,10 @@ class DeviceTest {
         // Low-latency audio: TX, E2 and Zire 72 (preview or queue only) and the TG50 (queue only).
         assertTrue(Device.TX.lowLatencyAudio && Device.E2.lowLatencyAudio)
         assertTrue(Device.byId("sony-clie-tg50")!!.lowLatencyAudio)
+        // The core refuses it on these.
+        for (id in listOf("palm-tungsten-t", "palm-tungsten-t2", "sony-magic-link-pic2000"))
+            assertFalse(id, Device.byId(id)!!.lowLatencyAudio)
+        for (id in listOf("palm-tungsten-t", "palm-tungsten-t2")) assertFalse(id, MachineRows.of(Device.byId(id)!!).audioPreview)
         assertTrue(Device.ZIRE72.lowLatencyAudio)
         assertTrue(Device.ZIRE72.camera)
         assertFalse(Device.E2.camera)

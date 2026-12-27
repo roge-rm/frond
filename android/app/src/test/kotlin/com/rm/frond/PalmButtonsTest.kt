@@ -21,6 +21,35 @@ class PalmButtonsTest {
         for (button in listOf(PalmButton.HOME, PalmButton.MENU)) assertNull(PalmButtons.tapPoint(c, button, PalmButtons.PORTRAIT))
     }
 
+    // Every button a machine lists is one a controller can be mapped to, and presses a key or taps the screen.
+    // The Zodiac's go through ZodiacPad. The antenna and Hold are switches, not controller buttons.
+    @Test fun everyListedButtonDoesSomething() {
+        val treos = stagedFirmwareDevices.filter { it.id.startsWith("palm-treo") || it.id == "palm-centro" }
+        assertEquals(5, treos.size)
+        for (device in Device.shown.filterNot { it.zodiac } + treos) {
+            assertEquals(device.id, emptyList<String>(), device.buttons.filter { PalmButton.byId(it) == null && it !in setOf("", "antenna", "hold") })
+            for (button in PalmButton.listed(device))
+                org.junit.Assert.assertTrue("${device.id} ${button.id}", PalmButtons.sdlKey(button, device) != 0 ||
+                    PalmButtons.tapPoint(device, button, PalmButtons.PORTRAIT)?.let { it.first >= 0 && it.second >= 0 } == true)
+        }
+    }
+
+    // Android's Back sends SDLK_HOME and Centre SDLK_SELECT.
+    @Test fun rx5915AndNokiaBackAndCentre() {
+        for (id in listOf("hp-ipaq-rx5915", "nokia-770", "nokia-n800", "nokia-n810")) {
+            val device = checkNotNull(Device.byId(id))
+            org.junit.Assert.assertTrue(id, PalmButton.listed(device).containsAll(listOf(PalmButton.BACK, PalmButton.CENTRE, PalmButton.HOME)))
+            assertEquals((1 shl 30) or 74, PalmButtons.sdlKey(PalmButton.BACK, device))
+            assertEquals((1 shl 30) or 119, PalmButtons.sdlKey(PalmButton.CENTRE, device))
+        }
+    }
+
+    @Test fun treo650HomeAndMenuAreKeys() {
+        val treo = checkNotNull(Device.byId("palm-treo650"))
+        assertEquals((1 shl 30) or 63, PalmButtons.sdlKey(PalmButton.HOME, treo))
+        assertEquals((1 shl 30) or 101, PalmButtons.sdlKey(PalmButton.MENU, treo))
+    }
+
     @Test fun controllerDefaultsOnlyOfferTheDeviceButtons() {
         val device = Device.TX.copy(buttonsText = "up|down|home|power")
         val map = ControllerMap.defaults(device)

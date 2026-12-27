@@ -328,9 +328,10 @@ data class Device internal constructor(
         else -> "NOR image"
     }
     val fastAudio: Boolean get() = fastAudioNorMd5 != null || firmwareVariants.any { it.fastAudioNorMd5 != null }
-    // ARM devices use the preview on qualified firmware, otherwise the queue limits only. The Zodiac's
-    // sound has neither.
-    val lowLatencyAudio: Boolean get() = sound && !runs68k && !zodiac && cohort != "clie-tj" && !epoc && !sibo && !nandBoot && !hp360lx && !deviceEmulator && !rita
+    // ARM devices use the preview on qualified firmware, otherwise the queue limits only. The core refuses
+    // both on the machines left out here.
+    val lowLatencyAudio: Boolean get() = sound && !runs68k && !zodiac && cohort != "clie-tj" && !tungstenSlider &&
+        os != "magic-cap" && !epoc && !sibo && !nandBoot && !hp360lx && !deviceEmulator && !rita
     val rita: Boolean get() = cohort == "p800-flash" || cohort == "p900-flash" || cohort == "p910-flash"
 
     val coreFlags: List<String> get() = listOf("--device", id)

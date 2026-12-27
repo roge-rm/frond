@@ -3309,12 +3309,8 @@ void MainWindow::refresh() {
     shown(currentDevice() == frondFirmware::deviceFromId("psion-revo-plus"), {psionModelLabel, psionModelBox});
     shown(caps.vibrate, {rumbleToggle});
     rumbleToggle->setText(frondFirmware::profile(currentDevice()).board == DeviceBoard5::imx1Zodiac ? tr("Rumble") : tr("Vibrate"));
-    {
-        const auto board = frondFirmware::profile(currentDevice()).board;
-        shown(frondAudio::lowLatencyAvailable(currentDevice()) ||
-              (!rowTraits.listsPresentOnly && board != DeviceBoard5::imx1Zodiac && board != DeviceBoard5::imx1ClieTj &&
-               board != DeviceBoard5::s3c2410Z22), {fastAudioToggle});
-    }
+    shown(frondAudio::lowLatencyAvailable(currentDevice()) ||
+          (!rowTraits.listsPresentOnly && !frondAudio::lowLatencyRefused(currentDevice())), {fastAudioToggle});
     fastAudioToggle->setEnabled(enabled && frondAudio::lowLatencyAvailable(currentDevice()));
     fastAudioToggle->setToolTip(frondAudio::lowLatencyAvailable(currentDevice()) ? QString() : runningRules::notOnDeviceReason());
     {

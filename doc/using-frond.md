@@ -4,7 +4,7 @@ How to run machines in Frond on Linux and Android. This guide covers both and sa
 
 ## Apple Newton and compatible machines
 
-Choose a stock Newton ROM for your model in **Add machine**. Frond also accepts the stock MessagePad, ExpertPad and Marco MAME ZIPs. Tap the calibration targets in order. On the eMate you can also type on the drawn keyboard.
+Choose a [stock ROM](#firmware-files) for your model in **Add machine**. Tap the calibration targets in order. On the eMate you can also type on the drawn keyboard.
 
 To run the J1 Armistice debug image or eMate K Diags 1.4.3, turn on **Allow unsupported ROMs** in Settings before adding the image. Choose Apple Newton J1 Armistice for the debug image or Apple eMate 300 for K Diags.
 
@@ -121,13 +121,13 @@ Newton machines use Exact. The NotePhone telephone, Marco radio, MessagePad 130 
 | Psion netBook | EPOC R5 | 640×480 colour | CompactFlash, PC Card | yes | yes | | PC Card Ethernet, WaveLAN or modem | PLP link |
 | Psion netPad | EPOC R5 | 640×240 or 240×640 colour | MMC | yes | yes | | WaveLAN or GSM/GPRS (see below) | PLP link |
 | **Newton OS, ARM** | | | | | | | | |
-| Apple MessagePad and MessagePad 100 | 1.0 or 1.3 | 240×336 grey | SRAM and flash PC Card | yes | Sharp ASK | | | Newton Dock |
+| Apple MessagePad and MessagePad 100 | 1.0 or 1.3 | 240×336 grey | SRAM and flash PC Card | yes | Sharp ASK | | PC Card modem | Newton Dock |
 | Sharp ExpertPad PI-7000 and Siemens NotePhone | 1.x | 240×336 grey | | | | | | |
 | Apple MessagePad 110 | 1.2 | 240×320 grey | SRAM PC Card | | | | | |
 | Apple MessagePad 120 and Motorola Marco | 1.3 | 240×320 grey | internal flash | | | | | Newton Dock on MessagePad 120 |
 | Apple MessagePad 130 | 2.0 | 240×320 grey | SRAM and flash PC Card | | | | | Newton Dock |
-| Apple eMate 300 | 2.2 | 480×320 grey | SRAM and 5 V flash PC Card | yes | Sharp ASK and IrDA | | | Newton Dock |
-| Apple MessagePad 2000 and 2100 | 2.1 | 320×480 grey | internal flash | | | | | Newton Dock on MessagePad 2000 |
+| Apple eMate 300 | 2.2 | 480×320 grey | SRAM and 5 V flash PC Card | yes | Sharp ASK and IrDA | | PC Card modem | Newton Dock |
+| Apple MessagePad 2000 and 2100 | 2.1 | 320×480 grey | internal flash | | | | PC Card Ethernet on MessagePad 2000 | Newton Dock on MessagePad 2000 |
 | **Linux, ARM** | | | | | | | | |
 | Sharp Zaurus SL-C3000 | Sharp Qtopia (Linux) | 640×480 colour | CF and SD | yes | yes | | CF network card, IR phone | USB |
 | Sharp Zaurus SL-C1000 | Sharp Qtopia (Linux) | 640×480 colour | CF and SD | yes | yes | | CF network card, IR phone | USB |
@@ -334,6 +334,8 @@ Which file each device takes. The sections below cover the ones that need more.
 | Psion Series 7 | English EPOC 1.05 (254), build 754 or 756, 12 or 16 MiB | none |
 | Psion netBook | 2 MiB v11 boot flash, `nb_bl_v011.bin` or `netbook.zip` | OS image: UK EPOC 1.05 (450), `OS.IMG` or `nb_450uk.zip`; optional raw CompactFlash image |
 | Psion netPad | 16 MiB German EPOC 1.40 (174) dump, or the English EPOC 1.75 (247) updater or matching flash | none |
+| Apple MessagePad, 100, 110 and 120, Sharp ExpertPad PI-7000, Siemens NotePhone and Motorola Marco | 4 MiB stock ROM for the chosen model, or its MAME ZIP | none |
+| Apple MessagePad 130, 2000 and 2100, eMate 300 | 8 MiB stock ROM for the chosen model | none |
 | Sony Magic Link PIC-2000 | 4 MiB ROM, see [Magic Cap](#magic-cap) | none |
 | Motorola Envoy | 4 MiB Envoy 1.0 ROM, see [Magic Cap](#magic-cap) | none |
 | Nokia 770 | | `nand.bin` from the [Maemo 2.2 firmware import](#nokia-770) |
@@ -1012,7 +1014,7 @@ On an ARM Psion, Files opens its C: drive, headed **C: drive**, over the PLP lin
 
 ## Connections
 
-Each device only gets the connections it really has. A control it has but Frond doesn't run yet is greyed out on both apps and every device, with "Not emulated yet" next to it. A part missing from the device is "Not on this device", one missing from the firmware image is "Not in this image", and a Frond feature that isn't there yet (Save a copy on the Zaurus) is "Not supported yet". Low-latency audio is left out where it can't apply (68k, Psion, Zodiac, Z22, CLIÉ TJs). The Zire 72 has no serial port, so that row isn't shown.
+Each device only gets the connections it really has. A control it has but Frond doesn't run yet is greyed out on both apps and every device, with "Not emulated yet" next to it. A part missing from the device is "Not on this device", one missing from the firmware image is "Not in this image", and a Frond feature that isn't there yet (Save a copy on the Zaurus) is "Not supported yet". Low-latency audio is left out where it can't apply (68k, Psion, Zodiac, Z22, Tungsten T and T2, CLIÉ TJs). The Zire 72 has no serial port, so that row isn't shown.
 
 ### Messaging Centre
 
@@ -1388,7 +1390,7 @@ The Windows installer (`Frond-*-setup.exe`) and zip are for 64-bit Windows, and 
 
 ## Availability and limits
 
-What each device has, beyond the [Devices](#devices) table. The additional CLIÉs, Acer s11, HandEra, Legend and Palm wireless models have their own [68k Palm table](#additional-68k-palm-devices). The Zodiac and the Danas are under [Device notes](#device-notes). See [Sharp Zaurus SL-C3000](#sharp-zaurus-sl-c3000) for the Zaurus. The SIBO models are in their own table below. Blank means the device doesn't have it, or Frond doesn't offer it yet.
+What each device has, beyond the [Devices](#devices) table. The additional CLIÉs, Acer s11, HandEra, Legend and Palm wireless models have their own [68k Palm table](#additional-68k-palm-devices). The Zodiac and the Danas are under [Device notes](#device-notes). See [Sharp Zaurus SL-C3000](#sharp-zaurus-sl-c3000) for the Zaurus and [Apple Newton](#apple-newton-and-compatible-machines) for the Newtons. The SIBO models are in their own table below. Blank means the device doesn't have it, or Frond doesn't offer it yet.
 
 | | T\|X | E2 | E3 | Zire 31 | Z22 | Zire 72 | TG50 | CLIÉ NX60, NX70V, NX73V, NX80V and NZ90 | Zodiac 1 and 2 | 68k Palms | CLIÉ T415 | Dana, Dana Wireless | Treo 650 | Tungsten T and T2 | Tungsten C | Tungsten T3 | CLIÉ TJ25, TJ27, TJ35 and TJ37 |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
