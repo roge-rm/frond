@@ -755,11 +755,12 @@ KeyId SdlEventHandler::FallbackKey(const SDL_Keysym& event) const {
     if (event.scancode == SDL_SCANCODE_UNKNOWN && controlView.revo && (osaris || Geofox() || revoHasRecorder(*controlView.revo)))
         if (const auto key = psionControllerKey(event.sym, osaris, Geofox())) return key;
     const auto style = inputControls->style;
-    // A controller's Menu.
+    // A controller's Menu and Back.
     if (event.scancode == SDL_SCANCODE_UNKNOWN && event.sym == SDLK_APPLICATION) {
         if (style == DeviceControlStyle::tungstenC) return tungstenCKey(33);
-        if (deviceTypeIsPxaTreo5(soc->GetDeviceType())) return treoKey(35);
+        if (deviceTypeIsPxaTreo5(soc->GetDeviceType()) || soc->GetDeviceType() == deviceTypePalmTreo600) return treoKey(35);
     }
+    if (event.scancode == SDL_SCANCODE_UNKNOWN && event.sym == SDLK_HOME && hasKey(*inputControls, keyIdBack)) return keyIdBack;
     if (style == DeviceControlStyle::nokiaN900) {
         static constexpr std::array<SDL_Scancode, 38> keyboard{
             SDL_SCANCODE_LCTRL, SDL_SCANCODE_Q, SDL_SCANCODE_W, SDL_SCANCODE_E, SDL_SCANCODE_R,
