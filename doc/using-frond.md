@@ -1366,7 +1366,7 @@ Every Palm OS device with infrared can HotSync over infrared to its Sync Manager
 
 ### Infrared keyboard
 
-Infrared keyboard (Attached) makes your keyboard a Palm Universal Wireless Keyboard, on the T|X, E2, E3, Zire 72, TG50, NX60, NX70V, NX73V, NX80V and NZ90. It needs Palm's Universal Wireless Keyboard driver 1.13 in the Palm (the infrared one, not the Bluetooth Palm Wireless Keyboard driver), which Frond doesn't include. Install it, reset when it asks, open Keyboard in Palm OS and set Status to ON. Then attach the keyboard (the Machine menu on Linux, the corner menu on Android) and type in the device window. If the driver isn't in the Palm when you attach the keyboard, Frond says so. While it's attached every key goes to the driver, arrows included, so with the driver off nothing you type reaches the Palm. Left Alt is Fn and right Alt is AltGr, and the layout follows physical US keys, so pick the matching one in the driver. F1 to F4 and Escape keep their button and power uses. The attachment is saved with the machine.
+Infrared keyboard (Attached) makes your keyboard a Palm Universal Wireless Keyboard, on the T|X, E2, E3, Zire 72, Tungsten T5, LifeDrive, TG50, NX60, NX70V, NX73V, NX80V and NZ90. It needs Palm's Universal Wireless Keyboard driver 1.13 in the Palm (the infrared one, not the Bluetooth Palm Wireless Keyboard driver), which Frond doesn't include. Install it, reset when it asks, open Keyboard in Palm OS and set Status to ON. Then attach the keyboard (the Machine menu on Linux, the corner menu on Android) and type in the device window. If the driver isn't in the Palm when you attach the keyboard, Frond says so. While it's attached every key goes to the driver, arrows included, so with the driver off nothing you type reaches the Palm. Left Alt is Fn and right Alt is AltGr, and the layout follows physical US keys, so pick the matching one in the driver. F1 to F4 and Escape keep their button and power uses. The attachment is saved with the machine.
 
 ### Palm Portable Keyboard
 
@@ -1405,7 +1405,7 @@ What each device has, beyond the [Devices](#devices) table. The additional CLIÉ
 | Serial port | yes | yes | yes | not offered | not offered | not offered | yes | yes | yes | yes | yes | not offered | yes | yes | yes | yes | yes | yes | not emulated yet |
 | USB HotSync | yes | yes | yes | yes | yes | yes | yes | yes | yes | m125, m130, m500, c500, m505, m515, m520 | yes | | yes | yes | yes | yes | yes | yes | yes |
 | Infrared beaming | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes, not the Pilots and PalmPilots without the 2 MB Upgrade | yes | yes | yes | yes | yes | yes | yes | yes | yes |
-| Infrared keyboard | yes | yes | yes | yes | yes | yes | yes | yes | | | | | |  | | | | | |
+| Infrared keyboard | yes | yes | yes | yes | yes | yes | yes | yes | | | | | |  | | | yes | yes | |
 | Mobile phone (infrared) | yes | yes | | yes | | yes | yes | yes | yes | yes | yes | yes | yes | yes | | | | | yes |
 | Dial-up modem | | | | | | | |  | | yes, not m100, m105 | | | |  | | | | | |
 | Bluetooth | yes | yes | | | | yes | yes |  | yes | | | | yes | yes | | yes | yes | yes | |
