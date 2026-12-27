@@ -1754,7 +1754,10 @@ struct Omap1510::Impl {
                 else value = gpio.status;
                 setPending(level1, 14, gpio.status & ~gpio.mask);
                 return true;
-            case 0x18: return readWrite(gpio.extra, write, value);
+            case 0x18:
+                readWrite(gpio.extra, write, value);
+                if (!write && board.ownsPins) value = 0xffff;
+                return true;
             default: return false;
         }
     }
