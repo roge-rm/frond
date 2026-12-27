@@ -1928,7 +1928,7 @@ static void cpuPrvSetCostMemory(struct ArmCpu *cpu) {
         // The model thread takes over a model the guest thread kept while late charges were off.
         if (late) cpu->late->publish = true;
         cpu->lateOn = late;
-        spinForget(cpu->spin);  // its passes had other charges
+        cpuSpinForget(cpu);  // its passes had other charges
     }
     const bool hint = cpu->costMemory && fast && !late;
     // The hint's entries mean the same in both models, but the full model's store pages and joins don't.
