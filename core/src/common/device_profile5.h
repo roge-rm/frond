@@ -444,11 +444,11 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
       "app1|app2|app3|app4|up|down|left|right|centre|power", 26, 356, 26, 412,
       false, true, true, "", "zire-71"},
      0, 0, 144000000},
-    // The GSM model, from its updater's flash image. The radio, card slot, camera and battery gauge come later.
+    // The GSM model, from its updater's flash image. The radio comes later.
     {deviceTypePalmTreo600, "palm-treo-600", "Palm Treo 600", DeviceGroup5::palmOs5, 200310,
      DeviceCohort5::palmOmap31xNor, DeviceSupport5::staged, DeviceDetect5::cardHeader,
      0x68737072 /* hspr */, 0x61726d30 /* arm0 */, DeviceBoard5::omap1510TungstenT, DeviceArt::treo600,
-     {false, false, false, true, false, false, false, false},
+     {false, false, false, true, false, true, false, false},
      8u << 20, 0, 32u << 20, 32u << 20, DisplayMode::mode_160x160, 1u << 1, false,
      DeviceNorLayout5::headerOffset, 0, 0, false, 32u << 20, 1024ull << 20,
      {false, "treo-600", 160, 160, 0, 125, "Phone|Calendar|Mail|",
@@ -2694,8 +2694,8 @@ inline uint64_t deviceProfileSupportedHardware5(const DeviceProfile5& p) {
 inline bool deviceProfileFullKeyboard5(int32_t deviceType) {
     return deviceTypeIsZaurus5(deviceType) || deviceTypeIsPsionEpoc5(deviceType) || deviceTypeIsSibo5(deviceType) ||
            deviceType == deviceTypeHp360lx || deviceTypeIsDana5(deviceType) || deviceType == deviceTypeTreo90 ||
-           deviceTypeIsTreoPhone5(deviceType) || deviceTypeIsTreo700p5(deviceType) ||
-           deviceTypeIsTreo6805(deviceType) || deviceTypeIsClieUx5(deviceType) ||
+           deviceTypeIsTreoPhone5(deviceType) || deviceType == deviceTypePalmTreo600 ||
+           deviceTypeIsTreo700p5(deviceType) || deviceTypeIsTreo6805(deviceType) || deviceTypeIsClieUx5(deviceType) ||
            deviceTypeIsClieRedwood5(deviceType) || deviceType == deviceTypePalmTungstenW ||
            deviceType == deviceTypeSonyEricssonP910 || deviceType == deviceTypePalmTungstenC;
 }

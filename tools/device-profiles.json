@@ -1450,7 +1450,6 @@
       "charging_emulated": true,
       "pending_usb": "",
       "hardware_present": [
-        "infrared-keyboard",
         "serial",
         "usb",
         "infrared",
@@ -1462,7 +1461,8 @@
         "call-audio"
       ],
       "hardware_supported": [
-        "usb"
+        "usb",
+        "infrared"
       ],
       "colour_lcd": false,
       "os": "palm-os",
@@ -1511,7 +1511,7 @@
       "serial": false,
       "keyboard": false,
       "usb": true,
-      "infrared": false,
+      "infrared": true,
       "bluetooth": false,
       "modem": false,
       "ir_phone": false,
