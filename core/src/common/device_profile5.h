@@ -435,14 +435,14 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
       false, false, false, "", "zire-21"},
      0, 0, 126000000},
     {deviceTypePalmZire71, "palm-zire-71", "Palm Zire 71", DeviceGroup5::palmOs5, 200304,
-     DeviceCohort5::palmOmap31xNor, DeviceSupport5::staged, DeviceDetect5::cardHeader,
+     DeviceCohort5::palmOmap31xNor, DeviceSupport5::desktop, DeviceDetect5::cardHeader,
      deviceCompanyPalm5, 0x61507468 /* aPth */, DeviceBoard5::omap1510TungstenT, DeviceArt::zire71,
-     {false, false, true, true, false, true, false, true},
+     {false, true, true, true, false, true, false, true},
      4u << 20, 0, 16u << 20, 16u << 20, DisplayMode::mode_320x320, 1u << 5, false,
      DeviceNorLayout5::smallAndBigCards, 0, 0x20000, false, 32u << 20, 1024ull << 20,
-     {false, "zire-71", 320, 320, 120, 100, "Date Book|Address|To Do List|Note Pad",
+     {true, "zire-71", 320, 320, 120, 100, "Date Book|Address|Photos|Note Pad",
       "app1|app2|app3|app4|up|down|left|right|centre|power", 26, 356, 26, 412,
-      false, false, true, "", "zire-71"},
+      false, true, true, "", "zire-71"},
      0, 0, 144000000},
     // The GSM model, from its updater's flash image. The radio, card slot, camera and battery gauge come later.
     {deviceTypePalmTreo600, "palm-treo-600", "Palm Treo 600", DeviceGroup5::palmOs5, 200310,
@@ -2660,7 +2660,7 @@ inline uint64_t deviceProfileSupportedHardware5(const DeviceProfile5& p) {
            bit(hheMedia || maemo, DeviceHardware5::internalMedia) |
            bit((hhe || tj || nx || x51v || maemo || magiccap || p.board == DeviceBoard5::rita || p.deviceType == deviceTypeLegendP168) &&
                caps.sound, DeviceHardware5::speaker) | bit(hhe || nx || x51v || maemo || (tj && deviceTypeIsClieTjCodec5(p.deviceType)) ||
-               p.deviceType == deviceTypePalmTungstenE, DeviceHardware5::headphones) |
+               p.deviceType == deviceTypePalmTungstenE || p.deviceType == deviceTypePalmZire71, DeviceHardware5::headphones) |
            bit(hhe || tj || nx || x51v || maemo, DeviceHardware5::battery) |
            bit((hhe || tj || x51v || deviceTypeIsPxaTungsten5(p.deviceType)) && caps.ledColours, DeviceHardware5::indicators) |
            bit(deviceTypeIsPxaTungsten5(p.deviceType) && caps.vibrate, DeviceHardware5::vibrator) |
@@ -2941,16 +2941,12 @@ inline uint64_t deviceProfilePendingHardware5(const DeviceProfile5& p) {
         pending |= uint64_t(DeviceHardware5::serial) | uint64_t(DeviceHardware5::usb) |
                    uint64_t(DeviceHardware5::infrared) | uint64_t(DeviceHardware5::bluetooth) |
                    uint64_t(DeviceHardware5::infraredKeyboard) | uint64_t(DeviceHardware5::microphone);
-    if (p.deviceType == deviceTypePalmZire71)
-        pending |= uint64_t(DeviceHardware5::microphone);
     if (p.deviceType == deviceTypePalmTreo600)
         pending |= uint64_t(DeviceHardware5::serial) |
                    uint64_t(DeviceHardware5::infrared) | uint64_t(DeviceHardware5::speaker) |
                    uint64_t(DeviceHardware5::headphones) | uint64_t(DeviceHardware5::microphone) |
                    uint64_t(DeviceHardware5::camera) | uint64_t(DeviceHardware5::battery) |
                    uint64_t(DeviceHardware5::callAudio);
-    if (p.deviceType == deviceTypePalmZire71)
-        pending |= uint64_t(DeviceHardware5::headphones);
     if (deviceTypeIsTreo700p5(p.deviceType) || deviceTypeIsTreo6805(p.deviceType))
         pending |= uint64_t(DeviceHardware5::serial) | uint64_t(DeviceHardware5::usb) |
                    uint64_t(DeviceHardware5::infrared) | uint64_t(DeviceHardware5::bluetooth) |

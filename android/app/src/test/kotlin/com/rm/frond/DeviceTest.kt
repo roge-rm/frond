@@ -95,9 +95,9 @@ class DeviceTest {
         assertTrue(Device.TX.lowLatencyAudio && Device.E2.lowLatencyAudio)
         assertTrue(Device.byId("sony-clie-tg50")!!.lowLatencyAudio)
         // The core refuses it on these.
-        for (id in listOf("palm-tungsten-t", "palm-tungsten-t2", "palm-tungsten-e", "palm-zire-21", "sony-magic-link-pic2000"))
+        for (id in listOf("palm-tungsten-t", "palm-tungsten-t2", "palm-tungsten-e", "palm-zire-21", "palm-zire-71", "sony-magic-link-pic2000"))
             assertFalse(id, Device.byId(id)!!.lowLatencyAudio)
-        for (id in listOf("palm-tungsten-t", "palm-tungsten-t2", "palm-tungsten-e", "palm-zire-21")) assertFalse(id, MachineRows.of(Device.byId(id)!!).audioPreview)
+        for (id in listOf("palm-tungsten-t", "palm-tungsten-t2", "palm-tungsten-e", "palm-zire-21", "palm-zire-71")) assertFalse(id, MachineRows.of(Device.byId(id)!!).audioPreview)
         assertTrue(Device.ZIRE72.lowLatencyAudio)
         assertTrue(Device.ZIRE72.camera)
         assertFalse(Device.E2.camera)
