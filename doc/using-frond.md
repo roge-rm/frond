@@ -4,7 +4,7 @@ How to run machines in Frond on Linux and Android. This guide covers both and sa
 
 ## Apple Newton and compatible machines
 
-Choose a stock Newton ROM for your model in **Add machine**. Frond also accepts the stock MessagePad, ExpertPad and Marco MAME ZIPs. Tap the calibration targets in order. On the eMate you can also type on the drawn keyboard.
+Choose a [stock ROM](#firmware-files) for your model in **Add machine**. Tap the calibration targets in order. On the eMate you can also type on the drawn keyboard.
 
 To run the J1 Armistice debug image or eMate K Diags 1.4.3, turn on **Allow unsupported ROMs** in Settings before adding the image. Choose Apple Newton J1 Armistice for the debug image or Apple eMate 300 for K Diags.
 
@@ -334,6 +334,8 @@ Which file each device takes. The sections below cover the ones that need more.
 | Psion Series 7 | English EPOC 1.05 (254), build 754 or 756, 12 or 16 MiB | none |
 | Psion netBook | 2 MiB v11 boot flash, `nb_bl_v011.bin` or `netbook.zip` | OS image: UK EPOC 1.05 (450), `OS.IMG` or `nb_450uk.zip`; optional raw CompactFlash image |
 | Psion netPad | 16 MiB German EPOC 1.40 (174) dump, or the English EPOC 1.75 (247) updater or matching flash | none |
+| Apple MessagePad, 100, 110 and 120, Sharp ExpertPad PI-7000, Siemens NotePhone and Motorola Marco | 4 MiB [stock ROM](#apple-newton-and-compatible-machines) for the chosen model, or its MAME ZIP | none |
+| Apple MessagePad 130, 2000 and 2100, eMate 300 | 8 MiB stock ROM for the chosen model | none |
 | Sony Magic Link PIC-2000 | 4 MiB ROM, see [Magic Cap](#magic-cap) | none |
 | Motorola Envoy | 4 MiB Envoy 1.0 ROM, see [Magic Cap](#magic-cap) | none |
 | Nokia 770 | | `nand.bin` from the [Maemo 2.2 firmware import](#nokia-770) |
@@ -1459,6 +1461,11 @@ The Psion Revo family is the Revo, Revo Plus and 618c. The Psion 5mx family is t
 | Siena | one slot in the external SSD drive | buzzer | beaming and printing | Honda cable |
 | Workabout | two SSD slots | buzzer | | LIF dock and expansion connectors |
 | Workabout MX | two SSD slots | buzzer | beaming and printing | LIF dock and expansion connectors, modem with PPP |
+
+| [Newton](#apple-newton-and-compatible-machines) | MessagePad and 100 | MessagePad 130 | eMate 300 | MessagePad 2000 |
+|---|---|---|---|---|
+| Network | PC Card modem | | PC Card modem | PC Card Ethernet |
+| Backlight | | yes | yes | |
 
 | | PIC-2000 | Envoy |
 |---|---|---|
