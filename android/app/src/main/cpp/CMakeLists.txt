@@ -257,7 +257,7 @@ if(FROND_JIT_DIFFERENTIAL AND TARGET dynarmic)
     target_include_directories(benchmark-replay PRIVATE "${FROND_DEV}/tools" "${UARM}/native")
     target_compile_definitions(benchmark-replay PRIVATE SDL_MAIN_HANDLED)
     target_compile_options(benchmark-replay PRIVATE -O2 -g)
-    target_link_libraries(benchmark-replay PRIVATE frondcore SDL2 SDL2_image log)
+    target_link_libraries(benchmark-replay PRIVATE frondcore SDL2 SDL2_image log z)
     # The Device Emulator and rx1950 runners, for timing those machines' recipes on a device.
     add_executable(device-emulator-boot "${FROND_DEV}/tools/device-emulator-boot.cpp"
         "${FROND_DEV}/tools/device-emulator-window.cpp" "${UARM}/native/DeviceControls.cpp")
