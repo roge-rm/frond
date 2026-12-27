@@ -372,19 +372,22 @@ class DesktopControl {
             state.replace(0, sizeof("storage-probe") - 1, "on");
         return state == "off" && !ctx.usbError.empty() ? "off " + ctx.usbError : state;
     }
-    // Reads the TX display driver's rotation in degrees, the value SysGetOrientation converts, without
-    // running guest code. The driver's globals are at [[0x1ff00ffc + 0x248] + 0x3c] on the TX 5.4 ROM; the
-    // getter's code is checked first so another ROM gives "" (unknown).
-    static std::string TxOrientation(ArmCpu* cpu) {
+    // Reads the TX and Tungsten T5 display driver's rotation in degrees, the value SysGetOrientation converts,
+    // without running guest code. The driver's globals are at [[root + 0x248] + 0x3c] on the TX 5.4 and T5 1.1
+    // ROMs; the getter's code is checked first so another ROM gives "" (unknown).
+    static std::string PalmOrientation(DeviceType5 device, ArmCpu* cpu) {
         const auto word = [cpu](uint32_t address, uint32_t& value) {
             return cpuMemOpExternal(cpu, &value, address, 4, false);
         };
-        static const uint32_t getter[] = {0xe5999000, 0xe5999248, 0xe59f05a8, 0xe0800009, 0xe1d000b0};
+        const bool t5 = device == DeviceType5::deviceTypePalmTungstenT5;
+        const uint32_t code = t5 ? 0x205eaa58 : 0x2033a4a4, literal = t5 ? 0x205eb03c : 0x2033aa5c;
+        const uint32_t root = t5 ? 0x1ff00cf8 : 0x1ff00ffc;
+        const uint32_t getter[] = {0xe5999000, 0xe5999248, t5 ? 0xe59f05d4u : 0xe59f05a8u, 0xe0800009, 0xe1d000b0};
         uint32_t value = 0;
         for (unsigned i = 0; i < 5; ++i)
-            if (!word(0x2033a4a4 + 4 * i, value) || value != getter[i]) return "";
+            if (!word(code + 4 * i, value) || value != getter[i]) return "";
         uint32_t offset = 0, base = 0;
-        if (!word(0x2033aa5c, offset) || offset != 0x3c || !word(0x1ff00ffc + 0x248, base) || !base || (base & 3))
+        if (!word(literal, offset) || offset != 0x3c || !word(root + 0x248, base) || !base || (base & 3))
             return "";
         uint16_t degrees = 0;
         if (!cpuMemOpExternal(cpu, &degrees, base + offset, 2, false)) return "";
@@ -2790,9 +2793,10 @@ class DesktopControl {
                 if (!*orientation) return {false, "unknown", "The screen orientation can't be read right now."};
                 return {true, "orientation", orientation};
             }
-            if (ctx.soc->GetDeviceType() != DeviceType5::deviceTypeTX)
+            const auto device = ctx.soc->GetDeviceType();
+            if (device != DeviceType5::deviceTypeTX && device != DeviceType5::deviceTypePalmTungstenT5)
                 return {false, "unsupported", "This device has no screen rotation."};
-            const auto orientation = TxOrientation(ctx.soc->GetCpu());
+            const auto orientation = PalmOrientation(device, ctx.soc->GetCpu());
             if (orientation.empty()) return {false, "unknown", "The screen orientation can't be read right now."};
             return {true, "orientation", orientation};
         }
