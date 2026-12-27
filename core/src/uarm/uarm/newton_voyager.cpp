@@ -281,15 +281,28 @@ void NewtonVoyager::serialDmaByte(unsigned channel, uint8_t& value, bool toMemor
     }
 }
 
+bool NewtonVoyager::receiveDma(unsigned index) const {
+    const unsigned channel = 2 * index;
+    return (dmaEnabled & (1u << channel)) && (serialRegisters[index][8] & 0x20) &&
+           !(dmaRegisters[8 * channel + 3] & 0x40);
+}
+
 void NewtonVoyager::stepSerial(uint64_t clocks) {
     for (unsigned index = 0; index < serialPorts.size(); ++index) {
         auto& port = serialPorts[index];
         // UART 0 uses RX 0/TX 1. Hermes switches channel 2 between receive and transmit.
         const unsigned receiveChannel = 2 * index, transmitChannel = index ? 2 : 1;
-        if (!port.nextRx && !port.nextTx && !port.idle &&
+        const bool heldByte = port.rxFull && receiveDma(index) && dmaRegisters[8 * receiveChannel + 4];
+        if (!heldByte && !port.nextRx && !port.nextTx && !port.idle &&
             !(dmaEnabled & (1u << transmitChannel))) continue;
         const auto period = port.period();
         const auto& regs = serialRegisters[index];
+        if (heldByte) {
+            // The byte came in while the guest had the channel off to move its buffer.
+            serialDmaByte(receiveChannel, port.received, true);
+            port.rxFull = false;
+            port.Kick();
+        }
         if ((dmaEnabled & (1u << transmitChannel)) && (dmaRegisters[8 * transmitChannel + 3] & 0x40) &&
             dmaRegisters[8 * transmitChannel + 4] &&
             (regs[9] & 1) && !port.txFull) {
@@ -314,8 +327,7 @@ void NewtonVoyager::stepSerial(uint64_t clocks) {
                                       : port.read ? port.read(port.context) : hostUartNone;
                 if (received <= 0xff) {
                     uint8_t byte = received;
-                    if ((dmaEnabled & (1u << receiveChannel)) && (regs[8] & 0x20) &&
-                        !(dmaRegisters[8 * receiveChannel + 3] & 0x40)) {
+                    if (receiveDma(index)) {
                         serialDmaByte(receiveChannel, byte, true);
                     } else {
                         port.received = byte;
@@ -413,6 +425,7 @@ uint64_t NewtonVoyager::nextEventClock() const {
         if (!port.txFull && (dmaEnabled & (1u << channel)) && (dmaRegisters[8 * channel + 3] & 0x40) &&
             dmaRegisters[8 * channel + 4] && (serialRegisters[i][9] & 1))
             next = std::min(next, lastClock + 1);
+        if (port.rxFull && receiveDma(i) && dmaRegisters[16 * i + 4]) next = std::min(next, lastClock + 1);
     }
     return next;
 }
