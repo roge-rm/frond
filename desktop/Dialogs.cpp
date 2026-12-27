@@ -2116,10 +2116,8 @@ void MachineSettings::setDevice(Device device) {
     audio->setToolTip(soundSupported ? QString() : device == Device::automatic ? tr("Choose firmware first") :
         frondFirmware::hardwareReason());
     const bool supported = frondAudio::lowLatencyAvailable(device);
-    const auto board = device == Device::automatic ? DeviceBoard5::none : frondFirmware::profile(device).board;
     fastAudio->setVisible(!m68k && (supported || device == Device::automatic ||
-        (!frondFirmware::isPsion(device) && board != DeviceBoard5::imx1Zodiac && board != DeviceBoard5::imx1ClieTj &&
-         board != DeviceBoard5::s3c2410Z22)));
+        (!frondFirmware::isPsion(device) && !frondAudio::lowLatencyRefused(device))));
     fastAudio->setEnabled(supported);
     fastAudio->setToolTip(supported ? QString() : device == Device::automatic ? tr("Choose firmware first") :
         runningRules::notOnDeviceReason());

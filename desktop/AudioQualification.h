@@ -142,11 +142,17 @@ inline bool qualified(frondFirmware::Device device, const QString& session, cons
         if (int(variant.deviceType) == int(device) && md5 == variant.fastAudioNorMd5) return true;
     return false;
 }
-// ARM devices use the preview on qualified firmware, otherwise the queue limits only.
-inline bool lowLatencyAvailable(frondFirmware::Device device) {
+// Machines whose core refuses both low-latency options, so the setting isn't shown for them.
+inline bool lowLatencyRefused(frondFirmware::Device device) {
     if (device == frondFirmware::Device::automatic) return false;
     const auto board = frondFirmware::profile(device).board;
-    if (board == DeviceBoard5::imx1Zodiac || board == DeviceBoard5::imx1ClieTj || board == DeviceBoard5::s3c2410Z22) return false;
+    return board == DeviceBoard5::imx1Zodiac || board == DeviceBoard5::imx1ClieTj || board == DeviceBoard5::s3c2410Z22 ||
+           deviceTypeIsPalmOmap15xx5(int(device));
+}
+// ARM devices use the preview on qualified firmware, otherwise the queue limits only.
+inline bool lowLatencyAvailable(frondFirmware::Device device) {
+    if (device == frondFirmware::Device::automatic || lowLatencyRefused(device)) return false;
+    const auto board = frondFirmware::profile(device).board;
     const auto caps = frondFirmware::capabilities(device);
     return caps.sound && (deviceProfileRunnerEligible5(int(device)) || board == DeviceBoard5::s3c2442Rx1950 ||
                           board == DeviceBoard5::s3c2442Rx5915 ||
