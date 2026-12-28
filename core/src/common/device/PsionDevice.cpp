@@ -499,6 +499,7 @@ class PsionSession final : public Session {
             Add([this, path, data, done] {
                 int32_t s = May(path, true);
                 if (s == plp::errNone) s = WriteWhole(path, data);
+                if (s == plp::errNone) finishing = path;
                 done(Note(s));
             });
         }
@@ -529,10 +530,16 @@ class PsionSession final : public Session {
             });
         }
         void SetAttributes(const std::string& path, uint32_t set, uint32_t clear, Done done) override {
-            Changing(path, done, [this, path, set, clear](auto d) { psion.host.rfsv.SetAttributes(path, set, clear, d); });
+            Add([this, path, set, clear, done] {
+                int32_t s = May(path, true, path == finishing);
+                if (s == plp::errNone) s = Unsure(psion.AskStatus([&](auto d) { psion.host.rfsv.SetAttributes(path, set, clear, d); }), path);
+                // A read-only file opened up for a write is closed again even after a cancel.
+                if (s == plp::errNone && !set && clear == Rfsv32::readOnly) finishing = path;
+                done(Note(s));
+            });
         }
         void SetModified(const std::string& path, uint64_t modified, Done done) override {
-            Changing(path, done, [this, path, modified](auto d) { psion.host.rfsv.SetModified(path, modified, d); });
+            Changing(path, done, [this, path, modified](auto d) { psion.host.rfsv.SetModified(path, modified, d); }, path);
         }
         void DriveInfo(char drive, std::function<void(int32_t, Rfsv32::DriveInfo)> done) override {
             Add([this, drive, done] {
@@ -576,7 +583,7 @@ class PsionSession final : public Session {
 
         // Into the file itself when there's none yet, else into one beside it, so what's there stays until the new
         // one is whole.
-        int32_t WriteWhole(const std::string& path, const Bytes& data) {
+        int32_t WriteWhole(const std::string& path, const Bytes& data, int tries = 1) {
             uint32_t handle = 0;
             std::string to = path;
             int32_t s = psion.OpenHandle(&Rfsv32::Create, to, handle);
@@ -597,10 +604,16 @@ class PsionSession final : public Session {
             if (s == plp::errNone) s = closing;
             Error e;
             if (s != plp::errNone) {
-                if (s == plp::errCancelled) cut = PlainPath(path);
                 e = psion.TakeAway(to, psion.MakeError(s, PlainPath(path), true, false));
+                if (psion.lost) {
+                    e.code = ErrorCode::uncertain;
+                    e.retrySafe = false;
+                    if (beside) e.message += " " + PlainPath(path) + " is as it was before.";
+                } else if (s == plp::errCancelled && e.code == ErrorCode::cancelled) {
+                    cut = PlainPath(path);
+                }
             } else if (beside) {
-                e = psion.SwapIn(to, path);
+                e = psion.SwapIn(to, path, tries);
                 s = e.native;
             }
             if (e.code == ErrorCode::uncertain || e.code == ErrorCode::incomplete) trouble = e;
@@ -613,9 +626,9 @@ class PsionSession final : public Session {
        private:
         void Add(std::function<void()> task) { tasks.push_back(std::move(task)); }
         template <class Start>
-        void Changing(const std::string& path, Done done, Start start) {
-            Add([this, path, done, start] {
-                int32_t s = May(path, true);
+        void Changing(const std::string& path, Done done, Start start, const std::string& file = {}) {
+            Add([this, path, done, start, file] {
+                int32_t s = May(path, true, !file.empty() && file == finishing);
                 if (s == plp::errNone) s = Unsure(psion.AskStatus(start), path);
                 done(Note(s));
             });
@@ -628,9 +641,9 @@ class PsionSession final : public Session {
             return stop != Stop::no;
         }
         // Whether the next request may go, asking the caller before the first change.
-        int32_t May(const std::string& path, bool changes) {
+        int32_t May(const std::string& path, bool changes, bool anyway = false) {
             if (psion.lost) return plp::errDisconnected;
-            if (Stopped()) return plp::errCancelled;
+            if (Stopped() && !anyway) return plp::errCancelled;
             item = PlainPath(path);
             writing = changes;
             if (changes && !asked) {
@@ -661,7 +674,8 @@ class PsionSession final : public Session {
         const JobControl& control;
         std::deque<std::function<void()>> tasks;
         std::string item;
-        std::string cut;  // the file a cancel or deadline stopped
+        std::string cut;  // the file a cancel or deadline stopped, once it's known to be as it was
+        std::string finishing;  // a file written or opened up, whose time and attributes still go after a cancel
         uint64_t moved{0}, deadline{0};
         int32_t last{0};
     };
@@ -729,7 +743,12 @@ class PsionSession final : public Session {
             }
             r.error = {ErrorCode::failed, {}, 0, true, message};
         }
-        if (!r.ok() && !job.removed.empty()) PutBack(job, r);
+        // A staged file isn't one the Psion had.
+        for (auto it = job.removed.begin(); it != job.removed.end();) {
+            const std::string& path = it->first;
+            it = path.size() > 6 && !path.compare(path.size() - 6, 6, ".frond") ? job.removed.erase(it) : std::next(it);
+        }
+        if (!r.ok() && !job.removed.empty()) PutBack(job, sync, r);
         shielded = false;
         if (!r.ok()) message = r.error.message;
         sync.Settle(false, message);
@@ -738,7 +757,7 @@ class PsionSession final : public Session {
     }
 
     // Writes back the files a failed sync had replaced, as the profile forgets that sync too.
-    void PutBack(Job& job, Result<JobReport>& r) {
+    void PutBack(Job& job, plp::PsionPimSync& sync, Result<JobReport>& r) {
         bool all = !lost;
         if (all) {
             job.stop = Job::Stop::no;
@@ -746,12 +765,11 @@ class PsionSession final : public Session {
             const JobResult back = job.Finish([&](plp::Remote& remote, Ended done) {
                 plp::WithProgramsClosed(remote, 'C', [&](Ended finished) {
                     for (const auto& [path, data] : job.removed) {
-                        int32_t s = plp::errInUse;
-                        for (int i = 0; i < 80 && s == plp::errInUse && !lost; i++) {
-                            if (i) PumpFor(100000000);
-                            s = job.WriteWhole(path, data);
-                        }
-                        all = all && s == plp::errNone;
+                        if (lost) break;
+                        sync.PuttingBack(path, false);
+                        const bool back = job.WriteWhole(path, data, 80) == plp::errNone;
+                        if (back) sync.PuttingBack(path, true);
+                        all = all && back;
                     }
                     finished({});
                 }, done, {}, Apps());
@@ -937,9 +955,14 @@ class PsionSession final : public Session {
         return s;
     }
     // Puts the whole file from in path's place. From the moment the old file may be gone, from is never removed.
-    Error SwapIn(const std::string& from, const std::string& path) {
+    // tries is for an old file in use, a tenth of a second apart.
+    Error SwapIn(const std::string& from, const std::string& path, int tries = 1) {
         const std::string name = PlainPath(path);
         int32_t s = Remove(path);
+        while (s == plp::errInUse && --tries > 0) {
+            PumpFor(100000000);
+            s = Remove(path);
+        }
         if (s == plp::errDisconnected)
             return {ErrorCode::uncertain, name, s, false,
                     "The Psion's answer was lost while the old file was taken away. The new one is whole as " +

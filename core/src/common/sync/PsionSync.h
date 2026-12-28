@@ -45,9 +45,14 @@ class PsionPimSync {
     std::function<bool(const Plan&)> review;
     // Only looks: the device's profile assignment stays as it is. Set with a review that answers false. Before Start.
     bool previewOnly{false};
+    // A failure loads the state from before the sync, so nothing it did stays on the Psion. Before Start.
+    bool checkpointed{false};
     // Root, profile and machine key for this sync, in place of the sync manager's. Before Start.
     void UseOptions(const frondSync::SyncOptions& options);
     void Start(Remote& remote, std::function<void(JobResult)> done);
+    // For a caller that writes the old files back after a failure, around each one and before Settle: with false
+    // when it starts, true once the file is as it was.
+    void PuttingBack(const std::string& path, bool done);
     // False when the changes couldn't be kept (message says why): the caller then loads the checkpoint and
     // calls Settle(false).
     bool Settle(bool ok, std::string& message);
