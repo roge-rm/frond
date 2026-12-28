@@ -956,6 +956,11 @@ void GsmModem::AtCommand(unsigned channel, std::string_view command, uint64_t no
         operatorFormat = command.back() - '0';
         Result(channel);
     } else if (command == "+COPS?") {
+        // The Treo 680 reads up to six digits for the network code and counts quotes against that limit.
+        if (registered && protocol == Protocol::treo680 && operatorFormat == 2) {
+            Result(channel, "+COPS: 0,2," + std::string(VirtualSim::operatorCode));
+            return;
+        }
         const auto name = operatorFormat == 2 ? VirtualSim::operatorCode : VirtualSim::operatorName;
         Result(channel, registered ? "+COPS: 0," + std::to_string(operatorFormat) + ",\"" +
             std::string(name) + "\"" : "+COPS: 0");
