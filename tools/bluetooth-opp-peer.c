@@ -247,6 +247,30 @@ static bool gps_read_epoch(void) {
  return true;
 }
 
+static bool gps_test_epoch(const char* text, const char* first, const char* second) {
+ gps_route = tmpfile();
+ assert(gps_route && fputs(text, gps_route) >= 0);
+ rewind(gps_route);
+ gps_line = 0;
+ const char* wanted[] = {first, second, ""};
+ bool good = true;
+ for (size_t i = 0; good && i < 3; ++i)
+  good = gps_read_epoch() && gps_size == strlen(wanted[i]) && !memcmp(gps_epoch, wanted[i], gps_size);
+ fclose(gps_route);
+ gps_route = NULL;
+ gps_sent = gps_size = 0;
+ return good;
+}
+
+static void gps_tests(void) {
+ // Either line ending, repeated blank lines and a last line without one.
+ assert(gps_test_epoch("$A*41\n$B*42\r\n\n\r\n$C*43", "$A*41\r\n$B*42\r\n", "$C*43\r\n"));
+ assert(gps_test_epoch("\n\n", "", ""));
+ assert(!gps_test_epoch("$A*42\n", "$A*42\r\n", ""));
+ assert(!gps_test_epoch("A*41\n", "A*41\r\n", ""));
+ puts("PASS GPS replay epochs and checksums");
+}
+
 static void gps_flush(void) {
  size_t space = frond_rfcomm_stream_space(host, rfhandle, rfcid);
  if (!stream_open || !space || gps_eof) return;
@@ -621,7 +645,7 @@ static void hotsync_tests(void) {
 
 int main(int argc,char**argv){
  if(argc==2&&!strcmp(argv[1],"--selftest-hotsync")){hotsync_tests();return 0;}
- if(argc==2&&!strcmp(argv[1],"--selftest-spp")){sdp_search_tests();spp_tests();return 0;}
+ if(argc==2&&!strcmp(argv[1],"--selftest-spp")){sdp_search_tests();spp_tests();gps_tests();return 0;}
  if(argc==2&&!strcmp(argv[1],"--selftest-dun")){dun_tests();return 0;}
  if(argc==2&&!strcmp(argv[1],"--selftest")){tests();return 0;}assert(argc>=3);
  /* SOCKET OUTPUT [options] for OPP and SPP; SOCKET --dun [--pin PIN] [--sync-folder DIR [--sync-profile NAME]]

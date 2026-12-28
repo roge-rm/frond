@@ -1884,16 +1884,18 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         refresh();
     };
     connect(bluetooth, qOverload<int>(&QComboBox::activated), this, [this, bluetoothChanged] {
-        if (bluetooth->currentData() == "gps" && bluetoothChoice() != bluetoothCoreChoice) {
+        if (bluetooth->currentData() == "gps") {
+            // The dialog runs its own event loop, so the old choice stays in place until a file is picked.
+            const QSignalBlocker blocked(bluetooth);
+            const auto mode = bluetoothCoreChoice.startsWith("socket:") ? QStringLiteral("socket") : bluetoothCoreChoice;
+            bluetooth->setCurrentIndex(std::max(0, bluetooth->findData(mode)));
             const auto file = QFileDialog::getOpenFileName(this, tr("Choose GPS replay"), {},
                                                           tr("NMEA replay (*.nmea *.txt *.log);;All files (*)"));
-            if (file.isEmpty() || !client.running()) {
-                const QSignalBlocker blocked(bluetooth);
-                const auto mode = bluetoothCoreChoice.startsWith("socket:") ? QStringLiteral("socket") : bluetoothCoreChoice;
-                bluetooth->setCurrentIndex(std::max(0, bluetooth->findData(mode)));
-                return;
+            if (!file.isEmpty() && client.running()) {
+                bluetoothGpsReplay = file;
+                ++bluetoothGpsRun;
+                bluetooth->setCurrentIndex(bluetooth->findData("gps"));
             }
-            bluetoothGpsReplay = file;
         }
         bluetoothChanged();
     });
@@ -5791,7 +5793,7 @@ QString MainWindow::bluetoothArgument() const {
     if (choice.startsWith("socket:")) return choice.size() > 7 ? choice.mid(7) : QStringLiteral("off");
     if (!bluetoothViaHub()) return QStringLiteral("off");
     const auto tag = QString::number(QCoreApplication::applicationPid());
-    const auto path = frondLink::coreSocketPath("bt", choice == "gps" ? tag + "-gps" : tag);
+    const auto path = frondLink::coreSocketPath("bt", choice == "gps" ? tag + "-gps" + QString::number(bluetoothGpsRun) : tag);
     return path.isEmpty() ? QStringLiteral("off") : path;
 }
 void MainWindow::loadBluetoothSettings() {
