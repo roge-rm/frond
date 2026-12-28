@@ -3322,7 +3322,7 @@ bool SocPXA::IrPowerEnabled() {
 
 bool SocPXA::SerialEnabled() {
     // Stock Serial Manager uses STUART in plain mode for the Treo's RS232 connection.
-    if (GetDeviceType() == deviceTypeTreo650)
+    if (deviceTypeIsPxaTreo5(GetDeviceType()))
         return !HostIoPaused() && !irReplacementDepth && !PowerSleeping() && pxaUartPlainEnabled(stUart);
     // Original Sony wired driver selects ISR0 and drives the GPIO27 mux high.
     return deviceTypeIsClieTg5(GetDeviceType()) && !HostIoPaused() && !irReplacementDepth &&
@@ -3337,7 +3337,7 @@ void SocPXA::SetH4350SerialCableAttached(bool attached) {
 }
 
 SerialHostRoute SocPXA::GetSerialRoute() {
-    if (!deviceTypeIsClieTg5(GetDeviceType()) && GetDeviceType() != deviceTypeTreo650) return {};
+    if (!deviceTypeIsClieTg5(GetDeviceType()) && !deviceTypeIsPxaTreo5(GetDeviceType())) return {};
     return {this,[](void* p,const SerialHostHooks* h){return static_cast<SocPXA*>(p)->SetSerialHostHooks(h);},
         [](void* p){return static_cast<SocPXA*>(p)->SerialEnabled();},
         [](void* p){auto* s=static_cast<SocPXA*>(p);return s->HostIoPaused() || s->irReplacementDepth!=0 || s->PowerSleeping();},
@@ -3346,7 +3346,7 @@ SerialHostRoute SocPXA::GetSerialRoute() {
 bool SocPXA::SetSerialHostHooks(const SerialHostHooks* hooks) {
     // The game controller holds the line until it's detached.
     if (serialHostHooks.context == this) return false;
-    if (hooks && ((!deviceTypeIsClieTg5(GetDeviceType()) && GetDeviceType() != deviceTypeTreo650) ||
+    if (hooks && ((!deviceTypeIsClieTg5(GetDeviceType()) && !deviceTypeIsPxaTreo5(GetDeviceType())) ||
         !hooks->context || !hooks->read || !hooks->write ||
         !hooks->pending || !hooks->replaced || !hooks->modeChanged || serialHostHooks.context ||
         irHostHooks.context || irKeyboard.Attached() || irKeyboard.Pending() || !pxaUartIrState(irUart).idle)) return false;

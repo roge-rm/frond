@@ -5117,7 +5117,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         if (psion) commandContext.wprtPrinter = &pcPrinter;
         const auto& capabilities = deviceProfile5(deviceType)->capabilities;
         if (deviceTypeIsPalmTxBoard5(soc->GetDeviceType()) || deviceProfileIsE2Board5(soc->GetDeviceType()) ||
-            soc->GetDeviceType() == DeviceType5::deviceTypeTreo650 || deviceTypeIsClieTg5(soc->GetDeviceType()) ||
+            deviceTypeIsPxaTreo5(soc->GetDeviceType()) || deviceTypeIsClieTg5(soc->GetDeviceType()) ||
             deviceTypeIsPxaTungsten5(soc->GetDeviceType()) ||
             soc->GetDeviceType() == DeviceType5::deviceTypeH4350 || x51v) {
             commandContext.serialUart = static_cast<SocPXA*>(soc)->GetSerialUart();

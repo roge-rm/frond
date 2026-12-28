@@ -270,7 +270,7 @@ class SocPXA : public SocGeneric<SocPXA> {
     // Model access for development probes; creates no host connection.
     PxaUart* GetSerialUart() {
         const auto type = GetDeviceType();
-        if (type == deviceTypeTreo650) return stUart;
+        if (deviceTypeIsPxaTreo5(type)) return stUart;
         // The T3 wires its connector to the HWUART.
         if (type == deviceTypePalmTungstenT3) return hwUart;
         return deviceTypeIsPalmTxBoard5(type) || deviceProfileIsE2Board5(type) ||
