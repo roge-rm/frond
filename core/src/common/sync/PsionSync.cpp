@@ -108,6 +108,8 @@ struct PsionPimSync::Session : std::enable_shared_from_this<Session> {
     bool openForAlarms = false;
     // The profile transaction Contacts and Agenda share, open until Keep or Drop.
     bool changeOpen{false};
+    std::shared_ptr<const frondSync::SyncOptions> chosenOptions;
+    std::function<bool(const Plan&)> review;
 
     ~Session() {
         if (changeOpen) profile.RollBackPimChange();
@@ -218,9 +220,9 @@ struct PsionPimSync::Session : std::enable_shared_from_this<Session> {
 
     void Identify(const std::string& identity) {
         auto& manager = SyncManager::Get();
-        const auto options = manager.Options();
+        const auto options = chosenOptions ? *chosenOptions : manager.Options();
         std::string error;
-        if (!library.Open(manager.Root(), error)) throw std::runtime_error(error);
+        if (!library.Open(options.root.empty() ? manager.Root() : options.root, error)) throw std::runtime_error(error);
         key = options.machineKey.empty() ? "psion:" + identity : frondSync::MachineDeviceKey(options.machineKey);
         std::optional<frondSync::ProfileInfo> chosen;
         const auto assigned = library.FindAssignment(key);
@@ -276,7 +278,20 @@ struct PsionPimSync::Session : std::enable_shared_from_this<Session> {
             throw std::runtime_error(error);
     }
 
+    std::string PlanToken() {
+        using frondSync::PimKind;
+        auto hash = [](const Bytes& b) { return frondSync::Sha256Hex(b.data(), b.size()); };
+        std::string all = hash(original) + (hasAgenda ? hash(agendaOriginal) : "");
+        for (const PimKind kind : {PimKind::contacts, PimKind::calendar, PimKind::tasks}) {
+            all += "\n" + std::to_string(int(profile.GetPimAction(key, kind)));
+            for (const auto& r : profile.PimRecords(kind, true))
+                all += ";" + std::to_string(r.id) + "." + std::to_string(r.revision) + (r.deleted ? "d" : "");
+        }
+        return frondSync::Sha256Hex(reinterpret_cast<const uint8_t*>(all.data()), all.size());
+    }
+
     void Merge() {
+        std::string token;
         try {
             std::string error;
             if (hasContacts) {
@@ -298,6 +313,7 @@ struct PsionPimSync::Session : std::enable_shared_from_this<Session> {
             if (hasAgenda)
                 std::ofstream(keep / "Agenda", std::ios::binary)
                     .write(reinterpret_cast<const char*>(agendaOriginal.data()), std::streamsize(agendaOriginal.size()));
+            if (review) token = PlanToken();
             if (!profile.BeginPimChange(error)) throw std::runtime_error(error);
             changeOpen = true;
             const std::string scope = key + "/" + assignment.generation;
@@ -308,6 +324,11 @@ struct PsionPimSync::Session : std::enable_shared_from_this<Session> {
             if (hasAgenda) MergeAgenda(scope, error);
         } catch (const std::exception& e) {
             return Fail(e.what());
+        }
+        if (review && !review({hasContacts, bool(agenda), counts, agendaCounts,
+                               !updated.empty() || !agendaUpdated.empty(), token, agendaNote})) {
+            auto done = std::move(finished);
+            return done({errCancelled, "Nothing was written."});
         }
         if (!updated.empty() || !agendaUpdated.empty()) Stage("writing");
         auto self = shared_from_this();
@@ -489,10 +510,14 @@ PsionPimSync::~PsionPimSync() {
     Settle(false, message);
 }
 
+void PsionPimSync::UseOptions(const frondSync::SyncOptions& options) {
+    chosen = std::make_shared<frondSync::SyncOptions>(options);
+}
+
 void PsionPimSync::Start(Remote& remote, std::function<void(JobResult)> done) {
     auto& manager = SyncManager::Get();
     if (owns || manager.Status().state == SyncStatus::State::syncing) return done({-1, "A sync is already running."});
-    if (!hasContacts && manager.Options().machineKey.empty())
+    if (!hasContacts && (chosen ? *chosen : manager.Options()).machineKey.empty())
         return done({-1, "Choose a machine in Sync settings before syncing Agenda."});
     owns = true;
     manager.Update([this](SyncStatus& s) {
@@ -507,6 +532,8 @@ void PsionPimSync::Start(Remote& remote, std::function<void(JobResult)> done) {
     session->remote = &remote;
     session->hasContacts = hasContacts;
     session->agendaAlarms = agendaAlarms;
+    session->chosenOptions = chosen;
+    session->review = review;
     auto kept = session;
     std::function<bool(const std::string&)> filter;
     if (!hasContacts) filter = IsAgendaProcess;

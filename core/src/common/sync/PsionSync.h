@@ -18,7 +18,12 @@
 #include <memory>
 #include <string>
 
+#include "PimSync.h"
 #include "PsionBackup.h"
+
+namespace frondSync {
+struct SyncOptions;
+}
 
 namespace frondPlp {
 
@@ -28,6 +33,18 @@ class PsionPimSync {
     explicit PsionPimSync(bool hasContacts = true, bool infrared = false,
                           AgendaAlarms agendaAlarms = AgendaAlarms::refresh);
     ~PsionPimSync();
+    // What the merge came to, before anything is written.
+    struct Plan {
+        bool hasContacts{false}, hasAgenda{false};
+        frondSync::PimSyncCounts contacts, agenda;
+        bool writes{false};
+        std::string token;  // stands for the Psion's files and the profile's records as the merge found them
+        std::string note;
+    };
+    // Set before Start. Runs once after the merge; false ends the job with errCancelled and nothing written.
+    std::function<bool(const Plan&)> review;
+    // Root, profile and machine key for this sync, in place of the sync manager's. Before Start.
+    void UseOptions(const frondSync::SyncOptions& options);
     void Start(Remote& remote, std::function<void(JobResult)> done);
     // False when the changes couldn't be kept (message says why): the caller then loads the checkpoint and
     // calls Settle(false).
@@ -37,6 +54,7 @@ class PsionPimSync {
 
    private:
     std::shared_ptr<Session> session;
+    std::shared_ptr<const frondSync::SyncOptions> chosen;
     const bool hasContacts, infrared;
     const AgendaAlarms agendaAlarms;
     bool owns{false}, settled{false};
