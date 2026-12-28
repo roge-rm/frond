@@ -129,8 +129,10 @@ bool LindaInnerIo::setKey(unsigned column, unsigned row, bool pressed) {
     if (pressed) held |= bit;
     else held &= ~bit;
     const uint16_t newRows = activeRows();
-    pressRows |= newRows & ~oldRows;
-    releaseRows |= oldRows & ~newRows;
+    const uint16_t pressedRows = newRows & ~oldRows;
+    const uint16_t releasedRows = oldRows & ~newRows;
+    pressRows = (pressRows & ~releasedRows) | pressedRows;
+    releaseRows = (releaseRows & ~pressedRows) | releasedRows;
     if (column == 9) column9Changed = true;
     updateKeyInterrupts();
     return true;
