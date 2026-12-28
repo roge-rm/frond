@@ -38,8 +38,8 @@ struct FrondJitAbort {
 
 FrondJit *jitCreate(ArmCpu *cpu, bool singleStep);
 FrondJit *jitCreate(ArmCpu *cpu, bool singleStep, bool arm926Blocks);
-// Fast stops at every instruction boundary for this CPU (the Treo 650 takes timer interrupts there in cold boot).
-bool cpuJitEveryBoundary(const ArmCpu *cpu);
+// The Treo 650 needs a timer check at every instruction during boot. Zero uses the usual limit.
+uint32_t cpuJitTreoBlockLimit(const ArmCpu *cpu);
 // Sync mode for JITs made after this: each block is compiled where it was asked for, on the
 // compile thread with the guest thread waiting, so Fast runs repeat exactly (FROND_JIT_SYNC=1
 // does the same). Without it, blocks compile in the background and runs don't repeat.
