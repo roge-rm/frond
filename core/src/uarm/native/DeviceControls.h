@@ -714,39 +714,39 @@ inline const DeviceControlProfile& zire71Controls() {
 }
 // Palm Treo 600 under its 160x160 LCD at 2 units per pixel, measured from a straight-on photo of
 // the Sprint unit. The whole body width (380 photo pixels over a 314-pixel LCD) is drawn across the
-// strip, 0.84 units per photo pixel. The Treo 650's art with the 600's parts: a chrome band under
+// strip, 0.84 units per photo pixel, with the lip under the screen and the chin a little shorter. The Treo 650's art with the 600's parts: a chrome band under
 // the screen, dipping under the oval five-way, holds four round keys, Phone and Calendar on the
 // left, Mail and Power (screen) on the right, the outer pair higher. Below it the charcoal
 // keyboard deck: three straight rows of ten domed keys, dark letters and light number keys, then
 // Shift and Find, 0, the space bar, Home and Menu. Keys follow the Treo 650's treoKey numbers, with
 // Home as keyIdHome and Menu as treoKey 35.
-constexpr int treo600StripHeight=250,treo600KeyboardHeight=146;
+constexpr int treo600StripHeight=232,treo600KeyboardHeight=140;
 inline const DeviceControlProfile& treo600Controls() {
     static const std::vector<DeviceButton> keys=[] {
         constexpr auto kb=DeviceControlSection::keyboard;
         std::vector<DeviceButton> k={
-            {keyIdHard1, {17,30,34,34}, "Phone", DeviceControlIcon::phone, 17},
-            {keyIdHard2, {59,40,34,34}, "Calendar", DeviceControlIcon::calendar, 17},
-            {keyIdHard3, {227,40,34,34}, "Mail", DeviceControlIcon::inbox, 17},
-            {keyIdPower, {269,30,34,34}, "Power and screen", DeviceControlIcon::screen, 17},
-            {keyIdUp, {105,28,110,35}, "Up", DeviceControlIcon::up},
-            {keyIdDown, {105,63,110,35}, "Down", DeviceControlIcon::down},
-            {keyIdLeft, {105,28,55,70}, "Left", DeviceControlIcon::left},
-            {keyIdRight, {160,28,55,70}, "Right", DeviceControlIcon::right},
-            {keyIdSelect, {139,52,42,22}, "Select", DeviceControlIcon::select},
+            {keyIdHard1, {17,18,34,34}, "Phone", DeviceControlIcon::phone, 17},
+            {keyIdHard2, {59,28,34,34}, "Calendar", DeviceControlIcon::calendar, 17},
+            {keyIdHard3, {227,28,34,34}, "Mail", DeviceControlIcon::inbox, 17},
+            {keyIdPower, {269,18,34,34}, "Power and screen", DeviceControlIcon::screen, 17},
+            {keyIdUp, {105,16,110,35}, "Up", DeviceControlIcon::up},
+            {keyIdDown, {105,51,110,35}, "Down", DeviceControlIcon::down},
+            {keyIdLeft, {105,16,55,70}, "Left", DeviceControlIcon::left},
+            {keyIdRight, {160,16,55,70}, "Right", DeviceControlIcon::right},
+            {keyIdSelect, {136,38,48,26}, "Select", DeviceControlIcon::select},
         };
         const char* const labels[]={"Q","W","E","R","T","Y","U","I","O","P","A","S","D","F","G","H","J","K","L",
                                     "Backspace","Option","Z","X","C","V","B","N","M","Full stop","Enter"};
-        for(int i=0;i<30;++i)k.push_back({treoKey(i),{7+31*(i%10),105+32*(i/10),27,29},labels[i],DeviceControlIcon::legend,0,kb});
-        k.push_back({treoKey(30),{43,209,47,22},"Shift and Find",DeviceControlIcon::legend,0,kb});
-        k.push_back({treoKey(31),{97,208,27,24},"0",DeviceControlIcon::legend,0,kb});
-        k.push_back({treoKey(32),{136,210,62,20},"Space",DeviceControlIcon::legend,0,kb});
-        k.push_back({keyIdHome,{214,209,22,22},"Home",DeviceControlIcon::home,11,kb});
-        k.push_back({treoKey(35),{248,209,30,21},"Menu",DeviceControlIcon::legend,0,kb});
+        for(int i=0;i<30;++i)k.push_back({treoKey(i),{8+31*(i%10),93+32*(i/10),25,29},labels[i],DeviceControlIcon::legend,0,kb});
+        k.push_back({treoKey(30),{43,197,47,22},"Shift and Find",DeviceControlIcon::legend,0,kb});
+        k.push_back({treoKey(31),{97,196,27,24},"0",DeviceControlIcon::legend,0,kb});
+        k.push_back({treoKey(32),{136,198,62,20},"Space",DeviceControlIcon::legend,0,kb});
+        k.push_back({keyIdHome,{214,197,22,22},"Home",DeviceControlIcon::home,11,kb});
+        k.push_back({treoKey(35),{248,197,30,21},"Menu",DeviceControlIcon::legend,0,kb});
         return k;
     }();
     static const DeviceControlProfile profile=[] {
-        DeviceControlProfile p{320,treo600StripHeight,keys.data(),keys.size(),{105,28,110,70},35,{139,52,42,22},
+        DeviceControlProfile p{320,treo600StripHeight,keys.data(),keys.size(),{105,16,110,70},35,{136,38,48,26},
                                DeviceControlStyle::treo600,0.45f,2};
         p.keyboardHeight=treo600KeyboardHeight;
         p.navigatorEgg=0.04f;
