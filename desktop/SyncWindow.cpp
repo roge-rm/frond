@@ -1203,6 +1203,7 @@ void SyncWindow::choosePayloads(std::vector<InstallerFile>& candidates, std::vec
     std::vector<QCheckBox*> checks;
     for (const auto& member : candidates) {
         auto* check = new QCheckBox(text(member.name), pane);
+        check->setChecked(candidates.size() == 1);
         choices->addWidget(check);
         checks.push_back(check);
     }
