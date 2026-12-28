@@ -31,6 +31,8 @@ bool LindaMmc::mount(bool locked) {
     unmount();
     card = inserted;
     epoch = sdCardEpoch();
+    // Stock moves on to CMD2 after the first valid voltage request.
+    vsdSetInitializationPolls(card, 0);
     vsdSetLegacyMmc(card, true);
     vsdSetWriteProtect(card, locked);
     return true;
@@ -84,16 +86,17 @@ void LindaMmc::startCommand(uint32_t value) {
     status = (status & dataBusy) | commandBusy;
     sentNumber = number;
     sentArgument = argument;
-    // The start bit describes the host shifter accepting a command; CMD busy describes the wire.
+    // Stock sets the startup clock bit along with Start when first polling CMD1.
+    startupOnly = !(value & start);
     control &= ~start;
     const uint32_t replyBits = value & 0x0c ? 48 : 0;
-    commandAt = afterBits(value & startupClocks ? 80 : 48 + replyBits);
+    commandAt = afterBits(startupOnly ? 80 : 48 + replyBits);
 }
 
 void LindaMmc::finishCommand() {
     commandAt = never;
     status &= ~commandBusy;
-    if (control & startupClocks) return;
+    if (startupOnly) return;
     const unsigned opcode = sentNumber & 63;
     if (opcode == 0 || opcode == 12) finishData(0);
     const bool expectsReply = control & 0x0c;
@@ -166,17 +169,22 @@ bool LindaMmc::dataAccess(unsigned size, bool write, uint32_t& value) {
     return true;
 }
 
+uint32_t LindaMmc::readResponse() {
+    uint32_t value = 0;
+    for (unsigned i = 0; i < 4; ++i) {
+        value <<= 8;
+        if (responseCursor < responseSize) value |= response[responseCursor++];
+    }
+    if (responseCursor == responseSize) status &= ~responseReady;
+    return value;
+}
+
 bool LindaMmc::access(unsigned offset, unsigned size, bool write, uint32_t& value) {
     if ((size != 1 && size != 2 && size != 4) || offset & 3 || offset > 0x24) return false;
     switch (offset) {
         case 0:
             if (write) return false;
-            value = 0;
-            for (unsigned i = 0; i < 4; ++i) {
-                value <<= 8;
-                if (responseCursor < responseSize) value |= response[responseCursor++];
-            }
-            if (responseCursor == responseSize) status &= ~responseReady;
+            value = readResponse();
             break;
         case 0x04:
             if (write) startCommand(value);
@@ -207,7 +215,7 @@ bool LindaMmc::access(unsigned offset, unsigned size, bool write, uint32_t& valu
             break;
         case 0x20:
             if (write) argument = value;
-            else value = argument;
+            else value = status & responseReady ? readResponse() : argument;
             break;
         case 0x24:
             if (!dataAccess(size, write, value) && !write) value = 0;

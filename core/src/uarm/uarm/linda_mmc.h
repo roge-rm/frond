@@ -33,6 +33,7 @@ class LindaMmc {
     void finishData(uint32_t error);
     bool dataAccess(unsigned size, bool write, uint32_t& value);
     void updateInterrupts();
+    uint32_t readResponse();
     uint64_t afterBits(uint32_t bits) const;
 
     const uint32_t cpuHz;
@@ -41,6 +42,7 @@ class LindaMmc {
     uint64_t epoch = 0, clocks = 0, commandAt = UINT64_MAX, wordAt = UINT64_MAX;
     uint32_t control = 0, status = 0, number = 0, argument = 0;
     uint32_t sentNumber = 0, sentArgument = 0;
+    bool startupOnly = false;
     uint32_t blockLength = 512, readTimeout = 0, writeTimeout = 0, divider = 0;
     uint32_t activeLength = 0, cursor = 0;
     bool open = false, powered = false, writing = false, multi = false;
