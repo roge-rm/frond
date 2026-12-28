@@ -78,9 +78,18 @@ std::string ErrorText(int32_t status);
 std::string Latin1ToUtf8(const std::string& text);
 std::string Utf8ToLatin1(const std::string& text);
 
+// A file a job left out: its path below the drive's root in UTF-8, and the Psion's error (-28 for a name that
+// isn't safe to use).
+struct SkippedFile {
+    std::string path;
+    int32_t status{errNone};
+};
+
 struct JobResult {
     int32_t status{errNone};
     std::string message;
+    // From a backup or a restore; message names them too.
+    std::vector<SkippedFile> skipped{};
     bool ok() const { return status == errNone; }
 };
 
