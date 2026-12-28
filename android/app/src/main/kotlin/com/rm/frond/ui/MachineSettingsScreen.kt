@@ -289,12 +289,11 @@ fun MachineSettingsScreen(model: HomeModel) {
                     } else {
                         OutlinedTextField(value = settings.folder, onValueChange = { change(settings.copy(folder = it, folderLabel = "")) },
                             label = { Text("Folder share") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-                        val old = settings.folder.trim()
-                        if (old.isNotEmpty() && java.io.File(old).absoluteFile != appFolder.absoluteFile)
+                        if (!shareAvailable)
                             Text(ShareGrants.APP_FOLDER_WARNING, color = MaterialTheme.colorScheme.error,
                                 style = MaterialTheme.typography.bodySmall)
                     }
-                    val shared = if (tree) null else settings.folder.trim().takeIf { it.isNotEmpty() }?.let { java.io.File(it) }
+                    val shared = if (tree || !shareAvailable) null else settings.folder.trim().takeIf { it.isNotEmpty() }?.let { java.io.File(it) }
                     val filesScope = rememberCoroutineScope()
                     var transferring by remember { mutableStateOf(false) }
                     val chooseFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { picked ->

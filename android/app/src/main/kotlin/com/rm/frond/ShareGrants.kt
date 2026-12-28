@@ -3,13 +3,14 @@ package com.rm.frond
 import android.content.Context
 import android.net.Uri
 import android.provider.DocumentsContract
+import java.io.File
 
 // The kept access to a Device Emulator share's folder tree. Frond takes no other persistable grants, so every
 // grant that no machine's settings name is released (Android keeps 128, or 512 on newer versions).
 object ShareGrants {
     const val APP_FOLDER_WARNING = "Windows Mobile can only see folders here. Choose the folder again."
     const val UNAVAILABLE = "Choose the folder again"
-    const val LAUNCH_WARNING = "Folder share isn't available (removed, or access was withdrawn). Starting without it."
+    const val LAUNCH_WARNING = "Folder share isn't available any more. Choose the folder again in the machine's settings. Starting without it."
 
     fun isTree(folder: String) = folder.trim().startsWith("content://")
 
@@ -37,9 +38,27 @@ object ShareGrants {
         Grant(it.uri.toString(), it.isReadPermission, it.isWritePermission)
     }
 
-    // A path is always usable. A tree needs both permissions kept and a root that answers.
+    // Whether files at a path can be used without a picked folder. On shared storage and memory cards (under
+    // /storage or /sdcard) Android hides other apps' files, so only the app's own folders there count.
+    fun pathUsable(path: String, appFolders: List<File>): Boolean {
+        val clean = path.trim()
+        if (clean.isEmpty()) return true
+        val file = File(clean).normalize()
+        if (listOf("/storage", "/sdcard", "/mnt/sdcard").none { file.startsWith(it) }) return true
+        return appFolders.any { file.startsWith(it.normalize()) }
+    }
+
+    private fun appFolders(context: Context) =
+        (context.getExternalFilesDirs(null).filterNotNull() + context.filesDir).flatMap { listOf(it, it.canonicalFile) }
+
+    // No folder is fine. A path has to be one the app can use, and a tree needs both permissions kept and a
+    // root that answers.
     fun available(context: Context, folder: String): Boolean {
-        if (!isTree(folder)) return true
+        if (!isTree(folder)) {
+            val own = appFolders(context)
+            // /sdcard is a link into /storage.
+            return pathUsable(folder, own) || pathUsable(File(folder.trim()).canonicalPath, own)
+        }
         if (!granted(held(context), folder)) return false
         ShareDocuments.resolver = context.applicationContext.contentResolver
         return ShareDocuments.root(folder.trim(), arrayOfNulls(1)) == ShareDocuments.OK
