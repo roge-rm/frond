@@ -40,6 +40,10 @@ class Ncp {
     using Data = std::function<void(const Bytes&)>;
     using Closed = std::function<void()>;
     int Connect(const std::string& server, Opened opened, Data data, Closed closed = nullptr);
+    // Asked before a message goes to a Psion's server, by the server's name; false keeps it back. Null sends all.
+    // The one way out to the servers, so what it keeps back nothing can send.
+    std::function<bool(const std::string& server, const Bytes& message)> permit;
+    bool Permitted(int channel, const Bytes& message) const;
     // A message on an open channel, split into frames of up to 250 bytes.
     bool Send(int channel, const Bytes& message);
     void Close(int channel);

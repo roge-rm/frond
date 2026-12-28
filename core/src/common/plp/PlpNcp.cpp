@@ -213,10 +213,16 @@ void Ncp::LinkMessage(const Bytes& m) {
     ConnectByName(n, name);
 }
 
+bool Ncp::Permitted(int channel, const Bytes& message) const {
+    const auto it = channels.find(channel);
+    return !permit || it == channels.end() || it->second.linkChannel || permit(it->second.name, message);
+}
+
 bool Ncp::Send(int channel, const Bytes& message) {
     auto it = channels.find(channel);
     if (it == channels.end()) return false;
     Channel& c = it->second;
+    if (!Permitted(channel, message)) return false;
     int remote = c.linkChannel ? linkRemote : c.remote;
     if (remote < 0) return false;
     size_t at = 0;

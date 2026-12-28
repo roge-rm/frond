@@ -64,9 +64,17 @@ void Server::Queue(Bytes request, Reply reply) {
 }
 
 void Server::Next() {
-    if (busy || pending.empty() || !IsOpen()) return;
-    busy = true;
-    ncp.Send(channel, pending.front().request);
+    while (!busy && !pending.empty() && IsOpen()) {
+        if (ncp.Permitted(channel, pending.front().request)) {
+            busy = true;
+            ncp.Send(channel, pending.front().request);
+            return;
+        }
+        // Kept back by Ncp::permit: answered here, and the next one goes.
+        Pending refused = std::move(pending.front());
+        pending.pop_front();
+        if (refused.reply) refused.reply(errAccessDenied, {});
+    }
 }
 
 void Server::Fail() {
@@ -116,7 +124,7 @@ void Rfsv32::DriveList(std::function<void(int32_t, uint32_t)> done) {
     });
 }
 
-std::vector<DirEntry> Rfsv32::ParseDir(const Bytes& d) {
+std::vector<DirEntry> Rfsv32::ParseDir(const Bytes& d, bool* whole) {
     std::vector<DirEntry> out;
     size_t at = 0;
     while (at + 36 <= d.size()) {
@@ -136,6 +144,7 @@ std::vector<DirEntry> Rfsv32::ParseDir(const Bytes& d) {
         out.push_back(std::move(e));
         at = n;
     }
+    if (whole) *whole = at >= d.size();
     return out;
 }
 
@@ -248,6 +257,56 @@ void Rfsv32::WriteFile(const std::string& path, const Bytes& bytes, std::functio
     });
 }
 
+void Rfsv32::OpenHandle(uint16_t command, uint32_t mode, const std::string& path, Handle done) {
+    Bytes a;
+    PutU32(a, mode);
+    PutName(a, path);
+    Request(command, a, [done](int32_t s, const Bytes& d) {
+        if (s == errNone && d.size() < 4) s = -20;  // corrupt
+        done(s, s == errNone ? GetU32(d, 0) : 0);
+    });
+}
+
+void Rfsv32::OpenDir(const std::string& path, Handle done) {
+    OpenHandle(openDir, hidden | system | directory | 0x10000000, path, std::move(done));
+}
+
+void Rfsv32::OpenRead(const std::string& path, Handle done) { OpenHandle(openFile, shareReaders, path, std::move(done)); }
+
+void Rfsv32::Create(const std::string& path, Handle done) { OpenHandle(createFile, readWrite, path, std::move(done)); }
+
+void Rfsv32::Replace(const std::string& path, Handle done) { OpenHandle(replaceFile, readWrite, path, std::move(done)); }
+
+void Rfsv32::ReadDir(uint32_t handle, std::function<void(int32_t, std::vector<DirEntry>, bool)> done) {
+    Bytes a;
+    PutU32(a, handle);
+    Request(readDir, a, [done](int32_t s, const Bytes& d) {
+        bool whole = true;
+        auto entries = s == errNone ? ParseDir(d, &whole) : std::vector<DirEntry>();
+        done(s, std::move(entries), whole);
+    });
+}
+
+void Rfsv32::ReadPart(uint32_t handle, std::function<void(int32_t, Bytes)> done) {
+    Bytes a;
+    PutU32(a, handle);
+    PutU32(a, readChunk);
+    Request(readFile, a, [done](int32_t s, const Bytes& d) { done(s, d); });
+}
+
+void Rfsv32::WritePart(uint32_t handle, const Bytes& data, std::function<void(int32_t)> done) {
+    Bytes a;
+    PutU32(a, handle);
+    a.insert(a.end(), data.begin(), data.end());
+    Request(writeFile, a, [done](int32_t s, const Bytes&) { done(s); });
+}
+
+void Rfsv32::CloseHandle(uint32_t handle, std::function<void(int32_t)> done) {
+    Bytes a;
+    PutU32(a, handle);
+    Request(closeHandle, a, [done](int32_t s, const Bytes&) { done(s); });
+}
+
 void Rfsv32::Delete(const std::string& path, std::function<void(int32_t)> done) {
     Bytes a;
     PutName(a, path);
@@ -301,6 +360,9 @@ void Rfsv32::GetDriveInfo(char drive, std::function<void(int32_t, DriveInfo)> do
         DriveInfo info;
         if (s == errNone && d.size() >= 40) {
             info.mediaType = GetU32(d, 0);
+            info.driveAttributes = GetU32(d, 8);
+            info.mediaAttributes = GetU32(d, 12);
+            info.uid = GetU32(d, 16);
             info.size = uint64_t(GetU32(d, 20)) | uint64_t(GetU32(d, 24)) << 32;
             info.free = uint64_t(GetU32(d, 28)) | uint64_t(GetU32(d, 32)) << 32;
             for (size_t i = 40; i < d.size() && d[i]; i++) info.name.push_back(char(d[i]));
@@ -621,6 +683,8 @@ void Host::Service() {
         ready();
     }
 }
+
+uint64_t Host::NextServiceNs() const { return std::min(link.NextServiceNs(), deferred ? deferredAt : UINT64_MAX); }
 
 void Host::AfterGuestTime(uint64_t nanoseconds, std::function<void()> done) {
     deferredAt = clock() + nanoseconds;
