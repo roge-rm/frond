@@ -8,8 +8,8 @@
 #include <functional>
 #include <utility>
 
-// The Palm USB radio driver opens two byte streams. USR0 carries the framed
-// control protocol and USR1 carries dial commands and PPP.
+// The Palm driver opens two USB streams. USR1 carries dial commands and PPP.
+// Modem control uses FFUART, so USR0 must leave its replies alone.
 class CdmaUsb final : public Pxa270Ohci::Device {
    public:
     CdmaUsb(frondRadio::CdmaModem& modem, std::function<uint64_t()> now)
@@ -23,21 +23,21 @@ class CdmaUsb final : public Pxa270Ohci::Device {
         if (length > 64 || (length && !data)) return stall;
         if (!endpoint) return Control(pid, data, length);
         if (!bus.configuration || endpoint > 2) return stall;
+        if (endpoint == 1) return nak;
         if (pid == 1) {
             const uint64_t time = now();
             for (unsigned i = 0; i < length; ++i) {
-                if (endpoint == 1) modem.Receive(data[i], time);
-                else modem.ReceiveData(data[i], time);
+                modem.ReceiveData(data[i], time);
             }
             return int(length);
         }
         if (pid != 2) return stall;
-        const auto pending = [&] { return endpoint == 1 ? modem.BytesPending() : modem.DataBytesPending(); };
+        const auto pending = [&] { return modem.DataBytesPending(); };
         auto& terminate = bus.terminate[endpoint - 1];
         if (!pending() && !terminate) return nak;
         unsigned n = 0;
         while (n < length && pending())
-            data[n++] = uint8_t(endpoint == 1 ? modem.Read() : modem.ReadData());
+            data[n++] = uint8_t(modem.ReadData());
         // A short packet completes the driver's 4096-byte read.
         terminate = n == 64 && !pending();
         return int(n);

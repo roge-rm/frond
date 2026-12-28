@@ -246,6 +246,11 @@ uint8_t CdmaModem::SignalMagnitude() const {
 }
 
 void CdmaModem::ReportSignal() {
+    if (protocol == Protocol::centro) {
+        Send({0x15, 0, 0, uint8_t(2 * SignalMagnitude()), 0, 0, 0, 0, uint8_t((signal * 5 + 30) / 31),
+              0, 0, 0, 0, 0, 0, 0, 0});
+        return;
+    }
     Send({0x6b, 0x1c, 0, SignalMagnitude(), 0, 0, 0, 0, 0});
 }
 
@@ -533,6 +538,42 @@ void CdmaModem::Treo300ProfileCommand(const uint8_t* bytes, size_t size) {
 void CdmaModem::Command(const uint8_t* bytes, size_t size) {
     if (trace) Trace("receive", bytes, size);
     const unsigned command = bytes[0] | unsigned(bytes[1]) << 8 | unsigned(bytes[2]) << 16;
+    const bool centro = protocol == Protocol::centro;
+    if (centro && command != 0x0108) {
+        switch (command) {
+            case 0x1408:  // test alive
+                Send({0x22, 1, 0, 0});
+                break;
+            case 0x1308:  // hardware power
+                Send({0x22, 0, 0, 0});
+                break;
+            case 0x0002:
+                if (size != 4 || (bytes[3] != 0 && bytes[3] != 5)) return;
+                online = bytes[3] == 5;
+                if (!online) DisconnectData();
+                Send({0x0f, 0, 0, 0, bytes[3]});
+                break;
+            case 0x0208:
+                if (size == 3 && online) ReportSignal();
+                break;
+            case 0x0502: {
+                if (size != 3) return;
+                uint8_t phone[40]{0x0f, 0x0c, 0, 0x0c};
+                phone[9] = 2;
+                Send(phone, sizeof(phone));
+                break;
+            }
+            case 0x000b: {
+                if (size != 3) return;
+                uint8_t state[65]{0x18, 2, 0};
+                state[7] = online ? 2 : 0;
+                state[10] = online ? 2 : 0;
+                Send(state, sizeof(state));
+                break;
+            }
+        }
+        return;
+    }
     switch (command) {
         case 0x7907:
             Send({0xcf, 0x13, 0, 0});
@@ -540,17 +581,40 @@ void CdmaModem::Command(const uint8_t* bytes, size_t size) {
         case 0x7807:
             Send({0xcf, 0x12, 0, 0});
             break;
-        case 0x0001:
-            if (size != 4 || (bytes[3] != 0 && bytes[3] != 3)) return;
-            online = bytes[3] == 3;
+        case 0x0001: {
+            const unsigned onlineMode = protocol == Protocol::treo700p ? 5 : 3;
+            if (size != 4 || (bytes[3] != 0 && bytes[3] != onlineMode)) return;
+            online = bytes[3] == onlineMode;
             if (!online) DisconnectData();
             Send({0x65, 0, 0, 0, 0, bytes[3]});
             break;
+        }
+        case 0x0501: {
+            if (protocol != Protocol::treo700p || size != 3) return;
+            // The 700p and 755p read the mode preference and phone flags through byte 32.
+            uint8_t phone[33]{0x65, 0x0c, 0, 0x0c};
+            phone[9] = 2;
+            Send(phone, sizeof(phone));
+            break;
+        }
+        case 0x000a: {
+            if (protocol != Protocol::treo700p || size != 3) return;
+            // Network state includes the serving system and EVDO fields through byte 62.
+            uint8_t networkState[64]{0x6e, 2, 0, 2};
+            networkState[8] = online ? 2 : 0;
+            Send(networkState, sizeof(networkState));
+            break;
+        }
+        case 0x0108:
+            if (!centro) return;
+            [[fallthrough]];
         case 0x6607: {
-            // Sprint's USB phones read the extended preferences through 0x14b or 0x147.
+            // The USB phones read extended preferences through 0x14b or 0x147.
             const bool treo700 = protocol == Protocol::treo700p;
-            const size_t length = treo700 ? 0x14c : protocol == Protocol::centro ? 0x148 : 0x5b;
-            uint8_t preferences[0x14c]{0xcf, 3, 0, uint8_t(treo700 ? 0x33 : 0x16)};
+            const size_t length = treo700 ? 0x14c : centro ? 0x148 : 0x5b;
+            const bool verizon = centro && verizonCentro && verizonCentro();
+            const uint8_t revision = treo700 ? 0x33 : verizon ? 0x18 : 0x16;
+            uint8_t preferences[0x14c]{uint8_t(centro ? 0x22 : 0xcf), uint8_t(centro ? 2 : 3), 0, revision};
             constexpr std::string_view carrier = "Frond";
             constexpr std::string_view number = "2025550100";
             std::copy(carrier.begin(), carrier.end(), preferences + 9);

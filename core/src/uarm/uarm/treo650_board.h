@@ -179,13 +179,12 @@ public:
         }
     }
 
-    void ConnectUsbRadio(std::unique_ptr<frondRadio::CdmaModem> modem, bool trace,
+    void ConnectUsbRadio(PxaUart* control, std::unique_ptr<frondRadio::CdmaModem> modem, bool trace,
                          std::function<void()> changed) {
         cdma = std::move(modem);
-        cdma->SetTrace(trace);
         usbRadio = std::make_unique<CdmaUsb>(*cdma, [this] { return RadioTime(); });
         usbChanged = std::move(changed);
-        WatchRadioPower();
+        ConnectRadioUart(control, trace);
     }
 
     CdmaUsb* UsbRadio() { return usbRadio.get(); }
@@ -441,6 +440,7 @@ private:
     }
 
     void RefreshCdmaDataInputs() {
+        if (!cdmaDataUart) return;
         uint8_t pins = cdma->Powered() ? PXA_UART_CTS | PXA_UART_DSR : 0;
         if (cdma->DataConnected()) pins |= PXA_UART_DCD;
         pxaUartSetModemInputs(cdmaDataUart, pins);

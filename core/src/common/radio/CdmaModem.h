@@ -6,10 +6,12 @@
 #include <cstdint>
 #include <deque>
 #include <initializer_list>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace frondModem { class PppServer; }
@@ -24,6 +26,8 @@ public:
                        Protocol protocol = Protocol::treo650);
     ~CdmaModem();
 
+    // File-backed machines attach their NAND after the modem is created.
+    void SetCentroVariant(std::function<bool()> isVerizon) { verizonCentro = std::move(isVerizon); }
     void SetPower(bool enabled, uint64_t now);
     bool Powered() const { return powered; }
     uint32_t Signal() const { return signal; }
@@ -151,6 +155,7 @@ private:
     size_t MaxFrame() const { return protocol == Protocol::treo300 ? 1024 : 192; }
     static constexpr size_t maxLine = 256, maxOutput = 32768;
     const Protocol protocol;
+    std::function<bool()> verizonCentro;
     std::unique_ptr<frondNet::IpNetwork> network;
     std::unique_ptr<frondModem::PppServer> ppp;
     std::vector<uint8_t> frame;

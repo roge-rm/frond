@@ -14,6 +14,7 @@
 #include "palm_doc_board.h"
 #include "treo650_board.h"
 #include "treo650_firmware.h"
+#include "treo680_import.h"
 #include "TreoCellularNetwork.h"
 #include "xscale_cost.h"
 
@@ -895,8 +896,16 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
         if (deviceTypeIsTreo700p5(deviceType) || deviceType == deviceTypePalmCentro) {
             using Protocol = frondRadio::CdmaModem::Protocol;
             const auto protocol = deviceType == deviceTypePalmCentro ? Protocol::centro : Protocol::treo700p;
-            treoBoard->ConnectUsbRadio(std::make_unique<frondRadio::CdmaModem>(std::move(network), protocol),
-                std::getenv("FROND_TREO_CDMA_TRACE") != nullptr, [this] { RefreshUsbHost(); });
+            auto modem = std::make_unique<frondRadio::CdmaModem>(std::move(network), protocol);
+            if (protocol == Protocol::centro) {
+                modem->SetCentroVariant([nand = sp.nand] {
+                    return treo680Firmware::IsVerizonCentro([nand](size_t row, uint8_t* dest) {
+                        return nandPageBytes(nand) == treo680Firmware::rowBytes && nandReadRawPage(nand, row, dest);
+                    });
+                });
+            }
+            treoBoard->ConnectUsbRadio(ffUart, std::move(modem), std::getenv("FROND_TREO_CDMA_TRACE") != nullptr,
+                                      [this] { RefreshUsbHost(); });
             // Attach once so restoring the port never resets the saved USB address before power returns.
             usbHost->SetDevice(treoBoard->UsbRadio());
         } else if (deviceType == deviceTypeTreo650 && firmware == treo650Firmware::Variant::Sprint112) {
