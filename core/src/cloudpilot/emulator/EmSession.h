@@ -94,6 +94,7 @@ class EmSession {
 
     void ReleaseBootKeys();
     bool HoldingBootKeys() const { return holdingBootKeys; }
+    bool HoldingHardResetKey() const { return holdingBootKeys && bootKeysType == ResetType::hard; }
 
     void ExecuteSpecial();
     bool CheckForBreak() const;
