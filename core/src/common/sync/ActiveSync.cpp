@@ -17,6 +17,29 @@
 #include "SynceRapi.h"
 
 namespace frondSync {
+
+// The RAPI client's end of its connection, not in a header: the sync engine test declares it too.
+FrondRapiStream RapiByteStream(SyncStream& rapi) {
+    return {
+        &rapi,
+        // A large reply can take a slow link a long time, so each read that gets something restarts the wait.
+        [](void* self, void* data, size_t size, int timeoutMs) {
+            auto* out = static_cast<uint8_t*>(data);
+            while (size) {
+                const auto count = static_cast<SyncStream*>(self)->Read(out, size, timeoutMs);
+                if (count <= 0) return false;
+                out += count;
+                size -= size_t(count);
+            }
+            return true;
+        },
+        [](void* self, const void* data, size_t size) {
+            return static_cast<SyncStream*>(self)->Write(static_cast<const uint8_t*>(data), size);
+        },
+        [](void* self) { static_cast<SyncStream*>(self)->Abort(); },
+    };
+}
+
 namespace {
 constexpr size_t longestPassword = 255;
 // Windows Mobile 5 closes the connection on more than 80 bytes, the ending zero included.
@@ -246,16 +269,7 @@ class Pings {
 };
 
 std::unique_ptr<FrondRapi, decltype(&FrondRapiClose)> OpenRapi(SyncStream& rapi, bool legacy = false) {
-    FrondRapiStream stream{
-        &rapi,
-        [](void* self, void* data, size_t size, int timeoutMs) {
-            return Read(*static_cast<SyncStream*>(self), data, size, timeoutMs);
-        },
-        [](void* self, const void* data, size_t size) {
-            return static_cast<SyncStream*>(self)->Write(static_cast<const uint8_t*>(data), size);
-        },
-        [](void* self) { static_cast<SyncStream*>(self)->Abort(); },
-    };
+    const auto stream = RapiByteStream(rapi);
     std::unique_ptr<FrondRapi, decltype(&FrondRapiClose)> client(
         legacy ? FrondRapiOpenLegacy(stream) : FrondRapiOpen(stream), FrondRapiClose);
     if (!client || !FrondRapiReady(client.get())) throw std::runtime_error("Windows Mobile did not answer RAPI.");
