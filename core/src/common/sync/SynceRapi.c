@@ -15,7 +15,11 @@ struct FrondRapi {
     RapiContext rapi;
     SynceSocket socket;
     bool legacy;
+    bool readOnly;
 };
+
+// A folder with more entries than this isn't believed.
+static const uint32_t entryLimit = 50000;
 
 bool synce_socket_read(SynceSocket* socket, void* data, size_t size) {
     if (socket->closed) return false;
@@ -64,7 +68,59 @@ bool rapi_context_begin_command(RapiContext* context, uint32_t command) {
     return rapi_buffer_write_uint32(context->send_buffer, command);
 }
 
+static uint32_t RequestWord(const uint8_t* at) {
+    return (uint32_t)at[0] | (uint32_t)at[1] << 8 | (uint32_t)at[2] << 16 | (uint32_t)at[3] << 24;
+}
+
+// CreateFile's access, share mode and disposition: only opening a file that's there, to read it.
+static bool OnlyOpens(const uint8_t* words) {
+    return RequestWord(words) == GENERIC_READ && RequestWord(words + 8) == OPEN_EXISTING;
+}
+
+bool FrondRapiOnlyReads(bool legacy, const uint8_t* request, size_t size) {
+    if (size < 4) return false;
+    const uint32_t command = RequestWord(request);
+    if (legacy) {
+        switch (command) {
+            case 0x03:  // attributes
+            case 0x06:  // read
+            case 0x08:  // close a handle
+            case 0x09:  // list
+            case 0x1e:  // open a registry key
+            case 0x21:  // close it
+            case 0x26:  // read a registry value
+            case 0x29:  // storage size
+            case 0x39:  // file times
+            case 0x3b:  // version
+            case 0x44:  // special folder
+                return true;
+            case 0x05: return size >= 16 && OnlyOpens(request + 4);
+            default: return false;
+        }
+    }
+    switch (command) {
+        case 0x14: case 0x17: case 0x19: case 0x1a: case 0x2f: case 0x32: case 0x37: case 0x39: case 0x41: case 0x43:
+        case 0x4b:
+        case 0x5c:  // free space
+            return true;
+        case 0x16: {
+            // The path comes first, with its length in bytes.
+            if (size < 8) return false;
+            const size_t path = RequestWord(request + 4);
+            return path <= size - 8 && size - 8 - path >= 12 && OnlyOpens(request + 8 + path);
+        }
+        default: return false;
+    }
+}
+
+// Every request leaves through here.
 bool rapi2_context_call(RapiContext* context) {
+    const FrondRapi* client = (const FrondRapi*)context;  // its first member
+    if (client->readOnly && !FrondRapiOnlyReads(client->legacy, rapi_buffer_get_raw(context->send_buffer),
+                                                rapi_buffer_get_size(context->send_buffer))) {
+        context->last_error = ERROR_ACCESS_DENIED;
+        return false;
+    }
     if (rapi_buffer_send(context->send_buffer, context->socket) &&
         rapi_buffer_recv(context->recv_buffer, context->socket)) return true;
     synce_socket_close(context->socket);
@@ -89,6 +145,8 @@ FrondRapi* FrondRapiOpenLegacy(FrondRapiStream stream) {
     if (client) client->legacy = true;
     return client;
 }
+
+void FrondRapiSetReadOnly(FrondRapi* client) { client->readOnly = true; }
 
 void FrondRapiClose(FrondRapi* client) {
     if (!client) return;
@@ -183,6 +241,145 @@ static bool LegacyReady(FrondRapi* client) {
     uint32_t result, size;
     return rapi_context_begin_command(rapi, 0x3b) && LegacyCallResult(client, &result, 0) &&
            rapi_buffer_read_uint32(rapi->recv_buffer, &size) && size >= 20 && size <= Remaining(rapi->recv_buffer);
+}
+
+// Reads the last error and the call's BOOL, keeping the error only when it failed.
+static bool ModernResult(FrondRapi* client) {
+    RapiContext* rapi = &client->rapi;
+    uint32_t error, ok;
+    if (!rapi_buffer_read_uint32(rapi->recv_buffer, &error) || !rapi_buffer_read_uint32(rapi->recv_buffer, &ok))
+        return false;
+    if (!ok) rapi->last_error = error;
+    return ok != 0;
+}
+
+static bool ModernCall(FrondRapi* client) { return rapi2_context_call(&client->rapi) && ModernResult(client); }
+
+// Reads a 64 bit number sent as its low half, then its high one.
+static bool ReadUint64(RapiBuffer* buffer, uint64_t* value) {
+    uint32_t low, high;
+    if (!rapi_buffer_read_uint32(buffer, &low) || !rapi_buffer_read_uint32(buffer, &high)) return false;
+    *value = (uint64_t)high << 32 | low;
+    return true;
+}
+
+static bool WriteUint64(RapiBuffer* buffer, uint64_t value) {
+    return rapi_buffer_write_uint32(buffer, (uint32_t)value) && rapi_buffer_write_uint32(buffer, (uint32_t)(value >> 32));
+}
+
+bool FrondRapiGetVersion(FrondRapi* client, FrondRapiVersion* version) {
+    RapiContext* rapi = &client->rapi;
+    uint32_t result, size, words[5];
+    if (!rapi_context_begin_command(rapi, client->legacy ? 0x3b : 0x43) ||
+        !(client->legacy ? LegacyCallResult(client, &result, 0) : ModernCall(client)) ||
+        !rapi_buffer_read_uint32(rapi->recv_buffer, &size) || size < sizeof(words) ||
+        size > Remaining(rapi->recv_buffer)) return false;
+    for (size_t i = 0; i < 5; ++i)
+        if (!rapi_buffer_read_uint32(rapi->recv_buffer, &words[i])) return false;
+    version->major = words[1];
+    version->minor = words[2];
+    version->build = words[3];
+    return true;
+}
+
+bool FrondRapiGetFileTimes(FrondRapi* client, uint32_t handle, FrondRapiTimes* times) {
+    RapiContext* rapi = &client->rapi;
+    uint64_t* const all[] = {&times->created, &times->accessed, &times->written};
+    if (!client->legacy) {
+        if (!rapi_context_begin_command(rapi, 0x41) || !rapi_buffer_write_uint32(rapi->send_buffer, handle) ||
+            !ModernCall(client)) return false;
+        for (size_t i = 0; i < 3; ++i)
+            if (!ReadUint64(rapi->recv_buffer, all[i])) return false;
+        return true;
+    }
+    uint32_t ok;
+    if (!rapi_context_begin_command(rapi, 0x39) || !rapi_buffer_write_uint32(rapi->send_buffer, handle)) return false;
+    for (size_t i = 0; i < 3; ++i)
+        if (!LegacyWriteOutput(rapi->send_buffer, 8)) return false;
+    if (!LegacyCallResult(client, &ok, 0)) return false;
+    for (size_t i = 0; i < 3; ++i) {
+        const uint8_t* data;
+        uint32_t size;
+        if (!LegacyOptional(rapi->recv_buffer, &data, &size) || !data || size != 8) return false;
+        *all[i] = (uint64_t)RequestWord(data + 4) << 32 | RequestWord(data);
+    }
+    return true;
+}
+
+bool FrondRapiSetWriteTime(FrondRapi* client, uint32_t handle, uint64_t written) {
+    RapiContext* rapi = &client->rapi;
+    RapiBuffer* send = rapi->send_buffer;
+    uint32_t ok;
+    if (!rapi_context_begin_command(rapi, client->legacy ? 0x3a : 0x42) || !rapi_buffer_write_uint32(send, handle))
+        return false;
+    // The two zeros leave the other times as they are.
+    if (!client->legacy)
+        return rapi_buffer_write_uint32(send, 0) && rapi_buffer_write_uint32(send, 0) &&
+               rapi_buffer_write_uint32(send, 8) && WriteUint64(send, written) && ModernCall(client);
+    return rapi_buffer_write_uint32(send, 0) && rapi_buffer_write_uint32(send, 0) && rapi_buffer_write_uint32(send, 1) &&
+           rapi_buffer_write_uint32(send, 8) && rapi_buffer_write_uint32(send, 1) && WriteUint64(send, written) &&
+           LegacyCallResult(client, &ok, 0);
+}
+
+bool FrondRapiGetStore(FrondRapi* client, uint32_t* total, uint32_t* available) {
+    RapiContext* rapi = &client->rapi;
+    if (!client->legacy)
+        return rapi_context_begin_command(rapi, 0x39) && ModernCall(client) &&
+               rapi_buffer_read_uint32(rapi->recv_buffer, total) && rapi_buffer_read_uint32(rapi->recv_buffer, available);
+    uint32_t ok, size;
+    const uint8_t* data;
+    if (!rapi_context_begin_command(rapi, 0x29) || !LegacyWriteOutput(rapi->send_buffer, 8) ||
+        !LegacyCallResult(client, &ok, 0) || !LegacyOptional(rapi->recv_buffer, &data, &size) || !data || size != 8)
+        return false;
+    *total = RequestWord(data);
+    *available = RequestWord(data + 4);
+    return true;
+}
+
+bool FrondRapiGetDiskSpace(FrondRapi* client, const uint16_t* folder, uint64_t* total, uint64_t* available) {
+    RapiContext* rapi = &client->rapi;
+    if (client->legacy) {
+        rapi->last_error = 50;  // ERROR_NOT_SUPPORTED
+        return false;
+    }
+    uint64_t all;
+    return rapi_context_begin_command(rapi, 0x5c) && rapi2_buffer_write_string(rapi->send_buffer, folder) &&
+           ModernCall(client) && ReadUint64(rapi->recv_buffer, available) && ReadUint64(rapi->recv_buffer, total) &&
+           ReadUint64(rapi->recv_buffer, &all);
+}
+
+bool FrondRapiGetAttributes(FrondRapi* client, const uint16_t* path, uint32_t* attributes) {
+    RapiContext* rapi = &client->rapi;
+    if (client->legacy)
+        return rapi_context_begin_command(rapi, 0x03) && rapi_buffer_write_string(rapi->send_buffer, path) &&
+               LegacyCallResult(client, attributes, UINT32_MAX);
+    uint32_t error;
+    if (!rapi_context_begin_command(rapi, 0x14) || !rapi2_buffer_write_string(rapi->send_buffer, path) ||
+        !rapi2_context_call(rapi) || !rapi_buffer_read_uint32(rapi->recv_buffer, &error) ||
+        !rapi_buffer_read_uint32(rapi->recv_buffer, attributes)) return false;
+    if (*attributes == UINT32_MAX) rapi->last_error = error;
+    return *attributes != UINT32_MAX;
+}
+
+bool FrondRapiSetAttributes(FrondRapi* client, const uint16_t* path, uint32_t attributes) {
+    RapiContext* rapi = &client->rapi;
+    RapiBuffer* send = rapi->send_buffer;
+    uint32_t ok;
+    if (client->legacy)
+        return rapi_context_begin_command(rapi, 0x04) && rapi_buffer_write_uint32(send, attributes) &&
+               rapi_buffer_write_string(send, path) && LegacyCallResult(client, &ok, 0);
+    return rapi_context_begin_command(rapi, 0x15) && rapi2_buffer_write_string(send, path) &&
+           rapi_buffer_write_uint32(send, attributes) && ModernCall(client);
+}
+
+bool FrondRapiRemoveDirectory(FrondRapi* client, const uint16_t* path) {
+    RapiContext* rapi = &client->rapi;
+    uint32_t ok;
+    if (client->legacy)
+        return rapi_context_begin_command(rapi, 0x18) && rapi_buffer_write_optional_string(rapi->send_buffer, path) &&
+               LegacyCallResult(client, &ok, 0);
+    return rapi_context_begin_command(rapi, 0x29) && rapi2_buffer_write_string(rapi->send_buffer, path) &&
+           ModernCall(client);
 }
 
 static bool LegacyStartReplication(FrondRapi* client, uint32_t* result) {
@@ -284,13 +481,13 @@ static bool LegacyRead(FrondRapi* client, uint32_t handle, void* data, uint32_t 
     return true;
 }
 
-static bool LegacyWrite(FrondRapi* client, uint32_t handle, const void* data, uint32_t size) {
+static bool LegacyWrite(FrondRapi* client, uint32_t handle, const void* data, uint32_t size, uint32_t* written) {
     RapiContext* rapi = &client->rapi;
-    uint32_t ok, written;
+    uint32_t ok;
     return rapi_context_begin_command(rapi, 0x07) && rapi_buffer_write_uint32(rapi->send_buffer, handle) &&
            rapi_buffer_write_optional_in(rapi->send_buffer, data, size) &&
            rapi_buffer_write_uint32(rapi->send_buffer, 0) && LegacyCallResult(client, &ok, 0) &&
-           rapi_buffer_read_uint32(rapi->recv_buffer, &written) && written == size;
+           rapi_buffer_read_uint32(rapi->recv_buffer, written) && *written <= size;
 }
 
 static bool LegacyCloseHandle(FrondRapi* client, uint32_t handle) {
@@ -353,7 +550,7 @@ static bool LegacyFolderExists(FrondRapi* client, const uint16_t* pattern) {
            (attributes & FILE_ATTRIBUTE_DIRECTORY);
 }
 
-static bool LegacyList(FrondRapi* client, const uint16_t* pattern, FrondRapiEntry entry, void* context) {
+static bool LegacyList(FrondRapi* client, const uint16_t* pattern, FrondRapiTimedEntry entry, void* context) {
     RapiContext* rapi = &client->rapi;
     RapiBuffer* reply = rapi->recv_buffer;
     // CeFindAllFiles requests the name, attributes, last write time and full size, and answers no last error.
@@ -362,7 +559,7 @@ static bool LegacyList(FrondRapi* client, const uint16_t* pattern, FrondRapiEntr
     uint32_t count;
     if (!rapi_context_begin_command(rapi, 0x09) || !rapi_buffer_write_string(rapi->send_buffer, pattern) ||
         !rapi_buffer_write_uint32(rapi->send_buffer, flags) || !LegacyCall(client) ||
-        !rapi_buffer_read_uint32(reply, &count) || count > 1024 ||
+        !rapi_buffer_read_uint32(reply, &count) || count > entryLimit ||
         count > Remaining(reply) / (entryWords * sizeof(uint32_t))) return false;
     if (!count) return LegacyFolderExists(client, pattern);
     for (uint32_t i = 0; i < count; ++i) {
@@ -376,7 +573,8 @@ static bool LegacyList(FrondRapi* client, const uint16_t* pattern, FrondRapiEntr
         for (uint32_t j = 0; j < length; ++j)
             if (!rapi_buffer_read_uint16(reply, &name[j])) return false;
         if (name[length - 1] != 0 ||
-            !entry(context, name, length - 1, words[1], ((uint64_t)words[4] << 32) | words[5])) return false;
+            !entry(context, name, length - 1, words[1], (uint64_t)words[4] << 32 | words[5],
+                   (uint64_t)words[3] << 32 | words[2])) return false;
     }
     return true;
 }
@@ -600,39 +798,65 @@ bool FrondRapiSpecialFolder(FrondRapi* client, uint32_t folder, uint16_t* path, 
     return path[0] != 0;
 }
 
-bool FrondRapiList(FrondRapi* client, const uint16_t* pattern, FrondRapiEntry entry, void* context) {
-    if (client->legacy) return LegacyList(client, pattern, entry, context);
+static bool ModernList(FrondRapi* client, const uint16_t* pattern, bool times, FrondRapiTimedEntry entry, void* context) {
     RapiContext* rapi = &client->rapi;
-    // CeFindAllFiles requests the name, attributes and full size.
-    const uint32_t flags = 0xb1;
+    RapiBuffer* reply = rapi->recv_buffer;
+    // CeFindAllFiles requests the name, attributes and full size, and the last write time (0x8) if it's wanted.
+    const uint32_t flags = times ? 0xb9 : 0xb1;
     uint32_t status, count;
     if (!rapi_context_begin_command(rapi, 0x1a) ||
         !rapi2_buffer_write_string(rapi->send_buffer, pattern) ||
         !rapi_buffer_write_uint32(rapi->send_buffer, flags) || !rapi2_context_call(rapi) ||
-        !rapi_buffer_read_uint32(rapi->recv_buffer, &rapi->last_error) ||
-        !rapi_buffer_read_uint32(rapi->recv_buffer, &status) ||
-        !rapi_buffer_read_uint32(rapi->recv_buffer, &count) || count > 1024)
+        !rapi_buffer_read_uint32(reply, &rapi->last_error) ||
+        !rapi_buffer_read_uint32(reply, &status) ||
+        !rapi_buffer_read_uint32(reply, &count) || count > entryLimit ||
+        // The shortest entry is a name of just its ending zero.
+        count > Remaining(reply) / (times ? 26 : 18))
         return false;
     if (rapi->last_error) return rapi->last_error == ERROR_FILE_NOT_FOUND && !count;
     for (uint32_t i = 0; i < count; ++i) {
         uint32_t length, attributes, high, low;
+        uint64_t written = 0;
         uint16_t name[260];
-        if (!rapi_buffer_read_uint32(rapi->recv_buffer, &length) || length < 2 ||
+        if (!rapi_buffer_read_uint32(reply, &length) || length < 2 ||
             length > sizeof(name) || length % 2 ||
-            !rapi_buffer_read_uint32(rapi->recv_buffer, &attributes) ||
-            !rapi_buffer_read_uint32(rapi->recv_buffer, &high) ||
-            !rapi_buffer_read_uint32(rapi->recv_buffer, &low))
+            !rapi_buffer_read_uint32(reply, &attributes) ||
+            (times && !ReadUint64(reply, &written)) ||
+            !rapi_buffer_read_uint32(reply, &high) ||
+            !rapi_buffer_read_uint32(reply, &low))
             return false;
         for (size_t j = 0; j < length / 2; ++j) {
             uint8_t word[2];
-            if (!rapi_buffer_read_data(rapi->recv_buffer, word, sizeof(word))) return false;
+            if (!rapi_buffer_read_data(reply, word, sizeof(word))) return false;
             name[j] = (uint16_t)word[0] | ((uint16_t)word[1] << 8);
         }
         if (name[length / 2 - 1] != 0 || !entry(context, name, length / 2 - 1, attributes,
-                                               ((uint64_t)high << 32) | low))
+                                               ((uint64_t)high << 32) | low, written))
             return false;
     }
     return true;
+}
+
+bool FrondRapiListTimes(FrondRapi* client, const uint16_t* pattern, FrondRapiTimedEntry entry, void* context) {
+    return client->legacy ? LegacyList(client, pattern, entry, context) : ModernList(client, pattern, true, entry, context);
+}
+
+typedef struct {
+    FrondRapiEntry entry;
+    void* context;
+} PlainEntry;
+
+static bool WithoutTime(void* context, const uint16_t* name, size_t length, uint32_t attributes, uint64_t size,
+                        uint64_t written) {
+    const PlainEntry* plain = context;
+    (void)written;
+    return plain->entry(plain->context, name, length, attributes, size);
+}
+
+bool FrondRapiList(FrondRapi* client, const uint16_t* pattern, FrondRapiEntry entry, void* context) {
+    PlainEntry plain = {entry, context};
+    return client->legacy ? LegacyList(client, pattern, WithoutTime, &plain)
+                          : ModernList(client, pattern, false, WithoutTime, &plain);
 }
 
 uint32_t FrondRapiReplace(FrondRapi* client, const uint16_t* path) {
@@ -648,9 +872,22 @@ uint32_t FrondRapiCreateHidden(FrondRapi* client, const uint16_t* path) {
 }
 
 bool FrondRapiWrite(FrondRapi* client, uint32_t handle, const void* data, uint32_t size) {
-    if (client->legacy) return LegacyWrite(client, handle, data, size);
     uint32_t written = 0;
+    if (client->legacy) return LegacyWrite(client, handle, data, size, &written) && written == size;
     return _CeWriteFile2(&client->rapi, handle, data, size, &written, NULL) && written == size;
+}
+
+bool FrondRapiWritePart(FrondRapi* client, uint32_t handle, const void* data, uint32_t size, uint32_t* written) {
+    if (client->legacy) return LegacyWrite(client, handle, data, size, written);
+    RapiContext* rapi = &client->rapi;
+    return rapi_context_begin_command(rapi, 0x18) && rapi_buffer_write_uint32(rapi->send_buffer, handle) &&
+           rapi_buffer_write_uint32(rapi->send_buffer, size) && rapi_buffer_write_data(rapi->send_buffer, data, size) &&
+           ModernCall(client) && rapi_buffer_read_uint32(rapi->recv_buffer, written) && *written <= size;
+}
+
+uint32_t FrondRapiOpenForTimes(FrondRapi* client, const uint16_t* path) {
+    // Reading the times needs read access as well.
+    return CreateFile(client, path, GENERIC_READ | GENERIC_WRITE, 0, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL);
 }
 
 bool FrondRapiCloseFile(FrondRapi* client, uint32_t handle) {
