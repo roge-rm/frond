@@ -5,6 +5,9 @@
 // and the link's Wake and Close work from any thread. Nothing else runs between calls, so an open session with
 // nothing to do has to be given time with Idle.
 //
+// Calls answer with an Error and throw nothing of their own. The caller's callbacks mustn't throw: nothing here catches
+// it, and it would cut through a request the device still has to answer.
+//
 // A read-only session is refused every changing call here, before an adapter sees it. An adapter also has to hold
 // back changing requests where its bytes leave (as the Psion's does in Ncp::permit), so its jobs can't make one.
 
