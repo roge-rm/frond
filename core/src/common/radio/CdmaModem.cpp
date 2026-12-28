@@ -539,8 +539,33 @@ void CdmaModem::Command(const uint8_t* bytes, size_t size) {
     if (trace) Trace("receive", bytes, size);
     const unsigned command = bytes[0] | unsigned(bytes[1]) << 8 | unsigned(bytes[2]) << 16;
     const bool centro = protocol == Protocol::centro;
-    if (centro && command != 0x0108) {
+    if (centro && command != 0x0108 && command != 0x0203) {
         switch (command) {
+            case 0x0109:  // audio profile, 32-bit result
+                if (size == 7) Send({0x23, 0, 0, 0, 0, 0, 0});
+                break;
+            case 0x0303: {
+                if (size != 3) return;
+                // Six profile statuses and their IPv4 addresses.
+                uint8_t profiles[33]{0x1d, 3, 0, 0, 0, 10, 10, 10, 10};
+                Send(profiles, sizeof(profiles));
+                break;
+            }
+            case 0x0307: {
+                if (size != 15 || bytes[7] != 3) return;
+                // Parameter 3 is the location privacy setting.
+                uint8_t location[19]{0x14, 1, 0};
+                location[11] = 3;
+                Send(location, sizeof(location));
+                break;
+            }
+            case 0x1008: {
+                if (size != 6) return;
+                // Echo the item number and return its 128-byte value.
+                uint8_t item[133]{0x22, 9, 0, bytes[3], bytes[4]};
+                Send(item, sizeof(item));
+                break;
+            }
             case 0x1408:  // test alive
                 Send({0x22, 1, 0, 0});
                 break;
@@ -558,8 +583,9 @@ void CdmaModem::Command(const uint8_t* bytes, size_t size) {
                 break;
             case 0x0502: {
                 if (size != 3) return;
-                uint8_t phone[40]{0x0f, 0x0c, 0, 0x0c};
-                phone[9] = 2;
+                // The Centro reads the mode at byte 8 and a flag at 0x23a.
+                uint8_t phone[0x23b]{0x0f, 0x0c, 0, 0x0c};
+                phone[8] = 2;
                 Send(phone, sizeof(phone));
                 break;
             }
@@ -575,6 +601,9 @@ void CdmaModem::Command(const uint8_t* bytes, size_t size) {
         return;
     }
     switch (command) {
+        case 0x7a07:  // audio profile, accepted
+            if (protocol == Protocol::treo700p && size == 4) Send({0xcf, 0x14, 0, 1});
+            break;
         case 0x7907:
             Send({0xcf, 0x13, 0, 0});
             break;
@@ -618,6 +647,9 @@ void CdmaModem::Command(const uint8_t* bytes, size_t size) {
             constexpr std::string_view carrier = "Frond";
             constexpr std::string_view number = "2025550100";
             std::copy(carrier.begin(), carrier.end(), preferences + 9);
+            // The later phones take the operator banner from the extended preferences.
+            if (centro || treo700)
+                std::copy(carrier.begin(), carrier.end(), preferences + (centro ? 0x60 : 0x61));
             preferences[0x22] = number.size();
             std::copy(number.begin(), number.end(), preferences + 0x23);
             Send(preferences, length);
@@ -653,18 +685,22 @@ void CdmaModem::Command(const uint8_t* bytes, size_t size) {
             Send(profiles, sizeof(profiles));
             break;
         }
+        case 0x0203:
+            if (!centro) return;
+            [[fallthrough]];
         case 0x0202: {
             if (size != 4) return;
+            const uint8_t group = centro ? 0x1d : 0xca;
             if (bytes[3] > 1) {
-                Send({0xca, 2, 0, 0x0a});
+                Send({group, 2, 0, 0x0a});
                 break;
             }
-            uint8_t profile[0x8c]{0xca, 2, 0};
+            uint8_t profile[0x200]{group, 2, 0};
             constexpr std::string_view networkIdentity = "frond@local";
             profile[8] = bytes[3];
             profile[9] = networkIdentity.size();
             std::copy(networkIdentity.begin(), networkIdentity.end(), profile + 10);
-            Send(profile, sizeof(profile));
+            Send(profile, centro ? sizeof(profile) : 0x8c);
             break;
         }
         case 0x0701:

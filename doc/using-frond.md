@@ -439,7 +439,9 @@ Choose **Phone…** to turn the GSM radio on or off and set the signal strength.
 
 On these four phones, press Home if Phone opens after a reset. Wait for the launcher before installing or restoring apps. Palm OS may skip databases it has open during a restore. Calls and mobile data are unavailable.
 
-On the Treo 680, choose **Phone…** to turn the simulated GSM radio on or off and set the signal strength. Turn the radio off before inserting or removing the virtual SIM. For a machine saved before the radio was available, choose **Reset** once. Check the signal bars or look for Frond in Select Network.
+Choose **Phone…** to turn the simulated radio on or off and set the signal strength. You can also hold End to switch the radio on or off. The 700p, 755p and Centro use CDMA and have no SIM setting.
+
+On the Treo 680, turn the GSM radio off before inserting or removing the virtual SIM. For a machine saved before the radio was available, choose **Reset** once. Check the signal bars or look for Frond in Select Network.
 
 ### Palm Treo 650
 

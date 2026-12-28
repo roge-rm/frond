@@ -87,8 +87,7 @@ inline Traits traitsFor(frondFirmware::Device device, bool powerSupported = true
     t.listsPresentOnly = t.runs68k || frondFirmware::isPsion(device);
     t.keyboard = frondFirmware::runs(device, DeviceHardware5::infraredKeyboard);
     t.hasKeyboard = frondFirmware::has(device, DeviceHardware5::infraredKeyboard);
-    t.phone = profile.deviceType == deviceTypeTreo650 || profile.deviceType == deviceTypePalmTreo600 ||
-              profile.deviceType == deviceTypePalmTreo680;
+    t.phone = deviceTypeIsPxaTreo5(profile.deviceType) || profile.deviceType == deviceTypePalmTreo600;
     t.silentSwitch = deviceHoldIsSilent5(profile.deviceType);
     t.builtInKeyboard = !t.hasKeyboard;
     t.cardNetwork = frondFirmware::isZaurus(device);
