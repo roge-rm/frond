@@ -285,6 +285,11 @@ struct DeviceStick {
                revoIcon==o.revoIcon && keyboardLit==o.keyboardLit;
     }
     bool operator!=(const DeviceStick& o) const {return !(*this==o);}
+    // The same but for where the stick is held.
+    bool movedFrom(const DeviceStick& o) const {
+        DeviceStick at=o;at.x=x;at.y=y;at.held=held;
+        return *this!=o && *this==at;
+    }
 };
 inline DeviceKeyMask deviceKeyBit(KeyId key) {return DeviceKeyMask::key(key);}
 // Button bar and silkscreen art from the device table. Reserved names have art for tests and renders.
@@ -4891,6 +4896,13 @@ inline SDL_Rect deviceStickRect(const DeviceControlProfile& profile, int screenW
     }
     return {0,0,0,0};
 }
+// True when this view draws the analogue stick.
+inline bool deviceStickDrawn(const DeviceControlProfile& profile, const DeviceControlView& view) {
+    if(view.bare)return false;
+    for(size_t i=0;i<profile.count;++i)
+        if(profile.buttons[i].icon==DeviceControlIcon::stick && deviceControlShown(profile.buttons[i],view))return true;
+    return false;
+}
 // The stick's knob travels this fraction of the well's width from its centre either way; its
 // radius is deviceStickKnob of the well's width.
 constexpr float deviceStickTravel=0.25f;
@@ -4980,15 +4992,16 @@ inline DeviceControlView deviceControlViewForWindow(const DeviceControlProfile& 
     return view;
 }
 void drawDeviceLamp(SDL_Renderer* renderer, int x, int y, uint8_t colour);
-// Draws the strip at deviceStripOrigin; a turned case's canvas is turned once it's painted.
+// Draws the strip at deviceStripOrigin; a turned case's canvas is turned once it's painted. stickOnly
+// paints just the patch round the analogue stick, over art already drawn with the same keys held.
 void drawDeviceControls(SDL_Renderer* renderer, const DeviceControlProfile& profile,
                         int screenWidth, int screenHeight, float scale, DeviceKeyMask pressed,
-                        const DeviceControlView& view={}, DeviceStick stick={});
+                        const DeviceControlView& view={}, DeviceStick stick={}, bool stickOnly=false);
 
 // Panels beside the screen: the TG50's side tab, or the Zodiac's two panels when around.
 void drawDeviceSidebar(SDL_Renderer* renderer, const DeviceControlProfile& profile,
                        int screenWidth, int screenHeight, float scale, DeviceKeyMask pressed,
-                       const DeviceControlView& view={}, DeviceStick stick={});
+                       const DeviceControlView& view={}, DeviceStick stick={}, bool stickOnly=false);
 
 // AlphaSmart Dana keyboard art, drawn below the 560x160 LCD at its width. Keys carry the
 // physical names of dana_keyboard5.h; they have no KeyId and no bit in DeviceKeyMask.
