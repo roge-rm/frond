@@ -6663,19 +6663,32 @@ void MainWindow::databasesReply(bool ok, const QString& code, const QString& mes
         knownDatabases.clear();
         appsPanel->setDatabases({}, tr("The device is asleep"));
         // A plain db-list never wakes it; ask again until the Palm is on, while the panel stays open.
-        if (!appsRetryTimer) {
-            appsRetryTimer = new QTimer(this);
-            appsRetryTimer->setSingleShot(true);
-            connect(appsRetryTimer, &QTimer::timeout, this, [this] { appsStale = true; listApps(); });
-        }
-        if (panels->current() == 0) appsRetryTimer->start(2000);
+        retryApps();
         return;
     }
     if (appsRetryTimer) appsRetryTimer->stop();
     // A list that can't be had (Palm OS still starting) is left as it was.
-    if (!ok) { log->appendPlainText("db-list: " + message); return; }
+    // After a delete the launcher starts again first, so it's asked for a few more times.
+    if (!ok) {
+        log->appendPlainText("db-list: " + message);
+        if (appsRetries > 0) { --appsRetries; retryApps(); }
+        return;
+    }
+    appsRetries = 0;
     knownDatabases = all;
     appsPanel->setDatabases(all);
+}
+void MainWindow::retryApps() {
+    if (!appsRetryTimer) {
+        appsRetryTimer = new QTimer(this);
+        appsRetryTimer->setSingleShot(true);
+        connect(appsRetryTimer, &QTimer::timeout, this, [this] {
+            appsStale = true;
+            listApps();
+            if (appsStale && client.available()) retryApps(); // busy with something else
+        });
+    }
+    if (panels->current() == 0) appsRetryTimer->start(2000);
 }
 void MainWindow::openInternal() {
     if (!client.running()) return;
@@ -7159,7 +7172,13 @@ void MainWindow::deleteLookup(bool ok, const QString& message, const std::vector
     if (!ok) { deleteApp = {}; failure(message); return; }
     const runningRules::Database* app = nullptr;
     for (const auto& d : all) if (d.name == deleteApp.name && d.application()) app = &d;
-    if (!app) { deleteApp = {}; appsStale = true; failure(tr("There is no application named \"%1\".").arg(deleteApp.name)); return; }
+    if (!app) {
+        const auto name = deleteApp.name;
+        deleteApp = {};
+        appsStale = true;
+        failure(tr("There is no application named \"%1\".").arg(name));
+        return;
+    }
     deleteApp.lookup = false;
     deleteApp.queue << app->name;
     for (const auto& d : runningRules::dataOf(all, *app)) deleteApp.queue << d.name;
@@ -7172,6 +7191,7 @@ void MainWindow::deleteNext() {
         const auto failed = deleteApp.failed;
         deleteApp = {};
         appsStale = true;
+        appsRetries = 5;
         if (failed.isEmpty()) notify(tr("Deleted %1.").arg(name));
         else failure(tr("%1 was deleted, but its data was not all: %2").arg(name, failed.join("; ")));
         return;

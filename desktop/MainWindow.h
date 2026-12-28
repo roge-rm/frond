@@ -236,6 +236,7 @@ class MainWindow : public QMainWindow {
     void showBattery();
     QString batterySpec() const;
     void listApps();
+    void retryApps();
     void databasesReply(bool ok, const QString& code, const QString& message);
     void deleteApplication(const QString& name);
     void deleteLookup(bool ok, const QString& message, const std::vector<runningRules::Database>& all);
@@ -333,6 +334,7 @@ class MainWindow : public QMainWindow {
     QByteArray listGeometry;    // the list window's geometry while a machine runs
     std::vector<runningRules::Database> knownDatabases;
     bool appsStale{false};      // the Applications list needs a fresh db-list
+    int appsRetries{};          // tries left to list again after a delete
     struct DeleteApp {
         bool active{false}, lookup{false}, first{false};
         QString name;
@@ -405,7 +407,7 @@ class MainWindow : public QMainWindow {
     QPushButton *ipaqUsbHostImage, *ipaqUsbHostSave;
     QString ipaqUsbHostState;
     PrinterPanel* printerPanel;
-    QTimer* appsRetryTimer{nullptr};   // re-lists a sleeping Palm every 2 s while the Applications panel shows it
+    QTimer* appsRetryTimer{nullptr};   // lists again in 2 s while the Applications panel shows
     QTimer* printerTimer;
     QTimer* mipsTimer;
     // Battery: live in the Display panel; the host's battery is read about once a minute.
