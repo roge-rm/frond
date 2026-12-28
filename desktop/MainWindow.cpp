@@ -7164,6 +7164,7 @@ void MainWindow::deleteApplication(const QString& name) {
     if (QMessageBox::question(this, tr("Delete"), tr("Delete %1 and its data?").arg(name),
                               QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) return;
     deleteApp = {};
+    ++deleteGeneration;
     deleteApp.active = deleteApp.lookup = true;
     deleteApp.name = name;
     if (!send("db-list", "wake")) deleteApp = {};
@@ -7210,8 +7211,20 @@ void MainWindow::deleteReply(bool ok, const QString& code, const QString& messag
     // The launcher starts again once the application is gone, so its data can be asked for too soon.
     if (!ok && code == "not-ready" && deleteApp.retries > 0) {
         --deleteApp.retries;
-        QTimer::singleShot(2000, this, [this] {
-            if (deleteApp.active && !stopping && !send("delete-db", deleteApp.current)) { deleteApp = {}; appsStale = true; }
+        QTimer::singleShot(2000, this, [this, generation = deleteGeneration, message] {
+            if (generation != deleteGeneration || !deleteApp.active || stopping) return;
+            if (!busy && client.available()) {
+                if (send("delete-db", deleteApp.current)) return;
+            } else if (deleteApp.retries > 0) {
+                deleteReply(false, "not-ready", message);
+                return;
+            }
+            if (deleteApp.active && generation == deleteGeneration) {
+                const auto name = deleteApp.name;
+                deleteApp = {};
+                appsStale = true;
+                failure(tr("Could not finish deleting the data for %1.").arg(name));
+            }
         });
         return;
     }

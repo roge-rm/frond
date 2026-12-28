@@ -335,6 +335,7 @@ class MainWindow : public QMainWindow {
     std::vector<runningRules::Database> knownDatabases;
     bool appsStale{false};      // the Applications list needs a fresh db-list
     int appsRetries{};          // tries left to list again after a delete
+    quint64 deleteGeneration{};
     struct DeleteApp {
         bool active{false}, lookup{false}, first{false};
         QString name, current;
