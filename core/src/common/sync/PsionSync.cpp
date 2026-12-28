@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <set>
@@ -110,6 +111,16 @@ struct PsionPimSync::Session : std::enable_shared_from_this<Session> {
     bool changeOpen{false};
     std::shared_ptr<const frondSync::SyncOptions> chosenOptions;
     std::function<bool(const Plan&)> review;
+    bool previewOnly{false};
+    // A file a stopped sync left under its staging name.
+    struct Left {
+        bool found{false};
+        bool adopt{false};  // the real one is gone, so this is the whole file, to be given its name back
+        Bytes data;
+    } contactsLeft, agendaLeft;
+    fs::path keep;  // the profile's copies of this Psion's files
+    std::string keptNote;
+    bool contactsAgain{false}, agendaAgain{false};
 
     ~Session() {
         if (changeOpen) profile.RollBackPimChange();
@@ -145,14 +156,31 @@ struct PsionPimSync::Session : std::enable_shared_from_this<Session> {
                 next(s);
             });
         }, [self, data](int32_t s) {
-            if (s == errNotFound || s == errPathNotFound) {
-                self->message = "There are no contacts on the Psion yet. Open Contacts there once, then sync.";
-                auto done = std::move(self->finished);
-                return done({errNone, self->message});
-            }
-            if (s != errNone) return self->Fail("Contacts.cdb: " + ErrorText(s));
-            self->original = std::move(*data);
-            self->ReadAgendaSettings();
+            const bool missing = s == errNotFound || s == errPathNotFound;
+            if (s != errNone && !missing) return self->Fail("Contacts.cdb: " + ErrorText(s));
+            if (!missing) self->original = std::move(*data);
+            self->ReadLeft(stagedPath, self->contactsLeft, "Contacts.frond", [self, missing] {
+                std::string error;
+                if (missing && self->contactsLeft.found && frondSync::EpocContacts().Load(self->contactsLeft.data, error)) {
+                    self->original = self->contactsLeft.data;
+                    self->contactsLeft.adopt = true;
+                } else if (missing) {
+                    self->message = "There are no contacts on the Psion yet. Open Contacts there once, then sync.";
+                    auto done = std::move(self->finished);
+                    return done({errNone, self->message});
+                }
+                self->ReadAgendaSettings();
+            });
+        });
+    }
+
+    void ReadLeft(const std::string& staged, Left& left, const std::string& name, std::function<void()> then) {
+        auto self = shared_from_this();
+        remote->Read(staged, [self, &left, name, then](int32_t s, Bytes d) {
+            if (s != errNone && s != errNotFound && s != errPathNotFound) return self->Fail(name + ": " + ErrorText(s));
+            left.found = s == errNone;
+            if (left.found) left.data = std::move(d);
+            then();
         });
     }
 
@@ -186,15 +214,20 @@ struct PsionPimSync::Session : std::enable_shared_from_this<Session> {
                 next(s);
             });
         }, [self, data](int32_t s) {
-            if (s == errNotFound || s == errPathNotFound) {
-                self->agendaNote = "There's no Agenda file on the Psion yet.";
-            } else if (s != errNone) {
-                return self->Fail("Agenda: " + ErrorText(s));
-            } else {
-                self->agendaOriginal = std::move(*data);
-                self->hasAgenda = true;
-            }
-            self->Merge();
+            const bool missing = s == errNotFound || s == errPathNotFound;
+            if (s != errNone && !missing) return self->Fail("Agenda: " + ErrorText(s));
+            if (!missing) self->agendaOriginal = std::move(*data);
+            self->hasAgenda = !missing;
+            self->ReadLeft(self->agendaPath + ".frond", self->agendaLeft, "Agenda", [self, missing] {
+                std::string error;
+                if (missing && self->agendaLeft.found && frondSync::EpocStore().Load(self->agendaLeft.data, error)) {
+                    self->agendaOriginal = self->agendaLeft.data;
+                    self->hasAgenda = self->agendaLeft.adopt = true;
+                } else if (missing) {
+                    self->agendaNote = "There's no Agenda file on the Psion yet.";
+                }
+                self->Merge();
+            });
         });
     }
 
@@ -207,7 +240,8 @@ struct PsionPimSync::Session : std::enable_shared_from_this<Session> {
             self->Retry(inUseTries, [self, path](std::function<void(int32_t)> next) { self->remote->Delete(path, next); },
                         [self, path, staged, name, then](int32_t d) {
                 if (d != errNone && d != errNotFound) {
-                    self->remote->Delete(staged, [](int32_t) {});
+                    // With its answer lost the old file may be gone, and the staged one the only copy.
+                    if (d != errDisconnected) self->remote->Delete(staged, [](int32_t) {});
                     return self->Fail(name + ": " + ErrorText(d));
                 }
                 self->remote->Rename(staged, path, [self, name, then](int32_t r) {
@@ -239,6 +273,13 @@ struct PsionPimSync::Session : std::enable_shared_from_this<Session> {
         if (!current || current->folder != chosen->folder) throw std::runtime_error("The sync profile changed.");
         info = *current;
         if (!profile.Open(library.ProfilePath(info), error)) throw std::runtime_error(error);
+        if (previewOnly) {
+            // Another profile's links don't count: an empty generation merges as Assign's new one would.
+            assignment = {};
+            if (assigned && assigned->profileId == info.id && assigned->kind == "psion") assignment = *assigned;
+            manager.Update([&](SyncStatus& s) { s.profile = info.name; });
+            return;
+        }
         if (!library.Assign(key, info.id, error, "psion")) throw std::runtime_error(error);
         const auto selected = library.FindAssignment(key);
         if (!selected || selected->profileId != info.id) throw std::runtime_error("The device's profile assignment changed.");
@@ -302,17 +343,12 @@ struct PsionPimSync::Session : std::enable_shared_from_this<Session> {
             } else {
                 Identify({});
             }
-            // A copy of the Psion's file as it was, kept in the profile until the next sync.
-            const fs::path keep = fs::u8path(library.ProfilePath(info)) / "psion" /
-                                  frondSync::Sha256Hex(reinterpret_cast<const uint8_t*>(key.data()), key.size()).substr(0, 16);
-            std::error_code ec;
-            fs::create_directories(keep, ec);
-            if (hasContacts)
-                std::ofstream(keep / "Contacts.cdb", std::ios::binary)
-                    .write(reinterpret_cast<const char*>(original.data()), std::streamsize(original.size()));
-            if (hasAgenda)
-                std::ofstream(keep / "Agenda", std::ios::binary)
-                    .write(reinterpret_cast<const char*>(agendaOriginal.data()), std::streamsize(agendaOriginal.size()));
+            keep = fs::u8path(library.ProfilePath(info)) / "psion" /
+                   frondSync::Sha256Hex(reinterpret_cast<const uint8_t*>(key.data()), key.size()).substr(0, 16);
+            contactsAgain = contactsLeft.adopt && profile.GetPimAction(key, frondSync::PimKind::contacts) !=
+                                                      frondSync::PimAction::skip &&
+                            FromCopy("Contacts.cdb", contactsLeft.data, original);
+            agendaAgain = agendaLeft.adopt && FromCopy("Agenda", agendaLeft.data, agendaOriginal);
             if (review) token = PlanToken();
             if (!profile.BeginPimChange(error)) throw std::runtime_error(error);
             changeOpen = true;
@@ -320,35 +356,121 @@ struct PsionPimSync::Session : std::enable_shared_from_this<Session> {
             if (hasContacts) {
                 sync = std::make_unique<frondSync::EpocContactSync>(profile, key, scope, true);
                 if (!sync->Run(original, updated, counts, error)) throw std::runtime_error(error);
+                if (contactsAgain && updated.empty()) updated = original;
             }
             if (hasAgenda) MergeAgenda(scope, error);
+            if (agendaAgain && agenda && agendaNote.empty() && agendaUpdated.empty()) agendaUpdated = agendaOriginal;
         } catch (const std::exception& e) {
             return Fail(e.what());
         }
-        if (review && !review({hasContacts, bool(agenda), counts, agendaCounts,
-                               !updated.empty() || !agendaUpdated.empty(), token, agendaNote})) {
+        const bool writes = !updated.empty() || !agendaUpdated.empty() || contactsLeft.adopt || agendaLeft.adopt;
+        if (review && !review({hasContacts, bool(agenda), counts, agendaCounts, writes, token, agendaNote})) {
             auto done = std::move(finished);
             return done({errCancelled, "Nothing was written."});
         }
-        if (!updated.empty() || !agendaUpdated.empty()) Stage("writing");
+        if (!KeepCopies(writes) && writes) return Fail("Couldn't keep a copy of the Psion's files in " + keep.u8string() + ".");
+        if (writes) Stage("writing");
         auto self = shared_from_this();
         auto writeAgenda = [self] {
-            if (self->agendaUpdated.empty()) return self->Finish();
             const std::string staged = self->agendaPath + ".frond";
-            self->remote->Read(staged, [self, staged](int32_t s, Bytes) {
-                if (s == errNone) return self->Fail("Agenda: " + Latin1ToUtf8(staged) + " already exists.");
-                if (s != errNotFound) return self->Fail("Agenda: " + ErrorText(s));
+            self->Adopt(self->agendaLeft, staged, self->agendaPath, "Agenda", [self, staged] {
+                // The sync that was stopped never got to the alarms.
+                self->openForAlarms = self->agendaLeft.adopt;
+                if (self->agendaUpdated.empty()) return self->Finish();
                 self->Swap(self->agendaPath, staged, self->agendaUpdated, "Agenda", [self] {
                     if (self->agenda->AlarmsChanged()) {
-                        if (self->agendaAlarms == AgendaAlarms::refresh) return self->RefreshAgendaAlarms();
-                        self->openForAlarms = true;
+                        self->openForAlarms = self->agendaAlarms != AgendaAlarms::refresh;
+                        if (!self->openForAlarms) return self->RefreshAgendaAlarms();
                     }
                     self->Finish();
                 });
             });
         };
-        if (updated.empty()) return writeAgenda();
-        Swap(contactsPath, stagedPath, updated, "Contacts.cdb", writeAgenda);
+        Adopt(contactsLeft, stagedPath, contactsPath, "Contacts.cdb", [self, writeAgenda] {
+            if (self->updated.empty()) return writeAgenda();
+            self->Swap(contactsPath, stagedPath, self->updated, "Contacts.cdb", writeAgenda);
+        });
+    }
+
+    void Adopt(const Left& left, const std::string& staged, const std::string& path, const std::string& name,
+               std::function<void()> then) {
+        if (!left.adopt) return then();
+        auto self = shared_from_this();
+        remote->Rename(staged, path, [self, name, then](int32_t s) {
+            if (s != errNone) return self->Fail(name + ": " + ErrorText(s));
+            then();
+        });
+    }
+
+    // Copies of the Psion's files as they are, kept until the next sync. After one that stopped while writing,
+    // the copies from before it are put aside for good, and so is a staged file that's about to be written over.
+    bool KeepCopies(bool writes) {
+        std::error_code ec;
+        fs::create_directories(keep, ec);
+        const bool unfinished = fs::exists(keep / "unfinished", ec);
+        bool ok = true;
+        auto copy = [&](const std::string& name, bool there, const Bytes& data) {
+            const fs::path file = keep / name;
+            if (unfinished && fs::exists(file, ec)) {
+                const Bytes before = Contents(file);
+                if ((!there || before != data) && !PutAside(name, before)) {
+                    ok = false;
+                    return;
+                }
+            }
+            if (there) ok = Save(file, data) && ok;
+        };
+        copy("Contacts.cdb", hasContacts, original);
+        copy("Agenda", hasAgenda, agendaOriginal);
+        if (contactsLeft.found && !contactsLeft.adopt) ok = PutAside("Contacts.cdb", contactsLeft.data) && ok;
+        if (agendaLeft.found && !agendaLeft.adopt) ok = PutAside("Agenda", agendaLeft.data) && ok;
+        if (ok && writes) {
+            const std::string made = Made("Contacts.cdb", updated) + Made("Agenda", agendaUpdated);
+            ok = Save(keep / "unfinished", Bytes(made.begin(), made.end()));
+        }
+        return ok;
+    }
+    // The marker of a sync that's writing lists the files it stages.
+    static std::string Made(const std::string& name, const Bytes& data) {
+        return name + " " + frondSync::Sha256Hex(data.data(), data.size()) + "\n";
+    }
+    // A staged file that the profile's own stopped sync made: the profile forgot that sync, so the merge starts
+    // from the copy it began with, or what it sent would come back as new.
+    bool FromCopy(const std::string& name, const Bytes& staged, Bytes& from) {
+        const Bytes marker = Contents(keep / "unfinished");
+        const std::string text(marker.begin(), marker.end());
+        std::error_code ec;
+        if (text.find(Made(name, staged)) == std::string::npos || !fs::exists(keep / name, ec)) return false;
+        from = Contents(keep / name);
+        return true;
+    }
+    static Bytes Contents(const fs::path& file) {
+        std::ifstream in(file, std::ios::binary);
+        return Bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    }
+    static bool Save(const fs::path& file, const Bytes& data) {
+        fs::path part = file;
+        part += ".part";
+        std::ofstream out(part, std::ios::binary);
+        out.write(reinterpret_cast<const char*>(data.data()), std::streamsize(data.size()));
+        out.close();
+        std::error_code ec;
+        if (out) fs::rename(part, file, ec);
+        return out && !ec;
+    }
+    // Under a name of its own, once for the same contents.
+    bool PutAside(const std::string& name, const Bytes& data) {
+        std::error_code ec;
+        for (int i = 1;; i++) {
+            const std::string aside = name + " (" + std::to_string(i) + ")";
+            if (fs::exists(keep / aside, ec)) {
+                if (Contents(keep / aside) == data) return true;
+                continue;
+            }
+            if (ec || !Save(keep / aside, data)) return false;
+            keptNote += " A copy from a sync that stopped is in " + (keep / aside).u8string() + ".";
+            return true;
+        }
     }
 
     // Opening the changed document lets EPOC register its alarms. The normal sync restart restores
@@ -457,6 +579,7 @@ struct PsionPimSync::Session : std::enable_shared_from_this<Session> {
         }
         if (agenda && !agenda->Note().empty()) message += " " + agenda->Note();
         if (!agendaNote.empty()) message += " " + agendaNote;
+        message += keptNote;
         if (openForAlarms) message += " Open Agenda to register changed alarms.";
         auto done = std::move(finished);
         done({errNone, message});
@@ -472,6 +595,8 @@ struct PsionPimSync::Session : std::enable_shared_from_this<Session> {
         }
         sync.reset();
         agenda.reset();
+        std::error_code ec;
+        if (!keep.empty()) fs::remove(keep / "unfinished", ec);
         if (!profile.IsOpen()) return true;
         assignment.lastSync = frondSync::NowSeconds();
         std::string ignored;
@@ -534,6 +659,7 @@ void PsionPimSync::Start(Remote& remote, std::function<void(JobResult)> done) {
     session->agendaAlarms = agendaAlarms;
     session->chosenOptions = chosen;
     session->review = review;
+    session->previewOnly = previewOnly;
     auto kept = session;
     std::function<bool(const std::string&)> filter;
     if (!hasContacts) filter = IsAgendaProcess;

@@ -43,6 +43,8 @@ class PsionPimSync {
     };
     // Set before Start. Runs once after the merge; false ends the job with errCancelled and nothing written.
     std::function<bool(const Plan&)> review;
+    // Only looks: the device's profile assignment stays as it is. Set with a review that answers false. Before Start.
+    bool previewOnly{false};
     // Root, profile and machine key for this sync, in place of the sync manager's. Before Start.
     void UseOptions(const frondSync::SyncOptions& options);
     void Start(Remote& remote, std::function<void(JobResult)> done);
