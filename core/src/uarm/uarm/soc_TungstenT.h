@@ -143,6 +143,7 @@ class SocTungstenT final : public SoC, public RomPace {
     std::array<uint32_t, width * height> pixels{};
     Omap1510::LcdFrame lastFrame;
     std::array<uint64_t, keyIdCount> keyNextEdge{};
+    uint64_t optionSettled{};
     Omap1510::Access fault{};
     AudioInputSource microphone{};
     unsigned microphoneFences = 0;

@@ -508,6 +508,7 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
                     } else if (treo.key) {
                         builtIn = treo.key;
                         if (treo.option) modifier = treoKey(20);
+                        else if (treo.shift) modifier = treoKey(30);
                     }
                     else builtIn = builtInKeyboardKey(*inputControls, scan);
                 }

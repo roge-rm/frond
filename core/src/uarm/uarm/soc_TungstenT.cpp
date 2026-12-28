@@ -16,7 +16,7 @@
 
 namespace {
 constexpr uint64_t nsPerSecond = 1000000000;
-constexpr unsigned minimumPenMs = 20, minimumKeyMs = 28;
+constexpr unsigned minimumPenMs = 20, minimumKeyMs = 28, optionMs = 60, optionLateMs = 240;
 
 // Indexed by column, then row. Unpopulated slots stay open.
 using KeyMatrix = std::array<KeyId, 15>;
@@ -281,12 +281,13 @@ std::function<void()> SocTungstenT::CapturePeripheralInput() {
     std::shared_ptr<SocTungstenT> fence(this, [lifetime](SocTungstenT* soc) {
         if (!lifetime.expired()) soc->FenceMicrophone(false);
     });
-    return [fence, lifetime, previous, edges = keyNextEdge, pen = nextPen, input = nextInput, frame = nextFrame,
+    return [fence, lifetime, previous, edges = keyNextEdge, option = optionSettled, pen = nextPen, input = nextInput, frame = nextFrame,
             remainder = cycleRemainder, lcd = lcdOn] {
         if (lifetime.expired()) return;
         auto& soc = *fence;
         soc.microphoneDisarmPending = previous;
         soc.keyNextEdge = edges;
+        soc.optionSettled = option;
         soc.nextPen = pen;
         soc.nextInput = input;
         soc.nextFrame = frame;
@@ -458,14 +459,22 @@ void SocTungstenT::PumpInput(uint64_t now) {
             keyEventQueue->Pop();
             continue;
         }
-        if (keyNextEdge[event.key] > now) break;
+        // The Treo 600's ROM takes longer to see Option for A and Z, the & and * keys.
+        const bool late = event.key == treoKey(10) || event.key == treoKey(21);
+        const uint64_t settled = optionSettled && late ? optionSettled + (optionLateMs - optionMs) * inputPeriod : optionSettled;
+        if (keyNextEdge[event.key] > now || (event.keyDown && settled > now)) break;
         const auto next = keyEventQueue->Pop();
         if (next.key == jammedKey) continue;
         if (next.key == keyIdPower) {
             powerPopped = true;
             powerPoppedAt = GetTime();
         }
-        keyNextEdge[next.key] = now + minimumKeyMs * inputPeriod;
+        // The Treo 600's driver only counts Option for a key that goes down after it, so that key
+        // waits and is then held for as long.
+        const bool option = board.treo600 && next.keyDown && next.key == treoKey(20);
+        const bool waited = optionSettled && next.keyDown;
+        keyNextEdge[next.key] = now + (option || waited ? optionMs : minimumKeyMs) * inputPeriod;
+        if (next.keyDown) optionSettled = option ? keyNextEdge[next.key] : 0;
         SetKey(next.key, next.keyDown);
     }
     if (!penEventQueue->GetSize() || now < nextPen) return;
@@ -482,6 +491,7 @@ void SocTungstenT::ReleaseInput() {
     for (unsigned slot = 0; slot < table.rows * table.columns; ++slot) SetKey(table.keys[slot], false);
     machine->setPen(0, 0, false);
     keyNextEdge.fill(0);
+    optionSettled = 0;
     jammedKey = keyInvalid;
     nextPen = nextInput = nextFrame = cycleRemainder = 0;
     redraw = true;
