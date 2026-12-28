@@ -522,7 +522,7 @@ unsigned cpuJitCostSetBits(const struct ArmCpu *cpu) {
     return bits > 5 ? bits : 5;
 }
 
-bool cpuJitEveryBoundary(const ArmCpu *cpu) { return cpu->delayProfile == CpuDelayProfile::treo650; }
+bool cpuJitEveryBoundary(const ArmCpu *cpu) { return delayProfileIsTreo(cpu->delayProfile); }
 
 void cpuJitCostRunStart(struct ArmCpu *cpu, uint32_t budget, bool joins) {
     cpu->jitHint.halted = 0;

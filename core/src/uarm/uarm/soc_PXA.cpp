@@ -416,7 +416,8 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
     SetupScheduler();
 
     const bool e2Dal = deviceType == deviceTypeE2 || deviceType == deviceTypeFrankenE2;
-    const auto delayProfile = treo ? CpuDelayProfile::treo650
+    const auto delayProfile = deviceTypeIsTreo6805(deviceType) ? CpuDelayProfile::treo680
+                              : treo ? CpuDelayProfile::treo650
                               : zire31 ? CpuDelayProfile::zire31
                               : e2Dal  ? CpuDelayProfile::e2
                               : tungstenC ? CpuDelayProfile::tungstenC
