@@ -539,6 +539,18 @@ void CdmaModem::Command(const uint8_t* bytes, size_t size) {
     if (trace) Trace("receive", bytes, size);
     const unsigned command = bytes[0] | unsigned(bytes[1]) << 8 | unsigned(bytes[2]) << 16;
     const bool centro = protocol == Protocol::centro;
+    if (command == 0 && online && (centro || protocol == Protocol::treo700p)) {
+        if (size != (centro ? 309 : 273) || bytes[4] != 4) return;
+        // Report origination and release so Phone can leave the dial screen.
+        uint8_t event[256]{uint8_t(centro ? 0x0d : 0x64)};
+        // Reserve both frames, including escaped headers, checksums and delimiters.
+        if (out.size() + 2 * (2 * (sizeof(event) + 5) + 2) > maxOutput) return;
+        event[centro ? 7 : 8] = 1;
+        Send(event, sizeof(event));
+        event[1] = 3;
+        Send(event, sizeof(event));
+        return;
+    }
     if (centro && command != 0x0108 && command != 0x0203) {
         switch (command) {
             case 0x0109:  // audio profile, 32-bit result

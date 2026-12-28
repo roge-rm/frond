@@ -153,7 +153,8 @@ private:
     void Send(std::initializer_list<uint8_t> bytes);
     void Send(const uint8_t* bytes, size_t size);
 
-    size_t MaxFrame() const { return protocol == Protocol::treo300 ? 1024 : 192; }
+    // The 700p sends a 273-byte voice request before framing.
+    size_t MaxFrame() const { return protocol == Protocol::treo650 ? 192 : 1024; }
     static constexpr size_t maxLine = 256, maxOutput = 32768;
     const Protocol protocol;
     std::function<bool()> verizonCentro;
